@@ -210,6 +210,10 @@ pub struct Substituter<'s, 'a, 'sm> {
     /// substituted, not the template they name: a member template's stay
     /// partly substituted, as its mangled name shows them (WP-5771).
     pub(crate) in_signature: bool,
+    /// A member alias template of the class being instantiated is rebuilt:
+    /// its nested requirements are substituted operand by operand, as its
+    /// type's mangled name shows them (WP-6495).
+    pub(crate) in_member_alias: bool,
     /// The function parameter [`Self::param_infos`] is at (its position).
     pub(crate) at_param: Option<u16>,
     /// The Swift parameter ABIs of substituted function types are not
@@ -379,6 +383,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             own_fn_decl: None,
             own_fn_failed: None,
             in_signature: false,
+            in_member_alias: false,
             at_param: None,
             skip_param_abis: false,
             as_callee: false,

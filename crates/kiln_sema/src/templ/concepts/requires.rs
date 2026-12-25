@@ -8,11 +8,11 @@
 use kiln_ast::decl::ParamData;
 use kiln_ast::expr::{BinaryOp, ExprDeps, ExprKind, ValueCategory};
 use kiln_ast::ids::{ArgListId, RawId};
-use kiln_ast::templates::Requirement;
+use kiln_ast::templates::{Requirement, RequiresData};
 use kiln_ast::types::{ArgView, TemplateArg, TypeFlags};
 use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_diag::{Diag, DiagId};
-use kiln_oven::{EvalContext, EvalKind};
+use kiln_oven::{EvalContext, EvalFailure, EvalKind};
 use kiln_source::Loc;
 
 use super::DeferredRequires;
@@ -208,11 +208,15 @@ impl Substituter<'_, '_, '_> {
     /// arguments (WP-5771). In a function's own signature it is, as clang
     /// does: the mangled name and an explicit specialization show the result.
     /// One that does not substitute there, or that names kept ones alone,
-    /// waits only if it does not substitute.
-    fn requirement_waits(&mut self, r: Requirement, behind: bool) -> (bool, bool) {
-        let Requirement::Nested(x) = r else { return (false, false) };
+    /// waits only if it does not substitute. In a member alias template of the
+    /// class being instantiated it is substituted operand by operand
+    /// ([`Self::nested_constraint`]), and waits if a known operand can still
+    /// be skipped (WP-6495).
+    fn requirement_waits(&mut self, r: Requirement, behind: bool) -> (Kept, bool) {
+        let Requirement::Nested(x) = r else { return (Kept::None, false) };
         let names = self.kept_names(x);
-        (names != Kept::None, names == Kept::Some && !behind && !self.in_signature)
+        let part = self.in_signature || self.in_member_alias;
+        (names, names == Kept::Some && !behind && !part)
     }
 
     /// Where requirement `r` begins.
@@ -222,6 +226,19 @@ impl Substituter<'_, '_, '_> {
             Requirement::Compound { expr, .. } => self.sema.begin_loc(expr),
             Requirement::Type(_, loc) => loc,
         }
+    }
+
+    /// Checking a function's constraints from the function, the source-location
+    /// builtins of the requirements are in `body` ([`Sema::srcloc_ctx`]).
+    /// The place before, for [`Self::leave_requirements`].
+    fn enter_requires_body(&mut self, body: DeclId) -> Option<(DeclId, Option<DeclId>)> {
+        let srcloc = self.sema.srcloc.satisfying;
+        if let Some((f, _)) = srcloc
+            && f == self.sema.ctx
+        {
+            self.sema.srcloc.satisfying = Some((f, Some(body)));
+        }
+        srcloc
     }
 
     /// Ends the walk of a requires-expression's requirements.
@@ -238,6 +255,26 @@ impl Substituter<'_, '_, '_> {
         self.finish_leading_expr(at, rbrace);
     }
 
+    /// Whether the type of parameter `p` still names a retained level.
+    fn has_kept_type(&self, p: DeclId) -> bool {
+        let ast = &self.sema.ast;
+        let dep = TypeFlags::DEPENDENT_INSTANTIATION;
+        ast.decls.get(p).ty().is_some_and(|t| ast.types.qflags(t).intersects(dep))
+    }
+
+    /// Whether `e`, with requirements `items`, is what
+    /// [`Self::nested_constraint`] left of a requires-expression in a member
+    /// alias template and the alias is named with dependent arguments: its
+    /// requirements name no parameter any more, but it is not decided before
+    /// the alias's arguments are known, so that its name shows them.
+    fn is_rest_of_alias(&self, e: ExprId, rq: &RequiresData, items: &[Requirement]) -> bool {
+        self.sema.ast.exprs.get(e).deps().contains(ExprDeps::VALUE)
+            && !items.is_empty()
+            && items.iter().all(|r| matches!(*r, Requirement::Nested(x) if !self.needs_rebuild(x)))
+            && !self.sema.requires_access_pending(rq.body)
+            && self.sema.levels_dependent(self.args)
+    }
+
     /// Substitutes into requires-expression `e` and evaluates it.
     pub(crate) fn requires_expr(&mut self, e: ExprId, loc: Loc) -> SubstResult<ExprId> {
         if let Some(d) = self.sema.inst.concepts.deferred_requires.get(&e).cloned() {
@@ -245,6 +282,7 @@ impl Substituter<'_, '_, '_> {
         }
         let Some(rq) = self.sema.ast.requires_of(e).copied() else { return Err(SubstFail) };
         let items: Vec<Requirement> = self.sema.ast.templates.requirements(&rq).to_vec();
+        let rest = self.is_rest_of_alias(e, &rq, &items);
         let params: Vec<DeclId> = self.sema.ast.lists.iter::<DeclId>(rq.params).collect();
         let at = self.sema.ast.exprs.get(e).loc();
         let rbrace = self.sema.ast.exprs.cold.end_loc.get(e).copied().unwrap_or(at);
@@ -253,15 +291,7 @@ impl Substituter<'_, '_, '_> {
         // ([expr.prim.req.general]/2), as in `act_on_requires_expr_start`.
         let saved_uses = self.sema.take_pending_uses();
         self.sema.enter_unevaluated();
-        // Checking a function's constraints from the function, the
-        // requirements' source-location builtins are in the body
-        // ([`Sema::srcloc_ctx`]).
-        let srcloc = self.sema.srcloc.satisfying;
-        if let Some((f, _)) = srcloc
-            && f == self.sema.ctx
-        {
-            self.sema.srcloc.satisfying = Some((f, Some(rq.body)));
-        }
+        let srcloc = self.enter_requires_body(rq.body);
         let (new_params, mut ok) = self.requires_params(rq.body, &params, &mut recs);
         // A requirement left dependent (it names a retained level, §7.2)
         // is not checked: the requires-expression stays dependent with
@@ -272,13 +302,17 @@ impl Substituter<'_, '_, '_> {
         let mut left = !ok && !items.is_empty();
         // Where the failed requirement begins.
         let mut from = None;
-        if ok {
+        if ok && rest {
+            dependent = true;
+            new_reqs.extend_from_slice(&items);
+        } else if ok {
             let n = items.len();
             for (i, &r) in items.iter().enumerate() {
                 let was = dependent;
-                let (kept, wait) = self.requirement_waits(r, was);
+                let (names, wait) = self.requirement_waits(r, was);
+                let kept = names != Kept::None;
                 let substituted = (!wait)
-                    .then(|| self.requirement(rq.body, r, kept, at, &mut recs, &mut dependent));
+                    .then(|| self.requirement(rq.body, r, names, at, &mut recs, &mut dependent));
                 if kept
                     && !matches!(substituted, Some(Some(_)))
                     && let Some(packs) = self.reach_packs(e)
@@ -291,7 +325,7 @@ impl Substituter<'_, '_, '_> {
                     return Ok(self.defer_requires(e, &rq, args, at, rbrace));
                 }
                 let substituted = substituted.unwrap_or_else(|| {
-                    self.requirement(rq.body, r, kept, at, &mut recs, &mut dependent)
+                    self.requirement(rq.body, r, names, at, &mut recs, &mut dependent)
                 });
                 if let Some(r) = substituted {
                     new_reqs.push(r);
@@ -337,7 +371,7 @@ impl Substituter<'_, '_, '_> {
                 at,
                 rbrace,
             );
-            if pending {
+            if pending || rest || self.in_member_alias {
                 self.sema.ast.exprs.mark_value_dependent(x);
             }
             return Ok(x);
@@ -351,13 +385,11 @@ impl Substituter<'_, '_, '_> {
         // (`requires(T... t, decltype(u)... v)` in a generic lambda): the
         // result keeps no such parameter, which would make it dependent
         // and re-substituted to `true` with no requirement left.
-        let dep_param = |s: &Self, p: DeclId| {
-            s.sema.ast.decls.get(p).ty().is_some_and(|t| {
-                s.sema.ast.types.qflags(t).intersects(TypeFlags::DEPENDENT_INSTANTIATION)
-            })
+        let kept: &[DeclId] = if !ok && new_params.iter().any(|&p| self.has_kept_type(p)) {
+            &[]
+        } else {
+            &new_params
         };
-        let kept: &[DeclId] =
-            if !ok && new_params.iter().any(|&p| dep_param(self, p)) { &[] } else { &new_params };
         let x = self.sema.builder().requires_expr(rq.body, kept, &[], QualType::BOOL, at, rbrace);
         let _ = self.sema.ast.exprs.set_satisfied(x, ok);
         self.sema.stamp_requires_holder(x);
@@ -447,7 +479,7 @@ impl Substituter<'_, '_, '_> {
     fn defer_requires(
         &mut self,
         e: ExprId,
-        rq: &kiln_ast::templates::RequiresData,
+        rq: &RequiresData,
         args: Option<ArgListId>,
         at: Loc,
         rbrace: Loc,
@@ -645,13 +677,13 @@ impl Substituter<'_, '_, '_> {
     /// Checks requirement `r` ([expr.prim.req.simple] to
     /// [expr.prim.req.nested]); a failure appends its note and gives
     /// `None`. A requirement whose substitution is still dependent sets
-    /// `dependent` and is returned unchecked. `kept`: a nested requirement
-    /// names a parameter that stays ([`Self::kept_names`]).
+    /// `dependent` and is returned unchecked. `kept`: which of
+    /// the parameters a nested requirement names stay ([`Self::kept_names`]).
     fn requirement(
         &mut self,
         body: DeclId,
         r: Requirement,
-        kept: bool,
+        kept: Kept,
         at: Loc,
         recs: &mut Vec<SatRecord>,
         dependent: &mut bool,
@@ -713,7 +745,10 @@ impl Substituter<'_, '_, '_> {
             }
             Requirement::Nested(e) => {
                 let loc = self.sema.begin_loc(e);
-                let spine = if kept {
+                let by_operand = kept == Kept::Some && self.in_member_alias && !self.in_signature;
+                let spine = if by_operand {
+                    Some(self.nested_constraint(body, e, loc)?)
+                } else if kept != Kept::None {
                     Some(Spine::new(self.req_subst_constraint(body, e, loc)?))
                 } else {
                     self.nested_constraint(body, e, loc)
@@ -742,21 +777,14 @@ impl Substituter<'_, '_, '_> {
                 if self.sema.has_errors_in(x) {
                     return None;
                 }
-                if self.sema.expr_is_value_dependent(x) || dep_expr(self, x) {
+                // What is left of an alias's requirement whose other operand
+                // is skipped decides with the alias's own arguments.
+                if by_operand || self.sema.expr_is_value_dependent(x) || dep_expr(self, x) {
                     *dependent = true;
                     return Some(Requirement::Nested(x));
                 }
                 // No operand is evaluated twice: a second value could differ.
-                let ok = truth.map_or_else(
-                    || {
-                        let c = crate::conv::contextually_convert_to_bool(self.sema, decider)
-                            .unwrap_or(decider);
-                        let ctx = EvalContext::new(EvalKind::Constraint, loc);
-                        self.sema.eval_const(c, ctx).map(|v| self.sema.const_truth(v))
-                    },
-                    |t| Ok(Some(t)),
-                );
-                match ok {
+                match truth.map_or_else(|| self.decider_truth(decider, loc), |t| Ok(Some(t))) {
                     Ok(Some(true)) => Some(Requirement::Nested(x)),
                     Ok(_) => {
                         let r = self.sema.false_atom_records(x);
@@ -781,6 +809,12 @@ impl Substituter<'_, '_, '_> {
     /// a constant expression decides nothing: the caller sees the whole
     /// expression and reports it. `None` when an operand does not substitute.
     /// `loc`: where `e` begins.
+    ///
+    /// In a member alias template that is rebuilt a left operand can name a
+    /// kept parameter: it decides nothing yet, so a right one that names a
+    /// known parameter and may be skipped later is substituted only when that
+    /// instantiates nothing ([`Self::substitutes_plainly`]); there is no
+    /// result otherwise.
     fn nested_constraint(&mut self, body: DeclId, e: ExprId, loc: Loc) -> Option<Spine> {
         let n = *self.sema.ast.exprs.get(e);
         match n.kind() {
@@ -801,6 +835,16 @@ impl Substituter<'_, '_, '_> {
                 let [l, r] = self.sema.ast.exprs.operands(e);
                 let l = self.nested_constraint(body, l, loc)?;
                 let truth = self.spine_truth(&l, loc);
+                let open = self.in_member_alias && self.sema.expr_is_value_dependent(l.decider);
+                if open && self.kept_names(r) != Kept::All {
+                    if !self.substitutes_plainly(r) {
+                        return None;
+                    }
+                    // Nothing in it is evaluated: the left operand may skip
+                    // it. The alias's own argument decides.
+                    let r = self.req_subst_constraint(body, r, loc)?;
+                    return self.join_operands(body, op, l.x, r, n.loc(), loc).map(Spine::new);
+                }
                 if truth == Some(op == BinaryOp::LOr) {
                     // The skipped operand can name the pack of the expansion
                     // around it: its length counts all the same (substituted
@@ -821,11 +865,7 @@ impl Substituter<'_, '_, '_> {
                     }
                 }
                 let r = self.nested_constraint(body, r, loc)?;
-                let x = self.sfinae(body, loc, |s| {
-                    let x = s.sema.act_on_constraint_binary(op, l.x, r.x, n.loc());
-                    (!s.sema.is_err_expr(x)).then_some(x)
-                });
-                let Some((Some(x), Ok(()))) = x else { return None };
+                let x = self.join_operands(body, op, l.x, r.x, n.loc(), loc)?;
                 Some(match truth {
                     None => Spine::new(x),
                     Some(t) if t == (op == BinaryOp::LOr) => Spine { x, truth, ..l },
@@ -837,6 +877,27 @@ impl Substituter<'_, '_, '_> {
         }
     }
 
+    /// `l op r` of two substituted operands of a constraint; `None` when it
+    /// is an error.
+    fn join_operands(
+        &mut self,
+        body: DeclId,
+        op: BinaryOp,
+        l: ExprId,
+        r: ExprId,
+        at: Loc,
+        loc: Loc,
+    ) -> Option<ExprId> {
+        let x = self.sfinae(body, loc, |s| {
+            let x = s.sema.act_on_constraint_binary(op, l, r, at);
+            (!s.sema.is_err_expr(x)).then_some(x)
+        });
+        match x {
+            Some((x, Ok(()))) => x,
+            _ => None,
+        }
+    }
+
     /// Whether the substituted operand `s` of a nested requirement's
     /// constraint is satisfied; `None` when it is an error, which the check of
     /// the whole constraint reports. A value found already is not evaluated
@@ -845,6 +906,9 @@ impl Substituter<'_, '_, '_> {
         if s.truth.is_some() {
             return s.truth;
         }
+        if self.sema.expr_is_value_dependent(s.decider) {
+            return None;
+        }
         let ty = self.sema.ast.exprs.get(s.decider).ty();
         if self.sema.ast.types.canonical(ty).without_quals() != QualType::BOOL {
             return None;
@@ -852,6 +916,13 @@ impl Substituter<'_, '_, '_> {
         let c = crate::conv::contextually_convert_to_bool(self.sema, s.decider).ok()?;
         let v = self.sema.eval_const(c, EvalContext::new(EvalKind::Constraint, loc)).ok()?;
         self.sema.const_truth(v)
+    }
+
+    /// The value of a nested requirement whose operand `decider` decides it.
+    fn decider_truth(&mut self, decider: ExprId, loc: Loc) -> Result<Option<bool>, EvalFailure> {
+        let c = crate::conv::contextually_convert_to_bool(self.sema, decider).unwrap_or(decider);
+        let v = self.sema.eval_const(c, EvalContext::new(EvalKind::Constraint, loc))?;
+        Ok(self.sema.const_truth(v))
     }
 
     /// Which of the template parameters and locals `e` names this substitution

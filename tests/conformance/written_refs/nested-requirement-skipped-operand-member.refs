@@ -5,6 +5,7 @@ spec-miss  17:53 spec=M<X>@21:17 frame=instantiation
 spec-miss  17:55 spec=M<X>@21:17 frame=instantiation
 spec-miss  24:46 spec=body<X>@23:35 frame=instantiation
 spec-miss  24:48 spec=body<X>@23:35 frame=instantiation
+spec-miss  30:87 spec=M2<X>@29:27 frame=instantiation
 11:41-11:42  type  'T' -> T@11:17 in=Yes@11:28
 12:40-12:41  type  'T' -> T@12:17 in=No@12:28
 15:40-15:41  type  'T' -> T@14:17 in=M::Or@15:9
@@ -53,6 +54,18 @@ spec-miss  24:48 spec=body<X>@23:35 frame=instantiation
 32:4-32:5  type  'X' -> X@8:8 in=a@32:15 routes=ord(::->X@8:8)
 32:1-32:3  nns  'M2' -> M2@29:27 in=a@32:15 routes=ord(::->M2@29:27)
 32:8-32:9  template  'A' -> M2<X>::A@30:28 q=32:1 in=a@32:15
+36:58-36:59  type  'U' -> U@36:19 in=M3::A@36:28
+36:54-36:57  concept  'Yes' -> Yes@11:28 in=M3::A@36:28 routes=ord(::->Yes@11:28)
+36:66-36:67  type  'T' -> T@35:17 in=M3::A@36:28
+36:64-36:65  nns  'K' -> K@10:27 in=M3::A@36:28 routes=ord(::->K@10:27)
+36:70-36:71  expr  'n' -> (dependent) q=36:64 in=M3::A@36:28 dep-lookup=type-member
+36:70-36:71  expr  'n' -> K<X>::n@10:52 spec=M3<X>::A@36:28
+36:72-36:73  operator  '>' -> (dependent) in=M3::A@36:28 search=operator>:unqualified+per-instantiation(member,adl) search=operator<=>:unqualified+per-instantiation(member,member-rev,adl) def=0+adl
+36:72-36:73  operator  '>' -> (builtin) spec=M3<X>::A@36:28 how=builtin names=operator>,operator<=> routes=none
+36:32-36:33  template  'B' -> B@9:24 in=M3::A@36:28 routes=ord(::->B@9:24)
+38:4-38:5  type  'X' -> X@8:8 in=b@38:15 routes=ord(::->X@8:8)
+38:1-38:3  nns  'M3' -> M3@35:27 in=b@38:15 routes=ord(::->M3@35:27)
+38:8-38:9  template  'A' -> M3<X>::A@36:28 q=38:1 in=b@38:15
 token-less  11:46  builtin-conversion -> (builtin) in=Yes@11:28 how=builtin
 token-less  12:46  builtin-conversion -> (builtin) in=No@12:28 how=builtin
 token-less  15:77  builtin-conversion -> (builtin) in=M::Or@15:9 how=builtin

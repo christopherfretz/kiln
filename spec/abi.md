@@ -2040,10 +2040,20 @@ clang 19's mangling of C++20 constraints (cxx-abi #24, #47), checked by
   ([temp.over.link]/5, /7). kiln ends the requires-expression with the
   type-requirement `T u5known I <template-args> E`, the vendor type `known`
   of what the named parameters become, when one of them is not dependent.
-  Every other requires-expression has the name it had. A member alias template
-  whose requirement names the class's parameter and its own is such a copy
-  too; where nothing is skipped clang 22 shows the class's half substituted
-  (WP-6495). Tests:
+  Every other requires-expression has the name it had. In a member alias
+  template of an instantiated class the class's arguments are substituted
+  operand by operand (spec/sema-templates.md §8.5) and the name shows the
+  result, as clang 22's does: `M<X>` with `sizeof(T) == 1 && sizeof(U) == 4`
+  gives `rqQaaeqLm1ELi1EeqstT_Li4EE`, and where the right operand is skipped it
+  and its operator are left out (`rqQeqLm4ELi1EE` for `M<int>`). A requirement
+  with an operand that has to wait is such a copy with `u5known` (WP-6495).
+  clang shows a concept-id there as the concept's constraint-expression with
+  its arguments (`gtstT_Li0E` for `C<U>`), kiln as written. In every alias
+  template a nested requirement that names no parameter stays in the name of a
+  requires-expression with a parameter list (`rQ...QeqLm4ELi8EE`; before
+  WP-6495 it was left out, `rqE`). Tests:
+  `tests/conformance/expr.prim.req.nested/p1-alias-parameter-list-names-run.cpp`,
+  `tests/conformance/expr.prim.req.nested/p1-member-alias-{names,two-units,pch,module}-run.cpp`,
   `tests/conformance/expr.prim.req.nested/p1-alias-known-argument{,-two-units}-run.cpp`,
   `p1-member-template-signature-run.cpp` and
   `tests/mangle/nested_requirement_signature.cpp` (names equal clang's).

@@ -4645,7 +4645,9 @@ impl Substituter<'_, '_, '_> {
             }
             DeclKind::TypeAliasTemplate => {
                 let mark = self.sema.begin_member_alias();
+                let outer = std::mem::replace(&mut self.in_member_alias, true);
                 let alias = self.member_template(m);
+                self.in_member_alias = outer;
                 self.sema.end_member_alias(mark);
                 alias?
             }

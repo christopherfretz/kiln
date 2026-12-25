@@ -17402,7 +17402,7 @@ impl Sema<'_, '_> {
     }
 
     /// Default-deny predicate for non-templated records (WP-4996 design §5).
-    fn non_templated_record(&self, rec: DeclId) -> bool {
+    pub(crate) fn non_templated_record(&self, rec: DeclId) -> bool {
         let ast = &self.ast;
         let Some(def) = ast.definition(rec) else { return false };
         let mut cur = Some(def);

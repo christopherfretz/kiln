@@ -25,8 +25,14 @@ template <class T> constexpr bool body() {
 }
 static_assert(body<X>());
 
-// Left as its pattern while `M2<X>` is instantiated, decided with `int`.
+// The right operand is skipped while `M2<X>` is instantiated.
 template <class T> struct M2 {
   template <class U> using A = B<requires { requires Yes<T> || (sizeof(typename K<U>::type) > 0); }>;
 };
 M2<X>::A<int> a;
+
+// Left as its pattern while `M3<X>` is instantiated, decided with `int`.
+template <class T> struct M3 {
+  template <class U> using A = B<requires { requires Yes<U> && K<T>::n > 0; }>;
+};
+M3<X>::A<int> b;

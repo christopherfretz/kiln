@@ -4,6 +4,7 @@
 //! requires-expressions ([`requires`]) and subsumption ([`subsume`]).
 
 pub mod normal;
+mod plain;
 pub mod requires;
 pub mod sat;
 mod sat_cache;

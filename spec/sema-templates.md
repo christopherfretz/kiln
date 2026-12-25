@@ -9227,7 +9227,26 @@ whose head the notes name. It evaluates:
     && (sizeof(Bad<T>) > sizeof(U)); }> g(U);` in `M<T>`: `M<X>` is rejected
     when `Bad<X>` is an error, by clang too; GCC accepts); one that does not
     substitute waits. An alias template named there is not part of the
-    signature. WP-5771,
+    signature. The member alias templates of a class that is instantiated
+    are the other exception (`Substituter::in_member_alias`, WP-6495): the
+    requirement is substituted operand by operand with the class's
+    arguments. An operand that is skipped is left out with its operator; the
+    rest is not decided before the alias's own arguments are known
+    (`Substituter::is_rest_of_alias`), also when it names no parameter any
+    more, because the alias's type shows it in mangled names. An operand
+    behind one that names a kept parameter may still be skipped, so it is
+    substituted, and not evaluated, only when that instantiates nothing
+    whatever the program did before (`Substituter::substitutes_plainly`):
+    `sizeof` or `alignof` of a parameter whose argument is a builtin type, a
+    pointer or a class that is no specialization nor in one; a call without
+    arguments of `f<T>`, `f` a function template with type parameters only,
+    without function parameters, constraint, dependent exception
+    specification or `consteval` and with an arithmetic result type; the
+    built-in operators over these. Every other requirement waits as a whole,
+    also one with `sizeof` of a class that is incomplete where the class
+    template is instantiated: its name is not the one a unit gives that sees
+    the class complete there.
+    `expr.prim.req.nested/p1-member-alias-*.cpp`. WP-5771,
     `expr.prim.req.nested/p1-skipped-operand*.cpp`,
     `expr.prim.req.nested/p1-left-operand-not-bool.cpp`,
     `written_refs/nested-requirement-skipped-operand{,-member}.cpp`.
