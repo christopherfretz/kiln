@@ -545,7 +545,9 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// its token-less twin).
 /// Version 393 (WP-5674) adds the skipped fields `InstState::arg_uses_left`
 /// and `InstState::dependent_cast`; the bytes are those of version 392.
-pub(crate) const FORMAT_VERSION: u32 = 393;
+/// Version 409 (WP-5941) carries where a module unit's private module fragment
+/// begins (`UnitInfo::private_from`).
+pub(crate) const FORMAT_VERSION: u32 = 409;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

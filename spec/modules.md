@@ -239,7 +239,8 @@ tests it.
 ## 5. Ownership and visibility
 
 `ModuleTable` (kiln_ast) holds the units (`UnitInfo`: kind, module name,
-partition, imports, exported imports) and the owner of every declaration as
+partition, imports, exported imports, where its private module fragment
+begins) and the owner of every declaration as
 change points `(first DeclId, Owner)`: `Owner { unit, purview, exported }`.
 Sema pushes a change point when the current owner changes (unit begin/end,
 module declaration, private fragment, export begin/end), so the owner of a
@@ -264,7 +265,13 @@ qualified and class-scope name lookup), by ADL, and by redeclaration lookup:
    through `export import` ([module.import]/7), and a unit of module `M`
    importing another unit of `M` also imports what that unit imports;
 5. `O.unit` is a header unit: visible;
-6. `D` in the purview and exported, or in the purview and `C` is a unit of
+6. `D` in the private module fragment of `O.unit`
+   (`UnitInfo::in_private_fragment`): not visible ([module.reach]/3); so the
+   importer calls `f` without a default argument that a redeclaration there
+   adds; a class member's default argument is not filtered in a direct call
+   `B().m(0)`, as in clang
+   (`module.reach/private-fragment-default-argument-run.cpp`, WP-5941);
+7. `D` in the purview and exported, or in the purview and `C` is a unit of
    the same named module: visible; otherwise (the GMF of an imported unit,
    non-exported purview declarations of another module) not visible.
 

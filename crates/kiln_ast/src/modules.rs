@@ -54,6 +54,18 @@ pub struct UnitInfo {
     /// Declaration id ranges `[lo, hi)` of other units this unit saw again
     /// in its own text (spec/modules.md §6): visible as if declared here.
     pub merged: Vec<(u32, u32)>,
+    /// The first declaration id of the unit's private module fragment, which
+    /// extends to the unit's end ([module.private.frag]/1; WP-5941).
+    pub private_from: Option<u32>,
+}
+
+impl UnitInfo {
+    /// Whether `d`, a declaration of this unit, is in its private module
+    /// fragment, which no other unit reaches ([module.reach]/3).
+    #[inline]
+    pub fn in_private_fragment(&self, d: DeclId) -> bool {
+        self.private_from.is_some_and(|from| from <= d.index())
+    }
 }
 
 /// The owner of a declaration.
@@ -335,7 +347,7 @@ impl crate::Ast {
         if !info.kind.is_named() {
             return true;
         }
-        if !o.purview {
+        if !o.purview || info.in_private_fragment(d) {
             return false;
         }
         o.exported || same.get(u).copied().unwrap_or(false) || self.entity_is_exported(d)
