@@ -313,7 +313,9 @@ impl<'a> Layouter<'a> {
     /// `_Atomic`, and bases).
     fn deps(&self, first: DeclId) -> Vec<DeclId> {
         let ast = self.ast;
-        let Some(def) = ast.definition(first) else { return Vec::new() };
+        // The parts of a class whose layout is asked, which the caller notes:
+        // its own list has these.
+        let Some(def) = ast.definition_unaudited(first) else { return Vec::new() };
         let mut out = Vec::new();
         for f in props::fields(ast, def) {
             let mut v = props::strip_arrays(ast, f.ty);

@@ -762,7 +762,8 @@ impl Sema<'_, '_> {
             return;
         }
         'bases: for b in graph::direct_bases(&self.ast, class) {
-            let Some(def) = self.ast.definition(b.class) else { continue };
+            // For the text of a warning only.
+            let Some(def) = self.ast.definition_unaudited(b.class) else { continue };
             let mut found = false;
             let mut here: Vec<DeclId> = Vec::new();
             for x in self.ast.lookup_local(def, name).iter() {

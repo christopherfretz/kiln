@@ -1738,6 +1738,8 @@ impl Substituter<'_, '_, '_> {
     /// "Not covered yet").
     pub(crate) fn other_redecls(&self, d: DeclId, skip: &[DeclId]) -> Vec<DeclId> {
         let ast = &self.sema.ast;
+        // Compares scopes.
+        let _quiet = kiln_ast::ast::audit_quiet();
         let semantic_context =
             |ctx: Option<DeclId>| ctx.map(|c| ast.primary_context(ast.redecl_context(c)));
         let ctx = semantic_context(ast.decls.get(d).ctx());

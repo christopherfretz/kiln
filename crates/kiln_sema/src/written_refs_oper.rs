@@ -2628,7 +2628,9 @@ impl Sema<'_, '_> {
     /// class of operand `o` ([over.match.oper]/3.1: a complete class type
     /// or one being defined).
     fn written_member_searched(&self, o: ExprId) -> bool {
-        self.ast.types.as_record(self.ety(o)).is_some_and(|c| self.ast.definition(c).is_some())
+        // For the row; the lookup itself notes the class.
+        let class = self.ast.types.as_record(self.ety(o));
+        class.is_some_and(|c| self.ast.definition_unaudited(c).is_some())
     }
 
     /// The operator of the dependent operator expression `x` (an entry's

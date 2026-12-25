@@ -3065,6 +3065,7 @@ impl Sema<'_, '_> {
         {
             return MemberTemplateSpecFriend::NoMatch;
         }
+        self.note_class_read(class);
         let Some(def) = self.ast.definition(class) else {
             return MemberTemplateSpecFriend::NoMatch;
         };

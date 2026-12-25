@@ -391,7 +391,7 @@ fn effective_ctx(ast: &Ast, d: DeclId) -> Option<DeclId> {
     if matches!(ast.decls.get(d).kind(), DeclKind::CXXRecord | DeclKind::Enum)
         && ast.described_template(d).is_none()
         && ast.spec_info(d).is_none()
-        && let Some(def) = ast.definition(d)
+        && let Some(def) = ast.definition_unaudited(d)
     {
         return ast.decls.get(def).ctx();
     }

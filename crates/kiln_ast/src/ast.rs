@@ -2555,6 +2555,7 @@ impl Ast {
     /// selected at the end of the class definition: the first not marked
     /// [`crate::decl::FnSpec::not_selected`] (before selection, or when
     /// it failed, the first declared).
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn destructor(&self, record: DeclId) -> Option<DeclId> {
         let ty = self.decls.get(record).ty()?;
         let name = self.names.find_destructor(self.types.canonical(ty).ty())?;

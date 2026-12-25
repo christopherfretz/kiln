@@ -553,7 +553,7 @@ impl Sema<'_, '_> {
             Nns::Namespace { ns, .. } | Nns::NamespaceAlias { ns, .. } => Some(ns),
             Nns::Type { ty, .. } => {
                 let r = t.as_record(ty).or_else(|| t.as_enum(ty))?;
-                Some(self.ast.definition(r).unwrap_or(r))
+                Some(self.ast.definition_unaudited(r).unwrap_or(r))
             }
             _ => None,
         }

@@ -3011,6 +3011,8 @@ impl Oven {
             t = elem;
         }
         let TyKind::Record { decl, union, .. } = self.types.kind(t) else { return Ok(()) };
+        // Not a read of its own, as in `record_bits`.
+        let _quiet = kiln_ast::ast::audit_quiet();
         let def = ast.definition(decl).unwrap_or(decl);
         let bits = ast.decls.record(def).map(|x| x.defn).unwrap_or_default();
         if bits.contains(kiln_ast::decl::DefinitionBits::TRIVIAL_DTOR)

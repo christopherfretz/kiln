@@ -2331,6 +2331,7 @@ impl Sema<'_, '_> {
         level: u32,
     ) -> Option<Tdk> {
         let TypeView::Record(r) = self.ast.types.canonical_view(a) else { return None };
+        self.note_class_read(r);
         if self.ast.definition(r).is_none()
             && (self.ast.spec_info(r).is_some() || self.ast.instantiated_from(r).is_some())
         {

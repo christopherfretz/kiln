@@ -1343,7 +1343,8 @@ impl Sema<'_, '_> {
     /// is not a re-keying (keys stay as they were).
     fn take_spec_class_key(&mut self, spec: DeclId, keyword: TagKeyword) {
         let tag = Self::tag_kind_of(keyword);
-        if self.ast.definition(spec).is_none()
+        // The declaration's own class, being declared.
+        if self.ast.definition_unaudited(spec).is_none()
             && let Some(r) = self.ast.decls.record(spec)
             && r.tag != tag
             && (r.tag == TagKind::Union) == (tag == TagKind::Union)

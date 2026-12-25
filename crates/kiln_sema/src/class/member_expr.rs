@@ -3610,7 +3610,8 @@ impl Sema<'_, '_> {
         let bt = self.ety(base);
         let obj_ty = if arrow { self.ast.types.pointee(bt).unwrap_or(bt) } else { bt };
         let obj_class = self.ast.types.as_record(obj_ty)?;
-        let obj_class = self.ast.definition(obj_class).unwrap_or(obj_class);
+        // Which class it is; a conversion to a base notes it.
+        let obj_class = self.ast.definition_unaudited(obj_class).unwrap_or(obj_class);
         let declaring = self.declaring_class(m)?;
         let fty = self.ast.decls.get(m).ty().unwrap_or(QualType::ERROR);
         let (mq, rq) =

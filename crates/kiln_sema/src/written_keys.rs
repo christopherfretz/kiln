@@ -10183,6 +10183,7 @@ impl Sema<'_, '_> {
     /// holder is charged.
     #[cfg(debug_assertions)]
     fn audit_trait_reads(&mut self, reads: &[DeclId], log: Vec<DeclId>, loc: Loc) {
+        let _quiet = kiln_ast::ast::audit_quiet();
         let mut closure: FxHashSet<DeclId> = FxHashSet::default();
         let mut work: Vec<DeclId> = reads.to_vec();
         while let Some(c) = work.pop() {
@@ -13484,7 +13485,8 @@ impl Sema<'_, '_> {
         is_tmpl
             && self
                 .ast
-                .definition(first)
+                // Decides a charge, not an answer.
+                .definition_unaudited(first)
                 .and_then(|d| self.ast.decls.record(d))
                 .is_some_and(|rec| rec.defn.contains(DefinitionBits::POLYMORPHIC))
     }
@@ -14298,7 +14300,8 @@ impl Sema<'_, '_> {
         let mut classes = vec![r];
         let mut seen = FxHashSet::default();
         while let Some(c) = classes.pop() {
-            let Some(def) = ast.definition(c) else { continue };
+            // The body that makes the object reads its class.
+            let Some(def) = ast.definition_unaudited(c) else { continue };
             if !seen.insert(ast.first(def))
                 || !ast
                     .decls
@@ -14706,6 +14709,8 @@ impl Sema<'_, '_> {
     /// The destructor of the class of type `ty` (an array's element class).
     fn class_destructor(&self, ty: QualType) -> Option<DeclId> {
         let r = self.subobject_class(self.ast.types.canonical(ty))?;
+        // The walk for misses: the body that has the object reads the class.
+        let _quiet = kiln_ast::ast::audit_quiet();
         self.ast.definition(r).and_then(|d| self.ast.destructor(d))
     }
 
@@ -15159,7 +15164,8 @@ impl Sema<'_, '_> {
                 if self.extent_bit(ast.first(d)) {
                     return false;
                 }
-                let Some(def) = ast.definition(d) else { return false };
+                // Decides a charge, not an answer.
+                let Some(def) = ast.definition_unaudited(d) else { return false };
                 if !seen.insert(def) {
                     return true;
                 }
@@ -17423,7 +17429,8 @@ impl Sema<'_, '_> {
                     let Some(k_rec) = ast.types.as_record(ast.types.canonical(k_ty)) else {
                         return false;
                     };
-                    if let Some(k_def) = ast.definition(k_rec) {
+                    // Decides a charge, not an answer.
+                    if let Some(k_def) = ast.definition_unaudited(k_rec) {
                         for mem in ast.members(k_def) {
                             if ast.decls.get(mem).name() == target_name
                                 && !self.addr_target_is_fixed(mem, k_rec)
@@ -18470,6 +18477,8 @@ impl Sema<'_, '_> {
         out: &mut Vec<SubstDelegation>,
     ) -> Result<(), ()> {
         let ast = &self.ast;
+        // Finds the keys to rely on, not an answer of the program.
+        let _quiet = kiln_ast::ast::audit_quiet();
         if !visited.insert(ast.first(class)) {
             return Ok(());
         }

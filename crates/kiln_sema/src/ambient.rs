@@ -809,7 +809,7 @@ impl Sema<'_, '_> {
         if !self.ast.decl_extents.is_on() {
             return;
         }
-        let def = self.ast.definition(decl).unwrap_or(decl);
+        let def = self.ast.definition_unaudited(decl).unwrap_or(decl);
         let mut tr = self.ambient.answers.borrow_mut();
         tr.frames.push(ReaderFrame::Explicit {
             decl: def,

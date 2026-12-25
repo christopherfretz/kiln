@@ -13323,7 +13323,8 @@ impl Sema<'_, '_> {
                     }
                     return p;
                 } else if use_ == TagUse::Definition {
-                    if self.ast.definition(p).is_some() {
+                    // The declaration's own class, being declared.
+                    if self.ast.definition_unaudited(p).is_some() {
                         // Diagnosed as the specialization already
                         // (`respecialized`): no further redefinition error.
                         if self
@@ -19494,8 +19495,9 @@ impl Sema<'_, '_> {
                 // [expr.prim.id.qual]/1, [temp.inst]/3: a member class of
                 // a class template specialization named before `::` is
                 // instantiated (`O<int>::M::N`).
+                // The lookup in the class that follows notes it, not this.
                 if require_complete
-                    && self.ast.definition(d).is_none()
+                    && self.ast.definition_unaudited(d).is_none()
                     && self.ast.instantiated_from(d).is_some()
                 {
                     let poi = self.nns_poi(loc);
@@ -19504,7 +19506,7 @@ impl Sema<'_, '_> {
                     let poi = self.nns_poi_peek(loc);
                     self.sess_reach_class_decl(d, poi);
                 }
-                Some(self.ast.definition(d).unwrap_or(d))
+                Some(self.ast.definition_unaudited(d).unwrap_or(d))
             }
             // A dependent `using typename B<T>::x;` member nests like a
             // template parameter (`x::value`, WP-179).

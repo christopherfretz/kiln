@@ -373,7 +373,8 @@ pub(crate) fn is_literal_type(ast: &kiln_ast::Ast, q: QualType) -> bool {
         t = e;
     }
     let TypeView::Record(r) = ast.types.canonical_view(t) else { return true };
-    ast.definition(r).and_then(|d| ast.decls.record(d)).is_none_or(|x| {
+    // The type of a variable or parameter, whose declaration reads the class.
+    ast.definition_unaudited(r).and_then(|d| ast.decls.record(d)).is_none_or(|x| {
         !x.defn.contains(kiln_ast::decl::DefinitionBits::COMPLETE)
             || x.defn.contains(kiln_ast::decl::DefinitionBits::LITERAL)
     })
@@ -9436,6 +9437,7 @@ fn is_invalid_record(ast: &kiln_ast::Ast, mut q: QualType) -> bool {
     }
     ast.types
         .as_record(q)
-        .and_then(|r| ast.definition(r))
+        // Only a unit with an error has one, and it has no record to rely on.
+        .and_then(|r| ast.definition_unaudited(r))
         .is_some_and(|d| ast.decls.get(d).has(kiln_ast::decl::DeclFlags::INVALID))
 }

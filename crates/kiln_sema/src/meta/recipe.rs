@@ -215,7 +215,9 @@ impl Sema<'_, '_> {
         self.ast
             .types
             .as_record(t)
-            .and_then(|d| self.ast.definition(d))
+            // Asked once a unit, for the parameters of the constructor of
+            // `std::meta::exception`: a known gap (spec/ast.md §18.14.11).
+            .and_then(|d| self.ast.definition_unaudited(d))
             .is_some_and(|d| self.ast.destructor(d).is_none_or(|x| self.fn_spec(x).is_trivial()))
     }
 

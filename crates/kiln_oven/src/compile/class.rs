@@ -289,6 +289,8 @@ impl Compiler<'_> {
         }
         let TyKind::Record { decl, union, .. } = self.kind(t) else { return None };
         let ast = self.b.ast();
+        // Not a read of its own, as in `record_bits`.
+        let _quiet = kiln_ast::ast::audit_quiet();
         let bits = record_bits(ast, decl);
         if bits.contains(DefinitionBits::TRIVIAL_DTOR)
             || (union && bits.contains(DefinitionBits::ANONYMOUS))

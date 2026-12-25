@@ -3987,7 +3987,9 @@ impl Substituter<'_, '_, '_> {
                         return Ok(ExpandedMemberFound::None);
                     };
                     let inst_u_owner = self.resolve_using_owner(u_owner, loc)?;
-                    let inst_u_def = self.sema.ast.definition(inst_u_owner).unwrap_or(inst_u_owner);
+                    // Which class it is; the lookup of the member notes it.
+                    let inst_u_def =
+                        self.sema.ast.definition_unaudited(inst_u_owner).unwrap_or(inst_u_owner);
                     if self.sema.ast.first(inst_u_def) == self.sema.ast.first(u_owner) {
                         if naming.is_none() {
                             naming = Some(inst_u_def);

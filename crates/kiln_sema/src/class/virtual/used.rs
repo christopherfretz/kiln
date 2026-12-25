@@ -89,7 +89,8 @@ impl Sema<'_, '_> {
     /// it).
     pub(crate) fn mark_key_function_vtable_used(&mut self, f: DeclId) {
         let Some(class) = self.ast.decls.get(f).ctx() else { return };
-        let Some(def) = self.ast.definition(class) else { return };
+        // For the emission of the vtable only.
+        let Some(def) = self.ast.definition_unaudited(class) else { return };
         let Some(&k) = self.ast.decls.cold.key_function.get(def) else { return };
         if self.ast.first(k) == self.ast.first(f) {
             let loc = self.ast.decls.get(f).loc();

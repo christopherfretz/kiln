@@ -600,7 +600,9 @@ impl Compiler<'_> {
             t = elem;
         }
         let TyKind::Record { decl, .. } = self.kind(t) else { return None };
+        let quiet = kiln_ast::ast::audit_quiet();
         let d = self.ast().destructor(decl)?;
+        drop(quiet);
         if self.b.is_nothrow(d, self.o) {
             return None;
         }
@@ -617,13 +619,20 @@ impl Compiler<'_> {
     pub(super) fn virtual_dtor(&mut self, ty: OTy) -> Option<DeclId> {
         let TyKind::Record { decl, .. } = self.kind(ty) else { return None };
         let ast = self.ast();
+        // Not a read of its own, as in `record_bits`.
+        let _quiet = kiln_ast::ast::audit_quiet();
         let d = ast.destructor(decl)?;
         ast.decls.function(ast.first(d)).is_some_and(|f| f.spec.is_virtual()).then_some(d)
     }
 }
 
 pub(super) fn record_bits(ast: &Ast, r: DeclId) -> DefinitionBits {
-    let def = ast.definition(r).unwrap_or(r);
+    // Not a read of its own (spec/ast.md §18.14.11): the object is declared
+    // or created in the body that is compiled, or by the expression that is
+    // evaluated, and the list of that holder has the class. Noted here it
+    // would be on the list of the first evaluation only, which compiles the
+    // function for all.
+    let def = ast.definition_unaudited(r).unwrap_or(r);
     ast.decls.record(def).map(|x| x.defn).unwrap_or_default()
 }
 
