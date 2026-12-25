@@ -5881,17 +5881,7 @@ impl Substituter<'_, '_, '_> {
         // (`const long &r = {i};`, `const A &r{i, 2};`): the reference is
         // initialized from the list again ([dcl.init.list]/3.10).
         if pk == ExprKind::InitListExpr && self.materialized(init) {
-            let mut l = self.init_list(peeled)?;
-            if self.binds_element(peeled) {
-                let (lbrace, rbrace) = (l.lbrace, l.rbrace);
-                let value = InitValue::List(l);
-                l = InitList {
-                    items: vec![InitItem { designator: Vec::new(), value }],
-                    lbrace,
-                    rbrace,
-                };
-            }
-            return Ok(Some(Initializer::List(l)));
+            return Ok(Some(Initializer::List(self.reference_list(peeled)?)));
         }
         // A list whose elements bind temporaries is under its
         // full-expression (`T a[] = {{1}}` with `T(const int&)`).
@@ -5960,6 +5950,19 @@ impl Substituter<'_, '_, '_> {
             init = ex.operand(init);
         }
         ex.get(init).kind() == ExprKind::MaterializeTemporaryExpr
+    }
+
+    /// The written list of a reference whose pattern has a temporary made
+    /// from the list `peeled`. `const int &r = {{i}};` gets the braces back
+    /// that its `InitListExpr` does not keep ([`Self::binds_element`]).
+    fn reference_list(&mut self, peeled: ExprId) -> SubstResult<InitList> {
+        let l = self.init_list(peeled)?;
+        if !self.binds_element(peeled) {
+            return Ok(l);
+        }
+        let (lbrace, rbrace) = (l.lbrace, l.rbrace);
+        let value = InitValue::List(l);
+        Ok(InitList { items: vec![InitItem { designator: Vec::new(), value }], lbrace, rbrace })
     }
 
     /// Whether a reference initialized from `{x}`, `x` the element of the
