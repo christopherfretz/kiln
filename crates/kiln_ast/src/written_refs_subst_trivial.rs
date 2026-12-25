@@ -13,7 +13,7 @@
 #[path = "written_refs_subst_closed.rs"]
 mod closed;
 
-use super::super::selcov::names_member_template;
+use super::super::selcov::{names_member_template, names_variable_template};
 use super::SubstDelegation;
 use crate::Ast;
 use crate::decl::{DeclFlags, DeclKind, TemplLink};
@@ -74,7 +74,11 @@ pub(super) fn constraints_can_select(
     if work.is_empty() {
         return named != Named::Read;
     }
-    if args.have_open(Open::Enumeration) {
+    // Which specialization of a variable template is chosen has no record
+    // (WP-6079).
+    if args.have_open(Open::Enumeration)
+        || names_variable_template(ast, &work) && args.have_open(Open::AnyClass)
+    {
         return true;
     }
     let mut seen = 0;
@@ -211,6 +215,21 @@ impl<'a> Arguments<'a> {
     }
 }
 
+/// Whether a parameter of the requires-expression `e` has a class that a
+/// template has a say in as its type, or an array of one or a pointer to one,
+/// also behind a reference. A reference to a class asks nothing of it.
+fn has_open_parameter(ast: &Ast, e: ExprId, args: &Arguments) -> bool {
+    ast.requires_of(e).is_none_or(|data| {
+        ast.lists.iter::<DeclId>(data.params).filter_map(|p| ast.decls.get(p).ty()).any(|t| {
+            let to = match ast.types.view(ast.types.canonical(t).ty()) {
+                TypeView::LValueRef(to) | TypeView::RValueRef(to) => ast.types.element(to),
+                _ => Some(t),
+            };
+            to.is_some_and(|to| known(ast, to, args).is_open())
+        })
+    })
+}
+
 /// Whether `e` itself, its operands aside, can make a token-less selection
 /// that depends on the template arguments `args`.
 fn expr_can_select(ast: &Ast, e: ExprId, args: &Arguments, named: Named) -> bool {
@@ -222,9 +241,13 @@ fn expr_can_select(ast: &Ast, e: ExprId, args: &Arguments, named: Named) -> bool
         ExprKind::LambdaExpr | ExprKind::StmtExpr => true,
         // What it asks of a class reads the definition, and the key keeps an
         // edge to each definition it read. The specializations of a member
-        // template of the argument have no edge.
+        // template of the argument have no edge, and a check that would have
+        // no key at all has nowhere to keep one: whether a class is abstract
+        // decides whether a parameter can have its type.
         ExprKind::RequiresExpr => {
-            names_member_template(ast, e) && args.have_open(Open::AnyClass)
+            named == Named::Selects && has_open_parameter(ast, e, args)
+                || names_member_template(ast, e) && args.have_open(Open::AnyClass)
+                || args.have_open(Open::MemberTemplate)
         }
         _ if !n.is_instantiation_dependent() => names_unclosed(ast, e),
         _ if named == Named::Read => false,
@@ -242,9 +265,14 @@ fn expr_can_select(ast: &Ast, e: ExprId, args: &Arguments, named: Named) -> bool
         | ExprKind::ConstantExpr
         | ExprKind::ImplicitCastExpr
         | ExprKind::PackExpansionExpr
-        | ExprKind::CXXNoexceptExpr
-        // A class has one destructor, and the key has an edge to the class.
-        | ExprKind::CXXPseudoDestructorExpr => false,
+        | ExprKind::CXXNoexceptExpr => false,
+        // Without a row the check would have no key for an edge to the class.
+        ExprKind::CXXPseudoDestructorExpr => {
+            let (object, _, destroyed) = ex.pseudo_destructor(e);
+            [destroyed, ex.get(object).ty()]
+                .into_iter()
+                .any(|t| known(ast, t, args) < Known::OpenPointer)
+        }
         // Between operands of known type an operator, a conditional and a
         // cast are the built-in ones. So is a cast of a number or a pointer
         // to a number, and one to a reference to the operand's own type
@@ -638,6 +666,9 @@ enum Open {
     Enumeration,
     /// Also a class written outside templates that a template has a say in.
     AnyClass,
+    /// A class written outside templates with a member function template
+    /// ([`closed::has_member_template`]).
+    MemberTemplate,
 }
 
 /// Whether a type that one of `args` is made of is `open`.
@@ -661,7 +692,13 @@ fn type_open(ast: &Ast, mut t: QualType, open: Open, depth: u32) -> bool {
     for _ in 0..64 {
         t = match ast.types.view(ast.types.canonical(t).ty()) {
             TypeView::Builtin(_) | TypeView::BitInt { .. } => return false,
+            TypeView::Enum(_) if open == Open::MemberTemplate => return false,
             TypeView::Enum(d) => return !closed::enumeration_closed(ast, d),
+            TypeView::Record(d)
+                if open == Open::MemberTemplate && written_outside_templates(ast, d) =>
+            {
+                return closed::has_member_template(ast, d);
+            }
             TypeView::Record(d) if open == Open::AnyClass && written_outside_templates(ast, d) => {
                 return !closed::closed(ast, t, Need::All);
             }

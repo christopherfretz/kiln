@@ -675,11 +675,21 @@ impl InstantiationStack {
         if f.kind.is_satisfaction_check() {
             self.checks += 1;
         }
+        #[cfg(debug_assertions)]
+        if crate::written_keys::is_on_demand_frame_kind(f.kind) {
+            kiln_ast::trait_read_audit::open_on_demand(self.frames.len());
+        }
         self.frames.push(f);
     }
 
     pub(crate) fn pop(&mut self) -> Option<InstFrame> {
         let f = self.frames.pop()?;
+        #[cfg(debug_assertions)]
+        if crate::written_keys::is_on_demand_frame_kind(f.kind) {
+            let _ = kiln_ast::trait_read_audit::close_holder(
+                kiln_ast::trait_read_audit::Holder::OnDemand(self.frames.len()),
+            );
+        }
         if !f.kind.is_instantiation() {
             self.non_inst -= 1;
         }

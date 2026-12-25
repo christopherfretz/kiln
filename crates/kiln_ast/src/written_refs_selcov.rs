@@ -14,7 +14,7 @@ mod evidence;
 pub(super) mod instantiation;
 #[path = "written_refs_selcov_req.rs"]
 mod requires;
-pub(super) use requires::names_member_template;
+pub(super) use requires::{names_member_template, names_variable_template};
 
 use std::fmt::Write as _;
 

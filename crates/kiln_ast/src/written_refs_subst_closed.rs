@@ -15,7 +15,8 @@ use super::written_outside_templates;
 use crate::Ast;
 use crate::attr::AttrKind;
 use crate::decl::{
-    DeclFlags, DeclKind, DefinitionBits, FieldData, FriendTarget, ParamData, VarPlaceholder,
+    ConstexprKind, DeclFlags, DeclKind, Defaulted, DefinitionBits, FieldData, FriendTarget,
+    ParamData, VarPlaceholder,
 };
 use crate::expr::ExprKind;
 use crate::ids::{AttrId, DeclId, ExprId, NnsId, QualType};
@@ -41,6 +42,59 @@ pub(super) enum Need {
 pub(super) fn closed(ast: &Ast, t: QualType, need: Need) -> bool {
     let mut walk = Walk { ast, seen: FxHashSet::default(), types: vec![(t, need)], exprs: vec![] };
     walk.run()
+}
+
+/// Whether class `d`, written outside templates, one of its bases or a class
+/// that a member of it has or returns has a member function template whose
+/// body a constant expression or a type can ask for. An explicit
+/// specialization can give it another body through a name that a template
+/// chooses, and where the choice is another class nothing says so (WP-5143).
+/// That of a closure type cannot be specialized.
+pub(super) fn has_member_template(ast: &Ast, d: DeclId) -> bool {
+    let types = &ast.types;
+    let mut seen: FxHashSet<DeclId> = FxHashSet::default();
+    let mut work = vec![d];
+    let record = |mut t: QualType| {
+        while let Some(x) = types.pointee(t).or_else(|| types.element(t)) {
+            t = x;
+        }
+        match types.view(types.canonical(t).ty()) {
+            TypeView::Record(d) => Some(d),
+            _ => None,
+        }
+    };
+    while let Some(d) = work.pop() {
+        let first = ast.first(d);
+        if !written_outside_templates(ast, first)
+            || ast.closure_lambda(first).is_some()
+            || !seen.insert(first)
+        {
+            continue;
+        }
+        if seen.len() > MAX_STEPS {
+            return true;
+        }
+        let Some(d) = ast.definition_unaudited(first) else { continue };
+        work.extend(ast.decls.bases(d, &ast.lists).filter_map(|b| record(b.ty)));
+        for m in ast.own_members(d) {
+            let pattern = ast.template_info(m).and_then(|t| t.pattern);
+            let of = pattern.unwrap_or(m);
+            if let Some(f) = ast.decls.function(of) {
+                if pattern.is_some()
+                    && (f.spec.constexpr_kind() != ConstexprKind::None || f.spec.return_deduced())
+                {
+                    return true;
+                }
+                let proto = ast.decls.get(of).ty().and_then(|t| types.proto(t));
+                work.extend(proto.and_then(|p| record(p.ret())));
+            } else if ast.decls.record(of).is_some() {
+                work.push(of);
+            } else {
+                work.extend(ast.decls.get(of).ty().and_then(record));
+            }
+        }
+    }
+    false
 }
 
 /// Whether the underlying type of enumeration `e` is closed. `e` itself can
@@ -344,13 +398,25 @@ impl Walk<'_> {
 
     /// Whether `f` is a function, and what is written on it is closed. That of
     /// a template is not, nor a type deduced from what `return` gives: a
-    /// template can choose the statement, or its operand.
+    /// template can choose the statement, or its operand. A `constexpr`
+    /// function without a body can get one through a name that a template
+    /// chooses.
     fn function_of(&mut self, f: DeclId) -> bool {
         let ast = self.ast;
         // A default argument can come with a later declaration.
         for f in ast.redecls_of(f) {
             let Some(data) = ast.decls.function(f) else { return false };
             if data.spec.return_deduced() {
+                return false;
+            }
+            // The one of a closure type is always there.
+            let closure =
+                || ast.decls.get(f).ctx().is_some_and(|c| ast.closure_lambda(c).is_some());
+            if data.spec.constexpr_kind() != ConstexprKind::None
+                && !closure()
+                && data.spec.defaulted() == Defaulted::No
+                && ast.definition_unaudited(f).is_none()
+            {
                 return false;
             }
             for p in ast.lists.iter::<DeclId>(data.params) {

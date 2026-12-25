@@ -261,7 +261,10 @@ impl Sema<'_, '_> {
             None
         };
         if reads.is_some() {
-            for &(q, _) in args {
+            // Whether a class is a base of another is in the definition of the
+            // other alone.
+            let named_only = usize::from(t == TypeTrait::IsBaseOf);
+            for &(q, _) in args.iter().skip(named_only) {
                 self.note_type_read(q);
             }
         }

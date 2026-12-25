@@ -487,6 +487,7 @@ impl Sema<'_, '_> {
         }
         self.lend_oven(oven, |s| s.act_on_finish_record_definition(r, false));
         oven.note_injected_completion(self.ast.first(r));
+        self.note_injected_definition(r);
         self.ctx = saved;
         self.ambient_mut().pack = pack;
         oven.put_dms_buf(specs);

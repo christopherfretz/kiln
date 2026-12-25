@@ -3451,7 +3451,8 @@ impl Sema<'_, '_> {
                 let Some(d) = cur else { break };
                 if kiln_ast::assoc::is_class_kind(self.kind_of(d)) {
                     // The route of a row, not a read of the program.
-                    let cls = self.ast.definition_unaudited(d).unwrap_or(d);
+                    let _quiet = kiln_ast::ast::audit_quiet();
+                    let cls = self.ast.definition(d).unwrap_or(d);
                     let local = self.ast.lookup_local(cls, name);
                     if !local.is_empty() {
                         return match local.iter().find(|&s| {

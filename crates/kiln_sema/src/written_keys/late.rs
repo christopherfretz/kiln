@@ -44,7 +44,9 @@
 //! its own ([`Sema::class_definition_waits`]) is charged as a reader of any
 //! other fact is.
 
-use kiln_ast::decl::{DeclFlags, DeclKind, DefinitionBits};
+use kiln_ast::decl::{ConstexprKind, DeclFlags, DeclKind, Defaulted, DefinitionBits};
+use kiln_ast::templates::SpecKind;
+use kiln_ast::types::{TypeFlags, TypeView};
 use kiln_ast::written_refs::{ClassReader, SubstDelegation, SubstKeyId, SubstKind};
 use kiln_ast::{ArgListId, DeclId};
 use kiln_source::fx::{FxHashMap, FxHashSet};
@@ -86,8 +88,9 @@ pub(crate) enum LateEdge {
     /// A class that had no definition when it was read: reached when it has
     /// one at the end of the unit (WP-5834).
     Undefined(DeclId),
-    /// A read of a class that a module image has no name for: always reached
-    /// (WP-5834).
+    /// A read that no name in the table stands for: of a class that a module
+    /// image has no name for, or of one without a definition that no template
+    /// gives one. Always reached (WP-5834).
     Unnamed,
 }
 
@@ -623,7 +626,12 @@ impl Sema<'_, '_> {
     /// §18.14.11, WP-5834): it keeps an edge to it. Which classes need a
     /// record is decided at the end of the unit
     /// ([`WrittenRefs::class_needs_record`]). `requested`: the read is the
-    /// request that defines it.
+    /// request that defines it. One made while the class is instantiated
+    /// comes before the definition; any other one has tried, so a class
+    /// without a definition stays undefined for this reader. That counts for
+    /// a class that no template defines, whether or not the unit defines it
+    /// later: nothing here says where its definition is, and a template can
+    /// choose it (`struct GMO::N {};`).
     pub(super) fn late_class_read(&self, d: DeclId, requested: bool) {
         if self.kind_of(d) != DeclKind::CXXRecord {
             return;
@@ -640,11 +648,16 @@ impl Sema<'_, '_> {
             return;
         }
         let Some(def) = self.ast.definition_unaudited(first) else {
-            self.late_read_edge(if requested {
-                LateEdge::Class(first)
-            } else {
-                LateEdge::Undefined(first)
-            });
+            let being_made = || self.key_scopes.extents.iter().any(|e| e.entity == first);
+            // The definition of a closure type is where its expression is.
+            if requested && being_made() || self.ast.closure_lambda(first).is_some() {
+                self.late_read_edge(LateEdge::Class(first));
+                return;
+            }
+            self.late_read_edge(LateEdge::Undefined(first));
+            if !self.is_implicit_specialization(first) {
+                self.late_read_edge(LateEdge::Unnamed);
+            }
             return;
         };
         if self.ast.decls.get(def).has(DeclFlags::DEPENDENT_CTX) {
@@ -657,6 +670,15 @@ impl Sema<'_, '_> {
             return;
         }
         self.late_read_edge(LateEdge::Class(first));
+    }
+
+    /// Whether a template defines class `d` when it is needed: an implicit
+    /// specialization of a class template, or a member class of one.
+    fn is_implicit_specialization(&self, d: DeclId) -> bool {
+        match self.ast.spec_info(d) {
+            Some((_, s)) => s.kind != SpecKind::ExplicitSpecialization,
+            None => self.ast.instantiated_from(d).is_some(),
+        }
     }
 
     /// What the definition of class `c` (a first declaration) relies on, as
@@ -675,6 +697,9 @@ impl Sema<'_, '_> {
         if ast.decls.get(def).has(DeclFlags::INVALID)
             || !ast.decls.record(def).is_some_and(|x| x.defn.contains(DefinitionBits::COMPLETE))
         {
+            return (true, waits);
+        }
+        if self.has_open_member(def) {
             return (true, waits);
         }
         let mut node = |n: LateNode| {
@@ -710,14 +735,48 @@ impl Sema<'_, '_> {
         (false, normalized(&waits))
     }
 
+    /// Whether class `def`, written outside templates, has a member that a
+    /// constant expression or a type can ask for what this unit does not
+    /// give: the value of a constant static data member, the bound of an
+    /// array, the body of a `constexpr` function, a return type to deduce. A
+    /// definition can give it through a name that a template chooses
+    /// (`constexpr int GMO::s = 1;`), and where the choice is another class
+    /// nothing here says so (WP-5143). A member template is counted where a
+    /// check can call it (`closed::has_member_template` of `kiln_ast`).
+    fn has_open_member(&self, def: DeclId) -> bool {
+        let ast = &self.ast;
+        let closure = ast.closure_lambda(def).is_some();
+        if closure || ast.spec_info(def).is_some() || ast.instantiated_from(def).is_some() {
+            return false;
+        }
+        ast.own_members(def).any(|m| {
+            let Some(ty) = ast.decls.get(m).ty() else { return false };
+            if let Some(f) = ast.decls.function(m) {
+                let deduced = ast
+                    .types
+                    .proto(ty)
+                    .is_some_and(|p| ast.types.flags(p.ret().ty()).contains(TypeFlags::UNDEDUCED));
+                return (deduced || f.spec.constexpr_kind() != ConstexprKind::None)
+                    && f.spec.defaulted() == Defaulted::No
+                    && ast.definition(m).is_none();
+            }
+            let unbound = matches!(
+                ast.types.view(ast.types.canonical(ty).ty()),
+                TypeView::IncompleteArray(_)
+            );
+            ast.decls.var(m).is_some_and(|v| v.init.is_none())
+                && (unbound || ast.types.effective_quals(ty).is_const())
+                && ast.redecls_of(m).nth(1).is_none()
+        })
+    }
+
     /// The end of the unit (spec/ast.md §18.14.11, WP-5121): every
     /// waiting key that reaches, through its edges, the vertices and the
     /// class definitions they name, a key other than itself that is not
     /// certified (on its own account, a late charge such as a `diverged`
     /// repeat above all, through its delegations, or through its own wait)
     /// or a class definition with a miss of its own (WP-5834) is charged one
-    /// miss, as an eager reader of a set bit is; for a definition only when it
-    /// counts none yet. One pass, linear in the
+    /// miss, as an eager reader of a set bit is, when it counts none yet. One pass, linear in the
     /// keys, their delegations and the graph's edges: the keys that are
     /// not certified are found by one propagation over the reliance graph
     /// with the wait edges added, every vertex and class then learns up to
@@ -831,10 +890,10 @@ impl Sema<'_, '_> {
         for (d, id, in_class) in charged {
             let _ = self.templ.late.keys.remove(&d);
             let refs = &mut self.ast.written_refs;
-            // A key with a miss of its own is not charged once more for the
-            // class; the word goes with it all the same.
+            // A key with a miss of its own is not charged once more; the word
+            // goes with it all the same.
             let counted = refs.subst_key(id).unaccounted().is_some_and(|n| n > 0);
-            if (in_class && counted) || refs.charge_subst_late(id) && in_class {
+            if (counted || refs.charge_subst_late(id)) && in_class {
                 refs.note_missed_in_class(id);
             }
         }

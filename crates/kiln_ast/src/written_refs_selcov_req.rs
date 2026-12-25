@@ -213,6 +213,9 @@ struct ReqWalk<'a> {
     kids: Vec<ExprId>,
     /// A member template of a dependent class was named with its arguments.
     member_template: bool,
+    /// A specialization of a variable template that depends on the arguments
+    /// was named.
+    variable_template: bool,
 }
 
 impl<'a> ReqWalk<'a> {
@@ -229,6 +232,7 @@ impl<'a> ReqWalk<'a> {
             type_stack: Vec::new(),
             kids: Vec::new(),
             member_template: false,
+            variable_template: false,
         }
     }
 
@@ -550,6 +554,12 @@ impl<'a> ReqWalk<'a> {
                         self.walk_args(args);
                     }
                 }
+            }
+            // A template-id with dependent arguments.
+            ExprKind::UnresolvedLookupExpr => {
+                let mut decls = ast.unresolved_decls(e).into_iter();
+                self.variable_template |=
+                    decls.any(|d| ast.decls.get(d).kind() == DeclKind::VarTemplate);
             }
             ExprKind::DependentScopeDeclRefExpr => {
                 if let Some(q) = NnsId::from_raw(n.a()) {
@@ -980,6 +990,15 @@ pub(in crate::written_refs) fn names_member_template(ast: &Ast, e: ExprId) -> bo
     walk.walk_requires(rd);
     walk.drain();
     walk.member_template
+}
+
+/// Whether one of `exprs` names a specialization of a variable template that
+/// depends on the template arguments, in a type as well.
+pub(in crate::written_refs) fn names_variable_template(ast: &Ast, exprs: &[ExprId]) -> bool {
+    let mut walk = ReqWalk::new(ast);
+    exprs.iter().for_each(|&e| walk.push_expr(e));
+    walk.drain();
+    walk.variable_template
 }
 
 /// Per-entry bitmap: whether dependent entry `id` lies inside a

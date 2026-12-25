@@ -17207,7 +17207,10 @@ impl Sema<'_, '_> {
     /// class definitions of a single specialized class definition `def`
     /// (without borrowing `classify_memo`).
     fn scan_spec_member_def(&self, def: DeclId) -> (Vec<(Symbol, NameClass)>, Vec<DeclId>, bool) {
-        let (entries, has_undef_enum) = self.scan_record_direct_members(def);
+        // An index over all specializations, made for the first name that asks:
+        // what is being written there reads none of them.
+        let (entries, has_undef_enum) =
+            self.with_reads_muted(|| self.scan_record_direct_members(def));
         let has_dep = self.has_dependent_bases(def) || has_undef_enum;
         let mut bases = Vec::new();
         if !has_dep {

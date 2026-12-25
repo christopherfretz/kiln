@@ -3054,8 +3054,13 @@ impl Sema<'_, '_> {
         let len = self.inst.stack.frames.len();
         if let Some(frame) = self.inst.stack.frames.last_mut() {
             frame.key_scope = id.0 + 1;
-            self.key_scopes.scopes[id.0 as usize].frame =
-                u32::try_from(len - 1).unwrap_or(u32::MAX);
+            let scope = &mut self.key_scopes.scopes[id.0 as usize];
+            scope.frame = u32::try_from(len - 1).unwrap_or(u32::MAX);
+            #[cfg(debug_assertions)]
+            kiln_ast::trait_read_audit::suspend_holder(
+                kiln_ast::trait_read_audit::Holder::Key(scope.serial),
+                false,
+            );
         }
     }
 
@@ -3069,6 +3074,11 @@ impl Sema<'_, '_> {
             f.key_scope = 0;
         }
         scope.frame = u32::MAX;
+        #[cfg(debug_assertions)]
+        kiln_ast::trait_read_audit::suspend_holder(
+            kiln_ast::trait_read_audit::Holder::Key(scope.serial),
+            true,
+        );
     }
 
     /// Whether scope `id` has recorded any row, delegation, or miss so far.
@@ -8777,6 +8787,17 @@ impl Sema<'_, '_> {
         new
     }
 
+    /// `define_aggregate` has just defined class `r` (spec/ast.md §18.14.11,
+    /// WP-5834): what its members were computed from is read by the
+    /// evaluation, and nothing that the class holds leads there. So the
+    /// definition has a miss of its own, which counts for every key that
+    /// reads the class.
+    pub(crate) fn note_injected_definition(&mut self, r: DeclId) {
+        if self.records_written_refs() && self.ast.written_refs.subst_keys_on() {
+            self.insert_extent_miss(self.ast.first(r));
+        }
+    }
+
     /// Drops every `Clean` operand walk (`Missed` entries stay true): a
     /// class of a `Clean` entry's closure, which has a `Clean` entry of its
     /// own, entered `extent_miss` or became pending (WP-5121).
@@ -10041,8 +10062,7 @@ impl Sema<'_, '_> {
         self.push_trait_read(d);
     }
 
-    /// [`Self::note_class_read`] for a completion that is requested: the
-    /// class gets its definition now, if it ever does.
+    /// [`Self::note_class_read`] for a completion that is requested.
     fn note_completion_read(&self, d: DeclId) {
         if self.class_reads_noted() {
             self.late_class_read(d, true);
@@ -19119,6 +19139,8 @@ impl Sema<'_, '_> {
         if seen.len() > 64 || self.extent_bit(first) {
             return false;
         }
+        // The definition decides that the value counts nothing.
+        self.note_class_read(first);
         let Some(def) = ast.definition(first) else { return true };
         let templated = ast.spec_info(first).is_some() || ast.instantiated_from(first).is_some();
         if templated

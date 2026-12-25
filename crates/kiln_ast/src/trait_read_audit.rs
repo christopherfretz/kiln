@@ -39,6 +39,13 @@ struct Audit {
     holders: Vec<HolderReads>,
 }
 
+impl Audit {
+    /// The holder that what is read now belongs to.
+    fn holder(&mut self) -> Option<&mut HolderReads> {
+        self.holders.iter_mut().rfind(|h| !h.suspended)
+    }
+}
+
 thread_local! {
     static AUDIT: RefCell<Audit> = RefCell::new(Audit::default());
 }
@@ -54,7 +61,7 @@ pub(crate) fn note(d: DeclId, at: &'static Location<'static>) {
         if !a.marks.is_empty() && !a.suppressed {
             a.log.push(d);
         }
-        if let Some(h) = a.holders.last_mut() {
+        if let Some(h) = a.holder() {
             let _ = h.lookups.entry(d).or_insert(at);
         }
     });
@@ -64,9 +71,18 @@ pub(crate) fn note(d: DeclId, at: &'static Location<'static>) {
 /// it did so first (spec/ast.md §18.14.11, WP-5834).
 pub type Lookups = BTreeMap<DeclId, &'static Location<'static>>;
 
-/// What names a holder of written-reference reads: whether it is a key's scope
-/// (or else an extent), and its serial number.
-pub type Holder = (bool, u32);
+/// What names a holder of written-reference reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Holder {
+    /// A key's scope, by its serial number.
+    Key(u32),
+    /// The extent of a declaration, by its serial number.
+    Extent(u32),
+    /// The definition of a function or a variable made on demand, by the depth
+    /// of its frame. Until an extent or a scope of its own opens it keeps no
+    /// record, and what it reads is not the holder's around it (rule X2).
+    OnDemand(usize),
+}
 
 /// What a holder did while it was the innermost one.
 #[derive(Debug, Default)]
@@ -77,19 +93,42 @@ pub struct HolderReads {
     pub gated: BTreeSet<DeclId>,
     /// The entity an extent belongs to (a first declaration).
     pub entity: Option<DeclId>,
-    holder: Holder,
+    holder: Option<Holder>,
+    /// The scope is not on the instantiation stack now ([`suspend_holder`]).
+    suspended: bool,
 }
 
 /// Holder `holder` opens: the lookups from here on are its own.
 pub fn open_holder(holder: Holder, entity: Option<DeclId>) {
-    let opened = HolderReads { entity, holder, ..HolderReads::default() };
+    let opened = HolderReads { entity, holder: Some(holder), ..HolderReads::default() };
     AUDIT.with(|a| a.borrow_mut().holders.push(opened));
+}
+
+/// An on-demand definition starts in the frame at `depth`; nothing to keep
+/// when no holder is open around it.
+pub fn open_on_demand(depth: usize) {
+    if AUDIT.with(|a| !a.borrow().holders.is_empty()) {
+        open_holder(Holder::OnDemand(depth), None);
+    }
+}
+
+/// Takes holder `holder` off the instantiation stack (`true`) or puts it back.
+/// A deduction's scope is on it for each step that substitutes; what the steps
+/// between read (the conversion of a call's argument) is no part of its key,
+/// which does not name the arguments, and belongs to the holder around it.
+pub fn suspend_holder(holder: Holder, off: bool) {
+    AUDIT.with(|a| {
+        let mut a = a.borrow_mut();
+        if let Some(h) = a.holders.iter_mut().rfind(|h| h.holder == Some(holder)) {
+            h.suspended = off;
+        }
+    });
 }
 
 /// A read of class `first` (a first declaration) passed the gate.
 pub fn note_gate(first: DeclId) {
     AUDIT.with(|a| {
-        if let Some(h) = a.borrow_mut().holders.last_mut() {
+        if let Some(h) = a.borrow_mut().holder() {
             let _ = h.gated.insert(first);
         }
     });
@@ -99,7 +138,7 @@ pub fn note_gate(first: DeclId) {
 pub fn close_holder(holder: Holder) -> HolderReads {
     AUDIT.with(|a| {
         let mut a = a.borrow_mut();
-        let at = a.holders.iter().rposition(|x| x.holder == holder);
+        let at = a.holders.iter().rposition(|x| x.holder == Some(holder));
         at.map(|i| a.holders.remove(i)).unwrap_or_default()
     })
 }
@@ -107,7 +146,7 @@ pub fn close_holder(holder: Holder) -> HolderReads {
 /// Hands `reads` to the innermost open holder.
 pub fn pass_to_holder(reads: HolderReads) {
     AUDIT.with(|a| {
-        if let Some(to) = a.borrow_mut().holders.last_mut() {
+        if let Some(to) = a.borrow_mut().holder() {
             to.gated.extend(reads.gated);
             for (d, at) in reads.lookups {
                 let _ = to.lookups.entry(d).or_insert(at);

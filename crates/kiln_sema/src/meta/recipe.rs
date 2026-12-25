@@ -124,6 +124,7 @@ impl Sema<'_, '_> {
     /// A string view of `elem` characters: `q` must hold a pointer to
     /// (const) `elem` (the Oven checks the rest of the layout).
     fn string_shape(&self, q: QualType, elem: QualType) -> Result<Option<Shape>, String> {
+        self.note_type_read(q);
         if self.holds_char_ptr(q, elem) {
             Ok(Some(Shape::Str))
         } else {
@@ -132,9 +133,12 @@ impl Sema<'_, '_> {
     }
 
     /// Whether class `q` has a direct non-static data member of type
-    /// pointer to (cv) `elem`.
+    /// pointer to (cv) `elem`. The caller notes the read of `q`; the
+    /// parameters of the constructor of `std::meta::exception` are the known
+    /// gap at [`Self::by_value_trivial`].
     fn holds_char_ptr(&self, q: QualType, elem: QualType) -> bool {
-        let Some(d) = self.ast.types.as_record(q).and_then(|d| self.ast.definition(d)) else {
+        let Some(d) = self.ast.types.as_record(q).and_then(|d| self.ast.definition_unaudited(d))
+        else {
             return false;
         };
         self.ast.members(d).any(|m| {

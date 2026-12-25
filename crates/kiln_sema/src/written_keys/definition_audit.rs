@@ -14,7 +14,7 @@
 use std::cell::OnceCell;
 use std::collections::BTreeSet;
 
-use kiln_ast::decl::{DeclFlags, DeclKind};
+use kiln_ast::decl::{DeclFlags, DeclKind, DefinitionBits};
 use kiln_ast::ids::DeclId;
 use kiln_ast::trait_read_audit as audit;
 use kiln_ast::written_refs::{ClassReader, SubstKeyId};
@@ -46,7 +46,7 @@ impl Sema<'_, '_> {
         if self.key_scopes.verified_inst_patterns.is_some()
             && let Some(s) = self.key_scopes.scopes.last()
         {
-            audit::open_holder((true, s.serial), None);
+            audit::open_holder(audit::Holder::Key(s.serial), None);
         }
     }
 
@@ -54,13 +54,13 @@ impl Sema<'_, '_> {
     /// around it.
     pub(super) fn audit_extent_opens(&self, serial: u32, entity: DeclId) {
         if self.key_scopes.verified_inst_patterns.is_some() {
-            audit::open_holder((false, serial), Some(entity));
+            audit::open_holder(audit::Holder::Extent(serial), Some(entity));
         }
     }
 
     /// Extent `serial` closed.
     pub(super) fn audit_extent_closes(&mut self, serial: u32) {
-        let reads = audit::close_holder((false, serial));
+        let reads = audit::close_holder(audit::Holder::Extent(serial));
         // What a namespace's extent reads belongs to the declarations in it.
         if let Some(entity) = reads.entity
             && !matches!(
@@ -79,7 +79,7 @@ impl Sema<'_, '_> {
     /// the holder around it.
     pub(super) fn audit_key_closes(&mut self, serial: u32, key: Option<SubstKeyId>) {
         let _quiet = kiln_ast::ast::audit_quiet();
-        let reads = audit::close_holder((true, serial));
+        let reads = audit::close_holder(audit::Holder::Key(serial));
         let Some(key) = key else {
             audit::pass_to_holder(reads);
             return;
@@ -131,14 +131,15 @@ impl Sema<'_, '_> {
 
     /// The classes that the record of `reader` leads to: those on the lists
     /// of the reader and of the keys it relies on, those that the rows name or
-    /// name a member of, and those of the declarations that the rows name. A
+    /// name a member of, and those of the declarations that the rows name. The
+    /// rows of a key's template are among them. A
     /// class that a row alone leads to counts without a miss of its own only:
     /// the row shows another definition, but charges nobody.
     fn led_to(
         &self,
         reader: Reader,
         gated: &BTreeSet<DeclId>,
-        rows: &FxHashMap<DeclId, Vec<DeclId>>,
+        rows: &FxHashMap<Loc, Vec<DeclId>>,
     ) -> FxHashSet<DeclId> {
         /// How many readers one search looks at.
         const MAX_READERS: usize = 20_000;
@@ -161,6 +162,10 @@ impl Sema<'_, '_> {
                         relied.filter_map(|&d| refs.subst_delegation_key(d)).map(Reader::Key),
                     );
                     named.extend(refs.subst_rows(key).iter().filter_map(|r| r.entity));
+                    // The rows of the template say what does not depend on the
+                    // arguments.
+                    let template = refs.subst_key(key).delegation().template;
+                    work.push(Reader::Extent(self.ast.first(template)));
                 }
                 Reader::Extent(d) => {
                     for part in [
@@ -172,7 +177,9 @@ impl Sema<'_, '_> {
                         work.extend(self.matches_of(listed));
                         classes.extend(listed);
                     }
-                    named.extend(rows.get(&d).into_iter().flatten());
+                    // A specialization has the position of its pattern, whose
+                    // rows it has.
+                    named.extend(rows.get(&self.ast.decls.get(d).loc()).into_iter().flatten());
                 }
             }
             for e in named {
@@ -227,13 +234,14 @@ impl Sema<'_, '_> {
         let certified = refs.subst_certified(&self.ast);
         let mut places: BTreeSet<&str> = BTreeSet::new();
         // What the rows of each declaration name.
-        let index: OnceCell<FxHashMap<DeclId, Vec<DeclId>>> = OnceCell::new();
+        let index: OnceCell<FxHashMap<Loc, Vec<DeclId>>> = OnceCell::new();
         let rows = || {
             index.get_or_init(|| {
-                let mut index: FxHashMap<DeclId, Vec<DeclId>> = FxHashMap::default();
+                let mut index: FxHashMap<Loc, Vec<DeclId>> = FxHashMap::default();
                 for (_, r) in refs.iter() {
                     if let (Some(d), Some(e)) = (r.enclosing, r.entity) {
-                        index.entry(self.ast.first(d)).or_default().push(e);
+                        let at = self.ast.decls.get(self.ast.first(d)).loc();
+                        index.entry(at).or_default().push(e);
                     }
                 }
                 index
@@ -266,7 +274,11 @@ impl Sema<'_, '_> {
                     },
                 );
                 let undefined = if def.is_none() { " (never defined)" } else { "" };
+                // A closure is written in the declaration that has it, and no
+                // specialization of it exists.
+                let closure = def.and_then(|x| self.ast.decls.record(x));
                 if !needs_record
+                    || closure.is_some_and(|x| x.defn.contains(DefinitionBits::LAMBDA))
                     || recorded.contains(d)
                     || led_to.get_or_insert_with(|| self.led_to(reader, gated, rows())).contains(d)
                     || places.len() == MAX_REPORTS
