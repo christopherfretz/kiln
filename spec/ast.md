@@ -21624,18 +21624,26 @@ no key when it names nothing.
   the definition of a class made from a template (a specialization, or a class
   inside of one) counts one unaccounted lookup, however many such classes
   there are, when none of its rows names the class: as its entity, as the
-  class of its entity, or as the class that the name was looked up in. So with
+  class of its entity or of the using-declaration that the name found, or as
+  the class that the name was looked up in. So with
   `template<class T> struct X<T *> { int x; };` the key of `requires(T *p) {
   ++p; typename Y<T>; }` for `X<int *>` reads `unaccounted=1 cert=0`, and that
   of `requires(T &r) { r.x; }` can be certified, because `x` is a member of
-  `X<int *>`. The class counts wherever its type comes from: an argument of
-  the key, a type that the constraint forms, the type that a function named
-  there returns (`sizeof(f(q))`). It counts whether this request completes it
-  or it was complete before, in the same file, a precompiled header or a
-  module. The `partial:` key of the partial specialization that the class was
-  made from does not stand for it: it reads the same with and without a
-  definition. A key that has another unaccounted lookup counts none for this;
-  the skipped places of a failed key (§18.14.15) count beside it.
+  `X<int *>`. There is a fourth way, for argument-dependent lookup only: the
+  row of the call lists the classes that the lookup read under `adl-cls=`, and
+  what the lookup itself completes does not count. So with
+  `template<class T> struct Q {};` the key of `requires(T *p) { gv(p); }` for
+  `Q<X>` reads `unaccounted=0 cert=1` although a friend `gv` in `Q` changes the
+  answer, and its row, `'gv' -> (unresolved)`, has `Q` under `adl-cls=`. This
+  does not stand for what another operation asks: `++p` beside `gv(p)` counts.
+  The class counts wherever its type comes from: an argument of the key, a
+  type that the constraint forms, the type that a function named there returns
+  (`sizeof(f(q))`). It counts whether this request completes it or it was
+  complete before, in the same file, a precompiled header or a module. The
+  `partial:` key of the partial specialization that the class was made from
+  does not stand for it: it reads the same with and without a definition. A
+  key that has another unaccounted lookup counts none for this; the skipped
+  places of a failed key (§18.14.15) count beside it.
   A default template argument that deduction fills counts for its caller.
   An operand of a built-in trait counts when the trait needs its definition:
   `D` of `__is_base_of(B, D)` does and `B` does not, also where `B` is complete
@@ -21661,15 +21669,19 @@ no key when it names nothing.
   traits that only read the form of a type. A trait that is not on this list
   counts it: with `struct Rf { const Q<X> &m; };` a `template<> struct Q<X> {
   Q(int); }` changes `__is_constructible(Rf, int)`. A specialization that only
-  stands behind a pointer is not read, and an operand that is a pointer to a
-  class only when another operand is made of a different class: converting
-  `D *` to `D *` needs no definition. An enumeration, and a form inside of the
+  stands behind a pointer is not read, although an answer can depend on it
+  ("Open" below), and an operand that is a pointer to a class only when another
+  operand is made of a different class: converting `D *` to `D *` needs no
+  definition. An enumeration, and a form inside of the
   class, that is not closed in another way (point 1 to 7 of the next item;
   `nullptr` and braces around closed expressions are closed here) counts. This
   is read from the written definition, not when the class is
   completed, so it does not matter whether another key, a plain question or an
-  object completed the class before. The other operations record what they find
-  in a base or a member.
+  object completed the class before. The other operations (a cast, `new`, a
+  conversion and so on) do not read an ordinary class like this and record no
+  row for what they find in a base or a member of it. A `Satisfaction` key
+  counts such a class, an `Alias` or `PartialMatch` key can miss it ("Open"
+  below).
   A constraint of a member counts its own class when it names another member of
   it, as in `template<class T> struct C { using own = typename Tr<T>::type; C()
   requires D<own>; };`: the key has no row for `own` or `Tr<T>::type`, and a
@@ -21687,13 +21699,36 @@ no key when it names nothing.
     template parameter (WP-5834). A `sizeof(X<T *>)` in the signature is
     counted, as a value;
   - a class that the definition of another class, a variable or a function body
-    completes (WP-5834). For a trait this is a known error, also where the
-    class stands in the initializer of a variable template or of a static data
-    member, in a default template argument, in a base clause or in the return
-    type of a called function template: the alias `int[var<T> ? 1 : 2]` over
+    completes (WP-5834; the forms under "Open" are not part of it). For a
+    trait this is a known error, also where the class stands in the initializer
+    of a variable template or of a static data member, in a default template
+    argument, in a base clause or in the return type of a called function
+    template: the alias `int[var<T> ? 1 : 2]` over
     `template<class T> constexpr bool var = __is_empty(Q<T>);` is certified,
     and a specialization of `Q` changes it;
   - a class written outside templates itself, unless the next item counts it.
+
+  Open (WP-6758): in these forms an `Alias` or `PartialMatch` key is certified
+  although a specialization changes the answer and no row names it. No
+  certificate of such a key can be trusted there yet. A `Satisfaction` key
+  counts them. `Q` is `template<class T> struct Q {};` where nothing else is
+  said:
+  - an operation that is no trait reads a specialization that is a base or a
+    member of an ordinary class. With `struct B {};`,
+    `template<class T> struct Q : B {};` and `struct D : Q<X> {};` the alias
+    over `sizeof(static_cast<B *>(static_cast<T *>(nullptr)))` is certified for
+    `D`, and a `template<> struct Q<X> {};` makes the cast fail. `new T` for
+    `struct M { Q<X> m; };` is another one;
+  - a trait reads a specialization behind a pointer in the declaration of a
+    member. With `struct Mid : Q<X> {};` and
+    `struct S { operator Mid *() const; };` the answer of
+    `__is_convertible(S, Far *)` depends on whether `Q<X>` is derived from
+    `Far`;
+  - a trait reads the parameter types of a function operand. With
+    `struct Mid : Q<X> { using Q<X>::Q; };` the answer of
+    `__is_invocable(void (*)(Mid), int)` depends on the constructors of `Q<X>`;
+  - a lambda has a parameter by value. `sizeof([](T) {})` for `Q<X>` fails when
+    `Q<X>` is only declared.
 
   Counted although no specialization changes the answer, so that a right
   certificate is lost: a trait that reads functions, in an alias or a base
@@ -21716,6 +21751,11 @@ no key when it names nothing.
     with `struct E { Q<int> d() const; };` (WP-6486);
   - a class with a constrained constructor template: `Al<Y, T *>` with
     `struct Y { template<class T> requires C<T> Y(T *); };` (WP-6486);
+  - a class with a class type in a member that names a constant template
+    argument, also behind a pointer, in a typedef or in a friend declaration:
+    `Al<S, int>` with `template<int> struct Tm {};` and
+    `struct S { S(Tm<1> *); };`. With a type as the argument
+    (`S(Tc<X> *)`) the key keeps its certificate;
   - any class at all in a unit with a reflection, there also a trait that reads
     the layout (WP-6098).
 
