@@ -1214,6 +1214,8 @@ template <class... T> using First = typename FirstOf<T...>::type;
 template <bool N, class U> using LB = typename Inj<U>::type;
 template <int N, class U> using LI = typename Inj<U>::type;
 template <class T, class U = Y> using LD = typename Inj<U>::type;
+template <class T, class U = T> using LT = typename Inj<U>::type;
+template <class T, class U = Inj<Y>> using LV = typename Inj<typename U::type>::type;
 template <class T, class... U> using LP = typename Inj<T>::type;
 template <bool N, class... U> using LQ = typename Inj<First<U...>>::type;
 ";
@@ -1225,6 +1227,9 @@ template <bool N, class... U> using LQ = typename Inj<First<U...>>::type;
         ("greater", "LB<(sizeof(T) > 2), int>", "unknown"),
         ("call", "LI<int(sizeof(T)), int>", "unknown"),
         ("default", "LD<T>", "unknown"),
+        ("default_class", "LV<T>", "unknown"),
+        ("default_parameter", "LT<T>", WORD),
+        ("default_parameter_no", "LT<int>", "unknown"),
         ("less_parameter", "LB<(sizeof(T) < 2), T>", WORD),
         ("default_written", "LD<T, T *>", WORD),
         ("empty_pack", "LP<T>", WORD),

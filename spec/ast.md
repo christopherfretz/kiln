@@ -25535,7 +25535,8 @@ never given for `&&` inside one atomic constraint, and not for an operand with
 a fold, with a part that depends on no parameter, or written by a macro. An
 alias template is replaced where the operand is written, so an argument of it
 that names no parameter is such a part, and so is a default argument of it that
-is used there. Four names that depend on no parameter are allowed in the
+is used there, unless it is another parameter of the alias (`class U = T`). Four
+names that depend on no parameter are allowed in the
 operand, because naming them instantiates nothing: a variable of a builtin type
 or of a class that is no template specialization (a function object), a
 parameter of a requires-expression of a builtin type or a pointer to one, an

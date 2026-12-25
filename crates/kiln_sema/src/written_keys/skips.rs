@@ -432,8 +432,8 @@ impl Sema<'_, '_> {
     /// Behind a false `&&` (`conjunct`) five more names are fine: a concept
     /// without an argument list (the constraint of a requirement's type), an
     /// alias template of a dependent type with a parameter in each of its
-    /// arguments and no default argument in use, a variable of a type that is
-    /// no specialization, a function parameter (of a requires-expression) of
+    /// arguments and no default argument in use but another parameter of the
+    /// alias, a variable of a type that is no specialization, a function parameter (of a requires-expression) of
     /// a builtin type or a pointer to one, and a complete enumeration that no
     /// template surrounds, with its enumerators.
     fn only_dependent_names(&self, region: DeclId, range: Span, conjunct: bool) -> bool {
@@ -1501,15 +1501,26 @@ impl Sema<'_, '_> {
         true
     }
 
-    /// Whether `written` arguments leave no parameter of template `d` to its
-    /// default argument, which can name a class of its own.
+    /// Whether `written` arguments leave no parameter of template `d` to a
+    /// default argument that can name a class of its own: any but another
+    /// parameter of `d` (`class U = T`).
     fn fills_parameters(&self, d: DeclId, written: usize) -> bool {
         let ast = &self.ast;
         let Some(info) = ast.template_info(d) else { return false };
         let params: Vec<DeclId> =
             ast.lists.iter(ast.templates.param_list(info.params).params).collect();
-        let pack = params.last().and_then(|&p| ast.template_parm(p)).is_some_and(|p| p.pack);
-        written + usize::from(pack) >= params.len()
+        params.iter().skip(written).all(|&p| {
+            let Some(own) = ast.template_parm(p) else { return false };
+            own.pack
+                || self.template_default(p).is_some_and(|def| match def.view() {
+                    ArgView::Type(t) => matches!(
+                        ast.types.view(ast.types.canonical(t).ty()),
+                        TypeView::CanonTemplateTypeParm { depth, pack: false, .. }
+                            if depth == u32::from(own.depth)
+                    ),
+                    _ => false,
+                })
+        })
     }
 
     /// Whether part `part` (of the parameter `index`) of function template
