@@ -18,6 +18,7 @@
 
 mod scratch;
 
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -575,6 +576,9 @@ template <class T, int> struct Step { typename T::next m; };
 template <class T> struct Step<T, 2> { using none = void; };
 ";
 
+/// The type of a member of the class that attempt `n` made.
+type MemberOf = fn(usize) -> String;
+
 /// The class of the first attempt can be incomplete, so that it has no
 /// members, and the classes with one name can come from different partial
 /// specializations. A member of each has one name too: the table's check
@@ -584,7 +588,7 @@ fn members_of_classes_with_one_name_have_one_name() {
     const ORDERS: [[usize; 3]; 6] =
         [[1, 2, 3], [1, 3, 2], [2, 1, 3], [2, 3, 1], [3, 1, 2], [3, 2, 1]];
     let dir = scratch("attempt-names-members");
-    let forms: [(&str, &str, fn(usize) -> String); 4] = [
+    let forms: [(&str, &str, MemberOf); 4] = [
         ("incomplete", "char y[sizeof(Tr<T> *)];", |n| format!("typename Tr<L<{n}>>::In")),
         ("template", "char y[sizeof(Tr<T> *)];", |n| {
             format!("typename Tr<L<{n}>>::template Mt<int>")
@@ -602,7 +606,8 @@ fn members_of_classes_with_one_name_have_one_name() {
         let mut text = THREE_ATTEMPTS.replace("@FIRST@", first);
         for &n in *order {
             let member = member(n);
-            text += &format!("static_assert(sizeof(k(static_cast<{member} *>(nullptr))) == 1);\n");
+            writeln!(text, "static_assert(sizeof(k(static_cast<{member} *>(nullptr))) == 1);")
+                .unwrap();
         }
         let id = format!("{form}-{order:?}{level}").replace([' ', '[', ']', ','], "");
         std::fs::write(dir.join(format!("{id}.cpp")), text).unwrap();
