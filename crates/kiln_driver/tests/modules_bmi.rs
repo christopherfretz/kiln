@@ -2252,7 +2252,7 @@ fn kind2_older_image_replays_capsule() {
 /// not initialized in its class template as a constant ([temp.dep.constexpr]/2
 /// makes it value-dependent). Only a PCH and a declaration image store
 /// expressions. The identity line of a PCH refuses an older one
-/// (`old_constant_concept_arguments_replay` in pch_snapshot.rs), and here
+/// (`old_constant_concept_arguments_replay` in `pch_snapshot.rs`), and here
 /// the image's number does; a module file without an image holds the source
 /// and constant results only, so the importer forms every expression.
 #[test]
