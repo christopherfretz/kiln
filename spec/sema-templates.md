@@ -5397,8 +5397,8 @@ here because the GCC cases reaching them are template tests:
   whatever the form is. It counts in the forms to which clang gives a
   dependent type (`is_open_over_pointer`): a binary, comma or compound
   assignment operator, a conditional operator, a call and `&e` (`k ==
-  nullptr`, `*(k + 0)`, `**&k`, `k ? 0 : 0`). A form that is on no list
-  keeps the definition's `N`. What is read from it has a type of its own
+  nullptr`, `*(k + 0)`, `**&k`, `k ? 0 : 0`), and in the value of
+  `sizeof(k)`. A form that is on no list keeps the definition's `N`. What is read from it has a type of its own
   (`Walk::built_in`):
   - `*e` is the element: settled for `int k[sizeof(h.z)]` (`*k`, `(*k)++`,
     `*({ k; })`; `**k` and `*k[0]` with `int k[2][sizeof(h.z)]`), not for

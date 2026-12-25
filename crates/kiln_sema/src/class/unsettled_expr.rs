@@ -64,9 +64,9 @@ struct Written {
 
 /// Whether an expression of `kind` is unsettled over an array, a pointer or a
 /// function whose bound, pointee or parameters are not known: `k + 0`, `k ==
-/// p`, `(0, k)`, `z ? k : k`, `f(k)`, `&k`. Every form that is not here, nor
-/// has an arm of its own in [`Walk::expr`], is settled over one, as clang's
-/// `!k` is.
+/// p`, `(0, k)`, `z ? k : k`, `f(k)`, `&k`, and the value of `sizeof(k)`.
+/// Every form that is not here, nor has an arm of its own in [`Walk::expr`],
+/// is settled over one, as clang's `!k` is.
 fn is_open_over_pointer(kind: ExprKind) -> bool {
     matches!(
         kind,
@@ -78,6 +78,7 @@ fn is_open_over_pointer(kind: ExprKind) -> bool {
             | ExprKind::CXXMemberCallExpr
             | ExprKind::CXXOperatorCallExpr
             | ExprKind::UnaryOperator
+            | ExprKind::UnaryExprOrTypeTraitExpr
     )
 }
 
@@ -853,7 +854,9 @@ impl<'a, 's, 'd> Walk<'a, 's, 'd> {
             ExprKind::ImplicitCastExpr
                 if matches!(
                     x.cast_kind(n),
-                    CastKind::LValueToRValue | CastKind::ArrayToPointerDecay
+                    CastKind::LValueToRValue
+                        | CastKind::ArrayToPointerDecay
+                        | CastKind::FunctionToPointerDecay
                 ) && self.points(x.operand(n)) =>
             {
                 self.started(|w| w.built_in(x.operand(n), Some(Use::Decay), Asked::Type))

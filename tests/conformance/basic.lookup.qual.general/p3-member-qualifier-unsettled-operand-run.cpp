@@ -7,7 +7,7 @@
 // GCC has not every form; it keeps the definition's: 4 (docs/status/deviations.md, WP-6021).
 //@ expect: run
 //@ std: c++20
-//@ stdout: 197 rows
+//@ stdout: 199 rows
 extern "C" int printf(const char *, ...);
 namespace std { class type_info; }
 void *operator new(decltype(sizeof 0), void *p) noexcept { return p; }
@@ -188,6 +188,8 @@ template <class U, class V = U *> using Dp = V;
   R(given_by_default, k, Td<__typeof__(h.z)> k = 0)                                            \
   R(given_order, k, Tr<Snd, __typeof__(h.z), int> k = 0)                                       \
   R(given_template, k, Ty<Tt, Id, __typeof__(h.z)> k = 0)                                      \
+  R(array_sizeof, j[0], int k[sizeof(h.z)] = {}; int j[sizeof(k)] = {})                           \
+  R(function_noexcept, j[0], int (&k)(__typeof__(h.z)) = gi; int j[noexcept(!k)] = {})            \
   R(array_zero_of, 0[k], int k[sizeof(h.z)] = {})                                              \
   R(array_sum, *(k + 0), int k[sizeof(h.z)] = {})                                              \
   R(array_address, *&k[0], int k[sizeof(h.z)] = {})                                            \
