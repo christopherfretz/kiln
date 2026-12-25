@@ -2267,9 +2267,9 @@ there. `Sema::is_unknown_member` then decides from its scope:
   type-dependent (`M<decltype(sizeof(Q))>`, `Sema::only_known_decltypes`):
   unknown where the arguments of a member class template are to be deduced
   and it has a constraint. Otherwise the name stays a type, and the
-  instantiation refuses it where it finds a template of another class than
-  the qualifier names, with a constraint on the enclosing arguments
-  (`Substituter::placeholder_template_name`). This split is no rule of the
+  instantiation refuses it where it finds a constrained template of another
+  class than the qualifier names (`Sema::placeholder_of_other_class`,
+  below). This split is no rule of the
   standard. The deduction uses the class with the pattern's argument,
   `M<Q>` in place of `M<unsigned long>` (WP-6539): the type can be wrong, a
   specialization of `M<unsigned long>` is not seen, and a constraint would
@@ -2295,16 +2295,18 @@ needs no `typename` ([temp.res.general]/4). With a constrained `G` it was
 rejected before, because the constraint was checked at the wrong level. It
 still is where the class is another than the one with the pattern's
 arguments that the deduction uses (`static inline M<Q *>::G g = x;`,
-WP-6539): `Substituter::placeholder_template_name` looks the name up in
-the substituted qualifier and refuses a template that is not the one found
-there and has a constraint on the enclosing arguments
-(`Sema::constrains_enclosing_args`). One constrained on its own arguments
-alone is accepted as before, like an unconstrained one: the class can be
-the wrong one.
+WP-6539): the deduction (`Sema::placeholder_of_other_class`) looks the
+name up in the substituted qualifier and refuses a constrained template that
+is not the one found there, also where both would give the same value. It
+deduces for the one found, only to choose the error: that deduction's own
+where it fails, else `sema_ctad_other_class_unsupported` (kiln's own text).
+In an immediate context either is a substitution failure. An unconstrained
+template is accepted as before, and its class can be the wrong one.
 Tests: `temp.res.general/member-class-template-without-typename*.cpp`;
 `-unseen-run.cpp` pins the declaration, `-size-unconstrained-run.cpp` the
-wrong type (WP-6539); `member-class-template-declaration-other-class.cpp`
-the refused member declaration.
+wrong type (WP-6539); `member-class-template-declaration-other-class*.cpp`
+the refused member declaration, `-declaration-ill-formed.cpp` the other
+errors.
 
 A member access the pattern resolved into the current instantiation
 (`l.base()` with `l` a `const C&`, in a friend's trailing `decltype`

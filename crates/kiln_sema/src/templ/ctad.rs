@@ -2200,6 +2200,49 @@ impl Sema<'_, '_> {
         self.deduce_ctad_from(declared, args, braced, how, None, loc)
     }
 
+    /// The placeholder for the class template that `name`, instantiated to
+    /// the constrained member template `tmpl`, does name, where that is
+    /// another one, and its spelling. Substitution gives the pattern's
+    /// template with the new arguments, not the member of the class the
+    /// qualifier names (`P<Q *>::R` gives `P<Y>::R`; WP-6539, WP-6463); a
+    /// constrained one is refused rather than deduced in the wrong class
+    /// without a message. An error where the qualifier has no such template.
+    fn placeholder_of_other_class(
+        &mut self,
+        name: TemplateNameId,
+        tmpl: DeclId,
+        loc: Loc,
+    ) -> SubstResult<Option<(QualType, String)>> {
+        let TemplateName::Qualified { nns, template_kw, .. } =
+            self.ast.types.template_name_view(name)
+        else {
+            return Ok(None);
+        };
+        let ctx = self.ast.decls.get(self.ast.first(tmpl)).ctx();
+        if ctx.is_none_or(|c| self.kind_of(c) != DeclKind::CXXRecord)
+            || self.associated_constraints(tmpl).is_empty()
+        {
+            return Ok(None);
+        }
+        let Some(id) = self.ast.decls.get(tmpl).name().as_ident() else { return Ok(None) };
+        let none = MultiLevelArgs::new();
+        let mut sub = Substituter::new(self, &none);
+        if sub.nns_still_dependent(nns) {
+            return Ok(None);
+        }
+        let named = sub.member_template_named(nns, id, loc)?;
+        if self.ast.first(named) == self.ast.first(tmpl) {
+            return Ok(None);
+        }
+        let underlying = self.template_name_for(named);
+        let name =
+            self.ast.types.template_name(TemplateName::Qualified { nns, template_kw, underlying });
+        // Not the type's spelling: at level 19 that is the first one its
+        // canonical type was written with, which can be another class's.
+        let shown = format!("{}{}", self.nns_str(nns), crate::decl::sym_str(self, id));
+        Ok(Some((self.ast.types.deduced_template_specialization(name, None), shown)))
+    }
+
     /// [`Sema::deduce_ctad`] with the initializer `init` the arguments
     /// come from, for the aggregate deduction candidate.
     fn deduce_ctad_from(
@@ -2242,6 +2285,20 @@ impl Sema<'_, '_> {
             .zip(0..)
             .any(|(&a, i)| braced.get(i).and_then(Option::as_ref).is_none() && self.is_err_expr(a))
         {
+            return None;
+        }
+        if let Some((named, shown)) = self.placeholder_of_other_class(name, tmpl, loc).ok()? {
+            // Deduced for the template the placeholder names only to tell an
+            // ill-formed declaration, which gets its own error.
+            let id = if self.undeduced_ctad(named).is_none() {
+                DiagId::sema_ctad_no_viable
+            } else if self.deduce_ctad_from(named, args, braced, how, init, loc).is_some() {
+                DiagId::sema_ctad_other_class_unsupported
+            } else {
+                return None;
+            };
+            let msg = self.diag(id, loc).arg(shown);
+            self.emit(msg);
             return None;
         }
         let Some(guides) = self.ctad_guides(tmpl, init, 0, name_loc) else {

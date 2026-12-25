@@ -296,6 +296,8 @@ sema_ctad_explicit_copy_list = Error (2) "class template argument deduction for 
 sema_ctad_no_viable = Error (1) "no viable constructor or deduction guide for deduction of template arguments of '{0}'";
 sema_ctad_non_deducible_template = Error (2) "{0} {1} requires template arguments; argument deduction only allowed for class templates or alias templates";
 sema_ctad_not_allowed = Error (1) "cannot use deduced class template specialization type {0} here";
+// kiln's own: a valid placeholder it cannot deduce in the right class (WP-6539)
+sema_ctad_other_class_unsupported = Error (1) "deduction of template arguments of the constrained member template '{0}' is not supported yet; write its template arguments";
 sema_ctor_dtor_cannot_be = Error (2) "{0:constructor|destructor} cannot be declared '{1}'";
 sema_ctor_dtor_qualifier = Error (2) "'{0}' qualifier is not allowed on a {1:constructor|destructor}";
 sema_ctor_dtor_ref_qualifier = Error (2) "ref-qualifier '{0}' is not allowed on a {1:constructor|destructor}";

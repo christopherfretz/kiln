@@ -342,9 +342,10 @@ template <class T> struct G { G(T); }; };`), named without `typename`:
   and GCC reject it.
 - A member declaration needs no `typename`, so `static inline M<Q *>::G g =
   x;` in a class template is valid. kiln deduces it in the class with the
-  template's own arguments, `M<Q>` (WP-6539). With a constraint on `G` that
-  names `O` the valid program is rejected; else the type and the value can
-  be wrong, without a message. `typename` does not help; `M<Q *>::template
+  template's own arguments, `M<Q>` (WP-6539). With a constraint on `G` the
+  valid program is rejected ("... is not supported yet"), also where both
+  classes would give the same value; without one the type and the value can be
+  wrong, without a message. `typename` does not help; `M<Q *>::template
   G<Z> g = x;` does.
 - `M<decltype(n)>::G(x)` in a class template with its own `static constexpr
   int n = 1;` is valid too. kiln deduces it in the wrong class (WP-6539):
