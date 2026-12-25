@@ -165,6 +165,8 @@ char c$(...); constexpr int z$ = sizeof(c$(B{{}}, H<{elements}>{{}}));"
 /// The failed template is written nowhere: `TT` or `Q::template m` stands
 /// for it, and a good use of it is behind the text left out.
 fn sites() -> Vec<Form> {
+    const ONE: &str = "template <class> class TT";
+    const REST: &str = "(sizeof(Inj<T>) + sizeof(F<R>))";
     let ttp = |head: &str, params: &str, result: &str, call: &str| {
         format!(
             "template <{head}, class T> auto c$({params}T, int)
@@ -173,8 +175,6 @@ fn sites() -> Vec<Form> {
             if call.starts_with('<') { format!("template <{head}>") } else { String::new() }
         )
     };
-    const ONE: &str = "template <class> class TT";
-    const REST: &str = "(sizeof(Inj<T>) + sizeof(F<R>))";
     let mut out = vec![
         (
             ttp(ONE, "", &format!("sizeof(TT<T>) + {REST}"), "<F>(B{}, 1)"),
