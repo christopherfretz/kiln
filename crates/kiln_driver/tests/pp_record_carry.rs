@@ -2841,10 +2841,10 @@ fn invalid_paste_row_across_pch_snapshot_and_compat_modes() {
 
 /// `PpRecord::paste_chain` (spec/pp.md "Paste chain of a body token",
 /// WP-6405) answers the same at both compatibility levels for a macro from
-/// the file's text, a restored PCH snapshot with its record, a header unit
-/// and a named module replayed from its file. A PCH without the record has
-/// only the definitions met here, and a module read from its declaration
-/// image none: there is no `DefIx` to ask with.
+/// the file's text, a header unit and a named module replayed from its
+/// file; a restored PCH snapshot with its record has the same lists. A PCH
+/// without the record has only the definitions met here, and a module read
+/// from its declaration image none: there is no `DefIx` to ask with.
 #[test]
 fn paste_chain_across_carriers() {
     use kiln_driver::front_end::{FrontEndOptions, run_front_end};
@@ -2909,21 +2909,46 @@ fn paste_chain_across_carriers() {
                 (rows.join("|"), rec.gaps())
             })
             .unwrap();
-            assert_eq!((res.errors, res.driver_errors), (0, 0), "{level} {args:?}");
+            let errors = (res.errors, res.driver_errors);
+            assert_eq!(errors, (0, 0), "{level} {args:?}: {:?}", res.diagnostics);
             res.value.unwrap()
         };
         let none = RecordFlags::default();
         for args in [
             &["text.cpp"][..],
-            &["-include-pch", "on.pch", "-fkiln-pch-snapshot=load", "pch.cpp"],
             &["-fmodule-file=defs.pcm", "unit.cpp"],
             &["-fmodule-file=M=M.pcm", "use.cpp"],
         ] {
             assert_eq!(ask(args), (all.to_owned(), none), "{level} {args:?}");
         }
-        let (rows, gaps) = ask(&["-include-pch", "off.pch", "-fkiln-pch-snapshot=load", "pch.cpp"]);
-        assert_eq!(rows, "TWO xxxxx", "{level}");
-        assert!(gaps.contains(RecordFlags::RESTORED), "{level}: {gaps:?}");
+        // `run_front_end` takes no PCH. What the query reads, the lists of
+        // the definitions, is in the dump; kiln_pp's
+        // `paste_chain_of_a_restored_prefix` asks a restored record.
+        let lists = |pch: &str| {
+            let args = ["-std=c++20", level, "-include-pch", pch, "-fkiln-pch-snapshot=load"];
+            let o = ok(
+                &d,
+                &[&args[..], &["-fkiln-dump-pp-record", "-fsyntax-only", "pch.cpp"]].concat(),
+            );
+            let mut lists = Vec::new();
+            for row in o.stdout.lines() {
+                if !row.starts_with("def defs.h:") && !row.starts_with("def restored:") {
+                    continue;
+                }
+                let list = row.split_once(" = ").expect("a list").1;
+                lists.push(list.rsplit_once(" in i").map_or(list, |x| x.0).to_owned());
+            }
+            lists
+        };
+        let written = [
+            "kw_ ## N ## M",
+            "p # x ## y",
+            "a ## __VA_OPT__ ( b m c ) ## d",
+            "f ( a , ## __VA_ARGS__ )",
+            "q kw_ ## N",
+        ];
+        assert_eq!(lists("on.pch"), written, "{level}");
+        assert_eq!(lists("off.pch"), written[..1], "{level}");
         let (rows, gaps) = ask(&["-fkiln-bmi-image", "-fmodule-file=M=M.pcm", "use.cpp"]);
         assert_eq!(rows, "", "{level}");
         assert!(gaps.contains(RecordFlags::IMPORTED), "{level}: {gaps:?}");
