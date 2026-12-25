@@ -26562,13 +26562,13 @@ unit that reads them. An importer that already has a key keeps its own record.
 
 **Known false certificates.** In seven classes of programs a key reads
 `cert=1` although text that some supported compiler substitutes was left out
-and is in no line. Each was found with a program whose value changes from 7
-to 50 under g++ 13 and 14 (points 1 to 4), clang 19 (point 5), g++ 13
-(point 6) or the compilers that point 7 names, when a class template used only
-in that text gets a friend function, or, for the operator of point 3, when a
-class moves to another namespace, or, for the second form of point 7, when a
-default argument is added. The list is what is known. A reader that has to be right must not rely on a certificate
-for such a pattern.
+and is in no line. Each was found with a program whose value changes from 7 to
+50 under g++ 13 and 14 (points 1 to 4), clang 19 (point 5), g++ 13 (point 6)
+or the compilers that point 7 names, when a class template used only in that
+text gets a friend function, or, for the operator of point 3, when a class
+moves to another namespace, or, for the second form of point 7, when a default
+argument is added. The list is what is known. A reader that has to be right
+must not rely on a certificate for such a pattern.
 
 1. **Macro text beside a failure** (WP-6132). In a constraint, an operand that
    a macro writes, beside the one that failed, does not count:
