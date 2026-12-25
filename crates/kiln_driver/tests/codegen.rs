@@ -1465,6 +1465,104 @@ fn unmangleable_dimension_is_an_error() {
 }
 
 #[test]
+fn kept_pack_argument_without_its_own_name_is_an_error() {
+    // spec/sema-templates.md §4.10 (WP-5845, WP-6382): an alias argument over
+    // the pack `T` that is kept as written keeps its expression in the symbol
+    // of a member template with its own pack. An operand without an encoding is
+    // an error at every level. At 19, where clang names the value, so is one
+    // whose encoding drops what tells two operands apart: the text of a string
+    // literal, `__real__` or `__imag__`, the bound of an array `new`, a pack
+    // index. At 22 two overloads that differ only there silently share a symbol.
+    let d = scratch("kept_pack_argument");
+    let head = "#include <new>\n\
+        template <class...> using V = void;\n\
+        template <bool, class X, class Y> struct C { using type = Y; };\n\
+        template <class X, class Y> struct C<true, X, Y> { using type = X; };\n\
+        template <bool B, class X, class Y> using Ct = typename C<B, X, Y>::type;\n\
+        template <class Z> constexpr Z ft(Z z) { return z; }\n\
+        struct A { int x; };\n\
+        int array[2];\n\
+        template <int...> struct Il; template <class N, class... T> struct O;\n";
+    let none = [
+        ("sizeof((int[]){TRAIT, 1}) == 8", "yet mangle expression type CompoundLiteralExpr"),
+        ("__is_lvalue_expr(array[TRAIT])", "yet mangle expression type ExpressionTraitExpr"),
+        ("_Generic(0, int: SIZE == 8)", "yet mangle expression type GenericSelectionExpr"),
+        ("__builtin_choose_expr(1, SIZE == 8, 0)", "yet mangle expression type ChooseExpr"),
+        ("__builtin_bit_cast(bool, SIZE == 8)", "yet mangle expression type BuiltinBitCastExpr"),
+        ("(SIZE ?: 1) == 8", "?: operator with omitted middle operand cannot be mangled"),
+    ];
+    let lossy = [
+        ("\"ab\"[SIZE - 8] == 97", "yet mangle expression type StringLiteral"),
+        ("TRAIT && \"ca\"[0] == 97", "yet mangle expression type StringLiteral"),
+        ("__real__ (ft(SIZE) * (1.0 + 0.0i)) == 8", "yet mangle expression type UnaryOperator"),
+        ("noexcept(new (nullptr) char[SIZE])", "yet mangle expression type CXXNewExpr"),
+        (
+            "ft(SIZE) == 8 && Ns...[0] == 1",
+            "yet mangle expression type SubstNonTypeTemplateParmExpr",
+        ),
+    ];
+    for (level, forms, ok) in [
+        ("19", &none[..], false),
+        ("22", &none[..], false),
+        ("19", &lossy[..], false),
+        ("22", &lossy[..], true),
+    ] {
+        for (form, want) in forms {
+            let src = format!(
+                "{head}template <int... Ns, class... T> struct O<Il<Ns...>, T...> {{\n\
+                 template <class... U> static int g(Ct<({}), U, char>...) {{ return 1; }}\n}};\n\
+                 int main() {{ return O<Il<1, 2>, A>::g<long>(1); }}\n",
+                form.replace("TRAIT", "__is_same(V<decltype(T::x)>, void)")
+                    .replace("SIZE", "sizeof(V<decltype(T::x)> *)")
+            );
+            std::fs::write(d.join("t.cpp"), src).unwrap();
+            let o = kiln_in(
+                &d,
+                &[
+                    "-std=gnu++26",
+                    "-w",
+                    &format!("-fclang-compat={level}"),
+                    "-S",
+                    "-emit-llvm",
+                    "t.cpp",
+                ],
+            );
+            let err = text(&o.stderr);
+            assert_eq!(o.status.success(), ok, "{level} {form}: {err}");
+            if !ok {
+                let first = err.lines().next().unwrap_or_default();
+                assert!(first.starts_with("t.cpp:11:"), "{level} {form}: {err}");
+                assert!(first.contains(want), "{level} {form}: {err}");
+                assert!(err.ends_with("1 error generated.\n"), "{level} {form}: {err}");
+            }
+        }
+    }
+    // No symbol, no error: declared only, and named in an unevaluated operand.
+    let src = format!(
+        "{head}template <int... Ns, class... T> struct O<Il<Ns...>, T...> {{\n\
+         template <class... U> static char g(Ct<(\"ab\"[sizeof(V<decltype(T::x)> *) - 8] == 97), U, char>...);\n\
+         template <class... U> static int h(Ct<(\"ab\"[sizeof(V<decltype(T::x)> *) - 8] == 97), U, char>...) {{ return 1; }}\n}};\n\
+         template struct O<Il<1, 2>, A>;\n\
+         int main() {{ return sizeof(O<Il<1, 2>, A>::g<long>(1)) + sizeof(O<Il<1, 2>, A>::h<long>(1)); }}\n"
+    );
+    std::fs::write(d.join("t.cpp"), src).unwrap();
+    for level in ["19", "22"] {
+        let o = kiln_in(
+            &d,
+            &[
+                "-std=gnu++26",
+                "-w",
+                &format!("-fclang-compat={level}"),
+                "-S",
+                "-emit-llvm",
+                "t.cpp",
+            ],
+        );
+        assert!(o.status.success(), "{level}: {}", text(&o.stderr));
+    }
+}
+
+#[test]
 fn unmangleable_kinds_are_clangs_errors() {
     // spec/abi.md §8.15, WP-1736: the expression kinds clang has no
     // encoding for either are its errors, each at its location: the GNU

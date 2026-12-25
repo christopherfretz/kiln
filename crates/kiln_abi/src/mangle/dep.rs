@@ -975,6 +975,11 @@ impl Mangler<'_, '_> {
     /// in such an expression would otherwise share one name. The
     /// placeholder `XLi0EE` keeps the name well formed (spec/abi.md
     /// §8.15).
+    ///
+    /// At clang compat 19 an argument that is only instantiation-dependent
+    /// is named by its value. One that keeps its expression (WP-6382) has
+    /// no encoding when a part of it would lose what tells two such
+    /// arguments apart, as the text of a string literal.
     pub(super) fn template_arg_expr(&mut self, e: Option<ExprId>) {
         let (len, subs) = (self.out.len(), self.subs.len());
         if let Some(e) = e {
@@ -982,12 +987,20 @@ impl Mangler<'_, '_> {
                 return;
             }
             let saved_failed = self.failed.take();
+            let deps = self.ast.exprs.get(e).deps();
+            let kept = self.kept_value
+                || self.anon.compat19
+                    && deps.contains(ExprDeps::INSTANTIATION)
+                    && !deps.contains(ExprDeps::VALUE);
+            let outer = std::mem::replace(&mut self.kept_value, kept);
             let e = self.skip_transparent(e);
             let primary = self.is_primary(e);
             if !primary {
                 self.out.push('X');
             }
-            if self.expression(e) {
+            let ok = self.expression(e);
+            self.kept_value = outer;
+            if ok {
                 if !primary {
                     self.out.push('E');
                 }
@@ -1593,7 +1606,7 @@ impl Mangler<'_, '_> {
         // The element a substituted `pack...[i]` selected: clang keeps a
         // `PackIndexingExpr` and writes nothing for it (WP-1060).
         if ast.templates.pack_index_origin.contains(e) {
-            return true;
+            return !self.kept_value;
         }
         // A partially substituted `sizeof...`: `sP <template-arg>* E`
         // (clang `SizeOfPackExprClass`, `isPartiallySubstituted`).
@@ -1614,7 +1627,7 @@ impl Mangler<'_, '_> {
             // a template argument (`1SIE`, without `X…E`), dependent or
             // substituted. The Itanium ABI has no production for it yet;
             // kiln matches clang's names (spec/landed/abi/WP-1029.md).
-            ExprKind::PackIndexingExpr => {}
+            ExprKind::PackIndexingExpr => return !self.kept_value,
             // A pack of non-type arguments substituted into a pattern that
             // still names an unexpanded dependent pack (a member template
             // of a class template over `I...`, its signature naming `R<C,
@@ -1623,6 +1636,7 @@ impl Mangler<'_, '_> {
             // `_SUBSTPACK_` (`mangleExpression`,
             // `SubstNonTypeTemplateParmPackExprClass`), `X_SUBSTPACK_E` as a
             // template argument. Not a substitution candidate (WP-1214).
+            ExprKind::SubstNonTypeTemplateParmPackExpr if self.kept_value => return false,
             ExprKind::SubstNonTypeTemplateParmPackExpr => self.out.push_str("_SUBSTPACK_"),
             ExprKind::CharacterLiteral => {
                 self.out.push('L');
@@ -1654,6 +1668,7 @@ impl Mangler<'_, '_> {
             // writes a literal of the closure type. A closure in a
             // template parameter's type has no mangling number, so it is
             // clang's `$_N` (`DTclL3$_0EEE`; WP-1062).
+            ExprKind::StringLiteral if self.kept_value => return false,
             ExprKind::StringLiteral | ExprKind::LambdaExpr => {
                 self.out.push('L');
                 self.ty(n.ty());
@@ -2189,6 +2204,7 @@ impl Mangler<'_, '_> {
                 UnaryOp::LNot => "nt",
                 // clang has no operator name for these and mangles the
                 // operand alone (WP-980).
+                UnaryOp::Real | UnaryOp::Imag if self.kept_value => return false,
                 UnaryOp::Real | UnaryOp::Imag | UnaryOp::Extension => "",
                 // clang `UO_Coawait`: the operator name `aw`.
                 UnaryOp::Coawait => "aw",
@@ -2280,6 +2296,9 @@ impl Mangler<'_, '_> {
         let node = ast.exprs.get(expr);
         let x = *ast.exprs.new_extra(expr);
         let style = ast.exprs.new_init_style(expr);
+        if self.kept_value && x.array_size.is_some() {
+            return false;
+        }
         if node.has(ExprFlags::GLOBAL) {
             self.out.push_str("gs");
         }

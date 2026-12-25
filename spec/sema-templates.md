@@ -4579,21 +4579,33 @@ and the §6.2 tests.
   neither enters nor reads the cache and has no `alias:` key, also where
   another argument is dependent. The value of an argument that still
   holds an unexpanded pack is used only when every part of the expression
-  is of a form that is evaluated there (`Sema::pack_value_is_evaluated`):
+  that holds the pack is of a form that is evaluated there
+  (`Sema::pack_value_is_evaluated`):
   `sizeof`, `alignof`, `noexcept`, a cast (C-style, functional, static or
   implicit), a braced initializer, a unary, binary or conditional operator,
-  parentheses, an integer, `bool` or character literal, an expression trait
-  (`__is_rvalue_expr`), and a call, by its name, of a function that is
-  no template specialization; and in the types these
-  write, a pointer, a reference, an array with its bound, a template-id with
-  type arguments, and a qualified name of one of these. Any other form may have a placeholder for its value
+  parentheses, an expression trait (`__is_rvalue_expr`), and a call, by its
+  name, of a function that is no template specialization; and in the types
+  these write, a pointer, a reference, an array with its bound, a
+  template-id with type arguments, and a qualified name of one of these. A
+  part that does not name the pack has its value there, whatever its form: a
+  literal, or `limit` in `sizeof(void_t<decltype(T::x)> *) == limit`. Any
+  other form over the pack may have a placeholder for its value
   (`__is_same(void_t<decltype(T::x)>, void)` in a pattern over the pack `T`
   reads `false` until the expansion), so it is substituted as written
   too. So is an argument that names a function with template arguments over
   a pack (`noexcept(f<__is_same(void_t<decltype(T::x)>, void)>())`):
   a reference to a specialization does not carry the flag of the pack.
+  And so is an argument with the member of a class template specialization
+  whose written arguments hold a non-dependent expression over a pack
+  (`S<char[__is_same(void_t<decltype(T::x)>, void) + 1]>::value`): the class
+  was chosen in the pattern, with the placeholder (WP-6347).
   `Sema::named_args_hold_pack` looks at the written arguments, and below
-  level 22 substitution keeps them on the reference it rebuilds. An error in the body of a class the value names is not a
+  level 22 substitution keeps them on the reference it rebuilds. The symbol
+  of a member template with its own pack has the expression of such an
+  argument; at 19 a part whose encoding drops what tells two operands apart
+  (the text of a string literal, `__real__`, the bound of an array `new`, a
+  pack index) is then an error, as one without an encoding is (WP-6382,
+  `Mangler::template_arg_expr`). An error in the body of a class the value names is not a
   failure of that frame and is reported at the definition, as by clang.
   Nor does a use enter the cache at 19 whose argument is dependent only as
   written, `Q_t<enable_if_t<sizeof(void_t<decltype(T::x)> *) != 0, long>>`:

@@ -2103,6 +2103,9 @@ struct Mangler<'a, 'b> {
     /// The innermost expression [`Mangler::expression`] found no
     /// encoding for, since last cleared.
     failed: Option<ExprId>,
+    /// Inside a template argument that has a value but keeps its
+    /// expression at clang compat 19 ([`Mangler::template_arg_expr`]).
+    kept_value: bool,
     /// The implicit tags of the function or variable whose encoding is
     /// being mangled, written after the unqualified name of the
     /// declarations listed (the entity and, for a function template
@@ -2305,6 +2308,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
             emitted_tags: Vec::new(),
             trials: 0,
             failed: None,
+            kept_value: false,
             extra_tags: None,
             ttp_scope: Vec::new(),
             class_scope: Vec::new(),
