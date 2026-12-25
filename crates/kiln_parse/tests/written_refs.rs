@@ -2435,8 +2435,12 @@ D inherited{Z()};
 
 /// A key names another region than its template's only where nothing else
 /// leads to the clause it checked: not the key of a constrained member
-/// template, which has an account, and not the implicit `operator==` of a
-/// constrained defaulted `operator<=>`, whose pattern has no region.
+/// template, and not the implicit `operator==` of a constrained defaulted
+/// `operator<=>`. Its pattern has the `Constraint` spans of the `<=>`
+/// (`share_constraint_region`, WP-6249), so its key finds the clause as
+/// written through its own template. The account comes from those shared spans:
+/// 0 means that every entry of them was found and has its row in this key.
+/// Before, the pattern had no spans, and the key no account to give (`None`).
 #[test]
 fn a_satisfaction_key_names_no_region_it_does_not_need() {
     use kiln_ast::written_refs::SubstKind;
@@ -2463,7 +2467,149 @@ bool b = E<Y>{1} == E<Y>{1};
         })
         .collect();
     found.sort_by_key(|key| key.0);
-    assert_eq!(found, [(7, Some(0), None), (9, None, None)], "{dump}");
+    assert_eq!(found, [(7, Some(0), None), (9, Some(0), None)], "{dump}");
+}
+
+/// What the certificate of the implicit `operator==` of a constrained
+/// defaulted `operator<=>` rests on (WP-6249): the check of its own
+/// constraint, with the clause as written in the `<=>`. Every name of the
+/// clause has its row in the key of the `==`, or counts there. So an edit that
+/// changes the answer changes the declaration a row names (its definition, or
+/// which one was found), or the clause; an unrelated edit changes nothing. The
+/// operators have a check and a key each. An atom one of them evaluated is
+/// replayed for the other with its rows and its misses, so the two keys count
+/// the same, whichever comes first.
+///
+/// - An edit of `Y::v` in place moves only `unsatisfied`, `place=` and
+///   `discarded-only=` in the dump. The row names the edited declaration
+///   itself. Whether that is unchanged is the reader's to compare (spec/ast.md
+///   §18.14.11), as for an `==` written by hand.
+/// - A key that reads the `==` (`Same<E<Y>>`) gains the certificate with it,
+///   through its link to it.
+/// - The class of the argument counts too. This `Y` has no function of its own.
+///   With a defaulted `<=>` in `Y` the key counts one miss, as that of the
+///   `<=>` does (`written_ref_shared_clauses.rs`, OPEN and CLOSED).
+#[test]
+fn the_key_of_an_implicit_equality_names_what_decides_it() {
+    use kiln_ast::written_refs::{RegionPart, SubstKey, SubstKeyId, SubstKind, SubstOutcome};
+
+    const Y: &str = "struct Y { static constexpr bool v = true, w = false; };";
+    // The class `Y` on line 6, the clause on line 7, the outcome, the names of
+    // the clause without a row, and what its names found: the text of the row
+    // and the line of the declaration, whose own text follows.
+    type Key = (SubstOutcome, Option<u16>, Vec<(String, u32, String)>);
+    let read_in = |class: &str, clause: &str, uses: &[&str]| -> (Key, Vec<String>) {
+        let concepts = [("==", "Same"), ("<", "Less")].map(|(op, name)| {
+            format!("template<class T> concept {name} = requires(T a, T b) {{ a {op} b; }};\n")
+        });
+        let checks = uses.iter().map(|name| format!("constexpr bool is_{name} = {name}<E<Y>>;\n"));
+        let tail = concepts.into_iter().chain(checks).collect::<String>();
+        let src = format!(
+            "namespace std {{ struct strong_ordering {{ int v;
+static const strong_ordering equal, less, greater;
+friend constexpr bool operator==(strong_ordering, int) {{ return true; }}
+friend constexpr bool operator<(strong_ordering, int) {{ return false; }} }};
+inline constexpr strong_ordering strong_ordering::equal{{0}}, strong_ordering::less{{-1}}, strong_ordering::greater{{1}}; }}
+{class}
+template<class T> struct E {{ int n; friend auto operator<=>(const E &, const E &) requires ({clause}) = default; }};
+{tail}"
+        );
+        let (ast, sm, dump) = parse_written_refs_keys_parity("implicit-equality.cpp", &src);
+        let refs = &ast.written_refs;
+        let account = |(id, key): (SubstKeyId, &SubstKey)| -> Key {
+            assert_eq!(line_col(&sm, ast.decls.get(key.template).loc()).0, 7, "{dump}");
+            // The region is the clause of the `<=>`, and nothing else.
+            let region: Vec<_> = refs.subst_region(&ast, id).collect();
+            let names: Vec<_> = region
+                .iter()
+                .map(|&(entry, part, _)| {
+                    assert_eq!(part, RegionPart::Constraint, "{dump}");
+                    let range = refs.get(entry).range;
+                    assert_eq!(line_col(&sm, range.lo).0, 7, "{dump}");
+                    sm.span_text(range).unwrap().to_owned()
+                })
+                .collect();
+            assert_eq!(names.len(), clause.matches("::").count(), "{names:?}\n{dump}");
+            // The rows are the key's own, one for each name that was looked up.
+            let rows: Vec<_> = refs
+                .subst_rows(id)
+                .iter()
+                .map(|row| {
+                    assert!(region.iter().any(|&(entry, ..)| entry == row.entry), "{dump}");
+                    let name = sm.span_text(refs.get(row.entry).range).unwrap().to_owned();
+                    let line = line_col(&sm, ast.decls.get(row.entity.unwrap()).loc()).0;
+                    (name, line, src.lines().nth(line as usize - 1).unwrap().to_owned())
+                })
+                .collect();
+            let open = usize::from(class.contains("operator<=>"));
+            assert_eq!(
+                key.unaccounted().map(usize::from),
+                Some(names.len() - rows.len() + open),
+                "the names without a row count, and a class with a function\n{dump}"
+            );
+            (key.outcome, key.unaccounted(), rows)
+        };
+        let mut keys: Vec<_> = refs
+            .subst_keys()
+            .filter(|(_, key)| key.kind == SubstKind::Satisfaction)
+            .filter(|(_, key)| ast.decls.function(key.template).is_some())
+            .map(account)
+            .collect();
+        assert_eq!(keys.len(), uses.len(), "one key of each operator that was used\n{dump}");
+        let equality = keys.pop().unwrap();
+        assert!(keys.iter().all(|k| *k == equality), "{keys:?}\n{dump}");
+        // The key of the `==` and the one that reads it are certified together.
+        for key in ["sat:operator==@", "sat:Same@"] {
+            let start = format!("keys  key={key}");
+            let line = dump.lines().find(|l| l.starts_with(&start) && l.contains(" rows="));
+            let certified = line.unwrap_or_else(|| panic!("{key}\n{dump}")).contains(" cert=1");
+            assert_eq!(certified, equality.1 == Some(0), "{key}\n{dump}");
+        }
+        let of_key = dump.lines().filter(|l| l.starts_with("keys  key=sat:operator=="));
+        (equality, of_key.map(str::to_owned).collect())
+    };
+    let read = |class: &str, clause: &str| {
+        let alone = read_in(class, clause, &["Same"]);
+        for uses in [["Same", "Less"], ["Less", "Same"]] {
+            assert_eq!(read_in(class, clause, &uses).0, alone.0, "{clause} {uses:?}");
+        }
+        alone
+    };
+    let row = |name: &str, text: &str| (name.to_owned(), 6, text.to_owned());
+    let (yes, no) = (SubstOutcome::Substituted, SubstOutcome::Unsatisfied);
+
+    let (base, base_lines) = read(Y, "T::v");
+    assert_eq!(base, (yes, Some(0), vec![row("v", Y)]));
+
+    // The value changes where it is written: the row names that declaration.
+    let edited = Y.replace("v = true", "v = false");
+    assert_eq!(read(&edited, "T::v").0, (no, Some(0), vec![row("v", &edited)]));
+
+    // Another `v` is found: the `made=` line of the row names another place.
+    let hidden = "struct B { static constexpr bool v = false; }; struct Y : B { };";
+    let (found, found_lines) = read(hidden, "T::v");
+    assert_eq!(found, (no, Some(0), vec![row("v", hidden)]));
+    let made = |lines: &[String]| lines.iter().find(|l| l.contains(" made=")).cloned().unwrap();
+    assert!(made(&base_lines).contains(" -> Y::v@6:34 "), "{base_lines:?}");
+    assert!(made(&found_lines).contains(" -> B::v@6:34 "), "{found_lines:?}");
+
+    // Another clause: the row is that of the other name.
+    assert_eq!(read(Y, "T::w").0, (no, Some(0), vec![row("w", Y)]));
+    // A name that was not looked up has no row and counts.
+    assert_eq!(read(Y, "T::v || T::w").0, (yes, Some(1), vec![row("v", Y)]));
+    assert_eq!(read(Y, "T::v && T::w").0, (no, Some(0), vec![row("v", Y), row("w", Y)]));
+
+    // A class with a function of its own.
+    let open = Y.replace(" };", " auto operator<=>(const Y &) const = default; };");
+    assert_eq!(read(&open, "T::v").0, (yes, Some(1), vec![row("v", &open)]));
+
+    // Unrelated edits: another member's value, another class.
+    for unrelated in [
+        Y.replace("w = false", "w = true"),
+        format!("{Y} struct Z {{ static constexpr bool v = false; }};"),
+    ] {
+        assert_eq!(read(&unrelated, "T::v").1, base_lines);
+    }
 }
 
 /// The places and reasons of the `skipped-at=` lines of key `key` in `dump`.
@@ -2526,7 +2672,7 @@ fn non_template_constraints_have_satisfaction_regions() {
     }
     assert_eq!(outcomes, [3, 3, 3], "{dump}");
     assert_eq!((callers, defaulted), (6, 3), "{dump}");
-    let operand = &["14:50 reason=unknown"][..];
+    let operand = &["14:50 reason=unknown after=14:50#1"][..];
     for (class, left_out) in [("Has", &[][..]), ("Lacks", operand), ("Missing", operand)] {
         let key = format!("sat:Defaulted@14:27<S<{class}>>");
         assert_eq!(skipped_at(&dump, &key), left_out, "{key}\n{dump}");
@@ -39872,7 +40018,8 @@ fn wp5074_base_choice_completion_readers_value_flip_twins() {
                     // A failed initialization leaves out its operand as well,
                     // on a line of its own.
                     let failed = own.contains(" unsatisfied ");
-                    let left_out: &[&str] = if failed { &["57:46 reason=unknown"] } else { &[] };
+                    let left_out: &[&str] =
+                        if failed { &["57:46 reason=unknown after=57:46#1"] } else { &[] };
                     let key = own.strip_prefix("keys  key=").unwrap().split(" rows=").next();
                     assert_eq!(skipped_at(&dump, key.unwrap()), left_out, "{at}");
                     let account = format!(" rows=0 unaccounted={} ", 1 + left_out.len());
