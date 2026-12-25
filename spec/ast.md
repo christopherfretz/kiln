@@ -24639,7 +24639,8 @@ identity and an implicit module's cache key. The hidden two-pass check
 runs with
 `-fkiln-discard-trials-log=<path>` (the first pass writes the identity
 of every trial, `D|` when it was discarded and `V|` when it was viable,
-sorted) and `-fkiln-discard-trials-skip=<path>` (the second pass reads
+sorted; nothing without `-fkiln-written-ref-keys`) and
+`-fkiln-discard-trials-skip=<path>` (the second pass reads
 the log and skips every trial that was discarded and never viable,
 leaving a non-viable placeholder candidate in its set); a key marked by
 the first pass must be absent from the second (`cargo xtask

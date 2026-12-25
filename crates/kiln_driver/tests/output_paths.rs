@@ -689,6 +689,9 @@ fn an_input_at_a_name_nothing_writes_is_no_error() {
         (true, &[("a.gcno", "a.cpp")], "-c --coverage -fprofile-arcs -fno-test-coverage a.cpp -o x.o"),
         // A link's object is a temporary; only a link writes a.out.
         (true, &[("b.o", "b.cpp")], "b.cpp -o app"),
+        // `-o` as a name: another file's, and an option of the linker.
+        (true, &[("-o", "a.cpp")], "-c a.cpp -o x.o"),
+        (true, &[("x", "b.cpp")], "b.cpp -Wl,-soname,x -o app"),
         (false, &[("a.out", "h.h")], "h.h"),
         (true, &[("a.out", "a.cpp")], "-c a.cpp"),
         // A header unit is made only by a compile.
@@ -705,6 +708,11 @@ fn an_input_at_a_name_nothing_writes_is_no_error() {
         // The other header of the name.
         (false, &[], "-std=c++20 -iquote quote -Iangle -x c++-user-header i.h -o angle/i.h"),
         (false, &[], "-std=c++20 -iquote quote -Iangle -x c++-system-header i.h -o quote/i.h"),
+        // kiln's own switch for its tests writes nothing without the keys,
+        // or without the marks.
+        (false, &[("T", "a.cpp")], "-S -emit-llvm -fkiln-discard-trials-log=T a.cpp"),
+        (false, &[("T", "a.cpp")], "-fsyntax-only -fkiln-discard-trials-log=T a.cpp"),
+        (false, &[("T", "a.cpp")], "-fsyntax-only -fkiln-written-ref-keys -fkiln-discard-trials-log=T -fkiln-discard-marks=on a.cpp"),
         // Nothing runs.
         (true, &[], "-### -c a.cpp -o a.cpp"),
     ];
@@ -745,15 +753,33 @@ fn an_input_at_the_name_a_job_writes_is_an_error() {
         (false, &[("-.json", "a.cpp")], "-.json", "a.cpp", "-E -ftime-trace a.cpp", &[]),
         (false, &[("x.json", "a.cpp")], "x.json", "a.cpp", "-E -ftime-trace a.cpp -o x.i", &["x.i"]),
         (true, &[("a.json", "a.cpp")], "a.json", "a.cpp", "-c -ftime-trace a.cpp", &["a.o"]),
+        // Wherever the next job ends the trace of the one before.
+        (true, &[("a.json", "a.cpp")], "a.json", "a.cpp", "-c -ftime-trace a.cpp b.cpp", &["a.o", "b.o"]),
+        (true, &[("a.json", "a.cpp")], "a.json", "a.cpp", "-c -ftime-trace a.cpp p.S", &["a.o", "p.o"]),
+        (true, &[("a.json", "a.cpp")], "a.json", "a.cpp", "-c -ftime-trace a.cpp s.s", &["a.o", "s.o"]),
+        (true, &[("app-b.json", "b.cpp")], "app-b.json", "b.cpp", "-ftime-trace b.cpp a.cpp -o app", &[]),
         (true, &[("app-b.json", "b.cpp")], "app-b.json", "b.cpp", "-ftime-trace b.cpp -o app", &[]),
         (false, &[("h.h.pch-h.json", "h.h")], "h.h.pch-h.json", "h.h", "-x c++-header -ftime-trace h.h -o h.h.pch", &["h.h.pch"]),
         (false, &[("x.d", "a.cpp")], "x.d", "a.cpp", "-M -MF x.d a.cpp -o y", &[]),
         (false, &[("x.d", "a.cpp")], "x.d", "a.cpp", "-E -MD -MF x.d a.cpp -o x.i", &["x.i"]),
         (false, &[("x.d", "p.S")], "x.d", "p.S", "-S -MD -MF x.d p.S -o p.i", &["p.i"]),
         (false, &[("x.d", "h.h")], "x.d", "h.h", "-MD -MF x.d h.h -o h.pch", &["h.pch"]),
+        (false, &[("T", "a.cpp")], "T", "a.cpp", "-E a.cpp -o x.i -MJ T", &[]),
+        (false, &[("T", "a.cpp")], "T", "a.cpp", "-M a.cpp -o x.d -MJ T", &[]),
+        (false, &[("T", "a.cpp")], "T", "a.cpp", "-fsyntax-only a.cpp -MJ T", &[]),
         // Files named `-`.
         (false, &[("-", "a.cpp")], "-", "a.cpp", "-S -emit-llvm a.cpp -MJ -", &[]),
         (true, &[("-", "a.cpp")], "-", "a.cpp", "a.cpp b.cpp -o -", &[]),
+        // A file named `-o`, for every tool that is told its output.
+        (true, &[("-o", "a.cpp")], "-o", "a.cpp", "-c a.cpp -o -o", &[]),
+        (true, &[("-o", "a.cpp")], "-o", "a.cpp", "-S a.cpp -o -o", &[]),
+        (false, &[("-o", "a.cpp")], "-o", "a.cpp", "-S -emit-llvm a.cpp -o -o", &[]),
+        (true, &[("-o", "a.cpp")], "-o", "a.cpp", "-c -emit-llvm a.cpp -o -o", &[]),
+        (true, &[("-o", "a.cpp")], "-o", "a.cpp", "-c -flto a.cpp -o -o", &[]),
+        (true, &[("-o", "a.cpp")], "-o", "a.cpp", "-c -g -gz a.cpp -o -o", &[]),
+        (true, &[("-o", "a.cpp")], "-o", "a.cpp", "-c -g -gsplit-dwarf a.cpp -o -o", &[]),
+        (true, &[("-o", "s.s")], "-o", "s.s", "-c s.s -o -o", &[]),
+        (true, &[("-o", "b.cpp")], "-o", "b.cpp", "b.cpp -o -o", &[]),
         // A second job; the first one's outputs are whole.
         (false, &[("b.ll", "a.cpp")], "b.ll", "a.cpp", "-S -emit-llvm a.cpp b.cpp", &["a.ll"]),
         (true, &[("b.o", "a.cpp")], "b.o", "a.cpp", "-c a.cpp b.cpp", &["a.o"]),
@@ -778,8 +804,9 @@ fn an_input_at_the_name_a_job_writes_is_an_error() {
         (true, &[("a.o", "a.cpp")], "a.o", "a.cpp", "-c -flto a.cpp", &[]),
         (true, &[("a.o", "a.cpp")], "a.o", "a.cpp", "-c -flto=thin -Xclang -disable-llvm-passes a.cpp", &[]),
         // kiln's own switch for its tests.
-        (false, &[("T", "a.cpp")], "T", "a.cpp", "-S -emit-llvm -fkiln-discard-trials-log=T a.cpp", &[]),
-        (false, &[("T", "a.cpp")], "T", "a.cpp", "-fsyntax-only -fkiln-discard-trials-log=T a.cpp", &[]),
+        (false, &[("T", "a.cpp")], "T", "a.cpp", "-S -emit-llvm -fkiln-written-ref-keys -fkiln-discard-trials-log=T a.cpp", &[]),
+        (false, &[("T", "a.cpp")], "T", "a.cpp", "-fsyntax-only -fkiln-written-ref-keys -fkiln-discard-trials-log=T a.cpp", &[]),
+        (false, &[("T", "h.h")], "T", "h.h", "-x c++-header -fkiln-written-ref-keys -fkiln-discard-trials-log=T h.h -o x.pch", &[]),
         (false, &[("T", "a.cpp")], "T", "a.cpp", "-fsyntax-only -fconstexpr-report=T a.cpp", &[]),
         (false, &[("T", "a.cpp")], "T", "a.cpp", "-fsyntax-only -fconstexpr-profile=T a.cpp", &[]),
     ];
@@ -977,3 +1004,90 @@ int f(int x) {
 }
 int main() { return f(10) == 20 ? 0 : 3; }
 ";
+
+/// `kiln-scan-deps` holds each file it writes against the inputs of all
+/// commands of the database, earlier and later ones, and against the
+/// database itself.
+#[test]
+fn a_scan_keeps_the_inputs_of_every_command() {
+    let scan = kilnpp().with_file_name("kiln-scan-deps");
+    let unable = |out: &str| format!("unable to open output file '{out}'");
+    let cannot = |out: &str| format!("cannot open '{out}'");
+    let (none, mf) = (String::new(), " -MD -MF T".to_owned());
+    let forms: &[(&str, [&String; 2], &str, String, &str)] = &[
+        // A later command's input, an earlier one's, its own.
+        ("b.cpp", [&mf, &none], "", unable("T"), "b.cpp"),
+        ("a.cpp", [&none, &mf], "", unable("T"), "a.cpp"),
+        ("a.cpp", [&mf, &none], "", unable("T"), "a.cpp"),
+        ("compile_commands.json", [&none, &mf], "", unable("T"), "compile_commands.json"),
+        // The scanner's own output.
+        ("a.cpp", [&none, &none], "-o T", cannot("T"), "a.cpp"),
+        ("b.cpp", [&none, &none], "-o T", cannot("T"), "b.cpp"),
+        ("b.cpp", [&none, &none], "-o a.cpp", cannot("a.cpp"), "a.cpp"),
+        ("compile_commands.json", [&none, &none], "-o T", cannot("T"), "compile_commands.json"),
+    ];
+    for format in ["make", "p1689", "experimental-full"] {
+        for (to, [a, b], opts, want, input) in forms {
+            let d = linked("out-scan", &[("T", to)]);
+            let entry = |file: &str, more: &str| {
+                let dir = d.display();
+                format!(
+                    r#"{{"directory": "{dir}", "file": "{file}", "command": "kiln++ -c {file}{more}"}}"#
+                )
+            };
+            let db = format!("[{}, {}]", entry("a.cpp", a), entry("b.cpp", b));
+            std::fs::write(d.join("compile_commands.json"), db).unwrap();
+            let before = tree(&d);
+            let line =
+                format!("-format={format} -compilation-database compile_commands.json {opts}");
+            let o = output(in_dir(Command::new(&scan), &d).args(words(&line)));
+            let err = String::from_utf8_lossy(&o.stderr);
+            assert_eq!(o.status.code(), Some(1), "{line}, T -> {to}: {err}");
+            let input = format!("it is the input file {input}");
+            assert!(err.contains(want) && err.contains(&input), "{line}, T -> {to}: {err}");
+            kept(&d, &before, &line);
+        }
+    }
+    // A command that cannot be scanned has an input too, and so have the
+    // others.
+    let d = linked("out-scan", &[("T", "a.cpp"), ("U", "b.cpp")]);
+    let dir = d.display();
+    let entry = |cmd: &str| {
+        let file = cmd.rsplit(' ').next().unwrap();
+        format!(r#"{{"directory": "{dir}", "file": "{file}", "command": "kiln++ {cmd}"}}"#)
+    };
+    let db = format!("[{}, {}]", entry("-c a.cpp"), entry("--driver-mode=cl -c b.cpp"));
+    std::fs::write(d.join("db.json"), db).unwrap();
+    let before = tree(&d);
+    for (line, input) in [
+        ("-format=p1689 -compilation-database db.json -o T", "a.cpp"),
+        ("-format=p1689 -compilation-database db.json -o U", "b.cpp"),
+        ("-format=p1689 -o T -- kiln++ --driver-mode=cl -c a.cpp", "a.cpp"),
+    ] {
+        let o = output(in_dir(Command::new(&scan), &d).args(words(line)));
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert_eq!(o.status.code(), Some(1), "{line}: {err}");
+        assert!(err.contains(&format!("it is the input file {input}")), "{line}: {err}");
+        kept(&d, &before, line);
+    }
+}
+
+/// `-` as an input is standard input, not a file of that name, which an
+/// output may be.
+#[test]
+fn standard_input_is_not_a_file_named_dash() {
+    let d = linked("out-stdin", &[("x", "-")]);
+    std::fs::write(d.join("-"), "OLD").unwrap();
+    for line in ["-S -emit-llvm -x c++ - -o x", "-E -x c++ - -o x"] {
+        let source = std::fs::File::open(d.join("a.cpp")).unwrap();
+        let o = in_dir(Command::new(kilnpp()), &d).args(words(line)).stdin(source).output();
+        let o = o.unwrap();
+        assert!(o.status.success(), "{line}: {}", String::from_utf8_lossy(&o.stderr));
+        let text = std::fs::read_to_string(d.join("-")).unwrap();
+        assert!(
+            text.contains(if line.contains("-E") { "int f" } else { "define" }),
+            "{line}: {text}"
+        );
+        assert!(is_link(&d.join("x")), "{line}");
+    }
+}

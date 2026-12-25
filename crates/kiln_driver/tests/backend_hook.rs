@@ -490,18 +490,22 @@ fn an_input_at_the_output_path_is_never_touched() {
     let d = scratch("input");
     let llvm = stub_llvm(&d);
     let source = read(&d.join("plain.cpp"));
-    std::os::unix::fs::symlink("plain.cpp", d.join("a.o")).unwrap();
+    for out in ["a.o", "-o"] {
+        std::os::unix::fs::symlink("plain.cpp", d.join(out)).unwrap();
+    }
+    let strict = &[("KILN_HOD_STRICT", "1")][..];
     for fake in ["take", "decline", "fail", "panic"] {
-        for strict in [&[][..], &[("KILN_HOD_STRICT", "1")]] {
-            let run = ["-c", "-fkiln-backend=hod", &llvm, "plain.cpp", "-o", "a.o"];
+        for (out, strict) in [("a.o", &[][..]), ("a.o", strict), ("-o", &[]), ("-o", strict)] {
+            let run = ["-c", "-fkiln-backend=hod", &llvm, "plain.cpp", "-o", out];
             let o = wrap(&d, fake, strict, &[&run]);
             let err = text(&o.stderr);
-            assert_eq!(o.status.code(), Some(1), "{fake}, {strict:?}: {err}");
+            assert_eq!(o.status.code(), Some(1), "{fake}, {out}, {strict:?}: {err}");
             let failed = matches!(fake, "fail" | "panic") && !strict.is_empty();
-            let want = "unable to open output file 'a.o': 'it is the input file plain.cpp'";
-            assert_eq!(err.contains(want), !failed, "{fake}, {strict:?}: {err}");
-            assert!(is_link(&d.join("a.o")), "{fake}, {strict:?}");
-            assert!(read(&d.join("plain.cpp")) == source, "{fake}, {strict:?}");
+            let want =
+                format!("unable to open output file '{out}': 'it is the input file plain.cpp'");
+            assert_eq!(err.contains(&want), !failed, "{fake}, {out}, {strict:?}: {err}");
+            assert!(is_link(&d.join(out)), "{fake}, {out}, {strict:?}");
+            assert!(read(&d.join("plain.cpp")) == source, "{fake}, {out}, {strict:?}");
         }
     }
 }

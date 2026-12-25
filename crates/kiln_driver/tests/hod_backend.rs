@@ -1066,16 +1066,20 @@ fn an_input_at_the_output_path_is_never_touched() {
         fake_hod(&hod, &d, then);
         let flag = format!("--hod={}", hod.display());
         let source = read(&d.join("plain.cpp"));
-        std::os::unix::fs::symlink("plain.cpp", d.join("a.o")).unwrap();
-        for env in [&[][..], &[("KILN_HOD_STRICT", "1")]] {
+        for out in ["a.o", "-o"] {
+            std::os::unix::fs::symlink("plain.cpp", d.join(out)).unwrap();
+        }
+        let strict = &[("KILN_HOD_STRICT", "1")][..];
+        for (out, env) in [("a.o", &[][..]), ("a.o", strict), ("-o", &[]), ("-o", strict)] {
             for route in [&["-fkiln-backend=llvm"][..], &["-fkiln-backend=hod", &flag]] {
-                let o = compile(&d, env, &[route, &[&llvm]].concat(), "plain.cpp", "a.o");
+                let o = compile(&d, env, &[route, &[&llvm]].concat(), "plain.cpp", out);
                 let err = text(&o.stderr);
-                assert_eq!(o.status.code(), Some(1), "{then}, {route:?}: {err}");
-                let want = "unable to open output file 'a.o': 'it is the input file plain.cpp'";
-                assert!(err.contains(want), "{then}, {route:?}: {err}");
-                assert!(is_link(&d.join("a.o")), "{then}, {route:?}");
-                assert!(read(&d.join("plain.cpp")) == source, "{then}, {route:?}");
+                assert_eq!(o.status.code(), Some(1), "{then}, {out}, {route:?}: {err}");
+                let want =
+                    format!("unable to open output file '{out}': 'it is the input file plain.cpp'");
+                assert!(err.contains(&want), "{then}, {out}, {route:?}: {err}");
+                assert!(is_link(&d.join(out)), "{then}, {out}, {route:?}");
+                assert!(read(&d.join("plain.cpp")) == source, "{then}, {out}, {route:?}");
             }
         }
         assert!(!d.join("hod.args").exists() && !d.join("llvm.ran").exists(), "{then}");
