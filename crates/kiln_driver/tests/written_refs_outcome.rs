@@ -21,10 +21,11 @@ use kiln_ast::decl::DeclKind;
 use kiln_ast::written_refs::{
     DelegationRole, KeyOutcomeMembership, OutcomeDecl, OutcomeFail, OutcomeFailReason,
     OutcomeResolution, OutcomeRootSlot, OutcomeRoute, OutcomeRouteKind, OutcomeRouteStep,
-    OutcomeRoutes, OutcomeRow, PlaceIncomplete, RefRole, SelectionPlace, SubstKeyIdentity,
-    SubstKeyOutcome, SubstKeyOwner, SubstKind, SubstOutcome,
+    OutcomeRoutes, OutcomeRow, PlaceIncomplete, RefRole, SelectionPlace, SkipReason,
+    SubstKeyIdentity, SubstKeyOutcome, SubstKeyOwner, SubstKind, SubstOutcome,
 };
 use kiln_driver::front_end::{FrontEnd, FrontEndOptions, run_front_end};
+use kiln_source::Span;
 use scratch::scratch;
 
 const COMMON_HDR: &str = r"
@@ -5346,13 +5347,44 @@ static_assert(sizeof(middle<S>(0)) == {ret} && sizeof(ret<S>(0)) == {ret});
                 };
                 let sat = |function| rows(SubstKind::Satisfaction, function);
                 let ded = |function| rows(SubstKind::Deduction, function);
+                // The skipped places of a constraint's key: the text from its
+                // name `dv` up to the place, and the reason.
+                let skipped = |function: &str| {
+                    let (id, _) = wr
+                        .subst_keys()
+                        .find(|(_, k)| {
+                            k.kind == SubstKind::Satisfaction && name(k.template) == function
+                        })
+                        .unwrap();
+                    let text = |e| fe.sm.span_text(wr.get(e).range);
+                    let dv = wr
+                        .subst_rows(id)
+                        .iter()
+                        .find(|r| text(r.entry) == Some("dv"))
+                        .map(|r| wr.get(r.entry).range.lo)
+                        .unwrap();
+                    let places = wr.subst_skipped_names(id).iter();
+                    let places = places.map(|n| {
+                        let front = fe.sm.span_text(Span::new(dv, n.at)).unwrap();
+                        (front.to_owned(), n.reason)
+                    });
+                    places.collect::<Vec<_>>()
+                };
                 if size == 1 {
                     // `~Q` is looked up first.
                     let want = |names: &[&str]| names.iter().map(|&s| s.to_owned()).collect();
                     let n = "N -> S::N";
-                    assert_eq!(sat("last"), (true, want(&[n, "B -> (unresolved)"])));
-                    assert_eq!(sat("id"), (true, want(&[n, "W -> (unresolved)"])));
-                    assert_eq!(sat("middle"), (true, want(&[n, "M -> (unresolved)"])));
+                    // Every name that was looked up has its row, and still no
+                    // certificate: since WP-5745 the `T` of `dv<T &>` inside
+                    // `noexcept(...)` is charged as a skipped place, although
+                    // the row of `dv` shows that it was substituted (WP-6305).
+                    assert_eq!(sat("last"), (false, want(&[n, "B -> (unresolved)"])));
+                    assert_eq!(sat("id"), (false, want(&[n, "W -> (unresolved)"])));
+                    assert_eq!(sat("middle"), (false, want(&[n, "M -> (unresolved)"])));
+                    for function in ["last", "id", "middle"] {
+                        let at_t = [("dv<".to_owned(), SkipReason::Unknown)];
+                        assert_eq!(skipped(function), at_t, "{function}");
+                    }
                     // `B` is not reached, and not accounted for: no certificate.
                     assert_eq!(sat("type"), (false, want(&[n, "K -> (unresolved)"])));
                     assert_eq!(ded("ret").1, want(&[n, "W -> (unresolved)"]) as Vec<String>);
@@ -5427,6 +5459,7 @@ static_assert(sizeof(def<Other>(0)) == 1 && Partial<Other>::v == 1);
                 .filter(|l| {
                     l.contains(" key=") && (l.contains("  nns  ") || l.contains("  type  "))
                         || l.contains(" cert=")
+                        || l.contains(" skipped-at=")
                 })
                 .map(|l| l.replace("m.cppm:", "h.h:").replace("@m", ""))
                 .collect();
@@ -5448,7 +5481,20 @@ static_assert(sizeof(def<Other>(0)) == 1 && Partial<Other>::v == 1);
         {
             assert!(textual.iter().any(|l| l.contains(name)), "{level} {name}\n{textual:#?}");
         }
-        assert!(textual.iter().all(|l| !l.contains(" cert=0")), "{level}\n{textual:#?}");
+        // The two constraints have no certificate since WP-5745: the `T` of
+        // `dv<T &>` inside `noexcept(...)` is charged as a skipped place
+        // (WP-6305). Nothing else is charged.
+        let charged = |what: &str| {
+            let lines = textual.iter().filter(|l| l.contains(what) && !l.contains("needs-failed"));
+            lines.map(|l| l.split(['@', ':']).nth(1).unwrap()).collect::<Vec<_>>()
+        };
+        assert_eq!(charged(" cert=0"), ["last", "middle"], "{level}\n{textual:#?}");
+        assert_eq!(charged(" skipped-at="), ["last", "middle"], "{level}\n{textual:#?}");
+        for (function, line) in [("last", 8), ("middle", 10)] {
+            let at_t = format!("skipped-at=h.h:{line}:42 reason=unknown");
+            let key = format!("key=sat:{function}@");
+            assert!(textual.iter().any(|l| l.contains(&key) && l.ends_with(&at_t)), "{textual:#?}");
+        }
         let pch = ["-include-pch", "h.pch", "use.cpp"];
         assert_eq!(keys("snapshot", &pch, "matches; restoring it"), textual, "{level}");
         for module in ["-fmodule-file=m=m1.pcm", "-fmodule-file=m=m2.pcm"] {
