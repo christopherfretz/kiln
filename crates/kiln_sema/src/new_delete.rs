@@ -25,6 +25,7 @@ use crate::init::{InitList, InitValue, Initializer};
 use crate::overload::alloc::{AllocFns, DeallocWant};
 use crate::switch_conv::ContextualConv;
 use crate::templ::ctad::CtadInit;
+use crate::templ::stack::FrameKind;
 use crate::{EvalContext, EvalKind, Sema};
 
 /// The deallocation function `matching_operator_delete` selects, and the
@@ -2940,8 +2941,10 @@ impl Sema<'_, '_> {
                     kids.extend(self.ast.lists.iter::<ExprId>(l));
                 }
                 if !full {
-                    let filler =
-                        list.filler.or_else(|| self.build_omitted_init(x, list.init, owner, marks));
+                    let poi = self.eloc(place.map_or(x, |(u, _)| u));
+                    let filler = list
+                        .filler
+                        .or_else(|| self.build_omitted_init(x, list.init, owner, marks, poi));
                     stack.extend(filler.map(|f| (f, true, owner, place)));
                 }
             } else {
@@ -2998,13 +3001,14 @@ impl Sema<'_, '_> {
     /// new-expression `new`, leaves out at a use, and gives it to the list.
     /// Its own uses are not marked yet. `owner` is the parameter or field
     /// whose default argument or default member initializer holds `new`,
-    /// `None` for the one being built.
+    /// `None` for the one being built, and `poi` is the use.
     fn build_omitted_init(
         &mut self,
         new: ExprId,
         list: ExprId,
         owner: Option<DeclId>,
         marks: OmittedMarks,
+        poi: Loc,
     ) -> Option<ExprId> {
         let ex = &self.ast.exprs;
         let paren = ex.get(list).kind() == ExprKind::CXXParenListInitExpr;
@@ -3015,20 +3019,37 @@ impl Sema<'_, '_> {
         if matches!(marks, OmittedMarks::Constants) {
             return None;
         }
+        // A default member initializer is instantiated for its use, outside
+        // the immediate context of a deduction that uses it ([temp.inst]/3,
+        // [temp.deduct.general]/7), as in clang. A default argument is not.
+        let member = match marks {
+            OmittedMarks::UseOf(p) if self.inst.stack.is_sfinae() => {
+                [owner, Some(p)].into_iter().flatten().find(|&d| self.kind_of(d) == DeclKind::Field)
+            }
+            _ => None,
+        };
         let build = |s: &mut Self| {
             // A constant may read only elements that the list gives a value,
             // and in a deduction one that cannot be initialized is a failure
             // in the immediate context: no error for it here.
-            if matches!(marks, OmittedMarks::Evaluation)
-                && !s.can_init_omitted_element(elem, paren, at)
-            {
-                return None;
+            let trial = matches!(marks, OmittedMarks::Evaluation) || member.is_some();
+            let mut framed = false;
+            if trial && !s.can_init_omitted_element(elem, paren, at) {
+                let f = member?;
+                let pattern = s.ast.instantiated_from(f).unwrap_or(f);
+                if !s.push_inst_frame(FrameKind::Nsdmi, f, pattern, poi) {
+                    return None;
+                }
+                framed = true;
             }
             let filler = s.with_omitted_init(crate::init::OmittedInit::Trailing(at), |s| {
                 s.without_marks(|s| {
                     if paren { s.paren_value_init(elem, at) } else { s.filler(elem, at) }
                 })
             });
+            if framed {
+                s.pop_inst_frame();
+            }
             (!s.is_err_expr(filler)).then_some(filler)
         };
         let Some(owner) = owner else {

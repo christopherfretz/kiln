@@ -11282,7 +11282,11 @@ needed later). Values of non-constant-context folding (`try_fold`) are
   inaccessible or, for a braced list, explicit). Then the list is the one
   of the bound where it is written, valid with a value for each element
   (WP-6073; `use-array-new-unusable*`). A use with a larger bound is then
-  refused, as clang refuses it. What the elements left out need
+  refused, as clang refuses it, also where only other elements are read
+  (`use-array-new-unread*`). In a substitution the refusal is a failure in
+  the immediate context for a default argument and an error for a default
+  member initializer, which `Sema::build_omitted_init` builds in an
+  instantiation frame of its own for this. What the elements left out need
   is marked, and so instantiated or implicitly defined, only for a use
   that has such elements (`use-array-new-unbuilt*`,
   `use-array-new-unneeded-run.cpp`). Their initializer is built without a
