@@ -3747,7 +3747,12 @@ reports a dropped statement, part or declaration lookup.
   with the pattern (`reference_shared_decl`); by a call that uses the default
   argument or a constructor that uses the member initializer
   (`queue_default_arg_uses`); and, for a non-type template argument, which is
-  converted once, from the record above (`note_template_arg_vars`). A class
+  converted once, from the record above (`note_template_arg_vars`). There is a
+  record only where the declaration context is dependent. One in a default
+  argument of a member template of an ordinary class, or of a generic lambda in
+  an ordinary function, is used where it is written, called or not, as in clang
+  and GCC (WP-6464,
+  `temp.inst/member-template-default-argument-variable-run.cpp`). A class
   template's member declarations have such a record under the class, replayed
   when the class is instantiated (`mark_class_template_arg_uses`), and the
   initializer of a data member one under the member, replayed when that

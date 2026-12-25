@@ -129,6 +129,13 @@ impl Sema<'_, '_> {
         if self.ast.decls.get(f).ctx().is_some_and(|c| self.is_dependent_decl_context(c)) {
             return true;
         }
+        // The default argument of a member template of an ordinary class, or
+        // of a generic lambda in an ordinary function: neither the class nor
+        // the function is instantiated, so no record of theirs is read. The
+        // use is made here (clang and GCC, WP-6464).
+        if !self.in_dependent_definition() {
+            return false;
+        }
         let Some(mut cur) = self.func.as_ref().map(|s| s.decl) else {
             // In a class template's definition: its instantiation replays, or
             // that of the data member whose initializer this is.
