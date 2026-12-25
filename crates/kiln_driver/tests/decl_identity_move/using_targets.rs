@@ -619,8 +619,8 @@ fn both_calls(path: &Path, pre: &str, post: &str, compat: u8) -> (Vec<Keys>, Vec
     (moved.unwrap(), edited.unwrap())
 }
 
-// A using-declaration that names a member of its own namespace is
-// transparent for `found_key`. The place after the move decides, so a call
+// A using-declaration for a member of its own namespace, or of an inline
+// namespace of it, is transparent for `found_key`. The place after the move decides, so a call
 // has one key whether the moved using-declaration comes before it or not.
 #[test]
 fn a_using_declaration_of_its_own_namespace_is_transparent() {
@@ -671,7 +671,7 @@ int d() { return legacy::f(1); }",
             "int a() { return legacy::f(1); }",
             1,
         ),
-        // The namespace that is named decides, not the one of the target.
+        // A member of an inline namespace of the destination.
         (
             "namespace acme { inline namespace v1 { int f(int); } }".into(),
             "using acme::f;".into(),
@@ -692,6 +692,46 @@ int d() { return legacy::f(1); }",
 int a() { return acme::f(1); }\nint b() { return legacy::f(1); }",
             2,
         ),
+        // Named in an inline namespace of the destination.
+        (
+            format!("namespace acme {{ inline namespace v1 {{ {isa} }} {token} }}"),
+            "using acme::v1::isa;".into(),
+            "template <class T> bool dependent(const T &v) { return acme::isa<acme::Token>(v); }
+bool written(acme::Token v) { return acme::isa<acme::Token>(v); }
+bool inner(acme::Token v) { return acme::v1::isa<acme::Token>(v); }",
+            3,
+        ),
+        (
+            "namespace acme { inline namespace v1 { inline namespace v2 { int f(int); } } }".into(),
+            "using acme::v1::v2::f; using acme::v1::f;".into(),
+            "int a() { return acme::f(1); }\nint b() { return acme::v1::f(1); }
+template <class T> int c(T t) { return acme::f(t); }",
+            3,
+        ),
+        (
+            "namespace acme { inline namespace v1 {} }
+namespace acme { namespace v1 { int f(int); } }"
+                .into(),
+            "using acme::v1::f;".into(),
+            "int a() { return acme::f(1); }\nint b() { return legacy::f(1); }",
+            2,
+        ),
+        // The inline namespace gains an overload after it.
+        (
+            "namespace acme { inline namespace v1 { int f(int); } }".into(),
+            "using acme::v1::f;".into(),
+            "namespace acme { inline namespace v1 { long f(long); } }
+int a() { return acme::f(1); }\nlong b() { return acme::f(1L); }
+template <class T> auto c(T t) { return acme::f(t); }",
+            3,
+        ),
+        // An inline namespace that moves too.
+        (
+            String::new(),
+            "inline namespace v1 { int f(int); }\nusing legacy::v1::f;".into(),
+            "int a() { return legacy::f(1); }",
+            1,
+        ),
         // An overload after it: named directly, in the destination.
         (
             "namespace acme { int f(int); }".into(),
@@ -700,13 +740,6 @@ int a() { return acme::f(1); }\nint b() { return legacy::f(1); }",
 int a() { return acme::f(1); }\nlong b() { return acme::f(1L); }
 template <class T> auto c(T t) { return acme::f(t); }",
             3,
-        ),
-        // The destination's own name for a member of another namespace.
-        (
-            "namespace other { int f(int); }\nnamespace acme { using namespace other; }".into(),
-            "using acme::f;".into(),
-            "int a() { return acme::f(1); }\nint b() { return legacy::f(1); }",
-            2,
         ),
         (
             "namespace acme { struct A {}; A operator+(A, A); }".into(),
@@ -744,20 +777,66 @@ template <class T> auto c(T t) { return acme::f(t); }",
 fn a_using_declaration_of_another_namespace_stays_in_found_key() {
     let dir = scratch("using-targets-visible");
     let path = dir.join("test.cpp");
+    let visible = |keys: &Keys| keys.iter().all(|(decl, found)| decl != found);
     for compat in [19, 22] {
-        // The shadow in `acme`, and `other::f` through the using-directive.
+        // `acme` has the target only through a using-directive. Before the
+        // edit the call finds `other::f` there, after it the shadow.
+        for using in ["using other::f;", "using acme::f;"] {
+            let f = form(
+                "namespace other { int f(int); }\nnamespace acme { using namespace other; }",
+                using,
+                "int a() { return acme::f(1); }\nint b() { return legacy::f(1); }",
+                Plan::Ok,
+                Edited::All,
+            );
+            let (moved, edited) = both_calls(&path, &before(&f), &after(&f), compat);
+            assert!(moved[1] == edited[1] && visible(&moved[1]));
+            assert!(!visible(&moved[0]) && visible(&edited[0]));
+            assert!(moved[0].iter().map(|k| &k.0).eq(edited[0].iter().map(|k| &k.0)));
+
+            // The shadow also hides a later overload of the directive.
+            let f = form(
+                "namespace other { int f(int); }\nnamespace acme { using namespace other; }",
+                using,
+                "namespace other { long f(long); }
+template <class T> auto a(T t) { return acme::f(t); }",
+                Plan::Ok,
+                Edited::All,
+            );
+            let (moved, edited) = both_calls(&path, &before(&f), &after(&f), compat);
+            assert_eq!((moved[0].len(), edited[0].len()), (2, 1));
+            assert!(!visible(&moved[0]) && visible(&edited[0]));
+        }
+
+        // A nested namespace that is not inline, below and above an inline one.
+        for world in [
+            "namespace acme { namespace v1 { int f(int); } }",
+            "namespace acme { namespace v1 { inline namespace v2 { int f(int); } } }",
+            "namespace acme { inline namespace v2 { namespace v1 { int f(int); } } }",
+        ] {
+            let tail = "int a() { return acme::f(1); }\nint b() { return acme::v1::f(1); }";
+            let f = form(world, "using acme::v1::f;", tail, Plan::Ok, Edited::All);
+            // `acme::f` is declared by the edit alone.
+            let pre = before(&f).replace(
+                tail,
+                "int a() { return legacy::f(1); }\nint b() { return acme::v1::f(1); }",
+            );
+            let (moved, edited) = both_calls(&path, &pre, &after(&f), compat);
+            assert!(moved == edited && moved.len() == 2);
+            assert!(visible(&moved[0]) && !visible(&moved[1]));
+        }
+
+        // An inline namespace has no members of the one around it, but a call
+        // of `acme::f` finds the shadow there.
         let f = form(
-            "namespace other { int f(int); }\nnamespace acme { using namespace other; }",
-            "using other::f;",
-            "int a() { return acme::f(1); }\nint b() { return legacy::f(1); }",
+            "namespace acme { int f(int); }",
+            "inline namespace v1 { using acme::f; }",
+            "int a() { return acme::f(1); }",
             Plan::Ok,
             Edited::All,
         );
         let (moved, edited) = both_calls(&path, &before(&f), &after(&f), compat);
-        let visible = |keys: &Keys| keys.iter().all(|(decl, found)| decl != found);
-        assert!(moved[1] == edited[1] && visible(&moved[1]));
-        // That call finds the using-declaration's shadow only after the edit.
-        assert!(!visible(&moved[0]) && visible(&edited[0]));
+        assert!(!visible(&moved[0]) && moved != edited);
         assert!(moved[0].iter().map(|k| &k.0).eq(edited[0].iter().map(|k| &k.0)));
 
         // A using-declaration of `acme` that stays elsewhere is no member of it.

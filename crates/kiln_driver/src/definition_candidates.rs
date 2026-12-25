@@ -1,7 +1,6 @@
 //! Definition-time lookup evidence for independently parsed images.
 
 use kiln_ast::decl::DeclKind;
-use kiln_ast::types::Nns;
 use kiln_ast::written_refs::{
     FOUND_ADL, FOUND_DEPENDENT_BASE, FOUND_UNRESOLVED_USING, REF_INEXACT, RefLookup, RefRole,
     WrittenRefId,
@@ -22,8 +21,9 @@ pub struct DefinitionCandidate {
     /// The target declaration's parse-independent identity.
     pub decl_key: Box<[u8]>,
     /// The parse-independent identity of the found declaration. A
-    /// using-declaration that names a member of its own namespace is
-    /// transparent here: the key is that of the member (WP-6524).
+    /// using-declaration for a member of its own namespace, or of an
+    /// inline namespace of it, is transparent here: the key is that of the
+    /// member (WP-6524).
     pub found_key: Box<[u8]>,
 }
 
@@ -112,13 +112,17 @@ pub fn definition_candidates_after_move(
     })
 }
 
-/// What `found` stands for in `found_key`. A using-declaration that names a
-/// member of the namespace it is in adds no route: whether lookup finds the
-/// member or its shadow depends only on which was declared before the use.
-/// The namespace that the declaration names decides, by `path` (the path of
-/// a namespace for a member, after an edit) and otherwise as an entity. A
-/// namespace-wide rename needs no paths: it makes one namespace of two only
-/// at its destination, whose own declarations have no key under it.
+/// What `found` stands for in `found_key`. A using-declaration for a member
+/// of the namespace it is in, or of an inline namespace of that one at any
+/// depth, adds no route: whether lookup finds the member or its shadow
+/// depends only on which was declared before the use. A target that lookup
+/// reaches there only through a using-directive is no such member: the
+/// using-declaration hides what else the directive brings.
+///
+/// `path` is the path of a namespace for a member after an edit; without
+/// one, namespaces compare as entities. A namespace-wide rename needs no
+/// paths: it makes one namespace of two only at its destination, whose own
+/// declarations have no key under it.
 fn introduction<'a>(
     ast: &'a Ast,
     found: DeclId,
@@ -128,20 +132,24 @@ fn introduction<'a>(
     let mut seen = Vec::new();
     while let Some(using) = ast.shadow_using(at)
         && !seen.contains(&at)
-        && let Some(home) = ast.semantic_parent(using)
+        && let Some(home) = ast.semantic_parent(using).map(|ns| ast.first(ns))
         && matches!(ast.decls.get(home).kind(), DeclKind::Namespace | DeclKind::TranslationUnit)
-        && let Some(named) = match ast.using_qualifier(using).map(|nns| ast.types.nns_view(nns)) {
-            Some(Nns::Global) => Some(ast.tu),
-            Some(Nns::Namespace { ns, .. } | Nns::NamespaceAlias { ns, .. }) => Some(ns),
-            _ => None,
-        }
     {
         let member = ast.shadow_named(at).unwrap_or_else(|| ast.strip_shadow(at));
-        let own = match (path(using, ast.first(home)), path(member, ast.first(named))) {
-            (Some(home), Some(named)) => home == named,
-            _ => ast.first(home) == ast.first(named),
-        };
-        if !own {
+        let home_path = path(using, home);
+        let mut ns = ast.semantic_parent(member).map(|ns| ast.first(ns));
+        while let Some(n) = ns {
+            let own = match (&home_path, path(member, n)) {
+                (Some(home), Some(n)) => *home == n,
+                _ => home == n,
+            };
+            if own {
+                break;
+            }
+            let inline = ast.is_inline_namespace(n);
+            ns = ast.semantic_parent(n).filter(|_| inline).map(|ns| ast.first(ns));
+        }
+        if ns.is_none() {
             break;
         }
         seen.push(at);

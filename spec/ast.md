@@ -18569,21 +18569,27 @@ found another entity too now finds the using-declaration's alone. For an
 unqualified call that is resolved at the definition,
 `definition_candidates_after_move` gives no candidates to compare.
 
-A using-declaration that names a member of its own namespace is
-transparent for `found_key`, in `definition_candidates` and in
-`definition_candidates_after_move`: the key is that of the member it
-names. Lookup finds that member itself or its shadow depending only on
-which was declared before the use, and the plan has no positions. The
-namespace the declaration names decides, not the one its target is in,
-and both namespaces are taken by their paths after the move. Under a
-namespace-wide rename a declaration of the destination has no key, so
-there only a member of the renamed namespace is concerned.
-In a chain, the first using-declaration that names another namespace
-stays visible. `decl_key` and `how` do not change. If the
-destination had the target only through a using-directive and the moved
-using-declaration names the target's own namespace, that rule does not
-apply: a later qualified call of it in the destination keeps its
-`decl_key` and has another `found_key` in the edited parse.
+A using-declaration for a member of its own namespace, or of an inline
+namespace of it at any depth, is transparent for `found_key`, in
+`definition_candidates` and in `definition_candidates_after_move`: the key
+is that of the member. Lookup there finds the member without the
+using-declaration too, and finds the one or the other depending only on
+which was declared before the use; the plan has no positions. Both
+namespaces are taken by their paths after the move, so the namespace a
+using-declaration lands in decides. Under a namespace-wide rename a
+declaration of the destination has no key, so there only a member of the
+renamed namespace is concerned. In a chain, the first using-declaration
+for a member of another namespace stays visible. `decl_key` and `how` do
+not change.
+
+A target the destination has only through a using-directive is no member
+of it, and stays visible however the using-declaration names it. A later
+qualified call of it in the destination keeps its `decl_key` and has
+another `found_key` in the edited parse. The difference is real: the
+using-declaration hides what else the directive brings, such as a later
+overload ([namespace.qual]/2). A using-declaration in an inline namespace
+for a member of the namespace around it stays visible too: the inline
+namespace does not have that member without it.
 
 The plan has no positions, and two more questions are left to the edited
 text's parse. A using-declaration that the edit puts before its target is
