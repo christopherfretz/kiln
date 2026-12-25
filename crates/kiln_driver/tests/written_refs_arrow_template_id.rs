@@ -897,9 +897,10 @@ template <class T> struct X {
 }
 
 /// A known gap (WP-5614): a failed partial match whose `->` stands before a
-/// splice reads as complete and names no `->`, not even the `operator->` it
-/// called (spec/ast.md §18.14.12). The match of the twin with a name has the
-/// row. A match that succeeds and a satisfied constraint are charged for the
+/// splice names no `->`, not even the `operator->` it called (spec/ast.md
+/// §18.14.12). The `->` is listed as a skipped place and charged (§18.14.15).
+/// The match of the twin with a name has the row; it is charged for the `T`
+/// that is its first argument, which is listed as skipped too. A match that succeeds and a satisfied constraint are charged for the
 /// `->`. The other forms are in `failed-attempt-arrow-splice.cpp`.
 #[test]
 fn a_splice_access_does_not_name_its_operator_arrow() {
@@ -933,13 +934,16 @@ fn a_splice_access_does_not_name_its_operator_arrow() {
         ],
     );
     assert_eq!(out.code, 0, "{}", out.stderr);
-    for (key, args, rows, named) in
-        [("key=partial:Sp@", "<ToZ, void>", 1, 0), ("key=partial:Tw@", "<ToZ, void>", 3, 1)]
-    {
+    for (key, args, rows, skipped, named) in [
+        ("key=partial:Sp@", "<ToZ, void>", 1, "7:56", 0),
+        ("key=partial:Tw@", "<ToZ, void>", 3, "9:30", 1),
+    ] {
         let of: Vec<_> =
             out.stdout.lines().filter(|l| l.contains(key) && l.contains(args)).collect();
-        let summary = format!(" rows={rows} unaccounted=0 failed cert=1");
+        let summary = format!(" rows={rows} unaccounted=1 failed cert=0");
         assert_eq!(of.iter().filter(|l| l.ends_with(&summary)).count(), 1, "{of:#?}");
+        let place = format!(" skipped-at={skipped} reason=unknown");
+        assert_eq!(of.iter().filter(|l| l.ends_with(&place)).count(), 1, "{of:#?}");
         let arrow = "operator  '->' -> ToZ::operator->@";
         assert_eq!(of.iter().filter(|l| l.contains(arrow)).count(), named, "{of:#?}");
     }

@@ -83,7 +83,7 @@ pub(crate) fn overridden(ast: &Ast, m: DeclId) -> impl Iterator<Item = DeclId> +
 pub(crate) fn own_virtuals(ast: &Ast, c: DeclId) -> Vec<DeclId> {
     let Some(def) = ast.definition(c) else { return Vec::new() };
     let mut out = Vec::new();
-    for m in ast.members(def) {
+    for m in ast.own_members(def) {
         if is_method_kind(ast.decls.get(m).kind()) && ast.first(m) == m && is_virtual(ast, m) {
             out.push(m);
         }

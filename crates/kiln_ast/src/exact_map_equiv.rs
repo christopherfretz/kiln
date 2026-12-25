@@ -3887,7 +3887,7 @@ impl SemEquiv<'_> {
     }
 
     /// Compares layout-affecting attributes on two declarations (`ALIGNED`
-    /// including `DeclArena::cold.alignment` across `self_and_prev`, plus
+    /// including `DeclArena::cold.alignment` across `attr_self_and_prev`, plus
     /// `PACKED`, `MS_STRUCT`, `GCC_STRUCT`, `NO_UNIQUE_ADDRESS`, `TRIVIAL_ABI`,
     /// `TRANSPARENT_UNION` matching `kiln_abi::layout::props`).
     fn same_layout_attrs(&mut self, old_d: DeclId, new_d: DeclId, depth: u32) -> bool {
@@ -3900,7 +3900,7 @@ impl SemEquiv<'_> {
             AttrKind::TRANSPARENT_UNION,
         ];
 
-        // 1. `ALIGNED` attributes and `cold.alignment` across `self_and_prev`
+        // 1. `ALIGNED` attributes and `cold.alignment` across `attr_self_and_prev`
         //    (matching `kiln_abi::layout::props::max_align_attr`).
         let old_aligned = collect_aligned_attrs(self.old_ast, old_d);
         let new_aligned = collect_aligned_attrs(self.new_ast, new_d);
@@ -3929,12 +3929,12 @@ impl SemEquiv<'_> {
         }
         let old_cold: Vec<ExprId> = self
             .old_ast
-            .self_and_prev(old_d)
+            .attr_self_and_prev(old_d)
             .filter_map(|r| self.old_ast.decls.cold.alignment.get(r).copied())
             .collect();
         let new_cold: Vec<ExprId> = self
             .new_ast
-            .self_and_prev(new_d)
+            .attr_self_and_prev(new_d)
             .filter_map(|r| self.new_ast.decls.cold.alignment.get(r).copied())
             .collect();
         if old_cold.len() != new_cold.len() {
@@ -3948,7 +3948,7 @@ impl SemEquiv<'_> {
 
         // 2. Boolean layout-affecting attribute flags (`PACKED`, etc.).
         //    For records and enums, `kiln_abi::layout::props::has_attr` merges
-        //    across `redecls_of`; for fields/typedefs, `self_and_prev` suffices.
+        //    across `attr_redecls`; for fields/typedefs, `self_and_prev` suffices.
         let is_tag = matches!(
             self.old_ast.decls.get(old_d).kind(),
             DeclKind::CXXRecord
@@ -3984,7 +3984,7 @@ const ALL_LAYOUT_ATTR_KINDS: [AttrKind; 7] = [
 fn record_layout_pod_bits(ast: &Ast, def: DeclId) -> u8 {
     use crate::decl::Defaulted;
     let mut bits = u8::from(ast.closure_lambda(def).is_some());
-    for m in ast.members(def) {
+    for m in ast.own_members(def) {
         let node = ast.decls.get(m);
         if ast.decls.function(m).is_some_and(|f| f.spec.is_virtual() || f.spec.is_pure()) {
             bits |= 1 << 1;
@@ -4015,7 +4015,7 @@ fn record_layout_pod_bits(ast: &Ast, def: DeclId) -> u8 {
 
 fn collect_aligned_attrs(ast: &Ast, d: DeclId) -> Vec<AttrNode> {
     let mut out = Vec::new();
-    for r in ast.self_and_prev(d) {
+    for r in ast.attr_self_and_prev(d) {
         if !ast.decls.get(r).has(DeclFlags::HAS_ATTRS) {
             continue;
         }
@@ -4038,14 +4038,14 @@ fn decl_has_attr_kind(ast: &Ast, d: DeclId, kind: AttrKind, across_all_redecls: 
                 .any(|id| ast.attrs.get(id).kind == kind)
     };
     if across_all_redecls {
-        ast.redecls_of(d).any(&mut check)
+        ast.attr_redecls(d).any(&mut check)
     } else {
         ast.self_and_prev(d).any(&mut check)
     }
 }
 
 fn decl_has_any_layout_attr(ast: &Ast, d: DeclId) -> bool {
-    ast.self_and_prev(d).any(|r| {
+    ast.attr_self_and_prev(d).any(|r| {
         ast.decls.cold.alignment.get(r).is_some()
             || (ast.decls.get(r).has(DeclFlags::HAS_ATTRS)
                 && ast
