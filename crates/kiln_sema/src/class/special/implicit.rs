@@ -419,9 +419,14 @@ impl Sema<'_, '_> {
             .filter(|&f| self.kind_of(f) == DeclKind::Field && !self.is_unnamed_bit_field(f))
     }
 
-    /// Whether class `r` is a union.
+    /// Whether class `r` is a union. Every declaration of a class that no
+    /// template makes says so ([dcl.type.elab]/5), so its definition is not
+    /// read for it; which definition a specialization has decides it there
+    /// (WP-5834).
     pub(crate) fn is_union(&self, r: DeclId) -> bool {
-        self.ast.decls.record(self.class_def(r)).is_some_and(|x| x.tag == TagKind::Union)
+        let own = self.ast.spec_info(r).is_none() && self.ast.instantiated_from(r).is_none();
+        let d = if own { r } else { self.class_def(r) };
+        self.ast.decls.record(d).is_some_and(|x| x.tag == TagKind::Union)
     }
 
     /// Whether the P3074R7 trivial-union rules apply (C++26,
@@ -731,8 +736,13 @@ impl Sema<'_, '_> {
         if let Some(&cached) = self.classify_memo.borrow().subobjects_constexpr_dtor.get(&d) {
             return cached;
         }
-        let ok = self.compute_subobjects_have_constexpr_dtor(d);
-        if self.defn_bits(d).contains(DefinitionBits::COMPLETE) {
+        let complete = self.defn_bits(d).contains(DefinitionBits::COMPLETE);
+        // The answer for a complete class is part of its definition, whose
+        // record leads to those of its bases and members. The holder reads
+        // that one class, as it does when the memo has the answer.
+        let compute = || self.compute_subobjects_have_constexpr_dtor(d);
+        let ok = if complete { self.with_reads_muted(compute) } else { compute() };
+        if complete {
             self.classify_memo.borrow_mut().subobjects_constexpr_dtor.insert(d, ok);
         }
         ok

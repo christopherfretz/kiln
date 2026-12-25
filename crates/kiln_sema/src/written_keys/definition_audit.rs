@@ -89,6 +89,12 @@ impl Sema<'_, '_> {
 
     /// Keeps what `reader` looked up without the gate.
     fn note_ungated(&mut self, reader: Reader, reads: audit::HolderReads) {
+        // What a class built from a declaration image reads is in the image,
+        // from the unit that made it and with its audit; the build itself
+        // records no wait ([`Sema::late_recording`]).
+        if self.key_scopes.image_builds != 0 {
+            return;
+        }
         let _quiet = kiln_ast::ast::audit_quiet();
         let mut past: Vec<(DeclId, String)> = Vec::new();
         for (d, at) in reads.lookups {

@@ -22448,8 +22448,12 @@ no key when it names nothing.
   when the choice of its definition or of its base clause has one, or when a base or the class of a
   field counts as such, and each key that waits on it is charged. An edge to a class without a definition
   charges when the class has one by then. An edge to a class is taken by the holder around a constant
-  evaluation, where a pending bit read inside the evaluation is not. A module image that cannot name a
-  class carries an edge that always charges. A shadow replay or an image build records no wait (it commits
+  evaluation, where a pending bit read inside the evaluation is not. A module image names a
+  class by its record, a specialization without one by its type (its definition is left to the users of
+  the image, so a reader is charged while nothing here defines it), and a class it cannot name either way
+  by an edge that always charges. The record of a member without a declaration word of its own is named by
+  its class and its pattern member, as `member_extent_miss` below; what the record of any other declaration
+  the image does not have waited on goes to the lists of the records that wait on it. A shadow replay or an image build records no wait (it commits
   no key). Known
   approximations, all conservative or bounded: a wait taken inside a lambda body held out of a
   namespace-scope declaration's extent stays on the declaration; a wait the module image cannot name
@@ -22465,7 +22469,9 @@ no key when it names nothing.
   which ran first. A child whose own account is zero but whose charge is one level down or deeper (a
   partial match whose miss is in the concept-id it delegates to) is thus delegated to. The close
   walks the keys its unreached children reach once, together; past 1024 keys every such child is
-  delegated to. A consumer following the parent's delegations thus reaches every charge placed under
+  delegated to. A child without a charge gets no edge: what the parent read of its answer is on the
+  parent's own list, as the class whose definition the child selected (`reads-class=PXC<int> …
+  from=partial:<…>`). A consumer following the parent's delegations thus reaches every charge placed under
   it (at its `Subst` place or at a row it recorded), on the parent's success and failure alike.
   Before this rule an Alias key whose substitution selected an accepted partial
   specialization with a miss (`template <class T> using A = IC<int, H<T>::value>;`) committed with

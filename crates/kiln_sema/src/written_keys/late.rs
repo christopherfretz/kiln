@@ -112,6 +112,9 @@ pub(crate) struct LateBits {
     /// Each committed key (by identity) that relied on a pending bit, and
     /// the edges it waits on (never its own identity directly).
     pub(crate) keys: FxHashMap<SubstDelegation, Vec<LateEdge>>,
+    /// The specializations an imported edge names whose definition the image
+    /// left out: without one here nothing says what it relies on (WP-5834).
+    pub(crate) left_out: FxHashSet<DeclId>,
 }
 
 impl LateBits {
@@ -706,7 +709,9 @@ impl Sema<'_, '_> {
         }
         let ast = &self.ast;
         // A completion that failed: the request linked what it selected.
-        let Some(def) = ast.definition_unaudited(c) else { return (false, waits) };
+        let Some(def) = ast.definition_unaudited(c) else {
+            return (self.templ.late.left_out.contains(&c), waits);
+        };
         if ast.decls.get(def).has(DeclFlags::INVALID)
             || !ast.decls.record(def).is_some_and(|x| x.defn.contains(DefinitionBits::COMPLETE))
         {
