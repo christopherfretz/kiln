@@ -543,7 +543,10 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 392 (WP-5763) carries the candidates each resolved call and
 /// operator had (`AdlSet::found`, `WrittenRefsSection::candidate_rows` and
 /// its token-less twin).
-pub(crate) const FORMAT_VERSION: u32 = 392;
+/// Version 407 (WP-6408) carries where a module unit's private module fragment
+/// begins (`UnitInfo::private_from`) and adds the
+/// `sema_module_not_exported_friend` diagnostic id.
+pub(crate) const FORMAT_VERSION: u32 = 407;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

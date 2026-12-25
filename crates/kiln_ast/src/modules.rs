@@ -54,6 +54,18 @@ pub struct UnitInfo {
     /// Declaration id ranges `[lo, hi)` of other units this unit saw again
     /// in its own text (spec/modules.md §6): visible as if declared here.
     pub merged: Vec<(u32, u32)>,
+    /// The first declaration id of the unit's private module fragment, which
+    /// extends to the unit's end ([module.private.frag]/1; WP-6408).
+    pub private_from: Option<u32>,
+}
+
+impl UnitInfo {
+    /// Whether the unit saw the declaration with id `i`, another unit's,
+    /// again in its own text ([`UnitInfo::merged`]).
+    pub fn saw_again(&self, i: u32) -> bool {
+        let k = self.merged.partition_point(|&(_, hi)| hi <= i);
+        self.merged.get(k).is_some_and(|&(lo, _)| lo <= i)
+    }
 }
 
 /// The owner of a declaration.
@@ -112,6 +124,15 @@ impl ModuleTable {
         if self.points.last().map_or(Owner::default(), |p| p.1) != o {
             self.points.push((from, o));
         }
+    }
+
+    /// The unit in whose private module fragment `d` was made, if any: no
+    /// other unit reaches a definition there ([module.reach]/3). `None` when
+    /// another unit has the definition in its own text too.
+    pub fn private_unit(&self, d: DeclId) -> Option<u16> {
+        let (unit, i) = (self.owner(d).unit, d.index());
+        let from = self.units.get(usize::from(unit))?.private_from?;
+        (i >= from && !self.units.iter().any(|u| u.saw_again(i))).then_some(unit)
     }
 
     /// The named module `d` is attached to by its owner (not considering
@@ -220,10 +241,7 @@ impl ModuleTable {
     /// cross-unit deduplication (spec/modules.md §6), meaning the main
     /// unit saw the declaration in its own text too.
     pub fn is_merged_into_main(&self, d: DeclId) -> bool {
-        let Some(u) = self.units.first() else { return false };
-        let i = d.index();
-        let k = u.merged.partition_point(|&(_, hi)| hi <= i);
-        u.merged.get(k).is_some_and(|&(lo, _)| lo <= i)
+        self.units.first().is_some_and(|u| u.saw_again(d.index()))
     }
 
     /// Per unit: true if the unit is a header unit reached from the main
@@ -320,12 +338,8 @@ impl crate::Ast {
         if o.unit == cur {
             return true;
         }
-        let i = d.index();
-        if let Some(u) = mt.units.get(usize::from(cur)) {
-            let k = u.merged.partition_point(|&(_, hi)| hi <= i);
-            if u.merged.get(k).is_some_and(|&(lo, _)| lo <= i) {
-                return true;
-            }
+        if mt.units.get(usize::from(cur)).is_some_and(|u| u.saw_again(d.index())) {
+            return true;
         }
         let u = usize::from(o.unit);
         if !visible.get(u).copied().unwrap_or(false) {
@@ -496,6 +510,23 @@ mod tests {
         // A change at the same index replaces the previous one.
         t.set_owner_from(DeclId::new(30), b);
         assert_eq!(t.owner(DeclId::new(31)), b);
+    }
+
+    #[test]
+    fn private_fragment_extends_to_the_end_of_its_unit() {
+        let mut t = ModuleTable::default();
+        t.units.push(UnitInfo::default());
+        t.units.push(UnitInfo { private_from: Some(12), ..UnitInfo::default() });
+        let m = Owner { unit: 1, purview: true, exported: false };
+        t.set_owner_from(DeclId::new(10), m);
+        // An import inside the fragment: the other unit's own declarations.
+        t.set_owner_from(DeclId::new(14), Owner { unit: 0, ..m });
+        t.set_owner_from(DeclId::new(16), m);
+        let at = |i| t.private_unit(DeclId::new(i));
+        assert_eq!([11, 12, 13, 14, 16].map(at), [None, Some(1), Some(1), None, Some(1)]);
+        // The main unit saw 12 in its own text too.
+        t.units[0].merged.push((12, 13));
+        assert_eq!([12, 13].map(|i| t.private_unit(DeclId::new(i))), [None, Some(1)]);
     }
 
     #[test]

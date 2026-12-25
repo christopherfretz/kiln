@@ -537,6 +537,10 @@ impl Sema<'_, '_> {
                         f.private_loc = loc;
                         f.decl_seen = false;
                     }
+                    let next = self.ast.decls.next_id().index();
+                    if let Some(u) = self.ast.modules.units.get_mut(cur) {
+                        u.private_from = Some(next);
+                    }
                     self.module_owner_changed();
                 }
             }

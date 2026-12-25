@@ -239,11 +239,12 @@ tests it.
 ## 5. Ownership and visibility
 
 `ModuleTable` (kiln_ast) holds the units (`UnitInfo`: kind, module name,
-partition, imports, exported imports) and the owner of every declaration as
-change points `(first DeclId, Owner)`: `Owner { unit, purview, exported }`.
-Sema pushes a change point when the current owner changes (unit begin/end,
-module declaration, private fragment, export begin/end), so the owner of a
-declaration is a binary search on its id. Unit 0 is always the main file.
+partition, imports, exported imports, where the private module fragment
+begins) and the owner of every declaration as change points `(first DeclId,
+Owner)`: `Owner { unit, purview, exported }`. Sema pushes a change point when
+the current owner changes (unit begin/end, module declaration, private
+fragment, export begin/end), so the owner of a declaration is a binary search
+on its id. Unit 0 is always the main file.
 
 Attachment ([module.unit]/7): a declaration in a purview is attached to the
 named module unless it is in a linkage specification; everything else is
@@ -285,7 +286,20 @@ an associated entity attached to `M` (an associated class or enumeration;
 clang 22 and 19 consider classes only: deviation 10); hidden friends of associated classes are always visible,
 and so is any function that a friend declaration in an associated class
 names, exported or not (/4.2, `Sema::module_adl_friend`, WP-6408; not one
-with internal linkage).
+with internal linkage). For both, the definition of the class that holds the
+friend declaration must be reachable ([module.reach]/3): one in the private
+module fragment of an imported unit is not (`UnitInfo::private_from`,
+`Sema::friend_reachable`), also when the call is in an instantiation of the
+module's own template ([module.context]/3). An instantiated class counts by its
+template's definition. Units of the same module still reach it, as in clang,
+although a module with a private fragment should have one unit
+([module.private.frag]/1, no diagnostic required). A class of the global module
+that a header defines in the fragment is reachable when the importer or another
+unit has the header too (§6, `UnitInfo::merged`). [module.reach]/1 leaves open whether a unit that is not
+necessarily reachable (an implementation partition) is; kiln takes every other
+definition of an imported unit as reachable, as g++ 16.1. clang 19 and 22 do
+not find a friend that was declared first without `export`, unless the friend
+declaration stands in an `export` itself.
 
 A friend declaration never exports ([module.interface]/2: an exported
 declaration inhabits a namespace scope, a friend declaration its class;
@@ -304,7 +318,10 @@ when `g` was declared first at namespace scope; when the friend declaration
 came first it is an error, as in clang (`Sema::module_redecl_candidate`).
 Tests: `module.interface/friend-not-exported-run.cpp`,
 `friend-not-exported-errors.cpp`, `friend-instantiated-in-export.cpp`,
-`friend-export-redeclaration-errors.cpp`, `friend-then-export-errors.cpp`.
+`friend-export-redeclaration-errors.cpp`, `friend-then-export-errors.cpp`,
+`friend-reachable-run.cpp`; in `module.private.frag/`: `friend-class-run.cpp`,
+`friend-class-errors.cpp`, `friend-class-instantiation.cpp`,
+`friend-class-merged-run.cpp`, `friend-class-merged-own-run.cpp`.
 Limit (WP-6428): a friend declaration in a class of the importer
 (`import m; struct C2 { friend int g(E); };`) is matched with a function of
 the imported module that is not visible there, and refused as attached to

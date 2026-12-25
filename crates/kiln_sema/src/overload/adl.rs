@@ -459,28 +459,14 @@ impl Sema<'_, '_> {
     /// All classes in `classes` (in `classes` order) that declare `d` (or
     /// its template pattern) as a friend (spec/ast.md §18.16, WP-3885).
     pub(crate) fn friend_classes_in(&self, d: DeclId, classes: &[DeclId]) -> Vec<DeclId> {
-        let mut hit = Vec::new();
-        let mut note = |x: DeclId| {
-            if let Some(l) = self.ast.decls.lexical_ctx(x) {
-                let c = self.ast.first(l);
-                if classes.contains(&c) && !hit.contains(&c) {
-                    hit.push(c);
-                }
-            }
-        };
-        note(d);
-        let mut cur = Some(self.ast.latest(self.pattern_of(d).unwrap_or(d)));
-        while let Some(x) = cur {
-            note(x);
-            cur = self.ast.prev(x);
-        }
+        let hit: Vec<DeclId> = self.friend_decls_in(d, classes).map(|(_, c)| c).collect();
         classes.iter().copied().filter(|c| hit.contains(c)).collect()
     }
 
     /// [basic.lookup.argdep]/4.2 for `d` of a module the current unit
     /// imports, not visible there: a friend declaration in one of
-    /// `classes` finds it, exported or not (WP-6408; clang 22 refuses the
-    /// call when `d` was declared first at namespace scope without
+    /// `classes` finds it, exported or not (WP-6408; clang 19 and 22 refuse
+    /// the call when `d` was declared first at namespace scope without
     /// `export`). Not one with internal linkage: naming it is ill-formed
     /// ([basic.link]/14).
     pub(crate) fn module_adl_friend(&self, d: DeclId, classes: &[DeclId]) -> bool {
@@ -488,24 +474,43 @@ impl Sema<'_, '_> {
             && self.ast.linkage(self.ast.first(d)) != kiln_ast::linkage::Linkage::Internal
     }
 
-    /// True if some declaration of `d` is lexically in one of `classes`
-    /// (a friend declaration, [basic.lookup.argdep]/4.2). A template's
-    /// declarations are its pattern's: the template decl that holds the
-    /// lookup entry is only the latest one's.
+    /// True if some declaration of `d` is a friend declaration that finds
+    /// it through one of `classes` ([basic.lookup.argdep]/4.2).
     fn friend_of_any(&self, d: DeclId, classes: &[DeclId]) -> bool {
-        let in_assoc = |x: DeclId| {
-            self.ast.decls.lexical_ctx(x).is_some_and(|l| classes.contains(&self.ast.first(l)))
-        };
-        if in_assoc(d) {
+        self.friend_decls_in(d, classes).next().is_some()
+    }
+
+    /// The declarations of `d` lexically in a reachable definition of one
+    /// of `classes`, with that class ([basic.lookup.argdep]/4.2). A
+    /// template's declarations are its pattern's: the template decl that
+    /// holds the lookup entry is only the latest one's.
+    fn friend_decls_in<'a>(
+        &'a self,
+        d: DeclId,
+        classes: &'a [DeclId],
+    ) -> impl Iterator<Item = (DeclId, DeclId)> + 'a {
+        let latest = self.ast.latest(self.pattern_of(d).unwrap_or(d));
+        std::iter::once(d)
+            .chain(std::iter::successors(Some(latest), |&x| self.ast.prev(x)))
+            .filter_map(|x| Some((x, self.ast.first(self.ast.decls.lexical_ctx(x)?))))
+            .filter(|&(x, c)| classes.contains(&c) && self.friend_reachable(x))
+    }
+
+    /// Whether the class definition that holds friend declaration `x` is
+    /// reachable from the current unit ([module.reach]/3): not one in the
+    /// private module fragment of another module's unit. An instantiated
+    /// class's definition is its template's. kiln takes every other
+    /// definition of an imported unit as reachable (spec/modules.md §5).
+    fn friend_reachable(&self, x: DeclId) -> bool {
+        let mt = &self.ast.modules;
+        if !mt.active {
             return true;
         }
-        let mut cur = Some(self.ast.latest(self.pattern_of(d).unwrap_or(d)));
-        while let Some(x) = cur {
-            if in_assoc(x) {
-                return true;
-            }
-            cur = self.ast.prev(x);
-        }
-        false
+        let from = |&x: &DeclId| self.ast.instantiated_from(x);
+        let written = std::iter::successors(Some(x), from).last().unwrap_or(x);
+        mt.private_unit(written).is_none_or(|u| {
+            let same = &self.ambient_of_pattern().module_ambient.same;
+            same.get(usize::from(u)).copied().unwrap_or(false)
+        })
     }
 }
