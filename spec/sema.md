@@ -1309,6 +1309,12 @@ translation unit that fails costs about what it costs clang:
   them. clang takes the template's for the inline namespace's function and
   accepts, GCC gives both C++ language linkage.
 
+  A block-scope declaration defines nothing. Its instance in a template can
+  declare another function than the one the template's declaration does (rule 3,
+  `a::i::h` for `a::h`); its link to the pattern (`instantiated_from`) names a
+  declaration, and no body is instantiated through it, only the contract
+  assertions of the declaration.
+
   So a friend never joins `::h` or an inline namespace's function unless `ns`
   itself declares it, and `ns`'s entity and the inline namespace's stay two,
   whichever block-scope declaration comes first. An enumerator of `ns`

@@ -2519,6 +2519,15 @@ impl Sema<'_, '_> {
             self.ast.templates.update_spec(i, |s| s.from = p);
             pattern = p;
         }
+        // A block-scope declaration defines nothing: `instantiated_from`
+        // leads from it to the declaration in the pattern, which can
+        // declare another function (`a::h`, defined by a friend) than its
+        // instance (`a::i::h`). That one's body is not `f`'s (WP-6270);
+        // the contracts written on the declaration are.
+        if self.ast.is_block_scope_extern(f) {
+            self.instantiate_declared_contracts(f, pattern, poi);
+            return;
+        }
         let Some(pdef) = self.ast.definition(pattern) else {
             self.instantiate_out_of_line_defaulted(f, pattern, poi);
             self.instantiate_declared_contracts(f, pattern, poi);
