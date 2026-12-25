@@ -7,7 +7,7 @@
 // GCC has not every form; it keeps the definition's: 4 (docs/status/deviations.md, WP-6021).
 //@ expect: run
 //@ std: c++20
-//@ stdout: 154 rows
+//@ stdout: 160 rows
 extern "C" int printf(const char *, ...);
 namespace std { class type_info; }
 void *operator new(decltype(sizeof 0), void *p) noexcept { return p; }
@@ -38,6 +38,15 @@ inline int gd(const D &) { return 0; }
 inline int gv(int, ...) { return 0; }
 template <class> using Al = int;
 template <int> using Al3 = int;
+template <class U> using Id = U;
+template <class U, class V = int> using Df = V;
+template <class U, class V = Al<U>> using Dg = V;
+template <class U, class V = Id<U>> using Dk = V;
+template <int> struct Ic { using type = int; };
+template <int I, int J = I> using Nd = typename Ic<J>::type;
+template <class...> struct Pt { using type = int; };
+template <class U, class... V> using Pf = U;
+template <class U, class... V> using Pm = typename Pt<V...>::type;
 struct Gt { template <class> int gt() { return 0; } };
 template <int> struct In0 { struct In { static constexpr int s = 0; }; };
 typedef int V4 __attribute__((vector_size(16)));
@@ -142,7 +151,13 @@ struct Bn { int n = 0; int fb() { return 0; } static int sb() { return 0; } };
   R(ne_capture, k[0], int k[noexcept([q = h.zf()] { return 0; }) + 1] = {})                                                     \
   R(ne_cast_typeof, k[0], int k[noexcept((__typeof__(h.z))0)] = {})                                                             \
   R(ne_condition, k[0], int k[noexcept(z ? h.z + 0 : 0)] = {})                                                                  \
-  R(ne_default_argument, k[0], int k[noexcept(gn(gn(h.z)))] = {})
+  R(ne_default_argument, k[0], int k[noexcept(gn(gn(h.z)))] = {})                                                               \
+  R(alias_kept, k, Id<__typeof__(h.z)> k = 0)                                                                                   \
+  R(alias_second, k, Df<int, __typeof__(h.z)> k = 0)                                                                            \
+  R(alias_default_kept, k, Dk<__typeof__(h.z)> k = 0)                                                                           \
+  R(alias_default_value, k, Nd<sizeof(h.z)> k = 0)                                                                              \
+  R(alias_pack, k, Pm<int, int, __typeof__(h.z)> k = 0)                                                                         \
+  R(alias_nested, k, typename Pt<Id<__typeof__(h.z)>>::type k = 0)
 template <class T> struct C : T, B1, Bn {
   struct H {
     int z; bool b; int *q; C *p; D d; Eq e; Ptr r; V4 v; int a[2]; _Atomic(int) t; __builtin_va_list l;

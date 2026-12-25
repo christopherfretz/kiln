@@ -7,7 +7,7 @@
 // definition's: 4, as in clang 19 and 22 (WP-6021). GCC has not every form.
 //@ expect: run
 //@ std: c++20
-//@ stdout: 86 rows
+//@ stdout: 91 rows
 extern "C" int printf(const char *, ...);
 namespace std { class type_info; }
 void *operator new(decltype(sizeof 0), void *p) noexcept { return p; }
@@ -38,6 +38,15 @@ inline int gd(const D &) { return 0; }
 inline int gv(int, ...) { return 0; }
 template <class> using Al = int;
 template <int> using Al3 = int;
+template <class U> using Id = U;
+template <class U, class V = int> using Df = V;
+template <class U, class V = Al<U>> using Dg = V;
+template <class U, class V = Id<U>> using Dk = V;
+template <int> struct Ic { using type = int; };
+template <int I, int J = I> using Nd = typename Ic<J>::type;
+template <class...> struct Pt { using type = int; };
+template <class U, class... V> using Pf = U;
+template <class U, class... V> using Pm = typename Pt<V...>::type;
 struct Gt { template <class> int gt() { return 0; } };
 template <int> struct In0 { struct In { static constexpr int s = 0; }; };
 typedef int V4 __attribute__((vector_size(16)));
@@ -80,6 +89,11 @@ struct Bn { int n = 0; int fb() { return 0; } static int sb() { return 0; } };
   R(own_cast, ((C *)h.p)->own, ) R(base_name, n, ) R(base_qualified, this->Bn::n, )            \
   R(base_static, sb(), ) R(static_, si(0), ) R(default_argument, sd(0), )                      \
   R(own_bound, os[0], ) R(index_first, 0[k], int k[1] = {})                                    \
+  R(alias_default, k, Df<__typeof__(h.z)> k = 0)                                               \
+  R(alias_default_alias, k, Dg<__typeof__(h.z)> k = 0)                                         \
+  R(alias_default_given, k, Nd<sizeof(h.z), 1> k = 0)                                          \
+  R(alias_pack_dropped, k, Pf<int, __typeof__(h.z)> k = 0)                                     \
+  R(alias_dropped_nested, k, Al<Id<__typeof__(h.z)>> k = 0)                                    \
   R(noexcept_throws, k[0], int k[noexcept(gi(sizeof(h.z))) + 1] = {})                          \
   R(noexcept_reinterpret, k[0], int k[noexcept(reinterpret_cast<__typeof__(h.z) *>(0))] = {})  \
   R(noexcept_size_of, k[0], int k[noexcept(alignof(h.z))] = {})                                \
