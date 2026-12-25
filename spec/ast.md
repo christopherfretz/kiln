@@ -2558,7 +2558,9 @@ and read-only tooling queries on a finished `Ast`:
   logic of its own and re-exports `NsLookupKind`, `NsLookupEntry`, and
   `NsLookupResult`).
   - `NsLookupEntry { decl: DeclId, found: DeclId }`: `decl` is the resolved
-    latest declaration (with any `UsingShadow` stripped), `found` is the
+    latest declaration (with any `UsingShadow` stripped: the shadow's
+    target, which the parse's own lookups can replace by a newer
+    declaration, spec/sema-overload.md §7), `found` is the
     declaration lookup actually hit (`UsingShadow` when found through a
     using-declaration, else `decl`).
   - `NsLookupResult`: `NotFound`, `Found(Vec<NsLookupEntry>)` (single entity,
