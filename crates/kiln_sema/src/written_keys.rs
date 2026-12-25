@@ -48,6 +48,7 @@ use crate::performer::{Performer, SiteKind};
 use crate::templ::concepts::AtomKey;
 use crate::templ::stack::FrameKind;
 
+mod class_names;
 #[cfg(debug_assertions)]
 mod definition_audit;
 mod late;

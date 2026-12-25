@@ -954,8 +954,9 @@ impl Sema<'_, '_> {
     /// Gives the table the definitions each key and each entity read
     /// ([`WrittenRefs::subst_class_reads`], WP-5834): the classes its edges
     /// name, directly or in what a computation without a key of its own
-    /// handed it. An entity's own fact ends the walk: its reader has the
-    /// entity, whose list has the rest.
+    /// handed it, without those that the reader names itself
+    /// ([`Self::drop_named_classes`]). An entity's own fact ends the walk: its
+    /// reader has the entity, whose list has the rest.
     fn list_class_reads(&mut self) {
         let late = &self.templ.late;
         let mut lists: Vec<(ClassReader, Vec<DeclId>)> = Vec::new();
@@ -970,8 +971,7 @@ impl Sema<'_, '_> {
         };
         let facts: FxHashSet<u32> =
             late.nodes.iter().filter(|(n, _)| listed(n)).map(|(_, &v)| v).collect();
-        let mut needs: FxHashMap<DeclId, bool> = FxHashMap::default();
-        let mut read = |edges: &[LateEdge]| {
+        let read = |edges: &[LateEdge]| {
             let mut out: Vec<DeclId> = Vec::new();
             let mut seen: FxHashSet<u32> = FxHashSet::default();
             let mut matched: FxHashSet<SubstDelegation> = FxHashSet::default();
@@ -985,13 +985,7 @@ impl Sema<'_, '_> {
                     LateEdge::Key(d) if d.kind == SubstKind::PartialMatch && matched.insert(d) => {
                         work.extend(late.keys.get(&d).into_iter().flatten());
                     }
-                    LateEdge::Class(d) | LateEdge::Undefined(d)
-                        if *needs.entry(d).or_insert_with(|| {
-                            self.ast.written_refs.class_needs_record(&self.ast, d)
-                        }) =>
-                    {
-                        out.push(d);
-                    }
+                    LateEdge::Class(d) | LateEdge::Undefined(d) => out.push(d),
                     _ => {}
                 }
             }
@@ -1034,6 +1028,7 @@ impl Sema<'_, '_> {
                 reads.retain(|&c| c != d);
             }
         }
+        self.drop_named_classes(&mut lists);
         lists.retain(|l| !l.1.is_empty());
         self.ast.written_refs.set_class_reads(lists);
     }
