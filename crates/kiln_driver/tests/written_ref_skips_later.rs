@@ -69,6 +69,7 @@ fn places(tag: &str, source: &str, level: u32, of: &str) -> Vec<(String, String)
 
 /// A skipped place: its token, its word and the stop it stands behind; and
 /// a stop: its token and its number, as `token#number`.
+type Clause<'a> = (&'a str, &'a str, &'a [(&'a str, &'a str)]);
 type Lines = (Vec<(String, String, Option<String>)>, Vec<String>);
 
 /// [`places`] with their stops, and the stops of the keys. Also checks that
@@ -1209,7 +1210,7 @@ template <class A, class B> struct Pair { using t = int; };
     let whole: &[(&str, &str)] = &[("requires", UNKNOWN)];
     let with_type: &[(&str, &str)] = &[("hit", UNKNOWN), ("t", UNKNOWN)];
     let inner: &[(&str, &str)] = &[("in", UNKNOWN)];
-    let programs: Vec<(&str, &str, &[(&str, &str)])> = vec![
+    let programs: Vec<Clause<'_>> = vec![
         ("specialization", "sizeof(Inj<int>)", whole),
         ("builtin", "sizeof(int)", whole),
         ("call", "hit(acme::E())", whole),
