@@ -608,9 +608,9 @@ fn every_class_and_kind_of_key_is_counted() {
 }
 
 /// A row that names the class, something in it or a name looked up in it
-/// stands for it. An ordinary class is not counted, and neither is a class
-/// that only the definition of an ordinary one completes (its base, the type
-/// of its member).
+/// stands for it. An ordinary class is not counted, with ordinary classes as
+/// its member and its base. One with a specialization there is: the argument
+/// names the class, not what the specialization says (WP-6366).
 #[test]
 fn a_named_class_is_not_counted() {
     const SOURCE: &str = "template<class T> struct X { using type = int; int x; static int s; \
@@ -621,17 +621,19 @@ fn a_named_class_is_not_counted() {
         template<class T> concept Assign = requires(T &r) { r = r; };\n\
         template<class T> concept Ordinary = requires(T *p) { ++p; typename X<T>; };\n\
         struct Q { X<long> m; };\nstruct R : X<char> {};\n\
+        struct Qo { P m; };\nstruct Ro : P {};\n\
         template<int> struct I {};\ntemplate<class T> using Inner = I<__is_constructible(T)>;\n\
-        using q = Inner<Q>;\nusing r = Inner<R>;\n\
+        using q = Inner<Q>;\nusing r = Inner<R>;\nusing qo = Inner<Qo>;\nusing ro = Inner<Ro>;\n\
         bool b = Member<X<int>> && Type<X<int>> && Static<X<int>> && Assign<X<int>> && Ordinary<P>;\n";
     let dir = scratch("completion-accounts-named");
     std::fs::write(dir.join("t.cpp"), SOURCE).unwrap();
     for level in ["22", "19"] {
         let dump = kiln(&dir, level, &["-fsyntax-only", "-fkiln-dump-written-refs", "t.cpp"]).0;
         let found = accounts(&dump, &["sat:", "alias:"]);
-        assert_eq!(found.len(), 7, "{found:?}");
+        assert_eq!(found.len(), 9, "{found:?}");
         for (key, account) in found {
-            assert!(is_certified(&account), "{key}, level {level}: {account}");
+            let named = key != "alias:Inner<Q>" && key != "alias:Inner<R>";
+            assert_eq!(is_certified(&account), named, "{key}, level {level}: {account}");
         }
     }
 }
@@ -676,4 +678,350 @@ fn a_typedef_of_the_constraints_own_class_counts() {
         assert_ne!(answers[0], answers[2], "level {level}");
         assert_ne!(answers[1], answers[3], "level {level}");
     }
+}
+
+/// What completes a class before the keys of the next two tests ask for it:
+/// nothing, a plain question, an object, another key. `CLASSES(M)` lists the
+/// classes. No key may depend on it.
+const BEFORE: &str = "\
+    #define PLAIN(N, ...) constexpr bool plain_##N = __is_final(__VA_ARGS__);\n\
+    #define OBJECT(N, ...) struct Holds_##N { __VA_ARGS__ object; };\n\
+    template<class T> using Other = int[__is_final(T) ? 1 : 2];\n\
+    #define KEY(N, ...) extern Other<__VA_ARGS__> key_##N;\n\
+    #if ORDER == 1\nCLASSES(PLAIN)\n#elif ORDER == 2\nCLASSES(OBJECT)\n\
+    #elif ORDER == 3\nCLASSES(KEY)\n#endif\n";
+
+/// Whether each key whose text starts with one of `of` is certified in
+/// `source`: the same at both levels, with and without `-DFLIP`, in every
+/// order of [`BEFORE`].
+fn certified_in_any_order(name: &str, source: &str, of: &[&str]) -> BTreeMap<String, bool> {
+    let dir = scratch(name);
+    std::fs::write(dir.join("t.cpp"), source).unwrap();
+    let mut all: Option<BTreeMap<String, bool>> = None;
+    for level in ["22", "19"] {
+        for flip in ["-DFLIP", "-UFLIP"] {
+            for order in ["-DORDER=0", "-DORDER=1", "-DORDER=2", "-DORDER=3"] {
+                let args = [flip, order, "-fsyntax-only", "-fkiln-dump-written-refs", "t.cpp"];
+                let found: BTreeMap<_, _> = accounts(&kiln(&dir, level, &args).0, of)
+                    .into_iter()
+                    .map(|(key, account)| (key, is_certified(&account)))
+                    .collect();
+                let first = all.get_or_insert_with(|| found.clone());
+                assert_eq!(*first, found, "level {level} {flip} {order}");
+            }
+        }
+    }
+    all.unwrap()
+}
+
+/// A trait counts its operand, made from a template, and a class template
+/// around such a base: an explicit specialization of `Q` turns every answer
+/// round, and neither an alias nor a concept that asks is certified with it
+/// or without it. Before WP-6366 every alias over a trait was, and so were
+/// the concepts over `noexcept`.
+#[test]
+fn a_trait_counts_a_specialization_and_one_derived_from_it_in_any_order() {
+    const ASKS: [(&str, &str); 12] = [
+        ("empty", "__is_empty("),
+        ("copyable", "__is_trivially_copyable("),
+        ("trivial", "__is_trivial("),
+        ("layout", "__is_standard_layout("),
+        ("pod", "__is_pod("),
+        ("literal", "__is_literal_type("),
+        ("polymorphic", "!__is_polymorphic("),
+        ("constructible", "__is_constructible("),
+        ("destructible", "__is_trivially_destructible("),
+        ("final", "!__is_final("),
+        ("reference", "!__reference_binds_to_temporary(const int &, "),
+        ("noexcept", "noexcept("),
+    ];
+    let mut source = String::from(
+        "struct X { int x; };\ntemplate<class T> struct Q {};\ntemplate<class T> struct R {};\n\
+         template<class T> struct G {};\n\
+         #ifdef FLIP\ntemplate<> struct Q<X> { int y; Q(int); virtual ~Q(); };\n\
+         template<> struct R<X> { R(); };\ntemplate<> struct G<X> final { operator int() const; };\nconstexpr bool yes = false;\n\
+         #else\nconstexpr bool yes = true;\n#endif\n\
+         template<class T> struct E : Q<T> {};\ntemplate<class T> struct F : R<T> {};\n\
+         #define CLASSES(M) M(q, Q<X>) M(e, E<X>) M(r, R<X>) M(f, F<X>) M(g, G<X>)\n",
+    );
+    source += BEFORE;
+    for (n, asks) in ASKS {
+        // An operand of `noexcept` has to be valid with both definitions, and
+        // nothing derives from a final class; one place is enough for `reference`.
+        let (classes, end) = match n {
+            "noexcept" => (&["R", "F"][..], "()"),
+            "final" | "reference" => (&["G"][..], ""),
+            _ => (&["Q", "E"][..], ""),
+        };
+        for class in classes {
+            let _ = write!(
+                source,
+                "template<class T> using A_{n}_{class} = int[{asks}{class}<T>{end}) ? 1 : 2];\n\
+                 template<class T> concept C_{n}_{class} = {asks}{class}<T>{end});\n\
+                 static_assert((sizeof(A_{n}_{class}<X>) == sizeof(int)) == yes);\n\
+                 static_assert(C_{n}_{class}<X> == yes);\n"
+            );
+        }
+    }
+    let found =
+        certified_in_any_order("completion-accounts-traits", &source, &["alias:A_", "sat:C_"]);
+    assert_eq!(found.len(), 2 * (2 * ASKS.len() - 2), "{found:?}");
+    assert!(found.values().all(|&certified| !certified), "{found:?}");
+}
+
+/// An ordinary class whose base or member is made from a template: its name
+/// does not say which specialization that is, so a trait that reads it
+/// counts, for an alias and a partial specialization as for a concept
+/// (WP-5645). `Plain` has neither.
+#[test]
+fn a_trait_counts_a_specialization_inside_of_an_ordinary_class_in_any_order() {
+    const SOURCE: &str = "struct X { int x; };\ntemplate<class T> struct Q {};\n\
+        #ifdef FLIP\ntemplate<> struct Q<X> { int y; Q(int); };\n\
+        constexpr bool yes = false;\n#else\nconstexpr bool yes = true;\n#endif\n\
+        struct Plain {};\nstruct Base : Q<X> {};\nstruct Mem { Q<X> m; };\n\
+        #define CLASSES(M) M(p, Plain) M(b, Base) M(m, Mem)\n";
+    let mut source = [SOURCE, BEFORE].concat();
+    source += "template<int> struct I { static constexpr bool v = false; };\n\
+        template<> struct I<1> { static constexpr bool v = true; };\n\
+        template<bool> struct On;\ntemplate<> struct On<true> { using t = void; };\n";
+    for (n, asks) in [("Con", "__is_constructible(T)"), ("Emp", "__is_empty(T)")] {
+        let _ = write!(
+            source,
+            "template<class T> using A{n} = I<{asks} ? 1 : 2>;\n\
+             template<class T> concept C{n} = {asks};\n\
+             template<class T, class = void> struct P{n} {{ static constexpr bool v = false; }};\n\
+             template<class T> struct P{n}<T, typename On<{asks}>::t> {{\n\
+             static constexpr bool v = true; }};\n\
+             static_assert(A{n}<Plain>::v && C{n}<Plain> && P{n}<Plain>::v);\n\
+             static_assert(A{n}<Base>::v == yes && C{n}<Base> == yes && P{n}<Base>::v == yes);\n"
+        );
+    }
+    source += "static_assert(ACon<Mem>::v == yes && CCon<Mem> == yes && PCon<Mem>::v == yes);\n";
+    let found = certified_in_any_order(
+        "completion-accounts-ordinary",
+        &source,
+        &["alias:ACon", "alias:AEmp", "partial:P", "sat:C"],
+    );
+    let expected = [
+        ("alias:ACon<Base>", false),
+        ("alias:ACon<Mem>", false),
+        ("alias:ACon<Plain>", true),
+        ("alias:AEmp<Base>", false),
+        ("alias:AEmp<Plain>", true),
+        ("partial:PCon<Base, void>", false),
+        ("partial:PCon<Mem, void>", false),
+        ("partial:PCon<Plain, void>", true),
+        ("partial:PEmp<Base, void>", false),
+        ("partial:PEmp<Plain, void>", true),
+        ("sat:CCon<Base>", false),
+        ("sat:CCon<Mem>", false),
+        // It can choose a constructor, which no row says.
+        ("sat:CCon<Plain>", false),
+        ("sat:CEmp<Base>", false),
+    ];
+    assert_eq!(found, expected.map(|(key, certified)| (key.to_owned(), certified)).into());
+}
+
+/// Pointers, `nullptr`, braces and enumerations. A pointer to a
+/// specialization is not read, and neither is a class behind a pointer
+/// operand unless another operand is made of a different class: the
+/// specialization of `Q` gives `Base` its base. An enumeration whose
+/// underlying type a template chooses counts.
+#[test]
+fn a_trait_reads_behind_a_pointer_only_for_another_class_in_any_order() {
+    const SOURCE: &str = "struct X { int x; };\nstruct Far {};\ntemplate<class T> struct Q {};\n\
+        template<class T> struct U { using type = int; };\n\
+        #ifdef FLIP\ntemplate<> struct Q<X> : Far { int y; };\n\
+        template<> struct U<X> { using type = long; };\n\
+        constexpr bool yes = false;\n#else\nconstexpr bool yes = true;\n#endif\n\
+        struct Base : Q<X> {};\nstruct Ptr { Q<X> *m; };\nstruct Null { Q<X> *m = nullptr; int i{}; };\n\
+        enum Clean : int {};\nenum Made : U<X>::type {};\n\
+        #define CLASSES(M) M(p, Ptr) M(n, Null) M(b, Base)\n";
+    const ASKS: &str = "template<int> struct I { static constexpr bool v = false; };\n\
+        template<> struct I<1> { static constexpr bool v = true; };\n\
+        template<class T> using Con = I<__is_constructible(T) ? 1 : 2>;\n\
+        template<class T, class V> using To = I<__is_convertible(T, V) ? 1 : 2>;\n\
+        template<class T, class V> using Asg = I<__is_assignable(T, V) ? 1 : 2>;\n\
+        static_assert(Con<Ptr>::v && Con<Null>::v && To<Base *, Base *>::v);\n\
+        static_assert(To<Base *, const void *>::v && To<Base *, Far *>::v != yes);\n\
+        static_assert(To<Clean, int>::v && Asg<int &, Clean>::v);\n\
+        static_assert(To<Made, int>::v && Asg<int &, Made>::v);\n";
+    let found = certified_in_any_order(
+        "completion-accounts-pointers",
+        &[SOURCE, BEFORE, ASKS].concat(),
+        &["alias:Con", "alias:To", "alias:Asg"],
+    );
+    let expected = [
+        ("alias:Con<Ptr>", true),
+        ("alias:Con<Null>", true),
+        ("alias:To<Base *, Base *>", true),
+        ("alias:To<Base *, const void *>", true),
+        ("alias:To<Base *, Far *>", false),
+        ("alias:To<Clean, int>", true),
+        ("alias:To<Made, int>", false),
+        ("alias:Asg<int &, Clean>", true),
+        ("alias:Asg<int &, Made>", false),
+    ];
+    assert_eq!(found, expected.map(|(key, certified)| (key.to_owned(), certified)).into());
+}
+
+/// A member that is a reference to a specialization counts for every trait
+/// except the listed ones, whose answer cannot depend on what the class behind
+/// the reference is (spec/ast.md §18.14.11). A specialization of `Q` changes
+/// the answer of the other traits here, where `turns` is asserted, or they
+/// count because they are not on the list. A trait that is new to the compiler
+/// is not on the list either.
+#[test]
+fn a_reference_member_counts_for_every_trait_that_is_not_listed_in_any_order() {
+    const SOURCE: &str = "struct X { int x; };\nstruct Far {};\n\
+        template<class T> struct Q { using type = int; };\n\
+        #ifdef FLIP\ntemplate<> struct Q<X> : Far { Q(int) noexcept; ~Q(); int y;\n\
+        virtual void f(); using type = long; };\nconstexpr bool turns = true;\n\
+        #else\nconstexpr bool turns = false;\n#endif\n\
+        struct Ref { const Q<X> &m; };\nstruct Rv { Q<X> &&m; };\nstruct Deep { Ref r; };\n\
+        struct Sub : Ref {};\nstruct Set { Set &operator=(const Q<X> &) noexcept; };\n\
+        struct To { operator const Q<X> &() const noexcept; };\n\
+        struct Call { void operator()(const Q<X> &) noexcept; };\n\
+        struct Int { operator const Q<X>::type &() const; };\n\
+        #define CLASSES(M) M(a, Ref) M(b, Rv) M(c, Deep) M(d, Sub) M(e, Set) M(f, To) \\\n\
+        M(g, Call) M(h, Int)\n";
+    // The answer without and with the specialization, and the trait.
+    let listed = [
+        ("false", "__is_empty(T)"),
+        ("true", "__is_aggregate(T)"),
+        ("false", "__is_final(T)"),
+        ("false", "__is_polymorphic(T)"),
+        ("false", "__is_standard_layout(T)"),
+        ("false", "__is_base_of(Far, T)"),
+        ("false", "__builtin_is_virtual_base_of(Far, T)"),
+        ("false", "__is_pointer_interconvertible_base_of(Far, T)"),
+    ];
+    let counted = [
+        ("Ref", "turns", "__is_constructible(T, int)"),
+        ("Rv", "turns", "__is_constructible(T, int)"),
+        ("Ref", "turns", "__is_nothrow_constructible(T, int)"),
+        ("Ref", "false", "__is_trivially_constructible(T, int)"),
+        ("Set", "turns", "__is_assignable(T &, int)"),
+        ("Set", "turns", "__is_nothrow_assignable(T &, int)"),
+        ("Set", "false", "__is_trivially_assignable(T &, int)"),
+        ("To", "turns", "__is_convertible(T, const Far &)"),
+        ("To", "turns", "__is_nothrow_convertible(T, const Far &)"),
+        ("Call", "turns", "__is_invocable(T, int)"),
+        ("Call", "turns", "__is_nothrow_invocable(T, int)"),
+        ("Int", "turns", "__reference_binds_to_temporary(const int &, T)"),
+        ("Int", "turns", "__reference_constructs_from_temporary(const int &, T)"),
+        ("Int", "turns", "__reference_converts_from_temporary(const int &, T)"),
+        ("Ref", "true", "__is_trivially_copyable(T)"),
+        ("Ref", "true", "__is_trivially_destructible(T)"),
+        ("Ref", "false", "__is_abstract(T)"),
+        ("Deep", "true", "__is_destructible(T)"),
+        ("Sub", "true", "__is_destructible(T)"),
+    ];
+    let mut asks = "template<bool> struct I {};\n".to_owned();
+    let mut expected = BTreeMap::new();
+    let classes = ["Ref", "Rv", "Deep", "Sub"];
+    let listed = listed.iter().flat_map(|&(v, t)| classes.map(|c| (c, v, t, true)));
+    let counted = counted.iter().map(|&(c, v, t)| (c, v, t, false));
+    for (n, (class, value, asked, certified)) in listed.chain(counted).enumerate() {
+        let _ = writeln!(
+            asks,
+            "template<class T> using K{n} = I<{asked}>;\n\
+             static_assert(__is_same(K{n}<{class}>, I<{value}>));"
+        );
+        let _ = expected.insert(format!("alias:K{n}<{class}>"), certified);
+    }
+    let found = certified_in_any_order(
+        "completion-accounts-references",
+        &[SOURCE, BEFORE, &asks].concat(),
+        &["alias:K"],
+    );
+    assert_eq!(found, expected);
+}
+
+/// KNOWN FALSE, to be cured by WP-5834: a trait that stands where the alias
+/// only reaches it. The initializer of a variable or a static data member, a
+/// default template argument, a base clause and the signature of a called
+/// function template complete `Q<X>`, a specialization of `Q` changes each
+/// answer (the static assertions), and every key here is certified with it and
+/// without it. The test says what holds today, so that the change is seen.
+#[test]
+fn a_trait_in_a_place_with_a_key_of_its_own_is_wrongly_certified_in_any_order() {
+    const SOURCE: &str = "struct X { int x; };\ntemplate<class T> struct Q {};\n\
+        #ifdef FLIP\ntemplate<> struct Q<X> { int y; };\nconstexpr int n = 2;\n\
+        #else\nconstexpr int n = 1;\n#endif\n#define CLASSES(M) M(q, Q<X>)\n";
+    const PLACES: &str = "\
+        template<class T> constexpr bool var = __is_empty(Q<T>);\n\
+        template<class T> using Var = int[var<T> ? 1 : 2];\n\
+        static_assert(sizeof(Var<X>) == n * sizeof(int));\n\
+        template<class T, bool b = __is_empty(Q<T>)> struct Def { static constexpr bool v = b; };\n\
+        template<class T> using Dfl = int[Def<T>::v ? 1 : 2];\n\
+        static_assert(sizeof(Dfl<X>) == n * sizeof(int));\n\
+        template<class T> struct Mem { static constexpr bool v = __is_empty(Q<T>); };\n\
+        template<class T> using Mbr = int[Mem<T>::v ? 1 : 2];\n\
+        static_assert(sizeof(Mbr<X>) == n * sizeof(int));\n\
+        template<bool b> struct B { char c[b ? 1 : 2]; };\n\
+        template<class T> struct A : B<__is_empty(Q<T>)> {};\n\
+        template<class T> using Bas = A<T>;\nstatic_assert(sizeof(Bas<X>) == n);\n\
+        template<class T> auto sig(T *) -> int (*)[__is_empty(Q<T>) ? 1 : 2];\n\
+        template<class T> using Sig = decltype(sig((T *)nullptr));\n\
+        static_assert(sizeof(*Sig<X>()) == n * sizeof(int));\n";
+    let found = certified_in_any_order(
+        "completion-accounts-places-of-a-trait",
+        &[SOURCE, BEFORE, PLACES].concat(),
+        &[
+            "alias:Var",
+            "alias:Dfl",
+            "alias:Mbr",
+            "alias:Bas",
+            "alias:Sig",
+            "var-init:",
+            "default:",
+            "base-clause:",
+        ],
+    );
+    let expected = [
+        ("alias:Var<X>", true),
+        ("var-init:var<X>", true),
+        ("alias:Dfl<X>", true),
+        ("default:Def<X>#1", true),
+        ("default:Def<type-parameter-0-0>#1", true),
+        ("alias:Mbr<X>", true),
+        ("var-init:Mem::v<X>", true),
+        ("alias:Bas<X>", true),
+        ("base-clause:A<X>", true),
+        ("alias:Sig<X>", true),
+    ];
+    assert_eq!(found, expected.map(|(key, certified)| (key.to_owned(), certified)).into());
+}
+
+/// KNOWN FALSE, to be cured by WP-5834: a trait in an alias that does not
+/// depend on a parameter of it. A specialization of `Q` changes both answers
+/// (the static assertions), and both keys are certified with it and without
+/// it. The same question over the parameter, and `sizeof`, count.
+#[test]
+fn a_trait_that_does_not_depend_on_the_alias_is_wrongly_certified_in_any_order() {
+    const SOURCE: &str = "template<int> struct I {};\nstruct X { int x; };\n\
+        template<class T> struct Q {};\n\
+        #ifdef FLIP\ntemplate<> struct Q<X> { int y; };\nconstexpr int n = 2;\n\
+        #else\nconstexpr int n = 1;\n#endif\nstruct B : Q<X> {};\n\
+        #define CLASSES(M) M(q, Q<X>) M(b, B)\n";
+    const ASKS: &str = "\
+        template<class U> using Direct = I<__is_empty(Q<X>) ? 1 : 2>;\n\
+        template<class U> using Derived = I<__is_empty(B) ? 1 : 2>;\n\
+        template<class U> using Size = I<sizeof(Q<X>) == 1 ? 1 : 2>;\n\
+        template<class U> using Asked = I<__is_empty(Q<U>) ? 1 : 2>;\n\
+        static_assert(__is_same(Direct<int>, I<n>) && __is_same(Derived<int>, I<n>));\n\
+        static_assert(__is_same(Size<int>, I<n>) && __is_same(Asked<X>, I<n>));\n";
+    let found = certified_in_any_order(
+        "completion-accounts-not-dependent",
+        &[SOURCE, BEFORE, ASKS].concat(),
+        &["alias:Direct", "alias:Derived", "alias:Size", "alias:Asked"],
+    );
+    let expected = [
+        ("alias:Direct<int>", true),
+        ("alias:Derived<int>", true),
+        ("alias:Size<int>", false),
+        ("alias:Asked<X>", false),
+    ];
+    assert_eq!(found, expected.map(|(key, certified)| (key.to_owned(), certified)).into());
 }

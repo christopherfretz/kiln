@@ -483,10 +483,14 @@ fn libstdcxx_enum_completeness_and_comparison_keys_stay_certified() {
                     "base-clause:std::optional",
                 ] {
                     // A constraint about `E9` counts: a template gives its
-                    // underlying type (WP-5645).
-                    let counted = which == "E9" && matches!(key, "alias:L8" | "alias:L9");
-                    let cert =
-                        if counted { " unaccounted=0 cert=0" } else { " unaccounted=0 cert=1" };
+                    // underlying type (WP-5645). So does a trait that `S4`
+                    // asks itself, although no answer about copying depends
+                    // on that type (WP-6366).
+                    let cert = match (key, which) {
+                        ("alias:L8" | "alias:L9", "E9") => " unaccounted=0 cert=0",
+                        ("alias:S4", "E9") => " unaccounted=1 cert=0",
+                        _ => " unaccounted=0 cert=1",
+                    };
                     cases.push((key, which, cert));
                 }
             }
@@ -15417,8 +15421,10 @@ static_assert(!a1::value && !a2::value && !a3::value && c1::value && c2::value);
         ("Conv<Src, Meta>", "0 unaccounted=1"),
         ("Ctor<T2, Src2>", "0 unaccounted=1"),
         ("Conv<S6, Meta *>", "0 unaccounted=1"),
-        ("Conv<SrcC, Meta>", "0 unaccounted=0"),
-        ("Ctor<T2C, Src2>", "0 unaccounted=0"),
+        // Their conversion function and parameter are classes with a member
+        // of `HC<long>`, which no row names (WP-6366).
+        ("Conv<SrcC, Meta>", "0 unaccounted=1"),
+        ("Ctor<T2C, Src2>", "0 unaccounted=1"),
     ];
     for (k, a) in want {
         assert_eq!(one.get(k).map(String::as_str), Some(a), "{k}: {one:?}");
@@ -15472,6 +15478,7 @@ struct S5b { TrB<long>::type f() const; };
 struct SM { static constexpr bool v = noexcept(W<long>()); };
 struct Out { struct In { using type = TrB<long>::type; }; };
 struct T6C { T6C(TrC<long>::type); };
+struct T6N { T6N(Src2); };
 struct S5bC { TrC<long>::type f() const; };
 ";
     let consumer = "\
@@ -15488,8 +15495,9 @@ using r5 = Ret<S5b>;
 using s1 = SV<SM>;
 using n2 = InT<Out>;
 using c6 = Ctor<T6C, Src2>;
+using n6 = Ctor<T6N, Src2>;
 using cr5 = Ret<S5bC>;
-static_assert(u6::value && u5::value && !x1::value && !s1::value && c6::value);
+static_assert(u6::value && u5::value && !x1::value && !s1::value && c6::value && n6::value);
 static_assert(__is_same(r5, Meta) && __is_same(n2, Meta) && __is_same(cr5, Src2));
 ";
     std::fs::write(dir.join("one.cpp"), format!("{shared}{consumer}")).unwrap();
@@ -15522,7 +15530,9 @@ static_assert(__is_same(r5, Meta) && __is_same(n2, Meta) && __is_same(cr5, Src2)
         ("Ret<S5b>", "1 unaccounted=1"),
         ("SV<SM>", "1 unaccounted=1"),
         ("InT<Out>", "2 unaccounted=1"),
-        ("Ctor<T6C, Src2>", "0 unaccounted=0"),
+        // `TrC<long>` can be specialized (WP-6366); `T6N` names an ordinary class.
+        ("Ctor<T6C, Src2>", "0 unaccounted=1"),
+        ("Ctor<T6N, Src2>", "0 unaccounted=0"),
         ("Ret<S5bC>", "1 unaccounted=0"),
     ];
     for (k, a) in want {
@@ -17848,9 +17858,23 @@ using w2 = std::__optional_eq_t<OM, n::M>;
                 assert_eq!(ctl.get(k).map(String::as_str), want, "{compat} {f} {k}");
             }
         }
-        // The operand of the trait is a specialization there, which counts
-        // (WP-6366); an ordinary class derived from it is completed without
-        // a question of the key and keeps the other counts apart.
+    }
+}
+
+/// The conformance case of the test above, `extent-var-trait-reads.cpp`, with
+/// ordinary classes derived from the specializations that it asks about.
+#[test]
+fn wp5059_trait_reads_of_a_specialization_and_of_a_class_derived_from_it() {
+    let dir = scratch("wp5059-var-trait-twins");
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let run = |file: &str, std: &str| {
+            let flags = ["-fsyntax-only", "-fkiln-written-ref-keys", "-fkiln-dump-written-refs"];
+            let out = kiln_verified(&dir, &[&[std, compat][..], &flags[..], &[file]].concat());
+            assert_eq!(out.code, 0, "{compat} {file} failed:\n{}", out.stderr);
+            trait_key_accounts(&out.stdout)
+        };
+        // The operand of the trait is a specialization there, which counts,
+        // and so does one that an ordinary class is derived from (WP-6366).
         let twins = "\
 struct SelI : Sel<int> {};
 struct SelH : Sel<HC<long>> {};
@@ -17875,12 +17899,12 @@ static_assert(t5::value && t6::value && t7::value && !t8::value);
         std::fs::write(dir.join("twins.cpp"), format!("{file}{twins}")).unwrap();
         let corpus = run("twins.cpp", "-std=c++20");
         let want = [
-            ("Conv<SelI, Meta>", "0 unaccounted=0"),
-            ("Conv<SelH, Meta>", "0 unaccounted=0"),
+            ("Conv<SelI, Meta>", "0 unaccounted=1"),
+            ("Conv<SelH, Meta>", "0 unaccounted=1"),
             ("Conv<SelD, Meta>", "0 unaccounted=1"),
             ("Conv<SelE, Meta>", "0 unaccounted=1"),
-            ("Copy<MAI>", "0 unaccounted=0"),
-            ("Copy<MAH>", "0 unaccounted=0"),
+            ("Copy<MAI>", "0 unaccounted=1"),
+            ("Copy<MAH>", "0 unaccounted=1"),
             ("Copy<MAD>", "0 unaccounted=1"),
             ("Copy<MAE>", "0 unaccounted=1"),
             ("Conv<Sel<int>, Meta>", "0 unaccounted=1"),
@@ -17950,7 +17974,10 @@ struct Flip : Meta {{ static_assert(cv<Bot, A<3>> || sizeof(int) != 0); }};
 struct Deep : Meta {{ static_assert(cv<R, A<1>>); }};
 using kf = Conv<Flip, Meta>;
 using kd = Conv<Deep, Meta>;
-static_assert(kf::value && kd::value);
+template <class T> using Em = IC<bool, __is_empty(T)>;
+using ef = Em<Flip>;
+using ed = Em<Deep>;
+static_assert(kf::value && kd::value && ef::value && ed::value);
 "
         )
     };
@@ -17977,7 +18004,14 @@ static_assert(kf::value && kd::value);
                 "{compat} {member}: no exempted attempt"
             );
             let accounts = trait_key_accounts(&out.stdout);
-            for k in ["Conv<Flip, Meta>", "Conv<Deep, Meta>"] {
+            // A conversion reads every member, and does not see that the
+            // `static_assert` can only fail: it always counts (WP-6366).
+            for (k, want) in [
+                ("Conv<Flip, Meta>", "0 unaccounted=1"),
+                ("Conv<Deep, Meta>", "0 unaccounted=1"),
+                ("Em<Flip>", want),
+                ("Em<Deep>", want),
+            ] {
                 assert_eq!(
                     accounts.get(k).map(String::as_str),
                     Some(want),
@@ -18069,8 +18103,9 @@ struct R {{
 /// on the work is pinned by counting trait-form evaluations, in
 /// `wp5059_trait_initializer_work_is_bounded` (`kiln_parse`'s
 /// `tests/written_refs.rs`); the time limit here only stops a hang.
-/// `Twin` tells the depths apart: `Sel<int>` itself is a specialization that
-/// the key completes and does not name, which counts at any depth (WP-6366).
+/// `Call<Twin>` tells the depths apart: its row names the conversion function
+/// that the call finds. The trait names nothing, so that `Sel<int>`, its
+/// operand or the base of its operand, counts at any depth (WP-6366).
 #[test]
 fn wp5059_trait_initializer_chain_is_bounded() {
     let dir = scratch("wp5059-trait-init-chain");
@@ -18084,7 +18119,11 @@ template <class T> struct Sel {
 struct Twin : Sel<int> {};
 using s = Conv<Sel<int>, Meta>;
 using t = Conv<Twin, Meta>;
-static_assert(s::value && t::value);
+template <class T> T dv();
+char take(Meta);
+template <class T> using Call = IC<bool, sizeof(take(dv<T>())) == 1>;
+using c = Call<Twin>;
+static_assert(s::value && t::value && c::value);
 ";
     // Runs kiln++ under written-reference verification, failing when it
     // hangs.
@@ -18121,10 +18160,10 @@ static_assert(s::value && t::value);
     let image = "-fkiln-bmi-image";
     for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
         for (depth, bot, want) in [
-            (2, None, "0 unaccounted=0"),
-            (24, None, "0 unaccounted=1"),
-            (60, Some(false), "0 unaccounted=1"),
-            (30, Some(true), "0 unaccounted=1"),
+            (2, None, "2 unaccounted=0"),
+            (24, None, "2 unaccounted=1"),
+            (60, Some(false), "2 unaccounted=1"),
+            (30, Some(true), "2 unaccounted=1"),
         ] {
             let shared = shared(depth, bot);
             std::fs::write(dir.join("one.cpp"), format!("{shared}{consumer}")).unwrap();
@@ -18145,9 +18184,11 @@ static_assert(s::value && t::value);
             let accounts = |file: &[&str]| trait_key_accounts(&run(&[&dump[..], file].concat()));
             let one = accounts(&["one.cpp"]);
             let at = format!("{compat} depth {depth} {bot:?}");
-            for (key, want) in
-                [("Conv<Twin, Meta>", want), ("Conv<Sel<int>, Meta>", "0 unaccounted=1")]
-            {
+            for (key, want) in [
+                ("Call<Twin>", want),
+                ("Conv<Twin, Meta>", "0 unaccounted=1"),
+                ("Conv<Sel<int>, Meta>", "0 unaccounted=1"),
+            ] {
                 assert_eq!(one.get(key).map(String::as_str), Some(want), "{at} {key}: {one:?}");
             }
             assert_eq!(accounts(&["first.cpp"]), one, "{at}: middle of the chain first");
@@ -18313,8 +18354,9 @@ static_assert(!e3::value && !e4::value);
 /// friend), on the class and on a class derived from it. A member the class
 /// declares itself (`S8`, `VT`) and the clean twins stay complete, with two
 /// exceptions since WP-6366. An alias that completes the twin and does not
-/// name it counts it: there an ordinary class derived from the twin is the
-/// clean one (`D10C`, `DBCi`). And a defaulted constructor's requires-clause
+/// name it counts it, and so does a trait over an ordinary class derived from
+/// it (`Cm<D10C>`, `RCv<DBCi>`); a conversion of that class counts nothing
+/// (`Pk<D10C>`, `RPtr<DBCi>`). And a defaulted constructor's requires-clause
 /// that names a typedef of its own class counts that class (`VK`, `VI`). A
 /// requires-clause that converts the class through its chosen base charges
 /// the constructibility trait (`VC2`, `VC3`).
@@ -18356,7 +18398,7 @@ fn wp5074_base_choice_reads_carry_through_pch_and_bmi() {
             ("Conv<C2<long>, Meta>", "0 unaccounted=1"),
             ("MemOwn<S8<long>>", "1 unaccounted=0"),
             ("Cm<S10C<long>>", "0 unaccounted=1"),
-            ("Cm<D10C>", "0 unaccounted=0"),
+            ("Cm<D10C>", "0 unaccounted=1"),
             ("Mv<SVC<long>>", "1 unaccounted=0"),
             ("Pk<S10C<long>>", "1 unaccounted=1"),
             ("Pk<D10C>", "1 unaccounted=0"),
@@ -18373,7 +18415,7 @@ fn wp5074_base_choice_reads_carry_through_pch_and_bmi() {
             ("RPtr<DBi>", "1 unaccounted=1"),
             ("RAdt<BCi<long>>", "2 unaccounted=0"),
             ("RCv<BCi<long>>", "0 unaccounted=1"),
-            ("RCv<DBCi>", "0 unaccounted=0"),
+            ("RCv<DBCi>", "0 unaccounted=1"),
             ("RCv<DBi>", "0 unaccounted=1"),
             ("RO<VK<long>>", "1 unaccounted=1"),
             ("RO<VI<long>>", "1 unaccounted=1"),
@@ -18457,7 +18499,7 @@ static_assert(!A::value && !B::value && !C::value);
         assert!(built.stderr.contains("with a declaration image of"), "{compat}: {}", built.stderr);
 
         for (mode, has_image, misses, cert) in
-            [(image, true, 1, 0), ("-fno-kiln-bmi-image", false, 0, 1)]
+            [(image, true, 1, 0), ("-fno-kiln-bmi-image", false, 1, 0)]
         {
             let used = kiln_verified(
                 &dir,
