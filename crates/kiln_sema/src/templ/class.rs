@@ -10,7 +10,9 @@ use kiln_ast::expr::ExprKind;
 use kiln_ast::ids::{ArgListId, TemplateNameId};
 use kiln_ast::names::{DeclName, DeclNameView};
 use kiln_ast::templates::SpecKind;
-use kiln_ast::types::{ArgView, TagKeyword, TemplateArg, TemplateName, TypeFlags, TypeView};
+use kiln_ast::types::{
+    ArgView, TagKeyword, TemplateArg, TemplateName, TypeFlags, TypeKind, TypeView,
+};
 use kiln_ast::{AnnId, DeclId, NnsId, QualType};
 use kiln_diag::DiagId;
 use kiln_source::Loc;
@@ -3007,8 +3009,27 @@ impl Sema<'_, '_> {
                     .ast
                     .member_spec_info(self.ast.first(v))
                     .is_some_and(|(_, m)| m.kind == SpecKind::ImplicitInstantiation))
-            && self.var_pattern_deduces_type(v)
+            && (self.var_pattern_deduces_type(v) || self.var_pattern_has_dependent_ctad(v))
             && self.ast.governing_explicit_inst_kind(v).is_none()
+    }
+
+    /// Whether variable `v`'s pattern has a placeholder for a deduced class
+    /// type and an initializer that is dependent (`template <class T> Box v =
+    /// Box(T(1));`): substitution makes the placeholder anew, and the type
+    /// comes from the specialization's initializer.
+    fn var_pattern_has_dependent_ctad(&self, v: DeclId) -> bool {
+        self.ast
+            .spec_info(v)
+            .map(|(_, i)| i.from)
+            .or_else(|| self.ast.instantiated_from(v))
+            .and_then(|p| self.ast.decls.get(p).ty())
+            .is_some_and(|t| {
+                matches!(
+                    self.ast.types.view_if(t.ty(), TypeKind::DeducedTemplateSpecialization),
+                    Some(TypeView::DeducedTemplateSpecialization { deduced: Some(d), .. })
+                        if d == QualType::DEPENDENT
+                )
+            })
     }
 
     /// Where [`Self::record_ref_var_inst`] hands a definition named at
