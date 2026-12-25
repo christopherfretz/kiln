@@ -1159,7 +1159,7 @@ virtual base 'A'`).
   `InitializationSequence::Perform`): temporaries, casts, by-value parameters
   (`f(1)`, `f({})`), returned objects, a lambda's written return type
   included, copied or converted operands of the conditional operator, and the
-  value of a statement expression. The error is at the place where a deleted
+  lvalue whose copy is the value of a statement expression. The error is at the place where a deleted
   constructor is reported. A base subobject and a delegating constructor
   create no object of their own and are exempt, and so is a constructor that
   is only declared (`abstract-base-subobject-ok.cpp`). The exemption, like the
@@ -1169,14 +1169,22 @@ virtual base 'A'`).
   or an array of a class, is dropped before the elements of a braced aggregate
   or array are initialized, and is not seen by overload resolution, an
   instantiation or an implicit definition*
+  (a member of class type of a braced aggregate has a mark of its own, so that
+  an access error names the member: `class.access/aggregate-element-access-error.cpp`)
   (`abstract-in-mem-initializer-run.cpp`, a table of entity, type and form;
   `abstract-in-mem-initializer.cpp`,
   `abstract-in-mem-initializer-conversion.cpp`,
   `abstract-in-mem-initializer-instantiated.cpp`,
-  `class.base.init/aggregate-base-member-virtual-base-run.cpp`). Two objects that
-  no constructor call stands for are checked where they are formed: from C++17
-  on the cast of a call's result to the class the call returns (`Z(g())`,
-  `auto(g())`; at the cast), and the backing array of a non-empty
+  `class.base.init/aggregate-base-member-virtual-base-run.cpp`,
+  `abstract-in-mem-initializer-array.cpp`). Where the type of the object is
+  written or deduced (`T()`, `T{}`, `new T`, a compound literal, a capture by
+  copy, a braced temporary bound to a reference), it is checked there too,
+  before the initialization. Besides these and the result of a conversion
+  function (above), three objects that no constructor call stands for are
+  checked where they are formed: from C++17 on the cast of a call's result to the class the call returns (`Z(g())`,
+  `auto(g())`; at the cast); before C++17 a call's result that is the value of
+  a statement expression (`({ g(); })`, `stmt_expr_result_value`;
+  from C++17 on it is accepted); and the backing array of a non-empty
   `std::initializer_list`, one error with the type `const Z`
   (`std_initializer_list_init`, which instantiates the class first;
   `tests/conformance/dcl.init.list/initializer-list-element-instantiated.cpp`).

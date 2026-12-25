@@ -1274,9 +1274,7 @@ impl Sema<'_, '_> {
                 // every constructed object; one that no constructor
                 // creates is checked where it is formed
                 // (spec/sema-class.md §3.4).
-                if matches!(entity, InitEntity::Var)
-                    && call.info.kind == ConstructionKind::Complete
-                    && self.abstract_class(ty).is_some()
+                if call.info.kind == ConstructionKind::Complete && self.abstract_class(ty).is_some()
                 {
                     // clang names the type that a user-defined conversion
                     // from a class creates without its cv-qualifiers.

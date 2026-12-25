@@ -5,12 +5,13 @@
 // abstract-call-result.cpp). In C++14 clang rejects them too (WP-5869).
 //@ std: c++20
 //@ expect: compile-fail
-//@ skip(clang): clang accepts all three
+//@ skip(clang): clang accepts all four
 //@ strict-diags
-//@ diag: 20:9 error "allocating an object of abstract class type 'A'"
-//@ diag: 16:16 note "unimplemented pure virtual method 'f' in 'A'"
-//@ diag: 21:10 error "allocating an object of abstract class type 'A'"
+//@ diag: 21:9 error "allocating an object of abstract class type 'A'"
+//@ diag: 17:16 note "unimplemented pure virtual method 'f' in 'A'"
 //@ diag: 22:10 error "allocating an object of abstract class type 'A'"
+//@ diag: 23:10 error "allocating an object of abstract class type 'A'"
+//@ diag: 24:10 error "allocating an object of abstract class type 'A'"
 struct A {
   A(const A &);
   virtual void f() = 0;
@@ -20,4 +21,5 @@ void u() {
   (void)A{prvalue()};
   (void)[x = prvalue()] {};
   (void)[x{prvalue()}] {};
+  (void)[x(prvalue())] {};
 }

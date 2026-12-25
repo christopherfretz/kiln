@@ -41,6 +41,7 @@ void u(bool b, S s, A (*p)(), A (S::*pm)(), A &a, W w) {
   (void)(b ? prvalue() : prvalue());      // g++: error
   (void)sizeof(prvalue());                // g++: error
   (void)noexcept(prvalue());              // g++: error
+  (void)({ prvalue(); });                 // g++: error
 }
 const A &reference = prvalue();           // g++: error
 auto deduced_return() { return prvalue(); } // g++: error

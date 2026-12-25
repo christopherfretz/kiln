@@ -2271,9 +2271,6 @@ impl Sema<'_, '_> {
                 self.emit(self.incomplete_note(msg, ty));
                 return self.recover(ty, &[], l.lbrace);
             }
-            // The elements are complete objects, and no constructor makes
-            // the aggregate ([`Sema::ctor_entity`]).
-            self.ctor_entity = None;
             return self.aggregate_list_init(ty, l);
         }
         if self.is_vector_type(ty) {
@@ -2967,6 +2964,9 @@ impl Sema<'_, '_> {
         lbrace: Loc,
         rbrace: Loc,
     ) -> ExprId {
+        // No constructor makes the aggregate, and its elements are complete
+        // objects ([`Sema::ctor_entity`]).
+        self.ctor_entity = None;
         if self.ast.types.is_array(ty) {
             return self.check_array(ty, items, pos, sub, lbrace, rbrace);
         }
@@ -3209,8 +3209,15 @@ impl Sema<'_, '_> {
                     }),
                     _ => {
                         let k = if cur < nb { entity::BASE } else { entity::MEMBER };
+                        if cur >= nb && self.ast.types.as_record(ety).is_some() {
+                            self.ctor_entity = Some((
+                                crate::class::InitEntity::Field(fields[cur - nb]),
+                                kiln_ast::expr::ConstructionKind::Complete,
+                            ));
+                        }
                         let e =
                             self.with_init_entity(k, |s| s.init_element(ety, items, pos, lbrace));
+                        self.ctor_entity = None;
                         if cur >= nb {
                             let at = self.begin_loc(e);
                             self.check_bit_field_init(fields[cur - nb], e, at);
