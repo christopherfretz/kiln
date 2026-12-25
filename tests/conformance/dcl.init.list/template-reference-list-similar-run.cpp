@@ -1,8 +1,8 @@
 // [dcl.init.list]/3.9 with [dcl.init.ref]/4 (CWG2352): `{{q}}` has no element that the
 // reference is related to, so the reference binds to a temporary, also when `q` is of a
 // similar type. In a template, a reference whose type does not depend on `T` has its list
-// analyzed in the pattern, and instantiation puts the inner braces back (WP-6441). It must
-// ask the relation that `{q}` binds by, or the list is read again as `{q}` (WP-6583).
+// analyzed in the pattern, which must keep both pairs of braces: `{q}` binds to `q`
+// (WP-6441, WP-6583).
 //@ expect: run
 //@ std: c++20
 //@ stdout: 11111111 11

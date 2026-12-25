@@ -1,8 +1,8 @@
 // [dcl.init.list]/3.9-10: a reference initialized from `{{q}}` binds to a temporary, since
-// a list is no element of a related type. Inside a template the pattern keeps `{q}` for it,
-// and instantiation must put the braces back wherever a reference is initialized: a
-// variable (WP-6441), a member, base or array element of an aggregate and a `return`
-// (WP-6583). kiln bound the reference to `q`. Same type and similar type (CWG2352).
+// a list is no element of a related type. A template pattern must keep the inner braces
+// wherever a reference is initialized: a variable, a member, base or array element of an
+// aggregate and a `return` (WP-6441, WP-6583). kiln read the list as `{q}` and bound the
+// reference to `q`. Same type and similar type (CWG2352).
 //@ expect: run
 //@ std: c++20
 //@ args: -w

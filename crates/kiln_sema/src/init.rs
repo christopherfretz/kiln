@@ -2,7 +2,7 @@
 //! of scalars, references, arrays and aggregates (spec/sema.md §6).
 
 use kiln_ast::decl::{DeclFlags, DeclKind, DefinitionBits, FieldData, TagKind};
-use kiln_ast::expr::{ExprKind, UnaryOp, ValueCategory};
+use kiln_ast::expr::{BinaryOp, CastKind, ExprKind, UnaryOp, ValueCategory};
 use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_diag::{Diag, DiagId};
 use kiln_source::symbol::Symbol;
@@ -1399,7 +1399,7 @@ impl Sema<'_, '_> {
         let v = conv::strip_cv(self, v);
         let x = self.init_from_expr(v, e, ctx, at);
         let to = conv::strip_cv(self, ty);
-        let ck = kiln_ast::expr::CastKind::NonAtomicToAtomic;
+        let ck = CastKind::NonAtomicToAtomic;
         Some(conv::cast_to(self, ck, x, to, None))
     }
 
@@ -1544,7 +1544,7 @@ impl Sema<'_, '_> {
         }
         match ctx {
             ConvCtx::Argument => {
-                let e = self.maybe_bind_temporary(e);
+                let e = self.bind_list_temporary(e, l);
                 self.keep_argument_braces(e, l)
             }
             // The argument of a direct-initialization's copy or move
@@ -1552,6 +1552,53 @@ impl Sema<'_, '_> {
             ConvCtx::DirectInitialization => self.keep_argument_braces(e, l),
             _ => e,
         }
+    }
+
+    /// The temporary `e` that the list `l` initialized, bound
+    /// ([`Self::maybe_bind_temporary`]) unless the list's element is bound
+    /// already ([`Self::list_element_bound`]).
+    pub(crate) fn bind_list_temporary(&mut self, e: ExprId, l: &InitList) -> ExprId {
+        if self.list_element_bound(e, l) { e } else { self.maybe_bind_temporary(e) }
+    }
+
+    /// Whether the object `e` that the list `l` initialized is destroyed
+    /// through the list's single element: a prvalue of the class initializes
+    /// the object itself ([dcl.init.list]/3.2, [dcl.init.general]/16.6.1),
+    /// and its own analysis bound the temporaries in it (`C(1)`,
+    /// `b ? C(1) : C(2)`). A second binding destroys the object twice.
+    pub(crate) fn list_element_bound(&self, mut e: ExprId, l: &InitList) -> bool {
+        let [InitItem { value: InitValue::Expr(x), .. }] = l.items.as_slice() else { return false };
+        let ex = &self.ast.exprs;
+        while e != *x {
+            match ex.get(e).kind() {
+                ExprKind::ConstantExpr => {}
+                ExprKind::ImplicitCastExpr if ex.cast_kind(e) == CastKind::NoOp => {}
+                _ => return false,
+            }
+            e = ex.operand(e);
+        }
+        !self.is_unbound_constant(e)
+    }
+
+    /// Whether every object the prvalue `e` stands for is the constant of a
+    /// call of an immediate function ([expr.const]/16): the call's binding
+    /// is inside the `ConstantExpr`, which is not evaluated at run time.
+    fn is_unbound_constant(&self, e: ExprId) -> bool {
+        let ex = &self.ast.exprs;
+        let mut todo = vec![e];
+        while let Some(e) = todo.pop() {
+            match ex.get(e).kind() {
+                ExprKind::ConstantExpr => {}
+                ExprKind::ParenExpr => todo.push(ex.operand(e)),
+                k if k.is_cast() && ex.cast_kind(e) == CastKind::NoOp => todo.push(ex.operand(e)),
+                ExprKind::BinaryOperator if ex.binary_op(e) == BinaryOp::Comma => {
+                    todo.push(ex.operands(e)[1]);
+                }
+                ExprKind::ConditionalOperator => todo.extend(ex.cond_arms(e)),
+                _ => return false,
+            }
+        }
+        true
     }
 
     /// The braced argument `l`, initialized as `e`, with its braces kept in
@@ -1564,14 +1611,16 @@ impl Sema<'_, '_> {
     /// resolution sees an expression. clang keeps a transparent
     /// `InitListExpr` around the element (spec/ast.md §21.2, WP-6441).
     fn keep_argument_braces(&mut self, e: ExprId, l: &InitList) -> ExprId {
-        if !self.in_template()
-            || l.items.len() != 1
-            || !l.lbrace.is_valid()
-            || self.expr_is_type_dependent(e)
-            || self.list_source(e).is_some()
-        {
+        if !self.in_template() || self.list_source(e).is_some() {
             return e;
         }
+        // Only a written list of one element leaves no node of its own: `{}`
+        // and a longer list are an `InitListExpr` or a list construction, and
+        // a type-dependent argument is not converted before instantiation.
+        debug_assert!(
+            l.items.len() == 1 && l.lbrace.is_valid() && !self.expr_is_type_dependent(e),
+            "a braced argument without its list"
+        );
         self.builder().braced_element(e, l.lbrace, l.rbrace)
     }
 
@@ -2262,6 +2311,30 @@ impl Sema<'_, '_> {
         e
     }
 
+    /// The elements of `int x = {{1}};` ([dcl.init.list]/3.9 with a nested
+    /// list `inner`): clang warns and initializes from the inner list. An
+    /// instantiation warns again, for it starts from the written list.
+    fn nested_scalar_list(
+        &mut self,
+        ty: QualType,
+        inner: &InitList,
+        entity: Option<Loc>,
+    ) -> Vec<ExprId> {
+        let msg = self.diag(DiagId::sema_many_braces_around_scalar, inner.lbrace);
+        self.emit(msg.per_instantiation());
+        let e = self.init_from_list_at(ty, inner, entity);
+        let list = self.ast.exprs.init_list_inits(e);
+        let mut elements: Vec<ExprId> = self.ast.lists.iter(list).collect();
+        if self.in_template() {
+            // A pattern keeps the inner braces too: `const int &r = {{i}};`
+            // binds to a copy, `{i}` to `i` ([dcl.init.list]/3.9, /3.10).
+            for x in &mut elements {
+                *x = self.builder().braced_element(*x, inner.lbrace, inner.rbrace);
+            }
+        }
+        elements
+    }
+
     fn init_from_list_in(&mut self, ty: QualType, l: &InitList, entity: Option<Loc>) -> ExprId {
         // `__mfp8` is neither scalar nor aggregate: no braces, even around
         // one `__mfp8` (clang `InitListChecker::CheckListElementTypes`,
@@ -2359,13 +2432,7 @@ impl Sema<'_, '_> {
             Some(InitItem { value: InitValue::List(inner), designator })
                 if designator.is_empty() =>
             {
-                // `int x = {{1}};` ([dcl.init.list]/3.9 with a nested
-                // list): clang warns and initializes from the inner list.
-                let msg = self.diag(DiagId::sema_many_braces_around_scalar, inner.lbrace);
-                self.emit(msg);
-                let e = self.init_from_list_at(ty, inner, entity);
-                let list = self.ast.exprs.init_list_inits(e);
-                inits.extend(self.ast.lists.iter::<ExprId>(list));
+                inits = self.nested_scalar_list(ty, inner, entity);
             }
             _ => {}
         }
@@ -2584,6 +2651,8 @@ impl Sema<'_, '_> {
             // early) initializing a reference to function is resolved for
             // the binding first and then binds directly (clang
             // `ResolveOverloadedFunctionForReferenceBinding`).
+            // Similar types are reference-related too (CWG2352): `const int
+            // *const &r = {p};` binds to the `int *` lvalue `p`.
             if self.expr_is_type_dependent(e)
                 || (self.ref_relation(r, ety, self.begin_loc(e)).related && (lvalue || !no_temp))
                 || (self.ast.types.is_function(cr)
@@ -2634,7 +2703,7 @@ impl Sema<'_, '_> {
         // The temporary is bound (clang `shouldBindAsTemporary` of
         // `EK_Temporary`): an aggregate or array of a class with a
         // non-trivial destructor is destroyed with its full-expression.
-        let tmp = if self.is_err_expr(tmp) { tmp } else { self.maybe_bind_temporary(tmp) };
+        let tmp = if self.is_err_expr(tmp) { tmp } else { self.bind_list_temporary(tmp, l) };
         self.init_from_expr(ty, tmp, ConvCtx::Initialization, at)
     }
 
@@ -2673,7 +2742,7 @@ impl Sema<'_, '_> {
         self.note_enum_fact_read(t);
         self.check_narrowing(e, u, ty);
         let r = conv::lvalue_to_rvalue(self, e);
-        let c = conv::cast_to(self, kiln_ast::expr::CastKind::IntegralCast, r, t, None);
+        let c = conv::cast_to(self, CastKind::IntegralCast, r, t, None);
         Some(self.builder().init_list(ty, &[c], None, None, l.lbrace, l.rbrace))
     }
 

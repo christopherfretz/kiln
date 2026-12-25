@@ -918,7 +918,7 @@ impl Sema<'_, '_> {
         let e = self.builder().compound_literal(ty, init, lparen);
         self.builder().record_end_loc(e, l.rbrace);
         // A class literal is a temporary ([class.temporary]/4).
-        if class { self.maybe_bind_temporary(e) } else { e }
+        if class && !self.list_element_bound(init, l) { self.maybe_bind_temporary(e) } else { e }
     }
 
     /// The context of a file-scope literal's object: the enclosing

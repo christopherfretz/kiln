@@ -786,16 +786,6 @@ impl Substituter<'_, '_, '_> {
         self.init_list(b)
     }
 
-    /// The braced-init-list the operand `x` was initialized from, `b` its
-    /// [`Self::braced_source`]: for a reference bound to a temporary, with
-    /// the braces its scalar's list does not keep ([`Self::reference_list`]).
-    pub(crate) fn operand_list(&mut self, x: ExprId, b: ExprId) -> SubstResult<InitList> {
-        if self.sema.ast.exprs.get(b).kind() == ExprKind::InitListExpr && self.materialized(x) {
-            return self.reference_list(x, b);
-        }
-        self.braced_list(b)
-    }
-
     /// A parenthesized aggregate initialization `T(a, b)` ([dcl.init.general]
     /// /16.6.2.2, P0960) as an operand: formed again as the explicit type
     /// conversion of `ty` from the substituted explicit initializers
@@ -5658,7 +5648,7 @@ impl Substituter<'_, '_, '_> {
         // into a list-initializing construction (`S a[2] = {{x, 1}}`,
         // [dcl.init.aggr]/4.2 with [dcl.init.list]/3.7): the list again.
         let value = match self.braced_source(x) {
-            Some(b) => InitValue::List(self.operand_list(x, b)?),
+            Some(b) => InitValue::List(self.braced_list(b)?),
             None => InitValue::Expr(self.expr(x)?),
         };
         Ok(InitItem { designator, value })
@@ -6134,27 +6124,17 @@ impl Substituter<'_, '_, '_> {
             let r = self.sema.ast.exprs.end_loc(peeled).unwrap_or(pn.loc());
             return Ok(Some(Initializer::Paren(args, pn.loc(), r)));
         }
-        // `std::initializer_list<E> x = {…}` (WP-106): redone from the list.
-        if pk == ExprKind::InitListExpr
-            && self.sema.ast.types.is_array(self.sema.ety(peeled))
-            && self.sema.ast.types.as_record(self.sema.ety(init)).is_some()
-        {
+        // `= {…}` and `{…}` alike: list-initialization from the written list
+        // ([dcl.init.list]/1), also of a `std::initializer_list` (WP-106) and
+        // of a reference bound to the temporary that the list initialized
+        // (`const long &r = {i};`, `const A &r{i, 2};`, /3.10).
+        if pk == ExprKind::InitListExpr {
             return Ok(Some(Initializer::List(self.init_list(peeled)?)));
         }
-        // A reference bound to a temporary that a list initialized
-        // (`const long &r = {i};`, `const A &r{i, 2};`): the reference is
-        // initialized from the list again ([dcl.init.list]/3.10).
-        if pk == ExprKind::InitListExpr && self.materialized(init) {
-            return Ok(Some(Initializer::List(self.reference_list(init, peeled)?)));
-        }
-        // A list whose elements bind temporaries is under its
-        // full-expression (`T a[] = {{1}}` with `T(const int&)`).
         let init = match self.sema.ast.exprs.get(init).kind() {
             ExprKind::ExprWithCleanups
-                if matches!(
-                    self.sema.ast.exprs.get(self.sema.ast.exprs.operand(init)).kind(),
-                    ExprKind::InitListExpr | ExprKind::ParenListExpr
-                ) =>
+                if self.sema.ast.exprs.get(self.sema.ast.exprs.operand(init)).kind()
+                    == ExprKind::ParenListExpr =>
             {
                 self.sema.ast.exprs.operand(init)
             }
@@ -6171,8 +6151,6 @@ impl Substituter<'_, '_, '_> {
                 let r = self.sema.ast.exprs.end_loc(init).unwrap_or(n.loc());
                 Initializer::Paren(args, n.loc(), r)
             }
-            // `= {…}` and `{…}` alike: list-initialization ([dcl.init.list]/1).
-            ExprKind::InitListExpr => Initializer::List(self.init_list(init)?),
             // `T x(args...)`: the one written argument is an expansion.
             ExprKind::PackExpansionExpr => {
                 let args = self.expand_exprs(&[init])?;
@@ -6204,52 +6182,6 @@ impl Substituter<'_, '_, '_> {
                 }
             }
         }))
-    }
-
-    /// Whether initializer `init` is a materialized temporary, under its
-    /// full-expression or not.
-    fn materialized(&self, mut init: ExprId) -> bool {
-        let ex = &self.sema.ast.exprs;
-        if ex.get(init).kind() == ExprKind::ExprWithCleanups {
-            init = ex.operand(init);
-        }
-        ex.get(init).kind() == ExprKind::MaterializeTemporaryExpr
-    }
-
-    /// The written list of a reference whose pattern has the temporary
-    /// `init` made from the list `peeled`. `const int &r = {{i}};` gets the
-    /// braces back that its `InitListExpr` does not keep
-    /// ([`Self::binds_element`]).
-    fn reference_list(&mut self, init: ExprId, peeled: ExprId) -> SubstResult<InitList> {
-        let l = self.init_list(peeled)?;
-        if !self.binds_element(self.sema.ety(init), peeled) {
-            return Ok(l);
-        }
-        let (lbrace, rbrace) = (l.lbrace, l.rbrace);
-        let value = InitValue::List(l);
-        Ok(InitList { items: vec![InitItem { designator: Vec::new(), value }], lbrace, rbrace })
-    }
-
-    /// Whether a reference to `referee` initialized from `{x}`, `x` the
-    /// element of the scalar's list `list`, is initialized from `x` itself
-    /// ([dcl.init.list]/3.9): reference-related types, similar ones included
-    /// (`const int *const &r = {{q}};` with `int *q`; WP-6583). A pattern
-    /// whose reference has a temporary made from such a list was written
-    /// with more braces, which a scalar's `InitListExpr` does not keep.
-    fn binds_element(&mut self, referee: QualType, list: ExprId) -> bool {
-        let ex = &self.sema.ast.exprs;
-        let &[x] = self.sema.ast.lists.get(ex.init_list_inits(list)) else { return false };
-        let mut x = ExprId::new(x);
-        while ex.get(x).kind() == ExprKind::ImplicitCastExpr
-            && matches!(ex.cast_kind(x), CastKind::LValueToRValue | CastKind::NoOp)
-        {
-            x = ex.operand(x);
-        }
-        let n = *ex.get(x);
-        self.sema.is_scalar(referee)
-            && n.value_category().is_glvalue()
-            && crate::conv::source_bit_field(self.sema, x).is_none()
-            && self.sema.ref_relation(referee, n.ty(), n.loc()).related
     }
 
     /// `src`, or `peeled` (its written operand) when `src` is a temporary

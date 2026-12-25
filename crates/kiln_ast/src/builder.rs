@@ -2697,8 +2697,9 @@ impl<'a> AstBuilder<'a> {
     }
 
     /// The element `sub` of the braced argument `{sub}`, which became the
-    /// argument itself ([`crate::ExprArena::is_braced_element`]): an
-    /// implicit cast that changes neither type nor value.
+    /// argument itself, or of a scalar's inner list
+    /// ([`crate::ExprArena::is_braced_element`]): an implicit cast that
+    /// changes neither type nor value.
     pub fn braced_element(&mut self, sub: ExprId, lbrace: Loc, rbrace: Loc) -> ExprId {
         let n = *self.ast.exprs.get(sub);
         let e = self.cast(

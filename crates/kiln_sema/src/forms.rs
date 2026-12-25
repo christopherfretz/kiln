@@ -473,9 +473,7 @@ impl Sema<'_, '_> {
         );
         let converted = self.ast.exprs.get(x).kind() == ExprKind::ImplicitCastExpr
             && self.ast.types.as_record(ty).is_some();
-        // The element is a temporary already, bound when it was built;
-        // binding it again (around `(C{})`) destroys the object twice.
-        let x = if element { x } else { self.maybe_bind_temporary(x) };
+        let x = self.bind_list_temporary(x, l);
         let flags = match (converted, element) {
             (true, _) => ExprFlags::NONE,
             (false, true) => ExprFlags::ELIDED_LIST,
@@ -542,7 +540,7 @@ impl Sema<'_, '_> {
             if self.is_err_expr(init) {
                 return self.recover(ty, &[init], loc);
             }
-            let init = self.maybe_bind_temporary(init);
+            let init = self.bind_list_temporary(init, l);
             return self.builder().functional_cast(
                 CastKind::NoOp,
                 init,
