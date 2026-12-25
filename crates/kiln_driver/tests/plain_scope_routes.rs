@@ -3204,15 +3204,20 @@ const ELABORATED_FORMS: &[(&str, &str, &str, &str)] = &[
 /// Runs kiln with the written-reference dump, which checks the invariants,
 /// and returns the dump. An error of kiln fails the test.
 fn checked_dump(dir: &Path, what: &str, args: &[&str]) -> String {
+    checked_run(dir, what, args).0
+}
+
+/// The dump of [`checked_dump`] and what kiln writes to stderr.
+fn checked_run(dir: &Path, what: &str, args: &[&str]) -> (String, String) {
     let out = Command::new(kiln_bin())
         .current_dir(dir)
         .args(["-std=c++20", TARGET_AARCH64, "-fsyntax-only", "-fkiln-dump-written-refs"])
         .args(args)
         .output()
         .expect("spawn kiln");
-    let stderr = String::from_utf8_lossy(&out.stderr);
+    let stderr = String::from_utf8(out.stderr).unwrap();
     assert!(out.status.success(), "{what}: {args:?}: {stderr}");
-    String::from_utf8(out.stdout).unwrap()
+    (String::from_utf8(out.stdout).unwrap(), stderr)
 }
 
 /// The rows of `dump` from line 2 on, without their locations.
@@ -3281,8 +3286,15 @@ fn a_carried_elaborated_tag_name_passes_invariant_p() {
             let make = ["-std=c++20", TARGET_AARCH64, "-fkiln-bmi-image", kind];
             let source = ["--precompile", "-fkiln-written-ref-keys", "m.cppm", "-o", "m.pcm"];
             run_kiln(&dir, &[&make[..], &source].concat());
+            // Without the image the importer parses the module again.
             checked_dump(&dir, name, &["-fmodule-file=m=m.pcm", "import.cpp"]);
         }
+        let image = ["-v", "-fkiln-bmi-image", "-fmodule-file=m=m.pcm", "import.cpp"];
+        let (_, notes) = checked_run(&dir, name, &image);
+        let from_image = notes.contains("imported 'm' from its declaration image");
+        // The image does not carry a name written for a local of a body.
+        let local = ["class-and-function-pair", "block"].contains(name);
+        assert_eq!(from_image, !local, "{name}: {notes}");
     }
 }
 
