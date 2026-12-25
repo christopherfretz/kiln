@@ -1,6 +1,8 @@
 // A declaration that is `const` only where it stands in the text after the
 // preprocessor says so: for each row whether a plain call and one in a
-// statement expression are constant, and how often they are run.
+// statement expression are constant, and whether they are run. The number of
+// runs is not printed: at -O0 it depends on the target, because code
+// generation for ARM keeps a call of a `const` function without a use.
 extern "C" int printf(const char *, ...);
 #define F static inline __attribute__((always_inline)) int
 #define CONST __attribute__((const))
@@ -70,7 +72,7 @@ F before3(int a) {
 
 inline int h(int i) { ++calls; return i + 1; }
 
-#define ROW(f) { int r = f(3); printf("%02d/%d ", r, calls); calls = 0; }
+#define ROW(f) { int r = f(3); printf("%02d/%d ", r, !!calls); calls = 0; }
 int main() {
   ROW(ended1) ROW(ended2) ROW(ended3) ROW(ended4) ROW(ended5) ROW(ended6) ROW(ended7) ROW(ended8)
   ROW(ended9)
