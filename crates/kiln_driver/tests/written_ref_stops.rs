@@ -338,6 +338,116 @@ fn the_number_counts_the_requirements_as_written() {
     }
 }
 
+/// Macros write requirements in another order than their arguments, an
+/// argument of an argument, one parameter twice, the object of a member
+/// access, and the stop itself: what stands behind the stop in the text
+/// after expansion has its ` after=`, at the token the requirement begins
+/// with.
+#[test]
+fn the_order_of_macro_text() {
+    const HEAD: &str = "struct A { int a; };\nstruct E { using q = int; };\n\
+                        template <class T> int hit(T);\n";
+    // A name, a program from line 4 on, and `position=stop` of each place.
+    let programs: [(&str, &str, &[&str]); 7] = [
+        // A parameter used in another order.
+        (
+            "swap",
+            "\
+             #define SW(a, b) requires { b; a; }\n\
+             template <class T> requires (SW(hit(T()), T().b)) constexpr int f(T) { return 1; }\n\
+             constexpr int f(...) { return 2; }\n\
+             int u = f(A());\n\
+             ",
+            &["4:18=5:43#1", "5:33=5:43#1"],
+        ),
+        // An argument of an argument.
+        (
+            "inarg",
+            "\
+             #define ID(...) __VA_ARGS__\n\
+             #define SB(a, b) b a\n\
+             template <class T> concept C = ID(requires { SB(hit(T());, T::zz;) typename T::q; hit(T()); });\n\
+             bool u = C<E>;\n\
+             ",
+            &["6:35=6:60#1", "6:49=6:60#1", "6:80=6:60#1", "6:83=6:60#1"],
+        ),
+        // A macro in the text of another one.
+        (
+            "twice",
+            "\
+             #define I1(a) a; T().b\n\
+             #define I2(a, b) b; I1(a)\n\
+             template <class T> concept C = requires { I2(hit(T()), T().a); hit(T()); };\n\
+             bool u = C<A>;\n\
+             ",
+            &["6:64=4:18#3"],
+        ),
+        // The stop itself.
+        (
+            "isstop",
+            "\
+             #define ID(...) __VA_ARGS__\n\
+             template <class T> concept Full = requires { typename T::nope; };\n\
+             template <class T> concept C = ID(requires { requires Full<T>; });\n\
+             bool u = C<E>;\n\
+             ",
+            &["6:55=6:55#1"],
+        ),
+        // The object of a member access.
+        (
+            "object",
+            "\
+             #define TT T()\n\
+             template <class T> concept C = requires { TT.a; TT.b; hit(TT); };\n\
+             bool u = C<A>;\n\
+             ",
+            &["5:55=4:12#2"],
+        ),
+        // An operand without a place.
+        (
+            "default",
+            "\
+             struct Q { Q(int = 7); int x; };\n\
+             template <class T> concept C = requires { Q().x + T().b; hit(T()); };\n\
+             bool u = C<A>;\n\
+             ",
+            &["5:49=5:43#1", "5:58=5:43#1"],
+        ),
+        // A macro of a file between the braces.
+        (
+            "file",
+            "\
+             template <class T> concept C = requires {\n\
+             #include \"r.inc\"\n\
+               hit(T()); BB;\n\
+             };\n\
+             bool u = C<A>;\n\
+             ",
+            &["6:1=r.inc:1:12#1", "r.inc:1:16=r.inc:1:12#1", "r.inc:2:7=r.inc:1:12#1"],
+        ),
+    ];
+    let mut wrong = String::new();
+    for (name, text, want) in programs {
+        for level in ["19", "22"] {
+            let dir = scratch(&format!("skip-stops-macro-{name}-{level}"));
+            fs::write(dir.join("r.inc"), "#define BB T().b\n  BB; hit(T());\n").unwrap();
+            fs::write(dir.join("t.cpp"), format!("{HEAD}{text}")).unwrap();
+            let lines = skip_lines(&dir, level, &[&DUMP, &["t.cpp"]]);
+            let of = |l: &String| {
+                let (_, at) = l.split_once(" skipped-at=")?;
+                let (at, rest) = at.split_once(" reason=").unwrap();
+                let stop = rest.split_once(" after=").map_or("none", |x| x.1);
+                Some(format!("{at}={stop}"))
+            };
+            let found: Vec<String> = lines.iter().filter_map(of).collect();
+            if found != want {
+                let _ = writeln!(wrong, "{name}, level {level}: {found:?}");
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong}");
+}
+
 /// Behind an unsatisfied nested requirement a place is `unknown` and names
 /// the requirement, and so it is where a part behind the failure depends on
 /// no parameter. The requirement itself is no place when one behind it is.
@@ -488,7 +598,7 @@ fn the_lowest_number_counts() {
 
 const DUMP: [&str; 2] = ["-fsyntax-only", "-fkiln-dump-written-refs"];
 
-/// The sorted lines about skipped places that kiln prints for `args`, and
+/// The lines about skipped places that kiln prints for `args`, in order, and
 /// its messages.
 fn run(dir: &Path, level: &str, args: &[&[&str]]) -> (Vec<String>, String) {
     let out = Command::new(env!("CARGO_BIN_EXE_kiln"))
@@ -500,13 +610,12 @@ fn run(dir: &Path, level: &str, args: &[&[&str]]) -> (Vec<String>, String) {
         .unwrap();
     let messages = String::from_utf8(out.stderr).unwrap();
     assert!(out.status.success(), "{messages}");
-    let mut lines: Vec<String> = String::from_utf8(out.stdout)
+    let lines: Vec<String> = String::from_utf8(out.stdout)
         .unwrap()
         .lines()
         .filter(|l| l.starts_with("keys  ") && l.contains(" skipped"))
         .map(str::to_owned)
         .collect();
-    lines.sort();
     (lines, messages)
 }
 
@@ -571,6 +680,8 @@ namespace in_header {{
 /// A module of which kiln makes an image. The keys of `Def` are in it with
 /// their stops, two of them for one key. The reader makes that of `f` from a
 /// constraint that macros write, one place by an argument of an argument.
+/// The two stops of `g` stand in macro text, those of `k` in two files: the
+/// image has its locations in another order.
 const IMAGED: &str = "\
 #define MEM(T, m) T().m
 #define RR(...) requires { __VA_ARGS__ }
@@ -584,27 +695,63 @@ inline int c1() { return Def<A>::v + Def<G>::v; }
 template <class T> requires RR(MEM(T, a); hit(T());) constexpr int f(T) { return 1; }
 constexpr int f(...) { return 2; }
 inline int h() { return f(A()); }
+#define BR(...) { __VA_ARGS__ }
+template <class T> requires (RR(T().x; hit(T());) || requires BR(T().y; hit(T());))
+constexpr int g(T) { return 1; }
+constexpr int g(...) { return 2; }
+struct Y { int y; };
+inline int i() { return g(Y()); }
 ";
+/// The same from two included files.
+const IMAGED_FILES: &str = "template <class T> int hit(T);
+struct Y { int y; };
+template <class T> requires (
+#include \"body1.inc\"
+  ||
+#include \"body2.inc\"
+) constexpr int k(T) { return 1; }
+constexpr int k(...) { return 2; }
+inline int l() { return k(Y()); }
+";
+const BODIES: [(&str, &str); 2] = [
+    ("body1.inc", "requires { T().x; hit(T()); }\n"),
+    ("body2.inc", "requires { T().y; hit(T()); }\n"),
+];
 
-/// The reader of a module image has the lines of the text.
+/// The reader of a module image has the lines of the text, in one order.
 #[test]
 fn an_image_has_the_stops() {
-    let unit = "struct E {};\nint u() { return f(E()); }\n\
-                int v = Def<A>::v + Def<G>::v + Def<E>::v;\n";
+    // `Y` once more: a satisfaction of the module itself is not in its image.
+    let macros = "struct E {};\nint u() { return f(E()) + g(E()) + g(Y()); }\n\
+                  int v = Def<A>::v + Def<G>::v + Def<E>::v;\n";
+    // `A`, `E` and `G`; `E` twice, then `Y`.
+    let numbers: &[(&str, &[&str])] = &[
+        ("default:Def@", &["2", "1", "1", "1", "2"]),
+        ("sat:f@", &["1"]),
+        ("sat:g@", &["1", "1", "1"]),
+    ];
+    same_from_an_image("macros", IMAGED, macros, numbers);
+    let files = "struct E {};\nint u() { return k(E()) + k(Y()); }\n";
+    same_from_an_image("files", IMAGED_FILES, files, &[("sat:k@", &["1", "1", "1"])]);
+}
+
+fn same_from_an_image(tag: &str, module: &str, unit: &str, numbers: &[(&str, &[&str])]) {
     for level in ["19", "22"] {
-        let dir = scratch(&format!("skips-stops-image-{level}"));
+        let dir = scratch(&format!("skips-stops-image-{tag}-{level}"));
         let file = |name: &str, text: &str| fs::write(dir.join(name), text).unwrap();
-        file("m.cppm", &format!("\n\n{IMAGED}"));
+        file("m.cppm", &format!("\n\n{module}"));
         file("t.cpp", &format!("#include \"m.cppm\"\n{unit}"));
+        for (name, body) in BODIES {
+            file(name, body);
+        }
         let (text, _) = run(&dir, level, &[&DUMP, &["t.cpp"]]);
-        let number = |key: &str| -> Vec<&str> {
+        for (key, want) in numbers {
             let of = |l: &&String| l.contains(key) && l.contains(" skipped-after=");
-            text.iter().filter(of).map(|l| l.rsplit_once('#').unwrap().1).collect()
-        };
-        // `A`, `E` and `G`.
-        assert_eq!(number("default:Def@"), ["2", "1", "1", "1", "2"], "{text:#?}");
-        assert_eq!(number("sat:f@"), ["1"], "{text:#?}");
-        file("m.cppm", &format!("export module m;\nexport {{\n{IMAGED}}}\n"));
+            let found: Vec<&str> =
+                text.iter().filter(of).map(|l| l.rsplit_once('#').unwrap().1).collect();
+            assert_eq!(found, *want, "{key}, level {level}: {text:#?}");
+        }
+        file("m.cppm", &format!("export module m;\nexport {{\n{module}}}\n"));
         file("t.cpp", &format!("import m;\n{unit}"));
         for (image, made, read) in [
             (
