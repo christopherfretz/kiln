@@ -1037,8 +1037,20 @@ fn regression_gate_written_refs_corpus_orphans() {
     // the nodes left unattached, category 2); the operand `r` is reached. 130
     // since WP-5792 applies the `operator->` of `dv<U>()->D::m` before it
     // looks up `D`: the two calls of failed-attempt-arrow.cpp's section (7)
-    // (lines 152 and 154), nodes of a refused attempt.
-    const MAX_EXTENT_ORPHANS: usize = 130;
+    // (lines 152 and 154), nodes of a refused attempt. 159 since three tests
+    // of `dv<T>()->N::m`, the same without the change they test (WP-6354):
+    // again an overloaded `operator->` of a refused attempt, one
+    // `CXXOperatorCallExpr` per step of the chain and instantiation.
+    // - failed-deduction-member-qualifier-relooked.cpp (WP-6088), 2: lines 31
+    //   and 34.
+    // - failed-attempt-arrow-qualified.cpp, 14: line 21 three times, 26, 31,
+    //   35, 38, 43, 48, 53, 56, 61 and 64, and one `MaterializeTemporaryExpr`
+    //   (line 21), the class value the first step of a chain returns.
+    // - failed-attempt-arrow-qualified-chosen.cpp, 13: line 24 seven times,
+    //   41, 46, 51 and line 55 three times.
+    // WP-6392 is to let a walk reach the nodes of a refused `->`: then this
+    // limit goes down again.
+    const MAX_EXTENT_ORPHANS: usize = 159;
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/conformance/written_refs");
     let files = cpp_files(&root);
     let mut standalone = 0usize;
