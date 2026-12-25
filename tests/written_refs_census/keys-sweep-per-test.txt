@@ -420,9 +420,11 @@ tests/conformance/support.c.headers.other/stddef-global-nullptr-t-ok.cpp unrecor
 tests/conformance/temp.alias/inst-dependent-value-kinds-run.cpp unrecorded-selection=2
 tests/conformance/temp.alias/inst-dependent-value-pack-forms-run.cpp unswept:spec-replay=2
 tests/conformance/temp.alias/inst-dependent-value-pack-named-function.cpp unswept:spec-replay=1
+tests/conformance/temp.alias/inst-dependent-value-pack-places-run.cpp unrecorded-selection=4
 tests/conformance/temp.alias/inst-dependent-value-pack-run.cpp unswept:spec-replay=1
 tests/conformance/temp.alias/inst-dependent-value-run.cpp unrecorded-selection=5
 tests/conformance/temp.alias/nested-name-alias-of-member-typedef-controls.cpp unrecorded-selection=2
+tests/conformance/temp.alias/pack-of-constant-aliases-through-alias-run.cpp unrecorded-selection=12
 tests/conformance/temp.arg.general/default-after-instantiation-dependent-argument.cpp unrecorded-selection=1
 tests/conformance/temp.arg.general/member-template-default-using-typename-run.cpp unrecorded-selection=2
 tests/conformance/temp.arg.nontype/consteval-call-in-substituted-argument.cpp unswept:spec-replay=1 unrecorded-selection=82
