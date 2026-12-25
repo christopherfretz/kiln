@@ -1,0 +1,52 @@
+12:22-12:23  type  'K' -> K@10:8 in=unused@12:32 routes=ord(::->K@10:8)
+12:20-12:21  concept  'C' -> C@9:35 in=unused@12:32 routes=ord(::->C@9:35)
+12:39-12:40  type  'Z' -> Z@12:17 in=z@12:41
+12:53-12:54  expr  'z' -> z@12:41 in=unused@12:32
+13:3-13:4  type  'K' -> K@10:8 in=variable1@13:13 routes=ord(::->K@10:8)
+13:1-13:2  concept  'C' -> C@9:35 in=variable1@13:13 routes=ord(::->C@9:35)
+14:3-14:4  type  'K' -> K@10:8 in=variable2@14:13 routes=ord(::->K@10:8)
+14:1-14:2  concept  'C' -> C@9:35 in=variable2@14:13 routes=ord(::->C@9:35)
+15:3-15:4  type  'K' -> K@10:8 in=function1@15:13 routes=ord(::->K@10:8)
+15:1-15:2  concept  'C' -> C@9:35 in=function1@15:13 routes=ord(::->C@9:35)
+16:3-16:4  type  'K' -> K@10:8 in=function2@16:13 routes=ord(::->K@10:8)
+16:1-16:2  concept  'C' -> C@9:35 in=function2@16:13 routes=ord(::->C@9:35)
+17:23-17:24  type  'K' -> K@10:8 in=trailing1@17:6 routes=ord(::->K@10:8)
+17:21-17:22  concept  'C' -> C@9:35 in=trailing1@17:6 routes=ord(::->C@9:35)
+18:23-18:24  type  'K' -> K@10:8 in=trailing2@18:6 routes=ord(::->K@10:8)
+18:21-18:22  concept  'C' -> C@9:35 in=trailing2@18:6 routes=ord(::->C@9:35)
+19:20-19:21  type  'K' -> K@10:8 in=new1@19:7 routes=ord(::->K@10:8)
+19:18-19:19  concept  'C' -> C@9:35 in=new1@19:7 routes=ord(::->C@9:35)
+19:14-19:17  operator  'new' -> operator new@? in=new1@19:7 how=qualified
+20:20-20:21  type  'K' -> K@10:8 in=new2@20:7 routes=ord(::->K@10:8)
+20:18-20:19  concept  'C' -> C@9:35 in=new2@20:7 routes=ord(::->C@9:35)
+20:14-20:17  operator  'new' -> operator new@? in=new2@20:7 how=qualified
+21:22-21:23  type  'K' -> K@10:8 in=template1@21:32 routes=ord(::->K@10:8)
+21:20-21:21  concept  'C' -> C@9:35 in=template1@21:32 routes=ord(::->C@9:35)
+21:42-21:43  type  'Z' -> Z@21:17 in=z@21:44
+21:56-21:57  expr  'z' -> z@21:44 in=template1@21:32
+22:35-22:36  type  'Z' -> Z@22:17 in=z@22:37
+22:45-22:46  type  'K' -> K@10:8 in=template2@22:25 routes=ord(::->K@10:8)
+22:43-22:44  concept  'C' -> C@9:35 in=template2@22:25 routes=ord(::->C@9:35)
+22:64-22:65  expr  'z' -> z@22:37 in=template2@22:25
+23:36-23:37  type  'K' -> K@10:8 in=p@23:23 routes=ord(::->K@10:8)
+23:34-23:35  concept  'C' -> C@9:35 in=p@23:23 routes=ord(::->C@9:35)
+24:36-24:37  type  'K' -> K@10:8 in=p@24:23 routes=ord(::->K@10:8)
+24:34-24:35  concept  'C' -> C@9:35 in=p@24:23 routes=ord(::->C@9:35)
+25:11-25:20  expr  'template1' -> template1<int>@21:32 found=template1@21:32 in=use@25:5 adl-ns= routes=ord(::->template1@21:32)
+25:26-25:35  expr  'template2' -> template2<int>@22:25 found=template2@22:25 in=use@25:5 adl-ns= routes=ord(::->template2@22:25)
+token-less  13:3  conversion-function -> K::operator int@10:22 in=variable1@13:13 how=member
+token-less  14:3  conversion-function -> K::operator int@10:22 in=variable2@14:13 how=member
+token-less  15:3  conversion-function -> K::operator int@10:22 in=function1@15:13 how=member
+token-less  16:3  conversion-function -> K::operator int@10:22 in=function2@16:13 how=member
+token-less  17:23  conversion-function -> K::operator int@10:22 in=trailing1@17:6 how=member
+token-less  18:23  conversion-function -> K::operator int@10:22 in=trailing2@18:6 how=member
+token-less  19:14  operator-new -> operator new@? in=new1@19:7 how=qualified
+token-less  19:14  operator-delete -> operator delete@? in=new1@19:7 how=qualified
+token-less  19:20  conversion-function -> K::operator int@10:22 in=new1@19:7 how=member
+token-less  20:14  operator-new -> operator new@? in=new2@20:7 how=qualified
+token-less  20:14  operator-delete -> operator delete@? in=new2@20:7 how=qualified
+token-less  20:20  conversion-function -> K::operator int@10:22 in=new2@20:7 how=member
+token-less  21:22  conversion-function -> K::operator int@10:22 in=template1@21:32 spec=template1<int>@21:32 how=member
+token-less  22:45  conversion-function -> K::operator int@10:22 in=template2@22:25 spec=template2<int>@22:25 how=member
+token-less  23:36  conversion-function -> K::operator int@10:22 in=p@23:23 how=member
+token-less  24:36  conversion-function -> K::operator int@10:22 in=p@24:23 how=member

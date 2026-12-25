@@ -18,3 +18,8 @@ static_assert(simple<int>);
 template <class T> constexpr bool fits = requires(T t) { { t } -> Is<{Seven<long>::value}>; };
 template <class T> constexpr bool wrong = requires(T t) { { t } -> Is<{Eight<long>::value}>; };
 static_assert(fits<int> && !wrong<int>);
+
+// Behind the argument the operand is unevaluated again: a static member
+// whose initializer is ill-formed is not instantiated.
+template <class U> struct Bad { static constexpr int value = U::nope; };
+using After = decltype(Num<{Seven<unsigned>::value}>(), Bad<int>::value);

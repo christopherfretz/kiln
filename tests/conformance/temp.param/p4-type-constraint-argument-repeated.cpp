@@ -7,23 +7,25 @@
 //@ expect: compile-fail
 //@ std: c++20
 //@ strict-diags
-//@ diag: 28:3 error "non-type template argument evaluates to 301, which cannot be narrowed to type 'char'"
-//@ diag: 29:3 error "non-type template argument evaluates to 301, which cannot be narrowed to type 'char'"
-//@ diag: 34:3 error "non-type template argument evaluates to 300, which cannot be narrowed to type 'char'"
-//@ diag: 35:3 error "non-type template argument evaluates to 300, which cannot be narrowed to type 'char'"
+//@ diag: 30:3 error "non-type template argument evaluates to 301, which cannot be narrowed to type 'char'"
+//@ diag: 31:3 error "non-type template argument evaluates to 301, which cannot be narrowed to type 'char'"
 //@ diag: 36:3 error "non-type template argument evaluates to 300, which cannot be narrowed to type 'char'"
 //@ diag: 37:3 error "non-type template argument evaluates to 300, which cannot be narrowed to type 'char'"
-//@ diag: 38:23 error "non-type template argument evaluates to 300, which cannot be narrowed to type 'char'"
-//@ diag: 39:23 error "non-type template argument evaluates to 300, which cannot be narrowed to type 'char'"
-//@ diag: 40:20 error "non-type template argument evaluates to 300, which cannot be narrowed to type 'char'"
-//@ diag: 41:20 error "non-type template argument evaluates to 300, which cannot be narrowed to type 'char'"
-//@ diag: 44:1 error "deduced type 'int' does not satisfy 'Before<__builtin_LINE()>'"
-//@ diag: 25:44 note "because '44 < 44' (44 < 44) evaluated to false"
-//@ diag: 46:1 error "deduced type 'int' does not satisfy 'Since<__builtin_LINE()>'"
-//@ diag: 26:43 note "because '46 >= 47' (46 >= 47) evaluated to false"
+//@ diag: 38:3 error "non-type template argument evaluates to 300, which cannot be narrowed to type 'char'"
+//@ diag: 39:3 error "non-type template argument evaluates to 300, which cannot be narrowed to type 'char'"
+//@ diag: 40:23 error "non-type template argument evaluates to 300, which cannot be narrowed to type 'char'"
+//@ diag: 41:23 error "non-type template argument evaluates to 300, which cannot be narrowed to type 'char'"
+//@ diag: 42:20 error "non-type template argument evaluates to 300, which cannot be narrowed to type 'char'"
+//@ diag: 43:20 error "non-type template argument evaluates to 300, which cannot be narrowed to type 'char'"
+//@ diag: 44:36 error "non-type template argument evaluates to 300, which cannot be narrowed to type 'char'"
+//@ diag: 45:36 error "non-type template argument evaluates to 300, which cannot be narrowed to type 'char'"
+//@ diag: 48:1 error "deduced type 'int' does not satisfy 'Before<__builtin_LINE()>'"
+//@ diag: 27:44 note "because '48 < 48' (48 < 48) evaluated to false"
+//@ diag: 50:1 error "deduced type 'int' does not satisfy 'Since<__builtin_LINE()>'"
+//@ diag: 28:43 note "because '50 >= 51' (50 >= 51) evaluated to false"
 #include "Inputs/p4-type-constraint-argument-repeated.h"
-template <class T, int N> concept Before = N < 44;
-template <class T, int N> concept Since = N >= 47;
+template <class T, int N> concept Before = N < 48;
+template <class T, int N> concept Since = N >= 51;
 
 C<301> auto header1 = 1;
 C<301> auto header2 = 1;
@@ -39,6 +41,8 @@ auto trailing1() -> C<300> auto { return 1; }
 auto trailing2() -> C<300> auto { return 1; }
 auto *new1 = new C<300> auto(1);
 auto *new2 = new C<300> auto(1);
+void parameter1(auto (*)(int) -> C<300> auto);
+void parameter2(auto (*)(int) -> C<300> auto);
 
 Before<__builtin_LINE()> auto before1 = 1;
 Before<__builtin_LINE()> auto before2 = 1;

@@ -51,6 +51,12 @@
 44:21-44:30  expr  'from_enum' -> from_enum<int>@39:25 found=from_enum@39:25 in=use@44:5 adl-ns= routes=ord(::->from_enum@39:25)
 44:36-44:44  expr  'from_int' -> from_int<int>@41:26 found=from_int@41:26 in=use@44:5 adl-ns= routes=ord(::->from_int@41:26)
 44:50-44:61  expr  'abbreviated' -> abbreviated<int>@23:5 found=abbreviated@23:5 in=use@44:5 adl-ns= routes=ord(::->abbreviated@23:5)
+49:33-49:34  expr  'N' -> N@49:24 in=Later@49:47
+49:27-49:32  template  'Array' -> Array@48:25 in=Later@49:47 routes=ord(::->Array@48:25)
+50:17-50:19  type  'Cv' -> Cv@14:8 in=later@50:42 routes=ord(::->Cv@14:8)
+50:23-50:28  template  'Array' -> Array@48:25 in=later@50:42 routes=ord(::->Array@48:25)
+50:11-50:16  concept  'Later' -> Later@49:47 in=later@50:42 routes=ord(::->Later@49:47)
+50:48-50:49  type  'T' -> T@50:35 in=(anonymous)@50:49
 token-less  11:52  builtin-conversion -> (builtin) in=S@11:35 how=builtin
 token-less  17:16  builtin-conversion -> (builtin) in=(tu) how=builtin
 token-less  20:34  conversion-function -> Cv::operator int@15:13 in=clause@20:44 how=member
@@ -67,3 +73,4 @@ token-less  34:14  conversion-function -> Cv::operator int@15:13 in=Compound@33:
 token-less  36:20  conversion-function -> Cv::operator int@15:13 in=(lambda)::operator()@36:15 how=member
 token-less  39:13  builtin-conversion -> (builtin) in=from_enum@39:25 how=builtin
 token-less  41:16  builtin-conversion -> (builtin) in=from_int@41:26 how=builtin
+token-less  50:17  conversion-function -> Cv::operator int@15:13 in=later@50:42 how=member

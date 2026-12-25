@@ -814,6 +814,9 @@ impl Sema<'_, '_> {
             }
         });
         let Some((c, key)) = found else { return true };
+        // Only the number and the kinds of the arguments are checked here,
+        // which equal lists share; the list as written also has this
+        // placeholder's position where `arg_locs` is empty.
         let x = self.written_placeholder_args(declared).unwrap_or(key);
         let written = self.placeholder_args_of(x);
         self.type_constraint_args_ok(c, &written, true, arg_locs, auto_at)

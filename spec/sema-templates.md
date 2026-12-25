@@ -510,8 +510,9 @@ Host::m(T) {...}` may use what `Host` may, [class.access.general]/6), and
 the conversion function it selects is recorded where it is written
 (spec/ast.md §18.15.1). A constant for such a parameter in a concept-id
 (`requires C<T, int *, 1>`) goes the same way. Tests
-`temp.param/p4-type-constraint-argument-{kinds,places,forms,type-location,access,once,repeated}.cpp`,
-`temp.param/p4-type-constraint-argument-{access,dependent,injected-name}-run.cpp`. A variable's placeholder
+`temp.param/p4-type-constraint-argument-{kinds,places,forms,missing-typename,type-location,access,once,repeated}.cpp`,
+`temp.param/p4-type-constraint-argument-{repeated,template-member}-accepted.cpp`,
+`temp.param/p4-type-constraint-argument-{access,dependent,injected-name,static-member}-run.cpp`. A variable's placeholder
 in a template whose constraint is dependent but whose initializer is not
 (`G<Us...> auto y = 1;`, `G<T, T> auto v = 0;`, a static local, a lambda
 body, a member template) has its written list checked at the definition,

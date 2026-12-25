@@ -1,0 +1,47 @@
+type_constraint_argument_repeated_mod.cppm:4:29-4:30  type  'K' -> K@type_constraint_argument_repeated_mod.cppm:3:15 in=unused@type_constraint_argument_repeated_mod.cppm:4:39 routes=ord(::->K@type_constraint_argument_repeated_mod.cppm:3:15)
+type_constraint_argument_repeated_mod.cppm:4:27-4:28  concept  'C' -> C@type_constraint_argument_repeated_mod.cppm:2:42 in=unused@type_constraint_argument_repeated_mod.cppm:4:39 routes=ord(::->C@type_constraint_argument_repeated_mod.cppm:2:42)
+type_constraint_argument_repeated_mod.cppm:4:46-4:47  type  'Z' -> Z@type_constraint_argument_repeated_mod.cppm:4:24 in=z@type_constraint_argument_repeated_mod.cppm:4:48
+type_constraint_argument_repeated_mod.cppm:4:60-4:61  expr  'z' -> z@type_constraint_argument_repeated_mod.cppm:4:48 in=unused@type_constraint_argument_repeated_mod.cppm:4:39
+type_constraint_argument_repeated_mod.cppm:5:29-5:30  type  'K' -> K@type_constraint_argument_repeated_mod.cppm:3:15 in=returned@type_constraint_argument_repeated_mod.cppm:5:39 routes=ord(::->K@type_constraint_argument_repeated_mod.cppm:3:15)
+type_constraint_argument_repeated_mod.cppm:5:27-5:28  concept  'C' -> C@type_constraint_argument_repeated_mod.cppm:2:42 in=returned@type_constraint_argument_repeated_mod.cppm:5:39 routes=ord(::->C@type_constraint_argument_repeated_mod.cppm:2:42)
+type_constraint_argument_repeated_mod.cppm:5:48-5:49  type  'Z' -> Z@type_constraint_argument_repeated_mod.cppm:5:24 in=z@type_constraint_argument_repeated_mod.cppm:5:50
+type_constraint_argument_repeated_mod.cppm:6:5-6:6  type  'K' -> K@type_constraint_argument_repeated_mod.cppm:3:15 in=local@type_constraint_argument_repeated_mod.cppm:6:15 routes=ord(::->K@type_constraint_argument_repeated_mod.cppm:3:15)
+type_constraint_argument_repeated_mod.cppm:6:3-6:4  concept  'C' -> C@type_constraint_argument_repeated_mod.cppm:2:42 in=local@type_constraint_argument_repeated_mod.cppm:6:15 routes=ord(::->C@type_constraint_argument_repeated_mod.cppm:2:42)
+type_constraint_argument_repeated_mod.cppm:6:23-6:24  expr  'z' -> z@type_constraint_argument_repeated_mod.cppm:5:50 in=local@type_constraint_argument_repeated_mod.cppm:6:15
+type_constraint_argument_repeated_mod.cppm:7:10-7:15  expr  'local' -> local@type_constraint_argument_repeated_mod.cppm:6:15 in=returned@type_constraint_argument_repeated_mod.cppm:5:39
+type_constraint_argument_repeated_mod.cppm:9:41-9:42  type  'Z' -> Z@type_constraint_argument_repeated_mod.cppm:9:24 in=z@type_constraint_argument_repeated_mod.cppm:9:43
+type_constraint_argument_repeated_mod.cppm:9:51-9:52  type  'K' -> K@type_constraint_argument_repeated_mod.cppm:3:15 in=trailing@type_constraint_argument_repeated_mod.cppm:9:32 routes=ord(::->K@type_constraint_argument_repeated_mod.cppm:3:15)
+type_constraint_argument_repeated_mod.cppm:9:49-9:50  concept  'C' -> C@type_constraint_argument_repeated_mod.cppm:2:42 in=trailing@type_constraint_argument_repeated_mod.cppm:9:32 routes=ord(::->C@type_constraint_argument_repeated_mod.cppm:2:42)
+type_constraint_argument_repeated_mod.cppm:9:77-9:78  type  'K' -> K@type_constraint_argument_repeated_mod.cppm:3:15 in=trailing@type_constraint_argument_repeated_mod.cppm:9:32 routes=ord(::->K@type_constraint_argument_repeated_mod.cppm:3:15)
+type_constraint_argument_repeated_mod.cppm:9:75-9:76  concept  'C' -> C@type_constraint_argument_repeated_mod.cppm:2:42 in=trailing@type_constraint_argument_repeated_mod.cppm:9:32 routes=ord(::->C@type_constraint_argument_repeated_mod.cppm:2:42)
+type_constraint_argument_repeated_mod.cppm:9:87-9:88  expr  'z' -> z@type_constraint_argument_repeated_mod.cppm:9:43 in=trailing@type_constraint_argument_repeated_mod.cppm:9:32
+type_constraint_argument_repeated_mod.cppm:9:71-9:74  operator  'new' -> (dependent) in=trailing@type_constraint_argument_repeated_mod.cppm:9:32
+type_constraint_argument_repeated_mod.cppm:9:71-9:74  operator  'new' -> operator new@? spec=trailing<int>@type_constraint_argument_repeated_mod.cppm:9:32 how=qualified
+type_constraint_argument_repeated_mod.cppm:9:70-9:71  operator  '*' -> (dependent) in=trailing@type_constraint_argument_repeated_mod.cppm:9:32 search=operator*:unqualified+per-instantiation(member,adl) def=0+adl
+type_constraint_argument_repeated_mod.cppm:9:70-9:71  operator  '*' -> (builtin) spec=trailing<int>@type_constraint_argument_repeated_mod.cppm:9:32 how=builtin routes=none
+11:3-11:4  type  'K' -> K@type_constraint_argument_repeated_mod.cppm:3:15 in=variable1@11:13 routes=ord(::->K@type_constraint_argument_repeated_mod.cppm:3:15)
+11:1-11:2  concept  'C' -> C@type_constraint_argument_repeated_mod.cppm:2:42 in=variable1@11:13 routes=ord(::->C@type_constraint_argument_repeated_mod.cppm:2:42)
+12:3-12:4  type  'K' -> K@type_constraint_argument_repeated_mod.cppm:3:15 in=variable2@12:13 routes=ord(::->K@type_constraint_argument_repeated_mod.cppm:3:15)
+12:1-12:2  concept  'C' -> C@type_constraint_argument_repeated_mod.cppm:2:42 in=variable2@12:13 routes=ord(::->C@type_constraint_argument_repeated_mod.cppm:2:42)
+13:3-13:4  type  'K' -> K@type_constraint_argument_repeated_mod.cppm:3:15 in=function@13:13 routes=ord(::->K@type_constraint_argument_repeated_mod.cppm:3:15)
+13:1-13:2  concept  'C' -> C@type_constraint_argument_repeated_mod.cppm:2:42 in=function@13:13 routes=ord(::->C@type_constraint_argument_repeated_mod.cppm:2:42)
+14:22-14:23  type  'K' -> K@type_constraint_argument_repeated_mod.cppm:3:15 in=trailing@14:6 routes=ord(::->K@type_constraint_argument_repeated_mod.cppm:3:15)
+14:20-14:21  concept  'C' -> C@type_constraint_argument_repeated_mod.cppm:2:42 in=trailing@14:6 routes=ord(::->C@type_constraint_argument_repeated_mod.cppm:2:42)
+15:25-15:26  type  'K' -> K@type_constraint_argument_repeated_mod.cppm:3:15 in=allocated@15:7 routes=ord(::->K@type_constraint_argument_repeated_mod.cppm:3:15)
+15:23-15:24  concept  'C' -> C@type_constraint_argument_repeated_mod.cppm:2:42 in=allocated@15:7 routes=ord(::->C@type_constraint_argument_repeated_mod.cppm:2:42)
+15:19-15:22  operator  'new' -> operator new@? in=allocated@15:7 how=qualified
+16:11-16:19  expr  'returned' -> returned<int>@type_constraint_argument_repeated_mod.cppm:5:39 found=returned@type_constraint_argument_repeated_mod.cppm:5:39 in=use@16:5 adl-ns= routes=ord(::->returned@type_constraint_argument_repeated_mod.cppm:5:39)
+16:25-16:33  expr  'trailing' -> trailing<int>@type_constraint_argument_repeated_mod.cppm:9:32 found=trailing@type_constraint_argument_repeated_mod.cppm:9:32 in=use@16:5 adl-ns= routes=ord(::->trailing@type_constraint_argument_repeated_mod.cppm:9:32)
+token-less  11:3  conversion-function -> K::operator int@type_constraint_argument_repeated_mod.cppm:3:29 in=variable1@11:13 how=member
+token-less  12:3  conversion-function -> K::operator int@type_constraint_argument_repeated_mod.cppm:3:29 in=variable2@12:13 how=member
+token-less  13:3  conversion-function -> K::operator int@type_constraint_argument_repeated_mod.cppm:3:29 in=function@13:13 how=member
+token-less  14:22  conversion-function -> K::operator int@type_constraint_argument_repeated_mod.cppm:3:29 in=trailing@14:6 how=member
+token-less  15:19  operator-new -> operator new@? in=allocated@15:7 how=qualified
+token-less  15:19  operator-delete -> operator delete@? in=allocated@15:7 how=qualified
+token-less  15:25  conversion-function -> K::operator int@type_constraint_argument_repeated_mod.cppm:3:29 in=allocated@15:7 how=member
+token-less  type_constraint_argument_repeated_mod.cppm:5:29  conversion-function -> K::operator int@type_constraint_argument_repeated_mod.cppm:3:29 in=returned@type_constraint_argument_repeated_mod.cppm:5:39 spec=returned<int>@type_constraint_argument_repeated_mod.cppm:5:39 how=member
+token-less  type_constraint_argument_repeated_mod.cppm:6:5  conversion-function -> K::operator int@type_constraint_argument_repeated_mod.cppm:3:29 in=local@type_constraint_argument_repeated_mod.cppm:6:15 spec=returned<int>@type_constraint_argument_repeated_mod.cppm:5:39 how=member
+token-less  type_constraint_argument_repeated_mod.cppm:9:51  conversion-function -> K::operator int@type_constraint_argument_repeated_mod.cppm:3:29 in=trailing@type_constraint_argument_repeated_mod.cppm:9:32 spec=trailing<int>@type_constraint_argument_repeated_mod.cppm:9:32 how=member
+token-less  type_constraint_argument_repeated_mod.cppm:9:71  operator-new -> operator new@? in=trailing@type_constraint_argument_repeated_mod.cppm:9:32 spec=trailing<int>@type_constraint_argument_repeated_mod.cppm:9:32 how=qualified
+token-less  type_constraint_argument_repeated_mod.cppm:9:71  operator-delete -> operator delete@? in=trailing@type_constraint_argument_repeated_mod.cppm:9:32 spec=trailing<int>@type_constraint_argument_repeated_mod.cppm:9:32 how=qualified
+token-less  type_constraint_argument_repeated_mod.cppm:9:77  conversion-function -> K::operator int@type_constraint_argument_repeated_mod.cppm:3:29 in=trailing@type_constraint_argument_repeated_mod.cppm:9:32 spec=trailing<int>@type_constraint_argument_repeated_mod.cppm:9:32 how=member

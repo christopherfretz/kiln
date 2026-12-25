@@ -345,11 +345,19 @@ impl Sema<'_, '_> {
             let done = converted.map(|done| done.get(i).copied().unwrap_or(a));
             let fixed = pack.map_or(prior.len(), |k| k.min(prior.len()));
             let value = match params.get(pack.map_or(at, |k| k.min(at))) {
+                // The check of the concept-id already saw every argument
+                // of `converted`: only a constant that it left for a
+                // parameter with a pending type is tried again. A second
+                // check of the others would repeat its work, and its
+                // diagnostics if one could still fail.
                 _ if done
                     .is_some_and(|v| !constant || matches!(v.view(), ArgView::Value { .. })) =>
                 {
                     done.unwrap_or(a)
                 }
+                // A pack expansion has no value or kind of its own: its
+                // elements are checked once it is expanded, as those of a
+                // template-id are.
                 Some(&p) if !open && !self.is_pack_expansion_arg(a) => {
                     let at = locs.get(i).copied();
                     let at = at.unwrap_or_else(|| self.substituted_arg_loc(a, loc));
@@ -400,6 +408,7 @@ impl Sema<'_, '_> {
         at: Loc,
         prior: &[TemplateArg],
     ) -> Result<TemplateArg, ()> {
+        // An expression that is an error was reported where it was parsed.
         // Left to the check of the substituted argument:
         // - a dependent braced list (`C<{N}> T`), which has no type yet;
         // - the injected-class-name of a specialization for a template
@@ -426,10 +435,17 @@ impl Sema<'_, '_> {
         if later {
             return Ok(a);
         }
-        // The constrained type is no written argument of the list (spec/ast.md
-        // §18.14.13).
+        // The constrained type is no written argument of the list, so a key
+        // opened here is marked as formed, not as spelled by a template-id
+        // (spec/ast.md §18.14.13), as `check_concept` marks the same list.
+        // The dump shows no key of this conversion today, so no test can
+        // tell the mark.
         self.with_conv_spelling(c, true, |s| {
             let r = if s.kind_of(p) == DeclKind::NonTypeTemplateParm && s.constant_arg(a) {
+                // `check_dependent_arg` would wait beside any dependent
+                // argument, and this one only for those the type names.
+                // Without the test the conversion to a type that is still
+                // dependent leaves the argument as it is too.
                 if s.concept_param_type_pending(p, depth, prior) {
                     Ok(a)
                 } else {

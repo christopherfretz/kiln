@@ -1,0 +1,47 @@
+type_constraint_argument_repeated.h:3:22-3:23  type  'K' -> K@type_constraint_argument_repeated.h:2:8 in=unused@type_constraint_argument_repeated.h:3:32 routes=ord(::->K@type_constraint_argument_repeated.h:2:8)
+type_constraint_argument_repeated.h:3:20-3:21  concept  'C' -> C@type_constraint_argument_repeated.h:1:35 in=unused@type_constraint_argument_repeated.h:3:32 routes=ord(::->C@type_constraint_argument_repeated.h:1:35)
+type_constraint_argument_repeated.h:3:39-3:40  type  'Z' -> Z@type_constraint_argument_repeated.h:3:17 in=z@type_constraint_argument_repeated.h:3:41
+type_constraint_argument_repeated.h:3:53-3:54  expr  'z' -> z@type_constraint_argument_repeated.h:3:41 in=unused@type_constraint_argument_repeated.h:3:32
+type_constraint_argument_repeated.h:4:22-4:23  type  'K' -> K@type_constraint_argument_repeated.h:2:8 in=returned@type_constraint_argument_repeated.h:4:32 routes=ord(::->K@type_constraint_argument_repeated.h:2:8)
+type_constraint_argument_repeated.h:4:20-4:21  concept  'C' -> C@type_constraint_argument_repeated.h:1:35 in=returned@type_constraint_argument_repeated.h:4:32 routes=ord(::->C@type_constraint_argument_repeated.h:1:35)
+type_constraint_argument_repeated.h:4:41-4:42  type  'Z' -> Z@type_constraint_argument_repeated.h:4:17 in=z@type_constraint_argument_repeated.h:4:43
+type_constraint_argument_repeated.h:5:5-5:6  type  'K' -> K@type_constraint_argument_repeated.h:2:8 in=local@type_constraint_argument_repeated.h:5:15 routes=ord(::->K@type_constraint_argument_repeated.h:2:8)
+type_constraint_argument_repeated.h:5:3-5:4  concept  'C' -> C@type_constraint_argument_repeated.h:1:35 in=local@type_constraint_argument_repeated.h:5:15 routes=ord(::->C@type_constraint_argument_repeated.h:1:35)
+type_constraint_argument_repeated.h:5:23-5:24  expr  'z' -> z@type_constraint_argument_repeated.h:4:43 in=local@type_constraint_argument_repeated.h:5:15
+type_constraint_argument_repeated.h:6:10-6:15  expr  'local' -> local@type_constraint_argument_repeated.h:5:15 in=returned@type_constraint_argument_repeated.h:4:32
+type_constraint_argument_repeated.h:8:34-8:35  type  'Z' -> Z@type_constraint_argument_repeated.h:8:17 in=z@type_constraint_argument_repeated.h:8:36
+type_constraint_argument_repeated.h:8:44-8:45  type  'K' -> K@type_constraint_argument_repeated.h:2:8 in=trailing@type_constraint_argument_repeated.h:8:25 routes=ord(::->K@type_constraint_argument_repeated.h:2:8)
+type_constraint_argument_repeated.h:8:42-8:43  concept  'C' -> C@type_constraint_argument_repeated.h:1:35 in=trailing@type_constraint_argument_repeated.h:8:25 routes=ord(::->C@type_constraint_argument_repeated.h:1:35)
+type_constraint_argument_repeated.h:8:70-8:71  type  'K' -> K@type_constraint_argument_repeated.h:2:8 in=trailing@type_constraint_argument_repeated.h:8:25 routes=ord(::->K@type_constraint_argument_repeated.h:2:8)
+type_constraint_argument_repeated.h:8:68-8:69  concept  'C' -> C@type_constraint_argument_repeated.h:1:35 in=trailing@type_constraint_argument_repeated.h:8:25 routes=ord(::->C@type_constraint_argument_repeated.h:1:35)
+type_constraint_argument_repeated.h:8:80-8:81  expr  'z' -> z@type_constraint_argument_repeated.h:8:36 in=trailing@type_constraint_argument_repeated.h:8:25
+type_constraint_argument_repeated.h:8:64-8:67  operator  'new' -> (dependent) in=trailing@type_constraint_argument_repeated.h:8:25
+type_constraint_argument_repeated.h:8:64-8:67  operator  'new' -> operator new@? spec=trailing<int>@type_constraint_argument_repeated.h:8:25 how=qualified
+type_constraint_argument_repeated.h:8:63-8:64  operator  '*' -> (dependent) in=trailing@type_constraint_argument_repeated.h:8:25 search=operator*:unqualified+per-instantiation(member,adl) def=0+adl
+type_constraint_argument_repeated.h:8:63-8:64  operator  '*' -> (builtin) spec=trailing<int>@type_constraint_argument_repeated.h:8:25 how=builtin routes=none
+9:3-9:4  type  'K' -> K@type_constraint_argument_repeated.h:2:8 in=variable1@9:13 routes=ord(::->K@type_constraint_argument_repeated.h:2:8)
+9:1-9:2  concept  'C' -> C@type_constraint_argument_repeated.h:1:35 in=variable1@9:13 routes=ord(::->C@type_constraint_argument_repeated.h:1:35)
+10:3-10:4  type  'K' -> K@type_constraint_argument_repeated.h:2:8 in=variable2@10:13 routes=ord(::->K@type_constraint_argument_repeated.h:2:8)
+10:1-10:2  concept  'C' -> C@type_constraint_argument_repeated.h:1:35 in=variable2@10:13 routes=ord(::->C@type_constraint_argument_repeated.h:1:35)
+11:3-11:4  type  'K' -> K@type_constraint_argument_repeated.h:2:8 in=function@11:13 routes=ord(::->K@type_constraint_argument_repeated.h:2:8)
+11:1-11:2  concept  'C' -> C@type_constraint_argument_repeated.h:1:35 in=function@11:13 routes=ord(::->C@type_constraint_argument_repeated.h:1:35)
+12:22-12:23  type  'K' -> K@type_constraint_argument_repeated.h:2:8 in=trailing@12:6 routes=ord(::->K@type_constraint_argument_repeated.h:2:8)
+12:20-12:21  concept  'C' -> C@type_constraint_argument_repeated.h:1:35 in=trailing@12:6 routes=ord(::->C@type_constraint_argument_repeated.h:1:35)
+13:25-13:26  type  'K' -> K@type_constraint_argument_repeated.h:2:8 in=allocated@13:7 routes=ord(::->K@type_constraint_argument_repeated.h:2:8)
+13:23-13:24  concept  'C' -> C@type_constraint_argument_repeated.h:1:35 in=allocated@13:7 routes=ord(::->C@type_constraint_argument_repeated.h:1:35)
+13:19-13:22  operator  'new' -> operator new@? in=allocated@13:7 how=qualified
+14:11-14:19  expr  'returned' -> returned<int>@type_constraint_argument_repeated.h:4:32 found=returned@type_constraint_argument_repeated.h:4:32 in=use@14:5 adl-ns= routes=ord(::->returned@type_constraint_argument_repeated.h:4:32)
+14:25-14:33  expr  'trailing' -> trailing<int>@type_constraint_argument_repeated.h:8:25 found=trailing@type_constraint_argument_repeated.h:8:25 in=use@14:5 adl-ns= routes=ord(::->trailing@type_constraint_argument_repeated.h:8:25)
+token-less  9:3  conversion-function -> K::operator int@type_constraint_argument_repeated.h:2:22 in=variable1@9:13 how=member
+token-less  10:3  conversion-function -> K::operator int@type_constraint_argument_repeated.h:2:22 in=variable2@10:13 how=member
+token-less  11:3  conversion-function -> K::operator int@type_constraint_argument_repeated.h:2:22 in=function@11:13 how=member
+token-less  12:22  conversion-function -> K::operator int@type_constraint_argument_repeated.h:2:22 in=trailing@12:6 how=member
+token-less  13:19  operator-new -> operator new@? in=allocated@13:7 how=qualified
+token-less  13:19  operator-delete -> operator delete@? in=allocated@13:7 how=qualified
+token-less  13:25  conversion-function -> K::operator int@type_constraint_argument_repeated.h:2:22 in=allocated@13:7 how=member
+token-less  type_constraint_argument_repeated.h:4:22  conversion-function -> K::operator int@type_constraint_argument_repeated.h:2:22 in=returned@type_constraint_argument_repeated.h:4:32 spec=returned<int>@type_constraint_argument_repeated.h:4:32 how=member
+token-less  type_constraint_argument_repeated.h:5:5  conversion-function -> K::operator int@type_constraint_argument_repeated.h:2:22 in=local@type_constraint_argument_repeated.h:5:15 spec=returned<int>@type_constraint_argument_repeated.h:4:32 how=member
+token-less  type_constraint_argument_repeated.h:8:44  conversion-function -> K::operator int@type_constraint_argument_repeated.h:2:22 in=trailing@type_constraint_argument_repeated.h:8:25 spec=trailing<int>@type_constraint_argument_repeated.h:8:25 how=member
+token-less  type_constraint_argument_repeated.h:8:64  operator-new -> operator new@? in=trailing@type_constraint_argument_repeated.h:8:25 spec=trailing<int>@type_constraint_argument_repeated.h:8:25 how=qualified
+token-less  type_constraint_argument_repeated.h:8:64  operator-delete -> operator delete@? in=trailing@type_constraint_argument_repeated.h:8:25 spec=trailing<int>@type_constraint_argument_repeated.h:8:25 how=qualified
+token-less  type_constraint_argument_repeated.h:8:70  conversion-function -> K::operator int@type_constraint_argument_repeated.h:2:22 in=trailing@type_constraint_argument_repeated.h:8:25 spec=trailing<int>@type_constraint_argument_repeated.h:8:25 how=member

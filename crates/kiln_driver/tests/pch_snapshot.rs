@@ -488,19 +488,27 @@ static_assert(alignof(typename [: saved :]) == 16);
 
     /// [temp.over.link]/6, WP-6030. A PCH of a build that did not store the
     /// value of a constant concept argument would take a definition in the
-    /// consumer for another template: it is replayed.
+    /// consumer for another template, and it stored `k` below as a constant
+    /// where it is value-dependent: it is replayed.
     #[test]
     fn old_constant_concept_arguments_replay() {
         let d = scratch("old-constant-concept-arguments");
         std::fs::write(
             d.join("h.h"),
             "template <class T, int N> concept S = sizeof(T) >= N;\n\
-             template <S<1> T> int f(T);\n",
+             template <S<1> T> int f(T);\n\
+             template <class T> struct M {\n\
+               static const int k;\n\
+               template <S<k> U> static constexpr int g(U) { return 1; }\n\
+               static constexpr int g(...) { return 2; }\n\
+             };\n\
+             template <class T> const int M<T>::k = sizeof(T);\n",
         )
         .unwrap();
         std::fs::write(
             d.join("t.cpp"),
-            "template <S<1> T> int f(T) { return 1; }\nint u = f(0);\n",
+            "template <S<1> T> int f(T) { return 1; }\nint u = f(0);\n\
+             static_assert(M<char>::g(0) == 1 && M<long>::g('a') == 2);\n",
         )
         .unwrap();
         ok(&d, &["-std=c++20", "-x", "c++-header", "h.h", "-o", "h.pch"]);

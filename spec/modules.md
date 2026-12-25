@@ -3731,7 +3731,12 @@ template parameter.
   form, so a module that gives a concept one is written without a
   declaration image and its importer replays (WP-6229). A
   placeholder type (`C<1> auto`) has no value: its arguments are
-  expressions with their profile, as dependent ones are. Tests:
+  expressions with their profile, as dependent ones are. The version also
+  separates the dependence stored with an expression that names a static
+  data member not initialized in its class template: value-dependent since
+  WP-6030 (spec/sema-templates.md §3.2), a constant in an older image. A
+  module file without an image stores no expression. Tests:
+  `member_constant_dependence_is_not_read_from_an_older_file`,
   `temp.over.link/constant-concept-argument-module-run.cpp`,
   `a_converted_argument_needs_its_value`,
   `a_converted_argument_names_an_earlier_expression`.

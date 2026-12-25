@@ -805,6 +805,17 @@ fn kind2_declaration_image_member_like_friend() {
             assert_eq!(o.code, 0, "{}", o.stderr);
             assert!(o.stderr.contains(note), "{text}\n{}", o.stderr);
         }
+        // The census counts the friend as a declaration that no image
+        // carries.
+        std::fs::write(d.join("c.cppm"), format!("export module c;\n{concepts}{class}{object}"))
+            .unwrap();
+        let census = ["-fkiln-bmi-image", "-fkiln-bmi-image-census"];
+        let o = kiln(&d, &[&census[..], &["--precompile", "c.cppm", "-o", "c.pcm"]].concat());
+        assert_eq!(o.code, 0, "{}", o.stderr);
+        let line = o.stderr.lines().find(|l| l.contains("image census for 'c'"));
+        assert!(line.is_some_and(|l| l.ends_with(", 1 not")), "{}", o.stderr);
+        let row = "      1  a friend template constrained on its class template's parameters  (first: c.cppm:";
+        assert!(o.stderr.contains(row), "{}", o.stderr);
     }
 }
 
@@ -2235,6 +2246,57 @@ fn kind2_older_image_replays_capsule() {
             o.stderr
         );
     }
+}
+
+/// WP-6030: a kiln before it stored a name of a static data member that is
+/// not initialized in its class template as a constant ([temp.dep.constexpr]/2
+/// makes it value-dependent). Only a PCH and a declaration image store
+/// expressions. The identity line of a PCH refuses an older one
+/// (`old_constant_concept_arguments_replay` in pch_snapshot.rs), and here
+/// the image's number does; a module file without an image holds the source
+/// and constant results only, so the importer forms every expression.
+#[test]
+fn member_constant_dependence_is_not_read_from_an_older_file() {
+    use kiln_pp::bmi;
+    let d = scratch("member-constant-dependence");
+    std::fs::write(
+        d.join("im.cppm"),
+        "export module im;\n\
+         template <class T, int N> concept S = N == 4;\n\
+         export template <class T> struct M {\n\
+           static const int k;\n\
+           template <S<k> U> static constexpr int f(U) { return 1; }\n\
+           template <class U> static constexpr int f(U) { return 2; }\n\
+         };\n\
+         template <class T> const int M<T>::k = sizeof(T);\n\
+         export constexpr int four = 2 + 2;\n",
+    )
+    .unwrap();
+    std::fs::write(d.join("u.cpp"), "import im;\nstatic_assert(four == 4 && M<int>::f(0) == 1);\n")
+        .unwrap();
+    ok(&d, &["-fkiln-bmi-image", "--precompile", "im.cppm", "-o", "im.pcm"]);
+    let read = |o: &str| {
+        image_notes(&d, &["-fsyntax-only", &format!("-fmodule-file=im={o}"), "u.cpp"]).join("\n")
+    };
+    assert_eq!(read("im.pcm"), "note: imported 'im' from its declaration image");
+    let mut c = bmi::read(&std::fs::read(d.join("im.pcm")).unwrap()).unwrap();
+    let version = kiln_sema::MODULE_IMAGE_VERSION;
+    let image = c.sections.iter_mut().find(|s| s.tag == bmi::SECTION_IMAGE).unwrap();
+    image.bytes[..4].copy_from_slice(&(version - 1).to_le_bytes());
+    std::fs::write(d.join("older.pcm"), bmi::write(&c)).unwrap();
+    assert_eq!(
+        read("older.pcm"),
+        format!(
+            "note: replayed 'im': its declaration image version is {}, expected {version}",
+            version - 1
+        )
+    );
+
+    ok(&d, &["--precompile", "im.cppm", "-o", "plain.pcm"]);
+    let plain = bmi::read(&std::fs::read(d.join("plain.pcm")).unwrap()).unwrap();
+    let tags: Vec<_> = plain.sections.iter().map(|s| s.tag).collect();
+    assert!(tags.iter().all(|&t| t == bmi::SECTION_CONSTS), "{tags:?}");
+    ok(&d, &["-fsyntax-only", "-fmodule-file=im=plain.pcm", "u.cpp"]);
 }
 
 /// A damaged image section behind a valid checksum is the corrupt-file

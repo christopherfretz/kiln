@@ -42,3 +42,9 @@ template <Size<n> T> int from_int(T);
 template <class U, S<sizeof(U)> T> int dependent(T);
 
 int use = head(0) + from_enum(0) + from_int(0) + abbreviated(0);
+
+// A later parameter whose type names an earlier one takes the converted
+// constant: `Cv{}` is converted once.
+template <int N> struct Array {};
+template <class T, int N, Array<N> A> concept Later = true;
+template <Later<Cv{}, Array<1>{}> T> int later(T);
