@@ -28978,9 +28978,12 @@ complete|incomplete(<gap>) part=<part>[<index>] twins=<pos,...> rows=<n>`
 known), then `coverage-census  <class>  <count>` lines.
 
 **Verify.** Under `KILN_VERIFY_WRITTEN_REFS=1`, a dependent entry located
-between the `<` and `>` of a recorded argument list written in the same
-file must have its id in [*lo*, *hi*); with keys on, the end of the unit
-adds four further checks, each fault a `drv_verify_written_refs`:
+between the `<` and `>` of a recorded argument list must have its id in
+[*lo*, *hi*). The check compares locations, not file offsets, and takes a
+list only when both angles are in one inclusion of a file: a header that is
+included twice has lists and entries at the same bytes, and those of one
+inclusion say nothing about the other (WP-6375). With keys on, the end of
+the unit adds four further checks, each fault a `drv_verify_written_refs`:
 
 1. *Partition.* No two spans of one declaration overlap without nesting,
    and every covered `DEPENDENT` entry whose owner has more than one

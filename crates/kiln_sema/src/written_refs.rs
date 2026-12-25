@@ -2221,6 +2221,12 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// The argument-list span check (spec/ast.md §18.19 "Verify"): a
+    /// dependent entry between the angles of a recorded list has its index
+    /// in the list's span. Locations are compared, not file offsets, and
+    /// only for a list whose angles are in one inclusion of a file: every
+    /// inclusion of a header has lists and entries at the same offsets
+    /// (WP-6375).
     fn report_arg_list_span_faults(&self) {
         let refs = &self.ast.written_refs;
         if refs.unit_errors() || self.is_c() {
@@ -2231,34 +2237,18 @@ impl Sema<'_, '_> {
             return;
         }
         let sm = self.diags.sm();
-        let mut dep_by_file: FxHashMap<FileId, Vec<(u32, u32, Loc)>> = FxHashMap::default();
-        for (id, entry) in refs.iter() {
-            if entry.flags & REF_DEPENDENT == 0 || !entry.range.lo.is_file() {
-                continue;
-            }
-            if let Some((file, off)) = sm.offset_of(entry.range.lo) {
-                dep_by_file.entry(file).or_default().push((off, id.index() as u32, entry.range.lo));
-            }
-        }
-        for list in dep_by_file.values_mut() {
-            list.sort_unstable_by_key(|&(off, idx, _)| (off, idx));
-        }
+        let mut dependent: Vec<(Loc, u32)> = refs
+            .iter()
+            .filter(|(_, entry)| entry.flags & REF_DEPENDENT != 0 && entry.range.lo.is_file())
+            .map(|(id, entry)| (entry.range.lo, id.index() as u32))
+            .collect();
+        dependent.sort_unstable();
         for &(l, r, lo, hi) in angles {
-            if !l.is_file() || !r.is_file() {
+            if sm.same_entry_distance(l, r).is_none() {
                 continue;
             }
-            let (Some((lf, l_off)), Some((rf, r_off))) = (sm.offset_of(l), sm.offset_of(r)) else {
-                continue;
-            };
-            if lf != rf || l_off >= r_off {
-                continue;
-            }
-            let Some(entries) = dep_by_file.get(&lf) else { continue };
-            let start = entries.partition_point(|&(off, _, _)| off <= l_off);
-            for &(off, idx, at) in &entries[start..] {
-                if off >= r_off {
-                    break;
-                }
+            let start = dependent.partition_point(|&(at, _)| at <= l);
+            for &(at, idx) in dependent[start..].iter().take_while(|&&(at, _)| at < r) {
                 if !(lo <= idx && idx < hi) {
                     self.diag(DiagId::drv_verify_written_refs, sm.spelling_loc(at))
                         .arg(

@@ -2155,6 +2155,62 @@ N<Prv> b;\n";
     assert_eq!(keyed(&replayed, "m.cppm"), text);
 }
 
+/// WP-6375: the argument-list span check (spec/ast.md §18.19 "Verify")
+/// compares the lists the unit writes with the names of their own inclusion,
+/// not with those a PCH or a declaration image holds at the same bytes of
+/// the same header. The restore and the image are asserted.
+#[test]
+fn argument_list_spans_pass_when_a_header_is_also_in_a_pch_or_an_image() {
+    let dir = scratch("arg-list-spans");
+    let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+    write("g.h", "EXPORT template <class T> void NAME(TMPL<typename T::type>);\n");
+    write(
+        "p.h",
+        "template <class> struct B;\n#define EXPORT\n#define NAME f\n#define TMPL B\n\
+         #include \"g.h\"\n",
+    );
+    write("u.cpp", "#include \"g.h\"\n");
+    write(
+        "m.cppm",
+        "export module m;\nexport template <class> struct B;\n#define EXPORT export\n\
+         #define NAME f\n#define TMPL B\n#include \"g.h\"\n#include \"g.h\"\n",
+    );
+    write(
+        "import.cpp",
+        "import m;\ntemplate <class> struct C;\n#define EXPORT\n#define NAME g\n\
+         #define TMPL C\n#include \"g.h\"\n",
+    );
+    for compat in ["-fclang-compat=22", "-fclang-compat=19"] {
+        let compile = |args: &[&str]| {
+            let flags = ["-std=c++20", compat, "-fkiln-written-ref-keys"];
+            let out = kiln(&dir, &[&flags[..], args].concat());
+            assert_eq!(out.code, 0, "{compat} {args:?}: {}", out.stderr);
+            out
+        };
+        let dump = ["-fsyntax-only", "-v", "-fkiln-dump-written-refs"];
+        let names =
+            |out: &Out| out.stdout.lines().filter(|l| l.contains("'type' -> (dependent)")).count();
+
+        compile(&["-fkiln-pch-snapshot", "-x", "c++-header", "p.h", "-o", "p.pch"]);
+        let used = compile(
+            &[&dump[..], &["-fkiln-pch-snapshot", "-include-pch", "p.pch", "u.cpp"]].concat(),
+        );
+        assert!(used.stderr.contains("snapshot-timing: restore"), "{}", used.stderr);
+        assert_eq!(names(&used), 2, "{}", used.stdout);
+
+        let image = "-fkiln-bmi-image";
+        compile(&[image, "--precompile", "m.cppm", "-o", "m.pcm"]);
+        let import = [image, "-fmodule-file=m=m.pcm", "import.cpp"];
+        let imported = compile(&[&dump[..], &import].concat());
+        assert!(
+            imported.stderr.contains("imported 'm' from its declaration image"),
+            "{}",
+            imported.stderr
+        );
+        assert_eq!(names(&imported), 3, "{}", imported.stdout);
+    }
+}
+
 /// spec/ast.md §18.14.5: a module unit compiled with the table but
 /// without keys, imported from its image by a compile that records keys,
 /// is a `ModuleKeys` gap; one compiled with keys is none, and its names
