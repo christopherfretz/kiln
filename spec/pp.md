@@ -1931,8 +1931,12 @@ source. Two carriers do not have it, and then there is no `DefIx` to ask
 with: a definition from a PCH built without the record that this compile
 has not met (`RESTORED`), and one of a named module read from its
 declaration image (`Origin::Imported`, `IMPORTED`; "Carriage"). The query
-scans the definition's list and stores nothing: nothing is computed for a
-definition that is not asked about, and no dump prints it.
+scans the definition's whole list for each question and stores nothing:
+nothing is computed for a definition that is not asked about, and no dump
+prints it. A reader that asks for every token of a list pays the square of
+its length (all of libstdc++ 14's headers: 21,763 list tokens in 11,807
+definitions, the longest list 964 tokens), so one that needs a whole list
+keeps the answers.
 
 `mades()` lists every made entry's base in order, `mades_of(e)` those of
 expansion `e`, `made_text(sm, loc)` the spelling of the whole entry, and
