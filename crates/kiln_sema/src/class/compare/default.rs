@@ -795,6 +795,23 @@ impl Sema<'_, '_> {
         f
     }
 
+    /// The defaulted `operator<=>` whose trailing requires-clause the
+    /// implicit `operator==` `f` has ([class.compare.default]/4): the
+    /// parameters the clause names are that function's. For an `==` that
+    /// is not linked to a pattern's, the `<=>`'s pattern, which has the
+    /// clause as written.
+    pub(crate) fn implicit_equality_source(&self, f: DeclId) -> Option<DeclId> {
+        let n = self.ast.decls.get(f);
+        if !n.has(DeclFlags::IMPLICIT) || n.name() != DeclName::operator(OO::EqualEqual) {
+            return None;
+        }
+        // Both are lexical members of the class, a friend too.
+        let class = self.ast.decls.lexical_ctx(f)?;
+        let implicit_eq = &self.special.cmp.implicit_eq;
+        let s = self.ast.decls.members(class).find(|s| implicit_eq.get(s) == Some(&f))?;
+        Some(self.inst.concepts.member_constraints.get(&s).map_or(s, |&(p, _)| p))
+    }
+
     fn clone_eq_params(&mut self, f: DeclId, sparams: &[DeclId]) -> Vec<DeclId> {
         sparams
             .iter()

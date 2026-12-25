@@ -5,6 +5,7 @@
 
 mod scratch;
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::Path;
 use std::process::Command;
@@ -17,8 +18,40 @@ const CONCEPT2: &str = "template<class T, class U> concept D = sizeof(T) == size
     struct Z {};\n";
 const ADL: &str = "namespace n { struct A {}; int hit(A); }\n";
 
+/// The dump of `file`, each key's account without the skipped places
+/// (spec/ast.md §18.14.15), which have tests of their own.
 fn dump(dir: &Path, std: &str, level: &str, extra: &[&str], file: &str) -> String {
-    run(dir, std, level, extra, file).0
+    without_skips(&run(dir, std, level, extra, file).0)
+}
+
+/// `text` with the skipped places taken out of each `unaccounted=<n>` that no
+/// `unaccounted-silent=` line stands for. `cert=` stays as printed.
+fn without_skips(text: &str) -> String {
+    let silent: Vec<(&str, &str)> = text
+        .lines()
+        .filter_map(|l| l.split_once(" unaccounted-silent="))
+        .map(|(key, at)| (key, at.split(' ').next().unwrap()))
+        .collect();
+    let mut skipped: BTreeMap<&str, u32> = BTreeMap::new();
+    for (key, at) in text.lines().filter_map(|l| l.split_once(" skipped-at=")) {
+        let (at, reason) = at.split_once(" reason=").unwrap();
+        if reason != "parameter-only" && !silent.contains(&(key, at)) {
+            *skipped.entry(key).or_default() += 1;
+        }
+    }
+    let mut out = String::new();
+    for line in text.lines() {
+        let split = line.split_once(" rows=").and_then(|(key, rest)| {
+            let n = *skipped.get(key)?;
+            let (rows, rest) = rest.split_once(" unaccounted=")?;
+            let end = rest.find(' ')?;
+            let all: u32 = rest[..end].parse().ok()?;
+            Some(format!("{key} rows={rows} unaccounted={}{}", all.checked_sub(n)?, &rest[end..]))
+        });
+        out.push_str(split.as_deref().unwrap_or(line));
+        out.push('\n');
+    }
+    out
 }
 
 /// The standard output and the standard error of a dump.
@@ -116,16 +149,83 @@ fn has_keys(name: &str, of: &str, source: &str, expected: &[&str]) {
     }
 }
 
-/// Checks that `form` and `control` give the keys `expected` for the
-/// templates named like `of`, in every mode.
+/// `key` of a written template-head as an abbreviated template and a generic
+/// lambda have it: the clause of these is not judged, which is one unaccounted
+/// lookup more, and no certificate (WP-6101).
+fn not_judged(key: &str) -> String {
+    let (head, rest) = key.split_once(" unaccounted=").unwrap();
+    let (count, rest) = rest.split_once(' ').unwrap();
+    let count: usize = count.parse().unwrap();
+    format!("{head} unaccounted={} {}", count + 1, rest.replace("cert=1", "cert=0"))
+}
+
+/// Checks that `control`, with a written template-head, gives the keys
+/// `expected` for the templates named like `of`, in every mode, and `form` the
+/// same keys, [`not_judged`]. Where the control needs no key, `form` has one
+/// that only says so.
 fn same_keys(name: &str, of: &str, before: &[&str], form: &str, control: &str, expected: &[&str]) {
     let before = before.concat();
     has_keys(&format!("{name}-control"), of, &format!("{before}{control}"), expected);
-    has_keys(name, of, &format!("{before}{form}"), expected);
+    if expected.is_empty() {
+        let dir = scratch(&format!("constraint-accounts-{name}"));
+        std::fs::write(dir.join("a.cpp"), format!("{before}{form}")).unwrap();
+        for level in ["22", "19"] {
+            let found = keys(&dump(&dir, "c++20", level, &[], "a.cpp"), of);
+            let head = found.iter().map(|k| k.split(';').next().unwrap()).collect::<Vec<_>>();
+            let only = matches!(head[..], [h] if h.contains("> rows=0 unaccounted=1 ") && h.ends_with(" cert=0"));
+            assert!(only, "{name} at level {level}: {found:?}");
+        }
+        return;
+    }
+    let expected: Vec<String> = expected.iter().map(|k| not_judged(k)).collect();
+    let expected: Vec<&str> = expected.iter().map(String::as_str).collect();
+    has_keys(name, of, &format!("{before}{form}"), &expected);
+}
+
+/// `unaccounted=` as printed: each skipped place counts once, also an operand
+/// without a name, and what is selected without a token counts beside them.
+/// The other tests read the account through `without_skips`.
+#[test]
+fn a_skipped_place_and_a_miss_count_once_each() {
+    let dir = scratch("constraint-accounts-full-count");
+    let forms = [
+        ("__is_empty(T)", 0, 1),
+        ("__is_empty(T) && sizeof(T) == 1", 1, 1),
+        ("__is_empty(T) && requires(T t) { hit(t); }", 1, 1),
+        ("!__is_empty(T) && __is_empty(T) && requires(T t) { hit(t); t.x; }", 2, 1),
+        ("!__is_empty(T) || sizeof(T) == 1", 1, 1),
+        // Nothing is asked of `int` that no token names.
+        ("sizeof(T) == 1 && requires(T t) { hit(t); }", 1, 0),
+    ];
+    for (clause, places, misses) in forms {
+        let arg = if misses > 0 { "D" } else { "int" };
+        let source = format!(
+            "template<class T> struct Z {{ char c, d; }};\nstruct D : Z<int> {{}};\nint hit(...);\n\
+             template<class T> concept K = {clause};\nbool b = K<{arg}>;\n"
+        );
+        std::fs::write(dir.join("a.cpp"), source).unwrap();
+        for level in ["22", "19"] {
+            let text = run(&dir, "c++20", level, &[], "a.cpp").0;
+            let of = |field: &str| -> Vec<&str> {
+                let lines = text.lines().filter(|l| l.starts_with("keys  key=sat:K@"));
+                lines
+                    .filter_map(|l| l.split_once(field))
+                    .map(|(_, v)| v.split(' ').next().unwrap())
+                    .collect()
+            };
+            assert_eq!(of(" skipped-at=").len(), places, "`{clause}` at {level}\n{text}");
+            let missed = (misses > 0).then(|| misses.to_string());
+            assert_eq!(of(" unaccounted-misses="), Vec::from_iter(missed.as_deref()), "`{clause}`");
+            let all = (places + misses).to_string();
+            assert_eq!(of(" unaccounted="), [all], "`{clause}` at {level}\n{text}");
+        }
+    }
 }
 
 /// An invented parameter's type-constraint ([dcl.fct]/22) is accounted as the
-/// same constraint of a written parameter.
+/// same constraint of a written parameter, and is not judged: `int f(C auto)`
+/// is not certified although `template<C T> int f(T)` is. That is a stated
+/// loss of this form (WP-6101); before WP-5645 it had no account at all.
 #[test]
 fn invented_parameters_account_as_a_written_head() {
     same_keys(
@@ -304,7 +404,8 @@ int a = f(F<Y>{}, 1);
 }
 
 /// A trailing requires-clause of an abbreviated function template
-/// ([temp.constr.decl]/3.3) is accounted as a written template's.
+/// ([temp.constr.decl]/3.3) is accounted as a written template's, and is not
+/// judged.
 #[test]
 fn trailing_clauses_of_abbreviated_templates_account() {
     same_keys(
@@ -414,7 +515,7 @@ int a = f(Z(), 1);
 }
 
 /// A generic lambda's call operator template ([expr.prim.lambda.closure]/3) is
-/// accounted as a class's member template.
+/// accounted as a class's member template, and its clause is not judged.
 #[test]
 fn generic_lambdas_account_as_member_templates() {
     same_keys(
@@ -703,6 +804,78 @@ fn an_unchecked_guide_leaves_its_reader_in_charge() {
     }
 }
 
+/// The constraints of such a guide are skipped by its own key at level 19 too,
+/// for no known reason, and not by the constraint that reads it.
+#[test]
+fn an_unchecked_guide_skips_its_constraints_itself() {
+    let dir = scratch("constraint-accounts-unchecked-skips");
+    std::fs::write(
+        dir.join("a.cpp"),
+        "struct Z { using x = int; static constexpr bool v = true, w = true; };\n\
+         template<class T> requires (T::v) struct G {\n\
+         G(T, typename T::x, typename T::q) requires (T::w && (T::w || T::v)) {} };\n\
+         template<class T> concept C = requires(T t) { G(t, 1, 1); };\n\
+         bool r = C<Z>;\n",
+    )
+    .unwrap();
+    for (level, guide) in
+        [("22", &["conjunct-after-unsatisfied:2", "unknown:2"][..]), ("19", &["unknown:4"])]
+    {
+        let text = dump(&dir, "c++20", level, &[], "a.cpp");
+        let reasons = |key: &str| {
+            let mut found: Vec<&str> = text
+                .lines()
+                .filter(|l| l.contains(key))
+                .filter_map(|l| l.split_once(" skipped-reason=").map(|x| x.1))
+                .collect();
+            found.sort_unstable();
+            found
+        };
+        assert_eq!(reasons("key=sat:<deduction guide for G>@"), guide, "level {level}\n{text}");
+        assert_eq!(reasons("key=sat:C@"), ["unknown:1"], "level {level}\n{text}");
+    }
+}
+
+/// The places of a guide whose signature failed, line by line: each counts once
+/// under the guide's key, beside the miss that an implicit guide always has.
+#[test]
+fn a_guide_whose_signature_failed_lists_its_places() {
+    let dir = scratch("constraint-accounts-unchecked-places");
+    std::fs::write(
+        dir.join("a.cpp"),
+        "struct Z { static constexpr bool v = true, w = false; };\n\
+         template<class T> struct G { G(T, typename T::q) requires\n\
+         (T::v && T::w && sizeof(T) == 1) {} };\n\
+         template<class T> concept C = requires(T t) { G(t, 1); };\n\
+         bool r = C<Z>;\n",
+    )
+    .unwrap();
+    // The second operand of the clause is the only one with a known reason, and
+    // the third has no name that a missing place would show as silent.
+    for (level, second) in
+        [("22", "3:13 reason=conjunct-after-unsatisfied"), ("19", "3:13 reason=unknown")]
+    {
+        let text = run(&dir, "c++20", level, &[], "a.cpp").0;
+        let of = |key: &str, field: &str| -> Vec<&str> {
+            let start = format!("keys  key=sat:{key}@");
+            let lines = text.lines().filter(|l| l.starts_with(&start));
+            lines.filter_map(|l| l.split_once(field)).map(|(_, v)| v).collect()
+        };
+        let guide = "<deduction guide for G>";
+        assert_eq!(
+            of(guide, " skipped-at="),
+            [second, "3:18 reason=unknown", "3:5 reason=unknown"],
+            "level {level}\n{text}"
+        );
+        assert_eq!(of(guide, " unaccounted-misses="), ["1"], "level {level}\n{text}");
+        for (key, account) in [(guide, "4 "), ("C", "1 ")] {
+            let found = of(key, " unaccounted=");
+            assert!(found.len() == 1 && found[0].starts_with(account), "{key} {level}\n{text}");
+        }
+        assert_eq!(of("C", " skipped-at="), ["4:47 reason=unknown"], "level {level}\n{text}");
+    }
+}
+
 /// A guide has a key where its constraint has no lookup in substitution, and a
 /// name in a parameter type of the constructor keeps its row, which says what
 /// the guide selects: twins that differ in the class of `g`, or in its overload,
@@ -965,20 +1138,10 @@ fn a_constraint_that_only_looks_up_operators_has_a_key() {
             };
             let name = format!("lookup-{i}-{}{}", &args[1..2], functions.len().min(1));
             let before = ["namespace n { struct A {};\n", functions, "}\n"];
-            if clause.starts_with("requires requires") {
-                same_clause(&name, &before, clause, arg, &[&expected]);
-                continue;
-            }
             // The conversion to `bool`, and the class a call's type can be,
             // are selected without a token: a written head does not count
             // that yet (WP-5788).
-            let counted =
-                expected.replace("unaccounted=0", "unaccounted=1").replace("cert=1", "cert=0");
-            let rest = format!("{clause} {{ return 1; }}\nint g(...);\nint a = g({arg});\n");
-            let before = before.concat();
-            let control = format!("{before}template<class T> int g(T x) {rest}");
-            has_keys(&format!("{name}-control"), "g", &control, &[&expected]);
-            has_keys(&name, "g", &format!("{before}int g(auto x) {rest}"), &[&counted]);
+            same_clause(&name, &before, clause, arg, &[&expected]);
         }
     }
 }
@@ -1017,7 +1180,7 @@ fn a_failed_lookup_in_a_satisfied_disjunction_is_accounted() {
 fn a_constraint_without_a_lookup_in_substitution_has_no_key() {
     let before = "constexpr int N = 4;\nconstexpr int F(int) { return 1; }\n\
         namespace n { struct A {}; constexpr bool operator==(A, A) { return true; }\n\
-        inline constexpr A a{}; }\n";
+        extern A a; }\n";
     let cases = [
         ("requires (sizeof(x) == 4)", &[][..]),
         ("requires (sizeof(x) + 0 == 4 ? !false : bool(sizeof(x) - 1))", &[][..]),
@@ -1068,6 +1231,58 @@ fn a_constraint_without_a_lookup_in_substitution_has_no_key() {
         "1",
         &["<int> rows=0 unaccounted=0 cert=1; place=written:expr; root[0]=C<Y>"],
     );
+}
+
+/// The clause of an abbreviated template and of a generic lambda is not
+/// judged, so its key says that something can be missing even where the clause
+/// looks up nothing; the same clause in a written head needs no key. A
+/// constraint of a parameter's own is a clause like any other, and a
+/// parameter without one has none.
+#[test]
+fn a_clause_that_is_not_judged_has_a_key_without_a_lookup() {
+    let types = "struct S { static constexpr bool v = true; };\n";
+    for (i, clause) in ["true", "S::v", "(sizeof(int) == 4)"].into_iter().enumerate() {
+        let written =
+            format!("{types}template<class T> int f(T) requires {clause} {{ return 1; }}");
+        has_keys(&format!("written-{i}"), "f", &format!("{written}\nint a = f(1);\n"), &[]);
+        for (name, of, source) in [
+            (
+                "function",
+                "f",
+                format!("int f(auto) requires {clause} {{ return 1; }}\nint a = f(1);"),
+            ),
+            (
+                "lambda",
+                "operator()",
+                format!("int a = [](auto) requires {clause} {{ return 1; }}(1);"),
+            ),
+            (
+                "lambda-head",
+                "operator()",
+                format!("int a = []<class T>(T) requires {clause} {{ return 1; }}(1);"),
+            ),
+            (
+                "constructor",
+                "K::K",
+                format!("struct K {{ K(auto) requires {clause} {{}} }};\nK a(1);"),
+            ),
+        ] {
+            let place = if of == "operator()" { "operator" } else { "expr" };
+            let place = if of == "K::K" { "type" } else { place };
+            let root = clause.trim_matches(['(', ')']);
+            has_keys(
+                &format!("{name}-{i}"),
+                of,
+                &format!("{types}{source}\n"),
+                &[&format!(
+                    "<int> rows=0 unaccounted=1 cert=0; place=written:{place}; root[0]={root}"
+                )],
+            );
+        }
+    }
+    let source = "int f(auto) { return 1; }\nint a = f(1);\n\
+        int b = [](auto) { return 1; }(1);\nstruct K { K(auto) {} };\nK c(1);\n";
+    has_keys("unconstrained", "", source, &[]);
 }
 
 /// The head lines of the satisfaction key of a function `f` constrained by
@@ -1179,8 +1394,11 @@ fn a_member_constraint_selects_with_the_arguments_of_its_class() {
                 found.len() == 1 && found[0].starts_with("<int> rows=0 unaccounted=1 cert=0"),
                 "{found:?}\n{text}"
             );
-            assert!(keys(&text, &format!("M<int>::{member}")).is_empty(), "{text}");
         }
+        // The clause of `f` is not judged, whatever the argument is.
+        let found = keys(&text, "M<int>::f");
+        assert!(found.len() == 1 && found[0].starts_with("<int> rows=0 unaccounted=1 cert=0"));
+        assert!(keys(&text, "M<int>::g").is_empty(), "{text}");
     }
 }
 
@@ -1258,7 +1476,8 @@ fn the_size_of_a_class_written_outside_templates_selects_nothing() {
         ("template<class T> concept C = sizeof(T) > 0;", "Z", true),
         // The second operand is the one that has to be complete.
         ("template<class T, class U> concept C = !__is_base_of(T, U);", "A, X<int *>", true),
-        ("template<class T, class U> concept C = __is_base_of(U, T);", "DX, XB<int>", false),
+        // `DX` has a base that is made from a template.
+        ("template<class T, class U> concept C = __is_base_of(U, T);", "DX, XB<int>", true),
         ("template<class T, class U> concept C = __is_base_of(U, T);", "X<int *>, B", true),
         ("template<class T, class U> concept C = sizeof(T) > 0;", "D, X<int *>", false),
         ("template<class T, class U> concept C = sizeof(U) > 0;", "D, X<int *>", true),
@@ -1441,9 +1660,11 @@ fn a_constrained_alias_template_is_not_certified_without_a_token() {
         for (define, outcome) in [("-DHOLDS", ""), ("-DREFUSED", " unsatisfied")] {
             let text = unplaced(&dump(&dir, "c++20", level, &[define], "a.cpp"));
             for (reader, alias, arg) in [("C4", "A4", "F"), ("C5", "A5", "N")] {
+                // The answer about `F` can change when `F` is completed.
+                let read = usize::from(define == "-DREFUSED" && arg == "F");
                 let mut lines = vec![
                     format!("key=sat:{alias}<{arg}> rows=0 unaccounted=1{outcome} cert=0\n"),
-                    format!("key=sat:{reader}<{arg}> rows=0 unaccounted=0{outcome} cert=0\n"),
+                    format!("key=sat:{reader}<{arg}> rows=0 unaccounted={read}{outcome} cert=0\n"),
                     format!("key=sat:{reader}<{arg}> delegation=sat:{alias}<{arg}>\n"),
                 ];
                 if outcome.is_empty() {
@@ -1565,8 +1786,10 @@ fn a_trait_that_completes_a_member_type_counts() {
         // This counts too much: `P` is not made from a template, but the
         // check does not look at the type that a member names.
         ("__is_base_of(B, typename T::type)", "HoldsP", true, false),
-        // The form of the type completes nothing.
-        ("__is_class(typename T::type)", "HoldsD", false, false),
+        // The form of the type completes nothing, but `HoldsD` names a type
+        // made from a template, and `HoldsP` does not.
+        ("__is_class(typename T::type)", "HoldsD", true, false),
+        ("__is_class(typename T::type)", "HoldsP", false, false),
     ];
     trait_cases("member", types, &cases, None);
 }
@@ -1659,14 +1882,16 @@ fn a_selection_that_another_definition_flips_is_not_certified() {
     }
 }
 
-/// Known gap, WP-5834: a class written outside templates counts nothing as
-/// the argument itself, although a base of it is made from a template, whose
-/// specialization flips the answer. The alias is certified on both sides, as
-/// it was before WP-5645.
+/// A class written outside templates counts where a base of it is made from a
+/// template: a specialization of that template flips the answer. Before
+/// WP-5645 the alias was certified on both sides. `constraint_closed_types.rs`
+/// has the other types that are not closed.
 #[test]
-fn a_base_made_from_a_template_is_not_counted_yet() {
-    flips("__is_base_of(M, T)", "Derived", |alias, concept, _, text| {
-        assert_eq!((alias, concept), ("rows=0 unaccounted=0 cert=1", None), "{text}");
+fn a_base_made_from_a_template_is_counted() {
+    flips("__is_base_of(M, T)", "Derived", |alias, concept, unsatisfied, text| {
+        assert_eq!(alias, "rows=0 unaccounted=0 cert=0", "{text}");
+        let counted = format!("rows=0 unaccounted=1{unsatisfied} cert=0");
+        assert_eq!(concept, Some(&counted[..]), "{text}");
     });
 }
 
@@ -1733,6 +1958,105 @@ struct C {
             };
             check(head("alias:F").expect(&lines), head("sat:K"), unsatisfied, &lines);
         }
+    }
+}
+
+/// Each part of the walk over a constraint decides an account of its own: the
+/// clause of a member that is no template, a statement expression, the object
+/// type of a pseudo-destructor, `typeid`, the type of an expression, the
+/// arguments of a class around a friend and of the outermost class, and the
+/// template arguments that are no plain class.
+#[test]
+fn each_part_of_the_walk_has_its_account() {
+    let before = "template<class T> struct X { char c; };\n\
+        template<class T> concept Any = true;\n\
+        struct D { int i; };\n\
+        struct Q { using x = int; operator bool() const; };\n\
+        namespace std { class type_info; }\n";
+    let counted = "unaccounted=1 cert=0";
+    let certified = "unaccounted=0 cert=1";
+    let cases = [
+        (
+            "m",
+            "template<class T> struct S {\n\
+             int m() requires (Any<T> && !__is_empty(X<T>)) { return 1; } };\n\
+             int a = S<int>().m();\n",
+            counted,
+        ),
+        (
+            "m",
+            "template<class T> int g() { struct L { int m() requires requires {\n\
+             typename T::x; ({ (bool)T(); }); } { return 1; } }; return L().m(); }\n\
+             int a = g<Q>();\n",
+            counted,
+        ),
+        (
+            "K",
+            "template<class A, class B> concept K = requires (A a) { a.~B(); };\n\
+             bool a = K<X<int>, int>;\n",
+            "unaccounted=1 unsatisfied cert=0",
+        ),
+        (
+            "f",
+            "template<class V> int f(V u) requires requires { typeid(V); };\n\
+             int a = sizeof(f(X<int>()));\n",
+            counted,
+        ),
+        (
+            "f",
+            "template<class V> int f(V &u) requires requires { typeid(u); };\n\
+             extern X<int> xi; int a = sizeof(f(xi));\n",
+            counted,
+        ),
+        (
+            "f",
+            "template<class V> int f(V u) requires (Any<V> && !__is_empty(decltype(V(u))));\n\
+             int a = sizeof(f(X<int>()));\n",
+            counted,
+        ),
+        (
+            "fr",
+            "template<class T> struct R {\n\
+             template<class V> friend int fr(R, V x) requires (sizeof(T) == 1) { return 1; } };\n\
+             int a = fr(R<X<int>>(), 1);\n",
+            counted,
+        ),
+        (
+            "m",
+            "template<class T> struct O { template<class V> struct I {\n\
+             template<class W> int m(W x) requires (sizeof(T) == 1) { return 1; } }; };\n\
+             int a = O<X<int>>::I<int>().m(1);\n",
+            counted,
+        ),
+        (
+            "m",
+            "template<template<class> class TT, class T> struct R {\n\
+             int m() requires (sizeof(T) == 4) { return 1; } };\n\
+             int a = R<X, int>().m();\n",
+            counted,
+        ),
+    ];
+    let dir = scratch("constraint-accounts-walk");
+    for (of, source, expected) in cases {
+        std::fs::write(dir.join("a.cpp"), format!("{before}{source}")).unwrap();
+        for level in ["22", "19"] {
+            let found = keys(&dump(&dir, "c++20", level, &[], "a.cpp"), of);
+            let heads = found.iter().map(|k| k.split(';').next().unwrap());
+            let heads: Vec<_> = heads.filter(|h| h.ends_with(expected)).collect();
+            assert_eq!((found.len(), heads.len()), (1, 1), "{source}at level {level}: {found:?}");
+        }
+    }
+    // Neither side of these conversions is completed.
+    let source = format!(
+        "{before}template<class T, class U> requires (Any<T> && !__is_convertible(T, U))\n\
+         struct S {{}};\nS<X<int> *[2], D *> a; S<int D::*, int> b;\n"
+    );
+    std::fs::write(dir.join("a.cpp"), source).unwrap();
+    for level in ["22", "19"] {
+        let found = keys(&dump(&dir, "c++20", level, &[], "a.cpp"), "S");
+        assert_eq!(found.len(), 2, "level {level}: {found:?}");
+        let head = |k: &String| k.split(';').next().unwrap().ends_with(certified);
+        assert!(found.iter().all(head), "level {level}: {found:?}");
     }
 }
 
@@ -1877,15 +2201,17 @@ fn the_size_of_a_constant_parameter_is_that_of_its_argument() {
     }
 }
 
-/// A constraint that also names something has the same unaccounted lookup in
-/// an abbreviated function template and in a generic lambda. In a written
-/// template-head it is accounted for its names alone (WP-5788).
+/// A constraint that also names something is accounted for its names alone in
+/// a written template-head (WP-5788). An abbreviated function template and a
+/// generic lambda have their one unaccounted lookup beside the names.
 #[test]
 fn a_name_beside_a_selection_without_a_token_does_not_certify_it() {
     let types = "template<class T> struct P; template<class T> struct P<T *> { char c[4]; };\n\
-        struct Y { using x = int; using y = P<int *>; operator bool() const;\n\
+        struct Y { using x = int; operator bool() const;\n\
         Y() = default; Y(int); int f(int); static int s(int); };\n\
-        struct Z { using x = int; using y = P<int>; int f(int); static int s(int); };\n\
+        struct Z { using x = int; int f(int); static int s(int); };\n\
+        struct YP { using x = int; using y = P<int *>; };\n\
+        struct ZP { using x = int; using y = P<int>; };\n\
         int takes(int); extern int arr[2], n;\n\
         struct M { int m(int); }; extern M o;\n\
         template<class T> struct X { using x = T; char c; };\n\
@@ -1897,7 +2223,7 @@ fn a_name_beside_a_selection_without_a_token_does_not_certify_it() {
         ("requires __is_constructible(U, int);", "Y", "Z"),
         ("requires sizeof(U) > 1;", "X<int *>", "X<int>"),
         // No partial specialization matches: the class is incomplete.
-        ("requires sizeof(typename U::y) > 1;", "Y", "Z"),
+        ("requires sizeof(typename U::y) > 1;", "YP", "ZP"),
         // The function or array is known where the clause is written: only
         // the argument's conversion is left.
         ("::takes(u);", "Y", "Z"),
@@ -1923,8 +2249,12 @@ fn a_name_beside_a_selection_without_a_token_does_not_certify_it() {
                 assert_eq!(found, (head, false), "`{clause}` with {arg}");
             }
             if !clause.contains("sizeof") {
-                let head = format!("rows={rows} unaccounted=0{unsatisfied} cert=1");
-                assert_eq!(written, (head, true), "`{clause}` with {arg}");
+                // `typename U::x` fails: the requirement behind it is a
+                // skipped place.
+                let cert = unsatisfied.is_empty();
+                let head =
+                    format!("rows={rows} unaccounted=0{unsatisfied} cert={}", u8::from(cert));
+                assert_eq!(written, (head, cert), "`{clause}` with {arg}");
             }
         }
     }
@@ -1944,15 +2274,9 @@ fn a_converted_bound_in_a_new_expression_is_counted_beside_operator_new() {
     }
 }
 
-/// A selection at a written name or operator is accounted there, found or
-/// failed, so it charges nothing beside the clause's other names.
-///
-/// The list of such forms (`selects_at_a_token`) was walked with failing
-/// operands: every binary operator, alone and in a fold, with the parameter
-/// on either side and operands of each kind of type on the other, known or a
-/// member of the parameter; calls, subscripts and unary operators of these.
-/// The exceptions are in the test above. `__real u` and `__imag u` have no
-/// row either: they select nothing, whatever the class.
+/// A selection at a written name or operator that fails has its row, and the
+/// key counts nothing for it beside the one lookup that says that the clause
+/// is not judged.
 #[test]
 fn a_failed_selection_at_a_token_has_its_row() {
     let types = "struct Z { using x = int; };\n\
@@ -1996,7 +2320,7 @@ fn a_failed_selection_at_a_token_has_its_row() {
             let text = dump(&dir, "c++20", level, &[], "a.cpp");
             let found = keys(&text, "f");
             assert!(
-                found.len() == 1 && found[0].contains(" unaccounted=0 unsatisfied cert=1"),
+                found.len() == 1 && found[0].contains(" unaccounted=1 unsatisfied cert=0"),
                 "`{requirement}`: {found:?}\n{text}"
             );
             let row = format!("'{token}' -> (unresolved) key=sat:f@");
@@ -2022,6 +2346,7 @@ fn a_nested_trailing_return_type_accounts_as_a_written_head() {
         &format!("{head}{use_f}"),
         &[&key("expr")],
     );
+    let lambda = not_judged(&key("operator"));
     has_keys(
         "nested-trailing-return-lambda",
         "operator()",
@@ -2029,7 +2354,7 @@ fn a_nested_trailing_return_type_accounts_as_a_written_head() {
             "{CONCEPT2}struct O : decltype([](auto (*)() -> auto (*)() -> D<int> auto) \
              {{ return 1; }}) {{}} f;\n{use_f}"
         ),
-        &[&key("operator")],
+        &[&lambda],
     );
 }
 
@@ -2092,12 +2417,14 @@ fn coverage_of_an_invented_parameter_is_its_constraints() {
                     "complete",
                     "template<class T> int f(T, D<typename T::x> auto) { return 1; }\nint a = f(Y(), 1);"
                 ),
-                ["5:42  complete part=Constraint[0] rows=2"]
+                ["5:42  incomplete(key-account#0) part=Constraint[0] rows=2"]
             );
             // `T::q` fails the signature. Level 22 substitutes it for the
             // key of the constraints, which leaves both of their names
-            // silent; level 19 commits a failed deduction key instead.
-            let open = if level == "22" { "incomplete(key-account#0)" } else { "complete" };
+            // silent; level 19 commits a failed deduction key instead, in
+            // which they are skipped places.
+            let open = "incomplete(key-account#0)";
+            let failed = if level == "22" { "complete" } else { open };
             assert_eq!(
                 of(
                     "open",
@@ -2106,7 +2433,7 @@ fn coverage_of_an_invented_parameter_is_its_constraints() {
                 ),
                 [
                     format!("5:42  {open} part=Constraint[0] rows=0"),
-                    "5:63  complete part=ParamType[2] rows=1".to_owned(),
+                    format!("5:63  {failed} part=ParamType[2] rows=1"),
                     format!("5:83  {open} part=Constraint[0] rows=0"),
                 ]
             );
@@ -2481,7 +2808,7 @@ fn an_open_key_reaches_a_carried_clause() {
     assert_eq!(states, expected);
 }
 
-/// An image of version 225 or 231 can be from before WP-5645, when the
+/// An image of version 225, 231 or 264 can be from before WP-5645, when the
 /// clause of a lambda was part of the function around it and read complete
 /// while the lambda's key was open. It is not used: the module is replayed.
 #[test]
@@ -2489,7 +2816,7 @@ fn an_image_without_the_lambdas_clause_is_replayed() {
     use kiln_pp::bmi;
     let dir = scratch("constraint-coverage-older-image");
     open_keys_module(&dir);
-    for version in [225u32, 231] {
+    for version in [225u32, 231, 264] {
         let mut module = bmi::read_file(&dir.join("image.pcm")).unwrap();
         let image = module.sections.iter_mut().find(|s| s.tag == bmi::SECTION_IMAGE).unwrap();
         image.bytes[..4].copy_from_slice(&version.to_le_bytes());
@@ -2611,10 +2938,10 @@ fn accounts_are_carried_by_a_pch_and_a_module() {
     assert_eq!(
         heads,
         [
-            "<int> rows=0 unaccounted=0 cert=1",
-            "<Y, int> rows=2 unaccounted=0 cert=1",
-            "<int> rows=0 unaccounted=0 unsatisfied cert=1",
-            "<int> rows=0 unaccounted=0 cert=1",
+            "<int> rows=0 unaccounted=1 cert=0",
+            "<Y, int> rows=2 unaccounted=1 cert=0",
+            "<int> rows=0 unaccounted=1 unsatisfied cert=0",
+            "<int> rows=0 unaccounted=1 cert=0",
         ]
     );
     let on = "-fkiln-written-ref-keys";
@@ -2631,6 +2958,56 @@ fn accounts_are_carried_by_a_pch_and_a_module() {
         let from_image = notes.contains("imported 'm' from its declaration image");
         assert_eq!(from_image, image.is_some(), "{file}: {notes}");
         assert_eq!(carried_keys(&imported), text, "{file}");
+    }
+}
+
+/// What a type is made of is read from a PCH and from a module interface,
+/// replayed or as an image, as in one translation unit: the bases, members
+/// and values keep what is written for them. An imported enumerator counts
+/// when no initializer is kept for it: there was none (`N`), or the interface
+/// is read from its image (`W`).
+#[test]
+fn closed_types_are_read_from_a_pch_and_a_module() {
+    const TYPES: &str = "template<class> struct Tr { using type = int; };\n\
+        template<class T> struct Y {};\n\
+        export struct D : Y<int> {};\n\
+        export struct M { typename Tr<int>::type m; };\n\
+        export enum G : typename Tr<int>::type { g };\n\
+        export enum V { v = sizeof(typename Tr<int>::type) };\n\
+        export struct B {}; export constexpr int n = 2;\n\
+        export struct P : B { int a[n]; P *p; };\n\
+        export enum F : short { f }; export enum W { w = n }; export enum N { z };\n\
+        export template<class T> concept C = sizeof(T) > 0;\n";
+    const USE: &str = "bool b = C<D> && C<M> && C<G> && C<V> && C<P> && C<F> && C<W> && C<N>;\n";
+    let heads = |text: &str| -> Vec<String> {
+        keys(text, "C").iter().map(|k| k.split(';').next().unwrap().to_owned()).collect()
+    };
+    let counted = |types: &[&str]| -> Vec<String> {
+        types.iter().map(|t| format!("<{t}> rows=0 unaccounted=1 cert=0")).collect()
+    };
+    let dir = scratch("constraint-accounts-closed-carried");
+    std::fs::write(dir.join("h.h"), TYPES.replace("export ", "")).unwrap();
+    std::fs::write(dir.join("use.cpp"), USE).unwrap();
+    std::fs::write(dir.join("m.cppm"), format!("export module m;\n{TYPES}")).unwrap();
+    std::fs::write(dir.join("import.cpp"), format!("import m;\n{USE}")).unwrap();
+    let text = dump(&dir, "c++20", "22", &["-include", "h.h"], "use.cpp");
+    assert_eq!(heads(&text), counted(&["D", "G", "M", "V"]));
+    let on = "-fkiln-written-ref-keys";
+    build(&dir, &[on, "-x", "c++-header", "h.h", "-o", "on.pch"]);
+    let (pch, notes) = noted(&dir, &from_pch("on.pch"), "use.cpp");
+    assert!(notes.contains("'on.pch': snapshot matches; restoring it"), "{notes}");
+    assert_eq!(heads(&pch), counted(&["D", "G", "M", "V"]));
+    build(&dir, &[on, "--precompile", "m.cppm", "-o", "m.pcm"]);
+    build(&dir, &[on, "-fkiln-bmi-image", "--precompile", "m.cppm", "-o", "image.pcm"]);
+    for (file, image) in [("m.pcm", None), ("image.pcm", Some("-fkiln-bmi-image"))] {
+        let file = format!("-fmodule-file=m={file}");
+        let extra: Vec<&str> = std::iter::once(file.as_str()).chain(image).collect();
+        let (imported, notes) = noted(&dir, &extra, "import.cpp");
+        let from_image = notes.contains("imported 'm' from its declaration image");
+        assert_eq!(from_image, image.is_some(), "{file}: {notes}");
+        let mut expected = vec!["D", "G", "M", "N", "V"];
+        expected.extend(image.map(|_| "W"));
+        assert_eq!(heads(&imported), counted(&expected), "{file}");
     }
 }
 
@@ -2706,8 +3083,8 @@ fn verdicts(name: &str, level: &str, item: &str, scope: &str, uses: &str) -> Vec
     (0..CLAUSES.len()).map(|i| of.map(|n| cert(&n.replace('#', &i.to_string()))).concat()).collect()
 }
 
-/// The key of an implicit guide is there for every clause and never
-/// certified, whatever the keys of a function template with the same clause
+/// The key of an implicit guide that is deduced is there for every clause and
+/// never certified, whatever the keys of a function template with the same clause
 /// and of the constructor or class template say, which keep their verdicts.
 #[test]
 fn an_implicit_guide_has_a_key_that_is_not_certified() {

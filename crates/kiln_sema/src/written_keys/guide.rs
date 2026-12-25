@@ -6,6 +6,9 @@
 //! defined, and what it reads while the guide is formed, is in no account
 //! of the guide. So the key always counts a miss of its own and is never
 //! certified ([`kiln_ast::written_refs::WrittenRefs::checks_implicit_guide`]).
+//! There is no key, and no trace on the reader's, for an unconstrained guide
+//! whose signature fails and for a guide whose deduction fails before its
+//! constraints and signature are reached (WP-6094).
 
 use kiln_ast::DeclId;
 

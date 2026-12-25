@@ -173,7 +173,7 @@ impl<'a> Classes<'a> {
             .collect();
         let mut virtuals = Vec::new();
         if let Some(def) = def {
-            for m in ast.members(def) {
+            for m in ast.own_members(def) {
                 if is_method_kind(ast, m) && ast.first(m) == m && is_virtual(ast, m) {
                     virtuals.push(m);
                 }

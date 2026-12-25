@@ -228,6 +228,7 @@ impl Sema<'_, '_> {
         // The template's own declaration reads are the specialization's
         // (spec/ast.md §18.14.11, WP-5062).
         self.link_template_extent(tmpl);
+        self.key_scopes.forming_signatures.push((spec, pattern));
         let r = self.in_inst_context(ctx, |s| {
             s.access_ctx = Some(access);
             let saved = if guide { s.requires_access_replay.replace(false) } else { None };
@@ -241,6 +242,7 @@ impl Sema<'_, '_> {
             }
             r
         });
+        let _ = self.key_scopes.forming_signatures.pop();
         self.end_extent(sig_eval, Some(spec));
         if let Some(prev) = wkey {
             self.ast.written_refs.set_spec_key(prev);
@@ -662,6 +664,15 @@ impl Sema<'_, '_> {
         self.sess_window_end(crate::session::Key::Inst(f), unit);
         self.pop_inst_frame();
     }
+}
+
+/// Why [`Sema::match_function_spec_quiet`] found no specialization.
+#[derive(Clone, Copy)]
+pub(crate) enum SpecMiss {
+    /// No template matches; nothing was said.
+    None,
+    /// More than one matches and none is more specialized; diagnosed.
+    Ambiguous,
 }
 
 /// A function template matched by the declarator of an explicit
@@ -1156,7 +1167,7 @@ impl Sema<'_, '_> {
         name: DeclName,
         ty: QualType,
         loc: Loc,
-    ) -> Option<SpecMatch> {
+    ) -> Result<SpecMatch, SpecMiss> {
         let suppress = self.clang_compat >= 22 && !self.inst.suppress_access.replace(true);
         let collecting = self.push_attempt_collector();
         let mut matches = Vec::new();
@@ -1177,10 +1188,12 @@ impl Sema<'_, '_> {
         if suppress {
             self.inst.suppress_access.set(false);
         }
-        match matches.len() {
-            0 => None,
-            1 => matches.pop(),
-            _ => self.match_function_spec_in(templates, None, name, ty, false, loc),
+        match (matches.pop(), matches.is_empty()) {
+            (None, _) => Err(SpecMiss::None),
+            (Some(m), true) => Ok(m),
+            _ => self
+                .match_function_spec_in(templates, None, name, ty, false, loc)
+                .ok_or(SpecMiss::Ambiguous),
         }
     }
 
@@ -1368,7 +1381,7 @@ impl Sema<'_, '_> {
         loc: Loc,
         strict: bool,
     ) -> Option<ExcSpec> {
-        if !self.in_template() {
+        if !self.in_template() || self.exc_resolvable_in_template(s) {
             self.resolve_exception_spec(s, loc);
         }
         let sty = self.declared_fn_type(s)?;

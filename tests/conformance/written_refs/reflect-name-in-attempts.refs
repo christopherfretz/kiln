@@ -1,0 +1,113 @@
+spec-miss  18:67 spec=Two@43:27 frame=discarded-no-key
+spec-miss  18:82 spec=Two@43:27 frame=discarded-no-key
+spec-miss  29:59 spec=deduced<S>@29:25 frame=instantiation
+spec-miss  34:61 spec=callee<S>@34:34 frame=instantiation
+spec-miss  34:61 spec=callee@34:34 frame=instantiation
+spec-miss  38:57 spec=Fold@38:29 frame=instantiation
+17:20-17:21  type  'X' -> X@17:17 in=val@17:22
+18:71-18:72  type  'X' -> X@18:17 in=Destroy@18:26
+18:67-18:70  expr  'val' -> (dependent) in=Destroy@18:26 held def=1+adl
+18:67-18:70  expr  'val' def=val@17:22
+18:67-18:70  expr  'val' -> val<S *>@17:22 found=val@17:22 spec=Destroy@18:26 adl-ns= routes=ord(::->val@17:22)
+18:79-18:80  nns  'X' -> X@18:17 in=Destroy@18:26
+18:82-18:84  type  'na' -> (dependent) q=18:79 in=Destroy@18:26 dep-lookup=type-member
+18:87-18:89  type  'na' -> (dependent) q=18:79 tilde=18:86 in=Destroy@18:26 dep-lookup=type-member
+18:77-18:79  operator  '->' -> (dependent) in=Destroy@18:26 search=operator->:per-instantiation(member)
+22:36-22:37  type  'T' -> T@22:17 in=Mismatch@22:27
+22:56-22:57  nns  'T' -> T@22:17 in=Mismatch@22:27
+22:27-22:35  spec-target  'Mismatch' -> Mismatch@21:41 in=Mismatch@22:27
+23:24-23:25  type  'S' -> S@12:8 in=static_assert@23:1 routes=ord(::->S@12:8)
+23:15-23:23  nns  'Mismatch' -> Mismatch@21:41 in=static_assert@23:1 routes=ord(::->Mismatch@21:41)
+23:28-23:29  expr  'v' -> Mismatch<S>::v@21:73 q=23:15 in=static_assert@23:1
+27:35-27:36  type  'T' -> T@27:17 in=Partial@27:27
+27:55-27:56  nns  'T' -> T@27:17 in=Partial@27:27
+27:70-27:71  nns  'T' -> T@27:17 in=Partial@27:27
+27:73-27:77  expr  'nope' -> (dependent) q=27:70 in=Partial@27:27 dep-lookup=type-member
+27:73-27:77  expr  'nope' -> (unresolved) key=partial:Partial@27:27<S, void> naming=S@12:8 failed
+27:27-27:34  spec-target  'Partial' -> Partial@26:41 in=Partial@27:27
+28:23-28:24  type  'S' -> S@12:8 in=static_assert@28:1 routes=ord(::->S@12:8)
+28:15-28:22  nns  'Partial' -> Partial@26:41 in=static_assert@28:1 routes=ord(::->Partial@26:41)
+28:27-28:28  expr  'v' -> Partial<S>::v@26:72 q=28:15 in=static_assert@28:1
+29:33-29:34  type  'T' -> T@29:17 in=(anonymous)@29:34
+29:56-29:57  nns  'T' -> T@29:17 in=deduced@29:25
+29:65-29:66  nns  'T' -> T@29:17 in=deduced@29:25
+29:68-29:72  expr  'nope' -> (dependent) q=29:65 in=deduced@29:25 dep-lookup=type-member
+29:68-29:72  expr  'nope' -> (unresolved) key=deduce:deduced(type-parameter-0-0) -> decltype((void)... , type-parameter-0-0::nope) template<type-parameter-0-0><S>#signature/e0 naming=S@12:8 failed
+29:63-29:64  operator  ',' -> (dependent) in=deduced@29:25 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
+31:15-31:22  expr  'deduced' -> deduced@30:15 in=static_assert@31:1 how=both adl-ns=:: adl-cls=S@12:8 adl-bring=::<-S@12:8 routes=ord(::->deduced@30:15),adl-ns(::->deduced@30:15) cand=ord(deduced@29:25,deduced@30:15)+adl(deduced@29:25,deduced@30:15)
+31:23-31:24  type  'S' -> S@12:8 in=static_assert@31:1 routes=ord(::->S@12:8)
+34:58-34:59  nns  'T' -> T@34:17 in=(anonymous)@34:68
+35:51-35:52  type  'T' -> T@35:17 in=Caller@35:26
+35:44-35:50  expr  'callee' -> (dependent) in=Caller@35:26 held def=1+adl
+35:44-35:50  expr  'callee' def=callee@34:34
+35:44-35:50  expr  'callee' -> callee<S>@34:34 found=callee@34:34 spec=Caller@35:26 adl-ns= routes=ord(::->callee@34:34)
+35:44-35:50  expr  'callee' -> callee<S>@34:34 found=callee@34:34 key=alias:Caller@35:26<S> adl-ns= routes=ord(::->callee@34:34)
+36:8-36:9  type  'S' -> S@12:8 in=caller@36:11 routes=ord(::->S@12:8)
+36:1-36:7  template  'Caller' -> Caller@35:26 in=caller@36:11 routes=ord(::->Caller@35:26)
+38:54-38:55  nns  'T' -> T@38:20 in=Fold@38:29
+38:67-38:68  operator  ',' -> (dependent) in=Fold@38:29 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
+38:67-38:68  operator  ',' -> (builtin) spec=Fold@38:29 how=builtin routes=none
+38:67-38:68  operator  ',' -> (builtin) key=alias:Fold@38:29<pack<S, S>...> how=builtin routes=none
+39:6-39:7  type  'S' -> S@12:8 in=fold@39:12 routes=ord(::->S@12:8)
+39:9-39:10  type  'S' -> S@12:8 in=fold@39:12 routes=ord(::->S@12:8)
+39:1-39:5  template  'Fold' -> Fold@38:29 in=fold@39:12 routes=ord(::->Fold@38:29)
+43:31-43:32  type  'T' -> T@43:17 in=Two@43:27
+43:51-43:52  nns  'T' -> T@43:17 in=Two@43:27
+43:78-43:79  type  'T' -> T@43:17 in=Two@43:27
+43:70-43:77  template  'Destroy' -> Destroy@18:26 in=Two@43:27 routes=ord(::->Destroy@18:26)
+43:66-43:69  expr  'val' -> (dependent) in=Two@43:27 held def=1+adl
+43:66-43:69  expr  'val' def=val@17:22
+43:27-43:30  spec-target  'Two' -> Two@42:41 in=Two@43:27
+44:19-44:20  type  'S' -> S@12:8 in=static_assert@44:1 routes=ord(::->S@12:8)
+44:15-44:18  nns  'Two' -> Two@42:41 in=static_assert@44:1 routes=ord(::->Two@42:41)
+44:23-44:24  expr  'v' -> Two<S>::v@42:68 q=44:15 in=static_assert@44:1
+keys  key=alias:Caller@35:26<S> rows=1 unaccounted=1 cert=0
+keys  key=alias:Caller@35:26<S> place=written:template@36:1
+keys  key=alias:Caller@35:26<S> made=spec:35:44-35:50 expr 'callee' -> callee<S>@34:34 found=callee@34:34 spec=Caller@35:26 adl-ns= routes=ord(::->callee@34:34)
+keys  key=alias:Caller@35:26<S> made=tokenless:35:54  builtin-conversion -> (builtin) in=Caller@35:26 spec=Caller@35:26 how=builtin
+keys  key=alias:Caller@35:26<S> root[0]=decltype(callee<S>(nullptr))
+keys  key=alias:Caller@35:26<S> unaccounted-misses=1
+keys  key=alias:Fold@38:29<pack<S, S>...> rows=1 unaccounted=1 cert=0
+keys  key=alias:Fold@38:29<pack<S, S>...> skipped=0 unrecorded=1 text-only=0 through=0
+keys  key=alias:Fold@38:29<pack<S, S>...> place=written:template@39:1
+keys  key=alias:Fold@38:29<pack<S, S>...> made=spec:38:67-38:68 operator ',' -> (builtin) spec=Fold@38:29 how=builtin routes=none
+keys  key=alias:Fold@38:29<pack<S, S>...> root[0]=decltype(((void)... , (void)...) , 0)
+keys  key=alias:Fold@38:29<pack<S, S>...> unaccounted-misses=1
+keys  key=deduce:deduced(type-parameter-0-0) -> decltype((void)... , type-parameter-0-0::nope) template<type-parameter-0-0><S>#signature/e0 rows=1 unaccounted=1 failed behind-failure=1 cert=0
+keys  key=deduce:deduced(type-parameter-0-0) -> decltype((void)... , type-parameter-0-0::nope) template<type-parameter-0-0><S>#signature/e0 skipped=0 unrecorded=1 text-only=0 through=0
+keys  key=deduce:deduced(type-parameter-0-0) -> decltype((void)... , type-parameter-0-0::nope) template<type-parameter-0-0><S>#signature/e0 skipped-at=29:63 reason=needs-failed-operand
+keys  key=deduce:deduced(type-parameter-0-0) -> decltype((void)... , type-parameter-0-0::nope) template<type-parameter-0-0><S>#signature/e0 fail=sema_no_member at=29:68
+keys  key=deduce:deduced(type-parameter-0-0) -> decltype((void)... , type-parameter-0-0::nope) template<type-parameter-0-0><S>#signature/e0 place=written:expr@31:15
+keys  key=deduce:deduced(type-parameter-0-0) -> decltype((void)... , type-parameter-0-0::nope) template<type-parameter-0-0><S>#signature/e0 discarded-only=candidate:deduced(type-parameter-0-0) -> decltype((void)... , type-parameter-0-0::nope) template<type-parameter-0-0>@29:25 for=written:expr@31:15@31:15
+keys  key=deduce:deduced(type-parameter-0-0) -> decltype((void)... , type-parameter-0-0::nope) template<type-parameter-0-0><S>#signature/e0 unaccounted-misses=1
+keys  key=partial:Mismatch@22:27<S, void> rows=0 unaccounted=2 failed cert=0
+keys  key=partial:Mismatch@22:27<S, void> skipped=1 unrecorded=1 text-only=0 through=0
+keys  key=partial:Mismatch@22:27<S, void> skipped-reason=unknown:1
+keys  key=partial:Mismatch@22:27<S, void> skipped-at=22:36 reason=unknown
+keys  key=partial:Mismatch@22:27<S, void> fail=mismatch
+keys  key=partial:Mismatch@22:27<S, void> place=written:nns@23:15
+keys  key=partial:Mismatch@22:27<S, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:Mismatch@22:27<S, void> root[0]=S
+keys  key=partial:Mismatch@22:27<S, void> root[1]=decltype((void)... , 0)
+keys  key=partial:Mismatch@22:27<S, void> unaccounted-misses=1
+keys  key=partial:Partial@27:27<S, void> rows=1 unaccounted=1 failed cert=0
+keys  key=partial:Partial@27:27<S, void> skipped=0 unrecorded=1 text-only=0 through=0
+keys  key=partial:Partial@27:27<S, void> fail=sema_no_member at=27:73
+keys  key=partial:Partial@27:27<S, void> place=written:nns@28:15
+keys  key=partial:Partial@27:27<S, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:Partial@27:27<S, void> root[0]=S
+keys  key=partial:Partial@27:27<S, void> root[1]=failed
+keys  key=partial:Partial@27:27<S, void> unaccounted-misses=1
+keys  key=partial:Two@43:27<S, void> rows=0 unaccounted=5 failed cert=0
+keys  key=partial:Two@43:27<S, void> skipped=2 unrecorded=3 text-only=0 through=0
+keys  key=partial:Two@43:27<S, void> skipped-reason=unknown:2
+keys  key=partial:Two@43:27<S, void> skipped-at=43:66 reason=unknown
+keys  key=partial:Two@43:27<S, void> fail=sema_typecheck_negative_array_size
+keys  key=partial:Two@43:27<S, void> not-reached=after-failure at=43:66
+keys  key=partial:Two@43:27<S, void> place=written:nns@44:15
+keys  key=partial:Two@43:27<S, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:Two@43:27<S, void> root[0]=S
+keys  key=partial:Two@43:27<S, void> root[1]=failed
+keys  key=partial:Two@43:27<S, void> unaccounted-delegation=alias:Destroy@18:26<S>
+keys  key=partial:Two@43:27<S, void> unaccounted-misses=3
+token-less  35:54  builtin-conversion -> (builtin) in=Caller@35:26 spec=Caller@35:26 how=builtin
