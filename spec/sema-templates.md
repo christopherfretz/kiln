@@ -2314,8 +2314,9 @@ Tests: `temp.res.general/member-class-template-without-typename*.cpp`;
 `-unseen-run.cpp` pins the declaration, `-size-unconstrained-run.cpp` the
 wrong type (WP-6539), `-current-operand-run.cpp` `decltype(F::n)`;
 `member-class-template-declaration-other-class*-run.cpp` the deduction in the
-named class, in a precompiled header and a module too, `-declaration-ill-formed.cpp`
-its errors.
+named class, in a precompiled header and a module too, `-declaration-nested-class-run.cpp`
+one in a member class, `-declaration-ill-formed.cpp` its errors, `-statement-run.cpp`
+that `P<Q>::G (y);` stays an expression.
 
 A member access the pattern resolved into the current instantiation
 (`l.base()` with `l` a `const C&`, in a friend's trailing `decltype`

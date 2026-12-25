@@ -10,9 +10,14 @@ template <class O> struct M {
   template <class T> requires(sizeof(O) == 1) struct R { R(T) {} };
   template <class T> requires(sizeof(O) == 1) struct AG { T t; };
 };
+template <class O> struct M<O *> {
+  template <class T> requires(sizeof(O) == 1) struct R { int v = 5; R(T) {} };
+};
 template <class Q> int declaration() {
   M<Q>::R r(Z{});
   M<Q>::AG a{Z{}};
-  return sizeof(a) == 2 ? 0 : 1;
+  M<Q *>::R s(Z{});
+  typename M<Q *>::R t(Z{});
+  return sizeof(a) == 2 && s.v == 5 && t.v == 5 ? 0 : 1;
 }
 int main() { return declaration<Y>(); }
