@@ -2266,6 +2266,12 @@ there. `Sema::is_unknown_member` then decides from its scope:
   for unknown. GCC 14 and 16.1 do for `sizeof(Q)` and the like; they accept
   `M<decltype(N)>::G(x)` with a constant template parameter `N`, and a
   concept-id as the operand.
+- A function template-id whose argument is an alias that drops its own
+  (`val<Always<Q>>` with `template <class> using Always = Y;`) is not marked
+  dependent, so `M<decltype(val<Always<Q>>())>` is `M<Y>` at once and its
+  member is taken for a type, with or without a constraint. clang and GCC
+  take it for unknown and can select another overload (WP-6581;
+  `-known-decltype-run.cpp` pins it).
 
 Not covered: a declaration without `typename` (`M<Q>::G g(x);`) is
 accepted (WP-6463). With a constrained `G` it was rejected before, because

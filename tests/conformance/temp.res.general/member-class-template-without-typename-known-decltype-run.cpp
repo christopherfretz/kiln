@@ -1,19 +1,21 @@
-// [temp.type]/4, [temp.alias]/2: `Always<Q>` is `Y`, so
-// `M<decltype(val<Always<Q>>())>` is the class `M<Y>` and its member class
-// template is a type without `typename`. clang 19, clang 22 and GCC reject
-// it (a row in docs/status/deviations.md).
+// [temp.res.general]/4: `M<decltype(val<Always<Q>>())>::G(x)` without
+// `typename`, where the alias drops its argument. kiln takes the class for
+// `M<Y>` and selects the first overload, without a message. The values here
+// are wrong and are to change (WP-6581): clang 19, clang 22 and GCC take the
+// `decltype` for dependent and select the fallback, 2, in both.
 //@ std: c++20
 //@ expect: run
-//@ skip(clang): takes every decltype that names a template parameter for a dependent type
+//@ skip(clang): pins an answer that is to change (WP-6581)
 struct Y { char c[3]; };
 struct Z { char c[2]; };
 template <class> using Always = Y;
 template <class T> T val();
 template <class O> struct M {
-  template <class T> requires(sizeof(O) == 3) struct G {
-    static constexpr int size = sizeof(O);
-    G(T) {}
-  };
+  template <class T> requires(sizeof(O) == 3) struct G { G(T) {} };
+  template <class T> struct U { U(T) {} };
 };
-template <class Q> int f() { return M<decltype(val<Always<Q>>())>::G(Z{}).size; }
-int main() { return f<char>() == 3 ? 0 : 1; }
+template <class Q> auto g(int) -> decltype(M<decltype(val<Always<Q>>())>::G(Z{}), 1) { return 1; }
+template <class Q> int g(...) { return 2; }
+template <class Q> auto u(int) -> decltype(M<decltype(val<Always<Q>>())>::U(Z{}), 1) { return 1; }
+template <class Q> int u(...) { return 2; }
+int main() { return g<char>(0) == 1 && u<char>(0) == 1 ? 0 : 1; }

@@ -340,10 +340,18 @@ template <class T> struct G { G(T); }; };`), named without `typename`:
 
 - A declaration `M<Q>::G g(x);` is accepted (WP-6463). clang and GCC reject
   it.
-- `M<decltype(sizeof(Q))>::G(x)` is accepted, and its type can be wrong: the
-  arguments are deduced in `M<Q>`, not in `M<unsigned long>` (WP-6539).
-  clang and GCC reject it. `typename M<decltype(sizeof(Q))>::G g(x);` is
-  right.
+- `M<decltype(sizeof(Q))>::G(x)` is taken for a type where `G` has no
+  constraint, and the type can be wrong: the arguments are deduced in
+  `M<Q>`, not in `M<unsigned long>` (WP-6539). clang and GCC reject it. In
+  the signature of an overload they drop that overload; kiln keeps it and
+  can call another function than they do, without a message.
+  `typename M<decltype(sizeof(Q))>::G g(x);` is right.
+- `M<decltype(val<Always<Q>>())>::G(x)`, with `template <class> using Always
+  = Y;` and a function template `val`, is taken for the type in `M<Y>`, with
+  or without a constraint on `G` (WP-6581). clang and GCC reject it. In the
+  signature of an overload they drop that overload; kiln keeps it and can
+  call another function than they do, without a message. The class and its
+  value are right.
 
 Diagnostic wording follows clang's but is not always identical, and some
 warnings clang has are missing. Wording is not covered by
