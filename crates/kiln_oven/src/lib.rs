@@ -593,6 +593,16 @@ pub trait SemaBridge {
         None
     }
 
+    /// `e` is about to be compiled for an evaluation: builds the
+    /// initializers of the elements that lists of array new-expressions in
+    /// it leave out, as far as sema has left them to the constant that
+    /// needs them (spec/ast.md §5.8, WP-6073). `at` is the use whose
+    /// default argument or default member initializer `e` is evaluated for.
+    /// Sema may evaluate with `oven` meanwhile (R-OVEN-1).
+    fn build_omitted_inits(&mut self, e: ExprId, at: Option<ExprId>, oven: &mut Oven) {
+        let _ = (e, at, oven);
+    }
+
     fn lvalue_ref_to(&mut self, t: QualType) -> Option<QualType> {
         let _ = t;
         None

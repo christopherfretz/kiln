@@ -11313,11 +11313,24 @@ needed later). Values of non-constant-context folding (`try_fold`) are
   are defined at once, as clang defines every constexpr function it marks
   (`Sema::for_constants`, `use-array-new-written-run.cpp`), also where no
   use leaves an element out (docs/status/deviations.md). An initializer
-  that is not built yet is not built for a use inside another default
-  argument or default member initializer: a constant there that needs it
-  is refused. A statement expression, which the walk does not enter, marks
-  at once; in an initializer that is substituted its list is the one of
-  the bound where it is written.
+  that is not built yet is built there by the evaluation that needs it:
+  before the Oven compiles a required constant expression it asks sema
+  (`SemaBridge::build_omitted_inits`, `Sema::build_omitted_for_constant`),
+  which looks at each such list in the expression, through the default
+  arguments and default member initializers it uses, and builds the
+  initializer if the bound at that place is larger than the list. If the
+  element cannot be initialized, that is no error: the list stays without
+  the initializer, and an evaluation that reads such an element fails, in
+  a deduction as a failure in the immediate context. An error in the
+  instantiation of something else that the element needs is one
+  (`use-array-new-in-constant-refused.cpp`). The two checks that read a
+  value by a speculative fold, narrowing and the constant argument of a
+  builtin, fold again after such a build (`Sema::fold_needed`). Any other
+  speculative fold builds none, and the code compiled for a list without
+  one is not kept (`use-array-new-in-constant-run.cpp`). A statement
+  expression, which the walk does not enter, marks at once; in an
+  initializer that is substituted its list is the one of the bound where
+  it is written.
   Three things in an initializer are not evaluated for the use and keep
   their own place. As in clang, a builtin written directly in an
   immediate invocation takes the end of ITS OWN invocation, and the body

@@ -545,6 +545,7 @@ impl Oven {
         addr: bool,
     ) -> u32 {
         let root = self.srcloc_root.take();
+        b.build_omitted_inits(e, root.map(|s| s.at), self);
         if let Some(s) = root {
             // A fold of a part of the use's initializer is made once per
             // use ([`Oven::fold_rvalue_in`]): neither read nor kept here.
@@ -657,6 +658,7 @@ impl Oven {
             c.emit(Op::Ret, 1, &[r]);
             RetKind::Scalar(ty)
         };
+        let unbuilt = c.unbuilt_list;
         let nregs = c.end_unit();
         let f = &mut self.funcs[idx as usize];
         f.entry = entry;
@@ -664,6 +666,8 @@ impl Oven {
         f.nregs = nregs;
         f.ret = ret;
         match root {
+            // A constant that needs the initializer gets it built.
+            _ if unbuilt => self.last_thunk = None,
             Some(s) => {
                 if s.own_pos {
                     self.thunks_at.insert((e, s.at, addr), idx);
@@ -1506,6 +1510,10 @@ pub(crate) struct Compiler<'a> {
     /// source-location builtin: the builtins in it take the values of
     /// that use (clang `SourceLocExprScopeGuard`; spec/oven.md, Builtins).
     srcloc: Option<SrcLocScope>,
+    /// The unit holds the list of an array new-expression without an
+    /// initializer for the elements it leaves out, which sema may build
+    /// later ([`SemaBridge::build_omitted_inits`]).
+    unbuilt_list: bool,
     /// The lambda-expression initializing the variable a top-level thunk
     /// evaluates (through cleanups, an elidable copy, a materialized
     /// temporary and parentheses): at C++14 the one closure object of
@@ -1627,6 +1635,7 @@ impl<'a> Compiler<'a> {
             cur_params: Vec::new(),
             array_index: None,
             srcloc: None,
+            unbuilt_list: false,
             decl_lambda: None,
             skip_effects: Vec::new(),
             light_lv: None,

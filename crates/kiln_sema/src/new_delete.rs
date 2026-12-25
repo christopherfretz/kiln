@@ -25,7 +25,7 @@ use crate::init::{InitList, InitValue, Initializer};
 use crate::overload::alloc::{AllocFns, DeallocWant};
 use crate::switch_conv::ContextualConv;
 use crate::templ::ctad::CtadInit;
-use crate::{EvalContext, Sema};
+use crate::{EvalContext, EvalKind, Sema};
 
 /// The deallocation function `matching_operator_delete` selects, and the
 /// using-shadow it was found through with the declaration it names.
@@ -96,6 +96,9 @@ pub(crate) enum OmittedMarks {
     /// The constants of an initializer, a template or a discarded
     /// statement being built ([`Sema::for_constants`]).
     Constants,
+    /// A constant expression about to be evaluated, which gets the
+    /// initializers it needs built ([`Sema::build_omitted_for_constant`]).
+    Evaluation,
 }
 
 /// The new-initializer ([expr.new]/1).
@@ -2870,11 +2873,14 @@ impl Sema<'_, '_> {
         marks: OmittedMarks,
     ) {
         let mut seen = Vec::new();
-        // With each expression whether what it uses is to be marked, and the
-        // parameter or field it is the initializer of.
-        let mut stack = vec![(e, marked, owner)];
+        // With each expression whether what it uses is to be marked, the
+        // parameter or field it is the initializer of, and the use.
+        let mut stack = vec![(e, marked, owner, place)];
         let mut kids = Vec::new();
-        while let Some((x, mark, owner)) = stack.pop() {
+        let evaluation = matches!(marks, OmittedMarks::Evaluation);
+        // What `e` itself holds is not in a nested initializer.
+        let direct = owner;
+        while let Some((x, mark, owner, place)) = stack.pop() {
             let k = self.ast.exprs.get(x).kind();
             let nested = match k {
                 // Unevaluated operands ([expr.context]/1).
@@ -2894,9 +2900,16 @@ impl Sema<'_, '_> {
                 if mark && matches!(marks, OmittedMarks::UseOf(_)) {
                     self.replay_default_arg_uses(d);
                 }
-                if self.holds_located_array_new(d) && !seen.contains(&d) {
-                    seen.push(d);
-                    stack.extend(self.default_use_root(x, d).map(|e| (e, false, Some(d))));
+                // An evaluation takes the place of each outermost use.
+                let place = match place {
+                    None if evaluation => self.ast.exprs.source_loc_values(x).map(|_| (x, true)),
+                    p => p,
+                };
+                let at = place.filter(|_| evaluation).map(|(u, _)| u);
+                if self.holds_located_array_new(d) && !seen.contains(&(d, at)) {
+                    seen.push((d, at));
+                    let root = self.default_use_root(x, d);
+                    stack.extend(root.map(|e| (e, false, Some(d), place)));
                 }
                 continue;
             }
@@ -2908,55 +2921,121 @@ impl Sema<'_, '_> {
             {
                 let inits = self.array_list_inits(list.init);
                 let len = inits.len() as i128;
-                let full = place.is_some_and(|(u, outermost)| {
-                    // In a statement expression of another initializer clang
-                    // takes the place that a use of that one gives. kiln
-                    // takes this one (WP-5746), which tells whether to build
-                    // an initializer; one that is built is marked in any case.
-                    (outermost || list.filler.is_none())
-                        && self.const_int_at(list.bound, u).is_some_and(|n| n <= len)
-                });
+                let full = if evaluation {
+                    let n = self.bound_in_evaluation(list.bound, place, owner == direct);
+                    n.is_some_and(|n| n <= len)
+                } else {
+                    place.is_some_and(|(u, outermost)| {
+                        // In a statement expression of another initializer clang
+                        // takes the place that a use of that one gives. kiln
+                        // takes this one (WP-5746), which tells whether to build
+                        // an initializer; one that is built is marked in any case.
+                        (outermost || list.filler.is_none())
+                            && self.const_int_at(list.bound, u).is_some_and(|n| n <= len)
+                    })
+                };
                 kids.extend(inits);
                 kids.push(list.bound);
                 if let Some(l) = self.ast.exprs.new_extra(x).placement {
                     kids.extend(self.ast.lists.iter::<ExprId>(l));
                 }
                 if !full {
-                    let filler = list
-                        .filler
-                        .or_else(|| self.build_omitted_init(x, list.init, owner?, marks));
-                    stack.extend(filler.map(|f| (f, true, owner)));
+                    let filler =
+                        list.filler.or_else(|| self.build_omitted_init(x, list.init, owner, marks));
+                    stack.extend(filler.map(|f| (f, true, owner, place)));
                 }
             } else {
                 self.ast.exprs.children_into(x, &self.ast.lists, &mut kids);
             }
-            stack.extend(kids.drain(..).map(|e| (e, mark, owner)));
+            stack.extend(kids.drain(..).map(|e| (e, mark, owner, place)));
         }
     }
 
+    /// The bound `bound` of an array new-expression in the evaluation of a
+    /// constant expression at the use `place`: `direct` if it is not in a
+    /// default argument or default member initializer that the expression
+    /// uses.
+    fn bound_in_evaluation(
+        &mut self,
+        bound: ExprId,
+        place: Option<(ExprId, bool)>,
+        direct: bool,
+    ) -> Option<i128> {
+        let at = place.map(|(u, _)| u);
+        let ctx = EvalContext::new(EvalKind::Other, self.begin_loc(bound));
+        // The evaluation at `at` also instantiates what the bound needs.
+        let own = self.eval_const_at(bound, ctx, at).ok();
+        let v = match at {
+            Some(at) if !direct => self.fold_int_at(bound, at)?,
+            _ => own?,
+        };
+        self.const_int(v)
+    }
+
+    /// Builds the initializers that the evaluation of the constant
+    /// expression `e` needs for elements that lists of array new-expressions
+    /// leave out at its own place, or at the use `at` of the default
+    /// argument or default member initializer that it is in (WP-6073). A
+    /// list with a value for each element there gets none. Only a use that
+    /// is none yet has left them out: in another such initializer, a
+    /// template or a discarded statement.
+    pub(crate) fn build_omitted_for_constant(&mut self, e: ExprId, at: Option<ExprId>) {
+        let owner = at.map(|u| match self.ast.exprs.get(u).kind() {
+            ExprKind::CXXDefaultArgExpr => self.ast.exprs.default_arg_param(u),
+            _ => self.ast.exprs.default_init_field(u),
+        });
+        let unevaluated = std::mem::replace(&mut self.unevaluated, 0);
+        let unmarked_at = self.init_build.unmarked_at.take();
+        self.for_constants(|s| {
+            let place = at.map(|u| (u, true));
+            s.mark_omitted_in(e, false, owner, place, OmittedMarks::Evaluation);
+        });
+        self.init_build.unmarked_at = unmarked_at;
+        self.unevaluated = unevaluated;
+    }
+
     /// Builds the initializer of the elements that `list`, of the array
-    /// new-expression `new` in the default argument or default member
-    /// initializer of `owner`, leaves out at a use, and gives it to the
-    /// list. Its own uses are not marked yet.
+    /// new-expression `new`, leaves out at a use, and gives it to the list.
+    /// Its own uses are not marked yet. `owner` is the parameter or field
+    /// whose default argument or default member initializer holds `new`,
+    /// `None` for the one being built.
     fn build_omitted_init(
         &mut self,
         new: ExprId,
         list: ExprId,
-        owner: DeclId,
+        owner: Option<DeclId>,
         marks: OmittedMarks,
     ) -> Option<ExprId> {
         let ex = &self.ast.exprs;
         let paren = ex.get(list).kind() == ExprKind::CXXParenListInitExpr;
         let at = if paren { ex.get(list).loc() } else { ex.init_list(list).rbrace };
         let elem = self.ast.types.element(ex.get(list).ty())?;
-        // Only a constexpr constructor is needed by a constant. Inside
-        // another default argument or default member initializer this is no
-        // use yet: one that leaves an element out builds it.
-        if matches!(marks, OmittedMarks::Constants)
-            && (self.leaves_marks_to_use() || !self.omitted_init_may_be_constant(elem))
-        {
+        // This is no use. The evaluation of a constant that needs it builds
+        // it ([`Sema::build_omitted_for_constant`]).
+        if matches!(marks, OmittedMarks::Constants) {
             return None;
         }
+        let build = |s: &mut Self| {
+            // A constant may read only elements that the list gives a value,
+            // and in a deduction one that cannot be initialized is a failure
+            // in the immediate context: no error for it here.
+            if matches!(marks, OmittedMarks::Evaluation)
+                && !s.can_init_omitted_element(elem, paren, at)
+            {
+                return None;
+            }
+            let filler = s.with_omitted_init(crate::init::OmittedInit::Trailing(at), |s| {
+                s.without_marks(|s| {
+                    if paren { s.paren_value_init(elem, at) } else { s.filler(elem, at) }
+                })
+            });
+            (!s.is_err_expr(filler)).then_some(filler)
+        };
+        let Some(owner) = owner else {
+            let filler = build(self)?;
+            self.ast.exprs.set_array_list_filler(list, filler);
+            return Some(filler);
+        };
         let ctx = self.ast.decls.get(owner).ctx().unwrap_or(self.ast.tu);
         let refs = &self.ast.written_refs;
         let first_row = refs.token_less_mark();
@@ -2965,20 +3044,10 @@ impl Sema<'_, '_> {
             .find_map(|(_, r)| Some((r.holder?, r.spec)))
             .unwrap_or_else(|| self.token_less_holder_of(owner));
         let filler = self.in_inst_context(ctx, |s| {
-            // A template may never be instantiated: no error for it here.
-            if matches!(marks, OmittedMarks::Constants)
-                && !s.can_init_omitted_element(elem, paren, at)
-            {
-                return None;
-            }
             s.init_build.rows_of = Some(rows_of);
-            let filler = s.with_omitted_init(crate::init::OmittedInit::Trailing(at), |s| {
-                s.without_marks(|s| {
-                    if paren { s.paren_value_init(elem, at) } else { s.filler(elem, at) }
-                })
-            });
+            let filler = build(s);
             s.init_build.rows_of = None;
-            (!s.is_err_expr(filler)).then_some(filler)
+            filler
         })?;
         self.ast.written_refs.pin_token_less_since(first_row, rows_of.0);
         self.ast.exprs.set_array_list_filler(list, filler);
@@ -3007,18 +3076,6 @@ impl Sema<'_, '_> {
                         || s.uninstantiated_exc.contains_key(&s.ast.first(f))
                 })
         })
-    }
-
-    /// Whether the initializer of an omitted element of type `elem` may
-    /// call a constexpr constructor.
-    fn omitted_init_may_be_constant(&self, elem: QualType) -> bool {
-        self.omitted_init_class(elem, &|s, f| {
-            s.kind_of(f) != DeclKind::Field
-                && s.ast
-                    .decls
-                    .function(s.pattern_of(f).unwrap_or(f))
-                    .is_some_and(|x| x.spec.constexpr_kind() != kiln_ast::decl::ConstexprKind::None)
-        }) || self.is_aggregate(self.base_element(elem))
     }
 
     /// Whether `test` holds for a constructor of `elem`, or of a class its

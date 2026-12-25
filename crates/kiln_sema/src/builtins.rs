@@ -1636,7 +1636,7 @@ impl Sema<'_, '_> {
             if mask & (1 << i) == 0 || self.expr_is_value_dependent(a) {
                 continue;
             }
-            if self.fold_int(a).is_none() {
+            if self.fold_int_needed(a).is_none() {
                 let name = builtin::info(id).map_or("", |e| e.name);
                 let at = self.begin_loc(callee);
                 let d = self.diag(DiagId::sema_constant_integer_arg_type, at).arg(name.to_string());
@@ -1723,7 +1723,7 @@ impl Sema<'_, '_> {
                 continue;
             }
             let max: i128 = if i == 1 { 1 } else { 3 };
-            let Some(v) = self.fold_int(a) else {
+            let Some(v) = self.fold_int_needed(a) else {
                 let d =
                     self.diag(DiagId::sema_constant_integer_arg_type, at).arg("__builtin_prefetch");
                 self.emit(d);
@@ -1762,7 +1762,7 @@ impl Sema<'_, '_> {
         let at = self.begin_loc(callee);
         let value = |s: &mut Self, i: u8| {
             let a = *args.get(usize::from(i))?;
-            if s.expr_is_value_dependent(a) { None } else { s.fold_int(a) }
+            if s.expr_is_value_dependent(a) { None } else { s.fold_int_needed(a) }
         };
         let fail = |s: &mut Self, id: DiagId| {
             let d = s.diag(id, at);
@@ -1845,7 +1845,7 @@ impl Sema<'_, '_> {
                 let bytes = self.ast.strings.bytes(sid);
                 // The stored bytes include the trailing NUL only.
                 bytes.contains(&b'$').then_some(1)
-            } else if self.try_fold(a).is_some() {
+            } else if self.fold_needed(a).is_some() {
                 None
             } else {
                 Some(0)
@@ -1912,7 +1912,7 @@ impl Sema<'_, '_> {
             // clang `BuiltinConstantArg`: an integral or unscoped enumeration
             // constant (LLVM's `PickAlignment<T, A>::value` enumerator).
             let v = if conv::rank::is_integral_or_unscoped_enum(self, self.ety(al)) {
-                self.fold_int(al)
+                self.fold_int_needed(al)
             } else {
                 None
             };
@@ -2131,7 +2131,11 @@ impl Sema<'_, '_> {
         let m = args[1];
         if !self.expr_is_value_dependent(m) {
             let at = self.begin_loc(callee);
-            let v = if self.ast.types.is_integral(self.ety(m)) { self.fold_int(m) } else { None };
+            let v = if self.ast.types.is_integral(self.ety(m)) {
+                self.fold_int_needed(m)
+            } else {
+                None
+            };
             let Some(v) = v else {
                 let msg = self
                     .diag(DiagId::sema_constant_integer_arg_type, at)
@@ -4338,6 +4342,13 @@ impl Sema<'_, '_> {
     /// source-location builtin: only then its bound can differ per use.
     pub(crate) fn holds_located_array_new(&mut self, param: DeclId) -> bool {
         let bits = self.default_arg_srcloc_bits(param);
+        bits & ARRAY_NEW_BIT != 0 && bits != ARRAY_NEW_BIT
+    }
+
+    /// Whether [`Sema::build_omitted_for_constant`] can have something to
+    /// build for the constant expression `e`.
+    pub(crate) fn needs_omitted_inits(&mut self, e: ExprId) -> bool {
+        let bits = self.srcloc_bits_in(e);
         bits & ARRAY_NEW_BIT != 0 && bits != ARRAY_NEW_BIT
     }
 

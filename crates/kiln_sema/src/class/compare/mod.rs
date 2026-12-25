@@ -397,8 +397,7 @@ impl Sema<'_, '_> {
         if conv::is_integral_or_unscoped_enum(self, from) && floating(self, to) {
             return false;
         }
-        let value = self.try_fold(e);
-        let n = conv::narrowing_kind(self, &scs, e, value);
+        let n = self.narrowing_of(&scs, e);
         let at = self.begin_loc(e);
         let msg = match n {
             // Floating-to-integral (`Type`): the usual arithmetic

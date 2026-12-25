@@ -281,6 +281,10 @@ impl Compiler<'_> {
                 } else {
                     ast.exprs.paren_list_filler(i)
                 };
+                // Sema leaves it out for a class and a bound that differs
+                // per use.
+                self.unbuilt_list |=
+                    filler.is_none() && self.node(stripped).kind() != ExprKind::IntegerLiteral;
                 let zero_rest = filler.is_some_and(|f| self.is_zero_init(f));
                 ArrInit::List { list: i, k, filler, zero_rest }
             }

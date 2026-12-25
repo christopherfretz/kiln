@@ -725,7 +725,7 @@ impl Sema<'_, '_> {
         let cst = if self.expr_is_value_dependent(e) {
             return false;
         } else {
-            self.try_fold(e)
+            self.fold_needed(e)
         };
         let Some(v) = cst else { return order_lt };
         let Some(Scalar::Float { kind, bits, .. }) = self.ast.consts.scalar(v) else {
@@ -751,7 +751,7 @@ impl Sema<'_, '_> {
         if self.expr_is_value_dependent(e) {
             return None;
         }
-        self.fold_int(e)
+        self.fold_int_needed(e)
     }
 
     /// clang's `checkVectorShift`.
@@ -968,7 +968,11 @@ impl Sema<'_, '_> {
                 mask = None;
                 continue;
             }
-            let v = if self.ast.types.is_integral(self.ety(a)) { self.fold_int(a) } else { None };
+            let v = if self.ast.types.is_integral(self.ety(a)) {
+                self.fold_int_needed(a)
+            } else {
+                None
+            };
             let Some(v) = v else {
                 self.error(DiagId::sema_shufflevector_nonconstant_arg, loc);
                 return self.recover_err(args, loc);

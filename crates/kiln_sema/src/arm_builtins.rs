@@ -95,7 +95,7 @@ impl Sema<'_, '_> {
         };
         let at = self.begin_loc(callee);
         let int = self.ast.types.is_integral(self.ety(a));
-        let Some(v) = self.fold_int(a).filter(|_| int) else {
+        let Some(v) = self.fold_int_needed(a).filter(|_| int) else {
             let name = builtin::info(id).map_or("", |e| e.name);
             let d = self.diag(DiagId::sema_constant_integer_arg_type, at).arg(name.to_string());
             self.emit(d);

@@ -319,6 +319,14 @@ impl SemaBridge for Bridge<'_, '_, '_> {
         self.sema.srcloc_object_at(own, at)
     }
 
+    fn build_omitted_inits(&mut self, e: ExprId, at: Option<ExprId>, oven: &mut Oven) {
+        // Not for a speculative fold, which never instantiates.
+        let s = &mut *self.sema;
+        if s.inst.eval_loc.is_some() && s.needs_omitted_inits(e) {
+            s.lend_oven(oven, |s| s.build_omitted_for_constant(e, at));
+        }
+    }
+
     fn lvalue_ref_to(&mut self, t: QualType) -> Option<QualType> {
         Some(self.sema.ast.types.lvalue_ref_to(t))
     }
@@ -886,9 +894,14 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         let ctx = EvalContext::new(kiln_oven::EvalKind::Other, self.begin_loc(e));
         let v = self.eval_const_at(e, ctx, Some(at)).ok()?;
         let v = self.const_int(v)?;
-        let folded =
-            self.with_oven(None, EvalRoot::RequiredNoted, |oven, b| oven.fold_rvalue_in(b, e, at))?;
+        let folded = self.fold_int_at(e, at)?;
         (self.const_int(folded) == Some(v)).then_some(v)
+    }
+
+    /// The value codegen's fold gives `e` at the use `at`
+    /// ([`Oven::fold_rvalue_in`]).
+    pub(crate) fn fold_int_at(&mut self, e: ExprId, at: ExprId) -> Option<ConstValueId> {
+        self.with_oven(None, EvalRoot::RequiredNoted, |oven, b| oven.fold_rvalue_in(b, e, at))
     }
 
     /// Clears [`Oven::host_failed`] (with a handler, and the Oven in).
@@ -1456,6 +1469,24 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         let _caller =
             kiln_oven::trial_stats::CallerGuard::new("fold_int", std::panic::Location::caller());
         let v = self.try_fold(e)?;
+        self.const_int(v)
+    }
+
+    /// [`Sema::try_fold`] of an expression that must be a constant one: in
+    /// a default argument or default member initializer, it gets the
+    /// initializers it needs built ([`Sema::build_omitted_for_constant`]).
+    pub(crate) fn fold_needed(&mut self, e: ExprId) -> Option<ConstValueId> {
+        let v = self.try_fold(e);
+        if v.is_some() || !self.needs_omitted_inits(e) {
+            return v;
+        }
+        self.build_omitted_for_constant(e, None);
+        self.try_fold(e)
+    }
+
+    /// [`Sema::fold_needed`] for an integer.
+    pub(crate) fn fold_int_needed(&mut self, e: ExprId) -> Option<i128> {
+        let v = self.fold_needed(e)?;
         self.const_int(v)
     }
 

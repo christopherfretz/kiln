@@ -2625,6 +2625,22 @@ impl Sema<'_, '_> {
         self.check_narrowing_impl(e, to, to);
     }
 
+    /// Whether the conversion `scs` of `e` narrows, which its value may tell.
+    pub(crate) fn narrowing_of(
+        &mut self,
+        scs: &conv::StandardConversion,
+        e: ExprId,
+    ) -> conv::Narrowing {
+        let value = self.try_fold(e);
+        match conv::narrowing_kind(self, scs, e, value) {
+            conv::Narrowing::Variable => {
+                let value = self.fold_needed(e);
+                conv::narrowing_kind(self, scs, e, value)
+            }
+            n => n,
+        }
+    }
+
     fn check_narrowing_impl(&mut self, e: ExprId, to: QualType, entity: QualType) {
         // C has no narrowing rule: a brace initializer converts each value
         // as if by assignment (C23 6.7.11p11, p13; WP-1286).
@@ -2671,8 +2687,7 @@ impl Sema<'_, '_> {
         if !self.ast.types.same_unqualified(from, t) {
             self.note_enum_fact_read(from);
         }
-        let value = self.try_fold(e);
-        let n = conv::narrowing_kind(self, &scs, e, value);
+        let n = self.narrowing_of(&scs, e);
         if let Some(d) = conv::narrowing_diag(self, &n, e, entity) {
             self.emit(d);
         }
