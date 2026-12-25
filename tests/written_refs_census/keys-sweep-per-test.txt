@@ -167,6 +167,7 @@ tests/conformance/dcl.type.splice/constructor-parameter.cpp unswept:spec-replay=
 tests/conformance/dcl.type.splice/destructor-typename-splice.cpp unswept:spec-replay=1 unrecorded-selection=193
 tests/conformance/dcl.type.splice/typename-splice-specialization-scope.cpp unswept:spec-replay=1 unrecorded-selection=193
 tests/conformance/dcl.typedef/linkage-name-in-template-run.cpp unrecorded-selection=1
+tests/conformance/except.spec/computed-spec-instantiates-callee-spec.cpp unrecorded-selection=15
 tests/conformance/except.spec/exception-spec-in-typedef-cxx17.cpp unrecorded-selection=2
 tests/conformance/except.spec/p6-new-delete-potentially-throwing.cpp unrecorded-selection=80
 tests/conformance/except.spec/run-dtor-dealloc-may-throw-cxx11.cpp unrecorded-selection=22
