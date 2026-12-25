@@ -178,7 +178,7 @@ impl Sema<'_, '_> {
         }
         let dependent = self.ast.types.qflags(t).intersects(TypeFlags::DEPENDENT);
         if !dependent {
-            let _ = self.require_complete_silent(t, loc);
+            let _ = self.completing_at(loc, |s| s.require_complete_silent(t, loc));
             let c = self.ast.types.canonical(t);
             let bad = match self.ast.types.view(c.ty()) {
                 _ if self.ast.types.is_array(c) => Some(0),

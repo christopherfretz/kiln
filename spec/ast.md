@@ -24971,6 +24971,8 @@ special-member, type-trait, and partial-specialization match attempts:
     written type of `__builtin_offsetof(C, m)`, `__builtin_va_arg(v, C)` and a
     non-type template parameter;
   - else an on-demand `type-query` row at the token, as `sizeof(*p)` has.
+    `_Atomic(C)` and `_Atomic C`, which complete `C` wherever they are
+    written (WP-5906, as clang), have it at the `_Atomic`.
   Keys of other kinds make no row there and keep the place of the enclosing
   construct. In an instantiation the row is the specialization's, so each
   specialization has its own. In a constraint the choice stands at the token

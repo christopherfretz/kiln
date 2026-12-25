@@ -263,7 +263,7 @@ tests/conformance/expr.typeid/polymorphic-operand-odr-use-run.cpp unrecorded-sel
 tests/conformance/expr.unary.op/member-pointer-to-specialization-member.cpp unrecorded-selection=2
 tests/conformance/expr.yield/parenthesized-run.cpp unrecorded-selection=33
 tests/conformance/ext.c11.atomic/is-lock-free-integer-pointer-run.cpp unrecorded-selection=34
-tests/conformance/ext.c11.atomic/run-value-type-instantiated-by-specifier.cpp unrecorded-selection=1
+tests/conformance/ext.c11.atomic/run-value-type-instantiated-by-specifier.cpp unrecorded-selection=2
 tests/conformance/ext.clang.address_space/address-space-subst-conflict-sfinae.cpp unrecorded-selection=3
 tests/conformance/ext.clang.address_space/address-space-types.cpp unrecorded-selection=12
 tests/conformance/ext.complex/libstdcxx-complex-bf16.cpp unrecorded-selection=397
