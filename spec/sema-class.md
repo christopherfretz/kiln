@@ -2487,11 +2487,15 @@ an error (§3.4).
   `tests/conformance/class.temporary/conversion-function-result-in-braced-cast-destroyed-once-run.cpp`).
   The result of list-initializing a temporary (a by-value argument, the object
   of `T{y}` or of the compound literal `(T){y}`) is bound only if the
-  initialization made an object (`InitList::made_object`,
-  `Sema::bind_list_object`). It made none when the result is the list's element
-  itself: from C++17 on the prvalue element is the object
+  initialization made an object (`Sema::list_made_object`,
+  `Sema::bind_list_object`), that is exactly when binding the result itself adds
+  a binding. It made none in two cases. The result is the list's element itself
+  (`InitList::is_element`): from C++17 on the prvalue element is the object
   ([dcl.init.general]/16.6.1), and the construction inside it was bound when it
-  was built. The test compares nodes and not the element's form, so
+  was built. Or the result is that of a conversion function, bound with its call
+  (`(C){conv}`;
+  `run-converted-element-of-compound-literal-destroyed-once.cpp`). The first
+  test compares nodes and not the element's form, so
   parentheses, casts (converting or not), `?:`, a comma, a statement expression
   or `_Generic` around the construction need no case of their own; each of
   them destroyed the object twice before WP-6319
@@ -2502,6 +2506,13 @@ an error (§3.4).
   the Oven leave the copy out where it is elidable (§5.5). The same elision
   applies in `C c({y})`, `throw C({y})` and `new C({y})` at every standard,
   where clang moves (docs/status/deviations.md, WP-6319).
+  An array compound literal in a C++ function, `(T[2]){a, b}`, is an array
+  temporary and is bound as `Arr{a, b}` is: the elements are destroyed in
+  reverse order at the end of the full-expression, or with the reference that
+  extends the literal
+  (`tests/conformance/ext.gnu.compound.literal/run-array-elements-destroyed.cpp`).
+  A literal that is an lvalue (every literal in C, an array literal at namespace
+  scope) is an object of its own and never bound.
 - A by-value class parameter is a temporary the caller destroys at the end of
   the full-expression ([expr.call]/7; clang `shouldBindAsTemporary` is true
   for a parameter entity). This holds however the parameter is initialized:

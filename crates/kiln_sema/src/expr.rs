@@ -576,9 +576,14 @@ impl Sema<'_, '_> {
     pub(crate) fn expr_end_loc(&self, e: ExprId) -> Loc {
         // A compound literal ends at its `}` (clang
         // `CompoundLiteralExpr::getEndLoc`). Kept to diagnostics here:
-        // `Ast::end_loc` also feeds coverage regions.
-        if self.ast.exprs.get(e).kind() == ExprKind::CompoundLiteralExpr {
-            return self.ast.end_loc(self.ast.exprs.compound_literal_init(e));
+        // `Ast::end_loc` also feeds coverage regions. An array literal with
+        // elements to destroy is under its `CXXBindTemporaryExpr`.
+        let lit = match self.ast.exprs.get(e).kind() {
+            ExprKind::CXXBindTemporaryExpr => self.ast.exprs.operand(e),
+            _ => e,
+        };
+        if self.ast.exprs.get(lit).kind() == ExprKind::CompoundLiteralExpr {
+            return self.ast.end_loc(self.ast.exprs.compound_literal_init(lit));
         }
         self.ast.end_loc(e)
     }

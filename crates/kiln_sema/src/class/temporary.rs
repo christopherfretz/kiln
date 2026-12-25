@@ -96,25 +96,9 @@ impl Sema<'_, '_> {
         let n = *self.ast.exprs.get(e);
         if n.value_category() != ValueCategory::PRValue
             || n.deps().contains(ExprDeps::TYPE)
-            || n.kind() == ExprKind::CXXBindTemporaryExpr
+            || self.is_bound_temporary(e)
         {
             return e;
-        }
-        // The call of a conversion function is bound when it is built, so
-        // its `UserDefinedConversion` cast (or a no-op cast of that) is
-        // already a bound temporary: binding it again destroys the object
-        // twice (`S{tl}` with `TL::operator S()`, CWG2327; WP-811).
-        let mut inner = e;
-        while self.ast.exprs.get(inner).kind() == ExprKind::ImplicitCastExpr
-            && matches!(
-                self.ast.exprs.cast_kind(inner),
-                CastKind::UserDefinedConversion | CastKind::NoOp
-            )
-        {
-            inner = self.ast.exprs.operand(inner);
-            if self.ast.exprs.get(inner).kind() == ExprKind::CXXBindTemporaryExpr {
-                return e;
-            }
         }
         // An array temporary binds the destructor of its base element
         // class (clang searches through the array types).
@@ -165,11 +149,42 @@ impl Sema<'_, '_> {
         self.builder().bind_temporary(e, dtor)
     }
 
+    /// Whether `e` is a bound temporary already: a `CXXBindTemporaryExpr`,
+    /// or the call of a conversion function, which is bound when it is
+    /// built, under its `UserDefinedConversion` cast (or a no-op cast of
+    /// that). Binding it again destroys the object twice (`S{tl}` with
+    /// `TL::operator S()`, CWG2327; WP-811).
+    fn is_bound_temporary(&self, e: ExprId) -> bool {
+        let mut inner = e;
+        while self.ast.exprs.get(inner).kind() == ExprKind::ImplicitCastExpr
+            && matches!(
+                self.ast.exprs.cast_kind(inner),
+                CastKind::UserDefinedConversion | CastKind::NoOp
+            )
+        {
+            inner = self.ast.exprs.operand(inner);
+        }
+        self.ast.exprs.get(inner).kind() == ExprKind::CXXBindTemporaryExpr
+    }
+
+    /// Whether the initialization of a temporary (a by-value argument, the
+    /// object of `T{...}` or of a compound literal) from the list `l`, with
+    /// the result `init`, made an object that nothing destroys yet.
+    ///
+    /// It made none if the result is the list's own element
+    /// ([`InitList::is_element`]), or a conversion function's result, which
+    /// was bound with its call (`(C){Conv()}`). This is the one test for
+    /// "makes no new object"; a second binding would destroy the object
+    /// twice (WP-6319).
+    pub(crate) fn list_made_object(&self, init: ExprId, l: &InitList) -> bool {
+        !l.is_element(init) && !self.is_bound_temporary(init)
+    }
+
     /// The temporary `init` initialized from the list `l`, bound
-    /// ([`Sema::maybe_bind_temporary`]) if the initialization made an object:
-    /// a second binding would destroy the element's object twice.
+    /// ([`Sema::maybe_bind_temporary`]) if the initialization made an object
+    /// ([`Sema::list_made_object`]).
     pub(crate) fn bind_list_object(&mut self, init: ExprId, l: &InitList) -> ExprId {
-        if l.made_object(init) { self.maybe_bind_temporary(init) } else { init }
+        if self.list_made_object(init, l) { self.maybe_bind_temporary(init) } else { init }
     }
 
     /// The destructor checks of a temporary of class `class` (type `ty`)

@@ -912,8 +912,8 @@ impl Sema<'_, '_> {
         let e = self.builder().compound_literal(ty, init, lparen);
         self.builder().record_end_loc(e, l.rbrace);
         // A class literal is a temporary ([class.temporary]/4), unless it is
-        // the object of its element (`(C){C(2)}`).
-        if class && l.made_object(init) { self.maybe_bind_temporary(e) } else { e }
+        // the object of its element (`(C){C(2)}`, `(C){conv}`).
+        if class && self.list_made_object(init, l) { self.maybe_bind_temporary(e) } else { e }
     }
 
     /// The context of a file-scope literal's object: the enclosing
@@ -985,7 +985,10 @@ impl Sema<'_, '_> {
             self.builder().compound_literal(ty, init, lparen)
         };
         self.builder().set_compound_literal_written(e, written);
-        e
+        // In C++ outside a file scope the literal is an array temporary: its
+        // elements are destroyed with it ([class.temporary]/4). An lvalue
+        // literal is an object of its own and not bound.
+        self.maybe_bind_temporary(e)
     }
 
     /// clang's `CheckForConstantInitializer` for a namespace-scope

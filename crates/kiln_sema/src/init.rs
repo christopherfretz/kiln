@@ -56,20 +56,17 @@ pub struct InitList {
 }
 
 impl InitList {
-    /// Whether the initialization of a temporary (a by-value argument, the
-    /// object of `T{...}` or of a compound literal) from this list, with
-    /// the result `init`, made an object.
+    /// Whether `init`, the result of an initialization from this list, is
+    /// the list's own element: a prvalue of the class, which initializes the
+    /// object itself ([dcl.init.general]/16.6.1). Whatever makes the object
+    /// inside it was bound when the element was built.
     ///
-    /// It made none if the result is the list's own element: the element is
-    /// then a prvalue of the class, which initializes the object itself
-    /// ([dcl.init.general]/16.6.1), and whatever makes the object inside it
-    /// was bound when the element was built. This is the one test for "makes
-    /// no new object", and it asks nothing about the element: parentheses, a
-    /// cast, `?:`, a comma or `_Generic` around the construction all are the
-    /// element (WP-6319). Before C++17 the copy is a constructor call, a node
-    /// of its own.
-    pub(crate) fn made_object(&self, init: ExprId) -> bool {
-        !matches!(
+    /// The test compares nodes and asks nothing about the element:
+    /// parentheses, a cast, `?:`, a comma or `_Generic` around the
+    /// construction all are the element (WP-6319). Before C++17 the copy is a
+    /// constructor call, a node of its own.
+    pub(crate) fn is_element(&self, init: ExprId) -> bool {
+        matches!(
             self.items.as_slice(),
             [InitItem { value: InitValue::Expr(element), .. }] if *element == init
         )

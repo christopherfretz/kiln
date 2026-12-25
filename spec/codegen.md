@@ -5276,7 +5276,10 @@ extension, byte-identical at -O0 on both triples (`tests/codegen/vla.cpp`):
   reference or decayed (`conv::decay` materializes an array prvalue before
   `ArrayToPointerDecay`, clang `DefaultFunctionArrayConversion`). The
   aggregate emitter emits the literal as `EmitAggExpr` of its initializer
-  (clang `VisitCompoundLiteralExpr`; C++ literals are not destroyed there).
+  (clang `VisitCompoundLiteralExpr`) and pushes no destructor for it: in C++
+  the `CXXBindTemporaryExpr` that sema puts around the literal does, or the
+  `MaterializeTemporaryExpr` of a reference binding (spec/sema-class.md §5.3;
+  WP-6319).
 - **Scalar, vector and complex compound literals** (`compound_literal_lvalue`,
   WP-302): in a function, `(int){x}`, `(v4){x, 2}` and `(_Complex double){x}`
   are clang's `EmitCompoundLiteralLValue`: the initializer is stored into a
