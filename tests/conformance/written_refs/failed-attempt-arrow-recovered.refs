@@ -696,8 +696,8 @@ keys  key=sat:C4@40:28<F> unaccounted-silent=40:74 operator '->'
 keys  key=sat:C5@45:28<F> rows=5 unaccounted=2 unsatisfied cert=0
 keys  key=sat:C5@45:28<F> skipped=1 unrecorded=1 text-only=0 through=0
 keys  key=sat:C5@45:28<F> skipped-reason=unknown:1
-keys  key=sat:C5@45:28<F> skipped-after=45:47#1
-keys  key=sat:C5@45:28<F> skipped-at=45:56 reason=unknown after=45:47#1
+keys  key=sat:C5@45:28<F> skipped-after=45:44#1
+keys  key=sat:C5@45:28<F> skipped-at=45:56 reason=unknown after=45:44#1
 keys  key=sat:C5@45:28<F> place=written:concept@67:56
 keys  key=sat:C5@45:28<F> made=spec:45:47-45:49 expr 'sf' -> F::sf@18:22 spec=C5@45:28
 keys  key=sat:C5@45:28<F> made=spec:45:51-45:55 member 'size' -> S::size@17:16 spec=C5@45:28

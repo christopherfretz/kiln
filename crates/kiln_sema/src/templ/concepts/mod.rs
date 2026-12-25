@@ -7,6 +7,7 @@ pub mod normal;
 pub mod requires;
 pub mod sat;
 mod sat_cache;
+mod stops;
 pub mod subsume;
 mod used;
 

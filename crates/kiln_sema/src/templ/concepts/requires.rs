@@ -16,6 +16,7 @@ use kiln_oven::{EvalContext, EvalKind};
 use kiln_source::Loc;
 
 use super::DeferredRequires;
+use super::stops::{Failed, RequiresParams};
 use super::{SatRecord, Satisfaction};
 use crate::Sema;
 use crate::templ::args::LevelMode;
@@ -208,23 +209,28 @@ impl Substituter<'_, '_, '_> {
         let mut new_reqs = Vec::with_capacity(items.len());
         // Whether a requirement stands behind the place that failed.
         let mut left = !ok && !items.is_empty();
-        // The failed requirement (from 1, 0 for a parameter), and whether
-        // the whole check ended there.
-        let mut failed = (!ok).then_some((0, false));
+        // The failed requirement (from 1, 0 for a parameter), and what is
+        // known of the ones behind it.
+        let mut failed = (!ok).then_some(0);
+        let mut stop = None;
         if ok {
             let n = items.len();
             for (i, &r) in items.iter().enumerate() {
                 let was = dependent;
-                if let Some(r) = self.requirement(rq.body, r, at, &mut recs, &mut dependent) {
-                    new_reqs.push(r);
-                } else {
-                    ok = false;
-                    left = i + 1 < n;
-                    // Not for a check in steps, nor for one element of an
-                    // expansion: another one can go further.
-                    failed =
-                        Some((i as u32 + 1, !deferred && !dependent && self.pack_index.is_none()));
-                    break;
+                match self.requirement(rq.body, r, at, &mut recs, &mut dependent) {
+                    Ok(r) => new_reqs.push(r),
+                    Err(why) => {
+                        ok = false;
+                        left = i + 1 < n;
+                        failed = Some(i as u32 + 1);
+                        // Not for a check in steps, nor for one element of an
+                        // expansion: another one can go further.
+                        if !deferred && !dependent && self.pack_index.is_none() {
+                            let params = RequiresParams { written: &params, formed: &new_params };
+                            stop = self.every_compiler_stops(r, why, &params, items.get(i + 1));
+                        }
+                        break;
+                    }
                 }
                 // The first requirement left dependent decides nothing
                 // yet: the ones after it are substituted only once it is
@@ -279,7 +285,7 @@ impl Substituter<'_, '_, '_> {
             self.sema.note_requires_passed(e);
         } else {
             // The requirements behind the failed one are left out.
-            self.sema.note_skipped_requirements(e, failed, left);
+            self.sema.note_skipped_requirements(e, failed, stop, left);
         }
         // An unsatisfied requirement settles the value even when a local
         // parameter's type still names a retained level
@@ -451,7 +457,7 @@ impl Substituter<'_, '_, '_> {
         loc: Loc,
         recs: &mut Vec<SatRecord>,
         dependent: &mut bool,
-    ) -> Option<Requirement> {
+    ) -> Result<Requirement, Failed> {
         let kind = FrameKind::RequirementInstantiation;
         // The type is written after the requirement's `typename`: the
         // same type in two requirements takes its own occurrence
@@ -463,22 +469,22 @@ impl Substituter<'_, '_, '_> {
                 *dependent |= self.sema.ast.types.qflags(x).intersects(
                     TypeFlags::DEPENDENT_INSTANTIATION.union(TypeFlags::UNEXPANDED_PACK),
                 );
-                Some(Requirement::Type(x, loc))
+                Ok(Requirement::Type(x, loc))
             }
             Some((_, st)) => {
                 let first = st.err().flatten();
                 let text = self.sema.type_requirement_text(t);
                 recs.push(invalid_record(self.sema, first.as_ref(), loc, text));
-                None
+                Err(failed(first.as_ref()))
             }
-            None => None,
+            None => Err(None),
         }
     }
 
     /// Checks requirement `r` ([expr.prim.req.simple] to
-    /// [expr.prim.req.nested]); a failure appends its note and gives
-    /// `None`. A requirement whose substitution is still dependent sets
-    /// `dependent` and is returned unchecked.
+    /// [expr.prim.req.nested]); a failure appends its note and says what
+    /// it was, when it was a substitution. A requirement whose substitution
+    /// is still dependent sets `dependent` and is returned unchecked.
     fn requirement(
         &mut self,
         body: DeclId,
@@ -486,7 +492,7 @@ impl Substituter<'_, '_, '_> {
         at: Loc,
         recs: &mut Vec<SatRecord>,
         dependent: &mut bool,
-    ) -> Option<Requirement> {
+    ) -> Result<Requirement, Failed> {
         // With every level substituted by concrete arguments, a result
         // that is only instantiation-dependent names a local of a context
         // that stays a template (an init-capture of a generic lambda,
@@ -502,7 +508,7 @@ impl Substituter<'_, '_, '_> {
             Requirement::Simple(e) => {
                 let x = self.req_expr(body, e, recs)?;
                 *dependent |= dep_expr(self, x);
-                Some(Requirement::Simple(x))
+                Ok(Requirement::Simple(x))
             }
             Requirement::Type(t, loc) => self.type_requirement(body, t, loc, recs, dependent),
             Requirement::Compound { expr, noexcept, constraint } => {
@@ -510,10 +516,10 @@ impl Substituter<'_, '_, '_> {
                 if dep_expr(self, x) {
                     *dependent = true;
                     let c = match constraint {
-                        Some(c) => Some(self.req_subst(body, c, at)?),
+                        Some(c) => Some(self.req_subst(body, c, at).ok_or(None)?),
                         None => None,
                     };
-                    return Some(Requirement::Compound { expr: x, noexcept, constraint: c });
+                    return Ok(Requirement::Compound { expr: x, noexcept, constraint: c });
                 }
                 // Whether `x` can throw reads exception specifications: under a
                 // namespace-declaration or satisfaction holder, prove `x`
@@ -533,14 +539,14 @@ impl Substituter<'_, '_, '_> {
                         args: vec![self.sema.expr_text(expr)],
                         nested: None,
                     });
-                    return None;
+                    return Err(None);
                 }
                 if let Some(c) = constraint
                     && !self.return_type_requirement(body, c, x, recs)
                 {
-                    return None;
+                    return Err(None);
                 }
-                Some(Requirement::Compound { expr: x, noexcept, constraint })
+                Ok(Requirement::Compound { expr: x, noexcept, constraint })
             }
             Requirement::Nested(e) => {
                 let loc = self.sema.begin_loc(e);
@@ -554,7 +560,7 @@ impl Substituter<'_, '_, '_> {
                         && self.sat_nested_with_locals(body, e)
                     {
                         let t = self.sema.builder().bool_literal(QualType::BOOL, true, loc);
-                        return Some(Requirement::Nested(t));
+                        return Ok(Requirement::Nested(t));
                     }
                     recs.push(SatRecord {
                         id: DiagId::note_atomic_constraint_false,
@@ -563,26 +569,26 @@ impl Substituter<'_, '_, '_> {
                         args: vec![self.sema.expr_text(e)],
                         nested: None,
                     });
-                    return None;
+                    return Err(None);
                 };
                 if self.sema.has_errors_in(x) {
-                    return None;
+                    return Err(None);
                 }
                 if self.sema.expr_is_value_dependent(x) || dep_expr(self, x) {
                     *dependent = true;
-                    return Some(Requirement::Nested(x));
+                    return Ok(Requirement::Nested(x));
                 }
                 let c = crate::conv::contextually_convert_to_bool(self.sema, x).unwrap_or(x);
                 match self.sema.eval_const(c, EvalContext::new(EvalKind::Constraint, loc)) {
-                    Ok(v) if self.sema.const_truth(v) == Some(true) => Some(Requirement::Nested(x)),
+                    Ok(v) if self.sema.const_truth(v) == Some(true) => Ok(Requirement::Nested(x)),
                     Ok(_) => {
                         let r = self.sema.false_atom_records(x);
                         recs.extend(r);
-                        None
+                        Err(None)
                     }
                     Err(f) => {
                         self.sema.emit_non_constant_constraint(loc, f);
-                        None
+                        Err(None)
                     }
                 }
             }
@@ -607,8 +613,13 @@ impl Substituter<'_, '_, '_> {
     }
 
     /// Substitutes the expression of a simple or compound requirement;
-    /// `None` (with the "would be invalid" note) when it fails.
-    fn req_expr(&mut self, body: DeclId, e: ExprId, recs: &mut Vec<SatRecord>) -> Option<ExprId> {
+    /// the failure (with the "would be invalid" note) when it does.
+    fn req_expr(
+        &mut self,
+        body: DeclId,
+        e: ExprId,
+        recs: &mut Vec<SatRecord>,
+    ) -> Result<ExprId, Failed> {
         let loc = self.sema.begin_loc(e);
         // An expression of overloaded-function type with no target
         // (`&X::operator()` naming a template) is invalid
@@ -636,7 +647,7 @@ impl Substituter<'_, '_, '_> {
             (!s.sema.check_overload_use(x)).then_some(x)
         };
         match self.sfinae_as(FrameKind::RequirementInstantiation, body, loc, checked) {
-            Some((Some(x), Ok(()))) => Some(x),
+            Some((Some(x), Ok(()))) => Ok(x),
             Some((_, st)) => {
                 let first = st.err().flatten();
                 if let Some(d) = first
@@ -647,13 +658,13 @@ impl Substituter<'_, '_, '_> {
                     // Not substitutable yet: a hard error, never assumed
                     // to hold.
                     self.sema.emit(d.clone());
-                    return None;
+                    return Err(None);
                 }
                 let text = self.sema.expr_text_as_written(e);
                 recs.push(invalid_record(self.sema, first.as_ref(), loc, text));
-                None
+                Err(failed(first.as_ref()))
             }
-            None => None,
+            None => Err(None),
         }
     }
 
@@ -732,6 +743,11 @@ impl Substituter<'_, '_, '_> {
         let list = self.sema.ast.types.arg_list(&args);
         self.sema.form_concept_id(concept, list, &[], loc).map_err(|()| SubstFail)
     }
+}
+
+/// What a substitution failed with first.
+fn failed(first: Option<&Diag>) -> Failed {
+    first.and_then(|d| Some((d.id()?, d.loc())))
 }
 
 /// The "'X' would be invalid: msg" note for a failed substitution.

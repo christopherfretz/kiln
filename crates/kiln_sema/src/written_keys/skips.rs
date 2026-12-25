@@ -49,34 +49,16 @@ struct Seen {
     not_reached: bool,
 }
 
-/// Where the check of a requires-expression ended, when nothing behind that
-/// place was substituted.
-#[derive(Clone, Copy, Debug)]
-struct Stop {
-    /// The first token of the failed requirement.
-    at: Loc,
-    /// Its number, from 1.
-    failed: u32,
-    /// Where the part of it begins that may not have been substituted.
-    from: Loc,
-    /// The first token of the next requirement.
-    later: Option<Loc>,
-}
-
-impl Stop {
-    /// Whether `at` is in a later requirement.
-    fn is_later(self, at: Loc) -> bool {
-        self.later.is_some_and(|l| l <= at)
-    }
-}
-
 impl Seen {
     /// Whether the scope looked the entry up each time it came to it.
     fn looked(self) -> bool {
         self.reaches != 0 && !self.carried && !self.short
     }
 
-    /// Whether any evaluation of the scope came to the entry.
+    /// Whether any evaluation of the scope came to the entry. A second line
+    /// of defence for `later-requirement`: a stop is kept only for an
+    /// expression evaluated once ([`Sema::requirement_stops`]), and that
+    /// evaluation ended before the entries behind the stop.
     fn came(self) -> bool {
         self.reaches != 0 || self.credits != 0 || self.carried || self.short
     }
@@ -97,23 +79,27 @@ impl Sema<'_, '_> {
 
     /// Notes on the recording key scope that requires-expression `e` failed
     /// at requirement `failed` (its number from 1, 0 for a parameter; none
-    /// when every requirement passed and an access check failed), with
-    /// whether everything behind it was left out for that failure alone.
-    /// `left`: requirements stand behind it.
+    /// when every requirement passed and an access check failed). `stop`: the
+    /// place in it that failed and where the next one begins, if no supported
+    /// compiler comes to anything from there on. `left`: requirements stand
+    /// behind it.
     pub(crate) fn note_skipped_requirements(
         &mut self,
         e: ExprId,
-        failed: Option<(u32, bool)>,
+        failed: Option<u32>,
+        stop: Option<Span>,
         left: bool,
     ) {
         if self.key_scopes.scopes.is_empty() {
             return;
         }
         let Some(id) = self.written_key_scope() else { return };
-        let from = failed.and_then(|(n, _)| self.requirement_begin(e, n, false));
+        let from =
+            failed.and_then(|n| self.requirement(e, n)).map(|r| self.requirement_begin(r, false));
         let events = &mut self.key_scopes.scopes[id.0 as usize].events;
         events.extend(from.map(ScopeEvent::SkipFrom));
-        events.extend(failed.map(|(n, whole)| ScopeEvent::RequiresStop(n, whole)));
+        events.extend(failed.map(ScopeEvent::RequiresStop));
+        events.extend(stop.map(ScopeEvent::SkipLater));
         events.push(ScopeEvent::Skipped(e, SkipReason::Unknown, left));
     }
 
@@ -127,78 +113,32 @@ impl Sema<'_, '_> {
         self.key_scopes.scopes[id.0 as usize].events.push(ScopeEvent::RequiresPassed(e));
     }
 
-    /// Those of `stops` whose failed requirement is a concept-id over plain
-    /// template parameters that was checked in full: every key of `s` for an
-    /// unsatisfied check of that concept is a certificate. Nothing of such a
-    /// requirement is left out. Only with a requirement behind it, which
-    /// counts for the key.
-    fn answered_requirements(
-        &mut self,
-        s: &KeyScope,
-        stops: &FxHashMap<ExprId, Stop>,
-    ) -> FxHashSet<ExprId> {
-        let mut out = FxHashSet::default();
-        for (&e, stop) in stops.iter().filter(|x| x.1.later.is_some()) {
-            let Some(&Requirement::Nested(x)) = self.requirement(e, stop.failed) else { continue };
-            let x = self.ignore_parens(x);
-            let node = self.ast.exprs.get(x);
-            if node.kind() != ExprKind::ConceptSpecializationExpr {
-                continue;
-            }
-            let args = self.ast.exprs.concept_spec_args(x);
-            if !args
-                .is_some_and(|l| self.ast.types.args(l).iter().all(|a| self.is_plain_parameter(a)))
-            {
-                continue;
-            }
-            let Some(concept) = DeclId::from_raw(node.a()).map(|d| self.ast.first(d)) else {
-                continue;
-            };
-            let refs = &self.ast.written_refs;
-            let unsatisfied: Vec<SubstKeyId> = s
-                .delegations
-                .iter()
-                .filter(|d| {
-                    d.kind == SubstKind::Satisfaction && self.ast.first(d.template) == concept
-                })
-                .filter_map(|&d| refs.subst_delegation_key(d))
-                .filter(|&k| refs.subst_key(k).outcome == SubstOutcome::Unsatisfied)
-                .collect();
-            if !unsatisfied.is_empty()
-                && unsatisfied.iter().all(|&k| self.key_certified_settled(k) == (true, true))
-            {
-                out.insert(e);
-            }
-        }
-        out
-    }
-
-    /// Where the first token of requirement `n` (from 1) of
-    /// requires-expression `e` stands, behind its `requires` or `{`. Without
-    /// `object`, one that begins with the object of a dependent member access
-    /// begins at the member's name: a lookup there needed the object.
-    fn requirement_begin(&self, e: ExprId, n: u32, object: bool) -> Option<Loc> {
+    /// Where the first token of requirement `r` stands, behind `requires` or
+    /// `{`. Without `object`, one that begins with the object of a dependent
+    /// member access begins at the member's name: a lookup there needed the
+    /// object.
+    pub(crate) fn requirement_begin(&self, r: Requirement, object: bool) -> Loc {
         let ast = &self.ast;
-        let mut e = match *self.requirement(e, n)? {
+        let mut e = match r {
             Requirement::Simple(x) | Requirement::Nested(x) => x,
             Requirement::Compound { expr, .. } => expr,
-            Requirement::Type(_, loc) => return Some(loc),
+            Requirement::Type(_, loc) => return loc,
         };
         let mut lo = self.begin_loc(e);
         while object && let Some(first) = ast.exprs.first_child(e, &ast.lists) {
             e = first;
-            let at = ast.exprs.get(e).loc();
+            let at = self.begin_loc(e);
             if self.is_written_before(at, lo) {
                 lo = at;
             }
         }
-        Some(lo)
+        lo
     }
 
     /// Requirement `n` (from 1) of requires-expression `e`.
-    fn requirement(&self, e: ExprId, n: u32) -> Option<&Requirement> {
+    fn requirement(&self, e: ExprId, n: u32) -> Option<Requirement> {
         let rq = self.ast.requires_of(e)?;
-        self.ast.templates.requirements(rq).get((n as usize).checked_sub(1)?)
+        self.ast.templates.requirements(rq).get((n as usize).checked_sub(1)?).copied()
     }
 
     /// Whether `a` stands before `b` in the text after macro expansion. The
@@ -256,7 +196,7 @@ impl Sema<'_, '_> {
         let mut failed = None;
         for &ev in &s.events {
             match ev {
-                ScopeEvent::RequiresStop(n, _) => failed = Some(n),
+                ScopeEvent::RequiresStop(n) => failed = Some(n),
                 ScopeEvent::Skipped(e, ..) => {
                     let Some(n) = failed.take() else { continue };
                     let i = *by_place.entry(self.ast.exprs.get(e).loc()).or_insert(out.len());
@@ -271,64 +211,60 @@ impl Sema<'_, '_> {
         out
     }
 
-    /// The requires-expressions of satisfaction key `s` whose check ended at
-    /// a failed requirement. Nothing of the later ones was substituted.
+    /// The requires-expressions of satisfaction key `s` that stopped, for
+    /// every supported compiler, at a failed requirement with others behind
+    /// it, each with the place that failed and the place where the next
+    /// requirement begins. Nothing from the second place on was substituted.
     ///
     /// None where that rests on more than one evaluation (the expression was
     /// substituted twice under the key), for a template inside another one
-    /// (its outer arguments are substituted first), inside a lambda, and in
-    /// a constraint with macro text, whose places cannot be compared.
-    fn requirement_stops(&self, s: &KeyScope) -> FxHashMap<ExprId, Stop> {
-        let mut out: FxHashMap<ExprId, Option<Stop>> = FxHashMap::default();
-        let (mut from, mut failed) = (None, None);
+    /// (its outer arguments are substituted first), inside a lambda, and
+    /// where places cannot be compared: a name on record or a brace that a
+    /// macro writes, or names, braces and requirements that do not all stand
+    /// in one file.
+    fn requirement_stops(&self, s: &KeyScope) -> FxHashMap<ExprId, Span> {
+        let mut out: FxHashMap<ExprId, Option<Span>> = FxHashMap::default();
+        let mut stop = None;
         for &ev in &s.events {
             let (e, stop) = match ev {
-                ScopeEvent::SkipFrom(at) => {
-                    from = Some(at);
-                    continue;
-                }
-                ScopeEvent::RequiresStop(n, whole) => {
-                    failed = Some(n).filter(|_| whole);
+                ScopeEvent::SkipLater(at) => {
+                    stop = Some(at);
                     continue;
                 }
                 ScopeEvent::RequiresPassed(e) => (e, None),
-                ScopeEvent::Skipped(e, ..) => {
-                    let stop = from.take().zip(failed.take()).and_then(|(from, n)| {
-                        Some(Stop {
-                            at: self.requirement_begin(e, n, true)?,
-                            failed: n,
-                            from,
-                            later: self.requirement_begin(e, n + 1, true),
-                        })
-                    });
-                    (e, stop)
-                }
+                ScopeEvent::Skipped(e, ..) => (e, stop.take()),
                 _ => continue,
             };
             out.entry(e).and_modify(|x| *x = None).or_insert(stop);
         }
-        let mut out: FxHashMap<ExprId, Stop> =
+        let mut out: FxHashMap<ExprId, Span> =
             out.into_iter().filter_map(|(e, x)| Some((e, x?))).collect();
-        if out.is_empty() {
-            return out;
-        }
-        let refs = &self.ast.written_refs;
-        if s.kind != SubstKind::Satisfaction
+        if out.is_empty()
+            || s.kind != SubstKind::Satisfaction
             || self.in_enclosing_template(s.template)
             || self.in_enclosing_template(s.region_decl)
             || self.in_lambda(s.region_decl)
-            || self.region_names(s, |_, _| true).any(|x| !refs.get(x.0).range.lo.is_file())
         {
-            out.clear();
+            return FxHashMap::default();
         }
+        let refs = &self.ast.written_refs;
+        // The inclusion of a file that a place stands in: the file and
+        // where its text begins. None for text that a macro writes.
+        let home = |at: Loc| {
+            let (file, offset) = self.diags.sm().file_and_offset(at)?;
+            Some((file, at.to_raw().checked_sub(offset)?))
+        };
+        let names: Vec<Loc> =
+            self.region_names(s, |_, _| true).map(|x| refs.get(x.0).range.lo).collect();
         out.retain(|&e, stop| {
             let r = self.whole_range(e);
-            let later = stop.later.unwrap_or(r.hi);
-            [r.lo, r.hi, stop.at, stop.from, later].iter().all(|p| p.is_file())
-                && r.lo <= stop.at
-                && stop.at <= stop.from
-                && stop.from < later
-                && later <= r.hi
+            let first = home(r.lo);
+            let places = [r.hi, stop.lo, stop.hi];
+            first.is_some()
+                && places.iter().chain(&names).all(|&at| home(at) == first)
+                && r.lo <= stop.lo
+                && stop.lo < stop.hi
+                && stop.hi <= r.hi
                 && self.ast.requires_of(e).is_some_and(|q| !self.in_lambda(q.body))
         });
         out
@@ -375,17 +311,6 @@ impl Sema<'_, '_> {
         self.key_scopes.scopes[id.0 as usize].events.push(ScopeEvent::Skipped(e, reason, true));
     }
 
-    /// Whether argument `a` is a template type parameter and nothing more.
-    fn is_plain_parameter(&self, a: &TemplateArg) -> bool {
-        match a.view() {
-            ArgView::Type(t) => matches!(
-                self.ast.types.view(t.ty()),
-                TypeView::TemplateTypeParm(_) | TypeView::CanonTemplateTypeParm { .. }
-            ),
-            _ => false,
-        }
-    }
-
     /// Whether no compiler substitutes any part of a short-circuited arm `e`
     /// of the constraints of `region`. Not so for a fold in it, or a
     /// concept-id with an argument other than a plain template parameter, at
@@ -394,6 +319,13 @@ impl Sema<'_, '_> {
     /// (completed at the definition), nor under the arguments of an
     /// enclosing template (substituted before satisfaction is checked).
     fn arm_is_skipped_whole(&self, e: ExprId, template: DeclId, region: DeclId) -> bool {
+        let plain = |a: &TemplateArg| match a.view() {
+            ArgView::Type(t) => matches!(
+                self.ast.types.view(t.ty()),
+                TypeView::TemplateTypeParm(_) | TypeView::CanonTemplateTypeParm { .. }
+            ),
+            _ => false,
+        };
         if self.in_enclosing_template(template)
             || !self.ast.exprs.get(self.ignore_parens(e)).is_instantiation_dependent()
             || !self.only_dependent_names(region, self.whole_range(e))
@@ -424,9 +356,7 @@ impl Sema<'_, '_> {
                 ExprKind::CXXFoldExpr => return false,
                 ExprKind::ConceptSpecializationExpr => {
                     let args = self.ast.exprs.concept_spec_args(x);
-                    if !args.is_some_and(|l| {
-                        self.ast.types.args(l).iter().all(|a| self.is_plain_parameter(a))
-                    }) {
+                    if !args.is_some_and(|l| self.ast.types.args(l).iter().all(plain)) {
                         return false;
                     }
                     let concept = DeclId::from_raw(node.a());
@@ -639,8 +569,6 @@ impl Sema<'_, '_> {
             open.extend(self.open_deduction_entries(s, failure));
         }
         self.drop_looked_up_around(s, &mut open);
-        let stops = self.requirement_stops(s);
-        let answered = self.answered_requirements(s, &stops);
         let refs = &self.ast.written_refs;
         let mut seen: FxHashMap<WrittenRefId, Seen> = FxHashMap::default();
         let mut resolved = 0usize;
@@ -752,6 +680,7 @@ impl Sema<'_, '_> {
         let mut assigned: FxHashSet<WrittenRefId> = FxHashSet::default();
         let mut done: FxHashSet<ExprId> = FxHashSet::default();
         let mut from: Option<Loc> = None;
+        let stops = self.requirement_stops(s);
         // The requires-expressions whose places were settled by their own stop.
         let mut settled: Vec<Span> = Vec::new();
         for &ev in &s.events {
@@ -806,27 +735,25 @@ impl Sema<'_, '_> {
                 {
                     any = true;
                     let at = refs.get(w).range.lo;
-                    let is_later = stop.is_some_and(|x| x.is_later(at)) && !seen_of(w).came();
+                    let is_later = stop.is_some_and(|x| x.hi <= at) && !seen_of(w).came();
                     slot.0 = match (assigned.insert(w), is_later) {
                         (true, true) => SkipReason::LaterRequirement,
                         (true, false) => reason,
                         // Behind the stop of a requires-expression inside
                         // the requirement that failed here.
-                        (false, false)
-                            if stop.is_some() && slot.0 == SkipReason::LaterRequirement =>
-                        {
-                            continue;
-                        }
+                        (false, false) if slot.0 == SkipReason::LaterRequirement => continue,
                         (false, _) => SkipReason::Unknown,
                     };
                 }
             }
             if let Some(stop) = stop {
-                let outside = |at: Loc| !settled.iter().any(|x| x.lo <= at && at <= x.hi);
                 let has = |names: &BTreeMap<WrittenRefId, (SkipReason, bool)>, later: bool| {
                     names.keys().any(|&w| {
                         let at = refs.get(w).range.lo;
-                        within(w) && outside(at) && stop.from <= at && stop.is_later(at) == later
+                        within(w)
+                            && is_outside(&settled, at)
+                            && stop.lo <= at
+                            && (stop.hi <= at) == later
                     })
                 };
                 // A parameter without a name on record in what is left of
@@ -834,19 +761,19 @@ impl Sema<'_, '_> {
                 // no later requirement, so it is said by itself.
                 let done = self.needed_by_lookups(s, &[e], Some(range), failure);
                 for later in [false, true] {
-                    if has(&names, later) || !later && answered.contains(&e) {
+                    if has(&names, later) {
                         continue;
                     }
                     let open = |w: WrittenRefId| {
                         let at = refs.get(w).range.lo;
                         within(w)
-                            && outside(at)
-                            && stop.is_later(at) == later
+                            && is_outside(&settled, at)
+                            && (stop.hi <= at) == later
                             && (later || !done.iter().any(|d| d.lo <= at && at < d.hi))
                     };
                     let names = self.region_names(s, |_, _| true).map(|x| x.0);
                     if let Some(at) =
-                        self.parameter_behind(names.filter(|&w| open(w)), None, Some(stop.from))
+                        self.parameter_behind(names.filter(|&w| open(w)), None, Some(stop.lo))
                     {
                         any = true;
                         let word =
@@ -859,9 +786,9 @@ impl Sema<'_, '_> {
             if any {
                 continue;
             }
-            if let Some(later) = stop.filter(|_| whole).and_then(|x| x.later) {
+            if let Some(stop) = stop.filter(|_| whole) {
                 // Later requirements without a parameter.
-                operands.push(SkippedName::operand(later, SkipReason::LaterRequirement));
+                operands.push(SkippedName::operand(stop.hi, SkipReason::LaterRequirement));
             } else if whole {
                 operands.push(SkippedName::operand(range.lo, reason));
             } else {
@@ -870,7 +797,7 @@ impl Sema<'_, '_> {
                 let done = self.needed_by_lookups(s, &[e], Some(range), failure);
                 let open = |w: WrittenRefId| {
                     let at = refs.get(w).range.lo;
-                    !done.iter().any(|d| d.lo <= at && at < d.hi)
+                    is_outside(&settled, at) && !done.iter().any(|d| d.lo <= at && at < d.hi)
                 };
                 if let Some(at) = self.parameter_behind(
                     self.region_names(s, |_, _| true)
@@ -930,7 +857,8 @@ impl Sema<'_, '_> {
             .into_iter()
             .map(|(e, ordinal)| {
                 let start = self.ast.exprs.get(e).loc();
-                let at = self.requirement_begin(e, ordinal, true).unwrap_or(start);
+                let at =
+                    self.requirement(e, ordinal).map_or(start, |r| self.requirement_begin(r, true));
                 let hi = self.ast.exprs.end_loc(e).unwrap_or_else(|| self.whole_range(e).hi);
                 End { start, stop: SkipStop { at, ordinal }, hi, number: 0 }
             })
@@ -1913,6 +1841,11 @@ fn ends_a_pack(diag: DiagId) -> bool {
             | DiagId::sema_no_subscript_operator
             | DiagId::sema_no_call_operator
     )
+}
+
+/// Whether `at` stands in none of `settled`.
+fn is_outside(settled: &[Span], at: Loc) -> bool {
+    !settled.iter().any(|x| x.lo <= at && at <= x.hi)
 }
 
 /// Whether `diag` says that a call chose a deleted function.
