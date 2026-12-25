@@ -182,17 +182,10 @@ const SPEC_MISS_FRAMES: [&str; 5] =
 /// File name of the per-suite upper-bound ratchet under `tests/written_refs_census/`.
 pub(crate) const UNSWEPT_RATCHET_FILE: &str = "unswept-ratchet.txt";
 
-/// Suite name prefix for the full conformance `--written-ref-keys-sweep` in
-/// [`UNSWEPT_RATCHET_FILE`]; the suite has one section per host
-/// architecture, named by [`keys_sweep_suite`].
-pub(crate) const CONFORMANCE_KEYS_SWEEP_SUITE: &str = "conformance-keys-sweep";
-
-/// The [`UNSWEPT_RATCHET_FILE`] section holding the conformance keys
-/// sweep's suite ceilings on `arch` (`std::env::consts::ARCH`), e.g.
-/// `conformance-keys-sweep aarch64`: the counts differ by architecture.
-pub(crate) fn keys_sweep_suite(arch: &str) -> String {
-    format!("{CONFORMANCE_KEYS_SWEEP_SUITE} {arch}")
-}
+/// The conformance `--written-ref-keys-sweep` as a suite name. It has no
+/// section in [`UNSWEPT_RATCHET_FILE`] (WP-6400): its ceilings are the
+/// lines of [`KEYS_SWEEP_PER_TEST_FILE`], which a shard checks in full.
+const CONFORMANCE_KEYS_SWEEP_SUITE: &str = "conformance-keys-sweep";
 
 /// `PLACE_INCOMPLETE` reason labels tracked by the ratchet (non-proving
 /// `unswept:*` site kinds plus `unrecorded-selection`).
@@ -213,9 +206,8 @@ const RATCHETED_PLACE_INCOMPLETE_REASONS: [&str; 5] = [
 /// unswept:spec-replay = 17
 /// unrecorded-selection = 729
 /// ```
-/// The conformance keys sweep's suite is per architecture
-/// (`[conformance-keys-sweep aarch64]`, [`keys_sweep_suite`]); a bare
-/// `[conformance-keys-sweep]` is rejected.
+/// A `[conformance-keys-sweep ...]` section is rejected: that sweep's
+/// ceilings are per test ([`KeysSweepPerTest`]).
 /// Rules:
 /// - A count may only stay equal or fall; rising above the ceiling fails.
 /// - An unlisted reason with observed count > 0 fails (implicit ceiling 0).
@@ -241,11 +233,11 @@ impl UnsweptRatchet {
                 if name.is_empty() {
                     return Err(format!("unswept ratchet line {lineno}: empty suite header"));
                 }
-                if name == CONFORMANCE_KEYS_SWEEP_SUITE {
+                if name.split_whitespace().next() == Some(CONFORMANCE_KEYS_SWEEP_SUITE) {
                     return Err(format!(
-                        "unswept ratchet line {lineno}: `[{name}]` is per architecture; \
-                         name the section `[{}]`",
-                        keys_sweep_suite("<arch>")
+                        "unswept ratchet line {lineno}: the keys sweep has no suite ceilings; \
+                         remove `[{name}]` and record its tests' lines in \
+                         {KEYS_SWEEP_PER_TEST_FILE}"
                     ));
                 }
                 cur_suite = Some(name.to_owned());
@@ -308,26 +300,10 @@ impl UnsweptRatchet {
         self.suites.insert(suite.to_owned(), entry);
     }
 
-    pub(crate) fn load(root: &Path) -> Result<Self, String> {
-        let path = root.join("tests/written_refs_census").join(UNSWEPT_RATCHET_FILE);
-        let text = std::fs::read_to_string(&path)
-            .map_err(|e| format!("cannot read ratchet {}: {e}", path.display()))?;
-        Self::parse_text(&text)
-    }
-
-    pub(crate) fn check_suite(&self, suite: &str, rep: &CensusReport) -> Vec<String> {
-        self.check_suite_mode(suite, rep, true)
-    }
-
-    /// Partial-run check (for sharded or filtered sweeps): enforces `unplaced == 0`,
-    /// unlisted reason `== 0`, and observed counts `<= ceiling`, without failing
-    /// when a listed reason has count 0 in a subset of tests.
-    pub(crate) fn check_suite_partial(&self, suite: &str, rep: &CensusReport) -> Vec<String> {
-        self.check_suite_mode(suite, rep, false)
-    }
-
-    /// The checks that need no ceilings, for a suite without a section:
-    /// `unplaced == 0` and no `unswept:*` reason the harness does not know.
+    /// The checks that need no ceilings, sound for any part of a suite (the
+    /// keys sweep applies them to every run): `unplaced == 0`, no nested
+    /// attempt without an account, and no `unswept:*` reason the harness
+    /// does not know.
     pub(crate) fn check_gates_only(suite: &str, rep: &CensusReport) -> Vec<String> {
         let mut errs = Vec::new();
         Self::push_unplaced(suite, rep, &mut errs);
@@ -354,12 +330,9 @@ impl UnsweptRatchet {
         }
     }
 
-    fn check_suite_mode(
-        &self,
-        suite: &str,
-        rep: &CensusReport,
-        require_nonzero_listed: bool,
-    ) -> Vec<String> {
+    /// Checks a whole suite's totals. Never call it with a part of a suite:
+    /// a rise inside a part stays below the whole suite's ceiling.
+    pub(crate) fn check_suite(&self, suite: &str, rep: &CensusReport) -> Vec<String> {
         let mut errs = Vec::new();
         Self::push_unplaced(suite, rep, &mut errs);
         let Some(ceilings) = self.suites.get(suite) else {
@@ -379,7 +352,7 @@ impl UnsweptRatchet {
                         "{suite}: place-incomplete reason `{reason}` rose from {ceiling} to {got}"
                     ));
                 }
-            } else if require_nonzero_listed && ceiling != 0 && got == 0 {
+            } else if ceiling != 0 && got == 0 {
                 errs.push(format!(
                     "{suite}: listed place-incomplete reason `{reason}` reached 0 (ceiling was {ceiling}); remove it from {UNSWEPT_RATCHET_FILE}"
                 ));
@@ -513,8 +486,11 @@ pub(crate) fn ratcheted_counts(rep: &CensusReport) -> BTreeMap<String, u64> {
 /// - A swept test's count of a reason may only stay equal or fall.
 /// - A test or reason not listed has ceiling 0.
 /// - Listed counts are non-zero.
-/// - An unsharded, unfiltered run sweeps every listed test
-///   ([`KeysSweepPerTest::not_swept`]).
+/// - A shard sweeps every listed test it selects, and an unsharded,
+///   unfiltered run every listed test ([`KeysSweepPerTest::not_swept`]).
+///
+/// These lines are the sweep's only ceilings (WP-6400): there is no total
+/// to compare a shard's part with.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct KeysSweepPerTest {
     pub arches: BTreeMap<String, PerTestCounts>,
@@ -535,6 +511,13 @@ pub(crate) struct PerTestVerdict {
     pub paste: Vec<String>,
     /// Listed `(test, reason)` ceilings the run observed below their value.
     pub loose: usize,
+    /// By how many keys in all those ceilings are too high.
+    pub loose_keys: u64,
+    /// For each test with a loose ceiling and no rise, the canonical line
+    /// with its current counts, or, when they are all 0, the test's name
+    /// and `(remove the line: ...)`. Never capped: it is a report, not a
+    /// failure, and a part of it is no use for lowering the ceilings.
+    pub lower: Vec<String>,
 }
 
 impl KeysSweepPerTest {
@@ -657,7 +640,7 @@ impl KeysSweepPerTest {
         let mut rose_tests = 0usize;
         for (test, got) in observed {
             let listed = ceilings.get(test).unwrap_or(&none);
-            let rises_before = v.rises;
+            let (rises_before, loose_before) = (v.rises, v.loose);
             for &reason in &RATCHETED_PLACE_INCOMPLETE_REASONS {
                 let n = got.get(reason).copied().unwrap_or(0);
                 let ceiling = listed.get(reason).copied().unwrap_or(0);
@@ -671,6 +654,7 @@ impl KeysSweepPerTest {
                     }
                 } else if n < ceiling {
                     v.loose += 1;
+                    v.loose_keys += ceiling - n;
                 }
             }
             if v.rises > rises_before {
@@ -678,6 +662,12 @@ impl KeysSweepPerTest {
                 if v.paste.len() < PER_TEST_ERRS_SHOWN {
                     v.paste.push(Self::format_line(test, got));
                 }
+            } else if v.loose > loose_before {
+                v.lower.push(if got.values().all(|&n| n == 0) {
+                    format!("{test} (remove the line: every count is 0)")
+                } else {
+                    Self::format_line(test, got)
+                });
             }
         }
         if v.rises > v.errs.len() {
@@ -695,21 +685,24 @@ impl KeysSweepPerTest {
     /// The tests listed in `arch`'s section that a run did not sweep (not
     /// in `swept`), one error line each (capped at [`PER_TEST_ERRS_SHOWN`],
     /// then a summary line). `selected` maps every test the run selected
-    /// to its outcome (e.g. `SKIP (requires ...)`); a listed test it lacks
-    /// is no longer selected or no longer exists. Only an unsharded,
-    /// unfiltered run, which selects every test, applies this check.
+    /// to its outcome (e.g. `SKIP (requires ...)`). With `full` (an
+    /// unsharded, unfiltered run, which selects every test) a listed test
+    /// `selected` lacks no longer exists and is reported; without it (a
+    /// shard) such a test is another shard's and is left out.
     pub(crate) fn not_swept(
         &self,
         arch: &str,
         swept: &PerTestCounts,
         selected: &BTreeMap<String, String>,
+        full: bool,
     ) -> Vec<String> {
         let Some(listed) = self.arches.get(arch) else {
             return Vec::new();
         };
         let mut errs = Vec::new();
         let mut missing = 0usize;
-        for test in listed.keys().filter(|t| !swept.contains_key(*t)) {
+        let missed = |t: &&String| !swept.contains_key(*t) && (full || selected.contains_key(*t));
+        for test in listed.keys().filter(missed) {
             missing += 1;
             if errs.len() == PER_TEST_ERRS_SHOWN {
                 continue;
@@ -753,46 +746,72 @@ impl KeysSweepPerTest {
     }
 }
 
-/// What [`record_keys_sweep`] did.
+/// The header sets a compiler reads and the GCC a sweep was given, as far
+/// as they decide a test's counts. `None` is a set that was not found.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct KeysSweepRecord {
-    /// The listed tests a full run did not sweep ([`KeysSweepPerTest::not_swept`]
-    /// after the update); empty on a partial run.
-    pub not_swept: Vec<String>,
-    /// Whether `arch`'s suite ceilings were rewritten.
-    pub suite_written: bool,
+pub(crate) struct SweepHeaders {
+    /// `_LIBCPP_VERSION` under `-stdlib=libc++`.
+    pub libcxx: Option<u64>,
+    /// `_GLIBCXX_RELEASE` under `-stdlib=libstdc++`.
+    pub libstdcxx: Option<u64>,
+    /// The `KILN_GCC` of `%{gcc_toolchain}`, by its `--version` line.
+    pub gcc: Option<String>,
 }
 
-/// `--update` with the keys sweep (WP-4965): records the swept tests'
-/// counts (`observed`) as `arch`'s per-test ceilings. A full run
-/// (unsharded, unfiltered, whole `tests/conformance`) also drops the lines
-/// of listed tests it did not select (gone); a listed test it selected but
-/// did not sweep keeps its line unchanged. Only a full run without
-/// failures that swept every listed test rewrites `arch`'s suite ceilings
-/// from `rep`: a missed test's counts are absent from `rep`, and recording
-/// that total would lower the ceilings below the suite's real count.
-#[allow(clippy::too_many_arguments, reason = "the run's facts, all needed for the decision")]
-pub(crate) fn record_keys_sweep(
-    per_test: &mut KeysSweepPerTest,
-    suites: &mut UnsweptRatchet,
-    arch: &str,
-    observed: &PerTestCounts,
-    selected: &BTreeMap<String, String>,
-    full: bool,
-    has_failures: bool,
-    rep: &CensusReport,
-) -> KeysSweepRecord {
-    per_test.update(arch, observed, |t| full && !selected.contains_key(t));
-    let mut out = KeysSweepRecord::default();
-    if !full {
-        return out;
+impl SweepHeaders {
+    /// Asks `compiler` for the two libraries (one `-E` each).
+    pub(crate) fn of(compiler: &Path, gcc: Option<&str>) -> Self {
+        let dir = std::env::temp_dir().join(format!("xtask-sweep-headers-{}", std::process::id()));
+        let probe = |stdlib: &str, name: &str| -> Option<u64> {
+            std::fs::create_dir_all(&dir).ok()?;
+            let src = dir.join("probe.cpp");
+            std::fs::write(&src, format!("#include <version>\nKILN_SWEEP_PROBE {name}\n")).ok()?;
+            let out = Command::new(compiler).args([stdlib, "-E", "-P"]).arg(&src).output().ok()?;
+            Self::probe_value(&String::from_utf8_lossy(&out.stdout))
+        };
+        let found = Self {
+            libcxx: probe("-stdlib=libc++", "_LIBCPP_VERSION"),
+            libstdcxx: probe("-stdlib=libstdc++", "_GLIBCXX_RELEASE"),
+            gcc: gcc.map(str::to_owned),
+        };
+        let _ = std::fs::remove_dir_all(&dir);
+        found
     }
-    out.not_swept = per_test.not_swept(arch, observed, selected);
-    if !has_failures && out.not_swept.is_empty() {
-        suites.update_suite(&keys_sweep_suite(arch), rep);
-        out.suite_written = true;
+
+    /// The number after `KILN_SWEEP_PROBE` in preprocessed output.
+    fn probe_value(out: &str) -> Option<u64> {
+        out.lines().find_map(|l| l.trim().strip_prefix("KILN_SWEEP_PROBE "))?.trim().parse().ok()
     }
-    out
+
+    /// One line per header set that is not the one the ceilings were
+    /// recorded with (CI's: libc++ 19, libstdc++ 14, GCC 16.1), naming what
+    /// is missing; a failure on such a host says nothing about the change.
+    pub(crate) fn missing(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        let found = |v: Option<String>| v.unwrap_or_else(|| "none".to_owned());
+        if self.libcxx.map(|v| v / 10000) != Some(19) {
+            out.push(format!(
+                "missing header set: libc++ 19 (libc++-19-dev), read by `-stdlib=libc++` and \
+                 `import std` tests; found: {}",
+                found(self.libcxx.map(|v| format!("libc++ {}", v / 10000)))
+            ));
+        }
+        if self.libstdcxx != Some(14) {
+            out.push(format!(
+                "missing header set: libstdc++ 14 (libstdc++-14-dev), read by tests without \
+                 `-stdlib`; found: {}",
+                found(self.libstdcxx.map(|v| format!("libstdc++ {v}")))
+            ));
+        }
+        if !self.gcc.as_ref().is_some_and(|v| v.contains(" 16.1.")) {
+            out.push(format!(
+                "missing header set: GCC 16.1's libstdc++ (KILN_GCC), read by \
+                 `%{{gcc_toolchain}}` tests; found: {}",
+                found(self.gcc.clone())
+            ));
+        }
+        out
+    }
 }
 
 impl CensusReport {
@@ -3150,14 +3169,12 @@ census-spec-miss count=2 frame=keyless-frame template=llvm::Bar
         assert_eq!(perrs.len(), 1);
         assert!(perrs[0].contains("unplaced"));
 
-        // Listed kind reaching 0 fails full check (must be removed from ratchet)
-        // while partial (sharded/filtered) check allows 0.
+        // Listed kind reaching 0 fails (must be removed from ratchet).
         let mut reached_zero = rep.clone();
         reached_zero.place_incomplete_by_reason.remove("unswept:hook");
         let zerrs = parsed.check_suite("libstdcxx-cxx23", &reached_zero);
         assert_eq!(zerrs.len(), 1);
         assert!(zerrs[0].contains("unswept:hook") && zerrs[0].contains("reached 0"));
-        assert!(parsed.check_suite_partial("libstdcxx-cxx23", &reached_zero).is_empty());
 
         // Zero entry in ratchet file is rejected on parse.
         let zero_err = UnsweptRatchet::parse_text("[libstdcxx-cxx23]\nunswept:hook = 0\n")
@@ -3173,10 +3190,9 @@ census-spec-miss count=2 frame=keyless-frame template=llvm::Bar
     }
 
     /// WP-4965: twelve conformance tests swept in six round-robin shards, as
-    /// hosted CI runs them. A +1 in one kind of one test passes the suite
-    /// ceiling's partial check in every shard (no shard reaches the whole
-    /// suite's ceiling), but fails the per-test check in exactly the shard
-    /// that runs the test; the unsharded run fails it too.
+    /// hosted CI runs them. A +1 in one kind of one test fails the per-test
+    /// check in exactly the shard that runs the test; the unsharded run
+    /// fails it too. The shards together check every test once.
     #[test]
     fn keys_sweep_per_test_catches_a_rise_in_any_one_shard() {
         let names: Vec<String> =
@@ -3199,28 +3215,11 @@ census-spec-miss count=2 frame=keyless-frame template=llvm::Bar
         assert!(!text.contains("const-eval"), "only ratcheted reasons are recorded:\n{text}");
         assert!(!text.contains("t00.cpp unrecorded-selection=10 unswept"), "zeros are omitted");
         let ratchet = KeysSweepPerTest::parse_text(&text).expect("round-trip");
-        let mut suite = UnsweptRatchet::default();
-        let mut total = CensusReport::default();
-        for c in baseline.values() {
-            for (r, n) in c {
-                *total.place_incomplete_by_reason.entry(r.clone()).or_default() += n;
-            }
-        }
-        suite.update_suite(&keys_sweep_suite("aarch64"), &total);
 
         let shard_of = |counts: &PerTestCounts, k: usize| -> PerTestCounts {
             let shard = crate::test::Shard { index: k, count: 6 };
             let names: Vec<&String> = counts.keys().collect();
             shard.select(names).into_iter().map(|n| (n.clone(), counts[n].clone())).collect()
-        };
-        let suite_partial = |counts: &PerTestCounts| {
-            let mut rep = CensusReport::default();
-            for c in counts.values() {
-                for (r, n) in c {
-                    *rep.place_incomplete_by_reason.entry(r.clone()).or_default() += n;
-                }
-            }
-            suite.check_suite_partial(&keys_sweep_suite("aarch64"), &rep)
         };
         for k in 1..=6 {
             let v = ratchet.check("aarch64", &shard_of(&baseline, k)).expect("section");
@@ -3235,12 +3234,6 @@ census-spec-miss count=2 frame=keyless-frame template=llvm::Bar
                 let mut failing = Vec::new();
                 for k in 1..=6 {
                     let shard = shard_of(&rose, k);
-                    // The suite ceiling alone never sees a +1 of a listed
-                    // kind in one shard; an unlisted kind (`unswept:hook`
-                    // here) it catches through the unlisted-kind gate.
-                    let partial = suite_partial(&shard);
-                    let unlisted = reason == "unswept:hook" && k == victim % 6 + 1;
-                    assert_eq!(partial.is_empty(), !unlisted, "{reason} shard {k}: {partial:?}");
                     let v = ratchet.check("aarch64", &shard).expect("section");
                     if !v.errs.is_empty() {
                         assert_eq!(v.rises, 1);
@@ -3255,11 +3248,23 @@ census-spec-miss count=2 frame=keyless-frame template=llvm::Bar
             }
         }
 
-        // A fall passes (and is counted as loose); a new test with counts fails.
+        // A fall passes and is reported with the line to lower (WP-6400);
+        // a test whose counts are all gone loses its line. A new test with
+        // counts fails.
         let mut fell = baseline.clone();
         fell.get_mut(&names[3]).unwrap().insert("unrecorded-selection".to_owned(), 1);
+        fell.get_mut(&names[4]).unwrap().clear();
         let v = ratchet.check("aarch64", &fell).expect("section");
-        assert_eq!((v.rises, v.loose), (0, 1));
+        assert_eq!((v.rises, v.loose, v.loose_keys), (0, 2, 12 + 14));
+        assert!(v.errs.is_empty() && v.paste.is_empty());
+        assert_eq!(
+            v.lower,
+            vec![
+                "tests/conformance/d/t03.cpp unswept:spec-replay=1 unrecorded-selection=1"
+                    .to_owned(),
+                "tests/conformance/d/t04.cpp (remove the line: every count is 0)".to_owned(),
+            ]
+        );
         let mut new_test = PerTestCounts::new();
         new_test.insert(
             "tests/conformance/d/new.cpp".to_owned(),
@@ -3355,206 +3360,89 @@ census-spec-miss count=2 frame=keyless-frame template=llvm::Bar
         );
     }
 
-    /// The committed per-test file parses, has the aarch64 section CI's
-    /// aarch64 lane checks, and is in `--update`'s canonical form.
+    /// The committed per-test file parses, has a section for both CI
+    /// architectures (WP-6400: without one, that lane checks nothing), names
+    /// only tests that exist, and is in `--update`'s canonical form.
     #[test]
     fn committed_keys_sweep_per_test_file_is_canonical() {
-        let path = KeysSweepPerTest::path(&repo_root());
+        let root = repo_root();
+        let path = KeysSweepPerTest::path(&root);
         let text = std::fs::read_to_string(&path).expect("read per-test ratchet");
         let parsed = KeysSweepPerTest::parse_text(&text).expect("parse per-test ratchet");
-        assert!(parsed.arches.get("aarch64").is_some_and(|t| !t.is_empty()));
-        assert_eq!(parsed.format_text(), text, "{} is not in canonical form", path.display());
-        // Both CI architectures have suite ceilings for the keys sweep.
-        let suites = UnsweptRatchet::load(&repo_root()).expect("load suite ratchet");
         for arch in ["aarch64", "x86_64"] {
-            let suite = keys_sweep_suite(arch);
-            assert!(
-                suites.suites.get(&suite).is_some_and(|c| !c.is_empty()),
-                "{UNSWEPT_RATCHET_FILE} has no [{suite}] section"
-            );
+            let tests = parsed.arches.get(arch).unwrap_or_else(|| panic!("no [{arch}] section"));
+            assert!(!tests.is_empty(), "[{arch}] is empty");
+            // A shard cannot see that a listed test is gone.
+            for test in tests.keys() {
+                assert!(root.join(test).is_file(), "[{arch}] lists {test}, which does not exist");
+            }
         }
+        assert_eq!(parsed.format_text(), text, "{} is not in canonical form", path.display());
     }
 
-    /// WP-4965 F1: the keys sweep's suite ceilings are per architecture. A
-    /// whole-suite `x86_64` total above `aarch64`'s ceilings passes against its
-    /// own section and fails against aarch64's; a bare
-    /// `[conformance-keys-sweep]` is rejected; a suite without a section
-    /// still gets the ceiling-free gates.
+    /// WP-6400: the keys sweep has no suite ceilings. A section for it, bare
+    /// or per architecture, is rejected and names the file that holds its
+    /// ceilings, so a merge cannot bring one back that nothing checks; the
+    /// gates without a ceiling still apply to any part of the sweep.
     #[test]
-    fn keys_sweep_suite_ceilings_are_per_arch() {
-        let text = "[conformance-keys-sweep aarch64]\n\
-                    unswept:spec-replay = 428\n\
-                    unswept:hook = 2\n\
-                    unrecorded-selection = 50161\n\
-                    \n\
-                    [conformance-keys-sweep x86_64]\n\
-                    unswept:spec-replay = 427\n\
-                    unswept:hook = 3\n\
-                    unrecorded-selection = 50622\n\
-                    \n\
-                    [libcxx-cxx20]\n\
-                    unrecorded-selection = 276\n";
-        let ratchet = UnsweptRatchet::parse_text(text).expect("parse");
-        let mut x86 = CensusReport::default();
-        x86.ingest(
-            "census-place-incomplete unswept:spec-replay 427\n\
-             census-place-incomplete unswept:hook 3\n\
-             census-place-incomplete unrecorded-selection 50622\n",
-        );
-        assert!(ratchet.check_suite(&keys_sweep_suite("x86_64"), &x86).is_empty());
-        let on_arm = ratchet.check_suite(&keys_sweep_suite("aarch64"), &x86);
-        assert_eq!(on_arm.len(), 2, "{on_arm:?}");
-        assert!(
-            on_arm.iter().any(|e| e.contains("`unrecorded-selection` rose from 50161 to 50622"))
-        );
-        assert!(on_arm.iter().any(|e| e.contains("`unswept:hook` rose from 2 to 3")));
-        // A +1 over x86_64's own ceiling fails there.
-        let mut x86_up = x86.clone();
-        *x86_up.place_incomplete_by_reason.get_mut("unswept:hook").expect("hook") += 1;
-        assert_eq!(ratchet.check_suite(&keys_sweep_suite("x86_64"), &x86_up).len(), 1);
-        // The canonical form keeps the per-arch sections.
-        let round = UnsweptRatchet::parse_text(&ratchet.format_text()).expect("round-trip");
-        assert_eq!(round, ratchet);
-        assert!(ratchet.format_text().contains("[conformance-keys-sweep x86_64]\n"));
+    fn keys_sweep_has_no_suite_ceilings() {
+        for name in ["conformance-keys-sweep", "conformance-keys-sweep x86_64"] {
+            let e = UnsweptRatchet::parse_text(&format!("[{name}]\nunswept:hook = 2\n"))
+                .expect_err("a keys-sweep section is rejected");
+            assert!(
+                e.contains(&format!("[{name}]")) && e.contains(KEYS_SWEEP_PER_TEST_FILE),
+                "{e}"
+            );
+        }
+        let path = repo_root().join("tests/written_refs_census").join(UNSWEPT_RATCHET_FILE);
+        let text = std::fs::read_to_string(&path).expect("read suite ratchet");
+        let suites = UnsweptRatchet::parse_text(&text).expect("the committed file has none");
+        assert!(suites.suites.contains_key("conformance-written-refs"));
 
-        let bare = UnsweptRatchet::parse_text("[conformance-keys-sweep]\nunswept:hook = 2\n")
-            .expect_err("a bare keys-sweep section is rejected");
-        assert!(bare.contains("[conformance-keys-sweep <arch>]"), "{bare}");
-
-        // No section (another architecture): only the gates apply.
-        let riscv = keys_sweep_suite("riscv64");
-        assert!(!ratchet.suites.contains_key(&riscv));
-        assert!(UnsweptRatchet::check_gates_only(&riscv, &x86).is_empty());
+        let mut good = CensusReport::default();
+        good.ingest("census-place-incomplete unrecorded-selection 50622\n");
+        assert!(UnsweptRatchet::check_gates_only("sweep", &good).is_empty());
         let mut bad = CensusReport::default();
         bad.ingest(
             "census-place-incomplete unplaced 1\n\
              census-place-incomplete unswept:mystery 2\n",
         );
-        let gates = UnsweptRatchet::check_gates_only(&riscv, &bad);
+        let gates = UnsweptRatchet::check_gates_only("sweep", &bad);
         assert_eq!(gates.len(), 2, "{gates:?}");
         assert!(gates[0].contains("1 `unplaced` key(s)"));
         assert!(gates[1].contains("unknown unswept reason `unswept:mystery`"));
     }
 
-    /// WP-4965: `--update` on a full run that missed a listed test keeps
-    /// that test's line as it is, drops only the tests that are gone, and
-    /// leaves the suite ceilings alone (the run's total lacks the missed
-    /// test's counts); a full run that swept every listed test, without
-    /// failures, rewrites only the host's suite section.
+    /// WP-6400: a failure on a host without CI's headers names each header
+    /// set that is missing and what was found instead; with CI's three sets
+    /// it names nothing.
     #[test]
-    fn keys_sweep_update_never_records_a_partial_total() {
-        let per_test = KeysSweepPerTest::parse_text(
-            "[aarch64]\n\
-             tests/conformance/a.cpp unswept:hook=1\n\
-             tests/conformance/b.cpp unswept:spec-replay=2\n\
-             tests/conformance/gone.cpp unrecorded-selection=5\n",
-        )
-        .expect("parse");
-        let suites = UnsweptRatchet::parse_text(
-            "[conformance-keys-sweep aarch64]\n\
-             unswept:spec-replay = 2\n\
-             unswept:hook = 1\n\
-             unrecorded-selection = 5\n\
-             \n\
-             [conformance-keys-sweep x86_64]\n\
-             unrecorded-selection = 9\n",
-        )
-        .expect("parse");
-        let a = "tests/conformance/a.cpp".to_owned();
-        let b = "tests/conformance/b.cpp".to_owned();
-        let selected: BTreeMap<String, String> = [
-            (a.clone(), "PASS".to_owned()),
-            (b.clone(), "SKIP (requires %{gcc_toolchain})".to_owned()),
-        ]
-        .into();
-        // Only a was swept; its unrecorded-selection count is new.
-        let mut observed = PerTestCounts::new();
-        observed.insert(
-            a.clone(),
-            census_of(
-                "census-place-incomplete unswept:hook 1\n\
-                 census-place-incomplete unrecorded-selection 3\n",
-            ),
-        );
-        let total = |counts: &PerTestCounts| {
-            let mut rep = CensusReport::default();
-            for c in counts.values() {
-                for (r, n) in c {
-                    *rep.place_incomplete_by_reason.entry(r.clone()).or_default() += n;
-                }
-            }
-            rep
+    fn sweep_headers_name_the_missing_set() {
+        let ci = SweepHeaders {
+            libcxx: Some(190_107),
+            libstdcxx: Some(14),
+            gcc: Some("g++ (GCC) 16.1.0".to_owned()),
         };
+        assert!(ci.missing().is_empty(), "{:?}", ci.missing());
+        let libcxx = SweepHeaders { libcxx: Some(220_108), ..ci.clone() }.missing();
+        assert_eq!(libcxx.len(), 1);
+        assert!(libcxx[0].contains("missing header set: libc++ 19"), "{libcxx:?}");
+        assert!(libcxx[0].ends_with("found: libc++ 22"), "{libcxx:?}");
+        let gcc = SweepHeaders { gcc: Some("g++ (Debian) 15.2.0".to_owned()), ..ci }.missing();
+        assert_eq!(gcc.len(), 1);
+        assert!(gcc[0].contains("GCC 16.1's libstdc++ (KILN_GCC)"), "{gcc:?}");
+        let none = SweepHeaders::default().missing();
+        assert_eq!(none.len(), 3);
+        assert!(none.iter().all(|l| l.ends_with("found: none")), "{none:?}");
 
-        let (mut t, mut s) = (per_test.clone(), suites.clone());
-        let rec = record_keys_sweep(
-            &mut t,
-            &mut s,
-            "aarch64",
-            &observed,
-            &selected,
-            true,
-            false,
-            &total(&observed),
-        );
-        assert!(!rec.suite_written);
-        assert_eq!(rec.not_swept.len(), 1, "{:?}", rec.not_swept);
-        assert!(rec.not_swept[0].starts_with("tests/conformance/b.cpp: listed in"));
-        assert_eq!(s, suites, "suite ceilings untouched");
-        let lines = &t.arches["aarch64"];
-        assert_eq!(lines.keys().collect::<Vec<_>>(), vec![&a, &b], "gone.cpp pruned");
-        assert_eq!(lines[&b], per_test.arches["aarch64"][&b], "b's line kept as it was");
-        assert_eq!(lines[&a]["unrecorded-selection"], 3);
-
-        // With failures and everything swept: still no suite rewrite.
-        let mut all = observed.clone();
-        all.insert(b.clone(), census_of("census-place-incomplete unswept:spec-replay 1\n"));
-        let (mut t, mut s) = (per_test.clone(), suites.clone());
-        let rec =
-            record_keys_sweep(&mut t, &mut s, "aarch64", &all, &selected, true, true, &total(&all));
-        assert!(rec.not_swept.is_empty() && !rec.suite_written);
-        assert_eq!(s, suites);
-
-        // Every listed test swept, no failures: the host's section only.
-        let (mut t, mut s) = (per_test.clone(), suites.clone());
-        let rec = record_keys_sweep(
-            &mut t,
-            &mut s,
-            "aarch64",
-            &all,
-            &selected,
-            true,
-            false,
-            &total(&all),
-        );
-        assert!(rec.not_swept.is_empty() && rec.suite_written);
-        let arm = &s.suites[&keys_sweep_suite("aarch64")];
-        assert_eq!(
-            arm.iter().map(|(r, n)| (r.as_str(), *n)).collect::<Vec<_>>(),
-            vec![("unrecorded-selection", 3), ("unswept:hook", 1), ("unswept:spec-replay", 1)]
-        );
-        let x86 = keys_sweep_suite("x86_64");
-        assert_eq!(s.suites[&x86], suites.suites[&x86]);
-
-        // A partial run prunes nothing and never writes the suite.
-        let (mut t, mut s) = (per_test.clone(), suites.clone());
-        let rec = record_keys_sweep(
-            &mut t,
-            &mut s,
-            "aarch64",
-            &observed,
-            &selected,
-            false,
-            false,
-            &total(&observed),
-        );
-        assert!(rec.not_swept.is_empty() && !rec.suite_written);
-        assert_eq!(s, suites);
-        assert_eq!(t.arches["aarch64"].len(), 3);
+        assert_eq!(SweepHeaders::probe_value("\nKILN_SWEEP_PROBE 190107\n"), Some(190_107));
+        assert_eq!(SweepHeaders::probe_value("KILN_SWEEP_PROBE _LIBCPP_VERSION\n"), None);
     }
 
     /// WP-4965 F2: an unsharded, unfiltered run must sweep every test the
-    /// host architecture's section lists. A listed test the run selected
+    /// host architecture's section lists; a shard every listed test it
+    /// selected, and a test of another shard is not reported (WP-6400). A
+    /// listed test the run selected
     /// but did not sweep is reported with its outcome, one it did not
     /// select as gone; an architecture without a section has nothing to
     /// miss; the list is capped.
@@ -3576,11 +3464,11 @@ census-spec-miss count=2 frame=keyless-frame template=llvm::Bar
             .map(|t| (t.clone(), "PASS".to_owned()))
             .chain([("tests/conformance/new.cpp".to_owned(), "PASS".to_owned())])
             .collect();
-        assert!(ratchet.not_swept("aarch64", &swept_all, &selected).is_empty());
+        assert!(ratchet.not_swept("aarch64", &swept_all, &selected, true).is_empty());
         // A test swept with all-zero counts is swept (it may also be new).
         let mut swept_more = swept_all.clone();
         swept_more.insert("tests/conformance/new.cpp".to_owned(), BTreeMap::new());
-        assert!(ratchet.not_swept("aarch64", &swept_more, &selected).is_empty());
+        assert!(ratchet.not_swept("aarch64", &swept_more, &selected, true).is_empty());
 
         // b skipped (a tool is missing), c no longer selected.
         let swept: PerTestCounts = swept_all
@@ -3594,7 +3482,7 @@ census-spec-miss count=2 frame=keyless-frame template=llvm::Bar
             "tests/conformance/b.cpp".to_owned(),
             "SKIP (requires %{gcc_toolchain})".to_owned(),
         );
-        let errs = ratchet.not_swept("aarch64", &swept, &selected);
+        let errs = ratchet.not_swept("aarch64", &swept, &selected, true);
         assert_eq!(errs.len(), 2, "{errs:?}");
         assert_eq!(
             errs[0],
@@ -3603,10 +3491,15 @@ census-spec-miss count=2 frame=keyless-frame template=llvm::Bar
         );
         assert!(errs[1].starts_with("tests/conformance/c.cpp: listed in"), "{}", errs[1]);
         assert!(errs[1].contains("not selected"), "{}", errs[1]);
+        // The same results in a shard: b, which it selected, is reported;
+        // c is not in its part.
+        let errs = ratchet.not_swept("aarch64", &swept, &selected, false);
+        assert_eq!(errs.len(), 1, "{errs:?}");
+        assert!(errs[0].starts_with("tests/conformance/b.cpp: listed in"), "{}", errs[0]);
         // Nothing swept at all: every listed test is reported.
-        assert_eq!(ratchet.not_swept("aarch64", &PerTestCounts::new(), &selected).len(), 3);
+        assert_eq!(ratchet.not_swept("aarch64", &PerTestCounts::new(), &selected, true).len(), 3);
         // No section for the host: nothing to check.
-        assert!(ratchet.not_swept("x86_64", &PerTestCounts::new(), &selected).is_empty());
+        assert!(ratchet.not_swept("x86_64", &PerTestCounts::new(), &selected, true).is_empty());
 
         // Capped at PER_TEST_ERRS_SHOWN lines plus a summary.
         let mut many = KeysSweepPerTest::default();
@@ -3619,7 +3512,7 @@ census-spec-miss count=2 frame=keyless-frame template=llvm::Bar
             })
             .collect();
         many.update("aarch64", &listed, |_| true);
-        let errs = many.not_swept("aarch64", &PerTestCounts::new(), &BTreeMap::new());
+        let errs = many.not_swept("aarch64", &PerTestCounts::new(), &BTreeMap::new(), true);
         assert_eq!(errs.len(), PER_TEST_ERRS_SHOWN + 1);
         assert_eq!(errs.last().expect("summary"), "... and 5 more listed test(s) not swept");
     }

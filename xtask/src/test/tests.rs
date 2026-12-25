@@ -1469,6 +1469,124 @@ t.cpp:1:18: note: implicitly declared private here
     assert!(runner::keys_sweep_diag_diff(one_err, other_loc, false, false).is_some());
 }
 
+/// WP-6400: the command's keys-sweep check over a shard, a filtered run and
+/// the full run. The per-test lines are the only ceilings, so a shard fails
+/// on a rise in one test, on a swept test without a line, and on a listed
+/// test it selected but did not sweep, each with what to paste or what is
+/// missing; its small total is compared with nothing. A loose ceiling is
+/// printed with its line and fails nothing.
+#[test]
+fn keys_sweep_ratchet_checks_each_shard_in_full() {
+    use crate::written_refs::{CensusReport, KeysSweepPerTest, PerTestCounts, SweepHeaders};
+    const REASON: &str = "unrecorded-selection";
+    let arch = std::env::consts::ARCH;
+    let root = std::env::temp_dir().join(format!("xtask-keys-ratchet-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("tests/conformance")).unwrap();
+    std::fs::create_dir_all(root.join("tests/written_refs_census")).unwrap();
+    let line = |t: &str, n: u64| format!("tests/conformance/{t}.cpp {REASON}={n}\n");
+    let file = format!("[{arch}]\n{}{}{}", line("a", 500), line("b", 5), line("z", 7));
+    std::fs::write(KeysSweepPerTest::path(&root), file).unwrap();
+
+    let shard = Options {
+        shard: Some(Shard { index: 1, count: 6 }),
+        paths: vec![root.join("tests/conformance")],
+        ..Options::default()
+    };
+    let filtered = Options { shard: None, filter: Some("a".to_owned()), ..shard.clone() };
+    let full = Options { shard: None, ..shard.clone() };
+    let result = |t: &str, status| TestResult {
+        name: format!("tests/conformance/{t}.cpp"),
+        status,
+        reason: (status == Status::Skip).then(|| "needs GCC's libstdc++".to_owned()),
+        details: String::new(),
+        log: Vec::new(),
+        updated: false,
+        advisory: None,
+        gcc_compared: false,
+        host_retry: None,
+        elapsed: Duration::ZERO,
+    };
+    // `(test, count)` of the swept tests, the skipped tests, CI's headers?
+    let run = |opts: &Options, swept: &[(&str, u64)], skipped: &[&str], ci: bool| {
+        let mut rep = CensusReport { files: swept.len() as u64, ..CensusReport::default() };
+        let mut counts = PerTestCounts::new();
+        let mut results: Vec<TestResult> =
+            skipped.iter().map(|t| result(t, Status::Skip)).collect();
+        for (t, n) in swept {
+            *rep.place_incomplete_by_reason.entry(REASON.to_owned()).or_default() += n;
+            let of_test = if *n == 0 { None } else { Some((REASON.to_owned(), *n)) };
+            counts.insert(format!("tests/conformance/{t}.cpp"), of_test.into_iter().collect());
+            results.push(result(t, Status::Pass));
+        }
+        let headers = || SweepHeaders {
+            libcxx: Some(if ci { 190_107 } else { 220_108 }),
+            libstdcxx: Some(14),
+            gcc: Some("g++ (GCC) 16.1.0".to_owned()),
+        };
+        let mut text = String::new();
+        let errs = keys_sweep_ratchet(&root, opts, &results, &rep, &counts, &headers, &mut text);
+        (errs, text)
+    };
+
+    // At the ceilings; z is another shard's and is not asked for.
+    let (errs, text) = run(&shard, &[("a", 500), ("b", 5)], &[], true);
+    assert!(errs.is_empty(), "{errs:?}");
+    assert!(text.contains("2 test(s) checked, 0 rise(s), 0 ceiling(s)"), "{text}");
+    assert!(!text.contains("can be lowered"), "{text}");
+
+    // One key more in one test fails its shard, though the shard's total is
+    // below the suite's.
+    let (errs, _) = run(&shard, &[("a", 400), ("b", 6)], &[], true);
+    assert!(errs.iter().any(|e| e.contains("tests/conformance/b.cpp")), "{errs:?}");
+    assert_eq!(errs.last().unwrap(), line("b", 6).trim_end());
+    assert!(!errs.iter().any(|e| e.contains("missing header set")), "{errs:?}");
+    // The same on a host with libc++ 22 says which headers are missing.
+    let (errs, _) = run(&shard, &[("a", 400), ("b", 6)], &[], false);
+    assert!(errs.last().unwrap().starts_with("missing header set: libc++ 19"), "{errs:?}");
+
+    // Swept without a line: fails with the line to paste, in any run.
+    for opts in [&shard, &filtered] {
+        let (errs, _) = run(opts, &[("a", 500), ("new", 1)], &[], true);
+        assert!(
+            errs.contains(&format!(
+                "add to [{arch}] in tests/written_refs_census/keys-sweep-per-test.txt:"
+            )),
+            "{errs:?}"
+        );
+        assert_eq!(errs.last().unwrap(), line("new", 1).trim_end());
+    }
+
+    // Listed, selected, not swept: the shard fails, a filtered run does not.
+    let (errs, _) = run(&shard, &[("a", 500)], &["b"], true);
+    assert_eq!(errs.len(), 2, "{errs:?}");
+    assert!(errs[0].contains("tests/conformance/b.cpp") && errs[0].contains("SKIP"), "{errs:?}");
+    assert!(run(&filtered, &[("a", 500)], &["b"], true).0.is_empty());
+    // Also when the shard swept nothing at all.
+    assert_eq!(run(&shard, &[], &["a", "b"], true).0.len(), 3);
+    // The full run also misses z, which it did not select.
+    let (errs, _) = run(&full, &[("a", 500), ("b", 5)], &[], true);
+    assert!(errs[0].contains("tests/conformance/z.cpp"), "{errs:?}");
+
+    // Below a ceiling: printed with the line to paste, no failure.
+    let (errs, text) = run(&shard, &[("a", 460), ("b", 0)], &[], true);
+    assert!(errs.is_empty(), "{errs:?}");
+    assert!(text.contains("2 ceiling(s) above the count, by 45 key(s) in all"), "{text}");
+    assert!(text.contains(&line("a", 460)), "{text}");
+    assert!(text.contains("tests/conformance/b.cpp (remove the line"), "{text}");
+
+    // A full `--update` lowers a, drops z, which is gone, and keeps the line
+    // of b, which it selected but did not sweep; for b it still fails.
+    let update = Options { update: true, ..full };
+    let (errs, _) = run(&update, &[("a", 460)], &["b"], true);
+    assert_eq!(errs.len(), 2, "{errs:?}");
+    assert!(errs[0].contains("tests/conformance/b.cpp"), "{errs:?}");
+    let written = std::fs::read_to_string(KeysSweepPerTest::path(&root)).unwrap();
+    let section = written.split_once(&format!("[{arch}]\n")).unwrap().1;
+    assert_eq!(section, format!("{}{}", line("a", 460), line("b", 5)));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// WP-4834: `--written-ref-keys-sweep` compares full diagnostics on well-formed
 /// tests (compile-ok, run, ir), so a keys-on-only warning fails the sweep.
 #[cfg(unix)]
