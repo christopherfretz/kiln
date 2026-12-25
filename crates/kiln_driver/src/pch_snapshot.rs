@@ -848,6 +848,12 @@ const DEFAULTED_CMP_LOOKUP_POLICY: &str = "1";
 const BEFRIENDED_MEMBERS: &str = "befriended member functions";
 const BEFRIENDED_MEMBERS_POLICY: &str = "1";
 
+/// The producer kept the qualifier of a destructor name (`x.N::B::~B()`) and
+/// looked a member access's qualifier up in the object's class at the
+/// instantiation (WP-5792). The layout is that of a producer that did not.
+const MEMBER_QUALIFIER_LOOKUP: &str = "member qualifier lookup";
+const MEMBER_QUALIFIER_LOOKUP_POLICY: &str = "1";
+
 /// Whether the producer recorded odr-use records (spec/ast.md §29.6.11):
 /// their version, or "off". A consumer that records refuses a snapshot
 /// without them; one that does not accepts either.
@@ -923,8 +929,8 @@ const COMPLETION_PLACES: &str = "written-reference completion places";
 const COMPLETION_PLACES_OMITTED: &str = "omitted for testing";
 
 /// The last components of [`identity_and_list`]'s C++ part: what the
-/// producer recorded for routes, facts, operands, spellings and the places
-/// of a key.
+/// producer recorded for routes, facts, operands, spellings, member
+/// qualifiers and the places of a key.
 fn add_evidence_policies(args: &Args, add: &mut dyn FnMut(&str, String)) {
     add(QUALIFIED_ROUTE_ORIGINS, QUALIFIED_ROUTE_ORIGINS_POLICY.to_owned());
     add(ENUM_FACT_EVIDENCE, ENUM_FACT_EVIDENCE_POLICY.to_owned());
@@ -932,6 +938,7 @@ fn add_evidence_policies(args: &Args, add: &mut dyn FnMut(&str, String)) {
     add(SPELLING_COMPARISON, SPELLING_COMPARISON_POLICY.to_owned());
     add(UNPLACED_CHARGES, UNPLACED_CHARGE_POLICY.to_owned());
     add(VARIABLE_TEMPLATE_DEFINITIONS, VARIABLE_TEMPLATE_DEFINITIONS_POLICY.to_owned());
+    add(MEMBER_QUALIFIER_LOOKUP, MEMBER_QUALIFIER_LOOKUP_POLICY.to_owned());
     if args.omit_completion_places {
         add(COMPLETION_PLACES, COMPLETION_PLACES_OMITTED.to_owned());
     }
@@ -1376,6 +1383,11 @@ fn cxx_policy_difference(
                 "defaulted comparison lookup differs",
             ),
             (BEFRIENDED_MEMBERS, BEFRIENDED_MEMBERS_POLICY, "befriended member functions differ"),
+            (
+                MEMBER_QUALIFIER_LOOKUP,
+                MEMBER_QUALIFIER_LOOKUP_POLICY,
+                "member qualifier lookup differs",
+            ),
             (
                 DESTRUCTOR_WRITTEN_TYPES,
                 DESTRUCTOR_WRITTEN_TYPES_POLICY,

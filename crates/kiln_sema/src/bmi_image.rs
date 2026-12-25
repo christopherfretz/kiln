@@ -338,7 +338,12 @@ use locs::{FileRec, LocTable, SlocRec};
 /// and bodies of an older image can hold the bound 1 for a static data
 /// member template declared as an array of unknown bound and used before
 /// its definition; the definition's bound is stored now.
-pub const IMAGE_VERSION: u32 = 277;
+/// Version 283 (WP-5792) has the layout of version 277 and requires the
+/// written qualifier of a destructor name (`x.N::B::~B()`) and the lookup of
+/// a member access's qualifier in the object's class at the instantiation:
+/// stored patterns, bodies and values of an older image can name what the
+/// definition found.
+pub const IMAGE_VERSION: u32 = 283;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

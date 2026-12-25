@@ -681,6 +681,7 @@ correct compile either way (`tests/pch_snapshot.rs` `cross_version`):
 | another or missing partial specialization argument range policy in C++ | warning `-Wpch-snapshot-unused` (`partial specialization argument ranges differ`), replay even with `-fno-validate-pch` |
 | another or missing block using-directive lookup policy in C++ | warning `-Wpch-snapshot-unused` (`block using-directive lookup differs`), replay even with `-fno-validate-pch` |
 | another or missing befriended member function policy in C++ | warning `-Wpch-snapshot-unused` (`befriended member functions differ`), replay even with `-fno-validate-pch` |
+| another or missing member qualifier lookup policy in C++ | warning `-Wpch-snapshot-unused` (`member qualifier lookup differs`), replay even with `-fno-validate-pch` |
 | another or missing qualified route origins policy in C++ | warning `-Wpch-snapshot-unused` (`written-reference qualified route origins differ`), replay even with `-fno-validate-pch` |
 | another or missing enum fact evidence policy in C++ | warning `-Wpch-snapshot-unused` (`written-reference enum fact evidence differs`), replay even with `-fno-validate-pch` |
 | another or missing folded operand coverage policy in C++ | warning `-Wpch-snapshot-unused` (`written-reference folded operand coverage differs`), replay even with `-fno-validate-pch` |
@@ -725,6 +726,7 @@ same state agree (`tests/pch_snapshot.rs` `identity_components`;
 | block using-directive lookup | `1` since WP-4655, present in C++ | the lexical-namespace lookup policy for block-scope using-directives and their written-reference routes (spec/sema.md §3 and spec/ast.md §18.16.4) |
 | defaulted comparison lookup | `1` since WP-5557, present in C++ | the unqualified lookup at the `= default` for the subobject comparisons of a template's defaulted comparison, in stored bodies, evaluated values, types and written-reference rows (spec/sema-class.md §4.12) |
 | befriended member functions | `1` since WP-5993, present in C++ | the member functions of another class that a class befriends are not its own in the stored definition bits, layouts, key functions and evaluated constants (spec/sema-class.md §2.4) |
+| member qualifier lookup | `1` since WP-5792, present in C++ | the written qualifier of a destructor name (`x.N::B::~B()`) kept in `expr_nns`, and the lookup of a member access's qualifier in the object's class at the instantiation, in stored patterns, bodies and evaluated values (spec/sema-templates.md). The layout did not change, so `SCHEMA_HASH` cannot show it |
 | written-reference qualified route origins | `1` since WP-5214, present in C++ | all visible origins of the same qualified lookup winner before result coalescing (spec/ast.md §18.16.6) |
 | written-reference enum fact evidence | `2` since WP-5111, present in C++ | extent and key accounting for reads of enum size, alignment, underlying and promoted types (spec/ast.md §18.14.11) |
 | written-reference folded operand coverage | `1` since WP-5244, present in C++ | marks dependent names inside instantiation-dependent arguments omitted from later substitution (spec/ast.md §18.19) |

@@ -4,13 +4,13 @@
 
 use std::sync::Arc;
 
-use kiln_ast::DeclId;
 use kiln_ast::ids::ArgListId;
 use kiln_ast::written_refs::{
     LookupMark, MARK_IMPORTED, MARK_NO_CONTEXT, OperSearch, REF_DEPENDENT, SPEC_DEAD,
     SUBST_DEPENDENT, SpecMiss, SpecMissFrame, SpecRef, SpecRefId, SpecUnkeyedKind, SubstDelegation,
-    SubstIdentity, SubstKeyId, SubstKind, SubstOutcome, WrittenRefs,
+    SubstIdentity, SubstKeyId, SubstKind, SubstOutcome,
 };
+use kiln_ast::{Ast, DeclId};
 use kiln_source::{Loc, fx::FxHashMap};
 
 use crate::Sema;
@@ -45,6 +45,10 @@ pub(crate) struct WrittenMemoFact {
 impl WrittenMemoFact {
     pub(crate) fn miss(owner: Option<DeclId>, at: Loc) -> Self {
         Self { owner, lookup: Lookup::Miss(at, SpecMissFrame::Instantiation) }
+    }
+
+    pub(crate) fn row(row: SpecRef) -> Self {
+        Self { owner: None, lookup: Lookup::Row { row, mark: 0, search: None, kind: 0 } }
     }
 }
 
@@ -90,7 +94,8 @@ impl WrittenMemos {
         self.captures.is_empty()
     }
 
-    pub(crate) fn restore(&mut self, refs: &WrittenRefs) -> Result<(), &'static str> {
+    pub(crate) fn restore(&mut self, ast: &Ast) -> Result<(), &'static str> {
+        let refs = &ast.written_refs;
         if !refs.is_on() {
             // This consumer skipped the tables the memo's ids index.
             *self = Self::default();
@@ -127,6 +132,7 @@ impl WrittenMemos {
             let Lookup::Row { row, search, .. } = fact.lookup else { continue };
             if row.entry.index() >= refs.len()
                 || refs.get(row.entry).flags & REF_DEPENDENT == 0
+                    && !refs.spec_resolved_entry_ok(ast, &row)
                 || row.adl.is_some_and(|id| id.index() >= adl)
                 || row.routes.is_some_and(|id| id.index() >= routes)
                 || search.is_some_and(|s| {

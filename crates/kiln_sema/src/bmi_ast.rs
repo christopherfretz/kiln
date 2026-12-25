@@ -757,8 +757,10 @@ const VERSIONED: u32 = u32::MAX;
 /// Version 30 also requires the bound of a static data member template's
 /// later definition for an array declared with an unknown one and used
 /// before it (WP-5674).
-const VERSION: u32 = 30;
-const EVAL_POLICY_VERSION: u32 = 30;
+/// Version 31 also requires the lookup of a member access's qualifier in the
+/// object's class at the instantiation (WP-5792).
+const VERSION: u32 = 31;
+const EVAL_POLICY_VERSION: u32 = 31;
 
 fn put_u32(out: &mut Vec<u8>, v: u32) {
     out.extend_from_slice(&v.to_le_bytes());

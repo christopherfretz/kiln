@@ -49428,3 +49428,31 @@ struct U {{ S<int> s; }};
         assert_eq!(same.get(u), Some(holder(&ast_a2)), "{attr}: unchanged");
     }
 }
+
+/// WP-5792 (spec/ast.md §18.9.3): `B` of `~B` is looked up in the `N` of the
+/// object's class, a class here although `N` is a namespace at the
+/// definition, and is not found. The failed row has no route, because the
+/// lookup was a class's, and the self-check does not ask for one
+/// (`Sema::check_route_presence`): the lookup's own error is the only one.
+#[test]
+fn failed_destructor_name_in_class_of_object_has_no_route() {
+    let src = "\
+struct B1 {};
+namespace N { using B = B1; }
+struct HN { struct N {}; };
+struct X : B1, HN {};
+template <class T> void d(T) { struct L : T {} l; l.N::B::~B(); }
+template void d(X);
+";
+    let opts =
+        ParseOptions { written_refs: true, verify_written_refs: true, ..ParseOptions::default() };
+    with_ast_options(src, &opts, 1, |ast, sm| {
+        let dump = ast.written_refs.dump(ast, sm, None);
+        assert!(
+            dump.lines().any(
+                |l| l.contains("type  'B' -> (unresolved) spec=d<X>") && !l.contains("routes=")
+            ),
+            "the failed row:\n{dump}"
+        );
+    });
+}

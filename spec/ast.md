@@ -7000,7 +7000,7 @@ caller renames selected lexical openings at their original positions
 `Redecl` terminal row. Each selected `NamespaceDef` ID designates the
 outermost namespace opening that contains it, including the first
 component of a nested-namespace-definition. The caller replaces the
-name of that outermost opening with the fresh root name. The query
+name of that outermost opening with the destination root name. The query
 returns the revised path, which the caller writes with a leading `::`
 in place of the definition's qualifier. For an unqualified retained
 C-language-linkage definition it returns the keep-as-written verdict
@@ -7021,8 +7021,14 @@ position. A prior ordinary declaration in a selected opening must own
 the definition, and the complete set found by the proposed spelling
 must match the original set (`[namespace.memdef]/2-3`). A redeclaration
 of a carried candidate left in an unselected opening, a missing earlier
-overload or a destination root already present in the unit gives
-`QualifierUnstable`. Destination-root freshness checks translation-unit
+overload or a declaration that the destination root collides with gives
+`QualifierUnstable`. An ordinary namespace that is a direct member of the
+translation unit is no collision: the renamed openings reopen it, and the
+query also asks the split session for the same openings, which joins the
+members of both ("Reopening an existing namespace" below, WP-6068). The
+queries of one `RequalSession` that share `openings` and `new_root` share that
+session; it is not built when the destination root is new in the unit. The
+check for collisions covers translation-unit
 scope including its inline namespace set, hidden friend declarations
 (`[namespace.memdef]/3`, including dependent friend class templates
 `[temp.friend]/1`), and block-scope `extern` variable and function
@@ -7176,7 +7182,7 @@ Class redeclarations left in the old namespace give
 to explicit member specializations and refuses kept explicit
 instantiations. Friends require separate evidence.
 
-Request each form independently. An unrooted path needs the fresh root
+Request each form independently. An unrooted path needs the destination root
 to be free of shadows at the use. Adding a root after a return type uses
 parentheses or a trailing return. A named trailing return must keep the
 original type after entering the class and the selected namespace
@@ -8760,7 +8766,8 @@ and declaration identity.
 
 `RequalSession::with_retained_openings` projects the retained side of an in-place
 namespace split. The plan identifies the renamed lexical openings as for
-WP-4645 and a fresh destination root that exists only in the projection.
+WP-4645 and a destination root that is new in the unit, or that names an
+ordinary namespace of the unit ("Reopening an existing namespace" below).
 The session uses the empty `NsCounterfactual`. The other openings of the
 source namespace and their declarations keep their original namespace path
 and translation-unit positions. Declarations in the renamed openings contribute
@@ -9361,8 +9368,9 @@ identifier of the dialect (`UnsupportedForm`) or is bound by any declaration
 in `E` or in a member of `E`'s inline namespace set at the end of the unit,
 including block-scope `extern` variable and function declarations targeting
 those namespaces (`[namespace.def.general]/2`, `[basic.scope.scope]`)
-(`QualifierUnstable`); and when a root opening's lexical parent is not an
-opening of `E` (`NoEvidence`, naming the opening). Declarations of `new_name`
+(`QualifierUnstable`), other than an ordinary namespace that is a direct
+member of `E` (next section); and when a root opening's lexical parent is not
+an opening of `E` (`NoEvidence`, naming the opening). Declarations of `new_name`
 in other namespaces (or non-`extern` block-scope local variables) do not
 refuse the session and are decided per row.
 
@@ -9397,6 +9405,47 @@ using-directives) and returns a `RenameRulePlan { root, new_name,
 edited_openings, segments }`, or a `RenameRuleRefusal`: `Identity`,
 `DepthChanges`, `SeveralComponents`, `NotANamespace(i)`, `AliasComponent(i)`,
 or `Ambiguous(i)`.
+
+###### Reopening an existing namespace (WP-6068)
+
+When `new_name` names an ordinary namespace that is a direct member of `E`
+(empty or not, opened any number of times, before or after the renamed text,
+with or without attributes), `namespace new_name {` reopens it
+([namespace.def.general]/2). The destination root and that namespace are then
+one namespace of the projection, and so are, below it, a destination and the
+namespace of the same name that is a direct member of the reopened parent, and
+the unnamed namespaces of the two parents. Every lookup, using-directive,
+inline namespace set and namespace path sees the members of both; the
+canonical `NsRef` is the `New` one. Declarations keep the side of their text.
+
+An existing namespace that is inline, or a member of an inline namespace of
+`E`, is not reopened: `QualifierUnstable`, as for a declaration of another
+kind. An inline `R` is refused as without WP-6068 (`UnsupportedForm`).
+
+A name that reaches members of both sides is judged like any other name, so
+a competing declaration of the reopened namespace refuses that name only. In
+addition these have no answer at their own site, and leave the rest of the
+unit unaffected:
+
+- a lookup in a destination whose text merges with a namespace found only
+  through an inline namespace of the reopened parent (`namespace D {` in
+  `acme` reopens `acme::v1::D` for an inline `v1`), which the projection does
+  not join (`NoEvidence`, or `QualifierUnstable` when the name of the
+  destination is itself looked up and reaches both);
+- a lookup in the parent of two joined namespaces of which one is inline, or
+  whose `abi_tag` attributes differ (`NoEvidence`).
+
+`split_nominee_emptiness` counts the contents of the reopened counterpart, and
+`split_directive_pair_independence` answers `Unknown` for a projection that
+joins a namespace.
+
+The session answers for names of the renamed text and for uses of renamed
+declarations. It does not report what the added members change where no written
+name is asked about: an overloaded operator or the `begin` and `end` of a
+range-based `for` that finds a member of the reopened namespace by
+argument-dependent lookup, and a renamed declaration that becomes one entity
+with, or clashes with, a declaration of the reopened namespace that no asked
+name reaches.
 
 ###### Spellings proposed by the caller
 
@@ -14260,6 +14309,15 @@ for written label uses.
 | `UdSuffix` | `ud-suffix` | `12[_k]` `1.5[_f]` `'x'[_c]` `"ab"[_s]` `R"(r)"[_s]` | 6 |
 | `Label` | `label` | `goto [l];` `&&[l]` `asm goto ("" : : : : [out]);` | WP-3688 |
 
+The target of a `redecl` row is the first declaration of the entity's
+redeclaration chain (`Ast::first`). Two declarations that kiln does not link
+into one chain have separate rows; which declarations are linked is the
+redeclaration rule's matter. A redeclaration that does not define the entity
+(`struct S;`) and a friend have role `elaborated`, also with the first
+declaration as target. A target can have no file (a predeclared
+`operator new`): "no position" does not mean "not merged". Test:
+crates/kiln_driver/tests/written_refs_redecl_target.rs (WP-6068).
+
 Not in the table: a declaration's own name at its declaration (an
 unqualified first declaration, including a first `friend class Y;`, and
 label declarations `l:` and `__label__ a, b;`, which are §19
@@ -15657,6 +15715,34 @@ classification for the supported patterns.
   (`WB::f`). A specialization whose class has no `acme` adds no
   qualifier rows (WP-3406;
   `tests/conformance/written_refs/spec-member-qualifier-object-class.cpp`).
+  Objects of an open local or member class (spec/sema-templates.md, "The
+  first name of a member access's qualifier") and what an `operator->`
+  returns have the same rows. So has the destructor form
+  `t->acme::B::~B()`: `acme`, the first `B` (resolved entries) and the
+  destroyed type `B` (WP-5792;
+  `tests/conformance/written_refs/spec-member-qualifier-open-class.cpp`).
+  In `t->acme::X<int>::~X<int>()`, a template-id that is not dependent, the
+  entry of the destroyed type has the first `X` as its qualifier, not `acme`;
+  the components of `W::acme` are then paired from the first `X`'s qualifier
+  on, so each entry has one row naming its own part
+  (`Sema::written_dtor_scope_entry`, WP-6189;
+  `tests/conformance/written_refs/spec-destructor-qualifier-template-id.cpp`).
+- **The first component found again as the same entity.** When the open
+  class has the name `N` and it names what the definition found (`l.B1::m()`
+  with `B1` the injected-class-name of a base), the first component gets a
+  row naming that entity, with `how` `Member`, and **without** `routes` and
+  `udir`: the instantiation found the name in the class, so no scope,
+  using-declaration or using-directive of the definition brought it in, and
+  a reader that asks whether one is used must not take this row for a use.
+  Every other row whose lookup was unqualified or qualified has its routes.
+  The rows without routes are thus the first component of a member
+  qualifier found in the object's class (same entity or another; the
+  latter as every `Member` row) and nothing after it in the qualifier:
+  later components are looked up in what the one before them names and are
+  recorded only if they name something else. For an object of dependent type
+  (`T`) only the row for another entity is recorded, not yet the one for the
+  same; a destructor name has both for every object
+  (`Sema::note_written_spec_root_in_class`; WP-5792).
 - **The using-directive.** Ordinary unqualified lookup of a dependent
   name runs at the pattern's definition ([temp.dep.candidate]/1,
   [temp.res.general]/1); only argument-dependent lookup runs at the
@@ -17655,8 +17741,9 @@ instantiated. The found set is that result.
 | a friend function template specialization with dependent arguments or type (`friend void f<>(T);`, `friend void n::f<T>(T);`, §18.4) | the function templates ordinary or qualified lookup of the name found at the definition | none: closed, each instantiation matches one of them ([temp.friend]/1.3) |
 | one visible `f` with argument-dependent lookup suppressed (a block-scope declaration, a class member), one member found by `this->a(t)` | no set: resolved at the definition, the entry has its entity | |
 | `this->a(t)`, `C::a(t)`, `a(t)` (implicit `this`), `this->mt(t)`, `this->template mt<T>(t)`: members of the current instantiation (`CXXDependentScopeMemberExpr`, or an overloaded member access) | class member lookup in the current instantiation: members of the pattern class and its non-dependent bases | none when the class searched has no dependent base, or declares the name itself (its declaration set is the result, a base's member of the name is hidden, [class.member.lookup]/2; a using-declaration of a non-dependent base's member counts, one of a dependent base's member does not; WP-3450); else `DEPENDENT_BASE`: the instantiation looks the name up again, and a different result is ill-formed ([temp.dep.type]/6; not diagnosed, §18.12.6) |
+| `x.N::B::m`, where the object's class is known but open, so that the instantiation looks `N` up again in it (spec/sema-templates.md, "The first name of a member access's qualifier"; WP-5792) | class member lookup in the class the definition's `N::B` names; no set (`None`) when that finds nothing, or when the definition cannot tell | `DEPENDENT_BASE`: the instantiation can search another class |
 | a name a dependent using-declarator introduces (`using B<T>::bm; ... bm(t)`) | the class's lookup result, the `UnresolvedUsingValue` an element | `UNRESOLVED_USING`: what it names exists per specialization only |
-| `T::x`, `B<T>::bm(t)` (a dependent qualifier), `t.m(t)`, `this->bm(t)` naming nothing the class declares in a class with a dependent base (a member of an unknown specialization), `using B<T>::bm;` itself, `typename T::ty`, a dependent nested-name-specifier component | no set (`None`): no lookup runs at the definition; all knowledge is per specialization (§18.9) | |
+| `T::x`, `B<T>::bm(t)` (a dependent qualifier), `t.m(t)`, `this->bm(t)` naming nothing the class declares in a class with a dependent base (a member of an unknown specialization), `B1::m()` or `this->B1::m()` in such a class when `B1` is no base at the definition (only the dependent base can make it one; WP-5792), `using B<T>::bm;` itself, `typename T::ty`, a dependent nested-name-specifier component | no set (`None`): no lookup runs at the definition; all knowledge is per specialization (§18.9) | |
 | a dependent operator `t + t`, a fold's operator, a `co_await` in a coroutine template (§18.13.6) | the definition-context lookup of `operator@` (`Ast::dependent_oper_candidates`, §8.5; recorded unconditionally for `co_await`, WP-3805, and for binary `->*` folds, WP-3842, even when written operands are non-overloadable) | `ADL` |
 | a dependent `t[i]`, `t(x)`, `t->m`, `t = u`, `new T`, `delete p` (§18.13.6) | no set: no definition-context lookup ([over.match.oper]/3.1: member candidates only; [expr.new]/12, [expr.delete]/9: the class's scope, then the global scope) | |
 
@@ -17745,7 +17832,8 @@ specialization to its template. A row whose `how` is `Both` is from
 `S` too. Exceptions, each visible to the client: an ill-formed
 specialization (kiln's two-phase recovery selects a declaration found
 after an error, spec/sema-templates.md §3.5), `DEPENDENT_BASE` (a member
-of a dependent base), `UNRESOLVED_USING`, a `SPEC_BUILTIN` row (a built-in
+of a dependent base, or of another class that the qualifier names in the
+specialization), `UNRESOLVED_USING`, a `SPEC_BUILTIN` row (a built-in
 operator selects no declaration, §18.13.6), an `operator` row whose `how`
 is `Member` (a member operator function, a function call operator or a
 surrogate's conversion function is looked up in the operand's class at
@@ -20954,8 +21042,12 @@ are there), account and attempt fields, and the expanded nodes
 (sorted). The identity index is rebuilt. An invalid restore includes
 key runs that fail to tile the rows in order, a repeated identity, an
 outcome incompatible with its kind (§18.14 and §18.14.12), a row with
-an out-of-range or non-`DEPENDENT` entry, an out-of-range set or an
-expanded node outside the pattern. Each key needs one root span.
+an out-of-range entry, a row or a failure point on a non-`DEPENDENT` entry
+that `subst_resolved_entry_ok` refuses (§18.14.11, WP-6088), an out-of-range
+set or an expanded node outside the pattern. A row in a carried
+`written_memos` fact (the lookups of a cached alias or constraint) has no key;
+on a non-`DEPENDENT` entry it must pass `spec_resolved_entry_ok`, the same
+condition without the region. Each key needs one root span.
 Those spans must tile the slots in key order, and every slot tag must
 be known. A `PartialMatch` root has `Args` slots followed by `Type`
 or `NotReached` slots. When the match failed, and only then, `Failed` can
@@ -24107,7 +24199,37 @@ redeclared defaults, `Constraint`, `Explicit`, `ReturnType`, `ParamType`, and
 and native BMI declaration images (`IMAGE_VERSION` 178). When a recorded
 `Deduction` region is present, `KILN_VERIFY_WRITTEN_REFS=1` verifies that
 every non-expanded row and failure entry of the key lies in
-`subst_region(ast, id)`. Because deduction executes in non-lexical phases,
+`subst_region(ast, id)`, with one exception: a component of a member
+qualifier, or a name of its destructor name, that the definition resolved and
+the substitution found as something else in the object's class (`A` of
+`dv<T *>()->A::size`, §18.9.1) has a row on an entry that is not dependent.
+A row on any other resolved name is still a fault.
+`WrittenRefs::subst_resolved_entry_ok(ast, id, entry, row)` is that
+exception, for every kind of key and for a failure point; the reader of a
+snapshot (§18.14.5) asks the same function. The entry and the member it
+belongs to are in one span of the key's region. An expanded row, a key with
+foreign rows and a key without a recorded region have no span to compare
+with, so there only the form counts. The row names a declaration with the
+name of the entry, or nothing; it names the declaration that the definition
+found only if it was found as a member (`how=member`) or in a naming class
+(`dv<T *>()->Q::B::~B()` where the class has another `Q`, derived from the
+definition's).
+Two faults are not found. The object's class is not in a row, so a row that
+names a declaration of the right name which is no member of that class is
+accepted. And where one part of the region has the same name before two
+members (`dv<T *>()->A::q[dv<T *>()->A::size]`), a row of the first `A` that
+stands on the second is accepted.
+`subst_region` yields only the entries that need an account, so it does not
+have such an entry; `WrittenRefs::subst_region_contains(ast, id, entry)` says that
+it is written in the region. A reader that wants the recorded lookups of the
+key reads `subst_rows(id)`, not the rows of the region's entries.
+`subst_rows(id)` has rows only for the names that §18.9.1 records: a component
+of a member qualifier without a row there can have been looked up all the
+same, and the answer can depend on what it found (WP-6088;
+`tests/conformance/written_refs/failed-deduction-member-qualifier-relooked.cpp`,
+`failed-deduction-member-qualifier-relooked-forms.cpp`,
+`keys-member-qualifier-relooked.cpp`).
+Because deduction executes in non-lexical phases,
 omits unused template defaults, defers non-local `noexcept(expr)` per DR1330,
 and delegates associated constraints to `Satisfaction` keys, `Deduction` keys
 keep their reach-driven account and leave `subst_not_reached` /
