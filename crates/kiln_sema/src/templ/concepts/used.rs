@@ -52,8 +52,8 @@ struct Used {
     lambdas: Vec<LambdaId>,
     /// The local classes and enumerations whose declarations were walked.
     locals: Vec<DeclId>,
-    /// Skip a `decltype` of an operand that is not type-dependent
-    /// (`decltype(sizeof(T))`): it is a known type ([temp.type]/4).
+    /// With no depth: walk types too, and take a `decltype` of an operand
+    /// that is not type-dependent for a known type.
     known_decltype: bool,
 }
 
@@ -89,42 +89,6 @@ impl Sema<'_, '_> {
         self.used_in_expr(e, &mut u, 0).is_none() || !u.lambdas.is_empty()
     }
 
-    /// The parameters of alias template `alias`, as bits, that its type
-    /// names: an alias template-id is dependent where one of the arguments
-    /// for them is. The last bit of a parameter pack stands for all of its
-    /// arguments. Empty when the walk cannot tell.
-    pub fn alias_used_params(&self, alias: DeclId) -> u64 {
-        let params = self.template_params(alias);
-        let Some(ty) = self.pattern_of(alias).and_then(|p| self.ast.decls.get(p).ty()) else {
-            return 0;
-        };
-        let level = u32::from(self.template_param_depth(alias));
-        let mut u = Used { level: Some(level), known_decltype: true, ..Used::default() };
-        if self.used_in_type(self.ast.types.canonical(ty), &mut u, 0).is_none() {
-            return 0;
-        }
-        let pack = params.last().is_some_and(|&p| self.is_pack_decl(p));
-        match params.len() {
-            n @ 1..64 if pack && u.mask >> (n - 1) & 1 != 0 => u.mask | u64::MAX << n,
-            _ => u.mask,
-        }
-    }
-
-    /// Whether alias template `alias` may name the current instantiation
-    /// ([`Self::may_name_current_instantiation`]).
-    pub fn alias_may_name_current_instantiation(&self, alias: DeclId) -> bool {
-        let Some(ty) = self.pattern_of(alias).and_then(|p| self.ast.decls.get(p).ty()) else {
-            return true;
-        };
-        match self.ast.types.view(self.ast.types.canonical(ty).ty()) {
-            TypeView::TemplateSpecialization { name, .. } => {
-                self.arg_template_decl(name).is_none_or(|t| self.may_name_current_instantiation(t))
-            }
-            TypeView::Record(_) | TypeView::InjectedClassName { .. } => true,
-            _ => false,
-        }
-    }
-
     /// The parameters of depth `level` template argument `a` names
     /// (uncached); `None` when the walk cannot tell.
     pub(crate) fn used_template_params_in_arg(&self, a: TemplateArg, level: u16) -> Option<u64> {
@@ -136,6 +100,28 @@ impl Sema<'_, '_> {
     /// Unhandled nodes also leave the caller without a completeness proof.
     pub(crate) fn body_may_need_dependent_lookup(&self, body: StmtId) -> bool {
         self.used_in_stmt(body, &mut Used::default(), 0).is_none()
+    }
+
+    /// Whether specifier `n` is dependent only through a `decltype` whose
+    /// operand is not type-dependent (`M<decltype(sizeof(T))>::`): such a
+    /// type is not dependent ([temp.dep.type]/7), though its canonical
+    /// type waits for the instantiation as in clang.
+    pub(crate) fn only_known_decltypes(&self, n: NnsId) -> bool {
+        let mut u = Used { known_decltype: true, ..Used::default() };
+        let mut cur = Some(n);
+        while let Some(n) = cur {
+            cur = match self.ast.types.nns_view(n) {
+                Nns::Global | Nns::Namespace { .. } | Nns::NamespaceAlias { .. } => None,
+                Nns::Type { prefix, ty, .. } => {
+                    if self.used_in_type(self.ast.types.canonical(ty), &mut u, 0).is_none() {
+                        return false;
+                    }
+                    prefix
+                }
+                Nns::Identifier { .. } | Nns::Splice(_) => return false,
+            };
+        }
+        true
     }
 
     /// Whether substituting an initializer can need dependent lookup.
@@ -524,7 +510,9 @@ impl Sema<'_, '_> {
         if !t.flags(q.ty()).intersects(TypeFlags::DEPENDENT_INSTANTIATION) {
             return Some(());
         }
-        u.level?;
+        if u.level.is_none() && !u.known_decltype {
+            return None;
+        }
         let d = depth + 1;
         match t.view(q.ty()) {
             TypeView::Builtin(_) | TypeView::BitInt { .. } => Some(()),

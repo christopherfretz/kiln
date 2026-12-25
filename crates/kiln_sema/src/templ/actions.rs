@@ -3589,14 +3589,24 @@ impl Sema<'_, '_> {
         self.templ.entering_context || self.injected_class_for(tmpl).is_some()
     }
 
-    /// Whether the class or alias template `d`, found by lookup in `q`, a
-    /// class around the current context or its primary template, is a
-    /// member of a dependent base of `q` ([temp.dep.type]/6): of a
-    /// template's pattern that is not the current instantiation. A base
-    /// with known arguments is searched in its specialization.
-    pub fn found_in_dependent_base(&self, q: DeclId, d: DeclId) -> bool {
+    /// Whether the type or class template `d` that lookup finds under the
+    /// parsed qualifier `q` is a member of an unknown specialization
+    /// ([temp.dep.type]/6): `q` is dependent and not the current
+    /// instantiation, or `d` is a member of a dependent base of it.
+    pub fn is_unknown_member(&self, q: crate::using::Qualifier, d: DeclId) -> bool {
+        if self.is_dependent_ctx(q.ctx) {
+            return !self.only_known_decltypes(q.nns);
+        }
+        self.is_unentered_dependent_member_qualifier(q.ctx)
+            || self.found_in_dependent_base(self.type_name_qualifier(q.ctx), d)
+    }
+
+    /// Whether `d`, found by lookup in the class `q` around the current
+    /// context, is a member of a template's pattern that is not the
+    /// current instantiation: of a dependent base of `q`. A base with known
+    /// arguments is searched in its specialization.
+    fn found_in_dependent_base(&self, q: DeclId, d: DeclId) -> bool {
         let Some(owner) = self.ast.decls.get(d).ctx() else { return false };
-        let q = self.pattern_of(q).unwrap_or(q);
         self.kind_of(q) == DeclKind::CXXRecord
             && matches!(self.kind_of(d), DeclKind::ClassTemplate | DeclKind::TypeAliasTemplate)
             && self.kind_of(owner) == DeclKind::CXXRecord

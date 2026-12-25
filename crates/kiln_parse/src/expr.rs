@@ -2936,33 +2936,47 @@ impl Parser<'_, '_> {
         None
     }
 
-    /// At `X<T>::G` or `X<T>::template G<A>` (up to token `end`) before
-    /// `(` or `{`, where the lookahead finds a class or alias template `G`
-    /// in the primary `X` but `X<T>::G` is certainly a member of an unknown
-    /// specialization ([temp.dep.type]/6). Written without `typename`, the name is not a
-    /// type here ([temp.res.general]/4), so it is an id-expression whose
-    /// instantiation fails if it does name a type or a class template, as
-    /// for a member type (clang's `err_typename_missing`; WP-6256). In
-    /// doubt it stays a type (WP-6433).
-    fn at_unknown_member_class_template(&self, end: usize) -> bool {
-        // The first two conditions only save the scan: an unqualified name
-        // has no qualifier, and without `(` or `{` the name is parsed as an
-        // id-expression anyway.
-        end > self.pos() + 1
-            && matches!(Self::punct_of(self.tok_at(end)), Some(Punct::LParen | Punct::LBrace))
-            && self.names_unknown_member(self.pos())
+    /// At a qualified name before `(` or `{` in a template that the
+    /// lookahead takes for a type or a class template: parses its qualifier
+    /// ahead, up to the last `::`, and says whether the name is a member of
+    /// an unknown specialization. Written without `typename`, such a name is
+    /// not a type here ([temp.res.general]/4), so it is an id-expression
+    /// whose instantiation fails if it does name a type or a class template
+    /// (clang's `err_typename_missing`; WP-6256). The lookahead cannot say
+    /// it itself: whether `X<args>` is dependent, or the current
+    /// instantiation, is known once the arguments are parsed.
+    fn names_unknown_member(&mut self) -> bool {
+        let Some((end, false, NameClass::Type(..) | NameClass::TypeTemplate(_), _, Some(_))) =
+            self.scan_name_qual_at(self.pos())
+        else {
+            return false;
+        };
+        if !self.s.in_template()
+            || !matches!(Self::punct_of(self.tok_at(end)), Some(Punct::LParen | Punct::LBrace))
+        {
+            return false;
+        }
+        self.annotate_scope_before(end);
+        let Some(q) = self.pending_scope() else { return false };
+        match self.scan_name_qual_at(self.pos()) {
+            Some((_, _, NameClass::Type(_, d) | NameClass::TypeTemplate(d), ..)) => {
+                self.s.is_unknown_member(q, d)
+            }
+            _ => true,
+        }
     }
 
     /// A primary expression starting with a name or `::`: a functional
     /// cast of a type name, or an id-expression.
     fn parse_name_primary(&mut self, loc: Loc) -> PExpr {
-        let scanned = self.scan_name(self.pos());
-        if let Some((end, NameClass::Type(..) | NameClass::TypeTemplate(_), _)) = scanned
-            && self.at_unknown_member_class_template(end)
-        {
+        if self.names_unknown_member() {
             return self.parse_id_expression_rest();
         }
-        if let Some((end, NameClass::Type(..), name)) = scanned {
+        if self.at_decltype_scope() && !self.decltype_scope_ok() {
+            self.skip_failed_decltype_scope();
+            return Some(self.s.act_on_error_expr(&[], loc));
+        }
+        if let Some((end, NameClass::Type(..), name)) = self.scan_name(self.pos()) {
             // An unqualified type name not followed by `(` or `{` is
             // not looked at as a type (clang only annotates it before
             // those), so the id-expression names a type.
