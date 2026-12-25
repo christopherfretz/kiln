@@ -265,6 +265,12 @@ impl Sema<'_, '_> {
         is_def: bool,
     ) {
         let Some(old) = self.ast.prev(new) else { return };
+        // clang merges (and checks) nothing between the declarations of
+        // an explicit or partial specialization of a class template
+        // (WP-5800).
+        if self.ast.class_keeps_own_attrs(new) {
+            return;
+        }
         // The earlier definition matters only to an `alignas` of `new`'s
         // own; finding a variable's walks every previous declaration, so
         // a run of plain redeclarations would be quadratic (WP-1076).
@@ -353,6 +359,17 @@ impl Sema<'_, '_> {
             let note = self.diag(DiagId::note_alignas_on_declaration, loc).arg("'alignas'");
             self.emit(msg.with_note(note));
         }
+        let inherited = self.inherited_align(&o, &n);
+        if !inherited.is_empty() {
+            let _ = self.inherited_aligned.insert(new, inherited);
+        }
+    }
+
+    /// What a declaration with alignment attributes `n` of its own takes
+    /// from the previous one, which has `o` (the end of clang
+    /// `mergeAlignedAttrs`): the strictest request when it is stricter
+    /// than its own, and an `alignas` when it has none.
+    fn inherited_align(&self, o: &AlignSet, n: &AlignSet) -> Vec<AttrId> {
         let mut inherited = Vec::new();
         if o.max > n.max
             && let Some(s) = o.strictest
@@ -367,9 +384,32 @@ impl Sema<'_, '_> {
         {
             inherited.push(oa);
         }
-        if !inherited.is_empty() {
-            let _ = self.inherited_aligned.insert(new, inherited);
+        inherited
+    }
+
+    /// The alignment attributes the last of the declarations `chain`
+    /// (oldest first) of one entity inherits from the ones before it,
+    /// computed from their own attributes (an image does not carry
+    /// [`Sema::inherited_aligned`]): merged declaration by declaration,
+    /// and not at all where the older or the newer side has a dependent
+    /// one (WP-5800).
+    pub(crate) fn inherited_aligned_of_chain(&mut self, chain: &[DeclId]) -> Vec<AttrId> {
+        let mut inherited: Vec<AttrId> = Vec::new();
+        for pair in chain.windows(2) {
+            let mut old = inherited;
+            old.extend(self.own_aligned(pair[0]));
+            inherited = Vec::new();
+            if old.is_empty() {
+                continue;
+            }
+            let own = self.own_aligned(pair[1]);
+            if let Some(o) = self.align_set(&old)
+                && let Some(n) = self.align_set(&own)
+            {
+                inherited = self.inherited_align(&o, &n);
+            }
         }
+        inherited
     }
 
     /// The definition among the declarations before `new`, if any.

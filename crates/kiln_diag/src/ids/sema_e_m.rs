@@ -194,6 +194,8 @@ sema_friend_function_spec_def = Error (0) "friend function specialization cannot
 sema_friend_invalid_in_context = Error (0) "'friend' used outside of class";
 sema_friend_not_class_or_fn = Error (0) "friends can only be classes or functions";
 sema_friend_not_first = Error (0) "'friend' must appear first in a non-function declaration";
+// clang `err_non_temp_spec_requires_clause` ([temp.friend]/9, WP-5928).
+sema_friend_spec_requires_clause = Error (0) "friend specialization cannot have a trailing requires clause unless it declares a function template";
 sema_friend_special_unqualified = Error (1) "must use a qualified name when declaring a {0:constructor|destructor|conversion operator} as a friend";
 sema_func_def_incomplete_result = Error (1) "incomplete result type {0} in function definition";
 sema_func_returning_array_function = Error (2) "function cannot return {0:array|function} type {1}";

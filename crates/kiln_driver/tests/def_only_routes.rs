@@ -321,7 +321,8 @@ int main() {{ return 0; }}
 
 /// An ambiguous class template, and an ambiguous class name before `::~B()`,
 /// have an entry and so a record: complete, marked ambiguous, with the routes
-/// of both candidates. The program is ill-formed.
+/// of both candidates, through two using-directives or two inline namespaces.
+/// The program is ill-formed.
 #[test]
 fn ambiguous_records_have_every_route() {
     let src = "\
@@ -330,6 +331,9 @@ namespace l3 { template <class T> struct TT { int m(); }; struct B {}; }
 namespace both { using namespace l1; using namespace l3; }
 template <class T> int f(T t) { return t.both::TT<int>::m(); }
 template <class T> void g(T *t) { t->both::B::~B(); }
+namespace inl { inline namespace v1 { template <class T> struct TT { int m(); }; struct B {}; } inline namespace v2 { template <class T> struct TT { int m(); }; struct B {}; } }
+template <class T> int h(T t) { return t.inl::TT<int>::m(); }
+template <class T> void i(T *t) { t->inl::B::~B(); }
 ";
     for target in TARGETS {
         each_mode_with("def_only_ambiguous_routes", src, true, target, |fe, what| {
@@ -349,6 +353,10 @@ template <class T> void g(T *t) { t->both::B::~B(); }
                     "TT true l1::TT l3::TT",
                     "both false both",
                     "B true l1::B l3::B",
+                    "inl false inl",
+                    "TT true inl::TT inl::TT",
+                    "inl false inl",
+                    "B true inl::B inl::B",
                 ],
                 "{what}"
             );
@@ -359,6 +367,10 @@ template <class T> void g(T *t) { t->both::B::~B(); }
                     "4 TT dependent-object unknown: ambiguous both>udir l1->l1::TT, both>udir l3->l3::TT",
                     "5 both dependent-object unknown: ::->both",
                     "5 B dependent-object unknown: ambiguous both>udir l1->l1::B, both>udir l3->l3::B",
+                    "7 inl dependent-object unknown: ::->inl",
+                    "7 TT dependent-object unknown: ambiguous inl>inline inl::v1->inl::TT, inl>inline inl::v2->inl::TT",
+                    "8 inl dependent-object unknown: ::->inl",
+                    "8 B dependent-object unknown: ambiguous inl>inline inl::v1->inl::B, inl>inline inl::v2->inl::B",
                 ],
                 "{what}"
             );
@@ -367,34 +379,49 @@ template <class T> void g(T *t) { t->both::B::~B(); }
 }
 
 /// A first component that lookup finds in a block: a namespace alias in each
-/// site form, and a using-declaration of a class template. The scope of the
-/// route is the function.
-#[test]
-fn block_scope_names() {
-    let src = "\
-namespace P { struct B { int m() { return 1; } }; template <class T> struct TB { int m() { return 2; } }; }
-template <class T> struct A {};
-template <class T> struct C : A<T>, P::B, P::TB<int> {
+/// site form, and a using-declaration of a type or a template that the
+/// object's class does not find. The scope of the route is the function.
+/// `u4` to `u6` have no record: the object's class finds `B` itself, and `X`
+/// is declared in the block, not by a using-declaration.
+const BLOCK: &str = "\
+namespace P { struct B { int m() { return 1; } }; typedef B TD; using AL = B; struct W { int m() { return 3; } }; template <class T> struct TB { int m() { return 2; } }; template <class T> using AT = TB<T>; }
+template <class T> struct A : P::TB<T>, P::W {};
+template <class T> struct C : A<T>, P::B {
   int a() { namespace Z = P; return this->Z::B::m(); }
   int d() { using P::TB; return this->TB<int>::m(); }
+  int u1() { using P::TD; return this->TD::m(); }
+  int u2() { using P::AL; return this->AL::m(); }
+  int u3() { using P::AT; return this->AT<int>::m(); }
+  int u4() { using P::B; return this->B::m(); }
+  int u5() { typedef P::B X; return this->X::m(); }
+  int u6() { using X = P::B; return this->X::m(); }
+  int u7() { using P::W; return this->W::m(); }
 };
 template <class T> int l(T) { struct L : P::B {} l; namespace Z = P; return l.Z::B::m(); }
 template <class T> int f(T t) { namespace Z = P; return t.Z::B::m(); }
 struct D : P::B {};
-int main() { C<int> c; return c.a() + c.d() + l(1) + f(D{}); }
+int main() { C<int> c; return c.a() + c.d() + c.u1() + c.u2() + c.u3() + c.u4() + c.u5() + c.u6() + c.u7() + l(1) + f(D{}); }
 ";
+
+/// The records of [`BLOCK`].
+#[test]
+fn block_scope_names() {
     for target in TARGETS {
-        each_mode_with("def_only_block", src, false, target, |fe, what| {
+        each_mode_with("def_only_block", BLOCK, false, target, |fe, what| {
             assert_eq!(
                 def_only(fe),
                 [
                     "4 Z dependent-base yes: C::a->Z",
                     "4 B dependent-base yes: P->P::B",
                     "5 TB dependent-base yes: C::d->TB",
-                    "7 Z templated-class no: l->Z",
-                    "7 B templated-class no: P->P::B",
-                    "8 Z dependent-object unknown: f->Z",
-                    "8 B dependent-object unknown: P->P::B",
+                    "6 TD dependent-base yes: C::u1->TD",
+                    "7 AL dependent-base yes: C::u2->AL",
+                    "8 AT dependent-base yes: C::u3->AT",
+                    "12 W dependent-base yes: C::u7->W",
+                    "14 Z templated-class no: l->Z",
+                    "14 B templated-class no: P->P::B",
+                    "15 Z dependent-object unknown: f->Z",
+                    "15 B dependent-object unknown: P->P::B",
                 ],
                 "{what}"
             );
@@ -404,6 +431,78 @@ int main() { C<int> c; return c.a() + c.d() + l(1) + f(D{}); }
                 let block = matches!(scope, DeclKind::Function | DeclKind::CXXMethod);
                 assert_eq!(block, first, "{what}: {scope:?}");
             }
+        });
+    }
+}
+
+/// The known limit of WP-5949, which changes this line on purpose: the
+/// object's class finds the class template `TB` itself, through its base
+/// `P::TB<int>`, and the record has the block's using-declaration all the
+/// same. For a class, a typedef and an alias it has none
+/// ([`block_names_that_the_object_class_finds`]).
+#[test]
+fn class_template_that_the_object_class_finds() {
+    let src = "\
+namespace P { template <class T> struct TB { int m() { return 2; } }; }
+template <class T> struct A {};
+template <class T> struct C : A<T>, P::TB<int> { int d() { using P::TB; return this->TB<int>::m(); } };
+int main() { return C<int>{}.d(); }
+";
+    for target in TARGETS {
+        each_mode_with("def_only_block_limit", src, false, target, |fe, what| {
+            assert_eq!(def_only(fe), ["3 TB dependent-base yes: C::d->TB"], "{what}");
+        });
+    }
+}
+
+/// A block's using-declaration of a name that the object's class finds
+/// itself, as an injected-class-name, as a member of a base or as its own
+/// member: the component names the class's declaration and has no record.
+#[test]
+fn block_names_that_the_object_class_finds() {
+    let src = "\
+namespace P { struct B { int m() { return 1; } }; typedef B TD; using AL = B; template <class T> struct TB { int m() { return 2; } }; template <class T> using AT = TB<T>; }
+template <class T> struct A {};
+struct M { typedef P::B TD; using AL = P::B; template <class T> using AT = P::TB<T>; };
+template <class T> struct C : A<T>, P::B, P::TB<int>, M {
+  int t0() { using P::B; return this->B::m(); }
+  int t1() { using P::TD; return this->TD::m(); }
+  int t2() { using P::AL; return this->AL::m(); }
+  int t3() { using P::AT; return this->AT<int>::m(); }
+};
+template <class T> struct E : A<T>, P::B, P::TB<int> {
+  typedef P::B TD; using AL = P::B; template <class U> using AT = P::TB<U>;
+  int t1() { using P::TD; return this->TD::m(); }
+  int t2() { using P::AL; return this->AL::m(); }
+  int t3() { using P::AT; return this->AT<int>::m(); }
+};
+int main() { C<int> c; E<int> e; return c.t0() + c.t1() + c.t2() + c.t3() + e.t1() + e.t2() + e.t3(); }
+";
+    for target in TARGETS {
+        each_mode_with("def_only_block_class", src, false, target, |fe, what| {
+            assert_eq!(def_only(fe), [""; 0], "{what}");
+            let named: Vec<String> = fe
+                .ast
+                .written_refs
+                .iter()
+                .filter(|(_, r)| r.role == RefRole::Nns && r.qualifier.link() == QualLink::None)
+                .filter_map(|(_, r)| {
+                    let line = fe.sm.line_col(fe.sm.spelling_loc(r.range.lo)).unwrap().line;
+                    let text = fe.sm.span_text(r.range).unwrap();
+                    (text != "P")
+                        .then(|| format!("{line} {text}: {}", name(fe.ast, r.entity.unwrap())))
+                })
+                .collect();
+            let want = [
+                "5 B: P::B",
+                "6 TD: M::TD",
+                "7 AL: M::AL",
+                "8 AT: M::AT",
+                "12 TD: E::TD",
+                "13 AL: E::AL",
+                "14 AT: E::AT",
+            ];
+            assert_eq!(named, want, "{what}");
         });
     }
 }
@@ -697,32 +796,38 @@ int main() { return 0; }
 ";
 
 /// The text, a PCH, a replayed module unit and a module's declaration image
-/// give the same records.
+/// give the same records ([`carried`]).
 #[test]
 fn carried_like_the_text() {
     let use_of = "int use(C<int> c) { return c.dot(); }\n";
-    let body = FORMS.split("int main()").next().unwrap();
-    let exported = body
-        .replace("namespace legacy {", "export namespace legacy {")
-        .replacen("template <class T> struct A", "export template <class T> struct A", 1)
-        .replacen("template <class T> struct C", "export template <class T> struct C", 1);
-    carried("def_only_carried", body, &exported, use_of, 19);
+    carried("def_only_carried", FORMS.split("int main()").next().unwrap(), use_of, 19);
+}
+
+/// As [`carried_like_the_text`] for the names found in a block. A row that
+/// names a using-declaration in a block keeps the unit from having a
+/// declaration image, whatever the object, so all forms are read as text,
+/// from a PCH and from the replayed unit, and only the namespace aliases
+/// from an image.
+#[test]
+fn block_scope_names_are_carried() {
+    let body = BLOCK.split("int main()").next().unwrap();
+    let use_of = "int use(C<int> c) { return c.a(); }\n";
+    let refused = "no declaration image: a written name of a declaration the image does not carry";
+    carried_or("def_only_carried_block", body, use_of, 11, Some(refused));
+    let aliases: String =
+        body.split_inclusive('\n').filter(|l| !l.contains("{ using P::")).collect();
+    carried("def_only_carried_alias", &aliases, use_of, 6);
 }
 
 /// As [`carried_like_the_text`] for every dependent-base answer.
+/// A member of `A<T>::O` and of `D<T>::O` is defined outside the export
+/// declaration that declares the class template: the scope is the
+/// translation unit there too (WP-5997).
 #[test]
 fn object_dependent_base_is_carried() {
     let body = OBJECT_BASE.split("int main()").next().unwrap();
-    let mut exported = "export {\n".to_owned();
-    for line in body.lines() {
-        // A member class is not declared at namespace scope.
-        let outside = line.contains(">::O : ");
-        let line = if outside { format!("}}\n{line}\nexport {{") } else { line.to_owned() };
-        exported += &line;
-        exported += "\n";
-    }
     let use_of = "int use() { return legacy::B{}.m(); }\n";
-    carried("def_only_carried_base", body, &(exported + "}\n"), use_of, 30);
+    carried("def_only_carried_base", body, use_of, 30);
 }
 
 /// One of two routes goes through a using-directive in an unnamed namespace,
@@ -770,11 +875,20 @@ export template <class T> int f(T t) { return t.w::B::m(); }
 }
 
 /// Compares the records of `body` read as text, from a PCH, from a replayed
-/// module unit and from its declaration image.
-fn carried(label: &str, body: &str, exported: &str, use_of: &str, count: usize) {
+/// module unit and from its declaration image, at both levels, with and
+/// without keys: the whole dump line of each, every position included, with
+/// only the name of the file replaced.
+fn carried(label: &str, body: &str, use_of: &str, count: usize) {
+    carried_or(label, body, use_of, count, None);
+}
+
+/// [`carried`], or without the image when its writer refuses the unit with
+/// the message `refused`.
+fn carried_or(label: &str, body: &str, use_of: &str, count: usize, refused: Option<&str>) {
     let dir = scratch(label);
-    std::fs::write(dir.join("h.h"), body).unwrap();
-    std::fs::write(dir.join("m.cppm"), format!("export module m; {exported}")).unwrap();
+    // Every line of `body` has the same line and columns in both files.
+    std::fs::write(dir.join("h.h"), format!("\n{body}")).unwrap();
+    std::fs::write(dir.join("m.cppm"), exported(body)).unwrap();
     std::fs::write(dir.join("text.cpp"), format!("#include \"h.h\"\n{use_of}")).unwrap();
     std::fs::write(dir.join("use.cpp"), use_of).unwrap();
     std::fs::write(dir.join("imp.cpp"), format!("import m;\n{use_of}")).unwrap();
@@ -783,29 +897,46 @@ fn carried(label: &str, body: &str, exported: &str, use_of: &str, count: usize) 
             let base = [&["-std=c++20", TARGET, level, "-fkiln-written-refs"][..], keys].concat();
             let run = |args: &[&str]| kiln(&dir, &[&base[..], args].concat());
             let dump = ["-fsyntax-only", "-fkiln-dump-written-refs", "-v"];
-            let read = |args: &[&str], used: &str| {
+            let read = |args: &[&str], used: &str| -> Vec<String> {
                 let (out, err) = run(&[&dump[..], args].concat());
                 assert!(err.contains(used), "{level} {args:?}: {err}");
-                fields(&out)
+                let records = out.lines().filter(|l| l.contains(" def-only="));
+                records.map(|l| l.trim().replace("m.cppm:", "h.h:")).collect()
             };
             let text = read(&["text.cpp"], "");
             assert_eq!(text.len(), count, "{text:?}");
             run(&["-x", "c++-header", "h.h", "-o", "h.pch"]);
-            assert_eq!(
-                read(&["-include-pch", "h.pch", "use.cpp"], "snapshot"),
-                text,
-                "{level} PCH"
-            );
+            let pch = read(&["-include-pch", "h.pch", "use.cpp"], "snapshot");
+            assert_eq!(pch, text, "{level} {keys:?} PCH");
             run(&["--precompile", "m.cppm", "-o", "m.pcm"]);
             let at_import = ["-fmodule-file=m=m.pcm", "imp.cpp"];
             let replayed = read(&at_import, "");
-            run(&["-fkiln-bmi-image", "--precompile", "m.cppm", "-o", "m.pcm"]);
+            assert_eq!(replayed, text, "{level} {keys:?} replayed unit");
+            let (_, err) =
+                run(&["-fkiln-bmi-image", "-v", "--precompile", "m.cppm", "-o", "m.pcm"]);
+            if let Some(refused) = refused {
+                assert!(err.contains(refused), "{level}: {err}");
+                continue;
+            }
             let image = read(
                 &[&["-fkiln-bmi-image"][..], &at_import].concat(),
                 "imported 'm' from its declaration image",
             );
-            assert_eq!(image, replayed, "{level} image");
-            assert_eq!(image.len(), text.len(), "{level}: {image:?}");
+            assert_eq!(image, replayed, "{level} {keys:?} image");
         }
     }
+}
+
+/// A module unit that exports `body`, whose lines start at line 2.
+fn exported(body: &str) -> String {
+    let mut out = "export module m; export {".to_owned();
+    for line in body.lines() {
+        // A member class is not declared at namespace scope.
+        let outside = line.contains(">::O : ");
+        let (before, after) = if outside { (" }", " export {") } else { ("", "") };
+        for part in [before, "\n", line, after] {
+            out += part;
+        }
+    }
+    out + "\n}\n"
 }

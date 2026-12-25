@@ -374,6 +374,10 @@ impl SemaBridge for Bridge<'_, '_, '_> {
         self.sema.instantiate_for_oven(f, oven)
     }
 
+    fn body_done(&mut self, f: DeclId, body: StmtId) {
+        self.sema.retire_meta_thunk(f, body);
+    }
+
     fn observe_indirect_call(&mut self, f: DeclId) {
         self.sema.note_indirect_lambda_call(f, self.required_eval);
     }

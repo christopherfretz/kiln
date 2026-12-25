@@ -2007,6 +2007,15 @@ pub(super) enum Root {
     EnumInit(u32, ExprId),
 }
 
+/// Why a unit with a qualified pseudo-destructor in a type's expression
+/// has no image ([`BodyState::pseudo_dtor_refused`]).
+pub(super) const PSEUDO_DTOR_IN_TYPE: &str = "a qualified pseudo-destructor in a type's expression";
+
+/// Why a unit has no image when one of its qualified pseudo-destructors is
+/// in none of the image's bodies (`Writer::ref_pseudo_dtors`).
+pub(super) const PSEUDO_DTOR_LEFT_OUT: &str =
+    "a qualified pseudo-destructor in a body or written form the image leaves out";
+
 /// The writer's body state.
 #[derive(Default)]
 pub(super) struct BodyState {
@@ -2032,6 +2041,11 @@ pub(super) struct BodyState {
     /// carry `PatternNode::Expr` through `NodeRec::Decl` without moving
     /// NTTP defaults out of `img.texprs` (WP-5035).
     pub(super) nttp_sect_defaults: FxHashMap<ExprId, u32>,
+    /// A section was refused for a pseudo-destructor with a written
+    /// qualifier (WP-5579). Some callers go on without a section they
+    /// cannot have (a written array bound, written template arguments),
+    /// so this fails the image at its end.
+    pub(super) pseudo_dtor_refused: bool,
     emap: FxHashMap<ExprId, u32>,
     smap: FxHashMap<StmtId, u32>,
     cmap: FxHashMap<ConstValueId, u32>,
@@ -2589,6 +2603,14 @@ impl Writer<'_, '_, '_> {
                     loc,
                     words,
                 });
+                // The written references name the image's bodies only.
+                if self.bs.texpr > 0 && ast.written_refs.pseudo_dtor_link(e).is_some() {
+                    // The flag decides: it fails the image also where a
+                    // caller goes on without this section. The error only
+                    // ends the walk early.
+                    self.bs.pseudo_dtor_refused = true;
+                    return Err(PSEUDO_DTOR_IN_TYPE);
+                }
                 self.bs.emap.insert(e, i);
             }
             Node::S(s) => {

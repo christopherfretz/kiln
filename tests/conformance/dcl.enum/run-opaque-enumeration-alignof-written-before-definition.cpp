@@ -7,6 +7,7 @@
 //@ expect: run
 //@ stdout: constant 1 1 1
 //@ stdout: function 1 1 1 1 1
+//@ stdout: operand 1 1 1
 //@ stdout: global 1 1 1
 //@ stdout: template 1 1
 //@ stdout: rebuilt 1 1 1 1 1
@@ -23,6 +24,9 @@ inline int inline_function() { return alignof(Named[3]); }
 constexpr int constexpr_function() { return alignof(E &); }
 int of_expression(E &e) { return __alignof__(e); }
 int in_array(int n) { int a[alignof(E)]; return (int)(sizeof(a) / sizeof(a[0])) + n; }
+int of_unknown_bound() { return alignof(E[]); }
+int of_variable_bound(int n) { return alignof(E[n]); }
+int of_rvalue_reference() { return alignof(E &&); }
 int global = alignof(E);
 static int static_global = alignof(E[2]);
 int dynamic = function() * (int)alignof(E);
@@ -63,6 +67,7 @@ int main() {
   printf("constant %d %d %d\n", in_constant, again, variable_template<int>);
   printf("function %d %d %d %d %d\n", function(), inline_function(), constexpr_function(),
          of_expression(e), in_array(0));
+  printf("operand %d %d %d\n", of_unknown_bound(), of_variable_bound(3), of_rvalue_reference());
   printf("global %d %d %d\n", global, static_global, dynamic);
   printf("template %d %d\n", in_template<int>(), in_template<E>());
   Holder h{};
