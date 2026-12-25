@@ -1705,6 +1705,11 @@ impl<'a> Cg<'a> {
         if ast.decls.get(d).misc().expl_inst_directive() {
             return Ok(());
         }
+        // Handed over before, at a reference of Sema's, and waiting for its
+        // first use: all that follows was decided for `d` then (WP-6511).
+        if self.deferred.get(&ast.first(d)) == Some(&d) {
+            return Ok(());
+        }
         // [temp.inst]/7: a specialization this unit only declares. A guard,
         // see [`Self::is_declared_only_var_spec`]: a use Sema missed fails
         // at the link instead of reading 0. Of a specialization that is
