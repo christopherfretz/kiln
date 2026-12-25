@@ -5777,8 +5777,9 @@ impl Sema<'_, '_> {
     /// elaborated-type-specifier (`struct S *p;`), which has no routes
     /// (spec/ast.md §18.16.1). For a row of the unit itself, whether it is
     /// one, as noted when it was recorded. A row carried in a PCH or module
-    /// image lost that: its source text decides, and where a macro or an
-    /// attribute hides the answer the row passes (WP-5689).
+    /// image lost that: its source text decides, and where that does not tell
+    /// (a macro, an attribute, a conditional directive, another file) the row
+    /// passes (WP-5689).
     fn may_name_elaborated_tag(&self, w: WrittenRefId, at: Loc) -> bool {
         let prov = &self.written_walk_prov;
         let in_image = |&(lo, hi): &(u32, u32)| (lo as usize..hi as usize).contains(&w.index());

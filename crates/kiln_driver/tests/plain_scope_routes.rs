@@ -3298,6 +3298,60 @@ fn a_carried_elaborated_tag_name_passes_invariant_p() {
     }
 }
 
+/// An elaborated-type-specifier whose tokens stand apart in the file: a name,
+/// the text, and the text of `n.h`, which it may include.
+const SPLIT_SPECIFIERS: &[(&str, &str, &str)] = &[
+    ("skipped-group", "struct\n#if 0\nint x;\n#endif\nS *p;", ""),
+    ("taken-else", "struct\n#if 0\nint x;\n#else\nS *p;\n#endif", ""),
+    ("taken-elif", "struct\n#if 0\nint x;\n#elif 1\nS *p;\n#endif", ""),
+    ("taken-if", "struct\n#ifndef X\nS *p;\n#endif", ""),
+    ("skipped-else", "struct\n#if 1\n#else\nclass\n#endif\nS *p;", ""),
+    ("name-in-include", "struct\n#include \"n.h\"", "S *p;\n"),
+    ("keyword-in-include", "#include \"n.h\"\nS *p;", "struct\n"),
+    ("digraph-attribute", "struct <:<:x:>:> S *p;", ""),
+    ("attribute-over-lines", "struct __attribute__((\nunused\n)) S *p;", ""),
+    ("comment-start-in-comment", "struct /* a;\n; /* b */ S *p;", ""),
+    ("pragma", "struct\n#pragma x;\nS *p;", ""),
+    ("pragma-operator", "struct _Pragma(\"x;\") S *p;", ""),
+    ("directive-behind-comment", "struct\n/* a */ #define N ;\nS *p;", ""),
+    ("directive-with-comment", "struct\n#define N /* a\n */ ;\nS *p;", ""),
+];
+
+/// WP-5689: the user of a PCH or module passes an elaborated name whose
+/// keyword another file or a conditional directive separates from it.
+#[test]
+fn a_carried_name_apart_from_its_tag_keyword_passes_invariant_p() {
+    let dir = scratch("wp5689_split");
+    std::fs::write(dir.join("use.cpp"), "S after;\n").unwrap();
+    std::fs::write(dir.join("import.cpp"), "import m;\nS after;\n").unwrap();
+    for (name, text, included) in SPLIT_SPECIFIERS {
+        std::fs::write(dir.join("n.h"), included).unwrap();
+        let header = format!("{name}.h");
+        std::fs::write(dir.join(&header), format!("struct S {{ int v; }};\n{text}\n")).unwrap();
+        for compat in ["-fclang-compat=22", "-fclang-compat=19"] {
+            checked_dump(&dir, name, &[compat, "-x", "c++-header", &header]);
+            let pch = format!("{name}.pch");
+            let make = ["-std=c++20", TARGET_AARCH64, compat, "-fkiln-written-ref-keys"];
+            run_kiln(&dir, &[&make[..], &["-x", "c++-header", &header, "-o", &pch]].concat());
+            let dump = checked_dump(&dir, name, &[compat, "-include-pch", &pch, "use.cpp"]);
+            assert!(dump.contains(" in=p@"), "{name} {compat}: no row of `p`\n{dump}");
+        }
+        let module = format!(
+            "export module m;\nexport {{ struct S {{ int v; }}; }}\nexport {{\n{text}\n}}\n"
+        );
+        std::fs::write(dir.join("m.cppm"), module).unwrap();
+        for kind in ["-fkiln-bmi-kind=1", "-fkiln-bmi-kind=2"] {
+            let make = ["-std=c++20", TARGET_AARCH64, "-fkiln-bmi-image", kind];
+            let source = ["--precompile", "-fkiln-written-ref-keys", "m.cppm", "-o", "m.pcm"];
+            run_kiln(&dir, &[&make[..], &source].concat());
+            checked_dump(&dir, name, &["-fmodule-file=m=m.pcm", "import.cpp"]);
+        }
+        let image = ["-v", "-fkiln-bmi-image", "-fmodule-file=m=m.pcm", "import.cpp"];
+        let (_, notes) = checked_run(&dir, name, &image);
+        assert!(notes.contains("imported 'm' from its declaration image"), "{name}: {notes}");
+    }
+}
+
 /// Plain names behind text that reads like a tag keyword (`a` to `d`), and
 /// names of elaborated-type-specifiers (`e` to `h`).
 const ROUTELESS: &str = "\

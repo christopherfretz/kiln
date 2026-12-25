@@ -26281,16 +26281,27 @@ row — has a route set.
 Whether a `Type` row is an elaborated-tag reference is not in the table. For
 the rows a unit records itself, the check uses what the parser noted when it
 recorded them, never the source text. A row carried in a PCH or module image
-has no such note, and the check reads the text before the name, past
-whitespace, comments, and directives (WP-5689):
+has no such note, and the check reads the text before the name in the name's
+file, past whitespace, comments, and the directives `#define`, `#undef`,
+`#pragma`, `#line` and `#` (WP-5689):
 - the name stands in a file and after a tag keyword: the row needs no route
   set;
 - the name stands in a file and after punctuation or another keyword that can
   precede a type name: the row needs one, as in the unit that recorded it;
-- otherwise, that is when the name comes from a macro, or after an identifier
-  (which can be a macro's name), a `)`, or a `]` (which can end an attribute
-  or a macro's arguments): the row is not checked. Valid code must not stop
-  the reader, and a check in the unit that recorded the row decides it.
+- otherwise the text does not tell, and the row is not checked:
+  - the name comes from a macro;
+  - it stands after an identifier (which can be a macro's name), a `)`, or a
+    `]` or `:>` (which can end an attribute or a macro's arguments);
+  - any other directive stands between it and the token before it: a
+    conditional one (the text read may be a skipped group) or an `#include`
+    (the token may be in that file);
+  - it is the first token of its file (the token before it is in the
+    including file);
+  - comments, line splices or trigraphs before it leave open which text is
+    a comment, a directive or a whole word.
+
+So a row without a route set can be carried unchecked, but not recorded
+unchecked: the unit that recorded it reports it, if that unit runs the check.
 
 Allocation and deallocation lookups in `[expr.new]` and `[expr.delete]`
 are outside this invariant. A leading `::` on those keywords is part of
@@ -26862,6 +26873,7 @@ specializations.
   `crates/kiln_driver/tests/plain_scope_routes.rs`
   (`an_elaborated_tag_name_passes_invariant_p_however_it_is_written`,
   `a_carried_elaborated_tag_name_passes_invariant_p`,
+  `a_carried_name_apart_from_its_tag_keyword_passes_invariant_p`,
   `a_unit_reports_every_plain_name_that_it_recorded_without_routes`,
   `the_user_of_a_pch_reports_a_lost_route_only_where_the_text_settles_it`));
   `routes_and_bringers_satisfy_invariants_in_the_standard_library`,
