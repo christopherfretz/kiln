@@ -972,52 +972,62 @@ fn in_the_headers_of_libstdcxx() {
     text += "static_assert(std::__detail::__3way_builtin_ptr_cmp<void *, void *>);\n";
     fs::write(dir.join("u.cpp"), text).unwrap();
     let sixteen = toolchain::configured_gcc().0;
-    for (gcc, version) in [("g++-13", "13"), ("g++-14", "14"), (&*sixteen, "16")] {
-        let ask = |what: &str| {
-            let out = Command::new(gcc).arg(what).output().ok().filter(|o| o.status.success())?;
-            Some(String::from_utf8(out.stdout).unwrap().trim().to_owned())
-        };
-        let is = ask("-dumpversion").unwrap_or_default();
-        if is.split('.').next() != Some(version) {
-            toolchain::skipped(test, &format!("no g++ {version} ({gcc}: {is:?})"));
-            continue;
-        }
-        let libgcc = ask("-print-libgcc-file-name").unwrap();
-        let install = Path::new(&libgcc).parent().unwrap().display().to_string();
-        for (level, std) in [("19", "20"), ("22", "23")] {
-            let out = Command::new(env!("CARGO_BIN_EXE_kiln"))
-                .args(["--driver-mode=g++", "-stdlib=libstdc++", "-w", "-fkiln-written-ref-keys"])
-                .arg(format!("--gcc-install-dir={install}"))
-                .args([format!("-std=gnu++{std}"), format!("-fclang-compat={level}")])
-                .args(DUMP)
-                .arg("u.cpp")
-                .current_dir(&dir)
-                .output()
-                .unwrap();
-            let name = format!("g++ {version}, level {level}, C++{std}");
-            assert!(out.status.success(), "{name}: {}", String::from_utf8_lossy(&out.stderr));
-            let dump = String::from_utf8(out.stdout).unwrap();
-            let certified = |concept: &str, args: &str| {
-                let of = format!("keys  key=sat:std::{concept}@");
-                let end = format!("<{args}>");
-                let mut keys = dump.lines().filter(|l| {
-                    l.starts_with(&of)
-                        && l.split_once(" rows=").is_some_and(|(key, _)| {
-                            key.split_once('<').is_some_and(|(_, a)| a == &end[1..])
-                        })
-                });
-                let key = keys.next().unwrap_or_else(|| panic!("{name}: no key {concept}{end}"));
-                key.ends_with(" cert=1")
+    // One level and standard each: a run over `<format>` is slow without
+    // optimization.
+    std::thread::scope(|threads| {
+        for (gcc, version, level, std) in [
+            ("g++-13", "13", "22", "23"),
+            ("g++-14", "14", "19", "20"),
+            (&*sixteen, "16", "22", "20"),
+        ] {
+            let (dir, name) = (&dir, format!("g++ {version}, level {level}, C++{std}"));
+            let ask = |what: &str| {
+                let out = Command::new(gcc).arg(what).output().ok()?;
+                let text = String::from_utf8(out.stdout).unwrap().trim().to_owned();
+                out.status.success().then_some(text)
             };
-            for t in TYPES {
-                assert!(certified("__format::__formattable_float", t), "{name}: {t}");
+            let is = ask("-dumpversion").unwrap_or_default();
+            if is.split('.').next() != Some(version) {
+                toolchain::skipped(test, &format!("no g++ {version} ({gcc}: {is:?})"));
+                continue;
             }
-            // In 16.1 the pointer comparison has no certificate for a reason
-            // that is not a left-out argument.
-            let pointers = certified("__detail::__3way_builtin_ptr_cmp", "void *, void *");
-            assert_eq!(pointers, version != "16", "{name}");
+            let libgcc = ask("-print-libgcc-file-name").unwrap();
+            let install = Path::new(&libgcc).parent().unwrap().display().to_string();
+            threads.spawn(move || {
+                let out = Command::new(env!("CARGO_BIN_EXE_kiln"))
+                    .args(["--driver-mode=g++", "-stdlib=libstdc++", "-fkiln-written-ref-keys"])
+                    .arg(format!("--gcc-install-dir={install}"))
+                    .args([format!("-std=gnu++{std}"), format!("-fclang-compat={level}")])
+                    .args(DUMP)
+                    .args(["-w", "u.cpp"])
+                    .current_dir(dir)
+                    .output()
+                    .unwrap();
+                assert!(out.status.success(), "{name}: {}", String::from_utf8_lossy(&out.stderr));
+                let dump = String::from_utf8(out.stdout).unwrap();
+                for t in TYPES {
+                    let float = "std::__format::__formattable_float";
+                    assert!(is_certified(&dump, float, t), "{name}: {t}");
+                }
+                // In 16.1 the pointer comparison has no certificate for a
+                // reason that is not a left-out argument.
+                let pointers = "std::__detail::__3way_builtin_ptr_cmp";
+                let is = is_certified(&dump, pointers, "void *, void *");
+                assert_eq!(is, version != "16", "{name}");
+            });
         }
-    }
+    });
+}
+
+/// Whether the key of `concept` for the arguments `args` has a certificate.
+fn is_certified(dump: &str, concept: &str, args: &str) -> bool {
+    let (of, end) = (format!("keys  key=sat:{concept}@"), format!("{args}>"));
+    let key = dump.lines().filter(|l| l.starts_with(&of)).find(|l| {
+        l.split_once(" rows=")
+            .and_then(|(key, _)| key.split_once('<'))
+            .is_some_and(|(_, a)| a == end)
+    });
+    key.unwrap_or_else(|| panic!("no key {concept}<{end}")).ends_with(" cert=1")
 }
 
 /// Behind the failure stands a name that depends on a parameter of the
