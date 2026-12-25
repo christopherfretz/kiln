@@ -3,10 +3,10 @@
 // as an alias argument. kiln takes it as value-dependent and keeps the
 // expression in the symbol, which does not show the text of the string
 // literal: both overloads get one symbol and `g` prints 11, at clang compat 19
-// and 22, also before WP-5845 (WP-6382).
+// and 22, also before WP-5845 (WP-6604).
 //@ expect: run
 //@ std: c++20
-//@ xfail(kiln): two functions share one symbol (WP-6382)
+//@ xfail(kiln): two functions share one symbol (WP-6604)
 //@ stdout: 12
 extern "C" int printf(const char *, ...);
 template <class...> using V = void;

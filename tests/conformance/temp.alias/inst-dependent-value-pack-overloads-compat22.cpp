@@ -1,12 +1,12 @@
 // The pairs of inst-dependent-value-pack-overloads-clang19.cpp at clang compat
 // 22, where the symbol has the expression of the argument, which does not show
 // the part that differs. Both overloads get one symbol and each pair prints
-// 11, also before WP-5845; clang 22 mangles the value (WP-6382). `outside` of
+// 11, also before WP-5845; clang 22 mangles the value (WP-6605). `outside` of
 // `Complex` is left out: kiln finds no declaration for its definitions here.
 //@ expect: run
 //@ requires: clang>=22
 //@ std: c++20
-//@ xfail(kiln): two functions share one symbol (WP-6382)
+//@ xfail(kiln): two functions share one symbol (WP-6605)
 //@ stdout: 12 12 12 12 12 12
 //@ stdout: 12 12 12 12 12
 extern "C" int printf(const char *, ...);
