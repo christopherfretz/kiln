@@ -2,8 +2,10 @@
 // argument of a function whose template parameters are all `auto`. clang 22 takes the
 // body for ordinary code: what it names is used where it is written, whether a call uses
 // the default argument, gives the argument or is never made. With a written head
-// or as a member it is part of the template, and so it is before clang 22. A
-// body with a variable of its own is left out: clang 22 rejects it.
+// or as a member it is part of the template, and so it is before clang 22, but
+// for a function whose first template parameter is an `auto` pack (not here: kiln starts
+// nothing for it at 19). A body with a variable of its own is left out: clang 22
+// rejects it.
 //@ expect: run
 //@ std: c++20
 //@ skip(gcc): GCC 14 and 16 use A<&v<N>> everywhere and v<N> only at a call
