@@ -2814,20 +2814,7 @@ impl Sema<'_, '_> {
             {
                 self.replay_inst_caller_events(v, kiln_ast::written_refs::InstReach::Initializer);
             }
-            // In an unevaluated operand of a constant expression (see
-            // [`Self::use_var_named_before`]) the value may be needed
-            // (`decltype([](int (&)[v<int>]) {})`) or not
-            // (`char z[sizeof(v<int>)]`). One that is needed is constant, so
-            // only `used` tells the two apart: its storage is kept in both.
-            if !decl_only
-                && self.might_be_constant_var(v)
-                && (odr || self.clang_compat >= 22 || !self.had_undeduced_type_in_clang19(v))
-                && (self.unevaluated == 0
-                    || self.ast.inherited_attr(v, kiln_ast::attr::AttrKind::USED).is_some()
-                        && self.usable_in_constant_expressions(v))
-            {
-                self.record_placeholder_spec(v);
-            }
+            self.record_placeholder_spec(v, odr, decl_only);
             if self.is_var_spec(v) && self.var_pattern_def(v).is_none() {
                 let used = odr;
                 let poi = self.inst.undefined_var_uses.entry(v).or_insert((loc, used));
@@ -2954,14 +2941,29 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// Records for codegen variable template specialization `v`, which may
-    /// be constant, at a reference that instantiates its definition, if its
-    /// type has a placeholder: the initializer is there since `v` was first
+    /// Records for codegen variable template specialization `v` at a reference
+    /// that instantiates its definition, if it may be constant and its type
+    /// has a placeholder: the initializer is there since `v` was first
     /// named, so nothing else says that the definition is wanted, which need
     /// not be an odr-use (`Ast::is_only_named_var_spec`; WP-6004). Recorded at
     /// each such reference: code generation makes a definition once, at the
     /// first.
-    fn record_placeholder_spec(&mut self, v: DeclId) {
+    fn record_placeholder_spec(&mut self, v: DeclId, odr: bool, decl_only: bool) {
+        if decl_only || !self.might_be_constant_var(v) {
+            return;
+        }
+        // In an unevaluated operand of a constant expression (see
+        // [`Self::use_var_named_before`]) the value may be needed
+        // (`decltype([](int (&)[v<int>]) {})`) or not
+        // (`char z[sizeof(v<int>)]`). One that is needed is constant, so only
+        // `used` tells the two apart: its storage is kept in both.
+        if self.unevaluated > 0
+            && !(self.ast.inherited_attr(v, kiln_ast::attr::AttrKind::USED).is_some()
+                && self.usable_in_constant_expressions(v))
+            || !odr && self.clang_compat < 22 && self.had_undeduced_type_in_clang19(v)
+        {
+            return;
+        }
         let v = self.ast.first(v);
         if !self.is_implicit_var_spec(v)
             || self.ast.decls.var(v).is_none_or(|x| {
