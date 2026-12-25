@@ -27,7 +27,7 @@ discard_mark.h:10:60-10:61  operator  '(' -> (dependent) close=discard_mark.h:10
 10:40-10:46  expr  'conv_v' -> conv_v@9:35 in=h@10:57 routes=ord(::->conv_v@9:35)
 10:28-10:39  template  'enable_if_t' -> dm::enable_if_t@discard_mark.h:7:41 in=h@10:57 udir=dm@8:1 routes=ord(::,udir=dm@8:1->dm::enable_if_t@discard_mark.h:7:41)
 10:59-10:60  type  'T' -> T@10:17 in=(anonymous)@10:60
-12:14-12:15  expr  'h' -> h@11:6 in=use@12:6 adl-ns=dm@discard_mark.h:2:11 adl-cls=dm::Str@discard_mark.h:11:8 adl-bring=dm@discard_mark.h:2:11<-dm::Str@discard_mark.h:11:8 routes=ord(::->h@11:6)
+12:14-12:15  expr  'h' -> h@11:6 in=use@12:6 adl-ns=dm@discard_mark.h:2:11 adl-cls=dm::Str@discard_mark.h:11:8 adl-bring=dm@discard_mark.h:2:11<-dm::Str@discard_mark.h:11:8 routes=ord(::->h@11:6) cand=ord(h@10:57,h@11:6)+adl()
 12:16-12:19  type  'Str' -> dm::Str@discard_mark.h:11:8 in=use@12:6 udir=dm@8:1 routes=ord(::,udir=dm@8:1->dm::Str@discard_mark.h:11:8)
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> rows=1 unaccounted=0 failed cert=1
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> fail=sema_typename_nested_not_found_enable_if at=discard_mark.h:7:81

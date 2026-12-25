@@ -1,0 +1,107 @@
+14:51-14:52  type  'T' -> T@14:17 in=Unscoped::X@14:47
+14:56-14:57  operator  '+' -> (dependent) in=Unscoped::X@14:47 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+14:56-14:57  operator  '+' -> (builtin) spec=Unscoped<int>@15:17 how=builtin routes=none
+14:65-14:66  expr  'X' -> Unscoped::X@14:47 in=Unscoped::Y@14:61 would-be-dep
+14:67-14:68  operator  '*' -> (dependent) in=Unscoped::Y@14:61 search=operator*:unqualified+per-instantiation(member,adl) def=0+adl
+14:67-14:68  operator  '*' -> (builtin) spec=Unscoped<int>@15:17 how=builtin routes=none
+14:73-14:74  operator  '>' -> (dependent) in=Unscoped::Y@14:61 search=operator>:unqualified+per-instantiation(member,adl) search=operator<=>:unqualified+per-instantiation(member,member-rev,adl) def=0+adl
+14:73-14:74  operator  '>' -> (builtin) spec=Unscoped<int>@15:17 how=builtin names=operator>,operator<=> routes=none
+15:17-15:25  spec-target  'Unscoped' -> Unscoped@14:27 in=Unscoped@15:17
+16:55-16:56  type  'T' -> T@16:17 in=Fixed::X@16:51
+16:60-16:61  operator  '+' -> (dependent) in=Fixed::X@16:51 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+16:60-16:61  operator  '+' -> (builtin) spec=Fixed<int>@17:17 how=builtin routes=none
+16:69-16:70  expr  'X' -> Fixed::X@16:51 in=Fixed::Y@16:65 would-be-dep
+16:71-16:72  operator  '*' -> (dependent) in=Fixed::Y@16:65 search=operator*:unqualified+per-instantiation(member,adl) def=0+adl
+16:71-16:72  operator  '*' -> (builtin) spec=Fixed<int>@17:17 how=builtin routes=none
+16:77-16:78  operator  '>' -> (dependent) in=Fixed::Y@16:65 search=operator>:unqualified+per-instantiation(member,adl) search=operator<=>:unqualified+per-instantiation(member,member-rev,adl) def=0+adl
+16:77-16:78  operator  '>' -> (builtin) spec=Fixed<int>@17:17 how=builtin names=operator>,operator<=> routes=none
+16:86-16:90  type  'Conv' -> Conv@13:8 in=Fixed::Z@16:82 routes=ord(::->Conv@13:8)
+16:91-16:92  type  'T' -> T@16:17 in=Fixed::Z@16:82
+17:17-17:22  spec-target  'Fixed' -> Fixed@16:27 in=Fixed@17:17
+19:29-19:30  type  'T' -> T@19:17 in=Out::M@19:33
+19:25-19:28  nns  'Out' -> Out@18:27 in=Out::M@19:33 routes=ord(::->Out@18:27)
+19:33-19:34  redecl  'M' -> Out::M@18:38 q=19:25 in=Out::M@19:33
+19:48-19:49  type  'T' -> T@19:17 in=Out::X@19:44
+19:53-19:54  operator  '+' -> (dependent) in=Out::X@19:44 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+19:53-19:54  operator  '+' -> (builtin) spec=Out<int>@20:17 how=builtin routes=none
+19:62-19:63  expr  'X' -> Out::X@19:44 in=Out::Y@19:58 would-be-dep
+19:64-19:65  operator  '*' -> (dependent) in=Out::Y@19:58 search=operator*:unqualified+per-instantiation(member,adl) def=0+adl
+19:64-19:65  operator  '*' -> (builtin) spec=Out<int>@20:17 how=builtin routes=none
+19:70-19:71  operator  '>' -> (dependent) in=Out::Y@19:58 search=operator>:unqualified+per-instantiation(member,adl) search=operator<=>:unqualified+per-instantiation(member,member-rev,adl) def=0+adl
+19:70-19:71  operator  '>' -> (builtin) spec=Out<int>@20:17 how=builtin names=operator>,operator<=> routes=none
+20:17-20:20  spec-target  'Out' -> Out@18:27 in=Out@20:17
+22:54-22:55  type  'T' -> T@22:19 in=Outer::In::X@22:50
+22:61-22:62  type  'U' -> U@21:17 in=Outer::In::X@22:50
+22:59-22:60  operator  '+' -> (dependent) in=Outer::In::X@22:50 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+22:59-22:60  operator  '+' -> (builtin) spec=Outer<char>::In<int>@24:30 how=builtin routes=none
+24:17-24:22  nns  'Outer' -> Outer@21:27 in=Outer<char>::In@24:30 routes=ord(::->Outer@21:27)
+24:30-24:32  spec-target  'In' -> Outer<char>::In@22:29 q=24:17 in=Outer<char>::In@24:30
+26:34-26:35  type  'T' -> T@25:17 in=L::X@26:30
+26:39-26:40  operator  '+' -> (dependent) in=L::X@26:30 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+26:39-26:40  operator  '+' -> (builtin) spec=L@26:10 how=builtin routes=none
+26:65-26:66  type  'T' -> T@25:17 in=L::S::X@26:61
+26:70-26:71  operator  '*' -> (dependent) in=L::S::X@26:61 search=operator*:unqualified+per-instantiation(member,adl) def=0+adl
+26:70-26:71  operator  '*' -> (builtin) spec=L@26:10 how=builtin routes=none
+26:76-26:77  operator  '>' -> (dependent) in=L::S::X@26:61 search=operator>:unqualified+per-instantiation(member,adl) search=operator<=>:unqualified+per-instantiation(member,member-rev,adl) def=0+adl
+26:76-26:77  operator  '>' -> (builtin) spec=L@26:10 how=builtin names=operator>,operator<=> routes=none
+29:14-29:19  spec-target  'local' -> local@25:24 in=local<int>@25:24
+31:73-31:74  expr  't' -> t@31:61 in=Lam::(lambda)::operator()@31:53
+31:75-31:76  operator  '*' -> (dependent) in=Lam::(lambda)::operator()@31:53 search=operator*:unqualified+per-instantiation(member,adl) def=0+adl
+31:75-31:76  operator  '*' -> (builtin) spec=Lam<int>::(lambda)::operator()<int>@31:53 how=builtin routes=none
+31:84-31:85  type  'T' -> T@31:17 in=Lam::X@31:49
+31:83-31:84  operator  '(' -> (dependent) close=31:88 in=Lam::X@31:49 search=operator():per-instantiation(member,conversions)
+31:83-31:84  operator  '(' -> Lam<int>::(lambda)::operator()<int>@31:53 found=Lam<int>::(lambda)::operator()@31:53 spec=Lam<int>@32:17 how=member routes=none search=operator():member+conversions
+31:90-31:91  operator  '>' -> (dependent) in=Lam::X@31:49 search=operator>:unqualified+per-instantiation(member,adl) search=operator<=>:unqualified+per-instantiation(member,member-rev,adl) def=0+adl
+31:90-31:91  operator  '>' -> (builtin) spec=Lam<int>@32:17 how=builtin names=operator>,operator<=> routes=none
+32:17-32:20  spec-target  'Lam' -> Lam@31:27 in=Lam@32:17
+34:55-34:56  type  'T' -> T@34:17 in=Scoped::M::X@34:51
+34:60-34:61  operator  '+' -> (dependent) in=Scoped::M::X@34:51 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+34:60-34:61  operator  '+' -> (builtin) spec=Scoped<int>::M@34:47 how=builtin routes=none
+34:69-34:70  expr  'X' -> Scoped::M::X@34:51 in=Scoped::M::Y@34:65 would-be-dep
+34:71-34:72  operator  '*' -> (dependent) in=Scoped::M::Y@34:65 search=operator*:unqualified+per-instantiation(member,adl) def=0+adl
+34:71-34:72  operator  '*' -> (builtin) spec=Scoped<int>::M@34:47 how=builtin routes=none
+34:77-34:78  operator  '>' -> (dependent) in=Scoped::M::Y@34:65 search=operator>:unqualified+per-instantiation(member,adl) search=operator<=>:unqualified+per-instantiation(member,member-rev,adl) def=0+adl
+34:77-34:78  operator  '>' -> (builtin) spec=Scoped<int>::M@34:47 how=builtin names=operator>,operator<=> routes=none
+35:19-35:25  nns  'Scoped' -> Scoped@34:27 in=scoped@35:5 routes=ord(::->Scoped@34:27)
+35:32-35:33  nns  'M' -> Scoped<int>::M@34:47 q=35:19 in=scoped@35:5
+35:35-35:36  expr  'Y' -> Scoped<int>::M::Y@34:65 q=35:32 in=scoped@35:5
+36:47-36:48  type  'T' -> T@36:17 in=X@36:43
+36:52-36:53  operator  '+' -> (dependent) in=X@36:43 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+36:52-36:53  operator  '+' -> (builtin) spec=block<int>@36:24 how=builtin routes=none
+36:61-36:62  expr  'X' -> X@36:43 in=Y@36:57
+36:63-36:64  operator  '*' -> (dependent) in=Y@36:57 search=operator*:unqualified+per-instantiation(member,adl) def=0+adl
+36:63-36:64  operator  '*' -> (builtin) spec=block<int>@36:24 how=builtin routes=none
+36:69-36:70  operator  '>' -> (dependent) in=Y@36:57 search=operator>:unqualified+per-instantiation(member,adl) search=operator<=>:unqualified+per-instantiation(member,member-rev,adl) def=0+adl
+36:69-36:70  operator  '>' -> (builtin) spec=block<int>@36:24 how=builtin names=operator>,operator<=> routes=none
+37:14-37:19  spec-target  'block' -> block@36:24 in=block<int>@36:24
+token-less  13:79  builtin-conversion -> (builtin) in=Conv::operator long@13:48 how=builtin
+token-less  14:56  builtin-conversion -> (builtin) in=Unscoped@14:27 spec=Unscoped<int>@15:17 how=builtin
+token-less  14:65  builtin-conversion -> (builtin) in=Unscoped::Y@14:61 spec=Unscoped<int>@15:17 how=builtin
+token-less  14:73  builtin-conversion -> (builtin) in=Unscoped@14:27 spec=Unscoped<int>@15:17 how=builtin
+token-less  14:75  builtin-conversion -> (builtin) in=Unscoped::Y@14:61 spec=Unscoped<int>@15:17 how=builtin
+token-less  16:60  builtin-conversion -> (builtin) in=Fixed::X@16:51 spec=Fixed<int>@17:17 how=builtin
+token-less  16:69  builtin-conversion -> (builtin) in=Fixed::Y@16:65 spec=Fixed<int>@17:17 how=builtin
+token-less  16:77  builtin-conversion -> (builtin) in=Fixed::Y@16:65 spec=Fixed<int>@17:17 how=builtin
+token-less  16:79  builtin-conversion -> (builtin) in=Fixed::Y@16:65 spec=Fixed<int>@17:17 how=builtin
+token-less  16:86  conversion-function -> Conv::operator long@13:48 in=Fixed::Z@16:82 spec=Fixed<int>@17:17 how=member
+token-less  19:53  builtin-conversion -> (builtin) in=Out::X@19:44 spec=Out<int>@20:17 how=builtin
+token-less  19:62  builtin-conversion -> (builtin) in=Out::Y@19:58 spec=Out<int>@20:17 how=builtin
+token-less  19:70  builtin-conversion -> (builtin) in=Out::Y@19:58 spec=Out<int>@20:17 how=builtin
+token-less  19:72  builtin-conversion -> (builtin) in=Out::Y@19:58 spec=Out<int>@20:17 how=builtin
+token-less  22:59  builtin-conversion -> (builtin) in=Outer::In::X@22:50 spec=Outer<char>::In<int>@24:30 how=builtin
+token-less  22:61  builtin-conversion -> (builtin) in=Outer::In::X@22:50 spec=Outer<char>::In<int>@24:30 how=builtin
+token-less  22:63  builtin-conversion -> (builtin) in=Outer::In::X@22:50 spec=Outer<char>::In<int>@24:30 how=builtin
+token-less  26:39  builtin-conversion -> (builtin) in=L::X@26:30 spec=L@26:10 how=builtin
+token-less  26:65  builtin-conversion -> (builtin) in=L::S::X@26:61 spec=L@26:10 how=builtin
+token-less  26:76  builtin-conversion -> (builtin) in=L::S::X@26:61 spec=L@26:10 how=builtin
+token-less  26:78  builtin-conversion -> (builtin) in=L::S::X@26:61 spec=L@26:10 how=builtin
+token-less  31:73  builtin-conversion -> (builtin) in=Lam::(lambda)::operator()@31:53 spec=Lam<int>::(lambda)::operator()<int>@31:53 how=builtin
+token-less  31:90  builtin-conversion -> (builtin) in=Lam::X@31:49 spec=Lam<int>@32:17 how=builtin
+token-less  31:92  builtin-conversion -> (builtin) in=Lam::X@31:49 spec=Lam<int>@32:17 how=builtin
+token-less  34:69  builtin-conversion -> (builtin) in=Scoped::M@34:47 spec=Scoped<int>::M@34:47 how=builtin
+token-less  34:77  builtin-conversion -> (builtin) in=Scoped::M@34:47 spec=Scoped<int>::M@34:47 how=builtin
+token-less  34:79  builtin-conversion -> (builtin) in=Scoped::M@34:47 spec=Scoped<int>::M@34:47 how=builtin
+token-less  36:52  builtin-conversion -> (builtin) in=block@36:24 spec=block<int>@36:24 how=builtin
+token-less  36:61  builtin-conversion -> (builtin) in=block@36:24 spec=block<int>@36:24 how=builtin
+token-less  36:69  builtin-conversion -> (builtin) in=block@36:24 spec=block<int>@36:24 how=builtin
+token-less  36:71  builtin-conversion -> (builtin) in=block@36:24 spec=block<int>@36:24 how=builtin

@@ -1,0 +1,67 @@
+10:20-10:21  type  'T' -> T@10:17 in=dv@10:22
+11:25-11:26  type  'S' -> S@11:8 in=S::type@11:18 how=injected
+14:68-14:69  nns  'T' -> T@13:17 in=sig@14:16
+14:71-14:75  type  'type' -> (dependent) q=14:68 in=sig@14:16 dep-lookup=type-member
+14:71-14:75  type  'type' -> S::type@11:18 key=deduce:sig(int) -> decltype(sizeof(int[requires { typename type-parameter-0-0::type; dv<type-parameter-0-0 *>()->~type-parameter-0-0::nope(); } ? 1 : -1])) template<type-parameter-0-0><S>#signature/e1 failed
+14:80-14:81  type  'T' -> T@13:17 in=sig@14:16
+14:77-14:79  expr  'dv' -> (dependent) in=sig@14:16 held def=1+adl
+14:77-14:79  expr  'dv' def=dv@10:22
+14:77-14:79  expr  'dv' -> dv<S *>@10:22 found=dv@10:22 key=deduce:sig(int) -> decltype(sizeof(int[requires { typename type-parameter-0-0::type; dv<type-parameter-0-0 *>()->~type-parameter-0-0::nope(); } ? 1 : -1])) template<type-parameter-0-0><S>#signature/e1 adl-ns= routes=ord(::->dv@10:22) failed
+14:88-14:89  nns  'T' -> T@13:17 in=sig@14:16
+14:91-14:95  type  'nope' -> (dependent) q=14:88 in=sig@14:16 dep-lookup=type-member
+14:91-14:95  type  'nope' -> (unresolved) key=deduce:sig(int) -> decltype(sizeof(int[requires { typename type-parameter-0-0::type; dv<type-parameter-0-0 *>()->~type-parameter-0-0::nope(); } ? 1 : -1])) template<type-parameter-0-0><S>#signature/e1 failed
+14:98-14:102  type  'nope' -> (dependent) q=14:88 tilde=14:97 in=sig@14:16 dep-lookup=type-member
+14:86-14:88  operator  '->' -> (dependent) in=sig@14:16 search=operator->:per-instantiation(member)
+18:19-18:20  type  'S' -> S@11:8 in=static_assert@18:1 routes=ord(::->S@11:8)
+18:15-18:18  expr  'sig' -> sig<S>@17:34 found=sig@17:34 in=static_assert@18:1 adl-ns= routes=ord(::->sig@17:34) cand=ord(sig@14:16,sig@17:34)+adl()
+19:19-19:20  type  'S' -> S@11:8 in=static_assert@19:1 routes=ord(::->S@11:8)
+19:15-19:18  expr  'sig' -> sig<S>@17:34 found=sig@17:34 in=static_assert@19:1 adl-ns= routes=ord(::->sig@17:34) cand=ord(sig@14:16,sig@17:34)+adl()
+21:68-21:69  nns  'T' -> T@21:17 in=def@22:15
+21:71-21:75  type  'type' -> (dependent) q=21:68 in=def@22:15 dep-lookup=type-member
+21:71-21:75  type  'type' -> S::type@11:18 key=deduce:def(int) -> int template<type-parameter-0-0, type-parameter-0-1><S>#default1/e1 failed
+21:80-21:81  type  'T' -> T@21:17 in=def@22:15
+21:77-21:79  expr  'dv' -> (dependent) in=def@22:15 held def=1+adl
+21:77-21:79  expr  'dv' def=dv@10:22
+21:77-21:79  expr  'dv' -> dv<S *>@10:22 found=dv@10:22 key=deduce:def(int) -> int template<type-parameter-0-0, type-parameter-0-1><S>#default1/e1 adl-ns= routes=ord(::->dv@10:22) failed
+21:88-21:89  nns  'T' -> T@21:17 in=def@22:15
+21:91-21:95  type  'nope' -> (dependent) q=21:88 in=def@22:15 dep-lookup=type-member
+21:91-21:95  type  'nope' -> (unresolved) key=deduce:def(int) -> int template<type-parameter-0-0, type-parameter-0-1><S>#default1/e1 failed
+21:98-21:102  type  'nope' -> (dependent) q=21:88 tilde=21:97 in=def@22:15 dep-lookup=type-member
+21:86-21:88  operator  '->' -> (dependent) in=def@22:15 search=operator->:per-instantiation(member)
+26:19-26:20  type  'S' -> S@11:8 in=static_assert@26:1 routes=ord(::->S@11:8)
+26:15-26:18  expr  'def' -> def<S>@25:34 found=def@25:34 in=static_assert@26:1 adl-ns= routes=ord(::->def@25:34) cand=ord(def@22:15,def@25:34)+adl()
+30:69-30:70  nns  'T' -> T@29:17 in=neg@30:16
+30:72-30:76  type  'type' -> (dependent) q=30:69 in=neg@30:16 dep-lookup=type-member
+30:72-30:76  type  'type' -> S::type@11:18 spec=neg<S>@30:16
+30:81-30:82  type  'T' -> T@29:17 in=neg@30:16
+30:78-30:80  expr  'dv' -> (dependent) in=neg@30:16 held def=1+adl
+30:78-30:80  expr  'dv' def=dv@10:22
+30:78-30:80  expr  'dv' -> dv<S *>@10:22 found=dv@10:22 spec=neg<S>@30:16 adl-ns= routes=ord(::->dv@10:22)
+30:89-30:90  nns  'T' -> T@29:17 in=neg@30:16
+30:92-30:96  type  'nope' -> (dependent) q=30:89 in=neg@30:16 dep-lookup=type-member
+30:99-30:103  type  'nope' -> (dependent) q=30:89 tilde=30:98 in=neg@30:16 dep-lookup=type-member
+30:87-30:89  operator  '->' -> (dependent) in=neg@30:16 search=operator->:per-instantiation(member)
+34:19-34:20  type  'S' -> S@11:8 in=static_assert@34:1 routes=ord(::->S@11:8)
+34:15-34:18  expr  'neg' -> neg<S>@30:16 found=neg@30:16 in=static_assert@34:1 adl-ns= routes=ord(::->neg@30:16) cand=ord(neg@30:16,neg@33:34)+adl()
+keys  key=deduce:def(int) -> int template<type-parameter-0-0, type-parameter-0-1><S>#default1/e1 rows=3 unaccounted=3 failed cert=0
+keys  key=deduce:def(int) -> int template<type-parameter-0-0, type-parameter-0-1><S>#default1/e1 skipped=2 unrecorded=0 text-only=0 through=0
+keys  key=deduce:def(int) -> int template<type-parameter-0-0, type-parameter-0-1><S>#default1/e1 skipped-reason=unknown:2
+keys  key=deduce:def(int) -> int template<type-parameter-0-0, type-parameter-0-1><S>#default1/e1 skipped-at=21:86 reason=unknown
+keys  key=deduce:def(int) -> int template<type-parameter-0-0, type-parameter-0-1><S>#default1/e1 skipped-at=21:98 reason=unknown
+keys  key=deduce:def(int) -> int template<type-parameter-0-0, type-parameter-0-1><S>#default1/e1 fail=sema_typecheck_negative_array_size
+keys  key=deduce:def(int) -> int template<type-parameter-0-0, type-parameter-0-1><S>#default1/e1 place=written:expr@26:15
+keys  key=deduce:def(int) -> int template<type-parameter-0-0, type-parameter-0-1><S>#default1/e1 discarded-only=candidate:def(int) -> int template<type-parameter-0-0, type-parameter-0-1>@22:15 for=written:expr@26:15@26:15
+keys  key=deduce:def(int) -> int template<type-parameter-0-0, type-parameter-0-1><S>#default1/e1 unaccounted-misses=1
+keys  key=deduce:sig(int) -> decltype(sizeof(int[requires { typename type-parameter-0-0::type; dv<type-parameter-0-0 *>()->~type-parameter-0-0::nope(); } ? 1 : -1])) template<type-parameter-0-0><S>#signature/e1 rows=3 unaccounted=3 failed cert=0
+keys  key=deduce:sig(int) -> decltype(sizeof(int[requires { typename type-parameter-0-0::type; dv<type-parameter-0-0 *>()->~type-parameter-0-0::nope(); } ? 1 : -1])) template<type-parameter-0-0><S>#signature/e1 skipped=2 unrecorded=0 text-only=0 through=0
+keys  key=deduce:sig(int) -> decltype(sizeof(int[requires { typename type-parameter-0-0::type; dv<type-parameter-0-0 *>()->~type-parameter-0-0::nope(); } ? 1 : -1])) template<type-parameter-0-0><S>#signature/e1 skipped-reason=unknown:2
+keys  key=deduce:sig(int) -> decltype(sizeof(int[requires { typename type-parameter-0-0::type; dv<type-parameter-0-0 *>()->~type-parameter-0-0::nope(); } ? 1 : -1])) template<type-parameter-0-0><S>#signature/e1 skipped-at=14:86 reason=unknown
+keys  key=deduce:sig(int) -> decltype(sizeof(int[requires { typename type-parameter-0-0::type; dv<type-parameter-0-0 *>()->~type-parameter-0-0::nope(); } ? 1 : -1])) template<type-parameter-0-0><S>#signature/e1 skipped-at=14:98 reason=unknown
+keys  key=deduce:sig(int) -> decltype(sizeof(int[requires { typename type-parameter-0-0::type; dv<type-parameter-0-0 *>()->~type-parameter-0-0::nope(); } ? 1 : -1])) template<type-parameter-0-0><S>#signature/e1 fail=sema_decl_negative_array_size
+keys  key=deduce:sig(int) -> decltype(sizeof(int[requires { typename type-parameter-0-0::type; dv<type-parameter-0-0 *>()->~type-parameter-0-0::nope(); } ? 1 : -1])) template<type-parameter-0-0><S>#signature/e1 place=written:expr@18:15
+keys  key=deduce:sig(int) -> decltype(sizeof(int[requires { typename type-parameter-0-0::type; dv<type-parameter-0-0 *>()->~type-parameter-0-0::nope(); } ? 1 : -1])) template<type-parameter-0-0><S>#signature/e1 place=written:expr@19:15
+keys  key=deduce:sig(int) -> decltype(sizeof(int[requires { typename type-parameter-0-0::type; dv<type-parameter-0-0 *>()->~type-parameter-0-0::nope(); } ? 1 : -1])) template<type-parameter-0-0><S>#signature/e1 discarded-only=candidate:sig(int) -> decltype(sizeof(int[requires { typename type-parameter-0-0::type; dv<type-parameter-0-0 *>()->~type-parameter-0-0::nope(); } ? 1 : -1])) template<type-parameter-0-0>@14:16 for=written:expr@18:15@18:15
+keys  key=deduce:sig(int) -> decltype(sizeof(int[requires { typename type-parameter-0-0::type; dv<type-parameter-0-0 *>()->~type-parameter-0-0::nope(); } ? 1 : -1])) template<type-parameter-0-0><S>#signature/e1 discarded-only=candidate:sig(int) -> decltype(sizeof(int[requires { typename type-parameter-0-0::type; dv<type-parameter-0-0 *>()->~type-parameter-0-0::nope(); } ? 1 : -1])) template<type-parameter-0-0>@14:16 for=written:expr@19:15@19:15
+keys  key=deduce:sig(int) -> decltype(sizeof(int[requires { typename type-parameter-0-0::type; dv<type-parameter-0-0 *>()->~type-parameter-0-0::nope(); } ? 1 : -1])) template<type-parameter-0-0><S>#signature/e1 unaccounted-misses=1
+token-less  31:10  builtin-conversion -> (builtin) in=neg@30:16 spec=neg<S>@30:16 how=builtin
+token-less  34:28  builtin-conversion -> (builtin) in=static_assert@34:1 how=builtin

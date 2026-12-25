@@ -14,6 +14,9 @@
 //! standard library headers and are skipped (with a message) where the
 //! host has none; the target is the host's.
 
+#[path = "../../kiln_driver/tests/toolchain/mod.rs"]
+mod toolchain;
+
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -72,15 +75,6 @@ fn resource() -> PathBuf {
     manifest().join("../../resource")
 }
 
-/// GCC 16.1's install prefix, `.toolchain/gcc-16.1.0-image/usr/local` in
-/// this checkout or an enclosing directory.
-fn gcc16() -> Option<PathBuf> {
-    manifest()
-        .ancestors()
-        .map(|d| d.join(".toolchain/gcc-16.1.0-image/usr/local"))
-        .find(|p| p.join("include/c++/16.1.0/meta").is_file())
-}
-
 /// What a consumer configures from its command line: the search list,
 /// the predefines and the parser options, as the driver builds them for
 /// `-std=c++26` (`-freflection` on, the default there).
@@ -92,21 +86,19 @@ struct Config {
 }
 
 impl Config {
-    fn host(lib: Lib) -> Option<Config> {
+    fn host(test: &str, lib: Lib) -> Option<Config> {
         let triple = triple()?;
-        let list_name = match lib {
-            Lib::Cxx => format!("include-paths/{triple}.libc++.txt"),
-            Lib::Gnu | Lib::Gcc16 => format!("include-paths/{triple}.txt"),
+        let list = match lib {
+            Lib::Cxx => {
+                let name = format!("include-paths/{triple}.libc++.txt");
+                fs::read_to_string(resource().join(name)).ok()?
+            }
+            Lib::Gnu | Lib::Gcc16 => toolchain::libstdcxx_search_list(&resource(), triple)?,
         };
-        let list = fs::read_to_string(resource().join(list_name)).ok()?;
         let res_inc = resource().join("include").display().to_string();
         let mut dirs = Vec::new();
         let gcc = if lib == Lib::Gcc16 {
-            let Some(g) = gcc16() else {
-                println!("unsupported: no GCC 16.1 image (.toolchain/gcc-16.1.0-image)");
-                return None;
-            };
-            let v = g.join("include/c++/16.1.0");
+            let v = toolchain::gcc16_meta(test)?.join("include/c++/16.1.0");
             let arch = if triple.starts_with("x86_64") { "x86_64" } else { "aarch64" };
             for d in [v.clone(), v.join(format!("{arch}-linux-gnu")), v.join("backward")] {
                 dirs.push(SearchDirSpec::new(d.display().to_string(), DirGroup::System));
@@ -125,7 +117,7 @@ impl Config {
             } else {
                 continue;
             };
-            if gcc && p.contains("/include/c++/") {
+            if gcc && p.contains("/c++/") {
                 continue;
             }
             let p =
@@ -133,7 +125,11 @@ impl Config {
             dirs.push(SearchDirSpec::new(p, group));
         }
         if !dirs.iter().any(|d| Path::new(&d.path).join("vector").is_file()) {
-            println!("skipped: no {lib:?} headers on this host");
+            let (var, name) = match lib {
+                Lib::Cxx => (toolchain::REQUIRE_LLVM, "libc++"),
+                Lib::Gnu | Lib::Gcc16 => (toolchain::REQUIRE_GCC, "libstdc++"),
+            };
+            toolchain::missing(var, test, &format!("no {name} headers on this host"));
             return None;
         }
         let base =
@@ -337,21 +333,21 @@ fn round_trip(cfg: &Config, name: &str, text: &str) {
 
 #[test]
 fn round_trip_mid() {
-    if let Some(cfg) = Config::host(Lib::Gnu) {
+    if let Some(cfg) = Config::host("round_trip_mid", Lib::Gnu) {
         round_trip(&cfg, "mid.h", &bench_prefix("mid.h"));
     }
 }
 
 #[test]
 fn round_trip_gnu() {
-    if let Some(cfg) = Config::host(Lib::Gnu) {
+    if let Some(cfg) = Config::host("round_trip_gnu", Lib::Gnu) {
         round_trip(&cfg, "gnu.h", &bench_prefix("gnu.h"));
     }
 }
 
 #[test]
 fn round_trip_lcx() {
-    if let Some(cfg) = Config::host(Lib::Cxx) {
+    if let Some(cfg) = Config::host("round_trip_lcx", Lib::Cxx) {
         round_trip(&cfg, "lcx.h", &bench_prefix("lcx.h"));
     }
 }
@@ -370,7 +366,7 @@ const META_PREFIX: &str = "#include <meta>
 
 #[test]
 fn round_trip_meta() {
-    if let Some(cfg) = Config::host(Lib::Gcc16) {
+    if let Some(cfg) = Config::host("round_trip_meta", Lib::Gcc16) {
         round_trip(&cfg, "meta.h", META_PREFIX);
     }
 }
@@ -503,7 +499,7 @@ int use_all(int n) {
 
 #[test]
 fn continue_mid() {
-    let Some(cfg) = Config::host(Lib::Gnu) else { return };
+    let Some(cfg) = Config::host("continue_mid", Lib::Gnu) else { return };
     let out = continue_both(&cfg, "prefix.h", CONTINUE_PREFIX, CONTINUE_MAIN);
     let all = out.diags.join("\n");
     assert!(all.contains("'old_square' is deprecated"), "{all}");
@@ -554,7 +550,7 @@ std::optional<std::variant<int, std::string>> use_meta() { return std::string("x
 
 #[test]
 fn continue_meta() {
-    let Some(cfg) = Config::host(Lib::Gcc16) else { return };
+    let Some(cfg) = Config::host("continue_meta", Lib::Gcc16) else { return };
     let out = continue_both(&cfg, "meta-prefix.h", META_CONTINUE_PREFIX, META_CONTINUE_MAIN);
     let all = out.diags.join("\n");
     assert!(!all.contains(" Error: "), "{all}");
@@ -739,7 +735,7 @@ fn quiescence_refuses_recording_options() {
 /// (for a flip inside a value) a different state, never a panic.
 #[test]
 fn corruption_never_panics() {
-    let Some(cfg) = Config::host(Lib::Gnu) else { return };
+    let Some(cfg) = Config::host("corruption_never_panics", Lib::Gnu) else { return };
     let bytes = with_prefix(&cfg, "mid.h", &bench_prefix("mid.h"), |sm, interner, _, s| {
         write(sm, interner, &s.expect("at rest"), false)
     });

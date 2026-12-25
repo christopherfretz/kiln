@@ -1626,7 +1626,7 @@ pub struct EnumData {
     pub promotion_type: Option<QualType>,
     /// [`EnumData::SCOPED`], [`EnumData::SCOPED_STRUCT`],
     /// [`EnumData::FIXED`], [`EnumData::BEING_DEFINED`],
-    /// [`EnumData::COMPLETE`].
+    /// [`EnumData::COMPLETE`], [`EnumData::OPEN_INSTANCE`].
     pub flags: u32,
     /// Template link.
     pub templ: TemplLink,
@@ -1643,6 +1643,10 @@ impl EnumData {
     pub const BEING_DEFINED: u32 = 8;
     /// `}` seen.
     pub const COMPLETE: u32 = 16;
+    /// [`EnumData::BEING_DEFINED`] by an instantiation, without a fixed
+    /// underlying type: incomplete, and a cast to it is diagnosed
+    /// (WP-5944; a written one is WP-5954). Cleared with that bit.
+    pub const OPEN_INSTANCE: u32 = 32;
 
     /// A scoped enumeration.
     pub const fn is_scoped(&self) -> bool {
@@ -3709,6 +3713,13 @@ impl DeclArena {
         set_once(&mut self.field_mut(f).init, init, "FieldData.init", RawId::raw)
     }
 
+    /// Takes back the default member initializer of `f`, instantiated for
+    /// a computation that failed and instantiated again at the next use
+    /// (WP-5832).
+    pub fn clear_field_init(&mut self, f: DeclId) {
+        self.field_mut(f).init = None;
+    }
+
     /// Sets a bit-field's width expression (write-once; a module's
     /// declaration image builds it after the field, spec/modules.md
     /// §11.11 "Classes").
@@ -3770,7 +3781,17 @@ impl DeclArena {
     pub fn complete_enum_definition(&mut self, e: DeclId) {
         let d = self.enumeration_mut(e);
         assert!(d.flags & EnumData::BEING_DEFINED != 0, "complete_enum_definition without begin");
-        d.flags = (d.flags & !EnumData::BEING_DEFINED) | EnumData::COMPLETE;
+        let open = EnumData::BEING_DEFINED | EnumData::OPEN_INSTANCE;
+        d.flags = (d.flags & !open) | EnumData::COMPLETE;
+    }
+
+    /// The definition of `e` just begun is an instantiation's
+    /// ([`EnumData::OPEN_INSTANCE`]).
+    pub fn mark_open_enum_instance(&mut self, e: DeclId) {
+        let d = self.enumeration_mut(e);
+        if d.flags & EnumData::FIXED == 0 {
+            d.flags |= EnumData::OPEN_INSTANCE;
+        }
     }
 
     /// Sets an enumerator's value (once; enumerators with a value-dependent

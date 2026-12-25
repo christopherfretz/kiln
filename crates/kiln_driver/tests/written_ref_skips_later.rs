@@ -194,7 +194,11 @@ fn beside(before: &str, params: &str, text: &str, arg: &str) -> String {
 }
 
 /// One program for each failure at which g++ 13, 14 and 16.1 and clang 19 and
-/// 22 all stop, and one for each kind of other failure.
+/// 22 all stop: a name that is not found and a comparison of a number with a
+/// pointer. And one for each of these: no viable function or operator, a
+/// deleted function, an ambiguous call, an unsatisfied return constraint,
+/// `noexcept` or nested requirement, and a cast, a `new`, a `sizeof` and a
+/// subscript that are not valid.
 #[test]
 fn behind_every_kind_of_failure_reads_unknown() {
     let others = "\
@@ -228,8 +232,12 @@ template <class T> void amb(T, long); template <class T> void amb(T, char);
         ("deleted", beside(others, "", "del(x)", "int")),
         ("ambiguous", beside(others, "", "amb(x, 1)", "int")),
         ("return", beside("", "", "{ X() } -> Z", "int")),
+        ("noexcept", beside("", ", T t", "{ hit(t) } noexcept", "acme::E")),
         ("nested_value", beside("", "", "requires sizeof(X) == 77", "int")),
         ("cast", beside("", "", "static_cast<int *>(x)", "int")),
+        ("new", beside("", "", "new T(1, 2, 3)", "acme::E")),
+        ("sizeof", beside("", "", "sizeof(T[0])", "acme::E")),
+        ("subscript", beside("", ", T t", "t[0]", "acme::E")),
         ("builtin", beside("", ", __remove_cvref(T) t, U u", "t != u", "int")),
     ];
     let mut programs: Vec<Program<'_>> =
