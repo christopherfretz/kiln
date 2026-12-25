@@ -2437,6 +2437,7 @@ impl Sema<'_, '_> {
                     {
                         ret = self.ast.types.canonical(ret);
                     }
+                    self.note_guide_reads(pattern, ret);
                     Some(with_quals(self, ret))
                 }
             }

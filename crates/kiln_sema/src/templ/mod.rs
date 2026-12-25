@@ -28,6 +28,7 @@ mod default_args;
 mod equiv;
 pub(crate) mod explicit_memo;
 pub mod funcs;
+mod guide_reads;
 pub mod member;
 pub mod nttp;
 pub mod order;
