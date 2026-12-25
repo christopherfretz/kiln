@@ -115,6 +115,15 @@ impl Sema<'_, '_> {
         Some(self.ast.types.canonical(self.ast.decls.typedef(pattern)?.underlying))
     }
 
+    /// The default argument of parameter `i` of alias template `name`, in
+    /// the parameters.
+    pub(crate) fn alias_default(&self, name: TemplateNameId, i: usize) -> Option<TemplateArg> {
+        let types = &self.ast.types;
+        let alias = self.ast.first(types.template_decl(name)?);
+        let default = self.template_default(*self.template_params(alias).get(i)?)?;
+        Some(types.canonical_arg(default))
+    }
+
     /// [`Self::used_alias_args`] for `part`, a part of the type that `name`
     /// names: the element type of `U[N]` mentions `U` only.
     pub(crate) fn used_alias_args_in(
