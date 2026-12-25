@@ -1025,3 +1025,82 @@ fn a_trait_that_does_not_depend_on_the_alias_is_wrongly_certified_in_any_order()
     ];
     assert_eq!(found, expected.map(|(key, certified)| (key.to_owned(), certified)).into());
 }
+
+/// The key of a variable template's initializer is not recorded when it
+/// counts. That is older than WP-6366, as `Sized<H>` shows, whose `sizeof`
+/// always counted; `Asked<Ask<H>>` is one that WP-6366 adds. Each key that
+/// reads such a variable carries the count itself, so none is certified. A
+/// reader that is no key (a function body) has nothing to tell it.
+#[test]
+fn an_initializer_that_counts_has_no_key_and_its_readers_count() {
+    const SOURCE: &str = "template<class T> struct Q {};\n\
+        #ifdef FLIP\ntemplate<> struct Q<int> { int i; };\nconstexpr bool same = false;\n\
+        #else\nconstexpr bool same = true;\n#endif\n\
+        template<bool B> struct K { static constexpr bool value = B; };\n\
+        template<bool B, class R> struct If {};\n\
+        template<class R> struct If<true, R> { using type = R; };\n\
+        struct H { [[no_unique_address]] Q<int> q; };\nstruct O {};\n\
+        template<class T> using Trait = K<__is_empty(T)>;\n\
+        template<class T> struct Ask : Trait<T> {};\n\
+        template<class B, class = typename If<B::value, int>::type> K<true> all(int);\n\
+        template<class B> K<false> all(...);\n\
+        template<class B> struct And : decltype(all<B>(0)) {};\n\
+        template<class T> struct Size : K<sizeof(T) == 1> {};\n\
+        template<class B> constexpr bool Asked = And<B>::value;\n\
+        template<class T> constexpr bool Sized = Size<T>::value;\n\
+        template<class T> using Alias = K<Asked<Ask<T>>>;\n\
+        template<class T> using AliasSized = K<Sized<T>>;\n\
+        template<class T> struct Base : K<Asked<Ask<T>>> {};\n\
+        template<class T, bool B = Asked<Ask<T>>> struct Default : K<B> {};\n\
+        template<class T, class = int> struct Partial : K<false> {};\n\
+        template<class T> struct Partial<T, typename If<Asked<Ask<T>>, int>::type> : K<true> {};\n\
+        template<class T> constexpr bool body() { return Asked<Ask<T>>; }\n\
+        template<class T> constexpr bool every = Alias<T>::value && AliasSized<T>::value\n\
+        && Base<T>::value && Default<T>::value && Partial<T>::value && body<T>();\n\
+        static_assert(every<O> && every<H> == same);\n";
+    let dir = scratch("completion-accounts-initializer");
+    std::fs::write(dir.join("t.cpp"), SOURCE).unwrap();
+    let readers = [
+        "alias:Alias<",
+        "alias:AliasSized<",
+        "base-clause:Base<",
+        "default:Default<",
+        "partial:Partial<",
+    ];
+    let of = [&readers[..], &["var-init:Asked<", "var-init:Sized<"]]
+        .concat()
+        .iter()
+        .map(|key| key.trim_end_matches('<'))
+        .collect::<Vec<_>>();
+    for level in ["22", "19"] {
+        let found = |flip: &str| {
+            accounts(&kiln(&dir, level, &[flip, "-fkiln-dump-written-refs", "t.cpp"]).0, &of)
+        };
+        let plain = found("-UFLIP");
+        for reader in readers {
+            let account = |class: &str| {
+                let mut of_class = plain.iter().filter(|(key, _)| {
+                    key.starts_with(reader) && key[reader.len()..].starts_with(class)
+                });
+                let (_, account) =
+                    of_class.next().unwrap_or_else(|| panic!("{reader}{class}: {plain:?}"));
+                assert!(of_class.next().is_none(), "{reader}{class}: {plain:?}");
+                account
+            };
+            assert!(account("H").contains("unaccounted=1 cert=0"), "{level} {reader}: {plain:?}");
+            assert!(is_certified(account("O")), "{level} {reader}: {plain:?}");
+        }
+        for (key, recorded) in [
+            ("var-init:Asked<Ask<H>>", false),
+            ("var-init:Asked<Ask<O>>", true),
+            ("var-init:Sized<H>", false),
+            ("var-init:Sized<O>", true),
+        ] {
+            assert_eq!(plain.contains_key(key), recorded, "{level} {key}: {plain:?}");
+        }
+        let flipped = found("-DFLIP");
+        for (key, account) in flipped.iter().filter(|(key, _)| key.contains("H")) {
+            assert!(!is_certified(account), "{level} {key} {account}");
+        }
+    }
+}
