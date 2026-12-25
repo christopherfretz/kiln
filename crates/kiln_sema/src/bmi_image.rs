@@ -9233,8 +9233,15 @@ mod tests {
             ("using: a shadow", |i| set(i, 19, 16)),
             ("using: no record", |i| set(i, 4000, 16)),
             ("using: an enumeration's, not of an enumerator", |i| {
-                i.decls.swap(20, 22);
-                set(i, 20, NONE);
+                // The using-enum-declaration, its shadow, then `v`'s two.
+                i.decls[20..24].rotate_left(2);
+                i.decls[21].payload =
+                    Payload::Shadow { target: 4, using: 20, hidden: NONE, named: NONE };
+                i.decls[23].payload =
+                    Payload::Shadow { target: 6, using: 22, hidden: NONE, named: NONE };
+                assert_eq!(decode(&encode(i)).as_ref(), Ok(&*i));
+                i.decls[23].payload =
+                    Payload::Shadow { target: 6, using: 20, hidden: NONE, named: NONE };
             }),
             ("named: another name", |i| set(i, 20, 11)),
             ("named: itself", |i| set(i, 20, 21)),

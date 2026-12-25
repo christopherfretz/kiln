@@ -3839,9 +3839,10 @@ census refusal of a function body or of a type in a declaration.
   using-declaration or using-enum-declaration is followed by a record of
   each of its shadows, in introduction order. A shadow's `using` word names
   that declaration, and its `named` word the shadow the lookup found, as at
-  namespace scope (both earlier records of the shadow's name; `using` one of
-  the same function, `named` one of no function); `prev` is none, also for a
-  repeated using-declaration. An instantiation of the function introduces
+  namespace scope. Both are earlier records of the shadow's name, `using`
+  one of the same function and `named` one of no function; the shadow of a
+  using-enum-declaration is one of an enumerator instead. `prev` is none,
+  also for a repeated using-declaration. An instantiation introduces
   these targets (sema-templates.md §5.5). When one of the shadows cannot be
   carried, none of them names its declaration: the importer then has no
   list, and an instantiation looks the name up. The body stays in the image.
