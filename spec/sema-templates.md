@@ -5383,23 +5383,23 @@ here because the GCC cases reaching them are template tests:
   - `*e`, `!e`, `+e` and `({ e; })` with an `e` that is an array or a
     pointer. clang looks for an overloaded operator only where the operand
     can be of a class, and builds these at the definition, also when the
-    bound or the pointee is not known. They have the element's type, `bool`,
-    and the type of a pointer to the element. With `int k[sizeof(h.z)]`,
-    `*k`, `!k`, `(*k)++`, `*({ k; })` and `({ k; })[0]` are settled, with
-    `int k[2][sizeof(h.z)]` `**k` and `*k[0]`, with `__typeof__(h.z) *p`
-    `!p`; `*p` is not. The default rule holds for `k[0]`, `*(k + 0)`, `*&k[0]`, `**&k`, `k == nullptr`,
-    `k ? 0 : 0`: unsettled. `e` is a variable or a data member of this class (its
+    bound or the pointee is not known. They have the element's type,
+    `bool`, and the type of a pointer to the element. With `int
+    k[sizeof(h.z)]`, `*k`, `!k`, `(*k)++`, `*({ k; })` and `({ k; })[0]`
+    are settled, with `int k[2][sizeof(h.z)]` `**k` and `*k[0]`, with
+    `__typeof__(h.z) *p` `!p`; `*p` is not. The default rule holds for
+    `k[0]`, `*(k + 0)`, `*&k[0]`, `**&k`, `k == nullptr`, `k ? 0 : 0`:
+    unsettled. `e` is a variable or a data member of this class (its
     declared type, seen through typedefs, references and alias templates),
     a cast, a compound literal, a `new`, or one of these operators, an
     `__extension__`, a subscript or a selected operand over them
     (`Walk::built_in`). `auto *k` is a pointer to something that the
     initializer gives. An array that `_Generic` selects by is a pointer
-    there: it counts with its element type;
-  - the type is one operand's: the selected association of `_Generic` and
-    the selected operand of `__builtin_choose_expr` (unsettled also when
-    the controlling type, an association's type, selected or not, or the
-    condition's value is), and the last expression of a statement
-    expression;
+    there: it counts with its element type; - the type is one operand's:
+    the selected association of `_Generic` and the selected operand of
+    `__builtin_choose_expr` (unsettled also when the controlling type, an
+    association's type, selected or not, or the condition's value is), and
+    the last expression of a statement expression;
   - otherwise `e`, `(e)`, `*e`, `!e`, `+e`, `-e`, `~e`, `++e`, `e++`, `--e`, `e--` and
     `__extension__ e` are as `e`; `a[i]` is as `a`, and unsettled with an
     unsettled `i`, in either order of writing.

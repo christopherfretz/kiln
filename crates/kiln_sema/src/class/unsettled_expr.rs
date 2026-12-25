@@ -3,7 +3,9 @@
 //! WP-6021).
 
 use kiln_ast::decl::VarPlaceholder;
-use kiln_ast::expr::{CastKind, ExprDeps, ExprKind, GenericControl, UnaryOp, ValueCategory};
+use kiln_ast::expr::{
+    CastKind, ExprDeps, ExprFlags, ExprKind, GenericControl, UnaryOp, ValueCategory,
+};
 use kiln_ast::ids::{ArgListId, NnsId, TemplateNameId, TypeId};
 use kiln_ast::types::{ArgView, ExcSpec, Nns, TemplateArg, TypeOfOperand, TypeView};
 use kiln_ast::written_refs::DependentBaseAnswer;
@@ -24,6 +26,8 @@ enum Asked {
 
 enum Step {
     Expr(ExprId, Asked),
+    /// The object of a member access.
+    Object(ExprId),
     Type(QualType),
     Args(ArgListId),
 }
@@ -207,6 +211,7 @@ impl<'a, 's, 'd> Walk<'a, 's, 'd> {
         {
             match step {
                 Step::Expr(e, asked) => self.expr(e, asked),
+                Step::Object(e) => self.object(e, Asked::Type),
                 Step::Type(q) => self.written_type(q),
                 Step::Args(l) => self.args(l),
             }
@@ -409,7 +414,14 @@ impl<'a, 's, 'd> Walk<'a, 's, 'd> {
                 let points = t.is_pointer(q)
                     || t.is_array(q)
                     || crate::conv::scs::member_pointer_parts(s, q).is_some();
-                if !(unsettled && points) {
+                // In `h.p->p->p` it is the object, asked for already.
+                let object = |walk: &mut Self| {
+                    x.get(base).kind() == ExprKind::MemberExpr
+                        && s.ast.decls.get(x.decl(base)).ty().is_none_or(|declared| {
+                            !walk.started(|walk| walk.todo.push(Step::Type(declared)))
+                        })
+                };
+                if !(unsettled && points) || object(self) {
                     self.unsettled |= unsettled;
                     return;
                 }
@@ -428,7 +440,8 @@ impl<'a, 's, 'd> Walk<'a, 's, 'd> {
                         UnaryOp::Deref => uses.push(Use::Star),
                         UnaryOp::LNot => uses.push(Use::Not),
                         UnaryOp::Plus => uses.push(Use::Decay),
-                        UnaryOp::Extension => {}
+                        // `!k++` for a pointer `k`: clang keeps its type.
+                        op if op == UnaryOp::Extension || op.is_inc_dec() => {}
                         _ => break,
                     }
                     x.operand(base)
@@ -471,7 +484,16 @@ impl<'a, 's, 'd> Walk<'a, 's, 'd> {
                     TypeView::IncompleteArray(elem)
                     | TypeView::VariableArray { elem, .. }
                     | TypeView::DependentSizedArray { elem, .. } => elem,
-                    TypeView::MemberPointer { .. } if matches!(last, Use::Not) => return,
+                    // A function is a pointer to itself: `!f`, `*f`, `**f`.
+                    TypeView::Function(_) | TypeView::MemberPointer { .. }
+                        if matches!(last, Use::Not) =>
+                    {
+                        return;
+                    }
+                    TypeView::Function(_) if !matches!(last, Use::Subscript) => {
+                        w = whole;
+                        continue;
+                    }
                     // The operator can be an overloaded one.
                     _ if !matches!(last, Use::Decay) => break,
                     _ => {
@@ -527,7 +549,8 @@ impl<'a, 's, 'd> Walk<'a, 's, 'd> {
                 }
             }
             ExprKind::MemberExpr => {
-                self.object(e, Asked::Type);
+                // Not at once: that would nest for each `->` of a chain.
+                self.todo.push(Step::Object(e));
                 s.ast.decls.get(x.decl(e)).ty()?
             }
             ExprKind::CStyleCastExpr
@@ -535,8 +558,11 @@ impl<'a, 's, 'd> Walk<'a, 's, 'd> {
             | ExprKind::CXXStaticCastExpr
             | ExprKind::CXXConstCastExpr
             | ExprKind::CXXReinterpretCastExpr
+            | ExprKind::BuiltinBitCastExpr
+            | ExprKind::CXXScalarValueInitExpr
             | ExprKind::CompoundLiteralExpr
-            | ExprKind::CXXNewExpr => s.type_written_in(e),
+            | ExprKind::CXXNewExpr
+            | ExprKind::VAArgExpr => s.type_written_in(e),
             _ => return None,
         };
         let w = Written { ty, alias: None };
@@ -933,7 +959,12 @@ impl<'a, 's, 'd> Walk<'a, 's, 'd> {
                 return;
             }
         }
-        self.todo.push(Step::Expr(b, asked));
+        if asked == Asked::Type && x.get(e).has(ExprFlags::ARROW) {
+            // The object is `*b`, also for an array `b`.
+            self.built_in(b, Some(Use::Star));
+        } else {
+            self.todo.push(Step::Expr(b, asked));
+        }
     }
 
     /// Whether dependent class `class` is the current instantiation.
