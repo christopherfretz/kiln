@@ -9439,10 +9439,13 @@ goes through the check that a function's parameters go through (§7.1,
 - `void`, with or without cv-qualifiers, is invalid, and the
   requires-expression is `false`. A written `requires(void)` is the empty
   list and is not checked, as in GCC (clang makes the expression `false`
-  when it is substituted). So is a list whose one unnamed parameter is
-  `void` for every argument but names a template parameter
-  (`requires(void_t<T>)`, as in GCC): its arguments are substituted, and
-  the result is not checked. The parameter stays in the expression, because
+  when it is substituted). The same holds for one unnamed parameter whose
+  type is an alias template that is `void` for every argument
+  (`requires(void_t<T>)`), also as in GCC: the arguments are substituted,
+  and the result is not checked. kiln does not check
+  `requires(typename Id<void_t<T>>::type)` either, with
+  `template <class T> struct Id { using type = T; };`, but there clang and
+  GCC give `false` (WP-6388). The parameter stays in the expression, because
   the mangled name has it (`rQv_`), as in clang. Any other written `void`
   parameter (`(void v)`, `(int, void)`, `(const void)`) is ill-formed; it
   is not diagnosed yet (WP-6313) and makes the expression `false`, as in

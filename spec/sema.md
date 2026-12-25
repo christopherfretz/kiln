@@ -312,7 +312,11 @@ them changes what is accepted, rejected or emitted.
   declares array parameter as static here".
 - `sizeof` warnings (clang `CheckUnaryExprOrTypeTraitOperand`):
   - -Wsizeof-array-argument: `sizeof` of a parameter declared as an
-    array.
+    array. In a template it is reported at the definition, unless the
+    element type depends on a template parameter (`T t[3]`, `int t[2][N]`):
+    then it is reported at each instantiation (WP-6276). For `int t[N]` it
+    comes at the definition only; clang 22 reports it at each instantiation
+    as well, clang 19 only there (WP-3621).
   - -Wsizeof-array-decay: `sizeof` of a pointer operation whose operand
     is a decayed array.
   - Both are in `most` and also apply in C++.
