@@ -52,7 +52,7 @@
 43:5-43:6  expr  'w' -> w@30:32 in=use@30:6
 43:3-43:5  operator  '--' -> operator--@28:4 in=use@30:6 how=both adl-ns=:: adl-cls=W@25:8 adl-bring=::<-W@25:8 routes=ord(::->operator--@28:4),adl-ns(::->operator--@28:4) search=operator--:member+unqualified+adl(operator--@28:4)
 44:3-44:4  expr  'v' -> v@30:17 in=use@30:6
-44:5-44:6  operator  '+' -> (builtin) in=use@30:6 how=builtin adl-ns=lib@9:11 adl-cls=lib::V@10:8 adl-bring=lib@9:11<-lib::V@10:8 routes=none search=operator+:member+unqualified+adl()
+44:5-44:6  operator  '+' -> (builtin) in=use@30:6 how=builtin adl-ns=lib@9:11 adl-cls=lib::V@10:8 adl-bring=lib@9:11<-lib::V@10:8 routes=none search=operator+:member+unqualified+adl() cand=ord(operator+@26:3)
 45:3-45:4  expr  'p' -> p@30:40 in=use@30:6
 46:4-46:5  expr  'p' -> p@30:40 in=use@30:6
 47:31-47:32  expr  'x' -> x@47:19 in=use(V, V, W, int *)::(lambda)::operator()@47:12

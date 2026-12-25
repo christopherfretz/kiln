@@ -106,7 +106,7 @@ runs right. Its profile can hold a false count.
   %none = icmp eq i64 %tag, -9223372036854775807
   %d = load i32, ptr %p, align 8, !range !0   ; not written when %none
   %has = trunc nuw i32 %d to i1
-  %kind = select i1 %has, i32 2, i32 1
+  %kind = select i1 %has, i32 5, i32 17
   %k = select i1 %none, i32 0, i32 %kind
   ```
 
@@ -118,7 +118,9 @@ runs right. Its profile can hold a false count.
   held. One such counter in `HeaderSearch::resolve` came to 8.9e12 where
   the whole training counts 1.5e10. With 99.8 % of all counts in one
   block, LLVM took every other block for cold, and the profile-guided
-  build kept a fraction of its gain, with no error anywhere.
+  build kept a fraction of its gain, with no error anywhere. (The two
+  constants matter: LLVM 22 can turn a `select` of 2 and 1 into an
+  addition first, and then it has nothing to count.)
 
   kiln avoids the shape in the place where it was seen
   (`HeaderSearch::record` in `crates/kiln_pp/src/resolver.rs` is not
@@ -332,6 +334,8 @@ These flags are the exceptions: they are accepted and have no effect.
 | `-fdiagnostics-show-template-tree` | accepted; diagnostics are printed without the tree | [WP-901](BACKLOG.md) (deferred) |
 | `-f[no-]merge-all-constants` | accepted; a `const` local array or class is still copied to the stack (clang makes it a static global), which only shares less constant data | WP-1417 |
 | `-F <dir>` | warning; framework directories do not exist on Linux | — |
+| `-fno-lifetime-dse`, `-flifetime-dse=0`, `=1` (read only when the command's program is a GCC driver) | read and ignored, like GCC's options that only choose how code is generated. At `-O2` and above, for a replaced global `operator new` or `operator delete`, kiln does not do what the option asks for; where the call of the replacement is inlined, the result happens to be right. What the replacement wrote before the constructor, or the destructor wrote for it, can be lost, and such a program can crash, with the option as without it. A class's own functions and placement new are right. `-O1` and `-fno-builtin` avoid it. Details: spec/driver.md, "Options of a GCC driver's command" | WP-6267 |
+| `-fno-aggressive-loop-optimizations` (read only when the command's program is a GCC driver) | read and ignored, like GCC's options that only choose how code is generated. At `-O2` and above kiln concludes from an array's bound how often some loops run, with the option as without it: with `int a[4]`, `for (int i = 0; i < n; i++) { a[i] = 1; c++; if (i >= 6) break; }` ends for `n` = 8 with `c` = 8, and with 7 in `g++ -fno-aggressive-loop-optimizations`. Only a loop that runs past the end of an array can tell, and for this one `-O1` avoids it. Details: spec/driver.md, "Options of a GCC driver's command" | — |
 | `-fstack-usage`, `-m64`, `-pipe` and a few more | accepted silently; listed in spec/driver.md, "Codegen flags" (`-f[no-]common` takes effect in C, for tentative definitions) | — |
 
 `-ffat-lto-objects` is rejected: fat objects are [WP-899](BACKLOG.md).

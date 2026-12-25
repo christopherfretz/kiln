@@ -283,13 +283,34 @@ fn nested_rename_spells_short_inside_and_qualified_outside() {
 }
 
 #[test]
+fn new_name_may_reopen_a_direct_member_of_the_enclosing_namespace() {
+    for existing in ["namespace acme { int other(); }", "namespace acme { }"] {
+        let src = EXAMPLE.replace("outer { ", &format!("outer {{ {existing} "));
+        check(
+            &src,
+            |fe| renamed(fe, &["outer", "legacy"], "acme"),
+            &[
+                ("return legacy::f16", Expr, 1, "=", "QualifierUnstable"),
+                ("return legacy::f16", Expr, 1, "*", "ok outer::acme"),
+                ("return legacy::f16", Expr, 1, "acme", "ok acme"),
+                ("outer::legacy::f16", Expr, 2, "*", "ok outer::acme"),
+                ("outer::legacy::f16", Expr, 2, "acme", "QualifierUnstable"),
+            ],
+        );
+        oracle(
+            &src.replace("namespace legacy", "namespace acme")
+                .replace("return legacy::f16", "return acme::f16")
+                .replace("outer::legacy::f16", "outer::acme::f16"),
+            None,
+        );
+    }
+}
+
+#[test]
 fn new_name_must_be_new_in_the_enclosing_namespace() {
-    // `namespace acme {` in `outer` would reopen these (or collide).
-    for existing in [
-        "namespace acme { int other(); }",
-        "inline namespace v1 { namespace acme { int other(); } }",
-        "int acme;",
-    ] {
+    // `namespace acme {` in `outer` would reopen the one in `v1` at another
+    // path, or collide with the variable.
+    for existing in ["inline namespace v1 { namespace acme { int other(); } }", "int acme;"] {
         let src = format!(
             "namespace outer {{ {existing} namespace legacy {{ int f16(); }} \
              int u() {{ return legacy::f16(); }} }}\n"

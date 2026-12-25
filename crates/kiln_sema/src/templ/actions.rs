@@ -43,6 +43,7 @@ pub enum TemplateIdRef {
 pub struct SavedMemberQualifier {
     scope: Option<MemberScope>,
     chain: Option<NnsId>,
+    array_element: bool,
     dependent: bool,
 }
 
@@ -336,13 +337,28 @@ impl Sema<'_, '_> {
         let scope = self.templ.member_scope.take();
         let scope_dep = std::mem::take(&mut self.written_walk_prov.member_scope_dependent);
         let chain = self.templ.member_dependent_chain.take();
+        let array_element = std::mem::take(&mut self.written_walk_prov.member_array_element);
         let dep_member_qual =
             if prefix.is_none() { self.def_only_site(scope_dep, scope) } else { None };
+        // The object's class is known, but an instantiation can find another
+        // `name` in it (WP-5792).
+        let open_class = match scope {
+            Some(MemberScope::Class(c)) if prefix.is_none() => Some(c),
+            _ => None,
+        };
         if prefix.is_none()
             && let Some(scope) = scope
             && let Some(r) = self.member_qualifier_first(scope, name, loc)
         {
             self.written_walk_prov.nns_dep_member_first = dep_member_qual;
+            if let (Some(c), Ok((_, n))) = (open_class, r)
+                && (array_element
+                    || self
+                        .nns_component_decl(n)
+                        .is_some_and(|d| self.is_open_object_class(c, Some(d))))
+            {
+                self.templ.member_dependent_chain = Some(n);
+            }
             return r.ok();
         }
         // `t.acme::Only::` on a dependent object whose `acme` the
@@ -352,7 +368,11 @@ impl Sema<'_, '_> {
         // dependent, not an error (clang builds the whole specifier
         // dependent and keeps the first component's `FirstQualifierInScope`).
         let in_chain = match prefix {
-            None => matches!(scope, Some(MemberScope::Dependent)),
+            None => {
+                array_element
+                    || matches!(scope, Some(MemberScope::Dependent))
+                    || open_class.is_some_and(|c| self.is_open_object_class(c, None))
+            }
             Some((_, pn)) => chain == Some(pn),
         };
         if in_chain
@@ -407,7 +427,12 @@ impl Sema<'_, '_> {
     /// type parameter named by its own name. `None` for `::`, a
     /// template-id, `decltype`, a splice or a dependent component.
     pub(crate) fn nns_component_name(&self, n: NnsId) -> Option<Symbol> {
-        let d = match self.ast.types.nns_view(n) {
+        self.ast.decls.get(self.nns_component_decl(n)?).name().as_ident()
+    }
+
+    /// The declaration the component of [`Sema::nns_component_name`] names.
+    pub(crate) fn nns_component_decl(&self, n: NnsId) -> Option<DeclId> {
+        Some(match self.ast.types.nns_view(n) {
             Nns::Namespace { ns, .. } => ns,
             Nns::NamespaceAlias { alias, .. } => alias,
             Nns::Type { ty, template_kw: false, .. } => match self.ast.types.view(ty.ty()) {
@@ -418,8 +443,7 @@ impl Sema<'_, '_> {
                 _ => return None,
             },
             _ => return None,
-        };
-        self.ast.decls.get(d).name().as_ident()
+        })
     }
 
     /// Resolved specifier `n` of a member qualifier (`acme::B::`, each
@@ -427,7 +451,7 @@ impl Sema<'_, '_> {
     /// its first component's lookup in the object's class makes it
     /// ([`Sema::act_on_nested_name_component`]). `None` when a component
     /// is not a plain identifier.
-    fn dependent_member_chain(&mut self, n: NnsId) -> Option<NnsId> {
+    pub(crate) fn dependent_member_chain(&mut self, n: NnsId) -> Option<NnsId> {
         let name = self.nns_component_name(n)?;
         let prefix = match self.ast.types.nns_prefix(n) {
             Some(p) => Some(self.dependent_member_chain(p)?),
@@ -439,14 +463,17 @@ impl Sema<'_, '_> {
     /// Starts the nested-name-specifier of a member access `base.N::m` /
     /// `base->N::m`: its first component is looked up in the object's
     /// class, then in the context ([basic.lookup.qual.general]/2). Ended
-    /// by [`Sema::end_member_qualifier`].
-    pub fn begin_member_qualifier(&mut self, base: ExprId, arrow: bool) {
+    /// by [`Sema::end_member_qualifier`]. `first` is `N`, `None` for `::`
+    /// and `decltype`.
+    pub fn begin_member_qualifier(&mut self, base: ExprId, arrow: bool, first: Option<Symbol>) {
         let bt = self.ety(base);
         let obj = if self.is_err_expr(base) {
             None
         } else if arrow {
             if self.ast.types.is_pointer(bt) {
                 self.pointee_sugared(bt)
+            } else if self.ast.types.is_array(bt) {
+                self.array_object(bt, first)
             } else if self.ast.types.is_dependent(bt) {
                 Some(QualType::DEPENDENT)
             } else {
@@ -456,6 +483,8 @@ impl Sema<'_, '_> {
             Some(bt)
         };
         self.templ.member_dependent_chain = None;
+        self.written_walk_prov.member_array_element =
+            arrow && self.ast.types.is_array(bt) && self.ast.types.is_dependent(bt);
         self.templ.member_scope = obj.and_then(|o| {
             if let Some(r) = self.current_instantiation_record(o) {
                 Some(MemberScope::Class(self.ast.definition(r).unwrap_or(r)))
@@ -472,6 +501,22 @@ impl Sema<'_, '_> {
         // `MemberScope::Class(c)`) stay excluded.
         self.written_walk_prov.member_scope_dependent =
             matches!(self.templ.member_scope, Some(MemberScope::Dependent));
+    }
+
+    /// The object of `a->first::m` on an array `a` of type `bt`: an element.
+    /// A dependent array has no known class for clang, so a `first` that the
+    /// element's class and the context do not have is left to the
+    /// instantiation, also if the class has no dependent base.
+    fn array_object(&self, bt: QualType, first: Option<Symbol>) -> Option<QualType> {
+        let element = self.ast.types.element(bt)?;
+        let missing = self.ast.types.is_dependent(bt)
+            && first.is_some_and(|name| {
+                self.current_instantiation_record(element).is_some_and(|r| {
+                    let c = self.ast.definition(r).unwrap_or(r);
+                    self.lookup_in_class(c, name, LookupKind::Nested).decls.is_empty()
+                }) && self.lookup_name(name, LookupKind::Nested).decls.is_empty()
+            });
+        Some(if missing { QualType::DEPENDENT } else { element })
     }
 
     /// Why a specialization can look the first component of a member-access
@@ -512,6 +557,7 @@ impl Sema<'_, '_> {
         SavedMemberQualifier {
             scope: self.templ.member_scope.take(),
             chain: self.templ.member_dependent_chain.take(),
+            array_element: std::mem::take(&mut self.written_walk_prov.member_array_element),
             dependent: std::mem::take(&mut self.written_walk_prov.member_scope_dependent),
         }
     }
@@ -521,6 +567,7 @@ impl Sema<'_, '_> {
     pub fn restore_member_qualifier(&mut self, saved: SavedMemberQualifier) {
         self.templ.member_scope = saved.scope;
         self.templ.member_dependent_chain = saved.chain;
+        self.written_walk_prov.member_array_element = saved.array_element;
         self.written_walk_prov.member_scope_dependent = saved.dependent;
     }
 
@@ -542,6 +589,7 @@ impl Sema<'_, '_> {
     pub fn end_member_qualifier(&mut self) {
         self.templ.member_scope = None;
         self.templ.member_dependent_chain = None;
+        self.written_walk_prov.member_array_element = false;
         self.written_walk_prov.member_scope_dependent = false;
     }
 
@@ -3234,7 +3282,12 @@ impl Sema<'_, '_> {
         record_found: bool,
     ) -> Option<ExprId> {
         let bt = self.ety(base);
-        let dep_qual = qual.is_some_and(|q| self.is_dependent_ctx(q.ctx));
+        // `l.N::m` whose object's class can have another `N` in an
+        // instantiation: a member of an unknown specialization
+        // ([temp.dep.type]/5), even where the definition finds one (WP-5792).
+        let dep_qual = qual.is_some_and(|q| {
+            self.is_dependent_ctx(q.ctx) || self.object_class_qualifier_open(bt, arrow, q.nns)
+        });
         // `this->operator T()` with `T` dependent ([temp.dep.expr]/3).
         let dep_name = self.is_dependent_conversion_name(name);
         if !dep_qual && !dep_name && !self.ast.types.is_dependent(bt) {
@@ -3415,6 +3468,11 @@ impl Sema<'_, '_> {
         let depth = self.prototype_params.len() + self.requires_param_scopes.saturating_sub(1);
         flags |= kiln_ast::decl::ParamData::scope_depth_flags(depth);
         let d = self.builder().param(body, name, p.loc, p.ty, idx, flags);
+        // The array as declared, which a substitution checks (`T t[]`
+        // with `void`; WP-6276).
+        if let Some(o) = p.original_ty {
+            self.ast.decls.set_param_original_ty(d, o);
+        }
         if p.invalid {
             self.invalidate(d);
         }

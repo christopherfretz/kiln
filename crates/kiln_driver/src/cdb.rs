@@ -48,6 +48,10 @@ pub(crate) fn write(
     if args.print_commands {
         return true;
     }
+    if let Err(why) = args.check_output(path) {
+        Diag::new(DiagId::drv_cannot_open_output, Span::INVALID).arg(path).arg(why).emit(drv);
+        return false;
+    }
     let text = fragment(args, tc, jobs);
     // `-MJ -` is a file named `-`, as clang's.
     let r = std::fs::write(args.fs_path(path), &text).map_err(|e| {
@@ -192,7 +196,11 @@ fn render_args(argv: &[String]) -> Vec<String> {
             continue;
         }
         let Some((opt, value)) = split_valued(arg, argv.get(i).map(String::as_str)) else {
-            v.push(arg.to_owned());
+            // The fragment's program is kiln, for which the options that
+            // only a GCC driver has are unknown.
+            if crate::gcc_options::Honoured::new(arg).is_none() {
+                v.push(arg.to_owned());
+            }
             continue;
         };
         let (value, joined) = match value {

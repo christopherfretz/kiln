@@ -28,6 +28,7 @@ mod asm;
 pub mod attr_args;
 mod attr_cond;
 mod attr_index;
+mod attr_merge;
 mod attr_subjects;
 pub mod attr_triage;
 mod availability;
@@ -177,6 +178,7 @@ pub mod target;
 pub mod templ;
 mod template_id_typo;
 mod tls_model;
+mod trait_hold;
 mod transparent_union;
 mod trivial_abi;
 mod try_stmt;
@@ -193,6 +195,7 @@ mod vexing;
 mod visibility;
 mod vla;
 mod weak_import;
+mod written_candidates;
 mod written_keys;
 mod written_marks;
 mod written_memos;
@@ -663,6 +666,9 @@ pub struct Sema<'a, 'sm> {
     /// The functions (first declarations) clang 22 infers `noreturn`
     /// (`InferredNoReturnAttr`, [`Sema::infer_noreturn`]).
     pub(crate) inferred_noreturn: kiln_source::fx::FxHashSet<DeclId>,
+    /// The alignments of opaque enumerations used before their definition
+    /// (`Sema::check_enum_alignment_change`).
+    pub(crate) opaque_enum_uses: align_redecl::OpaqueEnumUses,
     /// The classes (first declarations) clang infers `[[gsl::Pointer]]`
     /// on from a `std` container's `iterator` typedef naming them
     /// (`Sema::inferGslPointerAttribute`, spec/sema-class.md §5.6).
@@ -1919,6 +1925,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             cfg_body: cfg::BodyCfg::default(),
             uninit_scratch: uninit::Scratch::default(),
             inferred_noreturn: kiln_source::fx::FxHashSet::default(),
+            opaque_enum_uses: align_redecl::OpaqueEnumUses::default(),
             gsl_inferred_pointers: kiln_source::fx::FxHashSet::default(),
             in_typedef_instantiation: false,
             scopes: scope::ScopeStack::from(vec![scope::Scope {
@@ -2335,6 +2342,9 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         // a capture would hold it: held, the request would outlive it and
         // drop the next error printed, perhaps the only one (WP-3283).
         if self.inst.suppress_next_error.replace(false) && !unheld {
+            return;
+        }
+        if !unheld && self.hold_trait_error(&d) {
             return;
         }
         if !unheld

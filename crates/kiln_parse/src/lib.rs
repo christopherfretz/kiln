@@ -175,6 +175,11 @@ pub struct ParseOptions {
     /// (`-fkiln-written-ref-marks`; spec/ast.md §18.17): off by default,
     /// effective only with `written_refs`.
     pub written_ref_marks: bool,
+    /// The choice made by a completion that no type names keeps no place
+    /// of its own (`Sema::completing_at`; the hidden
+    /// `-fkiln-omit-completion-places-for-testing`, spec/driver.md): off
+    /// by default.
+    pub omit_completion_places: bool,
     /// What the use graph of the discarded-only marks does
     /// (spec/ast.md §18.14.14): marks by default; the hidden driver
     /// switches turn it off or run a pass of the two-pass check.
@@ -348,6 +353,7 @@ impl Default for ParseOptions {
             written_refs: false,
             written_ref_keys: false,
             written_ref_marks: false,
+            omit_completion_places: false,
             discard_check: kiln_sema::DiscardCheck::Marks,
             static_init_facts: false,
             fn_names: false,
@@ -445,6 +451,10 @@ pub struct ParsedTu {
     /// The template instantiation report (spec/sema-templates.md
     /// §11.3), empty unless [`ParseOptions::inst_report`] asked for it.
     pub inst_report: String,
+    /// The path and the text of the discarded-only marks' trial log
+    /// (spec/ast.md §18.14.14), which the driver writes; `None` unless
+    /// [`ParseOptions::discard_check`] asked for it and keys are recorded.
+    pub discard_log: Option<(std::path::PathBuf, String)>,
     /// The `-fkiln-dump-cfg` dumps and `-fkiln-cfg-stats` lines, empty
     /// unless [`ParseOptions::cfg_dump`] or [`ParseOptions::cfg_stats`]
     /// asked for them.
@@ -636,6 +646,7 @@ fn configure(s: &mut Sema<'_, '_>, opts: &ParseOptions) {
     s.set_fault_no_boundary(opts.fault_no_boundary);
     s.set_fault_skip_nns_probe(opts.fault_skip_nns_probe);
     s.set_written_ref_marks(opts.written_ref_marks);
+    s.set_omit_completion_places(opts.omit_completion_places);
     s.set_discard_check(opts.discard_check.clone());
     s.ast.static_init_facts = opts.static_init_facts;
     if opts.odr_uses || opts.verify_odr_uses {
@@ -886,6 +897,7 @@ fn finish_tu<'a, 'sm>(
     });
     let name = main.rsplit('/').next().unwrap_or(main);
     let inst_report = s.instantiation_report(name);
+    let discard_log = s.take_discard_log();
     let cfg_dump = std::mem::take(&mut s.cfg_out);
     let sema_memory = s.memory();
     let carried = s.take_carried_section();
@@ -938,6 +950,7 @@ fn finish_tu<'a, 'sm>(
         ast,
         oven,
         inst_report,
+        discard_log,
         cfg_dump,
         sema_memory,
         carried,
@@ -1128,6 +1141,7 @@ pub fn continue_preprocessed<'a, 'sm>(
     p.s.set_fault_no_boundary(opts.fault_no_boundary);
     p.s.set_fault_skip_nns_probe(opts.fault_skip_nns_probe);
     p.s.set_written_ref_marks(opts.written_ref_marks);
+    p.s.set_omit_completion_places(opts.omit_completion_places);
     p.s.set_discard_check(opts.discard_check.clone());
     // The consumer records its own facts (spec/ast.md §25.5).
     p.s.ast.static_init_facts = opts.static_init_facts;

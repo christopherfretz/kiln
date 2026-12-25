@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock, RwLockReadGuard};
 use std::{error, fmt, fs, io};
 
 use kiln_snap::Snap;
@@ -773,21 +773,50 @@ struct Alloc {
     next_macro: u64,
 }
 
-/// Lazily-built sorted index of `#include`/`#embed` sites and cross-file
-/// macro invocation endpoints, updated incrementally when `ranges` or
-/// `expansions` grows (transient; never serialized).
+/// Lazily-built sorted indexes behind [`SourceManager::has_inclusion_or_embed_in`]
+/// and [`SourceManager::has_cross_file_macro_in`] (transient; never
+/// serialized). Each half has its own cursors and its own lock, and each
+/// query brings only its own half up to date: ordinary compiles ask for
+/// inclusions, only the declaration extents ask for cross-file macros.
 #[derive(Debug, Default)]
 struct RangeBoundaryIndex {
+    inclusions: RwLock<InclusionIndex>,
+    cross_macros: RwLock<CrossMacroIndex>,
+}
+
+impl RangeBoundaryIndex {
+    /// How many expansion entries the cross-file macro half covers: 0 until
+    /// a query asks for it. Shown by the manager's `Debug` text, where the
+    /// tests check that ordinary compiles never fill that half.
+    fn cross_macros_scanned(&self) -> u32 {
+        self.cross_macros.read().unwrap_or_else(PoisonError::into_inner).expansions_scanned
+    }
+}
+
+/// The `#include`/`#embed` half of [`RangeBoundaryIndex`].
+#[derive(Debug, Default)]
+struct InclusionIndex {
+    /// How many entries of [`SourceManager::ranges`] `sites` covers.
     ranges_scanned: u32,
+    /// How many entries of [`SourceManager::expansions`] were tested for
+    /// [`ExpansionKind::Embed`].
     expansions_scanned: u32,
-    macro_names_scanned: u32,
     /// Sorted raw file `Loc`s of `#include`/`#include_next`/`#import`
     /// (`included_from`) and `#embed` (`ExpansionKind::Embed` expansion start).
-    inclusions_and_embeds: Vec<u32>,
+    sites: Vec<u32>,
+}
+
+/// The cross-file macro half of [`RangeBoundaryIndex`].
+#[derive(Debug, Default)]
+struct CrossMacroIndex {
+    /// How many entries of [`SourceManager::expansions`] the lists cover.
+    expansions_scanned: u32,
+    /// How many entries of [`SourceManager::macro_names`] belong to those.
+    macro_names_scanned: u32,
     /// Sorted raw file `Loc`s of cross-file macro invocation starts (`lo`).
-    cross_macro_starts: Vec<u32>,
+    starts: Vec<u32>,
     /// Sorted raw file `Loc`s of cross-file macro invocation ends (`hi`).
-    cross_macro_ends: Vec<u32>,
+    ends: Vec<u32>,
 }
 
 /// Owns every buffer of a translation unit and maps [`Loc`]s back to
@@ -851,7 +880,7 @@ pub struct SourceManager {
     /// Lazily-built sorted index for O(log N) interior inclusion / `#embed` /
     /// cross-file macro checks ([`Self::has_inclusion_or_embed_in`],
     /// [`Self::has_cross_file_macro_in`]).
-    range_boundaries: RwLock<RangeBoundaryIndex>,
+    range_boundaries: RangeBoundaryIndex,
     /// Directly empty macro invocations allocate no expansion location.
     /// The preprocessor records these when it keeps a preprocessing record.
     empty_macros: RwLock<Vec<Span>>,
@@ -1291,6 +1320,7 @@ impl fmt::Debug for SourceManager {
         f.debug_struct("SourceManager")
             .field("files", &self.files.len())
             .field("expansions", &self.expansions.len())
+            .field("cross_macros_scanned", &self.range_boundaries.cross_macros_scanned())
             .finish_non_exhaustive()
     }
 }
@@ -1318,7 +1348,7 @@ impl SourceManager {
             overlay: OnceLock::new(),
             overlay_dirs: Mutex::new(DirCache::default()),
             overlay_failures: LoadFailures::default(),
-            range_boundaries: RwLock::new(RangeBoundaryIndex::default()),
+            range_boundaries: RangeBoundaryIndex::default(),
             empty_macros: RwLock::new(Vec::new()),
             macro_output: RwLock::default(),
             source_path_uses: Mutex::default(),
@@ -3327,97 +3357,118 @@ impl SourceManager {
         Loc(loc.0 - (offset - u32::try_from(at).unwrap_or(offset)))
     }
 
-    /// Ensures `range_boundaries` covers every range and expansion entry
-    /// recorded so far, returning a read guard to the sorted index.
-    fn refresh_range_boundaries(&self) -> std::sync::RwLockReadGuard<'_, RangeBoundaryIndex> {
-        let nr = self.ranges.len();
-        let ne = self.expansions.len();
+    /// The index of `#include`/`#embed` sites, covering every range and
+    /// expansion entry recorded so far.
+    ///
+    /// A new expansion entry costs one test of its kind bits here; only an
+    /// `#embed` entry is resolved. Within the write lock the list is sorted
+    /// before the cursors move, so no reader sees them out of step.
+    fn inclusion_index(&self) -> RwLockReadGuard<'_, InclusionIndex> {
+        let index = &self.range_boundaries.inclusions;
         {
-            let guard = self.range_boundaries.read().unwrap_or_else(PoisonError::into_inner);
-            if guard.ranges_scanned == nr && guard.expansions_scanned == ne {
+            let guard = index.read().unwrap_or_else(PoisonError::into_inner);
+            if guard.ranges_scanned == self.ranges.len()
+                && guard.expansions_scanned == self.expansions.len()
+            {
                 return guard;
             }
         }
         {
-            let mut idx = self.range_boundaries.write().unwrap_or_else(PoisonError::into_inner);
+            let mut guard = index.write().unwrap_or_else(PoisonError::into_inner);
+            let idx = &mut *guard;
             let nr = self.ranges.len();
             let ne = self.expansions.len();
-            let mut inc_dirty = false;
-            let mut start_dirty = false;
-            let mut end_dirty = false;
-            for i in idx.ranges_scanned..nr {
-                let Some(r) = self.ranges.get(i) else { break };
-                if r.included_from.is_valid() {
-                    let at = self.expansion_loc(r.included_from);
-                    if at.is_file() {
-                        idx.inclusions_and_embeds.push(at.0);
-                        inc_dirty = true;
-                    }
+            let known = idx.sites.len();
+            let includes = (idx.ranges_scanned..nr)
+                .filter_map(|i| self.ranges.get(i))
+                .map(|r| r.included_from)
+                .filter(|from| from.is_valid());
+            let embeds = (idx.expansions_scanned..ne)
+                .filter_map(|i| self.expansions.get(i))
+                .filter(|e| e.is_embed_kind())
+                .map(|e| e.expansion.lo);
+            for at in includes.chain(embeds) {
+                let at = self.expansion_loc(at);
+                if at.is_file() {
+                    idx.sites.push(at.0);
                 }
             }
+            if idx.sites.len() != known {
+                idx.sites.sort_unstable();
+                idx.sites.dedup();
+            }
             idx.ranges_scanned = nr;
+            idx.expansions_scanned = ne;
+        }
+        index.read().unwrap_or_else(PoisonError::into_inner)
+    }
 
+    /// The index of cross-file macro invocations, covering every expansion
+    /// entry recorded so far. Resolves both ends of every macro invocation,
+    /// so only [`Self::has_cross_file_macro_in`] asks for it. Locking as in
+    /// [`Self::inclusion_index`].
+    fn cross_macro_index(&self) -> RwLockReadGuard<'_, CrossMacroIndex> {
+        let index = &self.range_boundaries.cross_macros;
+        {
+            let guard = index.read().unwrap_or_else(PoisonError::into_inner);
+            if guard.expansions_scanned == self.expansions.len() {
+                return guard;
+            }
+        }
+        {
+            let mut guard = index.write().unwrap_or_else(PoisonError::into_inner);
+            let idx = &mut *guard;
+            let ne = self.expansions.len();
+            let known = (idx.starts.len(), idx.ends.len());
             let mut name_i = idx.macro_names_scanned;
             for i in idx.expansions_scanned..ne {
                 let Some(e) = self.expansions.get(i) else { break };
-                if e.is_embed_kind() {
-                    let at = self.expansion_loc(e.expansion.lo);
-                    if at.is_file() {
-                        idx.inclusions_and_embeds.push(at.0);
-                        inc_dirty = true;
-                    }
-                } else if e.is_macro_kind() {
-                    let name_lo = self.macro_names.get(name_i).map(|&(b, n)| {
-                        debug_assert_eq!(b, e.base);
-                        n.lo
-                    });
-                    name_i += 1;
-                    let file_lo = self.expansion_loc(e.expansion.lo);
-                    let file_hi = self.expansion_end_loc(e.expansion.hi);
-                    let mut is_cross = self.same_entry_distance(file_lo, file_hi).is_none();
-                    let eff_lo = if let Some(nlo) = name_lo {
-                        let fnlo = self.expansion_loc(nlo);
-                        if fnlo != file_lo && self.same_entry_distance(fnlo, file_hi).is_none() {
-                            is_cross = true;
-                            fnlo
-                        } else {
-                            file_lo
-                        }
+                if !e.is_macro_kind() {
+                    continue;
+                }
+                let name_lo = self.macro_names.get(name_i).map(|&(b, n)| {
+                    debug_assert_eq!(b, e.base);
+                    n.lo
+                });
+                name_i += 1;
+                let file_lo = self.expansion_loc(e.expansion.lo);
+                let file_hi = self.expansion_end_loc(e.expansion.hi);
+                let mut is_cross = self.same_entry_distance(file_lo, file_hi).is_none();
+                let eff_lo = if let Some(nlo) = name_lo {
+                    let fnlo = self.expansion_loc(nlo);
+                    if fnlo != file_lo && self.same_entry_distance(fnlo, file_hi).is_none() {
+                        is_cross = true;
+                        fnlo
                     } else {
                         file_lo
-                    };
-                    if is_cross {
-                        if eff_lo.is_file() {
-                            idx.cross_macro_starts.push(eff_lo.0);
-                            start_dirty = true;
-                        }
-                        if file_lo.is_file() && file_lo != eff_lo {
-                            idx.cross_macro_starts.push(file_lo.0);
-                            start_dirty = true;
-                        }
-                        if file_hi.is_file() {
-                            idx.cross_macro_ends.push(file_hi.0);
-                            end_dirty = true;
-                        }
+                    }
+                } else {
+                    file_lo
+                };
+                if is_cross {
+                    if eff_lo.is_file() {
+                        idx.starts.push(eff_lo.0);
+                    }
+                    if file_lo.is_file() && file_lo != eff_lo {
+                        idx.starts.push(file_lo.0);
+                    }
+                    if file_hi.is_file() {
+                        idx.ends.push(file_hi.0);
                     }
                 }
             }
+            if idx.starts.len() != known.0 {
+                idx.starts.sort_unstable();
+                idx.starts.dedup();
+            }
+            if idx.ends.len() != known.1 {
+                idx.ends.sort_unstable();
+                idx.ends.dedup();
+            }
             idx.expansions_scanned = ne;
             idx.macro_names_scanned = name_i;
-            if inc_dirty {
-                idx.inclusions_and_embeds.sort_unstable();
-                idx.inclusions_and_embeds.dedup();
-            }
-            if start_dirty {
-                idx.cross_macro_starts.sort_unstable();
-                idx.cross_macro_starts.dedup();
-            }
-            if end_dirty {
-                idx.cross_macro_ends.sort_unstable();
-                idx.cross_macro_ends.dedup();
-            }
         }
-        self.range_boundaries.read().unwrap_or_else(PoisonError::into_inner)
+        index.read().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// True if any `#include` (or `#include_next` / `#import`) or `#embed`
@@ -3427,9 +3478,9 @@ impl SourceManager {
         if !lo.is_file() || !hi.is_file() || lo >= hi {
             return false;
         }
-        let idx = self.refresh_range_boundaries();
-        let i = idx.inclusions_and_embeds.partition_point(|&x| x < lo.0);
-        idx.inclusions_and_embeds.get(i).is_some_and(|&x| x < hi.0)
+        let idx = self.inclusion_index();
+        let i = idx.sites.partition_point(|&x| x < lo.0);
+        idx.sites.get(i).is_some_and(|&x| x < hi.0)
     }
 
     /// True if any cross-file macro invocation (one whose outermost invocation
@@ -3439,20 +3490,13 @@ impl SourceManager {
         if !lo.is_file() || !hi.is_file() || lo >= hi {
             return false;
         }
-        let idx = self.refresh_range_boundaries();
-        if !idx.cross_macro_starts.is_empty() {
-            let i = idx.cross_macro_starts.partition_point(|&x| x < lo.0);
-            if idx.cross_macro_starts.get(i).is_some_and(|&x| x < hi.0) {
-                return true;
-            }
+        let idx = self.cross_macro_index();
+        let i = idx.starts.partition_point(|&x| x < lo.0);
+        if idx.starts.get(i).is_some_and(|&x| x < hi.0) {
+            return true;
         }
-        if !idx.cross_macro_ends.is_empty() {
-            let i = idx.cross_macro_ends.partition_point(|&x| x <= lo.0);
-            if idx.cross_macro_ends.get(i).is_some_and(|&x| x <= hi.0) {
-                return true;
-            }
-        }
-        false
+        let i = idx.ends.partition_point(|&x| x <= lo.0);
+        idx.ends.get(i).is_some_and(|&x| x <= hi.0)
     }
 
     /// The file range of the outermost macro invocation that produced
@@ -3850,6 +3894,159 @@ mod tests {
         assert!(sm.has_cross_file_macro_in(m(15), m(16)), "hi is inclusive for end");
         assert!(!sm.has_cross_file_macro_in(m(16), m(20)), "lo is exclusive for end");
         assert!(!sm.has_cross_file_macro_in(m(8), m(15)));
+    }
+
+    /// `main` (100 bytes) and `hdr` (100 bytes) for the lazy-index tests.
+    fn boundary_buffers(sm: &SourceManager) -> (FileId, FileId) {
+        let main = sm.add_virtual("main.cpp", "m".repeat(100)).unwrap();
+        let hdr = sm.add_virtual("hdr.h", "h".repeat(100)).unwrap();
+        (main, hdr)
+    }
+
+    /// An invocation opened at `main + at` and closed in `hdr`.
+    fn add_cross_macro(sm: &SourceManager, main: FileId, hdr: FileId, at: u32) {
+        let (lo, hi) = (sm.loc(main, at), sm.loc(hdr, 3));
+        let name = Span::new(lo, sm.loc(main, at + 1));
+        sm.add_expansion(sm.loc(hdr, 0), 5, Span::new(lo, hi), ExpansionKind::Macro { name })
+            .unwrap();
+    }
+
+    fn add_embed(sm: &SourceManager, main: FileId, hdr: FileId, at: u32) {
+        let site = Span::new(sm.loc(main, at), sm.loc(main, at + 1));
+        sm.add_expansion(sm.loc(hdr, 0), 4, site, ExpansionKind::Embed).unwrap();
+    }
+
+    /// WP-5627: an inclusion query leaves the cross-file macro half alone,
+    /// and that half, asked late or again after more expansions, answers as
+    /// an index that never lagged behind.
+    #[test]
+    fn cross_file_macros_are_indexed_only_when_asked() {
+        let (sm, eager) = (SourceManager::new(), SourceManager::new());
+        let (main, hdr) = boundary_buffers(&sm);
+        assert_eq!((main, hdr), boundary_buffers(&eager));
+        let scanned = || sm.range_boundaries.cross_macros_scanned();
+        // `eager` is asked after every entry, `sm` only by `agree`.
+        let add = |f: &dyn Fn(&SourceManager)| {
+            f(&sm);
+            f(&eager);
+            let _ = eager.has_cross_file_macro_in(eager.loc(main, 0), eager.loc(main, 100));
+        };
+        let agree = || {
+            let mut hits = 0;
+            for lo in 0..100 {
+                for hi in lo..=100 {
+                    let (l, h) = (sm.loc(main, lo), sm.loc(main, hi));
+                    let macros = sm.has_cross_file_macro_in(l, h);
+                    assert_eq!(macros, eager.has_cross_file_macro_in(l, h), "[{lo}, {hi})");
+                    let sites = sm.has_inclusion_or_embed_in(l, h);
+                    assert_eq!(sites, eager.has_inclusion_or_embed_in(l, h), "[{lo}, {hi})");
+                    hits += u32::from(macros);
+                }
+            }
+            hits
+        };
+
+        add(&|sm| add_cross_macro(sm, main, hdr, 70));
+        add(&|sm| add_embed(sm, main, hdr, 50));
+        add(&|sm| {
+            sm.add_inclusion(hdr, sm.loc(main, 20)).unwrap();
+        });
+        assert!(sm.has_inclusion_or_embed_in(sm.loc(main, 50), sm.loc(main, 51)));
+        assert!(sm.has_inclusion_or_embed_in(sm.loc(main, 20), sm.loc(main, 21)));
+        assert!(!sm.has_inclusion_or_embed_in(sm.loc(main, 70), sm.loc(main, 71)));
+        assert_eq!(scanned(), 0, "an inclusion query filled the cross-file macro lists");
+
+        let first = agree();
+        assert!(first > 0);
+        assert_eq!(scanned(), 2);
+
+        // Entries before and after the known ones; the inclusion half runs
+        // ahead of the other one again.
+        add(&|sm| add_cross_macro(sm, main, hdr, 80));
+        add(&|sm| add_embed(sm, main, hdr, 10));
+        assert!(sm.has_inclusion_or_embed_in(sm.loc(main, 10), sm.loc(main, 11)));
+        add(&|sm| add_cross_macro(sm, main, hdr, 30));
+        add(&|sm| {
+            // Opened in `hdr`, closed in `main`.
+            let at = Span::new(sm.loc(hdr, 1), sm.loc(main, 5));
+            let name = Span::new(sm.loc(hdr, 1), sm.loc(hdr, 2));
+            sm.add_expansion(sm.loc(hdr, 0), 5, at, ExpansionKind::Macro { name }).unwrap();
+        });
+        assert!(!sm.has_inclusion_or_embed_in(sm.loc(main, 30), sm.loc(main, 31)));
+        assert_eq!(scanned(), 2, "an inclusion query filled the cross-file macro lists");
+        assert!(agree() > first);
+        assert_eq!(scanned(), 6);
+
+        // A restored manager starts with both halves empty.
+        let restored: SourceManager =
+            kiln_snap::from_bytes(&kiln_snap::to_bytes(&sm)).expect("round trip");
+        let at = |sm: &SourceManager, off| sm.loc(main, off);
+        assert!(restored.has_inclusion_or_embed_in(at(&restored, 10), at(&restored, 11)));
+        assert_eq!(restored.range_boundaries.cross_macros_scanned(), 0);
+        for off in 0..100 {
+            assert_eq!(
+                restored.has_cross_file_macro_in(at(&restored, off), at(&restored, off + 1)),
+                eager.has_cross_file_macro_in(at(&eager, off), at(&eager, off + 1)),
+                "[{off}, {})",
+                off + 1
+            );
+        }
+    }
+
+    /// WP-5627: readers on other threads see every entry added before they
+    /// ask, in a sorted list. After each entry all of them ask at once, so
+    /// one refreshes a half while the others test its cursors, and further
+    /// entries are added meanwhile.
+    #[test]
+    fn boundary_halves_agree_across_threads() {
+        const ROUNDS: u32 = 1000;
+        const READERS: usize = 4;
+        let sm = SourceManager::new();
+        let main = sm.add_virtual("main.cpp", "m".repeat(8 * ROUNDS as usize)).unwrap();
+        let hdr = sm.add_virtual("hdr.h", "hello".to_owned()).unwrap();
+        // Round `i` sits at an offset that jumps back and forth.
+        let at = |i: u32| (i * 7919 % ROUNDS) * 8;
+        let together = std::sync::Barrier::new(READERS + 1);
+        // A reader reports a panic too: unwinding would leave the others
+        // waiting at the barrier.
+        let wrong = Mutex::new(Vec::new());
+        std::thread::scope(|s| {
+            for _ in 0..READERS {
+                s.spawn(|| {
+                    for i in 0..ROUNDS {
+                        together.wait();
+                        // The macro is at `at(i)`, the `#embed` 2 further.
+                        let ask = |i: u32, off: u32| {
+                            let (lo, hi) = (at(i) + off, at(i) + off + 1);
+                            let (lo, hi) = (sm.loc(main, lo), sm.loc(main, hi));
+                            (
+                                sm.has_cross_file_macro_in(lo, hi),
+                                sm.has_inclusion_or_embed_in(lo, hi),
+                            )
+                        };
+                        let hits = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            [i, i / 2].map(|i| (ask(i, 0), ask(i, 2)))
+                        }));
+                        if !hits.as_ref().is_ok_and(|h| *h == [((true, false), (false, true)); 2]) {
+                            lock(&wrong).push((i, hits.ok()));
+                        }
+                        together.wait();
+                    }
+                });
+            }
+            for i in 0..ROUNDS {
+                add_cross_macro(&sm, main, hdr, at(i));
+                add_embed(&sm, main, hdr, at(i) + 2);
+                together.wait();
+                if i % 2 == 1 {
+                    add_cross_macro(&sm, main, hdr, at(i) + 4);
+                    add_embed(&sm, main, hdr, at(i) + 6);
+                }
+                together.wait();
+            }
+        });
+        let wrong = wrong.into_inner().unwrap();
+        assert!(wrong.is_empty(), "(round, answers): {:?}", wrong.first());
     }
 
     #[test]

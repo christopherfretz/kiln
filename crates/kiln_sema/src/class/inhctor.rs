@@ -167,12 +167,14 @@ impl Sema<'_, '_> {
             || n.flags().contains(DeclFlags::INVALID)
             || self.is_deleted_fn(dc)
             || self.synth.iter().any(|c| c.member == dc)
+            || self.trait_computation_void()
         {
             return;
         }
         let Some(class) = n.ctx() else { return };
         let class = self.class_def(class);
         let saved = self.push_synth(dc, super::special::SynthKind::Inheriting, loc);
+        let step = self.begin_trait_step();
         let at = n.loc();
         let mut written = Vec::new();
         for ib in self.inherited_bases(dc) {
@@ -201,7 +203,10 @@ impl Sema<'_, '_> {
             super::special::ImplicitInit::Default,
             false,
         );
-        if failed {
+        if self.end_trait_step(step, None) {
+            // Left undefined: the next use defines it
+            // ([`crate::trait_hold`]).
+        } else if failed {
             self.invalidate(dc);
         } else {
             let body = self.implicit_body(dc, &[], at);
