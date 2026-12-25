@@ -3835,6 +3835,17 @@ census refusal of a function body or of a type in a declaration.
   non-local records (a shadow's of the same name); a using-enum names an
   earlier defined enumeration. The importer never adds a block-scope
   directive to the function's own using-directive list.
+  Since WP-6501 (`IMAGE_VERSION` 285) the record of a block-scope
+  using-declaration or using-enum-declaration is followed by a record of
+  each of its shadows, in introduction order. A shadow's `using` word names
+  that declaration, and its `named` word the shadow the lookup found, as at
+  namespace scope; `prev` is an earlier shadow of the same function (a
+  repeated using-declaration). An instantiation of the function introduces
+  these targets (sema-templates.md §5.5). When one of the shadows cannot be
+  carried, none of them names its declaration: the importer then has no
+  list, and an instantiation looks the name up. The body stays in the image.
+  An instantiation makes the shadows of a using-enum-declaration from the
+  enumeration, with or without a list.
 - *Structured bindings.* A block-scope decomposition is its `Var` record
   followed by one `Binding` record per name (decl tag 28, `K_BINDING`, after WP-1342's 27 `K_TTTP`: a
   flag byte and type, then the decomposition variable, the holding

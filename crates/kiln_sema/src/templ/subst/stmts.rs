@@ -1076,12 +1076,17 @@ impl Substituter<'_, '_, '_> {
         // (a local one of the pattern), whose own members are the targets;
         // nothing is added to such a scope later, so looking them up there
         // finds the pattern's set. An `UnresolvedUsingValue` is looked up
-        // now, and so is a pattern read from a module's declaration image,
-        // which does not carry the targets of a block-scope
-        // using-declaration (spec/modules.md, "Block-scope using family").
+        // now, and so is a pattern whose module's declaration image could
+        // not carry its targets (spec/modules.md, "Block-scope using
+        // family").
         let using = self.sema.kind_of(d) == DeclKind::Using;
+        let carried = self.sema.ast.decls.using_shadow_list(d).is_some();
+        debug_assert!(
+            !using || carried || self.sema.ast.modules.owner(d).unit != 0,
+            "a using-declaration of this translation unit without its targets"
+        );
         let bound = using
-            && self.sema.ast.decls.using_shadow_list(d).is_some()
+            && carried
             && (nns == pnns
                 || matches!(
                     self.sema.kind_of(ctx),

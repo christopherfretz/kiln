@@ -2280,16 +2280,17 @@ fn kind2_older_image_replays_capsule() {
 /// Images 225, 231 and 242 hold the source-location values of the start of a
 /// macro invocation (WP-5556), and 260 and 273 hold `T{T{}}` as `T{}`
 /// (WP-6087), and 276 the bound 1 of an array whose definition came late
-/// (WP-5674): they are replayed from the source capsule, which gives
-/// today's. The numbers are written out, so the test fails if
+/// (WP-5674), and 277 and 284 lack the targets of block-scope
+/// using-declarations (WP-6501): they are replayed from the source capsule,
+/// which gives today's. The numbers are written out, so the test fails if
 /// `MODULE_IMAGE_VERSION` goes back to one of them.
 #[test]
-fn kind2_images_225_231_242_260_273_and_276_replay_capsule() {
+fn kind2_images_225_to_284_replay_capsule() {
     use kiln_pp::bmi;
     let d = setup_im("image-225-231-242");
     ok(&d, &["-fkiln-bmi-image", "--precompile", "im.cppm", "-o", "im.pcm"]);
     let mut c = bmi::read(&std::fs::read(d.join("im.pcm")).unwrap()).unwrap();
-    for older in [225u32, 231, 242, 260, 273, 276] {
+    for older in [225u32, 231, 242, 260, 273, 276, 277, 284] {
         let image = c.sections.iter_mut().find(|s| s.tag == bmi::SECTION_IMAGE).unwrap();
         image.bytes[..4].copy_from_slice(&older.to_le_bytes());
         std::fs::write(d.join("older.pcm"), bmi::write(&c)).unwrap();

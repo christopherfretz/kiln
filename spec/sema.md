@@ -6804,8 +6804,9 @@ specializations ([class.mem.general]/7, [except.spec]/13, [temp.inst]/14):
     `operator+(…)` call — stops at the innermost block holding one, from
     the declarator to the end of the block, hiding outer declarations;
     the block's declarators of one name form one overload set (ADL still
-    adds its candidates). In a template a non-dependent declarator is
-    redone by the instantiation (`subst/stmts.rs` `local_using_decl`).
+    adds its candidates). In a template the instantiation introduces the
+    targets of a non-dependent declarator again, without a lookup
+    (`subst/stmts.rs` `local_using_decl`, sema-templates.md §5.5).
     A dependent qualifier with an operator or conversion name (`using
     T::operator+;`) is clang's `UnresolvedUsingValue`, entered in no
     scope (the block records identifiers only), and diagnosed when

@@ -338,7 +338,11 @@ use locs::{FileRec, LocTable, SlocRec};
 /// and bodies of an older image can hold the bound 1 for a static data
 /// member template declared as an array of unknown bound and used before
 /// its definition; the definition's bound is stored now.
-pub const IMAGE_VERSION: u32 = 277;
+/// Version 285 (WP-6501) has the layout of version 277. Each shadow of a
+/// block-scope using-declaration has a record that names it, unless one of
+/// them cannot be carried. An older image has records of the shadows an
+/// expression names alone, and no names in them.
+pub const IMAGE_VERSION: u32 = 285;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
@@ -3551,8 +3555,10 @@ fn validate(img: &Image, lookup: &[(u32, u32, u32)]) -> Res<()> {
                 // A block-scope function or `extern` declaration may
                 // redeclare an earlier one (WP-1293).
                 || (d.prev != NONE
-                    && !(matches!(d.payload, Payload::Var { .. } | Payload::Function { .. })
-                        && kind_of(d.prev).is_some_and(|p| same_kind(&p.payload, &d.payload))))
+                    && !(matches!(
+                        d.payload,
+                        Payload::Var { .. } | Payload::Function { .. } | Payload::Shadow { .. }
+                    ) && kind_of(d.prev).is_some_and(|p| same_kind(&p.payload, &d.payload))))
                 || (d.name != NONE && d.name as usize >= img.pnames.len())
             {
                 return bad("bad local declaration");
@@ -3613,7 +3619,7 @@ fn validate(img: &Image, lookup: &[(u32, u32, u32)]) -> Res<()> {
                 | Payload::UsingDir { .. }
                 | Payload::NsAlias { .. }
                 | Payload::UsingEnum { .. } => {
-                    if !body::local_using_ok(img, i, d) {
+                    if !body::local_using_ok(img, i, d) || !body::local_shadow_ok(img, i, d) {
                         return bad("bad local using-declaration or using-directive");
                     }
                 }

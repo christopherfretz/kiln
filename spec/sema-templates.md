@@ -5657,6 +5657,17 @@ here because the GCC cases reaching them are template tests:
   invalid declaration ends its compound statement before substitution,
   above); any other kind in a
   `DeclStmt` is an internal error (`local_decl`, WP-1740).
+- **A block-scope using-declaration** whose qualifier is not dependent
+  keeps the pattern's targets (`Ast::using_shadows`): its name is bound at
+  the definition ([temp.nondep]/1), so a declaration that follows the
+  template is not a target (`Sema::instantiate_bound_using`, WP-6501). A
+  conflict with another declaration of the block is checked again. The name
+  is looked up in the instantiation when the qualifier is dependent, when it
+  names a local class or enumeration of the pattern (its members are the
+  instantiation's own), and when a module's declaration image could not
+  carry the targets (modules.md §11.11). A namespace-scope using-declaration
+  is in no template, and a class-scope one with a non-dependent qualifier
+  names members of a complete base class, to which nothing is added later.
 - **`if constexpr`.** Substitute the condition, then evaluate it with
   `EvalKind::IfConstexpr`. Only the taken branch is instantiated; the
   discarded slot stays empty (ast.md §5, [stmt.if]/2).
