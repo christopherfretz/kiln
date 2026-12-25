@@ -2255,15 +2255,15 @@ there. `Sema::is_unknown_member` then decides from its scope:
 - A qualifier that waits only for a `decltype` whose operand is not
   type-dependent (`M<decltype(sizeof(Q))>`, `Sema::only_known_decltypes`):
   unknown where the arguments of a member class template are to be deduced
-  and it has a constraint, or the template of that name in a partial
-  specialization of a class around it has
-  (`Sema::may_be_constrained`; one declared later is not seen). Otherwise
-  the name stays a type. This split is no rule of the standard. The
-  deduction uses the class with the pattern's argument, `M<Q>` in place of
-  `M<unsigned long>` (WP-6539): the type can be wrong, a specialization of
-  `M<unsigned long>` is not seen, and a constraint would be checked for the
-  wrong class. clang 19 and 22 take every such qualifier for unknown. GCC
-  14 and 16.1 do for `sizeof(Q)` and the like; they accept
+  and it has a constraint. Otherwise the name stays a type, and the
+  instantiation refuses it where it finds a constrained template in a
+  specialization of the class
+  (`Substituter::placeholder_template_name`). This split is no rule of the
+  standard. The deduction uses the class with the pattern's argument,
+  `M<Q>` in place of `M<unsigned long>` (WP-6539): the type can be wrong, a
+  specialization of `M<unsigned long>` is not seen, and a constraint would
+  be checked for the wrong class. clang 19 and 22 take every such qualifier
+  for unknown. GCC 14 and 16.1 do for `sizeof(Q)` and the like; they accept
   `M<decltype(N)>::G(x)` with a constant template parameter `N`, and a
   concept-id as the operand.
 

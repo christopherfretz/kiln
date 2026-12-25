@@ -1,8 +1,9 @@
 // [temp.dep.type]/6: `M<decltype(sizeof(Q))>::G(x)` without `typename`,
 // where the operand of `decltype` is not type-dependent, and a member class
 // template `G` with a constraint: the name is not taken for a type, also
-// where a specialization of the class has no `G` that fits. An operand that
-// is type-dependent gives the same.
+// where a specialization of the class has no `G` that fits. The same for a
+// constraint in a partial specialization only, declared before or after the
+// use, and for an operand that is type-dependent.
 //@ std: c++20
 //@ expect: run
 struct Y { char c[1]; };
@@ -18,6 +19,9 @@ template <class O> struct FalseG { MEMBER };
 template <> struct FalseG<decltype(sizeof(0))> {
   template <class T> requires(sizeof(T) == 99) struct G { G(T) {} };
 };
+template <class O> struct Before { template <class T> struct G { G(T) {} }; };
+template <class O> struct Before<O *> { MEMBER };
+template <class O> struct After { template <class T> struct G { G(T) {} }; };
 #define PICK(name, ...)                                                                    \
   template <class Q> auto name(int) -> decltype(__VA_ARGS__, 1) { return 1; }              \
   template <class Q> int name(...) { return 2; }
@@ -33,10 +37,14 @@ PICK(parentheses, M<decltype((Q{}))>::G(Z{}))
 PICK(comma, M<decltype(Q{}, 1)>::G(Z{}))
 PICK(no_g, NoG<decltype(sizeof(Q))>::G(Z{}))
 PICK(false_g, FalseG<decltype(sizeof(Q))>::G(Z{}))
+PICK(before, Before<decltype(sizeof(Q))>::G(Z{}))
+PICK(after, After<decltype(sizeof(Q))>::G(Z{}))
+template <class O> struct After<O *> { MEMBER };
 int main() {
   if (size<Y>(0) != 2 || alignment<Y>(0) != 2 || no_throw<Y>(0) != 2) return 1;
   if (cast<Y>(0) != 2 || concept_id<Y>(0) != 2 || size_alias<Y>(0) != 2) return 2;
   if (value<Y>(0) != 2 || type_alias<Y>(0) != 2 || parentheses<Y>(0) != 2 || comma<Y>(0) != 2) return 3;
   if (no_g<Y>(0) != 2 || false_g<Y>(0) != 2) return 4;
+  if (before<Y *>(0) != 2 || after<Y *>(0) != 2) return 5;
   return 0;
 }

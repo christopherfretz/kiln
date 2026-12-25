@@ -2129,6 +2129,34 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         }
     }
 
+    /// Substitutes template name `n` of a class template placeholder. Where
+    /// the qualifier waits only for a `decltype` that is not dependent, the
+    /// class is the one with the pattern's argument (WP-6539), so a template
+    /// of another pattern of the class (a specialization of it) can be the
+    /// wrong one: it is refused when it has a constraint.
+    pub(super) fn placeholder_template_name(
+        &mut self,
+        n: TemplateNameId,
+        loc: Loc,
+    ) -> SubstResult<TemplateNameId> {
+        let r = self.template_name(n, loc)?;
+        let types = &self.sema.ast.types;
+        if let TemplateName::Qualified { nns, .. } = types.template_name_view(n)
+            && let (Some(from), Some(to)) = (types.template_decl(n), types.template_decl(r))
+            && from != to
+            && self.sema.inst_template(to) != self.sema.inst_template(from)
+            && !self.sema.associated_constraints(to).is_empty()
+            && self.sema.only_known_decltypes(nns)
+        {
+            let ty = self.sema.ast.types.deduced_template_specialization(r, None);
+            let shown = self.sema.ty_str(ty);
+            let d = self.sema.diag(kiln_diag::DiagId::sema_ctad_no_viable, loc).arg(shown);
+            self.sema.emit(d);
+            return Err(SubstFail);
+        }
+        Ok(r)
+    }
+
     /// Substitutes a dependent qualified template name `T::template M`.
     fn dependent_template_name(
         &mut self,
