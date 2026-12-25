@@ -1349,6 +1349,77 @@ static_assert(alignof(typename [: saved :]) == 16);
         }
     }
 
+    /// WP-5697: a build before that package chose the wrong overload in
+    /// `size` (the inner lambda's constraint read `Q` where it names `X`) and
+    /// stored `k` as 20, `k3` as 10 and `e` as 20. A PCH of such a build,
+    /// written with the compiler at the same path, is not used: the values
+    /// are those of the header read again. The control is the same PCH under
+    /// this build's identity, whose stored values the consumer takes.
+    #[test]
+    fn rebuilt_lambda_constants_of_another_build() {
+        let header = "#include <s.h>
+template <int N> struct S { char c[N]; using next = S<N + 1>; };
+struct R1 { char c[10]; };
+struct R2 { char c[20]; };
+template <class... L> struct Over : L... { using L::operator()...; };
+template <class... L> Over(L...) -> Over<L...>;
+template <int N, int M> concept Same = N == M;
+template <class T, int N> constexpr int size() {
+  return sizeof([]<class X>(X *) -> S<sizeof(Over{
+      []<class Q>(Q *) requires Same<sizeof(X), N> { return R1(); },
+      [](const void *) { return R2(); }}((typename X::next *)nullptr))> { return {}; }((typename T::next *)nullptr));
+}
+#if V == 1 // what the older build stored
+inline constexpr int k = 20, k3 = 10;
+enum E { e = 20 };
+#else
+inline constexpr int k = size<S<1>, 2>(), k3 = size<S<1>, 3>();
+enum E { e = size<S<1>, 2>() };
+#endif
+";
+        for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+            let d = scratch("another-build-lambda");
+            std::fs::write(d.join("h.h"), header).unwrap();
+            std::fs::write(d.join("sys/s.h"), SYS).unwrap();
+            std::fs::write(d.join("t.cpp"), "char a[k];\nchar b[k3 + 100];\nchar c[e + 200];\n")
+                .unwrap();
+            let compile = |pre: &[&str]| {
+                let mut a = vec!["-std=c++20", level, "-isystem", "sys"];
+                a.extend_from_slice(pre);
+                a.extend_from_slice(&["-S", "-emit-llvm", "t.cpp", "-o", "-"]);
+                ok(&d, &a)
+            };
+            let bounds = |o: &Out, want: [u32; 3]| {
+                for n in want {
+                    assert!(o.stdout.contains(&format!("[{n} x i8]")), "{level} {n}: {}", o.stdout);
+                }
+            };
+            let mut a = vec!["-std=c++20", level, "-isystem", "sys", "-fkiln-pch-snapshot"];
+            a.extend_from_slice(&["-x", "c++-header", "h.h", "-o", "h.pch"]);
+            ok(&d, &a);
+            // The system header changes behind its recorded time: a restore
+            // has the stored values, the header read again has its own.
+            let s = d.join("sys/s.h");
+            let t0 = mtime(&s);
+            std::fs::write(&s, "#define V 2\n").unwrap();
+            set_mtime(&s, t0);
+            let own = compile(&["-include-pch", "h.pch", "-v"]);
+            assert_eq!(note(&own), USED, "{level}: {}", own.stderr);
+            bounds(&own, [20, 110, 220]);
+            let pch = std::fs::read(d.join("h.pch")).unwrap();
+            let include = compile(&["-include", "h.h"]);
+            bounds(&include, [10, 120, 210]);
+            for section in [false, true] {
+                let (why, other) = of_another_build(&pch, section);
+                std::fs::write(d.join("other.pch"), &other).unwrap();
+                let o = compile(&["-include-pch", "other.pch"]);
+                assert!(o.stderr.contains(&why), "{level}: {}", o.stderr);
+                assert!(o.stderr.contains("[-Wpch-snapshot-unused]"), "{level}: {}", o.stderr);
+                assert_eq!(o.stdout, include.stdout, "{level}");
+            }
+        }
+    }
+
     /// WP-5749: the predefined macros' data can be another when a PCH is read
     /// than when it was written: other files in the directory of before, or
     /// another directory (`KILN_RESOURCE_DIR`). The snapshot holds the old

@@ -1319,12 +1319,12 @@ impl Substituter<'_, '_, '_> {
             ExprKind::UnaryExprOrTypeTraitExpr => {
                 let kind = ex(self).trait_kind(e);
                 if let Some(t) = ex(self).trait_type_arg(e) {
-                    let t_sub = self.written_expr_ty(t, e, loc)?;
+                    let t_sub = self.enclosing_closures(|s| s.written_expr_ty(t, e, loc))?;
                     let place = self.sema.expr_type_performer(e);
                     Ok(self.sema.rebuild_trait_type(kind, t_sub, loc, end, place))
                 } else {
                     let pat_o = ExprId::new(n.a());
-                    let o = self.unevaluated_operand(pat_o)?;
+                    let o = self.enclosing_closures(|s| s.unevaluated_operand(pat_o))?;
                     Ok(self.sema.act_on_trait_expr(kind, o, loc))
                 }
             }
@@ -1481,7 +1481,7 @@ impl Substituter<'_, '_, '_> {
             ExprKind::CXXNoexceptExpr => {
                 let o = ex(self).noexcept_operand(e);
                 self.sema.enter_noexcept_expr();
-                let o = self.expr(o);
+                let o = self.enclosing_closures(|s| s.expr(o));
                 self.sema.exit_noexcept_expr();
                 Ok(self.sema.act_on_noexcept_expr(o?, loc, end))
             }

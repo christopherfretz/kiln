@@ -1345,6 +1345,98 @@ clang 19 and 22 mangle them
 (tests/conformance/temp.arg.nontype/lambda-default-argument-member.cpp,
 lambda-default-argument-siblings.cpp; WP-1497).
 
+**A lambda inside another generic lambda (WP-5697).** In
+`template<class T> using A = decltype([]<class X>(X *)
+noexcept(noexcept([](auto) requires C<X> {}(0))) {}((T *)0))` the inner
+lambda is rebuilt for `T` alone, and again when the outer operator is
+instantiated. Taken as final the first time, it is checked without the level
+of `X`: the constraint reads the inner lambda's own argument for `X`, or stays
+dependent, which is an internal error. In the positions below, and in no
+other, the inner lambda therefore waits: one that names a template parameter
+of the outer lambda, or is generic and holds a constrained lambda (whose
+levels would else be recorded with the outer one open), stays a pattern while
+that parameter is open
+(`Substituter::waits_for_enclosing_lambda`,
+`Substituter::rebuilt_with_enclosing_lambda`), and its constraints are checked
+once every level is known (`ConceptState::member_constraints`).
+
+1. The exception specification of the outer lambda.
+2. Its trailing return type or a parameter type, when the inner lambda stands
+   in the operand of `sizeof`, `alignof` or `noexcept`.
+3. At clang 19 compatibility such an operand in the outer lambda's body or in
+   a default argument of its function parameters too. (At 22 the never-dependent
+   rule already excludes a generic lambda's closure there.)
+
+An operand around the outer lambda counts too: in
+`sizeof([]<class X>(X) -> decltype([](auto) requires C<X> {}(0)) {}(T()))`
+nothing leaves it. The outer lambda may itself be the inner one of a third, in
+the same positions. A declaration that opens a level of its own between the two (a
+member template, a friend, a partial specialization, a template parameter)
+ends the position, and so does a lambda between them that is itself taken as
+final: its operator can be instantiated before the outer parameter is known,
+and nothing checks a constraint inside it later (`LambdaSite::own_levels`).
+At clang 19 compatibility this also takes positions 1 and 2 from a generic
+lambda that stands in the body of another one, unless an operand stands around
+it there. A generic lambda whose constraint names the parameter is then an
+internal error or no viable candidate, and one that is not generic is left
+unchecked, as before WP-5697
+(tests/conformance/temp.constr.atomic/p3-rebuilt-lambda-limit-nested-body-*-neg.cpp,
+p3-rebuilt-lambda-limits-run.cpp).
+
+What these positions have in common is that the closure type cannot leave
+them: only a size, an alignment or a truth value does. A closure that waits is
+built anew for each specialization of the outer operator and numbered in the
+order of these, which is not the same in every file, so one that could be
+named from outside (`-> decltype([](auto) {...})`) would give one symbol to
+two functions with different bodies.
+
+A lambda that waits changes symbols. An operand that holds one in a parameter
+or return type of the outer lambda stays an expression in the mangled name:
+an array bound is `PAszcl...E_c`, before WP-5697 its value, `PA1_c`. For a
+return type g++ 16.1 gives the same name. For a parameter type it writes an
+expression too, but numbers the lambda one higher (`UlTL0__E0_` for
+`UlTL0__E_`), so the names differ. At clang
+19 compatibility a constrained lambda in an operand in the outer body takes a
+number there, so the next lambda with the same parameters is `UlS0_E0_` and no
+longer `UlS0_E_`, as at 22 and in clang and g++. An object of an older kiln has
+the old names: where the function around the lambda is inlined, a static
+variable of the lambda then exists twice
+(tests/conformance/temp.constr.atomic/p3-rebuilt-lambda-symbols-run.cpp).
+
+Everywhere else the inner lambda is rebuilt for the levels substituted alone,
+as before WP-5697. A constraint that needs the argument of a level around it
+then reads the lambda's own argument, or is still dependent, which is an
+internal error where the lambda is called. In a requires-expression that error
+makes the expression false, and a constraint in a requires-clause of the outer
+template is not checked (WP-6185, WP-6411; docs/status/deviations.md lists the
+positions and what each does). In the positions 1 to 3 a constraint that names
+a level still open is checked once that level is known, and is that internal
+error otherwise. One gap is left there, as in any generic lambda's body at
+clang 19 compatibility: a lambda that is not generic, whose constraint names
+no open level, is called before the lambda around it is instantiated, and
+`check_function_constraints` checks nothing while a level is open.
+
+The generic lambdas of one such operand wait together: what is built from a
+generic lambda that names none of the open parameters keeps its own parameters
+one level deeper than what is built from one that does, and constraints order
+two function templates only when their parameters are the same
+([temp.func.order]/6.2.2), so `Over{[](auto) requires (sizeof(X) == 4) {},
+[](auto) {}}` would be ambiguous (`Substituter::lambda_group`). Each lambda
+walks the whole operand for this, so the work grows with the square of the
+number of generic lambdas in one operand.
+
+A constraint of the inner lambda is the original pattern's. An outer lambda's
+function parameter it names (`requires (sizeof(*p) == 2)`) is not the rebuilt
+operator's: a parameter with the substituted type, or a pack of them, stands
+for it (`Substituter::is_detached_lambda_param`). In a pack expansion around
+the lambda, in a body too, the constraint reads the element of the closure
+being built, of a template parameter pack
+(`Substituter::lambda_constraint_levels`) and of a function parameter pack
+(`Substituter::pick_constraint_locals`). A pack that only the constraint of a
+lambda in a declarator names is not found by the expansion, which is an error
+("pack expansion does not contain any unexpanded parameter packs").
+(tests/conformance/temp.constr.atomic/p3-rebuilt-lambda-*.cpp)
+
 **Always-dependent closures (WP-3860).** A lambda substituted directly
 under an alias template frame (`Sema::alias_template_type`) whose
 innermost arguments are dependent or instantiation-dependent, or whose

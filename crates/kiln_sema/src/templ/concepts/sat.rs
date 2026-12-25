@@ -1076,7 +1076,11 @@ impl Sema<'_, '_> {
         while let (Some(pc), Some(nc)) = (parent_skip_req(p), parent_skip_req(n)) {
             (p, n) = (pc, nc);
             if self.kind_of(p) != self.kind_of(n) {
-                return false;
+                // A lambda in the declarator of another: the pattern's
+                // closure is a member of the function around both, one built
+                // from it as that declarator is substituted a member of the
+                // other closure or its call operator.
+                return self.enclosing_function(p).is_some();
             }
             if self.kind_of(p).is_function() {
                 return true;

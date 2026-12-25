@@ -38,30 +38,62 @@ use kiln_ast::{
 };
 
 use crate::Sema;
+use crate::templ::args::LevelMode;
 
 /// Deeper than this, the walk gives up (`None`).
 const MAX_DEPTH: u32 = 256;
 
-/// The parameters of one depth found so far, one bit per index.
-/// With no depth, the walk stops at nodes that can need dependent lookup.
+/// What the walk looks for.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Want {
+    /// Nodes that can need dependent lookup: the walk stops at one.
+    #[default]
+    Lookup,
+    /// The parameters of this depth: [`Used::mask`] has one bit per index.
+    Level(u32),
+    /// The depths named: [`Used::mask`] has one bit per depth.
+    Depths,
+}
+
+/// The parameters found so far.
 #[derive(Default)]
 struct Used {
-    level: Option<u32>,
+    want: Want,
     mask: u64,
+    /// The outermost template head (or expansion statement, which is a
+    /// level too) inside what is walked: the parameters at its depth and
+    /// deeper are declared there.
+    inner_head: Option<u16>,
     /// The lambdas walked (each once: its closure type may recur).
     lambdas: Vec<LambdaId>,
-    /// The local classes and enumerations whose declarations were walked.
+    /// The local classes and enumerations whose declarations were walked,
+    /// and the variables named.
     locals: Vec<DeclId>,
 }
 
 impl Used {
+    /// A template head or an expansion statement of depth `h` is walked.
+    fn enter_head(&mut self, h: u16) {
+        self.inner_head = Some(self.inner_head.map_or(h, |x| x.min(h)));
+    }
+
+    /// [`Want::Depths`]: the depths named that are not declared inside
+    /// what was walked.
+    fn outer_depths(&self) -> u64 {
+        self.inner_head.filter(|&h| h < 64).map_or(self.mask, |h| self.mask & ((1 << h) - 1))
+    }
+
     fn mark(&mut self, depth: u32, index: u32) -> Option<()> {
-        if depth == self.level? {
-            if index >= 64 {
-                return None;
-            }
-            self.mask |= 1 << index;
+        let bit = match self.want {
+            Want::Lookup => return None,
+            Want::Level(l) if depth != l => return Some(()),
+            Want::Level(_) => index,
+            Want::Depths => depth,
+        };
+        if bit >= 64 {
+            return None;
         }
+        self.mask |= 1 << bit;
         Some(())
     }
 }
@@ -73,7 +105,7 @@ impl Sema<'_, '_> {
         if let Some(&r) = self.inst.concepts.used_params.get(&(e, level)) {
             return r;
         }
-        let mut u = Used { level: Some(u32::from(level)), ..Used::default() };
+        let mut u = Used { want: Want::Level(u32::from(level)), ..Used::default() };
         let r = self.used_in_expr(e, &mut u, 0).map(|()| u.mask);
         self.inst.concepts.used_params.insert((e, level), r);
         r
@@ -82,7 +114,7 @@ impl Sema<'_, '_> {
     /// The parameters of depth `level` template argument `a` names
     /// (uncached); `None` when the walk cannot tell.
     pub(crate) fn used_template_params_in_arg(&self, a: TemplateArg, level: u16) -> Option<u64> {
-        let mut u = Used { level: Some(u32::from(level)), ..Used::default() };
+        let mut u = Used { want: Want::Level(u32::from(level)), ..Used::default() };
         self.used_in_arg(a, &mut u, 0).map(|()| u.mask)
     }
 
@@ -104,6 +136,21 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// [`Want::Depths`] of variable `v`, named by a value-dependent
+    /// expression: its type may name nothing while its initializer does
+    /// (`constexpr int k = sizeof(X);` in the body of a generic lambda, read
+    /// by a lambda inside).
+    fn used_in_variable(&self, v: DeclId, u: &mut Used, depth: u32) -> Option<()> {
+        if u.want != Want::Depths
+            || !matches!(self.ast.decls.get(v).kind(), DeclKind::Var | DeclKind::Binding)
+            || u.locals.contains(&v)
+        {
+            return Some(());
+        }
+        u.locals.push(v);
+        self.used_in_local_decl(v, u, depth)
+    }
+
     #[allow(clippy::too_many_lines)]
     fn used_in_expr(&self, e: ExprId, u: &mut Used, depth: u32) -> Option<()> {
         if depth > MAX_DEPTH {
@@ -115,7 +162,7 @@ impl Sema<'_, '_> {
         {
             return Some(());
         }
-        if u.level.is_none()
+        if u.want == Want::Lookup
             && (self.expr_is_value_dependent(e) || n.deps().contains(ExprDeps::UNEXPANDED_PACK))
         {
             return None;
@@ -207,8 +254,18 @@ impl Sema<'_, '_> {
                     self.used_in_type(t, u, d)?;
                 }
             }
-            ExprKind::DeclRefExpr => self.used_decl(ex.decl(e), u)?,
-            ExprKind::SizeOfPackExpr => self.used_decl(DeclId::from_raw(n.a())?, u)?,
+            ExprKind::DeclRefExpr => {
+                self.used_decl(ex.decl(e), u)?;
+                self.used_in_variable(ex.decl(e), u, d)?;
+            }
+            ExprKind::SizeOfPackExpr => {
+                let p = DeclId::from_raw(n.a())?;
+                self.used_decl(p, u)?;
+                // A function parameter pack has its type's length.
+                if u.want == Want::Depths && self.ast.template_parm(p).is_none() {
+                    self.used_in_local_decl(p, u, d)?;
+                }
+            }
             ExprKind::UnresolvedLookupExpr => {
                 let l = kiln_ast::ids::ListId::new(n.b());
                 for p in self.ast.lists.iter::<DeclId>(l) {
@@ -349,11 +406,11 @@ impl Sema<'_, '_> {
             // An expansion statement's element names its synthetic
             // template level (deeper than any concept's), whose range the
             // statement walks ([stmt.expand]).
-            ExprKind::CXXExpansionSelectExpr => {
-                if Some(n.a()) == u.level {
-                    return None;
-                }
-            }
+            ExprKind::CXXExpansionSelectExpr => match u.want {
+                Want::Level(l) if l == n.a() => return None,
+                Want::Depths => u.mark(n.a(), 0)?,
+                Want::Level(_) | Want::Lookup => {}
+            },
         }
         if let Some(t) = ex.conv_written_type(e) {
             self.used_in_type(t, u, d)?;
@@ -478,7 +535,9 @@ impl Sema<'_, '_> {
         if !t.flags(q.ty()).intersects(TypeFlags::DEPENDENT_INSTANTIATION) {
             return Some(());
         }
-        u.level?;
+        if u.want == Want::Lookup {
+            return None;
+        }
         let d = depth + 1;
         match t.view(q.ty()) {
             TypeView::Builtin(_) | TypeView::BitInt { .. } => Some(()),
@@ -686,16 +745,20 @@ impl Sema<'_, '_> {
             }
         }
         if let Some(op) = data.call_op {
-            if let Some(t) = self.ast.described_template(op) {
+            let template = self.ast.described_template(op);
+            // The constraints of a rebuilt call operator are the original's.
+            let rebuilt = u.want == Want::Depths
+                && self.used_in_rebuilt_constraints(template.unwrap_or(op), u, d)?;
+            if let Some(t) = template {
                 let params = self.ast.template_info(t)?.params;
-                self.used_in_template_params(params, u, d)?;
+                self.used_in_template_params(params, !rebuilt, u, d)?;
             }
             if let Some(f) = self.ast.decls.function(op) {
                 for p in self.ast.lists.iter::<DeclId>(f.params) {
                     self.used_in_local_decl(p, u, d)?;
                 }
             }
-            if let Some(&r) = self.ast.templates.trailing_requires.get(op) {
+            if !rebuilt && let Some(&r) = self.ast.templates.trailing_requires.get(op) {
                 self.used_in_expr(r, u, d)?;
             }
         }
@@ -710,11 +773,57 @@ impl Sema<'_, '_> {
         Some(())
     }
 
+    /// The depths of the parameters declared outside lambda `l` that it
+    /// names, one bit per depth; `None` when the walk cannot tell.
+    pub(crate) fn lambda_outer_depths(&self, l: LambdaId) -> Option<u64> {
+        let mut u = Used { want: Want::Depths, ..Used::default() };
+        self.used_in_lambda(l, &mut u, 0)?;
+        Some(u.outer_depths())
+    }
+
+    /// Lambda `l` and the lambdas in it; `None` when the walk cannot tell.
+    pub(crate) fn lambdas_in(&self, l: LambdaId) -> Option<Vec<LambdaId>> {
+        let mut u = Used { want: Want::Depths, ..Used::default() };
+        self.used_in_lambda(l, &mut u, 0)?;
+        Some(u.lambdas)
+    }
+
+    /// [`Want::Depths`] of the constraints of `d`, a function or template
+    /// rebuilt from an earlier pattern (`ConceptState::member_constraints`):
+    /// they are the original's expressions, whose depths are those `d`'s
+    /// levels were recorded for. A substituted level names what its
+    /// arguments name; the retained ones are the enclosing levels of `d`,
+    /// in order. Whether `d` is one.
+    fn used_in_rebuilt_constraints(&self, d: DeclId, u: &mut Used, depth: u32) -> Option<bool> {
+        let Some((pattern, levels)) = self.inst.concepts.member_constraints.get(&d) else {
+            return Some(false);
+        };
+        let mut named = Used { want: Want::Depths, ..Used::default() };
+        if self.ast.template_info(*pattern).is_some() {
+            for c in self.associated_constraints(*pattern) {
+                self.used_in_expr(c, &mut named, depth)?;
+            }
+        } else if let Some(&r) = self.ast.templates.trailing_requires.get(*pattern) {
+            self.used_in_expr(r, &mut named, depth)?;
+        }
+        for at in (0..64_u16).filter(|&at| named.mask & (1 << at) != 0) {
+            match levels.level(at) {
+                Some(l) if l.mode == LevelMode::Substitute => {
+                    self.used_in_args(l.args, u, depth)?;
+                }
+                _ => u.mark(u32::from(levels.retained_depth(at)), 0)?,
+            }
+        }
+        Some(true)
+    }
+
     /// A template head: each parameter's type, immediately-declared
-    /// constraint, default and own parameters, and the requires-clause.
+    /// constraint, default and own parameters, and the requires-clause
+    /// (the constraints only when `constraints`).
     fn used_in_template_params(
         &self,
         l: TemplateParamListId,
+        constraints: bool,
         u: &mut Used,
         depth: u32,
     ) -> Option<()> {
@@ -723,13 +832,14 @@ impl Sema<'_, '_> {
         }
         let d = depth + 1;
         let list = *self.ast.templates.param_list(l);
+        u.enter_head(list.depth);
         for p in self.ast.lists.iter::<DeclId>(list.params) {
             let info = *self.ast.template_parm(p)?;
-            if let Some(c) = info.constraint {
+            if let Some(c) = info.constraint.filter(|_| constraints) {
                 self.used_in_expr(c, u, d)?;
             }
             if let Some(nested) = info.params {
-                self.used_in_template_params(nested, u, d)?;
+                self.used_in_template_params(nested, true, u, d)?;
             }
             if self.ast.decls.get(p).kind() == DeclKind::NonTypeTemplateParm
                 && let Some(t) = self.ast.decls.get(p).ty()
@@ -740,7 +850,7 @@ impl Sema<'_, '_> {
                 self.used_in_arg(a, u, d)?;
             }
         }
-        match list.requires {
+        match list.requires.filter(|_| constraints) {
             Some(r) => self.used_in_expr(r, u, d),
             None => Some(()),
         }
@@ -832,7 +942,9 @@ impl Sema<'_, '_> {
                 for p in self.ast.lists.iter::<DeclId>(f.params) {
                     self.used_in_local_decl(p, u, d)?;
                 }
-                if let Some(&r) = self.ast.templates.trailing_requires.get(v) {
+                if let Some(&r) = self.ast.templates.trailing_requires.get(v)
+                    && !(u.want == Want::Depths && self.used_in_rebuilt_constraints(v, u, d)?)
+                {
                     self.used_in_expr(r, u, d)?;
                 }
                 for i in self.ast.ctor_inits(v) {
@@ -947,6 +1059,7 @@ impl Sema<'_, '_> {
             }
             StmtKind::CXXExpansionStmt => {
                 let x = *st.expansion_data(s);
+                u.enter_head(st.expansion_depth(s));
                 stmt(x.init, u)?;
                 if st.expansion_expanded(s) {
                     for c in

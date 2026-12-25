@@ -29,7 +29,7 @@ impl Substituter<'_, '_, '_> {
         let Some(info) = self.sema.ast.template_info(t).copied() else { return Err(SubstFail) };
         let Some(pattern) = info.pattern else { return Err(SubstFail) };
         self.open_substituted_head(info.params)?;
-        let r = self.member_template_pattern(pattern);
+        let r = self.with_own_levels(|s| s.member_template_pattern(pattern));
         self.sema.act_on_finish_template_decl();
         self.sema.templ.cur = None;
         let d = r?;
@@ -249,6 +249,10 @@ impl Substituter<'_, '_, '_> {
     /// original partial's definition, recorded as its pattern, with the
     /// enclosing arguments as the outer levels (§4.6).
     pub(crate) fn member_partial_spec(&mut self, m: DeclId) -> SubstResult<()> {
+        self.with_own_levels(|s| s.redeclare_partial_spec(m))
+    }
+
+    fn redeclare_partial_spec(&mut self, m: DeclId) -> SubstResult<()> {
         let Some((_, info)) = self.sema.ast.partial_spec_info(m) else { return Err(SubstFail) };
         let (tmpl, params, args) = (info.template, info.params, info.args);
         let n = *self.sema.ast.decls.get(m);
@@ -508,7 +512,8 @@ impl Substituter<'_, '_, '_> {
         let saved_pending = std::mem::replace(&mut self.sema.pending_friend_cmp, pending);
         let saved_apart = std::mem::replace(&mut self.sema.friend_template_apart, apart);
         let saved = std::mem::replace(&mut self.sema.instantiating_friend_template, true);
-        let r = self.function_decl(pattern, DeclaratorContext::Member, Some(loc));
+        let r = self
+            .with_own_levels(|s| s.function_decl(pattern, DeclaratorContext::Member, Some(loc)));
         self.sema.instantiating_friend_template = saved;
         self.sema.friend_cmp_constraints = saved_cmp;
         self.sema.pending_friend_cmp = saved_pending;
@@ -753,7 +758,7 @@ impl Substituter<'_, '_, '_> {
         let old: Vec<DeclId> = self.sema.ast.lists.iter::<DeclId>(l.params).collect();
         let mut new = Vec::with_capacity(old.len());
         for p in old {
-            new.push(self.subst_template_parm(p, depth, true)?);
+            new.push(self.with_own_levels(|s| s.subst_template_parm(p, depth, true))?);
         }
         Ok(self.sema.builder().template_param_list(
             l.template_loc,

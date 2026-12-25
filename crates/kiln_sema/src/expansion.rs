@@ -1564,6 +1564,7 @@ impl Substituter<'_, '_, '_> {
         child.entity = self.entity;
         child.pack_index = self.pack_index;
         child.lambda_bodies = self.lambda_bodies;
+        child.lambda_site = self.lambda_site;
         child.written_locs = self.written_locs;
         child.final_subst = self.final_subst;
         child.expansions.clone_from(&self.expansions);

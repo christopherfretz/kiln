@@ -90,6 +90,24 @@ pub(crate) enum OwnFnPart {
     ExcSpec,
 }
 
+/// [`Substituter::lambda_site`]: where the lambda-expressions rebuilt here
+/// stand.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct LambdaSite {
+    /// The outermost generic lambda being rebuilt.
+    pub(crate) root: Option<kiln_ast::LambdaId>,
+    /// A place closures cannot leave: the operand of `sizeof`, `alignof` or
+    /// `noexcept`, or an exception specification, in [`Self::root`] or around
+    /// it.
+    pub(crate) enclosed: bool,
+    /// A place whose lambdas are rebuilt for the levels substituted alone:
+    /// the head of a generic lambda or of a member template, and what else a
+    /// class template's instantiation declares of a member or friend
+    /// template; a lambda taken as final, or a generic one in the body of
+    /// another.
+    pub(crate) own_levels: bool,
+}
+
 /// One substitution (clang's `TemplateInstantiator`, §5.2).
 #[allow(clippy::struct_excessive_bools)]
 pub struct Substituter<'s, 'a, 'sm> {
@@ -293,6 +311,9 @@ pub struct Substituter<'s, 'a, 'sm> {
     /// Whether [`Self::enclosing_fns`] have already been expanded into
     /// [`Self::locals`].
     pub(crate) enclosing_locals_seeded: bool,
+    /// Where the lambda-expressions rebuilt here stand
+    /// (`Substituter::rebuilt_with_enclosing_lambda`).
+    pub(crate) lambda_site: LambdaSite,
     /// Deepest failing dependent nested-name-specifier component encountered
     /// during the current `nns()` call so the enclosing type or expression can
     /// record bound prefix rows (and, when `mark_unresolved` is true, attribute
@@ -392,6 +413,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             unsubst_range: None,
             enclosing_fns: Vec::new(),
             enclosing_locals_seeded: false,
+            lambda_site: LambdaSite::default(),
             failed_nns: None,
             subst_expr_nns: None,
             nns_qual_entry: None,
@@ -2956,6 +2978,28 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         Ok(inst_parent == parent && !self.levels_retained(self.sema.ctx_template_levels(parent)))
     }
 
+    /// Whether `d`, not in [`Self::locals`], is a parameter of a lambda
+    /// named by a constraint in that lambda's own declarator (`[]<class
+    /// X>(X *p) -> decltype([](auto) requires (sizeof(*p) == 2) {}(0))`):
+    /// the constraint is the original pattern's, whose call operator this
+    /// substitution does not rebuild, so the parameter is one with the
+    /// substituted type ([`Self::nested_prototype_param`]).
+    pub(crate) fn is_detached_lambda_param(&self, d: DeclId) -> bool {
+        let sema = &self.sema;
+        let node = sema.ast.decls.get(d);
+        node.kind() == DeclKind::ParmVar
+            && node.ctx().is_some_and(|op| {
+                sema.is_lambda_call_op(op)
+                    && !sema
+                        .ast
+                        .decls
+                        .get(op)
+                        .ctx()
+                        .is_some_and(|closure| self.locals.contains_key(&closure))
+                    && !self.levels_retained(sema.ctx_template_levels(op))
+            })
+    }
+
     /// A parameter of a function type written inside the pattern
     /// (`void (*)(T a, decltype(a))`, never adopted by a function), named
     /// in a later part of that function type: a parameter with the
@@ -2969,8 +3013,19 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
     /// ([`Self::find_instantiated_decl`]); one whose expansion keeps a
     /// level not substituted stays a pack.
     pub(crate) fn nested_prototype_param(&mut self, d: DeclId, loc: Loc) -> SubstResult<DeclId> {
+        self.bind_prototype_param(d, loc)?;
+        match self.locals.get(&d) {
+            Some(&DeclOrPack::Decl(np)) => Ok(np),
+            Some(DeclOrPack::Pack(_)) => self.find_instantiated_decl(d, loc),
+            None => Ok(d),
+        }
+    }
+
+    /// Makes the parameter or parameters [`Self::nested_prototype_param`]
+    /// answers for `d` and records them in [`Self::locals`].
+    pub(crate) fn bind_prototype_param(&mut self, d: DeclId, loc: Loc) -> SubstResult<()> {
         let node = *self.sema.ast.decls.get(d);
-        let Some(pd) = self.sema.ast.decls.param(d).copied() else { return Ok(d) };
+        let Some(pd) = self.sema.ast.decls.param(d).copied() else { return Ok(()) };
         let t = pd.original_ty.unwrap_or_else(|| self.decl_ty(d));
         let ctx = self.sema.ctx;
         let flags = pd.flags & !kiln_ast::decl::ParamData::DEFAULT_ARG_PENDING;
@@ -2993,7 +3048,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                     );
                     self.sema.unowned_params.insert(np);
                     self.locals.insert(d, DeclOrPack::Decl(np));
-                    return Ok(np);
+                    return Ok(());
                 }
             };
             let flags = flags & !kiln_ast::decl::ParamData::PACK;
@@ -3014,14 +3069,14 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                 .collect();
             let l = self.sema.ast.lists.push(&ps);
             self.locals.insert(d, DeclOrPack::Pack(l));
-            return self.find_instantiated_decl(d, loc);
+            return Ok(());
         }
         let ty = self.ty(t, loc)?;
         let np =
             self.sema.builder().prototype_param(ctx, node.name(), node.loc(), ty, pd.index, flags);
         self.sema.unowned_params.insert(np);
         self.locals.insert(d, DeclOrPack::Decl(np));
-        Ok(np)
+        Ok(())
     }
 
     /// The element of the expanded local pack `l` (from pattern `d`) for
@@ -3097,6 +3152,9 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             && (self.sema.unowned_params.contains(&d)
                 || node.ctx().is_some_and(|c| self.sema.kind_of(c) == DeclKind::Friend))
         {
+            return self.nested_prototype_param(d, loc);
+        }
+        if self.is_detached_lambda_param(d) {
             return self.nested_prototype_param(d, loc);
         }
         if matches!(
