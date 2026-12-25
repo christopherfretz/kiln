@@ -26,13 +26,20 @@ use crate::templ::stack::FrameKind;
 use crate::templ::subst::{LocalLate, LocalMethod, SubstFail, SubstResult, Substituter};
 use crate::templ::written;
 
+/// The unevaluated and `decltype` operands being parsed, set aside where a
+/// lambda's body or a default argument begins.
+#[derive(Debug, Default)]
+pub(crate) struct OperandState {
+    unevaluated: u32,
+    decltype_calls: Vec<(u32, Vec<crate::deduce::DeferredCall>)>,
+    default_arg: bool,
+}
+
 /// What [`Sema::enter_default_init`] set aside.
 #[derive(Debug)]
 pub struct DefaultInitState {
     uses: Option<super::DefaultArgUses>,
-    unevaluated: u32,
-    decltype_calls: Vec<(u32, Vec<crate::deduce::DeferredCall>)>,
-    in_operand: bool,
+    operand: OperandState,
 }
 
 /// The parse state set aside while an instantiation runs in the context
@@ -3595,23 +3602,29 @@ impl Sema<'_, '_> {
     /// `decltype` operand around the lambda. Returns the state for
     /// [`Self::exit_default_init`] (WP-6464).
     pub fn enter_default_init(&mut self) -> DefaultInitState {
-        let unevaluated = std::mem::take(&mut self.unevaluated);
-        let in_operand = self.operand_default_arg;
-        self.operand_default_arg |= unevaluated > 0;
-        DefaultInitState {
-            uses: self.begin_default_arg_uses(),
-            unevaluated,
-            decltype_calls: std::mem::take(&mut self.decltype_calls),
-            in_operand,
-        }
+        let operand = self.take_operand_state();
+        self.operand_default_arg = operand.default_arg || operand.unevaluated > 0;
+        DefaultInitState { uses: self.begin_default_arg_uses(), operand }
     }
 
     /// After it: `arg` is the converted expression, if there is one.
     pub fn exit_default_init(&mut self, state: DefaultInitState, arg: Option<kiln_ast::ExprId>) {
-        self.unevaluated = state.unevaluated;
-        self.decltype_calls = state.decltype_calls;
-        self.operand_default_arg = state.in_operand;
+        self.restore_operand_state(state.operand);
         self.end_default_arg_uses(state.uses, arg);
+    }
+
+    pub(crate) fn take_operand_state(&mut self) -> OperandState {
+        OperandState {
+            unevaluated: std::mem::take(&mut self.unevaluated),
+            decltype_calls: std::mem::take(&mut self.decltype_calls),
+            default_arg: std::mem::take(&mut self.operand_default_arg),
+        }
+    }
+
+    pub(crate) fn restore_operand_state(&mut self, s: OperandState) {
+        self.unevaluated = s.unevaluated;
+        self.decltype_calls = s.decltype_calls;
+        self.operand_default_arg = s.default_arg;
     }
 
     /// Whether a run-time behavior diagnostic is dropped in the default

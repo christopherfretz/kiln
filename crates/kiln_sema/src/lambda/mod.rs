@@ -239,9 +239,7 @@ pub(crate) struct LambdaScope {
     saved_pending_tid_uses: Vec<crate::class::PendingTidUse>,
     saved_potential_caps: Vec<ExprId>,
     saved_cleanup: crate::class::CleanupState,
-    saved_unevaluated: u32,
-    saved_decltype_calls: Vec<(u32, Vec<crate::deduce::DeferredCall>)>,
-    saved_operand_default_arg: bool,
+    saved_operand: crate::templ::class::OperandState,
     saved_immediate: u32,
     saved_imm: crate::consteval::SavedImm,
     saved_extend: Option<Vec<ExprId>>,
@@ -513,9 +511,7 @@ impl Sema<'_, '_> {
             saved_pending_tid_uses: Vec::new(),
             saved_potential_caps: Vec::new(),
             saved_cleanup: crate::class::CleanupState::default(),
-            saved_unevaluated: 0,
-            saved_decltype_calls: Vec::new(),
-            saved_operand_default_arg: false,
+            saved_operand: crate::templ::class::OperandState::default(),
             saved_immediate: 0,
             saved_imm: crate::consteval::SavedImm::default(),
             saved_extend: None,
@@ -1503,9 +1499,7 @@ impl Sema<'_, '_> {
         let pending_tid_uses = std::mem::take(&mut self.special.pending_tid_uses);
         let potential = std::mem::take(&mut self.potential_caps);
         let cleanup = std::mem::take(&mut self.cleanup);
-        let unevaluated = std::mem::take(&mut self.unevaluated);
-        let decltype_calls = std::mem::take(&mut self.decltype_calls);
-        let operand_default_arg = std::mem::take(&mut self.operand_default_arg);
+        let operand = self.take_operand_state();
         let immediate = std::mem::take(&mut self.immediate);
         let imm = self.take_immediate_state(true);
         let extend = self.extend_collector.take();
@@ -1522,9 +1516,7 @@ impl Sema<'_, '_> {
             top.saved_pending_tid_uses = pending_tid_uses;
             top.saved_potential_caps = potential;
             top.saved_cleanup = cleanup;
-            top.saved_unevaluated = unevaluated;
-            top.saved_decltype_calls = decltype_calls;
-            top.saved_operand_default_arg = operand_default_arg;
+            top.saved_operand = operand;
             top.saved_immediate = immediate;
             top.saved_imm = imm;
             top.saved_extend = extend;
@@ -1666,9 +1658,7 @@ impl Sema<'_, '_> {
         self.special.pending_tid_uses.extend(inner);
         self.potential_caps = std::mem::take(&mut top.saved_potential_caps);
         self.cleanup = top.saved_cleanup;
-        self.unevaluated = top.saved_unevaluated;
-        self.decltype_calls = std::mem::take(&mut top.saved_decltype_calls);
-        self.operand_default_arg = top.saved_operand_default_arg;
+        self.restore_operand_state(std::mem::take(&mut top.saved_operand));
         self.restore_immediate_state(std::mem::take(&mut top.saved_imm));
         self.immediate = top.saved_immediate;
         self.extend_collector = top.saved_extend.take();
@@ -1835,9 +1825,7 @@ impl Sema<'_, '_> {
             self.special.pending_tid_uses.extend(inner);
             self.potential_caps = std::mem::take(&mut top.saved_potential_caps);
             self.cleanup = top.saved_cleanup;
-            self.unevaluated = top.saved_unevaluated;
-            self.decltype_calls = std::mem::take(&mut top.saved_decltype_calls);
-            self.operand_default_arg = top.saved_operand_default_arg;
+            self.restore_operand_state(std::mem::take(&mut top.saved_operand));
             self.restore_immediate_state(std::mem::take(&mut top.saved_imm));
             self.immediate = top.saved_immediate;
             self.extend_collector = top.saved_extend.take();
