@@ -10,25 +10,29 @@
 //! (`kiln_sema::written_keys`); this module is the storage, the read API,
 //! the dump and the memory row.
 
+#[path = "written_refs_subst_trivial.rs"]
+mod trivial;
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 
 use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::{FileId, Loc, SourceManager};
 
+use super::attempts::AttemptClosures;
 use super::{
-    AdlSet, AttemptOwner, CallerEvent, DeduceRegion, DeduceRegions, DeductionExtra, DeductionInput,
-    DeductionInputId, DeductionParamInput, DeductionParamKind, DeductionStep, DelegationRole,
-    DiscardMarks, DiscardTrial, DiscardTrialId, InstReach, OuterBoundEntry, PatternNode,
-    PlaceIncomplete, REF_BUILTIN, REF_DEPENDENT, REF_UNRESOLVED, ROUTES_COMPLETE, RefMark, RefRole,
-    RegionPart, RegionSpan, RootSlot, RootTag, Route, RouteState, SPEC_BUILTIN, SPEC_DEAD,
-    SUBST_DEPENDENT, SUBST_EXPANDED, SUBST_UNACCOUNTED_MAX, SelectionPlace, SmallIds,
-    SpecUnkeyedKind, SubstAccountCommit, SubstDelegation, SubstFail, SubstIdentity, SubstKey,
-    SubstKeyId, SubstKind, SubstOutcome, SubstRef, TOKEN_LESS_DEAD, TokenLessRole, Unrecorded,
-    WrittenRef, WrittenRefId, WrittenRefs, dump_adl, dump_names, dump_position, dump_rewrite_flags,
-    dump_udir,
+    AdlSet, AttemptOwner, CallCandidates, CallerEvent, DeduceRegion, DeduceRegions, DeductionExtra,
+    DeductionInput, DeductionInputId, DeductionParamInput, DeductionParamKind, DeductionStep,
+    DelegationRole, DiscardMarks, DiscardTrial, DiscardTrialId, InstReach, OuterBoundEntry,
+    PatternNode, PlaceIncomplete, QualLink, REF_BUILTIN, REF_DEPENDENT, REF_MEMBER, REF_UNRESOLVED,
+    ROUTES_COMPLETE, RefLookup, RefMark, RefRole, RegionPart, RegionSpan, RootSlot, RootTag, Route,
+    RouteState, SPEC_BUILTIN, SPEC_DEAD, SUBST_DEPENDENT, SUBST_EXPANDED, SUBST_UNACCOUNTED_MAX,
+    SelectionPlace, SmallIds, SpecRef, SpecUnkeyedKind, SubstAccountCommit, SubstDelegation,
+    SubstFail, SubstIdentity, SubstKey, SubstKeyId, SubstKind, SubstOutcome, SubstRef,
+    TOKEN_LESS_DEAD, TokenLessRole, Unrecorded, WrittenRef, WrittenRefId, WrittenRefs, dump_adl,
+    dump_names, dump_position, dump_rewrite_flags, dump_udir,
 };
-use crate::decl::DeclKind;
+use crate::decl::{DeclFlags, DeclKind};
 use crate::ids::{ArgListId, DeclId, ExprId};
 use crate::mem::MemRow;
 use crate::names::DeclName;
@@ -42,6 +46,14 @@ fn region_entry_needs_account(part: RegionPart, entry: &WrittenRef) -> bool {
         || (part == RegionPart::Constraint && entry.would_be_dependent())
 }
 
+/// `d` with the first attempt's entities. A key scope settles its delegations
+/// when it closes; the calls here are for one that was added later or that no
+/// scope held, which no test has.
+fn settled_delegation(attempts: &AttemptClosures, d: SubstDelegation) -> SubstDelegation {
+    let (template, args, extra) = attempts.settle(d.kind, d.template, d.args, d.extra);
+    SubstDelegation { template, args, extra, ..d }
+}
+
 fn add_unaccounted(key: &mut SubstKey, extra: u16) {
     if let Some(count) = key.unaccounted() {
         key.unaccounted = count.saturating_add(extra).min(SUBST_UNACCOUNTED_MAX);
@@ -51,6 +63,31 @@ fn add_unaccounted(key: &mut SubstKey, extra: u16) {
 fn sub_unaccounted(key: &mut SubstKey, min: u16, delta: u16) {
     if let Some(count) = key.unaccounted() {
         key.unaccounted = count.saturating_sub(delta).max(min);
+    }
+}
+
+impl super::SubstTable {
+    /// Whether key `id` has a bare missing place, which its account holds a
+    /// charge for (§18.14.12, WP-5838).
+    pub(super) fn place_charged(&self, id: SubstKeyId) -> bool {
+        self.key_place_incomplete.get(&id).is_some_and(|r| !r.is_exempt())
+    }
+
+    /// The part of key `id`'s account that no later commit takes back: its
+    /// divergence, its bare missing place (WP-5838) and its skipped places
+    /// (WP-5745).
+    fn account_floor(&self, id: SubstKeyId) -> u16 {
+        let skipped = self.key_skips.get(&id).map_or(0, |r| r.charged);
+        let marks = u16::from(self.key_diverged.contains(&id)) + u16::from(self.place_charged(id));
+        skipped.saturating_add(marks)
+    }
+
+    /// Keeps the strongest of `reason` and key `key`'s present mark.
+    fn note_place_incomplete(&mut self, key: SubstKeyId, reason: PlaceIncomplete) {
+        self.key_place_incomplete
+            .entry(key)
+            .and_modify(|cur| *cur = (*cur).min(reason))
+            .or_insert(reason);
     }
 }
 
@@ -124,6 +161,9 @@ impl WrittenRefs {
                     && root.is_empty()
                     && account.unaccounted != super::SUBST_NO_ACCOUNT)
         );
+        // A repeated failed attempt commits under the first one's identity
+        // (§18.14.3, WP-5613).
+        let (template, args, extra) = self.subst.attempts.settle(kind, template, args, extra);
         let identity = SubstIdentity::new(kind, template, args, extra);
         if self.subst.index.contains_key(&identity) {
             return None;
@@ -188,6 +228,10 @@ impl WrittenRefs {
             self.subst.key_reach_short.extend_from_slice(account.reach_short);
             self.subst.key_reach_short_spans.insert(id, (lo, n));
         }
+        if account.unaccounted != super::SUBST_NO_ACCOUNT {
+            debug_assert!(account.unaccounted >= account.skips.charged);
+            self.set_subst_skips(id, account.skips);
+        }
         self.subst.index.insert(identity, id);
         if is_attempt {
             self.subst.attempt_keys = self.subst.attempt_keys.saturating_add(1);
@@ -196,7 +240,7 @@ impl WrittenRefs {
             && let Some(waiters) = self.subst.unlinked_waiters.remove(&identity)
         {
             for caller in waiters {
-                let min = u16::from(self.subst.key_diverged.contains(&caller));
+                let min = self.subst.account_floor(caller);
                 sub_unaccounted(&mut self.subst.keys[caller.index()], min, 1);
             }
             self.subst.account_epoch = self.subst.account_epoch.wrapping_add(1);
@@ -221,7 +265,9 @@ impl WrittenRefs {
             roles.is_empty() || roles.len() == delegations.len(),
             "delegation_roles must be empty or parallel to delegations"
         );
-        self.subst.delegations.extend_from_slice(delegations);
+        self.subst
+            .delegations
+            .extend(delegations.iter().map(|d| settled_delegation(&self.subst.attempts, *d)));
         if roles.is_empty() {
             self.subst
                 .delegation_roles
@@ -280,6 +326,10 @@ impl WrittenRefs {
         if !self.subst_keys_on() {
             return;
         }
+        // As the committed keys that the pass is compared with. No test has a
+        // pass of a repeat that contradicts one.
+        let (template, args, _) =
+            self.subst.attempts.settle(SubstKind::Deduction, template, args, extra);
         let pass = SubstDelegation { kind: SubstKind::Deduction, template, args, extra };
         if !self.subst.deduction_passed.insert(pass) {
             return;
@@ -301,6 +351,9 @@ impl WrittenRefs {
         if !self.subst_keys_on() {
             return;
         }
+        // As in `note_deduction_passed`.
+        let (template, args, _) =
+            self.subst.attempts.settle(SubstKind::Deduction, template, args, extra);
         let rec = SubstDelegation {
             kind: SubstKind::Deduction,
             template,
@@ -420,17 +473,27 @@ impl WrittenRefs {
         &self.entries[lo..hi]
     }
 
-    /// Whether `decl` has a recorded region table (even if empty).
+    /// Whether `decl` has a recorded region table (even if empty). A table
+    /// that holds only the class heads it repeats (§18.19) is none: it says
+    /// nothing about the declaration's own parts.
     #[inline]
     pub fn has_subst_region(&self, decl: DeclId) -> bool {
-        self.subst.regions.contains_key(&decl)
+        self.subst.regions.contains_key(&decl) && {
+            let spans = self.subst_region_spans(decl);
+            spans.is_empty() || spans.iter().any(|s| !s.part.is_enclosing())
+        }
     }
 
     /// Whether `decl` has at least one recorded region span belonging to
-    /// `kind`.
+    /// `kind`. `Constraint` spans alone are no region of a deduction: an
+    /// implicit declaration repeats only those (WP-5685), and a written
+    /// function template always has its `ReturnType` span.
     #[inline]
     pub fn has_subst_region_for(&self, decl: DeclId, kind: SubstKind) -> bool {
-        self.subst_region_spans(decl).iter().any(|s| s.part.belongs_to(kind))
+        self.subst_region_spans(decl).iter().any(|s| {
+            s.part.belongs_to(kind)
+                && (kind != SubstKind::Deduction || s.part != RegionPart::Constraint)
+        })
     }
 
     /// The parse-time region spans of written declaration `decl` (empty when
@@ -517,8 +580,39 @@ impl WrittenRefs {
         ast: &crate::Ast,
         id: SubstKeyId,
     ) -> impl Iterator<Item = (WrittenRefId, RegionPart, u16)> + '_ {
-        let kind = self.subst_key(id).kind;
-        let decl = self.subst_region_decl(ast, id);
+        self.subst_region_of(ast, self.subst_region_decl(ast, id), self.subst_key(id).kind)
+    }
+
+    /// The entries of the `kind` region of written pattern `decl`, as
+    /// [`Self::subst_region`].
+    pub fn subst_region_of(
+        &self,
+        ast: &crate::Ast,
+        decl: DeclId,
+        kind: SubstKind,
+    ) -> impl Iterator<Item = (WrittenRefId, RegionPart, u16)> + '_ {
+        let entries = &self.entries;
+        self.subst_spans_of(ast, decl, kind).into_iter().flat_map(move |s| {
+            let lo = (s.lo as usize).min(entries.len());
+            let hi = (s.hi as usize).min(entries.len());
+            (lo..hi).filter_map(move |i| {
+                region_entry_needs_account(s.part, &entries[i]).then_some((
+                    WrittenRefId::from_index(i),
+                    s.part,
+                    s.index,
+                ))
+            })
+        })
+    }
+
+    /// The spans of the `kind` region of written pattern `decl`, with those
+    /// [`Self::subst_region`] adds.
+    pub fn subst_spans_of(
+        &self,
+        ast: &crate::Ast,
+        decl: DeclId,
+        kind: SubstKind,
+    ) -> Vec<RegionSpan> {
         let mut extra_defaults: Vec<RegionSpan> = Vec::new();
         if kind == SubstKind::Deduction && ast.latest(decl) != decl {
             let own = self.subst_region_spans(decl);
@@ -542,18 +636,189 @@ impl WrittenRefs {
             }
             extra_defaults.sort_unstable_by_key(|s| (s.index, s.lo, s.hi));
         }
-        let entries = &self.entries;
-        self.subst_region_for(decl, kind).chain(extra_defaults.into_iter().flat_map(move |s| {
-            let lo = (s.lo as usize).min(entries.len());
-            let hi = (s.hi as usize).min(entries.len());
-            (lo..hi).filter_map(move |i| {
-                region_entry_needs_account(s.part, &entries[i]).then_some((
-                    WrittenRefId::from_index(i),
-                    s.part,
-                    s.index,
-                ))
+        self.subst_region_spans(decl)
+            .iter()
+            .copied()
+            .filter(|s| s.part.belongs_to(kind))
+            .chain(extra_defaults)
+            .collect()
+    }
+
+    /// The spans of the region of committed key `id`, those that
+    /// redeclarations add included.
+    fn subst_key_spans(&self, ast: &crate::Ast, id: SubstKeyId) -> Vec<RegionSpan> {
+        self.subst_spans_of(ast, self.subst_region_decl(ast, id), self.subst_key(id).kind)
+    }
+
+    /// Whether `entry` is written in the region of committed key `id`,
+    /// dependent or not. [`Self::subst_region`] yields only the entries that
+    /// need an account (WP-6088).
+    pub fn subst_region_contains(
+        &self,
+        ast: &crate::Ast,
+        id: SubstKeyId,
+        entry: WrittenRefId,
+    ) -> bool {
+        self.subst_key_spans(ast, id).iter().any(|s| s.contains(entry))
+    }
+
+    /// Whether key `id` can have `row` on a name that the definition
+    /// resolved, or its failure point at `entry` (`row` is `None`). Such an
+    /// entry is not dependent, needs no account, and is not in
+    /// [`Self::subst_region`], but a substitution that looks the name up again
+    /// in the object's class of a member access has a row for it (spec/ast.md
+    /// §18.9.1, §18.14.11; WP-6088). The verifier and the reader of a carried
+    /// table both ask this, so that a table one accepts is not refused by the
+    /// other.
+    ///
+    /// The entry is `A` of `t.A::m`, or `N` or a `B` of `t.N::B::~B()`, and
+    /// the member is written in the same part of the key's region. A row that
+    /// was reached through an alias template-id ([`SUBST_EXPANDED`]) stands in
+    /// the alias's pattern, and a key with foreign rows or without a recorded
+    /// region has nothing to compare the place with: there the form decides.
+    /// The row names what a lookup of the same name can find
+    /// ([`Self::is_relooked_binding`]).
+    pub fn subst_resolved_entry_ok(
+        &self,
+        ast: &crate::Ast,
+        id: SubstKeyId,
+        entry: WrittenRefId,
+        row: Option<&SubstRef>,
+    ) -> bool {
+        if self.get(entry).flags & REF_DEPENDENT != 0 {
+            return false;
+        }
+        let expanded = |r: &SubstRef| r.flags & SUBST_EXPANDED != 0;
+        let elsewhere = match row {
+            Some(r) => expanded(r),
+            None => self.subst_rows(id).iter().any(|r| r.entry == entry && expanded(r)),
+        };
+        let placed = if elsewhere
+            || self.subst_foreign(id) != 0
+            || !self.has_subst_region_for(self.subst_region_decl(ast, id), self.subst_key(id).kind)
+        {
+            self.is_member_scope_name(entry, 0..self.entries.len())
+        } else {
+            self.subst_key_spans(ast, id).iter().any(|s| {
+                s.contains(entry) && self.is_member_scope_name(entry, s.lo as usize..s.hi as usize)
             })
-        }))
+        };
+        placed
+            && row.is_none_or(|r| {
+                self.is_relooked_binding(ast, r.entry, (r.entity, r.found), r.how, r.naming_class)
+            })
+    }
+
+    /// [`Self::subst_resolved_entry_ok`] for a row of a specialization, which
+    /// has no key and so no region: the form and what the row names decide.
+    pub fn spec_resolved_entry_ok(&self, ast: &crate::Ast, row: &SpecRef) -> bool {
+        self.get(row.entry).flags & REF_DEPENDENT == 0
+            && self.is_member_scope_name(row.entry, 0..self.entries.len())
+            && self.is_relooked_binding(
+                ast,
+                row.entry,
+                (row.entity, row.found),
+                row.how,
+                row.naming_class,
+            )
+    }
+
+    /// Whether `entry` is a component of the qualifier of a member access, or
+    /// belongs to a member's destructor name, of a member that is one of the
+    /// entries `within`.
+    pub(super) fn is_member_scope_name(
+        &self,
+        entry: WrittenRefId,
+        within: std::ops::Range<usize>,
+    ) -> bool {
+        let own_qualifier = self.get(entry).qualifier;
+        let of_member = |i: usize| {
+            let (m, member) = (WrittenRefId::from_index(i), &self.entries[i]);
+            let dtor = self.tilde(m).is_some();
+            if !dtor && member.flags & REF_MEMBER == 0 {
+                return false;
+            }
+            // The type-name before the `~` follows the same component as the
+            // one after it.
+            let after_component = matches!(member.qualifier.link(), QualLink::Entry(_));
+            if dtor && (m == entry || after_component && member.qualifier == own_qualifier) {
+                return true;
+            }
+            let mut link = member.qualifier;
+            // As deep as the recorder follows a qualifier.
+            (0..64).any(|_| match link.link() {
+                QualLink::Entry(q) => {
+                    link = self.get(q).qualifier;
+                    q == entry
+                }
+                _ => false,
+            })
+        };
+        let hi = within.end.min(self.entries.len());
+        let lo = within.start.min(hi);
+        // A name is written before the member it belongs to, close to it.
+        let at = entry.index().clamp(lo, hi);
+        (at..hi).chain(lo..at).any(of_member)
+    }
+
+    /// Whether a lookup of the name of `entry`, which the definition resolved,
+    /// can have found what a row says, `entity` through `found`: a declaration
+    /// of that name, and what the definition found only when the lookup was in
+    /// a class, because a name found again where the definition found it has no
+    /// row. The object's class is not in the row, so that the declaration is a
+    /// member of it is not checked.
+    fn is_relooked_binding(
+        &self,
+        ast: &crate::Ast,
+        entry: WrittenRefId,
+        (entity, found): (Option<DeclId>, Option<DeclId>),
+        how: RefLookup,
+        naming_class: Option<DeclId>,
+    ) -> bool {
+        let Some(entity) = entity else { return true };
+        let written = self.get(entry);
+        if written.entity == Some(entity) {
+            return how == RefLookup::Member || naming_class.is_some();
+        }
+        let name = |d: DeclId| ast.decls.get(d).name();
+        let same_name = |d: DeclId| {
+            [written.entity, written.found].into_iter().flatten().any(|w| name(w) == name(d))
+        };
+        same_name(entity) || found.is_some_and(same_name)
+    }
+
+    /// Whether every row and failure point of a key on an entry that the
+    /// definition resolved is on a name of a member access: what a table read
+    /// back can check by itself, before [`Self::check_resolved_rows`].
+    pub(super) fn resolved_rows_have_member_form(&self) -> bool {
+        let rows = self.subst.rows.iter().map(|r| r.entry);
+        let failures = self.subst.key_failures.values().filter_map(|f| f.entry);
+        rows.chain(failures).all(|e| {
+            self.get(e).flags & REF_DEPENDENT != 0
+                || self.is_member_scope_name(e, 0..self.entries.len())
+        })
+    }
+
+    /// Checks the rows and failure points on entries that the definition
+    /// resolved in a table read back beside `ast`, by the condition the
+    /// verifier uses ([`Self::subst_resolved_entry_ok`]).
+    pub(super) fn check_resolved_rows(&self, ast: &crate::Ast) -> Result<(), &'static str> {
+        let resolved = |e: WrittenRefId| self.get(e).flags & REF_DEPENDENT == 0;
+        for (id, _) in self.subst_keys() {
+            let mut rows = self.subst_rows(id).iter().filter(|r| resolved(r.entry));
+            if !rows.all(|r| self.subst_resolved_entry_ok(ast, id, r.entry, Some(r))) {
+                return Err("a keyed row of a resolved entry that its key cannot look up again");
+            }
+            if let Some(e) = self.subst_fail(id).and_then(|f| f.entry)
+                && resolved(e)
+                && !self.subst_resolved_entry_ok(ast, id, e, None)
+            {
+                return Err(
+                    "a failure point at a resolved entry that its key cannot look up again",
+                );
+            }
+        }
+        Ok(())
     }
 
     /// Records the `outer_bound` entries (with their enclosing class
@@ -712,14 +977,43 @@ impl WrittenRefs {
     /// ([`Self::subst_late_charges`]).
     pub fn mark_subst_diverged(&mut self, id: SubstKeyId) {
         if self.subst.key_diverged.insert(id) {
-            add_unaccounted(&mut self.subst.keys[id.index()], 1);
-            self.subst.account_epoch = self.subst.account_epoch.wrapping_add(1);
-            if !self.subst.conserved_certified.is_empty()
-                && self.subst.conserved_certified.contains(&self.subst.keys[id.index()].identity())
-            {
-                self.subst.late_charges = self.subst.late_charges.saturating_add(1);
-            }
+            self.charge_committed_key(id);
         }
+    }
+
+    /// Charges the account of committed key `id` by one for a mark it just
+    /// got (`diverged`, or a bare missing place). A key some extent already
+    /// conserved as certified counts as a late charge.
+    fn charge_committed_key(&mut self, id: SubstKeyId) {
+        add_unaccounted(&mut self.subst.keys[id.index()], 1);
+        self.subst.account_epoch = self.subst.account_epoch.wrapping_add(1);
+        if !self.subst.conserved_certified.is_empty()
+            && self.subst.conserved_certified.contains(&self.subst.keys[id.index()].identity())
+        {
+            self.subst.late_charges = self.subst.late_charges.saturating_add(1);
+        }
+    }
+
+    /// Whether key `id`'s account holds the charge of a bare missing place
+    /// (`place=unplaced` without a reason, §18.14.12, WP-5838).
+    pub fn subst_place_charged(&self, id: SubstKeyId) -> bool {
+        self.subst.place_charged(id)
+    }
+
+    /// Whether key `id`'s account is zero apart from the charge of a bare
+    /// missing place: every name of its region, every delegation and every
+    /// repeat is accounted for, though the key does not say where it was
+    /// substituted. For the checks that ask about the key's rows alone.
+    pub fn subst_rows_accounted(&self, id: SubstKeyId) -> bool {
+        self.subst.keys[id.index()].unaccounted() == Some(u16::from(self.subst.place_charged(id)))
+    }
+
+    /// Like [`Self::subst_rows_accounted`], with the charges of the skipped
+    /// places set aside too ([`Self::subst_lookup_account`]): the key accounts
+    /// for everything its substitution reached. For the checks that compare
+    /// what a run reached with the key's rows.
+    pub fn subst_reached_accounted(&self, id: SubstKeyId) -> bool {
+        self.subst_lookup_account(id) == Some(u16::from(self.subst.place_charged(id)))
     }
 
     /// Records that an extent conserved committed key `id` as certified
@@ -784,11 +1078,13 @@ impl WrittenRefs {
     }
 
     /// Adjusts key `id`'s numeric unaccounted count by `delta`, clamped to
-    /// `[min, SUBST_UNACCOUNTED_MAX]` where `min` is 1 for a diverged key and
-    /// 0 otherwise. No-op when `id` has no numeric account.
+    /// `[min, SUBST_UNACCOUNTED_MAX]` where `min` counts the charges that no
+    /// later commit takes back: one for a diverged key, one for a bare missing
+    /// place, and those of the skipped places. No-op when `id` has no numeric
+    /// account.
     #[doc(hidden)]
     pub fn adjust_subst_unaccounted(&mut self, id: SubstKeyId, delta: i32) {
-        let min = i32::from(u16::from(self.subst.key_diverged.contains(&id)));
+        let min = i32::from(self.subst.account_floor(id));
         let key = &mut self.subst.keys[id.index()];
         if let Some(count) = key.unaccounted() {
             let next = (i32::from(count) + delta).clamp(min, i32::from(SUBST_UNACCOUNTED_MAX));
@@ -802,8 +1098,28 @@ impl WrittenRefs {
     /// commit of `d`'s identity with a numeric account reverses that charge.
     pub fn note_subst_unlinked_delegation(&mut self, id: SubstKeyId, d: SubstDelegation) {
         if self.subst.keys[id.index()].unaccounted().is_some() {
+            let d = settled_delegation(&self.subst.attempts, d);
             self.subst.unlinked_waiters.entry(d.identity()).or_default().push(id);
         }
+    }
+
+    /// The delegation `d` as the table keeps it: one made by a repeat of a
+    /// failed deduction names the first attempt's entities (§18.14.3,
+    /// WP-5613).
+    pub fn settled_delegation(&self, d: SubstDelegation) -> SubstDelegation {
+        settled_delegation(&self.subst.attempts, d)
+    }
+
+    /// The canonical arguments `args` as the table keeps them
+    /// ([`Self::settled_delegation`]).
+    pub fn settled_args(&self, args: ArgListId) -> ArgListId {
+        self.subst.attempts.settle(SubstKind::Deduction, DeclId::new(1), args, 0).1
+    }
+
+    /// Whether a failed deduction that made closures was repeated.
+    #[inline]
+    pub fn has_repeated_attempts(&self) -> bool {
+        self.subst.attempts.any()
     }
 
     /// Rebuilds the transient unlinked-delegation waiter map after restoring a
@@ -856,23 +1172,69 @@ impl WrittenRefs {
     /// Fail-closed: if the target has no recorded region (e.g. imported from a
     /// keys-off prefix) or a relevant span contains an entry that needs an
     /// account or a template/concept reference that could itself delegate,
-    /// returns `false`.
+    /// returns `false`. So does a constraint that can make a selection with
+    /// no token (a range-based `for`, a conversion to `bool`, an
+    /// initialisation; [`trivial::constraints_can_select`]): it leaves no
+    /// region entry. The check of an implicit deduction guide is never
+    /// trivial ([`Self::checks_implicit_guide`]).
     pub fn is_delegation_trivial(&self, ast: &crate::Ast, d: SubstDelegation) -> bool {
+        if Self::checks_implicit_guide(ast, d) {
+            return false;
+        }
+        self.region_without_lookup(ast, d).is_some_and(|target| {
+            d.kind != SubstKind::Satisfaction
+                || !trivial::constraints_can_select(ast, target, d, trivial::Named::Selects)
+        })
+    }
+
+    /// Whether check `d` can make a selection with no token that nothing
+    /// else can charge its key for (spec/ast.md §18.14.11): no region entry
+    /// stands for it, and one that fails leaves no row. For a constraint
+    /// that names nothing that needs an account; for one that also has such
+    /// a name, only a trait that completes a class made from a template
+    /// (`__is_empty(X<T>)`). Always for an abbreviated function template and
+    /// a generic lambda, whose clause is not judged.
+    pub fn selects_without_token(&self, ast: &crate::Ast, d: SubstDelegation) -> bool {
+        if d.kind != SubstKind::Satisfaction {
+            return false;
+        }
+        if let Some(target) = self.region_without_lookup(ast, d) {
+            return trivial::constraints_can_select(ast, target, d, trivial::Named::Selects);
+        }
+        let target = Self::subst_written_decl(ast, d.template);
+        trivial::constraints_can_select(ast, target, d, trivial::Named::Read)
+    }
+
+    /// Whether `d` is the constraint check of an implicit deduction guide
+    /// ([over.match.class.deduct]/1). Such a check is never left out as
+    /// trivial, and its key always has a miss of its own (spec/ast.md
+    /// §18.14.11, WP-5685): its clauses belong to the class template and the
+    /// constructor, and what forming the guide read of them is in no
+    /// account. A guide whose deduction fails before the check, for example
+    /// in a default template argument, has no key (WP-6094).
+    pub fn checks_implicit_guide(ast: &crate::Ast, d: SubstDelegation) -> bool {
+        d.kind == SubstKind::Satisfaction
+            && ast.template_info(d.template).and_then(|i| i.pattern).is_some_and(|p| {
+                let p = ast.decls.get(p);
+                p.kind() == DeclKind::CXXDeductionGuide && p.flags().contains(DeclFlags::IMPLICIT)
+            })
+    }
+
+    /// The written declaration whose region answers for `d`, when no entry
+    /// of that region needs an account or could itself delegate. `None`
+    /// also when there is no recorded region.
+    fn region_without_lookup(&self, ast: &crate::Ast, d: SubstDelegation) -> Option<DeclId> {
         let target = match d.kind {
             SubstKind::DefaultArg => {
-                let Some(p) = d.parameter() else { return false };
+                let p = d.parameter()?;
                 let written = Self::subst_written_decl(ast, p);
                 if self.has_subst_region_for(written, SubstKind::DefaultArg) {
                     written
                 } else {
                     // Inherited default from an earlier redeclaration's parameter.
                     let template = Self::subst_written_decl(ast, d.template);
-                    let Some(pat) = ast.template_info(template).and_then(|i| i.pattern) else {
-                        return false;
-                    };
-                    let Some(pos) = ast.template_parm(p).map(|i| i.index as usize) else {
-                        return false;
-                    };
+                    let pat = ast.template_info(template).and_then(|i| i.pattern)?;
+                    let pos = ast.template_parm(p).map(|i| i.index as usize)?;
                     let mut found = None;
                     for r in ast.redecls_of(pat) {
                         if let Some(t) = ast.described_template(r)
@@ -887,14 +1249,13 @@ impl WrittenRefs {
                             }
                         }
                     }
-                    let Some(f) = found else { return false };
-                    f
+                    found?
                 }
             }
             SubstKind::NttpType => {
-                let Some(p) = d.parameter() else { return false };
+                let p = d.parameter()?;
                 let written = Self::subst_written_decl(ast, p);
-                if self.has_subst_region(written) { written } else { return false }
+                if self.has_subst_region(written) { written } else { return None }
             }
             SubstKind::Alias | SubstKind::Satisfaction => {
                 let written = Self::subst_written_decl(ast, d.template);
@@ -902,14 +1263,14 @@ impl WrittenRefs {
                     written
                 } else {
                     let first = ast.first(written);
-                    if self.has_subst_region_for(first, d.kind) { first } else { return false }
+                    if self.has_subst_region_for(first, d.kind) { first } else { return None }
                 }
             }
             SubstKind::PartialMatch
             | SubstKind::Deduction
             | SubstKind::BaseClause
             | SubstKind::VarInit
-            | SubstKind::ConstexprBody => return false,
+            | SubstKind::ConstexprBody => return None,
         };
         let spans = self.subst_region_spans(target);
         // Must have at least one span belonging to `d.kind` (or for Alias,
@@ -932,7 +1293,7 @@ impl WrittenRefs {
             let hi = (s.hi as usize).min(self.entries.len());
             for r in &self.entries[lo..hi] {
                 if region_entry_needs_account(s.part, r) {
-                    return false;
+                    return None;
                 }
                 if let Some(e) = r.entity
                     && matches!(
@@ -945,11 +1306,11 @@ impl WrittenRefs {
                             | DeclKind::TemplateTemplateParm
                     )
                 {
-                    return false;
+                    return None;
                 }
             }
         }
-        saw_part
+        saw_part.then_some(target)
     }
 
     /// Whether key `id`'s account is not zero, or can still become so in
@@ -1038,7 +1399,9 @@ impl WrittenRefs {
 
     /// The consumer's verdict on every committed key, indexed by
     /// [`SubstKeyId::index`] (spec/ast.md §18.14.11 "Certified"). A key is
-    /// certified when its own account is zero, every delegation it records
+    /// certified when its own account is zero (so no skipped place that
+    /// counts is on record; §18.14.15, "Known false certificates", has those missed) and
+    /// every name it looked up left a row, every delegation it records
     /// has a certified target (a delegation with no committed target only
     /// when [`Self::is_delegation_trivial`]), and every key attempted at its
     /// own selection place (`SelectionPlace::Subst`) is certified.
@@ -1064,8 +1427,9 @@ impl WrittenRefs {
     }
 
     /// The reliance graph [`Self::subst_certified`] propagates over: each
-    /// committed key's own verdict (its account is zero and every
-    /// delegation with no committed target is trivial), indexed by
+    /// committed key's own verdict (its account is zero, no looked up name is
+    /// without a row, and every delegation with no committed target is
+    /// trivial), indexed by
     /// [`SubstKeyId::index`], with `relies(r, t)` called for every key `r`
     /// that relies on key `t` (a delegation, or an attempt at its
     /// selection place). A key is certified when no key it reaches,
@@ -1078,7 +1442,7 @@ impl WrittenRefs {
         let mut own = vec![false; self.subst.keys.len()];
         for (id, k) in self.subst_keys() {
             let i = id.index();
-            let mut ok = k.unaccounted() == Some(0);
+            let mut ok = k.unaccounted() == Some(0) && self.subst_unrecorded(id) == 0;
             for &d in self.subst_delegations(id) {
                 match self.subst_delegation_key(d) {
                     Some(t) => relies(i, t.index()),
@@ -1280,6 +1644,7 @@ impl WrittenRefs {
         if self.subst.index.is_empty() {
             return None;
         }
+        let (template, args, extra) = self.subst.attempts.settle(kind, template, args, extra);
         self.subst.index.get(&SubstIdentity::new(kind, template, args, extra)).copied()
     }
 
@@ -1300,9 +1665,14 @@ impl WrittenRefs {
     /// The rows of key `id`, in the order its substitution reached the
     /// names (§18.14.4).
     pub fn subst_rows(&self, id: SubstKeyId) -> &[SubstRef] {
+        &self.subst.rows[self.subst_row_range(id)]
+    }
+
+    /// The table range of [`Self::subst_rows`].
+    pub(super) fn subst_row_range(&self, id: SubstKeyId) -> std::ops::Range<usize> {
         let (start, len) = self.subst.keys[id.index()].rows;
         let lo = start as usize;
-        &self.subst.rows[lo..lo + len as usize]
+        lo..lo + len as usize
     }
 
     /// The keyed substitution row at handle `id` (§18.14.12, WP-5479).
@@ -1911,6 +2281,12 @@ impl WrittenRefs {
     /// (`Unplaced < Unswept* < UnrecordedSelection < ConstEval < DeductionGuide <
     /// ClassDefinition`)
     /// so an exemption never hides a stronger reason.
+    ///
+    /// The first reason that is not exempt (a bare `place=unplaced`) also
+    /// charges the key's account by one, once per key (WP-5838): a reader of
+    /// the account alone then sees that a place is missing. The mark is never
+    /// taken back, and neither is the charge: a place linked at another site
+    /// does not say where the lost one was.
     pub fn note_place_incomplete(&mut self, key: SubstKeyId, reason: PlaceIncomplete) {
         if !self.subst_keys_on() {
             return;
@@ -1918,15 +2294,45 @@ impl WrittenRefs {
         if key.index() >= self.subst.keys.len() {
             return;
         }
-        self.subst
-            .key_place_incomplete
-            .entry(key)
-            .and_modify(|cur| {
-                if reason < *cur {
-                    *cur = reason;
-                }
-            })
-            .or_insert(reason);
+        let was_charged = self.subst.place_charged(key);
+        self.subst.note_place_incomplete(key, reason);
+        if !was_charged && self.subst.place_charged(key) {
+            self.charge_committed_key(key);
+        }
+    }
+
+    /// Loader-only: gives key `key`, committed from a module image with the
+    /// account the image stores, the mark the image stores for it. That
+    /// account already holds the charge of a bare missing place, so nothing
+    /// is added, unless it is zero but for the key's skipped places (an
+    /// unknown reason byte, which fails closed to
+    /// [`PlaceIncomplete::Unplaced`]).
+    pub fn restore_place_incomplete(&mut self, key: SubstKeyId, reason: PlaceIncomplete) {
+        if !self.subst_keys_on() || key.index() >= self.subst.keys.len() {
+            return;
+        }
+        self.subst.note_place_incomplete(key, reason);
+        if self.subst.place_charged(key) && self.subst_lookup_account(key) == Some(0) {
+            self.charge_committed_key(key);
+        }
+    }
+
+    /// Marks every committed key that has neither a place nor a reason
+    /// [`PlaceIncomplete::Unplaced`] (§18.14.12, WP-5838), at the end of the
+    /// unit, when no key can get a place any more. Nothing when a prefix or a
+    /// module unit left its keys unrecorded.
+    pub fn mark_keys_without_a_place(&mut self) {
+        if !self.subst_keys_on() || !self.subst_keys_complete() {
+            return;
+        }
+        for i in 0..self.subst.keys.len() {
+            let id = SubstKeyId::from_index(i);
+            if !self.subst.places_by_attempt.contains_key(&id)
+                && !self.subst.key_place_incomplete.contains_key(&id)
+            {
+                self.note_place_incomplete(id, PlaceIncomplete::Unplaced);
+            }
+        }
     }
 
     /// The `PLACE_INCOMPLETE` reason for `key`, if any (§18.14.12).
@@ -2462,6 +2868,7 @@ impl WrittenRefs {
         // with it (WP-5001).
         t.deduction_passed.retain(|d| d.template.index() <= m.decls);
         t.deduction_failed_regions.retain(|d| d.template.index() <= m.decls);
+        t.attempts.truncate(m.decls);
         t.conserved_certified.retain(|d| d.1.index() <= m.decls);
         if !t.inst_caller_events.is_empty() {
             // An instantiation, attempt delegation, or linked instantiation
@@ -2566,6 +2973,13 @@ impl WrittenRefs {
             {
                 return true;
             }
+            if let Some(r) = t.key_skips.get(&id)
+                && t.skipped_names[r.lo as usize..(r.lo + r.len) as usize]
+                    .iter()
+                    .any(|s| s.entry.is_some_and(|e| e.index() >= n))
+            {
+                return true;
+            }
             false
         };
         let mut key_remap: Option<Vec<Option<SubstKeyId>>> = None;
@@ -2594,6 +3008,9 @@ impl WrittenRefs {
             let mut key_not_reached = Vec::new();
             let mut key_reach_short_spans = HashMap::new();
             let mut key_reach_short = Vec::new();
+            let mut key_skips = FxHashMap::default();
+            let mut skipped_names = Vec::new();
+            let mut key_exempt = FxHashMap::default();
             let mut key_place_incomplete = FxHashMap::default();
             let mut lost_waiters: Vec<(SubstIdentity, SubstKeyId)> = Vec::new();
             // Per old key, how many keys before it are kept: a spelling's
@@ -2671,6 +3088,16 @@ impl WrittenRefs {
                     );
                     key_reach_short_spans.insert(new_id, (s, rs_len));
                 }
+                if let Some(&rec) = t.key_skips.get(&old_id) {
+                    let lo = skipped_names.len() as u32;
+                    skipped_names.extend_from_slice(
+                        &t.skipped_names[rec.lo as usize..(rec.lo + rec.len) as usize],
+                    );
+                    key_skips.insert(new_id, super::skips::KeySkipRec { lo, ..rec });
+                }
+                if let Some(reached) = t.key_exempt.remove(&old_id) {
+                    key_exempt.insert(new_id, reached);
+                }
                 if let Some(&pi) = t.key_place_incomplete.get(&old_id) {
                     key_place_incomplete.insert(new_id, pi);
                 }
@@ -2714,6 +3141,9 @@ impl WrittenRefs {
             t.key_not_reached = key_not_reached;
             t.key_reach_short_spans = key_reach_short_spans;
             t.key_reach_short = key_reach_short;
+            t.key_skips = key_skips;
+            t.skipped_names = skipped_names;
+            t.key_exempt = key_exempt;
             t.key_place_incomplete = key_place_incomplete;
             t.attempt_keys = u32::try_from(
                 t.keys
@@ -2946,6 +3376,11 @@ impl WrittenRefs {
         let kfail = (size_of::<(SubstKeyId, SubstFail)>() as u64) * 2;
         let kafter = (size_of::<(SubstKeyId, u32)>() as u64) * 2;
         let kdiverged = (size_of::<SubstKeyId>() as u64) * 2;
+        let kskips = (size_of::<(SubstKeyId, super::skips::KeySkipRec)>() as u64) * 2;
+        let skipped = size_of::<super::SkippedName>() as u64;
+        let exempt_slot = (size_of::<(SubstKeyId, Box<[super::ExemptReach]>)>() as u64) * 2;
+        let exempt_heap = t.key_exempt.values().map(|r| size_of_val(&**r) as u64).sum::<u64>();
+        let exempt_live = t.key_exempt.len() as u64 * exempt_slot + exempt_heap;
         let by_place_slot = (size_of::<(SelectionPlace, SmallIds<SubstKeyId>)>() as u64) * 2;
         let by_attempt_slot = (size_of::<(SubstKeyId, SmallIds<SelectionPlace>)>() as u64) * 2;
         let prod_place_slot = (size_of::<(SelectionPlace, SubstKeyId)>() as u64) * 2;
@@ -3001,6 +3436,9 @@ impl WrittenRefs {
             + t.key_failures.len() as u64 * kfail
             + t.key_after_failure.len() as u64 * kafter
             + t.key_diverged.len() as u64 * kdiverged
+            + t.key_skips.len() as u64 * kskips
+            + t.skipped_names.len() as u64 * skipped
+            + exempt_live
             + t.deduction_passed.len() as u64 * deleg * 2
             + t.deduction_failed_regions.len() as u64 * deleg * 2
             + t.attempts_by_place.len() as u64 * by_place_slot
@@ -3038,6 +3476,10 @@ impl WrittenRefs {
             + t.key_failures.capacity() as u64 * kfail
             + t.key_after_failure.capacity() as u64 * kafter
             + t.key_diverged.capacity() as u64 * kdiverged
+            + t.key_skips.capacity() as u64 * kskips
+            + t.skipped_names.capacity() as u64 * skipped
+            + t.key_exempt.capacity() as u64 * exempt_slot
+            + exempt_heap
             + t.deduction_passed.capacity() as u64 * deleg * 2
             + t.deduction_failed_regions.capacity() as u64 * deleg * 2
             + t.attempts_by_place.capacity() as u64 * by_place_slot
@@ -3441,6 +3883,26 @@ impl WrittenRefs {
         }
     }
 
+    /// Whether the header of a key with this identity has a part known to
+    /// say less than the identity: the printer's `...` for an expression it
+    /// cannot print (`^^T::a`), or a closure's ordinal, which is the same in
+    /// two signatures that differ only in the lambda-expression (§18.14.3,
+    /// WP-5613). A header with neither can still be another identity's.
+    #[must_use]
+    pub fn subst_header_has_shared_part(
+        ast: &crate::Ast,
+        kind: SubstKind,
+        template: DeclId,
+        args: ArgListId,
+        extra: u32,
+    ) -> bool {
+        let shared = std::cell::Cell::new(false);
+        let names = crate::diag_names::DiagNames::of_ast(ast).noting_shared_part(&shared);
+        let identity = (kind, template, ast.types.canonical_args(args), extra);
+        Self::write_key_identity(identity, ast, &names, &|_| String::new(), &mut String::new());
+        shared.get()
+    }
+
     /// The keyed lines of entry `r` (`rows`), each starting with `head`
     /// (the entry's positions, role and spelling), sorted and without
     /// duplicates (§18.14.6).
@@ -3489,6 +3951,18 @@ impl WrittenRefs {
                 if let Some(rs) = sr.routes {
                     self.dump_routes(rs, ast, names, pos, decl, &mut l);
                 }
+                self.dump_candidates(
+                    self.subst_call_candidates(sr).map(|c| CallCandidates { ordinary: None, ..c }),
+                    (sr.entity, sr.found),
+                    (
+                        sr.routes,
+                        false,
+                        sr.entity.is_none() && sr.flags & (SPEC_BUILTIN | SUBST_DEPENDENT) == 0,
+                    ),
+                    ast,
+                    decl,
+                    &mut l,
+                );
                 if k.outcome == SubstOutcome::Unsatisfied {
                     l.push_str(k.outcome.suffix());
                 }
@@ -3510,7 +3984,8 @@ impl WrittenRefs {
     }
 
     /// The header line of key `id`'s block: `keys  <key> rows=<n>
-    /// unaccounted=<k>[ foreign=<f>][ diverged][ <outcome>] cert=<0|1>`.
+    /// unaccounted=<k>[ foreign=<f>][ diverged][ <outcome>][ parameter-only=<p>][
+    /// behind-failure=<b>] cert=<0|1>`.
     fn key_header_line(&self, id: SubstKeyId, key: &str, certified: bool) -> String {
         let k = self.subst_key(id);
         let mut l = format!("keys  {key} rows={}", k.rows.1);
@@ -3528,13 +4003,30 @@ impl WrittenRefs {
             l.push_str(" diverged");
         }
         l.push_str(k.outcome.suffix());
+        let plain = self.subst_parameter_only(id);
+        if plain != 0 {
+            let _ = write!(l, " parameter-only={plain}");
+        }
+        let behind = self.subst_behind_failure(id);
+        if behind != 0 {
+            let _ = write!(l, " behind-failure={behind}");
+        }
         let _ = write!(l, " cert={}", u8::from(certified));
         l.push('\n');
         l
     }
 
+    /// What the account of `id` holds beside the entries and delegations it
+    /// names: misses, a divergence, left-out text and a bare missing place.
+    fn charges_without_entry(&self, id: SubstKeyId) -> usize {
+        usize::from(self.subst_misses(id))
+            + usize::from(self.subst_diverged(id))
+            + usize::from(self.subst_skip_charge(id))
+            + usize::from(self.subst_place_charged(id))
+    }
+
     /// The `keys` block (§18.14.6, WP-4245 §5.5), after the entries: per key
-    /// one line `keys  key=<...> rows=<n> unaccounted=<k>[ foreign=<f>][ diverged][ <outcome>] cert=<0|1>`
+    /// one line `keys  key=<...> rows=<n> unaccounted=<k>[ foreign=<f>][ diverged][ <outcome>][ parameter-only=<p>][ behind-failure=<b>] cert=<0|1>`
     /// (`unaccounted=?` when no account is available; `cert` the consumer's
     /// verdict, [`Self::subst_certified`]), then one line per slot
     /// of its root (`root[<i>]=<text>`, as written: [`Self::write_root_slot`]);
@@ -3552,12 +4044,22 @@ impl WrittenRefs {
         let dependent_args = TypeFlags::DEPENDENT_INSTANTIATION | TypeFlags::UNEXPANDED_PACK;
         let dependent_alias_names = written.for_dependent_alias_root();
         let certified = self.subst_certified(ast);
+        let text_only = self.subst_text_only(ast);
+        let through = self.subst_relies_on_skips(ast);
         let mut blocks: Vec<(String, String)> = self
             .subst_keys()
             .map(|(id, k)| {
                 let key = format!("key={}", headers[id.index()]);
                 let l = self.key_header_line(id, &key, certified[id.index()]);
                 let mut body = String::new();
+                let verdicts = (text_only[id.index()], through[id.index()]);
+                self.dump_skip_lines(ast, id, &key, verdicts, pos, &mut body);
+                for (reason, n) in self.subst_exempt(ast, &certified, id) {
+                    let _ = writeln!(body, "keys  {key} exempt={}:{n}", reason.spelling());
+                }
+                if self.subst.entity_dump {
+                    self.dump_entity_line(ast, sm, canon, id, &key, &mut body);
+                }
                 let made = made.get(&id).map_or(&[][..], Vec::as_slice);
                 self.dump_attempt_lines(id, &key, ast, sm, (canon, headers), pos, made, &mut body);
                 let root_names = if matches!(k.kind, SubstKind::Alias | SubstKind::NttpType)
@@ -3621,9 +4123,12 @@ impl WrittenRefs {
                     if misses != 0 {
                         let _ = writeln!(body, "keys  {key} unaccounted-misses={misses}");
                     }
-                    let remainder = usize::from(count).saturating_sub(
-                        named + usize::from(misses) + usize::from(self.subst_diverged(id)),
-                    );
+                    let place = self.subst_place_charged(id);
+                    if place {
+                        let _ = writeln!(body, "keys  {key} unaccounted-place=1");
+                    }
+                    let remainder =
+                        usize::from(count).saturating_sub(named + self.charges_without_entry(id));
                     if remainder != 0 {
                         let _ = writeln!(body, "keys  {key} unaccounted-other={remainder}");
                     }
@@ -3633,10 +4138,7 @@ impl WrittenRefs {
             .collect();
         blocks.sort();
         blocks.dedup();
-        for (l, body) in blocks {
-            out.push_str(&l);
-            out.push_str(&body);
-        }
+        out.extend(blocks.into_iter().flat_map(|(l, body)| [l, body]));
     }
 
     /// Per key, the sorted `made=` lines of the template-keyed rows its run
@@ -3670,7 +4172,7 @@ impl WrittenRefs {
             for id in tls {
                 let mut l = String::from("tokenless:");
                 let _ = self.write_token_less_row(
-                    self.token_less(id),
+                    (id, self.token_less(id)),
                     ast,
                     (canon, canon),
                     pos,
@@ -4727,6 +5229,292 @@ mod tests {
         assert_eq!(t.subst_key(conserved).unaccounted(), Some(1));
     }
 
+    /// §18.14.11 (WP-5838): a key relies on the keys attempted at its own
+    /// selection place, not only on those it delegates to. A walk over the
+    /// delegations alone finds nothing on `outer`, which is not certified; a
+    /// `BaseClause` attempt is no such edge.
+    #[test]
+    fn a_key_relies_on_a_charged_attempt_at_its_own_place() {
+        let commit = |t: &mut WrittenRefs, kind, template: u32, unaccounted: u16| {
+            t.commit_subst_with_account(
+                kind,
+                SubstOutcome::Substituted,
+                DeclId::new(template),
+                ArgListId::new(1),
+                0,
+                &[],
+                &[],
+                SubstAccountCommit { unaccounted, ..Default::default() },
+            )
+            .unwrap()
+        };
+        let mut t = table(true);
+        let charged = commit(&mut t, SubstKind::Alias, 2, 1);
+        let base = commit(&mut t, SubstKind::BaseClause, 3, 1);
+        let outer = commit(&mut t, SubstKind::Alias, 4, 0);
+        let class = commit(&mut t, SubstKind::Alias, 5, 0);
+        for (place, key) in [(outer, charged), (class, base)] {
+            assert!(t.link_attempt(
+                SelectionPlace::Subst(place),
+                key,
+                AttemptOwner::Key { key: Some(place), spec_mark: 0, tl_mark: 0 },
+                |d| d,
+                |_| None,
+            ));
+        }
+        for k in [outer, class] {
+            assert_eq!(t.subst_key(k).unaccounted(), Some(0));
+            assert!(!t.subst_diverged(k) && t.subst_delegations(k).is_empty());
+        }
+        let ast = crate::Ast::new(
+            std::sync::Arc::new(kiln_source::symbol::Interner::new()),
+            crate::types::TypeContext::default(),
+        );
+        let cert = t.subst_certified(&ast);
+        assert!(!cert[charged.index()] && !cert[base.index()]);
+        assert!(!cert[outer.index()], "the attempt at its place takes the certificate");
+        assert!(cert[class.index()], "a `BaseClause` attempt does not");
+    }
+
+    /// §18.14.12 (WP-5838): a bare missing place charges its key's account
+    /// once, whatever other marks come before or after it; an exempt reason
+    /// charges nothing; an account of `?` stays; a `diverged` mark adds its
+    /// own one; and an extent that conserved the key hears of it.
+    #[test]
+    fn a_bare_missing_place_charges_its_key_once() {
+        let commit = |t: &mut WrittenRefs, template: u32, unaccounted: u16| {
+            t.commit_subst_with_account(
+                SubstKind::Alias,
+                SubstOutcome::Substituted,
+                DeclId::new(template),
+                ArgListId::new(1),
+                0,
+                &[],
+                &[],
+                SubstAccountCommit { unaccounted, ..Default::default() },
+            )
+            .unwrap()
+        };
+        let account = |t: &WrittenRefs, k| t.subst_key(k).unaccounted();
+        let mut t = table(true);
+
+        let twice = commit(&mut t, 2, 0);
+        assert!(!t.subst_place_charged(twice) && t.subst_rows_accounted(twice));
+        t.note_subst_conserved_certified(twice);
+        t.note_place_incomplete(twice, PlaceIncomplete::Unplaced);
+        t.note_place_incomplete(twice, PlaceIncomplete::Unplaced);
+        t.note_place_incomplete(twice, PlaceIncomplete::UnsweptHook);
+        assert_eq!(account(&t, twice), Some(1));
+        assert_eq!(t.subst_place_incomplete(twice), Some(PlaceIncomplete::Unplaced));
+        assert!(t.subst_place_charged(twice) && t.subst_rows_accounted(twice));
+        assert_eq!(t.subst_late_charges(), 1);
+
+        let exempt = commit(&mut t, 3, 0);
+        for reason in PlaceIncomplete::ALL.into_iter().filter(|r| r.is_exempt()) {
+            t.note_place_incomplete(exempt, reason);
+            assert_eq!(account(&t, exempt), Some(0), "{reason:?}");
+        }
+        t.note_place_incomplete(exempt, PlaceIncomplete::Unplaced);
+        assert_eq!(account(&t, exempt), Some(1));
+
+        let unknown = commit(&mut t, 4, crate::written_refs::SUBST_NO_ACCOUNT);
+        t.note_place_incomplete(unknown, PlaceIncomplete::Unplaced);
+        assert_eq!(account(&t, unknown), None);
+        assert!(!t.subst_rows_accounted(unknown));
+
+        // Beside other charges, and never taken back with them.
+        let both = commit(&mut t, 5, 2);
+        t.note_place_incomplete(both, PlaceIncomplete::Unplaced);
+        t.mark_subst_diverged(both);
+        assert_eq!(account(&t, both), Some(4));
+        assert!(!t.subst_rows_accounted(both));
+        t.adjust_subst_unaccounted(both, -100);
+        assert_eq!(account(&t, both), Some(2));
+    }
+
+    /// WP-5838: a rollback that drops keys keeps the mark and the charge of
+    /// each key that stays, and does not count them again.
+    #[test]
+    fn a_rollback_keeps_the_charge_of_a_missing_place() {
+        let mut t = table(true);
+        dep_entry(&mut t);
+        let mark = t.mark(5);
+        let gone = dep_entry(&mut t);
+        let done = SubstOutcome::Substituted;
+        let commit = |t: &mut WrittenRefs, template: u32, rows: &[SubstRef]| {
+            let account = SubstAccountCommit { unaccounted: 0, ..Default::default() };
+            let (kind, template) = (SubstKind::Alias, DeclId::new(template));
+            t.commit_subst_with_account(kind, done, template, args(1), 0, rows, &[], account)
+                .unwrap()
+        };
+        let dropped = commit(&mut t, 2, &[row(gone, 7)]);
+        let kept = commit(&mut t, 3, &[]);
+        let before = t.subst_key(kept).unaccounted().unwrap();
+        for key in [dropped, kept] {
+            t.note_place_incomplete(key, PlaceIncomplete::Unplaced);
+        }
+        assert_eq!(t.subst_key(kept).unaccounted(), Some(before + 1));
+        t.truncate(mark);
+        assert!(t.subst_key_of(SubstKind::Alias, DeclId::new(2), args(1), 0).is_none());
+        let now = t.subst_key_of(SubstKind::Alias, DeclId::new(3), args(1), 0).unwrap();
+        assert_ne!(now, kept);
+        t.note_place_incomplete(now, PlaceIncomplete::Unplaced);
+        assert!(t.subst_place_charged(now));
+        assert_eq!(t.subst_key(now).unaccounted(), Some(before + 1));
+    }
+
+    /// §18.14.12 (WP-5838): a mark a loader restores is in the stored account
+    /// already, except on an account of zero.
+    #[test]
+    fn a_restored_missing_place_is_not_charged_again() {
+        let mut t = table(true);
+        for (template, stored, want) in [(2, 3, 3), (3, 1, 1), (4, 0, 1)] {
+            let key = t
+                .commit_subst_with_account(
+                    SubstKind::Alias,
+                    SubstOutcome::Substituted,
+                    DeclId::new(template),
+                    ArgListId::new(1),
+                    0,
+                    &[],
+                    &[],
+                    SubstAccountCommit { unaccounted: stored, ..Default::default() },
+                )
+                .unwrap();
+            t.restore_place_incomplete(key, PlaceIncomplete::Unplaced);
+            assert_eq!(t.subst_key(key).unaccounted(), Some(want));
+            t.note_place_incomplete(key, PlaceIncomplete::Unplaced);
+            assert_eq!(t.subst_key(key).unaccounted(), Some(want));
+        }
+    }
+
+    /// §18.14.12 (WP-5838), the end of the unit: a key that is not placed yet
+    /// is not charged, and is not charged at the end when it got a place in
+    /// between; one that never got a place or a reason is; a key marked at one
+    /// site and linked at another stays charged.
+    #[test]
+    fn keys_without_a_place_are_charged_at_the_end_of_the_unit() {
+        use super::super::SelectionPlace;
+        let mut t = table(true);
+        let entry = dep_entry(&mut t);
+        let commit = |t: &mut WrittenRefs, template: u32| {
+            t.commit_subst_with_account(
+                SubstKind::Alias,
+                SubstOutcome::Substituted,
+                DeclId::new(template),
+                ArgListId::new(1),
+                0,
+                &[],
+                &[],
+                SubstAccountCommit { unaccounted: 0, ..Default::default() },
+            )
+            .unwrap()
+        };
+        let later = commit(&mut t, 2);
+        let never = commit(&mut t, 3);
+        let elsewhere = commit(&mut t, 4);
+        let reasoned = commit(&mut t, 5);
+        t.note_place_incomplete(elsewhere, PlaceIncomplete::Unplaced);
+        t.note_place_incomplete(reasoned, PlaceIncomplete::ConstEval);
+        assert!(!t.subst_place_charged(later));
+        for key in [later, elsewhere] {
+            t.restore_selection_attempt_link(SelectionPlace::Written(entry), key);
+        }
+        t.mark_keys_without_a_place();
+        t.mark_keys_without_a_place();
+        for (key, want) in [(later, 0), (never, 1), (elsewhere, 1), (reasoned, 0)] {
+            assert_eq!(t.subst_key(key).unaccounted(), Some(want));
+        }
+        assert_eq!(t.subst_place_incomplete(later), None);
+        assert!(t.subst_place_charged(never) && t.subst_place_charged(elsewhere));
+        assert_eq!(t.subst_place_incomplete(reasoned), Some(PlaceIncomplete::ConstEval));
+        assert!(!t.subst_place_charged(reasoned));
+    }
+
+    /// §18.14.12 (WP-5838): a key gap (a prefix or a module unit without keys)
+    /// leaves the unplaced keys of the unit unmarked at its end, because their
+    /// places can be what is missing from the table.
+    #[test]
+    fn keys_without_a_place_are_not_charged_behind_a_key_gap() {
+        for gap in [false, true] {
+            let mut t = table(true);
+            if gap {
+                t.note_unrecorded_keys(Unrecorded::PrefixKeys { files: 1 });
+            }
+            assert_eq!(t.subst_keys_complete(), !gap);
+            let key = t
+                .commit_subst_with_account(
+                    SubstKind::Alias,
+                    SubstOutcome::Substituted,
+                    DeclId::new(2),
+                    args(1),
+                    0,
+                    &[],
+                    &[],
+                    SubstAccountCommit { unaccounted: 0, ..Default::default() },
+                )
+                .unwrap();
+            t.mark_keys_without_a_place();
+            assert_eq!(t.subst_place_charged(key), !gap);
+            assert_eq!(t.subst_key(key).unaccounted(), Some(u16::from(!gap)));
+        }
+    }
+
+    /// §18.14.11 (WP-4998, WP-5838): a late target takes the charge of its
+    /// waiting edge back and nothing below it: not the one of a `diverged`
+    /// mark and not the one of a bare missing place. The third column is a
+    /// module image's unknown reason byte on an account that holds the
+    /// waiting edge only: that one unit is kept as the charge of the place.
+    #[test]
+    fn a_settled_delegation_keeps_the_charge_of_a_missing_place() {
+        for (diverged, live, unknown, want) in [
+            (false, false, false, 0),
+            (true, false, false, 1),
+            (false, true, false, 1),
+            (true, true, false, 2),
+            (false, false, true, 1),
+        ] {
+            let mut t = table(true);
+            let commit = |t: &mut WrittenRefs, template: u32, unaccounted: u16| {
+                let account = SubstAccountCommit { unaccounted, ..Default::default() };
+                let (kind, done) = (SubstKind::Alias, SubstOutcome::Substituted);
+                t.commit_subst_with_account(
+                    kind,
+                    done,
+                    DeclId::new(template),
+                    args(1),
+                    0,
+                    &[],
+                    &[],
+                    account,
+                )
+                .unwrap()
+            };
+            let caller = commit(&mut t, 2, 1);
+            let target = SubstDelegation {
+                kind: SubstKind::Alias,
+                template: DeclId::new(3),
+                args: args(1),
+                extra: 0,
+            };
+            t.note_subst_unlinked_delegation(caller, target);
+            if diverged {
+                t.mark_subst_diverged(caller);
+            }
+            if live {
+                t.note_place_incomplete(caller, PlaceIncomplete::Unplaced);
+            }
+            if unknown {
+                t.restore_place_incomplete(caller, PlaceIncomplete::from_u8_fail_closed(250));
+                assert_eq!(t.subst_key(caller).unaccounted(), Some(1));
+            }
+            commit(&mut t, 3, 0);
+            let what = format!("diverged {diverged}, live {live}, unknown {unknown}");
+            assert_eq!(t.subst_key(caller).unaccounted(), Some(want), "{what}");
+            assert_eq!(t.subst_place_charged(caller), live || unknown, "{what}");
+        }
+    }
+
     /// spec/ast.md §18.14.1, §18.14.2: a key is 24 bytes and a keyed row is
     /// 32 bytes.
     #[test]
@@ -5410,9 +6198,7 @@ mod tests {
     /// WP-4742 ([temp.deduct]/7-8, [except.spec]/13): `RegionPart` variants
     /// for `Deduction` (`ReturnType`, `ParamType`, `Noexcept`, `Explicit`)
     /// round-trip through `from_u8`, belong only to `SubstKind::Deduction`,
-    /// `has_subst_region_for` isolates `Deduction` spans from other kinds, and
-    /// `set_subst_region` withholds the region cleanly past `u16::MAX` spans
-    /// without panicking.
+    /// and `has_subst_region_for` isolates `Deduction` spans from other kinds.
     #[test]
     fn deduction_region_parts_and_has_subst_region_for() {
         for (raw, part) in [
@@ -5435,10 +6221,15 @@ mod tests {
             (16, RegionPart::Body),
             (17, RegionPart::Members),
             (18, RegionPart::FunctionDefault),
+            (19, RegionPart::EnclosingNttpType),
+            (20, RegionPart::EnclosingTtpParams),
+            (21, RegionPart::EnclosingConstraint),
+            (22, RegionPart::AbbreviatedConstraint),
+            (23, RegionPart::EnclosingArgs),
         ] {
             assert_eq!(RegionPart::from_u8(raw), Some(part));
         }
-        assert_eq!(RegionPart::from_u8(19), None);
+        assert_eq!(RegionPart::from_u8(24), None);
         for part in [
             RegionPart::DeclType,
             RegionPart::EnumBase,
@@ -5446,6 +6237,11 @@ mod tests {
             RegionPart::Body,
             RegionPart::Members,
             RegionPart::FunctionDefault,
+            RegionPart::EnclosingNttpType,
+            RegionPart::EnclosingTtpParams,
+            RegionPart::EnclosingConstraint,
+            RegionPart::AbbreviatedConstraint,
+            RegionPart::EnclosingArgs,
         ] {
             assert!(SubstKind::ALL.into_iter().all(|kind| !part.belongs_to(kind)));
         }
@@ -5502,9 +6298,18 @@ mod tests {
                 (e2, RegionPart::Noexcept, 0),
             ]
         );
+    }
 
-        // Overflowing `u16::MAX` region spans must withhold the region cleanly
-        // (clearing any prior region, no panic).
+    /// Overflowing `u16::MAX` region spans must withhold the region cleanly
+    /// (clearing any prior region, no panic).
+    #[test]
+    fn an_overflowing_subst_region_is_withheld() {
+        let mut t = table(true);
+        dep_entry(&mut t);
+        let ft = DeclId::new(2);
+        let span = RegionSpan { lo: 0, hi: 1, part: RegionPart::ReturnType, index: 0 };
+        t.set_subst_region(ft, &[span]);
+        assert!(t.has_subst_region_for(ft, SubstKind::Deduction));
         let huge = vec![
             RegionSpan { lo: 0, hi: 1, part: RegionPart::DefaultArg, index: 0 };
             usize::from(u16::MAX) + 1
@@ -5513,6 +6318,24 @@ mod tests {
         assert!(!t.has_subst_region(ft));
         assert!(!t.has_subst_region_for(ft, SubstKind::Deduction));
         assert!(t.subst_region_spans(ft).is_empty());
+    }
+
+    /// The region of an implicit declaration, `Constraint` spans only, is one
+    /// of a `Satisfaction` key: a `Deduction` key also relies on names of the
+    /// parameter types, which it would leave out of the account (WP-5685).
+    #[test]
+    fn constraint_spans_alone_are_no_deduction_region() {
+        let mut t = table(true);
+        let _ = [dep_entry(&mut t), dep_entry(&mut t)];
+        let guide = DeclId::new(2);
+        let constraint = RegionSpan { lo: 0, hi: 1, part: RegionPart::Constraint, index: 0 };
+        t.set_subst_region(guide, &[constraint]);
+        assert!(t.has_subst_region_for(guide, SubstKind::Satisfaction));
+        assert!(!t.has_subst_region_for(guide, SubstKind::Deduction));
+        let ret = RegionSpan { lo: 1, hi: 2, part: RegionPart::ReturnType, index: 0 };
+        t.set_subst_region(guide, &[constraint, ret]);
+        assert!(t.has_subst_region_for(guide, SubstKind::Deduction));
+        assert_eq!(t.subst_region_for(guide, SubstKind::Deduction).count(), 2);
     }
 
     #[test]

@@ -1,0 +1,62 @@
+11:19-11:21  type  'In' -> In@10:8 in=S::b@11:22 routes=ord(::->In@10:8)
+15:29-15:30  type  'T' -> T@15:17 in=P@15:27
+15:66-15:67  type  'T' -> T@15:17 in=P@15:27
+15:69-15:70  designator  'a' -> (dependent) in=P@15:27
+15:27-15:28  spec-target  'P' -> P@14:41 in=P@15:27
+18:17-18:18  type  'S' -> S@11:8 in=static_assert@18:1 routes=ord(::->S@11:8)
+18:15-18:16  nns  'P' -> P@14:41 in=static_assert@18:1 routes=ord(::->P@14:41)
+18:21-18:22  expr  'v' -> P<S>::v@16:24 q=18:15 in=static_assert@18:1
+19:17-19:19  type  'No' -> No@12:8 in=static_assert@19:1 routes=ord(::->No@12:8)
+19:15-19:16  nns  'P' -> P@14:41 in=static_assert@19:1 routes=ord(::->P@14:41)
+19:22-19:23  expr  'v' -> P<No>::v@14:66 q=19:15 in=static_assert@19:1
+24:17-24:18  type  'T' -> T@23:17 in=V@24:15
+24:54-24:55  type  'T' -> T@23:17 in=V@24:15
+24:57-24:58  designator  'b' -> (dependent) in=V@24:15
+24:62-24:63  designator  'd' -> (dependent) in=V@24:15
+24:15-24:16  spec-target  'V' -> V@22:48 in=V@24:15
+25:17-25:18  type  'S' -> S@11:8 in=static_assert@25:1 routes=ord(::->S@11:8)
+25:15-25:16  expr  'V' -> V@24:15 found=V@22:48 in=static_assert@25:1 routes=ord(::->V@22:48)
+30:10-30:11  type  'T' -> T@29:17 in=Q@30:8
+30:47-30:48  type  'S' -> S@11:8 in=Q@30:8 routes=ord(::->S@11:8)
+30:59-30:60  type  'T' -> T@29:17 in=Q@30:8
+30:71-30:72  type  'T' -> T@29:17 in=Q@30:8
+30:50-30:51  designator  'b' -> S::b@11:22 in=Q@30:8
+30:75-30:76  designator  'c' -> In::c@10:17 in=Q@30:8
+30:8-30:9  spec-target  'Q' -> Q@28:41 in=Q@30:8
+33:17-33:18  type  'S' -> S@11:8 in=static_assert@33:1 routes=ord(::->S@11:8)
+33:15-33:16  nns  'Q' -> Q@28:41 in=static_assert@33:1 routes=ord(::->Q@28:41)
+33:21-33:22  expr  'v' -> Q<S>::v@31:24 q=33:15 in=static_assert@33:1
+keys  key=partial:P@15:27<No, void> rows=0 unaccounted=1 failed cert=0
+keys  key=partial:P@15:27<No, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:P@15:27<No, void> skipped-reason=unknown:1
+keys  key=partial:P@15:27<No, void> skipped-at=15:69 reason=unknown
+keys  key=partial:P@15:27<No, void> fail=sema_no_member
+keys  key=partial:P@15:27<No, void> not-reached=after-failure at=15:69
+keys  key=partial:P@15:27<No, void> place=written:nns@19:15
+keys  key=partial:P@15:27<No, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:P@15:27<No, void> root[0]=No
+keys  key=partial:P@15:27<No, void> root[1]=failed
+keys  key=partial:P@15:27<S, void> rows=0 unaccounted=1 cert=0
+keys  key=partial:P@15:27<S, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:P@15:27<S, void> skipped-reason=unknown:1
+keys  key=partial:P@15:27<S, void> skipped-at=15:69 reason=unknown
+keys  key=partial:P@15:27<S, void> place=written:nns@18:15
+keys  key=partial:P@15:27<S, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:P@15:27<S, void> root[0]=S
+keys  key=partial:P@15:27<S, void> root[1]=decltype((void)...)
+keys  key=partial:P@15:27<S, void> unaccounted-silent=15:69 designator 'a'
+keys  key=partial:Q@30:8<S, void> rows=0 unaccounted=0 cert=1
+keys  key=partial:Q@30:8<S, void> place=written:nns@33:15
+keys  key=partial:Q@30:8<S, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:Q@30:8<S, void> root[0]=S
+keys  key=partial:Q@30:8<S, void> root[1]=decltype((void)...)
+keys  key=partial:V@24:15<S, void> rows=0 unaccounted=2 cert=0
+keys  key=partial:V@24:15<S, void> skipped=2 unrecorded=0 text-only=1 through=0
+keys  key=partial:V@24:15<S, void> skipped-reason=unknown:2
+keys  key=partial:V@24:15<S, void> skipped-at=24:57 reason=unknown
+keys  key=partial:V@24:15<S, void> skipped-at=24:62 reason=unknown
+keys  key=partial:V@24:15<S, void> place=written:expr@25:15
+keys  key=partial:V@24:15<S, void> root[0]=S
+keys  key=partial:V@24:15<S, void> root[1]=decltype((void)...)
+keys  key=partial:V@24:15<S, void> unaccounted-silent=24:57 designator 'b'
+keys  key=partial:V@24:15<S, void> unaccounted-silent=24:62 designator 'd'

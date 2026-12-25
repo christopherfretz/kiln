@@ -49,6 +49,10 @@ pub(crate) fn write(
     if args.print_commands {
         return true;
     }
+    if let Err(why) = args.check_output(path) {
+        Diag::new(DiagId::drv_cannot_open_output, Span::INVALID).arg(path).arg(why).emit(drv);
+        return false;
+    }
     let text = fragment(args, tc, jobs);
     // `-MJ -` is a file named `-`, as clang's.
     let r = std::fs::write(args.fs_path(path), &text).map_err(|e| {
@@ -173,9 +177,11 @@ const DEP_FLAGS: &[&str] = &[
     "--print-missing-file-dependencies",
 ];
 
-/// The command line as a fragment lists it, walked as `Args::parse_as`
-/// does. `aligned`: it has an `-falign-functions=`, which beats every
-/// `-malign-functions=`.
+/// The command line as a fragment lists it. An option's value is found as
+/// `Args::parse_as` finds it, but for `-Xassembler`, `-rpath`, `-z`, `-u` and
+/// `-T`: the next word is not walked as their value, but as an option or an
+/// input (WP-6519). `aligned`: it has an `-falign-functions=`, which beats
+/// every `-malign-functions=`.
 fn render_args(argv: &[String], aligned: bool) -> Vec<String> {
     let mut v = Vec::new();
     let mut i = 0;
