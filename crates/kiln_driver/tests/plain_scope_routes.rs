@@ -3440,6 +3440,16 @@ fn lose_type_routes(refs: &mut kiln_ast::written_refs::WrittenRefs) {
 /// The lines that invariant P reports in the unit `text`, after `change` to
 /// what the unit recorded.
 fn lines_reported_after(text: &str, change: impl FnOnce(&mut kiln_sema::Sema<'_, '_>)) -> Vec<u32> {
+    lines_reported_with(text, &written_ref_options(), change, invariant_p_lines)
+}
+
+/// [`lines_reported_after`] under `options`, with the lines read by `lines`.
+fn lines_reported_with(
+    text: &str,
+    options: &kiln_parse::ParseOptions,
+    change: impl FnOnce(&mut kiln_sema::Sema<'_, '_>),
+    lines: impl FnOnce(&SourceManager, &kiln_diag::MemorySink) -> Vec<u32>,
+) -> Vec<u32> {
     let sm = SourceManager::new();
     let fid = sm.add_virtual("t.cpp", text.to_owned()).expect("file");
     let interner = std::sync::Arc::new(kiln_source::symbol::Interner::new());
@@ -3459,7 +3469,7 @@ fn lines_reported_after(text: &str, change: impl FnOnce(&mut kiln_sema::Sema<'_,
         std::sync::Arc::clone(&interner),
         &engine,
         target,
-        &written_ref_options(),
+        options,
         kiln_parse::ConstexprLimits::default(),
         None,
     );
@@ -3467,7 +3477,7 @@ fn lines_reported_after(text: &str, change: impl FnOnce(&mut kiln_sema::Sema<'_,
     assert_eq!(engine.error_count(), 0);
     change(&mut sema);
     sema.report_written_ref_faults();
-    invariant_p_lines(&sm, &sink)
+    lines(&sm, &sink)
 }
 
 /// WP-5689: the unit that recorded a plain name reports that its routes are
@@ -3705,6 +3715,58 @@ fn a_shared_name_without_routes_is_reported() {
     assert_eq!(own, lost);
     let (carried, ()) = use_pch("wp6577_shared", SHARED, "int after;\n", lose_all_routes, |_| ());
     assert_eq!(carried, lost);
+}
+
+/// WP-6577: a substitution row whose entry was reached through an alias
+/// expansion needs its route set like the other rows of its key. Rows that are
+/// still dependent, or chose a built-in operator, need none.
+#[test]
+fn an_expanded_substitution_row_without_routes_is_reported() {
+    use kiln_ast::written_refs::{SPEC_BUILTIN, SUBST_DEPENDENT, SUBST_EXPANDED};
+    let text = "\
+template<class T> using A = decltype(
+  f(T()));
+template<class U> A<U> h(U);
+int h(...);
+int a = h(0);
+";
+    let options = kiln_parse::ParseOptions { written_ref_keys: true, ..written_ref_options() };
+    // A row changed by hand fails other checks of its key too.
+    let of_p = |sm: &SourceManager, sink: &kiln_diag::MemorySink| -> Vec<u32> {
+        let faults = sink.take().into_iter().filter(|d| d.message.contains("invariant P"));
+        faults.map(|d| line_col(sm, d.span.lo).0).collect()
+    };
+    for (flags, want) in [
+        (0, &[2][..]),
+        (SUBST_EXPANDED, &[2]),
+        (SUBST_DEPENDENT, &[]),
+        (SPEC_BUILTIN, &[]),
+        (SUBST_EXPANDED | SUBST_DEPENDENT, &[]),
+        (SUBST_EXPANDED | SPEC_BUILTIN, &[]),
+    ] {
+        let lost = lines_reported_with(
+            text,
+            &options,
+            |sema| {
+                let refs = &mut sema.ast.written_refs;
+                let keys: Vec<_> = refs.subst_keys().map(|(id, _)| id).collect();
+                let mut failed = 0;
+                for key in keys {
+                    for row in refs.subst_rows_mut(key) {
+                        if row.flags & kiln_ast::written_refs::REF_UNRESOLVED != 0 {
+                            assert!(row.routes.is_some());
+                            row.routes = None;
+                            row.flags |= flags;
+                            failed += 1;
+                        }
+                    }
+                }
+                assert_eq!(failed, 1, "the failed call of `f` under `A<int>`");
+            },
+            of_p,
+        );
+        assert_eq!(lost, want, "{flags:#x}");
+    }
 }
 
 /// For each named declaration that holds a `Type` row, whether the row is

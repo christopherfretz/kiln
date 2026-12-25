@@ -26302,14 +26302,14 @@ that token before the name in the name's file. Where a macro supplies the name
 or a comment ends there, the check does not find the token and reports a row
 that is right (WP-6473).
 
-Names in a specifier that several declarators share (`S b, c;`, rows with
-`shared=`) are not checked by **P**, neither in the unit that recorded them
-nor in the user of a PCH or module image (WP-6577). Over a PCH of
-`<bits/stdc++.h>` whose rows lose every route set, 385 of the 3,759 plain
-rows that name a class or enum passed because of the text, besides the rows
-shared by several declarators, while the check read it. Now 2 of the 3,759
-pass and 4 of the 5,122 that name a typedef, all six shared by several
-declarators.
+Which rows need no route set at all is asked of each table with that table's
+own flags: `REF_DEPENDENT` and `REF_BUILTIN` for an entry, `SPEC_BUILTIN` for a
+specialization row, `SUBST_DEPENDENT` and `SPEC_BUILTIN` for a substitution row.
+The tables give one bit two meanings (`REF_GROUP` is `SPEC_BUILTIN`, and
+`REF_BUILTIN` is `SUBST_EXPANDED`), and while one mask was asked of all three,
+**P** passed every name in a specifier that several declarators share
+(`S b, c;`, rows with `shared=`) and every substitution row reached through an
+alias expansion (WP-6577).
 
 Allocation and deallocation lookups in `[expr.new]` and `[expr.delete]`
 are outside this invariant. A leading `::` on those keywords is part of

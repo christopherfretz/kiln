@@ -1321,6 +1321,15 @@ impl WrittenRefs {
         self.subst.index.get(&SubstIdentity::new(kind, template, args, extra)).copied()
     }
 
+    /// The rows of key `id`, to change what the recorder wrote (for the
+    /// verifier's sabotage tests, as [`Self::clear_routes`]).
+    #[doc(hidden)]
+    pub fn subst_rows_mut(&mut self, id: SubstKeyId) -> &mut [SubstRef] {
+        let (start, len) = self.subst.keys[id.index()].rows;
+        let lo = start as usize;
+        &mut self.subst.rows[lo..lo + len as usize]
+    }
+
     /// Removes the lookup-index entry for a committed key identity (for
     /// integration tests checking that missing-key verification fires on
     /// completed substitutions).
