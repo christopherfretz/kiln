@@ -1,0 +1,14 @@
+call_candidates_limit_friend.cppm:6:11-6:12  type  'E' -> q::E@call_candidates_limit_friend.cppm:5:15 in=(anonymous)@call_candidates_limit_friend.cppm:6:14 routes=ord(q@call_candidates_limit_friend.cppm:4:11->q::E@call_candidates_limit_friend.cppm:5:15)
+call_candidates_limit_friend.cppm:6:22-6:23  template  'K' -> K@call_candidates_limit_friend.cppm:3:34 in=(anonymous)@call_candidates_limit_friend.cppm:6:30 routes=ord(::->K@call_candidates_limit_friend.cppm:3:34)
+call_candidates_limit_friend.cppm:7:8-7:9  redecl  'E' -> q::E@call_candidates_limit_friend.cppm:5:15 in=q::E@call_candidates_limit_friend.cppm:7:8
+call_candidates_limit_friend.cppm:7:29-7:30  type  'E' -> q::E@call_candidates_limit_friend.cppm:5:15 in=(anonymous)@call_candidates_limit_friend.cppm:7:32 how=injected
+call_candidates_limit_friend.cppm:7:40-7:41  template  'K' -> K@call_candidates_limit_friend.cppm:3:34 in=(anonymous)@call_candidates_limit_friend.cppm:7:48 routes=ord(::->K@call_candidates_limit_friend.cppm:3:34)
+call_candidates_limit_friend.cppm:7:23-7:28  elaborated  'touch' -> q::touch@call_candidates_limit_friend.cppm:6:5 in=q::E::@call_candidates_limit_friend.cppm:7:23
+13:26-13:31  expr  'touch' -> touch@12:5 in=x@13:15 adl-ns=q@call_candidates_limit_friend.cppm:4:11 adl-cls=q::E@call_candidates_limit_friend.cppm:5:15 adl-bring=q@call_candidates_limit_friend.cppm:4:11<-q::E@call_candidates_limit_friend.cppm:5:15 routes=ord(::->touch@12:5) cand=ord(touch@12:5)+adl()+incomplete:unsearched
+13:33-13:34  nns  'q' -> q@call_candidates_limit_friend.cppm:4:11 in=x@13:15 routes=ord(::->q@call_candidates_limit_friend.cppm:4:11)
+13:36-13:37  type  'E' -> q::E@call_candidates_limit_friend.cppm:5:15 q=13:33 in=x@13:15 routes=qual(q@call_candidates_limit_friend.cppm:4:11->q::E@call_candidates_limit_friend.cppm:7:8)
+14:36-14:41  expr  'probe' -> probe@call_candidates_limit_friend.cppm:2:52 in=p@14:29 routes=ord(::->probe@call_candidates_limit_friend.cppm:2:52)
+14:50-14:51  expr  'p' -> p@14:29 in=main@14:5
+token-less  13:19  builtin-conversion -> (builtin) in=x@13:15 how=builtin
+token-less  13:40  builtin-conversion -> (builtin) in=x@13:15 how=builtin
+token-less  14:50  builtin-conversion -> (builtin) in=main@14:5 how=builtin

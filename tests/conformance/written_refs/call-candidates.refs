@@ -1,0 +1,180 @@
+spec-miss  23:68 spec=acme::weigh@23:25 frame=discarded-no-key
+spec-miss  95:33 spec=outer@95:63 frame=discarded-no-key
+spec-miss  95:58 spec=outer@95:63 frame=discarded-no-key
+13:17-13:18  template  'K' -> K@10:27 in=(anonymous)@13:25 routes=ord(::->K@10:27)
+17:18-17:23  expr  'touch' -> touch@11:5 in=p1a@17:5 adl-ns=acme@12:11 adl-cls=acme::E@14:8 adl-bring=acme@12:11<-acme::E@14:8 routes=ord(::->touch@11:5) cand=ord(touch@11:5)+adl(acme::touch@13:5)
+17:24-17:28  nns  'acme' -> acme@12:11 in=p1a@17:5 routes=ord(::->acme@12:11)
+17:30-17:31  type  'E' -> acme::E@14:8 q=17:24 in=p1a@17:5 routes=qual(acme@12:11->acme::E@14:8)
+18:18-18:23  expr  'touch' -> touch@11:5 in=p1b@18:5 adl-ns=legacy@16:11 adl-cls=legacy::E@16:27 adl-bring=legacy@16:11<-legacy::E@16:27 routes=ord(::->touch@11:5)
+18:24-18:30  nns  'legacy' -> legacy@16:11 in=p1b@18:5 routes=ord(::->legacy@16:11)
+18:32-18:33  type  'E' -> legacy::E@16:27 q=18:24 in=p1b@18:5 routes=qual(legacy@16:11->legacy::E@16:27)
+23:31-23:32  type  'U' -> U@23:17 in=(anonymous)@23:32
+23:46-23:47  template  'K' -> K@10:27 in=acme::weigh@23:25 routes=ord(::->K@10:27)
+23:65-23:66  nns  'U' -> U@23:17 in=acme::weigh@23:25
+23:68-23:72  type  'nope' -> (dependent) q=23:65 in=acme::weigh@23:25 dep-lookup=type-member
+23:54-23:55  operator  ',' -> (dependent) in=acme::weigh@23:25 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
+24:12-24:13  type  'E' -> acme::E@14:8 in=(anonymous)@24:13 routes=ord(acme@12:11->acme::E@14:8)
+24:15-24:16  type  'E' -> acme::E@14:8 in=(anonymous)@24:16 routes=ord(acme@12:11->acme::E@14:8)
+26:17-26:22  expr  'weigh' -> weigh@21:5 in=p2@26:5 adl-ns=acme@12:11 adl-cls=acme::E@14:8 adl-bring=acme@12:11<-acme::E@14:8 routes=ord(::->weigh@21:5) cand=ord(weigh@21:5)+adl(acme::weigh@23:25,acme::weigh@24:6)
+26:23-26:27  nns  'acme' -> acme@12:11 in=p2@26:5 routes=ord(::->acme@22:11)
+26:29-26:30  type  'E' -> acme::E@14:8 q=26:23 in=p2@26:5 routes=qual(acme@12:11->acme::E@14:8)
+31:32-31:33  type  'E' -> acme::E@14:8 in=(anonymous)@31:33 routes=ord(acme@12:11->acme::E@14:8)
+33:19-33:20  type  'H' -> acme::H@32:8 in=(anonymous)@33:20 how=injected
+37:7-37:12  nns  'other' -> other@36:11 in=size@37:14 routes=ord(::->other@36:11)
+37:14-37:18  using-decl  'size' -> other::size@36:23 q=37:7 in=size@37:14 routes=qual(other@36:11->other::size@36:23)
+38:11-38:15  expr  'size' -> size@29:5 in=p3a@38:5 adl-ns=acme@12:11,acme::v1@31:18 adl-cls=acme::H@32:8 adl-bring=acme@12:11<-acme::H@32:8;acme::v1@31:18<-acme::H@32:8 routes=ord(::->size@29:5) cand=ord(other::size@36:23~size@37:14,size@29:5)+adl(acme::size@33:14,acme::v1::size@31:27)
+38:16-38:20  nns  'acme' -> acme@12:11 in=p3a@38:5 routes=ord(::->acme@30:11)
+38:22-38:23  type  'H' -> acme::H@32:8 q=38:16 in=p3a@38:5 routes=qual(acme@12:11->acme::H@32:8)
+39:11-39:15  expr  'size' -> size@29:5 in=p3b@39:5 adl-ns=acme@12:11,acme::v1@31:18 adl-cls=acme::E@14:8 adl-bring=acme@12:11<-acme::E@14:8;acme::v1@31:18<-acme::E@14:8 routes=ord(::->size@29:5) cand=ord(other::size@36:23~size@37:14,size@29:5)+adl(acme::v1::size@31:27)
+39:16-39:20  nns  'acme' -> acme@12:11 in=p3b@39:5 routes=ord(::->acme@30:11)
+39:22-39:23  type  'E' -> acme::E@14:8 q=39:16 in=p3b@39:5 routes=qual(acme@12:11->acme::E@14:8)
+40:11-40:15  expr  'size' -> other::size@36:23 found=size@37:14 in=p3c@40:5 adl-ns= routes=ord(::->size@37:14) cand=ord(other::size@36:23~size@37:14,size@29:5)+adl()
+44:27-44:28  type  'E' -> acme::E@14:8 in=(anonymous)@44:28 routes=ord(acme@12:11->acme::E@14:8)
+46:11-46:15  expr  'only' -> acme::only@44:22 in=p4a@46:5 how=adl adl-ns=acme@12:11,acme::v1@31:18 adl-cls=acme::E@14:8 adl-bring=acme@12:11<-acme::E@14:8;acme::v1@31:18<-acme::E@14:8 routes=adl-ns(acme@12:11->acme::only@44:22)
+46:16-46:20  nns  'acme' -> acme@12:11 in=p4a@46:5 routes=ord(::->acme@44:11)
+46:22-46:23  type  'E' -> acme::E@14:8 q=46:16 in=p4a@46:5 routes=qual(acme@12:11->acme::E@14:8)
+47:11-47:12  type  'M' -> M@45:8 in=p4b@47:5 routes=ord(::->M@45:8)
+47:15-47:16  member  'f' -> M::f@45:16 in=p4b@47:5
+48:11-48:15  nns  'acme' -> acme@12:11 in=p4c@48:5 routes=ord(::->acme@44:11)
+48:17-48:22  expr  'touch' -> acme::touch@13:5 q=48:11 in=p4c@48:5 routes=qual(acme@12:11->acme::touch@13:5)
+48:23-48:24  template  'K' -> K@10:27 in=p4c@48:5 routes=ord(::->K@10:27)
+51:29-51:30  type  'T' -> T@51:17 in=t@51:31
+51:43-51:48  expr  'touch' -> (dependent) in=call@51:24 def=1+adl
+51:43-51:48  expr  'touch' def=touch@11:5
+51:43-51:48  expr  'touch' -> touch@11:5 spec=call<acme::E>@51:24 adl-ns=acme@12:11,acme::v1@31:18 adl-cls=acme::E@14:8 adl-bring=acme@12:11<-acme::E@14:8;acme::v1@31:18<-acme::E@14:8 routes=ord(::->touch@11:5) cand=adl(acme::touch@13:5)
+51:43-51:48  expr  'touch' -> touch@11:5 spec=call<legacy::E>@51:24 adl-ns=legacy@16:11 adl-cls=legacy::E@16:27 adl-bring=legacy@16:11<-legacy::E@16:27 routes=ord(::->touch@11:5)
+51:49-51:50  expr  't' -> t@51:31 in=call@51:24
+52:10-52:14  expr  'call' -> call<acme::E>@51:24 found=call@51:24 in=p5@52:5 adl-ns=acme@12:11,acme::v1@31:18 adl-cls=acme::E@14:8 adl-bring=acme@12:11<-acme::E@14:8;acme::v1@31:18<-acme::E@14:8 routes=ord(::->call@51:24)
+52:15-52:19  nns  'acme' -> acme@12:11 in=p5@52:5 routes=ord(::->acme@44:11)
+52:21-52:22  type  'E' -> acme::E@14:8 q=52:15 in=p5@52:5 routes=qual(acme@12:11->acme::E@14:8)
+52:28-52:32  expr  'call' -> call<legacy::E>@51:24 found=call@51:24 in=p5@52:5 adl-ns=legacy@16:11 adl-cls=legacy::E@16:27 adl-bring=legacy@16:11<-legacy::E@16:27 routes=ord(::->call@51:24)
+52:33-52:39  nns  'legacy' -> legacy@16:11 in=p5@52:5 routes=ord(::->legacy@16:11)
+52:41-52:42  type  'E' -> legacy::E@16:27 q=52:33 in=p5@52:5 routes=qual(legacy@16:11->legacy::E@16:27)
+55:37-55:38  type  'T' -> T@55:30 in=(anonymous)@55:38
+57:15-57:16  type  'E' -> acme::E@14:8 in=(anonymous)@57:16 routes=ord(acme@12:11->acme::E@14:8)
+57:18-57:21  type  'Any' -> Any@55:8 in=(anonymous)@57:21 routes=ord(::->Any@55:8)
+58:15-58:18  type  'Any' -> Any@55:8 in=(anonymous)@58:18 routes=ord(::->Any@55:8)
+58:20-58:21  type  'E' -> acme::E@14:8 in=(anonymous)@58:21 routes=ord(acme@12:11->acme::E@14:8)
+59:17-59:18  type  'E' -> acme::E@14:8 in=(anonymous)@59:18 routes=ord(acme@12:11->acme::E@14:8)
+60:17-60:18  type  'E' -> acme::E@14:8 in=(anonymous)@60:18 routes=ord(acme@12:11->acme::E@14:8)
+62:15-62:18  type  'Any' -> Any@55:8 in=(anonymous)@62:18 routes=ord(::->Any@55:8)
+62:20-62:23  type  'Any' -> Any@55:8 in=(anonymous)@62:23 routes=ord(::->Any@55:8)
+63:11-63:17  nns  'legacy' -> legacy@16:11 in=p6a@63:5 routes=ord(::->legacy@16:11)
+63:19-63:20  type  'E' -> legacy::E@16:27 q=63:11 in=p6a@63:5 routes=qual(legacy@16:11->legacy::E@16:27)
+63:23-63:24  operator  '+' -> operator+@62:5 in=p6a@63:5 adl-ns=legacy@16:11 adl-cls=legacy::E@16:27 adl-bring=legacy@16:11<-legacy::E@16:27 routes=ord(::->operator+@62:5) search=operator+:member+unqualified+adl()
+64:11-64:15  nns  'acme' -> acme@12:11 in=p6b@64:5 routes=ord(::->acme@56:11)
+64:17-64:18  type  'E' -> acme::E@14:8 q=64:11 in=p6b@64:5 routes=qual(acme@12:11->acme::E@14:8)
+64:21-64:22  operator  '+' -> acme::operator+@57:5 in=p6b@64:5 how=adl adl-ns=acme@12:11,acme::v1@31:18 adl-cls=acme::E@14:8 adl-bring=acme@12:11<-acme::E@14:8;acme::v1@31:18<-acme::E@14:8 routes=adl-ns(acme@12:11->acme::operator+@57:5) search=operator+:member+unqualified+adl(acme::operator+@57:5,acme::operator+@58:5) cand=ord(operator+@62:5)
+65:12-65:16  nns  'acme' -> acme@12:11 in=p6c@65:6 routes=ord(::->acme@56:11)
+65:18-65:19  type  'E' -> acme::E@14:8 q=65:12 in=p6c@65:6 routes=qual(acme@12:11->acme::E@14:8)
+65:22-65:24  operator  '!=' -> acme::operator==@59:6 in=p6c@65:6 rewritten how=adl adl-ns=acme@12:11,acme::v1@31:18 adl-cls=acme::E@14:8 adl-bring=acme@12:11<-acme::E@14:8;acme::v1@31:18<-acme::E@14:8 names=operator!=,operator== routes=adl-ns(acme@12:11->acme::operator==@59:6) search=operator!=:member+unqualified+adl() search=operator==:member+unqualified+adl(acme::operator==@59:6,acme::operator==@60:6) ne-search=acme@12:11:()
+66:29-66:30  type  'T' -> T@66:17 in=t@66:31
+66:43-66:44  expr  't' -> t@66:31 in=plus@66:24
+66:45-66:46  operator  '+' -> (dependent) in=plus@66:24 search=operator+:unqualified+per-instantiation(member,adl) def=1+adl
+66:45-66:46  operator  '+' def=operator+@62:5
+66:45-66:46  operator  '+' -> acme::operator+@57:5 spec=plus<acme::E>@66:24 how=adl adl-ns=acme@12:11,acme::v1@31:18 adl-cls=acme::E@14:8 adl-bring=acme@12:11<-acme::E@14:8;acme::v1@31:18<-acme::E@14:8 routes=adl-ns(acme@12:11->acme::operator+@57:5) search=operator+:member+unqualified+adl(acme::operator+@57:5,acme::operator+@58:5)
+66:45-66:46  operator  '+' -> operator+@62:5 spec=plus<legacy::E>@66:24 adl-ns=legacy@16:11 adl-cls=legacy::E@16:27 adl-bring=legacy@16:11<-legacy::E@16:27 routes=ord(::->operator+@62:5) search=operator+:member+unqualified+adl()
+67:11-67:15  expr  'plus' -> plus<acme::E>@66:24 found=plus@66:24 in=p6d@67:5 adl-ns=acme@12:11,acme::v1@31:18 adl-cls=acme::E@14:8 adl-bring=acme@12:11<-acme::E@14:8;acme::v1@31:18<-acme::E@14:8 routes=ord(::->plus@66:24)
+67:16-67:20  nns  'acme' -> acme@12:11 in=p6d@67:5 routes=ord(::->acme@56:11)
+67:22-67:23  type  'E' -> acme::E@14:8 q=67:16 in=p6d@67:5 routes=qual(acme@12:11->acme::E@14:8)
+67:29-67:33  expr  'plus' -> plus<legacy::E>@66:24 found=plus@66:24 in=p6d@67:5 adl-ns=legacy@16:11 adl-cls=legacy::E@16:27 adl-bring=legacy@16:11<-legacy::E@16:27 routes=ord(::->plus@66:24)
+67:34-67:40  nns  'legacy' -> legacy@16:11 in=p6d@67:5 routes=ord(::->legacy@16:11)
+67:42-67:43  type  'E' -> legacy::E@16:27 q=67:34 in=p6d@67:5 routes=qual(legacy@16:11->legacy::E@16:27)
+72:12-72:13  type  'R' -> acme::R@71:8 in=(anonymous)@72:15 routes=ord(acme@12:11->acme::R@71:8)
+73:12-73:13  type  'R' -> acme::R@71:8 in=(anonymous)@73:15 routes=ord(acme@12:11->acme::R@71:8)
+74:10-74:11  type  'R' -> acme::R@71:8 in=(anonymous)@74:13 routes=ord(acme@12:11->acme::R@71:8)
+77:26-77:27  type  'B' -> acme::B@76:8 in=(anonymous)@77:27 routes=ord(acme@12:11->acme::B@76:8)
+78:35-78:36  type  'T' -> T@78:24 in=(anonymous)@78:36
+83:31-83:35  nns  'acme' -> acme@12:11 in=std::tuple_size@83:20 routes=ord(::->acme@70:11)
+83:37-83:38  type  'B' -> acme::B@76:8 q=83:31 in=std::tuple_size@83:20 routes=qual(acme@12:11->acme::B@76:8)
+83:20-83:30  spec-target  'tuple_size' -> std::tuple_size@81:27 in=std::tuple_size@83:20
+84:37-84:41  nns  'acme' -> acme@12:11 in=std::tuple_element@84:20 routes=ord(::->acme@70:11)
+84:43-84:44  type  'B' -> acme::B@76:8 q=84:37 in=std::tuple_element@84:20 routes=qual(acme@12:11->acme::B@76:8)
+84:20-84:33  spec-target  'tuple_element' -> std::tuple_element@82:34 in=std::tuple_element@84:20
+86:8-86:12  nns  'acme' -> acme@12:11 in=r@86:16 routes=ord(::->acme@70:11)
+86:14-86:15  type  'R' -> acme::R@71:8 q=86:8 in=r@86:16 routes=qual(acme@12:11->acme::R@71:8)
+86:19-86:23  nns  'acme' -> acme@12:11 in=b@86:27 routes=ord(::->acme@70:11)
+86:25-86:26  type  'B' -> acme::B@76:8 q=86:19 in=b@86:27 routes=qual(acme@12:11->acme::B@76:8)
+87:16-87:17  expr  'r' -> r@86:16 in=p7@86:5
+88:12-88:13  expr  'i' -> i@87:12 in=p7@86:5
+89:14-89:15  expr  'b' -> b@86:27 in=(anonymous)@89:8
+90:10-90:11  expr  'v' -> v@89:9 in=p7@86:5
+94:33-94:38  expr  'touch' -> (dependent) in=outer@94:50 held def=1+adl
+94:33-94:38  expr  'touch' def=touch@11:5
+94:33-94:38  expr  'touch' -> touch@11:5 spec=outer<acme::E, 4>@94:50 adl-ns=acme@12:11,acme::v1@31:18 adl-cls=acme::E@14:8 adl-bring=acme@12:11<-acme::E@14:8;acme::v1@31:18<-acme::E@14:8 routes=ord(::->touch@11:5) cand=adl(acme::touch@13:5)
+94:39-94:40  type  'T' -> T@94:17 in=outer@94:50
+94:56-94:57  type  'T' -> T@94:17 in=(anonymous)@94:57
+95:33-95:38  expr  'touch' -> (dependent) in=outer@95:63 held def=1+adl
+95:33-95:38  expr  'touch' def=touch@11:5
+95:39-95:40  type  'T' -> T@95:17 in=outer@95:63
+95:55-95:56  nns  'T' -> T@95:17 in=outer@95:63
+95:58-95:62  type  'none' -> (dependent) q=95:55 in=outer@95:63 dep-lookup=type-member
+95:69-95:70  type  'T' -> T@95:17 in=(anonymous)@95:70
+96:11-96:15  nns  'acme' -> acme@12:11 in=(anonymous)@96:18 routes=ord(::->acme@70:11)
+96:17-96:18  type  'E' -> acme::E@14:8 q=96:11 in=(anonymous)@96:18 routes=qual(acme@12:11->acme::E@14:8)
+97:10-97:15  expr  'outer' -> outer@96:5 in=p8@97:5 adl-ns=acme@12:11,acme::v1@31:18 adl-cls=acme::E@14:8 adl-bring=acme@12:11<-acme::E@14:8;acme::v1@31:18<-acme::E@14:8 routes=ord(::->outer@96:5) cand=ord(outer@94:50,outer@95:63,outer@96:5)+adl()
+97:16-97:20  nns  'acme' -> acme@12:11 in=p8@97:5 routes=ord(::->acme@70:11)
+97:22-97:23  type  'E' -> acme::E@14:8 q=97:16 in=p8@97:5 routes=qual(acme@12:11->acme::E@14:8)
+101:7-101:12  redecl  'touch' -> touch@11:5 in=p9()::touch@101:7
+102:10-102:15  expr  'touch' -> p9()::touch@101:7 in=p9@100:5 routes=ord(p9@100:5->p9()::touch@101:7)
+102:16-102:20  nns  'acme' -> acme@12:11 in=p9@100:5 routes=ord(::->acme@70:11)
+102:22-102:23  type  'E' -> acme::E@14:8 q=102:16 in=p9@100:5 routes=qual(acme@12:11->acme::E@14:8)
+111:12-111:15  expr  'use' -> use@110:5 in=p10a@111:5 adl-ns= routes=ord(::->use@110:5) cand=ord(use@110:5)+adl()+incomplete:template-id
+111:24-111:28  nns  'acme' -> acme@12:11 in=p10a@111:5 routes=ord(::->acme@70:11)
+111:30-111:31  type  'E' -> acme::E@14:8 q=111:24 in=p10a@111:5 routes=qual(acme@12:11->acme::E@14:8)
+111:16-111:23  expr  'handler' -> handler<acme::E>@109:25 found=handler@109:25 in=p10a@111:5 routes=ord(::->handler@109:25)
+112:12-112:15  expr  'use' -> use@110:5 in=p10b@112:5 adl-ns= routes=ord(::->use@110:5)
+112:16-112:23  expr  'handler' -> handler<int>@109:25 found=handler@109:25 in=p10b@112:5 routes=ord(::->handler@109:25)
+113:12-113:15  expr  'use' -> use@110:5 in=p10c@113:5 adl-ns=acme@12:11,acme::v1@31:18 adl-cls=acme::E@14:8 adl-bring=acme@12:11<-acme::E@14:8;acme::v1@31:18<-acme::E@14:8 routes=ord(::->use@110:5)
+113:24-113:28  nns  'acme' -> acme@12:11 in=p10c@113:5 routes=ord(::->acme@70:11)
+113:30-113:31  type  'E' -> acme::E@14:8 q=113:24 in=p10c@113:5 routes=qual(acme@12:11->acme::E@14:8)
+113:16-113:23  expr  'handler' -> handler<acme::E>@109:25 found=handler@109:25 in=p10c@113:5 routes=ord(::->handler@109:25)
+113:34-113:38  nns  'acme' -> acme@12:11 in=p10c@113:5 routes=ord(::->acme@70:11)
+113:40-113:41  type  'E' -> acme::E@14:8 q=113:34 in=p10c@113:5 routes=qual(acme@12:11->acme::E@14:8)
+116:40-116:43  expr  'use' -> (dependent) in=p10d@116:24 def=1+adl
+116:40-116:43  expr  'use' def=use@110:5
+116:40-116:43  expr  'use' -> use@110:5 spec=p10d<acme::E>@116:24 adl-ns= routes=ord(::->use@110:5) cand=adl()+incomplete:template-id
+116:40-116:43  expr  'use' -> use@110:5 spec=p10d<int>@116:24 adl-ns= routes=ord(::->use@110:5)
+116:52-116:53  type  'T' -> T@116:17 in=p10d@116:24
+116:44-116:51  expr  'handler' -> (dependent) in=p10d@116:24 def=1
+116:44-116:51  expr  'handler' def=handler@109:25
+116:44-116:51  expr  'handler' -> handler<acme::E>@109:25 found=handler@109:25 spec=p10d<acme::E>@116:24 routes=ord(::->handler@109:25)
+116:44-116:51  expr  'handler' -> handler<int>@109:25 found=handler@109:25 spec=p10d<int>@116:24 routes=ord(::->handler@109:25)
+117:17-117:21  nns  'acme' -> acme@12:11 in=p10e@117:5 routes=ord(::->acme@70:11)
+117:23-117:24  type  'E' -> acme::E@14:8 q=117:17 in=p10e@117:5 routes=qual(acme@12:11->acme::E@14:8)
+117:12-117:16  expr  'p10d' -> p10d<acme::E>@116:24 found=p10d@116:24 in=p10e@117:5 adl-ns= routes=ord(::->p10d@116:24)
+117:30-117:34  expr  'p10d' -> p10d<int>@116:24 found=p10d@116:24 in=p10e@117:5 adl-ns= routes=ord(::->p10d@116:24)
+118:42-118:43  type  'T' -> T@118:24 in=second@118:33
+120:10-120:13  expr  'use' -> use@110:5 in=p10f@119:24 adl-ns= routes=ord(::->use@110:5)
+120:29-120:30  type  'T' -> T@119:17 in=p10f@119:24
+120:22-120:28  template  'second' -> second@118:33 in=p10f@119:24 routes=ord(::->second@118:33)
+120:14-120:21  expr  'handler' -> handler<int>@109:25 found=handler@109:25 in=p10f@119:24 routes=ord(::->handler@109:25)
+120:41-120:44  expr  'use' -> use@110:5 in=p10f@119:24 adl-ns= routes=ord(::->use@110:5) cand=ord(use@110:5)+adl()+incomplete:template-id
+120:60-120:61  type  'T' -> T@119:17 in=p10f@119:24
+120:63-120:67  nns  'acme' -> acme@12:11 in=p10f@119:24 routes=ord(::->acme@70:11)
+120:69-120:70  type  'E' -> acme::E@14:8 q=120:63 in=p10f@119:24 routes=qual(acme@12:11->acme::E@14:8)
+120:53-120:59  template  'second' -> second@118:33 in=p10f@119:24 routes=ord(::->second@118:33)
+120:45-120:52  expr  'handler' -> handler<acme::E>@109:25 found=handler@109:25 in=p10f@119:24 routes=ord(::->handler@109:25)
+124:1-124:10  template  'Undefined' -> Undefined@123:27 in=undefined@124:17 routes=ord(::->Undefined@123:27)
+125:12-125:15  expr  'use' -> use@110:5 in=p10g@125:5 how=both adl-ns=:: adl-cls=Undefined@123:27 adl-bring=::<-Undefined@123:27 routes=ord(::->use@110:5),adl-ns(::->use@110:5) cand=ord(use@110:5)+adl(use@110:5)+incomplete:template-id
+125:24-125:33  template  'Undefined' -> Undefined@123:27 in=p10g@125:5 routes=ord(::->Undefined@123:27)
+125:16-125:23  expr  'handler' -> handler<Undefined<int>>@109:25 found=handler@109:25 in=p10g@125:5 routes=ord(::->handler@109:25)
+125:41-125:50  expr  'undefined' -> undefined@124:17 in=p10g@125:5 adl-ns= routes=ord(::->undefined@124:17)
+token-less  17:11  builtin-conversion -> (builtin) in=p1a@17:5 how=builtin
+token-less  18:11  builtin-conversion -> (builtin) in=p1b@18:5 how=builtin
+token-less  26:10  builtin-conversion -> (builtin) in=p2@26:5 how=builtin
+token-less  63:11  converting-ctor -> Any::Any<legacy::E>@55:33 found=Any::Any@55:33 in=p6a@63:5 how=member
+token-less  63:25  converting-ctor -> Any::Any<int>@55:33 found=Any::Any@55:33 in=p6a@63:5 how=member
+token-less  64:23  converting-ctor -> Any::Any<int>@55:33 found=Any::Any@55:33 in=p6b@64:5 how=member
+token-less  66:43  converting-ctor -> Any::Any<legacy::E>@55:33 found=Any::Any@55:33 in=plus@66:24 spec=plus<legacy::E>@66:24 how=member
+token-less  66:47  converting-ctor -> Any::Any<int>@55:33 found=Any::Any@55:33 in=plus@66:24 spec=plus<acme::E>@66:24 how=member
+token-less  66:47  converting-ctor -> Any::Any<int>@55:33 found=Any::Any@55:33 in=plus@66:24 spec=plus<legacy::E>@66:24 how=member
+token-less  87:3  range-begin -> acme::begin@72:6 in=p7@86:5 how=adl adl-ns=acme@12:11,acme::v1@31:18 adl-cls=acme::R@71:8 adl-bring=acme@12:11<-acme::R@71:8;acme::v1@31:18<-acme::R@71:8 routes=adl-ns(acme@12:11->acme::begin@72:6) cand=adl(acme::begin@72:6,acme::begin@73:6)
+token-less  87:3  range-end -> acme::end@74:6 in=p7@86:5 how=adl adl-ns=acme@12:11,acme::v1@31:18 adl-cls=acme::R@71:8 adl-bring=acme@12:11<-acme::R@71:8;acme::v1@31:18<-acme::R@71:8 routes=adl-ns(acme@12:11->acme::end@74:6) cand=adl(acme::end@74:6,acme::end@75:6)
+token-less  89:8  tuple-size -> std::tuple_size<B>@83:20 found=std::tuple_size@81:27 in=(anonymous)@89:8 how=qualified
+token-less  89:8  tuple-element[0] -> std::tuple_element<0, B>@84:20 found=std::tuple_element@82:34 in=(anonymous)@89:8 how=qualified
+token-less  89:8  get[0] -> acme::get<0>@77:22 found=acme::get@77:22 in=(anonymous)@89:8 how=adl adl-ns=acme@12:11,acme::v1@31:18 adl-cls=acme::B@76:8 adl-bring=acme@12:11<-acme::B@76:8;acme::v1@31:18<-acme::B@76:8 routes=adl-ns(acme@12:11->acme::get@77:22) cand=adl(acme::get@77:22,acme::get@78:31)
+token-less  89:9  builtin-conversion -> (builtin) in=(anonymous)@89:8 how=builtin
+token-less  89:9  builtin-conversion -> (builtin) in=acme::get@77:22 spec=acme::get<0>@77:22 how=builtin
+token-less  94:26  builtin-conversion -> (builtin) in=outer@94:50 spec=outer<acme::E, 4>@94:50 how=builtin
+token-less  97:27  builtin-conversion -> (builtin) in=p8@97:5 how=builtin

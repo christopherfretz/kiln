@@ -316,6 +316,10 @@ struct Record<'a> {
     temporaries: FxHashMap<DeclId, Vec<u32>>,
     has_parameter_objects: bool,
     evidence: bounds::EvidenceMap,
+    /// First declarations of what a use or the end of the translation
+    /// unit instantiated and handed to code generation.
+    instantiated_vars: FxHashSet<DeclId>,
+    handed_over_vars: FxHashSet<DeclId>,
 }
 
 #[allow(clippy::too_many_lines)]
@@ -353,6 +357,14 @@ fn collect(
         temporaries: FxHashMap::default(),
         has_parameter_objects: false,
         evidence: bounds::EvidenceMap::default(),
+        instantiated_vars: ast
+            .templates
+            .end_of_tu_defs()
+            .iter()
+            .chain(ast.templates.ref_var_insts().iter().map(|(_, _, v)| v))
+            .map(|&v| ast.first(v))
+            .collect(),
+        handed_over_vars: ast.handed_over_vars(),
     };
     if trace {
         record.anon.enable_name_trace();
@@ -559,6 +571,9 @@ impl Record<'_> {
                 })
             }),
             LinkageKind::Class | LinkageKind::Enum => ast.definition(d),
+            // `Cg::emit_global_var` skips a specialization that is only
+            // declared here (WP-5674).
+            _ if ast.is_declared_only_var_spec(d, &self.handed_over_vars) => None,
             _ => ast.redecls_of(d).find(|&r| ast.is_var_definition(r)),
         }
     }
