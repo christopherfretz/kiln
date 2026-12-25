@@ -1886,7 +1886,7 @@ impl<'a> AstNames<'a> {
     }
 
     fn record_shape(&self, d: DeclId) -> Shape {
-        let Some(def) = self.ast.definition(d) else { return Shape::Unknown };
+        let Some(def) = self.ast.definition_unaudited(d) else { return Shape::Unknown };
         let Some(layout) = self.ast.layouts.get(self.ast.first(def)) else {
             return Shape::Unknown;
         };

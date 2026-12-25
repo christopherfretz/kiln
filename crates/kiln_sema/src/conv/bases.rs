@@ -265,7 +265,16 @@ impl Sema<'_, '_> {
         let b_complete = b_def
             .and_then(|x| self.ast.decls.record(x))
             .is_some_and(|r| r.defn.contains(DefinitionBits::COMPLETE));
-        if b_invalid || !b_complete {
+        let d_complete = self
+            .ast
+            .definition_unaudited(d)
+            .and_then(|x| self.ast.decls.record(x))
+            .is_some_and(|r| r.defn.contains(DefinitionBits::COMPLETE));
+        if !b_invalid && !b_complete && d_complete {
+            // Not among the bases of a complete class, whose own bases are
+            // complete: a definition that `b` gets later changes nothing.
+            self.note_entered_class(b);
+        } else if b_invalid || !b_complete {
             self.note_class_read(b);
         }
         if self.is_invalid_class(derived) || b_invalid {

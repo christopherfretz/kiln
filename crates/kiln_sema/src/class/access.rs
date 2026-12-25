@@ -1054,7 +1054,7 @@ impl Sema<'_, '_> {
         // lookup in `naming` had its gate.
         let def = self.ast.definition_unaudited(found)?;
         let naming = self.ast.definition_unaudited(naming).unwrap_or(naming);
-        self.derived_inclusive(naming, def).then_some(def)
+        self.with_reads_muted(|| self.derived_inclusive(naming, def)).then_some(def)
     }
 
     /// Whether class `c` is (or encloses) the current context.

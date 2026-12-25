@@ -9986,13 +9986,15 @@ impl Sema<'_, '_> {
 
     /// An unqualified name is looked up in class `d`, whose scope it is in.
     /// A declaration inside `d` does not read the definition of `d` by it:
-    /// it is written there, and what the name finds is read by itself
-    /// (WP-5834).
+    /// it is written there, and what the name finds is read by itself. That
+    /// holds without a base only: a name can also be in a class that `d` is
+    /// derived from, and the base clause decides which one that is (WP-5834).
     pub(crate) fn note_scope_class_read(&self, d: DeclId) {
         if !self.class_reads_noted() {
             return;
         }
-        if self.extent_is_inside(d) {
+        let def = self.ast.definition_unaudited(d).unwrap_or(d);
+        if self.ast.decls.bases(def, &self.ast.lists).next().is_none() && self.extent_is_inside(d) {
             #[cfg(debug_assertions)]
             kiln_ast::trait_read_audit::note_gate(self.ast.first(d));
         } else {

@@ -695,7 +695,7 @@ impl Sema<'_, '_> {
             return None;
         }
         let base_first = self.ast.first(base_rec);
-        let def = self.ast.definition(owner).unwrap_or(owner);
+        let def = self.ast.definition_unaudited(owner).unwrap_or(owner);
         for b in self.ast.decls.bases(def, &self.ast.lists) {
             if let Some(bt) = self.ast.types.as_record(b.ty)
                 && self.ast.first(bt) == base_first

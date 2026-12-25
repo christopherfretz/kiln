@@ -34,6 +34,7 @@ impl Sema<'_, '_> {
     /// is not known to be abstract yet (its uses are rechecked at `}`).
     pub(crate) fn abstract_class(&self, q: QualType) -> Option<DeclId> {
         let r = self.ast.types.as_record(q)?;
+        self.note_class_read(r);
         let def = self.ast.definition(r)?;
         let d = self.ast.decls.record(def)?;
         (d.defn.contains(DefinitionBits::COMPLETE) && d.defn.contains(DefinitionBits::ABSTRACT))

@@ -932,22 +932,17 @@ impl Sema<'_, '_> {
                 LateNode::Sat(..) | LateNode::Selection(_) => continue,
             };
             let mut reads = read(late.vertex(v));
-            // A class in a class: a name it uses can be a member of the
-            // outer one ([`Self::note_scope_class_read`]).
-            if let LateNode::Extent(d) = node
-                && self.kind_of(d) == DeclKind::CXXRecord
-                && let Some(p) = self.ast.semantic_parent(d)
-                && self.kind_of(p) == DeclKind::CXXRecord
-            {
-                reads.extend(read(&[LateEdge::Class(self.ast.first(p))]));
-            }
             reads.extend(selected.remove(&reader).unwrap_or_default());
             lists.push((reader, reads));
         }
         lists.extend(selected);
-        for (_, reads) in &mut lists {
+        for (reader, reads) in &mut lists {
             reads.sort_unstable();
             reads.dedup();
+            // A class does not have itself in its list.
+            if let ClassReader::Declaration(d) = *reader {
+                reads.retain(|&c| c != d);
+            }
         }
         lists.retain(|l| !l.1.is_empty());
         self.ast.written_refs.set_class_reads(lists);

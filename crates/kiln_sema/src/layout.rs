@@ -200,6 +200,7 @@ impl Sema<'_, '_> {
     }
 
     fn query_size_align(&mut self, ty: QualType, reads_enum_layout: bool) -> Option<(u64, u64)> {
+        self.note_type_read(ty);
         let res = size_align(&self.ast, ty, &self.abi);
         if reads_enum_layout && res.is_some() {
             self.note_enum_layout_read(ty);
@@ -237,6 +238,7 @@ impl Sema<'_, '_> {
     /// Use the mutable query for a semantic enum layout read that can
     /// affect a written-reference key.
     pub(crate) fn query_type_size_align_ref(&self, ty: QualType) -> Option<(u64, u64)> {
+        self.note_type_read(ty);
         let res = size_align(&self.ast, ty, &self.abi);
         if self.ast.decl_extents.is_on() {
             let rec_def = self.peel_record_for_layout(ty);
