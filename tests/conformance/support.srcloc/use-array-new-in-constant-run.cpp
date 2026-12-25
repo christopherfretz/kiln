@@ -5,7 +5,9 @@
 // in each kind of constant expression, also in a template that is only
 // defined and in a discarded statement. A list that leaves none out gets
 // none. A class without a default constructor is a failure in the immediate
-// context of a deduction ([temp.deduct.general]/7).
+// context of a deduction ([temp.deduct.general]/7) in a default argument;
+// use-array-new-unread-member*-refused.cpp have the default member
+// initializer.
 //@ expect: run
 //@ std: c++20
 //@ skip(clang): clang builds no initializer here; it refuses or crashes
@@ -48,6 +50,7 @@ struct InvalidMember {
   constexpr int get(int i) GET
 };
 constexpr int in_argument(int i, Argument<int> *p = new Argument<int>[BOUND]{{1}, {2}}) GET
+template <class C> constexpr int read(int i, C *p = new C[BOUND]{{1}, {2}}) GET
 struct Char { char c; };
 template <int I> struct Value { static constexpr int v = I; };
 consteval int now(int i) { return i; }
@@ -92,7 +95,7 @@ template <class T> int never() { return Value<X>::v + now(Y) + Char{Y}.c; }
 template <class C> int requirement(int a = requires { typename Value<Uses<C>{}.get(3)>; }) {
   return a;
 }
-template <class C, int I = Uses<C>{}.get(3)> int overload(int) { return I == 5; }
+template <class C, int I = read<C>(3)> int overload(int) { return I == 5; }
 template <class C> int overload(long) { return 2; }
 template <class C> int again(int a = requires { Char{Uses<C>{}.get(3)}; }) { return a; }
 #line 200
