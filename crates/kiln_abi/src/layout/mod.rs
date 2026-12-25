@@ -482,21 +482,18 @@ impl<'a> Layouter<'a> {
         let e = self.type_info(elem);
         let width = e.width.saturating_mul(count);
         let rounded = align_to(width, e.align);
-        let keeps = rounded != width && !self.in_member && self.is_plain_enum_element(elem);
+        let keeps = rounded != width && !self.in_member && self.is_enum_element(elem);
         Info { width: if keeps { width } else { rounded }, align: e.align }
     }
 
     /// Whether the elements of an array of `q` are enumerations, through
-    /// arrays of arrays, and no typedef with attributes is on the way: such a
-    /// typedef may carry the alignment itself (`typedef E V[3]
-    /// __attribute__((aligned(8)));`).
-    fn is_plain_enum_element(&self, q: QualType) -> bool {
-        let mut element = q;
+    /// arrays of arrays.
+    fn is_enum_element(&self, mut q: QualType) -> bool {
         loop {
-            element = match self.ast.types.canonical_view(element) {
+            q = match self.ast.types.canonical_view(q) {
                 TypeView::ConstantArray(a) => a.elem,
                 TypeView::QualifiedArray { base, .. } => QualType::unqual(base),
-                TypeView::Enum(_) => return !self.ast.layout_attributed_typedef(q),
+                TypeView::Enum(_) => return true,
                 _ => return false,
             }
         }

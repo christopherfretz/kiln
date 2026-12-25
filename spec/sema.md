@@ -1909,12 +1909,11 @@ Redeclaration and linkage rules:
   elements (`E[2]` is 2 bytes), in the emitted layout too (WP-6345). As a member
   of a class such an array still takes a multiple of the alignment, unlike clang
   (WP-6641; `Layouter::member_info`). `Layouter::array_info` rounds every other
-  array up to its alignment, also an array of enumerations if the type names a
-  typedef or alias with attributes, which may carry the alignment itself. Emitted
-  code and `offsetof` ask for the canonical type, which names none, so they have
-  one size for such an array too; the check of an element type asks for the type
-  as written. So an array of `V[2]`, `V` a 12-byte array typedef aligned to 16,
-  passes where `V[2]` was written before its element type was known
+  array up to its alignment. The check of an element type that is an array takes
+  the rounded size of any array (`kiln_abi::member_type_size`), so an array of
+  `V[2]`, `V` a 12-byte array typedef aligned to 16, passes where `V[2]` was
+  written before its element type was known, and one of an array of enumerations
+  whose typedef has a smaller `aligned` than the later definition
   (`dcl.array/run-array-of-arrays-over-aligned-typedef.cpp`; clang accepts it, as
   it checks the innermost element's type). The same is
   accepted for a class (`AS[2]`), where clang rejects it
