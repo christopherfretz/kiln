@@ -1665,6 +1665,13 @@ impl Sema<'_, '_> {
         {
             self.note_written_type_pattern_node(id, t, range.lo);
         }
+        // A tag found through a using-directive or written with a namespace
+        // qualifier has routes (spec/ast.md §18.16.1). The first keeps its
+        // directive beside them: without routes it is a fault, not listed.
+        let refs = &mut self.ast.written_refs;
+        if is_elab_tag && refs.route_set_id(id).is_none() && refs.using_directive(id).is_none() {
+            refs.note_elaborated_tag(id);
+        }
         Some(id)
     }
 
@@ -2540,9 +2547,7 @@ impl Sema<'_, '_> {
                 && Self::is_plain_ns_nonfn_role(r.role, key_kind)
                 && !self.written_walk_prov.non_plain_walk_entries.contains(&w)
                 && !self.is_enclosing_spec_template(r.enclosing, key)
-                && !(r.role == RefRole::Type
-                    && crate::lookup::is_tag_kind(key_kind)
-                    && Self::preceded_by_tag_keyword(sm, r.range.lo))
+                && !refs.is_elaborated_tag(w)
                 && !(r.role == RefRole::Nns && Self::preceded_by_member_access(sm, r.range.lo));
             if plain_ns_nonfn {
                 let at = sm.spelling_loc(r.range.lo);
@@ -5927,38 +5932,6 @@ impl Sema<'_, '_> {
             trimmed = before.trim_end();
         }
         trimmed.ends_with('.') || trimmed.ends_with("->")
-    }
-
-    /// True when the token immediately preceding `loc` in its spelling buffer
-    /// is a tag keyword (`struct`, `class`, `union`, or `enum`), used by
-    /// invariant P to distinguish elaborated-tag `Type` rows (`struct S *p;`)
-    /// from plain `Type` rows (WP-5497).
-    fn preceded_by_tag_keyword(sm: &SourceManager, loc: Loc) -> bool {
-        let sp = sm.spelling_loc(loc);
-        let Some((fid, off)) = sm.offset_of(sp) else { return false };
-        let src = sm.text(fid);
-        let prefix = src.get(..off as usize).unwrap_or("");
-        let mut s = prefix.as_bytes();
-        loop {
-            while let Some(&b) = s.last()
-                && b.is_ascii_whitespace()
-            {
-                s = &s[..s.len() - 1];
-            }
-            if s.ends_with(b"*/")
-                && let Some(pos) = s[..s.len() - 2].windows(2).rposition(|w| w == b"/*")
-            {
-                s = &s[..pos];
-                continue;
-            }
-            break;
-        }
-        let end = s.len();
-        let mut start = end;
-        while start > 0 && (s[start - 1].is_ascii_alphanumeric() || s[start - 1] == b'_') {
-            start -= 1;
-        }
-        matches!(&s[start..end], b"struct" | b"class" | b"union" | b"enum")
     }
 
     /// The object when the component being recorded is a type name that

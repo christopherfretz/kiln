@@ -16,12 +16,12 @@ use kiln_ast::decl::{
     InitStyle, VarSpec,
 };
 use kiln_ast::expr::{
-    BinaryOp, CastKind, ConstructInfo, ConstructionKind, ExprFlags, ExprKind, NonOdrUse, Radix,
-    UnaryOp, ValueCategory,
+    BinaryOp, CastKind, ConstructInfo, ConstructionKind, DeclRefExtra, ExprFlags, ExprKind,
+    NonOdrUse, Radix, UnaryOp, ValueCategory,
 };
 use kiln_ast::names::DeclName;
 use kiln_ast::stmt::LoopData;
-use kiln_ast::types::{Quals, TypeView};
+use kiln_ast::types::{Nns, Quals, TypeView};
 use kiln_ast::{DeclHead, DeclId, ExprId, QualType, StmtId, TypeId};
 use kiln_diag::{Diag, DiagId};
 use kiln_source::Loc;
@@ -1875,7 +1875,9 @@ impl Sema<'_, '_> {
                 }
             };
             self.mark_function_referenced(op, loc);
-            let callee = self.builder().member(to, op, QualType::BOUND_MEMBER, false, loc, None);
+            let qualified = self.nonvirtual_call_qualifier(op, ty);
+            let callee =
+                self.builder().member(to, op, QualType::BOUND_MEMBER, false, loc, qualified);
             let params = self.param_decls(op);
             let pty =
                 params.first().and_then(|&x| self.ast.decls.get(x).ty()).unwrap_or(QualType::ERROR);
@@ -1893,6 +1895,21 @@ impl Sema<'_, '_> {
         let lt = self.ety(to);
         let e = self.builder().binary(BinaryOp::Assign, to, rhs, lt, loc);
         Some(self.builder().expr_stmt(e))
+    }
+
+    /// The qualifier `C::` of the call `to.C::operator=(from)` that assigns
+    /// a subobject of class type `ty` by its operator `op`: the call
+    /// ignores "any possible virtual overriding functions in more derived
+    /// classes" ([class.copy.assign]/12), for a base, a member and an array
+    /// element alike (clang `buildSingleCopyAssignRecursively`). `None` for
+    /// an operator that is not virtual, whose call needs none.
+    fn nonvirtual_call_qualifier(&mut self, op: DeclId, ty: QualType) -> Option<DeclRefExtra> {
+        if !crate::class::is_virtual(&self.ast, op) {
+            return None;
+        }
+        let ty = QualType::unqual(self.ast.types.canonical(ty).ty());
+        let qualifier = self.ast.types.nns(Nns::Type { prefix: None, ty, template_kw: false });
+        Some(DeclRefExtra { qualifier: Some(qualifier), ..DeclRefExtra::default() })
     }
 
     /// The element-wise loop of [class.copy.assign]/12.2 for an array

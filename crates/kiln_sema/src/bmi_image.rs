@@ -361,7 +361,10 @@ use locs::{FileRec, LocTable, SlocRec};
 /// found to select nothing without a token and have no key here: they were
 /// trivial, or their key is left out (`judged_checks`, after
 /// `key_fail_regions`) in `refs`.
-pub const IMAGE_VERSION: u32 = 287;
+/// Version 288 (WP-5689) carries which `Type` entries name the tag of an
+/// elaborated-type-specifier (`elaborated_tags`, after `dtor_companions`) in
+/// `refs`.
+pub const IMAGE_VERSION: u32 = 288;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

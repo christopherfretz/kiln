@@ -421,9 +421,7 @@ int array[bound == 24 ? 1 : -1];
         // The last version without definition-only routes (WP-5764).
         let without = format!("its section has format version 353, expected {}", format_version());
         // The last version without the judged checks (WP-6214).
-        let last = format_version() - 1;
-        let before =
-            format!("its section has format version {last}, expected {}", format_version());
+        let before = format!("its section has format version 396, expected {}", format_version());
         let cases: [(&str, Box<Edit>); 5] = [
             ("its section is truncated (no header)", Box::new(|b: &[u8]| b[..5].to_vec())),
             (
@@ -437,7 +435,7 @@ int array[bound == 24 ? 1 : -1];
             ),
             (
                 &before,
-                Box::new(move |b: &[u8]| [&b[..8], &last.to_le_bytes()[..], &b[12..]].concat()),
+                Box::new(|b: &[u8]| [&b[..8], &396_u32.to_le_bytes()[..], &b[12..]].concat()),
             ),
         ];
         for (why, edit) in cases {

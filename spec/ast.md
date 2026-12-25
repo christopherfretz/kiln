@@ -17137,6 +17137,10 @@ names to be carried.
   and `pseudo_dtors` (the written qualifiers of pseudo-destructors, sorted
   by expression, §18.11.1, WP-5579, PCH `FORMAT_VERSION` 376, validated for
   strict ordering, range, roles and the name's `tilde` lead on restore);
+  and `elaborated_tags` (the `Type` rows without a route set that name the tag
+  of an elaborated-type-specifier, §18.16.1, WP-5689, PCH `FORMAT_VERSION`
+  399, validated for strict ordering, range, role and the absent route set on
+  restore);
   and the formed-type record of class and alias template-id rows
   (`formed_rows`, `formed_classes`, `formed_reasons`, §18.12.10, WP-5450,
   validated on restore: marks only on rows of a role that carries a
@@ -17214,7 +17218,9 @@ names to be carried.
   one the unit holds elsewhere, as in a type's expression,
   `decltype(p->B::~B())`, or in the body of a function that is not
   inline, or whose names are the preamble's, fails the image, so the
-  importer replays the unit: spec/modules.md §11.11, version 259). The
+  importer replays the unit: spec/modules.md §11.11, version 259), and
+  `elaborated_tags` (the carried entries of the same list as in the PCH,
+  §18.16.1, WP-5689, `IMAGE_VERSION` 288, validated as there on import). The
   preamble's names (the
   module declaration, the imports, and with them the names the imported
   units' replays recorded) are not carried: the importer replays the
@@ -27300,6 +27306,9 @@ block-scope finds without a using-shadow (including local types/variables and
 block-scope `extern` declarations), prototype and template parameters, and scoped-enum enumerators
 that are named through the enumeration (`E::a`), inside its own definition, or
 by class lookup through a member `using enum`, stay `NotInScope`.
+An elaborated-type-specifier is one however its keyword and name are written:
+a macro, a comment, or an attribute between or around them changes nothing in
+the row (WP-5689).
 Each route names the raw visible declaration and all steps along that path.
 If an ambiguous lookup recovered with one declaration, its route set is
 incomplete.
@@ -27356,6 +27365,35 @@ template specializations) — and every recorded failure row (`REF_UNRESOLVED`)
 of an unqualified/ADL call, operator, literal operator, or
 namespace-qualified lookup, as well as every in-scope token-less lookup
 row — has a route set.
+Whether a `Type` row is an elaborated-tag reference is in the table, not read
+from the source text: `elaborated_tags` lists, in ascending order, the
+non-dependent `Type` rows that name the tag of an elaborated-type-specifier and
+have no route set (`WrittenRefs::is_elaborated_tag`, WP-5689). An elaborated
+name that has a route set, found through a using-directive or written with a
+namespace qualifier, is not in the list, and neither is a friend class
+declaration, which has a role of its own. A name found through a
+using-directive is not in the list either when its route set is missing: the
+row names the directive (§18.7.3), so **P** reports it. The parser notes the row when it
+records it, a row dropped with a tentative parse takes its note along, and a
+PCH and a module image carry the list (§18.10.1). So **P** holds a carried row
+to the same rule as the unit that recorded it, whatever the text before the
+name: a type name without a route set is a fault, unless the list has it.
+
+One exception to **P** is still read from the text: a class qualifier that
+follows `.` or `->` (`p->N::v`) needs no route set, and the check looks for
+that token before the name in the name's file. Where a macro supplies the name
+or a comment ends there, the check does not find the token and reports a row
+that is right (WP-6473).
+
+Names in a specifier that several declarators share (`S b, c;`, rows with
+`shared=`) are not checked by **P**, neither in the unit that recorded them
+nor in the user of a PCH or module image (WP-6577). Over a PCH of
+`<bits/stdc++.h>` whose rows lose every route set, 385 of the 3,759 plain
+rows that name a class or enum passed because of the text, besides the rows
+shared by several declarators, while the check read it. Now 2 of the 3,759
+pass and 4 of the 5,122 that name a typedef, all six shared by several
+declarators.
+
 Allocation and deallocation lookups in `[expr.new]` and `[expr.delete]`
 are outside this invariant. A leading `::` on those keywords is part of
 the allocation or deallocation expression. An explicit operator name
@@ -27921,7 +27959,21 @@ specializations.
   dependent base; conformance golden `nested-class-member-routes.cpp`),
   `invariant_p_covers_successful_implicit_this_member_calls`, and PCH/BMI
   carriage in `wp4789_implicit_this_spec_routes_round_trip_through_pch` and
-  `wp4789_implicit_this_spec_routes_round_trip_through_bmi`);
+  `wp4789_implicit_this_spec_routes_round_trip_through_bmi`;
+  elaborated-tag references under invariant P (WP-5689):
+  `crates/kiln_driver/tests/plain_scope_routes.rs`
+  (`an_elaborated_tag_name_passes_invariant_p_however_it_is_written`,
+  `a_carried_elaborated_tag_name_passes_invariant_p`,
+  `an_elaborated_name_passes_invariant_p_whatever_text_stands_before_it`,
+  `a_unit_reports_every_plain_name_that_it_recorded_without_routes`,
+  `an_elaborated_name_found_through_a_directive_is_reported_if_no_routes_were_made`,
+  `the_user_of_a_pch_reports_every_plain_name_that_lost_its_routes`,
+  `a_plain_name_without_routes_is_reported_after_any_word`,
+  `a_row_after_a_pch_is_noted_apart_from_the_carried_ones`,
+  `rows_of_module_images_keep_what_their_unit_noted`), with
+  `elaborated_tag_notes_go_with_their_rows` and
+  `elaborated_tags_round_trip_and_validate` in `crates/kiln_ast`, and a test of
+  the second name in `crates/kiln_sema/src/bmi_image/refs.rs`);
   `routes_and_bringers_satisfy_invariants_in_the_standard_library`,
   ignored, the same over `<bits/stdc++.h>` or `KILN_REFS_TU` with the
   host's libstdc++; and

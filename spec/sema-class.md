@@ -3600,7 +3600,11 @@ definitions and temporaries. Modules in `kiln_sema/src/class/`:
   `kiln_ast::decl::builtin::MEMCPY`; other arrays by an element-wise
   `for (size_t __iN = 0; __iN != n; ++__iN) to[__iN] = from[__iN]` loop,
   one per dimension, moving the elements of an xvalue source, as clang
-  [class.copy.assign]/12.2, WP-202) and
+  [class.copy.assign]/12.2, WP-202; the call of a virtual `operator=` of a
+  base, member or element carries the qualifier `C::` of the subobject's
+  class, `member_extra` as for a written `x.C::operator=(y)`, so neither
+  codegen nor the evaluator dispatches it, [class.copy.assign]/12, WP-6459;
+  a defaulted comparison's calls are unqualified and do dispatch) and
   destructors when odr-used, with the "in implicit ... first required
   here" notes (`Diag::with_context_notes`); `special/excspec.rs` resolves
   implicit exception specifications on use.

@@ -561,7 +561,9 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// (`subst_judged_checks`), in written references.
 /// Version 398 (WP-5816) adds the `sema_deduced_incomplete_pack`
 /// diagnostic id and `DeducedArgs::empty_packs`, which is not encoded.
-pub(crate) const FORMAT_VERSION: u32 = 398;
+/// Version 399 (WP-5689) carries which `Type` entries name the tag of an
+/// elaborated-type-specifier (`WrittenRefsSection::elaborated_tags`).
+pub(crate) const FORMAT_VERSION: u32 = 399;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

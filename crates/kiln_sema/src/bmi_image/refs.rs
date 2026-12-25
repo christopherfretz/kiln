@@ -131,6 +131,7 @@ const FORMED_NO_CLASS: u8 = 2;
 const FORMED_FAILED: u8 = 3;
 const PROTO_PARAM_BYTES: usize = 4 * 4 + 5 + 2 + 2;
 const DTOR_COMPANION_BYTES: usize = 2 * 4;
+const ELABORATED_TAG_BYTES: usize = 4;
 const PSEUDO_DTOR_BYTES: usize = 3 * 4;
 const STMT_ORD_ROUTE_BYTES: usize = 3 * 4;
 const STMT_UDIR_BYTES: usize = 3 * 4;
@@ -455,6 +456,10 @@ pub(super) struct RefsRec {
     /// `Member`/`Expr` rows (`[companion, primary]`, strictly sorted in both
     /// columns with `primary < companion`; spec/ast.md §18.4, WP-4721).
     dtor_companions: Vec<[u32; 2]>,
+    /// The `Type` entries without a route set that name the tag of an
+    /// elaborated-type-specifier, strictly sorted (spec/ast.md §18.16.1,
+    /// WP-5689).
+    elaborated_tags: Vec<u32>,
     /// The written qualifier and the destroyed type's name of each carried
     /// pseudo-destructor written with a qualifier (`[expr, component, name]`,
     /// strictly sorted by `expr`): `component` is an entry or [`Q_SPEC`],
@@ -1358,6 +1363,8 @@ impl Writer<'_, '_, '_> {
         self.ref_groups(&mut out)?;
         self.ref_leads(&map, &mut out)?;
         self.ref_dtor_companions(&map, &mut out)?;
+        let elaborated = t.elaborated_tags().iter().map(|id| map[id.index()]);
+        out.elaborated_tags = elaborated.filter(|&entry| entry != NONE).collect();
         self.ref_pseudo_dtors(&map, &mut out)?;
         for &(head, lo, hi) in t.arg_lists() {
             let mut img_lo = NONE;
@@ -3163,6 +3170,10 @@ fn encode_refs_tail(b: &mut Wr, t: &RefsRec) {
         b.u32(companion);
         b.u32(primary);
     }
+    b.len(t.elaborated_tags.len());
+    for &entry in &t.elaborated_tags {
+        b.u32(entry);
+    }
     b.len(t.pseudo_dtors.len());
     for &[expr, component, name] in &t.pseudo_dtors {
         b.u32(expr);
@@ -3875,6 +3886,9 @@ fn decode_refs_tail(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
     }
     for _ in 0..r.count(DTOR_COMPANION_BYTES)? {
         t.dtor_companions.push([r.u32()?, r.u32()?]);
+    }
+    for _ in 0..r.count(ELABORATED_TAG_BYTES)? {
+        t.elaborated_tags.push(r.u32()?);
     }
     for _ in 0..r.count(PSEUDO_DTOR_BYTES)? {
         t.pseudo_dtors.push([r.u32()?, r.u32()?, r.u32()?]);
@@ -4611,6 +4625,12 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
                     && has_tilde(companion)
                     && has_tilde(primary)
             });
+    let ok_elaborated_tags = t.elaborated_tags.is_sorted_by(|a, b| a < b)
+        && t.elaborated_tags.iter().all(|&entry| {
+            t.entries
+                .get(entry as usize)
+                .is_some_and(|e| e.role == RefRole::Type as u8 && e.words[8] == NONE)
+        });
     let ok_pseudo_dtors = pseudo_dtors_ok(img, t, has_tilde);
     let place_produced: u8 = 0x80;
     let ok_place_attempts = (t.keys_on || t.place_attempts.is_empty())
@@ -4776,6 +4796,7 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
         && ok_formed
         && def_only_ok(img, t, &word_ok)
         && ok_dtor_companions
+        && ok_elaborated_tags
         && ok_pseudo_dtors
         && ok_place_attempts
         && ok_deduction_inputs
@@ -5514,6 +5535,9 @@ impl Sema<'_, '_> {
             self.ast
                 .written_refs
                 .set_dtor_companion(pushed[companion as usize], pushed[primary as usize]);
+        }
+        for &entry in &t.elaborated_tags {
+            self.ast.written_refs.note_elaborated_tag(pushed[entry as usize]);
         }
         for &[expr, component, name] in &t.pseudo_dtors {
             let qualifier = match component {
@@ -8124,6 +8148,31 @@ mod tests {
         for &(why, corrupt) in bad_cases {
             let mut bad = img.clone();
             corrupt(table(&mut bad));
+            let bytes = encode(&bad);
+            assert!(decode(&bytes).is_err(), "expected BMI rejection for: {why}");
+            assert!(decode_with(&bytes, false).is_ok());
+        }
+    }
+
+    #[test]
+    fn elaborated_tags_round_trip_and_validate() {
+        let mut img = with_table();
+        let t = table(&mut img);
+        t.entries[1].role = RefRole::Type as u8;
+        t.entries[2].role = RefRole::Type as u8;
+        assert_eq!(t.entries[1].words[8], 0, "an entry with a route set");
+        t.elaborated_tags = vec![2, 3];
+        assert_eq!(decode(&encode(&img)).as_ref(), Ok(&img));
+
+        for (why, tags) in [
+            ("out of order", vec![3, 2]),
+            ("noted twice", vec![2, 2]),
+            ("out of range", vec![2, 4]),
+            ("another role", vec![0, 2]),
+            ("a route set", vec![1, 2]),
+        ] {
+            let mut bad = img.clone();
+            table(&mut bad).elaborated_tags = tags;
             let bytes = encode(&bad);
             assert!(decode(&bytes).is_err(), "expected BMI rejection for: {why}");
             assert!(decode_with(&bytes, false).is_ok());

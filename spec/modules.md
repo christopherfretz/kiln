@@ -5522,6 +5522,7 @@ payload := sets:n (ns:u32 cls:u32 m:u32 decl:u32*m)*
            formed:n (entry:u32 kind:u8 decl:u32)*                since WP-5450 (IMAGE_VERSION 224)
            proto_params:n (ctx owner loc name: u32*4, ty:qref, index:u16 flags:u16)*  since WP-4702 (IMAGE_VERSION 170)
            (dtor_companions)
+           elaborated_tags:n entry:u32*                         since WP-5689 (IMAGE_VERSION 288)
            pseudo_dtors:n (expr:u32 component:u32 name:u32)*    since WP-5579 (IMAGE_VERSION 259)
            (stmt_ord_routes, stmt_udirs, stmt_pattern_origins, known_divergences)
            place_attempts:n (place_kind:u8, place_idx:u32, [spec:u32 if kind==4], key_idx:u32)*  since WP-4790 (IMAGE_VERSION 188; any key kind since 190)
@@ -6349,7 +6350,10 @@ unit-level reason prints "image census for '<module>': no image:
 refused top-level declaration in source order, "refused: <example>:
 <reason>", for per-header tables.
 
-**Versioning and the fingerprint.** Version 285 (WP-5944) has the layout of
+**Versioning and the fingerprint.** Version 288 (WP-5689) carries the names of
+elaborated-type-specifiers without a route set (`elaborated_tags`, after
+`dtor_companions`) in `refs` (spec/ast.md §18.16.1).
+Version 285 (WP-5944) has the layout of
 version 284. An older image can hold a wrong value for an enumerator whose value
 names its own enumeration in an instantiation, and what was computed from it.
 Version 284 (WP-5906) adds a word to the

@@ -129,7 +129,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 398)
+u32 FORMAT_VERSION                      little-endian (now 399)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -594,6 +594,10 @@ id and the field `DeducedArgs::empty_packs`, which is not encoded
 (`#[snap(skip)]`) but part of the schema hash. A snapshot holds the prefix's calls as they were resolved, so one of an
 older version can hold an overload that WP-5816 no longer chooses; the
 version refuses it too.
+
+Version 399 (WP-5689) adds the names of elaborated-type-specifiers without a
+route set (`elaborated_tags`) to `WrittenRefsSection`, validated on restore
+(spec/ast.md §18.10.1, §18.16.1).
 
 ### SCHEMA_HASH and SHAPE_HASH
 
