@@ -1909,23 +1909,26 @@ impl<'a> AstBuilder<'a> {
                         deps |= ExprDeps::TYPE_VALUE_INST;
                     }
                 }
-                // [temp.dep.expr]/3: a static data member of the current
-                // instantiation declared in its class as an array of
-                // unknown bound, without an initializer there, is
-                // type-dependent: its out-of-line definition gives the
-                // bound (clang's `computeDependence` for `DeclRefExpr`;
-                // `static const Info Ops[];` with `sizeof(Ops)` in a
-                // member of the template).
+                // A static data member that is a dependent member of the
+                // current instantiation and is not initialized in its class
+                // is value-dependent ([temp.dep.constexpr]/2.4: each
+                // specialization may have its own value), and type-dependent
+                // too when declared as an array of unknown bound
+                // ([temp.dep.expr]/3: its out-of-line definition gives the
+                // bound; `static const Info Ops[];` with `sizeof(Ops)` in a
+                // member of the template). Clang's `computeDependence` for
+                // `DeclRefExpr`.
                 if n.has(DeclFlags::DEPENDENT_CTX)
                     && n.ctx().is_some_and(|c| self.ast.decls.get(c).kind() == DeclKind::CXXRecord)
                 {
                     let first = self.ast.first(d);
-                    let fty = self.ast.decls.get(first).ty();
-                    if fty.is_some_and(|t| {
-                        self.ast.types.canonical_kind(t) == crate::types::TypeKind::IncompleteArray
-                    }) && self.ast.decls.var(first).is_some_and(|v| v.init.is_none())
-                    {
-                        deps |= ExprDeps::TYPE_VALUE_INST;
+                    if self.ast.decls.var(first).is_some_and(|v| v.init.is_none()) {
+                        let array = self.ast.decls.get(first).ty().is_some_and(|t| {
+                            self.ast.types.canonical_kind(t)
+                                == crate::types::TypeKind::IncompleteArray
+                        });
+                        deps |=
+                            if array { ExprDeps::TYPE_VALUE_INST } else { ExprDeps::VALUE_INST };
                     }
                 }
             }

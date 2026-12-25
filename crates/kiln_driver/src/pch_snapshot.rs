@@ -796,8 +796,9 @@ const DEFAULTED_CMP_LOOKUP: &str = "defaulted comparison lookup";
 const DEFAULTED_CMP_LOOKUP_POLICY: &str = "1";
 
 /// The producer stored a concept's non-dependent constant arguments with
-/// the values they convert to (`requires C<T, 1>`, WP-6030; the snapshot
-/// schema is unchanged).
+/// the values they convert to (`requires C<T, 1>`), and the value-dependence
+/// of a name of a static data member that is not initialized in its class
+/// template (WP-6030; the snapshot schema is unchanged).
 const CONCEPT_CONSTANTS: &str = "constant concept arguments";
 const CONCEPT_CONSTANTS_POLICY: &str = "1";
 

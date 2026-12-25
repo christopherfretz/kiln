@@ -492,8 +492,10 @@ the errors of a concept-id at the argument (`template <C<300> T>` for a
 `char` parameter, `C<int>` for a constant, `C<n>` with a run-time `n`).
 An argument that depends on a template parameter, or whose parameter's
 type names a dependent argument before it (`U V` with a dependent `U`),
-waits until that is known, and a failure is then one of substitution. So
-do three arguments that kiln does not yet read as clang and GCC do, and
+waits until that is known, and a failure is then one of substitution. One
+that reads a static data member of the class template that is not
+initialized in its class depends (§3.2); with an initializer there it does
+not. So do three arguments that kiln does not yet read as clang and GCC do, and
 that are valid there: a dependent braced list (`C<{N}> T`, WP-6285); for a
 template template parameter, the injected-class-name of a specialization,
 inside it or inherited from it (WP-6286); and `E<U>::D` for a constant or
@@ -508,7 +510,7 @@ Host::m(T) {...}` may use what `Host` may, [class.access.general]/6), and
 the conversion function it selects is recorded where it is written
 (spec/ast.md §18.15.1). A constant for such a parameter in a concept-id
 (`requires C<T, int *, 1>`) goes the same way. Tests
-`temp.param/p4-type-constraint-argument-{kinds,places,access,once}.cpp`,
+`temp.param/p4-type-constraint-argument-{kinds,places,forms,type-location,access,once,repeated}.cpp`,
 `temp.param/p4-type-constraint-argument-{access,dependent,injected-name}-run.cpp`. A variable's placeholder
 in a template whose constraint is dependent but whose initializer is not
 (`G<Us...> auto y = 1;`, `G<T, T> auto v = 0;`, a static local, a lambda
@@ -1938,7 +1940,7 @@ never recomputed (ast.md §5). The rules follow [temp.dep.expr],
 |---|---|
 | any expression | the union of its children's deps, plus `deps_of_type_flags(type)` (gives TYPE when the type is dependent) |
 | `DeclRefExpr` to an NTTP | VALUE \| INST (plus TYPE if the parameter's type is dependent; plus UNEXPANDED_PACK if it is a pack) |
-| `DeclRefExpr` to a variable | TYPE if its type is dependent; VALUE if it is a const integral or `constexpr` variable whose initializer is value-dependent (ast.md §16.15); TYPE \| VALUE \| INST if it is a static data member of the current instantiation declared in its class as an array of unknown bound without an initializer there ([temp.dep.expr]/3, `static const Info Ops[];`). `sizeof`/`alignof` of such a type-dependent operand is checked at instantiation, where a (parenthesized) reference to a static data member of a specialization whose type is an array of unknown bound first instantiates the member's definition and names it with the bound its definition gives (clang `completeExprArrayBound`; [temp.inst]/4; WP-730, test `temp.dep.expr/static-member-array-unknown-bound.cpp`; a variable template specialization likewise, §4.11, WP-907) |
+| `DeclRefExpr` to a variable | TYPE if its type is dependent; VALUE if it is a const integral or `constexpr` variable whose initializer is value-dependent (ast.md §16.15); VALUE \| INST if it is a static data member of the current instantiation that is not initialized in its class ([temp.dep.constexpr]/2: each specialization may have its own value; clang `computeDependence(DeclRefExpr)`), whatever its type, also when a definition or an explicit specialization of the member gives the value earlier in the unit, and also in a class that is no template inside a class template (WP-6030, tests `temp.param/p4-type-constraint-argument-static-member{,-run}.cpp`, `temp.dep.constexpr/static-member-without-initializer-run.cpp`); a member with an initializer in its class (`static const int k = 1;`, `static constexpr`, `inline static const`) and a member of a class outside any template have none of this; TYPE as well if such a member is declared as an array of unknown bound ([temp.dep.expr]/3, `static const Info Ops[];`). `sizeof`/`alignof` of such a type-dependent operand is checked at instantiation, where a (parenthesized) reference to a static data member of a specialization whose type is an array of unknown bound first instantiates the member's definition and names it with the bound its definition gives (clang `completeExprArrayBound`; [temp.inst]/4; WP-730, test `temp.dep.expr/static-member-array-unknown-bound.cpp`; a variable template specialization likewise, §4.11, WP-907) |
 | `this` in a dependent context | TYPE |
 | `&e` designating a templated entity with static storage duration | VALUE \| INST ([temp.dep.constexpr]/5). The builder recognizes a function, a namespace- or class-scope variable, a local static or a local extern declared in a dependent context, including a subobject reached through parentheses, base conversions, member access or nondependent subscripts. Thread-local variables are excluded, so an invalid constant-expression address is diagnosed in the definition. See below for operands written without `&`. |
 | `sizeof`, `alignof`, `noexcept`, `typeid(type)`, `__is_*` traits, `requires` | the operand's TYPE becomes VALUE (the result type is fixed); `alignof e` naming a variable or member whose `alignas` operand is dependent is VALUE-dependent too (`Builder::names_dependently_aligned_decl`, clang `computeDependence(UnaryExprOrTypeTraitExpr)`; WP-312) |
@@ -2036,9 +2038,7 @@ share a specialization while kiln uses one per instantiation. For
 references to subobjects, pointer arithmetic and structural values
 that designate a templated entity, kiln also preserves the
 per-instantiation identity where Clang shares the pattern's entity or
-rejects the argument. A const static member whose initializer is
-written out of class is still missing the value-dependence of
-[temp.dep.constexpr]/2.
+rejects the argument.
 
 ### 3.3 Checks at definition time (clang's behaviour)
 
