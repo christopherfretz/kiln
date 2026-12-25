@@ -2589,9 +2589,14 @@ fn verify_routes_and_bringers_with(
         let Some(e) = entity else {
             // WP-4730: presence invariant P on recorded failure rows
             // (`entity == None`, `REF_UNRESOLVED`, not dependent or builtin).
-            if flags & REF_UNRESOLVED == 0
-                || flags & (REF_DEPENDENT | SUBST_DEPENDENT | REF_BUILTIN | SPEC_BUILTIN) != 0
-            {
+            // WP-6577: `REF_GROUP` and `SPEC_BUILTIN` are one bit, and so are
+            // `REF_BUILTIN` and `SUBST_EXPANDED`.
+            let no_lookup = if label.starts_with("entry#") {
+                REF_DEPENDENT | REF_BUILTIN
+            } else {
+                SUBST_DEPENDENT | SPEC_BUILTIN
+            };
+            if flags & REF_UNRESOLVED == 0 || flags & no_lookup != 0 {
                 return;
             }
             let failed_oper =

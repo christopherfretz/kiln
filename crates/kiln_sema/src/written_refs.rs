@@ -2284,14 +2284,21 @@ impl Sema<'_, '_> {
     /// member calls across entries, specializations, substitution keys, and
     /// in-scope token-less selections under `KILN_VERIFY_WRITTEN_REFS=1`.
     fn report_route_presence_faults(&self) {
-        use kiln_ast::written_refs::{RouteState, TokenLessRole};
+        use kiln_ast::written_refs::{
+            REF_BUILTIN, REF_DEPENDENT, RouteState, SPEC_BUILTIN, SUBST_DEPENDENT, TokenLessRole,
+        };
 
         if self.is_c() {
             return;
         }
         let sm = self.diags.sm();
         let refs = &self.ast.written_refs;
+        // The three tables give the same bit different meanings (WP-6577), so
+        // each names here its own rows that need no route set.
         for (id, r) in refs.iter() {
+            if r.flags & (REF_DEPENDENT | REF_BUILTIN) != 0 {
+                continue;
+            }
             self.check_route_presence(
                 "entry",
                 id,
@@ -2304,6 +2311,9 @@ impl Sema<'_, '_> {
             );
         }
         for (_, r) in refs.specs() {
+            if r.flags & SPEC_BUILTIN != 0 {
+                continue;
+            }
             self.check_route_presence(
                 "spec",
                 r.entry,
@@ -2317,6 +2327,9 @@ impl Sema<'_, '_> {
         }
         for (kid, _) in refs.subst_keys() {
             for r in refs.subst_rows(kid) {
+                if r.flags & (SUBST_DEPENDENT | SPEC_BUILTIN) != 0 {
+                    continue;
+                }
                 self.check_route_presence(
                     "subst",
                     r.entry,
@@ -2364,14 +2377,9 @@ impl Sema<'_, '_> {
         class_lookup: bool,
         state: kiln_ast::written_refs::RouteState,
     ) {
-        use kiln_ast::written_refs::{
-            REF_BUILTIN, REF_DEPENDENT, REF_MEMBER, REF_UNRESOLVED, RouteState, SPEC_BUILTIN,
-            SUBST_DEPENDENT,
-        };
+        use kiln_ast::written_refs::{REF_MEMBER, REF_UNRESOLVED, RouteState};
 
-        if flags & (REF_DEPENDENT | SUBST_DEPENDENT | REF_BUILTIN | SPEC_BUILTIN) != 0
-            || state != RouteState::NotInScope
-        {
+        if state != RouteState::NotInScope {
             return;
         }
         let sm = self.diags.sm();

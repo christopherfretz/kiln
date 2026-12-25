@@ -3648,6 +3648,65 @@ fn a_plain_name_without_routes_is_reported_after_any_word() {
     assert_eq!(carried, plain);
 }
 
+/// Specifiers of one declarator and of several. A line that ends in `// lost`
+/// holds a name that needs a route set.
+const SHARED: &str = "\
+struct S { int v; };
+enum E { zero };
+using U = int;
+template<class T> struct B {};
+template<class T> concept C = true;
+struct O { struct T {}; };
+S one; // lost
+S a, b; // lost
+E c, *d; // lost
+const U &e = 0, &f = 1; // lost
+B<int> g, h; // lost
+C auto i = 1, j = 2; // lost
+O::T k, l; // lost
+struct S m, o;
+struct D {
+  static int fn();
+  decltype(fn()) p, q; // lost
+  S r, *s; // lost
+};
+typedef S V, *W; // lost
+void body() {
+  S t, u[2]; // lost
+  struct S w, x;
+}
+";
+
+/// Removes the routes of every row, as if the recorder had lost them.
+fn lose_all_routes(refs: &mut kiln_ast::written_refs::WrittenRefs) {
+    for id in refs.iter().map(|(id, _)| id).collect::<Vec<_>>() {
+        refs.clear_routes(id);
+    }
+}
+
+/// WP-6577: a name in a specifier that several declarators share needs its
+/// route set like any other, in its own unit and in the user of a PCH.
+#[test]
+fn a_shared_name_without_routes_is_reported() {
+    let lost: Vec<u32> = (1..)
+        .zip(SHARED.lines())
+        .filter(|(_, line)| line.ends_with("// lost"))
+        .map(|(n, _)| n)
+        .collect();
+    assert_eq!(lost.len(), 11);
+    let own = lines_reported_after(SHARED, |sema| {
+        let refs = &mut sema.ast.written_refs;
+        let shared = |(_, r): &(WrittenRefId, &kiln_ast::written_refs::WrittenRef)| {
+            r.flags & kiln_ast::written_refs::REF_GROUP != 0
+        };
+        assert_eq!(refs.iter().filter(shared).count(), 13);
+        lose_all_routes(refs);
+    });
+    assert_eq!(own, lost);
+    let (carried, ()) = use_pch("wp6577_shared", SHARED, "int after;\n", lose_all_routes, |_| ());
+    assert_eq!(carried, lost);
+}
+
 /// For each named declaration that holds a `Type` row, whether the row is
 /// noted as the name of an elaborated-type-specifier.
 fn elaborated_by_holder(ast: &Ast) -> Vec<(String, bool)> {
