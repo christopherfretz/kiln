@@ -745,6 +745,7 @@ tests/conformance/written_refs/inst-template-head.cpp unrecorded-selection=1
 tests/conformance/written_refs/inst-verify-partial-empty-pack.cpp unrecorded-selection=3
 tests/conformance/written_refs/lambda-param-partial-place.cpp unrecorded-selection=1
 tests/conformance/written_refs/late-charge-selection.cpp unrecorded-selection=4
+tests/conformance/written_refs/member-qualifier-second-use.cpp unswept:spec-replay=1
 tests/conformance/written_refs/member-using-shadow-template.cpp unrecorded-selection=3
 tests/conformance/written_refs/operators-udir-class.cpp unrecorded-selection=1
 tests/conformance/written_refs/partial-arg-closure-key-name.cpp unrecorded-selection=7

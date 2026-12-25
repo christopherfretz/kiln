@@ -211,89 +211,102 @@
 103:34-103:37  member  'get' -> (dependent) q=103:31 in=TwoFunctions::s@103:8 dep-lookup=type-member
 103:34-103:37  member  'get' -> H<char, int>::get@17:8 spec=TwoFunctions<char>::s@103:8
 105:17-105:29  spec-target  'TwoFunctions' -> TwoFunctions@100:27 in=TwoFunctions@105:17
-109:39-109:40  type  'T' -> T@109:17 in=Destroy@109:27
-109:37-109:38  base  'H' -> H@12:36 in=Destroy@109:27 routes=ord(::->H@12:36)
-110:15-110:16  type  'T' -> T@109:17 in=Destroy::X@110:9
-110:13-110:14  template  'H' -> H@12:36 in=Destroy::X@110:9 routes=ord(::->H@12:36)
-111:10-111:17  type  'Destroy' -> Destroy@109:27 in=x@111:19 how=injected
-111:24-111:25  nns  'X' -> Destroy::X@110:9 in=Destroy::s@111:8
-111:27-111:30  expr  'get' -> (dependent) q=111:24 in=Destroy::s@111:8 dep-lookup=type-member
-111:27-111:30  expr  'get' -> H<char, int>::get@17:8 spec=Destroy<char>::s@111:8
-111:34-111:35  expr  'x' -> x@111:19 in=Destroy::s@111:8
-111:36-111:37  type  'X' -> Destroy::X@110:9 in=Destroy::s@111:8
-111:40-111:41  type  'X' -> Destroy::X@110:9 tilde=111:39 in=Destroy::s@111:8
-113:17-113:24  spec-target  'Destroy' -> Destroy@109:27 in=Destroy@113:17
-114:43-114:44  type  'T' -> T@114:17 in=TwoAccesses@114:27
-114:41-114:42  base  'H' -> H@12:36 in=TwoAccesses@114:27 routes=ord(::->H@12:36)
-115:15-115:16  type  'T' -> T@114:17 in=TwoAccesses::X@115:9
-115:13-115:14  template  'H' -> H@12:36 in=TwoAccesses::X@115:9 routes=ord(::->H@12:36)
-116:10-116:21  type  'TwoAccesses' -> TwoAccesses@114:27 in=x@116:23 how=injected
-116:28-116:29  expr  'x' -> x@116:23 in=TwoAccesses::s@116:8
-116:30-116:31  nns  'X' -> TwoAccesses::X@115:9 in=TwoAccesses::s@116:8
-116:33-116:36  member  'get' -> (dependent) q=116:30 in=TwoAccesses::s@116:8 dep-lookup=type-member
-116:33-116:36  member  'get' -> H<char, int>::get@17:8 spec=TwoAccesses<char>::s@116:8
-116:40-116:41  expr  'x' -> x@116:23 in=TwoAccesses::s@116:8
-116:42-116:43  nns  'X' -> TwoAccesses::X@115:9 in=TwoAccesses::s@116:8
-116:45-116:48  member  'get' -> (dependent) q=116:42 in=TwoAccesses::s@116:8 dep-lookup=type-member
-116:45-116:48  member  'get' -> H<char, int>::get@17:8 spec=TwoAccesses<char>::s@116:8
-118:17-118:28  spec-target  'TwoAccesses' -> TwoAccesses@114:27 in=TwoAccesses@118:17
-119:39-119:40  type  'T' -> T@119:17 in=Spelled@119:27
-119:37-119:38  base  'H' -> H@12:36 in=Spelled@119:27 routes=ord(::->H@12:36)
-120:10-120:17  type  'Spelled' -> Spelled@119:27 in=x@120:19 how=injected
-120:26-120:27  type  'T' -> T@119:17 in=Spelled::s@120:8
-120:24-120:25  nns  'H' -> H@12:36 in=Spelled::s@120:8 routes=ord(::->H@12:36)
-120:35-120:38  expr  'get' -> (dependent) q=120:24 in=Spelled::s@120:8 dep-lookup=type-member
-120:35-120:38  expr  'get' -> H<char, int>::get@17:8 spec=Spelled<char>::s@120:8
-120:42-120:43  expr  'x' -> x@120:19 in=Spelled::s@120:8
-120:46-120:47  type  'T' -> T@119:17 in=Spelled::s@120:8
-120:44-120:45  nns  'H' -> H@12:36 in=Spelled::s@120:8 def-only=dependent-base,base=yes:ord(::->H@12:36)
-120:55-120:58  member  'get' -> (dependent) q=120:44 in=Spelled::s@120:8 dep-lookup=type-member
-120:55-120:58  member  'get' -> H<char, int>::get@17:8 spec=Spelled<char>::s@120:8
-122:17-122:24  spec-target  'Spelled' -> Spelled@119:27 in=Spelled@122:17
-123:45-123:46  type  'T' -> T@123:17 in=TemplateAlias@123:27
-123:43-123:44  base  'H' -> H@12:36 in=TemplateAlias@123:27 routes=ord(::->H@12:36)
-124:34-124:35  type  'T' -> T@123:17 in=TemplateAlias::X@124:28
-124:37-124:38  type  'V' -> V@124:19 in=TemplateAlias::X@124:28
-124:32-124:33  template  'H' -> H@12:36 in=TemplateAlias::X@124:28 routes=ord(::->H@12:36)
-125:10-125:23  type  'TemplateAlias' -> TemplateAlias@123:27 in=x@125:25 how=injected
-125:30-125:31  nns  'X' -> TemplateAlias::X@124:28 in=TemplateAlias::s@125:8
-125:38-125:41  expr  'get' -> (dependent) q=125:30 in=TemplateAlias::s@125:8 dep-lookup=type-member
-125:38-125:41  expr  'get' -> H<char, int>::get@17:8 spec=TemplateAlias<char>::s@125:8
-125:45-125:46  expr  'x' -> x@125:25 in=TemplateAlias::s@125:8
-125:56-125:57  nns  'X' -> TemplateAlias::X@124:28 in=TemplateAlias::s@125:8
-125:64-125:67  member  'get' -> (dependent) q=125:56 in=TemplateAlias::s@125:8 dep-lookup=type-member
-125:64-125:67  member  'get' -> H<char, int>::get@17:8 spec=TemplateAlias<char>::s@125:8
-127:17-127:30  spec-target  'TemplateAlias' -> TemplateAlias@123:27 in=TemplateAlias@127:17
-128:38-128:39  type  'T' -> T@128:17 in=Nested@128:27
-128:36-128:37  base  'H' -> H@12:36 in=Nested@128:27 routes=ord(::->H@12:36)
-129:26-129:27  type  'T' -> T@128:17 in=Nested::N::X@129:20
-129:24-129:25  template  'H' -> H@12:36 in=Nested::N::X@129:20 routes=ord(::->H@12:36)
-130:10-130:16  type  'Nested' -> Nested@128:27 in=x@130:18 how=injected
-130:23-130:24  nns  'N' -> Nested::N@129:10 in=Nested::s@130:8
-130:26-130:27  nns  'X' -> (dependent) q=130:23 in=Nested::s@130:8 dep-lookup=type-member
-130:26-130:27  nns  'X' -> Nested<char>::N::X@129:20 spec=Nested<char>::s@130:8
-130:29-130:32  expr  'get' -> (dependent) q=130:26 in=Nested::s@130:8 dep-lookup=type-member
-130:29-130:32  expr  'get' -> H<char, int>::get@17:8 spec=Nested<char>::s@130:8
-130:36-130:37  expr  'x' -> x@130:18 in=Nested::s@130:8
-130:38-130:39  nns  'N' -> Nested::N@129:10 in=Nested::s@130:8
-130:41-130:42  nns  'X' -> (dependent) q=130:38 in=Nested::s@130:8 dep-lookup=type-member
-130:41-130:42  nns  'X' -> Nested<char>::N::X@129:20 spec=Nested<char>::s@130:8
-130:44-130:47  member  'get' -> (dependent) q=130:41 in=Nested::s@130:8 dep-lookup=type-member
-130:44-130:47  member  'get' -> H<char, int>::get@17:8 spec=Nested<char>::s@130:8
-132:17-132:23  spec-target  'Nested' -> Nested@128:27 in=Nested@132:17
+110:39-110:40  type  'T' -> T@110:17 in=Destroy@110:27
+110:37-110:38  base  'H' -> H@12:36 in=Destroy@110:27 routes=ord(::->H@12:36)
+111:15-111:16  type  'T' -> T@110:17 in=Destroy::X@111:9
+111:13-111:14  template  'H' -> H@12:36 in=Destroy::X@111:9 routes=ord(::->H@12:36)
+112:10-112:17  type  'Destroy' -> Destroy@110:27 in=x@112:19 how=injected
+112:24-112:25  nns  'X' -> Destroy::X@111:9 in=Destroy::s@112:8
+112:27-112:30  expr  'get' -> (dependent) q=112:24 in=Destroy::s@112:8 dep-lookup=type-member
+112:27-112:30  expr  'get' -> H<char, int>::get@17:8 spec=Destroy<char>::s@112:8
+112:34-112:35  expr  'x' -> x@112:19 in=Destroy::s@112:8
+112:36-112:37  type  'X' -> Destroy::X@111:9 in=Destroy::s@112:8
+112:40-112:41  type  'X' -> Destroy::X@111:9 tilde=112:39 in=Destroy::s@112:8
+114:17-114:24  spec-target  'Destroy' -> Destroy@110:27 in=Destroy@114:17
+115:43-115:44  type  'T' -> T@115:17 in=TwoAccesses@115:27
+115:41-115:42  base  'H' -> H@12:36 in=TwoAccesses@115:27 routes=ord(::->H@12:36)
+116:15-116:16  type  'T' -> T@115:17 in=TwoAccesses::X@116:9
+116:13-116:14  template  'H' -> H@12:36 in=TwoAccesses::X@116:9 routes=ord(::->H@12:36)
+117:10-117:21  type  'TwoAccesses' -> TwoAccesses@115:27 in=x@117:23 how=injected
+117:28-117:29  expr  'x' -> x@117:23 in=TwoAccesses::s@117:8
+117:30-117:31  nns  'X' -> TwoAccesses::X@116:9 in=TwoAccesses::s@117:8
+117:33-117:36  member  'get' -> (dependent) q=117:30 in=TwoAccesses::s@117:8 dep-lookup=type-member
+117:33-117:36  member  'get' -> H<char, int>::get@17:8 spec=TwoAccesses<char>::s@117:8
+117:40-117:41  expr  'x' -> x@117:23 in=TwoAccesses::s@117:8
+117:42-117:43  nns  'X' -> TwoAccesses::X@116:9 in=TwoAccesses::s@117:8
+117:45-117:48  member  'get' -> (dependent) q=117:42 in=TwoAccesses::s@117:8 dep-lookup=type-member
+117:45-117:48  member  'get' -> H<char, int>::get@17:8 spec=TwoAccesses<char>::s@117:8
+119:17-119:28  spec-target  'TwoAccesses' -> TwoAccesses@115:27 in=TwoAccesses@119:17
+120:39-120:40  type  'T' -> T@120:17 in=Spelled@120:27
+120:37-120:38  base  'H' -> H@12:36 in=Spelled@120:27 routes=ord(::->H@12:36)
+121:10-121:17  type  'Spelled' -> Spelled@120:27 in=x@121:19 how=injected
+121:26-121:27  type  'T' -> T@120:17 in=Spelled::s@121:8
+121:24-121:25  nns  'H' -> H@12:36 in=Spelled::s@121:8 routes=ord(::->H@12:36)
+121:35-121:38  expr  'get' -> (dependent) q=121:24 in=Spelled::s@121:8 dep-lookup=type-member
+121:35-121:38  expr  'get' -> H<char, int>::get@17:8 spec=Spelled<char>::s@121:8
+121:42-121:43  expr  'x' -> x@121:19 in=Spelled::s@121:8
+121:46-121:47  type  'T' -> T@120:17 in=Spelled::s@121:8
+121:44-121:45  nns  'H' -> H@12:36 in=Spelled::s@121:8 def-only=dependent-base,base=yes:ord(::->H@12:36)
+121:55-121:58  member  'get' -> (dependent) q=121:44 in=Spelled::s@121:8 dep-lookup=type-member
+121:55-121:58  member  'get' -> H<char, int>::get@17:8 spec=Spelled<char>::s@121:8
+123:17-123:24  spec-target  'Spelled' -> Spelled@120:27 in=Spelled@123:17
+124:45-124:46  type  'T' -> T@124:17 in=TemplateAlias@124:27
+124:43-124:44  base  'H' -> H@12:36 in=TemplateAlias@124:27 routes=ord(::->H@12:36)
+125:34-125:35  type  'T' -> T@124:17 in=TemplateAlias::X@125:28
+125:37-125:38  type  'V' -> V@125:19 in=TemplateAlias::X@125:28
+125:32-125:33  template  'H' -> H@12:36 in=TemplateAlias::X@125:28 routes=ord(::->H@12:36)
+126:10-126:23  type  'TemplateAlias' -> TemplateAlias@124:27 in=x@126:25 how=injected
+126:30-126:31  nns  'X' -> TemplateAlias::X@125:28 in=TemplateAlias::s@126:8
+126:38-126:41  expr  'get' -> (dependent) q=126:30 in=TemplateAlias::s@126:8 dep-lookup=type-member
+126:38-126:41  expr  'get' -> H<char, int>::get@17:8 spec=TemplateAlias<char>::s@126:8
+126:45-126:46  expr  'x' -> x@126:25 in=TemplateAlias::s@126:8
+126:56-126:57  nns  'X' -> TemplateAlias::X@125:28 in=TemplateAlias::s@126:8
+126:64-126:67  member  'get' -> (dependent) q=126:56 in=TemplateAlias::s@126:8 dep-lookup=type-member
+126:64-126:67  member  'get' -> H<char, int>::get@17:8 spec=TemplateAlias<char>::s@126:8
+128:17-128:30  spec-target  'TemplateAlias' -> TemplateAlias@124:27 in=TemplateAlias@128:17
+129:38-129:39  type  'T' -> T@129:17 in=Nested@129:27
+129:36-129:37  base  'H' -> H@12:36 in=Nested@129:27 routes=ord(::->H@12:36)
+130:26-130:27  type  'T' -> T@129:17 in=Nested::N::X@130:20
+130:24-130:25  template  'H' -> H@12:36 in=Nested::N::X@130:20 routes=ord(::->H@12:36)
+131:10-131:16  type  'Nested' -> Nested@129:27 in=x@131:18 how=injected
+131:23-131:24  nns  'N' -> Nested::N@130:10 in=Nested::s@131:8
+131:26-131:27  nns  'X' -> (dependent) q=131:23 in=Nested::s@131:8 dep-lookup=type-member
+131:26-131:27  nns  'X' -> Nested<char>::N::X@130:20 spec=Nested<char>::s@131:8
+131:29-131:32  expr  'get' -> (dependent) q=131:26 in=Nested::s@131:8 dep-lookup=type-member
+131:29-131:32  expr  'get' -> H<char, int>::get@17:8 spec=Nested<char>::s@131:8
+131:36-131:37  expr  'x' -> x@131:18 in=Nested::s@131:8
+131:38-131:39  nns  'N' -> Nested::N@130:10 in=Nested::s@131:8
+131:41-131:42  nns  'X' -> (dependent) q=131:38 in=Nested::s@131:8 dep-lookup=type-member
+131:41-131:42  nns  'X' -> Nested<char>::N::X@130:20 spec=Nested<char>::s@131:8
+131:44-131:47  member  'get' -> (dependent) q=131:41 in=Nested::s@131:8 dep-lookup=type-member
+131:44-131:47  member  'get' -> H<char, int>::get@17:8 spec=Nested<char>::s@131:8
+133:17-133:23  spec-target  'Nested' -> Nested@129:27 in=Nested@133:17
+135:10-135:11  type  'T' -> T@134:17 in=y@135:13
+135:18-135:19  expr  'y' -> y@135:13 in=Dependent::s@135:8
+135:21-135:22  nns  'X' -> (dependent) in=Dependent::s@135:8
+135:21-135:22  nns  'X' -> Dot<char>::X@24:9 spec=Dependent<Dot<char>>::s@135:8
+135:24-135:27  member  'get' -> (dependent) q=135:21 in=Dependent::s@135:8
+135:24-135:27  member  'get' -> H<char, int>::get@17:8 spec=Dependent<Dot<char>>::s@135:8
+135:31-135:32  expr  'y' -> y@135:13 in=Dependent::s@135:8
+135:34-135:35  nns  'X' -> (dependent) in=Dependent::s@135:8
+135:34-135:35  nns  'X' -> Dot<char>::X@24:9 spec=Dependent<Dot<char>>::s@135:8
+135:37-135:40  member  'get' -> (dependent) q=135:34 in=Dependent::s@135:8
+135:37-135:40  member  'get' -> H<char, int>::get@17:8 spec=Dependent<Dot<char>>::s@135:8
+137:27-137:30  template  'Dot' -> Dot@23:27 in=Dependent@137:17 routes=ord(::->Dot@23:27)
+137:17-137:26  spec-target  'Dependent' -> Dependent@134:27 in=Dependent@137:17
 keys  key=alias:Alias@76:26<char> rows=0 unaccounted=0 cert=1
 keys  key=alias:Alias@76:26<char> place=unplaced reason=class-definition
 keys  key=alias:Alias@76:26<char> root[0]=H<char, int>
-keys  key=alias:TemplateAlias<char>::X@124:28<int> rows=0 unaccounted=0 cert=1
-keys  key=alias:TemplateAlias<char>::X@124:28<int> place=unplaced reason=unswept:spec-replay
-keys  key=alias:TemplateAlias<char>::X@124:28<int> root[0]=H<char, int>
+keys  key=alias:TemplateAlias<char>::X@125:28<int> rows=0 unaccounted=0 cert=1
+keys  key=alias:TemplateAlias<char>::X@125:28<int> place=unplaced reason=unswept:spec-replay
+keys  key=alias:TemplateAlias<char>::X@125:28<int> root[0]=H<char, int>
 keys  key=partial:H@13:27<char, int> rows=0 unaccounted=0 cert=1
 keys  key=partial:H@13:27<char, int> place=spec-entry:base@100:42 in=TwoFunctions<char>@105:17
-keys  key=partial:H@13:27<char, int> place=spec-entry:base@109:37 in=Destroy<char>@113:17
-keys  key=partial:H@13:27<char, int> place=spec-entry:base@114:41 in=TwoAccesses<char>@118:17
-keys  key=partial:H@13:27<char, int> place=spec-entry:base@119:37 in=Spelled<char>@122:17
-keys  key=partial:H@13:27<char, int> place=spec-entry:base@123:43 in=TemplateAlias<char>@127:17
-keys  key=partial:H@13:27<char, int> place=spec-entry:base@128:36 in=Nested<char>@132:17
+keys  key=partial:H@13:27<char, int> place=spec-entry:base@110:37 in=Destroy<char>@114:17
+keys  key=partial:H@13:27<char, int> place=spec-entry:base@115:41 in=TwoAccesses<char>@119:17
+keys  key=partial:H@13:27<char, int> place=spec-entry:base@120:37 in=Spelled<char>@123:17
+keys  key=partial:H@13:27<char, int> place=spec-entry:base@124:43 in=TemplateAlias<char>@128:17
+keys  key=partial:H@13:27<char, int> place=spec-entry:base@129:36 in=Nested<char>@133:17
 keys  key=partial:H@13:27<char, int> place=spec-entry:base@23:33 in=Dot<char>@27:17
 keys  key=partial:H@13:27<char, int> place=spec-entry:base@28:35 in=Arrow<char>@32:17
 keys  key=partial:H@13:27<char, int> place=spec-entry:base@33:35 in=Field<char>@37:17
@@ -310,15 +323,15 @@ keys  key=partial:H@13:27<char, int> place=spec-entry:base@90:35 in=After<char>@
 keys  key=partial:H@13:27<char, int> place=spec-entry:base@95:35 in=Three<char>@99:17
 keys  key=partial:H@13:27<char, int> place=spec-entry:nns@102:14 in=TwoFunctions<char>::r@102:8
 keys  key=partial:H@13:27<char, int> place=spec-entry:nns@103:31 in=TwoFunctions<char>::s@103:8
-keys  key=partial:H@13:27<char, int> place=spec-entry:nns@111:24 in=Destroy<char>::s@111:8
-keys  key=partial:H@13:27<char, int> place=spec-entry:nns@116:30 in=TwoAccesses<char>::s@116:8
-keys  key=partial:H@13:27<char, int> place=spec-entry:nns@116:42 in=TwoAccesses<char>::s@116:8
-keys  key=partial:H@13:27<char, int> place=spec-entry:nns@120:24 in=Spelled<char>::s@120:8
-keys  key=partial:H@13:27<char, int> place=spec-entry:nns@120:44 in=Spelled<char>::s@120:8
-keys  key=partial:H@13:27<char, int> place=spec-entry:nns@125:30 in=TemplateAlias<char>::s@125:8
-keys  key=partial:H@13:27<char, int> place=spec-entry:nns@125:56 in=TemplateAlias<char>::s@125:8
-keys  key=partial:H@13:27<char, int> place=spec-entry:nns@130:26 in=Nested<char>::s@130:8
-keys  key=partial:H@13:27<char, int> place=spec-entry:nns@130:41 in=Nested<char>::s@130:8
+keys  key=partial:H@13:27<char, int> place=spec-entry:nns@112:24 in=Destroy<char>::s@112:8
+keys  key=partial:H@13:27<char, int> place=spec-entry:nns@117:30 in=TwoAccesses<char>::s@117:8
+keys  key=partial:H@13:27<char, int> place=spec-entry:nns@117:42 in=TwoAccesses<char>::s@117:8
+keys  key=partial:H@13:27<char, int> place=spec-entry:nns@121:24 in=Spelled<char>::s@121:8
+keys  key=partial:H@13:27<char, int> place=spec-entry:nns@121:44 in=Spelled<char>::s@121:8
+keys  key=partial:H@13:27<char, int> place=spec-entry:nns@126:30 in=TemplateAlias<char>::s@126:8
+keys  key=partial:H@13:27<char, int> place=spec-entry:nns@126:56 in=TemplateAlias<char>::s@126:8
+keys  key=partial:H@13:27<char, int> place=spec-entry:nns@131:26 in=Nested<char>::s@131:8
+keys  key=partial:H@13:27<char, int> place=spec-entry:nns@131:41 in=Nested<char>::s@131:8
 keys  key=partial:H@13:27<char, int> place=spec-entry:nns@25:20 in=Dot<char>::s@25:8
 keys  key=partial:H@13:27<char, int> place=spec-entry:nns@25:32 in=Dot<char>::s@25:8
 keys  key=partial:H@13:27<char, int> place=spec-entry:nns@30:22 in=Arrow<char>::s@30:8

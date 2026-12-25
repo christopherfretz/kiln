@@ -105,7 +105,8 @@ template <class T> struct TwoFunctions : H<T, int> {
 template struct TwoFunctions<char>;
 
 // These were right before: a destructor name, two accesses and no other use,
-// the class written out, an alias template, and a second component.
+// the class written out, an alias template, a second component, and a
+// dependent object (no place at `X`: nothing is linked there).
 template <class T> struct Destroy : H<T, int> {
   using X = H<T, int>;
   void s(Destroy &x) { X::get(); x.X::~X(); }
@@ -130,3 +131,7 @@ template <class T> struct Nested : H<T, int> {
   void s(Nested &x) { N::X::get(); x.N::X::get(); }
 };
 template struct Nested<char>;
+template <class T> struct Dependent {
+  void s(T *y) { y->X::get(); y->X::get(); }
+};
+template struct Dependent<Dot<char>>;

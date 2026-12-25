@@ -24065,10 +24065,14 @@ special-member, type-trait, and partial-specialization match attempts:
     `Loc` without reading from any row. A dependent component's own token is
     also in the written-occurrence table (`Templates::written_locs`), from which
     a member access's performer reads its head: the occurrence nearest to the
-    access. So every route that builds a component notes it, also the one for a
-    first component found in the object's class (`x.X::get()`,
+    access. So every route whose component a performer reads notes it, also the
+    one for a first component found in the object's class (`x.X::get()`,
     `Sema::member_qualifier_first`; WP-6280). Without that note the head was
-    that of the nearest other use of `X`. For dependent operator entries
+    that of the nearest other use of `X`. A first component of a dependent
+    object's qualifier that is found nowhere (`y->X::get()`, an
+    `Nns::Identifier` without a prefix) is not noted: the instantiation looks it
+    up in the object's class and links no attempt there, so nothing reads its
+    head. For dependent operator entries
     (`PatternNode::Oper(e, slot)`), `push_written_dependent_oper` records the
     written operator token's start location in `pattern_heads` at parse time
     (including dependent calls, subscripts, `->`, unary/binary operators, and

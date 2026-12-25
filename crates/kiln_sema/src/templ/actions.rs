@@ -597,6 +597,9 @@ impl Sema<'_, '_> {
         {
             return None;
         }
+        // No `note_written_loc`: the instantiation looks `name` up in the
+        // object's class (`Substituter::member_nns`) and gives the component no
+        // performer, so nothing reads its head (spec/ast.md §18.14.12).
         let n = self.ast.types.nns(Nns::Identifier { prefix: None, name });
         Some(Ok((self.decltype_scope_marker(), n)))
     }
