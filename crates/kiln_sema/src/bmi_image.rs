@@ -366,7 +366,10 @@ use locs::{FileRec, LocTable, SlocRec};
 /// `refs`.
 /// Version 289 (WP-6249) carries the failed requirements that a key's
 /// skipped places stand behind (§18.14.15).
-pub const IMAGE_VERSION: u32 = 289;
+/// Version 290 (WP-5560) carries the entries of `^^` operands and their
+/// marks (`reflect_operands`, after `pseudo_dtors`) in `refs`. An older
+/// image has neither: its importer would read a name after `^^` as absent.
+pub const IMAGE_VERSION: u32 = 290;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

@@ -1680,13 +1680,12 @@ fn keys_can_cover_only_a_matching_miss() {
     }
 }
 
-/// The rule of [`compare_keys_dump`] for a failed name without an entry, on
-/// the compiler's own dumps (spec/ast.md §18.14.8, WP-5613). The first
-/// program has one such name. The second has two, each in a requirement of
-/// its own, and its key counts them once: the rule refuses it, which is its
-/// known limit.
+/// The rule of [`compare_keys_dump`] on the compiler's own dumps (spec/ast.md
+/// §18.14.8): one reflected name that fails in a requirement, and two, each in
+/// a requirement of its own. The key has a row for each (WP-5560) and one miss
+/// for the value of the requires-expressions, so the rule accepts both.
 #[test]
-fn a_failed_key_counts_names_that_fail_in_requirements_once() {
+fn a_failed_key_has_a_row_for_each_reflected_name_that_fails() {
     let dir = scratch("keys-count-once");
     let program = |bound: &str| {
         format!(
@@ -1712,16 +1711,8 @@ fn a_failed_key_counts_names_that_fail_in_requirements_once() {
             let lines = |dump: &str| dump.lines().filter(|l| l.starts_with("spec-miss  ")).count();
             assert_eq!((lines(&off), lines(&on)), (misses, 0), "{level}:\n{off}\n{on}");
             assert_eq!(failed_key_misses(&on, "P@3:27"), 1, "{level}:\n{on}");
-            let answer = compare_keys_dump(&off, &on);
-            if misses == 1 {
-                assert_eq!(answer, Ok(()), "{level}");
-            } else {
-                let why = answer.unwrap_err();
-                assert!(
-                    why.contains("a key can count several names that fail in requirements once"),
-                    "{level}: {why}"
-                );
-            }
+            assert_eq!(on.matches(" -> (unresolved) key=partial:P@3:27<").count(), misses);
+            assert_eq!(compare_keys_dump(&off, &on), Ok(()), "{level}");
         }
     }
 }

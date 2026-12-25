@@ -173,8 +173,9 @@ fn all_text(fe: &FrontEnd<'_, '_>) -> String {
 /// name (+82, +1180, +960, and +82 bytes in `refs.lines`; 82 is the empty
 /// table), WP-6214's `judged_checks` map on `SubstTable`, empty on all
 /// four (+27 bytes in `refs.lines` on each), WP-5689's `elaborated_tags`
-/// list, empty on all four (+25 bytes in `refs.lines` on each), and WP-6249's
-/// empty `skip_stops` table (+24 bytes on all four).
+/// list, empty on all four (+25 bytes in `refs.lines` on each), WP-6249's
+/// empty `skip_stops` table (+24 bytes on all four), and WP-5560's
+/// `reflect_operands` field, empty here (+26 bytes on all four units).
 /// `KILN_CUT_ROWS_BLESS=1` rewrites the file. The target is pinned: the
 /// tables' debug text holds
 /// declaration ids, which follow the target's predeclared entities, so the

@@ -467,6 +467,9 @@ pub(super) struct RefsRec {
     /// strictly sorted by `expr`): `component` is an entry or [`Q_SPEC`],
     /// `name` an entry or [`NONE`] (spec/ast.md §18.11.1, WP-5579).
     pseudo_dtors: Vec<[u32; 3]>,
+    /// The entries that name the operand of a `^^`, strictly ascending
+    /// (spec/ast.md §18.4.1, WP-5560).
+    reflect_operands: Vec<u32>,
     /// Dependent range-for ordinary lookup routes (`[stmt_word, cand_word, route_set_idx]`,
     /// sorted; spec/ast.md §18.15.2, WP-4786).
     stmt_ord_routes: Vec<[u32; 3]>,
@@ -1290,6 +1293,26 @@ impl Writer<'_, '_, '_> {
         }
     }
 
+    /// The template argument lists, cut to the entries the section has.
+    fn ref_arg_lists(&self, map: &[u32], out: &mut RefsRec) {
+        for &(head, lo, hi) in self.s.ast.written_refs.arg_lists() {
+            let mut img_lo = NONE;
+            let mut img_hi = 0u32;
+            for &mapped in &map[lo as usize..hi as usize] {
+                if mapped != NONE {
+                    if img_lo == NONE {
+                        img_lo = mapped;
+                    }
+                    img_hi = mapped + 1;
+                }
+            }
+            if img_lo != NONE && img_lo < img_hi {
+                let h = self.ref_loc(head).unwrap_or(NONE);
+                out.arg_lists.push([h, img_lo, img_hi]);
+            }
+        }
+    }
+
     /// The section (after every other: its declarations are records
     /// already written, its expressions those of bodies already walked).
     #[allow(clippy::too_many_lines, reason = "one step per list of the section, in order")]
@@ -1372,22 +1395,9 @@ impl Writer<'_, '_, '_> {
         let elaborated = t.elaborated_tags().iter().map(|id| map[id.index()]);
         out.elaborated_tags = elaborated.filter(|&entry| entry != NONE).collect();
         self.ref_pseudo_dtors(&map, &mut out)?;
-        for &(head, lo, hi) in t.arg_lists() {
-            let mut img_lo = NONE;
-            let mut img_hi = 0u32;
-            for &mapped in &map[lo as usize..hi as usize] {
-                if mapped != NONE {
-                    if img_lo == NONE {
-                        img_lo = mapped;
-                    }
-                    img_hi = mapped + 1;
-                }
-            }
-            if img_lo != NONE && img_lo < img_hi {
-                let h = self.ref_loc(head).unwrap_or(NONE);
-                out.arg_lists.push([h, img_lo, img_hi]);
-            }
-        }
+        out.reflect_operands
+            .extend(t.reflect_operands().iter().map(|id| map[id.index()]).filter(|&id| id != NONE));
+        self.ref_arg_lists(&map, &mut out);
         self.ref_inst_caller_events(&mut out);
         let tl_map = self.ref_token_less(&mut memos, &mut out)?;
         self.ref_ordinary_candidates(&map, &tl_map, &mut memos, &mut out);
@@ -3191,6 +3201,10 @@ fn encode_refs_tail(b: &mut Wr, t: &RefsRec) {
         b.u32(component);
         b.u32(name);
     }
+    b.len(t.reflect_operands.len());
+    for &id in &t.reflect_operands {
+        b.u32(id);
+    }
     b.len(t.stmt_ord_routes.len());
     for &[stmt, cand, rs] in &t.stmt_ord_routes {
         b.u32(stmt);
@@ -3909,6 +3923,9 @@ fn decode_refs_tail(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
     }
     for _ in 0..r.count(PSEUDO_DTOR_BYTES)? {
         t.pseudo_dtors.push([r.u32()?, r.u32()?, r.u32()?]);
+    }
+    for _ in 0..r.count(size_of::<u32>())? {
+        t.reflect_operands.push(r.u32()?);
     }
     for _ in 0..r.count(STMT_ORD_ROUTE_BYTES)? {
         t.stmt_ord_routes.push([r.u32()?, r.u32()?, r.u32()?]);
@@ -4654,6 +4671,13 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
                 .is_some_and(|e| e.role == RefRole::Type as u8 && e.words[8] == NONE)
         });
     let ok_pseudo_dtors = pseudo_dtors_ok(img, t, has_tilde);
+    let ok_reflect_operands = t.reflect_operands.windows(2).all(|w| w[0] < w[1])
+        && t.reflect_operands.iter().all(|&id| {
+            t.entries
+                .get(id as usize)
+                .and_then(|e| RefRole::from_u8(e.role))
+                .is_some_and(RefRole::names_reflect_operand)
+        });
     let place_produced: u8 = 0x80;
     let ok_place_attempts = (t.keys_on || t.place_attempts.is_empty())
         && t.place_attempts.windows(2).all(|w| {
@@ -4820,6 +4844,7 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
         && ok_dtor_companions
         && ok_elaborated_tags
         && ok_pseudo_dtors
+        && ok_reflect_operands
         && ok_place_attempts
         && ok_deduction_inputs
         && ok_place_incomplete
@@ -5573,6 +5598,9 @@ impl Sema<'_, '_> {
             };
             let name = (name != NONE).then(|| pushed[name as usize]);
             self.ast.written_refs.note_pseudo_dtor_link(cx.built.expr(expr), qualifier, name);
+        }
+        for &id in &t.reflect_operands {
+            self.ast.written_refs.set_reflect_operand(pushed[id as usize]);
         }
         self.image_found(t, &pushed, &dec, &mut found_ids);
         self.image_search(t, &pushed, &spec_ids, (&dec, &set, &route_ids), &mut found_ids);
@@ -8151,6 +8179,29 @@ mod tests {
             let t = RefsRec { def_only: vec![rec], ..RefsRec::default() };
             s.image_def_only(&t, &[id], &|w| (w == LEX_TU).then_some(tu));
             assert_eq!(s.ast.written_refs.def_only_routes(id), Some(&set));
+        }
+    }
+
+    #[test]
+    fn reflect_operands_round_trip_and_validate() {
+        let mut img = with_table();
+        let t = table(&mut img);
+        t.entries[1].role = RefRole::Nns as u8;
+        t.entries[2].role = RefRole::Type as u8;
+        t.entries[3].role = RefRole::Member as u8;
+        t.reflect_operands = vec![1, 2];
+        assert_eq!(decode(&encode(&img)).as_ref(), Ok(&img));
+        for (why, marks) in [
+            ("out of order", vec![2, 1]),
+            ("twice", vec![1, 1]),
+            ("out of range", vec![1, 4]),
+            ("role", vec![3]),
+        ] {
+            let mut bad = img.clone();
+            table(&mut bad).reflect_operands = marks;
+            let bytes = encode(&bad);
+            assert!(decode(&bytes).is_err(), "expected BMI rejection for: {why}");
+            assert!(decode_with(&bytes, false).is_ok());
         }
     }
 

@@ -565,7 +565,9 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// elaborated-type-specifier (`WrittenRefsSection::elaborated_tags`).
 /// Version 400 (WP-6249) carries the failed requirements that a key's
 /// skipped places stand behind (`WrittenRefsSection::subst_skip_stops`).
-pub(crate) const FORMAT_VERSION: u32 = 400;
+/// Version 401 (WP-5560) carries the marks of the entries that name a
+/// `^^` operand (`WrittenRefsSection::reflect_operands`).
+pub(crate) const FORMAT_VERSION: u32 = 401;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
@@ -828,10 +830,9 @@ const REJECTED_SUBSTITUTIONS: &str = "written-reference rejected substitutions";
 const REJECTED_SUBSTITUTION_POLICY: &str = "2";
 
 /// The producer's policy for names that have no entry in the
-/// written-reference table: `1` (WP-5613) a `spec-miss` at each
-/// reflect-expression's name a specialization resolves, with and without
-/// keys, and the miss counted in the keys of the attempts that meet a name
-/// without a row.
+/// written-reference table: `1` (WP-5613) the miss counted in the keys of
+/// the attempts that meet a name without a row. The names of
+/// reflect-expressions have rows since WP-5560 (`FORMAT_VERSION` 401).
 const WRITTEN_MISSES: &str = "written-reference misses";
 const WRITTEN_MISSES_POLICY: &str = "1";
 

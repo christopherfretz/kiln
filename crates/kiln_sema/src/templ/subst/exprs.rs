@@ -22,6 +22,7 @@ use crate::class::{ObjectClassQualifier, PatternObject};
 use crate::expr::CastStyle;
 use crate::init::{InitItem, InitList, InitValue, Initializer};
 use crate::templ::args::ArgLookup;
+use crate::written_refs::Target;
 
 /// Outcome of expanding a `CXXDependentScopeMemberExpr`'s definition-time
 /// found set (`TemplateTables::dependent_member_found`, WP-4869 / WP-4920).
@@ -1466,8 +1467,12 @@ impl Substituter<'_, '_, '_> {
             // template template parameter its argument.
             ExprKind::CXXReflectExpr => {
                 let before = self.sema.active_attempt_evidence_mark();
+                let mut accounted = false;
                 let r = match ex(self).reflect_operand(e) {
                     Reflectee::Type(q) => {
+                        // A type's failure is its own sites' to account, as
+                        // in any other type-id.
+                        accounted = true;
                         let q = self.expansion_dealias(q);
                         let q = self.written_expr_ty(q, e, loc);
                         q.map(|q| self.sema.act_on_reflect_type_substituted(q, loc, end))
@@ -1486,33 +1491,29 @@ impl Substituter<'_, '_, '_> {
                     }
                     Reflectee::Template(n) => self.template_name(n, loc).map(|n| {
                         let n = self.sema.ast.types.canonical_template_name(n);
+                        // `^^TT` reads the argument's declaration, as `^^C`
+                        // written in its place does.
+                        if let Some(d) = self.sema.ast.types.template_decl(n) {
+                            self.sema.probe_reflect_operand(Target::Decl(d, None));
+                        }
                         self.sema.make_reflect_expr(Reflectee::Template(n), loc, end)
                     }),
-                    _ => self.reflect_dependent_name(e, loc, end),
+                    _ => {
+                        // So is the failure of a template-id found in the
+                        // pattern, as for the same one without `^^`.
+                        accounted = ex(self).reflect_dependent_name(e).is_some_and(|x| {
+                            ex(self).get(x).kind() == ExprKind::UnresolvedLookupExpr
+                        });
+                        self.reflect_dependent_name(e, loc, end)
+                    }
                 };
-                // The name of a dependent operand (`size` of `^^T::size`)
-                // has no entry in the written-reference table.
-                let exprs = &self.sema.ast.exprs;
-                let name = |x| exprs.reflect_dependent_name(x).map(|d| exprs.get(d).loc());
-                let unrowed = name(e);
                 if r.is_err() || r.is_ok_and(|x| self.sema.is_err_expr(x)) {
-                    self.poison_req_only_key();
+                    // The key's header prints the operand as `...`: other
+                    // attempts can share it, so this one commits none.
                     if self.pack.found.is_none() {
                         self.sema.note_failed_reflection();
                     }
-                    // Else the operand recorded the lookup that failed
-                    // (`type` of `^^typename T::type`).
-                    if !self.sema.active_attempt_has_new_evidence(before) {
-                        self.miss_attempt_key(unrowed.unwrap_or(loc));
-                    }
-                } else if let Some(at) = unrowed
-                    && r.is_ok_and(|x| {
-                        exprs.get(x).kind() != ExprKind::CXXReflectExpr || name(x).is_none()
-                    })
-                {
-                    // Resolved now: a miss, as no row can say to what
-                    // (spec/ast.md §18.9.4 "Misses").
-                    self.sema.note_reflected_name_miss(at);
+                    self.account_reflect_failure(before, accounted, loc);
                 }
                 r
             }
@@ -3018,29 +3019,133 @@ impl Substituter<'_, '_, '_> {
             let x = crate::templ::actions::TemplateIdRef::Overload(x);
             return Ok(self.sema.act_on_reflect_template_id(x, name_loc, loc, end));
         }
-        let Some(nns) = NnsId::try_new(self.sema.ast.exprs.get(e).a()) else {
+        let errors = self.sema.written_spec_errors();
+        let carry_mark = if errors.is_some() {
+            self.sema.attempt_carry_mark()
+        } else {
+            crate::written_specs::CarryLookupMark::default()
+        };
+        let res = self.reflect_dependent_scope_name(e, loc, end);
+        if let Some(errors) = errors {
+            let kept = if let Ok((r, target, nns)) = res {
+                self.sema.note_written_spec_reflect(e, r, target, Some(nns), carry_mark)
+            } else {
+                self.sema.note_written_spec_failed(e, errors);
+                false
+            };
+            self.sema.finish_carry_node(carry_mark, kept);
+        }
+        res.map(|(r, _, _)| r)
+    }
+
+    /// The `^^` operand at `loc` failed to substitute; `before` marks the
+    /// failure evidence of the attempt scope until then. An attempt commits
+    /// its key as `Failed` with what the operand recorded, like any other
+    /// failed name (spec/ast.md §18.14.12). One that recorded nothing
+    /// charges a miss, unless its parts account for themselves
+    /// (`accounted`). Outside an attempt the scope is poisoned.
+    #[inline(never)]
+    fn account_reflect_failure(
+        &mut self,
+        before: Option<(crate::written_keys::KeyScopeId, u32, usize, u16, bool)>,
+        accounted: bool,
+        loc: Loc,
+    ) {
+        if before.is_none() || !self.sema.inst.stack.is_sfinae() {
+            self.poison_req_key();
+        } else if !accounted
+            && self.pack.found.is_none()
+            && !self.sema.active_attempt_has_new_evidence(before)
+        {
+            self.sema.note_failed_sfinae_lookup_miss(loc);
+        }
+    }
+
+    /// The operand `e` of a `^^` failed after its qualifier `nns` was
+    /// substituted and before its name was looked up: its attempt's rows
+    /// for the qualifier (as [`Self::subst_dependent_scope_decl_ref_expr`]
+    /// records them).
+    fn note_reflect_prefix_failed(&mut self, e: ExprId, nns: NnsId) {
+        if self.pack.found.is_none() {
+            let node = kiln_ast::written_refs::PatternNode::Expr(e);
+            self.sema.note_written_spec_nns_failed(node, None, Some(nns), false, None);
+        }
+    }
+
+    /// The name of the `^^` operand `e` does not resolve in its substituted
+    /// qualifier `nns`; `found` is an unusable declaration lookup reached.
+    fn note_reflect_name_failed(&mut self, e: ExprId, nns: NnsId, found: Option<DeclId>) {
+        if self.pack.found.is_none() {
+            self.sema.note_written_spec_expr_unresolved(e, Some(nns), found);
+        }
+    }
+
+    /// The class or namespace the substituted qualifier `nns` of the `^^`
+    /// operand `e` names, completed for the qualifier component `head`.
+    fn reflect_operand_context(
+        &mut self,
+        e: ExprId,
+        nns: NnsId,
+        head: Loc,
+        (begin, name_loc): (Loc, Loc),
+    ) -> SubstResult<DeclId> {
+        let node = kiln_ast::written_refs::PatternNode::Expr(e);
+        let place = self.sema.pattern_qualifier_performer(node, head, name_loc);
+        let r = self.nns_context_with_place(nns, begin, place);
+        if r.is_err() {
+            self.note_reflect_name_failed(e, nns, None);
+        }
+        r
+    }
+
+    /// The reflection the dependent qualified operand `e` (a
+    /// `DependentScopeDeclRefExpr`) of a `^^` gives once substituted, what
+    /// its last name names, and its substituted qualifier. Rows, places and
+    /// failures are recorded as for the same name without `^^`
+    /// ([`Self::subst_dependent_scope_decl_ref_expr`]).
+    fn reflect_dependent_scope_name(
+        &mut self,
+        e: ExprId,
+        loc: Loc,
+        end: Loc,
+    ) -> SubstResult<(ExprId, Target, NnsId)> {
+        let Some(orig_nns) = NnsId::try_new(self.sema.ast.exprs.get(e).a()) else {
             return Err(SubstFail);
         };
+        let node = kiln_ast::written_refs::PatternNode::Expr(e);
         let name = self.sema.ast.dependent_scope_ref_name(e);
         let name_loc = self.sema.ast.exprs.get(e).loc();
         let begin = self.sema.ast.templates.expr_begin.get(e).copied().unwrap_or(name_loc);
         let template_kw = self.sema.ast.templates.template_kw.get(e).copied();
         let targs = self.sema.ast.templates.expr_targs.get(e).copied();
-        let nns = self.written_expr_scope(e, begin, |s| s.nns(nns, begin))?;
+        let saved_nns = self.take_failed_nns();
+        let nns = match self
+            .with_nns_entry(node, |s| s.written_expr_scope(e, begin, |s| s.nns(orig_nns, begin)))
+        {
+            Ok(nns) => {
+                self.failed_nns = saved_nns;
+                nns
+            }
+            Err(err) => {
+                self.flush_failed_nns(node, saved_nns);
+                return Err(err);
+            }
+        };
         // A destructor name keeps its (substituted) type to check against
         // the class the qualifier names.
-        let (name, destroyed, conv_written) =
-            if let DeclNameView::Destructor(t) = self.sema.ast.names.view(name) {
-                let t = self.ty(QualType::unqual(t), name_loc)?;
+        let parts = if let DeclNameView::Destructor(t) = self.sema.ast.names.view(name) {
+            self.ty(QualType::unqual(t), name_loc).map(|t| {
                 let canon = self.sema.ast.types.canonical(t).ty();
                 (self.sema.ast.names.destructor(canon), Some(t), None)
-            } else {
-                let (name, conv_written) = self.expr_member_name(e, name, name_loc)?;
-                (name, None, conv_written)
-            };
+            })
+        } else {
+            self.expr_member_name(e, name, name_loc).map(|(name, conv)| (name, None, conv))
+        };
+        let (name, destroyed, conv_written) =
+            parts.inspect_err(|_| self.note_reflect_prefix_failed(e, nns))?;
         if self.nns_still_dependent(nns) {
             let targs = match targs {
-                Some(l) => Some(self.args(l, loc)?),
+                Some(l) => Some(self.reflect_operand_args(e, nns, l, loc)?),
                 None => None,
             };
             let r = self.sema.act_on_reflect_dependent(
@@ -3048,6 +3153,7 @@ impl Substituter<'_, '_, '_> {
                 name,
                 targs,
                 template_kw,
+                None,
                 name_loc,
                 loc,
                 end,
@@ -3055,61 +3161,108 @@ impl Substituter<'_, '_, '_> {
             if let Some(w) = conv_written {
                 self.sema.note_conv_written_type(r, w);
             }
-            return Ok(r);
+            return Ok((r, self.sema.reflect_dependent_target(r), nns));
         }
+        let nns_loc = self.written(crate::templ::written::WrittenKey::Nns(orig_nns), begin);
+        let head = self.nns_component_head(orig_nns, nns_loc);
         // `^^T::template m<args>` ([temp.names]/5): the member template's
         // specialization, as `^^C::m<args>` reflects it.
         if let Some(l) = targs {
-            let Some(id) = name.as_ident() else {
-                // `^^T::template operator()<int>`, `^^T::template
-                // operator""_x<'1'>`: an operator- or literal-operator-id
-                // template-id ([temp.names]/1) in the substituted class.
-                let ctx = self.nns_context(nns, begin)?;
-                let l = self.args(l, loc)?;
-                let args = self.sema.ast.types.args(l).to_vec();
-                let x =
-                    self.sema.act_on_operator_template_id(name, &args, name_loc, Some(ctx), false);
-                self.sema.set_template_id_begin(x, begin, name_loc);
-                self.sema.set_template_id_qualifier(x, nns);
-                let res = crate::templ::actions::TemplateIdRef::Overload(x);
-                let r = self.sema.act_on_reflect_template_id(res, name_loc, loc, end);
-                return Ok(self
-                    .sema
-                    .check_reflect_dependent_kind(r, ctx, name, true, name_loc, loc));
-            };
-            let t = self.member_template_named(nns, id, name_loc)?;
-            let l = self.args(l, loc)?;
-            let args = self.sema.ast.types.args(l).to_vec();
-            let tn = self.sema.template_name_for(t);
-            let mut res =
-                self.sema.act_template_id(tn, &args, name_loc, name_loc).map_err(|()| SubstFail)?;
-            if let crate::templ::actions::TemplateIdRef::Overload(x) = res {
-                let ctx = self.nns_context(nns, begin)?;
-                let x = self.sema.widen_function_template_id(x, id, Some(ctx));
-                self.sema.set_template_id_begin(x, begin, name_loc);
-                self.sema.set_template_id_qualifier(x, nns);
-                res = crate::templ::actions::TemplateIdRef::Overload(x);
-            }
-            let ctx = self.nns_context(nns, begin)?;
-            let r = self.sema.act_on_reflect_template_id(res, name_loc, loc, end);
-            return Ok(self.sema.check_reflect_dependent_kind(r, ctx, name, true, name_loc, loc));
+            let at = (begin, name_loc, loc);
+            let (res, ctx) = self.reflect_member_template_id(e, (nns, head), name, l, at)?;
+            let (r, target) = self.sema.reflect_template_id(res, name_loc, loc, end);
+            let r = self.sema.check_reflect_dependent_kind(r, ctx, name, true, name_loc, loc);
+            return Ok((r, target, nns));
         }
-        let ctx = self.nns_context(nns, begin)?;
+        let ctx = self.reflect_operand_context(e, nns, head, (begin, name_loc))?;
         if let Some(t) = destroyed {
             let class = self.sema.ast.types.as_record(t);
             if class.map(|c| self.sema.ast.first(c)) != Some(self.sema.ast.first(ctx)) {
-                return Ok(self.sema.reflect_bad_operand(name_loc, loc));
+                let r = self.sema.reflect_bad_operand(name_loc, loc);
+                return Ok((r, Target::Unresolved, nns));
             }
-            return Ok(self.sema.reflect_destructor_of(ctx, name_loc, loc, end));
+            let (r, target) = self.sema.reflect_destructor_of(ctx, name_loc, loc, end);
+            return Ok((r, target, nns));
         }
         let q = crate::using::Qualifier { ctx, nns, loc: begin };
-        let r = self.sema.act_on_reflect_dn(Some(q), name, name_loc, loc, end);
+        let (r, target, _) = self.sema.reflect_dn(Some(q), name, None, name_loc, loc, end);
         let template_kw = template_kw.is_some();
         let r = self.sema.check_reflect_dependent_kind(r, ctx, name, template_kw, name_loc, loc);
         if let Some(w) = conv_written {
             self.sema.note_conv_written_type(r, w);
         }
-        Ok(r)
+        Ok((r, target, nns))
+    }
+
+    /// The template arguments `l` of the `^^` operand `e`, substituted.
+    fn reflect_operand_args(
+        &mut self,
+        e: ExprId,
+        nns: NnsId,
+        l: ArgListId,
+        loc: Loc,
+    ) -> SubstResult<ArgListId> {
+        self.args(l, loc).inspect_err(|_| self.note_reflect_prefix_failed(e, nns))
+    }
+
+    /// The template-id `T::template m<l>` (`e`, its name `name` substituted)
+    /// that a `^^` operand names in the class or namespace its substituted
+    /// qualifier `nns` names (returned too): a variable template's
+    /// specialization with the using-shadow the name finds, or a function
+    /// template's overload set with the name's other overloads. An operator-
+    /// or literal-operator-id too (`^^T::template operator()<int>`,
+    /// [temp.names]/1).
+    fn reflect_member_template_id(
+        &mut self,
+        e: ExprId,
+        (nns, head): (NnsId, Loc),
+        name: DeclName,
+        l: ArgListId,
+        (begin, name_loc, loc): (Loc, Loc, Loc),
+    ) -> SubstResult<(crate::templ::actions::TemplateIdRef, DeclId)> {
+        use crate::templ::actions::TemplateIdRef;
+        let node = kiln_ast::written_refs::PatternNode::Expr(e);
+        let Some(id) = name.as_ident() else {
+            let ctx = self.reflect_operand_context(e, nns, head, (begin, name_loc))?;
+            let l = self.reflect_operand_args(e, nns, l, loc)?;
+            let args = self.sema.ast.types.args(l).to_vec();
+            let x = self.sema.act_on_operator_template_id(name, &args, name_loc, Some(ctx), false);
+            self.sema.set_template_id_begin(x, begin, name_loc);
+            self.sema.set_template_id_qualifier(x, nns);
+            return Ok((TemplateIdRef::Overload(x), ctx));
+        };
+        let t = self
+            .with_nns_entry(node, |s| s.member_template_named_found(nns, id, name_loc))
+            .map_err(|found| {
+                self.note_reflect_name_failed(e, nns, found);
+                SubstFail
+            })?;
+        let l = self.reflect_operand_args(e, nns, l, loc)?;
+        let args = self.sema.ast.types.args(l).to_vec();
+        let tn = self.sema.template_name_for(t);
+        let place = self.sema.expr_row_performer(e);
+        let res = self
+            .sema
+            .with_selection_place(place, |s| s.act_template_id(tn, &args, name_loc, name_loc))
+            .map_err(|()| {
+                self.note_reflect_name_failed(e, nns, None);
+                SubstFail
+            })?;
+        let ctx = self.reflect_operand_context(e, nns, head, (begin, name_loc))?;
+        let (x, res) = match res {
+            TemplateIdRef::Value(x) => {
+                self.sema.note_var_template_id_shadow(x, id, Some(ctx), t);
+                (x, TemplateIdRef::Value(x))
+            }
+            TemplateIdRef::Overload(x) => {
+                let x = self.sema.widen_function_template_id(x, id, Some(ctx));
+                (x, TemplateIdRef::Overload(x))
+            }
+            TemplateIdRef::Type(_) => return Ok((res, ctx)),
+        };
+        self.sema.set_template_id_begin(x, begin, name_loc);
+        self.sema.set_template_id_qualifier(x, nns);
+        Ok((res, ctx))
     }
 
     /// Substitutes the written conversion target type carried in
