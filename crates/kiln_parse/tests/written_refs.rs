@@ -2380,6 +2380,92 @@ fn satisfaction_keys_hold_concrete_bindings_and_outcomes() {
     assert!(refs.specs().all(|(_, row)| !row.was_unkeyed(SpecUnkeyedKind::Satisfaction)), "{dump}");
 }
 
+/// The key of a guide of an alias template or of an inherited constructor has
+/// no account and no region (WP-5650). `instantiated_from` leads from its
+/// function to the guide of the class it was formed from, and from there to
+/// the constructor, whose class and own clause it checked; for a guide
+/// without a constructor (the copy deduction candidate) it ends at the
+/// class's guide.
+#[test]
+fn alias_and_inherited_guides_name_their_constructor() {
+    use kiln_ast::decl::DeclKind;
+    use kiln_ast::written_refs::SubstKind;
+
+    let src = "struct Z { static constexpr bool k = true; };
+template<class T> requires (T::k) struct G { G(T) {} };
+template<class V> using A = G<V>;
+A made{Z()};
+A copied(made);
+template<class T> struct B { B(T) requires (T::k) {} };
+template<class V> struct D : B<V> { using B<V>::B; };
+D inherited{Z()};
+";
+    let (ast, sm, dump) = parse_written_refs_keys_parity("guide-origins.cpp", src);
+    let line = |d| line_col(&sm, ast.decls.get(d).loc()).0;
+    let mut chains = Vec::new();
+    for (_, key) in
+        ast.written_refs.subst_keys().filter(|(_, key)| key.kind == SubstKind::Satisfaction)
+    {
+        let Some(guide) = ast.template_info(key.template).and_then(|info| info.pattern) else {
+            continue;
+        };
+        if ast.decls.get(guide).kind() != DeclKind::CXXDeductionGuide || key.unaccounted().is_some()
+        {
+            continue;
+        }
+        let chain: Vec<_> = std::iter::successors(Some(guide), |&d| ast.instantiated_from(d))
+            .map(|d| (ast.decls.get(d).kind(), line(d)))
+            .collect();
+        chains.push(chain);
+    }
+    chains.sort_by_key(|chain| (chain[0].1, std::cmp::Reverse(chain.len())));
+    let (guide, constructor) = (DeclKind::CXXDeductionGuide, DeclKind::CXXConstructor);
+    assert_eq!(
+        chains,
+        [
+            // `made`, and the same guide tried for `copied`.
+            vec![(guide, 3), (guide, 2), (constructor, 2)],
+            vec![(guide, 3), (guide, 2), (constructor, 2)],
+            vec![(guide, 3), (guide, 2)],
+            vec![(guide, 7), (guide, 6), (constructor, 6)],
+        ],
+        "{dump}"
+    );
+}
+
+/// A key names another region than its template's only where nothing else
+/// leads to the clause it checked: not the key of a constrained member
+/// template, which has an account, and not the implicit `operator==` of a
+/// constrained defaulted `operator<=>`, whose pattern has no region.
+#[test]
+fn a_satisfaction_key_names_no_region_it_does_not_need() {
+    use kiln_ast::written_refs::SubstKind;
+
+    let src = "namespace std { struct strong_ordering { int v;
+static const strong_ordering equal, less, greater;
+friend constexpr bool operator==(strong_ordering, int) { return true; }
+friend constexpr bool operator<(strong_ordering, int) { return false; } };
+inline constexpr strong_ordering strong_ordering::equal{0}, strong_ordering::less{-1}, strong_ordering::greater{1}; }
+struct Y { static constexpr bool v = true, w = true; };
+template<class O> struct M { template<class U> static int m(U) requires (U::v && O::w); };
+int a = M<Y>::m(Y());
+template<class T> struct E { int n; friend auto operator<=>(const E &, const E &) requires (T::v) = default; };
+bool b = E<Y>{1} == E<Y>{1};
+";
+    let (ast, sm, dump) = parse_written_refs_keys_parity("region-names.cpp", src);
+    let mut found: Vec<_> = ast
+        .written_refs
+        .subst_keys()
+        .filter(|(_, key)| key.kind == SubstKind::Satisfaction)
+        .map(|(id, key)| {
+            let line = line_col(&sm, ast.decls.get(key.template).loc()).0;
+            (line, key.unaccounted(), ast.written_refs.subst_region_decl_raw(id))
+        })
+        .collect();
+    found.sort_by_key(|key| key.0);
+    assert_eq!(found, [(7, Some(0), None), (9, None, None)], "{dump}");
+}
+
 /// The places and reasons of the `skipped-at=` lines of key `key` in `dump`.
 /// Each of them counts once in the key's `unaccounted=`.
 fn skipped_at<'a>(dump: &'a str, key: &str) -> Vec<&'a str> {

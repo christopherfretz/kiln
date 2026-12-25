@@ -125,9 +125,14 @@ impl Cg<'_> {
     /// tuple-like holding variables must be emitted ([dcl.struct.bind]/4:
     /// an internal `constexpr auto [x, y] = v;` whose `get` returns by
     /// value is emitted for its external `x`, `y`, which do not refer to
-    /// it).
+    /// it). A variable template specialization that is only named here
+    /// never is, whatever its type and attributes (clang asks
+    /// `isThisDeclarationADefinition` first; WP-5674).
     pub(crate) fn var_must_emit(&self, d: DeclId) -> bool {
         let ast = self.ast;
+        if ast.is_uninstantiated_var_spec(d, &self.handed_over_vars) {
+            return false;
+        }
         // clang `DeclMustBeEmitted`: a `used` variable is emitted (an
         // instantiation has its pattern's attributes).
         if ast.emission_attr(d, kiln_ast::attr::AttrKind::USED).is_some() {

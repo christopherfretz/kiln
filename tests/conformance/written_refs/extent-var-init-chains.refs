@@ -655,6 +655,7 @@ keys  key=alias:V9@75:26<int> made=tokenless:75:42  builtin-conversion -> (built
 keys  key=alias:V9@75:26<int> root[0]=IC<int, n9 + 0 * sizeof(int)>
 keys  key=alias:V9@75:26<int> unaccounted-misses=1
 keys  key=constexpr-body:gc@175:34<int> rows=0 unaccounted=0 cert=1
+keys  key=constexpr-body:gc@175:34<int> place=written:expr@176:38
 keys  key=constexpr-body:gc@175:34<int> place=unplaced reason=unswept:spec-replay
 keys  key=constexpr-body:gc@175:34<long> rows=0 unaccounted=0 cert=1
 keys  key=constexpr-body:gc@175:34<long> place=unplaced reason=unswept:spec-replay

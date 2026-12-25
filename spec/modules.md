@@ -2188,7 +2188,7 @@ Values nest at most 48 levels, like keys (an entry's value has no length cap).
 - **Versioned.** Version 1 (WP-985) had no marker, version or
   instantiation table, and no `inst` field; its first word is the path
   count, never `0xffffffff`. The reader reads version 1 as written (every
-  entry at index 0) and accepts versions 1 through 17. Version 2 (WP-1046)
+  entry at index 0) and accepts versions 1 through 30. Version 2 (WP-1046)
   is version 3 without tags 5–10 and the `U` entity. Version 3 (WP-1047)
   omits the forms marked version 4 above. Version 4 omits pointer flag
   bit 2, version 5 omits tag 11, and version 6 omits tag-11 data member
@@ -2201,6 +2201,11 @@ Values nest at most 48 levels, like keys (an entry's value has no length cap).
   comparison (WP-5557, spec/sema-class.md §4.12). Version 17 also requires a
   source-location builtin in a macro invocation to have the position of
   the invocation's last token (WP-5556, spec/ast.md §5.8 "Position").
+  Version 28 tells `T{y}` with a prvalue `y` of the class from `y` in the
+  written expressions of an instantiation key (WP-6087, spec/ast.md §21.2).
+  Version 30 also requires the bound of the later definition for a static
+  data member template declared as an array of unknown bound and used before
+  that definition (WP-5674).
   Capsule replay validates earlier sections and recomputes their constants
   from source. Only carried keys are written.
   Instantiation keys that no kept entry uses are dropped and the rest
@@ -3542,7 +3547,7 @@ where one does not, as it does entries that are not in ascending order
 (`validate_defaulted_cmps`). The section's layout is unchanged, but what
 a unit stores is not: a kiln before WP-5557 evaluated a template's
 comparison, and wrote its bodies and rows, with the operators
-argument-dependent lookup alone finds. So the image version is 231 and
+argument-dependent lookup alone finds. So the image version became 231 and
 that of the carried constants 12 (see their encoding above): an importer
 replays the source of a module file with an older image and computes the
 constants of an older section again.
@@ -6310,7 +6315,21 @@ unit-level reason prints "image census for '<module>': no image:
 refused top-level declaration in source order, "refused: <example>:
 <reason>", for per-header tables.
 
-**Versioning and the fingerprint.** Version 264 (WP-5819) has the layout of
+**Versioning and the fingerprint.** Version 277 (WP-5674) has the layout of
+version 276. A static data member template declared as an array of unknown
+bound and used before its definition has the bound of the definition
+(spec/sema-templates.md §4.11); an older image can hold the bound 1 in the
+types, constants and bodies that read it.
+Version 276 (WP-6087) keeps the layout:
+`T{y}` with a prvalue `y` of the class is a marked cast over `y`
+(spec/ast.md §21.2), where an older image holds `y` alone and so gives
+another expression and another mangled name.
+Version 273 (WP-5645, WP-5685) requires that
+the requires-clause of a lambda has a constraint region of its own. In a
+previous image it is part of the declaration around the lambda, whose names
+would read as covered while the lambda's satisfaction key is open (spec/ast.md
+§18.19).
+Version 264 (WP-5819) has the layout of
 version 263. The choice of a completion that no type names has a place in it
 (spec/ast.md §18.14.12); an older image can hold the key of valid code without
 one, which the self-check of a dump rejects. Version 263 (WP-5763) carries the

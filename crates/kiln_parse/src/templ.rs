@@ -2994,7 +2994,7 @@ impl Parser<'_, '_> {
         // [expr.const]/22): parse in a constant-evaluated context so immediate
         // calls are neither wrapped/leaked into pending candidates nor missed
         // by pattern-context tracking.
-        self.s.enter_constant_evaluated();
+        let outer = self.s.enter_requires_clause();
         let res = (|| {
             let mut lhs = self.parse_constraint_and()?;
             while self.at(Punct::PipePipe) {
@@ -3004,7 +3004,7 @@ impl Parser<'_, '_> {
             }
             self.s.act_on_requires_clause(lhs)
         })();
-        self.s.exit_constant_evaluated(None);
+        self.s.exit_requires_clause(outer);
         if let Some(req) = res
             && !self.s.ast.exprs.get(req).deps().contains(kiln_ast::expr::ExprDeps::ERROR)
         {

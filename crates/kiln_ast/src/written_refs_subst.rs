@@ -32,7 +32,7 @@ use super::{
     WrittenRef, WrittenRefId, WrittenRefs, dump_adl, dump_names, dump_position, dump_rewrite_flags,
     dump_udir,
 };
-use crate::decl::DeclKind;
+use crate::decl::{DeclFlags, DeclKind};
 use crate::ids::{ArgListId, DeclId, ExprId};
 use crate::mem::MemRow;
 use crate::names::DeclName;
@@ -480,10 +480,15 @@ impl WrittenRefs {
     }
 
     /// Whether `decl` has at least one recorded region span belonging to
-    /// `kind`.
+    /// `kind`. `Constraint` spans alone are no region of a deduction: an
+    /// implicit declaration repeats only those (WP-5685), and a written
+    /// function template always has its `ReturnType` span.
     #[inline]
     pub fn has_subst_region_for(&self, decl: DeclId, kind: SubstKind) -> bool {
-        self.subst_region_spans(decl).iter().any(|s| s.part.belongs_to(kind))
+        self.subst_region_spans(decl).iter().any(|s| {
+            s.part.belongs_to(kind)
+                && (kind != SubstKind::Deduction || s.part != RegionPart::Constraint)
+        })
     }
 
     /// The parse-time region spans of written declaration `decl` (empty when
@@ -988,8 +993,12 @@ impl WrittenRefs {
     /// returns `false`. So does a constraint that can make a selection with
     /// no token (a range-based `for`, a conversion to `bool`, an
     /// initialisation; [`trivial::constraints_can_select`]): it leaves no
-    /// region entry.
+    /// region entry. The check of an implicit deduction guide is never
+    /// trivial ([`Self::checks_implicit_guide`]).
     pub fn is_delegation_trivial(&self, ast: &crate::Ast, d: SubstDelegation) -> bool {
+        if Self::checks_implicit_guide(ast, d) {
+            return false;
+        }
         self.region_without_lookup(ast, d).is_some_and(|target| {
             d.kind != SubstKind::Satisfaction
                 || !trivial::constraints_can_select(ast, target, d, trivial::Named::Selects)
@@ -1012,6 +1021,21 @@ impl WrittenRefs {
         }
         let target = Self::subst_written_decl(ast, d.template);
         trivial::constraints_can_select(ast, target, d, trivial::Named::Read)
+    }
+
+    /// Whether `d` is the constraint check of an implicit deduction guide
+    /// ([over.match.class.deduct]/1). Such a check is never left out as
+    /// trivial, and its key always has a miss of its own (spec/ast.md
+    /// §18.14.11, WP-5685): its clauses belong to the class template and the
+    /// constructor, and what forming the guide read of them is in no
+    /// account. A guide whose deduction fails before the check, for example
+    /// in a default template argument, has no key (WP-6094).
+    pub fn checks_implicit_guide(ast: &crate::Ast, d: SubstDelegation) -> bool {
+        d.kind == SubstKind::Satisfaction
+            && ast.template_info(d.template).and_then(|i| i.pattern).is_some_and(|p| {
+                let p = ast.decls.get(p);
+                p.kind() == DeclKind::CXXDeductionGuide && p.flags().contains(DeclFlags::IMPLICIT)
+            })
     }
 
     /// The written declaration whose region answers for `d`, when no entry
@@ -6095,6 +6119,24 @@ mod tests {
         assert!(!t.has_subst_region(ft));
         assert!(!t.has_subst_region_for(ft, SubstKind::Deduction));
         assert!(t.subst_region_spans(ft).is_empty());
+    }
+
+    /// The region of an implicit declaration, `Constraint` spans only, is one
+    /// of a `Satisfaction` key: a `Deduction` key also relies on names of the
+    /// parameter types, which it would leave out of the account (WP-5685).
+    #[test]
+    fn constraint_spans_alone_are_no_deduction_region() {
+        let mut t = table(true);
+        let _ = [dep_entry(&mut t), dep_entry(&mut t)];
+        let guide = DeclId::new(2);
+        let constraint = RegionSpan { lo: 0, hi: 1, part: RegionPart::Constraint, index: 0 };
+        t.set_subst_region(guide, &[constraint]);
+        assert!(t.has_subst_region_for(guide, SubstKind::Satisfaction));
+        assert!(!t.has_subst_region_for(guide, SubstKind::Deduction));
+        let ret = RegionSpan { lo: 1, hi: 2, part: RegionPart::ReturnType, index: 0 };
+        t.set_subst_region(guide, &[constraint, ret]);
+        assert!(t.has_subst_region_for(guide, SubstKind::Deduction));
+        assert_eq!(t.subst_region_for(guide, SubstKind::Deduction).count(), 2);
     }
 
     #[test]
