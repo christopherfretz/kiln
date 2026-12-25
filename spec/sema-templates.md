@@ -3762,9 +3762,15 @@ reports a dropped statement, part or declaration lookup.
   classes there, is ordinary code when every template parameter is invented
   (`g(auto, int i = [] { return v<4>; }())`) and no template encloses the
   function: its uses, of variables and functions, are made where it is written.
-  A member function's stays part of the template, and a lambda's in a member
-  initializer does not. Before 22, clang 19 has this for a function whose
-  template parameters are all `auto` packs; kiln does not
+  One in a member function's default argument or `noexcept` stays part of the
+  template, one in a generic lambda's default argument in a member initializer
+  does not. The other parts of a function's declarator follow the same rule, a
+  member function's too (`int g(auto) requires ([] { return A<&v<4>>{}.x; }() == 1)`).
+  In a generic lambda only its parameters do: a lambda in its `noexcept`, return
+  type or requires-clause is part of the template
+  (`temp.inst/declarator-lambda-body-variable-run.cpp`). Before 22, clang 19 has
+  this for a function whose template parameters are all `auto` packs, and in a
+  requires-clause also when no other parameter has a name; kiln does not
   (`Sema::outside_default_arg_lambdas`,
   `temp.inst/default-argument-lambda-body-variable-run.cpp`). A class
   template's member declarations have such a record under the class, replayed

@@ -3683,16 +3683,23 @@ impl Sema<'_, '_> {
     }
 
     /// The template, or the namespace or function, around `ctx` when every open
-    /// template head is invented: a lambda that is not generic is then in a
-    /// default argument, `g(auto, int i = [] { return v<4>; }())`. clang 22
-    /// does not take it for a part of the template, and its body, with the
-    /// local classes there, makes its uses where it is written; before, it is
-    /// one, as with a written head. A member function's default argument is
-    /// parsed again under a written head
-    /// ([`Sema::act_on_reenter_template_scopes`]), as in clang (WP-6492).
+    /// template head is invented: a lambda that is not generic is then in the
+    /// declarator, `g(auto, int i = [] { return v<4>; }())`. clang 22 does not
+    /// take it for a part of the template, and its body, with the local
+    /// classes there, makes its uses where it is written; before, it is one,
+    /// as with a written head. A member function's default argument and
+    /// `noexcept` are parsed again under a written head
+    /// ([`Sema::act_on_reenter_template_scopes`]), as in clang. After the
+    /// parameters of a generic lambda its call operator is the context, as in
+    /// clang: a lambda in its `noexcept`, return type or requires-clause is a
+    /// part of the template (WP-6492).
     fn outside_default_arg_lambdas(&self, ctx: DeclId) -> DeclId {
         let heads = &self.templ.heads;
         if self.clang_compat < 22 || heads.is_empty() || !heads.iter().all(|h| h.invented) {
+            return ctx;
+        }
+        let lambdas = self.lambdas.get(self.lambda_base..).unwrap_or_default();
+        if lambdas.iter().any(|l| l.post_params && !l.body_open && heads.len() > l.heads) {
             return ctx;
         }
         let mut outer = ctx;
