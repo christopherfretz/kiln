@@ -1059,7 +1059,10 @@ impl Sema<'_, '_> {
             for _ in 0..64 {
                 let QualLink::Entry(qid) = link.link() else { break };
                 let q = *self.ast.written_refs.get(qid);
-                if q.range.lo == fail_loc && q.flags & REF_DEPENDENT != 0 {
+                // The definition may have found the first name itself (`N` of
+                // `t.N::M::~B()` with a namespace `N::M`).
+                let looked_up = q.flags & REF_DEPENDENT != 0 || self.relooked_root(qid).is_some();
+                if q.range.lo == fail_loc && looked_up {
                     found = Some(qid);
                     break;
                 }
@@ -1095,7 +1098,10 @@ impl Sema<'_, '_> {
                 let _ = self.key_scope_unresolved_lookup(
                     qid,
                     k,
-                    prefix.and_then(|n| self.written_nns_class(n)),
+                    match prefix {
+                        Some(n) => self.written_nns_class(n),
+                        None => self.relooked_root(qid).map(|r| r.class),
+                    },
                     found_decl,
                 );
             }
@@ -3442,13 +3448,14 @@ impl Sema<'_, '_> {
         key: Option<ScopeRef>,
         nns: Option<NnsId>,
     ) {
-        let mut link = self.ast.written_refs.get(w).qualifier;
+        let mut link = self.last_component_entry(w, nns);
         let mut cur = nns;
         for _ in 0..64 {
             let (QualLink::Entry(qid), Some(c)) = (link.link(), cur) else { return };
             let q = *self.ast.written_refs.get(qid);
             let relooked = self.templ.relooked_nns.contains(&c);
             if (q.entity.is_none() && q.flags & REF_DEPENDENT != 0) || relooked {
+                let root = self.relooked_root(qid).filter(|_| relooked);
                 let prefix_cls =
                     self.ast.types.nns_prefix(c).and_then(|p| self.written_nns_class(p));
                 let bound = match self.ast.types.nns_view(c) {
@@ -3477,7 +3484,16 @@ impl Sema<'_, '_> {
                                 miss: None,
                                 template_kind: None,
                             };
-                            self.push_written_spec(qid, qual_keys, entity, found, prefix_cls);
+                            match root {
+                                Some(r) => {
+                                    self.push_written_spec_root(r, qual_keys, entity, found);
+                                }
+                                None => {
+                                    self.push_written_spec(
+                                        qid, qual_keys, entity, found, prefix_cls,
+                                    );
+                                }
+                            }
                         }
                     }
                 } else if q.entity.is_none()
@@ -3681,7 +3697,10 @@ impl Sema<'_, '_> {
             self.note_skip_failed_lookup(w);
             return;
         };
-        let naming = done.and_then(|n| self.written_nns_class(n));
+        let naming = match done {
+            Some(n) => self.written_nns_class(n),
+            None => self.relooked_root(w).map(|r| r.class),
+        };
         let _ = self.key_scope_unresolved_lookup(w, k, naming, found);
         let keys = RowKeys { spec: None, key: Some(k), miss: None, template_kind: None };
         self.note_written_spec_qualifiers(scope_of, keys, done);
@@ -3689,42 +3708,121 @@ impl Sema<'_, '_> {
 
     /// Records the row of the first qualifier component of the member access
     /// `pattern` in this instantiation, when the object's class has the name
-    /// too and it names what the definition found (`c`; `found`: the
-    /// using-declaration's member it was found as). The name was not found
+    /// too and it names what the definition found (`c`). The name was not found
     /// where the expression is, so the row has no route and no
     /// using-directive ([basic.lookup.qual.general]/2-3; spec/ast.md
     /// §18.9.1, WP-5792).
-    pub(crate) fn note_written_spec_root_in_class(
-        &mut self,
-        pattern: ExprId,
-        c: NnsId,
-        found: Option<DeclId>,
-    ) {
+    pub(crate) fn note_written_spec_root_in_class(&mut self, pattern: ExprId, c: NnsId) {
         let node = PatternNode::Expr(pattern);
         let Some(w) = self.ast.written_refs.pattern_entry(node) else { return };
-        let mut root = None;
-        let mut link = self.ast.written_refs.get(w).qualifier;
-        for _ in 0..64 {
-            let QualLink::Entry(qid) = link.link() else { break };
-            root = Some(qid);
-            link = self.ast.written_refs.get(qid).qualifier;
-        }
-        let (Some(root), Some((Some(entity), f))) = (root, self.written_nns_entity(c)) else {
+        let (Some(root), Some((Some(entity), f))) =
+            (self.written_walk_prov.relooked_root, self.written_nns_entity(c))
+        else {
             return;
         };
         let keys = self.written_row_keys(w, Some(node));
         if keys.spec.is_none() && keys.key.is_none() {
             return;
         }
-        let how = Some(RefLookup::Member);
+        self.push_written_spec_root(root, keys, Some(entity), f);
+    }
+
+    /// Remembers that the first name of the qualifier written before the name
+    /// of `node`, of a member access or a destructor name, was looked up in
+    /// `class`, the class of the object, with the result `found`
+    /// ([`crate::lookup::RelookedRootName`]).
+    pub(crate) fn note_relooked_root(
+        &mut self,
+        node: PatternNode,
+        class: Option<DeclId>,
+        found: &crate::lookup::Found,
+    ) {
+        if !self.ast.written_refs.has_pattern_nodes() {
+            return;
+        }
+        let refs = &self.ast.written_refs;
+        let mut root = None;
+        let mut link = refs.pattern_entry(node).map(|w| refs.get(w).qualifier.link());
+        while let Some(QualLink::Entry(q)) = link {
+            root = Some(q);
+            link = Some(refs.get(q).qualifier.link());
+        }
+        self.written_walk_prov.relooked_root =
+            root.zip(class).map(|(entry, class)| crate::lookup::RelookedRootName {
+                entry,
+                class: self.ast.first(class),
+                shadow: found
+                    .decls
+                    .iter()
+                    .copied()
+                    .find(|&d| self.kind_of(d) == DeclKind::UsingShadow),
+            });
+    }
+
+    /// The name of [`Self::note_relooked_root`] was found and cannot be used.
+    pub(crate) fn note_relooked_root_failure(&mut self) {
+        if let Some(r) = self.written_walk_prov.relooked_root {
+            self.note_written_relooked_failure(r.entry);
+        }
+    }
+
+    /// The entry that names the last component of `nns`, the qualifier of entry
+    /// `w`. That is the one written before `w`, but for the `~W` of
+    /// `t.N::template W<int>::~W()`: the `W` before it is no part of `nns`, which
+    /// has the names from the first one of the access on.
+    fn last_component_entry(
+        &self,
+        w: WrittenRefId,
+        nns: Option<NnsId>,
+    ) -> kiln_ast::written_refs::RefQualifier {
+        let refs = &self.ast.written_refs;
+        let last = refs.get(w).qualifier;
+        let Some(root) = self.written_walk_prov.relooked_root else { return last };
+        let mut entries = 0;
+        let (mut link, mut first) = (last, None);
+        while let QualLink::Entry(q) = link.link() {
+            entries += 1;
+            first = Some(q);
+            link = refs.get(q).qualifier;
+        }
+        let mut cur = nns;
+        while let Some(c) = cur {
+            entries -= 1;
+            cur = self.ast.types.nns_prefix(c);
+        }
+        match last.link() {
+            QualLink::Entry(q) if first == Some(root.entry) && entries == 1 => {
+                refs.get(q).qualifier
+            }
+            _ => last,
+        }
+    }
+
+    /// What the access being rebuilt looked up for `w`, if `w` is the first
+    /// name of its qualifier and the class of the object was searched.
+    fn relooked_root(&self, w: WrittenRefId) -> Option<crate::lookup::RelookedRootName> {
+        self.written_walk_prov.relooked_root.filter(|r| r.entry == w)
+    }
+
+    /// Records that the first name of a member access's qualifier named
+    /// `entity` in the class of the object: `how=member`, and that class is
+    /// the naming class, also where a base has the name. No route leads to
+    /// it.
+    fn push_written_spec_root(
+        &mut self,
+        r: crate::lookup::RelookedRootName,
+        keys: RowKeys,
+        entity: Option<DeclId>,
+        found: Option<DeclId>,
+    ) {
         self.push_written_spec_with(
-            root,
+            r.entry,
             keys,
-            Some(entity),
-            found.or(f),
+            entity,
+            found.or(r.shadow),
             0,
-            how,
-            None,
+            Some(RefLookup::Member),
+            Some(r.class),
             None,
             None,
         );
@@ -3734,7 +3832,7 @@ impl Sema<'_, '_> {
     /// right with the components of the substituted `nns`: each names
     /// what its substituted component names (§18.9.4).
     fn note_written_spec_qualifiers(&mut self, w: WrittenRefId, keys: RowKeys, nns: Option<NnsId>) {
-        let mut link = self.ast.written_refs.get(w).qualifier;
+        let mut link = self.last_component_entry(w, nns);
         let mut cur = nns;
         for _ in 0..64 {
             let (QualLink::Entry(qid), Some(c)) = (link.link(), cur) else { return };
@@ -3744,17 +3842,24 @@ impl Sema<'_, '_> {
             // names something else now (§18.9.1).
             let relooked = self.templ.relooked_nns.contains(&c);
             if (q.entity.is_none() && q.flags & REF_DEPENDENT != 0) || relooked {
+                let root = self.relooked_root(qid).filter(|_| relooked);
                 let prefix_cls =
                     self.ast.types.nns_prefix(c).and_then(|p| self.written_nns_class(p));
                 let Some((entity, mut found)) = self.written_nns_entity(c) else { return };
                 if let Some(d) = entity
                     && found.is_none()
+                    && root.is_none()
                     && matches!(self.ast.types.nns_view(c), Nns::Type { .. })
                 {
                     found = self.nns_using_shadow_for(&q, d, prefix_cls, keys.spec);
                 }
                 if !relooked || q.flags & REF_DEPENDENT != 0 || entity != q.entity {
-                    self.push_written_spec(qid, keys, entity, found, prefix_cls);
+                    match root {
+                        Some(r) => self.push_written_spec_root(r, keys, entity, found),
+                        None => {
+                            self.push_written_spec(qid, keys, entity, found, prefix_cls);
+                        }
+                    }
                 }
             }
             link = q.qualifier;

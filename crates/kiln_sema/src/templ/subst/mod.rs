@@ -1066,6 +1066,13 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         }
     }
 
+    /// The pattern node of the dependent type `q` substituted at anchor `loc`.
+    /// The occurrence stays the next one: the substitution of `q` takes it.
+    pub(crate) fn pattern_type_node(&self, q: QualType, loc: Loc) -> PatternNode {
+        let at = self.occurrence(WrittenKey::Type(q), loc, false);
+        PatternNode::Type(q.without_quals(), if self.guessed(at) { Loc::INVALID } else { at })
+    }
+
     /// Copies `q`'s pattern node and written location onto an immediately
     /// substituted replacement type `r` (such as a member-rooted dependent
     /// type after resolving its leading qualifier) without emitting a

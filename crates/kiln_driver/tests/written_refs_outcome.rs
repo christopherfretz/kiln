@@ -13,6 +13,7 @@
 mod scratch;
 
 use std::cmp::Ordering;
+use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -5401,6 +5402,261 @@ static_assert(sizeof(middle<S>(0)) == {ret} && sizeof(ret<S>(0)) == {ret});
     }
 }
 
+/// The class `S` of the object inherits the first name of the qualifier, from
+/// one or two bases up. Each key names `S` as the class that was searched
+/// (`naming_class`), not only the base that has the name: a member of that name
+/// added to `S` hides it and changes the answer (WP-6274).
+#[test]
+fn keys_name_the_object_class_when_a_base_has_the_name_of_a_destructor_qualifier() {
+    let good = "template <class> using W = S; typedef S B; struct M { typedef S B; };";
+    for (bases, class) in [
+        ("struct E { struct N {}; struct Self {}; };", "struct S : E"),
+        ("struct F { struct N {}; struct Self {}; }; struct E : F {};", "struct S : E"),
+        (
+            "struct E { struct N {}; struct Self {}; }; struct F { struct N; struct Self; };",
+            "struct S : E, F",
+        ),
+    ] {
+        // Two bases have the name: a using-declaration selects one.
+        let using = if class.ends_with('F') { "using E::N; using E::Self;" } else { "" };
+        for edited in [false, true] {
+            let members = if edited {
+                format!("struct N {{ {good} }}; struct Self {{ {good} }};")
+            } else {
+                using.to_owned()
+            };
+            let ret = if edited { 2 } else { 1 };
+            let names = [
+                "dv<T &>().N::B::~B()",
+                "dv<T *>()->N::B::~B()",
+                "dv<T &>().N::template W<int>::~W<int>()",
+                "dv<T *>()->N::template W<int>::~W<int>()",
+                "dv<T &>().N::M::B::~B()",
+                "dv<T &>().Self::B::~B()",
+                "dv<T *>()->Self::M::B::~B()",
+                "dv<T &>().Self::template W<int>::~W()",
+            ];
+            let mut src = format!(
+                r"
+template <class T> T dv() noexcept;
+namespace N {{ struct B {{}}; template <class> struct W {{}}; namespace M {{ struct B {{}}; }} }}
+struct S;
+{bases}
+{class} {{ {members} }};
+"
+            );
+            for (i, name) in names.iter().enumerate() {
+                let _ = write!(
+                    src,
+                    r"
+template <class T> using A{i} = decltype({name});
+template <class T> char (&alias{i}(A{i}<T> *))[2];
+template <class T> char alias{i}(...);
+template <class T> auto ret{i}(int) -> decltype({name}, *(char (*)[2])0);
+template <class T> char ret{i}(...);
+static_assert(sizeof(alias{i}<S>(0)) == {ret} && sizeof(ret{i}<S>(0)) == {ret});
+"
+                );
+            }
+            for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+                let what = format!("{class} edited={edited} {level}");
+                parse_with_keys_args("dtor_inherited", &src, &[level.to_owned()], |fe| {
+                    let ast = fe.ast;
+                    let wr = &ast.written_refs;
+                    let name = |d| match ast.decls.get(d).name().as_ident() {
+                        Some(s) => s.as_str(ast.symbols()).to_owned(),
+                        None => String::new(),
+                    };
+                    let mut searched = 0;
+                    for (id, key) in wr.subst_keys() {
+                        let first: Vec<_> = wr
+                            .subst_rows(id)
+                            .iter()
+                            .filter(|r| {
+                                let w = wr.get(r.entry);
+                                let text = fe.sm.span_text(w.range).unwrap();
+                                w.role == RefRole::Nns && (text == "N" || text == "Self")
+                            })
+                            .map(|r| r.naming_class.map(name))
+                            .collect();
+                        let of = name(key.template);
+                        if key.kind == SubstKind::Alias || of.starts_with("ret") {
+                            assert_eq!(first, [Some("S".to_owned())], "{what}: {of}");
+                            searched += 1;
+                        }
+                    }
+                    // A deduction that succeeds has no key of its own.
+                    let keys = if edited { names.len() } else { 2 * names.len() };
+                    assert_eq!(searched, keys, "{what}");
+                });
+            }
+        }
+    }
+}
+
+/// The class `S` of the object is no template argument: `T::s` has it, and the
+/// key's header names only `H`. The row of the inherited `N` is then the only
+/// place that names `S`, where an added member `N` changes the answer
+/// (WP-6274).
+#[test]
+fn keys_name_an_object_class_that_is_no_template_argument() {
+    for edited in [false, true] {
+        let member = if edited { "struct N { typedef S B; };" } else { "" };
+        let ret = if edited { 2 } else { 1 };
+        let src = format!(
+            r"
+namespace N {{ struct B {{}}; }}
+struct E {{ struct N {{}}; }};
+struct S : E {{ {member} }};
+struct H {{ static S s; static S *p; }};
+template <class T> using A = decltype(T::s.N::B::~B());
+template <class T> char (&alias(A<T> *))[2];
+template <class T> char alias(...);
+template <class T> auto dot(int) -> decltype(T::s.N::B::~B(), *(char (*)[2])0);
+template <class T> char dot(...);
+template <class T> auto arrow(int) -> decltype(T::p->N::B::~B(), *(char (*)[2])0);
+template <class T> char arrow(...);
+static_assert(sizeof(alias<H>(0)) == {ret} && sizeof(dot<H>(0)) == {ret});
+static_assert(sizeof(arrow<H>(0)) == {ret});
+"
+        );
+        for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+            let what = format!("edited={edited} {level}");
+            parse_with_keys_args("dtor_hidden_class", &src, &[level.to_owned()], |fe| {
+                let ast = fe.ast;
+                let wr = &ast.written_refs;
+                let name = |d| match ast.decls.get(d).name().as_ident() {
+                    Some(s) => s.as_str(ast.symbols()).to_owned(),
+                    None => String::new(),
+                };
+                let mut searched = Vec::new();
+                for (id, key) in wr.subst_keys() {
+                    let of = name(key.template);
+                    if !["A", "dot", "arrow"].contains(&of.as_str()) {
+                        continue;
+                    }
+                    let first: Vec<_> = wr
+                        .subst_rows(id)
+                        .iter()
+                        .filter(|r| {
+                            let w = wr.get(r.entry);
+                            w.role == RefRole::Nns && fe.sm.span_text(w.range).unwrap() == "N"
+                        })
+                        .map(|r| r.naming_class.map(name))
+                        .collect();
+                    assert_eq!(first, [Some("S".to_owned())], "{what}: {of}");
+                    searched.push(of);
+                }
+                searched.sort_unstable();
+                // A deduction that succeeds has no key of its own.
+                let keys: &[&str] = if edited { &["A"] } else { &["A", "arrow", "dot"] };
+                assert_eq!(searched, keys, "{what}");
+            });
+        }
+    }
+}
+
+/// The class `S` of the object has no `N`, and is no template argument. No row
+/// names it, so no key may be certified: an `N` added to `S` changes the answer (WP-6274).
+#[test]
+fn no_certificate_without_a_row_for_an_object_class_that_lacks_the_name() {
+    for edited in [false, true] {
+        let member = if edited { "struct N { typedef S B; };" } else { "" };
+        let ret = if edited { 2 } else { 1 };
+        let src = format!(
+            r"
+namespace N {{ struct B {{}}; }}
+struct S {{ {member} }};
+struct H {{ static S s; static S *p; }};
+template <class T> auto dot(int) -> decltype(T::s.N::B::~B(), *(char (*)[2])0);
+template <class T> char dot(...);
+template <class T> auto arrow(int) -> decltype(T::p->N::B::~B(), *(char (*)[2])0);
+template <class T> char arrow(...);
+static_assert(sizeof(dot<H>(0)) == {ret} && sizeof(arrow<H>(0)) == {ret});
+"
+        );
+        for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+            let what = format!("edited={edited} {level}");
+            parse_with_keys_args("dtor_no_name", &src, &[level.to_owned()], |fe| {
+                let ast = fe.ast;
+                let wr = &ast.written_refs;
+                let certified = wr.subst_certified(ast);
+                let mut keys = 0;
+                for (id, key) in wr.subst_keys() {
+                    let name = ast.decls.get(key.template).name().as_ident();
+                    if name.is_some_and(|s| ["dot", "arrow"].contains(&s.as_str(ast.symbols()))) {
+                        assert!(!certified[id.index()], "{what}");
+                        keys += 1;
+                    }
+                }
+                // A deduction that succeeds has no key of its own.
+                assert_eq!(keys, if edited { 0 } else { 2 }, "{what}");
+            });
+        }
+    }
+}
+
+/// `t.Self::B::~B()` where the class has no `Self`, two of them, or one without
+/// the next name: the failed attempt has a key, which names the class that was
+/// searched if a certificate stands on it, and the dump goes through (WP-6274).
+#[test]
+fn a_failed_first_name_of_a_destructor_qualifier_has_a_key() {
+    for (class, found) in [
+        ("struct S {};", ""),
+        ("struct E { struct Self {}; }; struct F { struct Self {}; }; struct S : E, F {};", "Self"),
+        ("struct S { typedef int Self; };", "Self"),
+        ("struct S { struct Self {}; };", ""),
+    ] {
+        for name in ["Self::B::~B()", "Self::M::B::~B()"] {
+            let src = format!(
+                r"
+template <class T> T dv() noexcept;
+{class}
+template <class T> auto ret(int) -> decltype(dv<T *>()->{name}, 0);
+template <class T> char ret(...);
+template <class T, class = decltype(dv<T &>().{name})> int def(int);
+template <class T> char def(...);
+template <class T, class = void> struct Partial {{ static const int v = 1; }};
+template <class T> struct Partial<T, decltype(dv<T &>().{name})> {{ static const int v = 2; }};
+static_assert(sizeof(ret<S>(0)) == 1 && sizeof(def<S>(0)) == 1 && Partial<S>::v == 1);
+"
+            );
+            for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+                let what = format!("{class} {name} {level}");
+                parse_with_keys_args("dtor_first_fails", &src, &[level.to_owned()], |fe| {
+                    let ast = fe.ast;
+                    let wr = &ast.written_refs;
+                    let certified = wr.subst_certified(ast);
+                    let name = |d| match ast.decls.get(d).name().as_ident() {
+                        Some(s) => s.as_str(ast.symbols()).to_owned(),
+                        None => String::new(),
+                    };
+                    let mut keys = 0;
+                    for (id, _) in wr.subst_keys().filter(|(_, k)| {
+                        ["ret", "def", "Partial"].contains(&name(k.template).as_str())
+                            && k.kind != SubstKind::Satisfaction
+                    }) {
+                        let first = wr.subst_rows(id).iter().find(|r| {
+                            let text = fe.sm.span_text(wr.get(r.entry).range).unwrap();
+                            wr.get(r.entry).role == RefRole::Nns && text == "Self"
+                        });
+                        let Some(r) = first else {
+                            assert!(!certified[id.index()], "{what}");
+                            continue;
+                        };
+                        assert_eq!(r.naming_class.map(name).as_deref(), Some("S"), "{what}");
+                        if r.entity.is_none() {
+                            assert_eq!(r.found.map_or(String::new(), name), found, "{what}");
+                        }
+                        keys += 1;
+                    }
+                    assert_eq!(keys, 3, "{what}");
+                });
+            }
+        }
+    }
+}
+
 /// The keys of [`keys_name_the_class_scope_where_a_destructor_name_lookup_fails`]
 /// are the same, row for row, if the templates come from a precompiled header's
 /// snapshot or from module files of kind 1 and 2 (WP-6274). No declaration
@@ -5504,10 +5760,10 @@ static_assert(sizeof(def<Other>(0)) == 1 && Partial<Other>::v == 1);
     }
 }
 
-/// A constraint of `S` whose own qualifier fails has the same key whether or
-/// not `t.N::B::~B()` was looked up in `S` before it, and whether that was in
-/// the unit's text, in a precompiled header's snapshot or in a module file
-/// (WP-6274). `N` stands in `S` itself, so it is the component that the
+/// A constraint of `S` whose own qualifier fails, of a type or of a template
+/// name, has the same key whether or not `t.N::B::~B()` was looked up in `S`
+/// before it, and whether that was in the unit's text, in a precompiled header's
+/// snapshot or in a module file (WP-6274). `N` stands in `S` itself, so it is the component that the
 /// destructor name found there.
 #[test]
 fn a_constraint_key_does_not_depend_on_an_earlier_destructor_name() {
@@ -5519,11 +5775,14 @@ struct S {
   template <class T> requires (sizeof(typename N::template W<T>::M::type) > 0) static int g(int);
   template <class T> static char g(...);
 };
+template <template <class> class> struct TT {};
+template <class T> requires (sizeof(TT<T::N::template V>) > 0) int k(int);
+template <class T> char k(...);
 template <class T> concept HasDtor = noexcept(dv<T &>().N::B::~B());
 ";
     let earlier = "static_assert(!HasDtor<S>);\n";
     // On line 2 in both units: a key's `place=` names it.
-    let uses = "\nstatic_assert(sizeof(S::g<int>(0)) == 1);\n";
+    let uses = "\nstatic_assert(sizeof(S::g<int>(0)) == 1 && sizeof(k<S>(0)) == 1);\n";
     for level in ["-fclang-compat=22", "-fclang-compat=19"] {
         let dir = scratch(&format!("earlier_dtor_name_{}", &level[15..]));
         let run = |args: &[&str]| {
@@ -5545,7 +5804,8 @@ template <class T> concept HasDtor = noexcept(dv<T &>().N::B::~B());
             assert!(stderr.contains(note), "{level} {route}: not used\n{stderr}");
             let mut lines: Vec<_> = out
                 .lines()
-                .filter(|l| l.contains(" key=sat:S::g") && !l.contains(" discarded-only="))
+                .filter(|l| l.contains(" key=sat:S::g") || l.contains(" key=sat:k"))
+                .filter(|l| !l.contains(" discarded-only="))
                 .map(|l| l.replace("m.cppm:", "h.h:").replace("@m", ""))
                 .collect();
             lines.sort();
@@ -5555,9 +5815,11 @@ template <class T> concept HasDtor = noexcept(dv<T &>().N::B::~B());
         fs::write(dir.join("import.cpp"), format!("import m;{uses}")).unwrap();
         fs::write(dir.join("h.h"), templates).unwrap();
         let alone = key("alone", &["-include", "h.h", "use.cpp"], "");
-        let row = |l: &String| l.contains("'M' -> ") && !l.contains(" made=");
+        let row =
+            |l: &String| (l.contains("'M' -> ") || l.contains("'N' -> ")) && !l.contains(" made=");
         assert!(!alone.iter().any(row), "{level}\n{alone:#?}");
-        assert!(alone.iter().any(|l| l.contains(" cert=0")), "{level}\n{alone:#?}");
+        let certs = |c| alone.iter().filter(|l| l.contains(c)).count();
+        assert_eq!((certs(" cert=0"), certs(" cert=1")), (2, 0), "{level}\n{alone:#?}");
         fs::write(dir.join("h.h"), format!("{templates}{earlier}")).unwrap();
         fs::write(
             dir.join("m.cppm"),

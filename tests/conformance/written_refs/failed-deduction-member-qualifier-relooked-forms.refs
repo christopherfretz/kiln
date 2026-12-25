@@ -6,7 +6,7 @@
 14:48-14:50  expr  'dv' def=dv@8:22
 14:48-14:50  expr  'dv' -> dv<S *>@8:22 found=dv@8:22 key=deduce:twice(int) -> decltype(dv<type-parameter-0-0 *>()->A::size) template<type-parameter-0-0><S>#signature/e1 adl-ns= routes=ord(::->dv@8:22) failed
 14:59-14:60  nns  'A' -> A@9:8 in=twice@14:25
-14:59-14:60  nns  'A' -> S::A@11:22 key=deduce:twice(int) -> decltype(dv<type-parameter-0-0 *>()->A::size) template<type-parameter-0-0><S>#signature/e1 failed
+14:59-14:60  nns  'A' -> S::A@11:22 key=deduce:twice(int) -> decltype(dv<type-parameter-0-0 *>()->A::size) template<type-parameter-0-0><S>#signature/e1 how=member failed
 14:62-14:66  member  'size' -> (dependent) q=14:59 in=twice@14:25
 14:62-14:66  member  'size' -> (unresolved) found=Z::size@10:16 key=deduce:twice(int) -> decltype(dv<type-parameter-0-0 *>()->A::size) template<type-parameter-0-0><S>#signature/e1 naming=Z@10:8 failed
 14:57-14:59  operator  '->' -> (dependent) in=twice@14:25 search=operator->:per-instantiation(member)
@@ -25,7 +25,7 @@
 21:39-21:41  expr  'dv' def=dv@8:22
 21:39-21:41  expr  'dv' -> dv<S *>@8:22 found=dv@8:22 key=deduce:later(int) -> int template<type-parameter-0-0, type-parameter-0-1><S>#default1/e1 adl-ns= routes=ord(::->dv@8:22) failed
 21:50-21:51  nns  'A' -> A@9:8 in=later@21:64
-21:50-21:51  nns  'A' -> S::A@11:22 key=deduce:later(int) -> int template<type-parameter-0-0, type-parameter-0-1><S>#default1/e1 failed
+21:50-21:51  nns  'A' -> S::A@11:22 key=deduce:later(int) -> int template<type-parameter-0-0, type-parameter-0-1><S>#default1/e1 how=member failed
 21:53-21:57  member  'size' -> (dependent) q=21:50 in=later@21:64
 21:53-21:57  member  'size' -> (unresolved) found=Z::size@10:16 key=deduce:later(int) -> int template<type-parameter-0-0, type-parameter-0-1><S>#default1/e1 naming=Z@10:8 failed
 21:48-21:50  operator  '->' -> (dependent) in=later@21:64 search=operator->:per-instantiation(member)
@@ -38,7 +38,7 @@
 26:53-26:55  expr  'dv' def=dv@8:22
 26:53-26:55  expr  'dv' -> dv<S *>@8:22 found=dv@8:22 key=deduce:Out::m(int) -> decltype(dv<type-parameter-0-0 *>()->A::size) template<type-parameter-0-0><S>#signature/e1 adl-ns= routes=ord(::->dv@8:22) failed
 26:64-26:65  nns  'A' -> A@9:8 in=Out::m@26:34
-26:64-26:65  nns  'A' -> S::A@11:22 key=deduce:Out::m(int) -> decltype(dv<type-parameter-0-0 *>()->A::size) template<type-parameter-0-0><S>#signature/e1 failed
+26:64-26:65  nns  'A' -> S::A@11:22 key=deduce:Out::m(int) -> decltype(dv<type-parameter-0-0 *>()->A::size) template<type-parameter-0-0><S>#signature/e1 how=member failed
 26:67-26:71  member  'size' -> (dependent) q=26:64 in=Out::m@26:34
 26:67-26:71  member  'size' -> (unresolved) found=Z::size@10:16 key=deduce:Out::m(int) -> decltype(dv<type-parameter-0-0 *>()->A::size) template<type-parameter-0-0><S>#signature/e1 naming=Z@10:8 failed
 26:62-26:64  operator  '->' -> (dependent) in=Out::m@26:34 search=operator->:per-instantiation(member)
@@ -64,7 +64,7 @@
 36:47-36:49  expr  'dv' def=dv@8:22
 36:47-36:49  expr  'dv' -> dv<SN *>@8:22 found=dv@8:22 key=deduce:dtor(int) -> decltype(dv<type-parameter-0-0 *>()->~B()) template<type-parameter-0-0><SN>#signature/e1 adl-ns= routes=ord(::->dv@8:22) failed
 36:58-36:59  nns  'N' -> N@34:11 in=dtor@36:25 def-only=dependent-object,base=unknown:ord(::->N@34:11)
-36:58-36:59  nns  'N' -> SN::N@35:27 key=deduce:dtor(int) -> decltype(dv<type-parameter-0-0 *>()->~B()) template<type-parameter-0-0><SN>#signature/e1 failed
+36:58-36:59  nns  'N' -> SN::N@35:27 key=deduce:dtor(int) -> decltype(dv<type-parameter-0-0 *>()->~B()) template<type-parameter-0-0><SN>#signature/e1 how=member failed
 36:61-36:62  type  'B' -> N::B@34:21 q=36:58 in=dtor@36:25 def-only=dependent-object,base=unknown:qual(N@34:11->N::B@34:21)
 36:61-36:62  type  'B' -> SN::N::B@35:37 key=deduce:dtor(int) -> decltype(dv<type-parameter-0-0 *>()->~B()) template<type-parameter-0-0><SN>#signature/e1 failed
 36:65-36:66  type  'B' -> N::B@34:21 q=36:58 tilde=36:64 in=dtor@36:25 def-only=dependent-object,base=unknown:qual(N@34:11->N::B@34:21)
@@ -81,7 +81,7 @@
 44:47-44:49  expr  'dv' def=dv@8:22
 44:47-44:49  expr  'dv' -> dv<SQ *>@8:22 found=dv@8:22 key=deduce:same(int) -> decltype(dv<type-parameter-0-0 *>()->~B() , type-parameter-0-0::nope) template<type-parameter-0-0><SQ>#signature/e1 adl-ns= routes=ord(::->dv@8:22) failed
 44:58-44:59  nns  'Q' -> Q@42:8 in=same@44:25
-44:58-44:59  nns  'Q' -> SQ::Q@43:27 key=deduce:same(int) -> decltype(dv<type-parameter-0-0 *>()->~B() , type-parameter-0-0::nope) template<type-parameter-0-0><SQ>#signature/e1 failed
+44:58-44:59  nns  'Q' -> SQ::Q@43:27 key=deduce:same(int) -> decltype(dv<type-parameter-0-0 *>()->~B() , type-parameter-0-0::nope) template<type-parameter-0-0><SQ>#signature/e1 how=member failed
 44:61-44:62  type  'B' -> Q::B@42:19 q=44:58 in=same@44:25
 44:61-44:62  type  'B' -> Q::B@42:19 key=deduce:same(int) -> decltype(dv<type-parameter-0-0 *>()->~B() , type-parameter-0-0::nope) template<type-parameter-0-0><SQ>#signature/e1 naming=SQ::Q@43:27 failed
 44:65-44:66  type  'B' -> Q::B@42:19 q=44:58 tilde=44:64 in=same@44:25

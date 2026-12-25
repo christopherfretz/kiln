@@ -526,11 +526,11 @@
 152:42-152:44  expr  'dv' -> dv<Ptr<D<Mid>>>@10:24 found=dv@10:24 key=sat:D<Mid>::h@152:70<Ptr<D<Mid>>> adl-ns= routes=ord(::->dv@10:24) unsatisfied
 152:42-152:44  expr  'dv' -> dv<Ptr<D<Other>>>@10:24 found=dv@10:24 key=sat:D<Other>::h@152:70<Ptr<D<Other>>> adl-ns= routes=ord(::->dv@10:24)
 152:51-152:52  nns  'D' -> D@151:27 in=D::h@152:70 how=injected
-152:51-152:52  nns  'D' -> D@151:27 spec=D<Other>::h@152:70
-152:51-152:52  nns  'D' -> D@151:27 key=sat:D<Mid>::h@152:70<D<Mid> *> unsatisfied
-152:51-152:52  nns  'D' -> D@151:27 key=sat:D<Mid>::h@152:70<Ptr<D<Mid>>> unsatisfied
-152:51-152:52  nns  'D' -> D@151:27 key=sat:D<Other>::h@152:70<D<Other> *>
-152:51-152:52  nns  'D' -> D@151:27 key=sat:D<Other>::h@152:70<Ptr<D<Other>>>
+152:51-152:52  nns  'D' -> D@151:27 spec=D<Other>::h@152:70 naming=D<Other>@151:27 how=member
+152:51-152:52  nns  'D' -> D@151:27 key=sat:D<Mid>::h@152:70<D<Mid> *> naming=D<Mid>@151:27 how=member unsatisfied
+152:51-152:52  nns  'D' -> D@151:27 key=sat:D<Mid>::h@152:70<Ptr<D<Mid>>> naming=D<Mid>@151:27 how=member unsatisfied
+152:51-152:52  nns  'D' -> D@151:27 key=sat:D<Other>::h@152:70<D<Other> *> naming=D<Other>@151:27 how=member
+152:51-152:52  nns  'D' -> D@151:27 key=sat:D<Other>::h@152:70<Ptr<D<Other>>> naming=D<Other>@151:27 how=member
 152:54-152:55  member  'm' -> (dependent) q=152:51 in=D::h@152:70 dep-lookup=type-member
 152:54-152:55  member  'm' -> Top::m@147:18 spec=D<Other>::h@152:70 naming=D<Other>@151:27
 152:54-152:55  member  'm' -> (unresolved) key=sat:D<Mid>::h@152:70<D<Mid> *> unsatisfied
@@ -548,7 +548,7 @@
 154:42-154:44  expr  'dv' -> dv<Ptr<D<Mid>>>@10:24 found=dv@10:24 spec=D<Mid>::i@154:72 adl-ns= routes=ord(::->dv@10:24)
 154:42-154:44  expr  'dv' -> dv<Ptr<D<Mid>>>@10:24 found=dv@10:24 key=sat:D<Mid>::i@154:72<Ptr<D<Mid>>> adl-ns= routes=ord(::->dv@10:24) unsatisfied
 154:51-154:52  nns  'D' -> D@151:27 in=D::i@154:72 how=injected
-154:51-154:52  nns  'D' -> D@151:27 key=sat:D<Mid>::i@154:72<Ptr<D<Mid>>> unsatisfied
+154:51-154:52  nns  'D' -> D@151:27 key=sat:D<Mid>::i@154:72<Ptr<D<Mid>>> naming=D<Mid>@151:27 how=member unsatisfied
 154:54-154:55  member  'n' -> (dependent) q=154:51 in=D::i@154:72 dep-lookup=type-member held
 154:54-154:55  member  'n' -> (unresolved) key=sat:D<Mid>::i@154:72<Ptr<D<Mid>>> unsatisfied
 154:49-154:51  operator  '->' -> (dependent) in=D::i@154:72 search=operator->:per-instantiation(member)
@@ -594,10 +594,10 @@
 168:42-168:44  expr  'dv' -> dv<E<F> *>@10:24 found=dv@10:24 key=sat:E<pack<F>...>::h@168:73<E<pack<F>...> *> adl-ns= routes=ord(::->dv@10:24)
 168:42-168:44  expr  'dv' -> dv<Ptr<E<>>>@10:24 found=dv@10:24 key=sat:E<pack<>...>::h@168:73<Ptr<E<pack<>...>>> adl-ns= routes=ord(::->dv@10:24) unsatisfied
 168:51-168:52  nns  'E' -> E@166:30 in=E::h@168:73 how=injected
-168:51-168:52  nns  'E' -> E@166:30 spec=E<F>::h@168:73
-168:51-168:52  nns  'E' -> E@166:30 key=sat:E<pack<>...>::h@168:73<E<pack<>...> *> unsatisfied
-168:51-168:52  nns  'E' -> E@166:30 key=sat:E<pack<>...>::h@168:73<Ptr<E<pack<>...>>> unsatisfied
-168:51-168:52  nns  'E' -> E@166:30 key=sat:E<pack<F>...>::h@168:73<E<pack<F>...> *>
+168:51-168:52  nns  'E' -> E@166:30 spec=E<F>::h@168:73 naming=E<F>@166:30 how=member
+168:51-168:52  nns  'E' -> E@166:30 key=sat:E<pack<>...>::h@168:73<E<pack<>...> *> naming=E<>@166:30 how=member unsatisfied
+168:51-168:52  nns  'E' -> E@166:30 key=sat:E<pack<>...>::h@168:73<Ptr<E<pack<>...>>> naming=E<>@166:30 how=member unsatisfied
+168:51-168:52  nns  'E' -> E@166:30 key=sat:E<pack<F>...>::h@168:73<E<pack<F>...> *> naming=E<F>@166:30 how=member
 168:54-168:55  member  'f' -> (dependent) q=168:51 in=E::h@168:73 dep-lookup=type-member held
 168:54-168:55  member  'f' -> F::f@165:17 found=E<F>::f@167:12 spec=E<F>::h@168:73 naming=E<F>@166:30 routes=member(E<F>@166:30->E<F>::f@167:12)
 168:54-168:55  member  'f' -> (unresolved) key=sat:E<pack<>...>::h@168:73<E<pack<>...> *> unsatisfied
@@ -1261,14 +1261,14 @@ keys  key=sat:D<Other>::h@152:70<D<Other> *> rows=4 unaccounted=0 cert=1
 keys  key=sat:D<Other>::h@152:70<D<Other> *> place=written:expr@157:53
 keys  key=sat:D<Other>::h@152:70<D<Other> *> made=spec:152:42-152:44 expr 'dv' -> dv<D<Other> *>@10:24 found=dv@10:24 spec=D<Other>::h@152:70 adl-ns= routes=ord(::->dv@10:24)
 keys  key=sat:D<Other>::h@152:70<D<Other> *> made=spec:152:49-152:51 operator '->' -> (builtin) spec=D<Other>::h@152:70 how=builtin routes=none
-keys  key=sat:D<Other>::h@152:70<D<Other> *> made=spec:152:51-152:52 nns 'D' -> D@151:27 spec=D<Other>::h@152:70
+keys  key=sat:D<Other>::h@152:70<D<Other> *> made=spec:152:51-152:52 nns 'D' -> D@151:27 spec=D<Other>::h@152:70 naming=D<Other>@151:27 how=member
 keys  key=sat:D<Other>::h@152:70<D<Other> *> made=spec:152:54-152:55 member 'm' -> Top::m@147:18 spec=D<Other>::h@152:70 naming=D<Other>@151:27
 keys  key=sat:D<Other>::h@152:70<D<Other> *> root[0]=requires { }
 keys  key=sat:D<Other>::h@152:70<Ptr<D<Other>>> rows=4 unaccounted=0 cert=1
 keys  key=sat:D<Other>::h@152:70<Ptr<D<Other>>> place=written:expr@158:53
 keys  key=sat:D<Other>::h@152:70<Ptr<D<Other>>> made=spec:152:42-152:44 expr 'dv' -> dv<Ptr<D<Other>>>@10:24 found=dv@10:24 spec=D<Other>::h@152:70 adl-ns= routes=ord(::->dv@10:24)
 keys  key=sat:D<Other>::h@152:70<Ptr<D<Other>>> made=spec:152:49-152:51 operator '->' -> Ptr<D<Other>>::operator->@150:36 spec=D<Other>::h@152:70 how=member routes=none search=operator->:member
-keys  key=sat:D<Other>::h@152:70<Ptr<D<Other>>> made=spec:152:51-152:52 nns 'D' -> D@151:27 spec=D<Other>::h@152:70
+keys  key=sat:D<Other>::h@152:70<Ptr<D<Other>>> made=spec:152:51-152:52 nns 'D' -> D@151:27 spec=D<Other>::h@152:70 naming=D<Other>@151:27 how=member
 keys  key=sat:D<Other>::h@152:70<Ptr<D<Other>>> made=spec:152:54-152:55 member 'm' -> Top::m@147:18 spec=D<Other>::h@152:70 naming=D<Other>@151:27
 keys  key=sat:D<Other>::h@152:70<Ptr<D<Other>>> root[0]=requires { }
 keys  key=sat:E<pack<>...>::h@168:73<E<pack<>...> *> rows=4 unaccounted=0 unsatisfied cert=1
@@ -1288,7 +1288,7 @@ keys  key=sat:E<pack<F>...>::h@168:73<E<pack<F>...> *> delegation=base-clause:E@
 keys  key=sat:E<pack<F>...>::h@168:73<E<pack<F>...> *> place=written:expr@171:28
 keys  key=sat:E<pack<F>...>::h@168:73<E<pack<F>...> *> made=spec:168:42-168:44 expr 'dv' -> dv<E<F> *>@10:24 found=dv@10:24 spec=E<F>::h@168:73 adl-ns= routes=ord(::->dv@10:24)
 keys  key=sat:E<pack<F>...>::h@168:73<E<pack<F>...> *> made=spec:168:49-168:51 operator '->' -> (builtin) spec=E<F>::h@168:73 how=builtin routes=none
-keys  key=sat:E<pack<F>...>::h@168:73<E<pack<F>...> *> made=spec:168:51-168:52 nns 'E' -> E@166:30 spec=E<F>::h@168:73
+keys  key=sat:E<pack<F>...>::h@168:73<E<pack<F>...> *> made=spec:168:51-168:52 nns 'E' -> E@166:30 spec=E<F>::h@168:73 naming=E<F>@166:30 how=member
 keys  key=sat:E<pack<F>...>::h@168:73<E<pack<F>...> *> made=spec:168:54-168:55 member 'f' -> F::f@165:17 found=E<F>::f@167:12 spec=E<F>::h@168:73 naming=E<F>@166:30 routes=member(E<F>@166:30->E<F>::f@167:12)
 keys  key=sat:E<pack<F>...>::h@168:73<E<pack<F>...> *> root[0]=requires { }
 keys  key=sat:Has@109:28<No> rows=3 unaccounted=0 unsatisfied cert=1

@@ -21,7 +21,7 @@
 38:31-38:32  type  'T' -> T@38:17 in=t@38:34
 38:39-38:40  expr  't' -> t@38:34 in=alias@38:25
 38:42-38:43  nns  'N' -> N@13:11 in=alias@38:25 def-only=dependent-object,base=unknown:ord(::->N@13:11)
-38:42-38:43  nns  'N' -> S::N@23:10 spec=alias<S>@38:25
+38:42-38:43  nns  'N' -> S::N@23:10 spec=alias<S>@38:25 how=member
 38:54-38:55  nns  'W' -> N::W@14:27 q=38:42 in=alias@38:25 def-only=dependent-object,base=unknown:qual(N@13:11->N::W@14:27)
 38:54-38:55  nns  'W' -> S::N::W@24:30 spec=alias<S>@38:25
 38:63-38:64  type  'W' -> N::W@14:27 q=38:54 tilde=38:62 in=alias@38:25
@@ -29,7 +29,7 @@
 39:29-39:30  type  'T' -> T@39:17 in=t@39:32
 39:37-39:38  expr  't' -> t@39:32 in=cls@39:25
 39:40-39:41  nns  'N' -> N@13:11 in=cls@39:25 def-only=dependent-object,base=unknown:ord(::->N@13:11)
-39:40-39:41  nns  'N' -> HC::N@31:20 spec=cls<SC>@39:25
+39:40-39:41  nns  'N' -> HC::N@31:20 spec=cls<SC>@39:25 naming=SC@32:8 how=member
 39:52-39:53  nns  'C' -> N::C@15:27 q=39:40 in=cls@39:25 def-only=dependent-object,base=unknown:qual(N@13:11->N::C@15:27)
 39:52-39:53  nns  'C' -> HC::N::C@31:50 spec=cls<SC>@39:25
 39:61-39:62  type  'C' -> N::C@15:27 q=39:52 tilde=39:60 in=cls@39:25
@@ -37,7 +37,7 @@
 40:35-40:36  type  'T' -> T@40:17 in=t@40:38
 40:43-40:44  expr  't' -> t@40:38 in=was_alias@40:25
 40:46-40:47  nns  'N' -> N@13:11 in=was_alias@40:25 def-only=dependent-object,base=unknown:ord(::->N@13:11)
-40:46-40:47  nns  'N' -> S::N@23:10 spec=was_alias<S>@40:25
+40:46-40:47  nns  'N' -> S::N@23:10 spec=was_alias<S>@40:25 how=member
 40:58-40:59  nns  'D' -> N::D@16:26 q=40:46 in=was_alias@40:25 def-only=dependent-object,base=unknown:qual(N@13:11->N::D@16:26)
 40:58-40:59  nns  'D' -> S::N::D@25:30 spec=was_alias<S>@40:25
 40:67-40:68  type  'D' -> N::D@16:26 q=40:46 tilde=40:66 in=was_alias@40:25 def-only=dependent-object,base=unknown:qual(N@13:11->N::D@16:26)
@@ -45,7 +45,7 @@
 42:31-42:32  type  'T' -> T@42:17 in=t@42:34
 42:39-42:40  expr  't' -> t@42:34 in=other@42:25
 42:42-42:43  nns  'N' -> N@13:11 in=other@42:25 def-only=dependent-object,base=unknown:ord(::->N@13:11)
-42:42-42:43  nns  'N' -> S::N@23:10 spec=other<S>@42:25
+42:42-42:43  nns  'N' -> S::N@23:10 spec=other<S>@42:25 how=member
 42:54-42:55  nns  'W' -> N::W@14:27 q=42:42 in=other@42:25 def-only=dependent-object,base=unknown:qual(N@13:11->N::W@14:27)
 42:54-42:55  nns  'W' -> S::N::W@24:30 spec=other<S>@42:25
 42:63-42:64  type  'D' -> N::D@16:26 q=42:42 tilde=42:62 in=other@42:25 def-only=dependent-object,base=unknown:qual(N@13:11->N::D@16:26)
@@ -53,7 +53,7 @@
 43:34-43:35  type  'T' -> T@43:17 in=t@43:37
 43:42-43:43  expr  't' -> t@43:37 in=to_plain@43:25
 43:45-43:46  nns  'N' -> N@13:11 in=to_plain@43:25 def-only=dependent-object,base=unknown:ord(::->N@13:11)
-43:45-43:46  nns  'N' -> S::N@23:10 spec=to_plain<S>@43:25
+43:45-43:46  nns  'N' -> S::N@23:10 spec=to_plain<S>@43:25 how=member
 43:57-43:58  nns  'W' -> N::W@14:27 q=43:45 in=to_plain@43:25 def-only=dependent-object,base=unknown:qual(N@13:11->N::W@14:27)
 43:57-43:58  nns  'W' -> S::N::W@24:30 spec=to_plain<S>@43:25
 43:66-43:67  type  'P' -> N::P@18:7 q=43:45 tilde=43:65 in=to_plain@43:25 def-only=dependent-object,base=unknown:qual(N@13:11->N::P@18:7)
@@ -61,7 +61,7 @@
 44:36-44:37  type  'T' -> T@44:17 in=t@44:39
 44:44-44:45  expr  't' -> t@44:39 in=from_plain@44:25
 44:47-44:48  nns  'N' -> N@13:11 in=from_plain@44:25 def-only=dependent-object,base=unknown:ord(::->N@13:11)
-44:47-44:48  nns  'N' -> S::N@23:10 spec=from_plain<S>@44:25
+44:47-44:48  nns  'N' -> S::N@23:10 spec=from_plain<S>@44:25 how=member
 44:50-44:51  type  'P' -> N::P@18:7 q=44:47 in=from_plain@44:25 def-only=dependent-object,base=unknown:qual(N@13:11->N::P@18:7)
 44:50-44:51  type  'P' -> S::N::P@26:11 spec=from_plain<S>@44:25
 44:54-44:55  type  'W' -> N::W@14:27 q=44:47 tilde=44:53 in=from_plain@44:25 def-only=dependent-object,base=unknown:qual(N@13:11->N::W@14:27)
@@ -69,7 +69,7 @@
 46:31-46:32  type  'T' -> T@46:17 in=t@46:34
 46:39-46:40  expr  't' -> t@46:34 in=three@46:25
 46:42-46:43  nns  'N' -> N@13:11 in=three@46:25 def-only=dependent-object,base=unknown:ord(::->N@13:11)
-46:42-46:43  nns  'N' -> S::N@23:10 spec=three<S>@46:25
+46:42-46:43  nns  'N' -> S::N@23:10 spec=three<S>@46:25 how=member
 46:45-46:46  nns  'M' -> N::M@19:11 q=46:42 in=three@46:25 def-only=dependent-object,base=unknown:qual(N@13:11->N::M@19:11)
 46:45-46:46  nns  'M' -> S::N::M@27:12 spec=three<S>@46:25
 46:57-46:58  nns  'W' -> N::M::W@19:41 q=46:45 in=three@46:25 def-only=dependent-object,base=unknown:qual(N::M@19:11->N::M::W@19:41)
@@ -79,7 +79,7 @@
 47:32-47:33  type  'T' -> T@47:17 in=t@47:35
 47:40-47:41  expr  't' -> t@47:35 in=middle@47:25
 47:43-47:44  nns  'N' -> N@13:11 in=middle@47:25 def-only=dependent-object,base=unknown:ord(::->N@13:11)
-47:43-47:44  nns  'N' -> S::N@23:10 spec=middle<S>@47:25
+47:43-47:44  nns  'N' -> S::N@23:10 spec=middle<S>@47:25 how=member
 47:55-47:56  nns  'W' -> N::W@14:27 q=47:43 in=middle@47:25 def-only=dependent-object,base=unknown:qual(N@13:11->N::W@14:27)
 47:55-47:56  nns  'W' -> S::N::W@24:30 spec=middle<S>@47:25
 47:63-47:65  type  'In' -> N::W<int>::In@14:38 q=47:55 in=middle@47:25
@@ -94,7 +94,7 @@
 51:29-51:30  type  'T' -> T@51:17 in=t@51:32
 51:37-51:38  expr  't' -> t@51:32 in=dot@51:25
 51:39-51:40  nns  'N' -> N@13:11 in=dot@51:25 def-only=dependent-object,base=unknown:ord(::->N@13:11)
-51:39-51:40  nns  'N' -> S::N@23:10 spec=dot<S>@51:25
+51:39-51:40  nns  'N' -> S::N@23:10 spec=dot<S>@51:25 how=member
 51:51-51:52  nns  'W' -> N::W@14:27 q=51:39 in=dot@51:25 def-only=dependent-object,base=unknown:qual(N@13:11->N::W@14:27)
 51:51-51:52  nns  'W' -> S::N::W@24:30 spec=dot<S>@51:25
 51:60-51:61  type  'W' -> N::W@14:27 q=51:51 tilde=51:59 in=dot@51:25
@@ -102,7 +102,7 @@
 52:31-52:32  type  'T' -> T@52:17 in=t@52:33
 52:38-52:39  expr  't' -> t@52:33 in=arrow@52:25
 52:41-52:42  nns  'N' -> N@13:11 in=arrow@52:25 def-only=dependent-object,base=unknown:ord(::->N@13:11)
-52:41-52:42  nns  'N' -> S::N@23:10 spec=arrow<ToS>@52:25
+52:41-52:42  nns  'N' -> S::N@23:10 spec=arrow<ToS>@52:25 how=member
 52:53-52:54  nns  'W' -> N::W@14:27 q=52:41 in=arrow@52:25 def-only=dependent-object,base=unknown:qual(N@13:11->N::W@14:27)
 52:53-52:54  nns  'W' -> S::N::W@24:30 spec=arrow<ToS>@52:25
 52:62-52:63  type  'W' -> N::W@14:27 q=52:53 tilde=52:61 in=arrow@52:25
@@ -117,7 +117,7 @@
 56:35-56:36  type  'T' -> T@56:17 in=t@56:38
 56:43-56:44  expr  't' -> t@56:38 in=dependent@56:25
 56:46-56:47  nns  'N' -> N@13:11 in=dependent@56:25 def-only=dependent-object,base=unknown:ord(::->N@13:11)
-56:46-56:47  nns  'N' -> S::N@23:10 spec=dependent<S>@56:25
+56:46-56:47  nns  'N' -> S::N@23:10 spec=dependent<S>@56:25 how=member
 56:60-56:61  type  'T' -> T@56:17 in=dependent@56:25
 56:58-56:59  nns  'D' -> N::D@16:26 q=56:46 in=dependent@56:25 def-only=dependent-object,base=unknown:qual(N@13:11->N::D@16:26)
 56:58-56:59  nns  'D' -> S::N::D@25:30 spec=dependent<S>@56:25
@@ -126,8 +126,8 @@
 56:65-56:66  type  'D' -> S::N::D@25:30 spec=dependent<S>@56:25
 60:26-60:27  type  'T' -> T@59:17 in=Alias@59:26
 60:41-60:42  nns  'N' -> N@13:11 in=Alias@59:26 def-only=dependent-object,base=unknown:ord(::->N@13:11)
-60:41-60:42  nns  'N' -> S::N@23:10 spec=Alias@59:26
-60:41-60:42  nns  'N' -> S::N@23:10 key=alias:Alias@59:26<S>
+60:41-60:42  nns  'N' -> S::N@23:10 spec=Alias@59:26 how=member
+60:41-60:42  nns  'N' -> S::N@23:10 key=alias:Alias@59:26<S> how=member
 60:53-60:54  nns  'W' -> N::W@14:27 q=60:41 in=Alias@59:26 def-only=dependent-object,base=unknown:qual(N@13:11->N::W@14:27)
 60:53-60:54  nns  'W' -> S::N::W@24:30 spec=Alias@59:26
 60:53-60:54  nns  'W' -> S::N::W@24:30 key=alias:Alias@59:26<S>
@@ -137,9 +137,9 @@
 62:14-62:15  type  'T' -> T@61:17 in=Holds@61:28
 62:22-62:23  expr  't' -> t@62:17 in=Holds@61:28
 62:25-62:26  nns  'N' -> N@13:11 in=Holds@61:28 def-only=dependent-object,base=unknown:ord(::->N@13:11)
-62:25-62:26  nns  'N' -> S::N@23:10 spec=Holds@61:28
-62:25-62:26  nns  'N' -> No::N@86:20 key=sat:Holds@61:28<No> unsatisfied
-62:25-62:26  nns  'N' -> S::N@23:10 key=sat:Holds@61:28<S>
+62:25-62:26  nns  'N' -> S::N@23:10 spec=Holds@61:28 how=member
+62:25-62:26  nns  'N' -> No::N@86:20 key=sat:Holds@61:28<No> how=member unsatisfied
+62:25-62:26  nns  'N' -> S::N@23:10 key=sat:Holds@61:28<S> how=member
 62:37-62:38  nns  'W' -> N::W@14:27 q=62:25 in=Holds@61:28 def-only=dependent-object,base=unknown:qual(N@13:11->N::W@14:27)
 62:37-62:38  nns  'W' -> No::N::W@86:49 spec=Holds@61:28
 62:37-62:38  nns  'W' -> S::N::W@24:30 spec=Holds@61:28
@@ -153,8 +153,8 @@
 64:14-64:15  type  'T' -> T@63:17 in=Fails@63:28
 64:22-64:23  expr  't' -> t@64:17 in=Fails@63:28
 64:25-64:26  nns  'N' -> N@13:11 in=Fails@63:28 def-only=dependent-object,base=unknown:ord(::->N@13:11)
-64:25-64:26  nns  'N' -> S::N@23:10 spec=Fails@63:28
-64:25-64:26  nns  'N' -> S::N@23:10 key=sat:Fails@63:28<S> unsatisfied
+64:25-64:26  nns  'N' -> S::N@23:10 spec=Fails@63:28 how=member
+64:25-64:26  nns  'N' -> S::N@23:10 key=sat:Fails@63:28<S> how=member unsatisfied
 64:28-64:29  nns  'M' -> N::M@19:11 q=64:25 in=Fails@63:28 def-only=dependent-object,base=unknown:qual(N@13:11->N::M@19:11)
 64:28-64:29  nns  'M' -> S::N::M@27:12 spec=Fails@63:28
 64:28-64:29  nns  'M' -> S::N::M@27:12 key=sat:Fails@63:28<S> unsatisfied
@@ -208,7 +208,7 @@
 87:16-87:21  concept  'Holds' -> Holds@61:28 in=static_assert@87:1 routes=ord(::->Holds@61:28)
 keys  key=alias:Alias@59:26<S> rows=3 unaccounted=0 cert=1
 keys  key=alias:Alias@59:26<S> place=written:template@80:13
-keys  key=alias:Alias@59:26<S> made=spec:60:41-60:42 nns 'N' -> S::N@23:10 spec=Alias@59:26
+keys  key=alias:Alias@59:26<S> made=spec:60:41-60:42 nns 'N' -> S::N@23:10 spec=Alias@59:26 how=member
 keys  key=alias:Alias@59:26<S> made=spec:60:53-60:54 nns 'W' -> S::N::W@24:30 spec=Alias@59:26
 keys  key=alias:Alias@59:26<S> made=spec:60:62-60:63 type 'W' -> S::N::W@24:30 spec=Alias@59:26
 keys  key=alias:Alias@59:26<S> made=tokenless:60:31  builtin-conversion -> (builtin) in=Alias@59:26 spec=Alias@59:26 how=builtin
@@ -220,7 +220,7 @@ keys  key=alias:N::D@16:26<int> place=written:type@42:63
 keys  key=alias:N::D@16:26<int> root[0]=C<char>
 keys  key=sat:Fails@63:28<S> rows=5 unaccounted=1 unsatisfied cert=0
 keys  key=sat:Fails@63:28<S> place=written:concept@81:30
-keys  key=sat:Fails@63:28<S> made=spec:64:25-64:26 nns 'N' -> S::N@23:10 spec=Fails@63:28
+keys  key=sat:Fails@63:28<S> made=spec:64:25-64:26 nns 'N' -> S::N@23:10 spec=Fails@63:28 how=member
 keys  key=sat:Fails@63:28<S> made=spec:64:28-64:29 nns 'M' -> S::N::M@27:12 spec=Fails@63:28
 keys  key=sat:Fails@63:28<S> made=spec:64:40-64:41 nns 'W' -> S::N::M::W@27:41 spec=Fails@63:28
 keys  key=sat:Fails@63:28<S> made=spec:64:49-64:50 type 'W' -> S::N::M::W@27:41 spec=Fails@63:28
@@ -237,7 +237,7 @@ keys  key=sat:Holds@61:28<No> root[0]=requires (No *t) { }
 keys  key=sat:Holds@61:28<No> unaccounted-misses=1
 keys  key=sat:Holds@61:28<S> rows=3 unaccounted=1 cert=0
 keys  key=sat:Holds@61:28<S> place=written:concept@81:17
-keys  key=sat:Holds@61:28<S> made=spec:62:25-62:26 nns 'N' -> S::N@23:10 spec=Holds@61:28
+keys  key=sat:Holds@61:28<S> made=spec:62:25-62:26 nns 'N' -> S::N@23:10 spec=Holds@61:28 how=member
 keys  key=sat:Holds@61:28<S> made=spec:62:37-62:38 nns 'W' -> S::N::W@24:30 spec=Holds@61:28
 keys  key=sat:Holds@61:28<S> made=spec:62:46-62:47 type 'W' -> S::N::W@24:30 spec=Holds@61:28
 keys  key=sat:Holds@61:28<S> root[0]=requires (S *t) { }

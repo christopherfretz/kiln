@@ -65,3 +65,16 @@ static_assert(sizeof(id_return<Other>(0)) == 1 && sizeof(middle_return<Other>(0)
 template <class T> requires (noexcept(dv<T &>().N::M::~B())) int type_constraint(int);
 template <class T> char type_constraint(...);
 static_assert(sizeof(type_constraint<None>(0)) == 1 && sizeof(type_constraint<Other>(0)) == 1);
+
+// `Self` is no name at the definition. The template-id before the `~` fails in
+// `NoTemplate::Self`; the second one is found, and a name in the arguments of
+// the last one fails: that is not a name of the qualifier, so `N` of `T::N` has
+// no row.
+struct NoTemplate { struct Self {}; };
+struct Argument {
+  struct N {};
+  struct Self { template <class> struct QQ { typedef QQ B; }; };
+};
+template <class T> concept OwnTemplate = noexcept(dv<T &>().Self::template QQ<int>::~QQ());
+template <class T> concept OwnArgument = noexcept(dv<T &>().Self::template QQ<int>::~QQ<typename T::N::Y>());
+static_assert(!OwnTemplate<NoTemplate> && !OwnArgument<Argument>);

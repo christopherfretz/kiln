@@ -16,7 +16,7 @@
 24:14-24:15  base  'T' -> T@23:17 in=L@24:10
 25:10-25:11  expr  'l' -> l@24:19 in=local@23:24
 25:12-25:13  nns  'N' -> N@18:11 in=local@23:24 def-only=templated-class,base=yes:ord(::->N@18:11)
-25:12-25:13  nns  'N' -> HN::N@16:20 spec=local<Has>@23:24
+25:12-25:13  nns  'N' -> HN::N@16:20 spec=local<Has>@23:24 naming=L@24:10 how=member
 25:15-25:16  nns  'B' -> N::B@18:21 q=25:12 in=local@23:24 def-only=templated-class,base=yes:qual(N@18:11->N::B@18:21)
 25:15-25:16  nns  'B' -> HN::N::B@16:30 spec=local<Has>@23:24
 25:18-25:19  member  'm' -> (dependent) q=25:15 in=local@23:24
@@ -26,7 +26,7 @@
 28:14-28:15  base  'T' -> T@27:17 in=L@28:10
 29:10-29:11  expr  'l' -> l@28:19 in=only@27:24
 29:12-29:13  nns  'N' -> N@18:11 in=only@27:24 def-only=templated-class,base=yes:ord(::->N@18:11)
-29:12-29:13  nns  'N' -> HN::N@16:20 spec=only<Has>@27:24
+29:12-29:13  nns  'N' -> HN::N@16:20 spec=only<Has>@27:24 naming=L@28:10 how=member
 29:15-29:19  nns  'Only' -> (dependent) q=29:12 in=only@27:24 def-only=templated-class,base=yes:incomplete
 29:15-29:19  nns  'Only' -> HN::N::Only@16:44 spec=only<Has>@27:24
 29:21-29:22  member  'm' -> (dependent) q=29:15 in=only@27:24
@@ -35,7 +35,7 @@
 32:14-32:15  base  'T' -> T@31:17 in=L@32:10
 33:10-33:11  expr  'l' -> l@32:19 in=same@31:24
 33:12-33:14  nns  'B1' -> Z::B1@17:22 found=B1@19:10 in=same@31:24
-33:12-33:14  nns  'B1' -> Z::B1@17:22 spec=same<Same>@31:24 how=member
+33:12-33:14  nns  'B1' -> Z::B1@17:22 spec=same<Same>@31:24 naming=L@32:10 how=member
 33:16-33:17  member  'm' -> (dependent) q=33:12 in=same@31:24
 33:16-33:17  member  'm' -> Z::B1::m@17:31 spec=same<Same>@31:24
 36:14-36:15  nns  'Z' -> Z@17:11 in=A::M@36:10 routes=ord(::->Z@17:11)
@@ -43,7 +43,7 @@
 37:9-37:10  type  'M' -> A::M@36:10 in=m@37:12
 37:24-37:25  expr  'm' -> m@37:12 in=A::f@37:7
 37:26-37:27  nns  'N' -> N@18:11 in=A::f@37:7 def-only=templated-class,base=no:ord(::->N@18:11)
-37:26-37:27  nns  'N' -> HN::N@16:20 spec=A<int>::f@37:7
+37:26-37:27  nns  'N' -> HN::N@16:20 spec=A<int>::f@37:7 naming=A<int>::M@36:10 how=member
 37:29-37:30  nns  'B' -> N::B@18:21 q=37:26 in=A::f@37:7 def-only=templated-class,base=no:qual(N@18:11->N::B@18:21)
 37:29-37:30  nns  'B' -> HN::N::B@16:30 spec=A<int>::f@37:7
 37:32-37:33  member  'm' -> (dependent) q=37:29 in=A::f@37:7 def=1+base
@@ -58,7 +58,7 @@
 41:30-41:33  template  'Ptr' -> Ptr@40:27 in=p@41:37 routes=ord(::->Ptr@40:27)
 41:49-41:50  expr  'p' -> p@41:37 in=arrow@41:24
 41:52-41:53  nns  'N' -> N@18:11 in=arrow@41:24 def-only=dependent-object,base=unknown:ord(::->N@18:11)
-41:52-41:53  nns  'N' -> HN::N@16:20 spec=arrow<Has>@41:24
+41:52-41:53  nns  'N' -> HN::N@16:20 spec=arrow<Has>@41:24 naming=Has@20:8 how=member
 41:55-41:56  nns  'B' -> N::B@18:21 q=41:52 in=arrow@41:24 def-only=dependent-object,base=unknown:qual(N@18:11->N::B@18:21)
 41:55-41:56  nns  'B' -> HN::N::B@16:30 spec=arrow<Has>@41:24
 41:58-41:59  member  'm' -> (dependent) q=41:55 in=arrow@41:24

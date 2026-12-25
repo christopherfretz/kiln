@@ -348,6 +348,23 @@ pub(crate) struct WrittenWalkScratch {
     /// What the `->` of the member access being rebuilt was applied to,
     /// opened and read by `Substituter::expr` (WP-5603).
     pub applied_arrow: AppliedArrow,
+    /// The first name of the qualifier of the member access being rebuilt, if
+    /// it was looked up in the class of the object; opened by
+    /// `Substituter::expr`, read for the rows of that name (WP-6274).
+    pub relooked_root: Option<RelookedRootName>,
+}
+
+/// `N` of the member access `t.N::B::f()` or `t.N::B::~B()`, looked up in the
+/// class of the substituted object ([basic.lookup.qual.general]/2). The
+/// component of the specifier has no prefix that would name this class.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct RelookedRootName {
+    /// The entry of `N` in the pattern.
+    pub entry: kiln_ast::written_refs::WrittenRefId,
+    /// The class of the object.
+    pub class: DeclId,
+    /// The using-declaration's member that the lookup found, if any.
+    pub shadow: Option<DeclId>,
 }
 
 /// The first component of a member-access qualifier that a specialization
