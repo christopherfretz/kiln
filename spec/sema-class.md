@@ -1162,8 +1162,19 @@ virtual base 'A'`).
   value of a statement expression. The error is at the place where a deleted
   constructor is reported. A base subobject and a delegating constructor
   create no object of their own and are exempt, and so is a constructor that
-  is only declared (`abstract-base-subobject-ok.cpp`). Two objects that no
-  constructor call stands for are checked where they are formed: from C++17
+  is only declared (`abstract-base-subobject-ok.cpp`). The exemption, like the
+  base-object constructor variant, goes by the mark of the mem-initializer
+  (`Sema::ctor_entity`): *the mark stands for the one constructor call that
+  makes the named member, base or object itself, so it is set only for a class
+  or an array of a class, is dropped before the elements of a braced aggregate
+  or array are initialized, and is not seen by overload resolution, an
+  instantiation or an implicit definition*
+  (`abstract-in-mem-initializer-run.cpp`, a table of entity, type and form;
+  `abstract-in-mem-initializer.cpp`,
+  `abstract-in-mem-initializer-conversion.cpp`,
+  `abstract-in-mem-initializer-instantiated.cpp`,
+  `class.base.init/aggregate-base-member-virtual-base-run.cpp`). Two objects that
+  no constructor call stands for are checked where they are formed: from C++17
   on the cast of a call's result to the class the call returns (`Z(g())`,
   `auto(g())`; at the cast), and the backing array of a non-empty
   `std::initializer_list`, one error with the type `const Z`

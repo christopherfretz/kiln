@@ -1406,7 +1406,8 @@ pub struct Sema<'a, 'sm> {
     /// The subobject the next constructor call initializes, set by a
     /// mem-initializer and consumed by the outermost constructor call it
     /// builds (clang's `InitializedEntity` for bases, members and
-    /// delegation; spec/sema-class.md §4.9).
+    /// delegation; spec/sema-class.md §4.9). It stands for the call that
+    /// makes that subobject itself: nothing made on the way sees it (§3.4).
     pub(crate) ctor_entity: Option<(class::InitEntity, kiln_ast::expr::ConstructionKind)>,
     /// The type a failed constructor call names instead of the class:
     /// the reference a list-initialized temporary binds to (`'const E &'`,

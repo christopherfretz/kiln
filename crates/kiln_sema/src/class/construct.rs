@@ -328,7 +328,7 @@ impl Sema<'_, '_> {
             deleted: if variable { entity_at } else { at },
             deleted_as,
         };
-        let entity = self.ctor_entity.map_or(InitEntity::Var, |(x, _)| x);
+        let (entity, _) = self.take_ctor_entity();
         // The second step of a copy-initialization by user-defined
         // conversion direct-initializes ([dcl.init]/17.6.3 in C++14):
         // an explicit copy constructor is a candidate.

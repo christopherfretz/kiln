@@ -769,10 +769,10 @@ impl Sema<'_, '_> {
         ctor_at: Loc,
         param_note: Option<&Diag>,
     ) -> Option<ExprId> {
-        use crate::class::{CtorCall, Selected, SpecialKind};
+        use crate::class::{CtorCall, InitEntity, Selected, SpecialKind};
         use crate::overload::{ArgInfo, IcsOptions, SetKind};
         use crate::written_keys::AttemptBuf;
-        use kiln_ast::expr::ConstructInfo;
+        use kiln_ast::expr::{ConstructInfo, ConstructionKind};
         let target = self.ast.types.as_record(ty)?;
         // G7 (spec/ast.md §18.14.11, WP-5055): the class is read.
         self.note_class_read(target);
@@ -798,6 +798,8 @@ impl Sema<'_, '_> {
         {
             return None;
         }
+        // Not seen by what the overload resolution makes.
+        let entity = self.ctor_entity.take();
         let collecting = self.push_attempt_collector();
         let idx = u32::try_from(self.ovl.lists.len()).unwrap_or(u32::MAX);
         self.ovl.lists.push(l.clone());
@@ -814,8 +816,10 @@ impl Sema<'_, '_> {
                 let attempts = self.pop_attempt_collector();
                 self.propagate_selection_attempts(attempts);
             }
+            self.ctor_entity = entity;
             return None;
         }
+        let (entity, ck) = entity.unwrap_or((InitEntity::Var, ConstructionKind::Complete));
         let out = self.best_viable(&mut set);
         let sel = self.selected_of(set, out);
         self.ovl.lists.pop();
@@ -826,7 +830,6 @@ impl Sema<'_, '_> {
             // initializer-list constructors without a best one make the
             // initialization ill-formed (clang's `err_ovl_ambiguous_init`
             // with the candidates as notes, at the initialized entity).
-            let (entity, _) = self.take_ctor_entity();
             let mut site = ConstructSite::at(at);
             site.sites.access = ctor_at;
             if let Some(n) = param_note {
@@ -846,7 +849,6 @@ impl Sema<'_, '_> {
             let flat = Self::list_exprs(l);
             return Some(self.recover(ty, &flat, l.lbrace));
         };
-        let (entity, ck) = self.take_ctor_entity();
         let p = self.param_decls(f)[0];
         let pty = self.ast.decls.get(p).ty().unwrap_or(QualType::ERROR);
         let pty = if self.ast.types.is_reference(pty) { pty } else { conv::strip_cv(self, pty) };
@@ -2269,6 +2271,9 @@ impl Sema<'_, '_> {
                 self.emit(self.incomplete_note(msg, ty));
                 return self.recover(ty, &[], l.lbrace);
             }
+            // The elements are complete objects, and no constructor makes
+            // the aggregate ([`Sema::ctor_entity`]).
+            self.ctor_entity = None;
             return self.aggregate_list_init(ty, l);
         }
         if self.is_vector_type(ty) {
@@ -2572,7 +2577,10 @@ impl Sema<'_, '_> {
         // [class.abstract]/3: the temporary would be an object of an
         // abstract class (clang's `checkAbstractType` when performing a
         // valid sequence, at the initialization's location).
-        if !self.is_err_expr(tmp) && self.require_non_abstract_alloc(at, r) {
+        // Either way nothing is bound, and no lifetime is judged.
+        if self.abstract_class(r).is_some()
+            && (self.is_err_expr(tmp) || self.require_non_abstract_alloc(at, r))
+        {
             let flat = Self::list_exprs(l);
             return self.recover(ty, &flat, l.lbrace);
         }
