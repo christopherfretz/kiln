@@ -7,14 +7,14 @@
 15:10-15:11  type  'M' -> Twice::M@14:10 in=Twice::s@15:12
 17:12-17:13  expr  's' -> Twice::s@15:12 in=Twice::f@16:7 would-be-dep
 17:15-17:16  nns  'N' -> N@10:11 in=Twice::f@16:7 def-only=templated-class,base=yes:ord(::->N@10:11)
-17:15-17:16  nns  'N' -> HN::N@11:20 spec=Twice<X>::f@16:7
+17:15-17:16  nns  'N' -> HN::N@11:20 spec=Twice<X>::f@16:7 naming=Twice<X>::M@14:10 how=member
 17:18-17:19  nns  'B' -> N::B@10:21 q=17:15 in=Twice::f@16:7 def-only=templated-class,base=yes:qual(N@10:11->N::B@10:21)
 17:18-17:19  nns  'B' -> HN::N::B@11:30 spec=Twice<X>::f@16:7
 17:21-17:22  member  'm' -> (dependent) q=17:18 in=Twice::f@16:7
 17:21-17:22  member  'm' -> B2::m@9:17 spec=Twice<X>::f@16:7
 18:12-18:13  expr  's' -> Twice::s@15:12 in=Twice::f@16:7 would-be-dep
 18:15-18:16  nns  'N' -> N@10:11 in=Twice::f@16:7 def-only=templated-class,base=yes:ord(::->N@10:11)
-18:15-18:16  nns  'N' -> HN::N@11:20 spec=Twice<X>::f@16:7
+18:15-18:16  nns  'N' -> HN::N@11:20 spec=Twice<X>::f@16:7 naming=Twice<X>::M@14:10 how=member
 18:18-18:19  nns  'B' -> N::B@10:21 q=18:15 in=Twice::f@16:7 def-only=templated-class,base=yes:qual(N@10:11->N::B@10:21)
 18:18-18:19  nns  'B' -> HN::N::B@11:30 spec=Twice<X>::f@16:7
 18:21-18:22  member  'm' -> (dependent) q=18:18 in=Twice::f@16:7
@@ -40,7 +40,7 @@
 24:53-24:54  expr  's' -> (dependent) q=24:45 in=qualified@24:24 dep-lookup=type-member
 24:53-24:54  expr  's' -> Out<X>::s@22:59 spec=qualified<X>@24:24
 24:56-24:57  nns  'N' -> N@10:11 in=qualified@24:24 def-only=dependent-object,base=unknown:ord(::->N@10:11)
-24:56-24:57  nns  'N' -> HN::N@11:20 spec=qualified<X>@24:24
+24:56-24:57  nns  'N' -> HN::N@11:20 spec=qualified<X>@24:24 naming=Out<X>::M@22:40 how=member
 24:59-24:60  nns  'B' -> N::B@10:21 q=24:56 in=qualified@24:24 def-only=dependent-object,base=unknown:qual(N@10:11->N::B@10:21)
 24:59-24:60  nns  'B' -> HN::N::B@11:30 spec=qualified<X>@24:24
 24:62-24:63  member  'm' -> (dependent) q=24:59 in=qualified@24:24

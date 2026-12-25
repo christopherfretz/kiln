@@ -2,8 +2,8 @@
 // a name of the qualifier that cannot be used there: a template without
 // arguments, an incomplete class, a template that does not take the arguments.
 // The row is `(unresolved)` and names what was found (`found=`), since a change
-// of that declaration can make it usable (WP-6274). A private name is found: the
-// access fails, no name does.
+// of that declaration can make it usable (WP-6274). A private name is found, and
+// the place of the failure (`at=`) is that name.
 //@ std: c++20
 //@ args: --target=x86_64-unknown-linux-gnu -fkiln-written-ref-keys
 //@ min-oracle: 22
@@ -32,8 +32,8 @@ static_assert(sizeof(first<Template>(0)) == 1 && sizeof(middle<Incomplete>(0)) =
 static_assert(sizeof(id<NoType>(0)) == 1 && sizeof(in_id<NoType>(0)) == 1);
 static_assert(sizeof(first<PrivateN>(0)) == 1 && sizeof(first<PrivateB>(0)) == 1);
 
-// `~B` names the object's own class and is private: no name gets the blame, so
-// the failure has no place (`at=`).
+// `~B` names the object's own class and is private. The record has no place for
+// this failure.
 struct PrivateSelf { class N { typedef PrivateSelf B; }; };
 template <class T> auto self(int) -> decltype(dv<T *>()->N::B::~B(), 0);
 template <class T> char self(...);

@@ -1,3 +1,4 @@
+spec-miss  79:61 spec=OwnArgument@79:28 frame=instantiation
 11:20-11:21  type  'T' -> T@11:17 in=dv@11:22
 18:15-18:16  base  'Z' -> Z@12:8 in=None@18:8 routes=ord(::->Z@12:8)
 19:16-19:17  base  'Z' -> Z@12:8 in=Other@19:8 routes=ord(::->Z@12:8)
@@ -9,9 +10,9 @@
 28:39-28:41  expr  'dv' -> dv<None &>@11:22 found=dv@11:22 key=sat:in_constraint@28:66<None> adl-ns= routes=ord(::->dv@11:22) unsatisfied
 28:39-28:41  expr  'dv' -> dv<Other &>@11:22 found=dv@11:22 key=sat:in_constraint@28:66<Other> adl-ns= routes=ord(::->dv@11:22) unsatisfied
 28:49-28:50  nns  'N' -> N@13:11 in=in_constraint@28:66 def-only=dependent-object,base=unknown:ord(::->N@13:11)
-28:49-28:50  nns  'N' -> Other::N@20:10 spec=in_constraint@28:66
-28:49-28:50  nns  'N' -> None::N@18:26 key=sat:in_constraint@28:66<None> unsatisfied
-28:49-28:50  nns  'N' -> Other::N@20:10 key=sat:in_constraint@28:66<Other> unsatisfied
+28:49-28:50  nns  'N' -> Other::N@20:10 spec=in_constraint@28:66 how=member
+28:49-28:50  nns  'N' -> None::N@18:26 key=sat:in_constraint@28:66<None> how=member unsatisfied
+28:49-28:50  nns  'N' -> Other::N@20:10 key=sat:in_constraint@28:66<Other> how=member unsatisfied
 28:52-28:53  type  'B' -> N::B@14:8 q=28:49 in=in_constraint@28:66 def-only=dependent-object,base=unknown:qual(N@13:11->N::B@14:8)
 28:52-28:53  type  'B' -> Other::N::B@21:12 spec=in_constraint@28:66
 28:52-28:53  type  'B' -> Other::N::B@21:12 key=sat:in_constraint@28:66<Other> unsatisfied
@@ -27,9 +28,9 @@
 30:44-30:46  expr  'dv' -> dv<None &>@11:22 found=dv@11:22 key=sat:Dtor@30:28<None> adl-ns= routes=ord(::->dv@11:22) unsatisfied
 30:44-30:46  expr  'dv' -> dv<Other &>@11:22 found=dv@11:22 key=sat:Dtor@30:28<Other> adl-ns= routes=ord(::->dv@11:22) unsatisfied
 30:54-30:55  nns  'N' -> N@13:11 in=Dtor@30:28 def-only=dependent-object,base=unknown:ord(::->N@13:11)
-30:54-30:55  nns  'N' -> Other::N@20:10 spec=Dtor@30:28
-30:54-30:55  nns  'N' -> None::N@18:26 key=sat:Dtor@30:28<None> unsatisfied
-30:54-30:55  nns  'N' -> Other::N@20:10 key=sat:Dtor@30:28<Other> unsatisfied
+30:54-30:55  nns  'N' -> Other::N@20:10 spec=Dtor@30:28 how=member
+30:54-30:55  nns  'N' -> None::N@18:26 key=sat:Dtor@30:28<None> how=member unsatisfied
+30:54-30:55  nns  'N' -> Other::N@20:10 key=sat:Dtor@30:28<Other> how=member unsatisfied
 30:57-30:58  type  'B' -> N::B@14:8 q=30:54 in=Dtor@30:28 def-only=dependent-object,base=unknown:qual(N@13:11->N::B@14:8)
 30:57-30:58  type  'B' -> Other::N::B@21:12 spec=Dtor@30:28
 30:57-30:58  type  'B' -> Other::N::B@21:12 key=sat:Dtor@30:28<Other> unsatisfied
@@ -43,8 +44,8 @@
 31:52-31:54  expr  'dv' -> dv<None *>@11:22 found=dv@11:22 key=deduce:in_return(int) -> decltype(dv<type-parameter-0-0 *>()->~B() , 0) template<type-parameter-0-0><None>#signature/e1 adl-ns= routes=ord(::->dv@11:22) failed
 31:52-31:54  expr  'dv' -> dv<Other *>@11:22 found=dv@11:22 key=deduce:in_return(int) -> decltype(dv<type-parameter-0-0 *>()->~B() , 0) template<type-parameter-0-0><Other>#signature/e1 adl-ns= routes=ord(::->dv@11:22) failed
 31:63-31:64  nns  'N' -> N@13:11 in=in_return@31:25 def-only=dependent-object,base=unknown:ord(::->N@13:11)
-31:63-31:64  nns  'N' -> None::N@18:26 key=deduce:in_return(int) -> decltype(dv<type-parameter-0-0 *>()->~B() , 0) template<type-parameter-0-0><None>#signature/e1 failed
-31:63-31:64  nns  'N' -> Other::N@20:10 key=deduce:in_return(int) -> decltype(dv<type-parameter-0-0 *>()->~B() , 0) template<type-parameter-0-0><Other>#signature/e1 failed
+31:63-31:64  nns  'N' -> None::N@18:26 key=deduce:in_return(int) -> decltype(dv<type-parameter-0-0 *>()->~B() , 0) template<type-parameter-0-0><None>#signature/e1 how=member failed
+31:63-31:64  nns  'N' -> Other::N@20:10 key=deduce:in_return(int) -> decltype(dv<type-parameter-0-0 *>()->~B() , 0) template<type-parameter-0-0><Other>#signature/e1 how=member failed
 31:66-31:67  type  'B' -> N::B@14:8 q=31:63 in=in_return@31:25 def-only=dependent-object,base=unknown:qual(N@13:11->N::B@14:8)
 31:66-31:67  type  'B' -> Other::N::B@21:12 key=deduce:in_return(int) -> decltype(dv<type-parameter-0-0 *>()->~B() , 0) template<type-parameter-0-0><Other>#signature/e1 failed
 31:70-31:71  type  'B' -> N::B@14:8 q=31:63 tilde=31:69 in=in_return@31:25 def-only=dependent-object,base=unknown:qual(N@13:11->N::B@14:8)
@@ -59,8 +60,8 @@
 33:37-33:39  expr  'dv' -> dv<None *>@11:22 found=dv@11:22 key=deduce:in_default(int) -> int template<type-parameter-0-0, type-parameter-0-1><None>#default1/e1 adl-ns= routes=ord(::->dv@11:22) failed
 33:37-33:39  expr  'dv' -> dv<Other *>@11:22 found=dv@11:22 key=deduce:in_default(int) -> int template<type-parameter-0-0, type-parameter-0-1><Other>#default1/e1 adl-ns= routes=ord(::->dv@11:22) failed
 33:48-33:49  nns  'N' -> N@13:11 in=in_default@33:65 def-only=dependent-object,base=unknown:ord(::->N@13:11)
-33:48-33:49  nns  'N' -> None::N@18:26 key=deduce:in_default(int) -> int template<type-parameter-0-0, type-parameter-0-1><None>#default1/e1 failed
-33:48-33:49  nns  'N' -> Other::N@20:10 key=deduce:in_default(int) -> int template<type-parameter-0-0, type-parameter-0-1><Other>#default1/e1 failed
+33:48-33:49  nns  'N' -> None::N@18:26 key=deduce:in_default(int) -> int template<type-parameter-0-0, type-parameter-0-1><None>#default1/e1 how=member failed
+33:48-33:49  nns  'N' -> Other::N@20:10 key=deduce:in_default(int) -> int template<type-parameter-0-0, type-parameter-0-1><Other>#default1/e1 how=member failed
 33:51-33:52  type  'B' -> N::B@14:8 q=33:48 in=in_default@33:65 def-only=dependent-object,base=unknown:qual(N@13:11->N::B@14:8)
 33:51-33:52  type  'B' -> Other::N::B@21:12 key=deduce:in_default(int) -> int template<type-parameter-0-0, type-parameter-0-1><Other>#default1/e1 failed
 33:55-33:56  type  'B' -> N::B@14:8 q=33:48 tilde=33:54 in=in_default@33:65 def-only=dependent-object,base=unknown:qual(N@13:11->N::B@14:8)
@@ -74,7 +75,7 @@
 37:39-37:41  expr  'dv' -> dv<None &>@11:22 found=dv@11:22 spec=id_constraint@37:85 adl-ns= routes=ord(::->dv@11:22)
 37:39-37:41  expr  'dv' -> dv<None &>@11:22 found=dv@11:22 key=sat:id_constraint@37:85<None> adl-ns= routes=ord(::->dv@11:22) unsatisfied
 37:49-37:50  nns  'N' -> N@13:11 in=id_constraint@37:85 def-only=dependent-object,base=unknown:ord(::->N@13:11)
-37:49-37:50  nns  'N' -> None::N@18:26 key=sat:id_constraint@37:85<None> unsatisfied
+37:49-37:50  nns  'N' -> None::N@18:26 key=sat:id_constraint@37:85<None> how=member unsatisfied
 37:61-37:62  nns  'W' -> N::W@15:25 q=37:49 in=id_constraint@37:85 def-only=dependent-object,base=unknown:qual(N@13:11->N::W@15:25)
 37:70-37:71  type  'W' -> N::W@15:25 q=37:61 tilde=37:69 in=id_constraint@37:85
 37:70-37:71  type  'W' -> (unresolved) key=sat:id_constraint@37:85<None> unsatisfied
@@ -84,8 +85,8 @@
 39:52-39:54  expr  'dv' -> dv<None &>@11:22 found=dv@11:22 key=deduce:id_return(int) -> decltype(dv<type-parameter-0-0 &>().~W<int>() , 0) template<type-parameter-0-0><None>#signature/e1 adl-ns= routes=ord(::->dv@11:22) failed
 39:52-39:54  expr  'dv' -> dv<Other &>@11:22 found=dv@11:22 key=deduce:id_return(int) -> decltype(dv<type-parameter-0-0 &>().~W<int>() , 0) template<type-parameter-0-0><Other>#signature/e1 adl-ns= routes=ord(::->dv@11:22) failed
 39:62-39:63  nns  'N' -> N@13:11 in=id_return@39:25 def-only=dependent-object,base=unknown:ord(::->N@13:11)
-39:62-39:63  nns  'N' -> None::N@18:26 key=deduce:id_return(int) -> decltype(dv<type-parameter-0-0 &>().~W<int>() , 0) template<type-parameter-0-0><None>#signature/e1 failed
-39:62-39:63  nns  'N' -> Other::N@20:10 key=deduce:id_return(int) -> decltype(dv<type-parameter-0-0 &>().~W<int>() , 0) template<type-parameter-0-0><Other>#signature/e1 failed
+39:62-39:63  nns  'N' -> None::N@18:26 key=deduce:id_return(int) -> decltype(dv<type-parameter-0-0 &>().~W<int>() , 0) template<type-parameter-0-0><None>#signature/e1 how=member failed
+39:62-39:63  nns  'N' -> Other::N@20:10 key=deduce:id_return(int) -> decltype(dv<type-parameter-0-0 &>().~W<int>() , 0) template<type-parameter-0-0><Other>#signature/e1 how=member failed
 39:74-39:75  nns  'W' -> N::W@15:25 q=39:62 in=id_return@39:25 def-only=dependent-object,base=unknown:qual(N@13:11->N::W@15:25)
 39:74-39:75  nns  'W' -> Other::N::W@22:29 key=deduce:id_return(int) -> decltype(dv<type-parameter-0-0 &>().~W<int>() , 0) template<type-parameter-0-0><Other>#signature/e1 failed
 39:83-39:84  type  'W' -> N::W@15:25 q=39:74 tilde=39:82 in=id_return@39:25
@@ -97,7 +98,7 @@
 41:37-41:39  expr  'dv' def=dv@11:22
 41:37-41:39  expr  'dv' -> dv<None &>@11:22 found=dv@11:22 key=deduce:id_default(int) -> int template<type-parameter-0-0, type-parameter-0-1><None>#default1/e1 adl-ns= routes=ord(::->dv@11:22) failed
 41:47-41:48  nns  'N' -> N@13:11 in=id_default@41:83 def-only=dependent-object,base=unknown:ord(::->N@13:11)
-41:47-41:48  nns  'N' -> None::N@18:26 key=deduce:id_default(int) -> int template<type-parameter-0-0, type-parameter-0-1><None>#default1/e1 failed
+41:47-41:48  nns  'N' -> None::N@18:26 key=deduce:id_default(int) -> int template<type-parameter-0-0, type-parameter-0-1><None>#default1/e1 how=member failed
 41:59-41:60  nns  'W' -> N::W@15:25 q=41:47 in=id_default@41:83 def-only=dependent-object,base=unknown:qual(N@13:11->N::W@15:25)
 41:68-41:69  type  'W' -> N::W@15:25 q=41:59 tilde=41:67 in=id_default@41:83
 41:68-41:69  type  'W' -> (unresolved) key=deduce:id_default(int) -> int template<type-parameter-0-0, type-parameter-0-1><None>#default1/e1 naming=None::N@18:26 failed
@@ -107,7 +108,7 @@
 45:39-45:41  expr  'dv' -> dv<None &>@11:22 found=dv@11:22 spec=middle_constraint@45:69 adl-ns= routes=ord(::->dv@11:22)
 45:39-45:41  expr  'dv' -> dv<None &>@11:22 found=dv@11:22 key=sat:middle_constraint@45:69<None> adl-ns= routes=ord(::->dv@11:22) unsatisfied
 45:49-45:50  nns  'N' -> N@13:11 in=middle_constraint@45:69 def-only=dependent-object,base=unknown:ord(::->N@13:11)
-45:49-45:50  nns  'N' -> None::N@18:26 key=sat:middle_constraint@45:69<None> unsatisfied
+45:49-45:50  nns  'N' -> None::N@18:26 key=sat:middle_constraint@45:69<None> how=member unsatisfied
 45:52-45:53  nns  'M' -> N::M@16:11 q=45:49 in=middle_constraint@45:69 def-only=dependent-object,base=unknown:qual(N@13:11->N::M@16:11)
 45:52-45:53  nns  'M' -> (unresolved) key=sat:middle_constraint@45:69<None> unsatisfied
 45:55-45:56  type  'B' -> N::M::B@16:22 q=45:52 in=middle_constraint@45:69 def-only=dependent-object,base=unknown:qual(N::M@16:11->N::M::B@16:22)
@@ -118,8 +119,8 @@
 47:56-47:58  expr  'dv' -> dv<None &>@11:22 found=dv@11:22 key=deduce:middle_return(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><None>#signature/e1 adl-ns= routes=ord(::->dv@11:22) failed
 47:56-47:58  expr  'dv' -> dv<Other &>@11:22 found=dv@11:22 key=deduce:middle_return(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Other>#signature/e1 adl-ns= routes=ord(::->dv@11:22) failed
 47:66-47:67  nns  'N' -> N@13:11 in=middle_return@47:25 def-only=dependent-object,base=unknown:ord(::->N@13:11)
-47:66-47:67  nns  'N' -> None::N@18:26 key=deduce:middle_return(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><None>#signature/e1 failed
-47:66-47:67  nns  'N' -> Other::N@20:10 key=deduce:middle_return(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Other>#signature/e1 failed
+47:66-47:67  nns  'N' -> None::N@18:26 key=deduce:middle_return(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><None>#signature/e1 how=member failed
+47:66-47:67  nns  'N' -> Other::N@20:10 key=deduce:middle_return(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Other>#signature/e1 how=member failed
 47:69-47:70  nns  'M' -> N::M@16:11 q=47:66 in=middle_return@47:25 def-only=dependent-object,base=unknown:qual(N@13:11->N::M@16:11)
 47:69-47:70  nns  'M' -> (unresolved) key=deduce:middle_return(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><None>#signature/e1 naming=None::N@18:26 failed
 47:69-47:70  nns  'M' -> Other::N::M@23:12 key=deduce:middle_return(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Other>#signature/e1 failed
@@ -133,7 +134,7 @@
 49:37-49:39  expr  'dv' def=dv@11:22
 49:37-49:39  expr  'dv' -> dv<None &>@11:22 found=dv@11:22 key=deduce:middle_default(int) -> int template<type-parameter-0-0, type-parameter-0-1><None>#default1/e1 adl-ns= routes=ord(::->dv@11:22) failed
 49:47-49:48  nns  'N' -> N@13:11 in=middle_default@49:67 def-only=dependent-object,base=unknown:ord(::->N@13:11)
-49:47-49:48  nns  'N' -> None::N@18:26 key=deduce:middle_default(int) -> int template<type-parameter-0-0, type-parameter-0-1><None>#default1/e1 failed
+49:47-49:48  nns  'N' -> None::N@18:26 key=deduce:middle_default(int) -> int template<type-parameter-0-0, type-parameter-0-1><None>#default1/e1 how=member failed
 49:50-49:51  nns  'M' -> N::M@16:11 q=49:47 in=middle_default@49:67 def-only=dependent-object,base=unknown:qual(N@13:11->N::M@16:11)
 49:50-49:51  nns  'M' -> (unresolved) key=deduce:middle_default(int) -> int template<type-parameter-0-0, type-parameter-0-1><None>#default1/e1 naming=None::N@18:26 failed
 49:53-49:54  type  'B' -> N::M::B@16:22 q=49:50 in=middle_default@49:67 def-only=dependent-object,base=unknown:qual(N::M@16:11->N::M::B@16:22)
@@ -178,9 +179,9 @@
 65:39-65:41  expr  'dv' -> dv<None &>@11:22 found=dv@11:22 key=sat:type_constraint@65:66<None> adl-ns= routes=ord(::->dv@11:22) unsatisfied
 65:39-65:41  expr  'dv' -> dv<Other &>@11:22 found=dv@11:22 key=sat:type_constraint@65:66<Other> adl-ns= routes=ord(::->dv@11:22) unsatisfied
 65:49-65:50  nns  'N' -> N@13:11 in=type_constraint@65:66 def-only=dependent-object,base=unknown:ord(::->N@13:11)
-65:49-65:50  nns  'N' -> Other::N@20:10 spec=type_constraint@65:66
-65:49-65:50  nns  'N' -> None::N@18:26 key=sat:type_constraint@65:66<None> unsatisfied
-65:49-65:50  nns  'N' -> Other::N@20:10 key=sat:type_constraint@65:66<Other> unsatisfied
+65:49-65:50  nns  'N' -> Other::N@20:10 spec=type_constraint@65:66 how=member
+65:49-65:50  nns  'N' -> None::N@18:26 key=sat:type_constraint@65:66<None> how=member unsatisfied
+65:49-65:50  nns  'N' -> Other::N@20:10 key=sat:type_constraint@65:66<Other> how=member unsatisfied
 65:52-65:53  type  'M' -> (dependent) q=65:49 in=type_constraint@65:66 def-only=dependent-object,base=unknown:incomplete
 65:52-65:53  type  'M' -> Other::N::M@23:12 spec=type_constraint@65:66
 65:52-65:53  type  'M' -> (unresolved) key=sat:type_constraint@65:66<None> unsatisfied
@@ -192,6 +193,33 @@
 67:22-67:37  expr  'type_constraint' -> type_constraint<None>@66:25 found=type_constraint@66:25 in=static_assert@67:1 adl-ns= routes=ord(::->type_constraint@66:25)
 67:79-67:84  type  'Other' -> Other@19:8 in=static_assert@67:1 routes=ord(::->Other@19:8)
 67:63-67:78  expr  'type_constraint' -> type_constraint<Other>@66:25 found=type_constraint@66:25 in=static_assert@67:1 adl-ns= routes=ord(::->type_constraint@66:25)
+76:54-76:56  type  'QQ' -> Argument::Self::QQ@76:41 in=Argument::Self::QQ::B@76:57 how=injected
+78:54-78:55  type  'T' -> T@78:17 in=OwnTemplate@78:28
+78:51-78:53  expr  'dv' -> (dependent) in=OwnTemplate@78:28 held def=1+adl
+78:51-78:53  expr  'dv' def=dv@11:22
+78:51-78:53  expr  'dv' -> dv<NoTemplate &>@11:22 found=dv@11:22 spec=OwnTemplate@78:28 adl-ns= routes=ord(::->dv@11:22)
+78:51-78:53  expr  'dv' -> dv<NoTemplate &>@11:22 found=dv@11:22 key=sat:OwnTemplate@78:28<NoTemplate> adl-ns= routes=ord(::->dv@11:22) unsatisfied
+78:61-78:65  nns  'Self' -> (dependent) in=OwnTemplate@78:28
+78:61-78:65  nns  'Self' -> NoTemplate::Self@73:28 key=sat:OwnTemplate@78:28<NoTemplate> how=member unsatisfied
+78:76-78:78  nns  'QQ' -> (dependent) q=78:61 in=OwnTemplate@78:28
+78:86-78:88  type  'QQ' -> (dependent) q=78:76 tilde=78:85 in=OwnTemplate@78:28 dep-lookup=type-member
+78:86-78:88  type  'QQ' -> (unresolved) key=sat:OwnTemplate@78:28<NoTemplate> unsatisfied
+79:54-79:55  type  'T' -> T@79:17 in=OwnArgument@79:28
+79:51-79:53  expr  'dv' -> (dependent) in=OwnArgument@79:28 held def=1+adl
+79:51-79:53  expr  'dv' def=dv@11:22
+79:51-79:53  expr  'dv' -> dv<Argument &>@11:22 found=dv@11:22 spec=OwnArgument@79:28 adl-ns= routes=ord(::->dv@11:22)
+79:51-79:53  expr  'dv' -> dv<Argument &>@11:22 found=dv@11:22 key=sat:OwnArgument@79:28<Argument> adl-ns= routes=ord(::->dv@11:22) unsatisfied
+79:61-79:65  nns  'Self' -> (dependent) in=OwnArgument@79:28
+79:76-79:78  nns  'QQ' -> (dependent) q=79:61 in=OwnArgument@79:28
+79:98-79:99  nns  'T' -> T@79:17 in=OwnArgument@79:28
+79:101-79:102  nns  'N' -> (dependent) q=79:98 in=OwnArgument@79:28 dep-lookup=type-member
+79:104-79:105  type  'Y' -> (dependent) q=79:101 in=OwnArgument@79:28 dep-lookup=type-member
+79:104-79:105  type  'Y' -> (unresolved) key=sat:OwnArgument@79:28<Argument> unsatisfied
+79:86-79:88  type  'QQ' -> (dependent) q=79:76 tilde=79:85 in=OwnArgument@79:28 dep-lookup=type-member
+80:28-80:38  type  'NoTemplate' -> NoTemplate@73:8 in=static_assert@80:1 routes=ord(::->NoTemplate@73:8)
+80:16-80:27  concept  'OwnTemplate' -> OwnTemplate@78:28 in=static_assert@80:1 routes=ord(::->OwnTemplate@78:28)
+80:56-80:64  type  'Argument' -> Argument@74:8 in=static_assert@80:1 routes=ord(::->Argument@74:8)
+80:44-80:55  concept  'OwnArgument' -> OwnArgument@79:28 in=static_assert@80:1 routes=ord(::->OwnArgument@79:28)
 keys  key=deduce:id_default(int) -> int template<type-parameter-0-0, type-parameter-0-1><None>#default1/e1 rows=3 unaccounted=0 failed cert=1
 keys  key=deduce:id_default(int) -> int template<type-parameter-0-0, type-parameter-0-1><None>#default1/e1 fail=sema_no_member at=41:68
 keys  key=deduce:id_default(int) -> int template<type-parameter-0-0, type-parameter-0-1><None>#default1/e1 place=written:expr@55:22
@@ -239,10 +267,24 @@ keys  key=sat:Dtor@30:28<None> root[0]=failed
 keys  key=sat:Dtor@30:28<Other> rows=4 unaccounted=0 unsatisfied cert=1
 keys  key=sat:Dtor@30:28<Other> place=written:concept@60:56
 keys  key=sat:Dtor@30:28<Other> made=spec:30:44-30:46 expr 'dv' -> dv<Other &>@11:22 found=dv@11:22 spec=Dtor@30:28 adl-ns= routes=ord(::->dv@11:22)
-keys  key=sat:Dtor@30:28<Other> made=spec:30:54-30:55 nns 'N' -> Other::N@20:10 spec=Dtor@30:28
+keys  key=sat:Dtor@30:28<Other> made=spec:30:54-30:55 nns 'N' -> Other::N@20:10 spec=Dtor@30:28 how=member
 keys  key=sat:Dtor@30:28<Other> made=spec:30:57-30:58 type 'B' -> Other::N::B@21:12 spec=Dtor@30:28
 keys  key=sat:Dtor@30:28<Other> made=spec:30:61-30:62 type 'B' -> Other::N::B@21:12 spec=Dtor@30:28
 keys  key=sat:Dtor@30:28<Other> root[0]=failed
+keys  key=sat:OwnArgument@79:28<Argument> rows=2 unaccounted=5 unsatisfied cert=0
+keys  key=sat:OwnArgument@79:28<Argument> place=written:concept@80:44
+keys  key=sat:OwnArgument@79:28<Argument> made=spec:79:51-79:53 expr 'dv' -> dv<Argument &>@11:22 found=dv@11:22 spec=OwnArgument@79:28 adl-ns= routes=ord(::->dv@11:22)
+keys  key=sat:OwnArgument@79:28<Argument> root[0]=failed
+keys  key=sat:OwnArgument@79:28<Argument> unaccounted-silent=79:61 nns 'Self'
+keys  key=sat:OwnArgument@79:28<Argument> unaccounted-silent=79:76 nns 'QQ'
+keys  key=sat:OwnArgument@79:28<Argument> unaccounted-silent=79:101 nns 'N'
+keys  key=sat:OwnArgument@79:28<Argument> unaccounted-silent=79:86 type 'QQ'
+keys  key=sat:OwnArgument@79:28<Argument> unaccounted-misses=1
+keys  key=sat:OwnTemplate@78:28<NoTemplate> rows=3 unaccounted=1 unsatisfied cert=0
+keys  key=sat:OwnTemplate@78:28<NoTemplate> place=written:concept@80:16
+keys  key=sat:OwnTemplate@78:28<NoTemplate> made=spec:78:51-78:53 expr 'dv' -> dv<NoTemplate &>@11:22 found=dv@11:22 spec=OwnTemplate@78:28 adl-ns= routes=ord(::->dv@11:22)
+keys  key=sat:OwnTemplate@78:28<NoTemplate> root[0]=failed
+keys  key=sat:OwnTemplate@78:28<NoTemplate> unaccounted-silent=78:76 nns 'QQ'
 keys  key=sat:id_constraint@37:85<None> rows=3 unaccounted=0 unsatisfied cert=1
 keys  key=sat:id_constraint@37:85<None> place=written:expr@54:22
 keys  key=sat:id_constraint@37:85<None> made=spec:37:39-37:41 expr 'dv' -> dv<None &>@11:22 found=dv@11:22 spec=id_constraint@37:85 adl-ns= routes=ord(::->dv@11:22)
@@ -256,7 +298,7 @@ keys  key=sat:in_constraint@28:66<None> root[0]=failed
 keys  key=sat:in_constraint@28:66<Other> rows=4 unaccounted=0 unsatisfied cert=1
 keys  key=sat:in_constraint@28:66<Other> place=written:expr@60:22
 keys  key=sat:in_constraint@28:66<Other> made=spec:28:39-28:41 expr 'dv' -> dv<Other &>@11:22 found=dv@11:22 spec=in_constraint@28:66 adl-ns= routes=ord(::->dv@11:22)
-keys  key=sat:in_constraint@28:66<Other> made=spec:28:49-28:50 nns 'N' -> Other::N@20:10 spec=in_constraint@28:66
+keys  key=sat:in_constraint@28:66<Other> made=spec:28:49-28:50 nns 'N' -> Other::N@20:10 spec=in_constraint@28:66 how=member
 keys  key=sat:in_constraint@28:66<Other> made=spec:28:52-28:53 type 'B' -> Other::N::B@21:12 spec=in_constraint@28:66
 keys  key=sat:in_constraint@28:66<Other> made=spec:28:56-28:57 type 'B' -> Other::N::B@21:12 spec=in_constraint@28:66
 keys  key=sat:in_constraint@28:66<Other> discarded-only=candidate:in_constraint(int) -> int template<type-parameter-0-0> head requires((noexcept(dv<type-parameter-0-0 &>().~B())))@28:66 for=written:expr@60:22@60:22
@@ -275,7 +317,7 @@ keys  key=sat:type_constraint@65:66<None> unaccounted-silent=65:56 type 'B'
 keys  key=sat:type_constraint@65:66<Other> rows=4 unaccounted=0 unsatisfied cert=1
 keys  key=sat:type_constraint@65:66<Other> place=written:expr@67:63
 keys  key=sat:type_constraint@65:66<Other> made=spec:65:39-65:41 expr 'dv' -> dv<Other &>@11:22 found=dv@11:22 spec=type_constraint@65:66 adl-ns= routes=ord(::->dv@11:22)
-keys  key=sat:type_constraint@65:66<Other> made=spec:65:49-65:50 nns 'N' -> Other::N@20:10 spec=type_constraint@65:66
+keys  key=sat:type_constraint@65:66<Other> made=spec:65:49-65:50 nns 'N' -> Other::N@20:10 spec=type_constraint@65:66 how=member
 keys  key=sat:type_constraint@65:66<Other> made=spec:65:52-65:53 type 'M' -> Other::N::M@23:12 spec=type_constraint@65:66
 keys  key=sat:type_constraint@65:66<Other> made=spec:65:56-65:57 type 'B' -> Other::N::B@21:12 spec=type_constraint@65:66
 keys  key=sat:type_constraint@65:66<Other> discarded-only=candidate:type_constraint(int) -> int template<type-parameter-0-0> head requires((noexcept(dv<type-parameter-0-0 &>().~N::B())))@65:66 for=written:expr@67:63@67:63

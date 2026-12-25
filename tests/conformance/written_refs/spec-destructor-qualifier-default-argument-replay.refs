@@ -6,7 +6,7 @@
 21:37-21:39  expr  'dv' def=dv@8:22
 21:37-21:39  expr  'dv' -> dv<S &>@8:22 found=dv@8:22 spec=f<S, void>@21:83 adl-ns= routes=ord(::->dv@8:22)
 21:47-21:48  nns  'N' -> N@9:11 in=f@21:83 def-only=dependent-object,base=unknown:ord(::->N@9:11)
-21:47-21:48  nns  'N' -> S::N@14:10 spec=f<S, void>@21:83
+21:47-21:48  nns  'N' -> S::N@14:10 spec=f<S, void>@21:83 how=member
 21:59-21:60  nns  'W' -> N::W@10:25 q=21:47 in=f@21:83 def-only=dependent-object,base=unknown:qual(N@9:11->N::W@10:25)
 21:59-21:60  nns  'W' -> S::N::W@15:28 spec=f<S, void>@21:83
 21:68-21:69  type  'W' -> N::W@10:25 q=21:59 tilde=21:67 in=f@21:83
@@ -23,7 +23,7 @@
 24:37-24:39  expr  'dv' def=dv@8:22
 24:37-24:39  expr  'dv' -> dv<S *>@8:22 found=dv@8:22 spec=g<S, void>@24:87 adl-ns= routes=ord(::->dv@8:22)
 24:48-24:49  nns  'N' -> N@9:11 in=g@24:87 def-only=dependent-object,base=unknown:ord(::->N@9:11)
-24:48-24:49  nns  'N' -> S::N@14:10 spec=g<S, void>@24:87
+24:48-24:49  nns  'N' -> S::N@14:10 spec=g<S, void>@24:87 how=member
 24:51-24:52  nns  'M' -> N::M@11:11 q=24:48 in=g@24:87 def-only=dependent-object,base=unknown:qual(N@9:11->N::M@11:11)
 24:51-24:52  nns  'M' -> S::N::M@16:12 spec=g<S, void>@24:87
 24:63-24:64  nns  'W' -> N::M::W@11:39 q=24:51 in=g@24:87 def-only=dependent-object,base=unknown:qual(N::M@11:11->N::M::W@11:39)
@@ -44,7 +44,7 @@
 27:33-27:35  expr  'dv' def=dv@8:22
 27:33-27:35  expr  'dv' -> dv<S &>@8:22 found=dv@8:22 spec=h<S, 4>@27:82 adl-ns= routes=ord(::->dv@8:22)
 27:43-27:44  nns  'N' -> N@9:11 in=h@27:82 def-only=dependent-object,base=unknown:ord(::->N@9:11)
-27:43-27:44  nns  'N' -> S::N@14:10 spec=h<S, 4>@27:82
+27:43-27:44  nns  'N' -> S::N@14:10 spec=h<S, 4>@27:82 how=member
 27:55-27:56  nns  'W' -> N::W@10:25 q=27:43 in=h@27:82 def-only=dependent-object,base=unknown:qual(N@9:11->N::W@10:25)
 27:55-27:56  nns  'W' -> S::N::W@15:28 spec=h<S, 4>@27:82
 27:64-27:65  type  'W' -> N::W@10:25 q=27:55 tilde=27:63 in=h@27:82
@@ -64,8 +64,8 @@
 32:39-32:41  expr  'dv' -> dv<S &>@8:22 found=dv@8:22 spec=c@32:85 adl-ns= routes=ord(::->dv@8:22)
 32:39-32:41  expr  'dv' -> dv<S &>@8:22 found=dv@8:22 key=sat:c@32:85<S> adl-ns= routes=ord(::->dv@8:22)
 32:49-32:50  nns  'N' -> N@9:11 in=c@32:85 def-only=dependent-object,base=unknown:ord(::->N@9:11)
-32:49-32:50  nns  'N' -> S::N@14:10 spec=c@32:85
-32:49-32:50  nns  'N' -> S::N@14:10 key=sat:c@32:85<S>
+32:49-32:50  nns  'N' -> S::N@14:10 spec=c@32:85 how=member
+32:49-32:50  nns  'N' -> S::N@14:10 key=sat:c@32:85<S> how=member
 32:61-32:62  nns  'W' -> N::W@10:25 q=32:49 in=c@32:85 def-only=dependent-object,base=unknown:qual(N@9:11->N::W@10:25)
 32:61-32:62  nns  'W' -> S::N::W@15:28 spec=c@32:85
 32:61-32:62  nns  'W' -> S::N::W@15:28 key=sat:c@32:85<S>
@@ -84,7 +84,7 @@
 35:37-35:39  expr  'dv' def=dv@8:22
 35:37-35:39  expr  'dv' -> dv<S &>@8:22 found=dv@8:22 spec=d<S, void>@35:83 adl-ns= routes=ord(::->dv@8:22)
 35:47-35:48  nns  'N' -> N@9:11 in=d@35:83 def-only=dependent-object,base=unknown:ord(::->N@9:11)
-35:47-35:48  nns  'N' -> S::N@14:10 spec=d<S, void>@35:83
+35:47-35:48  nns  'N' -> S::N@14:10 spec=d<S, void>@35:83 how=member
 35:59-35:60  nns  'W' -> N::W@10:25 q=35:47 in=d@35:83 def-only=dependent-object,base=unknown:qual(N@9:11->N::W@10:25)
 35:59-35:60  nns  'W' -> S::N::W@15:28 spec=d<S, void>@35:83
 35:68-35:69  type  'W' -> N::W@10:25 q=35:59 tilde=35:67 in=d@35:83
@@ -111,7 +111,7 @@ keys  key=alias:H@28:26<S> root[0]=int[4]
 keys  key=sat:c@32:85<S> rows=4 unaccounted=0 cert=1
 keys  key=sat:c@32:85<S> place=spec:expr@33:41 in=C@33:26
 keys  key=sat:c@32:85<S> made=spec:32:39-32:41 expr 'dv' -> dv<S &>@8:22 found=dv@8:22 spec=c@32:85 adl-ns= routes=ord(::->dv@8:22)
-keys  key=sat:c@32:85<S> made=spec:32:49-32:50 nns 'N' -> S::N@14:10 spec=c@32:85
+keys  key=sat:c@32:85<S> made=spec:32:49-32:50 nns 'N' -> S::N@14:10 spec=c@32:85 how=member
 keys  key=sat:c@32:85<S> made=spec:32:61-32:62 nns 'W' -> S::N::W@15:28 spec=c@32:85
 keys  key=sat:c@32:85<S> made=spec:32:70-32:71 type 'W' -> S::N::W@15:28 spec=c@32:85
 keys  key=sat:c@32:85<S> root[0]=noexcept(dv<S &>().~S())

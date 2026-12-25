@@ -8,8 +8,8 @@
 15:41-15:43  expr  'dv' -> dv<S *>@10:22 found=dv@10:22 spec=Has@15:28 adl-ns= routes=ord(::->dv@10:22)
 15:41-15:43  expr  'dv' -> dv<S *>@10:22 found=dv@10:22 key=sat:Has@15:28<S> adl-ns= routes=ord(::->dv@10:22)
 15:52-15:53  nns  'A' -> A@11:8 in=Has@15:28
-15:52-15:53  nns  'A' -> S::A@13:25 spec=Has@15:28
-15:52-15:53  nns  'A' -> S::A@13:25 key=sat:Has@15:28<S>
+15:52-15:53  nns  'A' -> S::A@13:25 spec=Has@15:28 how=member
+15:52-15:53  nns  'A' -> S::A@13:25 key=sat:Has@15:28<S> how=member
 15:55-15:59  member  'size' -> (dependent) q=15:52 in=Has@15:28
 15:55-15:59  member  'size' -> Z::size@12:17 spec=Has@15:28
 15:55-15:59  member  'size' -> Z::size@12:17 key=sat:Has@15:28<S>
@@ -22,8 +22,8 @@
 16:44-16:46  expr  'dv' -> dv<S *>@10:22 found=dv@10:22 spec=HasNot@16:28 adl-ns= routes=ord(::->dv@10:22)
 16:44-16:46  expr  'dv' -> dv<S *>@10:22 found=dv@10:22 key=sat:HasNot@16:28<S> adl-ns= routes=ord(::->dv@10:22) unsatisfied
 16:55-16:56  nns  'A' -> A@11:8 in=HasNot@16:28
-16:55-16:56  nns  'A' -> S::A@13:25 spec=HasNot@16:28
-16:55-16:56  nns  'A' -> S::A@13:25 key=sat:HasNot@16:28<S> unsatisfied
+16:55-16:56  nns  'A' -> S::A@13:25 spec=HasNot@16:28 how=member
+16:55-16:56  nns  'A' -> S::A@13:25 key=sat:HasNot@16:28<S> how=member unsatisfied
 16:58-16:62  member  'size' -> (dependent) q=16:55 in=HasNot@16:28
 16:58-16:62  member  'size' -> Z::size@12:17 spec=HasNot@16:28
 16:58-16:62  member  'size' -> Z::size@12:17 key=sat:HasNot@16:28<S> unsatisfied
@@ -40,8 +40,8 @@
 19:42-19:44  expr  'dv' -> dv<S *>@10:22 found=dv@10:22 spec=Size@19:26 adl-ns= routes=ord(::->dv@10:22)
 19:42-19:44  expr  'dv' -> dv<S *>@10:22 found=dv@10:22 key=alias:Size@19:26<S> adl-ns= routes=ord(::->dv@10:22)
 19:53-19:54  nns  'A' -> A@11:8 in=Size@19:26
-19:53-19:54  nns  'A' -> S::A@13:25 spec=Size@19:26
-19:53-19:54  nns  'A' -> S::A@13:25 key=alias:Size@19:26<S>
+19:53-19:54  nns  'A' -> S::A@13:25 spec=Size@19:26 how=member
+19:53-19:54  nns  'A' -> S::A@13:25 key=alias:Size@19:26<S> how=member
 19:56-19:60  member  'size' -> (dependent) q=19:53 in=Size@19:26
 19:56-19:60  member  'size' -> Z::size@12:17 spec=Size@19:26
 19:56-19:60  member  'size' -> Z::size@12:17 key=alias:Size@19:26<S>
@@ -56,8 +56,8 @@
 22:39-22:41  expr  'dv' -> dv<S *>@10:22 found=dv@10:22 spec=Default@22:67 adl-ns= routes=ord(::->dv@10:22)
 22:39-22:41  expr  'dv' -> dv<S *>@10:22 found=dv@10:22 key=default:Default@22:67<S>#1 adl-ns= routes=ord(::->dv@10:22)
 22:50-22:51  nns  'A' -> A@11:8 in=Default@22:67
-22:50-22:51  nns  'A' -> S::A@13:25 spec=Default@22:67
-22:50-22:51  nns  'A' -> S::A@13:25 key=default:Default@22:67<S>#1
+22:50-22:51  nns  'A' -> S::A@13:25 spec=Default@22:67 how=member
+22:50-22:51  nns  'A' -> S::A@13:25 key=default:Default@22:67<S>#1 how=member
 22:53-22:57  member  'size' -> (dependent) q=22:50 in=Default@22:67
 22:53-22:57  member  'size' -> Z::size@12:17 spec=Default@22:67
 22:53-22:57  member  'size' -> Z::size@12:17 key=default:Default@22:67<S>#1
@@ -74,8 +74,8 @@
 26:47-26:49  expr  'dv' -> dv<S *>@10:22 found=dv@10:22 key=partial:Partial@26:27<S, char> adl-ns= routes=ord(::->dv@10:22)
 26:47-26:49  expr  'dv' -> dv<S *>@10:22 found=dv@10:22 key=partial:Partial@26:27<S, int> adl-ns= routes=ord(::->dv@10:22) failed
 26:58-26:59  nns  'A' -> A@11:8 in=Partial@26:27
-26:58-26:59  nns  'A' -> S::A@13:25 key=partial:Partial@26:27<S, char>
-26:58-26:59  nns  'A' -> S::A@13:25 key=partial:Partial@26:27<S, int> failed
+26:58-26:59  nns  'A' -> S::A@13:25 key=partial:Partial@26:27<S, char> how=member
+26:58-26:59  nns  'A' -> S::A@13:25 key=partial:Partial@26:27<S, int> how=member failed
 26:61-26:65  member  'size' -> (dependent) q=26:58 in=Partial@26:27
 26:61-26:65  member  'size' -> Z::size@12:17 key=partial:Partial@26:27<S, char>
 26:61-26:65  member  'size' -> Z::size@12:17 key=partial:Partial@26:27<S, int> failed
@@ -96,8 +96,8 @@
 30:49-30:51  expr  'dv' -> dv<S *>@10:22 found=dv@10:22 spec=Derived<S>@30:27 adl-ns= routes=ord(::->dv@10:22)
 30:49-30:51  expr  'dv' -> dv<S *>@10:22 found=dv@10:22 key=base-clause:Derived@30:27<S> adl-ns= routes=ord(::->dv@10:22)
 30:60-30:61  nns  'A' -> A@11:8 in=Derived@30:27
-30:60-30:61  nns  'A' -> S::A@13:25 spec=Derived<S>@30:27
-30:60-30:61  nns  'A' -> S::A@13:25 key=base-clause:Derived@30:27<S>
+30:60-30:61  nns  'A' -> S::A@13:25 spec=Derived<S>@30:27 how=member
+30:60-30:61  nns  'A' -> S::A@13:25 key=base-clause:Derived@30:27<S> how=member
 30:63-30:67  member  'size' -> (dependent) q=30:60 in=Derived@30:27
 30:63-30:67  member  'size' -> Z::size@12:17 spec=Derived<S>@30:27
 30:63-30:67  member  'size' -> Z::size@12:17 key=base-clause:Derived@30:27<S>
@@ -126,8 +126,8 @@
 44:39-44:41  expr  'dv' -> dv<S *>@10:22 found=dv@10:22 spec=Outer<char>::In@45:10 adl-ns= routes=ord(::->dv@10:22)
 44:39-44:41  expr  'dv' -> dv<S *>@10:22 found=dv@10:22 key=sat:Outer<char>::In@45:10@45:10<S> adl-ns= routes=ord(::->dv@10:22)
 44:50-44:51  nns  'A' -> A@11:8 in=Outer::In@45:10
-44:50-44:51  nns  'A' -> S::A@13:25 spec=Outer<char>::In@45:10
-44:50-44:51  nns  'A' -> S::A@13:25 key=sat:Outer<char>::In@45:10@45:10<S>
+44:50-44:51  nns  'A' -> S::A@13:25 spec=Outer<char>::In@45:10 how=member
+44:50-44:51  nns  'A' -> S::A@13:25 key=sat:Outer<char>::In@45:10@45:10<S> how=member
 44:53-44:57  member  'size' -> (dependent) q=44:50 in=Outer::In@45:10
 44:53-44:57  member  'size' -> Z::size@12:17 spec=Outer<char>::In@45:10
 44:53-44:57  member  'size' -> Z::size@12:17 key=sat:Outer<char>::In@45:10@45:10<S>
@@ -147,7 +147,7 @@ keys  key=alias:Size@19:26<S> place=subst:sat:HasSize@37:28<S>
 keys  key=alias:Size@19:26<S> place=written:template@20:22
 keys  key=alias:Size@19:26<S> made=spec:19:42-19:44 expr 'dv' -> dv<S *>@10:22 found=dv@10:22 spec=Size@19:26 adl-ns= routes=ord(::->dv@10:22)
 keys  key=alias:Size@19:26<S> made=spec:19:51-19:53 operator '->' -> (builtin) spec=Size@19:26 how=builtin routes=none
-keys  key=alias:Size@19:26<S> made=spec:19:53-19:54 nns 'A' -> S::A@13:25 spec=Size@19:26
+keys  key=alias:Size@19:26<S> made=spec:19:53-19:54 nns 'A' -> S::A@13:25 spec=Size@19:26 how=member
 keys  key=alias:Size@19:26<S> made=spec:19:56-19:60 member 'size' -> Z::size@12:17 spec=Size@19:26
 keys  key=alias:Size@19:26<S> root[0]=decltype(dv<S *>()->size)
 keys  key=base-clause:Derived@30:27<S> rows=4 unaccounted=0 cert=1
@@ -162,7 +162,7 @@ keys  key=default:Default@22:67<S>#1 rows=4 unaccounted=0 cert=1
 keys  key=default:Default@22:67<S>#1 place=written:template@23:22
 keys  key=default:Default@22:67<S>#1 made=spec:22:39-22:41 expr 'dv' -> dv<S *>@10:22 found=dv@10:22 spec=Default@22:67 adl-ns= routes=ord(::->dv@10:22)
 keys  key=default:Default@22:67<S>#1 made=spec:22:48-22:50 operator '->' -> (builtin) spec=Default@22:67 how=builtin routes=none
-keys  key=default:Default@22:67<S>#1 made=spec:22:50-22:51 nns 'A' -> S::A@13:25 spec=Default@22:67
+keys  key=default:Default@22:67<S>#1 made=spec:22:50-22:51 nns 'A' -> S::A@13:25 spec=Default@22:67 how=member
 keys  key=default:Default@22:67<S>#1 made=spec:22:53-22:57 member 'size' -> Z::size@12:17 spec=Default@22:67
 keys  key=default:Default@22:67<S>#1 root[0]=decltype(dv<S *>()->size)
 keys  key=partial:Outer<char>::In@45:10<S, void> rows=0 unaccounted=0 cert=1
@@ -186,14 +186,14 @@ keys  key=sat:Has@15:28<S> rows=4 unaccounted=0 cert=1
 keys  key=sat:Has@15:28<S> place=written:concept@17:15
 keys  key=sat:Has@15:28<S> made=spec:15:41-15:43 expr 'dv' -> dv<S *>@10:22 found=dv@10:22 spec=Has@15:28 adl-ns= routes=ord(::->dv@10:22)
 keys  key=sat:Has@15:28<S> made=spec:15:50-15:52 operator '->' -> (builtin) spec=Has@15:28 how=builtin routes=none
-keys  key=sat:Has@15:28<S> made=spec:15:52-15:53 nns 'A' -> S::A@13:25 spec=Has@15:28
+keys  key=sat:Has@15:28<S> made=spec:15:52-15:53 nns 'A' -> S::A@13:25 spec=Has@15:28 how=member
 keys  key=sat:Has@15:28<S> made=spec:15:55-15:59 member 'size' -> Z::size@12:17 spec=Has@15:28
 keys  key=sat:Has@15:28<S> root[0]=sizeof (dv<S *>()->size) == 1
 keys  key=sat:HasNot@16:28<S> rows=4 unaccounted=0 unsatisfied cert=1
 keys  key=sat:HasNot@16:28<S> place=written:concept@17:26
 keys  key=sat:HasNot@16:28<S> made=spec:16:44-16:46 expr 'dv' -> dv<S *>@10:22 found=dv@10:22 spec=HasNot@16:28 adl-ns= routes=ord(::->dv@10:22)
 keys  key=sat:HasNot@16:28<S> made=spec:16:53-16:55 operator '->' -> (builtin) spec=HasNot@16:28 how=builtin routes=none
-keys  key=sat:HasNot@16:28<S> made=spec:16:55-16:56 nns 'A' -> S::A@13:25 spec=HasNot@16:28
+keys  key=sat:HasNot@16:28<S> made=spec:16:55-16:56 nns 'A' -> S::A@13:25 spec=HasNot@16:28 how=member
 keys  key=sat:HasNot@16:28<S> made=spec:16:58-16:62 member 'size' -> Z::size@12:17 spec=HasNot@16:28
 keys  key=sat:HasNot@16:28<S> root[0]=sizeof (dv<S *>()->size) == 4
 keys  key=sat:HasSize@37:28<S> rows=0 unaccounted=0 cert=1
@@ -204,7 +204,7 @@ keys  key=sat:Outer<char>::In@45:10@45:10<S> rows=4 unaccounted=0 cert=1
 keys  key=sat:Outer<char>::In@45:10@45:10<S> place=written:nns@47:28
 keys  key=sat:Outer<char>::In@45:10@45:10<S> made=spec:44:39-44:41 expr 'dv' -> dv<S *>@10:22 found=dv@10:22 spec=Outer<char>::In@45:10 adl-ns= routes=ord(::->dv@10:22)
 keys  key=sat:Outer<char>::In@45:10@45:10<S> made=spec:44:48-44:50 operator '->' -> (builtin) spec=Outer<char>::In@45:10 how=builtin routes=none
-keys  key=sat:Outer<char>::In@45:10@45:10<S> made=spec:44:50-44:51 nns 'A' -> S::A@13:25 spec=Outer<char>::In@45:10
+keys  key=sat:Outer<char>::In@45:10@45:10<S> made=spec:44:50-44:51 nns 'A' -> S::A@13:25 spec=Outer<char>::In@45:10 how=member
 keys  key=sat:Outer<char>::In@45:10@45:10<S> made=spec:44:53-44:57 member 'size' -> Z::size@12:17 spec=Outer<char>::In@45:10
 keys  key=sat:Outer<char>::In@45:10@45:10<S> root[0]=sizeof (dv<S *>()->size) == sizeof(char)
 token-less  15:64  builtin-conversion -> (builtin) in=Has@15:28 how=builtin
