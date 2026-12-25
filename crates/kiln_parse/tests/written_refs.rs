@@ -49458,6 +49458,8 @@ template void d(X);
 /// row or key names, with and without a use above. A form that could take a
 /// comparison category and `0` charges every reader, chosen or not.
 #[test]
+#[allow(clippy::too_many_lines, reason = "one table of forms and the programs made from it")]
+#[allow(clippy::type_complexity, reason = "a table row")]
 fn wp5824_operators_on_a_comparison_result() {
     use std::fmt::Write as _;
     // Name; the program's operator and its parameters; whether `<=>` is a
