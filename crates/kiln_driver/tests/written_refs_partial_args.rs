@@ -1239,21 +1239,26 @@ const REFLECT: [&str; 2] = ["-std=c++26", "-freflection"];
 #[test]
 fn a_failed_requirement_in_a_declared_type_passes_the_checks() {
     let mut hdr = String::from(
-        "struct N { int ok; }; struct S { int ok, zz; using ty = int; };\n\
+        "struct N { int ok; }; struct S { int ok, zz; using ty = int; S me(); };\n\
          template<bool> struct Q {}; inline int any(...) { return 0; } inline int use() { return 0; }\n",
     );
     let requirements = [
-        "^^T::zz;",
-        "T::zz;",
-        "typename T::ty;",
-        "any(T::ok, ^^T::zz, T::ok);",
-        "T::ok; T::zz; ^^T::zz; sizeof(typename T::ty);",
-        "requires requires { ^^T::zz; };",
+        "{ ^^T::zz; }",
+        "{ T::zz; }",
+        "{ typename T::ty; }",
+        "{ any(T::ok, ^^T::zz, T::ok); }",
+        "{ T::ok; T::zz; ^^T::zz; sizeof(typename T::ty); }",
+        "{ requires requires { ^^T::zz; }; }",
+        "{ requires (sizeof(^^T::zz) > 0) || true; T::ok; }",
+        "{ requires true || (sizeof(T::zz) > 0); }",
+        "(T t) { t.me().ok; }",
+        "(int (*a)[sizeof(T::ok)], int (*b)[sizeof(T::zz)]) { ^^T::ok; }",
     ];
     for (n, requirement) in requirements.iter().enumerate() {
         hdr += &"namespace n% {
 template<class T> int f(int (*)[R ? 1 : 2]) { return 0; }
 template<class T> int g(Q<R> *) { return 0; }
+template<class T> int h(decltype([](Q<R> *) {}) *) { return 0; }
 template<class T> int v[R ? 1 : 2];
 template<class T> int l() { int a[R ? 1 : 2]; return sizeof(a); }
 template<class T> struct D {
@@ -1261,15 +1266,47 @@ template<class T> struct D {
   void m(int (*)[R ? 1 : 2]) {}
   int d[R ? 1 : 2]; static int s[R ? 1 : 2]; using t = int[R ? 1 : 2];
 };
-inline int x = f<N>(0) + f<S>(0) + g<N>(0) + g<S>(0) + *v<N> + *v<S> + l<N>() + l<S>();
+inline int x = f<N>(0) + f<S>(0) + g<N>(0) + g<S>(0) + h<N>(0) + h<S>(0) + *v<N> + *v<S> + l<N>() + l<S>();
 inline D<N> dn(0); inline D<S> ds(0);
 }
 "
         .replace('%', &n.to_string())
-        .replace('R', &format!("requires {{ {requirement} }}"));
+        .replace('R', &format!("requires {requirement}"));
     }
     for (level, keys) in LEVELS.into_iter().flat_map(|l| [(l, false), (l, true)]) {
         dump_each_way("failed-requirement", &REFLECT, level, keys, &hdr);
+    }
+}
+
+/// A parameter of a lambda whose type names a member of a template argument,
+/// with and without `^^`: the lambda stands in a function's signature, an
+/// alias, a default template argument or a concept (WP-6252, WP-6414).
+#[test]
+fn a_lambda_parameter_outside_a_body_passes_the_checks() {
+    let mut hdr = String::from(
+        "struct N { static int ok; }; struct S { static int ok; }; inline int use() { return 0; }\n",
+    );
+    for (n, name) in ["T::ok", "^^T::ok"].into_iter().enumerate() {
+        hdr += &"namespace n% {
+template<class T> int f(decltype([](int (*)[sizeof(E)]) {}) *) { return 0; }
+template<class T> int g(T *, decltype([] { int a[sizeof(E)]; }) *) { return 0; }
+template<class T> using A = decltype([](int (*)[sizeof(E)]) {});
+template<class T, class U = decltype([](int (*)[sizeof(E)]) {})> struct D {};
+template<class T, class U = decltype([](int (*)[sizeof(E)]) {})> int h() { return 0; }
+template<class T> concept C = sizeof([](int (*)[sizeof(E)]) {}) > 0;
+template<class T> requires C<T> int k() { return 0; }
+template<class T> int all() {
+  A<T> *a = nullptr; D<T> d;
+  return f<T>(nullptr) + g((T *)nullptr, nullptr) + h<T>() + k<T>() + sizeof(a) + sizeof(d);
+}
+inline int x = all<N>() + all<S>();
+}
+"
+        .replace('%', &n.to_string())
+        .replace('E', name);
+    }
+    for (level, keys) in LEVELS.into_iter().flat_map(|l| [(l, false), (l, true)]) {
+        dump_each_way("lambda-parameter", &REFLECT, level, keys, &hdr);
     }
 }
 

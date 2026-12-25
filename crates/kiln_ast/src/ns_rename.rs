@@ -949,7 +949,7 @@ fn rename_paths_and_merges(
 }
 
 fn is_imported_or_pch_decl(ast: &Ast, d: DeclId) -> bool {
-    ast.modules.owner(d).unit != 0 || ast.is_restored_decl(d)
+    ast.modules.owner(d).unit != 0 || d.index() <= ast.restored_decls
 }
 
 fn check_no_imported_or_pch_namespaces(

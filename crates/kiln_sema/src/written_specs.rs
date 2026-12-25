@@ -22,7 +22,9 @@ use kiln_source::fx::FxHashMap;
 use crate::Sema;
 use crate::templ::stack::{FrameKind, InstFrame};
 use crate::templ::written::WrittenKey;
-use crate::written_keys::{RowKeys, attempt_rows_cover, deduction_key_covers_occurrence};
+use crate::written_keys::{
+    DeducedRecord, RowKeys, attempt_rows_cover, deduction_key_covers_occurrence,
+};
 use crate::written_refs::Target;
 
 /// What [`Sema::push_written_spec_with`] recorded: the per-specialization
@@ -116,6 +118,16 @@ enum SpecExemption {
 enum MissingSpecRow {
     Miss(DeclId, SpecMissFrame),
     Exempt(SpecExemption),
+}
+
+/// Where a SFINAE frame or a deduction began in the tables of
+/// per-specialization and token-less rows and in the check's
+/// [`crate::written_keys::KeyScopes::deduced_records`].
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SpecRowsMark {
+    pub(crate) specs: u32,
+    pub(crate) token_less: u32,
+    deduced: u32,
 }
 
 /// The specialization key override and its made-by kind, as
@@ -613,6 +625,9 @@ impl Sema<'_, '_> {
         ) {
             return kept;
         }
+        if matches!(target, Target::Decl(..) | Target::Concept(_) | Target::Type(_)) {
+            self.note_resolved_name(w, self.written_spec_key());
+        }
         let keys = self.written_row_keys(w, Some(node));
         let last_naming = self.ast.written_refs.take_last_naming(rebuilt, peeled);
         let last_found = self.ast.written_refs.take_last_found(rebuilt, peeled);
@@ -677,6 +692,19 @@ impl Sema<'_, '_> {
         }
         self.note_written_spec_qualifiers(w, keys, nns);
         false
+    }
+
+    /// Notes for the table's check that the substitution resolved the name of
+    /// entry `w` for `spec`, before anything is recorded for it
+    /// ([`crate::written_keys::KeyScopes::resolved_names`]).
+    #[inline]
+    fn note_resolved_name(&mut self, w: WrittenRefId, spec: Option<DeclId>) {
+        if self.key_scopes.resolved_names.is_some()
+            && let Some(spec) = self.verified_row_owner(spec, DeducedRecord::Name(w))
+            && let Some(names) = &mut self.key_scopes.resolved_names
+        {
+            names.insert((w, spec));
+        }
     }
 
     /// Records a resolved `Target::Decl` expression row and, for a direct
@@ -2177,6 +2205,9 @@ impl Sema<'_, '_> {
             }
             return;
         };
+        if entity.is_some() {
+            self.note_resolved_name(w, self.written_spec_key());
+        }
         let keys = self.written_row_keys(w, Some(node));
         let naming = naming.or_else(|| nns.and_then(|n| self.written_nns_class(n)));
         // A substitution failure records nothing in `specs()` (§18.9.3).
@@ -2355,6 +2386,9 @@ impl Sema<'_, '_> {
         };
         let naming = naming
             .or_else(|| self.written_expr_qualifier(x).and_then(|n| self.written_nns_class(n)));
+        if d.is_some() {
+            self.note_resolved_name(w, keys.spec);
+        }
         let p = self.push_written_spec(w, keys, d, found, naming);
         if let Some(id) = p.spec {
             self.ast.written_refs.set_spec_last(x, id);
@@ -3735,9 +3769,12 @@ impl Sema<'_, '_> {
     /// The per-specialization and token-less tables' mark at the start of a
     /// SFINAE frame (`None` when nothing is recorded).
     #[inline]
-    pub(crate) fn written_spec_mark(&self) -> Option<(u32, u32)> {
-        self.records_written_refs()
-            .then(|| (self.ast.written_refs.spec_mark(), self.ast.written_refs.token_less_mark()))
+    pub(crate) fn written_spec_mark(&self) -> Option<SpecRowsMark> {
+        self.records_written_refs().then(|| SpecRowsMark {
+            specs: self.ast.written_refs.spec_mark(),
+            token_less: self.ast.written_refs.token_less_mark(),
+            deduced: self.key_scopes.deduced_records.len() as u32,
+        })
     }
 
     /// A SFINAE frame of template `ft` ended (`failed`: with a
@@ -3746,9 +3783,10 @@ impl Sema<'_, '_> {
     /// it formed; what nested instantiations recorded stays (§18.9.3).
     /// A deduction's default template argument keeps its own on success
     /// until the deduction ends ([`Self::end_written_spec_deduction`]).
-    pub(crate) fn end_written_spec_sfinae(&mut self, mark: (u32, u32), ft: DeclId, failed: bool) {
-        let (smark, tlmark) = mark;
+    pub(crate) fn end_written_spec_sfinae(&mut self, mark: SpecRowsMark, ft: DeclId, failed: bool) {
+        let SpecRowsMark { specs: smark, token_less: tlmark, deduced } = mark;
         let ft = self.ast.first(ft);
+        self.settle_deduced_records(deduced, ft, None);
         let should_drop = |k: DeclId| {
             self.ast.first(k) == ft
                 || (failed
@@ -3784,12 +3822,13 @@ impl Sema<'_, '_> {
     /// (§18.9.3).
     pub(crate) fn end_written_spec_deduction(
         &mut self,
-        mark: (u32, u32),
+        mark: SpecRowsMark,
         ft: DeclId,
         spec: Option<DeclId>,
     ) {
-        let (smark, tlmark) = mark;
+        let SpecRowsMark { specs: smark, token_less: tlmark, deduced } = mark;
         let ft = self.ast.first(ft);
+        self.settle_deduced_records(deduced, ft, spec);
         if spec.is_some() {
             self.note_accepted_default_miss(ft, smark);
         }

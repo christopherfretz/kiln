@@ -774,11 +774,6 @@ impl Ast {
             .flat_map(|r| r.decls.iter().map(|(&d, &bits)| (d, bits)))
     }
 
-    /// Whether declaration `d` came with a PCH snapshot.
-    pub fn is_restored_decl(&self, d: DeclId) -> bool {
-        d.index() <= self.restored_decls
-    }
-
     /// Iterates `(expr, bits)` entries recorded in `Ast::eval_rejected`
     /// (empty when `None`; WP-3772).
     pub fn eval_rejected_exprs(&self) -> impl Iterator<Item = (ExprId, u8)> + '_ {

@@ -1834,8 +1834,8 @@ impl Substituter<'_, '_, '_> {
         }
         if !ok || st.errors > 0 {
             let refs = &mut self.sema.ast.written_refs;
-            refs.drop_specs_since(mark.0, |k| k == key);
-            refs.drop_token_less_since(mark.1, |k| k == key);
+            refs.drop_specs_since(mark.specs, |k| k == key);
+            refs.drop_token_less_since(mark.token_less, |k| k == key);
             self.sema.note_written_spec_miss(loc, false);
         }
     }

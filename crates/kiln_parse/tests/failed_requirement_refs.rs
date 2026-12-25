@@ -5,12 +5,15 @@
 
 use std::sync::Arc;
 
+use kiln_ast::DeclId;
+use kiln_ast::types::ArgView;
 use kiln_diag::{DiagEngine, DiagId, DiagOptions, MemorySink};
 use kiln_lex::Std;
-use kiln_parse::{ConstexprLimits, ParseOptions, parse_prefix};
+use kiln_parse::{ConstexprLimits, ParseOptions, new_sema, parse_prefix};
 use kiln_pp::{PpOptions, Preprocessor};
 use kiln_sema::Sema;
 use kiln_sema::target::{Arch, Target};
+use kiln_snap::{Reader, Writer};
 use kiln_source::SourceManager;
 use kiln_source::symbol::Interner;
 
@@ -20,6 +23,18 @@ fn faults(
     level: u32,
     src: &str,
     keys: bool,
+    damage: impl FnOnce(&mut Sema<'_, '_>),
+) -> [Vec<(u32, String)>; 2] {
+    faults_from(level, src, keys, false, damage)
+}
+
+/// As [`faults`], or with `restored` for a unit that starts from a snapshot of
+/// `src`: it instantiates what `src` left for the end of the unit.
+fn faults_from(
+    level: u32,
+    src: &str,
+    keys: bool,
+    restored: bool,
     damage: impl FnOnce(&mut Sema<'_, '_>),
 ) -> [Vec<(u32, String)>; 2] {
     let (sm, interner, sink) = (SourceManager::new(), Arc::new(Interner::new()), MemorySink::new());
@@ -43,10 +58,23 @@ fn faults(
     };
     let target = Target::for_arch(Arch::X86_64);
     let limits = ConstexprLimits::default();
-    let mut unit = parse_prefix(pp, Arc::clone(&interner), &engine, target, &opts, limits);
+    let unit = parse_prefix(pp, Arc::clone(&interner), &engine, target.clone(), &opts, limits);
     unit.ready.expect("prefix at rest");
-    unit.sema.end_of_tu_instantiations();
-    unit.sema.act_on_end_of_translation_unit();
+    let mut sema = unit.sema;
+    if restored {
+        let mut w = Writer::new();
+        w.put(&interner);
+        sema.snap_put(&mut w).expect("a snapshot");
+        let bytes = w.into_bytes();
+        let mut r = Reader::new(&bytes);
+        let interner: Arc<Interner> = r.get().expect("the names decode");
+        sema = new_sema(interner, &engine, target, &opts, limits);
+        sema.snap_restore(&mut r).expect("the snapshot decodes");
+        sema.ast.written_refs.set_on(true);
+        sema.ast.written_refs.set_keys_on(keys);
+    }
+    sema.end_of_tu_instantiations();
+    sema.act_on_end_of_translation_unit();
     let read = |sema: &Sema<'_, '_>| {
         sema.report_written_ref_faults();
         let mut all: Vec<(u32, String)> = sink
@@ -61,48 +89,249 @@ fn faults(
         all
     };
     assert_eq!(engine.error_count(), 0, "{:?}", sink.diagnostics());
-    let recorded = read(&unit.sema);
-    damage(&mut unit.sema);
-    [recorded, read(&unit.sema)]
+    let recorded = read(&sema);
+    damage(&mut sema);
+    [recorded, read(&sema)]
 }
 
-/// [expr.prim.req.general]/5: the instantiation check takes a name without a
-/// row only in the requirement that failed and behind it in the same
-/// requires-expression, for the specialization it failed for. With all rows
-/// removed it reports every other one.
-#[test]
-fn only_names_of_a_failed_requirement_need_no_row() {
-    // `A` is `N`, for which `two` fails, or `S`, for which nothing does.
-    let src = "\
-struct N { int one; int last; };
-struct S { int one; int two; int three; int last; };
-int h(...);
-template<class T> struct D { int m[requires { T::one; h(^^T::two); T::three; } ? sizeof(T::last) : 2]; };
-D<A> d;
-template<class T> int f(int (*)[requires { ^^T::one; T::two; ^^T::three; } ? 1 : 2], decltype(T::last)) { return 0; }
-int x = f<A>(nullptr, 0);
-template<class T> void g() { using B = int[requires { ^^T::one; ^^T::two; ^^T::three; } ? sizeof(T::last) : 2]; }
-void u() { g<A>(); }
+/// Whether `d` is a specialization for `class`, or a member of one.
+fn is_for(sema: &Sema<'_, '_>, d: DeclId, class: &str) -> bool {
+    std::iter::successors(Some(d), |&d| sema.ast.decls.get(d).ctx()).any(|d| {
+        sema.ast.spec_info(d).is_some_and(|(_, info)| {
+            sema.ast.types.args(info.args).iter().any(|a| match a.view() {
+                ArgView::Type(t) => sema.ty_str(t) == class,
+                _ => false,
+            })
+        })
+    })
+}
+
+/// The names the instantiation check reports, by line, when the specialization
+/// rows of `src` that `lost` names are gone. With all rows it reports none.
+fn names_wanted(
+    level: u32,
+    src: &str,
+    restored: bool,
+    lost: impl Fn(&Sema<'_, '_>, DeclId) -> bool,
+) -> Vec<(u32, String)> {
+    let [recorded, damaged] = faults_from(level, src, false, restored, |sema| {
+        let owners = sema.ast.written_refs.specs().map(|(_, r)| r.spec);
+        let lost: Vec<DeclId> = owners.filter(|&d| lost(sema, d)).collect();
+        sema.ast.written_refs.drop_specs_since(0, |d| lost.contains(&d));
+    });
+    assert_eq!(recorded, [], "{level} {restored}: {src}");
+    let name = |m: &str| {
+        assert!(m.contains("has neither specialization row nor spec-miss"), "{m}");
+        m.split('\'').nth(1).unwrap_or_default().to_owned()
+    };
+    let mut names: Vec<_> = damaged.iter().map(|(l, m)| (*l, name(m))).collect();
+    names.sort();
+    names
+}
+
+const CLASSES: &str = "\
+struct N { static int one; using t1 = int; };
+struct S { static int one, two, three; int last; using t1 = int; using t2 = S;
+  template<class> static int m2(int); template<class> struct c2 {}; static S f2(); S *p2(); };
+int h(...); template<bool> struct Q {}; template<class T, class> concept Any = sizeof(T) > 0;
+template<class X, bool> concept Tr = sizeof(X) > 0; template<class T> T dv();
 ";
-    // `one` stands before the failed requirement and `last` behind the
-    // requires-expression.
-    let checked: [(&str, &[&str]); 2] =
-        [("<N>", &["last", "one"]), ("<S>", &["last", "one", "three", "two"])];
-    for (class, names) in checked {
-        for level in [19, 22] {
-            let [recorded, damaged] = faults(level, &src.replace("<A>", class), false, |sema| {
-                sema.ast.written_refs.drop_specs_since(0, |_| true);
-            });
-            assert_eq!(recorded, [], "{class} {level}");
-            let mut found: Vec<(u32, &str)> = damaged
-                .iter()
-                .map(|(l, m)| (*l, m.split('\'').nth(1).unwrap_or_default()))
-                .collect();
-            found.sort_unstable();
-            let want: Vec<(u32, &str)> =
-                [4, 6, 8].into_iter().flat_map(|l| names.iter().map(move |&n| (l, n))).collect();
-            assert_eq!(found, want, "{class} {level}: {damaged:?}");
+
+/// [expr.prim.req.general]/5: a requires-expression behind `requires`, the
+/// names in it that resolve for `N`, and those that resolve for `S`.
+const REQUIREMENTS: &[(&str, &str, &str)] = &[
+    ("{ T::one; T::two; T::three; }", "one", "one three two"),
+    ("{ ^^T::one; ^^T::two; ^^T::three; }", "one", "one three two"),
+    ("{ typename T::t1; typename T::t2; }", "t1", "t1 t2"),
+    ("{ T::template m2<int>(1); T::one; }", "", "m2 one"),
+    ("{ typename T::template c2<int>; }", "", "c2"),
+    // Within one requirement.
+    ("{ h(T::one, T::two); T::three; }", "one", "h one three two"),
+    ("{ T::one + T::two; }", "one", "one two"),
+    // A failed name in a requirement that holds, and names it never reaches.
+    ("{ requires (sizeof(^^T::two) > 0) || true; T::one; }", "one", "one two"),
+    ("{ requires (sizeof(T::two) > 0) || (sizeof(T::one) > 0); }", "one", "one two"),
+    ("{ requires true || (sizeof(^^T::two) > 0); }", "", "two"),
+    ("{ requires sizeof(T) > 999; T::one; T::two; }", "", ""),
+    ("{ requires !requires { T::two; }; T::one; }", "one", "two"),
+    // A member behind the name that failed.
+    ("{ T::one; T::f2().last; }", "one", "f2 last one"),
+    ("(T t) { t.p2()->last; }", "", "last p2"),
+    ("{ typename T::t2().last; }", "", "last t2"),
+    // A parameter that fails.
+    ("(int (*a)[sizeof(T::one)], int (*b)[sizeof(T::two)]) { T::three; }", "one", "one three two"),
+    ("(typename T::t2 x) { T::one; }", "", "one t2"),
+    // Nested and compound requirements, and an operand no overload reads.
+    ("{ requires requires { T::one; T::two; }; T::three; }", "one", "one three two"),
+    ("{ { T::one } -> Any<typename T::t2>; T::three; }", "one", "one t2 three"),
+    ("{ [:^^T::one:]; [:^^T::two:]; }", "one", "one two"),
+];
+
+/// Declared types over the requires-expression `R`, and a use of each for the
+/// class `A`, numbered `%`.
+const HOLDERS: &[(&str, &str)] = &[
+    ("template<class T> int f(int (*)[R ? 1 : 2]) { return 0; }", "int x% = f<A>(nullptr);"),
+    ("template<class T> int f(Q<R> *) { return 0; }", "int x% = f<A>(nullptr);"),
+    (
+        "template<class T, class = decltype([](Q<R> *) {})> int f() { return 0; }",
+        "int x% = f<A>();",
+    ),
+    ("template<class T> int f(decltype([](Q<R> *) {}) *) { return 0; }", "int x% = f<A>(nullptr);"),
+    ("template<class T> int v[R ? 1 : 2];", "int *x% = v<A>;"),
+    ("template<class T> int f() { int l[R ? 1 : 2]; return sizeof(l); }", "int x% = f<A>();"),
+    (
+        "template<class T> int f() { using l = int[R ? 1 : 2]; return sizeof(l); }",
+        "int x% = f<A>();",
+    ),
+    ("template<class T> int f() { auto l = [](Q<R> *) {}; return sizeof(l); }", "int x% = f<A>();"),
+    ("template<class T> struct D { D(int (*)[R ? 1 : 2]); };", "unsigned long x% = sizeof(D<A>);"),
+    ("template<class T> struct D { void m(int (*)[R ? 1 : 2]); };", "D<A> x%;"),
+    ("template<class T> struct D { int m[R ? 1 : 2]; };", "D<A> x%;"),
+    ("template<class T> struct D { int m : (R ? 1 : 2); };", "D<A> x%;"),
+    ("template<class T> struct D { static int m[R ? 1 : 2]; };", "D<A> x%;"),
+    ("template<class T> struct D { using m = int[R ? 1 : 2]; };", "D<A> x%;"),
+];
+
+/// `names` in order, each on line `line`.
+fn expected(line: u32, names: &str) -> Vec<(u32, String)> {
+    let mut all: Vec<_> = names.split_whitespace().map(|n| (line, n.to_owned())).collect();
+    all.sort();
+    all
+}
+
+/// In a requires-expression the instantiation check wants a row for exactly
+/// the names that resolved, per specialization: the unit has one for `N`,
+/// where some names fail, and one for `S`, where all that are reached resolve.
+/// The rows of one of the two are lost.
+#[test]
+fn only_a_resolved_name_of_a_requires_expression_needs_a_row() {
+    for (holder, usage) in HOLDERS {
+        for (requires, n, s) in REQUIREMENTS {
+            let decl = holder.replace('R', &format!("requires {requires}"));
+            let usage =
+                |class: &str, i: &str| usage.replace("A>", &format!("{class}>")).replace('%', i);
+            for uses in [["N", "S"], ["S", "N"]] {
+                let src =
+                    format!("{CLASSES}{decl}\n{}\n{}\n", usage(uses[0], "0"), usage(uses[1], "1"));
+                for (level, class) in [(19, "N"), (22, "N"), (19, "S"), (22, "S")] {
+                    let names = names_wanted(level, &src, false, |sema, d| is_for(sema, d, class));
+                    let want = expected(6, if class == "N" { n } else { s });
+                    assert_eq!(names, want, "{level} {class}: {src}");
+                }
+            }
         }
+    }
+}
+
+/// The check of a parameter or local declaration of a lambda finds the rows of
+/// its names where the lambda stands: in a declaration's signature, once its
+/// arguments are deduced, or in an alias, a default argument or a concept,
+/// whose rows belong to the template. It asks for no row in a signature that is
+/// substituted to deduce the arguments (WP-6252).
+#[test]
+fn a_name_in_a_lambda_needs_the_row_of_what_the_lambda_stands_in() {
+    // `L` is the lambda-expression.
+    const HOLDERS: [&str; 14] = [
+        "template<class T> int f(decltype(L) *) { return 0; } int x = f<N>(nullptr);",
+        "template<class T> int f(int (*)[sizeof(L)]) { return 0; } int x = f<N>(nullptr);",
+        "template<class T> int f(T *, decltype(L) *) { return 0; } int x = f((N *)nullptr, nullptr);",
+        "template<class T> int f(decltype(L) *) requires C<T> { return 0; } int x = f<N>(nullptr);",
+        "template<class T> auto f() -> decltype(L) * { return nullptr; } auto x = f<N>();",
+        "template<class T> int f() { return sizeof(L); } int x = f<N>();",
+        "template<class T> struct D { void m(decltype(L) *); }; D<N> d;",
+        "template<class T> decltype(L) *v; auto x = v<N>;",
+        "template<class T> using A = decltype(L); A<N> *a;",
+        "template<class T> using A = decltype(L); template<class T> int f(A<T> *) { return 0; } int x = f<N>(0);",
+        "template<class T, class U = decltype(L)> struct D {}; D<N> d;",
+        "template<class T, class U = decltype(L)> int f() { return 0; } int x = f<N>();",
+        "template<class T, bool B = (sizeof(L) > 0)> int f() { return 0; } int x = f<N>();",
+        "template<class T> concept K = sizeof(L) > 0; template<class T> requires K<T> int f() { return 0; } int x = f<N>();",
+    ];
+    const LAMBDAS: [&str; 4] = [
+        "[](int (*)[sizeof(%)]) {}",
+        "[](auto, int (*)[sizeof(%)]) {}",
+        "[] { int a[sizeof(%)]; using t = int[sizeof(%)]; }",
+        "[] { return [](int (*)[sizeof(%)]) {}; }",
+    ];
+    for holder in HOLDERS {
+        for lambda in LAMBDAS {
+            for name in ["T::ok", "^^T::ok"] {
+                let holder = holder.replace('L', &lambda.replace('%', name));
+                let src = format!(
+                    "struct N {{ int ok; }}; template<class T> concept C = sizeof(T) > 0;\n{holder}\n"
+                );
+                for level in [19, 22] {
+                    assert_eq!(faults(level, &src, true, |_| ())[0], [], "{level}: {src}");
+                    let mut names = names_wanted(level, &src, false, |_, _| true);
+                    names.dedup();
+                    assert_eq!(names, expected(2, "ok"), "{level}: {src}");
+                }
+            }
+        }
+    }
+}
+
+/// The names of a constraint's owner have one row for all specializations
+/// (spec/ast.md §18.9.1), so the check cannot tell which of them lost it: with
+/// `N` and `S`, or with `S` alone, `two` is wanted, with `N` alone it is not.
+#[test]
+fn specializations_under_one_constraint_share_the_row_of_a_name() {
+    let requires = "requires { T::one; ^^T::two; }";
+    for (decl, usage) in [
+        (
+            format!(
+                "template<class T> int f(Q<{requires}> *) requires Any<T, int> {{ return 0; }}"
+            ),
+            "int x% = f<A>(nullptr);",
+        ),
+        (
+            format!("template<class T> int f(T *, Tr<{requires}> auto p) {{ return 0; }}"),
+            "int x% = f((A *)nullptr, 1);",
+        ),
+    ] {
+        for (classes, two) in
+            [(&["N", "S"][..], true), (&["S", "N"], true), (&["S"], true), (&["N"], false)]
+        {
+            let mut src = format!("{CLASSES}{decl}\n");
+            for (i, class) in classes.iter().enumerate() {
+                src += &usage.replace('A', class).replace('%', &i.to_string());
+                src.push('\n');
+            }
+            for level in [19, 22] {
+                let mut names: Vec<String> = names_wanted(level, &src, false, |_, _| true)
+                    .into_iter()
+                    .map(|(_, n)| n)
+                    .collect();
+                names.dedup();
+                let want: &[&str] = if two { &["one", "two"] } else { &["one"] };
+                assert_eq!(names, want, "{level}: {src}");
+            }
+        }
+    }
+}
+
+/// A unit that starts from a snapshot checks what it instantiates itself, the
+/// body of `l` for both classes, as a unit without one does. Of what was
+/// instantiated before the snapshot it knows no resolved names: it checks only
+/// the names outside a requires-expression, here `one` in the member of `D`.
+#[test]
+fn a_restored_specialization_is_checked_outside_requires_expressions() {
+    let src = format!(
+        "{CLASSES}\
+template<class T> int l() {{ int a[requires {{ T::one; ^^T::two; }} ? sizeof(T::one) : 2]; return sizeof(a); }}
+template<class T> struct D {{ int m[requires {{ T::one; ^^T::two; }} ? sizeof(T::one) : 2]; }};
+inline int a = l<N>() + l<S>();
+D<N> n; D<S> s;
+"
+    );
+    for (level, class) in [(19, "N"), (22, "N"), (19, "S"), (22, "S")] {
+        let lost = |sema: &Sema<'_, '_>, d| is_for(sema, d, class);
+        // `one` stands in the requires-expression and behind it.
+        let all = if class == "N" { "one one" } else { "one one two" };
+        let text = [expected(6, all), expected(7, all)].concat();
+        assert_eq!(names_wanted(level, &src, false, lost), text, "{level} {class}");
+        let behind = [expected(6, all), expected(7, "one")].concat();
+        assert_eq!(names_wanted(level, &src, true, lost), behind, "{level} {class}");
     }
 }
 

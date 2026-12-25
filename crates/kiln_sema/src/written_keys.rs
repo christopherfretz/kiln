@@ -1855,6 +1855,16 @@ pub(crate) enum FnSigKeyCapture {
     Direct(DeclId),
 }
 
+/// What the instantiation verifier recorded for a function template whose
+/// arguments are being deduced ([`Sema::verified_row_owner`]).
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum DeducedRecord {
+    /// An instantiated declaration ([`KeyScopes::verified_inst_patterns`]).
+    Decl(DeclId),
+    /// A resolved name ([`KeyScopes::resolved_names`]).
+    Name(WrittenRefId),
+}
+
 /// The scope stack and its buffer pool (a field of [`Sema`], transient).
 #[derive(Debug, Default)]
 pub(crate) struct KeyScopes {
@@ -1955,12 +1965,14 @@ pub(crate) struct KeyScopes {
     /// observed at instantiation time (WP-4755, WP-4805). Absent unless
     /// `KILN_VERIFY_WRITTEN_REFS=1` is active.
     pub(crate) verified_inst_patterns: Option<FxHashMap<DeclId, (DeclId, Option<DeclId>)>>,
-    /// Verifier-only ranges `[from, to]` per specialization: from the start of
-    /// a requirement that failed to the end of its requires-expression. The
-    /// names in it that did not resolve, or were not reached, have neither a
-    /// row nor a miss (spec/ast.md §18.9.3, WP-6252). Absent like
-    /// `verified_inst_patterns`.
-    pub(crate) failed_requirements: Option<FxHashMap<DeclId, Vec<(Loc, Loc)>>>,
+    /// Verifier-only: the dependent names a substitution resolved, each with
+    /// the specialization its row belongs to. In a requires-expression only
+    /// these need a row: a name that failed there, or was not reached, has none
+    /// (spec/ast.md §18.9.1, WP-6252). Absent like `verified_inst_patterns`.
+    pub(crate) resolved_names: Option<FxHashSet<(WrittenRefId, DeclId)>>,
+    /// Verifier-only: what [`Sema::verified_row_owner`] left without an owner,
+    /// under the function template being deduced.
+    pub(crate) deduced_records: Vec<(DeclId, DeducedRecord)>,
     /// Only concrete, recording satisfaction runs populate these facts.
     pub(crate) atoms: FxHashMap<AtomKey, std::sync::Arc<KeyedAtom>>,
     /// Active direct (non-deduction-scope) function-signature key captures
@@ -2729,13 +2741,13 @@ impl Sema<'_, '_> {
     /// (`KILN_VERIFY_WRITTEN_REFS=1`, WP-4755).
     pub fn set_verify_written_refs(&mut self, verify: bool) {
         self.key_scopes.verified_inst_patterns = verify.then(FxHashMap::default);
-        self.key_scopes.failed_requirements = verify.then(FxHashMap::default);
+        self.key_scopes.resolved_names = verify.then(FxHashSet::default);
         self.key_scopes.unbound_holders = verify.then(Vec::new);
         self.written_memos.selection_satisfactions = verify.then(FxHashMap::default);
         self.ast.written_refs.enable_arg_list_verify(verify);
     }
 
-    /// Records `(inst -> (pattern, written_spec_key()))` for the written-refs
+    /// Records `inst -> (pattern, owner of its rows)` for the written-refs
     /// instantiation verifier when `KILN_VERIFY_WRITTEN_REFS=1` is active.
     /// The same link of a local variable feeds the odr-use roll-up and D3
     /// while odr-use recording is on ([`Sema::note_odr_local_link`]).
@@ -2744,9 +2756,54 @@ impl Sema<'_, '_> {
         if inst == pattern || self.key_scopes.verified_inst_patterns.is_none() {
             return;
         }
-        let spec = self.written_spec_key().map(|s| self.ast.first(s));
+        let owner = self.written_spec_key();
+        let spec = self.verified_row_owner(owner, DeducedRecord::Decl(inst));
         if let Some(map) = &mut self.key_scopes.verified_inst_patterns {
             map.insert(inst, (pattern, spec));
+        }
+    }
+
+    /// The owner of the instantiation verifier's `record`, whose rows are
+    /// recorded for `owner`. Rows of a function template itself are recorded
+    /// while its arguments are deduced, and are dropped or become the
+    /// specialization's (§18.9.3): `None`, until
+    /// [`Self::settle_deduced_records`] says which.
+    pub(crate) fn verified_row_owner(
+        &mut self,
+        owner: Option<DeclId>,
+        record: DeducedRecord,
+    ) -> Option<DeclId> {
+        let owner = self.ast.first(owner?);
+        if self.kind_of(owner) != DeclKind::FunctionTemplate {
+            return Some(owner);
+        }
+        self.key_scopes.deduced_records.push((owner, record));
+        None
+    }
+
+    /// The rows recorded for function template `ft` since `mark` were dropped,
+    /// or became those of `spec`: so do the verifier's records.
+    pub(crate) fn settle_deduced_records(&mut self, mark: u32, ft: DeclId, spec: Option<DeclId>) {
+        let scopes = &mut self.key_scopes;
+        let spec = spec.map(|s| self.ast.first(s));
+        for (_, record) in
+            scopes.deduced_records.extract_if(mark as usize.., |&mut (owner, _)| owner == ft)
+        {
+            let Some(spec) = spec else { continue };
+            match record {
+                DeducedRecord::Decl(d) => {
+                    if let Some((_, owner)) =
+                        scopes.verified_inst_patterns.as_mut().and_then(|m| m.get_mut(&d))
+                    {
+                        *owner = Some(spec);
+                    }
+                }
+                DeducedRecord::Name(w) => {
+                    if let Some(names) = &mut scopes.resolved_names {
+                        names.insert((w, spec));
+                    }
+                }
+            }
         }
     }
 
