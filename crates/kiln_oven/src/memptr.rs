@@ -108,7 +108,9 @@ impl MemPtrs {
 /// The definition of record `d`.
 fn def(b: &dyn SemaBridge, d: DeclId) -> DeclId {
     let ast = b.ast();
-    ast.definition(d).unwrap_or_else(|| ast.first(d))
+    // Sema formed the conversion whose path this lays out, and noted the
+    // classes there.
+    ast.definition_unaudited(d).unwrap_or_else(|| ast.first(d))
 }
 
 impl Oven {

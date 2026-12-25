@@ -256,7 +256,9 @@ impl Sema<'_, '_> {
         self.ast
             .types
             .as_record(ty)
-            .and_then(|r| self.ast.definition(r))
+            // Only a unit with an error has one, and it has no record to rely
+            // on.
+            .and_then(|r| self.ast.definition_unaudited(r))
             .is_some_and(|d| self.ast.decls.get(d).has(DeclFlags::INVALID))
     }
 

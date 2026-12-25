@@ -82,7 +82,7 @@ pub struct HolderReads {
 
 /// Holder `holder` opens: the lookups from here on are its own.
 pub fn open_holder(holder: Holder, entity: Option<DeclId>) {
-    let opened = HolderReads { holder, entity, ..HolderReads::default() };
+    let opened = HolderReads { entity, holder, ..HolderReads::default() };
     AUDIT.with(|a| a.borrow_mut().holders.push(opened));
 }
 

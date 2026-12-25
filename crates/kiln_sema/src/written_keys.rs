@@ -14631,7 +14631,7 @@ impl Sema<'_, '_> {
             // An implicitly destroyed subobject's destructor runs too.
             if self.kind_of(def) == DeclKind::CXXDestructor
                 && let Some(class) = self.ast.decls.get(def).ctx()
-                && let Some(cdef) = self.ast.definition(class)
+                && let Some(cdef) = self.ast.definition_unaudited(class)
             {
                 let mut dtors = Vec::new();
                 for b in self.ast.decls.bases(cdef, &self.ast.lists) {

@@ -420,7 +420,10 @@ impl<'a> AstBuilder<'a> {
             if !has_lookup_table(self.ast.decls.get(cur).kind()) {
                 return;
             }
+            // Where the new name goes, no read.
+            let quiet = crate::ast::audit_quiet();
             let table = self.ast.primary_context(cur);
+            drop(quiet);
             let mut flags = if adl_only { LookupFlags::ADL_ONLY } else { LookupFlags::NONE };
             if via_inline {
                 flags = flags.with(LookupFlags::VIA_INLINE);

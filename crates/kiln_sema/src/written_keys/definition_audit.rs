@@ -11,6 +11,7 @@
 //! unit each class has to be one that passed the gate there, or one that such
 //! a class is made of: a base, a field, a class its declaration read.
 
+use std::cell::OnceCell;
 use std::collections::BTreeSet;
 
 use kiln_ast::decl::{DeclFlags, DeclKind};
@@ -19,7 +20,7 @@ use kiln_ast::trait_read_audit as audit;
 use kiln_ast::written_refs::{ClassReader, SubstKeyId};
 use kiln_diag::DiagId;
 use kiln_source::Loc;
-use kiln_source::fx::FxHashSet;
+use kiln_source::fx::{FxHashMap, FxHashSet};
 
 use crate::Sema;
 
@@ -27,7 +28,7 @@ use crate::Sema;
 const MAX_REPORTS: usize = 200;
 
 /// What keeps edges to the definitions it read.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Reader {
     Key(SubstKeyId),
     /// The extent of an entity (a first declaration).
@@ -128,6 +129,63 @@ impl Sema<'_, '_> {
         out
     }
 
+    /// The classes that the record of `reader` leads to: those on the lists
+    /// of the reader and of the keys it relies on, those that the rows name or
+    /// name a member of, and those of the declarations that the rows name. A
+    /// class that a row alone leads to counts without a miss of its own only:
+    /// the row shows another definition, but charges nobody.
+    fn led_to(
+        &self,
+        reader: Reader,
+        gated: &BTreeSet<DeclId>,
+        rows: &FxHashMap<DeclId, Vec<DeclId>>,
+    ) -> FxHashSet<DeclId> {
+        /// How many readers one search looks at.
+        const MAX_READERS: usize = 20_000;
+        let refs = &self.ast.written_refs;
+        let mut classes: Vec<DeclId> = gated.iter().copied().collect();
+        let mut seen: FxHashSet<Reader> = FxHashSet::default();
+        let mut work = vec![reader];
+        while let Some(at) = work.pop() {
+            if seen.len() == MAX_READERS || !seen.insert(at) {
+                continue;
+            }
+            let mut named: Vec<DeclId> = Vec::new();
+            match at {
+                Reader::Key(key) => {
+                    classes.extend(refs.class_reads(ClassReader::Key(key)));
+                    let relied = refs.subst_delegations(key).iter();
+                    work.extend(
+                        relied.filter_map(|&d| refs.subst_delegation_key(d)).map(Reader::Key),
+                    );
+                    named.extend(refs.subst_rows(key).iter().filter_map(|r| r.entity));
+                }
+                Reader::Extent(d) => {
+                    for part in [
+                        ClassReader::Declaration(d),
+                        ClassReader::ExceptionSpec(d),
+                        ClassReader::Body(d),
+                    ] {
+                        classes.extend(refs.class_reads(part));
+                    }
+                    named.extend(rows.get(&d).into_iter().flatten());
+                }
+            }
+            for e in named {
+                let e = self.ast.first(e);
+                work.push(Reader::Extent(e));
+                for c in self.around(e) {
+                    if self.ast.decls.get(c).kind() == DeclKind::CXXRecord
+                        && !self.templ.extent_miss.contains(&c)
+                    {
+                        classes.push(c);
+                    }
+                }
+            }
+        }
+        self.made_of(classes)
+    }
+
     /// `d` and the declarations around it, as first declarations.
     fn around(&self, d: DeclId) -> Vec<DeclId> {
         let mut out = vec![d];
@@ -157,6 +215,19 @@ impl Sema<'_, '_> {
         let refs = &self.ast.written_refs;
         let certified = refs.subst_certified(&self.ast);
         let mut places: BTreeSet<&str> = BTreeSet::new();
+        // What the rows of each declaration name.
+        let index: OnceCell<FxHashMap<DeclId, Vec<DeclId>>> = OnceCell::new();
+        let rows = || {
+            index.get_or_init(|| {
+                let mut index: FxHashMap<DeclId, Vec<DeclId>> = FxHashMap::default();
+                for (_, r) in refs.iter() {
+                    if let (Some(d), Some(e)) = (r.enclosing, r.entity) {
+                        index.entry(self.ast.first(d)).or_default().push(e);
+                    }
+                }
+                index
+            })
+        };
         for &(reader, ref gated, ref past) in &self.key_scopes.ungated_lookups {
             // An extent with a miss charges what reads its entity anyway, and
             // reads the entity itself and the classes around it.
@@ -170,6 +241,7 @@ impl Sema<'_, '_> {
                 continue;
             }
             let recorded = self.made_of(gated.iter().copied().chain(own));
+            let mut led_to: Option<FxHashSet<DeclId>> = None;
             for (d, at) in past {
                 let def = self.ast.definition(*d);
                 let needs_record = def.map_or_else(
@@ -185,6 +257,7 @@ impl Sema<'_, '_> {
                 let undefined = if def.is_none() { " (never defined)" } else { "" };
                 if !needs_record
                     || recorded.contains(d)
+                    || led_to.get_or_insert_with(|| self.led_to(reader, gated, rows())).contains(d)
                     || places.len() == MAX_REPORTS
                     || !places.insert(at)
                 {

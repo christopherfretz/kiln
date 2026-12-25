@@ -143,6 +143,7 @@ impl Sema<'_, '_> {
     /// [`Self::query_ensure_layout`] for the evaluator's type table, whose
     /// upkeep reads no class (WP-5834).
     pub(crate) fn query_table_layout(&mut self, record: DeclId) -> Option<&RecordLayout> {
+        let _quiet = kiln_ast::ast::audit_quiet();
         let def = self.ast.definition(record).unwrap_or(record);
         let has_layout = kiln_abi::ensure_layout(&mut self.ast, record, &self.abi).is_some();
         if self.ast.decl_extents.is_on() {

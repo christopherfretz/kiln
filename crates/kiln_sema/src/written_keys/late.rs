@@ -716,7 +716,8 @@ impl Sema<'_, '_> {
     /// certified (on its own account, a late charge such as a `diverged`
     /// repeat above all, through its delegations, or through its own wait)
     /// or a class definition with a miss of its own (WP-5834) is charged one
-    /// miss, as an eager reader of a set bit is. One pass, linear in the
+    /// miss, as an eager reader of a set bit is; for a definition only when it
+    /// counts none yet. One pass, linear in the
     /// keys, their delegations and the graph's edges: the keys that are
     /// not certified are found by one propagation over the reliance graph
     /// with the wait edges added, every vertex and class then learns up to
@@ -830,7 +831,10 @@ impl Sema<'_, '_> {
         for (d, id, in_class) in charged {
             let _ = self.templ.late.keys.remove(&d);
             let refs = &mut self.ast.written_refs;
-            if refs.charge_subst_late(id) && in_class {
+            // A key with a miss of its own is not charged once more for the
+            // class; the word goes with it all the same.
+            let counted = refs.subst_key(id).unaccounted().is_some_and(|n| n > 0);
+            if (in_class && counted) || refs.charge_subst_late(id) && in_class {
                 refs.note_missed_in_class(id);
             }
         }
