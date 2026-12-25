@@ -46,7 +46,8 @@ KILNPCH 2 ... end <checksum>\n        the record (UTF-8 text)
 
 The record is UTF-8 text, one field per line. Values are tab-separated,
 with `\\`, `\t`, `\n` and `\r` escaped. It is written atomically (a
-temporary file, then a rename). Lines, in order:
+temporary file, then a rename; spec/modules.md §11.3 "Written
+atomically" has the paths that are not regular files). Lines, in order:
 
 ```
 KILNPCH 2                               magic and format version
@@ -128,7 +129,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 344)
+u32 FORMAT_VERSION                      little-endian (now 393)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -567,6 +568,27 @@ template-id rows (`formed_rows`, `formed_classes`, `formed_reasons`) to
 `WrittenRefsSection`, validated on restore (spec/ast.md §18.10.1,
 §18.12.10).
 
+Version 369 (WP-5603) changes no type. It reads `failed` for every failed
+root slot of a failed partial match, also before an argument slot, and
+carries the `->` row of a failed member access (spec/ast.md §18.14.10 and
+§18.14.12). A snapshot of an earlier version holds the earlier roots, so
+its header is replayed (`tests/pch_snapshot.rs`
+`a_snapshot_with_the_earlier_failed_roots_is_replayed`).
+
+Version 370 (WP-5749) has two new diagnostic ids, which change the
+schema hash; the layout is that of version 369.
+
+Version 376 (WP-5579) adds the written qualifiers of pseudo-destructors
+(`pseudo_dtors`) to `WrittenRefsSection`, validated on restore
+(spec/ast.md §18.10.1, §18.11.1).
+
+Version 391 (WP-5928) adds the `sema_friend_spec_requires_clause`
+diagnostic id, which changes `DiagId`'s schema hash.
+
+Version 392 (WP-5763) carries the candidates each resolved call and
+operator had: `AdlSet::found` and the side tables `candidate_rows` and
+`candidate_token_less` of `WrittenRefsSection` (spec/ast.md §18.13.11).
+
 ### SCHEMA_HASH and SHAPE_HASH
 
 `Snap::SCHEMA_HASH` is a compile-time constant per type (spec/snap.md
@@ -638,7 +660,9 @@ correct compile either way (`tests/pch_snapshot.rs` `cross_version`):
 | another snapshot format version | warning `-Wpch-snapshot-unused`, replay |
 | another schema hash | warning `-Wpch-snapshot-unused`, replay |
 | no snapshot section (kiln 1.1.0's, or `-fno-kiln-pch-snapshot`) | replay, `-v` note only |
-| another `kiln` line in the record | `error: PCH file built from a different branch (<theirs>) than the compiler (<ours>)`; with `-fno-validate-pch` the record is not checked, and the snapshot is judged by its own identity |
+| another build in the record's `kiln` line, of another version or the same (WP-5749) | warning `-Wpch-snapshot-unused` (`another build of kiln wrote it: <theirs>; this is <ours>`), replay: nothing the other build computed is used; with `-fno-validate-pch` the record is not checked, and the snapshot is judged by its own identity |
+| another `-fclang-compat` level in the record's `kiln` line | `error: PCH file built from a different branch (<theirs>) than the compiler (<ours>)`; not checked with `-fno-validate-pch` |
+| a kiln without a build identity reads (spec/driver.md "Build identity") | warning `-Wpch-snapshot-unused` (`this kiln has no build identity, because it was built without all of its sources ('--version' says 'Build: none')`), replay |
 | another kiln build in the snapshot's identity (same schema) | warning `-Wpch-snapshot-unused` (`kiln build differs`), replay |
 | another or missing closure numbering policy | warning `-Wpch-snapshot-unused` (`Itanium closure numbering differs`), replay even with `-fno-validate-pch` |
 | another or missing written type pattern policy | warning `-Wpch-snapshot-unused` (`written type patterns differ`), replay even with `-fno-validate-pch` |
@@ -647,18 +671,27 @@ correct compile either way (`tests/pch_snapshot.rs` `cross_version`):
 | another or missing decltype member validation policy | warning `-Wpch-snapshot-unused` (`decltype member validation differs`), replay even with `-fno-validate-pch` |
 | another or missing defaulted member macro location policy | warning `-Wpch-snapshot-unused` (`defaulted member macro locations differ`), replay even with `-fno-validate-pch` |
 | another or missing designated initializer profiles policy | warning `-Wpch-snapshot-unused` (`designated initializer profiles differ`), replay even with `-fno-validate-pch` |
+| another or missing elided list cast policy | warning `-Wpch-snapshot-unused` (`elided list casts differ`), replay even with `-fno-validate-pch` |
 | another or missing default argument key origin policy in C++ | warning `-Wpch-snapshot-unused` (`default argument key origins differ`), replay even with `-fno-validate-pch` |
 | another or missing attribute parameter index policy | warning `-Wpch-snapshot-unused`, replay even with `-fno-validate-pch` |
+| another or missing array and atomic type layout policy | warning `-Wpch-snapshot-unused` (`array and atomic type layouts differ`), replay even with `-fno-validate-pch` |
 | another or missing written-reference dependent lookup policy | warning `-Wpch-snapshot-unused` (`written-reference dependent lookup differs`), replay even with `-fno-validate-pch` |
 | another or missing rejected substitution policy | warning `-Wpch-snapshot-unused` (`written-reference rejected substitutions differ`), replay even with `-fno-validate-pch` |
+| another or missing written-reference misses policy | warning `-Wpch-snapshot-unused` (`written-reference misses differ`), replay even with `-fno-validate-pch` |
 | another or missing attempt evidence policy | warning `-Wpch-snapshot-unused` (`written-reference attempt evidence differs`), replay even with `-fno-validate-pch` |
 | another or missing member-template default origin policy in C++ | warning `-Wpch-snapshot-unused` (`member template default origins differ`), replay even with `-fno-validate-pch` |
 | another or missing partial specialization argument range policy in C++ | warning `-Wpch-snapshot-unused` (`partial specialization argument ranges differ`), replay even with `-fno-validate-pch` |
 | another or missing block using-directive lookup policy in C++ | warning `-Wpch-snapshot-unused` (`block using-directive lookup differs`), replay even with `-fno-validate-pch` |
+| another or missing befriended member function policy in C++ | warning `-Wpch-snapshot-unused` (`befriended member functions differ`), replay even with `-fno-validate-pch` |
+| another or missing member qualifier lookup policy in C++ | warning `-Wpch-snapshot-unused` (`member qualifier lookup differs`), replay even with `-fno-validate-pch` |
 | another or missing temporary result object binding policy in C++ | warning `-Wpch-snapshot-unused` (`temporary result object binding differs`), replay even with `-fno-validate-pch` |
 | another or missing qualified route origins policy in C++ | warning `-Wpch-snapshot-unused` (`written-reference qualified route origins differ`), replay even with `-fno-validate-pch` |
 | another or missing enum fact evidence policy in C++ | warning `-Wpch-snapshot-unused` (`written-reference enum fact evidence differs`), replay even with `-fno-validate-pch` |
 | another or missing folded operand coverage policy in C++ | warning `-Wpch-snapshot-unused` (`written-reference folded operand coverage differs`), replay even with `-fno-validate-pch` |
+| another or missing spelling comparison policy in C++ | warning `-Wpch-snapshot-unused` (`written-reference spelling comparison differs`), replay even with `-fno-validate-pch` |
+| another or missing unplaced key charge policy in C++ | warning `-Wpch-snapshot-unused` (`written-reference unplaced key charges differ`), replay even with `-fno-validate-pch` |
+| `-fkiln-omit-completion-places-for-testing` on one side only, in C++ | warning `-Wpch-snapshot-unused` (`written-reference completion places differ`), replay even with `-fno-validate-pch` |
+| another or missing variable template definition policy in C++ | warning `-Wpch-snapshot-unused` (`variable template definitions differ`), replay even with `-fno-validate-pch` |
 | `KILNPCH 1` | `error: PCH file '<p>' uses an older format that is no longer supported` |
 
 ## Identity
@@ -680,23 +713,33 @@ same state agree (`tests/pch_snapshot.rs` `identity_components`;
 | Itanium closure numbering | `6` since WP-4107's delayed-member update (`5` in its first revision, `4` since WP-4050, which adds this component) | the numbering policy of closures already present in the stored AST (spec/abi.md §8.9), including when the producer lacks a commit ID |
 | written type patterns | `member-pointer class types` since WP-4282 | whether the producer links a dependent member-pointer class type to its written qualifier (spec/ast.md §18.9.4) |
 | declaration use marking | `2` since WP-4516 | the `DeclFlags::USED` marking policy in the stored AST (spec/sema.md §5.2), including when the producer lacks a commit ID |
-| written-reference satisfaction keys | `12` since WP-4696/WP-4712, `11` since WP-4647, `10` since WP-4629, `9` since WP-4636, `8` since WP-4635, `7` since WP-4618, `6` since WP-4529, `5` since WP-4540 (`4` in its first revision, `3` since WP-4509) | the coverage policy for constraints, partial concept-id mappings, and dependent non-type template parameter types already checked in the prefix, including omitted defaults (spec/ast.md §18.14), even when the producer lacks a commit ID |
+| written-reference satisfaction keys | `15` since WP-5685 (`14` WP-4996, `13` WP-4986), `12` since WP-4696/WP-4712, `11` since WP-4647, `10` since WP-4629, `9` since WP-4636, `8` since WP-4635, `7` since WP-4618, `6` since WP-4529, `5` since WP-4540 (`4` in its first revision, `3` since WP-4509) | the coverage policy for constraints, partial concept-id mappings, and dependent non-type template parameter types already checked in the prefix, including omitted defaults (spec/ast.md §18.14), even when the producer lacks a commit ID |
 | partial specialization parameter types | `1` since WP-4563 | the dependent non-type parameter type check that selected partial specializations in the stored AST (spec/sema-templates.md §6.2) |
 | member-like constrained friends | `2` since WP-4553 covers inherited type aliases, present at clang compatibility 22 and later | classification of already-instantiated friend templates (spec/abi.md), including when the producer lacks a commit ID |
 | decltype member validation | `1` since WP-4549 | the producer checked each decltype operand for uses of non-static member functions without an object (spec/sema-class.md §2.5) |
 | defaulted member macro locations | `1` since WP-4548 | the recorded end of a member defaulted in its class through a macro (spec/ast.md §26.2) |
 | designated initializer profiles | `1` since WP-4552 | the written designators and braces in stored dependent expression profiles (spec/types.md §7.2) |
+| elided list casts | `1` since WP-6087 | the marked cast that `T{y}` with a prvalue `y` of the class is in stored expressions (spec/ast.md §21.2), and with it their profiles and mangled names |
+| source-location positions | `1` since WP-5556 | the position of a source-location builtin in a macro invocation, whose values are stored in the AST (spec/ast.md §5.8 "Position"), including when the producer lacks a commit ID |
 | attribute parameter indices | `1` since WP-4550 | the flag state of normalized parameter indices in stored attributes (spec/ast.md §20.1), including when the producer lacks a commit ID |
 | written-reference dependent lookup | `type member` since WP-4626 | the classification of deferred member lookup through dependent type qualifiers in stored written-reference patterns (spec/ast.md §18.9.1), including when the producer lacks a commit ID |
 | written-reference rejected substitutions | `2` since WP-4530 | occurrence misses and caller key accounts for failed partial matches and function deductions (spec/ast.md §18.9.3) |
+| written-reference misses | `1` since WP-5613 | the names that have no row: a `spec-miss` at each name of a reflect-expression a specialization resolves, in every recording mode, and the miss counted in the keys of the attempts that meet a name without a row (spec/ast.md §18.9.4, §18.14.3), including when the producer lacks a commit ID |
 | written-reference attempt evidence | `5` since WP-5087 (`4` WP-4981, `1` added failed partial matches, `2` added failed aliases and defaults, `3` WP-4670) | failed partial specialization match, alias, default-argument, and failed/rejected function template deduction keys, their failure points, repeat divergence checks, and caller delegations (spec/ast.md §18.14.12); since WP-4790 (`FORMAT_VERSION` 293, with `TokenLessRole::{DeclInit, LambdaCapture, DecltypeScope, ReturnInit, TypeQuery, ThrowInit, NewInit}`, `PlaceIncomplete::{UnsweptTypeHead, UnsweptSpecReplay, UnsweptHook, UnsweptAmbient, UnrecordedSelection}`, `pattern_heads`, and `Templates::nns_component_locs`), `WrittenRefsSection::subst_place_attempts` and `subst_place_incomplete` carry and validate bidirectional selection-place-to-attempt links (including `SpecEntry { spec, entry }` places and `PLACE_INCOMPLETE` flags, failing closed on unknown reason bytes) and `PatternNode::{DeclType, Base, MemInit, ExprType, ExprRow}` across PCH snapshots; since WP-4981 (policy `4`, same `FORMAT_VERSION` and schema, with `PlaceIncomplete::ClassDefinition`) for keys of every kind (`Alias`, `DefaultArg`, `Satisfaction`, `NttpType` as well as `Deduction` and `PartialMatch`); since WP-5087 (policy `5`, `FORMAT_VERSION` 311) `WrittenRefsSection::subst_spec_made_by` and `subst_token_less_made_by` carry the made-by links of template-keyed rows, a keyless run's template-keyed rows are marked `unkeyed`, and `PlaceIncomplete::ParentOmitted` (tag 9) is a known reason |
 | block using-directive lookup | `1` since WP-4655, present in C++ | the lexical-namespace lookup policy for block-scope using-directives and their written-reference routes (spec/sema.md §3 and spec/ast.md §18.16.4) |
 | defaulted comparison lookup | `1` since WP-5557, present in C++ | the unqualified lookup at the `= default` for the subobject comparisons of a template's defaulted comparison, in stored bodies, evaluated values, types and written-reference rows (spec/sema-class.md §4.12) |
+| array and atomic type layouts | `1` since WP-5906, present in C and C++ | the evaluator's size and alignment of arrays, atomic types and enumerations completed after their first use, and `alignof(T[])`, in stored constants, class layouts and template arguments (spec/oven.md) |
+| befriended member functions | `1` since WP-5993, present in C++ | the member functions of another class that a class befriends are not its own in the stored definition bits, layouts, key functions and evaluated constants (spec/sema-class.md §2.4) |
+| member qualifier lookup | `1` since WP-5792, present in C++ | the written qualifier of a destructor name (`x.N::B::~B()`) kept in `expr_nns`, and the lookup of a member access's qualifier in the object's class at the instantiation, in stored patterns, bodies and evaluated values (spec/sema-templates.md). The layout did not change, so `SCHEMA_HASH` cannot show it |
 | temporary result object binding | `1` since WP-5995, present in C++ | one `CXXBindTemporaryExpr` for a prvalue whose result object an operand passes on (`Y{Y{}}`), in stored bodies, default arguments and default member initializers; without it the object is destroyed twice (spec/sema-class.md §5.3) |
 | written-reference qualified route origins | `1` since WP-5214, present in C++ | all visible origins of the same qualified lookup winner before result coalescing (spec/ast.md §18.16.6) |
 | written-reference enum fact evidence | `2` since WP-5111, present in C++ | extent and key accounting for reads of enum size, alignment, underlying and promoted types (spec/ast.md §18.14.11) |
 | written-reference folded operand coverage | `1` since WP-5244, present in C++ | marks dependent names inside instantiation-dependent arguments omitted from later substitution (spec/ast.md §18.19) |
-| kiln build | `kiln <version> <commit>` | the build that wrote it |
+| written-reference unplaced key charges | `2` since WP-5819 (`1` in WP-5838), present in C++ | the account of a key with a bare missing place is charged by one, and a completion no type names has a place, so its key is not charged (spec/ast.md §18.14.12) |
+| written-reference completion places | `omitted for testing` since WP-5819, present in C++ only with `-fkiln-omit-completion-places-for-testing` | keys whose places the option took away (spec/driver.md "Omitted completion places") |
+| written-reference spelling comparison | `1` since WP-5693, present in C++ | the `order_dependent` flag of a key's spelling record, set by a comparison of template parameters by identity and not by name (spec/ast.md §18.14.13) |
+| variable template definitions | `1` since WP-5674, present in C++ | which used variable template specializations the producer recorded for instantiation, definitions without an initializer included; a consumer declares one without a record (spec/ast.md §29.1, spec/sema-templates.md §4.11), including when the producer lacks a commit ID |
+| kiln build | `kiln <version> <build identity>` (spec/driver.md "Build identity"; WP-5749) | the build that wrote it; a consumer without an identity refuses every snapshot |
 | working directory | the current directory; not compared when the prefix does not depend on it (below) | relative paths: the header, `-I`, `__FILE__` |
 | language | the resolved standard (`LangStd`: C or C++, the standard, GNU or not; a C header's snapshot is refused by a C++ consumer and by another C standard) | `-std=`, `-ansi`, `-x`, the driver mode's default |
 | member template default origins | `1` since WP-4637, present for C++ | the origin of an instantiated member-template parameter with a substituted default, including when written-reference recording is disabled |
@@ -734,7 +777,9 @@ change the state at the end of the prefix:
 
 | options | why |
 |---|---|
-| the inputs, `-o`, `-c`, `-S`, `-emit-llvm`, `-fsyntax-only`, `-E`, `--precompile`, `-fmodule-output`, the program name | the main file's compile and where it goes; the prefix is the same |
+| the inputs, `-o`, `-c`, `-S`, `-emit-llvm`, `-fsyntax-only`, `-E`, `--precompile`, `-fmodule-output` | the main file's compile and where it goes; the prefix is the same |
+| the program as written (`argv[0]`) and a compiler launcher in front of it (`ccache g++ ...`) | what the program decides is compared by effect: the driver mode in `options`, the language, the Clang level of a versioned name in the predefined macros and `options`, and its GCC installation in the include search path (WP-5681) |
+| the options of GCC's that a GCC driver's command had and kiln ignored (spec/driver.md "Options of a GCC driver's command", WP-6144) | kiln does nothing with them |
 | `-include` | the PCH's own are matched by the record; the consumer's later ones are entered after the restore |
 | `-include-pch` and the PCH options (`-f[no-]kiln-pch-*`, `-emit-pch`, `-fno-validate-pch`) | the mechanism itself |
 | `-M*`, `-MD`, `-MMD`, `-MF`, `-MT`, `-MQ`, `-MP`, `-MG`, `-MJ` | dependency output is written from the record's file list and the main file's |
@@ -978,7 +1023,7 @@ legitimately depend on the invocation:
 |---|---|
 | the record's `cwd` line and the identity's `working directory` | the absolute working directory |
 | each `file` line | the file's absolute path, size, modification time (nanoseconds) and content |
-| the record's `kiln` line, the identity's `kiln build` | the kiln version and commit |
+| the record's `kiln` line, the identity's `kiln build` | the kiln version and build identity (spec/driver.md "Build identity") |
 | the identity's `include search path`, `predefined macros`, `target`, `options` | the command line and what it resolves to: the search directories as found (absolute where the toolchain's are), the target, the predefines |
 | the identity's `reproducible time`; the text of `__DATE__`, `__TIME__` and `__TIMESTAMP__` the header expanded | `-fkiln-reproducible-time`, `KILN_REPRODUCIBLE_TIME`, `SOURCE_DATE_EPOCH` (spec/driver.md "Reproducible time"); without them, the time of the build and the header's modification time |
 | the roots' file names (and `__FILE__` spellings) | the names as the header and the search list spell them: relative for a relative `-I`, absolute for an absolute one; `-fmacro-prefix-map` rewrites `__FILE__` |
@@ -1010,12 +1055,21 @@ probe, or picked from `-include-pch <dir>`) takes these steps in order
    `stale_missing_and_foreign`; `tests/pch_snapshot.rs` `cross_version`.
 2. **`-E` and `-M`** replay without validating: they preprocess the
    header the PCH was built from, then the `-include`s.
-3. **Validate the record** (unless `-fno-validate-pch`): the `kiln` line
-   ("built from a different branch"), the language options, the target,
+3. **Validate the record** (unless `-fno-validate-pch`): the clang level
+   in the `kiln` line ("built from a different branch"), the language
+   options, the target,
    the macros, then every non-system file's size and content, with
    clang's diagnostics and order (spec/driver.md "Precompiled headers").
    Any failure is an error and the compile stops. `tests/pch.rs`
    `option_mismatches`, `stale_missing_and_foreign`.
+   A record of another build passes this step when nothing else differs,
+   and the consumer then replays, with the warning, before it looks at
+   the snapshot (WP-5749). It takes from the record only what a replay of
+   any PCH takes: the names of the header, of the producer's `-include`s
+   and of the files for the dependency output. A header that is gone is
+   an error, here or at the replay. `tests/pch_snapshot.rs`
+   `another_build_at_the_same_path`, `another_build_without_the_header`,
+   `another_build_with_a_changed_header`.
 4. **Consumers that always replay**, with a `-v` note
    (`pch::snapshot_refused`): a module unit (an input whose first
    declaration, after comments and directives, is `module` or `export
@@ -1086,6 +1140,7 @@ processed again [-Wpch-snapshot-unused]` (`drv_pch_snapshot_unused`).
 | the PCH has no snapshot section | no |
 | the section block cannot be read (`<why> in its section block`) | no |
 | the section is truncated, or has another magic | no |
+| another build wrote the record, or this kiln has no build identity (step 3; not with `-fno-validate-pch`) | **yes** |
 | the section has another format version | **yes** |
 | another schema hash (`written by another build (schema hash)`) | **yes** |
 | the head or the lookup log cannot be decoded | no |
@@ -1260,6 +1315,14 @@ compared with clang++-19), `preprocess_unreadable_pch` (`-E`);
   file with a `__clangast` section, which clang also accepts.
   `-Wp,-include,<h>` is probed, since kiln splices `-Wp,` into the
   driver's arguments; clang does not probe it.
+- A symbolic link given as the PCH's `-o` stays, and the file it names is
+  replaced (`tests/output_paths.rs`). clang 22 renames its temporary file
+  over the link and leaves the file it named as it was. Deliberate
+  (WP-6019), and the same as kiln's and clang's module files. An object is
+  written through a link too, but a tool that kiln runs can replace or
+  remove a link: the in-place `llvm-objcopy` of `-c -g -gz`, the linker
+  when it links onto a link to a file, and `llc` when it fails after it
+  opened the output (a bad `asm`).
 - `-fpch-preprocess` is an unknown argument; `-fpch-codegen` and
   `-fpch-debuginfo` are accepted and emit nothing (a PCH is not an
   object).

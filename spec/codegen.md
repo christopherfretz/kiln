@@ -141,6 +141,38 @@ panic and never silently wrong IR.
   `spec/landed/codegen/WP-1008.md`). A list nested in an initializer
   that is already folded or tried as a whole, or in a list that folds,
   is not folded again.
+  In a default argument or default member initializer, an expression
+  that holds a source-location builtin, or a use that does
+  (spec/ast.md §5.8), has one value per use, and every folded value the
+  emitter reads there is the use's: run time and constant evaluation
+  agree (WP-5556). `Collect` notes these expressions (`Folds::located`,
+  by counting the source locations met while it walks the initializer)
+  and the uses with source-location values, and each candidate among
+  them is folded once more in each of the uses (`Oven::fold_rvalue_in`,
+  `Folds::uses`). `Cg::folded` reads the value for the use being emitted
+  (`Folds::get_in`); an expression that does not fold there is emitted
+  as code. The value folded where the initializer is written is never
+  taken in a use: at run time the elements of an array of
+  `source_location`s, and conditions, `&&`, `||`, builtin calls and
+  their like, had the position of the initializer. What has one value
+  whatever the use stays on `Folds::get`: the constant initializer of a
+  variable, case values, flexible array members. A use inside a list
+  that folds as a whole has its values too: the list of an array
+  new-expression is emitted element by element although it folds, and a
+  `sizeof`, the mask of `__builtin_isfpclass`, the type of
+  `__builtin_object_size` or the probability of
+  `__builtin_expect_with_probability` in an element has no form but its
+  value. Sema has two such places (`Sema::differs_per_use`): a constant
+  bound of an array new-expression in such an initializer sizes no list,
+  which gets its filler as for a runtime bound, and an index of
+  `__builtin_offsetof` that is a constant is kept as a step, as a
+  runtime index is. An initializer without
+  source locations is noted nowhere and folded once. Tests:
+  `tests/conformance/support.srcloc/` `macro-end-table-run.cpp`,
+  `use-fold-run.cpp`, `use-fold-builtin-run.cpp`, `use-array-new-run.cpp`
+  (and their `-19` twins), `use-deep-run.cpp`, `use-array-new-bound*`,
+  `use-lifetime-observe-run.cpp`,
+  `tests/codegen/builtin_expect_srcloc_o1.cpp`.
 - `builtins.rs`: builtin calls (§3, "Calls"; WP-088).
 - `consts.rs`: turns Oven byte images into `kiln_llvm` constants. It has a
   memory form (bool is `i8`) and a scalar form (bool is `i1`), plus string
@@ -258,6 +290,31 @@ clang's `CodeGenModule` pipeline:
    (WP-1825, spec/modules.md §7 "Imported `used` functions"): each is
    defined at its anchor, as clang emits the declaration it loads from
    a module file.
+
+   **A variable template specialization whose definition Sema did not
+   instantiate is not defined here** ([temp.inst]/4, /7; WP-5674). Naming a
+   specialization in an unevaluated operand (`sizeof(v<4>)`, `decltype`,
+   `requires`, `noexcept`, ...) instantiates its declaration, not its
+   definition, but the declaration is listed in its namespace or class all the
+   same and has the form of a definition. `Ast::is_uninstantiated_var_spec`
+   (spec/ast.md §29.1) tells the two apart: an implicit instantiation without
+   an initializer that Sema handed over by neither of the tables above.
+   `var_must_emit` is false for it before it looks at the destructor or a
+   `used` attribute, so naming it emits nothing, and it is not a module
+   initializer. If its definition would run an initializer or a default
+   constructor (`Ast::is_declared_only_var_spec`), a reference that code
+   generation makes to it is an external declaration too: `emit_global_var`
+   defers nothing, and `instantiated_var_def` and `tls_var_def` find no
+   definition. This is clang's `VarDecl::isThisDeclarationADefinition`,
+   `DeclarationOnly` until `IsCompleteDefinition` is set. A definition would be
+   a weak symbol with a guard and a destructor registration but no constructor
+   call, and the linker keeps it if its object comes first. The three are
+   guards: Sema instantiates every specialization the unit uses, and no known
+   program changes without them. If Sema misses a use, the program fails at
+   the link instead of reading 0
+   (`crates/kiln_codegen/tests/var_spec_missed_use.rs` makes such an AST;
+   tests/codegen/var_template_named_only*.cpp,
+   tests/conformance/temp.inst/var-template-named-only*.cpp).
 
    Inside a top-level namespace, linkage specification or export block
    these parse-time handovers (the variables above and the explicit
@@ -2565,7 +2622,7 @@ Never written: `abi.struct-return` (i386 only; kiln has no i386 target),
 of 11-17, WP-1581), flags 0: `odr.layout-scheme`, value `kiln-odr-1`,
 exactly when the unit has kind 3 rows (its name changes with any change
 to the layout serialization below), and `odr.scheme` (O-11), which names
-the definition hash of kind 2, value `kiln-odr-1`
+the definition hash of kind 2, value `kiln-odr-3`
 (`mason_defs::DEF_SCHEME` = `kiln_abi::odr_def::ODR_DEF_SCHEME`, renamed
 by every package that changes what is hashed; spec/abi.md "Definition
 hash" has its history), exactly when the unit has kind 2 rows. So a
@@ -4474,7 +4531,9 @@ off and sema rejects `try`/`throw`).
   `arrayinit.endOfInit`; a normal cleanup too, with exceptions on or off,
   as clang 19 and 22 push it: a jump out of a statement expression in a
   later element, or destroying the coroutine suspended there, destroys the
-  elements initialized so far, WP-5995), and each base and member of a braced aggregate
+  elements initialized so far, WP-5995; the temporaries of the elements are
+  destroyed before all of them, not each after its element, as clang does and
+  against [class.temporary]/4, WP-6466), and each base and member of a braced aggregate
   initialization (`pushDestroyAndDeferDeactivation`; all of these are
   deactivated, innermost first, once the object is complete, using a
   placeholder for clang's dominating instruction). An element slot of
