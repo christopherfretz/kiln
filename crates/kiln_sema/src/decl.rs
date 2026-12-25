@@ -20738,10 +20738,11 @@ impl Sema<'_, '_> {
             // `enum E;` after its definition names it (no declaration of
             // its own): clang's check after the definition all the same.
             // A class template specialization merges no attributes.
+            // Whether `d` itself is the definition: no read of what it holds.
             if use_ == TagUse::Declaration
                 && matches!(self.kind_of(d), DeclKind::CXXRecord | DeclKind::Enum)
                 && self.ast.spec_info(d).is_none()
-                && self.ast.definition(d) == Some(d)
+                && self.ast.definition_unaudited(d) == Some(d)
             {
                 self.check_new_attrs_after_def(d, &mut attrs, true);
             }

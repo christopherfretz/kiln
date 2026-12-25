@@ -2606,7 +2606,12 @@ impl Sema<'_, '_> {
             for raw in raws {
                 let x = self.ast.strip_shadow(raw);
                 let lex = self.ast.decls.lexical_ctx(raw).or_else(|| self.ast.decls.get(raw).ctx());
-                if lex.is_some_and(|l| self.ast.first(self.ast.primary_context(l)) == ns1) {
+                // A friend that a class declares is not a member of `ns`;
+                // which class it is, is no question.
+                if lex.is_some_and(|l| {
+                    self.ast.decls.record(l).is_none()
+                        && self.ast.first(self.ast.primary_context(l)) == ns1
+                }) {
                     push(&mut found, self.ast.first(x), raw);
                 }
             }

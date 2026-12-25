@@ -2488,7 +2488,8 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
     fn pattern_of_inst_class(&self, c: DeclId) -> Option<DeclId> {
         let ast = &self.sema.ast;
         ast.instantiated_from(c)
-            .or_else(|| ast.definition(c).and_then(|d| ast.instantiated_from(d)))
+            // The identity of the pattern: no read of the definition.
+            .or_else(|| ast.definition_unaudited(c).and_then(|d| ast.instantiated_from(d)))
             .or_else(|| {
                 ast.spec_info(c).and_then(|(_, s)| self.sema.pattern_of(s.from).or(Some(s.from)))
             })
