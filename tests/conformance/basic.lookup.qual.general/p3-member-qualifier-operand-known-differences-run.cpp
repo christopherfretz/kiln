@@ -3,12 +3,13 @@
 // type of the operand (4) and kiln looks `N` up again (WP-6424). In the second one kiln keeps
 // the definition's where clang 19 and 22 look again (50), among them `new AA{}`, which has lost
 // the bound of the alias; for the last form, the bound in the parameter of a function type, clang
-// 19 has 50 and clang 22 has 4.
+// 19 has 50 and clang 22 has 4. `i` has a dependent type in clang, but the type of `noexcept(i)`
+// is `bool` in kiln.
 // This pins kiln's answers; it is not what the standard asks for.
 //@ expect: run
 //@ std: c++20
 //@ skip(clang): kiln's own answers
-//@ stdout: 50 50 50 50 50 50 50 | 4 4 4 4 4 4
+//@ stdout: 50 50 50 50 50 50 50 | 4 4 4 4 4 4 4 4 4
 extern "C" int printf(const char *, ...);
 struct B1 { int m() { return 4; } };
 struct B2 { int m() { return 50; } };
@@ -20,6 +21,7 @@ template <class T> struct C : T, B1 {
   enum E { zero };
   static constexpr int K = 4;
   static int s() { return 0; }
+  int own = 0;
   C *a[4];
   void first(C *p) {
     E e = zero;
@@ -36,9 +38,13 @@ template <class T> struct C : T, B1 {
     alignas(sizeof(h.z)) int v = 0;
     int l[alignof(v)] = {}, d[] = {[sizeof(h.z) - 4] = 0};
     __typeof__(sizeof(h.z)) t = 0;
+    typedef int A[];
+    auto i = h.z;
+    int m[sizeof(decltype(noexcept(i)))] = {}, q[noexcept((__typeof__(own))0) + 1] = {};
     int (*k)(int[sizeof(h.z)]) = nullptr;
-    printf("%d %d %d %d %d %d\n", a[(new AA{})[0]]->N::B::m(), a[o[0]]->N::B::m(),
+    printf("%d %d %d %d %d %d %d %d %d\n", a[(new AA{})[0]]->N::B::m(), a[o[0]]->N::B::m(),
            a[l[0]]->N::B::m(), a[d[0]]->N::B::m(), a[t + 0]->N::B::m(),
+           a[m[0]]->N::B::m(), a[q[0]]->N::B::m(), a[((A){h.z})[0]]->N::B::m(),
            a[k ? 1 : 0]->N::B::m());
   }
 };

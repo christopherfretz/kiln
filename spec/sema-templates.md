@@ -5432,8 +5432,11 @@ here because the GCC cases reaching them are template tests:
   alias (`(new AA{})[0]` with `using AA = int[sizeof(h.z)]`); what
   `__builtin_offsetof` is written with; `alignof` of a variable with
   `alignas(sizeof(h.z))`; an index in a designator that gives a bound
-  (`int k[] = {[sizeof(h.z) - 4] = 0}`); an operand declared with
-  `__typeof__(sizeof(h.z))` (`k + 0`); an alias template that drops its
+  (`int k[] = {[sizeof(h.z) - 4] = 0}`); a type written as `decltype(e)`
+  or `__typeof__(e)` where the type of `e` is the operator's
+  (`__typeof__(sizeof(h.z)) k`, `sizeof(decltype(noexcept(i)))`); a compound
+  literal whose array type without a bound is named by a typedef
+  (`((A){h.z})[0]`); a bound `noexcept((__typeof__(own))0)`; an alias template that drops its
   argument and is written with a lambda; and, against clang 19
   only, an array bound in a parameter of a function type
   (`int (*k)(int[sizeof(h.z)])`), for which clang 22 agrees with kiln.
