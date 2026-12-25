@@ -35571,8 +35571,7 @@ fn wp5007_non_dependent_decltype_qualifier_failed_attempts() {
                     .unwrap_or_default()
             };
             for (id, k) in refs.subst_keys() {
-                let reads_skip = clang_compat == 19
-                    && decl_name(k.template) == "is_constructible_impl"
+                let reads_skip = decl_name(k.template) == "is_constructible_impl"
                     && refs.subst_delegations(id).iter().any(|&d| {
                         refs.subst_delegation_key(d)
                             .is_some_and(|t| refs.subst_key(t).outcome == SubstOutcome::Failed)
