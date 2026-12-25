@@ -36,6 +36,28 @@ enum Throws {
     Certainly,
 }
 
+/// What is done to an array or pointer of a type that is not known in full.
+enum Use {
+    /// `*k`.
+    Star,
+    /// `!k`.
+    Not,
+    /// The array becomes a pointer: `+k`, `({ k; })`.
+    Decay,
+    /// `k[0]`.
+    Subscript,
+}
+
+/// A type as it is written.
+#[derive(Clone, Copy)]
+struct Written {
+    ty: QualType,
+    /// `ty` is a part of the type that this alias template names, in the
+    /// parameters of the template: the `U` of `template <class U, int N>
+    /// using A = U[N]`.
+    alias: Option<(TemplateNameId, ArgListId)>,
+}
+
 /// Whether [`Walk::noexcept_value`] does not look at an expression of `kind`
 /// nor into it.
 fn is_unevaluated(kind: ExprKind) -> bool {
@@ -137,6 +159,18 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// The type written in `e`, a cast, a compound literal, a `va_arg` or a
+    /// `new`.
+    fn type_written_in(&self, e: ExprId) -> QualType {
+        let x = &self.ast.exprs;
+        match x.get(e).kind() {
+            ExprKind::CompoundLiteralExpr => x.compound_literal_written_type(e),
+            ExprKind::VAArgExpr => x.va_arg(e).1,
+            ExprKind::CXXNewExpr => x.cast_written_type(e).unwrap_or(x.new_extra(e).allocated_ty),
+            _ => x.cast_written_type(e).unwrap_or(self.ety(e)),
+        }
+    }
+
     /// The array and the index of subscript `e`.
     fn subscript_operands(&self, e: ExprId) -> (ExprId, ExprId) {
         let [a, b] = self.ast.exprs.operands(e);
@@ -232,6 +266,16 @@ impl<'a, 's, 'd> Walk<'a, 's, 'd> {
             _ => {}
         }
         match n.kind() {
+            ExprKind::UnaryOperator
+                if !value
+                    && matches!(
+                        x.unary_op(e),
+                        UnaryOp::Deref | UnaryOp::Plus | UnaryOp::LNot | UnaryOp::Extension
+                    ) =>
+            {
+                self.built_in(e, None);
+            }
+            ExprKind::StmtExpr if !value => self.built_in(e, None),
             // The type of the operand, which the operand names or not: `*p`
             // and `!p` are settled for a `p` of type `C *`.
             ExprKind::UnaryOperator if x.unary_op(e) != UnaryOp::AddrOf => {
@@ -253,14 +297,8 @@ impl<'a, 's, 'd> Walk<'a, 's, 'd> {
             }
             // The operands not selected do not count.
             ExprKind::ChooseExpr | ExprKind::GenericSelectionExpr => {
-                if n.kind() == ExprKind::ChooseExpr {
-                    self.operand(x.choose_operands(e)[0], Asked::Value);
-                } else {
-                    self.selection(e);
-                }
-                match x.selected_operand(e) {
-                    Some(r) => self.todo.push(Step::Expr(r, asked)),
-                    None => self.unsettled = true,
+                if let Some(r) = self.selected(e) {
+                    self.todo.push(Step::Expr(r, asked));
                 }
             }
             // The first operand of `a ?: b`, the array of `auto [i] = a`:
@@ -297,14 +335,7 @@ impl<'a, 's, 'd> Walk<'a, 's, 'd> {
             | ExprKind::CXXNewExpr
             | ExprKind::ConvertVectorExpr
             | ExprKind::VAArgExpr => {
-                let written = match n.kind() {
-                    ExprKind::CompoundLiteralExpr => x.compound_literal_written_type(e),
-                    ExprKind::VAArgExpr => x.va_arg(e).1,
-                    ExprKind::CXXNewExpr => {
-                        x.cast_written_type(e).unwrap_or(x.new_extra(e).allocated_ty)
-                    }
-                    _ => x.cast_written_type(e).unwrap_or(ty),
-                };
+                let written = s.type_written_in(e);
                 self.todo.push(Step::Type(written));
                 if value
                     || s.is_written_placeholder(written)
@@ -351,6 +382,212 @@ impl<'a, 's, 'd> Walk<'a, 's, 'd> {
             // A requires-expression has no operand here.
             _ => self.operands(e, asked),
         }
+    }
+
+    /// `*e`, `!e`, `+e` and `({ e; })`: clang builds these operators at the
+    /// definition for an `e` that is an array or a pointer, also one with a
+    /// bound or a pointee that is not known. `*k` and `!k` are settled for
+    /// `int k[sizeof(h.z)]`, and so is `!p` for `__typeof__(h.z) *p`; `*p`
+    /// is not, nor is `k[0]` (clang gives that one no type).
+    ///
+    /// With `last` it asks for `last` done to `e`.
+    fn built_in(&mut self, e: ExprId, last: Option<Use>) {
+        let s = self.sema;
+        let x = &s.ast.exprs;
+        // Down to the operand that has a declared or written type. A list:
+        // operators can be nested deeper than the stack.
+        let mut uses: Vec<Use> = last.into_iter().collect();
+        let mut base = e;
+        loop {
+            base = match x.get(base).kind() {
+                ExprKind::ParenExpr => x.operand(base),
+                ExprKind::ImplicitCastExpr
+                    if x.cast_kind(base) != CastKind::UserDefinedConversion =>
+                {
+                    x.operand(base)
+                }
+                ExprKind::UnaryOperator => {
+                    match x.unary_op(base) {
+                        UnaryOp::Deref => uses.push(Use::Star),
+                        UnaryOp::LNot => uses.push(Use::Not),
+                        UnaryOp::Plus => uses.push(Use::Decay),
+                        UnaryOp::Extension => {}
+                        _ => break,
+                    }
+                    x.operand(base)
+                }
+                ExprKind::ArraySubscriptExpr => {
+                    let (array, index) = s.subscript_operands(base);
+                    self.operand(index, Asked::Type);
+                    uses.push(Use::Subscript);
+                    array
+                }
+                ExprKind::StmtExpr => {
+                    let Some(r) = s.stmt_expr_result(x.stmt_expr_body(base)) else { return };
+                    uses.push(Use::Decay);
+                    r
+                }
+                ExprKind::ChooseExpr | ExprKind::GenericSelectionExpr => {
+                    let Some(r) = self.selected(base) else { return };
+                    r
+                }
+                _ => break,
+            };
+        }
+        // Whether the type is a pointer to `w`, not `w`.
+        let mut pointer = x.get(base).kind() == ExprKind::CXXNewExpr;
+        let Some(mut w) = self.type_of_name(base) else {
+            self.todo.push(Step::Expr(base, Asked::Type));
+            return;
+        };
+        while let Some(last) = uses.pop() {
+            let whole = w;
+            if !pointer {
+                let Some(outer) = self.outermost(w) else {
+                    self.todo.push(Step::Expr(base, Asked::Type));
+                    return;
+                };
+                w.alias = outer.alias;
+                w.ty = match s.ast.types.view(outer.ty.ty()) {
+                    TypeView::Pointer(to) => to,
+                    TypeView::ConstantArray(a) => a.elem,
+                    TypeView::IncompleteArray(elem)
+                    | TypeView::VariableArray { elem, .. }
+                    | TypeView::DependentSizedArray { elem, .. } => elem,
+                    TypeView::MemberPointer { .. } if matches!(last, Use::Not) => return,
+                    // The operator can be an overloaded one.
+                    _ if !matches!(last, Use::Decay) => break,
+                    _ => {
+                        w = whole;
+                        continue;
+                    }
+                };
+            }
+            match last {
+                Use::Star => pointer = false,
+                Use::Not => return,
+                Use::Decay => pointer = true,
+                // `k[0]` has the type of an element that is not known, and
+                // none if only the bound is not known.
+                Use::Subscript => {
+                    if !self.started(|walk| walk.written(w)) {
+                        w = whole;
+                        break;
+                    }
+                    pointer = false;
+                }
+            }
+        }
+        // The initializer counts too: `auto`, `int k[] = {h.z}`.
+        if s.is_written_placeholder(w.ty) || s.is_array_of_unwritten_bound(w.ty) {
+            self.todo.push(Step::Expr(base, Asked::Type));
+        } else {
+            self.written(w);
+        }
+    }
+
+    /// The declared type of what `e` names, or the type written in `e`, for
+    /// a `new` that of the object. `None` where it is deduced or does not
+    /// say what clang has for `e`.
+    fn type_of_name(&mut self, e: ExprId) -> Option<Written> {
+        let s = self.sema;
+        let x = &s.ast.exprs;
+        let ty = match x.get(e).kind() {
+            ExprKind::DeclRefExpr if s.ast.decls.binding_decomp(x.decl(e)).is_none() => {
+                self.name(e);
+                s.ast.decls.get(x.decl(e)).ty()?
+            }
+            ExprKind::MemberExpr => {
+                self.object(e, Asked::Type);
+                s.ast.decls.get(x.decl(e)).ty()?
+            }
+            ExprKind::CStyleCastExpr
+            | ExprKind::CXXFunctionalCastExpr
+            | ExprKind::CXXStaticCastExpr
+            | ExprKind::CXXConstCastExpr
+            | ExprKind::CXXReinterpretCastExpr
+            | ExprKind::CompoundLiteralExpr
+            | ExprKind::CXXNewExpr
+                if !s.inst.concepts.new_auto_locs.contains_key(&e) =>
+            {
+                s.type_written_in(e)
+            }
+            _ => return None,
+        };
+        let w = Written { ty, alias: None };
+        let outer = self.outermost(w)?;
+        match s.ast.types.view(outer.ty.ty()) {
+            TypeView::LValueRef(to) | TypeView::RValueRef(to) => Some(Written { ty: to, ..outer }),
+            _ => Some(w),
+        }
+    }
+
+    /// `w` without the typedefs, attributes and alias templates around it.
+    /// `None` for a placeholder, and where an alias template does not say
+    /// which argument it is.
+    fn outermost(&mut self, mut w: Written) -> Option<Written> {
+        let s = self.sema;
+        let t = &s.ast.types;
+        loop {
+            w.ty = match t.view(w.ty.ty()) {
+                TypeView::Auto { .. } | TypeView::DeducedTemplateSpecialization { .. } => {
+                    return None;
+                }
+                TypeView::QualifiedArray { base, .. } => QualType::unqual(base),
+                TypeView::ExtQual { base: x, .. } | TypeView::Attributed { modified: x, .. } => x,
+                // `__typeof__(h.z)` can be a class.
+                TypeView::TypeOf { operand: TypeOfOperand::Expr(_), .. }
+                | TypeView::Decltype { .. }
+                    if self.started(|walk| walk.written(w)) =>
+                {
+                    return Some(w);
+                }
+                TypeView::TemplateSpecialization {
+                    name, args, alias: true, underlying: Some(_), ..
+                } if w.alias.is_none() => {
+                    w.alias = Some((name, args));
+                    s.aliased_type(name)?
+                }
+                // A parameter of the alias template: its argument.
+                TypeView::CanonTemplateTypeParm { index, pack, .. }
+                    if let Some((_, args)) = w.alias =>
+                {
+                    let given = t.args(args).get(index as usize).filter(|_| !pack)?;
+                    let ArgView::Type(given) = given.view() else { return None };
+                    w.alias = None;
+                    given
+                }
+                _ => {
+                    let next = t.desugar_once(w.ty);
+                    if next == w.ty {
+                        return Some(w);
+                    }
+                    next
+                }
+            };
+        }
+    }
+
+    /// What is written in `w`.
+    fn written(&mut self, w: Written) {
+        match w.alias {
+            None => self.todo.push(Step::Type(w.ty)),
+            Some((name, args)) => self.alias_args(Some(w.ty), name, args),
+        }
+    }
+
+    /// The operand that `__builtin_choose_expr` or `_Generic` selects, and
+    /// what it selects by. `None` if that is not known.
+    fn selected(&mut self, e: ExprId) -> Option<ExprId> {
+        let x = &self.sema.ast.exprs;
+        if x.get(e).kind() == ExprKind::ChooseExpr {
+            self.operand(x.choose_operands(e)[0], Asked::Value);
+        } else {
+            self.selection(e);
+        }
+        let selected = x.selected_operand(e);
+        self.unsettled |= selected.is_none();
+        selected
     }
 
     /// What the value of `sizeof`, `typeid`, a trait or a concept-id
@@ -504,9 +741,15 @@ impl<'a, 's, 'd> Walk<'a, 's, 'd> {
             | ExprKind::ArraySubscriptExpr
             | ExprKind::BinaryOperator
             | ExprKind::CompoundAssignOperator
-            | ExprKind::UnaryOperator
             | ExprKind::CStyleCastExpr
             | ExprKind::CXXStaticCastExpr => self.asks(n, Asked::Type),
+            // `!p` is settled for `__typeof__(h.z) *p`, but it reads `p`, an
+            // expression of a type that is not known.
+            ExprKind::UnaryOperator => {
+                self.asks(n, Asked::Type)
+                    || x.unary_op(n) == UnaryOp::LNot
+                        && self.started(|w| w.built_in(x.operand(n), Some(Use::Decay)))
+            }
             ExprKind::CXXDynamicCastExpr => {
                 self.asks(n, Asked::Type)
                     || x.get(n).value_category() != ValueCategory::PRValue
@@ -760,13 +1003,16 @@ impl<'a, 's, 'd> Walk<'a, 's, 'd> {
         }
     }
 
-    /// The arguments `l` of alias template `name` that the type it names
-    /// mentions (`template <class U> using Id = U`): that type does not keep
-    /// how they are written.
-    fn alias_args(&mut self, name: TemplateNameId, l: ArgListId) {
+    /// The arguments `l` of alias template `name` that the type it names,
+    /// or a `part` of that type, mentions (`template <class U> using Id =
+    /// U`): that type does not keep how they are written.
+    fn alias_args(&mut self, part: Option<QualType>, name: TemplateNameId, l: ArgListId) {
         let s = self.sema;
         let args = s.ast.types.args(l);
-        let used = s.used_alias_args(name, args, 0);
+        let used = match part {
+            Some(part) => s.used_alias_args_in(part, name, args, 0),
+            None => s.used_alias_args(name, args, 0),
+        };
         for (i, &a) in args.iter().enumerate() {
             if used.is_none_or(|used| used >> i & 1 != 0) {
                 self.arg(a);
@@ -832,7 +1078,7 @@ impl<'a, 's, 'd> Walk<'a, 's, 'd> {
                 match underlying {
                     Some(t) if alias => {
                         self.todo.push(Step::Type(t));
-                        self.alias_args(name, args);
+                        self.alias_args(None, name, args);
                     }
                     _ => self.todo.push(Step::Args(args)),
                 }

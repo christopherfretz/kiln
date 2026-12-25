@@ -105,13 +105,30 @@ impl Sema<'_, '_> {
         args: &[TemplateArg],
         depth: u32,
     ) -> Option<u64> {
+        self.used_alias_args_in(self.aliased_type(name)?, name, args, depth)
+    }
+
+    /// The type that alias template `name` names, in its parameters.
+    pub(crate) fn aliased_type(&self, name: TemplateNameId) -> Option<QualType> {
+        let alias = self.ast.first(self.ast.types.template_decl(name)?);
+        let pattern = self.ast.template_info(alias)?.pattern?;
+        Some(self.ast.types.canonical(self.ast.decls.typedef(pattern)?.underlying))
+    }
+
+    /// [`Self::used_alias_args`] for `part`, a part of the type that `name`
+    /// names: the element type of `U[N]` mentions `U` only.
+    pub(crate) fn used_alias_args_in(
+        &self,
+        part: QualType,
+        name: TemplateNameId,
+        args: &[TemplateArg],
+        depth: u32,
+    ) -> Option<u64> {
         if depth > MAX_DEPTH || args.len() > 64 {
             return None;
         }
         let types = &self.ast.types;
         let alias = self.ast.first(types.template_decl(name)?);
-        let pattern = self.ast.template_info(alias)?.pattern?;
-        let aliased = types.canonical(self.ast.decls.typedef(pattern)?.underlying);
         let params = self.template_params(alias);
         let level = self.ast.template_parm(*params.first()?)?.depth;
         let is_pack = |&&p: &&DeclId| self.ast.template_parm(p).is_some_and(|i| i.pack);
@@ -126,7 +143,7 @@ impl Sema<'_, '_> {
             let default = self.given_arg(types.canonical_arg(default), &u);
             u.given.push(default);
         }
-        self.used_in_type(aliased, &mut u, depth + 1)?;
+        self.used_in_type(part, &mut u, depth + 1)?;
         for i in (args.len()..u.given.len()).rev() {
             if u.mask >> i & 1 != 0 {
                 self.used_in_arg(u.given[i], &mut u, depth + 1)?;
