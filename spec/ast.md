@@ -21148,44 +21148,116 @@ specialization, a member of one, or a class written outside templates that is
 not *closed*, below) the dump has a line
 
 ```
-keys  key=<text> reads-class=<class>
+keys  key=<text> reads-class=<class>[ from=<definition>[ constraint=<text>]]
 ```
 
-and `WrittenRefs::class_reads` gives the list. A class that had no definition
-when it was asked for is listed too, because one that is added changes the
-answer. A declaration, a function body and an exception specification have a
-list of their own, because a key that uses them need not have read the classes
-itself:
+and `WrittenRefs::class_reads` gives the list. The line names the class: a rule
+that charges a key for completing a class that it does not name never applies
+to a class on its list. A class that had no definition when it was asked for is
+listed too, because one that is added changes the answer. A declaration, a
+function body and an exception specification have a list of their own, because a
+key that uses them need not have read the classes itself:
 
 ```
-reads-class  in=<entity> part=<declaration|noexcept|body> class=<class>
+reads-class  in=<entity> part=<declaration|noexcept|body> class=<class>[ from=<definition>[ constraint=<text>]]
 ```
+
+`from=` tells which definition of its template a listed class has:
+
+| word | the definition |
+|---|---|
+| `from=primary` | made from the primary template |
+| `from=partial:<args>` | made from the partial specialization with these arguments of its own (`from=partial:<T *, void>`) |
+| `from=explicit` | an explicit specialization, or a member class specialized by itself |
+| `from=undefined` | none: the class is incomplete at the end of the unit |
+
+A member class of a specialization has the word of the innermost
+specialization around it, and `from=undefined` when it has no definition
+itself. A class that is no specialization and is in none has no `from=`,
+because a program cannot choose its definition. The word tells which definition
+was *chosen*, and a consumer compares it: `Q<int *>` that changes from
+`from=primary` to `from=explicit` is another class although its name stays the
+same. The position after `@` is for a reader and is not compared, because an
+edit further up moves it.
+
+A partial specialization with constraints has the field `constraint=` after its
+arguments, because two with the same arguments differ in nothing else that a
+line tells (`requires (sizeof(T) == 4)` and `requires (sizeof(T) == 8)` make no
+satisfaction key); one without constraints has no such field. It is the last
+field of the line and goes to its end, unquoted, like `root[<i>]=`. The text is
+the constraints of the template-head: the type-constraint of each parameter in
+the order of the parameters (`C T` is `C<T>`), then the requires-clause, joined
+with ` && `, a part whose outermost operator is `||` in parentheses. Each part is
+printed from the syntax tree and not from the source text: macros are expanded,
+comments and line breaks are gone, and the blanks are the printer's, so that a
+change of layout does not change the field. It is a word for a reader to compare
+and no key: different texts say that another definition was chosen or that its
+head was edited, but equal texts do not prove equal constraints, because a name
+in them can mean another entity and a lambda-expression is `...`. What the names of a satisfied constraint read is
+under the key `partial:` below and the `sat:` keys it delegates to.
 
 A consumer goes on from a listed class to the rows, keys and lists with that
 class as `in=` or `spec=`, and so reaches the template that a program could
-specialize. The bases and the classes of the fields are on the list of the
-class or among its rows. What selected its definition is found by name: a
-listed specialization `N<A>@<pos>` stands for every key
-`partial:N@<pos of the partial specialization><A'>`, also a failed one, whose
-name `N` is spelled the same and whose arguments `A'` are those of `A`,
-followed by the default arguments, which a key always prints and the name of a
-class leaves out (`PS<int>@8:41` and `partial:PS@9:27<int, void>`). The
-positions differ and are not compared. A key that needed the class complete
-itself has a delegation to these keys too; one that found it complete does
-not, so a consumer has to follow the name.
+specialize. It has to: with `struct Base : Q<X> {}` a key that asks
+`__is_empty(Base)` can have `Base` alone on its list, although the answer
+depends on `Q<X>`, which is on the list of `Base`. A class that is reached in
+this way is named by the key as well. A specialization has the position of the
+template or partial specialization that it is made from, and the rows of that
+one are its rows too (`in=B@3:47` for the class `B<int>@3:47`), those of the
+template-head included. The bases and the classes of the fields are on the list
+of the class or among its rows. What selected its definition is found by name:
+a listed specialization `N<A>@<pos>` stands for every key `partial:N@<pos of
+the partial specialization><A'>`, also a failed one, whose name `N` is spelled
+the same and whose arguments `A'` are those of `A`, followed by the default
+arguments, which a key always prints and the name of a class leaves out
+(`PS<int>@8:41` and `partial:PS@9:27<int, void>`). `A'` are the arguments of the
+class and not those of `from=partial:`, which are the partial specialization's
+own: the line `reads-class=Q<int *>@3:27 from=partial:<T *, void>` belongs to
+the key `partial:Q@3:27<int *, void>`. When the class is made from a partial
+specialization, both have the position of that one; the keys of the others that
+were tried have theirs, so positions are not compared. Its base clause is the key `base-clause:N@<pos><A>` with the
+class's own position, and the default arguments that the name leaves out are
+the keys `default:N@<pos><A'>#<i>`, also with that position, whose list has the
+arguments before parameter `i`. A key that needed the class complete itself has
+a delegation to these keys too; one that found it complete does not, so a
+consumer has to follow the name.
+
+A class that the signature of a function template completes is on the list of
+the key that formed the signature (`reads-class=X<int *>` for a check that
+calls `mk(p)`, with `auto mk(T *) -> decltype(++*(X<T *> **)0, char())`); when
+an earlier use formed it, the key has no line of its own for the class: its row
+names the specialization `mk<int>`, and the line `reads-class in=mk<int>
+part=declaration class=X<int *>` names the class.
 
 The certificate answers for these reads. A definition with a miss of its own,
 or one that relies on a key that is not certified, charges each key that reads
 it one miss, and the key then has the line
 `keys  key=<text> miss-at=<pos> reason=miss-in-class`, with the position of
-its template. A class that was read without a definition and has one at the end
-of the unit does the same. A consumer compares the word, never the position.
+its template. A class that was read without a definition does the same: a
+specialization when it has one at the end of the unit, and any other class
+always, because nothing leads to the place where a program defines it (a
+template can choose it, `struct Pick<int>::type::N {};`). So does a class
+written outside templates with a member that the unit leaves open: a constant
+static data member without a value, a static array without a bound, a
+`constexpr` function without a body, or a function without a body whose return
+type is deduced. A consumer compares the word, never the position.
 
 What an evaluation asks for is read by the key around the evaluation: an
 exception specification that the evaluator needs, and every reflection query.
 How the evaluator keeps its table of types is no read: which classes it lays
 out again depends on the evaluations before this one, and a key would have a
 class on its list or not after an unrelated `static_assert`.
+
+Two reads happen while a key or a declaration is open and are not its own. A
+function or variable whose definition is made on demand checks its own
+declaration first (that the class of a parameter is complete) and then opens
+its own record. And a call converts an argument between the
+steps of a deduction (`forward<F>(f)`, whose second overload the lvalue `f`
+rules out): the deduction's key does not name the argument, so the read is the
+one of the holder around the call, while `rejected` says no more than that its
+recorded steps substituted. The key of the caller lists the class; for a call
+at namespace scope the row of the call names it (`adl-cls=H@1:27`), and there
+is no `reads-class` line.
 
 In a build with debug assertions the written-reference verifier checks the
 list: each lookup of a class definition in kiln is logged with its
@@ -21214,6 +21286,10 @@ Known gaps, reads that are neither recorded nor counted by themselves:
   struct gps { using duration = dur<long, sys::period>; using tp = S<gps>; };
   ```
 
+  The key of `S<gps>`'s default argument was certified there with and without
+  a specialization of `gcd<1, 10>`. Now it reads `gps`, whose declaration has
+  a miss, and has `cert=0` on both sides.
+
 - **What a deduction guide computes** (WP-6475). Class template argument
   deduction in a key has no row for the guide that it chose. The key is
   certified, and nothing it has leads to `v`, although a specialization
@@ -21226,15 +21302,16 @@ Known gaps, reads that are neither recorded nor counted by themselves:
   template <class U> G(U) -> G<IC<v<U>>>;
   template <class T> using A = IC<decltype(G(T()))::type::value>;
   ```
-
-  The key of `S<gps>`'s default argument was certified there with and without
-  a specialization of `gcd<1, 10>`. Now it reads `gps`, whose declaration has
-  a miss, and has `cert=0` on both sides.
 - **The class of the exception that a failed reflection query throws.**
   Whether `std::basic_string_view<char>` is trivially destructible decides
   whether the query's failure can be caught. That is read once in a unit and
   is on no list. A program may not specialize the class; only an edit of the
   library's header shows it.
+- **Which partial specialization was chosen, free of spelling** (WP-6613).
+  `from=` and `constraint=` are texts. A renamed namespace changes the text
+  (`legacy::C<T>` becomes `acme::C<T>`) although the same partial specialization
+  was chosen. A consumer that allows such edits has to map the names itself;
+  there is no number for the partial specialization.
 
 An `alias:` key speaks for the alias's type-id only, not for the alias
 template's constraint. The constraint has a `Satisfaction` key of its own, or
@@ -21331,7 +21408,12 @@ no key when it names nothing.
   enumeration or a pointer to a number or enumeration, the destruction of any
   of these (`x.~T()`), and a cast to a reference to the operand's own type
   (`static_cast<T &&>(x)`) select nothing either; the type after substitution
-  decides, and a class, an array and a cast between pointers count. Every
+  decides, and a class, an array and a cast between pointers count. In a
+  clause that names nothing (`requires requires(T t[2]) { 0; }`) a
+  *requires-expression* counts too when a parameter has a class that is not
+  closed as its type, or is an array of one or a pointer to one: an abstract
+  class makes the type invalid, and the check has no key that could keep the
+  class it reads (WP-5834). Every
   other trait, a
   lambda, a statement expression and any kind of expression added later count
   as selecting. So `requires (sizeof(x) == 4)` gives no key for `int` and
@@ -21373,7 +21455,7 @@ no key when it names nothing.
   Tr<int>::type {}`, `struct D : Y<int> {}`. A specialization of `Tr<int>` or
   `Y<int>` flips `sizeof(G) == 4` or `__is_base_of(M, D)`, and the key names
   only `G` or `D`. A class that is not *closed* is on the list of the
-  definitions that a key read, whoever reads it (WP-5834). Three things are not
+  definitions that a key read, whoever reads it (WP-5834). Four things are not
   on a list, and count one unaccounted lookup in a check of a written
   template-head or of a concept:
   - an argument of the check, or of a class around the declaration, is made of
@@ -21383,7 +21465,18 @@ no key when it names nothing.
   - a class of this kind is an argument, and a `requires`-expression names a
     member template of the argument with its arguments written out
     (`requires { T::template w<int>; }`): the specialization that it selects
-    has no record that the key leads to;
+    has no record that the key leads to. The same holds for any
+    `requires`-expression when a class written outside templates is an
+    argument and it, a base, or a class that one of its members has or
+    returns has a member function template that is `constexpr` or whose return
+    type is deduced: an explicit specialization can give the function another
+    body through a name that a template chooses
+    (`template<> constexpr int GMO::g<int>(int)`). A lambda has none;
+  - a class of this kind is an argument, and the constraint names a
+    specialization of a variable template with an argument that depends on the
+    template (`is_same_v<T, int>`): which specialization is chosen has no
+    record (WP-6079). A variable template that only another template asks is
+    not seen, nor is one asked about a closed type, below;
   - the constraint names nothing that is looked up, and reads the class
     without a token (`sizeof(T) >= 1`, `!__is_base_of(M, T)`, the item before).
 
@@ -21427,19 +21520,23 @@ no key when it names nothing.
   splice leaves only what it names, and `define_aggregate` only the members it
   adds, not how they were chosen. The rule is for the whole unit: one that
   has a reflection anywhere, or imports or loads something with one, lists
-  every class that a key reads, and the three cases above count for every class
+  every class that a key reads, and the four cases above count for every class
   and enumeration. That is every unit that
   includes `<meta>`. It is also a C++26 unit with almost any header of
   libstdc++ 16.1: kiln defines `__cpp_impl_reflection` at plain
   `-std=c++26`, and `<type_traits>` then writes `decltype(^^int)`. A rule
-  that only a splice or `define_aggregate` triggers is WP-6098. Two parts of
+  that only a splice or `define_aggregate` triggers is WP-6098. The rows and
+  the reads of a class whose definition holds a splice lead to what the splice
+  was computed from. Those of a class that `define_aggregate` completes do not,
+  so its definition has a miss of its own, and every key that reads the class
+  counts (WP-5834). Two parts of
   the list above are redundant only while the rule for the unit stands, and
   have to be tested again without it: the name of a typedef (point 4) and an
   alignment written on a declaration can both come from a splice.
-  The three cases also count checks whose answer no template can change
+  The four cases also count checks whose answer no template can change
   (`std::same_as<G, int>`). The variable template that a constraint asks is not
-  read: a specialization of `is_same_v` changes the answer of
-  `std::same_as<D, int>`, and the check is certified with both (WP-6079).
+  read: with `struct P {};` a specialization of `is_same_v` changes the answer
+  of `std::same_as<P, int>`, and the check is certified with both (WP-6079).
   Only a record of the variable's own selection would show it.
 - **Forms with and without a region.**
   A non-template function of a templated class, including a friend or a
@@ -22707,9 +22804,14 @@ no key when it names nothing.
   **Known limits of rule S (WP-5143).** An out-of-line member declaration whose qualifier is chosen by
   a missed read among classes that are not specializations of one class template (non-template classes
   named through an alias, as F20's `GMB` and `GOB`, or specializations of different templates) charges
-  only the class that receives the member in this world: a reader of the other class through a partial
-  specialization's arguments stays certified while the value flips. A reader through a constraint
-  (`GI3s`) is counted in both worlds (WP-5645).
+  only the class that receives the member in this world: a reader of the other class stays certified
+  while the value flips. That holds for a member enumeration. A reader counts when the class it reads
+  leaves the member open: a constant static data member without a value (`GI3s`, `GI3p`), a static array
+  without a bound, a member class without a definition, a `constexpr` function without a body, or a
+  function without a body whose return type is deduced (WP-5834). A member of a class
+  template specialization that a program defines or specializes through such a name
+  (`template<> constexpr int GMO::f()` with `GMO` the class `A<int>` or `B<int>`) is not counted for a
+  reader of the other class.
 
   A declaration at namespace scope is accounted the same way, through an
   extent of its own (WP-5062): it opens at the declaration's head (before a template head and the

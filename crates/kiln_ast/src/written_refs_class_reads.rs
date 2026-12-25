@@ -14,7 +14,11 @@ use std::fmt::Write as _;
 use kiln_source::Loc;
 use kiln_source::fx::{FxHashMap, FxHashSet};
 
+use crate::decl::DeclKind;
+use crate::expr::{BinaryOp, ExprKind};
 use crate::ids::DeclId;
+use crate::templates::{PartialSpecInfo, SpecKind};
+use crate::types::{TypeNames as _, write_arg_list};
 
 use super::{SubstKeyId, WrittenRefs};
 
@@ -70,9 +74,10 @@ impl WrittenRefs {
         self.subst.class_reads.missed.insert(id);
     }
 
-    /// The lines of key `id`: `reads-class=<class>`, sorted, and for a charge
-    /// that comes from one of them `miss-at=<pos> reason=miss-in-class`, the
-    /// position that of the key's template.
+    /// The lines of key `id`: `reads-class=<class>` with the definition that
+    /// the class has, sorted, and for a charge that comes from one of them
+    /// `miss-at=<pos> reason=miss-in-class`, the position that of the key's
+    /// template.
     pub(super) fn dump_key_class_reads(
         &self,
         id: SubstKeyId,
@@ -132,11 +137,70 @@ impl WrittenRefs {
             .map(|&d| {
                 let mut s = String::new();
                 Self::write_spec_decl(d, ast, canon, pos, &mut s);
+                write_chosen_definition(d, ast, &mut s);
                 s
             })
             .collect();
         names.sort();
         names.dedup();
         names
+    }
+}
+
+/// ` from=<definition>`: which definition of its template class `d` has. A
+/// member class has that of the specialization around it. Nothing for a class
+/// that is no specialization and is in none.
+fn write_chosen_definition(d: DeclId, ast: &crate::Ast, out: &mut String) {
+    let explicit = |kind| kind == SpecKind::ExplicitSpecialization;
+    let is_class = |c: DeclId| {
+        let kind = ast.decls.get(c).kind();
+        matches!(kind, DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization)
+    };
+    let mut at = d;
+    let chosen = loop {
+        if let Some((_, info)) = ast.spec_info(at) {
+            break (!explicit(info.kind)).then_some(info);
+        }
+        if ast.member_spec_info(at).is_some_and(|(_, info)| explicit(info.kind)) {
+            break None;
+        }
+        match ast.decls.get(at).ctx() {
+            Some(around) if is_class(around) => at = around,
+            _ => return,
+        }
+    };
+    out.push_str(" from=");
+    match chosen {
+        _ if ast.definition_unaudited(d).is_none() => out.push_str("undefined"),
+        None => out.push_str("explicit"),
+        Some(info) if info.from_args.is_none() => out.push_str("primary"),
+        Some(info) => {
+            out.push_str("partial:");
+            if let Some((_, partial)) = ast.partial_spec_info(info.from) {
+                write_partial_head(partial, ast, out);
+            }
+        }
+    }
+}
+
+/// `<T *, void> constraint=C<T> && sizeof(T) == 4`: the arguments of a partial
+/// specialization and the constraints of its head, as written and on one line.
+/// Two that have the same arguments differ in their constraints.
+fn write_partial_head(partial: &PartialSpecInfo, ast: &crate::Ast, out: &mut String) {
+    let names = crate::dump::AstNames::new(ast);
+    let args = ast.templates.args_as_written(partial.partial);
+    write_arg_list(&ast.types, &names, args.unwrap_or(partial.args), out);
+    let head = ast.templates.param_list(partial.params);
+    let of_params = ast.lists.iter::<DeclId>(head.params);
+    let of_params = of_params.filter_map(|p| ast.template_parm(p)?.constraint);
+    for (i, constraint) in of_params.chain(head.requires).enumerate() {
+        out.push_str(if i == 0 { " constraint=" } else { " && " });
+        let mut text = String::new();
+        names.write_expr(constraint, &mut text);
+        let text = text.lines().map(str::trim).collect::<Vec<_>>().join(" ");
+        let node = ast.exprs.get(constraint);
+        let either = node.kind() == ExprKind::BinaryOperator
+            && ast.exprs.binary_op(constraint) == BinaryOp::LOr;
+        let _ = if either { write!(out, "({text})") } else { write!(out, "{text}") };
     }
 }
