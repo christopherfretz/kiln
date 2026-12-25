@@ -1375,6 +1375,8 @@ member template, a friend, a partial specialization, a template parameter)
 ends the position, and so does a lambda between them that is itself taken as
 final: its operator can be instantiated before the outer parameter is known,
 and nothing checks a constraint inside it later (`LambdaSite::own_levels`).
+At clang 19 compatibility this also takes positions 1 and 2 from a generic
+lambda that stands in the body of another one.
 
 What these positions have in common is that the closure type cannot leave
 them: only a size, an alignment or a truth value does. A closure that waits is
