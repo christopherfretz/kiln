@@ -42585,6 +42585,11 @@ void b(opt& r, const char* v) { r = v; }
                             && let Some((head, _)) = l.split_once(" in=and_<")
                         {
                             format!("{head} in=and_<<loc>")
+                        } else if name == "explicit_inst_def"
+                            && let Some((head, _)) = l.split_once(" reads-class=and_<")
+                        {
+                            // Named where the explicit instantiation of B is.
+                            format!("{head} reads-class=and_<<loc>")
                         } else {
                             l.clone()
                         }

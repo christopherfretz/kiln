@@ -192,9 +192,12 @@ impl<'a> Record<'a> {
                 entities.extend(self.reads.get(entity).into_iter().flatten());
                 let name = entity.split('@').next().unwrap();
                 let name = if name.starts_with("(lambda at") { "(lambda)" } else { name };
+                // The definition of a class has its members, with their lists.
+                let member = |of: &str| of.strip_prefix(name).is_some_and(|m| m.starts_with("::"));
+                let members = self.reads.iter().filter(|(of, _)| name.contains('<') && member(of));
+                entities.extend(members.flat_map(|(_, classes)| classes));
                 for &(of, row) in &self.rows {
-                    let member = of.strip_prefix(name).is_some_and(|m| m.starts_with("::"));
-                    if member || place(of) == place(entity) {
+                    if member(of) || place(of) == place(entity) {
                         out.push(row);
                         entities.extend(named(row));
                         let token = row.split('-').next().unwrap();
