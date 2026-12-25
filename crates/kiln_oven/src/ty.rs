@@ -1103,6 +1103,9 @@ impl Types {
         if self.provisional.is_empty() {
             return;
         }
+        // Table upkeep: which classes it rebuilds depends on what completed
+        // since, not on what the evaluation reads.
+        let _quiet = kiln_ast::ast::audit_quiet();
         while i < done {
             let ast = bridge.ast();
             let r = ast.decls.completed_records()[i];
@@ -1217,7 +1220,7 @@ impl Types {
             })
             .collect();
         let first = ast.first(d);
-        let Some(layout) = bridge.ensure_layout(def) else {
+        let Some(layout) = bridge.table_layout(def) else {
             // Unreachable: `incomplete` is `ensure_layout`'s rule.
             return self.provisional_slot(c, first, slot);
         };

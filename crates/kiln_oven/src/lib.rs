@@ -510,6 +510,13 @@ pub trait SemaBridge {
     /// The layout of a complete record (via `kiln_abi`); `None` while the
     /// class is incomplete (no definition, or still being defined).
     fn ensure_layout(&mut self, record: DeclId) -> Option<&RecordLayout>;
+    /// [`Self::ensure_layout`] for the evaluator's own type table. That a
+    /// class has a slot there, and when the slot gets its layout, depends on
+    /// the evaluations before this one: no read of the class (spec/ast.md
+    /// §18.14.11, WP-5834).
+    fn table_layout(&mut self, record: DeclId) -> Option<&RecordLayout> {
+        self.ensure_layout(record)
+    }
     /// `__builtin_is_corresponding_member` (`m2` is `Some`: whether the
     /// data members `m1` of class `s1` and `m2` of class `s2` correspond,
     /// [meta.member]/4) or `__builtin_is_pointer_interconvertible_with_class`

@@ -414,6 +414,10 @@ impl SemaBridge for Bridge<'_, '_, '_> {
         self.sema.query_ensure_layout(record)
     }
 
+    fn table_layout(&mut self, record: DeclId) -> Option<&RecordLayout> {
+        self.sema.query_table_layout(record)
+    }
+
     fn member_layout(
         &mut self,
         s1: QualType,
