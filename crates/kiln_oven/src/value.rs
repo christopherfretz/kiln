@@ -787,10 +787,11 @@ impl Oven {
     }
 
     /// Whether static temporary `t` is extended by the variable being
-    /// initialized.
+    /// initialized, or by the one whose temporaries are folded.
     fn extends_object(&self, ast: &Ast, t: DeclId) -> bool {
         let Some(l) = ast.decls.lifetime_extended(t) else { return false };
-        self.run.object.is_some_and(|o| ast.first(o) == ast.first(l.extending))
+        let of = |v: Option<DeclId>| v.is_some_and(|v| ast.first(v) == ast.first(l.extending));
+        of(self.run.object) || of(self.fold_extends)
     }
 
     /// clang `CheckLValueConstantExpression`: a lifetime-extended

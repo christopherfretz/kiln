@@ -6,6 +6,7 @@
 
 use std::path::Path;
 use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::final_verdict::{LEVELS, kiln, ok};
 use super::scratch;
@@ -569,6 +570,37 @@ const TEMPORARY_KINDS: [(&str, &str, &str); 11] = [
     ("array", "typedef const int A[2]; inline A &m = {v + 1, 2};", "m[0]"),
 ];
 
+/// The same with a value known at the declaration, which is not constant only
+/// because of a division by zero in it, or that stands beside a call. clang folds
+/// the temporary where it emits the variable: at file scope that is the
+/// declaration itself.
+const NOTED: &str = "constexpr int a[2] = {3, 4};\n\
+    constexpr const int &at(double x) { return a[x / 0.0 > 0]; }\n";
+const NOTED_KINDS: [(&str, &str, &str); 9] = [
+    ("inline", "inline const int &m = at(1) + 1;", "m"),
+    ("member", "struct C { static inline const int &m = at(1) + 1; };", "C::m"),
+    ("template", "template <class T> const int &m = at(1) + 1;", "m<int>"),
+    ("double", "inline const double &m = at(1) + 1;", "m"),
+    (
+        "class",
+        "struct S { int n; constexpr S(int x) : n(x) {} }; inline const S &m = S(at(1) + 1);",
+        "m.n",
+    ),
+    ("nested", "struct R { const int &r; }; inline const R &m = {at(1) + 1};", "m.r"),
+    ("object", "struct R { const int &r; }; inline R m = {at(1) + 1};", "m.r"),
+    (
+        "beside_call",
+        "inline int h() { return 1; } struct R { const int &r; int n; }; inline R m = {5, h()};",
+        "m.r",
+    ),
+    (
+        "nested_beside_call",
+        "inline int h() { return 1; } struct R { const int &r; }; struct S { const R &s; int n; };\n\
+         inline S m = {{5}, h()};",
+        "m.s.r",
+    ),
+];
+
 /// The tables of the shared library test, all but the first in a namespace and
 /// at file scope.
 fn library_kinds() -> Vec<[String; 3]> {
@@ -576,7 +608,8 @@ fn library_kinds() -> Vec<[String; 3]> {
     let mut kinds: Vec<_> = LIBRARY_KINDS.map(|(a, b, c)| [a, b, c].map(String::from)).into();
     let destructor = DESTRUCTOR_KINDS.map(|k| ("destructor", P, k));
     let temporary = TEMPORARY_KINDS.map(|k| ("temporary", "", k));
-    for (table, class, (name, form, read)) in destructor.into_iter().chain(temporary) {
+    let noted = NOTED_KINDS.map(|k| ("noted", NOTED, k));
+    for (table, class, (name, form, read)) in destructor.into_iter().chain(temporary).chain(noted) {
         let form = format!("{form} int Q() {{ return {read} + 1; }}");
         kinds.push([format!("{table}_file_{name}"), format!("{class}{form}"), read.into()]);
         let form = format!("{class}namespace N {{\n{V}{form}{V4}\n}}");
@@ -601,76 +634,95 @@ fn a_shared_library_shares_the_variable() {
         extern \"C\" int two(); extern \"C\" const void *at_two(); int one(); const void *at_one();\n\
         int main() { int b = two(); int a = one();\n\
         printf(\"%d %d%s\\n\", a, b, at_two() == at_one() ? \" one\" : \"\"); }\n";
-    let mut wrong = Vec::new();
-    for [name, form, read] in library_kinds() {
-        let dir = scratch::scratch(&format!("mixed_links_library_{name}"));
-        let w = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
-        let header = format!("{V}{form}{V4}");
-        w(
-            "one.cpp",
-            &format!(
-                "#define Q q1\n{header}int one() {{ return {read}; }}\n\
-                 const void *at_one() {{ return &{read}; }}\n"
-            ),
-        );
-        w(
-            "two.cpp",
-            &format!(
-                "#define Q q2\n{header}#define E extern \"C\" __attribute__((visibility(\"default\")))\n\
-                 E int two() {{ return {read}; }}\nE const void *at_two() {{ return &{read}; }}\n"
-            ),
-        );
-        w("open.cpp", OPEN);
-        w("linked.cpp", LINKED);
-        for main in ["open", "linked"] {
-            let source = format!("{main}.cpp");
-            run(&dir, "kiln++", &["-c", &source, "-o", &format!("{main}.o")]).unwrap();
-        }
-        for (level, clang) in LEVEL_CLANG {
-            for o in ["-O0", "-O2"] {
-                for (exe, lib) in [("kiln++", clang), (clang, "kiln++")] {
-                    // The options of both objects and of the library's link,
-                    // and whether the two share one variable. clang emits
-                    // this temporary before `v` has a value; without data
-                    // it does not get the hidden visibility.
-                    let visible = name == "temporary_file_class";
-                    for (options, link, shared) in [
-                        (&[][..], &[][..], true),
-                        (&["-fvisibility=hidden"], &[], visible),
-                        (&[], &["-Wl,-Bsymbolic"], false),
-                    ] {
-                        let object = |compiler: &str, args: &[&str]| {
-                            let level = if compiler == "kiln++" { &[level][..] } else { &[] };
-                            let flags = ["-std=c++20", "-w", o, "-c"];
-                            run(&dir, compiler, &[&flags[..], level, options, args].concat())
-                        };
-                        let (one, two) =
-                            (["one.cpp", "-o", "one.o"], ["two.cpp", "-fPIC", "-o", "two.o"]);
-                        if object(exe, &one).is_none() || object(lib, &two).is_none() {
-                            eprintln!("skipping: {clang} not found");
-                            continue;
-                        }
-                        let so = ["-shared", "two.o", "-o", "libtwo.so"];
-                        run(&dir, "kiln++", &[&so[..], link].concat()).unwrap();
-                        let here = "-Wl,-rpath,$ORIGIN";
-                        let linked = if shared { "5 5 one" } else { "5 5" };
-                        for (main, args, want) in [
-                            ("linked.o", vec!["-L.", "-ltwo", here], linked),
-                            ("open.o", vec!["-ldl", here], "5 5"),
-                            ("open.o", vec!["-ldl", here, "-rdynamic"], linked),
-                        ] {
-                            let got = printed(&dir, &[&["one.o", main][..], &args].concat());
-                            if got != want {
-                                wrong.push(format!(
-                                    "{name} {level} {o} {exe} loads {lib}, {options:?} {link:?}, \
-                                     {main} {args:?}: {got}, not {want}"
-                                ));
+    let kinds = library_kinds();
+    let next = AtomicUsize::new(0);
+    let threads = std::thread::available_parallelism().map_or(1, usize::from).min(8);
+    let mut wrong: Vec<String> = std::thread::scope(|s| {
+        let work = || {
+            let mut wrong = Vec::new();
+            while let Some([name, form, read]) = kinds.get(next.fetch_add(1, Ordering::Relaxed)) {
+                let dir = scratch::scratch(&format!("mixed_links_library_{name}"));
+                let w = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+                let header = format!("{V}{form}{V4}");
+                w(
+                    "one.cpp",
+                    &format!(
+                        "#define Q q1\n{header}int one() {{ return {read}; }}\n\
+                         const void *at_one() {{ return &{read}; }}\n"
+                    ),
+                );
+                w(
+                    "two.cpp",
+                    &format!(
+                        "#define Q q2\n{header}#define E extern \"C\" __attribute__((visibility(\"default\")))\n\
+                         E int two() {{ return {read}; }}\nE const void *at_two() {{ return &{read}; }}\n"
+                    ),
+                );
+                w("open.cpp", OPEN);
+                w("linked.cpp", LINKED);
+                for main in ["open", "linked"] {
+                    let source = format!("{main}.cpp");
+                    run(&dir, "kiln++", &["-c", &source, "-o", &format!("{main}.o")]).unwrap();
+                }
+                for (level, clang) in LEVEL_CLANG {
+                    for o in ["-O0", "-O2"] {
+                        for (exe, lib) in [("kiln++", clang), (clang, "kiln++")] {
+                            // The options of both objects and of the library's link,
+                            // and whether the two share one variable. clang emits
+                            // this temporary before `v` has a value; without data
+                            // it does not get the hidden visibility.
+                            let visible = name == "temporary_file_class";
+                            for (options, link, shared) in [
+                                (&[][..], &[][..], true),
+                                (&["-fvisibility=hidden"], &[], visible),
+                                (&[], &["-Wl,-Bsymbolic"], false),
+                            ] {
+                                let object = |compiler: &str, args: &[&str]| {
+                                    let level =
+                                        if compiler == "kiln++" { &[level][..] } else { &[] };
+                                    let flags = ["-std=c++20", "-w", o, "-c"];
+                                    run(
+                                        &dir,
+                                        compiler,
+                                        &[&flags[..], level, options, args].concat(),
+                                    )
+                                };
+                                let (one, two) = (
+                                    ["one.cpp", "-o", "one.o"],
+                                    ["two.cpp", "-fPIC", "-o", "two.o"],
+                                );
+                                if object(exe, &one).is_none() || object(lib, &two).is_none() {
+                                    eprintln!("skipping: {clang} not found");
+                                    continue;
+                                }
+                                let so = ["-shared", "two.o", "-o", "libtwo.so"];
+                                run(&dir, "kiln++", &[&so[..], link].concat()).unwrap();
+                                let here = "-Wl,-rpath,$ORIGIN";
+                                let linked = if shared { "5 5 one" } else { "5 5" };
+                                for (main, args, want) in [
+                                    ("linked.o", vec!["-L.", "-ltwo", here], linked),
+                                    ("open.o", vec!["-ldl", here], "5 5"),
+                                    ("open.o", vec!["-ldl", here, "-rdynamic"], linked),
+                                ] {
+                                    let got =
+                                        printed(&dir, &[&["one.o", main][..], &args].concat());
+                                    if got != want {
+                                        wrong.push(format!(
+                                            "{name} {level} {o} {exe} loads {lib}, {options:?} {link:?}, \
+                                             {main} {args:?}: {got}, not {want}"
+                                        ));
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
-        }
-    }
+            wrong
+        };
+        let workers: Vec<_> = (0..threads).map(|_| s.spawn(work)).collect();
+        workers.into_iter().flat_map(|w| w.join().unwrap()).collect()
+    });
+    wrong.sort();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

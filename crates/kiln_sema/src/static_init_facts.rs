@@ -216,16 +216,38 @@ impl Sema<'_, '_> {
         let emission = self.emission(v, e, ty);
         let here = emission == Emission::Declaration
             || emission == Emission::BlockEnd && self.vis_namespaces.blocks == 0;
-        // Only the failed evaluation is that of the declaration: the variable,
-        // and with it the temporaries it extends, is emitted at the block's end.
+        self.settle_storage(v, e, ty, noted, emission, here);
+        // The temporaries it extends are folded where it is emitted too. Only
+        // the failed evaluation can be that of a declaration in a block: the
+        // variable itself is emitted at the block's end.
+        if !here || !self.shared_storage(v) {
+            return;
+        }
         if emission == Emission::Declaration
             && self.vis_namespaces.blocks != 0
             && !self.is_local_var(v)
             && !self.is_instantiated_var(v)
-            && self.shared_storage(v)
         {
             self.vis_namespaces.unemitted.push(v);
+        } else {
+            self.fold_temporaries(e, v);
         }
+    }
+
+    /// What reads and the storage of variable `v`, which is not constant, have
+    /// of its initializer `e`: a value folded at the declaration, or the fold
+    /// noted for `emission`, where clang emits it (`here`: at the
+    /// declaration). `noted`: only what clang notes keeps it from being
+    /// constant.
+    fn settle_storage(
+        &mut self,
+        v: DeclId,
+        e: ExprId,
+        ty: QualType,
+        noted: bool,
+        emission: Emission,
+        here: bool,
+    ) {
         if self.ast.types.is_reference(ty) {
             // A read evaluates the initializer again: the value is not kept.
             let folds = self.folds_reference(e, v);
@@ -414,9 +436,10 @@ impl Sema<'_, '_> {
     }
 
     /// Whether the storage of variable `v`, not constant, is still to be
-    /// folded ([`kiln_ast::decl::VarSpec::is_init_noted`]).
+    /// folded ([`kiln_ast::decl::VarSpec::is_init_noted`]). A reference noted
+    /// without a verdict is not: code generation reads its value.
     fn folds_noted(&self, v: DeclId) -> bool {
-        self.ast.decls.var(v).is_some_and(|x| x.spec.is_init_noted())
+        self.ast.decls.var(v).is_some_and(|x| x.spec.is_init_noted() && x.spec.is_init_final())
     }
 
     /// Where clang emits static or thread storage variable `v`, whose
@@ -605,7 +628,9 @@ impl Sema<'_, '_> {
             // folded here.
             Some(VarEvalState::NotConstant) => {
                 let folded = self.ast.decls.var(holder).and_then(|v| v.eval.folded());
-                let waits = self.folds_noted(holder);
+                // A noted reference without a verdict has a value as well: a
+                // read evaluates it.
+                let waits = self.ast.decls.var(holder).is_some_and(|v| v.spec.is_init_noted());
                 if static_local && fp_env {
                     StaticInitEval::NotConstant(FailKind::NotConstant)
                 } else if let Some(c) = folded {

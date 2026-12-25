@@ -549,3 +549,50 @@ fn every_file_kind_folds_the_storage() {
         }
     }
 }
+
+/// clang emits every variable of a named module's unit at the unit's end, the
+/// global module fragment included, so there the temporary that a shared
+/// reference extends has its value as data, whether the declaration knew it
+/// (`at`) or not (`v`).
+#[test]
+fn a_module_unit_folds_the_temporaries() {
+    const NOTED: &str = "constexpr int a[2] = {3, 4};\n\
+        constexpr const int &at(double x) { return a[x / 0.0 > 0]; }\n";
+    const LATE: &str = "struct P { int n; constexpr P(int x) : n(x) {} };\nextern const int v;\n";
+    const VALUE: &str = "\nconst int v = 4;\n";
+    let dir = scratch::scratch("module_temporaries");
+    let user = "const void *user() { return &m; }\n";
+    let export = "export module M;\n";
+    let mut wrong = Vec::new();
+    for (name, text) in [
+        ("noted", format!("{export}{NOTED}export inline const int &m = at(1) + 1;\n{user}")),
+        (
+            "noted_block",
+            format!("{export}{NOTED}export {{ inline const int &m = at(1) + 1; }}\n{user}"),
+        ),
+        ("late", format!("{export}{LATE}export inline const P &m = P(v + 1);{VALUE}{user}")),
+        (
+            "late_block",
+            format!("{export}{LATE}export {{ inline const P &m = P(v + 1); }}{VALUE}{user}"),
+        ),
+        (
+            "late_template",
+            format!(
+                "{export}{LATE}export template <class T> const P &m = P(v + 1);\n\
+                 int u = m<int>.n;{VALUE}"
+            ),
+        ),
+        ("fragment", format!("module;\n{LATE}inline const P &m = P(v + 1);{VALUE}{export}{user}")),
+    ] {
+        std::fs::write(dir.join("M.cppm"), text).unwrap();
+        for level in LEVELS {
+            let args = ["-std=c++20", "-w", level, "-S", "-emit-llvm", "M.cppm", "-o", "-"];
+            let (ir, _) = ok(&dir, &args);
+            let got = ir.lines().find(|l| l.starts_with("@_ZGR")).unwrap_or("none");
+            if !got.contains(" i32 5") {
+                wrong.push(format!("{name} {level}: {got}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

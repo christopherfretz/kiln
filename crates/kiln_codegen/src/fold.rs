@@ -431,6 +431,20 @@ fn no_verdict(ast: &Ast, d: DeclId) -> bool {
             .is_some_and(|v| v.eval.state() == kiln_ast::decl::VarEvalState::NotEvaluated)
 }
 
+/// Whether the temporaries that variable `var`, not constant, extends are
+/// folded at the unit's end: its storage waits for it, a read evaluates its
+/// initializer (what the declaration could fold has a value), or clang emits
+/// every variable of a named module's unit there. sema folds the others at the
+/// declaration, where a definition seen later has no part in them (WP-5804).
+fn folds_temporaries_here(ast: &Ast, var: DeclId) -> bool {
+    let Some(v) = ast.decls.var(var) else { return false };
+    !ast.lang_c
+        && v.eval.state() == kiln_ast::decl::VarEvalState::NotConstant
+        && (v.spec.is_init_noted()
+            || !v.spec.is_init_final()
+            || ast.modules.units.first().is_some_and(|u| u.kind.is_named()))
+}
+
 /// The folded value of `e`, the initializer of variable `var` (the
 /// declaration that holds it), and whether only the fallback fold gave it:
 /// the variable is then initialized statically, but not
@@ -442,9 +456,8 @@ fn fold_var_init(
     e: ExprId,
     var: DeclId,
 ) -> (Option<ConstValueId>, bool) {
-    // The storage waits for this place, so its temporaries do too.
     let noted = b.ast.decls.var(var).is_some_and(|v| v.spec.is_init_noted());
-    if noted && !kiln_abi::mangle::is_internal_symbol(b.ast, var) {
+    if folds_temporaries_here(b.ast, var) && !kiln_abi::mangle::is_internal_symbol(b.ast, var) {
         oven.fold_temporaries(b, e, var);
     }
     // The fact sema recorded (spec/ast.md §25): it decides, so code

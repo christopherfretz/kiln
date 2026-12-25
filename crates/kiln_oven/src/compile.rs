@@ -592,11 +592,15 @@ impl Oven {
         addr: bool,
     ) -> u32 {
         let root = self.srcloc_root.take();
+        // The variable that extends the temporaries of `e`: `object`, or the
+        // one whose temporaries are folded one by one
+        // ([`Oven::fold_temporaries`]), `e` being the initializer of one.
+        let extends = object.or(self.fold_extends);
         if let Some(at) = root {
             if let Some(&f) = self.thunks_at.get(&(e, at, addr)) {
                 return f;
             }
-        } else if let Some(&f) = self.thunks.get(&(e, object, addr)) {
+        } else if let Some(&f) = self.thunks.get(&(e, extends, addr)) {
             // Keyed by the object too: a variable's initializer compiles
             // differently from a fold of the same expression (a
             // reference's binds its referent's address where the fold
@@ -639,11 +643,11 @@ impl Oven {
         c.srcloc = root.map(|at| SrcLocScope { at, own_pos: true });
         let entry = c.here();
         let ty = c.ety(e);
-        if let Some(d) = object {
+        if let Some(d) = extends {
             c.begin_static_extended(e, d);
-            if ref_ty.is_none() {
-                c.decl_lambda = decl_lambda(c.b.ast(), e);
-            }
+        }
+        if object.is_some() && ref_ty.is_none() {
+            c.decl_lambda = decl_lambda(c.b.ast(), e);
         }
 
         let ret = if let Some(q) = ref_ty {
@@ -712,8 +716,8 @@ impl Oven {
                 self.last_thunk = None;
             }
             None => {
-                self.thunks.insert((e, object, addr), idx);
-                self.note_thunk(idx, (e, object, addr));
+                self.thunks.insert((e, extends, addr), idx);
+                self.note_thunk(idx, (e, extends, addr));
             }
         }
         idx

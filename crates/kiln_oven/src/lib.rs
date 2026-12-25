@@ -1038,6 +1038,9 @@ pub struct Oven {
     /// The fold is that of an initializer list, whose elements clang folds one
     /// by one ([`Oven::fold_static_fallback`]).
     pub(crate) fold_elements: bool,
+    /// The variable whose temporaries are folded one by one
+    /// ([`Oven::fold_temporaries`]): the value of one can name another.
+    pub(crate) fold_extends: Option<DeclId>,
     /// The fold is a C static initializer's, which clang evaluates in a
     /// constant context ([`Oven::set_fold_c_static`]).
     pub(crate) fold_c_static: bool,
@@ -1196,6 +1199,7 @@ impl Oven {
             fold_leaks: false,
             fold_notes: false,
             fold_elements: false,
+            fold_extends: None,
             fold_c_static: false,
             addr_int_disps: FxHashMap::default(),
             synth: std::cell::RefCell::default(),
@@ -2434,6 +2438,9 @@ impl Oven {
         (self.run.lax, self.mem.lax) = lax;
         self.checking_next = checking;
         (self.fold_float_ub, self.fold_leaks, self.addr_int) = modes;
+        // The initializer as a whole has no value, or one that only a rejected
+        // behaviour gave.
+        let outer = self.fold_extends.replace(var);
         for (t, x) in temps {
             if bridge.ast().decls.lifetime_extended(t).is_some_and(|l| l.value.is_none())
                 && let Some(v) = self.fold_static(bridge, x, None)
@@ -2441,6 +2448,7 @@ impl Oven {
                 bridge.set_temporary_value(t, v.value);
             }
         }
+        self.fold_extends = outer;
     }
 
     /// The verdict on automatic variable `var` at its declaration, whose
