@@ -11819,14 +11819,11 @@ impl Sema<'_, '_> {
         // corresponding declarations must have the same target scope
         // (WP-3806, WP-3825).
         let raw = self.lookup_in_dn(q, dname, LookupKind::Ordinary).found;
-        if raw.is_empty() {
-            self.note_qualified_friend_lookup_miss(q, dname, loc);
-        }
         let mut visible: Vec<DeclId> = Vec::new();
         let mut direct: Vec<DeclId> = Vec::new();
         let mut direct_matches: Vec<(DeclId, DeclId)> = Vec::new();
         let mut seen_firsts: Vec<DeclId> = Vec::new();
-        for x in raw {
+        for &x in &raw {
             if self.kind_of(x) == DeclKind::UsingShadow {
                 if direct_matches.is_empty()
                     && let Some(t) = self.friend_shadow_matches(x, Some(new_fn))
@@ -11912,6 +11909,12 @@ impl Sema<'_, '_> {
         if let Some(&(_, m)) = direct_matches.first() {
             return QualifiedFriendMatch::Matched(m);
         }
+        if raw.is_empty() || !hidden.is_empty() {
+            // The row's routes come from a second lookup of the entity's
+            // name, which finds neither a miss nor a hidden friend: keep
+            // this one (WP-6391).
+            self.note_qualified_redecl_walk(q, dname, LookupKind::Ordinary, loc);
+        }
         if let Some(&(_, m)) = hidden_matches.first() {
             return QualifiedFriendMatch::Matched(m);
         }
@@ -11978,14 +11981,6 @@ impl Sema<'_, '_> {
             requires: d.trailing_requires,
             enable_if: self.new_fn_enable_if(&d.attrs),
             ..NewFn::plain(ty)
-        }
-    }
-
-    /// The direct table includes hidden friends, even when the
-    /// signature-indexed redeclaration search would skip them.
-    fn note_qualified_friend_lookup_miss(&mut self, q: DeclId, dname: DeclName, loc: Loc) {
-        if self.records_namespace_lookup(q, loc) && self.ast.lookup_local(q, dname).is_empty() {
-            self.note_qualified_redecl_walk(q, dname, LookupKind::Ordinary, loc);
         }
     }
 

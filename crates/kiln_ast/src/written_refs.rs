@@ -796,7 +796,9 @@ pub enum RouteKind {
         /// The associated class declaring the hidden friend.
         class: DeclId,
     },
-    /// Qualified namespace lookup ([namespace.qual]/2).
+    /// Qualified namespace lookup ([namespace.qual]/2), or, in the set of a
+    /// qualified declarator, the hidden friend it redeclares, which lookup
+    /// itself does not find ([namespace.memdef]/3, WP-6391).
     Qualified {
         /// The namespace where lookup started, with aliases resolved.
         /// The translation unit represents the global namespace.
@@ -913,7 +915,7 @@ impl crate::Ast {
             let template = self
                 .described_template(d)
                 .or_else(|| self.spec_info(d).map(|(_, info)| info.template));
-            let key = self.first(template.unwrap_or(d));
+            let key = self.entity_key(template.unwrap_or(d));
             if raw != key {
                 keys.insert(raw, key);
             }
