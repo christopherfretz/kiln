@@ -510,7 +510,24 @@ impl Sema<'_, '_> {
         if !t.flags(q.ty()).intersects(TypeFlags::DEPENDENT_INSTANTIATION) {
             return Some(());
         }
-        if u.level.is_none() && !u.known_decltype {
+        // A pack expansion, a pack index or a member of another type is
+        // dependent whatever it names.
+        let compound = matches!(
+            t.view(q.ty()),
+            TypeView::Pointer(_)
+                | TypeView::LValueRef(_)
+                | TypeView::RValueRef(_)
+                | TypeView::MemberPointer { .. }
+                | TypeView::IncompleteArray(_)
+                | TypeView::ConstantArray(_)
+                | TypeView::QualifiedArray { .. }
+                | TypeView::ExtQual { .. }
+                | TypeView::Function(_)
+                | TypeView::TemplateSpecialization { .. }
+                | TypeView::DependentDecltype(_)
+                | TypeView::Decltype { .. }
+        );
+        if u.level.is_none() && !(u.known_decltype && compound) {
             return None;
         }
         let d = depth + 1;
@@ -578,16 +595,12 @@ impl Sema<'_, '_> {
                 self.used_in_operand(size, u, d)
             }
             TypeView::DependentBitInt { width, .. } => self.used_in_operand(width, u, d),
-            TypeView::DependentDecltype(p)
-                if u.known_decltype
-                    && t.profile_expr(p).is_some_and(|e| !self.expr_is_type_dependent(e)) =>
-            {
-                Some(())
+            TypeView::DependentDecltype(p) if u.known_decltype => {
+                let e = t.profile_expr(p)?;
+                (!self.expr_is_type_dependent(e)).then_some(())
             }
-            TypeView::Decltype { expr, .. }
-                if u.known_decltype && !self.expr_is_type_dependent(expr) =>
-            {
-                Some(())
+            TypeView::Decltype { expr, .. } if u.known_decltype => {
+                (!self.expr_is_type_dependent(expr)).then_some(())
             }
             TypeView::DependentDecltype(p) => self.used_in_operand(ExprOperand::Profile(p), u, d),
             TypeView::Decltype { expr, .. } => self.used_in_expr(expr, u, d),

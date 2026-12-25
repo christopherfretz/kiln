@@ -2946,14 +2946,15 @@ impl Parser<'_, '_> {
     /// it itself: whether `X<args>` is dependent, or the current
     /// instantiation, is known once the arguments are parsed.
     fn names_unknown_member(&mut self) -> bool {
+        if !self.s.in_template() {
+            return false;
+        }
         let Some((end, false, NameClass::Type(..) | NameClass::TypeTemplate(_), _, Some(_))) =
             self.scan_name_qual_at(self.pos())
         else {
             return false;
         };
-        if !self.s.in_template()
-            || !matches!(Self::punct_of(self.tok_at(end)), Some(Punct::LParen | Punct::LBrace))
-        {
+        if !matches!(Self::punct_of(self.tok_at(end)), Some(Punct::LParen | Punct::LBrace)) {
             return false;
         }
         self.annotate_scope_before(end);
@@ -2969,11 +2970,24 @@ impl Parser<'_, '_> {
     /// A primary expression starting with a name or `::`: a functional
     /// cast of a type name, or an id-expression.
     fn parse_name_primary(&mut self, loc: Loc) -> PExpr {
+        let parsed_before = self.at_decltype_scope();
         if self.names_unknown_member() {
             return self.parse_id_expression_rest();
         }
+        // The qualifier is ill-formed, which is reported by now. `(x)` after
+        // the name parses as a call of the error expression; nothing would
+        // take a `{x}`, so it is skipped here. It can be a function body
+        // after a qualifier the caller parsed (`requires decltype(e)::v {}`).
         if self.at_decltype_scope() && !self.decltype_scope_ok() {
             self.skip_failed_decltype_scope();
+            if !parsed_before
+                && self.at(Punct::LBrace)
+                && let Some(after) = self.skip_balanced(self.pos())
+            {
+                while self.pos() < after {
+                    self.bump();
+                }
+            }
             return Some(self.s.act_on_error_expr(&[], loc));
         }
         if let Some((end, NameClass::Type(..), name)) = self.scan_name(self.pos()) {

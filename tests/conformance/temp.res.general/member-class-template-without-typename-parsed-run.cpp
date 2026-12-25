@@ -18,6 +18,7 @@ template <class> using Always = Y;
 #define IS_TYPE(...) if constexpr (requires { __VA_ARGS__; }) return 1; else return 2
 template <class O> struct M { MEMBERS(sizeof(O) != 2) };
 template <int O> struct I { MEMBERS(O != 2) };
+template <class... O> struct V { MEMBERS(sizeof...(O) != 2) };
 template <class P> struct K { template <class O> struct N { MEMBERS(sizeof(O) != 2) }; };
 
 template <class O> struct Own {
@@ -69,6 +70,7 @@ template <int N> int local_array() {
   IS_TYPE(M<T>::R(Z{}));
 }
 template <class Q> int enclosed_known() { IS_TYPE(K<Y>::N<Q>::R(Z{})); }
+template <class... Q> int expansion() { IS_TYPE(V<Always<Q>...>::R(Z{})); }
 template <class Q> int closure() { IS_TYPE(M<decltype([](Q) {})>::R(Z{})); }
 
 int main() {
@@ -82,6 +84,6 @@ int main() {
   Outer<Y>::D<Y> d;
   if (d.same() != 1 || d.outer() != 2 || Outer<Y>().inner() != 2) return 7;
   if (local<1>() != 2 || local_known<1>() != 1 || local_array<1>() != 2) return 8;
-  if (enclosed_known<Y>() != 2 || closure<Y>() != 2) return 9;
+  if (enclosed_known<Y>() != 2 || closure<Y>() != 2 || expansion<Y>() != 2) return 9;
   return 0;
 }
