@@ -3385,16 +3385,19 @@ impl Sema<'_, '_> {
         let unit = self.sess_unit_begin();
         let parent = self.ast.decls.get(spec).ctx().unwrap_or(self.ast.tu);
         let discarded = self.default_use_discarded();
+        let defer = self.inst.dependent_cast;
         self.in_inst_context(parent, |s| {
             let prev = s.act_on_start_delayed_class(spec);
             s.in_default_context(f, discarded, |s| {
-                let mut sub = Substituter::new(s, &args);
-                sub.entity = Some(spec);
-                sub.pairs = pairs;
-                sub.seed_enclosing_from(pattern, f);
-                let outer_uses = sub.sema.begin_template_arg_uses(pattern);
-                sub.nsdmi(f, init);
-                sub.sema.end_template_arg_uses(outer_uses);
+                s.instantiating_default(f, defer, |s| {
+                    let mut sub = Substituter::new(s, &args);
+                    sub.entity = Some(spec);
+                    sub.pairs = pairs;
+                    sub.seed_enclosing_from(pattern, f);
+                    let outer_uses = sub.sema.begin_template_arg_uses(pattern);
+                    sub.nsdmi(f, init);
+                    sub.sema.end_template_arg_uses(outer_uses);
+                });
             });
             s.act_on_finish_delayed_class(spec, prev);
         });
@@ -3665,6 +3668,9 @@ impl Sema<'_, '_> {
     /// An instantiation for a use in a discarded statement
     /// (`discarded`, [`Sema::default_use_discarded`]) marks nothing: its
     /// uses are held back for the uses of `p` elsewhere.
+    ///
+    /// [`Self::instantiating_default`] goes inside: it decides when the uses
+    /// are made, and its record starts with `p`.
     pub(crate) fn in_default_context(
         &mut self,
         p: DeclId,
