@@ -74,6 +74,7 @@ impl Sema<'_, '_> {
     /// specialization of a function template is recorded.
     pub(crate) fn note_template_arg_use(&mut self, f: DeclId, loc: Loc) {
         if self.ast.spec_info(f).is_none()
+            || self.in_dependent_operand_default()
             || self.record_template_arg_use(f, loc)
             || self.in_dependent_context()
             || self.clang_compat >= 22 && self.in_discarded_statement()
@@ -97,7 +98,10 @@ impl Sema<'_, '_> {
     /// instantiated here (clang and GCC).
     pub(crate) fn note_template_arg_vars(&mut self, e: ExprId) {
         let in_template = self.in_template();
-        if self.unevaluated > 0 || !in_template && !self.in_default_arg_uses() {
+        if self.unevaluated > 0
+            || !in_template && !self.in_default_arg_uses()
+            || self.in_dependent_operand_default()
+        {
             return;
         }
         // A lambda or local class written in a discarded statement: clang uses
@@ -131,6 +135,15 @@ impl Sema<'_, '_> {
             stack[base..].reverse();
         }
         self.put_walk_stack(stack);
+    }
+
+    /// Whether a default argument or default member initializer written in an
+    /// unevaluated operand is in a template's definition: a template argument
+    /// there uses nothing, now or in an instantiation, as in clang
+    /// (`sizeof([](int i = A<&v<4>>{}.x) {})` in a function template;
+    /// WP-6464).
+    fn in_dependent_operand_default(&self) -> bool {
+        self.operand_default_arg && self.in_dependent_context()
     }
 
     /// Whether the use of `f` at `loc` is recorded for the instantiations

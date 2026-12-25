@@ -26,6 +26,15 @@ use crate::templ::stack::FrameKind;
 use crate::templ::subst::{LocalLate, LocalMethod, SubstFail, SubstResult, Substituter};
 use crate::templ::written;
 
+/// What [`Sema::enter_default_init`] set aside.
+#[derive(Debug)]
+pub struct DefaultInitState {
+    uses: Option<super::DefaultArgUses>,
+    unevaluated: u32,
+    decltype_calls: Vec<(u32, Vec<crate::deduce::DeferredCall>)>,
+    in_operand: bool,
+}
+
 /// The parse state set aside while an instantiation runs in the context
 /// of its template (§4.5): an instantiation can be triggered from deep
 /// inside any declaration, statement or expression.
@@ -36,6 +45,7 @@ struct SavedState {
     func: Option<crate::stmt::FnState>,
     unevaluated: u32,
     decltype_calls: Vec<(u32, Vec<crate::deduce::DeferredCall>)>,
+    operand_default_arg: bool,
     immediate: u32,
     pending_odr: Vec<kiln_ast::ExprId>,
     potential_caps: Vec<kiln_ast::ExprId>,
@@ -176,6 +186,7 @@ impl Sema<'_, '_> {
             func: None,
             unevaluated: std::mem::take(&mut self.unevaluated),
             decltype_calls: std::mem::take(&mut self.decltype_calls),
+            operand_default_arg: std::mem::take(&mut self.operand_default_arg),
             immediate: std::mem::take(&mut self.immediate),
             pending_odr: std::mem::take(&mut self.pending_odr),
             potential_caps: std::mem::take(&mut self.potential_caps),
@@ -231,6 +242,7 @@ impl Sema<'_, '_> {
         };
         self.unevaluated = saved.unevaluated;
         self.decltype_calls = saved.decltype_calls;
+        self.operand_default_arg = saved.operand_default_arg;
         self.immediate = saved.immediate;
         self.pending_odr = saved.pending_odr;
         self.potential_caps = saved.potential_caps;
@@ -3578,20 +3590,47 @@ impl Sema<'_, '_> {
     /// Before a default argument or default member initializer written in the
     /// source: a context of its own (clang's `PotentiallyEvaluatedIfUsed`),
     /// potentially evaluated also in the parameter of a lambda in an
-    /// unevaluated operand (`decltype([](auto, int i = v<4>) {})`). Returns
-    /// the state for [`Self::exit_default_init`] (WP-6464).
-    pub fn enter_default_init(&mut self) -> (Option<super::DefaultArgUses>, u32) {
-        (self.begin_default_arg_uses(), std::mem::take(&mut self.unevaluated))
+    /// unevaluated operand (`decltype([](auto, int i = v<4>) {})`): a call of
+    /// the closure uses the functions it names. Nor is it a part of the
+    /// `decltype` operand around the lambda. Returns the state for
+    /// [`Self::exit_default_init`] (WP-6464).
+    pub fn enter_default_init(&mut self) -> DefaultInitState {
+        let unevaluated = std::mem::take(&mut self.unevaluated);
+        let in_operand = self.operand_default_arg;
+        self.operand_default_arg |= unevaluated > 0;
+        DefaultInitState {
+            uses: self.begin_default_arg_uses(),
+            unevaluated,
+            decltype_calls: std::mem::take(&mut self.decltype_calls),
+            in_operand,
+        }
     }
 
     /// After it: `arg` is the converted expression, if there is one.
-    pub fn exit_default_init(
-        &mut self,
-        (uses, unevaluated): (Option<super::DefaultArgUses>, u32),
-        arg: Option<kiln_ast::ExprId>,
-    ) {
-        self.unevaluated = unevaluated;
-        self.end_default_arg_uses(uses, arg);
+    pub fn exit_default_init(&mut self, state: DefaultInitState, arg: Option<kiln_ast::ExprId>) {
+        self.unevaluated = state.unevaluated;
+        self.decltype_calls = state.decltype_calls;
+        self.operand_default_arg = state.in_operand;
+        self.end_default_arg_uses(state.uses, arg);
+    }
+
+    /// Whether a run-time behavior diagnostic is dropped in the default
+    /// argument of a lambda that stands in an unevaluated operand. clang
+    /// gives such a diagnostic to the function or lambda around it, which
+    /// drops it for a generic lambda and in a template; before clang 22 it
+    /// keeps the one outside a function (WP-6464).
+    pub(crate) fn operand_default_arg_quiet(&self) -> bool {
+        // Not for a member of a local class in a statement expression.
+        self.operand_default_arg
+            && self.in_template()
+            && self
+                .lambdas
+                .get(self.lambda_base..)
+                .and_then(|l| l.last())
+                .is_some_and(|l| !l.post_params && !l.body_open)
+            && (self.clang_compat >= 22
+                || self.func.is_some()
+                || self.kind_of(self.ctx).is_function())
     }
 
     /// Begins a potentially evaluated default argument. References in
@@ -3717,6 +3756,8 @@ impl Sema<'_, '_> {
         let mut inner = self.templ.heads.len();
         for l in self.lambdas.get(self.lambda_base..).unwrap_or_default().iter().rev() {
             // A head between this introducer and the next one is this lambda's.
+            // Once the body is open, the call operator is the declaration
+            // context and `is_dependent_decl_context` finds its template.
             if l.post_params && !l.body_open && inner > l.heads {
                 return true;
             }
@@ -3735,10 +3776,13 @@ impl Sema<'_, '_> {
     /// ([`Sema::act_on_reenter_template_scopes`]), as in clang (WP-6492).
     fn outside_default_arg_lambdas(&self, ctx: DeclId) -> DeclId {
         let heads = &self.templ.heads;
+        // With no open head the walk would pass only ordinary functions and
+        // classes, whose dependence is that of the context around them.
         if self.clang_compat < 22 || heads.is_empty() || !heads.iter().all(|h| h.invented) {
             return ctx;
         }
         let mut outer = ctx;
+        // A partial specialization is not reached: its own head is written.
         while (self.kind_of(outer).is_function()
             || self.kind_of(outer).payload() == PayloadClass::Record)
             && self.ast.described_template(outer).is_none()

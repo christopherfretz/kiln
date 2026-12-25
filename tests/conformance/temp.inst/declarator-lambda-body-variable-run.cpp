@@ -69,7 +69,7 @@ int lambda_parameters() {
   return local(0);
 }
 
-// 31-47: never started, after the parameters of a generic lambda. clang 22 crashes on a
+// 31-48: never started, after the parameters of a generic lambda. clang 22 crashes on a
 // call of one with a lambda in its requires-clause.
 auto lambda_requires = [](auto) requires ([] { return A<&v<32>>{}.x; }() == 1) { return 1; };
 auto lambda_noexcept = [](auto) noexcept([] { return A<&v<33>>{}.x; }() == 1) { return 1; };
@@ -102,11 +102,14 @@ auto lambda_local_class = [](auto) noexcept([] {
   struct Local { int x = A<&v<47>>{}.x; };
   return Local{}.x;
 }() == 1) { return 1; };
-// A member's `noexcept`, and a written head: never.
+// A member's `noexcept`, and a written head, also around a generic lambda: never.
 struct Late {
   int member(auto) noexcept([] { return A<&v<43>>{}.x; }() == 1) { return 1; }
 };
 template <class T> int written(T) requires ([] { return A<&v<41>>{}.x; }() == 1) { return 1; }
+template <class T> int in_variable = [](auto, int i = [] { return A<&v<48>>{}.x; }()) {
+  return i;
+}(0, 1);
 template <class T> auto mixed(T, auto) -> decltype([] { return A<&v<42>>{}.x; }()) { return 1; }
 
 int main() {
