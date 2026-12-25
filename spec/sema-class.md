@@ -1330,19 +1330,13 @@ default constructor is implicitly deleted` [-Wdefaulted-function-deleted] +
 note `replace 'default' with 'delete'` (or an error when the declared type
 differs, [dcl.fct.def.default]/2).
 
-**Anonymous structs and unions (WP-6272).** The implicit copy and move members
-of an anonymous struct or union are deleted as its members require, like those
-of a named one. Those of an anonymous STRUCT decide for the enclosing class: a
-class with
-`struct { NoCopy n; };` is not copy constructible, one with `struct { const
-int c; };` or `struct { int &r; };` is not assignable. clang 22 and g++ do the
-same; clang 19 answers yes for the traits of all three and refuses the copy
-itself. Nothing calls those of an anonymous UNION: `walk_subobjects` of the
-enclosing class visits the variant members at any depth. But the union is
-passed in a register by its own constructors (`can_pass_in_registers`), and
-the enclosing class with it, so a copy constructor that finds nothing to call
-is deleted there and not only non-trivial, as in clang. A `const` variant member of non-class type is not among the reasons
-there, as in clang (g++ and [class.copy.assign]/7.2 delete the operator).
+**Anonymous structs and unions.** `should_delete` says no for the implicit copy
+and move members of an anonymous struct or union. Nothing calls those of an
+anonymous union: `walk_subobjects` of the enclosing class visits the variant
+members at any depth. Those of an anonymous STRUCT are called by the enclosing
+class's, so a class with `struct { NoCopy n; };` says yes to the traits and a
+copy is an error inside the implicit member (WP-6566;
+docs/status/deviations.md).
 
 **Trivial unions (P3074R7, C++26; WP-743; `trivial_unions()`).** From
 `-std=c++26`, the rules change for a union's default constructor and
@@ -1841,12 +1835,18 @@ Tests: `class.prop/trivial-eligible-special-members.cpp`,
     same `T` around an `X` that has a trivial copy constructor beside its
     user-provided move constructor.
 
-  Anonymous members need two rules more. An implicit copy or move member of a
-  union that is not trivial is deleted ([class.union.general]/4), so for the
-  wording it is not eligible, also in an anonymous union. And clang takes the members of an anonymous
-  member for members of the enclosing class (rule 3 above goes through them,
-  `selected_all_trivial`), so a deleted copy or move member of the anonymous
-  class itself hides none of them.
+  An implicit copy or move member of a union that is not trivial is deleted
+  ([class.union.general]/4), so for the wording it is not eligible; one of an
+  anonymous union is never deleted (§4.2) and counts as it is, as in kiln
+  1.4.0. Clang takes the members of an anonymous union for members of the
+  enclosing class: rule 3 above goes through them (`selected_all_trivial`). An
+  anonymous struct counts as one member, by its own copy and move members,
+  which follow the selected members alone: that is the answer of kiln 1.4.0,
+  and WP-6566 decides it. Its bits, and those of an anonymous union in it,
+  count a call that finds no function as trivial, which clang does not. So for
+  a class with such a call in an anonymous struct at any depth
+  (`anonymous_misses_call`) a yes of the bits is not clang's, and the wording
+  decides.
 
   Where they agree against the wording, kiln follows them: a `const std::pair`
   member (no; `std::pair` has a user-provided assignment operator), a class of

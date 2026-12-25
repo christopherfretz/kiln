@@ -1483,7 +1483,9 @@ impl Sema<'_, '_> {
     /// overload resolution, is trivial ([class.copy.ctor]/11,
     /// [class.copy.assign]/9; clang `SpecialMemberIsTrivial`): no virtual
     /// functions or bases, and [`Sema::subobject_call_trivial`] for each
-    /// direct base and class-type field, those of anonymous members included.
+    /// direct base and class-type field, those of anonymous unions included.
+    /// An anonymous struct or union has members of its own that nothing
+    /// deletes; they follow the selected members alone (WP-6566).
     fn selected_all_trivial(&mut self, d: DeclId, k: SpecialKind, const_arg: bool) -> bool {
         let bits = self.defn_bits(d);
         if bits.contains(DefinitionBits::POLYMORPHIC)
@@ -1500,8 +1502,8 @@ impl Sema<'_, '_> {
             .filter_map(|b| self.base_class(b))
             .map(|c| (c, Quals::NONE, arg, Quals::NONE, None))
             .collect();
-        // The members of an anonymous struct or union count as members of `d`,
-        // whether its own copy and move members are deleted or not.
+        // The members of an anonymous union count as members of `d`.
+        let anonymous = bits.contains(DefinitionBits::ANONYMOUS);
         let mut fields = self.special_fields(d);
         fields.reverse();
         while let Some(f) = fields.pop() {
@@ -1511,7 +1513,7 @@ impl Sema<'_, '_> {
             }
             let elem = self.base_element(t);
             let Some(c) = self.element_class(elem) else { continue };
-            if self.is_anonymous_member(f) {
+            if !anonymous && self.is_union(c) && self.is_anonymous_member(f) {
                 fields.extend(self.special_fields(self.class_def(c)).into_iter().rev());
                 continue;
             }
@@ -1544,7 +1546,8 @@ impl Sema<'_, '_> {
         lhs: Quals,
         field: Option<DeclId>,
     ) -> bool {
-        if matches!(k, SpecialKind::CopyCtor | SpecialKind::CopyAssign) {
+        let anonymous = self.defn_bits(d).contains(DefinitionBits::ANONYMOUS);
+        if !anonymous && matches!(k, SpecialKind::CopyCtor | SpecialKind::CopyAssign) {
             if !self.has_trivial(c, k) {
                 return false;
             }
@@ -1563,7 +1566,7 @@ impl Sema<'_, '_> {
                 self.ast.decls.function(m).is_some_and(|x| x.spec.is_trivial())
             }
             Selected::Ambiguous => true,
-            Selected::Missing => false,
+            Selected::Missing => anonymous,
         }
     }
 

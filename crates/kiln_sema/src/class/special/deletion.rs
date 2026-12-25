@@ -302,6 +302,9 @@ impl Sema<'_, '_> {
             };
             return (DeleteReason::Yes, notes);
         }
+        if k != K::DefaultCtor && k != K::Dtor && bits.contains(DefinitionBits::ANONYMOUS) {
+            return (DeleteReason::No, Vec::new());
+        }
         let mut notes = Vec::new();
         if self.ast.decls.get(f).has(DeclFlags::IMPLICIT)
             && matches!(k, K::CopyCtor | K::CopyAssign)
@@ -803,12 +806,7 @@ impl Sema<'_, '_> {
                     .arg(w.head())
                     .arg(self.decl_arg(class))
                     .arg(if kind == 4 { 2u8 } else { 1u8 })
-                    // An anonymous struct is named by its type, as clang does.
-                    .arg(if self.is_anonymous_member(f) {
-                        self.ty_arg(self.ast.decls.get(f).ty().unwrap_or(QualType::ERROR))
-                    } else {
-                        self.decl_arg(f)
-                    }),
+                    .arg(self.decl_arg(f)),
                 Subobject::Base(b) => self
                     .diag(DiagId::note_deleted_subobject, b.loc)
                     .arg(w.head())

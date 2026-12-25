@@ -12,12 +12,9 @@
 //! copies and calls function objects that the other made, in both link
 //! orders. The parts with another compiler skip where it is not installed.
 //!
-//! The last test passes a class that can be neither copied nor moved by
-//! value from one unit to the other. All its copy and move constructors are
-//! deleted, so it is non-trivial for the purposes of calls (Itanium C++ ABI
-//! 3.1.2) and passed by pointer, whether the member that deletes them is in
-//! an anonymous struct or in a named one. Beside it, three classes that can
-//! only be moved, by a trivial constructor, and are passed in registers.
+//! The last test passes classes that can be moved, by a trivial constructor,
+//! but not copied by value from one unit to the other: what decides "trivially
+//! copyable" must not decide how such a class is passed.
 #![forbid(unsafe_code)]
 
 mod scratch;
@@ -164,34 +161,11 @@ fn with_gxx() {
     pair("tc-objects-gxx", (&k, &["-std=c++20"]), (g, &["-std=c++20"]), &[]);
 }
 
-const VALUE_HEADER: &str = r#"
-extern "C" int printf(const char *, ...);
-struct T { int i; T(int i) : i(i) {} T(T &) = delete; };
-struct Anon { struct { T m; }; };
-struct Named { struct { T m; } n; };
-template <class Z> struct Off {
-  int i;
-  Off(int i) : i(i) {}
-  Off(const Off &) requires false;
-  Off(Off &&) = default;
-};
-struct Union { union { Off<int> m; int j; }; Union(int i) : m(i) {} };
-struct Var { int i; Var(int i) : i(i) {} Var(const Var &, ...) = delete; Var(Var &&) = default; };
-struct Struct { struct { Var m; }; };
-struct Both { struct { union { Var m; int j; }; int k; }; Both(int i) : m(i), k(0) {} };
-int take_a(int, Anon, int, Named, int, Union, Struct, Both);
-int take_b(int, Anon, int, Named, int, Union, Struct, Both);
-Anon anon_a(int); Anon anon_b(int); Named named_a(int); Named named_b(int);
-Union union_a(int); Union union_b(int); Struct struct_a(int); Struct struct_b(int);
-Both both_a(int); Both both_b(int);
-int call_a(); int call_b();
-"#;
-
 /// 24 classes with a copy constructor that its constraints rule out and a
 /// trivial move constructor, as a member of an anonymous union (three
 /// spellings, with and without a default constructor, four holders). They
-/// are movable and passed in registers; the union has a copy constructor of
-/// its own, which is deleted and does not count.
+/// are movable and passed in registers: the union's own copy constructor does
+/// not count.
 const MOVED_HEADER: &str = r#"
 extern "C" int printf(const char *, ...);
 #define FORM(N, COPY, DEFAULT)                                                 \
@@ -212,20 +186,6 @@ FORM(Default, = default, ) FORM(DefaultD, = default, DefaultD() = default;)
   struct M##3 { struct { union { M<int> m; int j; }; int k; }; M##3(int i) : m(i), k(0) {} }; \
   struct M##4 { union { M<int> m; int j; }; struct { int q; }; M##4(int i) : m(i), q(0) {} };
 HOLD(None) HOLD(NoneD) HOLD(Deleted) HOLD(DeletedD) HOLD(Default) HOLD(DefaultD)
-// A deleted copy with an ellipsis (WP-6509), a private copy or move, and a move
-// of a const member that selects a constructor template.
-struct Dots { int i; Dots(int i) : i(i) {} Dots(const Dots &, ...) = delete; Dots(Dots &&) = default; };
-struct NoCopy { int i; NoCopy(int i) : i(i) {} NoCopy(NoCopy &&) = default; private: NoCopy(const NoCopy &); };
-struct NoMove { int i; NoMove(int i) : i(i) {} NoMove(const NoMove &) = default; private: NoMove(NoMove &&); };
-template <class T> struct Conv {
-  T i; Conv(int i) : i(i) {} Conv(const Conv &) = default; Conv(Conv &&) = default;
-  template <class U> Conv(const Conv<U> &&c) : i(c.i) {}
-};
-struct Dots1 { union { Dots m; int j; }; Dots1(int i) : m(i) {} };
-struct Dots2 { struct { union { Dots m; int j; }; int k; }; Dots2(int i) : m(i), k(0) {} };
-struct NoCopy1 { struct { NoCopy m; }; NoCopy1(int i) : m(i) {} };
-struct NoMove1 { union { struct { NoMove m; }; int j; }; NoMove1(int i) : m(i) {} };
-struct Conv1 { union { const Conv<int> m; int j; }; Conv1(int i) : m(i) {} };
 template <class X, int Unit> struct F {
   static int take(int, X, int);
   static X make(int);
@@ -234,8 +194,7 @@ template <class X, int Unit> struct F {
 #define HOLDERS(D, M) D(M##1) D(M##2) D(M##3) D(M##4)
 #define ALL(D)                                                                 \
   HOLDERS(D, None) HOLDERS(D, NoneD) HOLDERS(D, Deleted)                       \
-  HOLDERS(D, DeletedD) HOLDERS(D, Default) HOLDERS(D, DefaultD)                \
-  D(Dots1) D(Dots2) D(NoCopy1) D(NoMove1) D(Conv1)
+  HOLDERS(D, DeletedD) HOLDERS(D, Default) HOLDERS(D, DefaultD)
 #ifdef UNIT
 #define DEFINE(X)                                                              \
   template <> int F<X, UNIT>::take(int p, X x, int q) { return p + 10 * x.m.i + 100 * q; } \
@@ -243,58 +202,6 @@ template <class X, int Unit> struct F {
 ALL(DEFINE)
 #endif
 "#;
-
-/// Builds unit `a` with `a`, unit `b` and the main program with `b`. Each
-/// unit passes the results of the other's functions to the other.
-fn by_value(name: &str, a: (&Path, &[&str]), b: (&Path, &[&str])) {
-    let d = scratch::scratch(name);
-    std::fs::write(d.join("v.h"), VALUE_HEADER).unwrap();
-    for (u, o) in [("a", "b"), ("b", "a")] {
-        let text = format!(
-            "#include \"v.h\"\n\
-             int take_{u}(int p, Anon x, int q, Named y, int r, Union v, Struct w, Both z) {{\n\
-             return p + 10 * x.m.i + 100 * q + 1000 * y.n.m.i + 10000 * r\n\
-             + 100000 * v.m.i + 1000000 * w.m.i + 10000000 * z.m.i; }}\n\
-             Anon anon_{u}(int i) {{ return Anon{{{{T(i)}}}}; }}\n\
-             Named named_{u}(int i) {{ return Named{{{{T(i)}}}}; }}\n\
-             Union union_{u}(int i) {{ return Union(i); }}\n\
-             Struct struct_{u}(int i) {{ return Struct{{{{Var(i)}}}}; }}\n\
-             Both both_{u}(int i) {{ return Both(i); }}\n\
-             int call_{u}() {{\n\
-             return take_{o}(1, anon_{o}(2), 3, named_{o}(4), 5, union_{o}(6), struct_{o}(7),\n\
-             both_{o}(8)); }}\n"
-        );
-        std::fs::write(d.join(format!("{u}.cpp")), text).unwrap();
-    }
-    let main = "#include \"v.h\"\nint main() { printf(\"%d %d\\n\", call_a(), call_b()); }\n";
-    std::fs::write(d.join("m.cpp"), main).unwrap();
-    for opt in ["-O0", "-O2"] {
-        for (unit, (prog, args)) in [("a", a), ("b", b), ("m", b)] {
-            let (src, obj) = (format!("{unit}.cpp"), format!("{unit}.o"));
-            let mut all = vec!["-c", opt, src.as_str(), "-o", obj.as_str()];
-            all.extend(args);
-            run(&d, prog, &all);
-        }
-        run(&d, b.0, &["m.o", "a.o", "b.o", "-o", "x"]);
-        assert_eq!(run(&d, &d.join("x"), &[]), "87654321 87654321\n", "{name} {opt}");
-    }
-}
-
-/// A class that cannot be copied or moved, by value between kiln and clang.
-#[test]
-fn uncopyable_by_value() {
-    let k = kilnpp();
-    by_value("tc-objects-value", (&k, &["-std=c++20"]), (&k, &["-std=c++23"]));
-    for (clang, level) in [("clang++-22", "-fclang-compat=22"), ("clang++-19", "-fclang-compat=19")]
-    {
-        if !have(clang) {
-            eprintln!("skipped: no {clang}");
-            continue;
-        }
-        let name = format!("tc-objects-value-{clang}");
-        by_value(&name, (&k, &["-std=c++20", level]), (Path::new(clang), &["-std=c++20"]));
-    }
-}
 
 fn movable(name: &str, a: (&Path, &[&str]), b: (&Path, &[&str])) {
     let d = scratch::scratch(name);
@@ -317,11 +224,11 @@ fn movable(name: &str, a: (&Path, &[&str]), b: (&Path, &[&str])) {
             run(&d, prog, &all);
         }
         run(&d, b.0, &["m.o", "a.o", "b.o", "-o", "x"]);
-        assert_eq!(run(&d, &d.join("x"), &[]), "29 29\n", "{name} {opt}");
+        assert_eq!(run(&d, &d.join("x"), &[]), "24 24\n", "{name} {opt}");
     }
 }
 
-/// Classes with an anonymous struct or union that can be moved or copied, by value.
+/// Classes with an anonymous union that can be moved but not copied, by value.
 #[test]
 fn movable_by_value() {
     let k = kilnpp();

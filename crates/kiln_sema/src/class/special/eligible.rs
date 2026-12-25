@@ -20,8 +20,10 @@
 use kiln_ast::DeclId;
 use kiln_ast::decl::{DeclKind, Defaulted, DefinitionBits};
 use kiln_ast::names::{DeclName, OverloadedOperator};
+use kiln_ast::types::Quals;
 
 use super::SpecialKind;
+use super::deletion::Selected;
 use crate::Sema;
 
 /// The eligible special members of one kind of a class.
@@ -171,10 +173,62 @@ impl Sema<'_, '_> {
                 let loc = self.ast.decls.get(m).loc();
                 self.check_function_constraints(m, loc).is_none_or(|s| self.sat_ok(s))
             });
-        if user != clang {
+        if user != clang && !(clang && self.anonymous_misses_call(d, true, true)) {
             return clang;
         }
         self.copyable_by_wording(d)
+    }
+
+    /// Whether an anonymous struct in class `d`, at any depth, or an anonymous
+    /// union in one, holds an object for which some copy or move member finds
+    /// no function to call. clang counts such a member as not trivial; the
+    /// bits of an anonymous struct count it as trivial (WP-6566), so they do
+    /// not say what clang answers. `inside`: `d` is, or may be, a member of an
+    /// anonymous struct. `moves`: also move members; those of the class of a
+    /// base or named member are deleted then, and its copy members are called.
+    fn anonymous_misses_call(&mut self, d: DeclId, inside: bool, moves: bool) -> bool {
+        let checked =
+            self.defn_bits(d).contains(DefinitionBits::ANONYMOUS) && (inside || !self.is_union(d));
+        let bases: Vec<DeclId> = self
+            .ast
+            .decls
+            .bases(d, &self.ast.lists)
+            .filter_map(|b| self.base_class(b))
+            .map(|c| self.class_def(c))
+            .collect();
+        if bases.into_iter().any(|c| self.anonymous_misses_call(c, false, false)) {
+            return true;
+        }
+        self.special_fields(d).into_iter().any(|f| {
+            let Some(t) = self.ast.decls.get(f).ty() else { return false };
+            if self.ast.types.is_reference(t) {
+                return false;
+            }
+            let elem = self.base_element(t);
+            let Some(c) = self.element_class(elem) else { return false };
+            let member = self.is_anonymous_member(f);
+            if checked && !member {
+                let q = self.ast.types.effective_quals(elem) & Quals::CV;
+                let mutable = self.field_is_mutable(f);
+                let missing = COPY_KINDS.into_iter().any(|k| {
+                    let copy = matches!(k, SpecialKind::CopyCtor | SpecialKind::CopyAssign);
+                    // As `subobject_call_trivial`, no overload resolution.
+                    if !copy && !moves || copy && q == Quals::CONST && self.has_trivial(c, k) {
+                        return false;
+                    }
+                    let rhs = if copy && !mutable { q | Quals::CONST } else { q };
+                    let lhs = if k.is_assign() { q } else { Quals::NONE };
+                    let sel =
+                        self.with_field_selection_place(f, |s| s.select_special(c, k, rhs, lhs));
+                    matches!(sel, Selected::Missing)
+                });
+                if missing {
+                    return true;
+                }
+            }
+            let c = self.class_def(c);
+            self.anonymous_misses_call(c, checked, moves && member)
+        })
     }
 
     /// Whether class `d`, or the class of a base or member at any depth, has
@@ -247,8 +301,9 @@ impl Sema<'_, '_> {
             .filter(|&(m, k)| COPY_KINDS.contains(&k) && self.is_eligible_special(m))
             .collect();
         // An implicit copy or move member of a union is trivial or deleted
-        // ([class.union.general]/4).
-        let union = self.is_union(d);
+        // ([class.union.general]/4). Those of an anonymous union are never
+        // deleted (WP-6566) and count as they are.
+        let union = self.is_union(d) && !self.defn_bits(d).contains(DefinitionBits::ANONYMOUS);
         let mut any = false;
         for (m, k) in own {
             let spec = self.fn_spec(m);
