@@ -1794,10 +1794,11 @@ There is no warning. `Args::argv` does not have these options, so nothing
 else depends on them: precompiled headers, modules and the exact path
 are reused between commands that differ only in them, their
 `clang-context-hash` is the same, and a `-MJ` fragment, which names kiln as
-its program, leaves them out, and GCC's own spellings of honoured ones too
-(`-falign-functions=<n>:<m>`, `-malign-functions=`, `-flifetime-dse`,
-`-fstack-reuse=`). The run script of a crash report has the
-command as it was written.
+its program, leaves them out. It leaves out `-flifetime-dse` and
+`-fstack-reuse=` too, and writes `-falign-functions=<n>:<m>` and
+`-malign-functions=<n>` as the `-falign-functions=<bytes>` that they mean (the
+latter only when the command has no `-falign-functions=`, which beats it). The
+run script of a crash report has the command as it was written.
 
 `Args::parse_command` parses a command in an environment and a directory
 other than the process's, which a bare `g++` needs.

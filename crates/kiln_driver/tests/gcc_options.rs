@@ -1355,26 +1355,39 @@ fn an_importer_aligns_functions() {
 }
 
 /// A `-MJ` fragment names kiln as its program, which does not know them. An
-/// option that kiln has for every program stays.
+/// alignment of functions it does know, in clang's spelling.
 #[test]
-fn a_fragment_leaves_them_out() {
+fn a_fragment_has_what_kiln_knows() {
     let host = host("gcc-options-mj");
-    let fragments = [
-        &["-fno-lifetime-dse", "-fstack-reuse=none", "--param", "inline-unit-growth=40"][..],
-        &[],
-        &["-malign-functions=6"],
-        &["-falign-functions=64"],
-    ]
-    .map(|w| {
-        let fragment = text(&host.root.join("fragment.json"));
-        let (code, err) = host.check(&host.gxx, &[w, &["-MJ", &*fragment]].concat());
+    let fragment = |words: &[&str]| {
+        let path = text(&host.root.join("fragment.json"));
+        let (code, err) = host.check(&host.gxx, &[words, &["-MJ", &*path]].concat());
         assert_eq!(code, 0, "{err}");
-        fs::read_to_string(fragment).unwrap()
-    });
-    assert_eq!(fragments[0], fragments[1]);
-    assert_eq!(fragments[0], fragments[2]);
-    assert!(fragments[0].contains("-fsyntax-only"), "{}", fragments[0]);
-    assert!(fragments[3].contains(r#""-falign-functions=64""#), "{}", fragments[3]);
+        fs::read_to_string(path).unwrap()
+    };
+    let plain = fragment(&[]);
+    assert!(plain.contains("-fsyntax-only"), "{plain}");
+    let left_out = ["-fno-lifetime-dse", "-fstack-reuse=none", "--param", "inline-unit-growth=40"];
+    assert_eq!(fragment(&left_out), plain);
+    for (words, written) in [
+        (&["-falign-functions=64"][..], &["-falign-functions=64"][..]),
+        (&["-falign-functions=64:32"], &["-falign-functions=64"]),
+        (&["-malign-functions=6"], &["-falign-functions=64"]),
+        // The last one wins.
+        (
+            &["-falign-functions=16", "-falign-functions=64:32:8"],
+            &["-falign-functions=16", "-falign-functions=64"],
+        ),
+        // `-falign-functions=` beats the other in either order.
+        (&["-falign-functions=16", "-malign-functions=6"], &["-falign-functions=16"]),
+        (&["-malign-functions=6", "-falign-functions=16:8"], &["-falign-functions=16"]),
+    ] {
+        assert_eq!(fragment(words), fragment(written), "{words:?}");
+        for word in written {
+            assert!(fragment(words).contains(&format!("\"{word}\"")), "{words:?}");
+        }
+        assert_ne!(fragment(words), plain);
+    }
 }
 
 /// `scripts/gen-gcc-options.py --check` compares a table with compilers. Of
