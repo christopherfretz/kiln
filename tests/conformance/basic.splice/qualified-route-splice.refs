@@ -3,9 +3,9 @@
 11:38-11:39  using-directive  'd' -> d@7:11 q=::11:36 in=using-directive@11:20 routes=qual(::->d@7:11)
 13:22-13:28  nns  'legacy' -> legacy@11:11 op=^^ in=r@13:16 routes=ord(::->legacy@11:11)
 14:19-14:25  nns  'legacy' -> legacy@11:11 op=^^ in=static_assert@14:1 routes=ord(::->legacy@11:11)
-14:29-14:30  expr  'f' -> d::f@8:15 q=specifier:14:15 in=static_assert@14:1 udir=d@11:20 routes=qual(legacy@11:11,steps=udir:d@11:20->d::f@8:15),qual(legacy@11:11,steps=udir:d@11:20->d::f@9:16)
+14:29-14:30  expr  'f' -> d::f@8:15 q=specifier:14:15 in=static_assert@14:1 udir=d@11:20 routes=qual(legacy@11:11,steps=udir:d@11:20->d::f@8:15),qual(legacy@11:11,steps=udir:d@11:20->d::f@9:16) cand=ord(d::f@8:15,d::f@9:16)
 15:17-15:18  expr  'r' -> r@13:16 in=static_assert@15:1 routes=ord(::->r@13:16)
-15:22-15:23  expr  'f' -> d::f@9:16 q=specifier:15:15 in=static_assert@15:1 udir=d@11:20 routes=qual(legacy@11:11,steps=udir:d@11:20->d::f@8:15),qual(legacy@11:11,steps=udir:d@11:20->d::f@9:16)
+15:22-15:23  expr  'f' -> d::f@9:16 q=specifier:15:15 in=static_assert@15:1 udir=d@11:20 routes=qual(legacy@11:11,steps=udir:d@11:20->d::f@8:15),qual(legacy@11:11,steps=udir:d@11:20->d::f@9:16) cand=ord(d::f@8:15,d::f@9:16)
 17:19-17:24  type  'Class' -> Class@16:8 op=^^ in=static_assert@17:1 routes=ord(::->Class@16:8)
 17:28-17:29  expr  'v' -> Class::v@16:37 q=specifier:17:15 in=static_assert@17:1 routes=member(Class@16:8->Class::v@16:37)
 token-less  15:31  builtin-conversion -> (builtin) in=static_assert@15:1 how=builtin

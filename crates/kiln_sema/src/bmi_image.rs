@@ -319,10 +319,57 @@ use locs::{FileRec, LocTable, SlocRec};
 /// of a bare missing place in its key's account (spec/ast.md §18.14.12). An
 /// older image can hold such a key with an account of zero, which is malformed
 /// here: its source capsule is replayed instead.
-/// Version 267 (WP-5560) carries the entries of `^^` operands and their
-/// marks (`reflect_operands`, after `dtor_companions`) in `refs`. An older
+/// Version 263 (WP-5763) carries the candidates each resolved call and
+/// operator had (`AdlSetRec::found`, `cand_rows`, `token_less_cand_rows`) in
+/// `refs`: an older image has none, which would read as "not recorded".
+/// Version 264 (WP-5819) has the layout of version 263. In it, a choice made by
+/// a completion that no type names (`++p`, `p[1]`) has a place, so the bare
+/// missing place of a key is a defect. An older image can hold such a key for
+/// valid code, which the self-check of a dump rejects: its source capsule is
+/// replayed instead.
+/// Version 273 requires the constraint region of a lambda's own
+/// requires-clause (WP-5645, WP-5685). In an older image the clause is part of
+/// the declaration around the lambda, whose names would read as covered while
+/// the lambda's satisfaction key is open (`spec/ast.md` §18.19).
+/// Version 276 (WP-6087) keeps the layout. `T{y}` with a prvalue `y` of the
+/// class is a marked cast over `y` (`ExprFlags::ELIDED_LIST`); an older image
+/// holds `y` alone, which matches and mangles as `y`.
+/// Version 277 (WP-5674) has the layout of version 276. Types, constants
+/// and bodies of an older image can hold the bound 1 for a static data
+/// member template declared as an array of unknown bound and used before
+/// its definition; the definition's bound is stored now.
+/// Version 283 (WP-5792) has the layout of version 277 and requires the
+/// written qualifier of a destructor name (`x.N::B::~B()`) and the lookup of
+/// a member access's qualifier in the object's class at the instantiation:
+/// stored patterns, bodies and values of an older image can name what the
+/// definition found.
+/// Version 284 (WP-5906) carries the alignment an `alignof` keeps
+/// (`ExprArena::fix_alignof`), one more word in each `sizeof` and `alignof`
+/// record. Values, class layouts and template arguments of an older image can
+/// come from the size 0 of an array whose element was completed later, from
+/// the alignment 1 of an array of unknown bound, or from an atomic type laid
+/// out before its class.
+/// Version 285 (WP-5944) has the layout of version 284. An older image can
+/// hold a wrong value for an enumerator whose value names its own
+/// enumeration in an instantiation, and what was computed from it.
+/// Version 286 (WP-5691) records the class heads that out-of-class member
+/// declarations repeat (`RegionPart::Enclosing*`) and the constraints of
+/// abbreviated function templates (`RegionPart::AbbreviatedConstraint`) as
+/// region spans in `refs`. An older image would answer that a class head
+/// has no copies.
+/// Version 287 (WP-6214) carries the completed constraint checks that were
+/// found to select nothing without a token and have no key here: they were
+/// trivial, or their key is left out (`judged_checks`, after
+/// `key_fail_regions`) in `refs`.
+/// Version 288 (WP-5689) carries which `Type` entries name the tag of an
+/// elaborated-type-specifier (`elaborated_tags`, after `dtor_companions`) in
+/// `refs`.
+/// Version 289 (WP-6249) carries the failed requirements that a key's
+/// skipped places stand behind (§18.14.15).
+/// Version 290 (WP-5560) carries the entries of `^^` operands and their
+/// marks (`reflect_operands`, after `pseudo_dtors`) in `refs`. An older
 /// image has neither: its importer would read a name after `^^` as absent.
-pub const IMAGE_VERSION: u32 = 267;
+pub const IMAGE_VERSION: u32 = 290;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
@@ -5983,9 +6030,17 @@ impl Writer<'_, '_, '_> {
             .deferred_default_uses
             .iter()
             .filter_map(|(&e, uses)| {
-                (!uses.is_empty())
-                    .then(|| self.expr_word(e).ok().map(|ix| (ix, uses.clone())))
-                    .flatten()
+                // Without the parameter or field that marks uses a dependent
+                // cast left (`Sema::instantiating_default`): the importer's
+                // first use outside a template definition makes them.
+                let uses: Vec<_> = uses
+                    .iter()
+                    .filter(|&&(d, _)| {
+                        !matches!(self.s.kind_of(d), DeclKind::ParmVar | DeclKind::Field)
+                    })
+                    .copied()
+                    .collect();
+                (!uses.is_empty()).then(|| self.expr_word(e).ok().map(|ix| (ix, uses))).flatten()
             })
             .collect();
         entries.sort_unstable_by_key(|&(ix, _)| ix);
@@ -8710,6 +8765,9 @@ mod tests {
         assert!(!img.gated.is_empty());
         let bytes = encode(&img);
         assert_eq!(decode(&bytes), Ok(img));
+        // Version 225, without the candidates of successful calls (WP-5763).
+        let old = [&225u32.to_le_bytes()[..], &bytes[4..]].concat();
+        assert_eq!(decode(&old), bad("unsupported version"));
     }
 
     #[test]

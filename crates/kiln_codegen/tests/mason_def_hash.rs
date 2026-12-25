@@ -601,6 +601,11 @@ const GOLDEN_CASES: &[(&str, &str)] = &[
         "int f(int a) { int r; asm volatile(\"mov %0, %1\" : \"=r\"(r) : \"r\"(a) : \"memory\"); return r; }",
     ),
     ("construct", "S f() { return S(); }"),
+    // `kiln-odr-3` (WP-6087): the braces of `T{y}` that is `y` itself.
+    (
+        "braced element of the class",
+        "struct BC { int n; BC(int); BC(const BC &); }; int f() { return BC{BC{2}}.n; }",
+    ),
     ("init list", "int f() { int a[3] = {1}; int b[2]{1, 2}; return a[2] + b[0]; }"),
     ("new and delete", "void f(int n) { int *p = new int[n]{1, 2}; delete[] p; delete new S; }"),
     ("throw", "void f(int a) { if (a) throw a; throw; }"),
@@ -624,7 +629,7 @@ fn golden_path() -> PathBuf {
 }
 
 const GOLDEN_HEADER: &str = "\
-# The definition hash's golden digests (kiln_abi::odr_def, scheme kiln-odr-2).
+# The definition hash's golden digests (kiln_abi::odr_def, scheme kiln-odr-3).
 # BUMP RULE (mortar O-11): a changed digest here means the serialization
 # changed; bump ODR_DEF_SCHEME in crates/kiln_abi/src/odr_def/mod.rs (and
 # spec/abi.md \"Definition hash\"), then regenerate with KILN_BLESS=1.
@@ -1862,6 +1867,22 @@ fn odr2_must_equal() {
     ];
     for (a, b) in equal {
         assert_eq!(digest_in(a, "f"), digest_in(b, "f"), "{a}");
+    }
+}
+
+/// `kiln-odr-3` (WP-6087): bodies that differ in the braces around an
+/// element of the class have different tokens ([basic.def.odr]/15) and
+/// different digests.
+#[test]
+fn odr3_braces_of_an_element_move_the_digest() {
+    let class = "struct C { int n; C(int); C(const C &); C(C &&); ~C(); };\n";
+    let f = |e: &str| digest_in(&format!("{class}inline int f() {{ return {e}.n; }}"), "f");
+    let forms = ["C{C{2}}", "C(C{2})", "C{2}", "C{C{C{2}}}"];
+    for (i, a) in forms.iter().enumerate() {
+        assert!(!f(a).partial, "{a}");
+        for b in &forms[i + 1..] {
+            assert_ne!(f(a).hash, f(b).hash, "{a} and {b}: one digest");
+        }
     }
 }
 

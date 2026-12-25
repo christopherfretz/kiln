@@ -844,6 +844,10 @@ fn an_attempt_that_fails_on_an_operand_commits_its_key() {
         let withheld = WITHHELD.contains(&position);
         for (class, operand, control, attempt, unsatisfied) in FAILING_OPERANDS {
             let certified = if constraint { unsatisfied } else { attempt };
+            // WP-5645's walk over the members of a class certifies none in a
+            // unit with a reflection (WP-6098), and no class with a
+            // using-declaration in any unit (WP-6450).
+            let walked = constraint && matches!(class, "Ty" | "Zu");
             let control = if constraint { control.trim_start_matches('&') } else { control };
             let failed = |e: &str| {
                 let src = format!("{FAILING_CLASSES}\n{pattern}\n{rest}\n")
@@ -883,7 +887,7 @@ fn an_attempt_that_fails_on_an_operand_commits_its_key() {
                 // A template-id that fails before a lookup has no miss.
                 got.is_empty() && (lost || operand.contains("<T>"))
             } else {
-                got.len() == 1 && got[0].0 == certified && !lost
+                got.len() == 1 && got[0].0 == (certified && !walked) && !lost
             };
             if !as_wanted || !errors.is_empty() || !as_control {
                 writeln!(wrong, "{position}, {class}, {operand}: {got:?} {lost} {errors:?}")

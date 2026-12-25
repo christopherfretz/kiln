@@ -149,11 +149,11 @@ using go2 = GO2<char>;
 // selection bit or mark of the member's class where the member is used;
 // GI1s (an out-of-line member definition whose owner, a partial
 // specialization, a missed argument chose) sets the bit of the partial's
-// primary template, read where `GR1<char, Meta>` is completed. GI3s stays a
-// known limit (WP-5143): its owner is a non-template class named through a
-// missed base choice, and only the class that receives the member in this
-// world is charged, so it is still certified where `SN<long>::type` is
-// `Other`.
+// primary template, read where `GR1<char, Meta>` is completed. GI3s has a
+// non-template class named through a missed base choice as the owner, and
+// only the class that receives the member in this world is charged (the
+// known limit WP-5143); its concept counts what it reads of the class
+// (WP-5645), so GI3s charges in both worlds too.
 template <class X> struct GE1 { static constexpr bool val = false; };
 using ge1m = GE1<Meta>;
 template <> struct GE1<SN<long>::type> { static constexpr bool val = true; };

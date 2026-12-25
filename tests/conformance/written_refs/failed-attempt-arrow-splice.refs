@@ -34,7 +34,7 @@
 26:61-26:65  expr  'size' -> S::size@17:16 q=26:58 op=^^ in=sp@26:25
 26:52-26:54  operator  '->' -> (dependent) in=sp@26:25 search=operator->:per-instantiation(member)
 28:25-28:26  type  'Z' -> Z@18:8 in=static_assert@28:1 routes=ord(::->Z@18:8)
-28:22-28:24  expr  'sp' -> sp<Z *>@27:25 found=sp@27:25 in=static_assert@28:1 adl-ns= routes=ord(::->sp@27:25)
+28:22-28:24  expr  'sp' -> sp<Z *>@27:25 found=sp@27:25 in=static_assert@28:1 adl-ns= routes=ord(::->sp@27:25) cand=ord(sp@26:25,sp@27:25)+adl()
 32:30-32:31  type  'T' -> T@32:17 in=St@32:27
 32:52-32:53  type  'T' -> T@32:17 in=St@32:27
 32:49-32:51  expr  'dv' -> (dependent) in=St@32:27 held def=1+adl
@@ -100,7 +100,8 @@ keys  key=partial:Tw@24:27<Z *, void> root[1]=failed
 keys  key=sat:SpSat@36:28<Z *> rows=1 unaccounted=2 unsatisfied cert=0
 keys  key=sat:SpSat@36:28<Z *> skipped=1 unrecorded=0 text-only=0 through=0
 keys  key=sat:SpSat@36:28<Z *> skipped-reason=unknown:1
-keys  key=sat:SpSat@36:28<Z *> skipped-at=36:54 reason=unknown
+keys  key=sat:SpSat@36:28<Z *> skipped-after=36:47#1
+keys  key=sat:SpSat@36:28<Z *> skipped-at=36:54 reason=unknown after=36:47#1
 keys  key=sat:SpSat@36:28<Z *> place=written:concept@37:16
 keys  key=sat:SpSat@36:28<Z *> made=spec:36:47-36:49 expr 'dv' -> dv<Z *>@15:22 found=dv@15:22 spec=SpSat@36:28 adl-ns= routes=ord(::->dv@15:22)
 keys  key=sat:SpSat@36:28<Z *> root[0]=requires { }

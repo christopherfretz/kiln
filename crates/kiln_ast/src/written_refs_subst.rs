@@ -10,6 +10,9 @@
 //! (`kiln_sema::written_keys`); this module is the storage, the read API,
 //! the dump and the memory row.
 
+#[path = "written_refs_subst_trivial.rs"]
+mod trivial;
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 
@@ -18,18 +21,18 @@ use kiln_source::{FileId, Loc, SourceManager};
 
 use super::attempts::AttemptClosures;
 use super::{
-    AdlSet, AttemptOwner, CallerEvent, DeduceRegion, DeduceRegions, DeductionExtra, DeductionInput,
-    DeductionInputId, DeductionParamInput, DeductionParamKind, DeductionStep, DelegationRole,
-    DiscardMarks, DiscardTrial, DiscardTrialId, InstReach, OuterBoundEntry, PatternNode,
-    PlaceIncomplete, REF_BUILTIN, REF_DEPENDENT, REF_UNRESOLVED, ROUTES_COMPLETE, RefMark, RefRole,
-    RegionPart, RegionSpan, RootSlot, RootTag, Route, RouteState, SPEC_BUILTIN, SPEC_DEAD,
-    SUBST_DEPENDENT, SUBST_EXPANDED, SUBST_UNACCOUNTED_MAX, SelectionPlace, SmallIds,
-    SpecUnkeyedKind, SubstAccountCommit, SubstDelegation, SubstFail, SubstIdentity, SubstKey,
-    SubstKeyId, SubstKind, SubstOutcome, SubstRef, TOKEN_LESS_DEAD, TokenLessRole, Unrecorded,
-    WrittenRef, WrittenRefId, WrittenRefs, dump_adl, dump_names, dump_position, dump_rewrite_flags,
-    dump_udir,
+    AdlSet, AttemptOwner, CallCandidates, CallerEvent, DeduceRegion, DeduceRegions, DeductionExtra,
+    DeductionInput, DeductionInputId, DeductionParamInput, DeductionParamKind, DeductionStep,
+    DelegationRole, DiscardMarks, DiscardTrial, DiscardTrialId, InstReach, OuterBoundEntry,
+    PatternNode, PlaceIncomplete, QualLink, REF_BUILTIN, REF_DEPENDENT, REF_MEMBER, REF_UNRESOLVED,
+    ROUTES_COMPLETE, RefLookup, RefMark, RefRole, RegionPart, RegionSpan, RootSlot, RootTag, Route,
+    RouteState, SPEC_BUILTIN, SPEC_DEAD, SUBST_DEPENDENT, SUBST_EXPANDED, SUBST_UNACCOUNTED_MAX,
+    SelectionPlace, SmallIds, SpecRef, SpecUnkeyedKind, SubstAccountCommit, SubstDelegation,
+    SubstFail, SubstIdentity, SubstKey, SubstKeyId, SubstKind, SubstOutcome, SubstRef,
+    TOKEN_LESS_DEAD, TokenLessRole, Unrecorded, WrittenRef, WrittenRefId, WrittenRefs, dump_adl,
+    dump_names, dump_position, dump_rewrite_flags, dump_udir,
 };
-use crate::decl::DeclKind;
+use crate::decl::{DeclFlags, DeclKind};
 use crate::ids::{ArgListId, DeclId, ExprId};
 use crate::mem::MemRow;
 use crate::names::DeclName;
@@ -470,17 +473,27 @@ impl WrittenRefs {
         &self.entries[lo..hi]
     }
 
-    /// Whether `decl` has a recorded region table (even if empty).
+    /// Whether `decl` has a recorded region table (even if empty). A table
+    /// that holds only the class heads it repeats (§18.19) is none: it says
+    /// nothing about the declaration's own parts.
     #[inline]
     pub fn has_subst_region(&self, decl: DeclId) -> bool {
-        self.subst.regions.contains_key(&decl)
+        self.subst.regions.contains_key(&decl) && {
+            let spans = self.subst_region_spans(decl);
+            spans.is_empty() || spans.iter().any(|s| !s.part.is_enclosing())
+        }
     }
 
     /// Whether `decl` has at least one recorded region span belonging to
-    /// `kind`.
+    /// `kind`. `Constraint` spans alone are no region of a deduction: an
+    /// implicit declaration repeats only those (WP-5685), and a written
+    /// function template always has its `ReturnType` span.
     #[inline]
     pub fn has_subst_region_for(&self, decl: DeclId, kind: SubstKind) -> bool {
-        self.subst_region_spans(decl).iter().any(|s| s.part.belongs_to(kind))
+        self.subst_region_spans(decl).iter().any(|s| {
+            s.part.belongs_to(kind)
+                && (kind != SubstKind::Deduction || s.part != RegionPart::Constraint)
+        })
     }
 
     /// The parse-time region spans of written declaration `decl` (empty when
@@ -629,6 +642,183 @@ impl WrittenRefs {
             .filter(|s| s.part.belongs_to(kind))
             .chain(extra_defaults)
             .collect()
+    }
+
+    /// The spans of the region of committed key `id`, those that
+    /// redeclarations add included.
+    fn subst_key_spans(&self, ast: &crate::Ast, id: SubstKeyId) -> Vec<RegionSpan> {
+        self.subst_spans_of(ast, self.subst_region_decl(ast, id), self.subst_key(id).kind)
+    }
+
+    /// Whether `entry` is written in the region of committed key `id`,
+    /// dependent or not. [`Self::subst_region`] yields only the entries that
+    /// need an account (WP-6088).
+    pub fn subst_region_contains(
+        &self,
+        ast: &crate::Ast,
+        id: SubstKeyId,
+        entry: WrittenRefId,
+    ) -> bool {
+        self.subst_key_spans(ast, id).iter().any(|s| s.contains(entry))
+    }
+
+    /// Whether key `id` can have `row` on a name that the definition
+    /// resolved, or its failure point at `entry` (`row` is `None`). Such an
+    /// entry is not dependent, needs no account, and is not in
+    /// [`Self::subst_region`], but a substitution that looks the name up again
+    /// in the object's class of a member access has a row for it (spec/ast.md
+    /// §18.9.1, §18.14.11; WP-6088). The verifier and the reader of a carried
+    /// table both ask this, so that a table one accepts is not refused by the
+    /// other.
+    ///
+    /// The entry is `A` of `t.A::m`, or `N` or a `B` of `t.N::B::~B()`, and
+    /// the member is written in the same part of the key's region. A row that
+    /// was reached through an alias template-id ([`SUBST_EXPANDED`]) stands in
+    /// the alias's pattern, and a key with foreign rows or without a recorded
+    /// region has nothing to compare the place with: there the form decides.
+    /// The row names what a lookup of the same name can find
+    /// ([`Self::is_relooked_binding`]).
+    pub fn subst_resolved_entry_ok(
+        &self,
+        ast: &crate::Ast,
+        id: SubstKeyId,
+        entry: WrittenRefId,
+        row: Option<&SubstRef>,
+    ) -> bool {
+        if self.get(entry).flags & REF_DEPENDENT != 0 {
+            return false;
+        }
+        let expanded = |r: &SubstRef| r.flags & SUBST_EXPANDED != 0;
+        let elsewhere = match row {
+            Some(r) => expanded(r),
+            None => self.subst_rows(id).iter().any(|r| r.entry == entry && expanded(r)),
+        };
+        let placed = if elsewhere
+            || self.subst_foreign(id) != 0
+            || !self.has_subst_region_for(self.subst_region_decl(ast, id), self.subst_key(id).kind)
+        {
+            self.is_member_scope_name(entry, 0..self.entries.len())
+        } else {
+            self.subst_key_spans(ast, id).iter().any(|s| {
+                s.contains(entry) && self.is_member_scope_name(entry, s.lo as usize..s.hi as usize)
+            })
+        };
+        placed
+            && row.is_none_or(|r| {
+                self.is_relooked_binding(ast, r.entry, (r.entity, r.found), r.how, r.naming_class)
+            })
+    }
+
+    /// [`Self::subst_resolved_entry_ok`] for a row of a specialization, which
+    /// has no key and so no region: the form and what the row names decide.
+    pub fn spec_resolved_entry_ok(&self, ast: &crate::Ast, row: &SpecRef) -> bool {
+        self.get(row.entry).flags & REF_DEPENDENT == 0
+            && self.is_member_scope_name(row.entry, 0..self.entries.len())
+            && self.is_relooked_binding(
+                ast,
+                row.entry,
+                (row.entity, row.found),
+                row.how,
+                row.naming_class,
+            )
+    }
+
+    /// Whether `entry` is a component of the qualifier of a member access, or
+    /// belongs to a member's destructor name, of a member that is one of the
+    /// entries `within`.
+    pub(super) fn is_member_scope_name(
+        &self,
+        entry: WrittenRefId,
+        within: std::ops::Range<usize>,
+    ) -> bool {
+        let own_qualifier = self.get(entry).qualifier;
+        let of_member = |i: usize| {
+            let (m, member) = (WrittenRefId::from_index(i), &self.entries[i]);
+            let dtor = self.tilde(m).is_some();
+            if !dtor && member.flags & REF_MEMBER == 0 {
+                return false;
+            }
+            // The type-name before the `~` follows the same component as the
+            // one after it.
+            let after_component = matches!(member.qualifier.link(), QualLink::Entry(_));
+            if dtor && (m == entry || after_component && member.qualifier == own_qualifier) {
+                return true;
+            }
+            let mut link = member.qualifier;
+            // As deep as the recorder follows a qualifier.
+            (0..64).any(|_| match link.link() {
+                QualLink::Entry(q) => {
+                    link = self.get(q).qualifier;
+                    q == entry
+                }
+                _ => false,
+            })
+        };
+        let hi = within.end.min(self.entries.len());
+        let lo = within.start.min(hi);
+        // A name is written before the member it belongs to, close to it.
+        let at = entry.index().clamp(lo, hi);
+        (at..hi).chain(lo..at).any(of_member)
+    }
+
+    /// Whether a lookup of the name of `entry`, which the definition resolved,
+    /// can have found what a row says, `entity` through `found`: a declaration
+    /// of that name, and what the definition found only when the lookup was in
+    /// a class, because a name found again where the definition found it has no
+    /// row. The object's class is not in the row, so that the declaration is a
+    /// member of it is not checked.
+    fn is_relooked_binding(
+        &self,
+        ast: &crate::Ast,
+        entry: WrittenRefId,
+        (entity, found): (Option<DeclId>, Option<DeclId>),
+        how: RefLookup,
+        naming_class: Option<DeclId>,
+    ) -> bool {
+        let Some(entity) = entity else { return true };
+        let written = self.get(entry);
+        if written.entity == Some(entity) {
+            return how == RefLookup::Member || naming_class.is_some();
+        }
+        let name = |d: DeclId| ast.decls.get(d).name();
+        let same_name = |d: DeclId| {
+            [written.entity, written.found].into_iter().flatten().any(|w| name(w) == name(d))
+        };
+        same_name(entity) || found.is_some_and(same_name)
+    }
+
+    /// Whether every row and failure point of a key on an entry that the
+    /// definition resolved is on a name of a member access: what a table read
+    /// back can check by itself, before [`Self::check_resolved_rows`].
+    pub(super) fn resolved_rows_have_member_form(&self) -> bool {
+        let rows = self.subst.rows.iter().map(|r| r.entry);
+        let failures = self.subst.key_failures.values().filter_map(|f| f.entry);
+        rows.chain(failures).all(|e| {
+            self.get(e).flags & REF_DEPENDENT != 0
+                || self.is_member_scope_name(e, 0..self.entries.len())
+        })
+    }
+
+    /// Checks the rows and failure points on entries that the definition
+    /// resolved in a table read back beside `ast`, by the condition the
+    /// verifier uses ([`Self::subst_resolved_entry_ok`]).
+    pub(super) fn check_resolved_rows(&self, ast: &crate::Ast) -> Result<(), &'static str> {
+        let resolved = |e: WrittenRefId| self.get(e).flags & REF_DEPENDENT == 0;
+        for (id, _) in self.subst_keys() {
+            let mut rows = self.subst_rows(id).iter().filter(|r| resolved(r.entry));
+            if !rows.all(|r| self.subst_resolved_entry_ok(ast, id, r.entry, Some(r))) {
+                return Err("a keyed row of a resolved entry that its key cannot look up again");
+            }
+            if let Some(e) = self.subst_fail(id).and_then(|f| f.entry)
+                && resolved(e)
+                && !self.subst_resolved_entry_ok(ast, id, e, None)
+            {
+                return Err(
+                    "a failure point at a resolved entry that its key cannot look up again",
+                );
+            }
+        }
+        Ok(())
     }
 
     /// Records the `outer_bound` entries (with their enclosing class
@@ -982,23 +1172,114 @@ impl WrittenRefs {
     /// Fail-closed: if the target has no recorded region (e.g. imported from a
     /// keys-off prefix) or a relevant span contains an entry that needs an
     /// account or a template/concept reference that could itself delegate,
-    /// returns `false`.
+    /// returns `false`. So does a constraint that can make a selection with
+    /// no token (a range-based `for`, a conversion to `bool`, an
+    /// initialisation; [`trivial::constraints_can_select`]): it leaves no
+    /// region entry. The check of an implicit deduction guide is never
+    /// trivial ([`Self::checks_implicit_guide`]).
+    ///
+    /// What a constraint can select depends on what its types are at that
+    /// time. A completed check has its answer from when it was made
+    /// ([`Self::note_judged_check`]).
     pub fn is_delegation_trivial(&self, ast: &crate::Ast, d: SubstDelegation) -> bool {
+        if Self::checks_implicit_guide(ast, d) {
+            return false;
+        }
+        self.region_without_lookup(ast, d).is_some_and(|target| {
+            d.kind != SubstKind::Satisfaction
+                || self.is_judged_check(d)
+                || !trivial::constraints_can_select(ast, target, d, trivial::Named::Selects)
+        })
+    }
+
+    /// Records that the constraint check of `template` (a first
+    /// declaration) with the canonical `args` was completed, satisfied or
+    /// not, and can select nothing without a token
+    /// ([`Self::selects_without_token`]). It keeps that answer for every
+    /// later reader: a declaration that follows it (a default argument, a
+    /// reflection) had no part in it (§18.14.4, WP-6214). Noted for a check
+    /// that gave no key because it was provably trivial
+    /// ([`Self::is_delegation_trivial`]), and for one whose key a
+    /// declaration image could not carry, which the importer makes again:
+    /// an entry alone does not say that its check is trivial. Nothing when
+    /// keys are off.
+    pub fn note_judged_check(&mut self, template: DeclId, args: ArgListId) {
+        if self.subst_keys_on() {
+            let at = self.subst.judged_checks.len() as u32;
+            self.subst.judged_checks.entry((template, args)).or_insert(at);
+        }
+    }
+
+    /// Whether check `d` is one of [`Self::note_judged_check`].
+    pub fn is_judged_check(&self, d: SubstDelegation) -> bool {
+        d.kind == SubstKind::Satisfaction
+            && self.subst.judged_checks.contains_key(&(d.template, d.args))
+    }
+
+    /// Whether an entry of check `d`'s region needs an account or could
+    /// itself delegate, or no region is recorded: the check is not trivial
+    /// ([`Self::is_delegation_trivial`]), judged before or not.
+    pub fn check_names_something(&self, ast: &crate::Ast, d: SubstDelegation) -> bool {
+        self.region_without_lookup(ast, d).is_none()
+    }
+
+    /// The checks of [`Self::note_judged_check`], sorted (for snapshots
+    /// and declaration images).
+    pub fn judged_checks_sorted(&self) -> Vec<(DeclId, ArgListId)> {
+        let mut v: Vec<_> = self.subst.judged_checks.keys().copied().collect();
+        v.sort_unstable();
+        v
+    }
+
+    /// Whether check `d` can make a selection with no token that nothing
+    /// else can charge its key for (spec/ast.md §18.14.11): no region entry
+    /// stands for it, and one that fails leaves no row. For a constraint
+    /// that names nothing that needs an account; for one that also has such
+    /// a name, only a trait that completes a class made from a template
+    /// (`__is_empty(X<T>)`). Always for an abbreviated function template and
+    /// a generic lambda, whose clause is not judged.
+    pub fn selects_without_token(&self, ast: &crate::Ast, d: SubstDelegation) -> bool {
+        // A check judged before, here or in an imported module, keeps its answer.
+        if d.kind != SubstKind::Satisfaction || self.is_judged_check(d) {
+            return false;
+        }
+        if let Some(target) = self.region_without_lookup(ast, d) {
+            return trivial::constraints_can_select(ast, target, d, trivial::Named::Selects);
+        }
+        let target = Self::subst_written_decl(ast, d.template);
+        trivial::constraints_can_select(ast, target, d, trivial::Named::Read)
+    }
+
+    /// Whether `d` is the constraint check of an implicit deduction guide
+    /// ([over.match.class.deduct]/1). Such a check is never left out as
+    /// trivial, and its key always has a miss of its own (spec/ast.md
+    /// §18.14.11, WP-5685): its clauses belong to the class template and the
+    /// constructor, and what forming the guide read of them is in no
+    /// account. A guide whose deduction fails before the check, for example
+    /// in a default template argument, has no key (WP-6094).
+    pub fn checks_implicit_guide(ast: &crate::Ast, d: SubstDelegation) -> bool {
+        d.kind == SubstKind::Satisfaction
+            && ast.template_info(d.template).and_then(|i| i.pattern).is_some_and(|p| {
+                let p = ast.decls.get(p);
+                p.kind() == DeclKind::CXXDeductionGuide && p.flags().contains(DeclFlags::IMPLICIT)
+            })
+    }
+
+    /// The written declaration whose region answers for `d`, when no entry
+    /// of that region needs an account or could itself delegate. `None`
+    /// also when there is no recorded region.
+    fn region_without_lookup(&self, ast: &crate::Ast, d: SubstDelegation) -> Option<DeclId> {
         let target = match d.kind {
             SubstKind::DefaultArg => {
-                let Some(p) = d.parameter() else { return false };
+                let p = d.parameter()?;
                 let written = Self::subst_written_decl(ast, p);
                 if self.has_subst_region_for(written, SubstKind::DefaultArg) {
                     written
                 } else {
                     // Inherited default from an earlier redeclaration's parameter.
                     let template = Self::subst_written_decl(ast, d.template);
-                    let Some(pat) = ast.template_info(template).and_then(|i| i.pattern) else {
-                        return false;
-                    };
-                    let Some(pos) = ast.template_parm(p).map(|i| i.index as usize) else {
-                        return false;
-                    };
+                    let pat = ast.template_info(template).and_then(|i| i.pattern)?;
+                    let pos = ast.template_parm(p).map(|i| i.index as usize)?;
                     let mut found = None;
                     for r in ast.redecls_of(pat) {
                         if let Some(t) = ast.described_template(r)
@@ -1013,14 +1294,13 @@ impl WrittenRefs {
                             }
                         }
                     }
-                    let Some(f) = found else { return false };
-                    f
+                    found?
                 }
             }
             SubstKind::NttpType => {
-                let Some(p) = d.parameter() else { return false };
+                let p = d.parameter()?;
                 let written = Self::subst_written_decl(ast, p);
-                if self.has_subst_region(written) { written } else { return false }
+                if self.has_subst_region(written) { written } else { return None }
             }
             SubstKind::Alias | SubstKind::Satisfaction => {
                 let written = Self::subst_written_decl(ast, d.template);
@@ -1028,14 +1308,14 @@ impl WrittenRefs {
                     written
                 } else {
                     let first = ast.first(written);
-                    if self.has_subst_region_for(first, d.kind) { first } else { return false }
+                    if self.has_subst_region_for(first, d.kind) { first } else { return None }
                 }
             }
             SubstKind::PartialMatch
             | SubstKind::Deduction
             | SubstKind::BaseClause
             | SubstKind::VarInit
-            | SubstKind::ConstexprBody => return false,
+            | SubstKind::ConstexprBody => return None,
         };
         let spans = self.subst_region_spans(target);
         // Must have at least one span belonging to `d.kind` (or for Alias,
@@ -1058,7 +1338,7 @@ impl WrittenRefs {
             let hi = (s.hi as usize).min(self.entries.len());
             for r in &self.entries[lo..hi] {
                 if region_entry_needs_account(s.part, r) {
-                    return false;
+                    return None;
                 }
                 if let Some(e) = r.entity
                     && matches!(
@@ -1071,11 +1351,11 @@ impl WrittenRefs {
                             | DeclKind::TemplateTemplateParm
                     )
                 {
-                    return false;
+                    return None;
                 }
             }
         }
-        saw_part
+        saw_part.then_some(target)
     }
 
     /// Whether key `id`'s account is not zero, or can still become so in
@@ -1349,6 +1629,7 @@ impl WrittenRefs {
                     entries: o.entries.min(m.entries),
                     decls: o.decls.min(m.decls),
                     token_less: o.token_less.min(m.token_less),
+                    judged_checks: o.judged_checks.min(m.judged_checks),
                 },
             ),
         });
@@ -1441,9 +1722,14 @@ impl WrittenRefs {
     /// The rows of key `id`, in the order its substitution reached the
     /// names (§18.14.4).
     pub fn subst_rows(&self, id: SubstKeyId) -> &[SubstRef] {
+        &self.subst.rows[self.subst_row_range(id)]
+    }
+
+    /// The table range of [`Self::subst_rows`].
+    pub(super) fn subst_row_range(&self, id: SubstKeyId) -> std::ops::Range<usize> {
         let (start, len) = self.subst.keys[id.index()].rows;
         let lo = start as usize;
-        &self.subst.rows[lo..lo + len as usize]
+        lo..lo + len as usize
     }
 
     /// The keyed substitution row at handle `id` (§18.14.12, WP-5479).
@@ -2641,6 +2927,8 @@ impl WrittenRefs {
         t.deduction_failed_regions.retain(|d| d.template.index() <= m.decls);
         t.attempts.truncate(m.decls);
         t.conserved_certified.retain(|d| d.1.index() <= m.decls);
+        // A check first made after the mark is judged anew.
+        t.judged_checks.retain(|_, at| *at < m.judged_checks);
         if !t.inst_caller_events.is_empty() {
             // An instantiation, attempt delegation, or linked instantiation
             // made after the mark is gone: its declaration ids are reused
@@ -2781,6 +3069,7 @@ impl WrittenRefs {
             let mut key_reach_short = Vec::new();
             let mut key_skips = FxHashMap::default();
             let mut skipped_names = Vec::new();
+            let mut skip_stops = Vec::new();
             let mut key_exempt = FxHashMap::default();
             let mut key_place_incomplete = FxHashMap::default();
             let mut lost_waiters: Vec<(SubstIdentity, SubstKeyId)> = Vec::new();
@@ -2864,7 +3153,10 @@ impl WrittenRefs {
                     skipped_names.extend_from_slice(
                         &t.skipped_names[rec.lo as usize..(rec.lo + rec.len) as usize],
                     );
-                    key_skips.insert(new_id, super::skips::KeySkipRec { lo, ..rec });
+                    let stop_lo = skip_stops.len() as u32;
+                    let stops = rec.stop_lo as usize..rec.stop_lo as usize + usize::from(rec.stops);
+                    skip_stops.extend_from_slice(&t.skip_stops[stops]);
+                    key_skips.insert(new_id, super::skips::KeySkipRec { lo, stop_lo, ..rec });
                 }
                 if let Some(reached) = t.key_exempt.remove(&old_id) {
                     key_exempt.insert(new_id, reached);
@@ -2914,6 +3206,7 @@ impl WrittenRefs {
             t.key_reach_short = key_reach_short;
             t.key_skips = key_skips;
             t.skipped_names = skipped_names;
+            t.skip_stops = skip_stops;
             t.key_exempt = key_exempt;
             t.key_place_incomplete = key_place_incomplete;
             t.attempt_keys = u32::try_from(
@@ -3149,6 +3442,7 @@ impl WrittenRefs {
         let kdiverged = (size_of::<SubstKeyId>() as u64) * 2;
         let kskips = (size_of::<(SubstKeyId, super::skips::KeySkipRec)>() as u64) * 2;
         let skipped = size_of::<super::SkippedName>() as u64;
+        let stop = size_of::<super::SkipStop>() as u64;
         let exempt_slot = (size_of::<(SubstKeyId, Box<[super::ExemptReach]>)>() as u64) * 2;
         let exempt_heap = t.key_exempt.values().map(|r| size_of_val(&**r) as u64).sum::<u64>();
         let exempt_live = t.key_exempt.len() as u64 * exempt_slot + exempt_heap;
@@ -3174,6 +3468,7 @@ impl WrittenRefs {
                     r + v.capacity() as u64 * size_of::<SubstKeyId>() as u64,
                 ),
             });
+        let trivial_slot = (size_of::<((DeclId, ArgListId), u32)>() as u64) * 2;
         let (attempt_many_live, attempt_many_res) =
             t.places_by_attempt.values().fold((0u64, 0u64), |(l, r), s| match s {
                 SmallIds::One(_) => (l, r),
@@ -3197,6 +3492,7 @@ impl WrittenRefs {
             + t.outer_bound.len() as u64 * ob
             + t.outer_bound_entries.len() as u64 * obe
             + t.key_region_decl.len() as u64 * kdecl
+            + t.judged_checks.len() as u64 * trivial_slot
             + t.key_spelling.len() as u64 * kspelling
             + t.key_foreign.len() as u64 * ku16
             + t.key_misses.len() as u64 * ku16
@@ -3209,6 +3505,7 @@ impl WrittenRefs {
             + t.key_diverged.len() as u64 * kdiverged
             + t.key_skips.len() as u64 * kskips
             + t.skipped_names.len() as u64 * skipped
+            + t.skip_stops.len() as u64 * stop
             + exempt_live
             + t.deduction_passed.len() as u64 * deleg * 2
             + t.deduction_failed_regions.len() as u64 * deleg * 2
@@ -3237,6 +3534,7 @@ impl WrittenRefs {
             + t.outer_bound.capacity() as u64 * ob
             + t.outer_bound_entries.capacity() as u64 * obe
             + t.key_region_decl.capacity() as u64 * kdecl
+            + t.judged_checks.capacity() as u64 * trivial_slot
             + t.key_spelling.capacity() as u64 * kspelling
             + t.key_foreign.capacity() as u64 * ku16
             + t.key_misses.capacity() as u64 * ku16
@@ -3249,6 +3547,7 @@ impl WrittenRefs {
             + t.key_diverged.capacity() as u64 * kdiverged
             + t.key_skips.capacity() as u64 * kskips
             + t.skipped_names.capacity() as u64 * skipped
+            + t.skip_stops.capacity() as u64 * stop
             + t.key_exempt.capacity() as u64 * exempt_slot
             + exempt_heap
             + t.deduction_passed.capacity() as u64 * deleg * 2
@@ -3722,6 +4021,18 @@ impl WrittenRefs {
                 if let Some(rs) = sr.routes {
                     self.dump_routes(rs, ast, names, pos, decl, &mut l);
                 }
+                self.dump_candidates(
+                    self.subst_call_candidates(sr).map(|c| CallCandidates { ordinary: None, ..c }),
+                    (sr.entity, sr.found),
+                    (
+                        sr.routes,
+                        false,
+                        sr.entity.is_none() && sr.flags & (SPEC_BUILTIN | SUBST_DEPENDENT) == 0,
+                    ),
+                    ast,
+                    decl,
+                    &mut l,
+                );
                 if k.outcome == SubstOutcome::Unsatisfied {
                     l.push_str(k.outcome.suffix());
                 }
@@ -3931,7 +4242,7 @@ impl WrittenRefs {
             for id in tls {
                 let mut l = String::from("tokenless:");
                 let _ = self.write_token_less_row(
-                    self.token_less(id),
+                    (id, self.token_less(id)),
                     ast,
                     (canon, canon),
                     pos,
@@ -4878,6 +5189,43 @@ mod tests {
         assert_eq!(t.subst_key(kept).unaccounted(), Some(2));
     }
 
+    /// A check that was trivial in a trial is judged anew once the trial is
+    /// rolled back; one made before the mark keeps its answer, also when it
+    /// is made again after the mark (§18.14.4, WP-6214).
+    #[test]
+    fn rollback_drops_the_judged_checks_past_the_mark() {
+        let c = DeclId::new(3);
+        let mut t = table(true);
+        t.note_judged_check(c, args(2));
+        let mark = t.mark(100);
+        t.note_judged_check(c, args(1));
+        t.note_judged_check(c, args(2));
+        assert_eq!(t.judged_checks_sorted(), [(c, args(1)), (c, args(2))]);
+        let later = t.mark(100);
+        t.note_judged_check(c, args(3));
+        t.truncate(later);
+        assert_eq!(t.judged_checks_sorted(), [(c, args(1)), (c, args(2))]);
+        t.truncate(mark);
+        assert_eq!(t.judged_checks_sorted(), [(c, args(2))]);
+        // A check made after a rollback is not older than the next mark.
+        let mark = t.mark(100);
+        t.note_judged_check(c, args(1));
+        t.truncate(mark);
+        assert_eq!(t.judged_checks_sorted(), [(c, args(2))]);
+        // The lower of two marks that the use graph has not read counts.
+        t.note_judged_check(c, args(1));
+        t.truncate(t.mark(100));
+        let _ = t.take_discard_rollback();
+        let (low, high) = (mark, t.mark(100));
+        t.note_discard_rollback(u32::MAX, high);
+        t.note_discard_rollback(u32::MAX, low);
+        assert_eq!(t.take_discard_rollback().map(|(_, m)| m.judged_checks), Some(1));
+        // Keys off: nothing is kept.
+        let mut off = table(false);
+        off.note_judged_check(c, args(1));
+        assert!(off.judged_checks_sorted().is_empty());
+    }
+
     /// §18.14.11 (WP-4666 / WP-4787): report-only census counters stay zero
     /// when keys are off, increment when keys are on, and appear in
     /// `dump_census`.
@@ -5733,7 +6081,7 @@ mod tests {
         t.note_deduction_failed_region(DeclId::new(4), args(1), deduce, trailing);
         t.note_deduction_failed_region(ft, args(1), deduce, DeduceRegion::Params);
         assert_eq!(t.deduction_failed_regions_sorted().len(), 2);
-        t.truncate(RefMark { entries: 0, decls: 3, token_less: 0 });
+        t.truncate(RefMark { entries: 0, decls: 3, token_less: 0, judged_checks: 0 });
         assert_eq!(t.deduction_failed_regions_sorted().len(), 1);
         assert!(t.deduction_passed(ft, args(6), ex(DeductionStep::Deduce, 0)));
         assert!(!t.deduction_passed(DeclId::new(4), args(1), ex(DeductionStep::Default, 1)));
@@ -5957,9 +6305,7 @@ mod tests {
     /// WP-4742 ([temp.deduct]/7-8, [except.spec]/13): `RegionPart` variants
     /// for `Deduction` (`ReturnType`, `ParamType`, `Noexcept`, `Explicit`)
     /// round-trip through `from_u8`, belong only to `SubstKind::Deduction`,
-    /// `has_subst_region_for` isolates `Deduction` spans from other kinds, and
-    /// `set_subst_region` withholds the region cleanly past `u16::MAX` spans
-    /// without panicking.
+    /// and `has_subst_region_for` isolates `Deduction` spans from other kinds.
     #[test]
     fn deduction_region_parts_and_has_subst_region_for() {
         for (raw, part) in [
@@ -5982,10 +6328,15 @@ mod tests {
             (16, RegionPart::Body),
             (17, RegionPart::Members),
             (18, RegionPart::FunctionDefault),
+            (19, RegionPart::EnclosingNttpType),
+            (20, RegionPart::EnclosingTtpParams),
+            (21, RegionPart::EnclosingConstraint),
+            (22, RegionPart::AbbreviatedConstraint),
+            (23, RegionPart::EnclosingArgs),
         ] {
             assert_eq!(RegionPart::from_u8(raw), Some(part));
         }
-        assert_eq!(RegionPart::from_u8(19), None);
+        assert_eq!(RegionPart::from_u8(24), None);
         for part in [
             RegionPart::DeclType,
             RegionPart::EnumBase,
@@ -5993,6 +6344,11 @@ mod tests {
             RegionPart::Body,
             RegionPart::Members,
             RegionPart::FunctionDefault,
+            RegionPart::EnclosingNttpType,
+            RegionPart::EnclosingTtpParams,
+            RegionPart::EnclosingConstraint,
+            RegionPart::AbbreviatedConstraint,
+            RegionPart::EnclosingArgs,
         ] {
             assert!(SubstKind::ALL.into_iter().all(|kind| !part.belongs_to(kind)));
         }
@@ -6049,9 +6405,18 @@ mod tests {
                 (e2, RegionPart::Noexcept, 0),
             ]
         );
+    }
 
-        // Overflowing `u16::MAX` region spans must withhold the region cleanly
-        // (clearing any prior region, no panic).
+    /// Overflowing `u16::MAX` region spans must withhold the region cleanly
+    /// (clearing any prior region, no panic).
+    #[test]
+    fn an_overflowing_subst_region_is_withheld() {
+        let mut t = table(true);
+        dep_entry(&mut t);
+        let ft = DeclId::new(2);
+        let span = RegionSpan { lo: 0, hi: 1, part: RegionPart::ReturnType, index: 0 };
+        t.set_subst_region(ft, &[span]);
+        assert!(t.has_subst_region_for(ft, SubstKind::Deduction));
         let huge = vec![
             RegionSpan { lo: 0, hi: 1, part: RegionPart::DefaultArg, index: 0 };
             usize::from(u16::MAX) + 1
@@ -6060,6 +6425,24 @@ mod tests {
         assert!(!t.has_subst_region(ft));
         assert!(!t.has_subst_region_for(ft, SubstKind::Deduction));
         assert!(t.subst_region_spans(ft).is_empty());
+    }
+
+    /// The region of an implicit declaration, `Constraint` spans only, is one
+    /// of a `Satisfaction` key: a `Deduction` key also relies on names of the
+    /// parameter types, which it would leave out of the account (WP-5685).
+    #[test]
+    fn constraint_spans_alone_are_no_deduction_region() {
+        let mut t = table(true);
+        let _ = [dep_entry(&mut t), dep_entry(&mut t)];
+        let guide = DeclId::new(2);
+        let constraint = RegionSpan { lo: 0, hi: 1, part: RegionPart::Constraint, index: 0 };
+        t.set_subst_region(guide, &[constraint]);
+        assert!(t.has_subst_region_for(guide, SubstKind::Satisfaction));
+        assert!(!t.has_subst_region_for(guide, SubstKind::Deduction));
+        let ret = RegionSpan { lo: 1, hi: 2, part: RegionPart::ReturnType, index: 0 };
+        t.set_subst_region(guide, &[constraint, ret]);
+        assert!(t.has_subst_region_for(guide, SubstKind::Deduction));
+        assert_eq!(t.subst_region_for(guide, SubstKind::Deduction).count(), 2);
     }
 
     #[test]

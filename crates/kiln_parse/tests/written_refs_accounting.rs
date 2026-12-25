@@ -28,6 +28,9 @@
 //! TU). The default test also runs strictly over a pinned list of
 //! `tests/conformance` directories (§18.8).
 
+#[path = "../../kiln_driver/tests/toolchain/mod.rs"]
+mod toolchain;
+
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -147,15 +150,14 @@ struct Host {
 impl Host {
     /// `None` (the test prints why) on a host without the resource
     /// files or the headers.
-    fn new() -> Option<Host> {
+    fn new(test: &str) -> Option<Host> {
         let triple = match std::env::consts::ARCH {
             "aarch64" => "aarch64-unknown-linux-gnu",
             "x86_64" => "x86_64-unknown-linux-gnu",
             _ => return None,
         };
         let resource = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../resource");
-        let list =
-            std::fs::read_to_string(resource.join(format!("include-paths/{triple}.txt"))).ok()?;
+        let list = toolchain::libstdcxx_search_list(&resource, triple)?;
         let res_inc = resource.join("include").display().to_string();
         let mut dirs = Vec::new();
         for line in list.lines() {
@@ -171,7 +173,7 @@ impl Host {
             dirs.push(SearchDirSpec::new(p, group));
         }
         if !dirs.iter().any(|d| Path::new(&d.path).join("bits/stdc++.h").is_file()) {
-            eprintln!("skipped: no libstdc++ headers on this host");
+            toolchain::missing(toolchain::REQUIRE_GCC, test, "no libstdc++ headers on this host");
             return None;
         }
         let base = std::fs::read_to_string(resource.join(format!("predefines/{triple}.c++26.txt")))
@@ -852,7 +854,9 @@ fn every_identifier_is_accounted_for_in_a_directory() {
 #[test]
 #[ignore = "parses <bits/stdc++.h> in-process (about a minute in a debug build)"]
 fn every_identifier_is_accounted_for_in_the_standard_library() {
-    let Some(host) = Host::new() else { return };
+    let Some(host) = Host::new("every_identifier_is_accounted_for_in_the_standard_library") else {
+        return;
+    };
     let src = std::env::var("KILN_REFS_TU").unwrap_or_else(|_| "#include <bits/stdc++.h>\n".into());
     let worker = std::thread::Builder::new()
         .stack_size(1 << 30)
@@ -2781,6 +2785,12 @@ fn verify_routes_and_bringers_with(
                     QualLink::Global | QualLink::Specifier | QualLink::Entry(_) => return false,
                 }
             }
+            // The routes are recorded as the definition's (§18.16.9), also
+            // for a member that is resolved: `u.N::B::m()` on an object
+            // whose class no instantiation can change (WP-5792).
+            if refs.def_only_routes(start).is_some() {
+                return true;
+            }
             if dep_member_locs.is_empty() {
                 return false;
             }
@@ -2792,7 +2802,9 @@ fn verify_routes_and_bringers_with(
                 return true;
             }
             let term_row = refs.get(term);
-            if term_row.role == RefRole::Type && refs.tilde(term).is_none() {
+            // `F` of `t->N::F::~F()`: a type, or a qualifier component for a
+            // template-id.
+            if matches!(term_row.role, RefRole::Type | RefRole::Nns) && refs.tilde(term).is_none() {
                 for (next_id, next) in refs.iter().skip(term.index() + 1) {
                     if next.enclosing != term_row.enclosing {
                         break;
@@ -3829,7 +3841,10 @@ int x = Alias::g;
 #[test]
 #[ignore = "parses <bits/stdc++.h> in-process (about a minute in a debug build)"]
 fn routes_and_bringers_satisfy_invariants_in_the_standard_library() {
-    let Some(host) = Host::new() else { return };
+    let Some(host) = Host::new("routes_and_bringers_satisfy_invariants_in_the_standard_library")
+    else {
+        return;
+    };
     let src = std::env::var("KILN_REFS_TU").unwrap_or_else(|_| "#include <bits/stdc++.h>\n".into());
     let worker = std::thread::Builder::new()
         .stack_size(1 << 30)
@@ -4245,7 +4260,7 @@ fn variant_visit_keys_are_spelled() {
     use kiln_ast::types::ArgView;
     use kiln_ast::written_refs::{CanonicalOnly, Spelling, SpellingSite};
 
-    if Host::new().is_none() {
+    if Host::new("variant_visit_keys_are_spelled").is_none() {
         return;
     }
     let src = "#include <variant>\n\
@@ -4253,7 +4268,7 @@ fn variant_visit_keys_are_spelled() {
                int f(std::variant<int, double> &v) { return std::visit(V{}, v); }\n";
     for compat in [19, 22] {
         let worker = std::thread::Builder::new().stack_size(1 << 30).spawn(move || {
-            let host = Host::new().expect("the host's headers");
+            let host = Host::new("variant_visit_keys_are_spelled").expect("the host's headers");
             let sm = SourceManager::new();
             let main = sm.add_virtual("visit.cpp", src.to_owned()).expect("location space");
             let interner = Arc::new(Interner::new());

@@ -42,11 +42,21 @@ impl Sema<'_, '_> {
 
     /// clang `DiagnoseAbstractType`: a note per unimplemented pure
     /// virtual function of `class`, on the first abstract-class
-    /// diagnostic for it only.
+    /// diagnostic for it only. A substitution failure prints no note, so it
+    /// is not that first diagnostic.
     pub(crate) fn pure_virtual_notes(&mut self, mut msg: Diag, class: DeclId) -> Diag {
+        if self.inst.stack.is_sfinae() {
+            return msg;
+        }
         let first = self.ast.first(class);
         let Some(def) = self.ast.definition(first) else { return msg };
-        if !self.abstract_noted.insert(first) {
+        // A held error is not the first diagnostic: none is printed.
+        let noted = if self.trait_hold_covers() {
+            self.abstract_noted.contains(&first)
+        } else {
+            !self.abstract_noted.insert(first)
+        };
+        if noted {
             return msg;
         }
         let subs = graph::subobject_graph(&self.ast, def);
@@ -151,17 +161,23 @@ impl Sema<'_, '_> {
             .map(|x| self.ast.lists.iter::<DeclId>(x.params).collect())
             .unwrap_or_default();
         for p in params {
-            let pn = *self.ast.decls.get(p);
-            if pn.has(DeclFlags::INVALID) {
-                continue;
-            }
-            let loc = self.ast.decls.cold.begin_loc.get(p).copied().unwrap_or(pn.loc());
-            let pty = pn.ty().unwrap_or(QualType::ERROR);
-            let param_place = self.decl_type_performer(p);
-            self.with_selection_place(Some(param_place), |s| {
-                s.require_non_abstract(loc, pty, AbstractUse::Param);
-            });
+            self.check_abstract_param(p);
         }
+    }
+
+    /// Parameter `p` of a function definition ([class.abstract]/3),
+    /// reported at the start of its declaration.
+    pub(crate) fn check_abstract_param(&mut self, p: DeclId) {
+        let pn = *self.ast.decls.get(p);
+        if pn.has(DeclFlags::INVALID) {
+            return;
+        }
+        let loc = self.ast.decls.cold.begin_loc.get(p).copied().unwrap_or(pn.loc());
+        let pty = pn.ty().unwrap_or(QualType::ERROR);
+        let param_place = self.decl_type_performer(p);
+        self.with_selection_place(Some(param_place), |s| {
+            s.require_non_abstract(loc, pty, AbstractUse::Param);
+        });
     }
 
     /// clang `CheckAbstractClassUsage` at the `}` of abstract class

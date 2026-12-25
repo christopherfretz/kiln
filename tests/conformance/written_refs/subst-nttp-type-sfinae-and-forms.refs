@@ -44,18 +44,18 @@
 57:30-57:40  template  'ProbeAlias' -> ProbeAlias@55:7 in=(anonymous)@57:46 routes=ord(::->ProbeAlias@55:7)
 64:25-64:27  nns  'n1' -> n1@12:11 in=static_assert@64:1 routes=ord(::->n1@12:11)
 64:29-64:30  type  'A' -> n1::A@13:8 q=64:25 in=static_assert@64:1 routes=qual(n1@12:11->n1::A@13:8)
-64:15-64:24  expr  'via_alias' -> via_alias<n1::A>@57:15 found=via_alias@57:15 in=static_assert@64:1 adl-ns= routes=ord(::->via_alias@57:15)
+64:15-64:24  expr  'via_alias' -> via_alias<n1::A>@57:15 found=via_alias@57:15 in=static_assert@64:1 adl-ns= routes=ord(::->via_alias@57:15) cand=ord(via_alias@57:15,via_alias@61:15)+adl()
 65:25-65:28  type  'Bad' -> Bad@27:8 in=static_assert@65:1 routes=ord(::->Bad@27:8)
-65:15-65:24  expr  'via_alias' -> via_alias<Bad>@61:15 found=via_alias@61:15 in=static_assert@65:1 adl-ns= routes=ord(::->via_alias@61:15)
+65:15-65:24  expr  'via_alias' -> via_alias<Bad>@61:15 found=via_alias@61:15 in=static_assert@65:1 adl-ns= routes=ord(::->via_alias@61:15) cand=ord(via_alias@57:15,via_alias@61:15)+adl()
 68:31-68:32  type  'T' -> T@68:17 in=ProbeDefault@69:8
 68:28-68:30  template  'NT' -> NT@30:8 in=ProbeDefault@69:8 routes=ord(::->NT@30:8)
 71:45-71:46  type  'T' -> T@70:17 in=(anonymous)@71:50
 71:32-71:44  template  'ProbeDefault' -> ProbeDefault@69:8 in=(anonymous)@71:50 routes=ord(::->ProbeDefault@69:8)
 78:27-78:29  nns  'n1' -> n1@12:11 in=static_assert@78:1 routes=ord(::->n1@12:11)
 78:31-78:32  type  'A' -> n1::A@13:8 q=78:27 in=static_assert@78:1 routes=qual(n1@12:11->n1::A@13:8)
-78:15-78:26  expr  'via_default' -> via_default<n1::A>@71:15 found=via_default@71:15 in=static_assert@78:1 adl-ns= routes=ord(::->via_default@71:15)
+78:15-78:26  expr  'via_default' -> via_default<n1::A>@71:15 found=via_default@71:15 in=static_assert@78:1 adl-ns= routes=ord(::->via_default@71:15) cand=ord(via_default@71:15,via_default@75:15)+adl()
 79:27-79:30  type  'Bad' -> Bad@27:8 in=static_assert@79:1 routes=ord(::->Bad@27:8)
-79:15-79:26  expr  'via_default' -> via_default<Bad>@75:15 found=via_default@75:15 in=static_assert@79:1 adl-ns= routes=ord(::->via_default@75:15)
+79:15-79:26  expr  'via_default' -> via_default<Bad>@75:15 found=via_default@75:15 in=static_assert@79:1 adl-ns= routes=ord(::->via_default@75:15) cand=ord(via_default@71:15,via_default@75:15)+adl()
 82:29-82:30  expr  'f' -> (dependent) in=fn_explicit@83:15 held def=0+adl
 82:29-82:30  expr  'f' -> n1::f@18:6 spec=fn_explicit<n1::A, '\x00'>@83:15 how=adl adl-ns=n1@12:11,:: adl-cls=n1::A@13:8,Base0@9:8 adl-bring=n1@12:11<-n1::A@13:8;::<-Base0@9:8 routes=adl-ns(n1@12:11->n1::f@18:6)
 82:29-82:30  expr  'f' -> (unresolved) key=nttp-type:fn_explicit@83:15<Bad>#1 how=adl adl-ns=:: adl-cls=Bad@27:8 adl-bring=::<-Bad@27:8 routes=none failed
@@ -69,9 +69,9 @@
 84:19-84:20  expr  'N' -> N@82:41 in=fn_explicit@83:15
 90:27-90:29  nns  'n1' -> n1@12:11 in=static_assert@90:1 routes=ord(::->n1@12:11)
 90:31-90:32  type  'A' -> n1::A@13:8 q=90:27 in=static_assert@90:1 routes=qual(n1@12:11->n1::A@13:8)
-90:15-90:26  expr  'fn_explicit' -> fn_explicit<n1::A, '\x00'>@83:15 found=fn_explicit@83:15 in=static_assert@90:1 adl-ns= routes=ord(::->fn_explicit@83:15)
+90:15-90:26  expr  'fn_explicit' -> fn_explicit<n1::A, '\x00'>@83:15 found=fn_explicit@83:15 in=static_assert@90:1 adl-ns= routes=ord(::->fn_explicit@83:15) cand=ord(fn_explicit@83:15,fn_explicit@87:15)+adl()
 91:27-91:30  type  'Bad' -> Bad@27:8 in=static_assert@91:1 routes=ord(::->Bad@27:8)
-91:15-91:26  expr  'fn_explicit' -> fn_explicit<Bad, 0>@87:15 found=fn_explicit@87:15 in=static_assert@91:1 adl-ns= routes=ord(::->fn_explicit@87:15)
+91:15-91:26  expr  'fn_explicit' -> fn_explicit<Bad, 0>@87:15 found=fn_explicit@87:15 in=static_assert@91:1 adl-ns= routes=ord(::->fn_explicit@87:15) cand=ord(fn_explicit@83:15,fn_explicit@87:15)+adl()
 94:32-94:33  type  'T' -> T@94:17 in=NestedNT@95:8
 94:29-94:31  nns  'NT' -> NT@30:8 in=NestedNT@95:8 routes=ord(::->NT@30:8)
 94:39-94:43  type  'type' -> (dependent) q=94:29 in=NestedNT@95:8 dep-lookup=type-member
@@ -284,7 +284,8 @@ keys  key=sat:DepConstrainedAuto@114:8<n1::A, 'a'> root[0]=Same<decltype('a'), d
 keys  key=sat:ProbeNested@99:9<Bad> rows=0 unaccounted=1 unsatisfied cert=0
 keys  key=sat:ProbeNested@99:9<Bad> skipped=1 unrecorded=0 text-only=1 through=1
 keys  key=sat:ProbeNested@99:9<Bad> skipped-reason=unknown:1
-keys  key=sat:ProbeNested@99:9<Bad> skipped-at=99:43 reason=unknown
+keys  key=sat:ProbeNested@99:9<Bad> skipped-after=99:34#1
+keys  key=sat:ProbeNested@99:9<Bad> skipped-at=99:43 reason=unknown after=99:34#1
 keys  key=sat:ProbeNested@99:9<Bad> delegation=nttp-type:NestedNT@95:8<Bad>#1
 keys  key=sat:ProbeNested@99:9<Bad> place=written:concept@101:16
 keys  key=sat:ProbeNested@99:9<Bad> root[0]=requires { }
@@ -296,7 +297,8 @@ keys  key=sat:ProbeNested@99:9<n1::A> root[0]=requires { }
 keys  key=sat:ProbeSat@49:9<Bad> rows=0 unaccounted=1 unsatisfied cert=0
 keys  key=sat:ProbeSat@49:9<Bad> skipped=1 unrecorded=0 text-only=1 through=0
 keys  key=sat:ProbeSat@49:9<Bad> skipped-reason=unknown:1
-keys  key=sat:ProbeSat@49:9<Bad> skipped-at=49:40 reason=unknown
+keys  key=sat:ProbeSat@49:9<Bad> skipped-after=49:31#1
+keys  key=sat:ProbeSat@49:9<Bad> skipped-at=49:40 reason=unknown after=49:31#1
 keys  key=sat:ProbeSat@49:9<Bad> delegation=nttp-type:NT@30:8<Bad>#1
 keys  key=sat:ProbeSat@49:9<Bad> place=written:concept@51:16
 keys  key=sat:ProbeSat@49:9<Bad> root[0]=requires { }

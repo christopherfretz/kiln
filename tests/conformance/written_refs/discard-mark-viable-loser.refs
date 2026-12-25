@@ -25,7 +25,7 @@ discard_mark.h:10:60-10:61  operator  '(' -> (dependent) close=discard_mark.h:10
 10:65-10:70  expr  'value' -> dm::integral_constant<bool, true>::value@discard_mark.h:4:71 spec=g<int, void>@10:78 naming=dm::is_convertible<int, long>@discard_mark.h:9:8
 10:28-10:39  template  'enable_if_t' -> dm::enable_if_t@discard_mark.h:7:41 in=g@10:78 udir=dm@9:1 routes=ord(::,udir=dm@9:1->dm::enable_if_t@discard_mark.h:7:41)
 10:80-10:81  type  'T' -> T@10:17 in=(anonymous)@10:81
-12:14-12:15  expr  'g' -> g@11:6 in=use@12:6 adl-ns= routes=ord(::->g@11:6)
+12:14-12:15  expr  'g' -> g@11:6 in=use@12:6 adl-ns= routes=ord(::->g@11:6) cand=ord(g@10:78,g@11:6)+adl()
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<true, void> rows=1 unaccounted=0 cert=1
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<true, void> place=written:expr@12:14
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<true, void> made=spec:discard_mark.h:7:81-discard_mark.h:7:85 type 'type' -> dm::enable_if<true>::type@discard_mark.h:6:54 spec=dm::enable_if_t@discard_mark.h:7:41

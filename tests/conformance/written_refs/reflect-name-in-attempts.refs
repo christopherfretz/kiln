@@ -36,7 +36,7 @@ spec-miss  18:82 spec=Two@43:27 frame=discarded-no-key
 29:68-29:72  expr  'nope' -> (dependent) q=29:65 in=deduced@29:25 dep-lookup=type-member
 29:68-29:72  expr  'nope' -> (unresolved) key=deduce:deduced(type-parameter-0-0) -> decltype((void)... , type-parameter-0-0::nope) template<type-parameter-0-0><S>#signature/e0 naming=S@12:8 failed
 29:63-29:64  operator  ',' -> (dependent) in=deduced@29:25 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
-31:15-31:22  expr  'deduced' -> deduced@30:15 in=static_assert@31:1 how=both adl-ns=:: adl-cls=S@12:8 adl-bring=::<-S@12:8 routes=ord(::->deduced@30:15),adl-ns(::->deduced@30:15)
+31:15-31:22  expr  'deduced' -> deduced@30:15 in=static_assert@31:1 how=both adl-ns=:: adl-cls=S@12:8 adl-bring=::<-S@12:8 routes=ord(::->deduced@30:15),adl-ns(::->deduced@30:15) cand=ord(deduced@29:25,deduced@30:15)+adl(deduced@29:25,deduced@30:15)
 31:23-31:24  type  'S' -> S@12:8 in=static_assert@31:1 routes=ord(::->S@12:8)
 34:58-34:59  nns  'T' -> T@34:17 in=(anonymous)@34:68
 34:61-34:65  expr  'size' -> (dependent) q=34:58 op=^^ in=(anonymous)@34:68 dep-lookup=type-member

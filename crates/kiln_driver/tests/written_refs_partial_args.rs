@@ -1069,9 +1069,10 @@ fn the_certified_caller_of_a_failed_partial_changes_only_with_its_rows() {
         // It fails in another way: another row, the same answer.
         ("struct S { private: int na; };", 1, true),
         ("struct S { using na = int; };", 1, true),
+        // The row of the call lists every function its lookup saw.
+        ("struct S { int size; }; int g(int);", 1, true),
         ("struct S { int size, nb; };", 1, false),
         ("struct S { int zize; };", 1, false),
-        ("struct S { int size; }; int g(int);", 1, false),
     ];
     let dir = scratch("wp5560-true-caller");
     for (e, end) in ["(void)^^X::na", "(void)[:^^X::na:]"].into_iter().enumerate() {
@@ -1112,11 +1113,13 @@ fn the_certified_caller_of_a_failed_partial_changes_only_with_its_rows() {
 /// The key of a requires-clause leads to that of the concept it names, which
 /// has a row for the reflected name. While that key was missing, `g`'s two
 /// keys were certified over no row at all, although `na` decides (WP-5805).
+/// None is a certificate where the class has `na` either: WP-5645 certifies no
+/// constraint over a class in a unit with a reflection (WP-6098).
 #[test]
 fn a_requires_clause_relies_on_the_key_of_its_concept() {
     let dir = scratch("wp5805-concept-key");
     for (i, operand) in ["^^T::na", "[:^^T::na:]"].into_iter().enumerate() {
-        for (class, cert) in [("int zz;", "cert=0"), ("int zz; int na;", "cert=1")] {
+        for (j, class) in ["int zz;", "int zz; int na;"].into_iter().enumerate() {
             let text = format!(
                 "struct X {{ {class} }};\n\
                  template <class T> concept C = requires {{ {operand}; }};\n\
@@ -1124,7 +1127,7 @@ fn a_requires_clause_relies_on_the_key_of_its_concept() {
                  template <class T> int g() requires (!C<T>) {{ return 2; }}\n\
                  int use() {{ return g<X>(); }}\n"
             );
-            let file = format!("w{i}-{cert}.cpp");
+            let file = format!("w{i}-{j}.cpp");
             std::fs::write(dir.join(&file), text).unwrap();
             for level in LEVELS {
                 let std = ["-std=c++26", "-freflection", level, "-fsyntax-only"];
@@ -1138,7 +1141,7 @@ fn a_requires_clause_relies_on_the_key_of_its_concept() {
                     let has = |what: &str| {
                         lines(&dump, &format!("keys  key={key}")).iter().any(|l| l.contains(what))
                     };
-                    assert!(has(" rows=") && has(cert), "{file} {level} {key}:\n{dump}");
+                    assert!(has(" rows=") && has(" cert=0"), "{file} {level} {key}:\n{dump}");
                     assert_eq!(
                         has(" delegation=sat:C@"),
                         key != "sat:C@",
@@ -1154,6 +1157,8 @@ fn a_requires_clause_relies_on_the_key_of_its_concept() {
 /// the constraint of a closure, which is then not checked. The name in it was
 /// not read and counts as unaccounted, so the key of the clause around the
 /// closure is no certificate. `na` and `nb` change neither error nor key.
+/// The other unaccounted name stands for the generic lambda, whose clause
+/// WP-5645 does not judge.
 #[test]
 fn a_broken_closure_constraint_leaves_its_name_unaccounted() {
     let dir = scratch("wp5560-broken-constraint");
@@ -1190,7 +1195,7 @@ fn a_broken_closure_constraint_leaves_its_name_unaccounted() {
             for (line, name) in [(2, "na"), (3, "nb")] {
                 let key = lines(&dump, &format!("keys  key=sat:f@{line}:34<S> "));
                 assert!(
-                    key.iter().any(|l| l.ends_with(" rows=1 unaccounted=1 cert=0")),
+                    key.iter().any(|l| l.ends_with(" rows=1 unaccounted=2 cert=0")),
                     "{file} {level}: {key:?}"
                 );
                 let silent = format!(" expr '{name}'");
@@ -1206,6 +1211,8 @@ fn a_broken_closure_constraint_leaves_its_name_unaccounted() {
 /// Pins a known gap (WP-6011): an equal second attempt marks the key
 /// `diverged` when a row of it names a specialization over the attempt's own
 /// closure (`fr<closure>`), although nothing changed between the two calls.
+/// The lambda is no template and its return type is written: a key over the
+/// class of another one counts a miss anyway (WP-5645).
 #[test]
 fn an_equal_attempt_with_a_row_over_its_closure_marks_the_key() {
     let once = "inline int use() { return f(S{}); }";
@@ -1218,7 +1225,7 @@ fn an_equal_attempt_with_a_row_over_its_closure_marks_the_key() {
             "struct S {{ int size; }};\n\
              template <class A> int fr(A);\n\
              template <class X> struct D {{ template <class Z> requires (sizeof(fr(X())) > 0) static int g(Z); }};\n\
-             template <class T> auto f(T t) -> decltype(D<decltype([](auto p) {{ return p; }})>::g(t), t.nope);\n\
+             template <class T> auto f(T t) -> decltype(D<decltype([](int p) -> int {{ return p; }})>::g(t), t.nope);\n\
              constexpr int f(...) {{ return 0; }}\n{calls}\n"
         );
         for level in LEVELS {

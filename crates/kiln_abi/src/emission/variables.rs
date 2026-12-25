@@ -1,9 +1,12 @@
 //! Variable linkage decisions shared with object generation.
-use kiln_ast::decl::{DeclKind, TemplLinkKind, TlsKind};
-use kiln_ast::expr::{CastKind, ExprKind};
+use super::const_or_pure::ConstOrPure;
+use kiln_ast::decl::{DeclFlags, DeclKind, TemplLinkKind, TlsKind};
+use kiln_ast::expr::{CastKind, ExprKind, UnaryOp, ValueCategory};
 use kiln_ast::modules::UnitKind;
 use kiln_ast::templates::SpecKind;
-use kiln_ast::{DeclId, ExprId};
+use kiln_ast::{DeclId, ExprId, StmtId};
+use kiln_source::SourceManager;
+use kiln_source::fx::FxHashSet;
 
 use super::Emit;
 use crate::mangle;
@@ -16,6 +19,15 @@ pub enum VariableInstantiation {
     Explicit,
     /// An implicit instantiation (`linkonce_odr`).
     Implicit,
+}
+
+/// What [`Emit::side_effects`] takes for the operand of
+/// `__builtin_constant_p`: see [`Emit::may_have_side_effects_outside_bodies`].
+struct ConstantPOperand<'a> {
+    bodies: &'a mut Vec<StmtId>,
+    const_or_pure: &'a mut ConstOrPure,
+    sm: Option<&'a SourceManager>,
+    std_builtin: &'a dyn Fn(DeclId) -> bool,
 }
 
 impl Emit<'_> {
@@ -116,6 +128,34 @@ impl Emit<'_> {
         self.var_is_inline(d) || inst == Some(VariableInstantiation::Implicit)
     }
 
+    /// Whether code generation's walk of the translation unit reaches a
+    /// definition of variable `d` (`Cg::emit_members`,
+    /// `Cg::emit_class_members`), used or not. An implicit specialization of
+    /// a class template is in no member list, so its members are reached
+    /// only where they are defined outside it.
+    pub fn walk_reaches_var(&self, d: DeclId) -> bool {
+        self.ast.redecls_of(d).any(|r| self.ast.is_var_definition(r) && self.listed(r))
+    }
+
+    /// Whether `d` and each context around it is in its context's member
+    /// list, up to the translation unit.
+    fn listed(&self, d: DeclId) -> bool {
+        let decls = &self.ast.decls;
+        let mut at = d;
+        while let Some(ctx) = decls.lexical_ctx(at) {
+            let n = decls.get(at);
+            if n.has(DeclFlags::INVALID)
+                || n.has(DeclFlags::DEPENDENT_CTX)
+                || n.next().is_none()
+                    && decls.member_list(ctx).and_then(|members| members.last) != Some(at)
+            {
+                return false;
+            }
+            at = ctx;
+        }
+        true
+    }
+
     /// The variable instantiation kind used to choose object linkage.
     pub fn var_instantiation_linkage(&self, first: DeclId) -> Option<VariableInstantiation> {
         let ast = self.ast;
@@ -151,11 +191,83 @@ impl Emit<'_> {
         }
     }
 
-    /// Whether the initializer has a possible side effect before constant folding.
+    /// Whether the initializer has a possible side effect before constant
+    /// folding (clang `Expr::HasSideEffects` with possible effects). A
+    /// default member initializer, a default argument and a lambda's
+    /// captures are evaluated where they are used, although the using
+    /// expression does not own them ([`kiln_ast::expr::ExprArena::children`]).
     pub fn may_have_side_effects(&self, e: ExprId) -> bool {
+        self.side_effects(e, None)
+    }
+
+    /// [`Emit::may_have_side_effects`] of the operand of
+    /// `__builtin_constant_p`: a call to a `const` or `pure` function is no
+    /// effect by itself, its arguments may be (clang `Expr::HasSideEffects`),
+    /// and the caller looks at the bodies of statement expressions, which
+    /// are added to `bodies`. `const_or_pure` is kept for the unit,
+    /// and `sm` places the tokens of macros for it;
+    /// `std_builtin` says whether a function is one of the standard library
+    /// clang has as a `const` builtin.
+    pub fn may_have_side_effects_outside_bodies(
+        &self,
+        e: ExprId,
+        bodies: &mut Vec<StmtId>,
+        const_or_pure: &mut ConstOrPure,
+        sm: Option<&SourceManager>,
+        std_builtin: &dyn Fn(DeclId) -> bool,
+    ) -> bool {
+        self.side_effects(e, Some(ConstantPOperand { bodies, const_or_pure, sm, std_builtin }))
+    }
+
+    /// Whether `x` is a call that names a function that is `const` or `pure`
+    /// by a declaration visible there, or by clang's table for a builtin
+    /// (sema gives a builtin's declaration the attributes).
+    fn calls_const_or_pure(&self, x: ExprId, operand: &mut ConstantPOperand<'_>) -> bool {
+        let ast = self.ast;
+        let exprs = &ast.exprs;
+        if !matches!(
+            exprs.get(x).kind(),
+            ExprKind::CallExpr
+                | ExprKind::CXXMemberCallExpr
+                | ExprKind::CXXOperatorCallExpr
+                | ExprKind::UserDefinedLiteral
+        ) {
+            return false;
+        }
+        // clang `Expr::getReferencedDeclOfCallee`.
+        let mut c = exprs.callee(x);
+        let f = loop {
+            c = match exprs.get(c).kind() {
+                ExprKind::ParenExpr | ExprKind::ImplicitCastExpr => exprs.operand(c),
+                ExprKind::SubstNonTypeTemplateParmExpr => exprs.subst_replacement(c),
+                ExprKind::UnaryOperator
+                    if matches!(
+                        exprs.unary_op(c),
+                        UnaryOp::Deref | UnaryOp::AddrOf | UnaryOp::Plus | UnaryOp::Extension
+                    ) =>
+                {
+                    exprs.operand(c)
+                }
+                ExprKind::GenericSelectionExpr | ExprKind::ChooseExpr => {
+                    let Some(e) = exprs.selected_operand(c) else { return false };
+                    e
+                }
+                ExprKind::BinaryOperator if exprs.binary_op(c).is_ptr_mem() => exprs.operands(c)[1],
+                ExprKind::DeclRefExpr | ExprKind::MemberExpr => break exprs.decl(c),
+                _ => return false,
+            }
+        };
+        (operand.std_builtin)(f) || operand.const_or_pure.contains(ast, operand.sm, f)
+    }
+
+    /// Without `operand` a statement expression is an effect, and so is a
+    /// call to a `const` or `pure` function.
+    fn side_effects(&self, e: ExprId, mut operand: Option<ConstantPOperand<'_>>) -> bool {
         let ast = self.ast;
         let exprs = &ast.exprs;
         let mut stack = vec![e];
+        // A field's initializer is shared by its uses: looked at once.
+        let mut fields: FxHashSet<DeclId> = FxHashSet::default();
         while let Some(x) = stack.pop() {
             match exprs.get(x).kind() {
                 ExprKind::UnaryOperator if exprs.unary_op(x).is_inc_dec() => return true,
@@ -164,7 +276,50 @@ impl Emit<'_> {
                 {
                     return true;
                 }
-                ExprKind::CallExpr
+                ExprKind::CXXDefaultInitExpr => {
+                    let field = exprs.default_init_field(x);
+                    if !fields.insert(field) {
+                        continue;
+                    }
+                    match ast.decls.field(field).and_then(|f| f.init) {
+                        Some(init) => stack.push(init),
+                        None => return true,
+                    }
+                }
+                ExprKind::CXXDefaultArgExpr => {
+                    match ast.decls.param(exprs.default_arg_param(x)).and_then(|p| p.default_arg) {
+                        Some(arg) => stack.push(arg),
+                        None => return true,
+                    }
+                }
+                ExprKind::ChooseExpr | ExprKind::GenericSelectionExpr => {
+                    match exprs.selected_operand(x) {
+                        Some(chosen) => stack.push(chosen),
+                        None => return true,
+                    }
+                }
+                // [expr.dynamic.cast]/9: a failed cast to a reference throws.
+                ExprKind::CXXDynamicCastExpr
+                    if exprs.cast_kind(x) == CastKind::Dynamic
+                        && exprs.get(x).value_category() != ValueCategory::PRValue =>
+                {
+                    return true;
+                }
+                ExprKind::StmtExpr => match &mut operand {
+                    Some(o) => o.bodies.push(exprs.stmt_expr_body(x)),
+                    None => return true,
+                },
+                _ if operand.as_mut().is_some_and(|o| self.calls_const_or_pure(x, o)) => {
+                    exprs.children_into(x, &ast.lists, &mut stack);
+                }
+                // Without `operand` every call, also one to a `const` or
+                // `pure` function: clang drops a variable initialized by
+                // one, but which declaration the attribute is from is not
+                // decided well enough here to lose an initialization over it.
+                // The destructor of a temporary bound here is one too.
+                ExprKind::CXXBindTemporaryExpr
+                | ExprKind::VAArgExpr
+                | ExprKind::CallExpr
                 | ExprKind::CXXMemberCallExpr
                 | ExprKind::CXXOperatorCallExpr
                 | ExprKind::UserDefinedLiteral
@@ -182,6 +337,14 @@ impl Emit<'_> {
                     exprs.children_into(x, &ast.lists, &mut stack);
                 }
                 ExprKind::ExprWithCleanups if exprs.cleanups_have_side_effects(x) => return true,
+                // An array compound literal is destroyed too, though no
+                // temporary is bound to it (clang binds one).
+                ExprKind::CompoundLiteralExpr
+                    if exprs.get(x).value_category() == ValueCategory::PRValue
+                        && ast.needs_destruction(exprs.get(x).ty()) =>
+                {
+                    return true;
+                }
                 ExprKind::CXXTypeidExpr if exprs.typeid_potentially_evaluated(x) => return true,
                 // A volatile read is a side effect ([intro.execution]/7):
                 // `static int d = src;` with `extern volatile int src;`
@@ -201,9 +364,11 @@ impl Emit<'_> {
                 {
                     return true;
                 }
+                // Not evaluated (a `CXXTypeidExpr` here is not potentially
+                // evaluated); the body of a lambda is not either.
                 ExprKind::UnaryExprOrTypeTraitExpr
                 | ExprKind::CXXNoexceptExpr
-                | ExprKind::LambdaExpr
+                | ExprKind::CXXTypeidExpr
                 | ExprKind::RequiresExpr => {}
                 _ => exprs.children_into(x, &ast.lists, &mut stack),
             }

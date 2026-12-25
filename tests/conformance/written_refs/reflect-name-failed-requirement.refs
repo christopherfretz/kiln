@@ -46,13 +46,13 @@ spec-miss  61:40 spec=pick@61:15 frame=discarded-no-key
 52:41-52:42  nns  'T' -> T@51:17 in=(anonymous)@52:26
 52:44-52:48  expr  'nope' -> (dependent) q=52:41 op=^^ in=(anonymous)@52:26 dep-lookup=type-member
 55:20-55:21  type  'N' -> N@13:8 in=static_assert@55:1 routes=ord(::->N@13:8)
-55:15-55:19  expr  'call' -> call<N>@54:15 found=call@54:15 in=static_assert@55:1 adl-ns= routes=ord(::->call@54:15)
+55:15-55:19  expr  'call' -> call<N>@54:15 found=call@54:15 in=static_assert@55:1 adl-ns= routes=ord(::->call@54:15) cand=ord(call@52:15,call@54:15)+adl()
 59:37-59:38  nns  'T' -> T@58:17 in=(anonymous)@59:45
 59:40-59:42  expr  'na' -> (dependent) q=59:37 op=^^ in=(anonymous)@59:45 dep-lookup=type-member
 61:37-61:38  nns  'T' -> T@60:17 in=(anonymous)@61:45
 61:40-61:42  expr  'nb' -> (dependent) q=61:37 op=^^ in=(anonymous)@61:45 dep-lookup=type-member
 64:20-64:21  type  'N' -> N@13:8 in=static_assert@64:1 routes=ord(::->N@13:8)
-64:15-64:19  expr  'pick' -> pick<N>@63:15 found=pick@63:15 in=static_assert@64:1 adl-ns= routes=ord(::->pick@63:15)
+64:15-64:19  expr  'pick' -> pick<N>@63:15 found=pick@63:15 in=static_assert@64:1 adl-ns= routes=ord(::->pick@63:15) cand=ord(pick@59:15,pick@61:15,pick@63:15)+adl()
 keys  key=alias:Alias@20:7<N> rows=1 unaccounted=1 cert=0
 keys  key=alias:Alias@20:7<N> place=written:template@22:22
 keys  key=alias:Alias@20:7<N> root[0]=int[2]

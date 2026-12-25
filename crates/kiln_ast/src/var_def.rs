@@ -2,9 +2,11 @@
 //! finished unit (spec/ast.md §29.1; WP-3851). Sema, the constant
 //! evaluator's notes and tooling clients share this one implementation.
 
+use kiln_source::fx::FxHashSet;
+
 use crate::Ast;
-use crate::decl::{DeclKind, VarStorage};
-use crate::ids::DeclId;
+use crate::decl::{DeclKind, DefinitionBits, VarStorage};
+use crate::ids::{DeclId, QualType};
 use crate::templates::SpecKind;
 
 impl Ast {
@@ -237,6 +239,80 @@ impl Ast {
                 .and_then(|i| i.pattern);
         }
         self.instantiated_from(v)
+    }
+
+    /// The variables whose definition Sema instantiated at the end of the
+    /// translation unit. One instantiated at a reference before that is
+    /// usable in constant expressions, so its definition has an initializer.
+    pub fn handed_over_vars(&self) -> FxHashSet<DeclId> {
+        let defs = self.templates.end_of_tu_defs().iter();
+        defs.copied().filter(|&d| self.decls.var(d).is_some()).collect()
+    }
+
+    /// Whether `v` is an implicit variable template specialization whose
+    /// definition this unit did not instantiate ([temp.inst]/4, /7): it
+    /// was named, but never in a way that requires its definition
+    /// (`sizeof(v<4>)`), so nothing makes the unit define it. clang says
+    /// so with `VarTemplateSpecializationDecl::IsCompleteDefinition`, which
+    /// only `InstantiateVariableDefinition` sets. `handed_over` is
+    /// [`Self::handed_over_vars`]: it tells a definition without an
+    /// initializer expression (`template<int> int v;`) from a declaration.
+    ///
+    /// [`Self::is_var_definition`] answers for the declaration's form, so
+    /// it is `true` for such a specialization outside a class
+    /// (spec/ast.md §29.1; WP-5674).
+    pub fn is_uninstantiated_var_spec(&self, v: DeclId, handed_over: &FxHashSet<DeclId>) -> bool {
+        let first = self.first(v);
+        self.spec_info(first).is_some_and(|(_, s)| s.kind == SpecKind::ImplicitInstantiation)
+            && !handed_over.contains(&first)
+            && self.redecls_of(first).all(|r| self.decls.var(r).is_some_and(|x| x.init.is_none()))
+    }
+
+    /// Whether a variable of type `t` cannot be defined without an
+    /// initializer whatever its class says: a reference, or a `const`
+    /// object of non-class type or an array of them ([dcl.init.general]/7).
+    pub fn requires_initializer(&self, t: QualType) -> bool {
+        let mut e = t;
+        while let Some(x) = self.types.element(e) {
+            e = x;
+        }
+        self.types.is_reference(t)
+            || (self.types.effective_quals(t).is_const() && self.types.as_record(e).is_none())
+    }
+
+    /// Whether `v` is a declaration only: [`Self::is_uninstantiated_var_spec`]
+    /// and its definition would initialize it, with the initializer of the
+    /// pattern or with a default constructor, so that a definition made
+    /// from `v` as it is would be an empty copy of the variable. Without
+    /// one the zero-initialized storage is the whole definition: Kiln
+    /// provides it for `template<class T> int Partial::n<T*>;` at a use,
+    /// although Sema instantiates nothing (spec/ast.md §29.1).
+    pub fn is_declared_only_var_spec(&self, v: DeclId, handed_over: &FxHashSet<DeclId>) -> bool {
+        if !self.is_uninstantiated_var_spec(v, handed_over) {
+            return false;
+        }
+        let constructed = |mut t: QualType| {
+            while let Some(e) = self.types.element(t) {
+                t = e;
+            }
+            self.types.as_record(t).and_then(|c| self.definition(c)).is_some_and(|c| {
+                self.decls.record(c).is_some_and(|r| {
+                    !r.defn.contains(DefinitionBits::TRIVIAL_DEFAULT_CTOR)
+                        || r.defn.contains(DefinitionBits::NONTRIVIAL_DEFAULT_CTOR)
+                })
+            })
+        };
+        let initialized = self.spec_info(self.first(v)).is_some_and(|(_, s)| {
+            self.redecls_of(s.from)
+                .filter_map(|r| self.decls.var(r)?.init)
+                .any(|i| !self.is_trivial_default_construction(i))
+        });
+        initialized
+            || self
+                .decls
+                .get(v)
+                .ty()
+                .is_some_and(|t| self.requires_initializer(t) || constructed(t))
     }
 
     /// Whether local variable `d` has static or thread storage duration

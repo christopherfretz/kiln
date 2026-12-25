@@ -2520,3 +2520,32 @@ fn explicit_instantiations_of_classes_are_counted() {
         assert_eq!(skips, [(TextSkip::ExplicitInstantiation, 6)]);
     });
 }
+
+/// The body of a `requires`-expression has members but no lexical ones: each
+/// declaration of a statement expression in it is listed once, by its
+/// statement, whether or not an elaborated-type-specifier made it (WP-5944).
+#[test]
+fn requires_body_lists_no_declaration_of_a_statement_expression() {
+    let src = "int f() { return requires(int p) { ({ int m = 1, n = 2; typedef int I;\n\
+               struct Q { int a; }; struct R *r = nullptr; m; }); } ? 7 : 2; }\n\
+               int g() { return requires { [] { int k = 1; return k; }(); } ? 7 : 2; }\n\
+               template<class T> int h() { return requires { ({ T t = 1; t; }); } ? 7 : 2; }\n\
+               int x = h<int>();\n";
+    parse_cpp("requires_body_wp5944", src, &[], |ast| {
+        assert_eq!(check_single_lexical_list(ast), Vec::<String>::new());
+        let bodies =
+            ast.decls.ids().filter(|&d| ast.decls.get(d).kind() == DeclKind::RequiresExprBody);
+        let bodies: Vec<DeclId> = bodies.collect();
+        assert!(bodies.len() >= 3);
+        assert!(bodies.iter().all(|&b| lexical(ast, b).next().is_none()));
+        let has = |s: &str| ast.members(bodies[0]).any(|d| name_of(ast, d) == s);
+        assert!(["m", "n", "I", "Q"].into_iter().all(has));
+        let listed: Vec<String> = stmt_ids(ast)
+            .filter(|&s| ast.stmts.get(s).kind() == StmtKind::DeclStmt)
+            .flat_map(|s| names_of(ast, ast.stmt_lexical_decls(s).unwrap()))
+            .collect();
+        for name in ["m", "n", "I", "Q", "R", "r", "k"] {
+            assert_eq!(listed.iter().filter(|&l| l == name).count(), 1, "{name}: {listed:?}");
+        }
+    });
+}

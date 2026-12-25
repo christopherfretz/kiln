@@ -368,22 +368,22 @@
 119:29-119:39  redecl  'operator->' -> legacy::detail::C::operator->@50:29 q=119:26 in=legacy::detail::C::operator->@119:29
 120:7-120:13  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::C::operator new@120:18 routes=ord(legacy@16:11->legacy::detail@16:30)
 120:15-120:16  nns  'C' -> legacy::detail::C@39:8 q=120:7 in=legacy::detail::C::operator new@120:18 routes=qual(legacy::detail@16:30->legacy::detail::C@39:8)
-120:64-120:76  expr  'operator new' -> operator new@? q=::120:62 in=legacy::detail::C::operator new@120:18 routes=qual(::->operator new@?),qual(::->operator new@?)
+120:64-120:76  expr  'operator new' -> operator new@? q=::120:62 in=legacy::detail::C::operator new@120:18 routes=qual(::->operator new@?),qual(::->operator new@?) cand=ord(operator new@?,operator new@?)
 120:77-120:78  expr  'n' -> n@120:50 in=legacy::detail::C::operator new@120:18
 120:18-120:30  redecl  'operator new' -> legacy::detail::C::operator new@51:65 q=120:15 in=legacy::detail::C::operator new@120:18
 121:7-121:13  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::C::operator new[]@121:18 routes=ord(legacy@16:11->legacy::detail@16:30)
 121:15-121:16  nns  'C' -> legacy::detail::C@39:8 q=121:7 in=legacy::detail::C::operator new[]@121:18 routes=qual(legacy::detail@16:30->legacy::detail::C@39:8)
-121:66-121:78  expr  'operator new' -> operator new@? q=::121:64 in=legacy::detail::C::operator new[]@121:18 routes=qual(::->operator new@?),qual(::->operator new@?)
+121:66-121:78  expr  'operator new' -> operator new@? q=::121:64 in=legacy::detail::C::operator new[]@121:18 routes=qual(::->operator new@?),qual(::->operator new@?) cand=ord(operator new@?,operator new@?)
 121:79-121:80  expr  'n' -> n@121:52 in=legacy::detail::C::operator new[]@121:18
 121:18-121:32  redecl  'operator new[]' -> legacy::detail::C::operator new[]@51:16 q=121:15 in=legacy::detail::C::operator new[]@121:18
 122:6-122:12  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::C::operator delete[]@122:17 routes=ord(legacy@16:11->legacy::detail@16:30)
 122:14-122:15  nns  'C' -> legacy::detail::C@39:8 q=122:6 in=legacy::detail::C::operator delete[]@122:17 routes=qual(legacy::detail@16:30->legacy::detail::C@39:8)
-122:48-122:63  expr  'operator delete' -> operator delete@? q=::122:46 in=legacy::detail::C::operator delete[]@122:17 routes=qual(::->operator delete@?),qual(::->operator delete@?),qual(::->operator delete@?),qual(::->operator delete@?)
+122:48-122:63  expr  'operator delete' -> operator delete@? q=::122:46 in=legacy::detail::C::operator delete[]@122:17 routes=qual(::->operator delete@?),qual(::->operator delete@?),qual(::->operator delete@?),qual(::->operator delete@?) cand=ord(operator delete@?,operator delete@?,operator delete@?,operator delete@?)
 122:64-122:65  expr  'p' -> p@122:41 in=legacy::detail::C::operator delete[]@122:17
 122:17-122:34  redecl  'operator delete[]' -> legacy::detail::C::operator delete[]@52:52 q=122:14 in=legacy::detail::C::operator delete[]@122:17
 123:6-123:12  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::C::operator delete@123:17 routes=ord(legacy@16:11->legacy::detail@16:30)
 123:14-123:15  nns  'C' -> legacy::detail::C@39:8 q=123:6 in=legacy::detail::C::operator delete@123:17 routes=qual(legacy::detail@16:30->legacy::detail::C@39:8)
-123:46-123:61  expr  'operator delete' -> operator delete@? q=::123:44 in=legacy::detail::C::operator delete@123:17 routes=qual(::->operator delete@?),qual(::->operator delete@?),qual(::->operator delete@?),qual(::->operator delete@?)
+123:46-123:61  expr  'operator delete' -> operator delete@? q=::123:44 in=legacy::detail::C::operator delete@123:17 routes=qual(::->operator delete@?),qual(::->operator delete@?),qual(::->operator delete@?),qual(::->operator delete@?) cand=ord(operator delete@?,operator delete@?,operator delete@?,operator delete@?)
 123:62-123:63  expr  'p' -> p@123:39 in=legacy::detail::C::operator delete@123:17
 123:124-123:125  expr  'x' -> legacy::detail::C::x@123:71 in=legacy::detail::C::operator delete@123:17
 123:17-123:32  redecl  'operator delete' -> legacy::detail::C::operator delete@52:15 q=123:14 in=legacy::detail::C::operator delete@123:17
