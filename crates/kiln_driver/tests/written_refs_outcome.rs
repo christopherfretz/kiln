@@ -5556,6 +5556,56 @@ static_assert(sizeof(arrow<H>(0)) == {ret});
     }
 }
 
+/// `S` has no `N`, and the namespace `N` that the definition found has no
+/// `Only`. The key says that `S` was searched, but no row of it names the
+/// namespace, where a new `Only` changes the answer: it must not be certified
+/// (WP-6274). What keeps it so are the names after `N`, which were not reached.
+#[test]
+fn no_certificate_where_the_namespace_of_a_member_qualifier_lacks_the_next_name() {
+    for edited in [false, true] {
+        let only = if edited { "using Only = ::S;" } else { "" };
+        let ret = if edited { "sizeof(int *)" } else { "1" };
+        let src = format!(
+            r"
+struct S {{ int m(); }};
+namespace N {{ {only} }}
+template <class T> T &dv();
+template <class T> auto call(int) -> decltype(dv<T>().N::Only::m()) *;
+template <class T> char call(...);
+template <class T> auto dtor(int) -> decltype(dv<T>().N::Only::~Only()) *;
+template <class T> char dtor(...);
+template <class T, class = decltype(dv<T>().N::Only::~Only())> int *arg(int);
+template <class T> char arg(...);
+static_assert(sizeof(call<S>(0)) == {ret} && sizeof(dtor<S>(0)) == {ret});
+static_assert(sizeof(arg<S>(0)) == {ret});
+"
+        );
+        for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+            let what = format!("edited={edited} {level}");
+            parse_with_keys_args("qualifier_namespace", &src, &[level.to_owned()], |fe| {
+                let ast = fe.ast;
+                let wr = &ast.written_refs;
+                let certified = wr.subst_certified(ast);
+                let mut keys = Vec::new();
+                for (id, key) in wr.subst_keys() {
+                    let Some(name) = ast.decls.get(key.template).name().as_ident() else {
+                        continue;
+                    };
+                    let name = name.as_str(ast.symbols());
+                    if ["call", "dtor", "arg"].contains(&name) {
+                        assert!(!certified[id.index()], "{what}: {name}");
+                        keys.push(name.to_owned());
+                    }
+                }
+                keys.sort_unstable();
+                // A deduction that succeeds has no key of its own.
+                let expected: &[&str] = if edited { &[] } else { &["arg", "call", "dtor"] };
+                assert_eq!(keys, expected, "{what}");
+            });
+        }
+    }
+}
+
 /// `t.Self::B::~B()` where the class has no `Self`, two of them, or one without
 /// the next name: the failed attempt has a key, which names the class that was
 /// searched if a certificate stands on it, and the dump goes through (WP-6274).
