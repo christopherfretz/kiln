@@ -364,7 +364,10 @@ impl Cg<'_> {
             let ty = self.mty(pq);
             Ok(Addr { v: p, ty, align })
         } else {
-            Ok(self.emit_lvalue(l)?.addr)
+            self.f.cl.operands_follow += 1;
+            let lv = self.emit_lvalue(l);
+            self.f.cl.operands_follow -= 1;
+            Ok(lv?.addr)
         }
     }
 

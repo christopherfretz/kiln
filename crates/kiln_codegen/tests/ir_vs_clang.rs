@@ -221,6 +221,14 @@ const DEVIATIONS: &[(&str, &str, &str, Allow)] = &[
     ("debug_template_class_value_local", "x86_64-unknown-linux-gnu", "19", Allow::OracleInvalid),
     ("debug_template_class_value_local", "aarch64-unknown-linux-gnu", "22", Allow::OracleInvalid),
     ("debug_template_class_value_local", "x86_64-unknown-linux-gnu", "22", Allow::OracleInvalid),
+    // The EH cleanup of a temporary that a nested aggregate extends lasts
+    // while an enclosing expression has operands to evaluate; clang drops
+    // it at the end of the nested aggregate and leaks the temporary when
+    // one throws (spec/codegen.md, WP-6207).
+    ("eh_lifetime_extended_nested", "aarch64-unknown-linux-gnu", "22", Allow::Structure),
+    ("eh_lifetime_extended_nested", "x86_64-unknown-linux-gnu", "22", Allow::Structure),
+    ("eh_lifetime_extended_nested", "aarch64-unknown-linux-gnu", "19", Allow::Structure),
+    ("eh_lifetime_extended_nested", "x86_64-unknown-linux-gnu", "19", Allow::Structure),
 ];
 
 /// Flags given to both compilers ahead of a case's own, to pin target

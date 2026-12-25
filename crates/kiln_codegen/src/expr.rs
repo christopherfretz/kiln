@@ -4121,13 +4121,16 @@ impl Cg<'_> {
         // starts a new access path.
         let mut tb = Tb::Type;
         let (addr, indices) = if let Some(arr) = self.simple_decay_operand(base) {
+            self.f.cl.operands_follow += 1;
             let alv = if ast.exprs.get(arr).kind() == ExprKind::ArraySubscriptExpr {
                 // clang: the inner subscript of `a[i][j]` is accessed.
                 self.f.ub_accessed = Some(arr);
-                self.subscript_lvalue(arr)?
+                self.subscript_lvalue(arr)
             } else {
-                self.emit_lvalue(arr)?
+                self.emit_lvalue(arr)
             };
+            self.f.cl.operands_follow -= 1;
+            let alv = alv?;
             tb = alv.tb.sub();
             let iv = match pre {
                 Some(v) => v,
@@ -5518,7 +5521,10 @@ impl Cg<'_> {
             // is emitted as the braced list with the same elements.
             ExprKind::InitListExpr | ExprKind::CXXParenListInitExpr => {
                 if ast.types.is_array(q) {
-                    self.array_init(e, dest, zeroed)
+                    self.f.cl.operands_follow += 1;
+                    let r = self.array_init(e, dest, zeroed);
+                    self.f.cl.operands_follow -= 1;
+                    r
                 } else {
                     self.record_init(e, dest, zeroed)
                 }
@@ -5663,6 +5669,7 @@ impl Cg<'_> {
                 // [except.ctor]/3: an initialized capture is destroyed if a
                 // later one throws (`pushDestroyAndDeferDeactivation`).
                 let deferred = self.f.cl.deferred.len();
+                self.f.cl.operands_follow += 1;
                 for ((f, vla), init) in fields.into_iter().zip(inits) {
                     let fq = ast.decls.get(f).ty().expect("Sema: a capture has a type");
                     let lv = self.field_lvalue_init(base, f, fq)?;
@@ -5691,6 +5698,7 @@ impl Cg<'_> {
                         self.push_deferred_destroy(c);
                     }
                 }
+                self.f.cl.operands_follow -= 1;
                 self.deactivate_elements(deferred);
                 Ok(())
             }
@@ -6052,6 +6060,7 @@ impl Cg<'_> {
         // once the object is complete (`pushDestroyAndDeferDeactivation`,
         // `CleanupDeactivationScope`).
         let deferred = self.f.cl.deferred.len();
+        self.f.cl.operands_follow += 1;
         for b in bases {
             if b.is_virtual {
                 return err(self.loc_of(e), "aggregate with a virtual base");
@@ -6134,6 +6143,7 @@ impl Cg<'_> {
         if zero_pad {
             self.zero_padding_to(base, None, total * 8, &mut pad_start);
         }
+        self.f.cl.operands_follow -= 1;
         self.deactivate_elements(deferred);
         Ok(())
     }
@@ -6352,10 +6362,13 @@ impl Cg<'_> {
     /// innermost first, and drops their placeholders.
     pub(crate) fn deactivate_deferred(&mut self, mark: usize) {
         let deferred: Vec<_> = self.f.cl.deferred.drain(mark..).collect();
-        for (c, dominator, extended) in deferred.into_iter().rev() {
+        // In order of construction: the guards run in reverse.
+        for &(c, _, extended) in &deferred {
             if extended && self.opts.exceptions {
                 self.note_extended_done(c);
             }
+        }
+        for (c, dominator, _) in deferred.into_iter().rev() {
             let d = Fir::last_inst(dominator);
             self.deactivate_cleanup_block(c, d);
             self.f.fir.erase(d);
@@ -6364,11 +6377,14 @@ impl Cg<'_> {
 
     /// [`Self::deactivate_deferred`] at the end of an aggregate or closure:
     /// the cleanups of its elements, which the complete object now owns.
-    /// Those of the lifetime-extended temporaries its elements bind last
-    /// until the full-expression ends: a later element of an enclosing
-    /// aggregate that throws destroys them ([except.ctor]/2). clang
-    /// deactivates them here and leaks the temporary.
+    /// Those of the lifetime-extended temporaries its elements bind stay
+    /// while an enclosing expression has operands to evaluate: one that
+    /// throws destroys them ([except.ctor]/2). clang deactivates them here
+    /// and leaks the temporary.
     fn deactivate_elements(&mut self, mark: usize) {
+        if self.f.cl.operands_follow == 0 {
+            return self.deactivate_deferred(mark);
+        }
         let (extended, elements): (Vec<_>, Vec<_>) =
             self.f.cl.deferred.drain(mark..).partition(|x| x.2);
         self.f.cl.deferred.extend(elements);
@@ -6596,7 +6612,10 @@ impl Cg<'_> {
         held.extend_from_slice(&holding);
         let saved = std::mem::replace(&mut self.f.held_vars, held);
         self.f.open_full_expr = Some(init);
+        // The `get` calls follow.
+        self.f.cl.operands_follow += 1;
         let mut r = self.emit_one_var_decl(d);
+        self.f.cl.operands_follow -= 1;
         self.f.open_full_expr = None;
         // `guard_init`'s object is guarded as a deferred cleanup instead.
         self.f.cl.pending_guard = None;

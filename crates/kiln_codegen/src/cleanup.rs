@@ -335,6 +335,10 @@ pub(crate) struct Cleanups {
     /// `deferred`) deactivated so far, complete objects the enclosing
     /// full-expression's end guards ([`Guard`]).
     pub extended_done: Vec<Cleanup>,
+    /// How many expressions around the current one still evaluate an
+    /// operand after it: a later element of an aggregate, array or
+    /// closure, an index, a member pointer, a structured binding's `get`.
+    pub operands_follow: u32,
     /// `ExceptionSlot`.
     pub exn_slot: Option<V>,
     /// `EHSelectorSlot`.

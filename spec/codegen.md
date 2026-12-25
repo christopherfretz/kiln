@@ -5395,7 +5395,8 @@ by `const int& a = {};`; the `A{&d}` array temporary; parsing
   record/array init list, a lambda or a scope (`end_scope`) deactivates
   every entry pushed since it began, innermost first, so the EH cleanups
   of temporaries extended inside a braced aggregate are gone once the
-  aggregate is complete. Deactivation allocates its `cleanup.isactive`
+  outermost aggregate is complete (clang: each aggregate; see "Cleanups
+  while an exception is in flight"). Deactivation allocates its `cleanup.isactive`
   flag as an auxiliary alloca of the enclosing scope, erased with it when
   the cleanup turns out unused.
 - **Callee-destroyed arguments** (`expr.rs` `push_arg_cleanup` /
@@ -5441,6 +5442,7 @@ by `const int& a = {};`; the `A{&d}` array temporary; parsing
   `ir_vs_clang`'s deviations for aarch64.
 
 Tests: `tests/codegen/eh_lifetime_extended.cpp`,
+`eh_lifetime_extended_nested.cpp` (structure deviation),
 `eh_conditional_computed_addr.cpp`, `eh_delegating_vtt.cpp`,
 `eh_new_class_placement.cpp`, `gnu_case_range.cpp` (exact on both
 triples), `eh_array_destroy_throwing_global.cpp` (x86_64 exact);
@@ -5906,13 +5908,19 @@ applies only flagged guards.
   init-list filler loop, a constructor loop (`construct_array_n`) and the
   lifetime-extended temporaries deactivated in the scope
   (`Cleanups::extended_done`, recorded by `deactivate_deferred`).
-- A lifetime-extended temporary's own EH cleanup lasts until its
-  full-expression ends, also when a nested aggregate or closure binds it:
-  the end of an aggregate or lambda (`deactivate_elements`) deactivates only
-  its elements' cleanups, so in `AI x{{mk()}, f()}` a throwing `f` destroys the
-  temporary, and so does a jump out of the initializer (WP-6207, WP-6370).
-  clang 19 and 22 deactivate both and leak it (docs/status/deviations.md;
-  `class.temporary/extension-later-element-throws-run.cpp`).
+- The EH cleanup of a temporary that a nested aggregate or closure extends
+  lasts while an enclosing expression still has operands to evaluate
+  (`Cleanups::operands_follow`): a later element of an aggregate, array or
+  closure, the index of `S{{mk()}}.arr[f()]`, the member pointer of `.*`, the
+  `get` calls of a structured binding of `E{{mk()}, 1}`.
+  `deactivate_elements` then deactivates only the elements' own cleanups, so
+  in `AI x{{mk()}, f()}` a throwing `f` destroys the temporary, and so does a
+  jump out of the initializer (WP-6207, WP-6370). With no operand left it
+  deactivates both, as clang, and `extended_done` guards the temporary
+  against the destructors at the end of the full-expression. clang 19 and 22
+  always deactivate both and leak it (docs/status/deviations.md;
+  `class.temporary/extension-later-element-throws-run.cpp`,
+  `tests/codegen/eh_lifetime_extended_nested.cpp`).
 - The return object (`emit_return` → `guard_return_value`, sret only):
   function-wide, flagged (`alloca i1`, set after the return value is
   stored, cleared when the guard runs); with NRVO `top` is the
