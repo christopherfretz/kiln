@@ -2158,22 +2158,38 @@ N<Prv> b;\n";
 /// WP-6375: the argument-list span check (spec/ast.md §18.19 "Verify")
 /// compares the lists the unit writes with the names of their own inclusion,
 /// not with those a PCH or a declaration image holds at the same bytes of
-/// the same header. The restore and the image are asserted.
+/// the same header. The restore and the image are asserted. The second header
+/// is a class body with a list in a member's base-clause, as in libstdc++'s
+/// `ext/pb_ds`.
 #[test]
 fn argument_list_spans_pass_when_a_header_is_also_in_a_pch_or_an_image() {
-    let dir = scratch("arg-list-spans");
+    for (name, header) in [
+        ("arg-list-spans", "EXPORT template <class T> void NAME(TMPL<typename T::type>);\n"),
+        (
+            "arg-list-spans-class",
+            "EXPORT template <class T> struct NAME {\n\
+             struct entry : public TMPL<typename T::type> {};\nentry *p;\n};\n",
+        ),
+    ] {
+        argument_list_spans_pass_for(name, header);
+    }
+}
+
+fn argument_list_spans_pass_for(name: &str, header: &str) {
+    let dir = scratch(name);
     let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
-    write("g.h", "EXPORT template <class T> void NAME(TMPL<typename T::type>);\n");
+    write("g.h", header);
     write(
         "p.h",
         "template <class> struct B;\n#define EXPORT\n#define NAME f\n#define TMPL B\n\
          #include \"g.h\"\n",
     );
-    write("u.cpp", "#include \"g.h\"\n");
+    write("u.cpp", "#undef NAME\n#define NAME g\n#include \"g.h\"\n");
     write(
         "m.cppm",
         "export module m;\nexport template <class> struct B;\n#define EXPORT export\n\
-         #define NAME f\n#define TMPL B\n#include \"g.h\"\n#include \"g.h\"\n",
+         #define NAME f\n#define TMPL B\n#include \"g.h\"\n#undef NAME\n\
+         #define NAME h\n#include \"g.h\"\n",
     );
     write(
         "import.cpp",
