@@ -276,6 +276,8 @@ impl Oven {
         if self.mp.pending.is_empty() {
             return;
         }
+        // No read by what is evaluated, as in [`Types::refresh`].
+        let _quiet = kiln_ast::ast::audit_quiet();
         let pending = std::mem::take(&mut self.mp.pending);
         for i in pending {
             let e = &self.mp.entries[i as usize];

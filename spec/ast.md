@@ -22680,7 +22680,9 @@ no key when it names nothing.
   definition it looked up outside the subobject closure of its read set, outside the classes being
   defined and outside the extents it opened is reported (`trait read outside its read set`) and
   charges; lookups that read no class contents (naming a specialization, attribution hints, route and
-  digest bookkeeping) are not audited. A variable template specialization whose initializer is exactly
+  digest bookkeeping) are not audited, and neither is what the evaluator's refresh looks up (WP-6241:
+  it rebuilds the types it stored for classes that have been completed since, before whichever constant
+  is evaluated next, so what it reads depends on the constants before and not on the trait). A variable template specialization whose initializer is exactly
   one T1 or T2 trait over the template's own type parameters (each written as a parameter or a pack
   expansion of a parameter pack), an implicit instantiation of a template without partial
   specializations whose declared type is not dependent, has the trait's answer on its arguments as its

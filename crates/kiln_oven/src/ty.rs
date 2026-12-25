@@ -1103,6 +1103,10 @@ impl Types {
         if self.provisional.is_empty() {
             return;
         }
+        // Whichever evaluation comes first after a completion rebuilds the
+        // slot, so this is no read of the class by what is evaluated
+        // (spec/ast.md §18.14.11).
+        let _quiet = kiln_ast::ast::audit_quiet();
         while i < done {
             let ast = bridge.ast();
             let r = ast.decls.completed_records()[i];
