@@ -2950,15 +2950,15 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// Records for codegen variable template specialization or static data
-    /// member `v` at a reference that instantiates its definition, if it may
-    /// be constant and its type has a placeholder: the initializer is there
-    /// since `v` was first named, so nothing else says that the definition is
-    /// wanted, which need not be an odr-use (`Ast::is_only_named_var_spec`;
-    /// WP-6004), or gives `v` its place in the start order. Recorded at
+    /// Records for codegen variable template specialization `v` at a reference
+    /// that instantiates its definition, if it may be constant and its type
+    /// has a placeholder: the initializer is there since `v` was first
+    /// named, so nothing else says that the definition is wanted, which need
+    /// not be an odr-use (`Ast::is_only_named_var_spec`; WP-6004). Recorded at
     /// each such reference: code generation makes a definition once, at the
     /// first. One that cannot be constant is queued at an odr-use
-    /// ([`Self::is_implicit_var_typed_by_init`]).
+    /// ([`Self::is_implicit_var_typed_by_init`]), and so is a static data
+    /// member, for its place in the start order.
     fn record_placeholder_spec(&mut self, v: DeclId, loc: Loc, odr: bool, decl_only: bool) {
         if decl_only {
             return;
@@ -2983,7 +2983,16 @@ impl Sema<'_, '_> {
             return;
         }
         let v = self.ast.first(v);
-        if (self.is_implicit_var_spec(v) || self.is_implicit_static_member(v))
+        if odr
+            && self.is_implicit_static_member(v)
+            && self.ast.decls.var(v).is_some_and(|x| x.init.is_some() && !x.spec.is_constexpr())
+            && self.ast.var_type_deduced_from_init(v)
+        {
+            // At the end of the unit, behind what its initializer reads, as
+            // one that cannot be constant. Clang hands it over here, which
+            // starts it before that (docs/status/deviations.md).
+            self.queue_var_use(v, loc);
+        } else if self.is_implicit_var_spec(v)
             && self.ast.decls.var(v).is_some_and(|x| x.init.is_some())
             && self.ast.var_type_deduced_from_init(v)
         {
