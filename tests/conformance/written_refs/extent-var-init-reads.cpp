@@ -24,10 +24,10 @@
 // definition parts record their reads the same way (WP-5078): the
 // non-dependent parts of a function template's body, a default argument, a
 // default member initializer and an enumerator charge, their clean twins
-// stay complete (extent-part-reads.cpp has the other shapes). Known gap
-// (`unaccounted=0` while the value flips): a non-template constexpr function
-// body called by a variable template's initializer (a constructor's run is
-// walked, WP-5115: `G16` charges, its clean twin `CG16` stays complete).
+// stay complete (extent-part-reads.cpp has the other shapes). The
+// variable walks the bodies its initializer runs: a non-template constexpr
+// function's (WP-5824: `G15`) and a constructor's (WP-5115: `G16` charges,
+// its clean twin `CG16` stays complete).
 //@ std: c++20
 //@ args: -fkiln-written-ref-keys
 //@ written-refs: extent-var-init-reads.refs
@@ -167,8 +167,8 @@ using ca20 = CA20<int>;
 // extents (WP-5068, WP-5062) and the part read scopes (WP-5078): a function
 // template's body, default argument and default member initializer, a
 // member enumerator (`g11`-`g14`), a non-template function's body read by a
-// key directly (`g17`). Known gaps (`unaccounted=0` while the value flips):
-// that body called by a variable template's initializer (`g15`, `g16`).
+// key directly (`g17`). That body called by a variable template's
+// initializer is walked by the variable (`g15`, `g16`).
 template <class T> constexpr int f11() { return X(S{}).v; }
 template <class T> using G11 = IC<int, f11<T>()>;
 using g11 = G11<int>;
@@ -194,8 +194,8 @@ template <class T> struct CE14 { enum { v = X(SC{}).v }; };
 template <class T> using CG14 = IC<int, CE14<T>::v>;
 using cg14 = CG14<int>;
 
-// 4. Known gap (`unaccounted=0` while the value flips): a non-template
-//    constexpr function's body (`G15`); a constructor's (`G16`) charges.
+// 4. The body of a non-template constexpr function (`G15`) and of a
+//    constructor (`G16`), run by the initializer: both charge (WP-5824).
 constexpr int fx() { return X(S{}).v; }
 template <class T> constexpr T v15 = fx();
 template <class T> using G15 = IC<T, v15<T>>;

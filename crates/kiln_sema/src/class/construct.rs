@@ -167,12 +167,6 @@ impl Sema<'_, '_> {
         let Some(c) = built else {
             return Some(self.recover(to, &[e], at));
         };
-        // [class.abstract]/3: a by-value parameter of an abstract class
-        // (of a specialization deduced from the argument; clang's
-        // `checkAbstractType` at the argument).
-        if ctx == ConvCtx::Argument && self.require_non_abstract_alloc(at, to) {
-            return Some(self.recover(to, &[c], at));
-        }
         // A by-value argument is a temporary destroyed at the end of the
         // full-expression ([expr.call]/7, the Itanium ABI's caller-side
         // destruction).
@@ -334,7 +328,7 @@ impl Sema<'_, '_> {
             deleted: if variable { entity_at } else { at },
             deleted_as,
         };
-        let entity = self.ctor_entity.map_or(InitEntity::Var, |(x, _)| x);
+        let (entity, _) = self.take_ctor_entity();
         // The second step of a copy-initialization by user-defined
         // conversion direct-initializes ([dcl.init]/17.6.3 in C++14):
         // an explicit copy constructor is a candidate.
@@ -371,7 +365,11 @@ impl Sema<'_, '_> {
         } else {
             self.propagate_selection_attempts(attempts);
         }
-        let c = built?;
+        let Some(c) = built else {
+            // [class.abstract]/3: no object, so the caller makes no use of
+            // the call's result either.
+            return self.abstract_class(to).map(|_| self.recover(to, &[e], loc));
+        };
         Some(if ctx == ConvCtx::Argument { self.maybe_bind_temporary(c) } else { c })
     }
 

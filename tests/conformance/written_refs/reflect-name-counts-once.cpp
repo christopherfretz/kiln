@@ -1,6 +1,6 @@
-// The name in a reflect-expression's operand has no entry, and the key that
-// reads it counts one miss for all of them: none where an expression over the
-// name already counts the miss of its value (WP-5613, spec/ast.md 18.9.4).
+// The name in a reflect-expression's operand has an entry and a row in the key
+// that reads it (WP-5560). A miss counted beside it is that of the value of an
+// expression over the name, one for all of them (spec/ast.md 18.9.4).
 // [expr.reflect], [temp.constr.atomic].
 //@ std: c++26
 //@ args: -freflection -fkiln-written-ref-keys

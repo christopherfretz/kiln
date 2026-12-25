@@ -1330,6 +1330,84 @@ virtual base 'A'`).
   - a variable of a class template specialization that is found abstract
     once instantiated (`variable type 'S<int>' is an abstract class`).
   Test: `tests/conformance/class.abstract/abstract-temporary-for-param.cpp`.
+  WP-5869: a call of a conversion function whose result is a prvalue of an
+  abstract class ([basic.lval]: such a prvalue has no abstract class type) is
+  rejected where the function is called (`conversion_function_call`, at the
+  converted operand), whatever takes the result, a reference included, and in
+  an unevaluated operand too; an explicit call `w.operator Z()` is a call
+  expression, not a conversion. It is a substitution failure, so a constraint,
+  a type trait or `decltype` in a trailing return type sees it.
+  Tests: `tests/conformance/class.abstract/abstract-result-of-conversion.cpp`,
+  `abstract-result-of-conversion-sfinae.cpp`,
+  `abstract-result-of-conversion-ok.cpp`.
+  Every object that a constructor creates is checked in one place, where the
+  selected constructor is taken (`use_ctor`; clang `checkAbstractType` in
+  `InitializationSequence::Perform`): temporaries, casts, by-value parameters
+  (`f(1)`, `f({})`), returned objects, a lambda's written return type
+  included, copied or converted operands of the conditional operator, and the
+  lvalue whose copy is the value of a statement expression. The error is at the place where a deleted
+  constructor is reported. A base subobject and a delegating constructor
+  create no object of their own and are exempt, and so is a constructor that
+  is only declared (`abstract-base-subobject-ok.cpp`). The exemption, like the
+  base-object constructor variant, goes by the mark of the mem-initializer
+  (`Sema::ctor_entity`): *the mark stands for the one constructor call that
+  makes the named member, base or object itself, so it is set only for a class
+  or an array of a class, is dropped before the elements of a braced aggregate
+  or array are initialized, and is not seen by overload resolution, an
+  instantiation or an implicit definition*
+  (a member of class type of a braced aggregate that has an initializer of its
+  own in the list gets a mark of its own, so that an access error names the
+  member: `class.access/aggregate-element-access-error.cpp`; a member without
+  one gets none, nor does a base whose braces the list leaves out, WP-6668:
+  `docs/status/deviations.md`)
+  (`abstract-in-mem-initializer-run.cpp`, a table of entity, type and form;
+  `abstract-in-mem-initializer.cpp`,
+  `abstract-in-mem-initializer-conversion.cpp`,
+  `abstract-in-mem-initializer-instantiated.cpp`,
+  `class.base.init/aggregate-base-member-virtual-base-run.cpp`,
+  `abstract-in-mem-initializer-array.cpp`,
+  `abstract-in-mem-initializer-list-ctor-run.cpp`). The member of a closure is
+  marked as a field: the capture has its own error, and the constructor call
+  adds none (`abstract-capture-one-error.cpp`). Where the type of the object is
+  written or deduced (`T()`, `T{}`, `new T`, a compound literal, a capture by
+  copy), it is checked there too, before the initialization. A braced
+  temporary bound to a reference is checked after its initialization, and only
+  if that gave no error (`const Z &r = {1, 2, 3};` is an error about the
+  constructor). Besides these, the result of a conversion function (above) and
+  the thrown object (`throw g()`, checked by the rules for `throw`), these
+  objects that no constructor call stands for are
+  checked where they are formed: from C++17 on the cast of a call's result to the class the call returns (`Z(g())`,
+  `auto(g())`; at the cast); before C++17 a call's result that is the value of
+  a statement expression (`({ g(); })`, `stmt_expr_result_value`;
+  from C++17 on it is accepted); and the backing array of a non-empty
+  `std::initializer_list`, one error with the type `const Z`
+  (`std_initializer_list_init`, which instantiates the class first;
+  `tests/conformance/dcl.init.list/initializer-list-element-instantiated.cpp`).
+  A call's result passed on, `f(g())` or `f({g()})`, initializes the
+  parameter itself and stays accepted from C++17 on, as in clang; before, it
+  is copied and rejected.
+  Tests: `abstract-parameter-constructed.cpp`, `abstract-cast-of-call.cpp`,
+  `abstract-cast-auto.cpp`, `abstract-conditional-copy.cpp`,
+  `abstract-conditional-converted.cpp`, `abstract-initializer-list.cpp`,
+  `abstract-lambda-returned.cpp`, `abstract-statement-expression.cpp`,
+  `abstract-copy-cxx14.cpp`; for constraints and deduction
+  `abstract-object-sfinae.cpp`.
+  An initialized variable is checked again after deduction and after its
+  class is instantiated for the initializer (`act_on_init_inner`), because the
+  declarator could not tell: `auto x = f();`
+  (`abstract-deduced-variable.cpp`).
+  The returned object of a function with a deduced return type is checked at
+  the operand (`abstract-deduced-return.cpp`).
+  A lambda's parameters are checked as a function definition's
+  (`check_abstract_param`); its written return type is not, as in clang
+  (`abstract-lambda-parameter.cpp`, `abstract-lambda-parameter-default.cpp`).
+  An init-capture's class is instantiated before the check, so
+  `[x = ref_to_specialization()]` is rejected even when nothing completed the
+  class before (`abstract-class-instantiated-by-initializer.cpp`).
+  The notes `unimplemented pure virtual method` go with the first error about
+  the class; a substitution failure is none, so it neither has them nor uses
+  them up (`abstract-note-after-failed-substitution.cpp`,
+  and for an error a type trait holds back `abstract-note-after-held-error.cpp`).
 - **Wrong kinds**: `'virtual' can only appear on non-static member functions`,
   `constructor cannot be declared 'virtual'`, `'virtual' cannot be specified on
   member function templates`.
@@ -1976,6 +2054,18 @@ whether one is.
   non-trivial member (`T(const T&, ...) = delete` beside `T(T&&) =
   default`, a union whose variant member has a non-trivial copy
   constructor but trivial assignments) does not count.
+  Closure types are the exception (`holds_nontrivial_closure`): the
+  deleted copy assignment operator of a closure with a capture
+  ([expr.prim.lambda.closure]/13) counts by its triviality, as in clang
+  and g++, for the closure type and for a class that has one as a base or
+  member and that clang does not call trivially copyable. libstdc++'s
+  `std::function` stores a trivially copyable callable in place and any
+  other on the heap, and inline functions of objects from different
+  compilers share that choice. The answer does not depend on an earlier
+  question that declared the operator. One closure type still differs from
+  clang and g++, as before: a captured `const` object of a class with a
+  non-trivial copy assignment operator (WP-6272). WP-5832; tests
+  `class.prop/trivially-copyable-closure{,-order,-function-run}.cpp`.
 - **Trivial** (`is_trivial_class`, `__is_trivial`): trivially copyable and
   one or more eligible default constructors, all trivial. Whether the
   implicit default constructor is deleted ([class.default.ctor]/2: a
@@ -2479,11 +2569,22 @@ an error (§3.4).
   Clang binds a call result even when it then initializes a variable by
   guaranteed elision (`S s2 = make();` dumps `ExprWithCleanups >
   CXXBindTemporaryExpr > CallExpr`); kiln does the same and the Oven/codegen
-  treat such a bind as a no-op. A conversion function's call is bound when
-  it is built, so an `ImplicitCastExpr` (`UserDefinedConversion`, or `NoOp`
-  over one) whose operand is already a `CXXBindTemporaryExpr` is returned
-  unchanged: binding it again destroyed the CWG2327 result of `S{tl}`
-  (`TL::operator S()`) twice (WP-811,
+  treat such a bind as a no-op.
+  A prvalue whose result object is a temporary that is bound already is
+  returned unchanged (`result_object_bound`): from C++17 on an expression
+  that only passes its operand's result object on creates none of its own
+  ([basic.lval]/2, [dcl.init.general]/16.6.1), and a second bind destroyed
+  the object twice. The operand is followed through parentheses, casts that
+  are `NoOp`, `ConstructorConversion` or `UserDefinedConversion`,
+  `__extension__`, the right operand of a comma, the arms of `?:` and
+  `a ?: b`, the selected operand of `_Generic` and
+  `__builtin_choose_expr`, a compound
+  literal's initializer, a rewritten comparison and the result of
+  `co_await` / `co_yield`: the forms codegen emits into the slot of the
+  whole expression. So `Y{Y{}}`, `T{(mk())}`, `T{c ? T{} : mk()}`, `T{T(y)}`
+  and the parameter of `f({T{}})` destroy one object once (WP-5995,
+  `tests/conformance/class.temporary/result-object-passed-on-*-run.cpp`),
+  as does the CWG2327 result of `S{tl}` (`TL::operator S()`; WP-811,
   `tests/conformance/class.temporary/conversion-function-result-in-braced-cast-destroyed-once-run.cpp`).
   A prvalue `y` of the class that initializes the object of `T{y}` itself
   (C++17, [dcl.init.general]/16.6.1) is not bound for `T{y}` either: it was
@@ -2494,6 +2595,26 @@ an error (§3.4).
   passes the bound temporary on, so a list around it (`take({C{C{2}}})`) does
   not bind it either (WP-6087,
   `tests/conformance/class.temporary/run-braced-element-destroyed-once.cpp`).
+  One object has one destruction, so an inaccessible destructor is reported
+  once, at the operand that creates the object; clang repeats the error for a
+  compound literal `(P){P{}}` (docs/status/deviations.md,
+  `tests/conformance/class.temporary/compound-literal-private-destructor-once.cpp`).
+  Known fault: a braced element in parentheses, after a comma or in `?:` whose
+  class has a private defaulted destructor gets the error twice (WP-6476): a
+  trivial destructor makes no bind that would show the element as checked
+  (`tests/conformance/class.temporary/braced-element-private-defaulted-destructor-twice.cpp`).
+  A `ConstantExpr` is not followed: the value of an immediate invocation is
+  stored without running its operand, so the bind inside it destroys nothing
+  and one around it is needed. When no arm of a conditional operator makes
+  a bound temporary, the whole expression is bound; when one does, a bind
+  around the whole would destroy that arm's object twice and none would leave
+  the other's alive, so each arm whose object is not bound is bound itself
+  (`bind_unbound_arms`, `ExprArena::set_cond_arm`): `Y{c ? ce() : mk()}` with
+  a `consteval` `ce` is `Y{c ? <bind ce()> : <bind mk()>}` and destroys one
+  object whichever arm is evaluated, also discarded and as a by-value
+  argument. Clang binds neither the arm nor the whole and never destroys the
+  value of `ce()` there (docs/status/deviations.md,
+  `tests/conformance/class.temporary/result-object-passed-on-one-arm-run.cpp`).
 - A by-value class parameter is a temporary the caller destroys at the end of
   the full-expression ([expr.call]/7; clang `shouldBindAsTemporary` is true
   for a parameter entity). This holds however the parameter is initialized:
@@ -3399,7 +3520,7 @@ specifiers and virtual base-specifiers are no longer `sema_unsupported`.
   `tests/conformance/class.virtual/exception-spec-deferred*.cpp`.
 - Abstract classes (`abstract_.rs`): `AbstractUse { Return, Param,
   Variable, Field }`, `require_non_abstract(loc, ty, use)`,
-  `require_non_abstract_alloc` (new-expression, functional casts),
+  `require_non_abstract_alloc` (every created object, §3.4),
   `require_non_abstract_element` (arrays), `check_abstract_var`,
   `check_abstract_signature` (definitions only), and
   `recheck_abstract_members` for uses inside the class being defined
@@ -3557,7 +3678,11 @@ definitions and temporaries. Modules in `kiln_sema/src/class/`:
   `kiln_ast::decl::builtin::MEMCPY`; other arrays by an element-wise
   `for (size_t __iN = 0; __iN != n; ++__iN) to[__iN] = from[__iN]` loop,
   one per dimension, moving the elements of an xvalue source, as clang
-  [class.copy.assign]/12.2, WP-202) and
+  [class.copy.assign]/12.2, WP-202; the call of a virtual `operator=` of a
+  base, member or element carries the qualifier `C::` of the subobject's
+  class, `member_extra` as for a written `x.C::operator=(y)`, so neither
+  codegen nor the evaluator dispatches it, [class.copy.assign]/12, WP-6459;
+  a defaulted comparison's calls are unqualified and do dispatch) and
   destructors when odr-used, with the "in implicit ... first required
   here" notes (`Diag::with_context_notes`); `special/excspec.rs` resolves
   implicit exception specifications on use.
@@ -3974,7 +4099,9 @@ access, out-of-line declarator scope.**
   `e.N::m`, `p->B::f()`, `this->Base::x`, dependent qualifiers.
   `begin_member_qualifier`/`end_member_qualifier` bracket the qualifier
   (`Sema.member_scope: Option<MemberScope>`: the object's class is looked
-  up first, [basic.lookup.qual.general]/2), then `act_on_member_q` /
+  up first, [basic.lookup.qual.general]/2; when and where it is looked up
+  again in an instantiation: spec/sema-templates.md, "The first name of a
+  member access's qualifier"), then `act_on_member_q` /
   `act_on_template_member_q`. A template-id first component
   (`x.TB<int>::f()`) names the object's class's member template `TB`
   before one the context finds (`Sema::member_qualifier_class`, read by

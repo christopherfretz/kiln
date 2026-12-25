@@ -22,7 +22,7 @@
 //! lambda-expression, which gets the name of `Pair<L1, L1>`, or compare a
 //! type with `L2`. So a name taken from another attempt gives one key where
 //! two would have one header, and certifies nothing: the key is `diverged`
-//! (WP-6333).
+//! (WP-6333). The names that this misses are listed in §18.14.1 (WP-6754).
 
 use kiln_source::Loc;
 use kiln_source::fx::FxHashMap;
@@ -33,7 +33,8 @@ use crate::decl::DeclKind;
 use crate::ids::{ArgListId, DeclId, LambdaId, QualType, RawId};
 use crate::types::{ArgView, TemplateArg, TypeView};
 
-/// The nesting followed through owners, arguments and types.
+/// The nesting followed through owners, arguments and types. What is nested
+/// deeper keeps its own name, a known fault (WP-6754).
 const MAX_DEPTH: u32 = 64;
 
 /// The place of a closure in the substituted signatures of a function
@@ -68,7 +69,9 @@ pub(super) struct AttemptClosures {
     specs: FxHashMap<(DeclId, ArgListId), Vec<DeclId>>,
     /// The last specialization of each template that `specs` has.
     specs_read: FxHashMap<DeclId, DeclId>,
-    /// What each specialization and class member asked for stands for.
+    /// What each specialization and class member asked for stands for. The
+    /// first answer is kept, also a wrong one from past `MAX_DEPTH`
+    /// (WP-6754).
     named: FxHashMap<DeclId, DeclId>,
 }
 
@@ -327,8 +330,9 @@ impl Ast {
             return x;
         }
         // The first one made, also when the first attempt made none
-        // (WP-6333). A later one never comes before it, so the answer does
-        // not change.
+        // (WP-6333). A later one never comes before it. The answer is kept
+        // although it can be wrong: past `MAX_DEPTH` the search ends and `d`
+        // stands for itself, here and in `args` and `specs` (WP-6754).
         let first = self
             .named_alike(d, depth)
             .into_iter()

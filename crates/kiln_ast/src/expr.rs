@@ -2342,6 +2342,35 @@ impl ExprArena {
         self.cond_arms[self.expect_kind(e, ExprKind::ConditionalOperator).b as usize]
     }
 
+    /// Replaces arm `i` (0: then, 1: else) of the `ConditionalOperator` or
+    /// `BinaryConditionalOperator` `e` by `arm`, a node of the same type and
+    /// value category over the old arm (sema binds an arm's temporary once
+    /// it is known that the whole expression is not bound,
+    /// spec/sema-class.md §5.3).
+    ///
+    /// # Panics
+    /// If `e` is of another kind or `arm` differs in type or category.
+    pub fn set_cond_arm(&mut self, lists: &mut IdLists, e: ExprId, i: usize, arm: ExprId) {
+        let (kind, index) = (self.get(e).kind, self.get(e).b);
+        let old = match kind {
+            ExprKind::ConditionalOperator => {
+                std::mem::replace(&mut self.cond_arms[index as usize][i], arm)
+            }
+            ExprKind::BinaryConditionalOperator => {
+                let mut ops = self.binary_conditional_operands(e, lists);
+                let old = std::mem::replace(&mut ops[2 + i], arm);
+                self.nodes[e.index() as usize].a = lists.push(&ops).raw();
+                old
+            }
+            k => panic!("expected a conditional operator, found {k:?}"),
+        };
+        let (old, new) = (self.get(old), self.get(arm));
+        assert!(
+            old.ty == new.ty && old.value_category() == new.value_category(),
+            "a conditional arm keeps its type and value category"
+        );
+    }
+
     /// The condition and the two operands of a `ChooseExpr`.
     pub fn choose_operands(&self, e: ExprId) -> [ExprId; 3] {
         let n = self.expect_kind(e, ExprKind::ChooseExpr);
@@ -3485,6 +3514,26 @@ impl ExprArena {
     pub fn trait_kind(&self, e: ExprId) -> TraitKind {
         TraitKind::from_u8(self.expect_kind(e, ExprKind::UnaryExprOrTypeTraitExpr).aux)
             .expect("invariant: the builder stores a valid TraitKind in aux")
+    }
+
+    /// The alignment in bytes that the `alignof` `e` keeps although the
+    /// definition of an enumeration declared before it may change its
+    /// operand's ([`Self::fix_alignof`]); `None` for every other operand.
+    pub fn fixed_alignof(&self, e: ExprId) -> Option<u64> {
+        let n = self.expect_kind(e, ExprKind::UnaryExprOrTypeTraitExpr);
+        n.b.checked_sub(1).and_then(|log| 1u64.checked_shl(log))
+    }
+
+    /// Records that the `alignof` `e` has the value `align`, a power of two,
+    /// wherever it is evaluated: its operand was an opaque enumeration not
+    /// defined yet (spec/sema.md §4.2, WP-5906).
+    ///
+    /// # Panics
+    /// If `e` is not a `UnaryExprOrTypeTraitExpr`.
+    pub fn fix_alignof(&mut self, e: ExprId, align: u64) {
+        let _ = self.expect_kind(e, ExprKind::UnaryExprOrTypeTraitExpr);
+        debug_assert!(align.is_power_of_two(), "an alignment is a power of two");
+        self.nodes[e.index() as usize].b = align.trailing_zeros() + 1;
     }
 
     /// The type operand of a `UnaryExprOrTypeTraitExpr` (`None` for an

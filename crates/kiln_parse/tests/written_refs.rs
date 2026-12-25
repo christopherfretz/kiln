@@ -2435,8 +2435,12 @@ D inherited{Z()};
 
 /// A key names another region than its template's only where nothing else
 /// leads to the clause it checked: not the key of a constrained member
-/// template, which has an account, and not the implicit `operator==` of a
-/// constrained defaulted `operator<=>`, whose pattern has no region.
+/// template, and not the implicit `operator==` of a constrained defaulted
+/// `operator<=>`. Its pattern has the `Constraint` spans of the `<=>`
+/// (`share_constraint_region`, WP-6249), so its key finds the clause as
+/// written through its own template. The account comes from those shared spans:
+/// 0 means that every entry of them was found and has its row in this key.
+/// Before, the pattern had no spans, and the key no account to give (`None`).
 #[test]
 fn a_satisfaction_key_names_no_region_it_does_not_need() {
     use kiln_ast::written_refs::SubstKind;
@@ -2463,7 +2467,149 @@ bool b = E<Y>{1} == E<Y>{1};
         })
         .collect();
     found.sort_by_key(|key| key.0);
-    assert_eq!(found, [(7, Some(0), None), (9, None, None)], "{dump}");
+    assert_eq!(found, [(7, Some(0), None), (9, Some(0), None)], "{dump}");
+}
+
+/// What the certificate of the implicit `operator==` of a constrained
+/// defaulted `operator<=>` rests on (WP-6249): the check of its own
+/// constraint, with the clause as written in the `<=>`. Every name of the
+/// clause has its row in the key of the `==`, or counts there. So an edit that
+/// changes the answer changes the declaration a row names (its definition, or
+/// which one was found), or the clause; an unrelated edit changes nothing. The
+/// operators have a check and a key each. An atom one of them evaluated is
+/// replayed for the other with its rows and its misses, so the two keys count
+/// the same, whichever comes first.
+///
+/// - An edit of `Y::v` in place moves only `unsatisfied`, `place=` and
+///   `discarded-only=` in the dump. The row names the edited declaration
+///   itself. Whether that is unchanged is the reader's to compare (spec/ast.md
+///   §18.14.11), as for an `==` written by hand.
+/// - A key that reads the `==` (`Same<E<Y>>`) gains the certificate with it,
+///   through its link to it.
+/// - The class of the argument counts too. This `Y` has no function of its own.
+///   With a defaulted `<=>` in `Y` the key counts one miss, as that of the
+///   `<=>` does (`written_ref_shared_clauses.rs`, OPEN and CLOSED).
+#[test]
+fn the_key_of_an_implicit_equality_names_what_decides_it() {
+    use kiln_ast::written_refs::{RegionPart, SubstKey, SubstKeyId, SubstKind, SubstOutcome};
+
+    const Y: &str = "struct Y { static constexpr bool v = true, w = false; };";
+    // The class `Y` on line 6, the clause on line 7, the outcome, the names of
+    // the clause without a row, and what its names found: the text of the row
+    // and the line of the declaration, whose own text follows.
+    type Key = (SubstOutcome, Option<u16>, Vec<(String, u32, String)>);
+    let read_in = |class: &str, clause: &str, uses: &[&str]| -> (Key, Vec<String>) {
+        let concepts = [("==", "Same"), ("<", "Less")].map(|(op, name)| {
+            format!("template<class T> concept {name} = requires(T a, T b) {{ a {op} b; }};\n")
+        });
+        let checks = uses.iter().map(|name| format!("constexpr bool is_{name} = {name}<E<Y>>;\n"));
+        let tail = concepts.into_iter().chain(checks).collect::<String>();
+        let src = format!(
+            "namespace std {{ struct strong_ordering {{ int v;
+static const strong_ordering equal, less, greater;
+friend constexpr bool operator==(strong_ordering, int) {{ return true; }}
+friend constexpr bool operator<(strong_ordering, int) {{ return false; }} }};
+inline constexpr strong_ordering strong_ordering::equal{{0}}, strong_ordering::less{{-1}}, strong_ordering::greater{{1}}; }}
+{class}
+template<class T> struct E {{ int n; friend auto operator<=>(const E &, const E &) requires ({clause}) = default; }};
+{tail}"
+        );
+        let (ast, sm, dump) = parse_written_refs_keys_parity("implicit-equality.cpp", &src);
+        let refs = &ast.written_refs;
+        let account = |(id, key): (SubstKeyId, &SubstKey)| -> Key {
+            assert_eq!(line_col(&sm, ast.decls.get(key.template).loc()).0, 7, "{dump}");
+            // The region is the clause of the `<=>`, and nothing else.
+            let region: Vec<_> = refs.subst_region(&ast, id).collect();
+            let names: Vec<_> = region
+                .iter()
+                .map(|&(entry, part, _)| {
+                    assert_eq!(part, RegionPart::Constraint, "{dump}");
+                    let range = refs.get(entry).range;
+                    assert_eq!(line_col(&sm, range.lo).0, 7, "{dump}");
+                    sm.span_text(range).unwrap().to_owned()
+                })
+                .collect();
+            assert_eq!(names.len(), clause.matches("::").count(), "{names:?}\n{dump}");
+            // The rows are the key's own, one for each name that was looked up.
+            let rows: Vec<_> = refs
+                .subst_rows(id)
+                .iter()
+                .map(|row| {
+                    assert!(region.iter().any(|&(entry, ..)| entry == row.entry), "{dump}");
+                    let name = sm.span_text(refs.get(row.entry).range).unwrap().to_owned();
+                    let line = line_col(&sm, ast.decls.get(row.entity.unwrap()).loc()).0;
+                    (name, line, src.lines().nth(line as usize - 1).unwrap().to_owned())
+                })
+                .collect();
+            let open = usize::from(class.contains("operator<=>"));
+            assert_eq!(
+                key.unaccounted().map(usize::from),
+                Some(names.len() - rows.len() + open),
+                "the names without a row count, and a class with a function\n{dump}"
+            );
+            (key.outcome, key.unaccounted(), rows)
+        };
+        let mut keys: Vec<_> = refs
+            .subst_keys()
+            .filter(|(_, key)| key.kind == SubstKind::Satisfaction)
+            .filter(|(_, key)| ast.decls.function(key.template).is_some())
+            .map(account)
+            .collect();
+        assert_eq!(keys.len(), uses.len(), "one key of each operator that was used\n{dump}");
+        let equality = keys.pop().unwrap();
+        assert!(keys.iter().all(|k| *k == equality), "{keys:?}\n{dump}");
+        // The key of the `==` and the one that reads it are certified together.
+        for key in ["sat:operator==@", "sat:Same@"] {
+            let start = format!("keys  key={key}");
+            let line = dump.lines().find(|l| l.starts_with(&start) && l.contains(" rows="));
+            let certified = line.unwrap_or_else(|| panic!("{key}\n{dump}")).contains(" cert=1");
+            assert_eq!(certified, equality.1 == Some(0), "{key}\n{dump}");
+        }
+        let of_key = dump.lines().filter(|l| l.starts_with("keys  key=sat:operator=="));
+        (equality, of_key.map(str::to_owned).collect())
+    };
+    let read = |class: &str, clause: &str| {
+        let alone = read_in(class, clause, &["Same"]);
+        for uses in [["Same", "Less"], ["Less", "Same"]] {
+            assert_eq!(read_in(class, clause, &uses).0, alone.0, "{clause} {uses:?}");
+        }
+        alone
+    };
+    let row = |name: &str, text: &str| (name.to_owned(), 6, text.to_owned());
+    let (yes, no) = (SubstOutcome::Substituted, SubstOutcome::Unsatisfied);
+
+    let (base, base_lines) = read(Y, "T::v");
+    assert_eq!(base, (yes, Some(0), vec![row("v", Y)]));
+
+    // The value changes where it is written: the row names that declaration.
+    let edited = Y.replace("v = true", "v = false");
+    assert_eq!(read(&edited, "T::v").0, (no, Some(0), vec![row("v", &edited)]));
+
+    // Another `v` is found: the `made=` line of the row names another place.
+    let hidden = "struct B { static constexpr bool v = false; }; struct Y : B { };";
+    let (found, found_lines) = read(hidden, "T::v");
+    assert_eq!(found, (no, Some(0), vec![row("v", hidden)]));
+    let made = |lines: &[String]| lines.iter().find(|l| l.contains(" made=")).cloned().unwrap();
+    assert!(made(&base_lines).contains(" -> Y::v@6:34 "), "{base_lines:?}");
+    assert!(made(&found_lines).contains(" -> B::v@6:34 "), "{found_lines:?}");
+
+    // Another clause: the row is that of the other name.
+    assert_eq!(read(Y, "T::w").0, (no, Some(0), vec![row("w", Y)]));
+    // A name that was not looked up has no row and counts.
+    assert_eq!(read(Y, "T::v || T::w").0, (yes, Some(1), vec![row("v", Y)]));
+    assert_eq!(read(Y, "T::v && T::w").0, (no, Some(0), vec![row("v", Y), row("w", Y)]));
+
+    // A class with a function of its own.
+    let open = Y.replace(" };", " auto operator<=>(const Y &) const = default; };");
+    assert_eq!(read(&open, "T::v").0, (yes, Some(1), vec![row("v", &open)]));
+
+    // Unrelated edits: another member's value, another class.
+    for unrelated in [
+        Y.replace("w = false", "w = true"),
+        format!("{Y} struct Z {{ static constexpr bool v = false; }};"),
+    ] {
+        assert_eq!(read(&unrelated, "T::v").1, base_lines);
+    }
 }
 
 /// The places and reasons of the `skipped-at=` lines of key `key` in `dump`.
@@ -2526,7 +2672,7 @@ fn non_template_constraints_have_satisfaction_regions() {
     }
     assert_eq!(outcomes, [3, 3, 3], "{dump}");
     assert_eq!((callers, defaulted), (6, 3), "{dump}");
-    let operand = &["14:50 reason=unknown"][..];
+    let operand = &["14:50 reason=unknown after=14:50#1"][..];
     for (class, left_out) in [("Has", &[][..]), ("Lacks", operand), ("Missing", operand)] {
         let key = format!("sat:Defaulted@14:27<S<{class}>>");
         assert_eq!(skipped_at(&dump, &key), left_out, "{key}\n{dump}");
@@ -39872,7 +40018,8 @@ fn wp5074_base_choice_completion_readers_value_flip_twins() {
                     // A failed initialization leaves out its operand as well,
                     // on a line of its own.
                     let failed = own.contains(" unsatisfied ");
-                    let left_out: &[&str] = if failed { &["57:46 reason=unknown"] } else { &[] };
+                    let left_out: &[&str] =
+                        if failed { &["57:46 reason=unknown after=57:46#1"] } else { &[] };
                     let key = own.strip_prefix("keys  key=").unwrap().split(" rows=").next();
                     assert_eq!(skipped_at(&dump, key.unwrap()), left_out, "{at}");
                     let account = format!(" rows=0 unaccounted={} ", 1 + left_out.len());
@@ -40385,17 +40532,19 @@ const WP5058_VAR_COMPLETE: [&str; 14] = [
     "alias:CA20<int>",
 ];
 /// The former gaps: closed by the template definition parts' read scopes
-/// (WP-5078) and, for a non-template constructor's body (`G16`), by the
-/// walk of a construction's constructor run (WP-5115).
-const WP5058_VAR_GAPS_CLOSED: [&str; 6] = [
+/// (WP-5078), for a non-template constructor's body (`G16`) by the walk of
+/// a construction's constructor run (WP-5115), and for a non-template
+/// constexpr function's body (`G15`) by the walk of a dependent variable's
+/// initializer (WP-5824).
+const WP5058_VAR_GAPS_CLOSED: [&str; 7] = [
     "alias:G11<int>",
     "alias:G12<int>",
     "alias:G13<int>",
     "alias:G14<int>",
+    "alias:G15<int>",
     "alias:G16<int>",
     "alias:G17<int>",
 ];
-const WP5058_VAR_GAPS: [&str; 1] = ["alias:G15<int>"];
 /// The clean twins of the former gaps a template definition part's read
 /// scope (WP-5078) or a constructor run's walk (WP-5115) closes.
 const WP5078_PART_FORMER_GAPS_CLEAN: [&str; 5] =
@@ -40411,9 +40560,8 @@ const WP5078_PART_FORMER_GAPS_CLEAN: [&str; 5] =
 /// in a namespace-scope variable), a namespace-scope variable and a static
 /// data member of a non-template class; a trait or `sizeof` over a class
 /// whose base a charged `BaseClause` key picked charges too. The clean
-/// twins and a structural trait (`__is_class`) stay complete; the known
-/// gaps read
-/// `unaccounted=0`. At both compat levels, under the verifier.
+/// twins and a structural trait (`__is_class`) stay complete; the former
+/// gaps charge. At both compat levels, under the verifier.
 #[test]
 fn wp5058_var_init_read_sets_charge() {
     let src = include_str!("../../../tests/conformance/written_refs/extent-var-init-reads.cpp");
@@ -40422,9 +40570,7 @@ fn wp5058_var_init_read_sets_charge() {
         for label in WP5058_VAR_CHARGED.iter().chain(&WP5058_VAR_GAPS_CLOSED) {
             assert_eq!(accounts.get(*label), Some(&Some(1)), "{label} compat {compat}:\n{dump}");
         }
-        for label in
-            WP5058_VAR_COMPLETE.iter().chain(&WP5078_PART_FORMER_GAPS_CLEAN).chain(&WP5058_VAR_GAPS)
-        {
+        for label in WP5058_VAR_COMPLETE.iter().chain(&WP5078_PART_FORMER_GAPS_CLEAN) {
             assert_eq!(accounts.get(*label), Some(&Some(0)), "{label} compat {compat}:\n{dump}");
         }
     }
@@ -40433,8 +40579,7 @@ fn wp5058_var_init_read_sets_charge() {
 /// WP-5058 value-flip twins: with `W`'s `noexcept` over `sizeof(int)` and
 /// over `sizeof(long)`, every charged shape flips its value (clang 19's and
 /// 22's, checked by the static assertions) and charges both ways; the clean
-/// twins keep theirs and stay complete; the closed gaps flip and charge;
-/// the known gaps flip and stay complete.
+/// twins keep theirs and stay complete; the closed gaps flip and charge.
 #[test]
 fn wp5058_var_init_read_sets_value_flip_twins() {
     use std::fmt::Write as _;
@@ -40469,11 +40614,7 @@ static_assert(cg16::value == 1);
                     "{label} sizeof({size}) compat {compat}:\n{dump}"
                 );
             }
-            for label in WP5058_VAR_COMPLETE
-                .iter()
-                .chain(&WP5078_PART_FORMER_GAPS_CLEAN)
-                .chain(&WP5058_VAR_GAPS)
-            {
+            for label in WP5058_VAR_COMPLETE.iter().chain(&WP5078_PART_FORMER_GAPS_CLEAN) {
                 assert_eq!(
                     accounts.get(*label),
                     Some(&Some(0)),
@@ -41385,6 +41526,10 @@ void ordinary_block() {
                 "Passed<int>",
                 "Constructed<int>",
                 "MemoPath<int>",
+                // Conservative (WP-5824): a conversion to a function pointer
+                // counts as a call, though no call runs here.
+                "Address<int>",
+                "Skipped<int>",
                 "LocalValue<(lambda)>",
                 "LocalGenericValue<(lambda)>",
             ] {
@@ -41394,12 +41539,7 @@ void ordinary_block() {
                     "{key}, {ty}, compat {compat}:\n{dump}"
                 );
             }
-            for key in [
-                "Address<int>",
-                "Skipped<int>",
-                "LocalType<(lambda)>",
-                "LocalGenericType<(lambda)>",
-            ] {
+            for key in ["LocalType<(lambda)>", "LocalGenericType<(lambda)>"] {
                 assert_eq!(
                     accounts.get(&format!("alias:{key}")),
                     Some(&Some(0)),
@@ -41562,6 +41702,9 @@ static_assert(!KSkipped<int>::value);
                 "KLocal",
                 "KMember",
                 "Q1",
+                // Conservative (WP-5824): `false && call(+lam)` converts the
+                // lambda and never calls it.
+                "KSkipped",
             ] {
                 assert_eq!(
                     accounts.get(&format!("alias:{key}<int>")),
@@ -41576,13 +41719,11 @@ static_assert(!KSkipped<int>::value);
                     "{key}, {ty}, compat {compat}:\n{dump}"
                 );
             }
-            for key in ["KClean", "KSkipped"] {
-                assert_eq!(
-                    accounts.get(&format!("alias:{key}<int>")),
-                    Some(&Some(0)),
-                    "{key}, {ty}, compat {compat}:\n{dump}"
-                );
-            }
+            assert_eq!(
+                accounts.get("alias:KClean<int>"),
+                Some(&Some(0)),
+                "KClean, {ty}, compat {compat}:\n{dump}"
+            );
         }
     }
 }
@@ -49426,5 +49567,163 @@ struct U {{ S<int> s; }};
         let (ast_a2, sm_a2, _) = parse_one(format!("//         \n{src}"));
         let same = DeclMap::build(&ast_a, &sm_a, &ast_a2, &sm_a2, &[], &[]);
         assert_eq!(same.get(u), Some(holder(&ast_a2)), "{attr}: unchanged");
+    }
+}
+
+/// WP-5792 (spec/ast.md §18.9.3): `B` of `~B` is looked up in the `N` of the
+/// object's class, a class here although `N` is a namespace at the
+/// definition, and is not found. The failed row has no route, because the
+/// lookup was a class's, and the self-check does not ask for one
+/// (`Sema::check_route_presence`): the lookup's own error is the only one.
+#[test]
+fn failed_destructor_name_in_class_of_object_has_no_route() {
+    let src = "\
+struct B1 {};
+namespace N { using B = B1; }
+struct HN { struct N {}; };
+struct X : B1, HN {};
+template <class T> void d(T) { struct L : T {} l; l.N::B::~B(); }
+template void d(X);
+";
+    let opts =
+        ParseOptions { written_refs: true, verify_written_refs: true, ..ParseOptions::default() };
+    with_ast_options(src, &opts, 1, |ast, sm| {
+        let dump = ast.written_refs.dump(ast, sm, None);
+        assert!(
+            dump.lines().any(
+                |l| l.contains("type  'B' -> (unresolved) spec=d<X>") && !l.contains("routes=")
+            ),
+            "the failed row:\n{dump}"
+        );
+    });
+}
+
+/// Which operators of a program, found at a `= default`, count for the result
+/// of the comparison (WP-5824, spec/ast.md §18.14.11): a defaulted `<`
+/// evaluates `(x <=> y) < 0`, a defaulted `<=>` tests each member with `!= 0`.
+/// Each form in two versions, told apart by an explicit specialization that no
+/// row or key names, with and without a use above. A form that could take a
+/// comparison category and `0` charges every reader, chosen or not.
+#[test]
+#[allow(clippy::too_many_lines, reason = "one table of forms and the programs made from it")]
+#[allow(clippy::type_complexity, reason = "a table row")]
+fn wp5824_operators_on_a_comparison_result() {
+    use std::fmt::Write as _;
+    // Name; the program's operator and its parameters; whether `<=>` is a
+    // friend; `n` without and with the specialization; the readers' `cert=`.
+    const FORMS: &[(&str, &str, &str, bool, [u8; 2], bool)] = &[
+        // Chosen.
+        ("member", "<", "const X &, int", false, [2, 1], false),
+        ("by_friend", "<", "const X &, int", true, [2, 1], false),
+        ("neq", "!=", "std::strong_ordering, int", false, [2, 1], false),
+        ("neq_friend", "!=", "std::strong_ordering, int", true, [2, 1], false),
+        ("neq_class", "!=", "std::strong_ordering, Z", false, [2, 1], false),
+        ("neq_class_friend", "!=", "std::strong_ordering, Z", true, [2, 1], false),
+        ("exact", "<", "std::strong_ordering, int", false, [2, 1], false),
+        ("reference", "<", "const std::strong_ordering &, long", false, [2, 1], false),
+        ("both_types", "<", "X, Y", false, [2, 1], false),
+        ("named", "<", "std::strong_ordering, int", false, [2, 1], false),
+        ("greater", ">", "const X &, int", true, [2, 1], false),
+        ("equal", "==", "std::strong_ordering, int", false, [1, 2], false),
+        ("equal_reversed", "==", "int, std::strong_ordering", false, [1, 2], false),
+        ("null_pointer", "<", "std::strong_ordering, int *", false, [2, 1], false),
+        // It cannot take a category and `0`, or is declared after the class.
+        ("other_class", "<", "No, int", false, [2, 2], true),
+        ("other_template", "<", "const Sp<X> &, const X &", false, [2, 2], true),
+        ("enumeration", "<", "En, En", false, [2, 2], true),
+        ("second_enumeration", "<", "std::strong_ordering, En", false, [2, 2], true),
+        ("other_operator", ">", "const X &, int", false, [2, 2], true),
+        ("second_class", "<", "const std::strong_ordering &, const No &", false, [2, 2], true),
+        ("second_converts", "<", "const X &, const Z &", false, [2, 2], true),
+        ("neq_template", "!=", "const X &, const Sp<X> &", false, [1, 1], true),
+        ("after", "<", "const X &, int", false, [2, 2], true),
+        // Conservative: not chosen, or reads nothing.
+        ("not_chosen", "<", "std::strong_ordering, int &", false, [2, 2], false),
+        ("neq_other", "!=", "std::strong_ordering, No", false, [1, 1], false),
+        ("clean", "<", "const X &, int", false, [1, 1], false),
+    ];
+    for (version, used) in [(0, false), (0, true), (1, false), (1, true)] {
+        let mut src = String::from(
+            "template <int N> struct I { static constexpr int n = N; };
+namespace std {
+struct zero { constexpr zero(int) {} };
+struct strong_ordering {
+  signed char v;
+  static const strong_ordering less, equal, greater;
+  friend constexpr bool operator==(strong_ordering a, zero) { return a.v == 0; }
+  friend constexpr bool operator<(strong_ordering a, zero) { return a.v < 0; }
+  friend constexpr bool operator>(strong_ordering a, zero) { return a.v > 0; }
+};
+inline constexpr strong_ordering strong_ordering::less{-1}, strong_ordering::equal{0},
+    strong_ordering::greater{1};
+}
+template <class V> struct W { W() noexcept(sizeof(V) == 1); };
+struct No {};
+template <class X> struct Sp {};
+enum class En { a };
+struct Z { constexpr Z(int) {} };
+",
+        );
+        if version == 1 {
+            src.push_str("template <> struct W<long> { W() noexcept; };\n");
+        }
+        for &(name, op, params, by_friend, values, _) in FORMS {
+            let head = match params {
+                "X, Y" => "template <class X, class Y> ",
+                p if p.contains('X') => "template <class X> ",
+                _ => "",
+            };
+            let body = if name == "clean" { "true" } else { "noexcept(W<long>())" };
+            let mut user =
+                format!("{head}constexpr bool operator{op}({params}) {{ return {body}; }}");
+            if name == "named" {
+                user = format!("namespace q {{ {user} }} using q::operator<;");
+            }
+            let three = if by_friend {
+                "friend std::strong_ordering operator<=>(const Op &, const Op &) = default;"
+            } else {
+                "std::strong_ordering operator<=>(const Op &) const = default;"
+            };
+            let less = if name == "greater" { ">" } else { "<" };
+            let (class, read) = if matches!(op, "!=" | "==") {
+                (format!("int m, n; {three}"), "(Op{1, 2} <=> Op{2, 1}).v < 0".to_owned())
+            } else {
+                (
+                    format!("int m; {three} bool operator{less}(const Op &) const = default;"),
+                    format!("Op{{1}} {less} Op{{1}}"),
+                )
+            };
+            let class = format!("struct Op {{ {class} }};");
+            let (first, second) = if name == "after" { (&class, &user) } else { (&user, &class) };
+            let above = if used { format!("constexpr bool used = {read};") } else { String::new() };
+            let n = values[version];
+            let _ = writeln!(
+                src,
+                "namespace {name} {{
+{first}
+{second}
+{above}
+template <class T> constexpr int i = ({read}) ? 1 : 2;
+template <class T> constexpr T t = ({read}) ? 1 : 2;
+template <class T> using RI = I<i<T>>;
+template <class T> using RT = I<t<T>>;
+template <class T> using K = I<({read}) ? 1 : 2>;
+static_assert(RI<int>::n == {n} && RT<int>::n == {n} && K<int>::n == {n});
+}}"
+            );
+        }
+        for compat in [19, 22] {
+            let (_, dump) = key_accounts("operators_on_a_comparison_result.cpp", &src, compat);
+            let certs = wp5068_certs(&dump);
+            for &(name, .., certified) in FORMS {
+                for reader in ["RI", "RT", "K"] {
+                    assert_eq!(
+                        certs.get(&format!("alias:{name}::{reader}<int>")),
+                        Some(&certified),
+                        "{name}::{reader} version {version} used {used} compat {compat}:\n{src}"
+                    );
+                }
+            }
+        }
     }
 }

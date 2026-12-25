@@ -992,6 +992,60 @@ fn driver_forwarder_restores_calls_in_both_split_directions() {
     }
 }
 
+/// WP-5560: `^^` does not see through a using-declaration ([expr.reflect]/5),
+/// so the one a split leaves behind keeps `&legacy::f` and breaks
+/// `^^legacy::f`. No forwarder is admitted in a unit with reflection, which
+/// is why the operand's query has no rule for one.
+#[test]
+fn driver_forwarder_is_not_admitted_beside_reflection_operands() {
+    use kiln_driver::{ForwarderReason as R, ForwarderUnproved as U};
+    let src = "namespace legacy {
+  int f(int);
+  /*cut*/
+  int g();
+}
+int (*c)(int) = &legacy::f;
+";
+    let operand = "constexpr auto r = ^^legacy::f;\n";
+    for compat in ["19", "22"] {
+        for (args, admitted) in [
+            (&["-std=c++26", "-fno-reflection"][..], true),
+            (&["-std=c++26", "-freflection"][..], false),
+        ] {
+            Sources::new("", src).check_with_args(compat, args, |fe| {
+                let legacy = NsRef::Real(opening(fe, "main.cpp", "legacy"));
+                let path = symbols(fe, ["dest"]);
+                let statement = forwarder(fe, src, "/*cut*/", legacy, &path, ident(fe, "f"));
+                let session = driver_split(fe, src, "/*cut*/", SplitSide::Moved);
+                match session.with_forwarders(&[statement]) {
+                    Ok(_) => assert!(admitted),
+                    Err(refusal) => {
+                        assert!(!admitted, "{refusal:?}");
+                        assert_eq!(refusal.reason, R::Unproved(U::Observer));
+                    }
+                }
+            });
+        }
+        // What the edit does to each.
+        let edited = src
+            .replace("legacy {\n", "dest {\n")
+            .replace("/*cut*/", "}\nnamespace legacy {\n  using ::dest::f;");
+        for (tail, errors) in [("", false), (operand, true)] {
+            let sources = Sources::new("", &format!("{edited}{tail}"));
+            let args = [
+                "-std=c++26".to_owned(),
+                "-freflection".to_owned(),
+                "-fsyntax-only".to_owned(),
+                format!("-fclang-compat={compat}"),
+                sources.0.join("main.cpp").display().to_string(),
+            ];
+            let report =
+                run_front_end("kiln++", &args, FrontEndOptions::default(), |_| ()).unwrap();
+            assert_eq!(report.errors > 0, errors, "{edited}{tail}");
+        }
+    }
+}
+
 #[test]
 fn driver_forwarder_refusal_checks_are_ordered() {
     use kiln_driver::forwarder_admissible;

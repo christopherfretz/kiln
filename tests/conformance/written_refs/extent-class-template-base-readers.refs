@@ -1583,21 +1583,24 @@ keys  key=sat:KAgg@57:28<Agc<long>> unaccounted-misses=1
 keys  key=sat:KAgg@57:28<Agi<long>> rows=0 unaccounted=2 unsatisfied cert=0
 keys  key=sat:KAgg@57:28<Agi<long>> skipped=1 unrecorded=0 text-only=0 through=0
 keys  key=sat:KAgg@57:28<Agi<long>> skipped-reason=unknown:1
-keys  key=sat:KAgg@57:28<Agi<long>> skipped-at=57:46 reason=unknown
+keys  key=sat:KAgg@57:28<Agi<long>> skipped-after=57:46#1
+keys  key=sat:KAgg@57:28<Agi<long>> skipped-at=57:46 reason=unknown after=57:46#1
 keys  key=sat:KAgg@57:28<Agi<long>> place=subst:alias:KAg@58:26<Agi<long>>
 keys  key=sat:KAgg@57:28<Agi<long>> root[0]=requires { }
 keys  key=sat:KAgg@57:28<Agi<long>> unaccounted-misses=1
 keys  key=sat:KAgg@57:28<Agk<long>> rows=0 unaccounted=2 unsatisfied cert=0
 keys  key=sat:KAgg@57:28<Agk<long>> skipped=1 unrecorded=0 text-only=0 through=0
 keys  key=sat:KAgg@57:28<Agk<long>> skipped-reason=unknown:1
-keys  key=sat:KAgg@57:28<Agk<long>> skipped-at=57:46 reason=unknown
+keys  key=sat:KAgg@57:28<Agk<long>> skipped-after=57:46#1
+keys  key=sat:KAgg@57:28<Agk<long>> skipped-at=57:46 reason=unknown after=57:46#1
 keys  key=sat:KAgg@57:28<Agk<long>> place=subst:alias:KAg@58:26<Agk<long>>
 keys  key=sat:KAgg@57:28<Agk<long>> root[0]=requires { }
 keys  key=sat:KAgg@57:28<Agk<long>> unaccounted-misses=1
 keys  key=sat:KAgg@57:28<Agw<long>> rows=0 unaccounted=2 unsatisfied cert=0
 keys  key=sat:KAgg@57:28<Agw<long>> skipped=1 unrecorded=0 text-only=0 through=0
 keys  key=sat:KAgg@57:28<Agw<long>> skipped-reason=unknown:1
-keys  key=sat:KAgg@57:28<Agw<long>> skipped-at=57:46 reason=unknown
+keys  key=sat:KAgg@57:28<Agw<long>> skipped-after=57:46#1
+keys  key=sat:KAgg@57:28<Agw<long>> skipped-at=57:46 reason=unknown after=57:46#1
 keys  key=sat:KAgg@57:28<Agw<long>> place=subst:alias:KAg@58:26<Agw<long>>
 keys  key=sat:KAgg@57:28<Agw<long>> place=written:concept@129:16
 keys  key=sat:KAgg@57:28<Agw<long>> root[0]=requires { }

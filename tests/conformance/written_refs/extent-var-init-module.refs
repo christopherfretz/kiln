@@ -1,0 +1,99 @@
+extent_var_init_mod.cppm:3:60-3:61  type  'V' -> V@extent_var_init_mod.cppm:3:24 in=Cl::Cl<V>@extent_var_init_mod.cppm:3:39
+extent_var_init_mod.cppm:3:80-3:81  type  'X' -> X@extent_var_init_mod.cppm:2:15 in=Cl::Cl<V>@extent_var_init_mod.cppm:3:39 routes=ord(::->X@extent_var_init_mod.cppm:2:15)
+extent_var_init_mod.cppm:4:61-4:62  expr  'N' -> N@extent_var_init_mod.cppm:4:22 in=I::n@extent_var_init_mod.cppm:4:57
+extent_var_init_mod.cppm:5:45-5:47  template  'Cl' -> Cl@extent_var_init_mod.cppm:3:34 in=fx@extent_var_init_mod.cppm:5:22 routes=ord(::->Cl@extent_var_init_mod.cppm:3:34)
+extent_var_init_mod.cppm:6:55-6:56  type  'U' -> U@extent_var_init_mod.cppm:6:24 in=wv@extent_var_init_mod.cppm:6:41
+extent_var_init_mod.cppm:7:44-7:46  template  'Cl' -> Cl@extent_var_init_mod.cppm:3:34 in=earlier@extent_var_init_mod.cppm:7:22 routes=ord(::->Cl@extent_var_init_mod.cppm:3:34)
+extent_var_init_mod.cppm:7:41-7:43  expr  'wv' -> wv@extent_var_init_mod.cppm:6:41 found=wv@extent_var_init_mod.cppm:6:41 in=earlier@extent_var_init_mod.cppm:7:22 routes=ord(::->wv@extent_var_init_mod.cppm:6:41)
+extent_var_init_mod.cppm:8:62-8:64  expr  'fx' -> fx@extent_var_init_mod.cppm:5:22 in=Conv::operator int@extent_var_init_mod.cppm:8:32 adl-ns= routes=ord(::->fx@extent_var_init_mod.cppm:5:22)
+extent_var_init_mod.cppm:9:66-9:68  template  'Cl' -> Cl@extent_var_init_mod.cppm:3:34 in=Named::operator int@extent_var_init_mod.cppm:9:33 routes=ord(::->Cl@extent_var_init_mod.cppm:3:34)
+extent_var_init_mod.cppm:9:63-9:65  expr  'wv' -> wv@extent_var_init_mod.cppm:6:41 found=wv@extent_var_init_mod.cppm:6:41 in=Named::operator int@extent_var_init_mod.cppm:9:33 routes=ord(::->wv@extent_var_init_mod.cppm:6:41)
+extent_var_init_mod.cppm:10:57-10:59  expr  'fx' -> fx@extent_var_init_mod.cppm:5:22 in=Member::f@extent_var_init_mod.cppm:10:38 adl-ns= routes=ord(::->fx@extent_var_init_mod.cppm:5:22)
+extent_var_init_mod.cppm:11:58-11:60  expr  'fx' -> fx@extent_var_init_mod.cppm:5:22 in=j@extent_var_init_mod.cppm:11:54 adl-ns= routes=ord(::->fx@extent_var_init_mod.cppm:5:22)
+extent_var_init_mod.cppm:11:66-11:67  mem-init  'i' -> Default::i@extent_var_init_mod.cppm:11:29 in=Default::Default@extent_var_init_mod.cppm:11:42
+extent_var_init_mod.cppm:11:68-11:69  expr  'j' -> j@extent_var_init_mod.cppm:11:54 in=Default::Default@extent_var_init_mod.cppm:11:42
+extent_var_init_mod.cppm:13:37-13:38  type  'T' -> T@extent_var_init_mod.cppm:13:24 in=va@extent_var_init_mod.cppm:13:39
+extent_var_init_mod.cppm:13:44-13:48  type  'Conv' -> Conv@extent_var_init_mod.cppm:8:15 in=va@extent_var_init_mod.cppm:13:39 routes=ord(::->Conv@extent_var_init_mod.cppm:8:15)
+extent_var_init_mod.cppm:14:37-14:38  type  'T' -> T@extent_var_init_mod.cppm:14:24 in=vb@extent_var_init_mod.cppm:14:39
+extent_var_init_mod.cppm:14:44-14:49  type  'Named' -> Named@extent_var_init_mod.cppm:9:15 in=vb@extent_var_init_mod.cppm:14:39 routes=ord(::->Named@extent_var_init_mod.cppm:9:15)
+extent_var_init_mod.cppm:15:37-15:38  type  'T' -> T@extent_var_init_mod.cppm:15:24 in=vc@extent_var_init_mod.cppm:15:39
+extent_var_init_mod.cppm:15:44-15:50  type  'Member' -> Member@extent_var_init_mod.cppm:10:15 in=vc@extent_var_init_mod.cppm:15:39 routes=ord(::->Member@extent_var_init_mod.cppm:10:15)
+extent_var_init_mod.cppm:15:53-15:54  member  'f' -> Member::f@extent_var_init_mod.cppm:10:38 in=vc@extent_var_init_mod.cppm:15:39
+extent_var_init_mod.cppm:16:37-16:38  type  'T' -> T@extent_var_init_mod.cppm:16:24 in=vd@extent_var_init_mod.cppm:16:39
+extent_var_init_mod.cppm:16:44-16:51  type  'Default' -> Default@extent_var_init_mod.cppm:11:15 in=vd@extent_var_init_mod.cppm:16:39 routes=ord(::->Default@extent_var_init_mod.cppm:11:15)
+extent_var_init_mod.cppm:16:54-16:55  member  'i' -> Default::i@extent_var_init_mod.cppm:11:29 in=vd@extent_var_init_mod.cppm:16:39
+extent_var_init_mod.cppm:17:37-17:38  type  'T' -> T@extent_var_init_mod.cppm:17:24 in=ve@extent_var_init_mod.cppm:17:39
+extent_var_init_mod.cppm:17:44-17:49  type  'Clean' -> Clean@extent_var_init_mod.cppm:12:15 in=ve@extent_var_init_mod.cppm:17:39 routes=ord(::->Clean@extent_var_init_mod.cppm:12:15)
+extent_var_init_mod.cppm:18:37-18:39  expr  'va' -> va@extent_var_init_mod.cppm:13:39 found=va@extent_var_init_mod.cppm:13:39 in=use@extent_var_init_mod.cppm:18:22 routes=ord(::->va@extent_var_init_mod.cppm:13:39)
+extent_var_init_mod.cppm:18:47-18:49  expr  'vb' -> vb@extent_var_init_mod.cppm:14:39 found=vb@extent_var_init_mod.cppm:14:39 in=use@extent_var_init_mod.cppm:18:22 routes=ord(::->vb@extent_var_init_mod.cppm:14:39)
+extent_var_init_mod.cppm:18:57-18:59  expr  'vc' -> vc@extent_var_init_mod.cppm:15:39 found=vc@extent_var_init_mod.cppm:15:39 in=use@extent_var_init_mod.cppm:18:22 routes=ord(::->vc@extent_var_init_mod.cppm:15:39)
+extent_var_init_mod.cppm:18:67-18:69  expr  'vd' -> vd@extent_var_init_mod.cppm:16:39 found=vd@extent_var_init_mod.cppm:16:39 in=use@extent_var_init_mod.cppm:18:22 routes=ord(::->vd@extent_var_init_mod.cppm:16:39)
+extent_var_init_mod.cppm:18:77-18:79  expr  've' -> ve@extent_var_init_mod.cppm:17:39 found=ve@extent_var_init_mod.cppm:17:39 in=use@extent_var_init_mod.cppm:18:22 routes=ord(::->ve@extent_var_init_mod.cppm:17:39)
+extent_var_init_mod.cppm:19:35-19:38  expr  'use' -> use@extent_var_init_mod.cppm:18:22 in=sum@extent_var_init_mod.cppm:19:29 adl-ns= routes=ord(::->use@extent_var_init_mod.cppm:18:22)
+12:36-12:37  type  'T' -> T@12:17 in=RA@12:26
+12:33-12:35  expr  'va' -> va@extent_var_init_mod.cppm:13:39 in=RA@12:26 routes=ord(::->va@extent_var_init_mod.cppm:13:39)
+12:31-12:32  template  'I' -> I@extent_var_init_mod.cppm:4:32 in=RA@12:26 routes=ord(::->I@extent_var_init_mod.cppm:4:32)
+13:36-13:37  type  'T' -> T@13:17 in=RB@13:26
+13:33-13:35  expr  'vb' -> vb@extent_var_init_mod.cppm:14:39 in=RB@13:26 routes=ord(::->vb@extent_var_init_mod.cppm:14:39)
+13:31-13:32  template  'I' -> I@extent_var_init_mod.cppm:4:32 in=RB@13:26 routes=ord(::->I@extent_var_init_mod.cppm:4:32)
+14:36-14:37  type  'T' -> T@14:17 in=RC@14:26
+14:33-14:35  expr  'vc' -> vc@extent_var_init_mod.cppm:15:39 in=RC@14:26 routes=ord(::->vc@extent_var_init_mod.cppm:15:39)
+14:31-14:32  template  'I' -> I@extent_var_init_mod.cppm:4:32 in=RC@14:26 routes=ord(::->I@extent_var_init_mod.cppm:4:32)
+15:36-15:37  type  'T' -> T@15:17 in=RD@15:26
+15:33-15:35  expr  'vd' -> vd@extent_var_init_mod.cppm:16:39 in=RD@15:26 routes=ord(::->vd@extent_var_init_mod.cppm:16:39)
+15:31-15:32  template  'I' -> I@extent_var_init_mod.cppm:4:32 in=RD@15:26 routes=ord(::->I@extent_var_init_mod.cppm:4:32)
+16:36-16:37  type  'T' -> T@16:17 in=RE@16:26
+16:33-16:35  expr  've' -> ve@extent_var_init_mod.cppm:17:39 in=RE@16:26 routes=ord(::->ve@extent_var_init_mod.cppm:17:39)
+16:31-16:32  template  'I' -> I@extent_var_init_mod.cppm:4:32 in=RE@16:26 routes=ord(::->I@extent_var_init_mod.cppm:4:32)
+17:12-17:14  template  'RA' -> RA@12:26 in=ra@17:7 routes=ord(::->RA@12:26)
+18:12-18:14  template  'RB' -> RB@13:26 in=rb@18:7 routes=ord(::->RB@13:26)
+19:12-19:14  template  'RC' -> RC@14:26 in=rc@19:7 routes=ord(::->RC@14:26)
+20:12-20:14  template  'RD' -> RD@15:26 in=rd@20:7 routes=ord(::->RD@15:26)
+21:12-21:14  template  'RE' -> RE@16:26 in=re@21:7 routes=ord(::->RE@16:26)
+22:38-22:40  expr  'va' -> va@extent_var_init_mod.cppm:13:39 found=va@extent_var_init_mod.cppm:13:39 in=i@22:34 routes=ord(::->va@extent_var_init_mod.cppm:13:39)
+23:35-23:36  type  'T' -> T@23:17 in=RI@23:26
+23:33-23:34  expr  'i' -> i@22:34 in=RI@23:26 routes=ord(::->i@22:34)
+23:31-23:32  template  'I' -> I@extent_var_init_mod.cppm:4:32 in=RI@23:26 routes=ord(::->I@extent_var_init_mod.cppm:4:32)
+24:12-24:14  template  'RI' -> RI@23:26 in=ri@24:7 routes=ord(::->RI@23:26)
+25:15-25:17  nns  'ra' -> ra@17:7 in=static_assert@25:1 routes=ord(::->ra@17:7)
+25:19-25:20  expr  'n' -> I<2>::n@extent_var_init_mod.cppm:4:57 q=25:15 in=static_assert@25:1
+25:29-25:31  nns  'rb' -> rb@18:7 in=static_assert@25:1 routes=ord(::->rb@18:7)
+25:33-25:34  expr  'n' -> I<2>::n@extent_var_init_mod.cppm:4:57 q=25:29 in=static_assert@25:1
+25:43-25:45  nns  'rc' -> rc@19:7 in=static_assert@25:1 routes=ord(::->rc@19:7)
+25:47-25:48  expr  'n' -> I<2>::n@extent_var_init_mod.cppm:4:57 q=25:43 in=static_assert@25:1
+25:57-25:59  nns  'rd' -> rd@20:7 in=static_assert@25:1 routes=ord(::->rd@20:7)
+25:61-25:62  expr  'n' -> I<2>::n@extent_var_init_mod.cppm:4:57 q=25:57 in=static_assert@25:1
+25:71-25:73  nns  're' -> re@21:7 in=static_assert@25:1 routes=ord(::->re@21:7)
+25:75-25:76  expr  'n' -> I<2>::n@extent_var_init_mod.cppm:4:57 q=25:71 in=static_assert@25:1
+25:85-25:87  nns  'ri' -> ri@24:7 in=static_assert@25:1 routes=ord(::->ri@24:7)
+25:89-25:90  expr  'n' -> I<2>::n@extent_var_init_mod.cppm:4:57 q=25:85 in=static_assert@25:1
+26:7-26:10  expr  'sum' -> sum@extent_var_init_mod.cppm:19:29 in=a@26:5 routes=ord(::->sum@extent_var_init_mod.cppm:19:29)
+27:22-27:23  expr  'a' -> a@26:5 in=static_assert@27:1 routes=ord(::->a@26:5)
+keys  key=alias:RA@12:26<int> rows=0 unaccounted=1 cert=0
+keys  key=alias:RA@12:26<int> place=written:template@17:12
+keys  key=alias:RA@12:26<int> root[0]=I<va>
+keys  key=alias:RA@12:26<int> unaccounted-misses=1
+keys  key=alias:RB@13:26<int> rows=0 unaccounted=1 cert=0
+keys  key=alias:RB@13:26<int> place=written:template@18:12
+keys  key=alias:RB@13:26<int> root[0]=I<vb>
+keys  key=alias:RB@13:26<int> unaccounted-misses=1
+keys  key=alias:RC@14:26<int> rows=0 unaccounted=1 cert=0
+keys  key=alias:RC@14:26<int> place=written:template@19:12
+keys  key=alias:RC@14:26<int> root[0]=I<vc>
+keys  key=alias:RC@14:26<int> unaccounted-misses=1
+keys  key=alias:RD@15:26<int> rows=0 unaccounted=1 cert=0
+keys  key=alias:RD@15:26<int> place=written:template@20:12
+keys  key=alias:RD@15:26<int> root[0]=I<vd>
+keys  key=alias:RD@15:26<int> unaccounted-misses=1
+keys  key=alias:RE@16:26<int> rows=0 unaccounted=0 cert=1
+keys  key=alias:RE@16:26<int> place=written:template@21:12
+keys  key=alias:RE@16:26<int> root[0]=I<ve>
+keys  key=alias:RI@23:26<int> rows=0 unaccounted=1 cert=0
+keys  key=alias:RI@23:26<int> place=written:template@24:12
+keys  key=alias:RI@23:26<int> root[0]=I<i>
+keys  key=alias:RI@23:26<int> unaccounted-misses=1
+token-less  27:28  builtin-conversion -> (builtin) in=static_assert@27:1 how=builtin
+token-less  extent_var_init_mod.cppm:3:66  builtin-conversion -> (builtin) in=Cl::Cl<V>@extent_var_init_mod.cppm:3:39 how=builtin
+token-less  extent_var_init_mod.cppm:13:44  conversion-function -> Conv::operator int@extent_var_init_mod.cppm:8:32 in=va@extent_var_init_mod.cppm:13:39 spec=va<int>@extent_var_init_mod.cppm:13:39 how=member
+token-less  extent_var_init_mod.cppm:14:44  conversion-function -> Named::operator int@extent_var_init_mod.cppm:9:33 in=vb@extent_var_init_mod.cppm:14:39 spec=vb<int>@extent_var_init_mod.cppm:14:39 how=member
+token-less  extent_var_init_mod.cppm:17:44  conversion-function -> Clean::operator int@extent_var_init_mod.cppm:12:33 in=ve@extent_var_init_mod.cppm:17:39 spec=ve<int>@extent_var_init_mod.cppm:17:39 how=member

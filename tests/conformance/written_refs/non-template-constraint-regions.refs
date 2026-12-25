@@ -112,7 +112,8 @@ keys  key=sat:Defaulted@14:27<S<Has>> unaccounted-misses=1
 keys  key=sat:Defaulted@14:27<S<Lacks>> rows=0 unaccounted=2 unsatisfied cert=0
 keys  key=sat:Defaulted@14:27<S<Lacks>> skipped=1 unrecorded=0 text-only=0 through=0
 keys  key=sat:Defaulted@14:27<S<Lacks>> skipped-reason=unknown:1
-keys  key=sat:Defaulted@14:27<S<Lacks>> skipped-at=14:50 reason=unknown
+keys  key=sat:Defaulted@14:27<S<Lacks>> skipped-after=14:50#1
+keys  key=sat:Defaulted@14:27<S<Lacks>> skipped-at=14:50 reason=unknown after=14:50#1
 keys  key=sat:Defaulted@14:27<S<Lacks>> delegation=sat:S<Lacks>::S@7:3<Lacks>
 keys  key=sat:Defaulted@14:27<S<Lacks>> place=written:concept@18:16
 keys  key=sat:Defaulted@14:27<S<Lacks>> root[0]=requires { }
@@ -120,7 +121,8 @@ keys  key=sat:Defaulted@14:27<S<Lacks>> unaccounted-misses=1
 keys  key=sat:Defaulted@14:27<S<Missing>> rows=0 unaccounted=2 unsatisfied cert=0
 keys  key=sat:Defaulted@14:27<S<Missing>> skipped=1 unrecorded=0 text-only=0 through=1
 keys  key=sat:Defaulted@14:27<S<Missing>> skipped-reason=unknown:1
-keys  key=sat:Defaulted@14:27<S<Missing>> skipped-at=14:50 reason=unknown
+keys  key=sat:Defaulted@14:27<S<Missing>> skipped-after=14:50#1
+keys  key=sat:Defaulted@14:27<S<Missing>> skipped-at=14:50 reason=unknown after=14:50#1
 keys  key=sat:Defaulted@14:27<S<Missing>> delegation=sat:S<Missing>::S@7:3<Missing>
 keys  key=sat:Defaulted@14:27<S<Missing>> place=written:concept@19:16
 keys  key=sat:Defaulted@14:27<S<Missing>> root[0]=requires { }

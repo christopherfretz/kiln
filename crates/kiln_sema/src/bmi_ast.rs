@@ -757,8 +757,15 @@ const VERSIONED: u32 = u32::MAX;
 /// Version 30 also requires the bound of a static data member template's
 /// later definition for an array declared with an unknown one and used
 /// before it (WP-5674).
-const VERSION: u32 = 30;
-const EVAL_POLICY_VERSION: u32 = 30;
+/// Version 31 also requires the lookup of a member access's qualifier in the
+/// object's class at the instantiation (WP-5792).
+/// Version 32 also requires the layouts of arrays, atomic types and
+/// enumerations completed after their first use, and the alignment of an
+/// array of unknown bound (WP-5906).
+/// Version 33 also requires that a name of an enumeration in its own list
+/// means the instantiated enumeration (WP-5944).
+const VERSION: u32 = 33;
+const EVAL_POLICY_VERSION: u32 = 33;
 
 fn put_u32(out: &mut Vec<u8>, v: u32) {
     out.extend_from_slice(&v.to_le_bytes());

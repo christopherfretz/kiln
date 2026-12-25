@@ -188,6 +188,8 @@ pub(crate) struct Cg<'a> {
     pub weak_rtti: Option<std::cell::RefCell<FxHashMap<DeclId, bool>>>,
     /// The begins [`Cg::begin_loc`] found by long walks (WP-2201).
     pub begin_memo: std::cell::RefCell<FxHashMap<kiln_ast::ExprId, Loc>>,
+    /// For the calls in the operands of `__builtin_constant_p`.
+    pub const_or_pure: std::cell::RefCell<kiln_abi::emission::ConstOrPure>,
     /// Discardable definitions not yet needed: first declaration → definition.
     pub deferred: FxHashMap<DeclId, DeclId>,
     /// Each class definition's index in completion order
@@ -586,6 +588,7 @@ impl<'a> Cg<'a> {
                 has_weak_class.then(std::cell::RefCell::default)
             },
             begin_memo: std::cell::RefCell::default(),
+            const_or_pure: std::cell::RefCell::default(),
             di: None,
         }
     }
@@ -3311,17 +3314,20 @@ impl<'a> Cg<'a> {
     /// `target-features` ([`Self::feature_map`]), and its
     /// `disable_tail_calls` attribute gives `"disable-tail-calls"="true"`
     /// on a declaration and a definition alike (clang
-    /// `ConstructAttributeList`, not on a call site; WP-682).
+    /// `ConstructAttributeList`, not on a call site; WP-682), as
+    /// `-fno-optimize-sibling-calls` does on every function (WP-6144).
     pub(crate) fn target_attrs_of(&self, out: &mut Vec<Attr>, d: Option<DeclId>) {
         self.size_attrs(out);
         self.class_b_default_attrs(out, d);
         self.no_builtin_attrs(out, d);
         self.branch_protection_attrs(out, d);
         self.default_fn_attrs(out);
-        if let Some(d) = d
-            && (self.has_fn_attr(d, kiln_ast::attr::AttrKind::DISABLE_TAIL_CALLS)
-                || self.ast.attrs.has_kind(kiln_ast::attr::AttrKind::X86_INTERRUPT)
-                    && self.has_fn_attr(d, kiln_ast::attr::AttrKind::X86_INTERRUPT))
+        if self.opts.disable_tail_calls
+            || d.is_some_and(|d| {
+                self.has_fn_attr(d, kiln_ast::attr::AttrKind::DISABLE_TAIL_CALLS)
+                    || self.ast.attrs.has_kind(kiln_ast::attr::AttrKind::X86_INTERRUPT)
+                        && self.has_fn_attr(d, kiln_ast::attr::AttrKind::X86_INTERRUPT)
+            })
         {
             out.push(Attr::string("disable-tail-calls", "true"));
         }
@@ -4003,7 +4009,7 @@ impl<'a> Cg<'a> {
         // C has no forward-progress guarantee for functions and no
         // `norecurse` `main` (clang: C++11 / C++ only).
         let cxx = !self.ast.lang_c;
-        if mustprogress && cxx {
+        if mustprogress && cxx && self.opts.finite_loops != Some(false) {
             a.push(Attr::Flag(AttrKind::MustProgress));
         }
         if inline == DefInline::NoInline || inline == DefInline::OptNone {
