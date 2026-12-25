@@ -7,7 +7,8 @@
 //! although it is not eligible. The answer decides layouts (libstdc++'s
 //! `std::function` stores a trivially copyable callable in place), so it is
 //! part of the ABI that object files of kiln, clang and g++ share. Where
-//! clang and g++ differ, the wording decides: [`Sema::finished_copyable`].
+//! clang and g++ differ, the wording decides, whichever of them says no:
+//! [`Sema::finished_copyable`].
 //! One class bit (`TRIVIALLY_COPYABLE`) holds the answer, and what a program
 //! can ask takes it from there: the traits, the checks of `std::bit_cast` and
 //! the atomic builtins, and the constant evaluator (WP-6272). Code generation,
