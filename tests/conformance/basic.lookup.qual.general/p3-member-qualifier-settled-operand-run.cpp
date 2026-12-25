@@ -7,7 +7,7 @@
 // definition's: 4, as in clang 19 and 22 (WP-6021). GCC has not every form.
 //@ expect: run
 //@ std: c++20
-//@ stdout: 103 rows
+//@ stdout: 146 rows
 extern "C" int printf(const char *, ...);
 namespace std { class type_info; }
 void *operator new(decltype(sizeof 0), void *p) noexcept { return p; }
@@ -70,6 +70,8 @@ typedef int V4 __attribute__((vector_size(16)));
 template <class U> concept Any = true;
 struct Conv { int z; Conv(int) : z(0) {} };
 struct Bn { int n = 0; int fb() { return 0; } static int sb() { return 0; } };
+template <class U, int N> using Un = U[N];
+template <class U, class V = U *> using Dp = V;
 // R(name, index, declarations before it)
 #define ROWS(R)                                                                                \
   R(size_of, sizeof(h.z) * 0, ) R(size_of_deref, sizeof *h.q * 0, )                            \
@@ -140,7 +142,46 @@ struct Bn { int n = 0; int fb() { return 0; } static int sb() { return 0; } };
   R(variable_volatile, k * 0, const volatile int n = sizeof(h.z); int k = __is_rvalue_expr(n)) \
   R(generic_associations, _Generic(0, int: 0, char: h.z), )                                    \
   R(value_init_int, V(), typedef int V) R(literal_bound, ((int[]){(int)h.z})[0], )             \
-  R(constant_ref, k[0], static constexpr int n = 4; constexpr const int &r = n; int k[r] = {})
+  R(constant_ref, k[0], static constexpr int n = 4; constexpr const int &r = n; int k[r] = {}) \
+  R(array_deref, *k, int k[sizeof(h.z)] = {})                                                  \
+  R(array_deref_paren, *(k), int k[sizeof(h.z)] = {})                                          \
+  R(array_not, !k, int k[sizeof(h.z)] = {}) R(array_not_not, !!k - 1, int k[sizeof(h.z)] = {}) \
+  R(array_plus, +*+k, int k[sizeof(h.z)] = {})                                                 \
+  R(array_comma, (0, *k), int k[sizeof(h.z)] = {})                                             \
+  R(array_increment, (*k)++, int k[sizeof(h.z)] = {})                                          \
+  R(array_arithmetic, ~*k + 1, int k[sizeof(h.z)] = {})                                        \
+  R(array_extension, *__extension__ k, int k[sizeof(h.z)] = {})                                \
+  R(array_statement, *({ k; }), int k[sizeof(h.z)] = {})                                       \
+  R(array_statement_subscript, ({ k; })[0], int k[sizeof(h.z)] = {})                           \
+  R(array_statement_not, !({ k; }), int k[sizeof(h.z)] = {})                                   \
+  R(array_selected, *_Generic(0, int: k), int k[sizeof(h.z)] = {})                             \
+  R(array_generic, _Generic(k, int *: 0, default: 1), int k[sizeof(h.z)] = {})                 \
+  R(array_choose, *__builtin_choose_expr(1, k, 0), int k[sizeof(h.z)] = {})                    \
+  R(array_of_element, **k, int k[2][sizeof(h.z)] = {})                                         \
+  R(array_of_subscript, *k[0], int k[2][sizeof(h.z)] = {})                                     \
+  R(array_of_pointee, **k, int (*k)[sizeof(h.z)] = (int (*)[sizeof(h.z)])os)                   \
+  R(array_not_deref, !*k * 0, int k[2][sizeof(h.z)] = {})                                      \
+  R(array_element_known, (*k)[0], int k[sizeof(h.z)][2] = {})                                  \
+  R(array_typedef, *k, typedef int V[sizeof(h.z)]; const V k = {})                             \
+  R(array_alias, *k, Un<int, sizeof(h.z)> k = {})                                              \
+  R(array_alias_argument, *k, Id<int[sizeof(h.z)]> k = {})                                     \
+  R(array_reference, *k, int (&k)[sizeof(h.z)] = (int (&)[sizeof(h.z)])os)                     \
+  R(array_static, *k, static int k[sizeof(h.z)])                                               \
+  R(array_constexpr, *k, static constexpr int k[sizeof(h.z)] = {})                             \
+  R(array_initializer, *k, int k[] = {h.z}) R(array_member, *ob, )                             \
+  R(array_member_this, *this->ob, ) R(array_member_not, !ob, )                                 \
+  R(array_cast, **(int (*)[sizeof(h.z)])os, ) R(array_literal, *((int[sizeof(h.z)]){}), )      \
+  R(array_size_of, k[0], int n[sizeof(h.z)] = {}; int k[sizeof(*n)] = {})                      \
+  R(array_noexcept, k[0], int n[sizeof(h.z)] = {}; int k[noexcept(!n)] = {})                   \
+  R(array_deduced, k, int n[sizeof(h.z)] = {}; auto k = *n)                                    \
+  R(pointee_not, !k, __typeof__(h.z) *k = os)                                                  \
+  R(pointee_not_plus, !+k, __typeof__(h.z) *k = os)                                            \
+  R(pointee_not_member, !k, __typeof__(h.z) H::*k = &H::z)                                     \
+  R(pointee_not_element, !k, __typeof__(h.z) k[2] = {})                                        \
+  R(pointee_not_alias, !k, Dp<__typeof__(h.z)> k = os)                                         \
+  R(pointee_not_deduced, !k, int n[sizeof(h.z)] = {}; auto *k = n)                             \
+  R(pointee_not_new, !new auto(h.z), )                                                         \
+  R(pointee_dropped, *k, Un<Al<__typeof__(h.z)>, 4> k = {})
 template <class T> struct C : T, B1, Bn {
   struct H {
     int z; bool b; int *q; C *p; D d; Eq e; Ptr r; V4 v; int a[2]; _Atomic(int) t; __builtin_va_list l;

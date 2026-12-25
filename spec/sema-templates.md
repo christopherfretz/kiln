@@ -5379,13 +5379,28 @@ here because the GCC cases reaching them are template tests:
     count;
   - the type is the operator's: `sizeof`, `alignof`, `noexcept`,
     `offsetof`, `typeid`, `throw`, `delete`, a *requires-expression*, a
-    *concept-id*, a type or expression trait, and `!e` for a pointer `e`;
+    *concept-id*, a type or expression trait;
+  - `*e`, `!e`, `+e` and `({ e; })` with an `e` that is an array or a
+    pointer. clang looks for an overloaded operator only where the operand
+    can be of a class, and builds these at the definition, also when the
+    bound or the pointee is not known. They have the element's type, `bool`,
+    and the type of a pointer to the element. With `int k[sizeof(h.z)]`,
+    `*k`, `!k`, `(*k)++`, `*({ k; })` and `({ k; })[0]` are settled, with
+    `int k[2][sizeof(h.z)]` `**k` and `*k[0]`, with `__typeof__(h.z) *p`
+    `!p`; `*p` is not. The default rule holds for `k[0]`, `*(k + 0)`, `*&k[0]`, `**&k`, `k == nullptr`,
+    `k ? 0 : 0`: unsettled. `e` is a variable or a data member of this class (its
+    declared type, seen through typedefs, references and alias templates),
+    a cast, a compound literal, a `new`, or one of these operators, an
+    `__extension__`, a subscript or a selected operand over them
+    (`Walk::built_in`). `auto *k` is a pointer to something that the
+    initializer gives. An array that `_Generic` selects by is a pointer
+    there: it counts with its element type;
   - the type is one operand's: the selected association of `_Generic` and
     the selected operand of `__builtin_choose_expr` (unsettled also when
     the controlling type, an association's type, selected or not, or the
     condition's value is), and the last expression of a statement
     expression;
-  - `e`, `(e)`, `*e`, `+e`, `-e`, `~e`, `++e`, `e++`, `--e`, `e--` and
+  - otherwise `e`, `(e)`, `*e`, `!e`, `+e`, `-e`, `~e`, `++e`, `e++`, `--e`, `e--` and
     `__extension__ e` are as `e`; `a[i]` is as `a`, and unsettled with an
     unsettled `i`, in either order of writing.
 
@@ -5402,7 +5417,8 @@ here because the GCC cases reaching them are template tests:
     `e`. A call, a subscript, an operator, a new- or delete-expression of
     unsettled type, a functional cast with an unsettled operand (`Q(i)`),
     a member whose object is unsettled (`h.z`) and the reading of a pointer
-    `p` of type `C *` in `!p` and `p->m` leave it open. A variable alone
+    `p` in `!p` and `p->m`, of type `C *` or with a pointee that is not
+    known, leave it open. A variable alone
     (`i` with `auto i = h.z`) and an unevaluated operand (`sizeof(h.z)`) do
     not. For an operand of something unsettled, the conversions, the
     temporaries and the default arguments that kiln has chosen do not
@@ -5426,21 +5442,29 @@ here because the GCC cases reaching them are template tests:
   dependence that kiln gives an expression when it is built is larger
   (WP-6424): an unscoped enumerator of a member enumeration and a variable of
   its type, `!p && z`, `!!p * 0`, `auto k = !p` with a pointer `p`, a bound
-  `requires { z; }`, `noexcept(this)` or `noexcept(s())` with a static
-  function `s` of the class, and `decltype(K) k` with a static constant `K`.
+  `requires { z; }`, `noexcept(this)`, `noexcept(({ z; }))` or `noexcept(s())`
+  with a static function `s` of the class, arithmetic over a `noexcept` whose
+  value is known (`noexcept((h.z, throw 0)) + 1`), `*k` with `int
+  k[sizeof(T)]`, and `decltype(K) k` with a static constant `K`.
   Settled here and unsettled in clang: a bound that `new` reads through an
   alias (`(new AA{})[0]` with `using AA = int[sizeof(h.z)]`); what
   `__builtin_offsetof` is written with; `alignof` of a variable with
   `alignas(sizeof(h.z))`; an index in a designator that gives a bound
   (`int k[] = {[sizeof(h.z) - 4] = 0}`); a type written as `decltype(e)`
-  or `__typeof__(e)` where the type of `e` is the operator's
-  (`__typeof__(sizeof(h.z)) k`, `sizeof(decltype(noexcept(i)))`); a compound
+  or `__typeof__(e)` where the type of `e` is known and its value is not
+  (`__typeof__(sizeof(h.z)) k`, `sizeof(decltype(noexcept(i)))`,
+  `__is_same(__typeof__(*k), int)` with `int k[sizeof(h.z)]`); `!k` for
+  `auto k` with such an array or pointer as the initializer, since kiln
+  stores `auto k` and `auto *k` alike; a *requires-expression* in the
+  requirements of another (`requires { requires Any<__typeof__(h.z)>; }`);
+  a compound
   literal whose array type without a bound is named by a typedef
   (`((A){h.z})[0]`); a bound `noexcept((__typeof__(own))0)` (these last two and
   `noexcept(i)` are WP-6597); an alias template that drops its
   argument and is written with a lambda; and, against clang 19
-  only, an array bound in a parameter of a function type
-  (`int (*k)(int[sizeof(h.z)])`), for which clang 22 agrees with kiln.
+  only, an array bound in a parameter or in a parameter of a function type
+  (`k[0]` with a parameter `int k[sizeof(((H *)0)->z)]`,
+  `int (*k)(int[sizeof(h.z)])`), for which clang 22 agrees with kiln.
   Apart from this rule, kiln keeps the type that `__typeof__(h.z)` and
   `auto k = h.z` have in the primary template's `H` where an explicit
   specialization of `H` declares `z` with another type (WP-6499). `N` is then

@@ -6,7 +6,8 @@
 // `base=no`: the object is reached through data members of local classes only, also from a
 // member function of the member class `H` that encloses the access, and `0[l.a]` is `l.a[0]`.
 // `settled` has plain routes: an operand that is not known gives neither the value nor the
-// type of the object, and nothing can hide a member of a base.
+// type of the object, and nothing can hide a member of a base. An array of `int` has `int`
+// elements and a pointer can be tested whatever `h.z` is: `*b`, `!q`, not `b[0]` nor `*q`.
 //@ args: --target=x86_64-unknown-linux-gnu -fkiln-written-ref-keys
 //@ std: c++20
 //@ written-refs: spec-member-qualifier-unsettled-operand.refs
@@ -64,6 +65,10 @@ template <class T> struct C : legacy::B, Base {
     a[S::f()]->legacy::B::m();
     int k[noexcept(h.z)];
     a[k[0]]->legacy::B::m();
+    int b[sizeof(h.z)] = {};
+    a[b[0]]->legacy::B::m();
+    __typeof__(h.z) *q = b;
+    a[*q]->legacy::B::m();
     return 0;
   }
   int settled(H h, C **a, C *p) {
@@ -78,6 +83,11 @@ template <class T> struct C : legacy::B, Base {
     a[i]->legacy::B::m();
     Apply<Int, __typeof__(h.z)> v = 0;
     v[a]->legacy::B::m();
+    int b[sizeof(h.z)] = {};
+    a[*b]->legacy::B::m();
+    a[!b]->legacy::B::m();
+    __typeof__(h.z) *q = b;
+    a[!q]->legacy::B::m();
     return 0;
   }
 };

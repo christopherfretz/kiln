@@ -7,7 +7,7 @@
 // GCC has not every form; it keeps the definition's: 4 (docs/status/deviations.md, WP-6021).
 //@ expect: run
 //@ std: c++20
-//@ stdout: 171 rows
+//@ stdout: 197 rows
 extern "C" int printf(const char *, ...);
 namespace std { class type_info; }
 void *operator new(decltype(sizeof 0), void *p) noexcept { return p; }
@@ -70,6 +70,8 @@ typedef int V4 __attribute__((vector_size(16)));
 template <class U> concept Any = true;
 struct Conv { int z; Conv(int) : z(0) {} };
 struct Bn { int n = 0; int fb() { return 0; } static int sb() { return 0; } };
+template <class U, int N> using Un = U[N];
+template <class U, class V = U *> using Dp = V;
 // R(name, index, declarations before it)
 #define ROWS(R)                                                                                \
   R(equal, h.z == 1, ) R(assign, h.z = 0, ) R(add, h.z + 0, ) R(comma, (h.z, 0), )             \
@@ -185,7 +187,30 @@ struct Bn { int n = 0; int fb() { return 0; } static int sb() { return 0; } };
   R(given_default, k, Tt<Dk, __typeof__(h.z)> k = 0)                                           \
   R(given_by_default, k, Td<__typeof__(h.z)> k = 0)                                            \
   R(given_order, k, Tr<Snd, __typeof__(h.z), int> k = 0)                                       \
-  R(given_template, k, Ty<Tt, Id, __typeof__(h.z)> k = 0)
+  R(given_template, k, Ty<Tt, Id, __typeof__(h.z)> k = 0)                                      \
+  R(array_zero_of, 0[k], int k[sizeof(h.z)] = {})                                              \
+  R(array_sum, *(k + 0), int k[sizeof(h.z)] = {})                                              \
+  R(array_address, *&k[0], int k[sizeof(h.z)] = {})                                            \
+  R(array_address_of, **&k, int k[sizeof(h.z)] = {})                                           \
+  R(array_null, k == nullptr, int k[sizeof(h.z)] = {})                                         \
+  R(array_condition, k ? 0 : 0, int k[sizeof(h.z)] = {})                                       \
+  R(array_and, k && 0, int k[sizeof(h.z)] = {})                                                \
+  R(array_conditional, *(z ? k : k), int k[sizeof(h.z)] = {})                                  \
+  R(array_comma, *(0, k), int k[sizeof(h.z)] = {})                                             \
+  R(array_cast, *(const int *)k * 0 + k[0], int k[sizeof(h.z)] = {})                           \
+  R(array_subscripts, k[0][0], int k[2][sizeof(h.z)] = {})                                     \
+  R(array_deref_subscript, (*k)[0], int k[2][sizeof(h.z)] = {}) R(array_member, ob[0], )       \
+  R(array_member_this, this->ob[0], ) R(array_alias, k[0], Un<int, sizeof(h.z)> k = {})        \
+  R(array_literal, ((int[sizeof(h.z)]){})[0], ) R(pointee_deref, *k, __typeof__(h.z) *k = os)  \
+  R(pointee_deref_plus, *+k, __typeof__(h.z) *k = os)                                          \
+  R(pointee_deref_element, *k, __typeof__(h.z) k[2] = {})                                      \
+  R(pointee_deref_alias, *k, Un<__typeof__(h.z), 4> k = {})                                    \
+  R(pointee_deref_default, *k, Dp<__typeof__(h.z)> k = os)                                     \
+  R(pointee_deref_deduced, *k, int n[sizeof(h.z)] = {}; auto *k = n)                           \
+  R(pointee_statement, *({ k; }), __typeof__(h.z) *k = os)                                     \
+  R(pointee_noexcept, k[0], __typeof__(h.z) *n = os; int k[noexcept(!n)] = {})                 \
+  R(pointee_generic, _Generic(k, int *: 0, default: 1), __typeof__(h.z) *k = os)               \
+  R(pointee_new, *new auto(h.z), )
 template <class T> struct C : T, B1, Bn {
   struct H {
     int z; bool b; int *q; C *p; D d; Eq e; Ptr r; V4 v; int a[2]; _Atomic(int) t; __builtin_va_list l;
