@@ -37602,9 +37602,10 @@ const BOTH: &[&str] = &["int", "long"];
 const NAMED: &[&str] = &["named"];
 
 /// A row of [`CONVERSION_READS`]: the source, the keys, the worlds, the
-/// classes that nothing the key records names, and why. A variable, a member, a default argument and an
-/// enumerator have an account of their own, one bit: its classes
-/// (`"cv1: X, SC"`) count once, and not at all if it missed a read before.
+/// classes that nothing the key records names, and why. A variable, a member,
+/// a default argument and an enumerator have an account of their own, one bit:
+/// its classes (`"cv1: X, SC"`) count once, and not at all if it missed a read
+/// before.
 type ConversionRead = (
     &'static str,
     &'static [&'static str],
