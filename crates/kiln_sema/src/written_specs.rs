@@ -1059,7 +1059,10 @@ impl Sema<'_, '_> {
             for _ in 0..64 {
                 let QualLink::Entry(qid) = link.link() else { break };
                 let q = *self.ast.written_refs.get(qid);
-                if q.range.lo == fail_loc && q.flags & REF_DEPENDENT != 0 {
+                // The definition may have found the first name itself (`N` of
+                // `t.N::M::~B()` with a namespace `N::M`).
+                let looked_up = q.flags & REF_DEPENDENT != 0 || self.relooked_root(qid).is_some();
+                if q.range.lo == fail_loc && looked_up {
                     found = Some(qid);
                     break;
                 }

@@ -49,6 +49,10 @@ template <class T> auto self_member(int) -> decltype(dv<T &>().Self::B::f(), 0);
 template <class T> char self_member(...);
 template <class T> auto type(int) -> decltype(typename T::N::B(), 0);
 template <class T> char type(...);
+template <class T, class = void> struct Part { static const bool v = false; };
+template <class T> struct Part<T, decltype(dv<T &>().N::M::~B())> { static const bool v = true; };
+template <class T, class = void> struct SelfPart { static const bool v = false; };
+template <class T> struct SelfPart<T, decltype(dv<T *>()->Self::B::~B())> { static const bool v = true; };
 template <class T> concept Last = noexcept(dv<T &>().N::B::~B());
 template <class T> concept Id = noexcept(dv<T &>().N::template W<int>::~W<int>());
 
@@ -56,7 +60,7 @@ template <class T> constexpr bool none =
     sizeof(last<T>(0)) == 1 && sizeof(id<T>(0)) == 1 && sizeof(middle<T>(0)) == 1 &&
     sizeof(self<T>(0)) == 1 && sizeof(self_id<T>(0)) == 1 && sizeof(self_middle<T>(0)) == 1 &&
     sizeof(member<T>(0)) == 1 && sizeof(self_member<T>(0)) == 1 && sizeof(type<T>(0)) == 1 &&
-    !Last<T> && !Id<T>;
+    !Part<T>::v && !SelfPart<T>::v && !Last<T> && !Id<T>;
 static_assert(none<Own> && none<One> && none<Two> && none<Using> && none<Typedef> && none<Ambiguous>);
 
 // The class has what the definition found, by a base's name for it.

@@ -5559,6 +5559,69 @@ static_assert(sizeof(alias{i}<S>(0)) == {ret} && sizeof(ret{i}<S>(0)) == {ret});
     }
 }
 
+/// The class `S` of the object is no template argument: `T::s` has it, and the
+/// key's header names only `H`. The row of the inherited `N` is then the only
+/// place that names `S`, where an added member `N` changes the answer
+/// (WP-6274).
+#[test]
+fn keys_name_an_object_class_that_is_no_template_argument() {
+    for edited in [false, true] {
+        let member = if edited { "struct N { typedef S B; };" } else { "" };
+        let ret = if edited { 2 } else { 1 };
+        let src = format!(
+            r"
+namespace N {{ struct B {{}}; }}
+struct E {{ struct N {{}}; }};
+struct S : E {{ {member} }};
+struct H {{ static S s; static S *p; }};
+template <class T> using A = decltype(T::s.N::B::~B());
+template <class T> char (&alias(A<T> *))[2];
+template <class T> char alias(...);
+template <class T> auto dot(int) -> decltype(T::s.N::B::~B(), *(char (*)[2])0);
+template <class T> char dot(...);
+template <class T> auto arrow(int) -> decltype(T::p->N::B::~B(), *(char (*)[2])0);
+template <class T> char arrow(...);
+static_assert(sizeof(alias<H>(0)) == {ret} && sizeof(dot<H>(0)) == {ret});
+static_assert(sizeof(arrow<H>(0)) == {ret});
+"
+        );
+        for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+            let what = format!("edited={edited} {level}");
+            parse_with_keys_args("dtor_hidden_class", &src, &[level.to_owned()], |fe| {
+                let ast = fe.ast;
+                let wr = &ast.written_refs;
+                let certified = wr.subst_certified(ast);
+                let name = |d| match ast.decls.get(d).name().as_ident() {
+                    Some(s) => s.as_str(ast.symbols()).to_owned(),
+                    None => String::new(),
+                };
+                let mut searched = Vec::new();
+                for (id, key) in wr.subst_keys() {
+                    let of = name(key.template);
+                    if !["A", "dot", "arrow"].contains(&of.as_str()) || !certified[id.index()] {
+                        continue;
+                    }
+                    let first: Vec<_> = wr
+                        .subst_rows(id)
+                        .iter()
+                        .filter(|r| {
+                            let w = wr.get(r.entry);
+                            w.role == RefRole::Nns && fe.sm.span_text(w.range).unwrap() == "N"
+                        })
+                        .map(|r| r.naming_class.map(name))
+                        .collect();
+                    assert_eq!(first, [Some("S".to_owned())], "{what}: {of}");
+                    searched.push(of);
+                }
+                searched.sort_unstable();
+                // A deduction that succeeds has no key of its own.
+                let keys: &[&str] = if edited { &["A"] } else { &["A", "arrow", "dot"] };
+                assert_eq!(searched, keys, "{what}");
+            });
+        }
+    }
+}
+
 /// `t.Self::B::~B()` where the class has no `Self`, two of them, or one without
 /// the next name: the failed attempt has a key, which names the class that was
 /// searched if a certificate stands on it, and the dump goes through (WP-6274).
@@ -5613,7 +5676,7 @@ static_assert(sizeof(ret<S>(0)) == 1 && sizeof(def<S>(0)) == 1 && Partial<S>::v 
                         }
                         keys += 1;
                     }
-                    assert!(keys >= 2, "{what}: {keys}");
+                    assert_eq!(keys, 3, "{what}");
                 });
             }
         }

@@ -209,429 +209,632 @@ spec-miss  46:49 spec=member@46:25 frame=discarded-no-key
 50:62-50:63  type  'B' -> (unresolved) key=deduce:type(int) -> decltype(typename type-parameter-0-0::N::B() , 0) template<type-parameter-0-0><Typedef>#signature/e1 naming=F::N@22:10 failed
 50:62-50:63  type  'B' -> (unresolved) key=deduce:type(int) -> decltype(typename type-parameter-0-0::N::B() , 0) template<type-parameter-0-0><Using>#signature/e1 naming=E::N@18:10 failed
 50:65-50:66  operator  ',' -> (dependent) in=type@50:25 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
-52:47-52:48  type  'T' -> T@52:17 in=Last@52:28
-52:44-52:46  expr  'dv' -> (dependent) in=Last@52:28 held def=1+adl
-52:44-52:46  expr  'dv' def=dv@11:22
-52:44-52:46  expr  'dv' -> dv<Ambiguous &>@11:22 found=dv@11:22 spec=Last@52:28 adl-ns= routes=ord(::->dv@11:22)
-52:44-52:46  expr  'dv' -> dv<One &>@11:22 found=dv@11:22 spec=Last@52:28 adl-ns= routes=ord(::->dv@11:22)
-52:44-52:46  expr  'dv' -> dv<Own &>@11:22 found=dv@11:22 spec=Last@52:28 adl-ns= routes=ord(::->dv@11:22)
-52:44-52:46  expr  'dv' -> dv<Two &>@11:22 found=dv@11:22 spec=Last@52:28 adl-ns= routes=ord(::->dv@11:22)
-52:44-52:46  expr  'dv' -> dv<Typedef &>@11:22 found=dv@11:22 spec=Last@52:28 adl-ns= routes=ord(::->dv@11:22)
-52:44-52:46  expr  'dv' -> dv<Using &>@11:22 found=dv@11:22 spec=Last@52:28 adl-ns= routes=ord(::->dv@11:22)
-52:44-52:46  expr  'dv' -> dv<Ambiguous &>@11:22 found=dv@11:22 key=sat:Last@52:28<Ambiguous> adl-ns= routes=ord(::->dv@11:22) unsatisfied
-52:44-52:46  expr  'dv' -> dv<One &>@11:22 found=dv@11:22 key=sat:Last@52:28<One> adl-ns= routes=ord(::->dv@11:22) unsatisfied
-52:44-52:46  expr  'dv' -> dv<Own &>@11:22 found=dv@11:22 key=sat:Last@52:28<Own> adl-ns= routes=ord(::->dv@11:22) unsatisfied
-52:44-52:46  expr  'dv' -> dv<Two &>@11:22 found=dv@11:22 key=sat:Last@52:28<Two> adl-ns= routes=ord(::->dv@11:22) unsatisfied
-52:44-52:46  expr  'dv' -> dv<Typedef &>@11:22 found=dv@11:22 key=sat:Last@52:28<Typedef> adl-ns= routes=ord(::->dv@11:22) unsatisfied
-52:44-52:46  expr  'dv' -> dv<Using &>@11:22 found=dv@11:22 key=sat:Last@52:28<Using> adl-ns= routes=ord(::->dv@11:22) unsatisfied
-52:54-52:55  nns  'N' -> N@12:11 in=Last@52:28 def-only=dependent-object,base=unknown:ord(::->N@12:11)
-52:54-52:55  nns  'N' -> (unresolved) key=sat:Last@52:28<Ambiguous> unsatisfied
-52:54-52:55  nns  'N' -> E::N@18:10 key=sat:Last@52:28<One> naming=One@27:8 how=member unsatisfied
-52:54-52:55  nns  'N' -> E::N@18:10 key=sat:Last@52:28<Two> naming=Two@28:8 how=member unsatisfied
-52:54-52:55  nns  'N' -> E::N@18:10 key=sat:Last@52:28<Using> naming=Using@29:8 how=member unsatisfied
-52:54-52:55  nns  'N' -> Own::N@26:21 key=sat:Last@52:28<Own> how=member unsatisfied
-52:54-52:55  nns  'N' -> Typedef::N@30:35 key=sat:Last@52:28<Typedef> how=member unsatisfied
-52:57-52:58  type  'B' -> N::B@13:8 q=52:54 in=Last@52:28 def-only=dependent-object,base=unknown:qual(N@12:11->N::B@13:8)
-52:61-52:62  type  'B' -> N::B@13:8 q=52:54 tilde=52:60 in=Last@52:28 def-only=dependent-object,base=unknown:qual(N@12:11->N::B@13:8)
-52:61-52:62  type  'B' -> (unresolved) key=sat:Last@52:28<One> unsatisfied
-52:61-52:62  type  'B' -> (unresolved) key=sat:Last@52:28<Own> unsatisfied
-52:61-52:62  type  'B' -> (unresolved) key=sat:Last@52:28<Two> unsatisfied
-52:61-52:62  type  'B' -> (unresolved) key=sat:Last@52:28<Typedef> unsatisfied
-52:61-52:62  type  'B' -> (unresolved) key=sat:Last@52:28<Using> unsatisfied
-53:45-53:46  type  'T' -> T@53:17 in=Id@53:28
-53:42-53:44  expr  'dv' -> (dependent) in=Id@53:28 held def=1+adl
-53:42-53:44  expr  'dv' def=dv@11:22
-53:42-53:44  expr  'dv' -> dv<Ambiguous &>@11:22 found=dv@11:22 spec=Id@53:28 adl-ns= routes=ord(::->dv@11:22)
-53:42-53:44  expr  'dv' -> dv<One &>@11:22 found=dv@11:22 spec=Id@53:28 adl-ns= routes=ord(::->dv@11:22)
-53:42-53:44  expr  'dv' -> dv<Own &>@11:22 found=dv@11:22 spec=Id@53:28 adl-ns= routes=ord(::->dv@11:22)
-53:42-53:44  expr  'dv' -> dv<Two &>@11:22 found=dv@11:22 spec=Id@53:28 adl-ns= routes=ord(::->dv@11:22)
-53:42-53:44  expr  'dv' -> dv<Typedef &>@11:22 found=dv@11:22 spec=Id@53:28 adl-ns= routes=ord(::->dv@11:22)
-53:42-53:44  expr  'dv' -> dv<Using &>@11:22 found=dv@11:22 spec=Id@53:28 adl-ns= routes=ord(::->dv@11:22)
-53:42-53:44  expr  'dv' -> dv<Ambiguous &>@11:22 found=dv@11:22 key=sat:Id@53:28<Ambiguous> adl-ns= routes=ord(::->dv@11:22) unsatisfied
-53:42-53:44  expr  'dv' -> dv<One &>@11:22 found=dv@11:22 key=sat:Id@53:28<One> adl-ns= routes=ord(::->dv@11:22) unsatisfied
-53:42-53:44  expr  'dv' -> dv<Own &>@11:22 found=dv@11:22 key=sat:Id@53:28<Own> adl-ns= routes=ord(::->dv@11:22) unsatisfied
-53:42-53:44  expr  'dv' -> dv<Two &>@11:22 found=dv@11:22 key=sat:Id@53:28<Two> adl-ns= routes=ord(::->dv@11:22) unsatisfied
-53:42-53:44  expr  'dv' -> dv<Typedef &>@11:22 found=dv@11:22 key=sat:Id@53:28<Typedef> adl-ns= routes=ord(::->dv@11:22) unsatisfied
-53:42-53:44  expr  'dv' -> dv<Using &>@11:22 found=dv@11:22 key=sat:Id@53:28<Using> adl-ns= routes=ord(::->dv@11:22) unsatisfied
-53:52-53:53  nns  'N' -> N@12:11 in=Id@53:28 def-only=dependent-object,base=unknown:ord(::->N@12:11)
-53:52-53:53  nns  'N' -> (unresolved) key=sat:Id@53:28<Ambiguous> unsatisfied
-53:52-53:53  nns  'N' -> E::N@18:10 key=sat:Id@53:28<One> naming=One@27:8 how=member unsatisfied
-53:52-53:53  nns  'N' -> E::N@18:10 key=sat:Id@53:28<Two> naming=Two@28:8 how=member unsatisfied
-53:52-53:53  nns  'N' -> E::N@18:10 key=sat:Id@53:28<Using> naming=Using@29:8 how=member unsatisfied
-53:52-53:53  nns  'N' -> Own::N@26:21 key=sat:Id@53:28<Own> how=member unsatisfied
-53:52-53:53  nns  'N' -> Typedef::N@30:35 key=sat:Id@53:28<Typedef> how=member unsatisfied
-53:64-53:65  nns  'W' -> N::W@14:25 q=53:52 in=Id@53:28 def-only=dependent-object,base=unknown:qual(N@12:11->N::W@14:25)
-53:73-53:74  type  'W' -> N::W@14:25 q=53:64 tilde=53:72 in=Id@53:28
-53:73-53:74  type  'W' -> (unresolved) key=sat:Id@53:28<One> unsatisfied
-53:73-53:74  type  'W' -> (unresolved) key=sat:Id@53:28<Own> unsatisfied
-53:73-53:74  type  'W' -> (unresolved) key=sat:Id@53:28<Two> unsatisfied
-53:73-53:74  type  'W' -> (unresolved) key=sat:Id@53:28<Typedef> unsatisfied
-53:73-53:74  type  'W' -> (unresolved) key=sat:Id@53:28<Using> unsatisfied
-56:17-56:18  type  'T' -> T@55:17 in=none@55:35
-56:12-56:16  expr  'last' -> (dependent) in=none@55:35 held def=2+adl
-56:12-56:16  expr  'last' def=last@33:25
-56:12-56:16  expr  'last' def=last@34:25
-56:12-56:16  expr  'last' -> last<Ambiguous>@34:25 found=last@34:25 spec=none<Ambiguous>@55:35 adl-ns= routes=ord(::->last@34:25)
-56:12-56:16  expr  'last' -> last<One>@34:25 found=last@34:25 spec=none<One>@55:35 adl-ns= routes=ord(::->last@34:25)
-56:12-56:16  expr  'last' -> last<Own>@34:25 found=last@34:25 spec=none<Own>@55:35 adl-ns= routes=ord(::->last@34:25)
-56:12-56:16  expr  'last' -> last<Two>@34:25 found=last@34:25 spec=none<Two>@55:35 adl-ns= routes=ord(::->last@34:25)
-56:12-56:16  expr  'last' -> last<Typedef>@34:25 found=last@34:25 spec=none<Typedef>@55:35 adl-ns= routes=ord(::->last@34:25)
-56:12-56:16  expr  'last' -> last<Using>@34:25 found=last@34:25 spec=none<Using>@55:35 adl-ns= routes=ord(::->last@34:25)
-56:42-56:43  type  'T' -> T@55:17 in=none@55:35
-56:39-56:41  expr  'id' -> (dependent) in=none@55:35 held def=2+adl
-56:39-56:41  expr  'id' def=id@35:25
-56:39-56:41  expr  'id' def=id@36:25
-56:39-56:41  expr  'id' -> id<Ambiguous>@36:25 found=id@36:25 spec=none<Ambiguous>@55:35 adl-ns= routes=ord(::->id@36:25)
-56:39-56:41  expr  'id' -> id<One>@36:25 found=id@36:25 spec=none<One>@55:35 adl-ns= routes=ord(::->id@36:25)
-56:39-56:41  expr  'id' -> id<Own>@36:25 found=id@36:25 spec=none<Own>@55:35 adl-ns= routes=ord(::->id@36:25)
-56:39-56:41  expr  'id' -> id<Two>@36:25 found=id@36:25 spec=none<Two>@55:35 adl-ns= routes=ord(::->id@36:25)
-56:39-56:41  expr  'id' -> id<Typedef>@36:25 found=id@36:25 spec=none<Typedef>@55:35 adl-ns= routes=ord(::->id@36:25)
-56:39-56:41  expr  'id' -> id<Using>@36:25 found=id@36:25 spec=none<Using>@55:35 adl-ns= routes=ord(::->id@36:25)
-56:71-56:72  type  'T' -> T@55:17 in=none@55:35
-56:64-56:70  expr  'middle' -> (dependent) in=none@55:35 held def=2+adl
-56:64-56:70  expr  'middle' def=middle@37:25
-56:64-56:70  expr  'middle' def=middle@38:25
-56:64-56:70  expr  'middle' -> middle<Ambiguous>@38:25 found=middle@38:25 spec=none<Ambiguous>@55:35 adl-ns= routes=ord(::->middle@38:25)
-56:64-56:70  expr  'middle' -> middle<One>@38:25 found=middle@38:25 spec=none<One>@55:35 adl-ns= routes=ord(::->middle@38:25)
-56:64-56:70  expr  'middle' -> middle<Own>@38:25 found=middle@38:25 spec=none<Own>@55:35 adl-ns= routes=ord(::->middle@38:25)
-56:64-56:70  expr  'middle' -> middle<Two>@38:25 found=middle@38:25 spec=none<Two>@55:35 adl-ns= routes=ord(::->middle@38:25)
-56:64-56:70  expr  'middle' -> middle<Typedef>@38:25 found=middle@38:25 spec=none<Typedef>@55:35 adl-ns= routes=ord(::->middle@38:25)
-56:64-56:70  expr  'middle' -> middle<Using>@38:25 found=middle@38:25 spec=none<Using>@55:35 adl-ns= routes=ord(::->middle@38:25)
-57:17-57:18  type  'T' -> T@55:17 in=none@55:35
-57:12-57:16  expr  'self' -> (dependent) in=none@55:35 held def=2+adl
-57:12-57:16  expr  'self' def=self@39:25
-57:12-57:16  expr  'self' def=self@40:25
-57:12-57:16  expr  'self' -> self<Ambiguous>@40:25 found=self@40:25 spec=none<Ambiguous>@55:35 adl-ns= routes=ord(::->self@40:25)
-57:12-57:16  expr  'self' -> self<One>@40:25 found=self@40:25 spec=none<One>@55:35 adl-ns= routes=ord(::->self@40:25)
-57:12-57:16  expr  'self' -> self<Own>@40:25 found=self@40:25 spec=none<Own>@55:35 adl-ns= routes=ord(::->self@40:25)
-57:12-57:16  expr  'self' -> self<Two>@40:25 found=self@40:25 spec=none<Two>@55:35 adl-ns= routes=ord(::->self@40:25)
-57:12-57:16  expr  'self' -> self<Typedef>@40:25 found=self@40:25 spec=none<Typedef>@55:35 adl-ns= routes=ord(::->self@40:25)
-57:12-57:16  expr  'self' -> self<Using>@40:25 found=self@40:25 spec=none<Using>@55:35 adl-ns= routes=ord(::->self@40:25)
-57:47-57:48  type  'T' -> T@55:17 in=none@55:35
-57:39-57:46  expr  'self_id' -> (dependent) in=none@55:35 held def=2+adl
-57:39-57:46  expr  'self_id' def=self_id@41:25
-57:39-57:46  expr  'self_id' def=self_id@42:25
-57:39-57:46  expr  'self_id' -> self_id<Ambiguous>@42:25 found=self_id@42:25 spec=none<Ambiguous>@55:35 adl-ns= routes=ord(::->self_id@42:25)
-57:39-57:46  expr  'self_id' -> self_id<One>@42:25 found=self_id@42:25 spec=none<One>@55:35 adl-ns= routes=ord(::->self_id@42:25)
-57:39-57:46  expr  'self_id' -> self_id<Own>@42:25 found=self_id@42:25 spec=none<Own>@55:35 adl-ns= routes=ord(::->self_id@42:25)
-57:39-57:46  expr  'self_id' -> self_id<Two>@42:25 found=self_id@42:25 spec=none<Two>@55:35 adl-ns= routes=ord(::->self_id@42:25)
-57:39-57:46  expr  'self_id' -> self_id<Typedef>@42:25 found=self_id@42:25 spec=none<Typedef>@55:35 adl-ns= routes=ord(::->self_id@42:25)
-57:39-57:46  expr  'self_id' -> self_id<Using>@42:25 found=self_id@42:25 spec=none<Using>@55:35 adl-ns= routes=ord(::->self_id@42:25)
-57:81-57:82  type  'T' -> T@55:17 in=none@55:35
-57:69-57:80  expr  'self_middle' -> (dependent) in=none@55:35 held def=2+adl
-57:69-57:80  expr  'self_middle' def=self_middle@43:25
-57:69-57:80  expr  'self_middle' def=self_middle@44:25
-57:69-57:80  expr  'self_middle' -> self_middle<Ambiguous>@44:25 found=self_middle@44:25 spec=none<Ambiguous>@55:35 adl-ns= routes=ord(::->self_middle@44:25)
-57:69-57:80  expr  'self_middle' -> self_middle<One>@44:25 found=self_middle@44:25 spec=none<One>@55:35 adl-ns= routes=ord(::->self_middle@44:25)
-57:69-57:80  expr  'self_middle' -> self_middle<Own>@44:25 found=self_middle@44:25 spec=none<Own>@55:35 adl-ns= routes=ord(::->self_middle@44:25)
-57:69-57:80  expr  'self_middle' -> self_middle<Two>@44:25 found=self_middle@44:25 spec=none<Two>@55:35 adl-ns= routes=ord(::->self_middle@44:25)
-57:69-57:80  expr  'self_middle' -> self_middle<Typedef>@44:25 found=self_middle@44:25 spec=none<Typedef>@55:35 adl-ns= routes=ord(::->self_middle@44:25)
-57:69-57:80  expr  'self_middle' -> self_middle<Using>@44:25 found=self_middle@44:25 spec=none<Using>@55:35 adl-ns= routes=ord(::->self_middle@44:25)
-58:19-58:20  type  'T' -> T@55:17 in=none@55:35
-58:12-58:18  expr  'member' -> (dependent) in=none@55:35 held def=2+adl
-58:12-58:18  expr  'member' def=member@46:25
-58:12-58:18  expr  'member' def=member@47:25
-58:12-58:18  expr  'member' -> member<Ambiguous>@47:25 found=member@47:25 spec=none<Ambiguous>@55:35 adl-ns= routes=ord(::->member@47:25)
-58:12-58:18  expr  'member' -> member<One>@47:25 found=member@47:25 spec=none<One>@55:35 adl-ns= routes=ord(::->member@47:25)
-58:12-58:18  expr  'member' -> member<Own>@47:25 found=member@47:25 spec=none<Own>@55:35 adl-ns= routes=ord(::->member@47:25)
-58:12-58:18  expr  'member' -> member<Two>@47:25 found=member@47:25 spec=none<Two>@55:35 adl-ns= routes=ord(::->member@47:25)
-58:12-58:18  expr  'member' -> member<Typedef>@47:25 found=member@47:25 spec=none<Typedef>@55:35 adl-ns= routes=ord(::->member@47:25)
-58:12-58:18  expr  'member' -> member<Using>@47:25 found=member@47:25 spec=none<Using>@55:35 adl-ns= routes=ord(::->member@47:25)
-58:53-58:54  type  'T' -> T@55:17 in=none@55:35
-58:41-58:52  expr  'self_member' -> (dependent) in=none@55:35 held def=2+adl
-58:41-58:52  expr  'self_member' def=self_member@48:25
-58:41-58:52  expr  'self_member' def=self_member@49:25
-58:41-58:52  expr  'self_member' -> self_member<Ambiguous>@49:25 found=self_member@49:25 spec=none<Ambiguous>@55:35 adl-ns= routes=ord(::->self_member@49:25)
-58:41-58:52  expr  'self_member' -> self_member<One>@49:25 found=self_member@49:25 spec=none<One>@55:35 adl-ns= routes=ord(::->self_member@49:25)
-58:41-58:52  expr  'self_member' -> self_member<Own>@49:25 found=self_member@49:25 spec=none<Own>@55:35 adl-ns= routes=ord(::->self_member@49:25)
-58:41-58:52  expr  'self_member' -> self_member<Two>@49:25 found=self_member@49:25 spec=none<Two>@55:35 adl-ns= routes=ord(::->self_member@49:25)
-58:41-58:52  expr  'self_member' -> self_member<Typedef>@49:25 found=self_member@49:25 spec=none<Typedef>@55:35 adl-ns= routes=ord(::->self_member@49:25)
-58:41-58:52  expr  'self_member' -> self_member<Using>@49:25 found=self_member@49:25 spec=none<Using>@55:35 adl-ns= routes=ord(::->self_member@49:25)
-58:80-58:81  type  'T' -> T@55:17 in=none@55:35
-58:75-58:79  expr  'type' -> (dependent) in=none@55:35 held def=2+adl
-58:75-58:79  expr  'type' def=type@50:25
-58:75-58:79  expr  'type' def=type@51:25
-58:75-58:79  expr  'type' -> type<Ambiguous>@51:25 found=type@51:25 spec=none<Ambiguous>@55:35 adl-ns= routes=ord(::->type@51:25)
-58:75-58:79  expr  'type' -> type<One>@51:25 found=type@51:25 spec=none<One>@55:35 adl-ns= routes=ord(::->type@51:25)
-58:75-58:79  expr  'type' -> type<Own>@51:25 found=type@51:25 spec=none<Own>@55:35 adl-ns= routes=ord(::->type@51:25)
-58:75-58:79  expr  'type' -> type<Two>@51:25 found=type@51:25 spec=none<Two>@55:35 adl-ns= routes=ord(::->type@51:25)
-58:75-58:79  expr  'type' -> type<Typedef>@51:25 found=type@51:25 spec=none<Typedef>@55:35 adl-ns= routes=ord(::->type@51:25)
-58:75-58:79  expr  'type' -> type<Using>@51:25 found=type@51:25 spec=none<Using>@55:35 adl-ns= routes=ord(::->type@51:25)
-59:11-59:12  type  'T' -> T@55:17 in=none@55:35
-59:6-59:10  concept  'Last' -> Last@52:28 in=none@55:35 routes=ord(::->Last@52:28)
-59:21-59:22  type  'T' -> T@55:17 in=none@55:35
-59:18-59:20  concept  'Id' -> Id@53:28 in=none@55:35 routes=ord(::->Id@53:28)
-60:20-60:23  type  'Own' -> Own@26:8 in=static_assert@60:1 routes=ord(::->Own@26:8)
-60:15-60:19  expr  'none' -> none@55:35 found=none@55:35 in=static_assert@60:1 routes=ord(::->none@55:35)
-60:33-60:36  type  'One' -> One@27:8 in=static_assert@60:1 routes=ord(::->One@27:8)
-60:28-60:32  expr  'none' -> none@55:35 found=none@55:35 in=static_assert@60:1 routes=ord(::->none@55:35)
-60:46-60:49  type  'Two' -> Two@28:8 in=static_assert@60:1 routes=ord(::->Two@28:8)
-60:41-60:45  expr  'none' -> none@55:35 found=none@55:35 in=static_assert@60:1 routes=ord(::->none@55:35)
-60:59-60:64  type  'Using' -> Using@29:8 in=static_assert@60:1 routes=ord(::->Using@29:8)
-60:54-60:58  expr  'none' -> none@55:35 found=none@55:35 in=static_assert@60:1 routes=ord(::->none@55:35)
-60:74-60:81  type  'Typedef' -> Typedef@30:8 in=static_assert@60:1 routes=ord(::->Typedef@30:8)
-60:69-60:73  expr  'none' -> none@55:35 found=none@55:35 in=static_assert@60:1 routes=ord(::->none@55:35)
-60:91-60:100  type  'Ambiguous' -> Ambiguous@31:8 in=static_assert@60:1 routes=ord(::->Ambiguous@31:8)
-60:86-60:90  expr  'none' -> none@55:35 found=none@55:35 in=static_assert@60:1 routes=ord(::->none@55:35)
-64:25-64:29  type  'Base' -> Base@63:8 in=Holder::BB@64:30 routes=ord(::->Base@63:8)
-65:15-65:19  base  'Base' -> Base@63:8 in=Same@65:8 routes=ord(::->Base@63:8)
-65:21-65:27  base  'Holder' -> Holder@64:8 in=Same@65:8 routes=ord(::->Holder@64:8)
-66:12-66:16  type  'Base' -> Base@63:8 in=BB@66:7 routes=ord(::->Base@63:8)
-67:30-67:31  type  'T' -> T@67:17 in=t@67:33
-67:38-67:39  expr  't' -> t@67:33 in=same@67:25
-67:41-67:43  type  'BB' -> BB@66:7 in=same@67:25
-67:46-67:48  type  'BB' -> BB@66:7 tilde=67:45 in=same@67:25
-67:52-67:53  expr  't' -> t@67:33 in=same@67:25
-67:55-67:57  nns  'BB' -> BB@66:7 in=same@67:25
-67:59-67:63  member  'size' -> (dependent) q=67:55 in=same@67:25
-67:59-67:63  member  'size' -> Base::size@63:19 spec=same<Same>@67:25
-67:64-67:65  operator  '=' -> (dependent) in=same@67:25 search=operator=:per-instantiation(member)
-67:64-67:65  operator  '=' -> (builtin) spec=same<Same>@67:25 how=builtin routes=none
-68:15-68:19  type  'Same' -> Same@65:8 in=s@68:21 routes=ord(::->Same@65:8)
-68:26-68:30  expr  'same' -> same<Same>@67:25 found=same@67:25 in=use_same@68:6 how=both adl-ns=:: adl-cls=Same@65:8,Base@63:8,Holder@64:8 adl-bring=::<-Same@65:8,Base@63:8,Holder@64:8 routes=ord(::->same@67:25),adl-ns(::->same@67:25)
-68:31-68:32  expr  's' -> s@68:21 in=use_same@68:6
+53:32-53:33  type  'T' -> T@53:17 in=Part@53:27
+53:47-53:48  type  'T' -> T@53:17 in=Part@53:27
+53:44-53:46  expr  'dv' -> (dependent) in=Part@53:27 held def=1+adl
+53:44-53:46  expr  'dv' def=dv@11:22
+53:44-53:46  expr  'dv' -> dv<Ambiguous &>@11:22 found=dv@11:22 key=partial:Part@53:27<Ambiguous, void> adl-ns= routes=ord(::->dv@11:22) failed
+53:44-53:46  expr  'dv' -> dv<One &>@11:22 found=dv@11:22 key=partial:Part@53:27<One, void> adl-ns= routes=ord(::->dv@11:22) failed
+53:44-53:46  expr  'dv' -> dv<Own &>@11:22 found=dv@11:22 key=partial:Part@53:27<Own, void> adl-ns= routes=ord(::->dv@11:22) failed
+53:44-53:46  expr  'dv' -> dv<Two &>@11:22 found=dv@11:22 key=partial:Part@53:27<Two, void> adl-ns= routes=ord(::->dv@11:22) failed
+53:44-53:46  expr  'dv' -> dv<Typedef &>@11:22 found=dv@11:22 key=partial:Part@53:27<Typedef, void> adl-ns= routes=ord(::->dv@11:22) failed
+53:44-53:46  expr  'dv' -> dv<Using &>@11:22 found=dv@11:22 key=partial:Part@53:27<Using, void> adl-ns= routes=ord(::->dv@11:22) failed
+53:54-53:55  nns  'N' -> N@12:11 in=Part@53:27 def-only=dependent-object,base=unknown:ord(::->N@12:11)
+53:54-53:55  nns  'N' -> (unresolved) found=E::N@18:10 key=partial:Part@53:27<Ambiguous, void> naming=Ambiguous@31:8 failed
+53:54-53:55  nns  'N' -> E::N@18:10 key=partial:Part@53:27<One, void> naming=One@27:8 how=member failed
+53:54-53:55  nns  'N' -> E::N@18:10 key=partial:Part@53:27<Two, void> naming=Two@28:8 how=member failed
+53:54-53:55  nns  'N' -> E::N@18:10 key=partial:Part@53:27<Using, void> naming=Using@29:8 how=member failed
+53:54-53:55  nns  'N' -> Own::N@26:21 key=partial:Part@53:27<Own, void> how=member failed
+53:54-53:55  nns  'N' -> Typedef::N@30:35 key=partial:Part@53:27<Typedef, void> how=member failed
+53:57-53:58  type  'M' -> (dependent) q=53:54 in=Part@53:27 def-only=dependent-object,base=unknown:incomplete
+53:57-53:58  type  'M' -> (unresolved) key=partial:Part@53:27<One, void> naming=E::N@18:10 failed
+53:57-53:58  type  'M' -> (unresolved) key=partial:Part@53:27<Own, void> naming=Own::N@26:21 failed
+53:57-53:58  type  'M' -> (unresolved) key=partial:Part@53:27<Two, void> naming=E::N@18:10 failed
+53:57-53:58  type  'M' -> (unresolved) key=partial:Part@53:27<Typedef, void> naming=F::N@22:10 failed
+53:57-53:58  type  'M' -> (unresolved) key=partial:Part@53:27<Using, void> naming=E::N@18:10 failed
+53:61-53:62  type  'B' -> (dependent) q=53:54 tilde=53:60 in=Part@53:27 def-only=dependent-object,base=unknown:incomplete
+53:27-53:31  spec-target  'Part' -> Part@52:41 in=Part@53:27
+55:36-55:37  type  'T' -> T@55:17 in=SelfPart@55:27
+55:51-55:52  type  'T' -> T@55:17 in=SelfPart@55:27
+55:48-55:50  expr  'dv' -> (dependent) in=SelfPart@55:27 held def=1+adl
+55:48-55:50  expr  'dv' def=dv@11:22
+55:48-55:50  expr  'dv' -> dv<Ambiguous *>@11:22 found=dv@11:22 key=partial:SelfPart@55:27<Ambiguous, void> adl-ns= routes=ord(::->dv@11:22) failed
+55:48-55:50  expr  'dv' -> dv<One *>@11:22 found=dv@11:22 key=partial:SelfPart@55:27<One, void> adl-ns= routes=ord(::->dv@11:22) failed
+55:48-55:50  expr  'dv' -> dv<Own *>@11:22 found=dv@11:22 key=partial:SelfPart@55:27<Own, void> adl-ns= routes=ord(::->dv@11:22) failed
+55:48-55:50  expr  'dv' -> dv<Two *>@11:22 found=dv@11:22 key=partial:SelfPart@55:27<Two, void> adl-ns= routes=ord(::->dv@11:22) failed
+55:48-55:50  expr  'dv' -> dv<Typedef *>@11:22 found=dv@11:22 key=partial:SelfPart@55:27<Typedef, void> adl-ns= routes=ord(::->dv@11:22) failed
+55:48-55:50  expr  'dv' -> dv<Using *>@11:22 found=dv@11:22 key=partial:SelfPart@55:27<Using, void> adl-ns= routes=ord(::->dv@11:22) failed
+55:59-55:63  nns  'Self' -> (dependent) in=SelfPart@55:27
+55:59-55:63  nns  'Self' -> (unresolved) found=E::Self@19:10 key=partial:SelfPart@55:27<Ambiguous, void> naming=Ambiguous@31:8 failed
+55:59-55:63  nns  'Self' -> E::Self@19:10 key=partial:SelfPart@55:27<One, void> naming=One@27:8 how=member failed
+55:59-55:63  nns  'Self' -> E::Self@19:10 key=partial:SelfPart@55:27<Two, void> naming=Two@28:8 how=member failed
+55:59-55:63  nns  'Self' -> E::Self@19:10 key=partial:SelfPart@55:27<Using, void> naming=Using@29:8 how=member failed
+55:59-55:63  nns  'Self' -> Own::Self@26:34 key=partial:SelfPart@55:27<Own, void> how=member failed
+55:59-55:63  nns  'Self' -> Typedef::Self@30:54 key=partial:SelfPart@55:27<Typedef, void> how=member failed
+55:65-55:66  type  'B' -> (dependent) q=55:59 in=SelfPart@55:27
+55:65-55:66  type  'B' -> (unresolved) key=partial:SelfPart@55:27<One, void> naming=E::Self@19:10 failed
+55:65-55:66  type  'B' -> (unresolved) key=partial:SelfPart@55:27<Own, void> naming=Own::Self@26:34 failed
+55:65-55:66  type  'B' -> (unresolved) key=partial:SelfPart@55:27<Two, void> naming=E::Self@19:10 failed
+55:65-55:66  type  'B' -> (unresolved) key=partial:SelfPart@55:27<Typedef, void> naming=F::Self@23:10 failed
+55:65-55:66  type  'B' -> (unresolved) key=partial:SelfPart@55:27<Using, void> naming=E::Self@19:10 failed
+55:69-55:70  type  'B' -> (dependent) q=55:59 tilde=55:68 in=SelfPart@55:27
+55:57-55:59  operator  '->' -> (dependent) in=SelfPart@55:27 search=operator->:per-instantiation(member)
+55:27-55:35  spec-target  'SelfPart' -> SelfPart@54:41 in=SelfPart@55:27
+56:47-56:48  type  'T' -> T@56:17 in=Last@56:28
+56:44-56:46  expr  'dv' -> (dependent) in=Last@56:28 held def=1+adl
+56:44-56:46  expr  'dv' def=dv@11:22
+56:44-56:46  expr  'dv' -> dv<Ambiguous &>@11:22 found=dv@11:22 spec=Last@56:28 adl-ns= routes=ord(::->dv@11:22)
+56:44-56:46  expr  'dv' -> dv<One &>@11:22 found=dv@11:22 spec=Last@56:28 adl-ns= routes=ord(::->dv@11:22)
+56:44-56:46  expr  'dv' -> dv<Own &>@11:22 found=dv@11:22 spec=Last@56:28 adl-ns= routes=ord(::->dv@11:22)
+56:44-56:46  expr  'dv' -> dv<Two &>@11:22 found=dv@11:22 spec=Last@56:28 adl-ns= routes=ord(::->dv@11:22)
+56:44-56:46  expr  'dv' -> dv<Typedef &>@11:22 found=dv@11:22 spec=Last@56:28 adl-ns= routes=ord(::->dv@11:22)
+56:44-56:46  expr  'dv' -> dv<Using &>@11:22 found=dv@11:22 spec=Last@56:28 adl-ns= routes=ord(::->dv@11:22)
+56:44-56:46  expr  'dv' -> dv<Ambiguous &>@11:22 found=dv@11:22 key=sat:Last@56:28<Ambiguous> adl-ns= routes=ord(::->dv@11:22) unsatisfied
+56:44-56:46  expr  'dv' -> dv<One &>@11:22 found=dv@11:22 key=sat:Last@56:28<One> adl-ns= routes=ord(::->dv@11:22) unsatisfied
+56:44-56:46  expr  'dv' -> dv<Own &>@11:22 found=dv@11:22 key=sat:Last@56:28<Own> adl-ns= routes=ord(::->dv@11:22) unsatisfied
+56:44-56:46  expr  'dv' -> dv<Two &>@11:22 found=dv@11:22 key=sat:Last@56:28<Two> adl-ns= routes=ord(::->dv@11:22) unsatisfied
+56:44-56:46  expr  'dv' -> dv<Typedef &>@11:22 found=dv@11:22 key=sat:Last@56:28<Typedef> adl-ns= routes=ord(::->dv@11:22) unsatisfied
+56:44-56:46  expr  'dv' -> dv<Using &>@11:22 found=dv@11:22 key=sat:Last@56:28<Using> adl-ns= routes=ord(::->dv@11:22) unsatisfied
+56:54-56:55  nns  'N' -> N@12:11 in=Last@56:28 def-only=dependent-object,base=unknown:ord(::->N@12:11)
+56:54-56:55  nns  'N' -> (unresolved) key=sat:Last@56:28<Ambiguous> unsatisfied
+56:54-56:55  nns  'N' -> E::N@18:10 key=sat:Last@56:28<One> naming=One@27:8 how=member unsatisfied
+56:54-56:55  nns  'N' -> E::N@18:10 key=sat:Last@56:28<Two> naming=Two@28:8 how=member unsatisfied
+56:54-56:55  nns  'N' -> E::N@18:10 key=sat:Last@56:28<Using> naming=Using@29:8 how=member unsatisfied
+56:54-56:55  nns  'N' -> Own::N@26:21 key=sat:Last@56:28<Own> how=member unsatisfied
+56:54-56:55  nns  'N' -> Typedef::N@30:35 key=sat:Last@56:28<Typedef> how=member unsatisfied
+56:57-56:58  type  'B' -> N::B@13:8 q=56:54 in=Last@56:28 def-only=dependent-object,base=unknown:qual(N@12:11->N::B@13:8)
+56:61-56:62  type  'B' -> N::B@13:8 q=56:54 tilde=56:60 in=Last@56:28 def-only=dependent-object,base=unknown:qual(N@12:11->N::B@13:8)
+56:61-56:62  type  'B' -> (unresolved) key=sat:Last@56:28<One> unsatisfied
+56:61-56:62  type  'B' -> (unresolved) key=sat:Last@56:28<Own> unsatisfied
+56:61-56:62  type  'B' -> (unresolved) key=sat:Last@56:28<Two> unsatisfied
+56:61-56:62  type  'B' -> (unresolved) key=sat:Last@56:28<Typedef> unsatisfied
+56:61-56:62  type  'B' -> (unresolved) key=sat:Last@56:28<Using> unsatisfied
+57:45-57:46  type  'T' -> T@57:17 in=Id@57:28
+57:42-57:44  expr  'dv' -> (dependent) in=Id@57:28 held def=1+adl
+57:42-57:44  expr  'dv' def=dv@11:22
+57:42-57:44  expr  'dv' -> dv<Ambiguous &>@11:22 found=dv@11:22 spec=Id@57:28 adl-ns= routes=ord(::->dv@11:22)
+57:42-57:44  expr  'dv' -> dv<One &>@11:22 found=dv@11:22 spec=Id@57:28 adl-ns= routes=ord(::->dv@11:22)
+57:42-57:44  expr  'dv' -> dv<Own &>@11:22 found=dv@11:22 spec=Id@57:28 adl-ns= routes=ord(::->dv@11:22)
+57:42-57:44  expr  'dv' -> dv<Two &>@11:22 found=dv@11:22 spec=Id@57:28 adl-ns= routes=ord(::->dv@11:22)
+57:42-57:44  expr  'dv' -> dv<Typedef &>@11:22 found=dv@11:22 spec=Id@57:28 adl-ns= routes=ord(::->dv@11:22)
+57:42-57:44  expr  'dv' -> dv<Using &>@11:22 found=dv@11:22 spec=Id@57:28 adl-ns= routes=ord(::->dv@11:22)
+57:42-57:44  expr  'dv' -> dv<Ambiguous &>@11:22 found=dv@11:22 key=sat:Id@57:28<Ambiguous> adl-ns= routes=ord(::->dv@11:22) unsatisfied
+57:42-57:44  expr  'dv' -> dv<One &>@11:22 found=dv@11:22 key=sat:Id@57:28<One> adl-ns= routes=ord(::->dv@11:22) unsatisfied
+57:42-57:44  expr  'dv' -> dv<Own &>@11:22 found=dv@11:22 key=sat:Id@57:28<Own> adl-ns= routes=ord(::->dv@11:22) unsatisfied
+57:42-57:44  expr  'dv' -> dv<Two &>@11:22 found=dv@11:22 key=sat:Id@57:28<Two> adl-ns= routes=ord(::->dv@11:22) unsatisfied
+57:42-57:44  expr  'dv' -> dv<Typedef &>@11:22 found=dv@11:22 key=sat:Id@57:28<Typedef> adl-ns= routes=ord(::->dv@11:22) unsatisfied
+57:42-57:44  expr  'dv' -> dv<Using &>@11:22 found=dv@11:22 key=sat:Id@57:28<Using> adl-ns= routes=ord(::->dv@11:22) unsatisfied
+57:52-57:53  nns  'N' -> N@12:11 in=Id@57:28 def-only=dependent-object,base=unknown:ord(::->N@12:11)
+57:52-57:53  nns  'N' -> (unresolved) key=sat:Id@57:28<Ambiguous> unsatisfied
+57:52-57:53  nns  'N' -> E::N@18:10 key=sat:Id@57:28<One> naming=One@27:8 how=member unsatisfied
+57:52-57:53  nns  'N' -> E::N@18:10 key=sat:Id@57:28<Two> naming=Two@28:8 how=member unsatisfied
+57:52-57:53  nns  'N' -> E::N@18:10 key=sat:Id@57:28<Using> naming=Using@29:8 how=member unsatisfied
+57:52-57:53  nns  'N' -> Own::N@26:21 key=sat:Id@57:28<Own> how=member unsatisfied
+57:52-57:53  nns  'N' -> Typedef::N@30:35 key=sat:Id@57:28<Typedef> how=member unsatisfied
+57:64-57:65  nns  'W' -> N::W@14:25 q=57:52 in=Id@57:28 def-only=dependent-object,base=unknown:qual(N@12:11->N::W@14:25)
+57:73-57:74  type  'W' -> N::W@14:25 q=57:64 tilde=57:72 in=Id@57:28
+57:73-57:74  type  'W' -> (unresolved) key=sat:Id@57:28<One> unsatisfied
+57:73-57:74  type  'W' -> (unresolved) key=sat:Id@57:28<Own> unsatisfied
+57:73-57:74  type  'W' -> (unresolved) key=sat:Id@57:28<Two> unsatisfied
+57:73-57:74  type  'W' -> (unresolved) key=sat:Id@57:28<Typedef> unsatisfied
+57:73-57:74  type  'W' -> (unresolved) key=sat:Id@57:28<Using> unsatisfied
+60:17-60:18  type  'T' -> T@59:17 in=none@59:35
+60:12-60:16  expr  'last' -> (dependent) in=none@59:35 held def=2+adl
+60:12-60:16  expr  'last' def=last@33:25
+60:12-60:16  expr  'last' def=last@34:25
+60:12-60:16  expr  'last' -> last<Ambiguous>@34:25 found=last@34:25 spec=none<Ambiguous>@59:35 adl-ns= routes=ord(::->last@34:25)
+60:12-60:16  expr  'last' -> last<One>@34:25 found=last@34:25 spec=none<One>@59:35 adl-ns= routes=ord(::->last@34:25)
+60:12-60:16  expr  'last' -> last<Own>@34:25 found=last@34:25 spec=none<Own>@59:35 adl-ns= routes=ord(::->last@34:25)
+60:12-60:16  expr  'last' -> last<Two>@34:25 found=last@34:25 spec=none<Two>@59:35 adl-ns= routes=ord(::->last@34:25)
+60:12-60:16  expr  'last' -> last<Typedef>@34:25 found=last@34:25 spec=none<Typedef>@59:35 adl-ns= routes=ord(::->last@34:25)
+60:12-60:16  expr  'last' -> last<Using>@34:25 found=last@34:25 spec=none<Using>@59:35 adl-ns= routes=ord(::->last@34:25)
+60:42-60:43  type  'T' -> T@59:17 in=none@59:35
+60:39-60:41  expr  'id' -> (dependent) in=none@59:35 held def=2+adl
+60:39-60:41  expr  'id' def=id@35:25
+60:39-60:41  expr  'id' def=id@36:25
+60:39-60:41  expr  'id' -> id<Ambiguous>@36:25 found=id@36:25 spec=none<Ambiguous>@59:35 adl-ns= routes=ord(::->id@36:25)
+60:39-60:41  expr  'id' -> id<One>@36:25 found=id@36:25 spec=none<One>@59:35 adl-ns= routes=ord(::->id@36:25)
+60:39-60:41  expr  'id' -> id<Own>@36:25 found=id@36:25 spec=none<Own>@59:35 adl-ns= routes=ord(::->id@36:25)
+60:39-60:41  expr  'id' -> id<Two>@36:25 found=id@36:25 spec=none<Two>@59:35 adl-ns= routes=ord(::->id@36:25)
+60:39-60:41  expr  'id' -> id<Typedef>@36:25 found=id@36:25 spec=none<Typedef>@59:35 adl-ns= routes=ord(::->id@36:25)
+60:39-60:41  expr  'id' -> id<Using>@36:25 found=id@36:25 spec=none<Using>@59:35 adl-ns= routes=ord(::->id@36:25)
+60:71-60:72  type  'T' -> T@59:17 in=none@59:35
+60:64-60:70  expr  'middle' -> (dependent) in=none@59:35 held def=2+adl
+60:64-60:70  expr  'middle' def=middle@37:25
+60:64-60:70  expr  'middle' def=middle@38:25
+60:64-60:70  expr  'middle' -> middle<Ambiguous>@38:25 found=middle@38:25 spec=none<Ambiguous>@59:35 adl-ns= routes=ord(::->middle@38:25)
+60:64-60:70  expr  'middle' -> middle<One>@38:25 found=middle@38:25 spec=none<One>@59:35 adl-ns= routes=ord(::->middle@38:25)
+60:64-60:70  expr  'middle' -> middle<Own>@38:25 found=middle@38:25 spec=none<Own>@59:35 adl-ns= routes=ord(::->middle@38:25)
+60:64-60:70  expr  'middle' -> middle<Two>@38:25 found=middle@38:25 spec=none<Two>@59:35 adl-ns= routes=ord(::->middle@38:25)
+60:64-60:70  expr  'middle' -> middle<Typedef>@38:25 found=middle@38:25 spec=none<Typedef>@59:35 adl-ns= routes=ord(::->middle@38:25)
+60:64-60:70  expr  'middle' -> middle<Using>@38:25 found=middle@38:25 spec=none<Using>@59:35 adl-ns= routes=ord(::->middle@38:25)
+61:17-61:18  type  'T' -> T@59:17 in=none@59:35
+61:12-61:16  expr  'self' -> (dependent) in=none@59:35 held def=2+adl
+61:12-61:16  expr  'self' def=self@39:25
+61:12-61:16  expr  'self' def=self@40:25
+61:12-61:16  expr  'self' -> self<Ambiguous>@40:25 found=self@40:25 spec=none<Ambiguous>@59:35 adl-ns= routes=ord(::->self@40:25)
+61:12-61:16  expr  'self' -> self<One>@40:25 found=self@40:25 spec=none<One>@59:35 adl-ns= routes=ord(::->self@40:25)
+61:12-61:16  expr  'self' -> self<Own>@40:25 found=self@40:25 spec=none<Own>@59:35 adl-ns= routes=ord(::->self@40:25)
+61:12-61:16  expr  'self' -> self<Two>@40:25 found=self@40:25 spec=none<Two>@59:35 adl-ns= routes=ord(::->self@40:25)
+61:12-61:16  expr  'self' -> self<Typedef>@40:25 found=self@40:25 spec=none<Typedef>@59:35 adl-ns= routes=ord(::->self@40:25)
+61:12-61:16  expr  'self' -> self<Using>@40:25 found=self@40:25 spec=none<Using>@59:35 adl-ns= routes=ord(::->self@40:25)
+61:47-61:48  type  'T' -> T@59:17 in=none@59:35
+61:39-61:46  expr  'self_id' -> (dependent) in=none@59:35 held def=2+adl
+61:39-61:46  expr  'self_id' def=self_id@41:25
+61:39-61:46  expr  'self_id' def=self_id@42:25
+61:39-61:46  expr  'self_id' -> self_id<Ambiguous>@42:25 found=self_id@42:25 spec=none<Ambiguous>@59:35 adl-ns= routes=ord(::->self_id@42:25)
+61:39-61:46  expr  'self_id' -> self_id<One>@42:25 found=self_id@42:25 spec=none<One>@59:35 adl-ns= routes=ord(::->self_id@42:25)
+61:39-61:46  expr  'self_id' -> self_id<Own>@42:25 found=self_id@42:25 spec=none<Own>@59:35 adl-ns= routes=ord(::->self_id@42:25)
+61:39-61:46  expr  'self_id' -> self_id<Two>@42:25 found=self_id@42:25 spec=none<Two>@59:35 adl-ns= routes=ord(::->self_id@42:25)
+61:39-61:46  expr  'self_id' -> self_id<Typedef>@42:25 found=self_id@42:25 spec=none<Typedef>@59:35 adl-ns= routes=ord(::->self_id@42:25)
+61:39-61:46  expr  'self_id' -> self_id<Using>@42:25 found=self_id@42:25 spec=none<Using>@59:35 adl-ns= routes=ord(::->self_id@42:25)
+61:81-61:82  type  'T' -> T@59:17 in=none@59:35
+61:69-61:80  expr  'self_middle' -> (dependent) in=none@59:35 held def=2+adl
+61:69-61:80  expr  'self_middle' def=self_middle@43:25
+61:69-61:80  expr  'self_middle' def=self_middle@44:25
+61:69-61:80  expr  'self_middle' -> self_middle<Ambiguous>@44:25 found=self_middle@44:25 spec=none<Ambiguous>@59:35 adl-ns= routes=ord(::->self_middle@44:25)
+61:69-61:80  expr  'self_middle' -> self_middle<One>@44:25 found=self_middle@44:25 spec=none<One>@59:35 adl-ns= routes=ord(::->self_middle@44:25)
+61:69-61:80  expr  'self_middle' -> self_middle<Own>@44:25 found=self_middle@44:25 spec=none<Own>@59:35 adl-ns= routes=ord(::->self_middle@44:25)
+61:69-61:80  expr  'self_middle' -> self_middle<Two>@44:25 found=self_middle@44:25 spec=none<Two>@59:35 adl-ns= routes=ord(::->self_middle@44:25)
+61:69-61:80  expr  'self_middle' -> self_middle<Typedef>@44:25 found=self_middle@44:25 spec=none<Typedef>@59:35 adl-ns= routes=ord(::->self_middle@44:25)
+61:69-61:80  expr  'self_middle' -> self_middle<Using>@44:25 found=self_middle@44:25 spec=none<Using>@59:35 adl-ns= routes=ord(::->self_middle@44:25)
+62:19-62:20  type  'T' -> T@59:17 in=none@59:35
+62:12-62:18  expr  'member' -> (dependent) in=none@59:35 held def=2+adl
+62:12-62:18  expr  'member' def=member@46:25
+62:12-62:18  expr  'member' def=member@47:25
+62:12-62:18  expr  'member' -> member<Ambiguous>@47:25 found=member@47:25 spec=none<Ambiguous>@59:35 adl-ns= routes=ord(::->member@47:25)
+62:12-62:18  expr  'member' -> member<One>@47:25 found=member@47:25 spec=none<One>@59:35 adl-ns= routes=ord(::->member@47:25)
+62:12-62:18  expr  'member' -> member<Own>@47:25 found=member@47:25 spec=none<Own>@59:35 adl-ns= routes=ord(::->member@47:25)
+62:12-62:18  expr  'member' -> member<Two>@47:25 found=member@47:25 spec=none<Two>@59:35 adl-ns= routes=ord(::->member@47:25)
+62:12-62:18  expr  'member' -> member<Typedef>@47:25 found=member@47:25 spec=none<Typedef>@59:35 adl-ns= routes=ord(::->member@47:25)
+62:12-62:18  expr  'member' -> member<Using>@47:25 found=member@47:25 spec=none<Using>@59:35 adl-ns= routes=ord(::->member@47:25)
+62:53-62:54  type  'T' -> T@59:17 in=none@59:35
+62:41-62:52  expr  'self_member' -> (dependent) in=none@59:35 held def=2+adl
+62:41-62:52  expr  'self_member' def=self_member@48:25
+62:41-62:52  expr  'self_member' def=self_member@49:25
+62:41-62:52  expr  'self_member' -> self_member<Ambiguous>@49:25 found=self_member@49:25 spec=none<Ambiguous>@59:35 adl-ns= routes=ord(::->self_member@49:25)
+62:41-62:52  expr  'self_member' -> self_member<One>@49:25 found=self_member@49:25 spec=none<One>@59:35 adl-ns= routes=ord(::->self_member@49:25)
+62:41-62:52  expr  'self_member' -> self_member<Own>@49:25 found=self_member@49:25 spec=none<Own>@59:35 adl-ns= routes=ord(::->self_member@49:25)
+62:41-62:52  expr  'self_member' -> self_member<Two>@49:25 found=self_member@49:25 spec=none<Two>@59:35 adl-ns= routes=ord(::->self_member@49:25)
+62:41-62:52  expr  'self_member' -> self_member<Typedef>@49:25 found=self_member@49:25 spec=none<Typedef>@59:35 adl-ns= routes=ord(::->self_member@49:25)
+62:41-62:52  expr  'self_member' -> self_member<Using>@49:25 found=self_member@49:25 spec=none<Using>@59:35 adl-ns= routes=ord(::->self_member@49:25)
+62:80-62:81  type  'T' -> T@59:17 in=none@59:35
+62:75-62:79  expr  'type' -> (dependent) in=none@59:35 held def=2+adl
+62:75-62:79  expr  'type' def=type@50:25
+62:75-62:79  expr  'type' def=type@51:25
+62:75-62:79  expr  'type' -> type<Ambiguous>@51:25 found=type@51:25 spec=none<Ambiguous>@59:35 adl-ns= routes=ord(::->type@51:25)
+62:75-62:79  expr  'type' -> type<One>@51:25 found=type@51:25 spec=none<One>@59:35 adl-ns= routes=ord(::->type@51:25)
+62:75-62:79  expr  'type' -> type<Own>@51:25 found=type@51:25 spec=none<Own>@59:35 adl-ns= routes=ord(::->type@51:25)
+62:75-62:79  expr  'type' -> type<Two>@51:25 found=type@51:25 spec=none<Two>@59:35 adl-ns= routes=ord(::->type@51:25)
+62:75-62:79  expr  'type' -> type<Typedef>@51:25 found=type@51:25 spec=none<Typedef>@59:35 adl-ns= routes=ord(::->type@51:25)
+62:75-62:79  expr  'type' -> type<Using>@51:25 found=type@51:25 spec=none<Using>@59:35 adl-ns= routes=ord(::->type@51:25)
+63:11-63:12  type  'T' -> T@59:17 in=none@59:35
+63:6-63:10  nns  'Part' -> Part@52:41 in=none@59:35 routes=ord(::->Part@52:41)
+63:15-63:16  expr  'v' -> (dependent) q=63:6 in=none@59:35 dep-lookup=type-member
+63:15-63:16  expr  'v' -> Part<Ambiguous>::v@52:66 spec=none<Ambiguous>@59:35
+63:15-63:16  expr  'v' -> Part<One>::v@52:66 spec=none<One>@59:35
+63:15-63:16  expr  'v' -> Part<Own>::v@52:66 spec=none<Own>@59:35
+63:15-63:16  expr  'v' -> Part<Two>::v@52:66 spec=none<Two>@59:35
+63:15-63:16  expr  'v' -> Part<Typedef>::v@52:66 spec=none<Typedef>@59:35
+63:15-63:16  expr  'v' -> Part<Using>::v@52:66 spec=none<Using>@59:35
+63:5-63:6  operator  '!' -> (dependent) in=none@59:35 search=operator!:unqualified+per-instantiation(member,adl) def=0+adl
+63:5-63:6  operator  '!' -> (builtin) spec=none<Ambiguous>@59:35 how=builtin routes=none
+63:5-63:6  operator  '!' -> (builtin) spec=none<One>@59:35 how=builtin routes=none
+63:5-63:6  operator  '!' -> (builtin) spec=none<Own>@59:35 how=builtin routes=none
+63:5-63:6  operator  '!' -> (builtin) spec=none<Two>@59:35 how=builtin routes=none
+63:5-63:6  operator  '!' -> (builtin) spec=none<Typedef>@59:35 how=builtin routes=none
+63:5-63:6  operator  '!' -> (builtin) spec=none<Using>@59:35 how=builtin routes=none
+62:92-62:94  operator  '&&' -> (dependent) in=none@59:35 search=operator&&:unqualified+per-instantiation(member,adl) def=0+adl
+62:92-62:94  operator  '&&' -> (builtin) spec=none<Ambiguous>@59:35 how=builtin routes=none
+62:92-62:94  operator  '&&' -> (builtin) spec=none<One>@59:35 how=builtin routes=none
+62:92-62:94  operator  '&&' -> (builtin) spec=none<Own>@59:35 how=builtin routes=none
+62:92-62:94  operator  '&&' -> (builtin) spec=none<Two>@59:35 how=builtin routes=none
+62:92-62:94  operator  '&&' -> (builtin) spec=none<Typedef>@59:35 how=builtin routes=none
+62:92-62:94  operator  '&&' -> (builtin) spec=none<Using>@59:35 how=builtin routes=none
+63:30-63:31  type  'T' -> T@59:17 in=none@59:35
+63:21-63:29  nns  'SelfPart' -> SelfPart@54:41 in=none@59:35 routes=ord(::->SelfPart@54:41)
+63:34-63:35  expr  'v' -> (dependent) q=63:21 in=none@59:35 dep-lookup=type-member
+63:34-63:35  expr  'v' -> SelfPart<Ambiguous>::v@54:70 spec=none<Ambiguous>@59:35
+63:34-63:35  expr  'v' -> SelfPart<One>::v@54:70 spec=none<One>@59:35
+63:34-63:35  expr  'v' -> SelfPart<Own>::v@54:70 spec=none<Own>@59:35
+63:34-63:35  expr  'v' -> SelfPart<Two>::v@54:70 spec=none<Two>@59:35
+63:34-63:35  expr  'v' -> SelfPart<Typedef>::v@54:70 spec=none<Typedef>@59:35
+63:34-63:35  expr  'v' -> SelfPart<Using>::v@54:70 spec=none<Using>@59:35
+63:20-63:21  operator  '!' -> (dependent) in=none@59:35 search=operator!:unqualified+per-instantiation(member,adl) def=0+adl
+63:20-63:21  operator  '!' -> (builtin) spec=none<Ambiguous>@59:35 how=builtin routes=none
+63:20-63:21  operator  '!' -> (builtin) spec=none<One>@59:35 how=builtin routes=none
+63:20-63:21  operator  '!' -> (builtin) spec=none<Own>@59:35 how=builtin routes=none
+63:20-63:21  operator  '!' -> (builtin) spec=none<Two>@59:35 how=builtin routes=none
+63:20-63:21  operator  '!' -> (builtin) spec=none<Typedef>@59:35 how=builtin routes=none
+63:20-63:21  operator  '!' -> (builtin) spec=none<Using>@59:35 how=builtin routes=none
+63:17-63:19  operator  '&&' -> (dependent) in=none@59:35 search=operator&&:unqualified+per-instantiation(member,adl) def=0+adl
+63:17-63:19  operator  '&&' -> (builtin) spec=none<Ambiguous>@59:35 how=builtin routes=none
+63:17-63:19  operator  '&&' -> (builtin) spec=none<One>@59:35 how=builtin routes=none
+63:17-63:19  operator  '&&' -> (builtin) spec=none<Own>@59:35 how=builtin routes=none
+63:17-63:19  operator  '&&' -> (builtin) spec=none<Two>@59:35 how=builtin routes=none
+63:17-63:19  operator  '&&' -> (builtin) spec=none<Typedef>@59:35 how=builtin routes=none
+63:17-63:19  operator  '&&' -> (builtin) spec=none<Using>@59:35 how=builtin routes=none
+63:45-63:46  type  'T' -> T@59:17 in=none@59:35
+63:40-63:44  concept  'Last' -> Last@56:28 in=none@59:35 routes=ord(::->Last@56:28)
+63:36-63:38  operator  '&&' -> (dependent) in=none@59:35 search=operator&&:unqualified+per-instantiation(member,adl) def=0+adl
+63:36-63:38  operator  '&&' -> (builtin) spec=none<Ambiguous>@59:35 how=builtin routes=none
+63:36-63:38  operator  '&&' -> (builtin) spec=none<One>@59:35 how=builtin routes=none
+63:36-63:38  operator  '&&' -> (builtin) spec=none<Own>@59:35 how=builtin routes=none
+63:36-63:38  operator  '&&' -> (builtin) spec=none<Two>@59:35 how=builtin routes=none
+63:36-63:38  operator  '&&' -> (builtin) spec=none<Typedef>@59:35 how=builtin routes=none
+63:36-63:38  operator  '&&' -> (builtin) spec=none<Using>@59:35 how=builtin routes=none
+63:55-63:56  type  'T' -> T@59:17 in=none@59:35
+63:52-63:54  concept  'Id' -> Id@57:28 in=none@59:35 routes=ord(::->Id@57:28)
+63:48-63:50  operator  '&&' -> (dependent) in=none@59:35 search=operator&&:unqualified+per-instantiation(member,adl) def=0+adl
+63:48-63:50  operator  '&&' -> (builtin) spec=none<Ambiguous>@59:35 how=builtin routes=none
+63:48-63:50  operator  '&&' -> (builtin) spec=none<One>@59:35 how=builtin routes=none
+63:48-63:50  operator  '&&' -> (builtin) spec=none<Own>@59:35 how=builtin routes=none
+63:48-63:50  operator  '&&' -> (builtin) spec=none<Two>@59:35 how=builtin routes=none
+63:48-63:50  operator  '&&' -> (builtin) spec=none<Typedef>@59:35 how=builtin routes=none
+63:48-63:50  operator  '&&' -> (builtin) spec=none<Using>@59:35 how=builtin routes=none
+64:20-64:23  type  'Own' -> Own@26:8 in=static_assert@64:1 routes=ord(::->Own@26:8)
+64:15-64:19  expr  'none' -> none@59:35 found=none@59:35 in=static_assert@64:1 routes=ord(::->none@59:35)
+64:33-64:36  type  'One' -> One@27:8 in=static_assert@64:1 routes=ord(::->One@27:8)
+64:28-64:32  expr  'none' -> none@59:35 found=none@59:35 in=static_assert@64:1 routes=ord(::->none@59:35)
+64:46-64:49  type  'Two' -> Two@28:8 in=static_assert@64:1 routes=ord(::->Two@28:8)
+64:41-64:45  expr  'none' -> none@59:35 found=none@59:35 in=static_assert@64:1 routes=ord(::->none@59:35)
+64:59-64:64  type  'Using' -> Using@29:8 in=static_assert@64:1 routes=ord(::->Using@29:8)
+64:54-64:58  expr  'none' -> none@59:35 found=none@59:35 in=static_assert@64:1 routes=ord(::->none@59:35)
+64:74-64:81  type  'Typedef' -> Typedef@30:8 in=static_assert@64:1 routes=ord(::->Typedef@30:8)
+64:69-64:73  expr  'none' -> none@59:35 found=none@59:35 in=static_assert@64:1 routes=ord(::->none@59:35)
+64:91-64:100  type  'Ambiguous' -> Ambiguous@31:8 in=static_assert@64:1 routes=ord(::->Ambiguous@31:8)
+64:86-64:90  expr  'none' -> none@59:35 found=none@59:35 in=static_assert@64:1 routes=ord(::->none@59:35)
+68:25-68:29  type  'Base' -> Base@67:8 in=Holder::BB@68:30 routes=ord(::->Base@67:8)
+69:15-69:19  base  'Base' -> Base@67:8 in=Same@69:8 routes=ord(::->Base@67:8)
+69:21-69:27  base  'Holder' -> Holder@68:8 in=Same@69:8 routes=ord(::->Holder@68:8)
+70:12-70:16  type  'Base' -> Base@67:8 in=BB@70:7 routes=ord(::->Base@67:8)
+71:30-71:31  type  'T' -> T@71:17 in=t@71:33
+71:38-71:39  expr  't' -> t@71:33 in=same@71:25
+71:41-71:43  type  'BB' -> BB@70:7 in=same@71:25
+71:46-71:48  type  'BB' -> BB@70:7 tilde=71:45 in=same@71:25
+71:52-71:53  expr  't' -> t@71:33 in=same@71:25
+71:55-71:57  nns  'BB' -> BB@70:7 in=same@71:25
+71:59-71:63  member  'size' -> (dependent) q=71:55 in=same@71:25
+71:59-71:63  member  'size' -> Base::size@67:19 spec=same<Same>@71:25
+71:64-71:65  operator  '=' -> (dependent) in=same@71:25 search=operator=:per-instantiation(member)
+71:64-71:65  operator  '=' -> (builtin) spec=same<Same>@71:25 how=builtin routes=none
+72:15-72:19  type  'Same' -> Same@69:8 in=s@72:21 routes=ord(::->Same@69:8)
+72:26-72:30  expr  'same' -> same<Same>@71:25 found=same@71:25 in=use_same@72:6 how=both adl-ns=:: adl-cls=Same@69:8,Base@67:8,Holder@68:8 adl-bring=::<-Same@69:8,Base@67:8,Holder@68:8 routes=ord(::->same@71:25),adl-ns(::->same@71:25)
+72:31-72:32  expr  's' -> s@72:21 in=use_same@72:6
 keys  key=deduce:id(int) -> decltype(dv<type-parameter-0-0 *>()->~W<int>() , 0) template<type-parameter-0-0><Ambiguous>#signature/e1 rows=2 unaccounted=0 failed cert=1
 keys  key=deduce:id(int) -> decltype(dv<type-parameter-0-0 *>()->~W<int>() , 0) template<type-parameter-0-0><Ambiguous>#signature/e1 fail=sema_ambiguous_member_types at=35:56
-keys  key=deduce:id(int) -> decltype(dv<type-parameter-0-0 *>()->~W<int>() , 0) template<type-parameter-0-0><Ambiguous>#signature/e1 place=spec:expr@56:39 in=none<Ambiguous>@55:35
-keys  key=deduce:id(int) -> decltype(dv<type-parameter-0-0 *>()->~W<int>() , 0) template<type-parameter-0-0><Ambiguous>#signature/e1 discarded-only=candidate:id(int) -> decltype(dv<type-parameter-0-0 *>()->~W<int>() , 0) template<type-parameter-0-0>@35:25 for=spec:expr@56:39 in=none<Ambiguous>@55:35@56:39
+keys  key=deduce:id(int) -> decltype(dv<type-parameter-0-0 *>()->~W<int>() , 0) template<type-parameter-0-0><Ambiguous>#signature/e1 place=spec:expr@60:39 in=none<Ambiguous>@59:35
+keys  key=deduce:id(int) -> decltype(dv<type-parameter-0-0 *>()->~W<int>() , 0) template<type-parameter-0-0><Ambiguous>#signature/e1 discarded-only=candidate:id(int) -> decltype(dv<type-parameter-0-0 *>()->~W<int>() , 0) template<type-parameter-0-0>@35:25 for=spec:expr@60:39 in=none<Ambiguous>@59:35@60:39
 keys  key=deduce:id(int) -> decltype(dv<type-parameter-0-0 *>()->~W<int>() , 0) template<type-parameter-0-0><One>#signature/e1 rows=3 unaccounted=0 failed cert=1
 keys  key=deduce:id(int) -> decltype(dv<type-parameter-0-0 *>()->~W<int>() , 0) template<type-parameter-0-0><One>#signature/e1 fail=sema_no_member at=35:77
-keys  key=deduce:id(int) -> decltype(dv<type-parameter-0-0 *>()->~W<int>() , 0) template<type-parameter-0-0><One>#signature/e1 place=spec:expr@56:39 in=none<One>@55:35
-keys  key=deduce:id(int) -> decltype(dv<type-parameter-0-0 *>()->~W<int>() , 0) template<type-parameter-0-0><One>#signature/e1 discarded-only=candidate:id(int) -> decltype(dv<type-parameter-0-0 *>()->~W<int>() , 0) template<type-parameter-0-0>@35:25 for=spec:expr@56:39 in=none<One>@55:35@56:39
+keys  key=deduce:id(int) -> decltype(dv<type-parameter-0-0 *>()->~W<int>() , 0) template<type-parameter-0-0><One>#signature/e1 place=spec:expr@60:39 in=none<One>@59:35
+keys  key=deduce:id(int) -> decltype(dv<type-parameter-0-0 *>()->~W<int>() , 0) template<type-parameter-0-0><One>#signature/e1 discarded-only=candidate:id(int) -> decltype(dv<type-parameter-0-0 *>()->~W<int>() , 0) template<type-parameter-0-0>@35:25 for=spec:expr@60:39 in=none<One>@59:35@60:39
 keys  key=deduce:id(int) -> decltype(dv<type-parameter-0-0 *>()->~W<int>() , 0) template<type-parameter-0-0><Own>#signature/e1 rows=3 unaccounted=0 failed cert=1
 keys  key=deduce:id(int) -> decltype(dv<type-parameter-0-0 *>()->~W<int>() , 0) template<type-parameter-0-0><Own>#signature/e1 fail=sema_no_member at=35:77
-keys  key=deduce:id(int) -> decltype(dv<type-parameter-0-0 *>()->~W<int>() , 0) template<type-parameter-0-0><Own>#signature/e1 place=spec:expr@56:39 in=none<Own>@55:35
-keys  key=deduce:id(int) -> decltype(dv<type-parameter-0-0 *>()->~W<int>() , 0) template<type-parameter-0-0><Own>#signature/e1 discarded-only=candidate:id(int) -> decltype(dv<type-parameter-0-0 *>()->~W<int>() , 0) template<type-parameter-0-0>@35:25 for=spec:expr@56:39 in=none<Own>@55:35@56:39
+keys  key=deduce:id(int) -> decltype(dv<type-parameter-0-0 *>()->~W<int>() , 0) template<type-parameter-0-0><Own>#signature/e1 place=spec:expr@60:39 in=none<Own>@59:35
+keys  key=deduce:id(int) -> decltype(dv<type-parameter-0-0 *>()->~W<int>() , 0) template<type-parameter-0-0><Own>#signature/e1 discarded-only=candidate:id(int) -> decltype(dv<type-parameter-0-0 *>()->~W<int>() , 0) template<type-parameter-0-0>@35:25 for=spec:expr@60:39 in=none<Own>@59:35@60:39
 keys  key=deduce:id(int) -> decltype(dv<type-parameter-0-0 *>()->~W<int>() , 0) template<type-parameter-0-0><Two>#signature/e1 rows=3 unaccounted=0 failed cert=1
 keys  key=deduce:id(int) -> decltype(dv<type-parameter-0-0 *>()->~W<int>() , 0) template<type-parameter-0-0><Two>#signature/e1 fail=sema_no_member at=35:77
-keys  key=deduce:id(int) -> decltype(dv<type-parameter-0-0 *>()->~W<int>() , 0) template<type-parameter-0-0><Two>#signature/e1 place=spec:expr@56:39 in=none<Two>@55:35
-keys  key=deduce:id(int) -> decltype(dv<type-parameter-0-0 *>()->~W<int>() , 0) template<type-parameter-0-0><Two>#signature/e1 discarded-only=candidate:id(int) -> decltype(dv<type-parameter-0-0 *>()->~W<int>() , 0) template<type-parameter-0-0>@35:25 for=spec:expr@56:39 in=none<Two>@55:35@56:39
+keys  key=deduce:id(int) -> decltype(dv<type-parameter-0-0 *>()->~W<int>() , 0) template<type-parameter-0-0><Two>#signature/e1 place=spec:expr@60:39 in=none<Two>@59:35
+keys  key=deduce:id(int) -> decltype(dv<type-parameter-0-0 *>()->~W<int>() , 0) template<type-parameter-0-0><Two>#signature/e1 discarded-only=candidate:id(int) -> decltype(dv<type-parameter-0-0 *>()->~W<int>() , 0) template<type-parameter-0-0>@35:25 for=spec:expr@60:39 in=none<Two>@59:35@60:39
 keys  key=deduce:id(int) -> decltype(dv<type-parameter-0-0 *>()->~W<int>() , 0) template<type-parameter-0-0><Typedef>#signature/e1 rows=3 unaccounted=0 failed cert=1
 keys  key=deduce:id(int) -> decltype(dv<type-parameter-0-0 *>()->~W<int>() , 0) template<type-parameter-0-0><Typedef>#signature/e1 fail=sema_no_member at=35:77
-keys  key=deduce:id(int) -> decltype(dv<type-parameter-0-0 *>()->~W<int>() , 0) template<type-parameter-0-0><Typedef>#signature/e1 place=spec:expr@56:39 in=none<Typedef>@55:35
-keys  key=deduce:id(int) -> decltype(dv<type-parameter-0-0 *>()->~W<int>() , 0) template<type-parameter-0-0><Typedef>#signature/e1 discarded-only=candidate:id(int) -> decltype(dv<type-parameter-0-0 *>()->~W<int>() , 0) template<type-parameter-0-0>@35:25 for=spec:expr@56:39 in=none<Typedef>@55:35@56:39
+keys  key=deduce:id(int) -> decltype(dv<type-parameter-0-0 *>()->~W<int>() , 0) template<type-parameter-0-0><Typedef>#signature/e1 place=spec:expr@60:39 in=none<Typedef>@59:35
+keys  key=deduce:id(int) -> decltype(dv<type-parameter-0-0 *>()->~W<int>() , 0) template<type-parameter-0-0><Typedef>#signature/e1 discarded-only=candidate:id(int) -> decltype(dv<type-parameter-0-0 *>()->~W<int>() , 0) template<type-parameter-0-0>@35:25 for=spec:expr@60:39 in=none<Typedef>@59:35@60:39
 keys  key=deduce:id(int) -> decltype(dv<type-parameter-0-0 *>()->~W<int>() , 0) template<type-parameter-0-0><Using>#signature/e1 rows=3 unaccounted=0 failed cert=1
 keys  key=deduce:id(int) -> decltype(dv<type-parameter-0-0 *>()->~W<int>() , 0) template<type-parameter-0-0><Using>#signature/e1 fail=sema_no_member at=35:77
-keys  key=deduce:id(int) -> decltype(dv<type-parameter-0-0 *>()->~W<int>() , 0) template<type-parameter-0-0><Using>#signature/e1 place=spec:expr@56:39 in=none<Using>@55:35
-keys  key=deduce:id(int) -> decltype(dv<type-parameter-0-0 *>()->~W<int>() , 0) template<type-parameter-0-0><Using>#signature/e1 discarded-only=candidate:id(int) -> decltype(dv<type-parameter-0-0 *>()->~W<int>() , 0) template<type-parameter-0-0>@35:25 for=spec:expr@56:39 in=none<Using>@55:35@56:39
+keys  key=deduce:id(int) -> decltype(dv<type-parameter-0-0 *>()->~W<int>() , 0) template<type-parameter-0-0><Using>#signature/e1 place=spec:expr@60:39 in=none<Using>@59:35
+keys  key=deduce:id(int) -> decltype(dv<type-parameter-0-0 *>()->~W<int>() , 0) template<type-parameter-0-0><Using>#signature/e1 discarded-only=candidate:id(int) -> decltype(dv<type-parameter-0-0 *>()->~W<int>() , 0) template<type-parameter-0-0>@35:25 for=spec:expr@60:39 in=none<Using>@59:35@60:39
 keys  key=deduce:last(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Ambiguous>#signature/e1 rows=2 unaccounted=0 failed cert=1
 keys  key=deduce:last(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Ambiguous>#signature/e1 fail=sema_ambiguous_member_types at=33:57
-keys  key=deduce:last(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Ambiguous>#signature/e1 place=spec:expr@56:12 in=none<Ambiguous>@55:35
-keys  key=deduce:last(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Ambiguous>#signature/e1 discarded-only=candidate:last(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0>@33:25 for=spec:expr@56:12 in=none<Ambiguous>@55:35@56:12
+keys  key=deduce:last(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Ambiguous>#signature/e1 place=spec:expr@60:12 in=none<Ambiguous>@59:35
+keys  key=deduce:last(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Ambiguous>#signature/e1 discarded-only=candidate:last(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0>@33:25 for=spec:expr@60:12 in=none<Ambiguous>@59:35@60:12
 keys  key=deduce:last(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><One>#signature/e1 rows=3 unaccounted=0 failed cert=1
 keys  key=deduce:last(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><One>#signature/e1 fail=sema_typename_nested_not_found at=33:64
-keys  key=deduce:last(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><One>#signature/e1 place=spec:expr@56:12 in=none<One>@55:35
-keys  key=deduce:last(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><One>#signature/e1 discarded-only=candidate:last(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0>@33:25 for=spec:expr@56:12 in=none<One>@55:35@56:12
+keys  key=deduce:last(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><One>#signature/e1 place=spec:expr@60:12 in=none<One>@59:35
+keys  key=deduce:last(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><One>#signature/e1 discarded-only=candidate:last(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0>@33:25 for=spec:expr@60:12 in=none<One>@59:35@60:12
 keys  key=deduce:last(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Own>#signature/e1 rows=3 unaccounted=0 failed cert=1
 keys  key=deduce:last(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Own>#signature/e1 fail=sema_typename_nested_not_found at=33:64
-keys  key=deduce:last(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Own>#signature/e1 place=spec:expr@56:12 in=none<Own>@55:35
-keys  key=deduce:last(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Own>#signature/e1 discarded-only=candidate:last(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0>@33:25 for=spec:expr@56:12 in=none<Own>@55:35@56:12
+keys  key=deduce:last(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Own>#signature/e1 place=spec:expr@60:12 in=none<Own>@59:35
+keys  key=deduce:last(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Own>#signature/e1 discarded-only=candidate:last(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0>@33:25 for=spec:expr@60:12 in=none<Own>@59:35@60:12
 keys  key=deduce:last(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Two>#signature/e1 rows=3 unaccounted=0 failed cert=1
 keys  key=deduce:last(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Two>#signature/e1 fail=sema_typename_nested_not_found at=33:64
-keys  key=deduce:last(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Two>#signature/e1 place=spec:expr@56:12 in=none<Two>@55:35
-keys  key=deduce:last(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Two>#signature/e1 discarded-only=candidate:last(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0>@33:25 for=spec:expr@56:12 in=none<Two>@55:35@56:12
+keys  key=deduce:last(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Two>#signature/e1 place=spec:expr@60:12 in=none<Two>@59:35
+keys  key=deduce:last(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Two>#signature/e1 discarded-only=candidate:last(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0>@33:25 for=spec:expr@60:12 in=none<Two>@59:35@60:12
 keys  key=deduce:last(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Typedef>#signature/e1 rows=3 unaccounted=0 failed cert=1
 keys  key=deduce:last(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Typedef>#signature/e1 fail=sema_typename_nested_not_found at=33:64
-keys  key=deduce:last(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Typedef>#signature/e1 place=spec:expr@56:12 in=none<Typedef>@55:35
-keys  key=deduce:last(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Typedef>#signature/e1 discarded-only=candidate:last(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0>@33:25 for=spec:expr@56:12 in=none<Typedef>@55:35@56:12
+keys  key=deduce:last(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Typedef>#signature/e1 place=spec:expr@60:12 in=none<Typedef>@59:35
+keys  key=deduce:last(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Typedef>#signature/e1 discarded-only=candidate:last(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0>@33:25 for=spec:expr@60:12 in=none<Typedef>@59:35@60:12
 keys  key=deduce:last(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Using>#signature/e1 rows=3 unaccounted=0 failed cert=1
 keys  key=deduce:last(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Using>#signature/e1 fail=sema_typename_nested_not_found at=33:64
-keys  key=deduce:last(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Using>#signature/e1 place=spec:expr@56:12 in=none<Using>@55:35
-keys  key=deduce:last(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Using>#signature/e1 discarded-only=candidate:last(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0>@33:25 for=spec:expr@56:12 in=none<Using>@55:35@56:12
+keys  key=deduce:last(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Using>#signature/e1 place=spec:expr@60:12 in=none<Using>@59:35
+keys  key=deduce:last(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Using>#signature/e1 discarded-only=candidate:last(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0>@33:25 for=spec:expr@60:12 in=none<Using>@59:35@60:12
 keys  key=deduce:middle(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Ambiguous>#signature/e1 rows=2 unaccounted=0 failed cert=1
 keys  key=deduce:middle(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Ambiguous>#signature/e1 fail=sema_ambiguous_member_types at=37:59
-keys  key=deduce:middle(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Ambiguous>#signature/e1 place=spec:expr@56:64 in=none<Ambiguous>@55:35
-keys  key=deduce:middle(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Ambiguous>#signature/e1 discarded-only=candidate:middle(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0>@37:25 for=spec:expr@56:64 in=none<Ambiguous>@55:35@56:64
+keys  key=deduce:middle(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Ambiguous>#signature/e1 place=spec:expr@60:64 in=none<Ambiguous>@59:35
+keys  key=deduce:middle(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Ambiguous>#signature/e1 discarded-only=candidate:middle(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0>@37:25 for=spec:expr@60:64 in=none<Ambiguous>@59:35@60:64
 keys  key=deduce:middle(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><One>#signature/e1 rows=3 unaccounted=0 failed cert=1
 keys  key=deduce:middle(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><One>#signature/e1 fail=sema_no_member at=37:62
-keys  key=deduce:middle(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><One>#signature/e1 place=spec:expr@56:64 in=none<One>@55:35
-keys  key=deduce:middle(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><One>#signature/e1 discarded-only=candidate:middle(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0>@37:25 for=spec:expr@56:64 in=none<One>@55:35@56:64
+keys  key=deduce:middle(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><One>#signature/e1 place=spec:expr@60:64 in=none<One>@59:35
+keys  key=deduce:middle(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><One>#signature/e1 discarded-only=candidate:middle(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0>@37:25 for=spec:expr@60:64 in=none<One>@59:35@60:64
 keys  key=deduce:middle(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Own>#signature/e1 rows=3 unaccounted=0 failed cert=1
 keys  key=deduce:middle(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Own>#signature/e1 fail=sema_no_member at=37:62
-keys  key=deduce:middle(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Own>#signature/e1 place=spec:expr@56:64 in=none<Own>@55:35
-keys  key=deduce:middle(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Own>#signature/e1 discarded-only=candidate:middle(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0>@37:25 for=spec:expr@56:64 in=none<Own>@55:35@56:64
+keys  key=deduce:middle(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Own>#signature/e1 place=spec:expr@60:64 in=none<Own>@59:35
+keys  key=deduce:middle(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Own>#signature/e1 discarded-only=candidate:middle(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0>@37:25 for=spec:expr@60:64 in=none<Own>@59:35@60:64
 keys  key=deduce:middle(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Two>#signature/e1 rows=3 unaccounted=0 failed cert=1
 keys  key=deduce:middle(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Two>#signature/e1 fail=sema_no_member at=37:62
-keys  key=deduce:middle(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Two>#signature/e1 place=spec:expr@56:64 in=none<Two>@55:35
-keys  key=deduce:middle(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Two>#signature/e1 discarded-only=candidate:middle(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0>@37:25 for=spec:expr@56:64 in=none<Two>@55:35@56:64
+keys  key=deduce:middle(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Two>#signature/e1 place=spec:expr@60:64 in=none<Two>@59:35
+keys  key=deduce:middle(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Two>#signature/e1 discarded-only=candidate:middle(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0>@37:25 for=spec:expr@60:64 in=none<Two>@59:35@60:64
 keys  key=deduce:middle(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Typedef>#signature/e1 rows=3 unaccounted=0 failed cert=1
 keys  key=deduce:middle(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Typedef>#signature/e1 fail=sema_no_member at=37:62
-keys  key=deduce:middle(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Typedef>#signature/e1 place=spec:expr@56:64 in=none<Typedef>@55:35
-keys  key=deduce:middle(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Typedef>#signature/e1 discarded-only=candidate:middle(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0>@37:25 for=spec:expr@56:64 in=none<Typedef>@55:35@56:64
+keys  key=deduce:middle(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Typedef>#signature/e1 place=spec:expr@60:64 in=none<Typedef>@59:35
+keys  key=deduce:middle(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Typedef>#signature/e1 discarded-only=candidate:middle(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0>@37:25 for=spec:expr@60:64 in=none<Typedef>@59:35@60:64
 keys  key=deduce:middle(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Using>#signature/e1 rows=3 unaccounted=0 failed cert=1
 keys  key=deduce:middle(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Using>#signature/e1 fail=sema_no_member at=37:62
-keys  key=deduce:middle(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Using>#signature/e1 place=spec:expr@56:64 in=none<Using>@55:35
-keys  key=deduce:middle(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Using>#signature/e1 discarded-only=candidate:middle(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0>@37:25 for=spec:expr@56:64 in=none<Using>@55:35@56:64
+keys  key=deduce:middle(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Using>#signature/e1 place=spec:expr@60:64 in=none<Using>@59:35
+keys  key=deduce:middle(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Using>#signature/e1 discarded-only=candidate:middle(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0>@37:25 for=spec:expr@60:64 in=none<Using>@59:35@60:64
 keys  key=deduce:self(int) -> decltype(dv<type-parameter-0-0 *>()->~Self::B() , 0) template<type-parameter-0-0><Ambiguous>#signature/e1 rows=2 unaccounted=0 failed cert=1
 keys  key=deduce:self(int) -> decltype(dv<type-parameter-0-0 *>()->~Self::B() , 0) template<type-parameter-0-0><Ambiguous>#signature/e1 fail=sema_ambiguous_member_types at=39:58
-keys  key=deduce:self(int) -> decltype(dv<type-parameter-0-0 *>()->~Self::B() , 0) template<type-parameter-0-0><Ambiguous>#signature/e1 place=spec:expr@57:12 in=none<Ambiguous>@55:35
-keys  key=deduce:self(int) -> decltype(dv<type-parameter-0-0 *>()->~Self::B() , 0) template<type-parameter-0-0><Ambiguous>#signature/e1 discarded-only=candidate:self(int) -> decltype(dv<type-parameter-0-0 *>()->~Self::B() , 0) template<type-parameter-0-0>@39:25 for=spec:expr@57:12 in=none<Ambiguous>@55:35@57:12
+keys  key=deduce:self(int) -> decltype(dv<type-parameter-0-0 *>()->~Self::B() , 0) template<type-parameter-0-0><Ambiguous>#signature/e1 place=spec:expr@61:12 in=none<Ambiguous>@59:35
+keys  key=deduce:self(int) -> decltype(dv<type-parameter-0-0 *>()->~Self::B() , 0) template<type-parameter-0-0><Ambiguous>#signature/e1 discarded-only=candidate:self(int) -> decltype(dv<type-parameter-0-0 *>()->~Self::B() , 0) template<type-parameter-0-0>@39:25 for=spec:expr@61:12 in=none<Ambiguous>@59:35@61:12
 keys  key=deduce:self(int) -> decltype(dv<type-parameter-0-0 *>()->~Self::B() , 0) template<type-parameter-0-0><One>#signature/e1 rows=3 unaccounted=0 failed cert=1
 keys  key=deduce:self(int) -> decltype(dv<type-parameter-0-0 *>()->~Self::B() , 0) template<type-parameter-0-0><One>#signature/e1 fail=sema_typename_nested_not_found at=39:64
-keys  key=deduce:self(int) -> decltype(dv<type-parameter-0-0 *>()->~Self::B() , 0) template<type-parameter-0-0><One>#signature/e1 place=spec:expr@57:12 in=none<One>@55:35
-keys  key=deduce:self(int) -> decltype(dv<type-parameter-0-0 *>()->~Self::B() , 0) template<type-parameter-0-0><One>#signature/e1 discarded-only=candidate:self(int) -> decltype(dv<type-parameter-0-0 *>()->~Self::B() , 0) template<type-parameter-0-0>@39:25 for=spec:expr@57:12 in=none<One>@55:35@57:12
+keys  key=deduce:self(int) -> decltype(dv<type-parameter-0-0 *>()->~Self::B() , 0) template<type-parameter-0-0><One>#signature/e1 place=spec:expr@61:12 in=none<One>@59:35
+keys  key=deduce:self(int) -> decltype(dv<type-parameter-0-0 *>()->~Self::B() , 0) template<type-parameter-0-0><One>#signature/e1 discarded-only=candidate:self(int) -> decltype(dv<type-parameter-0-0 *>()->~Self::B() , 0) template<type-parameter-0-0>@39:25 for=spec:expr@61:12 in=none<One>@59:35@61:12
 keys  key=deduce:self(int) -> decltype(dv<type-parameter-0-0 *>()->~Self::B() , 0) template<type-parameter-0-0><Own>#signature/e1 rows=3 unaccounted=0 failed cert=1
 keys  key=deduce:self(int) -> decltype(dv<type-parameter-0-0 *>()->~Self::B() , 0) template<type-parameter-0-0><Own>#signature/e1 fail=sema_typename_nested_not_found at=39:64
-keys  key=deduce:self(int) -> decltype(dv<type-parameter-0-0 *>()->~Self::B() , 0) template<type-parameter-0-0><Own>#signature/e1 place=spec:expr@57:12 in=none<Own>@55:35
-keys  key=deduce:self(int) -> decltype(dv<type-parameter-0-0 *>()->~Self::B() , 0) template<type-parameter-0-0><Own>#signature/e1 discarded-only=candidate:self(int) -> decltype(dv<type-parameter-0-0 *>()->~Self::B() , 0) template<type-parameter-0-0>@39:25 for=spec:expr@57:12 in=none<Own>@55:35@57:12
+keys  key=deduce:self(int) -> decltype(dv<type-parameter-0-0 *>()->~Self::B() , 0) template<type-parameter-0-0><Own>#signature/e1 place=spec:expr@61:12 in=none<Own>@59:35
+keys  key=deduce:self(int) -> decltype(dv<type-parameter-0-0 *>()->~Self::B() , 0) template<type-parameter-0-0><Own>#signature/e1 discarded-only=candidate:self(int) -> decltype(dv<type-parameter-0-0 *>()->~Self::B() , 0) template<type-parameter-0-0>@39:25 for=spec:expr@61:12 in=none<Own>@59:35@61:12
 keys  key=deduce:self(int) -> decltype(dv<type-parameter-0-0 *>()->~Self::B() , 0) template<type-parameter-0-0><Two>#signature/e1 rows=3 unaccounted=0 failed cert=1
 keys  key=deduce:self(int) -> decltype(dv<type-parameter-0-0 *>()->~Self::B() , 0) template<type-parameter-0-0><Two>#signature/e1 fail=sema_typename_nested_not_found at=39:64
-keys  key=deduce:self(int) -> decltype(dv<type-parameter-0-0 *>()->~Self::B() , 0) template<type-parameter-0-0><Two>#signature/e1 place=spec:expr@57:12 in=none<Two>@55:35
-keys  key=deduce:self(int) -> decltype(dv<type-parameter-0-0 *>()->~Self::B() , 0) template<type-parameter-0-0><Two>#signature/e1 discarded-only=candidate:self(int) -> decltype(dv<type-parameter-0-0 *>()->~Self::B() , 0) template<type-parameter-0-0>@39:25 for=spec:expr@57:12 in=none<Two>@55:35@57:12
+keys  key=deduce:self(int) -> decltype(dv<type-parameter-0-0 *>()->~Self::B() , 0) template<type-parameter-0-0><Two>#signature/e1 place=spec:expr@61:12 in=none<Two>@59:35
+keys  key=deduce:self(int) -> decltype(dv<type-parameter-0-0 *>()->~Self::B() , 0) template<type-parameter-0-0><Two>#signature/e1 discarded-only=candidate:self(int) -> decltype(dv<type-parameter-0-0 *>()->~Self::B() , 0) template<type-parameter-0-0>@39:25 for=spec:expr@61:12 in=none<Two>@59:35@61:12
 keys  key=deduce:self(int) -> decltype(dv<type-parameter-0-0 *>()->~Self::B() , 0) template<type-parameter-0-0><Typedef>#signature/e1 rows=3 unaccounted=0 failed cert=1
 keys  key=deduce:self(int) -> decltype(dv<type-parameter-0-0 *>()->~Self::B() , 0) template<type-parameter-0-0><Typedef>#signature/e1 fail=sema_typename_nested_not_found at=39:64
-keys  key=deduce:self(int) -> decltype(dv<type-parameter-0-0 *>()->~Self::B() , 0) template<type-parameter-0-0><Typedef>#signature/e1 place=spec:expr@57:12 in=none<Typedef>@55:35
-keys  key=deduce:self(int) -> decltype(dv<type-parameter-0-0 *>()->~Self::B() , 0) template<type-parameter-0-0><Typedef>#signature/e1 discarded-only=candidate:self(int) -> decltype(dv<type-parameter-0-0 *>()->~Self::B() , 0) template<type-parameter-0-0>@39:25 for=spec:expr@57:12 in=none<Typedef>@55:35@57:12
+keys  key=deduce:self(int) -> decltype(dv<type-parameter-0-0 *>()->~Self::B() , 0) template<type-parameter-0-0><Typedef>#signature/e1 place=spec:expr@61:12 in=none<Typedef>@59:35
+keys  key=deduce:self(int) -> decltype(dv<type-parameter-0-0 *>()->~Self::B() , 0) template<type-parameter-0-0><Typedef>#signature/e1 discarded-only=candidate:self(int) -> decltype(dv<type-parameter-0-0 *>()->~Self::B() , 0) template<type-parameter-0-0>@39:25 for=spec:expr@61:12 in=none<Typedef>@59:35@61:12
 keys  key=deduce:self(int) -> decltype(dv<type-parameter-0-0 *>()->~Self::B() , 0) template<type-parameter-0-0><Using>#signature/e1 rows=3 unaccounted=0 failed cert=1
 keys  key=deduce:self(int) -> decltype(dv<type-parameter-0-0 *>()->~Self::B() , 0) template<type-parameter-0-0><Using>#signature/e1 fail=sema_typename_nested_not_found at=39:64
-keys  key=deduce:self(int) -> decltype(dv<type-parameter-0-0 *>()->~Self::B() , 0) template<type-parameter-0-0><Using>#signature/e1 place=spec:expr@57:12 in=none<Using>@55:35
-keys  key=deduce:self(int) -> decltype(dv<type-parameter-0-0 *>()->~Self::B() , 0) template<type-parameter-0-0><Using>#signature/e1 discarded-only=candidate:self(int) -> decltype(dv<type-parameter-0-0 *>()->~Self::B() , 0) template<type-parameter-0-0>@39:25 for=spec:expr@57:12 in=none<Using>@55:35@57:12
+keys  key=deduce:self(int) -> decltype(dv<type-parameter-0-0 *>()->~Self::B() , 0) template<type-parameter-0-0><Using>#signature/e1 place=spec:expr@61:12 in=none<Using>@59:35
+keys  key=deduce:self(int) -> decltype(dv<type-parameter-0-0 *>()->~Self::B() , 0) template<type-parameter-0-0><Using>#signature/e1 discarded-only=candidate:self(int) -> decltype(dv<type-parameter-0-0 *>()->~Self::B() , 0) template<type-parameter-0-0>@39:25 for=spec:expr@61:12 in=none<Using>@59:35@61:12
 keys  key=deduce:self_id(int) -> decltype(dv<type-parameter-0-0 &>().~Self::template W<int>() , 0) template<type-parameter-0-0><One>#signature/e1 rows=3 unaccounted=0 failed cert=1
 keys  key=deduce:self_id(int) -> decltype(dv<type-parameter-0-0 &>().~Self::template W<int>() , 0) template<type-parameter-0-0><One>#signature/e1 fail=sema_no_member at=41:84
-keys  key=deduce:self_id(int) -> decltype(dv<type-parameter-0-0 &>().~Self::template W<int>() , 0) template<type-parameter-0-0><One>#signature/e1 place=spec:expr@57:39 in=none<One>@55:35
-keys  key=deduce:self_id(int) -> decltype(dv<type-parameter-0-0 &>().~Self::template W<int>() , 0) template<type-parameter-0-0><One>#signature/e1 discarded-only=candidate:self_id(int) -> decltype(dv<type-parameter-0-0 &>().~Self::template W<int>() , 0) template<type-parameter-0-0>@41:25 for=spec:expr@57:39 in=none<One>@55:35@57:39
+keys  key=deduce:self_id(int) -> decltype(dv<type-parameter-0-0 &>().~Self::template W<int>() , 0) template<type-parameter-0-0><One>#signature/e1 place=spec:expr@61:39 in=none<One>@59:35
+keys  key=deduce:self_id(int) -> decltype(dv<type-parameter-0-0 &>().~Self::template W<int>() , 0) template<type-parameter-0-0><One>#signature/e1 discarded-only=candidate:self_id(int) -> decltype(dv<type-parameter-0-0 &>().~Self::template W<int>() , 0) template<type-parameter-0-0>@41:25 for=spec:expr@61:39 in=none<One>@59:35@61:39
 keys  key=deduce:self_id(int) -> decltype(dv<type-parameter-0-0 &>().~Self::template W<int>() , 0) template<type-parameter-0-0><Own>#signature/e1 rows=3 unaccounted=0 failed cert=1
 keys  key=deduce:self_id(int) -> decltype(dv<type-parameter-0-0 &>().~Self::template W<int>() , 0) template<type-parameter-0-0><Own>#signature/e1 fail=sema_no_member at=41:84
-keys  key=deduce:self_id(int) -> decltype(dv<type-parameter-0-0 &>().~Self::template W<int>() , 0) template<type-parameter-0-0><Own>#signature/e1 place=spec:expr@57:39 in=none<Own>@55:35
-keys  key=deduce:self_id(int) -> decltype(dv<type-parameter-0-0 &>().~Self::template W<int>() , 0) template<type-parameter-0-0><Own>#signature/e1 discarded-only=candidate:self_id(int) -> decltype(dv<type-parameter-0-0 &>().~Self::template W<int>() , 0) template<type-parameter-0-0>@41:25 for=spec:expr@57:39 in=none<Own>@55:35@57:39
+keys  key=deduce:self_id(int) -> decltype(dv<type-parameter-0-0 &>().~Self::template W<int>() , 0) template<type-parameter-0-0><Own>#signature/e1 place=spec:expr@61:39 in=none<Own>@59:35
+keys  key=deduce:self_id(int) -> decltype(dv<type-parameter-0-0 &>().~Self::template W<int>() , 0) template<type-parameter-0-0><Own>#signature/e1 discarded-only=candidate:self_id(int) -> decltype(dv<type-parameter-0-0 &>().~Self::template W<int>() , 0) template<type-parameter-0-0>@41:25 for=spec:expr@61:39 in=none<Own>@59:35@61:39
 keys  key=deduce:self_id(int) -> decltype(dv<type-parameter-0-0 &>().~Self::template W<int>() , 0) template<type-parameter-0-0><Two>#signature/e1 rows=3 unaccounted=0 failed cert=1
 keys  key=deduce:self_id(int) -> decltype(dv<type-parameter-0-0 &>().~Self::template W<int>() , 0) template<type-parameter-0-0><Two>#signature/e1 fail=sema_no_member at=41:84
-keys  key=deduce:self_id(int) -> decltype(dv<type-parameter-0-0 &>().~Self::template W<int>() , 0) template<type-parameter-0-0><Two>#signature/e1 place=spec:expr@57:39 in=none<Two>@55:35
-keys  key=deduce:self_id(int) -> decltype(dv<type-parameter-0-0 &>().~Self::template W<int>() , 0) template<type-parameter-0-0><Two>#signature/e1 discarded-only=candidate:self_id(int) -> decltype(dv<type-parameter-0-0 &>().~Self::template W<int>() , 0) template<type-parameter-0-0>@41:25 for=spec:expr@57:39 in=none<Two>@55:35@57:39
+keys  key=deduce:self_id(int) -> decltype(dv<type-parameter-0-0 &>().~Self::template W<int>() , 0) template<type-parameter-0-0><Two>#signature/e1 place=spec:expr@61:39 in=none<Two>@59:35
+keys  key=deduce:self_id(int) -> decltype(dv<type-parameter-0-0 &>().~Self::template W<int>() , 0) template<type-parameter-0-0><Two>#signature/e1 discarded-only=candidate:self_id(int) -> decltype(dv<type-parameter-0-0 &>().~Self::template W<int>() , 0) template<type-parameter-0-0>@41:25 for=spec:expr@61:39 in=none<Two>@59:35@61:39
 keys  key=deduce:self_id(int) -> decltype(dv<type-parameter-0-0 &>().~Self::template W<int>() , 0) template<type-parameter-0-0><Typedef>#signature/e1 rows=3 unaccounted=0 failed cert=1
 keys  key=deduce:self_id(int) -> decltype(dv<type-parameter-0-0 &>().~Self::template W<int>() , 0) template<type-parameter-0-0><Typedef>#signature/e1 fail=sema_no_member at=41:84
-keys  key=deduce:self_id(int) -> decltype(dv<type-parameter-0-0 &>().~Self::template W<int>() , 0) template<type-parameter-0-0><Typedef>#signature/e1 place=spec:expr@57:39 in=none<Typedef>@55:35
-keys  key=deduce:self_id(int) -> decltype(dv<type-parameter-0-0 &>().~Self::template W<int>() , 0) template<type-parameter-0-0><Typedef>#signature/e1 discarded-only=candidate:self_id(int) -> decltype(dv<type-parameter-0-0 &>().~Self::template W<int>() , 0) template<type-parameter-0-0>@41:25 for=spec:expr@57:39 in=none<Typedef>@55:35@57:39
+keys  key=deduce:self_id(int) -> decltype(dv<type-parameter-0-0 &>().~Self::template W<int>() , 0) template<type-parameter-0-0><Typedef>#signature/e1 place=spec:expr@61:39 in=none<Typedef>@59:35
+keys  key=deduce:self_id(int) -> decltype(dv<type-parameter-0-0 &>().~Self::template W<int>() , 0) template<type-parameter-0-0><Typedef>#signature/e1 discarded-only=candidate:self_id(int) -> decltype(dv<type-parameter-0-0 &>().~Self::template W<int>() , 0) template<type-parameter-0-0>@41:25 for=spec:expr@61:39 in=none<Typedef>@59:35@61:39
 keys  key=deduce:self_id(int) -> decltype(dv<type-parameter-0-0 &>().~Self::template W<int>() , 0) template<type-parameter-0-0><Using>#signature/e1 rows=3 unaccounted=0 failed cert=1
 keys  key=deduce:self_id(int) -> decltype(dv<type-parameter-0-0 &>().~Self::template W<int>() , 0) template<type-parameter-0-0><Using>#signature/e1 fail=sema_no_member at=41:84
-keys  key=deduce:self_id(int) -> decltype(dv<type-parameter-0-0 &>().~Self::template W<int>() , 0) template<type-parameter-0-0><Using>#signature/e1 place=spec:expr@57:39 in=none<Using>@55:35
-keys  key=deduce:self_id(int) -> decltype(dv<type-parameter-0-0 &>().~Self::template W<int>() , 0) template<type-parameter-0-0><Using>#signature/e1 discarded-only=candidate:self_id(int) -> decltype(dv<type-parameter-0-0 &>().~Self::template W<int>() , 0) template<type-parameter-0-0>@41:25 for=spec:expr@57:39 in=none<Using>@55:35@57:39
+keys  key=deduce:self_id(int) -> decltype(dv<type-parameter-0-0 &>().~Self::template W<int>() , 0) template<type-parameter-0-0><Using>#signature/e1 place=spec:expr@61:39 in=none<Using>@59:35
+keys  key=deduce:self_id(int) -> decltype(dv<type-parameter-0-0 &>().~Self::template W<int>() , 0) template<type-parameter-0-0><Using>#signature/e1 discarded-only=candidate:self_id(int) -> decltype(dv<type-parameter-0-0 &>().~Self::template W<int>() , 0) template<type-parameter-0-0>@41:25 for=spec:expr@61:39 in=none<Using>@59:35@61:39
 keys  key=deduce:self_member(int) -> decltype(dv<type-parameter-0-0 &>().Self::B::f() , 0) template<type-parameter-0-0><Ambiguous>#signature/e1 rows=2 unaccounted=0 failed cert=1
 keys  key=deduce:self_member(int) -> decltype(dv<type-parameter-0-0 &>().Self::B::f() , 0) template<type-parameter-0-0><Ambiguous>#signature/e1 fail=sema_ambiguous_member_types at=48:64
-keys  key=deduce:self_member(int) -> decltype(dv<type-parameter-0-0 &>().Self::B::f() , 0) template<type-parameter-0-0><Ambiguous>#signature/e1 place=spec:expr@58:41 in=none<Ambiguous>@55:35
-keys  key=deduce:self_member(int) -> decltype(dv<type-parameter-0-0 &>().Self::B::f() , 0) template<type-parameter-0-0><Ambiguous>#signature/e1 discarded-only=candidate:self_member(int) -> decltype(dv<type-parameter-0-0 &>().Self::B::f() , 0) template<type-parameter-0-0>@48:25 for=spec:expr@58:41 in=none<Ambiguous>@55:35@58:41
+keys  key=deduce:self_member(int) -> decltype(dv<type-parameter-0-0 &>().Self::B::f() , 0) template<type-parameter-0-0><Ambiguous>#signature/e1 place=spec:expr@62:41 in=none<Ambiguous>@59:35
+keys  key=deduce:self_member(int) -> decltype(dv<type-parameter-0-0 &>().Self::B::f() , 0) template<type-parameter-0-0><Ambiguous>#signature/e1 discarded-only=candidate:self_member(int) -> decltype(dv<type-parameter-0-0 &>().Self::B::f() , 0) template<type-parameter-0-0>@48:25 for=spec:expr@62:41 in=none<Ambiguous>@59:35@62:41
 keys  key=deduce:self_member(int) -> decltype(dv<type-parameter-0-0 &>().Self::B::f() , 0) template<type-parameter-0-0><One>#signature/e1 rows=3 unaccounted=0 failed cert=1
 keys  key=deduce:self_member(int) -> decltype(dv<type-parameter-0-0 &>().Self::B::f() , 0) template<type-parameter-0-0><One>#signature/e1 fail=sema_no_member at=48:70
-keys  key=deduce:self_member(int) -> decltype(dv<type-parameter-0-0 &>().Self::B::f() , 0) template<type-parameter-0-0><One>#signature/e1 place=spec:expr@58:41 in=none<One>@55:35
-keys  key=deduce:self_member(int) -> decltype(dv<type-parameter-0-0 &>().Self::B::f() , 0) template<type-parameter-0-0><One>#signature/e1 discarded-only=candidate:self_member(int) -> decltype(dv<type-parameter-0-0 &>().Self::B::f() , 0) template<type-parameter-0-0>@48:25 for=spec:expr@58:41 in=none<One>@55:35@58:41
+keys  key=deduce:self_member(int) -> decltype(dv<type-parameter-0-0 &>().Self::B::f() , 0) template<type-parameter-0-0><One>#signature/e1 place=spec:expr@62:41 in=none<One>@59:35
+keys  key=deduce:self_member(int) -> decltype(dv<type-parameter-0-0 &>().Self::B::f() , 0) template<type-parameter-0-0><One>#signature/e1 discarded-only=candidate:self_member(int) -> decltype(dv<type-parameter-0-0 &>().Self::B::f() , 0) template<type-parameter-0-0>@48:25 for=spec:expr@62:41 in=none<One>@59:35@62:41
 keys  key=deduce:self_member(int) -> decltype(dv<type-parameter-0-0 &>().Self::B::f() , 0) template<type-parameter-0-0><Own>#signature/e1 rows=3 unaccounted=0 failed cert=1
 keys  key=deduce:self_member(int) -> decltype(dv<type-parameter-0-0 &>().Self::B::f() , 0) template<type-parameter-0-0><Own>#signature/e1 fail=sema_no_member at=48:70
-keys  key=deduce:self_member(int) -> decltype(dv<type-parameter-0-0 &>().Self::B::f() , 0) template<type-parameter-0-0><Own>#signature/e1 place=spec:expr@58:41 in=none<Own>@55:35
-keys  key=deduce:self_member(int) -> decltype(dv<type-parameter-0-0 &>().Self::B::f() , 0) template<type-parameter-0-0><Own>#signature/e1 discarded-only=candidate:self_member(int) -> decltype(dv<type-parameter-0-0 &>().Self::B::f() , 0) template<type-parameter-0-0>@48:25 for=spec:expr@58:41 in=none<Own>@55:35@58:41
+keys  key=deduce:self_member(int) -> decltype(dv<type-parameter-0-0 &>().Self::B::f() , 0) template<type-parameter-0-0><Own>#signature/e1 place=spec:expr@62:41 in=none<Own>@59:35
+keys  key=deduce:self_member(int) -> decltype(dv<type-parameter-0-0 &>().Self::B::f() , 0) template<type-parameter-0-0><Own>#signature/e1 discarded-only=candidate:self_member(int) -> decltype(dv<type-parameter-0-0 &>().Self::B::f() , 0) template<type-parameter-0-0>@48:25 for=spec:expr@62:41 in=none<Own>@59:35@62:41
 keys  key=deduce:self_member(int) -> decltype(dv<type-parameter-0-0 &>().Self::B::f() , 0) template<type-parameter-0-0><Two>#signature/e1 rows=3 unaccounted=0 failed cert=1
 keys  key=deduce:self_member(int) -> decltype(dv<type-parameter-0-0 &>().Self::B::f() , 0) template<type-parameter-0-0><Two>#signature/e1 fail=sema_no_member at=48:70
-keys  key=deduce:self_member(int) -> decltype(dv<type-parameter-0-0 &>().Self::B::f() , 0) template<type-parameter-0-0><Two>#signature/e1 place=spec:expr@58:41 in=none<Two>@55:35
-keys  key=deduce:self_member(int) -> decltype(dv<type-parameter-0-0 &>().Self::B::f() , 0) template<type-parameter-0-0><Two>#signature/e1 discarded-only=candidate:self_member(int) -> decltype(dv<type-parameter-0-0 &>().Self::B::f() , 0) template<type-parameter-0-0>@48:25 for=spec:expr@58:41 in=none<Two>@55:35@58:41
+keys  key=deduce:self_member(int) -> decltype(dv<type-parameter-0-0 &>().Self::B::f() , 0) template<type-parameter-0-0><Two>#signature/e1 place=spec:expr@62:41 in=none<Two>@59:35
+keys  key=deduce:self_member(int) -> decltype(dv<type-parameter-0-0 &>().Self::B::f() , 0) template<type-parameter-0-0><Two>#signature/e1 discarded-only=candidate:self_member(int) -> decltype(dv<type-parameter-0-0 &>().Self::B::f() , 0) template<type-parameter-0-0>@48:25 for=spec:expr@62:41 in=none<Two>@59:35@62:41
 keys  key=deduce:self_member(int) -> decltype(dv<type-parameter-0-0 &>().Self::B::f() , 0) template<type-parameter-0-0><Typedef>#signature/e1 rows=3 unaccounted=0 failed cert=1
 keys  key=deduce:self_member(int) -> decltype(dv<type-parameter-0-0 &>().Self::B::f() , 0) template<type-parameter-0-0><Typedef>#signature/e1 fail=sema_no_member at=48:70
-keys  key=deduce:self_member(int) -> decltype(dv<type-parameter-0-0 &>().Self::B::f() , 0) template<type-parameter-0-0><Typedef>#signature/e1 place=spec:expr@58:41 in=none<Typedef>@55:35
-keys  key=deduce:self_member(int) -> decltype(dv<type-parameter-0-0 &>().Self::B::f() , 0) template<type-parameter-0-0><Typedef>#signature/e1 discarded-only=candidate:self_member(int) -> decltype(dv<type-parameter-0-0 &>().Self::B::f() , 0) template<type-parameter-0-0>@48:25 for=spec:expr@58:41 in=none<Typedef>@55:35@58:41
+keys  key=deduce:self_member(int) -> decltype(dv<type-parameter-0-0 &>().Self::B::f() , 0) template<type-parameter-0-0><Typedef>#signature/e1 place=spec:expr@62:41 in=none<Typedef>@59:35
+keys  key=deduce:self_member(int) -> decltype(dv<type-parameter-0-0 &>().Self::B::f() , 0) template<type-parameter-0-0><Typedef>#signature/e1 discarded-only=candidate:self_member(int) -> decltype(dv<type-parameter-0-0 &>().Self::B::f() , 0) template<type-parameter-0-0>@48:25 for=spec:expr@62:41 in=none<Typedef>@59:35@62:41
 keys  key=deduce:self_member(int) -> decltype(dv<type-parameter-0-0 &>().Self::B::f() , 0) template<type-parameter-0-0><Using>#signature/e1 rows=3 unaccounted=0 failed cert=1
 keys  key=deduce:self_member(int) -> decltype(dv<type-parameter-0-0 &>().Self::B::f() , 0) template<type-parameter-0-0><Using>#signature/e1 fail=sema_no_member at=48:70
-keys  key=deduce:self_member(int) -> decltype(dv<type-parameter-0-0 &>().Self::B::f() , 0) template<type-parameter-0-0><Using>#signature/e1 place=spec:expr@58:41 in=none<Using>@55:35
-keys  key=deduce:self_member(int) -> decltype(dv<type-parameter-0-0 &>().Self::B::f() , 0) template<type-parameter-0-0><Using>#signature/e1 discarded-only=candidate:self_member(int) -> decltype(dv<type-parameter-0-0 &>().Self::B::f() , 0) template<type-parameter-0-0>@48:25 for=spec:expr@58:41 in=none<Using>@55:35@58:41
+keys  key=deduce:self_member(int) -> decltype(dv<type-parameter-0-0 &>().Self::B::f() , 0) template<type-parameter-0-0><Using>#signature/e1 place=spec:expr@62:41 in=none<Using>@59:35
+keys  key=deduce:self_member(int) -> decltype(dv<type-parameter-0-0 &>().Self::B::f() , 0) template<type-parameter-0-0><Using>#signature/e1 discarded-only=candidate:self_member(int) -> decltype(dv<type-parameter-0-0 &>().Self::B::f() , 0) template<type-parameter-0-0>@48:25 for=spec:expr@62:41 in=none<Using>@59:35@62:41
 keys  key=deduce:self_middle(int) -> decltype(dv<type-parameter-0-0 &>().~Self::M::B() , 0) template<type-parameter-0-0><Ambiguous>#signature/e1 rows=2 unaccounted=0 failed cert=1
 keys  key=deduce:self_middle(int) -> decltype(dv<type-parameter-0-0 &>().~Self::M::B() , 0) template<type-parameter-0-0><Ambiguous>#signature/e1 fail=sema_ambiguous_member_types at=43:64
-keys  key=deduce:self_middle(int) -> decltype(dv<type-parameter-0-0 &>().~Self::M::B() , 0) template<type-parameter-0-0><Ambiguous>#signature/e1 place=spec:expr@57:69 in=none<Ambiguous>@55:35
-keys  key=deduce:self_middle(int) -> decltype(dv<type-parameter-0-0 &>().~Self::M::B() , 0) template<type-parameter-0-0><Ambiguous>#signature/e1 discarded-only=candidate:self_middle(int) -> decltype(dv<type-parameter-0-0 &>().~Self::M::B() , 0) template<type-parameter-0-0>@43:25 for=spec:expr@57:69 in=none<Ambiguous>@55:35@57:69
+keys  key=deduce:self_middle(int) -> decltype(dv<type-parameter-0-0 &>().~Self::M::B() , 0) template<type-parameter-0-0><Ambiguous>#signature/e1 place=spec:expr@61:69 in=none<Ambiguous>@59:35
+keys  key=deduce:self_middle(int) -> decltype(dv<type-parameter-0-0 &>().~Self::M::B() , 0) template<type-parameter-0-0><Ambiguous>#signature/e1 discarded-only=candidate:self_middle(int) -> decltype(dv<type-parameter-0-0 &>().~Self::M::B() , 0) template<type-parameter-0-0>@43:25 for=spec:expr@61:69 in=none<Ambiguous>@59:35@61:69
 keys  key=deduce:self_middle(int) -> decltype(dv<type-parameter-0-0 &>().~Self::M::B() , 0) template<type-parameter-0-0><One>#signature/e1 rows=3 unaccounted=0 failed cert=1
 keys  key=deduce:self_middle(int) -> decltype(dv<type-parameter-0-0 &>().~Self::M::B() , 0) template<type-parameter-0-0><One>#signature/e1 fail=sema_no_member at=43:70
-keys  key=deduce:self_middle(int) -> decltype(dv<type-parameter-0-0 &>().~Self::M::B() , 0) template<type-parameter-0-0><One>#signature/e1 place=spec:expr@57:69 in=none<One>@55:35
-keys  key=deduce:self_middle(int) -> decltype(dv<type-parameter-0-0 &>().~Self::M::B() , 0) template<type-parameter-0-0><One>#signature/e1 discarded-only=candidate:self_middle(int) -> decltype(dv<type-parameter-0-0 &>().~Self::M::B() , 0) template<type-parameter-0-0>@43:25 for=spec:expr@57:69 in=none<One>@55:35@57:69
+keys  key=deduce:self_middle(int) -> decltype(dv<type-parameter-0-0 &>().~Self::M::B() , 0) template<type-parameter-0-0><One>#signature/e1 place=spec:expr@61:69 in=none<One>@59:35
+keys  key=deduce:self_middle(int) -> decltype(dv<type-parameter-0-0 &>().~Self::M::B() , 0) template<type-parameter-0-0><One>#signature/e1 discarded-only=candidate:self_middle(int) -> decltype(dv<type-parameter-0-0 &>().~Self::M::B() , 0) template<type-parameter-0-0>@43:25 for=spec:expr@61:69 in=none<One>@59:35@61:69
 keys  key=deduce:self_middle(int) -> decltype(dv<type-parameter-0-0 &>().~Self::M::B() , 0) template<type-parameter-0-0><Own>#signature/e1 rows=3 unaccounted=0 failed cert=1
 keys  key=deduce:self_middle(int) -> decltype(dv<type-parameter-0-0 &>().~Self::M::B() , 0) template<type-parameter-0-0><Own>#signature/e1 fail=sema_no_member at=43:70
-keys  key=deduce:self_middle(int) -> decltype(dv<type-parameter-0-0 &>().~Self::M::B() , 0) template<type-parameter-0-0><Own>#signature/e1 place=spec:expr@57:69 in=none<Own>@55:35
-keys  key=deduce:self_middle(int) -> decltype(dv<type-parameter-0-0 &>().~Self::M::B() , 0) template<type-parameter-0-0><Own>#signature/e1 discarded-only=candidate:self_middle(int) -> decltype(dv<type-parameter-0-0 &>().~Self::M::B() , 0) template<type-parameter-0-0>@43:25 for=spec:expr@57:69 in=none<Own>@55:35@57:69
+keys  key=deduce:self_middle(int) -> decltype(dv<type-parameter-0-0 &>().~Self::M::B() , 0) template<type-parameter-0-0><Own>#signature/e1 place=spec:expr@61:69 in=none<Own>@59:35
+keys  key=deduce:self_middle(int) -> decltype(dv<type-parameter-0-0 &>().~Self::M::B() , 0) template<type-parameter-0-0><Own>#signature/e1 discarded-only=candidate:self_middle(int) -> decltype(dv<type-parameter-0-0 &>().~Self::M::B() , 0) template<type-parameter-0-0>@43:25 for=spec:expr@61:69 in=none<Own>@59:35@61:69
 keys  key=deduce:self_middle(int) -> decltype(dv<type-parameter-0-0 &>().~Self::M::B() , 0) template<type-parameter-0-0><Two>#signature/e1 rows=3 unaccounted=0 failed cert=1
 keys  key=deduce:self_middle(int) -> decltype(dv<type-parameter-0-0 &>().~Self::M::B() , 0) template<type-parameter-0-0><Two>#signature/e1 fail=sema_no_member at=43:70
-keys  key=deduce:self_middle(int) -> decltype(dv<type-parameter-0-0 &>().~Self::M::B() , 0) template<type-parameter-0-0><Two>#signature/e1 place=spec:expr@57:69 in=none<Two>@55:35
-keys  key=deduce:self_middle(int) -> decltype(dv<type-parameter-0-0 &>().~Self::M::B() , 0) template<type-parameter-0-0><Two>#signature/e1 discarded-only=candidate:self_middle(int) -> decltype(dv<type-parameter-0-0 &>().~Self::M::B() , 0) template<type-parameter-0-0>@43:25 for=spec:expr@57:69 in=none<Two>@55:35@57:69
+keys  key=deduce:self_middle(int) -> decltype(dv<type-parameter-0-0 &>().~Self::M::B() , 0) template<type-parameter-0-0><Two>#signature/e1 place=spec:expr@61:69 in=none<Two>@59:35
+keys  key=deduce:self_middle(int) -> decltype(dv<type-parameter-0-0 &>().~Self::M::B() , 0) template<type-parameter-0-0><Two>#signature/e1 discarded-only=candidate:self_middle(int) -> decltype(dv<type-parameter-0-0 &>().~Self::M::B() , 0) template<type-parameter-0-0>@43:25 for=spec:expr@61:69 in=none<Two>@59:35@61:69
 keys  key=deduce:self_middle(int) -> decltype(dv<type-parameter-0-0 &>().~Self::M::B() , 0) template<type-parameter-0-0><Typedef>#signature/e1 rows=3 unaccounted=0 failed cert=1
 keys  key=deduce:self_middle(int) -> decltype(dv<type-parameter-0-0 &>().~Self::M::B() , 0) template<type-parameter-0-0><Typedef>#signature/e1 fail=sema_no_member at=43:70
-keys  key=deduce:self_middle(int) -> decltype(dv<type-parameter-0-0 &>().~Self::M::B() , 0) template<type-parameter-0-0><Typedef>#signature/e1 place=spec:expr@57:69 in=none<Typedef>@55:35
-keys  key=deduce:self_middle(int) -> decltype(dv<type-parameter-0-0 &>().~Self::M::B() , 0) template<type-parameter-0-0><Typedef>#signature/e1 discarded-only=candidate:self_middle(int) -> decltype(dv<type-parameter-0-0 &>().~Self::M::B() , 0) template<type-parameter-0-0>@43:25 for=spec:expr@57:69 in=none<Typedef>@55:35@57:69
+keys  key=deduce:self_middle(int) -> decltype(dv<type-parameter-0-0 &>().~Self::M::B() , 0) template<type-parameter-0-0><Typedef>#signature/e1 place=spec:expr@61:69 in=none<Typedef>@59:35
+keys  key=deduce:self_middle(int) -> decltype(dv<type-parameter-0-0 &>().~Self::M::B() , 0) template<type-parameter-0-0><Typedef>#signature/e1 discarded-only=candidate:self_middle(int) -> decltype(dv<type-parameter-0-0 &>().~Self::M::B() , 0) template<type-parameter-0-0>@43:25 for=spec:expr@61:69 in=none<Typedef>@59:35@61:69
 keys  key=deduce:self_middle(int) -> decltype(dv<type-parameter-0-0 &>().~Self::M::B() , 0) template<type-parameter-0-0><Using>#signature/e1 rows=3 unaccounted=0 failed cert=1
 keys  key=deduce:self_middle(int) -> decltype(dv<type-parameter-0-0 &>().~Self::M::B() , 0) template<type-parameter-0-0><Using>#signature/e1 fail=sema_no_member at=43:70
-keys  key=deduce:self_middle(int) -> decltype(dv<type-parameter-0-0 &>().~Self::M::B() , 0) template<type-parameter-0-0><Using>#signature/e1 place=spec:expr@57:69 in=none<Using>@55:35
-keys  key=deduce:self_middle(int) -> decltype(dv<type-parameter-0-0 &>().~Self::M::B() , 0) template<type-parameter-0-0><Using>#signature/e1 discarded-only=candidate:self_middle(int) -> decltype(dv<type-parameter-0-0 &>().~Self::M::B() , 0) template<type-parameter-0-0>@43:25 for=spec:expr@57:69 in=none<Using>@55:35@57:69
+keys  key=deduce:self_middle(int) -> decltype(dv<type-parameter-0-0 &>().~Self::M::B() , 0) template<type-parameter-0-0><Using>#signature/e1 place=spec:expr@61:69 in=none<Using>@59:35
+keys  key=deduce:self_middle(int) -> decltype(dv<type-parameter-0-0 &>().~Self::M::B() , 0) template<type-parameter-0-0><Using>#signature/e1 discarded-only=candidate:self_middle(int) -> decltype(dv<type-parameter-0-0 &>().~Self::M::B() , 0) template<type-parameter-0-0>@43:25 for=spec:expr@61:69 in=none<Using>@59:35@61:69
 keys  key=deduce:type(int) -> decltype(typename type-parameter-0-0::N::B() , 0) template<type-parameter-0-0><Ambiguous>#signature/e1 rows=1 unaccounted=0 failed cert=1
 keys  key=deduce:type(int) -> decltype(typename type-parameter-0-0::N::B() , 0) template<type-parameter-0-0><Ambiguous>#signature/e1 fail=sema_ambiguous_member_types at=50:59
-keys  key=deduce:type(int) -> decltype(typename type-parameter-0-0::N::B() , 0) template<type-parameter-0-0><Ambiguous>#signature/e1 place=spec:expr@58:75 in=none<Ambiguous>@55:35
-keys  key=deduce:type(int) -> decltype(typename type-parameter-0-0::N::B() , 0) template<type-parameter-0-0><Ambiguous>#signature/e1 discarded-only=candidate:type(int) -> decltype(typename type-parameter-0-0::N::B() , 0) template<type-parameter-0-0>@50:25 for=spec:expr@58:75 in=none<Ambiguous>@55:35@58:75
+keys  key=deduce:type(int) -> decltype(typename type-parameter-0-0::N::B() , 0) template<type-parameter-0-0><Ambiguous>#signature/e1 place=spec:expr@62:75 in=none<Ambiguous>@59:35
+keys  key=deduce:type(int) -> decltype(typename type-parameter-0-0::N::B() , 0) template<type-parameter-0-0><Ambiguous>#signature/e1 discarded-only=candidate:type(int) -> decltype(typename type-parameter-0-0::N::B() , 0) template<type-parameter-0-0>@50:25 for=spec:expr@62:75 in=none<Ambiguous>@59:35@62:75
 keys  key=deduce:type(int) -> decltype(typename type-parameter-0-0::N::B() , 0) template<type-parameter-0-0><One>#signature/e1 rows=2 unaccounted=0 failed cert=1
 keys  key=deduce:type(int) -> decltype(typename type-parameter-0-0::N::B() , 0) template<type-parameter-0-0><One>#signature/e1 fail=sema_typename_nested_not_found at=50:62
-keys  key=deduce:type(int) -> decltype(typename type-parameter-0-0::N::B() , 0) template<type-parameter-0-0><One>#signature/e1 place=spec:expr@58:75 in=none<One>@55:35
-keys  key=deduce:type(int) -> decltype(typename type-parameter-0-0::N::B() , 0) template<type-parameter-0-0><One>#signature/e1 discarded-only=candidate:type(int) -> decltype(typename type-parameter-0-0::N::B() , 0) template<type-parameter-0-0>@50:25 for=spec:expr@58:75 in=none<One>@55:35@58:75
+keys  key=deduce:type(int) -> decltype(typename type-parameter-0-0::N::B() , 0) template<type-parameter-0-0><One>#signature/e1 place=spec:expr@62:75 in=none<One>@59:35
+keys  key=deduce:type(int) -> decltype(typename type-parameter-0-0::N::B() , 0) template<type-parameter-0-0><One>#signature/e1 discarded-only=candidate:type(int) -> decltype(typename type-parameter-0-0::N::B() , 0) template<type-parameter-0-0>@50:25 for=spec:expr@62:75 in=none<One>@59:35@62:75
 keys  key=deduce:type(int) -> decltype(typename type-parameter-0-0::N::B() , 0) template<type-parameter-0-0><Own>#signature/e1 rows=2 unaccounted=0 failed cert=1
 keys  key=deduce:type(int) -> decltype(typename type-parameter-0-0::N::B() , 0) template<type-parameter-0-0><Own>#signature/e1 fail=sema_typename_nested_not_found at=50:62
-keys  key=deduce:type(int) -> decltype(typename type-parameter-0-0::N::B() , 0) template<type-parameter-0-0><Own>#signature/e1 place=spec:expr@58:75 in=none<Own>@55:35
-keys  key=deduce:type(int) -> decltype(typename type-parameter-0-0::N::B() , 0) template<type-parameter-0-0><Own>#signature/e1 discarded-only=candidate:type(int) -> decltype(typename type-parameter-0-0::N::B() , 0) template<type-parameter-0-0>@50:25 for=spec:expr@58:75 in=none<Own>@55:35@58:75
+keys  key=deduce:type(int) -> decltype(typename type-parameter-0-0::N::B() , 0) template<type-parameter-0-0><Own>#signature/e1 place=spec:expr@62:75 in=none<Own>@59:35
+keys  key=deduce:type(int) -> decltype(typename type-parameter-0-0::N::B() , 0) template<type-parameter-0-0><Own>#signature/e1 discarded-only=candidate:type(int) -> decltype(typename type-parameter-0-0::N::B() , 0) template<type-parameter-0-0>@50:25 for=spec:expr@62:75 in=none<Own>@59:35@62:75
 keys  key=deduce:type(int) -> decltype(typename type-parameter-0-0::N::B() , 0) template<type-parameter-0-0><Two>#signature/e1 rows=2 unaccounted=0 failed cert=1
 keys  key=deduce:type(int) -> decltype(typename type-parameter-0-0::N::B() , 0) template<type-parameter-0-0><Two>#signature/e1 fail=sema_typename_nested_not_found at=50:62
-keys  key=deduce:type(int) -> decltype(typename type-parameter-0-0::N::B() , 0) template<type-parameter-0-0><Two>#signature/e1 place=spec:expr@58:75 in=none<Two>@55:35
-keys  key=deduce:type(int) -> decltype(typename type-parameter-0-0::N::B() , 0) template<type-parameter-0-0><Two>#signature/e1 discarded-only=candidate:type(int) -> decltype(typename type-parameter-0-0::N::B() , 0) template<type-parameter-0-0>@50:25 for=spec:expr@58:75 in=none<Two>@55:35@58:75
+keys  key=deduce:type(int) -> decltype(typename type-parameter-0-0::N::B() , 0) template<type-parameter-0-0><Two>#signature/e1 place=spec:expr@62:75 in=none<Two>@59:35
+keys  key=deduce:type(int) -> decltype(typename type-parameter-0-0::N::B() , 0) template<type-parameter-0-0><Two>#signature/e1 discarded-only=candidate:type(int) -> decltype(typename type-parameter-0-0::N::B() , 0) template<type-parameter-0-0>@50:25 for=spec:expr@62:75 in=none<Two>@59:35@62:75
 keys  key=deduce:type(int) -> decltype(typename type-parameter-0-0::N::B() , 0) template<type-parameter-0-0><Typedef>#signature/e1 rows=2 unaccounted=0 failed cert=1
 keys  key=deduce:type(int) -> decltype(typename type-parameter-0-0::N::B() , 0) template<type-parameter-0-0><Typedef>#signature/e1 fail=sema_typename_nested_not_found at=50:62
-keys  key=deduce:type(int) -> decltype(typename type-parameter-0-0::N::B() , 0) template<type-parameter-0-0><Typedef>#signature/e1 place=spec:expr@58:75 in=none<Typedef>@55:35
-keys  key=deduce:type(int) -> decltype(typename type-parameter-0-0::N::B() , 0) template<type-parameter-0-0><Typedef>#signature/e1 discarded-only=candidate:type(int) -> decltype(typename type-parameter-0-0::N::B() , 0) template<type-parameter-0-0>@50:25 for=spec:expr@58:75 in=none<Typedef>@55:35@58:75
+keys  key=deduce:type(int) -> decltype(typename type-parameter-0-0::N::B() , 0) template<type-parameter-0-0><Typedef>#signature/e1 place=spec:expr@62:75 in=none<Typedef>@59:35
+keys  key=deduce:type(int) -> decltype(typename type-parameter-0-0::N::B() , 0) template<type-parameter-0-0><Typedef>#signature/e1 discarded-only=candidate:type(int) -> decltype(typename type-parameter-0-0::N::B() , 0) template<type-parameter-0-0>@50:25 for=spec:expr@62:75 in=none<Typedef>@59:35@62:75
 keys  key=deduce:type(int) -> decltype(typename type-parameter-0-0::N::B() , 0) template<type-parameter-0-0><Using>#signature/e1 rows=2 unaccounted=0 failed cert=1
 keys  key=deduce:type(int) -> decltype(typename type-parameter-0-0::N::B() , 0) template<type-parameter-0-0><Using>#signature/e1 fail=sema_typename_nested_not_found at=50:62
-keys  key=deduce:type(int) -> decltype(typename type-parameter-0-0::N::B() , 0) template<type-parameter-0-0><Using>#signature/e1 place=spec:expr@58:75 in=none<Using>@55:35
-keys  key=deduce:type(int) -> decltype(typename type-parameter-0-0::N::B() , 0) template<type-parameter-0-0><Using>#signature/e1 discarded-only=candidate:type(int) -> decltype(typename type-parameter-0-0::N::B() , 0) template<type-parameter-0-0>@50:25 for=spec:expr@58:75 in=none<Using>@55:35@58:75
-keys  key=sat:Id@53:28<Ambiguous> rows=2 unaccounted=0 unsatisfied cert=1
-keys  key=sat:Id@53:28<Ambiguous> made=spec:53:42-53:44 expr 'dv' -> dv<Ambiguous &>@11:22 found=dv@11:22 spec=Id@53:28 adl-ns= routes=ord(::->dv@11:22)
-keys  key=sat:Id@53:28<Ambiguous> place=unplaced reason=unswept:spec-replay
-keys  key=sat:Id@53:28<Ambiguous> root[0]=failed
-keys  key=sat:Id@53:28<One> rows=3 unaccounted=0 unsatisfied cert=1
-keys  key=sat:Id@53:28<One> made=spec:53:42-53:44 expr 'dv' -> dv<One &>@11:22 found=dv@11:22 spec=Id@53:28 adl-ns= routes=ord(::->dv@11:22)
-keys  key=sat:Id@53:28<One> place=unplaced reason=unswept:spec-replay
-keys  key=sat:Id@53:28<One> root[0]=failed
-keys  key=sat:Id@53:28<Own> rows=3 unaccounted=0 unsatisfied cert=1
-keys  key=sat:Id@53:28<Own> made=spec:53:42-53:44 expr 'dv' -> dv<Own &>@11:22 found=dv@11:22 spec=Id@53:28 adl-ns= routes=ord(::->dv@11:22)
-keys  key=sat:Id@53:28<Own> place=unplaced reason=unswept:spec-replay
-keys  key=sat:Id@53:28<Own> root[0]=failed
-keys  key=sat:Id@53:28<Two> rows=3 unaccounted=0 unsatisfied cert=1
-keys  key=sat:Id@53:28<Two> made=spec:53:42-53:44 expr 'dv' -> dv<Two &>@11:22 found=dv@11:22 spec=Id@53:28 adl-ns= routes=ord(::->dv@11:22)
-keys  key=sat:Id@53:28<Two> place=unplaced reason=unswept:spec-replay
-keys  key=sat:Id@53:28<Two> root[0]=failed
-keys  key=sat:Id@53:28<Typedef> rows=3 unaccounted=0 unsatisfied cert=1
-keys  key=sat:Id@53:28<Typedef> made=spec:53:42-53:44 expr 'dv' -> dv<Typedef &>@11:22 found=dv@11:22 spec=Id@53:28 adl-ns= routes=ord(::->dv@11:22)
-keys  key=sat:Id@53:28<Typedef> place=unplaced reason=unswept:spec-replay
-keys  key=sat:Id@53:28<Typedef> root[0]=failed
-keys  key=sat:Id@53:28<Using> rows=3 unaccounted=0 unsatisfied cert=1
-keys  key=sat:Id@53:28<Using> made=spec:53:42-53:44 expr 'dv' -> dv<Using &>@11:22 found=dv@11:22 spec=Id@53:28 adl-ns= routes=ord(::->dv@11:22)
-keys  key=sat:Id@53:28<Using> place=unplaced reason=unswept:spec-replay
-keys  key=sat:Id@53:28<Using> root[0]=failed
-keys  key=sat:Last@52:28<Ambiguous> rows=2 unaccounted=0 unsatisfied cert=1
-keys  key=sat:Last@52:28<Ambiguous> made=spec:52:44-52:46 expr 'dv' -> dv<Ambiguous &>@11:22 found=dv@11:22 spec=Last@52:28 adl-ns= routes=ord(::->dv@11:22)
-keys  key=sat:Last@52:28<Ambiguous> place=unplaced reason=unswept:spec-replay
-keys  key=sat:Last@52:28<Ambiguous> root[0]=failed
-keys  key=sat:Last@52:28<One> rows=3 unaccounted=0 unsatisfied cert=1
-keys  key=sat:Last@52:28<One> made=spec:52:44-52:46 expr 'dv' -> dv<One &>@11:22 found=dv@11:22 spec=Last@52:28 adl-ns= routes=ord(::->dv@11:22)
-keys  key=sat:Last@52:28<One> place=unplaced reason=unswept:spec-replay
-keys  key=sat:Last@52:28<One> root[0]=failed
-keys  key=sat:Last@52:28<Own> rows=3 unaccounted=0 unsatisfied cert=1
-keys  key=sat:Last@52:28<Own> made=spec:52:44-52:46 expr 'dv' -> dv<Own &>@11:22 found=dv@11:22 spec=Last@52:28 adl-ns= routes=ord(::->dv@11:22)
-keys  key=sat:Last@52:28<Own> place=unplaced reason=unswept:spec-replay
-keys  key=sat:Last@52:28<Own> root[0]=failed
-keys  key=sat:Last@52:28<Two> rows=3 unaccounted=0 unsatisfied cert=1
-keys  key=sat:Last@52:28<Two> made=spec:52:44-52:46 expr 'dv' -> dv<Two &>@11:22 found=dv@11:22 spec=Last@52:28 adl-ns= routes=ord(::->dv@11:22)
-keys  key=sat:Last@52:28<Two> place=unplaced reason=unswept:spec-replay
-keys  key=sat:Last@52:28<Two> root[0]=failed
-keys  key=sat:Last@52:28<Typedef> rows=3 unaccounted=0 unsatisfied cert=1
-keys  key=sat:Last@52:28<Typedef> made=spec:52:44-52:46 expr 'dv' -> dv<Typedef &>@11:22 found=dv@11:22 spec=Last@52:28 adl-ns= routes=ord(::->dv@11:22)
-keys  key=sat:Last@52:28<Typedef> place=unplaced reason=unswept:spec-replay
-keys  key=sat:Last@52:28<Typedef> root[0]=failed
-keys  key=sat:Last@52:28<Using> rows=3 unaccounted=0 unsatisfied cert=1
-keys  key=sat:Last@52:28<Using> made=spec:52:44-52:46 expr 'dv' -> dv<Using &>@11:22 found=dv@11:22 spec=Last@52:28 adl-ns= routes=ord(::->dv@11:22)
-keys  key=sat:Last@52:28<Using> place=unplaced reason=unswept:spec-replay
-keys  key=sat:Last@52:28<Using> root[0]=failed
-token-less  56:27  builtin-conversion -> (builtin) in=none@55:35 how=builtin
-token-less  56:52  builtin-conversion -> (builtin) in=none@55:35 how=builtin
-token-less  56:81  builtin-conversion -> (builtin) in=none@55:35 how=builtin
-token-less  57:27  builtin-conversion -> (builtin) in=none@55:35 how=builtin
-token-less  57:57  builtin-conversion -> (builtin) in=none@55:35 how=builtin
-token-less  57:91  builtin-conversion -> (builtin) in=none@55:35 how=builtin
-token-less  58:29  builtin-conversion -> (builtin) in=none@55:35 how=builtin
-token-less  58:63  builtin-conversion -> (builtin) in=none@55:35 how=builtin
-token-less  58:90  builtin-conversion -> (builtin) in=none@55:35 how=builtin
+keys  key=deduce:type(int) -> decltype(typename type-parameter-0-0::N::B() , 0) template<type-parameter-0-0><Using>#signature/e1 place=spec:expr@62:75 in=none<Using>@59:35
+keys  key=deduce:type(int) -> decltype(typename type-parameter-0-0::N::B() , 0) template<type-parameter-0-0><Using>#signature/e1 discarded-only=candidate:type(int) -> decltype(typename type-parameter-0-0::N::B() , 0) template<type-parameter-0-0>@50:25 for=spec:expr@62:75 in=none<Using>@59:35@62:75
+keys  key=partial:Part@53:27<Ambiguous, void> rows=2 unaccounted=2 failed cert=0
+keys  key=partial:Part@53:27<Ambiguous, void> fail=sema_ambiguous_member_types at=53:54
+keys  key=partial:Part@53:27<Ambiguous, void> place=spec-entry:nns@63:6 in=none<Ambiguous>@59:35
+keys  key=partial:Part@53:27<Ambiguous, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:Part@53:27<Ambiguous, void> root[0]=Ambiguous
+keys  key=partial:Part@53:27<Ambiguous, void> root[1]=failed
+keys  key=partial:Part@53:27<Ambiguous, void> unaccounted-silent=53:57 type 'M'
+keys  key=partial:Part@53:27<Ambiguous, void> unaccounted-silent=53:61 type 'B'
+keys  key=partial:Part@53:27<One, void> rows=3 unaccounted=0 failed cert=1
+keys  key=partial:Part@53:27<One, void> fail=sema_typename_nested_not_found at=53:57
+keys  key=partial:Part@53:27<One, void> not-reached=after-failure at=53:61
+keys  key=partial:Part@53:27<One, void> place=spec-entry:nns@63:6 in=none<One>@59:35
+keys  key=partial:Part@53:27<One, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:Part@53:27<One, void> root[0]=One
+keys  key=partial:Part@53:27<One, void> root[1]=failed
+keys  key=partial:Part@53:27<Own, void> rows=3 unaccounted=0 failed cert=1
+keys  key=partial:Part@53:27<Own, void> fail=sema_typename_nested_not_found at=53:57
+keys  key=partial:Part@53:27<Own, void> not-reached=after-failure at=53:61
+keys  key=partial:Part@53:27<Own, void> place=spec-entry:nns@63:6 in=none<Own>@59:35
+keys  key=partial:Part@53:27<Own, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:Part@53:27<Own, void> root[0]=Own
+keys  key=partial:Part@53:27<Own, void> root[1]=failed
+keys  key=partial:Part@53:27<Two, void> rows=3 unaccounted=0 failed cert=1
+keys  key=partial:Part@53:27<Two, void> fail=sema_typename_nested_not_found at=53:57
+keys  key=partial:Part@53:27<Two, void> not-reached=after-failure at=53:61
+keys  key=partial:Part@53:27<Two, void> place=spec-entry:nns@63:6 in=none<Two>@59:35
+keys  key=partial:Part@53:27<Two, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:Part@53:27<Two, void> root[0]=Two
+keys  key=partial:Part@53:27<Two, void> root[1]=failed
+keys  key=partial:Part@53:27<Typedef, void> rows=3 unaccounted=0 failed cert=1
+keys  key=partial:Part@53:27<Typedef, void> fail=sema_typename_nested_not_found at=53:57
+keys  key=partial:Part@53:27<Typedef, void> not-reached=after-failure at=53:61
+keys  key=partial:Part@53:27<Typedef, void> place=spec-entry:nns@63:6 in=none<Typedef>@59:35
+keys  key=partial:Part@53:27<Typedef, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:Part@53:27<Typedef, void> root[0]=Typedef
+keys  key=partial:Part@53:27<Typedef, void> root[1]=failed
+keys  key=partial:Part@53:27<Using, void> rows=3 unaccounted=0 failed cert=1
+keys  key=partial:Part@53:27<Using, void> fail=sema_typename_nested_not_found at=53:57
+keys  key=partial:Part@53:27<Using, void> not-reached=after-failure at=53:61
+keys  key=partial:Part@53:27<Using, void> place=spec-entry:nns@63:6 in=none<Using>@59:35
+keys  key=partial:Part@53:27<Using, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:Part@53:27<Using, void> root[0]=Using
+keys  key=partial:Part@53:27<Using, void> root[1]=failed
+keys  key=partial:SelfPart@55:27<Ambiguous, void> rows=2 unaccounted=0 failed cert=1
+keys  key=partial:SelfPart@55:27<Ambiguous, void> fail=sema_ambiguous_member_types at=55:59
+keys  key=partial:SelfPart@55:27<Ambiguous, void> not-reached=after-failure at=55:65
+keys  key=partial:SelfPart@55:27<Ambiguous, void> not-reached=after-failure at=55:69
+keys  key=partial:SelfPart@55:27<Ambiguous, void> not-reached=after-failure at=55:57
+keys  key=partial:SelfPart@55:27<Ambiguous, void> place=spec-entry:nns@63:21 in=none<Ambiguous>@59:35
+keys  key=partial:SelfPart@55:27<Ambiguous, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:SelfPart@55:27<Ambiguous, void> root[0]=Ambiguous
+keys  key=partial:SelfPart@55:27<Ambiguous, void> root[1]=failed
+keys  key=partial:SelfPart@55:27<One, void> rows=3 unaccounted=0 failed cert=1
+keys  key=partial:SelfPart@55:27<One, void> fail=sema_typename_nested_not_found at=55:65
+keys  key=partial:SelfPart@55:27<One, void> not-reached=after-failure at=55:69
+keys  key=partial:SelfPart@55:27<One, void> not-reached=after-failure at=55:57
+keys  key=partial:SelfPart@55:27<One, void> place=spec-entry:nns@63:21 in=none<One>@59:35
+keys  key=partial:SelfPart@55:27<One, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:SelfPart@55:27<One, void> root[0]=One
+keys  key=partial:SelfPart@55:27<One, void> root[1]=failed
+keys  key=partial:SelfPart@55:27<Own, void> rows=3 unaccounted=0 failed cert=1
+keys  key=partial:SelfPart@55:27<Own, void> fail=sema_typename_nested_not_found at=55:65
+keys  key=partial:SelfPart@55:27<Own, void> not-reached=after-failure at=55:69
+keys  key=partial:SelfPart@55:27<Own, void> not-reached=after-failure at=55:57
+keys  key=partial:SelfPart@55:27<Own, void> place=spec-entry:nns@63:21 in=none<Own>@59:35
+keys  key=partial:SelfPart@55:27<Own, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:SelfPart@55:27<Own, void> root[0]=Own
+keys  key=partial:SelfPart@55:27<Own, void> root[1]=failed
+keys  key=partial:SelfPart@55:27<Two, void> rows=3 unaccounted=0 failed cert=1
+keys  key=partial:SelfPart@55:27<Two, void> fail=sema_typename_nested_not_found at=55:65
+keys  key=partial:SelfPart@55:27<Two, void> not-reached=after-failure at=55:69
+keys  key=partial:SelfPart@55:27<Two, void> not-reached=after-failure at=55:57
+keys  key=partial:SelfPart@55:27<Two, void> place=spec-entry:nns@63:21 in=none<Two>@59:35
+keys  key=partial:SelfPart@55:27<Two, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:SelfPart@55:27<Two, void> root[0]=Two
+keys  key=partial:SelfPart@55:27<Two, void> root[1]=failed
+keys  key=partial:SelfPart@55:27<Typedef, void> rows=3 unaccounted=0 failed cert=1
+keys  key=partial:SelfPart@55:27<Typedef, void> fail=sema_typename_nested_not_found at=55:65
+keys  key=partial:SelfPart@55:27<Typedef, void> not-reached=after-failure at=55:69
+keys  key=partial:SelfPart@55:27<Typedef, void> not-reached=after-failure at=55:57
+keys  key=partial:SelfPart@55:27<Typedef, void> place=spec-entry:nns@63:21 in=none<Typedef>@59:35
+keys  key=partial:SelfPart@55:27<Typedef, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:SelfPart@55:27<Typedef, void> root[0]=Typedef
+keys  key=partial:SelfPart@55:27<Typedef, void> root[1]=failed
+keys  key=partial:SelfPart@55:27<Using, void> rows=3 unaccounted=0 failed cert=1
+keys  key=partial:SelfPart@55:27<Using, void> fail=sema_typename_nested_not_found at=55:65
+keys  key=partial:SelfPart@55:27<Using, void> not-reached=after-failure at=55:69
+keys  key=partial:SelfPart@55:27<Using, void> not-reached=after-failure at=55:57
+keys  key=partial:SelfPart@55:27<Using, void> place=spec-entry:nns@63:21 in=none<Using>@59:35
+keys  key=partial:SelfPart@55:27<Using, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:SelfPart@55:27<Using, void> root[0]=Using
+keys  key=partial:SelfPart@55:27<Using, void> root[1]=failed
+keys  key=sat:Id@57:28<Ambiguous> rows=2 unaccounted=0 unsatisfied cert=1
+keys  key=sat:Id@57:28<Ambiguous> made=spec:57:42-57:44 expr 'dv' -> dv<Ambiguous &>@11:22 found=dv@11:22 spec=Id@57:28 adl-ns= routes=ord(::->dv@11:22)
+keys  key=sat:Id@57:28<Ambiguous> place=unplaced reason=unswept:spec-replay
+keys  key=sat:Id@57:28<Ambiguous> root[0]=failed
+keys  key=sat:Id@57:28<One> rows=3 unaccounted=0 unsatisfied cert=1
+keys  key=sat:Id@57:28<One> made=spec:57:42-57:44 expr 'dv' -> dv<One &>@11:22 found=dv@11:22 spec=Id@57:28 adl-ns= routes=ord(::->dv@11:22)
+keys  key=sat:Id@57:28<One> place=unplaced reason=unswept:spec-replay
+keys  key=sat:Id@57:28<One> root[0]=failed
+keys  key=sat:Id@57:28<Own> rows=3 unaccounted=0 unsatisfied cert=1
+keys  key=sat:Id@57:28<Own> made=spec:57:42-57:44 expr 'dv' -> dv<Own &>@11:22 found=dv@11:22 spec=Id@57:28 adl-ns= routes=ord(::->dv@11:22)
+keys  key=sat:Id@57:28<Own> place=unplaced reason=unswept:spec-replay
+keys  key=sat:Id@57:28<Own> root[0]=failed
+keys  key=sat:Id@57:28<Two> rows=3 unaccounted=0 unsatisfied cert=1
+keys  key=sat:Id@57:28<Two> made=spec:57:42-57:44 expr 'dv' -> dv<Two &>@11:22 found=dv@11:22 spec=Id@57:28 adl-ns= routes=ord(::->dv@11:22)
+keys  key=sat:Id@57:28<Two> place=unplaced reason=unswept:spec-replay
+keys  key=sat:Id@57:28<Two> root[0]=failed
+keys  key=sat:Id@57:28<Typedef> rows=3 unaccounted=0 unsatisfied cert=1
+keys  key=sat:Id@57:28<Typedef> made=spec:57:42-57:44 expr 'dv' -> dv<Typedef &>@11:22 found=dv@11:22 spec=Id@57:28 adl-ns= routes=ord(::->dv@11:22)
+keys  key=sat:Id@57:28<Typedef> place=unplaced reason=unswept:spec-replay
+keys  key=sat:Id@57:28<Typedef> root[0]=failed
+keys  key=sat:Id@57:28<Using> rows=3 unaccounted=0 unsatisfied cert=1
+keys  key=sat:Id@57:28<Using> made=spec:57:42-57:44 expr 'dv' -> dv<Using &>@11:22 found=dv@11:22 spec=Id@57:28 adl-ns= routes=ord(::->dv@11:22)
+keys  key=sat:Id@57:28<Using> place=unplaced reason=unswept:spec-replay
+keys  key=sat:Id@57:28<Using> root[0]=failed
+keys  key=sat:Last@56:28<Ambiguous> rows=2 unaccounted=0 unsatisfied cert=1
+keys  key=sat:Last@56:28<Ambiguous> made=spec:56:44-56:46 expr 'dv' -> dv<Ambiguous &>@11:22 found=dv@11:22 spec=Last@56:28 adl-ns= routes=ord(::->dv@11:22)
+keys  key=sat:Last@56:28<Ambiguous> place=unplaced reason=unswept:spec-replay
+keys  key=sat:Last@56:28<Ambiguous> root[0]=failed
+keys  key=sat:Last@56:28<One> rows=3 unaccounted=0 unsatisfied cert=1
+keys  key=sat:Last@56:28<One> made=spec:56:44-56:46 expr 'dv' -> dv<One &>@11:22 found=dv@11:22 spec=Last@56:28 adl-ns= routes=ord(::->dv@11:22)
+keys  key=sat:Last@56:28<One> place=unplaced reason=unswept:spec-replay
+keys  key=sat:Last@56:28<One> root[0]=failed
+keys  key=sat:Last@56:28<Own> rows=3 unaccounted=0 unsatisfied cert=1
+keys  key=sat:Last@56:28<Own> made=spec:56:44-56:46 expr 'dv' -> dv<Own &>@11:22 found=dv@11:22 spec=Last@56:28 adl-ns= routes=ord(::->dv@11:22)
+keys  key=sat:Last@56:28<Own> place=unplaced reason=unswept:spec-replay
+keys  key=sat:Last@56:28<Own> root[0]=failed
+keys  key=sat:Last@56:28<Two> rows=3 unaccounted=0 unsatisfied cert=1
+keys  key=sat:Last@56:28<Two> made=spec:56:44-56:46 expr 'dv' -> dv<Two &>@11:22 found=dv@11:22 spec=Last@56:28 adl-ns= routes=ord(::->dv@11:22)
+keys  key=sat:Last@56:28<Two> place=unplaced reason=unswept:spec-replay
+keys  key=sat:Last@56:28<Two> root[0]=failed
+keys  key=sat:Last@56:28<Typedef> rows=3 unaccounted=0 unsatisfied cert=1
+keys  key=sat:Last@56:28<Typedef> made=spec:56:44-56:46 expr 'dv' -> dv<Typedef &>@11:22 found=dv@11:22 spec=Last@56:28 adl-ns= routes=ord(::->dv@11:22)
+keys  key=sat:Last@56:28<Typedef> place=unplaced reason=unswept:spec-replay
+keys  key=sat:Last@56:28<Typedef> root[0]=failed
+keys  key=sat:Last@56:28<Using> rows=3 unaccounted=0 unsatisfied cert=1
+keys  key=sat:Last@56:28<Using> made=spec:56:44-56:46 expr 'dv' -> dv<Using &>@11:22 found=dv@11:22 spec=Last@56:28 adl-ns= routes=ord(::->dv@11:22)
+keys  key=sat:Last@56:28<Using> place=unplaced reason=unswept:spec-replay
+keys  key=sat:Last@56:28<Using> root[0]=failed
+token-less  60:27  builtin-conversion -> (builtin) in=none@59:35 how=builtin
+token-less  60:52  builtin-conversion -> (builtin) in=none@59:35 how=builtin
+token-less  60:81  builtin-conversion -> (builtin) in=none@59:35 how=builtin
+token-less  61:27  builtin-conversion -> (builtin) in=none@59:35 how=builtin
+token-less  61:57  builtin-conversion -> (builtin) in=none@59:35 how=builtin
+token-less  61:91  builtin-conversion -> (builtin) in=none@59:35 how=builtin
+token-less  62:29  builtin-conversion -> (builtin) in=none@59:35 how=builtin
+token-less  62:63  builtin-conversion -> (builtin) in=none@59:35 how=builtin
+token-less  62:90  builtin-conversion -> (builtin) in=none@59:35 how=builtin
