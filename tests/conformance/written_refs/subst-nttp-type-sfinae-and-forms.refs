@@ -269,12 +269,13 @@ keys  key=partial:ProbePartial@41:8<Bad, void> place=written:nns@45:15
 keys  key=partial:ProbePartial@41:8<Bad, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:ProbePartial@41:8<Bad, void> root[0]=Bad
 keys  key=partial:ProbePartial@41:8<Bad, void> root[1]=failed
-keys  key=partial:ProbePartial@41:8<n1::A, void> rows=0 unaccounted=0 cert=1
+keys  key=partial:ProbePartial@41:8<n1::A, void> rows=0 unaccounted=1 cert=0
 keys  key=partial:ProbePartial@41:8<n1::A, void> delegation=nttp-type:NT@30:8<n1::A>#1
 keys  key=partial:ProbePartial@41:8<n1::A, void> place=written:nns@44:15
 keys  key=partial:ProbePartial@41:8<n1::A, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:ProbePartial@41:8<n1::A, void> root[0]=n1::A
 keys  key=partial:ProbePartial@41:8<n1::A, void> root[1]=decltype((void)sizeof(NT<A, 0>))
+keys  key=partial:ProbePartial@41:8<n1::A, void> unaccounted-misses=1
 keys  key=sat:DepConstrainedAuto@114:8<n1::A, 'a'> rows=2 unaccounted=0 cert=1
 keys  key=sat:DepConstrainedAuto@114:8<n1::A, 'a'> place=written:template@118:1
 keys  key=sat:DepConstrainedAuto@114:8<n1::A, 'a'> made=spec:113:34-113:35 expr 'f' -> n1::f@18:6 spec=DepConstrainedAuto@114:8 how=adl adl-ns=n1@12:11,:: adl-cls=n1::A@13:8,Base0@9:8 adl-bring=n1@12:11<-n1::A@13:8;::<-Base0@9:8 routes=adl-ns(n1@12:11->n1::f@18:6)

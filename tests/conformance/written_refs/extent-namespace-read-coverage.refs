@@ -899,9 +899,10 @@ keys  key=alias:Q2@418:26<E9> rows=0 unaccounted=0 cert=0
 keys  key=alias:Q2@418:26<E9> delegation=sat:QConvertible@416:28<E9>
 keys  key=alias:Q2@418:26<E9> place=written:template@426:22
 keys  key=alias:Q2@418:26<E9> root[0]=IC<bool, QConvertible<E9>>
-keys  key=alias:Q4@415:26<E9> rows=0 unaccounted=0 cert=1
+keys  key=alias:Q4@415:26<E9> rows=0 unaccounted=1 cert=0
 keys  key=alias:Q4@415:26<E9> place=written:template@425:12
 keys  key=alias:Q4@415:26<E9> root[0]=IC<bool, __is_convertible(E9, char)>
+keys  key=alias:Q4@415:26<E9> unaccounted-misses=1
 keys  key=alias:QFixed@420:26<E9> rows=2 unaccounted=0 cert=1
 keys  key=alias:QFixed@420:26<E9> place=written:template@427:16
 keys  key=alias:QFixed@420:26<E9> made=spec:420:63-420:69 expr 'qFixed' -> qFixed@419:6 spec=QFixed@420:26 how=both adl-ns=:: adl-enum=E9@84:6 adl-bring=::<-E9@84:6 routes=ord(::->qFixed@419:6),adl-ns(::->qFixed@419:6)
@@ -945,9 +946,10 @@ keys  key=alias:QRanked@433:26<E9> made=spec:433:72-433:80 expr 'qDeclval' -> qD
 keys  key=alias:QRanked@433:26<E9> made=tokenless:433:72  builtin-conversion -> (builtin) in=QRanked@433:26 spec=QRanked@433:26 how=builtin
 keys  key=alias:QRanked@433:26<E9> root[0]=IC<bool, __is_same(decltype(qRanked(qDeclval<E9>())), int)>
 keys  key=alias:QRanked@433:26<E9> unaccounted-misses=1
-keys  key=alias:R5@452:26<CE9> rows=0 unaccounted=0 cert=1
+keys  key=alias:R5@452:26<CE9> rows=0 unaccounted=1 cert=0
 keys  key=alias:R5@452:26<CE9> place=written:template@460:17
 keys  key=alias:R5@452:26<CE9> root[0]=IC<bool, __has_unique_object_representations(EnumStorage<CE9>)>
+keys  key=alias:R5@452:26<CE9> unaccounted-misses=1
 keys  key=alias:R5@452:26<E9> rows=0 unaccounted=1 cert=0
 keys  key=alias:R5@452:26<E9> place=written:template@458:17
 keys  key=alias:R5@452:26<E9> root[0]=IC<bool, __has_unique_object_representations(EnumStorage<E9>)>
