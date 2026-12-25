@@ -1271,9 +1271,13 @@ translation unit that fails costs about what it costs clang:
   namespace's stay two, whichever block-scope declaration comes first
   (`drop_other_block_entities`, WP-6270), and a later declaration at
   namespace scope is the namespace's own. Once the namespace has declared its
-  own function or variable at namespace scope, a block-scope declaration in a
-  template redeclares that one, as in GCC; clang's instantiations still
-  redeclare the inline namespace's function (docs/status/deviations.md).
+  own function or variable at namespace scope after the inline namespace's, a
+  block-scope declaration in a template that is instantiated later redeclares
+  that one, as in GCC; clang's instantiations still redeclare the inline
+  namespace's function. If the inline namespace's declaration is the later one,
+  the template redeclares that (`pick_prev_function` takes the newest that
+  corresponds, `find_prev_linkage` the last found; WP-6316), where clang and
+  GCC name the namespace's own (docs/status/deviations.md).
   An entity first declared in a block of any other namespace is not meant, nor
   one that the enclosing namespace itself has declared at namespace scope: the
   `extern "C"` declarations of one name declare one entity, whatever
