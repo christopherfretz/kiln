@@ -1,7 +1,7 @@
 //! The cross-file macro index is filled only on request (spec/ast.md
 //! §19.10, WP-5627): what a late request answers after
-//! a precompiled header, a module import, a requalification session and an
-//! exact-path re-run, and that an ordinary compile never makes one.
+//! a precompiled header, a module or header-unit import, a requalification
+//! session and an exact-path re-run, and that an ordinary compile never makes one.
 
 use std::path::{Path, PathBuf};
 
@@ -243,6 +243,24 @@ fn late_requests_after_a_module_import() {
         let image = ["-fkiln-bmi-image", "-fsyntax-only", &import, &main];
         let log = run(&image, Some(late("module image", false, 2)));
         assert!(log.contains("imported 'm' from its declaration image"), "{log}");
+    }
+}
+
+/// A header unit's module file carries no declaration image, so its import
+/// is always a replay. The importer gets the header's macros from it, too.
+#[test]
+fn late_requests_after_a_header_unit_import() {
+    let header = PREFIX_H.replace("int pre_", "inline int pre_");
+    let main = format!("import \"prefix.h\";\n{MAIN_CPP}");
+    let t = Tree::new("header-unit", &[("prefix.h", &header), ("main.cpp", &main)]);
+    let (unit, pcm, main) = (t.path("prefix.h"), t.path("prefix.pcm"), t.path("main.cpp"));
+    let import = format!("-fmodule-file={pcm}");
+    for level in LEVELS {
+        let common = [level, "-v", "-fkiln-decl-extents", "-fkiln-bmi-image"];
+        let run = |extra: &[&str], check| kiln(&[&common[..], extra].concat(), check);
+        let log = run(&["-fmodule-header=user", &unit, "-o", &pcm], None);
+        assert!(log.contains("(no declaration image: "), "{log}");
+        run(&["-fsyntax-only", &import, &main], Some(late("header unit", false, 2)));
     }
 }
 

@@ -374,6 +374,10 @@ impl SemaBridge for Bridge<'_, '_, '_> {
         self.sema.instantiate_for_oven(f, oven)
     }
 
+    fn body_done(&mut self, f: DeclId, body: StmtId) {
+        self.sema.retire_meta_thunk(f, body);
+    }
+
     fn observe_indirect_call(&mut self, f: DeclId) {
         self.sema.note_indirect_lambda_call(f, self.required_eval);
     }
@@ -410,6 +414,14 @@ impl SemaBridge for Bridge<'_, '_, '_> {
         self.sema.query_ensure_layout(record)
     }
 
+    fn layout_behind_pointer(&mut self, record: DeclId) -> Option<&RecordLayout> {
+        self.sema.query_layout_behind_pointer(record)
+    }
+
+    fn awaits_layout_use(&self, record: DeclId) -> bool {
+        self.sema.opaque_enum_uses.is_new(self.sema.ast.first(record))
+    }
+
     fn member_layout(
         &mut self,
         s1: QualType,
@@ -421,9 +433,11 @@ impl SemaBridge for Bridge<'_, '_, '_> {
     }
 
     fn opaque_size_align(&mut self, ty: QualType) -> (u64, u32) {
-        self.sema
-            .query_type_size_align(ty)
-            .map_or((0, 1), |(size, align)| (size, u32::try_from(align).unwrap_or(1)))
+        let (size, align) = match self.sema.query_type_size_align(ty) {
+            Some(answer) => answer,
+            None => (0, self.sema.query_unbounded_array_align(ty).unwrap_or(1)),
+        };
+        (size, u32::try_from(align).unwrap_or(1))
     }
 
     // clang `getDeclAlign(D, /*ForAlignof=*/false)` (spec/abi.md §3.2).

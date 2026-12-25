@@ -10,6 +10,7 @@
 
 use kiln_ast::decl::{DeclFlags, DeclKind, VarSpec};
 use kiln_ast::names::DeclName;
+use kiln_ast::stmt::StmtKind;
 use kiln_ast::types::{ArgView, AutoKeyword, BuiltinType, TemplateArg};
 use kiln_ast::{DeclHead, DeclId, ExprId, QualType, StmtId};
 use kiln_oven::{MetaOp, Shape};
@@ -88,6 +89,7 @@ impl Sema<'_, '_> {
         };
         let loc = n.loc();
         let tl = self.token_less_rollback_mark();
+        let first = self.ast.decls.next_id();
         let (body, stash) = self.in_inst_context(ctx, |s| {
             s.capturing(|s| {
                 s.scopes.push(Scope::new(ScopeKind::Function, Some(f)));
@@ -98,9 +100,77 @@ impl Sema<'_, '_> {
         });
         if stash.has_error() || body.is_none() {
             self.rollback_token_less(tl);
+            let vars = self.locals_made_since(f, first);
+            self.retire_thunk_vars(&vars);
             return Some(Err(()));
         }
-        Some(Ok(body.expect("checked above")))
+        let body = body.expect("checked above");
+        self.note_eval_loops(f, body);
+        Some(Ok(body))
+    }
+
+    /// Records the range-based `for`s of `body`, made for the evaluator to
+    /// run `f` ([`kiln_ast::Ast::eval_loops`]), at the first such body: a
+    /// later one selects the same functions.
+    pub(crate) fn note_eval_loops(&mut self, f: DeclId, body: StmtId) {
+        if self.ast.decls.cold.eval_loops.contains(f) {
+            return;
+        }
+        let st = &self.ast.stmts;
+        let init = |d: Option<DeclId>| self.ast.decls.var(d?).and_then(|x| x.init);
+        let mut es: Vec<ExprId> = Vec::new();
+        for mut s in self.ast.lists.iter::<StmtId>(st.compound_body(body)) {
+            while st.get(s).kind() == StmtKind::CXXForRangeStmt {
+                let r = st.range_for_data(s);
+                let five = [init(r.begin), init(r.end), r.cond, r.inc, init(Some(r.loop_var))];
+                let [Some(begin), Some(end), Some(cond), Some(inc), Some(elem)] = five else {
+                    debug_assert!(false, "a complete range-based for");
+                    return;
+                };
+                es.extend([begin, end, cond, inc, elem]);
+                s = r.body;
+            }
+        }
+        let l = self.ast.lists.push(&es);
+        let _ = self.ast.decls.cold.eval_loops.insert(f, l);
+    }
+
+    /// The evaluator is done with `body` of `f`
+    /// ([`kiln_oven::SemaBridge::body_done`]): when that is a thunk
+    /// ([`Self::meta_iter_thunk`]), which no declaration holds, its
+    /// variables are retired. A later need builds a thunk of its own.
+    pub(crate) fn retire_meta_thunk(&mut self, f: DeclId, body: StmtId) {
+        if self.defined_body(f).is_some() || self.meta_intrinsic_of(f).is_none() {
+            return;
+        }
+        let vars = self.thunk_vars(body);
+        self.retire_thunk_vars(&vars);
+    }
+
+    /// The variables of thunk `body`: each buffer, and of the range-based
+    /// `for` that fills it (and those nested in it) the implicit ones and
+    /// the loop variable.
+    fn thunk_vars(&self, body: StmtId) -> Vec<DeclId> {
+        let st = &self.ast.stmts;
+        let mut vars = Vec::new();
+        for mut s in self.ast.lists.iter::<StmtId>(st.compound_body(body)) {
+            if st.get(s).kind() == StmtKind::DeclStmt {
+                vars.extend(self.ast.lists.iter::<DeclId>(st.decl_stmt_decls(s)));
+            }
+            while st.get(s).kind() == StmtKind::CXXForRangeStmt {
+                let r = st.range_for_data(s);
+                vars.extend([Some(r.range), r.begin, r.end, Some(r.loop_var)].iter().flatten());
+                s = r.body;
+            }
+        }
+        vars
+    }
+
+    fn retire_thunk_vars(&mut self, vars: &[DeclId]) {
+        for var in vars {
+            self.meta_packed_elems.remove(var);
+        }
+        self.retire_body_vars(vars);
     }
 
     fn meta_iter_body(

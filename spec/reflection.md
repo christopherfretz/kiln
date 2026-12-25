@@ -333,8 +333,9 @@ on every probe, including `display_string_of`, which both spell
   header over the intrinsics). The unit tests of `kiln_oven::meta` check
   that every intrinsic has a row, that no library function has one, and
   that every row which is not a kiln extension (§1.6) is a listed
-  intrinsic; with `KILN_GCC16_ROOT` set, a further test re-derives the
-  list from the installed header and fails if it differs. Body-less
+  intrinsic; with GCC 16.1 on the host (`KILN_GCC`; spec/harness.md
+  "Missing toolchains"), a further test re-derives the list from the
+  installed header and fails if it differs. Body-less
   helpers the header's own definitions call (`reflect_constant_string`
   and `reflect_constant_array`'s, `_S_exception_cvt_*_utf8`) are
   intrinsics too.
@@ -672,6 +673,28 @@ before. Tested by
   v.emplace_back(x);` and then a call of the same intrinsic template with
   `v` (an lvalue `vector<V>&`, read by layout) in `p`'s place. `V` is
   `info` for `Range` and `std::ranges::range_value_t<R>` for `Elems`. The
+  body is held by no declaration: when the evaluator is done with it
+  (`SemaBridge::body_done`: compiled, or not wanted), its variables are
+  retired (spec/ast.md §5.1; WP-5619), so `__kiln_elemsK`,
+  `__kiln_elemK_D`, `__rangeN`, `__beginN` and `__endN` have no
+  initializer; a later need builds the body again. What its loops called
+  is kept: `Ast::eval_loops(f)`, `f` the specialization the call names,
+  gives for each range-based `for` of the first body made for `f` the
+  `begin-expr`, the `end-expr`, `__begin != __end`, `++__begin` and
+  `*__begin` (the initializer of the loop variable), by parameter and for
+  one parameter from the outer loop inwards. The names in them that are
+  retired variables' are the only places that name those. The table is
+  carried in a PCH. It has an entry only where a body was made:
+  `None` says that this unit made none for `f` (a unit that only holds
+  the result of a call evaluated elsewhere has no table, and must ask the
+  unit that evaluated it), while an empty list is a body without a loop
+  (a call through a pointer, whose range is read by layout). A module
+  file carries no table; but it does not carry the result of an
+  evaluation that changed the AST either (spec/modules.md §11.11), and
+  the first call that needs the body is one, so an importer of such a
+  module evaluates it and has its own table. The
+  expressions name the functions selected, not the candidates or the
+  scopes argument-dependent lookup visited. The
   range is therefore traversed exactly once, as a range-based `for`
   traverses it (one `ranges::begin`, one `ranges::end`, then `==`, `*`,
   `++` per element), so a single-pass input range works. The vector is an
@@ -737,11 +760,41 @@ before. Tested by
   hash set; `Types::refresh` runs at the start of every evaluation and on
   an `intern` hit on a provisional slot, and does nothing unless sema's
   class-completion epoch (`DeclArena::completion_epoch`, moved only by
-  `complete_definition`) changed since the last refresh; it then visits
-  the provisional slots in creation order, so thousands of
-  forward-declared classes cost nothing per evaluation
-  (`tests/stress/provisional-types-scale.cpp`; WP-471).
+  `complete_definition`) changed since the last refresh; it then reads
+  the completion log from the last epoch on and rebuilds the slots of the
+  classes named there, so thousands of forward-declared classes cost
+  nothing per evaluation (`tests/stress/provisional-types-scale.cpp`;
+  WP-471, §6.2).
   `define_aggregate` refreshes its target's slot immediately (§6.2).
+- **Types derived from an incomplete type** (WP-5906). An entry's size and
+  alignment are read without asking whether they are current, so an entry
+  that copies them from a type that may still change is provisional too,
+  and is rebuilt in place right after that type's slot
+  (`Types::rebuild_derived`): an array of known, unknown or variable
+  bound, of any depth, and `_Atomic(T)`. The table keeps these entries by
+  the type they copy from, so a completed class costs one lookup and the
+  entries over it, however many others are provisional
+  (`tests/stress/provisional-arrays-scale.cpp`). The index is not written
+  to a snapshot: it is built from the provisional entries on first use after
+  a restore. No other entry copies the layout of an
+  incomplete type: a pointer, a reference and a pointer to member have
+  their own size, and vectors, `_Complex` and members need a complete type.
+- **A class met behind a pointer while another is being filled** (WP-5906).
+  Filling a class's slot interns its members' types, and a pointer member
+  can lead to a type that holds the class by value: an array of it, or a
+  class with a member or a base of it. Its entry would copy flags the class
+  has not got yet (a mutable or const member). So while a class is being
+  filled, a class first met behind a pointer or a reference gets its slot
+  only, and is filled when the outermost one is done, before
+  `Types::intern` returns; arrays over a class being filled are derived
+  entries as above. Nothing evaluates in between: the type table asks only
+  the bridge, for layouts, and never the evaluator.
+- **Enumerations** are provisional until their definition is complete: one
+  without a fixed underlying type gets it at `}` (`enum E { A, B = ((E *)0
+  == nullptr), C = 1LL << 40 };`), and an opaque one may be defined with an
+  `aligned` attribute, which changes its alignment (spec/sema.md §4.2).
+  The completion log names classes only: an enumeration's slot is rebuilt
+  by the `intern` hit on it, on an array over it or on a pointer to either.
 
 ### 3.8 Accounting
 - A reflection call is ordinary Oven work: steps, calls and bytes of the

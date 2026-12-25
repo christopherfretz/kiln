@@ -1017,7 +1017,10 @@ impl Oven {
                         || f.spec.defaulted() != kiln_ast::decl::Defaulted::No)
             });
             if may_escalate && b.ast().definition(d).is_none() {
-                let _ = b.ensure_body(d, self);
+                // Only its definition is wanted, not a compiled body.
+                if let Some(body) = b.ensure_body(d, self) {
+                    b.body_done(d, body);
+                }
             }
         }
         if b.consteval_only_values() {
@@ -3076,7 +3079,7 @@ impl Oven {
         for u in unions {
             let at = u64::from(u.at);
             let idx =
-                self.types.unions(aty).iter().filter(|&&(o, _)| o == at).find_map(|&(_, ut)| {
+                self.types.unions(aty).iter().filter(|&(o, _)| o == at).find_map(|(_, ut)| {
                     let i = self.types.fields(ut).iter().position(|f| f.decl == u.field)?;
                     Some((i, ut))
                 });

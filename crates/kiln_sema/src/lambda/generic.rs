@@ -26,6 +26,14 @@ impl Sema<'_, '_> {
         self.ast.closure_lambda(r).map(|_| r)
     }
 
+    /// The call operator template whose associated constraints `ft`, the
+    /// conversion function template of a generic lambda, has
+    /// (`share_call_constraints`).
+    pub(crate) fn lambda_conversion_call_template(&self, ft: DeclId) -> Option<DeclId> {
+        let lambda = self.ast.closure_lambda(self.lambda_conversion_closure(ft)?)?;
+        self.ast.described_template(self.ast.exprs.lambdas.get(lambda).call_op?)
+    }
+
     /// The return type of the function type `a` points to.
     fn pointee_fn_ret(&self, a: QualType) -> Option<QualType> {
         let TypeView::Pointer(f) = self.ast.types.canonical_view(a) else { return None };

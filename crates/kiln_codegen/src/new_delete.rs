@@ -76,7 +76,7 @@ impl Cg<'_> {
         kind: kiln_ast::attr::AttrKind,
     ) -> Option<kiln_ast::attr::AttrNode> {
         let ast = self.ast;
-        ast.redecls_of(d).find_map(|r| {
+        ast.attr_redecls(d).find_map(|r| {
             ast.lists
                 .iter::<kiln_ast::AttrId>(ast.attrs.of_decl(r))
                 .map(|a| *ast.attrs.get(a))

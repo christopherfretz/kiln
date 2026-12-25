@@ -1,0 +1,61 @@
+std::acos(a) 1.05
+std::asin(a) 0.524
+std::atan(a) 0.464
+std::ceil(a) 1
+std::cos(a) 0.878
+std::cosh(a) 1.13
+std::exp(a) 1.65
+std::fabs(a) 0.5
+std::floor(a) 0
+std::log(a) -0.693
+std::log10(a) -0.301
+std::sin(a) 0.479
+std::sinh(a) 0.521
+std::sqrt(a) 0.707
+std::tan(a) 0.546
+std::tanh(a) 0.462
+std::acosh(b) 0.962
+std::asinh(a) 0.481
+std::atanh(a) 0.549
+std::cbrt(a) 0.794
+std::erf(a) 0.52
+std::erfc(a) 0.48
+std::exp2(a) 1.41
+std::expm1(a) 0.649
+std::lgamma(a) 0.572
+std::log1p(a) 0.405
+std::log2(a) -1
+std::logb(a) -1
+std::nearbyint(a) 0
+std::rint(a) 0
+std::round(a) 1
+std::tgamma(a) 1.77
+std::trunc(a) 0
+std::abs(a) 0.5
+std::atan2(b, a) 1.25
+std::fmod(b, a) 0
+std::pow(b, a) 1.22
+std::copysign(b, a) 1.5
+std::fdim(b, a) 1
+std::fmax(b, a) 1.5
+std::fmin(b, a) 0.5
+std::hypot(b, a) 1.58
+std::nextafter(b, a) 1.5
+std::remainder(b, a) 0
+std::fma(a, b, a) 1.25
+std::hypot(a, b, a) 1.66
+std::lerp(a, b, a) 1
+std::ldexp(a, 3) 4
+std::scalbn(a, 2) 2
+std::scalbln(a, 2L) 2
+std::ilogb(b) 0
+std::lrint(b) 2
+std::llrint(b) 2
+std::lround(b) 2
+std::llround(b) 2
+std::frexp(b, &e) 0.75
+e 1
+std::modf(b, &ip) 0.5
+ip 1
+std::remquo(b, a, &e) 0
+001111 011010
