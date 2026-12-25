@@ -27073,7 +27073,9 @@ function declaration). Specifically, after the redeclaration forms of
   Another hidden friend of the name has no route, a declarator that
   matches no declaration has none to any, and a use of the name
   (`n::f(c)`) never has one. A class cannot be redeclared this way
-  (WP-6397).
+  (WP-6397). A friend declaration that names a specialization of a hidden
+  friend template (role `SpecTarget`) has the route to that template by
+  the same rule.
 - For a function whose first declaration is a friend in a class template's
   pattern (`Ast::entity_key`, §4.4), the row's entity is that friend while
   the table holds a later declaration. Completeness and

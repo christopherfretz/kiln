@@ -1927,3 +1927,35 @@ void legacy::helper(Engine &) {}
         assert_eq!(selected_line(ast, sm, row(ast, sm, 7, "helper"), "legacy", &[]), 2);
     });
 }
+
+/// WP-6391: a friend declaration that names a specialization of a hidden
+/// friend template has the route to that template.
+#[test]
+fn a_friend_specialization_of_a_hidden_friend_template_has_its_route() {
+    for before in ["", "void every(int);"] {
+        let source = format!(
+            "namespace legacy {{ {before}\nclass Engine;\nclass Engine {{\n  \
+             template <class T> friend void every(Engine &, T);\n  \
+             template <class T> friend void every(Engine &, T *, T *);\n}};\n}}\n\
+             struct Friends {{\n  friend void legacy::every(legacy::Engine &, int);\n}};\n"
+        );
+        let (out, _) = parse_with_ast(&source, CompatLevel::DEFAULT, |ast, sm| {
+            let id = row(ast, sm, 9, "every");
+            let refs = &ast.written_refs;
+            assert_eq!(refs.get(id).role, RefRole::SpecTarget);
+            assert!(refs.routes_complete(id));
+            let found: Vec<(u32, bool)> = refs
+                .routes(id)
+                .iter()
+                .map(|r| (line_col(sm, ast.decls.get(r.found).loc()).0, refs.route_selected(id, r)))
+                .collect();
+            let friend = (4, true);
+            if before.is_empty() {
+                assert_eq!(found, [friend]);
+            } else {
+                assert_eq!(found, [(1, false), friend]);
+            }
+        });
+        assert_eq!(out.error_count, 0, "{out:?}");
+    }
+}
