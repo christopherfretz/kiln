@@ -963,7 +963,7 @@ fn in_the_headers_of_libstdcxx() {
         "unsigned long long",
         "wchar_t",
     ];
-    let test = "in_the_headers_of_libstdcxx";
+    let own_name = "in_the_headers_of_libstdcxx";
     let dir = scratch("left-libstdcxx");
     let mut text = "#include <format>\n#include <compare>\n".to_owned();
     for t in TYPES {
@@ -988,7 +988,7 @@ fn in_the_headers_of_libstdcxx() {
             };
             let is = ask("-dumpversion").unwrap_or_default();
             if is.split('.').next() != Some(version) {
-                toolchain::skipped(test, &format!("no g++ {version} ({gcc}: {is:?})"));
+                toolchain::skipped(own_name, &format!("no g++ {version} ({gcc}: {is:?})"));
                 continue;
             }
             let libgcc = ask("-print-libgcc-file-name").unwrap();
