@@ -7770,9 +7770,16 @@ the initializer, or after default initialization, and before the
   not instantiate that body for a call (`in_unneeded_std_fn_body`). It does
   when the function's address is taken (allowed before C++20) or the function
   is explicitly instantiated; the classes are completed there, also when a
-  call came first (`complete_std_fn_casts`). An explicit specialization, a
-  function that is no template and a user's own `move` are functions as any
-  other.
+  call came first (`complete_std_fn_casts`). A call after an explicit
+  instantiation declaration completes them too, as in clang; that declaration
+  alone, or after a call, does not. An explicit specialization, a function that
+  is no template and a user's own `move` are functions as any other.
+  Two orders where clang completes and kiln does not: a call, then the explicit
+  instantiation declaration, then the definition; and the address in an
+  unevaluated operand (`decltype(&std::move<U &>)`, `sizeof`) before any call.
+  A call of a library function whose return type is deduced (`auto &&
+  as_const(T &)`) is an error in clang, "cannot be used before it is defined";
+  kiln accepts it and completes nothing.
 
   These complete nothing: a `static_cast` of an xvalue to `const U &`; a
   C-style or functional cast to a reference to the same class, which is a
