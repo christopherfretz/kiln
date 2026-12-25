@@ -5,7 +5,8 @@
 // the bound of the alias; for the last form, the bound in the parameter of a function type, clang
 // 19 has 50 and clang 22 has 4. `i` has a dependent type in clang, but the type of `noexcept(i)`
 // is `bool` in kiln.
-// This pins kiln's answers; it is not what the standard asks for.
+// This pins kiln's answers and does not say that the standard asks for them. The type
+// `decltype(noexcept(i))`, `noexcept((__typeof__(own))0)` and `((A){h.z})[0]` are WP-6597.
 //@ expect: run
 //@ std: c++20
 //@ skip(clang): kiln's own answers

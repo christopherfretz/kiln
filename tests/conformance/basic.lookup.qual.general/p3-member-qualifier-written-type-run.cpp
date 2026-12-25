@@ -3,7 +3,9 @@
 // `(std::initializer_list<int>){h.z}` have the type that is written. As in clang 19 and 22
 // (WP-6021).
 // GCC keeps the definition's (docs/status/deviations.md, WP-6021).
-// Three operands are macros: kiln's source ranges of `auto(e)` and `List{e}.size` are not clang's.
+// Three operands are macros, since `xtask extents` compares source ranges with clang's: that of
+// `List{e}.size()` starts at the brace in kiln (WP-6598), and for `auto(e)` and `auto{e}` in a
+// template clang has another node (noted at WP-6424 as suspected, not traced).
 //@ expect: run
 //@ std: c++23
 //@ stdout: 50 50 50 50 | 4 4 4 4 4 4

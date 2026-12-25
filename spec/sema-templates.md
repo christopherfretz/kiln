@@ -5436,7 +5436,8 @@ here because the GCC cases reaching them are template tests:
   or `__typeof__(e)` where the type of `e` is the operator's
   (`__typeof__(sizeof(h.z)) k`, `sizeof(decltype(noexcept(i)))`); a compound
   literal whose array type without a bound is named by a typedef
-  (`((A){h.z})[0]`); a bound `noexcept((__typeof__(own))0)`; an alias template that drops its
+  (`((A){h.z})[0]`); a bound `noexcept((__typeof__(own))0)` (these last two and
+  `noexcept(i)` are WP-6597); an alias template that drops its
   argument and is written with a lambda; and, against clang 19
   only, an array bound in a parameter of a function type
   (`int (*k)(int[sizeof(h.z)])`), for which clang 22 agrees with kiln.
