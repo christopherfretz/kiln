@@ -50,6 +50,7 @@ use crate::templ::stack::FrameKind;
 
 mod late;
 mod skips;
+mod value_names;
 pub(crate) use late::{LateBits, LateEdge, LateNode, push_edge as push_late_edge};
 
 fn accounts_for_dependent_values(kind: SubstKind) -> bool {
@@ -14172,53 +14173,15 @@ impl Sema<'_, '_> {
                 // (b)/(c) DeclRefExpr / MemberExpr: function reference or var/static-member/enumerator read.
                 ExprKind::DeclRefExpr | ExprKind::MemberExpr => {
                     let decl = self.ast.exprs.decl(e);
-                    if self.kind_of(decl).is_function() {
-                        if self.body_missed(decl) {
-                            charge = Some(ExtentChargeEvent::FunctionBody);
-                            hard = true;
-                        } else if self.has_dependent_constexpr_definition(decl) {
-                            if let Some(d) = self.collect_constexpr_body_delegation(decl)
-                                && self.record_read_delegation(holder, d, &mut delegated)
-                            {
-                                // Delegated.
-                            } else {
-                                charge = Some(ExtentChargeEvent::FunctionBody);
-                            }
-                        } else {
-                            closure.push(decl);
-                        }
-                    } else if self.var_partial_selection_charges(decl, holder)
-                        // Rule S: a static data member reads what selected
-                        // its class's definition.
-                        || self.class_selection_missed(self.ast.semantic_parent(decl), true)
-                    {
-                        charge = Some(ExtentChargeEvent::VarInit);
-                    } else {
-                        match self.var_template_init_account(e, key_args) {
-                            VarInitAccount::Complete => {}
-                            VarInitAccount::Delegate(deleg) => {
-                                if !self.record_read_delegation(holder, deleg, &mut delegated)
-                                    && !self.reevaluate_trait_initializer(decl)
-                                    && !self.delegate_on_extent(holder, decl, deleg)
-                                {
-                                    charge = Some(ExtentChargeEvent::VarInit);
-                                } else if deleg.kind == SubstKind::Satisfaction
-                                    && self.ast.written_refs.subst_delegation_key(deleg).is_none()
-                                {
-                                    let node =
-                                        LateNode::Sat(self.ast.first(deleg.template), deleg.args);
-                                    if self.late_pending(node) {
-                                        self.late_read(node);
-                                    }
-                                }
-                            }
-                            VarInitAccount::Charge => {
-                                if !self.reevaluate_trait_initializer(decl) {
-                                    charge = Some(ExtentChargeEvent::VarInit);
-                                }
-                            }
-                        }
-                    }
+                    let (ev, h) = self.account_read_decl(
+                        decl,
+                        key_args,
+                        holder,
+                        &mut delegated,
+                        &mut closure,
+                    );
+                    charge = ev;
+                    hard = h;
                 }
                 // (c) Call arm (including UserDefinedLiteral).
                 ExprKind::CallExpr
@@ -14302,6 +14265,19 @@ impl Sema<'_, '_> {
                     charge = Some(ExtentChargeEvent::NodeKind);
                 }
             }
+            // Each declaration that `e` names in a value is read as if it
+            // were written there. No key committed later takes its charge.
+            for d in self.names_in_value_of(e) {
+                self.probe_named_extent(d);
+                let mut delegated = false;
+                let (ev, _) =
+                    self.account_read_decl(d, key_args, holder, &mut delegated, &mut closure);
+                if let Some(ev) = ev
+                    && !self.is_shadow_repeat_holder(holder)
+                {
+                    self.note_extent_miss_with(None, ev, !delegated, None);
+                }
+            }
             // The delegation the tees took for `e` accounts it for them.
             if let Some(ev) = charge
                 && !self.is_shadow_repeat_holder(holder)
@@ -14323,6 +14299,64 @@ impl Sema<'_, '_> {
         {
             self.note_extent_miss(None, ev);
         }
+    }
+
+    /// The root walk's account of a read of `decl`, a function, variable,
+    /// static data member or enumerator: the charge if nothing proves it,
+    /// and whether no committed key can take that charge. A function whose
+    /// definition is not dependent goes to `closure`. Sets `delegated` when
+    /// the tees took a delegation for it ([`Self::record_read_delegation`]).
+    fn account_read_decl(
+        &mut self,
+        decl: DeclId,
+        key_args: Option<ArgListId>,
+        holder: ExtentHolder,
+        delegated: &mut bool,
+        closure: &mut Vec<DeclId>,
+    ) -> (Option<ExtentChargeEvent>, bool) {
+        if self.kind_of(decl).is_function() {
+            if self.body_missed(decl) {
+                return (Some(ExtentChargeEvent::FunctionBody), true);
+            }
+            if !self.has_dependent_constexpr_definition(decl) {
+                closure.push(decl);
+                return (None, false);
+            }
+            let taken = self
+                .collect_constexpr_body_delegation(decl)
+                .is_some_and(|d| self.record_read_delegation(holder, d, delegated));
+            return ((!taken).then_some(ExtentChargeEvent::FunctionBody), false);
+        }
+        if self.var_partial_selection_charges(decl, holder)
+            // Rule S: a static data member reads what selected its class's
+            // definition.
+            || self.class_selection_missed(self.ast.semantic_parent(decl), true)
+        {
+            return (Some(ExtentChargeEvent::VarInit), false);
+        }
+        let charge = match self.var_template_init_account(decl, key_args) {
+            VarInitAccount::Complete => false,
+            VarInitAccount::Delegate(deleg) => {
+                if !self.record_read_delegation(holder, deleg, delegated)
+                    && !self.reevaluate_trait_initializer(decl)
+                    && !self.delegate_on_extent(holder, decl, deleg)
+                {
+                    true
+                } else {
+                    if deleg.kind == SubstKind::Satisfaction
+                        && self.ast.written_refs.subst_delegation_key(deleg).is_none()
+                    {
+                        let node = LateNode::Sat(self.ast.first(deleg.template), deleg.args);
+                        if self.late_pending(node) {
+                            self.late_read(node);
+                        }
+                    }
+                    false
+                }
+            }
+            VarInitAccount::Charge => !self.reevaluate_trait_initializer(decl),
+        };
+        (charge.then_some(ExtentChargeEvent::VarInit), false)
     }
 
     /// Whether the parsed body of function `f`, or of the pattern it was
@@ -14418,6 +14452,23 @@ impl Sema<'_, '_> {
                     classes.push(bc);
                 }
             }
+        }
+    }
+
+    /// Whether the read of variable, static data member or enumerator `var`
+    /// in a body of the closure needs no charge: its initializer is proved,
+    /// or `holder` has its key's delegation.
+    fn closure_takes_var(&mut self, var: DeclId, holder: ExtentHolder) -> bool {
+        if self.var_partial_selection_charges(var, holder) {
+            return false;
+        }
+        match self.var_template_init_account(var, None) {
+            VarInitAccount::Complete => true,
+            VarInitAccount::Delegate(d) => {
+                self.record_delegation_on_holder(holder, d)
+                    || self.delegate_on_extent(holder, var, d)
+            }
+            VarInitAccount::Charge => false,
         }
     }
 
@@ -14543,21 +14594,8 @@ impl Sema<'_, '_> {
                             if self.kind_of(decl) != DeclKind::ParmVar {
                                 memo = None;
                             }
-                            if self.var_partial_selection_charges(decl, holder) {
+                            if !self.closure_takes_var(decl, holder) {
                                 return Some(ExtentChargeEvent::VarInit);
-                            }
-                            match self.var_template_init_account(e, None) {
-                                VarInitAccount::Complete => {}
-                                VarInitAccount::Delegate(deleg) => {
-                                    if !self.record_delegation_on_holder(holder, deleg)
-                                        && !self.delegate_on_extent(holder, decl, deleg)
-                                    {
-                                        return Some(ExtentChargeEvent::VarInit);
-                                    }
-                                }
-                                VarInitAccount::Charge => {
-                                    return Some(ExtentChargeEvent::VarInit);
-                                }
                             }
                         }
                     }
@@ -14631,7 +14669,17 @@ impl Sema<'_, '_> {
                     ExprKind::LambdaExpr => descend = false,
                     _ => {}
                 }
-                for g in named.into_iter().flatten() {
+                let in_value = self.names_in_value_of(e);
+                if !in_value.is_empty() {
+                    memo = None;
+                }
+                for &d in &in_value {
+                    self.probe_named_extent(d);
+                    if !self.kind_of(d).is_function() && !self.closure_takes_var(d, holder) {
+                        return Some(ExtentChargeEvent::VarInit);
+                    }
+                }
+                for g in named.into_iter().flatten().chain(in_value) {
                     if !self.kind_of(g).is_function() {
                         continue;
                     }
@@ -14941,10 +14989,13 @@ impl Sema<'_, '_> {
         true
     }
 
-    /// How a key or extent accounts for the read of variable/enumerator `e`
+    /// How a key or extent accounts for the read of variable/enumerator `var`
     /// (H5, §18.14.11, WP-5026).
-    fn var_template_init_account(&self, e: ExprId, key_args: Option<ArgListId>) -> VarInitAccount {
-        let var = self.ast.exprs.decl(e);
+    fn var_template_init_account(
+        &self,
+        var: DeclId,
+        key_args: Option<ArgListId>,
+    ) -> VarInitAccount {
         if let Some((_, info)) = self.ast.spec_info(var) {
             if self.kind_of(var) != DeclKind::Var || info.kind == SpecKind::ExplicitSpecialization {
                 return VarInitAccount::Complete;
@@ -15347,7 +15398,9 @@ impl Sema<'_, '_> {
             | ExprKind::FloatingLiteral
             | ExprKind::CXXNullPtrLiteralExpr
             | ExprKind::StringLiteral => concrete.is_none_or(|c| ex.get(c).kind() == sk),
-            ExprKind::DeclRefExpr => self.is_pure_decl_ref_value(source, concrete, own_params),
+            ExprKind::DeclRefExpr => {
+                self.is_pure_decl_ref_value(source, concrete, own_params, closed.is_some())
+            }
             ExprKind::SizeOfPackExpr => {
                 own_params.is_none()
                     && concrete.is_some_and(|c| {
@@ -16138,6 +16191,7 @@ impl Sema<'_, '_> {
         source: ExprId,
         concrete: Option<ExprId>,
         own_params: Option<(ListId, ArgListId)>,
+        closed: bool,
     ) -> bool {
         let ast = &self.ast;
         let ex = &ast.exprs;
@@ -16154,8 +16208,20 @@ impl Sema<'_, '_> {
             {
                 return false;
             }
-            return concrete
-                .is_none_or(|c| ex.get(c).kind() == ExprKind::SubstNonTypeTemplateParmExpr);
+            // The declarations that the argument names are read like any
+            // other. A closing scope accounts for them itself
+            // ([`Self::close_argument_names`]).
+            return match concrete {
+                None => !self.param_may_name_decl(d),
+                Some(c) => {
+                    ex.get(c).kind() == ExprKind::SubstNonTypeTemplateParmExpr
+                        && (closed
+                            || self
+                                .names_in_argument(c)
+                                .into_iter()
+                                .all(|d| self.named_read_is_complete(d)))
+                }
+            };
         }
         !self.expr_is_value_dependent(source)
             && (ast.decls.var(d).is_some() || ast.decls.enumerator(d).is_some())
@@ -16568,6 +16634,8 @@ impl Sema<'_, '_> {
         }
         if !self.is_pure_dependent_value_expr(init, Some(concrete), None, 0, Some(ks)) {
             self.key_scopes.scopes[ks].misses = self.key_scopes.scopes[ks].misses.saturating_add(1);
+        } else {
+            self.close_argument_names(scope, concrete);
         }
     }
 
@@ -16597,16 +16665,75 @@ impl Sema<'_, '_> {
             late::push_edge(&mut self.key_scopes.scopes[ks].late, e);
             self.ast.written_refs.note_subst_late_work(1);
         }
+        let operands =
+            self.single_return_operand(pat_body).zip(self.single_return_operand(conc_body));
         let ok = !self.templ.body_miss.contains(&body)
-            && self
-                .single_return_operand(pat_body)
-                .zip(self.single_return_operand(conc_body))
-                .is_some_and(|(pat_ret, conc_ret)| {
-                    self.is_pure_dependent_value_expr(pat_ret, Some(conc_ret), None, 0, Some(ks))
-                });
+            && operands.is_some_and(|(pat_ret, conc_ret)| {
+                self.is_pure_dependent_value_expr(pat_ret, Some(conc_ret), None, 0, Some(ks))
+            });
         if !ok {
             self.key_scopes.scopes[ks].misses = self.key_scopes.scopes[ks].misses.saturating_add(1);
+        } else if let Some((_, conc_ret)) = operands {
+            self.close_argument_names(scope, conc_ret);
         }
+    }
+
+    /// Accounts on the closing key scope `scope` for the declarations that
+    /// the non-type template arguments in `concrete`, its proved value,
+    /// name: a link to the key of each, else one miss for all.
+    fn close_argument_names(&mut self, scope: KeyScopeId, concrete: ExprId) {
+        let ks = scope.0 as usize;
+        if self.key_scopes.scopes[ks].misses != 0 {
+            return;
+        }
+        let names = self.names_in_arguments_of(concrete);
+        if names.is_empty() {
+            return;
+        }
+        let holder = ExtentHolder::Key(scope);
+        let key_args = self.holder_own_args(holder);
+        let mut closure = Vec::new();
+        let mut missed = false;
+        for d in names {
+            missed |= self.named_decl_extent_missed(d)
+                || self
+                    .account_read_decl(d, key_args, holder, &mut false, &mut closure)
+                    .0
+                    .is_some();
+        }
+        if missed || !closure.is_empty() && self.body_closure(closure, Vec::new(), holder).is_some()
+        {
+            self.key_scopes.scopes[ks].misses = self.key_scopes.scopes[ks].misses.saturating_add(1);
+        }
+    }
+
+    /// Whether the read of `d`, which a template argument names, is proved
+    /// with no key of its own.
+    fn named_read_is_complete(&self, d: DeclId) -> bool {
+        if self.named_decl_extent_missed(d) {
+            return false;
+        }
+        if self.kind_of(d).is_function() {
+            return !self
+                .ast
+                .decls
+                .function(d)
+                .is_some_and(|f| f.spec.constexpr_kind() != ConstexprKind::None);
+        }
+        let selects = self.ast.spec_info(d).is_some_and(|(_, i)| {
+            i.kind != SpecKind::ExplicitSpecialization
+                && !self.ast.templates.partials_of(self.ast.first(i.template)).is_empty()
+        });
+        !selects && matches!(self.var_template_init_account(d, None), VarInitAccount::Complete)
+    }
+
+    /// Whether an argument for the non-type template parameter `p` may name
+    /// a declaration: not one of arithmetic or enumeration type.
+    fn param_may_name_decl(&self, p: DeclId) -> bool {
+        let types = &self.ast.types;
+        let Some(t) = self.ast.decls.get(p).ty() else { return true };
+        !(types.is_arithmetic(t)
+            || matches!(types.view(types.canonical(t).ty()), TypeView::Enum(_)))
     }
 
     fn single_return_operand(&self, body: kiln_ast::StmtId) -> Option<ExprId> {
@@ -23990,6 +24117,18 @@ impl Sema<'_, '_> {
         ) {
             return;
         }
+        #[cfg(debug_assertions)]
+        self.note_naming_audit_probe(d);
+        if self.named_decl_extent_missed(d) {
+            self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
+        }
+    }
+
+    /// Whether the declaration of `d`, or what gave a specialization, an
+    /// enumerator, a structured binding or a class member its declaration,
+    /// missed ([`Self::probe_named_extent`]).
+    fn named_decl_extent_missed(&self, d: DeclId) -> bool {
+        let k = self.kind_of(d);
         let first = self.ast.first(d);
         let mut missed = self.named_extent_missed(first);
         if !missed && k == DeclKind::EnumConstant {
@@ -24014,14 +24153,7 @@ impl Sema<'_, '_> {
         }
         // Rule S: a member of a class reads what selected the class's
         // definition.
-        if !missed {
-            missed = self.class_selection_missed(self.ast.semantic_parent(d), true);
-        }
-        #[cfg(debug_assertions)]
-        self.note_naming_audit_probe(d);
-        if missed {
-            self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
-        }
+        missed || self.class_selection_missed(self.ast.semantic_parent(d), true)
     }
 
     /// The template `tmpl`'s declaration extent (or that of a member
