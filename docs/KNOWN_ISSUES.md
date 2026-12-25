@@ -291,6 +291,14 @@ These flags are the exceptions: they are accepted and have no effect.
 
 `-ffat-lto-objects` is rejected: fat objects are [WP-899](BACKLOG.md).
 
+`-fstack-reuse=none` (known only when the command's program is a GCC driver)
+does not keep every store into an object whose lifetime has ended. When
+`void f(int v) { int x; fill(&x, v); g = &x; }` is inlined, the body of `fill`
+is in the file and `fill` is not inlined, `*g` after the call is `v` with g++ 13
+at every level, but not from `-O1` on with g++ 14 and 16, and not from `-O2` on
+with kiln (WP-6399). Details: spec/driver.md, "Options of a GCC driver's
+command".
+
 `kiln++ --help` lists the flags a user is likely to need, grouped as in
 clang's help; spec/driver.md, "Options", is the complete list.
 

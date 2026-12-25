@@ -661,8 +661,8 @@ fn stores_around_a_replaced_functions_lifetime() {
     }
 }
 
-/// `-fstack-reuse=none` keeps the storage of every object to the end of its
-/// function, `named_vars` that of temporaries. Each program reads an object
+/// `-fstack-reuse=none` gives no object's storage to another one before the
+/// end of the function, `named_vars` that of temporaries. Each program reads an object
 /// after its lifetime, when another one of its size has been written.
 #[test]
 fn storage_after_a_lifetime() {
@@ -687,6 +687,20 @@ fn storage_after_a_lifetime() {
             use(p);
         }
         static void again(int x) { T t(x); use(t.v); }
+        // No compiler sees which function this is, and nothing else hides
+        // what the programs below read.
+        void set(int *p, int x) { for (int i = 0; i < 8; i++) p[i] = x; }
+        void (*volatile fill)(int *, int) = set;
+        struct F { int v[8]; F(int x) { fill(v, x); } };
+        __attribute__((always_inline)) inline void filled(int x, const int **p) {
+            int v[8];
+            fill(v, x);
+            *p = v;
+        }
+        __attribute__((always_inline)) inline void hold(const F &f, const int **p) { *p = f.v; }
+        __attribute__((always_inline)) inline void filled_temporary(int x, const int **p) {
+            hold(F(x), p);
+        }
     "#;
     // The body of `main`, what it prints, and whether `named_vars` is enough.
     let programs = [
@@ -747,6 +761,29 @@ fn storage_after_a_lifetime() {
             "7\n",
             false,
         ),
+        // The read is an ordinary one, and no call may have changed the object.
+        (
+            "filled",
+            "const int *p, *q; { filled(7, &p); } { filled(9, &q); } \
+             printf(\"%d %d\\n\", p[3], q[3]);",
+            "7 9\n",
+            false,
+        ),
+        (
+            "filled-loop",
+            "const int *p = nullptr; int all = 0; \
+             for (int i = 1; i < 4; i++) { if (p) all = all * 10 + p[3]; filled(i, &p); } \
+             printf(\"%d %d\\n\", all, p[3]);",
+            "12 3\n",
+            false,
+        ),
+        (
+            "filled-temporary",
+            "const int *p, *q; filled_temporary(7, &p); filled_temporary(9, &q); \
+             printf(\"%d %d\\n\", p[3], q[3]);",
+            "7 9\n",
+            true,
+        ),
     ];
     if !have_linker() {
         return;
@@ -767,6 +804,29 @@ fn storage_after_a_lifetime() {
                 }
             }
         }
+    }
+}
+
+/// LLVM's inliner ends the lifetime of an inlined function's objects, so
+/// only the code generator keeps two of them apart.
+#[test]
+fn no_shared_places() {
+    let host = host("gcc-options-places");
+    let command = |words: &[&str]| {
+        let (code, err) = run(&host.gxx, &[&[TARGET, "-###", "-O2", &*host.main], words].concat());
+        assert_eq!(code, 0, "{words:?} {err}");
+        err
+    };
+    for (option, wanted) in [
+        ("-fstack-reuse=none", true),
+        ("-fstack-reuse=named_vars", true),
+        ("-fstack-reuse=all", false),
+    ] {
+        let object = command(&["-c", option]);
+        assert_eq!(object.contains("\"-no-stack-coloring\""), wanted, "{object}");
+        let link = command(&["-flto", option]);
+        let word = "\"-Wl,-plugin-opt=-no-stack-coloring\"";
+        assert_eq!(link.contains(word), wanted, "{link}");
     }
 }
 

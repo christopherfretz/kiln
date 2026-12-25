@@ -1667,7 +1667,7 @@ name's forms wins.
 | `-fno-lifetime-dse`, `-flifetime-dse=0` | A `new` or `delete` calls a replaceable global function as it calls any other one (spec/codegen.md "Calls"). So what a replacement wrote before the constructor and what the destructor wrote stay |
 | `-flifetime-dse=1` | the same for `new` only |
 | `-flifetime-dse`, `=2` | nothing: the default |
-| `-fstack-reuse=none` | no variable or temporary has a lifetime marker, and the code generator puts no two in one place (`llc -no-stack-coloring`), inlined functions' and coroutines' too. An address or memory sanitizer keeps its markers |
+| `-fstack-reuse=none` | kiln writes no lifetime marker for a variable or a temporary, and the code generator puts no two in one place (`llc -no-stack-coloring`), inlined functions' and coroutines' too. An address or memory sanitizer keeps its markers |
 | `-fstack-reuse=named_vars` | temporaries have no markers; variables do, and with them temporaries bound to a reference variable, as g++ 13, 14 and 16 treat them. The code generator puts no two objects in one place here either |
 | `-fstack-reuse=all` | nothing: the default |
 | `-fno-optimize-sibling-calls` | a call in tail position returns to its caller, with every program ("Codegen flags") |
@@ -1691,6 +1691,21 @@ destructor, kiln keeps such stores with every value. Differences from GCC:
   generator cannot tell them from the variables'.
 - With `-flto` the link's own `-fstack-reuse=` says whether the code generator
   puts two objects in one place, in all of its files.
+
+`-fstack-reuse=` does not keep every store. With `none` kiln writes no lifetime
+end, and no two objects share a place. LLVM's inliner still gives the objects of
+an inlined function an end of their own. The code generator does not share their
+storage (with `-flto`: when the link has the option), but LLVM can remove a store
+that nothing reads by the language's rules, as g++ can. The value is then not
+kept, and need not be 0:
+
+| `int *g;`, `*g` read after a call of the inlined function | g++ 13 | g++ 14, 16 | kiln |
+|---|---|---|---|
+| `void f(int v) { int x = v; g = &x; }` | lost from `-O1` on | lost from `-O1` on | lost from `-O1` on |
+| `void f(int v) { int x; fill(&x, v); g = &x; }`, `fill` not inlined, its body in the file | kept | lost from `-O1` on | lost from `-O2` on |
+| the same, but the compiler cannot see which function `fill` is | kept | kept | kept |
+
+Keeping the store of the second row with `none`, as g++ 13 does, is WP-6399.
 
 **Forms that are refused.** An option is refused when it withdraws an
 assumption that kiln makes, or promises something that a program can observe,
