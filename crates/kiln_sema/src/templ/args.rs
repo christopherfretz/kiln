@@ -1946,6 +1946,7 @@ impl Sema<'_, '_> {
             self.note_template_arg_use(f, self.eloc(e));
         }
         let arg = r?;
+        self.note_template_arg_vars(e);
         if let ArgView::Value { value, .. } = arg.view()
             && self.const_designates_templated(value)
         {

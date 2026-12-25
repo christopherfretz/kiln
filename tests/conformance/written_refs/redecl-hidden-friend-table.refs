@@ -1,0 +1,17 @@
+10:32-10:33  type  'X' -> q::X@10:7 in=(anonymous)@10:35 how=injected
+11:44-11:45  type  'X' -> q::X@10:7 in=(anonymous)@11:47 routes=ord(q@9:11->q::X@10:7)
+11:42-11:43  elaborated  'f' -> q::f@10:30 in=q::B::@11:42
+13:23-13:24  nns  'q' -> q@9:11 in=H::@13:26 routes=ord(::->q@9:11)
+13:28-13:29  nns  'q' -> q@9:11 in=(anonymous)@13:34 routes=ord(::->q@9:11)
+13:31-13:32  type  'X' -> q::X@10:7 q=13:28 in=(anonymous)@13:34 routes=qual(q@9:11->q::X@10:7)
+13:26-13:27  elaborated  'f' -> q::f@10:30 q=13:23 in=H::@13:26 routes=qual(q@9:11->q::f@10:30)
+14:8-14:9  nns  'q' -> q@9:11 in=x@14:14 routes=ord(::->q@9:11)
+14:11-14:12  type  'X' -> q::X@10:7 q=14:8 in=x@14:14 routes=qual(q@9:11->q::X@10:7)
+14:19-14:20  expr  'f' -> q::f@10:30 in=u@14:6 how=adl adl-ns=q@9:11 adl-cls=q::X@10:7 adl-bring=q@9:11<-q::X@10:7 routes=adl-friend(q::X@10:7->q::f@10:30),adl-friend(q::X@10:7->q::f@11:42)
+14:21-14:22  expr  'x' -> x@14:14 in=u@14:6
+15:16-15:17  nns  'q' -> q@9:11 in=q::B@15:19 routes=ord(::->q@9:11)
+15:19-15:20  spec-target  'B' -> q::B@11:26 q=15:16 in=q::B@15:19 routes=qual(q@9:11->q::B@11:26)
+16:23-16:24  nns  'q' -> q@9:11 in=I::@16:26 routes=ord(::->q@9:11)
+16:28-16:29  nns  'q' -> q@9:11 in=(anonymous)@16:34 routes=ord(::->q@9:11)
+16:31-16:32  type  'X' -> q::X@10:7 q=16:28 in=(anonymous)@16:34 routes=qual(q@9:11->q::X@10:7)
+16:26-16:27  elaborated  'f' -> q::f@10:30 q=16:23 in=I::@16:26 routes=qual(q@9:11->q::f@11:42)

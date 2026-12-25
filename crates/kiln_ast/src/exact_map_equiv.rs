@@ -3352,7 +3352,10 @@ impl SemEquiv<'_> {
             | EK::CXXReinterpretCastExpr
             | EK::CXXDynamicCastExpr
             | EK::BuiltinBitCastExpr => {
-                if on.aux() != nn.aux() || on.value_category() != nn.value_category() {
+                if on.aux() != nn.aux()
+                    || on.value_category() != nn.value_category()
+                    || ox.elided_list_element(oe).is_some() != nx.elided_list_element(ne).is_some()
+                {
                     return SigCheck::SignatureChanged;
                 }
                 let mut acc = self.same_type(on.ty(), nn.ty(), depth + 1);
@@ -3404,6 +3407,7 @@ impl SemEquiv<'_> {
             }
             EK::UnaryExprOrTypeTraitExpr => {
                 if on.aux() != nn.aux()
+                    || ox.fixed_alignof(oe) != nx.fixed_alignof(ne)
                     || on.has(ExprFlags::ARG_IS_TYPE) != nn.has(ExprFlags::ARG_IS_TYPE)
                 {
                     return SigCheck::SignatureChanged;

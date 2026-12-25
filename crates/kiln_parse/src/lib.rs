@@ -451,6 +451,10 @@ pub struct ParsedTu {
     /// The template instantiation report (spec/sema-templates.md
     /// §11.3), empty unless [`ParseOptions::inst_report`] asked for it.
     pub inst_report: String,
+    /// The path and the text of the discarded-only marks' trial log
+    /// (spec/ast.md §18.14.14), which the driver writes; `None` unless
+    /// [`ParseOptions::discard_check`] asked for it and keys are recorded.
+    pub discard_log: Option<(std::path::PathBuf, String)>,
     /// The `-fkiln-dump-cfg` dumps and `-fkiln-cfg-stats` lines, empty
     /// unless [`ParseOptions::cfg_dump`] or [`ParseOptions::cfg_stats`]
     /// asked for them.
@@ -893,6 +897,7 @@ fn finish_tu<'a, 'sm>(
     });
     let name = main.rsplit('/').next().unwrap_or(main);
     let inst_report = s.instantiation_report(name);
+    let discard_log = s.take_discard_log();
     let cfg_dump = std::mem::take(&mut s.cfg_out);
     let sema_memory = s.memory();
     let carried = s.take_carried_section();
@@ -945,6 +950,7 @@ fn finish_tu<'a, 'sm>(
         ast,
         oven,
         inst_report,
+        discard_log,
         cfg_dump,
         sema_memory,
         carried,

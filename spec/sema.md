@@ -312,7 +312,11 @@ them changes what is accepted, rejected or emitted.
   declares array parameter as static here".
 - `sizeof` warnings (clang `CheckUnaryExprOrTypeTraitOperand`):
   - -Wsizeof-array-argument: `sizeof` of a parameter declared as an
-    array.
+    array. In a template it is reported at the definition, unless the
+    element type depends on a template parameter (`T t[3]`, `int t[2][N]`):
+    then it is reported at each instantiation (WP-6276). For `int t[N]` it
+    comes at the definition only; clang 22 reports it at each instantiation
+    as well, clang 19 only there (WP-3621).
   - -Wsizeof-array-decay: `sizeof` of a pointer operation whose operand
     is a decayed array.
   - Both are in `most` and also apply in C++.
@@ -474,7 +478,12 @@ oracle's major (spec/harness.md "Two-oracle policy"). At level 22:
   name), and under 22 the spelling as written (`'gnu::warn_unused_result'`,
   `'__gnu__::warn_unused_result'`, `'_Clang::warn_unused_result'`;
   `nodiscard_shown`). A discarded temporary is diagnosed for every
-  spelling under 22, for `[[nodiscard]]` alone under 19. Attributes on a block-scope
+  spelling under 22, for `[[nodiscard]]` alone under 19. A discarded `T{y}`
+  with a prvalue `y` of the class is reported at `T` as a value returned, for
+  the class's attribute only, as clang asks its `InitListExpr` (WP-6087,
+  `unused_through_cast`,
+  `tests/conformance/dcl.attr.nodiscard/braced-temporary-of-the-class-clang22.cpp`).
+  Attributes on a block-scope
   using-declaration or using-directive are diagnosed as statement
   attributes (`act_on_decl_stmt_attrs`).
 - **Template notes** (WP-377). A conversion error in a non-type template
@@ -627,11 +636,18 @@ translation unit that fails costs about what it costs clang:
   A discarded-value expression gets the same checks wherever it is: an
   expression statement and a for-statement's increment both go through
   `stmt.rs` `discarded_value_checks` (clang's `ActOnFinishFullExpr`
-  with `DiscardedValue`), and an operand of a conditional expression
-  that is still an overload set after single-candidate resolution is
-  "reference to overloaded function could not be resolved" (the first
-  operand only, as clang; [over.over]/1 lists no conditional operand as
-  a target, so `fp = b ? g : g;` is an error too, as in clang and GCC)
+  with `DiscardedValue`). The increment is a full-expression of its own
+  and is completed (`act_on_for_increment`) before the body is parsed or
+  substituted, as clang's `ParseForStatement` and `TransformForStmt` do:
+  what it leaves pending (immediate invocations §5.10, potential
+  odr-uses §5.2, temporaries) would otherwise be taken by the first
+  full-expression of the body, and its warnings come before the body's
+  (WP-6206, `stmt.for/increment-*.cpp`). An operand of a conditional
+  expression that is still an overload set after single-candidate
+  resolution is "reference to overloaded function could not be resolved"
+  (the first operand only, as clang; [over.over]/1 lists no conditional
+  operand as a target, so `fp = b ? g : g;` is an error too, as in clang
+  and GCC)
   (WP-1630). `over.over/p1-no-target-for-increment-conditional.cpp`.
 - **Nothing fails silently** (WP-1054). A declaration kiln cannot form
   produces an error, a SFINAE failure or a "not yet implemented" note,
@@ -1902,6 +1918,55 @@ Redeclaration and linkage rules:
   `alignof(E)` was 1 while the layout used 8; WP-1604). Tests:
   `dcl.array/over-aligned-enum{,-element-errors}.cpp`,
   `tests/c/dcl/over-aligned-enum.c`.
+- **Alignment of an enumeration declared before its definition** (WP-5906).
+  An opaque enumeration (`enum E : char;`) has the alignment of its opaque
+  declaration until its definition. If the definition has an `aligned`
+  attribute, its alignment holds from the `}` on: for `alignof`, `alignas`,
+  the layout of a class and arrays, under each name of the type, at every
+  compatibility level and whatever was asked before. An `alignof` or
+  `alignas(T)` written before the definition keeps the opaque declaration's
+  alignment, in a constant, in emitted code and in a unit that imports the
+  expression: the value is computed where the operand is written and stored in
+  the node (`ExprArena::fix_alignof`; `alignas(T)` becomes
+  `alignas(alignof(T))`). For a value-dependent operand that place is the
+  instantiation, so `alignof(T)` with `T` = `E` is the definition's when the
+  template is instantiated after it. Known deviation (WP-6345): the value is
+  computed early also where clang evaluates the operand only at its use after
+  the definition (a default argument or default member initializer of type
+  `unsigned long`, an inline function that returns it, a default template
+  argument, a value-dependent expression); clang then has the definition's
+  alignment, which is the target. With type `int` clang checks the conversion
+  where the operand is written, and all agree on the declaration's. A mangled
+  name made of such an `alignof` holds the definition's alignment, as clang's:
+  it is made at the end of the unit. A class laid out before the definition
+  has two layouts (WP-6246): `sizeof`, `offsetof` and constants keep the first
+  one, emitted code lays the class out anew with the definition's alignment;
+  clang and GCC keep the first. clang keeps the first
+  alignment it was asked for, so its answer depends on the uses, the release
+  and the action; GCC ignores the attribute there (docs/status/deviations.md).
+  A definition that changes an alignment already used is warned about
+  (`sema_enum_alignment_changed`, `-Wenum-alignment-changed`, on by default,
+  kiln's own): used by `alignof` or `alignas` of a type that holds the
+  enumeration by value, by the layout of such a class, or by a layout query of
+  `<meta>` (`alignment_of`, `size_of`, `bit_size_of`) on one. `sizeof` of the
+  enumeration, a variable and a pointer are not such uses, and neither is the
+  layout the evaluator computes for a class only named behind a pointer or
+  reference (`constexpr const H *p = nullptr;`,
+  `SemaBridge::layout_behind_pointer`) until a constant expression has an
+  object of the class (`SemaBridge::awaits_layout_use`). The record of uses
+  (`OpaqueEnumUses`) belongs to one parse and starts when an opaque
+  enumeration is declared: a use inside a precompiled header's snapshot or a
+  module's declaration image, with the definition after it, is not warned
+  about. Tests:
+  `dcl.enum/opaque-enumeration-{aligned-by-definition,aligned-agreed,alignment-used}.cpp`,
+  `dcl.enum/opaque-enumeration-{alignment-used-kinds,alignment-used-reflection,class-behind-pointer}.cpp`,
+  `dcl.enum/run-opaque-enumeration-alignof-{written-before,after}-definition.cpp`,
+  `dcl.enum/run-opaque-enumeration-alignof-written-before-definition-c.c`,
+  `dcl.enum/run-opaque-enumeration-alignof-deferred-operand.cpp` (WP-6345),
+  `dcl.enum/run-opaque-enumeration-class-laid-out-before-definition.cpp`
+  (`xfail`, WP-6246), `kiln_driver`
+  `pch_snapshot::{opaque_enum_alignment_used_in_prefix,alignof_before_definition_and_arrays_of_unions}`,
+  `modules_bmi::alignof_before_definition_and_arrays_of_unions_in_every_kind`.
 
 ### 4.3 Functions
 - `act_on_start_function` and `act_on_finish_function` bracket a body.
@@ -8024,12 +8089,6 @@ accounted for in the translation unit that instantiates the definition.
   `USED`. The inventory lists the extracted function and its callees
   when their definitions are unavailable. GCC 16.1 can link the pinned
   example without those definitions.
-- **Static data member initialization in template patterns (WP-4539).**
-  Naming a concrete specialization's static data member, such as
-  `SD<int>::s`, in a never-instantiated template can instantiate the
-  member's initializer in Kiln. Its callee is marked `USED` and is
-  listed if undefined. Clang leaves the callee `referenced` in the
-  pinned case.
 - **Library builtin exclusion (WP-4539).** The inventory excludes a
   first declaration that carries a compiler builtin ID or a recorded
   library builtin ID. Kiln records the latter when sema recognizes a
@@ -8044,10 +8103,9 @@ accounted for in the translation unit that instantiates the definition.
   implicit copy constructor `USED` when its only use is in a
   never-instantiated template.
 
-The `o`, `c`, and `s` markers in
-`crates/kiln_parse/tests/odr_used/cases.cpp` pin out-of-class defaulting,
-defaulted comparisons, and static data member initialization,
-respectively. The reflection case is pinned in
+The `o` and `c` markers in
+`crates/kiln_parse/tests/odr_used/cases.cpp` pin out-of-class defaulting and
+defaulted comparisons, respectively. The reflection case is pinned in
 `crates/kiln_driver/tests/used_undefined.rs`.
 
 #### Recording references
@@ -9038,8 +9096,11 @@ under its own name, the same signature, gating and codegen
       its class is `C` or derived from it, as an lvalue of `T` for
       `std::reference_wrapper<T>`, else as `*t1`; a data member takes no
       further argument. The nothrow form also needs the expression not to
-      throw. Every operand must be complete, `void` or an array of unknown
-      bound ("incomplete type 'X' used in type trait expression"); a
+      throw. A call whose result is a prvalue of an abstract class answers
+      false for both ([basic.lval]), as in GCC 16.1, though kiln accepts the
+      call itself, as clang does (WP-5869, WP-6046;
+      `is-invocable-abstract-result.cpp`). Every operand must be complete,
+      `void` or an array of unknown bound ("incomplete type 'X' used in type trait expression"); a
       `void` or abominable-function operand answers false. Both are
       identifiers unless followed by `(` (libstdc++ 14 names class
       templates `std::__is_invocable`), and `__has_builtin` answers 0, as
