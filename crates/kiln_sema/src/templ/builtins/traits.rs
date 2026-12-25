@@ -171,7 +171,16 @@ impl Sema<'_, '_> {
         // (`TC<N>`, `N` a constant local of a function template) is
         // evaluated now, on its canonical type, so a specialization
         // instantiated with it does not cache an unevaluated `false`.
-        let dep = TypeFlags::DEPENDENT.union(TypeFlags::UNEXPANDED_PACK);
+        //
+        // Below level 22 so is one that only holds an unexpanded pack
+        // (`__is_same(void_t<decltype(T::x)>, void)` in a pattern over the
+        // pack `T`): an alias argument is its value there (spec §4.10,
+        // WP-6382), and a placeholder would be taken for it.
+        let dep = if self.clang_compat < 22 {
+            TypeFlags::DEPENDENT
+        } else {
+            TypeFlags::DEPENDENT.union(TypeFlags::UNEXPANDED_PACK)
+        };
         let dependent =
             has_pack || tys.iter().any(|&q| self.ast.types.flags(q.ty()).intersects(dep));
         if dependent {

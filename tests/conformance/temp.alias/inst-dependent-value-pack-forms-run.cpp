@@ -1,9 +1,8 @@
 // [temp.variadic]/8: which operand forms of an alias argument over an
 // unexpanded pack have a value before the expansion does not change what an
 // element gives. `differ`: the value differs per element, `true` for `A` and
-// `false` for `B`. `below`: a type trait, `true` for both, is part of a form
-// that is evaluated in the pattern; the trait is not, so the whole argument
-// keeps its expression at clang compat 19 (WP-5845).
+// `false` for `B`. `below`: a type trait, `true` for both, is part of the form.
+// It is evaluated in the pattern at clang compat 19 (WP-5845, WP-6382).
 //@ expect: run
 //@ std: c++20
 //@ stdout: 12 12 12 12 12 12 12 12 12 12
@@ -72,8 +71,8 @@ FORM(static_, static_cast<bool>(TRAIT))
 FORM(functional, bool(TRAIT))
 FORM(braced, F<bool, X>{TRAIT})
 FORM(call, id(TRAIT))
-FORM(call_type, sizeof(by_type(dv<Ct<TRAIT, A, B>>())) == 1)
 FORM(call_member, SIZE && Member<TRAIT>::f())
+FORM(call_type, sizeof(by_type(dv<Ct<TRAIT, A, B>>())) == 1)
 FORM(deduced, deduce(TRAIT))
 FOLD(bound, sizeof(char[TRAIT + 1]) == 2)
 FOLD(bound_arg, sizeof(F<char[TRAIT + 1], X>) == 2)

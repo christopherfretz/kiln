@@ -1530,6 +1530,16 @@ impl Sema<'_, '_> {
                 }
                 if let Some((_, args)) = self.var_ref_args_to_substitute(e) {
                     self.arg_list_packs(args, out, depth + 1);
+                } else if self.clang_compat < 22
+                    && let Some(x) = self.ast.exprs.decl_ref_extra(e)
+                {
+                    // See `build_decl_ref_extra` (WP-6382).
+                    if let Some(q) = x.qualifier {
+                        self.nns_packs(q, out, depth + 1);
+                    }
+                    if let Some(args) = x.template_args {
+                        self.arg_list_packs(args, out, depth + 1);
+                    }
                 }
                 return;
             }

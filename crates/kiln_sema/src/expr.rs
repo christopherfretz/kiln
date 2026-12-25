@@ -3344,6 +3344,23 @@ impl Sema<'_, '_> {
             self.note_folded_template_args(targs, loc);
         }
         let e = self.builder().decl_ref(d, ty, loc, extra, nou, flags);
+        // A specialization named with an unexpanded pack in the written
+        // template arguments or the qualifier holds the pack (clang's
+        // `computeDependence(DeclRefExpr *)`); its own arguments show it no
+        // more when they are the values of an alias (WP-5845, WP-6382).
+        if self.clang_compat < 22
+            && extra.is_some_and(|x| {
+                let types = &self.ast.types;
+                let args = x.template_args.map(|l| types.arg_list_flags(l));
+                let scope = x.qualifier.map(|q| types.nns_flags(q));
+                [args, scope]
+                    .into_iter()
+                    .flatten()
+                    .any(|f| f.contains(kiln_ast::types::TypeFlags::UNEXPANDED_PACK))
+            })
+        {
+            self.ast.exprs.mark_unexpanded_pack(e);
+        }
         if (flags == ExprFlags::REFERS_TO_ENCLOSING
             && matches!(n.kind(), DeclKind::Var | DeclKind::ParmVar)
             && self.captured_by_copy_in_dependent_object_lambda(d))
