@@ -34,5 +34,8 @@ kiln_llvm.workspace = true
 kiln_codegen.workspace = true
 kiln_snap.workspace = true
 
+[dev-dependencies]
+kiln_sema = { workspace = true, features = ["held-verify-mutation"] }
+
 [lints]
 workspace = true

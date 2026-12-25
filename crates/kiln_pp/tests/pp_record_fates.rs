@@ -6,6 +6,8 @@
 //! [cpp.stringize], [cpp.concat], [cpp.rescan], [cpp.cond], [cpp.pragma.op]).
 
 mod common;
+#[path = "../../kiln_driver/tests/toolchain/mod.rs"]
+mod toolchain;
 
 use common::PREDEFINES;
 use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
@@ -581,15 +583,14 @@ fn deterministic_and_counted() {
 
 /// The libstdc++ search list and predefines of the host, as
 /// `pp_record.rs` reads them; `None` without libstdc++ headers.
-fn host_search() -> Option<(&'static str, Vec<SearchDirSpec>, String)> {
+fn host_search(test: &str) -> Option<(&'static str, Vec<SearchDirSpec>, String)> {
     let triple = match std::env::consts::ARCH {
         "aarch64" => "aarch64-unknown-linux-gnu",
         "x86_64" => "x86_64-unknown-linux-gnu",
         _ => return None,
     };
     let resource = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../resource");
-    let list =
-        std::fs::read_to_string(resource.join(format!("include-paths/{triple}.txt"))).ok()?;
+    let list = toolchain::libstdcxx_search_list(&resource, triple)?;
     let res_inc = resource.join("include").display().to_string();
     let mut dirs = Vec::new();
     let mut on = false;
@@ -605,6 +606,7 @@ fn host_search() -> Option<(&'static str, Vec<SearchDirSpec>, String)> {
         }
     }
     if !dirs.iter().any(|d| std::path::Path::new(&d.path).join("vector").is_file()) {
+        toolchain::missing(toolchain::REQUIRE_GCC, test, "no libstdc++ headers on this host");
         return None;
     }
     let pre =
@@ -617,10 +619,7 @@ fn host_search() -> Option<(&'static str, Vec<SearchDirSpec>, String)> {
 /// recording on and off (fates change no token).
 #[test]
 fn closed_world_on_a_real_tu() {
-    let Some((triple, dirs, pre)) = host_search() else {
-        println!("skipped: no libstdc++ headers on this host");
-        return;
-    };
+    let Some((triple, dirs, pre)) = host_search("closed_world_on_a_real_tu") else { return };
     let run = |on: bool| {
         let interner = Interner::new();
         let sm = SourceManager::new();

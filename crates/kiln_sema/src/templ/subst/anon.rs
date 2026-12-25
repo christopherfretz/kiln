@@ -188,7 +188,10 @@ impl Substituter<'_, '_, '_> {
     /// `unavailable` copied onto a member class declaration or from a class
     /// template's primary declaration), appends `def`'s remaining attributes
     /// without duplicating an existing `deprecated` or `unavailable`.
+    /// Those `def` inherits from the pattern's earlier declarations come
+    /// first ([`Self::inherited_class_attrs`]).
     pub(crate) fn class_body_attrs(&mut self, spec: DeclId, def: DeclId) {
+        self.inherited_class_attrs(spec, def);
         let ast = &self.sema.ast;
         if ast.attrs.of_decl(spec) == kiln_ast::ids::ListId::EMPTY {
             self.copy_attrs(spec, def, false);
@@ -516,7 +519,7 @@ impl Substituter<'_, '_, '_> {
         clippy::too_many_lines,
         reason = "substitutes dependent attribute operands across alignas and GNU/C++ attrs"
     )]
-    fn subst_attr_nodes(
+    pub(crate) fn subst_attr_nodes(
         &mut self,
         spec: DeclId,
         def: DeclId,
@@ -563,7 +566,11 @@ impl Substituter<'_, '_, '_> {
                         ) {
                             continue;
                         }
-                        let n = AttrNode { b: t.to_raw(), ..node };
+                        let fixed = self.sema.opaque_enum_alignas(t, node.loc, node.syntax);
+                        let n = match fixed {
+                            Some(e) => AttrNode { a: e.raw(), b: 0, ..node },
+                            None => AttrNode { b: t.to_raw(), ..node },
+                        };
                         out.push(self.sema.ast.attrs.push(n));
                     }
                     continue;

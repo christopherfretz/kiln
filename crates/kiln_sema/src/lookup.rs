@@ -259,6 +259,10 @@ pub(crate) struct WrittenWalkScratch {
         kiln_ast::written_refs::WrittenRefId,
         (DeclName, Vec<kiln_ast::written_refs::Route>, bool),
     >,
+    /// What the lookups of the latest operator resolutions and protocol
+    /// calls found, for the rows made from the built expressions
+    /// (spec/ast.md §18.13.11, WP-5763).
+    pub call_lookups: crate::written_candidates::CallLookups,
     /// Most recent failed non-dependent operator lookup, consumed by
     /// `note_written_oper_failure`.
     pub last_failed_oper: Option<FailedOperWalk>,
@@ -302,13 +306,30 @@ pub(crate) struct WrittenWalkScratch {
     /// on a type-dependent object (including `this` inside a class template),
     /// consumed by the first NNS component (WP-5523).
     pub member_scope_dependent: bool,
+    /// True when the object of `begin_member_qualifier` is the element of a
+    /// dependent array (`a->N::Q::m()`), whose class clang does not know: a
+    /// later component missing from what the definition found leaves the
+    /// specifier dependent, as for `TemplState::member_dependent_chain`
+    /// (WP-5792). Not provenance: it decides whether the name is an error.
+    /// It is here because this state is transient and in no snapshot. Consumed
+    /// by the first NNS component.
+    pub member_array_element: bool,
+    /// True when the object of `begin_member_qualifier` is `x` of `x->N::m()`
+    /// with `x` known to be of the current instantiation, whose own
+    /// `operator->` gives the object (`is_own_arrow_object`). What that
+    /// returns is not known at the definition, but the type of `x` is, so a
+    /// template named `N` ends the search as for `this->`
+    /// (`member_qualifier_first`, WP-5817). Transient, as the field above.
+    /// Consumed by the first NNS component.
+    pub member_own_arrow: bool,
     /// True when the most recent identifier NNS component was resolved by
     /// `member_qualifier_first` in the object's class rather than in the
     /// enclosing namespace scope (WP-5497).
     pub nns_member_class_found: bool,
-    /// True when the most recent identifier NNS component was an unrooted first
-    /// component after `.`/`->` on a type-dependent object (WP-5523).
-    pub nns_dep_member_first: bool,
+    /// Set when the most recent identifier NNS component was an unrooted first
+    /// component after `.`/`->` that a specialization can look up again: why
+    /// it can (WP-5523, WP-5764).
+    pub nns_dep_member_first: Option<DepMemberFirst>,
     /// True while `note_written_type_found` is recording an elaborated-type-specifier
     /// referring to an existing tag (`struct S *p;`, role `Type`), which stays
     /// outside plain scope-walk route recording (WP-5497).
@@ -319,10 +340,43 @@ pub(crate) struct WrittenWalkScratch {
     /// typo-corrected template names), which stay `NotInScope` and must not
     /// trigger invariant P (WP-5497).
     pub non_plain_walk_entries: kiln_source::fx::FxHashSet<kiln_ast::written_refs::WrittenRefId>,
-    /// Unrooted first NNS rows after `.`/`->` on a type-dependent object; any
-    /// subsequent component rooted at one of these entries also skips qualified
-    /// route recording (WP-5523).
-    pub dep_member_nns_entries: kiln_source::fx::FxHashSet<kiln_ast::written_refs::WrittenRefId>,
+    /// Unrooted first NNS rows after `.`/`->` that a specialization can look
+    /// up again, with what is known of the object; they and any later component rooted at one
+    /// get definition-only routes instead of routes (WP-5523, WP-5764).
+    pub dep_member_nns_entries:
+        FxHashMap<kiln_ast::written_refs::WrittenRefId, kiln_ast::written_refs::DefOnlyObject>,
+    /// What the `->` of the member access being rebuilt was applied to,
+    /// opened and read by `Substituter::expr` (WP-5603).
+    pub applied_arrow: AppliedArrow,
+}
+
+/// The first component of a member-access qualifier that a specialization
+/// can look up again (WP-5523, WP-5764).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DepMemberFirst {
+    pub object: kiln_ast::written_refs::DefOnlyObject,
+    /// A type found here gets definition-only routes too, as a namespace
+    /// does: the type of the object's class is not dependent (it is the
+    /// pattern of a class template), the condition under which WP-5497
+    /// recorded a route.
+    pub names_type: bool,
+}
+
+/// What the written `->` of a member access was applied to while the access
+/// was rebuilt (spec/ast.md §18.14.12, WP-5603). An access that fails is an
+/// error expression, whose operands do not say it: they are whatever the
+/// failing check had at hand.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) enum AppliedArrow {
+    /// Not applied: there was no `->`, or the access was refused before it.
+    #[default]
+    Unapplied,
+    /// Applied to an object of the type `object`.
+    To {
+        object: QualType,
+        /// The last `operator->` call of a finished chain ([over.ref]/1).
+        chain: Option<kiln_ast::ExprId>,
+    },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -989,10 +1043,11 @@ impl Sema<'_, '_> {
     /// re-entered namespace scope(s) on the scope stack, yet those template
     /// parameters hide members of the re-entered namespaces.
     ///
-    /// Stops at any non-namespace scope between `i` and the template
-    /// parameter scopes (such as an enclosing class or block scope of a
-    /// qualified friend declaration), so unrelated outer template parameters
-    /// do not hide members of the qualified namespace. `checked` remembers
+    /// Stops at any scope between `i` and the template parameter scopes that
+    /// is no namespace (such as an enclosing class or block scope of a
+    /// qualified friend declaration; a linkage specification or `export`
+    /// block is passed through), so unrelated outer template parameters do
+    /// not hide members of the qualified namespace. `checked` remembers
     /// the last template parameter scope index already searched for an inner
     /// namespace in the same contiguous chain so nested namespaces (`a::b::g`)
     /// scan the template heads at most once per lookup walk.
@@ -1012,7 +1067,11 @@ impl Sema<'_, '_> {
         if *checked == last_tp {
             return None;
         }
-        if !self.scopes[last_tp + 1..i].iter().rev().all(|s| s.kind == ScopeKind::Namespace) {
+        if !self.scopes[last_tp + 1..i]
+            .iter()
+            .rev()
+            .all(|s| s.kind == ScopeKind::Namespace || s.is_transparent())
+        {
             return None;
         }
         *checked = last_tp;
