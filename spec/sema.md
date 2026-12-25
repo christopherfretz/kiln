@@ -1904,17 +1904,27 @@ Redeclaration and linkage rules:
   type is complete and not dependent there, and again when a template that names
   the array is instantiated. Known deviation (WP-6641): the second check rejects
   `E[N]` written after `enum E : char;` if the definition has `aligned(8)`; clang
-  accepts it (`dcl.array/array-of-enumeration-aligned-later-in-template{,-class}-errors.cpp`).
+  accepts it (`dcl.array/array-of-enumeration-aligned-later-in-template{,-class,-uses}-errors.cpp`).
   An array of enumerations written before the attribute keeps the size of its
   elements (`E[2]` is 2 bytes), in the emitted layout too (WP-6345). As a member
   of a class such an array still takes a multiple of the alignment, unlike clang
-  (WP-6641; `Layouter::member_info`). No other array is concerned: a member whose
+  (WP-6641; `Layouter::member_info`). The emitted layout rounds every other array
+  up to its alignment (`Layouter::array_info`), also an array of enumerations
+  whose element goes through a typedef or alias with attributes, which may carry
+  the alignment itself. The check reads this size, so an array of `V[2]`, `V` a
+  12-byte array typedef aligned to 16, passes where `V[2]` was written before its
+  element type was known (`dcl.array/run-array-of-arrays-over-aligned-typedef.cpp`;
+  clang accepts it, as it checks the innermost element's type). The same is
+  accepted for a class (`AS[2]`), where clang rejects it
+  (`dcl.array/run-array-of-arrays-over-aligned-class-typedef.cpp`). A member whose
   type is a typedef of an array with `aligned` takes the size of the array
   (`dcl.align/typedef-aligned-array-member-layout-run.cpp`). Tests:
   `dcl.array/over-aligned-enum{,-element-errors,-dependent-element-errors}.cpp`,
   `dcl.array/over-aligned-class-element-completed-later-errors.cpp`,
   `dcl.array/run-over-aligned-element-deduction.cpp`,
-  `dcl.array/run-array-of-enumeration-aligned-later{,-class-layout,-offsetof}.cpp`,
+  `dcl.array/run-array-of-enumeration-aligned-later{,-class-layout,-elements,-offsetof}.cpp`,
+  `dcl.array/run-array-of-enumeration-through-alias-template.cpp`,
+  `dcl.array/over-aligned-member-enum-element-errors.cpp`,
   `dcl.array/run-array-of-enumeration-redeclared-in-template.cpp`,
   `tests/c/dcl/over-aligned-enum.c`.
 - **Alignment of an enumeration declared before its definition** (WP-5906).

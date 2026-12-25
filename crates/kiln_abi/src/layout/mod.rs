@@ -473,24 +473,38 @@ impl<'a> Layouter<'a> {
         }
     }
 
-    /// [`Self::type_info`] of an array of `count` elements of type `elem`. An
-    /// element's size is a multiple of its alignment, or the array type is
-    /// ill-formed; but the definition of an enumeration may raise the
-    /// alignment after the type was written. The array keeps its size
+    /// [`Self::type_info`] of an array of `count` elements of type `elem`:
+    /// their size, rounded up to their alignment. An array of an enumeration
+    /// is not rounded: the enumeration's definition may raise the alignment
+    /// after the array type was written, and the array keeps its size
     /// (WP-6345), except as a class member ([`Self::member_info`]).
     fn array_info(&mut self, elem: QualType, count: u64) -> Info {
         let e = self.type_info(elem);
         let width = e.width.saturating_mul(count);
-        Info {
-            width: if self.in_member { align_to(width, e.align) } else { width },
-            align: e.align,
+        let rounded = align_to(width, e.align);
+        let keeps = rounded != width && !self.in_member && self.is_plain_enum_element(elem);
+        Info { width: if keeps { width } else { rounded }, align: e.align }
+    }
+
+    /// Whether the elements of an array of `q` are enumerations, through
+    /// arrays of arrays, and no typedef with attributes is on the way: such a
+    /// typedef may carry the alignment itself (`typedef E V[3]
+    /// __attribute__((aligned(8)));`).
+    fn is_plain_enum_element(&self, q: QualType) -> bool {
+        let mut element = q;
+        loop {
+            element = match self.ast.types.canonical_view(element) {
+                TypeView::ConstantArray(a) => a.elem,
+                TypeView::QualifiedArray { base, .. } => QualType::unqual(base),
+                TypeView::Enum(_) => return !self.ast.layout_attributed_typedef(q),
+                _ => return false,
+            }
         }
     }
 
-    /// [`Self::type_info`] of the type of a class member. Only an array whose
-    /// element enumeration was given a larger alignment after the array type
-    /// was written differs: each of its dimensions takes a multiple of the
-    /// alignment, unlike clang (WP-6641).
+    /// [`Self::type_info`] of the type of a class member. Only an array that
+    /// [`Self::array_info`] does not round differs: each of its dimensions
+    /// takes a multiple of the alignment, unlike clang (WP-6641).
     fn member_info(&mut self, q: QualType) -> Info {
         let outer = std::mem::replace(&mut self.in_member, true);
         let info = self.type_info(q);
