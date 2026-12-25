@@ -11412,3 +11412,47 @@ int main() {
     let (_dir, errs) = image_round_trip("wp4977-def-uses", "img_def_uses", src, run, err, "61\n");
     assert!(errs.contains("static assertion failed"), "{errs}");
 }
+
+/// WP-6408: the error for naming a function that only friend declarations of
+/// exported classes export says so, and its note is at the module's
+/// declaration, in a partition too, whether the module is replayed from its
+/// source or read from either kind of module file.
+#[test]
+fn not_exported_friend_note_is_at_the_declaration() {
+    let d = setup("wp6408-friend-note");
+    let part = "export module nf:part;\nexport struct P;\nint pg(P);\nexport struct P { friend int pg(P); };\n";
+    let unit = "export module nf;\nexport import :part;\nexport struct E;\n  int g(E);\nexport struct E { friend int g(E); };\n";
+    std::fs::write(d.join("p.cppm"), part).unwrap();
+    std::fs::write(d.join("nf.cppm"), unit).unwrap();
+    std::fs::write(d.join("imp.cpp"), "import nf;\nint a = (g)(E{});\nint b = (pg)(P{});\n")
+        .unwrap();
+    for kind in ["", "-fkiln-bmi-kind=1", "-fkiln-bmi-kind=2"] {
+        let (mut p, mut m) =
+            ("-fmodule-file=nf:part=p.cppm".to_owned(), "-fmodule-file=nf=nf.cppm".to_owned());
+        if !kind.is_empty() {
+            ok(&d, &[kind, "--precompile", "p.cppm", "-o", "p.pcm"]);
+            p = "-fmodule-file=nf:part=p.pcm".to_owned();
+            ok(&d, &[kind, "--precompile", &p, "nf.cppm", "-o", "nf.pcm"]);
+            m = "-fmodule-file=nf=nf.pcm".to_owned();
+        }
+        let out = kiln(&d, &["-fsyntax-only", &p, &m, "imp.cpp"]);
+        assert_ne!(out.code, 0, "{kind}: accepted");
+        for (name, at, note) in
+            [("g", "imp.cpp:2:10", "nf.cppm:4:7"), ("pg", "imp.cpp:3:10", "p.cppm:3:5")]
+        {
+            let error = format!(
+                "{at}: error: '{name}' is declared in module 'nf' but is not exported: a friend declaration does not export it"
+            );
+            let (_, rest) = out
+                .stderr
+                .split_once(&error)
+                .unwrap_or_else(|| panic!("{kind}: no error for '{name}':\n{}", out.stderr));
+            let next = rest.lines().find(|l| l.contains(": note: ")).unwrap_or("");
+            assert!(
+                next.contains(&format!("{note}: note: declaration here is not visible")),
+                "{kind}: '{name}': {next}\n{}",
+                out.stderr
+            );
+        }
+    }
+}
