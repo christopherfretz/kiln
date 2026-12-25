@@ -982,6 +982,32 @@ enum Dest {
     Pipe,
 }
 
+/// Writes the `-MJ` fragment of a compile, if asked for; false if that
+/// failed.
+fn write_cdb(
+    args: &Args,
+    tc: &Toolchain,
+    inputs: &[&Input],
+    phase: Phase,
+    temp: &TempDir,
+    drv: &DiagEngine<'_>,
+) -> bool {
+    if args.deps.cdb_fragment.is_none() {
+        return true;
+    }
+    let mut jobs = Vec::new();
+    for (n, &input) in inputs.iter().enumerate().filter(|(_, i)| is_source(i)) {
+        // As `plan`: a link compiles each source to a temporary object.
+        let output = if phase == Phase::Link {
+            temp.file(&format!("{n}-{}", default_output(&input.path, Phase::Object)))
+        } else {
+            args.output.clone().unwrap_or_else(|| default_output(&input.path, phase))
+        };
+        jobs.push(crate::cdb::CdbJob { input, output: Some(output) });
+    }
+    crate::cdb::write(args, tc, &jobs, drv)
+}
+
 /// Runs the codegen path over `inputs` (which exist); returns the exit
 /// status.
 pub fn compile(
@@ -1049,28 +1075,11 @@ pub fn compile(
     };
     let temp = TempDir::new();
     let plan = plan(args, tc, inputs, phase, &temp, hod.as_ref());
-    if args.deps.cdb_fragment.is_some() {
-        let jobs: Vec<_> = inputs
-            .iter()
-            .enumerate()
-            .filter(|(_, i)| is_source(i))
-            .map(|(n, &input)| {
-                // As `plan`: a link compiles each source to a temporary
-                // object.
-                let output = if phase == Phase::Link {
-                    temp.file(&format!("{n}-{}", default_output(&input.path, Phase::Object)))
-                } else {
-                    args.output.clone().unwrap_or_else(|| default_output(&input.path, phase))
-                };
-                crate::cdb::CdbJob { input, output: Some(output) }
-            })
-            .collect();
-        // As clang, no job runs without it.
-        if !crate::cdb::write(args, tc, &jobs, &drv) {
-            temp.remove();
-            drv.flush();
-            return 1;
-        }
+    // As clang, no job runs without the file of `-MJ`.
+    if !write_cdb(args, tc, inputs, phase, &temp, &drv) {
+        temp.remove();
+        drv.flush();
+        return 1;
     }
     if args.print_commands {
         print_version(&mut io.stderr, tc, None);
