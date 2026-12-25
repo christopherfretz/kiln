@@ -2172,8 +2172,8 @@ Values nest at most 48 levels, like keys (an entry's value has no length cap).
   Version 26 also requires the layouts of arrays, atomic types and
   enumerations completed after their first use, and the alignment of an
   array of unknown bound (WP-5906, spec/oven.md).
-  Version 27 also requires the `aligned` attributes of all declarations of an
-  enumeration (WP-6345, spec/sema.md §4.2).
+  Version 27 also requires the `aligned` attribute of every declaration of an
+  enumeration up to its definition (WP-6345, spec/sema.md §4.2).
   Capsule replay validates earlier sections and recomputes their constants
   from source. Only carried keys are written.
   Instantiation keys that no kept entry uses are dropped and the rest

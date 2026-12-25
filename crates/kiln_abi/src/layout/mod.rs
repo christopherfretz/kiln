@@ -477,15 +477,14 @@ impl<'a> Layouter<'a> {
     /// element's size is a multiple of its alignment, or the array type is
     /// ill-formed; but the definition of an enumeration may raise the
     /// alignment after the type was written. The array keeps its size
-    /// (WP-6345).
+    /// (WP-6345), except as a class member ([`Self::member_info`]).
     fn array_info(&mut self, elem: QualType, count: u64) -> Info {
         let e = self.type_info(elem);
         let width = e.width.saturating_mul(count);
-        let mut rounded = align_to(width, e.align);
-        if rounded != width && !self.in_member && self.is_enum_element(elem) {
-            rounded = width;
+        Info {
+            width: if self.in_member { align_to(width, e.align) } else { width },
+            align: e.align,
         }
-        Info { width: rounded, align: e.align }
     }
 
     /// [`Self::type_info`] of the type of a class member. Only an array whose
@@ -497,19 +496,6 @@ impl<'a> Layouter<'a> {
         let info = self.type_info(q);
         self.in_member = outer;
         info
-    }
-
-    /// Whether the elements of an array of `q` are enumerations, through
-    /// arrays of arrays.
-    fn is_enum_element(&self, mut q: QualType) -> bool {
-        loop {
-            q = match self.ast.types.canonical_view(q) {
-                TypeView::ConstantArray(a) => a.elem,
-                TypeView::QualifiedArray { base, .. } => QualType::unqual(base),
-                TypeView::Enum(_) => return true,
-                _ => return false,
-            }
-        }
     }
 
     fn enum_info(&mut self, d: DeclId) -> Info {
