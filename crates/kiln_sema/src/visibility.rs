@@ -209,7 +209,8 @@ impl Sema<'_, '_> {
         let prior = self.prior_visibility_attr(decl);
         if let Some(i) = own {
             let node = *self.ast.attrs.get(attrs[i]);
-            if let Some(def) = self.ast.definition(decl)
+            // Where the definition stands: no read of what it holds.
+            if let Some(def) = self.ast.definition_unaudited(decl)
                 && def != decl
                 && prior.is_none()
                 && self.ast.redecls_of(decl).any(|r| r == def)

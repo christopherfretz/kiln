@@ -225,6 +225,18 @@ impl Sema<'_, '_> {
         self.late_queue(LateSource::Edge(e));
     }
 
+    /// Whether an edge recorded now has a holder to go to (the audit's
+    /// question: a read whose edge is dropped passed no gate).
+    #[cfg(debug_assertions)]
+    fn late_read_has_holder(&self) -> bool {
+        let (holder, tees) = self.extent_holder_tees();
+        !tees.is_empty()
+            || matches!(
+                holder,
+                ExtentHolder::Key(_) | ExtentHolder::Extent | ExtentHolder::Attempt
+            )
+    }
+
     fn late_queue(&self, source: LateSource) {
         if self.key_scopes.reads_muted.get() != 0 || !self.late_recording() {
             return;
@@ -621,7 +633,9 @@ impl Sema<'_, '_> {
             return;
         }
         #[cfg(debug_assertions)]
-        kiln_ast::trait_read_audit::note_gate(first);
+        if self.late_read_has_holder() {
+            kiln_ast::trait_read_audit::note_gate(first);
+        }
         if !self.late_recording() || self.no_extent_holder_open() {
             return;
         }

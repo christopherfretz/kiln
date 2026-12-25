@@ -24,7 +24,7 @@ use kiln_source::fx::FxHashSet;
 use crate::Sema;
 
 /// How many lookups that passed no gate one unit reports.
-const MAX_REPORTS: usize = 20;
+const MAX_REPORTS: usize = 200;
 
 /// What keeps edges to the definitions it read.
 #[derive(Clone, Copy, Debug)]
@@ -171,11 +171,18 @@ impl Sema<'_, '_> {
             }
             let recorded = self.made_of(gated.iter().copied().chain(own));
             for (d, at) in past {
-                let needs_record = self
-                    .ast
-                    .definition(*d)
-                    .is_some_and(|x| !self.ast.decls.get(x).has(DeclFlags::DEPENDENT_CTX))
-                    && refs.class_needs_record(&self.ast, *d);
+                let def = self.ast.definition(*d);
+                let needs_record = def.map_or_else(
+                    || {
+                        self.ast.spec_info(*d).is_some()
+                            && !self.ast.decls.get(*d).has(DeclFlags::DEPENDENT_CTX)
+                    },
+                    |x| {
+                        !self.ast.decls.get(x).has(DeclFlags::DEPENDENT_CTX)
+                            && refs.class_needs_record(&self.ast, *d)
+                    },
+                );
+                let undefined = if def.is_none() { " (never defined)" } else { "" };
                 if !needs_record
                     || recorded.contains(d)
                     || places.len() == MAX_REPORTS
@@ -191,7 +198,7 @@ impl Sema<'_, '_> {
                     Reader::Extent(d) => ("a declaration without a miss".to_owned(), d),
                 };
                 let msg = format!(
-                    "{what} of '{}' looked up the definition of '{}' at {at} past the gate",
+                    "{what} of '{}' looked up the definition of '{}'{undefined} at {at} past the gate",
                     self.decl_name(d_of),
                     self.decl_name(*d),
                 );
