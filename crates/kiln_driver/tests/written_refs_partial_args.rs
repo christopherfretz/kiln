@@ -1050,6 +1050,8 @@ fn the_caller_of_an_attempt_without_a_key_counts_a_miss() {
 /// Pins a known gap (WP-6011): an equal second attempt marks the key
 /// `diverged` when a row of it names a specialization over the attempt's own
 /// closure (`fr<closure>`), although nothing changed between the two calls.
+/// The lambda is no template and its return type is written: a key over the
+/// class of another one counts a miss anyway (WP-5645).
 #[test]
 fn an_equal_attempt_with_a_row_over_its_closure_marks_the_key() {
     let once = "inline int use() { return f(S{}); }";
@@ -1062,7 +1064,7 @@ fn an_equal_attempt_with_a_row_over_its_closure_marks_the_key() {
             "struct S {{ int size; }};\n\
              template <class A> int fr(A);\n\
              template <class X> struct D {{ template <class Z> requires (sizeof(fr(X())) > 0) static int g(Z); }};\n\
-             template <class T> auto f(T t) -> decltype(D<decltype([](auto p) {{ return p; }})>::g(t), t.nope);\n\
+             template <class T> auto f(T t) -> decltype(D<decltype([](int p) -> int {{ return p; }})>::g(t), t.nope);\n\
              constexpr int f(...) {{ return 0; }}\n{calls}\n"
         );
         for level in LEVELS {

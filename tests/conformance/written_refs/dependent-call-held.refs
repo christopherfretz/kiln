@@ -96,7 +96,7 @@
 76:29-76:34  expr  'other' -> outer::util::conv::other@25:12 q=76:23 in=outer::fmt::Reader::read@73:13 routes=qual(outer::util::conv@22:11->outer::util::conv::other@25:12)
 76:44-76:48  nns  'conv' -> outer::util::conv@22:11 in=outer::fmt::Reader::read@73:13 udir=outer::util@43:1 routes=ord(::,udir=outer::util@43:1->outer::util::conv@22:11)
 76:61-76:66  expr  'Order' -> outer::fmt::Order@29:17 in=outer::fmt::Reader::read@73:13 routes=ord(outer::fmt@28:11->outer::fmt::Order@29:17)
-76:50-76:54  expr  'load' -> outer::util::conv::load<char, outer::order::big>@23:34 found=outer::util::conv::load@23:34 q=76:44 in=outer::fmt::Reader::read@73:13 routes=qual(outer::util::conv@22:11->outer::util::conv::load@23:34),qual(outer::util::conv@22:11->outer::util::conv::load@24:25)
+76:50-76:54  expr  'load' -> outer::util::conv::load<char, outer::order::big>@23:34 found=outer::util::conv::load@23:34 q=76:44 in=outer::fmt::Reader::read@73:13 routes=qual(outer::util::conv@22:11->outer::util::conv::load@23:34),qual(outer::util::conv@22:11->outer::util::conv::load@24:25) cand=ord(outer::util::conv::load@23:34,outer::util::conv::load@24:25)
 76:68-76:71  expr  'Cur' -> outer::fmt::Reader::Cur@31:15 in=outer::fmt::Reader::read@73:13
 73:13-73:17  redecl  'read' -> outer::fmt::Reader::read@37:7 q=73:5 in=outer::fmt::Reader::read@73:13
 81:26-81:27  type  'T' -> T@81:17 in=(anonymous)@81:27

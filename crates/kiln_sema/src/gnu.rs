@@ -308,10 +308,11 @@ impl Sema<'_, '_> {
         &mut self,
         loc: Loc,
         ty: QualType,
+        place: Option<crate::performer::Performer>,
         comps: &[OffsetofComponent],
         rparen: Loc,
     ) -> ExprId {
-        self.build_offsetof(loc, ty, comps, rparen, true)
+        self.build_offsetof(loc, ty, place, comps, rparen, true)
     }
 
     /// The offsetof expression again with its operand substituted (clang
@@ -322,16 +323,18 @@ impl Sema<'_, '_> {
         &mut self,
         loc: Loc,
         ty: QualType,
+        place: Option<crate::performer::Performer>,
         comps: &[OffsetofComponent],
         rparen: Loc,
     ) -> ExprId {
-        self.build_offsetof(loc, ty, comps, rparen, false)
+        self.build_offsetof(loc, ty, place, comps, rparen, false)
     }
 
     fn build_offsetof(
         &mut self,
         loc: Loc,
         ty: QualType,
+        place: Option<crate::performer::Performer>,
         comps: &[OffsetofComponent],
         rparen: Loc,
         written: bool,
@@ -369,7 +372,10 @@ impl Sema<'_, '_> {
             written,
             noted: 0,
         };
-        if !self.offsetof_steps(loc, ty, comps, &mut out, &mut invalid) {
+        let ok = self.completing_in(place, loc, |s| {
+            s.offsetof_steps(loc, ty, comps, &mut out, &mut invalid)
+        });
+        if !ok {
             // Every member name after the error names nothing
             // (spec/ast.md §18.2, §18.4; WP-2471).
             let noted = out.noted;

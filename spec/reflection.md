@@ -333,8 +333,9 @@ on every probe, including `display_string_of`, which both spell
   header over the intrinsics). The unit tests of `kiln_oven::meta` check
   that every intrinsic has a row, that no library function has one, and
   that every row which is not a kiln extension (§1.6) is a listed
-  intrinsic; with `KILN_GCC16_ROOT` set, a further test re-derives the
-  list from the installed header and fails if it differs. Body-less
+  intrinsic; with GCC 16.1 on the host (`KILN_GCC`; spec/harness.md
+  "Missing toolchains"), a further test re-derives the list from the
+  installed header and fails if it differs. Body-less
   helpers the header's own definitions call (`reflect_constant_string`
   and `reflect_constant_array`'s, `_S_exception_cvt_*_utf8`) are
   intrinsics too.

@@ -88,7 +88,7 @@ spec-miss  64:73 spec=sig@63:16 frame=discarded-no-key
 50:53-50:54  expr  'p' -> p@50:38 in=(lambda)::operator()@50:29
 50:56-50:60  member  'size' -> (dependent) in=(lambda)::operator()@50:29
 50:15-50:19  spec-target  'expl' -> expl@48:34 in=expl@50:15
-51:5-51:9  expr  'call' -> call<(lambda at partial-arg-closure-key-name.cpp:51:10)>@46:34 found=call@46:34 in=expl@50:15 how=both adl-ns=:: adl-cls=(anonymous)@51:10 adl-bring=::<-(anonymous)@51:10 routes=ord(::->call@46:34),adl-ns(::->call@46:34)
+51:5-51:9  expr  'call' -> call<(lambda at partial-arg-closure-key-name.cpp:51:10)>@46:34 found=call@46:34 in=expl@50:15 how=both adl-ns=:: adl-cls=(anonymous)@51:10 adl-bring=::<-(anonymous)@51:10 routes=ord(::->call@46:34),adl-ns(::->call@46:34) cand=ord(call@46:34,call@47:35)+adl(call@46:34,call@47:35)
 51:34-51:35  expr  'p' -> p@51:19 in=(lambda)::operator()@51:10
 51:37-51:41  member  'size' -> (dependent) in=(lambda)::operator()@51:10
 51:37-51:41  member  'size' -> (unresolved) key=deduce:expl<expl<(enclosing arguments)>::(lambda #1)>::(lambda #2)::operator()(type-parameter-0-0 *) const -> decltype(function-parameter-0-0:type-parameter-0-0 *->size) template<type-parameter-0-0><No>#signature/e0 naming=No@14:8 failed
@@ -126,9 +126,9 @@ spec-miss  64:73 spec=sig@63:16 frame=discarded-no-key
 64:73-64:75  expr  'dv' -> dv<S *>@12:22 found=dv@12:22 spec=sig<S>@63:16 adl-ns= routes=ord(::->dv@12:22)
 64:72-64:73  operator  '(' -> (dependent) close=64:82 in=sig@63:16 search=operator():per-instantiation(member,conversions)
 64:72-64:73  operator  '(' -> (lambda)::operator()<S, (lambda){}>@63:37 found=(lambda)::operator()@63:37 spec=sig<S>@63:16 how=member routes=none search=operator():member+conversions
-68:15-68:18  expr  'sig' -> sig<S>@63:16 found=sig@63:16 in=static_assert@68:1 how=both adl-ns=:: adl-cls=S@13:8 adl-bring=::<-S@13:8 routes=ord(::->sig@63:16),adl-ns(::->sig@63:16)
+68:15-68:18  expr  'sig' -> sig<S>@63:16 found=sig@63:16 in=static_assert@68:1 how=both adl-ns=:: adl-cls=S@13:8 adl-bring=::<-S@13:8 routes=ord(::->sig@63:16),adl-ns(::->sig@63:16) cand=ord(sig@63:16,sig@67:15)+adl(sig@63:16,sig@67:15)
 68:20-68:21  type  'S' -> S@13:8 in=static_assert@68:1 routes=ord(::->S@13:8)
-69:15-69:18  expr  'sig' -> sig@67:15 in=static_assert@69:1 how=both adl-ns=:: adl-cls=No@14:8 adl-bring=::<-No@14:8 routes=ord(::->sig@67:15),adl-ns(::->sig@67:15)
+69:15-69:18  expr  'sig' -> sig@67:15 in=static_assert@69:1 how=both adl-ns=:: adl-cls=No@14:8 adl-bring=::<-No@14:8 routes=ord(::->sig@67:15),adl-ns(::->sig@67:15) cand=ord(sig@63:16,sig@67:15)+adl(sig@63:16,sig@67:15)
 69:20-69:22  type  'No' -> No@14:8 in=static_assert@69:1 routes=ord(::->No@14:8)
 keys  key=deduce:call(type-parameter-0-0, int) -> decltype(function-parameter-0-0:type-parameter-0-0((No *)nullptr)) template<type-parameter-0-0><expl<expl<(enclosing arguments)>::(lambda #1)>::(lambda #2)>#signature/e0 rows=1 unaccounted=0 failed cert=1
 keys  key=deduce:call(type-parameter-0-0, int) -> decltype(function-parameter-0-0:type-parameter-0-0((No *)nullptr)) template<type-parameter-0-0><expl<expl<(enclosing arguments)>::(lambda #1)>::(lambda #2)>#signature/e0 fail=sema_ovl_no_viable_object_call at=47:63

@@ -150,7 +150,7 @@ pub struct Substituter<'s, 'a, 'sm> {
     /// The source ranges of the discarded branches of constexpr `if`
     /// statements this substitution skipped ([stmt.if]/2): template
     /// arguments named there are not odr-used
-    /// (`Sema::mark_template_arg_uses`).
+    /// (`Sema::drop_template_arg_uses`).
     pub(crate) discarded: Vec<(Loc, Loc)>,
     /// A `return` of the lambda body being rebuilt failed in a call
     /// operator with a placeholder return type: the lambda-expression
@@ -226,6 +226,9 @@ pub struct Substituter<'s, 'a, 'sm> {
     /// count a second reach of the entry that the set's one resolution
     /// credits once (WP-5126). Scoped to one `expr` call.
     pub(crate) callee_noted: Option<(kiln_ast::ExprId, kiln_ast::ExprId)>,
+    /// The expression whose operands are being substituted
+    /// (`shared_place`).
+    parent_expr: Option<kiln_ast::ExprId>,
     /// The type about to be substituted is the destroyed type
     /// `S::template Q<args>` of `p->S::F::~Q<args>()`, written without
     /// `template`: a non-template `Q` is clang's "'Q' does not refer to a
@@ -378,6 +381,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             skip_param_abis: false,
             as_callee: false,
             callee_noted: None,
+            parent_expr: None,
             dtor_template_name: false,
             written_scope: None,
             in_partial_head: false,
@@ -2505,7 +2509,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
     /// Returns the pattern class that `c` was instantiated from, if any
     /// (covering class template specializations, member classes, and local
     /// classes of function templates).
-    fn pattern_of_inst_class(&self, c: DeclId) -> Option<DeclId> {
+    pub(super) fn pattern_of_inst_class(&self, c: DeclId) -> Option<DeclId> {
         let ast = &self.sema.ast;
         ast.instantiated_from(c)
             .or_else(|| ast.definition(c).and_then(|d| ast.instantiated_from(d)))

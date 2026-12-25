@@ -11489,6 +11489,19 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Where the default-initialization of variable `v` is: at `v`; for an
+    /// implicit variable template specialization at the definition it is
+    /// instantiated from, which follows `v`'s own location when `v` was used
+    /// before it (clang makes a second declaration there, WP-5674).
+    fn uninit_var_loc(&self, v: DeclId) -> Loc {
+        let at = if self.is_implicit_var_spec(v) {
+            self.ast.spec_info(v).map(|(_, i)| i.from).filter(|&f| self.ast.decls.var(f).is_some())
+        } else {
+            None
+        };
+        self.ast.decls.get(at.unwrap_or(v)).loc()
+    }
+
     fn default_init_var(&mut self, v: DeclId) {
         if self.ast.decls.decomp_bindings(v).is_some() {
             self.decomposition_requires_init(v);
@@ -11525,7 +11538,7 @@ impl Sema<'_, '_> {
         }
         let spec = self.ast.decls.var(v).map(|x| x.spec).unwrap_or_default();
         let ty = vn.ty().unwrap_or(QualType::ERROR);
-        let loc = vn.loc();
+        let loc = self.uninit_var_loc(v);
         let name = self.name_for_diagnostic(v);
         let Some(ty) = self.ctad_uninit(v, ty, loc) else { return };
         // [temp.res.general]/6: checked when instantiated.
@@ -11632,6 +11645,7 @@ impl Sema<'_, '_> {
     fn uninit_array_or_reference(&mut self, v: DeclId) -> bool {
         let vn = *self.ast.decls.get(v);
         let Some(ty) = vn.ty() else { return false };
+        let loc = self.uninit_var_loc(v);
         let spec = self.ast.decls.var(v).map(|x| x.spec).unwrap_or_default();
         if spec.storage() == VarStorage::Extern
             || !self.ast.is_var_definition(v)
@@ -11643,10 +11657,10 @@ impl Sema<'_, '_> {
         if matches!(self.ast.types.canonical_view(ty), TypeView::IncompleteArray(_)) {
             let msg = if spec.is_constexpr() {
                 let name = self.name_for_diagnostic(v);
-                let msg = self.diag(DiagId::sema_constexpr_var_non_constant, vn.loc()).arg(name);
+                let msg = self.diag(DiagId::sema_constexpr_var_non_constant, loc).arg(name);
                 self.about_decl(msg, v)
             } else {
-                self.diag(DiagId::sema_typecheck_incomplete_array_needs_initializer, vn.loc())
+                self.diag(DiagId::sema_typecheck_incomplete_array_needs_initializer, loc)
             };
             self.emit(msg);
             self.invalidate(v);
@@ -11658,7 +11672,7 @@ impl Sema<'_, '_> {
             return false;
         }
         let name = self.decl_name(v);
-        let msg = self.diag(DiagId::sema_reference_var_requires_init, vn.loc()).arg(name);
+        let msg = self.diag(DiagId::sema_reference_var_requires_init, loc).arg(name);
         self.emit(msg);
         true
     }
@@ -19474,7 +19488,7 @@ impl Sema<'_, '_> {
         true
     }
 
-    fn is_ambiguous_nested_lookup(&self, found: &crate::lookup::Found) -> bool {
+    pub(crate) fn is_ambiguous_nested_lookup(&self, found: &crate::lookup::Found) -> bool {
         if found.decls.len() < 2 || found.ambiguity.is_some() {
             return false;
         }

@@ -30,12 +30,29 @@ spec-miss  29:57 spec=al@29:26 frame=instantiation
 30:25-30:26  type  'S' -> S@11:8 in=static_assert@30:1 routes=ord(::->S@11:8)
 30:22-30:24  template  'al' -> al@29:26 in=static_assert@30:1 routes=ord(::->al@29:26)
 30:39-30:43  type  'info' -> info@10:7 in=static_assert@30:1 routes=ord(::->info@10:7)
+keys  key=sat:C@22:28<S> rows=0 unaccounted=1 cert=0
+keys  key=sat:C@22:28<S> skipped=0 unrecorded=1 text-only=0 through=0
+keys  key=sat:C@22:28<S> place=written:concept@23:15
+keys  key=sat:C@22:28<S> root[0]=requires { }
+keys  key=sat:C@22:28<S> unaccounted-misses=1
+keys  key=sat:C@22:28<int> rows=0 unaccounted=2 unsatisfied cert=0
+keys  key=sat:C@22:28<int> skipped=1 unrecorded=0 text-only=0 through=0
+keys  key=sat:C@22:28<int> skipped-reason=unknown:1
+keys  key=sat:C@22:28<int> skipped-at=22:45 reason=unknown
+keys  key=sat:C@22:28<int> place=written:concept@24:16
+keys  key=sat:C@22:28<int> root[0]=requires { }
+keys  key=sat:C@22:28<int> unaccounted-misses=1
 keys  key=sat:both@19:82<S> rows=0 unaccounted=1 cert=0
 keys  key=sat:both@19:82<S> skipped=0 unrecorded=1 text-only=0 through=0
 keys  key=sat:both@19:82<S> place=written:expr@20:15
 keys  key=sat:both@19:82<S> root[0]=... != ...
 keys  key=sat:both@19:82<S> root[1]=ok(...)
 keys  key=sat:both@19:82<S> unaccounted-misses=1
+keys  key=sat:size@26:78<S> rows=0 unaccounted=1 cert=0
+keys  key=sat:size@26:78<S> skipped=0 unrecorded=1 text-only=0 through=0
+keys  key=sat:size@26:78<S> place=written:expr@27:15
+keys  key=sat:size@26:78<S> root[0]=sizeof (...) == sizeof(info)
+keys  key=sat:size@26:78<S> unaccounted-misses=1
 keys  key=sat:value@16:63<S> rows=0 unaccounted=1 cert=0
 keys  key=sat:value@16:63<S> skipped=0 unrecorded=1 text-only=0 through=0
 keys  key=sat:value@16:63<S> place=written:expr@17:15

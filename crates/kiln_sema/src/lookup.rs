@@ -259,6 +259,10 @@ pub(crate) struct WrittenWalkScratch {
         kiln_ast::written_refs::WrittenRefId,
         (DeclName, Vec<kiln_ast::written_refs::Route>, bool),
     >,
+    /// What the lookups of the latest operator resolutions and protocol
+    /// calls found, for the rows made from the built expressions
+    /// (spec/ast.md §18.13.11, WP-5763).
+    pub call_lookups: crate::written_candidates::CallLookups,
     /// Most recent failed non-dependent operator lookup, consumed by
     /// `note_written_oper_failure`.
     pub last_failed_oper: Option<FailedOperWalk>,
@@ -302,6 +306,14 @@ pub(crate) struct WrittenWalkScratch {
     /// on a type-dependent object (including `this` inside a class template),
     /// consumed by the first NNS component (WP-5523).
     pub member_scope_dependent: bool,
+    /// True when the object of `begin_member_qualifier` is the element of a
+    /// dependent array (`a->N::Q::m()`), whose class clang does not know: a
+    /// later component missing from what the definition found leaves the
+    /// specifier dependent, as for `TemplState::member_dependent_chain`
+    /// (WP-5792). Not provenance: it decides whether the name is an error.
+    /// It is here because this state is transient and in no snapshot. Consumed
+    /// by the first NNS component.
+    pub member_array_element: bool,
     /// True when the most recent identifier NNS component was resolved by
     /// `member_qualifier_first` in the object's class rather than in the
     /// enclosing namespace scope (WP-5497).

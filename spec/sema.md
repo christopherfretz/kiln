@@ -312,7 +312,11 @@ them changes what is accepted, rejected or emitted.
   declares array parameter as static here".
 - `sizeof` warnings (clang `CheckUnaryExprOrTypeTraitOperand`):
   - -Wsizeof-array-argument: `sizeof` of a parameter declared as an
-    array.
+    array. In a template it is reported at the definition, unless the
+    element type depends on a template parameter (`T t[3]`, `int t[2][N]`):
+    then it is reported at each instantiation (WP-6276). For `int t[N]` it
+    comes at the definition only; clang 22 reports it at each instantiation
+    as well, clang 19 only there (WP-3621).
   - -Wsizeof-array-decay: `sizeof` of a pointer operation whose operand
     is a decayed array.
   - Both are in `most` and also apply in C++.
@@ -474,7 +478,12 @@ oracle's major (spec/harness.md "Two-oracle policy"). At level 22:
   name), and under 22 the spelling as written (`'gnu::warn_unused_result'`,
   `'__gnu__::warn_unused_result'`, `'_Clang::warn_unused_result'`;
   `nodiscard_shown`). A discarded temporary is diagnosed for every
-  spelling under 22, for `[[nodiscard]]` alone under 19. Attributes on a block-scope
+  spelling under 22, for `[[nodiscard]]` alone under 19. A discarded `T{y}`
+  with a prvalue `y` of the class is reported at `T` as a value returned, for
+  the class's attribute only, as clang asks its `InitListExpr` (WP-6087,
+  `unused_through_cast`,
+  `tests/conformance/dcl.attr.nodiscard/braced-temporary-of-the-class-clang22.cpp`).
+  Attributes on a block-scope
   using-declaration or using-directive are diagnosed as statement
   attributes (`act_on_decl_stmt_attrs`).
 - **Template notes** (WP-377). A conversion error in a non-type template
@@ -627,11 +636,18 @@ translation unit that fails costs about what it costs clang:
   A discarded-value expression gets the same checks wherever it is: an
   expression statement and a for-statement's increment both go through
   `stmt.rs` `discarded_value_checks` (clang's `ActOnFinishFullExpr`
-  with `DiscardedValue`), and an operand of a conditional expression
-  that is still an overload set after single-candidate resolution is
-  "reference to overloaded function could not be resolved" (the first
-  operand only, as clang; [over.over]/1 lists no conditional operand as
-  a target, so `fp = b ? g : g;` is an error too, as in clang and GCC)
+  with `DiscardedValue`). The increment is a full-expression of its own
+  and is completed (`act_on_for_increment`) before the body is parsed or
+  substituted, as clang's `ParseForStatement` and `TransformForStmt` do:
+  what it leaves pending (immediate invocations §5.10, potential
+  odr-uses §5.2, temporaries) would otherwise be taken by the first
+  full-expression of the body, and its warnings come before the body's
+  (WP-6206, `stmt.for/increment-*.cpp`). An operand of a conditional
+  expression that is still an overload set after single-candidate
+  resolution is "reference to overloaded function could not be resolved"
+  (the first operand only, as clang; [over.over]/1 lists no conditional
+  operand as a target, so `fp = b ? g : g;` is an error too, as in clang
+  and GCC)
   (WP-1630). `over.over/p1-no-target-for-increment-conditional.cpp`.
 - **Nothing fails silently** (WP-1054). A declaration kiln cannot form
   produces an error, a SFINAE failure or a "not yet implemented" note,
@@ -8024,12 +8040,6 @@ accounted for in the translation unit that instantiates the definition.
   `USED`. The inventory lists the extracted function and its callees
   when their definitions are unavailable. GCC 16.1 can link the pinned
   example without those definitions.
-- **Static data member initialization in template patterns (WP-4539).**
-  Naming a concrete specialization's static data member, such as
-  `SD<int>::s`, in a never-instantiated template can instantiate the
-  member's initializer in Kiln. Its callee is marked `USED` and is
-  listed if undefined. Clang leaves the callee `referenced` in the
-  pinned case.
 - **Library builtin exclusion (WP-4539).** The inventory excludes a
   first declaration that carries a compiler builtin ID or a recorded
   library builtin ID. Kiln records the latter when sema recognizes a
@@ -8044,10 +8054,9 @@ accounted for in the translation unit that instantiates the definition.
   implicit copy constructor `USED` when its only use is in a
   never-instantiated template.
 
-The `o`, `c`, and `s` markers in
-`crates/kiln_parse/tests/odr_used/cases.cpp` pin out-of-class defaulting,
-defaulted comparisons, and static data member initialization,
-respectively. The reflection case is pinned in
+The `o` and `c` markers in
+`crates/kiln_parse/tests/odr_used/cases.cpp` pin out-of-class defaulting and
+defaulted comparisons, respectively. The reflection case is pinned in
 `crates/kiln_driver/tests/used_undefined.rs`.
 
 #### Recording references

@@ -44,7 +44,7 @@ spec-miss  59:48 spec=pack@59:16 frame=discarded-no-key
 43:84-43:85  operator  '(' -> (dependent) close=43:94 in=al@43:7 search=operator():per-instantiation(member,conversions)
 44:39-44:40  type  'T' -> T@44:17 in=(anonymous)@44:43
 44:36-44:38  template  'al' -> al@43:7 in=(anonymous)@44:43 routes=ord(::->al@43:7)
-46:15-46:16  expr  'f' -> f<int>@45:34 found=f@45:34 in=static_assert@46:1 adl-ns= routes=ord(::->f@45:34)
+46:15-46:16  expr  'f' -> f<int>@45:34 found=f@45:34 in=static_assert@46:1 adl-ns= routes=ord(::->f@45:34) cand=ord(f@44:34,f@45:34)+adl()
 51:32-51:33  type  'U' -> U@51:19 in=M::in@51:29
 51:52-51:53  nns  'U' -> U@51:19 in=M::in@51:29
 51:29-51:31  spec-target  'in' -> M::in@50:43 in=M::in@51:29
@@ -67,9 +67,9 @@ spec-miss  59:48 spec=pack@59:16 frame=discarded-no-key
 59:78-59:79  operator  '+' -> (builtin) spec=pack<S>@59:16 how=builtin
 59:84-59:85  operator  '+' -> (dependent) in=pack@59:16 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 59:84-59:85  operator  '+' -> (builtin) spec=pack<S>@59:16 how=builtin
-61:15-61:19  expr  'pack' -> pack<S>@59:16 found=pack@59:16 in=static_assert@61:1 how=both adl-ns=:: adl-cls=S@10:8 adl-bring=::<-S@10:8 routes=ord(::->pack@59:16),adl-ns(::->pack@59:16)
+61:15-61:19  expr  'pack' -> pack<S>@59:16 found=pack@59:16 in=static_assert@61:1 how=both adl-ns=:: adl-cls=S@10:8 adl-bring=::<-S@10:8 routes=ord(::->pack@59:16),adl-ns(::->pack@59:16) cand=ord(pack@59:16,pack@60:15)+adl(pack@59:16,pack@60:15)
 61:21-61:22  type  'S' -> S@10:8 in=static_assert@61:1 routes=ord(::->S@10:8)
-62:15-62:19  expr  'pack' -> pack@60:15 in=static_assert@62:1 how=both adl-ns=:: adl-cls=S@10:8 adl-bring=::<-S@10:8 routes=ord(::->pack@60:15),adl-ns(::->pack@60:15)
+62:15-62:19  expr  'pack' -> pack@60:15 in=static_assert@62:1 how=both adl-ns=:: adl-cls=S@10:8 adl-bring=::<-S@10:8 routes=ord(::->pack@60:15),adl-ns(::->pack@60:15) cand=ord(pack@59:16,pack@60:15)+adl(pack@59:16,pack@60:15)
 62:21-62:22  type  'S' -> S@10:8 in=static_assert@62:1 routes=ord(::->S@10:8)
 keys  key=partial:M<S>::in@51:29<S, void> rows=0 unaccounted=1 cert=0
 keys  key=partial:M<S>::in@51:29<S, void> skipped=0 unrecorded=1 text-only=0 through=0
