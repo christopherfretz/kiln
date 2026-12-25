@@ -21163,8 +21163,16 @@ reads-class  in=<entity> part=<declaration|noexcept|body> class=<class>
 
 A consumer goes on from a listed class to the rows, keys and lists with that
 class as `in=` or `spec=`, and so reaches the template that a program could
-specialize. The bases, the classes of the fields and what selected the
-definition are on the list of the class or among its rows.
+specialize. The bases and the classes of the fields are on the list of the
+class or among its rows. What selected its definition is found by name: a
+listed specialization `N<A>@<pos>` stands for every key
+`partial:N@<pos of the partial specialization><A'>`, also a failed one, whose
+name `N` is spelled the same and whose arguments `A'` are those of `A`,
+followed by the default arguments, which a key always prints and the name of a
+class leaves out (`PS<int>@8:41` and `partial:PS@9:27<int, void>`). The
+positions differ and are not compared. A key that needed the class complete
+itself has a delegation to these keys too; one that found it complete does
+not, so a consumer has to follow the name.
 
 The certificate answers for these reads. A definition with a miss of its own,
 or one that relies on a key that is not certified, charges each key that reads

@@ -5921,14 +5921,22 @@ impl Sema<'_, '_> {
         if self.key_scopes.spec_partial_keys.contains_key(&spec) {
             return;
         }
-        let Some((_, info)) = self.ast.spec_info(spec) else { return };
-        if info.kind == SpecKind::ExplicitSpecialization {
-            return;
+        let found = self.committed_partial_keys(spec);
+        if !found.is_empty() {
+            self.key_scopes.spec_partial_keys.insert(spec, found);
         }
-        let tmpl = info.template;
-        let canonical = self.ast.types.canonical_args(info.args);
+    }
+
+    /// The committed keys of the matches of `spec`'s arguments against the
+    /// partial specializations of its template, the failed ones too.
+    fn committed_partial_keys(&self, spec: DeclId) -> Vec<SubstKeyId> {
         let mut found = Vec::new();
-        for &pid in self.ast.templates.partials_of(tmpl) {
+        let Some((_, info)) = self.ast.spec_info(spec) else { return found };
+        if info.kind == SpecKind::ExplicitSpecialization {
+            return found;
+        }
+        let canonical = self.ast.types.canonical_args(info.args);
+        for &pid in self.ast.templates.partials_of(info.template) {
             let Some(p) = self.ast.templates.partial(pid) else { continue };
             let partial = self.ast.first(p.partial);
             if let Some(k) =
@@ -5938,9 +5946,7 @@ impl Sema<'_, '_> {
                 found.push(k);
             }
         }
-        if !found.is_empty() {
-            self.key_scopes.spec_partial_keys.insert(spec, found);
-        }
+        found
     }
 
     /// Pushes `performer` as a boundary-stamped declared selection performer

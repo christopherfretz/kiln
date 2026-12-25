@@ -153,7 +153,9 @@ impl Sema<'_, '_> {
             let mut named: Vec<DeclId> = Vec::new();
             match at {
                 Reader::Key(key) => {
-                    classes.extend(refs.class_reads(ClassReader::Key(key)));
+                    let listed = refs.class_reads(ClassReader::Key(key));
+                    work.extend(self.matches_of(listed));
+                    classes.extend(listed);
                     let relied = refs.subst_delegations(key).iter();
                     work.extend(
                         relied.filter_map(|&d| refs.subst_delegation_key(d)).map(Reader::Key),
@@ -166,7 +168,9 @@ impl Sema<'_, '_> {
                         ClassReader::ExceptionSpec(d),
                         ClassReader::Body(d),
                     ] {
-                        classes.extend(refs.class_reads(part));
+                        let listed = refs.class_reads(part);
+                        work.extend(self.matches_of(listed));
+                        classes.extend(listed);
                     }
                     named.extend(rows.get(&d).into_iter().flatten());
                 }
@@ -184,6 +188,13 @@ impl Sema<'_, '_> {
             }
         }
         self.made_of(classes)
+    }
+
+    /// The keys of the matches that selected the definitions of `classes`. A
+    /// class can be complete before the key that lists it begins, and the key
+    /// then has no delegation to them; a reader finds them by their name.
+    fn matches_of(&self, classes: &[DeclId]) -> Vec<Reader> {
+        classes.iter().flat_map(|&c| self.committed_partial_keys(c)).map(Reader::Key).collect()
     }
 
     /// `d` and the declarations around it, as first declarations.
