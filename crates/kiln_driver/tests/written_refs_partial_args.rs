@@ -371,8 +371,8 @@ fn key_lines(dump: &str) -> Vec<&str> {
 /// names, so each complete key is `diverged` and certifies nothing (WP-6333,
 /// spec/ast.md §18.14.12).
 fn repeated(one: &[&str]) -> Vec<String> {
-    let (once, again) = ("unaccounted=0 failed cert=1", "unaccounted=1 diverged failed cert=0");
-    one.iter().map(|l| l.replace(once, again)).collect()
+    let (single, twice) = ("unaccounted=0 failed cert=1", "unaccounted=1 diverged failed cert=0");
+    one.iter().map(|l| l.replace(single, twice)).collect()
 }
 
 /// A failed call substitutes the signature again each time, with a closure
