@@ -122,14 +122,17 @@ impl Sema<'_, '_> {
         // parameter for an in-class default or the function for another
         // default of an inline function.
         let discarded = self.default_use_discarded();
+        let defer = self.inst.dependent_cast;
         self.in_inst_context(f, |s| {
             let saved = s.lambda_mangle.default_arg.replace(p);
             s.in_default_context(p, discarded, |s| {
-                let mut sub = Substituter::new(s, &args);
-                sub.entity = Some(entity);
-                sub.map_contexts(&pairs);
-                sub.seed_enclosing_from(pat, f);
-                sub.lazy_default_arg(pat, a, f, p);
+                s.instantiating_default(p, defer, |s| {
+                    let mut sub = Substituter::new(s, &args);
+                    sub.entity = Some(entity);
+                    sub.map_contexts(&pairs);
+                    sub.seed_enclosing_from(pat, f);
+                    sub.lazy_default_arg(pat, a, f, p);
+                });
             });
             s.lambda_mangle.default_arg = saved;
         });
