@@ -295,11 +295,14 @@ template's definition. Units of the same module still reach it, as in clang,
 although a module with a private fragment should have one unit
 ([module.private.frag]/1, no diagnostic required). A class of the global module
 that a header defines in the fragment is reachable when the importer or another
-unit has the header too (§6, `UnitInfo::merged`). [module.reach]/1 leaves open whether a unit that is not
-necessarily reachable (an implementation partition) is; kiln takes every other
-definition of an imported unit as reachable, as g++ 16.1. clang 19 and 22 do
-not find a friend that was declared first without `export`, unless the friend
-declaration stands in an `export` itself.
+unit has the header too (§6, `UnitInfo::merged`). [module.reach]/1 leaves open
+whether a unit that is not necessarily reachable (an implementation partition, a
+header unit the module imports without exporting it) is; kiln takes every other
+definition of an imported unit as reachable, as g++ 16.1. In an instantiation of
+the importer's own template the friend declaration is not needed: the call finds
+every function the module declares in an associated namespace (deviation 2 of
+§10), also for a class of the private module fragment. What clang finds depends on its
+version, the namespace and the unit: `docs/status/deviations.md`.
 
 A friend declaration never exports ([module.interface]/2: an exported
 declaration inhabits a namespace scope, a friend declaration its class;
@@ -311,11 +314,13 @@ using-declaration ask it. So with `int g(E);` and
 `export struct E { friend int g(E); };`, in either order, an importer finds
 `g` by argument-dependent lookup and not by name. Naming it is
 `'g' is declared in module 'm' but is not exported: a friend declaration does
-not export it`, with a note at the declaration. clang 19 finds `g` by name;
-clang 22 finds it by name in some namespaces, and not by argument-dependent
-lookup in the global one. An importer's own `int g(E)` is another function
-when `g` was declared first at namespace scope; when the friend declaration
-came first it is an error, as in clang (`Sema::module_redecl_candidate`).
+not export it`, with a note at the declaration. When `int g(E);` comes
+first, clang 19 finds `g` by name too; clang 22 does in a named namespace and in
+a linkage specification, and in the global namespace finds it in neither way.
+When the friend comes first, clang 19 and 22 find `g` as kiln does. An
+importer's own `int g(E)` is another function when `g` was declared first at
+namespace scope; when a friend declaration in an `export` introduced it, it is an
+error, as in clang 19 and 22 (`Sema::module_redecl_candidate`).
 Tests: `module.interface/friend-not-exported-run.cpp`,
 `friend-not-exported-errors.cpp`, `friend-instantiated-in-export.cpp`,
 `friend-export-redeclaration-errors.cpp`, `friend-then-export-errors.cpp`,

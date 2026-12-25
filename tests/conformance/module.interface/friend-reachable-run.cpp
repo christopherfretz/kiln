@@ -10,7 +10,7 @@
 //@ module: frre:ipart=Inputs/friend-reachable-ipart.cppm
 //@ module: frre:part=Inputs/friend-reachable-part.cppm
 //@ module: frre=Inputs/friend-reachable.cppm
-//@ skip(clang): clang 19 and 22 do not find a friend that was declared first without `export`, unless the friend declaration stands in an `export`
+//@ skip(clang): clang 19 finds only the friend of the class template, clang 22 not those of the implementation partition and the header unit
 import frre;
 
 struct Any { template <class T> Any(T &) {} };
