@@ -2521,7 +2521,9 @@ impl Sema<'_, '_> {
                     // are contiguous, so an over-aligned typedef element
                     // whose size is not a multiple of its alignment is an
                     // error (WP-1595), and the declarator is invalid.
-                    if !d.array_elem_checked && self.check_array_element_alignment(ty, *loc) {
+                    if !self.array_element_check_done(d.array_elem_checked, ty)
+                        && self.check_array_element_alignment(ty, *loc)
+                    {
                         fail!();
                     }
                     ty = match size {
@@ -8993,6 +8995,7 @@ impl Sema<'_, '_> {
             QualType::ERROR
         } else if !invalid
             && (self.require_non_abstract(d.name_loc(), ty, crate::class::AbstractUse::Field)
+                || self.check_cured_array(ty, d.name_loc())
                 || self.union_reference_member(ctx, ty, nm.as_deref(), d.name_loc())
                 || (self.is_union(ctx)
                     && self.cxx03_nontrivial_member(ty, nm.as_deref(), d.name_loc(), true)))

@@ -549,6 +549,9 @@ impl Sema<'_, '_> {
             self.emit(msg);
             return true;
         }
+        if self.check_cured_array(cap, loc) {
+            return true;
+        }
         // `RequireNonAbstractType`.
         let Some(c) = self.abstract_class(cap) else { return false };
         let msg = self.diag(DiagId::sema_capture_of_abstract_type, loc).arg(self.ty_arg(cap));

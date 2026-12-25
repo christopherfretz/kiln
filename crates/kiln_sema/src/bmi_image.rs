@@ -303,9 +303,12 @@ use locs::{FileRec, LocTable, SlocRec};
 /// and template arguments of an older image can come from the size 0 of an
 /// array whose element was completed later, from the alignment 1 of an array
 /// of unknown bound, or from an atomic type laid out before its class.
-/// Version 251 (WP-6345) has the layout of version 250. Values and template
-/// arguments of an older image can come from the `alignof` of an enumeration
-/// that ignored an attribute on a middle redeclaration.
+/// Version 251 (WP-6345) adds the `array_cures` section after
+/// `alias_converted`: `(function_rec, enum_rec)` rows of the enumerations of
+/// which an array was accepted only because it was checked where it is written
+/// (`TemplState::array_cures`). Values and template arguments of an older
+/// image can come from the `alignof` of an enumeration that ignored an
+/// attribute on a middle redeclaration.
 pub const IMAGE_VERSION: u32 = 251;
 
 /// "None" in an index or offset field.
@@ -1070,6 +1073,11 @@ struct Image {
     /// template specializations (`TypeContext::alias_converted`), ascending
     /// by `ty` (an index into `types`).
     alias_converted: Vec<AliasConvRec>,
+    /// WP-6345: `(function_rec, enum_rec)` ascending: the enumerations marked
+    /// by an array accepted only because it was checked where it is written
+    /// (`TemplState::array_cures`), with [`NONE`] for the function, and those
+    /// a function template specialization marks at its first use.
+    array_cures: Vec<(u32, u32)>,
     /// WP-1934: the written-reference table (spec/ast.md §18.10.2), the
     /// last section.
     refs: refs::Refs,
@@ -2019,6 +2027,7 @@ fn encode(img: &Image) -> Vec<u8> {
     }
     encode_deferred_default_uses(&mut w, &img.deferred_default_uses);
     encode_alias_converted(&mut w, &img.alias_converted);
+    encode_dependent_member_specs(&mut w, &img.array_cures);
     refs::encode_refs(&mut w, &img.refs);
     w.0
 }
@@ -2138,6 +2147,32 @@ fn decode_alias_converted(r: &mut Rd<'_>) -> Res<Vec<AliasConvRec>> {
         return bad("alias converted rows not ascending");
     }
     Ok(out)
+}
+
+fn decode_array_cures(r: &mut Rd<'_>) -> Res<Vec<(u32, u32)>> {
+    let n = r.count(8)?;
+    let mut out = Vec::with_capacity(n);
+    for _ in 0..n {
+        let f = r.u32()?;
+        let e = r.u32()?;
+        out.push((f, e));
+    }
+    if !out.windows(2).all(|w| w[0] < w[1]) {
+        return bad("array cure rows not ascending");
+    }
+    Ok(out)
+}
+
+fn validate_array_cures(img: &Image) -> Res<()> {
+    let payload = |rec: u32| img.decls.get(rec as usize).map(|d| &d.payload);
+    for &(f, e) in &img.array_cures {
+        if (f != NONE && !matches!(payload(f), Some(Payload::Function { .. })))
+            || !matches!(payload(e), Some(Payload::Enum { .. }))
+        {
+            return bad("bad array cure row");
+        }
+    }
+    Ok(())
 }
 
 fn is_alias_tst(img: &Image, ty: u32) -> bool {
@@ -3042,6 +3077,7 @@ fn decode_with(bytes: &[u8], want_refs: bool) -> Res<Image> {
     img.pattern_friend_class_firsts = decode_pattern_friend_class_firsts(&mut r)?;
     img.deferred_default_uses = decode_deferred_default_uses(&mut r)?;
     img.alias_converted = decode_alias_converted(&mut r)?;
+    img.array_cures = decode_array_cures(&mut r)?;
     img.refs = refs::decode_refs(&mut r, want_refs)?;
     if !r.0.is_empty() {
         return bad("trailing bytes");
@@ -3392,6 +3428,7 @@ fn validate(img: &Image, lookup: &[(u32, u32, u32)]) -> Res<()> {
         }
     }
     validate_alias_converted(img, &|q| qref_ok(q, nt))?;
+    validate_array_cures(img)?;
     refs::validate_refs(img, &|q| qref_ok(q, nt))?;
     localexterns::validate_local_externs(img)?;
     explinst::validate_explicit_insts(img, &|q| qref_at(q, nd))?;
@@ -5952,6 +5989,7 @@ impl Writer<'_, '_, '_> {
         self.dependent_member_specs_section()?;
         self.pattern_friend_links_section()?;
         self.alias_converted_section();
+        self.array_cures_section()?;
         // Last: only locations the sections above carry.
         self.splits_section();
         Ok(())
@@ -6027,6 +6065,24 @@ impl Writer<'_, '_, '_> {
         }
         out.sort_unstable_by_key(|r| r.ty);
         self.img.alias_converted = out;
+    }
+
+    /// The marked enumerations (`TemplState::array_cures`, WP-6345), except
+    /// those an imported module marked: an importer reads its image too.
+    fn array_cures_section(&mut self) -> W<()> {
+        let cures = &self.s.templ.array_cures;
+        let own = cures.enums.iter().filter(|d| !cures.imported.contains(d)).map(|&d| (NONE, d));
+        let held = cures.specs.iter().filter_map(|(f, ds)| self.recs.get(f).map(|&f| (f, ds)));
+        let held = held.flat_map(|(f, ds)| ds.iter().map(move |&d| (f, d)));
+        let mut out = Vec::new();
+        for (f, d) in own.chain(held) {
+            let rec = self.recs.get(&d).ok_or("a marked enumeration outside the image")?;
+            out.push((f, *rec));
+        }
+        out.sort_unstable();
+        out.dedup();
+        self.img.array_cures = out;
+        Ok(())
     }
 
     /// Collects pre-evaluated variable reliance flags (`Ast::eval_rejected.decls`)
@@ -7898,6 +7954,15 @@ impl Sema<'_, '_> {
         self.image_spec_written_args(img, &mut tys, &ids, main);
         self.image_explicit_inst_types(img, &mut tys, &ids, main);
         self.image_alias_converted(img, &mut tys, &ids);
+        for &(f, e) in &img.array_cures {
+            let e = self.ast.first(ids[e as usize]);
+            if f == NONE {
+                let _ = self.templ.array_cures.enums.insert(e);
+                let _ = self.templ.array_cures.imported.insert(e);
+            } else {
+                self.keep_spec_array_cures(ids[f as usize], vec![e]);
+            }
+        }
         // The unit's written references (entries, pattern nodes,
         // designators, token-less rows) come before the passes below that
         // make its specializations again (default arguments, initializers,
@@ -8647,6 +8712,7 @@ mod tests {
             pattern_friend_class_firsts: Vec::new(),
             deferred_default_uses: Vec::new(),
             alias_converted: Vec::new(),
+            array_cures: Vec::new(),
             refs: refs::Refs::default(),
             explinsts: explinst::ExplInsts::default(),
             patinits: patinit::PatInits::default(),

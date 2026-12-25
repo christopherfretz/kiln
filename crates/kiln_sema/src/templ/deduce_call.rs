@@ -20,7 +20,7 @@ use crate::overload::{ArgInfo, CandidateKind, IcsOptions, OverloadCandidateSet, 
 use crate::templ::args::ConvertedArgs;
 use crate::templ::deduce::{ActiveDeduceSource, DeducedArgs, DeductionProvenance, TdfFlags, Tdk};
 use crate::templ::order::ObjectParam;
-use crate::templ::stack::FrameKind;
+use crate::templ::stack::{FrameKind, HeldBack};
 use crate::templ::subst::{OwnFnPart, Substituter};
 use crate::written_keys::{DeductionClose, KeyScopeId};
 
@@ -310,7 +310,7 @@ impl Sema<'_, '_> {
                 Some(ft),
                 Some(shown),
                 loc,
-                &mut Vec::new(),
+                &mut HeldBack::default(),
                 false,
                 Some(dscope),
                 |s| {
@@ -350,7 +350,7 @@ impl Sema<'_, '_> {
         loc: Loc,
         f: impl FnOnce(&mut Self) -> R,
     ) -> Option<(R, Result<(), Option<Diag>>)> {
-        self.in_sfinae_held(kind, ft, args, loc, &mut Vec::new(), f)
+        self.in_sfinae_held(kind, ft, args, loc, &mut HeldBack::default(), f)
     }
 
     /// Probes a conversion or overload set under SFINAE without using
@@ -365,7 +365,7 @@ impl Sema<'_, '_> {
             None,
             None,
             loc,
-            &mut Vec::new(),
+            &mut HeldBack::default(),
             false,
             None,
             f,
@@ -381,7 +381,7 @@ impl Sema<'_, '_> {
         ft: DeclId,
         args: Option<ArgListId>,
         loc: Loc,
-        held: &mut Vec<Diag>,
+        held: &mut HeldBack,
         f: impl FnOnce(&mut Self) -> R,
     ) -> Option<(R, Result<(), Option<Diag>>)> {
         // `std::meta::substitute` forms a template-id whose alias,
@@ -408,7 +408,7 @@ impl Sema<'_, '_> {
         ft: DeclId,
         args: Option<ArgListId>,
         loc: Loc,
-        held: &mut Vec<Diag>,
+        held: &mut HeldBack,
         keep_own: bool,
         f: impl FnOnce(&mut Self) -> R,
     ) -> Option<(R, Result<(), Option<Diag>>)> {
@@ -422,7 +422,7 @@ impl Sema<'_, '_> {
         owner: Option<DeclId>,
         args: Option<ArgListId>,
         loc: Loc,
-        held: &mut Vec<Diag>,
+        held: &mut HeldBack,
         keep_own: bool,
         deduction: Option<&mut DeductionScope>,
         f: impl FnOnce(&mut Self) -> R,
@@ -474,7 +474,8 @@ impl Sema<'_, '_> {
             self.key_scope_detach_frame(id);
         }
         self.pop_inst_frame();
-        held.append(&mut st.warnings);
+        held.warnings.append(&mut st.warnings);
+        held.cures.append(&mut st.cures);
         let failed = if st.errors > 0 { Err(st.first) } else { Ok(()) };
         // A constraint's names are recorded for the declaration whose
         // constraints they are, satisfied or not (spec/ast.md §18.9.3).
@@ -1083,7 +1084,7 @@ impl Sema<'_, '_> {
         let name_loc = self.ast.decls.get(templated).loc();
         // The warnings the phases before the specialization is formed
         // hold back (§5.7): kept with it on success, else dropped.
-        let mut held: Vec<Diag> = Vec::new();
+        let mut held = HeldBack::default();
         let is_pack = |s: &Self, p: DeclId| s.ast.template_parm(p).is_some_and(|x| x.pack);
         // [temp.arg.explicit]/9: a template parameter pack anywhere in the
         // list (`template <class... A, class T>`) takes every remaining
@@ -2166,13 +2167,13 @@ impl Sema<'_, '_> {
         // Whether this deduction forms the specialization (its own
         // held-back warnings then stored with it, `get_function_spec_signature`).
         let spec_cached = self.has_live_function_spec(ft, canonical);
-        let fresh = held.is_empty() || !spec_cached;
+        let fresh = held.warnings.is_empty() || !spec_cached;
         let r = self.in_deduction_sfinae_frame(
             FrameKind::DeducedArgSubstitution,
             Some(ft),
             Some(sugared),
             loc,
-            &mut Vec::new(),
+            &mut HeldBack::default(),
             false,
             Some(dscope),
             |s| s.get_function_spec_signature(ft, conv, loc),
@@ -2241,7 +2242,7 @@ impl Sema<'_, '_> {
                         Some(ft),
                         Some(sugared),
                         loc,
-                        &mut Vec::new(),
+                        &mut HeldBack::default(),
                         false,
                         Some(dscope),
                         |s| s.finish_function_spec_explicit(spec),
@@ -2349,7 +2350,8 @@ impl Sema<'_, '_> {
                     return Err(f);
                 }
                 dscope.pass(sugared, DeductionStep::Post, 0);
-                self.keep_deduction_warnings(spec, fresh, held);
+                self.keep_deduction_warnings(spec, fresh, held.warnings);
+                self.keep_spec_array_cures(spec, held.cures);
                 self.templ.explicit_nondep = nondep;
                 if let Some(el) = explicit
                     && !explicit_cap.is_empty()

@@ -1226,6 +1226,14 @@ impl Sema<'_, '_> {
                 self.emit(d);
                 Err(())
             }
+            // `W<E[N]>` is the same class as `W<E[3]>`, which may be laid out
+            // already (WP-6345).
+            (DeclKind::TemplateTypeParm, ArgView::Type(t))
+                if self.kind_of(tmpl) == DeclKind::ClassTemplate
+                    && self.check_cured_array(t, at) =>
+            {
+                Err(())
+            }
             (DeclKind::TemplateTypeParm, ArgView::Type(t)) => {
                 self.check_cxx98_type_arg(t, at);
                 // Before C++17 an argument's exception specification is not part

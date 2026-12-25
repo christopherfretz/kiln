@@ -1265,6 +1265,7 @@ impl Sema<'_, '_> {
     /// specialization `d`'s signature was substituted, at its first use
     /// (clang `DiagnoseUseOfDecl`; §5.7).
     pub(crate) fn emit_suppressed_diags(&mut self, d: DeclId, loc: Loc) {
+        self.use_spec_array_cures(d);
         if self.templ.suppressed_diags.is_empty() {
             return;
         }
@@ -1346,6 +1347,23 @@ impl Sema<'_, '_> {
     }
 }
 
+/// What the SFINAE contexts of one deduction held back, for the
+/// specialization it forms (clang's `TemplateDeductionInfo`; §5.7).
+#[derive(Default)]
+pub(crate) struct HeldBack {
+    /// The warnings.
+    pub(crate) warnings: Vec<Diag>,
+    /// The enumerations marked ([`crate::array_align::ArrayCures`]).
+    pub(crate) cures: Vec<DeclId>,
+}
+
+impl HeldBack {
+    /// The number of things held back.
+    pub(crate) fn len(&self) -> usize {
+        self.warnings.len() + self.cures.len()
+    }
+}
+
 /// How errors are handled (§5.7): reported, or captured by an enclosing
 /// SFINAE context.
 #[derive(Debug, Default)]
@@ -1358,6 +1376,10 @@ pub struct SfinaeState {
     /// on (§5.7): a specialization that is formed keeps them for its
     /// first use ([`Sema::emit_suppressed_diags`]).
     pub warnings: Vec<Diag>,
+    /// The enumerations marked in this context
+    /// ([`crate::array_align::ArrayCures`]): a specialization that is formed
+    /// keeps them for its first use, like the warnings.
+    pub(crate) cures: Vec<DeclId>,
     /// A constant evaluation in this context failed at a host call the
     /// handler failed or that was refused (spec/host-calls.md §4,
     /// WP-2501): the next error emitted in it is no substitution failure

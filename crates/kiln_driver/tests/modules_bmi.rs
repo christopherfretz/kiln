@@ -946,6 +946,73 @@ int main() {
     }
 }
 
+/// [dcl.array]/1 (WP-6345): an array of an opaque enumeration that is accepted
+/// only because it was checked where it is written, before a definition raised
+/// the alignment, makes a class member of any array of the enumeration an
+/// error. The mark crosses a PCH and each kind of module file, and the image
+/// alone, from a use (`cured`) and from a function template specialization
+/// that a discarded candidate formed (`held`). Without either (`plain`) the
+/// member is accepted.
+#[test]
+fn array_accepted_where_written_then_a_member_in_every_kind() {
+    use kiln_pp::bmi;
+    let d = scratch("array-cure");
+    let decls = r"X enum E : char;
+X typedef E Three[3];
+X template <int N> struct Holder { typedef E Array[N]; };
+X template <int N> E (&make())[N];
+X template <class T> auto probe(int) -> decltype(sizeof(make<sizeof(T)>()) + typename T::none());
+X template <class T> char probe(...);
+X enum __attribute__((aligned(8))) E : char { A };
+";
+    let member = "struct Member { Three a; };\nint size = sizeof(Member);\n";
+    let cases = [
+        ("plain", "", member, false),
+        ("cured", "X inline constexpr int size_of = sizeof(Holder<3>::Array);\n", member, true),
+        (
+            "held",
+            "X inline constexpr int size_of = sizeof(probe<int>(0));\n",
+            "decltype(auto) made() { return make<4>(); }\nstruct Member { Three a; };\n",
+            true,
+        ),
+    ];
+    let error = "isn't a multiple of its alignment (8 bytes)";
+    for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+        for (name, extra, user, refused) in cases {
+            let text = format!("{decls}{extra}");
+            std::fs::write(d.join("al.h"), text.replace("X ", "")).unwrap();
+            let unit = format!("export module al;\n{}", text.replace("X ", "export "));
+            std::fs::write(d.join("al.cppm"), unit).unwrap();
+            std::fs::write(d.join("t.cpp"), user).unwrap();
+            std::fs::write(d.join("u.cpp"), format!("import al;\n{user}")).unwrap();
+            let check = |args: &[&str], how: &str| {
+                let o = kiln(&d, &[&["-std=c++20", level, "-fsyntax-only"][..], args].concat());
+                let n = o.stderr.matches(error).count();
+                let what = format!("{name} {level} {how}: {}", o.stderr);
+                assert_eq!(n, usize::from(refused), "{what}");
+                assert_eq!(o.code == 0, !refused, "{what}");
+            };
+            check(&["-include", "al.h", "t.cpp"], "text");
+            ok(&d, &["-std=c++20", level, "-x", "c++-header", "al.h", "-o", "al.pch"]);
+            check(&["-include-pch", "al.pch", "t.cpp"], "PCH");
+            for (kind, blank) in [
+                ("-fkiln-bmi-kind=1", false),
+                ("-fkiln-bmi-kind=2", false),
+                ("-fkiln-bmi-image", false),
+                ("-fkiln-bmi-image", true),
+            ] {
+                ok(&d, &["-std=c++20", level, kind, "--precompile", "al.cppm", "-o", "al.pcm"]);
+                if blank {
+                    let c = bmi::read(&std::fs::read(d.join("al.pcm")).unwrap()).unwrap();
+                    assert!(c.section(bmi::SECTION_IMAGE).is_some(), "{name} {level}");
+                    blank_source(&d, "al.pcm", "al.pcm");
+                }
+                check(&[kind, "-fmodule-file=al=al.pcm", "u.cpp"], &format!("{kind} {blank}"));
+            }
+        }
+    }
+}
+
 /// A unit that reverts a trait keyword (`struct __is_void`, spec/parse.md
 /// §1 "Trait keywords") writes no declaration image, so its importers
 /// replay it and see the name as an identifier, as clang 22's do

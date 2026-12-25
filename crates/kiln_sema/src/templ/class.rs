@@ -757,6 +757,7 @@ impl Sema<'_, '_> {
         }
         let Some(u) = self.ast.decls.typedef(pattern).map(|t| t.underlying) else { return Err(()) };
         let depth = self.template_param_depth(tmpl);
+        let array_cures = self.templ.array_cures.trapped;
         let mut args = Self::outer_levels(tmpl, depth);
         // clang 19 substitutes an alias with the canonical arguments: the
         // aliased type of `Ptr<I>` is `int *`, not `I *`.
@@ -883,6 +884,7 @@ impl Sema<'_, '_> {
         }
         let sfinae_trapped = self.sfinae_errors() > trapped;
         let cacheable = self.access_checks == checks
+            && self.templ.array_cures.trapped == array_cures
             && !sfinae_trapped
             && self.diags.error_count() == errors_before
             && self.emitted_failures.get() == emitted_failures_before
@@ -997,7 +999,8 @@ impl Sema<'_, '_> {
         // suppressed `-Wc++11-narrowing`; WP-4828) is redone too, so every use
         // diagnoses or fails SFINAE ([temp.deduct.general]/8, [temp.alias]/2,
         // [dcl.init.list]/7). One that created a lambda produces a fresh closure
-        // type at each use ([expr.prim.lambda.closure]/1).
+        // type at each use ([expr.prim.lambda.closure]/1). One that marked an
+        // enumeration in a SFINAE context marks it at each use (WP-6345).
         // A quiet comparison also leaves no entry for a later recording
         // use to hit without lookup facts (§18.19).
         if cacheable

@@ -2366,8 +2366,11 @@ impl Substituter<'_, '_, '_> {
                 .arg(self.sema.ty_arg(t));
             self.sema.emit(m);
         }
-        let failed = ty.is_err() || to_function;
-        let ty = if to_function { QualType::ERROR } else { ty.unwrap_or(QualType::ERROR) };
+        let at = self.sema.inner_chunk_locs.get(&d).copied().unwrap_or(loc);
+        let misaligned = ty.is_ok_and(|ty| self.sema.check_cured_array(ty, at));
+        let failed = ty.is_err() || to_function || misaligned;
+        let ty =
+            if to_function || misaligned { QualType::ERROR } else { ty.unwrap_or(QualType::ERROR) };
         let ty = self.sema.apply_pattern_mode(d, ty);
         let ds = self.pattern_declspec(d, ty);
         let mut dr = self.pattern_declarator(d, DeclaratorContext::Member)?;

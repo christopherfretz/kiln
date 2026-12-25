@@ -206,6 +206,7 @@ impl Sema<'_, '_> {
         // the same arguments fails too ([temp.deduct.general]/8).
         let trapped = self.sfinae_errors();
         let held = self.sfinae_warnings();
+        let cures = self.sfinae_array_cure_count();
         let access = self.friend_template_access_ctx(spec);
         // An implicit guide's context is the class template's pattern: a
         // check accepted there only because the class may turn out to
@@ -255,6 +256,10 @@ impl Sema<'_, '_> {
         let warnings = self.take_sfinae_warnings(held);
         if !warnings.is_empty() && r.is_ok() && !captured {
             let _ = self.templ.suppressed_diags.insert(spec, warnings);
+        }
+        if sig_ok {
+            let cures = self.sfinae_array_cures(cures);
+            self.keep_spec_array_cures(spec, cures);
         }
         if r.is_err() || captured {
             // Not formed (spec/ast.md §4.1): marked when the frame trapped

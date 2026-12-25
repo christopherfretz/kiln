@@ -624,7 +624,9 @@ impl Sema<'_, '_> {
             self.emit(msg);
         }
         let flags = if d.nua { FieldData::NO_UNIQUE_ADDRESS } else { 0 };
-        let f = self.builder().field(h, d.ty, width, flags);
+        // clang makes the member through `ActOnField` too.
+        let ty = if self.check_cured_array(d.ty, loc) { QualType::ERROR } else { d.ty };
+        let f = self.builder().field(h, ty, width, flags);
         self.ast.decls.set_access(f, Access::Public);
         if let Some(a) = d.alignment {
             let e = self.builder().int_literal(QualType::INT, a.into(), Radix::Decimal, loc);

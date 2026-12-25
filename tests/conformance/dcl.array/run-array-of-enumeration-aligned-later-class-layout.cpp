@@ -4,7 +4,10 @@
 // pinned as it is: the array takes a multiple of the alignment as a member, so
 // `S` has 16 bytes, not 4, and `t` is at 8, not 3. Constants (the first two of
 // a line where there are four) and emitted code agree. The classes have padding,
-// so they have no unique object representations (WP-6345).
+// so they have no unique object representations (WP-6345). `Templates`: the same in a
+// template that names an array written before, or has a constant bound; with a
+// dependent bound such a member is an error
+// (array-of-enumeration-aligned-later-member-of-template-errors.cpp).
 //@ std: c++20
 //@ skip(clang): S 4 3 4 3: the array has the size it was written with
 //@ skip(gcc): ignores the attribute of the definition
@@ -17,8 +20,8 @@
 //@ stdout: Bits 16 16
 //@ stdout: U 8 8
 //@ stdout: Packed 9 9 8
-//@ stdout: Bound 16 16 8
 //@ stdout: unique 0 0
+//@ stdout: Templates 8 8 8 24 8
 extern "C" int printf(const char *, ...);
 enum E : char;
 typedef E A[3];
@@ -30,7 +33,13 @@ struct Base : S { char u; };
 struct Bits { E a[3]; unsigned char b : 3; };
 union U { E a[3]; char c; };
 struct __attribute__((packed)) Packed { E a[3]; char t; };
-template <int N> struct Bound { E a[N]; char t; };
+template <class T> struct Parameter { T a; };
+struct Plain { typedef E type[3]; };
+template <class T> struct Typename { typename T::type a; };
+template <int N> struct Pairs { E a[N][2]; };
+template <class T> int copied(T &a) { auto f = [a] { return a[0]; }; return sizeof(f); }
+template <int N> struct Constant { E a[3]; };
+A plain;
 enum __attribute__((aligned(8))) E : char { X };
 #define OFF(T, m) (int)((char *)&((T *)buf)->m - buf)
 #define STEP(T) (int)((char *)((T *)buf + 1) - buf)
@@ -45,6 +54,7 @@ int main() {
   printf("Bits %d %d\n", (int)sizeof(Bits), STEP(Bits));
   printf("U %d %d\n", (int)sizeof(U), STEP(U));
   printf("Packed %d %d %d\n", (int)sizeof(Packed), STEP(Packed), OFF(Packed, t));
-  printf("Bound %d %d %d\n", (int)sizeof(Bound<3>), STEP(Bound<3>), OFF(Bound<3>, t));
   printf("unique %d %d\n", __has_unique_object_representations(S), __has_unique_object_representations(Two));
+  printf("Templates %d %d %d %d %d\n", (int)sizeof(Parameter<A>), (int)sizeof(Typename<Plain>), copied(plain), (int)sizeof(Pairs<3>),
+         (int)sizeof(Constant<3>));
 }

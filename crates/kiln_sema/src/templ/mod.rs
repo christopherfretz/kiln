@@ -562,6 +562,9 @@ pub struct TemplState {
     /// reported at its first use (clang's `SuppressedDiagnostics`,
     /// emitted by `DiagnoseUseOfDecl`; §5.7).
     pub(crate) suppressed_diags: kiln_source::fx::FxHashMap<DeclId, Vec<kiln_diag::Diag>>,
+    /// The enumerations whose arrays an instantiation accepted only because
+    /// they were checked where they are written (WP-6345).
+    pub(crate) array_cures: crate::array_align::ArrayCures,
     /// How many of a specialization's `suppressed_diags` lead the list as
     /// the forming deduction's own (its explicit-argument and default
     /// phases), ahead of the signature substitution's: a use that finds

@@ -1924,7 +1924,15 @@ Redeclaration and linkage rules:
   the emitted layout too. As a member of a class such an array still takes a
   multiple of the alignment, unlike clang (WP-6246; `Layouter::member_info`),
   so a class that holds one has padding and its
-  `__has_unique_object_representations` is false. No other array is concerned:
+  `__has_unique_object_representations` is false. In an instantiated class such a
+  non-static data member is an error if the type of the array was dependent (`E
+  a[N];`, `Sema::check_dependent_array_alignment`), rather than a size that differs
+  from clang's; so are a lambda's copy of a captured variable
+  (`Substituter::captures_misaligned_array`) and a template type argument
+  (`W<E[N]>`). Accepted with that size are a constant bound (`E a[3];`,
+  `E a[N][2];`), an array written before that the template names (`T a;` with a
+  typedef) and, until WP-6641, a lambda's copy of `auto &r = a` or of an
+  argument of deduced type `T`, which do not show the bound. No other array is concerned:
   a member whose type is a typedef of an array with `aligned` takes the size of
   the array (`dcl.align/typedef-aligned-array-member-layout-run.cpp`).
   At level 19 an array of the enumeration formed after the definition is checked
@@ -1936,6 +1944,7 @@ Redeclaration and linkage rules:
   `dcl.array/over-aligned-class-element-completed-later-errors.cpp`,
   `dcl.array/run-over-aligned-element-deduction.cpp`,
   `dcl.array/run-array-of-enumeration-aligned-later{,-class-layout}.cpp`,
+  `dcl.array/array-of-enumeration-aligned-later-member-of-template-errors.cpp`,
   `dcl.enum/{run-opaque-enumeration-aligned-redeclaration,opaque-enumeration-aligned-redeclaration-array}.cpp`,
   `tests/c/dcl/{over-aligned-enum,aligned-enum-middle-redeclaration}.c`.
 - **Alignment of an enumeration declared before its definition** (WP-5906).

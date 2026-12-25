@@ -594,7 +594,7 @@ impl Sema<'_, '_> {
         // the type-id. Not again in a rebuilt expression whose element was
         // checked where it is written (WP-6345).
         if !arrays.is_empty()
-            && !d.array_elem_checked
+            && !self.array_element_check_done(d.array_elem_checked, elem)
             && self.check_array_element_alignment(elem, tid.loc)
         {
             return self.recover_err(&kids, loc);

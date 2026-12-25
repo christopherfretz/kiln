@@ -11,7 +11,7 @@
 //@ stdout: dependent bound 4 3 12 4 6
 //@ stdout: deduced 2 2
 //@ stdout: arrays of arrays 6 6 6 2
-//@ stdout: member 2 2 6
+//@ stdout: member 2 2
 //@ stdout: one size 2 2 3 2 2 24
 //@ stdout: two rows apart 2
 //@ stdout: new 3 4 5 4 6
@@ -52,7 +52,7 @@ typedef E Table[2][3];
 int tables_apart(Table *p, int n) { Table *q = p + n; return q - p; }
 typedef E Four[4] __attribute__((may_alias));
 template <int N> int with_attribute() { return sizeof(Four[N]); }
-template <class T> struct Member { static E a[sizeof(T) * 2]; E own[sizeof(T) * 2][3]; };
+template <class T> struct Member { static E a[sizeof(T) * 2]; };
 enum __attribute__((aligned(8))) E : char { X };
 int main() {
   printf("variable bound %d %d %d %d\n", variable<int>(3), variable_align<int>(3), variable_local<int>(3), variable_new<int>(3));
@@ -60,7 +60,7 @@ int main() {
   static_assert(sizeof(Alias<int>) == 4 && sizeof(Pair) == 2);
   printf("deduced %d %d\n", deduced((Pair *)nullptr), deduced(*(Pair *)storage));
   printf("arrays of arrays %d %d %d %d\n", rows(3), rows_inline(3), rows_template<int>(3), step((Pair *)storage));
-  printf("member %d %d %d\n", (int)sizeof(Member<char>::a), (int)sizeof(pair), (int)sizeof(Member<char>::own));
+  printf("member %d %d\n", (int)sizeof(Member<char>::a), (int)sizeof(pair));
   printf("one size %d %d %d %d %d %d\n", (int)sizeof(Pair), step((Pair *)storage), (int)((Pair *)(storage + 6) - (Pair *)storage),
          (int)__builtin_offsetof(Rows, rows[1]), (int)((char *)&((Rows *)storage)->rows[1] - storage), (int)((Pair *)(storage + 48) - (Pair *)storage));
   printf("two rows apart %d\n", rows_apart<int>(3, storage));

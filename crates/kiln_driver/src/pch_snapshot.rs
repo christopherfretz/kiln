@@ -525,7 +525,10 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 389 (WP-5906) is a new diagnostic id
 /// (`sema_enum_alignment_changed`) and the uses of opaque enumerations
 /// behind it (`Sema::opaque_enum_uses`, not written, named by the schema).
-pub(crate) const FORMAT_VERSION: u32 = 389;
+/// Version 410 (WP-6345) carries the enumerations of which an array was
+/// accepted only because it was checked where it is written
+/// (`TemplState::array_cures`).
+pub(crate) const FORMAT_VERSION: u32 = 410;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

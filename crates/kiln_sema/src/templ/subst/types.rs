@@ -594,8 +594,12 @@ impl Substituter<'_, '_, '_> {
                 // enumeration as the argument; WP-1604). The argument's
                 // canonical type: an aligned typedef as the argument is
                 // not checked, as in clang and GCC.
+                // An element checked where the array is written is not checked
+                // again (`X<T> a[3]` with `template <class T> using X = E;`).
                 let canon = self.sema.ast.types.canonical(e);
-                if self.sema.check_array_element_alignment(canon, at) {
+                if !self.sema.array_element_was_checked(a.elem)
+                    && self.sema.check_array_element_alignment(canon, at)
+                {
                     return Err(SubstFail);
                 }
                 // clang `BuildArrayType`: the substituted element may
