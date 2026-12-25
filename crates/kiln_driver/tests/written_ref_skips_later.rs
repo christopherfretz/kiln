@@ -173,8 +173,6 @@ fn a_later_requirement_has_the_word() {
         ),
         // Without a dependent name of its own.
         ("plain", concept("requires { T::nope; sizeof(Inj<T>); }"), "sat:C@", &[("Inj", LATER)]),
-        // Without any parameter.
-        ("bare", concept("requires { T::nope; sizeof(int); }"), "sat:C@", &[("sizeof", LATER)]),
         ("negated", concept("!requires (T t) { T::nope; hit(t); }"), "sat:C@", &[("hit", LATER)]),
         (
             "function",
@@ -271,6 +269,8 @@ fn every_failure_of_the_list_has_the_word() {
         ("type_int", beside("", "", "typename T::nope", "int")),
         ("member_int", beside("", ", T t", "t.nope", "int")),
         ("name_enum", beside("enum En {};\n", "", "T::nope", "En")),
+        ("opaque_enum", beside("enum class En : int;\n", "", "T::nope", "En")),
+        ("enum_in_class", beside("struct S { enum class En { a }; };\n", "", "T::nope", "S::En")),
         ("compared", beside("", ", const T &t, U u", "t == u", "unsigned long")),
         ("ordered", beside("", ", T t, U u", "(u >= t)", "bool")),
         ("three_way", beside("", ", T t, U u", "t <=> u", "double")),
@@ -292,6 +292,23 @@ fn every_failure_of_the_list_has_the_word() {
 
 const LATER_HIT: &[(&str, &str)] = &[("hit", LATER)];
 const UNKNOWN_HIT: &[(&str, &str)] = &[("hit", UNKNOWN)];
+
+/// Enumerations inside templates, and names behind two steps.
+const ENUMS: &str = "\
+template <class T> struct Te { enum class En { a }; enum Un { b }; enum class Op : int;
+enum class Ty { c }; struct In { enum class En { a }; }; };
+template <Z T> struct Te<T> { enum class En { nope }; enum Un { nope }; enum class Op : int { nope };
+struct Ty { using nope = int; }; struct In { enum class En { nope }; }; };
+template <class T> struct Te<T *> { enum class En { a }; };
+template <Z T> struct Te<T *> { enum class En { nope }; };
+template <> struct Te<int> { enum class En { a }; };
+template <class T> auto local(T) { enum class En { a }; return En::a; }
+auto generic = [](auto) { enum class En { a }; return En::a; };
+struct Two { using U2 = Tr<acme::E>; };
+struct Arrow { acme::E *operator->(); };
+struct Base {};
+struct Derived : Base {};
+";
 
 /// The failures that are not on the list. In those of the first part g++ 13,
 /// 14 and 16.1 get past the failure to `hit`: `sizeof(T[0])` is valid there,
@@ -333,6 +350,13 @@ enum En {};
         ("named_base", beside(candidates, ", T t", "t.nope", "Named")),
         ("using_enum", beside(candidates, ", T t", "t.nope", "UsingEnum")),
         ("in_specialization", beside(candidates, ", T t", "t.nope", "Tr<acme::E>::In")),
+        ("enum_in_specialization", beside(ENUMS, "", "T::nope", "Te<acme::E>::En")),
+        ("unscoped_enum", beside(ENUMS, "", "T::nope", "Te<acme::E>::Un")),
+        ("enum_in_member_class", beside(ENUMS, "", "T::nope", "Te<acme::E>::In::En")),
+        ("opaque_in_specialization", beside(ENUMS, "", "T::nope", "Te<acme::E>::Op")),
+        ("enum_in_partial", beside(ENUMS, "", "T::nope", "Te<acme::E *>::En")),
+        ("enum_type", beside(ENUMS, "", "typename T::nope", "Te<acme::E>::Ty")),
+        ("two_levels", beside(ENUMS, "", "T::U2::nope", "Two")),
         ("alignof", beside("", "", "alignof(typename Id<int(X)>::t)", "int")),
         // No program passes these; they are not of the allowed form.
         ("literal", beside("", ", U u", "1 == u", "int")),
@@ -343,6 +367,13 @@ enum En {};
         ("dropped", beside(candidates, ", Drop<T> t, U u", "t == u", "int")),
         ("private", beside(candidates, ", T t", "t.nope", "P")),
         ("incomplete", beside(candidates, ", T &t", "t.nope", "Inc")),
+        ("enum_in_explicit", beside(ENUMS, "", "T::nope", "Te<int>::En")),
+        ("enum_in_function", beside(ENUMS, "", "T::nope", "decltype(local(1))")),
+        ("enum_in_lambda", beside(ENUMS, "", "T::nope", "decltype(generic(1))")),
+        ("arrow", beside(ENUMS, ", T t", "t->nope", "Arrow")),
+        ("arrow_pointer", beside("", ", T t", "t->nope", "acme::E *")),
+        ("qualified_base", beside(ENUMS, ", T t", "t.Base::nope", "Derived")),
+        ("two_ordinary", beside(ENUMS, "", "T::Base::nope", "Derived")),
         ("closure", beside("auto l = [] {};\n", ", T t", "t.nope", "decltype(l)")),
     ];
     let mut programs: Vec<Program<'_>> =
@@ -555,6 +586,99 @@ fn a_place_that_is_not_proved_has_no_word() {
             ),
             "sat:C@",
             &[("+", UNKNOWN), ("hit", UNKNOWN)],
+        ),
+    ];
+    check(&programs);
+}
+
+/// A part behind the failed requirement that depends on no parameter is
+/// instantiated at the definition, by every compiler for most of these: then
+/// nothing behind the failure has the word. The aliases here drop their
+/// parameter.
+#[test]
+fn a_part_that_depends_on_nothing_takes_the_word() {
+    let before = "\
+template <class T> struct Ij { friend constexpr int flag(Tag) { return 1; } using type = T; };
+template <bool N, class U> using LB = typename Ij<U>::type;
+template <class T, class U = acme::G> using LD = typename Ij<U>::type;
+template <class T> using Drop = Inj<int>;
+template <class...> using Void = void;
+template <class T> struct St : Inj<T> { template <class U> static int f(U); };
+template <class A, class B> struct Pair { using t = int; };
+";
+    let whole: &[(&str, &str)] = &[("requires", UNKNOWN)];
+    let with_type: &[(&str, &str)] = &[("hit", UNKNOWN), ("t", UNKNOWN)];
+    let inner: &[(&str, &str)] = &[("in", UNKNOWN)];
+    let programs: Vec<(&str, &str, &[(&str, &str)])> = vec![
+        ("specialization", "sizeof(Inj<int>)", whole),
+        ("builtin", "sizeof(int)", whole),
+        ("call", "hit(acme::E())", whole),
+        // One such part is enough, wherever it stands.
+        ("behind", "hit(t); sizeof(Inj<int>)", UNKNOWN_HIT),
+        ("before", "sizeof(Inj<int>); hit(t)", UNKNOWN_HIT),
+        ("operand", "hit(sizeof(Inj<int>), t)", UNKNOWN_HIT),
+        ("argument", "hit(hit(acme::E()), T())", UNKNOWN_HIT),
+        ("return", "{ hit(t) } -> Is<Inj<int>>", UNKNOWN_HIT),
+        ("checked_return", "{ hit(acme::E()) } -> Yes; hit(t)", UNKNOWN_HIT),
+        ("concept", "requires Is<T, Inj<int>>; hit(t)", UNKNOWN_HIT),
+        ("nested", "requires requires { t.in; sizeof(Inj<int>); }", inner),
+        ("static", "hit(t); St<int>::f(t)", &[("hit", UNKNOWN), ("f", UNKNOWN)]),
+        ("in_type", "hit(t); typename Pair<T, decltype(hit(acme::E()))>::t", with_type),
+        ("lambda", "hit(t); [](auto) { return hit(acme::E()); }", UNKNOWN_HIT),
+        ("alias", "hit(t); sizeof(Drop<T>)", UNKNOWN_HIT),
+        ("alias_less", "hit(t); typename LB<(sizeof(T) < 2), int>", UNKNOWN_HIT),
+        ("alias_greater", "hit(t); typename LB<(sizeof(T) > 2), int>", UNKNOWN_HIT),
+        ("alias_default", "hit(t); typename LD<T>", UNKNOWN_HIT),
+        ("alias_void", "hit(t); typename Pair<Void<Inj<int>>, T>::t", with_type),
+        ("nested_alias", "requires Yes<Drop<T>>; hit(t)", UNKNOWN_HIT),
+    ];
+    let programs: Vec<Program<'_>> = programs
+        .iter()
+        .map(|&(name, text, want)| {
+            let text = concept(&format!("requires (T t) {{ T::nope; {text}; }}"));
+            (name, format!("{before}{text}"), "sat:C@", want)
+        })
+        .collect();
+    check(&programs);
+}
+
+/// What depends on a parameter keeps the word: a pack expansion, for an
+/// empty pack too, a template with a default argument, and a nested
+/// requirement.
+#[test]
+fn a_part_that_depends_on_a_parameter_keeps_the_word() {
+    let pack = |text: &str, args: &str| {
+        format!(
+            "template <class T, class... U> concept C = requires (T t, U... u) \
+             {{ T::nope; {text}; }};\nbool x = C<{args}>;"
+        )
+    };
+    let programs: Vec<Program<'_>> = vec![
+        ("pack", pack("hit(t, u...)", "acme::E, int"), "sat:C@", LATER_HIT),
+        ("pack_empty", pack("hit(t, u...)", "acme::E"), "sat:C@", LATER_HIT),
+        ("pack_of_types", pack("hit(Id<U>()...)", "acme::E"), "sat:C@", LATER_HIT),
+        ("pack_size", pack("hit(t, sizeof...(U))", "acme::E"), "sat:C@", LATER_HIT),
+        ("pack_beside", pack("hit(Inj<int>(), u...)", "acme::E"), "sat:C@", UNKNOWN_HIT),
+        (
+            "default",
+            format!(
+                "template <class T, class U = int> struct D {{ using t = T; }};\n{}",
+                concept("requires (T t) { T::nope; hit(t); typename D<T>::t; }")
+            ),
+            "sat:C@",
+            &[("hit", LATER), ("t", LATER)],
+        ),
+        (
+            "nested",
+            concept("requires (T t) { T::nope; requires requires { t.in; hit(t); }; }"),
+            "sat:C@",
+            &[("in", LATER), ("hit", LATER)],
+        ),
+        (
+            "return",
+            concept("requires (T t) { T::nope; { hit(t) } -> Is<int>; }"),
+            "sat:C@",
+            LATER_HIT,
         ),
     ];
     check(&programs);
