@@ -37,6 +37,8 @@ struct End {
     hi: Loc,
     /// The stop's number in the key's list, 0 while no place has it.
     number: u16,
+    /// The one in front of it in the list that it may stand in.
+    around: Option<usize>,
 }
 
 /// The skipped places of a committing key (what [`super::SkipCommit`]
@@ -709,34 +711,50 @@ impl Sema<'_, '_> {
         if out.names.is_empty() {
             return;
         }
-        let mut ends: Vec<End> = self
-            .requires_ends(s)
-            .into_iter()
-            .map(|(e, ordinal)| {
-                let start = self.ast.exprs.get(e).loc();
-                let at =
-                    self.requirement(e, ordinal).map_or(start, |r| self.requirement_begin(r, true));
-                let hi = self.ast.exprs.end_loc(e).unwrap_or_else(|| self.whole_range(e).hi);
-                End { start, stop: SkipStop { at, ordinal }, hi, number: 0 }
-            })
-            .collect();
+        // In the order of the text. Not `sort_by`: that wants a total order,
+        // which this cannot promise for locations that are not valid.
+        let mut ends: Vec<End> = Vec::new();
+        for (e, ordinal) in self.requires_ends(s) {
+            let start = self.ast.exprs.get(e).loc();
+            let at =
+                self.requirement(e, ordinal).map_or(start, |r| self.requirement_begin(r, true));
+            let hi = self.ast.exprs.end_loc(e).unwrap_or_else(|| self.whole_range(e).hi);
+            let i = ends.partition_point(|x| !self.is_written_before(start, x.start));
+            let stop = SkipStop { at, ordinal };
+            ends.insert(i, End { start, stop, hi, number: 0, around: None });
+        }
+        // The expressions that are open at the start of each.
+        let mut open: Vec<usize> = Vec::new();
+        for i in 0..ends.len() {
+            while let Some(&j) = open.last()
+                && self.is_written_before(ends[j].hi, ends[i].start)
+            {
+                open.pop();
+            }
+            ends[i].around = open.last().copied();
+            open.push(i);
+        }
         let refs = &self.ast.written_refs;
         for n in &mut out.names {
             let place = n.entry.map_or(n.at, |w| refs.get(w).range.lo);
             if !place.is_valid() {
                 continue;
             }
-            let mut inner: Option<usize> = None;
-            for (i, x) in ends.iter().enumerate() {
+            // From the last one that starts at the place or in front of it
+            // outwards.
+            let mut inner =
+                ends.partition_point(|x| !self.is_written_before(place, x.start)).checked_sub(1);
+            while let Some(i) = inner {
+                let x = &ends[i];
                 // An operand at the start stands for all that is left.
                 let whole = n.entry.is_none() && place == x.start;
-                if (whole
+                if whole
                     || !self.is_written_before(place, x.stop.at)
-                        && !self.is_written_before(x.hi, place))
-                    && inner.is_none_or(|j| self.is_written_before(ends[j].start, x.start))
+                        && !self.is_written_before(x.hi, place)
                 {
-                    inner = Some(i);
+                    break;
                 }
+                inner = x.around;
             }
             let Some(x) = inner.map(|i| &mut ends[i]) else { continue };
             if x.number == 0

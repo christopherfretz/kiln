@@ -541,10 +541,11 @@ impl WrittenRefs {
             .iter()
             .map(|s| format!("{}#{}", pos(s.at), s.ordinal))
             .collect();
-        let mut sorted: Vec<(SkipStop, &String)> =
-            self.subst_skip_stops(id).iter().copied().zip(&after).collect();
+        // By the text, as the places below: the order of two locations in
+        // macro text or in two files is another one in a module image.
+        let mut sorted: Vec<&String> = after.iter().collect();
         sorted.sort_unstable();
-        for (_, s) in sorted {
+        for s in sorted {
             let _ = writeln!(out, "keys  {key} skipped-after={s}");
         }
         let mut at: Vec<String> = self

@@ -25574,7 +25574,11 @@ requirement begins at its `typename`.
   ` after=`.
 - Every skipped place in or behind a failed requirement has its ` after=`,
   whatever its reason: in `requires { requires Full<T>; t.b; }` with an
-  unsatisfied `Full<T>`, `b` is `unknown` and has it.
+  unsatisfied `Full<T>`, `b` is `unknown` and has it. A key keeps 65535
+  stops: a place that would name one more has no ` after=`, and that stop no
+  line.
+- The `skipped-after=` lines of a key are sorted by their text, as its
+  `skipped-at=` lines are, so every carrier gives them in one order.
 - The line is no reason and changes no count: `cert=0` stays.
 
 **`rest-of-declaration`** says that g++ 13, 14 and 16.1 and clang 19 and 22
