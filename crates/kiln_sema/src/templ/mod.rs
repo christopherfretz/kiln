@@ -946,6 +946,12 @@ pub struct InstState {
     /// The end-of-TU drain has started: an instantiation from here on is
     /// handed to codegen in `end_of_tu_defs`.
     pub(crate) at_end_of_tu: bool,
+    /// During the drain at the end of an imported module unit
+    /// ([`Sema::end_of_imported_unit_instantiations`]): the entries whose
+    /// template has no definition yet, queued again after it.
+    /// Not in a snapshot: transient, unset at a snapshot point (`Sema::snapshot_ready`).
+    #[snap(skip)]
+    pub(crate) unit_rest: Option<Vec<pending::PendingInst>>,
     /// Declaring such a member: its `constexpr` does not imply `inline`
     /// until the initializer is instantiated (as clang).
     pub(crate) deferring_init: bool,
@@ -3844,6 +3850,7 @@ impl InstState {
             ("drain_capture", self.drain_capture.is_some()),
             ("default_arg_uses", self.default_arg_uses.is_some()),
             ("at_end_of_tu", self.at_end_of_tu && !end_of_unit_verifier),
+            ("unit_rest", self.unit_rest.is_some()),
             ("deferring_init", self.deferring_init),
             ("suppress_next_error", self.suppress_next_error.get()),
             ("suppress_access", self.suppress_access.get()),

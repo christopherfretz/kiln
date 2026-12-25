@@ -183,6 +183,7 @@ impl Parser<'_, '_> {
                     if let Some((i, span)) = image {
                         self.s.load_module_image(&i.path, &i.bytes, &i.files, span.lo, true);
                     }
+                    self.s.end_of_imported_unit_instantiations();
                     self.s.act_on_unit_end(&key);
                 }
                 other => self.on_event(other),

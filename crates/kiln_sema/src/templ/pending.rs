@@ -146,23 +146,94 @@ impl Sema<'_, '_> {
                 }
                 s.commit_pending_template_id_uses();
             }
-            // clang `ActOnEndOfTranslationUnit`: the used vtables' virtual
-            // members, then the pending instantiations, until neither adds
-            // more (class/virtual/used.rs).
-            loop {
-                s.define_used_vtables();
-                if s.instantiation_stopped() {
+            s.drain_vtables_and_instantiations();
+        });
+    }
+
+    /// clang `ActOnEndOfTranslationUnit`: the used vtables' virtual
+    /// members, then the pending instantiations, until neither adds more
+    /// (class/virtual/used.rs).
+    fn drain_vtables_and_instantiations(&mut self) {
+        loop {
+            self.define_used_vtables();
+            if self.instantiation_stopped() {
+                break;
+            }
+            if self.inst.pending.is_empty() {
+                if self.vtable_uses.is_empty() {
                     break;
                 }
-                if s.inst.pending.is_empty() {
-                    if s.vtable_uses.is_empty() {
-                        break;
-                    }
-                    continue;
-                }
-                s.drain_pending_instantiations();
+                continue;
             }
-        });
+            self.drain_pending_instantiations();
+        }
+    }
+
+    /// The end of an imported module unit whose private module fragment
+    /// declares a friend, still the current unit: makes the instantiations
+    /// the unit requires, before the importer's text ([temp.point]/7: the
+    /// end of that translation unit is a point of instantiation of each;
+    /// clang's module file has them). Only the unit's own instantiations
+    /// find such a friend ([`Self::friend_reachable`]), so an importer that
+    /// requires one of the same specializations must find it made
+    /// (WP-6408): the unit can require it through another one only, which
+    /// the queue does not show. Any other unit's instantiations mean the
+    /// same at the end of the importer, where they stay. A definition whose
+    /// template is not defined yet stays queued too.
+    pub fn end_of_imported_unit_instantiations(&mut self) {
+        let unit = self.ambient().module_ambient.cur();
+        let private = self.ast.modules.units.get(usize::from(unit)).and_then(|u| u.private_from);
+        let next = self.ast.decls.next_id().index();
+        let is_friend = |i| self.kind_of(DeclId::new(i)) == kiln_ast::decl::DeclKind::Friend;
+        if !private.is_some_and(|from| (from..next).any(is_friend))
+            || self.inst.stack.drain_phase
+            || !self.inst.stack.is_empty()
+            || self.instantiation_stopped()
+        {
+            return;
+        }
+        if !self.special.pending_tid_uses.is_empty() {
+            self.commit_pending_template_id_uses();
+        }
+        let (own, others): (std::collections::VecDeque<_>, std::collections::VecDeque<_>) =
+            std::mem::take(&mut self.inst.pending).into_iter().partition(|p| p.unit == unit);
+        let (own_vt, others_vt): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut self.vtable_uses).into_iter().partition(|v| v.unit == unit);
+        self.inst.pending = own;
+        self.vtable_uses = own_vt;
+        if !self.inst.pending.is_empty() || !self.vtable_uses.is_empty() {
+            self.with_tu_diagnostic_frame(|s| {
+                let state = s.inst.stack.drain_state();
+                s.inst.at_end_of_tu = true;
+                s.inst.stack.drain_phase = true;
+                s.inst.unit_rest = Some(Vec::new());
+                s.drain_vtables_and_instantiations();
+                s.inst.at_end_of_tu = false;
+                s.inst.stack.drain_phase = false;
+                s.inst.stack.leave_drained(state);
+            });
+        }
+        let rest = self.inst.unit_rest.take().unwrap_or_default();
+        self.inst.pending = others;
+        self.inst.pending.extend(rest);
+        self.vtable_uses = others_vt;
+    }
+
+    /// Whether the definition `p` asks for cannot be instantiated yet: its
+    /// template has none so far, or codegen makes it.
+    fn pending_definition_missing(&self, p: &PendingInst) -> bool {
+        if self.ast.templates.is_late_explicit_inst(self.ast.first(p.decl)) {
+            return true;
+        }
+        if self.is_var_spec(p.decl) {
+            return self.var_pattern_def(p.decl).is_none();
+        }
+        let Some(pattern) = self.ast.instantiated_from(p.decl) else { return false };
+        if self.kind_of(p.decl) == kiln_ast::decl::DeclKind::Var {
+            !self.ast.redecls_of(pattern).any(|r| self.ast.is_var_definition(r))
+        } else {
+            self.ast.definition(p.decl).is_none() && self.ast.definition(pattern).is_none()
+        }
     }
 
     /// clang `PerformPendingInstantiations` at the end of the TU, where
@@ -249,6 +320,12 @@ impl Sema<'_, '_> {
     /// function at once, a variable returned to be recorded once what it
     /// requires is instantiated.
     fn instantiate_pending(&mut self, p: PendingInst) -> Option<DeclId> {
+        if self.inst.unit_rest.is_some() && self.pending_definition_missing(&p) {
+            if let Some(rest) = &mut self.inst.unit_rest {
+                rest.push(p);
+            }
+            return None;
+        }
         let saved_target =
             self.inst.anon_window.pending_drain_target.replace(self.ast.first(p.decl));
         // Its frames continue through its requesting chain, also under

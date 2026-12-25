@@ -296,7 +296,21 @@ in an instantiation the unit that counts is that of the point of instantiation
 module's unit required again at the end of its own unit, and those still reach
 what the module's unit did. Every queued definition and vtable use therefore
 keeps the unit that required it (`PendingInst::unit`, `VtableUse::unit`), and
-what an instantiation requires takes over its unit. An instantiated class counts by its
+what an instantiation requires takes over its unit. When the importer requires
+a specialization that the module's unit requires too, the unit's meaning holds,
+as in clang, whose module file has the definition: at the end of an imported
+unit whose private module fragment declares a friend, the importer makes the
+instantiations that unit required, before its own text goes on
+(`Sema::end_of_imported_unit_instantiations`). Otherwise the importer's own
+request would come first, also when the unit requires the specialization only
+through another one. The errors of these instantiations come before those of
+the importer's text, and a fatal one ends the compilation there. As the unit is
+still the current one, they find its functions with internal linkage as well.
+Their bodies are needed then, and a unit with a private fragment has no
+declaration image, which would leave them out (kiln_driver
+`unit_with_friends_in_its_private_fragment_has_no_image`,
+`errors_of_early_instantiations_come_first`). The instantiations of every other unit stay at the end of
+the importer. An instantiated class counts by its
 template's definition. Units of the same module still reach it, as in clang,
 although a module with a private fragment should have one unit
 ([module.private.frag]/1, no diagnostic required). A class of the global module
@@ -345,6 +359,7 @@ Tests: `module.interface/friend-not-exported-run.cpp`,
 `friend-class-errors.cpp`, `friend-class-instantiation.cpp`,
 `friend-class-instantiated-in-module-run.cpp`,
 `friend-class-instantiated-in-module-unused.cpp`,
+`friend-class-instantiated-by-both-run.cpp`,
 `friend-class-instantiated-forms-run.cpp`, `friend-class-std-containers-run.cpp`,
 `friend-class-merged-run.cpp`, `friend-class-merged-own-run.cpp`.
 Limit (WP-6428): a friend declaration in a class of the importer
@@ -370,6 +385,11 @@ context, [module.context]), except to ADL a TU-local (internal-linkage)
 declaration of another named-module unit, which naming would make
 ill-formed ([basic.link]/14) and which clang 22 does not find (`g(t)` in
 the /5 example's `apply`; kiln_driver `module_adl_example`).
+Limit (WP-6686): an importer that makes an instantiation of the module's unit
+again at its own end does not find that unit's `static` functions either and
+refuses the call; clang 19 and 22 accept such a module. The instantiations of a
+unit whose private module fragment declares a friend are made earlier and find
+them (`Sema::end_of_imported_unit_instantiations`).
 
 **Missing imports.** When a lookup finds nothing visible, it is redone
 ignoring visibility (`Sema::module_hidden_lookup`) at the sites that would

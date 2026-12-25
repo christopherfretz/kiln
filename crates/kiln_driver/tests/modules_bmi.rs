@@ -11495,3 +11495,81 @@ fn instantiations_of_an_import_keep_their_unit() {
                 struct F { friend int g(F &) { return 1; } } f;\nint in() { return call(f); }\n";
     check_unit_of_instantiations(&d, unit, "return call(make());");
 }
+
+/// A unit whose private module fragment declares a friend: an importer makes
+/// its instantiations when the import ends, and there finds the unit's
+/// functions with internal linkage too (WP-6408). Such a function's body has
+/// to be there, and a declaration image leaves it out; the unit gets none.
+#[test]
+fn unit_with_friends_in_its_private_fragment_has_no_image() {
+    let d = scratch("wp6408-image");
+    let unit = "export module m;\nexport template <class T> int f(T &t) { return g(t); }\n\
+                template <class T> int outer(T &t) { return f(t); }\n\
+                export struct A;\nexport struct B;\nexport A &a();\nexport B &b();\n\
+                export int in();\nmodule :private;\n\
+                struct A { friend int g(A &) { return 1; } } x;\nstruct B {} y;\n\
+                static int g(B &) { return 2; }\nA &a() { return x; }\nB &b() { return y; }\n\
+                int in() { return outer(x) * 10 + outer(y); }\n";
+    std::fs::write(d.join("m.cppm"), unit).unwrap();
+    let user = "struct Any { template <class T> Any(T &) {} };\nint g(Any) { return 7; }\n\
+                int main() { return in() == 12 && f(a()) == 1 && f(b()) == 2 ? 0 : 1; }\n";
+    std::fs::write(d.join("u.cpp"), format!("import m;\n{user}")).unwrap();
+    // The same through a second module, which exports the first.
+    let via = "export module n;\nexport import m;\n\
+               export inline int both() { return f(a()) * 10 + f(b()); }\n";
+    std::fs::write(d.join("n.cppm"), via).unwrap();
+    let through = user.replace("in() == 12", "in() == 12 && both() == 12");
+    std::fs::write(d.join("v.cpp"), format!("import n;\n{through}")).unwrap();
+    let image = ["-v", "-fkiln-bmi-kind=2", "-fkiln-bmi-image", "--precompile"];
+    let o = kiln(&d, &[&image[..], &["m.cppm", "-o", "m.pcm"]].concat());
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    let why = "(no declaration image: a private module fragment)";
+    assert!(o.stderr.contains(why), "{}", o.stderr);
+    let m = "-fmodule-file=m=m.pcm";
+    ok(&d, &[&image[..], &[m, "n.cppm", "-o", "n.pcm"]].concat());
+    ok(&d, &["-c", "m.cppm", "-o", "m.o"]);
+    ok(&d, &[m, "-c", "n.cppm", "-o", "n.o"]);
+    let both = ["-fkiln-bmi-image", m, "-fmodule-file=n=n.pcm"];
+    for source in ["u.cpp", "v.cpp"] {
+        ok(&d, &[&both[..], &[source, "m.o", "n.o", "-o", "p"]].concat());
+        assert!(Command::new(d.join("p")).status().unwrap().success(), "{source}");
+        ok(&d, &[&both[..], &["-S", "-emit-llvm", source, "-o", "p.ll"]].concat());
+        let ir = std::fs::read_to_string(d.join("p.ll")).unwrap();
+        assert!(!ir.contains("llvm.trap"), "{source}: {ir}");
+    }
+}
+
+/// The importer makes the instantiations of such a unit before its own text
+/// goes on, so an error in one of them comes first (here one that only the
+/// importer has, with a lower limit; it is fatal and ends the compilation).
+/// Those of a unit without such a friend are made at the importer's end.
+#[test]
+fn errors_of_early_instantiations_come_first() {
+    let d = scratch("wp6408-order");
+    std::fs::write(d.join("u.cpp"), "import m;\nint a = undeclared;\n").unwrap();
+    let friend = "struct A { friend int g(A &) { return 1; } } x;\n";
+    let own = "undeclared identifier 'undeclared'";
+    let depth = "recursive template instantiation exceeded maximum depth of 20";
+    for (decl, want) in
+        [(friend, &[depth][..]), ("struct A {} x;\nint g(A &) { return 1; }\n", &[own, depth])]
+    {
+        let unit = format!(
+            "export module m;\nexport template <class T> int f(T &t) {{ return g(t); }}\n\
+             template <int N> struct Down {{ static constexpr int v = Down<N - 1>::v; }};\n\
+             template <> struct Down<0> {{ static constexpr int v = 0; }};\n\
+             template <class T> int outer(T &t) {{ return f(t) + Down<50 * sizeof(T)>::v; }}\n\
+             export struct A;\nexport int in();\nmodule :private;\n{decl}\
+             int in() {{ return outer(x); }}\n"
+        );
+        std::fs::write(d.join("m.cppm"), unit).unwrap();
+        ok(&d, &["--precompile", "m.cppm", "-o", "m.pcm"]);
+        let o =
+            kiln(&d, &["-ftemplate-depth=20", "-fsyntax-only", "-fmodule-file=m=m.pcm", "u.cpp"]);
+        assert_ne!(o.code, 0);
+        let errors: Vec<&str> = o.stderr.lines().filter(|l| l.contains("error: ")).collect();
+        assert_eq!(errors.len(), want.len(), "{}", o.stderr);
+        for (e, w) in errors.iter().zip(want) {
+            assert!(e.contains(w), "{}", o.stderr);
+        }
+    }
+}

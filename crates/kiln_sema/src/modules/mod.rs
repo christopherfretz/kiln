@@ -1122,7 +1122,9 @@ impl Sema<'_, '_> {
     /// instantiation context, [module.context]), except a TU-local
     /// (internal-linkage) declaration of another module unit (not a header
     /// unit): naming it would be ill-formed ([basic.link]/14), and clang 22
-    /// does not find it.
+    /// does not find it. An importer that makes a unit's instantiations
+    /// again at its own end does not find that unit's either, though clang
+    /// does: a declaration image does not have such a function's body.
     pub(crate) fn module_adl_visible(
         &self,
         raw: DeclId,
