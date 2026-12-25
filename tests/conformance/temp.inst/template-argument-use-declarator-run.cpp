@@ -84,6 +84,15 @@ template <class T> struct Never {
     requires ([](auto, int i = A<&v<15>>{}.x) { return i; }(0) == 1)
   int member(U) { return 1; }
 };
+// 16, 17: not started, a lambda's return type and noexcept in a constraint that is checked; 38:
+// started, the lambda's body reads it.
+template <class T>
+concept Return = [](auto) -> A<&v<16>>::type { return 1; }(0) == 1;
+template <class T>
+concept Noexcept = [](auto) noexcept(A<&v<17>>::yes) { return 1; }(0) == 1;
+template <class T>
+concept Body = [](auto) -> A<&v<38>>::type { return true || Read<&v<38>>::get(); }(0) == 1;
+static_assert(Return<int> && Noexcept<int> && Body<int>);
 int operands() {
   (void)sizeof([](auto, int i = A<&v<25>>{}.x) { return i; }(0));
   (void)noexcept([](auto, int i = A<&v<26>>{}.x) { return i; }(0));
@@ -115,7 +124,7 @@ int main() {
   if (wrong)
     printf("sum %d\n", sum);
   for (int i = 1; i < 80; ++i) {
-    int want = (i >= 3 && i <= 9 && __clang_major__ < 22) || (i >= 21 && i <= 37);
+    int want = (i >= 3 && i <= 9 && __clang_major__ < 22) || (i >= 21 && i <= 38);
     if (started[i] != want) {
       printf("%d started %d times\n", i, started[i]);
       wrong = 1;
