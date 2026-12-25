@@ -2158,7 +2158,7 @@ Values nest at most 48 levels, like keys (an entry's value has no length cap).
 - **Versioned.** Version 1 (WP-985) had no marker, version or
   instantiation table, and no `inst` field; its first word is the path
   count, never `0xffffffff`. The reader reads version 1 as written (every
-  entry at index 0) and accepts versions 1 through 26. Version 2 (WP-1046)
+  entry at index 0) and accepts versions 1 through 27. Version 2 (WP-1046)
   is version 3 without tags 5–10 and the `U` entity. Version 3 (WP-1047)
   omits the forms marked version 4 above. Version 4 omits pointer flag
   bit 2, version 5 omits tag 11, and version 6 omits tag-11 data member
@@ -2172,6 +2172,8 @@ Values nest at most 48 levels, like keys (an entry's value has no length cap).
   Version 26 also requires the layouts of arrays, atomic types and
   enumerations completed after their first use, and the alignment of an
   array of unknown bound (WP-5906, spec/oven.md).
+  Version 27 also requires the `aligned` attributes of all declarations of an
+  enumeration (WP-6345, spec/sema.md §4.2).
   Capsule replay validates earlier sections and recomputes their constants
   from source. Only carried keys are written.
   Instantiation keys that no kept entry uses are dropped and the rest
@@ -6279,7 +6281,10 @@ unit-level reason prints "image census for '<module>': no image:
 refused top-level declaration in source order, "refused: <example>:
 <reason>", for per-header tables.
 
-**Versioning and the fingerprint.** Version 250 (WP-5906) has the layout of
+**Versioning and the fingerprint.** Version 251 (WP-6345) has the layout of
+version 250; an older image can hold values and template arguments computed
+from the `alignof` of an enumeration without the attribute of a redeclaration
+before its definition. Version 250 (WP-5906) has the layout of
 version 238; an older image can hold values, class layouts and template
 arguments computed from the size 0 of an array whose element was completed
 after its first use, the alignment 1 of an array of unknown bound, or an

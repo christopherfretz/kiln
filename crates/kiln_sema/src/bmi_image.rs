@@ -302,7 +302,10 @@ use locs::{FileRec, LocTable, SlocRec};
 /// and template arguments of an older image can come from the size 0 of an
 /// array whose element was completed later, from the alignment 1 of an array
 /// of unknown bound, or from an atomic type laid out before its class.
-pub const IMAGE_VERSION: u32 = 250;
+/// Version 251 (WP-6345) has the layout of version 250. Values and template
+/// arguments of an older image can come from the `alignof` of an enumeration
+/// that ignored an attribute on a middle redeclaration.
+pub const IMAGE_VERSION: u32 = 251;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

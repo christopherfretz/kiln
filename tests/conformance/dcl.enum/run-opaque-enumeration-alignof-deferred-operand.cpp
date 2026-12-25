@@ -1,10 +1,10 @@
-// KNOWN DEVIATION (WP-6345), pinned as it is today, not as it should be: an
+// KNOWN DEVIATION (WP-6404), pinned as it is today, not as it should be: an
 // `alignof` written before the definition of an opaque enumeration, where clang
 // evaluates it only at its use after the definition: a default argument, a
 // default member initializer, an inline function, a default template argument,
 // a value-dependent expression. kiln gives the alignment of the declaration
 // (1), as GCC does; clang 19 and 22 give that of the definition (8), and 8 is
-// the target. When WP-6345 lands, the values here change to clang's. One
+// the target. When WP-6404 lands, the values here change to clang's. One
 // enumeration per form: clang keeps the first answer it gave for a type.
 //@ std: c++20
 //@ skip(clang): gives 8 for each, 32 for the two sizes, and S<8>

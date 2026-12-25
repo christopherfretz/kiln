@@ -330,8 +330,8 @@ fn kind2_falls_back_to_kind1() {
     assert_eq!(o.code, 1, "{}", o.stderr);
 }
 
-/// WP-4563, WP-4655, WP-5557 (10 and 11), WP-5906 (12). The importer validates older constant sections
-/// and re-evaluates their source under the current policy.
+/// WP-4563, WP-4655, WP-5557 (10 and 11), WP-5906 (12), WP-6345 (26). The
+/// importer validates older constant sections and re-evaluates their source under the current policy.
 #[test]
 fn old_evaluation_policies_recompute_capsule_constants() {
     use kiln_pp::bmi;
@@ -352,7 +352,7 @@ fn old_evaluation_policies_recompute_capsule_constants() {
     assert_eq!(fresh.code, 1, "the importer should use the cached value: {}", fresh.stderr);
     assert!(fresh.stderr.contains("static assertion failed"), "{}", fresh.stderr);
 
-    for version in [7u32, 8, 9, 10, 11, 12] {
+    for version in [7u32, 8, 9, 10, 11, 12, 26] {
         let constants = capsule.sections.iter_mut().find(|s| s.tag == bmi::SECTION_CONSTS).unwrap();
         assert_eq!(&constants.bytes[..4], &u32::MAX.to_le_bytes());
         constants.bytes[4..8].copy_from_slice(&version.to_le_bytes());
@@ -875,6 +875,73 @@ int main() {
             ok(&d, &[level, kind, "-fmodule-file=al=al.pcm", "u.cpp", "al.o", "-o", "u"]);
             let status = Command::new(d.join("u")).status().unwrap();
             assert!(status.success(), "{level} {kind} blank: {blank}");
+        }
+    }
+}
+
+/// [EXT] An `aligned` attribute on a redeclaration between the first
+/// declaration of an enumeration and its definition (WP-6345): the constant,
+/// the emitted value, the array bound, the template argument and the class
+/// layout agree from the text, a PCH, each kind of module file and the image
+/// alone.
+#[test]
+fn enumeration_attribute_on_a_middle_redeclaration_in_every_kind() {
+    use kiln_pp::bmi;
+    let d = scratch("aligned-middle-redeclaration");
+    let decls = r"X enum E : char;
+X enum __attribute__((aligned(4))) E : char;
+X enum E : char { A };
+X struct Holder { char c; E e; };
+X template <int N> struct Value { static constexpr int value = N; };
+X constexpr int constant = alignof(E);
+X inline int emitted() { return alignof(E); }
+X inline int inside(E &e) { return alignof(decltype(e)); }
+X inline char bound[alignof(E)];
+X using Named = Value<alignof(E)>;
+X template <class T> int in_template() { return alignof(E) * sizeof(T); }
+";
+    let user = r"static_assert(constant == 4 && Named::value == 4 && sizeof(bound) == 4);
+static_assert(alignof(E) == 4 && sizeof(Holder) == 8 && alignof(Holder) == 4);
+int main() {
+  E e = A;
+  return emitted() == 4 && inside(e) == 4 && constant == emitted() && in_template<int>() == 16 ? 0 : 1;
+}
+";
+    let text = decls.replace("X ", "");
+    std::fs::write(d.join("al.h"), &text).unwrap();
+    std::fs::write(
+        d.join("al.cppm"),
+        format!("export module al;\n{}", decls.replace("X ", "export ")),
+    )
+    .unwrap();
+    std::fs::write(d.join("t.cpp"), format!("{text}{user}")).unwrap();
+    std::fs::write(d.join("p.cpp"), user).unwrap();
+    std::fs::write(d.join("u.cpp"), format!("import al;\n{user}")).unwrap();
+    let run = |what: &str| {
+        let status = Command::new(d.join("u")).status().unwrap();
+        assert!(status.success(), "{what}");
+    };
+    for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+        ok(&d, &[level, "t.cpp", "-o", "u"]);
+        run(&format!("{level} text"));
+        ok(&d, &[level, "-x", "c++-header", "al.h", "-o", "al.pch"]);
+        ok(&d, &[level, "-include-pch", "al.pch", "p.cpp", "-o", "u"]);
+        run(&format!("{level} PCH"));
+        for (kind, blank) in [
+            ("-fkiln-bmi-kind=1", false),
+            ("-fkiln-bmi-kind=2", false),
+            ("-fkiln-bmi-image", false),
+            ("-fkiln-bmi-image", true),
+        ] {
+            ok(&d, &[level, kind, "--precompile", "al.cppm", "-o", "al.pcm"]);
+            ok(&d, &[level, "-c", "al.pcm", "-o", "al.o"]);
+            if blank {
+                let c = bmi::read(&std::fs::read(d.join("al.pcm")).unwrap()).unwrap();
+                assert!(c.section(bmi::SECTION_IMAGE).is_some(), "{level}");
+                blank_source(&d, "al.pcm", "al.pcm");
+            }
+            ok(&d, &[level, kind, "-fmodule-file=al=al.pcm", "u.cpp", "al.o", "-o", "u"]);
+            run(&format!("{level} {kind} blank: {blank}"));
         }
     }
 }
@@ -2309,8 +2376,8 @@ fn kind2_declaration_image_fallback() {
 /// lookup for a template's defaulted comparison (WP-5557), and 231, the last
 /// version without definition-only routes (WP-5764), and 238, whose stored
 /// layouts of arrays and atomic types can be wrong (WP-5906), and 250, whose
-/// `sizeof` and `alignof` records are a word shorter, once the version is
-/// above it.
+/// `sizeof` and `alignof` records are a word shorter and whose `alignof` of
+/// an enumeration can miss an attribute (WP-6345).
 #[test]
 fn kind2_older_image_replays_capsule() {
     use kiln_pp::bmi;

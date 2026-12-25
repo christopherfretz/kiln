@@ -2521,7 +2521,7 @@ impl Sema<'_, '_> {
                     // are contiguous, so an over-aligned typedef element
                     // whose size is not a multiple of its alignment is an
                     // error (WP-1595), and the declarator is invalid.
-                    if self.check_array_element_alignment(ty, *loc) {
+                    if !d.array_elem_checked && self.check_array_element_alignment(ty, *loc) {
                         fail!();
                     }
                     ty = match size {

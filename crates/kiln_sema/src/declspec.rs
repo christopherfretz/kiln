@@ -1086,6 +1086,9 @@ pub struct Declarator {
     /// whether a placeholder for a deduced class type may appear
     /// ([dcl.type.class.deduct]/2; clang's finer `DeclaratorContext`s).
     pub site: DeclSite,
+    /// The element type of a rebuilt array was checked against its
+    /// alignment where the pattern is written.
+    pub(crate) array_elem_checked: bool,
     /// A lambda's call operator declarator, whose return type is an
     /// implied `auto` rather than a written decl-specifier
     /// ([expr.prim.lambda.closure]/3).
@@ -1254,6 +1257,7 @@ impl Declarator {
             special: None,
             conv_type_loc: Loc::INVALID,
             site: DeclSite::Plain,
+            array_elem_checked: false,
             lambda: false,
             knr_idents: None,
             outer_paren: None,

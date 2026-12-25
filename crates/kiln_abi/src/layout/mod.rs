@@ -389,7 +389,15 @@ impl<'a> Layouter<'a> {
             TypeView::ConstantArray(a) => {
                 let e = self.type_info(a.elem);
                 let width = e.width.saturating_mul(a.size);
-                Info { width: align_to(width, e.align), align: e.align }
+                // An element's size is a multiple of its alignment, or the
+                // array type is ill-formed; but the definition of an
+                // enumeration may raise the alignment after the type was
+                // written. The array keeps its size (WP-6345).
+                let mut rounded = align_to(width, e.align);
+                if rounded != width && self.is_enum_element(a.elem) {
+                    rounded = width;
+                }
+                Info { width: rounded, align: e.align }
             }
             TypeView::IncompleteArray(elem) => Info { width: 0, align: self.type_info(elem).align },
             TypeView::VariableArray { elem, .. } | TypeView::DependentSizedArray { elem, .. } => {
@@ -467,6 +475,19 @@ impl<'a> Layouter<'a> {
                 }
                 let c = ast.types.canonical(q);
                 if c.ty() == q.ty() { Info::DEGENERATE } else { self.type_info(c) }
+            }
+        }
+    }
+
+    /// Whether the elements of an array of `q` are enumerations, through
+    /// arrays of arrays.
+    fn is_enum_element(&self, mut q: QualType) -> bool {
+        loop {
+            q = match self.ast.types.canonical_view(q) {
+                TypeView::ConstantArray(a) => a.elem,
+                TypeView::QualifiedArray { base, .. } => QualType::unqual(base),
+                TypeView::Enum(_) => return true,
+                _ => return false,
             }
         }
     }

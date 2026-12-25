@@ -17,7 +17,6 @@
 //! with `T = I` is never checked (as in clang and GCC).
 
 use kiln_ast::QualType;
-use kiln_ast::decl::DeclFlags;
 use kiln_ast::types::TypeView;
 use kiln_diag::DiagId;
 use kiln_source::Loc;
@@ -57,8 +56,7 @@ impl Sema<'_, '_> {
     /// (an `aligned` one raises its alignment above its size).
     fn is_attributed_enum(&self, q: QualType) -> bool {
         let TypeView::Enum(d) = self.ast.types.canonical_view(q) else { return false };
-        let def = self.ast.definition(d).unwrap_or(d);
-        [self.ast.first(d), def].iter().any(|&x| self.ast.decls.get(x).has(DeclFlags::HAS_ATTRS))
+        self.ast.enum_has_attrs(d)
     }
 
     /// Whether the layout sugar of `q` names a typedef or alias that

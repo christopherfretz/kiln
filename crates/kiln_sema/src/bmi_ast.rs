@@ -752,9 +752,10 @@ const VERSIONED: u32 = u32::MAX;
 /// lookup of a template's defaulted comparison (WP-5557).
 /// Version 26 also requires the layouts of arrays, atomic types and
 /// enumerations completed after their first use, and the alignment of an
-/// array of unknown bound (WP-5906).
-const VERSION: u32 = 26;
-const EVAL_POLICY_VERSION: u32 = 26;
+/// array of unknown bound (WP-5906). Version 27 also requires the `aligned`
+/// attribute of every declaration of an enumeration (WP-6345).
+const VERSION: u32 = 27;
+const EVAL_POLICY_VERSION: u32 = 27;
 
 fn put_u32(out: &mut Vec<u8>, v: u32) {
     out.extend_from_slice(&v.to_le_bytes());

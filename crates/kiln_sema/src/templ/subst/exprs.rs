@@ -2754,6 +2754,7 @@ impl Substituter<'_, '_, '_> {
         let new_place = self.sema.expr_type_performer(e);
         let mut declarator = Declarator::new(DeclaratorContext::TypeName, x.type_loc);
         declarator.site = crate::declspec::DeclSite::New;
+        declarator.array_elem_checked = !self.sema.is_dependent_type(x.allocated_ty);
         if n.has(ExprFlags::ARRAY_FORM) {
             let size = self.opt_expr(x.array_size)?;
             declarator.chunks.push(Chunk::Array { size, loc: x.type_loc });

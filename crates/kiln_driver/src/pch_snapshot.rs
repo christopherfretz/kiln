@@ -799,9 +799,10 @@ const DEFAULTED_CMP_LOOKUP_POLICY: &str = "1";
 /// The producer's evaluator read the layout of an array, an atomic type or an
 /// enumeration from the completed class or enumeration, and `alignof(T[])`
 /// from the element (WP-5906). Stored constants and class layouts hold the
-/// answers, in C as well.
+/// answers, in C as well. Policy 2: an enumeration's alignment counts the
+/// attributes of all its declarations (WP-6345).
 const DERIVED_LAYOUTS: &str = "array and atomic type layouts";
-const DERIVED_LAYOUTS_POLICY: &str = "1";
+const DERIVED_LAYOUTS_POLICY: &str = "2";
 
 /// Whether the producer recorded odr-use records (spec/ast.md §29.6.11):
 /// their version, or "off". A consumer that records refuses a snapshot

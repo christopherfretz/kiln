@@ -740,16 +740,22 @@ int main() {
             ok(&d, &[std, "-x", header, "h.h", "-o", "h.pch"]);
             let path = d.join("h.pch");
             let pch = std::fs::read(&path).unwrap();
-            let old = with_identity_component(&pch, "array and atomic type layouts", None);
+            // Policy 1 ignored an attribute on a middle redeclaration of an
+            // enumeration in `alignof` (WP-6345).
+            let layouts = "array and atomic type layouts";
+            let old = with_identity_component(&pch, layouts, None);
+            let earlier = with_identity_component(&pch, layouts, Some("1"));
             for flags in [&[][..], &["-Xclang", "-fno-validate-pch"][..]] {
                 let mut args = vec![std, "-v", "-include-pch", "h.pch", "-fsyntax-only"];
                 args.extend_from_slice(flags);
                 args.extend_from_slice(&["-x", main, "t.src"]);
                 std::fs::write(&path, &pch).unwrap();
                 assert_eq!(note(&ok(&d, &args)), USED, "{std}");
-                std::fs::write(&path, &old).unwrap();
-                let why = "not used: array and atomic type layouts differ";
-                assert_eq!(note(&ok(&d, &args)), why, "{std}");
+                for old in [&old, &earlier] {
+                    std::fs::write(&path, old).unwrap();
+                    let why = "not used: array and atomic type layouts differ";
+                    assert_eq!(note(&ok(&d, &args)), why, "{std}");
+                }
             }
         }
     }

@@ -1899,9 +1899,21 @@ Redeclaration and linkage rules:
   template argument (its canonical type; clang's `BuildArrayType` checks
   it there too). The Oven's type model takes such an enumeration's
   alignment from `kiln_abi` (it read the underlying type's before, so
-  `alignof(E)` was 1 while the layout used 8; WP-1604). Tests:
+  `alignof(E)` was 1 while the layout used 8; WP-1604). An attribute on any
+  declaration of the enumeration up to the definition counts
+  (`Ast::enum_has_attrs`), an opaque redeclaration between the first
+  declaration and the definition included (WP-6345). The check is made where
+  the array type is written: when a template is instantiated, an element type
+  that is not dependent is not checked again (`Declarator::array_elem_checked`),
+  so `E[N]` written after `enum E : char;` stays valid after a definition with
+  `aligned(8)`, and an array of enumerations keeps the size of its elements
+  (`E[2]` is 2 bytes) in the emitted layout too. As a member of a class such
+  an array still takes a multiple of the alignment, unlike clang (WP-6246).
+  Tests:
   `dcl.array/over-aligned-enum{,-element-errors}.cpp`,
-  `tests/c/dcl/over-aligned-enum.c`.
+  `dcl.array/run-array-of-enumeration-aligned-later.cpp`,
+  `dcl.enum/{run-opaque-enumeration-aligned-redeclaration,opaque-enumeration-aligned-redeclaration-array}.cpp`,
+  `tests/c/dcl/{over-aligned-enum,aligned-enum-middle-redeclaration}.c`.
 - **Alignment of an enumeration declared before its definition** (WP-5906).
   An opaque enumeration (`enum E : char;`) has the alignment of its opaque
   declaration until its definition. If the definition has an `aligned`
@@ -1914,7 +1926,7 @@ Redeclaration and linkage rules:
   the node (`ExprArena::fix_alignof`; `alignas(T)` becomes
   `alignas(alignof(T))`). For a value-dependent operand that place is the
   instantiation, so `alignof(T)` with `T` = `E` is the definition's when the
-  template is instantiated after it. Known deviation (WP-6345): the value is
+  template is instantiated after it. Known deviation (WP-6404): the value is
   computed early also where clang evaluates the operand only at its use after
   the definition (a default argument or default member initializer of type
   `unsigned long`, an inline function that returns it, a default template
@@ -1946,7 +1958,7 @@ Redeclaration and linkage rules:
   `dcl.enum/opaque-enumeration-{alignment-used-kinds,alignment-used-reflection,class-behind-pointer}.cpp`,
   `dcl.enum/run-opaque-enumeration-alignof-{written-before,after}-definition.cpp`,
   `dcl.enum/run-opaque-enumeration-alignof-written-before-definition-c.c`,
-  `dcl.enum/run-opaque-enumeration-alignof-deferred-operand.cpp` (WP-6345),
+  `dcl.enum/run-opaque-enumeration-alignof-deferred-operand.cpp` (WP-6404),
   `dcl.enum/run-opaque-enumeration-class-laid-out-before-definition.cpp`
   (`xfail`, WP-6246), `kiln_driver`
   `pch_snapshot::{opaque_enum_alignment_used_in_prefix,alignof_before_definition_and_arrays_of_unions}`,
