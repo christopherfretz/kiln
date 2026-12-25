@@ -1120,9 +1120,9 @@ impl Sema<'_, '_> {
     ///
     /// During an instantiation everything reachable is visible (the
     /// instantiation context, [module.context]), except a TU-local
-    /// (internal-linkage) declaration of a module unit (not a header unit)
-    /// other than that of the point of instantiation: naming it would be
-    /// ill-formed ([basic.link]/14), and clang 22 does not find it.
+    /// (internal-linkage) declaration of another module unit (not a header
+    /// unit): naming it would be ill-formed ([basic.link]/14), and clang 22
+    /// does not find it.
     pub(crate) fn module_adl_visible(
         &self,
         raw: DeclId,
@@ -1133,7 +1133,7 @@ impl Sema<'_, '_> {
             && !self.inst.stack.is_empty()
             && let Some(d) = self.module_scope_decl(raw)
             && let o = mt.owner(d)
-            && o.unit != self.module_poi_unit()
+            && o.unit != self.ambient_of_pattern().module_ambient.cur()
             && mt.units.get(usize::from(o.unit)).is_some_and(|u| u.kind.is_named())
             && internal(self, self.ast.strip_shadow(d))
         {

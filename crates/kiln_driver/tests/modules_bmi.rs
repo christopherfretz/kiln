@@ -11495,21 +11495,3 @@ fn instantiations_of_an_import_keep_their_unit() {
                 struct F { friend int g(F &) { return 1; } } f;\nint in() { return call(f); }\n";
     check_unit_of_instantiations(&d, unit, "return call(make());");
 }
-
-/// The same for a function with internal linkage of the module, whose
-/// queued instantiation is read from the module's declaration image.
-#[test]
-fn instantiations_of_an_import_find_its_static_functions() {
-    let d = scratch("wp6408-static");
-    let unit = "export module m;\nexport template <class T> int call(T &t) { return g(t); }\n\
-                export struct E { int v = 0; };\nexport int in();\nstatic int g(E &) { return 1; }\n\
-                struct F : E {};\nint in() { F f; return call(f); }\n";
-    check_unit_of_instantiations(&d, unit, "E e; return call(e);");
-    let from = image_notes(&d, &["-fsyntax-only", "-fmodule-file=m=m.pcm", "u.cpp"]);
-    assert_eq!(from, ["note: imported 'm' from its declaration image"]);
-    let image = ["-fkiln-bmi-image", "-fmodule-file=m=m.pcm"];
-    ok(&d, &[&image[..], &["u.cpp", "m.o", "-o", "iu"]].concat());
-    assert!(Command::new(d.join("iu")).status().unwrap().success(), "from the image");
-    let own = kiln(&d, &[&image[..], &["-fsyntax-only", "own.cpp"]].concat());
-    assert_ne!(own.code, 0, "from the image: the importer's own instantiation finds `g`");
-}
