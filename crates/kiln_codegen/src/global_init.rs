@@ -135,7 +135,7 @@ impl Cg<'_> {
         }
         // clang `DeclMustBeEmitted`: a `used` variable is emitted (an
         // instantiation has its pattern's attributes).
-        if ast.inherited_attr(d, kiln_ast::attr::AttrKind::USED).is_some() {
+        if ast.emission_attr(d, kiln_ast::attr::AttrKind::USED).is_some() {
             return true;
         }
         let Some(ty) = ast.decls.get(d).ty() else { return false };
@@ -1181,10 +1181,10 @@ impl Cg<'_> {
     /// out-of-line definition of a class template's member.
     pub(crate) fn note_used_attrs(&mut self, d: DeclId, v: Value) {
         let ast = self.ast;
-        if ast.inherited_attr(d, kiln_ast::attr::AttrKind::USED).is_some() {
+        if ast.emission_attr(d, kiln_ast::attr::AttrKind::USED).is_some() {
             self.gi.compiler_used.push(v);
         }
-        if ast.inherited_attr(d, kiln_ast::attr::AttrKind::RETAIN).is_some() {
+        if ast.emission_attr(d, kiln_ast::attr::AttrKind::RETAIN).is_some() {
             self.gi.used.push(v);
         }
     }

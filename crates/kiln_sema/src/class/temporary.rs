@@ -102,16 +102,24 @@ impl Sema<'_, '_> {
         // The call of a conversion function is bound when it is built, so
         // its `UserDefinedConversion` cast (or a no-op cast of that) is
         // already a bound temporary: binding it again destroys the object
-        // twice (`S{tl}` with `TL::operator S()`, CWG2327; WP-811).
+        // twice (`S{tl}` with `TL::operator S()`, CWG2327; WP-811). So is
+        // the no-op functional cast that keeps the written extent of
+        // `T{T{}}` (`finish_list_construct`), where a list `{T{T{}}}`
+        // passes it on (WP-6087).
         let mut inner = e;
-        while self.ast.exprs.get(inner).kind() == ExprKind::ImplicitCastExpr
-            && matches!(
+        while match self.ast.exprs.get(inner).kind() {
+            ExprKind::ImplicitCastExpr => matches!(
                 self.ast.exprs.cast_kind(inner),
                 CastKind::UserDefinedConversion | CastKind::NoOp
-            )
-        {
+            ),
+            ExprKind::CXXFunctionalCastExpr => self.ast.exprs.cast_kind(inner) == CastKind::NoOp,
+            _ => false,
+        } {
+            // The element of an elided list is always a bound temporary
+            // (one in parentheses, or the result of a `?:`, too).
+            let elided = self.ast.exprs.elided_list_element(inner).is_some();
             inner = self.ast.exprs.operand(inner);
-            if self.ast.exprs.get(inner).kind() == ExprKind::CXXBindTemporaryExpr {
+            if elided || self.ast.exprs.get(inner).kind() == ExprKind::CXXBindTemporaryExpr {
                 return e;
             }
         }
