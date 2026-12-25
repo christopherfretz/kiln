@@ -1620,6 +1620,22 @@ fn convert_overload_set(
     }
 }
 
+/// An enumeration in its own instantiated list is incomplete, so no object
+/// of it is assigned or initialized (WP-5944). An argument is checked against
+/// its parameter by the call (`require_param_not_open_enum`), a cast by
+/// itself. A `return` does not ask, as in clang: the function's definition
+/// did, if its return type is written and not deduced.
+fn refuse_open_enum(s: &mut Sema<'_, '_>, to: QualType, ctx: ConvCtx) -> Result<(), ConvError> {
+    let id = match ctx {
+        ConvCtx::Assignment => DiagId::sema_incomplete_type_required,
+        ConvCtx::Initialization | ConvCtx::DirectInitialization => {
+            DiagId::sema_init_incomplete_type
+        }
+        _ => return Ok(()),
+    };
+    if s.is_open_enum_instance(to) { Err(ConvError::new(id, vec![s.ty_arg(to)])) } else { Ok(()) }
+}
+
 /// Converts `e` to type `to` in context `ctx` by an implicit conversion
 /// sequence ([over.best.ics]): a standard conversion sequence for
 /// non-class types ([over.ics.scs]), or a direct reference binding to a
@@ -1676,6 +1692,7 @@ pub fn implicit_convert(
         s.commit_template_id_use(e);
         return Ok(r);
     }
+    refuse_open_enum(s, to, ctx)?;
     // A function template-id resolved early to a specialization the
     // target does not ask for: the target resolves it first, and the
     // perform step below re-runs that resolution (spec/sema-lambda.md

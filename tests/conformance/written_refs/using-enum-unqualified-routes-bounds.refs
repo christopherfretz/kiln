@@ -1,0 +1,119 @@
+12:44-12:45  expr  'x' -> x@9:15 in=aft_e::s@12:23 routes=ord(::->x@9:15)
+12:59-12:62  nns  'ext' -> ext@8:11 in=aft_e::X@12:64 routes=ord(::->ext@8:11)
+12:64-12:65  using-decl  'X' -> ext::X@8:28 q=12:59 in=aft_e::X@12:64 routes=qual(ext@8:11->ext::X@8:28)
+13:44-13:45  expr  'x' -> x@9:15 in=aft_d::s@13:23 routes=ord(::->x@9:15)
+13:54-13:57  nns  'ext' -> ext@8:11 in=aft_d::x@13:62 routes=ord(::->ext@8:11)
+13:59-13:60  nns  'X' -> ext::X@8:28 q=13:54 in=aft_d::x@13:62 routes=qual(ext@8:11->ext::X@8:28)
+13:62-13:63  using-decl  'x' -> ext::X::x@8:32 q=13:59 in=aft_d::x@13:62
+14:44-14:45  type  'T' -> T@14:35 in=(anonymous)@14:45
+14:73-14:74  expr  'x' -> x@9:15 in=tpl_e::t@14:42 routes=ord(::->x@9:15)
+14:90-14:93  nns  'ext' -> ext@8:11 in=tpl_e::X@14:95 routes=ord(::->ext@8:11)
+14:95-14:96  using-decl  'X' -> ext::X@8:28 q=14:90 in=tpl_e::X@14:95 routes=qual(ext@8:11->ext::X@8:28)
+15:44-15:45  type  'T' -> T@15:35 in=(anonymous)@15:45
+15:73-15:74  expr  'x' -> x@9:15 in=tpl_d::t@15:42 routes=ord(::->x@9:15)
+15:85-15:88  nns  'ext' -> ext@8:11 in=tpl_d::x@15:93 routes=ord(::->ext@8:11)
+15:90-15:91  nns  'X' -> ext::X@8:28 q=15:85 in=tpl_d::x@15:93 routes=qual(ext@8:11->ext::X@8:28)
+15:93-15:94  using-decl  'x' -> ext::X::x@8:32 q=15:90 in=tpl_d::x@15:93
+16:21-16:26  nns  'tpl_e' -> tpl_e@14:11 in=inst@16:5 routes=ord(::->tpl_e@14:11)
+16:28-16:29  expr  't' -> tpl_e::t<int>@14:42 found=tpl_e::t@14:42 q=16:21 in=inst@16:5 routes=qual(tpl_e@14:11->tpl_e::t@14:42)
+16:35-16:40  nns  'tpl_d' -> tpl_d@15:11 in=inst@16:5 routes=ord(::->tpl_d@15:11)
+16:42-16:43  expr  't' -> tpl_d::t<int>@15:42 found=tpl_d::t@15:42 q=16:35 in=inst@16:5 routes=qual(tpl_d@15:11->tpl_d::t@15:42)
+18:30-18:33  nns  'ext' -> ext@8:11 in=hid_e::X@18:35 routes=ord(::->ext@8:11)
+18:35-18:36  using-decl  'X' -> ext::X@8:28 q=18:30 in=hid_e::X@18:35 routes=qual(ext@8:11->ext::X@8:28)
+18:99-18:100  expr  'x' -> hid_e::in::x@18:67 in=hid_e::in::s@18:78 routes=ord(hid_e::in@18:48->hid_e::in::x@18:67)
+19:25-19:28  nns  'ext' -> ext@8:11 in=hid_d::x@19:33 routes=ord(::->ext@8:11)
+19:30-19:31  nns  'X' -> ext::X@8:28 q=19:25 in=hid_d::x@19:33 routes=qual(ext@8:11->ext::X@8:28)
+19:33-19:34  using-decl  'x' -> ext::X::x@8:32 q=19:30 in=hid_d::x@19:33
+19:99-19:100  expr  'x' -> hid_d::in::x@19:67 in=hid_d::in::s@19:78 routes=ord(hid_d::in@19:48->hid_d::in::x@19:67)
+20:64-20:65  expr  'x' -> hid_e::x@20:33 in=hid_e::f@20:23
+20:92-20:93  expr  'x' -> x@20:80 in=hid_e::g@20:74
+21:64-21:65  expr  'x' -> hid_d::x@21:33 in=hid_d::f@21:23
+21:92-21:93  expr  'x' -> x@21:80 in=hid_d::g@21:74
+22:92-22:93  expr  'x' -> hid_e::M::x@22:51 in=hid_e::M::f@22:62
+23:92-23:93  expr  'x' -> hid_d::M::x@23:51 in=hid_d::M::f@23:62
+25:30-25:33  nns  'ext' -> ext@8:11 in=lat_e::X@25:35 routes=ord(::->ext@8:11)
+25:35-25:36  using-decl  'X' -> ext::X@8:28 q=25:30 in=lat_e::X@25:35 routes=qual(ext@8:11->ext::X@8:28)
+25:78-25:79  expr  'x' -> ext::X::x@8:32 found=lat_e::x@25:35 in=lat_e::in::s@25:57 routes=ord(lat_e@25:11->lat_e::x@25:35)
+25:111-25:112  expr  'x' -> lat_e::in::x@25:96 in=lat_e::in::t@25:107 routes=ord(lat_e::in@25:48->lat_e::in::x@25:96)
+26:25-26:28  nns  'ext' -> ext@8:11 in=lat_d::x@26:33 routes=ord(::->ext@8:11)
+26:30-26:31  nns  'X' -> ext::X@8:28 q=26:25 in=lat_d::x@26:33 routes=qual(ext@8:11->ext::X@8:28)
+26:33-26:34  using-decl  'x' -> ext::X::x@8:32 q=26:30 in=lat_d::x@26:33
+26:78-26:79  expr  'x' -> ext::X::x@8:32 found=lat_d::x@26:33 in=lat_d::in::s@26:57 routes=ord(lat_d@26:11->lat_d::x@26:33)
+26:111-26:112  expr  'x' -> lat_d::in::x@26:96 in=lat_d::in::t@26:107 routes=ord(lat_d::in@26:48->lat_d::in::x@26:96)
+28:30-28:33  nns  'ext' -> ext@8:11 in=tag_e::X@28:35 routes=ord(::->ext@8:11)
+28:35-28:36  using-decl  'X' -> ext::X@8:28 q=28:30 in=tag_e::X@28:35 routes=qual(ext@8:11->ext::X@8:28)
+28:76-28:77  expr  'x' -> ext::X::x@8:32 found=tag_e::x@28:35 in=tag_e::s@28:55 routes=ord(tag_e@28:11->tag_e::x@28:35)
+28:87-28:88  type  'x' -> tag_e::x@28:45 in=tag_e::t@28:89
+29:25-29:28  nns  'ext' -> ext@8:11 in=tag_d::x@29:33 routes=ord(::->ext@8:11)
+29:30-29:31  nns  'X' -> ext::X@8:28 q=29:25 in=tag_d::x@29:33 routes=qual(ext@8:11->ext::X@8:28)
+29:33-29:34  using-decl  'x' -> ext::X::x@8:32 q=29:30 in=tag_d::x@29:33
+29:76-29:77  expr  'x' -> ext::X::x@8:32 found=tag_d::x@29:33 in=tag_d::s@29:55 routes=ord(tag_d@29:11->tag_d::x@29:33)
+29:87-29:88  type  'x' -> tag_d::x@29:45 in=tag_d::t@29:89
+31:30-31:33  nns  'ext' -> ext@8:11 in=red_e::X@31:35 routes=ord(::->ext@8:11)
+31:35-31:36  using-decl  'X' -> ext::X@8:28 q=31:30 in=red_e::X@31:35 routes=qual(ext@8:11->ext::X@8:28)
+31:63-31:64  expr  'x' -> ext::X::x@8:32 found=red_e::x@31:35 in=red_e::s@31:42 routes=ord(red_e@31:11->red_e::x@31:35)
+32:25-32:28  nns  'ext' -> ext@8:11 in=red_d::x@32:33 routes=ord(::->ext@8:11)
+32:30-32:31  nns  'X' -> ext::X@8:28 q=32:25 in=red_d::x@32:33 routes=qual(ext@8:11->ext::X@8:28)
+32:33-32:34  using-decl  'x' -> ext::X::x@8:32 q=32:30 in=red_d::x@32:33
+32:63-32:64  expr  'x' -> ext::X::x@8:32 found=red_d::x@32:33 in=red_d::s@32:42 routes=ord(red_d@32:11->red_d::x@32:33)
+33:30-33:33  nns  'ext' -> ext@8:11 in=red_e::X@33:35 routes=ord(::->ext@8:11)
+33:35-33:36  using-decl  'X' -> ext::X@8:28 q=33:30 in=red_e::X@33:35 routes=qual(ext@8:11->ext::X@8:28)
+33:63-33:64  expr  'x' -> ext::X::x@8:32 found=red_e::x@33:35 in=red_e::t@33:42 routes=ord(red_e@31:11->red_e::x@33:35)
+34:25-34:28  nns  'ext' -> ext@8:11 in=red_d::x@34:33 routes=ord(::->ext@8:11)
+34:30-34:31  nns  'X' -> ext::X@8:28 q=34:25 in=red_d::x@34:33 routes=qual(ext@8:11->ext::X@8:28)
+34:33-34:34  using-decl  'x' -> ext::X::x@8:32 q=34:30 in=red_d::x@34:33
+34:63-34:64  expr  'x' -> ext::X::x@8:32 found=red_d::x@34:33 in=red_d::t@34:42 routes=ord(red_d@32:11->red_d::x@34:33)
+35:30-35:33  nns  'ext' -> ext@8:11 in=two_e::X@35:35 routes=ord(::->ext@8:11)
+35:35-35:36  using-decl  'X' -> ext::X@8:28 q=35:30 in=two_e::X@35:35 routes=qual(ext@8:11->ext::X@8:28)
+35:70-35:73  nns  'ext' -> ext@8:11 in=two_e::X@35:75 routes=ord(::->ext@8:11)
+35:75-35:76  using-decl  'X' -> ext::X@8:28 q=35:70 in=two_e::X@35:75 routes=qual(ext@8:11->ext::X@8:28)
+35:105-35:106  expr  'x' -> ext::X::x@8:32 found=two_e::v::x@35:75 in=two_e::s@35:84 routes=ord(two_e@35:11->two_e::x@35:35),ord(two_e@35:11,steps=inline:two_e::v@35:55->two_e::v::x@35:75)
+36:25-36:28  nns  'ext' -> ext@8:11 in=two_d::x@36:33 routes=ord(::->ext@8:11)
+36:30-36:31  nns  'X' -> ext::X@8:28 q=36:25 in=two_d::x@36:33 routes=qual(ext@8:11->ext::X@8:28)
+36:33-36:34  using-decl  'x' -> ext::X::x@8:32 q=36:30 in=two_d::x@36:33
+36:65-36:68  nns  'ext' -> ext@8:11 in=two_d::v::x@36:73 routes=ord(::->ext@8:11)
+36:70-36:71  nns  'X' -> ext::X@8:28 q=36:65 in=two_d::v::x@36:73 routes=qual(ext@8:11->ext::X@8:28)
+36:73-36:74  using-decl  'x' -> ext::X::x@8:32 q=36:70 in=two_d::v::x@36:73
+36:105-36:106  expr  'x' -> ext::X::x@8:32 found=two_d::v::x@36:73 in=two_d::s@36:84 routes=ord(two_d@36:11->two_d::x@36:33),ord(two_d@36:11,steps=inline:two_d::v@36:55->two_d::v::x@36:73)
+38:24-38:27  nns  'ext' -> ext@8:11 in=CE::X@38:29 routes=ord(::->ext@8:11)
+38:29-38:30  using-decl  'X' -> ext::X@8:28 q=38:24 in=CE::X@38:29 routes=qual(ext@8:11->ext::X@8:28)
+38:66-38:67  expr  'x' -> ext::X::x@8:32 found=CE::x@38:29 in=CE::f@38:36
+39:5-39:7  nns  'CE' -> CE@38:8 in=CE::g@39:9 routes=ord(::->CE@38:8)
+39:39-39:40  expr  'x' -> ext::X::x@8:32 found=CE::x@38:29 in=CE::g@39:9
+39:9-39:10  redecl  'g' -> CE::g@38:76 q=39:5 in=CE::g@39:9
+43:30-43:33  nns  'ext' -> ext@8:11 in=src_e::Y@43:35 routes=ord(::->ext@8:11)
+43:35-43:36  using-decl  'Y' -> ext::Y@8:52 q=43:30 in=src_e::Y@43:35 routes=qual(ext@8:11->ext::Y@8:52)
+44:25-44:28  nns  'ext' -> ext@8:11 in=src_d::y@44:33 routes=ord(::->ext@8:11)
+44:30-44:31  nns  'Y' -> ext::Y@8:52 q=44:25 in=src_d::y@44:33 routes=qual(ext@8:11->ext::Y@8:52)
+44:33-44:34  using-decl  'y' -> ext::Y::y@8:56 q=44:30 in=src_d::y@44:33
+45:30-45:35  nns  'src_e' -> src_e@43:11 in=qua_e@45:5 routes=ord(::->src_e@43:11)
+45:37-45:38  expr  'y' -> ext::Y::y@8:56 found=src_e::y@43:35 q=45:30 in=qua_e@45:5 routes=qual(src_e@43:11->src_e::y@43:35)
+46:30-46:35  nns  'src_d' -> src_d@44:11 in=qua_d@46:5 routes=ord(::->src_d@44:11)
+46:37-46:38  expr  'y' -> ext::Y::y@8:56 found=src_d::y@44:33 q=46:30 in=qua_d@46:5 routes=qual(src_d@44:11->src_d::y@44:33)
+47:35-47:40  using-directive  'src_e' -> src_e@43:11 in=using-directive@47:19 routes=ord(::->src_e@43:11)
+47:76-47:77  expr  'y' -> ext::Y::y@8:56 found=src_e::y@43:35 in=dir_e::f@47:46 udir=src_e@47:19 routes=ord(::,udir=src_e@47:19->src_e::y@43:35)
+48:35-48:40  using-directive  'src_d' -> src_d@44:11 in=using-directive@48:19 routes=ord(::->src_d@44:11)
+48:76-48:77  expr  'y' -> ext::Y::y@8:56 found=src_d::y@44:33 in=dir_d::f@48:46 udir=src_d@48:19 routes=ord(::,udir=src_d@48:19->src_d::y@44:33)
+49:42-49:45  nns  'ext' -> ext@8:11 in=ano_e::(anonymous namespace)::Y@49:47 routes=ord(::->ext@8:11)
+49:47-49:48  using-decl  'Y' -> ext::Y@8:52 q=49:42 in=ano_e::(anonymous namespace)::Y@49:47 routes=qual(ext@8:11->ext::Y@8:52)
+49:77-49:78  expr  'y' -> ext::Y::y@8:56 found=ano_e::(anonymous namespace)::y@49:47 in=ano_e::s@49:56 udir=ano_e::@49:19 routes=ord(ano_e@49:11,udir=ano_e::@49:19->ano_e::(anonymous namespace)::y@49:47)
+50:37-50:40  nns  'ext' -> ext@8:11 in=ano_d::(anonymous namespace)::y@50:45 routes=ord(::->ext@8:11)
+50:42-50:43  nns  'Y' -> ext::Y@8:52 q=50:37 in=ano_d::(anonymous namespace)::y@50:45 routes=qual(ext@8:11->ext::Y@8:52)
+50:45-50:46  using-decl  'y' -> ext::Y::y@8:56 q=50:42 in=ano_d::(anonymous namespace)::y@50:45
+50:77-50:78  expr  'y' -> ext::Y::y@8:56 found=ano_d::(anonymous namespace)::y@50:45 in=ano_d::s@50:56 udir=ano_d::@50:19 routes=ord(ano_d@50:11,udir=ano_d::@50:19->ano_d::(anonymous namespace)::y@50:45)
+51:25-51:30  nns  'src_e' -> src_e@43:11 in=chn_e::y@51:32 routes=ord(::->src_e@43:11)
+51:32-51:33  using-decl  'y' -> ext::Y::y@8:56 q=51:25 in=chn_e::y@51:32 routes=qual(src_e@43:11->src_e::y@43:35)
+51:60-51:61  expr  'y' -> ext::Y::y@8:56 found=chn_e::y@51:32 in=chn_e::s@51:39 routes=ord(chn_e@51:11->chn_e::y@51:32)
+52:25-52:30  nns  'src_d' -> src_d@44:11 in=chn_d::y@52:32 routes=ord(::->src_d@44:11)
+52:32-52:33  using-decl  'y' -> ext::Y::y@8:56 q=52:25 in=chn_d::y@52:32 routes=qual(src_d@44:11->src_d::y@44:33)
+52:60-52:61  expr  'y' -> ext::Y::y@8:56 found=chn_d::y@52:32 in=chn_d::s@52:39 routes=ord(chn_d@52:11->chn_d::y@52:32)
+53:30-53:33  nns  'ext' -> ext@8:11 in=pln_e::P@53:35 routes=ord(::->ext@8:11)
+53:35-53:36  using-decl  'P' -> ext::P@8:70 q=53:30 in=pln_e::P@53:35 routes=qual(ext@8:11->ext::P@8:70)
+53:46-53:47  expr  'p' -> ext::p@8:74 found=pln_e::p@53:35 in=pln_e::s@53:42 routes=ord(pln_e@53:11->pln_e::p@53:35)
+54:25-54:28  nns  'ext' -> ext@8:11 in=pln_d::p@54:33 routes=ord(::->ext@8:11)
+54:30-54:31  nns  'P' -> ext::P@8:70 q=54:25 in=pln_d::p@54:33 routes=qual(ext@8:11->ext::P@8:70)
+54:33-54:34  using-decl  'p' -> ext::p@8:74 q=54:30 in=pln_d::p@54:33
+54:46-54:47  expr  'p' -> ext::p@8:74 found=pln_d::p@54:33 in=pln_d::s@54:42 routes=ord(pln_d@54:11->pln_d::p@54:33)
+token-less  8:78  builtin-conversion -> (builtin) in=ext@8:11 how=builtin
+token-less  53:46  builtin-conversion -> (builtin) in=pln_e::s@53:42 how=builtin
+token-less  54:46  builtin-conversion -> (builtin) in=pln_d::s@54:42 how=builtin

@@ -859,7 +859,7 @@ impl Sema<'_, '_> {
     /// one: `decltype(&h<true>)` is `void (*)() noexcept` in a template
     /// parameter's type or a template body, and a deduced argument
     /// carries it (spec/types.md §5.4, WP-756).
-    fn exc_resolvable_in_template(&self, f: DeclId) -> bool {
+    pub(crate) fn exc_resolvable_in_template(&self, f: DeclId) -> bool {
         self.uninstantiated_exc.contains_key(&self.ast.first(f))
             && !self.ast.decls.get(f).ty().is_some_and(|t| self.is_dependent_type(t))
     }

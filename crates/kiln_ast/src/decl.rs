@@ -364,7 +364,8 @@ impl DeclFlags {
     pub const DEPENDENT_CTX: DeclFlags = DeclFlags(64);
     /// Injected by `define_aggregate` (§10).
     pub const INJECTED: DeclFlags = DeclFlags(128);
-    /// The flags sema may set after creation (§2.4).
+    /// The flags sema may set after creation (§2.4); only retiring a
+    /// variable clears any ([`DeclArena::retire_init`]).
     pub const MONOTONE: DeclFlags = DeclFlags(1 | 4 | 8);
 
     /// No flags.
@@ -1111,8 +1112,9 @@ pub enum VarPlaceholder {
 
 /// `VarData.spec`: `storage(3) tls(2) init_style(2) constexpr(1)
 /// constinit(1) inline(1) nrvo(1) exception_var(1) cxx_for_range(1)
-/// inline_implied(1) placeholder(2) static_init_fact(8)` (the last
-/// recorded by sema at the end of the unit when asked to, spec/ast.md §25).
+/// inline_implied(1) placeholder(2) static_init_fact(8) retired(1)` (the
+/// fact recorded by sema at the end of the unit when asked to, spec/ast.md
+/// §25).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Default, Debug, kiln_snap::Snap)]
 pub struct VarSpec(u32);
 
@@ -1239,6 +1241,10 @@ bit_accessors!(VarSpec:
     /// `!isInlineSpecified()`; codegen's `weak_odr` rule for a redundant
     /// out-of-class redeclaration, spec/codegen.md "Static data members").
     is_inline_implied / with_inline_implied = 13;
+    /// The variable is retired (spec/ast.md §5.1): set by
+    /// [`DeclArena::retire_init`] only, never cleared, and in no module
+    /// image (its writer refuses a variable that has it).
+    is_retired / with_retired = 24;
 );
 
 /// The state of a variable's constant evaluation (spec/ast.md §9.2), 4
@@ -1620,7 +1626,7 @@ pub struct EnumData {
     pub promotion_type: Option<QualType>,
     /// [`EnumData::SCOPED`], [`EnumData::SCOPED_STRUCT`],
     /// [`EnumData::FIXED`], [`EnumData::BEING_DEFINED`],
-    /// [`EnumData::COMPLETE`].
+    /// [`EnumData::COMPLETE`], [`EnumData::OPEN_INSTANCE`].
     pub flags: u32,
     /// Template link.
     pub templ: TemplLink,
@@ -1637,6 +1643,10 @@ impl EnumData {
     pub const BEING_DEFINED: u32 = 8;
     /// `}` seen.
     pub const COMPLETE: u32 = 16;
+    /// [`EnumData::BEING_DEFINED`] by an instantiation, without a fixed
+    /// underlying type: incomplete, and a cast to it is diagnosed
+    /// (WP-5944; a written one is WP-5954). Cleared with that bit.
+    pub const OPEN_INSTANCE: u32 = 32;
 
     /// A scoped enumeration.
     pub const fn is_scoped(&self) -> bool {
@@ -1931,6 +1941,10 @@ pub struct ColdDeclData {
     pub record_pack: ColdMap<DeclId, u16>,
     /// Contract assertions (P2900): `ListId` of contract-spec indices.
     pub contracts: ColdMap<DeclId, ListId>,
+    /// Function of the library that the evaluator runs by a body made for
+    /// it → the range-based `for`s of that body, five expressions each
+    /// (a `ListId` of `ExprId`s; read by [`crate::ast::Ast::eval_loops`]).
+    pub eval_loops: ColdMap<DeclId, ListId>,
     /// `asm("label")`.
     pub asm_label: ColdMap<DeclId, StringLitId>,
     /// Alignment overrides (`alignas`).
@@ -2102,6 +2116,7 @@ impl Default for ColdDeclData {
             dtor_delete_this: ColdMap::new("dtor_delete_this"),
             record_pack: ColdMap::new("record_pack"),
             contracts: ColdMap::new("contracts"),
+            eval_loops: ColdMap::new("eval_loops"),
             asm_label: ColdMap::new("asm_label"),
             alignment: ColdMap::new("alignment"),
             deprecation: ColdMap::new("deprecation"),
@@ -2141,7 +2156,7 @@ impl Default for ColdDeclData {
 }
 
 impl ColdDeclData {
-    fn rows(&self) -> [MemRow; 46] {
+    fn rows(&self) -> [MemRow; 47] {
         [
             self.lexical_ctx.mem_row(),
             self.written_ns.mem_row(),
@@ -2156,6 +2171,7 @@ impl ColdDeclData {
             self.dtor_delete_this.mem_row(),
             self.record_pack.mem_row(),
             self.contracts.mem_row(),
+            self.eval_loops.mem_row(),
             self.asm_label.mem_row(),
             self.alignment.mem_row(),
             self.deprecation.mem_row(),
@@ -3374,6 +3390,68 @@ impl DeclArena {
         r
     }
 
+    /// Retires variable `v`, one sema made for a computation of its own and
+    /// that no statement, binding, capture or record names (spec/ast.md
+    /// §2.4, §5.1; WP-5619): it loses its initializer, if it has one, its
+    /// `constexpr`, evaluation state, static-initialization fact and
+    /// `USED` / `REFERENCED` flags, and is marked, so that every accessor
+    /// answers for it as for a variable declared without an initializer
+    /// that nothing names, whatever its context
+    /// ([`DeclArena::var_is_retired`]). The only way an initializer is ever
+    /// cleared; the odr-use records go apart
+    /// ([`crate::odr_uses::OdrUses::forget`]). The variable stays, and
+    /// [`DeclArena::var_is_synthesized`] says that sema made it.
+    ///
+    /// # Panics
+    /// If `v` is not a variable; in debug builds also if it is not
+    /// [`DeclArena::var_is_synthesized`].
+    pub fn retire_init(&mut self, v: DeclId) {
+        debug_assert!(self.var_is_synthesized(v), "{v:?} is written in the source");
+        let d = self.var_mut(v);
+        let had_init = d.init.take().is_some();
+        d.spec = d.spec.with_constexpr(false).without_static_init_fact().with_retired(true);
+        d.eval = VarEval::default();
+        let n = &mut self.nodes[v.index() as usize];
+        n.flags = n.flags.without(DeclFlags::MONOTONE.without(DeclFlags::INVALID));
+        if had_init {
+            self.bump_decl_gen();
+        }
+    }
+
+    /// Whether variable `d` is retired ([`DeclArena::retire_init`]): sema
+    /// made it for a computation that is over, it has no initializer, and
+    /// nothing uses it. What decides is this mark, not the context: a
+    /// variable of a statement expression in a local class or enumeration
+    /// has that class or enumeration as its context, not a function. False
+    /// for a declaration that is not a variable.
+    pub fn var_is_retired(&self, d: DeclId) -> bool {
+        self.var(d).is_some_and(|v| v.spec.is_retired())
+    }
+
+    /// Whether sema made variable `v`, retired ([`DeclArena::retire_init`])
+    /// or not: it is implicit; or it is a local of
+    /// a defaulted function, which has none in the source; or it is an
+    /// unnamed structured binding declaration whose bindings all stand at
+    /// its own location (a written one's stand after its `[`).
+    pub fn var_is_synthesized(&self, v: DeclId) -> bool {
+        let n = self.get(v);
+        if n.kind() != DeclKind::Var {
+            return false;
+        }
+        n.has(DeclFlags::IMPLICIT)
+            || n.ctx()
+                .and_then(|c| self.function(c))
+                .is_some_and(|f| f.spec.defaulted() != Defaulted::No)
+            || n.name() == DeclName::EMPTY
+                && self.decomp_bindings(v).is_some()
+                && self
+                    .cold
+                    .binding_decomp
+                    .iter()
+                    .filter(|&(_, &d)| d == v)
+                    .all(|(b, _)| self.get(b).loc() == n.loc())
+    }
+
     /// Records the block-scope local object index (`Ast::local_index`,
     /// spec/ast.md §4.2; WP-4833) on variable `v`.
     pub fn set_local_index(&mut self, v: DeclId, index: u32) {
@@ -3703,7 +3781,17 @@ impl DeclArena {
     pub fn complete_enum_definition(&mut self, e: DeclId) {
         let d = self.enumeration_mut(e);
         assert!(d.flags & EnumData::BEING_DEFINED != 0, "complete_enum_definition without begin");
-        d.flags = (d.flags & !EnumData::BEING_DEFINED) | EnumData::COMPLETE;
+        let open = EnumData::BEING_DEFINED | EnumData::OPEN_INSTANCE;
+        d.flags = (d.flags & !open) | EnumData::COMPLETE;
+    }
+
+    /// The definition of `e` just begun is an instantiation's
+    /// ([`EnumData::OPEN_INSTANCE`]).
+    pub fn mark_open_enum_instance(&mut self, e: DeclId) {
+        let d = self.enumeration_mut(e);
+        if d.flags & EnumData::FIXED == 0 {
+            d.flags |= EnumData::OPEN_INSTANCE;
+        }
     }
 
     /// Sets an enumerator's value (once; enumerators with a value-dependent

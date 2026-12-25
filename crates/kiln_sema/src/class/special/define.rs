@@ -16,12 +16,12 @@ use kiln_ast::decl::{
     InitStyle, VarSpec,
 };
 use kiln_ast::expr::{
-    BinaryOp, CastKind, ConstructInfo, ConstructionKind, ExprFlags, ExprKind, NonOdrUse, Radix,
-    UnaryOp, ValueCategory,
+    BinaryOp, CastKind, ConstructInfo, ConstructionKind, DeclRefExtra, ExprFlags, ExprKind,
+    NonOdrUse, Radix, UnaryOp, ValueCategory,
 };
 use kiln_ast::names::DeclName;
 use kiln_ast::stmt::LoopData;
-use kiln_ast::types::{Quals, TypeView};
+use kiln_ast::types::{Nns, Quals, TypeView};
 use kiln_ast::{DeclHead, DeclId, ExprId, QualType, StmtId, TypeId};
 use kiln_diag::{Diag, DiagId};
 use kiln_source::Loc;
@@ -255,6 +255,9 @@ pub(crate) struct Saved {
     dependent_depth: u32,
     /// The mem-initializer that needed the definition makes no object in it.
     ctor_entity: Option<(InitEntity, ConstructionKind)>,
+    /// The lookups of the calls around the use, whose rows are not made
+    /// yet: the body's calls do not push them out.
+    call_lookups: crate::written_candidates::CallLookups,
 }
 
 impl Sema<'_, '_> {
@@ -346,6 +349,7 @@ impl Sema<'_, '_> {
             access_ctx: self.access_ctx.take(),
             dependent_depth: std::mem::take(&mut self.ast.templates.dependent_depth),
             ctor_entity: self.ctor_entity.take(),
+            call_lookups: std::mem::take(&mut self.written_walk_prov.call_lookups),
         };
         self.ctx = member;
         let fty = self.ast.decls.get(member).ty().unwrap_or(QualType::ERROR);
@@ -379,6 +383,7 @@ impl Sema<'_, '_> {
         self.access_ctx = saved.access_ctx;
         self.ast.templates.dependent_depth = saved.dependent_depth;
         self.ctor_entity = saved.ctor_entity;
+        self.written_walk_prov.call_lookups = saved.call_lookups;
     }
 
     // -- implicit definitions ------------------------------------------------
@@ -420,6 +425,7 @@ impl Sema<'_, '_> {
         self.note_complete_required(self.tag_type(class));
         let saved = self.push_synth(f, SynthKind::Special(kind), loc);
         let step = self.begin_trait_step();
+        let made = self.ast.decls.next_id();
         if matches!(kind, SpecialKind::CopyCtor | SpecialKind::CopyAssign)
             && self.std >= kiln_lex::Std::Cxx11
             && n.flags().contains(DeclFlags::IMPLICIT)
@@ -441,7 +447,9 @@ impl Sema<'_, '_> {
         };
         if self.end_trait_step(step, None) {
             // Left undefined: the next use defines it.
+            let discarded = self.locals_made_since(f, made);
             self.pop_synth(saved);
+            self.retire_body_vars(&discarded);
             return;
         }
         if ok {
@@ -497,8 +505,7 @@ impl Sema<'_, '_> {
         };
         let Some(op) = self
             .ast
-            .decls
-            .members(class)
+            .own_members(class)
             .find(|&m| self.is_user_declared(m) && self.special_kind_of(m) == Some(want))
         else {
             return;
@@ -1274,7 +1281,11 @@ impl Sema<'_, '_> {
                 // every constructed object; one that no constructor
                 // creates is checked where it is formed
                 // (spec/sema-class.md §3.4).
-                if call.info.kind == ConstructionKind::Complete && self.abstract_class(ty).is_some()
+                // The member of a closure is not asked here: the capture
+                // has its own error.
+                if matches!(entity, InitEntity::Var)
+                    && call.info.kind == ConstructionKind::Complete
+                    && self.abstract_class(ty).is_some()
                 {
                     // clang names the type that a user-defined conversion
                     // from a class creates without its cv-qualifiers.
@@ -1591,6 +1602,9 @@ impl Sema<'_, '_> {
                 continue;
             };
             let pty = self.ast.decls.get(p).ty().unwrap_or(QualType::ERROR);
+            if !self.require_param_not_open_enum(pty, a) {
+                return None;
+            }
             // A reference parameter bound to a temporary narrows like the
             // temporary's initialization (`check_narrowing`).
             if narrowing {
@@ -1889,7 +1903,9 @@ impl Sema<'_, '_> {
                 }
             };
             self.mark_function_referenced(op, loc);
-            let callee = self.builder().member(to, op, QualType::BOUND_MEMBER, false, loc, None);
+            let qualified = self.nonvirtual_call_qualifier(op, ty);
+            let callee =
+                self.builder().member(to, op, QualType::BOUND_MEMBER, false, loc, qualified);
             let params = self.param_decls(op);
             let pty =
                 params.first().and_then(|&x| self.ast.decls.get(x).ty()).unwrap_or(QualType::ERROR);
@@ -1907,6 +1923,21 @@ impl Sema<'_, '_> {
         let lt = self.ety(to);
         let e = self.builder().binary(BinaryOp::Assign, to, rhs, lt, loc);
         Some(self.builder().expr_stmt(e))
+    }
+
+    /// The qualifier `C::` of the call `to.C::operator=(from)` that assigns
+    /// a subobject of class type `ty` by its operator `op`: the call
+    /// ignores "any possible virtual overriding functions in more derived
+    /// classes" ([class.copy.assign]/12), for a base, a member and an array
+    /// element alike (clang `buildSingleCopyAssignRecursively`). `None` for
+    /// an operator that is not virtual, whose call needs none.
+    fn nonvirtual_call_qualifier(&mut self, op: DeclId, ty: QualType) -> Option<DeclRefExtra> {
+        if !crate::class::is_virtual(&self.ast, op) {
+            return None;
+        }
+        let ty = QualType::unqual(self.ast.types.canonical(ty).ty());
+        let qualifier = self.ast.types.nns(Nns::Type { prefix: None, ty, template_kw: false });
+        Some(DeclRefExtra { qualifier: Some(qualifier), ..DeclRefExtra::default() })
     }
 
     /// The element-wise loop of [class.copy.assign]/12.2 for an array

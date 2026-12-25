@@ -293,13 +293,24 @@ impl Sema<'_, '_> {
     /// clang's `CXXConstructExpr ... list` (spec/ast.md §21.2, WP-2723).
     /// Nothing changes when no construction was made (a prvalue of the
     /// class initializes the object itself, [dcl.init.general]/16.6.1).
-    fn keep_list_copy_braces(&mut self, e: ExprId, x: ExprId, begin: Loc, rbrace: Loc) -> ExprId {
+    /// `temporary`: the list is a written `T{x}` ([expr.type.conv]/2) whose
+    /// construction is a `CXXTemporaryObjectExpr`. A list-flagged
+    /// `CXXConstructExpr` is a bare list `{x}` to the substitution, which
+    /// would initialize again from the list without the type (WP-5987).
+    fn keep_list_copy_braces(
+        &mut self,
+        e: ExprId,
+        x: ExprId,
+        begin: Loc,
+        rbrace: Loc,
+        temporary: bool,
+    ) -> ExprId {
         let mut c = e;
         while self.ast.exprs.get(c).kind() == ExprKind::ConstantExpr {
             c = self.ast.exprs.operand(c);
         }
         if c != x && self.ast.exprs.get(c).kind() == ExprKind::CXXConstructExpr {
-            self.ast.exprs.set_construct_list_braces(c, begin, rbrace);
+            self.ast.exprs.set_construct_list_braces(c, begin, rbrace, temporary);
         }
         e
     }
@@ -373,7 +384,8 @@ impl Sema<'_, '_> {
                 ConvCtx::Initialization
             };
             let e = self.init_from_expr(ty, *x, ctx, at);
-            return Some(self.keep_list_copy_braces(e, *x, ctor_at, l.rbrace));
+            let temporary = temp_end.is_some();
+            return Some(self.keep_list_copy_braces(e, *x, ctor_at, l.rbrace, temporary));
         }
         // [dcl.init.list]/3.5-3.6: an empty list value-initializes a class
         // with a default constructor; only an `initializer_list<E>` without
@@ -2261,7 +2273,9 @@ impl Sema<'_, '_> {
             {
                 let e = self.init_from_expr(ty, *x, ConvCtx::Initialization, l.lbrace);
                 let begin = self.list_copy_begin(l);
-                return self.keep_list_copy_braces(e, *x, begin, l.rbrace);
+                // `T{x}` of an aggregate has its type in the functional
+                // cast around this copy (`Sema::act_on_list_cast`).
+                return self.keep_list_copy_braces(e, *x, begin, l.rbrace, false);
             }
             if self.ast.types.as_record(ty).is_some() && !self.require_complete(ty, l.lbrace) {
                 // clang reports it at the variable (WP-1312).

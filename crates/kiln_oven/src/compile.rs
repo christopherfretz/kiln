@@ -545,8 +545,12 @@ impl Oven {
         addr: bool,
     ) -> u32 {
         let root = self.srcloc_root.take();
-        if let Some(at) = root {
-            if let Some(&f) = self.thunks_at.get(&(e, at, addr)) {
+        if let Some(s) = root {
+            // A fold of a part of the use's initializer is made once per
+            // use ([`Oven::fold_rvalue_in`]): neither read nor kept here.
+            if s.own_pos
+                && let Some(&f) = self.thunks_at.get(&(e, s.at, addr))
+            {
                 return f;
             }
         } else if let Some(&f) = self.thunks.get(&(e, object, addr)) {
@@ -589,7 +593,7 @@ impl Oven {
             None => None,
         };
         let mut c = Compiler::new(self, b);
-        c.srcloc = root.map(|at| SrcLocScope { at, own_pos: true });
+        c.srcloc = root;
         let entry = c.here();
         let ty = c.ety(e);
         if let Some(d) = object {
@@ -660,8 +664,10 @@ impl Oven {
         f.nregs = nregs;
         f.ret = ret;
         match root {
-            Some(at) => {
-                self.thunks_at.insert((e, at, addr), idx);
+            Some(s) => {
+                if s.own_pos {
+                    self.thunks_at.insert((e, s.at, addr), idx);
+                }
                 self.last_thunk = None;
             }
             None => {
@@ -1204,6 +1210,7 @@ impl Oven {
         let ast = b.ast();
         if ast.decls.get(def).has(kiln_ast::decl::DeclFlags::INVALID) {
             self.funcs[idx as usize].state = FState::Invalid;
+            b.body_done(d, body);
             return;
         }
         let params: Vec<DeclId> = ast
@@ -1350,6 +1357,7 @@ impl Oven {
             b.ast().decls.get(def).kind(),
             DeclKind::CXXConstructor | DeclKind::CXXDestructor
         );
+        b.body_done(d, body);
         let light = !structor && !crate::kbc::makes_frame_object(&self.code, entry as usize, end);
         let f = &mut self.funcs[idx as usize];
         f.entry = entry;
@@ -5055,6 +5063,11 @@ impl Compiler<'_> {
     fn trait_expr(&mut self, e: ExprId, dst: u32, ty: OTy) {
         let ast = self.ast();
         let kind = ast.exprs.trait_kind(e);
+        if let Some(v) = ast.exprs.fixed_alignof(e) {
+            let (w, s) = int_of(self.kind(ty)).unwrap_or((64, false));
+            self.konst(dst, crate::arith::canon(u128::from(v), w, s));
+            return;
+        }
         let q = if let Some(q) = ast.exprs.trait_type_arg(e) {
             q
         } else {
@@ -5083,7 +5096,7 @@ impl Compiler<'_> {
             }
         }
         let t = self.ty(q);
-        if self.o.types.has_missing_layout(t) {
+        if self.o.types.has_missing_layout(self.b.ast(), t) {
             return self.trap(e, "");
         }
         let v = match kind {
@@ -5124,7 +5137,11 @@ impl Compiler<'_> {
             return None;
         }
         let (size, align) = self.b.opaque_size_align(q);
-        (size != 0).then_some(align)
+        // An array of unknown or variable bound has an alignment and no
+        // size.
+        let unbounded = matches!(self.ast().types.canonical_view(q), TypeView::IncompleteArray(_))
+            || is_vla(self.ast(), q);
+        (size != 0 || unbounded).then_some(align)
     }
 
     /// Encodes any non-default typedef/`TypeAttrKind::Aligned` alignments
@@ -8970,9 +8987,9 @@ fn srcloc_object(v: &kiln_ast::expr::SourceLocValues) -> kiln_ast::ConstValueId 
 /// The use whose source-location values the builtins being compiled
 /// take ([`Compiler::srcloc`]; spec/oven.md, Builtins).
 #[derive(Clone, Copy, Debug)]
-struct SrcLocScope {
+pub(crate) struct SrcLocScope {
     /// The `CXXDefaultArgExpr` / `CXXDefaultInitExpr` with the values.
-    at: ExprId,
+    pub(crate) at: ExprId,
     /// The scope is an immediate invocation of that use's default
     /// argument evaluated for the use ([`Oven::fold_immediate_in`],
     /// [`Oven::evaluate_in`]) and no default argument was entered since:
@@ -8981,7 +8998,7 @@ struct SrcLocScope {
     /// argument with the use's context, and evaluates the invocation
     /// without the use's `SourceLocExprScope`). Inside a default
     /// argument entered since, every value is the use's.
-    own_pos: bool,
+    pub(crate) own_pos: bool,
 }
 
 /// The expression a `CXXDefaultArgExpr` stands for: its parameter's

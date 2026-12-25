@@ -18,7 +18,7 @@
 21:24-21:26  nns  'ns' -> ns@17:11 in=static_assert@21:1 routes=ord(::->ns@17:11)
 21:28-21:31  type  'Tag' -> ns::Tag@17:23 q=21:24 in=static_assert@21:1 routes=qual(ns@17:11->ns::Tag@17:23)
 22:29-22:32  type  'Tag' -> ns::Tag@17:23 in=(anonymous)@22:32 routes=ord(ns@17:11->ns::Tag@17:23)
-23:13-23:18  expr  'probe' -> probe<ns::Tag>@18:25 found=probe@18:25 in=after@23:5 adl-ns=ns@17:11 adl-cls=ns::Tag@17:23 adl-bring=ns@17:11<-ns::Tag@17:23 routes=ord(::->probe@18:25)
+23:13-23:18  expr  'probe' -> probe<ns::Tag>@18:25 found=probe@18:25 in=after@23:5 adl-ns=ns@17:11 adl-cls=ns::Tag@17:23 adl-bring=ns@17:11<-ns::Tag@17:23 routes=ord(::->probe@18:25) cand=ord(probe@18:25,probe@19:6)+adl()
 23:19-23:21  nns  'ns' -> ns@17:11 in=after@23:5 routes=ord(::->ns@22:11)
 23:23-23:26  type  'Tag' -> ns::Tag@17:23 q=23:19 in=after@23:5 routes=qual(ns@17:11->ns::Tag@17:23)
 24:54-24:55  expr  'g' -> (dependent) in=A@24:26 held def=1+adl
@@ -58,7 +58,7 @@
 33:15-33:18  nns  'A_o' -> A_o@32:26 in=static_assert@33:1 routes=ord(::->A_o@32:26)
 33:28-33:33  expr  'value' -> IC<int, 8>::value@15:56 q=33:15 in=static_assert@33:1
 34:27-34:30  type  'Tag' -> o::Tag@27:22 in=(anonymous)@34:30 routes=ord(o@27:11->o::Tag@27:22)
-35:15-35:22  expr  'probe_o' -> probe_o<o::Tag>@28:25 found=probe_o@28:25 in=after_o@35:5 adl-ns=o@27:11 adl-cls=o::Tag@27:22 adl-bring=o@27:11<-o::Tag@27:22 routes=ord(::->probe_o@28:25)
+35:15-35:22  expr  'probe_o' -> probe_o<o::Tag>@28:25 found=probe_o@28:25 in=after_o@35:5 adl-ns=o@27:11 adl-cls=o::Tag@27:22 adl-bring=o@27:11<-o::Tag@27:22 routes=ord(::->probe_o@28:25) cand=ord(probe_o@28:25,probe_o@29:6)+adl()
 35:23-35:24  nns  'o' -> o@27:11 in=after_o@35:5 routes=ord(::->o@34:11)
 35:26-35:29  type  'Tag' -> o::Tag@27:22 q=35:23 in=after_o@35:5 routes=qual(o@27:11->o::Tag@27:22)
 38:33-38:34  type  'T' -> T@38:17 in=t@38:35
@@ -75,7 +75,7 @@
 41:22-41:25  expr  'g_c' -> g_c<c::Tag>@40:25 found=g_c@40:25 in=static_assert@41:1 adl-ns=c@37:11 adl-cls=c::Tag@37:22 adl-bring=c@37:11<-c::Tag@37:22 routes=ord(::->g_c@40:25)
 41:26-41:27  nns  'c' -> c@37:11 in=static_assert@41:1 routes=ord(::->c@37:11)
 41:29-41:32  type  'Tag' -> c::Tag@37:22 q=41:26 in=static_assert@41:1 routes=qual(c@37:11->c::Tag@37:22)
-42:16-42:23  expr  'probe_c' -> probe_c@39:6 in=after_c@42:6 adl-ns=c@37:11 adl-cls=c::Tag@37:22 adl-bring=c@37:11<-c::Tag@37:22 routes=ord(::->probe_c@39:6)
+42:16-42:23  expr  'probe_c' -> probe_c@39:6 in=after_c@42:6 adl-ns=c@37:11 adl-cls=c::Tag@37:22 adl-bring=c@37:11<-c::Tag@37:22 routes=ord(::->probe_c@39:6) cand=ord(probe_c@38:25,probe_c@39:6)+adl()
 42:24-42:25  nns  'c' -> c@37:11 in=after_c@42:6 routes=ord(::->c@37:11)
 42:27-42:30  type  'Tag' -> c::Tag@37:22 q=42:24 in=after_c@42:6 routes=qual(c@37:11->c::Tag@37:22)
 43:56-43:59  expr  'g_c' -> (dependent) in=A_c@43:26 held def=1+adl
@@ -108,7 +108,7 @@
 52:37-52:38  nns  'm' -> m@48:11 in=static_assert@52:1 routes=ord(::->m@48:11)
 52:40-52:43  type  'Tag' -> m::Tag@48:22 q=52:37 in=static_assert@52:1 routes=qual(m@48:11->m::Tag@48:22)
 53:27-53:30  type  'Tag' -> m::Tag@48:22 in=(anonymous)@53:30 routes=ord(m@48:11->m::Tag@48:22)
-54:15-54:22  expr  'probe_m' -> probe_m<m::Tag>@49:25 found=probe_m@49:25 in=after_m@54:5 adl-ns=m@48:11 adl-cls=m::Tag@48:22 adl-bring=m@48:11<-m::Tag@48:22 routes=ord(::->probe_m@49:25)
+54:15-54:22  expr  'probe_m' -> probe_m<m::Tag>@49:25 found=probe_m@49:25 in=after_m@54:5 adl-ns=m@48:11 adl-cls=m::Tag@48:22 adl-bring=m@48:11<-m::Tag@48:22 routes=ord(::->probe_m@49:25) cand=ord(probe_m@49:25,probe_m@50:6)+adl()
 54:23-54:24  nns  'm' -> m@48:11 in=after_m@54:5 routes=ord(::->m@53:11)
 54:26-54:29  type  'Tag' -> m::Tag@48:22 q=54:23 in=after_m@54:5 routes=qual(m@48:11->m::Tag@48:22)
 55:51-55:52  type  'T' -> T@55:17 in=A_m@55:26
@@ -153,7 +153,7 @@
 64:15-64:19  nns  'A_mo' -> A_mo@63:26 in=static_assert@64:1 routes=ord(::->A_mo@63:26)
 64:30-64:35  expr  'value' -> IC<int, 8>::value@15:56 q=64:15 in=static_assert@64:1
 65:29-65:32  type  'Tag' -> mo::Tag@58:23 in=(anonymous)@65:32 routes=ord(mo@58:11->mo::Tag@58:23)
-66:16-66:24  expr  'probe_mo' -> probe_mo<mo::Tag>@59:25 found=probe_mo@59:25 in=after_mo@66:5 adl-ns=mo@58:11 adl-cls=mo::Tag@58:23 adl-bring=mo@58:11<-mo::Tag@58:23 routes=ord(::->probe_mo@59:25)
+66:16-66:24  expr  'probe_mo' -> probe_mo<mo::Tag>@59:25 found=probe_mo@59:25 in=after_mo@66:5 adl-ns=mo@58:11 adl-cls=mo::Tag@58:23 adl-bring=mo@58:11<-mo::Tag@58:23 routes=ord(::->probe_mo@59:25) cand=ord(probe_mo@59:25,probe_mo@60:6)+adl()
 66:25-66:27  nns  'mo' -> mo@58:11 in=after_mo@66:5 routes=ord(::->mo@65:11)
 66:29-66:32  type  'Tag' -> mo::Tag@58:23 q=66:25 in=after_mo@66:5 routes=qual(mo@58:11->mo::Tag@58:23)
 69:34-69:35  type  'T' -> T@69:17 in=t@69:36
@@ -173,7 +173,7 @@
 72:37-72:38  expr  'f' -> S_mc<mc::Tag>::f@71:46 q=72:22 in=static_assert@72:1
 72:39-72:41  nns  'mc' -> mc@68:11 in=static_assert@72:1 routes=ord(::->mc@68:11)
 72:43-72:46  type  'Tag' -> mc::Tag@68:23 q=72:39 in=static_assert@72:1 routes=qual(mc@68:11->mc::Tag@68:23)
-73:17-73:25  expr  'probe_mc' -> probe_mc@70:6 in=after_mc@73:6 adl-ns=mc@68:11 adl-cls=mc::Tag@68:23 adl-bring=mc@68:11<-mc::Tag@68:23 routes=ord(::->probe_mc@70:6)
+73:17-73:25  expr  'probe_mc' -> probe_mc@70:6 in=after_mc@73:6 adl-ns=mc@68:11 adl-cls=mc::Tag@68:23 adl-bring=mc@68:11<-mc::Tag@68:23 routes=ord(::->probe_mc@70:6) cand=ord(probe_mc@69:25,probe_mc@70:6)+adl()
 73:26-73:28  nns  'mc' -> mc@68:11 in=after_mc@73:6 routes=ord(::->mc@68:11)
 73:30-73:33  type  'Tag' -> mc::Tag@68:23 q=73:26 in=after_mc@73:6 routes=qual(mc@68:11->mc::Tag@68:23)
 74:53-74:54  type  'T' -> T@74:17 in=A_mc@74:26
@@ -224,31 +224,37 @@ keys  key=alias:A_o@32:26<o::Tag> made=spec:32:56-32:59 expr 'g_o' -> g_o<o::Tag
 keys  key=alias:A_o@32:26<o::Tag> made=tokenless:32:40  builtin-conversion -> (builtin) in=A_o@32:26 spec=A_o@32:26 how=builtin
 keys  key=alias:A_o@32:26<o::Tag> root[0]=IC<int, sizeof(decltype(g_o(o::Tag{})))>
 keys  key=alias:A_o@32:26<o::Tag> unaccounted-misses=1
-keys  key=deduce:probe(type-parameter-0-0) -> decltype(first_fn(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><ns::Tag>#signature/e0 rows=1 unaccounted=1 diverged failed cert=0
+keys  key=deduce:probe(type-parameter-0-0) -> decltype(first_fn(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><ns::Tag>#signature/e0 rows=1 unaccounted=1 diverged failed behind-failure=1 cert=0
+keys  key=deduce:probe(type-parameter-0-0) -> decltype(first_fn(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><ns::Tag>#signature/e0 skipped-at=18:59 reason=needs-failed-operand
 keys  key=deduce:probe(type-parameter-0-0) -> decltype(first_fn(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><ns::Tag>#signature/e0 fail=sema_undeclared_var_use at=18:48
 keys  key=deduce:probe(type-parameter-0-0) -> decltype(first_fn(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><ns::Tag>#signature/e0 place=spec:expr@20:44 in=g<ns::Tag>@20:25
 keys  key=deduce:probe(type-parameter-0-0) -> decltype(first_fn(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><ns::Tag>#signature/e0 discarded-only=candidate:probe(type-parameter-0-0) -> decltype(first_fn(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0>@18:25 for=spec:expr@20:44 in=g<ns::Tag>@20:25@20:44
-keys  key=deduce:probe_c(type-parameter-0-0) -> decltype(first_c(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><c::Tag>#signature/e0 rows=1 unaccounted=0 failed cert=1
+keys  key=deduce:probe_c(type-parameter-0-0) -> decltype(first_c(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><c::Tag>#signature/e0 rows=1 unaccounted=0 failed behind-failure=1 cert=1
+keys  key=deduce:probe_c(type-parameter-0-0) -> decltype(first_c(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><c::Tag>#signature/e0 skipped-at=38:60 reason=needs-failed-operand
 keys  key=deduce:probe_c(type-parameter-0-0) -> decltype(first_c(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><c::Tag>#signature/e0 fail=sema_undeclared_var_use at=38:50
 keys  key=deduce:probe_c(type-parameter-0-0) -> decltype(first_c(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><c::Tag>#signature/e0 place=spec:expr@40:46 in=g_c<c::Tag>@40:25
 keys  key=deduce:probe_c(type-parameter-0-0) -> decltype(first_c(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><c::Tag>#signature/e0 place=written:expr@42:16
 keys  key=deduce:probe_c(type-parameter-0-0) -> decltype(first_c(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><c::Tag>#signature/e0 discarded-only=candidate:probe_c(type-parameter-0-0) -> decltype(first_c(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0>@38:25 for=spec:expr@40:46 in=g_c<c::Tag>@40:25@40:46
 keys  key=deduce:probe_c(type-parameter-0-0) -> decltype(first_c(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><c::Tag>#signature/e0 discarded-only=candidate:probe_c(type-parameter-0-0) -> decltype(first_c(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0>@38:25 for=written:expr@42:16@42:16
-keys  key=deduce:probe_m(type-parameter-0-0) -> decltype(first_m(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><m::Tag>#signature/e0 rows=1 unaccounted=1 diverged failed cert=0
+keys  key=deduce:probe_m(type-parameter-0-0) -> decltype(first_m(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><m::Tag>#signature/e0 rows=1 unaccounted=1 diverged failed behind-failure=1 cert=0
+keys  key=deduce:probe_m(type-parameter-0-0) -> decltype(first_m(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><m::Tag>#signature/e0 skipped-at=49:60 reason=needs-failed-operand
 keys  key=deduce:probe_m(type-parameter-0-0) -> decltype(first_m(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><m::Tag>#signature/e0 fail=sema_undeclared_var_use at=49:50
 keys  key=deduce:probe_m(type-parameter-0-0) -> decltype(first_m(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><m::Tag>#signature/e0 place=spec:expr@51:64 in=S_m<m::Tag>@51:27
 keys  key=deduce:probe_m(type-parameter-0-0) -> decltype(first_m(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><m::Tag>#signature/e0 discarded-only=candidate:probe_m(type-parameter-0-0) -> decltype(first_m(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0>@49:25 for=spec:expr@51:64 in=S_m<m::Tag>@51:27@51:64
-keys  key=deduce:probe_mc(type-parameter-0-0) -> decltype(first_mc(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><mc::Tag>#signature/e0 rows=1 unaccounted=0 failed cert=1
+keys  key=deduce:probe_mc(type-parameter-0-0) -> decltype(first_mc(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><mc::Tag>#signature/e0 rows=1 unaccounted=0 failed behind-failure=1 cert=1
+keys  key=deduce:probe_mc(type-parameter-0-0) -> decltype(first_mc(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><mc::Tag>#signature/e0 skipped-at=69:62 reason=needs-failed-operand
 keys  key=deduce:probe_mc(type-parameter-0-0) -> decltype(first_mc(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><mc::Tag>#signature/e0 fail=sema_undeclared_var_use at=69:51
 keys  key=deduce:probe_mc(type-parameter-0-0) -> decltype(first_mc(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><mc::Tag>#signature/e0 place=spec:expr@71:65 in=S_mc<mc::Tag>@71:27
 keys  key=deduce:probe_mc(type-parameter-0-0) -> decltype(first_mc(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><mc::Tag>#signature/e0 place=written:expr@73:17
 keys  key=deduce:probe_mc(type-parameter-0-0) -> decltype(first_mc(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><mc::Tag>#signature/e0 discarded-only=candidate:probe_mc(type-parameter-0-0) -> decltype(first_mc(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0>@69:25 for=spec:expr@71:65 in=S_mc<mc::Tag>@71:27@71:65
 keys  key=deduce:probe_mc(type-parameter-0-0) -> decltype(first_mc(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><mc::Tag>#signature/e0 discarded-only=candidate:probe_mc(type-parameter-0-0) -> decltype(first_mc(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0>@69:25 for=written:expr@73:17@73:17
-keys  key=deduce:probe_mo(type-parameter-0-0) -> decltype(first_mo(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><mo::Tag>#signature/e0 rows=1 unaccounted=1 diverged failed cert=0
+keys  key=deduce:probe_mo(type-parameter-0-0) -> decltype(first_mo(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><mo::Tag>#signature/e0 rows=1 unaccounted=1 diverged failed behind-failure=1 cert=0
+keys  key=deduce:probe_mo(type-parameter-0-0) -> decltype(first_mo(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><mo::Tag>#signature/e0 skipped-at=59:62 reason=needs-failed-operand
 keys  key=deduce:probe_mo(type-parameter-0-0) -> decltype(first_mo(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><mo::Tag>#signature/e0 fail=sema_undeclared_var_use at=59:51
 keys  key=deduce:probe_mo(type-parameter-0-0) -> decltype(first_mo(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><mo::Tag>#signature/e0 place=spec:expr@61:65 in=S_mo<mo::Tag>@61:27
 keys  key=deduce:probe_mo(type-parameter-0-0) -> decltype(first_mo(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><mo::Tag>#signature/e0 discarded-only=candidate:probe_mo(type-parameter-0-0) -> decltype(first_mo(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0>@59:25 for=spec:expr@61:65 in=S_mo<mo::Tag>@61:27@61:65
-keys  key=deduce:probe_o(type-parameter-0-0) -> decltype(first_o(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><o::Tag>#signature/e0 rows=1 unaccounted=1 diverged failed cert=0
+keys  key=deduce:probe_o(type-parameter-0-0) -> decltype(first_o(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><o::Tag>#signature/e0 rows=1 unaccounted=1 diverged failed behind-failure=1 cert=0
+keys  key=deduce:probe_o(type-parameter-0-0) -> decltype(first_o(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><o::Tag>#signature/e0 skipped-at=28:60 reason=needs-failed-operand
 keys  key=deduce:probe_o(type-parameter-0-0) -> decltype(first_o(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><o::Tag>#signature/e0 fail=sema_undeclared_var_use at=28:50
 keys  key=deduce:probe_o(type-parameter-0-0) -> decltype(first_o(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><o::Tag>#signature/e0 place=spec:expr@30:46 in=g_o<o::Tag>@30:25
 keys  key=deduce:probe_o(type-parameter-0-0) -> decltype(first_o(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><o::Tag>#signature/e0 discarded-only=candidate:probe_o(type-parameter-0-0) -> decltype(first_o(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0>@28:25 for=spec:expr@30:46 in=g_o<o::Tag>@30:25@30:46

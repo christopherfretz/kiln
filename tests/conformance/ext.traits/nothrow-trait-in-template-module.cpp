@@ -13,6 +13,6 @@ static_assert(member_spec::M<char>::e && !member_spec_t::M<char>::e);
 static_assert(function_base::f<char>() && !function_base_t::f<char>());
 static_assert(noexcept(specifier_copy::f<char>()) && !noexcept(specifier_copy_t::f<char>()));
 
-int bounds[exported + exported_template<int> * 10 + enumerator * 100];
+int bounds[exported + exported_template<int> * 10 + exported_assign * 100];
 static_assert(sizeof(bounds) == 111 * sizeof(int));
-int main() { return exported + exported_template<long> * 10 + enumerator * 100 == 111 ? 0 : 1; }
+int main() { return exported + exported_template<long> * 10 + exported_assign * 100 == 111 ? 0 : 1; }

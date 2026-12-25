@@ -7,7 +7,7 @@
 // (WP-5832).
 //@ std: c++20
 //@ expect: run
-//@ stdout: 5161515 5161515
+//@ stdout: 51615157 51615157
 //@ skip(clang): clang diagnoses the error at the template's definition
 extern "C" int printf(const char *, ...);
 template <class U> struct Q { Q() noexcept(sizeof(U) == 4) {} };
@@ -28,6 +28,12 @@ template <class U> struct Defaulted {
 template <class U> struct Derived : Defaulted<U> { int d = 1; };
 // An inheriting constructor.
 template <class U> struct Inherits : Base { using Base::Base; int k = noexcept(Q<U>()); int c = 5; };
+// An inheriting constructor again, needed after the held error: the member's
+// own noexcept-specifier fails first, for the destructor of the temporary or
+// the constructor that `S<U>(1)` runs, then the constructor is not defined at
+// all, so that its first real use defines it (a link error otherwise).
+struct Silent { int s; Silent(int x) noexcept : s(x) {} };
+template <class U> struct Sibling : Silent { using Silent::Silent; Q<U> q; };
 // A comparison.
 template <class U> struct Compared {
   Equal<U> e;
@@ -43,6 +49,7 @@ template <class U> struct F { int k = Compared<U>() == Compared<U>(); };
 template <class U> struct G { Implicit<U> *p = new Implicit<U>(); };
 template <class U> struct H { int k = Explicit<U>().k; };
 template <class U> struct I { int k = Specified<U>().k; };
+template <class U> struct J { int k = (Sibling<U>(1), 1); };
 
 struct Later;
 template <template <class> class X> struct Holds { X<Later> x; };
@@ -51,7 +58,7 @@ template <class T> int f() {
          + __is_nothrow_constructible(Holds<C>) + __is_nothrow_constructible(Holds<D>)
          + __is_nothrow_constructible(Holds<E>) + __is_nothrow_constructible(Holds<F>)
          + __is_nothrow_constructible(Holds<G>) + __is_nothrow_constructible(Holds<H>)
-         + __is_nothrow_constructible(Holds<I>);
+         + __is_nothrow_constructible(Holds<I>) + __is_nothrow_constructible(Holds<J>);
 }
 struct Later { int i; };
 struct Other { int i; };
@@ -81,9 +88,10 @@ template <class U> void show(const char *end) {
   Implicit<U> i;
   Derived<U> d;
   Inherits<U> h(1);
+  Sibling<U> s(7);
   bool all = A<U>().k && B<U>().a.k && C<U>().k && D<U>().k && E<U>().k && F<U>().k && G<U>().p->k
              && H<U>().k && I<U>().k;
-  printf("%d%d%d%d%d%d%d%s", i.a, i.k, i.c, d.k, d.c, h.k & all, h.c, end);
+  printf("%d%d%d%d%d%d%d%d%s", i.a, i.k, i.c, d.k, d.c, h.k & all, h.c, s.s, end);
 }
 int main() {
   show<Later>(" ");

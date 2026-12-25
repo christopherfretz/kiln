@@ -98,12 +98,15 @@ impl Sema<'_, '_> {
         let saved = self.push_synth(d, SynthKind::Comparison(k), use_loc);
         let step = self.begin_trait_step();
         self.special.cmp.defining.push(first);
+        let made = self.ast.decls.next_id();
         let body = self.build_cmp_body(d, k, loc);
         let _ = self.special.cmp.defining.pop();
         if self.end_trait_step(step, None) {
             // Left undefined: the next use defines it
             // ([`crate::trait_hold`]).
+            let discarded = self.locals_made_since(d, made);
             self.pop_synth(saved);
+            self.retire_body_vars(&discarded);
             return;
         }
         match body {
@@ -164,7 +167,7 @@ impl Sema<'_, '_> {
     }
 
     /// Whether some declaration of `f` has a body.
-    fn cmp_has_body(&self, f: DeclId) -> bool {
+    pub(crate) fn cmp_has_body(&self, f: DeclId) -> bool {
         self.ast.redecls_of(f).any(|r| self.ast.decls.function(r).is_some_and(|x| x.body.is_some()))
     }
 
@@ -606,7 +609,8 @@ impl Sema<'_, '_> {
     /// (its first declaration; [except.spec]/9, clang
     /// `ComputeDefaultedComparisonExceptionSpec`): non-throwing unless an
     /// expression of its body may throw. Without a body, the body is
-    /// built in an unevaluated context and discarded. Sets it on every
+    /// built in an unevaluated context and discarded, its variables (`cmp`,
+    /// the loop index) retired (spec/ast.md §5.1). Sets it on every
     /// declaration; returns whether it is non-throwing.
     ///
     /// The computation is a lazy member extent (spec/ast.md §18.14.11,
@@ -627,13 +631,16 @@ impl Sema<'_, '_> {
             .ast
             .redecls_of(first)
             .find_map(|r| self.ast.decls.function(r).and_then(|x| x.body));
+        let mut discarded = Vec::new();
         let read = if let Some(body) = def {
             Some(body)
         } else if let Some((d, k, loc)) = self.cmp_to_define(first) {
             let saved = self.push_synth(d, SynthKind::Comparison(k), loc);
             self.unevaluated += 1;
             self.special.cmp.defining.push(first);
+            let made = self.ast.decls.next_id();
             let body = self.build_cmp_body(d, k, loc);
+            discarded = self.locals_made_since(d, made);
             let _ = self.special.cmp.defining.pop();
             self.pop_synth(saved);
             body
@@ -651,6 +658,7 @@ impl Sema<'_, '_> {
             }
         }
         self.end_member_extent(me, None, crate::written_keys::MemberFact::ExceptionSpec);
+        self.retire_body_vars(&discarded);
         if self.end_trait_step(step, None) {
             return false;
         }

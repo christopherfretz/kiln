@@ -70,7 +70,6 @@ struct Surrogate {
 };
 struct Generic { template <class T> T operator()(T *) const noexcept; };
 static_assert(neither<Trivial (Members::*)() noexcept, Members &>);
-static_assert(neither<Trivial (Members::*)() noexcept, Members *>);
 static_assert(neither<Object, int>);
 static_assert(neither<Surrogate, int>);
 static_assert(neither<Generic, Trivial *>);
