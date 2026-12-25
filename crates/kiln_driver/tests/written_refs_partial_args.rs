@@ -366,9 +366,19 @@ fn key_lines(dump: &str) -> Vec<&str> {
     k
 }
 
+/// `one`, the key lines of a unit that calls once, as the unit has them that
+/// calls again: a repeat has closures of its own under the first attempt's
+/// names, so each complete key is `diverged` and certifies nothing (WP-6333,
+/// spec/ast.md §18.14.12).
+fn repeated(one: &[&str]) -> Vec<String> {
+    let (once, again) = ("unaccounted=0 failed cert=1", "unaccounted=1 diverged failed cert=0");
+    one.iter().map(|l| l.replace(once, again)).collect()
+}
+
 /// A failed call substitutes the signature again each time, with a closure
 /// of its own, and the attempts share one key (spec/ast.md §18.14.1): that of
-/// a unit which calls once, wherever the calls are.
+/// a unit which calls once, wherever the calls are. A repeat takes its
+/// certificate away ([`repeated`]).
 #[test]
 fn equal_failed_calls_share_one_key() {
     for (name, std, ret, account) in FAILED_CALLS {
@@ -392,12 +402,13 @@ fn equal_failed_calls_share_one_key() {
                 assert!(row.ends_with(&format!("#signature/e0 {account}")), "{level}: {row}");
                 assert!(row.starts_with("keys  key=deduce:f<S>("), "{level}: {row}");
             }
-            // All in the header, then one there and two after it.
+            // All in one expression, which reuses the failed attempt (there
+            // is no repeat), then one there and two after it.
             let three = dump_each_way(&format!("{test}-3"), std, level, true, &hdr(thrice));
             assert_eq!(key_lines(&three), one, "{name} {level}, three calls");
             let main = format!("int main() {{ return {more}; }}\n");
             let split = dump_split(&format!("{test}-s"), std, level, true, &hdr(single), &main);
-            assert_eq!(key_lines(&split), one, "{name} {level}, calls on both sides");
+            assert_eq!(key_lines(&split), repeated(&one), "{name} {level}, calls on both sides");
         }
     }
 }
@@ -422,7 +433,7 @@ fn a_closure_in_a_lambdas_head_is_found_after_a_restore() {
         let one = dump_each_way("wp5613-head-1", std, level, true, &single);
         assert!(!key_lines(&one).is_empty(), "{level}:\n{one}");
         let split = dump_split("wp5613-head-s", std, level, true, &single, main);
-        assert_eq!(key_lines(&split), key_lines(&one), "{level}, calls on both sides");
+        assert_eq!(key_lines(&split), repeated(&key_lines(&one)), "{level}, calls on both sides");
     }
 }
 
@@ -459,7 +470,7 @@ fn a_signature_formed_inside_another_keeps_its_closures() {
         }
         let twice = hdr(&format!("{single} + {single} + in((S *)nullptr)"));
         let twice = dump_each_way("wp5613-inside-2", &["-std=c++20"], level, true, &twice);
-        assert_eq!(key_lines(&twice), key_lines(&one), "{level}");
+        assert_eq!(key_lines(&twice), repeated(&key_lines(&one)), "{level}");
     }
 }
 
@@ -508,7 +519,8 @@ fn the_key_of_an_attempt_that_makes_a_closure() {
 }
 
 /// Other arguments are another attempt, and the closures of one signature
-/// keep their places in it in every attempt.
+/// keep their places in it in every attempt. The calls with `S` are repeated,
+/// so their keys certify nothing ([`repeated`]).
 #[test]
 fn failed_calls_with_other_arguments_have_other_keys() {
     let hdr = "\
@@ -526,8 +538,13 @@ inline int use() { return f(S{}) + f(Q{}) + f(S{}) + g(S{}) + g(Q{}) + g(S{}); }
             .into_iter()
             .map(|l| {
                 let (key, account) = l.split_once("#signature/e0 ").expect("a signature key");
-                assert_eq!(account, "rows=1 unaccounted=0 failed cert=1", "{level}: {l}");
                 let owner = key["keys  key=deduce:".len()..].split('(').next().unwrap();
+                let want = if owner.ends_with("<S>") {
+                    "rows=1 unaccounted=1 diverged failed cert=0"
+                } else {
+                    "rows=1 unaccounted=0 failed cert=1"
+                };
+                assert_eq!(account, want, "{level}: {l}");
                 let (_, op) = key.split_once("::operator()").expect("a call operator");
                 let ordinal = &key[key.len() - op.len() - "(lambda #1)::operator()".len()..];
                 format!("{owner} {}", &ordinal[.."(lambda #1)".len()])
@@ -573,12 +590,13 @@ inline int use() {{ return (int)al<S>() + D<S>::v + N1<S, 1>::v + P<S>::v; }}
 }
 
 /// The shared key keeps the first attempt's content. A later attempt with
-/// another outcome or failure marks it `diverged` (spec/ast.md §18.14.12), as
-/// for `h`, which has no closure; an equal one does not. `h` also counts the
+/// another outcome or failure marks it `diverged` (spec/ast.md §18.14.12) and
+/// an equal one does not: that is `h`, which has no closure. The key of `f` is
+/// over the attempt's closure, so every repeat marks it. `h` also counts the
 /// written names behind its failure (§18.14.15). The first attempt can
 /// be in the snapshot or the module file and the second after it.
 #[test]
-fn a_shared_key_is_diverged_by_a_different_attempt_only() {
+fn a_shared_key_is_diverged_by_a_different_or_renamed_attempt() {
     const EQUAL: &str = "rows=1 unaccounted=0 failed cert=1";
     const DIVERGED: &str = "rows=1 unaccounted=1 diverged failed cert=0";
     // The accounts of `h` with written names behind its failure: before and
@@ -657,8 +675,11 @@ inline int early() {{ return f(s) + h(s); }}
             };
             let one = "int main() { return early(); }\n";
             check(&run("one", &hdr, one), [EQUAL, h_one]);
-            check(&run("in", &format!("{hdr}{between}\n{late}\n"), main), [account, h_account]);
-            check(&run("split", &hdr, &format!("{between}\n{late}\n{main}")), [account, h_account]);
+            check(&run("in", &format!("{hdr}{between}\n{late}\n"), main), [DIVERGED, h_account]);
+            check(
+                &run("split", &hdr, &format!("{between}\n{late}\n{main}")),
+                [DIVERGED, h_account],
+            );
         }
     }
 }
