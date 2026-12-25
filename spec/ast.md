@@ -21536,12 +21536,22 @@ Over-reporting is acceptable; under-reporting is a defect.
   parameter is of class type by value (`friend bool operator==(Op, Op) = default;`), since a secondary
   operator copies into it. A defaulted `!=`, `<`, `>`, `<=` or `>=` is read through the class's own `==` or
   `<=>`, a member or a friend: charged unless that is one defaulted operator the class does not charge
-  for. Any other comparison of built-in members runs no body and stays complete (`struct Op { int m;
-  bool operator==(const Op &) const = default; };`). This over-reports: `Op{} == Op{}` over a member
+  for. A comparison of built-in members can still call a function: a defaulted `<`, `>`, `<=` or `>=`
+  evaluates `(x <=> y) @ 0`, a defaulted `<=>` tests each member's result with `!= 0`, and overload
+  resolution can choose a program's operator there (`template <class X> constexpr bool operator<(const
+  X &, int);`, `constexpr bool operator!=(std::strong_ordering, int);`). So the class also charges when
+  the lookups at the `= default` found such an operator (`!=`, or `==` for its rewritten form, for
+  `<=>`) of which one parameter takes a comparison category of `std` or is of a dependent type, and the
+  other is of neither class nor enumeration type. An operator that needs a user's conversion for either
+  operand is never better than the category's own, and does not count. Any other comparison of built-in
+  members runs only the functions of the comparison category types of `std`, which are taken as built-in
+  here, and stays complete (`struct Op { int m; bool operator==(const Op &) const = default; };`). This
+  over-reports: `Op{} == Op{}` over a member
   whose `operator==` returns `true`, whose own `==` is defaulted over built-in members, or whose type
   is an enumeration without an operator of its own charges, and so do a return type and a copy
-  constructor that read nothing. The functions of the comparison category types of `std` are taken as
-  built-in here. A defaulted comparison of a class template's specialization is instantiated from a
+  constructor that read nothing, and an operator found at the `= default` that overload resolution does
+  not choose or that reads nothing. A defaulted comparison of a class template's specialization is
+  instantiated from a
   pattern without a body, so once a use has defined it, it counts as a function with a dependent
   definition and charges, over built-in members too (as before WP-5824; over-reporting). A pattern's value-dependent
   initializer is not walked this way: its `VarInit` key accounts it. The walk runs whether or not the
@@ -22405,7 +22415,9 @@ Over-reporting is acceptable; under-reporting is a defect.
   captures, evaluated there (`[m = rd()]`, the copy a captured `s` makes);
   the call operator's body is walked where it is called, and where the
   closure is converted to a function pointer (`int (*p)() = [] { return
-  rd(); };`), whoever calls through it (WP-5824). It is
+  rd(); };`), whoever calls through it (WP-5824). This over-reports when
+  no call through the pointer runs: `(+decltype(lam){}) != nullptr` only
+  compares it, and `(sizeof(T) == 0) && ptr()` skips the call. It is
   bounded by 4096 statement and expression nodes, a
   property of the call graph: a key whose evaluation reaches a larger
   closure charges (a fail-closed over-charge), the function itself not

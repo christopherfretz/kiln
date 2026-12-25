@@ -103,10 +103,13 @@ impl Sema<'_, '_> {
     /// secondary operator copies into it). A secondary operator (`!=`, `<`,
     /// ...) runs the class's own `==` or `<=>`: a built-in one when the class
     /// declares one, a member or a friend, that is defaulted and runs none.
-    /// The functions of `std`'s comparison category types are taken as
-    /// built-in. Read from the class alone, not from the synthesized body:
-    /// that one exists only after a use in an evaluated operand outside a
-    /// template, so an account of it would follow what other code precedes
+    /// A `<=>` also evaluates `cmp != 0` for each member, and a relational
+    /// operator `(x <=> y) @ 0`, with an operator that a user may have
+    /// declared ([`Self::cmp_result_operator_found`]); the functions of
+    /// `std`'s comparison category types are taken as built-in. Read from the
+    /// class and the lookups at its `= default`, not from the synthesized
+    /// body: that one exists only after a use in an evaluated operand outside
+    /// a template, so an account of it would follow what other code precedes
     /// the reader.
     pub(crate) fn defaulted_cmp_may_run_bodies(&self, f: DeclId) -> bool {
         if !self.is_defaulted_cmp(f) {
@@ -116,7 +119,10 @@ impl Sema<'_, '_> {
         let by_value = |&p: &DeclId| {
             self.ast.decls.get(p).ty().is_none_or(|t| self.ast.types.as_record(t).is_some())
         };
-        if self.cmp_returns_other_class(f) || self.param_decls(f).iter().any(by_value) {
+        if self.cmp_returns_other_class(f)
+            || self.param_decls(f).iter().any(by_value)
+            || self.cmp_result_operator_found(f)
+        {
             return true;
         }
         let called = match self.cmp_kind(f) {
@@ -163,6 +169,49 @@ impl Sema<'_, '_> {
             }
         }
         false
+    }
+
+    /// Whether the lookups at the `= default` of comparison `f` found an
+    /// operator that could compare a comparison category with `0` better than
+    /// the category's own friends, which they never find: `!=` or a rewritten
+    /// `==` for `<=>`, the operator itself for a relational one. One of its
+    /// parameters takes the category and the other `0`, each without a user's
+    /// conversion, since the friends take the category exactly. No overload
+    /// resolution is done: any such function counts, whether or not it is
+    /// chosen, and so do lookups that are not known.
+    fn cmp_result_operator_found(&self, f: DeclId) -> bool {
+        let names = match (self.cmp_kind(f), self.fn_operator(f)) {
+            (Some(CmpKind::ThreeWay), _) => [OO::ExclaimEqual, OO::EqualEqual],
+            (Some(CmpKind::Relational), Some(op)) => [op, op],
+            _ => return false,
+        };
+        let Some(found) = self.cmp_lookups_of(self.ast.first(f)) else { return true };
+        let types = &self.ast.types;
+        found.iter().any(|&(d, _)| {
+            let g = self.templated_or_self(self.ast.strip_shadow(d));
+            if !self.fn_operator(g).is_some_and(|o| names.contains(&o)) {
+                return false;
+            }
+            let ty = |p: DeclId| self.ast.decls.get(p).ty().map(|t| self.non_reference(t));
+            let [Some(a), Some(b)] =
+                self.param_decls(g).into_iter().map(ty).collect::<Vec<_>>()[..]
+            else {
+                return true;
+            };
+            // A specialization of a class template is never deduced from either.
+            let class = |t| {
+                types.as_record(t).is_some()
+                    || matches!(
+                        types.canonical_view(t),
+                        TypeView::TemplateSpecialization { .. }
+                            | TypeView::InjectedClassName { .. }
+                    )
+            };
+            let category =
+                |t| self.cmp_category_of(t).is_some() || types.is_dependent(t) && !class(t);
+            let zero = |t| !class(t) && types.as_enum(t).is_none();
+            category(a) && zero(b) || category(b) && zero(a)
+        })
     }
 
     /// Whether comparison `f` returns something else than `bool`, `auto` or

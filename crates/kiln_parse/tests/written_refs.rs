@@ -41068,6 +41068,10 @@ void ordinary_block() {
                 "Passed<int>",
                 "Constructed<int>",
                 "MemoPath<int>",
+                // Conservative (WP-5824): a conversion to a function pointer
+                // counts as a call, though no call runs here.
+                "Address<int>",
+                "Skipped<int>",
                 "LocalValue<(lambda)>",
                 "LocalGenericValue<(lambda)>",
             ] {
@@ -41077,12 +41081,7 @@ void ordinary_block() {
                     "{key}, {ty}, compat {compat}:\n{dump}"
                 );
             }
-            for key in [
-                "Address<int>",
-                "Skipped<int>",
-                "LocalType<(lambda)>",
-                "LocalGenericType<(lambda)>",
-            ] {
+            for key in ["LocalType<(lambda)>", "LocalGenericType<(lambda)>"] {
                 assert_eq!(
                     accounts.get(&format!("alias:{key}")),
                     Some(&Some(0)),
@@ -41245,6 +41244,9 @@ static_assert(!KSkipped<int>::value);
                 "KLocal",
                 "KMember",
                 "Q1",
+                // Conservative (WP-5824): `false && call(+lam)` converts the
+                // lambda and never calls it.
+                "KSkipped",
             ] {
                 assert_eq!(
                     accounts.get(&format!("alias:{key}<int>")),
@@ -41259,13 +41261,11 @@ static_assert(!KSkipped<int>::value);
                     "{key}, {ty}, compat {compat}:\n{dump}"
                 );
             }
-            for key in ["KClean", "KSkipped"] {
-                assert_eq!(
-                    accounts.get(&format!("alias:{key}<int>")),
-                    Some(&Some(0)),
-                    "{key}, {ty}, compat {compat}:\n{dump}"
-                );
-            }
+            assert_eq!(
+                accounts.get("alias:KClean<int>"),
+                Some(&Some(0)),
+                "KClean, {ty}, compat {compat}:\n{dump}"
+            );
         }
     }
 }
