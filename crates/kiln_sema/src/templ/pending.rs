@@ -73,9 +73,17 @@ impl Sema<'_, '_> {
     /// instantiation does not convert it again. Only a non-dependent
     /// specialization of a function template is recorded.
     pub(crate) fn note_template_arg_use(&mut self, f: DeclId, loc: Loc) {
-        if self.ast.spec_info(f).is_some() {
-            let _ = self.record_template_arg_use(f, loc);
+        if self.ast.spec_info(f).is_none()
+            || self.record_template_arg_use(f, loc)
+            || self.in_dependent_context()
+            || self.clang_compat >= 22 && self.in_discarded_statement()
+        {
+            return;
         }
+        // Used here, also in a default argument that no call uses (WP-6464).
+        let outer = self.inst.default_arg_uses.take();
+        self.note_used_for_instantiation(f, loc);
+        self.inst.default_arg_uses = outer;
     }
 
     /// Records the variables that non-type template argument `e`, formed in
@@ -136,7 +144,7 @@ impl Sema<'_, '_> {
         // of a generic lambda in an ordinary function: neither the class nor
         // the function is instantiated, so no record of theirs is read. The
         // use is made here (clang and GCC, WP-6464).
-        if !self.in_dependent_definition() {
+        if !self.in_dependent_context() {
             return false;
         }
         let Some(mut cur) = self.func.as_ref().map(|s| s.decl) else {
@@ -146,7 +154,7 @@ impl Sema<'_, '_> {
             if self.kind_of(class).payload() != PayloadClass::Record
                 || self.kind_of(f) != DeclKind::Var
             {
-                return false;
+                return self.behind_generic_lambda_params();
             }
             let member = match self.nsdmi_this.last() {
                 Some(&(f, _)) if self.ast.decls.field(f).is_some() => Some(f),

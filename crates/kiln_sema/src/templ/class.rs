@@ -3575,16 +3575,35 @@ impl Sema<'_, '_> {
         false
     }
 
+    /// Before a default argument or default member initializer written in the
+    /// source: a context of its own (clang's `PotentiallyEvaluatedIfUsed`),
+    /// potentially evaluated also in the parameter of a lambda in an
+    /// unevaluated operand (`decltype([](auto, int i = v<4>) {})`). Returns
+    /// the state for [`Self::exit_default_init`] (WP-6464).
+    pub fn enter_default_init(&mut self) -> (Option<super::DefaultArgUses>, u32) {
+        (self.begin_default_arg_uses(), std::mem::take(&mut self.unevaluated))
+    }
+
+    /// After it: `arg` is the converted expression, if there is one.
+    pub fn exit_default_init(
+        &mut self,
+        (uses, unevaluated): (Option<super::DefaultArgUses>, u32),
+        arg: Option<kiln_ast::ExprId>,
+    ) {
+        self.unevaluated = unevaluated;
+        self.end_default_arg_uses(uses, arg);
+    }
+
     /// Begins a potentially evaluated default argument. References in
     /// the argument itself are replayed only when a call uses it.
-    pub fn begin_default_arg_uses(&mut self) -> Option<super::DefaultArgUses> {
+    pub(crate) fn begin_default_arg_uses(&mut self) -> Option<super::DefaultArgUses> {
         let cur = self.func.as_ref().map(|s| s.decl);
         self.inst.default_arg_uses.replace((cur, Vec::new()))
     }
 
     /// Ends a default argument, storing the uses with its converted
     /// expression if parsing and conversion succeeded.
-    pub fn end_default_arg_uses(
+    pub(crate) fn end_default_arg_uses(
         &mut self,
         saved: Option<super::DefaultArgUses>,
         arg: Option<kiln_ast::ExprId>,
@@ -3671,7 +3690,14 @@ impl Sema<'_, '_> {
         if !self.in_template() {
             return false;
         }
-        if self.in_requires_clause() {
+        self.in_requires_clause() || self.in_dependent_context()
+    }
+
+    /// [`Sema::in_dependent_definition`] without the requires-clause: a
+    /// variable or function that a template argument names there is used where
+    /// it is written, also when the constraint is never checked.
+    pub(crate) fn in_dependent_context(&self) -> bool {
+        if self.behind_generic_lambda_params() {
             return true;
         }
         let mut ctx = self.ast.redecl_context(self.context());
@@ -3682,6 +3708,23 @@ impl Sema<'_, '_> {
         self.is_dependent_decl_context(self.outside_default_arg_lambdas(ctx))
     }
 
+    /// Whether an open generic lambda is past its parameters and before its
+    /// body: in its `noexcept`, return type or requires-clause. Its call
+    /// operator, a template, is the context there, as in clang, which enters it
+    /// at the end of the parameter list. Nothing written there is used before
+    /// the operator is instantiated (WP-6464, WP-6492).
+    pub(crate) fn behind_generic_lambda_params(&self) -> bool {
+        let mut inner = self.templ.heads.len();
+        for l in self.lambdas.get(self.lambda_base..).unwrap_or_default().iter().rev() {
+            // A head between this introducer and the next one is this lambda's.
+            if l.post_params && !l.body_open && inner > l.heads {
+                return true;
+            }
+            inner = l.heads;
+        }
+        false
+    }
+
     /// The template, or the namespace or function, around `ctx` when every open
     /// template head is invented: a lambda that is not generic is then in the
     /// declarator, `g(auto, int i = [] { return v<4>; }())`. clang 22 does not
@@ -3689,23 +3732,11 @@ impl Sema<'_, '_> {
     /// classes there, makes its uses where it is written; before, it is one,
     /// as with a written head. A member function's default argument and
     /// `noexcept` are parsed again under a written head
-    /// ([`Sema::act_on_reenter_template_scopes`]), as in clang. After the
-    /// parameters of a generic lambda its call operator is the context, as in
-    /// clang: a lambda in its `noexcept`, return type or requires-clause is a
-    /// part of the template (WP-6492).
+    /// ([`Sema::act_on_reenter_template_scopes`]), as in clang (WP-6492).
     fn outside_default_arg_lambdas(&self, ctx: DeclId) -> DeclId {
         let heads = &self.templ.heads;
         if self.clang_compat < 22 || heads.is_empty() || !heads.iter().all(|h| h.invented) {
             return ctx;
-        }
-        let lambdas = self.lambdas.get(self.lambda_base..).unwrap_or_default();
-        let mut inner = heads.len();
-        for l in lambdas.iter().rev() {
-            // A head between this introducer and the next one is this lambda's.
-            if l.post_params && !l.body_open && inner > l.heads {
-                return ctx;
-            }
-            inner = l.heads;
         }
         let mut outer = ctx;
         while (self.kind_of(outer).is_function()

@@ -6004,7 +6004,7 @@ impl Parser<'_, '_> {
         // clang 19 corrects a default argument's delayed typos before it
         // converts it to the parameter type (WP-408).
         let typos = self.begin_typo_correction();
-        let mark = self.s.begin_default_arg_uses();
+        let mark = self.s.enter_default_init();
         // A read scope and extent (spec/ast.md §18.14.11, WP-5078, WP-5095):
         // the parameter's bit; for a templated function, kept on the parameter
         // alone so calls passing an explicit argument are not over-charged.
@@ -6024,10 +6024,10 @@ impl Parser<'_, '_> {
                 DefaultArg::Parsed(e) if !p.invalid => Some(e),
                 _ => None,
             };
-            self.s.end_default_arg_uses(mark, arg);
+            self.s.exit_default_init(mark, arg);
         } else {
             self.s.end_part_extent_reads(reads, kiln_sema::PartRead::DefaultArg, p.decl);
-            self.s.end_default_arg_uses(mark, None);
+            self.s.exit_default_init(mark, None);
             p.invalid = true;
             self.skip_until(&[Punct::Comma, Punct::RParen], false, false);
         }

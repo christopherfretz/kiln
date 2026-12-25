@@ -3748,11 +3748,24 @@ reports a dropped statement, part or declaration lookup.
   argument or a constructor that uses the member initializer
   (`queue_default_arg_uses`); and, for a non-type template argument, which is
   converted once, from the record above (`note_template_arg_vars`). There is a
-  record only where the declaration context is dependent. One in a default
+  record only where the declaration context is dependent. What a default
   argument of a member template of an ordinary class, or of a generic lambda in
-  an ordinary function, is used where it is written, called or not, as in clang
-  and GCC (WP-6464,
-  `temp.inst/member-template-default-argument-variable-run.cpp`). In a
+  an ordinary function, names is used where it is written, called or not, as in
+  clang and GCC (WP-6464,
+  `temp.inst/member-template-default-argument-variable-run.cpp`). A default
+  argument or default member initializer is a context of its own
+  (`Sema::enter_default_init`): it is potentially evaluated, and no part of the
+  constraint, also in the parameter of a lambda in an unevaluated operand or a
+  constraint-expression. Behind the parameters of a generic lambda the context
+  is its call operator, a template (`Sema::behind_generic_lambda_params`): what
+  its return type, `noexcept` or requires-clause names starts nothing, called
+  or not, as in clang; GCC starts it. A function specialization named as a
+  template argument follows the variable (`note_template_arg_use`)
+  (`temp.inst/template-argument-use-declarator-run.cpp`,
+  `…-function-two-tu-run.cpp`). Where a generic lambda stands in a local class
+  or in the body of a function template, the instantiation of the function
+  makes the uses; GCC does too, clang does not
+  (`…-local-class-in-template-run.cpp`). In a
   discarded statement nothing is used there at compat 22, as in clang 22; before,
   a lambda's or local class's default argument or member initializer written in
   one is (WP-6492, `…-variable-discarded-run.cpp`). A lambda in the default
