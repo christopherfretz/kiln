@@ -3963,6 +3963,17 @@ impl ExprArena {
         }
     }
 
+    /// True if `e` is the element `x` of a braced argument `{x}` in a
+    /// template pattern: the implicit no-op cast of
+    /// [`crate::builder::AstBuilder::braced_element`] around it, at the `{`,
+    /// whose `end_loc` is the `}`. No other implicit cast has an `end_loc`.
+    pub fn is_braced_element(&self, e: ExprId) -> bool {
+        let n = self.get(e);
+        n.kind == ExprKind::ImplicitCastExpr
+            && n.aux == CastKind::NoOp as u8
+            && self.cold.end_loc.contains(e)
+    }
+
     /// Each C-style cast and the stored `)` closing its type-id.
     pub fn c_style_cast_type_closes(&self) -> impl Iterator<Item = (ExprId, Loc)> + '_ {
         self.cold.end_loc.iter().filter_map(|(e, &at)| {

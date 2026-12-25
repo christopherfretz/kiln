@@ -703,27 +703,12 @@ impl Substituter<'_, '_, '_> {
             .filter(|&p| self.sema.ast.exprs.get(p).kind() == ExprKind::InitListExpr)
     }
 
-    /// The braced-init-list an analyzed operand `x` was initialized from
-    /// ([dcl.init.list]/1), seen through the implicit nodes semantic
-    /// analysis added: an `InitListExpr`, the backing array of a
-    /// `std::initializer_list` (`CXXStdInitializerListExpr`,
-    /// [dcl.init.list]/5) or a list-initializing `CXXConstructExpr`. The
-    /// rebuilt operand is that list again, initialized anew (clang
-    /// `TransformInitializer` reverting to the syntactic form).
-    pub(crate) fn braced_source(&self, mut x: ExprId) -> Option<ExprId> {
-        let ex = &self.sema.ast.exprs;
-        loop {
-            match ex.get(x).kind() {
-                ExprKind::ExprWithCleanups
-                | ExprKind::MaterializeTemporaryExpr
-                | ExprKind::CXXBindTemporaryExpr
-                | ExprKind::ImplicitCastExpr => x = ex.operand(x),
-                ExprKind::CXXStdInitializerListExpr => x = ex.operand(ex.operand(x)),
-                ExprKind::InitListExpr => return Some(x),
-                ExprKind::CXXConstructExpr if ex.construct_info(x).list => return Some(x),
-                _ => return None,
-            }
-        }
+    /// The node that keeps the braced-init-list an analyzed operand `x` was
+    /// initialized from ([`crate::Sema::list_source`]). The rebuilt operand
+    /// is that list again, initialized anew (clang `TransformInitializer`
+    /// reverting to the syntactic form).
+    pub(crate) fn braced_source(&self, x: ExprId) -> Option<ExprId> {
+        self.sema.list_source(x)
     }
 
     /// The braced-init-list of [`Self::braced_source`] result `b`.
@@ -733,6 +718,11 @@ impl Substituter<'_, '_, '_> {
             let at = ex.get(b).loc();
             let end = ex.end_loc(b).unwrap_or(at);
             return self.construct_list(b, at, end);
+        }
+        if ex.is_braced_element(b) {
+            let (lbrace, x) = (ex.get(b).loc(), ex.operand(b));
+            let rbrace = ex.end_loc(b).unwrap_or(lbrace);
+            return Ok(InitList { items: self.init_items(&[x])?, lbrace, rbrace });
         }
         self.init_list(b)
     }
