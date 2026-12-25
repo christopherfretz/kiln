@@ -48,7 +48,7 @@
 42:30-42:32  template  'SP' -> SP@41:27 in=l@42:36 routes=ord(::->SP@41:27)
 42:48-42:49  expr  'l' -> l@42:36 in=arrow@42:24
 42:51-42:53  nns  'B1' -> B1@9:8 in=arrow@42:24
-42:51-42:53  nns  'B1' -> Other::B1@40:27 spec=arrow<Other>@42:24
+42:51-42:53  nns  'B1' -> Other::B1@40:27 spec=arrow<Other>@42:24 how=member
 42:55-42:56  member  'm' -> (dependent) q=42:51 in=arrow@42:24
 42:55-42:56  member  'm' -> B1::m@9:17 spec=arrow<Same>@42:24
 42:55-42:56  member  'm' -> B2::m@39:17 spec=arrow<Other>@42:24
@@ -58,7 +58,7 @@
 43:31-43:32  type  'T' -> T@43:17 in=t@43:33
 43:45-43:46  expr  't' -> t@43:33 in=object@43:24
 43:47-43:49  nns  'B1' -> B1@9:8 in=object@43:24
-43:47-43:49  nns  'B1' -> Other::B1@40:27 spec=object<Other>@43:24
+43:47-43:49  nns  'B1' -> Other::B1@40:27 spec=object<Other>@43:24 how=member
 43:51-43:52  member  'm' -> (dependent) q=43:47 in=object@43:24
 43:51-43:52  member  'm' -> B1::m@9:17 spec=object<Same>@43:24
 43:51-43:52  member  'm' -> B2::m@39:17 spec=object<Other>@43:24
@@ -78,7 +78,7 @@
 47:51-47:52  expr  'p' -> M::P::p@47:17 in=M::P::operator->@47:23 would-be-dep
 48:27-48:28  expr  'l' -> l@48:15 in=M::arrow@48:7
 48:30-48:32  nns  'B1' -> B1@9:8 in=M::arrow@48:7
-48:30-48:32  nns  'B1' -> Other::B1@40:27 spec=M<Other>::arrow@48:7
+48:30-48:32  nns  'B1' -> Other::B1@40:27 spec=M<Other>::arrow@48:7 how=member
 48:34-48:35  member  'm' -> (dependent) q=48:30 in=M::arrow@48:7
 48:34-48:35  member  'm' -> B1::m@9:17 spec=M<Same>::arrow@48:7
 48:34-48:35  member  'm' -> B2::m@39:17 spec=M<Other>::arrow@48:7
