@@ -1081,8 +1081,13 @@ impl Substituter<'_, '_, '_> {
         // family").
         let using = self.sema.kind_of(d) == DeclKind::Using;
         let carried = self.sema.ast.decls.using_shadow_list(d).is_some();
+        // In this translation unit only a declaration whose every target was
+        // diagnosed as conflicting has none.
         debug_assert!(
-            !using || carried || self.sema.ast.modules.owner(d).unit != 0,
+            !using
+                || carried
+                || self.sema.ast.modules.owner(d).unit != 0
+                || self.sema.diags.error_count() > 0,
             "a using-declaration of this translation unit without its targets"
         );
         let bound = using
