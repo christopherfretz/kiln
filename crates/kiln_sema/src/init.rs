@@ -1539,10 +1539,62 @@ impl Sema<'_, '_> {
         param: Option<Diag>,
     ) -> ExprId {
         let e = self.init_list_entity_unbound(ty, l, entity, ctx, param);
-        if ctx == ConvCtx::Argument && !self.is_err_expr(e) {
-            self.maybe_bind_temporary(e)
-        } else {
-            e
+        if self.is_err_expr(e) {
+            return e;
+        }
+        match ctx {
+            ConvCtx::Argument => {
+                let e = self.maybe_bind_temporary(e);
+                self.keep_argument_braces(e, l)
+            }
+            // The argument of a direct-initialization's copy or move
+            // constructor ([over.match.ref]/1.1).
+            ConvCtx::DirectInitialization => self.keep_argument_braces(e, l),
+            _ => e,
+        }
+    }
+
+    /// The braced argument `l`, initialized as `e`, with its braces kept in
+    /// a template pattern. A reference bound directly to the list's single
+    /// element ([dcl.init.list]/3.9) and a prvalue element that initializes
+    /// the parameter itself ([dcl.init.general]/16.6.1) leave the element
+    /// alone, so `{{x}}` and `{x}` would be one tree. Instantiation starts
+    /// again from the written list ([`Self::list_source`]): without the inner
+    /// braces a reference binds to `x` instead of a copy of it, and overload
+    /// resolution sees an expression. clang keeps a transparent
+    /// `InitListExpr` around the element (spec/ast.md §21.2, WP-6441).
+    fn keep_argument_braces(&mut self, e: ExprId, l: &InitList) -> ExprId {
+        if !self.in_template()
+            || l.items.len() != 1
+            || !l.lbrace.is_valid()
+            || self.expr_is_type_dependent(e)
+            || self.list_source(e).is_some()
+        {
+            return e;
+        }
+        self.builder().braced_element(e, l.lbrace, l.rbrace)
+    }
+
+    /// The node an analyzed operand `x` keeps the braced-init-list it was
+    /// initialized from in ([dcl.init.list]/1), seen through the implicit
+    /// nodes semantic analysis added: an `InitListExpr`, the backing array of
+    /// a `std::initializer_list` (`CXXStdInitializerListExpr`,
+    /// [dcl.init.list]/5), a list-initializing `CXXConstructExpr`, or the
+    /// element of a braced argument ([`Self::keep_argument_braces`]).
+    pub(crate) fn list_source(&self, mut x: ExprId) -> Option<ExprId> {
+        let ex = &self.ast.exprs;
+        loop {
+            match ex.get(x).kind() {
+                ExprKind::ImplicitCastExpr if ex.is_braced_element(x) => return Some(x),
+                ExprKind::ExprWithCleanups
+                | ExprKind::MaterializeTemporaryExpr
+                | ExprKind::CXXBindTemporaryExpr
+                | ExprKind::ImplicitCastExpr => x = ex.operand(x),
+                ExprKind::CXXStdInitializerListExpr => x = ex.operand(ex.operand(x)),
+                ExprKind::InitListExpr => return Some(x),
+                ExprKind::CXXConstructExpr if ex.construct_info(x).list => return Some(x),
+                _ => return None,
+            }
         }
     }
 

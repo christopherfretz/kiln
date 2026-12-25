@@ -2696,6 +2696,25 @@ impl<'a> AstBuilder<'a> {
         self.cast(ExprKind::ImplicitCastExpr, ck, sub, ty, vk, None, loc, ExprFlags::NONE)
     }
 
+    /// The element `sub` of the braced argument `{sub}`, which became the
+    /// argument itself ([`crate::ExprArena::is_braced_element`]): an
+    /// implicit cast that changes neither type nor value.
+    pub fn braced_element(&mut self, sub: ExprId, lbrace: Loc, rbrace: Loc) -> ExprId {
+        let n = *self.ast.exprs.get(sub);
+        let e = self.cast(
+            ExprKind::ImplicitCastExpr,
+            CastKind::NoOp,
+            sub,
+            n.ty(),
+            n.value_category(),
+            None,
+            lbrace,
+            ExprFlags::NONE,
+        );
+        self.ast.exprs.cold.end_loc.insert(e, rbrace).expect(FRESH_EXPR);
+        e
+    }
+
     /// `sizeof(T)` / `alignof(T)` ([expr.sizeof], [expr.alignof]): value-
     /// dependent if `arg` is dependent ([temp.dep.constexpr]/3); the result
     /// type (`std::size_t`) is never dependent.
