@@ -12,7 +12,7 @@
 template <class X> struct Tr {};
 template <int N> struct R { friend constexpr auto leak(R); };
 // Complete before a lookup finds its friend: a mark is taken at the name, and
-// a class that the operand completes comes after it.
+// a class that the operand completes comes after it (WP-6615).
 static_assert(sizeof(R<1>) == 1 && sizeof(R<2>) == 1);
 template <int N, class T> struct Leak { friend constexpr auto leak(R<N>) { return static_cast<T *>(nullptr); } };
 struct Inc;
