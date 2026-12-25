@@ -8668,7 +8668,7 @@ impl Sema<'_, '_> {
         let mut redefined = false;
         let cur = self.ctx;
         let old = prev.and_then(|p| {
-            self.ast.redecls_of(p).find(|&r| {
+            let counts = |&r: &DeclId| {
                 if block {
                     self.ast.decls.lexical_ctx(r) == Some(cur)
                 } else {
@@ -8683,7 +8683,14 @@ impl Sema<'_, '_> {
                             ) || self.ast.decls.get(r).ctx().is_some_and(|c| home(c) == t)
                         })
                 }
-            })
+            };
+            // One of another unit gives its default arguments there.
+            let mut redecls = self.ast.redecls_of(p).filter(counts);
+            let latest = redecls.next()?;
+            if !self.ast.modules.active || self.module_visible(latest) {
+                return Some(latest);
+            }
+            redecls.find(|&r| self.module_visible(r)).or(Some(latest))
         });
         if let Some(o) = old {
             let olds: Vec<DeclId> = self

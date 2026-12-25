@@ -1236,6 +1236,16 @@ impl<'a, 'sm> Parser<'a, 'sm> {
         self.src.get_mut()
     }
 
+    /// The running hash and names of the tokens before `pos`.
+    pub(crate) fn text_mark(&mut self, pos: usize) -> crate::same_text::TextMark {
+        self.src.get_mut().text_mark(pos, &self.kw)
+    }
+
+    /// The names of the declaration `a..b`.
+    pub(crate) fn text_names_ahead(&mut self, a: usize, b: usize) -> Vec<(kiln_ast::names::DeclName, bool)> {
+        self.src.get_mut().names_ahead(a, b, &self.kw)
+    }
+
     /// Whether the parser is replaying saved tokens.
     pub(crate) fn in_replay(&self) -> bool {
         !self.replay.is_empty()
@@ -1428,7 +1438,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             return t;
         }
         let src = self.src.get_mut();
-        src.release(self.pos);
+        src.release(self.pos, &self.kw);
         self.cur = src.get(self.pos);
         if src.has_event(self.pos) {
             if fire_deferred {

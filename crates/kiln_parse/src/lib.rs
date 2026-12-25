@@ -29,6 +29,7 @@ mod parser;
 mod pragma;
 mod reflect;
 mod same_text;
+mod text_names;
 mod stmt;
 mod stmt_extents;
 mod templ;

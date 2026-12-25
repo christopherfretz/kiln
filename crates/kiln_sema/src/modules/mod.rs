@@ -19,6 +19,7 @@ use crate::Sema;
 mod exposure;
 mod header_unit;
 mod same_text;
+mod seen;
 use crate::lookup::{Found, LookupKind};
 use crate::scope::{Scope, ScopeKind};
 pub use same_text::TextScope;
@@ -230,6 +231,13 @@ pub(crate) struct ModSema {
     /// than another unit's at the same place
     /// ([`Sema::module_text_differs`]).
     text_differs: Option<Loc>,
+    /// The declarations of another unit that the one being parsed writes
+    /// again, with the same tokens ([`Sema::module_text_again`]).
+    text_again: Option<(DeclId, DeclId)>,
+    /// The declarations at namespace scope by name
+    /// ([`Sema::module_names_seen`]); listed again when first asked for.
+    #[snap(skip)]
+    named: seen::NamedDecls,
     /// The last class or enumeration whose definition was merged: what was
     /// declared for it, and the other unit's definition
     /// ([`Sema::module_merged_tag`]).
@@ -254,6 +262,8 @@ pub struct PrefixKey {
     pub leaf: bool,
     /// The hash of its tokens.
     pub text: u64,
+    /// The hash of what its names mean ([`Sema::module_names_seen`]).
+    pub seen: u64,
     pub scope: TextScope,
 }
 
@@ -983,12 +993,16 @@ impl Sema<'_, '_> {
 
     /// Whether the header unit's declaration `raw` in `ns` has internal
     /// linkage and the current unit declares one of its kind and name (for
-    /// a function: and type) there, before the import: two entities.
+    /// a function: and type) there, before the import or by writing its text
+    /// again now: two entities.
     fn module_header_twin(&self, raw: DeclId) -> bool {
         let mt = &self.ast.modules;
         let (unit, cur) = (mt.owner(raw).unit, self.module_current_unit());
         if unit == cur || !self.module_is_header(unit) || !internal(self, raw) {
             return false;
+        }
+        if self.text_again(raw) {
+            return true;
         }
         let key = |d: DeclId| {
             let n = self.ast.decls.get(d);
@@ -1369,7 +1383,7 @@ impl Sema<'_, '_> {
     /// `prev` becomes visible here as if redeclared (clang gives the
     /// redeclaration its own visible decl). True if it did.
     pub(crate) fn module_merge_hidden_redecl(&mut self, prev: DeclId) -> bool {
-        if !self.module_hidden_global(prev) {
+        if !self.module_hidden_global(prev) && !self.text_again(prev) {
             return false;
         }
         self.module_merge_one(prev);
@@ -1384,7 +1398,7 @@ impl Sema<'_, '_> {
     /// the second definition). `def` (and the template it describes)
     /// becomes visible here and true is returned (spec/modules.md §6).
     pub(crate) fn module_merge_hidden_definition(&mut self, def: DeclId) -> bool {
-        if !self.module_hidden_global(def) {
+        if !self.module_hidden_global(def) && !self.text_again(def) {
             return false;
         }
         self.module_warn_text_merged(def);
@@ -1429,8 +1443,9 @@ impl Sema<'_, '_> {
         self.ast.modules.active
             && unit != self.module_current_unit()
             && self.ast.module_attachment(d).is_none()
-            && !(self.module_is_header(unit)
-                && visible.get(usize::from(unit)).copied().unwrap_or(false))
+            && (self.text_again(d)
+                || !(self.module_is_header(unit)
+                    && visible.get(usize::from(unit)).copied().unwrap_or(false)))
     }
 
     /// Whether `d` is written at namespace scope.
@@ -1460,6 +1475,7 @@ impl Sema<'_, '_> {
         if lo >= hi {
             return;
         }
+        self.note_merged_names(DeclId::new(lo), DeclId::new(hi));
         let Some(u) = self.ast.modules.units.get_mut(cur) else { return };
         let v = &mut u.merged;
         let k = v.partition_point(|&(a, _)| a < lo);

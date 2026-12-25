@@ -3691,7 +3691,7 @@ impl Parser<'_, '_> {
 
     /// Single-token punctuators valid as an operator-function-id symbol
     /// ([over.oper.general]/1), excluding two-token `()` and `[]`.
-    const fn single_token_operator(p: Punct) -> Option<OverloadedOperator> {
+    pub(crate) const fn single_token_operator(p: Punct) -> Option<OverloadedOperator> {
         use OverloadedOperator as O;
         Some(match p {
             Punct::Plus => O::Plus,

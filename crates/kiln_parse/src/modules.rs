@@ -4,6 +4,7 @@
 //! (spec/modules.md §6).
 
 use kiln_ast::DeclId;
+use kiln_ast::names::DeclName;
 use kiln_ast::decl_extents::{ModuleDeclExtent, ModuleDeclKind};
 use kiln_lex::{Punct, TokKind};
 use kiln_pp::DirectiveKind;
@@ -34,8 +35,9 @@ struct Rec {
     /// No other record is of a part of it: not a namespace, a linkage
     /// specification or an export.
     leaf: bool,
-    /// The hash of its tokens, and where it stands.
+    /// The hash of its tokens, of what its names mean, and where it stands.
     text: u64,
+    seen: u64,
     scope: TextScope,
 }
 
@@ -49,6 +51,9 @@ pub(crate) struct ParseModules {
     records: FxHashMap<Key, Vec<Rec>>,
     /// How many there are.
     count: u32,
+    /// A unit came as a declaration image: its templates are not known to
+    /// ask, or not to ([`crate::text_names`]), and nothing is skipped.
+    image: bool,
 }
 
 /// What `module_before_decl` decided about the next declaration.
@@ -120,6 +125,7 @@ impl Parser<'_, '_> {
                 unit,
                 leaf: x.leaf,
                 text: x.text,
+                seen: x.seen,
                 scope: x.scope,
             };
             if let Some(m) = &mut self.mods {
@@ -140,11 +146,13 @@ impl Parser<'_, '_> {
             return None;
         }
         let pos = self.token_index();
+        let text = self.text_mark(pos);
+        self.token_source_mut().text_open();
         Some(PchStart {
             pos,
             at: t.span.lo,
             first: self.s.ast.decls.next_id(),
-            text: self.token_source_mut().text_mark(pos),
+            text,
             scope: self.s.module_text_scope(),
             count: self.s.prefix_key_count(),
         })
@@ -152,14 +160,22 @@ impl Parser<'_, '_> {
 
     /// After it: notes the declaration for the prefix's keys.
     pub(crate) fn pch_key_end(&mut self, start: Option<PchStart>) {
-        let Some(st) = start else { return };
+        if let Some(st) = start {
+            self.pch_key_note(&st);
+            self.token_source_mut().text_close();
+        }
+    }
+
+    fn pch_key_note(&mut self, st: &PchStart) {
         let pos = self.token_index();
         if self.in_replay() || pos <= st.pos {
             return;
         }
         let Ok(ntoks) = u32::try_from(pos - st.pos) else { return };
         let end = self.tok_at(pos - 1).span.lo;
-        let mark = self.token_source_mut().text_mark(pos);
+        let mark = self.text_mark(pos);
+        let mut names = self.token_source().text_names(st.text);
+        let seen = self.s.module_names_seen(&mut names, st.first, None);
         let k = kiln_sema::modules::PrefixKey {
             start: st.at,
             end,
@@ -168,6 +184,7 @@ impl Parser<'_, '_> {
             hi: self.s.ast.decls.next_id().index(),
             leaf: self.s.prefix_key_count() == st.count,
             text: text_between(st.text, mark, ntoks),
+            seen,
             scope: st.scope,
         };
         self.s.note_prefix_key(k);
@@ -228,6 +245,7 @@ impl Parser<'_, '_> {
                         self.s.install_carried_constants(&c.path, &c.bytes, span.lo);
                     }
                     if let Some(i) = image {
+                        self.mods.get_or_insert_default().image = true;
                         self.s.load_module_image(&i.path, &i.bytes, &i.files, span.lo, false);
                     }
                 }
@@ -296,10 +314,10 @@ impl Parser<'_, '_> {
         let Some(key) = self.module_key(t.span.lo) else { return BeforeDecl::Parse(None) };
         let unit = self.s.module_current_unit();
         let at = self.token_index();
-        let text = self.token_source_mut().text_mark(at);
+        let text = self.text_mark(at);
         let scope = self.s.module_text_scope();
-        if let Some(r) = self.module_recorded(key, unit, scope) {
-            self.token_source_mut().text_pass(at + r.ntoks as usize, r.text);
+        if let Some((r, names)) = self.module_recorded(key, unit, scope) {
+            self.token_source_mut().text_pass(at + r.ntoks as usize, r.text, &names);
             for _ in 0..r.ntoks {
                 self.bump();
             }
@@ -311,7 +329,8 @@ impl Parser<'_, '_> {
                     v.iter()
                         .filter(|o| {
                             o.unit != unit
-                                && (o.ntoks, o.text, o.scope) == (r.ntoks, r.text, r.scope)
+                                && (o.ntoks, o.text, o.seen, o.scope)
+                                    == (r.ntoks, r.text, r.seen, r.scope)
                         })
                         .map(|o| (o.lo, o.hi))
                         .collect()
@@ -322,6 +341,7 @@ impl Parser<'_, '_> {
             }
             return BeforeDecl::Skipped;
         }
+        self.token_source_mut().text_open();
         BeforeDecl::Parse(Some(DeclStart {
             key,
             pos: at,
@@ -336,10 +356,11 @@ impl Parser<'_, '_> {
     /// declare again: the same tokens in the same namespace, and entities
     /// that the two units share. Anything else is parsed, and sema tells
     /// whether it declares the same entity.
-    fn module_recorded(&mut self, key: Key, unit: u16, scope: TextScope) -> Option<Rec> {
+    fn module_recorded(&mut self, key: Key, unit: u16, scope: TextScope) -> Option<(Rec, Vec<(DeclName, bool)>)> {
         self.s.module_text_differs(None);
+        self.s.module_text_again(None);
         let recs: Vec<Rec> = {
-            let all = self.mods.as_ref()?.records.get(&key)?;
+            let all = self.mods.as_ref().filter(|m| !m.image)?.records.get(&key)?;
             all.iter().filter(|r| r.unit != unit).copied().collect()
         };
         // The last token of what is parsed again.
@@ -357,9 +378,17 @@ impl Parser<'_, '_> {
                 continue;
             }
             differs = false;
-            if r.scope == scope && self.s.module_text_shared(r.lo, r.hi) {
-                return Some(r);
+            if r.scope != scope || !self.s.module_text_shared(r.lo, r.hi) {
+                continue;
             }
+            let written = self.text_names_ahead(at, at + r.ntoks as usize);
+            let now = self.s.ast.decls.next_id();
+            let seen =
+                self.s.module_names_seen(&mut written.clone(), now, Some(DeclId::new(r.lo)));
+            if seen == r.seen && seen != 0 {
+                return Some((r, written));
+            }
+            self.s.module_text_again(Some((r.lo, r.hi)));
         }
         let start = differs.then(|| self.loc());
         self.s.module_text_differs(start);
@@ -373,7 +402,13 @@ impl Parser<'_, '_> {
     /// redeclarations it made.
     pub(crate) fn module_after_decl(&mut self, start: Option<DeclStart>) {
         self.s.module_check_links();
-        let Some(st) = start else { return };
+        if let Some(st) = start {
+            self.module_record(&st);
+            self.token_source_mut().text_close();
+        }
+    }
+
+    fn module_record(&mut self, st: &DeclStart) {
         let pos = self.token_index();
         if self.in_replay() || pos <= st.pos {
             return;
@@ -381,7 +416,9 @@ impl Parser<'_, '_> {
         let Ok(ntoks) = u32::try_from(pos - st.pos) else { return };
         let end_tok = self.tok_at(pos - 1);
         let Some(end) = self.module_key(end_tok.span.lo) else { return };
-        let mark = self.token_source_mut().text_mark(pos);
+        let mark = self.text_mark(pos);
+        let mut names = self.token_source().text_names(st.text);
+        let seen = self.s.module_names_seen(&mut names, st.first, None);
         let rec = Rec {
             end,
             ntoks,
@@ -390,6 +427,7 @@ impl Parser<'_, '_> {
             unit: self.s.module_current_unit(),
             leaf: self.mods.as_ref().is_some_and(|m| m.count == st.count),
             text: text_between(st.text, mark, ntoks),
+            seen,
             scope: st.scope,
         };
         if let Some(m) = &mut self.mods {

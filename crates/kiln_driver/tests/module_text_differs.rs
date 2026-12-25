@@ -132,7 +132,8 @@ fn runs(name: &str, programs: &[Program]) {
         );
         let _ = writeln!(want, "{what}: {values}");
     }
-    let [module, importer] = texts;
+    write("std.h", STD);
+    let [module, importer] = texts.map(|t| format!("#include \"std.h\"\n{t}"));
     write("fragment.cppm", &format!("module;\n{module}export module m;\n{exports}"));
     write("purview.cppm", &format!("export module m;\n{module}{exports}"));
     let main = format!("extern \"C\" int printf(const char *, ...);\nint main() {{\n{uses}}}\n");
@@ -814,9 +815,361 @@ const SPECIALIZATIONS_AND_MERGES: &[Program] = &[
     ),
 ];
 
+/// The same tokens, but a name among them is something else in each unit:
+/// two entities, or two declarations of one that add something else.
+const NAMES_THAT_DIFFER: &[Program] = &[
+    ("typedef", "typedef T U;", "typedef char T;", "typedef long T;", "sizeof(U)", "sizeof(U)", "1 8"),
+    ("alias", "using U = T;", "typedef char T;", "typedef long T;", "sizeof(U)", "sizeof(U)", "1 8"),
+    (
+        "parameter",
+        "inline int f(T) { return sizeof(T); }",
+        "typedef char T;",
+        "typedef long T;",
+        "f(T())",
+        "f(T())",
+        "1 8",
+    ),
+    (
+        "parameter of a template",
+        "template <class V> int f(V, T) { return sizeof(T); }",
+        "typedef char T;",
+        "typedef long T;",
+        "f(1, T())",
+        "f(1, T())",
+        "1 8",
+    ),
+    (
+        "bound of an array",
+        "inline int f(int (&a)[sizeof(T)]) { return sizeof a / 4; }",
+        "typedef char T;",
+        "typedef long T;",
+        "[] { int a[sizeof(T)]; return f(a); }()",
+        "[] { int a[sizeof(T)]; return f(a); }()",
+        "1 8",
+    ),
+    (
+        "class of a using-declaration",
+        "using C::X; typedef X U;",
+        "namespace na { struct X { char c[1]; }; } namespace C = na;",
+        "namespace nb { struct X { char c[8]; }; } namespace C = nb;",
+        "sizeof(U)",
+        "sizeof(U)",
+        "1 8",
+    ),
+    (
+        "function of a using-declaration",
+        "using C::f;",
+        "namespace na { inline int f() { return 1; } } namespace C = na;",
+        "namespace nb { inline int f() { return 8; } } namespace C = nb;",
+        "f()",
+        "f()",
+        "1 8",
+    ),
+    (
+        "namespace of a using-directive",
+        "using namespace C;",
+        "namespace na { inline int f() { return 1; } } namespace C = na;",
+        "namespace nb { inline int f() { return 8; } } namespace C = nb;",
+        "f()",
+        "f()",
+        "1 8",
+    ),
+    (
+        "namespace of a directive before the text",
+        "typedef T U;",
+        "namespace na { typedef char T; } namespace nb { typedef long T; } using namespace na;",
+        "namespace na { typedef char T; } namespace nb { typedef long T; } using namespace nb;",
+        "sizeof(U)",
+        "sizeof(U)",
+        "1 8",
+    ),
+    (
+        "name of an inner namespace",
+        "namespace q { typedef T U; }",
+        "typedef char T; namespace q {}",
+        "typedef char T; namespace q { typedef long T; }",
+        "sizeof(q::U)",
+        "sizeof(q::U)",
+        "1 8",
+    ),
+    (
+        "name of an inline namespace",
+        "namespace q { typedef T U; }",
+        "typedef char T; namespace q { inline namespace w {} }",
+        "typedef char T; namespace q { inline namespace w { typedef long T; } }",
+        "sizeof(q::U)",
+        "sizeof(q::U)",
+        "1 8",
+    ),
+    (
+        "overload before the text",
+        "typedef decltype(g(1)) U;",
+        "char g(...);",
+        "char g(...); long g(int);",
+        "sizeof(U)",
+        "sizeof(U)",
+        "1 8",
+    ),
+    (
+        "default argument before the text",
+        "typedef decltype(g(1)) U;",
+        "char g(long); long g(int, int);",
+        "char g(long); long g(int, int = 1);",
+        "sizeof(U)",
+        "sizeof(U)",
+        "1 8",
+    ),
+    (
+        "default argument",
+        "int f(int = sizeof(T)); inline int g() { typedef T U; return sizeof(U); }",
+        "typedef char T;",
+        "typedef long T;",
+        "sizeof(T) + 0 * sizeof(f())",
+        "sizeof(T) + 0 * sizeof(f())",
+        "1 8",
+    ),
+    (
+        "specialization before the text",
+        "typedef char U[X<int>::v];",
+        "template <class V> struct X { static constexpr int v = 1; };",
+        "template <class V> struct X { static constexpr int v = 1; };\n\
+         template <> struct X<int> { static constexpr int v = 8; };",
+        "sizeof(U)",
+        "sizeof(U)",
+        "1 8",
+    ),
+    (
+        "partial specialization",
+        "template <class A> struct Y<A, T> { static constexpr int v = sizeof(T); };",
+        "typedef char T; template <class A, class B> struct Y;",
+        "typedef long T; template <class A, class B> struct Y;",
+        "Y<int, T>::v",
+        "Y<int, T>::v",
+        "1 8",
+    ),
+    (
+        "explicit instantiation",
+        "template <class V> int f(V) { return sizeof(V); }\n\
+         extern template int f(T); template int f(T);",
+        "typedef char T;",
+        "typedef long T;",
+        "f(T())",
+        "f(T())",
+        "1 8",
+    ),
+    (
+        "member function",
+        "inline int M::f(T) { return sizeof(T); }",
+        "typedef char T; struct M { int f(char); int f(long); };",
+        "typedef long T; struct M { int f(char); int f(long); };",
+        "M().f(T())",
+        "M().f(T())",
+        "1 8",
+    ),
+    (
+        "class that is not complete",
+        "typedef decltype(g<S>(0)) U;",
+        "struct S;\n\
+         template <class V> char g(...); template <class V, int = sizeof(V)> long g(int);",
+        "struct S { int i; };\n\
+         template <class V> char g(...); template <class V, int = sizeof(V)> long g(int);",
+        "sizeof(U)",
+        "sizeof(U)",
+        "1 8",
+    ),
+];
+
+/// The same, but what differs is looked up without its name among the
+/// tokens (the list of spec/modules.md §6).
+const NAMES_WITHOUT_A_TOKEN: &[Program] = &[
+    (
+        "binary operator",
+        "typedef decltype(s + s) U;",
+        "struct S {}; extern S s; template <class X> char operator+(X, X);",
+        "struct S {}; extern S s; template <class X> char operator+(X, X); long operator+(S, S);",
+        "sizeof(U)",
+        "sizeof(U)",
+        "1 8",
+    ),
+    (
+        "comma",
+        "typedef decltype((s, s)) U;",
+        "struct S {}; extern S s; template <class X> char operator,(X, X);",
+        "struct S {}; extern S s; template <class X> char operator,(X, X); long operator,(S, S);",
+        "sizeof(U)",
+        "sizeof(U)",
+        "1 8",
+    ),
+    (
+        "unary operator",
+        "typedef decltype(&s) U;",
+        "struct S {}; extern S s; template <class X> char operator&(X);",
+        "struct S {}; extern S s; template <class X> char operator&(X); long operator&(S);",
+        "sizeof(U)",
+        "sizeof(U)",
+        "1 8",
+    ),
+    (
+        "operator== for !=",
+        "typedef char U[noexcept(s != s) ? 1 : 8];",
+        "struct S {}; extern S s; template <class X> bool operator!=(X, X) noexcept;",
+        "struct S {}; extern S s; template <class X> bool operator!=(X, X) noexcept;\n\
+         bool operator==(S, S);",
+        "sizeof(U)",
+        "sizeof(U)",
+        "1 8",
+    ),
+    (
+        "operator<=> for <",
+        "typedef char U[noexcept(s < s) ? 1 : 8];",
+        "struct S {}; extern S s; template <class X> bool operator<(X, X) noexcept;",
+        "struct S {}; extern S s; template <class X> bool operator<(X, X) noexcept;\n\
+         int operator<=>(S, S);",
+        "sizeof(U)",
+        "sizeof(U)",
+        "1 8",
+    ),
+    (
+        "literal operator",
+        "typedef decltype(1_x) U; typedef decltype('a'_y) V; typedef decltype(\"a\"_z) W;",
+        "namespace na { char operator\"\"_x(unsigned long long); char operator\"\"_y(char);\n\
+         char operator\"\"_z(const char *, decltype(sizeof 0)); } using namespace na;",
+        "namespace nb { long operator\"\"_x(unsigned long long); long operator\"\"_y(char);\n\
+         long operator\"\"_z(const char *, decltype(sizeof 0)); } using namespace nb;",
+        "sizeof(U) + sizeof(V) + sizeof(W)",
+        "sizeof(U) + sizeof(V) + sizeof(W)",
+        "3 24",
+    ),
+    (
+        "range of a for statement",
+        "typedef char U[([] { int n = 0; for (auto x : R()) n += sizeof x; return n; }())];",
+        "struct R {}; constexpr char a[8] = {}; constexpr long b[8] = {};\n\
+         template <class X> constexpr const char *begin(X) { return a; }\n\
+         template <class X> constexpr const char *end(X) { return a + 1; }",
+        "struct R {}; constexpr char a[8] = {}; constexpr long b[8] = {};\n\
+         template <class X> constexpr const char *begin(X) { return a; }\n\
+         template <class X> constexpr const char *end(X) { return a + 1; }\n\
+         constexpr const long *begin(R) { return b; } constexpr const long *end(R) { return b + 1; }",
+        "sizeof(U)",
+        "sizeof(U)",
+        "1 8",
+    ),
+    (
+        "structured binding",
+        "typedef char U[([] { auto [x] = B(); return x; }())];",
+        "template <int, class X> constexpr int get(X) { return 1; }",
+        "template <int, class X> constexpr int get(X) { return 1; }\n\
+         template <int> constexpr int get(B) { return 8; }",
+        "sizeof(U)",
+        "sizeof(U)",
+        "1 8",
+    ),
+    (
+        "class of typeid",
+        "typedef decltype(g(typeid(int))) U;",
+        "char g(...);",
+        "char g(...); long g(const std::type_info &);",
+        "sizeof(U)",
+        "sizeof(U)",
+        "1 8",
+    ),
+    (
+        "class of a braced list",
+        "typedef decltype(g({1, 2})) U;",
+        "template <class X> char g(std::initializer_list<X>);",
+        "template <class X> char g(std::initializer_list<X>); long g(std::initializer_list<int>);",
+        "sizeof(U)",
+        "sizeof(U)",
+        "1 8",
+    ),
+];
+
+/// Asks whether `V` is a complete class: each unit has its own answer.
+macro_rules! asked {
+    ($rest:literal) => {
+        (concat!("struct S; ", asked!(), $rest), concat!("struct S { int i; }; ", asked!(), $rest))
+    };
+    () => {
+        "typedef S A; template <class V> constexpr char g(...) { return 1; }\n\
+         template <class V, int = sizeof(V)> constexpr long g(int) { return 8; }\n"
+    };
+}
+
+/// A description, a header, what both units declare before it, and an
+/// expression, which is 1 in the module and 8 in the importer.
+type Asks = (&'static str, &'static str, (&'static str, &'static str), &'static str);
+
+/// Each unit names the same declarations, but the class `S` is complete in
+/// the importer only: a declaration that asks may mean two things. What
+/// asks, here or in a template that is named.
+const ASKS: &[Asks] = &[
+    ("alias template", "typedef AA<A> U;", asked!("template <class V> using AA = decltype(g<V>(0));"), "sizeof(U)"),
+    ("alias of an alias", "typedef BB<A> U;", asked!("template <class V> using AA = decltype(g<V>(0)); template <class V> using BB = AA<V>;"), "sizeof(U)"),
+    ("parameter that is an alias", "inline int over(AA<A>) { return sizeof(AA<A>); }", asked!("template <class V> using AA = decltype(g<V>(0));"), "over(AA<A>())"),
+    ("alias that is an argument", "typedef TT<AA, A> U;", asked!("template <class V> using AA = decltype(g<V>(0)); template <template <class> class T, class V> using TT = T<V>;"), "sizeof(U)"),
+    ("member alias", "typedef HM::MA<A> U;", asked!("struct HM { int f() { return 0; } template <class V> using MA = decltype(g<V>(0)); };"), "sizeof(U)"),
+    ("alias of a using-declaration", "namespace k { using q::AA; } typedef k::AA<A> U;", asked!("namespace q { template <class V> using AA = decltype(g<V>(0)); }"), "sizeof(U)"),
+    ("default template argument", "typedef W<A> U;", asked!("template <class V, class R = decltype(g<V>(0))> struct W { R r; };"), "sizeof(U)"),
+    ("default argument of a member template", "typedef HW::W<A> U;", asked!("struct HW { template <class V, class R = decltype(g<V>(0))> struct W { R r; }; };"), "sizeof(U)"),
+    ("function template as an argument", "typedef F<ft<A>> U;", asked!("template <class V> decltype(g<V>(0)) ft(); template <char (*P)()> constexpr int k(int) { return 1; } template <long (*P)()> constexpr int k(int) { return 8; } template <int N> struct I { char c[N]; }; template <auto P> struct F { char c[sizeof(P())]; };"), "sizeof(U)"),
+    ("default argument", "int dn(int i = sizeof(g<A>(0)));", asked!(""), "(sizeof(g<A>(0)) + 0 * sizeof(dn()))"),
+    ("class object as a bound", "typedef char U[cv];", asked!("struct CV { constexpr operator int() const { return 1; }\ntemplate <class T, class U = S, int = sizeof(U)> requires (sizeof(T) == 8) constexpr operator T() const { return 8; } }; constexpr CV cv{};"), "sizeof(U)"),
+    ("exception specification", "typedef int (*U)() noexcept(sizeof(g<A>(0)) == 1);", asked!(""), "(noexcept(U()()) ? 1 : 8)"),
+    ("constrained parameter", "inline int ca(Big auto) { return 1; } typedef AA<A> U;", asked!("template <class V> concept Big = sizeof(V) > 2; template <class V> using AA = decltype(g<V>(0));"), "sizeof(U)"),
+    ("sizeof in a bound", "typedef char U[sizeof(g<A>(0))];", asked!(""), "sizeof(U)"),
+    ("call in a bound", "typedef char U[(int)g<A>(0)];", asked!(""), "sizeof(U)"),
+    ("call in a template argument", "typedef I<g<A>(0)> U;", asked!("template <int N> struct I { char c[N]; };"), "sizeof(U)"),
+    ("__typeof__", "typedef __typeof__(g<A>(0)) U;", asked!(""), "sizeof(U)"),
+    ("__decltype", "typedef __decltype(g<A>(0)) U;", asked!(""), "sizeof(U)"),
+    ("__alignof__", "typedef char U[__alignof__(decltype(g<A>(0)))];", asked!(""), "sizeof(U)"),
+    ("alignof of an alias", "typedef char U[alignof(AA<A>)];", asked!("template <class V> using AA = decltype(g<V>(0));"), "sizeof(U)"),
+    ("__builtin_constant_p", "typedef char U[__builtin_constant_p(sizeof(g<A>(0)) == 8 ? 1 : *(int *)0) ? 8 : 1];", asked!(""), "(sizeof(g<A>(0)) + 0 * sizeof(U))"),
+    ("__is_same", "typedef I<__is_same(AA<A>, long)> U;", asked!("template <class V> using AA = decltype(g<V>(0)); template <bool B> struct I { char c[1]; }; template <> struct I<true> { char c[8]; };"), "sizeof(U)"),
+    ("__underlying_type", "typedef __underlying_type(E<AA<A>>::T) U;", asked!("template <class V> using AA = decltype(g<V>(0)); template <class X> struct E { enum T : X {}; };"), "sizeof(U)"),
+    ("__datasizeof", "typedef char U[__datasizeof(g<A>(0))];", asked!(""), "sizeof(U)"),
+    ("noexcept of a function", "inline int ne() noexcept(sizeof(g<A>(0)) == 1);", asked!(""), "(sizeof(g<A>(0)) + 0 * sizeof(ne()))"),
+    ("alignas", "struct alignas(sizeof(g<A>(0))) Al; typedef decltype(g<A>(0)) U;", asked!(""), "sizeof(U)"),
+    ("requires", "typedef I<requires { typename AA<A>; requires sizeof(AA<A>) == 8; }> U;", asked!("template <class V> using AA = decltype(g<V>(0)); template <bool B> struct I { char c[1]; }; template <> struct I<true> { char c[8]; };"), "sizeof(U)"),
+    ("function of an explicit specialization", "template <> inline int s<A>(AA<A>) { return sizeof(AA<A>); }", asked!("template <class V> using AA = decltype(g<V>(0)); template <class V> int s(char); template <class V> int s(long);"), "s<A>(AA<A>())"),
+];
+
+/// What the programs above use of the library.
+const STD: &str = "
+namespace std {
+class type_info { public: virtual ~type_info(); };
+template <class E> class initializer_list { const E *b; decltype(sizeof 0) n; };
+template <class T> struct tuple_size;
+template <int I, class T> struct tuple_element;
+}
+struct B {};
+template <> struct std::tuple_size<B> { static constexpr int value = 1; };
+template <> struct std::tuple_element<0, B> { using type = int; };
+";
+
 #[test]
 fn internal() {
     runs("internal", INTERNAL);
+}
+
+#[test]
+fn a_declaration_that_asks() {
+    let programs: Vec<Program> = ASKS
+        .iter()
+        .map(|&(what, header, (module, importer), e)| {
+            (what, header, module, importer, e, e, "1 8")
+        })
+        .collect();
+    runs("asks", &programs);
+}
+
+#[test]
+fn names_that_differ() {
+    runs("mean", NAMES_THAT_DIFFER);
+}
+
+#[test]
+fn names_without_a_token() {
+    runs("token", NAMES_WITHOUT_A_TOKEN);
 }
 
 #[test]
@@ -868,6 +1221,61 @@ fn a_header_unit_and_an_earlier_constant() {
         );
         let (code, err) = kiln(&dir, &["-fmodule-file=h.pcm", "-fsyntax-only", "u.cpp"]);
         assert_eq!(code, Some(0), "{value}:\n{err}");
+    }
+}
+
+/// A text with a header unit's tokens, whose class `S` is complete in one of
+/// the two only: what has internal linkage, and an overload, is the
+/// importer's own, whichever comes first. The unit's own answers stay.
+#[test]
+fn a_header_unit_and_its_text() {
+    let dir = scratch("module-text-differs-header-text");
+    let write = |file: &str, text: &str| std::fs::write(dir.join(file), text).unwrap();
+    write(
+        "g.h",
+        "#pragma once\ntemplate <class V> constexpr char g(...) { return 1; }\n\
+         template <class V, int = sizeof(V)> constexpr long g(int) { return 8; }\n\
+         template <class V> using AA = decltype(g<V>(0));\n",
+    );
+    write(
+        "h.h",
+        "const int n = sizeof(g<A>(0));\nstatic int f() { return sizeof(g<A>(0)); }\n\
+         inline int over(AA<A>) { return sizeof(AA<A>); }\nstatic int same() { return 3; }\n",
+    );
+    let sum = "n + 10 * f() + 100 * over(AA<A>()) + 1000 * same()";
+    write(
+        "u.h",
+        &format!(
+            "struct S; typedef S A;\n#include \"g.h\"\n#include \"h.h\"\n\
+             inline int of_unit() {{ return {sum}; }}\n"
+        ),
+    );
+    let main = format!(
+        "extern \"C\" int printf(const char *, ...);\n\
+         int main() {{ printf(\"%d %d\\n\", of_unit(), {sum}); }}\n"
+    );
+    let text = "struct S { int i; }; typedef S A;\n#include \"g.h\"\n#include \"h.h\"\n";
+    write("after.cpp", &format!("import \"u.h\";\n{text}{main}"));
+    write("before.cpp", &format!("{text}import \"u.h\";\n{main}"));
+    for level in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for kind in ["-fkiln-bmi-kind=1", "-fkiln-bmi-kind=2"] {
+            let run = |args: &[&str]| {
+                let o = Command::new(Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++"))
+                    .args(["-std=c++20", "-w", level, kind])
+                    .args(args)
+                    .current_dir(&dir)
+                    .output()
+                    .unwrap();
+                assert!(o.status.success(), "{args:?}:\n{}", String::from_utf8_lossy(&o.stderr));
+            };
+            run(&["-xc++-user-header", "--precompile", "u.h", "-o", "u.pcm"]);
+            for file in ["after.cpp", "before.cpp"] {
+                run(&["-fmodule-file=u.pcm", file, "-o", "program"]);
+                let o = Command::new(dir.join("program")).output().unwrap();
+                let got = String::from_utf8_lossy(&o.stdout).into_owned();
+                assert_eq!(got, "3111 3888\n", "{level} {kind} {file}");
+            }
+        }
     }
 }
 

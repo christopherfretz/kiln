@@ -387,7 +387,8 @@ re-includes them all). Since there is no deserialiser to merge
 definitions, the parser deduplicates by source position.
 
 Each namespace-scope declaration parsed while modules are active records
-`(start key, end key, token count, token hash, scope, DeclId range, unit)`,
+`(start key, end key, token count, token hash, names hash, scope, DeclId range,
+unit)`,
 where a key is the (file, offset) of a token's expansion location and of
 its spelling location, the hash is a 64-bit one of the kind and the
 spelling of each token after macro expansion, in order, and the scope is
@@ -400,6 +401,8 @@ entities (WP-5893, `Parser::module_recorded`, `Sema::module_text_shared`):
 - the tokens (their hash) and the scope are the same: one text included in
   `namespace q` of the module and in `namespace w` here declares the names
   of two namespaces; and
+- both units see the same under the names among the tokens ("What the names
+  mean" below); and
 - everything recorded is attached to the module that a declaration here
   is attached to ([module.unit]/7: the global module, or in a module
   unit's purview and outside a linkage specification that module). A
@@ -425,16 +428,14 @@ is the recorded entity ("Merging by entity" below) or another one. So a
 namespace block that holds one internal declaration is entered, and its
 other declarations are skipped one by one.
 
-Between a header unit and its importer the linkage does not matter: equal
-text is one declaration. (An inline function of the header that means
-another internal entity by it in each unit is ill-formed, no diagnostic
-required.) What a snapshot prefix declares is recorded in the
+What a snapshot prefix declares is recorded in the
 snapshot with the same fields (`PrefixKey`).
 
 After `import "h.h";` the header unit's declarations are all visible, so
-a definition with other tokens is a redefinition, as in clang 22; with the
+a definition with other tokens is a redefinition, as in clang 22. With the
 same tokens it is accepted, where clang 22 rejects a function or a
-variable.
+variable: the header may be included and imported. One with internal linkage
+is then the importer's own.
 
 A limit, an error on a valid program: a declaration image (§11.11) holds no
 tokens, so a text that the importer shares with the module's own
@@ -443,12 +444,89 @@ is a redefinition.
 
 An internal declaration of a header unit gives way in every lookup to one of
 its kind and name (a function: and type) that the importer has of its own
-(`Sema::module_header_twin`); it can have one only from before the import.
+(`Sema::module_header_twin`): from before the import, or by writing the
+unit's text again after it.
 
-Not on that list: a declaration of the global module with external linkage
-whose tokens are the same in two units, but where a name, or a pragma
-before it, means something else, is one entity with two different
-definitions, ill-formed with no diagnostic required ([basic.def.odr]/15).
+**What the names mean** (`Sema::module_names_seen`). `typedef T U;` declares
+another type in each unit if `T` does, and `int f(T)` another function. So
+each unit hashes, when it records a declaration, what it sees under the names
+of its text, and an importer that comes to the same text does so too; only
+equal hashes let it skip the text. Under a name count all declarations at
+namespace scope, in any namespace, that stand before the text and are visible
+to the unit, each with:
+
+- its entity; a typedef-name: its type; a namespace alias: the namespace; a
+  using-declaration: what it names;
+- the type of a variable or a function, whether it is defined (a class:
+  complete), and the default argument of each of its parameters or template
+  parameters;
+- explicit and partial specializations and deduction guides, under the name
+  of their template;
+- if a using-directive nominates the namespace of one of them: every
+  using-directive the unit sees.
+
+The hash is also over the state that a declaration takes from around it:
+`#pragma pack`, `ms_struct`, the floating-point pragmas, `optimize`, the
+visibility, and whether it is exported. Under `#pragma clang attribute` or
+`#pragma clang section`, or while a `#pragma weak` or `redefine_extname`
+waits for its declaration, every text is parsed.
+
+What the names of a body (the outermost braces of a function, a class or an
+enumeration), of an initializer, of a base clause and of what a constructor
+initializes mean does not count: they are part of the one definition of an
+entity, and two definitions whose names mean something else are ill-formed,
+no diagnostic required ([basic.def.odr]). The same holds for the members of a
+class: the class is compared, not what is in it. A declaration with internal
+linkage is never skipped, so its body and its initializer are each unit's own.
+
+**A declaration that asks** is parsed (`NameScan`, `Sema::name_asks`). The
+names do not tell everything. In
+
+    typedef decltype(g<S>(0)) U;
+
+both units may find the same `g` and the same `S`, and yet choose another
+overload: `S` may be complete in one unit only, and so may a class that is
+reached through a typedef or a member; an operator, a conversion or a
+`constexpr` function called there may be one that only one unit sees. So a
+declaration asks if it has one of these outside the parts named above:
+
+- `decltype` (not `decltype(auto)`), `sizeof`, `alignof`, `alignas`,
+  `typeid`, `requires`, `concept`, `explicit`, `static_assert`, a cast, `new`
+  and `delete`, `noexcept` with an operand other than `true` and `false`, `__typeof__`, `__underlying_type`, a type trait, every
+  `__builtin_` name, a literal with a suffix, a lambda, braces, a structured
+  binding;
+- where an expression may stand (in `[]`, in `<>`, in a default argument): a
+  call, a cast, a grouped expression, an operator, or a variable of class type;
+- an explicit instantiation or an explicit specialization of a function or a
+  variable: of which template is found by deduction;
+- the name of a template that asks. The form then is not in the text itself:
+  with `template <class V> using AA = decltype(g<V>(0));`, `typedef AA<S> U;`
+  asks. That is an alias template, or a class template (its default
+  arguments), whose declaration asks, wherever it is named; another template
+  that asks where it is named in a template argument; and a template with a
+  parameter of class type. The rule is transitive.
+
+Which templates ask is kept by name and not by scope, for the whole
+translation unit, and is not stored: a template that asks is parsed in every
+unit, so it is known where its name can be met. Units that come as
+declaration images are not read as text; once there is one, nothing is
+skipped.
+
+The scan knows tokens only, and errs to the side of parsing: a keyword, a
+punctuator or a nesting that it does not know asks. A new language form
+therefore needs no entry here, but may get one if it is found not to ask.
+
+What does *not* ask, though the answer could differ: the member of a
+specialization (`X<S>::value`, `X<S>::type`), and the instance of a variable
+template. If they had two meanings the specialization would, which is
+ill-formed, no diagnostic required ([temp.point]); so is a constraint whose
+satisfaction differs ([temp.constr.atomic]). An explicit or partial
+specialization that only one unit declares, and that the other would have
+used, is ill-formed in the same way ([temp.expl.spec],
+[temp.spec.partial.general]).
+
+Of a header unit everything is visible, also what it declares after the text;
+that is not counted when a text is compared with one of its declarations.
 
 Two consequences. A constant that a module file carries (§11.11) is known by
 its place, so none is used in a text that is parsed again

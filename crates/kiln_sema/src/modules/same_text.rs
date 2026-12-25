@@ -35,18 +35,15 @@ impl Sema<'_, '_> {
     /// written here in the same scope, declares the same entities here:
     /// none has internal linkage, and each belongs to one module, there and
     /// here ([basic.link], [basic.def.odr]/15). What has no entity (a
-    /// `static_assert`, an `asm`) has its effect in each unit. A header
-    /// unit and its text are taken for one whatever the linkage.
+    /// `static_assert`, an `asm`) has its effect in each unit.
     pub fn module_text_shared(&self, lo: u32, hi: u32) -> bool {
         let module = self.module_current_attachment();
-        let shared = self.module_is_header(self.module_current_unit())
-            || lo < hi && self.module_is_header(self.ast.modules.owner(DeclId::new(lo)).unit);
-        (lo..hi).map(DeclId::new).all(|d| self.text_decl_shared(d, module, shared))
+        (lo..hi).map(DeclId::new).all(|d| self.text_decl_shared(d, module))
     }
 
     /// [`Self::module_text_shared`] for one declaration, of `module` if it is
-    /// attached to one; `any`: whatever its linkage.
-    fn text_decl_shared(&self, d: DeclId, module: Option<&str>, any: bool) -> bool {
+    /// attached to one.
+    fn text_decl_shared(&self, d: DeclId, module: Option<&str>) -> bool {
         let ast = &self.ast;
         let n = ast.decls.get(d);
         let k = n.kind();
@@ -62,12 +59,12 @@ impl Sema<'_, '_> {
             return true;
         }
         if matches!(k, DeclKind::StaticAssert | DeclKind::FileScopeAsm) {
-            return any;
+            return false;
         }
         if ast.module_attachment(d) != module {
             return false;
         }
-        any || match k {
+        match k {
             DeclKind::Typedef | DeclKind::TypeAlias => {
                 n.ty().is_none_or(|t| ast.type_linkage(t) != Linkage::Internal)
             }
@@ -83,6 +80,20 @@ impl Sema<'_, '_> {
     /// unit's at the same place; `None`: not known to have.
     pub fn module_text_differs(&mut self, at: Option<Loc>) {
         self.modules.text_differs = at;
+    }
+
+    /// Notes that the declaration parsed now writes `lo..hi` of another
+    /// unit again, with the same tokens: a definition among them that it
+    /// declares too is one entity's, also where it is visible.
+    pub fn module_text_again(&mut self, of: Option<(u32, u32)>) {
+        self.modules.text_again = of.map(|(lo, hi)| (DeclId::new(lo), DeclId::new(hi)));
+    }
+
+    /// Whether `d` is one of them, of the module that a declaration made now
+    /// is of.
+    pub(super) fn text_again(&self, d: DeclId) -> bool {
+        self.modules.text_again.is_some_and(|(lo, hi)| lo <= d && d < hi)
+            && !self.module_attached_elsewhere(d)
     }
 
     /// The definition made now, of the main file after an import, is merged

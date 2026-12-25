@@ -19,6 +19,7 @@
 
 use std::collections::VecDeque;
 
+use kiln_ast::names::DeclName;
 use kiln_ast::ns_lookup::{NsTokenAction, NsTokenRewrites};
 use kiln_diag::DiagEngine;
 use kiln_lex::{LexOptions, Punct, TokFlags, TokKind, Token};
@@ -27,9 +28,10 @@ use kiln_source::fx::FxHashMap;
 use kiln_source::symbol::Symbol;
 use kiln_source::{FileId, Loc, Span};
 
-use crate::keywords::ALTERNATIVE_TOKENS;
+use crate::keywords::{ALTERNATIVE_TOKENS, Keywords};
 use crate::pragma::{PragmaCx, classify};
 use crate::same_text::{TextLog, TextMark};
+use crate::text_names::NameEnv;
 use crate::token_table::TokenRow;
 
 /// A preprocessor event the parser acts on when it reaches the token
@@ -416,6 +418,11 @@ impl std::fmt::Debug for TokenSource<'_, '_> {
     }
 }
 
+/// What the names of the text read from `pp` are read with.
+fn name_env<'e>(pp: &'e Preprocessor<'_, '_>, kw: &'e Keywords) -> NameEnv<'e> {
+    NameEnv { kw, syms: pp.interner(), sm: pp.source_manager(), std: pp.lex_options().std }
+}
+
 impl<'a, 'sm> TokenSource<'a, 'sm> {
     /// A source reading `pp` (whose main file is entered), whose
     /// diagnostics go to `diags`.
@@ -622,7 +629,7 @@ impl<'a, 'sm> TokenSource<'a, 'sm> {
 
     /// Drops the tokens before `pos - KEEP_BEHIND` (the parser is at
     /// `pos` and never rewinds).
-    pub fn release(&mut self, pos: usize) {
+    pub(crate) fn release(&mut self, pos: usize, kw: &Keywords) {
         if self.keep_all {
             return;
         }
@@ -630,7 +637,7 @@ impl<'a, 'sm> TokenSource<'a, 'sm> {
         let n = keep_from.saturating_sub(self.base);
         if n >= RELEASE_BATCH && n < self.toks.len() {
             if let Some(log) = &mut self.text {
-                log.advance(keep_from, self.base, &self.toks, self.pp.source_manager());
+                log.advance(keep_from, self.base, &self.toks, name_env(&self.pp, kw));
             }
             self.toks.drain(..n);
             self.base += n;
@@ -638,12 +645,32 @@ impl<'a, 'sm> TokenSource<'a, 'sm> {
     }
 
     /// The tokens before `pos`, hashed (from the first call on).
-    pub(crate) fn text_mark(&mut self, pos: usize) -> TextMark {
+    pub(crate) fn text_mark(&mut self, pos: usize, kw: &Keywords) -> TextMark {
+        let env = name_env(&self.pp, kw);
         let log = self.text.get_or_insert_with(|| Box::new(TextLog::at(pos)));
         if log.before(pos) {
-            log.advance(pos, self.base, &self.toks, self.pp.source_manager());
+            log.advance(pos, self.base, &self.toks, env);
         }
         log.mark()
+    }
+
+    /// The names between `m` and the last token hashed.
+    pub(crate) fn text_names(&self, m: TextMark) -> Vec<(DeclName, bool)> {
+        self.text.as_ref().map_or_else(Vec::new, |log| log.names_since(m))
+    }
+
+    /// The names from the last mark on are asked for later
+    /// ([`Self::text_names`]), until as many [`Self::text_close`].
+    pub(crate) fn text_open(&mut self) {
+        if let Some(log) = &mut self.text {
+            log.open += 1;
+        }
+    }
+
+    pub(crate) fn text_close(&mut self) {
+        if let Some(log) = &mut self.text {
+            log.open -= 1;
+        }
     }
 
     /// The hash of the tokens `a..b`, which are in the window.
@@ -651,11 +678,19 @@ impl<'a, 'sm> TokenSource<'a, 'sm> {
         Some(crate::same_text::text_of(self.window(a, b)?, self.pp.source_manager()))
     }
 
+    /// The names of the declaration `a..b`, which is in the window.
+    pub(crate) fn names_ahead(&mut self, a: usize, b: usize, kw: &Keywords) -> Vec<(DeclName, bool)> {
+        let Some(mut log) = self.text.take() else { return vec![(DeclName::EMPTY, false)] };
+        let names = log.names_of(self.window(a, b).unwrap_or_default(), name_env(&self.pp, kw));
+        self.text = Some(log);
+        names
+    }
+
     /// The parser is to pass from the last token hashed to `to`, over the
-    /// tokens whose hash is `text`.
-    pub(crate) fn text_pass(&mut self, to: usize, text: u64) {
+    /// tokens whose hash is `text` and whose names are `names`.
+    pub(crate) fn text_pass(&mut self, to: usize, text: u64, names: &[(DeclName, bool)]) {
         if let Some(log) = &mut self.text {
-            log.pass(to, text);
+            log.pass(to, text, names);
         }
     }
 
