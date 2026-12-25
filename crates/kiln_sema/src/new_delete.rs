@@ -2816,7 +2816,7 @@ impl Sema<'_, '_> {
         let unevaluated = std::mem::replace(&mut self.unevaluated, 0);
         if constants {
             self.for_constants(|s| {
-                s.mark_omitted_in(root, false, Some(p), place, OmittedMarks::Constants)
+                s.mark_omitted_in(root, false, Some(p), place, OmittedMarks::Constants);
             });
         } else {
             // The use is no part of an initializer whose uses are deferred.
@@ -2842,7 +2842,7 @@ impl Sema<'_, '_> {
         };
         if let Some(filler) = filler.filter(|_| self.leaves_marks_to_use()) {
             self.for_constants(|s| {
-                s.mark_omitted_in(filler, true, None, None, OmittedMarks::Constants)
+                s.mark_omitted_in(filler, true, None, None, OmittedMarks::Constants);
             });
         }
     }
