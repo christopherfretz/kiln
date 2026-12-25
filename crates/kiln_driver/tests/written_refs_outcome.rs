@@ -5273,6 +5273,7 @@ static_assert(sizeof(two<S>(0)) == 1 && sizeof(three<S>(0)) == 1);
 /// must name the `S::N` that the lookup searched and the name that failed in it
 /// (WP-6274). No row says something else about the same name.
 #[test]
+#[allow(clippy::too_many_lines, reason = "pins four constraints and a return type by one reader")]
 fn keys_name_the_class_scope_where_a_destructor_name_lookup_fails() {
     let unit = |members: &str, ret: usize| {
         format!(
