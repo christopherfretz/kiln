@@ -30627,6 +30627,14 @@ This section is the promise kiln makes, and where it makes none.
   ([dcl.init.list]/3.9, /3.10): without them `{{x}}` would be `{x}`, and
   `{x}` the expression `x`. `Ast::end_loc` and the extents do not use its
   end; no instantiated tree and no tree outside a template has one.
+  A reference bound to a temporary made from a scalar's list has no mark:
+  its `InitListExpr` holds `x` for `{x}` and for `{{x}}`. The
+  instantiation tells them apart by the binding (`reference_list` in
+  `templ/subst/exprs.rs`): were `x` reference-related to the referee
+  (`Sema::ref_relation`, similar types included), `{x}` would have bound
+  to `x`, so the temporary was written `{{x}}` and gets its inner braces
+  back. A variable, an aggregate's element and a `return` ask it (WP-6441,
+  WP-6583; `dcl.init.list/template-reference-list-members-run.cpp`).
 - **Substituted template arguments**: a `SubstNonTypeTemplateParmExpr`
   (the value of a non-type template argument in an instantiated
   member's initializer) is the one token of the parameter's name it

@@ -414,8 +414,10 @@ impl Substituter<'_, '_, '_> {
                 // analyzed pattern holds it (a list-initializing
                 // construction, WP-067b; a `std::initializer_list` over its
                 // backing array).
-                if let Some(b) = v.and_then(|v| self.braced_source(v)) {
-                    let l = self.braced_list(b)?;
+                if let Some(v) = v
+                    && let Some(b) = self.braced_source(v)
+                {
+                    let l = self.operand_list(v, b)?;
                     return Ok(self.sema.act_on_return_list(&l, loc));
                 }
                 let v = self.opt_expr(v.map(|v| self.without_cleanups(v)))?;

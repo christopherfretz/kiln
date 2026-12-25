@@ -786,6 +786,16 @@ impl Substituter<'_, '_, '_> {
         self.init_list(b)
     }
 
+    /// The braced-init-list the operand `x` was initialized from, `b` its
+    /// [`Self::braced_source`]: for a reference bound to a temporary, with
+    /// the braces its scalar's list does not keep ([`Self::reference_list`]).
+    pub(crate) fn operand_list(&mut self, x: ExprId, b: ExprId) -> SubstResult<InitList> {
+        if self.sema.ast.exprs.get(b).kind() == ExprKind::InitListExpr && self.materialized(x) {
+            return self.reference_list(x, b);
+        }
+        self.braced_list(b)
+    }
+
     /// A parenthesized aggregate initialization `T(a, b)` ([dcl.init.general]
     /// /16.6.2.2, P0960) as an operand: formed again as the explicit type
     /// conversion of `ty` from the substituted explicit initializers
@@ -5648,7 +5658,7 @@ impl Substituter<'_, '_, '_> {
         // into a list-initializing construction (`S a[2] = {{x, 1}}`,
         // [dcl.init.aggr]/4.2 with [dcl.init.list]/3.7): the list again.
         let value = match self.braced_source(x) {
-            Some(b) => InitValue::List(self.braced_list(b)?),
+            Some(b) => InitValue::List(self.operand_list(x, b)?),
             None => InitValue::Expr(self.expr(x)?),
         };
         Ok(InitItem { designator, value })
@@ -6135,7 +6145,7 @@ impl Substituter<'_, '_, '_> {
         // (`const long &r = {i};`, `const A &r{i, 2};`): the reference is
         // initialized from the list again ([dcl.init.list]/3.10).
         if pk == ExprKind::InitListExpr && self.materialized(init) {
-            return Ok(Some(Initializer::List(self.reference_list(peeled)?)));
+            return Ok(Some(Initializer::List(self.reference_list(init, peeled)?)));
         }
         // A list whose elements bind temporaries is under its
         // full-expression (`T a[] = {{1}}` with `T(const int&)`).
@@ -6206,12 +6216,13 @@ impl Substituter<'_, '_, '_> {
         ex.get(init).kind() == ExprKind::MaterializeTemporaryExpr
     }
 
-    /// The written list of a reference whose pattern has a temporary made
-    /// from the list `peeled`. `const int &r = {{i}};` gets the braces back
-    /// that its `InitListExpr` does not keep ([`Self::binds_element`]).
-    fn reference_list(&mut self, peeled: ExprId) -> SubstResult<InitList> {
+    /// The written list of a reference whose pattern has the temporary
+    /// `init` made from the list `peeled`. `const int &r = {{i}};` gets the
+    /// braces back that its `InitListExpr` does not keep
+    /// ([`Self::binds_element`]).
+    fn reference_list(&mut self, init: ExprId, peeled: ExprId) -> SubstResult<InitList> {
         let l = self.init_list(peeled)?;
-        if !self.binds_element(peeled) {
+        if !self.binds_element(self.sema.ety(init), peeled) {
             return Ok(l);
         }
         let (lbrace, rbrace) = (l.lbrace, l.rbrace);
@@ -6219,12 +6230,13 @@ impl Substituter<'_, '_, '_> {
         Ok(InitList { items: vec![InitItem { designator: Vec::new(), value }], lbrace, rbrace })
     }
 
-    /// Whether a reference initialized from `{x}`, `x` the element of the
-    /// scalar's list `list`, binds to `x` itself ([dcl.init.list]/3.9). A
-    /// pattern whose reference has a temporary made from such a list was
-    /// written with more braces (`const int &r = {{i}};`), which a scalar's
-    /// `InitListExpr` does not keep.
-    fn binds_element(&self, list: ExprId) -> bool {
+    /// Whether a reference to `referee` initialized from `{x}`, `x` the
+    /// element of the scalar's list `list`, is initialized from `x` itself
+    /// ([dcl.init.list]/3.9): reference-related types, similar ones included
+    /// (`const int *const &r = {{q}};` with `int *q`; WP-6583). A pattern
+    /// whose reference has a temporary made from such a list was written
+    /// with more braces, which a scalar's `InitListExpr` does not keep.
+    fn binds_element(&mut self, referee: QualType, list: ExprId) -> bool {
         let ex = &self.sema.ast.exprs;
         let &[x] = self.sema.ast.lists.get(ex.init_list_inits(list)) else { return false };
         let mut x = ExprId::new(x);
@@ -6233,11 +6245,11 @@ impl Substituter<'_, '_, '_> {
         {
             x = ex.operand(x);
         }
-        let ty = ex.get(list).ty();
-        self.sema.is_scalar(ty)
-            && self.sema.ast.types.same_unqualified(ty, ex.get(x).ty())
-            && ex.get(x).value_category().is_glvalue()
+        let n = *ex.get(x);
+        self.sema.is_scalar(referee)
+            && n.value_category().is_glvalue()
             && crate::conv::source_bit_field(self.sema, x).is_none()
+            && self.sema.ref_relation(referee, n.ty(), n.loc()).related
     }
 
     /// `src`, or `peeled` (its written operand) when `src` is a temporary
