@@ -34,6 +34,7 @@ pub use dump::{
 };
 pub use layout::{
     LayoutCache, Layouter, MAX_SUBOBJECTS, TypeLayout, array_layout, ensure_layout,
+    member_type_size,
     padding::{MAX_PADDING_MASK_BYTES, padding_mask},
     record_layout, subobjects, type_size_align,
 };

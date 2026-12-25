@@ -740,8 +740,8 @@ int main() {
             ok(&d, &[std, "-x", header, "h.h", "-o", "h.pch"]);
             let path = d.join("h.pch");
             let pch = std::fs::read(&path).unwrap();
-            // Policy 1 ignored an attribute on a middle redeclaration of an
-            // enumeration in `alignof` (WP-6345).
+            // Policy 1 rounded up the size of an array of an enumeration
+            // aligned later in `offsetof` (WP-6345).
             let layouts = "array and atomic type layouts";
             let old = with_identity_component(&pch, layouts, None);
             let earlier = with_identity_component(&pch, layouts, Some("1"));

@@ -535,6 +535,13 @@ pub fn type_size_align(ast: &Ast, q: QualType, target: &Target) -> TypeLayout {
     Layouter::new(ast, target).type_layout(q)
 }
 
+/// The size in bytes that `q` takes as the type of a class member: that of
+/// [`type_size_align`], except for an array of an enumeration that was given a
+/// larger alignment after the array type was written (`Layouter::member_info`).
+pub fn member_type_size(ast: &Ast, q: QualType, target: &Target) -> u64 {
+    Layouter::new(ast, target).member_info(q).width / 8
+}
+
 /// The largest alignment, in bits, that `alignas` /
 /// `__attribute__((aligned))` requests for declaration `d` on any of its
 /// declarations (clang `Decl::getMaxAlignment`); 0 if none.

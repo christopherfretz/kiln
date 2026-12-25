@@ -3,8 +3,8 @@
 // raises the alignment to 8. Known difference from clang and GCC (WP-6246),
 // pinned as it is: the array takes a multiple of the alignment as a member, so
 // `S` has 16 bytes, not 4, and `t` is at 8, not 3. Constants (the first two of
-// a line where there are four) and emitted code agree. The classes have padding,
-// so they have no unique object representations (WP-6345).
+// a line where there are four) and emitted code agree. The trait is 1, as in clang,
+// for a class of such arrays only; for `S` it is 0, clang 1 (WP-6246).
 //@ std: c++20
 //@ skip(clang): S 4 3 4 3: the array has the size it was written with
 //@ skip(gcc): ignores the attribute of the definition
@@ -17,8 +17,7 @@
 //@ stdout: Bits 16 16
 //@ stdout: U 8 8
 //@ stdout: Packed 9 9 8
-//@ stdout: Bound 16 16 8
-//@ stdout: unique 0 0
+//@ stdout: unique 0 1 1 0
 extern "C" int printf(const char *, ...);
 enum E : char;
 typedef E A[3];
@@ -29,8 +28,8 @@ struct Two { A a, b; };
 struct Base : S { char u; };
 struct Bits { E a[3]; unsigned char b : 3; };
 union U { E a[3]; char c; };
+union V { E a[3]; };
 struct __attribute__((packed)) Packed { E a[3]; char t; };
-template <int N> struct Bound { E a[N]; char t; };
 enum __attribute__((aligned(8))) E : char { X };
 #define OFF(T, m) (int)((char *)&((T *)buf)->m - buf)
 #define STEP(T) (int)((char *)((T *)buf + 1) - buf)
@@ -45,6 +44,6 @@ int main() {
   printf("Bits %d %d\n", (int)sizeof(Bits), STEP(Bits));
   printf("U %d %d\n", (int)sizeof(U), STEP(U));
   printf("Packed %d %d %d\n", (int)sizeof(Packed), STEP(Packed), OFF(Packed, t));
-  printf("Bound %d %d %d\n", (int)sizeof(Bound<3>), STEP(Bound<3>), OFF(Bound<3>, t));
-  printf("unique %d %d\n", __has_unique_object_representations(S), __has_unique_object_representations(Two));
+  printf("unique %d %d %d %d\n", __has_unique_object_representations(S), __has_unique_object_representations(Two),
+         __has_unique_object_representations(V), __has_unique_object_representations(U));
 }

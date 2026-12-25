@@ -879,33 +879,29 @@ int main() {
     }
 }
 
-/// [EXT] An `aligned` attribute on a redeclaration between the first
-/// declaration of an enumeration and its definition (WP-6345): the constant,
-/// the emitted value, the array bound, the template argument and the class
-/// layout agree from the text, a PCH, each kind of module file and the image
-/// alone.
+/// [EXT] An array of an enumeration that gets its `aligned` attribute later
+/// keeps its size (WP-6345): `offsetof`, a template argument made from it, the
+/// difference of two pointers, a variable array of arrays and the class layout
+/// agree from the text, a PCH, each kind of module file and the image alone.
 #[test]
-fn enumeration_attribute_on_a_middle_redeclaration_in_every_kind() {
+fn array_of_an_enumeration_aligned_later_in_every_kind() {
     use kiln_pp::bmi;
-    let d = scratch("aligned-middle-redeclaration");
+    let d = scratch("array-of-enumeration-aligned-later");
     let decls = r"X enum E : char;
-X enum __attribute__((aligned(4))) E : char;
-X enum E : char { A };
-X struct Holder { char c; E e; };
+X typedef E A[3];
+X struct M { A m[4]; };
+X enum __attribute__((aligned(8))) E : char { V };
 X template <int N> struct Value { static constexpr int value = N; };
-X constexpr int constant = alignof(E);
-X inline int emitted() { return alignof(E); }
-X inline int inside(E &e) { return alignof(decltype(e)); }
-X inline char bound[alignof(E)];
-X using Named = Value<alignof(E)>;
-X template <class T> int in_template() { return alignof(E) * sizeof(T); }
+X constexpr int constant = __builtin_offsetof(M, m[1]);
+X using Named = Value<__builtin_offsetof(M, m[2])>;
+X constexpr bool unique = __has_unique_object_representations(M);
+X inline int emitted(M &m) { return (char *)&m.m[1] - (char *)&m; }
+X inline int apart(A *p, int n) { A *q = p + n; return q - p; }
 ";
-    let user = r"static_assert(constant == 4 && Named::value == 4 && sizeof(bound) == 4);
-static_assert(alignof(E) == 4 && sizeof(Holder) == 8 && alignof(Holder) == 4);
-int main() {
-  E e = A;
-  return emitted() == 4 && inside(e) == 4 && constant == emitted() && in_template<int>() == 16 ? 0 : 1;
-}
+    let user = r"static_assert(constant == 3 && Named::value == 6 && unique);
+static_assert(sizeof(A) == 3 && sizeof(M) == 32 && __builtin_offsetof(M, m[1]) == 3);
+M m;
+int main() { return emitted(m) == 3 && apart(m.m, 2) == 2 ? 0 : 1; }
 ";
     let text = decls.replace("X ", "");
     std::fs::write(d.join("al.h"), &text).unwrap();
@@ -2377,7 +2373,7 @@ fn kind2_declaration_image_fallback() {
 /// version without definition-only routes (WP-5764), and 238, whose
 /// `sizeof` and `alignof` records are a word shorter and whose stored layouts
 /// of arrays and atomic types can be wrong (WP-5906), and 250, which has the
-/// layout of 251 and whose `alignof` of an enumeration can miss an attribute
+/// layout of 251 and whose `offsetof` can have rounded up the size of an array
 /// (WP-6345).
 #[test]
 fn kind2_older_image_replays_capsule() {

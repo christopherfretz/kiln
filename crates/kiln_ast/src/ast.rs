@@ -2237,15 +2237,6 @@ impl Ast {
         std::iter::successors(Some(self.latest(d)), move |&x| self.prev(x))
     }
 
-    /// Whether a declaration of enumeration `d` carries attributes. An
-    /// `aligned` one counts up to the definition, on an opaque redeclaration
-    /// before it too; one after the definition is found here, but does not
-    /// change the alignment, which the layout decides.
-    #[must_use]
-    pub fn enum_has_attrs(&self, d: DeclId) -> bool {
-        self.redecls_of(d).any(|x| self.decls.get(x).has(DeclFlags::HAS_ATTRS))
-    }
-
     /// The latest declaration in `d`'s redeclaration chain that is not an
     /// explicit-instantiation directive-only redeclaration (WP-4738, WP-4753).
     #[must_use]

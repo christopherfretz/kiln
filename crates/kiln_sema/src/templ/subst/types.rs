@@ -398,38 +398,12 @@ impl Substituter<'_, '_, '_> {
     }
 
     fn chunk(&mut self, base: QualType, chunk: Chunk, loc: Loc) -> SubstResult<QualType> {
-        self.chunk_of(base, Declarator::new(DeclaratorContext::TypeName, loc), chunk, loc)
-    }
-
-    /// [`Self::chunk`] as the only operator of the empty declarator `d`.
-    fn chunk_of(
-        &mut self,
-        base: QualType,
-        mut d: Declarator,
-        chunk: Chunk,
-        loc: Loc,
-    ) -> SubstResult<QualType> {
+        let mut d = Declarator::new(DeclaratorContext::TypeName, loc);
         d.site = crate::declspec::DeclSite::Subst;
         d.name = self.declarator_name;
         d.chunks.push(chunk);
         let t = self.sema.type_for_declarator_at(base, loc, &d);
         if self.sema.is_error_type(t) { Err(SubstFail) } else { Ok(t) }
-    }
-
-    /// The array of `size` elements of type `elem`, substituted from
-    /// `pattern`. The element is not checked again if it was where the array
-    /// is written ([`crate::Sema::array_element_was_checked`]).
-    fn array_chunk(
-        &mut self,
-        pattern: QualType,
-        elem: QualType,
-        size: ExprId,
-        at: Loc,
-        loc: Loc,
-    ) -> SubstResult<QualType> {
-        let mut d = Declarator::new(DeclaratorContext::TypeName, loc);
-        d.array_elem_checked = self.sema.array_element_was_checked(pattern);
-        self.chunk_of(elem, d, Chunk::Array { size: Some(size), loc: at }, loc)
     }
 
     /// The type a type declaration found by lookup names.
@@ -570,7 +544,7 @@ impl Substituter<'_, '_, '_> {
                 // instantiation; its value is the original's.
                 if let Some(s) = self.sema.ast.types.inst_bound(&a) {
                     let s = self.constant_operand(s)?;
-                    return self.array_chunk(a.elem, e, s, at, loc);
+                    return self.chunk(e, Chunk::Array { size: Some(s), loc: at }, loc);
                 }
                 // [temp.deduct]/11.1: the element checks of a bound
                 // written without an expression.
@@ -624,7 +598,7 @@ impl Substituter<'_, '_, '_> {
                 let e = self.ty(elem, loc)?;
                 let at = self.chunk_loc.take().unwrap_or(loc);
                 let s = self.expr(size)?;
-                self.array_chunk(elem, e, s, at, loc)
+                self.chunk(e, Chunk::Array { size: Some(s), loc: at }, loc)
             }
             TypeView::DependentSizedArray { elem, size } => {
                 // A canonical array's bound is profiled: its first
@@ -639,7 +613,7 @@ impl Substituter<'_, '_, '_> {
                 let e = self.ty(elem, loc)?;
                 let at = self.chunk_loc.take().unwrap_or(loc);
                 let s = self.constant_operand(s)?;
-                self.array_chunk(elem, e, s, at, loc)
+                self.chunk(e, Chunk::Array { size: Some(s), loc: at }, loc)
             }
             TypeView::Function(p) => {
                 match self.sema.ast.types.exc_spec(&p) {

@@ -1526,6 +1526,17 @@ impl Sema<'_, '_> {
         self.query_type_size_align(q).map(|(s, _)| s.saturating_mul(8))
     }
 
+    /// [`Sema::size_bits`] of the type of a class member, as the class layout
+    /// counts it. The padding of an array of an enumeration aligned later is
+    /// not seen: clang has none there, and the answer is clang's (WP-6246).
+    fn member_size_bits(&mut self, q: QualType) -> Option<u64> {
+        let bits = self.size_bits(q)?;
+        if !self.ast.types.is_array(q) {
+            return Some(bits);
+        }
+        Some(kiln_abi::member_type_size(&self.ast, q, &self.abi).saturating_mul(8))
+    }
+
     fn fields_of(&self, r: DeclId) -> Vec<DeclId> {
         let def = self.class_def(r);
         self.ast
@@ -1541,7 +1552,7 @@ impl Sema<'_, '_> {
         !fields.is_empty()
             && fields.iter().all(|&f| {
                 let ft = self.ast.decls.get(f).ty().unwrap_or(QualType::ERROR);
-                self.unique_reps(ft, tc) && self.size_bits(ft) == Some(us)
+                self.unique_reps(ft, tc) && self.member_size_bits(ft) == Some(us)
             })
     }
 
@@ -1595,7 +1606,7 @@ impl Sema<'_, '_> {
         if !tys.is_reference(ft) && !bit_int && !self.unique_reps(ft, tc) {
             return None;
         }
-        let size = self.size_bits(ft)?;
+        let size = self.member_size_bits(ft)?;
         if let Some(w) = self.ast.decls.field(f).and_then(|x| x.bit_width) {
             if self.ast.decls.get(f).name().is_empty() {
                 return Some(0);

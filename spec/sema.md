@@ -1899,45 +1899,24 @@ Redeclaration and linkage rules:
   template argument (its canonical type; clang's `BuildArrayType` checks
   it there too). The Oven's type model takes such an enumeration's
   alignment from `kiln_abi` (it read the underlying type's before, so
-  `alignof(E)` was 1 while the layout used 8; WP-1604). An attribute on any
-  declaration of the enumeration up to the definition counts
-  (`Ast::enum_has_attrs`), an opaque redeclaration between the first
-  declaration and the definition included (WP-6345). Known deviation
-  (WP-6404): until the `{` of the definition, and without one, the first
-  declaration's alignment holds, as in clang 19; clang 22 uses that of the
-  declaration a name refers to, the redeclaration's. Inside the braces the
-  attribute counts, but `alignof(E)` keeps the first declaration's alignment
-  there if a constant evaluated before the `{` met the type: `sizeof(E)`,
-  `sizeof` or `alignof` of a class with a member of type `E`, a constant object
-  of type `E`, a conversion to `E`, a `constexpr` pointer to `E`, a `constexpr`
-  function with a parameter of type `E`; `offsetof` of such a class does not
-  have this effect, nor a variable that is not a constant
-  (`dcl.enum/run-opaque-enumeration-redeclared-aligned-before-definition.cpp`).
+  `alignof(E)` was 1 while the layout used 8; WP-1604).
   The check of an element type is made where the array type is written, if the
-  type is complete and not dependent there. When a template is instantiated,
-  the check is made for an element it was not made for (a dependent type, or an
-  `aligned` typedef of a class that was incomplete). It is not made again for
-  an enumeration with a fixed underlying type, which is complete from its first
-  declaration on (`Sema::array_element_was_checked`): `E[N]` written after
-  `enum E : char;` stays valid after a definition with `aligned(8)`, and an
-  array of enumerations keeps the size of its elements (`E[2]` is 2 bytes) in
-  the emitted layout too. As a member of a class such an array still takes a
-  multiple of the alignment, unlike clang (WP-6246; `Layouter::member_info`),
-  so a class that holds one has padding and its
-  `__has_unique_object_representations` is false. No other array is concerned:
-  a member whose type is a typedef of an array with `aligned` takes the size of
-  the array (`dcl.align/typedef-aligned-array-member-layout-run.cpp`).
-  At level 19 an array of the enumeration formed after the definition is checked
-  against the raised alignment also when the enumeration was used before the
-  attribute; clang 19 keeps the alignment it was asked for first and accepts it
-  (`dcl.array/run-array-of-enumeration-used-before-redeclaration.cpp`).
-  Tests:
+  type is complete and not dependent there, and again when a template that names
+  the array is instantiated. Known deviation (WP-6641): the second check rejects
+  `E[N]` written after `enum E : char;` if the definition has `aligned(8)`; clang
+  accepts it (`dcl.array/array-of-enumeration-aligned-later-in-template{,-class}-errors.cpp`).
+  An array of enumerations written before the attribute keeps the size of its
+  elements (`E[2]` is 2 bytes), in the emitted layout too (WP-6345). As a member
+  of a class such an array still takes a multiple of the alignment, unlike clang
+  (WP-6246; `Layouter::member_info`). No other array is concerned: a member whose
+  type is a typedef of an array with `aligned` takes the size of the array
+  (`dcl.align/typedef-aligned-array-member-layout-run.cpp`). Tests:
   `dcl.array/over-aligned-enum{,-element-errors,-dependent-element-errors}.cpp`,
   `dcl.array/over-aligned-class-element-completed-later-errors.cpp`,
   `dcl.array/run-over-aligned-element-deduction.cpp`,
   `dcl.array/run-array-of-enumeration-aligned-later{,-class-layout}.cpp`,
-  `dcl.enum/{run-opaque-enumeration-aligned-redeclaration,opaque-enumeration-aligned-redeclaration-array}.cpp`,
-  `tests/c/dcl/{over-aligned-enum,aligned-enum-middle-redeclaration}.c`.
+  `dcl.array/run-array-of-enumeration-redeclared-in-template.cpp`,
+  `tests/c/dcl/over-aligned-enum.c`.
 - **Alignment of an enumeration declared before its definition** (WP-5906).
   An opaque enumeration (`enum E : char;`) has the alignment of its opaque
   declaration until its definition. If the definition has an `aligned`

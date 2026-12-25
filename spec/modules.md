@@ -2172,8 +2172,8 @@ Values nest at most 48 levels, like keys (an entry's value has no length cap).
   Version 26 also requires the layouts of arrays, atomic types and
   enumerations completed after their first use, and the alignment of an
   array of unknown bound (WP-5906, spec/oven.md).
-  Version 27 also requires the `aligned` attribute of every declaration of an
-  enumeration up to its definition (WP-6345, spec/sema.md §4.2).
+  Version 27 also requires the size of an array of enumerations written before
+  the enumeration was aligned, in `offsetof` (WP-6345, spec/sema.md §4.2).
   Capsule replay validates earlier sections and recomputes their constants
   from source. Only carried keys are written.
   Instantiation keys that no kept entry uses are dropped and the rest
@@ -6283,8 +6283,8 @@ refused top-level declaration in source order, "refused: <example>:
 
 **Versioning and the fingerprint.** Version 251 (WP-6345) has the layout of
 version 250; an older image can hold values and template arguments computed
-from the `alignof` of an enumeration without the attribute of a redeclaration
-before its definition. Version 250 (WP-5906) adds a word to the `sizeof` and
+from an `offsetof` that rounded up the size of an array of an enumeration
+aligned later. Version 250 (WP-5906) adds a word to the `sizeof` and
 `alignof` records of version 238, the second word of a
 `UnaryExprOrTypeTraitExpr`: the alignment an `alignof` keeps
 (`ExprArena::fixed_alignof`). An older image can hold values, class layouts and
