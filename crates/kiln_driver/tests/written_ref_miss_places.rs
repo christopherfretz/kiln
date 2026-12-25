@@ -349,8 +349,22 @@ fn places(tag: &str, header: &str, unit: &str, key: &str, level: &str) -> Vec<St
     assert!(ok, "{tag}: {err}");
     let _ = missing(&keys, tag);
     let of: Vec<&Key> = keys.iter().filter(|(k, _)| k.starts_with(key)).map(|x| x.1).collect();
-    assert_eq!(of.len(), 1, "{tag}: {key}: {keys:#?}");
-    of[0].at.iter().map(|(at, word)| format!("{at} {word}")).collect()
+    // A key with nothing to say has no line.
+    assert!(of.len() <= 1, "{tag}: {key}: {keys:#?}");
+    of.iter().flat_map(|k| &k.at).map(|(at, word)| format!("{at} {word}")).collect()
+}
+
+/// `unit` without its marks `%`, and the lines expected at them: the word of
+/// each mark is the next one of `words`.
+fn marked(unit: &str, words: &[&str]) -> (String, Vec<String>) {
+    let mut want = Vec::new();
+    for (i, line) in unit.lines().enumerate() {
+        for (n, (at, _)) in line.match_indices('%').enumerate() {
+            want.push(format!("{}:{} {}", i + 1, at + 1 - n, words[want.len()]));
+        }
+    }
+    assert_eq!(want.len(), words.len(), "{unit}");
+    (unit.replace('%', ""), want)
 }
 
 /// A place that cannot be printed, in another file or written by a macro,
@@ -365,59 +379,56 @@ template <class T, class U> inline constexpr bool conv_v = __is_convertible_to(T
 template <class T, class U> concept Into = __is_convertible_to(T, U);
 template <class T> inline constexpr int size_v = sizeof(K<int>) + sizeof(T);
 ";
-    let programs = [
+    let programs: [(&str, &str, &[&str]); 8] = [
         // The trait, or the value, is written by a macro.
-        ("macro-atom", "template <class T> concept C = @!CONV(T);", "miss-in-constraint"),
+        ("macro-atom", "template <class T> concept C = %!CONV(T);", &["miss-in-constraint"]),
         (
             "macro-requirement",
-            "template <class T> concept C = requires (T t) { t.v; requires @!CONV(T); };",
-            "miss-in-requirement",
+            "template <class T> concept C = %requires (T t) { t.v; requires %!CONV(T); };",
+            &["miss-in-constraint", "miss-in-requirement"],
         ),
         (
             "macro-value",
-            "template <class T> concept C = @(SIZE(int) + sizeof(T)) > 0;",
-            "miss-in-constraint",
+            "template <class T> concept C = %(SIZE(int) + sizeof(T)) > 0;",
+            &["miss-in-constraint"],
         ),
         (
             "macro-value-requirement",
-            "template <class T> concept C = requires (T t) { t.v; requires @(SIZE(int) + sizeof(T) > 0); };",
-            "miss-in-requirement",
+            "template <class T> concept C = requires (T t) { t.v; requires %(SIZE(int) + sizeof(T) > 0); };",
+            &["miss-in-requirement"],
         ),
-        // A place inside the requirement is enough for it.
+        // A place inside the requirement does not hide it.
         (
             "macro-value-beside-trait",
-            "template <class T> concept C = requires (T t) { t.v;
-  requires (@__is_convertible_to(T, const K<int> &) || SIZE(int) + sizeof(T) > 0); };",
-            "miss-in-trait",
+            "template <class T> concept C = %requires (T t) { t.v;
+  requires %(%__is_convertible_to(T, const K<int> &) || SIZE(int) + sizeof(T) > 0); };",
+            &["miss-in-constraint", "miss-in-requirement", "miss-in-trait"],
         ),
         // The trait, or the value, stands in the header.
         (
             "header-value",
-            "template <class T> concept C = sizeof(T) == 4 && @size_v<T> != 5;",
-            "miss-in-value",
+            "template <class T> concept C = sizeof(T) == 4 && %size_v<T> != 5;",
+            &["miss-in-value"],
         ),
         (
             "header-variable",
-            "template <class T> concept C = sizeof(T) == 4 && @!conv_v<T, const K<int> &>;",
-            "miss-in-constraint",
+            "template <class T> concept C = sizeof(T) == 4 && %!conv_v<T, const K<int> &>;",
+            &["miss-in-constraint"],
         ),
         (
             "header-concept",
-            "template <class T> concept C = requires (T t) { { @t } -> Into<const K<int> &>; };",
-            "miss-in-requirement",
+            "template <class T> concept C = %requires (T t) { { %t } -> Into<const K<int> &>; };",
+            &["miss-in-constraint", "miss-in-requirement"],
         ),
     ];
     for level in ["22", "19"] {
-        for (name, text, word) in programs {
+        for (name, text, words) in programs {
             let tag = format!("miss-hidden-{name}-{level}");
             let unit = format!(
                 "{COMMON}{macros}#include \"h.h\"\nstruct E {{ int v; }};\n{text}\nbool r = C<E>;\n"
             );
-            let mark = unit.find('@').unwrap();
-            let line = unit[..mark].matches('\n').count() + 1;
-            let column = mark - unit[..mark].rfind('\n').unwrap();
-            let got = places(&tag, header, &unit.replacen('@', "", 1), "sat:C@", level);
-            assert_eq!(got, [format!("{line}:{column} {word}")], "{tag}");
+            let (unit, want) = marked(&unit, words);
+            assert_eq!(places(&tag, header, &unit, "sat:C@", level), want, "{tag}");
         }
     }
 }
@@ -426,35 +437,30 @@ template <class T> inline constexpr int size_v = sizeof(K<int>) + sizeof(T);
 /// reads, does not hide the one in that text.
 #[test]
 fn a_place_in_another_template() {
-    let programs = [
+    let programs: [(&str, &str, &str, &[&str]); 2] = [
         (
             "constraint",
-            "template <class T, class U> inline constexpr bool conv_v = @__is_convertible_to(T, U);
-template <class T> concept C = sizeof(T) == 4 && @!conv_v<T, const K<int> &>;
+            "template <class T, class U> inline constexpr bool conv_v = %__is_convertible_to(T, U);
+template <class T> concept C = sizeof(T) == 4 && %!conv_v<T, const K<int> &>;
 bool r = C<E>;",
             "sat:C@",
-            ["miss-in-trait", "miss-in-constraint"],
+            &["miss-in-trait", "miss-in-constraint"],
         ),
         (
             "requirement",
-            "template <class T, class U> inline constexpr bool conv_v = @__is_convertible_to(T, U);
-template <class T> concept C = requires (T t) { t.v; requires @!conv_v<T, const K<int> &>; };
+            "template <class T, class U> inline constexpr bool conv_v = %__is_convertible_to(T, U);
+template <class T> concept C = %requires (T t) { t.v; requires %!conv_v<T, const K<int> &>; };
 bool r = C<E>;",
             "sat:C@",
-            ["miss-in-trait", "miss-in-requirement"],
+            &["miss-in-trait", "miss-in-constraint", "miss-in-requirement"],
         ),
     ];
     for level in ["22", "19"] {
         for (name, text, key, words) in programs {
             let tag = format!("miss-elsewhere-{name}-{level}");
             let unit = format!("{COMMON}struct E {{ int v; }};\n{text}\n");
-            let mut want = Vec::new();
-            for (i, line) in unit.lines().enumerate() {
-                if let Some(at) = line.find('@') {
-                    want.push(format!("{}:{} {}", i + 1, at + 1, words[want.len()]));
-                }
-            }
-            let got = places(&tag, "", &unit.replace('@', ""), key, level);
+            let (unit, want) = marked(&unit, words);
+            let got = places(&tag, "", &unit, key, level);
             assert_eq!(got, want, "{tag}");
         }
     }
@@ -511,8 +517,8 @@ S<E> s;";
 #[test]
 fn a_miss_at_the_start_hides_none() {
     let programs = [
-        ("trait", "@requires !__is_convertible_to(T, const K<int> &);", "miss-in-trait"),
-        ("call", "@hit(t);", "miss-in-requirement"),
+        ("trait", "requires %!%__is_convertible_to(T, const K<int> &);", "miss-in-trait"),
+        ("call", "%hit(t);", ""),
     ];
     for level in ["22", "19"] {
         for (name, text, word) in programs {
@@ -520,18 +526,192 @@ fn a_miss_at_the_start_hides_none() {
                 "{COMMON}struct E {{ int v; }};
 int hit(const K<int> &);
 int hit(E);
-template <class T> concept C = requires (T t) {{
+template <class T> concept C = %requires (T t) {{
   sizeof(K<int>) > 0;
-  {}
+  {text}
 }};
 bool r = C<E>;
-",
-                text.replacen('@', "", 1)
+"
             );
-            let line = unit.lines().position(|l| l.contains("sizeof(K<int>) >")).unwrap() + 2;
-            let column = if name == "trait" { 13 } else { 3 };
+            let words = ["miss-in-constraint", "miss-in-requirement", word];
+            let words = if word.is_empty() { &words[..2] } else { &words };
+            let (unit, want) = marked(&unit, words);
             let got = places(&format!("miss-start-{name}-{level}"), "", &unit, "sat:C@", level);
-            assert_eq!(got, [format!("{line}:{column} {word}")], "{name}, {level}");
+            assert_eq!(got, want, "{name}, {level}");
+        }
+    }
+}
+
+/// The places of a key with a miss are a superset: a place met in a rejected
+/// deduction, one behind the key's text, and a value inside a constraint are
+/// printed beside the parts that contain them. A key without a miss has none.
+#[test]
+fn places_are_a_superset() {
+    const DEFAULT: &str =
+        "template <class U, class = decltype(K<int>().c[0])> int d(U, int); int d(...);\n";
+    const CLASS: &str =
+        "struct Cv { template <class U, class = decltype(K<int>().c[0])> Cv(U, int); Cv(...); };\n";
+    const MEMBER: &str = "template <class T> struct D { bool b; \
+        constexpr D() : b(__is_convertible_to(T, const K<int> &)) {} };\n";
+    let behind = "template <class T> concept C = %requires (T t) { %d(&t); };
+namespace n { struct Z { template <class U, bool = %__is_convertible_to(U, const K<int> &)> Z(U *); }; int d(Z); }
+bool r = C<n::E>;";
+    let before = "namespace n { struct Z { template <class U, bool = %__is_convertible_to(U, const K<int> &)> Z(U *); }; int d(Z); }
+template <class T> concept C = %requires (T t) { %d(&t); };
+bool r = C<n::E>;";
+    let programs: [(&str, String, &[&str]); 9] = [
+        (
+            "rejected",
+            format!("{DEFAULT}template <class T> concept C = %requires (T t) {{ %d(t, t); }};\nbool r = C<E>;"),
+            &["miss-in-constraint", "miss-in-requirement"],
+        ),
+        (
+            "rejected-behind-a-miss",
+            format!(
+                "{DEFAULT}template <class T> concept C = %requires (T t) {{ requires %sizeof(K<int>) > 0; %d(t, t); }};\nbool r = C<E>;"
+            ),
+            &["miss-in-constraint", "miss-in-value", "miss-in-requirement"],
+        ),
+        // Alone, the rejected constructor gives the key no miss.
+        (
+            "no-miss",
+            format!(
+                "{CLASS}template <class T> concept C = requires {{ requires __is_constructible(Cv, T, T); }};\nbool r = C<E>;"
+            ),
+            &[],
+        ),
+        (
+            "trait-behind-a-miss",
+            format!(
+                "{CLASS}template <class T> concept C = %requires {{ requires %sizeof(K<int>) > 0; requires %__is_constructible(Cv, T, T); }};\nbool r = C<E>;"
+            ),
+            &["miss-in-constraint", "miss-in-value", "miss-in-trait"],
+        ),
+        ("behind-the-key", behind.to_owned(), &["miss-in-constraint", "miss-in-requirement", "miss-in-trait"]),
+        ("before-the-key", before.to_owned(), &["miss-in-trait", "miss-in-constraint", "miss-in-requirement"]),
+        (
+            "value-in-a-constraint",
+            format!("{MEMBER}template <class T> concept C = %!%D<T>{{}}.b;\nbool r = C<E>;"),
+            &["miss-in-constraint", "miss-in-value"],
+        ),
+        // A requirement that read only values without a miss is no place
+        // (`g`), and the value beside it stands inside its own.
+        (
+            "value-beside-another",
+            format!(
+                "{MEMBER}template <class T> constexpr bool g() {{ return sizeof(T) > 0; }}\n#define G g<T>()
+template <class T> concept C = requires {{ requires !%D<T>{{}}.b; requires !!G; }};\nbool r = C<E>;"
+            ),
+            &["miss-in-value"],
+        ),
+        // The requirement is written by a macro, so the constraint is named.
+        (
+            "hidden-requirement",
+            format!(
+                "{MEMBER}#define R(T) requires {{ requires !D<T>{{}}.b; }}
+template <class T> concept C = %requires {{ requires R(T); }};\nbool r = C<E>;"
+            ),
+            &["miss-in-constraint"],
+        ),
+    ];
+    for level in ["22", "19"] {
+        for (name, text, words) in &programs {
+            let tag = format!("miss-superset-{name}-{level}");
+            let unit = format!(
+                "{COMMON}struct E {{ int v; }};\nnamespace n {{ struct E {{ int v; }}; }}\n{text}\n"
+            );
+            let (unit, want) = marked(&unit, words);
+            let got = places(&tag, "", &unit, "sat:C@", level);
+            assert_eq!(got, want, "{tag}");
+        }
+    }
+}
+
+/// The lines of a key with places in two files come in the order of the files
+/// that declare its template, from every carrier. The template is declared in
+/// the header and defined in the unit; also a member template of a class
+/// template, whose own declaration has the places of the unit.
+#[test]
+fn places_in_two_files() {
+    let header = format!(
+        "{COMMON}struct E {{ int v; }};
+template <bool> struct Bo {{ }};
+template <class T, class U> constexpr bool conv_v = __is_convertible_to(T, U);
+template <class T> struct F2;
+template <class U> struct O {{ template <class T> struct M; }};
+"
+    );
+    let unit = "\
+template <class T> struct F2 : Bo<conv_v<T, const K<int> &> || __is_convertible_to(T, const K<int> &)> { };
+F2<E> f2;
+template <class U> template <class T> struct O<U>::M : Bo<__is_convertible_to(T, const K<int> &)> { };
+O<char>::M<E> m;
+";
+    let line = header.lines().position(|l| l.contains("conv_v =")).unwrap() + 1;
+    let want = [
+        ("base-clause:F2@", vec![format!("h.h:{line}:53"), "2:64".to_owned()]),
+        ("base-clause:O<char>::M@", vec!["4:59".to_owned()]),
+    ];
+    for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+        let dir = scratch("miss-two-files");
+        fs::write(dir.join("h.h"), &header).unwrap();
+        let run = |tag: &str, first: &str, make: &[&str], take: &[&str]| {
+            let tag = format!("{tag}, {level}");
+            fs::write(dir.join("u.cpp"), format!("{first}\n{unit}")).unwrap();
+            if !make.is_empty() {
+                let (ok, _, err) = kiln(&dir, &[&["-std=c++20", level], make]);
+                assert!(ok, "{tag}: {err}");
+            }
+            let (ok, keys, err) = kiln(&dir, &[&["-std=c++20", level, "u.cpp"], take, &DUMP]);
+            assert!(ok, "{tag}: {err}");
+            let _ = missing(&keys, &tag);
+            for (key, want) in &want {
+                let of: Vec<_> = keys.iter().filter(|(k, _)| k.starts_with(key)).collect();
+                assert_eq!(of.len(), 1, "{tag}: {key}: {keys:#?}");
+                let got: Vec<_> = of[0].1.at.iter().map(|x| x.0.clone()).collect();
+                assert_eq!(&got, want, "{tag}: {of:?}");
+                assert!(of[0].1.at.iter().all(|x| x.1 == "miss-in-trait"), "{tag}: {of:?}");
+            }
+        };
+        run("text", "#include \"h.h\"", &[], &[]);
+        run("forced", "", &[], &["-include", "h.h"]);
+        run("pch", "", &["-x", "c++-header", "h.h", "-o", "h.pch"], &["-include-pch", "h.pch"]);
+        for (kind, image) in [("1", &[][..]), ("2", &[]), ("2", &["-fkiln-bmi-image"])] {
+            let kind = format!("-fkiln-bmi-kind={kind}");
+            let make = [&["-fmodule-header", "h.h", "-o", "h.pcm", kind.as_str()], image].concat();
+            let take = [&["-fmodule-file=h.pcm"], image].concat();
+            run(&format!("{kind} {image:?}"), "import \"h.h\";", &make, &take);
+        }
+    }
+}
+
+/// A miss that a base clause gets with a class whose definition has a rejected
+/// attempt without a key (`L` is a closure type) stands at the trait that
+/// reads the class, whether or not the class was complete before.
+#[test]
+fn a_queued_miss_stands_at_its_trait() {
+    const COMMON: &str = "\
+template <class T, class L = decltype([]{})> auto miss_fn(int) -> typename T::missing;
+template <class T> long miss_fn(...);
+template <int N> struct B { };
+struct Tag { };
+";
+    let classes = [
+        ("alias", "using mt = decltype(miss_fn<T>(0));"),
+        ("member", "char c[sizeof(miss_fn<T>(0))];"),
+        ("function", "static int f(char (*)[sizeof(miss_fn<T>(0))]);"),
+    ];
+    for level in ["22", "19"] {
+        for (name, body) in classes {
+            for before in ["", "int n = sizeof(R<Tag>);"] {
+                let unit = format!(
+                    "{COMMON}template <class T> struct R {{ {body} }};\n{before}\n\
+                     template <class T> struct D : B<__is_empty(R<T>)> {{ }};\nint r = sizeof(D<Tag>);\n"
+                );
+                let tag = format!("miss-queued-{name}-{}-{level}", before.len());
+                let got = places(&tag, "", &unit, "base-clause:D@", level);
+                assert_eq!(got, ["7:33 miss-in-trait"], "{tag}");
+            }
         }
     }
 }

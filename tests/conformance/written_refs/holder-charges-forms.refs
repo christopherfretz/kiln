@@ -2335,6 +2335,7 @@ keys  key=sat:x_requires_inline_f@241:12<int> made=spec:240:67-240:69 operator '
 keys  key=sat:x_requires_inline_f@241:12<int> discarded-only=candidate:x_requires_inline_f(type-parameter-0-0) -> IC<int, 1> template<type-parameter-0-0> head requires(requires { typename EI<(<dependent type>)PS<type-parameter-0-0, x_requires_inline, void>::value == 1, int>::type; })@241:12 for=spec:expr@243:65 in=x_requires_inline_A@243:26@243:65
 keys  key=sat:x_requires_inline_f@241:12<int> root[0]=requires { }
 keys  key=sat:x_requires_inline_f@241:12<int> unaccounted-misses=1
+keys  key=sat:x_requires_inline_f@241:12<int> miss-at=240:12 reason=miss-in-constraint
 keys  key=sat:x_requires_inline_f@241:12<int> miss-at=240:23 reason=miss-in-requirement
 keys  key=sat:x_requires_type_C@50:28<int> rows=3 unaccounted=1 unsatisfied cert=0
 keys  key=sat:x_requires_type_C@50:28<int> delegation=partial:PS@44:38<int, x_requires_type, void>
@@ -2343,6 +2344,7 @@ keys  key=sat:x_requires_type_C@50:28<int> made=spec:50:101-50:103 operator '=='
 keys  key=sat:x_requires_type_C@50:28<int> made=spec:50:95-50:100 expr 'value' -> PS<int, x_requires_type>::value@43:78 spec=x_requires_type_C@50:28
 keys  key=sat:x_requires_type_C@50:28<int> root[0]=requires { }
 keys  key=sat:x_requires_type_C@50:28<int> unaccounted-misses=1
+keys  key=sat:x_requires_type_C@50:28<int> miss-at=50:48 reason=miss-in-constraint
 keys  key=sat:x_requires_type_C@50:28<int> miss-at=50:59 reason=miss-in-requirement
 token-less  74:69  conversion-function -> x_conv_S<int>::operator IC<int, 2>@71:38 in=x_conv_A@74:26 spec=x_conv_A@74:26 how=member
 token-less  113:68  builtin-conversion -> (builtin) in=s_over_A@113:26 spec=s_over_A@113:26 how=builtin

@@ -580,6 +580,7 @@ keys  key=sat:SatBadAlias@121:28<int> place=written:concept@142:16
 keys  key=sat:SatBadAlias@121:28<int> root[0]=requires { }
 keys  key=sat:SatBadAlias@121:28<int> unaccounted-delegation=alias:BadAlias@119:7<int>
 keys  key=sat:SatBadAlias@121:28<int> unaccounted-misses=1
+keys  key=sat:SatBadAlias@121:28<int> miss-at=121:42 reason=miss-in-constraint
 keys  key=sat:SatBadAlias@121:28<int> miss-at=121:53 reason=miss-in-requirement
 keys  key=sat:SatBadAlias@121:28<long> rows=0 unaccounted=3 unsatisfied cert=0
 keys  key=sat:SatBadAlias@121:28<long> skipped=2 unrecorded=0 text-only=0 through=0
@@ -589,6 +590,7 @@ keys  key=sat:SatBadAlias@121:28<long> place=written:concept@142:37
 keys  key=sat:SatBadAlias@121:28<long> root[0]=requires { }
 keys  key=sat:SatBadAlias@121:28<long> unaccounted-delegation=alias:BadAlias@119:7<long>
 keys  key=sat:SatBadAlias@121:28<long> unaccounted-misses=1
+keys  key=sat:SatBadAlias@121:28<long> miss-at=121:42 reason=miss-in-constraint
 keys  key=sat:SatBadAlias@121:28<long> miss-at=121:53 reason=miss-in-requirement
 token-less  18:47  conversion-function -> Conv<int>::operator bool@16:13 in=sig_conv@18:59 spec=sig_conv<int>@18:59 how=member
 token-less  18:47  conversion-function -> Conv<long>::operator bool@16:13 in=sig_conv@18:59 spec=sig_conv<long>@18:59 how=member

@@ -968,6 +968,7 @@ keys  key=partial:PNestedReqInTmplArg@426:8<H4Bool, H4U, false> root[2]=requires
 keys  key=partial:PNestedReqInTmplArg@426:8<H4Bool, H4U, false> unaccounted-silent=429:66 type 'x'
 keys  key=partial:PNestedReqInTmplArg@426:8<H4Bool, H4U, false> unaccounted-misses=1
 keys  key=partial:PNestedReqInTmplArg@426:8<H4Bool, H4U, false> miss-at=428:5 reason=miss-in-value
+keys  key=partial:PNestedReqInTmplArg@426:8<H4Bool, H4U, false> miss-at=429:7 reason=miss-in-requirement
 keys  key=partial:PNestedReqInTmplArg@426:8<H4Bool, H4U, false> miss-at=429:37 reason=miss-in-value
 keys  key=partial:PNestedReqInnerThenOuter@413:8<H4, H4U, false> rows=3 unaccounted=2 cert=0
 keys  key=partial:PNestedReqInnerThenOuter@413:8<H4, H4U, false> skipped=1 unrecorded=0 text-only=0 through=0

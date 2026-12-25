@@ -757,7 +757,9 @@ impl Sema<'_, '_> {
     ) -> bool {
         let watch = self.miss_watch();
         let ok = self.sat_atom_unwatched(entity, e, levels, recs, roots);
-        self.end_miss_watch(watch, SkipReason::MissInConstraint, |s| s.begin_loc(e));
+        self.end_miss_watch(watch, SkipReason::MissInConstraint, |s| {
+            (s.begin_loc(e), Some(s.ast.end_loc(e)))
+        });
         ok
     }
 

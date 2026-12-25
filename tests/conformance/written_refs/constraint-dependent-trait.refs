@@ -205,6 +205,7 @@ keys  key=sat:TypeArg@constraint-dependent-trait.h:36:27<N::X> place=written:con
 keys  key=sat:TypeArg@constraint-dependent-trait.h:36:27<N::X> made=spec:constraint-dependent-trait.h:37:39-constraint-dependent-trait.h:37:40 expr 'f' -> FunctionTrait<N::X>::f@constraint-dependent-trait.h:10:25 spec=TypeArg@constraint-dependent-trait.h:36:27
 keys  key=sat:TypeArg@constraint-dependent-trait.h:36:27<N::X> root[0]=requires { }
 keys  key=sat:TypeArg@constraint-dependent-trait.h:36:27<N::X> unaccounted-misses=1
+keys  key=sat:TypeArg@constraint-dependent-trait.h:36:27<N::X> miss-at=constraint-dependent-trait.h:37:3 reason=miss-in-requirement
 keys  key=sat:TypeArg@constraint-dependent-trait.h:36:27<N::X> miss-at=constraint-dependent-trait.h:37:21 reason=miss-in-value
 keys  key=sat:Unevaluated@constraint-dependent-trait.h:39:27<N::X> rows=1 unaccounted=0 cert=1
 keys  key=sat:Unevaluated@constraint-dependent-trait.h:39:27<N::X> place=written:concept@constraint-dependent-trait.h:40:15

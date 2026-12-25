@@ -27,6 +27,125 @@ use kiln_source::{FileId, Loc, Span};
 use super::{KeyAccount, KeyScope, KeyScopeId, KeyScopeMark, ScopeEvent, is_qualifying_subst_row};
 use crate::Sema;
 
+/// A token of a template argument ([`Sema::written_args_depend`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ArgToken {
+    /// A template parameter, or a function parameter of a dependent type;
+    /// whether its type is dependent as well (or it is a type).
+    Param(bool),
+    /// The name of a template.
+    Template,
+    /// A template template parameter.
+    ParamTemplate,
+    /// Any other name.
+    Name,
+    /// `sizeof`, `alignof`, `decltype`: only the type of the operand counts.
+    Unevaluated,
+    /// `const`, `volatile`, `typename`.
+    Qualifier,
+    /// `template`.
+    TemplateWord,
+    /// `.`, `->`, `::`.
+    Access,
+    /// `*`, `&`, `&&`.
+    Pointer,
+    /// `++`, `--`.
+    Step,
+    Ellipsis,
+    /// An opening bracket; whether it is `[`.
+    Open(bool),
+    Close,
+    /// Something the reader does not know.
+    Unknown,
+    Other,
+}
+
+impl ArgToken {
+    fn of(p: kiln_lex::Punct) -> ArgToken {
+        use kiln_lex::Punct as P;
+        match p {
+            P::Period | P::Arrow | P::ColonColon => ArgToken::Access,
+            P::Star | P::Amp | P::AmpAmp => ArgToken::Pointer,
+            P::PlusPlus | P::MinusMinus => ArgToken::Step,
+            P::Ellipsis => ArgToken::Ellipsis,
+            _ => ArgToken::Other,
+        }
+    }
+}
+
+/// How many tokens of `t` the bracket group at its start has.
+fn group_len(t: &[ArgToken]) -> Option<usize> {
+    let mut depth = 0u32;
+    for (i, t) in t.iter().enumerate() {
+        match t {
+            ArgToken::Open(_) => depth += 1,
+            ArgToken::Close => depth = depth.checked_sub(1)?,
+            _ => {}
+        }
+        if depth == 0 {
+            return Some(i + 1);
+        }
+    }
+    None
+}
+
+/// Whether template argument `t` is dependent for certain: a parameter in it
+/// stands outside of every unevaluated operand, or such an operand has a
+/// dependent type.
+fn arg_is_dependent(t: &[ArgToken]) -> bool {
+    let mut found = false;
+    let mut i = 0;
+    while let Some(&now) = t.get(i) {
+        match now {
+            ArgToken::Unknown => return false,
+            // A lambda.
+            ArgToken::Open(true)
+                if matches!(t[..i], [] | [.., ArgToken::Open(_) | ArgToken::Qualifier]) =>
+            {
+                return false;
+            }
+            ArgToken::Param(_) | ArgToken::ParamTemplate => found = true,
+            ArgToken::Unevaluated => {
+                // `sizeof...(Ts)`
+                let count = t.get(i + 1) == Some(&ArgToken::Ellipsis);
+                i += 1 + usize::from(count);
+                let Some(ArgToken::Open(false)) = t.get(i) else { return false };
+                let Some(len) = group_len(&t[i..]) else { return false };
+                found |= count || is_type_dependent(&t[i + 1..i + len - 1]);
+                i += len;
+                continue;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    found
+}
+
+/// Whether operand `t` is a parameter of dependent type, with `*`, `&`, `++`,
+/// `--` and qualifiers around it, its members, calls and subscripts behind it.
+/// The type of any other expression can be known (`static_cast<int>(t)`,
+/// `sizeof(T)`).
+fn is_type_dependent(t: &[ArgToken]) -> bool {
+    let around =
+        |t: &ArgToken| matches!(t, ArgToken::Pointer | ArgToken::Step | ArgToken::Qualifier);
+    let start = t.iter().position(|t| !around(t)).unwrap_or(t.len());
+    let Some((ArgToken::Param(true), mut rest)) = t[start..].split_first().map(|(a, b)| (*a, b))
+    else {
+        return false;
+    };
+    loop {
+        rest = match rest {
+            [ArgToken::Access, ArgToken::Name, rest @ ..] | [ArgToken::Step, rest @ ..] => rest,
+            [ArgToken::Open(_), ..] => match group_len(rest) {
+                Some(n) => &rest[n..],
+                None => return false,
+            },
+            _ => return rest.iter().all(around),
+        };
+    }
+}
+
 /// The skipped places of a committing key (what [`super::SkipCommit`]
 /// borrows).
 #[derive(Default)]
@@ -116,17 +235,18 @@ impl Sema<'_, '_> {
         })
     }
 
-    /// Notes `at`, where a part of the pattern begins, as the place of a miss
-    /// the watched scope took since, unless a place inside that part has it
-    /// already. One that cannot be printed ([`Self::miss_files`]) is not
-    /// noted, so the next part around it is; and one in front of `at` is
-    /// outside of it, in a template that the part reads.
+    /// Notes the part of the pattern from the first to the last location of
+    /// `at` (`None`: its end is not known) as a place of a miss the watched
+    /// scope took since, whatever else is noted for that miss. A value that
+    /// the part evaluated gives it a place only when it stands outside of it.
+    /// A part that cannot be printed ([`Self::miss_files`]) leaves the value
+    /// to the next part around it.
     #[inline]
     pub(crate) fn end_miss_watch(
         &mut self,
         watch: Option<MissWatch>,
         reason: SkipReason,
-        at: impl FnOnce(&Self) -> Loc,
+        at: impl FnOnce(&Self) -> (Loc, Option<Loc>),
     ) {
         let Some(w) = watch else { return };
         let Some(s) = self.key_scopes.scopes.get(w.scope.0 as usize) else { return };
@@ -145,20 +265,15 @@ impl Sema<'_, '_> {
         if !charged && !events.iter().any(|e| value(e).is_some()) {
             return;
         }
-        let at = at(self);
+        let (at, end) = at(self);
         if !self.miss_is_printed(at, &self.miss_files(s.template)) {
             return;
         }
-        let charged = charged
-            && !events
-                .iter()
-                .any(|e| matches!(*e, ScopeEvent::MissAt(l, _) if self.miss_is_behind(l, at)));
-        let outside =
-            events.iter().filter_map(value).any(|e| !self.miss_is_behind(self.begin_loc(e), at));
+        let outside = events.iter().filter_map(value).any(|e| !self.value_is_in(e, at, end));
         let own = u32::try_from(events.len()).unwrap_or(u32::MAX);
         let events = &mut self.key_scopes.scopes[w.scope.0 as usize].events;
         if outside {
-            events.push(ScopeEvent::ValueIn(at, reason, own));
+            events.push(ScopeEvent::ValueIn { at, end, reason, own });
         }
         if charged {
             events.push(ScopeEvent::MissAt(at, reason));
@@ -166,9 +281,8 @@ impl Sema<'_, '_> {
     }
 
     /// Notes where the closing scope `s` evaluated each of `missed`, whose
-    /// values gave it a miss: at the expression, and, when that is not inside
-    /// the part of the pattern that evaluated it, at the innermost such part,
-    /// unless something inside that part is a place already.
+    /// values gave it a miss: at the expression, and at the innermost part of
+    /// the pattern that evaluated it ([`ScopeEvent::ValueIn`]).
     pub(super) fn note_value_misses(&self, s: &mut KeyScope, missed: &[ExprId]) {
         if missed.is_empty() {
             return;
@@ -184,25 +298,22 @@ impl Sema<'_, '_> {
             }
             // The first one behind the event that has it among its own.
             let part = s.events[i + 1..].iter().zip(i + 1..).find_map(|(ev, j)| match *ev {
-                ScopeEvent::ValueIn(at, reason, own) => {
-                    let from = j.saturating_sub(own as usize);
-                    (from <= i).then_some((at, reason, from..j))
+                ScopeEvent::ValueIn { at, end, reason, own }
+                    if j.saturating_sub(own as usize) <= i && !self.value_is_in(e, at, end) =>
+                {
+                    Some(ScopeEvent::MissAt(at, reason))
                 }
                 _ => None,
             });
-            let Some((at, reason, own)) = part else { continue };
-            let inside = |ev: &ScopeEvent| match *ev {
-                ScopeEvent::MissAt(l, _) => self.miss_is_behind(l, at),
-                ScopeEvent::ConstexprLookup(e) => {
-                    missed.contains(&e) && self.miss_is_behind(self.begin_loc(e), at)
-                }
-                _ => false,
-            };
-            if !s.events[own].iter().any(inside) {
-                places.push(ScopeEvent::MissAt(at, reason));
-            }
+            places.extend(part);
         }
         s.events.extend(places);
+    }
+
+    /// Whether `e` begins between `at` and `end`; no when `end` is not known.
+    fn value_is_in(&self, e: ExprId, at: Loc, end: Option<Loc>) -> bool {
+        let l = self.begin_loc(e);
+        end.is_some_and(|end| self.miss_is_behind(l, at) && self.miss_is_behind(end, l))
     }
 
     /// Whether `l` stands at `at` or behind it in the same file.
@@ -226,19 +337,24 @@ impl Sema<'_, '_> {
         of.map(|(file, _)| file)
     }
 
-    /// The files that declare the template of a key. A place of a miss is
+    /// The files that declare the template of a key, by declaration. A place of a miss is
     /// printed only there: every carrier of the key can.
     fn miss_files(&self, template: DeclId) -> Vec<FileId> {
         let ast = &self.ast;
         let written = WrittenRefs::subst_written_decl(ast, template);
-        ast.redecls_of(template)
+        // The latest declaration comes first.
+        let mut files: Vec<FileId> = ast
+            .redecls_of(template)
             .chain(ast.redecls_of(written))
             .filter_map(|d| self.miss_file(ast.decls.get(d).loc()))
-            .collect()
+            .collect();
+        files.reverse();
+        files
     }
 
     /// The places of the counted misses of `s` that every carrier of the key
-    /// can print, in the order of the text.
+    /// can print, by file in the order of [`Self::miss_files`] and by offset:
+    /// the order of raw locations depends on the carrier.
     fn miss_places(&self, s: &KeyScope) -> Vec<SkippedName> {
         if s.misses == 0 {
             return Vec::new();
@@ -256,7 +372,11 @@ impl Sema<'_, '_> {
             .collect();
         // One word for a read, the more specific one; two reads can begin at
         // one token.
-        places.sort_unstable_by_key(|p| (p.at, p.reason.is_miss_part(), *p));
+        let order = |p: &SkippedName| {
+            let (file, off) = self.diags.sm().offset_of(p.at).unzip();
+            (files.iter().position(|&f| Some(f) == file), off, p.reason.is_miss_part(), *p)
+        };
+        places.sort_by_cached_key(order);
         places.dedup_by(|b, a| a.at == b.at && (a.reason == b.reason || b.reason.is_miss_part()));
         places
     }
@@ -424,18 +544,18 @@ impl Sema<'_, '_> {
     /// Whether every name written in `range`, a
     /// part of the constraints of `region`, depends on a template parameter
     /// or cannot complete a class by itself. A template name counts as
-    /// dependent only when a template parameter is written in its own
-    /// argument list; an alias template never does (it can drop the
-    /// parameter). Any other resolved name, a macro, or a range without
+    /// dependent only when an argument written behind it is
+    /// ([`Self::written_args_depend`]); an alias template never does (it can
+    /// drop the parameter). Any other resolved name, a macro, or a range without
     /// names says no: a compiler completes such a part at the definition.
     ///
     /// Behind a false `&&` (`conjunct`) five more names are fine: a concept
     /// without an argument list (the constraint of a requirement's type), an
-    /// alias template of a dependent type with a parameter in each of its
-    /// arguments and no default argument in use but another parameter of the
-    /// alias, a variable of a type that is no specialization, a function parameter (of a requires-expression) of
-    /// a builtin type or a pointer to one, and a complete enumeration that no
-    /// template surrounds, with its enumerators.
+    /// alias template of a dependent type with each of its arguments dependent
+    /// and no other parameter in use ([`Self::fills_parameters`]), a variable
+    /// of a type that is no specialization, a function parameter (of a
+    /// requires-expression) of a builtin type or a pointer to one, and a
+    /// complete enumeration that no template surrounds, with its enumerators.
     fn only_dependent_names(&self, region: DeclId, range: Span, conjunct: bool) -> bool {
         use DeclKind as K;
         let sm = self.diags.sm();
@@ -458,14 +578,14 @@ impl Sema<'_, '_> {
         {
             return false;
         }
-        let names: Vec<_> = refs
+        let entries: Vec<_> = refs
             .subst_region_spans(region)
             .iter()
             .filter(|p| p.part.belongs_to(SubstKind::Satisfaction))
             .flat_map(|p| refs.iter_from(p.lo as usize).take((p.hi - p.lo) as usize))
-            .map(|(_, r)| r)
-            .filter(|r| range.lo <= r.range.lo && r.range.hi <= range.hi)
+            .filter(|(_, r)| range.lo <= r.range.lo && r.range.hi <= range.hi)
             .collect();
+        let names: Vec<_> = entries.iter().map(|x| x.1).collect();
         let kind = |d: Option<DeclId>| d.map(|d| self.ast.decls.get(d).kind());
         let dependent = |t: QualType| self.ast.types.qflags(t).contains(TypeFlags::DEPENDENT);
         let is_param = |d: Option<DeclId>| match kind(d) {
@@ -479,66 +599,89 @@ impl Sema<'_, '_> {
             }
             _ => false,
         };
-        let names_param = |lo: Loc, hi: Loc| {
-            names.iter().any(|r| is_param(r.entity) && lo < r.range.lo && r.range.lo < hi)
-        };
-        let args_name_param =
-            |at: Loc| self.template_args_end(at).is_some_and(|end| names_param(at, end));
-        let builtin = |t: QualType| matches!(self.ast.types.view(t.ty()), TypeView::Builtin(_));
-        let wide = |r: &WrittenRef| {
-            let at = r.range.hi;
-            match (kind(r.entity), r.entity) {
-                (Some(K::Concept), _) => sm
-                    .offset_of(at)
-                    .and_then(|(f, o)| sm.text(f)[o as usize..].trim_start().chars().next())
-                    .is_some_and(|c| c != '<'),
-                (Some(K::TypeAliasTemplate), Some(d)) => {
-                    self.ast
-                        .template_info(d)
-                        .and_then(|i| self.ast.decls.get(i.pattern?).ty())
-                        .is_some_and(dependent)
-                        && self.template_args_split(at).is_some_and(|ends| {
-                            self.fills_parameters(d, ends.len() - 1)
-                                && self.plain_angles(&names, at, ends[ends.len() - 1])
-                                && ends.windows(2).all(|w| names_param(w[0], w[1]))
-                        })
-                }
-                (Some(K::Var), Some(d)) => self.ast.decls.get(d).ty().is_some_and(|t| {
-                    let of = self.ast.types.canonical(t);
-                    match self.ast.types.view(of.ty()) {
-                        TypeView::Record(c) => self.ast.spec_info(c).is_none(),
-                        _ => builtin(of),
-                    }
-                }),
-                (Some(K::ParmVar), Some(d)) => self.ast.decls.get(d).ty().is_some_and(|t| {
-                    let of = self.ast.types.canonical(t);
-                    match self.ast.types.view(of.ty()) {
-                        TypeView::Pointer(p) => builtin(p),
-                        _ => builtin(of),
-                    }
-                }),
-                (Some(K::Enum), Some(d)) => self.is_enum_outside_templates(d),
-                (Some(K::EnumConstant), Some(d)) => {
-                    let of = self.ast.decls.get(d).ctx();
-                    of.is_some_and(|e| self.is_enum_outside_templates(e))
-                }
-                _ => false,
-            }
+        let names_param =
+            |at: Loc| self.written_args_depend(&names, at).is_some_and(|args| args.contains(&true));
+        // `f<int[sizeof(N)]>` of a function template: the lookup is held, and
+        // clang 22 substitutes the arguments at the definition.
+        let known_function = |id: WrittenRefId, r: &WrittenRef| {
+            r.flags & REF_DEPENDENT != 0
+                && refs.found_at_definition(id).is_some_and(|f| {
+                    f.decls.iter().any(|d| kind(Some(d.decl)) == Some(K::FunctionTemplate))
+                })
+                && self.has_written_list(r.range.hi)
+                && !names_param(r.range.hi)
         };
         !names.is_empty()
+            && !entries.iter().any(|&(id, r)| known_function(id, r))
             && names.iter().all(|r| {
                 r.flags & (REF_DEPENDENT | REF_BUILTIN) != 0
                     || r.would_be_dependent()
                     || is_param(r.entity)
-                    || conjunct && wide(r)
+                    || conjunct && self.is_known_name_left_alone(r, &names)
                     || match kind(r.entity) {
                         Some(K::Namespace | K::NamespaceAlias) => true,
                         Some(K::ClassTemplate | K::VarTemplate | K::Concept) => {
-                            args_name_param(r.range.hi)
+                            names_param(r.range.hi)
                         }
                         _ => false,
                     }
             })
+    }
+
+    /// Whether `r`, a name in the operand behind a false `&&` that is not
+    /// dependent by itself, is one of the five that instantiate nothing
+    /// ([`Self::only_dependent_names`]); `names` are all names of the operand.
+    fn is_known_name_left_alone(&self, r: &WrittenRef, names: &[&WrittenRef]) -> bool {
+        use DeclKind as K;
+        let kind = |d: Option<DeclId>| d.map(|d| self.ast.decls.get(d).kind());
+        let dependent = |t: QualType| self.ast.types.qflags(t).contains(TypeFlags::DEPENDENT);
+        let builtin = |t: QualType| matches!(self.ast.types.view(t.ty()), TypeView::Builtin(_));
+        let at = r.range.hi;
+        match (kind(r.entity), r.entity) {
+            (Some(K::Concept), _) => !self.has_written_list(at),
+            (Some(K::TypeAliasTemplate), Some(d)) => {
+                self.ast
+                    .template_info(d)
+                    .and_then(|i| self.ast.decls.get(i.pattern?).ty())
+                    .is_some_and(dependent)
+                    && self.written_args_depend(names, at).is_some_and(|args| {
+                        args.iter().all(|&a| a) && self.fills_parameters(d, args.len())
+                    })
+            }
+            // `var<sizeof(N)>` names a specialization made at the
+            // definition, or the pattern of the template.
+            (Some(K::Var), Some(d)) => {
+                self.ast.described_template(d).is_none()
+                    && self.ast.spec_info(d).is_none()
+                    && self.ast.decls.get(d).ty().is_some_and(|t| {
+                        let of = self.ast.types.canonical(t);
+                        match self.ast.types.view(of.ty()) {
+                            TypeView::Record(c) => self.ast.spec_info(c).is_none(),
+                            _ => builtin(of),
+                        }
+                    })
+            }
+            (Some(K::ParmVar), Some(d)) => self.ast.decls.get(d).ty().is_some_and(|t| {
+                let of = self.ast.types.canonical(t);
+                match self.ast.types.view(of.ty()) {
+                    TypeView::Pointer(p) => builtin(p),
+                    _ => builtin(of),
+                }
+            }),
+            (Some(K::Enum), Some(d)) => self.is_enum_outside_templates(d),
+            (Some(K::EnumConstant), Some(d)) => {
+                let of = self.ast.decls.get(d).ctx();
+                of.is_some_and(|e| self.is_enum_outside_templates(e))
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether a `<` stands at `at`.
+    fn has_written_list(&self, at: Loc) -> bool {
+        let sm = self.diags.sm();
+        sm.offset_of(at)
+            .is_some_and(|(f, o)| sm.text(f)[o as usize..].trim_start().starts_with('<'))
     }
 
     /// Notes that a pack expansion failed at one element. `starts` are the
@@ -1430,89 +1573,142 @@ impl Sema<'_, '_> {
         None
     }
 
-    /// Where the arguments of the template argument list that starts at `at`
-    /// begin and end, by its text; as [`Self::template_args_end`].
-    fn template_args_split(&self, at: Loc) -> Option<Vec<Loc>> {
-        let end = self.template_args_end(at)?;
-        let sm = self.diags.sm();
-        let (file, off) = sm.offset_of(at)?;
-        let (_, stop) = sm.offset_of(end)?;
-        let mut cuts = vec![at];
-        // `<` is an operator inside parentheses.
-        let (mut depth, mut paren) = (0u32, 0u32);
-        for (i, &c) in sm.text(file).as_bytes()[off as usize..stop as usize].iter().enumerate() {
-            match c {
-                b'(' | b'[' | b'{' => paren += 1,
-                b')' | b']' | b'}' => paren = paren.checked_sub(1)?,
-                b'<' if paren == 0 => depth += 1,
-                b'>' if paren == 0 => depth = depth.checked_sub(1)?,
-                b',' if depth == 1 && paren == 0 => {
-                    cuts.push(at.with_offset(u32::try_from(i).ok()?));
+    /// Whether each argument of the template argument list that starts at `at`
+    /// is dependent for every compiler, by its tokens; `names` are the names
+    /// recorded there. `None` when there is no list or the tokens do not show
+    /// where it ends.
+    ///
+    /// A template parameter in an argument is not enough: with `int N`,
+    /// `sizeof(N)` is 4 at the definition already. Any doubt says no.
+    fn written_args_depend(&self, names: &[&WrittenRef], at: Loc) -> Option<Vec<bool>> {
+        use kiln_lex::{Punct as P, TokKind};
+        let (mut lexer, _) = self.lexer_at(at)?;
+        let mut args = Vec::new();
+        let mut arg: Vec<ArgToken> = Vec::new();
+        let (mut angles, mut nested) = (0u32, 0u32);
+        loop {
+            let token = lexer.next();
+            let punct = match token.kind {
+                TokKind::Punct(p) => p,
+                TokKind::Identifier(name) if angles > 0 => {
+                    let after = matches!(arg.last(), Some(ArgToken::Access));
+                    let known = names.iter().find(|r| r.range.lo == token.span.lo);
+                    arg.push(self.arg_name(known.copied(), self.ast.symbols().as_str(name), after));
+                    continue;
                 }
-                _ => {}
+                TokKind::PpNumber | TokKind::CharLit(_) | TokKind::StringLit(_) if angles > 0 => {
+                    arg.push(ArgToken::Other);
+                    continue;
+                }
+                _ => return None,
+            };
+            match punct {
+                P::Less if angles == 0 => angles = 1,
+                _ if angles == 0 => return None,
+                P::LParen | P::LSquare | P::LBrace => {
+                    nested += 1;
+                    arg.push(ArgToken::Open(punct == P::LSquare));
+                }
+                P::RParen | P::RSquare | P::RBrace => {
+                    nested = nested.checked_sub(1)?;
+                    arg.push(ArgToken::Close);
+                }
+                P::Semi | P::Hash | P::SpliceOpen => return None,
+                _ if nested > 0 => arg.push(ArgToken::of(punct)),
+                // Behind an operator `<` the tokens do not show where the
+                // list ends.
+                P::Less => {
+                    if !matches!(
+                        arg[..],
+                        [.., ArgToken::Template | ArgToken::ParamTemplate]
+                            | [.., ArgToken::TemplateWord, ArgToken::Name]
+                    ) {
+                        return None;
+                    }
+                    angles += 1;
+                    arg.push(ArgToken::Other);
+                }
+                P::Greater | P::GreaterGreater => {
+                    let by = if punct == P::Greater { 1 } else { 2 };
+                    if angles <= by {
+                        args.push(arg_is_dependent(&arg));
+                        return Some(args);
+                    }
+                    angles -= by;
+                    arg.push(ArgToken::Other);
+                }
+                P::Comma if angles == 1 => {
+                    args.push(arg_is_dependent(&arg));
+                    arg.clear();
+                }
+                _ => arg.push(ArgToken::of(punct)),
             }
         }
-        cuts.push(end);
-        Some(cuts)
     }
 
-    /// Whether every `<` of the argument list from `at` to `end` that no
-    /// parentheses enclose opens an argument list, of a template in `names`:
-    /// behind an operator `<` the text does not show where the list ends.
-    fn plain_angles(&self, names: &[&WrittenRef], at: Loc, end: Loc) -> bool {
+    /// The token of an identifier `text` in a template argument: `known` is
+    /// the name recorded there; `after`: it stands behind `.`, `->` or `::`.
+    fn arg_name(&self, known: Option<&WrittenRef>, text: &str, after: bool) -> ArgToken {
         use DeclKind as K;
-        let sm = self.diags.sm();
-        let (Some((file, lo)), Some((_, hi))) = (sm.offset_of(at), sm.offset_of(end)) else {
-            return false;
-        };
-        let text = &sm.text(file).as_bytes()[lo as usize..hi as usize];
-        let is_template = |d: DeclId| {
-            matches!(
-                self.ast.decls.get(d).kind(),
-                K::ClassTemplate
-                    | K::TypeAliasTemplate
-                    | K::VarTemplate
-                    | K::Concept
-                    | K::TemplateTemplateParm
-            )
-        };
-        let opens_list = |i: usize| {
-            names.iter().filter(|r| r.entity.is_some_and(is_template)).any(|r| {
-                sm.offset_of(r.range.hi)
-                    .filter(|&(f, o)| f == file && o >= lo)
-                    .and_then(|(_, o)| text.get((o - lo) as usize..i))
-                    .is_some_and(|gap| gap.iter().all(u8::is_ascii_whitespace))
-            })
-        };
-        let (mut paren, mut opened) = (0u32, false);
-        for (i, c) in text.iter().enumerate() {
-            match c {
-                b'(' | b'[' | b'{' => paren += 1,
-                b')' | b']' | b'}' => paren = paren.saturating_sub(1),
-                b'<' if paren == 0 => {
-                    if opened && !opens_list(i) {
-                        return false;
-                    }
-                    opened = true;
+        let ast = &self.ast;
+        if let Some(r) = known {
+            let Some(d) = r.entity else { return ArgToken::Name };
+            let ty = ast.decls.get(d).ty().unwrap_or(QualType::ERROR);
+            let of_dependent_type = ast.types.qflags(ty).contains(TypeFlags::DEPENDENT);
+            return match ast.decls.get(d).kind() {
+                K::TemplateTypeParm => ArgToken::Param(true),
+                K::TemplateTemplateParm => ArgToken::ParamTemplate,
+                K::NonTypeTemplateParm => ArgToken::Param(of_dependent_type),
+                K::ParmVar if of_dependent_type => ArgToken::Param(true),
+                K::ClassTemplate | K::TypeAliasTemplate | K::VarTemplate | K::Concept => {
+                    ArgToken::Template
                 }
-                _ => {}
-            }
+                K::Var if ast.described_template(d).is_some() => ArgToken::Template,
+                _ => ArgToken::Name,
+            };
         }
-        true
+        match text {
+            "sizeof" | "alignof" | "decltype" => ArgToken::Unevaluated,
+            "const" | "volatile" | "typename" => ArgToken::Qualifier,
+            "template" => ArgToken::TemplateWord,
+            "void" | "bool" | "char" | "wchar_t" | "char8_t" | "char16_t" | "char32_t"
+            | "short" | "int" | "long" | "signed" | "unsigned" | "float" | "double" | "true"
+            | "false" | "nullptr" | "static_cast" => ArgToken::Other,
+            _ if after || text.starts_with("__is_") || text.starts_with("__has_") => ArgToken::Name,
+            // A macro, or an operator whose operand is not evaluated.
+            _ => ArgToken::Unknown,
+        }
     }
 
     /// Whether `written` arguments leave no parameter of template `d` to a
-    /// default argument that can name a class of its own: any but another
-    /// parameter of `d` (`class U = T`).
+    /// default argument that can name a class of its own (any but another
+    /// parameter of `d`, `class U = T`) nor a pack empty, and `d` has no
+    /// parameter `auto V`: an argument `N` of type `int` is dependent, and
+    /// `sizeof(V)` is not.
     fn fills_parameters(&self, d: DeclId, written: usize) -> bool {
         let ast = &self.ast;
         let Some(info) = ast.template_info(d) else { return false };
         let params: Vec<DeclId> =
             ast.lists.iter(ast.templates.param_list(info.params).params).collect();
+        let deduced = |&p: &DeclId| {
+            let d = ast.decls.get(p);
+            d.kind() == DeclKind::NonTypeTemplateParm
+                && d.ty().is_none_or(|t| {
+                    ast.types.qflags(t).contains(TypeFlags::DEPENDENT)
+                        || self.contains_undeduced_auto(t)
+                        || matches!(
+                            ast.types.view(ast.types.canonical(t).ty()),
+                            TypeView::DeducedTemplateSpecialization { .. }
+                        )
+                })
+        };
+        if params.iter().any(deduced) {
+            return false;
+        }
         params.iter().skip(written).all(|&p| {
             let Some(own) = ast.template_parm(p) else { return false };
-            own.pack
-                || self.template_default(p).is_some_and(|def| match def.view() {
+            !own.pack
+                && self.template_default(p).is_some_and(|def| match def.view() {
                     ArgView::Type(t) => matches!(
                         ast.types.view(ast.types.canonical(t).ty()),
                         TypeView::CanonTemplateTypeParm { depth, pack: false, .. }

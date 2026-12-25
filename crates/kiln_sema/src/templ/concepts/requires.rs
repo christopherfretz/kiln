@@ -211,18 +211,21 @@ impl Substituter<'_, '_, '_> {
                 let was = dependent;
                 let watch = self.sema.miss_watch();
                 let checked = self.requirement(rq.body, r, at, &mut recs, &mut dependent);
-                let begin = |s: &Sema<'_, '_>| match r {
-                    Requirement::Simple(x) | Requirement::Nested(x) => s.begin_loc(x),
-                    Requirement::Compound { expr, .. } => s.begin_loc(expr),
-                    Requirement::Type(_, loc) => loc,
+                let range = |s: &Sema<'_, '_>| match r {
+                    Requirement::Simple(x)
+                    | Requirement::Nested(x)
+                    | Requirement::Compound { expr: x, .. } => {
+                        (s.begin_loc(x), Some(s.ast.end_loc(x)))
+                    }
+                    Requirement::Type(_, loc) => (loc, None),
                 };
-                self.sema.end_miss_watch(watch, SkipReason::MissInRequirement, begin);
+                self.sema.end_miss_watch(watch, SkipReason::MissInRequirement, range);
                 if let Some(r) = checked {
                     new_reqs.push(r);
                 } else {
                     ok = false;
                     left = i + 1 < n;
-                    from = Some(begin(self.sema));
+                    from = Some(range(self.sema).0);
                     break;
                 }
                 // The first requirement left dependent decides nothing

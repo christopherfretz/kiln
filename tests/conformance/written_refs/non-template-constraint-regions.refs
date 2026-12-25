@@ -89,6 +89,7 @@ keys  key=sat:Begins@15:27<S<Missing>> delegation=sat:S<Missing>::begin@8:7<Miss
 keys  key=sat:Begins@15:27<S<Missing>> place=written:concept@19:42
 keys  key=sat:Begins@15:27<S<Missing>> root[0]=requires (S<Missing> a) { }
 keys  key=sat:Begins@15:27<S<Missing>> unaccounted-misses=1
+keys  key=sat:Begins@15:27<S<Missing>> miss-at=15:36 reason=miss-in-constraint
 keys  key=sat:Begins@15:27<S<Missing>> miss-at=15:54 reason=miss-in-requirement
 keys  key=sat:Compares@16:27<S<Has>> rows=1 unaccounted=0 cert=1
 keys  key=sat:Compares@16:27<S<Has>> delegation=sat:S<Has>::operator==(S<Has>, S<Has>) requires(HasValue<typename type-parameter-0-0::Q>)@9:15<Has>
@@ -105,6 +106,7 @@ keys  key=sat:Compares@16:27<S<Missing>> delegation=sat:S<Missing>::operator==(S
 keys  key=sat:Compares@16:27<S<Missing>> place=written:concept@19:65
 keys  key=sat:Compares@16:27<S<Missing>> root[0]=requires (S<Missing> a) { }
 keys  key=sat:Compares@16:27<S<Missing>> unaccounted-misses=1
+keys  key=sat:Compares@16:27<S<Missing>> miss-at=16:38 reason=miss-in-constraint
 keys  key=sat:Compares@16:27<S<Missing>> miss-at=16:54 reason=miss-in-requirement
 keys  key=sat:HasValue@5:27<Has> rows=1 unaccounted=0 cert=1
 keys  key=sat:HasValue@5:27<Has> place=subst:sat:S<Has>::S@7:3<Has>

@@ -785,9 +785,9 @@ pub(crate) enum ScopeEvent {
     MissAt(Loc, SkipReason),
     /// The part of the pattern (a requirement, an atomic constraint) that
     /// evaluated a [`Self::ConstexprLookup`] that is written outside of it (in
-    /// another template, a macro): its place, its word, and how many events
-    /// before this one are its own.
-    ValueIn(Loc, SkipReason, u32),
+    /// another template, a macro): where it begins and ends (`None`: not
+    /// known), its word, and how many events before this one are its own.
+    ValueIn { at: Loc, end: Option<Loc>, reason: SkipReason, own: u32 },
 }
 
 /// How an attempt-capable key scope ended.
@@ -870,18 +870,6 @@ fn inst_reach_of(kind: FrameKind) -> Option<InstReach> {
         FrameKind::FunctionSpec | FrameKind::MemberFunction => Some(InstReach::Body),
         _ => None,
     }
-}
-
-/// What [`Sema::begin_deduced_default_attempt`] opened.
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum DefaultAttempt {
-    /// Nothing: no key scope is open.
-    None,
-    /// A [`DeducedDefaultAttempt`], which takes the charges.
-    Open,
-    /// Nothing: the charges go to the caller, which has a miss already or
-    /// takes none of a constant evaluation.
-    Direct(KeyScopeMark),
 }
 
 /// Evidence from a deduction for a call in a key's region that has no key
@@ -7254,7 +7242,7 @@ impl Sema<'_, '_> {
                 | ScopeEvent::FailedPart(..)
                 | ScopeEvent::Cut(..)
                 | ScopeEvent::MissAt(..)
-                | ScopeEvent::ValueIn(..)
+                | ScopeEvent::ValueIn { .. }
                 | ScopeEvent::Twin(_, _)
                 | ScopeEvent::TokenLessTwin(_, _) => {}
             }
@@ -7527,13 +7515,13 @@ impl Sema<'_, '_> {
         })
     }
 
-    pub(crate) fn begin_deduced_default_attempt(&mut self) -> DefaultAttempt {
-        let Some(caller) = self.key_scope_mark() else { return DefaultAttempt::None };
+    pub(crate) fn begin_deduced_default_attempt(&mut self) -> bool {
+        let Some(caller) = self.key_scope_mark() else { return false };
         if caller.misses != 0
             || caller.undelivered_misses != 0
             || !charges_constant_evaluation(self.key_scopes.scopes[caller.index as usize].kind)
         {
-            return DefaultAttempt::Direct(caller);
+            return false;
         }
         let serial = self.next_holder_serial();
         self.key_scopes.deduced_default_attempts.push(DeducedDefaultAttempt {
@@ -7546,7 +7534,7 @@ impl Sema<'_, '_> {
             late: Vec::new(),
             late_default: Vec::new(),
         });
-        DefaultAttempt::Open
+        true
     }
 
     /// Ends the deduction attempt begun by
@@ -7556,19 +7544,11 @@ impl Sema<'_, '_> {
     /// ([`Self::deduced_signature_missed`]).
     pub(crate) fn end_deduced_default_attempt(
         &mut self,
-        attempt: DefaultAttempt,
+        active: bool,
         accepted: bool,
         signature_missed: bool,
     ) {
-        if let DefaultAttempt::Direct(caller) = attempt
-            && !accepted
-            && let Some(s) = self.key_scopes.scopes.get_mut(caller.index as usize)
-            && s.serial == caller.serial
-        {
-            // The caller reads no default of a rejected deduction.
-            s.repeat_misses = caller.repeat_misses;
-        }
-        if !matches!(attempt, DefaultAttempt::Open) {
+        if !active {
             if signature_missed {
                 // A deduction in an enclosing attempt's or extent's region.
                 self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
@@ -9183,7 +9163,7 @@ impl Sema<'_, '_> {
         if !audit_log.is_empty() {
             self.audit_trait_reads(&reads, audit_log, loc);
         }
-        self.end_miss_watch(r.watch, SkipReason::MissInTrait, |_| loc);
+        self.end_miss_watch(r.watch, SkipReason::MissInTrait, |_| (loc, None));
     }
 
     /// The drain of a read scope (WP-5055 §3.3): maps `reads` to first
@@ -20008,7 +19988,7 @@ impl Sema<'_, '_> {
                 | ScopeEvent::FailedPart(..)
                 | ScopeEvent::Cut(..)
                 | ScopeEvent::MissAt(..)
-                | ScopeEvent::ValueIn(..)
+                | ScopeEvent::ValueIn { .. }
                 | ScopeEvent::Twin(_, _)
                 | ScopeEvent::TokenLessTwin(_, _) => {}
             }
@@ -21751,7 +21731,7 @@ impl Sema<'_, '_> {
             | ScopeEvent::FailedPart(..)
             | ScopeEvent::Cut(..)
             | ScopeEvent::MissAt(..)
-            | ScopeEvent::ValueIn(..)
+            | ScopeEvent::ValueIn { .. }
             | ScopeEvent::Twin(_, _)
             | ScopeEvent::TokenLessTwin(_, _) => None,
         };

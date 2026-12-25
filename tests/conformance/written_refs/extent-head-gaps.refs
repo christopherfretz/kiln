@@ -1420,24 +1420,28 @@ keys  key=sat:GCE@188:28<GR1<char, Meta>> place=subst:alias:GI1s@193:26<char>
 keys  key=sat:GCE@188:28<GR1<char, Meta>> made=spec:188:65-188:66 expr 's' -> GR1<char, Meta>::s@190:59 spec=GCE@188:28
 keys  key=sat:GCE@188:28<GR1<char, Meta>> root[0]=requires { }
 keys  key=sat:GCE@188:28<GR1<char, Meta>> unaccounted-misses=1
+keys  key=sat:GCE@188:28<GR1<char, Meta>> miss-at=188:34 reason=miss-in-constraint
 keys  key=sat:GCE@188:28<GR1<char, Meta>> miss-at=188:45 reason=miss-in-requirement
 keys  key=sat:GCE@188:28<SR2<Meta>> rows=1 unaccounted=1 unsatisfied cert=0
 keys  key=sat:GCE@188:28<SR2<Meta>> place=subst:alias:SI2s@338:26<char>
 keys  key=sat:GCE@188:28<SR2<Meta>> made=spec:188:65-188:66 expr 's' -> SR2<Meta>::s@334:49 spec=GCE@188:28
 keys  key=sat:GCE@188:28<SR2<Meta>> root[0]=requires { }
 keys  key=sat:GCE@188:28<SR2<Meta>> unaccounted-misses=1
+keys  key=sat:GCE@188:28<SR2<Meta>> miss-at=188:34 reason=miss-in-constraint
 keys  key=sat:GCE@188:28<SR2<Meta>> miss-at=188:45 reason=miss-in-requirement
 keys  key=sat:GCF@232:28<SR1<char, Meta>> rows=1 unaccounted=1 unsatisfied cert=0
 keys  key=sat:GCF@232:28<SR1<char, Meta>> place=subst:alias:SI1f@327:26<char>
 keys  key=sat:GCF@232:28<SR1<char, Meta>> made=spec:232:65-232:66 expr 'f' -> SR1<char, Meta>::f@315:24 spec=GCF@232:28
 keys  key=sat:GCF@232:28<SR1<char, Meta>> root[0]=requires { }
 keys  key=sat:GCF@232:28<SR1<char, Meta>> unaccounted-misses=1
+keys  key=sat:GCF@232:28<SR1<char, Meta>> miss-at=232:34 reason=miss-in-constraint
 keys  key=sat:GCF@232:28<SR1<char, Meta>> miss-at=232:45 reason=miss-in-requirement
 keys  key=sat:GCF@232:28<SR2<Meta>> rows=1 unaccounted=1 unsatisfied cert=0
 keys  key=sat:GCF@232:28<SR2<Meta>> place=subst:alias:SI2f@340:26<char>
 keys  key=sat:GCF@232:28<SR2<Meta>> made=spec:232:65-232:66 expr 'f' -> SR2<Meta>::f@334:73 spec=GCF@232:28
 keys  key=sat:GCF@232:28<SR2<Meta>> root[0]=requires { }
 keys  key=sat:GCF@232:28<SR2<Meta>> unaccounted-misses=1
+keys  key=sat:GCF@232:28<SR2<Meta>> miss-at=232:34 reason=miss-in-constraint
 keys  key=sat:GCF@232:28<SR2<Meta>> miss-at=232:45 reason=miss-in-requirement
 token-less  34:20  builtin-conversion -> (builtin) in=zz@34:15 how=builtin
 token-less  67:50  builtin-conversion -> (builtin) in=AF4@67:26 how=builtin
