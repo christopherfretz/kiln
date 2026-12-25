@@ -129,7 +129,8 @@ impl Miss {
     }
 
     /// Checks `reader`, whose count is `own` when the concept itself has the
-    /// miss and one when a type that it names has it.
+    /// miss and one when a type that it names has it. One that reads the
+    /// definition of a class made with a miss counts that once in any case.
     fn check(self, dump: &str, reader: &str, own: u32, context: &str) {
         let keys = read_keys(dump);
         let not_certified = |key: &String| keys.get(key).is_some_and(|k| !k.0.cert);
@@ -143,7 +144,11 @@ impl Miss {
         let found: Vec<&String> = keys.keys().filter(|k| k.starts_with(&prefix)).collect();
         assert_eq!(found.len(), 1, "{context}: {reader}: {found:?}\n{dump}");
         let own = if self == Self::Clause { 1 } else { own };
-        let want = KeyVerdict { unaccounted: own, cert: false };
+        let in_class = dump.lines().any(|l| {
+            l.starts_with(&format!("keys  key={} miss-at=", found[0]))
+                && l.ends_with(" reason=miss-in-class")
+        });
+        let want = KeyVerdict { unaccounted: own.max(in_class.into()), cert: false };
         assert_eq!(keys[found[0]].0, want, "{context}: {reader}\n{dump}");
         if own > 0 {
             return;

@@ -1,20 +1,24 @@
 //! A class or an enumeration that no template declares can still be made from
 //! one (`struct D : Y<int> {}`, `enum G : Tr<int>::type {}`), and then another
 //! specialization changes the answer of a constraint about it (spec/ast.md
-//! §18.14.4, WP-5645). No key names that specialization, so the check counts
-//! a miss, in every form that a constraint can be written in.
+//! §18.14.4, WP-5645). The arguments of the key do not name it. The key keeps
+//! an edge to each class whose definition it read, and that leads to the
+//! specialization (WP-5834); where the key read something else, the check
+//! counts a miss.
 //!
 //! `constraint_closed_types.grid` has the questions. Each is a program of its
 //! own, compiled with and without `-DFLIP` at levels 22 and 19.
 #![forbid(unsafe_code)]
 
+mod record;
 mod scratch;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::path::Path;
 use std::process::Command;
 
+use record::{Record, named, place};
 use scratch::scratch;
 
 const GRID: &str = include_str!("constraint_closed_types.grid");
@@ -53,7 +57,9 @@ struct Row<'a> {
     /// The answer without and with `-DFLIP`: 2 when the constraint holds.
     answers: [char; 2],
     /// For each head, whether the alias that asks has a certificate: `-` not,
-    /// `C` with both answers, `F` as well although the answers differ.
+    /// `C` with both answers. Where the answers differ, `R` with both, whose
+    /// records lead to the difference, and `F` with both that do not; `Q` and
+    /// `H` the same of a certificate that only one of the two sides has.
     certified: &'a str,
     /// The same before WP-5645.
     before: &'a str,
@@ -96,126 +102,19 @@ fn dump(dir: &Path, source: &str, level: &str, flip: bool) -> String {
     String::from_utf8(out.stdout).unwrap()
 }
 
-/// What follows `@` in the last place `text` names, a line and a column.
-fn place(text: &str) -> &str {
-    text.rsplit_once('@').map_or("", |(_, at)| at)
-}
-
-/// The declarations that `text`, a row, names after `->` and `found=`.
-fn named(text: &str) -> impl Iterator<Item = &str> {
-    let names = text.match_indices(" -> ").chain(text.match_indices(" found="));
-    names.filter_map(|(i, start)| {
-        let rest = &text[i + start.len()..];
-        // A name can have spaces: `(lambda at a.cpp:1:2)@1:2`.
-        let at = rest.find('@')?;
-        let end = rest[at..].find(' ').map_or(rest.len(), |n| at + n);
-        Some(&rest[..end])
-    })
-}
-
-/// The part of a dump that a reader of one key follows.
-#[derive(Default)]
-struct Record<'a> {
-    /// What each key says: the field and its value.
-    keys: HashMap<&'a str, Vec<(&'a str, &'a str)>>,
-    /// The keys of the substitutions that are written at a token.
-    written_at: HashMap<&'a str, Vec<&'a str>>,
-    /// The classes that each entity read the definition of.
-    reads: HashMap<&'a str, Vec<&'a str>>,
-    /// The rows, with the entity that each is in.
-    rows: Vec<(&'a str, &'a str)>,
-}
-
-impl<'a> Record<'a> {
-    fn new(dump: &'a str) -> Record<'a> {
-        const FIELDS: [&str; 5] = [" delegation=", " reads-class=", " made=", " place=", " "];
-        let mut record = Record::default();
-        for line in dump.lines() {
-            if let Some(key) = line.strip_prefix("keys  key=") {
-                let field = FIELDS.iter().find_map(|f| Some((key.find(f)?, *f)));
-                let (at, field) = field.unwrap();
-                let (key, value) = (&key[..at], &key[at + field.len()..]);
-                record.keys.entry(key).or_default().push((field.trim_matches([' ', '=']), value));
-                if let ("place", Some(token)) =
-                    (field.trim_matches([' ', '=']), value.strip_prefix("written:"))
-                {
-                    record.written_at.entry(place(token)).or_default().push(key);
-                }
-            } else if let Some(read) = line.strip_prefix("reads-class  in=") {
-                let (of, class) = read.split_once(" class=").unwrap();
-                let (of, _) = of.split_once(" part=").unwrap();
-                record.reads.entry(of).or_default().push(class);
-            } else if let Some((_, of)) = line.split_once(" in=") {
-                let end = of.find('@').and_then(|at| Some(at + of[at..].find(' ')?));
-                record.rows.push((&of[..end.unwrap_or(of.len())], line));
-            }
-        }
-        record
-    }
-
-    /// Every line and name that the key of `A` leads to: what it was made of,
-    /// the keys it relies on, the classes it and they read, and the rows of
-    /// these, with the declarations and the substitutions that the rows name.
-    fn reached(&self) -> Vec<&'a str> {
-        let mut out = Vec::new();
-        let mut keys: Vec<&str> =
-            self.keys.keys().copied().filter(|k| k.starts_with("alias:A@")).collect();
-        let mut entities: Vec<&str> = Vec::new();
-        let mut seen: HashSet<&str> = HashSet::new();
-        loop {
-            if let Some(key) = keys.pop() {
-                if !seen.insert(key) {
-                    continue;
-                }
-                for &(field, value) in self.keys.get(key).into_iter().flatten() {
-                    match field {
-                        "delegation" => keys.push(value),
-                        "reads-class" => entities.push(value),
-                        "made" => {
-                            out.push(value);
-                            entities.extend(named(value));
-                        }
-                        _ => {}
-                    }
-                }
-                // A closure type is named by the declaration it is written in.
-                if let Some((of, _)) = key.split_once("::(lambda #") {
-                    let of = of.rsplit(['<', ' ', ',']).next().unwrap().trim_end_matches("()");
-                    let in_it = |r: &&(&str, &str)| r.0.split('@').next() == Some(of);
-                    entities.extend(self.rows.iter().filter(in_it).map(|r| r.0));
-                }
-            } else if let Some(entity) = entities.pop() {
-                if !seen.insert(entity) {
-                    continue;
-                }
-                out.push(entity);
-                entities.extend(self.reads.get(entity).into_iter().flatten());
-                let name = entity.split('@').next().unwrap();
-                let name = if name.starts_with("(lambda at") { "(lambda)" } else { name };
-                // The definition of a class has its members, with their lists.
-                let member = |of: &str| of.strip_prefix(name).is_some_and(|m| m.starts_with("::"));
-                let members = self.reads.iter().filter(|(of, _)| name.contains('<') && member(of));
-                entities.extend(members.flat_map(|(_, classes)| classes));
-                for &(of, row) in &self.rows {
-                    if member(of) || place(of) == place(entity) {
-                        out.push(row);
-                        entities.extend(named(row));
-                        let token = row.split('-').next().unwrap();
-                        keys.extend(self.written_at.get(token).into_iter().flatten());
-                    }
-                }
-            } else {
-                return out;
-            }
-        }
-    }
-}
-
 /// Whether the record of `A` in `dumps[flip]` leads to what `-DFLIP` changes
 /// in `source`: a line of the branch that is compiled, or a template that a
 /// specialization there is of. A reader that compares what is recorded sees
-/// the change then, and the certificate is right.
-fn leads_to_the_change(source: &str, dumps: &[String; 2], flip: bool) -> bool {
+/// the change then, and the certificate is right. `file` is what the dump calls
+/// the file of `source`, nothing for the main file, and `start` says which keys
+/// are asked.
+fn leads_to_the_change(
+    source: &str,
+    file: &str,
+    dumps: &[String; 2],
+    flip: bool,
+    start: impl Fn(&str) -> bool,
+) -> bool {
     let mut lines: [HashSet<String>; 2] = Default::default();
     let mut branch = None;
     for (i, line) in source.lines().enumerate() {
@@ -231,22 +130,33 @@ fn leads_to_the_change(source: &str, dumps: &[String; 2], flip: bool) -> bool {
             }
         };
     }
-    let line = |at: &str| at.split(':').next().unwrap().to_owned();
+    // The line of a place in `file`.
+    let line = |at: &str| {
+        let at = if file.is_empty() { at } else { at.strip_prefix(file)?.strip_prefix(':')? };
+        let line = at.split(':').next()?;
+        line.bytes().all(|b| b.is_ascii_digit()).then(|| line.to_owned())
+    };
     let specialized: HashSet<&str> = dumps[1]
         .lines()
-        .filter(|l| l.contains("  spec-target  ") && lines[1].contains(&line(l)))
+        .filter(|l| l.contains("  spec-target  "))
+        .filter(|l| line(l).is_some_and(|l| lines[1].contains(&l)))
         .flat_map(named)
         .map(place)
         .collect();
-    let record = Record::new(&dumps[usize::from(flip)]);
-    record.reached().into_iter().any(|text| {
+    Record::new(&dumps[usize::from(flip)]).reached(start).into_iter().any(|text| {
         text.match_indices('@').any(|(i, _)| {
             let at = &text[i + 1..];
-            let end = at.find(|c: char| !c.is_ascii_digit() && c != ':').unwrap_or(at.len());
-            let at = at[..end].trim_end_matches(':');
-            lines[usize::from(flip)].contains(&line(at)) || !flip && specialized.contains(at)
+            let end = at.find(|c: char| !c.is_ascii_alphanumeric() && !"_.+-:".contains(c));
+            let at = at[..end.unwrap_or(at.len())].trim_end_matches(':');
+            line(at).is_some_and(|l| lines[usize::from(flip)].contains(&l))
+                || !flip && specialized.contains(at)
         })
     })
+}
+
+/// Whether `key` is the one of `A`, which asks the question.
+fn of_the_alias(key: &str) -> bool {
+    key.starts_with("alias:A@")
 }
 
 /// Asks every question of the grid in form `head`. `A<T>` has the answer in
@@ -279,15 +189,20 @@ fn ask(head: usize) {
                 match key.unwrap_or_else(|| panic!("{source}")).ends_with(" cert=1") {
                     false => '-',
                     true if !flips => 'C',
-                    true if row.form.starts_with("gap WP-") => 'F',
-                    true if leads_to_the_change(&source, &dumps, flip) => 'R',
+                    true if leads_to_the_change(&source, "", &dumps, flip, of_the_alias) => 'R',
                     true => 'F',
                 }
             });
-            // Where the answer flips, the side that fails can have a miss of
-            // its own.
-            let fits = |c| c == expected || flips && c == '-' && expected != '-';
-            if !found.into_iter().all(fits) || expected != '-' && !found.contains(&expected) {
+            let letter = match found {
+                ['-', '-'] => '-',
+                ['C', 'C'] => 'C',
+                ['R', 'R'] => 'R',
+                ['R', '-'] | ['-', 'R'] => 'Q',
+                ['F', 'F'] => 'F',
+                ['F', '-'] | ['-', 'F'] => 'H',
+                _ => '?',
+            };
+            if letter != expected {
                 let Row { form, clause, arg, .. } = row;
                 let found = String::from_iter(found);
                 writeln!(wrong, "{form}: {clause} of {arg}, {name}, level {level}: {found}")
@@ -315,8 +230,8 @@ fn no_row_expects_a_false_certificate() {
             let fits = match now {
                 '-' => true,
                 'C' => !flips,
-                'R' => flips && !form.starts_with("gap WP-"),
-                'F' => flips && before == 'F' && form.starts_with("gap WP-"),
+                'R' | 'Q' => flips,
+                'F' | 'H' => flips && before == 'F' && form.starts_with("gap WP-"),
                 _ => false,
             };
             assert!(fits, "{row}");
@@ -352,7 +267,14 @@ fn a_concept_asks_about_closed_types() {
 /// Whether the check of `K<arg>` with the clause `clause` is certified, and
 /// whether `K` holds, without and with `-DFLIP`; the same at both levels. A
 /// check without a key says that nothing is missing, as a certified one does.
+/// Where the answers differ, the record of a certified side has to lead to
+/// what `-DFLIP` changes.
 fn concept_of(dir: &Path, types: &str, clause: &str, arg: &str) -> [(bool, bool); 2] {
+    verdicts(dir, types, clause, arg, true)
+}
+
+/// [`concept_of`], and whether that record leads there.
+fn verdicts(dir: &Path, types: &str, clause: &str, arg: &str, leads: bool) -> [(bool, bool); 2] {
     let source = format!(
         "template<class> struct Tr {{ using type = int; }};\n#ifdef FLIP\n\
          template<> struct Tr<int> {{ using type = char; }};\n#endif\n{types}\n\
@@ -360,8 +282,9 @@ fn concept_of(dir: &Path, types: &str, clause: &str, arg: &str) -> [(bool, bool)
          template<class T> using A = int[K<T> ? 2 : 1];\nA<{arg}> x;\n"
     );
     let [at_22, at_19] = ["22", "19"].map(|level| {
-        [false, true].map(|flip| {
-            let text = dump(dir, &source, level, flip);
+        let dumps = [false, true].map(|flip| dump(dir, &source, level, flip));
+        let answers = [0, 1].map(|flip| {
+            let text = &dumps[flip];
             let head = |of: &str| {
                 let start = format!("keys  key={of}@");
                 let mut found = text.lines().filter(|l| l.starts_with(&start));
@@ -372,7 +295,15 @@ fn concept_of(dir: &Path, types: &str, clause: &str, arg: &str) -> [(bool, bool)
             let certified = alias.ends_with(" cert=1");
             assert_eq!(certified, check, "{text}");
             (certified, text.contains(" root[0]=int[2]"))
-        })
+        });
+        for flip in [false, true] {
+            let certified = answers[0].1 != answers[1].1 && answers[usize::from(flip)].0;
+            if certified {
+                let found = leads_to_the_change(&source, "", &dumps, flip, of_the_alias);
+                assert_eq!(found, leads, "level {level}, {flip}\n{}", dumps[usize::from(flip)]);
+            }
+        }
+        answers
     });
     assert_eq!(at_22, at_19, "{source}");
     at_22
@@ -403,19 +334,22 @@ fn what_is_not_read_is_counted() {
     assert_eq!(function, [(false, true); 2]);
     let incomplete = concept_of(&dir, "struct D;", "requires { sizeof(T); }", "D");
     assert_eq!(incomplete, [(false, false); 2]);
-    // Nor is a class that is being defined.
+    // The key of a class that is being defined leads to its definition.
     let source = "template<class T> concept Any = true;\n\
         template<class T> concept K = Any<T> && requires (T *p) { p->i; };\n\
         struct D { int i; char c[1 + K<D>]; };\n";
     for level in ["22", "19"] {
-        assert_eq!(found(&dir, source, level, "sat:K"), [[(false, false)], [(false, false)]]);
+        assert_eq!(found(&dir, source, level, "sat:K"), [[(true, false)], [(true, false)]]);
+        let text = dump(&dir, source, level, false);
+        assert!(text.contains("key=sat:K@2:27<D> reads-class=D@3:8\n"), "{text}");
     }
 }
 
 /// Writes the program of one size.
 type Program<'a> = &'a dyn Fn(usize) -> String;
 
-/// The walks stop after a number of steps, and what is left counts.
+/// The walks stop after a number of steps, and what is left counts. The
+/// members of a class are not walked: the key has an edge to the class.
 #[test]
 fn what_is_too_deep_to_read_is_counted() {
     let dir = scratch("constraint-closed-types-deep");
@@ -445,11 +379,10 @@ fn what_is_too_deep_to_read_is_counted() {
         format!("template<class> struct X;\n{to_bool}\nbool a = K<{arg} *>;")
     };
     // The size that is read to its end, and the one that is not.
-    let programs: [(Program, usize, usize); 7] = [
+    let programs: [(Program, usize, usize); 6] = [
         (&around_a_template, 9, 70),
         (&around_an_enumeration, 9, 70),
         (&around_a_class, 9, 70),
-        (&members, 9, 5000),
         (&pointers, 9, 70),
         (&bounds, 9, 70),
         (&arguments, 5, 12),
@@ -463,6 +396,10 @@ fn what_is_too_deep_to_read_is_counted() {
                 assert_eq!(answers, [[(certified, true)], [(certified, true)]], "{source}");
             }
         }
+    }
+    let source = format!("template<class T> concept Any = true;\n{}\n", members(5000));
+    for level in ["22", "19"] {
+        assert_eq!(found(&dir, &source, level, "sat:K"), [[(true, true)], [(true, true)]]);
     }
 }
 
@@ -505,27 +442,27 @@ fn every_argument_that_a_key_names_is_read() {
     }
 }
 
-/// A call through a pointer can convert to a class that a template makes,
-/// whether the class is a parameter of the function or of a function that it
-/// takes a pointer to, or the result through a pointer to member. No program
-/// is known where that changes the answer of a conversion: it counts.
+/// The conversion of a pointer to a function or to a member to `int` completes
+/// no class that the type of the pointer names, made from a template or not: no
+/// definition is read, so the key has no edge and is certified.
 #[test]
-fn a_pointer_that_leads_to_a_specialization_is_counted() {
+fn a_pointer_that_leads_to_a_specialization_completes_nothing() {
     let dir = scratch("constraint-closed-types-pointers");
     let before = "template<class T> struct X { T t; }; struct P {};\n\
         template<class T> concept Any = true;\n\
         template<class T> concept K = Any<T> && !__is_convertible(T, int);\n";
-    for (arg, certified) in [
-        ("void (*)(void (*)(X<int>))", false),
-        ("void (*)(void (*)(P))", true),
-        ("X<int> P::*", false),
-        ("X<int> (P::*)()", false),
-        ("P P::*", true),
+    for arg in [
+        "void (*)(void (*)(X<int>))",
+        "void (*)(void (*)(P))",
+        "X<int> P::*",
+        "X<int> (P::*)()",
+        "P P::*",
     ] {
         for level in ["22", "19"] {
             let source = format!("{before}bool a = K<{arg}>;\n");
             let answers = found(&dir, &source, level, "sat:K");
-            assert_eq!(answers, [[(certified, true)], [(certified, true)]], "{arg} {level}");
+            assert_eq!(answers, [[(true, true)], [(true, true)]], "{arg} {level}");
+            assert!(!dump(&dir, &source, level, false).contains(" reads-class="), "{arg}");
         }
     }
 }
@@ -565,10 +502,10 @@ fn a_type_named_in_the_clause_is_counted() {
 }
 
 /// Known gap, WP-6079, of a concept and a written head: a clause that asks
-/// through a variable template (`same_as` asks `is_same_v`). A specialization of the variable changes the
-/// answer, and the key of a closed type is certified with both. For a type
-/// that is made from a template the check counts, because what is behind the
-/// variable is not read.
+/// through a variable template (`same_as` asks `is_same_v`). A specialization
+/// of the variable changes the answer, and the key of a closed type is
+/// certified with both, and leads to neither. For a type that is made from a
+/// template the check counts, because what is behind the variable is not read.
 #[test]
 fn a_variable_template_that_the_clause_asks_is_not_read() {
     let dir = scratch("constraint-closed-types-variable");
@@ -577,7 +514,7 @@ fn a_variable_template_that_the_clause_asks_is_not_read() {
         template<class T> struct Y {};\nstruct D : Y<int> {};\nstruct P {};\n\
         #ifdef FLIP\ntemplate<> constexpr bool same_v<D, int> = true;\n\
         template<> constexpr bool same_v<P, int> = true;\n#endif";
-    let ask = |arg| concept_of(&dir, types, "Same<T, int>", arg);
+    let ask = |arg| verdicts(&dir, types, "Same<T, int>", arg, false);
     assert_eq!(ask("D"), [(false, false), (false, true)]);
     assert_eq!(ask("P"), [(true, false), (true, true)]);
 }
@@ -611,10 +548,11 @@ fn decltype_of_a_constant_parameter_reads_no_function() {
 }
 
 /// `std::_Bit_iterator` has a base made from `std::iterator`. Another
-/// definition of that base changes which concepts the iterator satisfies.
+/// definition of that base changes which concepts the iterator satisfies, and
+/// the key of the concept leads to it.
 #[cfg(target_os = "linux")]
 #[test]
-fn an_iterator_of_the_library_with_a_template_as_base_is_counted() {
+fn an_iterator_of_the_library_leads_to_the_template_of_its_base() {
     let dir = scratch("constraint-closed-types-library");
     let source = "#include <bits/stl_iterator_base_types.h>\n#ifdef FLIP\n\
         template<> struct std::iterator<std::random_access_iterator_tag, bool, long, bool *, bool &>\n\
@@ -623,7 +561,10 @@ fn an_iterator_of_the_library_with_a_template_as_base_is_counted() {
         constexpr bool nested = std::__detail::__iter_with_nested_types<std::_Bit_iterator>;\n\
         #ifdef FLIP\nstatic_assert(!nested);\n#else\nstatic_assert(nested);\n#endif\n";
     std::fs::write(dir.join("a.cpp"), source).unwrap();
-    for level in ["22", "19"] {
+    let start = "sat:std::__detail::__iter_with_nested_types@";
+    let asked = |key: &str| key.starts_with(start) && key.contains("<std::_Bit_iterator>");
+    'levels: for level in ["22", "19"] {
+        let mut dumps: [String; 2] = Default::default();
         for flip in [false, true] {
             let out = Command::new(Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++"))
                 .current_dir(&dir)
@@ -637,16 +578,19 @@ fn an_iterator_of_the_library_with_a_template_as_base_is_counted() {
             let stderr = String::from_utf8_lossy(&out.stderr);
             if stderr.contains("file not found") && std::env::var_os("KILN_REQUIRE_GCC").is_none() {
                 eprintln!("Skipping {level}: libstdc++ headers are unavailable");
-                continue;
+                continue 'levels;
             }
             assert!(out.status.success(), "level {level}, FLIP {flip}:\n{stderr}");
             let text = String::from_utf8(out.stdout).unwrap();
-            let start = "keys  key=sat:std::__detail::__iter_with_nested_types@";
-            let mut keys = text.lines().filter(|l| l.starts_with(start) && l.contains(" rows="));
-            let key = keys.find(|l| l.contains("<std::_Bit_iterator>")).unwrap();
-            assert!(!key.contains(" unaccounted=0 "), "{key}");
-            assert!(key.ends_with(" cert=0"), "{key}");
+            let mut keys = text.lines().filter_map(|l| l.strip_prefix("keys  key="));
+            let key = keys.find(|l| asked(l) && l.contains(" rows=")).unwrap();
+            // The check that fails counts the operands it did not reach.
+            assert!(key.ends_with(if flip { " cert=0" } else { " cert=1" }), "{key}");
             assert_eq!(key.contains(" unsatisfied "), flip, "{key}");
+            dumps[usize::from(flip)] = text;
+        }
+        for flip in [false, true] {
+            assert!(leads_to_the_change(source, "", &dumps, flip, asked), "{level}, FLIP {flip}");
         }
     }
 }
@@ -676,10 +620,10 @@ const REFLECTED: &str = "#include \"kiln_meta.h\"\n\
     char (&f(...))[1];\n\
     template<class T> T &&DV() noexcept;\n";
 
-/// Checks `REFLECTED`, which `before` (options) or the first line of `source`
-/// loads, at `level`: no check is certified, and the answers are the ones
-/// that `flip` gives.
-fn reflected_is_counted(dir: &Path, before: &[&str], source: &str, level: &str, flip: bool) {
+/// The dump of what asks about `REFLECTED`, which `before` (options) or the
+/// first line of `source` loads. The answers have to be the ones that `flip`
+/// gives, and no check of the abbreviated template is certified.
+fn reflected(dir: &Path, before: &[&str], source: &str, level: &str, flip: bool) -> String {
     let size = if flip { 1 } else { 2 };
     let mut text = source.to_owned();
     for (class, size) in [("A", size), ("B", size), ("C", size), ("D", size), ("E", size), ("P", 2)]
@@ -698,14 +642,36 @@ fn reflected_is_counted(dir: &Path, before: &[&str], source: &str, level: &str, 
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "{before:?}, level {level}, FLIP {flip}:\n{stderr}");
     let text = String::from_utf8(out.stdout).unwrap();
-    for of in ["K", "f"] {
-        let start = format!("keys  key=sat:{of}@");
-        let found = text.lines().filter(|l| l.starts_with(&start) && l.contains(" rows="));
-        let found: Vec<&str> = found.collect();
-        assert_eq!(found.len(), 6, "{before:?}, level {level}, FLIP {flip}:\n{text}");
-        for key in found {
-            assert!(!key.contains(" unaccounted=0 "), "{before:?}, level {level}: {key}");
-            assert!(key.ends_with(" cert=0"), "{before:?}, level {level}: {key}");
+    let of = |l: &&str| l.starts_with("keys  key=sat:f@") && l.contains(" rows=");
+    let found: Vec<&str> = text.lines().filter(of).collect();
+    assert_eq!(found.len(), 6, "{before:?}, level {level}, FLIP {flip}:\n{text}");
+    assert!(found.iter().all(|l| l.ends_with(" cert=0")), "{before:?}, {level}: {found:?}");
+    text
+}
+
+/// Checks the keys of `K` in the two dumps of [`reflected`]: a class that
+/// `define_aggregate` completes counts. The others are certified, and those
+/// whose answer changes lead to the change, which is in `source`, the text of
+/// `file`.
+fn reflected_is_recorded(source: &str, file: &str, dumps: &[String; 2]) {
+    for (class, certified) in
+        [("A", false), ("B", false), ("C", false), ("D", true), ("E", true), ("P", true)]
+    {
+        let end = format!("<{class}>");
+        for flip in [false, true] {
+            let text = &dumps[usize::from(flip)];
+            let start = |l: &str| {
+                l.strip_prefix("sat:K@")
+                    .and_then(|l| l.split(' ').next()?.strip_suffix(&end))
+                    .is_some()
+            };
+            let mut keys = text.lines().filter_map(|l| l.strip_prefix("keys  key="));
+            let key = keys.find(|l| start(l) && l.contains(" rows=")).unwrap();
+            assert_eq!(key.ends_with(" cert=1"), certified, "{file} FLIP {flip}: {key}\n{text}");
+            if certified && class != "P" {
+                let leads = leads_to_the_change(source, file, dumps, flip, start);
+                assert!(leads, "{file} {class} FLIP {flip}\n{text}");
+            }
         }
     }
 }
@@ -722,10 +688,12 @@ fn reflecting(dir: &Path, level: &str, flip: bool) -> Command {
 }
 
 /// What a splice names and what `define_aggregate` adds leave nothing in the
-/// class that says how it was chosen, so no class counts as closed where
-/// there is a reflection. This is on purpose too wide: the ordinary class `P`
-/// is not certified either (WP-6098). It holds as well where the reflection
-/// is in a PCH or in an imported unit.
+/// class that says how it was chosen, so no class counts as closed where there
+/// is a reflection (WP-6098), and each has an edge. The rows and the reads of a
+/// class whose definition holds a splice lead to what the splice was computed
+/// from. A class that `define_aggregate` completes has none of these: its
+/// definition counts (WP-5834). It holds as well where the reflection is in a
+/// PCH or in an imported unit.
 #[test]
 fn a_reflection_leaves_no_class_closed() {
     let dir = scratch("constraint-closed-types-reflection");
@@ -734,33 +702,39 @@ fn a_reflection_leaves_no_class_closed() {
     let (header, rest) = REFLECTED.split_once('\n').unwrap();
     let (using, rest) = rest.split_once('\n').unwrap();
     let module = format!("module;\n{header}\nexport module m;\n{using}\nexport {{\n{rest}}}\n");
-    std::fs::write(dir.join("m.cppm"), module).unwrap();
+    std::fs::write(dir.join("m.cppm"), &module).unwrap();
     for level in ["22", "19"] {
-        for flip in [false, true] {
-            let make = |args: &[&str]| {
-                let out = reflecting(&dir, level, flip).args(args).output().unwrap();
-                let stderr = String::from_utf8_lossy(&out.stderr);
-                assert!(out.status.success(), "{args:?}, level {level}, FLIP {flip}:\n{stderr}");
-            };
-            reflected_is_counted(&dir, &[], REFLECTED, level, flip);
-            make(&["-x", "c++-header", "h.h", "-o", "h.pch"]);
+        let make = |flip: bool, args: &[&str]| {
+            let out = reflecting(&dir, level, flip).args(args).output().unwrap();
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(out.status.success(), "{args:?}, level {level}, FLIP {flip}:\n{stderr}");
+        };
+        let dumps = [false, true].map(|flip| reflected(&dir, &[], REFLECTED, level, flip));
+        reflected_is_recorded(REFLECTED, "", &dumps);
+        let dumps = [false, true].map(|flip| {
+            make(flip, &["-x", "c++-header", "h.h", "-o", "h.pch"]);
             let pch = ["-fkiln-pch-snapshot=load", "-include-pch", "h.pch"];
-            reflected_is_counted(&dir, &pch, "", level, flip);
-            for kind in ["-fkiln-bmi-kind=1", "-fkiln-bmi-kind=2", "-fkiln-bmi-image"] {
-                make(&[kind, "--precompile", "m.cppm", "-o", "m.pcm"]);
+            reflected(&dir, &pch, "", level, flip)
+        });
+        reflected_is_recorded(REFLECTED, "h.h", &dumps);
+        for kind in ["-fkiln-bmi-kind=1", "-fkiln-bmi-kind=2", "-fkiln-bmi-image"] {
+            let dumps = [false, true].map(|flip| {
+                make(flip, &[kind, "--precompile", "m.cppm", "-o", "m.pcm"]);
                 let import = [kind, "-fmodule-file=m=m.pcm"];
-                reflected_is_counted(&dir, &import, "import m;\n", level, flip);
-            }
+                reflected(&dir, &import, "import m;\n", level, flip)
+            });
+            reflected_is_recorded(&module, "m.cppm", &dumps);
         }
     }
 }
 
-/// What `K` says of a class without anything special, after the lines
-/// `before`: whether the check is certified.
-fn plain_class_is_certified(command: &mut Command, dir: &Path, before: &str) -> bool {
+/// What `K` with the clause `clause` says of a class without anything special,
+/// after the lines `before`: whether the check is certified. One without a key
+/// says that nothing is missing.
+fn plain_class_is_certified(command: &mut Command, dir: &Path, before: &str, clause: &str) -> bool {
     let source = format!(
         "{before}\nstruct P {{ int i; }};\ntemplate<class> concept Any = true;\n\
-         template<class V> concept K = Any<V> && sizeof(V) == 4;\nstatic_assert(K<P>);\n"
+         template<class V> concept K = {clause};\nstatic_assert(K<P>);\n"
     );
     std::fs::write(dir.join("a.cpp"), source).unwrap();
     let out = command
@@ -772,30 +746,39 @@ fn plain_class_is_certified(command: &mut Command, dir: &Path, before: &str) -> 
     assert!(out.status.success(), "{before}:\n{}", String::from_utf8_lossy(&out.stderr));
     let text = String::from_utf8(out.stdout).unwrap();
     let mut keys = text.lines().filter(|l| l.starts_with("keys  key=sat:K@"));
-    let key = keys.find(|l| l.contains(" rows=")).unwrap();
+    let Some(key) = keys.find(|l| l.contains(" rows=")) else { return true };
     let certified = key.ends_with(" rows=0 unaccounted=0 cert=1");
     assert!(certified || key.ends_with(" rows=0 unaccounted=1 cert=0"), "{before}: {key}");
     certified
 }
 
+/// A clause that names something, and one that does not.
+const CLAUSES: [&str; 2] = ["Any<V> && sizeof(V) == 4", "sizeof(V) == 4"];
+
 /// The rule for reflections is for the whole unit (WP-6098): one `^^int`,
-/// which no class is made of, is enough. The option alone, or C++26 without a
-/// reflection, takes no certificate.
+/// which no class is made of, is enough to count for a clause that names
+/// nothing. A clause with a name has an edge to the class, so the reflection
+/// takes no certificate from it (WP-5834). Nor does the option alone, or C++26
+/// without a reflection.
 #[test]
 fn any_reflection_in_the_unit_counts() {
     let dir = scratch("constraint-closed-types-any-reflection");
     for level in ["22", "19"] {
-        let ask =
-            |before| plain_class_is_certified(&mut reflecting(&dir, level, false), &dir, before);
-        assert!(ask(""), "level {level}");
-        assert!(!ask("using info = decltype(^^int);"), "level {level}");
+        for (clause, counts) in CLAUSES.into_iter().zip([false, true]) {
+            let ask = |before| {
+                let mut kiln = reflecting(&dir, level, false);
+                plain_class_is_certified(&mut kiln, &dir, before, clause)
+            };
+            assert!(ask(""), "level {level}, {clause}");
+            assert_eq!(ask("using info = decltype(^^int);"), !counts, "level {level}, {clause}");
+        }
     }
 }
 
 /// libstdc++ 16's `<type_traits>` writes `decltype(^^int)` where
 /// `__cpp_impl_reflection` is defined, as it is at a plain `-std=c++26`: a
-/// C++26 unit with that header has no certificate for a class, and a C++23
-/// unit has. Needs g++ 16 (`KILN_GCC`, else `g++-16`) for its headers;
+/// C++26 unit with that header has no certificate for a class in a clause that
+/// names nothing, and a C++23 unit has. Needs g++ 16 (`KILN_GCC`, else `g++-16`) for its headers;
 /// without one it is skipped and says so, or fails with `KILN_REQUIRE_GCC=1`.
 #[cfg(target_os = "linux")]
 #[test]
@@ -817,15 +800,21 @@ fn a_header_of_libstdcxx_16_has_a_reflection_in_cxx26() {
     let install = Path::new(&libgcc).parent().unwrap().to_owned();
     let dir = scratch("constraint-closed-types-libstdcxx-16");
     for level in ["22", "19"] {
-        for (std, certified) in [("c++26", false), ("c++23", true)] {
+        for (std, clause, certified) in [
+            ("c++26", CLAUSES[0], true),
+            ("c++26", CLAUSES[1], false),
+            ("c++23", CLAUSES[0], true),
+            ("c++23", CLAUSES[1], true),
+        ] {
             let mut kiln =
                 Command::new(Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++"));
             kiln.arg(format!("-std={std}"))
                 .arg(format!("-fclang-compat={level}"))
                 .arg("-stdlib=libstdc++")
                 .arg(format!("--gcc-install-dir={}", install.display()));
-            let found = plain_class_is_certified(&mut kiln, &dir, "#include <type_traits>");
-            assert_eq!(found, certified, "{std}, level {level}");
+            let include = "#include <type_traits>";
+            let found = plain_class_is_certified(&mut kiln, &dir, include, clause);
+            assert_eq!(found, certified, "{std}, level {level}, {clause}");
         }
     }
 }

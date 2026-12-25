@@ -877,7 +877,8 @@ fn nothing_skipped_is_said_of_the_key_alone() {
 /// `static_assert` can only make the program ill-formed (§18.14.11): the keys
 /// that read the class keep their certificates, and an edit that makes the
 /// assertion fail is diagnosed. A certificate of the compilation that fails
-/// means nothing. The members behind the failed assertion are not there, so
+/// means nothing: with `Fw` never defined, whoever reads a class that asked
+/// for its definition counts that. The members behind the failed assertion are not there, so
 /// a reader of one has no certificate; a reader of one before it keeps its
 /// own. The key that completed the class is absent.
 #[test]
@@ -907,8 +908,9 @@ fn substituted_for_a_static_assert() {
                 assert_eq!(certs("base-clause:P@"), ["0"], "{tag}: {keys:?}");
                 let first: &[&str] = if ok { &["1"] } else { &[] };
                 assert_eq!(certs("sat:First@"), first, "{tag}: {keys:?}");
-                assert_eq!(certs("sat:Later@"), ["1"], "{tag}: {keys:?}");
-                let over: &[&str] = if ok || before { &["1"] } else { &[] };
+                let certified = if ok { "1" } else { "0" };
+                assert_eq!(certs("sat:Later@"), [certified], "{tag}: {keys:?}");
+                let over: &[&str] = if ok || before { &[certified] } else { &[] };
                 assert_eq!(certs("alias:Over@"), over, "{tag}: {keys:?}");
                 // The key that completed the class says what it leaves out.
                 for (k, v) in &keys {

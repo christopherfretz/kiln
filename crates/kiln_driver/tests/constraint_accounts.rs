@@ -3,12 +3,15 @@
 //! beside a control that writes the same constraint in a template-head.
 #![forbid(unsafe_code)]
 
+mod record;
 mod scratch;
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::Path;
 use std::process::Command;
 
+use record::Record;
 use scratch::scratch;
 
 const CONCEPT: &str = "template<class T> concept C = sizeof(T) > 0;\n";
@@ -17,8 +20,40 @@ const CONCEPT2: &str = "template<class T, class U> concept D = sizeof(T) == size
     struct Z {};\n";
 const ADL: &str = "namespace n { struct A {}; int hit(A); }\n";
 
+/// The dump of `file`, each key's account without the skipped places
+/// (spec/ast.md §18.14.15), which have tests of their own.
 fn dump(dir: &Path, std: &str, level: &str, extra: &[&str], file: &str) -> String {
-    run(dir, std, level, extra, file).0
+    without_skips(&run(dir, std, level, extra, file).0)
+}
+
+/// `text` with the skipped places taken out of each `unaccounted=<n>` that no
+/// `unaccounted-silent=` line stands for. `cert=` stays as printed.
+fn without_skips(text: &str) -> String {
+    let silent: Vec<(&str, &str)> = text
+        .lines()
+        .filter_map(|l| l.split_once(" unaccounted-silent="))
+        .map(|(key, at)| (key, at.split(' ').next().unwrap()))
+        .collect();
+    let mut skipped: BTreeMap<&str, u32> = BTreeMap::new();
+    for (key, at) in text.lines().filter_map(|l| l.split_once(" skipped-at=")) {
+        let (at, reason) = at.split_once(" reason=").unwrap();
+        if reason != "parameter-only" && !silent.contains(&(key, at)) {
+            *skipped.entry(key).or_default() += 1;
+        }
+    }
+    let mut out = String::new();
+    for line in text.lines() {
+        let split = line.split_once(" rows=").and_then(|(key, rest)| {
+            let n = *skipped.get(key)?;
+            let (rows, rest) = rest.split_once(" unaccounted=")?;
+            let end = rest.find(' ')?;
+            let all: u32 = rest[..end].parse().ok()?;
+            Some(format!("{key} rows={rows} unaccounted={}{}", all.checked_sub(n)?, &rest[end..]))
+        });
+        out.push_str(split.as_deref().unwrap_or(line));
+        out.push('\n');
+    }
+    out
 }
 
 /// The standard output and the standard error of a dump.
@@ -147,6 +182,47 @@ fn same_keys(name: &str, of: &str, before: &[&str], form: &str, control: &str, e
     let expected: Vec<String> = expected.iter().map(|k| not_judged(k)).collect();
     let expected: Vec<&str> = expected.iter().map(String::as_str).collect();
     has_keys(name, of, &format!("{before}{form}"), &expected);
+}
+
+/// `unaccounted=` as printed: each skipped place counts once, also an operand
+/// without a name, and what is selected without a token counts beside them.
+/// The other tests read the account through `without_skips`.
+#[test]
+fn a_skipped_place_and_a_miss_count_once_each() {
+    let dir = scratch("constraint-accounts-full-count");
+    let forms = [
+        ("__is_empty(T)", 0, 1),
+        ("__is_empty(T) && sizeof(T) == 1", 1, 1),
+        // These name something, and the key has an edge to `D` (WP-5834).
+        ("__is_empty(T) && requires(T t) { hit(t); }", 1, 0),
+        ("!__is_empty(T) && __is_empty(T) && requires(T t) { hit(t); t.x; }", 2, 0),
+        ("!__is_empty(T) || sizeof(T) == 1", 1, 1),
+        // Nothing is asked of `int` that no token names.
+        ("sizeof(T) == 1 && requires(T t) { hit(t); }", 1, 0),
+    ];
+    for (clause, places, misses) in forms {
+        let arg = if clause.contains("__is_empty") { "D" } else { "int" };
+        let source = format!(
+            "template<class T> struct Z {{ char c, d; }};\nstruct D : Z<int> {{}};\nint hit(...);\n\
+             template<class T> concept K = {clause};\nbool b = K<{arg}>;\n"
+        );
+        std::fs::write(dir.join("a.cpp"), source).unwrap();
+        for level in ["22", "19"] {
+            let text = run(&dir, "c++20", level, &[], "a.cpp").0;
+            let of = |field: &str| -> Vec<&str> {
+                let lines = text.lines().filter(|l| l.starts_with("keys  key=sat:K@"));
+                lines
+                    .filter_map(|l| l.split_once(field))
+                    .map(|(_, v)| v.split(' ').next().unwrap())
+                    .collect()
+            };
+            assert_eq!(of(" skipped-at=").len(), places, "`{clause}` at {level}\n{text}");
+            let missed = (misses > 0).then(|| misses.to_string());
+            assert_eq!(of(" unaccounted-misses="), Vec::from_iter(missed.as_deref()), "`{clause}`");
+            let all = (places + misses).to_string();
+            assert_eq!(of(" unaccounted="), [all], "`{clause}` at {level}\n{text}");
+        }
+    }
 }
 
 /// An invented parameter's type-constraint ([dcl.fct]/22) is accounted as the
@@ -1157,11 +1233,9 @@ fn a_constrained_alias_template_is_not_certified_without_a_token() {
         for (define, outcome) in [("-DHOLDS", ""), ("-DREFUSED", " unsatisfied")] {
             let text = unplaced(&dump(&dir, "c++20", level, &[define], "a.cpp"));
             for (reader, alias, arg) in [("C4", "A4", "F"), ("C5", "A5", "N")] {
-                // The answer about `F` can change when `F` is completed.
-                let read = usize::from(define == "-DREFUSED" && arg == "F");
                 let mut lines = vec![
                     format!("key=sat:{alias}<{arg}> rows=0 unaccounted=1{outcome} cert=0\n"),
-                    format!("key=sat:{reader}<{arg}> rows=0 unaccounted={read}{outcome} cert=0\n"),
+                    format!("key=sat:{reader}<{arg}> rows=0 unaccounted=0{outcome} cert=0\n"),
                     format!("key=sat:{reader}<{arg}> delegation=sat:{alias}<{arg}>\n"),
                 ];
                 if outcome.is_empty() {
@@ -1177,13 +1251,13 @@ fn a_constrained_alias_template_is_not_certified_without_a_token() {
 
 /// A trait that reads the definition of a specialization completes it, and
 /// what the class is made of is looked up there: another `Tr` flips the
-/// answer. No row or reached key stands for that, so the check counts it,
-/// also beside the name of the class template and in a written head, whether
-/// the constraint forms the specialization (itself, through an alias, as a
-/// base, a member type or an array) or has it as an argument. The definition
-/// of a class written outside templates needs no such record.
+/// answer. The key keeps an edge to the class (WP-5834; until then the check
+/// counted), also beside the name of the class template and in a written head,
+/// whether the constraint forms the specialization (itself, through an alias,
+/// as a base, a member type or an array) or has it as an argument. The
+/// definition of a class written outside templates needs no such record.
 #[test]
-fn a_trait_that_completes_a_specialization_counts() {
+fn a_trait_that_completes_a_specialization_leads_to_it() {
     let types = "struct E {}; struct X { int v; };\n\
         #ifdef FLIP\n\
         template<class T> struct Tr { using type = E; };\n\
@@ -1198,7 +1272,8 @@ fn a_trait_that_completes_a_specialization_counts() {
         template<class T> requires (!__is_empty(P1<T>)) struct Z<T *> {\n\
         static constexpr int n = 1; };\n\
         int z[Z<X *>::n + 1];\n";
-    // The clause, the argument, whether it counts, and whether it flips.
+    // The clause, the argument, whether it reads a class that
+    // `Tr` has a say in, and whether it flips.
     let cases = [
         ("!__is_empty(P1<T>)", "X", true, true),
         ("!__is_empty(A<T>)", "X", true, true),
@@ -1238,7 +1313,7 @@ fn a_trait_that_completes_a_specialization_counts() {
 /// A trait that converts one type to another looks for a base in the class
 /// that a pointer or a reference names, so it completes that class.
 #[test]
-fn a_trait_that_converts_to_a_base_counts() {
+fn a_trait_that_converts_to_a_base_leads_to_the_class() {
     let types = "struct E {}; struct B {}; struct X {};\n\
         #ifdef FLIP\n\
         template<class T> struct Tr { using type = E; };\n\
@@ -1257,10 +1332,8 @@ fn a_trait_that_converts_to_a_base_counts() {
         ("Any<T> && __is_convertible(int B::*, T)", "int D<X>::*", true, true),
         // The class is not made from a template.
         ("Any<T> && !__is_convertible(T, B *)", "X *", false, false),
-        // These complete nothing and are counted all the same: the check
-        // does not compare the two sides.
         ("Any<T> && __is_convertible(T, T)", "D<X> &", true, false),
-        ("Any<T> && __is_convertible(T, void *)", "D<X> *", true, false),
+        ("Any<T> && __is_convertible(T, void *)", "D<X> *", false, false),
     ];
     trait_cases("converts", types, &cases, None);
 }
@@ -1268,7 +1341,7 @@ fn a_trait_that_converts_to_a_base_counts() {
 /// The row of `type` names the member, not the class behind it: the trait
 /// completes `D<X>`, whose base another definition of `Tr` changes.
 #[test]
-fn a_trait_that_completes_a_member_type_counts() {
+fn a_trait_that_completes_a_member_type_leads_to_the_class() {
     let types = "struct E {}; struct B {}; struct X {};\n\
         #ifdef FLIP\n\
         template<class T> struct Tr { using type = E; };\n\
@@ -1280,23 +1353,20 @@ fn a_trait_that_completes_a_member_type_counts() {
     let cases = [
         ("__is_base_of(B, typename T::type)", "HoldsD", true, true),
         ("__is_convertible(typename T::type *, B *)", "HoldsD", true, true),
-        // This counts too much: `P` is not made from a template, but the
-        // check does not look at the type that a member names.
-        ("__is_base_of(B, typename T::type)", "HoldsP", true, false),
-        // The form of the type completes nothing, but `HoldsD` names a type
-        // made from a template, and `HoldsP` does not.
-        ("__is_class(typename T::type)", "HoldsD", true, false),
+        // `P` is not made from a template.
+        ("__is_base_of(B, typename T::type)", "HoldsP", false, false),
+        // The form of the type completes nothing.
+        ("__is_class(typename T::type)", "HoldsD", false, false),
         ("__is_class(typename T::type)", "HoldsP", false, false),
     ];
     trait_cases("member", types, &cases, None);
 }
 
-/// Known gap, WP-5834: only a trait written in the constraint itself counts.
-/// One behind the name of a variable template or of a class template
-/// completes the same class, and the key is still certified on both sides of
-/// a flip.
+/// A trait behind the name of a variable template or of a class template
+/// completes the same class. The check itself reads nothing, but its key leads
+/// to the class and to the `Tr` that flips the answer (WP-5834).
 #[test]
-fn a_trait_reached_through_a_name_is_not_counted_yet() {
+fn a_trait_reached_through_a_name_is_recorded() {
     let types = "struct E {}; struct B { int b; }; struct X {};\n\
         #ifdef FLIP\n\
         template<class T> struct Tr { using type = E; };\n\
@@ -1320,12 +1390,13 @@ fn a_trait_reached_through_a_name_is_not_counted_yet() {
 }
 
 /// Checks each clause with its argument at both levels and with both
-/// definitions of `Tr`: whether the key counts a lookup, and whether the
-/// other definition flips the answer. `partial` names a key of the types.
+/// definitions of `Tr`: every key is certified; it has an edge to a class
+/// where it reads one that `Tr` has a say in; and it leads to `Tr`, on both
+/// sides, where the other definition flips the answer. `partial` names a key of the types that does so too.
 fn trait_cases(name: &str, types: &str, cases: &[(&str, &str, bool, bool)], partial: Option<&str>) {
     let dir = scratch(&format!("constraint-accounts-{name}"));
     let flips = [("-DHOLDS", false), ("-DFLIP", true)];
-    for &(clause, arg, counts, answer_flips) in cases {
+    for &(clause, arg, reads, answer_flips) in cases {
         let source = format!(
             "{types}template<class T> concept C = {clause};\n\
              template<class T> int f(T) {{ return C<T>; }} bool c = C<{arg}>;\n"
@@ -1339,42 +1410,59 @@ fn trait_cases(name: &str, types: &str, cases: &[(&str, &str, bool, bool)], part
                 let verdict = |k: &String| k.split(';').next().unwrap().to_owned();
                 let verdict = verdict(&found[0]);
                 assert_eq!(verdict.contains(" unsatisfied"), flip && answer_flips, "{found:?}");
-                assert_eq!(verdict.ends_with(" cert=0"), counts, "{clause}: {found:?}");
-                assert_eq!(verdict.contains(" unaccounted=1"), counts, "{clause}: {found:?}");
+                assert!(verdict.contains(" unaccounted=0 "), "{clause}: {found:?}");
+                assert!(verdict.ends_with(" cert=1"), "{clause}: {found:?}");
+                let of = |l: &&str| l.starts_with("keys  key=sat:C@");
+                let mut lines = text.lines().filter(of);
+                let read = lines.any(|l| l.contains(" reads-class="));
+                assert!(read || !reads, "{clause} of {arg} at {level}, {define}\n{text}");
+                let record = Record::new(&text);
+                let leads = |start: &str| {
+                    let reached = record.reached(|key| key.starts_with(start));
+                    reached.iter().any(|r| r.starts_with("Tr<X>@"))
+                };
+                assert!(!answer_flips || leads("sat:C@"), "{clause} of {arg}\n{text}");
                 let Some(partial) = partial else { continue };
-                let text = unplaced(&text);
+                let (kind, args) = partial.split_once('<').unwrap();
+                assert!(leads(&format!("{kind}@")), "{partial} at level {level}\n{text}");
                 let failed = if flip { " failed" } else { "" };
-                let partial = format!("key={partial} rows=0 unaccounted=0{failed} cert=0\n");
-                assert!(text.contains(&partial), "{partial} at level {level}\n{text}");
+                let head = format!("key={kind}<{args} rows=0 unaccounted=0{failed} cert=1\n");
+                let text = unplaced(&text);
+                assert!(text.contains(&head), "{partial} at level {level}\n{text}");
             }
         }
     }
 }
 
-/// Each clause names nothing, or only the member that `typename T::type`
-/// finds, and what it selects depends on a definition that its key does not
-/// name: another one flips the answer, and the key counts a lookup on both
-/// sides (WP-5645). Before, each of these keys and every alias that asks for
-/// it was certified on both sides.
+/// Each clause names nothing, or only a class or the member that `typename
+/// T::type` finds, and what it selects depends on a definition that its key
+/// does not name: another one flips the answer. The key of a clause that names
+/// nothing counts a lookup on both sides (WP-5645). The others lead to the
+/// class whose definition differs (WP-5834). Before, each of these keys and
+/// every alias that asks for it was certified on both sides without a word.
 #[test]
 fn a_selection_that_another_definition_flips_is_not_certified() {
     let cases = [
-        ("noexcept(T())", "Plain", 0),
-        ("noexcept(T())", "Ctor<int>", 0),
-        ("requires { { T() } noexcept; }", "Plain", 0),
-        ("requires { { T() } noexcept; }", "Ctor<int>", 0),
-        ("__is_layout_compatible(T, Two<int>)", "Two<char>", 0),
-        ("requires { T{{1, 2}, 3}; }", "Init<int>", 0),
-        ("requires { false ? T() : C(); }", "int", 0),
-        ("requires (T a) { false ? a : C(); }", "int", 0),
-        ("__is_base_of(M, typename T::type)", "Member", 1),
+        ("noexcept(T())", "Plain", 0, None),
+        ("noexcept(T())", "Ctor<int>", 0, None),
+        ("requires { { T() } noexcept; }", "Plain", 0, None),
+        ("requires { { T() } noexcept; }", "Ctor<int>", 0, None),
+        ("__is_layout_compatible(T, Two<int>)", "Two<char>", 0, Some("Two<char>@")),
+        ("requires { T{{1, 2}, 3}; }", "Init<int>", 0, None),
+        ("requires { false ? T() : C(); }", "int", 0, None),
+        ("requires (T a) { false ? a : C(); }", "int", 0, None),
+        ("__is_base_of(M, typename T::type)", "Member", 1, Some("Base<int>@")),
     ];
-    for (clause, arg, rows) in cases {
-        flips(clause, arg, |alias, concept, unsatisfied, text| {
-            assert_eq!(alias, "rows=0 unaccounted=0 cert=0", "{clause}: {text}");
-            let counted = format!("rows={rows} unaccounted=1{unsatisfied} cert=0");
-            assert_eq!(concept, Some(&counted[..]), "{clause}: {text}");
+    for (clause, arg, rows, class) in cases {
+        flips(clause, arg, |alias, concept, unsatisfied, text, dump| {
+            let (count, cert) = if class.is_some() { (0, 1) } else { (1, 0) };
+            assert_eq!(alias, format!("rows=0 unaccounted=0 cert={cert}"), "{clause}: {text}");
+            let head = format!("rows={rows} unaccounted={count}{unsatisfied} cert={cert}");
+            assert_eq!(concept, Some(&head[..]), "{clause}: {text}");
             assert!(text.contains("key=alias:F delegation=sat:K\n"), "{clause}: {text}");
+            let reached = Record::new(dump).reached(|key| key.starts_with("alias:F@"));
+            let leads = |class| reached.iter().any(|r| r.starts_with(class));
+            assert!(class.is_none_or(leads), "{clause}: {dump}");
         });
     }
 }
@@ -1385,7 +1473,7 @@ fn a_selection_that_another_definition_flips_is_not_certified() {
 /// has the other types that are not closed.
 #[test]
 fn a_base_made_from_a_template_is_counted() {
-    flips("__is_base_of(M, T)", "Derived", |alias, concept, unsatisfied, text| {
+    flips("__is_base_of(M, T)", "Derived", |alias, concept, unsatisfied, text, _| {
         assert_eq!(alias, "rows=0 unaccounted=0 cert=0", "{text}");
         let counted = format!("rows=0 unaccounted=1{unsatisfied} cert=0");
         assert_eq!(concept, Some(&counted[..]), "{text}");
@@ -1395,9 +1483,9 @@ fn a_base_made_from_a_template_is_counted() {
 /// Asks the concept `K = clause` of `arg` through the alias `F`, with two sets
 /// of definitions between which the answer flips (a static assertion checks
 /// it), at both levels. `check` is given the head lines of the two keys, the
-/// outcome that the concept's shows, and the dump without places and
-/// arguments.
-fn flips(clause: &str, arg: &str, check: impl Fn(&str, Option<&str>, &str, &str)) {
+/// outcome that the concept's shows, the keys of the dump without places and
+/// arguments, and the dump.
+fn flips(clause: &str, arg: &str, check: impl Fn(&str, Option<&str>, &str, &str, &str)) {
     const TYPES: &str = "\
 template<class T, T V> struct IC { static constexpr T value = V; };
 struct M {}; struct O {};
@@ -1453,7 +1541,7 @@ struct C {
                 assert_eq!(found.next(), None, "{clause}: {lines}");
                 head
             };
-            check(head("alias:F").expect(&lines), head("sat:K"), unsatisfied, &lines);
+            check(head("alias:F").expect(&lines), head("sat:K"), unsatisfied, &lines, &text);
         }
     }
 }
@@ -1472,13 +1560,15 @@ fn each_part_of_the_walk_has_its_account() {
         namespace std { class type_info; }\n";
     let counted = "unaccounted=1 cert=0";
     let certified = "unaccounted=0 cert=1";
+    // The key names something: it has an edge to the class (WP-5834).
+    let edge = certified;
     let cases = [
         (
             "m",
             "template<class T> struct S {\n\
              int m() requires (Any<T> && !__is_empty(X<T>)) { return 1; } };\n\
              int a = S<int>().m();\n",
-            counted,
+            edge,
         ),
         (
             "m",
@@ -1509,7 +1599,7 @@ fn each_part_of_the_walk_has_its_account() {
             "f",
             "template<class V> int f(V u) requires (Any<V> && !__is_empty(decltype(V(u))));\n\
              int a = sizeof(f(X<int>()));\n",
-            counted,
+            edge,
         ),
         (
             "fr",
@@ -1537,9 +1627,12 @@ fn each_part_of_the_walk_has_its_account() {
     for (of, source, expected) in cases {
         std::fs::write(dir.join("a.cpp"), format!("{before}{source}")).unwrap();
         for level in ["22", "19"] {
-            let found = keys(&dump(&dir, "c++20", level, &[], "a.cpp"), of);
+            let text = dump(&dir, "c++20", level, &[], "a.cpp");
+            let found = keys(&text, of);
             let heads = found.iter().map(|k| k.split(';').next().unwrap());
             let heads: Vec<_> = heads.filter(|h| h.ends_with(expected)).collect();
+            let read = text.lines().any(|l| l.starts_with("keys") && l.contains(" reads-class=X<"));
+            assert!(read || expected != edge, "{source}at level {level}: {text}");
             assert_eq!((found.len(), heads.len()), (1, 1), "{source}at level {level}: {found:?}");
         }
     }
@@ -1558,8 +1651,9 @@ fn each_part_of_the_walk_has_its_account() {
 }
 
 /// The arguments of a key name a specialization, not what completing it looks
-/// up: another `Tr` gives `Y` another base and flips the answer, and the key
-/// reaches no record of that lookup.
+/// up: another `Tr` gives `Y` another base and flips the answer. The key has an
+/// edge to the class, which leads to `Tr` (WP-5834). A clause that names
+/// nothing counts.
 #[test]
 fn a_trait_that_completes_an_argument_counts() {
     let source = "struct E {}; struct B {};\n\
@@ -1582,15 +1676,18 @@ fn a_trait_that_completes_an_argument_counts() {
             let text = dump(&dir, "c++20", level, &[define], "a.cpp");
             let found = keys(&text, "C");
             let heads: Vec<_> = found.iter().map(|k| k.split(';').next().unwrap()).collect();
-            let counted = "rows=0 unaccounted=1";
             let expected = [
-                format!("<B, Y<char>> {counted}{outcome} cert=0"),
-                format!("<Y<int>> {counted}{outcome} cert=0"),
-                format!("<Y<long>> {counted} cert=0"),
+                format!("<B, Y<char>> rows=0 unaccounted=0{outcome} cert=1"),
+                format!("<Y<int>> rows=0 unaccounted=1{outcome} cert=0"),
+                "<Y<long>> rows=0 unaccounted=0 cert=1".to_owned(),
                 // The first operand is not completed.
                 "<Y<short>, B> rows=0 unaccounted=0 cert=1".to_owned(),
             ];
             assert_eq!(heads, expected, "level {level}, {define}");
+            for (concept, tr) in [("sat:C2@", "Tr<char>@"), ("sat:C3@", "Tr<long>@")] {
+                let reached = Record::new(&text).reached(|key| key.starts_with(concept));
+                assert!(reached.iter().any(|r| r.starts_with(tr)), "{concept} {define}\n{text}");
+            }
         }
     }
 }
@@ -1746,8 +1843,12 @@ fn a_name_beside_a_selection_without_a_token_does_not_certify_it() {
                 assert_eq!(found, (head, false), "`{clause}` with {arg}");
             }
             if !clause.contains("sizeof") {
-                let head = format!("rows={rows} unaccounted=0{unsatisfied} cert=1");
-                assert_eq!(written, (head, true), "`{clause}` with {arg}");
+                // `typename U::x` fails: the requirement behind it is a
+                // skipped place.
+                let cert = unsatisfied.is_empty();
+                let head =
+                    format!("rows={rows} unaccounted=0{unsatisfied} cert={}", u8::from(cert));
+                assert_eq!(written, (head, cert), "`{clause}` with {arg}");
             }
         }
     }
@@ -1914,8 +2015,10 @@ fn coverage_of_an_invented_parameter_is_its_constraints() {
             );
             // `T::q` fails the signature. Level 22 substitutes it for the
             // key of the constraints, which leaves both of their names
-            // silent; level 19 commits a failed deduction key instead.
-            let open = if level == "22" { "incomplete(key-account#0)" } else { "complete" };
+            // silent; level 19 commits a failed deduction key instead, in
+            // which they are skipped places.
+            let open = "incomplete(key-account#0)";
+            let failed = if level == "22" { "complete" } else { open };
             assert_eq!(
                 of(
                     "open",
@@ -1924,7 +2027,7 @@ fn coverage_of_an_invented_parameter_is_its_constraints() {
                 ),
                 [
                     format!("5:42  {open} part=Constraint[0] rows=0"),
-                    "5:63  complete part=ParamType[2] rows=1".to_owned(),
+                    format!("5:63  {failed} part=ParamType[2] rows=1"),
                     format!("5:83  {open} part=Constraint[0] rows=0"),
                 ]
             );

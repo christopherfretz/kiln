@@ -22,6 +22,8 @@ mod expr_ids;
 mod namespace_routes;
 #[path = "written_refs/pseudo_dtor_links.rs"]
 mod pseudo_dtor_links;
+#[path = "../../kiln_driver/tests/record/mod.rs"]
+mod record;
 #[path = "written_refs/udir_paths.rs"]
 mod udir_paths;
 
@@ -2416,8 +2418,10 @@ fn non_template_constraints_have_satisfaction_regions() {
             if ast.symbols().as_str(concept) == "Defaulted" {
                 // `T{}` chooses the constructor without a name: the concept
                 // counts it in a key of its own (WP-5645), and the key of the
-                // constructor's constraint is placed under that key.
-                assert_eq!(key.unaccounted(), Some(1), "{dump}");
+                // constructor's constraint is placed under that key. What is
+                // left out where that constraint fails counts too (WP-5745).
+                let failed = key.outcome == SubstOutcome::Unsatisfied;
+                assert_eq!(key.unaccounted(), Some(1 + u16::from(failed)), "{dump}");
                 defaulted += 1;
                 continue;
             }
@@ -10160,6 +10164,8 @@ fn default_argument_key_keeps_the_specialization_miss() {
     let (on, _, _) = run_keys(src, true);
     let ordinary: Vec<_> =
         on.lines().filter(|l| !l.starts_with("keys ") && !l.contains(" key=")).collect();
+    let ordinary: Vec<_> =
+        ordinary.into_iter().filter(|l| !l.starts_with("reads-class ")).collect();
     assert_eq!(ordinary, off.lines().collect::<Vec<_>>());
 }
 
@@ -16297,14 +16303,17 @@ fn wp4986_base_clause_keys_account_value_and_decltype_bases() {
                     && let Some((_, target, count)) =
                         hold_delegations.iter_mut().find(|(n, _, _)| Some(*n) == name)
                 {
+                    // The base clause's miss is also one of the class that the
+                    // argument reads (WP-5834).
+                    let own = u16::from(*target == "ImpureAdlBase");
                     assert_eq!(
                         key.unaccounted(),
-                        Some(0),
+                        Some(own),
                         "DefaultArg {name:?} compat {compat}:\n{dump}"
                     );
                     assert_eq!(
                         refs.subst_misses(id),
-                        0,
+                        own,
                         "DefaultArg {name:?} compat {compat}:\n{dump}"
                     );
                     let deleg = refs.subst_delegations(id).iter().copied().find(|&d| {
@@ -16469,6 +16478,7 @@ void run_lam_local() {
     reason = "verifies P partial bases, K pack bases, transitive delegations, and soundness controls at compat 19 and 22"
 )]
 fn wp4994_base_clause_partials_packs_and_delegations() {
+    use kiln_ast::types::ArgView;
     use kiln_ast::written_refs::{SelectionPlace, SubstKind, SubstOutcome};
 
     let source = include_str!(
@@ -16549,9 +16559,10 @@ fn wp4994_base_clause_partials_packs_and_delegations() {
                         continue;
                     }
                     if name == Some("HBadArg") {
+                        // The class it reads misses (WP-5834).
                         assert_eq!(
                             refs.subst_lookup_account(id),
-                            Some(0),
+                            Some(1),
                             "compat {compat}:\n{dump}"
                         );
                         let d = refs
@@ -16573,9 +16584,10 @@ fn wp4994_base_clause_partials_packs_and_delegations() {
                         continue;
                     }
                     if name == Some("HBadAlias") {
+                        // The class it reads misses (WP-5834).
                         assert_eq!(
                             refs.subst_lookup_account(id),
-                            Some(0),
+                            Some(1),
                             "compat {compat}:\n{dump}"
                         );
                         let d_base = refs
@@ -16627,12 +16639,22 @@ fn wp4994_base_clause_partials_packs_and_delegations() {
                     if let Some((_, target_base, count, _)) =
                         clean_delegated.iter_mut().find(|(n, _, _, _)| Some(*n) == name)
                     {
+                        // With `void` a partial specialization of the base
+                        // leaves an argument out, and the class that the
+                        // argument reads misses (WP-5745, WP-5834).
+                        let void = matches!(
+                            ast.types.args(key.args)[0].view(),
+                            ArgView::Type(q) if ast.types.is_void(q)
+                        );
+                        let own = u16::from(
+                            void && matches!(name, Some("HArAlias" | "HArDirect" | "HKPlusP")),
+                        );
                         assert_eq!(
                             refs.subst_lookup_account(id),
-                            Some(0),
+                            Some(own),
                             "{name:?} compat {compat}:\n{dump}"
                         );
-                        assert_eq!(refs.subst_misses(id), 0, "{name:?} compat {compat}:\n{dump}");
+                        assert_eq!(refs.subst_misses(id), own, "{name:?} compat {compat}:\n{dump}");
                         let deleg = refs.subst_delegations(id).iter().copied().find(|&d| {
                             d.kind == SubstKind::BaseClause
                                 && decl_name(d.template) == Some(*target_base)
@@ -19148,8 +19170,9 @@ long use() {
                     _ => {}
                 }
             }
-            // One lookup more than the misses: the clause is not judged.
-            assert_eq!(mixed_sat, [Some(2), Some(1), Some(1)], "compat={compat}\n{dump}");
+            // More than the misses: the clause that is not judged, and what
+            // the failed constraint left out (WP-5745).
+            assert_eq!(mixed_sat, [Some(4), Some(1), Some(2)], "compat={compat}\n{dump}");
             assert_eq!(explicit_sat, 1, "compat={compat}\n{dump}");
         });
     }
@@ -37198,7 +37221,10 @@ static_assert(__is_same(KAssertCtrl<int>, int) && __is_same(KAssertCtrl<long>, l
             ));
         }
         assert!(saw_charged >= 12, "expected charged keys, got {saw_charged}");
-        assert!(saw_clean >= 4, "expected clean control keys, got {saw_clean}");
+        // `KBcCtrl`'s default argument is not one of them: it reads `Bc<T>`,
+        // whose base clause has the miss (WP-5834). It was not certified
+        // before either, through its delegation to the `BaseClause` key.
+        assert!(saw_clean >= 3, "expected clean control keys, got {saw_clean}");
         (sigs, refs.extent_charges())
     };
 
@@ -37280,9 +37306,9 @@ static_assert(__is_same(ReadDeepClean<int>, int));
 ///   (`KeyedBase<int>`) does not set its extent summary bit: a reader of
 ///   its completion alone stays complete. `base-clause:KeyedBase<int>`
 ///   holds `unaccounted=1`, and the readers of the choice account for it:
-///   a reader of `KeyedBase<T>::value` (`DefReadKeyedBase<int>`) stays
-///   complete (`unaccounted=0`) through its delegation to that key, while
-///   a trait over the class reads its bases (WP-5074) and charges.
+///   a reader of `KeyedBase<T>::value` (`DefReadKeyedBase<int>`) delegates
+///   to that key, and counts the miss of the class it reads (WP-5834), as a
+///   trait over the class does, which reads its bases (WP-5074).
 /// - A T2 builtin type trait (`__is_constructible`) is accounted through
 ///   the extents and base-specifier choices it reads (WP-5033, WP-5074): it
 ///   charges (`unaccounted=1`) on a class whose completion missed
@@ -37373,7 +37399,8 @@ constexpr bool b1_read = DefReadKeyedBase<int>::v;
                     keyed_base += 1;
                 }
                 (SubstKind::DefaultArg, "DefReadKeyedBase") => {
-                    assert_eq!(key.unaccounted(), Some(0), "compat {compat}:\n{dump}");
+                    // The miss of the class it reads (WP-5834).
+                    assert_eq!(key.unaccounted(), Some(1), "compat {compat}:\n{dump}");
                     assert!(
                         refs.subst_delegations(id).iter().any(|d| d.kind == SubstKind::BaseClause),
                         "compat {compat}:\n{dump}"
@@ -38205,18 +38232,21 @@ const WP5055_DECL_COMPLETE_R3: [&str; 14] = [
 /// bases (direct, indirect, through an instantiation's base), a base class
 /// being defined whose extent has missed, and a derived class being defined
 /// or instantiated charge.
-const WP5055_DECL_CHARGED_F3: [&str; 6] = [
+const WP5055_DECL_CHARGED_F3: [&str; 7] = [
     "alias:Conv<DP *, TrB<long> *>",
     "alias:Conv<DP2 *, TrB<long> *>",
     "alias:Conv<DT<DP> *, TrB<long> *>",
     "alias:Conv<DI<DP> *, TrB<long> *>",
     "alias:Conv<Meta *, BD *>",
     "alias:Conv<DD *, Meta *>",
+    // `BDL` misses after the query. The key keeps an edge to the class, and
+    // that says only at the end of the unit what the definition is made of
+    // (WP-5834): a count too many.
+    "alias:Conv<Meta *, BDL *>",
 ];
 /// r3 F3: a missed class on the base side alone (not among the derived
-/// class's bases, so the answer is fixed), the clean twins, and a base class
-/// being defined whose extent misses after the query stay complete.
-const WP5055_DECL_COMPLETE_F3: [&str; 11] = [
+/// class's bases, so the answer is fixed) and the clean twins stay complete.
+const WP5055_DECL_COMPLETE_F3: [&str; 10] = [
     "alias:Conv<Meta *, TrB<long> *>",
     "alias:Conv<Other *, S5 *>",
     "alias:Conv<Meta *, const BC *>",
@@ -38225,7 +38255,6 @@ const WP5055_DECL_COMPLETE_F3: [&str; 11] = [
     "alias:Conv<DT<DPC> *, TrBC<long> *>",
     "alias:Conv<DIC<DPC> *, TrBC<long> *>",
     "alias:Conv<Meta *, BDC *>",
-    "alias:Conv<Meta *, BDL *>",
     "alias:Conv<DDC *, Meta *>",
     "alias:Conv<Meta *, TrBC<long> *>",
 ];
@@ -38468,7 +38497,7 @@ fn wp5068_alias_accounts(dump: &str) -> std::collections::BTreeMap<String, Strin
 /// lookup form into such a base (a helper alias substituted inside a member,
 /// a member access, a namespace-scope alias, an unqualified name in class
 /// scope).
-const WP5068_MEMBERS_CHARGED: [&str; 47] = [
+const WP5068_MEMBERS_CHARGED: [&str; 48] = [
     "A1<long>::mty<int>",
     "MAT<A1<long>>",
     "A3<long>::bad<int>",
@@ -38516,15 +38545,18 @@ const WP5068_MEMBERS_CHARGED: [&str; 47] = [
     "MemT<GN5<long>>",
     "GQ5<int>::rd<char>",
     "GetTT<GU5>",
+    // The name is found in a nearer class that hides the chosen base. The
+    // key keeps an edge to the class, whose definition has a miss as a whole
+    // (WP-5834): a count too many.
+    "MemT<GHid5<long>>",
 ];
 /// WP-5068: keys that stay complete: a member alias template that names only
 /// a clean sibling (at the instantiation and at the definition), one that
 /// names none, a member class template whose enclosing class's sibling
 /// misses, a lookup that stays in a class whose base choice missed, a sibling
 /// that does not look into the base, a non-dependent and a pure dependent
-/// base, a name found in a nearer class that hides the chosen base, and the
-/// clean twins.
-const WP5068_MEMBERS_COMPLETE: [&str; 31] = [
+/// base, and the clean twins.
+const WP5068_MEMBERS_COMPLETE: [&str; 30] = [
     "O1<long>::ok<char>",
     "O2<int>::ok<char>",
     "O3<int>::ok<char>",
@@ -38555,7 +38587,6 @@ const WP5068_MEMBERS_COMPLETE: [&str; 31] = [
     "MemT<GNC5<long>>",
     "GQC5<int>::rd<char>",
     "GetTT<GUC5>",
-    "MemT<GHid5<long>>",
 ];
 
 /// WP-5068 (spec/ast.md §18.14.11): the members of class templates are
@@ -38629,8 +38660,9 @@ static_assert(__is_same(guc5, Meta) && gzc5 == 2);
             }
             // A failed lookup into the base set reads the choice too; a
             // found one delegates its row to the base-clause key (WP-4986).
-            let gz5 = u8::from(!m);
-            for (spec, u) in [("GZ5<long>", gz5), ("GZC5<long>", 0)] {
+            // Where the lookup finds the member, the key keeps an edge to the
+            // class, whose definition has the miss (WP-5834).
+            for (spec, u) in [("GZ5<long>", 1), ("GZC5<long>", 0)] {
                 let row = format!("<{spec}, void> rows=1 unaccounted={u}");
                 assert!(
                     dump.lines()
@@ -38769,9 +38801,15 @@ const WP5068_HOLDER_FLIP: [&str; 88] = [
     "alias:ICv<SN<long>>",
 ];
 
+/// A member that the class declares itself, read by a key: the value stays
+/// and the key is not certified. It keeps an edge to the class, whose
+/// definition has the miss of its base clause as a whole (WP-5834): a count
+/// too many.
+const WP5834_HOLDER_OWN: &str = "alias:GetOwn<SN<long>>";
+
 /// WP-5068 round 4: the clean twins of [`WP5068_HOLDER_FLIP`]: certified in
 /// both worlds.
-const WP5068_HOLDER_CLEAN: [&str; 79] = [
+const WP5068_HOLDER_CLEAN: [&str; 78] = [
     "alias:TQC<int>::rd<char>",
     "alias:GetMq<TQC<int>>",
     "alias:N1C::rd<char>",
@@ -38827,7 +38865,6 @@ const WP5068_HOLDER_CLEAN: [&str; 79] = [
     "alias:CL1<long>::rd<char>",
     "alias:CL1<long>::rd3<char>",
     "alias:GetGood<CL1<long>>",
-    "alias:GetOwn<SN<long>>",
     "alias:GetGood<CL2<long>>",
     "alias:GetK<CL2<long>>",
     "alias:GetF<CL2<long>>",
@@ -39044,6 +39081,7 @@ fn wp5068_holder_totality_value_flip_twins() {
                     "{label} sizeof({size}) compat {compat}:\n{dump}"
                 );
             }
+            assert_eq!(cert(WP5834_HOLDER_OWN), Some(false), "compat {compat}:\n{dump}");
             // The nested alias: its own account is zero, the charge reaches
             // it through the linked delegation to the charged child key.
             assert!(
@@ -39503,12 +39541,28 @@ const WP5074_BASES_CHARGED: [&str; 55] = [
     "RO<VC3<long>>",
     "RO<VD2<long>>",
 ];
-/// WP-5074: the clean twins, a pure and a non-dependent base, and a member
-/// the class declares itself (`MemOwn`, `ROwn`), which reads no base choice:
-/// its completion is requested only for the lookup. Section 8: the class's
-/// own reads (its special members' selection, a requires-clause naming its
-/// own member) read no base choice either.
-const WP5074_BASES_COMPLETE: [&str; 33] = [
+/// WP-5834: a member the class declares itself (`MemOwn`, `ROwn`), and the
+/// class's own reads (section 8: its special members' selection, a
+/// requires-clause naming its own member). None of them reads the base
+/// choice, and their values stay. The key keeps an edge to the class, whose
+/// definition has the miss as a whole: a count too many (complete until
+/// WP-5834).
+const WP5834_OWN_MEMBERS: [&str; 11] = [
+    "MemOwn<S8<long>>",
+    "MemOwn<S8b<long>>",
+    "ROwn<Bk<long>>",
+    "ROwn<Bi<long>>",
+    "RO<VK<long>>",
+    "RO<VI<long>>",
+    "RO<VT<long>>",
+    "RO<VF<long>>",
+    "RO<VD<long>>",
+    "RG<VF<long>>",
+    "RH<VH<long>>",
+];
+
+/// WP-5074: the clean twins, a pure and a non-dependent base.
+const WP5074_BASES_COMPLETE: [&str; 22] = [
     "Cm<S10C<long>>",
     "Cv<S9C<long>>",
     "Base<Meta, S10C<long>>",
@@ -39519,8 +39573,6 @@ const WP5074_BASES_COMPLETE: [&str; 33] = [
     "Mv<SVCb<long>>",
     "Cm<PB<Meta>>",
     "Cm<NB<long>>",
-    "MemOwn<S8<long>>",
-    "MemOwn<S8b<long>>",
     "Pk<S10C<long>>",
     "RPtr<BCk<long>>",
     "RBo<BCk<long>>",
@@ -39529,32 +39581,24 @@ const WP5074_BASES_COMPLETE: [&str; 33] = [
     "RIc<BCi<long>>",
     "RPtr<BCi<long>>",
     "RAdt<BPsC<long>>",
-    "ROwn<Bk<long>>",
-    "ROwn<Bi<long>>",
     "ROwn<BCk<long>>",
     "UHdPc<char>",
     "UHdFc<char>",
     "UHdAc<char>",
-    "RO<VK<long>>",
-    "RO<VI<long>>",
-    "RO<VT<long>>",
-    "RO<VF<long>>",
-    "RO<VD<long>>",
-    "RG<VF<long>>",
-    "RH<VH<long>>",
 ];
 
 /// WP-5074: the constraint keys of section 8's members, checked at the
-/// class's `}` or by a use, and whether they charge: one naming only the
-/// class's own member is complete and certified, one converting the class
-/// through its chosen base charges.
+/// class's `}` or by a use, and whether they charge: one converting the
+/// class through its chosen base charges. One naming only the class's own
+/// member keeps an edge to the class: it charges too, except for `VT`, whose
+/// key is formed before the base clause misses (WP-5834).
 const WP5074_OWN_SAT: [(&str, bool); 9] = [
-    ("sat:VK<long>::VK<long>", false),
-    ("sat:VI<long>::VI<long>", false),
+    ("sat:VK<long>::VK<long>", true),
+    ("sat:VI<long>::VI<long>", true),
     ("sat:VT<long>::VT<long>", false),
-    ("sat:VD<long>::~VD<long>", false),
-    ("sat:VF<long>::g<long>", false),
-    ("sat:VH<long>::h<long>", false),
+    ("sat:VD<long>::~VD<long>", true),
+    ("sat:VF<long>::g<long>", true),
+    ("sat:VH<long>::h<long>", true),
     ("sat:VC2<long>::VC2<long>", true),
     ("sat:VC3<long>::VC3<long>", true),
     ("sat:VD2<long>::~VD2<long>", true),
@@ -39647,7 +39691,7 @@ static_assert(__is_same(hd2, Meta) && __is_same(hd4, Meta) && __is_same(hd6, Met
             let (graph, dump) = wp5074_key_graph("base_choice_flip.cpp", &twin, compat);
             let accounts = wp5068_alias_accounts(&dump);
             let certs = wp5068_certs(&dump);
-            for label in WP5074_BASES_CHARGED {
+            for label in WP5074_BASES_CHARGED.into_iter().chain(WP5834_OWN_MEMBERS) {
                 assert_eq!(
                     accounts.get(label).map(String::as_str),
                     Some("1"),
@@ -39686,7 +39730,8 @@ static_assert(__is_same(hd2, Meta) && __is_same(hd4, Meta) && __is_same(hd6, Met
                 ("default:DefV<SVC<long>>", "base-clause:SVC<long>", 0),
             ] {
                 let (acc, delegs) = &graph[default];
-                assert_eq!(*acc, Some(0), "{default} compat {compat}:\n{dump}");
+                // Its own count where the class it reads has a miss (WP-5834).
+                assert_eq!(*acc, Some(own), "{default} compat {compat}:\n{dump}");
                 assert_eq!(delegs, &[base.to_owned()], "{default} compat {compat}:\n{dump}");
                 assert_eq!(graph[base].0, Some(own), "{base} compat {compat}:\n{dump}");
             }
@@ -39744,7 +39789,12 @@ fn wp5074_base_choice_completion_readers_value_flip_twins() {
                         l.starts_with("keys  key=sat:KAgg@")
                             && l.contains(&format!("<{class} rows="))
                     });
-                    assert!(own.is_some_and(|l| l.contains(" rows=0 unaccounted=1 ")), "{at}");
+                    // One more for what the failed initialization left out
+                    // (WP-5745).
+                    let count =
+                        if own.is_some_and(|l| l.contains(" unsatisfied ")) { 2 } else { 1 };
+                    let own = own.unwrap_or_default();
+                    assert!(own.contains(&format!(" rows=0 unaccounted={count} ")), "{at}");
                     delegated += 1;
                     continue;
                 }
@@ -39867,8 +39917,13 @@ fn wp5074_held_keys_charge_once_and_alias_reads_under_extents() {
             );
             edge("alias:ST<long>", "sat:CW<long>", 1);
             edge("alias:SD<long>", "sat:CW<long>", 1);
-            edge("alias:IO<SN<long>>", "default:IsOne<SN<long>>", 0);
-            edge("default:IsOne<SN<long>>", "base-clause:SN<long>", 1);
+            // The default argument has the miss of the class it reads
+            // (WP-5834), beside the delegation.
+            edge("alias:IO<SN<long>>", "default:IsOne<SN<long>>", 1);
+            let (acc, delegs) = &graph["default:IsOne<SN<long>>"];
+            assert_eq!(*acc, Some(1), "IsOne long={long} compat {compat}:\n{dump}");
+            assert_eq!(delegs, &["base-clause:SN<long>"], "compat {compat}:\n{dump}");
+            assert_eq!(graph["base-clause:SN<long>"].0, Some(1), "compat {compat}:\n{dump}");
             let (acc, delegs) = &graph["alias:Cm<S10<long>>"];
             assert_eq!((*acc, delegs.len()), (Some(1), 0), "Cm compat {compat}:\n{dump}");
             let accounts = wp5068_alias_accounts(&dump);
@@ -39897,13 +39952,14 @@ const WP5106_HEAD_GAPS_CLOSED: [&str; 2] = [
 ];
 
 /// The twins of the head bit (WP-5106, F19 of `extent-head-gaps.cpp`):
-/// certified are the clean twins of `GA2` and `GD1` and a key committed
-/// before the explicit specialization that misses; charged, one committed
-/// after it.
+/// certified are the clean twins of `GA2` and `GD1`; charged, a key committed
+/// after the explicit specialization that misses, and one committed before it
+/// too: its edge to the class it reads is followed at the end of the unit
+/// (WP-5834), a count too many.
 const WP5106_HEAD_TWINS: [(&str, bool); 4] = [
     ("alias:CGA2<char>", true),
     ("alias:CGD1<Other>", true),
-    ("alias:GO1<char>", true),
+    ("alias:GO1<char>", false),
     ("alias:GO2<char>", false),
 ];
 
@@ -39976,16 +40032,13 @@ const WP5142_RULE_S_TWINS: [&str; 10] = [
     "alias:PK3<PK3m<Meta>::K>",
 ];
 
-/// The known limit of rule S (WP-5143, F20 of `extent-head-gaps.cpp`,
-/// spec/ast.md §18.14.11 "Known limits"): an out-of-line member definition
-/// whose owner, a non-template class, a missed read chose charges only the
-/// class that receives the member in this world, so the reader of the other
-/// class through a partial specialization (`GI3p`) stays certified where
-/// `SN<long>::type` is `Other` while the value flips. The reader through a
-/// concept (`GI3s`) is counted in both worlds since WP-5645. Pinned as
-/// `(label, cert where Other, cert where Meta)`.
-const WP5143_HEAD_GAPS_KNOWN: [(&str, bool, bool); 2] =
-    [("alias:GI3p<char>", true, false), ("alias:GI3s<char>", false, false)];
+/// The part of the known limit of rule S (WP-5143, F20 of
+/// `extent-head-gaps.cpp`, spec/ast.md §18.14.11 "Known limits") that WP-5834
+/// closes: an out-of-line definition of a static data member whose owner, a
+/// class outside templates, a missed read chose. A reader of either class,
+/// through a concept or a partial specialization, was certified where
+/// `SN<long>::type` is `Other` while its value flips.
+const WP5143_HEAD_GAPS_CLOSED: [&str; 2] = ["alias:GI3p<char>", "alias:GI3s<char>"];
 
 /// The rule H matrix (WP-5106, `extent-head-rule-h.cpp`): the rows whose
 /// keys stay certified in both worlds; every other `X`/`O` row charges
@@ -39993,9 +40046,12 @@ const WP5143_HEAD_GAPS_KNOWN: [(&str, bool, bool); 2] =
 /// twins. `O5b` reads a specialization instantiated before the partial
 /// specialization that misses. `X8k1` and `X8k10` are the clean twins of
 /// the `X8` rows that choose a pattern with no definition (WP-5106 round 4).
-const WP5106_RULE_H_CERTIFIED: [&str; 22] = [
-    "O1a", "O5a", "O5b", "O9a", "O9c", "X13b", "X14", "X17", "X19a", "X19b", "X19c", "X19d",
-    "X20a", "X20b", "X20c", "X22a", "X22b", "X22c", "X22d", "X22e", "X22f", "X22g",
+/// `X14` and `X17` are counts too many (WP-5834): their aliases look a member
+/// template up in a class (`QC::In`, `QE::Inp`) that declares it itself, and
+/// the class, whose chosen base has the miss, counts as a whole.
+const WP5106_RULE_H_CERTIFIED: [&str; 20] = [
+    "O1a", "O5a", "O5b", "O9a", "O9c", "X13b", "X19a", "X19b", "X19c", "X19d", "X20a", "X20b",
+    "X20c", "X22a", "X22b", "X22c", "X22d", "X22e", "X22f", "X22g",
 ];
 
 /// The values of the `X8` rows whose partial specialization head is read
@@ -40138,8 +40194,7 @@ static_assert(pk1::value == 0 && pk2r::value == 0 && pk3::value == 0);
 /// closes (WP-5062), those the head bit closes (WP-5106), and the twin read
 /// in a member alias template of a non-template class (`NR::rd`), and the
 /// readers of rule S's selection facts (WP-5142). The clean and order twins
-/// of the head bit and of rule S keep their certificates; the known limit of
-/// rule S (WP-5143) is pinned as it is, its value flipping.
+/// of the head bit and of rule S keep their certificates.
 #[test]
 fn wp5068_head_gaps_charge() {
     let src = include_str!("../../../tests/conformance/written_refs/extent-head-gaps.cpp");
@@ -40179,15 +40234,8 @@ fn wp5068_head_gaps_charge() {
                     "rule S twin {label} sizeof({size}) compat {compat}:\n{dump}"
                 );
             }
-            for (label, other, meta) in WP5143_HEAD_GAPS_KNOWN {
-                let cert = if exp == "Other" { other } else { meta };
-                assert_eq!(
-                    certs.get(label).copied(),
-                    Some(cert),
-                    "known gap {label} sizeof({size}) compat {compat}:\n{dump}"
-                );
-            }
-            for label in WP5062_HEAD_GAPS_CLOSED.iter().chain(&WP5106_HEAD_GAPS_CLOSED) {
+            let closed = WP5062_HEAD_GAPS_CLOSED.iter().chain(&WP5106_HEAD_GAPS_CLOSED);
+            for label in closed.chain(&WP5143_HEAD_GAPS_CLOSED) {
                 assert_eq!(
                     certs.get(*label).copied(),
                     Some(false),
@@ -41472,7 +41520,7 @@ static_assert(!KSkipped<int>::value);
 /// argument sets its template's bit, read by `XB4B` and `XB10`. A template's
 /// requires-clause holds its non-dependent reads (WP-5095), charging `XB9`
 /// and `XB13`.
-const WP5062_COVERAGE_CHARGED: [&str; 66] = [
+const WP5062_COVERAGE_CHARGED: [&str; 67] = [
     "alias:XB4B<int>",
     "alias:XB10<int>",
     "alias:XA12<Meta>",
@@ -41539,12 +41587,16 @@ const WP5062_COVERAGE_CHARGED: [&str; 66] = [
     "alias:XS10<int>",
     "alias:XS11<int>",
     "alias:XS12<int>",
+    // Formed before the explicit specialization that misses: its edge to the
+    // class it reads is followed at the end of the unit (WP-5834), a count
+    // too many.
+    "alias:XA12Early<Unrelated>",
 ];
 /// The clean twins, type-identity and earlier-instantiation controls, and
 /// proved `noexcept`, `requires`-expression, and class-property trait rows
 /// under namespace-scope declaration extents (`XO1`, `XO2`, `XO3`, `Ret<UO4>`;
 /// WP-5058, WP-5099) stay complete in both worlds.
-const WP5062_COVERAGE_COMPLETE: [&str; 16] = [
+const WP5062_COVERAGE_COMPLETE: [&str; 15] = [
     "alias:Ret<UC1>",
     "alias:XO1<int>",
     "alias:XO2<int>",
@@ -41556,7 +41608,6 @@ const WP5062_COVERAGE_COMPLETE: [&str; 16] = [
     "alias:XA11Clean<int>",
     "alias:XA11SClean<int>",
     "alias:XA12Clean<Meta>",
-    "alias:XA12Early<Unrelated>",
     "alias:XA12VClean<Meta>",
     "alias:XA12VEarly<Unrelated>",
     "alias:XA13Clean<int>",
@@ -44549,12 +44600,43 @@ fn key_verdicts(
     (out, dump, tu.ast.written_refs.subst_late_charges())
 }
 
+/// Whether what key `label` (as [`key_verdicts`] names it) records leads to one
+/// of the lines of `src` that start with `edited`: a reader that compares the
+/// record sees another program there.
+fn record_leads_to(dump: &str, label: &str, src: &str, edited: &str) -> bool {
+    let at: Vec<String> = src
+        .lines()
+        .enumerate()
+        .filter(|(_, l)| l.starts_with(edited))
+        .map(|(i, _)| (i + 1).to_string())
+        .collect();
+    assert!(!at.is_empty(), "no line starts with `{edited}`");
+    let is_key = |key: &str| {
+        let Some((name, rest)) = key.split_once('@') else { return false };
+        // `#1` after the arguments is the parameter of a default argument.
+        let rest = &rest[..rest.rfind('>').map_or(rest.len(), |end| end + 1)];
+        // The label has the name alone: `alias:M` for `alias:Outer<int>::M`.
+        let (kind, name) = name.split_once(':').unwrap_or(("", name));
+        let name = name.rsplit("::").next().unwrap();
+        let rest = rest.find('<').map(|i| &rest[i..]);
+        let label = label.split_once(':').filter(|(of, _)| *of == kind);
+        rest.is_some() && label.and_then(|(_, l)| l.strip_prefix(name)) == rest
+    };
+    record::Record::new(dump).reached(is_key).into_iter().any(|text| {
+        text.split('@').skip(1).any(|place| {
+            // `<line>:<column>`, with the file before it for another file.
+            let place = place.split([' ', '>', ',', ')', '-']).next().unwrap();
+            place.rsplit(':').nth(1).is_some_and(|line| at.iter().any(|l| l == line))
+        })
+    })
+}
+
 /// The three twins of a holder source in which `Hold` is `D6C`, a class
 /// whose base `Pick<true, Meta, Other>::type` chooses. The source asks
 /// `__is_base_of(Meta, typename U::type)` of it. `base` and `other` differ in
 /// an explicit specialization of `Pick` alone, which flips the answer (the
-/// source's static assertions check it), so no key may be certified in either
-/// (WP-5645; before it both were). In `named` the constraint asks for the
+/// source's static assertions check it), so a key may be certified there only
+/// when what it records leads to `Pick` (WP-5834). In `named` the constraint asks for the
 /// same base by the name `U::type::meta`, whose row shows what it found.
 fn d6c_twins(src: &str) -> [(&'static str, String); 3] {
     let replace = |src: &str, from: &str, to: &str| {
@@ -44577,11 +44659,12 @@ fn d6c_twins(src: &str) -> [(&'static str, String); 3] {
 /// holder, never its place", WP-5107) in its twins at compat 19 and 22: the
 /// size twins (`sizeof(int)` in `W`, then `sizeof(long)`), whose values flip
 /// (the source's static assertions check them against `want`), and the three
-/// of [`d6c_twins`]. Every key of `charged` is charged and not certified in
-/// all of them but `named`, where it is certified; every key of `over` is
-/// charged in all (an on-demand part or a body that is not proved: a known
-/// limit, WP-5105, which will see them flip). No key diverges after an extent
-/// conserved it as certified (`census-late-charges 0`, §18.14.11).
+/// of [`d6c_twins`]. Every key of `charged` is charged and not certified under
+/// the size twins, certified in `named`, and in the other two certified with a
+/// record that leads to the edit; every key of `over` is charged in all (an
+/// on-demand part or a body that is not proved: a known limit, WP-5105, which
+/// will see them flip). No key diverges after an extent conserved it as
+/// certified (`census-late-charges 0`, §18.14.11).
 fn holder_charge_matrix(name: &str, src: &str, charged: &[&str], over: &[&str]) {
     let long = src.replace("sizeof(T) == sizeof(int)", "sizeof(T) == sizeof(long)");
     assert!(long != src, "{name}: the size switch is missing");
@@ -44592,13 +44675,37 @@ fn holder_charge_matrix(name: &str, src: &str, charged: &[&str], over: &[&str]) 
             let at = |label: &str| format!("{name} {label} {world} compat {compat}:\n{dump}");
             assert_eq!(late, 0, "{}", at("census-late-charges"));
             for &label in charged {
-                let want = if world == "named" { (false, true) } else { (true, false) };
+                let want =
+                    if world == "int" || world == "long" { (true, false) } else { (false, true) };
                 assert_eq!(keys.get(label), Some(&want), "{}", at(label));
+                // WP-6475: what a deduction guide computes is not recorded.
+                let leads = !GUIDE_GAP.contains(&label);
+                if let Some(edited) = d6c_edit(world) {
+                    assert_eq!(
+                        record_leads_to(&dump, label, &twin, edited),
+                        leads,
+                        "{}",
+                        at(label)
+                    );
+                }
             }
             for &label in over {
                 assert_eq!(keys.get(label), Some(&(true, false)), "{}", at(label));
             }
         }
+    }
+}
+
+/// The keys of the matrices that ask a deduction guide which reads `Hold`.
+const GUIDE_GAP: [&str; 1] = ["alias:x_ctad_warm_A<int>"];
+
+/// The start of the line that differs between the first two of [`d6c_twins`]:
+/// the template that `other` specializes, and the specialization.
+fn d6c_edit(world: &str) -> Option<&'static str> {
+    match world {
+        "base" => Some("template <bool B, class A, class B2> struct Pick {"),
+        "other" => Some("template <> struct Pick<true, Meta, Other>"),
+        _ => None,
     }
 }
 
@@ -44926,9 +45033,10 @@ fn late_charge_graph_work_is_linear_in_chain_depth() {
 }
 
 /// The late-charge graph work [`late_charge_graph_work_is_linear_in_chain_depth`]
-/// allows per link of the chain (it measures 21 on the clean chain and 31
-/// when the root diverges).
-const LATE_WORK_PER_LINK: u64 = 40;
+/// allows per link of the chain. It measures 38 on the clean chain and 52 when
+/// the root diverges; before a link also waited for the class that it reads
+/// (WP-5834) it measured 22 and 32, and the limit was 40.
+const LATE_WORK_PER_LINK: u64 = 60;
 
 /// The keys of `extent-constexpr-bodies.cpp` whose evaluation calls a
 /// `constexpr` function whose body reads a missed specialization.
@@ -45087,8 +45195,9 @@ fn key_certs(dump: &str) -> std::collections::BTreeMap<String, bool> {
 /// key ("uncovered row without a alias mark") because the substitution
 /// noted the entry twice and the set's resolution credited it once. Under the verifier at
 /// compat 19 and 22: with `Hold = D6` (its base reads a missed `noexcept`)
-/// every key is charged and not certified, and so it is with `Hold = D6C`,
-/// whose base another specialization of `Pick` changes ([`d6c_twins`]). Where
+/// every key is charged and not certified. With `Hold = D6C`, whose base
+/// another specialization of `Pick` changes ([`d6c_twins`]), the written-return
+/// forms are certified and lead to `Pick` (WP-5834). Where
 /// the constraint asks by a name (`named`), the written-return forms certify
 /// with a zero account and the deduced-return forms stay charged (fail
 /// closed). No key of the file reports a short reach.
@@ -45102,8 +45211,11 @@ fn addr_deduced_return_twins() {
             let at = |label: &str| format!("{label} {world} compat {compat}:\n{dump}");
             assert!(!dump.contains("unaccounted-reach-short="), "{}", at("reach-short"));
             for label in ADDR_WRITTEN_RETURN {
-                if world == "named" {
+                if world != "charged" {
                     assert_eq!(keys.get(label), Some(&(Some(0), false)), "{}", at(label));
+                    if let Some(edited) = d6c_edit(world) {
+                        assert!(record_leads_to(&dump, label, &twin, edited), "{}", at(label));
+                    }
                     // The second overload rejects its explicit argument, and
                     // its return type `IC<int, N>` is left out (WP-5745).
                     let skips = label == "alias:x_addr_ovtp_A<int>";
@@ -45483,8 +45595,11 @@ template <class T> struct Opt : Sel<and_v<T>> {};
             let (_, _, dump) = parse_written_refs_checked("wp5139_late.cpp", src, compat, true);
             for head in ["var-init:and_v", "base-clause:Opt"] {
                 let line = wp5139_key(&dump, head, "<ns::Tag>");
+                // `and_v` reads the class `and_<ns::Tag>`, whose base clause
+                // misses: one count of its own (WP-5834).
+                let own = u8::from(cert == "cert=0" && head == "var-init:and_v");
                 assert!(
-                    line.ends_with(&format!("unaccounted=0 {cert}")),
+                    line.ends_with(&format!("unaccounted={own} {cert}")),
                     "compat {compat}: {line}\n{dump}"
                 );
             }
@@ -47483,6 +47598,10 @@ fn wp5095_class_template_members_pattern_bits() {
         "alias:HiddenFriendTmplKey<int>",
         "alias:HiddenFriendNonTmplDefaultKey<int>",
         "alias:HiddenFriendNonTmplReqKey<int>",
+        // Counts too many: they read the class whose member's default argument
+        // misses, and the definition counts as a whole (WP-5834).
+        "alias:MemberDefaultArgBaseExplicit<int>",
+        "alias:MemberDefaultArgBaseUnrelated<int>",
     ];
     let complete = [
         "alias:StaticVarCleanKey<int>",
@@ -47494,8 +47613,6 @@ fn wp5095_class_template_members_pattern_bits() {
         "alias:MemberFnRetCleanKey<int>",
         "alias:MemberNoexceptCleanKey<int>",
         "alias:MemberReqCleanKey<int>",
-        "alias:MemberDefaultArgBaseExplicit<int>",
-        "alias:MemberDefaultArgBaseUnrelated<int>",
         "alias:HiddenFriendNonTmplCleanKey<int>",
     ];
     wp5095_check_matrix("wp5095_members.cpp", wp5095_members_body, &charged, &complete);
@@ -47658,10 +47775,12 @@ fn wp5095_function_template_defaults_and_requires_clauses() {
         "alias:FnHeadReqVarKey<int>",
         "alias:FnTrailingReqLambdaKey<int>",
         "alias:FnTrailingReqNoexceptKey<int>",
+        // A count too many: the declaration read `BaseSel<long>` for the
+        // default argument that this call gives (WP-5834).
+        "alias:FnDefNonConstexprExplicitKey<int>",
     ];
     let complete = [
         "alias:FnDefConstexprCleanKey<int>",
-        "alias:FnDefNonConstexprExplicitKey<int>",
         "alias:FnHeadReqDepCleanKey<int>",
         "alias:FnHeadReqNonDepCleanKey<int>",
         "alias:FnTrailingReqCleanKey<int>",
@@ -48026,22 +48145,22 @@ static_assert(__is_same(u7, Other) && __is_same(u8, Meta));
             "alias:PchTrailReqKey<int>",
             "alias:PchMemDefUse<int>",
             "alias:PchHiddenFriendKey<int>",
+            // The call gives the argument whose default misses, or calls
+            // another member, but reads the class that declares the default
+            // argument (WP-5834): a count too many.
+            "alias:PchMemDefExplicit<int>",
+            "alias:PchMemDefOk<int>",
         ] {
             assert_eq!(accounts.get(label), Some(&Some(1)), "PCH {label} compat={compat}:\n{dump}");
         }
-        for label in [
-            "alias:PchReqCleanKey<int>",
-            "alias:PchMemDefExplicit<int>",
-            "alias:PchMemDefOk<int>",
-            "alias:PchHiddenFriendCleanKey<int>",
-        ] {
+        for label in ["alias:PchReqCleanKey<int>", "alias:PchHiddenFriendCleanKey<int>"] {
             assert_eq!(accounts.get(label), Some(&Some(0)), "PCH {label} compat={compat}:\n{dump}");
         }
     }
 }
 
 /// WP-5095 (spec/ast.md §18.14.11): pins the documented fail-closed
-/// over-charges alongside their complete unevaluated (`decltype`) controls at
+/// over-charges alongside a complete unevaluated (`decltype`) control at
 /// compat 19 and 22 (`verify_written_refs: true`), across cold, warm, and
 /// pre-instantiated orders and both value worlds:
 /// - constant-evaluated explicit-argument calls and `noexcept(...)` calls to a
@@ -48052,9 +48171,11 @@ static_assert(__is_same(u7, Other) && __is_same(u8, Meta));
 ///   argument (class and variable templates);
 /// - a clean sibling member or clean hidden friend (template or non-template)
 ///   of a class template whose other member missed (including when the
-///   specialization is already pre-instantiated), contrasted with a clean
-///   hidden friend of a non-template class beside a missed static member
-///   (which stays complete).
+///   specialization is already pre-instantiated), and a clean hidden friend
+///   of a non-template class beside a missed static member;
+/// - an unevaluated call that gives the argument of a class template's member
+///   whose default misses. These two read the class, whose definition counts
+///   as a whole (WP-5834).
 #[test]
 fn wp5095_known_fail_closed_over_charges() {
     let charged = [
@@ -48068,12 +48189,10 @@ fn wp5095_known_fail_closed_over_charges() {
         "alias:SiblingMemberCleanKey<int>",
         "alias:ClassTmplHiddenFriendTmplKey<int>",
         "alias:ClassTmplHiddenFriendPlainKey<int>",
-    ];
-    let complete = [
-        "alias:DecltypeExplicitFnDefaultKey<int>",
         "alias:DecltypeExplicitMemberDefaultKey<int>",
         "alias:NonTmplHiddenFriendCleanKey<int>",
     ];
+    let complete = ["alias:DecltypeExplicitFnDefaultKey<int>"];
     for compat in [19u32, 22u32] {
         for (warm, pre_inst) in [(false, false), (true, false), (true, true)] {
             for size in ["int", "long"] {
