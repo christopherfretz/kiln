@@ -1388,7 +1388,9 @@ the earlier declaration, which is an error of its own. Tests: `dcl.fct.default/f
 `friend-default-arg-reported-in-class`,
 `cpp.include/pch-friend-default-arg*`, and `modules_bmi.rs`. **Calls**:
 arity (§3.1) uses the called decl, i.e. the most recent visible
-redeclaration. `build_call_args` appends per missing argument a
+redeclaration, also when a using-declaration older than that
+redeclaration found the function (below). `build_call_args` appends per
+missing argument a
 `CXXDefaultArgExpr` (parameter type, prvalue, `<<invalid sloc>>` in the
 dump) with payload `(param: DeclId, used_ctx: DeclContextId)`; the dump
 shows the default expression as its child, which is shared, never cloned.
@@ -1406,6 +1408,62 @@ a dependent base) is a named callee exactly as `f()`/`S::f()` is: its
 omitted trailing parameters take their (lazily instantiated) defaults,
 and the format-attribute and immediate-invocation checks apply
 (`act_on_call`'s `named` callee; WP-555).
+
+**Through a using-declaration** ([namespace.udecl]/9 note 4,
+[over.match.viable]/2.3, N5050 [dcl.fct.default]/9 note 7; WP-5941): a
+using-declaration names an entity, so what a later redeclaration adds is
+seen through it from there on: a default argument, an array bound
+([dcl.array]/8), an alignment ([dcl.align]/6). A `UsingShadow` keeps as its
+target the declaration found at the using-declaration (written once,
+spec/ast.md §4.2), and `Found::found` stays that shadow. For a function,
+member function or variable found through one, `Found::decls` holds what
+`Sema::newest_in_host_scope` gives: outside of templates the entity's
+newest declaration in the scope of the one named, as of the lookup, so
+that a call before the redeclaration does not see it. `found_now` applies
+it to what a lookup filters, `adl_lookup_in` to argument-dependent lookup.
+Not taken: a declaration a direct lookup would not see (a module's
+redeclaration that is not exported), a block-scope or friend declaration,
+an explicit instantiation, or the explicit specialization of a class
+template's member function (it can add no default argument,
+[temp.expl.spec]/19, and keeps the template's); and never one older than
+the declaration named. Function templates take none of this: no
+redeclaration can add a default function argument, and default template
+arguments and attributes are read from all declarations. An entity
+declared in more than one scope (an `extern "C"` function's declarations
+in two namespaces) keeps the declaration the using-declaration named: each
+scope has a set of default arguments of its own ([dcl.fct.default]/4), and
+which of them a call may use is open (WP-6071). A block with a
+using-declaration of a function and, after it, its own declaration of that
+function calls without the default arguments the using-declaration brings,
+which is a fault (open, WP-5967).
+
+A function the scope declares itself beside the using-declaration (`using
+B::m; int m(int);`) stays a candidate of its own: when the added default
+argument makes both viable, the call is ambiguous ([over.match.best]).
+
+**In a template.** kiln repeats some lookups when a template is
+instantiated: a member access whose object is rebuilt, a member of the
+current instantiation, argument-dependent lookup. While an instantiation
+is in progress a lookup through a using-shadow returns the declaration the
+using-declaration named, as it did before WP-5941; inside a templated
+entity so does a class member lookup when the template is defined. A call
+of a namespace-scope function that is not dependent is bound when the
+template is defined and sees what a lookup outside a template sees at that
+point. Open: member calls in templates do not see a default argument that
+a redeclaration adds after the using-declaration (WP-6484, WP-6341), nor
+do calls with a dependent argument whose argument-dependent lookup finds
+the function through one (WP-6341); a member call without a
+using-declaration in a template sees a redeclaration written after the
+template (WP-5948).
+
+An inherited constructor ([class.inhctor.init]) keeps the parameters of
+the declaration the using-declaration found, as in clang and GCC. A
+diagnostic about an entity found this way is worded from, and points at,
+the declaration in `Found::decls`, as for a direct lookup (the note for a
+deleted function should name the deleted declaration instead: open,
+WP-6024). clang reads the declaration the using-declaration named
+(docs/status/deviations.md;
+tests/conformance/namespace.udecl/redeclared-after-using-*.cpp).
 
 ## 8. Resulting AST (dump goldens must match clang)
 | resolved call | shape |
