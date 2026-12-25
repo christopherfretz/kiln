@@ -8,17 +8,16 @@
 
 use std::sync::Arc;
 
-use kiln_ast::Ast;
 use kiln_ast::decl::DeclKind;
+use kiln_ast::{Ast, DeclId};
 use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
 use kiln_parse::{ParseOptions, parse_file};
 use kiln_sema::target::{Arch, Target};
 use kiln_source::SourceManager;
 use kiln_source::symbol::Interner;
 
-/// The targets of each block-scope `Using` of `src` in declaration order
-/// (a pattern before its instantiations), and the diagnostics.
-fn block_usings(src: &str) -> (Vec<Vec<String>>, Vec<String>) {
+/// What `read` gives for the `Ast` of `src`, and the diagnostics.
+fn with_ast<R>(src: &str, read: impl FnOnce(&Ast, &SourceManager) -> R) -> (R, Vec<String>) {
     let interner = Arc::new(Interner::new());
     let sm = SourceManager::new();
     let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
@@ -27,20 +26,29 @@ fn block_usings(src: &str) -> (Vec<Vec<String>>, Vec<String>) {
     let target = Target::for_arch(Arch::X86_64);
     let ast = parse_file(&sm, &interner, file, &engine, target, &ParseOptions::default());
     let diags = sink.take().iter().map(|d| d.message.clone()).collect();
-    let usings = ast
-        .decls
-        .ids()
-        .filter(|&d| {
-            ast.decls.get(d).kind() == DeclKind::Using
-                && ast.decls.get(d).ctx().is_some_and(|c| ast.decls.get(c).kind().is_function())
-        })
-        .map(|d| ast.using_shadows(d).map(|s| line(&ast, &sm, ast.strip_shadow(s))).collect())
-        .collect();
-    (usings, diags)
+    (read(&ast, &sm), diags)
+}
+
+/// Each block-scope `Using` in declaration order (a pattern before its
+/// instantiations).
+fn block_scope(ast: &Ast) -> impl Iterator<Item = DeclId> + '_ {
+    ast.decls.ids().filter(|&d| {
+        ast.decls.get(d).kind() == DeclKind::Using
+            && ast.decls.get(d).ctx().is_some_and(|c| ast.decls.get(c).kind().is_function())
+    })
+}
+
+/// The targets of each block-scope `Using` of `src`, and the diagnostics.
+fn block_usings(src: &str) -> (Vec<Vec<String>>, Vec<String>) {
+    with_ast(src, |ast, sm| {
+        block_scope(ast)
+            .map(|d| ast.using_shadows(d).map(|s| line(ast, sm, ast.strip_shadow(s))).collect())
+            .collect()
+    })
 }
 
 /// `d` as its name and the line it is declared on.
-fn line(ast: &Ast, sm: &SourceManager, d: kiln_ast::DeclId) -> String {
+fn line(ast: &Ast, sm: &SourceManager, d: DeclId) -> String {
     let n = ast.decls.get(d);
     let name = n.name().as_ident().map_or("?".to_owned(), |s| ast.symbols().as_str(s).to_owned());
     format!("{name}@{}", sm.line_col(n.loc()).expect("a location").line)
@@ -96,6 +104,32 @@ fn dependent_qualifier_is_looked_up() {
     );
     assert_eq!(diags, [""; 0]);
     assert_eq!(usings, [["x@5"], ["y@6"], ["y@6"]]);
+}
+
+/// The unresolved target of a `using_if_exists` that names nothing is the
+/// instantiation's own, a declaration of its function, not the pattern's.
+#[test]
+fn unresolved_target_is_the_instantiations_own() {
+    let src = "namespace d {}\n\
+               template <class T> int f(T) { using d::later __attribute__((using_if_exists)); return 1; }\n\
+               namespace d { int later; }\n\
+               int k = f(1);\n";
+    let owners = with_ast(src, |ast, _| {
+        block_scope(ast)
+            .map(|u| {
+                let [s] = ast.using_shadows(u).collect::<Vec<_>>()[..] else {
+                    panic!("not one target")
+                };
+                let t = ast.strip_shadow(s);
+                assert_eq!(ast.decls.get(t).kind(), DeclKind::UnresolvedUsingIfExists);
+                (t, ast.decls.get(t).ctx() == ast.decls.get(u).ctx())
+            })
+            .collect::<Vec<_>>()
+    });
+    let ([(pattern, true), (instantiation, true)], []) = (&owners.0[..], &owners.1[..]) else {
+        panic!("{owners:?}")
+    };
+    assert_ne!(pattern, instantiation);
 }
 
 /// Reduced from real code: a namespace's combine function names a hash

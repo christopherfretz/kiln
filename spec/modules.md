@@ -3839,11 +3839,20 @@ census refusal of a function body or of a type in a declaration.
   using-declaration or using-enum-declaration is followed by a record of
   each of its shadows, in introduction order. A shadow's `using` word names
   that declaration, and its `named` word the shadow the lookup found, as at
-  namespace scope; `prev` is an earlier shadow of the same function (a
-  repeated using-declaration). An instantiation of the function introduces
+  namespace scope (both earlier records of the shadow's name; `using` one of
+  the same function, `named` one of no function); `prev` is none, also for a
+  repeated using-declaration. An instantiation of the function introduces
   these targets (sema-templates.md §5.5). When one of the shadows cannot be
   carried, none of them names its declaration: the importer then has no
   list, and an instantiation looks the name up. The body stays in the image.
+  Such a lookup sees what the module declares after the template, so the
+  outcome can depend on the route: the unresolved target of a
+  `using_if_exists` has no record, and `export module m; export namespace n
+  {} export template <class T> int f(T) { using n::later
+  __attribute__((using_if_exists)); return 1; } export namespace n {
+  namespace later {} }` with `f(1)` in the importer is an error from the
+  image ("using declaration cannot refer to a namespace") and accepted from
+  the replayed source, as in clang (WP-6610).
   An instantiation makes the shadows of a using-enum-declaration from the
   enumeration, with or without a list.
 - *Structured bindings.* A block-scope decomposition is its `Var` record

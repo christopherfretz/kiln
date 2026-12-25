@@ -3555,10 +3555,8 @@ fn validate(img: &Image, lookup: &[(u32, u32, u32)]) -> Res<()> {
                 // A block-scope function or `extern` declaration may
                 // redeclare an earlier one (WP-1293).
                 || (d.prev != NONE
-                    && !(matches!(
-                        d.payload,
-                        Payload::Var { .. } | Payload::Function { .. } | Payload::Shadow { .. }
-                    ) && kind_of(d.prev).is_some_and(|p| same_kind(&p.payload, &d.payload))))
+                    && !(matches!(d.payload, Payload::Var { .. } | Payload::Function { .. })
+                        && kind_of(d.prev).is_some_and(|p| same_kind(&p.payload, &d.payload))))
                 || (d.name != NONE && d.name as usize >= img.pnames.len())
             {
                 return bad("bad local declaration");
@@ -9169,6 +9167,103 @@ mod tests {
         img.decls[14].owner = 1;
         img.gated = gated_names(&img);
         img
+    }
+
+    /// The links of a block-scope shadow (WP-6501): its using-declaration,
+    /// the namespace-scope shadow its lookup found, no previous declaration
+    /// and no hiding member. A damaged one is an error.
+    #[test]
+    fn local_shadow_links() {
+        type Corrupt = (&'static str, fn(&mut Image));
+        // The shadows of function 2 (`f`): 19 of `using na::f;` (18), found
+        // through the namespace-scope shadow 11, and 21 of `using na::v;`
+        // (20), found through 16. 23 is the shadow of enumerator `a` that
+        // `using enum E;` (22) of the same function makes. 24 and 25 are
+        // `using na::f;` and its shadow in function 7 (`g`).
+        let local_sample = || {
+            let mut img = using_sample();
+            assert_eq!(img.decls.len(), 18);
+            let at = img.pnames.len() as u32;
+            img.pnames.extend(["f", "v", "E", "a"].map(String::from));
+            let rec = |name: u32, ctx, payload| DeclRec {
+                flags: 0,
+                owner: 3,
+                access: 0,
+                name: at + name,
+                ctx,
+                lexical: NONE,
+                loc: 210,
+                prev: NONE,
+                payload,
+            };
+            let using = || Payload::Using { steps: vec![NnsRec::Ns(0)] };
+            let shadow =
+                |target, using, named| Payload::Shadow { target, using, hidden: NONE, named };
+            img.decls.extend([
+                rec(0, 2, using()),
+                rec(0, 2, shadow(2, 18, 11)),
+                rec(1, 2, using()),
+                rec(1, 2, shadow(6, 20, 16)),
+                rec(2, 2, Payload::UsingEnum { e: 3 }),
+                rec(3, 2, shadow(4, 22, NONE)),
+                rec(0, 7, using()),
+                rec(0, 7, shadow(2, 24, NONE)),
+            ]);
+            img
+        };
+        let img = local_sample();
+        assert_eq!(decode(&encode(&img)).as_ref(), Ok(&img));
+        // No list: a shadow without its using-declaration.
+        let mut img = local_sample();
+        img.decls[21].payload =
+            Payload::Shadow { target: 6, using: NONE, hidden: NONE, named: NONE };
+        assert_eq!(decode(&encode(&img)).as_ref(), Ok(&img));
+        fn set(i: &mut Image, using: u32, named: u32) {
+            i.decls[21].payload = Payload::Shadow { target: 6, using, hidden: NONE, named };
+        }
+        let corrupt: [Corrupt; 21] = [
+            ("using: another name of the function", |i| set(i, 18, 16)),
+            ("using: itself", |i| set(i, 21, 16)),
+            ("using: a later one", |i| set(i, 22, 16)),
+            ("using: another function's", |i| {
+                i.decls[25].payload =
+                    Payload::Shadow { target: 2, using: 18, hidden: NONE, named: NONE };
+            }),
+            ("using: a namespace's", |i| set(i, 15, 16)),
+            ("using: a shadow", |i| set(i, 19, 16)),
+            ("using: no record", |i| set(i, 4000, 16)),
+            ("using: an enumeration's, not of an enumerator", |i| {
+                i.decls.swap(20, 22);
+                set(i, 20, NONE);
+            }),
+            ("named: another name", |i| set(i, 20, 11)),
+            ("named: itself", |i| set(i, 20, 21)),
+            ("named: a later one", |i| set(i, 20, 23)),
+            ("named: another function's", |i| {
+                i.decls[25].payload =
+                    Payload::Shadow { target: 2, using: 24, hidden: NONE, named: 19 };
+            }),
+            ("named: one of the function", |i| {
+                i.decls[23].payload =
+                    Payload::Shadow { target: 4, using: 22, hidden: NONE, named: 19 };
+            }),
+            ("named: no shadow", |i| set(i, 20, 6)),
+            ("named: no record", |i| set(i, 20, 4000)),
+            ("named: without a using-declaration", |i| set(i, NONE, 16)),
+            ("prev: a shadow of the function", |i| i.decls[21].prev = 19),
+            ("prev: a namespace-scope shadow", |i| i.decls[21].prev = 16),
+            ("prev: itself", |i| i.decls[21].prev = 21),
+            ("prev: a later one", |i| i.decls[21].prev = 23),
+            ("hidden", |i| {
+                i.decls[21].payload =
+                    Payload::Shadow { target: 6, using: 20, hidden: 2, named: 16 };
+            }),
+        ];
+        for (what, f) in corrupt {
+            let mut img = local_sample();
+            f(&mut img);
+            assert!(decode(&encode(&img)).is_err(), "{what}");
+        }
     }
 
     /// [namespace.udecl], [enum.udecl], [namespace.alias],

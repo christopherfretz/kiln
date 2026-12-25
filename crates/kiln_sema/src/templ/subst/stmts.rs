@@ -1071,14 +1071,13 @@ impl Substituter<'_, '_, '_> {
         let q = crate::using::Qualifier { ctx, nns, loc: qloc };
         // A `Using` pattern's qualifier is not dependent: the name was
         // looked up at the definition, and its targets are the
-        // instantiation's too. The one exception is a qualifier that
-        // substitution maps to a class or enumeration of the instantiation
-        // (a local one of the pattern), whose own members are the targets;
-        // nothing is added to such a scope later, so looking them up there
-        // finds the pattern's set. An `UnresolvedUsingValue` is looked up
-        // now, and so is a pattern whose module's declaration image could
-        // not carry its targets (spec/modules.md, "Block-scope using
-        // family").
+        // instantiation's too. Substitution leaves such a qualifier as it
+        // is; the test of `nns` and `ctx` below only keeps a target of the
+        // pattern out of an instantiation's own class or enumeration. A
+        // qualifier that names a local class or enumeration of the pattern
+        // is dependent. An `UnresolvedUsingValue` is looked up now, and so
+        // is a pattern whose module's declaration image could not carry its
+        // targets (spec/modules.md, "Block-scope using family").
         let using = self.sema.kind_of(d) == DeclKind::Using;
         let carried = self.sema.ast.decls.using_shadow_list(d).is_some();
         // In this translation unit only a declaration whose every target was

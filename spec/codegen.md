@@ -1941,7 +1941,17 @@ order, so `-S -emit-llvm -g` output equals clang's after `opt-19`
   same top-level declaration or an earlier one than the point clang emits
   it at: the using-declaration's top-level declaration at namespace scope,
   the enclosing function's at block scope, the end of the unit for a
-  deferred (inline, internal or instantiated) body (WP-1389); a
+  deferred (inline, internal or instantiated) body (WP-1389); of several
+  targets the entity names the most recently declared, at namespace scope
+  and in a function that is no template. Each instantiation a block-scope
+  declaration
+  went through reverses that order, as in clang, whose list has the newest
+  shadow in front and is copied front to back: the first declared target in
+  a specialization of a function template, in a member of a class template
+  specialization, and in a lambda or local class in one of them; the last
+  declared one in a generic lambda in an instantiated function, which is
+  instantiated twice; the first in a generic lambda in that lambda
+  (`Cg::using_order_reversed`, WP-6501); a
   line-tables-only unit has no `globals:`, `retainedTypes:`, `enums:`,
   `imports:` and no variable records;
 - every `DISubprogram`'s `type:` (definition, member declaration in

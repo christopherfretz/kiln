@@ -1249,22 +1249,32 @@ pub(super) fn local_using_ok(img: &Image, i: usize, d: &DeclRec) -> bool {
 }
 
 /// Whether the links of local record `d` (index `i`) are sound (WP-6501):
-/// a shadow's using-declaration, and the shadow it replaces in lookup, are
-/// earlier records of its function, the shadow its lookup found an earlier
-/// shadow outside functions, and no member hides it.
+/// a shadow's using-declaration is an earlier record of its function and
+/// its name (a using-enum-declaration's shadow is one of an enumerator),
+/// the shadow its lookup found an earlier shadow of its name outside
+/// functions, and no member hides it. Its previous declaration is none,
+/// like that of every local record but a variable or function.
 pub(super) fn local_shadow_ok(img: &Image, i: usize, d: &DeclRec) -> bool {
-    let Payload::Shadow { using, hidden, named, .. } = d.payload else { return true };
+    let Payload::Shadow { target, using, hidden, named } = d.payload else { return true };
     let earlier = |x: u32| img.decls.get(x as usize).filter(|_| (x as usize) < i);
+    let Some(name) = img.pnames.get(d.name as usize) else { return false };
     hidden == NONE
         && (using == NONE
             || earlier(using).is_some_and(|u| {
                 u.ctx == d.ctx
-                    && matches!(u.payload, Payload::Using { .. } | Payload::UsingEnum { .. })
+                    && match u.payload {
+                        Payload::Using { .. } => img.pnames.get(u.name as usize) == Some(name),
+                        Payload::UsingEnum { .. } => earlier(target)
+                            .is_some_and(|t| matches!(t.payload, Payload::Enumerator { .. })),
+                        _ => false,
+                    }
             }))
-        && (d.prev == NONE || earlier(d.prev).is_some_and(|p| p.ctx == d.ctx))
         && (named == NONE
             || earlier(named).is_some_and(|n| {
-                using != NONE && !is_local(img, n) && matches!(n.payload, Payload::Shadow { .. })
+                using != NONE
+                    && !is_local(img, n)
+                    && img.names.get(n.name as usize) == Some(name)
+                    && matches!(n.payload, Payload::Shadow { .. })
             }))
 }
 
@@ -3181,10 +3191,6 @@ impl Writer<'_, '_, '_> {
         let prev = match ast.decls.redecl(d).and_then(|r| r.prev) {
             None => NONE,
             Some(p) if dep_fn => self.local_extern_prev(p)?,
-            // A repeated using-declaration of the entity (WP-6501).
-            Some(p) if kind == DeclKind::UsingShadow => {
-                self.recs.get(&p).copied().ok_or("a local redeclaration")?
-            }
             Some(_) => return Err("a local redeclaration"),
         };
         let name = match n.name() {

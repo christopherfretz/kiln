@@ -1208,10 +1208,18 @@ impl Sema<'_, '_> {
         // template is instantiated, not against the members and the
         // using-declarators that follow it (clang `CheckUsingShadowDecl`
         // skips an `UnresolvedUsingValueDecl`; WP-811).
-        let unresolved =
-            |k| matches!(k, DeclKind::UnresolvedUsingIfExists | DeclKind::UnresolvedUsingValue);
-        if unresolved(ka) || unresolved(kb) {
+        if ka == DeclKind::UnresolvedUsingValue || kb == DeclKind::UnresolvedUsingValue {
             return false;
+        }
+        // The target of a `using_if_exists` that names nothing conflicts
+        // with anything but another one (clang `CheckUsingShadowDecl`,
+        // `checkUsingShadowRedecl`; WP-6501). clang's lookup for a
+        // using-declaration does not find a namespace or an alias of one
+        // (`LookupUsingDeclName`).
+        let missing = |k| k == DeclKind::UnresolvedUsingIfExists;
+        let namespace = |k| matches!(k, DeclKind::Namespace | DeclKind::NamespaceAlias);
+        if missing(ka) || missing(kb) {
+            return ka != kb && !namespace(ka) && !namespace(kb);
         }
         let typedef = |k| matches!(k, DeclKind::Typedef | DeclKind::TypeAlias);
         if is_tag_kind(ka) || is_tag_kind(kb) {
@@ -1464,10 +1472,7 @@ impl Sema<'_, '_> {
             }
             if typedef(self, d)
                 && !is_type_kind(self.kind_of(t))
-                && !matches!(
-                    self.kind_of(t),
-                    DeclKind::UnresolvedUsingValue | DeclKind::UnresolvedUsingIfExists
-                )
+                && self.kind_of(t) != DeclKind::UnresolvedUsingValue
             {
                 // clang `MergeTypedefNameDecl`: a shadow whose target
                 // declares no type is "redefinition ... as different kind
