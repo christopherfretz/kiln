@@ -17,7 +17,7 @@ use kiln_ast::written_refs::{
     DeductionExtra, DeductionStep, ExemptReach, ExemptReason, FailReason, QualLink, REF_BUILTIN,
     REF_DEPENDENT, REF_UNRESOLVED, RefRole, RegionPart, RegionSpan, SPEC_BUILTIN, SUBST_NO_ACCOUNT,
     SkipReason, SkipStop, SkippedName, SubstDelegation, SubstFail, SubstKeyId, SubstKind,
-    SubstOutcome, WrittenRefId, WrittenRefs,
+    SubstOutcome, WrittenRef, WrittenRefId, WrittenRefs,
 };
 use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_diag::DiagId;
@@ -233,7 +233,8 @@ impl Sema<'_, '_> {
     /// (its outer arguments are substituted first), inside a lambda, and
     /// where places cannot be compared: a name on record or a brace that a
     /// macro writes, or names, braces and requirements that do not all stand
-    /// in one file.
+    /// in one file. None either where a part behind the failed requirement
+    /// is instantiated at the definition ([`Sema::rest_is_dependent`]).
     fn requirement_stops(&self, s: &KeyScope) -> FxHashMap<ExprId, Span> {
         let mut out: FxHashMap<ExprId, Option<Span>> = FxHashMap::default();
         let mut stop = None;
@@ -266,18 +267,20 @@ impl Sema<'_, '_> {
             let (file, offset) = self.diags.sm().file_and_offset(at)?;
             Some((file, at.to_raw().checked_sub(offset)?))
         };
-        let names: Vec<Loc> =
-            self.region_names(s, |_, _| true).map(|x| refs.get(x.0).range.lo).collect();
+        let names: Vec<&WrittenRef> =
+            self.region_names(s, |_, _| true).map(|x| refs.get(x.0)).collect();
+        let at: Vec<Loc> = names.iter().map(|r| r.range.lo).collect();
         out.retain(|&e, stop| {
             let r = self.whole_range(e);
             let first = home(r.lo);
             let places = [r.hi, stop.lo, stop.hi];
             first.is_some()
-                && places.iter().chain(&names).all(|&at| home(at) == first)
+                && places.iter().chain(&at).all(|&at| home(at) == first)
                 && r.lo <= stop.lo
                 && stop.lo < stop.hi
                 && stop.hi <= r.hi
                 && self.ast.requires_of(e).is_some_and(|q| !self.in_lambda(q.body))
+                && self.rest_is_dependent(e, stop.hi, &names)
         });
         out
     }
@@ -418,7 +421,6 @@ impl Sema<'_, '_> {
     /// parameter). Any other resolved name, a macro, or a range without
     /// names says no: a compiler completes such a part at the definition.
     fn only_dependent_names(&self, region: DeclId, range: Span) -> bool {
-        use DeclKind as K;
         let sm = self.diags.sm();
         let refs = &self.ast.written_refs;
         let Some(region) = self.written_key_pattern_region(region, SubstKind::Satisfaction) else {
@@ -447,6 +449,14 @@ impl Sema<'_, '_> {
             .map(|(_, r)| r)
             .filter(|r| range.lo <= r.range.lo && r.range.hi <= range.hi)
             .collect();
+        !names.is_empty() && names.iter().all(|r| self.is_dependent_name(r, &names))
+    }
+
+    /// Whether `r`, one of the `names` of a text, depends on a template
+    /// parameter or cannot complete a class by itself
+    /// ([`Self::only_dependent_names`]).
+    pub(crate) fn is_dependent_name(&self, r: &WrittenRef, names: &[&WrittenRef]) -> bool {
+        use DeclKind as K;
         let kind = |d: Option<DeclId>| d.map(|d| self.ast.decls.get(d).kind());
         let dependent = |t: QualType| self.ast.types.qflags(t).contains(TypeFlags::DEPENDENT);
         let is_param = |d: Option<DeclId>| match kind(d) {
@@ -465,19 +475,14 @@ impl Sema<'_, '_> {
                 names.iter().any(|r| is_param(r.entity) && at < r.range.lo && r.range.lo < end)
             })
         };
-        !names.is_empty()
-            && names.iter().all(|r| {
-                r.flags & (REF_DEPENDENT | REF_BUILTIN) != 0
-                    || r.would_be_dependent()
-                    || is_param(r.entity)
-                    || match kind(r.entity) {
-                        Some(K::Namespace | K::NamespaceAlias) => true,
-                        Some(K::ClassTemplate | K::VarTemplate | K::Concept) => {
-                            args_name_param(r.range.hi)
-                        }
-                        _ => false,
-                    }
-            })
+        r.flags & (REF_DEPENDENT | REF_BUILTIN) != 0
+            || r.would_be_dependent()
+            || is_param(r.entity)
+            || match kind(r.entity) {
+                Some(K::Namespace | K::NamespaceAlias) => true,
+                Some(K::ClassTemplate | K::VarTemplate | K::Concept) => args_name_param(r.range.hi),
+                _ => false,
+            }
     }
 
     /// Notes that a pack expansion failed at one element. `starts` are the
@@ -798,10 +803,7 @@ impl Sema<'_, '_> {
             if any {
                 continue;
             }
-            if let Some(stop) = stop.filter(|_| whole) {
-                // Later requirements without a parameter.
-                operands.push(SkippedName::operand(stop.hi, SkipReason::LaterRequirement));
-            } else if whole {
+            if whole {
                 operands.push(SkippedName::operand(range.lo, reason));
             } else {
                 // What a lookup that took place needed was substituted
@@ -1569,7 +1571,7 @@ impl Sema<'_, '_> {
     /// [`Sema::expr_range`] of `e`, up to the end of its last operand: the
     /// `)` of `sizeof (x)` is not stored, and the range of the expression, or
     /// of one that ends with it, would stop at `sizeof`.
-    fn whole_range(&self, e: ExprId) -> Span {
+    pub(crate) fn whole_range(&self, e: ExprId) -> Span {
         let mut r = self.expr_range(e);
         let mut last = e;
         while self.ast.exprs.end_loc(last).is_none()

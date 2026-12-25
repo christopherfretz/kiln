@@ -56,11 +56,13 @@ pub enum SkipReason {
     /// name that is not found in a type that is no class or in an ordinary
     /// class, and a comparison of a number with a pointer whose operands are
     /// parameters of the requires-expression. The types of both are written
-    /// from a template parameter with only cv, `&`, `&&` and `*` around it,
+    /// from a template parameter or a built-in type with only cv, `&`, `&&`
+    /// and `*` around it,
     /// or by `std::remove_reference`, `remove_const`, `remove_volatile`,
     /// `remove_cv` or `remove_cvref` (the standard gives their
     /// specializations, and a program may not add any). Any other failure
-    /// gives [`Self::Unknown`].
+    /// gives [`Self::Unknown`], and so does a part behind the failure that
+    /// depends on no parameter.
     LaterRequirement = 10,
     /// The rest of a candidate's trial. Reserved.
     RestOfTrial = 11,

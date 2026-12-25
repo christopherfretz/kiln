@@ -25527,11 +25527,13 @@ row and no other key shows it, because the comparison itself leaves no record.
 It counts wherever it stands, also where nothing is compared.
 
 **`later-requirement`** (WP-6223) says that no supported compiler (g++ 13, 14
-and 16.1, clang 19 and 22) comes to the place: the check of a
-requires-expression stopped, for each of them, at a requirement in front of
-the one the place stands in ([expr.prim.req.general]/5: the requirements are
-checked in lexical order, and the check stops when the result is determined).
-It counts like every other skipped place, so `cert=0` stays.
+and 16.1, clang 19 and 22) substitutes or evaluates the place for the key:
+the check of a requires-expression stopped, for each of them, at a requirement
+in front of the one the place stands in ([expr.prim.req.general]/5: the
+requirements are checked in lexical order, and the check stops when the result
+is determined). It says nothing about the text of a diagnostic: when a program
+is rejected, g++ can print later requirements in its explanation of the failed
+constraint. It counts like every other skipped place, so `cert=0` stays.
 
 The kind of a failure does not carry that claim. `sizeof(T[0])` is valid for
 g++ and not for clang and kiln when `T` is a class, so a candidate, a partial
@@ -25544,8 +25546,10 @@ each compiler; behind any other failure the place is `unknown`:
    requirement or an operand of the unary and binary operators and calls it
    is made of. `T` is a template type parameter and `t` a parameter of the
    requires-expression with a *plain* type (below). The type is no class
-   (arithmetic, pointer, member pointer, array, function, `nullptr_t` or
-   enumeration), or a class that is complete, no closure type and neither
+   (arithmetic, pointer, member pointer, array, function, `nullptr_t`, or an
+   enumeration that is neither formed from a template nor declared inside
+   one: in `Te<A>::En` g++ can choose another `Te<A>`), or a class that is
+   complete, no closure type and neither
    formed from a template nor declared inside one, that has no
    using-enum-declaration, and whose bases, at any depth, are such classes,
    named by themselves or by a typedef outside templates. In
@@ -25571,7 +25575,27 @@ Not on the list, among others: a call without a viable function, an ambiguous
 one and one of a deleted function, an operator with an operand of class or
 enumeration type, a nested requirement or a return constraint that is not
 satisfied, `sizeof` and `alignof` of a formed type, casts, `new`,
-initialization.
+initialization, and a name behind two steps (`t->n`, `t.B::n`, `T::U::n`).
+
+What stands behind the failure must depend on a template parameter, as it is
+written and in all its parts. Every compiler instantiates `Inj<int>` in
+`requires { T::nope; sizeof(Inj<int>); }` at the definition, whatever `T::nope`
+gives later. When one part behind the failed requirement does not depend on a
+parameter, or is not known to, no place behind it has the word. The list is
+closed here too:
+
+- Every expression and subexpression is instantiation-dependent or an integer,
+  character or boolean literal, and none is a fold or a lambda. The type of a
+  type requirement is dependent, and an expression with a return constraint is
+  type-dependent.
+- Every name on record is dependent; or a template parameter; or a parameter
+  of the requires-expression with a dependent type; or a namespace, a
+  compiler builtin, or a class template, a variable template or a concept with
+  a template parameter written in its own argument list; or the function a
+  dependent expression calls; or the concept behind the `->` of a
+  type-dependent expression. An alias template is none of these: it can drop
+  its argument (`template <class T> using D = Inj<int>;`), or take one from a
+  default. Neither is a class, a typedef or a variable.
 
 - *Never the rest of the failing requirement*: another operand of its
   expression, its return type or the `noexcept` behind it. Those places are
@@ -25613,6 +25637,8 @@ requirement begins at its `typename`.
   requirements alone can move the position and leaves the number.
 - `#0` with the position of the `requires`: a parameter of the
   requires-expression failed, so no requirement was checked.
+- A place at the `requires` stands for everything that was left, and has the
+  stop too: `requires { T::nope; sizeof(int); }`.
 - The number is that of the list the place stands in: a place belongs to the
   innermost requires-expression around it that stopped. In
   `requires { requires requires { t.b; t.c; }; hit(t); }` without a `b`, `c`

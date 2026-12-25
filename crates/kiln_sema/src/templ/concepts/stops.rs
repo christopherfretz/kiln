@@ -11,9 +11,11 @@ use kiln_ast::decl::{DeclKind, DefinitionBits, ParamData};
 use kiln_ast::expr::{BinaryOp, ExprKind};
 use kiln_ast::ids::{ArgListId, RawId};
 use kiln_ast::templates::Requirement;
-use kiln_ast::types::{ArgView, Nns, TypeView, UnaryTransformKind};
+use kiln_ast::types::{ArgView, Nns, TypeFlags, TypeView, UnaryTransformKind};
+use kiln_ast::written_refs::WrittenRef;
 use kiln_ast::{DeclId, ExprId, NnsId, QualType};
 use kiln_diag::DiagId;
+use kiln_source::fx::FxHashSet;
 use kiln_source::{Loc, Span};
 
 use crate::Sema;
@@ -158,7 +160,7 @@ impl Substituter<'_, '_, '_> {
         let types = &self.sema.ast.types;
         match types.canonical_view(self.sema.non_reference(t)) {
             TypeView::Record(d) => missing && self.sema.is_ordinary_class(d),
-            TypeView::Enum(_) => missing,
+            TypeView::Enum(d) => missing && !self.sema.is_in_specialization(d),
             TypeView::Builtin(_)
             | TypeView::Pointer(_)
             | TypeView::MemberPointer { .. }
@@ -308,6 +310,117 @@ impl Sema<'_, '_> {
                 .decls
                 .bases(def, &ast.lists)
                 .all(|b| self.class_named(b.ty).is_some_and(|b| self.is_ordinary_class(b)))
+    }
+
+    /// Whether every part of requires-expression `e` that stands behind
+    /// `from` depends on a template parameter. The compilers substitute such
+    /// a part only when they come to it; any other (`sizeof(B<int>)`, an
+    /// alias template that drops its argument) they instantiate at the
+    /// definition, whatever fails later. `names` are the names on record of
+    /// the constraint.
+    ///
+    /// Closed in both directions: each expression is dependent or a literal,
+    /// and each name is a parameter, dependent, or one of
+    /// [`Self::is_dependent_name`], the function of a dependent call, or the
+    /// concept that a dependent `{ expression } ->` is checked with.
+    pub(crate) fn rest_is_dependent(&self, e: ExprId, from: Loc, names: &[&WrittenRef]) -> bool {
+        let Some(q) = self.ast.requires_of(e) else { return false };
+        let mut used: FxHashSet<Loc> = FxHashSet::default();
+        let rest = Span { lo: from, hi: self.whole_range(e).hi };
+        self.ast.templates.requirements(q).iter().all(|&r| {
+            let begin = match r {
+                Requirement::Type(_, at) => at,
+                Requirement::Simple(x)
+                | Requirement::Nested(x)
+                | Requirement::Compound { expr: x, .. } => self.whole_range(x).lo,
+            };
+            begin < from || self.is_dependent_requirement(r, names, &mut used)
+        }) && names
+            .iter()
+            .filter(|r| rest.lo <= r.range.lo && r.range.lo < rest.hi)
+            .all(|r| used.contains(&r.range.lo) || self.is_dependent_name(r, names))
+    }
+
+    /// The part of [`Self::rest_is_dependent`] that looks at the expressions
+    /// of `r`. `used` gets the places of the called functions and of the
+    /// concepts behind `->`.
+    fn is_dependent_requirement(
+        &self,
+        r: Requirement,
+        names: &[&WrittenRef],
+        used: &mut FxHashSet<Loc>,
+    ) -> bool {
+        // The first name in a range (without an end: from a place on) that
+        // names a declaration of one of these kinds.
+        let first = |lo: Loc, hi: Option<Loc>, of: &[DeclKind]| {
+            let kind = |r: &WrittenRef| r.entity.map(|d| self.ast.decls.get(d).kind());
+            names
+                .iter()
+                .filter(|r| lo <= r.range.lo && hi.is_none_or(|hi| r.range.lo < hi))
+                .filter(|r| kind(r).is_some_and(|k| of.contains(&k)))
+                .map(|r| r.range.lo)
+                .min()
+        };
+        let e = match r {
+            Requirement::Type(t, _) => {
+                return self.ast.types.qflags(t).contains(TypeFlags::DEPENDENT);
+            }
+            Requirement::Simple(e) | Requirement::Nested(e) => e,
+            Requirement::Compound { expr: e, constraint, .. } => {
+                if constraint.is_some() {
+                    if !self.ast.exprs.get(e).is_type_dependent() {
+                        return false;
+                    }
+                    let end = self.whole_range(e).hi;
+                    used.extend(first(end, None, &[DeclKind::Concept]));
+                }
+                e
+            }
+        };
+        let mut stack = vec![e];
+        while let Some(x) = stack.pop() {
+            let node = self.ast.exprs.get(x);
+            let literal = matches!(
+                node.kind(),
+                ExprKind::IntegerLiteral
+                    | ExprKind::CharacterLiteral
+                    | ExprKind::CXXBoolLiteralExpr
+                    | ExprKind::ImplicitCastExpr
+                    | ExprKind::ParenExpr
+                    | ExprKind::ConstantExpr
+            );
+            if !literal && !node.is_instantiation_dependent() {
+                return false;
+            }
+            match node.kind() {
+                ExprKind::CXXFoldExpr | ExprKind::LambdaExpr => return false,
+                ExprKind::RequiresExpr => {
+                    let Some(q) = self.ast.requires_of(x) else { return false };
+                    let mut inner = self.ast.templates.requirements(q).iter();
+                    if !inner.all(|&r| self.is_dependent_requirement(r, names, used)) {
+                        return false;
+                    }
+                }
+                ExprKind::CallExpr => {
+                    let kids = self.ast.exprs.children(x, &self.ast.lists);
+                    let Some((&callee, args)) = kids.split_first() else { return false };
+                    // The name of a function has no dependence of its own.
+                    if matches!(
+                        self.ast.exprs.get(callee).kind(),
+                        ExprKind::UnresolvedLookupExpr | ExprKind::DeclRefExpr
+                    ) {
+                        let at = self.whole_range(callee);
+                        let function = [DeclKind::Function, DeclKind::FunctionTemplate];
+                        used.extend(first(at.lo, Some(at.hi), &function));
+                    } else {
+                        stack.push(callee);
+                    }
+                    stack.extend(args);
+                }
+                _ => self.ast.exprs.children_into(x, &self.ast.lists, &mut stack),
+            }
+        }
+        true
     }
 
     /// The class that `t` names by itself or by a typedef outside templates.
