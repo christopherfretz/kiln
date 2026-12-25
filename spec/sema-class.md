@@ -1169,18 +1169,27 @@ virtual base 'A'`).
   or an array of a class, is dropped before the elements of a braced aggregate
   or array are initialized, and is not seen by overload resolution, an
   instantiation or an implicit definition*
-  (a member of class type of a braced aggregate has a mark of its own, so that
-  an access error names the member: `class.access/aggregate-element-access-error.cpp`)
+  (a member of class type of a braced aggregate that has an initializer of its
+  own in the list gets a mark of its own, so that an access error names the
+  member: `class.access/aggregate-element-access-error.cpp`; a member without
+  one gets none, nor does a base whose braces the list leaves out, WP-6668:
+  `docs/status/deviations.md`)
   (`abstract-in-mem-initializer-run.cpp`, a table of entity, type and form;
   `abstract-in-mem-initializer.cpp`,
   `abstract-in-mem-initializer-conversion.cpp`,
   `abstract-in-mem-initializer-instantiated.cpp`,
   `class.base.init/aggregate-base-member-virtual-base-run.cpp`,
-  `abstract-in-mem-initializer-array.cpp`). Where the type of the object is
+  `abstract-in-mem-initializer-array.cpp`,
+  `abstract-in-mem-initializer-list-ctor-run.cpp`). The member of a closure is
+  marked as a field: the capture has its own error, and the constructor call
+  adds none (`abstract-capture-one-error.cpp`). Where the type of the object is
   written or deduced (`T()`, `T{}`, `new T`, a compound literal, a capture by
-  copy, a braced temporary bound to a reference), it is checked there too,
-  before the initialization. Besides these and the result of a conversion
-  function (above), three objects that no constructor call stands for are
+  copy), it is checked there too, before the initialization. A braced
+  temporary bound to a reference is checked after its initialization, and only
+  if that gave no error (`const Z &r = {1, 2, 3};` is an error about the
+  constructor). Besides these, the result of a conversion function (above) and
+  the thrown object (`throw g()`, checked by the rules for `throw`), these
+  objects that no constructor call stands for are
   checked where they are formed: from C++17 on the cast of a call's result to the class the call returns (`Z(g())`,
   `auto(g())`; at the cast); before C++17 a call's result that is the value of
   a statement expression (`({ g(); })`, `stmt_expr_result_value`;
