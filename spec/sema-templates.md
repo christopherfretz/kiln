@@ -9120,6 +9120,23 @@ occurrences without resolving them. Any entries in the active key scope
 are marked as not reached (WP-4258, spec/ast.md §18.14.11). If a pack
 cannot be enumerated at this stage the probe below handles the expansion.
 
+**A probe that reaches no pack** ([temp.variadic]/8, WP-6494). The probe
+can succeed without reaching a pack that the pattern names: a failed
+requirement settles a requires-expression, and the requirements behind it
+are not substituted ([expr.prim.req.general]/5,
+`(!requires { requires No<T>; sizeof(Ts); } && ...)`), or a constexpr if
+in a lambda-expression's body discards the branch that names the pack
+([stmt.if]/2). Such a pattern still is a pack expansion. Its packs are
+then looked up as written (`Substituter::unreached_packs`: the walker
+above, which here also takes the packs that a lambda-expression names):
+none has an element: no elements; two have different lengths: the
+mismatch of step 3; all have one length: the probe is thrown away, with
+its rows, and the pattern is expanded over that length as if the probe
+had found it. A pattern that names no pack stays the error, and a pack
+of a retained level leaves the pattern unexpanded. Where the probe does
+reach a pack, a debug assertion holds its length against the walker's.
+Tests: `temp.variadic/p8-pack-behind-*.cpp`.
+
 **An empty first pack** ([temp.variadic]/7, WP-802). The probe stops at
 the first pack it reaches, so when that pack is empty no element is ever
 substituted and the expansion's other packs would go unchecked. Instead

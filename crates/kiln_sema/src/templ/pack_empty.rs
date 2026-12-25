@@ -30,7 +30,7 @@ use kiln_source::Loc;
 
 use crate::Sema;
 use crate::templ::args::ArgLookup;
-use crate::templ::pack::PackName;
+use crate::templ::pack::{PackName, PackOperand};
 use crate::templ::subst::{DeclOrPack, Substituter};
 use crate::templ::written::{WrittenKey, WrittenScope};
 
@@ -63,8 +63,9 @@ pub(crate) enum PackPrecheck {
         loc: Loc,
     },
     /// Non-empty, retained, partial, unknown, or pack-less: run the normal
-    /// probe-and-expand path.
-    Run,
+    /// probe-and-expand path. The length, when every pack is substituted and
+    /// all have the same one, with the first pack's name.
+    Run(Option<(u32, PackName)>),
 }
 
 pub(crate) enum PackHit {
@@ -77,6 +78,9 @@ pub(crate) enum PackHit {
 pub(crate) struct PackCollector {
     pub(crate) hits: Vec<PackHit>,
     pub(crate) unknown: bool,
+    /// Take the packs a lambda-expression's body and captures name, instead
+    /// of giving up at it ([`Substituter::unreached_packs`]).
+    pub(crate) lambdas: bool,
 }
 
 impl Substituter<'_, '_, '_> {
@@ -103,10 +107,23 @@ impl Substituter<'_, '_, '_> {
     /// Pre-checks the unexpanded packs of `patterns` before substituting the
     /// pattern (WP-4387).
     pub(crate) fn precheck_patterns(&mut self, patterns: &[PackPattern]) -> PackPrecheck {
+        self.check_packs(patterns, false)
+    }
+
+    /// The packs of `patterns` after a probe that succeeded without reaching
+    /// one: a failed requirement in front of them settled the value of a
+    /// requires-expression ([expr.prim.req.general]/5), or a constexpr if
+    /// discarded the branch that names them in a lambda-expression's body.
+    /// The pattern still is expanded, once per element ([temp.variadic]/8).
+    pub(crate) fn unreached_packs(&mut self, patterns: &[PackPattern]) -> PackPrecheck {
+        self.check_packs(patterns, true)
+    }
+
+    fn check_packs(&mut self, patterns: &[PackPattern], lambdas: bool) -> PackPrecheck {
         if patterns.is_empty() {
-            return PackPrecheck::Run;
+            return PackPrecheck::Run(None);
         }
-        let mut col = PackCollector::default();
+        let mut col = PackCollector { lambdas, ..PackCollector::default() };
         for &pat in patterns {
             match pat {
                 PackPattern::Type(q, loc) | PackPattern::ScopedType(q, loc, _) => {
@@ -122,11 +139,11 @@ impl Substituter<'_, '_, '_> {
                 PackPattern::Decl(_) => {}
             }
             if col.unknown {
-                return PackPrecheck::Run;
+                return PackPrecheck::Run(None);
             }
         }
         if col.hits.is_empty() {
-            return PackPrecheck::Run;
+            return PackPrecheck::Run(None);
         }
         let mut first: Option<(u32, PackName)> = None;
         let mut mismatch: Option<(u32, PackName, u32, PackName, Loc)> = None;
@@ -134,7 +151,7 @@ impl Substituter<'_, '_, '_> {
             let (len, name, loc) = match hit {
                 PackHit::TemplateParm { depth, index, decl, loc } => {
                     if self.partial_pack == Some((depth, index)) {
-                        return PackPrecheck::Run;
+                        return PackPrecheck::Run(None);
                     }
                     match self.lookup(depth, index) {
                         ArgLookup::Arg(a) => match a.view() {
@@ -143,14 +160,14 @@ impl Substituter<'_, '_, '_> {
                                     .unwrap_or(u32::MAX);
                                 (len, self.parm_pack_name(decl), loc)
                             }
-                            _ => return PackPrecheck::Run,
+                            _ => return PackPrecheck::Run(None),
                         },
-                        ArgLookup::Retain(_) | ArgLookup::Missing => return PackPrecheck::Run,
+                        ArgLookup::Retain(_) | ArgLookup::Missing => return PackPrecheck::Run(None),
                     }
                 }
                 PackHit::LocalPack { decl, loc } => {
                     if self.failed_locals.contains(&decl) {
-                        return PackPrecheck::Run;
+                        return PackPrecheck::Run(None);
                     }
                     if !self.locals.contains_key(&decl)
                         && !self.enclosing_locals_seeded
@@ -165,7 +182,7 @@ impl Substituter<'_, '_, '_> {
                                 PackName { name: self.sema.decl_name(decl), ..PackName::default() };
                             (len, name, loc)
                         }
-                        Some(DeclOrPack::Decl(_)) | None => return PackPrecheck::Run,
+                        Some(DeclOrPack::Decl(_)) | None => return PackPrecheck::Run(None),
                     }
                 }
                 PackHit::KeptOuter { len, name, loc } => (len, name, loc),
@@ -184,7 +201,7 @@ impl Substituter<'_, '_, '_> {
         }
         match first {
             Some((0, _)) => PackPrecheck::Empty,
-            _ => PackPrecheck::Run,
+            known => PackPrecheck::Run(known),
         }
     }
 }
@@ -610,6 +627,20 @@ impl Sema<'_, '_> {
                 let name =
                     PackName { name: self.decl_name(decl), outer: true, ..PackName::default() };
                 col.hits.push(PackHit::KeptOuter { len, name, loc });
+                return;
+            }
+            ExprKind::LambdaExpr if col.lambdas => {
+                for decl in self.unexpanded_packs(PackOperand::Expr(e)) {
+                    col.hits.push(match self.ast.template_parm(decl) {
+                        Some(info) => PackHit::TemplateParm {
+                            depth: info.depth,
+                            index: info.index,
+                            decl: Some(decl),
+                            loc,
+                        },
+                        None => PackHit::LocalPack { decl, loc },
+                    });
+                }
                 return;
             }
             ExprKind::IntegerPackExpr

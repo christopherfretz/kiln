@@ -382,25 +382,16 @@ impl Substituter<'_, '_, '_> {
         self.pack.ellipsis = ellipsis;
         self.pack.rewrap_ok = rewrap_ok;
         let saved_index = self.pack_index.take();
-        match self.precheck_patterns(patterns) {
-            PackPrecheck::Empty => {
-                self.mark_empty_patterns_not_reached(patterns);
+        let packs = self.precheck_patterns(patterns);
+        let known = match self.settled_by_packs(packs, patterns) {
+            Ok(known) => known,
+            Err(settled) => {
                 self.pack = saved_state;
                 self.pack_index = saved_index;
                 self.pack.rewrap = Vec::new();
-                return Ok(Expansion::Elements(Vec::new()));
+                return settled.map(Expansion::Elements);
             }
-            PackPrecheck::Mismatch { first_len, first_name, second_len, second_name, loc } => {
-                self.pack.expanding = Some((first_len, first_name));
-                self.pack_index = Some(0);
-                let _ = self.pack_reached(second_len, |_| second_name, loc);
-                self.pack = saved_state;
-                self.pack_index = saved_index;
-                self.pack.rewrap = Vec::new();
-                return Err(SubstFail);
-            }
-            PackPrecheck::Run => {}
-        }
+        };
         self.pack.probing = true;
         let outer = self.sema.lambda_mangle.begin_probe();
         let scope = self.sema.open_discard();
@@ -411,18 +402,42 @@ impl Substituter<'_, '_, '_> {
         // discarded when the probe finds a pack (WP-4245 §3.1).
         let key_mark = self.sema.key_scope_mark();
         let probe = f(self);
-        let found = self.pack.found.take();
-        if found.is_some() {
+        let mut found = self.pack.found.take();
+        debug_assert!(
+            found.as_ref().zip(known.as_ref()).is_none_or(|(a, b)| a.0 == b.0),
+            "the packs of a pattern have another length than the one the probe reached"
+        );
+        // A probe that succeeded without reaching a pack: the pattern is
+        // expanded all the same when it names one that is substituted
+        // ([temp.variadic]/8; spec/sema-templates.md §7.1).
+        let unreached = if probe.is_ok() && found.is_none() {
+            self.unreached_packs(patterns)
+        } else {
+            PackPrecheck::Run(None)
+        };
+        let discard = found.is_some() || !matches!(unreached, PackPrecheck::Run(None));
+        if discard {
             self.sema.key_scope_truncate(key_mark);
         }
         // A probe that found a pack is thrown away, with what it made
         // invalid (spec/sema-templates.md §5.7.3).
-        self.sema.close_discard(scope, found.is_some());
+        self.sema.close_discard(scope, discard);
         // A probe that found a pack is discarded: so are the mangling
         // numbers of the closure types it created (clang substitutes the
         // pattern only per element).
-        self.sema.lambda_mangle.end_probe(outer, found.is_some());
+        self.sema.lambda_mangle.end_probe(outer, discard);
         self.pack.probing = false;
+        match self.settled_by_packs(unreached, patterns) {
+            Ok(None) => {}
+            Ok(known) => found = known,
+            Err(settled) => {
+                self.written_restore(used.as_ref());
+                self.pack = saved_state;
+                self.pack_index = saved_index;
+                self.pack.rewrap = Vec::new();
+                return settled.map(Expansion::Elements);
+            }
+        }
         let r = match (probe, found) {
             (Ok(x), None) => Ok(Expansion::Unexpanded(x)),
             (Err(e), None) => Err(e),
@@ -505,6 +520,29 @@ impl Substituter<'_, '_, '_> {
         self.pack.rewrap =
             if matches!(r, Ok(Expansion::Elements(_))) { rewrap } else { Vec::new() };
         r
+    }
+
+    /// What the packs of `patterns` settle without an element: no elements
+    /// when all are empty, a failure when two lengths differ (diagnosed
+    /// here). Otherwise the known length, if any.
+    fn settled_by_packs<T>(
+        &mut self,
+        packs: PackPrecheck,
+        patterns: &[PackPattern],
+    ) -> Result<Option<(u32, PackName)>, SubstResult<Vec<T>>> {
+        match packs {
+            PackPrecheck::Empty => {
+                self.mark_empty_patterns_not_reached(patterns);
+                Err(Ok(Vec::new()))
+            }
+            PackPrecheck::Mismatch { first_len, first_name, second_len, second_name, loc } => {
+                self.pack.expanding = Some((first_len, first_name));
+                self.pack_index = Some(0);
+                let _ = self.pack_reached(second_len, |_| second_name, loc);
+                Err(Err(SubstFail))
+            }
+            PackPrecheck::Run(known) => Ok(known),
+        }
     }
 
     /// Where the pattern of an expansion stands.

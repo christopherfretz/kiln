@@ -1,0 +1,194 @@
+9:54-9:55  nns  'T' -> T@9:17 in=Big@9:28
+9:57-9:60  type  'big' -> (dependent) q=9:54 in=Big@9:28 dep-lookup=type-member
+9:57-9:60  type  'big' -> Yes1::big@10:36 spec=Big@9:28
+9:57-9:60  type  'big' -> (unresolved) key=sat:Big@9:28<No1> unsatisfied
+9:57-9:60  type  'big' -> Yes1::big@10:36 key=sat:Big@9:28<Yes1>
+16:34-16:35  nns  'T' -> T@15:17 in=P@17:8
+16:37-16:40  type  'big' -> (dependent) q=16:34 in=P@17:8 dep-lookup=type-member
+16:37-16:40  type  'big' -> Yes1::big@10:36 spec=P@17:8
+16:37-16:40  type  'big' -> (unresolved) key=sat:P@17:8@17:8<No1, pack<E1, E2>...>
+16:37-16:40  type  'big' -> Yes1::big@10:36 key=sat:P@17:8@17:8<Yes1, pack<E1, E2>...> unsatisfied
+16:37-16:40  type  'big' -> Yes1::big@10:36 key=sat:P@17:8@17:8<Yes1, pack<E2, E2>...>
+16:51-16:53  nns  'Ts' -> Ts@15:29 in=P@17:8
+16:55-16:59  type  'type' -> (dependent) q=16:51 in=P@17:8 dep-lookup=type-member
+16:55-16:59  type  'type' -> E1::type@11:47 spec=P@17:8
+16:55-16:59  type  'type' -> (unresolved) key=sat:P@17:8@17:8<Yes1, pack<E1, E2>...> unsatisfied
+16:55-16:59  type  'type' -> (unresolved) key=sat:P@17:8@17:8<Yes1, pack<E2, E2>...>
+16:55-16:59  type  'type' -> E1::type@11:47 key=sat:P@17:8@17:8<Yes1, pack<E1, E2>...> unsatisfied
+17:10-17:11  type  'T' -> T@15:17 in=P@17:8
+17:15-17:17  type  'Ts' -> Ts@15:29 in=P@17:8
+17:13-17:14  template  'L' -> L@12:28 in=P@17:8 routes=ord(::->L@12:28)
+17:8-17:9  spec-target  'P' -> P@13:36 in=P@17:8
+20:37-20:38  type  'T' -> T@19:17 in=R@21:8
+20:33-20:36  concept  'Big' -> Big@9:28 in=R@21:8 routes=ord(::->Big@9:28)
+20:41-20:43  nns  'Ts' -> Ts@19:29 in=R@21:8
+20:45-20:46  expr  'k' -> (dependent) q=20:41 in=R@21:8 dep-lookup=type-member
+20:45-20:46  expr  'k' -> E1::k@11:34 spec=R@21:8
+20:45-20:46  expr  'k' -> E2::k@11:95 spec=R@21:8
+20:45-20:46  expr  'k' -> E1::k@11:34 key=sat:R@21:8@21:8<Yes1, pack<E1, E2>...>
+20:45-20:46  expr  'k' -> E2::k@11:95 key=sat:R@21:8@21:8<Yes1, pack<E1, E2>...>
+21:10-21:11  type  'T' -> T@19:17 in=R@21:8
+21:15-21:17  type  'Ts' -> Ts@19:29 in=R@21:8
+21:13-21:14  template  'L' -> L@12:28 in=R@21:8 routes=ord(::->L@12:28)
+21:8-21:9  spec-target  'R' -> R@18:36 in=R@21:8
+22:92-22:93  nns  'T' -> T@22:17 in=f@22:47
+22:95-22:98  type  'big' -> (dependent) q=22:92 in=f@22:47 dep-lookup=type-member
+22:95-22:98  type  'big' -> Yes1::big@10:36 spec=f<Yes1, E1, E2>@22:47
+22:109-22:111  nns  'Ts' -> Ts@22:29 in=f@22:47
+22:113-22:117  type  'type' -> (dependent) q=22:109 in=f@22:47 dep-lookup=type-member
+22:113-22:117  type  'type' -> E1::type@11:47 spec=f<Yes1, E1, E2>@22:47
+23:17-23:20  type  'No1' -> No1@10:8 in=static_assert@23:1 routes=ord(::->No1@10:8)
+23:24-23:26  type  'E1' -> E1@11:8 in=static_assert@23:1 routes=ord(::->E1@11:8)
+23:28-23:30  type  'E2' -> E2@11:69 in=static_assert@23:1 routes=ord(::->E2@11:69)
+23:22-23:23  template  'L' -> L@12:28 in=static_assert@23:1 routes=ord(::->L@12:28)
+23:15-23:16  nns  'P' -> P@13:36 in=static_assert@23:1 routes=ord(::->P@13:36)
+23:34-23:35  expr  'v' -> P<No1, L<E1, E2>>::v@17:46 q=23:15 in=static_assert@23:1
+24:17-24:21  type  'Yes1' -> Yes1@10:23 in=static_assert@24:1 routes=ord(::->Yes1@10:23)
+24:25-24:27  type  'E1' -> E1@11:8 in=static_assert@24:1 routes=ord(::->E1@11:8)
+24:29-24:31  type  'E2' -> E2@11:69 in=static_assert@24:1 routes=ord(::->E2@11:69)
+24:23-24:24  template  'L' -> L@12:28 in=static_assert@24:1 routes=ord(::->L@12:28)
+24:15-24:16  nns  'P' -> P@13:36 in=static_assert@24:1 routes=ord(::->P@13:36)
+24:35-24:36  expr  'v' -> P<Yes1, L<E1, E2>>::v@13:61 q=24:15 in=static_assert@24:1
+25:17-25:21  type  'Yes1' -> Yes1@10:23 in=static_assert@25:1 routes=ord(::->Yes1@10:23)
+25:25-25:27  type  'E2' -> E2@11:69 in=static_assert@25:1 routes=ord(::->E2@11:69)
+25:29-25:31  type  'E2' -> E2@11:69 in=static_assert@25:1 routes=ord(::->E2@11:69)
+25:23-25:24  template  'L' -> L@12:28 in=static_assert@25:1 routes=ord(::->L@12:28)
+25:15-25:16  nns  'P' -> P@13:36 in=static_assert@25:1 routes=ord(::->P@13:36)
+25:35-25:36  expr  'v' -> P<Yes1, L<E2, E2>>::v@17:46 q=25:15 in=static_assert@25:1
+26:17-26:20  type  'No1' -> No1@10:8 in=static_assert@26:1 routes=ord(::->No1@10:8)
+26:24-26:26  type  'E1' -> E1@11:8 in=static_assert@26:1 routes=ord(::->E1@11:8)
+26:28-26:30  type  'E2' -> E2@11:69 in=static_assert@26:1 routes=ord(::->E2@11:69)
+26:22-26:23  template  'L' -> L@12:28 in=static_assert@26:1 routes=ord(::->L@12:28)
+26:15-26:16  nns  'R' -> R@18:36 in=static_assert@26:1 routes=ord(::->R@18:36)
+26:34-26:35  expr  'v' -> R<No1, L<E1, E2>>::v@18:61 q=26:15 in=static_assert@26:1
+27:17-27:21  type  'Yes1' -> Yes1@10:23 in=static_assert@27:1 routes=ord(::->Yes1@10:23)
+27:25-27:27  type  'E1' -> E1@11:8 in=static_assert@27:1 routes=ord(::->E1@11:8)
+27:29-27:31  type  'E2' -> E2@11:69 in=static_assert@27:1 routes=ord(::->E2@11:69)
+27:23-27:24  template  'L' -> L@12:28 in=static_assert@27:1 routes=ord(::->L@12:28)
+27:15-27:16  nns  'R' -> R@18:36 in=static_assert@27:1 routes=ord(::->R@18:36)
+27:35-27:36  expr  'v' -> R<Yes1, L<E1, E2>>::v@21:46 q=27:15 in=static_assert@27:1
+28:17-28:20  type  'No1' -> No1@10:8 in=static_assert@28:1 routes=ord(::->No1@10:8)
+28:22-28:24  type  'E1' -> E1@11:8 in=static_assert@28:1 routes=ord(::->E1@11:8)
+28:26-28:28  type  'E2' -> E2@11:69 in=static_assert@28:1 routes=ord(::->E2@11:69)
+28:15-28:16  expr  'f' -> f<No1, E1, E2>@22:47 found=f@22:47 in=static_assert@28:1 adl-ns= routes=ord(::->f@22:47)
+29:17-29:21  type  'Yes1' -> Yes1@10:23 in=static_assert@29:1 routes=ord(::->Yes1@10:23)
+29:23-29:25  type  'E1' -> E1@11:8 in=static_assert@29:1 routes=ord(::->E1@11:8)
+29:27-29:29  type  'E2' -> E2@11:69 in=static_assert@29:1 routes=ord(::->E2@11:69)
+29:15-29:16  expr  'f' -> f<Yes1, E1, E2>@22:47 found=f@22:47 in=static_assert@29:1 adl-ns= routes=ord(::->f@22:47)
+32:34-32:35  nns  'T' -> T@31:17 in=C@33:8
+32:37-32:40  type  'big' -> (dependent) q=32:34 in=C@33:8 dep-lookup=type-member
+32:37-32:40  type  'big' -> Yes1::big@10:36 spec=C@33:8
+32:37-32:40  type  'big' -> (unresolved) key=sat:C@33:8@33:8<No1, E1>
+32:37-32:40  type  'big' -> Yes1::big@10:36 key=sat:C@33:8@33:8<Yes1, E1> unsatisfied
+32:51-32:52  nns  'U' -> U@31:26 in=C@33:8
+32:54-32:58  type  'type' -> (dependent) q=32:51 in=C@33:8 dep-lookup=type-member
+32:54-32:58  type  'type' -> E1::type@11:47 spec=C@33:8
+32:54-32:58  type  'type' -> E1::type@11:47 key=sat:C@33:8@33:8<Yes1, E1> unsatisfied
+33:10-33:11  type  'T' -> T@31:17 in=C@33:8
+33:13-33:14  type  'U' -> U@31:26 in=C@33:8
+33:8-33:9  spec-target  'C' -> C@30:36 in=C@33:8
+34:17-34:20  type  'No1' -> No1@10:8 in=static_assert@34:1 routes=ord(::->No1@10:8)
+34:22-34:24  type  'E1' -> E1@11:8 in=static_assert@34:1 routes=ord(::->E1@11:8)
+34:15-34:16  nns  'C' -> C@30:36 in=static_assert@34:1 routes=ord(::->C@30:36)
+34:28-34:29  expr  'v' -> C<No1, E1 *>::v@33:40 q=34:15 in=static_assert@34:1
+35:17-35:21  type  'Yes1' -> Yes1@10:23 in=static_assert@35:1 routes=ord(::->Yes1@10:23)
+35:23-35:25  type  'E1' -> E1@11:8 in=static_assert@35:1 routes=ord(::->E1@11:8)
+35:15-35:16  nns  'C' -> C@30:36 in=static_assert@35:1 routes=ord(::->C@30:36)
+35:29-35:30  expr  'v' -> C<Yes1, E1 *>::v@30:61 q=35:15 in=static_assert@35:1
+keys  key=partial:C@33:8<No1, E1 *> rows=0 unaccounted=0 cert=0
+keys  key=partial:C@33:8<No1, E1 *> skipped=0 unrecorded=0 text-only=1 through=1
+keys  key=partial:C@33:8<No1, E1 *> delegation=sat:C@33:8@33:8<No1, E1>
+keys  key=partial:C@33:8<No1, E1 *> place=written:nns@34:15
+keys  key=partial:C@33:8<No1, E1 *> place=unplaced reason=unrecorded-selection
+keys  key=partial:C@33:8<No1, E1 *> root[0]=No1
+keys  key=partial:C@33:8<No1, E1 *> root[1]=E1 *
+keys  key=partial:C@33:8<Yes1, E1 *> rows=0 unaccounted=0 failed cert=1
+keys  key=partial:C@33:8<Yes1, E1 *> fail=constraint
+keys  key=partial:C@33:8<Yes1, E1 *> delegation=sat:C@33:8@33:8<Yes1, E1>
+keys  key=partial:C@33:8<Yes1, E1 *> place=written:nns@35:15
+keys  key=partial:C@33:8<Yes1, E1 *> place=unplaced reason=unrecorded-selection
+keys  key=partial:C@33:8<Yes1, E1 *> root[0]=Yes1
+keys  key=partial:C@33:8<Yes1, E1 *> root[1]=E1 *
+keys  key=partial:P@17:8<No1, L<pack<E1, E2>...>> rows=0 unaccounted=0 cert=0
+keys  key=partial:P@17:8<No1, L<pack<E1, E2>...>> skipped=0 unrecorded=0 text-only=1 through=1
+keys  key=partial:P@17:8<No1, L<pack<E1, E2>...>> delegation=sat:P@17:8@17:8<No1, pack<E1, E2>...>
+keys  key=partial:P@17:8<No1, L<pack<E1, E2>...>> place=written:nns@23:15
+keys  key=partial:P@17:8<No1, L<pack<E1, E2>...>> place=unplaced reason=unrecorded-selection
+keys  key=partial:P@17:8<No1, L<pack<E1, E2>...>> root[0]=No1
+keys  key=partial:P@17:8<No1, L<pack<E1, E2>...>> root[1]=L<E1, E2>
+keys  key=partial:P@17:8<Yes1, L<pack<E1, E2>...>> rows=0 unaccounted=0 failed cert=1
+keys  key=partial:P@17:8<Yes1, L<pack<E1, E2>...>> fail=constraint
+keys  key=partial:P@17:8<Yes1, L<pack<E1, E2>...>> delegation=sat:P@17:8@17:8<Yes1, pack<E1, E2>...>
+keys  key=partial:P@17:8<Yes1, L<pack<E1, E2>...>> place=written:nns@24:15
+keys  key=partial:P@17:8<Yes1, L<pack<E1, E2>...>> place=unplaced reason=unrecorded-selection
+keys  key=partial:P@17:8<Yes1, L<pack<E1, E2>...>> root[0]=Yes1
+keys  key=partial:P@17:8<Yes1, L<pack<E1, E2>...>> root[1]=L<E1, E2>
+keys  key=partial:P@17:8<Yes1, L<pack<E2, E2>...>> rows=0 unaccounted=0 cert=1
+keys  key=partial:P@17:8<Yes1, L<pack<E2, E2>...>> delegation=sat:P@17:8@17:8<Yes1, pack<E2, E2>...>
+keys  key=partial:P@17:8<Yes1, L<pack<E2, E2>...>> place=written:nns@25:15
+keys  key=partial:P@17:8<Yes1, L<pack<E2, E2>...>> place=unplaced reason=unrecorded-selection
+keys  key=partial:P@17:8<Yes1, L<pack<E2, E2>...>> root[0]=Yes1
+keys  key=partial:P@17:8<Yes1, L<pack<E2, E2>...>> root[1]=L<E2, E2>
+keys  key=partial:R@21:8<No1, L<pack<E1, E2>...>> rows=0 unaccounted=0 failed cert=0
+keys  key=partial:R@21:8<No1, L<pack<E1, E2>...>> skipped=0 unrecorded=0 text-only=1 through=1
+keys  key=partial:R@21:8<No1, L<pack<E1, E2>...>> fail=constraint
+keys  key=partial:R@21:8<No1, L<pack<E1, E2>...>> delegation=sat:R@21:8@21:8<No1, pack<E1, E2>...>
+keys  key=partial:R@21:8<No1, L<pack<E1, E2>...>> place=written:nns@26:15
+keys  key=partial:R@21:8<No1, L<pack<E1, E2>...>> place=unplaced reason=unrecorded-selection
+keys  key=partial:R@21:8<No1, L<pack<E1, E2>...>> root[0]=No1
+keys  key=partial:R@21:8<No1, L<pack<E1, E2>...>> root[1]=L<E1, E2>
+keys  key=partial:R@21:8<Yes1, L<pack<E1, E2>...>> rows=0 unaccounted=0 cert=1
+keys  key=partial:R@21:8<Yes1, L<pack<E1, E2>...>> delegation=sat:R@21:8@21:8<Yes1, pack<E1, E2>...>
+keys  key=partial:R@21:8<Yes1, L<pack<E1, E2>...>> place=written:nns@27:15
+keys  key=partial:R@21:8<Yes1, L<pack<E1, E2>...>> place=unplaced reason=unrecorded-selection
+keys  key=partial:R@21:8<Yes1, L<pack<E1, E2>...>> root[0]=Yes1
+keys  key=partial:R@21:8<Yes1, L<pack<E1, E2>...>> root[1]=L<E1, E2>
+keys  key=sat:Big@9:28<No1> rows=1 unaccounted=0 unsatisfied cert=1
+keys  key=sat:Big@9:28<No1> place=subst:sat:R@21:8@21:8<No1, pack<E1, E2>...>
+keys  key=sat:Big@9:28<No1> root[0]=requires { }
+keys  key=sat:Big@9:28<Yes1> rows=1 unaccounted=0 cert=1
+keys  key=sat:Big@9:28<Yes1> place=subst:sat:R@21:8@21:8<Yes1, pack<E1, E2>...>
+keys  key=sat:Big@9:28<Yes1> made=spec:9:57-9:60 type 'big' -> Yes1::big@10:36 spec=Big@9:28
+keys  key=sat:Big@9:28<Yes1> root[0]=requires { }
+keys  key=sat:C@33:8@33:8<No1, E1> rows=1 unaccounted=1 cert=0
+keys  key=sat:C@33:8@33:8<No1, E1> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=sat:C@33:8@33:8<No1, E1> skipped-reason=unknown:1
+keys  key=sat:C@33:8@33:8<No1, E1> skipped-at=32:54 reason=unknown
+keys  key=sat:C@33:8@33:8<No1, E1> place=written:nns@34:15
+keys  key=sat:C@33:8@33:8<No1, E1> root[0]=!requires { }
+keys  key=sat:C@33:8@33:8<No1, E1> unaccounted-silent=32:54 type 'type'
+keys  key=sat:C@33:8@33:8<Yes1, E1> rows=2 unaccounted=0 unsatisfied cert=1
+keys  key=sat:C@33:8@33:8<Yes1, E1> place=written:nns@35:15
+keys  key=sat:C@33:8@33:8<Yes1, E1> made=spec:32:37-32:40 type 'big' -> Yes1::big@10:36 spec=C@33:8
+keys  key=sat:C@33:8@33:8<Yes1, E1> made=spec:32:54-32:58 type 'type' -> E1::type@11:47 spec=C@33:8
+keys  key=sat:C@33:8@33:8<Yes1, E1> root[0]=!requires { }
+keys  key=sat:P@17:8@17:8<No1, pack<E1, E2>...> rows=1 unaccounted=1 cert=0
+keys  key=sat:P@17:8@17:8<No1, pack<E1, E2>...> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=sat:P@17:8@17:8<No1, pack<E1, E2>...> skipped-reason=unknown:1
+keys  key=sat:P@17:8@17:8<No1, pack<E1, E2>...> skipped-at=16:55 reason=unknown
+keys  key=sat:P@17:8@17:8<No1, pack<E1, E2>...> place=written:nns@23:15
+keys  key=sat:P@17:8@17:8<No1, pack<E1, E2>...> root[0]=(!requires { } && !requires { })
+keys  key=sat:P@17:8@17:8<No1, pack<E1, E2>...> unaccounted-silent=16:55 type 'type'
+keys  key=sat:P@17:8@17:8<Yes1, pack<E1, E2>...> rows=3 unaccounted=0 unsatisfied cert=1
+keys  key=sat:P@17:8@17:8<Yes1, pack<E1, E2>...> place=written:nns@24:15
+keys  key=sat:P@17:8@17:8<Yes1, pack<E1, E2>...> made=spec:16:37-16:40 type 'big' -> Yes1::big@10:36 spec=P@17:8
+keys  key=sat:P@17:8@17:8<Yes1, pack<E1, E2>...> made=spec:16:55-16:59 type 'type' -> E1::type@11:47 spec=P@17:8
+keys  key=sat:P@17:8@17:8<Yes1, pack<E1, E2>...> root[0]=(!requires { } && !requires { })
+keys  key=sat:P@17:8@17:8<Yes1, pack<E2, E2>...> rows=2 unaccounted=0 cert=1
+keys  key=sat:P@17:8@17:8<Yes1, pack<E2, E2>...> place=written:nns@25:15
+keys  key=sat:P@17:8@17:8<Yes1, pack<E2, E2>...> made=spec:16:37-16:40 type 'big' -> Yes1::big@10:36 spec=P@17:8
+keys  key=sat:P@17:8@17:8<Yes1, pack<E2, E2>...> root[0]=(!requires { } && !requires { })
+keys  key=sat:R@21:8@21:8<No1, pack<E1, E2>...> rows=0 unaccounted=1 unsatisfied cert=0
+keys  key=sat:R@21:8@21:8<No1, pack<E1, E2>...> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=sat:R@21:8@21:8<No1, pack<E1, E2>...> skipped-reason=unknown:1
+keys  key=sat:R@21:8@21:8<No1, pack<E1, E2>...> skipped-at=20:45 reason=unknown
+keys  key=sat:R@21:8@21:8<No1, pack<E1, E2>...> delegation=sat:Big@9:28<No1>
+keys  key=sat:R@21:8@21:8<No1, pack<E1, E2>...> place=written:nns@26:15
+keys  key=sat:R@21:8@21:8<No1, pack<E1, E2>...> root[0]=(requires { } && requires { })
+keys  key=sat:R@21:8@21:8<No1, pack<E1, E2>...> unaccounted-silent=20:45 expr 'k'
+keys  key=sat:R@21:8@21:8<Yes1, pack<E1, E2>...> rows=2 unaccounted=0 cert=1
+keys  key=sat:R@21:8@21:8<Yes1, pack<E1, E2>...> delegation=sat:Big@9:28<Yes1>
+keys  key=sat:R@21:8@21:8<Yes1, pack<E1, E2>...> place=written:nns@27:15
+keys  key=sat:R@21:8@21:8<Yes1, pack<E1, E2>...> made=spec:20:45-20:46 expr 'k' -> E1::k@11:34 spec=R@21:8
+keys  key=sat:R@21:8@21:8<Yes1, pack<E1, E2>...> made=spec:20:45-20:46 expr 'k' -> E2::k@11:95 spec=R@21:8
+keys  key=sat:R@21:8@21:8<Yes1, pack<E1, E2>...> root[0]=(requires { } && requires { })
