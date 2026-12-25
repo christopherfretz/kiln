@@ -220,7 +220,15 @@ impl Sema<'_, '_> {
         } else {
             // As codegen: the destruction is manifestly constant-evaluated
             // when the variable is constant-initialized.
-            self.static_destruction(holder, ty, value, value.is_some())
+            let own = self.static_destruction(holder, ty, value, value.is_some());
+            // The temporaries a dynamic initializer extends (an aggregate's
+            // reference member, a closure's init-capture) register their
+            // destructors though the object itself has none to register.
+            if init == StaticInit::Dynamic && self.extends_destroyed_temporary(e) {
+                StaticDestruction::Registered
+            } else {
+                own
+            }
         };
         StaticInitFact { init, destruction: Some(destruction) }
     }
@@ -292,8 +300,8 @@ impl Sema<'_, '_> {
             })
     }
 
-    /// Whether initializer `e` of a reference binds a static or thread
-    /// temporary ([class.temporary]/6) that has a non-trivial destructor
+    /// Whether initializer `e` binds a static or thread temporary
+    /// ([class.temporary]/6) that has a non-trivial destructor
     /// and no constant value: its dynamic initialization registers that
     /// destructor (`kiln_codegen` `register_temporary_dtor`).
     fn extends_destroyed_temporary(&self, e: ExprId) -> bool {
@@ -302,6 +310,10 @@ impl Sema<'_, '_> {
         while let Some(x) = stack.pop() {
             match ast.exprs.get(x).kind() {
                 ExprKind::RequiresExpr => continue,
+                // A member initializer rebuilt for this use holds its own.
+                ExprKind::CXXDefaultInitExpr => {
+                    stack.extend(ast.exprs.default_arg_rewritten(x));
+                }
                 ExprKind::MaterializeTemporaryExpr
                     if matches!(
                         ast.exprs.temporary_storage(x),

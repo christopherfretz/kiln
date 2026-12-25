@@ -83,6 +83,7 @@ enum Ek {
     LifetimeBoundCall,
     TemporaryCopy,
     LambdaCaptureInit,
+    ParenAggInit,
     GslReferenceInit,
     GslPointerInit,
     GslPointerAssignment,
@@ -114,6 +115,7 @@ enum PathKind {
 }
 
 /// The state of one check.
+#[allow(clippy::struct_excessive_bools, reason = "independent facts about the enclosing nodes")]
 struct Cx {
     lk: Lk,
     /// The extending variable, or the mem-initialized (outermost) field.
@@ -126,6 +128,12 @@ struct Cx {
     entity_is_ref: bool,
     /// The left operand of an assignment.
     lhs: Option<ExprId>,
+    /// `ExtensionContext::paren_array` and `own_braces`.
+    paren_array: bool,
+    own_braces: bool,
+    /// Look for default member initializers only: the elements of a written
+    /// `T{...}` that clang does not visit again.
+    defaults_only: bool,
     path: Vec<Entry>,
     depth: u32,
 }
@@ -139,6 +147,9 @@ impl Cx {
             init_glvalue: false,
             entity_is_ref: false,
             lhs: None,
+            paren_array: false,
+            own_braces: true,
+            defaults_only: false,
             path: Vec::new(),
             depth: 0,
         }
@@ -151,6 +162,14 @@ impl Cx {
     /// clang `pathContainsInit`.
     fn contains_init(&self) -> bool {
         self.path.iter().any(|p| matches!(p.kind, Ek::VarInit | Ek::DefaultInit))
+    }
+
+    /// The member whose default member initializer binds the temporary in
+    /// a parenthesized list, and its entry's index.
+    fn default_init_list(&self) -> Option<(usize, DeclId)> {
+        let i = self.path.iter().rposition(|p| p.kind == Ek::DefaultInit)?;
+        let ended = self.path.iter().skip(i).any(|p| p.kind == Ek::ParenAggInit);
+        self.path.get(i).and_then(|p| p.d).filter(|_| ended).map(|d| (i, d))
     }
 
     /// clang `pathOnlyHandlesGslPointer`.
@@ -460,13 +479,15 @@ impl Sema<'_, '_> {
         e
     }
 
-    /// clang `Expr::skipRValueSubobjectAdjustments`.
-    fn skip_rvalue_adjustments(&self, mut e: ExprId) -> ExprId {
+    /// clang `Expr::skipRValueSubobjectAdjustments`; `written`: stop at a
+    /// written `T{...}`.
+    fn skip_rvalue_adjustments(&self, mut e: ExprId, written: bool) -> ExprId {
         let ex = &self.ast.exprs;
         for _ in 0..MAX_DEPTH {
             e = self.lt_skip_parens(e);
             let n = *ex.get(e);
             let next = match n.kind() {
+                ExprKind::CXXFunctionalCastExpr if written => None,
                 k if k.is_cast() => match ex.cast_kind(e) {
                     CastKind::DerivedToBase | CastKind::UncheckedDerivedToBase
                         if self.ast.types.as_record(n.ty()).is_some() =>
@@ -566,7 +587,7 @@ impl Sema<'_, '_> {
             {
                 init = x;
             }
-            init = self.skip_rvalue_adjustments(init);
+            init = self.skip_rvalue_adjustments(init, false);
             if self.ast.exprs.get(init).kind().is_cast() {
                 let s = self.ast.exprs.operand(init);
                 if self.is_glvalue(s) {
@@ -665,10 +686,12 @@ impl Sema<'_, '_> {
             return;
         }
         let len = cx.path.len();
+        let flags = (cx.paren_array, cx.own_braces, cx.defaults_only);
         cx.depth += 1;
         self.by_init_in(cx, init, revisit, vis, lw);
         cx.depth -= 1;
         cx.path.truncate(len);
+        (cx.paren_array, cx.own_braces, cx.defaults_only) = flags;
     }
 
     #[allow(
@@ -692,13 +715,18 @@ impl Sema<'_, '_> {
                 init = x;
             }
             init = self.skip_full_expr(init);
-            init = self.skip_rvalue_adjustments(init);
+            init = self.skip_rvalue_adjustments(init, true);
             if self.ast.exprs.get(init).kind() == ExprKind::CXXBindTemporaryExpr {
                 init = self.ast.exprs.operand(init);
             }
             init = self.lt_skip_parens(init);
             if self.ast.exprs.get(init).kind().is_cast() {
                 match self.ast.exprs.cast_kind(init) {
+                    CastKind::LValueToRValue | CastKind::ArrayToPointerDecay
+                        if cx.defaults_only =>
+                    {
+                        return;
+                    }
                     CastKind::LValueToRValue => {
                         // A `const` object's value is its initializer's.
                         cx.path.push(Entry::new(Ek::LValToRVal, init, None));
@@ -729,6 +757,15 @@ impl Sema<'_, '_> {
                     }
                     _ => return,
                 }
+                // As `ExtensionContext::within`.
+                if self.ast.exprs.get(init).kind() == ExprKind::CXXFunctionalCastExpr
+                    && !cx.path.iter().any(|p| p.kind == Ek::DefaultInit)
+                {
+                    cx.own_braces = false;
+                    if cx.paren_array {
+                        cx.path.push(Entry::new(Ek::ParenAggInit, init, None));
+                    }
+                }
                 init = self.ast.exprs.operand(init);
             }
             if init == old {
@@ -737,13 +774,33 @@ impl Sema<'_, '_> {
         }
         let n = *self.ast.exprs.get(init);
         match n.kind() {
+            k if cx.defaults_only
+                && !matches!(k, ExprKind::InitListExpr | ExprKind::CXXParenListInitExpr) => {}
             // [dcl.init.list]/6: the backing array is bound like a
             // reference.
             ExprKind::CXXStdInitializerListExpr => {
                 let s = self.ast.exprs.operand(init);
                 self.by_ref(cx, s, Rk::InitList, vis, lw);
             }
-            ExprKind::InitListExpr => self.by_init_list(cx, init, revisit, vis, lw),
+            ExprKind::InitListExpr => {
+                let list = self.ast.exprs.init_list_inits(init);
+                self.by_init_list(cx, init, list, revisit, vis, lw);
+            }
+            // clang 22 `CXXParenListInitExpr`: the temporaries its
+            // elements bind end with the full-expression. (clang 19 does
+            // not look.) Not diagnosed where the variable extends them
+            // (`ExtensionContext::within`), though clang 22 warns there
+            // too.
+            ExprKind::CXXParenListInitExpr if self.clang_compat >= 22 => {
+                if self.ast.types.is_array(n.ty()) {
+                    cx.paren_array = true;
+                } else if !cx.own_braces || !cx.path.iter().any(|p| p.kind == Ek::DefaultInit) {
+                    cx.own_braces = false;
+                    cx.path.push(Entry::new(Ek::ParenAggInit, init, None));
+                }
+                let list = self.ast.exprs.paren_list_inits(init);
+                self.by_init_list(cx, init, list, !cx.defaults_only, vis, lw);
+            }
             ExprKind::LambdaExpr => self.by_init_lambda(cx, init, vis, lw),
             ExprKind::CXXConstructExpr | ExprKind::CXXTemporaryObjectExpr => {
                 // A copy or move of a temporary refers to what the
@@ -805,16 +862,28 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// A braced list initializing an object: the reference members bind
-    /// their initializers, the other elements are walked as initializers.
-    fn by_init_list(&mut self, cx: &mut Cx, e: ExprId, revisit: bool, vis: &Vis<'_>, lw: bool) {
+    /// A braced or parenthesized list `e` of elements `list` initializing
+    /// an object: the reference members bind their initializers, the other
+    /// elements are walked as initializers.
+    fn by_init_list(
+        &mut self,
+        cx: &mut Cx,
+        e: ExprId,
+        list: ListId,
+        revisit: bool,
+        vis: &Vis<'_>,
+        lw: bool,
+    ) {
+        let inits: Vec<ExprId> = self.ast.lists.iter::<ExprId>(list).collect();
         if !revisit {
-            return;
+            if cx.own_braces || cx.lk != Lk::Extended || self.clang_compat < 22 {
+                return;
+            }
+            cx.defaults_only = true;
         }
         let ty = self.ast.exprs.get(e).ty();
-        let inits: Vec<ExprId> =
-            self.ast.lists.iter::<ExprId>(self.ast.exprs.init_list_inits(e)).collect();
-        if self.ile_transparent(e) {
+        let braced = self.ast.exprs.get(e).kind() == ExprKind::InitListExpr;
+        if braced && self.ile_transparent(e) {
             if let Some(&x) = inits.first() {
                 self.by_init(cx, x, revisit, vis, lw);
             }
@@ -827,13 +896,18 @@ impl Sema<'_, '_> {
             return;
         }
         let Some(r) = self.ast.types.as_record(ty) else { return };
-        if let Some(f) = self.ast.exprs.init_list(e).union_field {
+        let union_field = if braced {
+            self.ast.exprs.init_list(e).union_field
+        } else {
+            self.ast.exprs.paren_list_union_field(e)
+        };
+        if let Some(f) = union_field {
             let fty = self.ast.decls.get(f).ty().unwrap_or(QualType::ERROR);
             if let Some(&x) = inits.first() {
-                if self.ast.types.is_reference(fty) {
-                    self.by_ref(cx, x, Rk::Ref, vis, lw);
-                } else {
+                if !self.ast.types.is_reference(fty) {
                     self.by_init(cx, x, revisit, vis, lw);
+                } else if !cx.defaults_only {
+                    self.by_ref(cx, x, Rk::Ref, vis, lw);
                 }
             }
             return;
@@ -848,11 +922,16 @@ impl Sema<'_, '_> {
             }
             let Some(&f) = fields.get(i - nbases) else { break };
             let fty = self.ast.decls.get(f).ty().unwrap_or(QualType::ERROR);
-            if self.ast.types.is_reference(fty) {
-                self.by_ref(cx, x, Rk::Ref, vis, lw);
-            } else {
-                self.by_init(cx, x, revisit, vis, lw);
+            let defaults_only = cx.defaults_only;
+            if self.ast.exprs.get(x).kind() == ExprKind::CXXDefaultInitExpr {
+                cx.defaults_only = false;
             }
+            if !self.ast.types.is_reference(fty) {
+                self.by_init(cx, x, revisit, vis, lw);
+            } else if !cx.defaults_only {
+                self.by_ref(cx, x, Rk::Ref, vis, lw);
+            }
+            cx.defaults_only = defaults_only;
         }
     }
 
@@ -1016,8 +1095,21 @@ impl Sema<'_, '_> {
                             .allow_duplicate()
                     }
                     PathKind::NoExtend => {
-                        if cx.contains_init() {
+                        if let Some((i, field)) = cx.default_init_list() {
+                            // As clang, which names the member.
+                            let at = self.next_path_loc(&cx.path, i + 1, l);
+                            let fty = self.ast.decls.get(field).ty().unwrap_or(QualType::ERROR);
+                            let msg = self
+                                .diag(DiagId::sema_dangling_variable, at)
+                                .arg(u8::from(self.ast.types.is_reference(fty)))
+                                .arg(self.decl_arg(field));
+                            self.emit(msg);
                             return false;
+                        }
+                        if cx.contains_init() {
+                            // What a default member initializer in a
+                            // parenthesized list binds is extended.
+                            return cx.path.iter().any(|p| p.kind == Ek::ParenAggInit);
                         }
                         let Some(v) = cx.extending else { return false };
                         self.dangling_variable_diag(cx, v, rk, at)
