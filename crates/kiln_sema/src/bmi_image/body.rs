@@ -701,10 +701,12 @@ fn expr_shape(k: ExprKind, bits: u8) -> [Slot; 2] {
         | X::BuiltinBitCastExpr => [f(F::E), f(F::Path)],
         X::ArrayTypeTraitExpr => [f(F::Qt), Z],
         X::InitListExpr => [f(F::EL), Sd(Side::InitList)],
-        X::UnaryExprOrTypeTraitExpr | X::CXXTypeidExpr if flag4 => [f(F::Qt), Z],
+        // `b` is the alignment an `alignof` keeps (`ExprArena::fix_alignof`).
+        X::UnaryExprOrTypeTraitExpr if flag4 => [f(F::Qt), f(F::Raw)],
+        X::UnaryExprOrTypeTraitExpr => [f(F::E), f(F::Raw)],
+        X::CXXTypeidExpr if flag4 => [f(F::Qt), Z],
         X::UnaryOperator
         | X::ExprWithCleanups
-        | X::UnaryExprOrTypeTraitExpr
         | X::CXXTypeidExpr
         | X::PackExpansionExpr
         | X::DesignatedInitExpr

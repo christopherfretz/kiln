@@ -2611,7 +2611,8 @@ keys  key=sat:IsMC@350:28<long> root[0]=__is_same(TAC<long>, Meta)
 keys  key=sat:KAgg@646:28<AgM<long>> rows=0 unaccounted=2 unsatisfied cert=0
 keys  key=sat:KAgg@646:28<AgM<long>> skipped=1 unrecorded=0 text-only=0 through=0
 keys  key=sat:KAgg@646:28<AgM<long>> skipped-reason=unknown:1
-keys  key=sat:KAgg@646:28<AgM<long>> skipped-at=646:46 reason=unknown
+keys  key=sat:KAgg@646:28<AgM<long>> skipped-after=646:46#1
+keys  key=sat:KAgg@646:28<AgM<long>> skipped-at=646:46 reason=unknown after=646:46#1
 keys  key=sat:KAgg@646:28<AgM<long>> place=subst:alias:KAg@647:26<AgM<long>>
 keys  key=sat:KAgg@646:28<AgM<long>> place=written:concept@653:15
 keys  key=sat:KAgg@646:28<AgM<long>> root[0]=requires { }
@@ -2629,7 +2630,8 @@ keys  key=sat:KAgg@646:28<Agc<long>> unaccounted-misses=1
 keys  key=sat:KAgg@646:28<Agw<long>> rows=0 unaccounted=2 unsatisfied cert=0
 keys  key=sat:KAgg@646:28<Agw<long>> skipped=1 unrecorded=0 text-only=0 through=0
 keys  key=sat:KAgg@646:28<Agw<long>> skipped-reason=unknown:1
-keys  key=sat:KAgg@646:28<Agw<long>> skipped-at=646:46 reason=unknown
+keys  key=sat:KAgg@646:28<Agw<long>> skipped-after=646:46#1
+keys  key=sat:KAgg@646:28<Agw<long>> skipped-at=646:46 reason=unknown after=646:46#1
 keys  key=sat:KAgg@646:28<Agw<long>> place=subst:alias:KAg@647:26<Agw<long>>
 keys  key=sat:KAgg@646:28<Agw<long>> place=written:concept@652:15
 keys  key=sat:KAgg@646:28<Agw<long>> root[0]=requires { }

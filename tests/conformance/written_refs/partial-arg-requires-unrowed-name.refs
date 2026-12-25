@@ -34,8 +34,9 @@
 keys  key=partial:yes@15:8<S, void> rows=3 unaccounted=3 failed cert=0
 keys  key=partial:yes@15:8<S, void> skipped=2 unrecorded=0 text-only=0 through=0
 keys  key=partial:yes@15:8<S, void> skipped-reason=unknown:2
-keys  key=partial:yes@15:8<S, void> skipped-at=15:79 reason=unknown
-keys  key=partial:yes@15:8<S, void> skipped-at=15:91 reason=unknown
+keys  key=partial:yes@15:8<S, void> skipped-after=15:70#2
+keys  key=partial:yes@15:8<S, void> skipped-at=15:79 reason=unknown after=15:70#2
+keys  key=partial:yes@15:8<S, void> skipped-at=15:91 reason=unknown after=15:70#2
 keys  key=partial:yes@15:8<S, void> fail=sema_typecheck_negative_array_size
 keys  key=partial:yes@15:8<S, void> not-reached=after-failure at=15:91
 keys  key=partial:yes@15:8<S, void> not-reached=after-failure at=15:79

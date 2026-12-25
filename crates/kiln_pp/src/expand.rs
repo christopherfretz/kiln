@@ -1388,6 +1388,177 @@ pub(crate) fn param_uses(def: &MacroDef, va_opt: Symbol) -> Vec<(u32, crate::rec
     out
 }
 
+/// The first and last index of the `##` chain that token `tok` of `def`'s
+/// replacement list stands in, `(tok, tok)` where nothing is pasted with it;
+/// `None` past the end of the list and for a list with two `##` in a row
+/// (spec/pp.md "Paste chain of a body token"). Tokens that some call pastes
+/// into one token have equal answers. Linear in the length of the list.
+pub(crate) fn paste_chain(def: &MacroDef, va_opt: Symbol, tok: usize) -> Option<(usize, usize)> {
+    let body = &def.body;
+    // With an empty operand beside it, a `##` of such a run is applied to a
+    // token further away, as clang does (`x N ## ## b` gives `xb`).
+    if tok >= body.len() || body.windows(2).any(|w| w[0].is_paste_op() && w[1].is_paste_op()) {
+        return None;
+    }
+    let mut chain = paste_links(def, va_opt);
+    let first = chain_start(&mut chain, tok);
+    // A chain ends with an operand (`a ## __VA_OPT__()` is only the `a`).
+    let ends = |&k: &usize| !body[k].is_paste_op() && chain_start(&mut chain, k) == first;
+    let last = (first..body.len()).rev().find(ends).unwrap_or(first);
+    // Of a `#x` that nothing is pasted with, only the `x` gives a token.
+    let only_hash = last == first + 1 && body[first].is_punct(Punct::Hash);
+    Some(if only_hash || tok > last { (tok, tok) } else { (first, last) })
+}
+
+/// The first token of the chain that `k` is in, by the links that
+/// [`paste_links`] made; shortens the way for the next question.
+fn chain_start(chain: &mut [usize], mut k: usize) -> usize {
+    while chain[k] != k {
+        chain[k] = chain[chain[k]];
+        k = chain[k];
+    }
+    k
+}
+
+/// For each token of `def`'s replacement list an earlier one of its chain,
+/// or itself. Operands are linked when some call applies a `##` to them, as
+/// [`Preprocessor::expand_args`] does for any arguments; a `##` is linked to
+/// an operand on its left. One pass with every `__VA_OPT__( )` present and
+/// one with all of them absent.
+fn paste_links(def: &MacroDef, va_opt: Symbol) -> Vec<usize> {
+    let body = &def.body;
+    let comma = |k: usize| body[k].is_punct(Punct::Comma);
+    let variadic = def.params.last().copied().filter(|_| def.variadic);
+    let mut chain: Vec<usize> = (0..body.len()).collect();
+    for absent in [false, true] {
+        // The operands that a `##` can find on its left here, in one call or
+        // another (three at most); whether a `##` stands just before `i`.
+        let (mut left, mut pasted) = (Vec::new(), false);
+        // Whether the token on the left can be a comma: one of the list, of
+        // the variadic arguments or of an expanded argument, right there or
+        // before empty operands.
+        let mut at_comma = false;
+        // The `__VA_OPT__( )` that `i` is in: its first token and its `)`;
+        // the operands before it, by a `##`; whether arguments can leave all
+        // of it up to `i` empty; `at_comma` before it.
+        let (mut group, mut outside, mut hollow) = (None, Vec::new(), false);
+        let mut comma_outside = false;
+        let mut i = 0;
+        while i < body.len() {
+            if body[i].is_paste_op() {
+                pasted = true;
+                if let Some(&k) = left.first().filter(|_| chain[i] == i) {
+                    chain[i] = k;
+                }
+                i += 1;
+                continue;
+            }
+            if group.is_some_and(|(_, close)| close == i) {
+                left.truncate(1);
+                if hollow {
+                    left.append(&mut outside);
+                    at_comma |= comma_outside;
+                }
+                group = None;
+                i += 1;
+                continue;
+            }
+            if !pasted {
+                left.clear();
+                at_comma = false;
+            }
+            if group.is_none()
+                && let Some(close) = va_opt_group(def, va_opt, i)
+            {
+                if absent || close == i + 2 {
+                    // Empty: a `##` on both sides goes through it.
+                    pasted = false;
+                    i = close + 1;
+                } else {
+                    // One of each kind is enough: the contents link them.
+                    outside = [true, false]
+                        .iter()
+                        .filter_map(|&c| left.iter().copied().find(|&k| comma(k) == c))
+                        .collect();
+                    (group, hollow, comma_outside) = (Some((i + 2, close)), true, at_comma);
+                    i += 2;
+                }
+                continue;
+            }
+            let end = stringized_end(def, va_opt, i);
+            chain[i + 1..=end].fill(i);
+            let name = body[i].ident();
+            let is_va = name.is_some() && name == variadic;
+            // The GNU `, ## __VA_ARGS__` pastes nothing.
+            let beside = i > 0 && body[i - 1].is_paste_op()
+                || body.get(i + 1).is_some_and(PpTok::is_paste_op);
+            let gnu = is_va && beside;
+            for &k in left.iter().filter(|&&k| !(gnu && comma(k))) {
+                let (a, b) = (chain_start(&mut chain, k), chain_start(&mut chain, i));
+                chain[a.max(b)] = a.min(b);
+            }
+            // Without variadic arguments the comma stays on the left of what
+            // follows.
+            left.retain(|&k| absent && gnu && comma(k));
+            left.insert(0, i);
+            // In `, ## __VA_OPT__(N __VA_ARGS__ ## c)` with an empty `N` the
+            // first token of the arguments is dropped (as in clang), and the
+            // comma, which `N` is linked to, is pasted with what follows.
+            if let Some((first, _)) = group
+                && comma_outside
+                && hollow
+                && first < i
+                && gnu
+            {
+                left.push(first);
+            }
+            let can_be_empty = !is_va && name.is_some_and(|s| def.param_index(s).is_some());
+            hollow &= can_be_empty;
+            // The argument of a parameter with no `##` beside it is expanded,
+            // and can be a comma then; one that is pasted never ends in one.
+            at_comma = comma(i) || is_va || can_be_empty && (at_comma || !beside);
+            pasted = false;
+            i = end + 1;
+        }
+    }
+    chain
+}
+
+/// The index of the `)` when a `__VA_OPT__( )` starts at `body[i]`.
+fn va_opt_group(def: &MacroDef, va_opt: Symbol, i: usize) -> Option<usize> {
+    let body = &def.body;
+    if !def.variadic
+        || !is_va_opt(body.get(i)?, va_opt)
+        || !body.get(i + 1)?.is_punct(Punct::LParen)
+    {
+        return None;
+    }
+    let mut depth = 0u32;
+    for (k, t) in body.iter().enumerate().skip(i + 1) {
+        if t.is_punct(Punct::LParen) {
+            depth += 1;
+        } else if t.is_punct(Punct::RParen) {
+            depth -= 1;
+            if depth == 0 {
+                return Some(k);
+            }
+        }
+    }
+    None
+}
+
+/// The last token of the operand at `body[i]` that is no `__VA_OPT__( )`:
+/// the parameter of `#x`, the `)` of `#__VA_OPT__( )`, or `i`.
+fn stringized_end(def: &MacroDef, va_opt: Symbol, i: usize) -> usize {
+    if !def.body[i].is_punct(Punct::Hash) {
+        return i;
+    }
+    if def.body.get(i + 1).and_then(PpTok::ident).is_some_and(|s| def.param_index(s).is_some()) {
+        return i + 1;
+    }
+    va_opt_group(def, va_opt, i + 1).unwrap_or(i)
+}
+
 /// Appends `s` with `\` and `"` escaped and newlines turned into `\n`
 /// (clang `Lexer::Stringify`).
 pub(crate) fn escape_into(out: &mut String, s: &str) {

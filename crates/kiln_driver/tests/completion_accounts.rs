@@ -610,7 +610,10 @@ fn every_class_and_kind_of_key_is_counted() {
 /// A row that names the class, something in it or a name looked up in it
 /// stands for it. An ordinary class is not counted, with ordinary classes as
 /// its member and its base. One with a specialization there is: the argument
-/// names the class, not what the specialization says (WP-6366).
+/// names the class, not what the specialization says (WP-6366). `Declared` and
+/// `Used` look a name up in `W<int>` and complete its base `Y<int>` as well:
+/// the first row's entity is a member of `Y<int>`, the second finds the
+/// using-declaration there of a member of `Z`.
 #[test]
 fn a_named_class_is_not_counted() {
     const SOURCE: &str = "template<class T> struct X { using type = int; int x; static int s; \
@@ -620,17 +623,22 @@ fn a_named_class_is_not_counted() {
         template<class T> concept Static = requires { T::s; };\n\
         template<class T> concept Assign = requires(T &r) { r = r; };\n\
         template<class T> concept Ordinary = requires(T *p) { ++p; typename X<T>; };\n\
+        struct Z { int m; };\ntemplate<class T> struct Y : Z { using Z::m; int x; };\n\
+        template<class T> struct W : Y<T> {};\n\
+        template<class T> concept Declared = requires(W<T> *p, Y<T> *q) { p->x; ++q; };\n\
+        template<class T> concept Used = requires(W<T> *p, Y<T> *q) { p->m; ++q; };\n\
         struct Q { X<long> m; };\nstruct R : X<char> {};\n\
         struct Qo { P m; };\nstruct Ro : P {};\n\
         template<int> struct I {};\ntemplate<class T> using Inner = I<__is_constructible(T)>;\n\
         using q = Inner<Q>;\nusing r = Inner<R>;\nusing qo = Inner<Qo>;\nusing ro = Inner<Ro>;\n\
-        bool b = Member<X<int>> && Type<X<int>> && Static<X<int>> && Assign<X<int>> && Ordinary<P>;\n";
+        bool b = Member<X<int>> && Type<X<int>> && Static<X<int>> && Assign<X<int>> && Ordinary<P>;\n\
+        bool c = Declared<int> && Used<int>;\n";
     let dir = scratch("completion-accounts-named");
     std::fs::write(dir.join("t.cpp"), SOURCE).unwrap();
     for level in ["22", "19"] {
         let dump = kiln(&dir, level, &["-fsyntax-only", "-fkiln-dump-written-refs", "t.cpp"]).0;
         let found = accounts(&dump, &["sat:", "alias:"]);
-        assert_eq!(found.len(), 9, "{found:?}");
+        assert_eq!(found.len(), 11, "{found:?}");
         for (key, account) in found {
             let named = key != "alias:Inner<Q>" && key != "alias:Inner<R>";
             assert_eq!(is_certified(&account), named, "{key}, level {level}: {account}");
@@ -861,6 +869,43 @@ fn a_trait_reads_behind_a_pointer_only_for_another_class_in_any_order() {
         ("alias:To<Made, int>", false),
         ("alias:Asg<int &, Clean>", true),
         ("alias:Asg<int &, Made>", false),
+    ];
+    assert_eq!(found, expected.map(|(key, certified)| (key.to_owned(), certified)).into());
+}
+
+/// The class at the end of an operand is found through an array, an array of
+/// unknown bound, an rvalue reference and a pointer to member, and the
+/// specialization of `Q` turns each of those answers round. A pointer to member
+/// is a pointer: converted to its own type it does not read the class. The
+/// first operand of `__is_base_of` is not read either.
+#[test]
+fn a_trait_reads_the_class_at_the_end_of_an_operand_in_any_order() {
+    const SOURCE: &str = "struct X { int x; };\nstruct Far {};\nstruct Alone {};\n\
+        template<class T> struct Q {};\n\
+        #ifdef FLIP\ntemplate<> struct Q<X> : Far { ~Q() {} };\nconstexpr bool yes = false;\n\
+        #else\nconstexpr bool yes = true;\n#endif\n\
+        struct Der : Q<X> {};\n#define CLASSES(M) M(q, Q<X>) M(d, Der)\n";
+    const ASKS: &str = "template<int> struct I { static constexpr bool v = false; };\n\
+        template<> struct I<1> { static constexpr bool v = true; };\n\
+        template<class T> using Copy = I<__is_trivially_copyable(T) ? 1 : 2>;\n\
+        template<class T, class V> using To = I<__is_convertible(T, V) ? 1 : 2>;\n\
+        template<class T, class V> using Base = I<__is_base_of(T, V) ? 1 : 2>;\n\
+        static_assert(Copy<Der[2]>::v == yes && Copy<Der[]>::v == yes);\n\
+        static_assert(To<Der &&, Far &&>::v != yes);\n\
+        static_assert(To<int Far::*, int Der::*>::v != yes);\n\
+        static_assert(To<int Der::*, int Der::*>::v && !Base<Der, Alone>::v);\n";
+    let found = certified_in_any_order(
+        "completion-accounts-ends",
+        &[SOURCE, BEFORE, ASKS].concat(),
+        &["alias:Copy", "alias:To", "alias:Base"],
+    );
+    let expected = [
+        ("alias:Copy<Der[2]>", false),
+        ("alias:Copy<Der[]>", false),
+        ("alias:To<Der &&, Far &&>", false),
+        ("alias:To<int Far::*, int Der::*>", false),
+        ("alias:To<int Der::*, int Der::*>", true),
+        ("alias:Base<Der, Alone>", true),
     ];
     assert_eq!(found, expected.map(|(key, certified)| (key.to_owned(), certified)).into());
 }

@@ -163,7 +163,22 @@ int x;		C *p, C *q	(__atomic_load)(p, q, 0);	written:expr[__atomic_load]	spec-en
 int x;		C **p	(void)__atomic_exchange_n(p, nullptr, 0);		
 int x;		_Atomic(C *) *p	(void)__c11_atomic_fetch_add(p, 1, 0);	written:expr[__c11_atomic_fetch_add]	spec-entry:expr[__c11_atomic_fetch_add], unplaced reason=unrecorded-selection
 int x;		_Atomic(C *) *p	(void)(__c11_atomic_fetch_add)(p, 1, 0);	written:expr[__c11_atomic_fetch_add]	spec-entry:expr[__c11_atomic_fetch_add], unplaced reason=unrecorded-selection
-int x;		C &r	_Atomic(C) *a = 0; (void)a;		
+int x;		C &r	_Atomic(C) *a = 0; (void)a;	tokenless:type-query[_Atomic], unplaced reason=unrecorded-selection	tokenless:type-query[_Atomic], unplaced reason=unrecorded-selection
+int x;			_Atomic C *a = 0; (void)a;	tokenless:type-query[_Atomic], unplaced reason=unrecorded-selection	tokenless:type-query[_Atomic], unplaced reason=unrecorded-selection
+int x;		_Atomic(C) *p	(void)p;	tokenless:type-query[_Atomic], unplaced reason=unrecorded-selection	tokenless:type-query[_Atomic], unplaced reason=unrecorded-selection
+int x;			(void)(_Atomic(C) *)0;	tokenless:type-query[_Atomic], unplaced reason=unrecorded-selection	tokenless:type-query[_Atomic], unplaced reason=unrecorded-selection
+int x;			typedef _Atomic(C) T; (void)(T *)0;	tokenless:type-query[_Atomic], unplaced reason=unrecorded-selection	tokenless:type-query[_Atomic], unplaced reason=unrecorded-selection
+int x;			(void)sizeof(_Atomic(C) *);	tokenless:type-query[_Atomic], unplaced reason=unrecorded-selection	tokenless:type-query[_Atomic], unplaced reason=unrecorded-selection
+int x;			(void)sizeof(_Atomic(C));	tokenless:type-query[_Atomic], unplaced reason=unrecorded-selection	tokenless:type-query[_Atomic], unplaced reason=unrecorded-selection
+int x;	template <class T> struct Z;		(void)(Z<_Atomic(C)> *)0;	tokenless:type-query[_Atomic], unplaced reason=unrecorded-selection	tokenless:type-query[_Atomic], unplaced reason=unrecorded-selection
+int x;			struct H { _Atomic(C) *a; }; (void)(H *)0;	tokenless:type-query[_Atomic], unplaced reason=unrecorded-selection	tokenless:type-query[_Atomic], unplaced reason=unrecorded-selection
+int x;			struct H { _Atomic(C) a; }; (void)(H *)0;	tokenless:type-query[_Atomic], unplaced reason=unrecorded-selection	tokenless:type-query[_Atomic], unplaced reason=unrecorded-selection
+int x;			extern _Atomic(C) *a[3]; (void)a;	tokenless:type-query[_Atomic], unplaced reason=unrecorded-selection	tokenless:type-query[_Atomic], unplaced reason=unrecorded-selection
+int x;			extern _Atomic(C) a[3]; (void)a;	tokenless:type-query[_Atomic], unplaced reason=unrecorded-selection	tokenless:type-query[_Atomic], unplaced reason=unrecorded-selection
+int x;	struct H { _Atomic(C) *a; };			tokenless:type-query[_Atomic], unplaced reason=unrecorded-selection	-
+int x;	struct H { _Atomic(C) a; };			tokenless:type-query[_Atomic], unplaced reason=unrecorded-selection	-
+int x;	extern _Atomic(C) a;			tokenless:type-query[_Atomic], unplaced reason=unrecorded-selection	-
+int x;	_Atomic(C) f();			tokenless:type-query[_Atomic], unplaced reason=unrecorded-selection	-
 int x;		C **p	(void)__atomic_add_fetch(p, 1, 0);		
 int x;		C *p	(void)__builtin_choose_expr(1, p, 0);		
 int x;		C &r	(void)({ r; });	tokenless:return-init[r], unplaced reason=unrecorded-selection	tokenless:return-init[r], unplaced reason=unrecorded-selection
