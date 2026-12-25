@@ -26201,7 +26201,7 @@ A substitution does not always reach every name of its pattern: it stops
 at the first failure, and a constraint is decided without the operands
 that no longer matter. The result is right without them, and still an
 edit can change what the text left out would find. A key therefore
-records the places it skipped, each with a reason. In eight known classes of
+records the places it skipped, each with a reason. In seven known classes of
 programs it misses one and still reads `cert=1`: **Known false
 certificates** below. Every other statement of this section is to be read
 with that exception.
@@ -26639,13 +26639,6 @@ must not rely on a certificate for such a pattern.
    a later `int f(char *, int = 1);` makes the constraint true under g++ 13, 14
    and 16.1. A call by a qualified name counts in both cases
    (**A call without a class**).
-8. **A call that succeeds with another function than g++ chooses.** The
-   compilers do not agree what converts to an array without a bound. For
-   `namespace n { X<int> f(int (**)[]); int f(...); }` and
-   `requires(T t) { n::f(t); }` with `T = int (**)[2]`, kiln and clang 19 and
-   22 choose `f(...)`, and g++ 13, 14 and 16.1 choose the other function and
-   complete `X<int>`. The constraint is satisfied and nothing is left out, so
-   nothing counts, whether the name is qualified or not.
 
 **Limits.** A run that commits no key (§18.14.3) leaves no trace here, and
 neither does the edge its caller omits; only the operands and
