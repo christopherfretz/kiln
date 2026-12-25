@@ -270,6 +270,7 @@ pub struct RequalSession<'a, 'c> {
     destructor_rows: OnceCell<Box<[(usize, WrittenRefId)]>>,
     /// Member accesses with a written object, by location (WP-5770).
     member_accesses: OnceCell<Box<[(Loc, ExprId)]>>,
+    object_lookup: object_lookup::State,
     retained_use_memo: RefCell<RetainedUseCache>,
     landing: landing::LandingState,
     dependent_site: OnceCell<Box<dependent_site::DependentSiteState>>,
@@ -327,6 +328,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             dependent_member_access_locs: OnceCell::new(),
             destructor_rows: OnceCell::new(),
             member_accesses: OnceCell::new(),
+            object_lookup: object_lookup::State::default(),
             retained_use_memo: RefCell::new(HashMap::new()),
             landing: landing::LandingState::default(),
             dependent_site: OnceCell::new(),
@@ -1537,7 +1539,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
     /// projected namespace owner in this session.
     pub fn projected_ref_owner(&self, row: WrittenRefId) -> Result<NsRef, RequalReason> {
         let owner = self.projected_ref_owner_inner(row)?;
-        object_lookup::check(self, row)?;
+        object_lookup::apply(self, || object_lookup::check(self, row))?;
         Ok(owner)
     }
 
@@ -2750,7 +2752,7 @@ pub fn projected_respell_target(
     replaced: u8,
 ) -> Result<NsRef, RequalReason> {
     let target = projected_respell_target_inner(session, row, replaced)?;
-    object_lookup::check(session, row)?;
+    object_lookup::apply(session, || object_lookup::check(session, row))?;
     Ok(target)
 }
 
@@ -2924,18 +2926,21 @@ fn check_spelling(
     declarative: bool,
     proposed: Option<&[Symbol]>,
 ) -> Result<Vec<Symbol>, RequalReason> {
-    let path = check_spelling_inner(session, id, replaced, target, rooted, declarative, proposed)?;
-    object_lookup::check_spelling(session, id, replaced, &path, rooted)?;
-    Ok(path)
+    object_lookup::settled(session, || {
+        let query = (replaced, target, rooted, declarative);
+        let path = check_spelling_inner(session, id, query, proposed)?;
+        object_lookup::apply(session, || {
+            object_lookup::check_spelling(session, id, replaced, &path, rooted)
+        })?;
+        Ok(path)
+    })
 }
 
+/// [`check_spelling`] without the lookup in the object's class (WP-5770).
 fn check_spelling_inner(
     session: &RequalSession<'_, '_>,
     id: WrittenRefId,
-    replaced: u8,
-    target: NsRef,
-    rooted: bool,
-    declarative: bool,
+    (replaced, target, rooted, declarative): (u8, NsRef, bool, bool),
     proposed: Option<&[Symbol]>,
 ) -> Result<Vec<Symbol>, RequalReason> {
     session.require_forwarder_admission()?;
@@ -2955,7 +2960,8 @@ fn check_spelling_inner(
         if !declarative {
             check_non_declarative_nns_delegation(session, id, member_step)?;
         }
-        return check_spelling(session, member_step, replaced, target, rooted, true, proposed);
+        let query = (replaced, target, rooted, true);
+        return check_spelling_inner(session, member_step, query, proposed);
     }
     let _certified =
         landing::certify(session, id, (replaced, target, rooted, declarative), proposed)?;

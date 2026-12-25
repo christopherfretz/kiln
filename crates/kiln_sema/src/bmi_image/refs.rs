@@ -7757,6 +7757,83 @@ mod tests {
         }
     }
 
+    /// WP-5770: a row whose class the image does not carry is not one of an
+    /// object without a class. No program is known that has one, so the
+    /// writer and the importer are called directly.
+    #[test]
+    fn object_site_classes_survive_writer_and_importer() {
+        use kiln_ast::Ast;
+        use kiln_ast::types::{TagKeyword, TargetTypes, TypeContext};
+        use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
+        use kiln_source::{SourceManager, symbol::Interner};
+        use std::sync::Arc;
+
+        let sm = SourceManager::new();
+        let main = sm.add_virtual("m.cppm", "struct L;".to_owned()).unwrap();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let target = TargetTypes::default();
+        let ast = Ast::new(Arc::new(Interner::new()), TypeContext::new(target.clone()));
+        let mut s = Sema::new(ast, &engine, target);
+        let tu = s.ast.tu;
+        s.ast.written_refs.set_on(true);
+        let (name, at) = (s.ast.symbols().intern("L"), sm.loc(main, 7));
+        let class = s.act_on_tag(
+            TagKeyword::Struct,
+            Some((name, at)),
+            None,
+            crate::decl::TagUse::Declaration,
+            0,
+            None,
+            at,
+        );
+        let entry = WrittenRef {
+            range: Span::new(Loc::INVALID, Loc::INVALID),
+            entity: None,
+            found: None,
+            enclosing: None,
+            role: RefRole::Nns,
+            flags: 0,
+            extra_flags: 0,
+            how: RefLookup::default(),
+            qualifier: RefQualifier::NONE,
+        };
+        let object = DefOnlyObject {
+            site: DefOnlySite::TemplatedClass,
+            dependent_base: DependentBaseAnswer::No,
+        };
+        for (class, carried, want) in [
+            (ObjectClass::Known(class), true, ObjectClass::Known(class)),
+            (ObjectClass::Known(class), false, ObjectClass::NotCarried),
+            (ObjectClass::NotCarried, true, ObjectClass::NotCarried),
+            (ObjectClass::NoClass, true, ObjectClass::NoClass),
+        ] {
+            let [from, to] = [(); 2].map(|()| s.ast.written_refs.push(entry).unwrap());
+            let outcome = ObjectLookupOutcome::NotFound;
+            let row = ObjectLookup { spec: tu, class, outcome, entity: None };
+            let site = ObjectSite::new(object, false, ObjectSiteForm::Name);
+            s.ast.written_refs.note_object_site(from, site);
+            s.ast.written_refs.note_object_lookup(from, row);
+            let Ok(mut writer) = Writer::new(&s, main, false) else { panic!("no writer") };
+            let known = match class {
+                ObjectClass::Known(class) => Some(class),
+                _ => None,
+            };
+            writer.recs.extend(known.filter(|_| carried).map(|class| (class, 0)));
+            let mut map = vec![NONE; to.index() + 1];
+            map[from.index()] = 0;
+            let mut t = RefsRec::default();
+            writer.ref_object_sites(&map, &mut t);
+            s.image_object_sites(&t, &[to], &|w| match w {
+                LEX_TU => Some(tu),
+                0 => known,
+                _ => None,
+            });
+            let [made, read] = [from, to].map(|id| s.ast.written_refs.object_site(id).unwrap());
+            assert_eq!(read.rows(), [ObjectLookup { class: want, ..row }], "{class:?} {carried}");
+            assert_eq!(read.gaps(), made.gaps());
+        }
+    }
+
     /// WP-5764: the writer and the importer keep `complete` and `ambiguous`.
     /// No module file is written for the ill-formed unit an ambiguous record
     /// needs, so the two are called directly.

@@ -25,6 +25,7 @@ use kiln_source::macro_history::MacroState;
 use kiln_source::symbol::Symbol;
 use kiln_source::{Loc, Span};
 
+use super::object_lookup::{self, Mode};
 use super::{
     RequalReason, RequalSession, check_root_boundary, check_spelling, is_live, macro_state,
 };
@@ -164,6 +165,10 @@ pub struct PlacementCertificate {
     pub definition: Option<MacroDefinitionWitness>,
     /// Every copy of those bytes, in preprocessing order.
     pub landings: Vec<Landing>,
+    /// What [`Self::admissible`] says before the class of a member access's
+    /// object is asked (spec/ast.md §18.16.10, WP-5770): a refusal here goes
+    /// before those of the landings.
+    pub before_object_lookup: Result<(), RequalReason>,
 }
 
 impl PlacementCertificate {
@@ -173,6 +178,7 @@ impl PlacementCertificate {
     /// # Errors
     /// The first refused landing's reason.
     pub fn admissible(&self) -> Result<(), RequalReason> {
+        self.before_object_lookup?;
         // Keep structural failures (e.g. a pasted copy) ahead of the
         // opt-in classification of any delivered stringized copies.
         self.landings.iter().filter(|l| l.stringized_kind.is_none()).try_for_each(|l| l.verdict)?;
@@ -196,18 +202,27 @@ pub fn placement_certificate(
     target: NsRef,
     rooted: bool,
 ) -> Result<PlacementCertificate, RequalReason> {
+    let query = (replaced, target, rooted, true);
+    object_lookup::settled_landings(session, || placement(session, row, query))
+}
+
+fn placement(
+    session: &RequalSession<'_, '_>,
+    row: WrittenRefId,
+    (replaced, target, rooted, declarative): (u8, NsRef, bool, bool),
+) -> Result<PlacementCertificate, RequalReason> {
     super::require_layout(session.ast)?;
     session.require_forwarder_admission()?;
     // A namespace prefix row answers as the member it qualifies, exactly
     // as `respell_admissible` does (WP-5418).
-    let row = session.delegated_nns_row(row, true).unwrap_or(row);
+    let row = session.delegated_nns_row(row, declarative).unwrap_or(row);
     let edit = edit_extent(session, row, replaced).ok_or(RequalReason::UnsupportedForm)?;
     let range = session.ast.written_refs.get(row).range;
     if edit.span.lo.is_file() || range.lo.is_file() || range.hi.is_file() {
         return Err(RequalReason::UnsupportedForm);
     }
     let _mode = MacroMode::enter(session);
-    certificate(session, &edit, (replaced, target, rooted, true), None)
+    certificate(session, &edit, (replaced, target, rooted, declarative), None)
 }
 
 /// Certifies ordinary landings and requires a direct runtime decay at
@@ -225,11 +240,13 @@ pub fn respell_stringized_argument_admissible(
     rooted: bool,
 ) -> Result<(Vec<Symbol>, PlacementCertificate), RequalReason> {
     super::require_layout(session.ast)?;
-    let cert = stringized_argument_certificate(session, row, replaced, target, rooted)?;
-    cert.admissible()?;
-    let _mode = MacroMode::enter(session);
-    let path = check_spelling(session, row, replaced, target, rooted, true, None)?;
-    Ok((path, cert))
+    object_lookup::settled(session, || {
+        let cert = stringized_argument_certificate(session, row, replaced, target, rooted)?;
+        cert.admissible()?;
+        let _mode = MacroMode::enter(session);
+        let path = check_spelling(session, row, replaced, target, rooted, true, None)?;
+        Ok((path, cert))
+    })
 }
 
 /// Inspect the stringized copies of an argument before aggregating their
@@ -246,7 +263,16 @@ pub fn stringized_argument_certificate(
     rooted: bool,
 ) -> Result<PlacementCertificate, RequalReason> {
     super::require_layout(session.ast)?;
-    let mut cert = placement_certificate(session, row, replaced, target, rooted)?;
+    let query = (replaced, target, rooted, true);
+    object_lookup::settled_landings(session, || stringized_argument(session, row, query))
+}
+
+fn stringized_argument(
+    session: &RequalSession<'_, '_>,
+    row: WrittenRefId,
+    query: (u8, NsRef, bool, bool),
+) -> Result<PlacementCertificate, RequalReason> {
+    let mut cert = placement(session, row, query)?;
     if !matches!(cert.site.place, Place::Arg { .. }) {
         return Err(RequalReason::UnsupportedForm);
     }
@@ -284,9 +310,13 @@ pub fn stringized_argument_certificate(
 }
 
 /// The memo key of a certificate: site bytes, replaced, target, rooted,
-/// declarative, and optional caller-proposed components.
+/// declarative, optional caller-proposed components, and whether the
+/// object's class is asked.
 pub(super) type CertKey =
-    ((kiln_source::FileId, u32, u32), u8, NsRef, bool, bool, Option<Vec<Symbol>>);
+    ((kiln_source::FileId, u32, u32), u8, NsRef, bool, bool, Option<Vec<Symbol>>, Mode);
+/// The certificate, and whether a check of an object's class would refuse a
+/// landing ([`object_lookup::State::watch`]).
+type CertResult = (Result<PlacementCertificate, RequalReason>, bool);
 
 /// Per-session KM-3 state.
 #[derive(Default)]
@@ -299,9 +329,8 @@ pub(super) struct LandingState {
     /// Nesting depth of certified queries: inside one, a row written in a
     /// macro is read from its rows, not refused.
     depth: Cell<u32>,
-    certificates:
-        std::cell::RefCell<HashMap<CertKey, Option<Result<PlacementCertificate, RequalReason>>>>,
-    queries: std::cell::RefCell<HashMap<QueryKey, QueryResult>>,
+    certificates: std::cell::RefCell<HashMap<CertKey, Option<CertResult>>>,
+    queries: std::cell::RefCell<HashMap<QueryKey, (QueryResult, bool)>>,
     /// Rows by the received location their written name starts at.
     starts: OnceCell<HashMap<Loc, Vec<(WrittenRefId, usize)>>>,
     /// Definitions linked to another by a redefinition (either side),
@@ -315,9 +344,10 @@ pub(super) struct LandingState {
 }
 
 type QueryResult = Result<Vec<Symbol>, RequalReason>;
-/// A landing row's query: row, replaced, target, rooted, declarative, and
-/// optional caller-proposed components.
-type QueryKey = (WrittenRefId, u8, NsRef, bool, bool, Option<Vec<Symbol>>);
+/// A landing row's query: row, replaced, target, rooted, declarative,
+/// optional caller-proposed components, and whether the object's class is
+/// asked.
+type QueryKey = (WrittenRefId, u8, NsRef, bool, bool, Option<Vec<Symbol>>, Mode);
 
 impl LandingState {
     pub(super) fn reset_lookup_memos(&mut self) {
@@ -506,14 +536,17 @@ fn certificate(
         rooted,
         declarative,
         proposed.map(<[Symbol]>::to_vec),
+        session.object_lookup.mode(),
     );
     if let Some(done) = session.landing.certificates.borrow().get(&key) {
-        return done.clone().unwrap_or(Err(RequalReason::NoEvidence));
+        let Some((result, refused)) = done else { return Err(RequalReason::NoEvidence) };
+        session.object_lookup.note(*refused);
+        return result.clone();
     }
     session.landing.certificates.borrow_mut().insert(key.clone(), None);
-    let result = build(session, edit, site, query, proposed);
-    session.landing.certificates.borrow_mut().insert(key, Some(result.clone()));
-    result
+    let done = session.object_lookup.watch(|| build(session, edit, site, query, proposed));
+    session.landing.certificates.borrow_mut().insert(key, Some(done.clone()));
+    done.0
 }
 
 fn build(
@@ -618,7 +651,7 @@ fn build(
     if landings.is_empty() {
         return Err(RequalReason::Landing(L::Unrecorded));
     }
-    Ok(PlacementCertificate { site, definition, landings })
+    Ok(PlacementCertificate { site, definition, landings, before_object_lookup: Ok(()) })
 }
 
 /// The witness of the definition whose replacement list holds `site`
@@ -1119,13 +1152,17 @@ fn landing_query(
     (replaced, target, rooted, declarative): (u8, NsRef, bool, bool),
     proposed: Option<&[Symbol]>,
 ) -> QueryResult {
-    let key = (row, replaced, target, rooted, declarative, proposed.map(<[Symbol]>::to_vec));
-    if let Some(done) = session.landing.queries.borrow().get(&key) {
-        return done.clone();
+    let mode = session.object_lookup.mode();
+    let key = (row, replaced, target, rooted, declarative, proposed.map(<[Symbol]>::to_vec), mode);
+    if let Some((result, refused)) = session.landing.queries.borrow().get(&key) {
+        session.object_lookup.note(*refused);
+        return result.clone();
     }
-    let result = check_spelling(session, row, replaced, target, rooted, declarative, proposed);
-    session.landing.queries.borrow_mut().insert(key, result.clone());
-    result
+    let done = session
+        .object_lookup
+        .watch(|| check_spelling(session, row, replaced, target, rooted, declarative, proposed));
+    session.landing.queries.borrow_mut().insert(key, done.clone());
+    done.0
 }
 
 /// KM-4 for a site KM-1 leaves without fates (a `##` chain's plain first

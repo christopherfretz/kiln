@@ -17,7 +17,8 @@ use super::scopes::scope_set;
 use super::{
     RequalReason, RequalSession, check_row_spelling, is_elaborated_tag_use,
     is_qualified_selected_route_ref, lookup_kind, member_declarator_class,
-    namespace_forward_class_head, namespace_matches_original, respell_admissible, written_name,
+    namespace_forward_class_head, namespace_matches_original, object_lookup, respell_admissible,
+    written_name,
 };
 
 /// Result of certifying one kept qualified written reference in a file via
@@ -147,13 +148,21 @@ pub(super) fn check_kept_qualified_refs_in_file(
     }
     file_rows.sort_unstable_by_key(|&(off, id)| (off, id.index()));
 
-    let mut memo: FxHashMap<WrittenRefId, Result<(), KeptQualifiedRefRefusal>> =
-        FxHashMap::default();
-    let mut visiting: FxHashSet<WrittenRefId> = FxHashSet::default();
-    let mut results = Vec::with_capacity(qualified_rows.len());
-    for id in qualified_rows {
-        let verdict = check_kept_row(session, file, id, &file_rows, &mut memo, &mut visiting);
-        results.push(KeptQualifiedRefCheck { row: id, verdict });
+    let (mut results, with) = object_lookup::both(session, || {
+        let mut memo: FxHashMap<WrittenRefId, Result<(), KeptQualifiedRefRefusal>> =
+            FxHashMap::default();
+        let mut visiting: FxHashSet<WrittenRefId> = FxHashSet::default();
+        let mut results = Vec::with_capacity(qualified_rows.len());
+        for &id in &qualified_rows {
+            let verdict = check_kept_row(session, file, id, &file_rows, &mut memo, &mut visiting);
+            results.push(KeptQualifiedRefCheck { row: id, verdict });
+        }
+        results
+    });
+    for (result, with) in results.iter_mut().zip(with.into_iter().flatten()) {
+        if result.verdict.is_ok() {
+            *result = with;
+        }
     }
     results
 }

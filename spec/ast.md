@@ -26650,10 +26650,12 @@ name),
 `NO_SPECIALIZATION` (the lookup ran for a signature that is being deduced, an
 alias, a default argument or a constraint), `NO_ACCESS` (the member access
 could not be tied to the site) and `NOT_CARRIED` (a module image or its
-importer lacks the specialization or the entity of a row). An image does not
-carry a class declared in a function template or a member class that nothing
-in it names; the row stays without the class (`ObjectClass::NotCarried`)
-until the importer forms the access itself. A substitution whose object is still
+importer lacks the specialization or the entity of a row). Where only the
+object's class is not carried, the row stays and says so
+(`ObjectClass::NotCarried`, not `NoClass`) until the importer forms the access
+itself. No program is known for that: the images carry a class declared in a
+function template or in a generic lambda, and a member class, also where only
+the operand of a `sizeof` has the object. A substitution whose object is still
 dependent records nothing: a later one forms the access again. The row of a
 substitution that failed stays.
 
@@ -26712,16 +26714,29 @@ binding takes the definition's answer for them (spec/sema-templates.md): an
 unnamed member class, and a class with a base that is a class of the template
 too but not open (another local class, a member class of a local class, the
 enclosing class). They are refused too, until the queries ask what the binding
-asks (WP-6020). A class of a template that is not open (a local class without a
-dependent base) is refused only where a row or gap contradicts the definition
-(`ObjectClassLookup`). Only an `Ok` is turned into a refusal, so no other
-reason changes. Rows on the current instantiation
-(`this->`, `C &l = *this; l.`) keep their answers: every compiler keeps the
-definition's name there. One query moves: where the member can come from the
-dependent base (`struct S : T { int g() { return this->N::B::f(); } }`),
-`projected_respell_target` refuses with `DependentMemberQualifier`, as the
-other queries do. No specialization needs that refusal: the definition's name
-stands there (WP-6020).
+asks (WP-6020). For a class of a template that is not open (a local class
+without a dependent base) a row or gap that contradicts the definition refuses
+the qualifier (`ObjectClassLookup`). Rows on the current instantiation
+(`this->`, `C &l = *this; l.`) are not looked up again, since every compiler
+keeps the definition's name there.
+
+Whatever the class and its bases are, `projected_respell_target` refuses with
+`DependentMemberQualifier` every row that the other queries refuse as a
+dependent member qualifier. It was the only one that did not. That is so
+where the member can come from a dependent base (`struct S : T { int g() {
+return this->N::B::f(); } }`), but also without one: for a destructor name
+(`this->N::B::~B()`, `l.N::B::~B()`) and for a template-id or a call with
+dependent arguments (`this->N::B::template f<T>(1)`). No specialization needs
+the refusal on the current instantiation, where the definition's name stands
+(WP-6020). The other queries keep their answers there.
+
+The object's class is asked last, and only an `Ok` is turned into a refusal:
+a row that a query refuses without it keeps its reason. For a name in a macro
+the certificate's landings are asked one by one, and a landing that is refused
+without it keeps its reason too. The names that are compared are the tokens of
+the rows, so a qualifier in a macro's argument or body is asked like one in
+the file: `ID(x.N::B::m())` keeps its answer unless the class of `x` has the
+new first name.
 
 Which `Base` the call uses, the definition's (d) or the one in the member
 (m), where the class behind `T`, or an explicit specialization of the member
@@ -26776,7 +26791,9 @@ way. An access without an expression is known by the member's row; in a program 
 the name can have none that says so (`x.C::template f<int>(1)` with an invalid
 `x`), and the qualifier keeps its answer. A destructor name of a dependent type
 is found by the tokens behind the last component; where a macro or a directive
-has them (`p->In::V<T> TAIL`), the answer is `NoEvidence`. A `->` before a
+has them (`p->In::V<T> TAIL`), the token that was delivered before the
+qualifier can say that this is no member access (`int N::B::*n` in a macro's
+body), and otherwise the answer is `NoEvidence`. A `->` before a
 trailing return type and the `template` of an explicit instantiation are no
 access.
 

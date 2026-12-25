@@ -721,13 +721,22 @@ fn verify_macro_opening_contents(
     old_root_primary: DeclId,
     new_root: Symbol,
 ) -> Result<Vec<MacroArgumentEdit>, RequalReason> {
-    use RequalReason as R;
-    let ast = session.ast;
-    let sm = session.sm;
-    let refs = &ast.written_refs;
+    let (ast, sm) = (session.ast, session.sm);
     let split =
         RequalSession::with_retained_openings(ast, sm, session.pp, openings, new_root, &[])?;
+    super::object_lookup::settled(&split, || {
+        macro_opening_contents(&split, macro_roots, old_root_primary)
+    })
+}
 
+fn macro_opening_contents(
+    split: &RequalSession<'_, '_>,
+    macro_roots: &HashSet<DeclId>,
+    old_root_primary: DeclId,
+) -> Result<Vec<MacroArgumentEdit>, RequalReason> {
+    use RequalReason as R;
+    let (ast, sm) = (split.ast, split.sm);
+    let refs = &ast.written_refs;
     let mut nns_consumed = HashSet::new();
     for (_, row) in refs.iter() {
         if let QualLink::Entry(q) = row.qualifier.link() {
@@ -758,7 +767,7 @@ fn verify_macro_opening_contents(
             continue;
         }
         if let Some(edit) =
-            try_macro_arg_respell(&split, id, &qual_rows, orig_rooted, old_root_primary)?
+            try_macro_arg_respell(split, id, &qual_rows, orig_rooted, old_root_primary)?
         {
             match arg_edits.get(&edit.replace) {
                 Some(prev) if prev != &edit => {
@@ -771,7 +780,7 @@ fn verify_macro_opening_contents(
             }
             continue;
         }
-        verify_macro_body_ref_as_written(&split, id, row)?;
+        verify_macro_body_ref_as_written(split, id, row)?;
     }
 
     let mut edits: Vec<MacroArgumentEdit> = arg_edits.into_values().collect();

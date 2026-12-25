@@ -6,14 +6,17 @@
 
 mod scratch;
 
+use kiln_ast::names::DeclName;
 use kiln_ast::ns_lookup::{NsCounterfactual, NsRef};
 use kiln_ast::written_refs::{QualLink, RefRole, WrittenRefId};
 use kiln_driver::front_end::{FrontEnd, FrontEndOptions, run_front_end};
 use kiln_driver::{
-    RequalReason, RequalSession, projected_respell_target, requal_admissible, respell_admissible,
-    respell_admissible_projected, respell_admissible_written,
+    RequalReason, RequalSession, placement_certificate, projected_respell_target,
+    requal_admissible, respell_admissible, respell_admissible_projected,
+    respell_admissible_written,
 };
 use kiln_source::Span;
+use kiln_source::symbol::Symbol;
 use scratch::scratch;
 
 const TARGET: &str = "--target=x86_64-unknown-linux-gnu";
@@ -1037,13 +1040,13 @@ fn a_qualifier_without_a_name_behind() {
             let row = component(fe, 8, "In");
             let kept = respell_admissible_projected(&session, row, 0, false);
             assert_eq!(kept, Ok(Vec::new()), "{what}");
-            // What the macro has behind its parameter is not looked at, so a
-            // new first name is refused although this is no member access.
+            // What the macro has behind its parameter is not looked at, but
+            // `^^` in front of it is part of no member access.
             if label == "object_lookup_kept_argument_end" {
                 let entity = fe.ast.written_refs.get(row).entity.unwrap();
                 let acme = fe.ast.decls.get(fe.ast.resolve_alias(entity)).ctx().unwrap();
                 let got = requal_admissible(&session, row, NsRef::Real(acme), false);
-                assert_eq!(got, Err(RequalReason::NoEvidence), "{what}");
+                assert!(got.is_ok(), "{what}: {got:?}");
             }
         });
     }
@@ -1127,6 +1130,278 @@ fn an_access_that_a_macro_hides() {
                 });
             }
         }
+    }
+}
+
+/// The entry of the only component `text` written on `line` that a macro
+/// delivers, or of the `n`th one.
+fn delivered(fe: &FrontEnd<'_, '_>, text: &str, n: usize) -> WrittenRefId {
+    let refs = fe.ast.written_refs.iter().filter(|(_, r)| {
+        let lo = fe.sm.spelling_loc(r.range.lo);
+        let hi = lo.with_offset(u32::try_from(text.len()).unwrap());
+        !r.range.lo.is_file() && fe.sm.span_text(Span::new(lo, hi)) == Some(text)
+    });
+    refs.map(|(id, _)| id).nth(n).unwrap_or_else(|| panic!("{text} {n}"))
+}
+
+/// What the three queries that replace a component say for `row` with one
+/// component replaced by `legacy`'s name after its rename to `new`.
+fn renamed(
+    fe: &FrontEnd<'_, '_>,
+    row: WrittenRefId,
+    new: &str,
+) -> [Result<Vec<String>, RequalReason>; 3] {
+    let ast = fe.ast;
+    let intern = |name| ast.symbols().intern(name);
+    let new = intern(new);
+    let legacy = ast.lookup_local(ast.tu, DeclName::ident(intern("legacy"))).iter().next();
+    let legacy = legacy.unwrap();
+    let rename = [(legacy, &[new][..])];
+    let edited = NsCounterfactual { rename_ns: &rename, ..NsCounterfactual::NONE };
+    let session = RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &edited);
+    let target = NsRef::Real(legacy);
+    let words = |path: Vec<Symbol>| {
+        path.iter().map(|name| name.as_str(ast.symbols()).to_owned()).collect::<Vec<_>>()
+    };
+    [
+        respell_admissible_projected(&session, row, 1, false).map(words),
+        respell_admissible(&session, row, 1, target, false).map(words),
+        respell_admissible_written(&session, row, 1, target, &[new], false)
+            .map(|()| words(vec![new])),
+    ]
+}
+
+/// The first name of a qualifier that a macro's argument or body has: the
+/// object's class is asked as without the macro, so the answer is lost only
+/// where the class has the new name. A pointer-to-member declarator has no
+/// object. The unedited and the edited programs of the kept answers return
+/// the same with g++ 13, 14, 16.1 and clang 19, 22; with `X` for `Y` the
+/// edit makes clang call the other `m`.
+#[test]
+fn a_qualifier_that_a_macro_has() {
+    use RequalReason::ObjectClassLookup;
+    let macros = "\
+#define ID(...) __VA_ARGS__
+#define CALL(o) o.legacy::B::m()
+#define NESTED(o) ID(o.legacy::B::m())
+#define PM(n) int legacy::B::*n
+#define PV(n) int legacy::V<int>::*n
+#define PC(C, n) int C::*n
+#define STAR *
+";
+    for (label, code, object) in [
+        ("argument", "int f() { return ID(@.legacy::B::m()); }", true),
+        ("argument_arrow", "int f() { return ID((&@)->legacy::B::m()); }", true),
+        ("body", "int f() { return CALL(@); }", true),
+        ("body_in_template", "template <class T> int f() { return CALL(@); }", true),
+        ("nested", "int f() { return NESTED(@); }", true),
+        ("body_in_argument", "int f() { return ID(CALL(@)); }", true),
+        ("pointer_argument", "ID(int legacy::B::*p) = &legacy::B::d;", false),
+        ("pointer_body", "PM(p) = &legacy::B::d;", false),
+        ("pointer_body_arguments", "PV(p);", false),
+        ("pointer_component", "PC(legacy::B, p) = &legacy::B::d;", false),
+        ("pointer_parameter", "int f(PM(p));", false),
+    ] {
+        for (class, own) in [("x", true), ("y", false)] {
+            let src = format!(
+                "{macros}\
+namespace legacy {{ struct B {{ int d; int m() {{ return 1; }} }}; template <class> struct V {{}}; }}
+struct Own {{ struct acme {{ struct B {{ int m() {{ return 2; }} }}; }}; }};
+struct X : legacy::B, Own, Own::acme::B {{}} x; struct Y : legacy::B {{}} y;
+{}
+",
+                code.replace('@', class)
+            );
+            each_mode_of(
+                &["20"],
+                &format!("object_lookup_in_macro_{label}_{class}"),
+                &src,
+                |fe, what| {
+                    let row = delivered(fe, "legacy", 0);
+                    let want = |new: &str| {
+                        if object && own && new == "acme" {
+                            Err(ObjectClassLookup)
+                        } else {
+                            Ok(vec![new.to_owned()])
+                        }
+                    };
+                    // As written, too: the first name stays.
+                    for new in ["acme", "other", "legacy"] {
+                        for answer in renamed(fe, row, new) {
+                            assert_eq!(answer, want(new), "{what}, {new}");
+                        }
+                    }
+                },
+            );
+        }
+    }
+    // Behind a macro in the file's text the qualifier is no member access.
+    let src =
+        format!("{macros}namespace legacy {{ struct B {{ int d; }}; }}\nint legacy::B::STAR p;\n");
+    each_mode_of(&["20"], "object_lookup_in_macro_star", &src, |fe, what| {
+        for answer in renamed(fe, component(fe, 9, "legacy"), "acme") {
+            assert_eq!(answer, Ok(vec!["acme".to_owned()]), "{what}");
+        }
+    });
+}
+
+/// A macro's body is one text for all its expansions. The answer is lost if
+/// the class of one object has the new name, and a refusal without a look at
+/// the classes keeps its reason, whatever expansion it comes from.
+#[test]
+fn one_body_and_several_objects() {
+    use RequalReason::{DependentMemberQualifier, ObjectClassLookup};
+    let ok = Ok(vec!["acme".to_owned()]);
+    for (label, calls, want, landings) in [
+        ("none", "CALL(y) + CALL(y)", ok.clone(), vec![Ok(()), Ok(())]),
+        (
+            "second",
+            "CALL(y) + CALL(x)",
+            Err(ObjectClassLookup),
+            vec![Ok(()), Err(ObjectClassLookup)],
+        ),
+        (
+            "first",
+            "CALL(x) + CALL(y)",
+            Err(ObjectClassLookup),
+            vec![Err(ObjectClassLookup), Ok(())],
+        ),
+        (
+            "dependent",
+            "CALL(x) + CALL(t)",
+            Err(DependentMemberQualifier),
+            vec![Err(ObjectClassLookup), Err(DependentMemberQualifier)],
+        ),
+    ] {
+        let src = format!(
+            "\
+#define CALL(o) o.legacy::B::m()
+namespace legacy {{ struct B {{ int m() {{ return 1; }} }}; }}
+struct Own {{ struct acme {{}}; }};
+struct X : legacy::B, Own {{}} x; struct Y : legacy::B {{}} y;
+template <class T> int f(T t) {{ return {calls}; }}
+"
+        );
+        each_mode_of(&["20"], &format!("object_lookup_bodies_{label}"), &src, |fe, what| {
+            for n in [0, 1] {
+                // A dependent object refuses its own row before the others.
+                let answers = renamed(fe, delivered(fe, "legacy", n), "acme");
+                assert_eq!(answers, [want.clone(), want.clone(), want.clone()], "{what}, {n}");
+            }
+            let ast = fe.ast;
+            let names = ["legacy", "acme"].map(|name| ast.symbols().intern(name));
+            let legacy = ast.lookup_local(ast.tu, DeclName::ident(names[0])).iter().next().unwrap();
+            let rename = [(legacy, &names[1..])];
+            let edited = NsCounterfactual { rename_ns: &rename, ..NsCounterfactual::NONE };
+            let session = RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &edited);
+            let row = delivered(fe, "legacy", 0);
+            let certificate =
+                placement_certificate(&session, row, 1, NsRef::Real(legacy), false).unwrap();
+            let verdicts: Vec<_> = certificate.landings.iter().map(|l| l.verdict).collect();
+            assert_eq!(verdicts, landings, "{what}");
+            assert_eq!(certificate.admissible(), want.clone().map(|_| ()), "{what}");
+        });
+    }
+}
+
+/// A row that is refused without a look at the object's class keeps its
+/// reason beside the class that has the new name.
+#[test]
+fn a_refusal_keeps_its_reason() {
+    use RequalReason::NotNamespaceMember;
+    for (label, call) in [("text", "x.legacy::B::m()"), ("macro", "ID(x.legacy::B::m())")] {
+        let src = format!(
+            "\
+#define ID(...) __VA_ARGS__
+namespace legacy {{ struct B {{ int m() {{ return 1; }} }}; }}
+struct A {{ struct acme {{}}; }};
+struct X : legacy::B, A {{}} x;
+int f() {{ return {call}; }}
+"
+        );
+        each_mode_of(&["20"], &format!("object_lookup_reason_{label}"), &src, |fe, what| {
+            let member = fe.ast.written_refs.iter().find(|(_, r)| r.role == RefRole::Member);
+            let [projected, target, written] = renamed(fe, member.unwrap().0, "acme");
+            assert!(projected.is_err(), "{what}");
+            assert_eq!(target, Err(NotNamespaceMember), "{what}");
+            assert_eq!(written, Err(NotNamespaceMember), "{what}");
+        });
+    }
+}
+
+/// The text behind a qualifier in a macro's body does not say what is behind
+/// it where the macro is used: the next line starts with `;`, the use goes on
+/// with `::~T()`. The object's class has the new name, and only kiln takes the
+/// program.
+#[test]
+fn a_destructor_name_behind_a_macro_body() {
+    let src = "\
+struct Own { struct V { ~V() {} }; };
+namespace legacy { struct V : Own::V { ~V() {} }; }
+struct A { typedef Own acme; };
+struct X : legacy::V, A {};
+#define HEAD(o) (o)->legacy::V
+;
+template <class T> void f() { X *p = new X; HEAD(p)::~T(); }
+int main() { f<legacy::V>(); }
+";
+    each_mode_of(&["20"], "object_lookup_body_end", src, |fe, what| {
+        for text in ["legacy", "V"] {
+            let got = renamed(fe, delivered(fe, text, 0), "acme");
+            assert_eq!(got, [const { Err(RequalReason::NoEvidence) }; 3], "{what}, {text}");
+        }
+    });
+}
+
+/// `this->AL::m()` and `c->AL::m()` in a class template with a dependent
+/// base, in the forms whose definition a specialization reaches in another
+/// way than a member of a primary template. The instantiation's base has a
+/// member `AL` that would give 2, and the row says so; g++ 13, 14, 16.1, clang
+/// 19, 22 and kiln call the definition's `m` (1). So the owner is the
+/// definition's, and every query that allows an edit refuses.
+#[test]
+fn the_owner_in_three_forms_of_the_current_instantiation() {
+    for (label, class, call) in [
+        (
+            "partial_specialization",
+            "template <class T, class U> struct C {};
+template <class T> struct C<T, int> : T, legacy::B { int f() { return this->AL::m(); } };",
+            "C<H, int>().f()",
+        ),
+        (
+            "member_class_template",
+            "template <class U> struct O { template <class T> struct C : T, legacy::B {
+  int f() { return this->AL::m(); } }; };",
+            "O<int>::C<H>().f()",
+        ),
+        (
+            "friend_function",
+            "template <class T> struct C : T, legacy::B {
+  friend int g(C *c) { return c->AL::m(); } };",
+            "g(&c)",
+        ),
+    ] {
+        let src = format!(
+            "\
+namespace legacy {{ struct B {{ int m() {{ return 1; }} }}; typedef B AL; }}
+using legacy::AL;
+struct Own {{ int m() {{ return 2; }} }}; struct H : Own {{ typedef Own AL; }};
+{class}
+{}int main() {{ return {call}; }}
+",
+            if label == "friend_function" { "C<H> c; " } else { "" }
+        );
+        each_mode(&format!("object_lookup_owner_{label}"), &src, |fe, what| {
+            let row = component(fe, 5, "AL");
+            let site = fe.ast.written_refs.object_site(row).unwrap();
+            let outcomes: Vec<_> = site.rows().iter().map(|r| r.outcome.name()).collect();
+            assert_eq!(outcomes, ["different"], "{what}");
+            let answers = answers(fe, row);
+            let ok = answers.iter().filter(|(_, answer)| answer.is_ok());
+            let ok: Vec<_> = ok.map(|(query, _)| query.as_str()).collect();
+            // `projected_respell_target` only names a namespace, as the owner does.
+            assert_eq!(ok, ["owner", "target 0", "target 1"], "{what}: {answers:?}");
+        });
     }
 }
 

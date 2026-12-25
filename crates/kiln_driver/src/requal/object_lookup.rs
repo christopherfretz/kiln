@@ -2,6 +2,8 @@
 //! member-access qualifier whose first name a specialization looks up in
 //! the object's class (spec/ast.md §18.16.10, WP-5770).
 
+use std::cell::Cell;
+
 use kiln_ast::expr::{CastKind, ExprFlags, ExprKind};
 use kiln_ast::lookup::{ClassLookupOptions, LookupKind};
 use kiln_ast::names::DeclName;
@@ -11,14 +13,119 @@ use kiln_ast::written_refs::{
 };
 use kiln_ast::{DeclId, ExprId};
 use kiln_lex::{Lexer, Punct, TokFlags, TokKind};
+use kiln_pp::{DeliveredBefore, Origin};
 use kiln_source::macro_history::MacroState;
 use kiln_source::symbol::Symbol;
 use kiln_source::{ExpansionKind, Loc, Span};
 
-use super::{RequalReason, RequalSession, macro_state, written_name};
+use super::landing::{self, PlacementCertificate};
+use super::{RequalReason, RequalSession, macro_state, written_token_neighbors};
 
-/// Whether an `Ok` for `row` as it is written stands. Called on answers
-/// that every other check accepts, so no refusal changes its reason.
+/// Whether the checks that run now ask the object's class.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub(super) enum Mode {
+    /// No query that decides it runs: a check answers for itself.
+    #[default]
+    Direct,
+    /// No: only that a check would have refused is kept.
+    Without,
+    /// Yes, because every answer without them is `Ok`.
+    With,
+}
+
+/// The [`Mode`] of a session, and whether a check refused in
+/// [`Mode::Without`].
+#[derive(Debug, Default)]
+pub(super) struct State {
+    mode: Cell<Mode>,
+    refused: Cell<bool>,
+}
+
+impl State {
+    pub(super) fn mode(&self) -> Mode {
+        self.mode.get()
+    }
+
+    /// Runs `compute`; true if a check in it refused, which a memo of the
+    /// result has to say again ([`Self::note`]).
+    pub(super) fn watch<T>(&self, compute: impl FnOnce() -> T) -> (T, bool) {
+        let before = self.refused.replace(false);
+        let result = compute();
+        let refused = self.refused.get();
+        self.refused.set(before || refused);
+        (result, refused)
+    }
+
+    pub(super) fn note(&self, refused: bool) {
+        self.refused.set(self.refused.get() || refused);
+    }
+
+    fn run<T>(&self, mode: Mode, query: &impl Fn() -> T) -> T {
+        let before = self.mode.replace(mode);
+        let result = query();
+        self.mode.set(before);
+        result
+    }
+}
+
+/// Runs a `check` of the object's class at the exit of an answer.
+pub(super) fn apply(
+    session: &RequalSession<'_, '_>,
+    check: impl FnOnce() -> Result<(), RequalReason>,
+) -> Result<(), RequalReason> {
+    let state = &session.object_lookup;
+    if state.mode() != Mode::Without {
+        return check();
+    }
+    if !state.refused.get() {
+        state.note(check().is_err());
+    }
+    Ok(())
+}
+
+/// The result of `query` without the checks of the object's class, and, if
+/// one of them refuses, the result with them. Only `query` as a whole
+/// decides: inside another one it runs once, as that one runs.
+pub(super) fn both<T>(session: &RequalSession<'_, '_>, query: impl Fn() -> T) -> (T, Option<T>) {
+    let state = &session.object_lookup;
+    if state.mode() != Mode::Direct {
+        return (query(), None);
+    }
+    let (without, refused) = state.watch(|| state.run(Mode::Without, &query));
+    state.refused.set(false);
+    (without, refused.then(|| state.run(Mode::With, &query)))
+}
+
+/// The answer of `query`: a check of the object's class turns only an `Ok`
+/// into a refusal, wherever it is made, so no refusal changes its reason.
+pub(super) fn settled<T, E>(
+    session: &RequalSession<'_, '_>,
+    query: impl Fn() -> Result<T, E>,
+) -> Result<T, E> {
+    match both(session, query) {
+        (Ok(_), Some(with)) => with,
+        (without, _) => without,
+    }
+}
+
+/// [`settled`] for a certificate, whose landings have an answer each.
+pub(super) fn settled_landings(
+    session: &RequalSession<'_, '_>,
+    query: impl Fn() -> Result<PlacementCertificate, RequalReason>,
+) -> Result<PlacementCertificate, RequalReason> {
+    let (without, with) = both(session, query);
+    let Some(with) = with else { return without };
+    let (without, mut with) = (without?, with?);
+    with.before_object_lookup = without.admissible();
+    for (landing, before) in with.landings.iter_mut().zip(&without.landings) {
+        if before.verdict.is_err() {
+            landing.verdict = before.verdict;
+        }
+    }
+    Ok(with)
+}
+
+/// Whether an `Ok` for `row` as it is written stands ([`apply`]).
 ///
 /// # Errors
 /// [`RequalReason::DependentMemberQualifier`] for an object whose class
@@ -92,18 +199,42 @@ pub(super) fn check_spelling(
     if site.is_none() && access.is_none() {
         return Ok(());
     }
-    let written = written_name(session, row, session.ast.written_refs.get(row))?;
-    let mut names = written.qualifier.iter().chain(std::iter::once(&written.terminal));
-    let before = (!written.rooted).then(|| written.qualifier.first().unwrap_or(&written.terminal));
-    let first = path.first().or_else(|| names.nth(usize::from(replaced)));
-    let first = *first.ok_or(RequalReason::NoEvidence)?;
-    if before == Some(&first) {
+    let (chain, written_root) = components(session, row);
+    let kept = || chain.get(usize::from(replaced)).and_then(|&id| component_name(session, id));
+    let first = path.first().copied().or_else(kept).ok_or(RequalReason::NoEvidence)?;
+    if !written_root && component_name(session, chain[0]) == Some(first) {
         return Ok(());
     }
     match site {
         Some(site) if is_open(site) => Err(RequalReason::DependentMemberQualifier),
         Some(site) => check_new_name(session, site, first),
         None => check_plain_objects(session, access.unwrap_or_default(), first),
+    }
+}
+
+/// The components of the qualified name that `row` is part of, up to the
+/// name behind the qualifier, and whether a `::` is in front of them.
+fn components(session: &RequalSession<'_, '_>, row: WrittenRefId) -> (Vec<WrittenRefId>, bool) {
+    let refs = &session.ast.written_refs;
+    let mut chain = vec![session.written_terminal(row)];
+    let root = loop {
+        let last = chain[chain.len() - 1];
+        match refs.get(last).qualifier.link() {
+            QualLink::Entry(q) if q.index() < last.index() => chain.push(q),
+            link => break link,
+        }
+    };
+    chain.reverse();
+    (chain, root == QualLink::Global)
+}
+
+/// The identifier of component `id` as its token is spelled, also in a
+/// macro. The reader of a whole written name refuses what a macro has, and
+/// that is no answer about the object's class.
+fn component_name(session: &RequalSession<'_, '_>, id: WrittenRefId) -> Option<Symbol> {
+    match landing::lex_at(session, session.ast.written_refs.get(id).range.lo)?.kind {
+        TokKind::Identifier(name) => Some(name),
+        _ => None,
     }
 }
 
@@ -202,7 +333,7 @@ fn access_names(session: &RequalSession<'_, '_>, row: WrittenRefId) -> (Vec<Loc>
     let at = match behind(session, range) {
         Behind::Destructor(at) => at,
         Behind::Other => return (Vec::new(), false),
-        Behind::Unknown => return (Vec::new(), true),
+        Behind::Unknown => return (Vec::new(), !follows_no_access(session, terminal)),
     };
     let dtor = refs
         .iter_from(terminal.index() + 1)
@@ -210,6 +341,54 @@ fn access_names(session: &RequalSession<'_, '_>, row: WrittenRefId) -> (Vec<Loc>
         .filter_map(|(id, next)| Some((refs.tilde(id)?, next.range.lo)))
         .find(|&(tilde, _)| session.sm.spelling_loc(tilde) == at);
     (dtor.map_or(Vec::new(), |(tilde, name)| vec![tilde, name]), true)
+}
+
+/// Whether the token that the parser had in front of the qualified name of
+/// `terminal` proves that it is part of no member access: `int` in
+/// `int C::*p`, wherever a macro has the tokens.
+fn follows_no_access(session: &RequalSession<'_, '_>, terminal: WrittenRefId) -> bool {
+    let refs = &session.ast.written_refs;
+    let (chain, rooted) = components(session, terminal);
+    let first =
+        if rooted { refs.global_colon(chain[0]) } else { Some(refs.get(chain[0]).range.lo) };
+    match first.and_then(|at| token_before(session, at)) {
+        // A `::` here would be behind a component that has no row.
+        Some(TokKind::Punct(punct)) => {
+            !matches!(punct, Punct::Period | Punct::Arrow | Punct::ColonColon)
+        }
+        // `p->template N::V<T>::~V()`.
+        Some(TokKind::Identifier(name)) => name.as_str(session.ast.symbols()) != "template",
+        _ => false,
+    }
+}
+
+/// The token delivered just before the one at `at`, `None` where the record
+/// or the text does not say it.
+fn token_before(session: &RequalSession<'_, '_>, mut at: Loc) -> Option<TokKind> {
+    let (pp, sm) = (session.pp, session.sm);
+    match pp.delivered_before(sm, at)? {
+        DeliveredBefore::Token(before) => return Some(landing::lex_at(session, before)?.kind),
+        DeliveredBefore::Start => return None,
+        DeliveredBefore::Run => {}
+    }
+    // The two are neighbours where they are written.
+    loop {
+        match pp.origin(sm, at) {
+            Origin::File(at) => {
+                return Some(written_token_neighbors(session, at).ok()?.1?.kind);
+            }
+            Origin::Arg { from, .. } => at = from,
+            Origin::Body { exp, tok } => {
+                let before = tok.checked_sub(1)?;
+                let before = pp.body_tokens(sm, pp.exp(exp).def, before, before)?;
+                let at = sm.spelling_loc(at);
+                let (_, offset) = sm.offset_of(at).filter(|&(file, _)| file == before.file)?;
+                let base = Loc::from_raw(at.to_raw() - offset);
+                return Some(landing::lex_at(session, base.with_offset(before.lo))?.kind);
+            }
+            Origin::Made { .. } | Origin::Imported { .. } | Origin::Unknown => return None,
+        }
+    }
 }
 
 /// What is written behind the last component of a qualifier that no name
@@ -393,6 +572,7 @@ mod tests {
     use crate::front_end::{FrontEndOptions, run_front_end};
     use kiln_ast::decl::DeclKind;
     use kiln_ast::ns_lookup::NsCounterfactual;
+    use kiln_ast::written_refs::DefOnlyObject;
 
     /// Runs `check` on the session of the program `src`.
     fn with_session(label: &str, src: &str, check: impl Fn(&RequalSession<'_, '_>) + Sync) {
@@ -443,6 +623,19 @@ template <class T> struct Known : None {};
             assert_eq!(asked("Unknown"), Ok(false));
             assert_eq!(asked("Inner"), Ok(false));
         });
+    }
+
+    /// No program is known to lead here with an unknown base of a class of the
+    /// template: the recorder makes the site `replaceable` too, or a gap.
+    #[test]
+    fn a_class_whose_bases_are_not_known_is_open() {
+        let site = |dependent_base| {
+            let object = DefOnlyObject { site: DefOnlySite::TemplatedClass, dependent_base };
+            ObjectSite::new(object, false, ObjectSiteForm::Name)
+        };
+        assert!(is_open(&site(DependentBaseAnswer::Unknown)));
+        assert!(is_open(&site(DependentBaseAnswer::Yes)));
+        assert!(!is_open(&site(DependentBaseAnswer::No)));
     }
 
     /// No program is known to lead here with an object of dependent type but
