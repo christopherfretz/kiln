@@ -1272,8 +1272,17 @@ impl Sema<'_, '_> {
                 // (spec/sema-class.md §3.4).
                 if matches!(entity, InitEntity::Var)
                     && call.info.kind == ConstructionKind::Complete
-                    && self.require_non_abstract_alloc(sites.deleted, ty)
+                    && self.abstract_class(ty).is_some()
                 {
+                    // clang names the type that a user-defined conversion
+                    // from a class creates without its cv-qualifiers.
+                    let from_class = matches!(sites.deleted_as, DeletedAs::Conversion(_))
+                        && call
+                            .args
+                            .iter()
+                            .any(|&a| self.ast.types.as_record(self.ety(a)).is_some());
+                    let made = if from_class { conv::strip_cv(self, ty) } else { ty };
+                    self.require_non_abstract_alloc(sites.deleted, made);
                     return None;
                 }
                 // An inheriting constructor is accessed, and takes its

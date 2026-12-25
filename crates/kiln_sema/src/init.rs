@@ -936,7 +936,8 @@ impl Sema<'_, '_> {
         // [class.abstract]/3: the backing array holds objects of the
         // element type, also those a call returns (no constructor call,
         // from C++17 on, that `use_ctor` could check).
-        if let Some(r) = self.ast.types.as_record(elem).filter(|_| n > 0) {
+        let made = self.base_element(elem);
+        if let Some(r) = self.ast.types.as_record(made).filter(|_| n > 0) {
             self.instantiate_for_init(r, at);
         }
         if n > 0 && self.require_non_abstract_alloc(at, celem) {

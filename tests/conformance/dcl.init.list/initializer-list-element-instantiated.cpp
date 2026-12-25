@@ -37,6 +37,8 @@ constexpr std::initializer_list<Element<int>> constant = {1, 2};
 static_assert(constant.size() == 2);
 std::initializer_list<Converting<int>> converting = {1, 2.0, "3"};
 std::initializer_list<Pair<Element<long>>> nested = {{1L, 2L}, {3L, 4L}};
+template <class T> using Two = T[2];
+std::initializer_list<Two<Element<unsigned long>>> array_element = {{1ul, 2ul}};
 std::initializer_list<const Element<short>> const_element = {short(1)};
 auto *allocated = new std::initializer_list<Element<float>>{1.0f};
 std::initializer_list<Element<double>> returned() { return {1.0}; }
