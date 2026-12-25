@@ -152,7 +152,7 @@ impl Sema<'_, '_> {
         if matches!(
             n.kind(),
             ExprKind::CallExpr | ExprKind::CXXMemberCallExpr | ExprKind::CXXOperatorCallExpr
-        ) && self.decltype_calls.last().is_some_and(|x| x.0 == self.unevaluated)
+        ) && self.decltype_calls.open.last().is_some_and(|x| x.0 == self.unevaluated)
         {
             return e;
         }

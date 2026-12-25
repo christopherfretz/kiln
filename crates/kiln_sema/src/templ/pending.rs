@@ -143,7 +143,7 @@ impl Sema<'_, '_> {
     /// (`sizeof([](int i = A<&v<4>>{}.x) {})` in a function template;
     /// WP-6464).
     fn in_dependent_operand_default(&self) -> bool {
-        self.operand_default_arg && self.in_dependent_context()
+        self.decltype_calls.in_default_arg && self.in_dependent_context()
     }
 
     /// Whether the use of `f` at `loc` is recorded for the instantiations

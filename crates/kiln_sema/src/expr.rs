@@ -8053,7 +8053,7 @@ impl Sema<'_, '_> {
         if vk == ValueCategory::PRValue && self.ast.types.as_record(ty).is_some() {
             let call = crate::deduce::DeferredCall { loc, ty, callee, at };
             let unevaluated = self.unevaluated;
-            if let Some((depth, calls)) = self.decltype_calls.last_mut()
+            if let Some((depth, calls)) = self.decltype_calls.open.last_mut()
                 && *depth == unevaluated
             {
                 calls.push(call);

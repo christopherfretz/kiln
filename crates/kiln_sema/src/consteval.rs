@@ -324,7 +324,7 @@ impl Sema<'_, '_> {
     /// full-expression around it checks (WP-6464).
     pub(crate) fn immediate_exempt(&self) -> bool {
         self.unevaluated > 0
-            || self.operand_default_arg && self.in_template()
+            || self.decltype_calls.in_default_arg && self.in_template()
             || self.immediate > 0
             || self.imm.pending.const_eval > 0
             || self.func.as_ref().is_some_and(|s| self.is_consteval_kind(s.decl))

@@ -239,7 +239,8 @@ pub(crate) struct LambdaScope {
     saved_pending_tid_uses: Vec<crate::class::PendingTidUse>,
     saved_potential_caps: Vec<ExprId>,
     saved_cleanup: crate::class::CleanupState,
-    saved_operand: crate::templ::class::OperandState,
+    saved_unevaluated: u32,
+    saved_decltype_calls: crate::deduce::DecltypeCalls,
     saved_immediate: u32,
     saved_imm: crate::consteval::SavedImm,
     saved_extend: Option<Vec<ExprId>>,
@@ -511,7 +512,8 @@ impl Sema<'_, '_> {
             saved_pending_tid_uses: Vec::new(),
             saved_potential_caps: Vec::new(),
             saved_cleanup: crate::class::CleanupState::default(),
-            saved_operand: crate::templ::class::OperandState::default(),
+            saved_unevaluated: 0,
+            saved_decltype_calls: crate::deduce::DecltypeCalls::default(),
             saved_immediate: 0,
             saved_imm: crate::consteval::SavedImm::default(),
             saved_extend: None,
@@ -1222,7 +1224,7 @@ impl Sema<'_, '_> {
             return (is_function(kind) && (templated || self.in_inline_function(ctx)))
                 .then(|| (self.ast.first(ctx), None));
         }
-        let no_context_decl = self.unevaluated > 0 && !self.decltype_calls.is_empty();
+        let no_context_decl = self.unevaluated > 0 && !self.decltype_calls.open.is_empty();
         if !no_context_decl
             && is_function(kind)
             && let Some(p) = self.lambda_mangle.default_arg
@@ -1499,7 +1501,8 @@ impl Sema<'_, '_> {
         let pending_tid_uses = std::mem::take(&mut self.special.pending_tid_uses);
         let potential = std::mem::take(&mut self.potential_caps);
         let cleanup = std::mem::take(&mut self.cleanup);
-        let operand = self.take_operand_state();
+        let unevaluated = std::mem::take(&mut self.unevaluated);
+        let decltype_calls = std::mem::take(&mut self.decltype_calls);
         let immediate = std::mem::take(&mut self.immediate);
         let imm = self.take_immediate_state(true);
         let extend = self.extend_collector.take();
@@ -1516,7 +1519,8 @@ impl Sema<'_, '_> {
             top.saved_pending_tid_uses = pending_tid_uses;
             top.saved_potential_caps = potential;
             top.saved_cleanup = cleanup;
-            top.saved_operand = operand;
+            top.saved_unevaluated = unevaluated;
+            top.saved_decltype_calls = decltype_calls;
             top.saved_immediate = immediate;
             top.saved_imm = imm;
             top.saved_extend = extend;
@@ -1658,7 +1662,8 @@ impl Sema<'_, '_> {
         self.special.pending_tid_uses.extend(inner);
         self.potential_caps = std::mem::take(&mut top.saved_potential_caps);
         self.cleanup = top.saved_cleanup;
-        self.restore_operand_state(std::mem::take(&mut top.saved_operand));
+        self.unevaluated = top.saved_unevaluated;
+        self.decltype_calls = std::mem::take(&mut top.saved_decltype_calls);
         self.restore_immediate_state(std::mem::take(&mut top.saved_imm));
         self.immediate = top.saved_immediate;
         self.extend_collector = top.saved_extend.take();
@@ -1693,7 +1698,7 @@ impl Sema<'_, '_> {
         }
         // clang `MaybeBindToTemporary` marks even a trivial destructor
         // referenced, outside a decltype operand.
-        let in_decltype = self.decltype_calls.last().is_some_and(|x| x.0 == self.unevaluated);
+        let in_decltype = self.decltype_calls.open.last().is_some_and(|x| x.0 == self.unevaluated);
         if !in_decltype
             && let crate::class::Selected::Found(dtor) = self.select_special(
                 closure,
@@ -1825,7 +1830,8 @@ impl Sema<'_, '_> {
             self.special.pending_tid_uses.extend(inner);
             self.potential_caps = std::mem::take(&mut top.saved_potential_caps);
             self.cleanup = top.saved_cleanup;
-            self.restore_operand_state(std::mem::take(&mut top.saved_operand));
+            self.unevaluated = top.saved_unevaluated;
+            self.decltype_calls = std::mem::take(&mut top.saved_decltype_calls);
             self.restore_immediate_state(std::mem::take(&mut top.saved_imm));
             self.immediate = top.saved_immediate;
             self.extend_collector = top.saved_extend.take();

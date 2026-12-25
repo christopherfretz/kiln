@@ -3760,9 +3760,12 @@ reports a dropped statement, part or declaration lookup.
   names (`decltype([](int i = G<&v<4>>::get()) { return i; }){}()`). Nor is it a
   part of the `decltype` operand around the lambda: a call there binds its
   temporary. Two things follow the operand all the same
-  (`Sema::operand_default_arg`), as in clang. In the definition of a template,
+  (`DecltypeCalls::in_default_arg`), as in clang. In the definition of a template,
   the default argument's template arguments start nothing, neither there nor in
-  an instantiation; GCC starts them. A template head alone is no definition:
+  an instantiation; GCC starts them. The functions it calls are not covered: in
+  two forms they start a variable that clang 22 does not
+  (`temp.inst/operand-default-argument-call-*-run.cpp`; WP-5594 cures it). A
+  template head alone is no definition:
   `template <class T> concept C = sizeof([](int i = A<&v<4>>{}.x) {}) > 0;`
   starts `v<4>`. And a warning about run-time behavior is dropped for a generic
   lambda and in a template (`operand_default_arg_quiet`,

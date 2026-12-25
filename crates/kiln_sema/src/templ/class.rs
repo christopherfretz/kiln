@@ -26,20 +26,12 @@ use crate::templ::stack::FrameKind;
 use crate::templ::subst::{LocalLate, LocalMethod, SubstFail, SubstResult, Substituter};
 use crate::templ::written;
 
-/// The unevaluated and `decltype` operands being parsed, set aside where a
-/// lambda's body or a default argument begins.
-#[derive(Debug, Default)]
-pub(crate) struct OperandState {
-    unevaluated: u32,
-    decltype_calls: Vec<(u32, Vec<crate::deduce::DeferredCall>)>,
-    default_arg: bool,
-}
-
 /// What [`Sema::enter_default_init`] set aside.
 #[derive(Debug)]
 pub struct DefaultInitState {
     uses: Option<super::DefaultArgUses>,
-    operand: OperandState,
+    unevaluated: u32,
+    decltype_calls: crate::deduce::DecltypeCalls,
 }
 
 /// The parse state set aside while an instantiation runs in the context
@@ -51,8 +43,7 @@ struct SavedState {
     ctx: Option<DeclId>,
     func: Option<crate::stmt::FnState>,
     unevaluated: u32,
-    decltype_calls: Vec<(u32, Vec<crate::deduce::DeferredCall>)>,
-    operand_default_arg: bool,
+    decltype_calls: crate::deduce::DecltypeCalls,
     immediate: u32,
     pending_odr: Vec<kiln_ast::ExprId>,
     potential_caps: Vec<kiln_ast::ExprId>,
@@ -193,7 +184,6 @@ impl Sema<'_, '_> {
             func: None,
             unevaluated: std::mem::take(&mut self.unevaluated),
             decltype_calls: std::mem::take(&mut self.decltype_calls),
-            operand_default_arg: std::mem::take(&mut self.operand_default_arg),
             immediate: std::mem::take(&mut self.immediate),
             pending_odr: std::mem::take(&mut self.pending_odr),
             potential_caps: std::mem::take(&mut self.potential_caps),
@@ -249,7 +239,6 @@ impl Sema<'_, '_> {
         };
         self.unevaluated = saved.unevaluated;
         self.decltype_calls = saved.decltype_calls;
-        self.operand_default_arg = saved.operand_default_arg;
         self.immediate = saved.immediate;
         self.pending_odr = saved.pending_odr;
         self.potential_caps = saved.potential_caps;
@@ -3602,29 +3591,17 @@ impl Sema<'_, '_> {
     /// `decltype` operand around the lambda. Returns the state for
     /// [`Self::exit_default_init`] (WP-6464).
     pub fn enter_default_init(&mut self) -> DefaultInitState {
-        let operand = self.take_operand_state();
-        self.operand_default_arg = operand.default_arg || operand.unevaluated > 0;
-        DefaultInitState { uses: self.begin_default_arg_uses(), operand }
+        let unevaluated = std::mem::take(&mut self.unevaluated);
+        let decltype_calls = std::mem::take(&mut self.decltype_calls);
+        self.decltype_calls.in_default_arg = decltype_calls.in_default_arg || unevaluated > 0;
+        DefaultInitState { uses: self.begin_default_arg_uses(), unevaluated, decltype_calls }
     }
 
     /// After it: `arg` is the converted expression, if there is one.
     pub fn exit_default_init(&mut self, state: DefaultInitState, arg: Option<kiln_ast::ExprId>) {
-        self.restore_operand_state(state.operand);
+        self.unevaluated = state.unevaluated;
+        self.decltype_calls = state.decltype_calls;
         self.end_default_arg_uses(state.uses, arg);
-    }
-
-    pub(crate) fn take_operand_state(&mut self) -> OperandState {
-        OperandState {
-            unevaluated: std::mem::take(&mut self.unevaluated),
-            decltype_calls: std::mem::take(&mut self.decltype_calls),
-            default_arg: std::mem::take(&mut self.operand_default_arg),
-        }
-    }
-
-    pub(crate) fn restore_operand_state(&mut self, s: OperandState) {
-        self.unevaluated = s.unevaluated;
-        self.decltype_calls = s.decltype_calls;
-        self.operand_default_arg = s.default_arg;
     }
 
     /// Whether a run-time behavior diagnostic is dropped in the default
@@ -3634,7 +3611,7 @@ impl Sema<'_, '_> {
     /// keeps the one outside a function (WP-6464).
     pub(crate) fn operand_default_arg_quiet(&self) -> bool {
         // Not for a member of a local class in a statement expression.
-        self.operand_default_arg
+        self.decltype_calls.in_default_arg
             && self.in_template()
             && self
                 .lambdas

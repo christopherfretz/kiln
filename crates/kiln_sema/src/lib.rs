@@ -698,14 +698,9 @@ pub struct Sema<'a, 'sm> {
     /// [`stmt::FnState::volatile_assigns`] outside a function body (a
     /// namespace-scope initializer, a default member initializer).
     pub(crate) volatile_assigns: Vec<ExprId>,
-    /// The operands of the `decltype`s being parsed, innermost last: the
-    /// unevaluated depth of each and the calls with an incomplete class
-    /// prvalue result it deferred ([dcl.type.decltype]/2).
-    pub(crate) decltype_calls: Vec<(u32, Vec<deduce::DeferredCall>)>,
-    /// In a default argument or default member initializer written in an
-    /// unevaluated operand, where [`Sema::enter_default_init`] sets
-    /// `unevaluated` to zero. Set aside with that where a body begins.
-    pub(crate) operand_default_arg: bool,
+    /// The `decltype` operands being parsed, and whether a default argument
+    /// in an operand is.
+    pub(crate) decltype_calls: deduce::DecltypeCalls,
     /// The `}` of the innermost braced aggregate list being checked: a
     /// brace-elided sublist's element destructor checks are located
     /// there (`init_dtor.rs`).
@@ -1940,8 +1935,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             address_operand: false,
             deref_after_amp: false,
             volatile_assigns: Vec::new(),
-            decltype_calls: Vec::new(),
-            operand_default_arg: false,
+            decltype_calls: deduce::DecltypeCalls::default(),
             agg_list_end: None,
             agg_error_mark: None,
             agg_excess: std::cell::Cell::new(false),
