@@ -243,6 +243,10 @@ impl EvalAnswer for PreparedStub {
 enum EvalRoot {
     /// Expression root not yet passed to [`Sema::note_key_constexpr_eval`].
     Expr(ExprId),
+    /// The same for the initializer of a variable. It is no constant of the
+    /// instantiation around it ([`Sema::note_computed`]): what uses it names
+    /// the variable.
+    Init(ExprId),
     /// Required expression root already noted before a cache lookup.
     RequiredNoted,
     /// Variable initializer / destruction evaluation root.
@@ -670,7 +674,11 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         f: impl FnOnce(&mut Oven, &mut Bridge<'_, 'a, 'sm>) -> R,
     ) -> R {
         match root {
-            EvalRoot::Expr(e) => self.note_key_constexpr_eval(e),
+            EvalRoot::Expr(e) => {
+                self.note_key_constexpr_eval(e);
+                self.note_computed(e, true);
+            }
+            EvalRoot::Init(e) => self.note_key_constexpr_eval(e),
             EvalRoot::RequiredNoted | EvalRoot::Verdict | EvalRoot::Continuation => {}
             EvalRoot::Var(v) => self.with_body_extents_hidden(|this| {
                 this.reach_part(crate::written_keys::OnDemandPart::Initializer, v);
@@ -840,6 +848,29 @@ impl<'a, 'sm> Sema<'a, 'sm> {
     /// If `e` is not a constant expression or exceeds a limit; the
     /// failure's notes explain why ([`Sema::with_failure_notes`]).
     pub fn eval_const(&mut self, e: ExprId, ctx: EvalContext) -> Result<ConstValueId, EvalFailure> {
+        // An initializer is found by the variable's name.
+        self.eval_const_as(e, ctx, ctx.object.is_none())
+    }
+
+    /// [`Sema::eval_const`] of the initializer of a variable that `ctx` does
+    /// not name.
+    pub(crate) fn eval_const_initializer(
+        &mut self,
+        e: ExprId,
+        ctx: EvalContext,
+    ) -> Result<ConstValueId, EvalFailure> {
+        self.eval_const_as(e, ctx, false)
+    }
+
+    /// `computed`: it is a constant of the instantiation around it
+    /// ([`Sema::note_computed`]).
+    #[inline]
+    fn eval_const_as(
+        &mut self,
+        e: ExprId,
+        ctx: EvalContext,
+        computed: bool,
+    ) -> Result<ConstValueId, EvalFailure> {
         self.clear_last_eval_rejected();
         if !self.eval_stack_ok(e) {
             return Err(EvalFailure::silent(kiln_oven::FailKind::NotConstant));
@@ -847,6 +878,9 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         self.flush_member_refs();
         self.flush_pending_deleted_in(&[e]);
         self.note_required_constexpr_eval(e);
+        if computed {
+            self.note_computed(e, ctx.kind == kiln_oven::EvalKind::Constraint);
+        }
         // A carried value does not describe its indirect calls.
         if !self.observe_indirect_lambda_calls()
             && let Some(v) = self.carried_lookup(e, &ctx)
@@ -906,6 +940,10 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         self.flush_member_refs();
         self.flush_pending_deleted_in(&[e]);
         self.note_required_constexpr_eval(e);
+        // An initializer is found by the variable's name.
+        if ctx.object.is_none() {
+            self.note_computed(e, ctx.kind == kiln_oven::EvalKind::Constraint);
+        }
         self.clear_host_call_failed();
         let r = self.with_oven(Some(ctx.loc), EvalRoot::RequiredNoted, |oven, b| {
             oven.evaluate_in(b, e, ctx, Some(at))
@@ -1059,7 +1097,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         if !self.eval_stack_ok(e) {
             return None;
         }
-        self.with_oven(None, EvalRoot::Expr(e), |oven, b| oven.fold_constant_init(b, e, var))
+        self.with_oven(None, EvalRoot::Init(e), |oven, b| oven.fold_constant_init(b, e, var))
     }
 
     /// How the initializer `e` of variable `var` of static or thread

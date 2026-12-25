@@ -29813,11 +29813,64 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
     a pointer to member); the base constructor that an inheriting one stands
     for; the allocation and deallocation functions; and what the value of a
     template argument points to, also inside an object of class type.
+    Of a constant that an instantiation computes the result often keeps
+    the value only: an enumerator, an array bound, a `noexcept` or
+    `explicit` specifier, a template argument (written, default, in an
+    alias or a base), the width of a bit-field, an alignment. So each
+    expression evaluated during an instantiation is recorded with the
+    entities being instantiated (once, for the innermost, which is linked to
+    the one around it) and with the number of declarations at
+    that time, and is followed when one of these entities is reached: not
+    at all if it was evaluated before the first point, and otherwise what
+    was declared after the evaluation does not count. The constants of a
+    class or enumeration that is only a template argument, or the operand of
+    a type trait that asks for the kind of a type (`__is_class`, `__is_same`:
+    the list is `trait_names_only`), do not count either: what depends on
+    them uses the class itself. Every other trait (`__is_convertible`,
+    `__is_polymorphic`) does (`mark_by_definition_trait`), and follows the
+    functions that it can choose in the class, its bases and its members, and
+    the types of their parameters and results: it does not say which it
+    chooses (`mark_by_trait_overload`, `mark_by_trait_choice`). Those are the
+    constructors, the destructor, the conversion functions and the
+    assignment operators, `operator()` for a trait that calls, and every
+    function for a trait not listed (`trait_choice`). The
+    *noexcept-specifiers* of their specializations count for a trait that asks
+    for them; they are no part of the choice
+    (`mark_by_trait_member`). What else the choice takes, a
+    deduction or a constraint, the trait's own evaluation computes, or
+    finds as an answer that was kept. Two kinds of these have a record of
+    what their making computed (`Kept`), which whoever uses one again
+    depends on: the signature and the *explicit-specifier* of a function
+    template's specialization, a failed one too (`mark_by_kept_formation`),
+    and the answer for a concept's or a declaration's whole constraint
+    (`mark_by_kept_satisfaction`). For the other kinds see "No record"
+    below. The choice between the partial specializations of a template is
+    part of the specialization it is made for (`mark_by_partial_choice`). An
+    answer of the first two kinds that a precompiled header made has no
+    record and counts as made at the header's end
+    (`mark_by_kept_formation_precompiled`). What was visited
+    for one constant is not visited again for one evaluated before it, so
+    the whole walk has one budget.
+    A variable's initializer is not recorded, that of a `const` or
+    `constexpr` static data member neither: what uses its value names the
+    variable (`no_mark`). Nor is a requires-expression that is a constraint; the
+    constants evaluated for its requirements are, and what
+    argument-dependent lookup found.
     Reaching an entity whose substitution or unevaluated
     operand found, by argument-dependent lookup, a function declared
     after the first point marks too: a constraint can depend on it. The
     answer of a satisfaction check is kept, so what the check found
     counts for everything that uses the answer later.
+  - No record (WP-6694): four kinds of answers are computed once and used
+    again without one, and a variable that rests on a later definition only
+    through them is *constant* without the mark. The answer for an atomic
+    constraint on its own, where a constrained member template of a class
+    template is checked; an exception specification that something else
+    asked for first, unless it belongs to a function that a type trait can
+    choose (above); what a default member initializer computed, when
+    something else used it first; and what the initializer of a static
+    local of a function template computes, which is recorded for the
+    function and not asked for by the variable.
   - In doubt it marks: the walk follows a kind of expression, statement,
     declaration, type, template argument or value only by an arm of its own
     (`kiln_ast` `dump/reached.rs`), and every other kind marks: a
@@ -29825,7 +29878,7 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
     expression, a coroutine, inline assembly, a stored address of a label, an
     alias template or a concept as a template argument, a
     requires-expression that was substituted (what it checked is not kept).
-    So do more than 200000 nodes and a use in a member function's body that reaches the
+    So do more than 200000 nodes in one walk and a use in a member function's body that reaches the
     body of a member function written after it, although the first point
     is after the class.
   - Not seen: a constraint or substitution that succeeds only because of
@@ -29837,8 +29890,14 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
     arguments match only then (`mark_not_seen_partial`). Nor a class or function specialization
     that something else instantiated first, after that point: what
     argument-dependent lookup found for its choice is kept with the
-    specialization, not for its later uses (WP-6112;
-    `mark_not_seen_reused`: 2 in clang and kiln, 1 in g++, unmarked).
+    specialization, not for its later uses, and nor is a constant it
+    computed when the initializer names only the result (`Y<T>::t::v`
+    where the member type `t` of `Y<T>` is `Z<f()>`, or the underlying type
+    of an enumeration) or a function that overload resolution chose by it
+    (`mark_not_seen_type`); at level 19 also an
+    alias template's specialization named again, `mark_not_seen_alias`;
+    WP-6112; `mark_not_seen_reused`: 2 in clang and kiln, 1 in g++,
+    unmarked).
   - Behind a precompiled header the first point of what the header
     declared is not known: the snapshot does not hold the needs, and the
     place of an instantiation it left for the end of the unit can come

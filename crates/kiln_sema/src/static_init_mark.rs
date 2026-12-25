@@ -14,6 +14,8 @@
 //!
 //! [`StaticInitFact::late`]: kiln_ast::static_init::StaticInitFact::late
 
+use std::collections::BinaryHeap;
+
 use kiln_ast::decl::{DeclFlags, DeclKind, Defaulted, PayloadClass};
 use kiln_ast::dump::{Late, reaches_late};
 use kiln_ast::expr::ExprKind;
@@ -25,6 +27,7 @@ use kiln_source::{Loc, SourceManager};
 
 use crate::Sema;
 use crate::implicit_fallthrough::before_in_tu;
+use crate::templ::stack::FrameKind;
 
 /// How many nodes the walk of one initializer visits before it gives up
 /// (marked).
@@ -41,6 +44,48 @@ struct Need {
     /// around it are incomplete, and the bodies of their member functions
     /// are not parsed yet.
     open: Option<DeclId>,
+}
+
+/// A constant that was computed during an instantiation.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+struct Computed {
+    expr: ExprId,
+    /// The number of declarations then; none at the end of the unit, when all
+    /// of it is seen.
+    at: Option<u32>,
+}
+
+/// What one instantiation of an entity computed, made for the first
+/// constant.
+#[derive(Clone, PartialEq, Eq, Debug)]
+struct Made {
+    /// Of the definition of a function.
+    body: bool,
+    computed: Vec<Computed>,
+    /// The instantiations it asked for that computed something, by index in
+    /// [`Needs::made`]. Their constants are its own too.
+    inner: Vec<u32>,
+}
+
+/// What an answer that is kept depends on: that of a satisfaction check, the
+/// signature of a function template's specialization, or the choice of a
+/// partial specialization.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+struct Kept {
+    /// The latest declaration found by argument-dependent lookup (0 for
+    /// none).
+    found: u32,
+    /// What was computed for it, in [`Needs::made`] (index + 1; 0 for
+    /// nothing).
+    made: u32,
+}
+
+/// The making of such an answer.
+#[derive(Clone, PartialEq, Eq, Debug)]
+struct Making {
+    /// The number of frames around it.
+    depth: usize,
+    on: Kept,
 }
 
 /// What [`Sema::note_need`] records while the unit records the
@@ -63,13 +108,22 @@ pub(crate) struct Needs {
     /// For an entity whose substitution or unevaluated operand looked a
     /// name up by argument-dependent lookup, the latest declaration found.
     adl: FxHashMap<DeclId, u32>,
-    /// The latest declaration found so in the satisfaction check that is
-    /// running.
-    checked: u32,
-    /// The same for every check made, whose answer is kept (0 for none).
-    satisfied: FxHashMap<(DeclId, ArgListId), u32>,
+    /// The constants computed by each instantiation, of which what is
+    /// instantiated keeps the value only.
+    made: Vec<Made>,
+    /// The instantiations of an entity, by index in `made`.
+    made_for: FxHashMap<DeclId, Vec<u32>>,
+    /// The answers that are being made, outermost first.
+    making: Vec<Making>,
+    /// What the answer of every satisfaction check made depends on.
+    satisfied: FxHashMap<(DeclId, ArgListId), Kept>,
+    /// The same for the signature and the *explicit-specifier* of each
+    /// specialization of a function template.
+    formed: FxHashMap<DeclId, Vec<Kept>>,
     /// The number of declarations a precompiled header left (0 without one).
     prefix_len: u32,
+    /// The declarations written in a namespace, once settled.
+    written: Option<Vec<(u32, Loc)>>,
     /// The first need of everything needed, once settled.
     first: Option<FxHashMap<DeclId, Need>>,
 }
@@ -316,42 +370,236 @@ impl Sema<'_, '_> {
         let frames = self.inst.stack.own_frames().iter().map(|f| self.ast.first(f.entity));
         let makers: Vec<DeclId> = frames.collect();
         let needs = &mut self.vis_namespaces.needs;
-        needs.checked = at.max(needs.checked);
+        if let Some(making) = needs.making.last_mut() {
+            making.on.found = at.max(making.on.found);
+        }
         for m in makers {
             let last = needs.adl.entry(m).or_insert(0);
             *last = at.max(*last);
         }
     }
 
-    /// A satisfaction check starts; returns what
-    /// [`Self::leave_satisfaction`] takes.
-    pub(crate) fn enter_satisfaction(&mut self) -> u32 {
-        std::mem::take(&mut self.vis_namespaces.needs.checked)
-    }
-
-    /// The satisfaction check `key` ends.
-    pub(crate) fn leave_satisfaction(&mut self, key: (DeclId, ArgListId), outer: u32) {
-        if self.notes_needs() {
-            self.take_prefix_needs();
-            let needs = &mut self.vis_namespaces.needs;
-            needs.satisfied.insert(key, needs.checked);
-            needs.checked = outer.max(needs.checked);
+    /// Constant `e` is computed: by what is instantiated now, if anything.
+    /// `asked`: for an answer the walk has without it. A requires-expression
+    /// as a constraint has what `note_found` and the constants in it tell,
+    /// and one that is only folded stays where it is written.
+    #[inline]
+    pub(crate) fn note_computed(&mut self, e: ExprId, asked: bool) {
+        if self.notes_needs()
+            && !(self.inst.stack.own_frames().is_empty()
+                && self.vis_namespaces.needs.making.is_empty())
+        {
+            self.note_computed_slow(e, asked);
         }
     }
 
-    /// The kept answer of the satisfaction check `key` is used: what it
-    /// depends on, the current instantiations depend on too. One without a
-    /// record comes from the precompiled header.
+    #[cold]
+    fn note_computed_slow(&mut self, mut e: ExprId, asked: bool) {
+        let exprs = &self.ast.exprs;
+        loop {
+            match exprs.get(e).kind() {
+                ExprKind::ConstantExpr | ExprKind::ParenExpr | ExprKind::ImplicitCastExpr => {
+                    e = exprs.operand(e);
+                }
+                // Its value is in the expression itself.
+                ExprKind::IntegerLiteral
+                | ExprKind::CharacterLiteral
+                | ExprKind::FloatingLiteral
+                | ExprKind::CXXBoolLiteralExpr
+                | ExprKind::CXXNullPtrLiteralExpr
+                | ExprKind::SizeOfPackExpr => return,
+                ExprKind::RequiresExpr if asked => return,
+                _ => break,
+            }
+        }
+        let at = (!self.inst.at_end_of_tu).then(|| self.decl_clock());
+        let c = Computed { expr: e, at };
+        self.note_made(|made| {
+            if made.computed.last() != Some(&c) {
+                made.computed.push(c);
+            }
+        });
+    }
+
+    /// Adds a part, by `add`, to what the innermost instantiation or
+    /// [`Making`] computes. It is linked to the ones around it once: a
+    /// chain of instantiations takes one step for each part.
+    fn note_made(&mut self, add: impl FnOnce(&mut Made)) {
+        let frames = self.inst.stack.own_frames();
+        let base = self.inst.stack.frames.len() - frames.len();
+        let needs = &mut self.vis_namespaces.needs;
+        let new = |made: &mut Vec<Made>, body: bool| {
+            let i = u32::try_from(made.len()).unwrap_or(u32::MAX - 1);
+            made.push(Made { body, computed: Vec::new(), inner: Vec::new() });
+            i
+        };
+        let (mut frame, mut kept) = (frames.len(), needs.making.len());
+        let mut add = Some(add);
+        let mut inner = None;
+        loop {
+            // The next one outwards: an answer, or the frame it is made in.
+            let making = kept.checked_sub(1).and_then(|i| needs.making.get_mut(i));
+            let making = making.filter(|m| m.depth >= base + frame);
+            let (i, known) = if let Some(m) = making {
+                kept -= 1;
+                let known = m.on.made.checked_sub(1);
+                let i = known.unwrap_or_else(|| new(&mut needs.made, false));
+                m.on.made = i + 1;
+                (i, known.is_some())
+            } else if let Some(f) = frame.checked_sub(1).and_then(|i| frames.get(i)) {
+                frame -= 1;
+                let known = f.attr.made.get().checked_sub(1);
+                let i = known.unwrap_or_else(|| {
+                    let body =
+                        matches!(f.kind, FrameKind::MemberFunction | FrameKind::FunctionSpec);
+                    let i = new(&mut needs.made, body);
+                    needs.made_for.entry(self.ast.first(f.entity)).or_default().push(i);
+                    f.attr.made.set(i + 1);
+                    i
+                });
+                (i, known.is_some())
+            } else {
+                return;
+            };
+            kiln_ast::expr::note_walk_step();
+            let Some(made) = needs.made.get_mut(i as usize) else { return };
+            if let Some(add) = add.take() {
+                add(made);
+            } else if let Some(inner) = inner {
+                made.inner.push(inner);
+            }
+            if known {
+                return;
+            }
+            inner = Some(i);
+        }
+    }
+
+    /// The making of an answer that is kept starts.
+    fn start_making(&mut self) {
+        if self.notes_needs() {
+            let depth = self.inst.stack.frames.len();
+            self.vis_namespaces.needs.making.push(Making { depth, on: Kept::default() });
+        }
+    }
+
+    /// It ends: what the answer depends on.
+    fn end_making(&mut self) -> Option<Kept> {
+        if !self.notes_needs() {
+            return None;
+        }
+        self.take_prefix_needs();
+        let needs = &mut self.vis_namespaces.needs;
+        let on = needs.making.pop()?.on;
+        if let Some(outer) = needs.making.last_mut() {
+            outer.on.found = on.found.max(outer.on.found);
+        }
+        Some(on)
+    }
+
+    /// A kept answer is used: what it depends on, what is made or
+    /// instantiated now depends on too.
+    fn note_kept(&mut self, on: Kept) {
+        if on.found > 0 {
+            self.note_found(on.found);
+        }
+        if let Some(i) = on.made.checked_sub(1) {
+            self.note_made(|made| {
+                if made.inner.last() != Some(&i) {
+                    made.inner.push(i);
+                }
+            });
+        }
+    }
+
+    /// A satisfaction check starts, until [`Self::leave_satisfaction`].
+    pub(crate) fn enter_satisfaction(&mut self) {
+        self.start_making();
+    }
+
+    /// The satisfaction check `key` ends.
+    pub(crate) fn leave_satisfaction(&mut self, key: (DeclId, ArgListId)) {
+        if let Some(on) = self.end_making() {
+            self.vis_namespaces.needs.satisfied.insert(key, on);
+        }
+    }
+
+    /// The kept answer of the satisfaction check `key` is used. One without
+    /// a record comes from the precompiled header.
     pub(crate) fn note_satisfaction_reused(&mut self, key: (DeclId, ArgListId)) {
         if self.notes_needs() {
             self.take_prefix_needs();
             let needs = &self.vis_namespaces.needs;
-            let at = needs.satisfied.get(&key).copied();
-            let at = at.unwrap_or(needs.prefix_len.saturating_sub(1));
-            if at > 0 {
-                self.note_found(at);
+            let on = needs.satisfied.get(&key).copied();
+            let found = needs.prefix_len.saturating_sub(1);
+            self.note_kept(on.unwrap_or(Kept { found, made: 0 }));
+        }
+    }
+
+    /// The signature or the *explicit-specifier* of a function template's
+    /// specialization is substituted, until [`Self::leave_formation`].
+    pub(crate) fn enter_formation(&mut self) {
+        self.start_making();
+    }
+
+    /// The same for specialization `spec` ends.
+    pub(crate) fn leave_formation(&mut self, spec: DeclId) {
+        if let Some(on) = self.end_making()
+            && on != Kept::default()
+        {
+            self.vis_namespaces.needs.formed.entry(spec).or_default().push(on);
+        }
+    }
+
+    /// The choice between the partial specializations of a template starts,
+    /// until [`Self::leave_choice`].
+    pub(crate) fn enter_choice(&mut self) {
+        self.start_making();
+    }
+
+    /// The choice for specialization `spec` ends: it is part of its
+    /// instantiation.
+    pub(crate) fn leave_choice(&mut self, spec: DeclId) {
+        if let Some(on) = self.end_making()
+            && let Some(i) = on.made.checked_sub(1)
+        {
+            let first = self.ast.first(spec);
+            self.vis_namespaces.needs.made_for.entry(first).or_default().push(i);
+        }
+    }
+
+    /// Deduction found specialization `spec` formed before. One of the
+    /// precompiled header, which has no record, counts as the last of it.
+    pub(crate) fn note_formed_reused(&mut self, spec: DeclId) {
+        if !self.notes_needs() {
+            return;
+        }
+        let needs = &self.vis_namespaces.needs;
+        if spec.index() < needs.prefix_len {
+            self.note_kept(Kept { found: needs.prefix_len.saturating_sub(1), made: 0 });
+        } else if let Some(formed) = needs.formed.get(&spec) {
+            for on in formed.clone() {
+                self.note_kept(on);
             }
         }
+    }
+
+    /// The declarations written in a namespace, with their places.
+    fn written_in_namespaces(&self) -> Vec<(u32, Loc)> {
+        let decls = &self.ast.decls;
+        let written = |d: DeclId| {
+            let n = decls.get(d);
+            let outer = decls.lexical_ctx(d).or(n.ctx())?;
+            let namespace = matches!(
+                decls.get(outer).kind(),
+                DeclKind::TranslationUnit
+                    | DeclKind::Namespace
+                    | DeclKind::LinkageSpec
+                    | DeclKind::Export
+            );
+            (namespace && n.loc().is_valid() && !self.is_generated(d)).then(|| (d.index(), n.loc()))
+        };
+        decls.ids().filter_map(written).collect()
     }
 
     /// Whether variable `v`, whose word is *constant* with initializer `e`,
@@ -367,6 +615,9 @@ impl Sema<'_, '_> {
         // One without a need, or without a place in the source, is not known
         // to come before anything: marked.
         let Some(&need) = all.get(&maker).filter(|n| n.loc.is_valid()) else { return true };
+        if self.vis_namespaces.needs.written.is_none() {
+            self.vis_namespaces.needs.written = Some(self.written_in_namespaces());
+        }
         let needs = &self.vis_namespaces.needs;
         if [first, maker].iter().any(|d| needs.adl.get(d).is_some_and(|&at| at >= need.clock)) {
             return true;
@@ -404,6 +655,13 @@ impl Sema<'_, '_> {
             clock: if lost { 0 } else { need.clock },
             prefix_len: if lost { prefix_len } else { 0 },
             adl: &needs.adl,
+            made: &needs.made,
+            made_for: &needs.made_for,
+            written: needs.written.as_deref().unwrap_or_default(),
+            until: None,
+            reached: FxHashSet::default(),
+            followed: FxHashSet::default(),
+            pending: BinaryHeap::new(),
             last: (Loc::INVALID, false),
         };
         reaches_late(&self.ast, first, e, REACH_BUDGET, &mut late)
@@ -464,6 +722,22 @@ struct LateAt<'a> {
     /// argument-dependent lookup found for it is not known.
     prefix_len: u32,
     adl: &'a FxHashMap<DeclId, u32>,
+    made: &'a [Made],
+    made_for: &'a FxHashMap<DeclId, Vec<u32>>,
+    written: &'a [(u32, Loc)],
+    /// While a constant computed before the end of the unit is followed: the
+    /// number of declarations when it was, and the next one written in a
+    /// namespace. What comes after these did not matter for it.
+    until: Option<(u32, Loc)>,
+    /// The instantiations reached so far, by index in `made`.
+    reached: FxHashSet<u32>,
+    /// The constants reached so far.
+    followed: FxHashSet<Computed>,
+    /// Those to follow, by the number of declarations then (`u32::MAX` at
+    /// the end of the unit), the latest first: what is not late for it is
+    /// not late for one computed before. One that is reached only through
+    /// a constant computed before it did not matter there.
+    pending: BinaryHeap<(u32, ExprId)>,
     /// The last answer.
     last: (Loc, bool),
 }
@@ -476,14 +750,64 @@ impl LateAt<'_> {
     }
 }
 
+impl LateAt<'_> {
+    /// Leaves the constants of the instantiations `todo` for `next`.
+    fn follow(&mut self, mut todo: Vec<u32>) -> bool {
+        // One of a precompiled header is marked by `decl`.
+        while let Some(i) = todo.pop() {
+            kiln_ast::expr::note_walk_step();
+            if !self.reached.insert(i) {
+                continue;
+            }
+            let Some(made) = self.made.get(i as usize) else { return true };
+            todo.extend(&made.inner);
+            for c in &made.computed {
+                // One computed before the first point saw nothing late.
+                // `until` tells that too: this only saves following it
+                // (0.77 % of a unit of all standard library headers).
+                if c.at.is_none_or(|clock| clock >= self.clock) && self.followed.insert(*c) {
+                    self.pending.push((c.at.unwrap_or(u32::MAX), c.expr));
+                }
+            }
+        }
+        false
+    }
+}
+
 impl Late for LateAt<'_> {
     fn loc(&mut self, l: Loc) -> bool {
         if self.last.0 != l {
             let sm = self.sm;
-            let late = !before_in_tu(sm, l, self.text) && !self.in_own(l);
+            let late = !before_in_tu(sm, l, self.text)
+                && !self.in_own(l)
+                && self.until.is_none_or(|(_, u)| {
+                    !u.is_valid() || !before_in_tu(sm, u, l) || before_in_tu(sm, l, u)
+                });
             self.last = (l, late);
         }
         self.last.1
+    }
+
+    fn computed(&mut self, d: DeclId) -> bool {
+        self.follow(self.made_for.get(&d).cloned().unwrap_or_default())
+    }
+
+    fn computed_outside_body(&mut self, d: DeclId) -> bool {
+        let mut todo = self.made_for.get(&d).cloned().unwrap_or_default();
+        todo.retain(|&i| self.made.get(i as usize).is_none_or(|m| !m.body));
+        self.follow(todo)
+    }
+
+    fn next(&mut self) -> Option<ExprId> {
+        let (at, e) = self.pending.pop()?;
+        if at != self.until.map_or(u32::MAX, |(clock, _)| clock) {
+            self.until = (at != u32::MAX).then(|| {
+                let i = self.written.partition_point(|&(d, _)| d < at);
+                (at, self.written.get(i).map_or(Loc::INVALID, |&(_, l)| l))
+            });
+            self.last.0 = Loc::INVALID;
+        }
+        Some(e)
     }
 
     fn decl(&mut self, d: DeclId) -> bool {
@@ -540,6 +864,9 @@ impl Late for LateAt<'_> {
             at = ast.decls.get(x).ctx();
         }
         let pattern = pattern.unwrap_or(d);
+        if self.until.is_some_and(|(clock, _)| pattern.index() >= clock) {
+            return false;
+        }
         !before_in_tu(self.sm, l, self.from)
             // Neither before the other.
             || pattern.index() >= self.clock && before_in_tu(self.sm, self.from, l)

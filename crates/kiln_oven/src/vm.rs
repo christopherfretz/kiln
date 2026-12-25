@@ -2756,7 +2756,8 @@ impl Oven {
                     && self
                         .mem
                         .alloc_of(p)
-                        .is_ok_and(|a| p.past || u64::from(p.off) >= u64::from(a.size));
+                        .is_ok_and(|a| p.past || u64::from(p.off) >= u64::from(a.size))
+                    && !self.in_unsized_array(b, raw, ty);
                 if past {
                     if aux == 0 {
                         fail!(Fault::Mem { f: MemFault::PastEnd, ak: ak::READ, ty, p: raw });
@@ -4263,6 +4264,36 @@ impl Oven {
                     kiln_ast::types::TypeView::IncompleteArray(_)
                 )
         })
+    }
+
+    /// `raw` designates an object of type `ty` in a variable that is an array
+    /// of unknown bound here. The variable has no end to be past; an array of
+    /// 0 elements inside an element has (`a[0][0]` of `extern const int
+    /// a[][0]`), and where one of `ty` starts there, `raw` counts as its
+    /// element.
+    #[cold]
+    #[inline(never)]
+    fn in_unsized_array(&mut self, b: &mut dyn SemaBridge, raw: u64, ty: OTy) -> bool {
+        let p = Ptr::decode(raw);
+        let Some(root) = self.mem.alloc_any(p).map(|a| a.ty) else { return false };
+        if self.types.kind(root) != TyKind::Opaque {
+            return false;
+        }
+        let kiln_ast::types::TypeView::IncompleteArray(q) =
+            b.ast().types.canonical_view(self.types.info(root).q)
+        else {
+            return false;
+        };
+        let e = self.types.intern(b, q);
+        let (es, off) = (self.types.size(e), u64::from(p.off));
+        if p.past || es == 0 {
+            return false;
+        }
+        let (rel, mut seen) = (off % es, Vec::new());
+        // `x[0]` of `struct S { int n; int x[0]; }` starts where the next `S`
+        // does.
+        !(self.types.empty_array_at(e, rel, ty, &mut seen)
+            || rel == 0 && off != 0 && self.types.empty_array_at(e, es, ty, &mut seen))
     }
 
     /// One past the end of a complete object.

@@ -232,6 +232,7 @@ impl Sema<'_, '_> {
     }
 
     #[allow(clippy::too_many_arguments, reason = "extent wrapper for var spec decl")]
+    #[allow(clippy::too_many_lines, reason = "choice, declaration and type of one specialization")]
     fn instantiate_var_spec_decl_extent(
         &mut self,
         tmpl: DeclId,
@@ -243,6 +244,7 @@ impl Sema<'_, '_> {
         created: &mut Option<DeclId>,
     ) -> Result<DeclId, ()> {
         let collecting = self.push_attempt_collector();
+        self.enter_choice();
         let matched = self.match_partial_args(tmpl, args, tmpl, poi);
         let partial_attempts = if collecting {
             self.pop_attempt_collector()
@@ -276,6 +278,7 @@ impl Sema<'_, '_> {
         let pspec = pattern.and_then(|p| self.ast.decls.var(p)).map(|x| x.spec).unwrap_or_default();
         let spec = self.builder().var_spec(tmpl, args, canonical, QualType::ERROR, pspec);
         *created = Some(spec);
+        self.leave_choice(spec);
         self.set_extent_entity(extent, spec);
         // The template's own declaration reads are the specialization's
         // (spec/ast.md §18.14.11, WP-5062).

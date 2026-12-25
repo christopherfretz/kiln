@@ -3306,7 +3306,23 @@ libc++ `tests/conformance/expr.new/libcxx-constexpr-*.cpp`).
   `*(a + 1)`, not a member of such an element) fails in a fold also after the
   array is completed (`Op::Cce` with `cce::UNSIZED`), as clang's designator
   has no extent to check the read against; a strict evaluation does not
-  look at it.
+  look at it. The operand of a comma and the chosen arm of a `?:` count
+  as the lvalue itself: `(0, a[1])`, `c ? a[1] : b[0]`,
+  `*(c ? a + 1 : p)`. So does what a cast to a reference or one of the
+  library functions that return their argument passes on
+  (`std::as_const(a[1])`, `*std::addressof(a[1])`), but not the first
+  operand of `x ?: y`, which is evaluated once. A vector or a `_Complex`
+  element is read so wherever it is copied, also into a capture
+  (`array_later_vector`). Not when `?:` chooses between `a` and an array
+  with a bound: the operands have no common array type here, so they decay
+  (WP-6696). At level 22 a reference bound to an index past the
+  end fails (`Op::RefChk`), also the first of an array of 0 elements; an
+  array of unknown bound has no end, so `const int &r = a[1];` and a
+  reference member initialized so do not. An array inside an element has a
+  bound, which counts: `a[0][0]` of `extern const int a[][0];` is past the end.
+  A pointer has only an address there: a member that starts where an array of
+  0 elements of its type does is refused with it (`struct N { int n; int
+  a[0]; int b; };`, `ns[0].b` of `extern const N ns[];`).
   `crates/kiln_driver/tests/late_definition_init`
 - *Address constants* (WP-1295; C23 6.6p9, [basic.start.static]/2
   where clang's `ConstantEmitter` folds): a static's initializer that

@@ -19,8 +19,9 @@ use crate::Ast;
 use crate::attr::AttrKind;
 use crate::consts::{ConstValue, PtrBase, Scalar, ShadowKind};
 use crate::decl::DeclKind;
-use crate::expr::{ExprKind, OffsetofNode, TypeidOperand};
+use crate::expr::{ExprKind, OffsetofNode, TypeTrait, TypeidOperand};
 use crate::ids::{ConstValueId, DeclId, ExprId, QualType, StmtId};
+use crate::names::OverloadedOperator;
 use crate::stmt::StmtKind;
 use crate::templates::Requirement;
 use crate::types::{ArgView, TemplateArg, TypeView};
@@ -31,6 +32,25 @@ pub trait Late {
     fn loc(&mut self, l: Loc) -> bool;
     /// The same for a declaration of an entity.
     fn decl(&mut self, d: DeclId) -> bool;
+    /// The same for a constant computed while `d` was instantiated of which
+    /// the result keeps the value only: an enumerator, an array bound, a
+    /// template argument, `noexcept` and the like. The walk itself does not
+    /// see it, so it is late for whoever does not follow it.
+    fn computed(&mut self, d: DeclId) -> bool {
+        let _ = d;
+        true
+    }
+    /// The same without the constants of the body of function `d`.
+    fn computed_outside_body(&mut self, d: DeclId) -> bool {
+        self.computed(d)
+    }
+    /// The next of the constants that `computed` left to follow, asked once
+    /// nothing else is. What the walk has visited it does not visit again:
+    /// they come latest computed first, and what one could depend on is no
+    /// more than for the one before.
+    fn next(&mut self) -> Option<ExprId> {
+        None
+    }
 }
 
 /// Whether the evaluation of variable `var`'s initializer `init` can reach
@@ -57,18 +77,27 @@ pub fn reaches_late(
         late,
         todo: vec![Node::Expr(init)],
         decls: FxHashSet::default(),
+        named: false,
+        named_decls: FxHashSet::default(),
         objects: FxHashSet::default(),
+        traits: FxHashSet::default(),
         exprs: FxHashSet::default(),
         values: FxHashSet::default(),
         virtual_call: false,
         virtuals: Vec::new(),
     };
-    if w.template_args(var) {
+    if w.template_args(var) || w.computed(var) {
         return true;
     }
     let mut left = budget;
     let mut kids = Vec::new();
-    while let Some(n) = w.todo.pop() {
+    loop {
+        let Some(n) = w.todo.pop() else {
+            let Some(e) = w.late.next() else { return false };
+            w.todo.push(Node::Expr(e));
+            continue;
+        };
+        crate::expr::note_walk_step();
         left = left.saturating_sub(1);
         if left == 0 || w.node(n) {
             return true;
@@ -79,7 +108,96 @@ pub fn reaches_late(
         }
         w.todo.extend(kids.iter().map(|&(k, _)| k));
     }
-    false
+}
+
+/// Whether type trait `t` has the same answer for a class or enumeration
+/// whatever its definition holds.
+fn trait_names_only(t: TypeTrait) -> bool {
+    matches!(
+        t,
+        TypeTrait::IsArithmetic
+            | TypeTrait::IsArray
+            | TypeTrait::IsBoundedArray
+            | TypeTrait::IsClass
+            | TypeTrait::IsCompound
+            | TypeTrait::IsConst
+            | TypeTrait::IsEnum
+            | TypeTrait::IsFloatingPoint
+            | TypeTrait::IsFunction
+            | TypeTrait::IsFundamental
+            | TypeTrait::IsIntegral
+            | TypeTrait::IsLvalueReference
+            | TypeTrait::IsMemberFunctionPointer
+            | TypeTrait::IsMemberObjectPointer
+            | TypeTrait::IsMemberPointer
+            | TypeTrait::IsNullptr
+            | TypeTrait::IsObject
+            | TypeTrait::IsPointer
+            | TypeTrait::IsReference
+            | TypeTrait::IsReferenceable
+            | TypeTrait::IsRvalueReference
+            | TypeTrait::IsSame
+            | TypeTrait::IsSameAs
+            | TypeTrait::IsScalar
+            | TypeTrait::IsScopedEnum
+            | TypeTrait::IsSigned
+            | TypeTrait::IsUnboundedArray
+            | TypeTrait::IsUnion
+            | TypeTrait::IsUnsigned
+            | TypeTrait::IsVoid
+            | TypeTrait::IsVolatile
+    )
+}
+
+/// Which functions of a class a type trait can choose. Its constructors,
+/// destructor, conversion functions and assignment operators always count.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct Choice {
+    /// Also `operator()`.
+    call: bool,
+    /// Also every other function.
+    all: bool,
+    /// Their *noexcept-specifiers* count: they are no part of the choice
+    /// itself ([over.match]).
+    noexcept: bool,
+}
+
+/// What type trait `t` chooses. In doubt everything.
+fn trait_choice(t: TypeTrait) -> Choice {
+    use TypeTrait as T;
+    let made = Choice { call: false, all: false, noexcept: false };
+    match t {
+        T::HasTrivialAssign
+        | T::HasTrivialDefaultConstructor
+        | T::HasTrivialCopy
+        | T::HasTrivialDestructor
+        | T::HasTrivialMoveAssign
+        | T::HasTrivialMoveConstructor
+        | T::IsDestructible
+        | T::IsTriviallyDestructible
+        | T::IsTrivial
+        | T::IsTriviallyCopyable
+        | T::IsAssignable
+        | T::IsTriviallyAssignable
+        | T::IsConvertible
+        | T::IsConvertibleTo
+        | T::IsConstructible
+        | T::IsTriviallyConstructible
+        | T::ReferenceBindsToTemporary
+        | T::ReferenceConstructsFromTemporary
+        | T::ReferenceConvertsFromTemporary => made,
+        T::HasNothrowAssign
+        | T::HasNothrowConstructor
+        | T::HasNothrowCopy
+        | T::HasNothrowMoveAssign
+        | T::IsNothrowDestructible
+        | T::IsNothrowAssignable
+        | T::IsNothrowConvertible
+        | T::IsNothrowConstructible => Choice { noexcept: true, ..made },
+        T::IsInvocable => Choice { call: true, ..made },
+        T::IsNothrowInvocable => Choice { call: true, noexcept: true, ..made },
+        _ => Choice { call: true, all: true, noexcept: true },
+    }
 }
 
 struct Walk<'a, 'l> {
@@ -88,8 +206,17 @@ struct Walk<'a, 'l> {
     late: &'l mut dyn Late,
     todo: Vec<Node>,
     decls: FxHashSet<DeclId>,
+    /// What a template argument, or the operand of a type trait that asks
+    /// for the kind of a type only, names is followed. The constants computed
+    /// for a class or enumeration do not count then: what depends on them
+    /// uses the class elsewhere.
+    named: bool,
+    /// The classes and enumerations reached only so.
+    named_decls: FxHashSet<DeclId>,
     /// The classes whose destructors are followed.
     objects: FxHashSet<DeclId>,
+    /// The classes whose functions [`Self::chosen`] followed.
+    traits: FxHashSet<(DeclId, Choice)>,
     exprs: FxHashSet<ExprId>,
     values: FxHashSet<ConstValueId>,
     /// A virtual function was reached: a call may enter any other.
@@ -311,7 +438,13 @@ impl Walk<'_, '_> {
                 exprs.trait_type_arg(e).is_some_and(|t| self.ty(t))
             }
             ExprKind::TypeTraitExpr => {
-                ast.lists.iter::<QualType>(exprs.type_trait_args(e)).any(|t| self.ty(t))
+                let mut args = ast.lists.iter::<QualType>(exprs.type_trait_args(e));
+                if trait_names_only(exprs.type_trait(e)) {
+                    self.naming(|w| args.any(|t| w.ty(t)))
+                } else {
+                    let choice = trait_choice(exprs.type_trait(e));
+                    args.any(|t| self.ty(t) || self.chosen(t, choice))
+                }
             }
             ExprKind::ArrayTypeTraitExpr => self.ty(exprs.array_trait_type(e)),
             ExprKind::OffsetOfExpr => exprs.offsetof_designator(e).is_none_or(|(t, path)| {
@@ -571,9 +704,117 @@ impl Walk<'_, '_> {
         ast.destructor(x).is_some_and(|d| self.decl(d)) || self.parts(x, Self::object)
     }
 
+    /// A type trait asks about objects of type `t` or `t &`: which functions
+    /// of its class, its bases and its members it chooses, and what they
+    /// convert their arguments to, is not in the expression. What it can
+    /// choose is followed.
+    fn chosen(&mut self, t: QualType, choice: Choice) -> bool {
+        let mut todo = vec![t];
+        while let Some(t) = todo.pop() {
+            if self.chosen_of(t, choice, &mut todo) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// The step of [`Self::chosen`] for type `t`: leaves the types to go on
+    /// with in `todo`.
+    fn chosen_of(&mut self, t: QualType, choice: Choice, todo: &mut Vec<QualType>) -> bool {
+        let ast = self.ast;
+        let t = match ast.types.canonical_view(t) {
+            TypeView::LValueRef(t) | TypeView::RValueRef(t) => t,
+            _ => t,
+        };
+        // A function that is called converts its arguments.
+        if choice.call {
+            let f = match ast.types.canonical_view(t) {
+                TypeView::Pointer(t) | TypeView::MemberPointer { pointee: t, .. } => t,
+                _ => t,
+            };
+            if matches!(ast.types.canonical_view(f), TypeView::Function(_)) {
+                return self.signature(f, todo);
+            }
+        }
+        let class = match self.class_of(t) {
+            Ok(Some(class)) => class,
+            Ok(None) => return false,
+            Err(()) => return true,
+        };
+        if !self.traits.insert((ast.first(class), choice)) {
+            return false;
+        }
+        let Some(def) = ast.definition(class).filter(|&d| ast.decls.record(d).is_some()) else {
+            return false;
+        };
+        for m in ast.members(def) {
+            crate::expr::note_walk_step();
+            let first = ast.first(m);
+            if ast.decls.get(m).kind() == DeclKind::Field {
+                // Its initializer is part of a constructor.
+                if choice.noexcept
+                    && self.is_instantiated(ast.first(class))
+                    && self.late.computed(first)
+                {
+                    return true;
+                }
+                continue;
+            }
+            let pattern = ast.template_info(first).and_then(|t| t.pattern);
+            let function = ast.decls.get(pattern.unwrap_or(m));
+            let candidate = match function.kind() {
+                DeclKind::CXXConstructor | DeclKind::CXXDestructor | DeclKind::CXXConversion => {
+                    true
+                }
+                k if !k.is_function() => false,
+                _ => match function.name().as_operator() {
+                    Some(OverloadedOperator::Equal) => true,
+                    Some(OverloadedOperator::Call) => choice.call,
+                    _ => choice.all,
+                },
+            };
+            if !candidate {
+                continue;
+            }
+            if function.ty().is_some_and(|t| self.signature(t, todo)) {
+                return true;
+            }
+            // The *noexcept-specifier* of a specialization was computed for
+            // whoever asked first. What choosing it takes, the trait's own
+            // evaluation has.
+            if !choice.noexcept {
+                continue;
+            }
+            let own = pattern.is_none().then_some(first);
+            for &f in own.iter().chain(ast.templates.specs_of(first)) {
+                let late = self.is_instantiated(f) && self.late.computed_outside_body(f);
+                let ty = ast.decls.get(f).ty();
+                if late || ty.is_some_and(|t| self.signature(t, todo)) {
+                    return true;
+                }
+            }
+        }
+        self.parts(def, |_, t| {
+            todo.push(t);
+            false
+        })
+    }
+
+    /// What a function of type `t` converts to, the types of its parameters
+    /// and of its result, is late, or left in `todo`. Not what depends on
+    /// a template parameter: deducing it is part of the evaluation.
+    fn signature(&mut self, t: QualType, todo: &mut Vec<QualType>) -> bool {
+        let types = &self.ast.types;
+        let TypeView::Function(p) = types.canonical_view(t) else { return true };
+        let from = todo.len();
+        let own = std::iter::once(p.ret()).chain(types.params(&p).iter().copied());
+        todo.extend(own.filter(|&t| !types.is_dependent(t)));
+        (from..todo.len()).any(|i| self.ty(todo[i]))
+    }
+
     /// Whether `f` holds for the type of a base or a member of class
     /// definition `x`.
-    fn parts(&mut self, x: DeclId, f: fn(&mut Self, QualType) -> bool) -> bool {
+    fn parts(&mut self, x: DeclId, mut f: impl FnMut(&mut Self, QualType) -> bool) -> bool {
         let ast = self.ast;
         let bases = ast.decls.bases(x, &ast.lists).map(|b| b.ty);
         let fields = ast
@@ -588,13 +829,24 @@ impl Walk<'_, '_> {
     fn decl(&mut self, d: DeclId) -> bool {
         let ast = self.ast;
         let first = ast.first(d);
-        if !self.decls.insert(first) {
+        let named = self.named
+            && matches!(
+                ast.decls.get(first).kind(),
+                DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization | DeclKind::Enum
+            );
+        let new = if named {
+            !self.decls.contains(&first) && self.named_decls.insert(first)
+        } else {
+            self.decls.insert(first)
+        };
+        if !new {
             return false;
         }
-        if self.late.decl(first) || self.template_args(first) {
+        if self.late.decl(first) || self.template_args(first) || !named && self.computed(first) {
             return true;
         }
-        // The class a member belongs to.
+        // The class a member belongs to. An enumerator's enumeration is
+        // reached by the type of the expression that names it.
         if let Some(c) = ast.decls.get(first).ctx()
             && ast.decls.record(c).is_some()
             && self.decl(c)
@@ -674,6 +926,25 @@ impl Walk<'_, '_> {
         }
     }
 
+    /// Whether a constant computed while `d` was instantiated is late.
+    fn computed(&mut self, d: DeclId) -> bool {
+        let first = self.ast.first(d);
+        self.is_instantiated(first) && self.late.computed(first)
+    }
+
+    /// Whether first declaration `d` was instantiated.
+    fn is_instantiated(&self, d: DeclId) -> bool {
+        self.ast.spec_info(d).is_some() || self.ast.member_spec_info(d).is_some()
+    }
+
+    /// `f`, which follows what is only named.
+    fn naming(&mut self, f: impl FnOnce(&mut Self) -> bool) -> bool {
+        let outer = std::mem::replace(&mut self.named, true);
+        let late = f(self);
+        self.named = outer;
+        late
+    }
+
     /// The classes that the template arguments of `d`, and of the
     /// specializations it is declared in, name.
     fn template_args(&mut self, d: DeclId) -> bool {
@@ -681,7 +952,7 @@ impl Walk<'_, '_> {
         let mut at = Some(d);
         while let Some(x) = at {
             if let Some((_, i)) = ast.spec_info(ast.first(x))
-                && ast.types.args(i.args).iter().any(|&a| self.arg(a))
+                && self.naming(|w| ast.types.args(i.args).iter().any(|&a| w.arg(a)))
             {
                 return true;
             }

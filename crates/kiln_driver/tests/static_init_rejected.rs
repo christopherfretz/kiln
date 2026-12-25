@@ -206,3 +206,37 @@ fn section_of_a_stored_value() {
         assert_eq!(places, [":5:22:", ":9:17:"], "{level}");
     }
 }
+
+/// A reference past the end of an array fails (at level 22 where it is
+/// bound), but an array without a known bound has no end: its first element
+/// can be referred to.
+#[test]
+fn reference_past_the_end() {
+    let what = "must be initialized by a constant expression";
+    for level in LEVELS {
+        let places = errors("past_the_end.cpp", level, what);
+        let want = [":8:13:", ":9:13:", ":10:13:", ":13:13:", ":14:13:", ":15:22:", ":16:13:"];
+        assert_eq!(places, want, "{level}");
+    }
+}
+
+/// The first element of an array of 0 elements is past its end. At level 22 a
+/// reference bound to it fails; clang 19 accepts a local one. It also rejects
+/// the address of `z[0]` as the value of a constant, which kiln takes. The same
+/// for one inside an element of an array whose bound comes later.
+#[test]
+fn reference_past_the_end_of_an_empty_array() {
+    let what = "must be initialized by a constant expression";
+    for level in LEVELS {
+        let places = errors("past_the_end_empty.cpp", level, what);
+        let want: &[&str] = if level == LEVELS[0] {
+            &[
+                ":6:13:", ":7:13:", ":8:13:", ":10:15:", ":20:13:", ":21:13:", ":22:13:",
+                ":23:13:", ":24:13:", ":25:13:", ":34:13:", ":35:13:", ":42:13:",
+            ]
+        } else {
+            &[":8:13:"]
+        };
+        assert_eq!(places, want, "{level}");
+    }
+}

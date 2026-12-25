@@ -96,9 +96,9 @@ impl Sema<'_, '_> {
             return id;
         }
         let account = cacheable.then(|| self.begin_memo_account(key.0)).flatten();
-        let found = self.enter_satisfaction();
+        self.enter_satisfaction();
         let (id, should_cache, facts) = self.with_sub_engine_frame(compute);
-        self.leave_satisfaction(key, found);
+        self.leave_satisfaction(key);
         let (charged, waits) = self.end_memo_account(account);
         if charged {
             let target = SubstDelegation {
