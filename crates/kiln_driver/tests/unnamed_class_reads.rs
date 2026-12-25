@@ -256,3 +256,26 @@ fn a_default_argument_of_a_function_template_lists_the_class_it_read() {
         }
     }
 }
+
+/// The key asks for the return type of `g`, which reads `X`. The body of `g`
+/// has a row for a constructor of `X`, and no row leads from the key to the
+/// body: that name does not stand for the line of the declaration.
+#[test]
+#[ignore = "WP-6465: the rows without a token are not told apart by part yet"]
+fn a_row_of_another_part_is_no_name() {
+    let dir = scratch("unnamed-class-row-part");
+    let source = format!(
+        "{HOLDERS}struct Take {{ static constexpr int f(X x) {{ return x.v; }} }};\n\
+         constexpr Meta *meta = nullptr;\n\
+         constexpr IC<int, Hid::pick(SC{{}})> g() {{ Take::f(meta); return {{ }}; }}\n\
+         template<class T> using K = IC<int, decltype(g())::value + 0 * sizeof(T)>;\n\
+         #ifdef EDIT\nstatic_assert(K<int>::value == 7);\n\
+         #else\nstatic_assert(K<int>::value == 3);\n#endif\n"
+    );
+    for level in ["22", "19"] {
+        let text = dump(&dir, level, false, &source);
+        let listed = readers(&text, "X");
+        let listed = listed.iter().any(|r| r.starts_with("in=g@") && r.ends_with("declaration"));
+        assert!(!certified(&text, "alias:K") || listed, "level {level}:\n{text}");
+    }
+}
