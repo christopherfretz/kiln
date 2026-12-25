@@ -1751,7 +1751,10 @@ impl Sema<'_, '_> {
                 None => invalid = true,
             }
         }
-        if invalid {
+        if invalid || self.trait_computation_void() {
+            // With an error held, the definition is put back
+            // ([`crate::trait_hold`]): no body, or the next use would
+            // find the operator defined.
             return false;
         }
         let obj = self.assign_object(explicit, this_ty, obj_ty, loc);

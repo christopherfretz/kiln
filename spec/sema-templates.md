@@ -9599,7 +9599,8 @@ definition; g++ as kiln.
   computation is not run. The next use computes it again, so a value and a
   mangled name do not depend on whether a template held the trait (tests
   `temp.res.general/nothrow-trait-put-back-run.cpp`, `…-names-run.cpp`,
-  `nothrow-trait-definition-put-back-run.cpp`).
+  `nothrow-trait-definition-put-back-run.cpp`,
+  `nothrow-trait-put-back-assignment-run.cpp`).
 - An error of the operation itself is never held: an operand that must be
   complete, or the *noexcept-specifier* of a function the operation names
   (`__is_nothrow_constructible(Y<int>)` with `Y`'s own ill-formed one).
