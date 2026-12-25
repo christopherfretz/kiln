@@ -103,6 +103,12 @@ const LOUD: &[Case] = &[
         text: "namespace a { int f() { using S = int; @ *p = nullptr; return !p; } }\n",
         targets: &[""],
     },
+    // The using-declaration names the typedef-name, not the class.
+    Case {
+        text: "namespace d { using a::S; typedef a::S S; }\n\
+               int f() { using d::S; @ *p = nullptr; return !p; }\n",
+        targets: &["", "::"],
+    },
 ];
 
 /// Accepted by every compiler as the same type.
@@ -304,6 +310,75 @@ fn wp6279_a_namespace_move_counts_one_result_per_nominated_namespace() {
             let edited = src.replace("legacy", "acme");
             let edited = if valid { with_proof(&edited, "::v::S") } else { edited };
             assert_eq!(compiles(&edited), valid, "{edited}");
+        }
+    }
+}
+
+/// The same count in a session that moves one of two openings of `legacy`.
+#[test]
+fn wp6279_a_split_session_counts_one_result_per_nominated_namespace() {
+    for (tag, definition) in TAGS {
+        for (other, valid) in [
+            ("namespace v { inline namespace i { typedef v::S S; } }\nnamespace w {}", true),
+            ("namespace w { typedef v::S S; }", false),
+        ] {
+            let text = format!(
+                "namespace v {{ {definition} }}\n{other}\n\
+                 namespace legacy {{ int j; }}\nnamespace legacy {{ int k; }}\n\
+                 namespace c {{ using namespace v; using namespace w; }}\n\
+                 extern {tag} v::S *p;\n"
+            );
+            parse(&text, |fe, _, _| {
+                let moved = ns(fe.ast, &["legacy"]);
+                let acme = fe.ast.symbols().intern("acme");
+                let session = RequalSession::with_retained_openings(
+                    fe.ast,
+                    fe.sm,
+                    fe.pp.record().unwrap(),
+                    &[moved],
+                    acme,
+                    &[],
+                )
+                .unwrap();
+                let id = row(fe, text.rfind("v::S *p").unwrap() + 3, RefRole::Type);
+                let target = NsRef::Real(ns(fe.ast, &["c"]));
+                let respelled = respell_admissible(&session, id, 1, target, false);
+                assert_eq!(respelled.is_ok(), valid, "{respelled:?}\n{text}");
+            });
+            let edited = text
+                .replace("legacy { int j", "acme { int j")
+                .replace("v::S *p", "c::S *p");
+            let edited = if valid { with_proof(&edited, "::v::S") } else { edited };
+            assert_eq!(compiles(&edited), valid, "{edited}");
+        }
+    }
+}
+
+/// `struct ::S` in a block whose using-declaration names a typedef-name for
+/// `::S`: replacing no component asks for the spelling as written, with its
+/// `::`, and that text compiles. The text without `::` is ill-formed.
+#[test]
+fn wp6279_a_rooted_tag_beside_a_using_of_its_typedef_stays_as_written() {
+    for (tag, definition) in TAGS {
+        for block in ["using ::S;", "using n::S; using ::S;", "using d::S;"] {
+            let src = format!(
+                "{definition}\nnamespace n {{ typedef ::S S; }}\nusing n::S;\n\
+                 namespace d {{ using ::S; }}\n\
+                 int f() {{ {block} {tag} ::S *p = nullptr; return !p; }}\n"
+            );
+            parse(&src, |fe, _, _| {
+                let session =
+                    RequalSession::new(fe.ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+                let id = row(fe, src.rfind("::S *p").unwrap() + 2, RefRole::Type);
+                let whole = NsRef::Real(fe.ast.tu);
+                for rooted in [false, true] {
+                    let respelled = respell_admissible(&session, id, 0, whole, rooted);
+                    assert_eq!(respelled, Ok(Vec::new()), "rooted {rooted}\n{src}");
+                }
+            });
+            assert!(compiles(&with_proof(&src, "::S")), "{src}");
+            let unrooted = src.replace("::S *p", "S *p");
+            assert!(!compiles(&unrooted), "{unrooted}");
         }
     }
 }
