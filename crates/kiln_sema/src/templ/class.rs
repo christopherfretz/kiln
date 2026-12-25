@@ -2855,7 +2855,7 @@ impl Sema<'_, '_> {
                 if !self.might_be_constant_var(v) {
                     self.queue_var_use(v, loc);
                 } else if self.instantiate_late_var_spec(v, loc) {
-                    self.record_ref_var_inst(v);
+                    self.record_instantiated_var(v);
                 }
             }
             return;
@@ -2867,7 +2867,7 @@ impl Sema<'_, '_> {
         if deferred && constant {
             self.instantiate_static_member_init(v, loc);
             if !self.inst.deferred_inits.contains(&v) {
-                self.record_ref_var_inst(v);
+                self.record_instantiated_var(v);
             }
             // A `constexpr` member before C++17 is not inline: an
             // odr-use needs its out-of-line definition too (WP-1517).
@@ -2901,7 +2901,7 @@ impl Sema<'_, '_> {
             }
             self.instantiate_static_member_def(v, loc);
             if !self.inst.member_defs.contains(&v) {
-                self.record_ref_var_inst(v);
+                self.record_instantiated_var(v);
             } else if odr && !self.is_var_spec(v) && self.inst.quiet_pending.insert(v) {
                 // No out-of-line definition yet: the end of the TU is a
                 // point of instantiation too ([temp.point]/7).
@@ -2947,6 +2947,18 @@ impl Sema<'_, '_> {
             // The namespace lists the template, not what it describes.
             let d = self.ast.described_template(d).unwrap_or(d);
             self.ast.templates.add_ref_var_inst(d, after, v);
+        }
+    }
+
+    /// [`Self::record_ref_var_inst`] for `v`, whose initializer a reference
+    /// just instantiated. An unevaluated operand needs no definition. Kiln
+    /// instantiates the initializer all the same in an instantiation or in a
+    /// constant expression, whose value may need it
+    /// ([`Self::use_var_named_before`]): the operand that an instantiation
+    /// makes leaves `v` to the next reference (WP-6004).
+    fn record_instantiated_var(&mut self, v: DeclId) {
+        if self.unevaluated == 0 || self.ref_anchor().is_some() {
+            self.record_ref_var_inst(v);
         }
     }
 
@@ -2997,10 +3009,20 @@ impl Sema<'_, '_> {
             && self.ast.var_type_deduced_from_init(v)
         {
             self.record_ref_var_inst(v);
-        } else if self.inst.at_end_of_tu
-            && self.ast.decls.var(v).is_some_and(|x| !x.spec.is_constexpr())
-            && self.handed(v)
-        {
+        } else if self.ast.decls.var(v).is_none_or(|x| x.init.is_none() || x.spec.is_constexpr()) {
+            // One without its initializer yet is recorded where it gets it, and
+            // a `constexpr` one has no dynamic initialization to place.
+        } else if !self.handed(v) {
+            // An unevaluated operand instantiated the initializer
+            // ([`Self::record_instantiated_var`]). A unit that is imported has
+            // handed over what it instantiated.
+            if self.ast.modules.owner(v).unit == self.module_current_unit()
+                && (self.is_implicit_static_member(v) || self.is_implicit_var_spec(v))
+                && self.ast.governing_explicit_inst_kind(v).is_none()
+            {
+                self.record_ref_var_inst(v);
+            }
+        } else if self.inst.at_end_of_tu {
             // One with a written type was handed over where its initializer
             // was instantiated. Clang hands it over again at each reference;
             // code generation needs those of the end of the unit
