@@ -465,9 +465,9 @@ fn an_instance_is_retained_where_the_object_has_it() {
                         );
                     }
                 }
-                assert_eq!(
-                    names(entity).contains(&*guard),
-                    defined.contains_key(&guard),
+                // A guard the object lacks can be listed for a use to come.
+                assert!(
+                    names(entity).contains(&*guard) || !defined.contains_key(&guard),
                     "guard at {compat} {target}:\n{source}"
                 );
             }

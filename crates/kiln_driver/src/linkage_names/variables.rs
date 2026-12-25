@@ -165,7 +165,10 @@ impl Record<'_> {
         let external_cleanup = def.is_none()
             && ast.inherited_attr(d, AttrKind::NO_DESTROY).is_none()
             && ast.decls.get(d).ty().is_some_and(|ty| ast.needs_destruction(ty));
-        let dynamic = needs || external_cleanup || def.is_none() && !constant;
+        // Of a specialization that is only named nothing is instantiated, so
+        // it is no declaration of a variable that is initialized elsewhere.
+        let only_named = ast.is_declared_only_var_spec(d, &self.handed_over_vars);
+        let dynamic = needs || external_cleanup || def.is_none() && !constant && !only_named;
         // Constant weak and selectany definitions can acquire an alias
         // through another ordered TLS initializer. The declaration's own
         // initialization evidence cannot settle that question. A discardable

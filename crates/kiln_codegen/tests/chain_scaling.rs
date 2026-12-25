@@ -16,6 +16,7 @@
 //! walk over the unit's statements for each declaration, N = 2,000 took
 //! 25 s.
 
+use std::fmt::Write as _;
 use std::sync::Arc;
 
 use kiln_abi::{Arch, Target};
@@ -147,9 +148,10 @@ fn block_declarations(pre: &str, decl: impl Fn(usize) -> String, n: usize) -> St
     let mut src = format!("{pre}\n");
     for i in 0..n {
         let decl = decl(i);
-        src += &format!(
+        let _ = writeln!(
+            src,
             "int g{i}(int a) {{ {decl} if (a) {{ a++; }} \
-             return __builtin_constant_p(({{ h(a); }})); }}\n"
+             return __builtin_constant_p(({{ h(a); }})); }}"
         );
     }
     src
@@ -178,7 +180,7 @@ fn block_scope_declarations_of_one_function() {
             .replace("(int a)", "(T a)");
         src += "int all() { return 0";
         for i in (0..n).rev() {
-            src += &format!(" + g{i}(1)");
+            let _ = write!(src, " + g{i}(1)");
         }
         src + "; }\n"
     });
@@ -189,7 +191,7 @@ fn block_scope_declarations_of_one_function() {
 fn block_scope_declarations_of_many_functions() {
     assert_linear_source("one in two blocks", 500, |n| {
         let block = |i: usize| {
-            let attr = if i % 2 == 0 { "__attribute__((const)) " } else { "" };
+            let attr = if i.is_multiple_of(2) { "__attribute__((const)) " } else { "" };
             block_declarations("", |_| format!("{attr}int h(int);"), 1)
                 .replace("g0(", &format!("g{i}("))
                 .replace("h(", &format!("f{}(", i / 2))
