@@ -212,6 +212,20 @@ FORM(Default, = default, ) FORM(DefaultD, = default, DefaultD() = default;)
   struct M##3 { struct { union { M<int> m; int j; }; int k; }; M##3(int i) : m(i), k(0) {} }; \
   struct M##4 { union { M<int> m; int j; }; struct { int q; }; M##4(int i) : m(i), q(0) {} };
 HOLD(None) HOLD(NoneD) HOLD(Deleted) HOLD(DeletedD) HOLD(Default) HOLD(DefaultD)
+// A deleted copy with an ellipsis (WP-6509), a private copy or move, and a move
+// of a const member that selects a constructor template.
+struct Dots { int i; Dots(int i) : i(i) {} Dots(const Dots &, ...) = delete; Dots(Dots &&) = default; };
+struct NoCopy { int i; NoCopy(int i) : i(i) {} NoCopy(NoCopy &&) = default; private: NoCopy(const NoCopy &); };
+struct NoMove { int i; NoMove(int i) : i(i) {} NoMove(const NoMove &) = default; private: NoMove(NoMove &&); };
+template <class T> struct Conv {
+  T i; Conv(int i) : i(i) {} Conv(const Conv &) = default; Conv(Conv &&) = default;
+  template <class U> Conv(const Conv<U> &&c) : i(c.i) {}
+};
+struct Dots1 { union { Dots m; int j; }; Dots1(int i) : m(i) {} };
+struct Dots2 { struct { union { Dots m; int j; }; int k; }; Dots2(int i) : m(i), k(0) {} };
+struct NoCopy1 { struct { NoCopy m; }; NoCopy1(int i) : m(i) {} };
+struct NoMove1 { union { struct { NoMove m; }; int j; }; NoMove1(int i) : m(i) {} };
+struct Conv1 { union { const Conv<int> m; int j; }; Conv1(int i) : m(i) {} };
 template <class X, int Unit> struct F {
   static int take(int, X, int);
   static X make(int);
@@ -220,7 +234,8 @@ template <class X, int Unit> struct F {
 #define HOLDERS(D, M) D(M##1) D(M##2) D(M##3) D(M##4)
 #define ALL(D)                                                                 \
   HOLDERS(D, None) HOLDERS(D, NoneD) HOLDERS(D, Deleted)                       \
-  HOLDERS(D, DeletedD) HOLDERS(D, Default) HOLDERS(D, DefaultD)
+  HOLDERS(D, DeletedD) HOLDERS(D, Default) HOLDERS(D, DefaultD)                \
+  D(Dots1) D(Dots2) D(NoCopy1) D(NoMove1) D(Conv1)
 #ifdef UNIT
 #define DEFINE(X)                                                              \
   template <> int F<X, UNIT>::take(int p, X x, int q) { return p + 10 * x.m.i + 100 * q; } \
@@ -302,11 +317,11 @@ fn movable(name: &str, a: (&Path, &[&str]), b: (&Path, &[&str])) {
             run(&d, prog, &all);
         }
         run(&d, b.0, &["m.o", "a.o", "b.o", "-o", "x"]);
-        assert_eq!(run(&d, &d.join("x"), &[]), "24 24\n", "{name} {opt}");
+        assert_eq!(run(&d, &d.join("x"), &[]), "29 29\n", "{name} {opt}");
     }
 }
 
-/// A movable class whose anonymous union has no copy, by value.
+/// Classes with an anonymous struct or union that can be moved or copied, by value.
 #[test]
 fn movable_by_value() {
     let k = kilnpp();
