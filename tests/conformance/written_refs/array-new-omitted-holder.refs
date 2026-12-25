@@ -1,0 +1,88 @@
+11:55-11:56  expr  'l' -> l@11:24 in=line@11:15
+14:44-14:45  mem-init  'v' -> E::v@13:7 in=E::E@14:38
+15:24-15:25  mem-init  'v' -> E::v@13:7 in=E::E@15:13
+15:26-15:27  expr  'x' -> x@15:19 in=E::E@15:13
+17:16-17:17  type  'E' -> E@12:8 in=Plain::p@17:19 routes=ord(::->E@12:8)
+17:27-17:28  type  'E' -> E@12:8 in=Plain::p@17:19 routes=ord(::->E@12:8)
+17:29-17:33  expr  'line' -> line@11:15 in=Plain::p@17:19 adl-ns= routes=ord(::->line@11:15)
+17:23-17:26  operator  'new' -> operator new[]@? in=Plain::p@17:19 how=qualified
+18:11-18:12  type  'E' -> E@12:8 in=p@18:14 routes=ord(::->E@12:8)
+18:22-18:23  type  'E' -> E@12:8 in=p@18:14 routes=ord(::->E@12:8)
+18:24-18:28  expr  'line' -> line@11:15 in=p@18:14 adl-ns= routes=ord(::->line@11:15)
+18:18-18:21  operator  'new' -> operator new[]@? in=p@18:14 how=qualified
+18:62-18:63  expr  'p' -> p@18:14 in=plain@18:5
+18:67-18:68  member  'v' -> E::v@13:7 in=plain@18:5
+19:19-19:24  type  'Plain' -> Plain@17:8 in=Implicit::p@19:25 routes=ord(::->Plain@17:8)
+20:36-20:37  type  'E' -> E@12:8 in=Shared::p@20:39 routes=ord(::->E@12:8)
+20:47-20:48  type  'E' -> E@12:8 in=Shared::p@20:39 routes=ord(::->E@12:8)
+20:49-20:53  expr  'line' -> line@11:15 in=Shared::p@20:39 adl-ns= routes=ord(::->line@11:15)
+20:43-20:46  operator  'new' -> operator new[]@? in=Shared::p@20:39 how=qualified
+21:33-21:34  type  'T' -> T@21:17 in=Dep::p@21:36
+21:44-21:45  type  'T' -> T@21:17 in=Dep::p@21:36
+21:46-21:50  expr  'line' -> line@11:15 in=Dep::p@21:36 adl-ns= routes=ord(::->line@11:15)
+21:40-21:43  operator  'new' -> (dependent) in=Dep::p@21:36
+21:40-21:43  operator  'new' -> operator new[]@? spec=Dep<E>::p@21:36 how=qualified
+22:28-22:29  type  'T' -> T@22:17 in=p@22:31
+22:39-22:40  type  'T' -> T@22:17 in=p@22:31
+22:41-22:45  expr  'line' -> line@11:15 in=p@22:31 adl-ns= routes=ord(::->line@11:15)
+22:35-22:38  operator  'new' -> (dependent) in=p@22:31
+22:35-22:38  operator  'new' -> operator new[]@? spec=dep<E>@22:24 how=qualified
+22:79-22:80  expr  'p' -> p@22:31 in=dep@22:24
+22:84-22:85  member  'v' -> (dependent) in=dep@22:24
+22:84-22:85  member  'v' -> E::v@13:7 spec=dep<E>@22:24
+23:17-23:18  type  'E' -> E@12:8 in=Unused::p@23:20 routes=ord(::->E@12:8)
+23:28-23:29  type  'E' -> E@12:8 in=Unused::p@23:20 routes=ord(::->E@12:8)
+23:30-23:34  expr  'line' -> line@11:15 in=Unused::p@23:20 adl-ns= routes=ord(::->line@11:15)
+23:24-23:27  operator  'new' -> operator new[]@? in=Unused::p@23:20 how=qualified
+25:1-25:9  type  'Implicit' -> Implicit@19:8 in=a@25:10 routes=ord(::->Implicit@19:8)
+26:9-26:14  expr  'plain' -> plain@18:5 in=i@26:5 adl-ns= routes=ord(::->plain@18:5)
+27:47-27:48  type  'T' -> T@27:17 in=user@27:24
+27:40-27:46  template  'Shared' -> Shared@20:27 in=user@27:24 routes=ord(::->Shared@20:27)
+27:52-27:53  member  'p' -> (dependent) in=user@27:24
+27:52-27:53  member  'p' -> Shared<int>::p@20:39 spec=user<int>@27:24
+27:53-27:54  operator  '[' -> (dependent) close=27:55 in=user@27:24 search=operator[]:per-instantiation(member)
+27:53-27:54  operator  '[' -> (builtin) spec=user<int>@27:24 how=builtin routes=none
+27:57-27:58  member  'v' -> (dependent) in=user@27:24
+27:57-27:58  member  'v' -> E::v@13:7 spec=user<int>@27:24
+28:9-28:13  expr  'user' -> user<int>@27:24 found=user@27:24 in=j@28:5 adl-ns= routes=ord(::->user@27:24)
+28:27-28:28  type  'E' -> E@12:8 in=j@28:5 routes=ord(::->E@12:8)
+28:23-28:26  expr  'dep' -> dep<E>@22:24 found=dep@22:24 in=j@28:5 adl-ns= routes=ord(::->dep@22:24)
+29:5-29:6  type  'E' -> E@12:8 in=d@29:8 routes=ord(::->E@12:8)
+29:1-29:4  template  'Dep' -> Dep@21:27 in=d@29:8 routes=ord(::->Dep@21:27)
+30:1-30:7  type  'Unused' -> Unused@23:8 in=u@30:8 routes=ord(::->Unused@23:8)
+token-less  11:28  builtin-conversion -> (builtin) in=l@11:24 how=builtin
+token-less  17:23  operator-new -> operator new[]@? in=Plain::p@17:19 how=qualified
+token-less  17:23  operator-delete -> operator delete[]@? in=Plain::p@17:19 how=qualified
+token-less  17:42  builtin-conversion -> (builtin) in=Plain::p@17:19 how=builtin
+token-less  17:51  converting-ctor -> E::E@15:13 in=Plain::p@17:19 how=member
+token-less  17:54  converting-ctor -> E::E@15:13 in=Plain::p@17:19 how=member
+token-less  17:55  converting-ctor -> E::E<int>@14:38 found=E::E@14:38 in=Plain::p@17:19 how=member
+token-less  18:18  operator-new -> operator new[]@? in=p@18:14 how=qualified
+token-less  18:18  operator-delete -> operator delete[]@? in=p@18:14 how=qualified
+token-less  18:37  builtin-conversion -> (builtin) in=p@18:14 how=builtin
+token-less  18:46  converting-ctor -> E::E@15:13 in=p@18:14 how=member
+token-less  18:49  converting-ctor -> E::E@15:13 in=p@18:14 how=member
+token-less  18:50  converting-ctor -> E::E<int>@14:38 found=E::E@14:38 in=p@18:14 how=member
+token-less  20:43  operator-new -> operator new[]@? in=Shared::p@20:39 how=qualified
+token-less  20:43  operator-delete -> operator delete[]@? in=Shared::p@20:39 how=qualified
+token-less  20:62  builtin-conversion -> (builtin) in=Shared::p@20:39 how=builtin
+token-less  20:71  converting-ctor -> E::E@15:13 in=Shared::p@20:39 how=member
+token-less  20:74  converting-ctor -> E::E@15:13 in=Shared::p@20:39 how=member
+token-less  20:75  converting-ctor -> E::E<int>@14:38 found=E::E@14:38 in=Shared::p@20:39 how=member
+token-less  21:40  operator-new -> operator new[]@? in=Dep::p@21:36 spec=Dep<E>::p@21:36 how=qualified
+token-less  21:40  operator-delete -> operator delete[]@? in=Dep::p@21:36 spec=Dep<E>::p@21:36 how=qualified
+token-less  21:59  builtin-conversion -> (builtin) in=Dep::p@21:36 spec=Dep<E>::p@21:36 how=builtin
+token-less  21:68  converting-ctor -> E::E@15:13 in=Dep::p@21:36 spec=Dep<E>::p@21:36 how=member
+token-less  21:71  converting-ctor -> E::E@15:13 in=Dep::p@21:36 spec=Dep<E>::p@21:36 how=member
+token-less  21:72  converting-ctor -> E::E<int>@14:38 found=E::E@14:38 in=Dep::p@21:36 spec=Dep<E>::p@21:36 how=member
+token-less  22:35  operator-new -> operator new[]@? in=dep@22:24 spec=dep<E>@22:24 how=qualified
+token-less  22:35  operator-delete -> operator delete[]@? in=dep@22:24 spec=dep<E>@22:24 how=qualified
+token-less  22:54  builtin-conversion -> (builtin) in=dep@22:24 spec=dep<E>@22:24 how=builtin
+token-less  22:63  converting-ctor -> E::E@15:13 in=dep@22:24 spec=dep<E>@22:24 how=member
+token-less  22:66  converting-ctor -> E::E@15:13 in=dep@22:24 spec=dep<E>@22:24 how=member
+token-less  22:67  converting-ctor -> E::E<int>@14:38 found=E::E@14:38 in=dep@22:24 spec=dep<E>@22:24 how=member
+token-less  23:24  operator-new -> operator new[]@? in=Unused::p@23:20 how=qualified
+token-less  23:24  operator-delete -> operator delete[]@? in=Unused::p@23:20 how=qualified
+token-less  23:44  builtin-conversion -> (builtin) in=Unused::p@23:20 how=builtin
+token-less  23:53  converting-ctor -> E::E@15:13 in=Unused::p@23:20 how=member
+token-less  23:56  converting-ctor -> E::E@15:13 in=Unused::p@23:20 how=member
