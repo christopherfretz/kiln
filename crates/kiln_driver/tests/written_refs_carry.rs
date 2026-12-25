@@ -18969,10 +18969,14 @@ static_assert(AC<int>::value == want && AW<int>::value == want);
 /// selected by a successful deduction in the consumer (placed at the alias's
 /// call row) is delegated to the same way.
 ///
-/// `AP2C` and `AFC` are over-charged: the trait of `Cw` completes `Meta`,
-/// which no template makes, but the rule for a trait in a constraint does not
-/// look at the type that a member names. `AP2K` and `AFK` are the clean twins
-/// of the same two forms: `__is_class` completes nothing.
+/// `AP2C` and `AFC` are certified (WP-5834): the answer depends on which
+/// partial specialization `PXC<int>` or `PFC<int>` has, and each key lists
+/// that class with the definition it has. A specialization of `WrapC` that
+/// changes the answer changes these lines
+/// (`a_flip_shows_on_the_key_in_every_carrier` in `class_definition_reads.rs`
+/// runs that twin). Like the two over `__is_class`, `AP2K` and `AFK`, they
+/// have no edge to the match placed under them: only a charged one gets it
+/// (spec/ast.md §18.14.11).
 #[test]
 fn subst_child_charges_carry_through_pch_and_bmi() {
     let dir = scratch("subst-child-charges-carry");
@@ -19025,20 +19029,18 @@ static_assert(AP2K<int>::value == 1 && AFK<int>::value == 1);
         "keys  key=partial:HW<long, void> rows=3 unaccounted=1",
         "keys  key=alias:AP2<int> delegation=partial:PX<int, void>",
         "keys  key=alias:AW2<int> delegation=partial:PXW<int, void>",
-        "keys  key=alias:AP2C<int> rows=1 unaccounted=1",
-        "keys  key=alias:AP2C<int> delegation=partial:PXC<int, void>",
+        "keys  key=alias:AP2C<int> rows=1 unaccounted=0",
         "keys  key=partial:PXC<int, void> delegation=sat:Cw<WrapC<int>>",
         "keys  key=partial:PFC<int, void> delegation=sat:Cw<WrapC<int>>",
-        "keys  key=sat:Cw<WrapC<int>> rows=1 unaccounted=1",
+        "keys  key=sat:Cw<WrapC<int>> rows=1 unaccounted=0",
         "keys  key=alias:AP2K<int> rows=1 unaccounted=0",
         "keys  key=alias:AF<int> delegation=partial:PF<int, void>",
-        "keys  key=alias:AFC<int> rows=3 unaccounted=1",
-        "keys  key=alias:AFC<int> delegation=partial:PFC<int, void>",
+        "keys  key=alias:AFC<int> rows=3 unaccounted=0",
         "keys  key=alias:AFK<int> rows=3 unaccounted=0",
     ] {
         assert!(one.iter().any(|l| no_cert(l) == want), "{want}: {one:#?}");
     }
-    for clean in ["AAC<long>", "AP2K<int>", "AFK<int>"] {
+    for clean in ["AAC<long>", "AP2C<int>", "AP2K<int>", "AFC<int>", "AFK<int>"] {
         let edge = format!("keys  key=alias:{clean} delegation=");
         assert!(!one.iter().any(|l| l.starts_with(&edge)), "{one:#?}");
     }
@@ -19300,16 +19302,18 @@ static_assert(hw_chain_h_A<int>::value == want);
 /// function, a variable, and the two ends of a three-level call chain). The
 /// consumer in the importing unit finds each in a memo and reads the
 /// carried bit: every consumer key is charged in both size twins and
-/// certified in the clean twin, at compat 19 and 22, the same verdict as
+/// certified in the other two, at compat 19 and 22, the same verdict as
 /// one whole unit, through a PCH and a module replay, with and without
 /// `-fkiln-bmi-image`: no image carries this module, as it holds made
 /// selections (`concept_charges_carry_through_a_declaration_image` has the
 /// forms that an image carries).
 ///
-/// `plain` is charged too: the trait of `Cw` completes `D6C`, whose base a
-/// template chooses, and another specialization of `Pick` flips the answer
-/// (`holder_charges_*` in `crates/kiln_parse/tests/written_refs.rs` run that
-/// twin). In `clean` the trait completes nothing.
+/// `plain` is certified: the trait of `Cw` completes `D6C`, whose base a
+/// template chooses, and another specialization of `Pick` flips the answer.
+/// The keys lead to `D6C` and its declaration to `Pick`, with the definition
+/// that `Pick` has (WP-5834; `a_flip_shows_on_the_key_in_every_carrier` in
+/// `class_definition_reads.rs` runs that twin). In `clean` the trait
+/// completes nothing.
 #[test]
 fn holder_charges_warm_forms_carry_through_pch_and_bmi() {
     let twins = [
@@ -19377,7 +19381,9 @@ fn holder_charges_warm_forms_carry_through_pch_and_bmi() {
             let keys = "-fkiln-written-ref-keys";
             let dump = [std, keys, compat, "-v", "-fsyntax-only", "-fkiln-dump-written-refs"];
             let one = verdicts(&run(&[&dump[..], &["one.cpp"]].concat()));
-            let cert = if *world == "clean" { "1" } else { "0" };
+            // `plain`: the trait reads `D6C`, whose definition has no miss
+            // (WP-5834).
+            let cert = if matches!(*world, "clean" | "plain") { "1" } else { "0" };
             assert_eq!(one.len(), 11, "{world} {compat}: {one:#?}");
             for line in &one {
                 assert!(line.ends_with(&format!(" cert={cert}")), "{world} {compat}: {one:#?}");

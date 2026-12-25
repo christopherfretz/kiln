@@ -1024,3 +1024,208 @@ fn an_alias_leads_to_the_key_that_asks() {
         }
     }
 }
+
+/// The four ways a unit gets the declarations of a header, and the dump of
+/// `more` behind each: written in the same file, from a restored PCH, from a
+/// module that is read again and from the declaration image of a module.
+fn carriers(
+    dir: &Path,
+    level: &str,
+    spec: bool,
+    header: &str,
+    more: &str,
+) -> [(String, String); 4] {
+    let flag: &[&str] = if spec { &["-DSPEC"] } else { &[] };
+    let write = |name: &str, text: String| std::fs::write(dir.join(name), text).unwrap();
+    write("one.cpp", format!("{header}{more}"));
+    write("h.h", header.to_owned());
+    write("m.cppm", format!("export module m;\nexport {{\n{header}}}\n"));
+    write("use.cpp", more.to_owned());
+    write("import.cpp", format!("import m;\n{more}"));
+    let build = |args: &[&str]| {
+        let out = Command::new(Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++"))
+            .current_dir(dir)
+            .args(["--target=x86_64-unknown-linux-gnu", "-std=c++20", "-fkiln-written-ref-keys"])
+            .arg(format!("-fclang-compat={level}"))
+            .args(flag)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}\n{}", String::from_utf8_lossy(&out.stderr));
+    };
+    build(&["-x", "c++-header", "h.h", "-o", "h.pch"]);
+    build(&["-fkiln-bmi-image", "--precompile", "m.cppm", "-o", "m.pcm"]);
+    let load = |extra: &[&str], file: &str, note: &str| {
+        let (text, notes) = run(dir, level, &[flag, &["-v"], extra].concat(), file);
+        assert!(notes.contains(note), "{extra:?}: {notes}");
+        text
+    };
+    let pch = ["-fkiln-pch-snapshot=load", "-include-pch", "h.pch"];
+    let image = ["-fkiln-bmi-image", "-fmodule-file=m=m.pcm"];
+    [
+        ("text".to_owned(), load(&[], "one.cpp", "")),
+        ("PCH".to_owned(), load(&pch, "use.cpp", "snapshot matches; restoring it")),
+        ("module".to_owned(), load(&["-fmodule-file=m=m.pcm"], "import.cpp", "")),
+        ("image".to_owned(), load(&image, "import.cpp", "from its declaration image")),
+    ]
+}
+
+/// What the lists of the dump say that the key `of` leads to: the classes on
+/// its list and on those of the keys it relies on, and what their
+/// declarations and members list, each without the place and with the word
+/// for the definition it has.
+fn leads(text: &str, of: &str) -> Vec<String> {
+    fn bare(name: &str) -> String {
+        name.split_once('@').map_or(name.to_owned(), |(class, rest)| {
+            let from = rest.split_once(" from=").map_or("", |(_, from)| from);
+            let from = if from.starts_with("partial") { "partial" } else { from };
+            format!("{class} {from}")
+        })
+    }
+    let mut keys = vec![format!("keys  key={of}@")];
+    let mut out: Vec<String> = Vec::new();
+    let mut classes: Vec<&str> = Vec::new();
+    let mut seen = 0;
+    while seen < keys.len() {
+        for line in text.lines().filter(|l| l.starts_with(&keys[seen])) {
+            if let Some((_, class)) = line.split_once(" reads-class=") {
+                classes.push(class);
+            } else if let Some((_, key)) = line.split_once(" delegation=") {
+                keys.push(format!("keys  key={key} "));
+            }
+        }
+        seen += 1;
+    }
+    while let Some(class) = classes.pop() {
+        if out.contains(&bare(class)) {
+            continue;
+        }
+        out.push(bare(class));
+        let name = class.split('@').next().unwrap();
+        for line in text.lines() {
+            let Some((reader, read)) = line
+                .strip_prefix("reads-class  in=")
+                .and_then(|l| Some((l.split('@').next()?, l.split_once(" class=")?.1)))
+            else {
+                continue;
+            };
+            if reader == name || reader.strip_prefix(name).is_some_and(|m| m.starts_with("::")) {
+                classes.push(read);
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// An explicit specialization changes the answer of a certified key: in every
+/// carrier the lists behind the key show it. Two of the programs are keys
+/// that a rule over the constraint charged before: the match that `AP`
+/// selects depends on the base of `D6`, and the one that `AP2C` and `AFC`
+/// select on the member of `WrapC`. `IsClass` asks about a class that no
+/// template makes and whose own definition has a miss, which the question
+/// does not read. `Elem` names a member of a specialization that the module
+/// made, whose declaration read another class, once itself and once through
+/// an alias. The lists are the same in every carrier.
+#[test]
+fn a_flip_shows_on_the_key_in_every_carrier() {
+    const COMMON: &str = "template <class T, T V> struct IC { static constexpr T value = V; };\n\
+        template <bool B, class A, class B2> struct Pick { using type = A; };\n\
+        template <class A, class B2> struct Pick<false, A, B2> { using type = B2; };\n\
+        struct Meta {};\nstruct Other {};\n\
+        template <bool B, class T> struct EI {};\n\
+        template <class T> struct EI<true, T> { using type = T; };\n\
+        template <class U> concept Cw = __is_base_of(Meta, typename U::type);\n";
+    let base = "#ifdef SPEC\ntemplate <> struct Pick<true, Meta, Other> { using type = Other; };\n#endif\n\
+        struct D6 : Pick<true, Meta, Other>::type {};\n\
+        template <class U> struct Wrap { using type = D6; };\n\
+        template <class T, class = void> struct PS { static constexpr int value = 2; };\n\
+        template <class T> struct PS<T, typename EI<Cw<Wrap<T>>, void>::type> { static constexpr int value = 1; };\n";
+    let member = "template <class U> struct WrapC { using type = Meta; };\n\
+        #ifdef SPEC\ntemplate <> struct WrapC<int> { using type = Other; };\n#endif\n\
+        template <class T, class = void> struct PXC { static constexpr int value = 2; };\n\
+        template <class T> struct PXC<T, typename EI<Cw<WrapC<T>>, void>::type> { static constexpr int value = 1; };\n\
+        template <class T, class = void> struct PFC { static constexpr int value = 2; };\n\
+        template <class T> struct PFC<T, typename EI<Cw<WrapC<T>>, void>::type> { static constexpr int value = 1; };\n\
+        template <class T> IC<int, PFC<T>::value> fdc(T);\n";
+    let plain = "template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };\n\
+        struct Miss : Pick<noexcept(W<long>()), Meta, Other>::type {};\n\
+        template <class U> struct Wrap { using type = Miss; };\n\
+        #ifdef SPEC\ntemplate <> struct Wrap<int> { using type = int; };\n#endif\n";
+    let made = "template <class T> struct Wrap { using type = T; };\n\
+        #ifdef SPEC\ntemplate <> struct Wrap<int> { using type = long; };\n#endif\n\
+        template <class T> struct Match { };\n\
+        template <class T> struct Match<T *> { using elem = typename Wrap<T>::type; };\n\
+        inline Match<int *> made;\n";
+    let named = made
+        .replace(
+            "struct Match { }",
+            "using Of = typename Wrap<T>::type;\ntemplate <class T> struct Match { }",
+        )
+        .replace("elem = typename Wrap<T>::type", "elem = Of<T>");
+    assert_ne!(named, made);
+    let programs: [(&str, &str, &[(&str, &str, &str)]); 5] = [
+        (
+            base,
+            "template <class T> using AP = IC<int, PS<T>::value>;\n\
+             template <class T> using AW = IC<int, Cw<Wrap<T>> ? 1 : 2>;\n\
+             static_assert(AP<int>::value == W && AW<int>::value == W);\n",
+            &[
+                ("alias:AP", "PS<int> partial", "PS<int> primary"),
+                ("alias:AW", "Pick<true, Meta, Other> primary", "Pick<true, Meta, Other> explicit"),
+                ("sat:Cw", "Pick<true, Meta, Other> primary", "Pick<true, Meta, Other> explicit"),
+            ],
+        ),
+        (
+            member,
+            "template <class T> using AP2C = IC<int, PXC<T>::value>;\n\
+             template <class T> using AFC = IC<int, decltype(fdc(T()))::value + 0>;\n\
+             static_assert(AP2C<int>::value == W && AFC<int>::value == W);\n",
+            &[
+                ("alias:AP2C", "PXC<int> partial", "PXC<int> primary"),
+                ("alias:AFC", "PFC<int> partial", "PFC<int> primary"),
+                ("sat:Cw", "WrapC<int> primary", "WrapC<int> explicit"),
+            ],
+        ),
+        (
+            plain,
+            "template <class T> using IsClass = IC<int, __is_class(typename Wrap<T>::type) ? 1 : 2>;\n\
+             static_assert(IsClass<int>::value == W);\n",
+            &[("alias:IsClass", "Wrap<int> primary", "Wrap<int> explicit")],
+        ),
+        (
+            made,
+            "template <class T> using Elem = typename Match<T>::elem;\n\
+             static_assert(sizeof(Elem<int *>) == 4 * W);\n",
+            &[("alias:Elem", "Wrap<int> primary", "Wrap<int> explicit")],
+        ),
+        (
+            &named,
+            "template <class T> using Elem = typename Match<T>::elem;\n\
+             static_assert(sizeof(Elem<int *>) == 4 * W);\n",
+            &[("alias:Elem", "Wrap<int> primary", "Wrap<int> explicit")],
+        ),
+    ];
+    let dir = scratch("class-reads-flips");
+    for (header, more, keys) in programs {
+        let header = format!("{COMMON}{header}");
+        for level in ["22", "19"] {
+            for spec in [false, true] {
+                let more = more.replace("== W", if spec { "== 2" } else { "== 1" });
+                let more = more.replace("* W", if spec { "* 2" } else { "* 1" });
+                let texts = carriers(&dir, level, spec, &header, &more);
+                for (carrier, text) in &texts {
+                    for &(of, before, after) in keys {
+                        let at = format!("{carrier}, level {level}, {spec}, {of}\n{text}");
+                        assert!(key(text, of).0, "{at}");
+                        let (is, was) = if spec { (after, before) } else { (before, after) };
+                        let lists = leads(text, of);
+                        assert_eq!(lists, leads(&texts[0].1, of), "{at}");
+                        assert!(lists.iter().any(|l| l == is), "{lists:?}\n{at}");
+                        assert!(!lists.iter().any(|l| l == was), "{lists:?}\n{at}");
+                    }
+                }
+            }
+        }
+    }
+}
