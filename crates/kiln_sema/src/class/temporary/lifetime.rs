@@ -128,11 +128,13 @@ struct Cx {
     entity_is_ref: bool,
     /// The left operand of an assignment.
     lhs: Option<ExprId>,
-    /// The fields of `ExtensionContext` of these names.
+    /// The fields of `ExtensionContext` of these names; `arm` is false for
+    /// an object that a reference binds.
     paren_array: bool,
     own_braces: bool,
-    bound: bool,
     arm: bool,
+    /// A reference binds this or what encloses it.
+    bound: bool,
     /// Look for default member initializers only: the elements of a written
     /// `T{...}` that clang does not visit again.
     defaults_only: bool,
@@ -151,8 +153,8 @@ impl Cx {
             lhs: None,
             paren_array: false,
             own_braces: true,
-            bound: false,
             arm: false,
+            bound: false,
             defaults_only: false,
             path: Vec::new(),
             depth: 0,
@@ -575,14 +577,14 @@ impl Sema<'_, '_> {
             return;
         }
         let len = cx.path.len();
-        let flags = (cx.paren_array, cx.bound);
+        let flags = (cx.paren_array, cx.arm, cx.bound);
         // As `ExtensionContext::reached_by`.
-        (cx.paren_array, cx.bound) = (false, true);
+        (cx.paren_array, cx.arm, cx.bound) = (false, false, true);
         cx.depth += 1;
         self.by_ref_in(cx, init, rk, vis, lw);
         cx.depth -= 1;
         cx.path.truncate(len);
-        (cx.paren_array, cx.bound) = flags;
+        (cx.paren_array, cx.arm, cx.bound) = flags;
     }
 
     fn by_ref_in(&mut self, cx: &mut Cx, mut init: ExprId, rk: Rk, vis: &Vis<'_>, lw: bool) {

@@ -22,6 +22,7 @@ struct Paren { int k; Agg a = Agg(mk(5)); };
 struct ParenRef { int k; const Agg &a = Agg(mk(5)); };
 struct BraceRef { int k; const Agg &a = Agg{mk(5)}; };
 struct Outer { Paren p; int k; };
+struct Holder { const Paren &p; int k; };
 #define T(...)                                                                 \
   {                                                                            \
     Y a(10);                                                                   \
@@ -62,6 +63,9 @@ int main() {
   T(auto l = [x = Outer{Paren{1}, 2}] {})
   T(auto l = [x = Paren(1)] {})
   T(const auto &l = [x = Paren{1}] {})
+  T(auto l = [x = Holder{Paren{1}, 2}] {})
+  T(auto l = [&x = static_cast<const Paren &>(Paren{1})] {})
+  T(Holder x{a.v ? Paren{1} : Paren{2}, 2})
   T(Outer x{a.v ? Paren{1} : Paren{2}, 2})
   T(Outer x = a.v ? Outer{Paren{1}, 2} : Outer{{2}, 2})
   T(Outer x{{1}, 2})

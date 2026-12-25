@@ -1321,11 +1321,10 @@ struct ExtensionContext {
     /// In an array's parenthesized list, with neither a reference binding
     /// nor a conditional in between.
     paren_array: bool,
-    /// A reference binds this or what encloses it.
-    bound: bool,
-    /// In an arm of a prvalue conditional or in an init-capture, of an
-    /// object that no reference binds: clang visits a written `T{...}`
-    /// there again, like a braced list.
+    /// In an arm of a prvalue conditional or in an init-capture: clang
+    /// visits a written `T{...}` there again, like a braced list. (Not
+    /// where a reference binds the object; its default member initializers
+    /// are not rebuilt, so nothing in them is extended anyway.)
     arm: bool,
     /// In a default member initializer.
     default_init: bool,
@@ -1342,7 +1341,6 @@ impl ExtensionContext {
             extended: true,
             own_braces: true,
             paren_array: false,
-            bound: false,
             arm: false,
             default_init: false,
             captured: false,
@@ -1354,7 +1352,7 @@ impl ExtensionContext {
     /// `Agg x[1]({RY(mk())})`, `RA x[1]({Agg{mk()}, 1})` extend.
     fn reached_by(self, step: ExtensionStep) -> Self {
         match step {
-            ExtensionStep::Bound(_) => Self { paren_array: false, bound: true, ..self },
+            ExtensionStep::Bound(_) => Self { paren_array: false, ..self },
             ExtensionStep::Aggregate(_) => self,
         }
     }
@@ -1378,7 +1376,7 @@ impl ExtensionContext {
     /// of array type if `array`.
     fn within(self, kind: ExprKind, array: bool, clang_compat: u32) -> Self {
         match kind {
-            ExprKind::LambdaExpr => Self { captured: true, arm: self.arm || !self.bound, ..self },
+            ExprKind::LambdaExpr => Self { captured: true, arm: true, ..self },
             // A static closure captures `D(1)`, whose member initializer
             // binds a temporary: no compiler extends that one, and clang
             // extends `D{1}`'s from 20 on.
@@ -1388,9 +1386,7 @@ impl ExtensionContext {
             ExprKind::CXXDefaultInitExpr => Self { extended: true, default_init: true, ..self },
             // clang extends through both arms, `Agg x[1](c ? Agg{mk()} :
             // Agg{mk()})` too.
-            ExprKind::ConditionalOperator => {
-                Self { paren_array: false, arm: self.arm || !self.bound, ..self }
-            }
+            ExprKind::ConditionalOperator => Self { paren_array: false, arm: true, ..self },
             // An array is no aggregate of class type: its braced elements'
             // temporaries are extended.
             ExprKind::CXXParenListInitExpr if array => Self { paren_array: true, ..self },
