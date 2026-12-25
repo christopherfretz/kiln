@@ -110,7 +110,10 @@ impl Sema<'_, '_> {
         enable_if_loc: Loc,
     ) -> (OverloadCandidateSet, OvlOutcome) {
         let c = self.class_def(class);
-        self.note_conversion_read(self.class_type(c));
+        // A construction without arguments converts nothing.
+        if !args.is_empty() {
+            self.note_conversion_read(self.class_type(c));
+        }
         if let [a] = args {
             self.note_conversion_read(self.ety(*a));
         }

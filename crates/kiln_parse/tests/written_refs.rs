@@ -2631,6 +2631,9 @@ fn rejected_substitutions_preserve_lookup_misses() {
                 }
                 if keys {
                     for owner in uncovered {
+                        // `f(T{})` reads the parameter's class: `Good(Target)`
+                        // changes the answer (WP-6409).
+                        let reads = u8::from(owner == "call::pick");
                         let prefix = format!("keys  key=deduce:{owner}(");
                         let failed = dump
                             .lines()
@@ -2640,7 +2643,8 @@ fn rejected_substitutions_preserve_lookup_misses() {
                         } else {
                             assert!(
                                 failed.is_some_and(|line| {
-                                    wr_no_cert(line).ends_with(" unaccounted=0 failed")
+                                    wr_no_cert(line)
+                                        .ends_with(&format!(" unaccounted={reads} failed"))
                                 }),
                                 "{dump}"
                             );
@@ -2655,9 +2659,15 @@ fn rejected_substitutions_preserve_lookup_misses() {
                             .collect();
                         assert_eq!(accounts.len(), 2, "{dump}");
                         let failed = accounts.iter().find(|line| line.ends_with(" failed"));
-                        // `M<T, P>` leaves its argument `T` out (WP-5745).
-                        let own =
-                            format!(" unaccounted={} failed", u8::from(owner == "qualifier::M"));
+                        // `M<T, P>` leaves its argument `T` out (WP-5745), and
+                        // `f(T{})` reads the parameter's class (WP-6409): with
+                        // `PROOF`, the one of the other `f` too.
+                        let own = format!(
+                            " unaccounted={} failed",
+                            u8::from(matches!(owner, "qualifier::M" | "call::K"))
+                        );
+                        let other =
+                            format!(" unaccounted={}", u8::from(proof && owner == "call::K"));
                         if proof {
                             assert!(failed.is_none(), "{dump}");
                         } else {
@@ -2667,7 +2677,7 @@ fn rejected_substitutions_preserve_lookup_misses() {
                             accounts
                                 .iter()
                                 .filter(|line| !line.ends_with(" failed"))
-                                .all(|line| line.ends_with(" unaccounted=0")),
+                                .all(|line| line.ends_with(&other)),
                             "{dump}"
                         );
                     }
@@ -3171,7 +3181,11 @@ fn dependent_construction_misses_are_reachable_from_callers() {
                                 stable += 1;
                                 continue;
                             }
-                            "Nest" | "Init" | "Body" | "Aggr" | "Dmi" | "Closure" => 1,
+                            // And `Initialized<N::X>` and, cold, `Nested`, which
+                            // `nested(T)` converts and constructs (WP-6409).
+                            "Nest" if warm.is_empty() => 3,
+                            "Nest" => 2,
+                            "Init" | "Body" | "Aggr" | "Dmi" | "Closure" => 1,
                             _ => continue,
                         };
                         let [edge] = refs.subst_delegations(id) else {
@@ -18369,7 +18383,8 @@ int use2(const Wrap<X> &b) { return h<int>(0, static_cast<const Wrap<X> &&>(b));
         assert_eq!(off, on, "shadow compat {clang_compat}");
         let alias = key_line(&on, "keys  key=alias:G@3:");
         assert!(
-            alias.ends_with(" unaccounted=0 failed cert=1"),
+            // The class `W` of the parameter (WP-6409).
+            alias.ends_with(" unaccounted=1 failed cert=0"),
             "compat {clang_compat}: {alias}\n{on}"
         );
         // Both deductions delegate to the alias key: the second is the repeat.
@@ -23589,6 +23604,8 @@ fn wp4669_inheriting_ctor_using_base_no_spec_miss() {
 
 #[test]
 fn wp4669_inheriting_ctor_using_concept_and_explicit_inst() {
+    use kiln_ast::written_refs::SubstKind;
+
     let concept_src = "\
 template<class... Xs> struct Tuple {};
 template<class T> T& value();
@@ -23644,10 +23661,13 @@ template struct Zip<double*, double*>;
         );
         let keys: Vec<_> = tu.ast.written_refs.subst_keys().collect();
         assert!(!keys.is_empty(), "compat={compat}: expected Satisfaction key\n{dump}");
-        for (kid, _) in keys {
+        for (kid, key) in keys {
+            // `Zip<int*, int*>` and its base, whose constructor `Zip` inherits
+            // (WP-6409): an explicit specialization of `Zip` changes the answer.
+            let reads = if key.kind == SubstKind::Satisfaction { 2 } else { 0 };
             assert_eq!(
                 tu.ast.written_refs.subst_lookup_account(kid),
-                Some(0),
+                Some(reads),
                 "compat={compat} key {kid:?} non-zero unaccounted:\n{dump}"
             );
             assert!(!tu.ast.written_refs.subst_diverged(kid), "compat={compat}:\n{dump}");
@@ -37278,7 +37298,7 @@ static_assert(__is_same(KAssertCtrl<int>, int) && __is_same(KAssertCtrl<long>, l
         }
     };
 
-    let run_ns = |ns: &str, compat: u32| -> (Vec<Sig>, [u64; 10]) {
+    let run_ns = |ns: &str, compat: u32| -> (Vec<Sig>, [u64; 11]) {
         let src = format!("namespace {ns} {{\n{body}}}\n");
         // Program-level invariance: keys-off and keys-on dumps (excluding `keys ` lines) match.
         let (_, _, dump_off) = parse_written_refs_checked("rename.cpp", &src, compat, false);
@@ -37556,6 +37576,323 @@ fn key_accounts(
     (out, dump)
 }
 
+/// Why a key of a test older than WP-6409 counts a class that its
+/// conversions read.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Counted {
+    /// The certificate was false: nothing the key reaches names the class,
+    /// and the edit in the comment changes the key's answer (clang 22, clang
+    /// 19 and GCC 16 agree).
+    Right,
+    /// The certificate was right: the class is written, without a dependent
+    /// part, in the pattern of the key or in a declaration the key names.
+    /// To be given back where WP-6465 records the class.
+    GivenBack,
+    /// As `GivenBack`, but the records of the classes that a piece of text
+    /// reads (WP-5834) do not reach the key from there: the count stays.
+    StaysCounted,
+}
+
+/// The worlds of a row: `W`'s `noexcept` over `sizeof(int)` or over
+/// `sizeof(long)`, which decides the class that a conversion gives, and the
+/// twin of the holder charges in which nothing else counts.
+const INT: &[&str] = &["int"];
+const LONG: &[&str] = &["long"];
+const BOTH: &[&str] = &["int", "long"];
+const NAMED: &[&str] = &["named"];
+
+/// A row of [`CONVERSION_READS`]: the source, the keys, the worlds, the
+/// classes that nothing the key records names, and why. A variable, a member, a default argument and an
+/// enumerator have an account of their own, one bit: its classes
+/// (`"cv1: X, SC"`) count once, and not at all if it missed a read before.
+type ConversionRead = (
+    &'static str,
+    &'static [&'static str],
+    &'static [&'static str],
+    &'static [&'static str],
+    Counted,
+);
+
+/// The classes that keys of the tests below read in conversions and nothing
+/// names (WP-6409, spec/ast.md §18.14.11). Each counts one miss, next to
+/// what the test is about. The numbers are the numbers of these names.
+const CONVERSION_READS: &[ConversionRead] = {
+    use Counted::{GivenBack, Right, StaysCounted};
+    &[
+        // An inherited constructor: `IBc(int, int = 0)` makes it ambiguous.
+        (
+            "extent-traits",
+            &[
+                "alias:NtCtor<IDc<int>, int>",
+                "alias:Ctor<IDm<int>, int>",
+                "alias:Ctor2<IDm<int>, int>",
+            ],
+            BOTH,
+            &["IBc<int>"],
+            Right,
+        ),
+        ("extent-traits", &["alias:NtCtor<ID<int>, int>"], BOTH, &["IB<int>"], Right),
+        ("extent-traits", &["alias:NtCtor<ID<long>, int>"], BOTH, &["IB<long>"], Right),
+        // The result of a conversion function: whether it derives from the
+        // target (`struct DC : HC<long>`, without `Meta`).
+        (
+            "extent-trait-reads",
+            &[
+                "alias:Conv<Src, Meta>",
+                "alias:Ctor<Meta, Src>",
+                "alias:NtConv<Src, Meta>",
+                "alias:Ctor<Agg, Src>",
+            ],
+            BOTH,
+            &["D"],
+            Right,
+        ),
+        (
+            "extent-trait-reads",
+            &[
+                "alias:Conv<SrcC, Meta>",
+                "alias:Ctor<Meta, SrcC>",
+                "alias:NtConv<SrcC, Meta>",
+                "alias:Ctor<Agg, SrcC>",
+            ],
+            BOTH,
+            &["DC"],
+            Right,
+        ),
+        ("extent-trait-reads", &["alias:Conv<S11, Meta>"], BOTH, &["DA", "DB"], Right),
+        ("extent-trait-reads", &["alias:Conv<S11C, Meta>"], BOTH, &["DAC", "DBC"], Right),
+        ("extent-trait-reads", &["alias:Conv<S15, Meta>"], BOTH, &["PS<long *>"], Right),
+        // A parameter: `P(Src2) = delete`.
+        (
+            "extent-trait-reads",
+            &["alias:Ctor<T2, Src2>", "alias:Asg<T4 &, Src2>", "alias:Ctor<T10, S10>"],
+            BOTH,
+            &["P"],
+            Right,
+        ),
+        (
+            "extent-trait-reads",
+            &["alias:Ctor<T2C, Src2>", "alias:Asg<T4C &, Src2>", "alias:Ctor<T10C, S10C>"],
+            BOTH,
+            &["PC"],
+            Right,
+        ),
+        // A default argument's temporary: `Name(const char *)` and
+        // `Nc(const char *)` without `noexcept`. `NtCtor` writes `Src2`.
+        // `LoggerM`'s default argument missed `Nm<long>`'s destructor before.
+        (
+            "extent-trait-reads",
+            &["alias:NtCtor<Logger>", "alias:NtCtor<T1>", "alias:NtInv<F2, Src2>"],
+            BOTH,
+            &["the default argument: Name"],
+            Right,
+        ),
+        (
+            "extent-trait-reads",
+            &["alias:NtCtor<LoggerC>"],
+            BOTH,
+            &["the default argument: Nc<long>"],
+            Right,
+        ),
+        (
+            "extent-trait-reads",
+            &[
+                "alias:NtCtor<Logger>",
+                "alias:NtCtor<T1>",
+                "alias:NtCtor<LoggerM>",
+                "alias:NtCtor<LoggerC>",
+            ],
+            BOTH,
+            &["Src2"],
+            GivenBack,
+        ),
+        // The result of a conversion function again: `struct Other : Meta`,
+        // and `struct Meta : Other` for the two of `Other`.
+        (
+            "extent-class-declarations",
+            &[
+                "alias:Conv<S5, Meta>",
+                "alias:Conv<DC, Meta>",
+                "alias:Conv<S9, Meta>",
+                "alias:Conv<S11, Meta>",
+                "alias:Conv<S7, Meta>",
+                "alias:Conv<SW, Meta>",
+            ],
+            INT,
+            &["Other"],
+            Right,
+        ),
+        ("extent-class-declarations", &["alias:Conv<S10, Other>"], LONG, &["Meta"], Right),
+        ("extent-class-declarations", &["alias:Conv<S10C, Other>"], BOTH, &["Meta"], Right),
+        ("extent-class-template-members", &["Conv<B7<int>, Meta>"], INT, &["Other"], Right),
+        (
+            "extent-class-template-bases",
+            &["Conv<C1<int>, Meta>", "Conv<C2<int>, Meta>"],
+            INT,
+            &["Other"],
+            Right,
+        ),
+        (
+            "extent-class-template-bases",
+            &["Conv<C1<long>, Meta>", "Conv<C2<long>, Meta>"],
+            LONG,
+            &["Other"],
+            Right,
+        ),
+        // `RCv` and `NE2` write `Meta`. `RIc` and `ICv` reach it through a
+        // dependent call of `icf(Meta)`, which no record names:
+        // `template <class X> Meta(X &&) = delete` makes the call ill-formed.
+        (
+            "extent-class-template-bases",
+            &["RCv<Bk<long>>", "RCv<Bi<long>>", "RCv<BCk<long>>"],
+            BOTH,
+            &["Meta"],
+            GivenBack,
+        ),
+        (
+            "extent-class-template-bases",
+            &["RIc<Bk<long>>", "RIc<Bi<long>>", "RIc<BCi<long>>"],
+            BOTH,
+            &["Meta"],
+            Right,
+        ),
+        ("extent-holder-totality", &["alias:NE2<SNC<long>>"], BOTH, &["Meta"], GivenBack),
+        ("extent-holder-totality", &["alias:ICv<SNC<long>>"], BOTH, &["Meta"], Right),
+        // `X(SC{}).v` and `X((Meta *)nullptr).v`, written in a declaration
+        // that the key's rows lead to.
+        ("extent-var-init-reads", &["alias:CA1<int>"], BOTH, &["cv1: X, SC"], GivenBack),
+        ("extent-var-init-reads", &["alias:CA3<int>"], BOTH, &["CC3::k: X, SC"], GivenBack),
+        ("extent-var-init-reads", &["alias:CA8<int>"], BOTH, &["cn8: X, SC"], GivenBack),
+        ("extent-var-init-reads", &["alias:CA9<int>"], BOTH, &["CQ9::k: X, SC"], GivenBack),
+        ("extent-var-init-reads", &["alias:CS<int>"], BOTH, &["cs: X"], GivenBack),
+        ("extent-var-init-reads", &["alias:CG11<int>"], BOTH, &["cf11: X, SC"], GivenBack),
+        ("extent-var-init-reads", &["alias:CG12<int>"], BOTH, &["cf12's `x`: X, SC"], GivenBack),
+        ("extent-var-init-reads", &["alias:CG13<int>"], BOTH, &["CQ13::m: X, SC"], GivenBack),
+        ("extent-var-init-reads", &["alias:CG14<int>"], BOTH, &["CE14::v: X, SC"], GivenBack),
+        // The constructor writes them, and no row names a constructor.
+        ("extent-var-init-reads", &["alias:CG16<int>"], BOTH, &["CX2(int): X, SC"], StaysCounted),
+        (
+            "extent-var-init-chains",
+            &[
+                "alias:CV1<int>",
+                "alias:CV2<int>",
+                "alias:CV3<int>",
+                "alias:CV4<int>",
+                "alias:CV8<int>",
+                "alias:CV9<int>",
+                "alias:CV14<int>",
+            ],
+            BOTH,
+            &["the variable's initializer: X, SC"],
+            GivenBack,
+        ),
+        (
+            "extent-part-reads",
+            &[
+                "alias:CP1<int>",
+                "alias:CP3<int>",
+                "alias:CP4<int>",
+                "alias:CP5<int>",
+                "alias:CP6<int>",
+                "alias:CP7<int>",
+                "alias:CP8<int>",
+                "alias:CP9<int>",
+                "alias:CP10<int>",
+                "alias:CP11<int>",
+                "alias:CP15<int>",
+                "alias:CP16<int>",
+                "alias:CP17<int>",
+                "alias:CP18<int>",
+                "alias:CP19<int>",
+                "alias:CP24<int>",
+                "alias:CP25<int>",
+                "alias:CP26<int>",
+                "alias:CP27<int>",
+                "alias:CP29<int>",
+                "alias:CP30<int>",
+            ],
+            BOTH,
+            &["the part: X, SC"],
+            GivenBack,
+        ),
+        // The constructor `CM2()`; the alignment of `CK21` and `CK22`, which is
+        // read before the class is declared.
+        (
+            "extent-part-reads",
+            &["alias:CP2<int>", "alias:CP21<int>", "alias:CP22<int>"],
+            BOTH,
+            &["the part: X, SC"],
+            StaysCounted,
+        ),
+        // The target `Z14<T>` is dependent, so no row names `Z14<int>`:
+        // `template <> struct Z14<int> { Z14(int) = delete; }`.
+        ("extent-part-reads", &["alias:P14<int>"], BOTH, &["Z14<int>"], Right),
+        ("extent-part-reads", &["alias:CP14<int>"], BOTH, &["CZ14<int>"], Right),
+        // The class only the deduction guide names: an explicit
+        // specialization of it whose constructor is deleted.
+        ("extent-namespace-declarations", &["alias:DGT<int>"], INT, &["DG<Other>"], Right),
+        ("extent-namespace-declarations", &["alias:DGT<int>"], LONG, &["DG<Meta>"], Right),
+        // `pq(T{}, Meta{})`: the parameter `Other` (`Other(Meta)`) and the
+        // argument, which the pattern writes.
+        ("extent-namespace-declarations", &["partial:HasPQ<Tq, void>"], INT, &["Other"], Right),
+        ("extent-namespace-declarations", &["partial:HasPQ<Tq, void>"], INT, &["Meta"], GivenBack),
+        // `CharBox{qDeclval<U>()}` in the pattern.
+        (
+            "extent-namespace-read-coverage",
+            &["alias:QNarrow<CleanChar>"],
+            BOTH,
+            &["CharBox"],
+            GivenBack,
+        ),
+        // `+decltype(ns){}` in the pattern, or in `ptr`'s initializer.
+        ("lambda-body-reads", &["Address<int>"], BOTH, &["the closure of `ns`"], GivenBack),
+        ("lambda-body-reads", &["Skipped<int>"], BOTH, &["ptr: the closure of `ns`"], GivenBack),
+        // The dependent class that the trait constructs: a specialization
+        // of it. The parameter of `x_conv_pick`: `template <class X>
+        // IC(X &&) = delete` makes the call ill-formed.
+        (
+            "holder_charges_forms.cpp",
+            &["alias:t_ctor_trait_A<int>"],
+            NAMED,
+            &["t_ctor_trait_S<int>"],
+            Right,
+        ),
+        (
+            "holder_charges_forms.cpp",
+            &["alias:t_ctor_req_A<int>"],
+            NAMED,
+            &["t_ctor_req_S<int>"],
+            Right,
+        ),
+        (
+            "holder_charges_forms.cpp",
+            &["alias:t_ctor_sfinae_A<int>"],
+            NAMED,
+            &["t_ctor_sfinae_S<int>"],
+            Right,
+        ),
+        (
+            "holder_charges_forms.cpp",
+            &["alias:t_ctor_sfinae_conv_A<int>"],
+            NAMED,
+            &["t_ctor_sfinae_conv_S<int>"],
+            Right,
+        ),
+        ("holder_charges_forms.cpp", &["alias:x_conv_A<int>"], NAMED, &["IC<int, 1>"], Right),
+        ("wp5095", &["alias:ClassHeadNttpCleanKey<int>"], BOTH, &["N's default: X, SC"], GivenBack),
+    ]
+};
+
+/// How many classes the key `label` of `source` reads in conversions and
+/// does not name, in `world`.
+fn conversion_reads(source: &str, label: &str, world: &str) -> u16 {
+    let classes = CONVERSION_READS
+        .iter()
+        .filter(|r| r.0 == source && r.1.contains(&label) && r.2.contains(&world))
+        .map(|r| r.3.len());
+    u16::try_from(classes.sum::<usize>()).unwrap()
+}
+
 /// WP-5033 (spec/ast.md §18.14.11): T1 class-property and T2 operation
 /// traits are accounted through the extents they read. Every key of
 /// `extent-traits.cpp` (complete controls of each family, charging reads of
@@ -37626,10 +37963,18 @@ fn wp5033_trait_extents_families_and_charges() {
     for compat in [19, 22] {
         let (accounts, dump) = key_accounts("extent-traits.cpp", src, compat);
         for label in complete {
-            assert_eq!(accounts.get(label), Some(&Some(0)), "{label} compat {compat}:\n{dump}");
+            assert_eq!(
+                accounts.get(label),
+                Some(&Some(conversion_reads("extent-traits", label, "int"))),
+                "{label} compat {compat}:\n{dump}"
+            );
         }
         for label in charged {
-            assert_eq!(accounts.get(label), Some(&Some(1)), "{label} compat {compat}:\n{dump}");
+            assert_eq!(
+                accounts.get(label),
+                Some(&Some(1 + conversion_reads("extent-traits", label, "int"))),
+                "{label} compat {compat}:\n{dump}"
+            );
         }
         // A charging `_v` closing proof commits no key (X4).
         assert!(!accounts.contains_key("var-init:ntctor_v<Nsdmi<long>>"), "{dump}");
@@ -38162,10 +38507,18 @@ fn wp5055_trait_read_sets_charge_what_overload_resolution_reads() {
     for compat in [19, 22] {
         let (accounts, dump) = key_accounts("extent-trait-reads.cpp", src, compat);
         for label in WP5055_CHARGED {
-            assert_eq!(accounts.get(label), Some(&Some(1)), "{label} compat {compat}:\n{dump}");
+            assert_eq!(
+                accounts.get(label),
+                Some(&Some(1 + conversion_reads("extent-trait-reads", label, "int"))),
+                "{label} compat {compat}:\n{dump}"
+            );
         }
         for label in WP5055_COMPLETE {
-            assert_eq!(accounts.get(label), Some(&Some(0)), "{label} compat {compat}:\n{dump}");
+            assert_eq!(
+                accounts.get(label),
+                Some(&Some(conversion_reads("extent-trait-reads", label, "int"))),
+                "{label} compat {compat}:\n{dump}"
+            );
         }
         // The keyed partial selection of the read class `PS<long *>` is
         // linked as a completion of the trait's key.
@@ -38209,14 +38562,14 @@ static_assert(d5::value == {yes} && d6::value);
             for label in WP5055_CHARGED {
                 assert_eq!(
                     accounts.get(label),
-                    Some(&Some(1)),
+                    Some(&Some(1 + conversion_reads("extent-trait-reads", label, size))),
                     "{label} sizeof({size}) compat {compat}:\n{dump}"
                 );
             }
             for label in WP5055_COMPLETE {
                 assert_eq!(
                     accounts.get(label),
-                    Some(&Some(0)),
+                    Some(&Some(conversion_reads("extent-trait-reads", label, size))),
                     "{label} sizeof({size}) compat {compat}:\n{dump}"
                 );
             }
@@ -38257,9 +38610,10 @@ static_assert(a::value == {value} && b == {value});
 "
                 );
                 let (accounts, dump) = key_accounts("trait_reads_reuse.cpp", &src, compat);
+                // `H<long>` and the result class `DD<long>` (WP-6409).
                 assert_eq!(
                     accounts.get("alias:Conv<Src, Meta>"),
-                    Some(&Some(1)),
+                    Some(&Some(2)),
                     "sizeof({size}) early={} compat {compat}:\n{dump}",
                     !early.is_empty()
                 );
@@ -38453,7 +38807,11 @@ fn wp5055_class_declaration_extents_charge() {
             .chain(&WP5062_NS_IN_CLASS_FILE)
             .chain(&WP5068_DECL_CHARGED)
         {
-            assert_eq!(accounts.get(*label), Some(&Some(1)), "{label} compat {compat}:\n{dump}");
+            assert_eq!(
+                accounts.get(*label),
+                Some(&Some(1 + conversion_reads("extent-class-declarations", label, "int"))),
+                "{label} compat {compat}:\n{dump}"
+            );
         }
         for label in WP5055_DECL_COMPLETE
             .iter()
@@ -38461,7 +38819,11 @@ fn wp5055_class_declaration_extents_charge() {
             .chain(&WP5055_DECL_COMPLETE_F3)
             .chain(&WP5055_DECL_COMPLETE_F9)
         {
-            assert_eq!(accounts.get(*label), Some(&Some(0)), "{label} compat {compat}:\n{dump}");
+            assert_eq!(
+                accounts.get(*label),
+                Some(&Some(conversion_reads("extent-class-declarations", label, "int"))),
+                "{label} compat {compat}:\n{dump}"
+            );
         }
         assert_eq!(wp5055_lambda_gap(&accounts), Some(1), "compat {compat}:\n{dump}");
     }
@@ -38545,14 +38907,14 @@ static_assert(Q6C::k() && __is_same(cz1, Meta) && __is_same(cz2, Meta) && U7C::k
             {
                 assert_eq!(
                     accounts.get(*label),
-                    Some(&Some(1)),
+                    Some(&Some(1 + conversion_reads("extent-class-declarations", label, size))),
                     "{label} sizeof({size}) compat {compat}:\n{dump}"
                 );
             }
             for label in &WP5055_DECL_COMPLETE_F3[..3] {
                 assert_eq!(
                     accounts.get(*label),
-                    Some(&Some(0)),
+                    Some(&Some(conversion_reads("extent-class-declarations", label, size))),
                     "{label} sizeof({size}) compat {compat}:\n{dump}"
                 );
             }
@@ -38738,9 +39100,10 @@ static_assert(__is_same(guc5, Meta) && gzc5 == 2);
             let (_, dump) = key_accounts("class_template_members_flip.cpp", &twin, compat);
             let accounts = wp5068_alias_accounts(&dump);
             for label in WP5068_MEMBERS_CHARGED {
+                let account = 1 + conversion_reads("extent-class-template-members", label, size);
                 assert_eq!(
-                    accounts.get(label).map(String::as_str),
-                    Some("1"),
+                    accounts.get(label),
+                    Some(&account.to_string()),
                     "{label} sizeof({size}) compat {compat}:\n{dump}"
                 );
             }
@@ -39164,7 +39527,7 @@ fn wp5068_holder_totality_value_flip_twins() {
             for label in WP5068_HOLDER_CLEAN {
                 assert_eq!(
                     cert(label),
-                    Some(true),
+                    Some(conversion_reads("extent-holder-totality", label, size) == 0),
                     "{label} sizeof({size}) compat {compat}:\n{dump}"
                 );
             }
@@ -39772,9 +40135,10 @@ static_assert(__is_same(hd2, Meta) && __is_same(hd4, Meta) && __is_same(hd6, Met
             let accounts = wp5068_alias_accounts(&dump);
             let certs = wp5068_certs(&dump);
             for label in WP5074_BASES_CHARGED {
+                let account = 1 + conversion_reads("extent-class-template-bases", label, size);
                 assert_eq!(
-                    accounts.get(label).map(String::as_str),
-                    Some("1"),
+                    accounts.get(label),
+                    Some(&account.to_string()),
                     "{label} sizeof({size}) compat {compat}:\n{dump}"
                 );
                 assert_eq!(
@@ -39784,14 +40148,15 @@ static_assert(__is_same(hd2, Meta) && __is_same(hd4, Meta) && __is_same(hd6, Met
                 );
             }
             for label in WP5074_BASES_COMPLETE {
+                let account = conversion_reads("extent-class-template-bases", label, size);
                 assert_eq!(
-                    accounts.get(label).map(String::as_str),
-                    Some("0"),
+                    accounts.get(label),
+                    Some(&account.to_string()),
                     "{label} sizeof({size}) compat {compat}:\n{dump}"
                 );
                 assert_eq!(
                     certs.get(&format!("alias:{label}")),
-                    Some(&true),
+                    Some(&(account == 0)),
                     "{label} sizeof({size}) compat {compat}:\n{dump}"
                 );
             }
@@ -40420,12 +40785,20 @@ fn wp5058_var_init_read_sets_charge() {
     for compat in [19, 22] {
         let (accounts, dump) = key_accounts("extent-var-init-reads.cpp", src, compat);
         for label in WP5058_VAR_CHARGED.iter().chain(&WP5058_VAR_GAPS_CLOSED) {
-            assert_eq!(accounts.get(*label), Some(&Some(1)), "{label} compat {compat}:\n{dump}");
+            assert_eq!(
+                accounts.get(*label),
+                Some(&Some(1 + conversion_reads("extent-var-init-reads", label, "int"))),
+                "{label} compat {compat}:\n{dump}"
+            );
         }
         for label in
             WP5058_VAR_COMPLETE.iter().chain(&WP5078_PART_FORMER_GAPS_CLEAN).chain(&WP5058_VAR_GAPS)
         {
-            assert_eq!(accounts.get(*label), Some(&Some(0)), "{label} compat {compat}:\n{dump}");
+            assert_eq!(
+                accounts.get(*label),
+                Some(&Some(conversion_reads("extent-var-init-reads", label, "int"))),
+                "{label} compat {compat}:\n{dump}"
+            );
         }
     }
 }
@@ -40465,7 +40838,7 @@ static_assert(cg16::value == 1);
             for label in WP5058_VAR_CHARGED.iter().chain(&WP5058_VAR_GAPS_CLOSED) {
                 assert_eq!(
                     accounts.get(*label),
-                    Some(&Some(1)),
+                    Some(&Some(1 + conversion_reads("extent-var-init-reads", label, size))),
                     "{label} sizeof({size}) compat {compat}:\n{dump}"
                 );
             }
@@ -40476,7 +40849,7 @@ static_assert(cg16::value == 1);
             {
                 assert_eq!(
                     accounts.get(*label),
-                    Some(&Some(0)),
+                    Some(&Some(conversion_reads("extent-var-init-reads", label, size))),
                     "{label} sizeof({size}) compat {compat}:\n{dump}"
                 );
             }
@@ -40520,8 +40893,9 @@ fn wp5058_var_init_chains_charge() {
         "V1", "V2", "V3", "V4", "V5", "V6", "V7", "V8", "V9", "V14", "CV5", "CV6", "CV7", "C1",
         "B14", "N1", "N2", "N3", "N4", "CN1", "CN2", "CN3", "CN4", "SA1", "SA2", "SA3", "SA4",
         "CSA1", "CSA2", "CSA3", "CSA4", "F1", "F2", "F3", "F4", "CF1", "CF2", "CF3", "CF4", "D16",
+        "VB",
     ];
-    let complete = ["CV1", "CV2", "CV3", "CV4", "CV8", "CV9", "CV14", "CSP"];
+    let complete = ["CV1", "CV2", "CV3", "CV4", "CV8", "CV9", "CV14", "CSP", "CVB"];
     for compat in [19, 22] {
         for (size, v) in [("int", 2), ("long", 1)] {
             let mut twin =
@@ -40545,6 +40919,13 @@ template <class U> concept Cp = __is_base_of(Meta, U);
 template <class T> constexpr T csp = Cp<D6P> ? 1 : 2;
 template <class T> using CSP = IC<T, csp<T>>;
 static_assert(CSP<int>::value == 1);
+constexpr int bm0 = __is_base_of(Meta, D6) ? 1 : 2;
+constexpr int bn0 = bm0;
+template <class T> using VB = IC<int, bn0 + 0 * sizeof(T)>;
+constexpr int cbm0 = __is_base_of(Meta, D6C) ? 1 : 2;
+constexpr int cbn0 = cbm0;
+template <class T> using CVB = IC<int, cbn0 + 0 * sizeof(T)>;
+static_assert(VB<int>::value == {v} && CVB<int>::value == 1);
 static_assert(f1v::value == {v} && f2v::value == {v} && f3v::value == {v} && f4v::value == {v});
 static_assert(cf1v::value == 1 && cf2v::value == 1 && cf3v::value == 1 && cf4v::value == 1);
 "
@@ -40556,7 +40937,7 @@ static_assert(cf1v::value == 1 && cf2v::value == 1 && cf3v::value == 1 && cf4v::
             for (label, want) in rows {
                 assert_eq!(
                     accounts.get(&label),
-                    Some(&Some(want)),
+                    Some(&Some(want + conversion_reads("extent-var-init-chains", &label, size))),
                     "{label} sizeof({size}) compat {compat}:\n{dump}"
                 );
             }
@@ -40839,6 +41220,11 @@ static_assert(o1::value == 4 && o2::value == 5 && o3::value == 5 && o4::value ==
 static_assert(o5::value == 5 && o6::value && o7::value == 7 && o8::value == sizeof(void *));
 static_assert(o9::value && o10::value == 8 && o11::value == 4 && o12::value == 5);
 static_assert(o13::value == 5 && o14::value == 1 && o15::value == 3);
+template <class T> struct BM {{ static constexpr int g() {{ return __is_base_of(Meta, D6) ? 1 : 2; }} }};
+template <class T> using PB = IC<int, BM<T>::g()>;
+template <class T> struct CBM {{ static constexpr int g() {{ return __is_base_of(Meta, D6C) ? 1 : 2; }} }};
+template <class T> using CPB = IC<int, CBM<T>::g()>;
+static_assert(PB<int>::value == {v} && CPB<int>::value == 1);
 "
             );
             let (accounts, dump) = key_accounts("part_reads_flip.cpp", &twin, compat);
@@ -40846,17 +41232,20 @@ static_assert(o13::value == 5 && o14::value == 1 && o15::value == 3);
                 .iter()
                 .chain(&WP5078_PART_CLEAN_CONSERVATIVE)
                 .chain(&WP5078_PART_UNREAD_CONSERVATIVE)
+                .chain(&["alias:PB<int>"])
             {
                 assert_eq!(
                     accounts.get(*label),
-                    Some(&Some(1)),
+                    Some(&Some(1 + conversion_reads("extent-part-reads", label, size))),
                     "{label} sizeof({size}) compat {compat}:\n{dump}"
                 );
             }
-            for label in WP5078_PART_CLEAN.iter().chain(&WP5078_PART_UNREAD) {
+            for label in
+                WP5078_PART_CLEAN.iter().chain(&WP5078_PART_UNREAD).chain(&["alias:CPB<int>"])
+            {
                 assert_eq!(
                     accounts.get(*label),
-                    Some(&Some(0)),
+                    Some(&Some(conversion_reads("extent-part-reads", label, size))),
                     "{label} sizeof({size}) compat {compat}:\n{dump}"
                 );
             }
@@ -41214,13 +41603,17 @@ fn wp5062_namespace_declaration_extents_charge() {
         for label in WP5062_NS_CHARGED {
             assert_eq!(
                 accounts.get(label),
-                Some(&Some(1)),
+                Some(&Some(1 + conversion_reads("extent-namespace-declarations", label, "int"))),
                 "{label} compat {compat}: {:?}\n{dump}",
                 accounts.keys().collect::<Vec<_>>()
             );
         }
         for label in WP5062_NS_COMPLETE {
-            assert_eq!(accounts.get(label), Some(&Some(0)), "{label} compat {compat}:\n{dump}");
+            assert_eq!(
+                accounts.get(label),
+                Some(&Some(conversion_reads("extent-namespace-declarations", label, "int"))),
+                "{label} compat {compat}:\n{dump}"
+            );
         }
         for (var, account) in WP5062_NS_LAMBDAS {
             assert_eq!(
@@ -41289,14 +41682,14 @@ static_assert(k64::value == {yes});
             for label in WP5062_NS_CHARGED {
                 assert_eq!(
                     accounts.get(label),
-                    Some(&Some(1)),
+                    Some(&Some(1 + conversion_reads("extent-namespace-declarations", label, size))),
                     "{label} sizeof({size}) compat {compat}:\n{dump}"
                 );
             }
             for label in WP5062_NS_COMPLETE {
                 assert_eq!(
                     accounts.get(label),
-                    Some(&Some(0)),
+                    Some(&Some(conversion_reads("extent-namespace-declarations", label, size))),
                     "{label} sizeof({size}) compat {compat}:\n{dump}"
                 );
             }
@@ -41402,7 +41795,7 @@ void ordinary_block() {
             ] {
                 assert_eq!(
                     accounts.get(&format!("alias:{key}")),
-                    Some(&Some(0)),
+                    Some(&Some(conversion_reads("lambda-body-reads", key, ty))),
                     "{key}, {ty}, compat {compat}:\n{dump}"
                 );
             }
@@ -41829,9 +42222,10 @@ fn assert_enum_fact_key_closures(
         "alias:R9<CE9>",
         "partial:EnumBitCastable<CE9, void>",
     ] {
+        let reads = conversion_reads("extent-namespace-read-coverage", label, size);
         assert_eq!(
             accounts.get(label),
-            Some(&(Some(0), false, true)),
+            Some(&(Some(reads), reads != 0, reads == 0)),
             "{label} sizeof({size}) compat {compat}:\n{dump}"
         );
     }
@@ -44725,7 +45119,8 @@ fn holder_charge_matrix(name: &str, src: &str, charged: &[&str], over: &[&str]) 
             let at = |label: &str| format!("{name} {label} {world} compat {compat}:\n{dump}");
             assert_eq!(late, 0, "{}", at("census-late-charges"));
             for &label in charged {
-                let want = if world == "named" { (false, true) } else { (true, false) };
+                let named = world == "named" && conversion_reads(name, label, world) == 0;
+                let want = if named { (false, true) } else { (true, false) };
                 assert_eq!(keys.get(label), Some(&want), "{}", at(label));
             }
             for &label in over {
@@ -47585,7 +47980,7 @@ fn wp5095_check_matrix(
                 for &label in complete {
                     assert_eq!(
                         accounts.get(label),
-                        Some(&Some(0)),
+                        Some(&Some(conversion_reads("wp5095", label, size))),
                         "{label} warm={warm} sizeof({size}) compat={compat}:\n{dump}"
                     );
                 }

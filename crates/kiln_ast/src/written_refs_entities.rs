@@ -182,13 +182,20 @@ impl Reached {
 }
 
 impl WrittenRefs {
-    /// The declarations the header of a key names: `template` and every
-    /// declaration in `args` and in the arguments of the specializations
-    /// around it, each with the scopes around it that are not namespaces.
-    pub fn header_decls(ast: &crate::Ast, template: DeclId, args: ArgListId) -> FxHashSet<DeclId> {
+    /// The declarations the header of a key names: `decl` and every
+    /// declaration in `args`, in its own arguments when it is a
+    /// specialization, and in those of the specializations around it, each
+    /// with the scopes around it that are not namespaces.
+    pub fn header_decls(
+        ast: &crate::Ast,
+        decl: DeclId,
+        args: Option<ArgListId>,
+    ) -> FxHashSet<DeclId> {
         let mut r = Reached::default();
-        r.args(ast, args, false);
-        r.decl(ast, template);
+        if let Some(args) = args {
+            r.args(ast, args, false);
+        }
+        r.decl(ast, decl);
         r.decls.into_iter().collect()
     }
 

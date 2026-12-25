@@ -21431,16 +21431,17 @@ conversion reads a class: the constructors of the target, or the conversion
 functions of the source ([over.match.copy], [over.match.conv],
 [over.match.ref], [over.match.list], [conv]/3 to /5). So does an
 initialization that chooses a constructor (`T(1)`, `new T(1)`,
-[over.match.ctor]). An implicit conversion that an expression performs has a
-row that names the constructor or conversion function, and with it the class
-(§18.15). The others leave no record of the class: the conversion fails (no
-function is viable, the best one is deleted, explicit or ambiguous, or a later
-check of the chosen one fails: access, narrowing, a constant expression), it
-belongs to an overload that is not chosen, or its place records no row (an
-explicit constructor call, the arguments of a partial specialization). An edit
-of the class can still change the answer. So the key counts one miss for each
-such class that is not recorded for it, and is not certified, whether it
-failed or was satisfied:
+[over.match.ctor]). In a construction without arguments (`T()`, `T{}`) nothing
+is converted, so nothing is charged. An implicit conversion that an expression
+performs has a row that names the constructor or conversion function, and with
+it the class (§18.15). The others leave no record of the class: the conversion
+fails (no function is viable, the best one is deleted, explicit or ambiguous,
+or a later check of the chosen one fails: access, narrowing, a constant
+expression), it belongs to an overload that is not chosen, or its place records
+no row (an explicit constructor call, the arguments of a partial
+specialization). An edit of the class can still change the answer. So the key
+counts one miss for each such class that is not recorded for it, and is not
+certified, whether it failed or was satisfied:
 
     struct P { P(void *); };
     struct H { void pick(P); };
@@ -21448,21 +21449,58 @@ failed or was satisfied:
     bool b = C<H>;      // unsatisfied; `P(int)` changes that
 
 The only row is `pick`, and it names `H::pick` and `H`; nothing names `P`. A
-class is recorded here as said above: a row of the key names it or a member of
-it, or the key's arguments or the scopes around its template do. A class that
-a client reaches only through the type or the text of a recorded entity is
-not: one in the signature of a recorded function, as `P` above, a base of a
-recorded class or the type of one of its members. So a conversion that a
+class is named here when a row of the key names it or a member of it, when the
+key's arguments or the scopes around its template do, or when it is in the
+closure of the definition of such a class, as said above: a base, or the type
+of a non-static data member, and so on through those. An array member counts as
+a member of its element type, whatever its bounds; a pointer, a reference or a
+pointer to member reads the declaration of its class only, so that class is not
+in the closure, and an edit of it is no edit of the class with the member. The
+closure stops at a class whose definition was instantiated: a specialization is
+recorded by its name only. An explicit specialization is followed like any
+other class. What is left is not named: a class that is only in the signature
+of a recorded function, as `P` above, only the result of a conversion function
+(whether it is derived from the target is read), only the type of a static
+member, or a base or member of an instantiated class. So a conversion that a
 conversion function performs can still count its target class, whose
 constructors were candidates as well. The reason of the miss is the *unnamed
 conversion class*. The key's lines do not say it: the miss is one
 of `unaccounted-misses`. For an entity whose instantiation is accounted by
 itself (an extent, below) the same rule holds with its own rows, and the
 census counts the charge under the letter `k`. A conversion in a default
-argument needs no rule of its own: the argument is instantiated outside the
-immediate context, so a failure there is an error of the program and selects
-nothing else. The records do not say which class was read; a record of the
-class that lets such a key keep its certificate is WP-6465.
+argument is instantiated outside the immediate context, so one that fails is an
+error of the program; the class is still counted, because another constructor
+of it can change whether the call is `noexcept`. The records do not say which
+class was read; a record of the class that lets such a key keep its certificate
+is WP-6465.
+
+The count does not ask whether an edit of the class can change the answer, so
+it also takes the certificate of keys that could keep it, until WP-6465 gives
+it back. Such a key reads a class that loses to an identity conversion, as in
+a tag dispatch or in the copy of a class that has a converting constructor
+from another class as well:
+
+    struct Tag {}; struct Other {};
+    template <class F> constexpr bool pick(Tag) { return false; }
+    template <class F> constexpr bool pick(Other) { return true; }
+    template <class F> concept C = pick<F>(Other{});   // `Tag` and `Other` count
+
+or it reads a class that is written, without a dependent part, in the pattern
+of the key itself: `X` in `template <class T> using A = I<X(1).v>;`. The rows
+of the pattern name that class, but the count looks at the key's own rows.
+
+The rule is about a user-defined conversion. A conversion of a pointer to a
+pointer to a base class reads the bases of the class it points to, and that
+class is not counted when nothing names it (WP-6567):
+
+    struct D {};
+    struct Meta {};
+    struct H { static D *mk(); static void pick(Meta *); };
+    template <class Q> concept C = requires { Q::pick(Q::mk()); };
+    bool b = C<H>;      // unsatisfied, `cert=1`; `struct D : Meta` changes that
+
+The same holds for a comparison of two pointers, a `static_cast` between them
+and a conversion function whose result is a `D *`.
 
 Three kinds of substitution made by the completion of a class are exempt, as a
 stated limit: the key that completed the class can keep its certificate

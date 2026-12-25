@@ -8,7 +8,8 @@
 //! class until it closes, and counts a miss for each class that nothing it
 //! recorded names.
 
-use kiln_ast::decl::DeclKind;
+use kiln_ast::decl::{DeclKind, PayloadClass};
+use kiln_ast::templates::SpecKind;
 use kiln_ast::written_refs::{ExtentChargeEvent, SubstKind, WrittenRefs};
 use kiln_ast::{ArgListId, DeclId, QualType};
 use kiln_source::fx::FxHashSet;
@@ -121,8 +122,21 @@ impl Sema<'_, '_> {
         if reads.is_empty() {
             return reads;
         }
+        let mut named = self.classes_named_by_key(s, args);
+        reads.retain(|c| !named.contains(c));
+        if !reads.is_empty() {
+            self.name_definition_closure(&mut named);
+            reads.retain(|c| !named.contains(c));
+        }
+        reads
+    }
+
+    /// What `s`, closing as the key of `args`, names itself: its header, the
+    /// scopes around it and its rows. The definitions of these classes name
+    /// more ([`Self::name_definition_closure`]).
+    pub(super) fn classes_named_by_key(&self, s: &KeyScope, args: ArgListId) -> FxHashSet<DeclId> {
         let refs = &self.ast.written_refs;
-        let mut named = WrittenRefs::header_decls(&self.ast, s.template, args);
+        let mut named = WrittenRefs::header_decls(&self.ast, s.template, Some(args));
         for r in &s.rows {
             self.name_with_scopes([r.entity, r.found, r.naming_class], &mut named);
         }
@@ -139,8 +153,7 @@ impl Sema<'_, '_> {
                 _ => {}
             }
         }
-        reads.retain(|c| !named.contains(c));
-        reads
+        named
     }
 
     /// Whether extent `e`, which ends, read a class in a conversion that
@@ -150,10 +163,7 @@ impl Sema<'_, '_> {
             return false;
         }
         let refs = &self.ast.written_refs;
-        let args = self.ast.spec_info(e.entity).map(|(_, i)| i.args);
-        let mut named = args
-            .map_or_else(FxHashSet::default, |a| WrittenRefs::header_decls(&self.ast, e.entity, a));
-        self.name_with_scopes([Some(e.entity), None, None], &mut named);
+        let mut named = WrittenRefs::header_decls(&self.ast, e.entity, None);
         for i in e.spec_mark..refs.spec_len_raw() {
             if let Some((_, r)) = refs.spec_id_at(i)
                 && self.ast.first(r.spec) == e.entity
@@ -168,7 +178,61 @@ impl Sema<'_, '_> {
                 self.name_with_scopes([r.entity, r.found, None], &mut named);
             }
         }
+        if e.conversions.iter().all(|c| named.contains(c)) {
+            return false;
+        }
+        self.name_definition_closure(&mut named);
         e.conversions.iter().any(|c| !named.contains(c))
+    }
+
+    /// Adds the closure of the definitions of the classes in `named`: their
+    /// bases and the types of their non-static data members, through arrays,
+    /// and so on through those (spec/ast.md §18.14.11). A pointer, reference
+    /// or pointer-to-member member reads no definition. The definition of an
+    /// instantiated class is not followed: a record names it by its name
+    /// only. Bounded; a class past the bound stays unnamed.
+    pub(super) fn name_definition_closure(&self, named: &mut FxHashSet<DeclId>) {
+        let ast = &self.ast;
+        let mut work: Vec<DeclId> = named.iter().copied().collect();
+        let mut steps = 0;
+        while let Some(d) = work.pop() {
+            if ast.decls.get(d).kind().payload() != PayloadClass::Record
+                || self.is_instantiated_class(d)
+            {
+                continue;
+            }
+            let Some(def) = ast.definition_unaudited(d) else { continue };
+            steps += 1;
+            if steps > 1024 {
+                return;
+            }
+            let bases = ast.decls.bases(def, &ast.lists).map(|b| b.ty);
+            let fields = ast.decls.members(def).filter_map(|m| {
+                let n = ast.decls.get(m);
+                (n.kind() == DeclKind::Field).then(|| n.ty()).flatten()
+            });
+            for ty in bases.chain(fields) {
+                if let Some(c) = ast.types.as_record(self.base_element(ty)) {
+                    let c = ast.first(c);
+                    if named.insert(c) {
+                        work.push(c);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Whether the definition of class `c` is the result of a substitution:
+    /// a specialization that is not an explicit one, or a class in it.
+    fn is_instantiated_class(&self, c: DeclId) -> bool {
+        let ast = &self.ast;
+        if let Some((_, i)) = ast.spec_info(c) {
+            return i.kind != SpecKind::ExplicitSpecialization;
+        }
+        if let Some((_, i)) = ast.member_spec_info(c) {
+            return i.kind != SpecKind::ExplicitSpecialization;
+        }
+        ast.instantiated_from(c).is_some()
     }
 
     /// Adds the declarations of a row, each with the scopes around it.
