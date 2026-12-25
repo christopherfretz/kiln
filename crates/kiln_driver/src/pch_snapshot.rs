@@ -522,9 +522,52 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 362 (WP-5764) carries the definition-only routes of
 /// member-access qualifier components (`WrittenRefsSection::def_only`) and
 /// their site form in the transient walk provenance.
-/// Version 379 (WP-5560) carries the marks of the entries that name a
+/// Version 363 (WP-5596) carries the overlay of the lexical lists
+/// (`Ast::lexical_lists`).
+/// Version 369 (WP-5603) reads `failed` for every failed root slot of a
+/// failed partial match, also before an argument slot, and carries the
+/// `->` row of a failed member access. Earlier snapshots hold the old roots.
+/// Version 370 (WP-5749) has two new diagnostic ids (`DiagId`'s schema
+/// hash).
+/// Version 376 (WP-5579) carries the written qualifiers of
+/// pseudo-destructors (`WrittenRefsSection::pseudo_dtors`).
+/// Version 377 (WP-5619) carries the diagnostic ID `drv_verify_held_vars`,
+/// the counting probes of an expansion statement
+/// (`ExpansionData::count`, `count_form`) and the loops of a body made to
+/// iterate a range argument (`eval_loops`).
+/// Version 390 (WP-5745) carries what each substitution key skipped and what
+/// its certificate leaves out (`WrittenRefsSection::subst_key_skips`,
+/// `subst_skipped_names`, `subst_key_exempt`).
+/// Version 391 (WP-5928) adds the `sema_friend_spec_requires_clause`
+/// diagnostic id.
+/// Version 392 (WP-5763) carries the candidates each resolved call and
+/// operator had (`AdlSet::found`, `WrittenRefsSection::candidate_rows` and
+/// its token-less twin).
+/// Version 393 (WP-5674) adds the skipped fields `InstState::arg_uses_left`
+/// and `InstState::dependent_cast`; the bytes are those of version 392.
+/// Version 394 (WP-5906) is a new diagnostic id
+/// (`sema_enum_alignment_changed`) and the uses of opaque enumerations
+/// behind it (`Sema::opaque_enum_uses`, not written, named by the schema).
+/// Version 395 (WP-5944) adds the diagnostic ids
+/// `sema_member_not_yet_instantiated` and
+/// `note_non_instantiated_member_here`, which change only the schema hash.
+/// Version 396 (WP-5691) records the class heads that out-of-class member
+/// declarations repeat (`RegionPart::Enclosing*`, `HeadBuild::repeats_class`)
+/// and the constraints of abbreviated function templates
+/// (`RegionPart::AbbreviatedConstraint`).
+/// Version 397 (WP-6214) carries the completed constraint checks that were
+/// found to select nothing without a token and have no key: they were
+/// trivial, or an imported image left their key out
+/// (`subst_judged_checks`), in written references.
+/// Version 398 (WP-5816) adds the `sema_deduced_incomplete_pack`
+/// diagnostic id and `DeducedArgs::empty_packs`, which is not encoded.
+/// Version 399 (WP-5689) carries which `Type` entries name the tag of an
+/// elaborated-type-specifier (`WrittenRefsSection::elaborated_tags`).
+/// Version 400 (WP-6249) carries the failed requirements that a key's
+/// skipped places stand behind (`WrittenRefsSection::subst_skip_stops`).
+/// Version 401 (WP-5560) carries the marks of the entries that name a
 /// `^^` operand (`WrittenRefsSection::reflect_operands`).
-pub(crate) const FORMAT_VERSION: u32 = 379;
+pub(crate) const FORMAT_VERSION: u32 = 401;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
@@ -542,11 +585,19 @@ fn excluded(args: &Args) -> Args {
         // Inputs, outputs, the action and its reports.
         inputs: d.inputs,
         output: d.output,
+        input_files: d.input_files,
         action: d.action,
         compile: d.compile,
         precompile: d.precompile,
         phase_args: d.phase_args,
         module_output: d.module_output,
+        // By effect: the mode (in `options`), the language, the Clang level
+        // of a versioned name (the predefined macros) and the GCC
+        // installation (the search path) are compared.
+        argv0: d.argv0,
+        launcher: d.launcher,
+        gcc_ignored_options: d.gcc_ignored_options,
+        gcc_ignored_words: d.gcc_ignored_words,
         program: d.program,
         version: d.version,
         verbose: d.verbose,
@@ -565,6 +616,7 @@ fn excluded(args: &Args) -> Args {
         dump_written_refs: d.dump_written_refs,
         dump_written_ref_census: d.dump_written_ref_census,
         dump_written_ref_spellings: d.dump_written_ref_spellings,
+        dump_key_entities: d.dump_key_entities,
         dump_deduction_inputs: d.dump_deduction_inputs,
         dump_selection_coverage: d.dump_selection_coverage,
         // The written-reference table is carried when the producer
@@ -617,6 +669,8 @@ fn excluded(args: &Args) -> Args {
         no_crash_diagnostics: d.no_crash_diagnostics,
         crash_diagnostics_dir: d.crash_diagnostics_dir,
         crash_for_testing: d.crash_for_testing,
+        // In C++ a component of its own, compared by name.
+        omit_completion_places: d.omit_completion_places,
         // A library entry's (which refuses `-include-pch`).
         env: d.env,
         no_side_outputs: d.no_side_outputs,
@@ -723,7 +777,7 @@ const USED_MARKING_POLICY: &str = "2";
 
 /// The producer's policy for the Satisfaction coverage stored in the AST.
 const SATISFACTION_KEYS: &str = "written-reference satisfaction keys";
-const SATISFACTION_KEY_POLICY: &str = "14";
+const SATISFACTION_KEY_POLICY: &str = "15";
 
 /// The producer keys written defaults and preserves incomplete child delegations.
 const DEFAULT_ARGUMENT_KEY_ORIGINS: &str = "default argument key origins";
@@ -753,9 +807,19 @@ const DEFAULTED_MEMBER_LOCATIONS_POLICY: &str = "1";
 const DESIGNATED_INIT_PROFILES: &str = "designated initializer profiles";
 const DESIGNATED_INIT_PROFILES_POLICY: &str = "1";
 
+/// The producer keeps `T{y}` as a marked cast over a prvalue `y` of the
+/// class (`ExprFlags::ELIDED_LIST`); an older one stored `y` alone.
+const ELIDED_LIST_CASTS: &str = "elided list casts";
+const ELIDED_LIST_CASTS_POLICY: &str = "1";
+
 /// The producer cleared the temporary parameter-index flag after normalization.
 const ATTRIBUTE_PARAMETER_INDICES: &str = "attribute parameter indices";
 const ATTRIBUTE_PARAMETER_INDEX_POLICY: &str = "1";
+
+/// The token of a macro invocation whose position the stored values of
+/// source-location builtins have: its last one.
+const SOURCE_LOCATION_POSITIONS: &str = "source-location positions";
+const SOURCE_LOCATION_POSITIONS_POLICY: &str = "1";
 
 /// The producer's classification of dependent type member lookup in written patterns.
 const DEPENDENT_LOOKUP: &str = "written-reference dependent lookup";
@@ -764,6 +828,13 @@ const DEPENDENT_LOOKUP_POLICY: &str = "type member";
 /// The producer's policy for lookup evidence from rejected substitutions.
 const REJECTED_SUBSTITUTIONS: &str = "written-reference rejected substitutions";
 const REJECTED_SUBSTITUTION_POLICY: &str = "2";
+
+/// The producer's policy for names that have no entry in the
+/// written-reference table: `1` (WP-5613) the miss counted in the keys of
+/// the attempts that meet a name without a row. The names of
+/// reflect-expressions have rows since WP-5560 (`FORMAT_VERSION` 401).
+const WRITTEN_MISSES: &str = "written-reference misses";
+const WRITTEN_MISSES_POLICY: &str = "1";
 
 /// The producer's policy for evidence from failed substitution attempts:
 /// `4` (WP-4981) links and `PLACE_INCOMPLETE` flags for keys of every kind,
@@ -795,6 +866,32 @@ const BLOCK_DIRECTIVE_LOOKUP_POLICY: &str = "1";
 const DEFAULTED_CMP_LOOKUP: &str = "defaulted comparison lookup";
 const DEFAULTED_CMP_LOOKUP_POLICY: &str = "1";
 
+/// The producer's evaluator read the layout of an array, an atomic type or an
+/// enumeration from the completed class or enumeration, and `alignof(T[])`
+/// from the element (WP-5906). Stored constants and class layouts hold the
+/// answers, in C as well.
+const DERIVED_LAYOUTS: &str = "array and atomic type layouts";
+const DERIVED_LAYOUTS_POLICY: &str = "1";
+
+/// The producer derived the stored properties of a class (its definition
+/// bits, layout and key function) without the member functions of other
+/// classes that it befriends (WP-5993; the snapshot schema is unchanged).
+const BEFRIENDED_MEMBERS: &str = "befriended member functions";
+const BEFRIENDED_MEMBERS_POLICY: &str = "1";
+
+/// The producer kept the qualifier of a destructor name (`x.N::B::~B()`) and
+/// looked a member access's qualifier up in the object's class at the
+/// instantiation (WP-5792). The layout is that of a producer that did not.
+const MEMBER_QUALIFIER_LOOKUP: &str = "member qualifier lookup";
+const MEMBER_QUALIFIER_LOOKUP_POLICY: &str = "1";
+
+/// The producer bound the result object of a prvalue once where an operand
+/// passes it on: `Y{Y{}}` destroys one object (WP-5995). The bodies, default
+/// arguments and default member initializers of an older snapshot destroy it
+/// twice; the snapshot schema is unchanged.
+const RESULT_OBJECT_BINDING: &str = "temporary result object binding";
+const RESULT_OBJECT_BINDING_POLICY: &str = "1";
+
 /// Whether the producer recorded odr-use records (spec/ast.md §29.6.11):
 /// their version, or "off". A consumer that records refuses a snapshot
 /// without them; one that does not accepts either.
@@ -822,6 +919,69 @@ const ENUM_FACT_EVIDENCE_POLICY: &str = "2";
 const FOLDED_OPERAND_COVERAGE: &str = "written-reference folded operand coverage";
 const FOLDED_OPERAND_COVERAGE_POLICY: &str = "1";
 
+/// The producer compared a key's spellings with template parameters by
+/// identity, not by name, to set `order_dependent` (WP-5693).
+const SPELLING_COMPARISON: &str = "written-reference spelling comparison";
+const SPELLING_COMPARISON_POLICY: &str = "1";
+
+/// The producer recorded each used variable template specialization that
+/// must be instantiated, a definition without an initializer included, so a
+/// consumer takes one without a record for a declaration (WP-5674).
+const VARIABLE_TEMPLATE_DEFINITIONS: &str = "variable template definitions";
+const VARIABLE_TEMPLATE_DEFINITIONS_POLICY: &str = "1";
+
+/// The build of kiln that wrote the snapshot ([`other_build`]).
+const KILN_BUILD: &str = "kiln build";
+
+/// The text of [`KILN_BUILD`] for the build of identity `build`.
+fn kiln_build(build: &str) -> String {
+    format!("kiln {} {build}", bmi::KILN_VERSION)
+}
+
+/// Why a kiln of identity `build` does not use the snapshot whose identity
+/// is `id`, when another build wrote it (spec/driver.md "Build identity"):
+/// [`bmi::same_build`] decides, so a kiln without an identity uses none,
+/// its own included.
+fn other_build(id: &[(String, String)], build: Option<&str>) -> Option<String> {
+    let theirs = component(id, KILN_BUILD).unwrap_or_default();
+    let (version, writer) =
+        theirs.strip_prefix("kiln ").and_then(|t| t.split_once(' ')).unwrap_or_default();
+    if bmi::same_build(writer, build.unwrap_or_default()) && version == bmi::KILN_VERSION {
+        return None;
+    }
+    let Some(build) = build else { return Some("this kiln has no build identity".to_owned()) };
+    let ours = kiln_build(build);
+    Some(format!("{KILN_BUILD} differs: '{theirs}' (producer) vs '{ours}' (here)"))
+}
+
+/// The producer charged the account of a key with a bare missing place
+/// (WP-5838), and gave a completion that no type names a place, which it
+/// neither charges nor leaves bare (`2`, WP-5819).
+const UNPLACED_CHARGES: &str = "written-reference unplaced key charges";
+const UNPLACED_CHARGE_POLICY: &str = "2";
+
+/// The producer ran with `-fkiln-omit-completion-places-for-testing`
+/// (WP-5819), whose keys lack places. Only such a producer has the
+/// component, and only a consumer with the option reads its snapshot.
+const COMPLETION_PLACES: &str = "written-reference completion places";
+const COMPLETION_PLACES_OMITTED: &str = "omitted for testing";
+
+/// The last components of [`identity_and_list`]'s C++ part: what the
+/// producer recorded for routes, facts, operands, spellings, member
+/// qualifiers and the places of a key.
+fn add_evidence_policies(args: &Args, add: &mut dyn FnMut(&str, String)) {
+    add(QUALIFIED_ROUTE_ORIGINS, QUALIFIED_ROUTE_ORIGINS_POLICY.to_owned());
+    add(ENUM_FACT_EVIDENCE, ENUM_FACT_EVIDENCE_POLICY.to_owned());
+    add(FOLDED_OPERAND_COVERAGE, FOLDED_OPERAND_COVERAGE_POLICY.to_owned());
+    add(SPELLING_COMPARISON, SPELLING_COMPARISON_POLICY.to_owned());
+    add(UNPLACED_CHARGES, UNPLACED_CHARGE_POLICY.to_owned());
+    add(VARIABLE_TEMPLATE_DEFINITIONS, VARIABLE_TEMPLATE_DEFINITIONS_POLICY.to_owned());
+    add(MEMBER_QUALIFIER_LOOKUP, MEMBER_QUALIFIER_LOOKUP_POLICY.to_owned());
+    if args.omit_completion_places {
+        add(COMPLETION_PLACES, COMPLETION_PLACES_OMITTED.to_owned());
+    }
+}
+
 /// [`identity`] and the search list it describes.
 fn identity_and_list(
     args: &Args,
@@ -844,14 +1004,18 @@ fn identity_and_list(
     add(DECLTYPE_MEMBER_VALIDATION, DECLTYPE_MEMBER_POLICY.to_owned());
     add(DEFAULTED_MEMBER_LOCATIONS, DEFAULTED_MEMBER_LOCATIONS_POLICY.to_owned());
     add(DESIGNATED_INIT_PROFILES, DESIGNATED_INIT_PROFILES_POLICY.to_owned());
+    add(ELIDED_LIST_CASTS, ELIDED_LIST_CASTS_POLICY.to_owned());
     add(ATTRIBUTE_PARAMETER_INDICES, ATTRIBUTE_PARAMETER_INDEX_POLICY.to_owned());
+    add(DERIVED_LAYOUTS, DERIVED_LAYOUTS_POLICY.to_owned());
+    add(SOURCE_LOCATION_POSITIONS, SOURCE_LOCATION_POSITIONS_POLICY.to_owned());
     add(DEPENDENT_LOOKUP, DEPENDENT_LOOKUP_POLICY.to_owned());
     add(REJECTED_SUBSTITUTIONS, REJECTED_SUBSTITUTION_POLICY.to_owned());
+    add(WRITTEN_MISSES, WRITTEN_MISSES_POLICY.to_owned());
     add(
         ODR_USE_RECORDS,
         if args.records_odr_uses() { ODR_USE_RECORDS_VERSION } else { "off" }.to_owned(),
     );
-    add("kiln build", format!("kiln {} {}", bmi::KILN_VERSION, bmi::kiln_sha()));
+    add(KILN_BUILD, kiln_build(crate::version::build_field()));
     // The job's working directory (spec/driver.md "Working directory").
     add(WORKING_DIRECTORY, args.work_dir.current().unwrap_or_default().display().to_string());
     add("language", format!("{std:?}"));
@@ -864,11 +1028,11 @@ fn identity_and_list(
         add(DEPENDENT_ALIAS_MARKS, DEPENDENT_ALIAS_MARKS_POLICY.to_owned());
         add(BLOCK_DIRECTIVE_LOOKUP, BLOCK_DIRECTIVE_LOOKUP_POLICY.to_owned());
         add(DEFAULTED_CMP_LOOKUP, DEFAULTED_CMP_LOOKUP_POLICY.to_owned());
+        add(BEFRIENDED_MEMBERS, BEFRIENDED_MEMBERS_POLICY.to_owned());
+        add(RESULT_OBJECT_BINDING, RESULT_OBJECT_BINDING_POLICY.to_owned());
         add(DESTRUCTOR_WRITTEN_TYPES, DESTRUCTOR_WRITTEN_TYPES_POLICY.to_owned());
         add(NTTP_TYPE_KEYS, NTTP_TYPE_KEYS_POLICY.to_owned());
-        add(QUALIFIED_ROUTE_ORIGINS, QUALIFIED_ROUTE_ORIGINS_POLICY.to_owned());
-        add(ENUM_FACT_EVIDENCE, ENUM_FACT_EVIDENCE_POLICY.to_owned());
-        add(FOLDED_OPERAND_COVERAGE, FOLDED_OPERAND_COVERAGE_POLICY.to_owned());
+        add_evidence_policies(args, &mut add);
     }
     let (features, _) = crate::features::resolve(args, &tc.target);
     add("target", format!("{}\n{features:?}", tc.target.triple));
@@ -1197,7 +1361,7 @@ impl Refusal {
     }
 
     /// A configuration refusal (warned of).
-    fn configuration(why: impl Into<String>) -> Refusal {
+    pub(crate) fn configuration(why: impl Into<String>) -> Refusal {
         Refusal { why: why.into(), configuration: true }
     }
 }
@@ -1258,6 +1422,17 @@ fn cxx_policy_difference(
                 DEFAULTED_CMP_LOOKUP_POLICY,
                 "defaulted comparison lookup differs",
             ),
+            (BEFRIENDED_MEMBERS, BEFRIENDED_MEMBERS_POLICY, "befriended member functions differ"),
+            (
+                MEMBER_QUALIFIER_LOOKUP,
+                MEMBER_QUALIFIER_LOOKUP_POLICY,
+                "member qualifier lookup differs",
+            ),
+            (
+                RESULT_OBJECT_BINDING,
+                RESULT_OBJECT_BINDING_POLICY,
+                "temporary result object binding differs",
+            ),
             (
                 DESTRUCTOR_WRITTEN_TYPES,
                 DESTRUCTOR_WRITTEN_TYPES_POLICY,
@@ -1278,6 +1453,21 @@ fn cxx_policy_difference(
                 FOLDED_OPERAND_COVERAGE,
                 FOLDED_OPERAND_COVERAGE_POLICY,
                 "written-reference folded operand coverage differs",
+            ),
+            (
+                SPELLING_COMPARISON,
+                SPELLING_COMPARISON_POLICY,
+                "written-reference spelling comparison differs",
+            ),
+            (
+                UNPLACED_CHARGES,
+                UNPLACED_CHARGE_POLICY,
+                "written-reference unplaced key charges differ",
+            ),
+            (
+                VARIABLE_TEMPLATE_DEFINITIONS,
+                VARIABLE_TEMPLATE_DEFINITIONS_POLICY,
+                "variable template definitions differ",
             ),
         ] {
             if component(id, name) != Some(policy) {
@@ -1498,8 +1688,17 @@ fn snapshot_head(
     if component(&id, DESIGNATED_INIT_PROFILES) != Some(DESIGNATED_INIT_PROFILES_POLICY) {
         return Err((Refusal::configuration("designated initializer profiles differ"), false));
     }
+    if component(&id, ELIDED_LIST_CASTS) != Some(ELIDED_LIST_CASTS_POLICY) {
+        return Err((Refusal::configuration("elided list casts differ"), false));
+    }
     if component(&id, ATTRIBUTE_PARAMETER_INDICES) != Some(ATTRIBUTE_PARAMETER_INDEX_POLICY) {
         return Err((Refusal::configuration("attribute parameter indices differ"), false));
+    }
+    if component(&id, DERIVED_LAYOUTS) != Some(DERIVED_LAYOUTS_POLICY) {
+        return Err((Refusal::configuration("array and atomic type layouts differ"), false));
+    }
+    if component(&id, SOURCE_LOCATION_POSITIONS) != Some(SOURCE_LOCATION_POSITIONS_POLICY) {
+        return Err((Refusal::configuration("source-location positions differ"), false));
     }
     if component(&id, DEPENDENT_LOOKUP) != Some(DEPENDENT_LOOKUP_POLICY) {
         return Err((Refusal::configuration("written-reference dependent lookup differs"), false));
@@ -1510,8 +1709,17 @@ fn snapshot_head(
             false,
         ));
     }
+    if component(&id, WRITTEN_MISSES) != Some(WRITTEN_MISSES_POLICY) {
+        return Err((Refusal::configuration("written-reference misses differ"), false));
+    }
     if let Some(why) = cxx_policy_difference(&id, std) {
         return Err((Refusal::configuration(why), false));
+    }
+    let omitted = component(&id, COMPLETION_PLACES);
+    if omitted
+        != (std.cplusplus && args.omit_completion_places).then_some(COMPLETION_PLACES_OMITTED)
+    {
+        return Err((Refusal::configuration("written-reference completion places differ"), false));
     }
     if args.records_odr_uses() && component(&id, ODR_USE_RECORDS) != Some(ODR_USE_RECORDS_VERSION) {
         return Err((Refusal::configuration("odr-use records differ"), false));
@@ -1525,11 +1733,15 @@ fn snapshot_head(
     // the working directory only when the prefix names a file relatively
     // (spec/pch.md "Lookup-tolerant search path").
     let anywhere = lookups.absolute() && rec.files.iter().all(|f| f.spelled.starts_with('/'));
-    // The odr-use records were compared above, one way only.
+    // The odr-use records were compared above, one way only, and the
+    // build here.
+    if let Some(why) = other_build(&id, crate::version::build_id()) {
+        return Err((Refusal::configuration(why), false));
+    }
     let skip: &[&str] = if anywhere {
-        &[SEARCH_PATH, WORKING_DIRECTORY, ODR_USE_RECORDS]
+        &[SEARCH_PATH, KILN_BUILD, WORKING_DIRECTORY, ODR_USE_RECORDS]
     } else {
-        &[SEARCH_PATH, ODR_USE_RECORDS]
+        &[SEARCH_PATH, KILN_BUILD, ODR_USE_RECORDS]
     };
     let (theirs, ours) = (without(&id, skip), without(&mine, skip));
     let owned = |v: Vec<&(String, String)>| v.into_iter().cloned().collect::<Vec<_>>();
@@ -1968,10 +2180,25 @@ pub(crate) fn single_pass_blocker(
             args.env.var_os("KILN_PCH_SNAPSHOT_PASSES").is_some_and(|v| v == "2"),
             "KILN_PCH_SNAPSHOT_PASSES=2",
         ),
+        // The continuation starts a new ledger of attempts, so only the
+        // header pass checks the header's own (WP-6033).
+        (crate::env::verify_written_refs(&args.env), "KILN_VERIFY_WRITTEN_REFS=1"),
         (args.verbose, "-v"),
         (args.verify.is_some(), "-verify"),
         (crate::time_trace::settings(args).ok().flatten().is_some(), "a time trace"),
         (args.memory_report, "-fkiln-memory-report"),
+        (args.bmi_image_census || args.bmi_image_census_all, "-fkiln-bmi-image-census"),
+        (args.constexpr.report.is_some(), "-fconstexpr-report"),
+        (args.constexpr.profiling(), "constexpr profiling"),
+        (args.deps.missing_generated, "-MG"),
+    ];
+    blockers.iter().find(|b| b.0).map(|b| b.1).or_else(|| dump_option(args))
+}
+
+/// The first option of `args` whose text a `-fsyntax-only` job writes to
+/// the output.
+pub(crate) fn dump_option(args: &Args) -> Option<&'static str> {
+    let dumps = [
         (args.dump_ast.is_some(), "-fdump-ast"),
         (args.dump_record_layouts, "-fdump-record-layouts"),
         (args.dump_vtable_layouts, "-fdump-vtable-layouts"),
@@ -1990,12 +2217,8 @@ pub(crate) fn single_pass_blocker(
         (args.dump_friend_bindings, "-fkiln-dump-friend-bindings"),
         (args.dump_pp_record, "-fkiln-dump-pp-record"),
         (args.cfg_stats, "-fkiln-cfg-stats"),
-        (args.bmi_image_census || args.bmi_image_census_all, "-fkiln-bmi-image-census"),
-        (args.constexpr.report.is_some(), "-fconstexpr-report"),
-        (args.constexpr.profiling(), "constexpr profiling"),
-        (args.deps.missing_generated, "-MG"),
     ];
-    blockers.iter().find(|b| b.0).map(|b| b.1)
+    dumps.iter().find(|d| d.0).map(|d| d.1)
 }
 
 /// The header pass's result, from a single pass that ended without an
@@ -2190,7 +2413,7 @@ fn directives_only(text: &str) -> bool {
 /// and written root by root. Its diagnostics are not shown: the header
 /// pass shows them.
 ///
-/// With `single` (WP-1393, [`single_pass_allowed`]), the pass runs
+/// With `single` (WP-1393, [`single_pass_blocker`]), the pass runs
 /// before the header pass and goes on to the end of the translation
 /// unit; when [`stands_in`] holds, [`Produced::result`] is the header
 /// pass's result and the producer skips that pass.
@@ -2572,6 +2795,25 @@ mod tests {
         identity(&a, &tc, std, &d)
     }
 
+    /// WP-5749: a snapshot is used by the build that wrote it only. A
+    /// kiln without an identity uses none, one it wrote itself included.
+    #[test]
+    fn a_kiln_uses_the_snapshot_of_its_own_build_only() {
+        let of = |build: &str| vec![(KILN_BUILD.to_owned(), build.to_owned())];
+        let mine = kiln_build("abc");
+        assert_eq!(other_build(&of(&mine), Some("abc")), None);
+        let older = "kiln 0.0.1 abc".to_owned();
+        for theirs in [kiln_build("abd"), kiln_build(""), older, String::new()] {
+            let want = format!("kiln build differs: '{theirs}' (producer) vs '{mine}' (here)");
+            assert_eq!(other_build(&of(&theirs), Some("abc")), Some(want));
+        }
+        assert!(other_build(&[], Some("abc")).is_some());
+        for theirs in [kiln_build(""), mine] {
+            let why = other_build(&of(&theirs), None);
+            assert_eq!(why.as_deref(), Some("this kiln has no build identity"));
+        }
+    }
+
     /// The first difference between the identities of two command lines.
     fn diff(producer: &[&str], here: &[&str]) -> Option<String> {
         first_difference(&id(producer), &id(here))
@@ -2627,6 +2869,20 @@ mod tests {
             cxx_policy_difference(&current, std),
             Some("written-reference folded operand coverage differs"),
         );
+    }
+
+    #[test]
+    fn unplaced_charge_policy_refuses_old_accounts() {
+        let std = crate::toolchain::LangStd::parse("c++20").unwrap();
+        let mut current = id(BASE);
+        assert_eq!(cxx_policy_difference(&current, std), None);
+        let differ = Some("written-reference unplaced key charges differ");
+        // WP-5838's value: the places of WP-5819 are missing.
+        let charges = current.iter_mut().find(|(name, _)| name == UNPLACED_CHARGES).unwrap();
+        "1".clone_into(&mut charges.1);
+        assert_eq!(cxx_policy_difference(&current, std), differ);
+        current.retain(|(name, _)| name != UNPLACED_CHARGES);
+        assert_eq!(cxx_policy_difference(&current, std), differ);
     }
 
     fn with<'a>(extra: &[&'a str]) -> Vec<&'a str> {
@@ -2920,7 +3176,7 @@ mod changed_file_tests {
     #[test]
     #[allow(clippy::too_many_lines, reason = "builds, restores, and checks real PCH snapshot")]
     fn deduction_region_coordinates_survive_real_pch_restore() {
-        use kiln_ast::written_refs::{RegionPart, SubstKind};
+        use kiln_ast::written_refs::{KeySkips, RegionPart, SubstKind};
 
         use super::{Capture, open};
         use crate::SharedWriter;
@@ -3048,7 +3304,6 @@ long trigger_consumer() {
         let refs = &ast.written_refs;
         let mut got = std::collections::BTreeMap::new();
         for (id, k) in refs.subst_keys().filter(|(_, k)| k.kind == SubstKind::Deduction) {
-            assert_eq!(k.unaccounted(), Some(0));
             let tname = ast
                 .decls
                 .get(k.template)
@@ -3056,6 +3311,17 @@ long trigger_consumer() {
                 .as_ident()
                 .map(|s| ast.symbols().as_str(s).to_owned())
                 .unwrap_or_default();
+            // What is skipped is the plain `T t`, which does not count, and
+            // nothing else is missing (WP-5745): the requires-clause of
+            // `req_fn` has a key of its own.
+            let skips = refs.subst_skips(ast, id);
+            let count = |f: &dyn Fn(&KeySkips) -> u32| skips.as_ref().map_or(0, f);
+            let skipped = count(&|s| s.skipped.unwrap());
+            let plain = count(&|s| s.parameter_only);
+            assert_eq!(skipped, 0, "{tname}");
+            assert_eq!(plain, u32::from(!matches!(&*tname, "param_fn" | "trail_fn")), "{tname}");
+            assert_eq!(k.unaccounted(), Some(0), "{tname}");
+            assert_eq!(refs.subst_lookup_account(id), Some(0), "{tname}");
             let region: Vec<_> = refs
                 .subst_region(ast, id)
                 .map(|(e, p, i)| {

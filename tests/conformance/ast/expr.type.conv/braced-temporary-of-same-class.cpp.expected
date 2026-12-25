@@ -1,0 +1,66 @@
+Dumping f:
+FunctionDecl f 'void (Y, D)'
+|-ParmVarDecl used y 'Y'
+|-ParmVarDecl used d 'D'
+`-CompoundStmt
+  |-ExprWithCleanups 'void'
+  | `-CallExpr 'void'
+  |   |-ImplicitCastExpr 'void (*)(const Y &)' <FunctionToPointerDecay>
+  |   | `-DeclRefExpr 'void (const Y &)' lvalue Function 'take' 'void (const Y &)'
+  |   `-MaterializeTemporaryExpr 'const Y' lvalue
+  |     `-ImplicitCastExpr 'const Y' <NoOp>
+  |       `-CXXTemporaryObjectExpr 'Y' 'void (const Y &) noexcept' list
+  |         `-ImplicitCastExpr 'const Y' lvalue <NoOp>
+  |           `-DeclRefExpr 'Y' lvalue ParmVar 'y' 'Y'
+  |-ExprWithCleanups 'void'
+  | `-CallExpr 'void'
+  |   |-ImplicitCastExpr 'void (*)(const Y &)' <FunctionToPointerDecay>
+  |   | `-DeclRefExpr 'void (const Y &)' lvalue Function 'take' 'void (const Y &)'
+  |   `-MaterializeTemporaryExpr 'const Y' lvalue
+  |     `-ImplicitCastExpr 'const Y' <NoOp>
+  |       `-CXXTemporaryObjectExpr 'Y' 'void (Y &&) noexcept' list
+  |         `-CXXStaticCastExpr 'Y' xvalue static_cast<Y &&> <NoOp>
+  |           `-DeclRefExpr 'Y' lvalue ParmVar 'y' 'Y'
+  |-ExprWithCleanups 'void'
+  | `-CallExpr 'void'
+  |   |-ImplicitCastExpr 'void (*)(const Y &)' <FunctionToPointerDecay>
+  |   | `-DeclRefExpr 'void (const Y &)' lvalue Function 'take' 'void (const Y &)'
+  |   `-MaterializeTemporaryExpr 'const Y' lvalue
+  |     `-ImplicitCastExpr 'const Y' <NoOp>
+  |       `-CXXTemporaryObjectExpr 'Y' 'void (const Y &) noexcept' list
+  |         `-ImplicitCastExpr 'const Y' lvalue <DerivedToBase (Y)>
+  |           `-ImplicitCastExpr 'const D' lvalue <NoOp>
+  |             `-DeclRefExpr 'D' lvalue ParmVar 'd' 'D'
+  |-ExprWithCleanups 'void'
+  | `-CallExpr 'void'
+  |   |-ImplicitCastExpr 'void (*)(const Y &)' <FunctionToPointerDecay>
+  |   | `-DeclRefExpr 'void (const Y &)' lvalue Function 'take' 'void (const Y &)'
+  |   `-MaterializeTemporaryExpr 'const Y' lvalue
+  |     `-ImplicitCastExpr 'const Y' <NoOp>
+  |       `-CXXFunctionalCastExpr 'Y' functional cast to Y <ConstructorConversion>
+  |         `-CXXConstructExpr 'Y' 'void (const Y &) noexcept'
+  |           `-ImplicitCastExpr 'const Y' lvalue <NoOp>
+  |             `-DeclRefExpr 'Y' lvalue ParmVar 'y' 'Y'
+  `-DeclStmt
+    `-VarDecl v 'Y' listinit
+      `-CXXConstructExpr 'Y' 'void (const Y &) noexcept' list
+        `-ImplicitCastExpr 'const Y' lvalue <NoOp>
+          `-DeclRefExpr 'Y' lvalue ParmVar 'y' 'Y'
+
+Dumping ft:
+FunctionTemplateDecl ft
+|-TemplateTypeParmDecl referenced class depth 0 index 0 T
+`-FunctionDecl ft 'void (T, Y)'
+  |-ParmVarDecl 'T'
+  |-ParmVarDecl referenced y 'Y'
+  `-CompoundStmt
+    `-ExprWithCleanups 'void'
+      `-CallExpr 'void'
+        |-ImplicitCastExpr 'void (*)(const Y &)' <FunctionToPointerDecay>
+        | `-DeclRefExpr 'void (const Y &)' lvalue Function 'take' 'void (const Y &)'
+        `-MaterializeTemporaryExpr 'const Y' lvalue
+          `-ImplicitCastExpr 'const Y' <NoOp>
+            `-CXXTemporaryObjectExpr 'Y' 'void (const Y &) noexcept' list
+              `-ImplicitCastExpr 'const Y' lvalue <NoOp>
+                `-DeclRefExpr 'Y' lvalue ParmVar 'y' 'Y'
+

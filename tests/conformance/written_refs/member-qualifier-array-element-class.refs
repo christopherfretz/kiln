@@ -1,0 +1,54 @@
+10:25-10:27  type  'B1' -> B1@8:8 in=N::B@10:21 routes=ord(::->B1@8:8)
+11:34-11:36  type  'B2' -> B2@9:8 in=HN::N::B@11:30 routes=ord(::->B2@9:8)
+12:12-12:14  base  'B1' -> B1@8:8 in=X@12:8 routes=ord(::->B1@8:8)
+12:16-12:18  base  'B2' -> B2@9:8 in=X@12:8 routes=ord(::->B2@9:8)
+12:20-12:22  base  'HN' -> HN@11:8 in=X@12:8 routes=ord(::->HN@11:8)
+14:14-14:15  base  'T' -> T@13:17 in=Twice::M@14:10
+15:10-15:11  type  'M' -> Twice::M@14:10 in=Twice::s@15:12
+17:12-17:13  expr  's' -> Twice::s@15:12 in=Twice::f@16:7 would-be-dep
+17:15-17:16  nns  'N' -> N@10:11 in=Twice::f@16:7 def-only=templated-class,base=yes:ord(::->N@10:11)
+17:15-17:16  nns  'N' -> HN::N@11:20 spec=Twice<X>::f@16:7
+17:18-17:19  nns  'B' -> N::B@10:21 q=17:15 in=Twice::f@16:7 def-only=templated-class,base=yes:qual(N@10:11->N::B@10:21)
+17:18-17:19  nns  'B' -> HN::N::B@11:30 spec=Twice<X>::f@16:7
+17:21-17:22  member  'm' -> (dependent) q=17:18 in=Twice::f@16:7
+17:21-17:22  member  'm' -> B2::m@9:17 spec=Twice<X>::f@16:7
+18:12-18:13  expr  's' -> Twice::s@15:12 in=Twice::f@16:7 would-be-dep
+18:15-18:16  nns  'N' -> N@10:11 in=Twice::f@16:7 def-only=templated-class,base=yes:ord(::->N@10:11)
+18:15-18:16  nns  'N' -> HN::N@11:20 spec=Twice<X>::f@16:7
+18:18-18:19  nns  'B' -> N::B@10:21 q=18:15 in=Twice::f@16:7 def-only=templated-class,base=yes:qual(N@10:11->N::B@10:21)
+18:18-18:19  nns  'B' -> HN::N::B@11:30 spec=Twice<X>::f@16:7
+18:21-18:22  member  'm' -> (dependent) q=18:18 in=Twice::f@16:7
+18:21-18:22  member  'm' -> B2::m@9:17 spec=Twice<X>::f@16:7
+18:10-18:11  operator  '+' -> (dependent) in=Twice::f@16:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+18:10-18:11  operator  '+' -> (builtin) spec=Twice<X>::f@16:7 how=builtin routes=none
+21:35-21:36  type  'T' -> T@21:17 in=Twice::s@21:51
+21:29-21:34  nns  'Twice' -> Twice@13:27 in=Twice::s@21:51 routes=ord(::->Twice@13:27)
+21:39-21:40  type  'M' -> Twice::M@14:10 q=21:29 in=Twice::s@21:51
+21:47-21:48  type  'T' -> T@21:17 in=Twice::s@21:51
+21:41-21:46  nns  'Twice' -> Twice@13:27 in=Twice::s@21:51 routes=ord(::->Twice@13:27)
+21:51-21:52  redecl  's' -> Twice::s@15:12 q=21:41 in=Twice::s@21:51
+22:44-22:45  base  'T' -> T@22:17 in=Out::M@22:40
+22:57-22:58  type  'M' -> Out::M@22:40 in=Out::s@22:59
+23:33-23:34  type  'T' -> T@23:17 in=Out::s@23:47
+23:29-23:32  nns  'Out' -> Out@22:27 in=Out::s@23:47 routes=ord(::->Out@22:27)
+23:37-23:38  type  'M' -> Out::M@22:40 q=23:29 in=Out::s@23:47
+23:43-23:44  type  'T' -> T@23:17 in=Out::s@23:47
+23:39-23:42  nns  'Out' -> Out@22:27 in=Out::s@23:47 routes=ord(::->Out@22:27)
+23:47-23:48  redecl  's' -> Out::s@22:59 q=23:39 in=Out::s@23:47
+24:49-24:50  type  'T' -> T@24:17 in=qualified@24:24
+24:45-24:48  nns  'Out' -> Out@22:27 in=qualified@24:24 routes=ord(::->Out@22:27)
+24:53-24:54  expr  's' -> (dependent) q=24:45 in=qualified@24:24 dep-lookup=type-member
+24:53-24:54  expr  's' -> Out<X>::s@22:59 spec=qualified<X>@24:24
+24:56-24:57  nns  'N' -> N@10:11 in=qualified@24:24 def-only=dependent-object,base=unknown:ord(::->N@10:11)
+24:56-24:57  nns  'N' -> HN::N@11:20 spec=qualified<X>@24:24
+24:59-24:60  nns  'B' -> N::B@10:21 q=24:56 in=qualified@24:24 def-only=dependent-object,base=unknown:qual(N@10:11->N::B@10:21)
+24:59-24:60  nns  'B' -> HN::N::B@11:30 spec=qualified<X>@24:24
+24:62-24:63  member  'm' -> (dependent) q=24:59 in=qualified@24:24
+24:62-24:63  member  'm' -> B2::m@9:17 spec=qualified<X>@24:24
+24:54-24:56  operator  '->' -> (dependent) in=qualified@24:24 search=operator->:per-instantiation(member)
+24:54-24:56  operator  '->' -> (builtin) spec=qualified<X>@24:24 how=builtin routes=none
+25:15-25:16  type  'X' -> X@12:8 in=a@25:5 routes=ord(::->X@12:8)
+25:9-25:14  template  'Twice' -> Twice@13:27 in=a@25:5 routes=ord(::->Twice@13:27)
+25:20-25:21  member  'f' -> Twice<X>::f@16:7 in=a@25:5
+25:36-25:37  type  'X' -> X@12:8 in=a@25:5 routes=ord(::->X@12:8)
+25:26-25:35  expr  'qualified' -> qualified<X>@24:24 found=qualified@24:24 in=a@25:5 adl-ns= routes=ord(::->qualified@24:24)

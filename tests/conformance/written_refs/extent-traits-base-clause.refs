@@ -73,7 +73,7 @@
 42:13-42:16  type  'Str' -> Str@26:8 in=d@42:20 routes=ord(::->Str@26:8)
 42:9-42:12  template  'ref' -> ref@27:27 in=d@42:20 routes=ord(::->ref@27:27)
 42:32-42:33  nns  'a' -> a@38:11 in=use@42:5 routes=ord(::->a@38:11)
-42:35-42:40  expr  'begin' -> a::begin@39:5 q=42:32 in=use@42:5 routes=qual(a@38:11->a::begin@39:5),qual(a@38:11->a::begin@40:5)
+42:35-42:40  expr  'begin' -> a::begin@39:5 q=42:32 in=use@42:5 routes=qual(a@38:11->a::begin@39:5),qual(a@38:11->a::begin@40:5) cand=ord(a::begin@39:5,a::begin@40:5)
 42:41-42:42  expr  'd' -> d@42:20 in=use@42:5
 45:20-45:21  type  'T' -> T@45:17 in=IC@45:32
 45:54-45:55  type  'T' -> T@45:17 in=IC::value@45:56
@@ -91,7 +91,7 @@
 53:14-53:17  type  'Str' -> Str@26:8 in=d@53:21 routes=ord(::->Str@26:8)
 53:10-53:13  template  'ref' -> ref@27:27 in=d@53:21 routes=ord(::->ref@27:27)
 53:33-53:34  nns  'c' -> c@49:11 in=use2@53:5 routes=ord(::->c@49:11)
-53:36-53:41  expr  'begin' -> c::begin@50:5 q=53:33 in=use2@53:5 routes=qual(c@49:11->c::begin@50:5),qual(c@49:11->c::begin@51:5)
+53:36-53:41  expr  'begin' -> c::begin@50:5 q=53:33 in=use2@53:5 routes=qual(c@49:11->c::begin@50:5),qual(c@49:11->c::begin@51:5) cand=ord(c::begin@50:5,c::begin@51:5)
 53:42-53:43  expr  'd' -> d@53:21 in=use2@53:5
 56:33-56:34  type  'T' -> T@56:17 in=Box::t@56:35
 57:16-57:19  type  'Str' -> Str@26:8 in=Meta3::d@57:20 routes=ord(::->Str@26:8)
@@ -103,7 +103,7 @@
 62:14-62:17  type  'Str' -> Str@26:8 in=d@62:21 routes=ord(::->Str@26:8)
 62:10-62:13  template  'ref' -> ref@27:27 in=d@62:21 routes=ord(::->ref@27:27)
 62:33-62:34  nns  'e' -> e@58:11 in=use3@62:5 routes=ord(::->e@58:11)
-62:36-62:41  expr  'begin' -> e::begin@59:5 q=62:33 in=use3@62:5 routes=qual(e@58:11->e::begin@59:5),qual(e@58:11->e::begin@60:5)
+62:36-62:41  expr  'begin' -> e::begin@59:5 q=62:33 in=use3@62:5 routes=qual(e@58:11->e::begin@59:5),qual(e@58:11->e::begin@60:5) cand=ord(e::begin@59:5,e::begin@60:5)
 62:42-62:43  expr  'd' -> d@62:21 in=use3@62:5
 65:16-65:19  type  'Str' -> Str@26:8 in=Meta4::d@65:20 routes=ord(::->Str@26:8)
 67:15-67:18  type  'Str' -> Str@26:8 in=(anonymous)@67:21 routes=ord(::->Str@26:8)
@@ -141,7 +141,11 @@ keys  key=deduce:ref<Meta3 ()>::ref(type-parameter-0-0 &&, typename enable_if<(<
 keys  key=deduce:ref<Meta3 ()>::ref(type-parameter-0-0 &&, typename enable_if<(<dependent type>)!is_same<typename remove_ref<type-parameter-0-0>::type, ref<Meta3 ()>>::value, void>::type *, typename enable_if<(<dependent type>)is_convertible<decltype(declval<type-parameter-0-0>()()), Meta3>::value, void>::type *) -> void template<type-parameter-0-0><ref<Str ()> &>#signature/e0 fail=sema_typename_nested_not_found_requirement at=32:79
 keys  key=deduce:ref<Meta3 ()>::ref(type-parameter-0-0 &&, typename enable_if<(<dependent type>)!is_same<typename remove_ref<type-parameter-0-0>::type, ref<Meta3 ()>>::value, void>::type *, typename enable_if<(<dependent type>)is_convertible<decltype(declval<type-parameter-0-0>()()), Meta3>::value, void>::type *) -> void template<type-parameter-0-0><ref<Str ()> &>#signature/e0 place=written:expr@62:36
 keys  key=deduce:ref<Meta3 ()>::ref(type-parameter-0-0 &&, typename enable_if<(<dependent type>)!is_same<typename remove_ref<type-parameter-0-0>::type, ref<Meta3 ()>>::value, void>::type *, typename enable_if<(<dependent type>)is_convertible<decltype(declval<type-parameter-0-0>()()), Meta3>::value, void>::type *) -> void template<type-parameter-0-0><ref<Str ()> &>#signature/e0 discarded-only=candidate:e::begin(ref<Meta3 ()>)@60:5 for=written:expr@62:36@62:33
-keys  key=deduce:ref<Str ()>::ref(type-parameter-0-0 &&, typename enable_if<(<dependent type>)!is_same<typename remove_ref<type-parameter-0-0>::type, ref<Str ()>>::value, void>::type *, typename enable_if<(<dependent type>)is_convertible<decltype(declval<type-parameter-0-0>()()), Str>::value, void>::type *) -> void template<type-parameter-0-0><ref<Str ()> &>#signature/e0 rows=4 unaccounted=0 failed cert=1
+keys  key=deduce:ref<Str ()>::ref(type-parameter-0-0 &&, typename enable_if<(<dependent type>)!is_same<typename remove_ref<type-parameter-0-0>::type, ref<Str ()>>::value, void>::type *, typename enable_if<(<dependent type>)is_convertible<decltype(declval<type-parameter-0-0>()()), Str>::value, void>::type *) -> void template<type-parameter-0-0><ref<Str ()> &>#signature/e0 rows=4 unaccounted=0 failed behind-failure=4 cert=1
+keys  key=deduce:ref<Str ()>::ref(type-parameter-0-0 &&, typename enable_if<(<dependent type>)!is_same<typename remove_ref<type-parameter-0-0>::type, ref<Str ()>>::value, void>::type *, typename enable_if<(<dependent type>)is_convertible<decltype(declval<type-parameter-0-0>()()), Str>::value, void>::type *) -> void template<type-parameter-0-0><ref<Str ()> &>#signature/e0 skipped-at=32:50 reason=rest-of-declaration
+keys  key=deduce:ref<Str ()>::ref(type-parameter-0-0 &&, typename enable_if<(<dependent type>)!is_same<typename remove_ref<type-parameter-0-0>::type, ref<Str ()>>::value, void>::type *, typename enable_if<(<dependent type>)is_convertible<decltype(declval<type-parameter-0-0>()()), Str>::value, void>::type *) -> void template<type-parameter-0-0><ref<Str ()> &>#signature/e0 skipped-at=32:62 reason=rest-of-declaration
+keys  key=deduce:ref<Str ()>::ref(type-parameter-0-0 &&, typename enable_if<(<dependent type>)!is_same<typename remove_ref<type-parameter-0-0>::type, ref<Str ()>>::value, void>::type *, typename enable_if<(<dependent type>)is_convertible<decltype(declval<type-parameter-0-0>()()), Str>::value, void>::type *) -> void template<type-parameter-0-0><ref<Str ()> &>#signature/e0 skipped-at=32:71 reason=rest-of-declaration
+keys  key=deduce:ref<Str ()>::ref(type-parameter-0-0 &&, typename enable_if<(<dependent type>)!is_same<typename remove_ref<type-parameter-0-0>::type, ref<Str ()>>::value, void>::type *, typename enable_if<(<dependent type>)is_convertible<decltype(declval<type-parameter-0-0>()()), Str>::value, void>::type *) -> void template<type-parameter-0-0><ref<Str ()> &>#signature/e0 skipped-at=32:79 reason=rest-of-declaration
 keys  key=deduce:ref<Str ()>::ref(type-parameter-0-0 &&, typename enable_if<(<dependent type>)!is_same<typename remove_ref<type-parameter-0-0>::type, ref<Str ()>>::value, void>::type *, typename enable_if<(<dependent type>)is_convertible<decltype(declval<type-parameter-0-0>()()), Str>::value, void>::type *) -> void template<type-parameter-0-0><ref<Str ()> &>#signature/e0 fail=sema_typename_nested_not_found_requirement at=31:79
 keys  key=deduce:ref<Str ()>::ref(type-parameter-0-0 &&, typename enable_if<(<dependent type>)!is_same<typename remove_ref<type-parameter-0-0>::type, ref<Str ()>>::value, void>::type *, typename enable_if<(<dependent type>)is_convertible<decltype(declval<type-parameter-0-0>()()), Str>::value, void>::type *) -> void template<type-parameter-0-0><ref<Str ()> &>#signature/e0 place=written:expr@42:35
 keys  key=deduce:ref<Str ()>::ref(type-parameter-0-0 &&, typename enable_if<(<dependent type>)!is_same<typename remove_ref<type-parameter-0-0>::type, ref<Str ()>>::value, void>::type *, typename enable_if<(<dependent type>)is_convertible<decltype(declval<type-parameter-0-0>()()), Str>::value, void>::type *) -> void template<type-parameter-0-0><ref<Str ()> &>#signature/e0 place=written:expr@53:36

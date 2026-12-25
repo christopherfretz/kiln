@@ -1,0 +1,93 @@
+10:25-10:27  type  'B1' -> B1@9:8 in=N::B@10:21 routes=ord(::->B1@9:8)
+13:12-13:14  base  'B1' -> B1@9:8 in=C::(unnamed struct at member-qualifier-closed-class.cpp:13:3)@13:3 routes=ord(::->B1@9:8)
+14:20-14:21  expr  'u' -> C::u@13:18 in=C::f@14:7 would-be-dep
+14:22-14:23  nns  'N' -> N@10:11 in=C::f@14:7 def-only=templated-class,base=no:ord(::->N@10:11)
+14:25-14:26  nns  'B' -> N::B@10:21 q=14:22 in=C::f@14:7 def-only=templated-class,base=no:qual(N@10:11->N::B@10:21)
+14:28-14:29  member  'm' -> B1::m@9:17 q=14:25 in=C::f@14:7 would-be-dep
+19:14-19:16  base  'B1' -> B1@9:8 in=O::In::(unnamed struct at member-qualifier-closed-class.cpp:19:5)@19:5 routes=ord(::->B1@9:8)
+20:22-20:23  expr  'u' -> O::In::u@19:20 in=O::In::f@20:9 would-be-dep
+20:24-20:25  nns  'N' -> N@10:11 in=O::In::f@20:9 def-only=templated-class,base=no:ord(::->N@10:11)
+20:27-20:28  nns  'B' -> N::B@10:21 q=20:24 in=O::In::f@20:9 def-only=templated-class,base=no:qual(N@10:11->N::B@10:21)
+20:30-20:31  member  'm' -> B1::m@9:17 q=20:27 in=O::In::f@20:9 would-be-dep
+24:40-24:41  type  'T' -> T@24:17 in=(anonymous)@24:41
+25:25-25:27  base  'B1' -> B1@9:8 in=member_of_local(type-parameter-0-0)::L::F@25:21 routes=ord(::->B1@9:8)
+25:32-25:33  type  'F' -> member_of_local(type-parameter-0-0)::L::F@25:21 in=L::f@25:34
+26:3-26:4  type  'L' -> L@25:10 in=l@26:5
+27:10-27:11  expr  'l' -> l@26:5 in=member_of_local@24:24
+27:12-27:13  member  'f' -> L::f@25:34 in=member_of_local@24:24 would-be-dep
+27:14-27:15  nns  'N' -> N@10:11 in=member_of_local@24:24 def-only=templated-class,base=no:ord(::->N@10:11)
+27:17-27:18  nns  'B' -> N::B@10:21 q=27:14 in=member_of_local@24:24 def-only=templated-class,base=no:qual(N@10:11->N::B@10:21)
+27:20-27:21  member  'm' -> B1::m@9:17 q=27:17 in=member_of_local@24:24 would-be-dep
+31:14-31:16  base  'B1' -> B1@9:8 in=D::F@31:10 routes=ord(::->B1@9:8)
+32:9-32:10  type  'F' -> D::F@31:10 in=x@32:12
+32:24-32:25  expr  'x' -> x@32:12 in=D::f@32:7
+32:26-32:27  nns  'N' -> N@10:11 in=D::f@32:7 def-only=templated-class,base=no:ord(::->N@10:11)
+32:29-32:30  nns  'B' -> N::B@10:21 q=32:26 in=D::f@32:7 def-only=templated-class,base=no:qual(N@10:11->N::B@10:21)
+32:32-32:33  member  'm' -> (dependent) q=32:29 in=D::f@32:7 def=1+base
+32:32-32:33  member  'm' def=B1::m@9:17
+32:32-32:33  member  'm' -> B1::m@9:17 spec=D<int>::f@32:7
+34:9-34:10  template  'C' -> C@12:27 in=a@34:5 routes=ord(::->C@12:27)
+34:18-34:19  member  'f' -> C<int>::f@14:7 in=a@34:5
+34:24-34:25  nns  'O' -> O@17:27 in=a@34:5 routes=ord(::->O@17:27)
+34:32-34:34  type  'In' -> O<int>::In@18:10 q=34:24 in=a@34:5
+34:37-34:38  member  'f' -> O<int>::In::f@20:9 in=a@34:5
+34:43-34:58  expr  'member_of_local' -> member_of_local<int>@24:24 found=member_of_local@24:24 in=a@34:5 adl-ns= routes=ord(::->member_of_local@24:24)
+35:7-35:8  template  'D' -> D@30:27 in=d@35:15 routes=ord(::->D@30:27)
+35:18-35:19  nns  'D' -> D@30:27 in=x@35:29 routes=ord(::->D@30:27)
+35:26-35:27  type  'F' -> D<int>::F@31:10 q=35:18 in=x@35:29
+35:41-35:42  expr  'd' -> d@35:15 in=b@35:5
+35:43-35:44  member  'f' -> D<int>::f@32:7 in=b@35:5
+35:45-35:46  expr  'x' -> x@35:29 in=b@35:5
+38:15-38:17  base  'B1' -> B1@9:8 in=Same@38:8 routes=ord(::->B1@9:8)
+40:16-40:18  base  'B2' -> B2@39:8 in=Other@40:8 routes=ord(::->B2@39:8)
+40:32-40:34  type  'B2' -> B2@39:8 found=B2@39:8 in=Other::B1@40:27 how=injected
+41:32-41:33  type  'T' -> T@41:17 in=SP::p@41:35
+41:38-41:39  type  'T' -> T@41:17 in=SP::operator->@41:41
+41:69-41:70  expr  'p' -> SP::p@41:35 in=SP::operator->@41:41 would-be-dep
+42:33-42:34  type  'T' -> T@42:17 in=l@42:36
+42:30-42:32  template  'SP' -> SP@41:27 in=l@42:36 routes=ord(::->SP@41:27)
+42:48-42:49  expr  'l' -> l@42:36 in=arrow@42:24
+42:51-42:53  nns  'B1' -> B1@9:8 in=arrow@42:24
+42:51-42:53  nns  'B1' -> Other::B1@40:27 spec=arrow<Other>@42:24
+42:55-42:56  member  'm' -> (dependent) q=42:51 in=arrow@42:24
+42:55-42:56  member  'm' -> B1::m@9:17 spec=arrow<Same>@42:24
+42:55-42:56  member  'm' -> B2::m@39:17 spec=arrow<Other>@42:24
+42:49-42:51  operator  '->' -> (dependent) in=arrow@42:24 search=operator->:per-instantiation(member)
+42:49-42:51  operator  '->' -> SP<Other>::operator->@41:41 spec=arrow<Other>@42:24 how=member routes=none search=operator->:member
+42:49-42:51  operator  '->' -> SP<Same>::operator->@41:41 spec=arrow<Same>@42:24 how=member routes=none search=operator->:member
+43:31-43:32  type  'T' -> T@43:17 in=t@43:33
+43:45-43:46  expr  't' -> t@43:33 in=object@43:24
+43:47-43:49  nns  'B1' -> B1@9:8 in=object@43:24
+43:47-43:49  nns  'B1' -> Other::B1@40:27 spec=object<Other>@43:24
+43:51-43:52  member  'm' -> (dependent) q=43:47 in=object@43:24
+43:51-43:52  member  'm' -> B1::m@9:17 spec=object<Same>@43:24
+43:51-43:52  member  'm' -> B2::m@39:17 spec=object<Other>@43:24
+44:9-44:14  expr  'arrow' -> arrow<Same>@42:24 found=arrow@42:24 in=c@44:5 how=both adl-ns=:: adl-cls=SP@41:27,Same@38:8,B1@9:8 adl-bring=::<-SP@41:27,Same@38:8,B1@9:8 routes=ord(::->arrow@42:24),adl-ns(::->arrow@42:24)
+44:18-44:22  type  'Same' -> Same@38:8 in=c@44:5 routes=ord(::->Same@38:8)
+44:15-44:17  template  'SP' -> SP@41:27 in=c@44:5 routes=ord(::->SP@41:27)
+44:29-44:35  expr  'object' -> object<Same>@43:24 found=object@43:24 in=c@44:5 how=both adl-ns=:: adl-cls=Same@38:8,B1@9:8 adl-bring=::<-Same@38:8,B1@9:8 routes=ord(::->object@43:24),adl-ns(::->object@43:24)
+44:36-44:40  type  'Same' -> Same@38:8 in=c@44:5 routes=ord(::->Same@38:8)
+44:46-44:51  expr  'arrow' -> arrow<Other>@42:24 found=arrow@42:24 in=c@44:5 how=both adl-ns=:: adl-cls=SP@41:27,Other@40:8,B2@39:8 adl-bring=::<-SP@41:27,Other@40:8,B2@39:8 routes=ord(::->arrow@42:24),adl-ns(::->arrow@42:24)
+44:55-44:60  type  'Other' -> Other@40:8 in=c@44:5 routes=ord(::->Other@40:8)
+44:52-44:54  template  'SP' -> SP@41:27 in=c@44:5 routes=ord(::->SP@41:27)
+44:67-44:73  expr  'object' -> object<Other>@43:24 found=object@43:24 in=c@44:5 how=both adl-ns=:: adl-cls=Other@40:8,B2@39:8 adl-bring=::<-Other@40:8,B2@39:8 routes=ord(::->object@43:24),adl-ns(::->object@43:24)
+44:74-44:79  type  'Other' -> Other@40:8 in=c@44:5 routes=ord(::->Other@40:8)
+47:14-47:15  type  'T' -> T@46:17 in=M::P::p@47:17
+47:20-47:21  type  'T' -> T@46:17 in=M::P::operator->@47:23
+48:13-48:14  type  'P' -> M::P@47:10 in=l@48:15
+47:51-47:52  expr  'p' -> M::P::p@47:17 in=M::P::operator->@47:23 would-be-dep
+48:27-48:28  expr  'l' -> l@48:15 in=M::arrow@48:7
+48:30-48:32  nns  'B1' -> B1@9:8 in=M::arrow@48:7
+48:30-48:32  nns  'B1' -> Other::B1@40:27 spec=M<Other>::arrow@48:7
+48:34-48:35  member  'm' -> (dependent) q=48:30 in=M::arrow@48:7
+48:34-48:35  member  'm' -> B1::m@9:17 spec=M<Same>::arrow@48:7
+48:34-48:35  member  'm' -> B2::m@39:17 spec=M<Other>::arrow@48:7
+48:28-48:30  operator  '->' -> (dependent) in=M::arrow@48:7 search=operator->:per-instantiation(member)
+48:28-48:30  operator  '->' -> M<Other>::P::operator->@47:23 spec=M<Other>::arrow@48:7 how=member routes=none search=operator->:member
+48:28-48:30  operator  '->' -> M<Same>::P::operator->@47:23 spec=M<Same>::arrow@48:7 how=member routes=none search=operator->:member
+50:11-50:15  type  'Same' -> Same@38:8 in=d@50:5 routes=ord(::->Same@38:8)
+50:9-50:10  template  'M' -> M@46:27 in=d@50:5 routes=ord(::->M@46:27)
+50:19-50:24  member  'arrow' -> M<Same>::arrow@48:7 in=d@50:5
+50:33-50:38  type  'Other' -> Other@40:8 in=d@50:5 routes=ord(::->Other@40:8)
+50:31-50:32  template  'M' -> M@46:27 in=d@50:5 routes=ord(::->M@46:27)
+50:42-50:47  member  'arrow' -> M<Other>::arrow@48:7 in=d@50:5

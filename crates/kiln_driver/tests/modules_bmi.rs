@@ -332,8 +332,9 @@ fn kind2_falls_back_to_kind1() {
     assert_eq!(o.code, 1, "{}", o.stderr);
 }
 
-/// WP-4563, WP-4655, WP-5557 (10 and 11). The importer validates older constant sections
-/// and re-evaluates their source under the current policy.
+/// WP-4563, WP-4655, WP-5557 (10 and 11), WP-5556 (12), WP-6087 (17), WP-5792
+/// (30), WP-5906 (31), WP-5944 (32). The importer validates older constant
+/// sections and re-evaluates their source under the current policy.
 #[test]
 fn old_evaluation_policies_recompute_capsule_constants() {
     use kiln_pp::bmi;
@@ -354,12 +355,255 @@ fn old_evaluation_policies_recompute_capsule_constants() {
     assert_eq!(fresh.code, 1, "the importer should use the cached value: {}", fresh.stderr);
     assert!(fresh.stderr.contains("static assertion failed"), "{}", fresh.stderr);
 
-    for version in [7u32, 8, 9, 10, 11] {
+    for version in [7u32, 8, 9, 10, 11, 12, 17, 28, 30, 31, 32] {
         let constants = capsule.sections.iter_mut().find(|s| s.tag == bmi::SECTION_CONSTS).unwrap();
         assert_eq!(&constants.bytes[..4], &u32::MAX.to_le_bytes());
         constants.bytes[4..8].copy_from_slice(&version.to_le_bytes());
         std::fs::write(d.join("m.pcm"), bmi::write(&capsule)).unwrap();
         ok(&d, args);
+    }
+}
+
+/// [temp.dep.type]/5.4, WP-5817: a qualifier that names nothing where the
+/// template is defined is looked up in the class of the importer's
+/// instantiation, read from the source in the file and from its declaration
+/// image.
+#[test]
+fn unknown_member_qualifier_from_image() {
+    let source = "export module m;\n\
+        int A;\n\
+        export struct B2 { int d = 2; constexpr int m() const { return d; } };\n\
+        export template <class T> struct C : T {\n\
+        constexpr int f() const { return this->A::m(); }\n\
+        constexpr const C *operator->() const { return this; }\n\
+        constexpr int g(const C &c) const { return c->M::Q::m(); }\n\
+        constexpr int h() const { return [this](auto a) { return this->A::d + a; }(0); }\n\
+        template <class U> static constexpr bool has = requires(const C &c, U) { c.A::m(); };\n\
+        template <class U> static constexpr bool no = requires(const C &c, U) { c.Zq::m(); }; };\n\
+        export template <class T> constexpr int k(const T &t) { return t.A::m(); }\n";
+    let user = "import m;\n\
+        struct X : B2 { using A = B2; struct M { using Q = B2; }; };\n\
+        constexpr C<X> c;\n\
+        static_assert(c.f() == 2 && c.g(c) == 2 && c.h() == 2 && k(c) == 2);\n\
+        static_assert(C<X>::has<int> && !C<X>::no<int>);\n";
+    for compat in ["-fclang-compat=22", "-fclang-compat=19"] {
+        for image in [false, true] {
+            let d = scratch(&format!("unknown-member-qualifier-{}-{image}", &compat[15..]));
+            std::fs::write(d.join("m.cppm"), source).unwrap();
+            std::fs::write(d.join("u.cpp"), user).unwrap();
+            let with = |rest: &[&'static str]| {
+                let mut a = vec![compat];
+                a.extend(image.then_some("-fkiln-bmi-image"));
+                a.extend_from_slice(rest);
+                a
+            };
+            ok(&d, &with(&["--precompile", "m.cppm", "-o", "m.pcm"]));
+            let o = kiln(&d, &with(&["-v", "-fsyntax-only", "-fmodule-file=m=m.pcm", "u.cpp"]));
+            assert_eq!(o.code, 0, "{compat} {image}: {}", o.stderr);
+            assert_eq!(
+                o.stderr.contains("imported 'm' from its declaration image"),
+                image,
+                "{compat}: {}",
+                o.stderr
+            );
+        }
+    }
+}
+
+/// [basic.lookup.qual.general]/2-3, WP-5792. The constants and the declaration
+/// image of a kiln that kept the definition's answer have the same layout: the
+/// value of a constant whose member access has a qualifier, and a destructor
+/// call without its qualifier. The source in the file changes after the build
+/// so that the stored answers are the old ones and a replay gives the new ones.
+/// The file keeps this build's identity: another build's is refused before its
+/// numbers are read (WP-5749), so this checks the numbers alone.
+#[test]
+fn old_member_qualifier_lookup_replays_capsule() {
+    use kiln_pp::bmi;
+
+    let source = "export module m;\n\
+        export template <int I> struct Lg { static constexpr int f() { return I; } };\n\
+        export struct B1 { int *p; ~B1() { *p = 1; } };\n\
+        export struct B2 { int *p; ~B2() { *p = 2; } };\n\
+        export namespace N { using B = Lg<1>; using D = B1; }\n\
+        export struct HN { struct N { using B = Lg<2>; using D = B2; }; };\n\
+        export template <class T> constexpr int h() {\n\
+        struct L : T, Lg<1>, Lg<2> {}; L l{}; return l.N::B::f(); }\n\
+        export constexpr int v = h<HN>();\n\
+        export template <class T> void destroy(T *t) { t->N::D::~D(); }\n";
+    let (new, old) = ("using B = Lg<2>; using D = B2;", "using B = Lg<1>; using D = B1;");
+    let old_source = source.replace(new, old);
+    assert_ne!(old_source, source);
+    for compat in ["-fclang-compat=22", "-fclang-compat=19"] {
+        for image in [false, true] {
+            let d = scratch(&format!("old-member-qualifier-{}-{image}", &compat[15..]));
+            std::fs::write(d.join("m.cppm"), &old_source).unwrap();
+            std::fs::write(
+                d.join("u.cpp"),
+                "import m;\nstruct X : B1, B2, HN {};\nvoid use(X *x) { destroy(x); }\nint g = v;\n",
+            )
+            .unwrap();
+            let with = |rest: &[&'static str]| {
+                let mut a = vec![compat];
+                a.extend(image.then_some("-fkiln-bmi-image"));
+                a.extend_from_slice(rest);
+                a
+            };
+            let read = with(&["-S", "-emit-llvm", "-fmodule-file=m=m.pcm", "u.cpp", "-o", "u.ll"]);
+            let answers = || {
+                ok(&d, &read);
+                let ir = std::fs::read_to_string(d.join("u.ll")).unwrap();
+                [1, 2].map(|n| {
+                    (
+                        ir.contains(&format!("@g = dso_local global i32 {n}")),
+                        ir.contains(&format!("call void @_ZNW1m2B{n}D")),
+                    )
+                })
+            };
+            ok(&d, &with(&["--precompile", "m.cppm", "-o", "m.pcm"]));
+            let mut c = bmi::read_file(&d.join("m.pcm")).unwrap();
+            let file = c.files.iter_mut().find(|f| f.path == "m.cppm").unwrap();
+            file.text = file.text.replace(old, new);
+            std::fs::write(d.join("m.pcm"), bmi::write(&c)).unwrap();
+            // The destructor pattern is stored in an image only.
+            assert_eq!(answers(), [(true, image), (false, !image)], "the file's answers {compat}");
+            for s in &mut c.sections {
+                match s.tag {
+                    bmi::SECTION_CONSTS => s.bytes[4..8].copy_from_slice(&30_u32.to_le_bytes()),
+                    bmi::SECTION_IMAGE => s.bytes[..4].copy_from_slice(&277_u32.to_le_bytes()),
+                    _ => {}
+                }
+            }
+            std::fs::write(d.join("m.pcm"), bmi::write(&c)).unwrap();
+            assert_eq!(answers(), [(false, false), (true, true)], "{compat} image {image}");
+        }
+    }
+}
+
+/// [basic.lookup.qual.general]/2-3, WP-5792. The later names of `a->A::B::m()`
+/// on an array of the current instantiation: the definition leaves what it
+/// does not find to the instantiation, and the stored qualifier says so. The
+/// parser's note about the array is not stored, so a template restored from a
+/// precompiled header's snapshot, replayed from a module file of either kind
+/// or built from the declaration image answers as the textual one: the names
+/// are found in the class of the instantiation (WP-5817), or are an error.
+#[test]
+fn array_object_member_qualifier_survives_every_route() {
+    let template = |export: &str| {
+        format!(
+            "namespace N {{}}\n{export}struct S {{}};\n\
+             {export}template <class T> struct C : T {{\n\
+             int f() {{ C a[1]; return a->A::m(); }}\n\
+             int n() {{ C a[1]; return a->N::Q::m(); }}\n\
+             int s() {{ C a[1]; return a->S::Q::m(); }}\n\
+             static constexpr int none() {{ return 1; }}\n\
+             static constexpr int r() {{ return requires(C (&a)[1]) {{ a->A::m(); }}\n\
+             + requires(C (&a)[1]) {{ a->N::Q::m(); }}\n\
+             + requires(C (&a)[1]) {{ a->S::Q::m(); }}; }}\n}};\n"
+        )
+    };
+    let have = "struct B { int m(); };\n\
+        struct X : B { using A = B; struct N { using Q = B; }; struct S { using Q = B; }; };\n";
+    // The program, and whether it has to be accepted.
+    let uses = [
+        (format!("{have}C<X> x;\nstatic_assert(x.none() == 1 && x.r() == 3);\n"), true),
+        ("struct Y {};\nstatic_assert(C<Y>::r() == 0);\n".to_owned(), true),
+        (format!("{have}int i = C<X>{{}}.f();\n"), true),
+        (format!("{have}int i = C<X>{{}}.n();\n"), true),
+        (format!("{have}int i = C<X>{{}}.s();\n"), true),
+        ("struct Y {};\nint i = C<Y>{}.f();\n".to_owned(), false),
+        ("struct Y {};\nint i = C<Y>{}.n();\n".to_owned(), false),
+        ("struct Y {};\nint i = C<Y>{}.s();\n".to_owned(), false),
+    ];
+    same_by_every_route("array-object-qualifier", &template, &uses);
+}
+
+/// [basic.lookup.qual.general]/2, WP-6189. `s->N::B::m()` on an array whose
+/// element class nothing has instantiated before the access: the
+/// instantiation in the importer or behind the precompiled header instantiates
+/// it and finds its `N`, as the textual one does.
+#[test]
+fn array_element_class_qualifier_survives_every_route() {
+    let template = |export: &str| {
+        format!(
+            "{export}struct B1 {{ constexpr int m() const {{ return 1; }} }};\n\
+             namespace N {{ using B = B1; }}\n\
+             {export}template <class T> struct C {{\n\
+             struct M : T {{}};\n\
+             static const M s[2];\n\
+             static constexpr int f() {{ int a = s->N::B::m(); int b = s->N::B::m();\n\
+             return a * 10 + b; }}\n}};\n\
+             {export}template <class T> struct O {{ struct M : T {{}}; static const M s[2]; }};\n\
+             {export}template <class T> constexpr int g() {{ return O<T>::s->N::B::m(); }}\n"
+        )
+    };
+    let has = "struct B2 { constexpr int m() const { return 2; } };\n\
+        struct X : B1, B2 { struct N { using B = B2; }; };\n";
+    let uses = [
+        (format!("{has}static_assert(C<X>::f() == 22);\nstatic_assert(g<X>() == 2);\n"), true),
+        // Without an `N` in the class the definition's stands.
+        ("struct Y : B1 {};\nstatic_assert(C<Y>::f() == 11 && g<Y>() == 1);\n".to_owned(), true),
+        (format!("{has}static_assert(C<X>::f() == 12);\n"), false),
+    ];
+    same_by_every_route("array-element-class-qualifier", &template, &uses);
+}
+
+/// Each program of `uses` (and whether it has to be accepted) gives the same
+/// exit code and errors with `template("")` read textually, from a precompiled
+/// header's snapshot, from module files of kind 1 and 2 and from the
+/// declaration image (`template("export ")` in both), at levels 22 and 19. The
+/// snapshot and the image must have been used.
+fn same_by_every_route(name: &str, template: &dyn Fn(&str) -> String, uses: &[(String, bool)]) {
+    let errors = |o: &Out| -> Vec<String> {
+        let text = o.stderr.lines().filter_map(|l| l.split_once("error: "));
+        text.map(|(_, e)| e.replace("@m", "")).collect()
+    };
+    for compat in ["-fclang-compat=22", "-fclang-compat=19"] {
+        let d = scratch(&format!("{name}-{}", &compat[15..]));
+        std::fs::write(d.join("h.h"), template("")).unwrap();
+        let module = format!("export module m;\n{}", template("export "));
+        std::fs::write(d.join("m.cppm"), module).unwrap();
+        ok(&d, &[compat, "-x", "c++-header", "h.h", "-o", "h.pch"]);
+        let kinds: [(&str, &[&str]); 3] = [
+            ("m1.pcm", &["-fkiln-bmi-kind=1"]),
+            ("m2.pcm", &["-fkiln-bmi-kind=2", "-fno-kiln-bmi-image"]),
+            ("mi.pcm", &["-fkiln-bmi-kind=2", "-fkiln-bmi-image"]),
+        ];
+        for (file, flags) in kinds {
+            let build = [&[compat][..], flags, &["--precompile", "m.cppm", "-o", file]].concat();
+            ok(&d, &build);
+        }
+        for (program, accepted) in uses {
+            std::fs::write(d.join("t.cpp"), format!("#include \"h.h\"\n{program}")).unwrap();
+            std::fs::write(d.join("p.cpp"), program).unwrap();
+            std::fs::write(d.join("u.cpp"), format!("import m;\n{program}")).unwrap();
+            let read = |args: &[&str]| kiln(&d, &[&[compat, "-v", "-fsyntax-only"], args].concat());
+            let textual = read(&["t.cpp"]);
+            let code = i32::from(!accepted);
+            assert_eq!(textual.code, code, "{compat}\n{program}{}", textual.stderr);
+            let same = |route: &str, o: &Out, note: &str| {
+                assert!(o.stderr.contains(note), "{route}: {}", o.stderr);
+                assert_eq!(
+                    (o.code, errors(o)),
+                    (textual.code, errors(&textual)),
+                    "{compat} {route}\n{program}"
+                );
+            };
+            let pch = read(&["-include-pch", "h.pch", "p.cpp"]);
+            same("snapshot", &pch, "matches; restoring it");
+            for (route, image, file, note) in [
+                ("kind 1", "-fno-kiln-bmi-image", "-fmodule-file=m=m1.pcm", ""),
+                ("kind 2", "-fno-kiln-bmi-image", "-fmodule-file=m=m2.pcm", ""),
+                (
+                    "image",
+                    "-fkiln-bmi-image",
+                    "-fmodule-file=m=mi.pcm",
+                    "imported 'm' from its declaration image",
+                ),
+            ] {
+                same(route, &read(&[image, file, "u.cpp"]), note);
+            }
+        }
     }
 }
 
@@ -688,6 +932,197 @@ fn kind2_declaration_image() {
     ok(&d, &["-fkiln-bmi-image", "-fsyntax-only", "-fmodule-file=im=blank.pcm", "u.cpp"]);
     let o = kiln(&d, &["-fsyntax-only", "-fmodule-file=im=blank.pcm", "u.cpp"]);
     assert_eq!(o.code, 1, "replaying a blank source fails: {}", o.stderr);
+}
+
+/// Classes declared and named in arrays by a unit whose declaration image
+/// the importer loads, and defined by the importer: the same layouts and
+/// members as in one text (WP-5906; the evaluator's index of waiting type
+/// entries is not stored).
+#[test]
+fn image_classes_completed_by_importer() {
+    use kiln_pp::bmi;
+    let d = scratch("image-completed-by-importer");
+    let unit = r#"extern "C++" { struct S; struct Outer; }
+constexpr S (*s2)[2] = nullptr;
+constexpr S (*s23)[2][3] = nullptr;
+constexpr Outer (*outers)[2] = nullptr;
+constexpr bool none = !s2 && !s23 && !outers;
+extern "C++" { struct Early { Early (*kids)[2]; mutable int hits; int k; }; }
+constexpr Early early{nullptr, 0, 1};
+"#;
+    let user = r"
+static_assert(none && !s2 && !s23 && early.k == 1);
+constexpr S (*s5)[5] = nullptr;
+static_assert(!s5);
+struct alignas(16) S { S (*self)[2]; long a; mutable int m; };
+struct Inner { Outer (*up)[2]; mutable int hits; int k; };
+struct Outer { Inner in[2]; long l; };
+static_assert(sizeof(S[2]) == 64 && sizeof(S[2][3]) == 192 && sizeof(S[5]) == 160);
+constexpr S sv[2][3] = {{{nullptr, 1, 2}, {nullptr, 3, 4}}, {{nullptr, 5, 6}, {nullptr, 7, 8}}};
+static_assert(sv[1][1].a == 7 && s23 == nullptr);
+constexpr Outer ov[2] = {{{{nullptr, 0, 3}, {nullptr, 0, 4}}, 5}, {{{nullptr, 0, 6}, {nullptr, 0, 7}}, 8}};
+static_assert(ov[1].in[1].k == 7 && sizeof(Outer[2]) == 80 && outers == nullptr);
+constexpr Early ev[2] = {{nullptr, 0, 2}, {nullptr, 0, 3}};
+";
+    let exported = unit
+        .replace("{ struct", "{ export struct")
+        .replace("; struct Outer", "; export struct Outer")
+        .replace("\nconstexpr", "\nexport constexpr");
+    std::fs::write(d.join("w.cppm"), format!("export module w;\n{exported}")).unwrap();
+    for (name, head) in [("u", "import w;\n"), ("text", unit)] {
+        std::fs::write(d.join(format!("{name}.cpp")), format!("{head}{user}")).unwrap();
+        for member in ["sv[1][1].m", "ov[1].in[1].hits", "ev[1].hits"] {
+            let bad = format!("{head}{user}constexpr int no = {member};\n");
+            std::fs::write(d.join(format!("{name}-{}.cpp", &member[..2])), bad).unwrap();
+        }
+    }
+    for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+        ok(&d, &[level, "-fkiln-bmi-image", "--precompile", "w.cppm", "-o", "w.pcm"]);
+        // From the image alone: with the unit's source blanked.
+        let mut c = bmi::read(&std::fs::read(d.join("w.pcm")).unwrap()).unwrap();
+        assert!(c.section(bmi::SECTION_IMAGE).is_some(), "{level}");
+        let text = &mut c.files[0].text;
+        *text = text.bytes().map(|b| if b == b'\n' { '\n' } else { ' ' }).collect();
+        std::fs::write(d.join("w.pcm"), bmi::write(&c)).unwrap();
+        let base = [level, "-fkiln-bmi-image", "-fsyntax-only", "-fmodule-file=w=w.pcm"];
+        for name in ["u", "text"] {
+            ok(&d, &[&base[..], &[&format!("{name}.cpp")]].concat());
+            for v in ["sv", "ov", "ev"] {
+                let o = kiln(&d, &[&base[..], &[&format!("{name}-{v}.cpp")]].concat());
+                assert_eq!(o.code, 1, "{level} {name} {v}");
+                assert!(o.stderr.contains("read of mutable member"), "{name} {v}: {}", o.stderr);
+            }
+        }
+    }
+}
+
+/// The evaluator's array types over a class completed later, in the
+/// module or (declared in its global module fragment) by the importer, have
+/// the complete class's size and alignment, whether the importer replays the
+/// unit, takes its constants or builds it from the image alone (WP-5906).
+#[test]
+fn array_of_class_completed_later_in_every_kind() {
+    use kiln_pp::bmi;
+    let d = scratch("array-completed-later");
+    let unit = r"export module al;
+export struct S;
+constexpr S (*early)[2][3] = nullptr;
+static_assert(early == nullptr);
+export struct S { long a, b; };
+export constexpr S rows[2][3] = {{{1, 2}, {3, 4}, {5, 6}}, {{7, 8}, {9, 10}, {11, 12}}};
+export constexpr unsigned long size = sizeof(S[3]);
+export constexpr int second(const S (*p)[3]) { return p[1][2].b; }
+export enum E { A, B = ((E(*)[3])0 == nullptr), C = 1LL << 40 };
+export constexpr E big = C;
+export constexpr unsigned long unbounded = alignof(S[][3]), unbounded_int = alignof(int[]);
+template <class T> struct Pair { T a, b; };
+export struct Cell { _Atomic(Pair<int>) v; char z; };
+export constexpr unsigned long cell = sizeof(Cell);
+export template <class T> struct Slot { _Atomic(Pair<T>) v; char z; };
+";
+    let user = r"import al;
+static_assert(size == 48 && sizeof(S[3]) == 48 && second(rows) == 12);
+static_assert(big == C && sizeof(E[3]) == 24);
+static_assert(unbounded == 8 && unbounded_int == 4);
+static_assert(cell == 16 && sizeof(Cell) == 16 && sizeof(Slot<short>) == 8);
+int array[size == sizeof(rows[0]) ? 1 : -1];
+";
+    // A unit with a global module fragment has no declaration image.
+    let global = format!(
+        "module;\nstruct G;\n{unit}export using GA = G[3];\nexport constexpr GA *none = nullptr;\n\
+         export constexpr bool is_none = none == nullptr;\n"
+    );
+    let global_user = format!(
+        "struct G;\n{user}static_assert(is_none && none == nullptr);\nstruct G {{ double x, y; }};\n\
+         static_assert(sizeof(GA) == 48 && alignof(GA) == 8 && alignof(G[]) == 8);\n"
+    );
+    for (name, text) in
+        [("al.cppm", unit), ("u.cpp", user), ("g.cppm", &global), ("gu.cpp", &global_user)]
+    {
+        std::fs::write(d.join(name), text).unwrap();
+    }
+    for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+        for kind in ["-fkiln-bmi-kind=1", "-fkiln-bmi-kind=2", "-fkiln-bmi-image"] {
+            for (unit, user) in [("al.cppm", "u.cpp"), ("g.cppm", "gu.cpp")] {
+                ok(&d, &[level, kind, "--precompile", unit, "-o", "al.pcm"]);
+                ok(&d, &[level, kind, "-fsyntax-only", "-fmodule-file=al=al.pcm", user]);
+            }
+        }
+        // From the image alone: with the unit's source blanked.
+        ok(&d, &[level, "-fkiln-bmi-image", "--precompile", "al.cppm", "-o", "al.pcm"]);
+        let mut c = bmi::read(&std::fs::read(d.join("al.pcm")).unwrap()).unwrap();
+        assert!(c.section(bmi::SECTION_IMAGE).is_some(), "{level}");
+        let text = &mut c.files[0].text;
+        *text = text.bytes().map(|b| if b == b'\n' { '\n' } else { ' ' }).collect();
+        std::fs::write(d.join("al.pcm"), bmi::write(&c)).unwrap();
+        ok(&d, &[level, "-fkiln-bmi-image", "-fsyntax-only", "-fmodule-file=al=al.pcm", "u.cpp"]);
+    }
+}
+
+/// The value of an `alignof` and `alignas` operand written in the unit, before
+/// the importer defines the opaque enumeration it names, and the active
+/// members of the unions of an exported array ([expr.alignof],
+/// [class.union.general]/2, WP-5906): in a program linked from a module file
+/// of each kind, and from the declaration image alone.
+#[test]
+fn alignof_before_definition_and_arrays_of_unions_in_every_kind() {
+    use kiln_pp::bmi;
+    let d = scratch("alignof-before-definition");
+    std::fs::write(
+        d.join("al.cppm"),
+        r#"export module al;
+extern "C++" { export enum E : char; }
+export int plain() { return alignof(E); }
+export inline int in_inline() { return alignof(E[2]); }
+export inline int of_expression(E &e) { return __alignof__(e); }
+export template <class T> int in_template() { return alignof(E) + sizeof(T); }
+export template <class T> int of_parameter() { return alignof(T); }
+export struct Aligned { char a; alignas(E) char b; };
+export union U { int i; char c; };
+export constexpr U letter(char c) { U u{0}; u.c = c; return u; }
+export constexpr U table[3] = {{1}, letter('b'), {3}};
+export constexpr U grid[2][2] = {{{1}, letter('c')}, {letter('d'), {4}}};
+export constexpr int read(const U (&t)[3]) { auto [p, q, r] = t; return p.i + (q.c == 'b') + r.i; }
+export constexpr U (*huge)[1L << 40] = nullptr;
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        d.join("u.cpp"),
+        r"import al;
+enum __attribute__((aligned(8))) E : char { X };
+static_assert(table[1].c == 'b' && table[2].i == 3 && grid[1][0].c == 'd' && read(table) == 5);
+constexpr int copied() { auto [a, b] = grid; return a[0].i + (a[1].c == 'c') + (b[0].c == 'd') + b[1].i; }
+static_assert(copied() == 7 && !huge);
+int main() {
+  E e = X;
+  return plain() == 1 && in_inline() == 1 && of_expression(e) == 1 && in_template<char>() == 2 &&
+         of_parameter<E>() == 8 && sizeof(Aligned) == 2 && alignof(E) == 8 ? 0 : 1;
+}
+",
+    )
+    .unwrap();
+    for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+        for (kind, blank) in [
+            ("-fkiln-bmi-kind=1", false),
+            ("-fkiln-bmi-kind=2", false),
+            ("-fkiln-bmi-image", false),
+            ("-fkiln-bmi-image", true),
+        ] {
+            ok(&d, &[level, kind, "--precompile", "al.cppm", "-o", "al.pcm"]);
+            ok(&d, &[level, "-c", "al.pcm", "-o", "al.o"]);
+            if blank {
+                let mut c = bmi::read(&std::fs::read(d.join("al.pcm")).unwrap()).unwrap();
+                assert!(c.section(bmi::SECTION_IMAGE).is_some(), "{level}");
+                let text = &mut c.files[0].text;
+                *text = text.bytes().map(|b| if b == b'\n' { '\n' } else { ' ' }).collect();
+                std::fs::write(d.join("al.pcm"), bmi::write(&c)).unwrap();
+            }
+            ok(&d, &[level, kind, "-fmodule-file=al=al.pcm", "u.cpp", "al.o", "-o", "u"]);
+            let status = Command::new(d.join("u")).status().unwrap();
+            assert!(status.success(), "{level} {kind} blank: {blank}");
+        }
+    }
 }
 
 /// A unit that reverts a trait keyword (`struct __is_void`, spec/parse.md
@@ -1225,6 +1660,136 @@ fn kind2_declaration_image_static_assert_in_template() {
         diags(&errs[1]),
         "diagnostics differ between the image and the replay"
     );
+}
+
+/// The writer's `-v` line for a module that gets no declaration image.
+const NO_IMAGE: &str = "(no declaration image: a global module fragment)";
+
+/// How `cell`'s importer (stderr `user`) got the module that `writer`
+/// describes: with the note `route` through or past the declaration image,
+/// or without one ([`NO_IMAGE`], or no image asked for: `None`).
+fn assert_import_route(cell: &str, writer: &str, user: &str, route: Option<&str>) {
+    let imported: Vec<&str> = user
+        .lines()
+        .filter(|l| l.starts_with("note: imported '") || l.starts_with("note: replayed '"))
+        .collect();
+    let note = route.filter(|r| *r != NO_IMAGE);
+    assert_eq!(imported, Vec::from_iter(note), "{cell}");
+    let has_image = writer.contains("with a declaration image of ");
+    assert_eq!(has_image, note.is_some(), "{cell}\n{writer}");
+    assert_eq!(writer.contains(NO_IMAGE), route == Some(NO_IMAGE), "{cell}\n{writer}");
+}
+
+/// WP-5769, [dcl.fct.default]/4: the friend of an imported class template
+/// adds a default argument to a function (template) declared elsewhere in
+/// the module or by the importer. Replay and declaration image agree, at
+/// both levels, and a friend whose class no one completes is not diagnosed.
+/// Every cell asserts how the importer got the module. The two that merge
+/// the friend of two copies of a header cannot use an image: a module with
+/// a global module fragment has none, and an importer that has seen the
+/// class replays; "completed" meets one friend twice through the image.
+#[test]
+fn friend_default_argument_added_to_an_imported_declaration() {
+    const ADDED: &str = "default arguments cannot be added to a function template that has already";
+    const ONLY: &str = "friend declaration specifying a default argument must be the only";
+    const FOREIGN: &str = "declaration of 'probe' in module m follows declaration in the global";
+    const IMAGE: &str = "note: imported 'm' from its declaration image";
+    const SEEN: &str = "note: replayed 'm': its image declares 'K', already seen";
+    // The declaration `probe`, the friend, and a friend without a default
+    // argument, as a template and as a function.
+    let forms = [
+        (
+            "template <class U> int probe(U, int);",
+            "template <class U> friend int probe(U, int = 1) { return 1; }",
+            "template <class U> friend int probe(U, int);",
+            ADDED,
+        ),
+        (
+            "int probe(int, int);",
+            "friend int probe(T, int = 1) { return 1; }",
+            "friend int probe(T, int);",
+            ONLY,
+        ),
+    ];
+    for (decl, friend, plain, added) in forms {
+        let class = format!("template <class T> struct K {{ {friend} }};");
+        let purview = format!("export module m;\nexport {class}\n");
+        let linkage = format!("export module m;\nextern \"C++\" {{ export {class} }}\n");
+        let fragment = "module;\n#include \"k.h\"\nexport module m;\nexport using ::K;\n\
+                        export inline K<int> m;\n"
+            .to_owned();
+        let use_k = "import m;\nK<int> k;\n".to_owned();
+        let after_header = "#include \"k.h\"\nK<int> a;\nimport m;\nK<int> b;\n".to_owned();
+        // The module, the importer, the errors expected, and how an importer
+        // of the module written with an image gets it.
+        let cells: [(&str, String, String, &[&str], &str); 11] = [
+            ("exported", format!("{purview}export {decl}\n"), use_k.clone(), &[added], IMAGE),
+            ("reachable", format!("{purview}{decl}\n"), use_k.clone(), &[added], IMAGE),
+            (
+                "language-linkage",
+                linkage.clone(),
+                format!("import m;\n{decl}\nK<int> k;\n"),
+                &[added],
+                IMAGE,
+            ),
+            // Another entity's declaration: the one error about that.
+            (
+                "attached",
+                purview.clone(),
+                format!("import m;\n{decl}\nK<int> k;\n"),
+                &[FOREIGN],
+                IMAGE,
+            ),
+            // The importer instantiates both friends: the earlier one is
+            // attached to `m` as well, where its class is written.
+            (
+                "earlier-friend",
+                format!("{purview}export template <class T> struct L {{ {plain} }};\n"),
+                "import m;\nL<int> l;\nK<int> k;\n".to_owned(),
+                &[added],
+                IMAGE,
+            ),
+            ("no-other", purview.clone(), use_k.clone(), &[], IMAGE),
+            ("uncompleted", format!("{purview}{decl}\n"), "import m;\n".to_owned(), &[], IMAGE),
+            ("completed", format!("{purview}export inline K<int> i;\n"), use_k, &[], IMAGE),
+            // The friend the module instantiated keeps its default argument.
+            (
+                "declared-later",
+                format!("{linkage}export inline K<int> i;\n"),
+                format!("import m;\n{decl}\n"),
+                &[ONLY],
+                IMAGE,
+            ),
+            ("merged", fragment, after_header.clone(), &[], NO_IMAGE),
+            ("seen", format!("{linkage}export inline K<int> i;\n"), after_header, &[], SEEN),
+        ];
+        for (name, module, user, expected, route) in cells {
+            let d = scratch("friend-default-argument");
+            std::fs::write(d.join("k.h"), format!("#pragma once\n{class}\n")).unwrap();
+            std::fs::write(d.join("m.cppm"), module).unwrap();
+            std::fs::write(d.join("u.cpp"), user).unwrap();
+            for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+                for image in ["-fkiln-bmi-image", "-fno-kiln-bmi-image"] {
+                    let cell = format!("{name} {level} {image} {decl}");
+                    let w =
+                        kiln(&d, &[level, image, "-v", "--precompile", "m.cppm", "-o", "m.pcm"]);
+                    assert_eq!(w.code, 0, "{cell}\n{}", w.stderr);
+                    let e = kiln(
+                        &d,
+                        &[level, image, "-v", "-fsyntax-only", "-fmodule-file=m=m.pcm", "u.cpp"],
+                    );
+                    let wanted = (image == "-fkiln-bmi-image").then_some(route);
+                    assert_import_route(&cell, &w.stderr, &e.stderr, wanted);
+                    let errors: Vec<&str> =
+                        e.stderr.lines().filter(|l| l.contains(" error: ")).collect();
+                    let as_expected = errors.len() == expected.len()
+                        && errors.iter().zip(expected).all(|(l, x)| l.contains(x));
+                    assert!(as_expected, "{cell}\n{}", e.stderr);
+                    assert_eq!(e.code, i32::from(!expected.is_empty()), "{cell}\n{}", e.stderr);
+                }
+            }
+        }
+    }
 }
 
 const IMGA: &str =
@@ -2117,8 +2682,17 @@ fn kind2_declaration_image_fallback() {
 
 /// The source capsule remains usable when its declaration image is older:
 /// also the version 225 of a kiln that had the same layout and another
-/// lookup for a template's defaulted comparison (WP-5557), and 231, the last
-/// version without definition-only routes (WP-5764).
+/// lookup for a template's defaulted comparison (WP-5557), 231, the last
+/// version without definition-only routes (WP-5764), 238, the last one whose
+/// key accounts lack the charge of a bare missing place (WP-5838), 262, the
+/// last one without the candidates of a call (WP-5763), 263, whose keys lack
+/// the place of a completion no type names (WP-5819), 277, the last one
+/// without the qualifier of a destructor name (WP-5792), 283, the last one
+/// whose `sizeof` and `alignof` records are a word shorter and whose stored
+/// layouts of arrays and atomic types can be wrong (WP-5906), 284, whose
+/// enumerators that name their own enumeration can have a wrong value
+/// (WP-5944), and 285, the last one without the class heads that
+/// out-of-class member declarations repeat (WP-5691).
 #[test]
 fn kind2_older_image_replays_capsule() {
     use kiln_pp::bmi;
@@ -2126,7 +2700,7 @@ fn kind2_older_image_replays_capsule() {
     ok(&d, &["-fkiln-bmi-image", "--precompile", "im.cppm", "-o", "im.pcm"]);
     let mut c = bmi::read(&std::fs::read(d.join("im.pcm")).unwrap()).unwrap();
     let version = kiln_sema::MODULE_IMAGE_VERSION;
-    for older in [225, 231, version - 1] {
+    for older in [225, 231, 238, 242, 262, 263, 277, 283, 284, 285, version - 1] {
         let image = c.sections.iter_mut().find(|s| s.tag == bmi::SECTION_IMAGE).unwrap();
         image.bytes[..4].copy_from_slice(&older.to_le_bytes());
         std::fs::write(d.join("older.pcm"), bmi::write(&c)).unwrap();
@@ -2142,6 +2716,500 @@ fn kind2_older_image_replays_capsule() {
             "{}",
             o.stderr
         );
+    }
+}
+
+/// Images 225, 231 and 242 hold the source-location values of the start of a
+/// macro invocation (WP-5556), and 260 and 273 hold `T{T{}}` as `T{}`
+/// (WP-6087), and 276 the bound 1 of an array whose definition came late
+/// (WP-5674): they are replayed from the source capsule, which gives
+/// today's. The numbers are written out, so the test fails if
+/// `MODULE_IMAGE_VERSION` goes back to one of them.
+#[test]
+fn kind2_images_225_231_242_260_273_and_276_replay_capsule() {
+    use kiln_pp::bmi;
+    let d = setup_im("image-225-231-242");
+    ok(&d, &["-fkiln-bmi-image", "--precompile", "im.cppm", "-o", "im.pcm"]);
+    let mut c = bmi::read(&std::fs::read(d.join("im.pcm")).unwrap()).unwrap();
+    for older in [225u32, 231, 242, 260, 273, 276] {
+        let image = c.sections.iter_mut().find(|s| s.tag == bmi::SECTION_IMAGE).unwrap();
+        image.bytes[..4].copy_from_slice(&older.to_le_bytes());
+        std::fs::write(d.join("older.pcm"), bmi::write(&c)).unwrap();
+        let args =
+            ["-v", "-fkiln-bmi-image", "-fsyntax-only", "-fmodule-file=im=older.pcm", "u.cpp"];
+        let o = kiln(&d, &args);
+        assert_eq!(o.code, 0, "{}", o.stderr);
+        let want = format!("replayed 'im': its declaration image version is {older}, expected ");
+        assert!(o.stderr.contains(&want), "{}", o.stderr);
+    }
+}
+
+/// WP-5674: files of an earlier build hold the bound 1 for `M::a<int>`, as
+/// constants (section versions 10, 12 and 28) and in the declaration image
+/// (versions 225, 231 and 276). All are refused and the source is read again.
+/// The source in the file is changed to another bound, so each answer shows
+/// where it is from.
+#[test]
+fn old_late_bounds_are_recomputed() {
+    use kiln_pp::bmi;
+    let d = scratch("old-late-bounds");
+    std::fs::write(
+        d.join("m.cppm"),
+        "export module m;\n\
+         export struct M { template<class T> static T a[]; };\n\
+         export inline int early() { return M::a<int>[0]; }\n\
+         template<class T> T M::a[3] = {1};\n\
+         export inline constexpr int bound = sizeof(M::a<int>) / sizeof(int);\n\
+         export struct Holds { int f[sizeof(M::a<int>) / sizeof(int)]; };\n",
+    )
+    .unwrap();
+    for (n, source) in [
+        ("constant.cpp", "import m;\nint x[bound];\nstatic_assert(sizeof x == N * sizeof(int));\n"),
+        ("type.cpp", "import m;\nstatic_assert(sizeof(Holds) == N * sizeof(int));\n"),
+    ] {
+        std::fs::write(d.join(n), source).unwrap();
+    }
+    ok(&d, &["-fkiln-bmi-image", "--precompile", "m.cppm", "-o", "m.pcm"]);
+    let mut capsule = bmi::read_file(&d.join("m.pcm")).unwrap();
+    let source = capsule.files.iter_mut().find(|f| f.path == "m.cppm").unwrap();
+    source.text = source.text.replace("M::a[3]", "M::a[4]");
+    let read = |flags: &[&str], n: &str, unit: &str| {
+        let base = ["-v", "-fsyntax-only", "-fmodule-file=m=m.pcm"];
+        let o = kiln(&d, &[&base[..], flags, &[n, unit]].concat());
+        assert_eq!(o.code, 0, "{flags:?} {n} {unit}: {}", o.stderr);
+        o.stderr
+    };
+    let image = &["-fkiln-bmi-image"][..];
+    // This build's file: the stored constant and the image are used.
+    std::fs::write(d.join("m.pcm"), bmi::write(&capsule)).unwrap();
+    read(&[], "-DN=3", "constant.cpp");
+    let used = read(image, "-DN=3", "type.cpp");
+    assert!(used.contains("imported 'm' from its declaration image"), "{used}");
+    for (constants, declarations) in [(10u32, 225u32), (12, 231), (28, 276)] {
+        for (tag, at, version) in
+            [(bmi::SECTION_CONSTS, 4, constants), (bmi::SECTION_IMAGE, 0, declarations)]
+        {
+            let section = capsule.sections.iter_mut().find(|s| s.tag == tag).unwrap();
+            section.bytes[at..at + 4].copy_from_slice(&version.to_le_bytes());
+        }
+        std::fs::write(d.join("m.pcm"), bmi::write(&capsule)).unwrap();
+        read(&[], "-DN=4", "constant.cpp");
+        for unit in ["constant.cpp", "type.cpp"] {
+            let replayed = read(image, "-DN=4", unit);
+            let why =
+                format!("replayed 'm': its declaration image version is {declarations}, expected ");
+            assert!(replayed.contains(&why), "{replayed}");
+        }
+    }
+}
+
+/// Writes the module file `from` again as `to`, as another build of kiln
+/// would have written it: only the stored build identity differs.
+fn as_another_build(d: &Path, from: &str, to: &str) {
+    use kiln_pp::bmi;
+    let mut c = bmi::read(&std::fs::read(d.join(from)).unwrap()).unwrap();
+    assert_eq!(Some(c.build.as_str()), kiln_driver::version::build_id(), "{from}");
+    c.build = "0".repeat(32);
+    std::fs::write(d.join(to), bmi::write(&c)).unwrap();
+}
+
+/// WP-5749: a module file another build of kiln wrote is refused whichever
+/// way it is found, with the compiler at the same path: named, on a
+/// prebuilt path, through the path another module file recorded, as a
+/// header unit and as the input; with a declaration image and with carried
+/// constants only.
+#[test]
+fn module_file_of_another_build_is_refused() {
+    let d = scratch("another-build");
+    let write = |n: &str, s: &str| std::fs::write(d.join(n), s).unwrap();
+    write("a.cppm", "export module a;\nexport inline constexpr int k = 7;\n");
+    write("b.cppm", "export module b;\nexport import a;\nexport constexpr int j = k + 1;\n");
+    write("hu.h", "inline constexpr int h = 5;\n");
+    write("ua.cpp", "import a;\nstatic_assert(k == 7);\n");
+    write("ub.cpp", "import b;\nstatic_assert(k + j == 15);\n");
+    write("uh.cpp", "import \"hu.h\";\nstatic_assert(h == 5);\n");
+    std::fs::create_dir(d.join("pre")).unwrap();
+    let mine = kiln_driver::version::build_id().expect("a test build knows its sources");
+    let refused = |args: &[&str], file: &str| {
+        let o = kiln(&d, args);
+        assert_eq!(o.code, 1, "{args:?}: {}", o.stderr);
+        let want = format!(
+            "fatal error: module file '{file}' was written by another build of kiln ({}); \
+             this is build {mine}: build the module file again\n",
+            "0".repeat(32)
+        );
+        assert!(o.stderr.contains(&want), "{args:?}: {}", o.stderr);
+        assert_eq!(o.stderr.matches("error: ").count(), 1, "{args:?}: {}", o.stderr);
+    };
+    for flags in [&["-fkiln-bmi-image"][..], &[]] {
+        let run = |rest: &[&str]| ok(&d, &[flags, rest].concat());
+        let with = |rest: &[&'static str]| [flags, rest].concat();
+        run(&["--precompile", "a.cppm", "-o", "a.pcm"]);
+        run(&["--precompile", "-fmodule-file=a=a.pcm", "b.cppm", "-o", "b.pcm"]);
+        run(&["-fmodule-header", "hu.h", "-o", "hu.pcm"]);
+        let named = with(&["-fsyntax-only", "-fmodule-file=a=a.pcm", "ua.cpp"]);
+        let through = with(&["-fsyntax-only", "-fmodule-file=b=b.pcm", "ub.cpp"]);
+        let prebuilt = with(&["-fsyntax-only", "-fprebuilt-module-path=pre", "ua.cpp"]);
+        let header = with(&["-fsyntax-only", "-fmodule-file=hu.pcm", "uh.cpp"]);
+        let input = with(&["-S", "-emit-llvm", "-o", "-", "a.pcm"]);
+        std::fs::copy(d.join("a.pcm"), d.join("pre/a.pcm")).unwrap();
+        for args in [&named, &through, &prebuilt, &header, &input] {
+            ok(&d, args);
+        }
+        as_another_build(&d, "a.pcm", "a.pcm");
+        as_another_build(&d, "hu.pcm", "hu.pcm");
+        as_another_build(&d, "pre/a.pcm", "pre/a.pcm");
+        refused(&named, "a.pcm");
+        refused(&through, "a.pcm");
+        refused(&prebuilt, "pre/a.pcm");
+        refused(&header, "hu.pcm");
+        refused(&input, "a.pcm");
+    }
+}
+
+/// WP-5824 over WP-5749: a reader takes no written-reference certificate over
+/// a module file of another build. Six aliases over variables whose
+/// initializers run a body that reads an exception specification, three of
+/// them the module's own where the file has no declaration image: charged
+/// with this build's file, from its image and from its text; with another
+/// build's file the import is refused, and no key is printed.
+#[test]
+fn certificates_over_a_module_file_of_another_build() {
+    let d = scratch("another-build-certificates");
+    let write = |n: &str, s: &str| std::fs::write(d.join(n), s).unwrap();
+    let module = "export module m;
+export struct X { X(); };
+export template <class V> struct Cl { Cl() noexcept(sizeof(V) == 8 && noexcept(X())); };
+export template <int N> struct I { static constexpr int n = N; };
+export constexpr int fx() { return noexcept(Cl<long>()) ? 1 : 2; }
+export template <class U> constexpr int wv = noexcept(U()) ? 1 : 2;
+export struct A { constexpr operator int() const { return fx(); } };
+export struct B { constexpr operator int() const { return wv<Cl<long>>; } };
+export template <class T> constexpr T va = A();
+export template <class T> constexpr T vb = B();
+export inline constexpr int sum = va<int> + vb<int>;
+";
+    // An alias naming such a variable keeps a module out of an image.
+    let aliases = |export: &str, names: [&str; 3]| -> String {
+        let one = |(v, n)| {
+            format!(
+                "{export}template <class T> using {n} = I<{v}>;\n{export}using {n}i = {n}<int>;\n"
+            )
+        };
+        ["va<T>", "vb<T>", "vc<T>"].iter().zip(names).map(one).collect::<Vec<_>>().concat()
+    };
+    let run = |args: &[&str]| {
+        let o = Command::new(kilnpp())
+            .args(["-std=c++20", "-fkiln-written-ref-keys"])
+            .args(args)
+            .current_dir(&d)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+        (o.status.code(), text(&o.stdout), text(&o.stderr))
+    };
+    let vc = "template <class T> constexpr int vc = va<int>;\n";
+    let array = "int a[sum];\nstatic_assert(sizeof(a) == 4 * sizeof(int));\n";
+    for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+        for image in [true, false] {
+            let own = aliases("export ", ["RA", "RB", "RC"]);
+            let new = aliases("", ["UA", "UB", "UC"]);
+            let again = "using r1 = RA<int>;\nusing r2 = RB<int>;\nusing r3 = RC<int>;\n";
+            if image {
+                let own = aliases("", ["RA", "RB", "RC"]);
+                write("m.cppm", module);
+                write("u.cpp", &format!("import m;\n{vc}{own}{new}{array}"));
+            } else {
+                write("m.cppm", &format!("{module}export {vc}{own}"));
+                write("u.cpp", &format!("import m;\n{again}{new}{array}"));
+            }
+            let mut flags = vec![level, "-v"];
+            flags.extend(image.then_some("-fkiln-bmi-image"));
+            let with = |rest: &[&'static str]| [&flags[..], rest].concat();
+            let (code, _, err) = run(&with(&["--precompile", "m.cppm", "-o", "m.pcm"]));
+            assert_eq!(code, Some(0), "{level}: {err}");
+            let read = with(&[
+                "-fsyntax-only",
+                "-fkiln-dump-written-refs",
+                "-fmodule-file=m=m.pcm",
+                "u.cpp",
+            ]);
+            let (code, out, err) = run(&read);
+            assert_eq!(code, Some(0), "{level}: {err}");
+            let used = err.contains("imported 'm' from its declaration image");
+            assert_eq!(used, image, "{level}: {err}");
+            for name in ["RA", "RB", "RC", "UA", "UB", "UC"] {
+                let key = format!("keys  key=alias:{name}@");
+                let certs: Vec<&str> = out
+                    .lines()
+                    .filter(|l| l.starts_with(&key))
+                    .filter_map(|l| Some(l.split_once(" cert=")?.1))
+                    .collect();
+                assert_eq!(certs, ["0"], "{level} image={image} {name}: {out}");
+            }
+
+            as_another_build(&d, "m.pcm", "m.pcm");
+            let (code, out, err) = run(&read);
+            assert_eq!(code, Some(1), "{level}: {err}");
+            let refusal = "fatal error: module file 'm.pcm' was written by another build of kiln";
+            assert!(err.contains(refusal), "{level}: {err}");
+            assert!(!out.contains("cert="), "{level}: {out}");
+        }
+    }
+}
+
+/// [temp.deduct.call]/1, WP-5816. An older kiln dropped the template for an
+/// argument that its trailing pack converts, so a constant it stored can be
+/// the value another overload gives. Its file is refused (WP-5749); read by
+/// the build that wrote it, the stored value is used as it is.
+#[test]
+fn old_non_deduced_pack_constant_is_refused() {
+    use kiln_pp::bmi;
+
+    let d = scratch("old-non-deduced-pack-constant");
+    let now = "export module m;
+export template <class...> struct List {};
+export template <class T> struct Box { using type = int; };
+export template <class... P>
+constexpr int pick(List<P...>, typename Box<P>::type *...) { return 1; }
+export constexpr int pick(...) { return 2; }
+constexpr int not_ptr = 1;
+export inline constexpr int k = pick(List<char>(), nullptr);
+";
+    // The same length, and the fallback is right.
+    let fallback = now.replace("nullptr", "not_ptr");
+    std::fs::write(d.join("m.cppm"), &fallback).unwrap();
+    std::fs::write(d.join("u.cpp"), "import m;\nstatic_assert(k == 2);\n").unwrap();
+    ok(&d, &["-std=c++20", "--precompile", "m.cppm", "-o", "m.pcm"]);
+    let mut capsule = bmi::read(&std::fs::read(d.join("m.pcm")).unwrap()).unwrap();
+    let source = capsule.files.iter_mut().find(|f| f.path == "m.cppm").unwrap();
+    assert_eq!(source.text.len(), now.len());
+    source.text = source.text.replace("(), not_ptr", "(), nullptr");
+    std::fs::write(d.join("m.pcm"), bmi::write(&capsule)).unwrap();
+    let args = &["-std=c++20", "-fsyntax-only", "-fmodule-file=m=m.pcm", "u.cpp"];
+    ok(&d, args);
+    as_another_build(&d, "m.pcm", "m.pcm");
+    let o = kiln(&d, args);
+    assert_eq!(o.code, 1, "{}", o.stderr);
+    assert!(o.stderr.contains("was written by another build of kiln"), "{}", o.stderr);
+    assert_eq!(o.stderr.matches("error: ").count(), 1, "{}", o.stderr);
+}
+
+/// WP-5749: the data kiln reads when it runs can be another at every run
+/// (`KILN_RESOURCE_DIR`, `-resource-dir`). A module file's text is read with
+/// its writer's predefined macros, so a kiln whose data gives others
+/// refuses it as another build's, with an image and without one, for every
+/// kind of file. The same data in another directory is the same, options
+/// that change macros are none of it, and another standard keeps its own
+/// message.
+#[test]
+fn module_file_of_other_predefined_macros_is_refused() {
+    let d = scratch("other-predefines");
+    let write = |n: &str, s: &str| std::fs::write(d.join(n), s).unwrap();
+    let target = "x86_64-unknown-linux-gnu";
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../resource/predefines");
+    for std in ["c++23", "c++26"] {
+        let name = format!("{target}.{std}.txt");
+        let text = std::fs::read_to_string(source.join(&name)).unwrap();
+        let older =
+            text.replace("__cpp_deleted_function 202403L", "__cpp_deleted_function 200000L");
+        assert_ne!(older, text);
+        for (dir, text) in [("new", &text), ("copy", &text), ("old", &older)] {
+            std::fs::create_dir_all(d.join(dir).join("predefines")).unwrap();
+            std::fs::write(d.join(dir).join("predefines").join(&name), text).unwrap();
+        }
+    }
+    let value = "__cpp_deleted_function >= 202403L ? 1 : 0";
+    write("m.cppm", &format!("export module m;\nexport constexpr int v = {value};\n"));
+    write("h.h", &format!("inline constexpr int v = {value};\n"));
+    for (name, v) in [("0", 0), ("1", 1)] {
+        write(&format!("u{name}.cpp"), &format!("import m;\nstatic_assert(v == {v});\n"));
+        write(&format!("h{name}.cpp"), &format!("import \"h.h\";\nstatic_assert(v == {v});\n"));
+    }
+    let target = format!("--target={target}");
+    let run = |dir: &str, args: &[&str]| {
+        let o = Command::new(kilnpp())
+            .args(["-std=c++26", &target])
+            .args(args)
+            .env("KILN_RESOURCE_DIR", d.join(dir))
+            .current_dir(&d)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        Out {
+            code: o.status.code().unwrap_or(-1),
+            stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&o.stderr).into_owned(),
+        }
+    };
+    let good = |dir: &str, args: &[&str]| {
+        let o = run(dir, args);
+        assert_eq!((o.code, o.stderr.as_str()), (0, ""), "{dir} {args:?}");
+    };
+    let mine = kiln_driver::version::build_id().expect("a test build knows its sources");
+    let refused = |o: &Out, file: &str| {
+        assert_eq!(o.code, 1, "{file}: {}", o.stderr);
+        let start = format!(
+            "fatal error: module file '{file}' was written by another build of kiln \
+             ({mine}, predefined macros "
+        );
+        assert!(o.stderr.contains(&start), "{}", o.stderr);
+        let this = format!("); this is build {mine}, predefined macros ");
+        assert!(o.stderr.contains(&this), "{}", o.stderr);
+        assert_eq!(o.stderr.matches("error: ").count(), 1, "{}", o.stderr);
+    };
+    for image in [&["-fkiln-bmi-image"][..], &[]] {
+        let with = |rest: &[&str]| -> Vec<String> {
+            image.iter().chain(rest).map(|&a| a.to_owned()).collect()
+        };
+        let build = |dir: &str| {
+            let a = with(&["--precompile", "m.cppm", "-o", "m.pcm"]);
+            good(dir, &a.iter().map(String::as_str).collect::<Vec<_>>());
+            let a = with(&["-fmodule-header", "h.h", "-o", "h.pcm"]);
+            good(dir, &a.iter().map(String::as_str).collect::<Vec<_>>());
+            let pcm = std::fs::read(d.join("m.pcm")).unwrap();
+            let c = kiln_pp::bmi::read(&pcm).unwrap();
+            let held = c.sections.iter().any(|s| s.tag == kiln_pp::bmi::SECTION_IMAGE);
+            assert_eq!(held, !image.is_empty());
+        };
+        for (writer, same, other, v) in [("old", "old", "new", "0"), ("new", "copy", "old", "1")] {
+            build(writer);
+            let (u, h) = (format!("u{v}.cpp"), format!("h{v}.cpp"));
+            let named = with(&["-fsyntax-only", "-fmodule-file=m=m.pcm", &u]);
+            let header = with(&["-fsyntax-only", "-fmodule-file=h.pcm", &h]);
+            let input = with(&["-S", "-emit-llvm", "-o", "x.ll", "m.pcm"]);
+            for (args, file) in [(&named, "m.pcm"), (&header, "h.pcm"), (&input, "m.pcm")] {
+                let args: Vec<&str> = args.iter().map(String::as_str).collect();
+                good(same, &args);
+                refused(&run(other, &args), file);
+                // The option instead of the variable.
+                refused(&run(same, &[&["-resource-dir", other], &args[..]].concat()), file);
+            }
+        }
+        // The data is the same, the macros are not.
+        build("new");
+        for option in ["-O2", "-DX=1", "-U__cpp_deleted_function", "-ffast-math", "-mavx2"] {
+            let quiet = "-Wno-builtin-macro-redefined";
+            let a = with(&[option, quiet, "-fsyntax-only", "-fmodule-file=m=m.pcm", "u1.cpp"]);
+            good("copy", &a.iter().map(String::as_str).collect::<Vec<_>>());
+        }
+        for dir in ["new", "old"] {
+            let a = with(&["-std=c++23", "-fsyntax-only", "-fmodule-file=m=m.pcm", "u1.cpp"]);
+            let o = run(dir, &a.iter().map(String::as_str).collect::<Vec<_>>());
+            assert_eq!(o.code, 1, "{}", o.stderr);
+            assert!(o.stderr.contains("built with '-std=c++26'"), "{}", o.stderr);
+            assert!(!o.stderr.contains("another build"), "{}", o.stderr);
+        }
+    }
+}
+
+/// WP-5749: why another build's module file is refused, not replayed from
+/// its text with its results dropped: the text is preprocessed with what
+/// the writer recorded. An older value of a predefined macro and a lookup
+/// the writer did not record both answer wrongly, without a message.
+#[test]
+fn the_text_of_another_builds_module_file_is_not_enough() {
+    use kiln_pp::bmi;
+    let d = scratch("another-build-text");
+    let write = |n: &str, s: &str| std::fs::write(d.join(n), s).unwrap();
+    write("opt.h", "\n");
+    write(
+        "m.cppm",
+        "module;\n#if __has_include(\"opt.h\")\n#define HAS 1\n#else\n#define HAS 0\n#endif\n\
+         export module m;\nexport constexpr int macro = __cpp_constexpr >= 202306L;\n\
+         export constexpr int has = HAS;\n",
+    );
+    write("right.cpp", "import m;\nstatic_assert(macro == 1 && has == 1);\n");
+    write("macro.cpp", "import m;\nstatic_assert(macro == 0 && has == 1);\n");
+    write("lookup.cpp", "import m;\nstatic_assert(macro == 1 && has == 0);\n");
+    ok(&d, &["-std=c++26", "--precompile", "m.cppm", "-o", "m.pcm"]);
+    let mut c = bmi::read(&std::fs::read(d.join("m.pcm")).unwrap()).unwrap();
+    // The text and the logs alone.
+    c.sections.clear();
+    let import = |c: &bmi::Capsule, main: &str| {
+        std::fs::write(d.join("m.pcm"), bmi::write(c)).unwrap();
+        kiln(&d, &["-std=c++26", "-fsyntax-only", "-fmodule-file=m=m.pcm", main])
+    };
+    let mut older = c.clone();
+    let at = older.predefines.find("#define __cpp_constexpr ").unwrap();
+    let end = at + older.predefines[at..].find('\n').unwrap();
+    older.predefines.replace_range(at..end, "#define __cpp_constexpr 201907L");
+    let mut fewer = c.clone();
+    fewer.includes.clear();
+    for (c, main) in [(&c, "right.cpp"), (&older, "macro.cpp"), (&fewer, "lookup.cpp")] {
+        let o = import(c, main);
+        assert_eq!((o.code, o.stderr.as_str()), (0, ""), "{main}");
+        let mut other = c.clone();
+        other.build = "0123456789ab".to_owned();
+        let o = import(&other, main);
+        assert_eq!(o.code, 1, "{main}: {}", o.stderr);
+        assert!(o.stderr.contains("written by another build of kiln"), "{main}: {}", o.stderr);
+    }
+}
+
+/// WP-5997: a module as a kiln wrote it whose lookup in `S::f` stopped at the
+/// linkage specification: `cv` and the image's `S::f` hold the call of
+/// `g(int)`, the capsule's text says `g(1.5)`, which means `M::g`. The file
+/// is built from `g(1  )`, so that no offset moves, and gets the constants
+/// version of that kiln, 12.
+fn setup_stopped_at_block(name: &str, compat: &str) -> scratch::ScratchDir {
+    use kiln_pp::bmi;
+    let d = scratch(name);
+    let unit = "export module m;\n\
+                export extern \"C++\" { struct S { static constexpr int f(); }; }\n\
+                export constexpr int g(int) { return 1; }\n\
+                namespace M { constexpr int g(double) { return 2; } }\n\
+                using namespace M;\n\
+                extern \"C++\" { constexpr int S::f() { return g(1  ); } }\n\
+                export constexpr int cv = S::f();\n";
+    std::fs::write(d.join("m.cppm"), unit).unwrap();
+    ok(&d, &[compat, "-fkiln-bmi-image", "--precompile", "m.cppm", "-o", "m.pcm"]);
+    let mut capsule = bmi::read_file(&d.join("m.pcm")).unwrap();
+    let source = capsule.files.iter_mut().find(|f| f.path == "m.cppm").unwrap();
+    source.text = source.text.replace("g(1  )", "g(1.5)");
+    let constants = capsule.sections.iter_mut().find(|s| s.tag == bmi::SECTION_CONSTS).unwrap();
+    constants.bytes[4..8].copy_from_slice(&12_u32.to_le_bytes());
+    std::fs::write(d.join("m.pcm"), bmi::write(&capsule)).unwrap();
+    d
+}
+
+/// WP-5997: the importer that replays such a module, here one that names this
+/// build, does not take the stored constant, 1: the constants version is above
+/// 12, so `cv` is computed from the text again, like the body, and both are 2.
+/// A module file that names another build is refused before that (WP-5749).
+#[test]
+fn lookup_past_a_block_recomputes_the_stored_constant_of_an_older_file() {
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let d = setup_stopped_at_block("stopped-at-block-replay", compat);
+        std::fs::write(
+            d.join("u.cpp"),
+            "import m;\nstatic_assert(cv == 2);\nstatic_assert(S::f() == 2);\n",
+        )
+        .unwrap();
+        ok(&d, &[compat, "-fsyntax-only", "-fmodule-file=m=m.pcm", "u.cpp"]);
+    }
+}
+
+/// WP-5997: the declaration image of such a module (version 238 is the last
+/// one) is refused and the module replayed.
+#[test]
+fn lookup_past_a_block_refuses_an_older_image() {
+    use kiln_pp::bmi;
+    let version = kiln_sema::MODULE_IMAGE_VERSION;
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let d = setup_stopped_at_block("stopped-at-block-image", compat);
+        let mut c = bmi::read_file(&d.join("m.pcm")).unwrap();
+        let image = c.sections.iter_mut().find(|s| s.tag == bmi::SECTION_IMAGE).unwrap();
+        image.bytes[..4].copy_from_slice(&238_u32.to_le_bytes());
+        std::fs::write(d.join("m.pcm"), bmi::write(&c)).unwrap();
+        std::fs::write(d.join("u.cpp"), "import m;\nstatic_assert(S::f() == 2);\n").unwrap();
+        let args =
+            [compat, "-v", "-fkiln-bmi-image", "-fsyntax-only", "-fmodule-file=m=m.pcm", "u.cpp"];
+        let o = kiln(&d, &args);
+        assert_eq!(o.code, 0, "{}", o.stderr);
+        let why = format!("replayed 'm': its declaration image version is 238, expected {version}");
+        assert!(o.stderr.contains(&why), "{}", o.stderr);
     }
 }
 
@@ -2339,6 +3407,38 @@ fn kind2_image_edited_header() {
             "{notes:?}"
         );
         assert_eq!(header_errors(&d, "-fkiln-bmi-image"), before, "{why}: the replay's carets");
+    }
+}
+
+/// A default argument whose uses a dependent cast left (WP-5674) does not cost
+/// the module its declaration image, and the importer makes these uses, through
+/// the cast or directly.
+#[test]
+fn kind2_image_uses_left_by_a_dependent_cast() {
+    let d = scratch("image-dependent-cast");
+    std::fs::write(
+        d.join("m.cppm"),
+        "export module m;\n\
+         template<int N> int value() { return N; }\n\
+         export struct W { int a; template<class X> W(X x, int y = value<5>()) : a(x + y) {} };\n\
+         export template<class T> int cast() { return W(0 * (int)sizeof(T)).a; }\n",
+    )
+    .unwrap();
+    std::fs::write(d.join("cast.cpp"), "import m;\nint main() { return cast<int>() - 5; }\n")
+        .unwrap();
+    std::fs::write(d.join("direct.cpp"), "import m;\nint main() { return W(0).a - 5; }\n").unwrap();
+    let o = kiln(
+        &d,
+        &["-fkiln-bmi-image", "-fkiln-bmi-image-census", "--precompile", "m.cppm", "-o", "m.pcm"],
+    );
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    assert_eq!(o.stderr, "image census for 'm': 5 top-level declarations, 5 carried, 0 not\n");
+    ok(&d, &["-c", "m.pcm", "-o", "m.o"]);
+    for unit in ["cast", "direct"] {
+        let src = format!("{unit}.cpp");
+        ok(&d, &["-fmodule-file=m=m.pcm", &src, "m.o", "-o", unit]);
+        let run = Command::new(d.join(unit)).status().unwrap();
+        assert_eq!(run.code(), Some(0), "{unit}");
     }
 }
 
@@ -4420,6 +5520,34 @@ fn source_header_unit_compares_only_observed_file_spellings() {
                 assert_eq!(output.code, 0, "{imports:?}: {}", output.stderr);
             }
         }
+    }
+}
+
+/// The file of a source-location builtin in a macro invocation is that of
+/// the invocation's end (WP-5556): the header unit's own path here, though
+/// the builtin is written in a file it includes. A second import under
+/// another spelling would change the value, so it is refused.
+#[test]
+fn header_unit_path_observed_at_the_end_of_a_macro_invocation() {
+    let d = scratch("header-unit-observed-invocation-end");
+    let unit = "#define ID(...) __VA_ARGS__\n#include \"open.inc\"\n); }\n";
+    std::fs::write(d.join("hu.h"), unit).unwrap();
+    std::os::unix::fs::symlink("hu.h", d.join("hv.h")).unwrap();
+    std::fs::write(d.join("u.cpp"), "import \"hu.h\";\nimport \"hv.h\";\n").unwrap();
+    for (builtin, observer) in [
+        ("__builtin_FILE()", "__builtin_FILE"),
+        ("__builtin_FILE_NAME()", "__builtin_FILE_NAME"),
+        ("__builtin_source_location()", "__builtin_source_location"),
+    ] {
+        let open = format!("#include <source_location>\ninline auto f() {{ return ID({builtin}\n");
+        std::fs::write(d.join("open.inc"), open).unwrap();
+        let output = kiln(&d, &["-fsyntax-only", "u.cpp"]);
+        assert_eq!(output.code, 1, "{builtin}: {}", output.stderr);
+        assert!(
+            output.stderr.contains(&format!("primary header path observed by {observer}: ")),
+            "{builtin}: {}",
+            output.stderr
+        );
     }
 }
 
@@ -10988,4 +12116,74 @@ int main() {
     // 8 + 15 + (12 + 13) + 13 = 61
     let (_dir, errs) = image_round_trip("wp4977-def-uses", "img_def_uses", src, run, err, "61\n");
     assert!(errs.contains("static assertion failed"), "{errs}");
+}
+
+/// WP-5824: the initializer of `v` relies on a key of its own module,
+/// `Y<int>`'s constructor. The importer runs it again while it builds the
+/// declaration image, before the module's keys arrive, so `RV` is charged
+/// from the image and complete from the text of one and the same source (a
+/// known limit that over-reports; also
+/// `written_refs/extent-var-init-module-key-image.cpp`). `RW` reads a
+/// variable of type `int` and is complete in both.
+#[test]
+fn a_variable_that_relies_on_a_key_of_its_module() {
+    let d = scratch("module-key-certificates");
+    let write = |n: &str, s: &str| std::fs::write(d.join(n), s).unwrap();
+    write(
+        "m.cppm",
+        "export module m;
+export template <int N> struct I { static constexpr int n = N; };
+export template <class U> struct Y { int i; constexpr Y(U u) : i(u) {} };
+export struct S { constexpr operator int() const { return Y<int>(2).i; } };
+export template <class T> constexpr T v = S();
+export template <class T> constexpr int w = S();
+export constexpr int use() { return v<int> + w<int>; }
+export inline constexpr int sum = use();
+",
+    );
+    write(
+        "u.cpp",
+        "import m;
+template <class T> using RV = I<v<T>>;
+template <class T> using RW = I<w<T>>;
+using rv = RV<int>;
+using rw = RW<int>;
+int a[sum];
+static_assert(rv::n == 2 && rw::n == 2 && sizeof(a) == 4 * sizeof(int));
+",
+    );
+    for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+        for (image, rv) in [("-fkiln-bmi-image", "0"), ("-fno-kiln-bmi-image", "1")] {
+            let run = |args: &[&str]| {
+                let o = Command::new(kilnpp())
+                    .args(["-std=c++20", "-fkiln-written-ref-keys", "-v", level, image])
+                    .args(args)
+                    .current_dir(&d)
+                    .stdin(Stdio::null())
+                    .output()
+                    .unwrap();
+                let err = String::from_utf8_lossy(&o.stderr).into_owned();
+                assert_eq!(o.status.code(), Some(0), "{level} {image}: {err}");
+                (String::from_utf8_lossy(&o.stdout).into_owned(), err)
+            };
+            run(&["--precompile", "m.cppm", "-o", "m.pcm"]);
+            let (out, err) = run(&[
+                "-fsyntax-only",
+                "-fkiln-dump-written-refs",
+                "-fmodule-file=m=m.pcm",
+                "u.cpp",
+            ]);
+            let used = err.contains("imported 'm' from its declaration image");
+            assert_eq!(used, image == "-fkiln-bmi-image", "{level}: {err}");
+            for (name, cert) in [("RV", rv), ("RW", "1")] {
+                let key = format!("keys  key=alias:{name}@");
+                let certs: Vec<&str> = out
+                    .lines()
+                    .filter(|l| l.starts_with(&key))
+                    .filter_map(|l| Some(l.split_once(" cert=")?.1))
+                    .collect();
+                assert_eq!(certs, [cert], "{level} {image} {name}: {out}");
+            }
+        }
+    }
 }
