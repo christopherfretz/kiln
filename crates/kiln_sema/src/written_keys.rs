@@ -2738,10 +2738,16 @@ impl Sema<'_, '_> {
 
     /// Enables verifier-only tracking of instantiated declarations whose
     /// pattern link is not stored in `Ast::instantiated_from`
-    /// (`KILN_VERIFY_WRITTEN_REFS=1`, WP-4755).
+    /// (`KILN_VERIFY_WRITTEN_REFS=1`, WP-4755), and of the names a
+    /// substitution resolved (WP-6252). What is tracked already stays: a unit
+    /// that makes a precompiled header calls this again after its snapshot, to
+    /// go on with the same state.
     pub fn set_verify_written_refs(&mut self, verify: bool) {
-        self.key_scopes.verified_inst_patterns = verify.then(FxHashMap::default);
-        self.key_scopes.resolved_names = verify.then(FxHashSet::default);
+        let scopes = &mut self.key_scopes;
+        let (patterns, names) =
+            (scopes.verified_inst_patterns.take(), scopes.resolved_names.take());
+        scopes.verified_inst_patterns = verify.then(|| patterns.unwrap_or_default());
+        scopes.resolved_names = verify.then(|| names.unwrap_or_default());
         self.key_scopes.unbound_holders = verify.then(Vec::new);
         self.written_memos.selection_satisfactions = verify.then(FxHashMap::default);
         self.ast.written_refs.enable_arg_list_verify(verify);

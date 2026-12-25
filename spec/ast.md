@@ -15874,13 +15874,17 @@ classification for the supported patterns.
   `note_written_spec_target` (an expression), `note_written_spec_node` (a type
   or template name) and `resolve_written_spec` (an overload set, once a call or
   a target type selects from it). A new recording site that bypasses the three
-  would leave its names there unchecked. Two limits remain. Names whose rows
-  belong to the owner of a constraint have one row for all specializations, and
-  the elements of a pack expansion share one as well, so the loss of the row
-  that one of them needs shows only when no row of the name is left. A unit
-  that starts from a snapshot has no notes for what was instantiated before it;
-  there it checks the names outside requires-expressions, and the unit that
-  made the snapshot checks all.
+  would leave its names there unchecked. In three cases the loss of a row shows
+  only when no row of the name is left: names whose rows belong to the owner of
+  a constraint have one row for all specializations; the elements of a pack
+  expansion share one; and a declaration in a lambda in an alias template, a
+  concept, or a default argument of a class or variable template is checked
+  against the rows of that template, which holds those of all its argument lists
+  together (with or without a requires-expression). A unit that starts from a
+  snapshot has no notes for what was instantiated before it; there it checks the
+  names outside requires-expressions. The unit that made the snapshot goes on
+  with the state it had, keeps its notes
+  (`Sema::set_verify_written_refs`), and checks all.
   What the verifier keeps belongs to the specialization whose rows were being
   recorded. While a function template's arguments are deduced that is the
   template: `end_written_spec_sfinae` and `end_written_spec_deduction` then drop
@@ -15888,7 +15892,9 @@ classification for the supported patterns.
   the rows (§18.9.3). So a parameter of a lambda in a signature is checked in
   the specialization and not in the deduction. One in an alias, a default
   argument of a class or variable template or a concept is checked against the
-  rows of that template (WP-6414).
+  rows of that template (WP-6414). A member of a local class of a lambda in an
+  alias template is not covered: with written-reference keys, at clang level 22,
+  its instantiation records no rows, and the check stops (WP-6240).
   Occurrences carrying an unexpanded pack or lying inside a
   `PackExpansionExpr` pattern, a `CXXFoldExpr`'s pack-bearing operand, or a
   `TypeView::PackExpansion` within the written pattern declaration's declared
