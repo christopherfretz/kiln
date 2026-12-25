@@ -85,3 +85,5 @@ template <class T> using Unwanted2 = decltype(Of<T>::template unwanted<1>);
 Unwanted2<int> *unwanted_pointer;
 template <class T> void unwanted_noexcept() noexcept(noexcept(Of<T>::template unwanted<2>)) {}
 template void unwanted_noexcept<int>();
+// The control: used.
+const int *wanted_member = &Of<int>::unwanted<3>;
