@@ -400,6 +400,24 @@ clang's `CodeGenModule` pipeline:
    (docs/status/deviations.md).
    (tests/conformance/temp.inst/var-template-constant-again-*run.cpp)
 
+   A variable that may be constant starts where it is referenced, so before an
+   `auto` one of the end of the unit that it reads. Such an `auto` variable
+   template specialization starts early (WP-6004, `Cg::start_vars_read_by`):
+   right before the variable whose initializer names it, and what it reads
+   itself and waits for the end of the unit before that. It keeps that place
+   when the end of the unit hands it over again. `template <class T> inline
+   auto a = e(1); template <class T> inline const auto b = a<T> + 1;` with a
+   use of `b<int>` starts `a<int>`, `b<int>`. Clang starts `b<int>` first, which reads 0; GCC has
+   kiln's order. The same holds for an explicit instantiation of `b<int>`.
+   Only names that are evaluated count (`Cg::named_in_initializer`): not those
+   in the operand of `sizeof`, `decltype`, `noexcept` or a requires-expression,
+   in the branch that a constant condition leaves out, or in the body of a
+   lambda, which nothing need call. A constant static data member whose type
+   its initializer gave takes the other way: its odr-use queues it for the end
+   of the unit, behind what it reads (`Sema::record_placeholder_spec`).
+   (docs/status/deviations.md;
+   tests/conformance/temp.inst/{constant-reads-auto,constant-names-auto,static-member-constant}-*run.cpp)
+
    Inside a top-level namespace, linkage specification or export block
    these parse-time handovers (the variables above and the explicit
    instantiation definitions, §7h) come before the block's own

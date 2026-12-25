@@ -1,6 +1,6 @@
 //@ expect: run
 //@ std: c++20
-//@ stdout: 2 3 3 | 2 3 3 | 2 3 3 | 2 3 4 3 | 2 1
+//@ stdout: 2 3 3 | 2 3 3 | 2 3 3 | 2 3 4 3 | 3 2
 //@ skip(clang): clang 19/22 print 2 1 3 | 2 1 3 | 2 1 3 | 2 1 2 3 | 1 1, see below
 // WP-6004: a second variable that the end of the unit starts reads the constant
 // `b`. Clang then moves `b` behind it, and the first, `c`, has read 0. Here `b`

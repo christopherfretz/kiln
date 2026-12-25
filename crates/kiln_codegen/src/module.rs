@@ -213,6 +213,11 @@ pub(crate) struct Cg<'a> {
     pub held: FxHashSet<DeclId>,
     /// [`Ast::handed_over_vars`]: the variables among them, for good.
     pub(crate) handed_over_vars: FxHashSet<DeclId>,
+    /// The variables among them that are handed over at the end of the unit
+    /// only (first declarations), and those of them that a constant started
+    /// before that ([`Self::start_vars_read_by`]).
+    pub(crate) waiting_vars: FxHashSet<DeclId>,
+    pub(crate) started_early: FxHashSet<DeclId>,
     /// The variable definitions Sema instantiated at a reference while
     /// parsing, by (namespace-scope declaration, after it): handed to
     /// `EmitGlobal` right before (or after) that declaration, held until
@@ -482,6 +487,16 @@ impl<'a> Cg<'a> {
                 .map(|&d| ast.first(d))
                 .collect(),
             handed_over_vars: ast.handed_over_vars(),
+            waiting_vars: {
+                let handed = ast.templates.end_of_tu_defs().iter().map(|&d| ast.first(d));
+                let mut waiting: FxHashSet<DeclId> =
+                    handed.filter(|&d| ast.decls.get(d).kind() == DeclKind::Var).collect();
+                for &(_, _, v) in ast.templates.ref_var_insts() {
+                    waiting.remove(&ast.first(v));
+                }
+                waiting
+            },
+            started_early: FxHashSet::default(),
             ref_vars: {
                 let mut m: FxHashMap<(DeclId, bool), Vec<DeclId>> = FxHashMap::default();
                 for &(anchor, after, v) in ast.templates.ref_var_insts() {
@@ -686,7 +701,11 @@ impl<'a> Cg<'a> {
         // A variable instantiated at a reference whose declaration the
         // walk did not reach (§2a).
         for (_, _, v) in self.ast.templates.ref_var_insts() {
-            self.emit_instantiated_var(self.ast.first(*v))?;
+            let first = self.ast.first(*v);
+            if self.held.contains(&first) {
+                self.start_vars_read_by(first)?;
+                self.emit_instantiated_var(first)?;
+            }
         }
         self.emit_late_explicit_insts()?;
         self.emit_key_function_vtables()?;
@@ -935,7 +954,10 @@ impl<'a> Cg<'a> {
         }
         let Some(vars) = self.ref_vars.remove(&(anchor, after)) else { return Ok(()) };
         for v in vars {
-            self.emit_instantiated_var(v)?;
+            if self.held.contains(&v) {
+                self.start_vars_read_by(v)?;
+                self.emit_instantiated_var(v)?;
+            }
         }
         Ok(())
     }
@@ -1007,6 +1029,7 @@ impl<'a> Cg<'a> {
             // ([`Self::emit_class_members`]).
             if ast.decls.get(m).kind() == DeclKind::Var {
                 let first = ast.first(m);
+                self.start_vars_read_by(first)?;
                 if ast.spec_info(first).is_some() {
                     // A variable template specialization (`template int
                     // v<long>;`).
@@ -1484,12 +1507,18 @@ impl<'a> Cg<'a> {
                     if let Some(def) =
                         ast.redecls_of(m).find(|&r| r != ast.first(m) && ast.is_var_definition(r))
                     {
+                        self.start_vars_read_by(ast.first(m))?;
                         self.emit_global_var(def)?;
                     }
                 }
                 // An in-class static data member declaration is a
                 // definition only when inline ([class.static.data]/3,4).
-                DeclKind::Var if ast.is_var_definition(m) => self.emit_global_var(m)?,
+                DeclKind::Var if ast.is_var_definition(m) => {
+                    if explicit_member {
+                        self.start_vars_read_by(ast.first(m))?;
+                    }
+                    self.emit_global_var(m)?;
+                }
                 DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization => {
                     self.emit_class_members(m, explicit_member_root)?;
                 }
@@ -1893,7 +1922,7 @@ impl<'a> Cg<'a> {
 
     /// Hands the definition Sema instantiated for held variable `first`
     /// to `EmitGlobal` (once; §2a).
-    fn emit_instantiated_var(&mut self, first: DeclId) -> R<()> {
+    pub(crate) fn emit_instantiated_var(&mut self, first: DeclId) -> R<()> {
         let ast = self.ast;
         if !self.held.remove(&first) {
             return Ok(());

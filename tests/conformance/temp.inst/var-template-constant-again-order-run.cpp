@@ -1,8 +1,9 @@
 //@ expect: run
 //@ std: c++20
-//@ stdout: 1 2 | 1 2 | 1 1 2 | 1 1 2 | 1 1
-// WP-6004: where a constant keeps its place, before the variable it reads, as with
-// clang 19/22; g++ 14/16.1 have 2 3 | 2 3 | 2 2 3 | 2 2 3 | 1 1 here. The order is
+//@ stdout: 2 3 | 2 3 | 2 2 3 | 2 2 3 | 1 1
+//@ skip(clang): clang 19/22 print 1 2 | 1 2 | 1 1 2 | 1 1 2 | 1 1 (constant-reads-auto-run.cpp)
+// WP-6004: where a reference at the end of the unit does not move a constant, the
+// `auto` one it reads starts before it, as with g++ 14/16.1. The order is
 // unspecified ([basic.start.dynamic]/1).
 extern "C" int printf(const char *, ...);
 int e(int i) { return i; }

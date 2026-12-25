@@ -1,7 +1,10 @@
 //@ expect: run
 //@ std: c++20
-//@ stdout: 0 0 0 0 0 0
-// WP-6004: 0 with clang 19/22, 1 with g++ 14/16.1: the order is unspecified ([basic.start.dynamic]/1).
+//@ stdout: 1 1 1 0 0 0
+//@ skip(clang): clang 19/22 print 0 0 0 0 0 0 (constant-reads-auto-run.cpp)
+// WP-6004: a constant that an instantiation at the end of the unit names keeps
+// clang's place there, before the `auto` one it reads; g++ 14/16.1 print 1 1 1 1 1 1.
+// The order is unspecified ([basic.start.dynamic]/1).
 extern "C" int printf(const char *, ...);
 int e(int i) { return i; }
 template <int I> inline auto a = e(1);

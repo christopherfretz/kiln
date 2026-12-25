@@ -1,7 +1,9 @@
 //@ expect: run
 //@ std: c++20
-//@ stdout: 0 0 0
-// WP-6004: 0 with clang 19/22, 1 with g++ 14/16.1 and with kiln before: the order is unspecified ([basic.start.dynamic]/1).
+//@ stdout: 1 1 1
+//@ skip(clang): clang 19/22 print 0 0 0 (constant-reads-auto-run.cpp)
+// WP-6004: a constant that names an `auto` variable template specialization
+// reads its value, also where that one or the constant was named before.
 extern "C" int printf(const char *, ...);
 int e(int i) { return i; }
 template <int I> inline auto v = e(1);

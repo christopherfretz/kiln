@@ -17,7 +17,7 @@
 use kiln_abi::mangle::{self, Structor};
 use kiln_ast::attr::{AttrKind as AstAttr, AttrNode};
 use kiln_ast::decl::DeclKind;
-use kiln_ast::expr::{CastKind, ExprFlags, ExprKind};
+use kiln_ast::expr::{BinaryOp, CastKind, ExprFlags, ExprKind};
 use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_llvm::{
     Attr, AttrKind, BinOp, CallOpts, ComdatKind, Flags, FuncId, GlobalId, IntPredicate, Linkage,
@@ -115,8 +115,10 @@ impl Cg<'_> {
         let mut again = FxHashMap::default();
         for &d in self.ast.templates.end_of_tu_defs() {
             let first = self.ast.first(d);
-            // What the walk handed over is not held any more.
+            // What the walk handed over is not held any more. What a constant
+            // needed there stays before it.
             if !self.held.contains(&first)
+                && !self.started_early.contains(&first)
                 && self.gi.delayed.get(&first).is_some_and(|&p| p != DONE)
                 && self.gvars.get(&first).is_none_or(|&g| self.m.global(g).initializer().is_none())
             {
@@ -145,6 +147,10 @@ impl Cg<'_> {
 
     fn move_deferred_init(&mut self, first: DeclId, again: &mut FxHashMap<DeclId, u32>) {
         self.settle_inits_read_by(first, again);
+        self.take_init_position(first);
+    }
+
+    fn take_init_position(&mut self, first: DeclId) {
         let pos = u32::try_from(self.gi.ordered.len()).expect("initializer count");
         self.gi.delayed.insert(first, pos);
         self.gi.ordered.push(None);
@@ -162,18 +168,113 @@ impl Cg<'_> {
         if again.is_empty() {
             return;
         }
+        for read in self.read_first(first, |v, _| again.remove(&v).is_some()) {
+            self.take_init_position(read);
+        }
+    }
+
+    /// Variable `first`, which may be constant, is handed over at a reference:
+    /// the `auto` variable template specializations that its initializer names
+    /// and that wait for the end of the unit start here, before it, and what
+    /// waits there and they read before them. Clang leaves them there, and
+    /// `first` reads 0 (docs/status/deviations.md).
+    pub(crate) fn start_vars_read_by(&mut self, first: DeclId) -> R<()> {
+        if self.waiting_vars.is_empty() {
+            return Ok(());
+        }
         let ast = self.ast;
-        let mut stack: Vec<ExprId> = Vec::new();
-        stack.extend(ast.redecls_of(first).find_map(|r| ast.decls.var(r)?.init));
-        while let Some(e) = stack.pop() {
-            if matches!(ast.exprs.get(e).kind(), ExprKind::DeclRefExpr | ExprKind::MemberExpr) {
-                let read = ast.first(ast.exprs.decl(e));
-                if again.remove(&read).is_some() {
-                    self.move_deferred_init(read, again);
+        let mut waiting = std::mem::take(&mut self.waiting_vars);
+        let reads = self.read_first(first, |v, direct| {
+            (!direct || ast.spec_info(v).is_some() && ast.var_type_deduced_from_init(v))
+                && waiting.remove(&v)
+        });
+        self.waiting_vars = waiting;
+        for read in reads {
+            self.started_early.insert(read);
+            self.emit_instantiated_var(read)?;
+        }
+        Ok(())
+    }
+
+    /// The variables that `take` accepts, each once, among those that the
+    /// initializer of `first` names, that their initializers name, and so on:
+    /// each one behind those it names itself. `take` is told whether `first`
+    /// itself names the variable.
+    fn read_first(
+        &mut self,
+        first: DeclId,
+        mut take: impl FnMut(DeclId, bool) -> bool,
+    ) -> Vec<DeclId> {
+        let mut done = Vec::new();
+        let mut open = vec![(first, self.named_in_initializer(first).into_iter())];
+        loop {
+            let direct = open.len() == 1;
+            let Some((v, names)) = open.last_mut() else { break };
+            let v = *v;
+            if let Some(read) = names.find(|&n| take(n, direct)) {
+                let names = self.named_in_initializer(read).into_iter();
+                open.push((read, names));
+            } else {
+                open.pop();
+                if !open.is_empty() {
+                    done.push(v);
                 }
             }
-            ast.exprs.children_into(e, &ast.lists, &mut stack);
         }
+        done
+    }
+
+    /// The variables that the initializer of `first` names where it is
+    /// evaluated, in written order: not in the operand of a `sizeof`, a
+    /// `noexcept` or a requires-expression, the branch that a constant
+    /// condition leaves out, or the body of a lambda. None where the
+    /// initializer is a constant: nothing is read at run time.
+    fn named_in_initializer(&mut self, first: DeclId) -> Vec<DeclId> {
+        let ast = self.ast;
+        let mut names = Vec::new();
+        let init = ast.redecls_of(first).find_map(|r| ast.decls.var(r)?.init);
+        let mut stack: Vec<ExprId> =
+            init.filter(|&e| self.folds.get(e).is_none()).into_iter().collect();
+        while let Some(e) = stack.pop() {
+            let base = stack.len();
+            match ast.exprs.get(e).kind() {
+                ExprKind::UnaryExprOrTypeTraitExpr
+                | ExprKind::CXXNoexceptExpr
+                | ExprKind::RequiresExpr
+                | ExprKind::ConceptSpecializationExpr
+                | ExprKind::ExpressionTraitExpr => continue,
+                ExprKind::CXXTypeidExpr if !ast.exprs.typeid_potentially_evaluated(e) => continue,
+                ExprKind::ChooseExpr | ExprKind::GenericSelectionExpr => {
+                    stack.extend(ast.exprs.selected_operand(e));
+                    continue;
+                }
+                ExprKind::ConditionalOperator => {
+                    let cond = self.sub(e);
+                    if let Some(c) = self.fold_bool(cond) {
+                        let [then, other] = ast.exprs.cond_arms(e);
+                        stack.push(if c { then } else { other });
+                        continue;
+                    }
+                }
+                ExprKind::BinaryOperator
+                    if matches!(ast.exprs.binary_op(e), BinaryOp::LAnd | BinaryOp::LOr) =>
+                {
+                    let [lhs, _] = ast.exprs.operands(e);
+                    let and = ast.exprs.binary_op(e) == BinaryOp::LAnd;
+                    if self.fold_bool(lhs).is_some_and(|c| c != and) {
+                        stack.push(lhs);
+                        continue;
+                    }
+                }
+                ExprKind::DeclRefExpr | ExprKind::MemberExpr => {
+                    names.push(ast.first(ast.exprs.decl(e)));
+                }
+                _ => {}
+            }
+            ast.exprs.children_into(e, &ast.lists, &mut stack);
+            stack[base..].reverse();
+        }
+        names
     }
 
     /// Reserves an ordered-initializer slot for a dynamic-init/dtor variable
