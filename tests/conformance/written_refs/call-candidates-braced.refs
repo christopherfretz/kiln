@@ -181,13 +181,14 @@
 105:23-105:24  nns  'n' -> n@8:11 in=static_assert@105:1 routes=ord(::->n@8:11)
 105:26-105:27  type  'A' -> n::A@13:8 q=105:23 in=static_assert@105:1 routes=qual(n@8:11->n::A@13:8)
 105:15-105:22  concept  'Assigns' -> Assigns@101:9 in=static_assert@105:1 routes=ord(::->Assigns@101:9)
-keys  key=sat:Assigns@101:9<n::A> rows=2 unaccounted=0 cert=1
+keys  key=sat:Assigns@101:9<n::A> rows=2 unaccounted=1 cert=0
 keys  key=sat:Assigns@101:9<n::A> place=written:concept@105:15
 keys  key=sat:Assigns@101:9<n::A> made=spec:102:5-102:7 operator '+=' -> n::A::operator+=@16:6 spec=Assigns@101:9 how=member adl-ns=n@8:11 adl-cls=n::A@13:8 adl-bring=n@8:11<-n::A@13:8 routes=none search=operator+=:member+unqualified+adl(n::operator+=@24:4,n::operator+=@25:4)
 keys  key=sat:Assigns@101:9<n::A> made=spec:103:5-103:7 operator '-=' -> n::operator-=@27:4 spec=Assigns@101:9 how=adl adl-ns=n@8:11 adl-cls=n::A@13:8 adl-bring=n@8:11<-n::A@13:8 routes=adl-ns(n@8:11->n::operator-=@27:4) search=operator-=:member+unqualified+adl(n::operator-=@27:4,n::operator-=@28:4)
 keys  key=sat:Assigns@101:9<n::A> made=tokenless:102:8  converting-ctor -> n::I::I@10:3 in=Assigns@101:9 spec=Assigns@101:9 how=member
 keys  key=sat:Assigns@101:9<n::A> made=tokenless:103:8  converting-ctor -> n::I::I@10:3 in=Assigns@101:9 spec=Assigns@101:9 how=member
 keys  key=sat:Assigns@101:9<n::A> root[0]=requires (n::A t) { }
+keys  key=sat:Assigns@101:9<n::A> unaccounted-misses=1
 token-less  47:8  converting-ctor -> n::I::I@10:3 in=plain@46:6 how=member
 token-less  48:8  converting-ctor -> n::I::I@10:3 in=plain@46:6 how=member
 token-less  49:8  converting-ctor -> n::I::I@10:3 in=plain@46:6 how=member

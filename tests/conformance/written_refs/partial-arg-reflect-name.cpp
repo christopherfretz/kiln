@@ -1,6 +1,6 @@
-// The name in a reflect-expression's operand has no entry. A match rejected
-// on it commits a failed key that counts a miss at the name, and so does a
-// completed match: neither key claims to be complete (WP-5613).
+// The name in a reflect-expression's operand has a row. A match rejected on it
+// commits a failed key with an unresolved row for the name, and a completed
+// match a key with the row of what it found (WP-5613, WP-5560).
 // [expr.reflect], [temp.spec.partial.match], [temp.deduct.general]/8.
 //@ std: c++26
 //@ args: -freflection -fkiln-written-ref-keys

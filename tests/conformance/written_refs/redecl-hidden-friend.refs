@@ -1,0 +1,124 @@
+redecl_hidden_friend.h:6:22-6:28  type  'Engine' -> legacy::Engine@redecl_hidden_friend.h:4:7 in=(anonymous)@redecl_hidden_friend.h:6:30 how=injected
+redecl_hidden_friend.h:7:22-7:28  type  'Engine' -> legacy::Engine@redecl_hidden_friend.h:4:7 in=(anonymous)@redecl_hidden_friend.h:7:30 how=injected
+redecl_hidden_friend.h:8:22-8:28  type  'Engine' -> legacy::Engine@redecl_hidden_friend.h:4:7 in=(anonymous)@redecl_hidden_friend.h:8:30 how=injected
+redecl_hidden_friend.h:8:32-8:37  type  'Later' -> legacy::Later@redecl_hidden_friend.h:3:7 in=(anonymous)@redecl_hidden_friend.h:8:39 routes=ord(legacy@redecl_hidden_friend.h:2:11->legacy::Later@redecl_hidden_friend.h:3:7)
+redecl_hidden_friend.h:9:32-9:38  type  'Engine' -> legacy::Engine@redecl_hidden_friend.h:4:7 in=(anonymous)@redecl_hidden_friend.h:9:40 how=injected
+redecl_hidden_friend.h:9:48-9:54  type  'Engine' -> legacy::Engine@redecl_hidden_friend.h:4:7 in=(anonymous)@redecl_hidden_friend.h:9:56 how=injected
+redecl_hidden_friend.h:11:39-11:45  type  'Engine' -> legacy::Engine@redecl_hidden_friend.h:4:7 in=(anonymous)@redecl_hidden_friend.h:11:47 how=injected
+redecl_hidden_friend.h:11:49-11:50  type  'T' -> T@redecl_hidden_friend.h:11:19 in=(anonymous)@redecl_hidden_friend.h:11:50
+redecl_hidden_friend.h:12:21-12:27  type  'Engine' -> legacy::Engine@redecl_hidden_friend.h:4:7 in=(anonymous)@redecl_hidden_friend.h:12:29 how=injected
+redecl_hidden_friend.h:13:20-13:26  type  'Engine' -> legacy::Engine@redecl_hidden_friend.h:4:7 in=(anonymous)@redecl_hidden_friend.h:13:28 how=injected
+redecl_hidden_friend.h:14:20-14:26  type  'Engine' -> legacy::Engine@redecl_hidden_friend.h:4:7 in=(anonymous)@redecl_hidden_friend.h:14:28 how=injected
+redecl_hidden_friend.h:17:28-17:29  expr  'v' -> legacy::Engine::v@redecl_hidden_friend.h:5:7 in=legacy::Engine::get@redecl_hidden_friend.h:17:7
+redecl_hidden_friend.h:21:7-21:12  redecl  'Later' -> legacy::Later@redecl_hidden_friend.h:3:7 in=legacy::Later@redecl_hidden_friend.h:21:7
+redecl_hidden_friend.h:23:22-23:28  type  'Engine' -> legacy::Engine@redecl_hidden_friend.h:4:7 in=(anonymous)@redecl_hidden_friend.h:23:30 routes=ord(legacy@redecl_hidden_friend.h:2:11->legacy::Engine@redecl_hidden_friend.h:4:7)
+redecl_hidden_friend.h:23:32-23:37  type  'Later' -> legacy::Later@redecl_hidden_friend.h:3:7 in=(anonymous)@redecl_hidden_friend.h:23:39 how=injected
+redecl_hidden_friend.h:23:15-23:21  elaborated  'either' -> legacy::either@redecl_hidden_friend.h:8:15 in=legacy::Later::@redecl_hidden_friend.h:23:15
+redecl_hidden_friend.h:28:21-28:26  type  'Inner' -> legacy::Inner@redecl_hidden_friend.h:26:7 in=(anonymous)@redecl_hidden_friend.h:28:28 how=injected
+redecl_hidden_friend.h:29:22-29:27  type  'Inner' -> legacy::Inner@redecl_hidden_friend.h:26:7 in=(anonymous)@redecl_hidden_friend.h:29:29 how=injected
+redecl_hidden_friend.h:34:20-34:25  type  'Plain' -> legacy::Plain@redecl_hidden_friend.h:32:8 in=(anonymous)@redecl_hidden_friend.h:34:27 routes=ord(legacy@redecl_hidden_friend.h:2:11->legacy::Plain@redecl_hidden_friend.h:32:8)
+redecl_hidden_friend.h:35:22-35:27  type  'Plain' -> legacy::Plain@redecl_hidden_friend.h:32:8 in=(anonymous)@redecl_hidden_friend.h:35:29 routes=ord(legacy@redecl_hidden_friend.h:2:11->legacy::Plain@redecl_hidden_friend.h:32:8)
+redecl_hidden_friend.h:36:19-36:31  type  'Instantiated' -> legacy::Instantiated@redecl_hidden_friend.h:33:26 in=(anonymous)@redecl_hidden_friend.h:36:33 how=injected
+redecl_hidden_friend.h:38:16-38:28  spec-target  'Instantiated' -> legacy::Instantiated@redecl_hidden_friend.h:33:26 in=legacy::Instantiated@redecl_hidden_friend.h:38:16
+redecl_hidden_friend.h:39:13-39:18  type  'Plain' -> legacy::Plain@redecl_hidden_friend.h:32:8 in=(anonymous)@redecl_hidden_friend.h:39:20 routes=ord(legacy@redecl_hidden_friend.h:2:11->legacy::Plain@redecl_hidden_friend.h:32:8)
+redecl_hidden_friend.h:39:6-39:12  redecl  'joined' -> legacy::joined@redecl_hidden_friend.h:35:15 in=legacy::joined@redecl_hidden_friend.h:39:6
+redecl_hidden_friend.h:41:23-41:28  type  'Plain' -> legacy::Plain@redecl_hidden_friend.h:32:8 in=(anonymous)@redecl_hidden_friend.h:41:30 routes=ord(legacy@redecl_hidden_friend.h:2:11->legacy::Plain@redecl_hidden_friend.h:32:8)
+redecl_hidden_friend.h:43:14-43:19  type  'Plain' -> legacy::Plain@redecl_hidden_friend.h:32:8 in=(anonymous)@redecl_hidden_friend.h:43:21 routes=ord(legacy@redecl_hidden_friend.h:2:11->legacy::Plain@redecl_hidden_friend.h:32:8)
+redecl_hidden_friend.h:43:6-43:13  redecl  'pattern' -> legacy::pattern@redecl_hidden_friend.h:41:15 in=legacy::pattern@redecl_hidden_friend.h:43:6
+redecl_hidden_friend.h:44:13-44:18  type  'Plain' -> legacy::Plain@redecl_hidden_friend.h:32:8 in=(anonymous)@redecl_hidden_friend.h:44:20 routes=ord(legacy@redecl_hidden_friend.h:2:11->legacy::Plain@redecl_hidden_friend.h:32:8)
+redecl_hidden_friend.h:46:22-46:27  type  'Plain' -> legacy::Plain@redecl_hidden_friend.h:32:8 in=(anonymous)@redecl_hidden_friend.h:46:29 routes=ord(legacy@redecl_hidden_friend.h:2:11->legacy::Plain@redecl_hidden_friend.h:32:8)
+redecl_hidden_friend.h:46:15-46:21  elaborated  'before' -> legacy::before@redecl_hidden_friend.h:44:6 in=legacy::Visible::@redecl_hidden_friend.h:46:15
+redecl_hidden_friend.h:47:21-47:26  type  'Plain' -> legacy::Plain@redecl_hidden_friend.h:32:8 in=(anonymous)@redecl_hidden_friend.h:47:28 routes=ord(legacy@redecl_hidden_friend.h:2:11->legacy::Plain@redecl_hidden_friend.h:32:8)
+redecl_hidden_friend.h:49:12-49:17  type  'Plain' -> legacy::Plain@redecl_hidden_friend.h:32:8 in=(anonymous)@redecl_hidden_friend.h:49:19 routes=ord(legacy@redecl_hidden_friend.h:2:11->legacy::Plain@redecl_hidden_friend.h:32:8)
+redecl_hidden_friend.h:49:6-49:11  redecl  'after' -> legacy::after@redecl_hidden_friend.h:47:15 in=legacy::after@redecl_hidden_friend.h:49:6
+16:6-16:12  nns  'legacy' -> legacy@redecl_hidden_friend.h:2:11 in=legacy::helper@16:14 routes=ord(::->legacy@redecl_hidden_friend.h:2:11)
+16:21-16:27  type  'Engine' -> legacy::Engine@redecl_hidden_friend.h:4:7 in=e@16:29 routes=ord(legacy@redecl_hidden_friend.h:2:11->legacy::Engine@redecl_hidden_friend.h:4:7)
+16:34-16:35  expr  'e' -> e@16:29 in=legacy::helper@16:14
+16:36-16:37  member  'v' -> legacy::Engine::v@redecl_hidden_friend.h:5:7 in=legacy::helper@16:14
+16:14-16:20  redecl  'helper' -> legacy::helper@redecl_hidden_friend.h:6:15 q=16:6 in=legacy::helper@16:14 routes=qual(legacy@redecl_hidden_friend.h:2:11->legacy::helper@redecl_hidden_friend.h:6:15)
+17:6-17:12  nns  'legacy' -> legacy@redecl_hidden_friend.h:2:11 in=legacy::either@17:14 routes=ord(::->legacy@redecl_hidden_friend.h:2:11)
+17:21-17:27  type  'Engine' -> legacy::Engine@redecl_hidden_friend.h:4:7 in=e@17:29 routes=ord(legacy@redecl_hidden_friend.h:2:11->legacy::Engine@redecl_hidden_friend.h:4:7)
+17:32-17:37  type  'Later' -> legacy::Later@redecl_hidden_friend.h:3:7 in=l@17:39 routes=ord(legacy@redecl_hidden_friend.h:2:11->legacy::Later@redecl_hidden_friend.h:21:7)
+17:44-17:45  expr  'e' -> e@17:29 in=legacy::either@17:14
+17:46-17:47  member  'v' -> legacy::Engine::v@redecl_hidden_friend.h:5:7 in=legacy::either@17:14
+17:50-17:51  expr  'l' -> l@17:39 in=legacy::either@17:14
+17:52-17:53  member  'w' -> legacy::Later::w@redecl_hidden_friend.h:22:7 in=legacy::either@17:14
+17:14-17:20  redecl  'either' -> legacy::either@redecl_hidden_friend.h:8:15 q=17:6 in=legacy::either@17:14 routes=qual(legacy@redecl_hidden_friend.h:2:11->legacy::either@redecl_hidden_friend.h:23:15)
+18:6-18:12  nns  'legacy' -> legacy@redecl_hidden_friend.h:2:11 in=legacy::operator==@18:14 routes=ord(::->legacy@redecl_hidden_friend.h:2:11)
+18:31-18:37  type  'Engine' -> legacy::Engine@redecl_hidden_friend.h:4:7 in=a@18:39 routes=ord(legacy@redecl_hidden_friend.h:2:11->legacy::Engine@redecl_hidden_friend.h:4:7)
+18:48-18:54  type  'Engine' -> legacy::Engine@redecl_hidden_friend.h:4:7 in=b@18:56 routes=ord(legacy@redecl_hidden_friend.h:2:11->legacy::Engine@redecl_hidden_friend.h:4:7)
+18:68-18:69  expr  'a' -> a@18:39 in=legacy::operator==@18:14
+18:70-18:71  member  'v' -> legacy::Engine::v@redecl_hidden_friend.h:5:7 in=legacy::operator==@18:14
+18:75-18:76  expr  'b' -> b@18:56 in=legacy::operator==@18:14
+18:77-18:78  member  'v' -> legacy::Engine::v@redecl_hidden_friend.h:5:7 in=legacy::operator==@18:14
+18:14-18:24  redecl  'operator==' -> legacy::operator==@redecl_hidden_friend.h:9:15 q=18:6 in=legacy::operator==@18:14 routes=qual(legacy@redecl_hidden_friend.h:2:11->legacy::operator==@redecl_hidden_friend.h:9:15)
+19:5-19:11  nns  'legacy' -> legacy@redecl_hidden_friend.h:2:11 in=legacy::operator""_ticks@19:13 routes=ord(::->legacy@redecl_hidden_friend.h:2:11)
+19:65-19:66  expr  'n' -> n@19:49 in=legacy::operator""_ticks@19:13
+19:13-19:29  redecl  'operator""_ticks' -> legacy::operator""_ticks@redecl_hidden_friend.h:10:14 q=19:5 in=legacy::operator""_ticks@19:13 routes=qual(legacy@redecl_hidden_friend.h:2:11->legacy::operator""_ticks@redecl_hidden_friend.h:10:14)
+20:25-20:31  nns  'legacy' -> legacy@redecl_hidden_friend.h:2:11 in=legacy::each@20:33 routes=ord(::->legacy@redecl_hidden_friend.h:2:11)
+20:38-20:44  type  'Engine' -> legacy::Engine@redecl_hidden_friend.h:4:7 in=e@20:46 routes=ord(legacy@redecl_hidden_friend.h:2:11->legacy::Engine@redecl_hidden_friend.h:4:7)
+20:49-20:50  type  'T' -> T@20:17 in=(anonymous)@20:50
+20:54-20:55  expr  'e' -> e@20:46 in=legacy::each@20:33
+20:56-20:57  member  'v' -> legacy::Engine::v@redecl_hidden_friend.h:5:7 in=legacy::each@20:33
+20:33-20:37  redecl  'each' -> legacy::each@redecl_hidden_friend.h:11:34 q=20:25 in=legacy::each@20:33 routes=qual(legacy@redecl_hidden_friend.h:2:11->legacy::each@redecl_hidden_friend.h:11:34)
+21:6-21:12  nns  'legacy' -> legacy@redecl_hidden_friend.h:2:11 in=legacy::mixed@21:14 routes=ord(::->legacy@redecl_hidden_friend.h:2:11)
+21:20-21:26  type  'Engine' -> legacy::Engine@redecl_hidden_friend.h:4:7 in=e@21:28 routes=ord(legacy@redecl_hidden_friend.h:2:11->legacy::Engine@redecl_hidden_friend.h:4:7)
+21:33-21:34  expr  'e' -> e@21:28 in=legacy::mixed@21:14
+21:35-21:36  member  'v' -> legacy::Engine::v@redecl_hidden_friend.h:5:7 in=legacy::mixed@21:14
+21:14-21:19  redecl  'mixed' -> legacy::mixed@redecl_hidden_friend.h:12:15 q=21:6 in=legacy::mixed@21:14 routes=qual(legacy@redecl_hidden_friend.h:2:11->legacy::mixed@redecl_hidden_friend.h:19:6),qual(legacy@redecl_hidden_friend.h:2:11->legacy::mixed@redecl_hidden_friend.h:12:15)
+22:6-22:12  nns  'legacy' -> legacy@redecl_hidden_friend.h:2:11 in=legacy::inner@22:14 routes=ord(::->legacy@redecl_hidden_friend.h:2:11)
+22:20-22:25  type  'Inner' -> legacy::Inner@redecl_hidden_friend.h:26:7 in=i@22:27 routes=ord(legacy@redecl_hidden_friend.h:2:11,steps=inline:legacy::v1@redecl_hidden_friend.h:25:18->legacy::Inner@redecl_hidden_friend.h:26:7)
+22:32-22:33  expr  'i' -> i@22:27 in=legacy::inner@22:14
+22:34-22:35  member  'v' -> legacy::Inner::v@redecl_hidden_friend.h:27:7 in=legacy::inner@22:14
+22:14-22:19  redecl  'inner' -> legacy::inner@redecl_hidden_friend.h:28:15 q=22:6 in=legacy::inner@22:14 routes=qual(legacy@redecl_hidden_friend.h:2:11,steps=inline:legacy::v1@redecl_hidden_friend.h:25:18->legacy::inner@redecl_hidden_friend.h:28:15)
+23:6-23:12  nns  'legacy' -> legacy@redecl_hidden_friend.h:2:11 in=legacy::nested@23:18 routes=ord(::->legacy@redecl_hidden_friend.h:2:11)
+23:14-23:16  nns  'v1' -> legacy::v1@redecl_hidden_friend.h:25:18 q=23:6 in=legacy::nested@23:18 routes=qual(legacy@redecl_hidden_friend.h:2:11->legacy::v1@redecl_hidden_friend.h:25:18)
+23:25-23:30  type  'Inner' -> legacy::Inner@redecl_hidden_friend.h:26:7 in=i@23:32 routes=ord(legacy::v1@redecl_hidden_friend.h:25:18->legacy::Inner@redecl_hidden_friend.h:26:7)
+23:37-23:38  expr  'i' -> i@23:32 in=legacy::nested@23:18
+23:39-23:40  member  'v' -> legacy::Inner::v@redecl_hidden_friend.h:27:7 in=legacy::nested@23:18
+23:18-23:24  redecl  'nested' -> legacy::nested@redecl_hidden_friend.h:29:15 q=23:14 in=legacy::nested@23:18 routes=qual(legacy::v1@redecl_hidden_friend.h:25:18->legacy::nested@redecl_hidden_friend.h:29:15)
+24:6-24:12  nns  'legacy' -> legacy@redecl_hidden_friend.h:2:11 in=legacy::once@24:14 routes=ord(::->legacy@redecl_hidden_friend.h:2:11)
+24:19-24:24  type  'Plain' -> legacy::Plain@redecl_hidden_friend.h:32:8 in=(anonymous)@24:26 routes=ord(legacy@redecl_hidden_friend.h:2:11->legacy::Plain@redecl_hidden_friend.h:32:8)
+24:14-24:18  redecl  'once' -> legacy::once@redecl_hidden_friend.h:34:15 q=24:6 in=legacy::once@24:14 routes=qual(legacy@redecl_hidden_friend.h:2:11->legacy::once@redecl_hidden_friend.h:34:15)
+25:6-25:12  nns  'legacy' -> legacy@redecl_hidden_friend.h:2:11 in=legacy::own@25:14 routes=ord(::->legacy@redecl_hidden_friend.h:2:11)
+25:18-25:30  template  'Instantiated' -> legacy::Instantiated@redecl_hidden_friend.h:33:26 in=(anonymous)@25:37 routes=ord(legacy@redecl_hidden_friend.h:2:11->legacy::Instantiated@redecl_hidden_friend.h:33:26)
+25:14-25:17  redecl  'own' -> legacy::own@redecl_hidden_friend.h:36:15 q=25:6 in=legacy::own@25:14 routes=qual(legacy@redecl_hidden_friend.h:2:11->legacy::own@redecl_hidden_friend.h:36:15)
+26:6-26:12  nns  'legacy' -> legacy@redecl_hidden_friend.h:2:11 in=legacy::joined@26:14 routes=ord(::->legacy@redecl_hidden_friend.h:2:11)
+26:21-26:26  type  'Plain' -> legacy::Plain@redecl_hidden_friend.h:32:8 in=(anonymous)@26:28 routes=ord(legacy@redecl_hidden_friend.h:2:11->legacy::Plain@redecl_hidden_friend.h:32:8)
+26:14-26:20  redecl  'joined' -> legacy::joined@redecl_hidden_friend.h:35:15 q=26:6 in=legacy::joined@26:14 routes=qual(legacy@redecl_hidden_friend.h:2:11->legacy::joined@redecl_hidden_friend.h:39:6)
+27:6-27:12  nns  'legacy' -> legacy@redecl_hidden_friend.h:2:11 in=legacy::pattern@27:14 routes=ord(::->legacy@redecl_hidden_friend.h:2:11)
+27:22-27:27  type  'Plain' -> legacy::Plain@redecl_hidden_friend.h:32:8 in=(anonymous)@27:29 routes=ord(legacy@redecl_hidden_friend.h:2:11->legacy::Plain@redecl_hidden_friend.h:32:8)
+27:14-27:21  redecl  'pattern' -> legacy::pattern@redecl_hidden_friend.h:41:15 q=27:6 in=legacy::pattern@27:14 routes=qual(legacy@redecl_hidden_friend.h:2:11->legacy::pattern@redecl_hidden_friend.h:43:6)
+28:6-28:12  nns  'legacy' -> legacy@redecl_hidden_friend.h:2:11 in=legacy::before@28:14 routes=ord(::->legacy@redecl_hidden_friend.h:2:11)
+28:21-28:26  type  'Plain' -> legacy::Plain@redecl_hidden_friend.h:32:8 in=(anonymous)@28:28 routes=ord(legacy@redecl_hidden_friend.h:2:11->legacy::Plain@redecl_hidden_friend.h:32:8)
+28:14-28:20  redecl  'before' -> legacy::before@redecl_hidden_friend.h:44:6 q=28:6 in=legacy::before@28:14 routes=qual(legacy@redecl_hidden_friend.h:2:11->legacy::before@redecl_hidden_friend.h:44:6)
+29:6-29:12  nns  'legacy' -> legacy@redecl_hidden_friend.h:2:11 in=legacy::after@29:14 routes=ord(::->legacy@redecl_hidden_friend.h:2:11)
+29:20-29:25  type  'Plain' -> legacy::Plain@redecl_hidden_friend.h:32:8 in=(anonymous)@29:27 routes=ord(legacy@redecl_hidden_friend.h:2:11->legacy::Plain@redecl_hidden_friend.h:32:8)
+29:14-29:19  redecl  'after' -> legacy::after@redecl_hidden_friend.h:47:15 q=29:6 in=legacy::after@29:14 routes=qual(legacy@redecl_hidden_friend.h:2:11->legacy::after@redecl_hidden_friend.h:49:6)
+31:15-31:21  nns  'legacy' -> legacy@redecl_hidden_friend.h:2:11 in=Friends::@31:23 routes=ord(::->legacy@redecl_hidden_friend.h:2:11)
+31:30-31:36  nns  'legacy' -> legacy@redecl_hidden_friend.h:2:11 in=(anonymous)@31:46 routes=ord(::->legacy@redecl_hidden_friend.h:2:11)
+31:38-31:44  type  'Engine' -> legacy::Engine@redecl_hidden_friend.h:4:7 q=31:30 in=(anonymous)@31:46 routes=qual(legacy@redecl_hidden_friend.h:2:11->legacy::Engine@redecl_hidden_friend.h:4:7)
+31:23-31:29  elaborated  'helper' -> legacy::helper@redecl_hidden_friend.h:7:15 q=31:15 in=Friends::@31:23 routes=qual(legacy@redecl_hidden_friend.h:2:11->legacy::helper@16:14),qual(legacy@redecl_hidden_friend.h:2:11->legacy::helper@redecl_hidden_friend.h:7:15)
+32:15-32:21  nns  'legacy' -> legacy@redecl_hidden_friend.h:2:11 in=Friends::@32:23 routes=ord(::->legacy@redecl_hidden_friend.h:2:11)
+32:28-32:34  nns  'legacy' -> legacy@redecl_hidden_friend.h:2:11 in=(anonymous)@32:44 routes=ord(::->legacy@redecl_hidden_friend.h:2:11)
+32:36-32:42  type  'Engine' -> legacy::Engine@redecl_hidden_friend.h:4:7 q=32:28 in=(anonymous)@32:44 routes=qual(legacy@redecl_hidden_friend.h:2:11->legacy::Engine@redecl_hidden_friend.h:4:7)
+32:23-32:27  elaborated  'used' -> legacy::used@redecl_hidden_friend.h:13:15 q=32:15 in=Friends::@32:23 routes=qual(legacy@redecl_hidden_friend.h:2:11->legacy::used@redecl_hidden_friend.h:13:15)
+33:15-33:21  nns  'legacy' -> legacy@redecl_hidden_friend.h:2:11 in=Friends::@33:23 routes=ord(::->legacy@redecl_hidden_friend.h:2:11)
+33:28-33:34  nns  'legacy' -> legacy@redecl_hidden_friend.h:2:11 in=(anonymous)@33:44 routes=ord(::->legacy@redecl_hidden_friend.h:2:11)
+33:36-33:42  type  'Engine' -> legacy::Engine@redecl_hidden_friend.h:4:7 q=33:28 in=(anonymous)@33:44 routes=qual(legacy@redecl_hidden_friend.h:2:11->legacy::Engine@redecl_hidden_friend.h:4:7)
+33:23-33:27  elaborated  'part' -> legacy::part@redecl_hidden_friend.h:14:15 q=33:15 in=Friends::@33:23 routes=qual(legacy@redecl_hidden_friend.h:2:11->legacy::part@redecl_hidden_friend.h:20:6),qual(legacy@redecl_hidden_friend.h:2:11->legacy::part@redecl_hidden_friend.h:14:15)
+34:15-34:21  nns  'legacy' -> legacy@redecl_hidden_friend.h:2:11 in=Friends::@34:23 routes=ord(::->legacy@redecl_hidden_friend.h:2:11)
+34:29-34:35  nns  'legacy' -> legacy@redecl_hidden_friend.h:2:11 in=(anonymous)@34:45 routes=ord(::->legacy@redecl_hidden_friend.h:2:11)
+34:37-34:43  type  'Engine' -> legacy::Engine@redecl_hidden_friend.h:4:7 q=34:29 in=(anonymous)@34:45 routes=qual(legacy@redecl_hidden_friend.h:2:11->legacy::Engine@redecl_hidden_friend.h:4:7)
+34:23-34:28  elaborated  'mixed' -> legacy::mixed@redecl_hidden_friend.h:12:15 q=34:15 in=Friends::@34:23 routes=qual(legacy@redecl_hidden_friend.h:2:11->legacy::mixed@21:14),qual(legacy@redecl_hidden_friend.h:2:11->legacy::mixed@redecl_hidden_friend.h:19:6)
+35:15-35:21  nns  'legacy' -> legacy@redecl_hidden_friend.h:2:11 in=Friends::@35:23 routes=ord(::->legacy@redecl_hidden_friend.h:2:11)
+35:31-35:37  nns  'legacy' -> legacy@redecl_hidden_friend.h:2:11 in=(anonymous)@35:46 routes=ord(::->legacy@redecl_hidden_friend.h:2:11)
+35:39-35:44  type  'Plain' -> legacy::Plain@redecl_hidden_friend.h:32:8 q=35:31 in=(anonymous)@35:46 routes=qual(legacy@redecl_hidden_friend.h:2:11->legacy::Plain@redecl_hidden_friend.h:32:8)
+35:23-35:30  elaborated  'pattern' -> legacy::pattern@redecl_hidden_friend.h:41:15 q=35:15 in=Friends::@35:23 routes=qual(legacy@redecl_hidden_friend.h:2:11->legacy::pattern@27:14)
+37:9-37:15  nns  'legacy' -> legacy@redecl_hidden_friend.h:2:11 in=e@37:25 routes=ord(::->legacy@redecl_hidden_friend.h:2:11)
+37:17-37:23  type  'Engine' -> legacy::Engine@redecl_hidden_friend.h:4:7 q=37:9 in=e@37:25 routes=qual(legacy@redecl_hidden_friend.h:2:11->legacy::Engine@redecl_hidden_friend.h:4:7)
+38:3-38:9  expr  'helper' -> legacy::helper@16:14 in=use@37:5 how=adl adl-ns=legacy@redecl_hidden_friend.h:2:11,legacy::v1@redecl_hidden_friend.h:25:18 adl-cls=legacy::Engine@redecl_hidden_friend.h:4:7 adl-bring=legacy@redecl_hidden_friend.h:2:11<-legacy::Engine@redecl_hidden_friend.h:4:7;legacy::v1@redecl_hidden_friend.h:25:18<-legacy::Engine@redecl_hidden_friend.h:4:7 routes=adl-ns(legacy@redecl_hidden_friend.h:2:11->legacy::helper@16:14) cand=ord()+adl(legacy::helper@redecl_hidden_friend.h:6:15~legacy::helper@16:14,legacy::helper@redecl_hidden_friend.h:7:15)
+38:10-38:11  expr  'e' -> e@37:25 in=use@37:5
+39:10-39:11  expr  'e' -> e@37:25 in=use@37:5
+39:12-39:15  member  'get' -> legacy::Engine::get@redecl_hidden_friend.h:17:7 in=use@37:5
+token-less  19:65  builtin-conversion -> (builtin) in=legacy::operator""_ticks@19:13 how=builtin

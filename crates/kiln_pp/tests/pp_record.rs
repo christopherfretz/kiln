@@ -12,6 +12,8 @@
 //! [cpp.cond], [cpp.pragma]).
 
 mod common;
+#[path = "../../kiln_driver/tests/toolchain/mod.rs"]
+mod toolchain;
 
 use common::{PREDEFINES, run_with};
 use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
@@ -1032,6 +1034,7 @@ fn paste_chain_beside_a_comma() {
         ("GF(N, ...) , ## __VA_OPT__(N) ## __VA_OPT__(N __VA_ARGS__ ## c)", "AA..A.A..AAAA."),
         ("GX(N, ...) __VA_ARGS__ ## __VA_OPT__(N __VA_ARGS__ ## c)", "AA..AAAA."),
         ("GT(N, ...) , ## x ## __VA_OPT__(N __VA_ARGS__ ## c)", "AAAA..ABBB."),
+        ("GK(N, ...) , ## __VA_OPT__(x) ## __VA_OPT__(N __VA_ARGS__ ## c)", "AA..A.A..ABBB."),
         ("GU(N, M, ...) , ## __VA_OPT__(N M) ## __VA_OPT__(N __VA_ARGS__ ## c)", "AA..AA.A..AAAA."),
         (
             "GI(N, M, R, S, ...) , ## __VA_OPT__(N M ## R) ## __VA_OPT__(S __VA_ARGS__ ## c)",
@@ -2089,15 +2092,14 @@ fn stage3_bytes() {
 
 /// The host's libstdc++ search list and predefines (spec/pp.md
 /// "Preprocessing record", coverage); `None` without libstdc++ headers.
-fn host_search() -> Option<(&'static str, Vec<SearchDirSpec>, String)> {
+fn host_search(test: &str) -> Option<(&'static str, Vec<SearchDirSpec>, String)> {
     let triple = match std::env::consts::ARCH {
         "aarch64" => "aarch64-unknown-linux-gnu",
         "x86_64" => "x86_64-unknown-linux-gnu",
         _ => return None,
     };
     let resource = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../resource");
-    let list =
-        std::fs::read_to_string(resource.join(format!("include-paths/{triple}.txt"))).ok()?;
+    let list = toolchain::libstdcxx_search_list(&resource, triple)?;
     let res_inc = resource.join("include").display().to_string();
     let mut dirs = Vec::new();
     let mut on = false;
@@ -2113,6 +2115,7 @@ fn host_search() -> Option<(&'static str, Vec<SearchDirSpec>, String)> {
         }
     }
     if !dirs.iter().any(|d| std::path::Path::new(&d.path).join("vector").is_file()) {
+        toolchain::missing(toolchain::REQUIRE_GCC, test, "no libstdc++ headers on this host");
         return None;
     }
     let pre =
@@ -2123,8 +2126,8 @@ fn host_search() -> Option<(&'static str, Vec<SearchDirSpec>, String)> {
 /// Runs `src` against the host's headers (plus `extra` `-I` directories
 /// and `#define` lines) with recording `on`, returning the tokens'
 /// locations and kinds, the record's coverage and `bytes()`.
-fn host_run(src: &str, extra: &[String], defines: &str, on: bool) -> Option<HostRun> {
-    let (triple, mut dirs, pre) = host_search()?;
+fn host_run(test: &str, src: &str, extra: &[String], defines: &str, on: bool) -> Option<HostRun> {
+    let (triple, mut dirs, pre) = host_search(test)?;
     let mut angled: Vec<_> =
         extra.iter().map(|p| SearchDirSpec::new(p.clone(), DirGroup::Angled)).collect();
     angled.append(&mut dirs);
@@ -2160,14 +2163,11 @@ fn host_run(src: &str, extra: &[String], defines: &str, on: bool) -> Option<Host
     Some((toks, cov))
 }
 
-fn host_tu(src: &str, extra: &[String], defines: &str) {
+fn host_tu(test: &str, src: &str, extra: &[String], defines: &str) {
     let t = Instant::now();
-    let Some((on, cov)) = host_run(src, extra, defines, true) else {
-        println!("skipped: no libstdc++ headers on this host");
-        return;
-    };
+    let Some((on, cov)) = host_run(test, src, extra, defines, true) else { return };
     let t_on = t.elapsed();
-    let (off, _) = host_run(src, extra, defines, false).unwrap();
+    let (off, _) = host_run(test, src, extra, defines, false).unwrap();
     assert_eq!(on.len(), off.len());
     assert!(on == off, "tokens differ with recording on and off");
     let (cov, bytes) = cov.unwrap();
@@ -2179,7 +2179,7 @@ fn host_tu(src: &str, extra: &[String], defines: &str) {
 /// (skipped without libstdc++ headers).
 #[test]
 fn real_tu_complete() {
-    host_tu("#include <bits/stdc++.h>\n", &[], "");
+    host_tu("real_tu_complete", "#include <bits/stdc++.h>\n", &[], "");
 }
 
 /// The completeness checks on any file: `KILN_PP_RECORD_TU=<file>` with
@@ -2199,7 +2199,7 @@ fn real_tu_from_env() {
             let _ = writeln!(defines, "#define {n} {v}");
         }
     }
-    host_tu(&format!("#include \"{file}\"\n"), &dirs, &defines);
+    host_tu("real_tu_from_env", &format!("#include \"{file}\"\n"), &dirs, &defines);
 }
 
 // ---- stage 4: carriage in a snapshot ----
@@ -2228,8 +2228,8 @@ impl Setup {
     /// The host's headers: `dirs` first, then the C library and resource
     /// directories of the libstdc++ search list (`libcxx`: without its
     /// C++ directories); `None` without them.
-    fn host(dirs: &[&str], libcxx: bool) -> Option<Setup> {
-        let (triple, list, pre) = host_search()?;
+    fn host(test: &str, dirs: &[&str], libcxx: bool) -> Option<Setup> {
+        let (triple, list, pre) = host_search(test)?;
         let mut all: Vec<SearchDirSpec> =
             dirs.iter().map(|d| SearchDirSpec::new((*d).to_owned(), DirGroup::System)).collect();
         all.extend(list.into_iter().filter(|d| !libcxx || !d.path.contains("/c++/")));
@@ -2692,7 +2692,7 @@ std::vector<int> v;
 /// snapshot (skipped without libstdc++ headers).
 #[test]
 fn carried_libstdcxx() {
-    let Some(s) = Setup::host(&[], false) else { return };
+    let Some(s) = Setup::host("carried_libstdcxx", &[], false) else { return };
     let t = Instant::now();
     let run = carry(&s, "#include <bits/stdc++.h>\n", HOST_MAIN);
     println!("{run:?}, {:?}", t.elapsed());
@@ -2703,10 +2703,11 @@ fn carried_libstdcxx() {
 #[test]
 fn carried_libcxx() {
     let Some(dir) = libcxx_dir() else {
-        println!("skipped: no libc++ headers on this host");
+        let why = "no libc++ headers on this host";
+        toolchain::missing(toolchain::REQUIRE_LLVM, "carried_libcxx", why);
         return;
     };
-    let Some(s) = Setup::host(&[dir], true) else { return };
+    let Some(s) = Setup::host("carried_libcxx", &[dir], true) else { return };
     let prefix = libcxx_headers(dir).unwrap();
     let t = Instant::now();
     let run = carry(&s, &prefix, HOST_MAIN);
@@ -2718,13 +2719,13 @@ fn carried_libcxx() {
 /// built in process and recorded as source; skipped without it).
 #[test]
 fn import_std_complete() {
-    let Some(dir) = libcxx_dir() else { return };
-    let std_dir = std::path::Path::new(dir).join("../../../share/libc++/v1");
-    if !std_dir.join("std.cppm").is_file() {
-        println!("skipped: no std.cppm on this host");
+    let dir = libcxx_dir().map(|d| (d, std::path::Path::new(d).join("../../../share/libc++/v1")));
+    let Some((dir, std_dir)) = dir.filter(|(_, s)| s.join("std.cppm").is_file()) else {
+        let why = "no libc++ with a std.cppm on this host";
+        toolchain::missing(toolchain::REQUIRE_LLVM, "import_std_complete", why);
         return;
-    }
-    let Some(mut s) = Setup::host(&[dir], true) else { return };
+    };
+    let Some(mut s) = Setup::host("import_std_complete", &[dir], true) else { return };
     s.std_dir = Some(std_dir);
     let interner = Interner::new();
     let sm = SourceManager::new();

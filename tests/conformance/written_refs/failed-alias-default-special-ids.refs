@@ -240,75 +240,89 @@ keys  key=partial:PDtor@75:26<WrongType, void> root[1]=failed
 keys  key=sat:CADtor@95:27<AmbBases> rows=0 unaccounted=1 unsatisfied cert=0
 keys  key=sat:CADtor@95:27<AmbBases> skipped=1 unrecorded=0 text-only=1 through=0
 keys  key=sat:CADtor@95:27<AmbBases> skipped-reason=unknown:1
-keys  key=sat:CADtor@95:27<AmbBases> skipped-at=95:56 reason=unknown
+keys  key=sat:CADtor@95:27<AmbBases> skipped-after=95:47#1
+keys  key=sat:CADtor@95:27<AmbBases> skipped-at=95:56 reason=unknown after=95:47#1
 keys  key=sat:CADtor@95:27<AmbBases> delegation=alias:ADtor@70:25<AmbBases>
 keys  key=sat:CADtor@95:27<AmbBases> place=written:concept@120:16
 keys  key=sat:CADtor@95:27<AmbBases> root[0]=requires { }
-keys  key=sat:CADtor@95:27<Missing> rows=0 unaccounted=1 unsatisfied cert=0
-keys  key=sat:CADtor@95:27<Missing> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=sat:CADtor@95:27<Missing> rows=0 unaccounted=2 unsatisfied cert=0
+keys  key=sat:CADtor@95:27<Missing> skipped=1 unrecorded=0 text-only=0 through=0
 keys  key=sat:CADtor@95:27<Missing> skipped-reason=unknown:1
-keys  key=sat:CADtor@95:27<Missing> skipped-at=95:56 reason=unknown
+keys  key=sat:CADtor@95:27<Missing> skipped-after=95:47#1
+keys  key=sat:CADtor@95:27<Missing> skipped-at=95:56 reason=unknown after=95:47#1
 keys  key=sat:CADtor@95:27<Missing> delegation=alias:ADtor@70:25<Missing>
 keys  key=sat:CADtor@95:27<Missing> place=written:concept@116:16
 keys  key=sat:CADtor@95:27<Missing> root[0]=requires { }
+keys  key=sat:CADtor@95:27<Missing> unaccounted-misses=1
 keys  key=sat:CADtor@95:27<NonType> rows=0 unaccounted=1 unsatisfied cert=0
 keys  key=sat:CADtor@95:27<NonType> skipped=1 unrecorded=0 text-only=1 through=0
 keys  key=sat:CADtor@95:27<NonType> skipped-reason=unknown:1
-keys  key=sat:CADtor@95:27<NonType> skipped-at=95:56 reason=unknown
+keys  key=sat:CADtor@95:27<NonType> skipped-after=95:47#1
+keys  key=sat:CADtor@95:27<NonType> skipped-at=95:56 reason=unknown after=95:47#1
 keys  key=sat:CADtor@95:27<NonType> delegation=alias:ADtor@70:25<NonType>
 keys  key=sat:CADtor@95:27<NonType> place=written:concept@118:16
 keys  key=sat:CADtor@95:27<NonType> root[0]=requires { }
 keys  key=sat:CADtor@95:27<SameBases> rows=0 unaccounted=1 unsatisfied cert=0
 keys  key=sat:CADtor@95:27<SameBases> skipped=1 unrecorded=0 text-only=1 through=0
 keys  key=sat:CADtor@95:27<SameBases> skipped-reason=unknown:1
-keys  key=sat:CADtor@95:27<SameBases> skipped-at=95:56 reason=unknown
+keys  key=sat:CADtor@95:27<SameBases> skipped-after=95:47#1
+keys  key=sat:CADtor@95:27<SameBases> skipped-at=95:56 reason=unknown after=95:47#1
 keys  key=sat:CADtor@95:27<SameBases> delegation=alias:ADtor@70:25<SameBases>
 keys  key=sat:CADtor@95:27<SameBases> place=written:concept@119:16
 keys  key=sat:CADtor@95:27<SameBases> root[0]=requires { }
 keys  key=sat:CADtor@95:27<WrongType> rows=0 unaccounted=1 unsatisfied cert=0
 keys  key=sat:CADtor@95:27<WrongType> skipped=1 unrecorded=0 text-only=1 through=0
 keys  key=sat:CADtor@95:27<WrongType> skipped-reason=unknown:1
-keys  key=sat:CADtor@95:27<WrongType> skipped-at=95:56 reason=unknown
+keys  key=sat:CADtor@95:27<WrongType> skipped-after=95:47#1
+keys  key=sat:CADtor@95:27<WrongType> skipped-at=95:56 reason=unknown after=95:47#1
 keys  key=sat:CADtor@95:27<WrongType> delegation=alias:ADtor@70:25<WrongType>
 keys  key=sat:CADtor@95:27<WrongType> place=written:concept@117:16
 keys  key=sat:CADtor@95:27<WrongType> root[0]=requires { }
-keys  key=sat:CADtorTmpl@98:27<WrongTmpl> rows=0 unaccounted=1 unsatisfied cert=0
-keys  key=sat:CADtorTmpl@98:27<WrongTmpl> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=sat:CADtorTmpl@98:27<WrongTmpl> rows=0 unaccounted=2 unsatisfied cert=0
+keys  key=sat:CADtorTmpl@98:27<WrongTmpl> skipped=1 unrecorded=0 text-only=0 through=0
 keys  key=sat:CADtorTmpl@98:27<WrongTmpl> skipped-reason=unknown:1
-keys  key=sat:CADtorTmpl@98:27<WrongTmpl> skipped-at=98:60 reason=unknown
+keys  key=sat:CADtorTmpl@98:27<WrongTmpl> skipped-after=98:51#1
+keys  key=sat:CADtorTmpl@98:27<WrongTmpl> skipped-at=98:60 reason=unknown after=98:51#1
 keys  key=sat:CADtorTmpl@98:27<WrongTmpl> delegation=alias:ADtorTmpl@78:25<WrongTmpl>
 keys  key=sat:CADtorTmpl@98:27<WrongTmpl> place=written:concept@121:16
 keys  key=sat:CADtorTmpl@98:27<WrongTmpl> root[0]=requires { }
-keys  key=sat:CAImplConv@103:27<Missing> rows=1 unaccounted=0 unsatisfied cert=0
-keys  key=sat:CAImplConv@103:27<Missing> skipped=0 unrecorded=0 text-only=1 through=1
+keys  key=sat:CADtorTmpl@98:27<WrongTmpl> unaccounted-misses=1
+keys  key=sat:CAImplConv@103:27<Missing> rows=1 unaccounted=1 unsatisfied cert=0
+keys  key=sat:CAImplConv@103:27<Missing> skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=sat:CAImplConv@103:27<Missing> delegation=alias:ImplHolder<Missing>::AImpl@92:27<Missing>
 keys  key=sat:CAImplConv@103:27<Missing> place=written:concept@124:16
 keys  key=sat:CAImplConv@103:27<Missing> made=spec:103:84-103:89 template 'AImpl' -> ImplHolder<Missing>::AImpl@92:27 spec=CAImplConv@103:27
 keys  key=sat:CAImplConv@103:27<Missing> root[0]=requires { }
-keys  key=sat:CAMemConv@99:27<Missing> rows=0 unaccounted=1 unsatisfied cert=0
-keys  key=sat:CAMemConv@99:27<Missing> skipped=1 unrecorded=0 text-only=1 through=1
+keys  key=sat:CAImplConv@103:27<Missing> unaccounted-misses=1
+keys  key=sat:CAMemConv@99:27<Missing> rows=0 unaccounted=2 unsatisfied cert=0
+keys  key=sat:CAMemConv@99:27<Missing> skipped=1 unrecorded=0 text-only=0 through=1
 keys  key=sat:CAMemConv@99:27<Missing> skipped-reason=unknown:1
-keys  key=sat:CAMemConv@99:27<Missing> skipped-at=99:59 reason=unknown
+keys  key=sat:CAMemConv@99:27<Missing> skipped-after=99:50#1
+keys  key=sat:CAMemConv@99:27<Missing> skipped-at=99:59 reason=unknown after=99:50#1
 keys  key=sat:CAMemConv@99:27<Missing> delegation=alias:AMemConv@81:25<Missing>
 keys  key=sat:CAMemConv@99:27<Missing> place=written:concept@122:16
 keys  key=sat:CAMemConv@99:27<Missing> root[0]=requires { }
-keys  key=sat:CAQualConv@101:27<Missing> rows=0 unaccounted=1 unsatisfied cert=0
-keys  key=sat:CAQualConv@101:27<Missing> skipped=1 unrecorded=0 text-only=1 through=1
+keys  key=sat:CAMemConv@99:27<Missing> unaccounted-misses=1
+keys  key=sat:CAQualConv@101:27<Missing> rows=0 unaccounted=2 unsatisfied cert=0
+keys  key=sat:CAQualConv@101:27<Missing> skipped=1 unrecorded=0 text-only=0 through=1
 keys  key=sat:CAQualConv@101:27<Missing> skipped-reason=unknown:1
-keys  key=sat:CAQualConv@101:27<Missing> skipped-at=101:60 reason=unknown
+keys  key=sat:CAQualConv@101:27<Missing> skipped-after=101:51#1
+keys  key=sat:CAQualConv@101:27<Missing> skipped-at=101:60 reason=unknown after=101:51#1
 keys  key=sat:CAQualConv@101:27<Missing> delegation=alias:AQualConv@86:25<Missing>
 keys  key=sat:CAQualConv@101:27<Missing> place=written:concept@123:16
 keys  key=sat:CAQualConv@101:27<Missing> root[0]=requires { }
+keys  key=sat:CAQualConv@101:27<Missing> unaccounted-misses=1
 keys  key=sat:CPDtor@97:27<AmbBases> rows=1 unaccounted=0 unsatisfied cert=1
 keys  key=sat:CPDtor@97:27<AmbBases> delegation=partial:PDtor@75:26<AmbBases, void>
 keys  key=sat:CPDtor@97:27<AmbBases> place=written:concept@120:58
 keys  key=sat:CPDtor@97:27<AmbBases> made=spec:97:46-97:47 expr 'v' -> PDtor<AmbBases>::v@73:25 spec=CPDtor@97:27
 keys  key=sat:CPDtor@97:27<AmbBases> root[0]=PDtor<AmbBases>::v
-keys  key=sat:CPDtor@97:27<Missing> rows=1 unaccounted=0 unsatisfied cert=1
+keys  key=sat:CPDtor@97:27<Missing> rows=1 unaccounted=1 unsatisfied cert=0
 keys  key=sat:CPDtor@97:27<Missing> delegation=partial:PDtor@75:26<Missing, void>
 keys  key=sat:CPDtor@97:27<Missing> place=written:concept@116:56
 keys  key=sat:CPDtor@97:27<Missing> made=spec:97:46-97:47 expr 'v' -> PDtor<Missing>::v@73:25 spec=CPDtor@97:27
 keys  key=sat:CPDtor@97:27<Missing> root[0]=PDtor<Missing>::v
+keys  key=sat:CPDtor@97:27<Missing> unaccounted-misses=1
 keys  key=sat:CPDtor@97:27<SameBases> rows=1 unaccounted=0 unsatisfied cert=1
 keys  key=sat:CPDtor@97:27<SameBases> delegation=partial:PDtor@75:26<SameBases, void>
 keys  key=sat:CPDtor@97:27<SameBases> place=written:concept@119:60
@@ -322,45 +336,54 @@ keys  key=sat:CPDtor@97:27<WrongType> root[0]=PDtor<WrongType>::v
 keys  key=sat:CWDtor@96:27<AmbBases> rows=0 unaccounted=1 unsatisfied cert=0
 keys  key=sat:CWDtor@96:27<AmbBases> skipped=1 unrecorded=0 text-only=1 through=0
 keys  key=sat:CWDtor@96:27<AmbBases> skipped-reason=unknown:1
-keys  key=sat:CWDtor@96:27<AmbBases> skipped-at=96:56 reason=unknown
+keys  key=sat:CWDtor@96:27<AmbBases> skipped-after=96:47#1
+keys  key=sat:CWDtor@96:27<AmbBases> skipped-at=96:56 reason=unknown after=96:47#1
 keys  key=sat:CWDtor@96:27<AmbBases> delegation=default:WDtor@71:61<AmbBases>#1
 keys  key=sat:CWDtor@96:27<AmbBases> place=written:concept@120:37
 keys  key=sat:CWDtor@96:27<AmbBases> root[0]=requires { }
-keys  key=sat:CWDtor@96:27<Missing> rows=0 unaccounted=1 unsatisfied cert=0
-keys  key=sat:CWDtor@96:27<Missing> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=sat:CWDtor@96:27<Missing> rows=0 unaccounted=2 unsatisfied cert=0
+keys  key=sat:CWDtor@96:27<Missing> skipped=1 unrecorded=0 text-only=0 through=0
 keys  key=sat:CWDtor@96:27<Missing> skipped-reason=unknown:1
-keys  key=sat:CWDtor@96:27<Missing> skipped-at=96:56 reason=unknown
+keys  key=sat:CWDtor@96:27<Missing> skipped-after=96:47#1
+keys  key=sat:CWDtor@96:27<Missing> skipped-at=96:56 reason=unknown after=96:47#1
 keys  key=sat:CWDtor@96:27<Missing> delegation=default:WDtor@71:61<Missing>#1
 keys  key=sat:CWDtor@96:27<Missing> place=written:concept@116:36
 keys  key=sat:CWDtor@96:27<Missing> root[0]=requires { }
+keys  key=sat:CWDtor@96:27<Missing> unaccounted-misses=1
 keys  key=sat:CWDtor@96:27<SameBases> rows=0 unaccounted=1 unsatisfied cert=0
 keys  key=sat:CWDtor@96:27<SameBases> skipped=1 unrecorded=0 text-only=1 through=0
 keys  key=sat:CWDtor@96:27<SameBases> skipped-reason=unknown:1
-keys  key=sat:CWDtor@96:27<SameBases> skipped-at=96:56 reason=unknown
+keys  key=sat:CWDtor@96:27<SameBases> skipped-after=96:47#1
+keys  key=sat:CWDtor@96:27<SameBases> skipped-at=96:56 reason=unknown after=96:47#1
 keys  key=sat:CWDtor@96:27<SameBases> delegation=default:WDtor@71:61<SameBases>#1
 keys  key=sat:CWDtor@96:27<SameBases> place=written:concept@119:38
 keys  key=sat:CWDtor@96:27<SameBases> root[0]=requires { }
 keys  key=sat:CWDtor@96:27<WrongType> rows=0 unaccounted=1 unsatisfied cert=0
 keys  key=sat:CWDtor@96:27<WrongType> skipped=1 unrecorded=0 text-only=1 through=0
 keys  key=sat:CWDtor@96:27<WrongType> skipped-reason=unknown:1
-keys  key=sat:CWDtor@96:27<WrongType> skipped-at=96:56 reason=unknown
+keys  key=sat:CWDtor@96:27<WrongType> skipped-after=96:47#1
+keys  key=sat:CWDtor@96:27<WrongType> skipped-at=96:56 reason=unknown after=96:47#1
 keys  key=sat:CWDtor@96:27<WrongType> delegation=default:WDtor@71:61<WrongType>#1
 keys  key=sat:CWDtor@96:27<WrongType> place=written:concept@117:38
 keys  key=sat:CWDtor@96:27<WrongType> root[0]=requires { }
-keys  key=sat:CWMemConv@100:27<Missing> rows=0 unaccounted=1 unsatisfied cert=0
-keys  key=sat:CWMemConv@100:27<Missing> skipped=1 unrecorded=0 text-only=1 through=1
+keys  key=sat:CWMemConv@100:27<Missing> rows=0 unaccounted=2 unsatisfied cert=0
+keys  key=sat:CWMemConv@100:27<Missing> skipped=1 unrecorded=0 text-only=0 through=1
 keys  key=sat:CWMemConv@100:27<Missing> skipped-reason=unknown:1
-keys  key=sat:CWMemConv@100:27<Missing> skipped-at=100:59 reason=unknown
+keys  key=sat:CWMemConv@100:27<Missing> skipped-after=100:50#1
+keys  key=sat:CWMemConv@100:27<Missing> skipped-at=100:59 reason=unknown after=100:50#1
 keys  key=sat:CWMemConv@100:27<Missing> delegation=default:WMemConv@83:8<Missing>#1
 keys  key=sat:CWMemConv@100:27<Missing> place=written:concept@122:39
 keys  key=sat:CWMemConv@100:27<Missing> root[0]=requires { }
-keys  key=sat:CWQualConv@102:27<Missing> rows=0 unaccounted=1 unsatisfied cert=0
-keys  key=sat:CWQualConv@102:27<Missing> skipped=1 unrecorded=0 text-only=1 through=1
+keys  key=sat:CWMemConv@100:27<Missing> unaccounted-misses=1
+keys  key=sat:CWQualConv@102:27<Missing> rows=0 unaccounted=2 unsatisfied cert=0
+keys  key=sat:CWQualConv@102:27<Missing> skipped=1 unrecorded=0 text-only=0 through=1
 keys  key=sat:CWQualConv@102:27<Missing> skipped-reason=unknown:1
-keys  key=sat:CWQualConv@102:27<Missing> skipped-at=102:60 reason=unknown
+keys  key=sat:CWQualConv@102:27<Missing> skipped-after=102:51#1
+keys  key=sat:CWQualConv@102:27<Missing> skipped-at=102:60 reason=unknown after=102:51#1
 keys  key=sat:CWQualConv@102:27<Missing> delegation=default:WQualConv@87:74<Missing>#1
 keys  key=sat:CWQualConv@102:27<Missing> place=written:concept@123:40
 keys  key=sat:CWQualConv@102:27<Missing> root[0]=requires { }
+keys  key=sat:CWQualConv@102:27<Missing> unaccounted-misses=1
 token-less  70:48  builtin-conversion -> (builtin) in=ADtor@70:25 spec=ADtor@70:25 how=builtin
 token-less  71:44  builtin-conversion -> (builtin) in=WDtor@71:61 spec=WDtor@71:61 how=builtin
 token-less  78:52  builtin-conversion -> (builtin) in=ADtorTmpl@78:25 spec=ADtorTmpl@78:25 how=builtin

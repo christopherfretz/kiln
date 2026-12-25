@@ -115,6 +115,10 @@ pub(crate) struct QualifiedLookupProvenance {
     pub name: DeclName,
     /// Raw origins retained alongside the selected lookup representatives.
     pub raws: Vec<DeclId>,
+    /// The hidden friends of the name in the namespace's table, invisible to
+    /// the lookup itself; captured for a qualified declarator only, which may
+    /// redeclare one of them ([namespace.memdef]/3, WP-6391).
+    pub hidden: Vec<DeclId>,
     /// Every lookup representative has a verified origin in the walk.
     pub complete: bool,
     /// The result found distinct entities that are not an overload set.
@@ -306,6 +310,22 @@ pub(crate) struct WrittenWalkScratch {
     /// on a type-dependent object (including `this` inside a class template),
     /// consumed by the first NNS component (WP-5523).
     pub member_scope_dependent: bool,
+    /// True when the object of `begin_member_qualifier` is the element of a
+    /// dependent array (`a->N::Q::m()`), whose class clang does not know: a
+    /// later component missing from what the definition found leaves the
+    /// specifier dependent, as for `TemplState::member_dependent_chain`
+    /// (WP-5792). Not provenance: it decides whether the name is an error.
+    /// It is here because this state is transient and in no snapshot. Consumed
+    /// by the first NNS component.
+    pub member_array_element: bool,
+    /// True when the object of `begin_member_qualifier` is `x` of `x->N::m()`
+    /// with `x` known to be of the current instantiation, whose own
+    /// `operator->` gives the object (`is_own_arrow_object`). What that
+    /// returns is not known at the definition, but the type of `x` is, so a
+    /// template named `N` ends the search as for `this->`
+    /// (`member_qualifier_first`, WP-5817). Transient, as the field above.
+    /// Consumed by the first NNS component.
+    pub member_own_arrow: bool,
     /// True when the most recent identifier NNS component was resolved by
     /// `member_qualifier_first` in the object's class rather than in the
     /// enclosing namespace scope (WP-5497).
@@ -628,7 +648,8 @@ impl Sema<'_, '_> {
                     && self.is_ambiguous_lookup(found)
             }
         };
-        p.qualified = Some(QualifiedLookupProvenance { name, raws, complete, ambiguous });
+        p.qualified =
+            Some(QualifiedLookupProvenance { name, raws, hidden: Vec::new(), complete, ambiguous });
     }
 
     /// Whether `found` from a `LookupKind::All` qualified lookup is ambiguous
@@ -736,7 +757,11 @@ impl Sema<'_, '_> {
 
     /// Capture a qualified redeclaration's namespace/inline members
     /// before insertion. Using-directive visibility does not let a
-    /// declaration redeclare an entity there ([dcl.meaning]/2).
+    /// declaration redeclare an entity there ([dcl.meaning]/2). The hidden
+    /// friends of the name are kept beside the walk: the declaration may
+    /// redeclare one, whose route is then recorded (WP-6391). A friend of a
+    /// class template's pattern declares nothing to redeclare
+    /// ([`Self::is_dependent_friend_fn`]).
     pub(crate) fn note_qualified_redecl_walk(
         &mut self,
         ctx: DeclId,
@@ -750,6 +775,21 @@ impl Sema<'_, '_> {
         self.lmarks.suspend(true);
         self.lookup_in_written_namespace(ctx, name, kind, loc);
         self.lmarks.suspend(false);
+        let hidden: Vec<DeclId> = self
+            .ast
+            .lookup_local(ctx, name)
+            .iter_with_flags()
+            .filter(|&(d, flags)| {
+                flags.contains(LookupFlags::ADL_ONLY) && !self.is_dependent_friend_fn(d)
+            })
+            .map(|(d, _)| d)
+            .collect();
+        if !hidden.is_empty()
+            && let Some(q) =
+                self.written_walk_prov.declarators.get_mut(&loc).and_then(|p| p.qualified.as_mut())
+        {
+            q.hidden = hidden;
+        }
     }
 
     pub(crate) fn records_namespace_lookup(&self, ctx: DeclId, loc: kiln_source::Loc) -> bool {

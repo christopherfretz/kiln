@@ -361,6 +361,9 @@ pub struct DeclSpec {
     pub auto_constraint: Option<(DeclId, Vec<kiln_ast::types::TemplateArg>)>,
     /// Where that type-constraint's concept name starts.
     pub constraint_loc: Loc,
+    /// The written references of that type-constraint, `[lo, hi)`
+    /// (substitution keys on only; spec/ast.md §18.14, WP-5645).
+    pub constraint_refs: Option<(u32, u32)>,
     /// Where each of that type-constraint's written arguments is (empty
     /// when unknown): a list error found at a variable's deduction points
     /// at its argument, as clang's does at the definition (WP-1629).
@@ -834,6 +837,18 @@ pub enum Chunk {
     },
 }
 
+/// The written-reference run of a class partial specialization's template
+/// arguments in a nested-name-specifier (spec/ast.md §18.19).
+#[derive(Clone, Copy, Debug)]
+pub struct PartialArgsRefs {
+    /// The partial specialization they name.
+    pub partial: DeclId,
+    /// The first entry.
+    pub lo: u32,
+    /// The end of the run.
+    pub hi: u32,
+}
+
 /// A declarator: a name plus the operators applied to it.
 #[derive(Clone, Debug)]
 #[allow(clippy::struct_excessive_bools, reason = "independent parser facts")]
@@ -852,9 +867,9 @@ pub struct Declarator {
     /// names a member of a class that depends on a template parameter
     /// (`friend int O<T>::I::m(T);`).
     pub dependent_friend_class: bool,
-    /// Written-reference run of the class partial's template arguments in
-    /// a qualified member declarator-id (§18.19). Recorded with keys on.
-    pub partial_args_refs: Option<(u32, u32)>,
+    /// The class partial specializations that it names (§18.19). Recorded
+    /// with keys on.
+    pub partial_args_refs: Vec<PartialArgsRefs>,
     /// That nested-name-specifier begins with the global `::`
     /// (`A (::N::x);`): clang's walk of its prefixes for a `Global`
     /// specifier.
@@ -1086,6 +1101,9 @@ pub struct Declarator {
     /// point (clang's `AutoTypeLoc`); invalid when there is none. Set by
     /// the parser.
     pub trailing_constraint: Loc,
+    /// The written references of that type-constraint, `[lo, hi)`
+    /// (substitution keys on only; spec/ast.md §18.14, WP-5645).
+    pub trailing_constraint_refs: Option<(u32, u32)>,
     /// What the declarator declares, beyond `ctx`, where that decides
     /// whether a placeholder for a deduced class type may appear
     /// ([dcl.type.class.deduct]/2; clang's finer `DeclaratorContext`s).
@@ -1231,7 +1249,7 @@ impl Declarator {
             qualifier: None,
             qualifier_nns: None,
             dependent_friend_class: false,
-            partial_args_refs: None,
+            partial_args_refs: Vec::new(),
             chunks: Vec::new(),
             returned_type_refs: Vec::new(),
             declarator_type_refs: Vec::new(),
@@ -1306,6 +1324,7 @@ impl Declarator {
             typedef: false,
             typed: false,
             trailing_constraint: Loc::INVALID,
+            trailing_constraint_refs: None,
         }
     }
 
