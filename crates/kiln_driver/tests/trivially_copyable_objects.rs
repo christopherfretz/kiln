@@ -11,6 +11,12 @@
 //! Two units are built by two compilers or for two standards, each makes,
 //! copies and calls function objects that the other made, in both link
 //! orders. The parts with another compiler skip where it is not installed.
+//!
+//! The last test passes a class that can be neither copied nor moved by
+//! value from one unit to the other. All its copy and move constructors are
+//! deleted, so it is non-trivial for the purposes of calls (Itanium C++ ABI
+//! 3.1.2) and passed by pointer, whether the member that deletes them is in
+//! an anonymous struct or in a named one.
 #![forbid(unsafe_code)]
 
 mod scratch;
@@ -155,4 +161,60 @@ fn with_gxx() {
         return;
     }
     pair("tc-objects-gxx", (&k, &["-std=c++20"]), (g, &["-std=c++20"]), &[]);
+}
+
+const VALUE_HEADER: &str = r#"
+extern "C" int printf(const char *, ...);
+struct T { int i; T(int i) : i(i) {} T(T &) = delete; };
+struct Anon { struct { T m; }; };
+struct Named { struct { T m; } n; };
+int take_a(int, Anon, int, Named, int); int take_b(int, Anon, int, Named, int);
+Anon anon_a(int); Anon anon_b(int); Named named_a(int); Named named_b(int);
+int call_a(); int call_b();
+"#;
+
+/// Builds unit `a` with `a`, unit `b` and the main program with `b`. Each
+/// unit passes the results of the other's functions to the other.
+fn by_value(name: &str, a: (&Path, &[&str]), b: (&Path, &[&str])) {
+    let d = scratch::scratch(name);
+    std::fs::write(d.join("v.h"), VALUE_HEADER).unwrap();
+    for (u, o) in [("a", "b"), ("b", "a")] {
+        let text = format!(
+            "#include \"v.h\"\n\
+             int take_{u}(int p, Anon x, int q, Named y, int r) {{\n\
+             return p + 10 * x.m.i + 100 * q + 1000 * y.n.m.i + 10000 * r; }}\n\
+             Anon anon_{u}(int i) {{ return Anon{{{{T(i)}}}}; }}\n\
+             Named named_{u}(int i) {{ return Named{{{{T(i)}}}}; }}\n\
+             int call_{u}() {{ return take_{o}(1, anon_{o}(2), 3, named_{o}(4), 5); }}\n"
+        );
+        std::fs::write(d.join(format!("{u}.cpp")), text).unwrap();
+    }
+    let main = "#include \"v.h\"\nint main() { printf(\"%d %d\\n\", call_a(), call_b()); }\n";
+    std::fs::write(d.join("m.cpp"), main).unwrap();
+    for opt in ["-O0", "-O2"] {
+        for (unit, (prog, args)) in [("a", a), ("b", b), ("m", b)] {
+            let (src, obj) = (format!("{unit}.cpp"), format!("{unit}.o"));
+            let mut all = vec!["-c", opt, src.as_str(), "-o", obj.as_str()];
+            all.extend(args);
+            run(&d, prog, &all);
+        }
+        run(&d, b.0, &["m.o", "a.o", "b.o", "-o", "x"]);
+        assert_eq!(run(&d, &d.join("x"), &[]), "54321 54321\n", "{name} {opt}");
+    }
+}
+
+/// A class that cannot be copied or moved, by value between kiln and clang.
+#[test]
+fn uncopyable_by_value() {
+    let k = kilnpp();
+    by_value("tc-objects-value", (&k, &["-std=c++20"]), (&k, &["-std=c++23"]));
+    for (clang, level) in [("clang++-22", "-fclang-compat=22"), ("clang++-19", "-fclang-compat=19")]
+    {
+        if !have(clang) {
+            eprintln!("skipped: no {clang}");
+            continue;
+        }
+        let name = format!("tc-objects-value-{clang}");
+        by_value(&name, (&k, &["-std=c++20", level]), (Path::new(clang), &["-std=c++20"]));
+    }
 }
