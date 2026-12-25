@@ -5184,13 +5184,11 @@ impl Compiler<'_> {
             ExprKind::DeclRefExpr | ExprKind::MemberExpr => {
                 let d = ast.exprs.decl(op);
                 // The alignment of the declaration a using-declaration
-                // named (the first of several, each naming the one before),
-                // not one a later redeclaration adds: clang never counts
-                // that one, GCC not in every context (WP-5941,
+                // named, not one a later redeclaration adds: clang never
+                // counts that one, GCC not in every context (WP-5941,
                 // docs/status/deviations.md).
                 let found = ast.exprs.decl_ref_extra(op).and_then(|x| x.found_decl);
-                let first = |f| std::iter::successors(Some(f), |&s| ast.shadow_named(s)).last();
-                let named = found.and_then(first).map(|f| ast.strip_shadow(f));
+                let named = found.map(|f| ast.strip_shadow(f));
                 Some(named.filter(|&n| ast.first(n) == ast.first(d)).unwrap_or(d))
             }
             _ => None,

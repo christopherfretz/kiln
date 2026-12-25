@@ -1414,12 +1414,15 @@ and the format-attribute and immediate-invocation checks apply
 using-declaration names an entity, so what a later redeclaration adds is
 seen through it from there on: a default argument, an array bound
 ([dcl.array]/8). An alignment is not: `alignof` of a name found through a
-using-declaration reads the declaration that one named, the first
-using-declaration where one names another's (`trait_operand_decl` in the
-Oven, from `DeclRefExtra::found_decl` and `Ast::shadow_named`), as in
+using-declaration reads the declaration that one named
+(`trait_operand_decl` in the Oven, from `DeclRefExtra::found_decl`), as in
 clang. A `UsingShadow` keeps as its
 target the declaration found at the using-declaration (written once,
-spec/ast.md §4.2), and `Found::found` stays that shadow. For a function,
+spec/ast.md §4.2), and `Found::found` stays that shadow. A
+using-declaration that names another using-declaration takes over that
+one's target, also when it is written after the redeclaration
+(`introduce_shadow`), so that a template sees the same through both. For a
+function,
 member function or variable found through one, `Found::decls` holds what
 `Sema::newest_in_host_scope` gives: outside of templates the entity's
 newest declaration in the scope of the one named, as of the lookup, so
