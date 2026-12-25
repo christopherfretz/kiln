@@ -128,34 +128,6 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// Which of the first `written` parameters of alias template `name` its
-    /// aliased type depends on, seen through the alias templates it names
-    /// itself and through the default arguments of the others. `None`: not
-    /// known.
-    fn alias_used_params(&self, name: TemplateNameId, written: usize) -> Option<Vec<bool>> {
-        let alias = self.ast.first(self.ast.types.template_decl(name)?);
-        let pattern = self.ast.template_info(alias)?.pattern?;
-        let aliased = self.ast.types.canonical(self.ast.decls.typedef(pattern)?.underlying);
-        let params = self.template_params(alias);
-        // `F<U>` with a parameter `F`: the argument for `F` says whether
-        // `U` counts.
-        if params.iter().any(|&p| self.ast.template_parm(p).is_some_and(|i| i.params.is_some())) {
-            return None;
-        }
-        let level = self.ast.template_parm(*params.first()?)?.depth;
-        let names = |used: u64, i: usize| i < 64 && used >> i & 1 != 0;
-        let mut used = self.used_template_params_in_arg(TemplateArg::ty(aliased), level)?;
-        for (i, &p) in params.iter().enumerate().skip(written).rev() {
-            if names(used, i)
-                && let Some(default) = self.template_default(p)
-            {
-                let default = self.ast.types.canonical_arg(default);
-                used |= self.used_template_params_in_arg(default, level)?;
-            }
-        }
-        Some((0..params.len()).map(|i| names(used, i)).collect())
-    }
-
     /// The array and the index of subscript `e`.
     fn subscript_operands(&self, e: ExprId) -> (ExprId, ExprId) {
         let [a, b] = self.ast.exprs.operands(e);
@@ -774,16 +746,15 @@ impl<'a, 's, 'd> Walk<'a, 's, 'd> {
         }
     }
 
-    /// The arguments `l` of alias template `name` that the aliased type
-    /// names (`template <class U> using Id = U`): it does not keep how they
-    /// are written. None where that is not known.
+    /// The arguments `l` of alias template `name` that the type it names
+    /// mentions (`template <class U> using Id = U`): that type does not keep
+    /// how they are written.
     fn alias_args(&mut self, name: TemplateNameId, l: ArgListId) {
         let s = self.sema;
         let args = s.ast.types.args(l);
-        let used = s.alias_used_params(name, args.len()).unwrap_or_default();
+        let used = s.used_alias_args(name, args, 0);
         for (i, &a) in args.iter().enumerate() {
-            // The last parameter can be a pack.
-            if used.get(i.min(used.len().saturating_sub(1))) == Some(&true) {
+            if used.is_none_or(|used| used >> i & 1 != 0) {
                 self.arg(a);
             }
         }

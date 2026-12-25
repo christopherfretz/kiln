@@ -52,6 +52,13 @@ struct Used {
     lambdas: Vec<LambdaId>,
     /// The local classes and enumerations whose declarations were walked.
     locals: Vec<DeclId>,
+    /// In an alias template: what it is given, defaults included.
+    given: Vec<TemplateArg>,
+    /// Its parameter pack, always the last parameter.
+    pack: Option<usize>,
+    /// The arguments for that pack that count alone, by their index in
+    /// `given`.
+    elements: u64,
 }
 
 impl Used {
@@ -84,6 +91,139 @@ impl Sema<'_, '_> {
     pub(crate) fn used_template_params_in_arg(&self, a: TemplateArg, level: u16) -> Option<u64> {
         let mut u = Used { level: Some(u32::from(level)), ..Used::default() };
         self.used_in_arg(a, &mut u, 0).map(|()| u.mask)
+    }
+
+    /// Which of `args`, written for alias template `name`, the type it
+    /// names mentions, one bit per argument; `None` when the walk cannot
+    /// tell. Seen through other alias templates, through the default
+    /// arguments of the parameters that are given none, and through the
+    /// alias template given for a template template parameter
+    /// (`template <template <class> class F, class U> using Tt = F<U>`).
+    pub(crate) fn used_alias_args(
+        &self,
+        name: TemplateNameId,
+        args: &[TemplateArg],
+        depth: u32,
+    ) -> Option<u64> {
+        if depth > MAX_DEPTH || args.len() > 64 {
+            return None;
+        }
+        let types = &self.ast.types;
+        let alias = self.ast.first(types.template_decl(name)?);
+        let pattern = self.ast.template_info(alias)?.pattern?;
+        let aliased = types.canonical(self.ast.decls.typedef(pattern)?.underlying);
+        let params = self.template_params(alias);
+        let level = self.ast.template_parm(*params.first()?)?.depth;
+        let is_pack = |&&p: &&DeclId| self.ast.template_parm(p).is_some_and(|i| i.pack);
+        let mut u = Used {
+            level: Some(u32::from(level)),
+            given: args.to_vec(),
+            pack: params.last().filter(is_pack).map(|_| params.len() - 1),
+            ..Used::default()
+        };
+        for &p in params.iter().skip(args.len()) {
+            let Some(default) = self.template_default(p) else { break };
+            let default = self.given_arg(types.canonical_arg(default), &u);
+            u.given.push(default);
+        }
+        self.used_in_type(aliased, &mut u, depth + 1)?;
+        for i in (args.len()..u.given.len()).rev() {
+            if u.mask >> i & 1 != 0 {
+                self.used_in_arg(u.given[i], &mut u, depth + 1)?;
+            }
+        }
+        let param = |i: usize| u.pack.map_or(i, |p| i.min(p));
+        Some(
+            (0..args.len())
+                .filter(|&i| (u.mask >> param(i) | u.elements >> i) & 1 != 0)
+                .fold(0, |used, i| used | 1 << i),
+        )
+    }
+
+    fn names_alias_template(&self, name: TemplateNameId) -> bool {
+        self.ast
+            .types
+            .template_decl(name)
+            .and_then(|d| self.ast.template_info(self.ast.first(d))?.pattern)
+            .is_some_and(|p| self.ast.decls.typedef(p).is_some())
+    }
+
+    /// Argument `a` inside an alias template: a template template parameter
+    /// is what `u` was given for it.
+    fn given_arg(&self, a: TemplateArg, u: &Used) -> TemplateArg {
+        let ArgView::Template(t) = a.view() else { return a };
+        match self.ast.types.template_name_view(self.ast.types.canonical_template_name(t)) {
+            TemplateName::CanonTemplateTemplateParm { depth, index, .. }
+                if u.level == Some(depth) && u.pack != Some(index as usize) =>
+            {
+                u.given.get(index as usize).copied().unwrap_or(a)
+            }
+            _ => a,
+        }
+    }
+
+    /// Specialization `name<l>`, `name` the alias template `alias` that a
+    /// template template parameter was given: the arguments that it names.
+    fn used_in_given_alias(
+        &self,
+        alias: TemplateNameId,
+        l: ArgListId,
+        u: &mut Used,
+        depth: u32,
+    ) -> Option<()> {
+        let t = &self.ast.types;
+        let mut args = Vec::new();
+        // Of an expansion of the pack: the argument an element is made of.
+        let mut element = Vec::new();
+        for &a in t.args(l) {
+            let pattern = match a.view() {
+                ArgView::Type(q) => match t.view(q.ty()) {
+                    TypeView::PackExpansion { pattern, .. } => Some(TemplateArg::ty(pattern)),
+                    _ => None,
+                },
+                ArgView::Expr { expr, .. } => self.expansion_pattern(expr),
+                ArgView::Profile(p) => t.profile_expr(p).and_then(|e| self.expansion_pattern(e)),
+                ArgView::TemplateExpansion { .. } | ArgView::Pack(_) => return None,
+                _ => None,
+            };
+            match (pattern, u.pack) {
+                (Some(pattern), Some(p)) => {
+                    for i in p..u.given.len() {
+                        args.push(self.given_arg(pattern, u));
+                        element.push(Some(i));
+                    }
+                }
+                _ => {
+                    args.push(self.given_arg(a, u));
+                    element.push(None);
+                }
+            }
+        }
+        let used = self.used_alias_args(alias, &args, depth)?;
+        for (i, (&a, element)) in args.iter().zip(element).enumerate() {
+            if used >> i & 1 == 0 {
+                continue;
+            }
+            let (Some(element), Some(p)) = (element, u.pack) else {
+                self.used_in_arg(a, u, depth)?;
+                continue;
+            };
+            let before = std::mem::take(&mut u.mask);
+            self.used_in_arg(a, u, depth)?;
+            if u.mask >> p & 1 != 0 {
+                u.mask &= !(1 << p);
+                u.elements |= 1 << element;
+            }
+            u.mask |= before;
+        }
+        Some(())
+    }
+
+    /// `e` of the template argument `e...`.
+    fn expansion_pattern(&self, e: ExprId) -> Option<TemplateArg> {
+        let x = &self.ast.exprs;
+        (x.get(e).kind() == ExprKind::PackExpansionExpr)
+            .then(|| TemplateArg::expr(x.operand(e), None))
     }
 
     /// Whether substituting a function body can need dependent lookup.
@@ -579,6 +719,13 @@ impl Sema<'_, '_> {
             TypeView::DependentName { nns, .. } => self.used_in_nns(nns, u, d),
             TypeView::TemplateSpecialization { name, args, .. } => {
                 self.used_in_template_name(name, u, d)?;
+                if let ArgView::Template(given) =
+                    self.given_arg(TemplateArg::template(name), u).view()
+                    && given != name
+                    && self.names_alias_template(given)
+                {
+                    return self.used_in_given_alias(given, args, u, d);
+                }
                 self.used_in_args(args, u, d)
             }
             TypeView::DependentTemplateSpecialization { nns, args, .. } => {
