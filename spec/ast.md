@@ -20412,10 +20412,13 @@ in every attempt (WP-5677). The map is derived from the closures' owners, so
 nothing of it is carried in a snapshot or an image.
 Three rules go with this renaming (WP-6333):
 - **A renamed key certifies nothing.** A key is `diverged` as soon as a
-  substitution closes under it that got its name by the renaming, that is, one
-  whose own arguments name a closure of a repeat. It does not matter which run
-  the key records, in which order they ran, or whether they found the same. So
-  a name whose key carries a certificate belongs to one identity. The program
+  substitution closes under it whose identity (template and arguments) is not
+  the first one made under its name. It does not matter which run the key
+  records or whether they found the same. A closure of a repeat is never the
+  first one with its name, but a type made from it can be: when the program
+  uses `Pair<L2, L1>` and never `Pair<L1, L1>` (both explained below), nothing
+  is renamed, one identity has the name, and its key can carry a certificate.
+  If `Pair<L1, L1>` follows, it is the later one and marks the key. The program
   can tell the attempts apart, which no comparison of what the runs recorded
   shows: with `L1` and `L2` made from one lambda-expression by the first attempt
   and a repeat, `Pair<L2, L1>` gets the name of `Pair<L1, L1>`, a specialization
@@ -20425,15 +20428,42 @@ Three rules go with this renaming (WP-6333):
   equal repeats: their key is still one key, and is now `diverged` too. The key
   of the repeated deduction itself is not renamed when its arguments name no
   such closure; it is compared as in §18.14.12 and stays certified when the
-  attempts agree.
+  attempts agree. The mark misses some names, so a certificate does not
+  prove that its name belongs to one identity: see the known faults below.
 - **One declaration per name.** The first attempt need not have made what a
   repeat names: it can have left a class incomplete, or never have named the
   specialization. So the declaration that stands for the others with its name
   is the first one made: of the specializations with one template and one
-  argument list after the renaming, and of the members at one place of the
-  classes with one name. Without this two keys have one header.
+  argument list after the renaming, and of the members of the classes with one
+  name that are made from one declaration or, where there is none, that are at
+  one place among those of their kind and name. Without this two keys have one
+  header.
 - **The spelling follows the name.** The recorded spelling (§18.14.13) of a key
   that a repeat commits holds the first attempt's arguments.
+Known faults (WP-6754). In these cases a key can be certified although its name
+belongs to two identities, or two keys can have one header:
+- **A partial specialization that does not match.** A match that fails in the
+  deduction itself, or later without a lookup or another substitution to
+  record, has no key. With `template <class X> constexpr int V<X, X>`, the match
+  of `V<L2, L1>` fails in the deduction and marks nothing: the key of
+  `V<L1, L1>`, which has the same name and matches, stays certified in either
+  order. The same holds for class templates. With `V<X, __remove_cv(X)>`, whose
+  match fails later, it depends on the order: the key is certified when the
+  failed match ran first, and `diverged` when it ran second.
+- **Deep names.** The renaming follows 64 steps, which is about 20 class
+  templates inside each other, and leaves what is deeper as it is. The answer
+  is kept, so a shallow name inside a deep one is wrong from then on too.
+- **Local classes.** A class in the body of a function that is a member of a
+  class made from the closure, or a specialization over it, is not renamed, but
+  prints with the same name.
+- **Member closures found by their place.** In two classes from different
+  partial specializations, or where two member variable templates made their
+  closures in another order, the place can be that of another member's closure, or of
+  none.
+In the last three, two keys can have one header with a certificate on each. Then
+the check of the headers, which the dump and the verifier run, stops a valid
+program ("distinct substitution keys share the header"). With the keys alone it
+compiles.
 Two limits. A key over a class template that has an explicit specialization
 for a repeat's closure (`template <> struct Tr<L2>`) is uncertified for another
 reason, also where no repeat shares it: the explicit specialization is an
@@ -24028,7 +24058,9 @@ is not `diverged` name every candidate some run of the key had. This is the
 one change a repeat makes to a committed row. A repeat whose associated set
 differs is compared as before, and its candidates are not added. Two runs
 over the closures of two attempts can differ so; their key is `diverged`
-(§18.14.1, WP-6333).
+(§18.14.1, WP-6333). The known faults listed in §18.14.1 are the exception to
+both sentences: there a certified key can lack a candidate that another run
+under its name had (WP-6754).
 
 When a replayed written-lookup memo carries a miss covered by the committed
 `Failed` `Alias` key matching the exact `(template, canonical args)`
@@ -24096,13 +24128,14 @@ written argument it checked. A pass at the identity its own attempt
 ended at is left to that attempt's repeat comparison. The attempts of a
 template whose signature holds a closure follow the same rule: one that
 differs from the first (a class completed in between) marks the shared key
-of §18.14.1 `diverged` (WP-5613). `diverged` also stands for a key that a
-substitution shares only because its closure was renamed, whether or not the
-two agree (§18.14.1, WP-6333): the repeat's keys over its own closures are
-always marked. The key of the attempt itself, whose arguments name no closure
-of a repeat, is compared, and an equal repeat leaves it certified; it can
-still mark it when a row or the root names a specialization over the repeat's
-own closure (WP-6011). With every
+of §18.14.1 `diverged` (WP-5613). A key is also marked `diverged` when a
+substitution closes under it whose identity is not the first one made under its
+name, whether or not the runs agree (§18.14.1, WP-6333; the names it misses are
+listed there, WP-6754). A key of the repeat over its own closures is not marked
+when that identity is the first one with the name. The key of the attempt
+itself, whose arguments name no closure of a repeat, is compared, and an equal
+repeat leaves it certified; it can still mark it when a row or the root names a
+specialization over the repeat's own closure (WP-6011). With every
 argument explicit under `-fclang-compat` 22 and later, the
 explicit-argument pass shares its identity with the associated
 constraint check that follows, so only that check records it. A

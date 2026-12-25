@@ -1,7 +1,8 @@
 //! WP-6333: a substitution key (spec/ast.md §18.14.1) names the closures of
 //! the first attempt, also when a repeat of a failed function template
 //! deduction made it. The program can tell the attempts apart, so a key that
-//! a repeat shares with the first attempt certifies nothing.
+//! a repeat shares with the first attempt certifies nothing. The names that
+//! this misses are listed in §18.14.1 (WP-6754); no program here has one.
 //!
 //! - Every program of two grids (what the two identities differ in, the kind
 //!   of the key that hides the difference, the order of the two) compiles
@@ -12,6 +13,9 @@
 //!   attempts; in the second each names one, and a constraint compares it
 //!   with the other.
 //! - With three attempts, a member of the classes they made has one name.
+//! - One program for each condition of the renaming that the grids do not
+//!   need: a member template, a pack, an unnamed member, a name, a call
+//!   operator's constraint, an alias beside a closure.
 //! - The same keys come from text, from a PCH and from a module, with the
 //!   repeat before and after the restore.
 #![forbid(unsafe_code)]
@@ -23,6 +27,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use kiln_ast::written_refs::SubstKind;
+use kiln_driver::front_end::{FrontEndOptions, run_front_end};
 use scratch::scratch;
 
 struct Out {
@@ -619,6 +625,176 @@ fn members_of_classes_with_one_name_have_one_name() {
             vec![format!("{id}: exit {}, {keys:?}\n{}", out.code, out.stderr)]
         }
     });
+}
+
+/// `B0` and `B2` bring their own friend, so a call of `dc` tells which of
+/// them its argument is made from.
+const FRIENDS: &str = "struct B0 { friend char (&dc(B0))[1]; };
+struct B2 { friend char (&dc(B2))[2]; };
+template <int N> struct Num { static constexpr int v = N; };
+";
+
+/// `ATTEMPTS` without its own keys: `types` before the attempts, `decls`,
+/// which can name `L<1>` and `L<2>`, and `uses` after them.
+fn after_attempts(types: &str, decls: &str, uses: &str) -> String {
+    ATTEMPTS
+        .replace("@TYPES@", &format!("{FRIENDS}{types}"))
+        .replace("@FIRST@", "")
+        .replace("@SPECIAL@", decls)
+        .replace("@KIND@", "")
+        .replace("@NEXT@", "")
+        .replace("@HELD@", "T")
+        .replace("@USES@", uses)
+}
+
+/// The key lines of the dump of `text` whose text has `part`, which must
+/// compile with keys and the dump.
+fn keys_with(dir: &Path, level: &str, text: &str, part: &str) -> Vec<String> {
+    let file = format!("t{level}.cpp");
+    std::fs::write(dir.join(&file), text).unwrap();
+    let out = kiln(dir, level, &[&KEYS[..], &[&file]].concat());
+    assert_eq!(out.code, 0, "{level}: {}", out.stderr);
+    let keys = out.stdout.lines().filter(|l| l.starts_with("keys  key=") && l.contains(" cert="));
+    keys.filter(|l| l.contains(part)).map(str::to_owned).collect()
+}
+
+/// Checks that `text` has one key of the alias `M`, that it is `diverged`,
+/// and that `name` is in it.
+fn one_uncertified_key(what: &str, text: &str, name: &str) {
+    let dir = scratch(&format!("attempt-names-{what}"));
+    for level in LEVELS {
+        let keys = keys_with(&dir, level, text, "key=alias:M@");
+        let good = matches!(&keys[..], [k] if k.contains(" diverged cert=0") && k.contains(name));
+        assert!(good, "{level}: {keys:#?}");
+    }
+}
+
+/// A member template of `Pair<L2, L1>` and that of `Pair<L1, L1>` are two
+/// templates with one name, so the specializations of both are looked through
+/// for the first one made.
+#[test]
+fn specializations_of_member_templates_with_one_name_have_one_name() {
+    let text = after_attempts(
+        "template <class X, class Y> struct Pair { template <class T> struct In : B2 {}; };
+         template <class X> struct Pair<X, X> { template <class T> struct In : B0 {}; };",
+        "template <class T> using M = Num<sizeof(dc(T{}))>;",
+        "typename Pair<L<1>, L<1>>::template In<int> made;
+         static_assert(M<typename Pair<L<2>, L<1>>::template In<int>>::v == 2);
+         static_assert(M<typename Pair<L<1>, L<1>>::template In<int>>::v == 1);",
+    );
+    one_uncertified_key("member-template", &text, "::In<int>");
+}
+
+/// The recorded spelling has the first attempt's closure inside a pack too:
+/// the table's check compares it with the key's arguments and stops the
+/// program if they differ. `Al` is an alias, so the spelling is not the
+/// canonical list.
+#[test]
+fn a_spelling_with_a_pack_names_the_first_attempts_closure() {
+    let text = after_attempts(
+        "",
+        "using Al = B2;
+         template <class... T> using M = Num<sizeof(dc(T{}...))>;",
+        "static_assert(M<Al, L<2>>::v == 1);
+         static_assert(M<Al, L<1>>::v == 1);",
+    );
+    one_uncertified_key("pack", &text, "");
+}
+
+/// The nameless members of two classes from one template are matched by the
+/// declaration they are made from, not by their place: `Tr<L1>` makes the
+/// closure of `q` before the struct of `a`, `Tr<L2>` after it.
+#[test]
+fn an_unnamed_member_is_matched_by_its_declaration() {
+    let text = after_attempts(
+        "template <class X> struct Bs { friend char (&dc(Bs))[1]; };
+         template <class P, class X> struct Early { static constexpr int v = 1; };
+         template <class X> struct Tr {
+           static constexpr int q = [] { return 1; }();
+           char s[Early<Tr, X>::v];
+           struct : Bs<X> {} a;
+         };",
+        "template <class P> struct Early<P, L<1>> { static constexpr int v = P::q; };
+         template <class T> using M = Num<sizeof(dc(T{}))>;",
+        "static_assert(M<decltype(Tr<L<2>>::a)>::v == 1);
+         static_assert(M<decltype(Tr<L<1>>::a)>::v == 1);",
+    );
+    one_uncertified_key("unnamed-member", &text, "(unnamed struct");
+}
+
+/// Members of classes from different partial specializations are matched
+/// among those of one name: `In` does not get the name of `Other`, which is at
+/// its place.
+#[test]
+fn a_member_does_not_take_the_name_of_another() {
+    let text = after_attempts(
+        "template <class X, class Y> struct Pair { template <class T> struct In : B2 {}; };
+         template <class X> struct Pair<X, X> {
+           template <class T> struct Other {};
+           template <class T> struct In : B0 {};
+         };",
+        "template <class T> using M = Num<sizeof(dc(T{}))>;",
+        "typename Pair<L<1>, L<1>>::template Other<int> made;
+         static_assert(M<typename Pair<L<2>, L<1>>::template In<int>>::v == 2);
+         static_assert(M<typename Pair<L<1>, L<1>>::template In<int>>::v == 1);",
+    );
+    one_uncertified_key("member-name", &text, "::In<int>");
+}
+
+/// A constraint of the closure's own call operator has the arguments `<int>`
+/// in both attempts. Only its template is renamed, which marks the key too.
+#[test]
+fn a_constraint_of_a_repeats_call_operator_is_diverged() {
+    let dir = scratch("attempt-names-call-operator");
+    let first = "static_assert(L<1>{}(0) == 3);";
+    let both = format!("static_assert(L<2>{{}}(0) == 3);\n{first}");
+    for level in LEVELS {
+        for (uses, diverged) in [(first, false), (&both, true)] {
+            let text = after_attempts("template <class T> concept M = sizeof(T) == 4;", "", uses)
+                .replace("[] { return 0; }", "[](auto x) requires M<decltype(x)> { return 3; }");
+            let keys = keys_with(&dir, level, &text, "::operator()@");
+            let good = matches!(&keys[..], [k] if k.starts_with("keys  key=sat:")
+                && k.contains(" diverged ") == diverged);
+            assert!(good, "{level} {uses}: {keys:#?}");
+        }
+    }
+}
+
+/// An argument beside the renamed one keeps the form the repeat wrote
+/// (§18.14.13): the alias `Al`, not `B2`. The dump does not print spellings.
+#[test]
+fn an_argument_beside_a_renamed_one_keeps_its_sugar() {
+    let dir = scratch("attempt-names-sugar");
+    let text = after_attempts(
+        "",
+        "using Al = B2;
+         template <class T, class U> using M = Num<sizeof(dc(T{}, U{}))>;",
+        "static_assert(M<Al, L<2>>::v == 1);",
+    );
+    let file = dir.join("t.cpp");
+    std::fs::write(&file, text).unwrap();
+    for level in LEVELS {
+        let target = "--target=x86_64-unknown-linux-gnu";
+        let args = ["-std=c++20", target, level, "-fsyntax-only", file.to_str().unwrap()];
+        let mut opts = FrontEndOptions::default();
+        opts.written_refs = true;
+        opts.written_ref_keys = true;
+        let mut first = Vec::new();
+        let report = run_front_end("kiln++", &args.map(str::to_owned), opts, |fe| {
+            let (ast, refs) = (&*fe.ast, &fe.ast.written_refs);
+            for (id, _) in refs.subst_keys().filter(|(_, k)| k.kind == SubstKind::Alias) {
+                let Some(s) = refs.subst_spelling(id) else { continue };
+                if let [a, _] = *ast.types.args(s.args) {
+                    let mut name = String::new();
+                    kiln_ast::types::write_template_arg(&ast.types, ast, a, &mut name);
+                    first.push((name, refs.subst_diverged(id)));
+                }
+            }
+        })
+        .unwrap();
+        assert_eq!(report.errors, 0, "{level}: {report:?}");
+        assert_eq!(first, [("Al".to_owned(), true)], "{level}");
+    }
 }
 
 /// The key lines of a dump, without the marks that a PCH does not carry.

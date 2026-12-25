@@ -19590,12 +19590,15 @@ impl Sema<'_, '_> {
         (previous.outcome == SubstOutcome::Failed).then_some(existing)
     }
 
-    /// Marks the key of settled scope `s` diverged when `s` got its name
-    /// from another attempt (§18.14.1, WP-6333). The program can tell the
-    /// attempts apart, by naming both closures in one type or by comparing a
-    /// type with one of them, and the key records one run only. So a key
-    /// without the mark has a name that belongs to one identity. Called
-    /// when the scope finds its key on record, and again when it commits it.
+    /// Marks the key of settled scope `s` diverged when the identity `s`
+    /// opened with is not the first one made under its name (§18.14.1,
+    /// WP-6333). The program can tell the attempts apart, by naming both
+    /// closures in one type or by comparing a type with one of them, and the
+    /// key records one run only. Called when the scope finds its key on
+    /// record, and again when it commits it. A key without the mark can still
+    /// have a name of two identities: a partial match that fails can close no
+    /// scope, or find no key to mark, and `first_attempt_decl` does not follow
+    /// every name (WP-6754).
     fn mark_renamed_key(&mut self, s: &KeyScope) {
         if s.renamed
             && let Some(k) = self.ast.written_refs.subst_key_of(s.kind, s.template, s.args, s.extra)
