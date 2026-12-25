@@ -361,6 +361,10 @@ template <class T> struct G { G(T); }; };`), named without `typename`:
   member access. clang and GCC reject it. In the signature of an overload they
   drop that overload; kiln keeps it and can call another function than they
   do, without a message. The class and its value are right.
+- Inside `M` itself, `static inline M<decltype(n)>::G r = x;` with its own
+  `static constexpr int n = 1;` is accepted (WP-6723), and so is
+  `M<decltype(m)>::G(x)` in the signature of a member. clang and GCC reject
+  both, because that class is not complete there.
 
 Diagnostic wording follows clang's but is not always identical, and some
 warnings clang has are missing. Wording is not covered by
