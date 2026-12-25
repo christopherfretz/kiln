@@ -5877,6 +5877,12 @@ impl Substituter<'_, '_, '_> {
         {
             return Ok(Some(Initializer::List(self.init_list(peeled)?)));
         }
+        // A reference bound to a temporary that a list initialized
+        // (`const long &r = {i};`, `const A &r{i, 2};`): the reference is
+        // initialized from the list again ([dcl.init.list]/3.10).
+        if pk == ExprKind::InitListExpr && self.materialized(init) {
+            return Ok(Some(Initializer::List(self.init_list(peeled)?)));
+        }
         // A list whose elements bind temporaries is under its
         // full-expression (`T a[] = {{1}}` with `T(const int&)`).
         let init = match self.sema.ast.exprs.get(init).kind() {
@@ -5934,6 +5940,16 @@ impl Substituter<'_, '_, '_> {
                 }
             }
         }))
+    }
+
+    /// Whether initializer `init` is a materialized temporary, under its
+    /// full-expression or not.
+    fn materialized(&self, mut init: ExprId) -> bool {
+        let ex = &self.sema.ast.exprs;
+        if ex.get(init).kind() == ExprKind::ExprWithCleanups {
+            init = ex.operand(init);
+        }
+        ex.get(init).kind() == ExprKind::MaterializeTemporaryExpr
     }
 
     /// `src`, or `peeled` (its written operand) when `src` is a temporary

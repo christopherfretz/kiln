@@ -18,3 +18,4 @@ template <class P> struct S {
   int member() { C lv(2); const C &r{{lv}}; lv.v = 9; return r.v; }
   auto lambda() { return [](auto) { C lv(2); const C &r = {{lv}}; lv.v = 9; return r.v * 10 + pick({lv}); }; }
 };
+template <class P> int temporary() { int i = 1; const long &r = {i}; i = 9; return int(r); }

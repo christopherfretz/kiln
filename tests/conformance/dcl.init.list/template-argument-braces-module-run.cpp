@@ -4,10 +4,10 @@
 //@ expect: run
 //@ std: c++20
 //@ module: template_argument_braces=Inputs/template_argument_braces.cppm
-//@ stdout: 2 1 1 2 21
+//@ stdout: 2 1 1 2 21 1
 import template_argument_braces;
 extern "C" int printf(const char *, ...);
 int main() {
-  printf("%d %d %d %d %d\n", copied<int>(), called<int>(), built<int>(), S<int>().member(),
-         S<int>().lambda()(0));
+  printf("%d %d %d %d %d %d\n", copied<int>(), called<int>(), built<int>(), S<int>().member(),
+         S<int>().lambda()(0), temporary<int>());
 }
