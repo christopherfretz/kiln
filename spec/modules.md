@@ -367,9 +367,13 @@ importer's ADL: clang 22 reads "in the interface of M" as "exported", and
 kiln follows it (`module.interface/visibility.cpp`). Inside an
 instantiation every reachable declaration is visible (the instantiation
 context, [module.context]), except to ADL a TU-local (internal-linkage)
-declaration of another named-module unit, which naming would make
+declaration of a named-module unit other than that of the point of
+instantiation (`Sema::module_poi_unit`), which naming would make
 ill-formed ([basic.link]/14) and which clang 22 does not find (`g(t)` in
-the /5 example's `apply`; kiln_driver `module_adl_example`).
+the /5 example's `apply`; kiln_driver `module_adl_example`). An importer
+that makes an instantiation of the module's unit again finds the unit's own
+such functions (`module.interface/static-function-in-instantiation-run.cpp`;
+kiln_driver `instantiations_of_an_import_find_its_static_functions`).
 
 **Missing imports.** When a lookup finds nothing visible, it is redone
 ignoring visibility (`Sema::module_hidden_lookup`) at the sites that would
