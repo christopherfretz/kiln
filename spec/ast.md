@@ -29841,8 +29841,11 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
     depends on what its making computed (`Kept`). That holds for the
     signature and the *explicit-specifier* of a function template's
     specialization, a failed one too (`mark_by_kept_formation`), and for a
-    satisfaction check (`mark_by_kept_satisfaction`). One that a precompiled
-    header made has no record and counts as made at the header's end. What was visited
+    satisfaction check (`mark_by_kept_satisfaction`). The
+    choice between the partial specializations of a template is part of the
+    specialization it is made for (`mark_by_partial_choice`). An answer that a
+    precompiled header made has no record and counts as made at the header's
+    end. What was visited
     for one constant is not visited again for one evaluated before it, so
     the whole walk has one budget.
     A variable's initializer is not recorded: what uses it names the

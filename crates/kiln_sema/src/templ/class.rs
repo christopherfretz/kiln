@@ -1915,7 +1915,9 @@ impl Sema<'_, '_> {
         poi: Loc,
     ) -> Result<Option<super::order::PartialMatch>, ()> {
         self.inst.selecting.push(spec);
+        self.enter_choice();
         let matched = self.match_partial_specs(tmpl, spec, poi);
+        self.leave_choice(spec);
         self.inst.selecting.pop();
         matched
     }

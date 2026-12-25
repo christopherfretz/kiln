@@ -67,8 +67,9 @@ struct Made {
     inner: Vec<u32>,
 }
 
-/// What an answer that is kept depends on: that of a satisfaction check, or
-/// the signature of a function template's specialization.
+/// What an answer that is kept depends on: that of a satisfaction check, the
+/// signature of a function template's specialization, or the choice of a
+/// partial specialization.
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 struct Kept {
     /// The latest declaration found by argument-dependent lookup (0 for
@@ -548,6 +549,23 @@ impl Sema<'_, '_> {
             && on != Kept::default()
         {
             self.vis_namespaces.needs.formed.entry(spec).or_default().push(on);
+        }
+    }
+
+    /// The choice between the partial specializations of a template starts,
+    /// until [`Self::leave_choice`].
+    pub(crate) fn enter_choice(&mut self) {
+        self.start_making();
+    }
+
+    /// The choice for specialization `spec` ends: it is part of its
+    /// instantiation.
+    pub(crate) fn leave_choice(&mut self, spec: DeclId) {
+        if let Some(on) = self.end_making()
+            && let Some(i) = on.made.checked_sub(1)
+        {
+            let first = self.ast.first(spec);
+            self.vis_namespaces.needs.made_for.entry(first).or_default().push(i);
         }
     }
 
