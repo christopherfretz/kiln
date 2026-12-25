@@ -2859,19 +2859,24 @@ impl<'a> AstBuilder<'a> {
     /// `bool` (0 or 1; or `size_t`, `__builtin_structured_binding_size`)
     /// prvalue whose `value` sema computed from the unevaluated
     /// type operands `args`. Value-dependent if any operand is dependent
-    /// ([temp.dep.constexpr]/3); `rparen` is the closing `)`.
+    /// ([temp.dep.constexpr]/3), or if sema has no `value` yet and leaves
+    /// the trait to the instantiation (WP-5832); `rparen` is the closing
+    /// `)`.
     #[allow(clippy::too_many_arguments, reason = "one per field of the node")]
     pub fn type_trait_expr(
         &mut self,
         trait_: TypeTrait,
         args: &[QualType],
         rhs_loc: Option<Loc>,
-        value: u32,
+        value: Option<u32>,
         ty: QualType,
         loc: Loc,
         rparen: Loc,
     ) -> ExprId {
         let mut deps = self.type_deps(ty);
+        if value.is_none() {
+            deps |= ExprDeps::VALUE_INST;
+        }
         for &a in args {
             let d = self.type_deps(a);
             deps |= d.without(ExprDeps::TYPE);
@@ -2888,7 +2893,7 @@ impl<'a> AstBuilder<'a> {
             ty,
             loc,
             list.raw(),
-            value,
+            value.unwrap_or(0),
         );
         self.ast.exprs.cold.end_loc.insert(e, rparen).expect(FRESH_EXPR);
         if let Some(l) = rhs_loc {

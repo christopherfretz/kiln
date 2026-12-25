@@ -8,14 +8,26 @@ use kiln_lex::{Punct, TokKind};
 use crate::keywords::Kw;
 use crate::parser::{PExpr, Parser, is_template_class};
 use crate::tentative::TypeIdContext;
+use kiln_ast::written_refs::{RefQualifier, RefRole};
 use kiln_ast::{ExprId, QualType};
 use kiln_diag::DiagId;
 use kiln_sema::DeclSite;
+use kiln_sema::ReflectName;
+use kiln_sema::decl::NameClass;
+use kiln_sema::performer::{TypeHead, TypeHeadRow};
 use kiln_sema::templ::actions::TemplateIdRef;
 use kiln_sema::using::Qualifier;
 use kiln_source::Loc;
 
 impl Parser<'_, '_> {
+    /// Marks the entry of the type-specifier `head` names as the name of a
+    /// `^^` operand (spec/ast.md §18.4.1).
+    fn mark_reflect_type_name(&mut self, head: Option<TypeHead>) {
+        if let Some(TypeHeadRow::Written(id)) = head.map(|h| h.row) {
+            self.s.mark_reflect_operand(Some(id));
+        }
+    }
+
     /// `^^ ::` / `^^ type-id` / `^^ reflection-name` / `^^ id-expression`
     /// ([expr.reflect]/1), at `^^`. A type-id wins when the operand can be
     /// one ([expr.reflect]/6); a template-name not followed by `<` names
@@ -24,12 +36,7 @@ impl Parser<'_, '_> {
     pub(crate) fn parse_reflect_expr(&mut self) -> PExpr {
         self.s.ast.written_refs.note_instantiation_gap();
         let loc = self.bump().span.lo;
-        // `^^::` ([expr.reflect]/4): nothing that continues a qualified
-        // name follows the `::`.
-        if self.at(Punct::ColonColon)
-            && !matches!(self.tok_at(self.pos() + 1).kind, TokKind::Identifier(_))
-            && !matches!(Self::punct_of(self.tok_at(self.pos() + 1)), Some(Punct::Tilde))
-        {
+        if self.at_reflect_global() {
             self.bump();
             let end = self.prev_end();
             return Some(self.s.act_on_reflect_global(loc, end));
@@ -42,7 +49,8 @@ impl Parser<'_, '_> {
             && !self.reflect_computed_scope_special_name()
             && self.is_cxx_type_id_at(self.pos(), TypeIdContext::InTrailingReturnType).0
         {
-            let ty = self.parse_type_id_into(None, DeclSite::Reflect)?;
+            let (ty, head) = self.parse_type_id_into_headed(None, DeclSite::Reflect)?;
+            self.mark_reflect_type_name(head);
             let end = self.prev_end();
             return Some(self.s.act_on_reflect_type(ty, loc, end));
         }
@@ -52,19 +60,29 @@ impl Parser<'_, '_> {
         // `^^nns template m` ([expr.reflect]/1-2: m shall denote a
         // template) after any qualifier.
         let dependent = qual.filter(|q| self.s.is_dependent_ctx(q.ctx));
+        // The operand's written-reference entry (spec/ast.md §18.4.1).
+        let link = if qual.is_some() { self.nns_link } else { RefQualifier::NONE };
         let template_kw = if qual.is_some() { self.eat_kw(Kw::Template) } else { None };
         let Some(name) = self.ident() else {
-            return self.parse_reflect_special_name(loc, operand, qual, dependent, template_kw);
+            return self.parse_reflect_special_name(
+                loc,
+                operand,
+                (qual, link),
+                dependent,
+                template_kw,
+            );
         };
         let name_loc = self.bump().span.lo;
+        let written = self.reflect_name(name_loc, link);
         if let (Some(q), Some(_), None) = (qual, template_kw, dependent)
             && !self.s.names_template(name, Some(q.ctx))
         {
-            return Some(self.s.reflect_template_kw_non_template(name, name_loc, loc));
+            return Some(self.s.reflect_template_kw_non_template(q, name, written, name_loc, loc));
         }
         // `^^S::S` names the constructors ([class.qual]/2): an overload
         // set, never the injected-class-name.
         if ahead == Some(ReflectAhead::Constructor) {
+            self.s.note_written_reflect_unresolved(written);
             return Some(self.s.reflect_overload_set(name_loc, loc));
         }
         if let Some(q) = dependent {
@@ -76,6 +94,7 @@ impl Parser<'_, '_> {
                 name,
                 targs,
                 template_kw,
+                written,
                 name_loc,
                 loc,
                 end,
@@ -88,8 +107,8 @@ impl Parser<'_, '_> {
                     self.s.capture_template_id_from_class(class, qual.map(|q| q.ctx), template_kw);
                 let (res, attempts, angles) =
                     self.parse_template_id_rest_with_angles(class, name, name_loc);
-                if let Some(angles) = angles {
-                    let _ = self.record_template_id(
+                let tid = angles.and_then(|angles| {
+                    self.record_template_id(
                         cap,
                         Some(kiln_ast::names::DeclName::ident(name)),
                         self.token_span_at(name_loc),
@@ -97,8 +116,8 @@ impl Parser<'_, '_> {
                         kiln_ast::written_refs::TemplateIdContext::Reflection,
                         qual.is_some(),
                         false,
-                    );
-                }
+                    )
+                });
                 if !attempts.is_empty() {
                     match res {
                         Ok(TemplateIdRef::Value(e)) => self.s.stash_expr_attempts(e, attempts),
@@ -106,29 +125,69 @@ impl Parser<'_, '_> {
                     }
                 }
                 let mut r = res.ok()?;
-                // The whole overload set the name finds, not just the
-                // template classification picked ([over.over]/3).
-                if let TemplateIdRef::Overload(e) = r {
-                    let e = self.s.widen_function_template_id(e, name, qual.map(|q| q.ctx));
-                    if let Some(q) = qual {
-                        self.s.set_template_id_begin(e, operand, name_loc);
-                        self.s.set_template_id_qualifier(e, q.nns);
-                    }
-                    r = TemplateIdRef::Overload(e);
-                } else if let (TemplateIdRef::Value(e), Some(q)) = (r, qual) {
-                    // A variable template-id keeps its qualifier as an
-                    // expression's does: `^^ns::v<T>` and `^^v<T>` are
-                    // different dependent operands, in the signature's
-                    // profile and its mangling (WP-1250).
+                let at = qual.map(|q| q.ctx);
+                if let TemplateIdRef::Overload(e) = &mut r {
+                    // The whole overload set the name finds, not just the
+                    // template classification picked ([over.over]/3).
+                    *e = self.s.widen_function_template_id(*e, name, at);
+                } else if let (TemplateIdRef::Value(e), NameClass::VarTemplate(d)) = (r, class) {
+                    self.s.note_var_template_id_shadow(e, name, at, d);
+                }
+                if let (TemplateIdRef::Overload(e) | TemplateIdRef::Value(e), Some(q)) = (r, qual) {
+                    // As an expression keeps its qualifier: `^^ns::v<T>` and
+                    // `^^v<T>` are different dependent operands, in the
+                    // signature's profile and its mangling (WP-1250).
                     self.s.set_template_id_begin(e, operand, name_loc);
                     self.s.set_template_id_qualifier(e, q.nns);
                 }
+                self.note_reflect_template_id(r, written, tid, name_loc);
                 let end = self.prev_end();
                 return Some(self.s.act_on_reflect_template_id(r, name_loc, loc, end));
             }
         }
         let end = self.prev_end();
-        Some(self.s.act_on_reflect_name(qual, name, name_loc, loc, end))
+        Some(self.s.act_on_reflect_name(qual, name, written, name_loc, loc, end))
+    }
+
+    /// Whether `^^::` ([expr.reflect]/4) is here, after the `^^`: nothing
+    /// that continues a qualified name follows the `::`.
+    fn at_reflect_global(&self) -> bool {
+        self.at(Punct::ColonColon)
+            && !matches!(self.tok_at(self.pos() + 1).kind, TokKind::Identifier(_))
+            && !matches!(Self::punct_of(self.tok_at(self.pos() + 1)), Some(Punct::Tilde))
+    }
+
+    /// Records the operand name `written` (at `name_loc`) of the
+    /// template-id `r`, whose recognition record is `tid`.
+    fn note_reflect_template_id(
+        &mut self,
+        r: TemplateIdRef,
+        written: Option<ReflectName>,
+        tid: Option<kiln_ast::written_refs::TemplateIdRecognitionId>,
+        name_loc: Loc,
+    ) {
+        let Some(ReflectName { q, .. }) = written else { return };
+        match r {
+            TemplateIdRef::Overload(e) | TemplateIdRef::Value(e) => {
+                self.s.note_written_reflect_expr(e, written, tid);
+            }
+            TemplateIdRef::Type(t) => {
+                let at = self.token_span_at(name_loc);
+                let head = self.note_type_name(at, q, Some(t), None, RefRole::Template);
+                self.mark_reflect_type_name(head);
+            }
+        }
+    }
+
+    /// The operand name that began at `lo` and ended at the last token
+    /// consumed, after qualifier `q`, for its written-reference entry;
+    /// `None` when none are recorded.
+    #[inline]
+    fn reflect_name(&self, lo: Loc, q: RefQualifier) -> Option<ReflectName> {
+        self.s.records_written_refs().then(|| ReflectName {
+            at: self.s.measure_written_name(kiln_source::Span::new(lo, self.prev_end())),
+            q,
+        })
     }
 
     /// After `^^ nns`, an operand that is not an identifier: an operator-,
@@ -138,13 +197,14 @@ impl Parser<'_, '_> {
         &mut self,
         loc: Loc,
         operand: Loc,
-        qual: Option<Qualifier>,
+        (qual, link): (Option<Qualifier>, RefQualifier),
         dependent: Option<Qualifier>,
         template_kw: Option<Loc>,
     ) -> PExpr {
         if self.at_kw(Kw::Operator) {
             let nl = self.loc();
             let (name, conv_written) = self.parse_operator_function_name_written()?;
+            let written = self.reflect_name(nl, link);
             if let Some(q) = dependent {
                 let targs = self.reflect_dependent_targs(template_kw).ok()?;
                 let end = self.prev_end();
@@ -153,6 +213,7 @@ impl Parser<'_, '_> {
                     name,
                     targs,
                     template_kw,
+                    written,
                     nl,
                     loc,
                     end,
@@ -171,7 +232,7 @@ impl Parser<'_, '_> {
                 let cap =
                     self.s.capture_template_id_operator(name, qual.map(|q| q.ctx), template_kw);
                 let (args, langle, rangle) = self.parse_template_arg_list()?;
-                let _ = self.record_template_id(
+                let tid = self.record_template_id(
                     cap,
                     Some(name),
                     name_span,
@@ -186,26 +247,35 @@ impl Parser<'_, '_> {
                     self.s.set_template_id_begin(e, operand, nl);
                     self.s.set_template_id_qualifier(e, q.nns);
                 }
+                self.s.note_written_reflect_expr(e, written, tid);
                 let end = self.prev_end();
                 let r = TemplateIdRef::Overload(e);
                 return Some(self.s.act_on_reflect_template_id(r, nl, loc, end));
             }
             let end = self.prev_end();
-            let r = self.s.act_on_reflect_dn(qual, name, nl, loc, end);
+            let r = self.s.act_on_reflect_dn(qual, name, written, nl, loc, end);
             if let Some(ty) = conv_written {
                 self.s.note_conv_written_type(r, ty);
             }
             return Some(r);
         }
         if self.at(Punct::Tilde) {
-            self.bump();
+            let tilde = self.bump().span.lo;
             let Some(name) = self.ident() else {
                 self.error_here(DiagId::parse_destructor_tilde_identifier);
                 return None;
             };
             let nl = self.bump().span.lo;
+            let written = self.reflect_name(nl, link);
             let end = self.prev_end();
-            return Some(self.s.act_on_reflect_destructor(qual, name, nl, loc, end));
+            return Some(self.s.act_on_reflect_destructor(
+                qual,
+                name,
+                written,
+                (tilde, nl),
+                loc,
+                end,
+            ));
         }
         let bad = self.s.reflect_bad_operand(operand, loc);
         // A literal or parenthesized operand is consumed whole, so the

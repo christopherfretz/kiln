@@ -527,13 +527,12 @@ const CONSTRAINED: [(&str, &str); 14] = [
     ),
 ];
 
-/// In a constraint that opens no key scope the row at the token is the
-/// template's (`spec`) and the choice is not, so no row can own the choice:
-/// it is refused as `unswept:spec-replay` (spec/ast.md §18.14.12) with its
-/// certificate, and the self-check passes. The testing option gives the same
-/// account: it raises no certificate here either.
+/// Such an operation gives the constraint a key of its own (WP-5645), also when
+/// it is the only requirement, so the choice stands at the token there too
+/// (spec/ast.md §18.14.12) and keeps its certificate. The testing option gives
+/// the same account.
 #[test]
-fn a_completion_in_a_constraint_is_refused_with_its_reason() {
+fn a_completion_in_a_constraint_is_placed_at_its_token() {
     let dir = scratch("completion_places_constraints");
     let next = AtomicUsize::new(0);
     let work = || {
@@ -542,6 +541,8 @@ fn a_completion_in_a_constraint_is_refused_with_its_reason() {
             let i = next.fetch_add(1, Ordering::Relaxed);
             let Some((what, on)) = CONSTRAINED.get(i / OPERATIONS.len()) else { return wrong };
             let operation = OPERATIONS[i % OPERATIONS.len()];
+            let token = ["++", "--", "[", "?", "sizeof"].iter().find(|t| operation.contains(**t));
+            let token = format!("tokenless:type-query[{}]", token.unwrap());
             let constraint = format!("requires(T *p, Bs *b) {{ {operation}; }}");
             let text = format!(
                 "struct Bs {{}}; template <class F> struct uf;\n\
@@ -565,8 +566,8 @@ fn a_completion_in_a_constraint_is_refused_with_its_reason() {
                     // Some shapes also have the place of the construct that
                     // needed the constraint, such as the call.
                     let got = places(&text, &o.stdout);
-                    let reason = got.iter().any(|p| p == "unplaced reason=unswept:spec-replay");
-                    if !o.ok || account != [(0, 1)] || !(reason || omit) {
+                    let placed = got.contains(&token);
+                    if !o.ok || account != [(0, 1)] || !(placed || omit) {
                         let e = o.stderr.lines().find(|l| l.contains("error")).unwrap_or("");
                         wrong.push(format!(
                             "{level} {what}, {operation}, omit={omit}: {account:?} {got:?}\n  {e}"

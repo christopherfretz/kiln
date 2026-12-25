@@ -19,9 +19,10 @@ use kiln_source::Loc;
 use kiln_source::symbol::Symbol;
 
 use crate::Sema;
-use crate::lookup::LookupKind;
+use crate::lookup::{Found, LookupKind, WalkProvenance};
 use crate::templ::actions::TemplateIdRef;
 use crate::using::Qualifier;
+use crate::written_refs::{ReflectName, Target};
 
 impl Sema<'_, '_> {
     /// `^^type-id` ([expr.reflect]/6): the type as written, a top-level
@@ -87,11 +88,12 @@ impl Sema<'_, '_> {
         &mut self,
         qual: Option<Qualifier>,
         name: Symbol,
+        written: Option<ReflectName>,
         name_loc: Loc,
         loc: Loc,
         end: Loc,
     ) -> ExprId {
-        self.act_on_reflect_dn(qual, DeclName::ident(name), name_loc, loc, end)
+        self.act_on_reflect_dn(qual, DeclName::ident(name), written, name_loc, loc, end)
     }
 
     /// [`Sema::act_on_reflect_name`] for any declaration name: also
@@ -101,41 +103,81 @@ impl Sema<'_, '_> {
         &mut self,
         qual: Option<Qualifier>,
         name: DeclName,
+        written: Option<ReflectName>,
         name_loc: Loc,
         loc: Loc,
         end: Loc,
     ) -> ExprId {
+        let (r, target, walk) = self.reflect_dn(qual, name, written, name_loc, loc, end);
+        if written.is_some() {
+            self.note_written_reflect_target(r, written, target, walk, qual.map(|q| q.nns));
+        }
+        r
+    }
+
+    /// [`Sema::act_on_reflect_dn`], with what the name's lookup found and
+    /// its walk (kept for a `written` name): the reflection holds the
+    /// entity on its first declaration, and nothing when it is ill-formed.
+    /// With written references off what was found is not worked out.
+    pub(crate) fn reflect_dn(
+        &mut self,
+        qual: Option<Qualifier>,
+        name: DeclName,
+        written: Option<ReflectName>,
+        name_loc: Loc,
+        loc: Loc,
+        end: Loc,
+    ) -> (ExprId, Target, Option<WalkProvenance>) {
         if let Some(q) = qual
             && self.is_dependent_ctx(q.ctx)
         {
-            return self.act_on_reflect_dependent(
-                (q.nns, q.loc),
-                name,
-                None,
-                None,
-                name_loc,
-                loc,
-                end,
-            );
+            let nns = (q.nns, q.loc);
+            let r = self.act_on_reflect_dependent(nns, name, None, None, None, name_loc, loc, end);
+            return (r, self.reflect_dependent_target(r), None);
         }
-        let info = self.meta_info_type();
         match qual {
             Some(q) => self.declare_implicit_named(q.ctx, name),
             None => self.declare_implicit_named_in_scope(name),
         }
-        let lookup = |s: &Self, k| match qual {
-            Some(q) => s.lookup_qualified_dn(q.ctx, name, k),
-            None => s.lookup_name_dn(name, k),
-        };
-        let mut found = lookup(self, LookupKind::Ordinary);
+        let (mut found, mut walk) = self.lookup_reflect_name(qual, name, written);
         found = self.conversion_template_fallback(found, qual.map(|q| q.ctx), name, name_loc);
         if found.decls.is_empty() && name.as_ident().is_some() {
-            found = lookup(self, LookupKind::Nested);
+            let namespace = match qual {
+                Some(q) => self.lookup_qualified_dn(q.ctx, name, LookupKind::Nested),
+                None => self.lookup_name_dn(name, LookupKind::Nested),
+            };
+            // The walk of the lookup that failed says nothing of what this
+            // one found.
+            if !namespace.decls.is_empty() {
+                walk = None;
+            }
+            found = namespace;
         }
         let mut decls: Vec<DeclId> =
             found.decls.iter().map(|&d| self.ast.strip_shadow(d)).collect();
         decls.dedup_by_key(|d| self.entity_decl(*d)); // same_entity: raw ok
-        match decls.as_slice() {
+        let target = if self.records_written_refs() {
+            self.reflect_target(&found, &decls)
+        } else {
+            Target::Unresolved
+        };
+        let r = self.reflect_found(qual, name, &found, &decls, (name_loc, loc, end));
+        (r, target, walk)
+    }
+
+    /// The reflection of the entities `decls` that the lookup `found` of
+    /// a `^^` operand's name yields.
+    #[inline]
+    fn reflect_found(
+        &mut self,
+        qual: Option<Qualifier>,
+        name: DeclName,
+        found: &Found,
+        decls: &[DeclId],
+        (name_loc, loc, end): (Loc, Loc, Loc),
+    ) -> ExprId {
+        let info = self.meta_info_type();
+        match decls {
             [] => {
                 let text = self.decl_name_str(name);
                 let d = match qual {
@@ -157,7 +199,7 @@ impl Sema<'_, '_> {
                 // rejects `^^C::priv` outside C), but without
                 // [class.protected]'s object check. Splices are not
                 // ([expr.prim.splice]), so this is the only check.
-                if !self.check_reflected_access(&found, name_loc) {
+                if !self.check_reflected_access(found, name_loc) {
                     return self.recover(info, &[], loc);
                 }
                 if self.reflect_auto_var_in_own_init(d, name_loc) {
@@ -254,19 +296,49 @@ impl Sema<'_, '_> {
         &mut self,
         qual: Option<Qualifier>,
         name: Symbol,
-        name_loc: Loc,
+        written: Option<ReflectName>,
+        (tilde, name_loc): (Loc, Loc),
         loc: Loc,
         end: Loc,
     ) -> ExprId {
-        let in_class = qual.filter(|q| self.kind_of(q.ctx) == DeclKind::CXXRecord).and_then(|q| {
-            let found = self.lookup_in_class(q.ctx, name, LookupKind::Ordinary);
-            self.type_named_by(&found)
-        });
-        let named = in_class.or_else(|| {
-            let found = self.lookup_name(name, LookupKind::Ordinary);
-            self.type_named_by(&found)
-        });
+        let class = qual.filter(|q| self.kind_of(q.ctx) == DeclKind::CXXRecord);
+        let mut found = match class {
+            Some(q) => self.lookup_in_class(q.ctx, name, LookupKind::Ordinary),
+            None => Found::default(),
+        };
+        let mut named = self.type_named_by(&found);
+        let in_class = named.is_some();
+        if !in_class {
+            found = self.lookup_name(name, LookupKind::Ordinary);
+            named = self.type_named_by(&found);
+        }
         let named = self.injected_named(named);
+        let lookup = match named {
+            Some((ty, d)) if written.is_some() => {
+                Some(self.reflect_dtor_lookup(ty, d, &found, in_class))
+            }
+            _ => None,
+        };
+        let (r, target) = self.reflect_named_destructor(qual, name, named, name_loc, loc, end);
+        let nns = qual.map(|q| q.nns);
+        let id = self.note_written_reflect_target(r, written, target, None, nns);
+        if let Some(lookup) = lookup {
+            self.note_written_reflect_dtor_type(id, written, lookup, tilde);
+        }
+        r
+    }
+
+    /// The reflection of the destructor whose name `~name` names the type
+    /// `named`, and what the name names.
+    fn reflect_named_destructor(
+        &mut self,
+        qual: Option<Qualifier>,
+        name: Symbol,
+        named: Option<(QualType, DeclId)>,
+        name_loc: Loc,
+        loc: Loc,
+        end: Loc,
+    ) -> (ExprId, Target) {
         // `^^T::~T`: the destructor name of the type named here, looked
         // up in `T`'s class at instantiation.
         if let Some(q) = qual
@@ -275,30 +347,24 @@ impl Sema<'_, '_> {
         {
             let canon = self.ast.types.canonical(ty).ty();
             let dn = self.ast.names.destructor(canon);
-            return self.act_on_reflect_dependent(
-                (q.nns, q.loc),
-                dn,
-                None,
-                None,
-                name_loc,
-                loc,
-                end,
-            );
+            let nns = (q.nns, q.loc);
+            let r = self.act_on_reflect_dependent(nns, dn, None, None, None, name_loc, loc, end);
+            return (r, self.reflect_dependent_target(r));
         }
         let Some((ty, _)) = named else {
             let text = crate::decl::sym_str(self, name);
             let d = self.diag(DiagId::sema_undeclared_var_use, name_loc).arg(text);
             self.emit(d);
             let info = self.meta_info_type();
-            return self.recover(info, &[], loc);
+            return (self.recover(info, &[], loc), Target::Unresolved);
         };
         let Some(c) = self.ast.types.as_record(ty) else {
-            return self.reflect_bad_operand(name_loc, loc);
+            return (self.reflect_bad_operand(name_loc, loc), Target::Unresolved);
         };
         if let Some(q) = qual
             && !self.same_entity(q.ctx, c)
         {
-            return self.reflect_bad_operand(name_loc, loc);
+            return (self.reflect_bad_operand(name_loc, loc), Target::Unresolved);
         }
         self.reflect_destructor_of(c, name_loc, loc, end)
     }
@@ -312,13 +378,18 @@ impl Sema<'_, '_> {
         name_loc: Loc,
         loc: Loc,
         end: Loc,
-    ) -> ExprId {
+    ) -> (ExprId, Target) {
         let def = self.ast.definition(c).unwrap_or(c);
         self.ensure_implicit(def, crate::class::SpecialKind::Dtor);
         match self.ast.destructor(def) {
-            Some(d) => self.reflect_entity(d, name_loc, loc, end),
-            None => self.reflect_bad_operand(name_loc, loc),
+            Some(d) => (self.reflect_entity(d, name_loc, loc, end), Target::Decl(d, None)),
+            None => (self.reflect_bad_operand(name_loc, loc), Target::Unresolved),
         }
+    }
+
+    /// What the dependent reflection `r` names: its operand's node.
+    pub(crate) fn reflect_dependent_target(&self, r: ExprId) -> Target {
+        self.ast.exprs.reflect_dependent_name(r).map_or(Target::Unresolved, Target::Dependent)
     }
 
     /// `^^nns name` with a dependent `nns` (`^^T::x`, `^^T::template
@@ -333,6 +404,7 @@ impl Sema<'_, '_> {
         name: DeclName,
         targs: Option<kiln_ast::ArgListId>,
         template_kw: Option<Loc>,
+        written: Option<ReflectName>,
         name_loc: Loc,
         loc: Loc,
         end: Loc,
@@ -342,6 +414,7 @@ impl Sema<'_, '_> {
         let info = self.meta_info_type();
         let e = self.builder().dependent_reflect_expr(r, info, loc, end);
         self.note_consteval_only(e);
+        self.note_written_reflect_target(e, written, Target::Dependent(r), None, Some(nns));
         e
     }
 
@@ -356,9 +429,29 @@ impl Sema<'_, '_> {
         loc: Loc,
         end: Loc,
     ) -> ExprId {
+        // A class, alias or variable template-id has read its declaration.
+        let selects = matches!(r, TemplateIdRef::Overload(_));
+        let (e, target) = self.reflect_template_id(r, name_loc, loc, end);
+        if selects {
+            self.probe_reflect_operand(target);
+        }
+        e
+    }
+
+    /// [`Sema::act_on_reflect_template_id`], with what the template-id
+    /// names: the specialization, and the template lookup found.
+    pub(crate) fn reflect_template_id(
+        &mut self,
+        r: TemplateIdRef,
+        name_loc: Loc,
+        loc: Loc,
+        end: Loc,
+    ) -> (ExprId, Target) {
         let info = self.meta_info_type();
         let e = match r {
-            TemplateIdRef::Type(t) => return self.act_on_reflect_type(t, loc, end),
+            TemplateIdRef::Type(t) => {
+                return (self.act_on_reflect_type(t, loc, end), Target::Type(t));
+            }
             TemplateIdRef::Value(e) => e,
             // The one specialization the template-id names without a
             // target ([over.over]/3, [temp.arg.explicit]/4), found as
@@ -382,18 +475,34 @@ impl Sema<'_, '_> {
                 {
                     let r = self.builder().dependent_reflect_expr(e, info, loc, end);
                     self.note_consteval_only(r);
-                    return r;
+                    return (r, Target::Dependent(e));
                 }
-                Some((d, _)) if !self.expr_has_error(e) => {
-                    return self.reflect_entity(d, name_loc, loc, end);
+                Some((d, found)) if !self.expr_has_error(e) => {
+                    let naming = self.ovl.ule_found.get(&e).and_then(|f| f.naming);
+                    self.resolve_written_ref(e, d, Some(found), naming);
+                    let r = self.reflect_entity(d, name_loc, loc, end);
+                    return (r, Target::Decl(d, Some(found)));
                 }
-                _ => e,
+                _ => {
+                    // Names no single specialization: no target will.
+                    if !self.expr_is_value_dependent(e) {
+                        // The failed row has the routes of the name's
+                        // lookup, as a failed call's does.
+                        let name = match self.ast.exprs.get(e).kind() {
+                            ExprKind::UnresolvedLookupExpr => self.ast.unresolved_name(e),
+                            _ => DeclName::EMPTY,
+                        };
+                        self.fail_written_member_call(e, name, false);
+                    }
+                    e
+                }
             },
         };
         if self.expr_has_error(e) {
-            return self.recover(info, &[], loc);
+            return (self.recover(info, &[], loc), Target::Unresolved);
         }
-        match self.ast.exprs.get(e).kind() {
+        let target = self.written_target(e);
+        let r = match self.ast.exprs.get(e).kind() {
             ExprKind::DeclRefExpr => {
                 let d = self.ast.exprs.decl(e);
                 self.reflect_entity(d, name_loc, loc, end)
@@ -408,7 +517,8 @@ impl Sema<'_, '_> {
             }
             ExprKind::UnresolvedLookupExpr => self.reflect_overload_set(name_loc, loc),
             _ => self.reflect_bad_operand(name_loc, loc),
-        }
+        };
+        (r, target)
     }
 
     /// The reflection of the entity declaration `d` names (after lookup;
@@ -544,6 +654,14 @@ impl Sema<'_, '_> {
     /// not designate an entity.
     pub fn reflect_overload_set(&mut self, name_loc: Loc, loc: Loc) -> ExprId {
         self.error(DiagId::sema_reflect_overload_set, name_loc);
+        // No row lists the set, so a key whose attempt fails on it, or whose
+        // constraint is unsatisfied for it, is not certified (spec/ast.md
+        // §18.14.12). A requirement is, by its own failure.
+        if self.inst.stack.is_sfinae()
+            && (self.in_failed_attempt_scope() || self.in_constraint_scope())
+        {
+            self.note_failed_sfinae_lookup_miss(name_loc);
+        }
         let info = self.meta_info_type();
         self.recover(info, &[], loc)
     }
@@ -560,7 +678,9 @@ impl Sema<'_, '_> {
     /// non-template, at the name.
     pub fn reflect_template_kw_non_template(
         &mut self,
+        qual: Qualifier,
         name: Symbol,
+        written: Option<ReflectName>,
         name_loc: Loc,
         loc: Loc,
     ) -> ExprId {
@@ -568,7 +688,14 @@ impl Sema<'_, '_> {
         let d = self.diag(DiagId::sema_template_kw_refers_to_non_template, name_loc).arg(text);
         self.emit(d);
         let info = self.meta_info_type();
-        self.recover(info, &[], loc)
+        let r = self.recover(info, &[], loc);
+        if written.is_some() {
+            let dn = DeclName::ident(name);
+            let (found, walk) = self.lookup_reflect_name(Some(qual), dn, written);
+            let target = self.reflect_target(&found, &found.decls);
+            self.note_written_reflect_target(r, written, target, walk, Some(qual.nns));
+        }
+        r
     }
 
     /// The namespace or class `name ::` names in `ctx` (the current scope
