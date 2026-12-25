@@ -2238,29 +2238,38 @@ the primary expression is an id-expression
 template, it is then clang's "use of class template 'M<X>::G' requires
 template arguments" at the instantiation, or a substitution failure.
 
-The parser decides from the tokens
-(`Parser::template_args_certainly_dependent`). It is certain where the
-first component with dependent arguments is a class template, named
-unqualified or in a namespace and outside its own scope, and one of the
-arguments is a template parameter or a class template-id of which the same
-holds, with or without cv-qualifiers, or the expansion of one (`M<Q>`,
-`M<const Q>`, `M<S<Q>>`, `M<Y, Q>`, `V<Q...>`); the arguments before it
-have to be of these forms or a single name. In doubt the name stays a
-type:
+The parser decides before the qualifier is resolved
+(`Parser::names_unknown_specialization`). It is certain where the first
+component with dependent arguments is a class template outside its own
+scope, or an alias template for one (`MA<Q>` for `M<Q>`), named
+unqualified or in a namespace or a class that is not part of a template,
+and one of the arguments names a template parameter or a class that is
+part of a template and nothing that can hide it
+(`Parser::may_hide_parameter`). These can hide it, and
+`M<...>::G(x)` with them stays a type:
 
-- `M<Always<Q>>::G(x)`, where `Always` is an alias template that ignores
-  its parameter, is valid: `M<Always<Q>>` is not dependent. So are
-  `M<typename Always<Q>::t>` and `I<Always<Q>::n>`.
-- `M<Q*>`, `M<typename Q::t>` and `M<decltype(Q{})>` are dependent, as is
-  a qualifier written through an alias template (`MA<Q>` for `M<Q>`), and
-  the own class can have a dependent base (`D<O>::G(x)` in `D : M<O>`).
-  `typename` is missing there too, but kiln takes `G` for a type
-  (WP-6433).
+- An alias template that does not name the parameter in its type:
+  `M<Always<Q>>` is `M<Y>`. `Sema::alias_used_params` gives the parameters
+  it does name, so `M<First<Q, Y>>` is dependent and `M<First<Y, Q>>` is
+  not.
+- A member of the current instantiation: `M<typename E<Q>::t>` in `E`.
+- `sizeof` and `alignof` with a constant template parameter:
+  `I<sizeof(N)>`.
+- `decltype(E)` with an `E` that is not certainly type-dependent
+  (`Parser::certainly_type_dependent`): `M<decltype(sizeof(Q))>`. Clang and
+  GCC take every `decltype` that names a template parameter for a dependent
+  type (a row in `docs/status/deviations.md`).
 
-A declaration (`M<Q>::G g(x);`) without `typename` is accepted as well
-(WP-6433).
+A class or alias template found through the current instantiation in a
+dependent base (`D<O>::G(x)` in `D : M<O>`) is a member of an unknown
+specialization as well (`Sema::found_in_dependent_base`); one of a base
+with known arguments (`D : M<Y>`) is not.
+
+Not covered, and a type without `typename` as before: `N` in
+`L<int>::N<Q>::G(x)`, which can be another template in a specialization of
+`L` (WP-6433), and a declaration (`M<Q>::G g(x);`, WP-6463).
 Tests: `temp.res.general/member-class-template-without-typename*.cpp`;
-`-unseen-run.cpp` pins the answers that are to change.
+`-unseen-run.cpp` pins the declaration.
 
 A member access the pattern resolved into the current instantiation
 (`l.base()` with `l` a `const C&`, in a friend's trailing `decltype`

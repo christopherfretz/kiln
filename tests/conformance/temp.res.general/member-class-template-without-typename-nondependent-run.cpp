@@ -2,6 +2,8 @@
 // alias template-id that ignores its template parameter is a known class
 // (`M<Always<Q>>` is `M<Y>`), so its member class template is a type
 // without `typename`, unlike in member-class-template-without-typename-run.cpp.
+// So are a member of the current instantiation and the size of a constant
+// ([temp.dep.type]/1, [temp.dep.constexpr]).
 //@ std: c++20
 //@ expect: run
 struct Y { char c[1]; using t = Y; static constexpr int n = 1; };
@@ -9,6 +11,9 @@ struct Z { char c[2]; };
 template <class> using Always = Y;
 template <class...> using Void = void;
 template <class A, class> using First = A;
+template <class T> using Id = T;
+template <class T> struct S { using t = T; };
+template <class T> T val();
 template <class T> struct H {
   T t;
   constexpr H(T a) : t(a) {}
@@ -47,8 +52,33 @@ template <class Q> constexpr int body() {
   bad += M<First<Y, Q>>::G(Z{}).m() != 12;
   bad += M<typename Always<Q>::t>::G(Z{}).m() != 12;
   bad += I<Always<Q>::n>::G(Z{}).m() != 12;
+  bad += M<S<Always<Q>>>::G(Z{}).m() != 12;
+  bad += M<typename S<Always<Q>>::t>::G(Z{}).m() != 12;
+  bad += M<Always<Id<Q>>>::G(Z{}).m() != 12;
+  bad += M<Id<Always<Q>>>::G(Z{}).m() != 12;
+  bad += I<sizeof(Always<Q>)>::G(Z{}).m() != 12;
+  using A = Always<Q>;
+  bad += M<A>::G(Z{}).m() != 12;
   return bad;
 }
+template <int N> constexpr int constant() { return I<sizeof(N)>::G(Z{}).m(); }
+template <class O> struct Own {
+  using t = Y;
+  static constexpr int n = 1;
+  static constexpr int f() {
+    return M<typename Own<O>::t>::G(Z{}).m() + M<t>::G(Z{}).m() + I<Own<O>::n>::G(Z{}).m() +
+           M<Own<Y>>::G(Z{}).m();
+  }
+};
+// The own class with a base that is known, and with its own member.
+struct K : M<Y> {};
+template <class O> struct B1 : M<Y> { static constexpr int f() { return B1<O>::G(Z{}).m(); } };
+template <class O> struct B2 : M<Always<O>> { static constexpr int f() { return B2<O>::R(Z{}).m(); } };
+template <class O> struct B3 : K { static constexpr int f() { return B3<O>::R(Z{}).m(); } };
+template <class O> struct B4 : M<O> {
+  template <class T> struct G { constexpr G(T) {} constexpr int m() const { return 7; } };
+  static constexpr int f() { return B4<O>::G(Z{}).m(); }
+};
 template <class Q> struct Other {
   static constexpr int f() { return M<Always<Q>>::G(Z{}).m(); }
 };
@@ -64,5 +94,8 @@ int main() {
   auto templ = []<class Q>(Q) { return M<Always<Q>>::G(Z{}).m(); };
   if (body<Z>() != 0) return 1;
   if (Other<Z>::f() != 12 || generic(Z{}) != 12 || templ(Z{}) != 12) return 2;
+  if (constant<3>() != int(sizeof(int)) * 10 + 2) return 3;
+  if (Own<Z>::f() != 48) return 4;
+  if (B1<Z>::f() != 12 || B2<Z>::f() != 12 || B3<Z>::f() != 12 || B4<Z>::f() != 7) return 5;
   return 0;
 }

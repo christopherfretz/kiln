@@ -52,6 +52,9 @@ struct Used {
     lambdas: Vec<LambdaId>,
     /// The local classes and enumerations whose declarations were walked.
     locals: Vec<DeclId>,
+    /// Skip a `decltype` of an operand that is not type-dependent
+    /// (`decltype(sizeof(T))`): it is a known type ([temp.type]/4).
+    known_decltype: bool,
 }
 
 impl Used {
@@ -84,6 +87,42 @@ impl Sema<'_, '_> {
     pub(crate) fn may_hold_lambda(&self, e: ExprId) -> bool {
         let mut u = Used { level: Some(u32::MAX), ..Used::default() };
         self.used_in_expr(e, &mut u, 0).is_none() || !u.lambdas.is_empty()
+    }
+
+    /// The parameters of alias template `alias`, as bits, that its type
+    /// names: an alias template-id is dependent where one of the arguments
+    /// for them is. The last bit of a parameter pack stands for all of its
+    /// arguments. Empty when the walk cannot tell.
+    pub fn alias_used_params(&self, alias: DeclId) -> u64 {
+        let params = self.template_params(alias);
+        let Some(ty) = self.pattern_of(alias).and_then(|p| self.ast.decls.get(p).ty()) else {
+            return 0;
+        };
+        let level = u32::from(self.template_param_depth(alias));
+        let mut u = Used { level: Some(level), known_decltype: true, ..Used::default() };
+        if self.used_in_type(self.ast.types.canonical(ty), &mut u, 0).is_none() {
+            return 0;
+        }
+        let pack = params.last().is_some_and(|&p| self.is_pack_decl(p));
+        match params.len() {
+            n @ 1..64 if pack && u.mask >> (n - 1) & 1 != 0 => u.mask | u64::MAX << n,
+            _ => u.mask,
+        }
+    }
+
+    /// Whether alias template `alias` may name the current instantiation
+    /// ([`Self::may_name_current_instantiation`]).
+    pub fn alias_may_name_current_instantiation(&self, alias: DeclId) -> bool {
+        let Some(ty) = self.pattern_of(alias).and_then(|p| self.ast.decls.get(p).ty()) else {
+            return true;
+        };
+        match self.ast.types.view(self.ast.types.canonical(ty).ty()) {
+            TypeView::TemplateSpecialization { name, .. } => {
+                self.arg_template_decl(name).is_none_or(|t| self.may_name_current_instantiation(t))
+            }
+            TypeView::Record(_) | TypeView::InjectedClassName { .. } => true,
+            _ => false,
+        }
     }
 
     /// The parameters of depth `level` template argument `a` names
@@ -551,6 +590,17 @@ impl Sema<'_, '_> {
                 self.used_in_operand(size, u, d)
             }
             TypeView::DependentBitInt { width, .. } => self.used_in_operand(width, u, d),
+            TypeView::DependentDecltype(p)
+                if u.known_decltype
+                    && t.profile_expr(p).is_some_and(|e| !self.expr_is_type_dependent(e)) =>
+            {
+                Some(())
+            }
+            TypeView::Decltype { expr, .. }
+                if u.known_decltype && !self.expr_is_type_dependent(expr) =>
+            {
+                Some(())
+            }
             TypeView::DependentDecltype(p) => self.used_in_operand(ExprOperand::Profile(p), u, d),
             TypeView::Decltype { expr, .. } => self.used_in_expr(expr, u, d),
             TypeView::TypeOf { operand, .. } => match operand {

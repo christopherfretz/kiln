@@ -4,7 +4,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
 use kiln_ast::decl::DeclKind;
-use kiln_ast::types::UnaryTransformKind;
+use kiln_ast::types::{TypeView, UnaryTransformKind};
 use kiln_ast::written_refs::RefQualifier;
 use kiln_ast::{AttrId, DeclId, ExprId, NnsId, QualType};
 use kiln_diag::{Diag, DiagId};
@@ -2235,26 +2235,62 @@ impl<'a, 'sm> Parser<'a, 'sm> {
     /// [`Parser::scan_name_walk`] from token `i`, the first component
     /// after a `::` whose scope `scope` is already known.
     fn scan_name_walk_in(&self, i: usize, scope: Option<DeclId>) -> Result<ScannedName, ScanStop> {
-        self.scan_name_walk_dep(i, scope).map(|(n, _)| n)
+        self.scan_name_walk_dep(i, scope, false).map(|(n, _)| n)
     }
 
-    /// Whether the qualifier of the name at token `i` certainly names an
-    /// unknown specialization ([`Parser::scan_name_walk_dep`]).
-    pub(crate) fn follows_unknown_specialization(&self, i: usize) -> bool {
-        self.scan_name_walk_dep(i, None).is_ok_and(|(_, unknown)| unknown)
+    /// Whether the class or alias template named at token `i`, with or
+    /// without arguments, is certainly a member of an unknown
+    /// specialization ([`Parser::scan_name_walk_dep`]).
+    pub(crate) fn names_unknown_member(&self, i: usize) -> bool {
+        self.scan_name_walk_dep(i, None, true).is_ok_and(|(_, unknown)| unknown)
     }
 
-    /// [`Parser::scan_name_walk_in`], also whether the qualifier certainly
-    /// names an unknown specialization ([temp.dep.type]/6): its first
-    /// component with dependent arguments is a class template outside its
-    /// own scope, found unqualified or in a namespace, with an argument
-    /// that [`Parser::template_args_certainly_dependent`] knows. False in
-    /// doubt.
+    /// Whether template `class`, found in `qual`, with the arguments
+    /// between `open` and `close` and followed by `::` certainly names an
+    /// unknown specialization ([temp.dep.type]/6): a class template outside
+    /// its own scope or an alias for one, found unqualified or in a
+    /// namespace or a class that is not part of a template (a
+    /// specialization `L<int>` can have another `N` than the pattern),
+    /// with an argument [`Parser::template_args_certainly_dependent`] knows.
+    fn names_unknown_specialization(
+        &self,
+        class: NameClass,
+        qual: Option<DeclId>,
+        open: usize,
+        close: usize,
+    ) -> bool {
+        let NameClass::TypeTemplate(d) = class else { return false };
+        let kind = |d: DeclId| self.s.ast.decls.get(d).kind();
+        Self::punct_of(self.tok_at(close + 1)) == Some(Punct::ColonColon)
+            && qual.is_none_or(|q| {
+                matches!(kind(q), DeclKind::Namespace | DeclKind::TranslationUnit)
+                    || self.s.is_nondependent_class_qualifier(q)
+            })
+            && match kind(d) {
+                DeclKind::ClassTemplate if self.s.may_name_current_instantiation(d) => false,
+                DeclKind::ClassTemplate => {
+                    self.template_args_certainly_dependent(open, close, u64::MAX)
+                }
+                DeclKind::TypeAliasTemplate if !self.s.alias_may_name_current_instantiation(d) => {
+                    let used = self.s.alias_used_params(d);
+                    self.template_args_certainly_dependent(open, close, used)
+                }
+                _ => false,
+            }
+    }
+
+    /// [`Parser::scan_name_walk_in`], also, if `want_unknown`, whether the
+    /// name is certainly a member of an unknown specialization: the first
+    /// qualifier component with dependent arguments names one
+    /// ([`Parser::names_unknown_specialization`]), or the qualifier names
+    /// the current instantiation and the name is found in a dependent base.
+    /// False in doubt.
     #[allow(clippy::too_many_lines, reason = "single qualified-name scanning loop")]
     fn scan_name_walk_dep(
         &self,
         mut i: usize,
         scope: Option<DeclId>,
+        want_unknown: bool,
     ) -> Result<(ScannedName, bool), ScanStop> {
         use ScanStop::NoName;
         if !self.stack_ok() {
@@ -2266,6 +2302,9 @@ impl<'a, 'sm> Parser<'a, 'sm> {
         // found in it by lookahead is a member of an unknown specialization.
         let mut dep_tid = false;
         let mut unknown = false;
+        // `X<args>::` that may name the current instantiation, with
+        // arguments that may not be dependent (`X<Always<T>>::`).
+        let mut doubt = !want_unknown;
         // The qualifier component was `X<args>::` naming the current
         // instantiation ([temp.dep.type]/1): its members stay dependent.
         let mut qual_cur_inst = false;
@@ -2326,6 +2365,9 @@ impl<'a, 'sm> Parser<'a, 'sm> {
                 && self.tok_at(end).kind == TokKind::Punct(Punct::Less)
             {
                 let (close, split) = self.skip_template_args(end).ok_or(NoName)?;
+                if want_unknown && !dep_tid && !unknown && !split {
+                    unknown = self.names_unknown_specialization(class, qual, end, close);
+                }
                 if let NameClass::TypeTemplate(d) = class
                     && !split
                     && self.tok_at(close + 1).kind == TokKind::Punct(Punct::ColonColon)
@@ -2334,13 +2376,9 @@ impl<'a, 'sm> Parser<'a, 'sm> {
                 {
                     if self.s.may_name_current_instantiation(d) {
                         cur_inst = true;
+                        doubt =
+                            doubt || !self.template_args_certainly_dependent(end, close, u64::MAX);
                     } else {
-                        unknown |= !dep_tid
-                            && qual.is_none_or(|q| {
-                                let kind = self.s.ast.decls.get(q).kind();
-                                matches!(kind, DeclKind::Namespace | DeclKind::TranslationUnit)
-                            })
-                            && self.template_args_certainly_dependent(end, close);
                         dep_tid = true;
                     }
                 }
@@ -2419,6 +2457,12 @@ impl<'a, 'sm> Parser<'a, 'sm> {
                 && qual.is_some_and(|q| self.s.is_unentered_dependent_qualifier(q))
             {
                 class = NameClass::Dependent;
+            }
+            if !doubt
+                && !nondep_class
+                && let (Some(q), NameClass::Type(_, d) | NameClass::TypeTemplate(d)) = (qual, class)
+            {
+                unknown |= self.s.found_in_dependent_base(q, d);
             }
             return Ok(((end, false, class, name, qual), unknown));
         }
@@ -2544,56 +2588,250 @@ impl<'a, 'sm> Parser<'a, 'sm> {
     }
 
     /// Whether an argument of the list between `<` at `lt` and its closer
-    /// at `close` is dependent for every substitution: it is a template
-    /// parameter, or a class template-id with such an argument, with or
-    /// without cv-qualifiers, or the expansion of one.
-    /// [`Parser::template_args_dependent`] also takes an argument that may
-    /// name the same type for each one (`Always<Q>`, an alias template
-    /// that ignores `Q`). An argument of any other form ends the search.
-    fn template_args_certainly_dependent(&self, lt: usize, close: usize) -> bool {
-        let skip_cv = |mut k: usize| {
-            while matches!(self.kw_of(self.tok_at(k)), Some(Kw::Const | Kw::Volatile)) {
-                k += 1;
-            }
-            k
-        };
-        let mut j = lt + 1;
+    /// at `close` is certainly dependent: it names a template parameter
+    /// ([`Parser::names_dependent`]) and nothing that can hide it
+    /// ([`Parser::may_hide_parameter`]). Only the arguments for the
+    /// parameters in the bit set `used` count.
+    fn template_args_certainly_dependent(&self, lt: usize, close: usize, used: u64) -> bool {
+        let (mut start, mut k, mut arg) = (lt + 1, lt + 1, 0);
         loop {
-            j = skip_cv(j);
-            let class = self.ident_of(self.tok_at(j)).map(|name| self.s.classify_name(name, None));
-            let kind = |d: DeclId| self.s.ast.decls.get(d).kind();
-            let mut end = j + 1;
-            let dependent = match class {
-                Some(NameClass::Type(_, d)) => kind(d) == DeclKind::TemplateTypeParm,
-                Some(NameClass::Value(d)) => kind(d) == DeclKind::NonTypeTemplateParm,
-                Some(NameClass::TypeTemplate(d)) if kind(d) == DeclKind::ClassTemplate => {
-                    match self.skip_template_args(end) {
-                        Some((c, split))
-                            if Self::punct_of(self.tok_at(end)) == Some(Punct::Less) =>
+            let p = Self::punct_of(self.tok_at(k));
+            if k >= close || p == Some(Punct::Comma) {
+                if used & (1 << arg) != 0
+                    && self.names_dependent(start, k)
+                    && !self.may_hide_parameter(start, k)
+                {
+                    return true;
+                }
+                if k >= close || arg == 63 {
+                    return false;
+                }
+                (start, arg) = (k + 1, arg + 1);
+            }
+            // A bracket that does not close here is an operator (`<`).
+            let end = match p {
+                Some(Punct::Less) => {
+                    self.skip_template_args(k).map(|(c, split)| c + usize::from(!split))
+                }
+                Some(Punct::LParen | Punct::LSquare | Punct::LBrace) => self.skip_balanced(k),
+                _ => None,
+            };
+            k = end.filter(|&e| e > k && e <= close).unwrap_or(k + 1);
+        }
+    }
+
+    /// Whether tokens `start..end` name a template parameter
+    /// ([`Parser::template_args_dependent`]) or a class that is part of a
+    /// template ([`Parser::is_templated_class`]).
+    fn names_dependent(&self, start: usize, end: usize) -> bool {
+        self.template_args_dependent(start - 1, end)
+            || (start..end).any(|j| {
+                self.ident_of(self.tok_at(j)).is_some_and(|name| {
+                    !matches!(
+                        Self::punct_of(self.tok_at(j - 1)),
+                        Some(Punct::ColonColon | Punct::Period | Punct::Arrow)
+                    ) && Self::punct_of(self.tok_at(j + 1)) != Some(Punct::Less)
+                        && self.is_templated_class(self.s.classify_name(name, None))
+                })
+            })
+    }
+
+    /// Whether `class` is a class declared in a template, or the class
+    /// template around this point, named without arguments
+    /// ([temp.dep.type]/7).
+    fn is_templated_class(&self, class: NameClass) -> bool {
+        let record = match class {
+            NameClass::TypeTemplate(d) => self.s.injected_class_decl(d),
+            NameClass::Type(_, d) => {
+                (self.s.ast.decls.get(d).kind() == DeclKind::CXXRecord).then_some(d)
+            }
+            _ => None,
+        };
+        record.is_some_and(|c| !self.s.is_nondependent_class_qualifier(c))
+    }
+
+    /// Whether the template argument in tokens `start..end`, which names a
+    /// template parameter, may be the same for all of its values:
+    /// `Always<Q>` with an alias template that ignores its parameter, a
+    /// member of the current instantiation (`E<Q>::t` in `E`),
+    /// `sizeof(N)` with a constant `N`, `decltype(sizeof(Q))`.
+    fn may_hide_parameter(&self, start: usize, end: usize) -> bool {
+        // The scope of the next name; `None` in a dependent type.
+        let mut scope = Some(None);
+        let mut size_of = false;
+        let mut k = start;
+        while k < end {
+            let t = self.tok_at(k);
+            let Some(name) = self.ident_of(t) else {
+                match self.kw_of(t) {
+                    Some(Kw::Template) => {}
+                    Some(kw @ (Kw::Decltype | Kw::Typeof | Kw::TypeofUnqual)) => {
+                        let Some(close) = self.skip_balanced(k + 1) else { return true };
+                        let of_type = || {
+                            kw != Kw::Decltype
+                                && matches!(self.scan_name(k + 2),
+                                    Some((e, NameClass::Type(..), _)) if e + 1 == close)
+                                && !self.may_hide_parameter(k + 2, close - 1)
+                        };
+                        if self.names_dependent(k + 2, close - 1)
+                            && !of_type()
+                            && !self.certainly_type_dependent(k + 2, close - 1)
                         {
-                            let dependent = self.template_args_certainly_dependent(end, c);
-                            end = if split { c } else { c + 1 };
-                            dependent
+                            return true;
                         }
-                        _ => false,
+                        (scope, k) = (None, close);
+                        continue;
+                    }
+                    Some(Kw::Sizeof | Kw::Alignof | Kw::GnuAlignof | Kw::DataSizeof) => {
+                        size_of |= Self::punct_of(self.tok_at(k + 1)) != Some(Punct::Ellipsis);
+                    }
+                    _ if Self::punct_of(t) == Some(Punct::ColonColon) => {}
+                    _ => scope = Some(None),
+                }
+                k += 1;
+                continue;
+            };
+            let class = scope.map(|q| self.s.classify_name(name, q));
+            let kind = |d: DeclId| self.s.ast.decls.get(d).kind();
+            let mut next = k + 1;
+            let mut dependent = false;
+            if Self::punct_of(self.tok_at(next)) == Some(Punct::Less)
+                && class.is_none_or(is_template_class)
+                && let Some((close, split)) = self.skip_template_args(next)
+            {
+                dependent = self.names_dependent(next + 1, close);
+                let used = match class {
+                    Some(NameClass::TypeTemplate(d)) if kind(d) == DeclKind::TypeAliasTemplate => {
+                        self.s.alias_used_params(d)
+                    }
+                    _ => u64::MAX,
+                };
+                if dependent && !self.template_args_certainly_dependent(next, close, used) {
+                    return true;
+                }
+                next = close + usize::from(!split);
+            }
+            let scoped = Self::punct_of(self.tok_at(next)) == Some(Punct::ColonColon);
+            scope = match class {
+                None => None,
+                Some(NameClass::TypeTemplate(d)) if dependent => {
+                    if scoped && self.s.may_name_current_instantiation(d) {
+                        return true;
+                    }
+                    None
+                }
+                Some(NameClass::Value(d))
+                    if size_of && kind(d) == DeclKind::NonTypeTemplateParm =>
+                {
+                    return true;
+                }
+                Some(NameClass::Namespace(d)) => Some(Some(d)),
+                Some(c) if scoped && self.is_templated_class(c) => return true,
+                Some(NameClass::Type(t, d)) if scoped => {
+                    if !self.s.is_dependent_type(t) {
+                        Some(Some(d))
+                    } else if self.s.ast.types.as_record(t).is_some() {
+                        return true;
+                    } else {
+                        None
                     }
                 }
-                Some(NameClass::TypeTemplate(d)) => kind(d) == DeclKind::TemplateTemplateParm,
+                _ if scoped => return true,
+                _ => None,
+            };
+            k = next;
+        }
+        false
+    }
+
+    /// Whether the operand of `decltype` in tokens `start..end` is
+    /// certainly type-dependent ([temp.dep.expr]/1): it has a subexpression
+    /// that is, outside a construct with a type of its own (`sizeof`, a
+    /// cast or a conversion to a known type), none of which may be named
+    /// before it.
+    fn certainly_type_dependent(&self, start: usize, end: usize) -> bool {
+        let mut k = start;
+        while k < end {
+            let t = self.tok_at(k);
+            if self.ident_of(t).is_none() && Self::punct_of(t) != Some(Punct::ColonColon) {
+                let sized = matches!(
+                    self.kw_of(t),
+                    Some(Kw::Sizeof | Kw::Alignof | Kw::GnuAlignof | Kw::Noexcept)
+                );
+                k = match Self::punct_of(self.tok_at(k + 1)) {
+                    Some(Punct::LParen) if sized => match self.skip_balanced(k + 1) {
+                        Some(close) => close,
+                        None => return false,
+                    },
+                    // A keyword, a lambda-expression, a statement-expression.
+                    _ if self.kw_of(t).is_some()
+                        || matches!(Self::punct_of(t), Some(Punct::LSquare | Punct::LBrace)) =>
+                    {
+                        return false;
+                    }
+                    // A member of an object of known type.
+                    None if matches!(Self::punct_of(t), Some(Punct::Period | Punct::Arrow)) => {
+                        k + 2
+                    }
+                    _ => k + 1,
+                };
+                continue;
+            }
+            let Some((after, false, class, _)) = self.scan_name_at(k) else { return false };
+            let p = Self::punct_of(self.tok_at(after));
+            let opens = matches!(p, Some(Punct::LParen | Punct::LBrace));
+            // A member of the current instantiation can have a known type.
+            let member = |after| {
+                matches!(Self::punct_of(self.tok_at(after)), Some(Punct::Period | Punct::Arrow))
+            };
+            let parameter = |t: QualType| {
+                let types = &self.s.ast.types;
+                let mut t = types.canonical(t).ty();
+                while let TypeView::Pointer(x) | TypeView::LValueRef(x) | TypeView::RValueRef(x) =
+                    types.view(t)
+                {
+                    t = types.canonical(x).ty();
+                }
+                matches!(types.view(t), TypeView::CanonTemplateTypeParm { .. })
+            };
+            let certain = match class {
+                NameClass::Value(d) => {
+                    self.names_unknown_member(k)
+                        || self.s.ast.decls.get(d).ty().is_some_and(|t| {
+                            self.s.is_dependent_type(t) && (!member(after) || parameter(t))
+                        })
+                }
+                NameClass::Type(..) | NameClass::TypeTemplate(_) | NameClass::Dependent
+                    if opens =>
+                {
+                    let known = !self.is_templated_class(class)
+                        && match class {
+                            NameClass::Type(t, _) => !self.s.is_dependent_type(t),
+                            NameClass::TypeTemplate(_) => true,
+                            _ => false,
+                        };
+                    let Some(close) = self.skip_balanced(after) else { return false };
+                    let param = matches!(class, NameClass::Type(t, _) if parameter(t));
+                    if known || self.may_hide_parameter(k, after) || (member(close) && !param) {
+                        return false;
+                    }
+                    true
+                }
+                NameClass::Type(..) => return false,
+                NameClass::Dependent => !self.may_hide_parameter(k, after),
+                NameClass::FunctionTemplate(_) | NameClass::VarTemplate(_) => {
+                    after > k + 1
+                        && self.names_dependent(k + 1, after)
+                        && !self.may_hide_parameter(k, after)
+                }
                 _ => false,
             };
-            end = skip_cv(end);
-            if Self::punct_of(self.tok_at(end)) == Some(Punct::Ellipsis) {
-                end += 1;
+            if certain {
+                return true;
             }
-            let more = Self::punct_of(self.tok_at(end)) == Some(Punct::Comma);
-            if end != close && !more {
-                return false;
-            }
-            if dependent || !more {
-                return dependent;
-            }
-            j = end + 1;
+            k = after;
         }
+        false
     }
 
     /// Skips the template argument list whose `<` is at index `i`

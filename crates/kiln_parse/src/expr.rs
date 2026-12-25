@@ -2938,8 +2938,8 @@ impl Parser<'_, '_> {
 
     /// At `X<T>::G` or `X<T>::template G<A>` (up to token `end`) before
     /// `(` or `{`, where the lookahead finds a class or alias template `G`
-    /// in the primary `X` but `X<T>` is certainly an unknown specialization
-    /// ([temp.dep.type]/6). Written without `typename`, the name is not a
+    /// in the primary `X` but `X<T>::G` is certainly a member of an unknown
+    /// specialization ([temp.dep.type]/6). Written without `typename`, the name is not a
     /// type here ([temp.res.general]/4), so it is an id-expression whose
     /// instantiation fails if it does name a type or a class template, as
     /// for a member type (clang's `err_typename_missing`; WP-6256). In
@@ -2950,7 +2950,7 @@ impl Parser<'_, '_> {
         // id-expression anyway.
         end > self.pos() + 1
             && matches!(Self::punct_of(self.tok_at(end)), Some(Punct::LParen | Punct::LBrace))
-            && self.follows_unknown_specialization(self.pos())
+            && self.names_unknown_member(self.pos())
     }
 
     /// A primary expression starting with a name or `::`: a functional
