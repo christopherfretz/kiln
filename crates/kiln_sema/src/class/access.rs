@@ -1425,6 +1425,11 @@ impl Sema<'_, '_> {
             let held = matches!(part, Some(HeldPart::Constraint | HeldPart::Unchecked));
             self.push_deferred(body, c, held);
         } else if let Some(k) = self.dependent_access_key(ec) {
+            // The body of a lambda in a constraint is not in its immediate
+            // context (clang: an error of the program). Not checked again.
+            if self.in_constraint_lambda(ec, &c) {
+                return;
+            }
             let function = self.kind_of(k).is_function();
             let held = match self.held_part_of(&c, Some(k)) {
                 Some(HeldPart::Rebuilt { .. }) if !function => return,
@@ -1436,6 +1441,20 @@ impl Sema<'_, '_> {
             };
             self.push_deferred(k, c, held);
         }
+    }
+
+    /// Whether selection `c`, made in `ec`, is in the body of a lambda
+    /// written in the constraint being parsed.
+    fn in_constraint_lambda(&mut self, ec: &EffectiveContext, c: &AccessCheck) -> bool {
+        let Some((HeldPart::Constraint | HeldPart::Rebuilt { constraint: true }, at)) =
+            self.held_part.filter(|_| self.is_selection(c))
+        else {
+            return false;
+        };
+        let Some(&f) = ec.functions.first().filter(|&&f| self.is_lambda_call_op(f)) else {
+            return false;
+        };
+        !self.effective_context_at(at).functions.contains(&f)
     }
 
     /// Whether requires-expression body `body`, whose access key is `key`,
