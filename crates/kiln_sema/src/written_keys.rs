@@ -444,6 +444,9 @@ struct WalkStep {
 #[derive(Clone, Copy)]
 pub(crate) struct TraitReads {
     mark: usize,
+    /// How many of the reads are the trait's operands, noted before the
+    /// evaluation ([`Sema::trait_operands_noted`]).
+    operands: usize,
     holder: HolderStamp,
     #[cfg(debug_assertions)]
     audited: bool,
@@ -6504,6 +6507,7 @@ impl Sema<'_, '_> {
     /// The reader also reads the class's base-specifier choice (rule B,
     /// [`Self::note_completion_base_read`]).
     pub(crate) fn link_completion(&mut self, spec: DeclId, site: Option<Performer>) {
+        self.note_key_completion(spec);
         self.link_completion_as(spec, site, true, None);
     }
 
@@ -6516,6 +6520,7 @@ impl Sema<'_, '_> {
         site: Option<Performer>,
         selected_partial: Option<DeclId>,
     ) {
+        self.note_key_completion(spec);
         self.link_completion_as(spec, site, true, selected_partial);
     }
 
@@ -6528,19 +6533,23 @@ impl Sema<'_, '_> {
     /// (rule B), so a member found in the derived class or in a base that
     /// hides the chosen one stays complete. The exemptions of rule B.
     pub(crate) fn link_completion_no_base_read(&mut self, spec: DeclId) {
+        self.note_key_completion(spec);
         self.link_completion_as(spec, None, false, None);
     }
 
     /// The substitution of a concept, an alias template or a partial
-    /// specialization asks for the definition of `class` (a first
-    /// declaration): whether there is one, and what it declares, can change
-    /// the answer, and no place in the pattern has a row for the question
+    /// specialization asks for the definition of `class`: whether there is
+    /// one, and what it declares, can change the answer, and no place in the pattern has a row for the question
     /// (spec/ast.md §18.14.11, WP-6366). The key decides at its close, when
     /// all its rows are there ([`Self::completes_unnamed_class`]). A default
     /// template argument that deduction fills reads it for its caller. An
     /// ordinary class is not noted.
     fn note_key_completion(&mut self, class: DeclId) {
-        if self.key_scopes.scopes.is_empty() || !self.is_of_specialization(class) {
+        if self.key_scopes.scopes.is_empty() || !self.ast.written_refs.subst_keys_on() {
+            return;
+        }
+        let class = self.ast.first(class);
+        if !self.is_of_specialization(class) {
             return;
         }
         let id = match self.extent_holder() {
@@ -6620,7 +6629,6 @@ impl Sema<'_, '_> {
         self.dm_use_class(spec);
         self.replay_inst_caller_events(spec, InstReach::Definition);
         let spec = self.ast.first(spec);
-        self.note_key_completion(spec);
         // An open extent of a variable `spec` takes its misses (A4). A
         // class already in `extent_miss` with an open extent of its own is
         // under a re-opened extent (A2, F6): the earlier miss precedes the
@@ -9432,10 +9440,16 @@ impl Sema<'_, '_> {
         }
         Some(TraitReads {
             mark,
+            operands: 0,
             holder,
             #[cfg(debug_assertions)]
             audited,
         })
+    }
+
+    /// Everything noted since `r` began is an operand of the trait.
+    pub(crate) fn trait_operands_noted(&self, r: &mut TraitReads) {
+        r.operands = self.key_scopes.class_reads.borrow().len() - r.mark;
     }
 
     /// Closes a trait read scope (WP-5055 §3.3): each class read (as a
@@ -9465,7 +9479,9 @@ impl Sema<'_, '_> {
         // reads queued so far (rules L and M) are applied first, or a miss
         // read earlier in the same class would be seen only at its end.
         self.drain_base_choice_reads();
-        let missed = self.drain_class_reads(&mut reads, true);
+        let operands: Vec<DeclId> =
+            reads.iter().take(r.operands).map(|&d| self.ast.first(d)).collect();
+        let missed = self.drain_class_reads(&mut reads, Some(&operands));
         if missed {
             self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
         }
@@ -9484,9 +9500,16 @@ impl Sema<'_, '_> {
 
     /// The drain of a read scope (WP-5055 §3.3): maps `reads` to first
     /// declarations, once each, and walks every class with a definition
-    /// (a pattern's specializations are what complete); `link` also links
-    /// each as a completion of the holder. Whether a walk missed.
-    fn drain_class_reads(&mut self, reads: &mut Vec<DeclId>, link: bool) -> bool {
+    /// (a pattern's specializations are what complete); with `operands`,
+    /// those of a trait, it also links each as a completion of the holder.
+    /// Whether a walk missed.
+    ///
+    /// An operand is noted before the evaluation and is no question for
+    /// its definition: the trait that needs it asks itself. `B` of
+    /// `__is_base_of(B, D)` would count for the key only where `B` happens
+    /// to be complete already.
+    fn drain_class_reads(&mut self, reads: &mut Vec<DeclId>, operands: Option<&[DeclId]>) -> bool {
+        let link = operands.is_some();
         for d in reads.iter_mut() {
             *d = self.ast.first(*d);
         }
@@ -9498,8 +9521,11 @@ impl Sema<'_, '_> {
             if self.ast.decls.get(def).has(DeclFlags::DEPENDENT_CTX) {
                 continue;
             }
-            if link {
-                self.link_completion(c, None);
+            if let Some(operands) = operands {
+                if !operands.contains(&c) {
+                    self.note_key_completion(c);
+                }
+                self.link_completion_as(c, None, true, None);
             } else if missed {
                 break;
             }
@@ -9645,7 +9671,7 @@ impl Sema<'_, '_> {
             self.charge_var_init_reads();
         }
         let mut reads = self.key_scopes.class_reads.borrow_mut().split_off(r.mark);
-        let missed = self.drain_class_reads(&mut reads, false) || charged || also(self);
+        let missed = self.drain_class_reads(&mut reads, None) || charged || also(self);
         let holder = self.extent_holder();
         if missed && matches!(holder, ExtentHolder::Key(_)) && !self.is_shadow_repeat_holder(holder)
         {

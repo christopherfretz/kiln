@@ -255,15 +255,16 @@ impl Sema<'_, '_> {
         // The read set (spec/ast.md §18.14.11, WP-5055 §3.2): the gates
         // note every class the evaluation reads, starting with its
         // operands; at the end each is linked and summarized.
-        let reads = if crate::written_keys::trait_reads_extents(t) {
+        let mut reads = if crate::written_keys::trait_reads_extents(t) {
             self.begin_trait_reads()
         } else {
             None
         };
-        if reads.is_some() {
+        if let Some(r) = &mut reads {
             for &(q, _) in args {
                 self.note_type_read(q);
             }
+            self.trait_operands_noted(r);
         }
         let tys: Vec<QualType> = args.iter().map(|a| a.0).collect();
         let suspended = self.var_init_trait_reads(t, &tys);

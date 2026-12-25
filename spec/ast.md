@@ -21634,8 +21634,14 @@ no key when it names nothing.
   or it was complete before, in the same file, a precompiled header or a
   module. The `partial:` key of the partial specialization that the class was
   made from does not stand for it: it reads the same with and without a
-  definition. A key that has another unaccounted lookup counts none for this.
+  definition. A key that has another unaccounted lookup counts none for this;
+  the skipped places of a failed key (§18.14.15) count beside it.
   A default template argument that deduction fills counts for its caller.
+  An operand of a built-in trait counts when the trait needs its definition:
+  `D` of `__is_base_of(B, D)` does and `B` does not, also where `B` is complete
+  already. A call that copies its argument needs the definition of the
+  argument's class, so an alias over `sizeof(f(declval<T>()))` counts it when
+  the parameter of `f` is not a reference.
   Not counted:
   - a class that the signature of a function template completes when the
     constraint calls the function. With

@@ -19,7 +19,74 @@ use scratch::scratch;
 /// `uf<A *>` and without it; then the operation. `!`: the program has an
 /// error without the definition.
 const OPERATIONS: &str = "\
-@OPS@";
+pre_inc --* --* ++p
+pre_dec --* --* --p
+post_inc --* --* p++
+post_dec --* --* p--
+add --* --* p + 1
+add_rev --* --* 1 + p
+sub_int --* --* p - 1
+sub_ptr --* --* p - p
+add_assign --* --* p += 1
+sub_assign --* --* p -= 1
+subscript --* --* p[0]
+subscript_rev --* --* 0[p]
+sizeof_deref --* --* sizeof(*p)
+sizeof_type --* --* sizeof(T)
+sizeof_array --* --* sizeof(T[2])
+sizeof_ref --* --* sizeof(r)
+alignof_type --* --* alignof(T)
+alignof_expr --* --* __alignof__(*p)
+new --* --* new T
+new_init --* --* new T()
+new_array --* --* new T[2]
+new_place --* --* ::new (v) T
+delete --* --* delete p
+delete_array --* --* delete[] p
+static_cast_base --* --* static_cast<B *>(p)
+static_cast_down --* --* static_cast<T *>(b)
+static_cast_ref --* --* static_cast<B &>(r)
+dynamic_cast_base --* --* dynamic_cast<B *>(p)
+c_cast_base -- -- (B &)r
+conv_arg_ptr --* --* gb(p)
+conv_arg_ref --* --* gr(r)
+compound_conv --* --* { p } -> cv<B *>
+cond_ptr --* --* true ? p : b
+compare_base --* --* p == b
+assign_base --* --* b = p
+typeid_type --* --* typeid(T)
+typeid_expr --* --* typeid(*p)
+throw --* --* throw r
+value_init --* --* T()
+brace_init --* --* T{}
+copy --* --* T(r)
+assign C-* C-* r = r
+equal -- -- r == r
+unary_plus -- -- +r
+call_value --* --* gv(r)
+result_value --* --* fv<T>()
+dtor --* --* p->~T()
+noexcept_ctor --* --* requires noexcept(T())
+deref_only -- CC *p
+addr -- -- &r
+compare_same -- CC p == p
+bool -- CC p ? 1 : 2
+cond_value -- CC true ? *p : *p
+comma -- -- r , 1
+trait_empty --* --* requires !__is_empty(T)
+trait_complete --* --* requires (__is_constructible(T))
+trait_base --* --* requires __is_base_of(B, T)
+trait_conv --* --* requires __is_convertible(T *, B *)
+launder --* --* __builtin_launder(p)
+offsetof --* --* __builtin_offsetof(T, x)
+lambda_catch -! -! [] { try {} catch (T &) {} }
+lambda_var -! -! [] { T t; }
+memptr CC CC (r.*m)
+memptr_arrow -- CC (p->*m)
+va --* --* __builtin_va_arg(*l, T)
+member C-* C-* p->x
+qual C-* C-* typename T::B
+sizeof_val --* --* requires sizeof(T) == 4";
 
 /// What the operations use. `std::type_info` and the placement forms are
 /// written here so that no library is needed.
@@ -42,7 +109,7 @@ export template<class A> struct uf<A *> : B { int x; };
 export template<class A> struct uf<A *>;
 #endif
 export template<int> struct t {};
-export template<class T> uf<T> fv();
+export template<class T> T fv();
 export template<class A, class C> concept cv = __is_convertible(A, C);
 ";
 
@@ -179,13 +246,17 @@ fn every_operation_counts_the_class_it_completes() {
     for level in ["22", "19"] {
         let dump = |extra: &[&str]| {
             let args = [extra, &["-fsyntax-only", "-fkiln-dump-written-refs", "t.cpp"]].concat();
-            accounts(&kiln(&dir, level, &args).0, &["K_", "L_"].map(|p| ["sat:", p].concat()).each_ref().map(String::as_str))
+            accounts(
+                &kiln(&dir, level, &args).0,
+                &["K_", "L_"].map(|p| ["sat:", p].concat()).each_ref().map(String::as_str),
+            )
         };
         let (with, without) = (dump(&[]), dump(&["-DFLIP"]));
         let mut wrong = String::new();
         for (i, op) in operations().iter().enumerate() {
             for (beside, &expected) in op.expected.iter().enumerate() {
-                let key = |p: char| format!("sat:{p}_{}_{beside}<{}>", op.name, argument(i, beside));
+                let key =
+                    |p: char| format!("sat:{p}_{}_{beside}<{}>", op.name, argument(i, beside));
                 let found = |p: char| {
                     let with = &with[&key(p)];
                     let mut out = String::from(if is_certified(with) { "C" } else { "-" });
@@ -258,7 +329,6 @@ fn cases() -> Vec<Case> {
 #[test]
 fn the_count_is_the_same_on_every_route() {
     const DUMP: [&str; 2] = ["-fsyntax-only", "-fkiln-dump-written-refs"];
-    const IMAGE: &str = "-fkiln-bmi-image";
     let read = |dir: &Path, args: &[&str], note: Option<&str>| {
         let (dump, notes) = kiln(dir, "22", &[&DUMP, args].concat());
         if let Some(note) = note {
@@ -269,12 +339,15 @@ fn the_count_is_the_same_on_every_route() {
     let mut first: Option<BTreeMap<String, String>> = None;
     for (n, case) in cases().into_iter().enumerate() {
         let dir = scratch(&format!("completion-accounts-routes-{n}"));
-        let write = |file: &str, text: &[&str]| std::fs::write(dir.join(file), text.concat()).unwrap();
+        let write =
+            |file: &str, text: &[&str]| std::fs::write(dir.join(file), text.concat()).unwrap();
         let plain = case.before.replace("export ", "");
         let after = case.after.replace("export ", "");
         write("h.h", &["#pragma once\n", GLOBAL, &plain]);
-        // Without a global module fragment, which would leave no image.
-        write("m.cppm", &["export module m;\nexport extern \"C++\" {\n", GLOBAL, "}\n", &case.before]);
+        write(
+            "m.cppm",
+            &["export module m;\nexport extern \"C++\" {\n", GLOBAL, "}\n", &case.before],
+        );
         write("t.cpp", &["#include \"h.h\"\n", &after]);
         write("u.cpp", &[&after, "\n"]);
         write("i.cpp", &["import m;\n", &after]);
@@ -291,32 +364,96 @@ fn the_count_is_the_same_on_every_route() {
         }
 
         let _ = kiln(&dir, "22", &["-x", "c++-header", "h.h", "-o", "h.pch"]);
-        let _ = kiln(&dir, "22", &["--precompile", "m.cppm", "-o", "full.pcm"]);
-        let _ = kiln(&dir, "22", &[
-            "-fmodules-reduced-bmi",
-            "--precompile",
-            "m.cppm",
-            "-o",
-            "reduced.pcm",
-        ]);
-        let _ = kiln(&dir, "22", &[IMAGE, "--precompile", "m.cppm", "-o", "image.pcm"]);
-        let unit = ["-fmodule-header=user", "-xc++-header", "h.h", "-o"];
-        let _ = kiln(&dir, "22", &[&unit[..], &["hu.pcm"]].concat());
-        let _ = kiln(&dir, "22", &[&[IMAGE], &unit[..], &["hui.pcm"]].concat());
+        for kind in ["1", "2"] {
+            let (kind, out) = (format!("-fkiln-bmi-kind={kind}"), format!("m{kind}.pcm"));
+            let _ = kiln(&dir, "22", &[&kind, "--precompile", "m.cppm", "-o", &out]);
+        }
+        let unit = ["-fmodule-header=user", "-xc++-header", "h.h", "-o", "hu.pcm"];
+        let _ = kiln(&dir, "22", &unit);
         let pch = ["-fkiln-pch-snapshot=load", "-include-pch", "h.pch", "u.cpp"];
-        let imaged = Some("from its declaration image");
-        let routes: [(&str, &[&str], Option<&str>); 6] = [
+        let routes: [(&str, &[&str], Option<&str>); 4] = [
             ("precompiled header", &pch, Some("snapshot matches; restoring it")),
-            ("module", &["-fmodule-file=m=full.pcm", "i.cpp"], None),
-            ("reduced module", &["-fmodule-file=m=reduced.pcm", "i.cpp"], None),
-            ("module image", &[IMAGE, "-fmodule-file=m=image.pcm", "i.cpp"], imaged),
+            ("module, kind 1", &["-fmodule-file=m=m1.pcm", "i.cpp"], None),
+            ("module, kind 2", &["-fmodule-file=m=m2.pcm", "i.cpp"], None),
             ("header unit", &["-fmodule-file=hu.pcm", "hu.cpp"], None),
-            ("header unit image", &[IMAGE, "-fmodule-file=hui.pcm", "hu.cpp"], imaged),
         ];
         for (route, args, note) in routes {
             assert_eq!(read(&dir, args, note), text, "{route}, {}", case.name);
         }
         first.get_or_insert(text);
+    }
+}
+
+/// The operations with each parameter written out, because a constraint that
+/// uses a parameter of a requires-expression keeps the module from having a
+/// declaration image. The forms that have none for another reason are left
+/// out.
+fn without_parameters() -> Vec<(&'static str, String)> {
+    const WITHOUT_IMAGE: [&str; 4] = ["offsetof", "lambda_catch", "lambda_var", "va"];
+    let written = |word: &str| match word {
+        "p" => "(*(T **)0)",
+        "r" => "(*(T *)0)",
+        "b" => "(*(B **)0)",
+        "v" => "(*(void **)0)",
+        "m" => "(*(int T::**)0)",
+        _ => "",
+    };
+    let mut out = Vec::new();
+    for op in operations().iter().filter(|o| !WITHOUT_IMAGE.contains(&o.name)) {
+        let mut text = String::new();
+        let mut rest = op.text;
+        while !rest.is_empty() {
+            let word = rest.find(|c: char| !c.is_ascii_alphanumeric() && c != '_');
+            let (word, tail) = rest.split_at(word.unwrap_or(rest.len()));
+            // `::` and `.x` name no parameter.
+            text.push_str(if written(word).is_empty() { word } else { written(word) });
+            let next = tail.chars().next().map_or(0, char::len_utf8);
+            text.push_str(&tail[..next]);
+            rest = &tail[next..];
+        }
+        out.push((op.name, text));
+    }
+    out
+}
+
+/// [`the_count_is_the_same_on_every_route`] for the declaration image of a
+/// module, and for a class that the importer defines.
+#[test]
+fn the_count_is_the_same_from_an_image() {
+    let dir = scratch("completion-accounts-image");
+    let forms = without_parameters();
+    let mut interface =
+        TYPES.replace("export template<class A> struct uf<A *> : B { int x; };\n", "");
+    let mut uses = String::new();
+    for (i, (name, text)) in forms.iter().enumerate() {
+        for (beside, more) in ["", " typename uf<T>;"].iter().enumerate() {
+            let _ = writeln!(
+                interface,
+                "export template<class T> concept K_{name}_{beside} = requires {{ {text};{more} }};"
+            );
+            let _ =
+                writeln!(uses, "bool k{i}_{beside} = K_{name}_{beside}<{}>;", argument(i, beside));
+        }
+    }
+    let module =
+        ["export module m;\nexport extern \"C++\" {\n", GLOBAL, "}\n", &interface].concat();
+    std::fs::write(dir.join("m.cppm"), module).unwrap();
+    let dump = ["-fsyntax-only", "-fkiln-dump-written-refs"];
+    for level in ["22", "19"] {
+        let image = ["-fkiln-bmi-image", "--precompile", "m.cppm", "-o", "m.pcm"];
+        let _ = kiln(&dir, level, &image);
+        for definition in ["", "template<class A> struct uf<A *> : B { int x; };\n"] {
+            let text = [GLOBAL, &interface, definition, &uses].concat().replace("export ", "");
+            std::fs::write(dir.join("t.cpp"), text).unwrap();
+            std::fs::write(dir.join("i.cpp"), ["import m;\n", definition, &uses].concat()).unwrap();
+            let text =
+                accounts(&kiln(&dir, level, &[&dump[..], &["t.cpp"]].concat()).0, &["sat:K_"]);
+            let args = ["-fkiln-bmi-image", "-fmodule-file=m=m.pcm", "i.cpp"];
+            let (found, notes) = kiln(&dir, level, &[&dump[..], &args].concat());
+            assert!(notes.contains("from its declaration image"), "{notes}");
+            assert_eq!(text.len(), 2 * forms.len());
+            assert_eq!(accounts(&found, &["sat:K_"]), text, "level {level}, {definition:?}");
+        }
     }
 }
 
@@ -344,19 +481,111 @@ fn every_class_and_kind_of_key_is_counted() {
     const NAMED: &str = "requires(T *p) { ++p; typename uf<T>; }";
     let of = |key: &str| format!("bool b = {key};\n");
     let rows: [(&str, &str, String, &str); 13] = [
-        ("partial", PARTIAL, format!("template<class T> concept K = {NAMED};\n{}", of("K<uf<int *>>")), "sat:K"),
-        ("primary", PRIMARY, format!("template<class T> concept K = {NAMED};\n{}", of("K<uf<int *>>")), "sat:K"),
-        ("explicit", EXPLICIT, format!("template<class T> concept K = {NAMED};\n{}", of("K<uf<int *>>")), "sat:K"),
-        ("member class", MEMBER, format!("template<class T> concept K = {NAMED};\n{}", of("K<ou<int>::in>")), "sat:K"),
-        ("formed", PARTIAL, format!("template<class T> concept K = requires(uf<T> *p) {{ ++p; }};\n{}", of("K<int *>")), "sat:K"),
-        ("formed in sizeof", PARTIAL, format!("template<class T> concept K = requires {{ sizeof(uf<T>); }};\n{}", of("K<int *>")), "sat:K"),
-        ("type of an operand", PARTIAL, format!("template<class T> uf<T> &mk();\ntemplate<class T> concept K = requires {{ sizeof(mk<T>()); }};\n{}", of("K<int *>")), "sat:K"),
-        ("friend of an operand", FRIEND, format!("template<class T, class U> concept K = requires(U *q) {{ sizeof(mkr(q)); requires sizeof(g2((X<U> *)0, T())) == 1; }};\n{}", of("K<Tf, int>")), "sat:K"),
-        ("complete before", PARTIAL, format!("static_assert(sizeof(uf<char *>) == 4);\nint n = sizeof(uf<int *> *);\ntemplate<class T> concept K = {NAMED};\n{}", of("K<uf<int *>>")), "sat:K"),
-        ("requires-clause", PARTIAL, format!("template<class T> requires {NAMED} char f(T *);\nchar (&f(...))[2];\n{}", of("sizeof(f((uf<int *> *)0)) == 1")), "sat:f"),
-        ("alias", PARTIAL, format!("template<int> struct I {{}};\ntemplate<class T> using K = I<sizeof(++*(T **)0)>;\ntemplate<class T> char f(K<T> *);\ntemplate<class T> char (&f(...))[2];\n{}", of("sizeof(f<uf<int *>>(0)) == 1")), "alias:K"),
-        ("partial specialization", PARTIAL, format!("template<class...> using vt = void;\ntemplate<class T, class = void> struct K {{ char c[2]; }};\ntemplate<class T> struct K<T, vt<decltype(++*(T **)0)>> {{ char c; }};\n{}", of("sizeof(K<uf<int *>>) == 1")), "partial:K"),
-        ("default of a deduction", PARTIAL, format!("template<class T, class = decltype(++*(T **)0)> char f(T *);\nchar (&f(...))[2];\ntemplate<class T> concept K = requires(T *p) {{ sizeof(char[sizeof(f(p)) == 1 ? 1 : -1]); }};\n{}", of("K<uf<int *>>")), "sat:K"),
+        (
+            "partial",
+            PARTIAL,
+            format!("template<class T> concept K = {NAMED};\n{}", of("K<uf<int *>>")),
+            "sat:K",
+        ),
+        (
+            "primary",
+            PRIMARY,
+            format!("template<class T> concept K = {NAMED};\n{}", of("K<uf<int *>>")),
+            "sat:K",
+        ),
+        (
+            "explicit",
+            EXPLICIT,
+            format!("template<class T> concept K = {NAMED};\n{}", of("K<uf<int *>>")),
+            "sat:K",
+        ),
+        (
+            "member class",
+            MEMBER,
+            format!("template<class T> concept K = {NAMED};\n{}", of("K<ou<int>::in>")),
+            "sat:K",
+        ),
+        (
+            "formed",
+            PARTIAL,
+            format!(
+                "template<class T> concept K = requires(uf<T> *p) {{ ++p; }};\n{}",
+                of("K<int *>")
+            ),
+            "sat:K",
+        ),
+        (
+            "formed in sizeof",
+            PARTIAL,
+            format!(
+                "template<class T> concept K = requires {{ sizeof(uf<T>); }};\n{}",
+                of("K<int *>")
+            ),
+            "sat:K",
+        ),
+        (
+            "type of an operand",
+            PARTIAL,
+            format!(
+                "template<class T> uf<T> &mk();\ntemplate<class T> concept K = requires {{ sizeof(mk<T>()); }};\n{}",
+                of("K<int *>")
+            ),
+            "sat:K",
+        ),
+        (
+            "friend of an operand",
+            FRIEND,
+            format!(
+                "template<class T, class U> concept K = requires(U *q) {{ sizeof(mkr(q)); requires sizeof(g2((X<U> *)0, T())) == 1; }};\n{}",
+                of("K<Tf, int>")
+            ),
+            "sat:K",
+        ),
+        (
+            "complete before",
+            PARTIAL,
+            format!(
+                "#ifndef FLIP\nstatic_assert(sizeof(uf<int *>) == 4);\n#endif\nint n = sizeof(uf<int *> *);\ntemplate<class T> concept K = {NAMED};\n{}",
+                of("K<uf<int *>>")
+            ),
+            "sat:K",
+        ),
+        (
+            "requires-clause",
+            PARTIAL,
+            format!(
+                "template<class T> requires {NAMED} char f(T *);\nchar (&f(...))[2];\n{}",
+                of("sizeof(f((uf<int *> *)0)) == 1")
+            ),
+            "sat:f",
+        ),
+        (
+            "alias",
+            PARTIAL,
+            format!(
+                "template<int> struct I {{}};\ntemplate<class T> using K = I<sizeof(++*(T **)0)>;\ntemplate<class T> char f(K<T> *);\ntemplate<class T> char (&f(...))[2];\n{}",
+                of("sizeof(f<uf<int *>>(0)) == 1")
+            ),
+            "alias:K",
+        ),
+        (
+            "partial specialization",
+            PARTIAL,
+            format!(
+                "template<class...> using vt = void;\ntemplate<class T, class = void> struct K {{ char c[2]; }};\ntemplate<class T> struct K<T, vt<decltype(++*(T **)0)>> {{ char c; }};\n{}",
+                of("sizeof(K<uf<int *>>) == 1")
+            ),
+            "partial:K",
+        ),
+        (
+            "default of a deduction",
+            PARTIAL,
+            format!(
+                "template<class T, class = decltype(++*(T **)0)> char f(T *);\nchar (&f(...))[2];\ntemplate<class T> concept K = requires(T *p) {{ sizeof(char[sizeof(f(p)) == 1 ? 1 : -1]); }};\n{}",
+                of("K<uf<int *>>")
+            ),
+            "sat:K",
+        ),
     ];
     let dir = scratch("completion-accounts-kinds");
     let mut wrong = String::new();
@@ -367,7 +596,8 @@ fn every_class_and_kind_of_key_is_counted() {
                 let args = [flip, &["-fsyntax-only", "-fkiln-dump-written-refs", "t.cpp"]].concat();
                 let found = accounts(&kiln(&dir, level, &args).0, &[key]);
                 // A failed match or alias need not leave a key.
-                if (found.is_empty() && flip.is_empty()) || found.values().any(|a| is_certified(a)) {
+                if (found.is_empty() && flip.is_empty()) || found.values().any(|a| is_certified(a))
+                {
                     let _ = writeln!(wrong, "{name}, level {level} {flip:?}: {found:?}");
                 }
             }
