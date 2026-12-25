@@ -162,7 +162,9 @@ impl Substituter<'_, '_, '_> {
                             }
                             _ => return PackPrecheck::Run(None),
                         },
-                        ArgLookup::Retain(_) | ArgLookup::Missing => return PackPrecheck::Run(None),
+                        ArgLookup::Retain(_) | ArgLookup::Missing => {
+                            return PackPrecheck::Run(None);
+                        }
                     }
                 }
                 PackHit::LocalPack { decl, loc } => {
