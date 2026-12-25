@@ -75,8 +75,8 @@
 51:26-51:27  member  'm' -> ns::A::m@14:7 spec=ex_hetero@43:5
 51:26-51:27  member  'm' -> ns::B::m@19:8 spec=ex_hetero@43:5
 51:32-51:37  expr  'adl_g' -> (dependent) in=ex_hetero@43:5 def=0+adl
-51:32-51:37  expr  'adl_g' -> ns::adl_g@24:5 spec=ex_hetero@43:5 how=adl adl-ns=ns@10:11 adl-cls=ns::A@11:8 adl-bring=ns@10:11<-ns::A@11:8 routes=adl-ns(ns@10:11->ns::adl_g@24:5)
-51:32-51:37  expr  'adl_g' -> ns::adl_g@25:5 spec=ex_hetero@43:5 how=adl adl-ns=ns@10:11 adl-cls=ns::B@16:8 adl-bring=ns@10:11<-ns::B@16:8 routes=adl-ns(ns@10:11->ns::adl_g@25:5)
+51:32-51:37  expr  'adl_g' -> ns::adl_g@24:5 spec=ex_hetero@43:5 how=adl adl-ns=ns@10:11 adl-cls=ns::A@11:8 adl-bring=ns@10:11<-ns::A@11:8 routes=adl-ns(ns@10:11->ns::adl_g@24:5) cand=adl(ns::adl_g@24:5,ns::adl_g@25:5)
+51:32-51:37  expr  'adl_g' -> ns::adl_g@25:5 spec=ex_hetero@43:5 how=adl adl-ns=ns@10:11 adl-cls=ns::B@16:8 adl-bring=ns@10:11<-ns::B@16:8 routes=adl-ns(ns@10:11->ns::adl_g@25:5) cand=adl(ns::adl_g@24:5,ns::adl_g@25:5)
 51:38-51:39  expr  'x' -> x@49:22 in=ex_hetero@43:5
 51:30-51:31  operator  '+' -> (dependent) in=ex_hetero@43:5 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 51:30-51:31  operator  '+' -> (builtin) spec=ex_hetero@43:5 how=builtin routes=none
