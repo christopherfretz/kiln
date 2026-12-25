@@ -186,17 +186,14 @@ impl Sema<'_, '_> {
                 ArgView::TemplateExpansion { .. } | ArgView::Pack(_) => return None,
                 _ => None,
             };
-            match (pattern, u.pack) {
-                (Some(pattern), Some(p)) => {
-                    for i in p..u.given.len() {
-                        args.push(self.given_arg(pattern, u));
-                        element.push(Some(i));
-                    }
+            if let (Some(pattern), Some(p)) = (pattern, u.pack) {
+                for i in p..u.given.len() {
+                    args.push(self.given_arg(pattern, u));
+                    element.push(Some(i));
                 }
-                _ => {
-                    args.push(self.given_arg(a, u));
-                    element.push(None);
-                }
+            } else {
+                args.push(self.given_arg(a, u));
+                element.push(None);
             }
         }
         let used = self.used_alias_args(alias, &args, depth)?;

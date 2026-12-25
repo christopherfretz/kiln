@@ -202,6 +202,7 @@ impl<'a, 's, 'd> Walk<'a, 's, 'd> {
         self.children = children;
     }
 
+    #[allow(clippy::too_many_lines)]
     fn expr(&mut self, e: ExprId, asked: Asked) {
         let s = self.sema;
         let x = &s.ast.exprs;
@@ -421,6 +422,7 @@ impl<'a, 's, 'd> Walk<'a, 's, 'd> {
 
     /// Whether `n` can throw apart from its operands. Those that count go
     /// to `nodes`.
+    #[allow(clippy::too_many_lines)]
     fn throws(&mut self, n: ExprId, nodes: &mut Vec<ExprId>) -> Throws {
         let s = self.sema;
         let x = &s.ast.exprs;
