@@ -983,6 +983,20 @@ fn a_scan_keeps_the_inputs_of_every_command() {
             kept(&d, &before, &cmd);
         }
     }
+    // A relative name in such a directory is no file: the scanner's own
+    // directory, or that of the command before, has another file of that
+    // name, which the output may be.
+    let db = format!(
+        r#"[{}, {{"directory": "{dir}/none", "file": "b.cpp", "command": "kiln++ -c b.cpp"}}]"#,
+        entry("-c a.cpp")
+    );
+    std::fs::write(d.join("db.json"), db).unwrap();
+    let o = output(in_dir(Command::new(&scan), &d).args(words(line)).arg("b.cpp"));
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(o.status.code(), Some(1), "{err}");
+    assert!(err.contains("cannot change to directory") && !err.contains("input file"), "{err}");
+    let rules = std::fs::read_to_string(d.join("b.cpp")).unwrap();
+    assert!(rules.contains("\"rules\""), "{rules}");
 }
 
 /// `-` as an input is standard input, not a file of that name, which an

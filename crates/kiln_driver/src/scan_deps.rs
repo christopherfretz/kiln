@@ -260,10 +260,22 @@ impl Command {
     }
 
     /// The parsed command line. Response files are read in the process's
-    /// working directory, the command's.
-    fn parse(&self, scanner_compat: Option<ClangCompat>) -> Args {
+    /// working directory, the command's when it was `entered`. A command
+    /// whose directory cannot be entered is not scanned: of its response
+    /// files only regular ones with an absolute name are read, so none is
+    /// taken from another command (standard input, a FIFO).
+    fn parse(&self, scanner_compat: Option<ClangCompat>, entered: bool) -> Args {
+        use crate::rsp::{RspFile, expand_checked, expand_with};
         let (compiler, cargs) = self.split();
-        if let Ok(expanded) = crate::rsp::expand_checked(cargs, &kiln_source::WorkDir::process()) {
+        let expanded = if entered {
+            expand_checked(cargs, &kiln_source::WorkDir::process())
+        } else {
+            expand_with(cargs, std::path::Path::new(""), &mut |p| {
+                let text = (p.is_absolute() && p.is_file()).then(|| std::fs::read(p).ok());
+                text.flatten().map_or(RspFile::Missing, RspFile::Bytes)
+            })
+        };
+        if let Ok(expanded) = expanded {
             Args::parse_as_with_fallback_compat(compiler, &expanded.words, true, scanner_compat)
         } else {
             let mut args =
@@ -277,17 +289,18 @@ impl Command {
     }
 }
 
-/// The input files of `c`, before anything is scanned; of an entry whose
-/// directory cannot be entered (its scan reports that) those with an
-/// absolute path. Leaves the process in the entry's directory, as
-/// [`scan_command`].
-fn input_files(
+/// The parsed command line of `c` and its input files, before anything is
+/// scanned; of an entry whose directory cannot be entered (its scan reports
+/// that) those with an absolute path. The scan uses these arguments: a
+/// response file can be a FIFO or standard input, which is read only once.
+/// Leaves the process in the entry's directory, as [`scan_command`].
+fn parse_command(
     c: &Command,
     scanner_compat: Option<ClangCompat>,
     cwd: Option<&std::path::Path>,
-) -> InputFiles {
+) -> (Args, InputFiles) {
     let entered = c.directory.is_none() || std::env::set_current_dir(c.base(cwd)).is_ok();
-    let mut args = c.parse(scanner_compat);
+    let mut args = c.parse(scanner_compat, entered);
     if !entered {
         args.inputs =
             args.inputs.iter().filter(|i| args.fs_path(&i.path).is_absolute()).cloned().collect();
@@ -297,7 +310,8 @@ fn input_files(
     let silent = SharedWriter::new(std::io::sink());
     let drv = make_engine(&sm, &DiagOptions::default(), silent, None);
     let tc = crate::toolchain_of(&args, &drv);
-    InputFiles::of(&args, &tc)
+    let input_files = InputFiles::of(&args, &tc);
+    (args, input_files)
 }
 
 /// A P1689 rule (one per scanned command).
@@ -392,20 +406,13 @@ pub(crate) fn run(argv0: &str, words: &[String], mut io: Io) -> i32 {
     // command writes (`-MF`) can be the input of a later one, and a command
     // whose scan fails has inputs too.
     let database = opts.database.as_deref().map(InputFiles::one);
-    let of = |c| input_files(c, scanner_compat, cwd.as_deref());
-    let input_files = InputFiles::all(database.into_iter().chain(commands.iter().map(of)));
+    let parse = |c| parse_command(c, scanner_compat, cwd.as_deref());
+    let (args, inputs): (Vec<Args>, Vec<InputFiles>) = commands.iter().map(parse).unzip();
+    let input_files = InputFiles::all(database.into_iter().chain(inputs));
     let mut results = Results { input_files, ..Results::default() };
     let mut rc = 0;
-    for c in &commands {
-        if !scan_command(
-            c,
-            opts.format,
-            flavour,
-            scanner_compat,
-            cwd.as_deref(),
-            &mut io,
-            &mut results,
-        ) {
+    for (c, args) in commands.iter().zip(args) {
+        if !scan_command(c, args, opts.format, flavour, cwd.as_deref(), &mut io, &mut results) {
             rc = 1;
         }
     }
@@ -428,12 +435,13 @@ pub(crate) fn run(argv0: &str, words: &[String], mut io: Io) -> i32 {
     rc
 }
 
-/// Scans one command into `results`; false after an error (reported).
+/// Scans one command, whose parsed command line is `args`, into `results`;
+/// false after an error (reported).
 fn scan_command(
     c: &Command,
+    mut args: Args,
     format: Format,
     flavour: Flavour,
-    scanner_compat: Option<ClangCompat>,
     cwd: Option<&std::path::Path>,
     io: &mut Io,
     results: &mut Results,
@@ -456,7 +464,6 @@ fn scan_command(
         return fail(results);
     }
     let (compiler, cargs) = c.split();
-    let mut args = c.parse(scanner_compat);
     args.scan_deps = true;
     args.input_files = results.input_files.clone();
     // The make and full formats list every header whatever the command

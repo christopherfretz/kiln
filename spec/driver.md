@@ -3728,8 +3728,12 @@ stands for (`--imacros=f` as `-imacros`, `f`), `-target X` as
 and written whatever the jobs' outcome; `-###` writes none (clang's). A
 file that cannot be written is the driver error `compilation database
 '<file>' could not be opened: <reason>` (`drv_compilation_database`),
-exit 1, and no job runs (clang's). The executable path is kiln's own, the one difference from a
-clang fragment.
+exit 1, and no job for a source or an assembler file and no link runs
+(clang's). An exception is an input that is a header (`-x c++-header h.h`,
+`-x c++-user-header h.h`, without `--precompile` and `-fmodule-header`): its
+job runs before the file is opened, so its output is made, and a run without
+another job ignores `-MJ` (WP-6478). The executable path is kiln's own, the
+one difference from a clang fragment.
 
 ## Time trace
 
@@ -4403,8 +4407,12 @@ its functions to bytecode.
   their dependency files and traces, are written under `-###` too today
   (WP-6378), and so they are checked there.
   After such an error the outputs that were written before, by an earlier job
-  of the command or by the same one, are there and complete. What the same
-  job would have written later is not there, and a link is not run. This holds for every output a job writes, named
+  of the command or by the same one, are there and complete, and a link is
+  not run. What the same job would have written later may or may not be
+  there. After a refused report, log or module file its object never is, but
+  a dependency file or a `-fconstexpr-profile=` file can be: after a refused
+  `m.pcm` of `-fmodule-output -MD` the job still writes `m.d`. The error
+  itself holds for every output a job writes, named
   (`-o`, `-MF`, `-MJ`, `-fmodule-output=`, `-ftime-trace=`,
   `-fconstexpr-report=`, `-fconstexpr-profile=`) or by default (`x.o`,
   `x.pcm`, `x.d`, `x.json`, `x.dwo`, `x.gcno`, `a.out`, ...). A trace that
