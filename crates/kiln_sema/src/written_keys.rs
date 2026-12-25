@@ -72,6 +72,12 @@ fn charges_constant_evaluation(kind: SubstKind) -> bool {
     accounts_for_dependent_values(kind) || kind == SubstKind::Alias
 }
 
+/// Whether a key of `kind` counts a class it completes and does not name
+/// ([`Sema::note_key_completion`], spec/ast.md §18.14.11).
+const fn counts_completions(kind: SubstKind) -> bool {
+    matches!(kind, SubstKind::Satisfaction | SubstKind::Alias | SubstKind::PartialMatch)
+}
+
 /// The closed transparent whitelist of the constant-evaluation root walk
 /// (H5, spec/ast.md §18.14.11, WP-5026): node kinds descended without a
 /// charge. Every other kind is listed with its own rule or charges.
@@ -779,6 +785,9 @@ pub(crate) enum ScopeEvent {
     /// An entry an element of a pack expansion was not substituted for,
     /// because an earlier place failed (§18.14.15).
     Cut(WrittenRefId, SkipReason),
+    /// The substitution asked for the definition of this class, a
+    /// specialization or a member of one ([`Sema::note_key_completion`]).
+    Completes(DeclId),
 }
 
 /// How an attempt-capable key scope ended.
@@ -3609,7 +3618,8 @@ impl Sema<'_, '_> {
             && charges_constant_evaluation(s.kind)
             && (s.has_miss()
                 || s.name_misses != 0
-                || s.events.iter().any(|e| matches!(e, ScopeEvent::ConstexprLookup(_))));
+                || s.events.iter().any(|e| matches!(e, ScopeEvent::ConstexprLookup(_)))
+                || self.completes_unnamed_class(&s));
         // WP-4981: a key of another kind than an attempt is placed where it
         // was substituted, from the home the closed scope leaves.
         // WP-5479: entity-part keys closed in their own entity frame are
@@ -6521,6 +6531,75 @@ impl Sema<'_, '_> {
         self.link_completion_as(spec, None, false, None);
     }
 
+    /// The substitution of a concept, an alias template or a partial
+    /// specialization asks for the definition of `class` (a first
+    /// declaration): whether there is one, and what it declares, can change
+    /// the answer, and no place in the pattern has a row for the question
+    /// (spec/ast.md §18.14.11, WP-6366). The key decides at its close, when
+    /// all its rows are there ([`Self::completes_unnamed_class`]). A default
+    /// template argument that deduction fills reads it for its caller. An
+    /// ordinary class is not noted.
+    fn note_key_completion(&mut self, class: DeclId) {
+        if self.key_scopes.scopes.is_empty() || !self.is_of_specialization(class) {
+            return;
+        }
+        let id = match self.extent_holder() {
+            ExtentHolder::Key(id) => id,
+            ExtentHolder::Attempt => {
+                let Some(a) = self.key_scopes.deduced_default_attempts.last() else { return };
+                let caller = a.caller;
+                if self
+                    .key_scopes
+                    .scopes
+                    .get(caller.index as usize)
+                    .is_none_or(|s| s.serial != caller.serial)
+                {
+                    return;
+                }
+                KeyScopeId(caller.index)
+            }
+            _ => return,
+        };
+        let Some(s) = self.key_scopes.scopes.get_mut(id.0 as usize) else { return };
+        let event = ScopeEvent::Completes(class);
+        if counts_completions(s.kind) && s.events.last() != Some(&event) {
+            s.events.push(event);
+        }
+    }
+
+    /// Whether `class` is made from a template: a specialization, or a
+    /// class inside of one.
+    fn is_of_specialization(&self, class: DeclId) -> bool {
+        self.ast.decls.record(class).is_some()
+            && std::iter::successors(Some(class), |&d| self.ast.semantic_parent(d))
+                .any(|d| self.ast.spec_info(d).is_some())
+    }
+
+    /// Whether `s` asked for the definition of a class
+    /// ([`Self::note_key_completion`]) that none of its rows names: the
+    /// class itself, something declared in it, or a name looked up in it.
+    fn completes_unnamed_class(&self, s: &KeyScope) -> bool {
+        let named = |class: DeclId| {
+            let inside = |d: DeclId| {
+                std::iter::successors(Some(d), |&d| self.ast.semantic_parent(d))
+                    .any(|d| self.ast.first(d) == class)
+            };
+            s.rows.iter().any(|r| {
+                r.naming_class.is_some_and(|c| self.ast.first(c) == class)
+                    || r.entity.is_some_and(inside)
+                    || r.found.is_some_and(inside)
+            })
+        };
+        let mut last = None;
+        s.events.iter().any(|event| match *event {
+            ScopeEvent::Completes(class) if last != Some(class) => {
+                last = Some(class);
+                !named(class)
+            }
+            _ => false,
+        })
+    }
+
     #[allow(
         clippy::too_many_lines,
         reason = "completion linking checks extent/selection rules and tags partial roles"
@@ -6541,6 +6620,7 @@ impl Sema<'_, '_> {
         self.dm_use_class(spec);
         self.replay_inst_caller_events(spec, InstReach::Definition);
         let spec = self.ast.first(spec);
+        self.note_key_completion(spec);
         // An open extent of a variable `spec` takes its misses (A4). A
         // class already in `extent_miss` with an open extent of its own is
         // under a re-opened extent (A2, F6): the earlier miss precedes the
@@ -7474,6 +7554,7 @@ impl Sema<'_, '_> {
                 | ScopeEvent::SkippedAt(..)
                 | ScopeEvent::FailedPart(..)
                 | ScopeEvent::Cut(..)
+                | ScopeEvent::Completes(_)
                 | ScopeEvent::Twin(_, _)
                 | ScopeEvent::TokenLessTwin(_, _) => {}
             }
@@ -19653,6 +19734,7 @@ impl Sema<'_, '_> {
             self.add_constexpr_lookup_misses(s);
         }
         self.add_default_arg_delegation_miss(s);
+        self.add_completion_miss(s);
         s.count_name_misses();
         let prefix = if entry.is_some()
             || child != SubstFail::NO_CHILD
@@ -19956,7 +20038,18 @@ impl Sema<'_, '_> {
             self.add_constexpr_lookup_misses(s);
         }
         self.add_default_arg_delegation_miss(s);
+        self.add_completion_miss(s);
         self.add_token_less_miss(s);
+    }
+
+    /// One miss for the classes that `s` completed and no row of it names
+    /// ([`Self::completes_unnamed_class`]), whatever their number. The key
+    /// of the partial specialization such a class was made from is no
+    /// record of it: that key is the same with and without a definition.
+    fn add_completion_miss(&self, s: &mut KeyScope) {
+        if !s.has_miss() && self.completes_unnamed_class(s) {
+            s.misses = 1;
+        }
     }
 
     /// A constraint can select a function or a partial specialization where
@@ -20293,6 +20386,7 @@ impl Sema<'_, '_> {
                 | ScopeEvent::SkippedAt(..)
                 | ScopeEvent::FailedPart(..)
                 | ScopeEvent::Cut(..)
+                | ScopeEvent::Completes(_)
                 | ScopeEvent::Twin(_, _)
                 | ScopeEvent::TokenLessTwin(_, _) => {}
             }
@@ -22083,6 +22177,7 @@ impl Sema<'_, '_> {
             | ScopeEvent::SkippedAt(..)
             | ScopeEvent::FailedPart(..)
             | ScopeEvent::Cut(..)
+            | ScopeEvent::Completes(_)
             | ScopeEvent::Twin(_, _)
             | ScopeEvent::TokenLessTwin(_, _) => None,
         };

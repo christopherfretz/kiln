@@ -899,9 +899,10 @@ fn other_build(id: &[(String, String)], build: Option<&str>) -> Option<String> {
 
 /// The producer charged the account of a key with a bare missing place
 /// (WP-5838), and gave a completion that no type names a place, which it
-/// neither charges nor leaves bare (`2`, WP-5819).
+/// neither charges nor leaves bare (`2`, WP-5819), and charged a key for a
+/// class it completes and does not name (`3`, WP-6366).
 const UNPLACED_CHARGES: &str = "written-reference unplaced key charges";
-const UNPLACED_CHARGE_POLICY: &str = "2";
+const UNPLACED_CHARGE_POLICY: &str = "3";
 
 /// The producer ran with `-fkiln-omit-completion-places-for-testing`
 /// (WP-5819), whose keys lack places. Only such a producer has the

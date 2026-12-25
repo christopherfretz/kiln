@@ -91,7 +91,9 @@ pub(super) enum Named {
     Selects,
     /// Every form as one that cannot, but a trait that reads a class made
     /// from a template ([`trait_instantiates`]): completing the class is a
-    /// substitution of its own, and the trait leaves no record of it.
+    /// substitution of its own, and the trait leaves no record of it. Any
+    /// other form that completes one is counted where it is substituted
+    /// (spec/ast.md §18.14.11, "Classes completed without a name").
     Read,
 }
 
@@ -369,7 +371,8 @@ fn cast_can_select(ast: &Ast, e: ExprId, args: &Arguments) -> bool {
 /// from a template: a specialization that the constraint forms (`X<T>`), one
 /// that is the argument of a parameter, a member type, an array of one.
 /// Completing the class is a substitution, and the key has no record of it.
-/// (That `sizeof` does so is counted where it is substituted.)
+/// (Any other form that does so, `sizeof` too, is counted where it is
+/// substituted.)
 fn trait_instantiates(ast: &Ast, e: ExprId, args: &Arguments) -> bool {
     let ex = &ast.exprs;
     if ex.get(e).kind() != ExprKind::TypeTraitExpr {

@@ -21592,17 +21592,14 @@ no key when it names nothing.
   that specializes `iterator_traits<I>` flips the answer. It is counted, with
   the keys that reach it (`__iter_traits`, `__iter_concept`), until such a key
   reaches the records of the class that it completes (WP-5834).
+  Every other form that completes such a class is counted where it asks for
+  the definition (the next item), beside a name too.
   Limits that remain, in a written template-head and in a concept (a
   form whose clause is not judged, see above, is never certified):
-  - Of the constructs that complete a class made from a template, only the
-    built-in type traits, `sizeof` and `alignof` written in the constraint
-    itself count beside a name. The others read `cert=1` although another
-    definition of a template that the class uses changes the answer:
-    `noexcept` of a constructor, a destructor, a copy or an assignment,
-    `static_cast` to a base, an argument or a pointer converted to a base, and
-    a trait behind a name (`std::is_empty_v<T>`, `std::is_empty<T>::value`)
-    (WP-5834). So does the body of a `constexpr` constructor that the
-    constraint runs (WP-6096).
+  - A trait behind a name (`std::is_empty_v<T>`, `std::is_empty<T>::value`)
+    completes the class in a variable or a class of its own, which the key
+    does not count (WP-5834). Nor does it count what the body of a
+    `constexpr` constructor that the constraint runs asks for (WP-6096).
   - Any other clause with a name that also selects without a token is
     accounted for its names and operators alone, and such a selection that
     failed is not shown (WP-5788). The substitution of an alias template or of
@@ -21618,6 +21615,44 @@ no key when it names nothing.
     (`Y<int>::k`) and what another concept names do not, and the check is
     certified although a specialization changes the answer (WP-6056).
   - A variable template that the constraint asks is not read (WP-6079, below).
+- **Classes completed without a name (WP-6366).** `++p`, `p[0]`, `sizeof(*p)`,
+  `sizeof(T)`, `new T`, `delete p`, `static_cast<B *>(p)`, `noexcept(T())`, an
+  argument converted to a base and an operand of class type each need the
+  definition of a class, and no token names the question. Whether there is a
+  definition, and which functions it declares as friends, changes the answer.
+  A `Satisfaction`, `Alias` or `PartialMatch` key whose substitution asks for
+  the definition of a class made from a template (a specialization, or a class
+  inside of one) counts one unaccounted lookup, however many such classes
+  there are, when none of its rows names the class: as its entity, as the
+  class of its entity, or as the class that the name was looked up in. So with
+  `template<class T> struct X<T *> { int x; };` the key of `requires(T *p) {
+  ++p; typename Y<T>; }` for `X<int *>` reads `unaccounted=1 cert=0`, and that
+  of `requires(T &r) { r.x; }` can be certified, because `x` is a member of
+  `X<int *>`. The class counts wherever its type comes from: an argument of
+  the key, a type that the constraint forms, the type that a function named
+  there returns (`sizeof(f(q))`). It counts whether this request completes it
+  or it was complete before, in the same file, a precompiled header or a
+  module. The `partial:` key of the partial specialization that the class was
+  made from does not stand for it: it reads the same with and without a
+  definition. A key that has another unaccounted lookup counts none for this.
+  A default template argument that deduction fills counts for its caller.
+  Not counted:
+  - a class that the signature of a function template completes when the
+    constraint calls the function. With
+    `template<class T> auto f(T *) -> decltype(++*(X<T *> **)0, char());` and
+    `char (&f(...))[2];` the check of `requires(T *p) { typename Y<T>;
+    sizeof(char[sizeof(f(p)) == 1 ? 1 : -1]); }` reads `cert=1`, although it
+    fails without the definition of `X<T *>`. The same holds for a parameter
+    type, a default template argument that is a type and the type of a constant
+    template parameter (WP-5834). A `sizeof(X<T *>)` in the signature is
+    counted, as a value;
+  - a class that the definition of another class, a variable or a function body
+    completes (WP-5834);
+  - a class written outside templates. It is judged by the next item when an
+    argument of the key names it, and not at all when only the type of an
+    operand does.
+
+  A key that names the class it completes, instead of counting it, is WP-6486.
 - **Closed types (WP-5645).** A class or an enumeration written outside
   templates can be made from a template all the same: `enum G : typename
   Tr<int>::type {}`, `struct D : Y<int> {}`. A specialization of `Tr<int>` or

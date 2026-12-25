@@ -729,7 +729,8 @@ static_assert(alignof(typename [: saved :]) == 16);
         let old = with_identity_component(&pch, "written-reference completion places", None);
         let name = "written-reference unplaced key charges";
         for (value, why, placed) in [
-            ("2", USED, false),
+            ("3", USED, false),
+            ("2", "not used: written-reference unplaced key charges differ", true),
             ("1", "not used: written-reference unplaced key charges differ", true),
         ] {
             let bytes = with_identity_component(&old, name, Some(value));
