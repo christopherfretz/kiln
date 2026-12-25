@@ -7307,8 +7307,9 @@ diagnostics and IR.
     deduces `cv A`. It initializes element-wise with an
     `ArrayInitLoopExpr` (`decomp_array_type`, `init_decomposition_array`,
     clang's `TryArrayCopy`). An array prvalue, `(C[2]){1, 2}` or
-    `Arr{1, 2}`, is `e` itself and none of its elements is copied, as in
-    clang 22; the elements are destroyed with `e` (WP-6319).
+    `Arr{1, 2}`, is `e` itself in `= x` and `(x)`: none of its elements
+    is copied, as in clang and GCC. In `{x}` it is materialized as an
+    lvalue and its elements are copied, as in GCC (WP-6319).
   - Otherwise `e` is deduced and initialized as an ordinary variable.
     `auto [a, b]{x}` is direct-list-initialization, so `e` deduces the
     type of `x`; instantiation (`decomp_declare`) keeps the pattern's
