@@ -232,6 +232,7 @@ impl Sema<'_, '_> {
     }
 
     #[allow(clippy::too_many_arguments, reason = "extent wrapper for var spec decl")]
+    #[allow(clippy::too_many_lines, reason = "choice, declaration and type of one specialization")]
     fn instantiate_var_spec_decl_extent(
         &mut self,
         tmpl: DeclId,
