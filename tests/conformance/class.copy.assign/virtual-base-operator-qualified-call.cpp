@@ -8,7 +8,7 @@
 //@ stdout: move 1 1
 //@ stdout: two bases 1 3
 //@ stdout: further down 1 1
-//@ stdout: pure 1
+//@ stdout: pure 1 1
 //@ stdout: covariant 1
 //@ stdout: virtual base 1 1
 //@ stdout: member 1 1 1 2
@@ -57,6 +57,7 @@ struct Bottom : Middle {
   constexpr B &operator=(const B &) override { log = log * 10 + 2; return *this; }
   constexpr B &operator=(B &&) override { log = log * 10 + 2; return *this; }
 };
+// A pure function with a definition is called as well ([class.abstract]/2).
 struct Pure {
   int log = 0;
   constexpr virtual Pure &operator=(const Pure &) = 0;
@@ -65,6 +66,22 @@ constexpr Pure &Pure::operator=(const Pure &) { log = log * 10 + 1; return *this
 struct OfPure : Pure {
   constexpr Pure &operator=(const Pure &) override { log = log * 10 + 2; return *this; }
   constexpr OfPure &operator=(const OfPure &) = default;
+};
+template <class T> struct PureTemplate {
+  int log = 0;
+  constexpr virtual PureTemplate &operator=(const PureTemplate &) = 0;
+};
+template <class T>
+constexpr PureTemplate<T> &PureTemplate<T>::operator=(const PureTemplate &) {
+  log = log * 10 + 1;
+  return *this;
+}
+template <class T> struct OfPureTemplate : PureTemplate<T> {
+  constexpr PureTemplate<T> &operator=(const PureTemplate<T> &) override {
+    this->log = this->log * 10 + 2;
+    return *this;
+  }
+  constexpr OfPureTemplate &operator=(const OfPureTemplate &) = default;
 };
 struct Covariant : B {
   constexpr Covariant &operator=(const B &) override { log = log * 10 + 2; return *this; }
@@ -111,6 +128,7 @@ static_assert(two_logs() == 13);
 static_assert(middle_log<Bottom>() == 1);
 static_assert(middle_move_log<Bottom>() == 1);
 static_assert(copied_log<OfPure>() == 1);
+static_assert(copied_log<OfPureTemplate<int>>() == 1);
 static_assert(copied_log<Covariant>() == 1);
 static_assert(holder_logs() == 111);
 
@@ -120,7 +138,7 @@ int main() {
   printf("move %d %d\n", moved_log<Implicit>(), moved_log<InClass>());
   printf("two bases %d %d\n", two_logs() / 10, two_logs() % 10);
   printf("further down %d %d\n", middle_log<Bottom>(), middle_move_log<Bottom>());
-  printf("pure %d\n", copied_log<OfPure>());
+  printf("pure %d %d\n", copied_log<OfPure>(), copied_log<OfPureTemplate<int>>());
   printf("covariant %d\n", copied_log<Covariant>());
   printf("virtual base %d %d\n", copied_log<VirtualBase>(), moved_log<VirtualBase>());
   Holder a, b;
