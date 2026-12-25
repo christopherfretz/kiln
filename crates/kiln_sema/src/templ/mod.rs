@@ -954,11 +954,6 @@ pub struct InstState {
     /// still undefined there is not reported (clang never queues them,
     /// spec/sema-templates.md §4.6).
     pub(crate) quiet_pending: kiln_source::fx::FxHashSet<DeclId>,
-    /// The variable template specializations with a placeholder type that
-    /// [`Sema::record_placeholder_spec`] recorded.
-    /// Not in a snapshot: a second record of one changes nothing.
-    #[snap(skip)]
-    pub(crate) placeholder_specs_recorded: kiln_source::fx::FxHashSet<DeclId>,
     /// The end-of-TU drain has started: an instantiation from here on is
     /// handed to codegen in `end_of_tu_defs`.
     pub(crate) at_end_of_tu: bool,

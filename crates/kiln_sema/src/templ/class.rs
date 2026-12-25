@@ -2816,8 +2816,9 @@ impl Sema<'_, '_> {
             }
             // In an unevaluated operand of a constant expression (see
             // [`Self::use_var_named_before`]) the value may be needed
-            // (`sizeof(int[v<int>])`) or not (`sizeof(v<int>)`). One that is
-            // needed is constant, so only `used` tells the two apart.
+            // (`decltype([](int (&)[v<int>]) {})`) or not
+            // (`char z[sizeof(v<int>)]`). One that is needed is constant, so
+            // only `used` tells the two apart: its storage is kept in both.
             if !decl_only
                 && self.might_be_constant_var(v)
                 && (odr || self.clang_compat >= 22 || !self.had_undeduced_type_in_clang19(v))
@@ -2957,14 +2958,15 @@ impl Sema<'_, '_> {
     /// be constant, at a reference that instantiates its definition, if its
     /// type has a placeholder: the initializer is there since `v` was first
     /// named, so nothing else says that the definition is wanted, which need
-    /// not be an odr-use (`Ast::is_only_named_var_spec`; WP-6004).
+    /// not be an odr-use (`Ast::is_only_named_var_spec`; WP-6004). Recorded at
+    /// each such reference: code generation makes a definition once, at the
+    /// first.
     fn record_placeholder_spec(&mut self, v: DeclId) {
         let v = self.ast.first(v);
         if !self.is_implicit_var_spec(v)
             || self.ast.decls.var(v).is_none_or(|x| {
                 x.init.is_none() || x.spec.placeholder() == kiln_ast::decl::VarPlaceholder::None
             })
-            || !self.inst.placeholder_specs_recorded.insert(v)
         {
             return;
         }
