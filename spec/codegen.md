@@ -385,6 +385,21 @@ clang's `CodeGenModule` pipeline:
    it over once.
    (tests/conformance/temp.inst/var-template-auto-order-run.cpp)
 
+   One such move is made (WP-6004, `Cg::renew_deferred_init`). A constant that
+   the walk handed over keeps the place it had there, but a reference made by an
+   instantiation at the end of the unit moves it, if nothing has used its
+   definition so far: `template <class T> inline auto a = e(1); template <class
+   T> inline const auto b = a<T> + 1; template <class T> inline int c = b<T> +
+   1;` with uses of all three starts `a<int>`, `b<int>`, `c<int>`. `a` is an
+   end-of-TU instantiation, so without the move `b` reads 0 of it. Sema notes
+   each reference made there in `end_of_tu_defs`, for a written type as for a
+   deduced one (`record_placeholder_spec`). Clang moves `b` once more for a
+   second such variable that reads it, and the first one has then read 0. Here a
+   variable that takes its place there first settles the constants its
+   initializer reads (`Cg::settle_inits_read_by`), and they stay
+   (docs/status/deviations.md).
+   (tests/conformance/temp.inst/var-template-constant-again-*run.cpp)
+
    Inside a top-level namespace, linkage specification or export block
    these parse-time handovers (the variables above and the explicit
    instantiation definitions, §7h) come before the block's own
