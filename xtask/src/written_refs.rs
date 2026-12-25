@@ -1459,6 +1459,7 @@ impl CensusReport {
                             "h" => Some(7),
                             "i" => Some(8),
                             "j" => Some(9),
+                            "k" => Some(10),
                             _ => None,
                         }
                     {
