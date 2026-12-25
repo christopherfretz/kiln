@@ -1,0 +1,5 @@
+arg_list_span_self.h:3:38-3:39  nns  'T' -> T@arg_list_span_self.h:3:17 in=x@arg_list_span_self.h:7:65
+arg_list_span_self.h:3:41-3:42  type  'a' -> (dependent) q=arg_list_span_self.h:3:38 in=x@arg_list_span_self.h:7:65 dep-lookup=type-member
+arg_list_span_self.h:3:27-3:28  template  'B' -> B@8:28 in=x@arg_list_span_self.h:7:65 routes=ord(::->B@8:28)
+arg_list_span_self.h:5:36-5:37  nns  'T' -> T@arg_list_span_self.h:5:17 in=(anonymous)@arg_list_span_self.h:5:40
+arg_list_span_self.h:5:39-5:40  type  'c' -> (dependent) q=arg_list_span_self.h:5:36 in=(anonymous)@arg_list_span_self.h:5:40 dep-lookup=type-member

@@ -325,4 +325,22 @@ fn argument_list_spans_are_checked_per_inclusion() {
     let mut seen: Vec<_> = (0..3).map(|i| faults(late, |l| short(l, i))).collect();
     seen.sort_unstable();
     assert_eq!(seen, [[(3, 26)], [(4, 15)], [(5, 15)]]);
+
+    // Every name of a list is compared, not only the first one outside the
+    // span.
+    let two = "template <class...> struct B;\n\
+        template <class T> void f(B<typename T::a, typename T::b>);\n";
+    let past_the_end = |lists: &[(Loc, Loc, u32, u32)]| {
+        let &[(l, r, _, hi)] = lists else { panic!("one list: {lists:?}") };
+        vec![(l, r, hi, hi + 1)]
+    };
+    assert_eq!(faults(two, <[_]>::to_vec), []);
+    assert_eq!(faults(two, past_the_end), [(2, 41), (2, 56)]);
+
+    // The angles of a list written in a macro body are in one expansion. The
+    // names there have no file location, and the list is not checked.
+    let in_macro = "#define M B<typename T::type>\n\
+        template <class...> struct B;\n\
+        template <class T> void f(M);\n";
+    assert_eq!(faults(in_macro, |l| short(l, 0)), []);
 }
