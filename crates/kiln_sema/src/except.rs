@@ -403,13 +403,9 @@ impl Sema<'_, '_> {
                 ExprKind::CXXConstructExpr | ExprKind::CXXTemporaryObjectExpr => {
                     fns.push(exprs.constructor(x));
                 }
-                ExprKind::CXXBindTemporaryExpr => fns.extend(
-                    self.ast
-                        .types
-                        .as_record(n.ty())
-                        .and_then(|r| self.ast.definition(r))
-                        .and_then(|r| self.ast.destructor(r)),
-                ),
+                ExprKind::CXXBindTemporaryExpr => {
+                    fns.extend(self.element_class(n.ty()).and_then(|r| self.ast.destructor(r)))
+                }
                 ExprKind::CallExpr
                 | ExprKind::CXXOperatorCallExpr
                 | ExprKind::CXXMemberCallExpr => {
@@ -529,10 +525,7 @@ impl Sema<'_, '_> {
                 }
                 ExprKind::CXXBindTemporaryExpr
                     if self
-                        .ast
-                        .types
-                        .as_record(n.ty())
-                        .and_then(|r| self.ast.definition(r))
+                        .element_class(n.ty())
                         .and_then(|r| self.ast.destructor(r))
                         .is_some_and(|d| !self.decl_is_nothrow(d)) =>
                 {

@@ -2488,9 +2488,9 @@ an error (§3.4).
   The result of list-initializing a temporary (a by-value argument, the object
   of `T{y}` or of the compound literal `(T){y}`) is bound only if the
   initialization made an object (`Sema::list_made_object`,
-  `Sema::bind_list_object`), that is exactly when binding the result itself adds
-  a binding. It made none in two cases. The result is the list's element itself
-  (`InitList::is_element`): from C++17 on the prvalue element is the object
+  `Sema::bind_list_object`). It made none in two cases. The result is the list's
+  element itself (`InitList::is_element`): from C++17 on the prvalue element is
+  the object
   ([dcl.init.general]/16.6.1), and the construction inside it was bound when it
   was built. Or the result is that of a conversion function, bound with its call
   (`(C){conv}`;

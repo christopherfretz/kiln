@@ -7306,7 +7306,9 @@ diagnostics and IR.
   - `auto [a, b] = arr;` with a plain `cv auto` and an array initializer
     deduces `cv A`. It initializes element-wise with an
     `ArrayInitLoopExpr` (`decomp_array_type`, `init_decomposition_array`,
-    clang's `TryArrayCopy`).
+    clang's `TryArrayCopy`). An array prvalue, `(C[2]){1, 2}` or
+    `Arr{1, 2}`, is `e` itself and none of its elements is copied, as in
+    clang 22; the elements are destroyed with `e` (WP-6319).
   - Otherwise `e` is deduced and initialized as an ordinary variable.
     `auto [a, b]{x}` is direct-list-initialization, so `e` deduces the
     type of `x`; instantiation (`decomp_declare`) keeps the pattern's
@@ -8390,7 +8392,7 @@ constant and never look at the operand.
 | `delete` expression whose deallocation function, or the destroyed (element) type's destructor, is not non-throwing; a trivial destructor never throws ([except.spec]/8) | yes (WP-783) |
 | `dynamic_cast` to a reference type needing a run-time check | yes (not produced by the M2 parser) |
 | `typeid` of a glvalue of polymorphic class type | M3 (no polymorphic classes in M2) |
-| implicit calls: constructors, destructors, conversion functions, allocation functions | yes: constructors (`CXXConstructExpr`), destructors (`CXXBindTemporaryExpr`) and conversion functions (implicit member calls), each resolving the callee's spec first (WP-112); allocation and deallocation functions as in the `new`/`delete` rows |
+| implicit calls: constructors, destructors, conversion functions, allocation functions | yes: constructors (`CXXConstructExpr`), destructors (`CXXBindTemporaryExpr`; for an array temporary its element class's, WP-6319) and conversion functions (implicit member calls), each resolving the callee's spec first (WP-112); allocation and deallocation functions as in the `new`/`delete` rows |
 | `__attribute__((nothrow))` on the callee | yes (WP-186: the function type is non-throwing, §3 "GNU `nothrow`") |
 | a dependent operand (value-dependent `CXXNoexceptExpr`) | yes (lazily instantiated member specs, §4.7) |
 | a pseudo-destructor call `t.~T()` ([expr.prim.id.dtor]/2: no effect) | yes (WP-275): never potentially-throwing, and, as clang's `canThrow`, its object expression is not walked either (`noexcept(f().~I())` is true) |

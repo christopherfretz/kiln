@@ -1,7 +1,7 @@
 // GNU: in C++ an array compound literal in a function is a temporary. Its
 // elements are destroyed in reverse order at the end of the full-expression
-// ([class.temporary]/4), or with the reference it is bound to (/6). They were
-// never destroyed (WP-6319).
+// ([class.temporary]/4), or with the reference it is bound to (/6). They
+// leaked where nothing materialized the literal, as when it is discarded (WP-6319).
 //@ expect: run
 //@ std: c++17
 //@ stdout: literal of a construction: +2 -2

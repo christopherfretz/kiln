@@ -414,7 +414,14 @@ impl Sema<'_, '_> {
         // A failed element initialization is reported at the declaration
         // and names the array (clang: the entity is the decomposition).
         let at = self.ast.decls.get(v).loc();
-        let built = self.init_decomp_elements(ty, e, ctx, (loc, at, ty));
+        // An array prvalue (`(C[2]){1, 2}`, `Arr{1, 2}`) is the
+        // decomposition's object itself, no element is copied, as in clang
+        // 22 and, for `= a`, in clang 19 and GCC (WP-6319).
+        let built = if self.ast.exprs.get(e).value_category() == ValueCategory::PRValue {
+            Ok(e)
+        } else {
+            self.init_decomp_elements(ty, e, ctx, (loc, at, ty))
+        };
         self.ctor_diag_ty = None;
         let init = match built {
             Ok(x) => x,

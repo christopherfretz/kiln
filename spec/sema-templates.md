@@ -10012,7 +10012,8 @@ enclosing function as the function (clang `CXXDefaultInitExpr::
 getUsedLocation`/`getUsedContext`). For a parenthesized aggregate
 initialization by a C-style cast `(S)x` that is the operand's last token
 (`Sema::expr_end_loc`, clang `getEndLoc`; WP-182): a stored closing token
-(a call's or a parenthesized operand's `)`, a `}`), else the end of the
+(a call's or a parenthesized operand's `)`, a `}`, also a compound literal's
+whose initializer is the written element alone, WP-6319), else the end of the
 last operand of an implicit node, cast, prefix/binary operator or
 conditional, else the node's own location (a name, literal, member name,
 postfix operator). A built-in subscript records its `]` as its end

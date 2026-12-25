@@ -2299,6 +2299,81 @@ fn unevaluated_string_escape_ranges_like_clang() {
     assert_eq!((o.code, o.stderr.as_str()), (1, UNEVAL_ESCAPE_GOLDEN));
 }
 
+/// A compound literal is underlined to its `}` (clang
+/// `CompoundLiteralExpr::getEndLoc`), also where its initializer is the
+/// written element alone (a prvalue of the class, a conversion function's
+/// result) and where an array literal is under the node that destroys its
+/// elements (WP-6319).
+const COMPOUND_LITERAL_RANGES_SOURCE: &str = r"struct C { int v; C(int); C(const C &); ~C(); };
+struct K { operator C() const; };
+struct Arr { C c; };
+K conv;
+void g();
+void f() {
+  (C){conv};
+  (C){K()};
+  (C){C(2)};
+  (Arr){Arr{C(2)}};
+  (C[2]){1, 2};
+  (C){1};
+  (C){conv} + g();
+  (C){C(2)} + g();
+  (C[2]){1, 2} + g();
+  (C[1]){{conv}} + g();
+  (Arr){Arr{C(2)}} + g();
+  (int){1} + g();
+}
+";
+
+/// clang 22's and 19's `-fsyntax-only` output for
+/// `COMPOUND_LITERAL_RANGES_SOURCE`.
+const COMPOUND_LITERAL_RANGES_GOLDEN: &str = r"<stdin>:13:13: error: invalid operands to binary expression ('C' and 'void')
+   13 |   (C){conv} + g();
+      |   ~~~~~~~~~ ^ ~~~
+<stdin>:14:13: error: invalid operands to binary expression ('C' and 'void')
+   14 |   (C){C(2)} + g();
+      |   ~~~~~~~~~ ^ ~~~
+<stdin>:15:16: error: invalid operands to binary expression ('C[2]' and 'void')
+   15 |   (C[2]){1, 2} + g();
+      |   ~~~~~~~~~~~~ ^ ~~~
+<stdin>:16:18: error: invalid operands to binary expression ('C[1]' and 'void')
+   16 |   (C[1]){{conv}} + g();
+      |   ~~~~~~~~~~~~~~ ^ ~~~
+<stdin>:17:20: error: invalid operands to binary expression ('Arr' and 'void')
+   17 |   (Arr){Arr{C(2)}} + g();
+      |   ~~~~~~~~~~~~~~~~ ^ ~~~
+<stdin>:18:12: error: invalid operands to binary expression ('int' and 'void')
+   18 |   (int){1} + g();
+      |   ~~~~~~~~ ^ ~~~
+<stdin>:7:3: warning: expression result unused [-Wunused-value]
+    7 |   (C){conv};
+      |   ^~~~~~~~~
+<stdin>:8:3: warning: expression result unused [-Wunused-value]
+    8 |   (C){K()};
+      |   ^~~~~~~~
+<stdin>:9:3: warning: expression result unused [-Wunused-value]
+    9 |   (C){C(2)};
+      |   ^~~~~~~~~
+<stdin>:10:3: warning: expression result unused [-Wunused-value]
+   10 |   (Arr){Arr{C(2)}};
+      |   ^~~~~~~~~~~~~~~~
+<stdin>:11:3: warning: expression result unused [-Wunused-value]
+   11 |   (C[2]){1, 2};
+      |   ^~~~~~~~~~~~
+<stdin>:12:3: warning: expression result unused [-Wunused-value]
+   12 |   (C){1};
+      |   ^~~~~~
+6 warnings and 6 errors generated.
+";
+
+#[test]
+fn compound_literal_ranges_like_clang() {
+    for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+        let o = kiln(&["-std=c++20", "-fsyntax-only", level, "-"], COMPOUND_LITERAL_RANGES_SOURCE);
+        assert_eq!((o.code, o.stderr.as_str()), (1, COMPOUND_LITERAL_RANGES_GOLDEN), "{level}");
+    }
+}
+
 /// C99 6.10.1 (WP-1290): an `#if` operator's diagnostics underline its
 /// operands (clang `PPValue` ranges: a parenthesized operand includes the
 /// parentheses, a unary operator its operand, `defined(X)` runs to the

@@ -153,7 +153,9 @@ impl Sema<'_, '_> {
     /// or the call of a conversion function, which is bound when it is
     /// built, under its `UserDefinedConversion` cast (or a no-op cast of
     /// that). Binding it again destroys the object twice (`S{tl}` with
-    /// `TL::operator S()`, CWG2327; WP-811).
+    /// `TL::operator S()`, CWG2327; WP-811). The call is
+    /// under exactly one such cast today: the loop and the no-op cast are
+    /// only defensive.
     fn is_bound_temporary(&self, e: ExprId) -> bool {
         let mut inner = e;
         while self.ast.exprs.get(inner).kind() == ExprKind::ImplicitCastExpr
