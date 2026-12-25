@@ -19502,12 +19502,15 @@ impl Sema<'_, '_> {
         if let Some(existing) =
             self.ast.written_refs.subst_key_of(s.kind, s.template, s.args, s.extra)
         {
-            // Only the verifier's repeat with dependent arguments
-            // (`shadow_dependent`) finds its key here: another scope records
-            // when its key is not committed, and while it is open a second
-            // one of the same key does not record. Substituting dependent
-            // arguments that fails is an error of the program, not a trial,
-            // so its candidates are not added (spec/ast.md §18.14.12).
+            // Two kinds of scope find their key here. One is the verifier's
+            // repeat with dependent arguments (`shadow_dependent`). The
+            // other belongs to a repeated failed deduction: it opened with
+            // the repeat's own closures, so a scope with the first
+            // attempt's closures inside it did not find it open and
+            // recorded, and `settle_attempt_scope` then gave both one
+            // identity. Either is compared as a repeat, and a binding that
+            // differs marks the key diverged. The candidates it found are
+            // not added to the key's rows.
             return self.repeat_failed_key(existing, s, reached);
         }
         if self.key_scopes.shadow_alias_replays != 0 || s.shadow_dependent {
