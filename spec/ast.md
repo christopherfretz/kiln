@@ -23943,6 +23943,12 @@ special-member, type-trait, and partial-specialization match attempts:
     for `Alias`/`DefaultArg`/`Satisfaction`, and — when `outer_key` is itself a
     `Deduction` or `PartialMatch` key — recursively the selections at all of
     `outer_key`'s own linked places).
+  - *An expression whose place is not known yet:* its attempts wait for that
+    place. A type trait, or another evaluation that collects the attempts of
+    the expressions it builds, takes only those of expressions built after it
+    started: in `for (auto &i : l) { bool b = __is_trivially_destructible(T); }`
+    the partial specializations tried by `*__begin` are linked at the
+    `range-deref` row and not at the trait's (WP-5938).
 - **Completeness, `PLACE_INCOMPLETE`, and consumer contract:** every
   key (every kind since WP-4981; see "Places of the other key kinds" below)
   carries a per-key completeness mark read via
