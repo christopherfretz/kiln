@@ -567,26 +567,29 @@ fn joined_operands<'a>(m: &Made<'a>) -> &'a [Loc] {
 fn check_chains(sm: &SourceManager, rec: &PpRecord) -> usize {
     let mut pastes = 0;
     for base in rec.mades() {
-        let Some(m) = rec.made(sm, base) else { continue };
-        let (Some(e), Some((a, b))) = (m.exp, m.body) else { continue };
-        let d = rec.exp(e).def;
-        let chain = rec.paste_chain(d, a);
-        if m.kind == MadeKind::Stringize && m.va_opt {
-            assert!((a..=b).all(|t| rec.paste_chain(d, t) == chain));
+        let Some(made) = rec.made(sm, base) else { continue };
+        let (Some(exp), Some((first, last))) = (made.exp, made.body) else { continue };
+        let d = rec.exp(exp).def;
+        let chain = rec.paste_chain(d, first);
+        if made.kind == MadeKind::Stringize && made.va_opt {
+            assert!((first..=last).all(|tok| rec.paste_chain(d, tok) == chain));
         }
-        if m.kind != MadeKind::Paste || joined_operands(&m).len() < 2 {
+        if made.kind != MadeKind::Paste || joined_operands(&made).len() < 2 {
             continue;
         }
-        for &op in joined_operands(&m) {
-            let tok = body_index(sm, rec, op, e).expect("an operand of this expansion");
-            assert_eq!(rec.paste_chain(d, tok), chain, "operand b{tok} of {a}..{b}");
+        for &op in joined_operands(&made) {
+            let tok = body_index(sm, rec, op, exp).expect("an operand of this expansion");
+            assert_eq!(rec.paste_chain(d, tok), chain, "operand b{tok} of {first}..{last}");
         }
-        if m.invalid {
+        if made.invalid {
             continue;
         }
-        assert_eq!(rec.paste_chain(d, b), chain);
+        assert_eq!(rec.paste_chain(d, last), chain);
         // `None`: a list with two `##` in a row.
-        assert!(chain.is_none_or(|c| c.0 <= a && b <= c.1 && a < b), "{chain:?} for {a}..{b}");
+        assert!(
+            chain.is_none_or(|c| c.0 <= first && last <= c.1 && first < last),
+            "{chain:?} for {first}..{last}"
+        );
         pastes += 1;
     }
     pastes
@@ -672,36 +675,84 @@ int g = ONLY();
     });
 }
 
-/// A list with a comma or another token that cannot be pasted. The paste
-/// row of a call that tries is marked `invalid` and its two tokens stay;
-/// the comma answers for itself all the same. Of `+` the query does not
-/// know, so it answers the whole range, also for the one call that is
-/// accepted, which joins nothing.
+/// Lists with a comma or another token that cannot be pasted. In the paste
+/// row marked `invalid` the last operand stays a token and the ones before
+/// it are in one, so these have equal answers; the comma answers for itself.
+/// Of `+` the query does not know, so it answers the whole range, also for
+/// the one call that is accepted, which joins nothing.
 #[test]
 fn paste_chain_beside_invalid_pastes() {
     let src = "\
 #define C(f, N, ...) f , ## __VA_ARGS__ ## N
 C(f, n)
+#define Q(N, M) b ## N ## , ## M
+Q(n, m)
 #define P(N, M) N ## + ## M
 P(,)
 ";
     with_record(src, MemoryResolver::new(), |sm, interner, rec, toks| {
         let text: Vec<&str> = toks.iter().map(|t| t.1.as_str()).collect();
-        assert_eq!(text, ["f", ",", "n", "+"]);
-        let mut rows: Vec<_> = rec.mades().filter_map(|b| rec.made(sm, b)).collect();
-        rows.retain(|m| m.kind == MadeKind::Paste);
-        assert_eq!(rows.len(), 1);
-        assert!(rows[0].invalid);
-        assert_eq!(rows[0].body, Some((1, 2)));
-        let ask = |name: &str, tok| rec.paste_chain(last_def(rec, interner, name), tok);
-        assert_eq!(ask("C", 1), Some((1, 1)));
-        assert_eq!(ask("C", 3), Some((3, 5)));
-        assert_eq!(ask("C", 5), Some((3, 5)));
-        assert!(matches!(rec.origin(sm, toks[3].0), Origin::Body { tok: 2, .. }));
-        for tok in 0..5 {
-            assert_eq!(ask("P", tok), Some((0, 4)));
-        }
+        assert_eq!(text, ["f", ",", "n", "bn", ",", "m", "+"]);
+        let map = |name: &str| chain_map(rec, last_def(rec, interner, name));
+        assert_eq!(map("C"), "...AAA");
+        assert_eq!(map("Q"), "AAA....");
+        assert_eq!(map("P"), "AAAAA");
+
+        let row = |tok: usize| {
+            let made = rec.made(sm, toks[tok].0).unwrap();
+            assert!(made.kind == MadeKind::Paste && made.invalid);
+            let of = |&op: &Loc| body_index(sm, rec, op, made.exp.unwrap()).unwrap();
+            made.operands.iter().map(of).collect::<Vec<_>>()
+        };
+        assert_eq!(row(1), [1, 5]);
+        assert_eq!(row(3), [0, 2, 4], "`b` and `n` are in `bn`, the comma is not");
+        assert!(matches!(rec.origin(sm, toks[4].0), Origin::Made { .. }));
+        assert_eq!(row(4), [4, 6]);
+        assert!(matches!(rec.origin(sm, toks[6].0), Origin::Body { tok: 2, .. }));
     });
+}
+
+/// A generated replacement list of `left` operands, some with a `##`
+/// between them; with `hash` also stringized parameters.
+fn generated_list(below: &mut impl FnMut(u64) -> u64, mut left: u64, hash: bool) -> String {
+    let mut out = String::new();
+    // The operands to come before a `__VA_OPT__(` closes, and one.
+    let mut inner = 0u64;
+    while inner > 0 || left > 0 {
+        let operand = if inner == 0 && below(4) == 0 {
+            left -= 1;
+            inner = match below(4) {
+                0 => 0,
+                k => k + 1,
+            };
+            if inner == 0 { "__VA_OPT__()" } else { "__VA_OPT__(" }
+        } else {
+            *if inner > 0 { &mut inner } else { &mut left } -= 1;
+            match below(if hash { 9 } else { 7 }) {
+                0 | 1 => "a",
+                2 => "b",
+                3 => "N",
+                4 => "M",
+                5 => "__VA_ARGS__",
+                6 => ",",
+                7 => "#N",
+                _ => "#__VA_ARGS__",
+            }
+        };
+        out += operand;
+        out.push(' ');
+        if operand.ends_with('(') {
+            continue;
+        }
+        if inner == 1 {
+            inner = 0;
+            out += ") ";
+        }
+        if (inner > 0 || left > 0) && below(5) < 3 {
+            out += "## ";
+        }
+    }
+    out
 }
 
 /// Generated definitions, each called with every combination of empty and
@@ -719,60 +770,10 @@ fn paste_chain_is_what_some_call_joins() {
         seed ^= seed << 17;
         (seed >> 20) % n
     };
-    let mut list = |n: u64, group: bool, hash: bool| {
-        // Written without recursion: the contents of a group are a list too.
-        let mut out = String::new();
-        let mut inner = 0u64;
-        let mut left = n;
-        loop {
-            if inner == 0 && left == 0 {
-                break;
-            }
-            let operand = if group && inner == 0 && below(4) == 0 {
-                left -= 1;
-                match below(4) {
-                    0 => "__VA_OPT__()",
-                    k => {
-                        inner = k + 1;
-                        "__VA_OPT__("
-                    }
-                }
-            } else {
-                if inner > 0 {
-                    inner -= 1
-                } else {
-                    left -= 1
-                }
-                match below(if hash { 9 } else { 7 }) {
-                    0 | 1 => "a",
-                    2 => "b",
-                    3 => "N",
-                    4 => "M",
-                    5 => "__VA_ARGS__",
-                    6 => ",",
-                    7 => "#N",
-                    _ => "#__VA_ARGS__",
-                }
-            };
-            out += operand;
-            out.push(' ');
-            if operand.ends_with('(') {
-                continue;
-            }
-            if inner == 1 {
-                inner = 0;
-                out += ") ";
-            }
-            if (inner > 0 || left > 0) && below(5) < 3 {
-                out += "## ";
-            }
-        }
-        out
-    };
     let mut src = String::from("#define E\n");
     for i in 0..DEFS {
-        let _ =
-            writeln!(src, "#define F{i}(N, M, ...) {}", list(2 + i as u64 % 4, true, i % 3 == 0));
+        let list = generated_list(&mut below, 2 + i as u64 % 4, i % 3 == 0);
+        let _ = writeln!(src, "#define F{i}(N, M, ...) {list}");
         for va in ["", ",", ", v", ", v w", ", v, w", ", E"] {
             for (n, m) in [("", ""), ("n", ""), ("", "m"), ("n", "m")] {
                 let _ = writeln!(src, "F{i}({n}, {m}{va})");
@@ -900,6 +901,7 @@ fn paste_chain_forms() {
     }
     src += "\
 int l = __LINE__;
+#define RUN(N) a ## ## N
 #define RA(N) x N ## ## b
 #define RB(a, ...) g(a, ## %:%: __VA_ARGS__)
 #define RC(...) x __VA_OPT__(a ## ## b)
@@ -911,7 +913,7 @@ int l = __LINE__;
             assert_eq!(chain_map(rec, last_def(rec, interner, name)), want, "{def}");
         }
         // With two `##` in a row no token of the list has an answer.
-        for name in ["RA", "RB", "RC"] {
+        for name in ["RUN", "RA", "RB", "RC"] {
             let d = last_def(rec, interner, name);
             for tok in 0..u32::try_from(rec.def(d).def.body().len()).unwrap() {
                 assert_eq!(rec.paste_chain(d, tok), None, "{name} b{tok}");
@@ -1491,7 +1493,7 @@ struct Coverage {
     partial: usize,
 }
 
-fn check_stringize_made(sm: &SourceManager, rec: &PpRecord, base: Loc, m: &kiln_pp::Made<'_>) {
+fn check_stringize_made(sm: &SourceManager, rec: &PpRecord, base: Loc, m: &Made<'_>) {
     let toks: Vec<_> = rec
         .stringized_tokens(sm, base)
         .expect("a `Stringize` made entry answers stringized_tokens()")
