@@ -1173,8 +1173,177 @@ fn words_behind_a_false_conjunct() {
             ),
             vec![(CONJUNCT, 1)],
         ),
+        // A concept behind the conjunct whose own body has another one.
+        (
+            "conjunct_in_a_concept",
+            format!(
+                "struct Fn {{ template <class T> int operator()(T) const; }};\nconstexpr Fn fn{{}};\n\
+                 template <class T, class U> concept W2 = sizeof(T) == 2 && requires (U t) {{ fn(t); }};\n{}",
+                concept("class T", "sizeof(T) == 1 && W2<T, T *>", "int")
+            ),
+            vec![(CONJUNCT, 1)],
+        ),
+        // The same operand behind a true `||`.
+        (
+            "disjunct_function_object",
+            format!(
+                "struct Fn {{ template <class T> int operator()(T) const; }};\nconstexpr Fn fn{{}};\n{}",
+                concept("class T", "sizeof(T) == 4 || requires (T t) { fn(t); }", "int")
+            ),
+            vec![(UNKNOWN, 1)],
+        ),
     ];
     words_are(&programs);
+}
+
+/// An alias template behind a false `&&` with an argument that names no
+/// parameter: g++ 13 and 14, clang 19 and 22 and kiln replace the alias at
+/// the definition and instantiate `Inj` for that argument (`Has` sees it), so
+/// the operand has no word. An operator in an argument, or a default argument,
+/// does not hide it.
+#[test]
+fn an_alias_with_an_argument_of_its_own() {
+    const COMMON: &str = "\
+struct X {}; struct Y {};
+template <class T> struct Tag { friend constexpr auto probe(Tag); };
+template <class T> struct Inj { friend constexpr auto probe(Tag<T>) { return 1; } using type = T; };
+template <class T> concept Has = requires { probe(Tag<T>{}); };
+template <class T> concept A = requires { typename T::a; };
+template <class T, class...> struct FirstOf { using type = T; };
+template <class... T> using First = typename FirstOf<T...>::type;
+template <bool N, class U> using LB = typename Inj<U>::type;
+template <int N, class U> using LI = typename Inj<U>::type;
+template <class T, class U = Y> using LD = typename Inj<U>::type;
+template <class T, class... U> using LP = typename Inj<T>::type;
+template <bool N, class... U> using LQ = typename Inj<First<U...>>::type;
+";
+    const WORD: &str = "conjunct-after-unsatisfied";
+    let programs = [
+        ("less", "LB<(sizeof(T) < 2), int>", "unknown"),
+        ("less_equal", "LB<(sizeof(T) <= 2), int>", "unknown"),
+        ("shift", "LI<(sizeof(T) << 2), int>", "unknown"),
+        ("greater", "LB<(sizeof(T) > 2), int>", "unknown"),
+        ("call", "LI<int(sizeof(T)), int>", "unknown"),
+        ("default", "LD<T>", "unknown"),
+        ("less_parameter", "LB<(sizeof(T) < 2), T>", WORD),
+        ("default_written", "LD<T, T *>", WORD),
+        ("empty_pack", "LP<T>", WORD),
+        ("pack", "LP<T, T, T *>", WORD),
+    ];
+    for level in [19, 22] {
+        for (name, alias, word) in programs {
+            let tag = format!("skips-alias-{name}-{level}");
+            let made = if word == WORD { "!" } else { "" };
+            let source = format!(
+                "{COMMON}template <class T> concept C = A<T> && requires {{ typename {alias}; }};\n\
+                 static_assert(!C<X>);\nstatic_assert({made}(Has<int> || Has<Y>));\nstatic_assert(!Has<X>);\n"
+            );
+            let keys = keys(&dump(&tag, &source, "20", level));
+            let of = only(&keys, "sat:C@", &tag);
+            assert_eq!(of.reasons, BTreeMap::from([(word.to_owned(), 1)]), "{tag}: {of:?}");
+            assert_eq!(of.cert, "0", "{tag}: {of:?}");
+        }
+    }
+    // An operator `<` without parentheses, and a `>` behind the list: the
+    // text alone does not show where the list ends.
+    for level in [19, 22] {
+        let tag = format!("skips-alias-angle-{level}");
+        let source = format!(
+            "{COMMON}template <class T> concept C = A<T> && requires {{ LQ<sizeof(T) < 2, int>(0) > 0; }};\n\
+             static_assert(!C<X>);\nstatic_assert(Has<int>);\n"
+        );
+        let keys = keys(&dump(&tag, &source, "20", level));
+        let of = only(&keys, "sat:C@", &tag);
+        assert_eq!(of.reasons, BTreeMap::from([("unknown".to_owned(), 1)]), "{tag}: {of:?}");
+    }
+}
+
+/// Where the word is given: also in the constraint of a member template of an
+/// ordinary class; not in that of a friend, of a member of a class template
+/// or of a generic lambda.
+#[test]
+fn places_of_a_false_conjunct() {
+    const COMMON: &str = "\
+struct X { friend int late(X); };
+template <class T> concept A = requires { typename T::a; };
+template <class T> concept Any = true;
+template <class T> struct Inj { using type = T; };
+";
+    const CLAUSE: &str = "template <class T> requires A<T> && Any<typename Inj<T>::type>";
+    const WORD: &str = "conjunct-after-unsatisfied";
+    let programs = [
+        ("namespace", format!("{CLAUSE} int f(T); int f(...); int r = sizeof(f(1));"), "f", WORD),
+        (
+            "member",
+            format!(
+                "struct S {{ {CLAUSE} static int f(T); static int f(...); }}; int r = sizeof(S::f(1));"
+            ),
+            "S::f",
+            WORD,
+        ),
+        (
+            "nested_member",
+            format!(
+                "struct S {{ struct N {{ {CLAUSE} static int f(T); static int f(...); }}; }}; int r = sizeof(S::N::f(1));"
+            ),
+            "S::N::f",
+            WORD,
+        ),
+        (
+            "member_class",
+            format!(
+                "struct S {{ template <class T> struct N {{}}; {CLAUSE} struct N<T *> {{}}; }}; S::N<int *> n;"
+            ),
+            "S::N",
+            WORD,
+        ),
+        (
+            "conversion",
+            format!("struct S {{ {CLAUSE} operator T(); operator int(); }}; int r = S();"),
+            "S::operator",
+            WORD,
+        ),
+        (
+            "template_member",
+            format!(
+                "template <class V> struct S {{ {CLAUSE} static int f(T); static int f(...); }}; int r = sizeof(S<int>::f(1));"
+            ),
+            "S<int>::f",
+            "unknown",
+        ),
+        (
+            "friend",
+            format!(
+                "struct S {{ {CLAUSE} friend int f(S, T) {{ return 0; }} }}; int f(...); int r = sizeof(f(S(), 1));"
+            ),
+            "S::f",
+            "unknown",
+        ),
+    ];
+    // The key of a lambda's clause has no list of its places at all.
+    let lambda =
+        "auto l = []<class T>(T) requires A<T> && Any<typename Inj<T>::type> { return 0; };
+template <class L> concept Calls = requires (L l) { l(1); };
+bool r = Calls<decltype(l)>;
+";
+    for level in [19, 22] {
+        let dump =
+            dump(&format!("skips-place-lambda-{level}"), &format!("{COMMON}{lambda}"), "20", level);
+        assert!(dump.contains("key=sat:l::(lambda #1)::operator()@"), "{dump}");
+        assert!(!dump.contains(WORD), "{dump}");
+    }
+    for level in [19, 22] {
+        for (name, text, key, word) in &programs {
+            let tag = format!("skips-place-{name}-{level}");
+            let keys = keys(&dump(&tag, &format!("{COMMON}{text}\n"), "20", level));
+            let of: Vec<_> = keys
+                .iter()
+                .filter(|(k, v)| k.starts_with(&format!("sat:{key}")) && !v.reasons.is_empty())
+                .collect();
+            assert_eq!(of.len(), 1, "{tag}: {keys:?}");
+            assert_eq!(of[0].1.reasons, BTreeMap::from([((*word).to_owned(), 1)]), "{tag}: {of:?}");
+        }
+    }
 }
 
 /// Names behind a false `&&` that depend on no template parameter: a
@@ -1193,6 +1362,13 @@ using enum fx::M;
 using fx::u;
 using namespace fy;
 using enum Tm<int>::E;
+struct Fn { template <class... T> int operator()(T...) const; };
+constexpr Fn fn{};
+template <class X> struct FnT { template <class... T> int operator()(T...) const; };
+constexpr FnT<int> fnt{};
+int gv;
+int *gp;
+template <class T> concept Every = true;
 ";
     let programs = [
         ("form", "requires (T t, char *p) { fx::ov(p, p, t, fx::M::a, 6); }", WORD),
@@ -1212,6 +1388,11 @@ using enum Tm<int>::E;
         ("template_enumerator_using", "requires (T t) { fx::ov(t, e); }", "unknown"),
         ("class_in_front", "requires (T t) { fx::ov(t, Cl::e); }", "unknown"),
         ("opaque", "requires (T t) { fx::ov(t, fx::O(1)); }", "unknown"),
+        ("variable", "requires (T t) { fn(gv, t); }", WORD),
+        ("variable_of_a_specialization", "requires (T t) { fnt(t); }", "unknown"),
+        ("pointer_variable", "requires (T t) { fn(gp, t); }", "unknown"),
+        ("reference_parameter", "requires (T t, int &i) { fn(t, i); }", "unknown"),
+        ("concept_of_a_type", "requires (T t) { t; requires Every<int>; }", "unknown"),
     ];
     let programs = programs.map(|(tag, operand, word)| {
         let text = format!("sizeof(T) == 1 && {operand}");

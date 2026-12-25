@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 mod scratch;
+mod std_headers;
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -285,7 +286,15 @@ fn carried() {
             format!("namespace u{i} {{\n{COMMON}{text}\n}}\n")
         })
         .collect();
-    let header = own.concat();
+    // A class template declared first in another file.
+    let forward = "namespace fwd { template <class T> struct S; }\n";
+    let header = format!(
+        "#include \"f.h\"\n{}namespace fwd {{\n{COMMON}struct E {{ int v; }};
+template <bool> struct Bo {{ }};
+template <class T> struct S : Bo<__is_convertible_to(T, const K<int> &)> {{ }};
+inline S<E> s;\n}}\n",
+        own.concat()
+    );
     let unit = "\
 namespace late { struct E { int v; }; int hit(const u0::K<int> &); }
 namespace late { bool free = u0::Free<E>; bool conv = u1::Conv<E>; }
@@ -298,10 +307,14 @@ namespace late { bool free = u0::Free<E>; bool conv = u1::Conv<E>; }
             assert!(ok, "{level}: {err}");
             keys
         };
+        file("f.h", forward.to_owned());
         file("h.h", header.clone());
         file("u.cpp", unit.to_owned());
         let included = run(&[&DUMP, &["-include", "h.h", "u.cpp"]]);
-        assert!(missing(&included, level) >= PLACED.len(), "{included:#?}");
+        assert!(missing(&included, level) > PLACED.len(), "{included:#?}");
+        let base = included.iter().find(|x| x.0.contains("base-clause:fwd::S@")).unwrap();
+        assert_eq!(base.1.at.len(), 1, "{level}: {base:?}");
+        assert_eq!(base.1.at[0].1, "miss-in-trait", "{level}: {base:?}");
         let _ = run(&[&["-x", "c++-header", "h.h", "-o", "h.pch"]]);
         let carried = run(&[&DUMP, &["-include-pch", "h.pch", "u.cpp"]]);
         assert_eq!(included, carried, "precompiled header, {level}");
@@ -323,6 +336,232 @@ namespace late { bool free = u0::Free<E>; bool conv = u1::Conv<E>; }
             assert!(carried.values().any(|k| k.misses != 0), "{image:?}, {level}");
         }
     }
+}
+
+/// The places of the misses of the key whose text begins with `key`, from a
+/// unit `u.cpp` beside a header `h.h`; each with its file.
+fn places(tag: &str, header: &str, unit: &str, key: &str, level: &str) -> Vec<String> {
+    let dir = scratch(tag);
+    fs::write(dir.join("h.h"), header).unwrap();
+    fs::write(dir.join("u.cpp"), unit).unwrap();
+    let level = format!("-fclang-compat={level}");
+    let (ok, keys, err) = kiln(&dir, &[&["-std=c++20", &level, "u.cpp"], &DUMP]);
+    assert!(ok, "{tag}: {err}");
+    let _ = missing(&keys, tag);
+    let of: Vec<&Key> = keys.iter().filter(|(k, _)| k.starts_with(key)).map(|x| x.1).collect();
+    assert_eq!(of.len(), 1, "{tag}: {key}: {keys:#?}");
+    of[0].at.iter().map(|(at, word)| format!("{at} {word}")).collect()
+}
+
+/// A place that cannot be printed, in another file or written by a macro,
+/// does not hide the one around it that can.
+#[test]
+fn a_hidden_place_gives_way() {
+    let macros = "#define CONV(T) __is_convertible_to(T, const K<int> &)
+#define SIZE(T) sizeof(K<T>)
+";
+    let header = "#pragma once
+template <class T, class U> inline constexpr bool conv_v = __is_convertible_to(T, U);
+template <class T, class U> concept Into = __is_convertible_to(T, U);
+template <class T> inline constexpr int size_v = sizeof(K<int>) + sizeof(T);
+";
+    let programs = [
+        // The trait, or the value, is written by a macro.
+        ("macro-atom", "template <class T> concept C = @!CONV(T);", "miss-in-constraint"),
+        (
+            "macro-requirement",
+            "template <class T> concept C = requires (T t) { t.v; requires @!CONV(T); };",
+            "miss-in-requirement",
+        ),
+        (
+            "macro-value",
+            "template <class T> concept C = @(SIZE(int) + sizeof(T)) > 0;",
+            "miss-in-constraint",
+        ),
+        (
+            "macro-value-requirement",
+            "template <class T> concept C = requires (T t) { t.v; requires @(SIZE(int) + sizeof(T) > 0); };",
+            "miss-in-requirement",
+        ),
+        // A place inside the requirement is enough for it.
+        (
+            "macro-value-beside-trait",
+            "template <class T> concept C = requires (T t) { t.v;
+  requires (@__is_convertible_to(T, const K<int> &) || SIZE(int) + sizeof(T) > 0); };",
+            "miss-in-trait",
+        ),
+        // The trait, or the value, stands in the header.
+        (
+            "header-value",
+            "template <class T> concept C = sizeof(T) == 4 && @size_v<T> != 5;",
+            "miss-in-value",
+        ),
+        (
+            "header-variable",
+            "template <class T> concept C = sizeof(T) == 4 && @!conv_v<T, const K<int> &>;",
+            "miss-in-constraint",
+        ),
+        (
+            "header-concept",
+            "template <class T> concept C = requires (T t) { { @t } -> Into<const K<int> &>; };",
+            "miss-in-requirement",
+        ),
+    ];
+    for level in ["22", "19"] {
+        for (name, text, word) in programs {
+            let tag = format!("miss-hidden-{name}-{level}");
+            let unit = format!(
+                "{COMMON}{macros}#include \"h.h\"\nstruct E {{ int v; }};\n{text}\nbool r = C<E>;\n"
+            );
+            let mark = unit.find('@').unwrap();
+            let line = unit[..mark].matches('\n').count() + 1;
+            let column = mark - unit[..mark].rfind('\n').unwrap();
+            let got = places(&tag, header, &unit.replacen('@', "", 1), "sat:C@", level);
+            assert_eq!(got, [format!("{line}:{column} {word}")], "{tag}");
+        }
+    }
+}
+
+/// A place in another template of the same file, which the key's own text
+/// reads, does not hide the one in that text.
+#[test]
+fn a_place_in_another_template() {
+    let programs = [
+        (
+            "constraint",
+            "template <class T, class U> inline constexpr bool conv_v = @__is_convertible_to(T, U);
+template <class T> concept C = sizeof(T) == 4 && @!conv_v<T, const K<int> &>;
+bool r = C<E>;",
+            "sat:C@",
+            ["miss-in-trait", "miss-in-constraint"],
+        ),
+        (
+            "requirement",
+            "template <class T, class U> inline constexpr bool conv_v = @__is_convertible_to(T, U);
+template <class T> concept C = requires (T t) { t.v; requires @!conv_v<T, const K<int> &>; };
+bool r = C<E>;",
+            "sat:C@",
+            ["miss-in-trait", "miss-in-requirement"],
+        ),
+    ];
+    for level in ["22", "19"] {
+        for (name, text, key, words) in programs {
+            let tag = format!("miss-elsewhere-{name}-{level}");
+            let unit = format!("{COMMON}struct E {{ int v; }};\n{text}\n");
+            let mut want = Vec::new();
+            for (i, line) in unit.lines().enumerate() {
+                if let Some(at) = line.find('@') {
+                    want.push(format!("{}:{} {}", i + 1, at + 1, words[want.len()]));
+                }
+            }
+            let got = places(&tag, "", &unit.replace('@', ""), key, level);
+            assert_eq!(got, want, "{tag}");
+        }
+    }
+}
+
+/// A template declared first in another file keeps the places in the file of
+/// its definition, and `miss-in-key` stands where the key's text does.
+#[test]
+fn a_forward_declaration_in_a_header() {
+    let header = format!(
+        "{COMMON}struct E {{ int v; }};
+template <bool> struct Bo {{ }};
+template <class> struct Of {{ }};
+template <class T> struct S;
+template <class T, class U = decltype(K<T>().c[0])> struct D;
+template <class T, class U = Bo<__is_convertible_to(T, const K<int> &)>> struct Tr;
+"
+    );
+    for level in ["22", "19"] {
+        let at = |name: &str, text: &str, key: &str| {
+            let unit = format!("#include \"h.h\"\n{text}\n");
+            places(&format!("miss-forward-{name}-{level}"), &header, &unit, key, level)
+        };
+        let trait_ = "template <class T> struct S : Bo<__is_convertible_to(T, const K<int> &)> { };
+S<E> s;";
+        assert_eq!(at("trait", trait_, "base-clause:S@2:27<E>"), ["2:34 miss-in-trait"], "{level}");
+        let value = "template <class T> struct S : Bo<sizeof(K<T>) == 5> { };\nS<int> s;";
+        assert_eq!(
+            at("value", value, "base-clause:S@2:27<int>"),
+            ["2:34 miss-in-value"],
+            "{level}"
+        );
+        // The fallback names the declaration that the key's text names.
+        let key = "template <class T> struct S : Of<decltype(K<T>().c[0])> { };\nS<int> s;";
+        assert_eq!(at("key", key, "base-clause:S@2:27<int>"), ["2:27 miss-in-key"], "{level}");
+        // The position of a default argument's key is its own.
+        let default = "template <class T, class U> struct D { };\nD<int> d;";
+        let own = "default:D@h.h:";
+        let got = at("default", default, own);
+        let line = header.lines().position(|l| l.contains("struct D;")).unwrap() + 1;
+        assert_eq!(got.len(), 1, "{level}: {got:?}");
+        assert!(got[0].starts_with(&format!("h.h:{line}:")), "{level}: {got:?}");
+        assert!(got[0].ends_with(" miss-in-key"), "{level}: {got:?}");
+        // Each declaration keeps the places of its own file.
+        let both = "template <class T, class U> struct Tr : Bo<__is_convertible_to(T, const K<int> &)> { };\nTr<E> t;";
+        assert_eq!(at("both", both, "base-clause:Tr@2:36<"), ["2:44 miss-in-trait"], "{level}");
+        let line = header.lines().position(|l| l.contains("struct Tr;")).unwrap() + 1;
+        let place = format!("h.h:{line}:33 miss-in-trait");
+        assert_eq!(at("both-default", both, "default:Tr@h.h:"), [place], "{level}");
+    }
+}
+
+/// A miss that a key takes when it opens does not hide those behind it.
+#[test]
+fn a_miss_at_the_start_hides_none() {
+    let programs = [
+        ("trait", "@requires !__is_convertible_to(T, const K<int> &);", "miss-in-trait"),
+        ("call", "@hit(t);", "miss-in-requirement"),
+    ];
+    for level in ["22", "19"] {
+        for (name, text, word) in programs {
+            let unit = format!(
+                "{COMMON}struct E {{ int v; }};
+int hit(const K<int> &);
+int hit(E);
+template <class T> concept C = requires (T t) {{
+  sizeof(K<int>) > 0;
+  {}
+}};
+bool r = C<E>;
+",
+                text.replacen('@', "", 1)
+            );
+            let line = unit.lines().position(|l| l.contains("sizeof(K<int>) >")).unwrap() + 2;
+            let column = if name == "trait" { 13 } else { 3 };
+            let got = places(&format!("miss-start-{name}-{level}"), "", &unit, "sat:C@", level);
+            assert_eq!(got, [format!("{line}:{column} {word}")], "{name}, {level}");
+        }
+    }
+}
+
+/// Every standard header of library `lib`, in one unit: every key with a miss
+/// names a place, in C++20 and C++23 and at both levels.
+fn every_standard_header(lib: &str, dir: &str) {
+    let dir = scratch(dir);
+    fs::write(dir.join("u.cpp"), std_headers::every_header()).unwrap();
+    if !std_headers::libraries().contains(&lib) {
+        return;
+    }
+    for std in ["-std=gnu++20", "-std=gnu++23"] {
+        for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+            let tag = format!("{lib} {std} {level}");
+            let (ok, keys, err) = kiln(&dir, &[&[lib, std, level, "u.cpp"], &DUMP]);
+            assert!(ok, "{tag}: {err}");
+            assert_ne!(missing(&keys, &tag), 0, "{tag}");
+        }
+    }
+}
+
+#[test]
+fn every_header_of_libstdcxx() {
+    every_standard_header("-stdlib=libstdc++", "miss-libstdcxx");
+}
+
+#[test]
+fn every_header_of_libcxx() {
+    every_standard_header("-stdlib=libc++", "miss-libcxx");
 }
 
 /// No key of the host's headers has a miss without a place, in C++20 and

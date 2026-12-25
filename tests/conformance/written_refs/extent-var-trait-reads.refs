@@ -237,6 +237,7 @@ keys  key=alias:Copy@57:26<MA<DT<long>>> delegation=deduce:Base<DT<long>>::Base(
 keys  key=alias:Copy@57:26<MA<DT<long>>> place=written:template@61:12
 keys  key=alias:Copy@57:26<MA<DT<long>>> root[0]=IC<bool, __is_constructible(MA<DT<long>>, const MA<DT<long>> &)>
 keys  key=alias:Copy@57:26<MA<DT<long>>> unaccounted-misses=1
+keys  key=alias:Copy@57:26<MA<DT<long>>> miss-at=34:63 reason=miss-in-trait
 keys  key=alias:Copy@57:26<MA<DT<long>>> miss-at=57:42 reason=miss-in-trait
 keys  key=alias:Copy@57:26<MA<HC<long>>> rows=0 unaccounted=0 cert=1
 keys  key=alias:Copy@57:26<MA<HC<long>>> place=written:template@59:12

@@ -156,6 +156,7 @@ keys  key=sat:g@constraint-implicit-subobject.h:11:52<N::X> made=spec:constraint
 keys  key=sat:g@constraint-implicit-subobject.h:11:52<N::X> root[0]=Implicit<X>().i.b
 keys  key=sat:g@constraint-implicit-subobject.h:11:52<N::X> unaccounted-misses=1
 keys  key=sat:g@constraint-implicit-subobject.h:11:52<N::X> miss-at=constraint-implicit-subobject.h:11:29 reason=miss-in-value
+keys  key=sat:g@constraint-implicit-subobject.h:11:52<N::X> miss-at=constraint-implicit-subobject.h:11:45 reason=miss-in-constraint
 keys  key=sat:h@constraint-implicit-subobject.h:12:53<N::X> rows=2 unaccounted=1 cert=0
 keys  key=sat:h@constraint-implicit-subobject.h:12:53<N::X> place=spec:expr@constraint-implicit-subobject.h:25:47 in=H@constraint-implicit-subobject.h:25:27
 keys  key=sat:h@constraint-implicit-subobject.h:12:53<N::X> made=spec:constraint-implicit-subobject.h:12:44-constraint-implicit-subobject.h:12:45 member 'i' -> Defaulted<N::X>::i@constraint-implicit-subobject.h:7:47 spec=h@constraint-implicit-subobject.h:12:53
@@ -163,6 +164,7 @@ keys  key=sat:h@constraint-implicit-subobject.h:12:53<N::X> made=spec:constraint
 keys  key=sat:h@constraint-implicit-subobject.h:12:53<N::X> root[0]=Defaulted<X>().i.b
 keys  key=sat:h@constraint-implicit-subobject.h:12:53<N::X> unaccounted-misses=1
 keys  key=sat:h@constraint-implicit-subobject.h:12:53<N::X> miss-at=constraint-implicit-subobject.h:12:29 reason=miss-in-value
+keys  key=sat:h@constraint-implicit-subobject.h:12:53<N::X> miss-at=constraint-implicit-subobject.h:12:46 reason=miss-in-constraint
 keys  key=sat:j@constraint-implicit-subobject.h:13:52<N::X> rows=3 unaccounted=1 cert=0
 keys  key=sat:j@constraint-implicit-subobject.h:13:52<N::X> place=spec:expr@constraint-implicit-subobject.h:26:47 in=J@constraint-implicit-subobject.h:26:27
 keys  key=sat:j@constraint-implicit-subobject.h:13:52<N::X> made=spec:constraint-implicit-subobject.h:13:41-constraint-implicit-subobject.h:13:42 member 'i' -> Nested<N::X>::i@constraint-implicit-subobject.h:8:47 spec=j@constraint-implicit-subobject.h:13:52

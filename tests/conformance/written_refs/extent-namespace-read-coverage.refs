@@ -1479,6 +1479,7 @@ keys  key=sat:C16@199:28<int> made=spec:199:87-199:88 operator '(' -> (lambda)::
 keys  key=sat:C16@199:28<int> root[0]=(...)()
 keys  key=sat:C16@199:28<int> root[1]=-
 keys  key=sat:C16@199:28<int> unaccounted-misses=1
+keys  key=sat:C16@199:28<int> miss-at=199:34 reason=miss-in-constraint
 keys  key=sat:C16@199:28<int> miss-at=199:35 reason=miss-in-value
 keys  key=sat:QConvertible@416:28<E9> rows=1 unaccounted=0 cert=1
 keys  key=sat:QConvertible@416:28<E9> place=subst:alias:Q2@418:26<E9>

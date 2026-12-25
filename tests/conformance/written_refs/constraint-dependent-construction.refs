@@ -184,6 +184,7 @@ keys  key=sat:ctor_default@constraint-dependent-construction.h:25:51<N::X> disca
 keys  key=sat:ctor_default@constraint-dependent-construction.h:25:51<N::X> root[0]=Defaulted<X>{}.b
 keys  key=sat:ctor_default@constraint-dependent-construction.h:25:51<N::X> unaccounted-misses=1
 keys  key=sat:ctor_default@constraint-dependent-construction.h:25:51<N::X> miss-at=constraint-dependent-construction.h:25:29 reason=miss-in-value
+keys  key=sat:ctor_default@constraint-dependent-construction.h:25:51<N::X> miss-at=constraint-dependent-construction.h:25:44 reason=miss-in-constraint
 keys  key=sat:ctor_init@constraint-dependent-construction.h:22:53<N::X> rows=1 unaccounted=1 unsatisfied cert=0
 keys  key=sat:ctor_init@constraint-dependent-construction.h:22:53<N::X> place=subst:sat:Init@constraint-dependent-construction.h:37:27<N::X>
 keys  key=sat:ctor_init@constraint-dependent-construction.h:22:53<N::X> made=spec:constraint-dependent-construction.h:22:46-constraint-dependent-construction.h:22:47 member 'b' -> Initialized<N::X>::b@constraint-dependent-construction.h:5:8 spec=ctor_init@constraint-dependent-construction.h:22:53

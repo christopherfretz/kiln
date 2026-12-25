@@ -155,6 +155,7 @@ keys  key=sat:MappedD@spelling_mod.cppm:26:27<Z> root[0]=true
 keys  key=sat:MappedD@spelling_mod.cppm:26:27<Z> spelling arg[0]=written:Z
 keys  key=sat:MappedD@spelling_mod.cppm:26:27<Z> unaccounted-misses=1
 keys  key=sat:MappedD@spelling_mod.cppm:26:27<Z> miss-at=spelling_mod.cppm:25:14 reason=miss-in-value
+keys  key=sat:MappedD@spelling_mod.cppm:26:27<Z> miss-at=spelling_mod.cppm:26:37 reason=miss-in-constraint
 keys  key=sat:MappedN@spelling_mod.cppm:23:27<Z> rows=1 unaccounted=1 cert=0
 keys  key=sat:MappedN@spelling_mod.cppm:23:27<Z> skipped=0 unrecorded=1 text-only=0 through=0
 keys  key=sat:MappedN@spelling_mod.cppm:23:27<Z> place=written:concept@19:15

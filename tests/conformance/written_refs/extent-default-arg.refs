@@ -334,37 +334,37 @@ keys  key=sat:SatCtor@71:28<int> place=written:concept@86:15
 keys  key=sat:SatCtor@71:28<int> made=spec:71:52-71:53 member 'v' -> CtorHost<int>::v@23:8 spec=SatCtor@71:28
 keys  key=sat:SatCtor@71:28<int> root[0]=CtorHost<int>{}.v
 keys  key=sat:SatCtor@71:28<int> unaccounted-misses=1
-keys  key=sat:SatCtor@71:28<int> miss-at=71:28 reason=miss-in-key
+keys  key=sat:SatCtor@71:28<int> miss-at=71:52 reason=miss-in-constraint
 keys  key=sat:SatCtor@71:28<long> rows=1 unaccounted=1 unsatisfied cert=0
 keys  key=sat:SatCtor@71:28<long> place=written:concept@86:32
 keys  key=sat:SatCtor@71:28<long> made=spec:71:52-71:53 member 'v' -> CtorHost<long>::v@23:8 spec=SatCtor@71:28
 keys  key=sat:SatCtor@71:28<long> root[0]=CtorHost<long>{}.v
 keys  key=sat:SatCtor@71:28<long> unaccounted-misses=1
-keys  key=sat:SatCtor@71:28<long> miss-at=71:28 reason=miss-in-key
+keys  key=sat:SatCtor@71:28<long> miss-at=71:52 reason=miss-in-constraint
 keys  key=sat:SatFn@69:28<int> rows=1 unaccounted=1 cert=0
 keys  key=sat:SatFn@69:28<int> place=written:concept@84:15
 keys  key=sat:SatFn@69:28<int> made=spec:69:36-69:47 expr 'fn_noexcept' -> fn_noexcept<int>@14:35 found=fn_noexcept@14:35 spec=SatFn@69:28 adl-ns= routes=ord(::->fn_noexcept@14:35)
 keys  key=sat:SatFn@69:28<int> root[0]=fn_noexcept<int>()
 keys  key=sat:SatFn@69:28<int> unaccounted-misses=1
-keys  key=sat:SatFn@69:28<int> miss-at=69:28 reason=miss-in-key
+keys  key=sat:SatFn@69:28<int> miss-at=69:36 reason=miss-in-constraint
 keys  key=sat:SatFn@69:28<long> rows=1 unaccounted=1 unsatisfied cert=0
 keys  key=sat:SatFn@69:28<long> place=written:concept@84:30
 keys  key=sat:SatFn@69:28<long> made=spec:69:36-69:47 expr 'fn_noexcept' -> fn_noexcept<long>@14:35 found=fn_noexcept@14:35 spec=SatFn@69:28 adl-ns= routes=ord(::->fn_noexcept@14:35)
 keys  key=sat:SatFn@69:28<long> root[0]=fn_noexcept<long>()
 keys  key=sat:SatFn@69:28<long> unaccounted-misses=1
-keys  key=sat:SatFn@69:28<long> miss-at=69:28 reason=miss-in-key
+keys  key=sat:SatFn@69:28<long> miss-at=69:36 reason=miss-in-constraint
 keys  key=sat:SatMember@70:28<int> rows=1 unaccounted=1 cert=0
 keys  key=sat:SatMember@70:28<int> place=written:concept@85:15
 keys  key=sat:SatMember@70:28<int> made=spec:70:56-70:59 member 'mem' -> MemberHost<int>::mem@19:18 spec=SatMember@70:28
 keys  key=sat:SatMember@70:28<int> root[0]=MemberHost<int>{}.mem()
 keys  key=sat:SatMember@70:28<int> unaccounted-misses=1
-keys  key=sat:SatMember@70:28<int> miss-at=70:28 reason=miss-in-key
+keys  key=sat:SatMember@70:28<int> miss-at=70:56 reason=miss-in-constraint
 keys  key=sat:SatMember@70:28<long> rows=1 unaccounted=1 unsatisfied cert=0
 keys  key=sat:SatMember@70:28<long> place=written:concept@85:34
 keys  key=sat:SatMember@70:28<long> made=spec:70:56-70:59 member 'mem' -> MemberHost<long>::mem@19:18 spec=SatMember@70:28
 keys  key=sat:SatMember@70:28<long> root[0]=MemberHost<long>{}.mem()
 keys  key=sat:SatMember@70:28<long> unaccounted-misses=1
-keys  key=sat:SatMember@70:28<long> miss-at=70:28 reason=miss-in-key
+keys  key=sat:SatMember@70:28<long> miss-at=70:56 reason=miss-in-constraint
 token-less  15:62  builtin-conversion -> (builtin) in=n@15:58 how=builtin
 token-less  29:29  builtin-conversion -> (builtin) in=static_assert@29:1 how=builtin
 token-less  74:33  builtin-conversion -> (builtin) in=static_assert@74:1 how=builtin

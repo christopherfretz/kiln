@@ -12,7 +12,7 @@
 
 use std::fmt::Write as _;
 
-use kiln_source::Loc;
+use kiln_source::{Loc, SourceManager};
 
 use super::{SUBST_UNACCOUNTED_MAX, SubstDelegation, SubstKeyId, WrittenRefId, WrittenRefs};
 
@@ -359,17 +359,23 @@ impl WrittenRefs {
     }
 
     /// Where the counted misses of key `id` (`unaccounted-misses`) stand:
-    /// the places its run could tell, or else the template with
+    /// the places its run could tell, or else the declaration that the key's
+    /// text names ([`Self::subst_key_origin`]) with
     /// [`SkipReason::MissInKey`]. Empty exactly for a key without a counted
     /// miss.
-    pub fn subst_miss_places(&self, ast: &crate::Ast, id: SubstKeyId) -> Vec<SkippedName> {
+    pub fn subst_miss_places(
+        &self,
+        ast: &crate::Ast,
+        sm: &SourceManager,
+        id: SubstKeyId,
+    ) -> Vec<SkippedName> {
         if self.subst_misses(id) == 0 {
             return Vec::new();
         }
         let places = self.subst_key_places(id);
         let known = &places[places.partition_point(|n| !n.reason.is_miss())..];
         if known.is_empty() {
-            let at = ast.decls.get(self.subst_key(id).template).loc();
+            let at = ast.decls.get(self.subst_key_origin(ast, sm, id)).loc();
             vec![SkippedName::operand(at, SkipReason::MissInKey)]
         } else {
             known.to_vec()

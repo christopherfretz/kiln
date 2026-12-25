@@ -22,7 +22,7 @@ use kiln_ast::written_refs::{
 use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_diag::DiagId;
 use kiln_source::fx::{FxHashMap, FxHashSet};
-use kiln_source::{Loc, Span};
+use kiln_source::{FileId, Loc, Span};
 
 use super::{KeyAccount, KeyScope, KeyScopeId, KeyScopeMark, ScopeEvent, is_qualifying_subst_row};
 use crate::Sema;
@@ -43,6 +43,8 @@ pub(crate) struct MissWatch {
     scope: KeyScopeId,
     serial: u32,
     misses: u16,
+    undelivered: u32,
+    repeats: u32,
     events: usize,
 }
 
@@ -104,11 +106,21 @@ impl Sema<'_, '_> {
     /// [`Self::miss_watch`] for scope `scope`.
     pub(super) fn miss_watch_of(&self, scope: KeyScopeId) -> Option<MissWatch> {
         let s = self.key_scopes.scopes.get(scope.0 as usize)?;
-        Some(MissWatch { scope, serial: s.serial, misses: s.misses, events: s.events.len() })
+        Some(MissWatch {
+            scope,
+            serial: s.serial,
+            misses: s.misses,
+            undelivered: s.undelivered_misses,
+            repeats: s.repeat_misses,
+            events: s.events.len(),
+        })
     }
 
-    /// Notes `at` as the place of a miss the watched scope took since, unless
-    /// a place inside it has it already.
+    /// Notes `at`, where a part of the pattern begins, as the place of a miss
+    /// the watched scope took since, unless a place inside that part has it
+    /// already. One that cannot be printed ([`Self::miss_files`]) is not
+    /// noted, so the next part around it is; and one in front of `at` is
+    /// outside of it, in a template that the part reads.
     #[inline]
     pub(crate) fn end_miss_watch(
         &mut self,
@@ -118,33 +130,125 @@ impl Sema<'_, '_> {
     ) {
         let Some(w) = watch else { return };
         let Some(s) = self.key_scopes.scopes.get(w.scope.0 as usize) else { return };
-        if s.serial != w.serial
-            || s.misses <= w.misses
-            || s.events
-                .get(w.events..)
-                .is_none_or(|evs| evs.iter().any(|e| matches!(e, ScopeEvent::MissAt(..))))
-        {
+        let Some(events) = s.events.get(w.events..).filter(|_| s.serial == w.serial) else {
+            return;
+        };
+        // Charged again although it had one before: that miss stands here
+        // as well.
+        let charged = s.misses > w.misses
+            || s.undelivered_misses > w.undelivered
+            || s.repeat_misses > w.repeats;
+        let value = |e: &ScopeEvent| match *e {
+            ScopeEvent::ConstexprLookup(e) => Some(e),
+            _ => None,
+        };
+        if !charged && !events.iter().any(|e| value(e).is_some()) {
             return;
         }
         let at = at(self);
-        self.key_scopes.scopes[w.scope.0 as usize].events.push(ScopeEvent::MissAt(at, reason));
+        if !self.miss_is_printed(at, &self.miss_files(s.template)) {
+            return;
+        }
+        let charged = charged
+            && !events
+                .iter()
+                .any(|e| matches!(*e, ScopeEvent::MissAt(l, _) if self.miss_is_behind(l, at)));
+        let outside =
+            events.iter().filter_map(value).any(|e| !self.miss_is_behind(self.begin_loc(e), at));
+        let own = u32::try_from(events.len()).unwrap_or(u32::MAX);
+        let events = &mut self.key_scopes.scopes[w.scope.0 as usize].events;
+        if outside {
+            events.push(ScopeEvent::ValueIn(at, reason, own));
+        }
+        if charged {
+            events.push(ScopeEvent::MissAt(at, reason));
+        }
+    }
+
+    /// Notes where the closing scope `s` evaluated each of `missed`, whose
+    /// values gave it a miss: at the expression, and, when that is not inside
+    /// the part of the pattern that evaluated it, at the innermost such part,
+    /// unless something inside that part is a place already.
+    pub(super) fn note_value_misses(&self, s: &mut KeyScope, missed: &[ExprId]) {
+        if missed.is_empty() {
+            return;
+        }
+        let mut places: Vec<ScopeEvent> = missed
+            .iter()
+            .map(|&e| ScopeEvent::MissAt(self.begin_loc(e), SkipReason::MissInValue))
+            .collect();
+        for (i, ev) in s.events.iter().enumerate() {
+            let ScopeEvent::ConstexprLookup(e) = *ev else { continue };
+            if !missed.contains(&e) {
+                continue;
+            }
+            // The first one behind the event that has it among its own.
+            let part = s.events[i + 1..].iter().zip(i + 1..).find_map(|(ev, j)| match *ev {
+                ScopeEvent::ValueIn(at, reason, own) => {
+                    let from = j.saturating_sub(own as usize);
+                    (from <= i).then_some((at, reason, from..j))
+                }
+                _ => None,
+            });
+            let Some((at, reason, own)) = part else { continue };
+            let inside = |ev: &ScopeEvent| match *ev {
+                ScopeEvent::MissAt(l, _) => self.miss_is_behind(l, at),
+                ScopeEvent::ConstexprLookup(e) => {
+                    missed.contains(&e) && self.miss_is_behind(self.begin_loc(e), at)
+                }
+                _ => false,
+            };
+            if !s.events[own].iter().any(inside) {
+                places.push(ScopeEvent::MissAt(at, reason));
+            }
+        }
+        s.events.extend(places);
+    }
+
+    /// Whether `l` stands at `at` or behind it in the same file.
+    fn miss_is_behind(&self, l: Loc, at: Loc) -> bool {
+        let sm = self.diags.sm();
+        l.is_file()
+            && sm
+                .offset_of(l)
+                .zip(sm.offset_of(at))
+                .is_some_and(|((f, l), (of, at))| f == of && l >= at)
+    }
+
+    /// Whether every carrier can print `l`: `files` are [`Self::miss_files`].
+    fn miss_is_printed(&self, l: Loc, files: &[FileId]) -> bool {
+        self.miss_file(l).is_some_and(|f| files.contains(&f))
+    }
+
+    /// The file `l` is written in; `None` in a macro expansion.
+    fn miss_file(&self, l: Loc) -> Option<FileId> {
+        let of = self.diags.sm().offset_of(l).filter(|_| l.is_file());
+        of.map(|(file, _)| file)
+    }
+
+    /// The files that declare the template of a key. A place of a miss is
+    /// printed only there: every carrier of the key can.
+    fn miss_files(&self, template: DeclId) -> Vec<FileId> {
+        let ast = &self.ast;
+        let written = WrittenRefs::subst_written_decl(ast, template);
+        ast.redecls_of(template)
+            .chain(ast.redecls_of(written))
+            .filter_map(|d| self.miss_file(ast.decls.get(d).loc()))
+            .collect()
     }
 
     /// The places of the counted misses of `s` that every carrier of the key
-    /// can print: written in the file of its template, in the order of the
-    /// text.
+    /// can print, in the order of the text.
     fn miss_places(&self, s: &KeyScope) -> Vec<SkippedName> {
         if s.misses == 0 {
             return Vec::new();
         }
-        let sm = self.diags.sm();
-        let file = |l: Loc| if l.is_file() { sm.offset_of(l).map(|(f, _)| f) } else { None };
-        let home = file(self.ast.decls.get(s.template).loc());
+        let files = self.miss_files(s.template);
         let mut places: Vec<SkippedName> = s
             .events
             .iter()
             .filter_map(|e| match *e {
-                ScopeEvent::MissAt(at, reason) if home.is_some() && file(at) == home => {
+                ScopeEvent::MissAt(at, reason) if self.miss_is_printed(at, &files) => {
                     Some(SkippedName::operand(at, reason))
                 }
                 _ => None,
@@ -328,10 +432,10 @@ impl Sema<'_, '_> {
     /// Behind a false `&&` (`conjunct`) five more names are fine: a concept
     /// without an argument list (the constraint of a requirement's type), an
     /// alias template of a dependent type with a parameter in each of its
-    /// arguments, a variable of a type that is no specialization, a function
-    /// parameter (of a requires-expression) of a builtin type or a pointer
-    /// to one, and a complete enumeration that no template surrounds, with
-    /// its enumerators.
+    /// arguments and no default argument in use, a variable of a type that is
+    /// no specialization, a function parameter (of a requires-expression) of
+    /// a builtin type or a pointer to one, and a complete enumeration that no
+    /// template surrounds, with its enumerators.
     fn only_dependent_names(&self, region: DeclId, range: Span, conjunct: bool) -> bool {
         use DeclKind as K;
         let sm = self.diags.sm();
@@ -393,9 +497,11 @@ impl Sema<'_, '_> {
                         .template_info(d)
                         .and_then(|i| self.ast.decls.get(i.pattern?).ty())
                         .is_some_and(dependent)
-                        && self
-                            .template_args_split(at)
-                            .is_some_and(|ends| ends.windows(2).all(|w| names_param(w[0], w[1])))
+                        && self.template_args_split(at).is_some_and(|ends| {
+                            self.fills_parameters(d, ends.len() - 1)
+                                && self.plain_angles(&names, at, ends[ends.len() - 1])
+                                && ends.windows(2).all(|w| names_param(w[0], w[1]))
+                        })
                 }
                 (Some(K::Var), Some(d)) => self.ast.decls.get(d).ty().is_some_and(|t| {
                     let of = self.ast.types.canonical(t);
@@ -1332,17 +1438,78 @@ impl Sema<'_, '_> {
         let (file, off) = sm.offset_of(at)?;
         let (_, stop) = sm.offset_of(end)?;
         let mut cuts = vec![at];
-        let mut depth = 0u32;
+        // `<` is an operator inside parentheses.
+        let (mut depth, mut paren) = (0u32, 0u32);
         for (i, &c) in sm.text(file).as_bytes()[off as usize..stop as usize].iter().enumerate() {
             match c {
-                b'(' | b'[' | b'{' | b'<' => depth += 1,
-                b')' | b']' | b'}' | b'>' => depth = depth.checked_sub(1)?,
-                b',' if depth == 1 => cuts.push(at.with_offset(u32::try_from(i).ok()?)),
+                b'(' | b'[' | b'{' => paren += 1,
+                b')' | b']' | b'}' => paren = paren.checked_sub(1)?,
+                b'<' if paren == 0 => depth += 1,
+                b'>' if paren == 0 => depth = depth.checked_sub(1)?,
+                b',' if depth == 1 && paren == 0 => {
+                    cuts.push(at.with_offset(u32::try_from(i).ok()?));
+                }
                 _ => {}
             }
         }
         cuts.push(end);
         Some(cuts)
+    }
+
+    /// Whether every `<` of the argument list from `at` to `end` that no
+    /// parentheses enclose opens an argument list, of a template in `names`:
+    /// behind an operator `<` the text does not show where the list ends.
+    fn plain_angles(&self, names: &[&WrittenRef], at: Loc, end: Loc) -> bool {
+        use DeclKind as K;
+        let sm = self.diags.sm();
+        let (Some((file, lo)), Some((_, hi))) = (sm.offset_of(at), sm.offset_of(end)) else {
+            return false;
+        };
+        let text = &sm.text(file).as_bytes()[lo as usize..hi as usize];
+        let is_template = |d: DeclId| {
+            matches!(
+                self.ast.decls.get(d).kind(),
+                K::ClassTemplate
+                    | K::TypeAliasTemplate
+                    | K::VarTemplate
+                    | K::Concept
+                    | K::TemplateTemplateParm
+            )
+        };
+        let opens_list = |i: usize| {
+            names.iter().filter(|r| r.entity.is_some_and(is_template)).any(|r| {
+                sm.offset_of(r.range.hi)
+                    .filter(|&(f, o)| f == file && o >= lo)
+                    .and_then(|(_, o)| text.get((o - lo) as usize..i))
+                    .is_some_and(|gap| gap.iter().all(u8::is_ascii_whitespace))
+            })
+        };
+        let (mut paren, mut opened) = (0u32, false);
+        for (i, c) in text.iter().enumerate() {
+            match c {
+                b'(' | b'[' | b'{' => paren += 1,
+                b')' | b']' | b'}' => paren = paren.saturating_sub(1),
+                b'<' if paren == 0 => {
+                    if opened && !opens_list(i) {
+                        return false;
+                    }
+                    opened = true;
+                }
+                _ => {}
+            }
+        }
+        true
+    }
+
+    /// Whether `written` arguments leave no parameter of template `d` to its
+    /// default argument, which can name a class of its own.
+    fn fills_parameters(&self, d: DeclId, written: usize) -> bool {
+        let ast = &self.ast;
+        let Some(info) = ast.template_info(d) else { return false };
+        let params: Vec<DeclId> =
+            ast.lists.iter(ast.templates.param_list(info.params).params).collect();
+        let pack = params.last().and_then(|&p| ast.template_parm(p)).is_some_and(|p| p.pack);
+        written + usize::from(pack) >= params.len()
     }
 
     /// Whether part `part` (of the parameter `index`) of function template

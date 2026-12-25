@@ -198,6 +198,7 @@ keys  key=sat:C3@extent_concept_definitions_mod.cppm:9:35<int> made=spec:extent_
 keys  key=sat:C3@extent_concept_definitions_mod.cppm:9:35<int> root[0]=(...)()
 keys  key=sat:C3@extent_concept_definitions_mod.cppm:9:35<int> root[1]=-
 keys  key=sat:C3@extent_concept_definitions_mod.cppm:9:35<int> unaccounted-misses=1
+keys  key=sat:C3@extent_concept_definitions_mod.cppm:9:35<int> miss-at=extent_concept_definitions_mod.cppm:9:40 reason=miss-in-constraint
 keys  key=sat:C3@extent_concept_definitions_mod.cppm:9:35<int> miss-at=extent_concept_definitions_mod.cppm:9:41 reason=miss-in-value
 keys  key=sat:C5@extent_concept_definitions_mod.cppm:12:35<int> rows=0 unaccounted=2 unsatisfied cert=0
 keys  key=sat:C5@extent_concept_definitions_mod.cppm:12:35<int> skipped=1 unrecorded=0 text-only=0 through=0
@@ -238,7 +239,7 @@ keys  key=sat:f2@19:40<int> place=spec:expr@21:40 in=F2@21:26
 keys  key=sat:f2@19:40<int> discarded-only=candidate:f2(type-parameter-0-0) -> Meta template<type-parameter-0-0> head requires(C2<type-parameter-0-0>)@19:40 for=spec:expr@21:40 in=F2@21:26@21:40
 keys  key=sat:f2@19:40<int> root[0]=C2<int>
 keys  key=sat:f2@19:40<int> unaccounted-misses=1
-keys  key=sat:f2@19:40<int> miss-at=19:40 reason=miss-in-key
+keys  key=sat:f2@19:40<int> miss-at=19:29 reason=miss-in-constraint
 keys  key=sat:f3@23:6<int> rows=0 unaccounted=? unsatisfied cert=0
 keys  key=sat:f3@23:6<int> skipped=? unrecorded=? text-only=0 through=1
 keys  key=sat:f3@23:6<int> delegation=sat:C3@extent_concept_definitions_mod.cppm:9:35<int>
@@ -251,7 +252,7 @@ keys  key=sat:f6@32:40<int> place=spec:expr@34:40 in=F6@34:26
 keys  key=sat:f6@32:40<int> discarded-only=candidate:f6(type-parameter-0-0) -> Meta template<type-parameter-0-0> head requires(C6<type-parameter-0-0>)@32:40 for=spec:expr@34:40 in=F6@34:26@34:40
 keys  key=sat:f6@32:40<int> root[0]=C6<int>
 keys  key=sat:f6@32:40<int> unaccounted-misses=1
-keys  key=sat:f6@32:40<int> miss-at=32:40 reason=miss-in-key
+keys  key=sat:f6@32:40<int> miss-at=32:29 reason=miss-in-constraint
 token-less  extent_concept_definitions_mod.cppm:7:75  builtin-conversion -> (builtin) in=C1@extent_concept_definitions_mod.cppm:7:35 how=builtin
 token-less  extent_concept_definitions_mod.cppm:8:102  builtin-conversion -> (builtin) in=C2@extent_concept_definitions_mod.cppm:8:35 how=builtin
 token-less  extent_concept_definitions_mod.cppm:9:103  builtin-conversion -> (builtin) in=C3@extent_concept_definitions_mod.cppm:9:35 how=builtin
