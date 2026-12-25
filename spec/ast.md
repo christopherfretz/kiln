@@ -20033,8 +20033,9 @@ it already has is kept as it is); one it cannot map is counted with the
 left-out ones. The judged checks (§18.14.4, WP-6214, `IMAGE_VERSION` 264)
 follow: the trivial ones, and those whose key is certified and left out, since
 the importer makes that key again. A check whose key it cannot map joins them
-in the importer, if that key relies on no other. One that the image cannot carry is left
-out uncounted, and the importer judges that check when it makes it.
+in the importer, if that key relies on no other; otherwise it counts there. One
+that the image cannot carry is left out uncounted, and the importer judges that
+check when it makes it.
 Since WP-5006, key serialization emits carryable implicit
 specializations and specialization members on demand (`spec_rec` /
 `member_rec`) and runs before per-specialization rows are collected, so
