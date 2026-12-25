@@ -3009,25 +3009,25 @@ impl Sema<'_, '_> {
             && self.ast.var_type_deduced_from_init(v)
         {
             self.record_ref_var_inst(v);
-        } else if self.ast.decls.var(v).is_none_or(|x| x.init.is_none() || x.spec.is_constexpr()) {
-            // One without its initializer yet is recorded where it gets it, and
-            // a `constexpr` one has no dynamic initialization to place.
-        } else if !self.handed(v) {
-            // An unevaluated operand instantiated the initializer
-            // ([`Self::record_instantiated_var`]). A unit that is imported has
-            // handed over what it instantiated.
-            if self.ast.modules.owner(v).unit == self.module_current_unit()
-                && (self.is_implicit_static_member(v) || self.is_implicit_var_spec(v))
-                && self.ast.governing_explicit_inst_kind(v).is_none()
-            {
-                self.record_ref_var_inst(v);
-            }
-        } else if self.inst.at_end_of_tu {
+        } else if self.ast.decls.var(v).is_none_or(|x| x.spec.is_constexpr()) {
+            // It has no dynamic initialization to place.
+        } else if self.handed(v) {
             // One with a written type was handed over where its initializer
             // was instantiated. Clang hands it over again at each reference;
             // code generation needs those of the end of the unit
             // (`Cg::renew_deferred_init`).
-            self.ast.templates.add_end_of_tu_def(v);
+            if self.inst.at_end_of_tu {
+                self.ast.templates.add_end_of_tu_def(v);
+            }
+        } else if self.ast.decls.var(v).is_some_and(|x| x.init.is_some())
+            && self.ast.modules.owner(v).unit == self.module_current_unit()
+            && (self.is_implicit_static_member(v) || self.is_implicit_var_spec(v))
+            && self.ast.governing_explicit_inst_kind(v).is_none()
+        {
+            // An unevaluated operand instantiated the initializer
+            // ([`Self::record_instantiated_var`]). A unit that is imported has
+            // handed over what it instantiated.
+            self.record_ref_var_inst(v);
         }
     }
 
