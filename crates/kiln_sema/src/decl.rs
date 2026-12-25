@@ -145,6 +145,32 @@ enum TagRefMode<'a> {
     ExplicitInst,
 }
 
+/// The form of a declaration whose target scope is the innermost namespace
+/// around it ([`Sema::target_scope_candidates`]).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum TargetForm {
+    /// A block-scope `extern` variable declaration.
+    BlockVar,
+    /// A block-scope function declaration.
+    BlockFunction,
+    /// An unqualified friend declaration of a function.
+    Friend,
+    /// A declaration at the scope of the namespace itself, which looks here
+    /// only for block-scope ones.
+    NamespaceScope,
+}
+
+/// Whose an entity found in a namespace is ([`Sema::target_scope_entity`]).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum TargetEntity {
+    /// The namespace's own, or of no inline namespace of it.
+    Own,
+    /// An inline namespace's.
+    Inline,
+    /// An inline namespace's, declared first in a block of one.
+    InlineBlock,
+}
+
 /// Outcome of matching a namespace-qualified friend function (template)
 /// against declarations in its qualifier namespace ([dcl.meaning.general]/2,
 /// [namespace.udecl]/10; WP-3825).
@@ -4428,40 +4454,20 @@ impl Sema<'_, '_> {
             return local.iter().all(|&d| self.ast.first(d) == entity).then_some(last);
         }
         let ns = self.enclosing_namespace()?;
+        let mut visible = Vec::new();
         if self.in_local_scope() {
-            let decls = self.lookup_in(ns, name, LookupKind::Ordinary).decls;
-            let var_or_fn = |d: DeclId| {
-                matches!(self.ast.decls.get(d).kind(), DeclKind::Var | DeclKind::Function)
-            };
-            if let Some(&p) = decls
-                .iter()
-                .rev()
-                .find(|&&d| var_or_fn(d) && !self.is_block_entity_of_inline_ns(ns, d))
-            {
-                // Beside an entity of another kind in `ns` itself, a
-                // declaration in a template redeclares no variable of the
-                // inline namespace: it conflicts (WP-6270).
-                let conflicts = self.is_first_in_block_of_inline_ns(ns, p)
-                    && !self.is_declared_in(ns, p)
-                    && decls.iter().any(|&d| {
-                        let k = self.kind_of(d);
-                        !var_or_fn(d)
-                            && !is_tag_kind(k)
-                            && k != DeclKind::UsingShadow
-                            && self.is_declared_in(ns, d)
-                    });
-                return (!conflicts).then_some(p);
-            }
+            visible = self.lookup_in(ns, name, LookupKind::Ordinary).decls;
+            visible.retain(|&d| matches!(self.kind_of(d), DeclKind::Var | DeclKind::Function));
         }
+        let form =
+            if self.in_local_scope() { TargetForm::BlockVar } else { TargetForm::NamespaceScope };
+        let dname = DeclName::ident(name);
+        let (mut visible, local) = self.target_scope_candidates(ns, dname, visible, form);
         // A variable template redeclares no block-scope variable; it
         // conflicts with one (`form_kind_conflict`, WP-3856).
-        if self.primary_template_head() {
-            return None;
-        }
-        let plain = !self.in_template_or_instantiation();
-        self.local_externs_named(ns, name).rev().find(|&d| {
-            let other = plain && self.is_block_entity_of_inline_ns(ns, d);
-            !other && !self.is_invalid_decl(d)
+        visible.pop().or_else(|| {
+            let no_template = !self.primary_template_head();
+            local.into_iter().rev().find(|&d| no_template && !self.is_invalid_decl(d))
         })
     }
 
@@ -4577,20 +4583,32 @@ impl Sema<'_, '_> {
                     let ok = if t == d {
                         matches!(k, DeclKind::Var | DeclKind::Function)
                             && !self.is_dependent_friend_fn(t)
-                            && !self.is_block_entity_of_inline_ns(ns, t)
                     } else {
                         k == DeclKind::Var
                     };
                     ok.then_some(t)
                 },
             ));
+            cands.sort_unstable();
+            cands.dedup();
         }
-        let mut local = self.local_extern_redecl_set(ns, dname);
-        self.drop_other_block_entities(ns, &cands, &mut local, new);
-        cands.extend(local);
-        cands.sort_unstable();
-        cands.dedup();
-        Ok(self.pick_prev_function(&cands, new))
+        let form = if self.in_local_scope() {
+            TargetForm::BlockFunction
+        } else {
+            TargetForm::NamespaceScope
+        };
+        let (visible, local) = self.target_scope_candidates(ns, dname, cands, form);
+        let p = match self.pick_prev_function(&visible, new) {
+            Some(p) if !self.is_invalid_decl(p) => p,
+            p => return Ok(self.pick_prev_function(&local, new).or(p)),
+        };
+        // The newest declaration of that entity, in a block or not.
+        let entity = self.ast.first(p);
+        let mut decls = self.local_extern_redecl_set(ns, dname);
+        decls.extend(visible);
+        decls.retain(|&d| self.ast.first(d) == entity);
+        decls.sort_unstable();
+        Ok(self.pick_prev_function(&decls, new))
     }
 
     /// Whether `decl` (or any declaration on its redeclaration chain, such as
@@ -4816,90 +4834,123 @@ impl Sema<'_, '_> {
         self.ast.latest_non_directive(d)
     }
 
-    /// Whether `d`, a member of namespace `ns` or of its inline namespace
-    /// set, is first declared at block scope in one of those inline
-    /// namespaces: a later friend or definition qualified by `ns` enters it
-    /// in that namespace's table, and a declaration of `ns` itself declares
-    /// another entity ([basic.scope.scope]/4, WP-5751).
-    ///
-    /// The `extern "C"` declarations of one name declare one entity, whatever
-    /// namespace each is in ([dcl.link]/6), so the first one can be in a block
-    /// of any namespace: one that is not in the set does not count, and
-    /// neither does the first one if `ns` has the declaration `d` of its own
-    /// outside a block (WP-6270). In a template and its instantiations, a
-    /// block-scope declaration also redeclares an `extern "C"` one of the
-    /// inline namespace itself, as in clang.
-    fn is_block_entity_of_inline_ns(&self, ns: DeclId, d: DeclId) -> bool {
-        if !self.is_first_in_block_of_inline_ns(ns, d) {
-            return false;
+    /// The declarations of `dname` that a declaration of the form `form`
+    /// can redeclare, whose target scope is namespace `ns`: a block-scope
+    /// declaration in `ns` or an unqualified friend in a class of `ns`
+    /// ([dcl.meaning.general]/3.5, [namespace.memdef]/3; WP-6270). First
+    /// those among `visible`, the ones it finds at the scope of `ns` and of
+    /// its inline namespaces; then the block-scope ones, for a declaration
+    /// that corresponds to none of the first. If it corresponds to none at
+    /// all, it declares a new entity of `ns`.
+    fn target_scope_candidates(
+        &self,
+        ns: DeclId,
+        dname: DeclName,
+        mut visible: Vec<DeclId>,
+        form: TargetForm,
+    ) -> (Vec<DeclId>, Vec<DeclId>) {
+        visible.retain(|&d| match self.target_scope_entity(ns, d) {
+            TargetEntity::Own => true,
+            TargetEntity::Inline => form != TargetForm::Friend,
+            // One that a block of the inline namespace declared first is
+            // another entity ([basic.scope.scope]/4). In a template, though,
+            // an `extern "C"` one is redeclared, as in clang, unless it
+            // conflicts with an entity of another kind in `ns` itself.
+            TargetEntity::InlineBlock => {
+                form != TargetForm::Friend
+                    && (self.in_template() || self.inst.stack.in_instantiation_record())
+                    && self.ast.is_extern_c(d)
+                    && !self.has_other_kind_in(ns, dname, form)
+            }
+        });
+        let mut local = self.local_extern_redecl_set(ns, dname);
+        local.retain(|&d| {
+            // One at namespace scope is the entity that a block of `ns`
+            // named, an inline namespace's too, so that the two agree
+            // (WP-6316), but not one that a block there declared first.
+            if form == TargetForm::NamespaceScope {
+                return !self.is_first_in_inline_block(ns, d);
+            }
+            // A friend redeclares only an entity that a block of `ns`
+            // declared first, as in clang: not the `extern "C"` one of
+            // another namespace that such a block redeclares.
+            if form == TargetForm::Friend
+                && self.home_namespace(self.ast.first(d)) != self.primary_ns(ns)
+            {
+                return false;
+            }
+            // A block-scope declaration in a template can redeclare the
+            // inline namespace's entity (above): that declares nothing in
+            // `ns`. One that has C language linkage of its own does.
+            self.target_scope_entity(ns, d) == TargetEntity::Own
+                || form != TargetForm::Friend && self.ast.in_extern_c_context(d)
+        });
+        (visible, local)
+    }
+
+    /// Whose the entity of `d` is, a declaration found in namespace `ns`,
+    /// asked of all its declarations: the `extern "C"` declarations of one
+    /// name declare one entity, whatever namespace each is in
+    /// ([dcl.link]/6). It is `ns`'s own if any of them is at the scope of
+    /// `ns`, a friend declaration too ([namespace.memdef]/3), or if none is
+    /// at the scope of an inline namespace of `ns`.
+    fn target_scope_entity(&self, ns: DeclId, d: DeclId) -> TargetEntity {
+        let ns = self.primary_ns(ns);
+        let mut inline = false;
+        for x in std::iter::once(d).chain(self.ast.redecls_of(d)) {
+            if self.ast.is_block_scope_extern(x) || self.is_dependent_friend_fn(x) {
+                continue;
+            }
+            let home = self.home_namespace(x);
+            if home == ns {
+                return TargetEntity::Own;
+            }
+            inline |= self.in_inline_namespace_set(ns, home);
         }
-        if self.ast.is_block_scope_extern(d) {
-            return true;
+        if !inline {
+            return TargetEntity::Own;
         }
-        let redeclared = self.ast.is_extern_c(d) && self.in_template_or_instantiation();
-        !redeclared && !self.is_declared_in(ns, d)
+        if self.is_first_in_inline_block(ns, d) {
+            TargetEntity::InlineBlock
+        } else {
+            TargetEntity::Inline
+        }
     }
 
     /// Whether the first declaration of `d`'s entity is in a block of an
     /// inline namespace of `ns`, at any depth.
-    fn is_first_in_block_of_inline_ns(&self, ns: DeclId, d: DeclId) -> bool {
+    fn is_first_in_inline_block(&self, ns: DeclId, d: DeclId) -> bool {
         let first = self.ast.first(d);
         if !self.ast.is_block_scope_extern(first) {
             return false;
         }
-        let ns = self.ast.primary_context(self.ast.redecl_context(ns));
-        let home = self.ast.enclosing_namespace_by_ctx(first);
+        let (ns, home) = (self.primary_ns(ns), self.home_namespace(first));
         home != ns && self.in_inline_namespace_set(ns, home)
     }
 
-    /// Whether `ns` is the innermost namespace around the declaration `d`.
-    fn is_declared_in(&self, ns: DeclId, d: DeclId) -> bool {
-        let ns = self.ast.primary_context(self.ast.redecl_context(ns));
-        self.ast.enclosing_namespace_by_ctx(d) == ns
+    /// Whether the scope of namespace `ns` itself has an entity `dname` of
+    /// a kind that conflicts with a declaration of the form `form`
+    /// ([basic.scope.scope]/4). A class or enumeration does not, and a
+    /// using-declarator declares nothing in `ns`.
+    fn has_other_kind_in(&self, ns: DeclId, dname: DeclName, form: TargetForm) -> bool {
+        self.ast.lookup_local(ns, dname).iter_with_inline().any(|(d, via_inline)| {
+            let k = self.kind_of(d);
+            let same = match form {
+                TargetForm::BlockVar => k == DeclKind::Var,
+                _ => k.is_function() || k == DeclKind::FunctionTemplate,
+            };
+            !via_inline && !same && !is_tag_kind(k) && k != DeclKind::UsingShadow
+        })
     }
 
-    /// Whether the current declaration is in a template or is made by an
-    /// instantiation.
-    fn in_template_or_instantiation(&self) -> bool {
-        self.in_template() || self.inst.stack.in_instantiation_record()
+    /// The first declaration of namespace `ns`.
+    fn primary_ns(&self, ns: DeclId) -> DeclId {
+        self.ast.primary_context(self.ast.redecl_context(ns))
     }
 
-    /// Drops from `local`, the block-scope declarations of namespace `ns`,
-    /// those of an entity that the function declaration `new` does not
-    /// redeclare, given the declarations `visible` that it finds in `ns` if
-    /// it is in a block (WP-6270). A block of `ns` can have declared `ns`'s
-    /// own function, and one in a template the `extern "C"` one of an inline
-    /// namespace ([`Sema::is_block_entity_of_inline_ns`]): neither changes
-    /// what a later declaration of the other kind means, as in clang.
-    fn drop_other_block_entities(
-        &mut self,
-        ns: DeclId,
-        visible: &[DeclId],
-        local: &mut Vec<DeclId>,
-        new: NewFn,
-    ) {
-        if local.is_empty() {
-            return;
-        }
-        if self.in_template_or_instantiation() {
-            let inline_ns: Vec<DeclId> = visible
-                .iter()
-                .copied()
-                .filter(|&d| {
-                    self.is_first_in_block_of_inline_ns(ns, d) && !self.is_declared_in(ns, d)
-                })
-                .collect();
-            if let Some(p) = self.pick_prev_function(&inline_ns, new) {
-                let entity = self.ast.first(p);
-                local.retain(|&d| self.ast.first(d) == entity);
-            }
-        } else {
-            local.retain(|&d| {
-                let entity = self.ast.first(d);
-                !self.is_block_entity_of_inline_ns(ns, d)
-                    || visible.iter().any(|&v| self.ast.first(v) == entity)
-            });
-        }
+    /// The innermost namespace around the declaration `d`.
+    fn home_namespace(&self, d: DeclId) -> DeclId {
+        self.ast.enclosing_namespace_by_ctx(self.ast.decls.get(d).ctx().unwrap_or(d))
     }
 
     /// Whether namespace `n` is `ns` or a member of its inline namespace set,
@@ -4954,26 +5005,26 @@ impl Sema<'_, '_> {
             .collect()
     }
 
-    /// The declarations of `dname` in namespace `ctx` an unqualified friend
-    /// declaration may redeclare (redeclaration lookup, declaration order):
-    /// hidden friends included, members of its inline namespaces and
-    /// friends of templated classes not (see [`Sema::is_dependent_friend_fn`]).
-    /// Of a large namespace, only those that can take part in `new`'s
-    /// redeclaration search (`Sema::redecl_candidates`, WP-658).
+    /// The declarations of `dname` that an unqualified friend declaration
+    /// `new`, whose target scope is namespace `ns`, can redeclare
+    /// ([`Sema::target_scope_candidates`]): hidden friends included, a
+    /// using-shadow and friends of templated classes not (see
+    /// [`Sema::is_dependent_friend_fn`]). Of a large namespace, only those
+    /// that can take part in `new`'s redeclaration search
+    /// (`Sema::redecl_candidates`, WP-658).
     #[inline(never)]
-    fn hidden_friend_redecl_set(
+    fn friend_candidates(
         &mut self,
-        ctx: DeclId,
+        ns: DeclId,
         dname: DeclName,
         new: &NewFn,
-    ) -> Vec<DeclId> {
-        self.redecl_candidates(ctx, dname, new)
-            .into_iter()
-            .filter(|&(d, f)| {
-                !f.contains(LookupFlags::VIA_INLINE) && !self.is_dependent_friend_fn(d)
-            })
-            .map(|(d, _)| d)
-            .collect()
+    ) -> (Vec<DeclId>, Vec<DeclId>) {
+        let mut visible = self.redecl_candidates(ns, dname, new);
+        visible.retain(|&(d, _)| {
+            self.kind_of(d) != DeclKind::UsingShadow && !self.is_dependent_friend_fn(d)
+        });
+        let visible = visible.into_iter().map(|(d, _)| d).collect();
+        self.target_scope_candidates(ns, dname, visible, TargetForm::Friend)
     }
 
     /// The innermost namespace (or the translation unit) enclosing the
@@ -7413,9 +7464,9 @@ impl Sema<'_, '_> {
                     d.name_loc(),
                 );
                 if non_dep && !invalid_redecl {
-                    pattern_prev = self.pattern_friend_prev(ctx, dname, new_fn);
+                    let (visible, mut local) = self.friend_candidates(ctx, dname, &new_fn);
+                    pattern_prev = self.pick_pattern_friend_prev(&visible, new_fn);
                     if pattern_prev.is_none() {
-                        let mut local = self.local_extern_redecl_set(ctx, dname);
                         local.retain(|&x| self.friend_attached_as(lexical, x));
                         pattern_prev = self.pick_pattern_friend_prev(&local, new_fn);
                     }
@@ -7440,33 +7491,26 @@ impl Sema<'_, '_> {
             // template, not one of another scope ([temp.friend]/9).
             None
         } else if friend && d.qualifier.is_none() {
-            // Redeclaration lookup in the namespace sees hidden friends,
-            // but not the members of its inline namespaces: those are in
-            // other scopes ([dcl.meaning.general]/2.3, [namespace.memdef]/3;
-            // clang's `FilterLookupForScope` without `AllowInlineNamespace`).
-            let mut found = self.hidden_friend_redecl_set(ctx, dname, &new_fn);
+            let (found, local) = self.friend_candidates(ctx, dname, &new_fn);
             // A using-declarator of the namespace is not redeclared: the
             // friend overloads its target, or, corresponding to it, cannot
             // befriend it ([namespace.udecl]/10, [basic.scope.scope]/4;
             // clang `err_using_decl_friend`).
-            let shadows: Vec<DeclId> = found
-                .iter()
-                .copied()
-                .filter(|&x| self.kind_of(x) == DeclKind::UsingShadow)
-                .collect();
-            found.retain(|&x| self.kind_of(x) != DeclKind::UsingShadow);
             let prev = self.pick_prev_function(&found, new_fn);
             if prev.is_none() {
+                let mut shadows = self.redecl_candidates(ctx, dname, &new_fn);
+                shadows.retain(|&(x, f)| {
+                    self.kind_of(x) == DeclKind::UsingShadow && !f.contains(LookupFlags::VIA_INLINE)
+                });
+                let shadows: Vec<DeclId> = shadows.into_iter().map(|(x, _)| x).collect();
                 invalid_redecl |=
                     self.friend_befriends_using_target(&shadows, new_fn, d.name_loc());
             }
             // Else the entity's block-scope declaration, which only this
             // lookup sees ([basic.link]/8, WP-5751).
             if prev.is_none() && !invalid_redecl {
-                let (own, other): (Vec<DeclId>, Vec<DeclId>) = self
-                    .local_extern_redecl_set(ctx, dname)
-                    .into_iter()
-                    .partition(|&x| self.friend_attached_as(lexical, x));
+                let (own, other): (Vec<DeclId>, Vec<DeclId>) =
+                    local.into_iter().partition(|&x| self.friend_attached_as(lexical, x));
                 // One attached to another module declares another function,
                 // unless the friend conflicts with it (clang).
                 self.pick_prev_function(&own, new_fn).or_else(|| {
@@ -11856,17 +11900,8 @@ impl Sema<'_, '_> {
     /// which deduplication drops (spec/diag.md §7.4) unless a
     /// `noexcept(expr)` was compared again (`per_instantiation_exc`).
     fn pattern_friend_prev(&mut self, ns: DeclId, dname: DeclName, new: NewFn) -> Option<DeclId> {
-        let found: Vec<DeclId> = self
-            .redecl_candidates(ns, dname, &new)
-            .into_iter()
-            .filter(|&(x, f)| {
-                !f.contains(LookupFlags::VIA_INLINE)
-                    && !self.is_dependent_friend_fn(x)
-                    && self.kind_of(x) != DeclKind::UsingShadow
-            })
-            .map(|(x, _)| x)
-            .collect();
-        self.pick_pattern_friend_prev(&found, new)
+        let (visible, _) = self.friend_candidates(ns, dname, &new);
+        self.pick_pattern_friend_prev(&visible, new)
     }
 
     /// The declaration of `found` that a friend of a templated class's
@@ -15569,7 +15604,7 @@ impl Sema<'_, '_> {
                     let k = self.ast.decls.get(d).kind();
                     !is_tag_kind(k)
                         && k != DeclKind::UsingShadow
-                        && !self.is_block_entity_of_inline_ns(ent, d)
+                        && self.target_scope_entity(ent, d) != TargetEntity::InlineBlock
                 })
                 .collect()
         };

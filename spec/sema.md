@@ -1243,8 +1243,8 @@ translation unit that fails costs about what it costs clang:
   namespace nor the reverse link, as in clang. Test:
   tests/conformance/basic.link/local-extern-namespace-blocks.cpp
   (WP-1293). A friend declaration redeclares one too (WP-5751): an
-  unqualified friend after the lookup in its namespace found nothing
-  (`local_extern_redecl_set`), a friend qualified by a namespace after
+  unqualified friend after the lookup in its namespace found nothing,
+  a friend qualified by a namespace after
   that and the hidden friends found nothing, where the block-scope
   declarations of the qualifier's inline namespaces count as well
   (`local_extern_redecl_set_qualified`, also for a function or variable
@@ -1256,37 +1256,59 @@ translation unit that fails costs about what it costs clang:
   not (`FriendKind::Undeclared`): no lookup table held the function before.
   A friend or definition qualified by a namespace that redeclares a
   block-scope declaration in an inline namespace of it is a member of that
-  inline namespace (`redecl_inline_ns_ctx`), whose table takes its name. A
-  later declaration of the enclosing namespace, at namespace or at block
-  scope (`is_block_entity_of_inline_ns`), declares another entity, and a name
-  that finds both is ambiguous, as in clang and GCC. This is so too after the
-  inline namespace has declared its entity at namespace scope as well, and an
-  enumerator then conflicts with the enclosing namespace's own function, which
-  clang does not find. In a template and its instantiations, though, a
-  block-scope declaration redeclares the inline namespace's entity if that has
-  C language linkage, as in clang; with C++ language linkage it declares the
-  enclosing namespace's own, where clang redeclares a definition of the inline
-  namespace in an earlier part of the namespace (docs/status/deviations.md).
-  Neither changes the other: the namespace's own entity and the inline
-  namespace's stay two, whichever block-scope declaration comes first
-  (`drop_other_block_entities`, WP-6270), and a later declaration at
-  namespace scope is the namespace's own. Once the namespace has declared its
-  own function or variable at namespace scope after the inline namespace's, a
-  block-scope declaration in a template that is instantiated later redeclares
-  that one, as in GCC; clang's instantiations still redeclare the inline
-  namespace's function. If the inline namespace's declaration is the later one,
-  the template redeclares that (`pick_prev_function` takes the newest that
-  corresponds, `find_prev_linkage` the last found; WP-6316), where clang and
-  GCC name the namespace's own (docs/status/deviations.md).
-  An entity first declared in a block of any other namespace is not meant, nor
-  one that the enclosing namespace itself has declared at namespace scope: the
-  `extern "C"` declarations of one name declare one entity, whatever
-  namespace each is in ([dcl.link]/6), so its first declaration can be in a
-  block of an unrelated namespace, and a block-scope declaration redeclares
-  the namespace's own `extern "C"` one (WP-6270). A friend qualified
-  by a namespace is ambiguous where an inline namespace of it also declares
-  the function and the namespace's own was first declared at block scope, as
-  in GCC and not in clang (docs/status/deviations.md).
+  inline namespace (`redecl_inline_ns_ctx`), whose table takes its name.
+
+  A block-scope declaration and an unqualified friend have a target scope:
+  the innermost enclosing namespace, `ns` ([dcl.meaning.general]/3.5,
+  [namespace.memdef]/3). What they redeclare is one rule for functions,
+  variables, friends and friends of class templates
+  (`target_scope_candidates`, WP-6270). It asks the whole entity of each
+  declaration found, never that declaration alone (`target_scope_entity`):
+  the `extern "C"` declarations of one name declare one entity, whatever
+  namespace each is in ([dcl.link]/6), and its first or latest declaration can
+  be in another namespace than `ns`, or in a block there.
+  1. `ns` has its own if any declaration of the entity's chain is at the scope
+     of `ns`; a friend declaration counts. It is redeclared.
+  2. An entity that only an inline namespace of `ns` declares at its scope is
+     never redeclared by a friend. A block-scope declaration redeclares it if no
+     block of an inline namespace declared it first; clang and GCC name `ns`'s
+     own there (WP-6316). After such a block, a declaration in a template or
+     its instantiation redeclares it if it has C language linkage, as in clang;
+     any other declares `ns`'s own. If `ns` has an entity of another kind of
+     the name, a namespace too but no class or enumeration, the one in the
+     template conflicts with that.
+  3. Of candidates of 1 and 2 the later one is redeclared, of a function by
+     the last declaration of each (`pick_prev_function`; beside a visible one a
+     friend does not count here), of a variable by the first. So `ns`'s own is after the inline namespace's, where clang's
+     templates keep the inline namespace's function, and the inline namespace's
+     is, where 2 admits it, after `ns`'s own (WP-6316).
+  4. If none corresponds, a block-scope declaration of `ns` is redeclared: not
+     one in a template that redeclared the inline namespace's entity by 2,
+     unless it is itself written with C language linkage. A friend redeclares
+     only an entity that a block of `ns` declared first, as in clang: after
+     `extern "C" int h(int); namespace a { extern "C" { int u() { int h(int);
+     return h(1); } } struct S { friend int h(int); }; }` the friend is `a::h`,
+     where by [basic.link]/8 it is `h`, as in GCC.
+  5. Otherwise a new entity of `ns` is declared.
+
+  A declaration at the scope of `ns` that finds no other there redeclares the
+  entity that a block of `ns` named before, also an inline namespace's by 2, so
+  that `namespace a { inline namespace i { int h(int); } int g() { int h(int);
+  return h(1); } int h(int) { return 2; } }` has one function (WP-6316), but
+  not one that a block of the inline namespace declared first.
+
+  So a friend never joins `::h` or an inline namespace's function unless `ns`
+  itself declares it, and `ns`'s entity and the inline namespace's stay two,
+  whichever block-scope declaration comes first. An enumerator of `ns`
+  does not find an inline namespace's function that a block there declared
+  first, and so conflicts with `ns`'s own, which clang does not see. The differences from clang and GCC are in
+  docs/status/deviations.md. The declaration image of a module
+  (`-fkiln-bmi-image`) drops the block-scope declarations of non-inline
+  functions, so an importer does not see that a block came first (WP-5937).
+
+  A friend qualified by a namespace is ambiguous where an inline namespace of
+  it also declares the function and the namespace's own was first declared at
+  block scope, as in GCC and not in clang (docs/status/deviations.md).
   A hidden friend that redeclares the function does not hide the
   block-scope declaration from a later class template, variable template,
   concept, namespace or enumerator of the name, which conflicts with it
