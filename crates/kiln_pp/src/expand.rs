@@ -1490,18 +1490,21 @@ fn paste_links(def: &MacroDef, va_opt: Symbol) -> Vec<usize> {
                 let (a, b) = (chain_start(&mut chain, k), chain_start(&mut chain, i));
                 chain[a.max(b)] = a.min(b);
             }
-            // The comma stays on the left of what follows when there are no
-            // variadic arguments; and in `, ## __VA_OPT__(N __VA_ARGS__ ##
-            // c)` with an empty `N`, where the first token of the arguments
-            // is dropped (as in clang).
-            let dropped = hollow && group.is_some_and(|(first, _)| first < i);
-            let kept = match (absent, dropped) {
-                (true, _) => std::mem::take(&mut left),
-                (_, true) => outside.clone(),
-                _ => Vec::new(),
-            };
-            left = vec![i];
-            left.extend(kept.into_iter().filter(|&k| gnu && comma(k)));
+            // Without variadic arguments the comma stays on the left of what
+            // follows.
+            left.retain(|&k| absent && gnu && comma(k));
+            left.insert(0, i);
+            // In `, ## __VA_OPT__(N __VA_ARGS__ ## c)` with an empty `N` the
+            // first token of the arguments is dropped (as in clang), and the
+            // comma, which `N` is linked to, is pasted with what follows.
+            if let Some((first, _)) = group
+                && hollow
+                && first < i
+                && gnu
+                && outside.iter().any(|&k| comma(k))
+            {
+                left.push(first);
+            }
             hollow &= !is_va && name.is_some_and(|s| def.param_index(s).is_some());
             pasted = false;
             i = end + 1;

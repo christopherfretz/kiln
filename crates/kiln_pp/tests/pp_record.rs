@@ -998,6 +998,8 @@ fn paste_chain_beside_a_comma() {
         // With one token as the variadic arguments and an empty `N` that
         // token is dropped, and the comma pasted with the `c`.
         ("GQ(N, ...) , ## __VA_OPT__(N __VA_ARGS__ ## c)", "AA..AAAA."),
+        ("GD(N, ...) , ## __VA_OPT__(N __VA_ARGS__ ## __VA_ARGS__)", "AA..AAAA."),
+        ("GS(N, M, ...) , ## __VA_OPT__(N M ## __VA_ARGS__) ## __VA_OPT__(y)", "AA..ABBB.B..B."),
         ("GR(N, ...) , ## __VA_OPT__(N __VA_ARGS__) ## c", "AA..AA.AA"),
         ("GY(a, ...) g(a ; ## __VA_ARGS__)", "...AAA."),
         ("GO(...) q ## __VA_OPT__(,) ## __VA_ARGS__", "AA..A.AA"),
