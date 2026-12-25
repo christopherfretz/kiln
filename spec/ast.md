@@ -23135,18 +23135,22 @@ no key when it names nothing.
   baseline's `files=` is printed and is no failure. A file that does not
   compile, or whose compile crashes, is killed or runs into the timeout, or
   that prints no complete census, fails the census with or without `--check`.
+  A census is complete when its last `census-` line is the whole
+  `census-naming-audit-misses` line; the compiler writes the number of
+  shadow-repeat mismatches before it.
   Every suite still runs, and each such file is named with how it ended and
   the first line of stderr (all of it for a header unit and for a verifier
   failure). The compiler starts in the repository root. The conformance suite
   reads a test's `//@` lines with the test runner's parser and replaces the
   same placeholders. It compiles the C++ tests with `expect: compile-ok` that
-  need no second file, PCH or module, have no `verify` or `requires:` line,
-  no module, PCH, `-verify` or `-x` flag in `args:`, and are not skipped or
-  xfailed for kiln. A test that names `%{gcc_toolchain}` or
+  need no second file, PCH or module, have no `verify`, `requires:` or
+  `min-oracle:` line, no module, PCH, `-verify` or `-x` flag in `args:`, and
+  are not skipped or xfailed for kiln. A test that names `%{gcc_toolchain}` or
   `%{libcxx_modules}` is left out where there is no GCC or no libc++ module
   sources. The suite prints the number of tests it leaves out, by reason, C
-  tests and header tests included. A test whose `//@` lines are malformed is
-  named and fails the census (WP-6312).
+  tests and header tests included, also when a file fails; the files without
+  a census are a number of their own in that line. A test whose `//@` lines
+  are malformed is named and fails the census (WP-6312).
 
 A limit: an `Args` slot holds an expression argument as substituted,
 before the conversion to the primary template's parameter type that the

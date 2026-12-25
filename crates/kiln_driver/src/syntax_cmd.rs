@@ -771,15 +771,10 @@ impl SyntaxJob<'_> {
                 .push_str(&tu.ast.written_refs.dump_selection_coverage(&tu.ast, sm, main_id));
         }
         if a.dump_written_ref_census {
-            result.output.push_str(&tu.ast.written_refs.dump_census(&tu.ast));
-            if !tu.shadow_failed_repeat_mismatches.is_empty() {
-                use std::fmt::Write as _;
-                let _ = writeln!(
-                    result.output,
-                    "census-shadow-repeat-mismatches {}",
-                    tu.shadow_failed_repeat_mismatches.len()
-                );
-            }
+            let mismatches = tu.shadow_failed_repeat_mismatches.len();
+            result
+                .output
+                .push_str(&crate::written_ref_keys::written_ref_census(&tu.ast, mismatches));
         }
         if a.dump_deduction_inputs {
             result
