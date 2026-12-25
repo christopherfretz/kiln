@@ -334,16 +334,26 @@ fn decl_lambda(ast: &kiln_ast::Ast, mut e: ExprId) -> Option<ExprId> {
     }
 }
 
+/// The answer of [`unsized_element`].
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum UnsizedElement {
+    No,
+    Yes,
+    /// Each arm of this conditional operator has its own answer, for an
+    /// element (`false`) or for a pointer to one.
+    ByArm(ExprId, bool),
+}
+
 /// Whether lvalue `e` is an element of an array of unknown bound, reached
 /// from the array itself (`a[i]`, `*(a + i)`) and not through a pointer or a
 /// reference: clang's `SubobjectDesignator::isMostDerivedAnUnsizedArray`.
 /// The bound counts as unknown where the expression was written, whatever
 /// completed the array since. A member of such an element (`a[1].x`) is none.
-/// Nor is a flexible array member's, whose decay has its own rule.
-fn unsized_element(ast: &kiln_ast::Ast, mut e: ExprId) -> bool {
+/// Nor is a flexible array member's, whose decay has its own rule. With
+/// `pointer`, `e` is the pointer to the element, not the element. The first
+/// operand of `x ?: y` is evaluated once and read as an lvalue of its own.
+fn unsized_element(ast: &kiln_ast::Ast, mut e: ExprId, mut pointer: bool) -> UnsizedElement {
     let exprs = &ast.exprs;
-    // Whether `e` is the pointer to the element, not the element.
-    let mut pointer = false;
     loop {
         e = skip_parens(ast, e);
         let n = exprs.get(e);
@@ -365,18 +375,43 @@ fn unsized_element(ast: &kiln_ast::Ast, mut e: ExprId) -> bool {
                 let [a, b] = exprs.operands(e);
                 e = if ast.types.is_pointer(exprs.get(a).ty()) { a } else { b };
             }
+            ExprKind::BinaryOperator if exprs.binary_op(e) == BinaryOp::Comma => {
+                e = exprs.operands(e)[1];
+            }
+            ExprKind::ConditionalOperator | ExprKind::BinaryConditionalOperator => {
+                return UnsizedElement::ByArm(e, pointer);
+            }
+            // `std::as_const(a[1])`, `*std::addressof(a[1])`.
+            ExprKind::CallExpr => {
+                let mut args = ast.lists.iter::<ExprId>(exprs.call_args(e));
+                let (Some(x), None) = (args.next(), args.next()) else {
+                    return UnsizedElement::No;
+                };
+                let Some(d) = regs::direct_callee(ast, e) else { return UnsizedElement::No };
+                let addressof = kiln_ast::decl::builtin::ADDRESSOF;
+                if pointer == n.value_category().is_glvalue()
+                    || ast.decls.builtin_id(d) != Some(addressof) && !is_std_builtin(ast, d)
+                {
+                    return UnsizedElement::No;
+                }
+                (e, pointer) = (x, false);
+            }
             k if k.is_cast() => match exprs.cast_kind(e) {
                 CastKind::NoOp => e = exprs.operand(e),
+                CastKind::LValueBitCast if !pointer => e = exprs.operand(e),
                 CastKind::ArrayToPointerDecay if pointer => {
                     let array = skip_parens(ast, exprs.operand(e));
                     let ty = exprs.get(array).ty();
-                    return matches!(ast.types.canonical_view(ty), TypeView::IncompleteArray(_))
-                        && !(exprs.get(array).kind() == ExprKind::MemberExpr
-                            && ast.decls.field(exprs.decl(array)).is_some());
+                    let flexible = exprs.get(array).kind() == ExprKind::MemberExpr
+                        && ast.decls.field(exprs.decl(array)).is_some();
+                    return match ast.types.canonical_view(ty) {
+                        TypeView::IncompleteArray(_) if !flexible => UnsizedElement::Yes,
+                        _ => UnsizedElement::No,
+                    };
                 }
-                _ => return false,
+                _ => return UnsizedElement::No,
             },
-            _ => return false,
+            _ => return UnsizedElement::No,
         }
     }
 }
@@ -1417,6 +1452,15 @@ impl Oven {
     }
 }
 
+/// What [`Compiler::unsized_enter`] found, for [`Compiler::unsized_read`].
+#[derive(Clone, Copy)]
+pub(crate) struct UnsizedRead {
+    /// Whether the lvalue is an element of an array of unknown bound.
+    element: bool,
+    /// [`Compiler::read_arms`] outside.
+    outer: Option<(ExprId, bool)>,
+}
+
 /// The walk length past which [`Compiler::begin`] memoizes: only a
 /// left-recursive chain is longer.
 const BEGIN_SHALLOW: usize = kiln_ast::ast::BEGIN_SHALLOW;
@@ -1566,6 +1610,9 @@ pub(crate) struct Compiler<'a> {
     /// so a subscript it names is tagged only for its element step
     /// ([`Compiler::tag_array_base`], WP-3904).
     light_lv: Option<ExprId>,
+    /// The conditional operator whose chosen arm is read, or (`true`) is the
+    /// pointer read through.
+    read_arms: Option<(ExprId, bool)>,
     /// The construction progress of the constructor being compiled
     /// ([`Oven::ctor_steps`]).
     ctor_steps: Vec<crate::CtorStep>,
@@ -1671,6 +1718,7 @@ impl<'a> Compiler<'a> {
             decl_lambda: None,
             skip_effects: Vec::new(),
             light_lv: None,
+            read_arms: None,
             ctor_steps: Vec::new(),
             elem_track: None,
             addr_int_at: None,
@@ -2001,11 +2049,41 @@ impl<'a> Compiler<'a> {
         true
     }
 
-    /// Before a scalar is read from lvalue `op`: a lax fold has no value if
-    /// `op` is an element of an array of unknown bound itself
-    /// ([`unsized_element`]).
-    pub(crate) fn unsized_read(&mut self, op: ExprId) {
-        if unsized_element(self.b.ast(), op) {
+    /// Before lvalue `op`, of which a scalar is read, is evaluated: a lax
+    /// fold has no value if `op` is an element of an array of unknown bound
+    /// itself ([`unsized_element`]). [`Self::unsized_read`] takes the result.
+    pub(crate) fn unsized_enter(&mut self, op: ExprId) -> UnsizedRead {
+        self.unsized_enter_at(op, false)
+    }
+
+    fn unsized_enter_at(&mut self, op: ExprId, pointer: bool) -> UnsizedRead {
+        let found = unsized_element(self.b.ast(), op, pointer);
+        let arms = match found {
+            UnsizedElement::ByArm(e, pointer) => Some((e, pointer)),
+            UnsizedElement::No | UnsizedElement::Yes => None,
+        };
+        let outer = std::mem::replace(&mut self.read_arms, arms);
+        UnsizedRead { element: found == UnsizedElement::Yes, outer }
+    }
+
+    /// The same for arm `arm` of conditional operator `e`, if what is read
+    /// is the chosen arm.
+    fn unsized_enter_arm(&mut self, e: ExprId, arm: ExprId) -> Option<UnsizedRead> {
+        let (_, pointer) = self.read_arms.filter(|a| a.0 == e)?;
+        Some(self.unsized_enter_at(arm, pointer))
+    }
+
+    /// After arm `arm`.
+    fn unsized_arm(&mut self, read: Option<UnsizedRead>, arm: ExprId) {
+        if let Some(read) = read {
+            self.unsized_read(read, arm);
+        }
+    }
+
+    /// After lvalue `op`, before the read.
+    pub(crate) fn unsized_read(&mut self, read: UnsizedRead, op: ExprId) {
+        self.read_arms = read.outer;
+        if read.element {
             let at = self.begin(op);
             let msg = "read of element of array without known bound is not allowed in a constant expression";
             let t = self.trap_index(at, msg.to_owned());
@@ -4969,10 +5047,14 @@ impl Compiler<'_> {
                 let c = self.rv(ExprId::new(n.a()));
                 let [t, f] = self.ast().exprs.cond_arms(e);
                 let j = self.jmp_if(c, false);
+                let read = self.unsized_enter_arm(e, t);
                 self.rv_into(t, dst);
+                self.unsized_arm(read, t);
                 let end = self.jmp();
                 self.patch_here(j);
+                let read = self.unsized_enter_arm(e, f);
                 self.rv_into(f, dst);
+                self.unsized_arm(read, f);
                 self.patch_here(end);
                 self.bcp_fold_exit(fold);
             }
@@ -4980,10 +5062,14 @@ impl Compiler<'_> {
                 let [common, cond, t, f] = self.bind_common(e, Access::Read);
                 let c = self.rv(cond);
                 let j = self.jmp_if(c, false);
+                let read = self.unsized_enter_arm(e, t);
                 self.rv_into(t, dst);
+                self.unsized_arm(read, t);
                 let end = self.jmp();
                 self.patch_here(j);
+                let read = self.unsized_enter_arm(e, f);
                 self.rv_into(f, dst);
+                self.unsized_arm(read, f);
                 self.patch_here(end);
                 self.opaque.remove(&common);
             }
@@ -5941,6 +6027,7 @@ impl Compiler<'_> {
                 // `std::min`/`max` of two scalars read for its value
                 // (spec/oven.md "Library fast paths").
                 let fast = fast::minmax_args(self.ast(), op).and_then(|a| self.minmax_value(op, a));
+                let read = self.unsized_enter(op);
                 let p = match fast {
                     Some((p, ..)) => p,
                     None => {
@@ -5950,7 +6037,7 @@ impl Compiler<'_> {
                         p
                     }
                 };
-                self.unsized_read(op);
+                self.unsized_read(read, op);
                 let at = self.sites_len();
                 self.load(p, ty, ak::READ, op, dst);
                 let begin = self.begin(op);
@@ -7024,11 +7111,15 @@ impl Compiler<'_> {
                 }
                 let r = self.reg();
                 let j = self.jmp_if(c, false);
+                let read = self.unsized_enter_arm(e, t);
                 let pt = self.lv_mem(t, sub);
+                self.unsized_arm(read, t);
                 self.emit(Op::Mov, 0, &[r, pt]);
                 let end = self.jmp();
                 self.patch_here(j);
+                let read = self.unsized_enter_arm(e, f);
                 let pf = self.lv_mem(f, sub);
+                self.unsized_arm(read, f);
                 self.emit(Op::Mov, 0, &[r, pf]);
                 self.patch_here(end);
                 self.opaque.remove(&common);
@@ -7048,11 +7139,15 @@ impl Compiler<'_> {
                 }
                 let r = self.reg();
                 let j = self.jmp_if(c, false);
+                let read = self.unsized_enter_arm(e, t);
                 let pt = self.lv_mem(t, sub);
+                self.unsized_arm(read, t);
                 self.emit(Op::Mov, 0, &[r, pt]);
                 let end = self.jmp();
                 self.patch_here(j);
+                let read = self.unsized_enter_arm(e, f);
                 let pf = self.lv_mem(f, sub);
+                self.unsized_arm(read, f);
                 self.emit(Op::Mov, 0, &[r, pf]);
                 self.patch_here(end);
                 self.bcp_fold_exit(fold);

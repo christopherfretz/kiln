@@ -2756,7 +2756,10 @@ impl Oven {
                     && self
                         .mem
                         .alloc_of(p)
-                        .is_ok_and(|a| p.past || u64::from(p.off) >= u64::from(a.size));
+                        // An array of unknown bound has no size, and no end.
+                        .is_ok_and(|a| {
+                            a.size != 0 && (p.past || u64::from(p.off) >= u64::from(a.size))
+                        });
                 if past {
                     if aux == 0 {
                         fail!(Fault::Mem { f: MemFault::PastEnd, ak: ak::READ, ty, p: raw });

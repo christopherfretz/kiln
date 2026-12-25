@@ -29813,6 +29813,22 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
     a pointer to member); the base constructor that an inheriting one stands
     for; the allocation and deallocation functions; and what the value of a
     template argument points to, also inside an object of class type.
+    Of a constant that an instantiation computes the result often keeps
+    the value only: an enumerator, an array bound, a `noexcept` or
+    `explicit` specifier, a template argument (written, default, in an
+    alias or a base), the width of a bit-field, an alignment. So each
+    expression evaluated during an instantiation is recorded with the
+    entities being instantiated and with the number of declarations at
+    that time, and is followed when one of these entities is reached: not
+    at all if it was evaluated before the first point, and otherwise what
+    was declared after the evaluation does not count. The constants of a
+    class or enumeration that is only a template argument or the operand of
+    a type trait do not count either: one that mattered there was evaluated
+    during the instantiation of what names it, and is recorded for that.
+    A variable's initializer is not recorded: what uses it names the
+    variable. Nor is a requires-expression that is a constraint; the
+    constants evaluated for its requirements are, and what
+    argument-dependent lookup found.
     Reaching an entity whose substitution or unevaluated
     operand found, by argument-dependent lookup, a function declared
     after the first point marks too: a constraint can depend on it. The
@@ -29837,7 +29853,10 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
     arguments match only then (`mark_not_seen_partial`). Nor a class or function specialization
     that something else instantiated first, after that point: what
     argument-dependent lookup found for its choice is kept with the
-    specialization, not for its later uses (WP-6112;
+    specialization, not for its later uses, and nor is a constant it
+    computed when the initializer names only the result (`Y<T>::t::v`
+    where the member type `t` of `Y<T>` is `Z<f()>`; at level 19 also an
+    alias template's specialization named again; WP-6112;
     `mark_not_seen_reused`: 2 in clang and kiln, 1 in g++, unmarked).
   - Behind a precompiled header the first point of what the header
     declared is not known: the snapshot does not hold the needs, and the

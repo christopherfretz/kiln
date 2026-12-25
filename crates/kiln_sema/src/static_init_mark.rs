@@ -15,7 +15,7 @@
 //! [`StaticInitFact::late`]: kiln_ast::static_init::StaticInitFact::late
 
 use kiln_ast::decl::{DeclFlags, DeclKind, Defaulted, PayloadClass};
-use kiln_ast::dump::{Late, reaches_late};
+use kiln_ast::dump::{Late, constant_reaches_late, reaches_late};
 use kiln_ast::expr::ExprKind;
 use kiln_ast::ids::ArgListId;
 use kiln_ast::templates::SpecKind;
@@ -43,6 +43,15 @@ struct Need {
     open: Option<DeclId>,
 }
 
+/// A constant that was computed during an instantiation.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+struct Computed {
+    expr: ExprId,
+    /// The number of declarations then; none at the end of the unit, when all
+    /// of it is seen.
+    at: Option<u32>,
+}
+
 /// What [`Sema::note_need`] records while the unit records the
 /// static-initialization facts (all by first declaration).
 #[derive(Clone, PartialEq, Eq, Default, Debug)]
@@ -63,6 +72,9 @@ pub(crate) struct Needs {
     /// For an entity whose substitution or unevaluated operand looked a
     /// name up by argument-dependent lookup, the latest declaration found.
     adl: FxHashMap<DeclId, u32>,
+    /// The constants computed while an entity was instantiated, of which what
+    /// is instantiated keeps the value only.
+    computed: FxHashMap<DeclId, Vec<Computed>>,
     /// The latest declaration found so in the satisfaction check that is
     /// running.
     checked: u32,
@@ -70,6 +82,8 @@ pub(crate) struct Needs {
     satisfied: FxHashMap<(DeclId, ArgListId), u32>,
     /// The number of declarations a precompiled header left (0 without one).
     prefix_len: u32,
+    /// The declarations written in a namespace, once settled.
+    written: Option<Vec<(u32, Loc)>>,
     /// The first need of everything needed, once settled.
     first: Option<FxHashMap<DeclId, Need>>,
 }
@@ -323,6 +337,49 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Constant `e` is computed: by what is instantiated now, if anything.
+    /// `asked`: for an answer the walk has without it. A requires-expression
+    /// as a constraint has what `note_found` and the constants in it tell,
+    /// and one that is only folded stays where it is written.
+    #[inline]
+    pub(crate) fn note_computed(&mut self, e: ExprId, asked: bool) {
+        if self.notes_needs() && !self.inst.stack.own_frames().is_empty() {
+            self.note_computed_slow(e, asked);
+        }
+    }
+
+    #[cold]
+    fn note_computed_slow(&mut self, mut e: ExprId, asked: bool) {
+        let exprs = &self.ast.exprs;
+        loop {
+            match exprs.get(e).kind() {
+                ExprKind::ConstantExpr | ExprKind::ParenExpr | ExprKind::ImplicitCastExpr => {
+                    e = exprs.operand(e);
+                }
+                ExprKind::SubstNonTypeTemplateParmExpr => e = exprs.subst_replacement(e),
+                // Its value is in the expression itself.
+                ExprKind::IntegerLiteral
+                | ExprKind::CharacterLiteral
+                | ExprKind::FloatingLiteral
+                | ExprKind::CXXBoolLiteralExpr
+                | ExprKind::CXXNullPtrLiteralExpr
+                | ExprKind::SizeOfPackExpr => return,
+                ExprKind::RequiresExpr if asked => return,
+                _ => break,
+            }
+        }
+        let frames = self.inst.stack.own_frames();
+        let at = (!self.inst.at_end_of_tu).then(|| self.decl_clock());
+        let c = Computed { expr: e, at };
+        for f in frames {
+            let made = self.vis_namespaces.needs.computed.entry(self.ast.first(f.entity));
+            let made = made.or_default();
+            if made.last() != Some(&c) {
+                made.push(c);
+            }
+        }
+    }
+
     /// A satisfaction check starts; returns what
     /// [`Self::leave_satisfaction`] takes.
     pub(crate) fn enter_satisfaction(&mut self) -> u32 {
@@ -354,6 +411,24 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// The declarations written in a namespace, with their places.
+    fn written_in_namespaces(&self) -> Vec<(u32, Loc)> {
+        let decls = &self.ast.decls;
+        let written = |d: DeclId| {
+            let n = decls.get(d);
+            let outer = decls.lexical_ctx(d).or(n.ctx())?;
+            let namespace = matches!(
+                decls.get(outer).kind(),
+                DeclKind::TranslationUnit
+                    | DeclKind::Namespace
+                    | DeclKind::LinkageSpec
+                    | DeclKind::Export
+            );
+            (namespace && n.loc().is_valid() && !self.is_generated(d)).then(|| (d.index(), n.loc()))
+        };
+        decls.ids().filter_map(written).collect()
+    }
+
     /// Whether variable `v`, whose word is *constant* with initializer `e`,
     /// gets the mark.
     pub(crate) fn decided_late(&mut self, v: DeclId, e: ExprId) -> bool {
@@ -367,6 +442,9 @@ impl Sema<'_, '_> {
         // One without a need, or without a place in the source, is not known
         // to come before anything: marked.
         let Some(&need) = all.get(&maker).filter(|n| n.loc.is_valid()) else { return true };
+        if self.vis_namespaces.needs.written.is_none() {
+            self.vis_namespaces.needs.written = Some(self.written_in_namespaces());
+        }
         let needs = &self.vis_namespaces.needs;
         if [first, maker].iter().any(|d| needs.adl.get(d).is_some_and(|&at| at >= need.clock)) {
             return true;
@@ -404,6 +482,10 @@ impl Sema<'_, '_> {
             clock: if lost { 0 } else { need.clock },
             prefix_len: if lost { prefix_len } else { 0 },
             adl: &needs.adl,
+            computed: &needs.computed,
+            written: needs.written.as_deref().unwrap_or_default(),
+            until: None,
+            followed: FxHashSet::default(),
             last: (Loc::INVALID, false),
         };
         reaches_late(&self.ast, first, e, REACH_BUDGET, &mut late)
@@ -464,6 +546,14 @@ struct LateAt<'a> {
     /// argument-dependent lookup found for it is not known.
     prefix_len: u32,
     adl: &'a FxHashMap<DeclId, u32>,
+    computed: &'a FxHashMap<DeclId, Vec<Computed>>,
+    written: &'a [(u32, Loc)],
+    /// While a constant computed before the end of the unit is followed: the
+    /// number of declarations when it was, and the next one written in a
+    /// namespace. What comes after these did not matter for it.
+    until: Option<(u32, Loc)>,
+    /// The constants followed so far.
+    followed: FxHashSet<Computed>,
     /// The last answer.
     last: (Loc, bool),
 }
@@ -480,10 +570,35 @@ impl Late for LateAt<'_> {
     fn loc(&mut self, l: Loc) -> bool {
         if self.last.0 != l {
             let sm = self.sm;
-            let late = !before_in_tu(sm, l, self.text) && !self.in_own(l);
+            let late = !before_in_tu(sm, l, self.text)
+                && !self.in_own(l)
+                && self.until.is_none_or(|(_, u)| {
+                    !u.is_valid() || !before_in_tu(sm, u, l) || before_in_tu(sm, l, u)
+                });
             self.last = (l, late);
         }
         self.last.1
+    }
+
+    fn computed(&mut self, d: DeclId) -> bool {
+        // One of a precompiled header is marked by `decl`.
+        let computed = self.computed;
+        computed.get(&d).into_iter().flatten().any(|c| {
+            // One computed before the first point saw nothing late.
+            if c.at.is_some_and(|clock| clock < self.clock) || !self.followed.insert(*c) {
+                return false;
+            }
+            let until = c.at.map(|clock| {
+                let i = self.written.partition_point(|&(d, _)| d < clock);
+                (clock, self.written.get(i).map_or(Loc::INVALID, |&(_, l)| l))
+            });
+            let outer = std::mem::replace(&mut self.until, until);
+            self.last.0 = Loc::INVALID;
+            let late = constant_reaches_late(self.ast, c.expr, REACH_BUDGET, self);
+            self.until = outer;
+            self.last.0 = Loc::INVALID;
+            late
+        })
     }
 
     fn decl(&mut self, d: DeclId) -> bool {
@@ -540,6 +655,9 @@ impl Late for LateAt<'_> {
             at = ast.decls.get(x).ctx();
         }
         let pattern = pattern.unwrap_or(d);
+        if self.until.is_some_and(|(clock, _)| pattern.index() >= clock) {
+            return false;
+        }
         !before_in_tu(self.sm, l, self.from)
             // Neither before the other.
             || pattern.index() >= self.clock && before_in_tu(self.sm, self.from, l)

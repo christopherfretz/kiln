@@ -670,7 +670,10 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         f: impl FnOnce(&mut Oven, &mut Bridge<'_, 'a, 'sm>) -> R,
     ) -> R {
         match root {
-            EvalRoot::Expr(e) => self.note_key_constexpr_eval(e),
+            EvalRoot::Expr(e) => {
+                self.note_key_constexpr_eval(e);
+                self.note_computed(e, true);
+            }
             EvalRoot::RequiredNoted | EvalRoot::Verdict | EvalRoot::Continuation => {}
             EvalRoot::Var(v) => self.with_body_extents_hidden(|this| {
                 this.reach_part(crate::written_keys::OnDemandPart::Initializer, v);
@@ -847,6 +850,10 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         self.flush_member_refs();
         self.flush_pending_deleted_in(&[e]);
         self.note_required_constexpr_eval(e);
+        // An initializer is found by the variable's name.
+        if ctx.object.is_none() {
+            self.note_computed(e, ctx.kind == kiln_oven::EvalKind::Constraint);
+        }
         // A carried value does not describe its indirect calls.
         if !self.observe_indirect_lambda_calls()
             && let Some(v) = self.carried_lookup(e, &ctx)
@@ -906,6 +913,10 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         self.flush_member_refs();
         self.flush_pending_deleted_in(&[e]);
         self.note_required_constexpr_eval(e);
+        // An initializer is found by the variable's name.
+        if ctx.object.is_none() {
+            self.note_computed(e, ctx.kind == kiln_oven::EvalKind::Constraint);
+        }
         self.clear_host_call_failed();
         let r = self.with_oven(Some(ctx.loc), EvalRoot::RequiredNoted, |oven, b| {
             oven.evaluate_in(b, e, ctx, Some(at))

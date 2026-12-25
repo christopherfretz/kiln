@@ -56,7 +56,7 @@
 //! of the unit, the `effect_*` rows what counts as a side effect, which keeps
 //! a variable from waiting, the `override_*` rows virtual members of class
 //! template specializations, the `array_later_*` rows reads of an array
-//! whose bound comes later, and the `mark_by_*` rows the ways to reach a
+//! whose bound comes later (`array_never_*`: never), and the `mark_by_*` rows the ways to reach a
 //! function without naming it in an expression.
 #![forbid(unsafe_code)]
 

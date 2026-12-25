@@ -3306,7 +3306,14 @@ libc++ `tests/conformance/expr.new/libcxx-constexpr-*.cpp`).
   `*(a + 1)`, not a member of such an element) fails in a fold also after the
   array is completed (`Op::Cce` with `cce::UNSIZED`), as clang's designator
   has no extent to check the read against; a strict evaluation does not
-  look at it.
+  look at it. The operand of a comma and the chosen arm of a `?:` count
+  as the lvalue itself: `(0, a[1])`, `c ? a[1] : b[0]`,
+  `*(c ? a + 1 : p)`. So does what a cast to a reference or one of the
+  library functions that return their argument passes on
+  (`std::as_const(a[1])`, `*std::addressof(a[1])`), but not the first
+  operand of `x ?: y`, which is evaluated once. At level 22 a reference bound to an index past the
+  end fails (`Op::RefChk`); a storage without a size has no end, so
+  `const int &r = a[1];` and a reference member initialized so do not.
   `crates/kiln_driver/tests/late_definition_init`
 - *Address constants* (WP-1295; C23 6.6p9, [basic.start.static]/2
   where clang's `ConstantEmitter` folds): a static's initializer that
