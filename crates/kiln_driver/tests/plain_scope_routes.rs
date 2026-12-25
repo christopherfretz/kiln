@@ -3724,10 +3724,10 @@ fn rows_of_module_images_keep_what_their_unit_noted() {
     build("ma", &["-fmodule-file=mb=mb.pcm"]);
     let modules = ["-fmodule-file=ma=ma.pcm", "-fmodule-file=mb=mb.pcm"];
     let run = [&["-v", "-fkiln-bmi-image"][..], &modules, &["import.cpp"]].concat();
-    let (_, notes) = checked_run(&dir, "modules", &run);
+    let (_, stderr) = checked_run(&dir, "modules", &run);
     for module in ["ma", "mb"] {
         let note = format!("imported '{module}' from its declaration image");
-        assert!(notes.contains(&note), "{notes}");
+        assert!(stderr.contains(&note), "{stderr}");
     }
 
     let path = |name: &str| dir.join(name).to_str().unwrap().to_owned();
