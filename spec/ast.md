@@ -18546,6 +18546,58 @@ in namespace lookup. A plan that would separate two block declarations
 of one entity, or a block declaration from a namespace redeclaration,
 fails with `ConflictingSelection` because one projected key cannot
 describe both resulting entities.
+
+A moved using-declaration introduces declarations, and competes at the
+destination under their names, target by target ([namespace.udecl]/1,
+WP-6524). An existing entity that is one of its targets does not collide,
+whether the destination declares it or has it through an inline namespace,
+a using-declaration or a using-directive. Any other existing entity
+follows the rules here once for each target, with that target's kind and
+signature. A `using enum` declaration competes under the names of its
+enumerators, not that of the enumeration ([enum.udecl]/3). The
+using-declaration itself moves: `declaration_key` of its shadows has the
+destination as parent. Two typedefs of one type, an alias and the class it
+denotes, and a class beside a function are still collisions, although the
+edited program can be valid.
+
+The answer is about the destination's name: whether it collides there, and
+the identity of what the declaration names. A call inside the destination
+whose candidates change is not judged here but on the edited text's own
+parse, as for any name new in the destination. This includes a target the
+destination had only through a using-directive: an unqualified name that
+found another entity too now finds the using-declaration's alone. For an
+unqualified call that is resolved at the definition,
+`definition_candidates_after_move` gives no candidates to compare.
+
+A using-declaration that names a member of its own namespace is
+transparent for `found_key`, in `definition_candidates` and in
+`definition_candidates_after_move`: the key is that of the member it
+names. Lookup finds that member itself or its shadow depending only on
+which was declared before the use, and the plan has no positions. The
+namespace the declaration names decides, not the one its target is in,
+and both namespaces are taken by their paths after the move. Under a
+namespace-wide rename a declaration of the destination has no key, so
+there only a member of the renamed namespace is concerned.
+In a chain, the first using-declaration that names another namespace
+stays visible. `decl_key` and `how` do not change. If the
+destination had the target only through a using-directive and the moved
+using-declaration names the target's own namespace, that rule does not
+apply: a later qualified call of it in the destination keeps its
+`decl_key` and has another `found_key` in the edited parse.
+
+The plan has no positions, and two more questions are left to the edited
+text's parse. A using-declaration that the edit puts before its target is
+accepted, and that text does not compile. If the named namespace gained an
+overload after the using-declaration and the edit puts it after that one,
+it names more functions after the move. The plan accepts it, also when the
+destination has an overload of its own with that signature, where the
+edited text compiles with the using-declaration in the earlier place and
+not in the later one. The candidate queries give what the pre-edit parse
+found, without the added function: a call that chooses it, or a dependent
+call that can, differs from the edited parse there and nowhere else. If
+the named namespace is the destination, its later overloads are found in
+the edited text in either place.
+
 Overload correspondence uses the selectively encoded signature, including
 the actual parameter types, template head and return type where overload
 identity uses them, and associated constraints ([basic.scope.scope],
