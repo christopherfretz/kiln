@@ -5,13 +5,14 @@
 //! far they go on behind the first thing that fails. So each form here is one
 //! in which there is no class to complete, and the list is closed.
 
+use kiln_ast::attr::AttrKind;
 use kiln_ast::decl::{DeclKind, ParamData};
 use kiln_ast::expr::{ExprKind, ExprNode, ValueCategory};
 use kiln_ast::names::DeclNameView;
 use kiln_ast::templates::Requirement;
 use kiln_ast::types::{ArgView, BuiltinType, TemplateArg, TypeView};
 use kiln_ast::written_refs::{SkipReason, SubstKind, WrittenRefId};
-use kiln_ast::{DeclId, ExprId, QualType};
+use kiln_ast::{AttrId, DeclId, ExprId, QualType};
 use kiln_source::Loc;
 
 use super::KeyScope;
@@ -101,16 +102,59 @@ impl Sema<'_, '_> {
             return false;
         }
         let candidates = ast.unresolved_decls(callee);
+        let given = ast.lists.len(ast.exprs.call_args(call));
         !candidates.is_empty()
-            && candidates.iter().all(|&d| {
-                self.kind_of(d) == DeclKind::Function
-                    && ast.decls.function(d).is_some_and(|f| {
-                        ast.lists.iter::<DeclId>(f.params).all(|p| {
-                            ast.decls.get(p).ty().is_some_and(|t| self.is_class_free(None, t))
-                        })
-                    })
-            })
+            && candidates.iter().all(|&d| self.is_candidate_without_class(d, given))
             && self.has_class_free_arguments(s, call)
+    }
+
+    /// Whether candidate `d` of a call with `given` arguments that fits no
+    /// candidate brings no class into it: a plain function with class-free
+    /// parameters, no more of them than there are arguments (a later
+    /// declaration can add a default argument, which g++ uses for the name
+    /// looked up before it). When it takes that many arguments, another
+    /// compiler can choose it and complete the class it returns, although
+    /// the call fails: a deleted function, or one with an attribute that
+    /// only some compilers know. So such a candidate returns no class.
+    fn is_candidate_without_class(&self, d: DeclId, given: usize) -> bool {
+        let ast = &self.ast;
+        let Some(f) = ast.decls.function(d).filter(|_| self.kind_of(d) == DeclKind::Function)
+        else {
+            return false;
+        };
+        let Some(TypeView::Function(ty)) = ast.decls.get(d).ty().map(|t| ast.types.view(t.ty()))
+        else {
+            return false;
+        };
+        let count = ast.lists.len(f.params);
+        let takes = count == given || (count < given && ty.variadic());
+        count <= given
+            && ast
+                .lists
+                .iter::<DeclId>(f.params)
+                .all(|p| ast.decls.get(p).ty().is_some_and(|t| self.is_class_free(None, t)))
+            && (!takes || !self.can_fail_when_chosen(d) || self.is_class_free(None, ty.ret()))
+    }
+
+    /// Whether a call of function `d` can fail after `d` was chosen, or the
+    /// compilers can disagree whether it is a candidate: it is deleted, or a
+    /// declaration of it has an attribute not in this list
+    /// (`enable_if`, `diagnose_if`, `unavailable`).
+    fn can_fail_when_chosen(&self, d: DeclId) -> bool {
+        let ast = &self.ast;
+        self.is_deleted_fn(d)
+            || ast.attr_redecls(d).any(|r| {
+                ast.lists.iter::<AttrId>(ast.attrs.of_decl(r)).any(|a| {
+                    !matches!(
+                        ast.attrs.get(a).kind,
+                        AttrKind::VISIBILITY
+                            | AttrKind::ABI_TAG
+                            | AttrKind::NOTHROW
+                            | AttrKind::NODISCARD
+                            | AttrKind::DEPRECATED
+                    )
+                })
+            })
     }
 
     /// Whether each argument of `call` is class-free.
@@ -184,6 +228,8 @@ impl Sema<'_, '_> {
     /// Whether the name `e` (its node: `node`) is not dependent and names an
     /// enumerator, a parameter, or a variable that is neither a class member
     /// nor a specialization of a template, with a class-free type.
+    /// A variable of an array type without its bound gets another type when
+    /// it is declared again with one, so it is not in the list.
     fn is_class_free_name(&self, e: ExprId, node: &ExprNode) -> bool {
         let ast = &self.ast;
         let d = ast.exprs.decl(e);
@@ -195,6 +241,10 @@ impl Sema<'_, '_> {
                 DeclKind::EnumConstant | DeclKind::ParmVar => true,
                 DeclKind::Var => {
                     ast.spec_info(d).is_none()
+                        && !decl.ty().is_some_and(|t| {
+                            let t = ast.types.canonical(t).ty();
+                            matches!(ast.types.view(t), TypeView::IncompleteArray(_))
+                        })
                         && decl.ctx().is_some_and(|c| self.kind_of(c) != DeclKind::CXXRecord)
                 }
                 _ => false,

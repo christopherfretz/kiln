@@ -26338,7 +26338,9 @@ false certificates**, point 6).
   - a literal (`nullptr` included, a user-defined one not);
   - the name of a variable that is neither a class member nor a template
     specialization, of a parameter or of an enumerator, that is not dependent
-    and has a class-free type.
+    and has a class-free type. A variable declared as an array without a bound
+    is not in the list: a later declaration can give the bound, and g++ then
+    converts the array where it did not before.
 
   Every operator, cast to another type, call, `sizeof`, lambda, braced list
   and pack expansion counts, whatever its type is: `((void)u, 1)` has type
@@ -26352,10 +26354,22 @@ false certificates**, point 6).
   data member, counts: `x` is a class there.
 - *A call by a qualified name* `n::f(...)` for which no declaration was
   chosen: the call is the whole last requirement, as above, because g++ goes
-  on into an operand beside it (`c ? n::f(t) : ((void)r, 1)`). The lookup at the definition found only functions, none of them a
-  function template or a class member, and every parameter of each has a
-  class-free type. A function template counts even when it cannot take that
-  many arguments.
+  on into an operand beside it (`c ? n::f(t) : ((void)r, 1)`). The lookup at
+  the definition found only functions, none of them a function template or a
+  class member. A function template counts even when it cannot take that many
+  arguments. For each function that was found:
+  - every parameter has a class-free type;
+  - there are no more parameters than arguments, whether they have default
+    arguments or not. A later declaration can add a default argument, and
+    g++ 13, 14 and 16.1 use it for the name in the constraint;
+  - a function that can take that many arguments returns a class-free type
+    when it is deleted or when a declaration of it has an attribute other than
+    `visibility`, `abi_tag`, `nothrow`, `nodiscard` and `deprecated`. Another
+    compiler chooses it and completes the class that it returns: clang 19 and
+    22 do for a deleted function, and g++ 13, 14 and 16.1 do for a function
+    that `enable_if` or `diagnose_if` takes out, which they do not know.
+    A function without such an attribute that is not deleted may return a
+    class: when no candidate fits, none is chosen.
 - In both, every argument is class-free. One that is does not excuse the one
   beside it.
 
@@ -26546,13 +26560,14 @@ out of the image, like one with such a row. `through`, `text-only`, the place
 `unknown` of an absent key and the number behind `exempt=` are computed in the
 unit that reads them. An importer that already has a key keeps its own record.
 
-**Known false certificates.** In six classes of programs a key reads
+**Known false certificates.** In seven classes of programs a key reads
 `cert=1` although text that some supported compiler substitutes was left out
 and is in no line. Each was found with a program whose value changes from 7
-to 50 under g++ 13 and 14 (points 1 to 4), clang 19 (point 5) or g++ 13
-(point 6) when a class template used only in that text gets a friend
-function, or, for the operator of point 3, when a class moves to another
-namespace. The list is what is known. A reader that has to be right must not rely on a certificate
+to 50 under g++ 13 and 14 (points 1 to 4), clang 19 (point 5), g++ 13
+(point 6) or the compilers that point 7 names, when a class template used only
+in that text gets a friend function, or, for the operator of point 3, when a
+class moves to another namespace, or, for the second form of point 7, when a
+default argument is added. The list is what is known. A reader that has to be right must not rely on a certificate
 for such a pattern.
 
 1. **Macro text beside a failure** (WP-6132). In a constraint, an operand that
@@ -26593,11 +26608,20 @@ for such a pattern.
    Clang 19 substitutes the signature. At level 19 the key reads `cert=0`.
 6. **Text behind a failure that names no template parameter.** Such text is no
    skipped place, and g++ 13 can complete a class for it only when the
-   constraint is checked. With `extern X<int> &r;` these are
-   `requires(T t) { t.foo(((void)r, 1)); }` for a type without members and
-   `requires { sizeof(typename T::x) + ((void)r, 1); }`. For a cast of `r` to
-   another type, the class is completed where the concept is defined, which no
-   key answers for.
+   constraint is checked. With `X<int> &r();` these are
+   `requires(T t) { t.foo(((void)r(), 1)); }` for a type without members and
+   `requires { sizeof(typename T::x) + ((void)r(), 1); }`. When `r` is a
+   variable, `extern X<int> &r;`, the key reads `cert=0` for another reason:
+   a variable whose type is not closed counts wherever the constraint names it
+   (WP-5645). For a cast of that variable to another type, the class is
+   completed where the concept is defined, which no key answers for.
+7. **A failed call by a name without a qualifier, or by `::f`** (WP-6522). The
+   functions that were found are not looked at. With
+   `X<int> f(int *) = delete;` beside another `f`, clang 19 and 22 complete
+   `X<int>` for `requires(T t) { f(t); }`, and with `int f(char *, int);`
+   a later `int f(char *, int = 1);` makes the constraint true under g++ 13, 14
+   and 16.1. A call by a qualified name counts in both cases
+   (**A call without a class**).
 
 **Limits.** A run that commits no key (§18.14.3) leaves no trace here, and
 neither does the edge its caller omits; only the operands and

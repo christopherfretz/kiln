@@ -33,6 +33,11 @@ extern X<int> &r;
 extern X<int> *q;
 extern char *str;
 extern int num;
+extern int open[];
+using Open = int[];
+extern Open open2;
+enum O : int;
+extern O opaque;
 template <class T> extern int var;
 namespace n {
 int f(char *, float);
@@ -73,6 +78,30 @@ int z4(char *, float);
 template <class T> int z4(T *, const T &, T &&, Y<int>);
 int z5(char *, float);
 template <class T> int z5(Same<T> *);
+X<int> c1(char *);
+X<int> c1(double *);
+__attribute__((visibility(\"default\"), nothrow)) X<int> c2(char *);
+X<int> c2(double *);
+X<int> d1(int *) = delete;
+int d1(char *);
+X<int> d2(int *, ...) = delete;
+int d2(char *);
+const X<int> d3(void *) = delete;
+int d3(char *);
+int d4(int *) = delete;
+void d4(char *) = delete;
+int d5(char *, float);
+X<int> d5(int *) = delete;
+X<int> a1(int *) __attribute__((enable_if(false, \"\")));
+int a1(char *);
+X<int> a2(int *) __attribute__((diagnose_if(true, \"\", \"error\")));
+int a2(char *);
+__attribute__((unavailable)) X<int> a3(int *);
+int a3(char *);
+int m1(char *, int);
+int m1(double *);
+int m2(char *);
+int m2(char *, int, ...);
 struct M { static int s(float); static int s(double); template <class T> static int t(T, float, int); };
 }
 namespace u { using n::f; using n::f2; }
@@ -123,10 +152,16 @@ const NO_SUCH_MEMBER: &[Form] = &[
     ("requires(T t, U &&u) { t.foo(static_cast<U &&>(u)); }", "int, int (&)[2]", LISTED),
     ("requires(T t, const U *const &u) { t.foo(u); }", "int *, int", LISTED),
     (
-        "requires(U u, char *p) { u.foo(u, p, num, str, E::a, 1.5, 'a', \"a\", nullptr, true); }",
+        "requires(U u, char *p) { u.foo(u, p, num, str, 1.5, 'a', \"a\", nullptr, true); }",
         "int, int",
         LISTED,
     ),
+    // The type of such a name can change: a later declaration gives a bound
+    // or the enumerators.
+    ("requires(T t, U u) { t.foo(u, open); }", "int *, int", COUNTS),
+    ("requires(T t, U u) { t.foo(u, open2); }", "int *, int", COUNTS),
+    ("requires(T t, U u) { t.foo(u, opaque); }", "int *, int", COUNTS),
+    ("requires(T t, U u) { t.foo(u); }", "int *, O", COUNTS),
     // The type names a class.
     ("requires(T t, U u) { t.foo(u); }", "int *, X<int>", COUNTS),
     ("requires(T t, U u) { t.foo(u); }", "int *, X<int> *", COUNTS),
@@ -175,13 +210,36 @@ const NO_CANDIDATE_FITS: &[Form] = &[
     ("requires(T t, U u) { u::f(u, t); }", "int *, char *", NONE),
     ("requires(T t, char *p) { n::f(p, (static_cast<T &>(t))); }", "int *, int", NONE),
     ("requires(T t, U u) { n::f(str, t); }", "int *, int", NONE),
-    ("requires(T t, U u) { n::f(u, t, 6, E::a, nullptr, num); }", "int *, char *", NONE),
+    ("requires(T t, U u) { n::f(u, t, 6, nullptr, num); }", "int *, char *", NONE),
     ("requires(T t, U u) { n::e(u, t); }", "int *, char *", NONE),
     ("requires(T t, U u) { n::f(t, u); }", "int, E", NONE),
     ("requires(T t, U u) { n::cr(u, t); }", "int, char *", NONE),
     ("requires(T t, U u) { (n::f(u, t)); }", "int *, char *", NONE),
     ("requires(T t, U u) { { n::f(u, t) }; }", "int *, char *", NONE),
     ("requires(T t, U u) { { n::f(u, t) } noexcept; }", "int *, char *", NONE),
+    // A class is returned, but every compiler finds that no candidate fits.
+    ("requires(T t) { n::c1(t); }", "int *, int", NONE),
+    ("requires(T t) { n::c2(t); }", "int *, int", NONE),
+    // Deleted functions that return no class, or take another number.
+    ("requires(T t) { n::d4(t); }", "int *, int", NONE),
+    ("requires(T t) { n::d5(t, 1); }", "int *, int", NONE),
+    // The function chosen is deleted or unavailable, or an attribute that
+    // g++ does not know takes it out. It returns a class.
+    ("requires(T t) { n::d1(t); }", "int *, int", COUNTS),
+    ("requires(T t) { n::d2(t); }", "int *, int", COUNTS),
+    ("requires(T t) { n::d2(t, 1, 2); }", "int *, int", COUNTS),
+    ("requires(T t) { n::d3(t); }", "int *, int", COUNTS),
+    ("requires(T t) { n::a1(t); }", "int *, int", COUNTS),
+    ("requires(T t) { n::a2(t); }", "int *, int", COUNTS),
+    ("requires(T t) { n::a3(t); }", "int *, int", COUNTS),
+    // A later declaration can give a parameter more a default argument.
+    ("requires(T t) { n::m1(t); }", "int *, int", COUNTS),
+    ("requires(T t) { n::m2(t); }", "int *, int", COUNTS),
+    ("requires(T t) { n::m2(t, 1); }", "int *, int", NONE),
+    ("requires(T t) { n::m2(t, 1, 1); }", "int *, int", NONE),
+    ("requires(T t) { n::f(t, open); }", "int *, int", COUNTS),
+    ("requires(T t) { n::f(t, open2); }", "int *, int", COUNTS),
+    ("requires(T t) { n::f(t, opaque); }", "int *, int", COUNTS),
     // Not the whole last requirement.
     ("requires(T t, U u) { { n::f(u, t) } -> Same2<int>; }", "int *, char *", COUNTS),
     ("requires(T t, U u) { num ? n::f(u, t) : 1; }", "int *, char *", COUNTS),
@@ -218,6 +276,13 @@ const NO_CANDIDATE_FITS: &[Form] = &[
     ("requires(T t, U u) { n::f(u, t); sizeof(X<U>); }", "int *, char *", COUNTS),
     // Not in this list: an unqualified name (WP-6350).
     ("requires(T t, U u) { f(u, t); }", "int *, char *", NONE),
+];
+
+/// The name of an enumerator. A concept that comes from a module charges it
+/// for a reason of its own (WP-6523), so these stand in the text of the unit.
+const ENUMERATORS: &[Form] = &[
+    ("requires(T t, U u) { t.foo(u, E::a); }", "int *, int", LISTED),
+    ("requires(T t, U u) { n::f(u, t, E::a); }", "int *, char *", NONE),
 ];
 
 /// What a program adds to [`COMMON`], and the template whose key has to
@@ -433,6 +498,49 @@ const WITH_A_CLASS: &[(&str, &str)] = &[
       constexpr bool c = C<int *>;",
         "C",
     ),
+    // The deleted function that is chosen returns a class: clang completes it.
+    (
+        "namespace n { X<int> d(int *) = delete; int d(char *); }
+      template <class T> concept C = requires(T t) { n::d(t); };
+      constexpr bool c = C<int *>;",
+        "C",
+    ),
+    // g++ does not know the attribute, chooses the function and completes the
+    // class it returns.
+    (
+        "namespace n { X<int> d(int *) __attribute__((enable_if(false, \"\"))); int d(char *); }
+      template <class T> concept C = requires(T t) { n::d(t); };
+      constexpr bool c = C<int *>;",
+        "C",
+    ),
+    // No class here, but g++ sees the later declaration and the constraint
+    // becomes true.
+    (
+        "namespace n { int d(char *, int); int d(double *, int); }
+      template <class T> concept C = requires(T t) { n::d(t); };
+#ifdef B
+      namespace n { int d(char *, int = 1); }
+#endif
+      constexpr bool c = C<char *>;",
+        "C",
+    ),
+    (
+        "extern int ar[]; namespace n { int d(int (&)[3], int); int d(char *, int); }
+      template <class T, class U> concept C = requires(T t, U u) { n::d(ar, t); };
+#ifdef B
+      extern int ar[3];
+#endif
+      constexpr bool c = C<int, int>;",
+        "C",
+    ),
+    // The object is a parameter of the function, not of a requires-expression.
+    // No compiler here completes a class. It counts because the list is closed.
+    (
+        "template <class T, class U> int ff(T t, U u) requires requires { t.foo(u); };
+      template <class T> char ff(T, ...);
+      constexpr int z = sizeof(ff(1, 2));",
+        "ff",
+    ),
     // Not false: g++ completes the class where the concept is defined, which
     // is in no key. It counts because the list is closed.
     (
@@ -503,7 +611,9 @@ fn check(dump: &str, forms: &[Form], tag: &str) {
 /// Each form by itself, in the text of the unit.
 #[test]
 fn one_form_at_a_time() {
-    for (tag, forms) in [("member", NO_SUCH_MEMBER), ("fits", NO_CANDIDATE_FITS)] {
+    for (tag, forms) in
+        [("member", NO_SUCH_MEMBER), ("fits", NO_CANDIDATE_FITS), ("enumerator", ENUMERATORS)]
+    {
         for level in [19, 22] {
             for (i, &form) in forms.iter().enumerate() {
                 let dir = scratch(&format!("left-{tag}-{level}-{i}"));
@@ -621,21 +731,28 @@ fn a_name_the_enclosing_class_declares_is_a_parameter() {
         ("using In = X<S>;", "t.foo()", true),
         ("using In = X<S>;", "t.foo(1)", true),
     ];
+    // The class template itself, and a partial specialization of it.
+    let heads = [
+        ("template <class S> struct H", "H<int>"),
+        ("template <class S> struct H; template <class S> struct H<S *>", "H<int *>"),
+    ];
     for (i, (member, call, cert)) in forms.into_iter().enumerate() {
-        let dir = scratch(&format!("left-enclosing-{i}"));
-        let text = format!(
-            "template <class T> struct X {{ T *p; }};
-template <class S> struct H {{ {member}
+        for (head, class) in heads {
+            let dir = scratch(&format!("left-enclosing-{i}-{}", class.len()));
+            let text = format!(
+                "template <class T> struct X {{ T *p; }};
+{head} {{ {member}
   template <class T> requires (requires(T t) {{ {call}; }}) static int ff(T);
   template <class T> static int ff(T, ...); }};
-constexpr int z = sizeof(H<int>::ff(static_cast<int *>(nullptr)));
+constexpr int z = sizeof({class}::ff(static_cast<int *>(nullptr)));
 "
-        );
-        fs::write(dir.join("u.cpp"), text).unwrap();
-        for level in [19, 22] {
-            let dump = kiln(&dir, level, &[&DUMP[..], &["u.cpp"]].concat());
-            let is = said(&dump, "H<int>::ff");
-            assert_eq!(is.cert, cert, "{level} {member} {call}: {is:?}");
+            );
+            fs::write(dir.join("u.cpp"), text).unwrap();
+            for level in [19, 22] {
+                let dump = kiln(&dir, level, &[&DUMP[..], &["u.cpp"]].concat());
+                let is = said(&dump, &format!("{class}::ff"));
+                assert_eq!(is.cert, cert, "{level} {class} {member} {call}: {is:?}");
+            }
         }
     }
 }
