@@ -8,7 +8,7 @@
 //@ stdout: 12 12 12 12 12 12 12 12 12 12
 //@ stdout: 12 12 12 12
 //@ stdout: 11 11 11 11 11 11 11 11 11 11
-//@ stdout: 11 11 11 11 11 11 11
+//@ stdout: 11 11 11 11 11 11 11 11
 //@ stdout: 11 11 11 11 11 11
 extern "C" int printf(const char *, ...);
 template <class...> using V = void;
@@ -72,6 +72,7 @@ FORM(functional, bool(TRAIT))
 FORM(braced, F<bool, X>{TRAIT})
 FORM(call, id(TRAIT))
 FORM(call_member, SIZE && Member<TRAIT>::f())
+FORM(call_type, sizeof(by_type(dv<Ct<TRAIT, A, B>>())) == 1)
 FORM(deduced, deduce(TRAIT))
 FOLD(bound, sizeof(char[TRAIT + 1]) == 2)
 FOLD(bound_arg, sizeof(F<char[TRAIT + 1], X>) == 2)
@@ -92,7 +93,7 @@ int main() {
   printf("%d %d %d %d\n", D(braced), D(call), D(call_type), D(bound));
   printf("%d %d %d %d %d %d ", W(plain), W(and_), W(or_), W(cond), W(cond2), W(unary));
   printf("%d %d %d %d\n", W(c_cast), W(static_), W(functional), W(size_type));
-  printf("%d %d %d ", W(braced), W(call), W(deduced));
+  printf("%d %d %d %d ", W(braced), W(call), W(call_type), W(deduced));
   printf("%d %d %d %d\n", W(call_member), W(bound), W(bound_arg), W(bound_cast));
   printf("%d %d %d ", W(call_static), W(type_array), W(type_pointer));
   printf("%d %d %d\n", W(type_lvalue_ref), W(type_rvalue_ref), W(type_template_id));

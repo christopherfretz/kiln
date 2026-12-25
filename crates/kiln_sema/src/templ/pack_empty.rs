@@ -614,6 +614,17 @@ impl Sema<'_, '_> {
                         col.hits.push(PackHit::LocalPack { decl, loc });
                     }
                 }
+                // See `build_decl_ref_extra` (WP-6382).
+                if self.clang_compat < 22
+                    && let Some(x) = ex.decl_ref_extra(e)
+                {
+                    if let Some(q) = x.qualifier {
+                        self.collect_nns_packs(q, loc, col, d);
+                    }
+                    if let Some(args) = x.template_args {
+                        self.collect_arg_list_packs(args, loc, col, d);
+                    }
+                }
             }
             ExprKind::ConceptSpecializationExpr => {
                 if let Some(decl) = DeclId::from_raw(n.a())

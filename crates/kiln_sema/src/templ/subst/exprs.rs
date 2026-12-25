@@ -6,8 +6,8 @@
 
 use kiln_ast::decl::DeclKind;
 use kiln_ast::expr::{
-    BinaryOp, CastKind, ExprFlags, ExprKind, ExprNode, GenericAssoc, GenericControl, TypeidOperand,
-    ValueCategory,
+    BinaryOp, CastKind, DeclRefExtra, ExprFlags, ExprKind, ExprNode, GenericAssoc, GenericControl,
+    TypeidOperand, ValueCategory,
 };
 use kiln_ast::ids::{ArgListId, NnsId, RawId};
 use kiln_ast::names::{DeclName, DeclNameView};
@@ -1744,8 +1744,14 @@ impl Substituter<'_, '_, '_> {
             return Ok(r);
         }
         let i = self.find_instantiated_decl(d, loc)?;
+        let pack_args = self.written_args_with_pack(e, loc)?;
         let saved_addr = std::mem::replace(&mut self.sema.address_operand, addr);
-        let r = self.sema.build_decl_ref_qualified(i, loc, None, nns);
+        let r = if pack_args.is_some() {
+            let extra = DeclRefExtra { qualifier: nns, template_args: pack_args, found_decl: None };
+            self.sema.build_decl_ref_extra(i, loc, Some(extra))
+        } else {
+            self.sema.build_decl_ref_qualified(i, loc, None, nns)
+        };
         self.sema.address_operand = saved_addr;
         if let Some(w) = conv_written {
             self.sema.note_conv_written_type(r, w);
@@ -1775,6 +1781,25 @@ impl Substituter<'_, '_, '_> {
             let _ = self.sema.ovl.template_id_refs.insert(r, sub_ule);
         }
         Ok(r)
+    }
+
+    /// The substituted written template arguments of reference `e` when they
+    /// still hold an unexpanded pack: a retained expansion, whose elements the
+    /// call deduces, is one only as long as its pattern shows the pack
+    /// ([temp.arg.explicit]/9). The rebuilt reference names a specialization
+    /// that does not (WP-6028, WP-6382); below level 22, as
+    /// [`Sema::build_decl_ref_extra`] marks it only there.
+    fn written_args_with_pack(&mut self, e: ExprId, loc: Loc) -> SubstResult<Option<ArgListId>> {
+        let holds = |s: &Self, l: ArgListId| {
+            s.sema.ast.types.arg_list_flags(l).contains(TypeFlags::UNEXPANDED_PACK)
+        };
+        let written = self.sema.ast.exprs.decl_ref_extra(e).and_then(|x| x.template_args);
+        let Some(l) = written.filter(|&l| self.sema.clang_compat < 22 && holds(self, l)) else {
+            return Ok(None);
+        };
+        let begin = self.sema.ast.templates.expr_begin.get(e).copied().unwrap_or(loc);
+        let l = self.written_expr_scope_from(e, (loc, begin), |s| s.args(l, loc))?;
+        Ok(Some(l).filter(|&l| holds(self, l)))
     }
 
     fn subst_resolved_var_template_id(
