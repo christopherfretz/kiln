@@ -79,6 +79,7 @@ tests/conformance/class.prop/trivially-copyable-const-member-cxx17.cpp unrecorde
 tests/conformance/class.prop/trivially-copyable-const-member-cxx20.cpp unrecorded-selection=108
 tests/conformance/class.prop/trivially-copyable-const-member-cxx23.cpp unrecorded-selection=110
 tests/conformance/class.prop/trivially-copyable-const-member-function-run.cpp unswept:spec-replay=5 unrecorded-selection=92
+tests/conformance/class.prop/trivially-copyable-user-move-member.cpp unrecorded-selection=31
 tests/conformance/class.spaceship/deduce.cpp unrecorded-selection=3
 tests/conformance/class.static.data/run-static-member-def-default-init-access.cpp unrecorded-selection=1
 tests/conformance/class.temporary/run-template-argument-keeps-full-expression-cleanups.cpp unrecorded-selection=1
