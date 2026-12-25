@@ -898,6 +898,28 @@ fn a_scan_keeps_the_inputs_of_every_command() {
             kept(&d, &before, &line);
         }
     }
+    // A command that cannot be scanned has an input too, and so have the
+    // others.
+    let d = linked("out-scan", &[("T", "a.cpp"), ("U", "b.cpp")]);
+    let dir = d.display();
+    let entry = |cmd: &str| {
+        let file = cmd.rsplit(' ').next().unwrap();
+        format!(r#"{{"directory": "{dir}", "file": "{file}", "command": "kiln++ {cmd}"}}"#)
+    };
+    let db = format!("[{}, {}]", entry("-c a.cpp"), entry("--driver-mode=cl -c b.cpp"));
+    std::fs::write(d.join("db.json"), db).unwrap();
+    let before = tree(&d);
+    for (line, input) in [
+        ("-format=p1689 -compilation-database db.json -o T", "a.cpp"),
+        ("-format=p1689 -compilation-database db.json -o U", "b.cpp"),
+        ("-format=p1689 -o T -- kiln++ --driver-mode=cl -c a.cpp", "a.cpp"),
+    ] {
+        let o = output(in_dir(Command::new(&scan), &d).args(words(line)));
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert_eq!(o.status.code(), Some(1), "{line}: {err}");
+        assert!(err.contains(&format!("it is the input file {input}")), "{line}: {err}");
+        kept(&d, &before, line);
+    }
 }
 
 /// `-` as an input is standard input, not a file of that name, which an
