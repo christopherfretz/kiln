@@ -9264,10 +9264,12 @@ mod tests {
                 set(i, 20, 26);
             }),
             ("named: another function's of the name", |i| {
-                // The block-scope name's index is one of `names` too.
-                let at = i.decls[19].name as usize;
-                while i.names.len() <= at {
-                    i.names.push("f".to_owned());
+                // `f` has one index in `pnames` and in `names`.
+                let at = i.names.len().max(i.pnames.len());
+                i.names.resize(at + 1, "f".to_owned());
+                i.pnames.resize(at + 1, "f".to_owned());
+                for d in [18, 19, 24, 25] {
+                    i.decls[d].name = at as u32;
                 }
                 assert_eq!(decode(&encode(i)).as_ref(), Ok(&*i));
                 i.decls[25].payload =
