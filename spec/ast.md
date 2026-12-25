@@ -23135,9 +23135,11 @@ no key when it names nothing.
   baseline's `files=` is printed and is no failure. A file that does not
   compile, or whose compile crashes, is killed or runs into the timeout, or
   that prints no complete census, fails the census with or without `--check`.
-  A census is complete when its last `census-` line is the whole
-  `census-naming-audit-misses` line; the compiler writes the number of
-  shadow-repeat mismatches before it.
+  The output is complete when its last line that starts with `census` is the
+  whole `census-naming-audit-misses` line; the compiler writes the number of
+  shadow-repeat mismatches before it. A compile of two files prints two
+  censuses: output that is cut off exactly between them ends like a complete
+  one and passes with the first file's counts.
   Every suite still runs, and each such file is named with how it ended and
   the first line of stderr (all of it for a header unit and for a verifier
   failure). The compiler starts in the repository root. The conformance suite
