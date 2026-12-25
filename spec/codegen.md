@@ -5394,8 +5394,8 @@ by `const int& a = {};`; the `A{&d}` array temporary; parsing
   lifetime-extended EH cleanups above and statement scopes; the end of a
   record/array init list, a lambda or a scope (`end_scope`) deactivates
   every entry pushed since it began, innermost first, so the EH cleanups
-  of temporaries extended inside a braced aggregate are gone once the
-  outermost aggregate is complete (clang: each aggregate; see "Cleanups
+  of temporaries extended inside a braced aggregate of class type are gone
+  once the outermost one is complete (clang: each aggregate; see "Cleanups
   while an exception is in flight"). Deactivation allocates its `cleanup.isactive`
   flag as an auxiliary alloca of the enclosing scope, erased with it when
   the cleanup turns out unused.
@@ -5910,16 +5910,23 @@ applies only flagged guards.
   (`Cleanups::extended_done`, recorded by `deactivate_deferred`).
 - The EH cleanup of a temporary that a nested aggregate or closure extends
   lasts while an enclosing expression still has operands to evaluate
-  (`Cleanups::operands_follow`): a later element of an aggregate, array or
-  closure, the index of `S{{mk()}}.arr[f()]`, the member pointer of `.*`, the
+  (`Cleanups::operands_follow`): a later element of an aggregate of class
+  type or closure, the index of `S{{mk()}}.arr[f()]`, the member pointer of `.*`, the
   `get` calls of a structured binding of `E{{mk()}, 1}`.
   `deactivate_elements` then deactivates only the elements' own cleanups, so
   in `AI x{{mk()}, f()}` a throwing `f` destroys the temporary, and so does a
   jump out of the initializer (WP-6207, WP-6370). With no operand left it
   deactivates both, as clang, and `extended_done` guards the temporary
-  against the destructors at the end of the full-expression. clang 19 and 22
+  against the destructors at the end of the full-expression. The elements of
+  an array are as in clang: both are deactivated at the end of each element
+  and the temporary is leaked when a later element throws, because the one
+  cleanup that destroys the finished elements (`IrregularPartialArray`) is
+  below it, and with the temporary's cleanup active an element's destructor
+  would read a dead object (WP-6592). clang 19 and 22
   always deactivate both and leak it (docs/status/deviations.md;
   `class.temporary/extension-later-element-throws-run.cpp`,
+  `extension-later-element-destructor-reads-run.cpp`,
+  `extension-array-element-throws-run.cpp`,
   `tests/codegen/eh_lifetime_extended_nested.cpp`).
 - The return object (`emit_return` → `guard_return_value`, sret only):
   function-wide, flagged (`alloca i1`, set after the return value is

@@ -5521,9 +5521,14 @@ impl Cg<'_> {
             // is emitted as the braced list with the same elements.
             ExprKind::InitListExpr | ExprKind::CXXParenListInitExpr => {
                 if ast.types.is_array(q) {
-                    self.f.cl.operands_follow += 1;
+                    // An element's cleanups end with it, as in clang: the
+                    // array's one EH cleanup (`IrregularPartialArray`)
+                    // destroys all finished elements after every cleanup
+                    // pushed for them, and an element's destructor may read
+                    // the temporary its reference member binds.
+                    let outer = std::mem::take(&mut self.f.cl.operands_follow);
                     let r = self.array_init(e, dest, zeroed);
-                    self.f.cl.operands_follow -= 1;
+                    self.f.cl.operands_follow = outer;
                     r
                 } else {
                     self.record_init(e, dest, zeroed)
@@ -6380,7 +6385,8 @@ impl Cg<'_> {
     /// Those of the lifetime-extended temporaries its elements bind stay
     /// while an enclosing expression has operands to evaluate: one that
     /// throws destroys them ([except.ctor]/2). clang deactivates them here
-    /// and leaks the temporary.
+    /// and leaks the temporary; so does an array's element
+    /// ([`Self::array_init`]'s caller).
     fn deactivate_elements(&mut self, mark: usize) {
         if self.f.cl.operands_follow == 0 {
             return self.deactivate_deferred(mark);

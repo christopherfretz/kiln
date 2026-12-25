@@ -3,7 +3,8 @@
 // parenthesized list or by `T{...}` its temporary dies with the
 // full-expression; used by the variable's own braces clang 20 and later
 // extend it, clang 19 does not (the expected output is that of the clang
-// of the level).
+// of the level). `T{...}` in an arm of a conditional, or in an init-capture,
+// counts as braces.
 //@ expect: run
 //@ std: c++20
 //@ xfail(gcc): GCC 14 and 16.1 extend in neither list, clang 22 in the braced one
@@ -45,6 +46,24 @@ int main() {
   T(ParenRef x(1))
   T(BraceRef x{1})
   T(BraceRef x(1))
+  T(Paren x = a.v ? Paren{1} : Paren{2})
+  T(Paren x = (a.v ? (Paren{1}) : Paren{2}))
+  T(Paren x = a.v ? (a.v ? Paren{1} : Paren{2}) : Paren{3})
+  T(Paren x = Paren(a.v ? Paren{1} : Paren{2}))
+  T(Paren x = Paren(Paren{1}))
+  T(Paren x[1]{a.v ? Paren{1} : Paren{2}})
+  T(Paren x[1](a.v ? Paren{1} : Paren{2}))
+  T(static Paren x = a.v ? Paren{1} : Paren{2})
+  T(auto [k, m] = a.v ? Paren{1} : Paren{2})
+  T(const Paren &x = a.v ? Paren{1} : Paren{2})
+  T(Paren x = a.v ? Paren(1) : Paren(2))
+  T(auto l = [x = Paren{1}] {})
+  T(auto l = [x = a.v ? Paren{1} : Paren{2}] {})
+  T(auto l = [x = Outer{Paren{1}, 2}] {})
+  T(auto l = [x = Paren(1)] {})
+  T(const auto &l = [x = Paren{1}] {})
+  T(Outer x{a.v ? Paren{1} : Paren{2}, 2})
+  T(Outer x = a.v ? Outer{Paren{1}, 2} : Outer{{2}, 2})
   T(Outer x{{1}, 2})
   T(Outer x{Paren{1}, 2})
   T(Outer x{Paren(1), 2})

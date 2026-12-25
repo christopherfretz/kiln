@@ -336,8 +336,9 @@ pub(crate) struct Cleanups {
     /// full-expression's end guards ([`Guard`]).
     pub extended_done: Vec<Cleanup>,
     /// How many expressions around the current one still evaluate an
-    /// operand after it: a later element of an aggregate, array or
-    /// closure, an index, a member pointer, a structured binding's `get`.
+    /// operand after it: a later element of an aggregate or closure, an
+    /// index, a member pointer, a structured binding's `get`. Counted from
+    /// the innermost array element.
     pub operands_follow: u32,
     /// `ExceptionSlot`.
     pub exn_slot: Option<V>,

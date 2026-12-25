@@ -25,6 +25,8 @@ void f11(int c) { const T& r = T(c ? T(1).v() : 0); g(r.v()); }
 void f12() { A p{T(1), T().v()}; g(p.x); }
 void f13() { A p{T(1), 2}; g(p.x); }
 struct C { const T& t; T u; };
+void h1() { A arr[2] = {{T(1), g(1)}, {T(2), g(2)}}; g(arr[0].x); }
+void h2(int c) { A arr[2] = {{c ? T(1) : T(2), g(1)}, {T(2), g(2)}}; g(arr[1].x); }
 void h3(int c) { const C& b = c ? C{T(1), T(2)} : C{T(3), T(4)}; g(b.u.v()); }
 void h4() { const T (&r)[2] = {T(1), T(2)}; g(r[0].v()); }
 void h5(int c) { const A& a = {c ? T(1) : T(g(2)), g(3)}; g(a.x); }

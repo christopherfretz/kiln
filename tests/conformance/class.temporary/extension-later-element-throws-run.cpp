@@ -3,7 +3,8 @@
 // or an index behind the aggregate, throws or leaves the initialization,
 // exactly once, and after the object when nothing does. A temporary that is
 // not extended still dies at the end of the full-expression. (clang 19 and
-// 22 leak the temporary: docs/status/deviations.md.)
+// 22 leak the temporary: docs/status/deviations.md. The elements of an
+// array: extension-array-element-throws-run.cpp.)
 //@ expect: run
 //@ std: c++20
 //@ skip(clang): clang 19 and 22 never destroy the temporary
@@ -27,12 +28,6 @@
 //@ stdout: ~1 ~10 caught |
 //@ stdout: - ~20 ~1 ~10 |
 //@ stdout: ~1 ~10 caught |
-//@ stdout: - ~20 ~2 ~1 ~10 |
-//@ stdout: ~2 ~1 ~10 caught |
-//@ stdout: - ~20 ~2 ~1 ~10 |
-//@ stdout: ~2 ~1 ~10 caught |
-//@ stdout: - ~20 ~2 ~1 ~10 |
-//@ stdout: ~1 ~10 caught |
 //@ stdout: - ~20 ~1 ~10 |
 //@ stdout: ~1 ~3 ~10 caught |
 //@ stdout: - ~20 ~3 ~1 ~10 |
@@ -40,8 +35,6 @@
 //@ stdout: - ~20 ~1 ~10 |
 //@ stdout: ~1 ~10 caught |
 //@ stdout: - ~20 ~1 ~10 |
-//@ stdout: ~2 ~1 ~10 caught |
-//@ stdout: - ~20 ~2 ~1 ~10 |
 //@ stdout: ~1 ~10 caught |
 //@ stdout: - ~20 ~1 ~10 |
 //@ stdout: ~1 ~10 caught |
@@ -76,8 +69,6 @@
 //@ stdout: - ~20 ~1 ~10 |
 //@ stdout: ~2 ~1 ~10 caught |
 //@ stdout: - ~20 ~2 ~1 ~10 |
-//@ stdout: ~2 ~1 ~10 caught |
-//@ stdout: - ~20 ~2 ~1 ~10 |
 //@ stdout: ~1 ~10 caught |
 //@ stdout: ~1 - ~20 ~10 |
 //@ stdout: ~1 ~10 caught |
@@ -110,7 +101,6 @@ struct AI { A a; int k; };
 struct AT { A a; Thrower t; };
 struct Deep { AI a; int k; };
 struct DD { Deep d; int k; };
-struct Arr { A a[2]; int k; };
 struct Der : A { int k; };
 struct Own { Y y; A a; int k; };
 struct RefA { const A &a; int k; };
@@ -165,14 +155,10 @@ int main() {
   T(Deep x{{{mk(1)}, 1}, th(i)})
   T(Deep x{{{mk(1)}, th(i)}, 1})
   T(DD x{{{{mk(1)}, 1}, 2}, th(i)})
-  T(A x[2]{{mk(1)}, {(th(i), mk(2))}})
-  T(AI x[2]{{{mk(1)}, 1}, {{mk(2)}, th(i)}})
-  T(Arr x{{{mk(1)}, {mk(2)}}, th(i)})
   T(Der x{{mk(1)}, th(i)})
   T(Own x{mk(3), {mk(1)}, th(i)})
   T(RR x{{A{mk(1)}, 1}, th(i)})
   T(AI x{a.v ? A{mk(1)} : A{mk(2)}, th(i)})
-  T(AI x[]({{mk(1)}, 1}, {{mk(2)}, th(i)}))
   T(auto g = G{L(1), th(i)})
   T(G g{L(1), th(i)})
   T(G g{L(1), Thrower(i)})
@@ -191,7 +177,6 @@ int main() {
   T(AI x{{mk(1)}, use({{mk(2)}, 1}, th(i))})
   T(bind = i; const auto &[m, k] = Tuple{{mk(1)}, 1})
   // A destructor throws at the end of the full-expression.
-  T(AI x[2]{{{mk(1)}, 1}, {{mk(2)}, Late{i}.v()}})
   T(Two x{mk(1), mk(2), Late{i}.v()})
   // Not extended: the end of the full-expression.
   T(AI x({mk(1)}, th(i)))

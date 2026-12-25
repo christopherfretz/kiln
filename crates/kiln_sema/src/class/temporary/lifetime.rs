@@ -128,9 +128,11 @@ struct Cx {
     entity_is_ref: bool,
     /// The left operand of an assignment.
     lhs: Option<ExprId>,
-    /// `ExtensionContext::paren_array` and `own_braces`.
+    /// The fields of `ExtensionContext` of these names.
     paren_array: bool,
     own_braces: bool,
+    bound: bool,
+    arm: bool,
     /// Look for default member initializers only: the elements of a written
     /// `T{...}` that clang does not visit again.
     defaults_only: bool,
@@ -149,6 +151,8 @@ impl Cx {
             lhs: None,
             paren_array: false,
             own_braces: true,
+            bound: false,
+            arm: false,
             defaults_only: false,
             path: Vec::new(),
             depth: 0,
@@ -571,10 +575,14 @@ impl Sema<'_, '_> {
             return;
         }
         let len = cx.path.len();
+        let flags = (cx.paren_array, cx.bound);
+        // As `ExtensionContext::reached_by`.
+        (cx.paren_array, cx.bound) = (false, true);
         cx.depth += 1;
         self.by_ref_in(cx, init, rk, vis, lw);
         cx.depth -= 1;
         cx.path.truncate(len);
+        (cx.paren_array, cx.bound) = flags;
     }
 
     fn by_ref_in(&mut self, cx: &mut Cx, mut init: ExprId, rk: Rk, vis: &Vis<'_>, lw: bool) {
@@ -686,12 +694,12 @@ impl Sema<'_, '_> {
             return;
         }
         let len = cx.path.len();
-        let flags = (cx.paren_array, cx.own_braces, cx.defaults_only);
+        let flags = (cx.paren_array, cx.own_braces, cx.arm, cx.defaults_only);
         cx.depth += 1;
         self.by_init_in(cx, init, revisit, vis, lw);
         cx.depth -= 1;
         cx.path.truncate(len);
-        (cx.paren_array, cx.own_braces, cx.defaults_only) = flags;
+        (cx.paren_array, cx.own_braces, cx.arm, cx.defaults_only) = flags;
     }
 
     #[allow(
@@ -757,11 +765,10 @@ impl Sema<'_, '_> {
                     }
                     _ => return,
                 }
-                // As `ExtensionContext::within`.
-                if self.ast.exprs.get(init).kind() == ExprKind::CXXFunctionalCastExpr
-                    && !cx.path.iter().any(|p| p.kind == Ek::DefaultInit)
+                // As `ExtensionContext::within_written_list`.
+                if self.is_written_list(init) && !cx.path.iter().any(|p| p.kind == Ek::DefaultInit)
                 {
-                    cx.own_braces = false;
+                    cx.own_braces &= cx.arm;
                     if cx.paren_array {
                         cx.path.push(Entry::new(Ek::ParenAggInit, init, None));
                     }
@@ -849,6 +856,11 @@ impl Sema<'_, '_> {
                 }
             }
             ExprKind::ConditionalOperator | ExprKind::BinaryConditionalOperator => {
+                if n.kind() == ExprKind::ConditionalOperator {
+                    // As `ExtensionContext::within`.
+                    cx.paren_array = false;
+                    cx.arm |= !cx.bound;
+                }
                 for arm in self.lt_cond_arms(init) {
                     if !self.ast.types.is_void(self.ast.exprs.get(arm).ty()) {
                         self.by_init(cx, arm, true, vis, lw);
@@ -943,6 +955,8 @@ impl Sema<'_, '_> {
         let default_loc = data.default_loc;
         let caps: Vec<LambdaCapture> = data.captures.clone();
         let inits: Vec<ExprId> = self.ast.lists.iter::<ExprId>(inits).collect();
+        // As `ExtensionContext::within`.
+        cx.arm |= !cx.bound;
         for (cap, init) in caps.into_iter().zip(inits) {
             let len = cx.path.len();
             if cap.var.is_some() {

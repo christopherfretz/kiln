@@ -12,6 +12,8 @@ struct Y {
 Y mk(int i);
 struct Agg { const Y &r; };
 struct Nest { Agg a; };
+struct Two { Agg a; int k; };
+struct Ds { int k; const Two &a = {{mk(7)}, 1}; };
 void f() {
   Agg x1(mk(1));
   Nest x2(Agg{mk(1)});
@@ -19,4 +21,5 @@ void f() {
   const Agg &x4 = Agg(mk(1));
   Agg x5[1](Agg{mk(1)});
   Agg x6[1]({mk(1)});
+  Ds x7 = Ds{1};
 }

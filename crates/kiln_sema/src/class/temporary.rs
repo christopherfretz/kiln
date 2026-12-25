@@ -1098,13 +1098,35 @@ impl Sema<'_, '_> {
             let (Bound(e) | Aggregate(e)) = step;
             let n = *self.ast.exprs.get(e);
             let array = self.ast.types.is_array(n.ty());
-            let context = context.within(n.kind(), array, self.clang_compat);
+            let context = context.reached_by(step);
+            let context = if self.is_written_list(e) {
+                context.within_written_list()
+            } else {
+                context.within(n.kind(), array, self.clang_compat)
+            };
             match step {
                 Bound(e) => self.bound_step(e, context, out, &mut next),
                 Aggregate(e) => self.aggregate_step(e, context, &mut next),
             }
             todo.extend(next.drain(..).rev().map(|s| (s, context)));
         }
+    }
+
+    /// Whether `e` is a written `T{...}` or `T(...)` that initializes an
+    /// aggregate. `T(c ? T{...} : T{...})` is none: its operand is the
+    /// object.
+    fn is_written_list(&self, e: ExprId) -> bool {
+        if self.ast.exprs.get(e).kind() != ExprKind::CXXFunctionalCastExpr {
+            return false;
+        }
+        let mut x = self.ast.exprs.operand(e);
+        if self.ast.exprs.get(x).kind() == ExprKind::CXXBindTemporaryExpr {
+            x = self.ast.exprs.operand(x);
+        }
+        matches!(
+            self.ast.exprs.get(x).kind(),
+            ExprKind::InitListExpr | ExprKind::CXXParenListInitExpr
+        )
     }
 
     /// One node of [`Sema::temporaries_bound_by`]: `e`'s temporary
@@ -1293,10 +1315,18 @@ struct ExtensionContext {
     /// member initializer such a list uses (as clang; GCC does not).
     extended: bool,
     /// Only the variable's own braces enclose this: no `T{...}` or
-    /// `T(...)`, no class's parenthesized list.
+    /// `T(...)`, no class's parenthesized list. A `T{...}` where
+    /// [`Self::arm`] holds counts as braces.
     own_braces: bool,
-    /// In an array's parenthesized list.
+    /// In an array's parenthesized list, with neither a reference binding
+    /// nor a conditional in between.
     paren_array: bool,
+    /// A reference binds this or what encloses it.
+    bound: bool,
+    /// In an arm of a prvalue conditional or in an init-capture, of an
+    /// object that no reference binds: clang visits a written `T{...}`
+    /// there again, like a braced list.
+    arm: bool,
     /// In a default member initializer.
     default_init: bool,
     /// In an init-capture.
@@ -1312,8 +1342,35 @@ impl ExtensionContext {
             extended: true,
             own_braces: true,
             paren_array: false,
+            bound: false,
+            arm: false,
             default_init: false,
             captured: false,
+        }
+    }
+
+    /// The context of the node `step` leads to. What a reference binds in
+    /// an element of an array's parenthesized list is no written element:
+    /// `Agg x[1]({RY(mk())})`, `RA x[1]({Agg{mk()}, 1})` extend.
+    fn reached_by(self, step: ExtensionStep) -> Self {
+        match step {
+            ExtensionStep::Bound(_) => Self { paren_array: false, bound: true, ..self },
+            ExtensionStep::Aggregate(_) => self,
+        }
+    }
+
+    /// The context inside a written `T{...}` or `T(...)`
+    /// ([`Sema::is_written_list`]). `Agg x[2](Agg{mk()}, Agg{mk()})`: clang
+    /// and GCC end the temporaries of such an element early, also inside an
+    /// element's braces.
+    fn within_written_list(self) -> Self {
+        if self.default_init {
+            return self;
+        }
+        Self {
+            extended: self.extended && !self.paren_array,
+            own_braces: self.own_braces && self.arm,
+            ..self
         }
     }
 
@@ -1321,7 +1378,7 @@ impl ExtensionContext {
     /// of array type if `array`.
     fn within(self, kind: ExprKind, array: bool, clang_compat: u32) -> Self {
         match kind {
-            ExprKind::LambdaExpr => Self { captured: true, ..self },
+            ExprKind::LambdaExpr => Self { captured: true, arm: self.arm || !self.bound, ..self },
             // A static closure captures `D(1)`, whose member initializer
             // binds a temporary: no compiler extends that one, and clang
             // extends `D{1}`'s from 20 on.
@@ -1329,10 +1386,10 @@ impl ExtensionContext {
                 Self { extended: self.extended && clang_compat >= 20, default_init: true, ..self }
             }
             ExprKind::CXXDefaultInitExpr => Self { extended: true, default_init: true, ..self },
-            // `Agg x[2](Agg{mk()}, Agg{mk()})`: clang and GCC end the
-            // temporaries of a written `T{...}` element early.
-            ExprKind::CXXFunctionalCastExpr if !self.default_init => {
-                Self { extended: self.extended && !self.paren_array, own_braces: false, ..self }
+            // clang extends through both arms, `Agg x[1](c ? Agg{mk()} :
+            // Agg{mk()})` too.
+            ExprKind::ConditionalOperator => {
+                Self { paren_array: false, arm: self.arm || !self.bound, ..self }
             }
             // An array is no aggregate of class type: its braced elements'
             // temporaries are extended.
