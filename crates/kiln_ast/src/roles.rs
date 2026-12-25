@@ -717,7 +717,7 @@ pub static EXPR_ROLES: [ExprRoles; ExprKind::IntegerPackExpr as usize + 1] = {
         ex_classified(
             X::UnaryExprOrTypeTraitExpr,
             OP_OPERAND,
-            Z,
+            v("log2 + 1 of the alignment an `alignof` keeps, 0: none (`fix_alignof`)"),
             en("expr::TraitKind", 4),
             expr_flags!("ARG_IS_TYPE", 4, semantic),
         ),

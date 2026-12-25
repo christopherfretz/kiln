@@ -2785,6 +2785,12 @@ object. `provider_unit` identifies the supplying main file or imported
 unit when known. `OnUse` is conditional, including the entry points of
 unused implicit members. The shared variable rules in `Emit` cover
 discardability, instantiation kind and initializer side effects.
+Side effects or `used` retain an implicitly instantiated variable only
+where object generation gets its definition: a use instantiated it
+([temp.inst]/3), or the walk of the translation unit finds it
+(`Emit::walk_reaches_var`; WP-5909). The walk follows member lists. They
+hold a variable template's instance and a static data member defined
+outside its class, but no implicit specialization of a class template.
 Imported non-discardable storage belongs to the defining module. A
 discardable inline variable, static data member or implicit instantiation
 can supply storage in the importer. The importer records its own

@@ -46,8 +46,9 @@
 keys  key=deduce:def(int) -> int template<type-parameter-0-0, type-parameter-0-1><S>#default1/e1 rows=3 unaccounted=3 failed cert=0
 keys  key=deduce:def(int) -> int template<type-parameter-0-0, type-parameter-0-1><S>#default1/e1 skipped=2 unrecorded=0 text-only=0 through=0
 keys  key=deduce:def(int) -> int template<type-parameter-0-0, type-parameter-0-1><S>#default1/e1 skipped-reason=unknown:2
-keys  key=deduce:def(int) -> int template<type-parameter-0-0, type-parameter-0-1><S>#default1/e1 skipped-at=21:86 reason=unknown
-keys  key=deduce:def(int) -> int template<type-parameter-0-0, type-parameter-0-1><S>#default1/e1 skipped-at=21:98 reason=unknown
+keys  key=deduce:def(int) -> int template<type-parameter-0-0, type-parameter-0-1><S>#default1/e1 skipped-after=21:77#2
+keys  key=deduce:def(int) -> int template<type-parameter-0-0, type-parameter-0-1><S>#default1/e1 skipped-at=21:86 reason=unknown after=21:77#2
+keys  key=deduce:def(int) -> int template<type-parameter-0-0, type-parameter-0-1><S>#default1/e1 skipped-at=21:98 reason=unknown after=21:77#2
 keys  key=deduce:def(int) -> int template<type-parameter-0-0, type-parameter-0-1><S>#default1/e1 fail=sema_typecheck_negative_array_size
 keys  key=deduce:def(int) -> int template<type-parameter-0-0, type-parameter-0-1><S>#default1/e1 place=written:expr@26:15
 keys  key=deduce:def(int) -> int template<type-parameter-0-0, type-parameter-0-1><S>#default1/e1 discarded-only=candidate:def(int) -> int template<type-parameter-0-0, type-parameter-0-1>@22:15 for=written:expr@26:15@26:15
@@ -55,8 +56,9 @@ keys  key=deduce:def(int) -> int template<type-parameter-0-0, type-parameter-0-1
 keys  key=deduce:sig(int) -> decltype(sizeof(int[requires { typename type-parameter-0-0::type; dv<type-parameter-0-0 *>()->~type-parameter-0-0::nope(); } ? 1 : -1])) template<type-parameter-0-0><S>#signature/e1 rows=3 unaccounted=3 failed cert=0
 keys  key=deduce:sig(int) -> decltype(sizeof(int[requires { typename type-parameter-0-0::type; dv<type-parameter-0-0 *>()->~type-parameter-0-0::nope(); } ? 1 : -1])) template<type-parameter-0-0><S>#signature/e1 skipped=2 unrecorded=0 text-only=0 through=0
 keys  key=deduce:sig(int) -> decltype(sizeof(int[requires { typename type-parameter-0-0::type; dv<type-parameter-0-0 *>()->~type-parameter-0-0::nope(); } ? 1 : -1])) template<type-parameter-0-0><S>#signature/e1 skipped-reason=unknown:2
-keys  key=deduce:sig(int) -> decltype(sizeof(int[requires { typename type-parameter-0-0::type; dv<type-parameter-0-0 *>()->~type-parameter-0-0::nope(); } ? 1 : -1])) template<type-parameter-0-0><S>#signature/e1 skipped-at=14:86 reason=unknown
-keys  key=deduce:sig(int) -> decltype(sizeof(int[requires { typename type-parameter-0-0::type; dv<type-parameter-0-0 *>()->~type-parameter-0-0::nope(); } ? 1 : -1])) template<type-parameter-0-0><S>#signature/e1 skipped-at=14:98 reason=unknown
+keys  key=deduce:sig(int) -> decltype(sizeof(int[requires { typename type-parameter-0-0::type; dv<type-parameter-0-0 *>()->~type-parameter-0-0::nope(); } ? 1 : -1])) template<type-parameter-0-0><S>#signature/e1 skipped-after=14:77#2
+keys  key=deduce:sig(int) -> decltype(sizeof(int[requires { typename type-parameter-0-0::type; dv<type-parameter-0-0 *>()->~type-parameter-0-0::nope(); } ? 1 : -1])) template<type-parameter-0-0><S>#signature/e1 skipped-at=14:86 reason=unknown after=14:77#2
+keys  key=deduce:sig(int) -> decltype(sizeof(int[requires { typename type-parameter-0-0::type; dv<type-parameter-0-0 *>()->~type-parameter-0-0::nope(); } ? 1 : -1])) template<type-parameter-0-0><S>#signature/e1 skipped-at=14:98 reason=unknown after=14:77#2
 keys  key=deduce:sig(int) -> decltype(sizeof(int[requires { typename type-parameter-0-0::type; dv<type-parameter-0-0 *>()->~type-parameter-0-0::nope(); } ? 1 : -1])) template<type-parameter-0-0><S>#signature/e1 fail=sema_decl_negative_array_size
 keys  key=deduce:sig(int) -> decltype(sizeof(int[requires { typename type-parameter-0-0::type; dv<type-parameter-0-0 *>()->~type-parameter-0-0::nope(); } ? 1 : -1])) template<type-parameter-0-0><S>#signature/e1 place=written:expr@18:15
 keys  key=deduce:sig(int) -> decltype(sizeof(int[requires { typename type-parameter-0-0::type; dv<type-parameter-0-0 *>()->~type-parameter-0-0::nope(); } ? 1 : -1])) template<type-parameter-0-0><S>#signature/e1 place=written:expr@19:15

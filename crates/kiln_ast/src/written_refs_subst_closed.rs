@@ -19,7 +19,7 @@ use crate::decl::{
 };
 use crate::expr::ExprKind;
 use crate::ids::{AttrId, DeclId, ExprId, NnsId, QualType};
-use crate::types::{ExcSpec, FuncProto, Nns, TypeView};
+use crate::types::{ArgView, ExcSpec, FuncProto, Nns, TypeView};
 use kiln_source::fx::FxHashSet;
 
 /// How many types and expressions the walk reads before it gives up (and
@@ -39,21 +39,35 @@ pub(super) enum Need {
 
 /// Whether `t`, not a dependent type, is closed as far as `need` goes.
 pub(super) fn closed(ast: &Ast, t: QualType, need: Need) -> bool {
-    let mut walk = Walk { ast, seen: FxHashSet::default(), types: vec![(t, need)], exprs: vec![] };
+    let mut walk =
+        Walk { ast, seen: FxHashSet::default(), types: vec![(t, need)], exprs: vec![], made: None };
     walk.run()
+}
+
+/// The specializations that the definition of `t` reads as far as `need`
+/// goes: a base, a member, the class a member type is taken from. `t` is
+/// closed when each of them is known. `None` when something else has a say
+/// in it that this walk cannot name. One that only stands behind a pointer
+/// is not read.
+pub(super) fn made_from(ast: &Ast, t: QualType, need: Need) -> Option<Vec<DeclId>> {
+    let (types, made) = (vec![(t, need)], Some(vec![]));
+    let mut walk = Walk { ast, seen: FxHashSet::default(), types, exprs: vec![], made };
+    if walk.run() { walk.made } else { None }
 }
 
 /// Whether the underlying type of enumeration `e` is closed. `e` itself can
 /// be a member of a specialization, which its own name tells.
 pub(super) fn enumeration_closed(ast: &Ast, e: DeclId) -> bool {
-    let mut walk = Walk { ast, seen: FxHashSet::default(), types: vec![], exprs: vec![] };
+    let mut walk =
+        Walk { ast, seen: FxHashSet::default(), types: vec![], exprs: vec![], made: None };
     walk.around(e) && walk.enumeration(e, false) && walk.run()
 }
 
 /// Whether the name of `d`, a variable or an enumerator, stands for a closed
 /// type and, if a constant expression can read it, a closed value.
 pub(super) fn constant_closed(ast: &Ast, d: DeclId) -> bool {
-    let mut walk = Walk { ast, seen: FxHashSet::default(), types: vec![], exprs: vec![] };
+    let mut walk =
+        Walk { ast, seen: FxHashSet::default(), types: vec![], exprs: vec![], made: None };
     let named = match ast.decls.get(d).kind() {
         DeclKind::EnumConstant => {
             let e = ast.decls.get(d).ctx();
@@ -84,6 +98,9 @@ struct Walk<'a> {
     seen: FxHashSet<(DeclId, Part)>,
     types: Vec<(QualType, Need)>,
     exprs: Vec<ExprId>,
+    /// Where [`made_from`] puts the specializations, which are not closed
+    /// for the others.
+    made: Option<Vec<DeclId>>,
 }
 
 impl Walk<'_> {
@@ -141,6 +158,18 @@ impl Walk<'_> {
             }
             TypeView::Elaborated { nns, named, .. } => {
                 nns.is_none_or(|n| self.qualifier(n)) && self.need(named, need)
+            }
+            TypeView::TemplateSpecialization { args, underlying: Some(t), .. }
+                if self.made.is_some() =>
+            {
+                let args = self.ast.types.args(args);
+                let types = args.iter().map(|a| match a.view() {
+                    ArgView::Type(t) => Some((t, Need::Name)),
+                    _ => None,
+                });
+                let types: Option<Vec<_>> = types.collect();
+                self.types.extend(types.iter().flatten());
+                types.is_some() && self.need(t, need)
             }
             _ => false,
         }
@@ -217,6 +246,7 @@ impl Walk<'_> {
                 Nns::Namespace { prefix, .. } | Nns::NamespaceAlias { prefix, .. } => prefix,
                 Nns::Type { prefix, ty, .. } => {
                     self.types.push((ty, Need::Name));
+                    self.made_from_class_of(ty);
                     match self.ast.types.view(self.ast.types.canonical(ty).ty()) {
                         TypeView::Record(d) if self.bases(d).is_none() => return false,
                         TypeView::Record(_) | TypeView::Enum(_) => prefix,
@@ -277,10 +307,29 @@ impl Walk<'_> {
         true
     }
 
+    /// The class of `ty`, which a name is looked up in, is read.
+    fn made_from_class_of(&mut self, ty: QualType) {
+        let ast = self.ast;
+        if let (Some(made), TypeView::Record(d)) =
+            (&mut self.made, ast.types.view(ast.types.canonical(ty).ty()))
+            && !written_outside_templates(ast, d)
+        {
+            made.push(ast.first(d));
+        }
+    }
+
     fn class(&mut self, d: DeclId, need: Need) -> bool {
         let ast = self.ast;
         let first = ast.first(d);
         if !self.seen.insert((first, Part::Of(need))) {
+            return true;
+        }
+        if let Some(made) = &mut self.made
+            && !written_outside_templates(ast, first)
+        {
+            if need != Need::Name {
+                made.push(first);
+            }
             return true;
         }
         if !self.named(first) {
@@ -409,6 +458,11 @@ impl Walk<'_> {
             | ExprKind::ImplicitCastExpr
             | ExprKind::UnaryOperator
             | ExprKind::BinaryOperator => {
+                ex.children_into(e, &ast.lists, &mut self.exprs);
+                true
+            }
+            ExprKind::CXXNullPtrLiteralExpr => self.made.is_some(),
+            ExprKind::InitListExpr if self.made.is_some() => {
                 ex.children_into(e, &ast.lists, &mut self.exprs);
                 true
             }

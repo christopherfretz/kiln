@@ -1,0 +1,36 @@
+11:47-11:48  nns  'T' -> T@11:17 in=(anonymous)@11:32
+11:50-11:54  expr  'size' -> (dependent) q=11:47 op=^^ in=(anonymous)@11:32 dep-lookup=type-member
+12:11-12:12  type  'N' -> N@8:8 in=x@12:5 routes=ord(::->N@8:8)
+12:9-12:10  expr  'f' -> f<N>@11:24 found=f@11:24 in=x@12:5 adl-ns= routes=ord(::->f@11:24)
+15:20-15:21  nns  'T' -> T@14:17 in=D::d@15:7
+15:23-15:25  expr  'ok' -> (dependent) q=15:20 in=D::d@15:7 dep-lookup=type-member
+15:23-15:25  expr  'ok' -> N::ok@8:16 spec=D<N>@14:27
+15:23-15:25  expr  'ok' -> S::ok@9:16 spec=D<S>@14:27
+15:27-15:30  expr  'any' -> (dependent) in=D::d@15:7 held def=1+adl
+15:27-15:30  expr  'any' def=any@10:5
+15:27-15:30  expr  'any' -> any@10:5 spec=D<S>@14:27 adl-ns= routes=ord(::->any@10:5)
+15:31-15:32  nns  'T' -> T@14:17 in=D::d@15:7
+15:34-15:38  expr  'size' -> (dependent) q=15:31 in=D::d@15:7 dep-lookup=type-member
+15:34-15:38  expr  'size' -> S::size@9:20 spec=D<S>@14:27
+15:42-15:43  nns  'T' -> T@14:17 in=D::d@15:7
+15:45-15:47  expr  'ok' -> (dependent) q=15:42 op=^^ in=D::d@15:7 dep-lookup=type-member
+15:45-15:47  expr  'ok' -> S::ok@9:16 spec=D<S>@14:27
+15:50-15:51  nns  'T' -> T@14:17 in=D::d@15:7
+15:53-15:57  expr  'size' -> (dependent) q=15:50 in=D::d@15:7 dep-lookup=type-member
+15:53-15:57  expr  'size' -> S::size@9:20 spec=D<S>@14:27
+15:78-15:79  nns  'T' -> T@14:17 in=D::d@15:7
+15:81-15:83  expr  'ok' -> (dependent) q=15:78 in=D::d@15:7 dep-lookup=type-member
+15:81-15:83  expr  'ok' -> N::ok@8:16 spec=D<N>@14:27
+15:81-15:83  expr  'ok' -> S::ok@9:16 spec=D<S>@14:27
+17:3-17:4  type  'N' -> N@8:8 in=n@17:6 routes=ord(::->N@8:8)
+17:1-17:2  template  'D' -> D@14:27 in=n@17:6 routes=ord(::->D@14:27)
+18:3-18:4  type  'S' -> S@9:8 in=s@18:6 routes=ord(::->S@9:8)
+18:1-18:2  template  'D' -> D@14:27 in=s@18:6 routes=ord(::->D@14:27)
+19:22-19:23  expr  'n' -> n@17:6 in=static_assert@19:1 routes=ord(::->n@17:6)
+19:24-19:25  member  'd' -> D<N>::d@15:7 in=static_assert@19:1
+19:56-19:57  expr  's' -> s@18:6 in=static_assert@19:1 routes=ord(::->s@18:6)
+19:58-19:59  member  'd' -> D<S>::d@15:7 in=static_assert@19:1
+token-less  12:14  builtin-conversion -> (builtin) in=x@12:5 how=builtin
+token-less  15:63  builtin-conversion -> (builtin) in=D::d@15:7 how=builtin
+token-less  15:67  builtin-conversion -> (builtin) in=D::d@15:7 how=builtin
+token-less  19:30  builtin-conversion -> (builtin) in=static_assert@19:1 how=builtin

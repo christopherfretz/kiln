@@ -79,25 +79,28 @@ keys  key=sat:Begins@15:27<S<Has>> delegation=sat:S<Has>::begin@8:7<Has>
 keys  key=sat:Begins@15:27<S<Has>> place=written:concept@17:36
 keys  key=sat:Begins@15:27<S<Has>> made=spec:15:54-15:59 member 'begin' -> S<Has>::begin@8:7 spec=Begins@15:27
 keys  key=sat:Begins@15:27<S<Has>> root[0]=requires (S<Has> a) { }
-keys  key=sat:Begins@15:27<S<Lacks>> rows=1 unaccounted=0 unsatisfied cert=1
+keys  key=sat:Begins@15:27<S<Lacks>> rows=1 unaccounted=1 unsatisfied cert=0
 keys  key=sat:Begins@15:27<S<Lacks>> delegation=sat:S<Lacks>::begin@8:7<Lacks>
 keys  key=sat:Begins@15:27<S<Lacks>> place=written:concept@18:40
 keys  key=sat:Begins@15:27<S<Lacks>> root[0]=requires (S<Lacks> a) { }
+keys  key=sat:Begins@15:27<S<Lacks>> unaccounted-misses=1
 keys  key=sat:Begins@15:27<S<Missing>> rows=1 unaccounted=1 unsatisfied cert=0
 keys  key=sat:Begins@15:27<S<Missing>> skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=sat:Begins@15:27<S<Missing>> delegation=sat:S<Missing>::begin@8:7<Missing>
 keys  key=sat:Begins@15:27<S<Missing>> place=written:concept@19:42
 keys  key=sat:Begins@15:27<S<Missing>> root[0]=requires (S<Missing> a) { }
 keys  key=sat:Begins@15:27<S<Missing>> unaccounted-misses=1
-keys  key=sat:Compares@16:27<S<Has>> rows=1 unaccounted=0 cert=1
+keys  key=sat:Compares@16:27<S<Has>> rows=1 unaccounted=1 cert=0
 keys  key=sat:Compares@16:27<S<Has>> delegation=sat:S<Has>::operator==(S<Has>, S<Has>) requires(HasValue<typename type-parameter-0-0::Q>)@9:15<Has>
 keys  key=sat:Compares@16:27<S<Has>> place=written:concept@17:54
 keys  key=sat:Compares@16:27<S<Has>> made=spec:16:56-16:58 operator '==' -> operator==@9:15 spec=Compares@16:27 how=adl adl-ns=:: adl-cls=S@6:26,Has@11:8 adl-bring=::<-S@6:26,Has@11:8 routes=adl-friend(S@6:26->operator==@9:15) search=operator==:member+member-rev+unqualified+adl(operator==@9:15) ne-search=:::()
 keys  key=sat:Compares@16:27<S<Has>> root[0]=requires (S<Has> a) { }
-keys  key=sat:Compares@16:27<S<Lacks>> rows=1 unaccounted=0 unsatisfied cert=1
+keys  key=sat:Compares@16:27<S<Has>> unaccounted-misses=1
+keys  key=sat:Compares@16:27<S<Lacks>> rows=1 unaccounted=1 unsatisfied cert=0
 keys  key=sat:Compares@16:27<S<Lacks>> delegation=sat:S<Lacks>::operator==(S<Lacks>, S<Lacks>) requires(HasValue<typename type-parameter-0-0::Q>)@9:15<Lacks>
 keys  key=sat:Compares@16:27<S<Lacks>> place=written:concept@18:61
 keys  key=sat:Compares@16:27<S<Lacks>> root[0]=requires (S<Lacks> a) { }
+keys  key=sat:Compares@16:27<S<Lacks>> unaccounted-misses=1
 keys  key=sat:Compares@16:27<S<Missing>> rows=1 unaccounted=1 unsatisfied cert=0
 keys  key=sat:Compares@16:27<S<Missing>> skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=sat:Compares@16:27<S<Missing>> delegation=sat:S<Missing>::operator==(S<Missing>, S<Missing>) requires(HasValue<typename type-parameter-0-0::Q>)@9:15<Missing>
@@ -112,7 +115,8 @@ keys  key=sat:Defaulted@14:27<S<Has>> unaccounted-misses=1
 keys  key=sat:Defaulted@14:27<S<Lacks>> rows=0 unaccounted=2 unsatisfied cert=0
 keys  key=sat:Defaulted@14:27<S<Lacks>> skipped=1 unrecorded=0 text-only=0 through=0
 keys  key=sat:Defaulted@14:27<S<Lacks>> skipped-reason=unknown:1
-keys  key=sat:Defaulted@14:27<S<Lacks>> skipped-at=14:50 reason=unknown
+keys  key=sat:Defaulted@14:27<S<Lacks>> skipped-after=14:50#1
+keys  key=sat:Defaulted@14:27<S<Lacks>> skipped-at=14:50 reason=unknown after=14:50#1
 keys  key=sat:Defaulted@14:27<S<Lacks>> delegation=sat:S<Lacks>::S@7:3<Lacks>
 keys  key=sat:Defaulted@14:27<S<Lacks>> place=written:concept@18:16
 keys  key=sat:Defaulted@14:27<S<Lacks>> root[0]=requires { }
@@ -120,7 +124,8 @@ keys  key=sat:Defaulted@14:27<S<Lacks>> unaccounted-misses=1
 keys  key=sat:Defaulted@14:27<S<Missing>> rows=0 unaccounted=2 unsatisfied cert=0
 keys  key=sat:Defaulted@14:27<S<Missing>> skipped=1 unrecorded=0 text-only=0 through=1
 keys  key=sat:Defaulted@14:27<S<Missing>> skipped-reason=unknown:1
-keys  key=sat:Defaulted@14:27<S<Missing>> skipped-at=14:50 reason=unknown
+keys  key=sat:Defaulted@14:27<S<Missing>> skipped-after=14:50#1
+keys  key=sat:Defaulted@14:27<S<Missing>> skipped-at=14:50 reason=unknown after=14:50#1
 keys  key=sat:Defaulted@14:27<S<Missing>> delegation=sat:S<Missing>::S@7:3<Missing>
 keys  key=sat:Defaulted@14:27<S<Missing>> place=written:concept@19:16
 keys  key=sat:Defaulted@14:27<S<Missing>> root[0]=requires { }

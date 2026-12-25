@@ -96,7 +96,11 @@ template <class T> struct AfterAligned { char c; T i; };
 template <class T> struct AfterAlignedQualified { char c; T i; };
 template <class T> struct ALIGNED(16) AfterBoth { char c; T i; };
 template <class T> struct ALIGNED(16) AfterBothQualified { char c; T i; };
+// The class's `aligned` on an earlier declaration alone. clang: 32, 32, `i` at 4.
+template <class T> struct ALIGNED(32) AfterInherited;
+template <class T> struct AfterInherited { char c; T i; };
 struct F7 {
+  template <class T> friend struct PACKED AfterInherited;
   template <class T> friend struct PACKED AfterPacked;
   template <class T> friend struct PACKED ::AfterPackedQualified;
   template <class T> friend struct ALIGNED(64) AfterAligned;
@@ -111,6 +115,8 @@ CHECK(AfterAlignedQualified<int>, 64, 64);
 CHECK(AfterBoth<int>, 16, 16);
 CHECK(AfterBothQualified<int>, 16, 16);
 static_assert(__builtin_offsetof(AfterBoth<int>, i) == 1);
+CHECK(AfterInherited<int>, 32, 32);
+static_assert(__builtin_offsetof(AfterInherited<int>, i) == 1);
 static_assert(__builtin_offsetof(AfterBothQualified<int>, i) == 1);
 struct AfterMember {
   template <class T> struct S { char c; T i; };

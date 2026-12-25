@@ -2343,6 +2343,21 @@ record_methods! {
             .collect()
     }
 
+    /// The first and last index of the `##` chain that token `tok` of `d`'s
+    /// replacement list stands in; `(tok, tok)` when nothing is pasted with
+    /// it. Two tokens that some call pastes into one token have equal
+    /// answers. A fact of the definition, the same for every call and with
+    /// none, where [`Self::made`] has the tokens one call joined (spec/pp.md
+    /// "Paste chain of a body token"). `tok` counts like
+    /// [`Origin::Body`]'s `tok`, [`Origin::Arg`]'s `use_tok`,
+    /// [`Origin::Made`]'s `body` and [`Self::body_tokens`]. `None`: `d` or
+    /// `tok` is not recorded, or the list has two `##` in a row.
+    pub fn paste_chain(&self, d: DefIx, tok: u32) -> Option<(u32, u32)> {
+        let x = self.defs.get(d.index())?;
+        let (a, b) = crate::expand::paste_chain(&x.def, self.va_opt, tok as usize)?;
+        Some((u32::try_from(a).ok()?, u32::try_from(b).ok()?))
+    }
+
     /// The expansions of `d`, in order (a scan).
     pub fn expansions_of(&self, d: DefIx) -> impl Iterator<Item = ExpIx> + '_ {
         self.exps.iter().enumerate().filter(move |(_, x)| x.def == d).map(|(i, _)| ExpIx(i as u32))
