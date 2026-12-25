@@ -2,8 +2,9 @@
 //! §18.14.15, "A call without a class", WP-6247). They do not count when no
 //! class can take part in the failure, by a closed list; every other argument
 //! counts. In each program of `WITH_A_CLASS` one of g++ 13, 14, 16.1, clang 19
-//! and 22 completes a specialization of `X`, seen by the friend in it, and the
-//! key has to count; the programs in which none does are marked.
+//! and 22 completes a specialization of `X`, seen by the friend in it, or
+//! gives another answer with `-DB`, and the key has to count; the programs in
+//! which none does are marked.
 
 #![forbid(unsafe_code)]
 
