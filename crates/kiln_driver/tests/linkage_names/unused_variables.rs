@@ -137,7 +137,7 @@ fn an_unused_member_of_a_class_template_instance_is_not_retained() {
 
 /// An instance of a variable template is in its namespace's member list: it is
 /// started also where no use hands it over. A thread-local instance has a
-/// wrapper only where a use instantiated it.
+/// wrapper only where a use instantiated it or needs another unit's.
 #[test]
 fn an_unused_instance_of_a_variable_template_is_retained() {
     let dir = scratch::scratch("abi-unused-variable-templates");
@@ -150,8 +150,10 @@ fn an_unused_instance_of_a_variable_template_is_retained() {
          template <class T> inline RD destroyed(1);\n\
          template <class T> thread_local int named = 1;\n\
          template <class T> thread_local int measured = 1;\n\
+         template <class T> extern thread_local int away;\n\
          inline void use() {{\n\
          (void)&call<int>; (void)&capture<int>; (void)&destroyed<int>; (void)&named<int>;\n\
+         (void)&away<int>;\n\
          }}\n\
          int size = sizeof(measured<int>);\n"
     );
@@ -183,6 +185,7 @@ fn an_unused_instance_of_a_variable_template_is_retained() {
             }
         }
         assert!(names(row(&tu, "named")).contains("_ZTW5namedIiE"));
+        assert!(names(row(&tu, "away")).contains("_ZTW4awayIiE"));
         assert!(!names(row(&tu, "measured")).contains("_ZTW8measuredIiE"));
     }
 }
@@ -322,7 +325,7 @@ const INSTANCES: &[(&str, &str, bool, bool)] = &[
         false,
         false,
     ),
-    // Only measured: kiln emits the first two, clang none (WP-6004).
+    // Only measured: kiln emits the first, clang none (WP-6004).
     (
         "struct S { template <class T> static inline auto v = e(); };\n\
       int size = sizeof(S::v<int>);",
@@ -334,7 +337,7 @@ const INSTANCES: &[(&str, &str, bool, bool)] = &[
         "struct S { template <class T> [[gnu::used]] static inline int v = 3; };\n\
       int size = sizeof(S::v<int>);",
         "_ZN1S1vIiEE",
-        true,
+        false,
         false,
     ),
     (
@@ -382,6 +385,22 @@ const INSTANCES: &[(&str, &str, bool, bool)] = &[
         "template <class T> struct S { static inline const int v = e(); };\n\
       S<int> s;",
         "_ZN1SIiE1vE",
+        false,
+        false,
+    ),
+    // Sema has the initializer of `auto`, but no use hands the member over.
+    (
+        "template <class T> struct S { static inline auto v = [] { return e(); }(); };\n\
+      S<int> s;",
+        "_ZN1SIiE1vE",
+        false,
+        false,
+    ),
+    // Sema has the definition, but no use hands it over: only named (WP-5674).
+    (
+        "template <class T> [[gnu::used]] int v;\n\
+      int size = sizeof(v<int>);",
+        "_Z1vIiE",
         false,
         false,
     ),
@@ -449,9 +468,10 @@ fn an_instance_is_retained_where_the_object_has_it() {
                         );
                     }
                 }
-                assert_eq!(
-                    names(entity).contains(&*guard),
-                    defined.contains_key(&guard),
+                // A guard the object lacks can be listed for a use to come,
+                // but not as retained (above).
+                assert!(
+                    names(entity).contains(&*guard) || !defined.contains_key(&guard),
                     "guard at {compat} {target}:\n{source}"
                 );
             }

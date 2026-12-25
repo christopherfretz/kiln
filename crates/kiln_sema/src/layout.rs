@@ -137,6 +137,20 @@ impl Sema<'_, '_> {
     /// reader's `layout_digest` on EVERY call (hit or miss).
     pub(crate) fn query_ensure_layout(&mut self, record: DeclId) -> Option<&RecordLayout> {
         let def = self.ast.definition(record).unwrap_or(record);
+        if self.opaque_enum_uses.is_new(self.ast.first(def))
+            && kiln_abi::ensure_layout(&mut self.ast, record, &self.abi).is_some()
+        {
+            let ty = self.tag_type(def);
+            self.note_opaque_enum_use(ty);
+        }
+        self.query_layout_behind_pointer(record)
+    }
+
+    /// [`Self::query_ensure_layout`] for the evaluator's entry of a class
+    /// only named behind a pointer: not a use of the alignment of an opaque
+    /// enumeration that the class holds (`-Wenum-alignment-changed`).
+    pub(crate) fn query_layout_behind_pointer(&mut self, record: DeclId) -> Option<&RecordLayout> {
+        let def = self.ast.definition(record).unwrap_or(record);
         let has_layout = kiln_abi::ensure_layout(&mut self.ast, record, &self.abi).is_some();
         if self.ast.decl_extents.is_on() {
             if has_layout {
@@ -228,6 +242,38 @@ impl Sema<'_, '_> {
             }
         }
         res
+    }
+
+    /// The alignment of `ty`, an array of unknown or variable bound, of any
+    /// depth, over a type that has one: the element type's, or that of a
+    /// typedef with `aligned` in `ty`'s sugar
+    /// (`typedef int V[] __attribute__((aligned(32)));`).
+    /// [`Self::query_type_size_align`] answers `None` for it, as it has no
+    /// size. Records the element's layout and the answer.
+    pub(crate) fn query_unbounded_array_align(&mut self, ty: QualType) -> Option<u64> {
+        let elem = match self.ast.types.canonical_view(ty) {
+            TypeView::IncompleteArray(elem) | TypeView::VariableArray { elem, .. } => elem,
+            TypeView::ConstantArray(a) => a.elem,
+            _ => return None,
+        };
+        if self.query_type_size_align(elem).is_none() {
+            // `T[][n]`, `T[2][n]`: the element has a variable bound itself.
+            self.query_unbounded_array_align(elem)?;
+        }
+        let align = kiln_abi::type_size_align(&self.ast, ty, &self.abi).align;
+        self.record_answer("layout(array_align)", |out| {
+            out.mix_layout_tag(0x43);
+            out.mix_layout_u64(0);
+            out.mix_layout_u64(align);
+        });
+        Some(align)
+    }
+
+    /// The alignment of enumeration `ty` as its declarations give it now, for
+    /// `-Wenum-alignment-changed` alone. Not a layout query: nothing but the
+    /// warning depends on the answer, so no reader records it.
+    pub(crate) fn enum_align_for_warning(&self, ty: QualType) -> u64 {
+        kiln_abi::type_size_align(&self.ast, ty, &self.abi).align
     }
 
     /// Immutable-receiver counterpart of [`Self::query_type_size_align`] for

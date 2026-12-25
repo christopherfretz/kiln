@@ -42,7 +42,7 @@ gone; `__kiln_define_member` (spec/reflection.md §6.3) stays.
   constructor, move assignment, destructor (GCC 16.1's order; each only
   if [class.default.ctor], [class.copy.ctor], [class.copy.assign] and
   [class.dtor] declare it), then the implicit `operator==` of each
-  explicitly defaulted member `operator<=>` ([class.compare.default]/5:
+  explicitly defaulted member `operator<=>` ([class.compare.default]/4:
   same parameters, ref-qualifier, access and `constexpr`ness, returns
   `bool`, defaulted, not user-declared; declared at the class's `}`
   unless the class declares an `operator==`; GCC 16.1's position, after
@@ -211,10 +211,12 @@ gone; `__kiln_define_member` (spec/reflection.md §6.3) stays.
   namespace-alias-definition admits none, so `annotations_of` and
   `annotations_of_with_type` of an alias are always empty, even when
   the aliased namespace is annotated (GCC 16.1 agrees; WP-573).
-- One annotation written on a declaration with several declarators is
-  one annotation of each entity (`[[=1]] int x, y;`: the same
-  reflection; [dcl.attr.annotation]/3). Sema maps each annotation
-  attribute to the `AnnId` it produced.
+- Outside an instance of a template, one annotation written on a
+  declaration with several declarators is one annotation of each entity
+  (`[[=1]] int x, y;`: the same reflection; [dcl.attr.annotation]/3). In
+  an instance each declarator has its own (spec/ast.md §18.12.11,
+  "Limits"). Sema maps each annotation attribute to the `AnnId` it
+  produced.
 - `annotations_of_with_type(r, t)` keeps the annotations whose type is
   `remove_const(t)` (an annotation's type is cv-unqualified, so a
   volatile `t` matches none); `t` must be a complete type or alias.
