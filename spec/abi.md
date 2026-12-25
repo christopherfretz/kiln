@@ -2029,24 +2029,6 @@ clang 19's mangling of C++20 constraints (cxx-abi #24, #47), checked by
   as `Qu7unknown`, a name that differs from clang's).
   An expression splice (P2996) is GCC 16's `DS <expression>
   [<template-args>] E`.
-- **A requires-expression left as its pattern (WP-5771).** An alias template
-  or a default template argument named with a known and a dependent argument
-  (`Size<X, V>`) leaves a nested requirement that names both unsubstituted
-  (spec/sema-templates.md §8.5). clang 22 and GCC then mangle it as written,
-  without the known argument, so `h(Size<X, V> *, V)` and
-  `h(Size<int, V> *, V)` have one symbol: clang 22 rejects the pair in one
-  unit, GCC 14 and 16.1 fail in the assembler, and with one in each of two units
-  both link and call the wrong function. They are two signatures
-  ([temp.over.link]/5, /7). kiln ends the requires-expression with the
-  type-requirement `T u5known I <template-args> E`, the vendor type `known`
-  of what the named parameters become, when one of them is not dependent.
-  Every other requires-expression has the name it had. A member alias template
-  whose requirement names the class's parameter and its own is such a copy
-  too; where nothing is skipped clang 22 shows the class's half substituted
-  (WP-6495). Tests:
-  `tests/conformance/expr.prim.req.nested/p1-alias-known-argument{,-two-units}-run.cpp`,
-  `p1-member-template-signature-run.cpp` and
-  `tests/mangle/nested_requirement_signature.cpp` (names equal clang's).
 - **Generic lambda template-heads.** A generic lambda's explicit
   template-head is in its closure type name as clang 22 writes it
   (`[]<class T>(){}` is `UlTyvE_`), and closures are numbered per

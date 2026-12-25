@@ -206,10 +206,9 @@ pub struct Substituter<'s, 'a, 'sm> {
     /// substitution failed, set only when it fails (§18.14.12 of
     /// spec/ast.md, WP-5001: the region a failed `Deduce` step records).
     pub(crate) own_fn_failed: Option<OwnFnPart>,
-    /// The declared parameter and return types of a function are being
-    /// substituted, not the template they name: a member template's stay
-    /// partly substituted, as its mangled name shows them (WP-5771).
-    pub(crate) in_signature: bool,
+    /// The template parameters in [`Self::locals`] whose generic lambda is
+    /// rebuilt: the substitution is no longer inside it.
+    pub(crate) left_params: FxHashSet<DeclId>,
     /// The function parameter [`Self::param_infos`] is at (its position).
     pub(crate) at_param: Option<u16>,
     /// The Swift parameter ABIs of substituted function types are not
@@ -378,7 +377,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             own_fn_type: false,
             own_fn_decl: None,
             own_fn_failed: None,
-            in_signature: false,
+            left_params: FxHashSet::default(),
             at_param: None,
             skip_param_abis: false,
             as_callee: false,

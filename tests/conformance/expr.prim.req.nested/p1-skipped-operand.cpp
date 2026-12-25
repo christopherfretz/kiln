@@ -78,12 +78,6 @@ template <class T> struct S {
 };
 static_assert(S<X>::f(1) == 7 && S<X>::g<int>(1) == 7);
 
-// In a generic lambda, partly substituted with the function's arguments.
-template <class T> constexpr bool lambda_outer() {
-  return [](auto x) { return requires { requires A<T> && (sizeof(Bad<T>) > sizeof(x)); }; }(1);
-}
-static_assert(!lambda_outer<X>());
-
 // The left operand is evaluated once: the friend the right one defines does
 // not change its value.
 template <class T> struct Tag { friend constexpr auto probe(Tag); };
@@ -120,6 +114,12 @@ template <class T> constexpr bool behind_lambda() {
   if constexpr (requires { requires no<T>() && (sizeof(Bad<T>) > 0); }) return l(1) == 0; else return true;
 }
 static_assert(behind_lambda<X>());
+// The same with a member template behind the requirement.
+template <class T> struct Before {
+  static_assert(!requires { requires no<T>() && sizeof(Bad<T>) > 0; });
+  template <class U> void g(U);
+};
+template struct Before<X>;
 
 // A member template that is only declared with the class's argument: the left
 // operand, an error if evaluated, is not needed yet.

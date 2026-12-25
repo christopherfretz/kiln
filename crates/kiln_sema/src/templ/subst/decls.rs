@@ -730,14 +730,6 @@ impl Substituter<'_, '_, '_> {
     }
 
     pub(crate) fn param_infos(&mut self, f: DeclId) -> SubstResult<Vec<ParamInfo>> {
-        let outer_sig = std::mem::replace(&mut self.in_signature, true);
-        let r = self.param_infos_in(f);
-        self.in_signature = outer_sig;
-        r
-    }
-
-    /// [`Self::param_infos`], as part of the signature.
-    fn param_infos_in(&mut self, f: DeclId) -> SubstResult<Vec<ParamInfo>> {
         let params = self.params_of(f);
         let from = self.param_attrs_params(f, &params);
         let written = self.signature_source_params(f);
@@ -1098,9 +1090,7 @@ impl Substituter<'_, '_, '_> {
         let chunk = self.sema.inner_chunk_locs.get(&d).copied();
         let outer_name = std::mem::replace(&mut self.declarator_name, name);
         let outer_chunk = std::mem::replace(&mut self.chunk_loc, chunk);
-        let outer_sig = std::mem::replace(&mut self.in_signature, true);
         let r = self.ty(ret, loc);
-        self.in_signature = outer_sig;
         (self.declarator_name, self.chunk_loc) = (outer_name, outer_chunk);
         r
     }

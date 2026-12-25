@@ -17,7 +17,7 @@ use kiln_ast::decl::DeclKind;
 use kiln_ast::expr::{BinaryOp, ExprDeps, ExprKind};
 use kiln_ast::ids::{ArgListId, DeclId, ExprId, QualType, TemplateParamListId};
 use kiln_ast::templates::Requirement;
-use kiln_ast::types::{ArgView, TemplateArg, TemplateName, TypeFlags, TypeView};
+use kiln_ast::types::{ArgView, TemplateArg, TemplateName, TypeView};
 
 impl Mangler<'_, '_> {
     /// The concept and written arguments of type parameter `p`'s
@@ -363,18 +363,6 @@ impl Mangler<'_, '_> {
             }
         }
         self.fn_depth = saved_fn;
-        // Left as its pattern with some arguments known (`Al<X, V>`): they
-        // are not in the requirements. As a type-requirement of the vendor
-        // type `known<args>`; clang and GCC leave them out (WP-5771).
-        if let Some(&l) = ast.templates.expr_targs.get(e) {
-            let args = ast.types.args(l);
-            let dep = TypeFlags::DEPENDENT_INSTANTIATION;
-            if args.iter().any(|&a| !ast.types.arg_flags(a).intersects(dep)) {
-                let views: Vec<ArgView> = args.iter().map(TemplateArg::view).collect();
-                self.out.push_str("Tu5known");
-                self.arg_views(&views);
-            }
-        }
         self.out.push('E');
         ok
     }

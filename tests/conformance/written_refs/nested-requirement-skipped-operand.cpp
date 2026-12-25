@@ -18,8 +18,10 @@ template <class T> concept nested_or = requires { requires Yes<T> || G<T>::n > 0
 template <class T> concept local_or = requires(T t) { requires Yes<decltype(t)> || G<T>::n > 0; };
 // Evaluated: rows, and nothing skipped.
 template <class T> concept nested_both = requires { requires Yes<T> && G<T>::n > 0; };
+// The skipped operand is not dependent: its names have rows in the pattern.
+template <class T> concept nested_fixed = requires { requires true || G<int>::n > 0; };
 static_assert(!direct_and<X> && direct_or<X>);
-static_assert(!nested_and<X> && nested_or<X> && local_or<X> && nested_both<X>);
+static_assert(!nested_and<X> && nested_or<X> && local_or<X> && nested_both<X> && nested_fixed<X>);
 
 template <class T> constexpr bool in_function() {
   return requires { requires Yes<T> || G<T>::n > 0; };

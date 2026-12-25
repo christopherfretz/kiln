@@ -1502,11 +1502,6 @@ impl Ast {
                             }
                         }
                     }
-                    // One left as its pattern (spec/sema-templates.md §8.5):
-                    // the arguments known already.
-                    if let Some(&l) = self.templates.expr_targs.get(e) {
-                        self.push_args(Some(l), w);
-                    }
                 }
                 None => w.out.extend([tag(k, 0) | UNIQUE, e.raw()]),
             },

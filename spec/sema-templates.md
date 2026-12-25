@@ -9191,43 +9191,34 @@ whose head the notes name. It evaluates:
     `begin` is then a failed substitution (unsatisfied), not an atom left
     naming the pattern's dependent `t` (WP-1716, a regression since 1.2.1;
     `expr.prim.req.nested/p1-local-parameter-{substitution-failure,default-argument}.cpp`).
-    A nested requirement is substituted operand by operand along its
-    normalization spine, left to right (`Substituter::nested_constraint`):
-    after a left operand that has type `bool` and is a constant
-    expression, the right operand of `&&` is substituted only when
-    the left one is satisfied, that of `||` only when it is not
-    ([temp.constr.op]/2, /3). A skipped operand instantiates nothing, is not
-    diagnosed (not `bool`, not a constant expression) and has no note; the
-    recording substitution key counts its names as skipped
+    When every argument is known, a nested requirement is substituted
+    operand by operand along its normalization spine, left to right
+    (`Substituter::nested_constraint`): after a left operand that has type
+    `bool` and is a constant expression, the right operand of `&&` is
+    substituted only when the left one is satisfied, that of `||` only when
+    it is not ([temp.constr.op]/2, /3). A skipped operand instantiates
+    nothing, is not diagnosed (not `bool`, not a constant expression) and
+    has no note; the recording substitution key counts its names as skipped
     (spec/ast.md §18.14.15), and where the names have their rows under a
-    specialization each has a miss (spec/ast.md §18.9.4). The packs it
-    names are met all the same (`Substituter::reach_packs`), because the
-    expansion around the requires-expression takes its length from them
-    ([temp.variadic]/7, `p1-skipped-operand-pack*.cpp`). Each operand is evaluated once: the value of
-    the requirement is that of the last operand evaluated, so an
-    instantiation the right operand causes cannot change the left one's
-    answer. Any other left operand decides nothing, and the whole
-    expression is substituted and checked. The operators inside one atom
-    (`requires bool(A<T> && B<T>)`, `!(A<T> && B<T>)`) skip nothing.
-    A nested requirement that names a kept parameter
-    (`Substituter::kept_names`: a template parameter that has no argument
-    yet or a dependent one, or a local whose type or value depends on one)
-    and a known one is not substituted in part: which operand is skipped is
-    known only with the final arguments, so the requires-expression is left
-    as its pattern there (`DeferredRequires`, below), also when it is the
-    last requirement. One that names kept parameters alone is rebuilt with
-    them, and waits only if that fails. The question is about the names, not about the template
-    around them: `requires C<T>` in a generic lambda of a function template
-    is decided once `T` is known. The declared parameter and return types of
-    a function are the exception (`Substituter::in_signature`): there a
-    member template of a class template is substituted in part, as clang
-    does, because the mangled name and the match of an explicit
-    specialization show the result. An operand to skip is then instantiated
-    all the same (`template <class U> static B<requires { requires no<T>()
-    && (sizeof(Bad<T>) > sizeof(U)); }> g(U);` in `M<T>`: `M<X>` is rejected
-    when `Bad<X>` is an error, by clang too; GCC accepts); one that does not
-    substitute waits. An alias template named there is not part of the
-    signature. WP-5771,
+    specialization each has a miss (spec/ast.md §18.9.4). Each operand is
+    evaluated once: the value of the requirement is that of the last operand
+    evaluated, so an instantiation the right operand causes cannot change
+    the left one's answer. Any other left operand decides nothing, and the
+    whole expression is substituted and checked. The operators inside one
+    atom (`requires bool(A<T> && B<T>)`, `!(A<T> && B<T>)`) skip nothing.
+    A partial substitution (`Substituter::keeps_params`: a kept level, a
+    dependent argument or one not deduced yet, or a place inside a generic
+    lambda or behind the head of a member template that the same
+    substitution rebuilds) substitutes the whole expression at once, as one
+    constraint: the mangled name, the profile and the match of an explicit
+    specialization show the result. An operand that the final arguments
+    would skip is then instantiated all the same, and one that still depends
+    on a parameter behind an operand that does not substitute is an internal
+    error (WP-6580, `expr.prim.req.nested/p1-partial-*.cpp`). The question
+    is about the substitution, not about the names in the requirement:
+    a name can hide the parameter it depends on. An expression that names
+    the pack of the expansion around it is substituted at once too, because
+    the expansion takes its length from it ([temp.variadic]/8). WP-5771,
     `expr.prim.req.nested/p1-skipped-operand*.cpp`,
     `expr.prim.req.nested/p1-left-operand-not-bool.cpp`,
     `written_refs/nested-requirement-skipped-operand{,-member}.cpp`.
@@ -9487,8 +9478,7 @@ requirement that already fails settles it `false`, and the result then
 drops parameters whose types still name a retained level so it is not
 substituted again.
 
-A nested requirement that names a kept parameter (§8.3) and the
-requirements AFTER the first dependent one are not substituted by
+The requirements AFTER the first dependent one are not substituted by
 the partial substitution ([expr.prim.req.general]/5: lexical order,
 stopping at the requirement that decides the result). In a generic
 lambda of `f<int>`, `requires { typename U::type; typename S<T>::type; }`
@@ -9499,19 +9489,11 @@ pattern, recorded in `ConceptState::deferred_requires`
 locals and context pairs). The final substitution substitutes the
 pattern once, with the saved levels whose retained levels, and the
 deeper ones (the lambda's own, one level shallower after the partial
-substitution), are its own, the dependent arguments of the saved levels
-(`D<X, V>` for a default template argument of `D`) substituted, and the saved locals mapped on through its
-own (a lambda parameter, a capture, a local of the lambda body). A
-retained level that substitution does not have stays, and the expression
-is left as its pattern again. The copy keeps what the parameters it names
-become (`expr_targs`, `Substituter::deferred_args`): they are part of its
-profile, so that `Al<X, V>` and `Al<int, V>` with such a requirement are two
-types, and the walks over names and packs read them instead of the
-pattern's requirements. They are also in its mangled name when one of them
-is known (spec/abi.md, WP-5771), unlike clang 22's and GCC's. A copy left in
-a function's own signature, or behind a requirement that was dependent, has
-no such list and stands for its pattern. A declaration image does not carry such a copy (it falls back).
-Under an expansion substituted element by element (a generic
+substitution), are its own, and the saved locals mapped on through its
+own (a lambda parameter, a capture, a local of the lambda body). When
+the levels do not line up (more retained levels than the final
+substitution has) the two substitutions run one after the other, as
+before. Under an expansion substituted element by element (a generic
 lambda in a fold, a pack-expanded base initializer or initializer
 list) each element defers by itself: `DeferredRequires::pack` holds the
 element's index and the expansion's length, the copy's unexpanded-pack
@@ -9519,14 +9501,9 @@ bit is cleared (its packs are that element's, so the expansion is
 complete), and the final substitution substitutes the enclosing packs
 the requirements name with that element ([temp.variadic]/7; WP-1599,
 `expr.prim.req.general/p5-generic-lambda-requirement-order-pack{,-reject}.cpp`,
-with `sizeof...` and a pack index `Ts...[0]`). When a nested requirement
-is left before anything of it is substituted, the packs the expression
-names are met first (`Substituter::reach_packs`), so the expansion around
-it has its length, or is rebuilt when one is of a retained level (§7.2):
-the copy then keeps its unexpanded packs, and the final substitution
-expands them (WP-5771). A requirement behind a dependent one is not
-deferred when the expression names a pack of a partially substituted
-expansion kept unexpanded. clang 19/22 substitute the later requirements early
+with `sizeof...` and a pack index `Ts...[0]`). Not deferred when the
+expression names a pack of a partially substituted expansion kept
+unexpanded (§7.2). clang 19/22 substitute the later requirements early
 and reject; GCC 16.1 agrees with the text (and rejects these lambdas in
 a pack expansion). Tests:
 `expr.prim.req.general/p5-generic-lambda-requirement-order{,-reject}.cpp`.

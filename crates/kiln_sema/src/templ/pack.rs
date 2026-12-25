@@ -23,9 +23,8 @@ use kiln_diag::DiagId;
 use kiln_source::Loc;
 
 use crate::Sema;
-use crate::templ::args::LevelMode;
 use crate::templ::pack_empty::{PackPattern, PackPrecheck};
-use crate::templ::subst::{DeclOrPack, SubstFail, SubstResult, Substituter};
+use crate::templ::subst::{SubstFail, SubstResult, Substituter};
 
 /// The state of the innermost expansion in progress.
 #[derive(Clone, Debug, Default)]
@@ -1655,17 +1654,6 @@ impl Sema<'_, '_> {
             // The local parameters' types, then the requirements
             // ([temp.variadic]/5; clang's `TraverseRequiresExpr`).
             ExprKind::RequiresExpr => {
-                if let Some(l) = self.deferred_requires_args(e) {
-                    for &a in self.ast.types.args(l) {
-                        match a.view() {
-                            ArgView::Type(x) => self.type_packs(x, out, depth + 1),
-                            ArgView::Expr { expr, .. } => self.expr_packs(expr, out, depth + 1),
-                            _ => {}
-                        }
-                    }
-                    out.extend(self.deferred_requires_packs(e).iter().map(|&(d, _)| d));
-                    return;
-                }
                 let Some(rq) = self.ast.requires_of(e) else { return };
                 for p in self.ast.lists.iter::<DeclId>(rq.params) {
                     if let Some(t) = self.ast.decls.get(p).ty() {
@@ -1696,32 +1684,6 @@ impl Sema<'_, '_> {
             // A written type the node keeps as its own (`Ts()`).
             self.type_packs(n.ty(), out, depth + 1);
         }
-    }
-
-    /// The packs requires-expression `e`, left as its pattern
-    /// ([`crate::templ::concepts::DeferredRequires`]), still names: a parameter
-    /// pack of a retained level, with its new depth, or a local pack.
-    pub(crate) fn deferred_requires_packs(&self, e: ExprId) -> Vec<(DeclId, Option<u16>)> {
-        let Some(q) = self.inst.concepts.deferred_requires.get(&e) else { return Vec::new() };
-        if q.pack.is_some() {
-            return Vec::new();
-        }
-        let mut packs = Vec::new();
-        self.expr_packs(q.pattern, &mut packs, 0);
-        packs
-            .into_iter()
-            .filter_map(|d| {
-                if let Some(i) = self.ast.template_parm(d) {
-                    let kept = q.levels.level(i.depth).is_none_or(|l| l.mode == LevelMode::Retain);
-                    return kept.then(|| (d, Some(q.levels.retained_depth(i.depth))));
-                }
-                match q.locals.iter().find(|&&(k, _)| k == d) {
-                    Some(&(_, DeclOrPack::Decl(m))) => Some((m, None)),
-                    Some(&(_, DeclOrPack::Pack(_))) => None,
-                    None => Some((d, None)),
-                }
-            })
-            .collect()
     }
 
     /// The packs type `q` names outside expansions, in order.

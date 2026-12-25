@@ -748,18 +748,6 @@ impl Sema<'_, '_> {
                 _ => {}
             },
             ExprKind::RequiresExpr => {
-                if let Some(l) = self.deferred_requires_args(e) {
-                    for (decl, depth) in self.deferred_requires_packs(e) {
-                        col.hits.push(match (depth, self.ast.template_parm(decl)) {
-                            (Some(depth), Some(i)) => {
-                                let index = i.index;
-                                PackHit::TemplateParm { depth, index, decl: Some(decl), loc }
-                            }
-                            _ => PackHit::LocalPack { decl, loc },
-                        });
-                    }
-                    return self.collect_arg_list_packs(l, loc, col, d);
-                }
                 let Some(rq) = self.ast.requires_of(e) else { return };
                 for p in self.ast.lists.iter::<DeclId>(rq.params) {
                     if let Some(t) = self.ast.decls.get(p).ty() {
@@ -1280,9 +1268,6 @@ impl Substituter<'_, '_, '_> {
                 }
             }
             ExprKind::RequiresExpr => {
-                if let Some(l) = self.sema.deferred_requires_args(e) {
-                    return self.written_expr_scope(e, loc, |s| s.mark_empty_args(l, loc, d));
-                }
                 let Some(rq) = self.sema.ast.requires_of(e).copied() else { return };
                 let params: Vec<(QualType, Loc)> = self
                     .sema

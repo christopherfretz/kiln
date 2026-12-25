@@ -21,7 +21,7 @@
 //! using-declaration), and a parameter index past 64.
 
 use kiln_ast::attr::AttrKind;
-use kiln_ast::decl::{DeclFlags, DeclKind};
+use kiln_ast::decl::DeclKind;
 use kiln_ast::expr::{ExprDeps, ExprKind, OffsetofComponent, TypeidOperand};
 
 use kiln_ast::names::{DeclName, DeclNameView};
@@ -38,7 +38,6 @@ use kiln_ast::{
 };
 
 use crate::Sema;
-use crate::templ::subst::DeclOrPack;
 
 /// Deeper than this, the walk gives up (`None`).
 const MAX_DEPTH: u32 = 256;
@@ -49,37 +48,14 @@ const MAX_DEPTH: u32 = 256;
 struct Used {
     level: Option<u32>,
     mask: u64,
-    /// [`Sema::names_in_expr`]: the names of every depth instead.
-    names: Option<Names>,
     /// The lambdas walked (each once: its closure type may recur).
     lambdas: Vec<LambdaId>,
     /// The local classes and enumerations whose declarations were walked.
     locals: Vec<DeclId>,
 }
 
-/// What an expression names that a substitution may keep.
-#[derive(Default)]
-pub(crate) struct Names {
-    /// The template parameters, by depth and index, without those of a
-    /// lambda in the expression.
-    pub(crate) params: Vec<(u16, u16)>,
-    /// The local variables, parameters, classes and enumerations.
-    pub(crate) locals: Vec<DeclId>,
-    /// The depth of the parameters of the lambda being walked.
-    own: Option<u32>,
-}
-
 impl Used {
     fn mark(&mut self, depth: u32, index: u32) -> Option<()> {
-        if let Some(n) = &mut self.names {
-            if n.own.is_none_or(|own| depth < own)
-                && let (Ok(depth), Ok(index)) = (u16::try_from(depth), u16::try_from(index))
-                && !n.params.contains(&(depth, index))
-            {
-                n.params.push((depth, index));
-            }
-            return Some(());
-        }
         if depth == self.level? {
             if index >= 64 {
                 return None;
@@ -110,34 +86,6 @@ impl Sema<'_, '_> {
         self.used_in_arg(a, &mut u, 0).map(|()| u.mask)
     }
 
-    /// Whether local `d` still depends on a template parameter, by its type,
-    /// its value or, for a class or an enumeration, its context.
-    pub(crate) fn local_depends(&mut self, d: DeclId) -> bool {
-        let ast = &self.ast;
-        let n = ast.decls.get(d);
-        n.ty().is_some_and(|t| ast.types.qflags(t).intersects(TypeFlags::DEPENDENT))
-            || (n.has(DeclFlags::DEPENDENT_CTX)
-                && !matches!(n.kind(), DeclKind::Var | DeclKind::ParmVar))
-            || self.ast.builder().decl_deps(d).contains(ExprDeps::VALUE)
-    }
-
-    /// The arguments requires-expression `e` was left as its pattern with
-    /// ([`super::DeferredRequires`]); `None` for any other. Its requirements
-    /// name the parameters of the pattern, not of the template around `e`.
-    pub(crate) fn deferred_requires_args(&self, e: ExprId) -> Option<ArgListId> {
-        let deferred = &self.inst.concepts.deferred_requires;
-        if deferred.contains_key(&e) { self.ast.templates.expr_targs.get(e).copied() } else { None }
-    }
-
-    /// The template parameters and locals dependent expression `e` names;
-    /// what the walk cannot see is left out.
-    pub(crate) fn names_in_expr(&self, e: ExprId) -> Names {
-        let names = Some(Names::default());
-        let mut u = Used { level: Some(u32::MAX), names, ..Used::default() };
-        let _ = self.used_in_expr(e, &mut u, 0);
-        u.names.unwrap_or_default()
-    }
-
     /// Whether substituting a function body can need dependent lookup.
     /// Unhandled nodes also leave the caller without a completeness proof.
     pub(crate) fn body_may_need_dependent_lookup(&self, body: StmtId) -> bool {
@@ -150,15 +98,10 @@ impl Sema<'_, '_> {
     }
 
     fn used_decl(&self, d: DeclId, u: &mut Used) -> Option<()> {
-        if let Some(i) = self.ast.template_parm(d) {
-            return u.mark(u32::from(i.depth), u32::from(i.index));
+        match self.ast.template_parm(d) {
+            Some(i) => u.mark(u32::from(i.depth), u32::from(i.index)),
+            None => Some(()),
         }
-        if let Some(n) = &mut u.names
-            && self.ast.is_function_local(d)
-        {
-            n.locals.push(d);
-        }
-        Some(())
     }
 
     #[allow(clippy::too_many_lines)]
@@ -377,23 +320,6 @@ impl Sema<'_, '_> {
                 self.used_in_args(ArgListId::from_raw(n.b())?, u, d)?;
             }
             ExprKind::RequiresExpr => {
-                if let Some(l) = self.deferred_requires_args(e) {
-                    self.used_in_args(l, u, d)?;
-                    if let Some(n) = &mut u.names
-                        && let Some(q) = self.inst.concepts.deferred_requires.get(&e)
-                    {
-                        for x in self.names_in_expr(q.pattern).locals {
-                            match q.locals.iter().find(|&&(k, _)| k == x) {
-                                Some(&(_, DeclOrPack::Decl(m))) => n.locals.push(m),
-                                Some(&(_, DeclOrPack::Pack(l))) => {
-                                    n.locals.extend(self.ast.lists.iter::<DeclId>(l));
-                                }
-                                None => n.locals.push(x),
-                            }
-                        }
-                    }
-                    return Some(());
-                }
                 let rq = self.ast.requires_of(e)?;
                 for p in self.ast.lists.iter::<DeclId>(rq.params) {
                     if let Some(t) = self.ast.decls.get(p).ty() {
@@ -407,19 +333,8 @@ impl Sema<'_, '_> {
                         }
                         Requirement::Compound { expr, constraint, .. } => {
                             self.used_in_expr(expr, u, d)?;
-                            // The first argument of a return-type-requirement
-                            // is an invented parameter, which no substitution
-                            // keeps.
                             if let Some(c) = constraint {
-                                if u.names.is_some()
-                                    && let Some(l) = ArgListId::from_raw(ex.get(c).b())
-                                {
-                                    for &a in self.ast.types.args(l).iter().skip(1) {
-                                        self.used_in_arg(a, u, d)?;
-                                    }
-                                } else {
-                                    self.used_in_expr(c, u, d)?;
-                                }
+                                self.used_in_expr(c, u, d)?;
                             }
                         }
                         Requirement::Type(t, _) => self.used_in_type(t, u, d)?,
@@ -739,13 +654,7 @@ impl Sema<'_, '_> {
             DeclKind::CXXRecord
             | DeclKind::ClassTemplateSpecialization
             | DeclKind::ClassTemplatePartialSpecialization => self.used_in_tag(ctx, u, depth + 1),
-            _ => match &mut u.names {
-                Some(n) => {
-                    n.locals.push(r);
-                    Some(())
-                }
-                None => None,
-            },
+            _ => None,
         }
     }
 
@@ -761,23 +670,6 @@ impl Sema<'_, '_> {
             return Some(());
         }
         u.lambdas.push(l);
-        let own = u.names.as_ref().and_then(|n| n.own);
-        if let Some(n) = &mut u.names
-            && let Some(t) =
-                self.ast.exprs.lambdas.get(l).call_op.and_then(|op| self.ast.described_template(op))
-        {
-            let depth = u32::from(self.template_param_depth(t));
-            n.own = Some(own.map_or(depth, |o| o.min(depth)));
-        }
-        let r = self.used_in_lambda_parts(l, u, depth);
-        if let Some(n) = &mut u.names {
-            n.own = own;
-        }
-        r
-    }
-
-    /// [`Self::used_in_lambda`]'s walk.
-    fn used_in_lambda_parts(&self, l: LambdaId, u: &mut Used, depth: u32) -> Option<()> {
         let d = depth + 1;
         let data = self.ast.exprs.lambdas.get(l);
         if let Some(inits) = data.inits {

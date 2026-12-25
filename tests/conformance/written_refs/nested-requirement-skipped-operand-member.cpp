@@ -24,9 +24,3 @@ template <class T> constexpr bool body() {
   return requires { requires Yes<T> || K<T>::n > 0; };
 }
 static_assert(body<X>());
-
-// Left as its pattern while `M2<X>` is instantiated, decided with `int`.
-template <class T> struct M2 {
-  template <class U> using A = B<requires { requires Yes<T> || (sizeof(typename K<U>::type) > 0); }>;
-};
-M2<X>::A<int> a;

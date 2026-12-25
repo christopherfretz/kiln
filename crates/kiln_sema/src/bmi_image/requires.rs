@@ -119,9 +119,6 @@ impl Writer<'_, '_, '_> {
         if n.deps().is_none() || s.inst.concepts.expr_sat.contains_key(&e) {
             return Err("a checked requires-expression");
         }
-        if s.inst.concepts.deferred_requires.contains_key(&e) {
-            return Err("a requires-expression left as its pattern");
-        }
         let rq = s.ast.requires_of(e).ok_or("a malformed requires-expression")?;
         if s.requires_access_pending(rq.body) {
             return Err("a requires-expression with a pending access check");

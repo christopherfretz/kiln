@@ -44,17 +44,7 @@ spec-miss  24:48 spec=body<X>@23:35 frame=instantiation
 24:48-24:49  operator  '>' -> (dependent) in=body@23:35 search=operator>:unqualified+per-instantiation(member,adl) search=operator<=>:unqualified+per-instantiation(member,member-rev,adl) def=0+adl
 26:20-26:21  type  'X' -> X@8:8 in=static_assert@26:1 routes=ord(::->X@8:8)
 26:15-26:19  expr  'body' -> body<X>@23:35 found=body@23:35 in=static_assert@26:1 adl-ns= routes=ord(::->body@23:35)
-30:58-30:59  type  'T' -> T@29:17 in=M2::A@30:28
-30:54-30:57  concept  'Yes' -> Yes@11:28 in=M2::A@30:28 routes=ord(::->Yes@11:28)
-30:83-30:84  type  'U' -> U@30:19 in=M2::A@30:28
-30:81-30:82  nns  'K' -> K@10:27 in=M2::A@30:28 routes=ord(::->K@10:27)
-30:87-30:91  type  'type' -> (dependent) q=30:81 in=M2::A@30:28 dep-lookup=type-member
-30:32-30:33  template  'B' -> B@9:24 in=M2::A@30:28 routes=ord(::->B@9:24)
-32:4-32:5  type  'X' -> X@8:8 in=a@32:15 routes=ord(::->X@8:8)
-32:1-32:3  nns  'M2' -> M2@29:27 in=a@32:15 routes=ord(::->M2@29:27)
-32:8-32:9  template  'A' -> M2<X>::A@30:28 q=32:1 in=a@32:15
 token-less  11:46  builtin-conversion -> (builtin) in=Yes@11:28 how=builtin
 token-less  12:46  builtin-conversion -> (builtin) in=No@12:28 how=builtin
 token-less  15:77  builtin-conversion -> (builtin) in=M::Or@15:9 how=builtin
 token-less  19:79  builtin-conversion -> (builtin) in=M::Both@19:9 how=builtin
-token-less  30:95  builtin-conversion -> (builtin) in=M2::A@30:28 how=builtin
