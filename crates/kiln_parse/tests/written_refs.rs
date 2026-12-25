@@ -2574,6 +2574,7 @@ fn indirect_member_constraints_keep_their_missing_lookup_on_linked_keys() {
 }
 
 #[test]
+#[expect(clippy::too_many_lines, reason = "one program per kind of failed lookup")]
 fn rejected_substitutions_preserve_lookup_misses() {
     use kiln_source::Span;
 
@@ -37590,7 +37591,7 @@ enum Counted {
     GivenBack,
     /// As `GivenBack`, but the records of the classes that a piece of text
     /// reads (WP-5834) do not reach the key from there: the count stays.
-    StaysCounted,
+    Blind,
 }
 
 /// The worlds of a row: `W`'s `noexcept` over `sizeof(int)` or over
@@ -37618,7 +37619,7 @@ type ConversionRead = (
 /// names (WP-6409, spec/ast.md §18.14.11). Each counts one miss, next to
 /// what the test is about. The numbers are the numbers of these names.
 const CONVERSION_READS: &[ConversionRead] = {
-    use Counted::{GivenBack, Right, StaysCounted};
+    use Counted::{Blind, GivenBack, Right};
     &[
         // An inherited constructor: `IBc(int, int = 0)` makes it ambiguous.
         (
@@ -37771,7 +37772,7 @@ const CONVERSION_READS: &[ConversionRead] = {
         ("extent-var-init-reads", &["alias:CG13<int>"], BOTH, &["CQ13::m: X, SC"], GivenBack),
         ("extent-var-init-reads", &["alias:CG14<int>"], BOTH, &["CE14::v: X, SC"], GivenBack),
         // The constructor writes them, and no row names a constructor.
-        ("extent-var-init-reads", &["alias:CG16<int>"], BOTH, &["CX2(int): X, SC"], StaysCounted),
+        ("extent-var-init-reads", &["alias:CG16<int>"], BOTH, &["CX2(int): X, SC"], Blind),
         (
             "extent-var-init-chains",
             &[
@@ -37823,7 +37824,7 @@ const CONVERSION_READS: &[ConversionRead] = {
             &["alias:CP2<int>", "alias:CP21<int>", "alias:CP22<int>"],
             BOTH,
             &["the part: X, SC"],
-            StaysCounted,
+            Blind,
         ),
         // The target `Z14<T>` is dependent, so no row names `Z14<int>`:
         // `template <> struct Z14<int> { Z14(int) = delete; }`.

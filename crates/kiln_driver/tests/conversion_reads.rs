@@ -118,6 +118,7 @@ const CHAR_OR_INT: &str = "struct H$ { static char take(P$); static int take(...
 /// The places a conversion can stand in, each with the edits it is tried with.
 /// A default argument has none: it is instantiated outside the immediate
 /// context, so the failure is an error of the program and no overload changes.
+#[expect(clippy::too_many_lines, reason = "one flat table")]
 fn places() -> Vec<(&'static str, Check, Vec<Edit>)> {
     let no_ctor = || vec![FROM_INT[0]];
     vec![
@@ -337,12 +338,7 @@ fn declarations(check: Check, edit: Edit, after: bool, n: &str) -> String {
              template <class Q> char t$(Q &x, int, decltype({expr}) (*)() = nullptr);\n\
              template <class Q> int t$(Q &, long);\n"
         ),
-        Concept(helper) => format!(
-            "{class}{helper}\n\
-             template <class Q> requires C$<Q> char t$(Q &, int);\n\
-             template <class Q> int t$(Q &, long);\n"
-        ),
-        Between(helper) => format!(
+        Concept(helper) | Between(helper) => format!(
             "{class}{helper}\n\
              template <class Q> requires C$<Q> char t$(Q &, int);\n\
              template <class Q> int t$(Q &, long);\n"
