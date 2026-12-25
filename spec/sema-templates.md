@@ -5367,8 +5367,9 @@ here because the GCC cases reaching them are template tests:
   those of its arguments that this type names, also through a default
   argument (`Id<__typeof__(h.z)>` with `template <class U> using Id = U`)
   and through the alias template given for a template template parameter
-  (`Tt<Id, __typeof__(h.z)>` with `using Tt = F<U>`), and without the others (`Al<__typeof__(h.z)>` with `template <class>
-  using Al = int` is `int`):
+  (`Tt<Id, __typeof__(h.z)>` with `template <template <class> class F,
+  class U> using Tt = F<U>`), and without the others
+  (`Al<__typeof__(h.z)>` with `template <class> using Al = int` is `int`):
   - the type is written: a C-style, functional, `static_cast`,
     `const_cast`, `reinterpret_cast`, `dynamic_cast` or
     `__builtin_bit_cast` cast, `S{...}`, `S(...)`, `S()`, a compound
@@ -5436,6 +5437,11 @@ here because the GCC cases reaching them are template tests:
   argument and is written with a lambda; and, against clang 19
   only, an array bound in a parameter of a function type
   (`int (*k)(int[sizeof(h.z)])`), for which clang 22 agrees with kiln.
+  Apart from this rule, kiln keeps the type that `__typeof__(h.z)` and
+  `auto k = h.z` have in the primary template's `H` where an explicit
+  specialization of `H` declares `z` with another type (WP-6499). `N` is then
+  looked up for an object of the wrong type: `I()[a]->N::f()` with `typedef
+  __typeof__(h.z) I`, and a `_Generic` that selects by that type.
 
   In the member functions of `H`, of its nested classes and in their
   lambdas `H` is the current instantiation, and the data members in
