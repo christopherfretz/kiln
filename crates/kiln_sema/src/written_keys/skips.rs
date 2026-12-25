@@ -25,6 +25,7 @@ use kiln_source::{Loc, Span};
 
 use super::{KeyAccount, KeyScope, KeyScopeMark, ScopeEvent, is_qualifying_subst_row};
 use crate::Sema;
+use crate::templ::written::token_cmp;
 
 /// The skipped places of a committing key (what [`super::SkipCommit`]
 /// borrows).
@@ -60,11 +61,44 @@ impl Sema<'_, '_> {
     /// even without a dependent name of its own; otherwise only a part
     /// behind the place that failed.
     pub(crate) fn note_skipped_operand(&mut self, e: ExprId, reason: SkipReason, whole: bool) {
-        if self.key_scopes.scopes.is_empty() {
-            return;
-        }
         let Some(id) = self.written_key_scope() else { return };
         self.key_scopes.scopes[id.0 as usize].events.push(ScopeEvent::Skipped(e, reason, whole));
+    }
+
+    /// Notes that all of operand `e` of a nested requirement's pattern was
+    /// left out because the one before it decides ([temp.constr.op]/2, /3):
+    /// on the recording key scope, and, where the names of `e` have their rows
+    /// under a specialization (a member's declared type, a function body), as
+    /// a miss of each (spec/ast.md §18.9.4 "Misses").
+    pub(crate) fn note_undecided_operand(&mut self, e: ExprId) {
+        let keyed = self.written_key_scope().is_some();
+        if keyed {
+            self.note_skipped_operand(e, SkipReason::Unknown, true);
+        }
+        if !self.ast.written_refs.records_pattern_nodes() || !self.rows_go_to_a_specialization() {
+            return;
+        }
+        let range = self.whole_range(e);
+        let sm = self.diags.sm();
+        let filed = range.lo.is_file() && range.hi.is_file();
+        let within = |at: Loc| {
+            if filed && at.is_file() {
+                range.lo <= at && at < range.hi
+            } else {
+                !token_cmp(sm, at, range.lo).is_lt() && token_cmp(sm, at, range.hi).is_lt()
+            }
+        };
+        let names: Vec<Loc> = self
+            .ast
+            .written_refs
+            .iter()
+            .map(|(_, r)| r)
+            .filter(|r| r.flags & REF_DEPENDENT != 0 && within(r.range.lo))
+            .map(|r| r.range.lo)
+            .collect();
+        for at in names {
+            self.note_written_spec_miss(at, !keyed);
+        }
     }
 
     /// Notes on the recording key scope that requires-expression `e` failed

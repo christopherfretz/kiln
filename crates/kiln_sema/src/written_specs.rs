@@ -317,6 +317,12 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Whether a name substituted now has its row under a specialization,
+    /// not under a key.
+    pub(crate) fn rows_go_to_a_specialization(&self) -> bool {
+        matches!(self.written_spec_context(), Some(WrittenSpecContext::Rows(_, None)))
+    }
+
     fn written_spec_context(&self) -> Option<WrittenSpecContext> {
         if self.in_written_current_instantiation_rebuild() {
             return None;

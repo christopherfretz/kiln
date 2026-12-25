@@ -9,8 +9,7 @@ use kiln_ast::decl::ParamData;
 use kiln_ast::expr::{BinaryOp, ExprDeps, ExprKind, ValueCategory};
 use kiln_ast::ids::{ArgListId, RawId};
 use kiln_ast::templates::Requirement;
-use kiln_ast::types::{TemplateArg, TypeFlags};
-use kiln_ast::written_refs::SkipReason;
+use kiln_ast::types::{ArgView, TemplateArg, TypeFlags};
 use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_diag::{Diag, DiagId};
 use kiln_oven::{EvalContext, EvalKind};
@@ -19,10 +18,21 @@ use kiln_source::Loc;
 use super::DeferredRequires;
 use super::{SatRecord, Satisfaction};
 use crate::Sema;
+use crate::overload::address::PendingUsesGuard;
 use crate::templ::args::{ArgLookup, LevelMode};
-use crate::templ::pack::Expansion;
+use crate::templ::pack::{Expansion, PackName, PackState};
+use crate::templ::pack_empty::{PackCollector, PackHit};
 use crate::templ::stack::FrameKind;
 use crate::templ::subst::{DeclOrPack, SubstFail, SubstResult, Substituter};
+
+/// How many of the parameters a requirement names a substitution keeps
+/// ([`Substituter::kept_names`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kept {
+    None,
+    Some,
+    All,
+}
 
 /// A substituted operand of a nested requirement's constraint
 /// (`Substituter::nested_constraint`).
@@ -189,6 +199,45 @@ impl Substituter<'_, '_, '_> {
         (new_params, ok)
     }
 
+    /// Whether `r` is a nested requirement that names a kept parameter, and
+    /// whether it is left as it is without a substitution (`behind`: a
+    /// requirement before it was left dependent).
+    ///
+    /// One that names a known and a kept parameter is not substituted in part:
+    /// which of its operands `&&` and `||` skip is known only with the final
+    /// arguments (WP-5771). In a function's own signature it is, as clang
+    /// does: the mangled name and an explicit specialization show the result.
+    /// One that does not substitute there, or that names kept ones alone,
+    /// waits only if it does not substitute.
+    fn requirement_waits(&mut self, r: Requirement, behind: bool) -> (bool, bool) {
+        let Requirement::Nested(x) = r else { return (false, false) };
+        let names = self.kept_names(x);
+        (names != Kept::None, names == Kept::Some && !behind && !self.in_signature)
+    }
+
+    /// Where requirement `r` begins.
+    fn requirement_loc(&self, r: Requirement) -> Loc {
+        match r {
+            Requirement::Simple(x) | Requirement::Nested(x) => self.sema.begin_loc(x),
+            Requirement::Compound { expr, .. } => self.sema.begin_loc(expr),
+            Requirement::Type(_, loc) => loc,
+        }
+    }
+
+    /// Ends the walk of a requires-expression's requirements.
+    fn leave_requirements(
+        &mut self,
+        uses: PendingUsesGuard,
+        srcloc: Option<(DeclId, Option<DeclId>)>,
+        at: Loc,
+        rbrace: Loc,
+    ) {
+        self.sema.exit_unevaluated();
+        self.sema.restore_pending_uses_discarding(uses);
+        self.sema.srcloc.satisfying = srcloc;
+        self.finish_leading_expr(at, rbrace);
+    }
+
     /// Substitutes into requires-expression `e` and evaluates it.
     pub(crate) fn requires_expr(&mut self, e: ExprId, loc: Loc) -> SubstResult<ExprId> {
         if let Some(d) = self.sema.inst.concepts.deferred_requires.get(&e).cloned() {
@@ -227,16 +276,29 @@ impl Substituter<'_, '_, '_> {
             let n = items.len();
             for (i, &r) in items.iter().enumerate() {
                 let was = dependent;
-                if let Some(r) = self.requirement(rq.body, r, at, &mut recs, &mut dependent) {
+                let (kept, wait) = self.requirement_waits(r, was);
+                let substituted = (!wait)
+                    .then(|| self.requirement(rq.body, r, kept, at, &mut recs, &mut dependent));
+                if kept
+                    && !matches!(substituted, Some(Some(_)))
+                    && let Some(packs) = self.reach_packs(e)
+                {
+                    self.leave_requirements(saved_uses, srcloc, at, rbrace);
+                    packs?;
+                    // In a function's own signature the copy stands for its
+                    // pattern.
+                    let args = (!self.in_signature).then(|| self.deferred_args(e));
+                    return Ok(self.defer_requires(e, &rq, args, at, rbrace));
+                }
+                let substituted = substituted.unwrap_or_else(|| {
+                    self.requirement(rq.body, r, kept, at, &mut recs, &mut dependent)
+                });
+                if let Some(r) = substituted {
                     new_reqs.push(r);
                 } else {
                     ok = false;
                     left = i + 1 < n;
-                    from = Some(match r {
-                        Requirement::Simple(x) | Requirement::Nested(x) => self.sema.begin_loc(x),
-                        Requirement::Compound { expr, .. } => self.sema.begin_loc(expr),
-                        Requirement::Type(_, loc) => loc,
-                    });
+                    from = Some(self.requirement_loc(r));
                     break;
                 }
                 // The first requirement left dependent decides nothing
@@ -246,11 +308,8 @@ impl Substituter<'_, '_, '_> {
                 // generic lambda of `f<int>`: `S<int>` is not formed when
                 // `U::type` fails).
                 if !was && dependent && i + 1 < n && self.can_defer_requires(e) {
-                    self.sema.exit_unevaluated();
-                    self.sema.restore_pending_uses_discarding(saved_uses);
-                    self.sema.srcloc.satisfying = srcloc;
-                    self.finish_leading_expr(at, rbrace);
-                    return Ok(self.defer_requires(e, &rq, at, rbrace));
+                    self.leave_requirements(saved_uses, srcloc, at, rbrace);
+                    return Ok(self.defer_requires(e, &rq, None, at, rbrace));
                 }
             }
         }
@@ -268,10 +327,7 @@ impl Substituter<'_, '_, '_> {
                 _ => ok = false,
             }
         }
-        self.sema.exit_unevaluated();
-        self.sema.restore_pending_uses_discarding(saved_uses);
-        self.sema.srcloc.satisfying = srcloc;
-        self.finish_leading_expr(at, rbrace);
+        self.leave_requirements(saved_uses, srcloc, at, rbrace);
         if ok && (dependent || pending) {
             let x = self.sema.builder().requires_expr(
                 rq.body,
@@ -327,12 +383,72 @@ impl Substituter<'_, '_, '_> {
             || !self.sema.ast.exprs.get(e).deps().contains(ExprDeps::UNEXPANDED_PACK)
     }
 
+    /// Meets the packs that `e` names as substituting it would, when it is
+    /// skipped or left as its pattern before any of it is: the probe
+    /// of an expansion finds its length, and an element that also names a
+    /// pack of a retained level fails, so that the expansion is rebuilt
+    /// (§7.2). `None` when a pack is in a place the walk does not see (a
+    /// lambda): `e` is then substituted as it is.
+    fn reach_packs(&mut self, e: ExprId) -> Option<SubstResult<()>> {
+        if !self.sema.ast.exprs.get(e).deps().contains(ExprDeps::UNEXPANDED_PACK) {
+            return Some(Ok(()));
+        }
+        let mut col = PackCollector::default();
+        self.sema.collect_expr_packs(e, &mut col, 0);
+        if col.unknown {
+            return None;
+        }
+        let mut retained = false;
+        for hit in col.hits {
+            let (n, name, loc) = match hit {
+                PackHit::TemplateParm { depth, index, decl, loc } => {
+                    let ArgLookup::Arg(a) = self.lookup(depth, index) else {
+                        retained = true;
+                        continue;
+                    };
+                    let ArgView::Pack(l) = a.view() else { return None };
+                    (self.sema.ast.types.args(l).len(), self.parm_pack_name(decl), loc)
+                }
+                PackHit::LocalPack { decl, loc } => {
+                    self.maybe_seed_enclosing_locals(decl);
+                    let Some(&DeclOrPack::Pack(l)) = self.locals.get(&decl) else {
+                        retained = true;
+                        continue;
+                    };
+                    let name = PackName { name: self.sema.decl_name(decl), ..PackName::default() };
+                    (self.sema.ast.lists.len(l), name, loc)
+                }
+                PackHit::KeptOuter { len, name, loc } => (len as usize, name, loc),
+            };
+            let met = if self.pack.keep {
+                self.sweep_kept(n, |_| name, loc)
+            } else {
+                self.pack_reached(u32::try_from(n).unwrap_or(u32::MAX), |_| name, loc).map(|_| ())
+            };
+            if met.is_err() {
+                return Some(met);
+            }
+        }
+        if retained && self.pack_index.is_some() {
+            self.pack.partial = true;
+            return Some(Err(SubstFail));
+        }
+        // Without an element the copy keeps the packs that stay.
+        if retained && self.pack.sweep {
+            return None;
+        }
+        Some(Ok(()))
+    }
+
     /// A copy of pattern `e` (requirements `rq`), value-dependent, recorded
-    /// with this substitution's levels, locals and context pairs.
+    /// with this substitution's levels, locals and context pairs. `args`:
+    /// what the parameters `e` names become, for the profile and the name of
+    /// the copy ([`Self::deferred_args`]).
     fn defer_requires(
         &mut self,
         e: ExprId,
         rq: &kiln_ast::templates::RequiresData,
+        args: Option<ArgListId>,
         at: Loc,
         rbrace: Loc,
     ) -> ExprId {
@@ -341,10 +457,17 @@ impl Substituter<'_, '_, '_> {
         let x =
             self.sema.builder().requires_expr(rq.body, &params, &items, QualType::BOOL, at, rbrace);
         self.sema.ast.exprs.mark_value_dependent(x);
-        if self.pack_index.is_some() {
+        if self.pack_index.is_some() || self.pack.sweep {
             // The packs its requirements name are this element's
-            // ([`DeferredRequires::pack`]): the expansion is complete.
+            // ([`DeferredRequires::pack`]): the expansion is complete. The
+            // length sweep has met them ([`Self::reach_packs`]).
             self.sema.ast.exprs.clear_unexpanded_pack(x);
+        }
+        if let Some(args) = args {
+            if self.sema.ast.types.arg_list_flags(args).intersects(TypeFlags::UNEXPANDED_PACK) {
+                self.sema.ast.exprs.mark_unexpanded_pack(x);
+            }
+            let _ = self.sema.ast.templates.expr_targs.insert(x, args);
         }
         self.seed_all_enclosing_locals();
         let mut locals: Vec<(DeclId, DeclOrPack)> =
@@ -361,37 +484,60 @@ impl Substituter<'_, '_, '_> {
         x
     }
 
+    /// What the template parameters requires-expression `e` names become, in
+    /// the order of their depths and indices: the copy of `e` left as its
+    /// pattern keeps them as its `expr_targs`, so that the copies of `Al<X, V>`
+    /// and `Al<int, V>` are two expressions, and that a walk sees the
+    /// parameters and packs of the template around the copy. A parameter that
+    /// stays is a type parameter at its new depth, whatever its kind.
+    fn deferred_args(&mut self, e: ExprId) -> ArgListId {
+        let mut params = self.sema.names_in_expr(e).params;
+        params.sort_unstable();
+        let mut out = Vec::with_capacity(params.len());
+        for (depth, index) in params {
+            match self.lookup(depth, index) {
+                ArgLookup::Arg(a) => {
+                    if let ArgView::Pack(l) = a.view()
+                        && let Some(i) = self.pack_index
+                        && let Some(&a) = self.sema.ast.types.args(l).get(i as usize)
+                    {
+                        out.push(a);
+                    }
+                    out.push(a);
+                }
+                ArgLookup::Retain(d) => {
+                    let (d, i) = (u32::from(d), u32::from(index));
+                    let t = self.sema.ast.types.canon_template_type_parm(d, i, false);
+                    out.push(TemplateArg::ty(t.into()));
+                }
+                ArgLookup::Missing => {}
+            }
+        }
+        self.sema.ast.types.arg_list(&out)
+    }
+
     /// The final substitution of a requires-expression left as its pattern
     /// by a partial one ([`DeferredRequires`]): the pattern with the saved
-    /// levels, their retained levels and the deeper ones this
-    /// substitution's, the saved locals mapped on through this
-    /// substitution's. When the levels do not line up (more retained
-    /// levels than this substitution has), the two substitutions run one
-    /// after the other, as without the deferral.
+    /// levels (their arguments substituted when dependent), their retained
+    /// levels and the deeper ones this substitution's, the saved locals mapped on through this
+    /// substitution's. A retained level this substitution does not have
+    /// stays, and the expression is left as its pattern again.
     fn deferred_requires_expr(&mut self, d: &DeferredRequires, loc: Loc) -> SubstResult<ExprId> {
-        let retained = d.levels.levels.iter().filter(|l| l.mode == LevelMode::Retain).count();
         let pairs: Vec<(DeclId, DeclId)> = d.pairs.iter().chain(&self.pairs).copied().collect();
-        if retained > self.args.levels.len() {
-            let mid = {
-                let mut s = Substituter::new(&mut *self.sema, &d.levels);
-                s.locals = d.locals.iter().copied().collect();
-                s.pairs.clone_from(&pairs);
-                s.entity = self.entity;
-                s.set_deferred_pack(d.pack);
-                s.requires_expr(d.pattern, loc)?
-            };
-            return self.expr(mid);
-        }
         // The levels deeper than the saved ones (a generic lambda's own,
         // one level shallower once the enclosing levels are substituted)
         // follow them.
         let mut levels = d.levels.clone();
         let mut now = self.args.levels.iter();
         for l in &mut levels.levels {
-            if l.mode == LevelMode::Retain
-                && let Some(&n) = now.next()
-            {
-                *l = n;
+            if l.mode == LevelMode::Retain {
+                if let Some(&n) = now.next() {
+                    *l = n;
+                }
+            } else {
+                // The arguments of a template named with a dependent
+                // argument (`D<X, V>` for a default argument of `D`).
+                l.args = self.args(l.args, loc)?;
             }
         }
         levels.levels.extend(now.copied());
@@ -422,6 +568,9 @@ impl Substituter<'_, '_, '_> {
         let lambda_bodies = self.lambda_bodies;
         let enclosing_fns = self.enclosing_fns.clone();
         let enclosing_locals_seeded = self.enclosing_locals_seeded;
+        let pack_index = self.pack_index;
+        let pack =
+            if d.pack.is_none() { std::mem::take(&mut self.pack) } else { PackState::default() };
         let mut s = Substituter::new(&mut *self.sema, &levels);
         s.locals = locals;
         s.pairs.clone_from(&pairs);
@@ -430,8 +579,17 @@ impl Substituter<'_, '_, '_> {
         s.lambda_bodies = lambda_bodies;
         s.enclosing_fns = enclosing_fns;
         s.enclosing_locals_seeded = enclosing_locals_seeded;
-        s.set_deferred_pack(d.pack);
-        s.requires_expr(d.pattern, loc)
+        if d.pack.is_some() {
+            s.set_deferred_pack(d.pack);
+            return s.requires_expr(d.pattern, loc);
+        }
+        // The expansion around it, if any, goes on in the pattern.
+        s.pack_index = pack_index;
+        s.pack = pack;
+        let r = s.requires_expr(d.pattern, loc);
+        let pack = std::mem::take(&mut s.pack);
+        self.pack = pack;
+        r
     }
 
     /// Checks nested requirement `e` of `body` with all substituted locals
@@ -447,7 +605,7 @@ impl Substituter<'_, '_, '_> {
     fn set_deferred_pack(&mut self, pack: Option<(u32, u32)>) {
         if let Some((i, len)) = pack {
             self.pack_index = Some(i);
-            self.pack.expanding = (len > 0).then(|| (len, crate::templ::pack::PackName::outer()));
+            self.pack.expanding = (len > 0).then(|| (len, PackName::outer()));
         }
     }
 
@@ -487,16 +645,27 @@ impl Substituter<'_, '_, '_> {
     /// Checks requirement `r` ([expr.prim.req.simple] to
     /// [expr.prim.req.nested]); a failure appends its note and gives
     /// `None`. A requirement whose substitution is still dependent sets
-    /// `dependent` and is returned unchecked.
+    /// `dependent` and is returned unchecked. `kept`: a nested requirement
+    /// names a parameter that stays ([`Self::kept_names`]).
     fn requirement(
         &mut self,
         body: DeclId,
         r: Requirement,
+        kept: bool,
         at: Loc,
         recs: &mut Vec<SatRecord>,
         dependent: &mut bool,
     ) -> Option<Requirement> {
-        let deps = self.unchecked_deps();
+        // With every level substituted by concrete arguments, a result
+        // that is only instantiation-dependent names a local of a context
+        // that stays a template (an init-capture of a generic lambda,
+        // P2036): it is checked now, as clang checks the call operator's
+        // specialization.
+        let deps = if self.sema.levels_dependent(self.args) {
+            ExprDeps::TYPE_VALUE_INST.with(ExprDeps::UNEXPANDED_PACK)
+        } else {
+            ExprDeps::TYPE.with(ExprDeps::VALUE).with(ExprDeps::UNEXPANDED_PACK)
+        };
         let dep_expr = |s: &Self, x: ExprId| s.sema.ast.exprs.get(x).deps().intersects(deps);
         match r {
             Requirement::Simple(e) => {
@@ -544,7 +713,12 @@ impl Substituter<'_, '_, '_> {
             }
             Requirement::Nested(e) => {
                 let loc = self.sema.begin_loc(e);
-                let Some(Spine { x, decider, truth }) = self.nested_constraint(body, e, loc) else {
+                let spine = if kept {
+                    Some(Spine::new(self.req_subst_constraint(body, e, loc)?))
+                } else {
+                    self.nested_constraint(body, e, loc)
+                };
+                let Some(Spine { x, decider, truth }) = spine else {
                     // A substitution failure in a nested requirement's
                     // constraint makes it unsatisfied, unless its atoms
                     // checked one by one are satisfied (an argument no
@@ -598,42 +772,25 @@ impl Substituter<'_, '_, '_> {
         }
     }
 
-    /// The dependence that leaves a requirement unchecked.
-    fn unchecked_deps(&self) -> ExprDeps {
-        // With every level substituted by concrete arguments, a result
-        // that is only instantiation-dependent names a local of a context
-        // that stays a template (an init-capture of a generic lambda,
-        // P2036): it is checked now, as clang checks the call operator's
-        // specialization.
-        if self.sema.levels_dependent(self.args) {
-            ExprDeps::TYPE_VALUE_INST.with(ExprDeps::UNEXPANDED_PACK)
-        } else {
-            ExprDeps::TYPE.with(ExprDeps::VALUE).with(ExprDeps::UNEXPANDED_PACK)
-        }
-    }
-
     /// Substitutes the constraint-expression `e` of a nested requirement
     /// operand by operand along its normalization spine
     /// ([temp.constr.normal]/1), left to right: the right operand of a `&&`
     /// whose left operand is not satisfied, or of a `||` whose left operand
     /// is, is not substituted ([temp.constr.op]/2, /3), and the left operand
-    /// stands for the whole. A left operand that is dependent, not of type
-    /// `bool` or not a constant expression decides nothing: the caller sees
-    /// the whole expression and reports it. `None` when an operand does not
-    /// substitute. `loc`: where `e` begins.
+    /// stands for the whole. A left operand that is not of type `bool` or not
+    /// a constant expression decides nothing: the caller sees the whole
+    /// expression and reports it. `None` when an operand does not substitute.
+    /// `loc`: where `e` begins.
     fn nested_constraint(&mut self, body: DeclId, e: ExprId, loc: Loc) -> Option<Spine> {
-        if !self.needs_rebuild(e) {
-            return self.req_subst_constraint(body, e, loc).map(Spine::new);
-        }
         let n = *self.sema.ast.exprs.get(e);
         match n.kind() {
+            // The recursion is as deep as the operands are nested.
             ExprKind::ParenExpr => {
                 self.check_stack(|_| n.loc()).ok()?;
                 let o = self.sema.ast.exprs.operand(e);
                 let o = self.nested_constraint(body, o, loc)?;
                 let end = self.sema.ast.exprs.end_loc(e).unwrap_or(n.loc());
                 let x = self.sema.act_on_paren(o.x, n.loc(), end);
-                self.inherit_written_extent(e, x);
                 Some(Spine { x, ..o })
             }
             ExprKind::BinaryOperator
@@ -645,92 +802,98 @@ impl Substituter<'_, '_, '_> {
                 let l = self.nested_constraint(body, l, loc)?;
                 let truth = self.spine_truth(&l, loc);
                 if truth == Some(op == BinaryOp::LOr) {
-                    self.sema.note_skipped_operand(r, SkipReason::Unknown, true);
-                    return Some(Spine { truth, ..l });
+                    // The skipped operand can name the pack of the expansion
+                    // around it: its length counts all the same (substituted
+                    // after all when the walk does not see its packs).
+                    let packs =
+                        if self.sema.ast.exprs.get(r).deps().contains(ExprDeps::UNEXPANDED_PACK) {
+                            self.sfinae(body, loc, |s| s.reach_packs(r))
+                        } else {
+                            Some((Some(Ok(())), Ok(())))
+                        };
+                    match packs {
+                        Some((Some(Ok(())), Ok(()))) => {
+                            self.sema.note_undecided_operand(r);
+                            return Some(Spine { truth, ..l });
+                        }
+                        Some((None, Ok(()))) => {}
+                        _ => return None,
+                    }
                 }
                 let r = self.nested_constraint(body, r, loc)?;
                 let x = self.sfinae(body, loc, |s| {
                     let x = s.sema.act_on_constraint_binary(op, l.x, r.x, n.loc());
-                    s.inherit_written_extent(e, x);
                     (!s.sema.is_err_expr(x)).then_some(x)
                 });
                 let Some((Some(x), Ok(()))) = x else { return None };
-                // The left operand is evaluated: the right one decides.
-                Some(if truth.is_some() { Spine { x, ..r } } else { Spine::new(x) })
+                Some(match truth {
+                    None => Spine::new(x),
+                    Some(t) if t == (op == BinaryOp::LOr) => Spine { x, truth, ..l },
+                    // The left operand is evaluated: the right one decides.
+                    Some(_) => Spine { x, ..r },
+                })
             }
             _ => self.req_subst_constraint(body, e, loc).map(Spine::new),
         }
     }
 
     /// Whether the substituted operand `s` of a nested requirement's
-    /// constraint is satisfied; `None` when that is not known (dependent) or
-    /// is an error the check of the whole constraint reports.
+    /// constraint is satisfied; `None` when it is an error, which the check of
+    /// the whole constraint reports. A value found already is not evaluated
+    /// again: a second one could differ.
     fn spine_truth(&mut self, s: &Spine, loc: Loc) -> Option<bool> {
         if s.truth.is_some() {
             return s.truth;
         }
-        let x = s.decider;
-        let ty = self.sema.ast.exprs.get(x).ty();
-        if self.sema.has_errors_in(x)
-            || self.sema.expr_is_value_dependent(x)
-            || self.sema.ast.exprs.get(x).deps().intersects(self.unchecked_deps())
-            || self.sema.ast.types.canonical(ty).without_quals() != QualType::BOOL
-            || (!self.value_is_settled(x) && self.keeps_params())
-        {
+        let ty = self.sema.ast.exprs.get(s.decider).ty();
+        if self.sema.ast.types.canonical(ty).without_quals() != QualType::BOOL {
             return None;
         }
-        let c = crate::conv::contextually_convert_to_bool(self.sema, x).ok()?;
+        let c = crate::conv::contextually_convert_to_bool(self.sema, s.decider).ok()?;
         let v = self.sema.eval_const(c, EvalContext::new(EvalKind::Constraint, loc)).ok()?;
         self.sema.const_truth(v)
     }
 
-    /// Whether the substitution is partial: a level is dependent, or it
-    /// rebuilds a template (a generic lambda, a member template) whose own
-    /// parameters it keeps.
-    fn keeps_params(&self) -> bool {
-        self.sema.levels_dependent(self.args)
-            || self.locals.keys().any(|&p| {
-                self.sema
-                    .ast
-                    .template_parm(p)
-                    .is_some_and(|i| matches!(self.lookup(i.depth, i.index), ArgLookup::Retain(_)))
-            })
-    }
-
-    /// Whether evaluating the substituted `e` instantiates nothing: it is made
-    /// of literals, operators and expressions decided when they were
-    /// substituted. Under a partial substitution nothing else is evaluated:
-    /// the body of a generic lambda that is never called needs no value.
-    fn value_is_settled(&self, e: ExprId) -> bool {
-        let ast = &self.sema.ast;
-        let mut stack = vec![e];
-        while let Some(e) = stack.pop() {
-            match ast.exprs.get(e).kind() {
-                ExprKind::IntegerLiteral
-                | ExprKind::CharacterLiteral
-                | ExprKind::CXXBoolLiteralExpr
-                | ExprKind::UnaryExprOrTypeTraitExpr
-                | ExprKind::TypeTraitExpr
-                | ExprKind::SizeOfPackExpr
-                | ExprKind::CXXNoexceptExpr
-                | ExprKind::RequiresExpr
-                | ExprKind::ConceptSpecializationExpr => {}
-                ExprKind::ParenExpr
-                | ExprKind::UnaryOperator
-                | ExprKind::BinaryOperator
-                | ExprKind::ConditionalOperator
-                | ExprKind::ImplicitCastExpr
-                | ExprKind::CStyleCastExpr
-                | ExprKind::CXXFunctionalCastExpr
-                | ExprKind::CXXStaticCastExpr
-                | ExprKind::ConstantExpr
-                | ExprKind::SubstNonTypeTemplateParmExpr => {
-                    ast.exprs.children_into(e, &ast.lists, &mut stack);
-                }
-                _ => return false,
+    /// Which of the template parameters and locals `e` names this substitution
+    /// keeps: parameters of a generic lambda, a member template or a template
+    /// that names the pattern with a dependent argument, and locals whose type
+    /// or value depends on one. It asks about the names in `e`, not about the
+    /// template being rebuilt: `requires C<T>` in a generic lambda of a
+    /// function template is decided once `T` is known.
+    fn kept_names(&mut self, e: ExprId) -> Kept {
+        if !self.needs_rebuild(e) {
+            return Kept::None;
+        }
+        let names = self.sema.names_in_expr(e);
+        let dep = TypeFlags::DEPENDENT_INSTANTIATION | TypeFlags::INSTANTIATION_DEPENDENT;
+        let (mut kept, mut known) = (false, false);
+        for &(depth, index) in &names.params {
+            let stays = match self.lookup(depth, index) {
+                ArgLookup::Arg(a) => self.sema.ast.types.arg_flags(a).intersects(dep),
+                ArgLookup::Retain(_) => true,
+                ArgLookup::Missing => false,
+            };
+            (kept, known) = (kept || stays, known || !stays);
+        }
+        if !names.locals.is_empty() {
+            self.seed_all_enclosing_locals();
+        }
+        for d in &names.locals {
+            let to: Vec<DeclId> = match self.locals.get(d) {
+                Some(&DeclOrPack::Decl(m)) => vec![m],
+                Some(&DeclOrPack::Pack(l)) => self.sema.ast.lists.iter(l).collect(),
+                None => continue,
+            };
+            for m in to {
+                let stays = self.sema.local_depends(m);
+                (kept, known) = (kept || stays, known || !stays);
             }
         }
-        true
+        match (kept, known) {
+            (false, _) => Kept::None,
+            (true, false) => Kept::All,
+            (true, true) => Kept::Some,
+        }
     }
 
     /// Substitutes `e` in a SFINAE context.

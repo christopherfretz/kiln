@@ -93,6 +93,16 @@ template <class T, auto = [] {}> constexpr bool fresh() {
 }
 template <class T> concept once = requires { requires fresh<T>() && (sizeof(Inj<T>) > 0); };
 static_assert(once<X>);
+// The same in parentheses, and with a left operand that asks a declared
+// function whether it is constant yet.
+template <class T, int> concept once_parens = requires { requires (fresh<T>() && (sizeof(Inj<T>) > 0)); };
+static_assert(once_parens<X *, 0>);
+struct Flag {};
+constexpr int flag(Flag);
+template <class T> struct Define { friend constexpr int flag(Flag) { return 1; } };
+template <class T> constexpr bool unset() { return !__builtin_constant_p(flag(Flag{})); }
+template <class T> concept once_flag = requires { requires ((unset<T>()) && (sizeof(Define<T>) > 0)); };
+static_assert(once_flag<X>);
 
 // A class completed after the first check: each check has its own answer.
 struct Late;
@@ -112,10 +122,10 @@ template <class T> constexpr bool behind_lambda() {
 static_assert(behind_lambda<X>());
 
 // A member template that is only declared with the class's argument: the left
-// operand, an error if evaluated, is not needed yet (GCC rejects this part).
+// operand, an error if evaluated, is not needed yet.
 template <class T> constexpr bool hard() { typename Bad<T>::q z; return true; }
 template <bool> struct B {};
 template <class T> struct M {
-  template <class U> B<requires { requires hard<T>() && sizeof(U) > 0; }> g(U);
+  template <class U> B<requires { requires hard<T>() && (sizeof(U) > 0); }> g(U);
 };
 template struct M<X>;

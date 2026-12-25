@@ -16642,7 +16642,11 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   `at` is the written occurrence (or the substitution's anchor if no occurrence
   is available). A translation-unit miss with neither takes the nearest frame's
   valid point of instantiation, if any. An overload set awaits concrete
-  selection before its pending miss is recorded. A module declaration image
+  selection before its pending miss is recorded. The operand that `&&` or
+  `||` skips in a nested requirement ([temp.constr.op]) is not substituted;
+  where its names have their rows under a specialization, not under a key,
+  each dependent one written in it has a miss there (WP-5771). A module
+  declaration image
   writes a miss (frame `instantiation`) for a row of a complete class
   specialization it carries whose declarations it cannot carry, at the
   pattern entry's location, since the importer takes that specialization's

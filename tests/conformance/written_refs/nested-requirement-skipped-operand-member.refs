@@ -1,0 +1,60 @@
+spec-miss  15:69 spec=M<X>@21:17 frame=instantiation
+spec-miss  16:41 spec=M<X>@21:17 frame=instantiation
+spec-miss  16:43 spec=M<X>@21:17 frame=instantiation
+spec-miss  17:53 spec=M<X>@21:17 frame=instantiation
+spec-miss  17:55 spec=M<X>@21:17 frame=instantiation
+spec-miss  24:46 spec=body<X>@23:35 frame=instantiation
+spec-miss  24:48 spec=body<X>@23:35 frame=instantiation
+11:41-11:42  type  'T' -> T@11:17 in=Yes@11:28
+12:40-12:41  type  'T' -> T@12:17 in=No@12:28
+15:40-15:41  type  'T' -> T@14:17 in=M::Or@15:9
+15:36-15:39  concept  'Yes' -> Yes@11:28 in=M::Or@15:9 routes=ord(::->Yes@11:28)
+15:65-15:66  type  'T' -> T@14:17 in=M::Or@15:9
+15:63-15:64  nns  'K' -> K@10:27 in=M::Or@15:9 routes=ord(::->K@10:27)
+15:69-15:73  type  'type' -> (dependent) q=15:63 in=M::Or@15:9 dep-lookup=type-member
+15:14-15:15  template  'B' -> B@9:24 in=M::Or@15:9 routes=ord(::->B@9:24)
+16:28-16:29  type  'T' -> T@14:17 in=M::field@16:52
+16:25-16:27  concept  'No' -> No@12:28 in=M::field@16:52 routes=ord(::->No@12:28)
+16:37-16:38  type  'T' -> T@14:17 in=M::field@16:52
+16:35-16:36  nns  'K' -> K@10:27 in=M::field@16:52 routes=ord(::->K@10:27)
+16:41-16:42  expr  'n' -> (dependent) q=16:35 in=M::field@16:52 dep-lookup=type-member
+16:43-16:44  operator  '>' -> (dependent) in=M::field@16:52 search=operator>:unqualified+per-instantiation(member,adl) search=operator<=>:unqualified+per-instantiation(member,member-rev,adl) def=0+adl
+16:3-16:4  template  'B' -> B@9:24 in=M::field@16:52 routes=ord(::->B@9:24)
+17:40-17:41  type  'T' -> T@14:17 in=(anonymous)@17:63
+17:36-17:39  concept  'Yes' -> Yes@11:28 in=(anonymous)@17:63 routes=ord(::->Yes@11:28)
+17:49-17:50  type  'T' -> T@14:17 in=(anonymous)@17:63
+17:47-17:48  nns  'K' -> K@10:27 in=(anonymous)@17:63 routes=ord(::->K@10:27)
+17:53-17:54  expr  'n' -> (dependent) q=17:47 in=(anonymous)@17:63 dep-lookup=type-member
+17:55-17:56  operator  '>' -> (dependent) in=(anonymous)@17:63 search=operator>:unqualified+per-instantiation(member,adl) search=operator<=>:unqualified+per-instantiation(member,member-rev,adl) def=0+adl
+17:14-17:15  template  'B' -> B@9:24 in=(anonymous)@17:63 routes=ord(::->B@9:24)
+19:42-19:43  type  'T' -> T@14:17 in=M::Both@19:9
+19:38-19:41  concept  'Yes' -> Yes@11:28 in=M::Both@19:9 routes=ord(::->Yes@11:28)
+19:67-19:68  type  'T' -> T@14:17 in=M::Both@19:9
+19:65-19:66  nns  'K' -> K@10:27 in=M::Both@19:9 routes=ord(::->K@10:27)
+19:71-19:75  type  'type' -> (dependent) q=19:65 in=M::Both@19:9 dep-lookup=type-member
+19:71-19:75  type  'type' -> K<X>::type@10:65 spec=M<X>@21:17
+19:16-19:17  template  'B' -> B@9:24 in=M::Both@19:9 routes=ord(::->B@9:24)
+21:19-21:20  type  'X' -> X@8:8 in=M@21:17 routes=ord(::->X@8:8)
+21:17-21:18  spec-target  'M' -> M@14:27 in=M@21:17
+24:34-24:35  type  'T' -> T@23:17 in=body@23:35
+24:30-24:33  concept  'Yes' -> Yes@11:28 in=body@23:35 routes=ord(::->Yes@11:28)
+24:42-24:43  type  'T' -> T@23:17 in=body@23:35
+24:40-24:41  nns  'K' -> K@10:27 in=body@23:35 routes=ord(::->K@10:27)
+24:46-24:47  expr  'n' -> (dependent) q=24:40 in=body@23:35 dep-lookup=type-member
+24:48-24:49  operator  '>' -> (dependent) in=body@23:35 search=operator>:unqualified+per-instantiation(member,adl) search=operator<=>:unqualified+per-instantiation(member,member-rev,adl) def=0+adl
+26:20-26:21  type  'X' -> X@8:8 in=static_assert@26:1 routes=ord(::->X@8:8)
+26:15-26:19  expr  'body' -> body<X>@23:35 found=body@23:35 in=static_assert@26:1 adl-ns= routes=ord(::->body@23:35)
+30:58-30:59  type  'T' -> T@29:17 in=M2::A@30:28
+30:54-30:57  concept  'Yes' -> Yes@11:28 in=M2::A@30:28 routes=ord(::->Yes@11:28)
+30:83-30:84  type  'U' -> U@30:19 in=M2::A@30:28
+30:81-30:82  nns  'K' -> K@10:27 in=M2::A@30:28 routes=ord(::->K@10:27)
+30:87-30:91  type  'type' -> (dependent) q=30:81 in=M2::A@30:28 dep-lookup=type-member
+30:32-30:33  template  'B' -> B@9:24 in=M2::A@30:28 routes=ord(::->B@9:24)
+32:4-32:5  type  'X' -> X@8:8 in=a@32:15 routes=ord(::->X@8:8)
+32:1-32:3  nns  'M2' -> M2@29:27 in=a@32:15 routes=ord(::->M2@29:27)
+32:8-32:9  template  'A' -> M2<X>::A@30:28 q=32:1 in=a@32:15
+token-less  11:46  builtin-conversion -> (builtin) in=Yes@11:28 how=builtin
+token-less  12:46  builtin-conversion -> (builtin) in=No@12:28 how=builtin
+token-less  15:77  builtin-conversion -> (builtin) in=M::Or@15:9 how=builtin
+token-less  19:79  builtin-conversion -> (builtin) in=M::Both@19:9 how=builtin
+token-less  30:95  builtin-conversion -> (builtin) in=M2::A@30:28 how=builtin

@@ -1841,7 +1841,7 @@ impl<'a> AstBuilder<'a> {
     /// binding of a function, which carries [`ExprDeps::LOCAL`] so
     /// substitution remaps it without marking the expression
     /// instantiation-dependent.
-    pub(crate) fn decl_deps(&self, d: DeclId) -> ExprDeps {
+    pub fn decl_deps(&self, d: DeclId) -> ExprDeps {
         let n = self.ast.decls.get(d);
         let mut deps = ExprDeps::NONE;
         if n.has(DeclFlags::DEPENDENT_CTX) {

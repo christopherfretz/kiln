@@ -2288,6 +2288,9 @@ impl Sema<'_, '_> {
                 }
             }
             ExprKind::RequiresExpr => {
+                if let Some(l) = self.deferred_requires_args(e) {
+                    return self.mark_used_args(l, depth, used, lvl);
+                }
                 let Some(rq) = self.ast.requires_of(e) else { return };
                 for p in self.ast.lists.iter::<DeclId>(rq.params) {
                     if let Some(t) = self.ast.decls.get(p).ty() {

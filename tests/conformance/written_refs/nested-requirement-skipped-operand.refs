@@ -1,3 +1,5 @@
+spec-miss  25:46 spec=in_function<X>@24:35 frame=instantiation
+spec-miss  25:48 spec=in_function<X>@24:35 frame=instantiation
 11:40-11:41  type  'T' -> T@11:17 in=No@11:28
 12:41-12:42  type  'T' -> T@12:17 in=Yes@12:28
 14:44-14:45  type  'T' -> T@14:17 in=direct_and@14:28

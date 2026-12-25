@@ -969,6 +969,8 @@ impl crate::Ast {
                 .member_access_name(e)
                 .and_then(|m| m.template_args)
                 .or_else(|| self.exprs.decl_ref_extra(e).and_then(|x| x.template_args)),
+            // Those of a copy left as its pattern are not written there.
+            ExprKind::RequiresExpr => None,
             _ => self.templates.expr_targs.get(e).copied(),
         } {
             self.types.written_args_in(l, out, 0);
