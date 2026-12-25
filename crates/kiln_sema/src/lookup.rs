@@ -433,10 +433,10 @@ impl Sema<'_, '_> {
     /// The newest visible declaration of `target`'s entity, `target` being
     /// the one a using-declaration named; `target` itself for anything but
     /// a function or variable, and when there is none newer. What a
-    /// redeclaration adds (a default argument, an array bound, an
-    /// alignment) holds from there on through every using-declaration that
-    /// named an earlier declaration ([namespace.udecl]/9 note 4,
-    /// [over.match.viable]/2.3, spec/sema-overload.md §7; WP-5941).
+    /// redeclaration adds (a default argument, an array bound) holds from
+    /// there on through every using-declaration that named an earlier
+    /// declaration ([namespace.udecl]/9 note 4, [over.match.viable]/2.3,
+    /// spec/sema-overload.md §7; WP-5941).
     ///
     /// Always `target` while a template is instantiated, and for a class
     /// member in a templated entity: some lookups of a template are repeated

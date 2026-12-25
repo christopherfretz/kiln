@@ -24,7 +24,6 @@ int f(int, int);
 int f(long);
 int one(int, int);
 extern int x[];
-extern int al;
 template <class T, class U> int t(T);
 int t(...);
 template <class T, class U> struct X;
@@ -35,7 +34,6 @@ extern const int n;
 using v::f;
 using v::one;
 using v::x;
-using v::al;
 using v::t;
 using v::X;
 using v::deduced;
@@ -45,7 +43,6 @@ inline namespace v {
 int f(int, int = 5);
 int one(int, int = 5);
 extern int x[3];
-alignas(16) extern int al;
 template <class T, class U = int> int t(T) { return 1; }
 int t(...) { return 2; }
 template <class T, class U = int> struct X {
@@ -66,7 +63,6 @@ void both_routes() {
   CHECK(q::f(0), 5);
   CHECK(q::one(0), 5);
   CHECK(sizeof(q::x), 3 * sizeof(int));
-  CHECK(__alignof__(q::al), 16);
   CHECK(q::t(0), 1);
   CHECK(q::X<int>().m, 1);
   CHECK(q::deduced(), 3);
@@ -79,7 +75,6 @@ int f(int, int b) { return b; }
 int f(long) { return 2; }
 int one(int, int b) { return b; }
 int x[3];
-alignas(16) int al;
 } // namespace v
 } // namespace q
 

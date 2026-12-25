@@ -9,15 +9,15 @@
 //@ expect: compile-fail
 //@ strict-diags
 //@ skip(clang): clang does not see the default argument a redeclaration adds
-//@ diag: 35:10 error "call to member function 'm' is ambiguous"
-//@ diag: 23:17 note "candidate function"
-//@ diag: 24:39 note "candidate function"
-//@ diag: 36:9 error "call to member function 'm' is ambiguous"
-//@ diag: 26:38 note "candidate function"
-//@ diag: 27:9 note "candidate function"
-//@ diag: 37:14 error "call to 'm' is ambiguous"
-//@ diag: 29:31 note "candidate function"
-//@ diag: 31:19 note "candidate function"
+//@ diag: 34:10 error "call to member function 'm' is ambiguous"
+//@ diag: 22:17 note "candidate function"
+//@ diag: 23:39 note "candidate function"
+//@ diag: 35:9 error "call to member function 'm' is ambiguous"
+//@ diag: 25:38 note "candidate function"
+//@ diag: 26:9 note "candidate function"
+//@ diag: 36:14 error "call to 'm' is ambiguous"
+//@ diag: 28:31 note "candidate function"
+//@ diag: 30:19 note "candidate function"
 // clang-format off
 struct B0 { int m(int, int = 5); };
 struct Before : B0 { using B0::m; int m(int); };

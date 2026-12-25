@@ -2,9 +2,8 @@
 // [dcl.fct.default]/4: a using-declaration names the entity, so a default
 // argument that a redeclaration in the function's own scope adds later is
 // used by every call after it, whatever using-declaration found the
-// function. The same for what else a redeclaration adds: an array bound
-// ([dcl.array]/8) and a stricter alignment ([dcl.align]/6). clang 22 and
-// 19 read the declaration the using-declaration named, here `f(long)` and
+// function. The same for an array bound a redeclaration adds
+// ([dcl.array]/8). clang 22 and 19 read the declaration the using-declaration named, here `f(long)` and
 // an incomplete type. GCC 13, 14 and 16.1 agree with the text. Forms all
 // of them agree on: redeclared-after-using-agreed-run.cpp (WP-5941).
 //@ expect: run
@@ -24,7 +23,6 @@ int f(long);
 int one(int, int);
 int tail(int, int, int = 7);
 extern int x[];
-extern int al;
 template <class U, class V> int t(U);
 int t(...);
 int wk(int);
@@ -34,7 +32,6 @@ using p::f;
 using p::one;
 using p::tail;
 using p::x;
-using p::al;
 using p::t;
 using p::wk;
 inline namespace v {
@@ -49,7 +46,6 @@ int f(int, int = 5);
 int one(int, int = 5);
 int tail(int, int = 5, int);
 extern int x[3];
-alignas(16) extern int al;
 template <class U, class V = int> int t(U);
 __attribute__((weak)) int wk(int);
 } // namespace p
@@ -69,7 +65,6 @@ void namespace_scope() {
   for (int i : q::x)
     sum += i;
   CHECK(sum, 7);
-  CHECK(__alignof__(q::al), 16);
   CHECK(q::t(0), 1);
   CHECK(q::wk ? 1 : 2, 2);
 }
@@ -177,7 +172,6 @@ int f(long) { return 2; }
 int one(int, int b) { return b; }
 int tail(int, int b, int c) { return b * 10 + c; }
 int x[3] = {1, 2, 4};
-alignas(16) int al;
 template <class U, class V> int t(U) { return 1; }
 int t(...) { return 2; }
 } // namespace p

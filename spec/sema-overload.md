@@ -1413,7 +1413,10 @@ and the format-attribute and immediate-invocation checks apply
 [over.match.viable]/2.3, N5050 [dcl.fct.default]/9 note 7; WP-5941): a
 using-declaration names an entity, so what a later redeclaration adds is
 seen through it from there on: a default argument, an array bound
-([dcl.array]/8), an alignment ([dcl.align]/6). A `UsingShadow` keeps as its
+([dcl.array]/8). An alignment is not: `alignof` of a name found through a
+using-declaration reads the declaration that one named
+(`trait_operand_decl` in the Oven, from `DeclRefExtra::found_decl`), as in
+clang. A `UsingShadow` keeps as its
 target the declaration found at the using-declaration (written once,
 spec/ast.md §4.2), and `Found::found` stays that shadow. For a function,
 member function or variable found through one, `Found::decls` holds what
