@@ -1303,6 +1303,12 @@ translation unit that fails costs about what it costs clang:
   h(1); } } } extern "C" { int g() { int h(int); return h(1); } } int h(int); }`
   `a`'s `h` is the C function, as in GCC.
 
+  A block of `ns` that is written with C language linkage is refused after one of
+  C++ language linkage that declared the entity in `ns` ([dcl.link]/6), one in a
+  template too, also where a declaration of an inline namespace stands between
+  them. clang takes the template's for the inline namespace's function and
+  accepts, GCC gives both C++ language linkage.
+
   So a friend never joins `::h` or an inline namespace's function unless `ns`
   itself declares it, and `ns`'s entity and the inline namespace's stay two,
   whichever block-scope declaration comes first. An enumerator of `ns`
