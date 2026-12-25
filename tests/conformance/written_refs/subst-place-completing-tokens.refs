@@ -1,0 +1,194 @@
+19:29-19:30  type  'A' -> A@19:17 in=uf@19:26
+19:26-19:28  spec-target  'uf' -> uf@18:26 in=uf@19:26
+19:43-19:47  base  'base' -> base@17:8 in=uf@19:26 routes=ord(::->base@17:8)
+24:37-24:38  expr  'N' -> N@24:15 in=box@24:24
+24:33-24:36  template  'tag' -> tag@16:25 in=box@24:24 routes=ord(::->tag@16:25)
+24:30-24:32  template  'uf' -> uf@18:26 in=box@24:24 routes=ord(::->uf@18:26)
+26:13-26:16  template  'box' -> box@24:24 in=p@26:21 routes=ord(::->box@24:24)
+26:28-26:29  expr  'p' -> p@26:21 in=preinc@26:6
+27:14-27:17  template  'box' -> box@24:24 in=p@27:22 routes=ord(::->box@24:24)
+27:27-27:28  expr  'p' -> p@27:22 in=postdec@27:6
+28:16-28:19  template  'box' -> box@24:24 in=p@28:24 routes=ord(::->box@24:24)
+28:35-28:36  expr  'p' -> p@28:24 in=subscript@28:6
+29:14-29:17  template  'box' -> box@24:24 in=a@29:23 routes=ord(::->box@24:24)
+29:38-29:39  expr  'a' -> a@29:23 in=element@29:6
+30:18-30:21  template  'box' -> box@24:24 in=p@30:26 routes=ord(::->box@24:24)
+30:29-30:33  type  'base' -> base@17:8 in=b@30:35 routes=ord(::->base@17:8)
+30:55-30:56  expr  'c' -> c@30:43 in=conditional@30:6
+30:59-30:60  expr  'p' -> p@30:26 in=conditional@30:6
+30:63-30:64  expr  'b' -> b@30:35 in=conditional@30:6
+31:15-31:18  template  'box' -> box@24:24 in=r@31:23 routes=ord(::->box@24:24)
+31:36-31:37  expr  'r' -> r@31:23 in=switched@31:6
+32:25-32:28  template  'box' -> box@24:24 in=p@32:33 routes=ord(::->box@24:24)
+32:39-32:40  expr  'p' -> p@32:33 in=discarded@32:6
+33:14-33:17  template  'box' -> box@24:24 in=r@33:22 routes=ord(::->box@24:24)
+33:42-33:43  expr  'r' -> r@33:22 in=operand@33:6
+36:3-36:6  template  'box' -> box@24:24 in=view::begin@36:12 routes=ord(::->box@24:24)
+37:3-37:6  template  'box' -> box@24:24 in=view::end@37:12 routes=ord(::->box@24:24)
+39:12-39:16  type  'view' -> view@35:8 in=v@39:18 routes=ord(::->view@35:8)
+39:38-39:39  expr  'v' -> v@39:18 in=range@39:6
+40:14-40:17  template  'box' -> box@24:24 in=p@40:23 routes=ord(::->box@24:24)
+40:34-40:51  expr  '__builtin_launder' -> __builtin_launder@40:34 in=launder@40:6 how=builtin routes=none
+40:52-40:53  expr  'p' -> p@40:23 in=launder@40:6
+41:52-41:55  template  'box' -> box@24:24 in=offset@41:15 routes=ord(::->box@24:24)
+41:61-41:62  designator  'x' -> uf<tag<12> *>::x@21:7 in=offset@41:15
+42:15-42:32  type  '__builtin_va_list' -> __builtin_va_list@? in=v@42:33 routes=ord(::->__builtin_va_list@?)
+42:61-42:62  expr  'v' -> v@42:33 in=variadic@42:6
+42:64-42:67  template  'box' -> box@24:24 in=variadic@42:6 routes=ord(::->box@24:24)
+44:33-44:34  type  'P' -> P@44:17 in=p@44:35
+44:42-44:43  expr  'p' -> p@44:35 in=advance@44:25
+44:40-44:42  operator  '++' -> (dependent) in=advance@44:25 search=operator++:unqualified+per-instantiation(member,adl) def=0+adl
+44:40-44:42  operator  '++' -> (builtin) spec=advance<uf<tag<20> *> *>@44:25 how=builtin routes=none
+44:40-44:42  operator  '++' -> (builtin) spec=advance<uf<tag<21> *> *>@44:25 how=builtin routes=none
+45:23-45:26  template  'box' -> box@24:24 in=(anonymous)@45:32 routes=ord(::->box@24:24)
+45:15-45:22  spec-target  'advance' -> advance@44:25 in=advance<uf<tag<20> *> *>@44:25
+46:23-46:26  template  'box' -> box@24:24 in=(anonymous)@46:32 routes=ord(::->box@24:24)
+46:15-46:22  spec-target  'advance' -> advance@44:25 in=advance<uf<tag<21> *> *>@44:25
+47:77-47:78  type  'T' -> T@47:17 in=offset_in@47:34
+47:74-47:76  template  'uf' -> uf@18:26 in=offset_in@47:34 routes=ord(::->uf@18:26)
+47:83-47:84  designator  'x' -> (dependent) in=offset_in@47:34
+48:34-48:37  template  'tag' -> tag@16:25 in=offset_in<tag<22>>@47:34 routes=ord(::->tag@16:25)
+48:24-48:33  spec-target  'offset_in' -> offset_in@47:34 in=offset_in<tag<22>>@47:34
+50:12-50:15  template  'box' -> box@24:24 in=p@50:21 routes=ord(::->box@24:24)
+50:28-50:29  expr  'p' -> p@50:21 in=twice@50:6
+50:37-50:38  expr  'p' -> p@50:21 in=twice@50:6
+51:14-51:17  template  'box' -> box@24:24 in=p@51:23 routes=ord(::->box@24:24)
+51:26-51:29  template  'box' -> box@24:24 in=q@51:35 routes=ord(::->box@24:24)
+51:47-51:48  expr  'p' -> p@51:23 in=nothing@51:6
+51:57-51:58  expr  'p' -> p@51:23 in=nothing@51:6
+51:62-51:63  expr  'q' -> q@51:35 in=nothing@51:6
+52:11-52:14  template  'box' -> box@24:24 in=p@52:20 routes=ord(::->box@24:24)
+52:32-52:33  expr  'p' -> p@52:20 in=plus@52:6
+keys  key=alias:box@24:24<10> rows=0 unaccounted=0 cert=1
+keys  key=alias:box@24:24<10> place=written:template@36:3
+keys  key=alias:box@24:24<10> place=written:template@37:3
+keys  key=alias:box@24:24<10> root[0]=uf<tag<10> *>
+keys  key=alias:box@24:24<11> rows=0 unaccounted=0 cert=1
+keys  key=alias:box@24:24<11> place=written:template@40:14
+keys  key=alias:box@24:24<11> root[0]=uf<tag<11> *>
+keys  key=alias:box@24:24<12> rows=0 unaccounted=0 cert=1
+keys  key=alias:box@24:24<12> place=written:template@41:52
+keys  key=alias:box@24:24<12> root[0]=uf<tag<12> *>
+keys  key=alias:box@24:24<13> rows=0 unaccounted=0 cert=1
+keys  key=alias:box@24:24<13> place=written:template@42:64
+keys  key=alias:box@24:24<13> root[0]=uf<tag<13> *>
+keys  key=alias:box@24:24<1> rows=0 unaccounted=0 cert=1
+keys  key=alias:box@24:24<1> place=written:template@26:13
+keys  key=alias:box@24:24<1> root[0]=uf<tag<1> *>
+keys  key=alias:box@24:24<20> rows=0 unaccounted=0 cert=1
+keys  key=alias:box@24:24<20> place=written:template@45:23
+keys  key=alias:box@24:24<20> root[0]=uf<tag<20> *>
+keys  key=alias:box@24:24<21> rows=0 unaccounted=0 cert=1
+keys  key=alias:box@24:24<21> place=written:template@46:23
+keys  key=alias:box@24:24<21> root[0]=uf<tag<21> *>
+keys  key=alias:box@24:24<2> rows=0 unaccounted=0 cert=1
+keys  key=alias:box@24:24<2> place=written:template@27:14
+keys  key=alias:box@24:24<2> root[0]=uf<tag<2> *>
+keys  key=alias:box@24:24<30> rows=0 unaccounted=0 cert=1
+keys  key=alias:box@24:24<30> place=written:template@50:12
+keys  key=alias:box@24:24<30> root[0]=uf<tag<30> *>
+keys  key=alias:box@24:24<31> rows=0 unaccounted=0 cert=1
+keys  key=alias:box@24:24<31> place=written:template@51:14
+keys  key=alias:box@24:24<31> place=written:template@51:26
+keys  key=alias:box@24:24<31> root[0]=uf<tag<31> *>
+keys  key=alias:box@24:24<32> rows=0 unaccounted=0 cert=1
+keys  key=alias:box@24:24<32> place=written:template@52:11
+keys  key=alias:box@24:24<32> root[0]=uf<tag<32> *>
+keys  key=alias:box@24:24<3> rows=0 unaccounted=0 cert=1
+keys  key=alias:box@24:24<3> place=written:template@28:16
+keys  key=alias:box@24:24<3> root[0]=uf<tag<3> *>
+keys  key=alias:box@24:24<4> rows=0 unaccounted=0 cert=1
+keys  key=alias:box@24:24<4> place=written:template@29:14
+keys  key=alias:box@24:24<4> root[0]=uf<tag<4> *>
+keys  key=alias:box@24:24<5> rows=0 unaccounted=0 cert=1
+keys  key=alias:box@24:24<5> place=written:template@30:18
+keys  key=alias:box@24:24<5> root[0]=uf<tag<5> *>
+keys  key=alias:box@24:24<6> rows=0 unaccounted=0 cert=1
+keys  key=alias:box@24:24<6> place=written:template@31:15
+keys  key=alias:box@24:24<6> root[0]=uf<tag<6> *>
+keys  key=alias:box@24:24<7> rows=0 unaccounted=0 cert=1
+keys  key=alias:box@24:24<7> place=written:template@32:25
+keys  key=alias:box@24:24<7> root[0]=uf<tag<7> *>
+keys  key=alias:box@24:24<8> rows=0 unaccounted=0 cert=1
+keys  key=alias:box@24:24<8> place=written:template@33:14
+keys  key=alias:box@24:24<8> root[0]=uf<tag<8> *>
+keys  key=partial:uf@19:26<tag<10> *> rows=0 unaccounted=0 cert=1
+keys  key=partial:uf@19:26<tag<10> *> place=tokenless:range-begin@39:23
+keys  key=partial:uf@19:26<tag<10> *> root[0]=tag<10> *
+keys  key=partial:uf@19:26<tag<11> *> rows=0 unaccounted=0 cert=1
+keys  key=partial:uf@19:26<tag<11> *> place=written:expr@40:34
+keys  key=partial:uf@19:26<tag<11> *> root[0]=tag<11> *
+keys  key=partial:uf@19:26<tag<12> *> rows=0 unaccounted=0 cert=1
+keys  key=partial:uf@19:26<tag<12> *> place=written:template@41:52
+keys  key=partial:uf@19:26<tag<12> *> place=unplaced reason=unrecorded-selection
+keys  key=partial:uf@19:26<tag<12> *> root[0]=tag<12> *
+keys  key=partial:uf@19:26<tag<13> *> rows=0 unaccounted=0 cert=1
+keys  key=partial:uf@19:26<tag<13> *> place=written:template@42:64
+keys  key=partial:uf@19:26<tag<13> *> place=unplaced reason=unrecorded-selection
+keys  key=partial:uf@19:26<tag<13> *> root[0]=tag<13> *
+keys  key=partial:uf@19:26<tag<1> *> rows=0 unaccounted=0 cert=1
+keys  key=partial:uf@19:26<tag<1> *> place=tokenless:type-query@26:26
+keys  key=partial:uf@19:26<tag<1> *> place=unplaced reason=unrecorded-selection
+keys  key=partial:uf@19:26<tag<1> *> root[0]=tag<1> *
+keys  key=partial:uf@19:26<tag<20> *> rows=0 unaccounted=0 cert=1
+keys  key=partial:uf@19:26<tag<20> *> place=spec-entry:operator@44:40 in=advance<uf<tag<20> *> *>@44:25
+keys  key=partial:uf@19:26<tag<20> *> place=unplaced reason=unrecorded-selection
+keys  key=partial:uf@19:26<tag<20> *> root[0]=tag<20> *
+keys  key=partial:uf@19:26<tag<21> *> rows=0 unaccounted=0 cert=1
+keys  key=partial:uf@19:26<tag<21> *> place=spec-entry:operator@44:40 in=advance<uf<tag<21> *> *>@44:25
+keys  key=partial:uf@19:26<tag<21> *> place=unplaced reason=unrecorded-selection
+keys  key=partial:uf@19:26<tag<21> *> root[0]=tag<21> *
+keys  key=partial:uf@19:26<tag<22> *> rows=0 unaccounted=0 cert=1
+keys  key=partial:uf@19:26<tag<22> *> place=spec-entry:template@47:74 in=offset_in<tag<22>>@47:34
+keys  key=partial:uf@19:26<tag<22> *> place=unplaced reason=unrecorded-selection
+keys  key=partial:uf@19:26<tag<22> *> root[0]=tag<22> *
+keys  key=partial:uf@19:26<tag<2> *> rows=0 unaccounted=0 cert=1
+keys  key=partial:uf@19:26<tag<2> *> place=tokenless:type-query@27:28
+keys  key=partial:uf@19:26<tag<2> *> place=unplaced reason=unrecorded-selection
+keys  key=partial:uf@19:26<tag<2> *> root[0]=tag<2> *
+keys  key=partial:uf@19:26<tag<30> *> rows=0 unaccounted=0 cert=1
+keys  key=partial:uf@19:26<tag<30> *> place=tokenless:type-query@50:26
+keys  key=partial:uf@19:26<tag<30> *> place=tokenless:type-query@50:38
+keys  key=partial:uf@19:26<tag<30> *> place=unplaced reason=unrecorded-selection
+keys  key=partial:uf@19:26<tag<30> *> root[0]=tag<30> *
+keys  key=partial:uf@19:26<tag<32> *> rows=0 unaccounted=0 cert=1
+keys  key=partial:uf@19:26<tag<32> *> place=unplaced reason=unswept:hook
+keys  key=partial:uf@19:26<tag<32> *> root[0]=tag<32> *
+keys  key=partial:uf@19:26<tag<3> *> rows=0 unaccounted=0 cert=1
+keys  key=partial:uf@19:26<tag<3> *> place=tokenless:type-query@28:36
+keys  key=partial:uf@19:26<tag<3> *> place=unplaced reason=unrecorded-selection
+keys  key=partial:uf@19:26<tag<3> *> root[0]=tag<3> *
+keys  key=partial:uf@19:26<tag<4> *> rows=0 unaccounted=0 cert=1
+keys  key=partial:uf@19:26<tag<4> *> place=tokenless:type-query@29:39
+keys  key=partial:uf@19:26<tag<4> *> place=unplaced reason=unrecorded-selection
+keys  key=partial:uf@19:26<tag<4> *> root[0]=tag<4> *
+keys  key=partial:uf@19:26<tag<5> *> rows=0 unaccounted=0 cert=1
+keys  key=partial:uf@19:26<tag<5> *> place=tokenless:type-query@30:57
+keys  key=partial:uf@19:26<tag<5> *> place=unplaced reason=unrecorded-selection
+keys  key=partial:uf@19:26<tag<5> *> root[0]=tag<5> *
+keys  key=partial:uf@19:26<tag<6> *> rows=0 unaccounted=0 cert=1
+keys  key=partial:uf@19:26<tag<6> *> place=tokenless:type-query@31:28
+keys  key=partial:uf@19:26<tag<6> *> place=unplaced reason=unrecorded-selection
+keys  key=partial:uf@19:26<tag<6> *> root[0]=tag<6> *
+keys  key=partial:uf@19:26<tag<7> *> rows=0 unaccounted=0 cert=1
+keys  key=partial:uf@19:26<tag<7> *> place=tokenless:type-query@32:38
+keys  key=partial:uf@19:26<tag<7> *> place=unplaced reason=unrecorded-selection
+keys  key=partial:uf@19:26<tag<7> *> root[0]=tag<7> *
+keys  key=partial:uf@19:26<tag<8> *> rows=0 unaccounted=0 cert=1
+keys  key=partial:uf@19:26<tag<8> *> place=tokenless:type-query@33:27
+keys  key=partial:uf@19:26<tag<8> *> place=unplaced reason=unrecorded-selection
+keys  key=partial:uf@19:26<tag<8> *> root[0]=tag<8> *
+token-less  26:26  type-query -> (none) in=preinc@26:6
+token-less  27:28  type-query -> (none) in=postdec@27:6
+token-less  28:36  type-query -> (none) in=subscript@28:6
+token-less  29:39  type-query -> (none) in=element@29:6
+token-less  30:57  type-query -> (none) in=conditional@30:6
+token-less  30:59  builtin-conversion -> (builtin) in=conditional@30:6 how=builtin
+token-less  31:28  type-query -> (none) in=switched@31:6
+token-less  31:36  conversion-function -> uf<tag<6> *>::operator int@22:3 in=switched@31:6 how=member
+token-less  32:38  type-query -> (none) in=discarded@32:6
+token-less  33:27  type-query -> (none) in=operand@33:6
+token-less  39:23  range-begin -> view::begin@36:12 in=range@39:6 how=member routes=none
+token-less  39:23  range-end -> view::end@37:12 in=range@39:6 how=member routes=none
+token-less  50:26  type-query -> (none) in=twice@50:6
+token-less  50:38  type-query -> (none) in=twice@50:6

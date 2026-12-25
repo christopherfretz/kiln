@@ -2485,6 +2485,15 @@ an error (§3.4).
   unchanged: binding it again destroyed the CWG2327 result of `S{tl}`
   (`TL::operator S()`) twice (WP-811,
   `tests/conformance/class.temporary/conversion-function-result-in-braced-cast-destroyed-once-run.cpp`).
+  A prvalue `y` of the class that initializes the object of `T{y}` itself
+  (C++17, [dcl.init.general]/16.6.1) is not bound for `T{y}` either: it was
+  bound when it was built, also inside parentheses (`C{(C{})}` was destroyed
+  twice, WP-6087,
+  `tests/conformance/class.temporary/run-braced-parenthesized-temporary-destroyed-once-cxx17.cpp`).
+  The no-op `CXXFunctionalCastExpr` that `T{y}` then is (spec/ast.md §21.2)
+  passes the bound temporary on, so a list around it (`take({C{C{2}}})`) does
+  not bind it either (WP-6087,
+  `tests/conformance/class.temporary/run-braced-element-destroyed-once.cpp`).
 - A by-value class parameter is a temporary the caller destroys at the end of
   the full-expression ([expr.call]/7; clang `shouldBindAsTemporary` is true
   for a parameter entity). This holds however the parameter is initialized:
@@ -2973,7 +2982,7 @@ calls (members of class template specializations, inline functions,
 conversion functions, lambda call operators, implicit special members,
 temporaries' destructors) are odr-used, so defined or instantiated
 ([basic.def.odr]/4, [temp.inst]/5), and its temporaries belong to the
-enclosing full-expression (`mark_typeid_operand_evaluated`, WP-1322). A
+enclosing full-expression (`mark_operand_evaluated`, WP-1322). A
 non-polymorphic operand stays unevaluated: nothing in it is odr-used. Its
 immediate invocations ([expr.const]/16) are wrapped in a `ConstantExpr` as
 it is built, as in an evaluated context, whenever the `typeid` operand is

@@ -1089,6 +1089,11 @@ pub struct Args {
     /// that phase ([`kiln_source::activity`]), to test the internal
     /// compiler error report.
     pub crash_for_testing: Option<kiln_source::activity::Phase>,
+    /// The hidden `-fkiln-omit-completion-places-for-testing`: the choice
+    /// made by a completion that no type names keeps no place of its own
+    /// ([`kiln_parse::ParseOptions::omit_completion_places`]), so a program
+    /// has a key with a bare missing place. It only takes a place away.
+    pub omit_completion_places: bool,
     /// The hidden `-fkiln-host-call-test-handler`: register kiln's test
     /// host-call handler (`host_test.rs`; spec/host-calls.md §7). For
     /// kiln's own tests only.
@@ -2775,6 +2780,7 @@ impl Args {
             }
             "-fpermissive" => self.permissive = true,
             "-fkiln-host-call-test-handler" => self.host_call_test_handler = true,
+            "-fkiln-omit-completion-places-for-testing" => self.omit_completion_places = true,
             "-frange-for-ext-temps" => self.range_for_ext_temps = Some(true),
             "-fno-range-for-ext-temps" => self.range_for_ext_temps = Some(false),
             _ => {

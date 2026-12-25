@@ -48,6 +48,7 @@ use crate::performer::{Performer, SiteKind};
 use crate::templ::concepts::AtomKey;
 use crate::templ::stack::FrameKind;
 
+mod guide;
 mod late;
 mod skips;
 pub(crate) use late::{LateBits, LateEdge, LateNode, push_edge as push_late_edge};
@@ -1497,6 +1498,10 @@ pub(crate) struct AttemptCollector {
     serial: u32,
     cand_depth: u32,
     cand_start: usize,
+    /// The construct being checked holds its own completions
+    /// ([`Sema::completing_at`]): a range-`for` head, whose rows are made
+    /// when the whole statement is known.
+    holds_completions: bool,
     buf: AttemptBuf,
 }
 
@@ -1885,6 +1890,8 @@ pub(crate) enum FnSigKeyCapture {
 #[derive(Debug, Default)]
 pub(crate) struct KeyScopes {
     pub(crate) scopes: Vec<KeyScope>,
+    /// [`Sema::set_omit_completion_places`].
+    omit_completion_places: bool,
     /// Prototype (WP-5127): the discarded-candidate use graph.
     pub(crate) dm: crate::discard_marks::UseGraph,
     /// Transient in-flight deduction-input provenance payloads awaiting
@@ -2686,6 +2693,34 @@ impl Sema<'_, '_> {
         } else {
             let first = self.ast.first(written);
             refs.has_subst_region_for(first, kind).then_some(first)
+        }
+    }
+
+    /// Gives `to`, a declaration no one wrote, the constraint region of the
+    /// declarations `from` whose associated constraints it has (its
+    /// `Constraint` spans only). Without the region of one of them it gets
+    /// none: its keys would claim a complete account over the others.
+    pub(crate) fn repeat_constraint_region(&mut self, to: DeclId, from: &[DeclId]) {
+        if !self.ast.written_refs.subst_keys_on() {
+            return;
+        }
+        let mut spans = Vec::new();
+        for &d in from {
+            let constrained = if self.ast.template_info(d).is_some() {
+                !self.associated_constraints(d).is_empty()
+            } else {
+                self.ast.templates.trailing_requires.get(d).is_some()
+            };
+            if !constrained {
+                continue;
+            }
+            let region = self.written_key_pattern_region(d, SubstKind::Satisfaction);
+            let Some(region) = region else { return };
+            let written = self.ast.written_refs.subst_region_spans(region);
+            spans.extend(written.iter().filter(|s| s.part.belongs_to(SubstKind::Satisfaction)));
+        }
+        if !spans.is_empty() {
+            self.ast.written_refs.set_subst_region(to, &spans);
         }
     }
 
@@ -4933,9 +4968,90 @@ impl Sema<'_, '_> {
             serial,
             cand_depth: 0,
             cand_start: 0,
+            holds_completions: false,
             buf,
         });
         true
+    }
+
+    /// [`Self::push_attempt_collector`] for a construct that holds the
+    /// completions of its own operators ([`Self::completing_at`]).
+    pub(crate) fn push_completion_collector(&mut self) -> bool {
+        let pushed = self.push_attempt_collector();
+        if pushed && let Some(c) = self.key_scopes.attempt_collectors.last_mut() {
+            c.holds_completions = true;
+        }
+        pushed
+    }
+
+    /// The innermost collector of the current home holds completions.
+    fn collector_holds_completions(&self) -> bool {
+        self.innermost_collector_index()
+            .is_some_and(|i| self.key_scopes.attempt_collectors[i].holds_completions)
+    }
+
+    /// `-fkiln-omit-completion-places-for-testing` (spec/driver.md): while
+    /// on, [`Self::completing_at`] runs its check without collecting the
+    /// choices, so they have no place unless an enclosing construct holds
+    /// them. This only takes a place away: a key can lose its certificate
+    /// and never gains one.
+    pub fn set_omit_completion_places(&mut self, on: bool) {
+        self.key_scopes.omit_completion_places = on;
+    }
+
+    /// Runs `f`, a check at `loc` that needs a complete class although no
+    /// type is written there: `++p` and `p[i]` on a pointer
+    /// ([expr.pre.incr], [expr.sub]), the arms of `?:`, the condition of a
+    /// `switch`. The choice of a partial specialization that completes the
+    /// class belongs to the token at `loc`, as for `sizeof(*p)`: it goes to
+    /// the token's own row when an instantiation declared one, else to a
+    /// `type-query` row there, made only when there is a choice to hold
+    /// (spec/ast.md §18.14.12, WP-5819).
+    pub(crate) fn completing_at<R>(&mut self, loc: Loc, f: impl FnOnce(&mut Self) -> R) -> R {
+        // An instantiation replays a dependent operator with its row declared.
+        let own = self.current_declared_performer().filter(|p| p.is_placed() && p.head() == loc);
+        if self.key_scopes.omit_completion_places
+            || self.collector_holds_completions()
+            || !self.push_attempt_collector()
+        {
+            return f(self);
+        }
+        let r = f(self);
+        let attempts = self.pop_attempt_collector();
+        match own {
+            Some(own) if !attempts.is_unused() => self.attach_selection_attempts(own, attempts),
+            _ => self.place_completion_attempts(loc, attempts),
+        }
+        r
+    }
+
+    /// Places `attempts` at the token at `loc` ([`Self::completing_at`]).
+    pub(crate) fn place_completion_attempts(&mut self, loc: Loc, attempts: AttemptBuf) {
+        if attempts.iter().any(|a| self.is_attempt_key(a.key)) {
+            self.finish_token_less_site_attempts(
+                loc,
+                kiln_ast::written_refs::TokenLessRole::TypeQuery,
+                attempts,
+            );
+        } else {
+            // No choice to hold: keys of other kinds keep the place of the
+            // enclosing construct.
+            self.propagate_selection_attempts(attempts);
+        }
+    }
+
+    /// [`Self::completing_at`] for a check whose token has a row of its own
+    /// (`place`): the row holds the choice.
+    pub(crate) fn completing_in<R>(
+        &mut self,
+        place: Option<Performer>,
+        loc: Loc,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        match place.filter(|p| p.is_placed()) {
+            Some(p) => self.with_collected_selection_place(Some(p), f),
+            None => self.completing_at(loc, f),
+        }
     }
 
     /// Begins a candidate attempt bracket on the active [`AttemptCollector`]
@@ -5592,8 +5708,9 @@ impl Sema<'_, '_> {
 
     /// [`Self::attach_selection_attempts`] for a `performer` that may be a
     /// token-less conversion row (`ConvertingCtor`, `ConversionFunction`,
-    /// `BuiltinConversion` or `ConditionalArm`) held apart from the
-    /// attempts' home (spec/ast.md §18.14.12): such a row built while
+    /// `BuiltinConversion` or `ConditionalArm`) or a `TypeQuery` row (`++p`,
+    /// `sizeof(*p)`; WP-5819) held apart from the attempts' home
+    /// (spec/ast.md §18.14.12): such a row built while
     /// substituting an alias template, a default template argument or a
     /// constraint whose delegation opened no key scope is held by that
     /// template (`spec`), while the attempts are stamped with the enclosing
@@ -5634,9 +5751,9 @@ impl Sema<'_, '_> {
         self.recycle_attempt_vec(attempts);
     }
 
-    /// The place of `performer` when it is a live token-less conversion row
-    /// held by a specialization (`spec`) and a substitution is open: the
-    /// only rows [`Self::refuses_held`] refuses attempts at.
+    /// The place of `performer` when it is a live token-less conversion or
+    /// `TypeQuery` row held by a specialization (`spec`) and a substitution
+    /// is open: the only rows [`Self::refuses_held`] refuses attempts at.
     fn held_conversion_place(&self, performer: Performer) -> Option<SelectionPlace> {
         use kiln_ast::written_refs::TokenLessRole as R;
         let p @ SelectionPlace::TokenLess(tl) = performer.place()? else {
@@ -5646,18 +5763,19 @@ impl Sema<'_, '_> {
             return None;
         }
         let row = self.ast.written_refs.token_less(tl);
-        let conversion = matches!(
+        let holds = matches!(
             row.role,
             R::ConvertingCtor
                 | R::ConversionFunction
                 | R::BuiltinConversion
                 | R::ConditionalArm
                 | R::SelectedCtor
+                | R::TypeQuery
         );
-        (conversion && row.spec.is_some() && self.in_template_substitution()).then_some(p)
+        (holds && row.spec.is_some() && self.in_template_substitution()).then_some(p)
     }
 
-    /// True when the sink would reject `a` at the `held` conversion row
+    /// True when the sink would reject `a` at the `held` row
     /// because `a`'s `Unit`/`Entity` home cannot own it (the sink's own owner
     /// check). Key-homed attempts are never refused here.
     fn refuses_held(&self, held: Option<SelectionPlace>, a: NotedAttempt) -> bool {
@@ -19626,6 +19744,35 @@ impl Sema<'_, '_> {
         self.commit_recorded_key(s, SubstOutcome::Failed, &account, Some(failure))
     }
 
+    /// The declaration a committed key records as its region's: the one it
+    /// was opened with, if that is another than its template. A
+    /// `Satisfaction` key without an account names the pattern whose
+    /// constraints were checked (`ConceptState::member_constraints`): for a
+    /// closure's call operator rebuilt in a template nothing else leads from
+    /// the key to the clause, whose names would read as covered (§18.19).
+    /// The conversion function template of a generic lambda outside a
+    /// template has no such pattern: it names the call operator's template,
+    /// whose clause it shares.
+    fn committed_region_decl(&self, s: &KeyScope, account: &KeyAccount) -> Option<DeclId> {
+        // `member_constraints` is about the check of constraints: a key of
+        // another kind answers for a region of its own.
+        if s.kind == SubstKind::Satisfaction && account.unaccounted == SUBST_NO_ACCOUNT {
+            let pattern = match self.inst.concepts.member_constraints.get(&s.template) {
+                Some(&(pattern, _)) => Some(pattern),
+                None => self.lambda_conversion_call_template(s.template),
+            };
+            // An entry can name its own template, as `associated_constraints`
+            // allows for: that is the default, not another declaration.
+            if let Some(pattern) = pattern
+                && pattern != s.template
+                && self.written_key_pattern_region(pattern, s.kind).is_some()
+            {
+                return Some(pattern);
+            }
+        }
+        (s.region_decl != s.template).then_some(s.region_decl)
+    }
+
     fn commit_recorded_key(
         &mut self,
         s: &KeyScope,
@@ -19656,7 +19803,7 @@ impl Sema<'_, '_> {
                 unaccounted,
                 foreign: account.foreign,
                 misses: s.misses,
-                region_decl: (s.region_decl != s.template).then_some(s.region_decl),
+                region_decl: self.committed_region_decl(s, account),
                 delegations: &s.delegations,
                 delegation_roles: &s.delegation_roles,
                 not_reached: &account.not_reached,
@@ -19903,6 +20050,33 @@ impl Sema<'_, '_> {
             self.add_constexpr_lookup_misses(s);
         }
         self.add_default_arg_delegation_miss(s);
+        self.add_token_less_miss(s);
+    }
+
+    /// A constraint can select a function or a partial specialization where
+    /// nothing is written (a range-based `for`, a conversion to `bool`, an
+    /// initialisation): no region entry stands for the selection, and one
+    /// that fails leaves no record. One miss, so that neither the key nor
+    /// its caller is certified (spec/ast.md §18.14.11). The key of an
+    /// implicit deduction guide always has one (WP-5685).
+    fn add_token_less_miss(&self, s: &mut KeyScope) {
+        if s.kind != SubstKind::Satisfaction {
+            return;
+        }
+        let d =
+            SubstDelegation { kind: s.kind, template: s.template, args: s.args, extra: s.extra };
+        if WrittenRefs::checks_implicit_guide(&self.ast, d) {
+            // A miss of its own, whatever else the key counts: a charge for
+            // a delegation is taken back when its target gets a key.
+            s.misses = s.misses.max(1);
+            return;
+        }
+        if s.dependent_args || s.has_miss() {
+            return;
+        }
+        if self.ast.written_refs.selects_without_token(&self.ast, d) {
+            s.misses = 1;
+        }
     }
 
     /// A specialization formed with a default template argument has that
@@ -25554,6 +25728,44 @@ pub(crate) mod tests {
             None,
         );
         s.ast.builder().template_decl(DeclKind::FunctionTemplate, pattern, plist, None)
+    }
+
+    /// WP-5685: an implicit declaration repeats the `Constraint` spans of
+    /// every declaration its constraints come from, or it has no region. A
+    /// part of them would read as a complete account.
+    #[test]
+    fn a_repeated_constraint_region_is_whole_or_absent() {
+        use kiln_ast::QualType;
+        use kiln_ast::written_refs::{RegionPart, RegionSpan, SubstKind};
+
+        with_sema(|s| {
+            let [guide, class, ctor] = std::array::from_fn(|_| dummy_fn_template(s, 1));
+            let w = [entry(s), entry(s)].map(|w| w.index() as u32);
+            let span = |lo, part| RegionSpan { lo, hi: lo + 1, part, index: 0 };
+            let of_class = span(w[0], RegionPart::Constraint);
+            let of_ctor = span(w[1], RegionPart::Constraint);
+            s.ast.written_refs.set_subst_region(class, &[of_class]);
+            // An unconstrained source needs no region.
+            for d in [class, ctor] {
+                s.repeat_constraint_region(guide, &[d]);
+                assert!(!s.ast.written_refs.has_subst_region(guide));
+            }
+            for d in [class, ctor] {
+                let f = s.templated_function(d).unwrap();
+                let yes = s.ast.builder().bool_literal(QualType::BOOL, true, Loc::INVALID);
+                assert!(s.ast.templates.trailing_requires.insert(f, yes).is_ok());
+            }
+            // The region of the constructor is missing.
+            s.repeat_constraint_region(guide, &[class, ctor]);
+            assert!(!s.ast.written_refs.has_subst_region(guide));
+            // Its other spans are not repeated.
+            s.ast
+                .written_refs
+                .set_subst_region(ctor, &[span(w[0], RegionPart::ParamType), of_ctor]);
+            s.repeat_constraint_region(guide, &[class, ctor]);
+            assert_eq!(s.ast.written_refs.subst_region_spans(guide), [of_class, of_ctor]);
+            assert!(s.ast.written_refs.has_subst_region_for(guide, SubstKind::Satisfaction));
+        });
     }
 
     /// PR1 carry-forward: `Deduction` key index overflow (`> u16::MAX` or

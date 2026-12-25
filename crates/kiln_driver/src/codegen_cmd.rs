@@ -476,6 +476,7 @@ impl CodegenJob<'_> {
             written_refs: a.written_refs || crate::env::verify_written_refs(&a.env),
             written_ref_keys: a.written_ref_keys,
             written_ref_marks: a.written_ref_marks,
+            omit_completion_places: a.omit_completion_places,
             discard_check: a.discard_check.clone(),
             static_init_facts: a.static_init_facts || crate::env::static_init_facts(&a.env),
             fn_names: a.fn_names,

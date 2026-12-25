@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 392)
+u32 FORMAT_VERSION                      little-endian (now 393)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -670,6 +670,7 @@ correct compile either way (`tests/pch_snapshot.rs` `cross_version`):
 | another or missing decltype member validation policy | warning `-Wpch-snapshot-unused` (`decltype member validation differs`), replay even with `-fno-validate-pch` |
 | another or missing defaulted member macro location policy | warning `-Wpch-snapshot-unused` (`defaulted member macro locations differ`), replay even with `-fno-validate-pch` |
 | another or missing designated initializer profiles policy | warning `-Wpch-snapshot-unused` (`designated initializer profiles differ`), replay even with `-fno-validate-pch` |
+| another or missing elided list cast policy | warning `-Wpch-snapshot-unused` (`elided list casts differ`), replay even with `-fno-validate-pch` |
 | another or missing default argument key origin policy in C++ | warning `-Wpch-snapshot-unused` (`default argument key origins differ`), replay even with `-fno-validate-pch` |
 | another or missing attribute parameter index policy | warning `-Wpch-snapshot-unused`, replay even with `-fno-validate-pch` |
 | another or missing written-reference dependent lookup policy | warning `-Wpch-snapshot-unused` (`written-reference dependent lookup differs`), replay even with `-fno-validate-pch` |
@@ -685,6 +686,8 @@ correct compile either way (`tests/pch_snapshot.rs` `cross_version`):
 | another or missing folded operand coverage policy in C++ | warning `-Wpch-snapshot-unused` (`written-reference folded operand coverage differs`), replay even with `-fno-validate-pch` |
 | another or missing spelling comparison policy in C++ | warning `-Wpch-snapshot-unused` (`written-reference spelling comparison differs`), replay even with `-fno-validate-pch` |
 | another or missing unplaced key charge policy in C++ | warning `-Wpch-snapshot-unused` (`written-reference unplaced key charges differ`), replay even with `-fno-validate-pch` |
+| `-fkiln-omit-completion-places-for-testing` on one side only, in C++ | warning `-Wpch-snapshot-unused` (`written-reference completion places differ`), replay even with `-fno-validate-pch` |
+| another or missing variable template definition policy in C++ | warning `-Wpch-snapshot-unused` (`variable template definitions differ`), replay even with `-fno-validate-pch` |
 | `KILNPCH 1` | `error: PCH file '<p>' uses an older format that is no longer supported` |
 
 ## Identity
@@ -706,12 +709,13 @@ same state agree (`tests/pch_snapshot.rs` `identity_components`;
 | Itanium closure numbering | `6` since WP-4107's delayed-member update (`5` in its first revision, `4` since WP-4050, which adds this component) | the numbering policy of closures already present in the stored AST (spec/abi.md §8.9), including when the producer lacks a commit ID |
 | written type patterns | `member-pointer class types` since WP-4282 | whether the producer links a dependent member-pointer class type to its written qualifier (spec/ast.md §18.9.4) |
 | declaration use marking | `2` since WP-4516 | the `DeclFlags::USED` marking policy in the stored AST (spec/sema.md §5.2), including when the producer lacks a commit ID |
-| written-reference satisfaction keys | `12` since WP-4696/WP-4712, `11` since WP-4647, `10` since WP-4629, `9` since WP-4636, `8` since WP-4635, `7` since WP-4618, `6` since WP-4529, `5` since WP-4540 (`4` in its first revision, `3` since WP-4509) | the coverage policy for constraints, partial concept-id mappings, and dependent non-type template parameter types already checked in the prefix, including omitted defaults (spec/ast.md §18.14), even when the producer lacks a commit ID |
+| written-reference satisfaction keys | `15` since WP-5685 (`14` WP-4996, `13` WP-4986), `12` since WP-4696/WP-4712, `11` since WP-4647, `10` since WP-4629, `9` since WP-4636, `8` since WP-4635, `7` since WP-4618, `6` since WP-4529, `5` since WP-4540 (`4` in its first revision, `3` since WP-4509) | the coverage policy for constraints, partial concept-id mappings, and dependent non-type template parameter types already checked in the prefix, including omitted defaults (spec/ast.md §18.14), even when the producer lacks a commit ID |
 | partial specialization parameter types | `1` since WP-4563 | the dependent non-type parameter type check that selected partial specializations in the stored AST (spec/sema-templates.md §6.2) |
 | member-like constrained friends | `2` since WP-4553 covers inherited type aliases, present at clang compatibility 22 and later | classification of already-instantiated friend templates (spec/abi.md), including when the producer lacks a commit ID |
 | decltype member validation | `1` since WP-4549 | the producer checked each decltype operand for uses of non-static member functions without an object (spec/sema-class.md §2.5) |
 | defaulted member macro locations | `1` since WP-4548 | the recorded end of a member defaulted in its class through a macro (spec/ast.md §26.2) |
 | designated initializer profiles | `1` since WP-4552 | the written designators and braces in stored dependent expression profiles (spec/types.md §7.2) |
+| elided list casts | `1` since WP-6087 | the marked cast that `T{y}` with a prvalue `y` of the class is in stored expressions (spec/ast.md §21.2), and with it their profiles and mangled names |
 | source-location positions | `1` since WP-5556 | the position of a source-location builtin in a macro invocation, whose values are stored in the AST (spec/ast.md §5.8 "Position"), including when the producer lacks a commit ID |
 | attribute parameter indices | `1` since WP-4550 | the flag state of normalized parameter indices in stored attributes (spec/ast.md §20.1), including when the producer lacks a commit ID |
 | written-reference dependent lookup | `type member` since WP-4626 | the classification of deferred member lookup through dependent type qualifiers in stored written-reference patterns (spec/ast.md §18.9.1), including when the producer lacks a commit ID |
@@ -724,8 +728,10 @@ same state agree (`tests/pch_snapshot.rs` `identity_components`;
 | written-reference qualified route origins | `1` since WP-5214, present in C++ | all visible origins of the same qualified lookup winner before result coalescing (spec/ast.md §18.16.6) |
 | written-reference enum fact evidence | `2` since WP-5111, present in C++ | extent and key accounting for reads of enum size, alignment, underlying and promoted types (spec/ast.md §18.14.11) |
 | written-reference folded operand coverage | `1` since WP-5244, present in C++ | marks dependent names inside instantiation-dependent arguments omitted from later substitution (spec/ast.md §18.19) |
-| written-reference unplaced key charges | `1` since WP-5838, present in C++ | the account of a key with a bare missing place is charged by one (spec/ast.md §18.14.12) |
+| written-reference unplaced key charges | `2` since WP-5819 (`1` in WP-5838), present in C++ | the account of a key with a bare missing place is charged by one, and a completion no type names has a place, so its key is not charged (spec/ast.md §18.14.12) |
+| written-reference completion places | `omitted for testing` since WP-5819, present in C++ only with `-fkiln-omit-completion-places-for-testing` | keys whose places the option took away (spec/driver.md "Omitted completion places") |
 | written-reference spelling comparison | `1` since WP-5693, present in C++ | the `order_dependent` flag of a key's spelling record, set by a comparison of template parameters by identity and not by name (spec/ast.md §18.14.13) |
+| variable template definitions | `1` since WP-5674, present in C++ | which used variable template specializations the producer recorded for instantiation, definitions without an initializer included; a consumer declares one without a record (spec/ast.md §29.1, spec/sema-templates.md §4.11), including when the producer lacks a commit ID |
 | kiln build | `kiln <version> <build identity>` (spec/driver.md "Build identity"; WP-5749) | the build that wrote it; a consumer without an identity refuses every snapshot |
 | working directory | the current directory; not compared when the prefix does not depend on it (below) | relative paths: the header, `-I`, `__FILE__` |
 | language | the resolved standard (`LangStd`: C or C++, the standard, GNU or not; a C header's snapshot is refused by a C++ consumer and by another C standard) | `-std=`, `-ansi`, `-x`, the driver mode's default |

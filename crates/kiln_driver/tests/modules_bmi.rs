@@ -330,7 +330,7 @@ fn kind2_falls_back_to_kind1() {
     assert_eq!(o.code, 1, "{}", o.stderr);
 }
 
-/// WP-4563, WP-4655, WP-5557 (10 and 11), WP-5556 (12). The importer
+/// WP-4563, WP-4655, WP-5557 (10 and 11), WP-5556 (12), WP-6087 (17). The importer
 /// validates older constant sections and re-evaluates their source under
 /// the current policy.
 #[test]
@@ -353,7 +353,7 @@ fn old_evaluation_policies_recompute_capsule_constants() {
     assert_eq!(fresh.code, 1, "the importer should use the cached value: {}", fresh.stderr);
     assert!(fresh.stderr.contains("static assertion failed"), "{}", fresh.stderr);
 
-    for version in [7u32, 8, 9, 10, 11, 12] {
+    for version in [7u32, 8, 9, 10, 11, 12, 17, 28] {
         let constants = capsule.sections.iter_mut().find(|s| s.tag == bmi::SECTION_CONSTS).unwrap();
         assert_eq!(&constants.bytes[..4], &u32::MAX.to_le_bytes());
         constants.bytes[4..8].copy_from_slice(&version.to_le_bytes());
@@ -2248,8 +2248,9 @@ fn kind2_declaration_image_fallback() {
 /// also the version 225 of a kiln that had the same layout and another
 /// lookup for a template's defaulted comparison (WP-5557), 231, the last
 /// version without definition-only routes (WP-5764), 238, the last one whose
-/// key accounts lack the charge of a bare missing place (WP-5838), and 262,
-/// the last one without the candidates of a call (WP-5763).
+/// key accounts lack the charge of a bare missing place (WP-5838), 262, the
+/// last one without the candidates of a call (WP-5763), and 263, whose keys
+/// lack the place of a completion no type names (WP-5819).
 #[test]
 fn kind2_older_image_replays_capsule() {
     use kiln_pp::bmi;
@@ -2257,7 +2258,7 @@ fn kind2_older_image_replays_capsule() {
     ok(&d, &["-fkiln-bmi-image", "--precompile", "im.cppm", "-o", "im.pcm"]);
     let mut c = bmi::read(&std::fs::read(d.join("im.pcm")).unwrap()).unwrap();
     let version = kiln_sema::MODULE_IMAGE_VERSION;
-    for older in [225, 231, 238, version - 1] {
+    for older in [225, 231, 238, 242, 262, version - 1] {
         let image = c.sections.iter_mut().find(|s| s.tag == bmi::SECTION_IMAGE).unwrap();
         image.bytes[..4].copy_from_slice(&older.to_le_bytes());
         std::fs::write(d.join("older.pcm"), bmi::write(&c)).unwrap();
@@ -2277,16 +2278,18 @@ fn kind2_older_image_replays_capsule() {
 }
 
 /// Images 225, 231 and 242 hold the source-location values of the start of a
-/// macro invocation: they are replayed from the source capsule, which gives
-/// today's (WP-5556). The numbers are written out, so the test fails if
+/// macro invocation (WP-5556), and 260 and 273 hold `T{T{}}` as `T{}`
+/// (WP-6087), and 276 the bound 1 of an array whose definition came late
+/// (WP-5674): they are replayed from the source capsule, which gives
+/// today's. The numbers are written out, so the test fails if
 /// `MODULE_IMAGE_VERSION` goes back to one of them.
 #[test]
-fn kind2_images_225_231_and_242_replay_capsule() {
+fn kind2_images_225_231_242_260_273_and_276_replay_capsule() {
     use kiln_pp::bmi;
     let d = setup_im("image-225-231-242");
     ok(&d, &["-fkiln-bmi-image", "--precompile", "im.cppm", "-o", "im.pcm"]);
     let mut c = bmi::read(&std::fs::read(d.join("im.pcm")).unwrap()).unwrap();
-    for older in [225u32, 231, 242] {
+    for older in [225u32, 231, 242, 260, 273, 276] {
         let image = c.sections.iter_mut().find(|s| s.tag == bmi::SECTION_IMAGE).unwrap();
         image.bytes[..4].copy_from_slice(&older.to_le_bytes());
         std::fs::write(d.join("older.pcm"), bmi::write(&c)).unwrap();
@@ -2296,6 +2299,65 @@ fn kind2_images_225_231_and_242_replay_capsule() {
         assert_eq!(o.code, 0, "{}", o.stderr);
         let want = format!("replayed 'im': its declaration image version is {older}, expected ");
         assert!(o.stderr.contains(&want), "{}", o.stderr);
+    }
+}
+
+/// WP-5674: files of an earlier build hold the bound 1 for `M::a<int>`, as
+/// constants (section versions 10, 12 and 28) and in the declaration image
+/// (versions 225, 231 and 276). All are refused and the source is read again.
+/// The source in the file is changed to another bound, so each answer shows
+/// where it is from.
+#[test]
+fn old_late_bounds_are_recomputed() {
+    use kiln_pp::bmi;
+    let d = scratch("old-late-bounds");
+    std::fs::write(
+        d.join("m.cppm"),
+        "export module m;\n\
+         export struct M { template<class T> static T a[]; };\n\
+         export inline int early() { return M::a<int>[0]; }\n\
+         template<class T> T M::a[3] = {1};\n\
+         export inline constexpr int bound = sizeof(M::a<int>) / sizeof(int);\n\
+         export struct Holds { int f[sizeof(M::a<int>) / sizeof(int)]; };\n",
+    )
+    .unwrap();
+    for (n, source) in [
+        ("constant.cpp", "import m;\nint x[bound];\nstatic_assert(sizeof x == N * sizeof(int));\n"),
+        ("type.cpp", "import m;\nstatic_assert(sizeof(Holds) == N * sizeof(int));\n"),
+    ] {
+        std::fs::write(d.join(n), source).unwrap();
+    }
+    ok(&d, &["-fkiln-bmi-image", "--precompile", "m.cppm", "-o", "m.pcm"]);
+    let mut capsule = bmi::read_file(&d.join("m.pcm")).unwrap();
+    let source = capsule.files.iter_mut().find(|f| f.path == "m.cppm").unwrap();
+    source.text = source.text.replace("M::a[3]", "M::a[4]");
+    let read = |flags: &[&str], n: &str, unit: &str| {
+        let base = ["-v", "-fsyntax-only", "-fmodule-file=m=m.pcm"];
+        let o = kiln(&d, &[&base[..], flags, &[n, unit]].concat());
+        assert_eq!(o.code, 0, "{flags:?} {n} {unit}: {}", o.stderr);
+        o.stderr
+    };
+    let image = &["-fkiln-bmi-image"][..];
+    // This build's file: the stored constant and the image are used.
+    std::fs::write(d.join("m.pcm"), bmi::write(&capsule)).unwrap();
+    read(&[], "-DN=3", "constant.cpp");
+    let used = read(image, "-DN=3", "type.cpp");
+    assert!(used.contains("imported 'm' from its declaration image"), "{used}");
+    for (constants, declarations) in [(10u32, 225u32), (12, 231), (28, 276)] {
+        for (tag, at, version) in
+            [(bmi::SECTION_CONSTS, 4, constants), (bmi::SECTION_IMAGE, 0, declarations)]
+        {
+            let section = capsule.sections.iter_mut().find(|s| s.tag == tag).unwrap();
+            section.bytes[at..at + 4].copy_from_slice(&version.to_le_bytes());
+        }
+        std::fs::write(d.join("m.pcm"), bmi::write(&capsule)).unwrap();
+        read(&[], "-DN=4", "constant.cpp");
+        for unit in ["constant.cpp", "type.cpp"] {
+            let replayed = read(image, "-DN=4", unit);
+            let why =
+                format!("replayed 'm': its declaration image version is {declarations}, expected ");
+            assert!(replayed.contains(&why), "{replayed}");
+        }
     }
 }
 
@@ -2733,6 +2795,38 @@ fn kind2_image_edited_header() {
             "{notes:?}"
         );
         assert_eq!(header_errors(&d, "-fkiln-bmi-image"), before, "{why}: the replay's carets");
+    }
+}
+
+/// A default argument whose uses a dependent cast left (WP-5674) does not cost
+/// the module its declaration image, and the importer makes these uses, through
+/// the cast or directly.
+#[test]
+fn kind2_image_uses_left_by_a_dependent_cast() {
+    let d = scratch("image-dependent-cast");
+    std::fs::write(
+        d.join("m.cppm"),
+        "export module m;\n\
+         template<int N> int value() { return N; }\n\
+         export struct W { int a; template<class X> W(X x, int y = value<5>()) : a(x + y) {} };\n\
+         export template<class T> int cast() { return W(0 * (int)sizeof(T)).a; }\n",
+    )
+    .unwrap();
+    std::fs::write(d.join("cast.cpp"), "import m;\nint main() { return cast<int>() - 5; }\n")
+        .unwrap();
+    std::fs::write(d.join("direct.cpp"), "import m;\nint main() { return W(0).a - 5; }\n").unwrap();
+    let o = kiln(
+        &d,
+        &["-fkiln-bmi-image", "-fkiln-bmi-image-census", "--precompile", "m.cppm", "-o", "m.pcm"],
+    );
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    assert_eq!(o.stderr, "image census for 'm': 5 top-level declarations, 5 carried, 0 not\n");
+    ok(&d, &["-c", "m.pcm", "-o", "m.o"]);
+    for unit in ["cast", "direct"] {
+        let src = format!("{unit}.cpp");
+        ok(&d, &["-fmodule-file=m=m.pcm", &src, "m.o", "-o", unit]);
+        let run = Command::new(d.join(unit)).status().unwrap();
+        assert_eq!(run.code(), Some(0), "{unit}");
     }
 }
 

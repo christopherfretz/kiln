@@ -451,6 +451,7 @@ tests/conformance/stmt.expand/constexpr-destructuring-in-template.cpp unrecorded
 tests/conformance/stmt.expand/constexpr-elements-in-template.cpp unswept:spec-replay=1 unrecorded-selection=143
 tests/conformance/stmt.expand/destructuring-xvalue-elements-run.cpp unrecorded-selection=57
 tests/conformance/stmt.expand/reflection-info-range-run.cpp unswept:spec-replay=1 unrecorded-selection=241
+tests/conformance/stmt.for/increment-co-await-run.cpp unrecorded-selection=33
 tests/conformance/stmt.ranged/constexpr-sum.cpp unrecorded-selection=31
 tests/conformance/stmt.return.coroutine/immediate-invocation-in-template-operand-run.cpp unrecorded-selection=33
 tests/conformance/stmt.return/returned-temporary-make-from-tuple-cxx23.cpp unrecorded-selection=1
@@ -548,6 +549,7 @@ tests/conformance/temp.inst/member-elaborated-qualifier-nested-run.cpp unswept:s
 tests/conformance/temp.inst/member-elaborated-qualifier-specialization-run.cpp unrecorded-selection=2
 tests/conformance/temp.inst/partial-match-recursive-request-incomplete.cpp unrecorded-selection=1
 tests/conformance/temp.inst/static-member-def-from-template-variant-storage.cpp unswept:spec-replay=1 unrecorded-selection=8
+tests/conformance/temp.inst/var-template-coroutine-order-run.cpp unrecorded-selection=33
 tests/conformance/temp.local/injected-name-pack-expansion-args.cpp unrecorded-selection=2
 tests/conformance/temp.mem.class/partial-spec-member-class.cpp unrecorded-selection=2
 tests/conformance/temp.mem/libstdcxx-out-of-line-friend-of-partial-spec.cpp unrecorded-selection=1
@@ -806,6 +808,7 @@ tests/conformance/written_refs/subst-partial-ttp-params.cpp unrecorded-selection
 tests/conformance/written_refs/subst-partial-two.cpp unrecorded-selection=3
 tests/conformance/written_refs/subst-partial-type-occurrences.cpp unrecorded-selection=7
 tests/conformance/written_refs/subst-partial-zero-rows.cpp unrecorded-selection=2
+tests/conformance/written_refs/subst-place-completing-tokens.cpp unswept:hook=1 unrecorded-selection=14
 tests/conformance/written_refs/subst-pure-dependent-values.cpp unrecorded-selection=5
 tests/conformance/written_refs/subst-spelling-paths.cpp unrecorded-selection=1
 tests/conformance/written_refs/subst-var-init-and-constexpr-body-controls-and-boundary.cpp unrecorded-selection=1

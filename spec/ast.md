@@ -21532,18 +21532,293 @@ no key when it names nothing.
   specifications (`Noexcept`, including late-parsed member `noexcept(...)`).
   `has_subst_region_for(decl, kind)` checks for spans belonging to `kind` so
   recording `Deduction` spans does not alter `Satisfaction`, `Alias`,
-  `DefaultArg`, or `PartialMatch` region presence or accounting; function
-  templates with invented abbreviated parameters (`auto` / `C auto`) omit
-  `Constraint` spans so `Satisfaction` fails closed (`unaccounted=?`), and a
+  `DefaultArg`, or `PartialMatch` region presence or accounting; a
   template whose region exceeds `u16::MAX` spans or `u16::MAX` parameters
   withholds its region cleanly (no account, never panics).
+  An invented parameter's type-constraint (`C auto`, [dcl.fct]/22, also in a
+  parameter's trailing return type) is a `Constraint` span as the
+  type-constraint of a written `template<C T>` is, and so is the trailing
+  requires-clause of an abbreviated function template or of a generic lambda
+  (WP-5645). The span can have the extent of the `ParamType` span it is
+  written in; the names there are the constraint's (§18.19). The `Constraint`
+  spans are recorded only when each constraint of the template has its own:
+  one without a span omits them all, so `Satisfaction` fails closed
+  (`unaccounted=?`).
+  The clause of these forms has an account and is **not judged** (WP-5645): the
+  keys of an abbreviated function template, a constructor included, and of a
+  generic lambda, with either head, count one unaccounted lookup for the
+  clause as a whole beside what the walk of its region finds, so they never
+  read `unaccounted=0`, and neither they nor a key that asks for them is
+  certified. `rows=0 unaccounted=1 cert=0` therefore says that nobody has
+  looked, not that something was looked for and is missing. The reason is that
+  such a clause can name a variable, a function, an alias or another concept
+  that is itself made from a template, and its key does not lead there. That
+  holds for every clause, for `int f(C auto)` with
+  `template<class T> concept C = sizeof(T) > 0` as well, whose control in a
+  written template-head is certified: a stated loss, until a list of what such
+  a clause can safely name exists (WP-6101). The key is there even when the
+  clause looks up nothing (`int f(auto) requires true`). Which form a function
+  template has is read from its first declaration, so `template<C T> int f(T);`
+  that is declared again or defined as `int f(C auto)` keeps the key of the
+  written head and can be certified, and with the order reversed the clause is
+  not judged.
+  The rest of this item is about written template-heads, partial
+  specializations, members of class templates and concepts. Such a constraint
+  is provably trivial, and gives no key, when substitution into the clause
+  performs no lookup and can make no selection that has no token (§18.15). A
+  name or operator that does not depend on the template is looked
+  up where the clause is written and has its ordinary row there, `in=` the
+  declaration, so a clause whose names are all of that kind gives no key by
+  itself. A concept or template the clause names could look up in
+  substitution. The rule is the same for a satisfied and an unsatisfied
+  constraint. So `requires (N > 0)` and `requires (__is_same(T, int))` give no
+  `Satisfaction` key, and `requires C<S>` and `requires requires { x == x; }`
+  give one.
+- **Constraints that select without a token (WP-5645).** A clause that names
+  nothing can still select a function or a partial specialization: a
+  range-based `for` finds `begin` and `end` by argument-dependent lookup, and
+  a conversion to `bool`, an initialisation, `static_cast`, a trait such as
+  `__is_constructible` and the size of a class do so too. No region entry
+  stands for that selection, and one that fails leaves no row. Such a clause
+  is not trivial: its check has a key, and the key counts one unaccounted
+  lookup (`unaccounted=1 cert=0`), so no caller is certified through it. The
+  test lists the forms that can select nothing and takes any other for one
+  that can: literals, names of parameters and variables, `sizeof...`,
+  `noexcept`, operators, conditionals, folds and casts between operands of
+  known type, traits that only read the form of a type (`__is_same`,
+  `__is_class`, `__is_signed`), and `sizeof`, `alignof` and `typeid` of a type
+  that is complete without selecting anything. That is a built-in type, a
+  *closed* enumeration or class (the next item), a pointer to any type, a
+  reference to or array of these, and a parameter whose argument is, or for a
+  constant template parameter has, one of these types. The bound of an array
+  is an expression, which is looked at by itself (`char[U{}]` counts,
+  `U[2][sizeof(U)]` is an array of `U`). It is not a
+  specialization of a class template,
+  complete or not, a class written in a template, or a dependent type other
+  than a parameter. The traits that read the definition of a class and none of
+  its functions follow the same rule: `__is_abstract`, `__is_aggregate`,
+  `__is_empty`, `__is_final`, `__is_layout_compatible`,
+  `__is_pointer_interconvertible_base_of`, `__is_polymorphic`,
+  `__is_standard_layout`, and, for their second operand,
+  `__is_base_of` and `__builtin_is_virtual_base_of`. A cast of a number, an
+  enumeration or a pointer to a number or enumeration, the destruction of any
+  of these (`x.~T()`), and a cast to a reference to the operand's own type
+  (`static_cast<T &&>(x)`) select nothing either; the type after substitution
+  decides, and a class, an array and a cast between pointers count. Every
+  other trait, a
+  lambda, a statement expression and any kind of expression added later count
+  as selecting. So `requires (sizeof(x) == 4)` gives no key for `int` and
+  gives one for a specialization of a class template.
+  The check of an implicit deduction guide is never trivial: once deduction
+  has an argument for every template parameter, a constrained guide has a key
+  whatever its clauses name (WP-5685; "Forms with and without a region" below,
+  which names the guides that have none).
+  A built-in type trait written in the constraint itself that looks into a
+  class made from a template completes it, which is
+  a substitution without a record of its own. It counts beside a name too, and
+  in a written template-head: `!__is_empty(X<T>)`, where the constraint forms
+  the specialization, and `D<T> && !__is_empty(T)` with one as the argument:
+  the arguments of the key name it, not what completing it looked up. A trait
+  that asks about one type does not complete the class for a pointer or a
+  reference to it. One that converts between two types can, to look for a base
+  (`__is_convertible(X<T> *, B *)`), and counts whatever the other type is.
+  An example in libstdc++ is `__primary_traits_iter<I>`, which is
+  `__is_base_of(__iterator_traits<I, void>, iterator_traits<I>)`: a program
+  that specializes `iterator_traits<I>` flips the answer. It is counted, with
+  the keys that reach it (`__iter_traits`, `__iter_concept`), until such a key
+  reaches the records of the class that it completes (WP-5834).
+  Limits that remain, in a written template-head and in a concept (a
+  form whose clause is not judged, see above, is never certified):
+  - Of the constructs that complete a class made from a template, only the
+    built-in type traits, `sizeof` and `alignof` written in the constraint
+    itself count beside a name. The others read `cert=1` although another
+    definition of a template that the class uses changes the answer:
+    `noexcept` of a constructor, a destructor, a copy or an assignment,
+    `static_cast` to a base, an argument or a pointer converted to a base, and
+    a trait behind a name (`std::is_empty_v<T>`, `std::is_empty<T>::value`)
+    (WP-5834). So does the body of a `constexpr` constructor that the
+    constraint runs (WP-6096).
+  - Any other clause with a name that also selects without a token is
+    accounted for its names and operators alone, and such a selection that
+    failed is not shown (WP-5788). The substitution of an alias template or of
+    a default template argument, and the operand of `^^`, are not checked for
+    selections without a token (WP-5786).
+  - What the constraint itself names, and not through an argument, is not
+    substituted. It counts when it is one of these and not closed (the next
+    item): the type that `sizeof` or `alignof` asks about, a type that a trait
+    reads more than the form of, a variable, a static data member, or an
+    enumerator, written outside templates. So with
+    `enum G : typename Tr<int>::type {}` the check of `sizeof(G) == 4` counts.
+    A typedef, a function, a member type, a member of a specialization
+    (`Y<int>::k`) and what another concept names do not, and the check is
+    certified although a specialization changes the answer (WP-6056).
+  - A variable template that the constraint asks is not read (WP-6079, below).
+- **Closed types (WP-5645).** A class or an enumeration written outside
+  templates can be made from a template all the same: `enum G : typename
+  Tr<int>::type {}`, `struct D : Y<int> {}`. A specialization of `Tr<int>` or
+  `Y<int>` flips `sizeof(G) == 4` or `__is_base_of(M, D)`, and the key names
+  only `G` or `D`. So a check of a written template-head or of a concept counts
+  one unaccounted lookup when a type that its arguments (or those
+  of a class around the declaration) are made of is written outside templates
+  and is not *closed*, and its constraint does more with the arguments than
+  name them. These forms only name them: a parameter; `&&`, `||`, `noexcept`,
+  `sizeof...` and a pack expansion; an operator, a conditional, a fold and a
+  cast between values whose types do not depend on a template; `decltype`; a
+  trait that only reads the form of a type and the arguments of a concept, when
+  the types written there are made of parameters, pointers, references, arrays
+  and specializations of class templates. A `sizeof` or `alignof` of such a
+  type asks for the *layout* of the arguments, points 1 to 7 below without the
+  functions and static members of a class. Any other form asks for everything.
+  The walk reads a type as it is written, because the canonical type of
+  `typename Tr<int>::type` is only `int`. This is the list of what is closed.
+  Any other type, and a class that is not complete, is not:
+  1. a built-in type;
+  2. an array of a closed type with a closed bound;
+  3. a pointer or a reference, for the layout; otherwise what it refers to is
+     closed as well, a class behind a pointer by its name alone;
+  4. a name that a `typedef` or an alias declaration gives to a closed type.
+     The bases of each class around the declaration that uses it, and of each
+     class that the name is qualified with, are closed, and so is an alignment
+     written on it;
+  5. by its name alone, a class written outside templates; a function type
+     whose parameter types, result and `noexcept` operand are closed. A
+     parameter written as an array or a function is not closed;
+  6. an enumeration whose alignment and whose underlying type are closed or,
+     without a fixed one, the initializers of its enumerators. An imported
+     enumerator for which no initializer is kept is not closed, because the
+     interface of a module does not tell whether one was written;
+  7. a class whose alignment, bases, non-static data members, their
+     alignments and their bit widths are closed, and which is no lambda with
+     captures. For more than the layout its other members and its friends are
+     closed too: the parameters, results, default arguments, `noexcept` and
+     `explicit` operands of functions, default member initializers, static
+     data members with the values of constant ones, member types and
+     enumerators. A function whose return type is deduced is not closed, a
+     lambda without a written one included, because a template can choose the
+     `return` statement or its operand; nor is a template or a declaration of
+     another kind (`using`, `static_assert`, an anonymous union) among the
+     members or friends, or the attribute `enable_if`.
+
+  A closed expression is an integer or boolean literal; a built-in unary or
+  binary operator between closed ones; `sizeof` and `alignof` of a closed type
+  that is no reference; an enumerator of a closed enumeration; and a variable
+  outside templates with a closed type and a closed initializer. Any other
+  expression is not closed, one in parentheses included.
+
+  Where there is a reflection, no class and no enumeration is closed: a
+  splice leaves only what it names, and `define_aggregate` only the members it
+  adds, not how they were chosen. The rule is for the whole unit: one that
+  has a reflection anywhere, or imports or loads something with one, loses
+  its class-based certificates, true ones too. That is every unit that
+  includes `<meta>`. It is also a C++26 unit with almost any header of
+  libstdc++ 16.1: kiln defines `__cpp_impl_reflection` at plain
+  `-std=c++26`, and `<type_traits>` then writes `decltype(^^int)`. A rule
+  that only a splice or `define_aggregate` triggers is WP-6098. Two parts of
+  the list above are redundant only while the rule for the unit stands, and
+  have to be tested again without it: the name of a typedef (point 4) and an
+  alignment written on a declaration can both come from a splice.
+  A reason to count that lies in a class made from a template is counted
+  although the specialization could be named: a certificate of such a check
+  comes back when the key reaches the records of the class (WP-5834). The
+  list also counts checks whose answer no template can change.
+  `std::same_as<D, int>` counts, because `is_same_v<D, int>` behind it cannot
+  be told from `is_base_of_v<D, int>` where the check is. For a closed type the
+  variable is not read either: a specialization of `is_same_v` changes the
+  answer, and the check is certified with both (WP-6079). To ask whether the
+  arguments are closed does not help there: with a closed `P`, the program can
+  specialize `same_v<P, int>` after the constraint, and only a record of the
+  variable's own selection would show it.
+- **Forms with and without a region.**
   A non-template function of a templated class, including a friend or a
   constructor, owns the span of its trailing requires-clause (WP-4529).
   Its instantiated satisfaction keys use the written function's region.
-  A satisfaction check can still lack a region for an abbreviated member
-  template (such as the `subrange` constructor at libstdc++ `ranges_util.h:298`),
-  a nongeneric lambda, a deduction guide, or the implicit `operator==`
-  generated by a constrained defaulted `operator<=>`.
+  An implicit deduction guide has the associated constraints of the class
+  template and of the constructor or constructor template it is formed from
+  ([over.match.class.deduct]/1), of the class template alone for the copy and
+  aggregate deduction candidates and the guide of `C()`. It repeats the
+  `Constraint` spans of those declarations, and only those, so it has no
+  `Deduction` region (WP-5685); without the spans of a constrained one it
+  gets none and its key reads `unaccounted=?`.
+  The key of an implicit guide is never certified: it counts one miss of its
+  own beside the names without a row, so `unaccounted=` is `?` or at least 1,
+  and `cert=0`; WP-5676 and WP-6022 may change that.
+  The reason is that no account of the guide has what its clauses read where
+  they are written, nor what forming the guide substituted into them (the
+  arguments of the enclosing class template specializations). A client reads
+  from the key which guide was checked, with which arguments, its outcome and
+  the rows of its names; the keys of the class template and of the
+  constructor keep their own verdicts.
+  The outcome of the key is the
+  one of the guide's own satisfaction check, which runs as for a function
+  template with the constructor's requires-clause as its trailing one: at
+  level 22 a parameter type that fails before that clause is checked makes
+  the key unsatisfied and leaves its names counted. At level 19 the signature
+  comes first, and with it the class template's own clause, checked for the
+  type the guide returns; when it fails, no constraint of the guide is
+  checked. A function template has a `Deduction` key that says so. The guide,
+  if it is constrained, gets its satisfaction key all the same, `unsatisfied`
+  with `root[0]=failed`, no rows and its names counted: the outcome says that
+  the guide is not viable, not that a clause was evaluated. A check that ends
+  in a hard error commits no key, a guide's like any other's; its reader
+  names the check as `unaccounted-delegation=`.
+  In other cases a guide has no key and nothing on its reader's key names the
+  guide, which can then read `cert=1` although another program has another
+  answer (WP-6094): the guide has no constraints and its signature fails, or
+  deduction ends before the guide's constraints and signature are reached,
+  constrained or not, for example because a default template argument cannot
+  be substituted. In
+  ```cpp
+  struct B { static constexpr bool v = true; };
+  template<class T, class U = typename T::type>
+    requires (T::v) struct G { G(T, int) {} };
+  template<class T> concept KG = requires(T t) { G(t, 1); };
+  constexpr bool k = KG<B>;
+  ```
+  `sat:KG<B>` reads `rows=0 unaccounted=0 unsatisfied cert=1` at levels 22 and
+  19, without a delegation, and a member `using type = int;` in `B` makes `k`
+  true. A function template with this head leaves the key
+  `deduce:F<B>#default1`, to which its reader delegates. The same goes for a
+  constructor from which no guide is formed because its clause is ill-formed
+  for the arguments of an enclosing class (WP-5676).
+  The selection-coverage index (§18.19) does not take the region of a
+  declaration that no one wrote.
+  These have no region, so their satisfaction keys read `unaccounted=?`:
+  - a lambda written in a template or in a generic lambda, itself generic or
+    not, wherever it is written: a body, a return or parameter type, a member
+    alias, an enumerator, the target type of a guide, a conversion function's
+    type, a default argument (WP-5686). In an alias template, a default
+    template argument, a requires-clause, a concept, the type of a variable
+    template and what an implicit guide or a conditional `explicit` takes
+    from a class, the lambda's number in the key also counts the
+    substitutions made before (WP-5677), so an account there would be one of
+    a name that does not hold still;
+  - the conversion function to pointer of a generic lambda (WP-5686);
+  - the implicit `operator==` generated by a constrained defaulted
+    `operator<=>` (WP-5686);
+  - a generic lambda in the compound-statement of an expansion statement
+    (`template for`), in a function that is no template as well (WP-5686);
+  - the guide of an alias template or of an inherited constructor, and an
+    explicit specialization of a member template with a written template-head
+    (WP-5650); `template<> int S<int>::m(C auto x)` has an account;
+  - a declaration read from a file built before its region was recorded.
+
+  The key of a lambda written in a template, of the conversion function of a
+  generic lambda, in a template or not, and
+  of an explicit specialization of a member template still names the
+  declaration whose clause was checked, as its `region_decl`. That gives it
+  no account: the selection coverage reads it (§18.19).
+  The key of an alias template's or an inherited constructor's guide has no
+  such link, and the names of the clauses it checked can read as complete
+  (WP-5650). `instantiated_from` leads from the guide's function to the guide
+  of the class it was formed from, and from there to the constructor. It ends
+  at the class's guide for one without a constructor (the copy and aggregate
+  deduction candidates, the guide of `C()`), whose return type names the
+  class. The implicit `operator==` has no link either, and the clause of a
+  lambda that is not generic is no part of its own (WP-5686).
+
+  Having an account is not being certified: the key of a constraint with a
+  name that has no row counts it (the constructor of libstdc++ `subrange`,
+  `ranges_util.h:298`, reads `unaccounted=2 cert=0`).
   Off, nothing is recorded or allocated (`subst_mem() == (0, 0)`). Read APIs:
   `WrittenRefs::subst_region`
   (resolving member partials and member templates to their written pattern,
@@ -22776,9 +23051,11 @@ no key when it names nothing.
 
   **Known limits of rule S (WP-5143).** An out-of-line member declaration whose qualifier is chosen by
   a missed read among classes that are not specializations of one class template (non-template classes
-  named through an alias, as F20's `GI3s`, or specializations of different templates) charges only the
-  class that receives the member in this world: a reader of the other class stays certified while the
-  value flips.
+  named through an alias, as F20's `GMB` and `GOB`, or specializations of different templates) charges
+  only the class that receives the member in this world: a reader of the other class that names the
+  member (`__builtin_constant_p(T::s)`) stays certified while the value flips. A reader through a
+  constraint (`GI3s`) is counted in both worlds (WP-5645), and so is one through a partial
+  specialization that fails, for the operands it leaves out (WP-5745).
 
   A declaration at namespace scope is accounted the same way, through an
   extent of its own (WP-5062): it opens at the declaration's head (before a template head and the
@@ -24371,7 +24648,8 @@ special-member, type-trait, and partial-specialization match attempts:
      reason, since it is a replayed pattern node no site gave a performer; outside
      a substitution the same attempt is still `Unplaced` and fails verification.
      A token-less conversion row (`converting-ctor`, `conversion-function`,
-     `builtin-conversion`, `conditional-arm`, or `selected-ctor`) built while substituting an
+     `builtin-conversion`, `conditional-arm`, or `selected-ctor`), or a
+     `type-query` row (`++p`, `sizeof(*p)`; WP-5819), built while substituting an
      alias template, a default template argument or a constraint whose
      delegation opened no key scope (such as a `?:` arm or condition, a
      constructor argument, an explicit cast, the built-in `?:` candidates of
@@ -24589,6 +24867,44 @@ special-member, type-trait, and partial-specialization match attempts:
   its own ceilings in `tests/written_refs_census/keys-sweep-per-test.txt`
   (WP-4965), which a CI shard can check exactly (spec/harness.md
   "Keys-sweep ratchet").
+- **Completions no type names (WP-5819):** some constructs need a complete
+  class although no type is written there: `++p` and `p--` on a pointer
+  ([expr.pre.incr], [expr.post.incr]), the built-in `p[i]` ([expr.sub]), a
+  range-`for` whose iterators are pointers or whose range is an array
+  ([stmt.ranged]), pointer or pointer-to-member arms of `?:` ([expr.type]),
+  a class condition of `switch` ([stmt.switch]), a discarded volatile
+  glvalue ([expr.context]), an `asm` operand, and the coroutine whose
+  promise is tried with the parameters ([dcl.fct.def.coroutine]). When that
+  completion chooses a partial specialization, the choice belongs to the
+  token that needs the complete class, never to the declaration of the
+  pointer:
+  - the token's own row, when it has one: the operator row an instantiation
+    has for a dependent operator, the range-`for` head (`range-begin`; the
+    instantiation of a range that is not dependent has no such row of its own
+    and gives `decl-init` at the `:`), `co_await` (`operator-co-await`, or the
+    row of the `await_transform` or `yield_value` call that made the operand),
+    the name of a builtin (`__builtin_launder`, the atomic builtins), and the
+    written type of `__builtin_offsetof(C, m)`, `__builtin_va_arg(v, C)` and a
+    non-type template parameter;
+  - else an on-demand `type-query` row at the token, as `sizeof(*p)` has.
+  Keys of other kinds make no row there and keep the place of the enclosing
+  construct. In an instantiation the row is the specialization's, so each
+  specialization has its own. In a constraint the choice stands at the token
+  too: such an operation gives the constraint a key (WP-5645), also when it is
+  the only requirement. An alias template or a default template argument that
+  opens no key scope has a row held by the template, which cannot own the
+  choice: it is refused as `unswept:spec-replay`, as at a conversion row
+  (reason 3 above). Pointer
+  `+`, `-`, `+=`, `-=`, and a base conversion for a comparison of or an
+  assignment between pointers or pointers to members, or for the object of
+  `r.*m` or `p->*m`, still refuse the choice as `unswept:hook` (a dependent
+  `r.*m` that is instantiated has its operator row). A PCH snapshot or a
+  module image from before WP-5819 can hold the key without its place: the
+  snapshot is processed again (spec/pch.md "Identity"), and the source of a
+  module whose image is older than version 264 is replayed (spec/modules.md
+  §11.11). A completion no site places stays `Unplaced`, a defect. The hidden
+  `-fkiln-omit-completion-places-for-testing` (spec/driver.md) makes such a
+  key on purpose.
 - **Places of the other key kinds (WP-4981):** an `Alias`, `DefaultArg`,
   `Satisfaction` or `NttpType` key is placed by the same rule and the same
   sink as an attempt, so every key kind that can appear as a `Subst(k)` place
@@ -24626,7 +24942,7 @@ special-member, type-trait, and partial-specialization match attempts:
   - *Reasons:* a key of these kinds without a complete place list carries
     one of eight reasons, from these paths only: `class-definition`
     (the class-definition backstop); `unswept:spec-replay` (the substitution
-    backstop, a refused held conversion row, or a `SpecReplay` performer with
+    backstop, a refused held conversion or `type-query` row, or a `SpecReplay` performer with
     no row or a misheaded one); `unswept:hook` (outside a substitution, a
     shed on-demand site, or a `Hook`, `Conversion` or `ExprRow` performer with
     no row or a misheaded one); `unswept:ambient` (a collector of another
@@ -26301,7 +26617,7 @@ can query `Ast::token_less_for(cause)` directly:
 | `LambdaCapture` (`lambda-capture`) | `Decl(Field)` (the closure's implicit capture field; retargeted from the init-capture `Var` when built) | each lambda capture owns its own capture initialization, completion, and closure special-member selections apart from any captured variable's earlier declaration; `loc` is the capture name (or capture-default for implicit captures); emitted on demand when `-fkiln-written-ref-keys` is enabled and an attempt occurs | `None` (`None`); `index` = 0-based capture ordinal |
 | `DecltypeScope` (`decltype-scope`) | `None` | a `decltype(e)::` or `template [: r :]<args>::` nested-name-specifier has no written class name of its own; `loc` is the `decltype` / `template` keyword; emitted on demand when `-fkiln-written-ref-keys` is enabled and an attempt occurs | `None` (`None`) |
 | `ReturnInit` (`return-init`) | `None` | a `return e;` / `return {...};` copy-initialization, return-type deduction, or completion (or GNU statement-expression `({ ...; e; })` result copy-initialization) has no written type ref apart from its own statement; `loc` is the `return` keyword (or result expression start for GNU statement expressions); emitted on demand when `-fkiln-written-ref-keys` is enabled and an attempt occurs | `None` (`None`) |
-| `TypeQuery` (`type-query`) | `None` | an expression-operand `sizeof(e)`, `alignof(e)`, `__alignof(e)`, `__datasizeof(e)`, `typeid(e)`, or a type-query / type-trait operand without a written type ref (such as `decltype(...)`) has no written type ref of its own; `loc` is the operator/trait keyword; emitted on demand when `-fkiln-written-ref-keys` is enabled and an attempt occurs, and with or without keys when a trait's evaluation looked up non-member operators (§18.16.7, WP-5437); a failed deduction's replacement row is at its call instead (else at the expression converted or an enclosing place, else without a position), with `index` naming the trait (§18.16.7) | `None` (`None`) |
+| `TypeQuery` (`type-query`) | `None` | an expression-operand `sizeof(e)`, `alignof(e)`, `__alignof(e)`, `__datasizeof(e)`, `typeid(e)`, or a type-query / type-trait operand without a written type ref (such as `decltype(...)`) has no written type ref of its own; `loc` is the operator/trait keyword; also a token that needs a complete class although no type is written there and no row of its own can hold the choice (`++p`, `p[i]`, `?:`, `switch`, `asm`, a coroutine keyword; §18.14.12 "Completions no type names", WP-5819), with `loc` at that token; emitted on demand when `-fkiln-written-ref-keys` is enabled and an attempt occurs, and with or without keys when a trait's evaluation looked up non-member operators (§18.16.7, WP-5437); a failed deduction's replacement row is at its call instead (else at the expression converted or an enclosing place, else without a position), with `index` naming the trait (§18.16.7) | `None` (`None`) |
 | `ThrowInit` (`throw-init`) | `None` | a `throw e;` exception-object copy-initialization, completion, or destructor check has no written type ref of its own; `loc` is the `throw` keyword; emitted on demand when `-fkiln-written-ref-keys` is enabled and an attempt occurs | `None` (`None`) |
 | `NewInit` (`new-init`) | `None` | a placeholder or type-less `new` (`new auto(e)`, `new decltype(auto)(e)`, `new C auto(e)`, `new decltype(...)(...)`) has no written type ref of its own; `loc` is the allocated type specifier (`auto`/`decltype`); emitted on demand when `-fkiln-written-ref-keys` is enabled and an attempt occurs | `None` (`None`) |
 | `SelectedCtor` (`selected-ctor`) | `Expr` (`CXXConstructExpr` or `CXXTemporaryObjectExpr`) | records the constructor selected at a direct-initialization, direct-list-initialization, mem-initializer, default/value-initialization, explicit/functional cast, `new T(...)`, `catch (T e)`, or same-class variable copy-initialization site whose `TypeHead` performer (`Written` or `SpecEntry`) does not itself record a selected function; `loc` is the construct's head token; emitted on demand **only** when `-fkiln-written-ref-keys` is enabled, a valid constructor is selected, and at least one selection attempt occurs (zero rows in keys-off mode, for attempt-free sites, or when no constructor is selected; WP-5013) | selected `CXXConstructor` (`found` = ctor template when specialized, `Member`) |
@@ -27595,7 +27911,12 @@ non-member operators without a row:
 These are `ImplicitLookup` gaps when those operator names can reach a
 moved declaration. A `type-query` row is read by the keyword spelled at
 its location: `sizeof`, `alignof`, `__alignof`, `__datasizeof` and
-`typeid` complete types. Every other trait reads types and classes
+`typeid` complete types, and so do the tokens of §18.14.12 "Completions
+no type names" (`++`, `--`, `[`, `?`, `*`, `switch`, `asm`, a coroutine
+keyword, `decltype` as the type of a non-type template parameter,
+`__builtin_offsetof`, `__builtin_va_arg`): their built-in operator looks up
+nothing, an overloaded one has an operator row, and a trait that the
+completion runs has its own row. Every other trait reads types and classes
 (their bits, layout, bases and fields), selects special members as class
 members, or forms an initialization (`__is_constructible`,
 `__is_convertible`, the reference-from-temporary traits), an assignment
@@ -28744,7 +29065,10 @@ A declaration of a templated function with no such span gets an empty
 `ReturnType` span, which marks its region as recorded. The index paints
 each entry with its innermost span; a span of the same extent on two
 entities (a decl-specifier-seq shared by two declarators) classifies none
-of its entries.
+of its entries. Of two spans of the same extent on one declaration the
+`Constraint` part is the innermost: the type-constraint of `C auto` lies in
+its parameter's `ParamType` span, and its names are in the account of the
+template's `Satisfaction` keys.
 
 **Twins.** Two parts of a twin kind in two declarations of one entity
 (`Ast::redecls_of`, explicit-instantiation directives left out) pair when
@@ -28833,7 +29157,7 @@ withhold non-pure `requires`-expressions), generic and non-generic lambda
 bodies (including a lambda written inside a `Constraint`), default member
 initializers, default function arguments, `static_assert`, function
 signatures/`noexcept`/`explicit`/contracts, base-clauses, partial
-specialization arguments, and abbreviated/lambda constraints without a
+specialization arguments, and the constraints of lambdas without a
 `Constraint` span — substitution failure inside a `requires`-expression
 leaves no specialization row, no committed key, and no miss. Such a
 dependent entry (and its owning holder in `holder_coverage`) therefore
@@ -28879,7 +29203,7 @@ member of the group. No rows: none resolved it. Otherwise the answer is
 | `OpenGroup{decl, why}` | `why`: `NoRegion`, `NotEquivalent`, `Shape`, `Found{at}` |
 | `Uncovered{kind}` | the site or a twin is of a kind §18.9.1 / §18.9.4 / §18.19 lists as not covered: `MemberVarTemplate` (WP-4377), `NoPatternNode` (a dependent entry no recording site substitutes), `FriendTemplateDecl` (a qualified friend declaration, a [temp.friend]/5 member-of-class-template friend declaration, a special-member or function-type friend target, a friend template declaration in a class template that is not a function definition, or a friend declaration site whose substitution evidence check below lacks a row from a concrete instantiation), `ModuleImagePattern` (a dependent type, template, or qualifier entry loaded from a module declaration image, whose repeated pattern positions are not carried), `UnsubstitutedPart` (a site whose substitution evidence class below requires a row from every concrete instantiation of its owning or enclosing pattern and at least one instantiation left none), `DiscardedAliasArg` (Clause A: a dependent entry inside an opaque template argument list, no row exemption), `SplicedPattern` (Clause B: a dependent entry in an alias template type-id, template parameter default argument, or non-type template parameter declared type, no row exemption), `FoldedOperand` (Clause C: a dependent entry in an argument list omitted from later substitution, no row exemption), `DeclAttribute` (a dependent entry in a declaration attribute, alignment specifier, or annotation operand on a redeclared entity), `RequiresExpr` (WP-5252: a dependent entry written inside a `requires`-expression outside a covering `Constraint` part of its own entity, no row exemption) |
 | `Miss{index}` | a `spec_misses()` element applies to a member: owned by the unit (preferred), or its `at` is a member's start, or its `spec` is a declaration, specialization or template of an entity owning a member |
-| `KeyAccount{key}` | a committed key over a part of the group has an open account, beyond the charge of a bare missing place: its `unaccounted()` is `None`, or counts more than the charge of a bare missing place (`!subst_rows_accounted(key)`, §18.14.12, WP-5838). A key for a default template argument or a non-type parameter's type accounts for the span on the writing parameter, including when the template declaration's copy classifies the site |
+| `KeyAccount{key}` | a committed key over a part of the group has an open account, beyond the charge of a bare missing place: its `unaccounted()` is `None`, or counts more than the charge of a bare missing place (`!subst_rows_accounted(key)`, §18.14.12, WP-5838). A key for a default template argument or a non-type parameter's type accounts for the span on the writing parameter, including when the template declaration's copy classifies the site. An implicit guide's key answers for the `Constraint` spans it repeats, so it is open for the declarations that wrote them (WP-5685). A `Satisfaction` key without an account whose declaration has no region (a closure's call operator rebuilt in a template, a generic lambda's conversion function, an explicit specialization of a member template) is open for the pattern whose constraints it checked, recorded as its `region_decl` |
 
 The index is reported so that a client applies its own `SpecMissFrame`
 filter.
@@ -30038,7 +30362,8 @@ This section is the promise kiln makes, and where it makes none.
   holds (operands, `ExprArena::end_loc` and its cold side table of
   closing tokens, the qualified-name begins of `templates.expr_begin`).
   No node grew and no stored location was added; one per-kind flag bit
-  (`ExprFlags::DESIGNATED` on `InitListExpr`, 21.2) is new, carried in
+  (`ExprFlags::DESIGNATED` on `InitListExpr`, 21.2; since WP-6087 also
+  `ExprFlags::ELIDED_LIST` on `CXXFunctionalCastExpr`) is new, carried in
   the node's bits as every flag is, so the module image and the PCH
   snapshot keep their layout (no format bump). Sema records a few more
   closing tokens and qualifier begins in the tables it already has (the
@@ -30161,7 +30486,9 @@ This section is the promise kiln makes, and where it makes none.
   `>>`, `>=` or `>>=` ([temp.names]/4; `>>>` lexes as `>>` then `>`)
   ends at that one character. The parser records each such `>` (the
   first character, and the second of a `>>` whose rest is a `>`) in
-  `Ast::split_greaters`, the set sema's `token_end` reads; the client
+  `Ast::split_greaters`, the set sema's `token_end` reads. A `new`
+  without an initializer ends at its type's last token, also when that is
+  the second `>` of a split `>>` (`new B<Id<21>>`, WP-6087). The client
   extents measure their last token with `kiln_lex::token_range_split`
   over it (spec/lex.md "End of a token"). The set is part of the AST's
   PCH snapshot and of a module image (spec/modules.md §11.11, `splits`
@@ -30188,7 +30515,23 @@ This section is the promise kiln makes, and where it makes none.
   the `}`; in a `T{x}` temporary the copy begins at `T`, as clang's
   `CXXTemporaryObjectExpr`, and for a non-aggregate class it is one
   (WP-5987, at `-fclang-compat<22` too; an aggregate's is a
-  `CXXConstructExpr` under a functional cast). A `T{...}` keeps its own end. Not yet
+  `CXXConstructExpr` under a functional cast). A `T{...}` keeps its own end.
+- **Element of the class** (WP-6087): a prvalue `y` of the class `T` in
+  `T{y}` initializes the object itself since C++17 ([dcl.init.list]/3,
+  [dcl.init.general]/16.6.1), so there is no constructor call for the
+  braces. `T{y}` (`C{C{}}`, `C{(C{})}`, also a class template's) is, as in
+  clang, a no-op `CXXFunctionalCastExpr` from `T` to the `}` over `y`;
+  clang has a transparent `InitListExpr` between them, kiln marks the cast
+  (`ExprFlags::ELIDED_LIST`, `ExprArena::elided_list_element`). The mark is
+  part of the expression's identity: `T{y}`, `T(y)` and `y` are three
+  expressions in overload declarations ([temp.over.link]/5), and
+  `T{y}` is printed with its braces and mangled `tl <T> <y> E`
+  (spec/abi.md, "Member access"). At C++14 with
+  `-fclang-compat=22`, where the copy is a constructor call, the
+  functional cast around it is not kept yet. The type of the cast is `T` as
+  written, so `CC{C{}}` with `typedef const C CC` is a `const C`
+  (`tests/conformance/class.temporary/run-braced-element-keeps-const.cpp`).
+- **List elements without a node of their list**, not yet
   clang's: a reference bound directly to a list's single element
   (`f({x})` for `const O&`) and a prvalue element of the class
   (`g({O{x}})`), where clang keeps a transparent `InitListExpr` around
@@ -30516,6 +30859,8 @@ a valid file range by construction (`ExprExtents::written_range`).
 `instantiated_sizeof_and_pack_index_keep_pattern_written_extents`,
 `inherited_specialization_default_keeps_its_pattern_extent`,
 `dependent_construct_instantiations_keep_extents`,
+`a_new_expression_without_initializer_ends_at_its_types_last_token`,
+`a_braced_prvalue_of_the_class_has_its_own_node`,
 `rewritten_comparison_semantic_forms_cover_written_extent`,
 `expansion_statement_expression_extents`, and the
 macro cases: an argument, a whole invocation, a part of a body, a
@@ -31890,7 +32235,26 @@ can define zero-initialized storage without an initializer ([basic.def]/2,
 [class.static.data]). The initializer requirement in [temp.expl.spec]/14
 applies only to explicit specializations. For an odr-used
 `template<class T> int Partial::n<T*>;`, Kiln and GCC provide storage.
-Clang 19 and 22 leave the reference undefined.
+Clang 19 and 22 leave the reference undefined. A class type is
+default-initialized there like any other definition's (WP-5674).
+
+A specialization of a variable template at namespace scope, and of an
+`inline` static member one, answers `true` for the form of its declaration
+even while only the declaration is instantiated ([temp.inst]/4, /7). A client
+that emits or reports definitions also asks (WP-5674):
+- `Ast::is_uninstantiated_var_spec(v, &handed_over)`: `v` is an implicit
+  instantiation, no redeclaration has an initializer, and it is not in
+  `Ast::handed_over_vars()`, the variables whose definition Sema instantiated
+  and recorded for code generation (`TemplateTables::end_of_tu_defs`,
+  `ref_var_insts`). The set separates an instantiated definition without an
+  initializer expression (`template<int> int v;`) from a declaration.
+- `Ast::is_declared_only_var_spec(v, &handed_over)`: also, the definition would
+  run the pattern's initializer or a default constructor, or needs an
+  initializer it does not have (`Ast::requires_initializer`), so `v` as it is
+  cannot stand for it. False for `Partial::n<int *>` above, whose
+  zero-initialized storage is the whole definition.
+
+Code generation (spec/codegen.md §2a) and the linkage-name query use both.
 
 ### 29.2 Associated entities of a type ([basic.lookup.argdep]/3)
 

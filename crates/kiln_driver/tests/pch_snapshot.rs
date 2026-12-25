@@ -478,6 +478,27 @@ static_assert(alignof(typename [: saved :]) == 16);
         }
     }
 
+    /// WP-6087: a snapshot that holds `T{T{}}` as `T{}` is not used, even
+    /// when the schema and the build agree.
+    #[test]
+    fn old_elided_list_casts_replay() {
+        let d = built("old-elided-list-casts", &[]);
+        let pch = std::fs::read(d.join("h.pch")).unwrap();
+        let old_versions = [None, Some("0")]
+            .map(|policy| with_identity_component(&pch, "elided list casts", policy));
+        for flags in [&[][..], &["-Xclang", "-fno-validate-pch"][..]] {
+            let args = consume(flags);
+            std::fs::write(d.join("h.pch"), &pch).unwrap();
+            assert_eq!(note(&ok(&d, &args)), USED);
+            for old in &old_versions {
+                std::fs::write(d.join("h.pch"), old).unwrap();
+                let replay = ok(&d, &args);
+                assert_eq!(note(&replay), "not used: elided list casts differ");
+                assert!(replay.stderr.contains("[-Wpch-snapshot-unused]"), "{}", replay.stderr);
+            }
+        }
+    }
+
     /// [support.srcloc.cons], WP-5556: a snapshot whose source-location
     /// values are those of a macro invocation's start is not used, even
     /// when the schema and the build agree.
@@ -496,6 +517,43 @@ static_assert(alignof(typename [: saved :]) == 16);
                 let replay = ok(&d, &args);
                 assert_eq!(note(&replay), "not used: source-location positions differ");
                 assert!(replay.stderr.contains("[-Wpch-snapshot-unused]"), "{}", replay.stderr);
+            }
+        }
+    }
+
+    /// WP-5674: the producer's record of the variable template definitions
+    /// to instantiate decides what a consumer defines. An older one missed
+    /// `M::m<int *>` here: a restored snapshot left it undefined.
+    #[test]
+    fn old_variable_template_definitions_replay() {
+        let d = scratch("old-variable-template-definitions");
+        std::fs::write(
+            d.join("h.h"),
+            "struct M { template<class T> static T m; template<class T> static T m<T *>; };\n\
+             struct D { int id; D() : id(7) {} };\n\
+             template<class T> T M::m<T *>;\n\
+             inline int in_header() { return M::m<D *>.id; }\n",
+        )
+        .unwrap();
+        std::fs::write(d.join("use.cpp"), "int use() { return in_header(); }\n").unwrap();
+        ok(&d, &["-std=c++20", "-x", "c++-header", "h.h", "-o", "h.pch"]);
+        let path = d.join("h.pch");
+        let pch = std::fs::read(&path).unwrap();
+        let old = [None, Some("0")]
+            .map(|policy| with_identity_component(&pch, "variable template definitions", policy));
+        for flags in [&[][..], &["-Xclang", "-fno-validate-pch"][..]] {
+            let base = ["-std=c++20", "-v", "-S", "-emit-llvm", "-include-pch", "h.pch", "use.cpp"];
+            let args = [&base[..], flags, &["-o", "-"]].concat();
+            std::fs::write(&path, &pch).unwrap();
+            let restored = ok(&d, &args);
+            assert_eq!(note(&restored), USED);
+            assert!(restored.stdout.contains("@_ZN1M1mIP1DEE = linkonce_odr"));
+            for old in &old {
+                std::fs::write(&path, old).unwrap();
+                let replay = ok(&d, &args);
+                assert_eq!(note(&replay), "not used: variable template definitions differ");
+                assert!(replay.stderr.contains("[-Wpch-snapshot-unused]"), "{}", replay.stderr);
+                assert_eq!(replay.stdout, restored.stdout);
             }
         }
     }
@@ -672,7 +730,19 @@ static_assert(alignof(typename [: saved :]) == 16);
         .unwrap();
         std::fs::write(d.join("t.cpp"), "").unwrap();
         let written = "-fkiln-written-ref-keys";
-        ok(&d, &["-std=c++20", written, "-x", "c++-header", "h.h", "-o", "h.pch"]);
+        let omit = "-fkiln-omit-completion-places-for-testing";
+        let census = "-fkiln-dump-written-ref-census";
+        // Without the option the `++` holds the choice (WP-5819).
+        let o = ok(&d, &["-std=c++20", written, census, "-fsyntax-only", "-x", "c++", "h.h"]);
+        assert!(!o.stdout.contains("census-place-incomplete unplaced"), "{}", o.stdout);
+        assert!(
+            o.stdout.lines().any(|l| l.starts_with("census kind=partial ")
+                && l.contains(" unaccounted=0 ")
+                && l.contains(" certified=1")),
+            "{}",
+            o.stdout
+        );
+        ok(&d, &["-std=c++20", written, omit, "-x", "c++-header", "h.h", "-o", "h.pch"]);
         let pch = std::fs::read(d.join("h.pch")).unwrap();
         let name = "written-reference unplaced key charges";
         let why = "not used: written-reference unplaced key charges differ";
@@ -682,7 +752,7 @@ static_assert(alignof(typename [: saved :]) == 16);
             (with_identity_component(&pch, name, Some("0")), why),
         ] {
             std::fs::write(d.join("h.pch"), bytes).unwrap();
-            let args = ["-Xclang", "-fno-validate-pch", written, "-fkiln-dump-written-ref-census"];
+            let args = ["-Xclang", "-fno-validate-pch", written, omit, census];
             let o = ok(&d, &consume(&args));
             assert_eq!(note(&o), why);
             assert!(o.stdout.contains("census-place-incomplete unplaced 1\n"), "{}", o.stdout);
@@ -692,6 +762,49 @@ static_assert(alignof(typename [: saved :]) == 16);
                 "{}",
                 o.stdout
             );
+        }
+    }
+
+    /// WP-5819: a producer with policy `1` (WP-5838) has no place for the
+    /// completion of `++p`, so its prefix is replayed, even with
+    /// `-fno-validate-pch`. The testing option writes such keys: without its
+    /// component and with the current policy, they are what is read.
+    #[test]
+    fn unplaced_completions_of_an_older_policy_replay() {
+        let d = scratch("unplaced-completions-older-policy");
+        std::fs::write(
+            d.join("h.h"),
+            "template<class T> struct F;\n\
+             template<class R> struct F<R()> { int x; };\n\
+             inline void g(F<void()> *p) { ++p; }\n",
+        )
+        .unwrap();
+        std::fs::write(d.join("t.cpp"), "").unwrap();
+        let written = "-fkiln-written-ref-keys";
+        let omit = "-fkiln-omit-completion-places-for-testing";
+        ok(&d, &["-std=c++20", written, omit, "-x", "c++-header", "h.h", "-o", "h.pch"]);
+        let pch = std::fs::read(d.join("h.pch")).unwrap();
+        let old = with_identity_component(&pch, "written-reference completion places", None);
+        let name = "written-reference unplaced key charges";
+        for (value, why, placed) in [
+            ("2", USED, false),
+            ("1", "not used: written-reference unplaced key charges differ", true),
+        ] {
+            let bytes = with_identity_component(&old, name, Some(value));
+            std::fs::write(d.join("h.pch"), bytes).unwrap();
+            for validate in [&[][..], &["-Xclang", "-fno-validate-pch"]] {
+                let census = [validate, &[written, "-fkiln-dump-written-ref-census"]].concat();
+                let o = ok(&d, &consume(&census));
+                assert_eq!(note(&o), why);
+                let bare = o.stdout.contains("census-place-incomplete unplaced 1\n");
+                assert_eq!(bare, !placed, "{}", o.stdout);
+                if placed {
+                    let dump = [validate, &[written, "-fkiln-dump-written-refs"]].concat();
+                    let o = ok(&d, &consume(&dump));
+                    assert_eq!(note(&o), why);
+                    assert!(o.stdout.contains("place=tokenless:type-query@"), "{}", o.stdout);
+                }
+            }
         }
     }
 
@@ -903,21 +1016,27 @@ static_assert(alignof(typename [: saved :]) == 16);
     /// WP-4696, WP-4712, WP-4986: an older satisfaction-key policy can carry
     /// misses that policy 13 accounts for (pure dependent values and bases,
     /// `BaseClause` substitution keys) even when the layout and schema match.
+    /// One of policy 14 can certify a key whose constraint has a trait that
+    /// completes a specialization (`sat:Fo<int>`): policy 15 counts that
+    /// (WP-5645).
     #[test]
     fn old_satisfaction_key_policy_replays() {
         let d = scratch("old-satisfaction-key-policy");
-        std::fs::write(
-            d.join("h.h"),
+        let header = concat!(
             include_str!("../../../tests/conformance/written_refs/subst-pure-dependent-values.cpp"),
-        )
-        .unwrap();
+            "template<class T> struct Y { T t; };\n\
+             template<class T> concept C = sizeof(T) > 0;\n\
+             template<class T> concept Fo = C<T> && !__is_empty(Y<T>);\n\
+             inline constexpr bool q = Fo<int>;\n"
+        );
+        std::fs::write(d.join("h.h"), header).unwrap();
         std::fs::write(d.join("t.cpp"), "").unwrap();
         let keys = "-fkiln-written-ref-keys";
         ok(&d, &["-std=c++20", keys, "-x", "c++-header", "h.h", "-o", "h.pch"]);
         let pch = std::fs::read(d.join("h.pch")).unwrap();
         let current =
-            with_identity_component(&pch, "written-reference satisfaction keys", Some("14"));
-        let old_versions = [None, Some("11"), Some("12"), Some("13")].map(|policy| {
+            with_identity_component(&pch, "written-reference satisfaction keys", Some("15"));
+        let old_versions = [None, Some("12"), Some("13"), Some("14")].map(|policy| {
             with_identity_component(&pch, "written-reference satisfaction keys", policy)
         });
         for flags in [
@@ -933,6 +1052,10 @@ static_assert(alignof(typename [: saved :]) == 16);
                 let replayed = ok(&d, &args);
                 assert_eq!(note(&replayed), "not used: written-reference satisfaction keys differ");
                 assert!(replayed.stderr.contains("[-Wpch-snapshot-unused]"), "{}", replayed.stderr);
+                let mut fo = replayed.stdout.lines().filter(|l| l.contains("key=sat:Fo@"));
+                let key = fo.find(|l| l.contains("<int> rows="));
+                let key = key.unwrap_or_else(|| panic!("{}", replayed.stdout));
+                assert!(key.contains(" unaccounted=1 ") && key.ends_with(" cert=0"), "{key}");
                 assert_eq!(restored.stdout, replayed.stdout);
             }
         }
