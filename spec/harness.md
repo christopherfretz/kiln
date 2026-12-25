@@ -757,11 +757,13 @@ of `tests/conformance` (step 8 of "CI"): unsharded locally unless given
   they swept no test at all; a filtered run that swept nothing is not. So
   a local `cargo xtask ci` on a host without GCC 16 (`KILN_GCC`) fails
   here, on the listed tests that need `%{gcc_toolchain}`;
-- in a run of tests under `tests/conformance` (sharded, filtered or not),
-  when the run swept listed tests and every one of them counts 0 (WP-6400):
-  then the census broke, not the keys. No line is checked, and
-  `--update` records nothing. If the keys of all the listed tests a run
-  names are really gone, their lines are deleted by hand.
+- in a shard or an unsharded, unfiltered run of the whole directory, when
+  the run swept listed tests and every one of them counts 0 (WP-6400):
+  then the census broke, not the keys. No line is checked, and `--update`
+  records nothing. A run over a path or a filter only prints `N listed
+  test(s) swept, their counts are all 0: check that the compiler writes
+  the census` and goes on: a cure runs `--update` on exactly the tests it
+  brings to 0. Hosted CI always runs a shard of the whole directory.
 
 The per-test lines are the sweep's only ceilings (WP-6400). A test's line
 is checked in full by whichever shard runs the test, whatever the shard
@@ -3570,13 +3572,15 @@ or infrastructure error. Parse errors name their line.
   path, a filter and a shard, which keep the lines of the tests they did
   not sweep, and the full run, which drops the line of a test that is
   gone; `keys_sweep_that_counts_nothing_fails` gives every listed test the
-  count 0. In `xtask/src/main.rs`,
+  count 0, which fails a shard and the full run and not a path or a
+  filter. In `xtask/src/main.rs`,
   `the_keys_sweep_shards_make_a_whole_lane` holds the workflow files to
   lanes called without `quick`, kiln-22 with no other condition than
   `!inputs.quick`, the shard list 1 to N, `--shard K/N` with N the list's
   length in a step without `if:` and `env:`, no `continue-on-error`, and
   required checks that always run and need the lane's success, and the
-  `ci` step's options to the sweep and its shard;
+  `ci` step's options to the sweep and its shard, over all of
+  `tests/conformance` and with no filter;
   `kiln_19_runs_at_level_19` holds kiln-19 to `KILN_ORACLE=19`.
 - The level of the keys sweep (WP-6250), in tests.rs:
   `written_ref_keys_sweep_passes_its_level_to_every_command` (the command

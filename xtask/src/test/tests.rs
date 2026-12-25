@@ -1684,30 +1684,51 @@ fn keys_sweep_partial_update_keeps_the_other_lines() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// WP-6400: when every listed test a run swept counts 0, the census is what
-/// broke: any run fails, and `--update` leaves the file as it was. One key in
+/// WP-6400: when every listed test a shard or the full run swept counts 0,
+/// the census is what broke: the run fails, and `--update` leaves the file as
+/// it was. A run over a path or a filter prints it and goes on: `--update`
+/// drops the lines of tests that a cure has left without a key. One key in
 /// one listed test, or a run without a listed test, is no such case.
 #[test]
 fn keys_sweep_that_counts_nothing_fails() {
     let arch = std::env::consts::ARCH;
-    let file = format!("[{arch}]\n{}{}", ratchet_line("a", 500), ratchet_line("b", 5));
+    let (a, b, c) = (ratchet_line("a", 500), ratchet_line("b", 5), ratchet_line("c", 3));
+    let file = format!("[{arch}]\n{a}{b}{c}");
     let root = ratchet_root("keys-all-zero", &file);
     let path = crate::written_refs::KeysSweepPerTest::path(&root);
-    let full = Options { paths: vec![root.join("tests/conformance")], ..Options::default() };
+    let conf = root.join("tests/conformance");
+    let full = Options { paths: vec![conf.clone()], ..Options::default() };
     let shard = Options { shard: Some(Shard { index: 1, count: 6 }), ..full.clone() };
+    let by_path = Options { paths: vec![conf.join("a.cpp"), conf.join("b.cpp")], ..full.clone() };
     let filtered = Options { filter: Some("a".to_owned()), ..full.clone() };
-    for opts in [full, shard, filtered] {
+    for (opts, whole) in [(full, true), (shard, true), (by_path, false), (filtered, false)] {
         for update in [false, true] {
             let opts = Options { update, ..opts.clone() };
-            let run = |swept: &[(&str, u64)]| ratchet_run(&root, &opts, 22, swept, &[], true).0;
-            let errs = run(&[("a", 0), ("b", 0), ("new", 0)]);
-            assert_eq!(errs.len(), 1, "{errs:?}");
-            assert!(errs[0].contains("each of the 2 test(s) this run swept that"), "{errs:?}");
-            assert_eq!(std::fs::read_to_string(&path).unwrap(), file, "update: {update}");
-            let guard = |errs: &[String]| errs.iter().any(|e| e.contains("counts 0 keys"));
-            assert!(!guard(&run(&[("new", 0)])), "no listed test was swept");
-            assert!(!guard(&run(&[("a", 1), ("b", 0)])), "a counts one key");
-            std::fs::write(&path, &file).unwrap();
+            // The failures, the output and the file after a run.
+            let run = |swept: &[(&str, u64)]| {
+                std::fs::write(&path, &file).unwrap();
+                let (errs, text) = ratchet_run(&root, &opts, 22, swept, &[], true);
+                (errs, text, std::fs::read_to_string(&path).unwrap())
+            };
+            let (errs, text, after) = run(&[("a", 0), ("b", 0), ("new", 0)]);
+            if whole {
+                assert_eq!(errs.len(), 1, "{errs:?}");
+                assert!(errs[0].contains("all 2 test(s) this run swept that"), "{errs:?}");
+                assert_eq!(after, file, "update: {update}");
+            } else {
+                assert_eq!(errs, Vec::<String>::new());
+                assert!(
+                    text.contains("2 listed test(s) swept, their counts are all 0: "),
+                    "{text}"
+                );
+                assert!(update || after == file);
+                assert!(!update || after.ends_with(&format!("\n[{arch}]\n{c}")), "{after}");
+            }
+            for swept in [&[("new", 0)], &[("a", 1), ("b", 0)][..]] {
+                let (errs, text, _) = run(swept);
+                assert!(!errs.iter().any(|e| e.contains("count 0")), "{errs:?}");
+                assert!(!text.contains("counts are all 0"), "{text}");
+            }
         }
     }
     let _ = std::fs::remove_dir_all(&root);

@@ -1720,7 +1720,9 @@ mod ci_tests {
     /// condition is `!inputs.quick`, runs; its shard list is exactly 1 to N,
     /// and each job runs `--shard K/N` with N the list's length, in a step
     /// that has no condition and no environment of its own, so the level is
-    /// the default one; that command's keys sweep is on and gets the shard;
+    /// the default one; that command's keys sweep is on, gets the shard and
+    /// runs over all of `tests/conformance`, never a path or a filter, for
+    /// which a sweep that counts nothing would not fail;
     /// no job may fail without failing its lane, and the two required checks
     /// need the success of the whole lane.
     #[test]
@@ -1778,6 +1780,7 @@ mod ci_tests {
             paths: vec![test::repo_root().join("tests/conformance")],
             ..test::Options::default()
         };
+        assert!(want.filter.is_none());
         assert_eq!(opts, want, "the keys sweep of `ci --step kiln --shard`");
 
         let ci = util::repo_root().join(".github/workflows/ci.yml");
