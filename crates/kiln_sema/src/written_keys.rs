@@ -28562,6 +28562,7 @@ pub(crate) mod tests {
     /// the same account whose link agrees keeps its place and its certificate,
     /// and no weaker reason noted later hides the dropped link.
     #[test]
+    #[allow(clippy::too_many_lines, reason = "one table built twice, checked in both modes")]
     fn misheaded_link_fails_closed_and_fails_verifier() {
         use kiln_ast::QualType;
         use kiln_ast::types::TemplateArg;
