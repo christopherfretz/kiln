@@ -147,7 +147,9 @@ pub struct ConceptState {
     /// with a constrained placeholder (`new C<T> auto(...)`), so template
     /// instantiation reports type-constraint argument-list errors at the
     /// placeholder keyword while satisfaction errors point at the
-    /// type-constraint (`NewExtra::type_loc`).
+    /// type-constraint (`NewExtra::type_loc`). In a template also of a
+    /// placeholder already deduced, whose type can be another one in an
+    /// instantiation (`new auto(h.z)`, [`Sema::is_unsettled_expr`]).
     pub(crate) new_auto_locs: FxHashMap<ExprId, Loc>,
     /// The requires-expressions a partial substitution left as their
     /// pattern ([`DeferredRequires`]), by the copy it returned.

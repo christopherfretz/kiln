@@ -17,7 +17,9 @@
 27:12-27:13  member  'f' -> L::f@25:34 in=member_of_local@24:24 would-be-dep
 27:14-27:15  nns  'N' -> N@10:11 in=member_of_local@24:24 def-only=templated-class,base=no:ord(::->N@10:11)
 27:17-27:18  nns  'B' -> N::B@10:21 q=27:14 in=member_of_local@24:24 def-only=templated-class,base=no:qual(N@10:11->N::B@10:21)
-27:20-27:21  member  'm' -> B1::m@9:17 q=27:17 in=member_of_local@24:24 would-be-dep
+27:20-27:21  member  'm' -> (dependent) q=27:17 in=member_of_local@24:24 def=1+base
+27:20-27:21  member  'm' def=B1::m@9:17
+27:20-27:21  member  'm' -> B1::m@9:17 spec=member_of_local<int>@24:24
 31:14-31:16  base  'B1' -> B1@9:8 in=D::F@31:10 routes=ord(::->B1@9:8)
 32:9-32:10  type  'F' -> D::F@31:10 in=x@32:12
 32:24-32:25  expr  'x' -> x@32:12 in=D::f@32:7

@@ -1133,7 +1133,7 @@ impl Sema<'_, '_> {
             .templates
             .expr_nns
             .get(x)
-            .is_some_and(|&q| self.object_class_qualifier_open(self.ety(b), n.aux() & 1 != 0, q))
+            .is_some_and(|&q| self.object_class_qualifier_open(b, n.aux() & 1 != 0, q))
     }
 
     /// What the class member lookup at the definition found for the
@@ -1450,7 +1450,10 @@ impl Sema<'_, '_> {
         };
         let dep_member_scope = if q.link() == QualLink::None {
             let dependent = std::mem::take(&mut self.written_walk_prov.member_scope_dependent);
-            let scope = if dependent { None } else { self.templ.member_scope.take() };
+            let scope = self.templ.member_scope;
+            // The class of an unsettled object is read here only (WP-6021).
+            self.templ.member_scope =
+                scope.filter(|_| dependent).map(|_| crate::templ::MemberScope::Dependent);
             self.def_only_site(dependent, scope)
         } else {
             None

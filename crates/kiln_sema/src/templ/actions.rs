@@ -340,6 +340,8 @@ impl Sema<'_, '_> {
         let array_element = std::mem::take(&mut self.written_walk_prov.member_array_element);
         let dep_member_qual =
             if prefix.is_none() { self.def_only_site(scope_dep, scope) } else { None };
+        // An unsettled object's class only says what the records say (WP-6021).
+        let scope = if scope_dep { scope.map(|_| MemberScope::Dependent) } else { scope };
         // The object's class is known, but an instantiation can find another
         // `name` in it (WP-5792).
         let open_class = match scope {
@@ -483,6 +485,7 @@ impl Sema<'_, '_> {
             Some(bt)
         };
         self.templ.member_dependent_chain = None;
+        let unsettled = self.is_unsettled_object(base);
         self.written_walk_prov.member_array_element =
             arrow && self.ast.types.is_array(bt) && self.ast.types.is_dependent(bt);
         self.templ.member_scope = obj.and_then(|o| {
@@ -494,13 +497,26 @@ impl Sema<'_, '_> {
                 None
             }
         });
+        // The current instantiation without a dependent base: its record says
+        // so (`DependentObject` with `No`) only if the object is reached
+        // through members (spec/ast.md §18.16.9, WP-6021).
+        if unsettled
+            && let Some(MemberScope::Class(c)) = self.templ.member_scope
+            && self.member_class_def_only_site(c).is_none()
+            && !self.is_object_through_members(base)
+        {
+            self.templ.member_scope = Some(MemberScope::Dependent);
+        }
         // WP-5523: a current-instantiation object (e.g. `this->` / `(*this).`)
         // without dependent bases resolves member qualifiers definitively at
         // definition; only non-current-instantiation dependent objects (and
         // current-instantiation objects with dependent bases, checked via
         // `MemberScope::Class(c)`) stay excluded.
+        // An unsettled object (WP-6021) is dependent too; `Class(c)` beside
+        // this flag is the class kiln computes for it, read by
+        // `def_only_site` only.
         self.written_walk_prov.member_scope_dependent =
-            matches!(self.templ.member_scope, Some(MemberScope::Dependent));
+            unsettled || matches!(self.templ.member_scope, Some(MemberScope::Dependent));
     }
 
     /// The object of `a->first::m` on an array `a` of type `bt`: an element.
@@ -536,17 +552,21 @@ impl Sema<'_, '_> {
             names_type: false,
         };
         match scope {
-            _ if dependent => Some(unknown),
             Some(MemberScope::Dependent) => Some(unknown),
+            None => dependent.then_some(unknown),
             Some(MemberScope::Class(c)) => {
-                let site = self.member_class_def_only_site(c)?;
+                // Of the current instantiation without a dependent base, but
+                // reached through data members of local classes only
+                // ([`Self::is_object_through_members`]).
+                let site = self
+                    .member_class_def_only_site(c)
+                    .or(dependent.then_some(DefOnlySite::DependentObject))?;
                 let dependent_base = self.dependent_base_answer(c, 0);
                 Some(DepMemberFirst {
                     object: DefOnlyObject { site, dependent_base },
                     names_type: !self.is_dependent_type(self.tag_type(c)),
                 })
             }
-            None => None,
         }
     }
 
@@ -580,7 +600,9 @@ impl Sema<'_, '_> {
     /// dependent object type).
     pub fn member_qualifier_class(&self) -> Option<DeclId> {
         match self.templ.member_scope {
-            Some(MemberScope::Class(c)) => Some(c),
+            Some(MemberScope::Class(c)) if !self.written_walk_prov.member_scope_dependent => {
+                Some(c)
+            }
             _ => None,
         }
     }
@@ -3286,7 +3308,7 @@ impl Sema<'_, '_> {
         // instantiation: a member of an unknown specialization
         // ([temp.dep.type]/5), even where the definition finds one (WP-5792).
         let dep_qual = qual.is_some_and(|q| {
-            self.is_dependent_ctx(q.ctx) || self.object_class_qualifier_open(bt, arrow, q.nns)
+            self.is_dependent_ctx(q.ctx) || self.object_class_qualifier_open(base, arrow, q.nns)
         });
         // `this->operator T()` with `T` dependent ([temp.dep.expr]/3).
         let dep_name = self.is_dependent_conversion_name(name);

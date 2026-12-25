@@ -15716,7 +15716,9 @@ classification for the supported patterns.
   qualifier rows (WP-3406;
   `tests/conformance/written_refs/spec-member-qualifier-object-class.cpp`).
   Objects of an open local or member class (spec/sema-templates.md, "The
-  first name of a member access's qualifier") and what an `operator->`
+  first name of a member access's qualifier"), unsettled objects of the
+  class itself (`h.p->N::B::f()`, WP-6021;
+  `spec-member-qualifier-data-member.cpp` there) and what an `operator->`
   returns have the same rows. So has the destructor form
   `t->acme::B::~B()`: `acme`, the first `B` (resolved entries) and the
   destroyed type `B` (WP-5792;
@@ -28559,13 +28561,56 @@ decided once, for the first component, and is the same for all components
 behind it. Where several hold, the first in this order is recorded:
 
 - `DependentObject`: the object's type is dependent and not the current
-  instantiation (`t.legacy::B::m()`);
+  instantiation (`t.legacy::B::m()`); or none of the two forms below holds
+  but the object is unsettled (WP-6021, next paragraph);
 - `TemplatedClass`: the object's class is declared in a dependent context
   and is not the current instantiation: a local class of a template, or a
   nested, sibling or not yet defined member class. A local class with a
   dependent base, used outside its own members, has this form;
 - `DependentBase`: the object's class is the current instantiation and has a
   base of dependent type, itself or through a base (`this->`, `(*this).`).
+
+*Unsettled objects* (WP-6021): `h.p->legacy::B::m()` with
+`struct H { C *p; };` in `C`, `l.p->` with a local `L`, `(*&p)->`
+(spec/sema-templates.md, "The first name of a member access's qualifier").
+Kiln computes the object's class and the record speaks of that class, with
+the site form and the answer that an object known to be of it has. If the
+class is the current instantiation (`C` itself) and has no dependent base, a
+settled object (`this->`) has proven routes, and an unsettled one has a
+record `DependentObject`. An object with any operand that is unsettled is
+unsettled, except in the forms that the list there names
+(`__builtin_choose_expr(1, h.p, 0)->` and `a[f(h.z)]->` have a record,
+`static_cast<C *>(h.p)->` and `a[sizeof(h.z)]->` have routes;
+`tests/conformance/written_refs/spec-member-qualifier-unsettled-operand.cpp`).
+
+The pair `DependentObject` with the answer `No` means exactly this: *the
+object is of the current instantiation, whose class has no dependent base, and
+is reached from an expression of known class only through data members of local
+classes of the enclosing templates (and `*` or a built-in subscript on them,
+whose index is settled), so its class is the same in every instantiation.* The record is weaker than
+necessary: the routes would be proven. An object whose type depends on a
+template parameter never has the pair
+(`tests/conformance/written_refs/spec-member-qualifier-dependent-object-answer.cpp`
+lists the forms). Nor has one that is reached through a data member of a member
+class, which an explicit specialization can declare differently, one that
+any other form gives (`(*&p)->`, `(c ? p : q)->`,
+`_Generic(0, int: h.p)->`), or one named by a member
+that is found in a base of a class with a dependent base, where a member of the
+dependent base can hide it ([class.member.lookup]/4): these have `Unknown`. The
+routes of the pair have the same form as in a `TemplatedClass` record with `No`
+(`tests/conformance/written_refs/spec-member-qualifier-data-member-no-dependent-base.cpp`
+pins both). In
+
+```cpp
+template <class T> struct C : legacy::B {
+  struct H { C *p; };
+  int g(H h) { return h.p->legacy::B::m(); }
+};
+template <> struct C<int>::H { Other *p; };
+```
+
+`C<int>::g` finds a member `legacy` of `Other`, as in clang 19 and 22, so the
+record of `h.p->` has `Unknown`.
 
 **Whether the object's class has a dependent base**
 (`object_dependent_base`). `site` does not say it: `TemplatedClass` covers a
@@ -28585,7 +28630,8 @@ local class cannot be specialized.
   in a class template answers `Yes` also where the member class `P` has no
   dependent base.
 - `No`: every base at every depth is recorded, and none is of dependent type.
-- `Unknown`: the object's type is dependent (`DependentObject` always), or the
+- `Unknown`: the object's type is dependent (`DependentObject`, except for the
+  pair described above), or the
   class or a base has no definition yet, is still being defined, or is
   invalid.
 

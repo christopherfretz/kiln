@@ -1,0 +1,51 @@
+member_qualifier_data_member.h:4:34-4:36  type  'B2' -> B2@member_qualifier_data_member.h:3:8 in=HN::N::B@member_qualifier_data_member.h:4:30 routes=ord(::->B2@member_qualifier_data_member.h:3:8)
+member_qualifier_data_member.h:5:14-5:16  base  'B2' -> B2@member_qualifier_data_member.h:3:8 in=Has@member_qualifier_data_member.h:5:8 routes=ord(::->B2@member_qualifier_data_member.h:3:8)
+member_qualifier_data_member.h:5:18-5:20  base  'HN' -> HN@member_qualifier_data_member.h:4:8 in=Has@member_qualifier_data_member.h:5:8 routes=ord(::->HN@member_qualifier_data_member.h:4:8)
+member_qualifier_data_member.h:7:25-7:27  type  'B1' -> B1@member_qualifier_data_member.h:2:8 in=N::B@member_qualifier_data_member.h:7:21 routes=ord(::->B1@member_qualifier_data_member.h:2:8)
+member_qualifier_data_member.h:8:31-8:32  base  'T' -> T@member_qualifier_data_member.h:8:17 in=C@member_qualifier_data_member.h:8:27
+member_qualifier_data_member.h:8:34-8:36  base  'B1' -> B1@member_qualifier_data_member.h:2:8 in=C@member_qualifier_data_member.h:8:27 routes=ord(::->B1@member_qualifier_data_member.h:2:8)
+member_qualifier_data_member.h:9:14-9:15  type  'C' -> C@member_qualifier_data_member.h:8:27 in=C::H::p@member_qualifier_data_member.h:9:17 how=injected
+member_qualifier_data_member.h:10:3-10:4  type  'C' -> C@member_qualifier_data_member.h:8:27 in=C::self@member_qualifier_data_member.h:10:6 how=injected
+member_qualifier_data_member.h:13:15-13:16  type  'H' -> C::H@member_qualifier_data_member.h:9:10 in=h@member_qualifier_data_member.h:13:18
+member_qualifier_data_member.h:14:15-14:16  type  'C' -> C@member_qualifier_data_member.h:8:27 in=q@member_qualifier_data_member.h:14:18 how=injected
+member_qualifier_data_member.h:11:32-11:33  nns  'N' -> N@member_qualifier_data_member.h:7:11 in=C::by_this@member_qualifier_data_member.h:11:7 def-only=dependent-base,base=yes:ord(::->N@member_qualifier_data_member.h:7:11)
+member_qualifier_data_member.h:11:35-11:36  nns  'B' -> N::B@member_qualifier_data_member.h:7:21 q=member_qualifier_data_member.h:11:32 in=C::by_this@member_qualifier_data_member.h:11:7 def-only=dependent-base,base=yes:qual(N@member_qualifier_data_member.h:7:11->N::B@member_qualifier_data_member.h:7:21)
+member_qualifier_data_member.h:11:38-11:39  member  'm' -> B1::m@member_qualifier_data_member.h:2:17 q=member_qualifier_data_member.h:11:35 in=C::by_this@member_qualifier_data_member.h:11:7 would-be-dep
+member_qualifier_data_member.h:12:28-12:32  expr  'self' -> C::self@member_qualifier_data_member.h:10:6 in=C::by_member@member_qualifier_data_member.h:12:7 would-be-dep
+member_qualifier_data_member.h:12:34-12:35  nns  'N' -> N@member_qualifier_data_member.h:7:11 in=C::by_member@member_qualifier_data_member.h:12:7 def-only=dependent-base,base=yes:ord(::->N@member_qualifier_data_member.h:7:11)
+member_qualifier_data_member.h:12:37-12:38  nns  'B' -> N::B@member_qualifier_data_member.h:7:21 q=member_qualifier_data_member.h:12:34 in=C::by_member@member_qualifier_data_member.h:12:7 def-only=dependent-base,base=yes:qual(N@member_qualifier_data_member.h:7:11->N::B@member_qualifier_data_member.h:7:21)
+member_qualifier_data_member.h:12:40-12:41  member  'm' -> B1::m@member_qualifier_data_member.h:2:17 q=member_qualifier_data_member.h:12:37 in=C::by_member@member_qualifier_data_member.h:12:7 would-be-dep
+member_qualifier_data_member.h:13:30-13:31  expr  'h' -> h@member_qualifier_data_member.h:13:18 in=C::through@member_qualifier_data_member.h:13:7
+member_qualifier_data_member.h:13:32-13:33  member  'p' -> C::H::p@member_qualifier_data_member.h:9:17 in=C::through@member_qualifier_data_member.h:13:7 would-be-dep
+member_qualifier_data_member.h:13:35-13:36  nns  'N' -> N@member_qualifier_data_member.h:7:11 in=C::through@member_qualifier_data_member.h:13:7 def-only=dependent-base,base=yes:ord(::->N@member_qualifier_data_member.h:7:11)
+member_qualifier_data_member.h:13:35-13:36  nns  'N' -> HN::N@member_qualifier_data_member.h:4:20 spec=C<Has>::through@member_qualifier_data_member.h:13:7
+member_qualifier_data_member.h:13:38-13:39  nns  'B' -> N::B@member_qualifier_data_member.h:7:21 q=member_qualifier_data_member.h:13:35 in=C::through@member_qualifier_data_member.h:13:7 def-only=dependent-base,base=yes:qual(N@member_qualifier_data_member.h:7:11->N::B@member_qualifier_data_member.h:7:21)
+member_qualifier_data_member.h:13:38-13:39  nns  'B' -> HN::N::B@member_qualifier_data_member.h:4:30 spec=C<Has>::through@member_qualifier_data_member.h:13:7
+member_qualifier_data_member.h:13:41-13:42  member  'm' -> (dependent) q=member_qualifier_data_member.h:13:38 in=C::through@member_qualifier_data_member.h:13:7 def=1+base
+member_qualifier_data_member.h:13:41-13:42  member  'm' def=B1::m@member_qualifier_data_member.h:2:17
+member_qualifier_data_member.h:13:41-13:42  member  'm' -> B1::m@member_qualifier_data_member.h:2:17 spec=C<None>::through@member_qualifier_data_member.h:13:7
+member_qualifier_data_member.h:13:41-13:42  member  'm' -> B2::m@member_qualifier_data_member.h:3:17 spec=C<Has>::through@member_qualifier_data_member.h:13:7
+member_qualifier_data_member.h:14:33-14:34  expr  'q' -> q@member_qualifier_data_member.h:14:18 in=C::address@member_qualifier_data_member.h:14:7
+member_qualifier_data_member.h:14:37-14:38  nns  'N' -> N@member_qualifier_data_member.h:7:11 in=C::address@member_qualifier_data_member.h:14:7 def-only=dependent-base,base=yes:ord(::->N@member_qualifier_data_member.h:7:11)
+member_qualifier_data_member.h:14:37-14:38  nns  'N' -> HN::N@member_qualifier_data_member.h:4:20 spec=C<Has>::address@member_qualifier_data_member.h:14:7
+member_qualifier_data_member.h:14:40-14:41  nns  'B' -> N::B@member_qualifier_data_member.h:7:21 q=member_qualifier_data_member.h:14:37 in=C::address@member_qualifier_data_member.h:14:7 def-only=dependent-base,base=yes:qual(N@member_qualifier_data_member.h:7:11->N::B@member_qualifier_data_member.h:7:21)
+member_qualifier_data_member.h:14:40-14:41  nns  'B' -> HN::N::B@member_qualifier_data_member.h:4:30 spec=C<Has>::address@member_qualifier_data_member.h:14:7
+member_qualifier_data_member.h:14:43-14:44  member  'm' -> (dependent) q=member_qualifier_data_member.h:14:40 in=C::address@member_qualifier_data_member.h:14:7 def=1+base
+member_qualifier_data_member.h:14:43-14:44  member  'm' def=B1::m@member_qualifier_data_member.h:2:17
+member_qualifier_data_member.h:14:43-14:44  member  'm' -> B1::m@member_qualifier_data_member.h:2:17 spec=C<None>::address@member_qualifier_data_member.h:14:7
+member_qualifier_data_member.h:14:43-14:44  member  'm' -> B2::m@member_qualifier_data_member.h:3:17 spec=C<Has>::address@member_qualifier_data_member.h:14:7
+member_qualifier_data_member.h:16:16-16:17  type  'C' -> C@member_qualifier_data_member.h:8:27 in=C::L::p@member_qualifier_data_member.h:16:19 how=injected
+member_qualifier_data_member.h:17:12-17:13  expr  'l' -> C::l@member_qualifier_data_member.h:16:24 in=C::local@member_qualifier_data_member.h:15:7
+member_qualifier_data_member.h:17:14-17:15  member  'p' -> C::L::p@member_qualifier_data_member.h:16:19 in=C::local@member_qualifier_data_member.h:15:7 would-be-dep
+member_qualifier_data_member.h:17:17-17:18  nns  'N' -> N@member_qualifier_data_member.h:7:11 in=C::local@member_qualifier_data_member.h:15:7 def-only=dependent-base,base=yes:ord(::->N@member_qualifier_data_member.h:7:11)
+member_qualifier_data_member.h:17:17-17:18  nns  'N' -> HN::N@member_qualifier_data_member.h:4:20 spec=C<Has>::local@member_qualifier_data_member.h:15:7
+member_qualifier_data_member.h:17:20-17:21  nns  'B' -> N::B@member_qualifier_data_member.h:7:21 q=member_qualifier_data_member.h:17:17 in=C::local@member_qualifier_data_member.h:15:7 def-only=dependent-base,base=yes:qual(N@member_qualifier_data_member.h:7:11->N::B@member_qualifier_data_member.h:7:21)
+member_qualifier_data_member.h:17:20-17:21  nns  'B' -> HN::N::B@member_qualifier_data_member.h:4:30 spec=C<Has>::local@member_qualifier_data_member.h:15:7
+member_qualifier_data_member.h:17:23-17:24  member  'm' -> (dependent) q=member_qualifier_data_member.h:17:20 in=C::local@member_qualifier_data_member.h:15:7 def=1+base
+member_qualifier_data_member.h:17:23-17:24  member  'm' def=B1::m@member_qualifier_data_member.h:2:17
+member_qualifier_data_member.h:17:23-17:24  member  'm' -> B1::m@member_qualifier_data_member.h:2:17 spec=C<None>::local@member_qualifier_data_member.h:15:7
+member_qualifier_data_member.h:17:23-17:24  member  'm' -> B2::m@member_qualifier_data_member.h:3:17 spec=C<Has>::local@member_qualifier_data_member.h:15:7
+12:19-12:22  type  'Has' -> Has@member_qualifier_data_member.h:5:8 in=C@12:17 routes=ord(::->Has@member_qualifier_data_member.h:5:8)
+12:17-12:18  spec-target  'C' -> C@member_qualifier_data_member.h:8:27 in=C@12:17
+13:19-13:23  type  'None' -> None@member_qualifier_data_member.h:6:8 in=C@13:17 routes=ord(::->None@member_qualifier_data_member.h:6:8)
+13:17-13:18  spec-target  'C' -> C@member_qualifier_data_member.h:8:27 in=C@13:17

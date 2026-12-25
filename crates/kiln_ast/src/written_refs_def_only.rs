@@ -23,7 +23,10 @@ use crate::ids::DeclId;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, kiln_snap::Snap)]
 pub enum DefOnlySite {
     /// The object's type is dependent and not the current instantiation
-    /// (`t.legacy::B::m()`).
+    /// (`t.legacy::B::m()`). With [`DependentBaseAnswer::No`]: the object is
+    /// of the current instantiation, which has no dependent base, but is
+    /// reached through data members of local classes (`l.p->legacy::B::m()`,
+    /// WP-6021).
     DependentObject,
     /// The object's class is a templated class that is not the current
     /// instantiation: a local class of a template, or a nested, sibling or

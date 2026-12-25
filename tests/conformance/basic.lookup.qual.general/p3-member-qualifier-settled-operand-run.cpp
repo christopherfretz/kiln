@@ -1,0 +1,116 @@
+// [basic.lookup.qual.general]/2-3, [temp.dep.expr]/3-4: the expressions whose type is known at
+// the definition although an operand's is not (as `h.z` in
+// p3-member-qualifier-unsettled-operand-run.cpp): the type is written (a cast, `new`, a compound
+// literal, a declared variable), is that of the operator (`sizeof`, `noexcept`, `typeid`,
+// `requires`, a trait), or is another operand's (the selected one of `_Generic`, the last of a
+// statement expression). The object `a[E]` is a `C`, and `N` in `a[E]->N::B::m()` is the
+// definition's: 4, as in clang 19 and 22 (WP-6021). GCC has not every form.
+//@ expect: run
+//@ std: c++20
+//@ stdout: 67 rows
+extern "C" int printf(const char *, ...);
+namespace std { class type_info; }
+void *operator new(decltype(sizeof 0), void *p) noexcept { return p; }
+struct B1 { int m() { return 4; } };
+struct B2 { int m() { return 50; } };
+namespace N { using B = B1; }
+struct X : B2 { struct N { using B = B2; }; };
+struct D {
+  int i;
+  int f() const { return i; }
+  int operator[](int) const { return 0; }
+  int operator+(int) const { return 0; }
+};
+struct Eq { bool operator==(const Eq &) const { return false; } };
+struct Ptr {
+  D *d;
+  D *operator->() const { return d; }
+  D &operator*() const { return *d; }
+};
+template <class U> struct Ded { int z; Ded(U) : z(0) {} };
+template <int> struct Arr { int z = 0; static constexpr int s = 0; typedef int I; };
+template <int> constexpr int vn = 0;
+template <int> int fn() { return 0; }
+template <class U> int ft(U) { return 0; }
+inline int gi(int) { return 0; }
+inline int gn(int) noexcept { return 0; }
+inline int gd(const D &) { return 0; }
+inline int gv(int, ...) { return 0; }
+typedef int V4 __attribute__((vector_size(16)));
+template <class U> concept Any = true;
+struct Conv { int z; Conv(int) : z(0) {} };
+struct Bn { int n = 0; int fb() { return 0; } static int sb() { return 0; } };
+// R(name, index, declarations before it)
+#define ROWS(R)                                                                                \
+  R(size_of, sizeof(h.z) * 0, ) R(size_of_deref, sizeof *h.q * 0, )                            \
+  R(size_of_type, sizeof(__typeof__(h.z)) * 0, ) R(align_of, alignof(h.z) * 0, )               \
+  R(no_except, noexcept(h.z) * 0, ) R(c_cast, (int)h.z, ) R(c_cast_void, ((void)h.z, 0), )     \
+  R(functional, int(h.z), ) R(functional_list, int{h.z}, )                                     \
+  R(functional_typedef, V(h.q)[0], typedef int *V) R(functional_class, Conv(h.z).z, )          \
+  R(functional_aggregate, D(h.z).i, ) R(list_aggregate, D{h.z}.i, )                            \
+  R(list_designated, D{.i = h.z}.i, ) R(cast_class, ((Conv)h.z).z, )                           \
+  R(cast_written, Ded<int>(h.z).z, ) R(cast_static, static_cast<int>(h.z), )                   \
+  R(cast_const, const_cast<int &>(h.z), ) R(cast_reinterpret, *reinterpret_cast<int *>(h.q), ) \
+  R(cast_dynamic, dynamic_cast<const D &>(h.d).i, )                                            \
+  R(cast_bit, __builtin_bit_cast(int, h.z), ) R(literal, (int){h.z}, )                         \
+  R(literal_class, (D){h.z}.i, ) R(new_, *new int(h.z), ) R(new_list, *new int{h.z}, )         \
+  R(new_bound, *new int[1 + h.z]{}, ) R(new_placement, *new (h.q) int(0), )                    \
+  R(delete_, (z ? delete h.q : (void)0, 0), ) R(throw_, z ? throw h.z : 0, )                   \
+  R(type_id, (typeid(h.z), 0), ) R(requires_, requires { h.z; } * 0, )                         \
+  R(concept_, Any<decltype(h.z)> * 0, ) R(trait, __is_same(__typeof__(h.z), int) * 0, )        \
+  R(trait_expression, __is_lvalue_expr(h.z) * 0, )                                             \
+  R(trait_array, __array_rank(__typeof__(h.z)) * 0, )                                          \
+  R(offset, __builtin_offsetof(A, a[h.z]) * 0, struct A { int a[2]; })                         \
+  R(convert, __builtin_convertvector(h.v, V4)[0], )                                            \
+  R(generic, _Generic(0, int: 0, default: h.z), )                                              \
+  R(choose, __builtin_choose_expr(1, 0, h.z), ) R(statement, ({ (void)h.z; 0; }), )            \
+  R(statement_variable, ({ int k = h.z; k; }), ) R(not_pointer, !p, ) R(not_this, !this, )     \
+  R(variable, k, int k = h.z) R(variable_const, k, const int k = h.z)                          \
+  R(variable_ref, k, int &k = h.z) R(variable_class, k.i, D k = h.d)                           \
+  R(variable_array, k[0], int k[1] = {h.z}) R(auto_cast, k, auto k = (int)h.z)                 \
+  R(auto_size, k, auto k = sizeof(h.z) * 0) R(type_of_cast, k, __typeof__((int)h.z) k = 0)     \
+  R(type_of_size, k, __typeof__(sizeof(h.z)) k = 0)                                            \
+  R(bound_size, k[0], int k[sizeof(sizeof(h.z))] = {})                                         \
+  R(bound_cast, k[0], int k[sizeof((int)h.z)] = {}) R(bound_literal, k[0], int k[] = {0})      \
+  R(temporary, C().own, ) R(own_, own, ) R(own_this, this->own, ) R(own_self, self->own, )     \
+  R(own_cast, ((C *)h.p)->own, ) R(base_name, n, ) R(base_qualified, this->Bn::n, )            \
+  R(base_static, sb(), ) R(static_, si(0), ) R(default_argument, sd(0), )                      \
+  R(own_bound, os[0], ) R(index_first, 0[k], int k[1] = {})
+template <class T> struct C : T, B1, Bn {
+  struct H {
+    int z; bool b; int *q; C *p; D d; Eq e; Ptr r; V4 v; int a[2]; _Atomic(int) t; __builtin_va_list l;
+  };
+  C *self = this;
+  int own = 0;
+  __typeof__(((H *)0)->z) ot = 0;
+  int ob[sizeof(((H *)0)->z)] = {}, os[sizeof(int)] = {};
+  static __typeof__(((H *)0)->z) orr() { return 0; }
+  static int si(int) { return 0; }
+  static int sd(int, int = sizeof(((H *)0)->z)) { return 0; }
+  int f0() { return 0; }
+#define DEFINE(name, index, ...)                      \
+  int name(H h, C *p) {                               \
+    C *a[2] = {this, this};                           \
+    int z = 0, D::*pm = &D::i;                        \
+    D d{0}, d3{0};                                    \
+    Eq e;                                             \
+    __VA_ARGS__;                                      \
+    return a[index]->N::B::m();                       \
+  }
+  ROWS(DEFINE)
+};
+int main() {
+  static C<X> c;
+  static C<X>::H h{};
+  D d{0};
+  h.b = true;
+  h.q = h.a;
+  h.p = &c;
+  h.r.d = &d;
+  int rows = 0;
+#define RUN(name, ...)                                \
+  if (int r = c.name(h, &c); ++rows, r != 4)          \
+    printf(#name " %d\n", r);
+  ROWS(RUN)
+  printf("%d rows\n", rows);
+}

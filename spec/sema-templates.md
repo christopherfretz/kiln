@@ -5444,7 +5444,7 @@ here because the GCC cases reaching them are template tests:
   3. The definition's answer is final when the class was not open.
 
   An object's class is open when an instantiation can find another
-  member `N` in it:
+  member `N` in it, or when the class itself is not settled:
   - the object is of a dependent type other than the current
     instantiation (`T`, `T *`, `S<T>` outside `S`); or
   - it is of a class declared in a template (a member class, or a local
@@ -5454,11 +5454,97 @@ here because the GCC cases reaching them are template tests:
     access, or is a member class (an explicit specialization can replace
     it), or has a base, at any depth, that is dependent, incomplete or
     itself open. A local class's own member `N` closes it: nothing in a
-    base can hide it.
+    base can hide it; or
+  - the object, of a class of the template, is given by an expression
+    whose type is not settled at the definition, although kiln computes
+    it (WP-6021, `Sema::is_unsettled_object`; next paragraph).
+
+  *Settled objects* (WP-6021). Kiln gives `h.p` with
+  `struct H { S *p; };` in `S` the type `S *`. An explicit specialization
+  of `H` can declare `p` differently, so by [temp.dep.type]/1.3 and /10.3
+  the object of `h.p->N::f()` is not known to be of the current
+  instantiation, and clang gives the expression `<dependent type>`. `N` is
+  therefore looked up again in the instantiation, whatever class the
+  object has. The object is read as it is written: a conversion to a base
+  that the access adds is not a cast.
+
+  An expression is unsettled when it is of a dependent type, and *by
+  default when any operand of it is*: an operand, a condition, an argument,
+  an index, a controlling expression, or an entity's written template
+  arguments (`Sema::is_unsettled_expr`). An expression form that this
+  section does not name is therefore on the unsettled side: `&e`, an
+  assignment, comma, binary or conditional operator, a call, a lambda, a
+  braced list (`(*&p)->`, `((void)0, p)->`, `(h.p ?: p)->`, `a[f(h.z)]->`).
+  Of the forms that name an entity:
+  - a member access `x.m` or `x->m` is unsettled when `x` is, or is of a
+    dependent class that is not the current instantiation where the access
+    is written: a member class of the template that does not enclose the
+    access, a local or unnamed class or union that does not enclose it, or
+    any class derived from these or from `S` itself (`l.self->` with
+    `struct L : S {} l`). Only semantic enclosure counts: a friend defined
+    in `H` is not in `H`. An anonymous union's or struct's member is a
+    member of the class that holds the union. `this->m` is unsettled too
+    when `m` is found in a base and the class has a dependent base, which
+    can hide it; `m` and `this->Bn::m` are not. A member function is
+    unsettled except a static one named without an object;
+  - a variable, parameter or binding is unsettled when its declared type is
+    dependent, and, where the initializer gives the type (`auto`, a
+    deduced class template, `int a[] = { ... }`, a structured binding), when
+    the initializer is.
+
+  The *exceptions* are the forms whose type does not come from the operand.
+  For them only what is written counts:
+  - the type is written: a C-style, functional, `static_cast`,
+    `const_cast`, `reinterpret_cast`, `dynamic_cast` or
+    `__builtin_bit_cast` cast, `S{...}`, `S(...)`, a compound literal,
+    `new S`, `__builtin_convertvector`, `__builtin_va_arg`. A placeholder
+    (`auto(e)`, `new auto(e)`, `SP{e}`) or an array bound that the
+    initializer gives is not written, and the operands count;
+  - the type is the operator's: `sizeof`, `alignof`, `noexcept`,
+    `offsetof`, `typeid`, `throw`, `delete`, a *requires-expression*, a
+    *concept-id*, a type or expression trait, and `!e` for a pointer `e`;
+  - the type is one operand's: the selected association of `_Generic` and
+    the selected operand of `__builtin_choose_expr` (unsettled also when
+    the controlling type, or the condition's value, is), and the last
+    expression of a statement expression;
+  - `e`, `(e)`, `*e`, `+e`, `-e`, `~e`, `++e`, `e++`, `--e`, `e--` and
+    `__extension__ e` are as `e`; `a[i]` is as `a`, and unsettled with an
+    unsettled `i`, in either order of writing.
+
+  Where the *value* of an expression is part of a type (an array bound, a
+  template argument, the condition of `__builtin_choose_expr`), a form of
+  the first two groups counts with its operands (`int[sizeof(h.z)]`).
+  `tests/conformance/basic.lookup.qual.general/` has one row for each form:
+  `p3-member-qualifier-unsettled-operand-run.cpp`,
+  `p3-member-qualifier-settled-operand-run.cpp` and
+  `p3-member-qualifier-unsettled-object-run.cpp`, equal in clang 19 and 22.
+  The class of an object is read from the type as written, not from the
+  canonical type, in which `C` of `template <int I> struct C` is a `C<I>`
+  (`p3-member-qualifier-own-class-parameter-kinds-run.cpp`).
+  Three forms are unsettled here and settled in clang, all kiln's own
+  typing: an unscoped enumerator of a member enumeration, `!p && z` and
+  `!!p * 0` with a pointer `p`, and a written
+  `std::initializer_list<int>{h.z}`, whose written type the tree does not
+  keep.
+
+  In the member functions of `H`, of its nested classes and in their
+  lambdas `H` is the current instantiation, and `p->N::f()` and
+  `h.p->N::f()` are settled. The qualifier of a settled object must find its
+  first name at the definition; that of an unsettled one need not
+  (`h.p->A::f()` in a class template that has no `A` and no base). For a
+  settled object whose class has a dependent base this is stricter than the
+  standard: the name can be a member of that base, clang 19 and 22 and g++
+  16.1 accept the access and find it at the instantiation, and kiln rejects
+  it at the definition (WP-6300, docs/status/deviations.md). The rule is
+  read in clang 19's source (`LookupMemberExpr`, `CreateBuiltinUnaryOp`,
+  `CreateOverloadedBinOp`, `computeDeclContext`); for clang 22 it is
+  inferred from equal answers. g++ 13, 14 and 16.1 keep the definition's `N` for
+  all of these objects (docs/status/deviations.md).
 
   The class that encloses the access (`this->N::f()`; `p->N::f()` in `S`
   with `p` a variable or parameter declared as `S *`, or a data member of
-  `S` itself) is the current instantiation, or as a local class
+  `S` itself named through a settled object) is the current instantiation,
+  or as a local class
   cannot change without its member function, and is not open: the
   definition's `N` stands, also when the class has a dependent base with
   another `N`. So it does for the pattern of a class template, partial
@@ -5505,19 +5591,12 @@ here because the GCC cases reaching them are template tests:
   template is a member of another class (`Out::AM<T>` for `Out::M<T>`), and
   kiln keeps the definition's if its parameters are types.
 
-  Known difference (WP-6021): the definition's `N` stands in kiln also for
-  an object of the enclosing class that is reached through a data member of
-  a member class or a local class: `h.p->`, `(h.p)->`, `(*h.p).`,
-  `hp->p->`, `h.a[0]->` and `H{this}.p->` with
-  `struct H { S *p; S *a[2]; };` in `S`, and `l.p->` with a local
-  `struct L { S *p; } l;`. clang 19 and 22 look `N` up again for these
-  seven; g++ 13, 14 and 16.1 keep the definition's
-  (docs/status/deviations.md).
-
   *How the instantiation tells.* Nothing is stored at the definition. The
   substitution compares the type that the pattern's object has with the
   class that it becomes (`Substituter::relook_applies`): the object was
-  the current instantiation if the class encloses the instantiated
+  the current instantiation if the pattern's expression is settled (asked
+  again there, with the classes that enclose the instantiated function:
+  `Substituter::was_current`), the class encloses the instantiated
   function (`Sema::encloses_with_friends`: for a friend, the class it is
   defined in) and the written arguments are those of the template or
   partial specialization from which the class is instantiated
@@ -5534,8 +5613,8 @@ here because the GCC cases reaching them are template tests:
   stands for an `x` that is the current instantiation (`C &x`, `C<T> &x`,
   `C<T *> &x` in the partial specialization `C<T *>`), whatever its
   `operator->` returns, and `N` is looked up again for an `x` of type
-  `SP<T>`, or `SP<C>` in `C`. clang 19 and 22 do the same, except for the
-  objects of WP-6021 above
+  `SP<T>`, or `SP<C>` in `C`, or an unsettled `x` (`h.c->N::B::m()` with a
+  member `C &c` of a member class). clang 19 and 22 do the same
   (`Sema::pattern_object`, `Substituter::names_pattern_of`).
 
   An access on an open class is a
@@ -5554,7 +5633,9 @@ here because the GCC cases reaching them are template tests:
   and a qualified name is dependent when its lookup context is the current
   instantiation, has a dependent base, and the lookup finds nothing
   (/5.4): `N` of `l.N::B::m()` with `struct L : T {} l;`. g++ 13, 14 and
-  16.1 look nothing up again for any of these objects.
+  16.1 look nothing up again for any of these objects. For `h.p->` the text
+  supports the second lookup: [temp.dep.type]/1.3 makes `H` the current
+  instantiation only in its own definition.
 
   By the letter of /5.4, `N` of `this->N::B::m()` in a class template with
   a dependent base is dependent too, and a base's `N` would be found in the
@@ -5597,7 +5678,8 @@ here because the GCC cases reaching them are template tests:
   `p4-member-qualifier-destructor-diag.cpp`,
   `tests/conformance/class.local/member-class-defined-later*-run.cpp`,
   `tests/conformance/written_refs/spec-member-qualifier-object-class.cpp`,
-  `spec-member-qualifier-open-class.cpp`.
+  `spec-member-qualifier-open-class.cpp`,
+  `spec-member-qualifier-data-member.cpp` (also `-pch`, `-image`).
 - **A resolved `MemberExpr` naming a member function template
   specialization** is rebuilt from the member name and the template
   arguments *as written* ([temp.arg.explicit]/4; clang
