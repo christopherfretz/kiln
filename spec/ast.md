@@ -21214,6 +21214,19 @@ Known gaps, reads that are neither recorded nor counted by themselves:
   struct gps { using duration = dur<long, sys::period>; using tp = S<gps>; };
   ```
 
+- **What a deduction guide computes** (WP-6475). Class template argument
+  deduction in a key has no row for the guide that it chose. The key is
+  certified, and nothing it has leads to `v`, although a specialization
+  `v<int>` changes `A<int>`:
+
+  ```cpp
+  template <class T> constexpr int v = 1;
+  template <int N> struct IC { static constexpr int value = N; };
+  template <class T> struct G { template <class U> G(U); using type = T; };
+  template <class U> G(U) -> G<IC<v<U>>>;
+  template <class T> using A = IC<decltype(G(T()))::type::value>;
+  ```
+
   The key of `S<gps>`'s default argument was certified there with and without
   a specialization of `gcd<1, 10>`. Now it reads `gps`, whose declaration has
   a miss, and has `cert=0` on both sides.
