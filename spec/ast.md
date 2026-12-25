@@ -24072,7 +24072,9 @@ special-member, type-trait, and partial-specialization match attempts:
     object's qualifier that is found nowhere (`y->X::get()`, an
     `Nns::Identifier` without a prefix) is not noted: the instantiation looks it
     up in the object's class and links no attempt there, so nothing reads its
-    head. For dependent operator entries
+    head. A class that the component completes, or that was complete, has no
+    place at it, and a key can lack that place without a completeness mark
+    (WP-6423). For dependent operator entries
     (`PatternNode::Oper(e, slot)`), `push_written_dependent_oper` records the
     written operator token's start location in `pattern_heads` at parse time
     (including dependent calls, subscripts, `->`, unary/binary operators, and
