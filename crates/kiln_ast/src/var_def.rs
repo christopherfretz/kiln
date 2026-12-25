@@ -8,6 +8,7 @@ use crate::Ast;
 use crate::decl::{DeclFlags, DeclKind, DefinitionBits, VarPlaceholder, VarStorage};
 use crate::ids::{DeclId, QualType};
 use crate::templates::SpecKind;
+use crate::types::TypeView;
 
 impl Ast {
     /// Whether variable `v` is a static data member declared in its class
@@ -281,12 +282,20 @@ impl Ast {
         let first = self.first(v);
         self.is_uninstantiated_var_spec(v, handed_over)
             || self.spec_info(first).is_some_and(|(_, s)| s.kind == SpecKind::ImplicitInstantiation)
-                && self
-                    .decls
-                    .var(first)
-                    .is_some_and(|x| x.spec.placeholder() != VarPlaceholder::None)
+                && self.var_type_deduced_from_init(first)
                 && !self.decls.get(first).has(DeclFlags::USED)
                 && !handed_over.contains(&first)
+    }
+
+    /// Whether the type of `v` was deduced from its initializer: `auto` and
+    /// `decltype(auto)`, or a class template's name without its arguments
+    /// (`W v(1);`, [dcl.type.class.deduct]), which is no
+    /// [`VarPlaceholder`] and stays in the type.
+    pub fn var_type_deduced_from_init(&self, v: DeclId) -> bool {
+        self.decls.var(v).is_some_and(|x| x.spec.placeholder() != VarPlaceholder::None)
+            || self.decls.get(v).ty().is_some_and(|t| {
+                matches!(self.types.view(t.ty()), TypeView::DeducedTemplateSpecialization { .. })
+            })
     }
 
     /// Whether a variable of type `t` cannot be defined without an

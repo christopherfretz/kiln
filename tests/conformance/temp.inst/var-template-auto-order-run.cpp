@@ -1,10 +1,7 @@
 //@ expect: run
 //@ std: c++20
 //@ stdout: 0 0 0 0 0 0
-// WP-6511: a `const auto` specialization, which may be constant, starts at its
-// reference, as with clang 19 and 22; an `auto` one that it reads starts with the
-// instantiations at the end of the unit, so each of the six reads 0. With
-// g++ 14 and 16.1 each reads 1: the order is unspecified ([basic.start.dynamic]/1).
+// WP-6004: 0 with clang 19/22, 1 with g++ 14/16.1: the order is unspecified ([basic.start.dynamic]/1).
 extern "C" int printf(const char *, ...);
 int e(int i) { return i; }
 template <int I> inline auto a = e(1);

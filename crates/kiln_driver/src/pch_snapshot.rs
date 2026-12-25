@@ -545,7 +545,10 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// its token-less twin).
 /// Version 393 (WP-5674) adds the skipped fields `InstState::arg_uses_left`
 /// and `InstState::dependent_cast`; the bytes are those of version 392.
-pub(crate) const FORMAT_VERSION: u32 = 393;
+/// Version 410 (WP-6004) adds the skipped field `Sema::handed_defs`. The bytes
+/// are those of version 393, but the queue and `ref_var_insts` hold more: the
+/// variables whose type comes from the initializer, in the order they start.
+pub(crate) const FORMAT_VERSION: u32 = 410;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

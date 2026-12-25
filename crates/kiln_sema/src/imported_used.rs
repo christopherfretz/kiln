@@ -29,6 +29,17 @@ use kiln_ast::{DeclId, ExprId, StmtId};
 use crate::Sema;
 use crate::lookup::LookupKind;
 
+/// The definitions handed to codegen, as far as [`Sema::handed`] has read the
+/// two tables that hold them.
+#[derive(Default, Debug)]
+pub(crate) struct HandedDefs {
+    defs: kiln_source::fx::FxHashSet<DeclId>,
+    /// How many entries of `TemplateTables::ref_var_insts` are in `defs`.
+    at_references: usize,
+    /// How many entries of `TemplateTables::end_of_tu_defs` are in `defs`.
+    at_end: usize,
+}
+
 impl Sema<'_, '_> {
     /// Function `d`, just named by a reference: when it is an imported
     /// inline `used` function, it and the `used` overloads of its name in
@@ -310,14 +321,22 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// Whether function `f` was handed over already. A scan: the table holds
-    /// the definitions handed over at a reference, and one entry for each
-    /// reference to a constant `auto` variable template specialization; only
-    /// the `used` functions of imported units ask. The end-of-TU list only
-    /// matters during the drain.
-    fn handed(&self, f: DeclId) -> bool {
-        self.ast.templates.ref_var_insts().iter().any(|&(_, _, v)| v == f)
-            || (self.inst.at_end_of_tu && self.ast.templates.end_of_tu_defs().contains(&f))
+    /// Whether function `f` was handed over already. Only the `used` functions
+    /// of imported units ask, so the set takes in what the tables got since
+    /// the last question: they hold other definitions too, with an entry for
+    /// each reference to a constant `auto` variable template specialization.
+    /// The end-of-TU list only matters during the drain.
+    fn handed(&mut self, f: DeclId) -> bool {
+        let known = &mut self.handed_defs;
+        let at_references = self.ast.templates.ref_var_insts();
+        known.defs.extend(at_references[known.at_references..].iter().map(|&(_, _, v)| v));
+        known.at_references = at_references.len();
+        if self.inst.at_end_of_tu {
+            let at_end = self.ast.templates.end_of_tu_defs();
+            known.defs.extend(&at_end[known.at_end..]);
+            known.at_end = at_end.len();
+        }
+        known.defs.contains(&f)
     }
 
     /// Whether `d` is a `used` inline function definition (not a

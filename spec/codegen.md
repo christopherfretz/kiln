@@ -327,7 +327,8 @@ clang's `CodeGenModule` pipeline:
    tests/conformance/temp.inst/var-template-named-only*.cpp).
 
    **A specialization whose type has a placeholder** (`template <class T>
-   inline auto v = e();`, `decltype(auto)`, `auto &`, a constrained `auto`)
+   inline auto v = e();`, `decltype(auto)`, `auto &`, a constrained `auto`, a
+   class template's name without its arguments, `inline W v(T(1));`)
    has its initializer from the first naming on, because the type comes from
    it. `var_must_emit` therefore asks `Ast::is_only_named_var_spec`, which
    wants a use besides (WP-6004): `DeclFlags::USED`, or an entry in the tables
@@ -341,12 +342,25 @@ clang's `CodeGenModule` pipeline:
    neither `constexpr` nor a reference adds no entry before. So
    `decltype(v<int>)` starts nothing, nor does, for the other types, a
    discarded statement, an unused default argument or default member
-   initializer, or a template that is never instantiated. This holds for
+   initializer, or the body of a template that is never instantiated. The rest
+   of a template is another matter: an odr-use that depends on no parameter is
+   made where it is written, in a signature, a template's head, a constraint, an
+   alias, a default template argument, a deduction guide or a variable
+   template's initializer, whether or not the template is ever instantiated
+   (`template <class T> void f(X<&v<int>>);`,
+   `template <auto &R = reg<int>> struct Plugin {};`). It sets no `USED`, so
+   Sema queues the variable. The initializer of a specialization that is only
+   named is instantiated all the same, for the type, and what it odr-uses is
+   defined: with `inline auto w = reg(&S<T>::v)`, `decltype(w<int>)` starts
+   `S<int>::v` and not `w<int>`. No code is generated for that reference, so
+   Sema hands over what it instantiates there (`record_ref_var_inst`, at the
+   anchor of the outermost reference). This holds for
    `[[gnu::used]]` too: the attribute keeps a definition, it does not ask for
    one. A reference that code generation makes still finds the initializer, so
    no program can fail at the link through this rule
-   (tests/conformance/temp.inst/var-template-auto-named-only*.cpp,
-   tests/codegen/var_template_auto_named_only.cpp).
+   (tests/conformance/temp.inst/var-template-auto-{named-only*,template-use-run,initializer-use-run,uses-*}.cpp,
+   var-template-deduced-class-named-only-run.cpp,
+   tests/codegen/var_template_auto_{named_only,used_member}.cpp).
 
    The answer is the same for a unit's text, a precompiled header, a named
    module, its declaration image and a header unit. Clang 19 and 22 differ
@@ -369,11 +383,11 @@ clang's `CodeGenModule` pipeline:
    written. Clang hands a variable over again at each use, and one whose
    initializer has no side effect then moves behind the later use; kiln hands
    it over once (docs/status/deviations.md). A static data member that may be
-   constant (`static inline const auto &m`, a written type too) is not handed
-   over at a reference made in another variable's initializer, nor is a
-   variable template specialization with a written type that may be constant
-   (`inline const int v`).
-   (tests/conformance/temp.inst/var-template-auto-{read,chain*,start-order,again,member-template-read,order}-run.cpp,
+   constant and whose placeholder type depends on the template's parameter
+   (`static inline const auto x = base<T> + 1`) is not handed over at a
+   reference made in another variable's initializer, and may start after that
+   variable (WP-6666).
+   (tests/conformance/temp.inst/var-template-auto-{read,chain*,start-order,again,member-template-read,order*}-run.cpp,
    var-template-{deduced-class,unknown-bound}-read-run.cpp)
 
    Inside a top-level namespace, linkage specification or export block
