@@ -1709,11 +1709,11 @@ fn a_name_around_a_new_destination_captures_the_qualifier() {
 
 /// The refusals of `legacy`'s move at both levels, and whether the existing
 /// entity is of another unit, in `importer`, which imports a module `m` that
-/// declares `exported`.
-fn refusals_with_module(test: &str, exported: &str, importer: &str) -> [(Option<String>, bool); 2] {
+/// declares `members`.
+fn refusals_with_module(test: &str, members: &str, importer: &str) -> [(Option<String>, bool); 2] {
     let dir = scratch(test);
     let write = |file: &str, text: &str| std::fs::write(dir.join(file), text).unwrap();
-    write("m.cppm", &format!("export module m;\nexport extern \"C++\" {{ {exported} }}"));
+    write("m.cppm", &format!("export module m;\nextern \"C++\" {{ {members} }}"));
     write("use.cpp", importer);
     [19, 22].map(|compat| {
         let compat = format!("-fclang-compat={compat}");
@@ -1748,7 +1748,7 @@ fn refusals_with_module(test: &str, exported: &str, importer: &str) -> [(Option<
 fn an_imported_name_captures_the_qualifier() {
     let refusals = refusals_with_module(
         "using-targets-qualifier-module",
-        "namespace acme { namespace third { constexpr int f(int) { return 2; } } }",
+        "export namespace acme { namespace third { constexpr int f(int) { return 2; } } }",
         "import m;\nnamespace third { constexpr int f(int) { return 1; } }
 namespace legacy { using third::f; }",
     );
@@ -1763,10 +1763,26 @@ namespace legacy { using third::f; }",
 fn an_imported_member_is_not_known_to_be_earlier() {
     let refusals = refusals_with_module(
         "using-targets-member-module",
-        "namespace other { inline int x(int) { return 1; } }\nnamespace acme { using other::x; }",
+        "export namespace other { inline int x(int) { return 1; } }
+export namespace acme { using other::x; }",
         "namespace other { int x(int); }\ninline int x(int) { return 2; }
 namespace legacy { using other::x; }\nnamespace acme { inline int g() { return x(1); } }
 import m;",
+    );
+    for (refused, _) in refusals {
+        assert_eq!(refused, Some(collision("other::x")));
+    }
+}
+
+// The destination has the target, but does not export it. The moved
+// using-declaration does: `g` finds `::x` before the edit, `other::x` after it.
+#[test]
+fn a_member_that_the_module_does_not_export_is_not_enough() {
+    let refusals = refusals_with_module(
+        "using-targets-member-not-exported",
+        "export namespace other { inline int x(int) { return 1; } }
+namespace acme { using other::x; }\nexport namespace legacy { using other::x; }",
+        "import m;\ninline int x(int) { return 2; }\nnamespace acme { inline int g() { return x(1); } }",
     );
     for (refused, _) in refusals {
         assert_eq!(refused, Some(collision("other::x")));
@@ -2224,7 +2240,8 @@ enum class E { B = 2 }; }";
     ] {
         let world = format!("{third}\nconstexpr auto R = ^^{r};");
         let fourth = r.replace("third", "fourth");
-        for (r, right) in [(format!("constexpr auto R = ^^{fourth};"), false), (String::new(), true)]
+        for (r, right) in
+            [(format!("constexpr auto R = ^^{fourth};"), false), (String::new(), true)]
         {
             let world = format!("{world}\nnamespace acme {{ {has} {r} }}");
             let form = moves(&world, moved, test);
@@ -2236,6 +2253,152 @@ enum class E { B = 2 }; }";
         let form = moves(&world, moved, test);
         assert_eq!(form.ask("qualifier-splice"), (None, true), "{}", form.text(form.from));
     }
+}
+
+// A using-directive of the destination brings a name to the namespace around
+// the nominated one, so what is nearer to the destination hides it.
+#[test]
+fn a_directive_of_the_destination_does_not_hide_a_nearer_name() {
+    let world = format!(
+        "namespace q {{ namespace third {{ constexpr int f(int) {{ return 2; }} }} }}
+namespace o {{ {THIRD} namespace acme {{ using namespace ::q; }} }}"
+    );
+    let form = Move {
+        from: "o::legacy",
+        to: "o::acme",
+        ..moves(&world, "using third::f;", "static_assert($::f(1) == 1);")
+    };
+    assert_eq!(form.ask("first-name-nearer-directive"), (None, true));
+}
+
+// `legacy::acme` moves too: its `third` is not around the using-declaration.
+#[test]
+fn a_member_that_leaves_the_destination_is_not_found() {
+    let dir = scratch("first-name-leaves");
+    let path = dir.join("test.cpp");
+    let inner = "namespace acme { namespace third { constexpr int f(int) { return 2; } } }";
+    let text = |open: &str, close: &str| {
+        format!("{THIRD}\nnamespace legacy {{ {open} {inner} using third::f; {close} }}")
+    };
+    let before = format!("{}\nstatic_assert(legacy::f(1) == 1);", text("", ""));
+    let rename = NamespaceRename { from: &["legacy"], to: &["legacy", "acme"] };
+    for compat in [19, 22] {
+        let (refused, clean) = front_end(&path, &before, compat, |fe| {
+            let plan = DeclIdentityMove::new(fe.ast, fe.sm, rename, &selection(fe.ast), &[]);
+            answer(fe, plan.map(|_| ()))
+        });
+        assert!(clean);
+        assert_eq!(refused.unwrap(), None);
+    }
+    let after =
+        format!("{}\nstatic_assert(legacy::acme::f(1) == 1);", text("namespace acme {", "}"));
+    assert!(compiles(&path, &after));
+}
+
+// Whether `detail` moves is not known in a source namespace that is nested
+// too deeply. It stays, and the edited text names the global one.
+#[test]
+fn a_first_name_of_unknown_placement_does_not_excuse_a_collision() {
+    let from = (0..60).map(|i| format!("n{i}")).collect::<Vec<_>>().join("::");
+    let detail = |n: i32| format!("namespace detail {{ constexpr int f(int) {{ return {n}; }} }}");
+    let world = format!(
+        "namespace {from} {{ {} }}\n{}\nnamespace acme {{ using {from}::detail::f; }}",
+        detail(1),
+        detail(2)
+    );
+    let form = Move {
+        from: &from,
+        stays: &["detail"],
+        ..moves(&world, "using detail::f;", "static_assert($::f(1) == 1);")
+    };
+    let expected = collision(&format!("{from}::detail::f"));
+    assert_eq!(form.ask("first-name-deep"), (Some(expected), false));
+}
+
+// A limit: a using-declaration that a macro writes is not read, and its first
+// name is not looked up. Here the macro declares that name for the destination
+// before the using-declaration, and the edited text does not hold.
+#[test]
+fn a_first_name_that_a_macro_writes_is_not_looked_up() {
+    for (world, using, later, test) in [
+        (
+            "namespace third { constexpr int f(int) { return N; } }",
+            "using third::f;",
+            "namespace third {}",
+            "static_assert($::f(1) == 1);",
+        ),
+        ("struct S { enum { A = N }; };", "using S::A;", "struct S;", "static_assert($::A == 1);"),
+    ] {
+        let [one, two] = ["1", "2"].map(|n| world.replace('N', n));
+        let world = format!(
+            "{one}\n#define BOTH(ns) namespace acme {{ {two} }} namespace ns {{ {using} }}"
+        );
+        let tail = format!("BOTH($)\nnamespace acme {{ {later} }}\n{test}");
+        assert_eq!(moves(&world, "", &tail).ask("first-name-again"), (None, false));
+    }
+}
+
+// The destination gets the name `S` only after the using-declaration, in one
+// macro expansion with it: the edited text names the global class.
+#[test]
+fn a_first_name_of_unknown_order_does_not_excuse_a_collision() {
+    let world = "namespace root { struct S { enum { A = 1 }; }; }\nstruct S { enum { A = 2 }; };
+namespace acme { using root::S::A; }
+#define BOTH(ns) namespace ns { using S::A; } namespace acme { using root::S; }";
+    let tail = "BOTH($)\nstatic_assert($::A == 1);";
+    let form = Move { from: "root::legacy", ..moves(world, "", tail) };
+    assert_eq!(form.ask("first-name-order"), (Some(collision("root::S::A")), false));
+}
+
+// The name at a `using enum` is read from the text, where the name of a
+// typedef stands and not that of the enumeration. What a macro writes and a
+// name with a line splice are not read.
+#[test]
+fn the_name_at_a_using_enum_that_a_macro_writes_is_not_looked_up() {
+    let e = "enum class E { A = 1 };\nusing D = E;";
+    let test = "static_assert(int($::A) == 1);";
+    // In a macro, or in the argument of one. A limit: the edited text names
+    // the enumeration of the destination.
+    let other = "namespace acme { enum class D { A = 2 }; }";
+    for (define, moved) in
+        [("#define U using enum D;", "U"), ("#define U(x) using enum x;", "U(D)")]
+    {
+        let world = format!("{e}\n{other}\n{define}");
+        let form = moves(&world, moved, test);
+        assert_eq!(form.ask("enumeration-macro"), (None, false), "{define}");
+    }
+    // A limit: the edited text still means the same.
+    let world = "enum class E { A = 1 };\nnamespace acme { using ::E; using enum E; }
+#define U using enum E;";
+    assert_eq!(moves(world, "U", test).ask("enumeration-macro"), (Some(collision("E")), true));
+    // `Dx`, not `D`.
+    let world = "enum class E { A = 1 };\nusing Dx = E;\nstruct D {};
+namespace acme { struct D {}; }";
+    assert_eq!(moves(world, "using enum D\\\nx;", test).ask("enumeration-splice"), (None, true));
+}
+
+// Two typedefs of one enumeration, both found: neither is the one named.
+#[test]
+fn an_enumeration_that_two_declarations_name_is_not_compared() {
+    let world =
+        "enum class E { A = 1 };\nnamespace p { using D = E; }\nnamespace q { using D = E; }
+using namespace p;\nusing namespace q;";
+    let form = moves(world, "using enum D;", "static_assert(int($::A) == 1);");
+    assert_eq!(form.ask("enumeration-two"), (None, true));
+}
+
+// An unscoped enumerator is a member of the namespace of its enumeration, and
+// of those of which that is an inline namespace.
+#[test]
+fn an_unscoped_enumerator_is_a_member_of_its_namespace() {
+    let ambiguous = "enum class E { A = 1 };\nnamespace acme {
+inline namespace v1 { enum X { A = 2 }; } inline namespace v2 { enum Y { A = 3 }; } }";
+    let form = moves(ambiguous, "using enum E;", "static_assert(int($::A) == 1);");
+    assert_eq!(form.ask("enumerator-ambiguous"), (Some("ambiguous".into()), false));
+    // Through another using-declaration: `found_key` would change.
+    let own = "namespace acme { enum E { A = 1 }; }\nnamespace w { using acme::A; }";
+    let form = moves(own, "using w::A;", "static_assert($::A == 1);");
+    assert_eq!(form.ask("enumerator-own"), (Some(collision("acme::E::A")), true));
 }
 
 // Limits: each answer is `Ok`, and the edited text means something else.
