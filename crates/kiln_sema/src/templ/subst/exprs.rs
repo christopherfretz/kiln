@@ -5881,7 +5881,17 @@ impl Substituter<'_, '_, '_> {
         // (`const long &r = {i};`, `const A &r{i, 2};`): the reference is
         // initialized from the list again ([dcl.init.list]/3.10).
         if pk == ExprKind::InitListExpr && self.materialized(init) {
-            return Ok(Some(Initializer::List(self.init_list(peeled)?)));
+            let mut l = self.init_list(peeled)?;
+            if self.binds_element(peeled) {
+                let (lbrace, rbrace) = (l.lbrace, l.rbrace);
+                let value = InitValue::List(l);
+                l = InitList {
+                    items: vec![InitItem { designator: Vec::new(), value }],
+                    lbrace,
+                    rbrace,
+                };
+            }
+            return Ok(Some(Initializer::List(l)));
         }
         // A list whose elements bind temporaries is under its
         // full-expression (`T a[] = {{1}}` with `T(const int&)`).
@@ -5950,6 +5960,27 @@ impl Substituter<'_, '_, '_> {
             init = ex.operand(init);
         }
         ex.get(init).kind() == ExprKind::MaterializeTemporaryExpr
+    }
+
+    /// Whether a reference initialized from `{x}`, `x` the element of the
+    /// scalar's list `list`, binds to `x` itself ([dcl.init.list]/3.9). A
+    /// pattern whose reference has a temporary made from such a list was
+    /// written with more braces (`const int &r = {{i}};`), which a scalar's
+    /// `InitListExpr` does not keep.
+    fn binds_element(&self, list: ExprId) -> bool {
+        let ex = &self.sema.ast.exprs;
+        let &[x] = self.sema.ast.lists.get(ex.init_list_inits(list)) else { return false };
+        let mut x = ExprId::new(x);
+        while ex.get(x).kind() == ExprKind::ImplicitCastExpr
+            && matches!(ex.cast_kind(x), CastKind::LValueToRValue | CastKind::NoOp)
+        {
+            x = ex.operand(x);
+        }
+        let ty = ex.get(list).ty();
+        self.sema.is_scalar(ty)
+            && self.sema.ast.types.same_unqualified(ty, ex.get(x).ty())
+            && ex.get(x).value_category().is_glvalue()
+            && crate::conv::source_bit_field(self.sema, x).is_none()
     }
 
     /// `src`, or `peeled` (its written operand) when `src` is a temporary
