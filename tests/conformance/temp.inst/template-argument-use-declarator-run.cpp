@@ -23,6 +23,9 @@ template <int *P> struct A {
   int x = 1;
   static constexpr bool yes = true;
 };
+template <const int *P> struct Read {
+  static int get() { return *P; }
+};
 template <int N> int f() { return v<N>; }
 template <int (*)()> struct B { int x = 1; };
 template <int (&)()> struct R { int x = 1; };
@@ -61,7 +64,7 @@ int local_class() {
          l.bad_k;
 }
 
-// 21-29: started, the default argument of a lambda in an operand that is not evaluated or in a
+// 21-30: started, the default argument of a lambda in an operand that is not evaluated or in a
 // constraint.
 using Fn = decltype([](auto, int i = A<&v<21>>{}.x) { return i; });
 template <class T>
@@ -87,7 +90,9 @@ int operands() {
   (void)typeid([](auto, int i = A<&v<27>>{}.x) { return i; }(0));
   (void)requires { [](auto, int i = A<&v<28>>{}.x) { return i; }(0); };
   using Local = decltype([](auto, int i = A<&v<29>>{}.x) { return i; });
-  return Fn{}(0) + Local{}(0) + S{}.called(0);
+  // Also when the argument is read.
+  using Reads = decltype([](auto, int i = Read<&v<30>>::get()) { return i; });
+  return Fn{}(0) + Local{}(0) + S{}.called(0) + Reads{}(0);
 }
 
 // 31-37: started by the definition of f<N>, which the argument uses.
@@ -106,12 +111,11 @@ int functions() {
 
 int main() {
   int sum = discarded() + local_class() + operands() + functions();
-  int wrong = sum != 1 + 8 + 3 + 6;
+  int wrong = sum != 1 + 8 + 33 + 6;
   if (wrong)
     printf("sum %d\n", sum);
   for (int i = 1; i < 80; ++i) {
-    int want = (i >= 3 && i <= 9 && __clang_major__ < 22) || (i >= 21 && i <= 29) ||
-               (i >= 31 && i <= 37);
+    int want = (i >= 3 && i <= 9 && __clang_major__ < 22) || (i >= 21 && i <= 37);
     if (started[i] != want) {
       printf("%d started %d times\n", i, started[i]);
       wrong = 1;
