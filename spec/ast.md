@@ -30092,11 +30092,14 @@ version (`IMAGE_VERSION` 245) and the module's source is replayed
 ### 25.6 Self-check
 
 `KILN_STATIC_INIT_FACTS=1` in the environment turns the option on for
-every compile to code (not `-fsyntax-only`, whose dumps would change):
-`KILN_STATIC_INIT_FACTS=1 cargo xtask test tests/codegen` checks that
-code generation reading the facts gives the IR it gives deciding alone.
+every compile to code (not `-fsyntax-only`, whose dumps would change).
+That code generation reading the facts gives the IR it gives deciding
+alone is checked by `cargo test -p kiln_driver --test static_init_facts`,
+which compiles its programs both ways. `cargo xtask test tests/codegen`
+is no check of it: nearly all of those tests run with `-fsyntax-only`.
 
-The same run checks the start order of §25.7: code generation notes, for
+With the variable set, a compile to code also checks the start order of
+§25.7: code generation notes, for
 each variable whose initialization function it emits, the group and the
 place it gives it, and at the end of the unit compares them with the list
 derived from the tree (`kiln_abi::startup::check_start_order`). An emitted
@@ -30107,8 +30110,9 @@ check". Discardable variables of a priority group, discardable
 `thread_local` ones, and the definitions that are only used are compared by
 presence and group (limit 5 of §25.7). Nothing but this variable turns the
 check on: when it fails, the list is wrong, not the program.
-`crates/kiln_driver/tests/startup_facts.rs` sets it for every program it
-compiles, among them each unit of `tests/codegen` with something to start.
+`cargo test -p kiln_driver --test startup_facts` sets it for every program
+it compiles to code, among them each unit of `tests/codegen` that has an
+answer, also where the list is empty.
 
 Tests: `crates/kiln_ast/src/static_init.rs` (encoding round trip),
 `crates/kiln_driver/tests/static_init_facts.rs` (every kind, the IR the

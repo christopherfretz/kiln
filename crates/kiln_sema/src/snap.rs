@@ -159,13 +159,25 @@ impl FinishedSema<'_, '_> {
         let hole = kiln_oven::Oven::new(oven.budget());
         s.oven = Some(Box::new(std::mem::replace(oven, hole)));
         s.ast.static_init_facts = true;
-        // As at the end of the unit, after its last instantiation.
+        // The recording at the end of a parse runs after the unit's last
+        // instantiation, with both flags still set. `drain_phase`: what the
+        // evaluation instantiates is noted as requested at the end of the
+        // unit. No known program shows the difference.
         s.inst.at_end_of_tu = true;
         s.inst.stack.drain_phase = true;
         s.vis_namespaces.needs.without_record();
         s.record_static_init_facts();
+        // The parse settles the waiting keys after its recording too. Only
+        // a key that an instantiation of the evaluation left waiting has
+        // anything to settle here; no known program has one.
         s.settle_late_charges();
+        // The flags are cleared again, for the lookups of a query session.
+        // `at_rest` is asked anew: an evaluation that left something open
+        // must keep a query session from being made. None is known to.
         self.at_rest = s.end_unit();
+        // The parse wrote these tables before the evaluation ran. What an
+        // instantiation of the evaluation added is written now, as with
+        // the option on; no known program adds anything.
         s.close_tables();
         if let Some(o) = s.oven.take() {
             *oven = *o;
