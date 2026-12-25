@@ -17,7 +17,7 @@
 //@ stdout: Specification 2 2 2 2 2 2
 //@ stdout: statement 2 2 2 2
 //@ stdout: built 5 5 5
-//@ stdout: noexcept 1
+//@ stdout: noexcept 1 1
 extern "C" int printf(const char *, ...);
 constexpr int line(int l = __builtin_LINE()) noexcept { return l; }
 struct No { int x; constexpr No(int i) : x(i) {} };
@@ -93,6 +93,9 @@ struct Larger { Pending<char> *p = new Pending<char>[BOUND]{{1, 1}, {2, 2}}; };
 // The constructor of the elements that no use leaves out may throw.
 struct Throws { int v; Throws(int x) noexcept : v(x) {} Throws() : v(5) {} };
 struct NoThrow { Throws *p = new (buffer, 1) Throws[BOUND]{1, 2}; };
+// Its implicit exception specification would need `Member<int>::w`.
+struct Implicit { Member<int> m; Implicit(int) noexcept : m{1, 1} {} Implicit() = default; };
+struct NoSpecification { Implicit *p = new (buffer, 1) Implicit[BOUND]{1, 2}; };
 #line 1600
 int larger = Larger{}.p[3].v;
 #define ROW(C) \
@@ -113,5 +116,5 @@ int main() {
   Larger f{};
   printf("built %d %d %d\n", larger, f.p[2].v, f.p[3].v);
 #line 2200
-  printf("noexcept %d\n", noexcept(NoThrow{}));
+  printf("noexcept %d %d\n", noexcept(NoThrow{}), noexcept(NoSpecification{}));
 }
