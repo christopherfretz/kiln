@@ -14,8 +14,10 @@
 //!
 //! [`StaticInitFact::late`]: kiln_ast::static_init::StaticInitFact::late
 
+use std::collections::BinaryHeap;
+
 use kiln_ast::decl::{DeclFlags, DeclKind, Defaulted, PayloadClass};
-use kiln_ast::dump::{Late, constant_reaches_late, reaches_late};
+use kiln_ast::dump::{Late, reaches_late};
 use kiln_ast::expr::ExprKind;
 use kiln_ast::ids::ArgListId;
 use kiln_ast::templates::SpecKind;
@@ -52,6 +54,16 @@ struct Computed {
     at: Option<u32>,
 }
 
+/// What one instantiation of an entity computed, made for the first
+/// constant.
+#[derive(Clone, PartialEq, Eq, Debug)]
+struct Made {
+    computed: Vec<Computed>,
+    /// The instantiations it asked for that computed something, by index in
+    /// [`Needs::made`]. Their constants are its own too.
+    inner: Vec<u32>,
+}
+
 /// What [`Sema::note_need`] records while the unit records the
 /// static-initialization facts (all by first declaration).
 #[derive(Clone, PartialEq, Eq, Default, Debug)]
@@ -72,9 +84,11 @@ pub(crate) struct Needs {
     /// For an entity whose substitution or unevaluated operand looked a
     /// name up by argument-dependent lookup, the latest declaration found.
     adl: FxHashMap<DeclId, u32>,
-    /// The constants computed while an entity was instantiated, of which what
-    /// is instantiated keeps the value only.
-    computed: FxHashMap<DeclId, Vec<Computed>>,
+    /// The constants computed by each instantiation, of which what is
+    /// instantiated keeps the value only.
+    made: Vec<Made>,
+    /// The instantiations of an entity, by index in `made`.
+    made_for: FxHashMap<DeclId, Vec<u32>>,
     /// The latest declaration found so in the satisfaction check that is
     /// running.
     checked: u32,
@@ -368,15 +382,35 @@ impl Sema<'_, '_> {
                 _ => break,
             }
         }
-        let frames = self.inst.stack.own_frames();
         let at = (!self.inst.at_end_of_tu).then(|| self.decl_clock());
-        let c = Computed { expr: e, at };
-        for f in frames {
-            let made = self.vis_namespaces.needs.computed.entry(self.ast.first(f.entity));
-            let made = made.or_default();
-            if made.last() != Some(&c) {
-                made.push(c);
+        let needs = &mut self.vis_namespaces.needs;
+        // The innermost frame has it, and is linked to the ones around it
+        // once: a chain of instantiations takes one step for each constant.
+        let mut inner = None;
+        for f in self.inst.stack.own_frames().iter().rev() {
+            kiln_ast::expr::note_walk_step();
+            let known = f.attr.made.get().checked_sub(1);
+            let i = known.unwrap_or_else(|| {
+                let i = u32::try_from(needs.made.len()).unwrap_or(u32::MAX - 1);
+                needs.made.push(Made { computed: Vec::new(), inner: Vec::new() });
+                needs.made_for.entry(self.ast.first(f.entity)).or_default().push(i);
+                f.attr.made.set(i + 1);
+                i
+            });
+            let Some(made) = needs.made.get_mut(i as usize) else { return };
+            match inner {
+                Some(inner) => made.inner.push(inner),
+                None => {
+                    let c = Computed { expr: e, at };
+                    if made.computed.last() != Some(&c) {
+                        made.computed.push(c);
+                    }
+                }
             }
+            if known.is_some() {
+                return;
+            }
+            inner = Some(i);
         }
     }
 
@@ -482,10 +516,13 @@ impl Sema<'_, '_> {
             clock: if lost { 0 } else { need.clock },
             prefix_len: if lost { prefix_len } else { 0 },
             adl: &needs.adl,
-            computed: &needs.computed,
+            made: &needs.made,
+            made_for: &needs.made_for,
             written: needs.written.as_deref().unwrap_or_default(),
             until: None,
+            reached: FxHashSet::default(),
             followed: FxHashSet::default(),
+            pending: BinaryHeap::new(),
             last: (Loc::INVALID, false),
         };
         reaches_late(&self.ast, first, e, REACH_BUDGET, &mut late)
@@ -546,14 +583,22 @@ struct LateAt<'a> {
     /// argument-dependent lookup found for it is not known.
     prefix_len: u32,
     adl: &'a FxHashMap<DeclId, u32>,
-    computed: &'a FxHashMap<DeclId, Vec<Computed>>,
+    made: &'a [Made],
+    made_for: &'a FxHashMap<DeclId, Vec<u32>>,
     written: &'a [(u32, Loc)],
     /// While a constant computed before the end of the unit is followed: the
     /// number of declarations when it was, and the next one written in a
     /// namespace. What comes after these did not matter for it.
     until: Option<(u32, Loc)>,
-    /// The constants followed so far.
+    /// The instantiations reached so far, by index in `made`.
+    reached: FxHashSet<u32>,
+    /// The constants reached so far.
     followed: FxHashSet<Computed>,
+    /// Those to follow, by the number of declarations then (`u32::MAX` at
+    /// the end of the unit), the latest first: what is not late for it is
+    /// not late for one computed before. One that is reached only through
+    /// a constant computed before it did not matter there.
+    pending: BinaryHeap<(u32, ExprId)>,
     /// The last answer.
     last: (Loc, bool),
 }
@@ -582,23 +627,34 @@ impl Late for LateAt<'_> {
 
     fn computed(&mut self, d: DeclId) -> bool {
         // One of a precompiled header is marked by `decl`.
-        let computed = self.computed;
-        computed.get(&d).into_iter().flatten().any(|c| {
-            // One computed before the first point saw nothing late.
-            if c.at.is_some_and(|clock| clock < self.clock) || !self.followed.insert(*c) {
-                return false;
+        let mut todo = self.made_for.get(&d).cloned().unwrap_or_default();
+        while let Some(i) = todo.pop() {
+            kiln_ast::expr::note_walk_step();
+            if !self.reached.insert(i) {
+                continue;
             }
-            let until = c.at.map(|clock| {
-                let i = self.written.partition_point(|&(d, _)| d < clock);
-                (clock, self.written.get(i).map_or(Loc::INVALID, |&(_, l)| l))
+            let Some(made) = self.made.get(i as usize) else { return true };
+            todo.extend(&made.inner);
+            for c in &made.computed {
+                // One computed before the first point saw nothing late.
+                if c.at.is_none_or(|clock| clock >= self.clock) && self.followed.insert(*c) {
+                    self.pending.push((c.at.unwrap_or(u32::MAX), c.expr));
+                }
+            }
+        }
+        false
+    }
+
+    fn next(&mut self) -> Option<ExprId> {
+        let (at, e) = self.pending.pop()?;
+        if at != self.until.map_or(u32::MAX, |(clock, _)| clock) {
+            self.until = (at != u32::MAX).then(|| {
+                let i = self.written.partition_point(|&(d, _)| d < at);
+                (at, self.written.get(i).map_or(Loc::INVALID, |&(_, l)| l))
             });
-            let outer = std::mem::replace(&mut self.until, until);
             self.last.0 = Loc::INVALID;
-            let late = constant_reaches_late(self.ast, c.expr, REACH_BUDGET, self);
-            self.until = outer;
-            self.last.0 = Loc::INVALID;
-            late
-        })
+        }
+        Some(e)
     }
 
     fn decl(&mut self, d: DeclId) -> bool {

@@ -300,15 +300,18 @@ pub(crate) const ORIGIN_UNKNOWN: u32 = 0;
 pub(crate) const ORIGIN_NONE: u32 = u32::MAX;
 
 /// A frame's attribution data (spec/diag.md §10.6, WP-5447): the origin
-/// node made for it. Whether it was entered in the end-of-unit drain and
-/// what lies below it are not stored per frame: they follow from its
-/// position ([`InstantiationStack::drain_phase`],
+/// node made for it, and what it computed. Whether it was entered in the
+/// end-of-unit drain and what lies below it are not stored per frame: they
+/// follow from its position ([`InstantiationStack::drain_phase`],
 /// [`InstantiationStack::drain_origin`]), so entering a frame costs
 /// nothing.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct FrameAttr {
     /// The origin node made for this frame (index + 1; 0: none yet).
     node: Cell<u32>,
+    /// What it computed, for the mark of the static-initialization facts
+    /// (`Needs::made`, index + 1; 0: nothing yet).
+    pub(crate) made: Cell<u32>,
 }
 
 /// A frame that was live when a pending instantiation was queued: the

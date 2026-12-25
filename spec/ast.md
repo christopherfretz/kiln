@@ -29818,13 +29818,20 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
     `explicit` specifier, a template argument (written, default, in an
     alias or a base), the width of a bit-field, an alignment. So each
     expression evaluated during an instantiation is recorded with the
-    entities being instantiated and with the number of declarations at
+    entities being instantiated (once, for the innermost, which is linked to
+    the one around it) and with the number of declarations at
     that time, and is followed when one of these entities is reached: not
     at all if it was evaluated before the first point, and otherwise what
     was declared after the evaluation does not count. The constants of a
-    class or enumeration that is only a template argument or the operand of
-    a type trait do not count either: one that mattered there was evaluated
-    during the instantiation of what names it, and is recorded for that.
+    class or enumeration that is only a template argument, or the operand of
+    a type trait that asks for the kind of a type (`__is_class`, `__is_same`:
+    the list is `trait_names_only`), do not count either: what depends on
+    them uses the class itself. Every other trait (`__is_convertible`,
+    `__is_polymorphic`) does (`mark_by_definition_trait`), and reaches the
+    constants of the functions of the class, its bases and its members too:
+    it does not say which it chooses (`mark_by_trait_overload`). What was visited
+    for one constant is not visited again for one evaluated before it, so
+    the whole walk has one budget.
     A variable's initializer is not recorded: what uses it names the
     variable. Nor is a requires-expression that is a constraint; the
     constants evaluated for its requirements are, and what
@@ -29841,7 +29848,7 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
     expression, a coroutine, inline assembly, a stored address of a label, an
     alias template or a concept as a template argument, a
     requires-expression that was substituted (what it checked is not kept).
-    So do more than 200000 nodes and a use in a member function's body that reaches the
+    So do more than 200000 nodes in one walk and a use in a member function's body that reaches the
     body of a member function written after it, although the first point
     is after the class.
   - Not seen: a constraint or substitution that succeeds only because of
@@ -29855,9 +29862,12 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
     argument-dependent lookup found for its choice is kept with the
     specialization, not for its later uses, and nor is a constant it
     computed when the initializer names only the result (`Y<T>::t::v`
-    where the member type `t` of `Y<T>` is `Z<f()>`; at level 19 also an
-    alias template's specialization named again; WP-6112;
-    `mark_not_seen_reused`: 2 in clang and kiln, 1 in g++, unmarked).
+    where the member type `t` of `Y<T>` is `Z<f()>`, or the underlying type
+    of an enumeration) or a function that overload resolution chose by it
+    (`mark_not_seen_type`); at level 19 also an
+    alias template's specialization named again, `mark_not_seen_alias`;
+    WP-6112; `mark_not_seen_reused`: 2 in clang and kiln, 1 in g++,
+    unmarked).
   - Behind a precompiled header the first point of what the header
     declared is not known: the snapshot does not hold the needs, and the
     place of an instantiation it left for the end of the unit can come

@@ -25,7 +25,8 @@ template <class T> struct Specified { void g() noexcept(LATE(T)); };
 template <class T, int N = LATE(T)> struct Default { static constexpr int v = N; };
 template <class T, int N = LATE(T)> constexpr int default_of() { return N; }
 template <class T> using Alias = Z<LATE(T)>;
-template <class T> using AliasOfAlias = Alias<T>;
+template <class T> using Inner = Z<LATE(T)>;
+template <class T> using AliasOfAlias = Inner<T>;
 template <class T> decltype(Z<LATE(T)>()) declared();
 template <class T> auto deduced() { return Z<LATE(T)>(); }
 template <class T> auto trailing() -> Z<LATE(T)>;

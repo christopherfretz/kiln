@@ -3312,8 +3312,9 @@ libc++ `tests/conformance/expr.new/libcxx-constexpr-*.cpp`).
   library functions that return their argument passes on
   (`std::as_const(a[1])`, `*std::addressof(a[1])`), but not the first
   operand of `x ?: y`, which is evaluated once. At level 22 a reference bound to an index past the
-  end fails (`Op::RefChk`); a storage without a size has no end, so
-  `const int &r = a[1];` and a reference member initialized so do not.
+  end fails (`Op::RefChk`), also the first of an array of 0 elements; an
+  array of unknown bound has no end, so `const int &r = a[1];` and a
+  reference member initialized so do not.
   `crates/kiln_driver/tests/late_definition_init`
 - *Address constants* (WP-1295; C23 6.6p9, [basic.start.static]/2
   where clang's `ConstantEmitter` folds): a static's initializer that

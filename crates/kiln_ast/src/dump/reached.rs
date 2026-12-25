@@ -19,7 +19,7 @@ use crate::Ast;
 use crate::attr::AttrKind;
 use crate::consts::{ConstValue, PtrBase, Scalar, ShadowKind};
 use crate::decl::DeclKind;
-use crate::expr::{ExprKind, OffsetofNode, TypeidOperand};
+use crate::expr::{ExprKind, OffsetofNode, TypeTrait, TypeidOperand};
 use crate::ids::{ConstValueId, DeclId, ExprId, QualType, StmtId};
 use crate::stmt::StmtKind;
 use crate::templates::Requirement;
@@ -38,6 +38,13 @@ pub trait Late {
     fn computed(&mut self, d: DeclId) -> bool {
         let _ = d;
         true
+    }
+    /// The next of the constants that `computed` left to follow, asked once
+    /// nothing else is. What the walk has visited it does not visit again:
+    /// they come latest computed first, and what one could depend on is no
+    /// more than for the one before.
+    fn next(&mut self) -> Option<ExprId> {
+        None
     }
 }
 
@@ -58,15 +65,6 @@ pub fn reaches_late(
     budget: u32,
     late: &mut dyn Late,
 ) -> bool {
-    walk(ast, Some(var), init, budget, late)
-}
-
-/// [`reaches_late`] for the constant expression `e` alone.
-pub fn constant_reaches_late(ast: &Ast, e: ExprId, budget: u32, late: &mut dyn Late) -> bool {
-    walk(ast, None, e, budget, late)
-}
-
-fn walk(ast: &Ast, var: Option<DeclId>, init: ExprId, budget: u32, late: &mut dyn Late) -> bool {
     let opts = DumpOptions { all_files: true, implicit: true, ..DumpOptions::default() };
     let mut w = Walk {
         ast,
@@ -77,17 +75,24 @@ fn walk(ast: &Ast, var: Option<DeclId>, init: ExprId, budget: u32, late: &mut dy
         named: false,
         named_decls: FxHashSet::default(),
         objects: FxHashSet::default(),
+        traits: FxHashSet::default(),
         exprs: FxHashSet::default(),
         values: FxHashSet::default(),
         virtual_call: false,
         virtuals: Vec::new(),
     };
-    if var.is_some_and(|v| w.template_args(v) || w.computed(v)) {
+    if w.template_args(var) || w.computed(var) {
         return true;
     }
     let mut left = budget;
     let mut kids = Vec::new();
-    while let Some(n) = w.todo.pop() {
+    loop {
+        let Some(n) = w.todo.pop() else {
+            let Some(e) = w.late.next() else { return false };
+            w.todo.push(Node::Expr(e));
+            continue;
+        };
+        crate::expr::note_walk_step();
         left = left.saturating_sub(1);
         if left == 0 || w.node(n) {
             return true;
@@ -98,7 +103,45 @@ fn walk(ast: &Ast, var: Option<DeclId>, init: ExprId, budget: u32, late: &mut dy
         }
         w.todo.extend(kids.iter().map(|&(k, _)| k));
     }
-    false
+}
+
+/// Whether type trait `t` has the same answer for a class or enumeration
+/// whatever its definition holds.
+fn trait_names_only(t: TypeTrait) -> bool {
+    matches!(
+        t,
+        TypeTrait::IsArithmetic
+            | TypeTrait::IsArray
+            | TypeTrait::IsBoundedArray
+            | TypeTrait::IsClass
+            | TypeTrait::IsCompound
+            | TypeTrait::IsConst
+            | TypeTrait::IsEnum
+            | TypeTrait::IsFloatingPoint
+            | TypeTrait::IsFunction
+            | TypeTrait::IsFundamental
+            | TypeTrait::IsIntegral
+            | TypeTrait::IsLvalueReference
+            | TypeTrait::IsMemberFunctionPointer
+            | TypeTrait::IsMemberObjectPointer
+            | TypeTrait::IsMemberPointer
+            | TypeTrait::IsNullptr
+            | TypeTrait::IsObject
+            | TypeTrait::IsPointer
+            | TypeTrait::IsReference
+            | TypeTrait::IsReferenceable
+            | TypeTrait::IsRvalueReference
+            | TypeTrait::IsSame
+            | TypeTrait::IsSameAs
+            | TypeTrait::IsScalar
+            | TypeTrait::IsScopedEnum
+            | TypeTrait::IsSigned
+            | TypeTrait::IsUnboundedArray
+            | TypeTrait::IsUnion
+            | TypeTrait::IsUnsigned
+            | TypeTrait::IsVoid
+            | TypeTrait::IsVolatile
+    )
 }
 
 struct Walk<'a, 'l> {
@@ -107,14 +150,18 @@ struct Walk<'a, 'l> {
     late: &'l mut dyn Late,
     todo: Vec<Node>,
     decls: FxHashSet<DeclId>,
-    /// What a template argument or the operand of a type trait names is
-    /// followed. The constants computed for a class or enumeration do not
-    /// count then: one that matters here was computed for the entity itself.
+    /// What a template argument, or the operand of a type trait that asks
+    /// for the kind of a type only, names is followed. The constants computed
+    /// for a class or enumeration do not count then: what depends on them
+    /// uses the class elsewhere.
     named: bool,
     /// The classes and enumerations reached only so.
     named_decls: FxHashSet<DeclId>,
     /// The classes whose destructors are followed.
     objects: FxHashSet<DeclId>,
+    /// The classes with functions that a type trait can choose
+    /// ([`Self::overloads`]).
+    traits: FxHashSet<DeclId>,
     exprs: FxHashSet<ExprId>,
     values: FxHashSet<ConstValueId>,
     /// A virtual function was reached: a call may enter any other.
@@ -337,7 +384,11 @@ impl Walk<'_, '_> {
             }
             ExprKind::TypeTraitExpr => {
                 let mut args = ast.lists.iter::<QualType>(exprs.type_trait_args(e));
-                self.naming(|w| args.any(|t| w.ty(t)))
+                if trait_names_only(exprs.type_trait(e)) {
+                    self.naming(|w| args.any(|t| w.ty(t)))
+                } else {
+                    args.any(|t| self.ty(t) || self.overloads(t))
+                }
             }
             ExprKind::ArrayTypeTraitExpr => self.ty(exprs.array_trait_type(e)),
             ExprKind::OffsetOfExpr => exprs.offsetof_designator(e).is_none_or(|(t, path)| {
@@ -595,6 +646,39 @@ impl Walk<'_, '_> {
             return false;
         };
         ast.destructor(x).is_some_and(|d| self.decl(d)) || self.parts(x, Self::object)
+    }
+
+    /// A type trait asks about objects of type `t` or `t &`: which of the
+    /// functions of its class, its bases and its members it calls, and what
+    /// their `noexcept` and `explicit` are, is not in the expression.
+    fn overloads(&mut self, t: QualType) -> bool {
+        let ast = self.ast;
+        let t = match ast.types.canonical_view(t) {
+            TypeView::LValueRef(t) | TypeView::RValueRef(t) => t,
+            _ => t,
+        };
+        let c = match self.class_of(t) {
+            Ok(Some(c)) => c,
+            Ok(None) => return false,
+            Err(()) => return true,
+        };
+        if !self.traits.insert(ast.first(c)) {
+            return false;
+        }
+        let Some(x) = ast.definition(c).filter(|&x| ast.decls.record(x).is_some()) else {
+            return false;
+        };
+        for m in ast.members(x) {
+            crate::expr::note_walk_step();
+            let first = ast.first(m);
+            let kind = ast.decls.get(m).kind();
+            let specs = ast.templates.specs_of(first);
+            let own = kind.is_function().then_some(first);
+            if own.iter().chain(specs).any(|&f| self.computed(f)) {
+                return true;
+            }
+        }
+        self.parts(x, Self::overloads)
     }
 
     /// Whether `f` holds for the type of a base or a member of class

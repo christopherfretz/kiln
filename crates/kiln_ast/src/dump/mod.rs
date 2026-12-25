@@ -31,7 +31,7 @@ use kiln_source::{FileId, Loc, SourceManager};
 
 pub use names::AstNames;
 pub use pretty::pretty_function;
-pub use reached::{Late, constant_reaches_late, reaches_late};
+pub use reached::{Late, reaches_late};
 
 use crate::Ast;
 use crate::attr::AttrKind;
