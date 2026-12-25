@@ -182,12 +182,30 @@ struct Thrower {
 Thrower make() noexcept { return {}; }
 using Requirement = decltype([](bool i = requires { { make() } noexcept; }) { return i; });
 
+// The default argument's state ends with it. A call of a consteval function in a template that
+// follows such an operand is evaluated in the definition as anywhere else; the function has no
+// code, so a call that is left does not link.
+consteval int after(int i) { return i; }
+int operand_before = sizeof([](int i = 1) { return i; });
+template <class T> int consteval_after(T) { return after(7); }
+// So too in the default argument itself, outside a template.
+consteval int inside(int i) { return i; }
+using Consteval = decltype([](int i = inside(7)) { return i; });
+// And the last call of a `decltype` operand may still have an incomplete type behind the lambda.
+struct Incomplete;
+Incomplete incomplete();
+using Last = decltype([](int i = 1) { return i; }(), incomplete());
+
 int main() {
   int sum = discarded() + local_class() + operands() + functions() + operand_after() + Requirement{}();
   discarded_function();
   int wrong = sum != 1 + 8 + 33 + 6 + 6 || templates() != 11;
   if (wrong)
     printf("sum %d\n", sum);
+  if (consteval_after(0) != 7 || Consteval{}() != 7) {
+    printf("consteval %d %d\n", consteval_after(0), Consteval{}());
+    wrong = 1;
+  }
   for (int i = 1; i < 80; ++i) {
     int want = (((i >= 3 && i <= 9) || i == 47) && __clang_major__ < 22) || (i >= 21 && i <= 38) ||
                i == 41 || i == 42 || (i >= 48 && i <= 50);

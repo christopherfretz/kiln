@@ -3760,9 +3760,20 @@ reports a dropped statement, part or declaration lookup.
   names (`decltype([](int i = G<&v<4>>::get()) { return i; }){}()`). Nor is it a
   part of the `decltype` operand around the lambda: a call there binds its
   temporary. Two things follow the operand all the same
-  (`DecltypeCalls::in_default_arg`), as in clang. In the definition of a template,
+  (`DecltypeCalls::in_default_arg`). In the definition of a template,
   the default argument's template arguments start nothing, neither there nor in
-  an instantiation; GCC starts them. The functions it calls are not covered: in
+  an instantiation; GCC starts them. clang does the same with three exceptions,
+  where the instantiation starts the variable and kiln
+  does not: (1) the operand calls the function with its default
+  argument, or makes an object with its member initializer, and that also holds a
+  `consteval` call, `sizeof([](int i = A<&v<4>>::k + ce(3)) { return i; }())`;
+  (2) the default argument or member initializer of a local class in a statement
+  expression reads the variable, itself or through a function,
+  `sizeof(({ struct L { int m(int i = G<&v<4>>::get()); }; 1; }))`, used or not;
+  (3) in clang 22, the operand makes an object with such a member initializer
+  that materializes a temporary,
+  `sizeof(({ struct L { int m = A<&v<4>>{}.x; }; L{}.m; }))`. The functions that
+  a lambda's default argument calls are not covered: in
   two forms they start a variable that clang 22 does not
   (`temp.inst/operand-default-argument-call-*-run.cpp`; WP-5594 cures it). A
   template head alone is no definition:

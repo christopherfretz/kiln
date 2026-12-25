@@ -139,9 +139,13 @@ impl Sema<'_, '_> {
 
     /// Whether a default argument or default member initializer written in an
     /// unevaluated operand is in a template's definition: a template argument
-    /// there uses nothing, now or in an instantiation, as in clang
+    /// there uses nothing, now or in an instantiation
     /// (`sizeof([](int i = A<&v<4>>{}.x) {})` in a function template;
-    /// WP-6464).
+    /// WP-6464). So in clang, unless the operand also uses the default (by a
+    /// call, or by an object of the class) and the default holds a `consteval`
+    /// call or, for clang 22, is a member initializer that materializes a
+    /// temporary: then clang's instantiation makes the use, and this does not
+    /// (spec/sema-templates.md §4.6).
     fn in_dependent_operand_default(&self) -> bool {
         self.decltype_calls.in_default_arg && self.in_dependent_context()
     }
