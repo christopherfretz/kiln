@@ -1,0 +1,12 @@
+arg_list_span_class.h:2:39-2:40  nns  'P' -> P@arg_list_span_class.h:1:17 in=one::entry@arg_list_span_class.h:2:10
+arg_list_span_class.h:2:42-2:55  type  'metadata_type' -> (dependent) q=arg_list_span_class.h:2:39 in=one::entry@arg_list_span_class.h:2:10 dep-lookup=type-member
+arg_list_span_class.h:2:25-2:29  base  'base' -> base@8:27 in=one::entry@arg_list_span_class.h:2:10 routes=ord(::->base@8:27)
+arg_list_span_class.h:3:3-3:8  type  'entry' -> one::entry@arg_list_span_class.h:2:10 in=one::p@arg_list_span_class.h:3:10
+arg_list_span_class.h:2:39-2:40  nns  'P' -> P@arg_list_span_class.h:1:17 in=two::entry@arg_list_span_class.h:2:10
+arg_list_span_class.h:2:42-2:55  type  'metadata_type' -> (dependent) q=arg_list_span_class.h:2:39 in=two::entry@arg_list_span_class.h:2:10 dep-lookup=type-member
+arg_list_span_class.h:2:25-2:29  base  'base' -> base@8:27 in=two::entry@arg_list_span_class.h:2:10 routes=ord(::->base@8:27)
+arg_list_span_class.h:3:3-3:8  type  'entry' -> two::entry@arg_list_span_class.h:2:10 in=two::p@arg_list_span_class.h:3:10
+17:5-17:6  type  'Q' -> Q@14:8 in=a@17:8 routes=ord(::->Q@14:8)
+17:1-17:4  template  'one' -> one@9:14 in=a@17:8 routes=ord(::->one@9:14)
+18:5-18:6  type  'Q' -> Q@14:8 in=b@18:8 routes=ord(::->Q@14:8)
+18:1-18:4  template  'two' -> two@12:14 in=b@18:8 routes=ord(::->two@12:14)

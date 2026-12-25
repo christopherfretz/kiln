@@ -1468,3 +1468,100 @@ struct Host { friend int legacy::g(); };
         }
     }
 }
+
+/// WP-6391: the other forms of a declarator that redeclares a hidden friend.
+/// The set is complete with the function selected, the selected route is to
+/// a hidden friend ([`FriendKind::Undeclared`]), and the queries refuse the
+/// row. The friend of the last case matches no declaration: its row names no
+/// entity, its set has what lookup found, and it is refused too.
+#[test]
+fn qualified_redeclaration_forms_of_hidden_friends_stay_refused() {
+    // The part of the namespace that moves, the row's declaration with `@`
+    // before the name, and the role of the row.
+    let cases = [
+        (
+            "class Box { friend bool operator==(Box, int); };",
+            "bool legacy::@operator==(Box, int) { return true; }",
+            RefRole::Redecl,
+            true,
+        ),
+        (
+            "class Box { template <class T> friend int f(Box, T); };",
+            "template <class T> int legacy::@f(Box, T) { return 1; }",
+            RefRole::Redecl,
+            true,
+        ),
+        (
+            "class Box { template <class T> friend int f(Box, T); };",
+            "struct Host { friend int legacy::@f(legacy::Box, int); };",
+            RefRole::SpecTarget,
+            true,
+        ),
+        (
+            "inline namespace v1 { class Box { friend int f(Box); }; }",
+            "int legacy::@f(Box) { return 1; }",
+            RefRole::Redecl,
+            true,
+        ),
+        (
+            "class Box { friend int f(Box); };\n  class Can { friend int f(Box); };",
+            "struct Host { friend int legacy::@f(legacy::Box); };",
+            RefRole::Elaborated,
+            true,
+        ),
+        (
+            "class Box { friend int f(Box); };\n  int f(int);",
+            "struct Host { friend int legacy::@f(long); };",
+            RefRole::Elaborated,
+            false,
+        ),
+    ];
+    for (moved, declaration, role, matches) in cases {
+        let (before, after) = declaration.split_once('@').unwrap();
+        // What refuses the row under another namespace, without its
+        // qualifier, and under the global namespace.
+        let refusals = match (matches, role) {
+            (false, _) => [RequalReason::NoEvidence; 3],
+            (true, RefRole::SpecTarget) => [
+                RequalReason::QualifierUnstable,
+                RequalReason::QualifierUnstable,
+                RequalReason::UnsupportedForm,
+            ],
+            (true, _) => [RequalReason::QualifierUnstable; 3],
+        };
+        let head =
+            format!("namespace legacy {{\n  {moved}\n  // CUT\n  int stays();\n}}\n{before}");
+        let src = format!("{head}{after}\n");
+        for compat in [19, 22] {
+            let scratch = Scratch::new();
+            let path = scratch.write("test.cpp", &src);
+            let check = |fe: &FrontEnd<'_, '_>| {
+                let refs = &fe.ast.written_refs;
+                let session = split_at_cut(fe, &src, "// CUT");
+                let label = format!("c{compat}\n{src}");
+                let id = row(fe, head.len(), role);
+                assert!(refs.routes_complete(id), "{label}");
+                assert_eq!(refs.get(id).entity.is_some(), matches, "{label}");
+                let [route] = refs.routes(id) else { panic!("{label}") };
+                let hidden =
+                    fe.ast.decls.get(route.found).misc().friend() == FriendKind::Undeclared;
+                assert_eq!((refs.route_selected(id, route), hidden), (matches, matches), "{label}");
+                let tu = NsRef::Real(fe.ast.tu);
+                for ((replaced, target), refusal) in
+                    [(1, NsRef::New(0)), (0, tu), (1, tu)].into_iter().zip(refusals)
+                {
+                    let answer = respell_admissible(&session, id, replaced, target, false);
+                    assert_eq!(answer, Err(refusal), "{label}");
+                }
+                let projected = respell_admissible_projected(&session, id, 1, false);
+                assert!(projected.is_err(), "{label}");
+            };
+            let compat = format!("-fclang-compat={compat}");
+            let args = ["-std=c++20", "-fsyntax-only", &compat, path.to_str().unwrap()];
+            let report =
+                run_front_end("kiln++", &args.map(str::to_owned), options(), check).unwrap();
+            assert_eq!(report.errors, u32::from(!matches), "{:?}\n{src}", report.first_error);
+            assert!(report.value.is_some(), "{src}");
+        }
+    }
+}

@@ -74,7 +74,8 @@ keys  key=partial:WrapBox@28:26<Empty, void> root[1]=failed
 keys  key=sat:HasTagged@32:27<Empty> rows=0 unaccounted=1 unsatisfied cert=0
 keys  key=sat:HasTagged@32:27<Empty> skipped=1 unrecorded=0 text-only=1 through=0
 keys  key=sat:HasTagged@32:27<Empty> skipped-reason=unknown:1
-keys  key=sat:HasTagged@32:27<Empty> skipped-at=32:59 reason=unknown
+keys  key=sat:HasTagged@32:27<Empty> skipped-after=32:50#1
+keys  key=sat:HasTagged@32:27<Empty> skipped-at=32:59 reason=unknown after=32:50#1
 keys  key=sat:HasTagged@32:27<Empty> delegation=sat:Tagged@14:64<Empty>
 keys  key=sat:HasTagged@32:27<Empty> place=written:concept@37:16
 keys  key=sat:HasTagged@32:27<Empty> root[0]=requires { }
@@ -86,7 +87,8 @@ keys  key=sat:HasTagged@32:27<HasTag> root[0]=requires { }
 keys  key=sat:HasWrapTagged@33:27<Empty> rows=0 unaccounted=1 unsatisfied cert=0
 keys  key=sat:HasWrapTagged@33:27<Empty> skipped=1 unrecorded=0 text-only=1 through=1
 keys  key=sat:HasWrapTagged@33:27<Empty> skipped-reason=unknown:1
-keys  key=sat:HasWrapTagged@33:27<Empty> skipped-at=33:63 reason=unknown
+keys  key=sat:HasWrapTagged@33:27<Empty> skipped-after=33:54#1
+keys  key=sat:HasWrapTagged@33:27<Empty> skipped-at=33:63 reason=unknown after=33:54#1
 keys  key=sat:HasWrapTagged@33:27<Empty> delegation=alias:WrapTagged@16:25<Empty>
 keys  key=sat:HasWrapTagged@33:27<Empty> place=written:concept@38:16
 keys  key=sat:HasWrapTagged@33:27<Empty> root[0]=requires { }

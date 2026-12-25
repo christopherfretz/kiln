@@ -1,0 +1,5 @@
+8:38-8:39  nns  'T' -> T@8:17 in=x@arg_list_span_close.h:1:3
+8:41-8:45  type  'type' -> (dependent) q=8:38 in=x@arg_list_span_close.h:1:3 dep-lookup=type-member
+8:27-8:28  template  'B' -> B@7:25 in=x@arg_list_span_close.h:1:3 routes=ord(::->B@7:25)
+10:36-10:37  nns  'T' -> T@10:17 in=(anonymous)@10:44
+10:39-10:44  type  'other' -> (dependent) q=10:36 in=(anonymous)@10:44 dep-lookup=type-member

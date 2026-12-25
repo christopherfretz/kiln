@@ -211,7 +211,7 @@ sema_atomic_op_needs_atomic_int_ptr_or_fp = Error (2) "address argument to atomi
 sema_atomic_op_needs_non_const_atomic = Error (2) "address argument to atomic operation must be a pointer to non-{0:const|constant} _Atomic type ({1} invalid)";
 sema_atomic_op_needs_non_const_pointer = Error (1) "address argument to atomic operation must be a pointer to non-const type ({0} invalid)";
 sema_atomic_op_needs_trivial_copy = Error (1) "address argument to atomic operation must be a pointer to a trivially-copyable type ({0} invalid)";
-sema_atomic_specifier_bad_type = Error (2) "_Atomic cannot be applied to {0:array|function|reference|atomic|qualified|integer} type {1}";
+sema_atomic_specifier_bad_type = Error (2) "_Atomic cannot be applied to {0:array|function|reference|atomic|qualified|integer|incomplete} type {1}";
 sema_attr_cond_never_constant_expr = Error (1) "{0} attribute expression never produces a constant expression";
 sema_attr_tlsmodel_arg = Error (0) "tls_model must be \"global-dynamic\", \"local-dynamic\", \"initial-exec\" or \"local-exec\"";
 // WP-1745: clang 22 `err_attr_codemodel_arg` (x86-64 `model`).

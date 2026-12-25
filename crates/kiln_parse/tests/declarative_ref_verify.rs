@@ -9,8 +9,8 @@ use kiln_diag::{DiagEngine, DiagId, DiagOptions, MemorySink};
 use kiln_parse::{ConstexprLimits, ParseOptions, parse_tu};
 use kiln_sema::Sema;
 use kiln_sema::target::{Arch, Target};
-use kiln_source::SourceManager;
 use kiln_source::symbol::Interner;
+use kiln_source::{Loc, SourceManager};
 
 #[test]
 fn verifies_each_declarative_occurrence() {
@@ -202,4 +202,150 @@ struct Other { int x; };
     assert!(
         faults.iter().any(|(l, m)| *l == 3 && m.contains("lies outside enclosing declaration"))
     );
+}
+
+/// `(<, >, first entry, end)` of an argument list.
+type ArgListAngles = (Loc, Loc, u32, u32);
+
+/// The argument-list span faults, as the line of the main file (of the
+/// `#include` for one in the header) and the column, after `break_spans`
+/// changed the lists.
+fn arg_list_span_faults(
+    main: &str,
+    break_spans: impl FnOnce(&[ArgListAngles]) -> Vec<ArgListAngles>,
+) -> Vec<(u32, u32)> {
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("kiln-arg-spans-{}-{n}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("g.h"), "template <class T> void f(B<typename T::type>);\n").unwrap();
+    std::fs::write(dir.join("close.h"), "> x);\n").unwrap();
+
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("main.cpp", main.to_owned()).unwrap();
+    let interner = Arc::new(Interner::new());
+    let sink = MemorySink::new();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+    let opts = ParseOptions {
+        std: kiln_lex::Std::Cxx20,
+        written_refs: true,
+        verify_written_refs: true,
+        ..ParseOptions::default()
+    };
+    let mut ppo = kiln_pp::PpOptions::new(opts.std);
+    ppo.parser_pragmas = true;
+    let mut pp = kiln_pp::Preprocessor::new(&sm, &engine, &interner, ppo);
+    let mut fs = kiln_pp::RealFs::new();
+    let quoted = kiln_pp::DirGroup::Quoted;
+    let dirs = [kiln_pp::SearchDirSpec::new(dir.display().to_string(), quoted)];
+    let list = kiln_pp::SearchList::build(&dirs, true, &mut fs);
+    pp.set_include_resolver(Box::new(kiln_pp::HeaderSearch::new(fs, list)));
+    pp.enter_main_file(file);
+    let target = Target::for_arch(Arch::X86_64);
+    let (tu, _) = kiln_parse::parse_preprocessed(
+        pp,
+        Arc::clone(&interner),
+        &engine,
+        target.clone(),
+        &opts,
+        ConstexprLimits::default(),
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(engine.error_count(), 0, "{:#?}", sink.diagnostics());
+
+    let mut sema = Sema::new(tu.ast, &engine, target.types);
+    let refs = &mut sema.ast.written_refs;
+    let lists = break_spans(refs.arg_list_angles());
+    refs.enable_arg_list_verify(true);
+    for (l, r, lo, hi) in lists {
+        refs.note_arg_list(l, lo, hi, l, r);
+    }
+    sema.report_written_ref_faults();
+    sink.take()
+        .into_iter()
+        .filter(|d| d.id == Some(DiagId::drv_verify_written_refs))
+        .map(|d| {
+            assert!(d.message.contains("lies outside recorded arg-list span"), "{d:?}");
+            let included = sm.include_loc(d.span.lo);
+            let line_at = if included.is_valid() { included } else { d.span.lo };
+            let col = sm.line_col(d.span.lo).unwrap().col;
+            (sm.line_col(line_at).unwrap().line, col)
+        })
+        .collect()
+}
+
+/// `lists` with a span that ends before the name in list `i`.
+fn short(lists: &[ArgListAngles], i: usize) -> Vec<ArgListAngles> {
+    let mut lists = lists.to_vec();
+    lists[i].3 = lists[i].2 + 1;
+    lists
+}
+
+/// Two inclusions of one header have the same bytes and different names
+/// (WP-6375, spec/ast.md §18.19 "Verify"): the argument-list span check
+/// compares a list with the names of its own inclusion only, and still
+/// reports a wrong span in either one, also when the span is right for the
+/// other inclusion.
+#[test]
+fn argument_list_spans_are_checked_per_inclusion() {
+    let once = "template <class> struct B;\n#include \"g.h\"\n";
+    let twice = "template <class> struct B;\n#include \"g.h\"\n#include \"g.h\"\n";
+    assert_eq!(arg_list_span_faults(once, <[_]>::to_vec), []);
+    assert_eq!(arg_list_span_faults(twice, <[_]>::to_vec), []);
+
+    // A span that ends before the name.
+    assert_eq!(arg_list_span_faults(once, |l| short(l, 0)), [(2, 41)]);
+    assert_eq!(arg_list_span_faults(twice, |l| short(l, 0)), [(2, 41)]);
+    assert_eq!(arg_list_span_faults(twice, |l| short(l, 1)), [(3, 41)]);
+
+    // The other inclusion's span: right by file and offset, wrong here.
+    let with_span_of = |lists: &[ArgListAngles], i: usize, of: usize| {
+        let [_, _] = lists else { panic!("one list per inclusion: {lists:?}") };
+        let mut broken = lists.to_vec();
+        (broken[i].2, broken[i].3) = (lists[of].2, lists[of].3);
+        broken
+    };
+    assert_eq!(arg_list_span_faults(twice, |l| with_span_of(l, 0, 1)), [(2, 41)]);
+    assert_eq!(arg_list_span_faults(twice, |l| with_span_of(l, 1, 0)), [(3, 41)]);
+
+    // A list whose `>` is in another inclusion has no range of locations: the
+    // name in `g` is between the angles by location, and not in the list.
+    let split = "template <class> struct B;\n\
+        template <class T> void f(B<typename T::type\n\
+        #include \"close.h\"\n\
+        template <class T> void g(typename T::other);\n";
+    assert_eq!(arg_list_span_faults(split, <[_]>::to_vec), []);
+
+    // A member function's body is parsed after the class, so the entries are
+    // not in the order of their locations.
+    let late = "template <class> struct B;\n\
+        template <class T> struct S {\n\
+        void m() { B<typename T::type> *p; }\n\
+        B<typename T::type> *q;\n\
+        B<typename T::type> *r;\n\
+        };\n";
+    assert_eq!(arg_list_span_faults(late, <[_]>::to_vec), []);
+    let mut seen: Vec<_> = (0..3).map(|i| arg_list_span_faults(late, |l| short(l, i))).collect();
+    seen.sort_unstable();
+    assert_eq!(seen, [[(3, 26)], [(4, 15)], [(5, 15)]]);
+}
+
+/// The argument-list span check reports every dependent name that a wrong
+/// span leaves out. It leaves out a list written in a macro body: its angles
+/// are in one expansion, and the names there have no file location (WP-6375).
+#[test]
+fn argument_list_span_check_covers_every_name_in_a_file() {
+    let two = "template <class...> struct B;\n\
+        template <class T> void f(B<typename T::a, typename T::b>);\n";
+    let past_the_end = |lists: &[ArgListAngles]| {
+        let &[(l, r, _, hi)] = lists else { panic!("one list: {lists:?}") };
+        vec![(l, r, hi, hi + 1)]
+    };
+    assert_eq!(arg_list_span_faults(two, <[_]>::to_vec), []);
+    assert_eq!(arg_list_span_faults(two, past_the_end), [(2, 41), (2, 56)]);
+
+    let in_macro = "#define M B<typename T::type>\n\
+        template <class...> struct B;\n\
+        template <class T> void f(M);\n";
+    assert_eq!(arg_list_span_faults(in_macro, |l| short(l, 0)), []);
 }

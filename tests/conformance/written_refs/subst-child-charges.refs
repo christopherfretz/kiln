@@ -38,16 +38,18 @@
 43:61-43:62  nns  'U' -> U@43:17 in=Cw@43:28
 43:64-43:68  type  'type' -> (dependent) q=43:61 in=Cw@43:28 dep-lookup=type-member
 43:64-43:68  type  'type' -> Wrap<int>::type@41:40 spec=Cw@43:28
-43:64-43:68  type  'type' -> WrapC<int>::type@42:41 spec=Cw@43:28
 43:64-43:68  type  'type' -> Wrap<int>::type@41:40 key=sat:Cw@43:28<Wrap<int>> unsatisfied
-43:64-43:68  type  'type' -> WrapC<int>::type@42:41 key=sat:Cw@43:28<WrapC<int>>
+43:124-43:125  nns  'U' -> U@43:87 in=CwC@43:98
+43:127-43:131  type  'type' -> (dependent) q=43:124 in=CwC@43:98 dep-lookup=type-member
+43:127-43:131  type  'type' -> WrapC<int>::type@42:41 spec=CwC@43:98
+43:127-43:131  type  'type' -> WrapC<int>::type@42:41 key=sat:CwC@43:98<WrapC<int>>
 44:47-44:48  type  'T' -> T@44:17 in=K2@44:26
 44:42-44:46  template  'Wrap' -> Wrap@41:27 in=K2@44:26 routes=ord(::->Wrap@41:27)
 44:39-44:41  concept  'Cw' -> Cw@43:28 in=K2@44:26 routes=ord(::->Cw@43:28)
 44:31-44:33  template  'IC' -> IC@30:32 in=K2@44:26 routes=ord(::->IC@30:32)
-45:49-45:50  type  'T' -> T@45:17 in=K2C@45:26
-45:43-45:48  template  'WrapC' -> WrapC@42:27 in=K2C@45:26 routes=ord(::->WrapC@42:27)
-45:40-45:42  concept  'Cw' -> Cw@43:28 in=K2C@45:26 routes=ord(::->Cw@43:28)
+45:50-45:51  type  'T' -> T@45:17 in=K2C@45:26
+45:44-45:49  template  'WrapC' -> WrapC@42:27 in=K2C@45:26 routes=ord(::->WrapC@42:27)
+45:40-45:43  concept  'CwC' -> CwC@43:98 in=K2C@45:26 routes=ord(::->CwC@43:98)
 45:32-45:34  template  'IC' -> IC@30:32 in=K2C@45:26 routes=ord(::->IC@30:32)
 46:12-46:14  template  'K2' -> K2@44:26 in=k2@46:7 routes=ord(::->K2@44:26)
 47:13-47:16  template  'K2C' -> K2C@45:26 in=k2c@47:7 routes=ord(::->K2C@45:26)
@@ -55,14 +57,14 @@
 48:31-48:35  template  'Wrap' -> Wrap@41:27 in=DS@48:56 routes=ord(::->Wrap@41:27)
 48:28-48:30  concept  'Cw' -> Cw@43:28 in=DS@48:56 routes=ord(::->Cw@43:28)
 48:90-48:91  expr  'V' -> V@48:24 in=DS::value@48:82
-49:37-49:38  type  'T' -> T@49:17 in=DSC@49:57
-49:31-49:36  template  'WrapC' -> WrapC@42:27 in=DSC@49:57 routes=ord(::->WrapC@42:27)
-49:28-49:30  concept  'Cw' -> Cw@43:28 in=DSC@49:57 routes=ord(::->Cw@43:28)
-49:92-49:93  expr  'V' -> V@49:24 in=DSC::value@49:84
+49:38-49:39  type  'T' -> T@49:17 in=DSC@49:58
+49:32-49:37  template  'WrapC' -> WrapC@42:27 in=DSC@49:58 routes=ord(::->WrapC@42:27)
+49:28-49:31  concept  'CwC' -> CwC@43:98 in=DSC@49:58 routes=ord(::->CwC@43:98)
+49:93-49:94  expr  'V' -> V@49:24 in=DSC::value@49:85
 50:15-50:17  nns  'DS' -> DS@48:56 in=static_assert@50:1 routes=ord(::->DS@48:56)
 50:24-50:29  expr  'value' -> DS<int>::value@48:82 q=50:15 in=static_assert@50:1
-50:32-50:35  nns  'DSC' -> DSC@49:57 in=static_assert@50:1 routes=ord(::->DSC@49:57)
-50:42-50:47  expr  'value' -> DSC<int>::value@49:84 q=50:32 in=static_assert@50:1
+50:32-50:35  nns  'DSC' -> DSC@49:58 in=static_assert@50:1 routes=ord(::->DSC@49:58)
+50:42-50:47  expr  'value' -> DSC<int>::value@49:85 q=50:32 in=static_assert@50:1
 52:30-52:31  type  'T' -> T@52:17 in=PS@52:27
 52:53-52:54  type  'T' -> T@52:17 in=PS@52:27
 52:48-52:52  template  'Wrap' -> Wrap@41:27 in=PS@52:27 routes=ord(::->Wrap@41:27)
@@ -72,12 +74,12 @@
 52:65-52:69  type  'type' -> (unresolved) key=partial:PS@52:27<int, void> naming=EI<false, void>@35:35 failed
 52:27-52:29  spec-target  'PS' -> PS@51:41 in=PS@52:27
 54:31-54:32  type  'T' -> T@54:17 in=PSC@54:27
-54:55-54:56  type  'T' -> T@54:17 in=PSC@54:27
-54:49-54:54  template  'WrapC' -> WrapC@42:27 in=PSC@54:27 routes=ord(::->WrapC@42:27)
-54:46-54:48  concept  'Cw' -> Cw@43:28 in=PSC@54:27 routes=ord(::->Cw@43:28)
+54:56-54:57  type  'T' -> T@54:17 in=PSC@54:27
+54:50-54:55  template  'WrapC' -> WrapC@42:27 in=PSC@54:27 routes=ord(::->WrapC@42:27)
+54:46-54:49  concept  'CwC' -> CwC@43:98 in=PSC@54:27 routes=ord(::->CwC@43:98)
 54:43-54:45  nns  'EI' -> EI@35:35 in=PSC@54:27 routes=ord(::->EI@35:35)
-54:67-54:71  type  'type' -> (dependent) q=54:43 in=PSC@54:27 dep-lookup=type-member
-54:67-54:71  type  'type' -> EI<true, void>::type@36:47 key=partial:PSC@54:27<int, void>
+54:68-54:72  type  'type' -> (dependent) q=54:43 in=PSC@54:27 dep-lookup=type-member
+54:68-54:72  type  'type' -> EI<true, void>::type@36:47 key=partial:PSC@54:27<int, void>
 54:27-54:30  spec-target  'PSC' -> PSC@53:41 in=PSC@54:27
 57:15-57:17  nns  'PS' -> PS@51:41 in=static_assert@57:1 routes=ord(::->PS@51:41)
 57:24-57:29  expr  'value' -> PS<int>::value@51:67 q=57:15 in=static_assert@57:1
@@ -87,10 +89,10 @@
 58:36-58:40  template  'Wrap' -> Wrap@41:27 in=SS@58:28 routes=ord(::->Wrap@41:27)
 58:33-58:35  concept  'Cw' -> Cw@43:28 in=SS@58:28 routes=ord(::->Cw@43:28)
 58:58-58:59  type  'T' -> T@58:17 in=SS@58:28
-59:43-59:44  type  'T' -> T@59:17 in=SSC@59:28
-59:37-59:42  template  'WrapC' -> WrapC@42:27 in=SSC@59:28 routes=ord(::->WrapC@42:27)
-59:34-59:36  concept  'Cw' -> Cw@43:28 in=SSC@59:28 routes=ord(::->Cw@43:28)
-59:60-59:61  type  'T' -> T@59:17 in=SSC@59:28
+59:44-59:45  type  'T' -> T@59:17 in=SSC@59:28
+59:38-59:43  template  'WrapC' -> WrapC@42:27 in=SSC@59:28 routes=ord(::->WrapC@42:27)
+59:34-59:37  concept  'CwC' -> CwC@43:98 in=SSC@59:28 routes=ord(::->CwC@43:98)
+59:61-59:62  type  'T' -> T@59:17 in=SSC@59:28
 60:36-60:37  type  'T' -> T@60:17 in=NS@60:28
 60:33-60:35  concept  'SS' -> SS@58:28 in=NS@60:28 routes=ord(::->SS@58:28)
 61:38-61:39  type  'T' -> T@61:17 in=NSC@61:28
@@ -282,12 +284,12 @@
 121:65-121:69  type  'type' -> (unresolved) key=partial:PX@121:27<int, void> naming=EI<false, void>@35:35 failed
 121:27-121:29  spec-target  'PX' -> PX@120:41 in=PX@121:27
 123:31-123:32  type  'T' -> T@123:17 in=PXC@123:27
-123:55-123:56  type  'T' -> T@123:17 in=PXC@123:27
-123:49-123:54  template  'WrapC' -> WrapC@42:27 in=PXC@123:27 routes=ord(::->WrapC@42:27)
-123:46-123:48  concept  'Cw' -> Cw@43:28 in=PXC@123:27 routes=ord(::->Cw@43:28)
+123:56-123:57  type  'T' -> T@123:17 in=PXC@123:27
+123:50-123:55  template  'WrapC' -> WrapC@42:27 in=PXC@123:27 routes=ord(::->WrapC@42:27)
+123:46-123:49  concept  'CwC' -> CwC@43:98 in=PXC@123:27 routes=ord(::->CwC@43:98)
 123:43-123:45  nns  'EI' -> EI@35:35 in=PXC@123:27 routes=ord(::->EI@35:35)
-123:67-123:71  type  'type' -> (dependent) q=123:43 in=PXC@123:27 dep-lookup=type-member
-123:67-123:71  type  'type' -> EI<true, void>::type@36:47 key=partial:PXC@123:27<int, void>
+123:68-123:72  type  'type' -> (dependent) q=123:43 in=PXC@123:27 dep-lookup=type-member
+123:68-123:72  type  'type' -> EI<true, void>::type@36:47 key=partial:PXC@123:27<int, void>
 123:27-123:30  spec-target  'PXC' -> PXC@122:41 in=PXC@123:27
 127:30-127:31  type  'T' -> T@127:17 in=PY@127:27
 127:53-127:54  type  'T' -> T@127:17 in=PY@127:27
@@ -298,12 +300,12 @@
 127:65-127:69  type  'type' -> (unresolved) key=partial:PY@127:27<int, void> naming=EI<false, void>@35:35 failed
 127:27-127:29  spec-target  'PY' -> PY@126:41 in=PY@127:27
 129:31-129:32  type  'T' -> T@129:17 in=PYC@129:27
-129:55-129:56  type  'T' -> T@129:17 in=PYC@129:27
-129:49-129:54  template  'WrapC' -> WrapC@42:27 in=PYC@129:27 routes=ord(::->WrapC@42:27)
-129:46-129:48  concept  'Cw' -> Cw@43:28 in=PYC@129:27 routes=ord(::->Cw@43:28)
+129:56-129:57  type  'T' -> T@129:17 in=PYC@129:27
+129:50-129:55  template  'WrapC' -> WrapC@42:27 in=PYC@129:27 routes=ord(::->WrapC@42:27)
+129:46-129:49  concept  'CwC' -> CwC@43:98 in=PYC@129:27 routes=ord(::->CwC@43:98)
 129:43-129:45  nns  'EI' -> EI@35:35 in=PYC@129:27 routes=ord(::->EI@35:35)
-129:67-129:71  type  'type' -> (dependent) q=129:43 in=PYC@129:27 dep-lookup=type-member
-129:67-129:71  type  'type' -> EI<true, void>::type@36:47 key=partial:PYC@129:27<int, void>
+129:68-129:72  type  'type' -> (dependent) q=129:43 in=PYC@129:27 dep-lookup=type-member
+129:68-129:72  type  'type' -> EI<true, void>::type@36:47 key=partial:PYC@129:27<int, void>
 129:27-129:30  spec-target  'PYC' -> PYC@128:41 in=PYC@129:27
 132:43-132:44  type  'T' -> T@132:17 in=AP2@132:26
 132:40-132:42  nns  'PX' -> PX@120:41 in=AP2@132:26 routes=ord(::->PX@120:41)
@@ -368,12 +370,12 @@
 148:65-148:69  type  'type' -> (unresolved) key=partial:PF@148:27<int, void> naming=EI<false, void>@35:35 failed
 148:27-148:29  spec-target  'PF' -> PF@147:41 in=PF@148:27
 150:31-150:32  type  'T' -> T@150:17 in=PFC@150:27
-150:55-150:56  type  'T' -> T@150:17 in=PFC@150:27
-150:49-150:54  template  'WrapC' -> WrapC@42:27 in=PFC@150:27 routes=ord(::->WrapC@42:27)
-150:46-150:48  concept  'Cw' -> Cw@43:28 in=PFC@150:27 routes=ord(::->Cw@43:28)
+150:56-150:57  type  'T' -> T@150:17 in=PFC@150:27
+150:50-150:55  template  'WrapC' -> WrapC@42:27 in=PFC@150:27 routes=ord(::->WrapC@42:27)
+150:46-150:49  concept  'CwC' -> CwC@43:98 in=PFC@150:27 routes=ord(::->CwC@43:98)
 150:43-150:45  nns  'EI' -> EI@35:35 in=PFC@150:27 routes=ord(::->EI@35:35)
-150:67-150:71  type  'type' -> (dependent) q=150:43 in=PFC@150:27 dep-lookup=type-member
-150:67-150:71  type  'type' -> EI<true, void>::type@36:47 key=partial:PFC@150:27<int, void>
+150:68-150:72  type  'type' -> (dependent) q=150:43 in=PFC@150:27 dep-lookup=type-member
+150:68-150:72  type  'type' -> EI<true, void>::type@36:47 key=partial:PFC@150:27<int, void>
 150:27-150:30  spec-target  'PFC' -> PFC@149:41 in=PFC@150:27
 153:31-153:32  type  'T' -> T@153:17 in=fd@153:42
 153:28-153:30  nns  'PF' -> PF@147:41 in=fd@153:42 routes=ord(::->PF@147:41)
@@ -420,12 +422,12 @@
 158:65-158:69  type  'type' -> (unresolved) key=partial:PG@158:27<int, void> naming=EI<false, void>@35:35 failed
 158:27-158:29  spec-target  'PG' -> PG@157:41 in=PG@158:27
 160:31-160:32  type  'T' -> T@160:17 in=PGC@160:27
-160:55-160:56  type  'T' -> T@160:17 in=PGC@160:27
-160:49-160:54  template  'WrapC' -> WrapC@42:27 in=PGC@160:27 routes=ord(::->WrapC@42:27)
-160:46-160:48  concept  'Cw' -> Cw@43:28 in=PGC@160:27 routes=ord(::->Cw@43:28)
+160:56-160:57  type  'T' -> T@160:17 in=PGC@160:27
+160:50-160:55  template  'WrapC' -> WrapC@42:27 in=PGC@160:27 routes=ord(::->WrapC@42:27)
+160:46-160:49  concept  'CwC' -> CwC@43:98 in=PGC@160:27 routes=ord(::->CwC@43:98)
 160:43-160:45  nns  'EI' -> EI@35:35 in=PGC@160:27 routes=ord(::->EI@35:35)
-160:67-160:71  type  'type' -> (dependent) q=160:43 in=PGC@160:27 dep-lookup=type-member
-160:67-160:71  type  'type' -> EI<true, void>::type@36:47 key=partial:PGC@160:27<int, void>
+160:68-160:72  type  'type' -> (dependent) q=160:43 in=PGC@160:27 dep-lookup=type-member
+160:68-160:72  type  'type' -> EI<true, void>::type@36:47 key=partial:PGC@160:27<int, void>
 160:27-160:30  spec-target  'PGC' -> PGC@159:41 in=PGC@160:27
 163:35-163:36  type  'T' -> T@163:17 in=fs@163:69
 163:32-163:34  nns  'PG' -> PG@157:41 in=fs@163:69 routes=ord(::->PG@157:41)
@@ -962,9 +964,9 @@ keys  key=alias:K2@44:26<int> delegation=sat:Cw@43:28<Wrap<int>>
 keys  key=alias:K2@44:26<int> place=written:template@46:12
 keys  key=alias:K2@44:26<int> root[0]=IC<int, Cw<Wrap<int>> ? 1 : 2>
 keys  key=alias:K2C@45:26<int> rows=0 unaccounted=0 cert=1
-keys  key=alias:K2C@45:26<int> delegation=sat:Cw@43:28<WrapC<int>>
+keys  key=alias:K2C@45:26<int> delegation=sat:CwC@43:98<WrapC<int>>
 keys  key=alias:K2C@45:26<int> place=written:template@47:13
-keys  key=alias:K2C@45:26<int> root[0]=IC<int, Cw<WrapC<int>> ? 1 : 2>
+keys  key=alias:K2C@45:26<int> root[0]=IC<int, CwC<WrapC<int>> ? 1 : 2>
 keys  key=deduce:fs(type-parameter-0-0) -> typename EI<(<dependent type>)PG<type-parameter-0-0, void>::value == 1, IC<int, 1>>::type template<type-parameter-0-0><int>#signature/e0 rows=3 unaccounted=1 failed parameter-only=1 cert=0
 keys  key=deduce:fs(type-parameter-0-0) -> typename EI<(<dependent type>)PG<type-parameter-0-0, void>::value == 1, IC<int, 1>>::type template<type-parameter-0-0><int>#signature/e0 skipped-at=163:72 reason=parameter-only
 keys  key=deduce:fs(type-parameter-0-0) -> typename EI<(<dependent type>)PG<type-parameter-0-0, void>::value == 1, IC<int, 1>>::type template<type-parameter-0-0><int>#signature/e0 fail=sema_typename_nested_not_found at=163:64
@@ -983,10 +985,10 @@ keys  key=default:DS@48:56<int>#1 rows=0 unaccounted=0 cert=0
 keys  key=default:DS@48:56<int>#1 delegation=sat:Cw@43:28<Wrap<int>>
 keys  key=default:DS@48:56<int>#1 place=written:nns@50:15
 keys  key=default:DS@48:56<int>#1 root[0]=2
-keys  key=default:DSC@49:57<int>#1 rows=0 unaccounted=0 cert=1
-keys  key=default:DSC@49:57<int>#1 delegation=sat:Cw@43:28<WrapC<int>>
-keys  key=default:DSC@49:57<int>#1 place=written:nns@50:32
-keys  key=default:DSC@49:57<int>#1 root[0]=1
+keys  key=default:DSC@49:58<int>#1 rows=0 unaccounted=0 cert=1
+keys  key=default:DSC@49:58<int>#1 delegation=sat:CwC@43:98<WrapC<int>>
+keys  key=default:DSC@49:58<int>#1 place=written:nns@50:32
+keys  key=default:DSC@49:58<int>#1 root[0]=1
 keys  key=default:SN@71:85<long>#1 rows=1 unaccounted=1 cert=0
 keys  key=default:SN@71:85<long>#1 place=subst:alias:FL@74:26<long>
 keys  key=default:SN@71:85<long>#1 made=spec:71:56-71:60 type 'type' -> TrB<long>::type@33:39 spec=SN@71:85
@@ -1067,10 +1069,10 @@ keys  key=partial:PF@148:27<int, void> place=spec:expr@155:48 in=AF@155:26
 keys  key=partial:PF@148:27<int, void> root[0]=int
 keys  key=partial:PF@148:27<int, void> root[1]=failed
 keys  key=partial:PFC@150:27<int, void> rows=1 unaccounted=0 cert=1
-keys  key=partial:PFC@150:27<int, void> delegation=sat:Cw@43:28<WrapC<int>>
+keys  key=partial:PFC@150:27<int, void> delegation=sat:CwC@43:98<WrapC<int>>
 keys  key=partial:PFC@150:27<int, void> place=spec:expr@156:49 in=AFC@156:26
 keys  key=partial:PFC@150:27<int, void> root[0]=int
-keys  key=partial:PFC@150:27<int, void> root[1]=typename EI<Cw<WrapC<int>>, void>::type
+keys  key=partial:PFC@150:27<int, void> root[1]=typename EI<CwC<WrapC<int>>, void>::type
 keys  key=partial:PG@158:27<int, void> rows=1 unaccounted=0 failed cert=0
 keys  key=partial:PG@158:27<int, void> fail=sema_typename_nested_not_found at=158:65
 keys  key=partial:PG@158:27<int, void> delegation=sat:Cw@43:28<Wrap<int>>
@@ -1079,10 +1081,10 @@ keys  key=partial:PG@158:27<int, void> discarded-only=candidate:fs(type-paramete
 keys  key=partial:PG@158:27<int, void> root[0]=int
 keys  key=partial:PG@158:27<int, void> root[1]=failed
 keys  key=partial:PGC@160:27<int, void> rows=1 unaccounted=0 cert=1
-keys  key=partial:PGC@160:27<int, void> delegation=sat:Cw@43:28<WrapC<int>>
+keys  key=partial:PGC@160:27<int, void> delegation=sat:CwC@43:98<WrapC<int>>
 keys  key=partial:PGC@160:27<int, void> place=spec:expr@168:49 in=AGC@168:26
 keys  key=partial:PGC@160:27<int, void> root[0]=int
-keys  key=partial:PGC@160:27<int, void> root[1]=typename EI<Cw<WrapC<int>>, void>::type
+keys  key=partial:PGC@160:27<int, void> root[1]=typename EI<CwC<WrapC<int>>, void>::type
 keys  key=partial:PH@170:27<int, void> rows=1 unaccounted=0 failed cert=0
 keys  key=partial:PH@170:27<int, void> fail=sema_typename_nested_not_found at=170:65
 keys  key=partial:PH@170:27<int, void> delegation=sat:Cw@43:28<Wrap<int>>
@@ -1140,11 +1142,11 @@ keys  key=partial:PS@52:27<int, void> place=written:nns@57:15
 keys  key=partial:PS@52:27<int, void> root[0]=int
 keys  key=partial:PS@52:27<int, void> root[1]=failed
 keys  key=partial:PSC@54:27<int, void> rows=1 unaccounted=0 cert=1
-keys  key=partial:PSC@54:27<int, void> delegation=sat:Cw@43:28<WrapC<int>>
+keys  key=partial:PSC@54:27<int, void> delegation=sat:CwC@43:98<WrapC<int>>
 keys  key=partial:PSC@54:27<int, void> place=subst:alias:AW2C@135:26<int>
 keys  key=partial:PSC@54:27<int, void> place=written:nns@57:32
 keys  key=partial:PSC@54:27<int, void> root[0]=int
-keys  key=partial:PSC@54:27<int, void> root[1]=typename EI<Cw<WrapC<int>>, void>::type
+keys  key=partial:PSC@54:27<int, void> root[1]=typename EI<CwC<WrapC<int>>, void>::type
 keys  key=partial:PX@121:27<int, void> rows=1 unaccounted=0 failed cert=0
 keys  key=partial:PX@121:27<int, void> fail=sema_typename_nested_not_found at=121:65
 keys  key=partial:PX@121:27<int, void> delegation=sat:Cw@43:28<Wrap<int>>
@@ -1152,10 +1154,10 @@ keys  key=partial:PX@121:27<int, void> place=subst:alias:AP2@132:26<int>
 keys  key=partial:PX@121:27<int, void> root[0]=int
 keys  key=partial:PX@121:27<int, void> root[1]=failed
 keys  key=partial:PXC@123:27<int, void> rows=1 unaccounted=0 cert=1
-keys  key=partial:PXC@123:27<int, void> delegation=sat:Cw@43:28<WrapC<int>>
+keys  key=partial:PXC@123:27<int, void> delegation=sat:CwC@43:98<WrapC<int>>
 keys  key=partial:PXC@123:27<int, void> place=subst:alias:AP2C@133:26<int>
 keys  key=partial:PXC@123:27<int, void> root[0]=int
-keys  key=partial:PXC@123:27<int, void> root[1]=typename EI<Cw<WrapC<int>>, void>::type
+keys  key=partial:PXC@123:27<int, void> root[1]=typename EI<CwC<WrapC<int>>, void>::type
 keys  key=partial:PY@127:27<int, void> rows=1 unaccounted=0 failed cert=0
 keys  key=partial:PY@127:27<int, void> fail=sema_typename_nested_not_found at=127:65
 keys  key=partial:PY@127:27<int, void> delegation=sat:Cw@43:28<Wrap<int>>
@@ -1163,10 +1165,10 @@ keys  key=partial:PY@127:27<int, void> place=subst:alias:AZ2@136:26<int>
 keys  key=partial:PY@127:27<int, void> root[0]=int
 keys  key=partial:PY@127:27<int, void> root[1]=failed
 keys  key=partial:PYC@129:27<int, void> rows=1 unaccounted=0 cert=1
-keys  key=partial:PYC@129:27<int, void> delegation=sat:Cw@43:28<WrapC<int>>
+keys  key=partial:PYC@129:27<int, void> delegation=sat:CwC@43:98<WrapC<int>>
 keys  key=partial:PYC@129:27<int, void> place=subst:alias:AZ2C@137:26<int>
 keys  key=partial:PYC@129:27<int, void> root[0]=int
-keys  key=partial:PYC@129:27<int, void> root[1]=typename EI<Cw<WrapC<int>>, void>::type
+keys  key=partial:PYC@129:27<int, void> root[1]=typename EI<CwC<WrapC<int>>, void>::type
 keys  key=partial:Pick@29:37<false, Meta, Other> rows=0 unaccounted=0 cert=1
 keys  key=partial:Pick@29:37<false, Meta, Other> place=spec-entry:nns@33:55 in=TrB<long>@33:27
 keys  key=partial:Pick@29:37<false, Meta, Other> place=written:nns@39:13
@@ -1203,17 +1205,17 @@ keys  key=sat:Cw@43:28<Wrap<int>> place=subst:sat:SS@58:28<int>
 keys  key=sat:Cw@43:28<Wrap<int>> made=spec:43:64-43:68 type 'type' -> Wrap<int>::type@41:40 spec=Cw@43:28
 keys  key=sat:Cw@43:28<Wrap<int>> root[0]=__is_base_of(Meta, typename Wrap<int>::type)
 keys  key=sat:Cw@43:28<Wrap<int>> unaccounted-misses=1
-keys  key=sat:Cw@43:28<WrapC<int>> rows=1 unaccounted=0 cert=1
-keys  key=sat:Cw@43:28<WrapC<int>> place=subst:alias:K2C@45:26<int>
-keys  key=sat:Cw@43:28<WrapC<int>> place=subst:default:DSC@49:57<int>#1
-keys  key=sat:Cw@43:28<WrapC<int>> place=subst:partial:PFC@150:27<int, void>
-keys  key=sat:Cw@43:28<WrapC<int>> place=subst:partial:PGC@160:27<int, void>
-keys  key=sat:Cw@43:28<WrapC<int>> place=subst:partial:PSC@54:27<int, void>
-keys  key=sat:Cw@43:28<WrapC<int>> place=subst:partial:PXC@123:27<int, void>
-keys  key=sat:Cw@43:28<WrapC<int>> place=subst:partial:PYC@129:27<int, void>
-keys  key=sat:Cw@43:28<WrapC<int>> place=subst:sat:SSC@59:28<int>
-keys  key=sat:Cw@43:28<WrapC<int>> made=spec:43:64-43:68 type 'type' -> WrapC<int>::type@42:41 spec=Cw@43:28
-keys  key=sat:Cw@43:28<WrapC<int>> root[0]=__is_base_of(Meta, typename WrapC<int>::type)
+keys  key=sat:CwC@43:98<WrapC<int>> rows=1 unaccounted=0 cert=1
+keys  key=sat:CwC@43:98<WrapC<int>> place=subst:alias:K2C@45:26<int>
+keys  key=sat:CwC@43:98<WrapC<int>> place=subst:default:DSC@49:58<int>#1
+keys  key=sat:CwC@43:98<WrapC<int>> place=subst:partial:PFC@150:27<int, void>
+keys  key=sat:CwC@43:98<WrapC<int>> place=subst:partial:PGC@160:27<int, void>
+keys  key=sat:CwC@43:98<WrapC<int>> place=subst:partial:PSC@54:27<int, void>
+keys  key=sat:CwC@43:98<WrapC<int>> place=subst:partial:PXC@123:27<int, void>
+keys  key=sat:CwC@43:98<WrapC<int>> place=subst:partial:PYC@129:27<int, void>
+keys  key=sat:CwC@43:98<WrapC<int>> place=subst:sat:SSC@59:28<int>
+keys  key=sat:CwC@43:98<WrapC<int>> made=spec:43:127-43:131 type 'type' -> WrapC<int>::type@42:41 spec=CwC@43:98
+keys  key=sat:CwC@43:98<WrapC<int>> root[0]=__is_class(typename WrapC<int>::type)
 keys  key=sat:NS@60:28<int> rows=0 unaccounted=1 unsatisfied cert=0
 keys  key=sat:NS@60:28<int> skipped=1 unrecorded=0 text-only=0 through=0
 keys  key=sat:NS@60:28<int> skipped-reason=unknown:1
@@ -1236,8 +1238,8 @@ keys  key=sat:SS@58:28<int> root[1]=__is_same(int, void)
 keys  key=sat:SSC@59:28<int> rows=0 unaccounted=1 cert=0
 keys  key=sat:SSC@59:28<int> skipped=1 unrecorded=0 text-only=1 through=0
 keys  key=sat:SSC@59:28<int> skipped-reason=disjunct-after-satisfied:1
-keys  key=sat:SSC@59:28<int> skipped-at=59:50 reason=disjunct-after-satisfied
-keys  key=sat:SSC@59:28<int> delegation=sat:Cw@43:28<WrapC<int>>
+keys  key=sat:SSC@59:28<int> skipped-at=59:51 reason=disjunct-after-satisfied
+keys  key=sat:SSC@59:28<int> delegation=sat:CwC@43:98<WrapC<int>>
 keys  key=sat:SSC@59:28<int> place=subst:sat:NSC@61:28<int>
-keys  key=sat:SSC@59:28<int> root[0]=Cw<WrapC<int>>
+keys  key=sat:SSC@59:28<int> root[0]=CwC<WrapC<int>>
 keys  key=sat:SSC@59:28<int> root[1]=-

@@ -2404,14 +2404,16 @@ impl<'a> AstNames<'a> {
             ExprKind::CXXFunctionalCastExpr => {
                 write_type(&ast.types, self, n.ty(), self.expr_types, out);
                 let sub = exprs.operand(e);
-                let braced = exprs.get(sub).kind() == ExprKind::InitListExpr;
-                if !braced {
-                    out.push('(');
-                }
+                let (open, close) = if exprs.get(sub).kind() == ExprKind::InitListExpr {
+                    ("", "")
+                } else if exprs.elided_list_element(e).is_some() {
+                    ("{", "}")
+                } else {
+                    ("(", ")")
+                };
+                out.push_str(open);
                 self.expr(sub, d, out);
-                if !braced {
-                    out.push(')');
-                }
+                out.push_str(close);
             }
             k @ (ExprKind::CXXStaticCastExpr
             | ExprKind::CXXConstCastExpr
