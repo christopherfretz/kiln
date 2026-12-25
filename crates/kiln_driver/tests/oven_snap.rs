@@ -16,7 +16,8 @@
 //! fold prepass's): reflection queries that need sema's `meta` bridge
 //! fail, identically, on both Ovens.
 
-use std::path::{Path, PathBuf};
+mod toolchain;
+
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -388,14 +389,6 @@ fn hand_written_prefix() {
     corruption("hand", &ast, &oven);
 }
 
-/// The GCC 16 install with `<meta>`, if the workspace has it.
-fn gcc16() -> Option<PathBuf> {
-    let here = Path::new(env!("CARGO_MANIFEST_DIR"));
-    here.ancestors()
-        .map(|a| a.join(".toolchain/gcc-16.1.0-image/usr/local"))
-        .find(|p| p.join("include/c++/16.1.0/meta").is_file())
-}
-
 const META: &str = r#"
 #include <meta>
 #include <array>
@@ -429,10 +422,7 @@ consteval bool probe_6() { return std::meta::is_type(rS); }
 
 #[test]
 fn reflection_prefix() {
-    let Some(prefix) = gcc16() else {
-        eprintln!("unsupported: the GCC 16 toolchain image (<meta>) is not in the workspace");
-        return;
-    };
+    let Some(prefix) = toolchain::gcc16_meta("reflection_prefix") else { return };
     let flags = [format!("--gcc-toolchain={}", prefix.display())];
     let (ast, oven) = equivalence("meta", META, META_PROBES, &flags, false);
     corruption("meta", &ast, &oven);

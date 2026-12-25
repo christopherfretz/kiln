@@ -1,0 +1,138 @@
+18:12-18:13  type  'B' -> B@15:8 in=S::f@18:14 routes=ord(::->B@15:8)
+18:35-18:36  type  'B' -> B@15:8 in=S::v@18:37 routes=ord(::->B@15:8)
+18:47-18:48  type  'B' -> B@15:8 in=S::@18:49 routes=ord(::->B@15:8)
+18:51-18:52  type  'B' -> B@15:8 in=(anonymous)@18:52 routes=ord(::->B@15:8)
+18:63-18:64  expr  'g' -> g@16:5 in=S::m@18:59 adl-ns= routes=ord(::->g@16:5)
+19:31-19:32  type  'B' -> B@15:8 in=P::f@19:33 routes=ord(::->B@15:8)
+19:35-19:36  type  'T' -> T@19:17 in=(anonymous)@19:36
+22:43-22:44  type  'B' -> B@15:8 in=Deep::f@22:45 routes=ord(::->B@15:8)
+23:19-23:20  type  'D' -> D@21:44 in=one@23:22
+24:27-24:28  type  'B' -> B@15:8 in=One::f@24:29 routes=ord(::->B@15:8)
+25:17-25:18  using-directive  'M' -> M@13:11 in=using-directive@25:1 routes=ord(::->M@13:11)
+26:1-26:2  type  'B' -> B@15:8 in=S::f@26:6 routes=ord(::->B@15:8)
+26:3-26:4  nns  'S' -> S@18:8 in=S::f@26:6 routes=ord(::->S@18:8)
+26:12-26:13  type  'B' -> B@15:8 in=S::b@26:14 routes=ord(::->B@15:8)
+26:24-26:25  expr  'b' -> S::b@26:14 in=S::f@26:6
+26:6-26:7  redecl  'f' -> S::f@18:14 q=26:3 in=S::f@26:6
+27:5-27:6  nns  'S' -> S@18:8 in=S::h@27:8 routes=ord(::->S@18:8)
+27:26-27:27  type  'Z' -> M::Z@13:37 in=S::(lambda at linkage-block-scope.cpp:27:21)::z@27:28 udir=M@25:1 routes=ord(::,udir=M@25:1->M::Z@13:37)
+27:31-27:32  type  'B' -> B@15:8 in=S::(lambda at linkage-block-scope.cpp:27:21)::b@27:33 routes=ord(::->B@15:8)
+27:43-27:44  expr  'g' -> M::g@13:19 in=S::h()::(lambda)::operator()@27:21 udir=M@25:1 adl-ns= routes=ord(::,udir=M@25:1->M::g@13:19) cand=ord(M::g@13:19,g@16:5)+adl()
+27:52-27:53  expr  'g' -> g@16:5 in=S::h()::(lambda)::operator()@27:21 adl-ns= routes=ord(::->g@16:5) cand=ord(M::g@13:19,g@16:5)+adl()
+27:59-27:61  expr  'e1' -> e1@17:16 in=S::h()::(lambda)::operator()@27:21 routes=ord(::->e1@17:16)
+27:57-27:58  operator  '+' -> (builtin) in=S::h()::(lambda)::operator()@27:21 how=builtin adl-ns=:: adl-enum=E@17:6 adl-bring=::<-E@17:6 routes=none search=operator+:unqualified+adl()
+27:64-27:65  operator  '(' -> S::h()::(lambda)::operator()@27:21 close=27:65 in=S::h@27:8 how=member routes=none search=operator():member+conversions
+27:8-27:9  redecl  'h' -> S::h@18:23 q=27:5 in=S::h@27:8
+28:1-28:2  type  'B' -> B@15:8 in=S::v@28:6 routes=ord(::->B@15:8)
+28:3-28:4  nns  'S' -> S@18:8 in=S::v@28:6 routes=ord(::->S@18:8)
+28:6-28:7  redecl  'v' -> S::v@18:37 q=28:3 in=S::v@28:6
+28:10-28:11  type  'B' -> B@15:8 in=S::v@28:6 routes=ord(::->B@15:8)
+29:1-29:2  type  'B' -> B@15:8 in=k@29:3 routes=ord(::->B@15:8)
+29:5-29:6  type  'B' -> B@15:8 in=b@29:7 routes=ord(::->B@15:8)
+29:19-29:20  expr  'b' -> b@29:7 in=k@29:3
+29:3-29:4  redecl  'k' -> k@18:49 in=k@29:3
+30:6-30:7  nns  'S' -> S@18:8 in=S::F@30:9 routes=ord(::->S@18:8)
+30:9-30:10  redecl  'F' -> S::F@18:74 q=30:6 in=S::F@30:9
+30:30-30:31  type  'B' -> B@15:8 in=S::x@30:19 routes=ord(::->B@15:8)
+31:8-31:9  nns  'S' -> S@18:8 in=S::N@31:11 routes=ord(::->S@18:8)
+31:11-31:12  redecl  'N' -> S::N@18:90 q=31:8 in=S::N@31:11
+31:15-31:16  base  'B' -> B@15:8 in=S::N@31:11 routes=ord(::->B@15:8)
+31:19-31:20  type  'B' -> B@15:8 found=B@15:8 in=S::N::b@31:21 how=injected
+32:20-32:21  type  'B' -> B@15:8 in=P::f@32:28 routes=ord(::->B@15:8)
+32:24-32:25  type  'T' -> T@32:17 in=P::f@32:28
+32:22-32:23  nns  'P' -> P@19:27 in=P::f@32:28 routes=ord(::->P@19:27)
+32:30-32:31  type  'T' -> T@32:17 in=t@32:32
+32:37-32:38  type  'B' -> B@15:8 in=P::b@32:39 routes=ord(::->B@15:8)
+32:42-32:43  expr  'g' -> (dependent) in=P::f@32:28 def=2+adl
+32:42-32:43  expr  'g' def=M::g@13:19 udir=M@25:1
+32:42-32:43  expr  'g' def=g@16:5
+32:42-32:43  expr  'g' -> g@16:5 spec=P<int>::f@32:28 adl-ns= routes=ord(::->g@16:5)
+32:44-32:45  expr  't' -> t@32:32 in=P::f@32:28
+32:55-32:56  expr  'b' -> P::b@32:39 in=P::f@32:28
+32:28-32:29  redecl  'f' -> P::f@19:33 q=32:22 in=P::f@32:28
+33:17-33:18  spec-target  'P' -> P@19:27 in=P@33:17
+34:5-34:6  nns  'C' -> C@21:21 in=C::f@34:8 routes=ord(::->C@21:21)
+34:14-34:15  type  'D' -> D@21:44 in=C::d@34:16 routes=ord(::->D@21:44)
+34:26-34:27  expr  'c' -> c@21:54 in=C::f@34:8 adl-ns= routes=ord(::->c@21:54)
+34:8-34:9  redecl  'f' -> C::f@21:29 q=34:5 in=C::f@34:8
+35:1-35:2  type  'B' -> B@15:8 in=Deep::f@35:9 routes=ord(::->B@15:8)
+35:3-35:7  nns  'Deep' -> Deep@22:36 in=Deep::f@35:9 routes=ord(::->Deep@22:36)
+35:22-35:23  type  'B' -> B@15:8 in=Deep::f@35:9 routes=ord(::->B@15:8)
+35:9-35:10  redecl  'f' -> Deep::f@22:45 q=35:3 in=Deep::f@35:9
+36:1-36:2  type  'B' -> B@15:8 in=One::f@36:8 routes=ord(::->B@15:8)
+36:3-36:6  nns  'One' -> One@24:21 in=One::f@36:8 routes=ord(::->One@24:21)
+36:21-36:22  type  'B' -> B@15:8 in=One::f@36:8 routes=ord(::->B@15:8)
+36:8-36:9  redecl  'f' -> One::f@24:29 q=36:3 in=One::f@36:8
+37:32-37:33  type  'B' -> B@15:8 in=Second::f@37:34 routes=ord(::->B@15:8)
+38:16-38:17  type  'B' -> B@15:8 in=Second::f@38:26 routes=ord(::->B@15:8)
+38:18-38:24  nns  'Second' -> Second@37:23 in=Second::f@38:26 routes=ord(::->Second@37:23)
+38:39-38:40  type  'B' -> B@15:8 in=Second::f@38:26 routes=ord(::->B@15:8)
+38:26-38:27  redecl  'f' -> Second::f@37:34 q=38:18 in=Second::f@38:26
+38:57-38:63  nns  'Second' -> Second@37:23 in=Second::a@38:65 routes=ord(::->Second@37:23)
+38:75-38:76  expr  'g' -> g@16:5 in=i@38:71 adl-ns= routes=ord(::->g@16:5) cand=ord(M::g@13:19,g@16:5)+adl()
+38:90-38:91  expr  'i' -> i@38:71 in=Second::a@38:65
+38:65-38:66  redecl  'a' -> Second::a@37:43 q=38:57 in=Second::a@38:65
+43:12-43:14  type  'B2' -> in::B2@42:8 in=in::S::f@43:15 routes=ord(in@41:11->in::B2@42:8)
+43:20-43:21  type  'B' -> B@15:8 in=in::S::g@43:22 routes=ord(::->B@15:8)
+44:47-44:48  type  'I' -> in::I@44:30 in=in::T::f@44:49 routes=ord(in::v1@44:18->in::I@44:30)
+45:37-45:38  type  'U' -> in::(anonymous namespace)::U@45:20 in=in::(anonymous namespace)::V::f@45:39 routes=ord((anonymous)@45:11->in::(anonymous namespace)::U@45:20)
+48:31-48:33  type  'B2' -> in::B2@42:8 in=in::Later::f@48:34 routes=ord(in@41:11->in::B2@42:8)
+48:39-48:40  type  'B' -> B@15:8 in=in::Later::g@48:41 routes=ord(::->B@15:8)
+49:1-49:3  nns  'in' -> in@41:11 in=in::S::f@49:15 routes=ord(::->in@48:11)
+49:5-49:7  type  'B2' -> in::B2@42:8 q=49:1 in=in::S::f@49:15 routes=qual(in@41:11->in::B2@42:8)
+49:8-49:10  nns  'in' -> in@41:11 in=in::S::f@49:15 routes=ord(::->in@48:11)
+49:12-49:13  nns  'S' -> in::S@43:8 q=49:8 in=in::S::f@49:15 routes=qual(in@41:11->in::S@43:8)
+49:21-49:23  type  'B2' -> in::B2@42:8 in=in::S::b@49:24 routes=ord(in@41:11->in::B2@42:8)
+49:34-49:35  expr  'b' -> in::S::b@49:24 in=in::S::f@49:15
+49:15-49:16  redecl  'f' -> in::S::f@43:15 q=49:12 in=in::S::f@49:15
+50:1-50:2  type  'B' -> B@15:8 in=in::S::g@50:10 routes=ord(::->B@15:8)
+50:3-50:5  nns  'in' -> in@41:11 in=in::S::g@50:10 routes=ord(::->in@48:11)
+50:7-50:8  nns  'S' -> in::S@43:8 q=50:3 in=in::S::g@50:10 routes=qual(in@41:11->in::S@43:8)
+50:16-50:17  type  'B' -> B@15:8 in=in::S::b@50:18 routes=ord(::->B@15:8)
+50:28-50:29  expr  'b' -> in::S::b@50:18 in=in::S::g@50:10
+50:10-50:11  redecl  'g' -> in::S::g@43:22 q=50:7 in=in::S::g@50:10
+51:1-51:3  nns  'in' -> in@41:11 in=in::T::f@51:14 routes=ord(::->in@48:11)
+51:5-51:6  type  'I' -> in::I@44:30 q=51:1 in=in::T::f@51:14 routes=qual(in@41:11,steps=inline:in::v1@44:18->in::I@44:30)
+51:7-51:9  nns  'in' -> in@41:11 in=in::T::f@51:14 routes=ord(::->in@48:11)
+51:11-51:12  nns  'T' -> in::T@44:43 q=51:7 in=in::T::f@51:14 routes=qual(in@41:11,steps=inline:in::v1@44:18->in::T@44:43)
+51:20-51:21  type  'I' -> in::I@44:30 in=in::T::i@51:22 routes=ord(in::v1@44:18->in::I@44:30)
+51:32-51:33  expr  'i' -> in::T::i@51:22 in=in::T::f@51:14
+51:14-51:15  redecl  'f' -> in::T::f@44:49 q=51:11 in=in::T::f@51:14
+52:1-52:3  nns  'in' -> in@41:11 in=in::(anonymous namespace)::V::f@52:14 routes=ord(::->in@48:11)
+52:5-52:6  type  'U' -> in::(anonymous namespace)::U@45:20 q=52:1 in=in::(anonymous namespace)::V::f@52:14 udir=in::@45:1 routes=qual(in@41:11,steps=udir:in::@45:1->in::(anonymous namespace)::U@45:20)
+52:7-52:9  nns  'in' -> in@41:11 in=in::(anonymous namespace)::V::f@52:14 routes=ord(::->in@48:11)
+52:11-52:12  nns  'V' -> in::(anonymous namespace)::V@45:33 q=52:7 in=in::(anonymous namespace)::V::f@52:14 udir=in::@45:1 routes=qual(in@41:11,steps=udir:in::@45:1->in::(anonymous namespace)::V@45:33)
+52:20-52:21  type  'U' -> in::(anonymous namespace)::U@45:20 in=in::(anonymous namespace)::V::u@52:22 routes=ord((anonymous)@45:11->in::(anonymous namespace)::U@45:20)
+52:32-52:33  expr  'u' -> in::(anonymous namespace)::V::u@52:22 in=in::(anonymous namespace)::V::f@52:14
+52:14-52:15  redecl  'f' -> in::(anonymous namespace)::V::f@45:39 q=52:11 in=in::(anonymous namespace)::V::f@52:14
+53:1-53:3  nns  'in' -> in@41:11 in=in::Later::f@53:19 routes=ord(::->in@48:11)
+53:5-53:7  type  'B2' -> in::B2@42:8 q=53:1 in=in::Later::f@53:19 routes=qual(in@41:11->in::B2@42:8)
+53:8-53:10  nns  'in' -> in@41:11 in=in::Later::f@53:19 routes=ord(::->in@48:11)
+53:12-53:17  nns  'Later' -> in::Later@48:23 q=53:8 in=in::Later::f@53:19 routes=qual(in@41:11->in::Later@48:23)
+53:25-53:27  type  'B2' -> in::B2@42:8 in=in::Later::b@53:28 routes=ord(in@41:11->in::B2@42:8)
+53:38-53:39  expr  'b' -> in::Later::b@53:28 in=in::Later::f@53:19
+53:19-53:20  redecl  'f' -> in::Later::f@48:34 q=53:12 in=in::Later::f@53:19
+54:1-54:2  type  'B' -> B@15:8 in=in::Later::g@54:14 routes=ord(::->B@15:8)
+54:3-54:5  nns  'in' -> in@41:11 in=in::Later::g@54:14 routes=ord(::->in@48:11)
+54:7-54:12  nns  'Later' -> in::Later@48:23 q=54:3 in=in::Later::g@54:14 routes=qual(in@41:11->in::Later@48:23)
+54:20-54:21  type  'B' -> B@15:8 in=in::Later::b@54:22 routes=ord(::->B@15:8)
+54:32-54:33  expr  'b' -> in::Later::b@54:22 in=in::Later::g@54:14
+54:14-54:15  redecl  'g' -> in::Later::g@48:41 q=54:7 in=in::Later::g@54:14
+58:41-58:43  type  'B3' -> out::B3@58:23 in=out::S::f@58:44 routes=ord(out@56:11->out::B3@58:23)
+58:49-58:50  type  'A' -> out::A@57:8 in=out::S::g@58:51 routes=ord(out@56:11->out::A@57:8)
+60:1-60:4  nns  'out' -> out@56:11 in=out::S::f@60:17 routes=ord(::->out@56:11)
+60:6-60:8  type  'B3' -> out::B3@58:23 q=60:1 in=out::S::f@60:17 routes=qual(out@56:11->out::B3@58:23)
+60:9-60:12  nns  'out' -> out@56:11 in=out::S::f@60:17 routes=ord(::->out@56:11)
+60:14-60:15  nns  'S' -> out::S@58:37 q=60:9 in=out::S::f@60:17 routes=qual(out@56:11->out::S@58:37)
+60:23-60:25  type  'B3' -> out::B3@58:23 in=out::S::b@60:26 routes=ord(out@56:11->out::B3@58:23)
+60:36-60:37  expr  'b' -> out::S::b@60:26 in=out::S::f@60:17
+60:17-60:18  redecl  'f' -> out::S::f@58:44 q=60:14 in=out::S::f@60:17
+61:1-61:4  nns  'out' -> out@56:11 in=out::S::g@61:16 routes=ord(::->out@56:11)
+61:6-61:7  type  'A' -> out::A@57:8 q=61:1 in=out::S::g@61:16 routes=qual(out@56:11->out::A@57:8)
+61:8-61:11  nns  'out' -> out@56:11 in=out::S::g@61:16 routes=ord(::->out@56:11)
+61:13-61:14  nns  'S' -> out::S@58:37 q=61:8 in=out::S::g@61:16 routes=qual(out@56:11->out::S@58:37)
+61:22-61:23  type  'A' -> out::A@57:8 in=out::S::a@61:24 routes=ord(out@56:11->out::A@57:8)
+61:34-61:35  expr  'a' -> out::S::a@61:24 in=out::S::g@61:16
+61:16-61:17  redecl  'g' -> out::S::g@58:51 q=61:13 in=out::S::g@61:16
+token-less  27:59  builtin-conversion -> (builtin) in=S::h()::(lambda)::operator()@27:21 how=builtin
+token-less  30:23  builtin-conversion -> (builtin) in=S::x@30:19 how=builtin

@@ -749,10 +749,10 @@
 433:64-433:71  expr  'qRanked' -> (dependent) in=QRanked@433:26 held def=2+adl
 433:64-433:71  expr  'qRanked' def=qRanked@431:5
 433:64-433:71  expr  'qRanked' def=qRanked@432:6
-433:64-433:71  expr  'qRanked' -> qRanked@432:6 spec=QRanked@433:26 how=both adl-ns=:: adl-enum=CE9@337:6 adl-bring=::<-CE9@337:6 routes=ord(::->qRanked@432:6),adl-ns(::->qRanked@432:6)
-433:64-433:71  expr  'qRanked' -> qRanked@432:6 spec=QRanked@433:26 how=both adl-ns=:: adl-enum=E9@84:6 adl-bring=::<-E9@84:6 routes=ord(::->qRanked@432:6),adl-ns(::->qRanked@432:6)
-433:64-433:71  expr  'qRanked' -> qRanked@432:6 key=alias:QRanked@433:26<CE9> how=both adl-ns=:: adl-enum=CE9@337:6 adl-bring=::<-CE9@337:6 routes=ord(::->qRanked@432:6),adl-ns(::->qRanked@432:6)
-433:64-433:71  expr  'qRanked' -> qRanked@432:6 key=alias:QRanked@433:26<E9> how=both adl-ns=:: adl-enum=E9@84:6 adl-bring=::<-E9@84:6 routes=ord(::->qRanked@432:6),adl-ns(::->qRanked@432:6)
+433:64-433:71  expr  'qRanked' -> qRanked@432:6 spec=QRanked@433:26 how=both adl-ns=:: adl-enum=CE9@337:6 adl-bring=::<-CE9@337:6 routes=ord(::->qRanked@432:6),adl-ns(::->qRanked@432:6) cand=adl(qRanked@431:5,qRanked@432:6)
+433:64-433:71  expr  'qRanked' -> qRanked@432:6 spec=QRanked@433:26 how=both adl-ns=:: adl-enum=E9@84:6 adl-bring=::<-E9@84:6 routes=ord(::->qRanked@432:6),adl-ns(::->qRanked@432:6) cand=adl(qRanked@431:5,qRanked@432:6)
+433:64-433:71  expr  'qRanked' -> qRanked@432:6 key=alias:QRanked@433:26<CE9> how=both adl-ns=:: adl-enum=CE9@337:6 adl-bring=::<-CE9@337:6 routes=ord(::->qRanked@432:6),adl-ns(::->qRanked@432:6) cand=adl(qRanked@431:5,qRanked@432:6)
+433:64-433:71  expr  'qRanked' -> qRanked@432:6 key=alias:QRanked@433:26<E9> how=both adl-ns=:: adl-enum=E9@84:6 adl-bring=::<-E9@84:6 routes=ord(::->qRanked@432:6),adl-ns(::->qRanked@432:6) cand=adl(qRanked@431:5,qRanked@432:6)
 433:81-433:82  type  'U' -> U@433:17 in=QRanked@433:26
 433:72-433:80  expr  'qDeclval' -> (dependent) in=QRanked@433:26 held def=1+adl
 433:72-433:80  expr  'qDeclval' def=qDeclval@412:24
@@ -895,7 +895,7 @@ keys  key=alias:P1u@414:26<E9> rows=0 unaccounted=1 cert=0
 keys  key=alias:P1u@414:26<E9> place=written:template@422:13
 keys  key=alias:P1u@414:26<E9> root[0]=IC<unsigned long, sizeof(__make_unsigned(E9))>
 keys  key=alias:P1u@414:26<E9> unaccounted-misses=1
-keys  key=alias:Q2@418:26<E9> rows=0 unaccounted=0 cert=1
+keys  key=alias:Q2@418:26<E9> rows=0 unaccounted=0 cert=0
 keys  key=alias:Q2@418:26<E9> delegation=sat:QConvertible@416:28<E9>
 keys  key=alias:Q2@418:26<E9> place=written:template@426:22
 keys  key=alias:Q2@418:26<E9> root[0]=IC<bool, QConvertible<E9>>
@@ -934,13 +934,13 @@ keys  key=alias:QPromoted@434:26<E9> root[0]=IC<bool, __is_same(decltype(+qDeclv
 keys  key=alias:QPromoted@434:26<E9> unaccounted-misses=1
 keys  key=alias:QRanked@433:26<CE9> rows=2 unaccounted=0 cert=1
 keys  key=alias:QRanked@433:26<CE9> place=written:template@445:18
-keys  key=alias:QRanked@433:26<CE9> made=spec:433:64-433:71 expr 'qRanked' -> qRanked@432:6 spec=QRanked@433:26 how=both adl-ns=:: adl-enum=CE9@337:6 adl-bring=::<-CE9@337:6 routes=ord(::->qRanked@432:6),adl-ns(::->qRanked@432:6)
+keys  key=alias:QRanked@433:26<CE9> made=spec:433:64-433:71 expr 'qRanked' -> qRanked@432:6 spec=QRanked@433:26 how=both adl-ns=:: adl-enum=CE9@337:6 adl-bring=::<-CE9@337:6 routes=ord(::->qRanked@432:6),adl-ns(::->qRanked@432:6) cand=adl(qRanked@431:5,qRanked@432:6)
 keys  key=alias:QRanked@433:26<CE9> made=spec:433:72-433:80 expr 'qDeclval' -> qDeclval<CE9>@412:24 found=qDeclval@412:24 spec=QRanked@433:26 adl-ns= routes=ord(::->qDeclval@412:24)
 keys  key=alias:QRanked@433:26<CE9> made=tokenless:433:72  builtin-conversion -> (builtin) in=QRanked@433:26 spec=QRanked@433:26 how=builtin
 keys  key=alias:QRanked@433:26<CE9> root[0]=IC<bool, __is_same(decltype(qRanked(qDeclval<CE9>())), int)>
 keys  key=alias:QRanked@433:26<E9> rows=2 unaccounted=1 cert=0
 keys  key=alias:QRanked@433:26<E9> place=written:template@442:17
-keys  key=alias:QRanked@433:26<E9> made=spec:433:64-433:71 expr 'qRanked' -> qRanked@432:6 spec=QRanked@433:26 how=both adl-ns=:: adl-enum=E9@84:6 adl-bring=::<-E9@84:6 routes=ord(::->qRanked@432:6),adl-ns(::->qRanked@432:6)
+keys  key=alias:QRanked@433:26<E9> made=spec:433:64-433:71 expr 'qRanked' -> qRanked@432:6 spec=QRanked@433:26 how=both adl-ns=:: adl-enum=E9@84:6 adl-bring=::<-E9@84:6 routes=ord(::->qRanked@432:6),adl-ns(::->qRanked@432:6) cand=adl(qRanked@431:5,qRanked@432:6)
 keys  key=alias:QRanked@433:26<E9> made=spec:433:72-433:80 expr 'qDeclval' -> qDeclval<E9>@412:24 found=qDeclval@412:24 spec=QRanked@433:26 adl-ns= routes=ord(::->qDeclval@412:24)
 keys  key=alias:QRanked@433:26<E9> made=tokenless:433:72  builtin-conversion -> (builtin) in=QRanked@433:26 spec=QRanked@433:26 how=builtin
 keys  key=alias:QRanked@433:26<E9> root[0]=IC<bool, __is_same(decltype(qRanked(qDeclval<E9>())), int)>
@@ -1399,12 +1399,13 @@ keys  key=sat:C16@199:28<int> made=spec:199:87-199:88 operator '(' -> (lambda)::
 keys  key=sat:C16@199:28<int> root[0]=(...)()
 keys  key=sat:C16@199:28<int> root[1]=-
 keys  key=sat:C16@199:28<int> unaccounted-misses=1
-keys  key=sat:QConvertible@416:28<E9> rows=1 unaccounted=0 cert=1
+keys  key=sat:QConvertible@416:28<E9> rows=1 unaccounted=1 cert=0
 keys  key=sat:QConvertible@416:28<E9> place=subst:alias:Q2@418:26<E9>
 keys  key=sat:QConvertible@416:28<E9> made=spec:417:33-417:41 expr 'qDeclval' -> qDeclval<E9>@412:24 found=qDeclval@412:24 spec=QConvertible@416:28 adl-ns= routes=ord(::->qDeclval@412:24)
 keys  key=sat:QConvertible@416:28<E9> made=tokenless:417:33  builtin-conversion -> (builtin) in=QConvertible@416:28 spec=QConvertible@416:28 how=builtin
 keys  key=sat:QConvertible@416:28<E9> root[0]=__is_convertible(E9, int)
 keys  key=sat:QConvertible@416:28<E9> root[1]=requires { }
+keys  key=sat:QConvertible@416:28<E9> unaccounted-misses=1
 keys  key=sat:f13@162:6<int> rows=1 unaccounted=1 unsatisfied cert=0
 keys  key=sat:f13@162:6<int> place=spec:expr@165:42 in=XB13@165:26
 keys  key=sat:f13@162:6<int> made=spec:163:56-163:57 operator '(' -> f13(type-parameter-0-0)::(lambda)::operator()@163:12 spec=f13@162:6 how=member routes=none search=operator():member+conversions

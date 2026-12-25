@@ -1,0 +1,46 @@
+11:26-11:27  type  'T' -> T@11:17 in=(anonymous)@11:29
+12:26-12:27  type  'T' -> T@12:17 in=(anonymous)@12:29
+13:11-13:12  type  'A' -> A@9:8 in=(anonymous)@13:14 routes=ord(::->A@9:8)
+14:30-14:31  type  'T' -> T@14:17 in=(anonymous)@14:33
+17:28-17:29  type  'T' -> T@17:19 in=(anonymous)@17:31
+21:16-21:20  nns  'acme' -> acme@10:11 q=::21:14 in=S::@21:22 routes=qual(::->acme@10:11)
+21:24-21:25  type  'S' -> S@20:7 in=(anonymous)@21:27 how=injected
+21:22-21:23  spec-target  'f' -> acme::f@12:24 q=21:16 in=S::@21:22 routes=qual(acme@10:11->acme::f@11:24),qual(acme@10:11->acme::f@12:24)
+22:16-22:20  nns  'acme' -> acme@10:11 q=::22:14 in=S::@22:22 routes=qual(::->acme@10:11)
+22:22-22:23  elaborated  'f' -> acme::f@11:24 q=22:16 args=22:23-22:24 in=S::@22:22 routes=qual(acme@10:11->acme::f@11:24),qual(acme@10:11->acme::f@12:24)
+22:26-22:27  type  'S' -> S@20:7 in=(anonymous)@22:29 how=injected
+23:16-23:20  nns  'acme' -> acme@10:11 q=::23:14 in=S::@23:22 routes=qual(::->acme@10:11)
+23:28-23:29  type  'A' -> A@9:8 in=(anonymous)@23:31 routes=ord(::->A@9:8)
+23:22-23:27  elaborated  'plain' -> acme::plain@13:5 q=23:16 in=S::@23:22 routes=qual(acme@10:11->acme::plain@13:5),qual(acme@10:11->acme::plain@14:24)
+24:14-24:15  nns  'C' -> C@16:8 in=S::@24:17 routes=ord(::->C@16:8)
+24:19-24:20  type  'S' -> S@20:7 in=(anonymous)@24:22 how=injected
+24:17-24:18  spec-target  'g' -> C::g@17:26 q=24:14 in=S::@24:17
+25:14-25:15  nns  'C' -> C@16:8 in=S::@25:17 routes=ord(::->C@16:8)
+25:17-25:18  elaborated  'h' -> C::h@18:7 q=25:14 in=S::@25:17
+28:16-28:20  nns  'acme' -> acme@10:11 q=::28:14 in=D::@28:22 routes=qual(::->acme@10:11)
+28:24-28:25  type  'D' -> D@27:26 in=(anonymous)@28:27 how=injected
+28:22-28:23  elaborated  'f' -> (dependent) q=28:16 in=D::@28:22 routes=incomplete
+29:16-29:20  nns  'acme' -> acme@10:11 q=::29:14 in=D::@29:22 routes=qual(::->acme@10:11)
+29:22-29:23  elaborated  'f' -> (dependent) q=29:16 args=29:23-29:24 in=D::@29:22 routes=qual(acme@10:11->acme::f@11:24),qual(acme@10:11->acme::f@12:24) def=2
+29:22-29:23  elaborated  'f' def=acme::f@11:24
+29:22-29:23  elaborated  'f' def=acme::f@12:24
+29:22-29:23  elaborated  'f' -> acme::f<D<int>>@11:24 found=acme::f@11:24 spec=D<int>@27:26 routes=qual(acme@10:11->acme::f@11:24),qual(acme@10:11->acme::f@12:24)
+29:22-29:23  elaborated  'f' -> acme::f<D<long>>@11:24 found=acme::f@11:24 spec=D<long>@27:26 routes=qual(acme@10:11->acme::f@11:24),qual(acme@10:11->acme::f@12:24)
+29:26-29:27  type  'D' -> D@27:26 in=(anonymous)@29:29 how=injected
+30:16-30:20  nns  'acme' -> acme@10:11 q=::30:14 in=D::@30:22 routes=qual(::->acme@10:11)
+30:24-30:25  type  'A' -> A@9:8 in=(anonymous)@30:27 routes=ord(::->A@9:8)
+30:22-30:23  spec-target  'f' -> acme::f@12:24 q=30:16 in=D::@30:22 routes=qual(acme@10:11->acme::f@11:24),qual(acme@10:11->acme::f@12:24)
+31:16-31:20  nns  'acme' -> acme@10:11 q=::31:14 in=D::@31:22 routes=qual(::->acme@10:11)
+31:28-31:29  type  'A' -> A@9:8 in=(anonymous)@31:31 routes=ord(::->A@9:8)
+31:22-31:27  elaborated  'plain' -> acme::plain@13:5 q=31:16 in=D::@31:22 routes=qual(acme@10:11->acme::plain@13:5),qual(acme@10:11->acme::plain@14:24)
+32:14-32:15  nns  'C' -> C@16:8 in=D::@32:17 routes=ord(::->C@16:8)
+32:21-32:22  type  'U' -> U@27:17 in=(anonymous)@32:25
+32:19-32:20  template  'D' -> D@27:26 in=(anonymous)@32:25 how=injected
+32:17-32:18  elaborated  'g' -> (dependent) q=32:14 in=D::@32:17
+33:14-33:15  nns  'C' -> C@16:8 in=D::@33:17 routes=ord(::->C@16:8)
+33:19-33:20  type  'A' -> A@9:8 in=(anonymous)@33:22 routes=ord(::->A@9:8)
+33:17-33:18  spec-target  'g' -> C::g@17:26 q=33:14 in=D::@33:17
+34:14-34:15  nns  'C' -> C@16:8 in=D::@34:17 routes=ord(::->C@16:8)
+34:17-34:18  elaborated  'h' -> C::h@18:7 q=34:14 in=D::@34:17
+36:1-36:2  template  'D' -> D@27:26 in=d@36:8 routes=ord(::->D@27:26)
+37:1-37:2  template  'D' -> D@27:26 in=e@37:9 routes=ord(::->D@27:26)
