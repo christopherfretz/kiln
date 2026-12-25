@@ -193,14 +193,17 @@ fn constant_and_registered_destruction() {
 
 /// A reference bound to a temporary: a constant one is constant and
 /// destroys nothing; a dynamic one registers the temporary's destructor
-/// when it has one.
+/// when it has one. A closure's reference init-capture extends what it
+/// binds too ([expr.prim.lambda.capture]/6).
 #[test]
 fn references_bound_to_temporaries() {
     let src = "int f();\nstruct D { ~D(); };\n\
                const int &ri = 3;\n\
                const int &rf = f();\n\
                const D &rd = D();\n\
-               int g;\nint &rg = g;\n";
+               int g;\nint &rg = g;\n\
+               const auto &rl = [&z = static_cast<const D &>(D())] {};\n\
+               const auto &rc = [&z = static_cast<const int &>(3)] {};\n";
     check(
         src,
         &[],
@@ -209,8 +212,42 @@ fn references_bound_to_temporaries() {
             ("rf", fact(Dynamic, Trivial)),
             ("rd", fact(Dynamic, Registered)),
             ("rg", fact(Constant, Trivial)),
+            ("rl", fact(Dynamic, Registered)),
+            ("rc", fact(Constant, Trivial)),
         ],
     );
+}
+
+/// The temporaries a dynamically initialized object extends (a closure's
+/// init-capture, an aggregate's reference member, a member initializer
+/// used for one) register their destructors though the object's own type
+/// is trivially destructible: the facts agree with the registrations.
+#[test]
+fn objects_that_extend_temporaries() {
+    let src = "struct Y { int v; Y(int); ~Y(); };\nY mk(int);\n\
+               auto l = [&z = static_cast<const Y &>(mk(1))] { return z.v; };\n\
+               struct Agg { const Y &r; };\nAgg x{mk(2)};\n\
+               const Y &r = mk(3);\n\
+               struct D { int k; const Y &r = mk(4); };\nD d{1};\n\
+               Agg e(mk(5));\n\
+               struct I { const int &r; };\nint f();\nI i{f()};\nI c{6};\n\
+               auto n = [k = f()] { return k; };\n";
+    let (_dir, ir) = check(
+        src,
+        &[],
+        &[
+            ("l", fact(Dynamic, Registered)),
+            ("x", fact(Dynamic, Registered)),
+            ("r", fact(Dynamic, Registered)),
+            ("d", fact(Dynamic, Registered)),
+            ("e", fact(Dynamic, Trivial)),
+            ("i", fact(Dynamic, Trivial)),
+            ("c", fact(Constant, Trivial)),
+            ("n", fact(Dynamic, Trivial)),
+        ],
+    );
+    let registered = ir.matches("call i32 @__cxa_atexit(").count();
+    assert_eq!(registered, 4, "{ir}");
 }
 
 /// `thread_local` variables and static locals, including a

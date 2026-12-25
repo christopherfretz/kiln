@@ -2597,6 +2597,55 @@ GCC 16.1 destroys the temporary early through a nested member access of a
 19 and 22 extend all of them (`class.temporary/extension-operand-forms-run.cpp`
 and its `-constexpr` twin).
 
+A *lambda-expression* is walked like a braced aggregate (WP-6207): a
+reference init-capture declares a reference whose lifetime ends with the
+closure object's ([expr.prim.lambda.capture]/6), so what its initializer binds
+is extended by the variable that holds the closure, with that variable's
+storage duration; a by-copy init-capture is walked as an aggregate element
+(`[z = Agg{mk()}]`, a nested closure). Simple captures bind no temporary. The
+closure is found through the forms above and as the right operand of a comma,
+under `__extension__`, and as the selected operand of `__builtin_choose_expr`
+and `_Generic`. Inside an init-capture the walk goes through these four for
+any aggregate (`[z = (0, Agg{mk()})]`, also nested); elsewhere for a closure
+prvalue only: `Agg x = (0, Agg{mk()})` extends nothing. clang 19 and 22 do the
+same (`init-capture-aggregate-operand-forms-run.cpp`). A closure that is
+itself a temporary (a call's argument or object, a returned or `new`
+closure) extends nothing. Two forms where the compilers differ:
+`auto l{[&z = ...] {}}` (a variable of closure type in the list form) goes through the closure's move constructor
+([dcl.init.list]/3.7: not an aggregate) and extends nothing, as clang; GCC 16.1
+extends. `auto g = G{[&z = ...] {}, 1}` extends, as GCC and as every
+`auto x = Agg{mk()}` here; clang 19 and 22 do not
+(docs/status/deviations.md). `G g([&z = ...] {}, 1)` extends nothing, as every
+compiler. Tests:
+`expr.prim.lambda.capture/init-capture-extended-temporary-*.cpp`.
+
+In a parenthesized initialization of a class (`CXXParenListInitExpr`) the walk
+goes on without extending (`ExtensionContext`): a temporary bound to a
+reference element of an aggregate initialized from a parenthesized
+*expression-list* persists until the completion of the full-expression
+([class.temporary]/6, the exceptions; P0960R3), so `Agg x(mk())` and `const
+Agg &x = Agg(mk())` extend no element's temporary (the `Agg` object of the
+second is extended), as clang and GCC. An array is not of class type: each
+element of `Agg x[]({mk()}, {mk()})` is copy-initialized from its expression
+([dcl.init.general]/16.5), so a braced element extends, as in clang (GCC ends
+these early). A written element does not (`Agg x[1](Agg{mk()})`, `Two
+x[1]({Agg{mk()}, 1})`), as in clang and GCC; `Agg x[]{Agg{mk()}}` extends, as in
+GCC. A reference member the list leaves to
+its default member initializer is extended, as clang 19 and 22 do and GCC does
+not: `struct D { int k; const Y &r = mk(); }; D x(1);`, also in a written
+element, `Outer x(D(1), 2)`. A constexpr variable can refer to it (clang
+rejects that one though it extends at run time). clang does so for automatic
+variables only; `static D x(1);` is extended here all the same. Not in the
+init-capture of a closure of static or thread storage duration: `static auto x
+= [a = D(1)] {};` ends the temporary with the initializer, as clang and GCC,
+and `D{1}` there is extended only with `-fclang-compat>=20`, as clang of each
+level (`init-capture-default-member-static-run.cpp`). A default member initializer
+that is itself parenthesized (`struct P { int k; Agg a = Agg(mk()); };`)
+extends its temporary only where the variable's own braces use it (`P x{1}`,
+`Outer x{{1}, 2}`; not `P x(1)`, `P x = P{1}`), and only with
+`-fclang-compat>=20`, as clang of each level; GCC never does. Tests:
+`class.temporary/paren-aggregate-*.cpp` (WP-6207).
+
 **P2718R0 (C++23 range-for)**: temporaries in the *for-range-initializer* are
 extended to `__range` (clang 19 dump: `MaterializeTemporaryExpr 'S' xvalue
 extended by Var '__range1'`). Sema collects every full-expression-duration
@@ -2722,7 +2771,12 @@ templates are checked again at instantiation. A glvalue initializer is walked as
   user-defined and constructor conversions, integral/pointer casts,
   vector splat), `std::initializer_list` construction (its backing
   array), a braced list (elements of an object initialized again only
-  for an assignment or a nested walk; reference members bind), lambda
+  for an assignment or a nested walk; reference members bind), with
+  `-fclang-compat>=22` a parenthesized list (WP-6207: a class's extends
+  nothing, a default member initializer `Agg a = Agg(mk())` only through
+  the variable's own braces; that and an array's braced elements extend
+  and are not diagnosed, though clang 22 warns there:
+  docs/status/deviations.md), lambda
   captures (each capture initializer), the copy or move of a
   temporary, pointer `+`/`-`, both `?:` arms, `&&label`, and an
   lvalue-to-rvalue read of a `const` variable or temporary (its
@@ -2783,7 +2837,9 @@ field 'f' with default member initializer`, and the capture notes:
   destroyed ...` [-Wdangling-initializer-list]; a gsl Owner temporary
   reached only through gsl steps is `object backing the pointer will be
   destroyed at the end of the full-expression` [-Wdangling-gsl]. A path
-  through another variable's initializer is not diagnosed. A temporary
+  through another variable's initializer is not diagnosed; one through a
+  default member initializer's own parenthesized list names the member, at
+  that initializer. A temporary
   created by a default member initializer that an aggregate initializer
   uses (`A a{};` with `const int &r = 1;`, CWG1815) would be extended:
   under `-fclang-compat=19` it is `lifetime extension of

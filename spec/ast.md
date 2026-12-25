@@ -31560,10 +31560,12 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
     [basic.start.dynamic]), on first use (a static local, guarded), or
     per thread (`thread_local`).
 - **Destruction** ([basic.start.term]):
-  - a trivially destructible type, or a reference: *trivial*, except a
-    reference whose dynamic initialization materializes a static or
+  - a variable whose dynamic initialization materializes a static or
     thread temporary ([class.temporary]/6) with a non-trivial destructor
-    and no constant value: that temporary's destructor is *registered*;
+    and no constant value: *registered*, that temporary's destructor is.
+    The variable is a reference, or an object that extends the temporary
+    (an aggregate's reference member, a closure's init-capture; WP-6207);
+  - otherwise a trivially destructible type, or a reference: *trivial*;
   - a type with a non-trivial destructor whose destruction of the
     constant value is a constant expression ([expr.const]/7, evaluated in
     a manifestly constant-evaluated context only when `v` is

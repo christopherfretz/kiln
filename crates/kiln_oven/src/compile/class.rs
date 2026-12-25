@@ -429,8 +429,9 @@ impl Compiler<'_> {
                 ExprKind::CXXDefaultArgExpr | ExprKind::CXXDefaultInitExpr => {
                     kids.extend(ast.exprs.default_arg_rewritten(e));
                 }
-                // Not part of this initializer's evaluation.
-                ExprKind::LambdaExpr | ExprKind::StmtExpr => {}
+                // Not part of this initializer's evaluation. (A lambda's
+                // children are its captures' initializers, which are.)
+                ExprKind::StmtExpr => {}
                 // Only the evaluated arm's temporary is created
                 // ([class.temporary]/6, both arms of a glvalue `?:`).
                 ExprKind::ConditionalOperator | ExprKind::BinaryConditionalOperator => {
