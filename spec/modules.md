@@ -310,8 +310,21 @@ Their bodies are needed then, and a unit with a private fragment has no
 declaration image, which would leave them out (kiln_driver
 `unit_with_friends_in_its_private_fragment_has_no_image`,
 `errors_of_early_instantiations_come_first`). The instantiations of every other unit stay at the end of
-the importer. An instantiated class counts by its
-template's definition. Units of the same module still reach it, as in clang,
+the importer. In all of them, argument-dependent lookup leaves out the
+functions that the unit does not see: those with no declaration in its text or
+in that of a unit it imports, directly or not (`Sema::module_poi_misses`). The
+importer's own functions are such, also those before the import, and so are
+those of a module that only the importer imports. A function of a header that
+both texts include is one that the unit sees (§6). Two instantiations keep
+finding all of them:
+- What a definition requires that the importer gives for the unit: a template of
+  the global module that the unit uses and does not define
+  (`modules::POI_LATE`, in `PendingInst::unit` and `VtableUse::unit`).
+- A lookup that leaves out one of the unit's functions with internal linkage, at
+  the importer's end. The unit's own answer cannot be given there, and without
+  the importer's functions the call would be refused (limit, WP-6686).
+
+An instantiated class counts by its template's definition. Units of the same module still reach it, as in clang,
 although a module with a private fragment should have one unit
 ([module.private.frag]/1, no diagnostic required). A class of the global module
 that a header defines in the fragment is reachable when the importer or another
@@ -355,13 +368,20 @@ Tests: `module.interface/friend-not-exported-run.cpp`,
 `friend-first-export-redeclaration-errors.cpp`, `friend-export-using-errors.cpp`,
 `friend-export-forms-run.cpp`, `friend-export-forms-errors.cpp`,
 `friend-own-declaration-errors.cpp`, `friend-own-overload-errors.cpp`,
-`friend-reachable-run.cpp`; in `module.private.frag/`: `friend-class-run.cpp`,
+`friend-reachable-run.cpp`, `friend-block-extern-export-run.cpp`; in
+`module.private.frag/`: `friend-class-run.cpp`,
 `friend-class-errors.cpp`, `friend-class-instantiation.cpp`,
 `friend-class-instantiated-in-module-run.cpp`,
 `friend-class-instantiated-in-module-unused.cpp`,
 `friend-class-instantiated-by-both-run.cpp`,
 `friend-class-instantiated-forms-run.cpp`, `friend-class-std-containers-run.cpp`,
-`friend-class-merged-run.cpp`, `friend-class-merged-own-run.cpp`.
+`friend-class-merged-run.cpp`, `friend-class-merged-own-run.cpp`,
+`friend-class-named-errors.cpp`, `friend-class-other-unit-run.cpp`,
+`friend-class-importer-static-run.cpp`, `friend-class-importer-own-run.cpp`,
+`friend-class-importer-partition-run.cpp`; the functions the unit does not see:
+`module.interface/adl-own-context-run.cpp`,
+`adl-own-context-shared-before-run.cpp`, `adl-own-context-shared-after-run.cpp`,
+`adl-own-context-late-run.cpp`, `static-function-importer-own-run.cpp`.
 Limit (WP-6428): a friend declaration in a class of the importer
 (`import m; struct C2 { friend int g(E); };`) is matched with a function of
 the imported module that is not visible there, and refused as attached to
@@ -1233,7 +1253,8 @@ files; dependency scanning and CMake are §11.9 (WP-982).
    interface unit, so an import costs the unit's parse (clang's BMI is a
    serialised AST, §11.1). `--precompile` of a unit that is not an
    importable module unit is an error rather than a PCH (§11.6).
-2. Visibility is not enforced during template instantiation (§5).
+2. Visibility is not enforced during template instantiation, except that a
+   lookup from an imported unit's instantiation finds what that unit sees (§5).
 3. Cross-unit merging by source position and length, not by ODR (§6).
 4. (Retired: module initializers are emitted, §7.)
 5. `#include` is never translated into an import (§3).

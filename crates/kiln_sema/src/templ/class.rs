@@ -2798,7 +2798,7 @@ impl Sema<'_, '_> {
                     && (!self.might_be_constant_var(v) || self.inst.quiet_pending.insert(v))
                 {
                     let origin = self.inst.stack.origin_here();
-                    let unit = self.module_poi_unit();
+                    let unit = self.module_poi_tag();
                     self.inst.pending.push_back(super::pending::PendingInst {
                         decl: v,
                         poi,

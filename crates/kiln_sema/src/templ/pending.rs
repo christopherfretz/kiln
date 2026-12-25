@@ -21,7 +21,7 @@ pub struct PendingInst {
     /// a snapshot: an entry restored from one has none.
     #[snap(skip)]
     pub origin: u32,
-    /// The unit of its point of instantiation (`Sema::module_poi_unit`).
+    /// The unit of its point of instantiation (`Sema::module_poi_tag`).
     pub unit: u16,
 }
 
@@ -38,7 +38,7 @@ impl Sema<'_, '_> {
                 });
             }
             let origin = self.inst.stack.origin_here();
-            let unit = self.module_poi_unit();
+            let unit = self.module_poi_tag();
             self.inst.pending.push_back(PendingInst { decl, poi, origin, unit });
         }
     }
@@ -124,7 +124,7 @@ impl Sema<'_, '_> {
             return;
         }
         let origin = self.inst.stack.origin_here();
-        let unit = self.module_poi_unit();
+        let unit = self.module_poi_tag();
         self.inst.pending.push_back(PendingInst { decl, poi, origin, unit });
     }
 
@@ -333,6 +333,7 @@ impl Sema<'_, '_> {
         // (spec/diag.md §10.6); so does the definition's frame kept for
         // what it requires, after this returns, until its scope is left.
         let _ = self.inst.stack.enter_drained(p.origin, p.unit);
+        self.module_note_late_definition(p.decl);
         let res = self.instantiate_pending_inner(p);
         self.inst.anon_window.pending_drain_target = saved_target;
         res

@@ -276,6 +276,12 @@ fn anon_ns_of(s: &Sema<'_, '_>, d: DeclId) -> Option<DeclId> {
     None
 }
 
+/// In a unit of a point of instantiation (`PendingInst::unit`,
+/// `VtableUse::unit`): the instantiation is required, itself or through
+/// another one, by a definition that the unit does not see and an importer
+/// gives. It finds the importer's functions too (WP-6408).
+pub(crate) const POI_LATE: u16 = 1 << 15;
+
 impl Sema<'_, '_> {
     // -- activation and units ---------------------------------------------------
 
@@ -1119,7 +1125,9 @@ impl Sema<'_, '_> {
     /// importer's ADL.
     ///
     /// During an instantiation everything reachable is visible (the
-    /// instantiation context, [module.context]), except a TU-local
+    /// instantiation context, [module.context]), except what the unit of the
+    /// point of instantiation does not see, when that is an imported one
+    /// ([`Sema::module_poi_misses`]), and a TU-local
     /// (internal-linkage) declaration of another module unit (not a header
     /// unit): naming it would be ill-formed ([basic.link]/14), and clang 22
     /// does not find it. An importer that makes a unit's instantiations
@@ -1141,6 +1149,9 @@ impl Sema<'_, '_> {
         {
             return false;
         }
+        if self.module_poi_misses(raw, assoc) {
+            return false;
+        }
         if self.module_visible(raw) {
             return true;
         }
@@ -1155,6 +1166,96 @@ impl Sema<'_, '_> {
         assoc.classes.iter().chain(&assoc.enums).any(|&e| {
             mt.purview_module(e) == Some(m) && self.innermost_non_inline_namespace(e) == ns
         })
+    }
+
+    /// Whether an instantiation that an imported unit requires is being made
+    /// and that unit does not see the function `raw`: no declaration of it
+    /// stands in the unit's text or in that of a unit it imports, directly
+    /// or not. The point of instantiation is in that unit ([temp.point]/7,
+    /// [module.context]/1), where such a function, the importer's own above
+    /// all, is not declared (WP-6408). What a definition requires that the
+    /// importer gives for the unit ([`POI_LATE`]) misses nothing. Neither
+    /// does a lookup that leaves out a function of the unit with internal
+    /// linkage ([`Sema::module_adl_visible`]): the unit's own answer cannot
+    /// be given then, and the call would be refused (WP-6686).
+    fn module_poi_misses(&self, raw: DeclId, assoc: &crate::overload::adl::AssocSet) -> bool {
+        let mt = &self.ast.modules;
+        if !mt.active || self.inst.stack.is_empty() {
+            return false;
+        }
+        let poi = self.module_poi_tag();
+        if poi == 0 || poi & POI_LATE != 0 || mt.owner(raw).unit == poi {
+            return false;
+        }
+        let units = self.module_units_reached(poi);
+        if self.module_units_declare(&units, self.ast.strip_shadow(raw)) {
+            return false;
+        }
+        let name = self.ast.decls.get(raw).name();
+        poi == self.ambient_of_pattern().module_ambient.cur()
+            || !assoc.namespaces.iter().any(|&ns| {
+                self.ast.lookup_local(ns, name).iter().any(|x| {
+                    let x = self.ast.strip_shadow(x);
+                    units.contains(&mt.owner(x).unit) && internal(self, x)
+                })
+            })
+    }
+
+    /// Whether the text of one of `units` holds a declaration of `d`'s entity.
+    fn module_units_declare(&self, units: &[u16], d: DeclId) -> bool {
+        let mt = &self.ast.modules;
+        self.ast.redecls_of(self.ast.first(d)).any(|r| {
+            let owner = mt.owner(r).unit;
+            units.iter().any(|&u| {
+                u == owner || mt.units.get(usize::from(u)).is_some_and(|i| i.saw_again(r.index()))
+            })
+        })
+    }
+
+    /// The queued definition of `d` is drained: marks what it requires with
+    /// [`POI_LATE`] when the unit that required `d` does not see the
+    /// template's definition, so that the importer makes it.
+    pub(crate) fn module_note_late_definition(&mut self, d: DeclId) {
+        let poi = self.module_poi_tag();
+        if !self.ast.modules.active || poi == 0 || poi & POI_LATE != 0 {
+            return;
+        }
+        let from = |&x: &DeclId| self.ast.instantiated_from(x);
+        let pattern = std::iter::successors(Some(d), from).last().unwrap_or(d);
+        let def = self
+            .ast
+            .redecls_of(pattern)
+            .find(|&r| self.ast.definition(r) == Some(r) || self.ast.is_var_definition(r));
+        if let Some(def) = def {
+            let mt = &self.ast.modules;
+            let owner = mt.owner(def).unit;
+            if owner != poi
+                && !self.module_units_reached(poi).iter().any(|&u| {
+                    u == owner
+                        || mt.units.get(usize::from(u)).is_some_and(|i| i.saw_again(def.index()))
+                })
+            {
+                self.inst.stack.drain_unit |= POI_LATE;
+            }
+        }
+    }
+
+    /// `unit` and the units it imports, directly or not.
+    fn module_units_reached(&self, unit: u16) -> Vec<u16> {
+        let mut reached = vec![unit];
+        let mut next = 0;
+        while let Some(&u) = reached.get(next) {
+            next += 1;
+            let Some(info) = self.ast.modules.units.get(usize::from(u)) else { continue };
+            for (key, _) in &info.imports {
+                if let Some(&v) = self.modules.keys.get(key)
+                    && !reached.contains(&v)
+                {
+                    reached.push(v);
+                }
+            }
+        }
+        reached
     }
 
     /// The innermost enclosing namespace of `d` that is not inline (its
@@ -1340,6 +1441,12 @@ impl Sema<'_, '_> {
     /// makes the instantiations again that a module's unit required
     /// (WP-6408).
     pub(crate) fn module_poi_unit(&self) -> u16 {
+        self.module_poi_tag() & !POI_LATE
+    }
+
+    /// [`Sema::module_poi_unit`], with [`POI_LATE`]: what a queued
+    /// instantiation or vtable use keeps.
+    pub(crate) fn module_poi_tag(&self) -> u16 {
         let stack = &self.inst.stack;
         if stack.drain_phase {
             stack.drain_unit

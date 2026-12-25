@@ -31,7 +31,7 @@ pub(crate) struct VtableUse {
     /// snapshot: a use restored from one has none.
     #[snap(skip)]
     pub(crate) origin: u32,
-    /// The unit that uses it (`Sema::module_poi_unit`).
+    /// The unit that uses it (`Sema::module_poi_tag`).
     pub(crate) unit: u16,
 }
 
@@ -82,7 +82,7 @@ impl Sema<'_, '_> {
                 }
             }
             let origin = self.inst.stack.origin_here();
-            let unit = self.module_poi_unit();
+            let unit = self.module_poi_tag();
             self.vtable_uses.push(VtableUse { class: def, loc, origin, unit });
         }
     }
