@@ -1,0 +1,16 @@
+10:40-10:46  type  'Engine' -> legacy::Engine@9:7 in=(anonymous)@10:48 how=injected
+10:50-10:51  type  'T' -> T@10:19 in=(anonymous)@10:51
+11:40-11:46  type  'Engine' -> legacy::Engine@9:7 in=(anonymous)@11:48 how=injected
+11:50-11:51  type  'T' -> T@11:19 in=(anonymous)@11:53
+11:55-11:56  type  'T' -> T@11:19 in=(anonymous)@11:58
+15:39-15:43  type  'Part' -> legacy::Part@14:7 in=(anonymous)@15:45 how=injected
+15:47-15:48  type  'T' -> T@15:19 in=(anonymous)@15:48
+20:15-20:21  nns  'legacy' -> legacy@8:11 in=Friends::@20:23 routes=ord(::->legacy@8:11)
+20:29-20:35  nns  'legacy' -> legacy@8:11 in=(anonymous)@20:45 routes=ord(::->legacy@8:11)
+20:37-20:43  type  'Engine' -> legacy::Engine@9:7 q=20:29 in=(anonymous)@20:45 routes=qual(legacy@8:11->legacy::Engine@9:7)
+20:23-20:28  spec-target  'every' -> legacy::every@10:34 q=20:15 in=Friends::@20:23 routes=qual(legacy@8:11->legacy::every@10:34)
+21:15-21:21  nns  'legacy' -> legacy@8:11 in=Friends::@21:27 routes=ord(::->legacy@8:11)
+21:23-21:25  nns  'v1' -> legacy::v1@13:18 q=21:15 in=Friends::@21:27 routes=qual(legacy@8:11->legacy::v1@13:18)
+21:32-21:38  nns  'legacy' -> legacy@8:11 in=(anonymous)@21:46 routes=ord(::->legacy@8:11)
+21:40-21:44  type  'Part' -> legacy::Part@14:7 q=21:32 in=(anonymous)@21:46 routes=qual(legacy@8:11,steps=inline:legacy::v1@13:18->legacy::Part@14:7)
+21:27-21:31  spec-target  'some' -> legacy::some@15:34 q=21:23 in=Friends::@21:27 routes=qual(legacy::v1@13:18->legacy::some@15:34)

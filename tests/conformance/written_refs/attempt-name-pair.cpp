@@ -48,3 +48,8 @@ static_assert(First<Pair<L2, L1>>::v == 1);
 template <class T> using Last = Num<sizeof(dc(T{}))>;
 static_assert(Last<Pair<L2, L1>>::v == 1);
 static_assert(Last<Pair<L1, L1>>::v == 1);
+
+// One line of the dump is a known fault, stored as it is today: the key of the
+// match `partial:Pair<L1, L1>` has `cert=1`, although `Pair<L2, L1>` has the
+// same name and does not match: a match that fails in the deduction has no key
+// and marks none. WP-6754 makes that key diverged.

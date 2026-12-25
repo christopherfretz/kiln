@@ -1504,13 +1504,22 @@ impl Test<'_> {
     /// whose `requires: clang>=N` / `clang<N` the oracle does not meet
     /// runs kiln alone, imitating the clang it requires: the nearest
     /// level kiln has on that side ([`crate::oracle::SUPPORTED`]).
+    /// `--written-ref-keys-sweep` runs no oracle and takes the release of
+    /// `KILN_ORACLE` instead (WP-6250), which every test it sweeps meets
+    /// ([`written_ref_keys_sweep_skip`]).
     fn clang_compat(&self, program: &Path, spec: &TestSpec) -> Option<u32> {
         let kiln = program == self.cfg.compiler && self.cfg.compiler_kind == CompilerKind::Kiln;
-        if !kiln || self.cfg.oracle_kind != CompilerKind::Clang {
+        if !kiln {
             return None;
         }
-        let oracle = self.cfg.oracle_clang.map(|v| v[0])?;
-        Some(compat_for(oracle, spec.requires_clang, spec.requires_clang_below))
+        let release = if self.cfg.written_ref_keys_sweep {
+            self.cfg.llvm_major
+        } else if self.cfg.oracle_kind == CompilerKind::Clang {
+            self.cfg.oracle_clang.map(|v| v[0])?
+        } else {
+            return None;
+        };
+        Some(compat_for(release, spec.requires_clang, spec.requires_clang_below))
     }
 
     /// The header-differential mode's flags, ahead of the test's `args:`:
@@ -1530,15 +1539,13 @@ impl Test<'_> {
 
     /// The value of an `args:` placeholder (`spec/harness.md` "Placeholders").
     fn placeholder(&self, name: &str) -> Option<String> {
-        let path = match name {
-            "gcc_toolchain" => self.cfg.gcc_toolchain.clone()?,
-            "libcxx_modules" => self.cfg.libcxx_modules.clone()?,
-            "repo_root" => self.cfg.root.clone(),
-            "resource_dir" => self.cfg.root.join("resource"),
-            "test_dir" => self.case.path.parent()?.to_path_buf(),
-            _ => return None,
-        };
-        Some(path.to_string_lossy().into_owned())
+        directives::Placeholders {
+            root: &self.cfg.root,
+            test: &self.case.path,
+            gcc_toolchain: self.cfg.gcc_toolchain.as_deref(),
+            libcxx_modules: self.cfg.libcxx_modules.as_deref(),
+        }
+        .value(name)
     }
 
     /// Whether `program` is kiln (as the compiler under test or the oracle).

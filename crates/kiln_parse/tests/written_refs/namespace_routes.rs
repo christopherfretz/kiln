@@ -1744,3 +1744,250 @@ int use_block() {
         assert!(refs.route_selected(blk_use, r_blk_use));
     });
 }
+
+/// The line of a row's only route's `found`, after checking the namespace
+/// the route starts from, its steps, and that the row selects it.
+fn selected_line(
+    ast: &Ast,
+    sm: &SourceManager,
+    id: WrittenRefId,
+    start: &str,
+    want: &[&str],
+) -> u32 {
+    let route = only_route(ast, id);
+    qualified(ast, route, start, want);
+    assert!(ast.written_refs.route_selected(id, route));
+    line_col(sm, ast.decls.get(route.found).loc()).0
+}
+
+/// WP-6391 ([namespace.memdef]/3, [dcl.meaning.general]/2): a qualified
+/// declarator that redeclares a function only friend declarations declare
+/// records one route to the declaration the namespace's table holds, and
+/// no other hidden friend of the name; one that matches nothing lists none.
+#[test]
+fn qualified_redeclarations_of_hidden_friends_record_one_selected_route() {
+    let src = "\
+namespace legacy {
+struct Later;
+struct Engine {
+  friend void both(Engine &, Later &);
+  friend void helper(Engine &);
+  friend void helper(Engine &, int);
+  friend bool operator==(const Engine &, const Engine &);
+  template <class T> friend void each(Engine &, T);
+  friend void mixed(Engine &);
+  friend void part(Engine &);
+};
+void mixed(int);
+void part(int);
+struct Later {
+  friend void both(Engine &, Later &);
+};
+inline namespace v1 {
+struct Inner { friend void inner(Inner &); };
+}
+}
+void legacy::both(Engine &, Later &) {}
+void legacy::helper(Engine &) {}
+bool legacy::operator==(const Engine &, const Engine &) { return true; }
+template <class T> void legacy::each(Engine &, T) {}
+void legacy::mixed(Engine &) {}
+void legacy::inner(Inner &) {}
+struct Friends {
+  friend void legacy::helper(legacy::Engine &, int);
+  friend void legacy::part(legacy::Engine &);
+};
+void legacy::helper(Engine &);
+";
+    with_ast(src, |ast, sm| {
+        let refs = &ast.written_refs;
+        // Two classes declare `both`: the entity is the first friend, the
+        // route reaches the second one, which replaced it in the table.
+        let both = row(ast, sm, 21, "both");
+        let first = refs.get(both).entity.expect("the first friend");
+        assert_eq!(line_col(sm, ast.decls.get(first).loc()).0, 4);
+        assert_eq!(selected_line(ast, sm, both, "legacy", &[]), 15);
+
+        for (line, spelling, friend) in [(22, "helper", 5), (23, "operator==", 7), (24, "each", 8)]
+        {
+            let id = row(ast, sm, line, spelling);
+            assert_eq!(selected_line(ast, sm, id, "legacy", &[]), friend, "{spelling}");
+        }
+        let inner = row(ast, sm, 26, "inner");
+        assert_eq!(selected_line(ast, sm, inner, "legacy", &["inline:legacy::v1"]), 18);
+        // The definition on line 22 made `helper(Engine &)` visible.
+        let again = row(ast, sm, 31, "helper");
+        assert_eq!(selected_line(ast, sm, again, "legacy", &[]), 22);
+
+        // Beside a visible overload the friend is one more route, and the
+        // selected one.
+        let selected = |line, spelling| {
+            let id = row(ast, sm, line, spelling);
+            assert_eq!(refs.route_state(id), RouteState::Complete);
+            let mut lines: Vec<(u32, bool)> = refs
+                .routes(id)
+                .iter()
+                .map(|rt| {
+                    (line_col(sm, ast.decls.get(rt.found).loc()).0, refs.route_selected(id, rt))
+                })
+                .collect();
+            lines.sort_unstable();
+            lines
+        };
+        assert_eq!(selected(25, "mixed"), [(9, true), (12, false)]);
+        assert_eq!(selected(28, "helper"), [(6, true), (22, false)]);
+        assert_eq!(selected(29, "part"), [(10, true), (13, false)]);
+    });
+
+    // No declarator below matches a friend: a complete set without routes.
+    let miss = "\
+namespace legacy { struct Engine { friend void helper(Engine &); }; }
+struct Friends { friend void legacy::helper(long); };
+void legacy::helper(int) {}
+";
+    with_ast_errors(miss, 2, |ast, sm| {
+        for line in [2, 3] {
+            let id = row(ast, sm, line, "helper");
+            assert_eq!(ast.written_refs.get(id).entity, None);
+            assert_eq!(ast.written_refs.route_state(id), RouteState::Complete, "line {line}");
+            assert!(ast.written_refs.routes(id).is_empty(), "line {line}");
+        }
+    });
+}
+
+/// WP-6391, [temp.friend]/1: a friend of a class template that its pattern
+/// declares first keys the entity; the routes of a qualified redeclaration,
+/// keyed by the declarations the table holds, still select it.
+#[test]
+fn qualified_redeclarations_select_an_entity_a_template_friend_keys() {
+    let src = "\
+namespace legacy {
+struct Plain {};
+template <class T> struct Used {
+  friend void once(Plain &);
+  friend void joined(Plain &);
+  friend void own(Used &);
+};
+template struct Used<int>;
+void joined(Plain &);
+template <class T> struct Unused { friend void pattern(Plain &); };
+void pattern(Plain &);
+}
+void legacy::once(Plain &) {}
+void legacy::own(Used<int> &) {}
+void legacy::joined(Plain &) {}
+void legacy::pattern(Plain &) {}
+struct Friend { friend void legacy::pattern(legacy::Plain &); };
+void call(legacy::Plain &p) { legacy::pattern(p); }
+";
+    with_ast(src, |ast, sm| {
+        for (line, spelling, entity, found) in [
+            (13, "once", 4, 4),
+            (14, "own", 6, 6),
+            (15, "joined", 5, 9),
+            (16, "pattern", 10, 11),
+            (17, "pattern", 10, 16),
+            (18, "pattern", 16, 16),
+        ] {
+            let id = row(ast, sm, line, spelling);
+            let e = ast.written_refs.get(id).entity.expect("a function");
+            assert_eq!(line_col(sm, ast.decls.get(e).loc()).0, entity, "{spelling} on {line}");
+            assert_eq!(selected_line(ast, sm, id, "legacy", &[]), found, "{spelling} on {line}");
+        }
+    });
+}
+
+/// The control of WP-6391: the route of a redeclaration does not make a
+/// hidden friend visible. Before the definition qualified and ordinary
+/// lookup miss it, and argument-dependent lookup alone finds it.
+#[test]
+fn a_hidden_friend_stays_invisible_to_ordinary_lookup() {
+    let src = "\
+namespace legacy {
+struct Engine { friend void helper(Engine &); friend void other(int); };
+void inside(Engine &e) { helper(e); }
+void misses() { other(1); }
+}
+void outside(legacy::Engine &e) { legacy::helper(e); }
+void legacy::helper(Engine &) {}
+";
+    with_ast_errors(src, 2, |ast, sm| {
+        let refs = &ast.written_refs;
+        let inside = row(ast, sm, 3, "helper");
+        assert_eq!(refs.get(inside).how, kiln_ast::written_refs::RefLookup::Adl);
+        assert_eq!(refs.route_state(inside), RouteState::Complete);
+        assert!(refs.routes(inside).iter().all(|rt| {
+            !matches!(rt.kind, RouteKind::Ordinary { .. } | RouteKind::Qualified { .. })
+        }));
+        for (line, spelling) in [(4, "other"), (6, "helper")] {
+            let id = row(ast, sm, line, spelling);
+            assert_eq!(refs.get(id).entity, None, "{spelling} on {line}");
+            assert!(refs.routes(id).is_empty(), "{spelling} on {line}");
+        }
+        assert_eq!(selected_line(ast, sm, row(ast, sm, 7, "helper"), "legacy", &[]), 2);
+    });
+}
+
+/// WP-6391: a friend declaration that names a specialization of a hidden
+/// friend template has the route to that template.
+#[test]
+fn a_friend_specialization_of_a_hidden_friend_template_has_its_route() {
+    for before in ["", "void every(int);"] {
+        let source = format!(
+            "namespace legacy {{ {before}\nclass Engine;\nclass Engine {{\n  \
+             template <class T> friend void every(Engine &, T);\n  \
+             template <class T> friend void every(Engine &, T *, T *);\n}};\n}}\n\
+             struct Friends {{\n  friend void legacy::every(legacy::Engine &, int);\n}};\n"
+        );
+        with_ast(&source, |ast, sm| {
+            let id = row(ast, sm, 9, "every");
+            let refs = &ast.written_refs;
+            assert_eq!(refs.get(id).role, RefRole::SpecTarget);
+            assert!(refs.routes_complete(id));
+            let found: Vec<(u32, bool)> = refs
+                .routes(id)
+                .iter()
+                .map(|r| (line_col(sm, ast.decls.get(r.found).loc()).0, refs.route_selected(id, r)))
+                .collect();
+            let friend = (4, true);
+            if before.is_empty() {
+                assert_eq!(found, [friend]);
+            } else {
+                assert_eq!(found, [(1, false), friend]);
+            }
+        });
+    }
+}
+
+/// WP-6391: the same key for a class template that a friend of a class
+/// template declares first, as libstdc++'s `<forward_list>` does. A class
+/// that only a friend declaration declares stays without a route (WP-6397).
+#[test]
+fn a_class_template_a_template_friend_keys_has_its_route() {
+    let src = "\
+namespace legacy {
+template <class T> struct Iterator {
+  template <class> friend class List;
+  friend class Plain;
+};
+template <class T> class List;
+class Plain;
+}
+template <class T> struct Dependent { template <class> friend class legacy::List; };
+struct Host {
+  template <class> friend class legacy::List;
+  friend class legacy::Plain;
+};
+template <class T> class legacy::List {};
+";
+    with_ast(src, |ast, sm| {
+        for (line, spelling, found) in
+            [(9, "List", 6), (11, "List", 6), (12, "Plain", 7), (14, "List", 6)]
+        {
+            let id = row(ast, sm, line, spelling);
+            assert_eq!(selected_line(ast, sm, id, "legacy", &[]), found, "{spelling} on {line}");
+            let entity = ast.written_refs.get(id).entity.expect("an entity");
+            assert!([3, 4].contains(&line_col(sm, ast.decls.get(entity).loc()).0));
+        }
+    });
+}

@@ -96,6 +96,8 @@ struct InstVerifyIndex {
     keyed_entries: FxHashSet<WrittenRefId>,
     miss_locs: FxHashSet<Loc>,
     miss_by_spec: FxHashMap<DeclId, Vec<Loc>>,
+    /// The written requires-expressions, found when the first is asked for.
+    requires_exprs: std::cell::OnceCell<Vec<(Loc, Loc)>>,
 }
 
 impl Sema<'_, '_> {
@@ -287,6 +289,7 @@ impl Sema<'_, '_> {
             keyed_entries,
             miss_locs,
             miss_by_spec,
+            requires_exprs: std::cell::OnceCell::new(),
         }
     }
 
@@ -502,12 +505,39 @@ impl Sema<'_, '_> {
         if index.miss_locs.contains(&r.range.lo)
             || index.miss_locs.contains(&occ.at)
             || self.miss_covers_decl(&index.miss_by_spec, specs, pat_template, self.ast.tu, pat_loc)
+            || (!self.name_resolved(occ.wid, specs) && self.in_requires_expr(occ.at, index))
         {
             return;
         }
         if reported.insert((occ.wid, spec)) {
             self.emit_missing_occ_fault(occ.wid, pat);
         }
+    }
+
+    /// Whether the substitution resolved the name of entry `w` for one of
+    /// `specs`. A specialization that a snapshot restored has no such note.
+    fn name_resolved(&self, w: WrittenRefId, specs: &[DeclId]) -> bool {
+        let names = self.key_scopes.resolved_names.as_ref();
+        names.is_some_and(|names| specs.iter().any(|&s| names.contains(&(w, s))))
+    }
+
+    /// Whether `at` stands in a requires-expression, where a substitution goes
+    /// on after a name that failed and without the names behind it
+    /// ([expr.prim.req.general]/5).
+    fn in_requires_expr(&self, at: Loc, index: &InstVerifyIndex) -> bool {
+        let sm = self.diags.sm();
+        let ranges = index.requires_exprs.get_or_init(|| {
+            let exprs = &self.ast.exprs;
+            let all = exprs.cold.end_loc.iter().filter_map(|(e, &end)| {
+                let n = exprs.get(e);
+                (n.kind() == ExprKind::RequiresExpr).then_some((n.loc(), end))
+            });
+            // One written expression has a copy per instantiation.
+            all.collect::<FxHashSet<_>>().into_iter().collect()
+        });
+        ranges
+            .iter()
+            .any(|&(lo, end)| !token_cmp(sm, at, lo).is_lt() && token_cmp(sm, at, end).is_lt())
     }
 
     fn lambda_proto_entries_for<'a>(
@@ -596,7 +626,10 @@ impl Sema<'_, '_> {
                     self.key_scopes.verified_inst_patterns.as_ref().and_then(|m| m.get(&d))
                 {
                     if let Some(s) = spec_opt {
-                        if !kiln_ast::templates::is_template_kind(self.kind_of(s))
+                        // A lambda in an alias, a default argument or a concept
+                        // has its rows under the template.
+                        if (!kiln_ast::templates::is_template_kind(self.kind_of(s))
+                            || self.in_lambda(d))
                             && !specs.contains(&s)
                         {
                             specs.push(s);
@@ -623,6 +656,12 @@ impl Sema<'_, '_> {
             return None;
         }
         Some((cur, specs))
+    }
+
+    /// Whether `d` is the call operator of a lambda or declared in one.
+    fn in_lambda(&self, d: DeclId) -> bool {
+        std::iter::successors(Some(d), |&d| self.ast.decls.get(d).ctx())
+            .any(|d| self.lambda_of_call_op(d).is_some())
     }
 
     fn collect_inst_spec_owners(

@@ -1878,8 +1878,8 @@ impl Substituter<'_, '_, '_> {
         }
         if !ok || st.errors > 0 {
             let refs = &mut self.sema.ast.written_refs;
-            refs.drop_specs_since(mark.0, |k| k == key);
-            refs.drop_token_less_since(mark.1, |k| k == key);
+            refs.drop_specs_since(mark.specs, |k| k == key);
+            refs.drop_token_less_since(mark.token_less, |k| k == key);
             self.sema.note_written_spec_miss(loc, false);
         }
     }
@@ -2741,24 +2741,60 @@ impl Substituter<'_, '_, '_> {
         if failed {
             self.sema.invalidate(e);
         }
+        // An enumeration is declared before its enumerator list
+        // ([basic.scope.pdecl]), so `e` is recorded as the instance of `d`
+        // before the enumerators are substituted: a value that names the
+        // enumeration names `e` (WP-5944). The callers do not record it.
+        let in_class = n.ctx().is_some_and(|c| self.sema.kind_of(c) == DeclKind::CXXRecord);
+        if in_class {
+            self.member_link(e, d);
+        } else {
+            self.locals.insert(d, DeclOrPack::Decl(e));
+        }
         // clang `VisitEnumDecl` -> `InstantiateAttrs`, ahead of the
         // definition (a `packed` one's underlying type).
         self.class_attrs(e, d);
         if let Some(src) = src {
-            self.enum_definition(e, src)?;
+            let claimant = self.sema.written_tl_claimant;
+            let defined = self.enum_definition(e, src, in_class);
+            self.sema.written_tl_claimant = claimant;
+            if let Err(f) = defined {
+                // Half built: the next substitution of the pattern (the
+                // first element after a pack's length probe) makes its own.
+                if in_class {
+                    if let Some(spec) = self.entity {
+                        self.sema.ast.templates.forget_member(spec, d);
+                    }
+                } else {
+                    self.locals.remove(&d);
+                }
+                return Err(f);
+            }
         }
         Ok(e)
     }
 
     /// Defines enumeration `e` from the pattern's definition `src`: its
-    /// enumerators are substituted in order ([temp.inst]/3).
-    pub(crate) fn enum_definition(&mut self, e: DeclId, src: DeclId) -> SubstResult<()> {
+    /// enumerators are substituted in order ([temp.inst]/3). With `claim`
+    /// a token-less row made in a value is held by the pattern's
+    /// enumerator (spec/ast.md §18.15.1), and the caller restores
+    /// `Sema::written_tl_claimant`.
+    pub(crate) fn enum_definition(
+        &mut self,
+        e: DeclId,
+        src: DeclId,
+        claim: bool,
+    ) -> SubstResult<()> {
         self.sema.act_on_start_enum_definition(e);
+        self.sema.ast.decls.mark_open_enum_instance(e);
         let ens: Vec<DeclId> = self.sema.ast.decls.members(src).collect();
         for en in ens {
             let m = *self.sema.ast.decls.get(en);
             if m.kind() != DeclKind::EnumConstant {
                 continue;
+            }
+            if claim {
+                self.sema.enter_written_tl_claimant(en);
             }
             let init = self.sema.ast.decls.enumerator(en).and_then(|x| x.init);
             // Manifestly constant-evaluated, as where it was written

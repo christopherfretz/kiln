@@ -872,7 +872,11 @@ fn a_guide_whose_signature_failed_lists_its_places() {
             let found = of(key, " unaccounted=");
             assert!(found.len() == 1 && found[0].starts_with(account), "{key} {level}\n{text}");
         }
-        assert_eq!(of("C", " skipped-at="), ["4:47 reason=unknown"], "level {level}\n{text}");
+        assert_eq!(
+            of("C", " skipped-at="),
+            ["4:47 reason=unknown after=4:47#1"],
+            "level {level}\n{text}"
+        );
     }
 }
 
@@ -2645,10 +2649,13 @@ fn open_keys_of_a_conversion_and_a_guide_outside_a_template() {
     }
 }
 
-/// The key of an explicit specialization of a member template names the
-/// primary, whose clause was checked.
+/// An explicit specialization of a member template writes the clause again
+/// without a pair (spec/ast.md §18.19, WP-5691), so the member's group is open
+/// before any key is asked. The key itself still names the primary, whose
+/// clause was checked (WP-5685), which this program no longer shows, nor does
+/// another form of such a specialization: the table of §18.19 opens them all.
 #[test]
-fn a_member_specializations_open_key_leaves_the_primarys_clause_incomplete() {
+fn a_member_specialization_opens_the_primarys_clause() {
     let clause = FAILS_FIRST.replace("S<T>", "S<U>");
     let source = format!(
         "template<class T> struct S;\n\
@@ -2659,8 +2666,31 @@ fn a_member_specializations_open_key_leaves_the_primarys_clause_incomplete() {
     for level in ["22", "19"] {
         assert_eq!(
             clause_coverage("member-specialization", level, &source, &clause),
-            (vec!["incomplete(key-account".to_owned(); 2], true)
+            (vec!["incomplete(open-group(no-region))".to_owned(); 2], true)
         );
+    }
+}
+
+/// The same where the only key is closed: the check of `M<long>::m` says
+/// nothing about the copy of the clause in `M<int>::m`, which an edit of the
+/// name has to change too.
+#[test]
+fn a_member_specialization_nobody_calls_leaves_the_primarys_clause_incomplete() {
+    let clause = "requires requires { typename U::type; }";
+    let copy = format!("template<> template<class U> int M<int>::m(U) {clause} {{ return 0; }}\n");
+    for (copy, state) in [(copy.as_str(), "incomplete(open-group(no-region))"), ("", "complete")] {
+        let source = format!(
+            "struct I {{ using type = int; }};\n\
+             template<class T> struct M {{ template<class U> static int m(U) {clause} {{ return 1; }} }};\n\
+             {copy}int a = M<long>::m(I{{}});\n"
+        );
+        for level in ["22", "19"] {
+            assert_eq!(
+                clause_coverage("member-specialization-closed", level, &source, clause),
+                (vec![state.to_owned()], false),
+                "level {level}, {source}"
+            );
+        }
     }
 }
 
@@ -2684,23 +2714,39 @@ fn an_open_key_of_a_repeated_clause_leaves_the_written_one_incomplete() {
     }
 }
 
-/// The forms of open satisfaction keys that do not lead to the clause they
-/// checked, whose names read complete all the same. Each names the package
-/// that closes it, which has to turn its line here.
+/// The key of the implicit `operator==` of a constrained `<=>` answers for the
+/// clause as written, as that function's does ([class.compare.default]/4):
+/// it has an account, and what it counts leaves the names incomplete (WP-6249).
 #[test]
-fn open_keys_without_a_link_to_their_clause() {
+fn the_key_of_an_implicit_equality_answers_for_the_clause() {
     let ordering = "namespace std { struct strong_ordering { int v;\n\
          static const strong_ordering equal, less, greater;\n\
          friend constexpr bool operator==(strong_ordering, int) { return true; }\n\
          friend constexpr bool operator<(strong_ordering, int) { return false; } };\n\
          inline constexpr strong_ordering strong_ordering::equal{0}, strong_ordering::less{-1}, strong_ordering::greater{1}; }\n";
-    let spaceship = format!(
-        "{ordering}template<class T> struct W {{ int v; std::strong_ordering operator<=>(const W&) const requires (T::v) = default; }};\n\
-         bool b = W<Y>{{1}} == W<Y>{{1}};"
-    );
+    for (clause, state) in [("(T::v)", "complete"), ("(true || T::v)", "incomplete(key-account")] {
+        for (name, op) in [("implicit-equality", "=="), ("its-spaceship", "<=>")] {
+            let source = format!(
+                "{GUIDES}{ordering}template<class T> struct W {{ int v; std::strong_ordering operator<=>(const W&) const requires {clause} = default; }};\n\
+                 auto b = W<Y>{{1}} {op} W<Y>{{1}};\n"
+            );
+            for level in ["22", "19"] {
+                assert_eq!(
+                    clause_coverage(name, level, &source, clause),
+                    (vec![state.to_owned()], false),
+                    "{name}, level {level}, {clause}"
+                );
+            }
+        }
+    }
+}
+
+/// The forms of open satisfaction keys that do not lead to the clause they
+/// checked, whose names read complete all the same. Each names the package
+/// that closes it, which has to turn its line here.
+#[test]
+fn open_keys_without_a_link_to_their_clause() {
     for (name, state, source) in [
-        // WP-5686: the implicit `operator==` of a constrained `<=>`.
-        ("implicit-equality", "complete", spaceship.as_str()),
         // WP-5686: the clause of a lambda that is not generic is no part of
         // its own, but of the body the lambda is in.
         (

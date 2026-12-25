@@ -275,6 +275,17 @@ impl Sema<'_, '_> {
             return Ok(call);
         }
         let n = *self.ast.exprs.get(call);
+        // [basic.lval], [class.abstract]/3: the result of a function that
+        // returns an abstract class is a prvalue of it, so the conversion
+        // is ill-formed whatever it initializes (clang's
+        // `checkAbstractType` after a user-defined conversion). It is no
+        // operand of `decltype` itself, so nothing is exempt. A function
+        // that returns a reference creates no object.
+        if n.value_category() == ValueCategory::PRValue
+            && self.require_non_abstract_alloc(at, n.ty())
+        {
+            return Ok(self.recover_err(&[call], loc));
+        }
         let cast = conv::raw_cast(
             self,
             CastKind::UserDefinedConversion,
