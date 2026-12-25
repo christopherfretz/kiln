@@ -28642,7 +28642,7 @@ pub(crate) mod tests {
                     "misheaded link must fail closed to Misheaded"
                 );
                 assert_eq!(s.ast.written_refs.subst_attempt_places(k_ok).len(), 1);
-                let cert = s.ast.written_refs.subst_certified(s.ast);
+                let cert = s.ast.written_refs.subst_certified(&s.ast);
                 assert!(!cert[k_mis.index()], "a key with a dropped link is not certified");
                 assert!(cert[k_ok.index()], "the same account with its link is certified");
                 for weaker in PlaceIncomplete::ALL {
