@@ -80,3 +80,8 @@ void f(S *s, SC *c, SG *g, ToS p) {
   using V = Alias<S>;
   static_assert(Holds<S> && !Fails<S>);
 }
+
+// The rows of a constraint whose destructor name itself fails, because the
+// object is not a `Z`: `N` is `No::N` and the first `W` is `No::N::W`.
+struct No { struct N { template <class X> using W = Z; }; };
+static_assert(!Holds<No>);

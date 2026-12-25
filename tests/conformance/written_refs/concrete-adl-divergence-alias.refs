@@ -1,7 +1,7 @@
 15:39-15:40  expr  'f' -> (dependent) in=Al@15:25 held def=0+adl
 15:39-15:40  expr  'f' -> n::f@13:5 spec=Al@15:25 how=adl adl-ns=n@11:11 adl-cls=n::List@12:8 adl-bring=n@11:11<-n::List@12:8 routes=adl-ns(n@11:11->n::f@13:5)
-15:39-15:40  expr  'f' -> n::f@21:6 spec=Al@15:25 how=adl adl-ns=n@11:11 adl-cls=n::List@12:8 adl-bring=n@11:11<-n::List@12:8 routes=adl-ns(n@11:11->n::f@21:6)
-15:39-15:40  expr  'f' -> n::f@13:5 key=alias:Al@15:25<n::List> how=adl adl-ns=n@11:11 adl-cls=n::List@12:8 adl-bring=n@11:11<-n::List@12:8 routes=adl-ns(n@11:11->n::f@13:5)
+15:39-15:40  expr  'f' -> n::f@21:6 spec=Al@15:25 how=adl adl-ns=n@11:11 adl-cls=n::List@12:8 adl-bring=n@11:11<-n::List@12:8 routes=adl-ns(n@11:11->n::f@21:6) cand=adl(n::f@13:5,n::f@21:6)
+15:39-15:40  expr  'f' -> n::f@13:5 key=alias:Al@15:25<n::List> how=adl adl-ns=n@11:11 adl-cls=n::List@12:8 adl-bring=n@11:11<-n::List@12:8 routes=adl-ns(n@11:11->n::f@13:5) cand=adl(n::f@13:5,n::f@21:6)
 15:41-15:42  type  'L' -> L@15:16 in=Al@15:25
 17:12-17:13  nns  'n' -> n@11:11 in=L1@17:7 routes=ord(::->n@11:11)
 17:15-17:19  type  'List' -> n::List@12:8 q=17:12 in=L1@17:7 routes=qual(n@11:11->n::List@12:8)
@@ -15,5 +15,5 @@ keys  key=alias:Al@15:25<n::List> rows=1 unaccounted=1 diverged cert=0
 keys  key=alias:Al@15:25<n::List> place=written:template@18:12
 keys  key=alias:Al@15:25<n::List> place=written:template@24:12
 keys  key=alias:Al@15:25<n::List> made=spec:15:39-15:40 expr 'f' -> n::f@13:5 spec=Al@15:25 how=adl adl-ns=n@11:11 adl-cls=n::List@12:8 adl-bring=n@11:11<-n::List@12:8 routes=adl-ns(n@11:11->n::f@13:5)
-keys  key=alias:Al@15:25<n::List> made=spec:15:39-15:40 expr 'f' -> n::f@21:6 spec=Al@15:25 how=adl adl-ns=n@11:11 adl-cls=n::List@12:8 adl-bring=n@11:11<-n::List@12:8 routes=adl-ns(n@11:11->n::f@21:6)
+keys  key=alias:Al@15:25<n::List> made=spec:15:39-15:40 expr 'f' -> n::f@21:6 spec=Al@15:25 how=adl adl-ns=n@11:11 adl-cls=n::List@12:8 adl-bring=n@11:11<-n::List@12:8 routes=adl-ns(n@11:11->n::f@21:6) cand=adl(n::f@13:5,n::f@21:6)
 keys  key=alias:Al@15:25<n::List> root[0]=decltype(f(n::List{}))

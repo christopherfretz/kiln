@@ -1388,12 +1388,32 @@ virtual/in-memory buffers), and a relative one is rejected as
   checksum: a flipped byte is always "corrupt", and a truncated file
   fails the length or checksum check.
 - **Written atomically**: to `<path>.tmp.<pid>` and renamed, so a failed
-  or interrupted compile never leaves a half-written module file. A
+  or interrupted compile leaves no half-written module file, except where
+  the file is written in place through a symbolic link (below). A
   compile with errors writes no module file (and removes nothing). An
   output path that exists and is not a regular file (`-o /dev/null`, a
   FIFO) is written in place, as clang does: renaming over it would
-  replace the device with a regular file (WP-1281). The same holds for
-  the `-emit-pch` record and the module cache's stamps.
+  replace the device with a regular file (WP-1281). A symbolic link
+  stays, as with clang 22's module files (WP-6019): the file it names,
+  through any number of links, is the one replaced, with the temporary
+  file beside that file. The file is written in place where no temporary
+  file can be made beside it, and when the link names no file yet; a
+  loop of links is an error, and so is a file that may not be opened for
+  writing, though the directory would allow the rename. Two limits of
+  writing through a link. The rename makes a new file: one that is open
+  elsewhere keeps the old content there, and so does another name of it
+  (a hard link); the file gets the mode of a new file, not the old one's;
+  and in a sticky directory another user's file cannot be replaced, which
+  is an error. Where the file is written in place, its old content is lost
+  when the write begins: a write that fails removes the file if the run
+  made it and empties it otherwise, a run that is killed leaves a part of
+  it, and a concurrent reader can see one; a reader rejects a part with a
+  checksum error. A module file is never written over an input of the run
+  (spec/driver.md "Output, diagnostics, exit status"). A path that is not a link is replaced
+  even if the file there is read-only (WP-6122). All of this holds for
+  the `-emit-pch` record too. A stamp of the module cache is also renamed
+  into place, or written in place where a file that is not a regular one
+  is there.
 
 The format version changes whenever the layout does; the reader accepts
 only its own. `kiln_pp::bmi` holds the format because a capsule is
@@ -1412,7 +1432,9 @@ effective value: `-std=`, the target triple, `-f[no-]exceptions`,
 `-f[no-]sized-deallocation`, `-f[no-]aligned-allocation` and
 `-fnew-alignment=` (WP-1485), `-ffreestanding`, `-f[no-]short-enums`
 (WP-1461), `-f[no-]reflection`,
-`-fkiln-reflection-mangling=` and `-fclang-compat=`. Options a unit is
+`-fkiln-reflection-mangling=` and `-fclang-compat=`. A module file built with
+the hidden `-fkiln-omit-completion-places-for-testing` has one more field,
+`completion-places` (WP-5819). Options a unit is
 isolated from (`-D`, `-I`, warnings) or that only affect the object file
 (`-O`, `-g`, `-fPIC`) are not part of it.
 
@@ -1847,10 +1869,14 @@ build tools pass (spec/driver.md "Dependency scanning"):
   `clang-module-deps`, with no newline at the end; the 19 flavour sorts
   the keys, has no named-module fields and ends with a newline. Both use
   LLVM's two-space JSON layout. `clang-context-hash` is kiln's: the
-  FNV-1a 64-bit hash of the kiln version and the compile's arguments
-  without its inputs, `-o`, the dependency-file options and their
-  values, printed in uppercase base 36, so two compiles that would build
-  the same module agree.
+  FNV-1a 64-bit hash of the kiln version, the GCC installation when the
+  compile's program chose it (spec/driver.md "GCC installation",
+  WP-5681), and the compile's arguments (a response file's words in its
+  place) without its inputs, `-o`, the
+  dependency-file options and their values, and the options of GCC's that
+  were ignored (spec/driver.md "Options of a GCC driver's command",
+  WP-6144), printed in uppercase base 36,
+  so two compiles that would build the same module agree.
 
 Deviations: the `-format=make` output names files as kiln's `-M` does
 (`hdr.h`) where clang-scan-deps normalises them (`./hdr.h`); a
@@ -2185,7 +2211,7 @@ Values nest at most 48 levels, like keys (an entry's value has no length cap).
 - **Versioned.** Version 1 (WP-985) had no marker, version or
   instantiation table, and no `inst` field; its first word is the path
   count, never `0xffffffff`. The reader reads version 1 as written (every
-  entry at index 0) and accepts versions 1 through 18. Version 2 (WP-1046)
+  entry at index 0) and accepts versions 1 through 32. Version 2 (WP-1046)
   is version 3 without tags 5–10 and the `U` entity. Version 3 (WP-1047)
   omits the forms marked version 4 above. Version 4 omits pointer flag
   bit 2, version 5 omits tag 11, and version 6 omits tag-11 data member
@@ -2193,11 +2219,23 @@ Values nest at most 48 levels, like keys (an entry's value has no length cap).
   results produced with the substituted NTTP type check for partial matching
   (WP-4563). Version 9 also requires the check for deduced array bounds
   (WP-4562). Version 10 also requires lexical namespace lookup for
-  block-scope using-directives (WP-4655). Version 11 is WP-5556's.
-  Version 12 also requires the unqualified lookup at the `= default` for a
-  template's defaulted comparison (WP-5557, spec/sema-class.md §4.12).
-  Version 18 also requires the lookup of a member access's qualifier in the
+  block-scope using-directives (WP-4655). Version 12 also requires the
+  unqualified lookup at the `= default` for a template's defaulted
+  comparison (WP-5557, spec/sema-class.md §4.12). Version 17 also requires a
+  source-location builtin in a macro invocation to have the position of
+  the invocation's last token (WP-5556, spec/ast.md §5.8 "Position").
+  Version 28 tells `T{y}` with a prvalue `y` of the class from `y` in the
+  written expressions of an instantiation key (WP-6087, spec/ast.md §21.2).
+  Version 30 also requires the bound of the later definition for a static
+  data member template declared as an array of unknown bound and used before
+  that definition (WP-5674).
+  Version 31 also requires the lookup of a member access's qualifier in the
   object's class at the instantiation (WP-5792, spec/sema-templates.md).
+  Version 32 also requires the layouts of arrays, atomic types and
+  enumerations completed after their first use, and the alignment of an
+  array of unknown bound (WP-5906, spec/oven.md).
+  Version 33 also requires that a name of an enumeration in its own list means
+  the instantiated enumeration (WP-5944, spec/sema-templates.md).
   Capsule replay validates earlier sections and recomputes their constants
   from source. Only carried keys are written.
   Instantiation keys that no kept entry uses are dropped and the rest
@@ -3539,7 +3577,7 @@ where one does not, as it does entries that are not in ascending order
 (`validate_defaulted_cmps`). The section's layout is unchanged, but what
 a unit stores is not: a kiln before WP-5557 evaluated a template's
 comparison, and wrote its bodies and rows, with the operators
-argument-dependent lookup alone finds. So the image version is 231 and
+argument-dependent lookup alone finds. So the image version became 231 and
 that of the carried constants 12 (see their encoding above): an importer
 replays the source of a module file with an older image and computes the
 constants of an older section again.
@@ -5480,7 +5518,9 @@ payload := sets:n (ns:u32 cls:u32 m:u32 decl:u32*m)*
            declared:n (entry:u32 declaration:u32)*
            formed:n (entry:u32 kind:u8 decl:u32)*                since WP-5450 (IMAGE_VERSION 224)
            proto_params:n (ctx owner loc name: u32*4, ty:qref, index:u16 flags:u16)*  since WP-4702 (IMAGE_VERSION 170)
-           (dtor_companions, stmt_ord_routes, stmt_udirs, stmt_pattern_origins, known_divergences)
+           (dtor_companions)
+           pseudo_dtors:n (expr:u32 component:u32 name:u32)*    since WP-5579 (IMAGE_VERSION 259)
+           (stmt_ord_routes, stmt_udirs, stmt_pattern_origins, known_divergences)
            place_attempts:n (place_kind:u8, place_idx:u32, [spec:u32 if kind==4], key_idx:u32)*  since WP-4790 (IMAGE_VERSION 188; any key kind since 190)
            place_incomplete:n (key_idx:u32, reason:u8)*         since WP-4790 (IMAGE_VERSION 188; any key kind and tag 8 since 190)
            inst_caller_events:n (entity:u32 reach:u8 events:n (0xFF:u8 | kind:u8 template:u32 args extra:u32)*)*  since WP-4987 (IMAGE_VERSION 192)
@@ -6305,14 +6345,68 @@ unit-level reason prints "image census for '<module>': no image:
 refused top-level declaration in source order, "refused: <example>:
 <reason>", for per-header tables.
 
-**Versioning and the fingerprint.** Version 306 (WP-5792) has the layout of
-version 242. It requires the written qualifier of a destructor name
+**Versioning and the fingerprint.** Version 285 (WP-5944) has the layout of
+version 284. An older image can hold a wrong value for an enumerator whose value
+names its own enumeration in an instantiation, and what was computed from it.
+Version 284 (WP-5906) adds a word to the
+`sizeof` and `alignof` records of version 283, the second word of a
+`UnaryExprOrTypeTraitExpr`: the alignment an `alignof` keeps
+(`ExprArena::fixed_alignof`). An older image can hold values, class layouts and
+template arguments computed from the size 0 of an array whose element was
+completed after its first use, the alignment 1 of an array of unknown bound, or
+an atomic type laid out before its class.
+Version 283 (WP-5792) has the layout of
+version 277. It requires the written qualifier of a destructor name
 (`x.N::B::~B()`) in `expr_nns`, and the lookup of a member access's qualifier
 in the object's class at the instantiation. An older image has no qualifier for
 such a destructor call, so an importer would destroy the subobject the
 definition found, and its stored bodies and values can hold the definition's
 answer.
-Version 242 (WP-5603) reads `failed`
+Version 277 (WP-5674) has the layout of
+version 276. A static data member template declared as an array of unknown
+bound and used before its definition has the bound of the definition
+(spec/sema-templates.md §4.11); an older image can hold the bound 1 in the
+types, constants and bodies that read it.
+Version 276 (WP-6087) keeps the layout:
+`T{y}` with a prvalue `y` of the class is a marked cast over `y`
+(spec/ast.md §21.2), where an older image holds `y` alone and so gives
+another expression and another mangled name.
+Version 273 (WP-5645, WP-5685) requires that
+the requires-clause of a lambda has a constraint region of its own. In a
+previous image it is part of the declaration around the lambda, whose names
+would read as covered while the lambda's satisfaction key is open (spec/ast.md
+§18.19).
+Version 264 (WP-5819) has the layout of
+version 263. The choice of a completion that no type names has a place in it
+(spec/ast.md §18.14.12); an older image can hold the key of valid code without
+one, which the self-check of a dump rejects. Version 263 (WP-5763) carries the
+candidates each resolved call and operator had (spec/ast.md §18.13.11); an
+older image has none, which would read as "not recorded", so its interface
+is replayed.
+Version 260 (WP-5693) keeps the layout:
+the `order_dependent` flag of a key's spelling record compares template
+parameters by identity and not by name (spec/ast.md §18.14.13), and an older
+image can lack the flag for two parameters of one name.
+Version 259 (WP-5579) carries the
+written qualifiers of pseudo-destructors (`pseudo_dtors`, after
+`dtor_companions`) in `refs` (spec/ast.md §18.11.1): the expression, the
+last component before the `::~` (an entry, or the specifier word) and the
+destroyed type's name (an entry or `NONE`). With written references on, a
+unit has no image when one it holds is not in the image's bodies, and the
+importer replays its text. So a unit with one in a type or a template
+argument has none, also where the image would only drop a written form (an
+array bound, the written arguments of a specialization), and whatever else
+made it drop that form (a lambda or a concept-id before it). One in a body
+the image leaves out (that of a function that is not inline, with its
+constructor initializers) has the same effect: what such a body holds can
+reach the importer another way, in a deduced return type or in the
+arguments of a specialization first named there. Only one in the preamble
+does not count, because the importer replays the preamble. A copy an
+instantiation made counts as the expression it was made from.
+Version 256 (WP-5556) has the layout
+of version 242: the constants an older image holds can come from the
+start of a macro invocation, where a source-location builtin now gives
+its last token (spec/ast.md §5.8 "Position"). Version 242 (WP-5603) reads `failed`
 for every failed root slot of a failed partial match, also before an
 argument slot, and carries the `->` row of a failed member access
 (spec/ast.md §18.14.10 and §18.14.12); an older image holds the earlier
@@ -6341,7 +6435,12 @@ carried selection place, its place, template declaration word, optional key
 index, optional specialization declaration word, completeness flag, and
 per-parameter `(kind, operand expr words)` list (operands from uncarried bodies
 fail closed by degrading `Deduced` to `Other` and setting `complete = 0`;
-spec/ast.md §18.14.12). Version 214 (WP-5165) carries the
+spec/ast.md §18.14.12). Version 286 (WP-5691) carries the region parts of
+a class head that an out-of-class member declaration repeats
+(`EnclosingNttpType`, `EnclosingTtpParams`, `EnclosingConstraint`,
+`EnclosingArgs`) and `AbbreviatedConstraint` parts in `refs`. A copy whose entries the image does not carry is written as an
+empty span, so the class's answer in the importer is
+`incomplete(open-group)` (spec/ast.md §18.19). Version 214 (WP-5165) carries the
 unit's quiet-window count (`suspended_instantiations`), parsed template
 argument-list spans (`arg_lists`), and the selection-coverage region
 parts (`DeclType`, `EnumBase`, `Contract`, `Body`, `Members`,

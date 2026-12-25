@@ -2,14 +2,16 @@
 //! ([basic.lookup.qual.general]/2-3; spec/sema-templates.md "The first name
 //! of a member access's qualifier", WP-5792).
 
-use kiln_ast::decl::DeclKind;
+use kiln_ast::decl::{DeclKind, VarPlaceholder};
+use kiln_ast::expr::{ExprFlags, ExprKind, UnaryOp};
 use kiln_ast::ids::NnsId;
-use kiln_ast::types::TypeView;
-use kiln_ast::{DeclId, QualType};
+use kiln_ast::types::{Nns, TypeView};
+use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_source::symbol::Symbol;
 
 use crate::Sema;
 use crate::lookup::{Found, LookupKind};
+use crate::using::Qualifier;
 
 /// What the lookup of the first name `N` of `x.N::...::m` in the class of
 /// the object `x` finds ([`Sema::lookup_object_class_qualifier`]).
@@ -269,6 +271,330 @@ impl Sema<'_, '_> {
             return false;
         }
         self.has_open_base(def, depth)
+    }
+
+    /// Whether class `c`, the class of a member access's object, is the
+    /// current instantiation ([temp.dep.type]/1), or a declarator qualified
+    /// with it is being parsed. In the body of a friend defined in a member
+    /// class, whose scope is open too, that class is not (as clang, which
+    /// goes by the friend's own context; g++ says it is).
+    pub(crate) fn is_current_object_class(&self, c: DeclId) -> bool {
+        self.is_template_pattern_class(c)
+            || self.encloses(c, self.ctx)
+            // The second half is a safeguard: no program is known that needs it.
+            || self.in_declarator_scope_of(c) && !self.encloses_with_friends(c)
+    }
+
+    /// Whether an instantiation can find, in the class `c` of a member
+    /// access's object, a name that the definition does not find there
+    /// ([temp.dep.type]/5.2, /5.4; clang's `computeDeclContext` and
+    /// `hasAnyDependentBases`): the class of a template through a dependent
+    /// base only, any other class in a template always. For an object that
+    /// is known to be of the current instantiation
+    /// [`Sema::check_member_qualifier`] then asks more.
+    pub(crate) fn object_class_can_gain_member(&self, c: DeclId) -> bool {
+        if self.is_template_pattern_class(c) {
+            self.has_unknown_base(c, 0)
+        } else {
+            self.is_dependent_type(self.tag_type(c))
+        }
+    }
+
+    /// Checks the qualifier `q` of `base.q::m` or `base->q::m` (`arrow`) when
+    /// it is parsed ([`Sema::end_member_qualifier`]). A first name that the
+    /// definition did not find is an error if no instantiation can find it
+    /// either: on an object of a member or local class that is the current
+    /// instantiation and has no dependent base (`this->A::m()`). `false` after
+    /// that error.
+    pub fn check_member_qualifier(
+        &mut self,
+        base: ExprId,
+        arrow: bool,
+        q: Option<Qualifier>,
+    ) -> bool {
+        if let Some(q) = q
+            && let Some(name) = self.nns_unknown_root(q.nns)
+            && self.is_closed_current_object(base, arrow)
+        {
+            // The ordinary lookup, which found nothing, says what is wrong.
+            self.nns_start = Some(q.loc);
+            let found = self.act_on_nested_name_component(None, name, q.loc, false);
+            self.nns_start = None;
+            return found.is_some();
+        }
+        true
+    }
+
+    /// The first name of the specifier `n` if the definition did not find it,
+    /// or found it without a later name of `n`, which leaves the whole
+    /// specifier dependent ([`Sema::act_on_nested_name_component`]).
+    fn nns_unknown_root(&self, mut n: NnsId) -> Option<Symbol> {
+        loop {
+            match self.ast.types.nns_view(n) {
+                Nns::Identifier { prefix: None, name } => return Some(name),
+                Nns::Identifier { prefix: Some(p), .. } => n = p,
+                _ => return None,
+            }
+        }
+    }
+
+    /// Whether the object of `base.` or `base->` (`arrow`) is known to be of
+    /// a member or local class that is the current instantiation and has no
+    /// dependent base.
+    fn is_closed_current_object(&self, base: ExprId, arrow: bool) -> bool {
+        if self.is_err_expr(base) {
+            return false;
+        }
+        let bt = self.ety(base);
+        let obj = if arrow {
+            // For clang an array's `->` has no known class.
+            if !self.ast.types.is_pointer(bt) {
+                return false;
+            }
+            self.pointee_sugared(bt)
+        } else {
+            Some(bt)
+        };
+        obj.and_then(|o| self.current_instantiation_record(o)).is_some_and(|c| {
+            !self.is_template_pattern_class(c)
+                && self.is_current_object_class(c)
+                && !self.has_unknown_base(c, 0)
+        }) && self.is_known_object(base)
+    }
+
+    /// Whether the type of `e` surely is the same in every instantiation up
+    /// to the classes of the template: `this`, a cast, a variable or a member
+    /// of a known object, declared without a deduced or computed type, and
+    /// `*` and parentheses on these. What a member of another class of
+    /// the template has or returns is not (`h.p` with a member class `H`): a
+    /// specialization of that class can declare it differently. `false` for
+    /// all other expressions, whose qualifier is then not rejected at the
+    /// definition.
+    fn is_known_object(&self, mut e: ExprId) -> bool {
+        let x = &self.ast.exprs;
+        loop {
+            match x.get(e).kind() {
+                ExprKind::CXXThisExpr => return true,
+                ExprKind::ParenExpr | ExprKind::ImplicitCastExpr => e = x.operand(e),
+                ExprKind::UnaryOperator if x.unary_op(e) == UnaryOp::Deref => e = x.operand(e),
+                k if k.is_explicit_cast() => return self.is_plainly_written(self.ety(e)),
+                ExprKind::DeclRefExpr => return self.is_plainly_declared(x.decl(e)),
+                ExprKind::MemberExpr if self.is_plainly_declared(x.decl(e)) => {
+                    if !self.is_member_of_current(e) {
+                        return false;
+                    }
+                    e = x.operand(e);
+                }
+                _ => return false,
+            }
+        }
+    }
+
+    /// Whether the member access `e` (`b.m`, `b->m`) is on an object of the
+    /// current instantiation.
+    fn is_member_of_current(&self, e: ExprId) -> bool {
+        let bt = self.ety(self.ast.exprs.operand(e));
+        let obj = if self.ast.exprs.get(e).has(ExprFlags::ARROW) {
+            self.pointee_sugared(bt)
+        } else {
+            Some(bt)
+        };
+        obj.and_then(|o| self.current_instantiation_record(o))
+            .is_some_and(|c| self.is_current_object_class(c))
+    }
+
+    /// Whether `x` in `x->N::m()` is an object of the current instantiation
+    /// for clang, so that its own `operator->` gives the object: its type is
+    /// that class, and clang knows it ([`Sema::has_known_type`]).
+    /// `decltype(e)` and `__typeof__(e)` are dependent types here too, so no
+    /// current record.
+    pub(crate) fn is_own_arrow_object(&self, x: ExprId) -> bool {
+        !self.is_err_expr(x)
+            && self
+                .current_instantiation_record(self.ety(x))
+                .is_some_and(|c| self.is_current_object_class(self.ast.definition(c).unwrap_or(c)))
+            && self.has_known_type(x)
+    }
+
+    /// Whether the type of `x` is not `<dependent type>` for clang. kiln has
+    /// the type of some expressions for which clang has not: `h.z` with a
+    /// member class `H`, a call of a member function, what is made from
+    /// these. This is an approximation: clang stores the answer when it
+    /// builds the expression, which is to replace this walk (WP-6424).
+    ///
+    /// By default an expression has a known type if each operand has one that
+    /// is not dependent, so one such operand, condition or argument, at any
+    /// depth, makes the whole unknown. The exceptions are the arms:
+    ///
+    /// - what names its type, or has the same type whatever the operand is
+    ///   (`this`, a cast, a new object, `sizeof`, `noexcept`);
+    /// - what has the type of an operand, the class itself included
+    ///   (parentheses, `*`, `++`, `--`, an element, a statement expression,
+    ///   the selected operand of `_Generic` and `__builtin_choose_expr`);
+    /// - a name, if it is not declared with `auto`, and a member of such an
+    ///   object if its class is the current instantiation or not dependent;
+    /// - a call: always unknown here, so that nothing is an error that clang
+    ///   accepts. clang knows a call if the arguments are known and the
+    ///   function is named without an object and is no overloaded or
+    ///   non-static member.
+    fn has_known_type(&self, x: ExprId) -> bool {
+        let ex = &self.ast.exprs;
+        let t = &self.ast.types;
+        // The expressions left, and whether a dependent type is enough to
+        // make the one around it unknown.
+        let mut todo = vec![(x, false)];
+        let mut kids = Vec::new();
+        while let Some((e, operand)) = todo.pop() {
+            if operand && t.is_dependent(self.ety(e)) {
+                return false;
+            }
+            match ex.get(e).kind() {
+                k if k.is_explicit_cast() => {}
+                ExprKind::CXXThisExpr
+                | ExprKind::CXXNewExpr
+                | ExprKind::CXXConstructExpr
+                | ExprKind::CXXTemporaryObjectExpr
+                | ExprKind::CXXScalarValueInitExpr
+                | ExprKind::CXXUnresolvedConstructExpr
+                | ExprKind::CompoundLiteralExpr
+                | ExprKind::UnaryExprOrTypeTraitExpr
+                | ExprKind::CXXNoexceptExpr
+                | ExprKind::CXXTypeidExpr
+                | ExprKind::OffsetOfExpr => {}
+                ExprKind::CallExpr
+                | ExprKind::CXXMemberCallExpr
+                | ExprKind::CXXOperatorCallExpr => return false,
+                ExprKind::DeclRefExpr => {
+                    if !self.is_declared_with_type(ex.decl(e)) {
+                        return false;
+                    }
+                }
+                ExprKind::MemberExpr => {
+                    let b = ex.operand(e);
+                    if !self.is_declared_with_type(ex.decl(e))
+                        || t.is_dependent(self.ety(b))
+                            && !self.is_member_of_current(e)
+                            && !self.is_member_of_anonymous(e)
+                    {
+                        return false;
+                    }
+                    todo.push((b, false));
+                }
+                ExprKind::ParenExpr | ExprKind::ImplicitCastExpr => {
+                    todo.push((ex.operand(e), false));
+                }
+                ExprKind::UnaryOperator => {
+                    let same = matches!(
+                        ex.unary_op(e),
+                        UnaryOp::Deref
+                            | UnaryOp::PreInc
+                            | UnaryOp::PreDec
+                            | UnaryOp::PostInc
+                            | UnaryOp::PostDec
+                            | UnaryOp::Extension
+                    );
+                    todo.push((ex.operand(e), !same));
+                }
+                ExprKind::ArraySubscriptExpr => {
+                    let [a, b] = ex.operands(e);
+                    let is_index = |i| !t.is_pointer(self.ety(i)) && !t.is_array(self.ety(i));
+                    let (array, index) = if is_index(a) { (b, a) } else { (a, b) };
+                    todo.extend([(array, false), (index, true)]);
+                }
+                ExprKind::StmtExpr => match self.stmt_expr_result(ex.stmt_expr_body(e)) {
+                    Some(r) => todo.push((r, false)),
+                    None => return false,
+                },
+                ExprKind::GenericSelectionExpr | ExprKind::ChooseExpr => {
+                    let Some(r) = ex.selected_operand(e) else { return false };
+                    todo.push((r, false));
+                    // The controlling expression or condition; a type operand is
+                    // no child.
+                    ex.children_into(e, &self.ast.lists, &mut kids);
+                    if !ex.get(e).has(ExprFlags::ARG_IS_TYPE) {
+                        todo.extend(kids.first().map(|&c| (c, true)));
+                    }
+                    kids.clear();
+                }
+                // An operand's type is checked above; this is `x` itself.
+                _ if t.is_dependent(self.ety(e)) => return false,
+                // An operand of dependent type makes the whole unknown. Each
+                // kind seen here has a dependent type itself then (`delete p`,
+                // `throw t`), so the arm above answers; the flag is for a kind
+                // that has not.
+                _ => {
+                    ex.children_into(e, &self.ast.lists, &mut kids);
+                    todo.extend(kids.drain(..).map(|c| (c, true)));
+                }
+            }
+        }
+        true
+    }
+
+    /// Whether the member access `e` names a member of an anonymous union or
+    /// structure, which is a member of the class or block around it.
+    fn is_member_of_anonymous(&self, e: ExprId) -> bool {
+        let class = self.ast.types.as_record(self.ety(self.ast.exprs.operand(e)));
+        class.is_some_and(|c| self.ast.is_anonymous_record(c))
+    }
+
+    /// Whether `d` is not a variable declared with `auto` or a name of a
+    /// structured binding.
+    fn is_declared_with_type(&self, d: DeclId) -> bool {
+        self.kind_of(d) != DeclKind::Binding
+            && self.ast.decls.var(d).is_none_or(|v| v.spec.placeholder() == VarPlaceholder::None)
+    }
+
+    /// Whether `d` is a variable or data member declared with a type that
+    /// [`Sema::is_plainly_written`].
+    fn is_plainly_declared(&self, d: DeclId) -> bool {
+        // A safeguard: `is_plainly_written` already refuses a deduced type.
+        let deduced =
+            self.ast.decls.var(d).is_some_and(|v| v.spec.placeholder() != VarPlaceholder::None)
+                || self.ast.decls.written_decl_type(d).is_some();
+        matches!(self.kind_of(d), DeclKind::Var | DeclKind::ParmVar | DeclKind::Field)
+            && !deduced
+            && self.ast.decls.get(d).ty().is_some_and(|t| self.is_plainly_written(t))
+    }
+
+    /// Whether `ty` is a class, or pointers and references to one, written
+    /// without `auto`, `decltype` or a template parameter.
+    fn is_plainly_written(&self, mut ty: QualType) -> bool {
+        loop {
+            ty = match self.ast.types.view(ty.ty()) {
+                TypeView::Record(_) | TypeView::InjectedClassName { .. } => return true,
+                TypeView::Pointer(t)
+                | TypeView::LValueRef(t)
+                | TypeView::RValueRef(t)
+                | TypeView::Paren(t)
+                | TypeView::Typedef { underlying: t, .. }
+                | TypeView::Using { underlying: t, .. }
+                | TypeView::Elaborated { named: t, .. }
+                | TypeView::ExtQual { base: t, .. } => t,
+                _ => return false,
+            };
+        }
+    }
+
+    /// Whether class `c` has, at any depth, a dependent base. A base that is
+    /// itself the current instantiation (`struct L : C` in `C`) counts for
+    /// clang 19; clang 22 looks at the bases it has.
+    fn has_unknown_base(&self, c: DeclId, depth: u32) -> bool {
+        if self.clang_compat < 22 {
+            return self.has_dependent_bases(c);
+        }
+        if depth > 64 {
+            return true;
+        }
+        let Some(def) = self.ast.definition(c) else { return false };
+        self.ast.decls.bases(def, &self.ast.lists).any(|b| {
+            match self.current_instantiation_record(b.ty) {
+                Some(r) if !self.is_dependent_type(b.ty) || self.encloses(r, def) => {
+                    self.has_unknown_base(r, depth + 1)
+                }
+                _ => self.is_dependent_type(b.ty),
+            }
+        })
     }
 
     /// Whether `c` is the pattern of a class template or of a class template

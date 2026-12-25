@@ -1279,10 +1279,21 @@ impl Sema<'_, '_> {
     /// without a specialization-row owner only needs the keyed count.
     /// A guide transform can record a miss before a specialization forms.
     pub(crate) fn note_written_spec_miss(&mut self, at: Loc, concrete: bool) {
+        self.note_written_spec_miss_of(at, concrete, false);
+    }
+
+    /// [`Self::note_written_spec_miss`] for the name at `at` of a dependent
+    /// reflection (`size` of `^^T::size`), which resolved: no row can say
+    /// to what.
+    pub(crate) fn note_reflected_name_miss(&mut self, at: Loc) {
+        self.note_written_spec_miss_of(at, true, true);
+    }
+
+    fn note_written_spec_miss_of(&mut self, at: Loc, concrete: bool, reflected: bool) {
         if !self.records_written_refs() || self.key_scopes.replaying_alias_root.is_some() {
             return;
         }
-        let key = concrete.then(|| self.note_key_scope_miss()).flatten();
+        let key = concrete.then(|| self.note_key_scope_miss_of(reflected)).flatten();
         if concrete && (key.is_none() || key == Some(SubstKind::Deduction)) {
             self.note_deduced_default_miss();
         }
@@ -1955,13 +1966,18 @@ impl Sema<'_, '_> {
             })
     }
 
+    /// The miss of a completed partial match, at the partial's template-id. A
+    /// name in a requirement of the match counts like one outside (WP-5613).
     fn partial_occurrence_miss(&self) -> Option<SpecMiss> {
         let (depth, pending) = self.key_scopes.partial_misses.last()?;
         if *depth == 0
             || *depth > self.inst.stack.len()
-            || !self.inst.stack.frames[*depth..]
-                .iter()
-                .all(|f| f.kind == FrameKind::PartialOrderingTtp)
+            || !self.inst.stack.frames[*depth..].iter().all(|f| {
+                matches!(
+                    f.kind,
+                    FrameKind::PartialOrderingTtp | FrameKind::RequirementInstantiation
+                )
+            })
             || self.in_written_resolution_trial()
         {
             return None;
@@ -2330,6 +2346,22 @@ impl Sema<'_, '_> {
         self.push_written_spec(w, keys, entity, found, None);
     }
 
+    /// The dependent friend function `pattern` of a class template
+    /// (`friend int N::f(S &);`) was instantiated as `inst`: where its
+    /// type deduced a function template specialization, its row, as for
+    /// a friend with a template argument list
+    /// ([`Self::note_written_spec_friend`]).
+    pub(crate) fn note_written_spec_deduced_friend(&mut self, pattern: DeclId, inst: DeclId) {
+        if Self::deduced_friend_rows().1
+            && let Some(errors) = self.written_spec_errors()
+            && self.ast.written_refs.pattern_entry(PatternNode::Decl(pattern)).is_some()
+            && matches!(self.ast.decls.friend_target(inst), FriendTarget::Decl(f)
+                if self.is_function_spec(f))
+        {
+            self.note_written_spec_friend(pattern, Some(inst), errors);
+        }
+    }
+
     /// Overload resolution chose `d` (found as `found`; `None`: it failed)
     /// for the rebuilt overload set `x` of an instantiation: its
     /// per-specialization entry (§18.9.4) and its key scope's row
@@ -2419,8 +2451,10 @@ impl Sema<'_, '_> {
             };
             let found = self.ast.written_refs.take_last_found(x, x);
             if let Some(i) = self.key_scope_unresolved_lookup(w, k, naming, found) {
-                let adl =
-                    facts.map(|f| self.ast.written_refs.intern_adl(AdlSet::from_assoc(&f.assoc)));
+                let adl = facts.map(|f| {
+                    let set = self.adl_set_of_facts(f);
+                    self.ast.written_refs.intern_adl(set)
+                });
                 let routes = if naming.is_none() {
                     if unqual_implicit_member && unqual_nonmember_syntax && name != DeclName::EMPTY
                     {
@@ -2466,6 +2500,16 @@ impl Sema<'_, '_> {
         let node = PatternNode::Expr(x);
         self.ast.written_refs.note_pattern_node(node, w);
         self.note_keyed_still_dependent(w, key.map(|p| p.1), node, node);
+    }
+
+    /// The main row of the call named `x` that the current instantiation
+    /// rebuilds, when its row is a main one ([`Self::note_written_spec_call`]).
+    pub(crate) fn written_current_instantiation_call(&self, x: ExprId) -> Option<WrittenRefId> {
+        let scope = self.key_scopes.current_instantiation_rebuild.as_ref()?;
+        if scope.depth != self.inst.stack.len() {
+            return None;
+        }
+        scope.calls.get(&x).copied()
     }
 
     /// The call whose rebuilt callee `x` stands for pattern entry `w` in
@@ -3232,6 +3276,11 @@ impl Sema<'_, '_> {
         let builtin = flags & SPEC_BUILTIN != 0;
         let (entity, found) = if builtin { (None, None) } else { (entity, found) };
         let found = found.filter(|&d| Some(d) != entity);
+        if keys.key.is_none()
+            && let Some(set) = &adl
+        {
+            self.note_skip_repeat_candidates(w, |_| set.clone());
+        }
         if keys.spec.is_none() && keys.key.is_none() {
             let concrete = entity.is_some() || builtin;
             if concrete && self.has_covered_written_row(w, entity, found, builtin) {

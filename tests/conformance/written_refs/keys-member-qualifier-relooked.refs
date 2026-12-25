@@ -115,7 +115,7 @@
 34:70-34:74  expr  'nope' -> (unresolved) key=deduce:through(int) -> decltype(sizeof(decltype(dv<type-parameter-0-0 *>()->A::size)) , type-parameter-0-0::nope) template<type-parameter-0-0><S>#signature/e1 naming=S@13:8 failed
 34:65-34:66  operator  ',' -> (dependent) in=through@34:25 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
 36:30-36:31  type  'S' -> S@13:8 in=static_assert@36:1 routes=ord(::->S@13:8)
-36:22-36:29  expr  'through' -> through<S>@35:25 found=through@35:25 in=static_assert@36:1 adl-ns= routes=ord(::->through@35:25)
+36:22-36:29  expr  'through' -> through<S>@35:25 found=through@35:25 in=static_assert@36:1 adl-ns= routes=ord(::->through@35:25) cand=ord(through@34:25,through@35:25)+adl()
 37:50-37:51  type  'T' -> T@37:17 in=HasSize@37:28
 37:45-37:49  template  'Size' -> Size@19:26 in=HasSize@37:28 routes=ord(::->Size@19:26)
 38:23-38:24  type  'S' -> S@13:8 in=static_assert@38:1 routes=ord(::->S@13:8)
@@ -141,6 +141,62 @@
 47:31-47:32  type  'S' -> S@13:8 in=static_assert@47:1 routes=ord(::->S@13:8)
 47:28-47:30  nns  'In' -> Outer<char>::In@43:43 q=47:15 in=static_assert@47:1
 47:35-47:36  expr  'v' -> Outer<char>::In<S>::v@45:45 q=47:28 in=static_assert@47:1
+51:37-51:38  type  'T' -> T@51:34 in=(anonymous)@51:40
+51:62-51:63  type  'T' -> T@51:34 in=(lambda)::operator()@51:25
+51:59-51:61  expr  'dv' -> (dependent) in=(lambda)::operator()@51:25 held def=1+adl
+51:59-51:61  expr  'dv' def=dv@10:22
+51:59-51:61  expr  'dv' -> dv<S *>@10:22 found=dv@10:22 spec=(lambda)::operator()@51:25 adl-ns= routes=ord(::->dv@10:22)
+51:59-51:61  expr  'dv' -> dv<S *>@10:22 found=dv@10:22 key=sat:lambda::(lambda #1)::operator()@51:25<S> adl-ns= routes=ord(::->dv@10:22)
+51:70-51:71  nns  'A' -> A@11:8 in=(lambda)::operator()@51:25
+51:70-51:71  nns  'A' -> S::A@13:25 spec=(lambda)::operator()@51:25
+51:70-51:71  nns  'A' -> S::A@13:25 key=sat:lambda::(lambda #1)::operator()@51:25<S>
+51:73-51:77  member  'size' -> (dependent) q=51:70 in=(lambda)::operator()@51:25
+51:73-51:77  member  'size' -> Z::size@12:17 spec=(lambda)::operator()@51:25
+51:73-51:77  member  'size' -> Z::size@12:17 key=sat:lambda::(lambda #1)::operator()@51:25<S>
+51:68-51:70  operator  '->' -> (dependent) in=(lambda)::operator()@51:25 search=operator->:per-instantiation(member)
+51:68-51:70  operator  '->' -> (builtin) spec=(lambda)::operator()@51:25 how=builtin routes=none
+51:68-51:70  operator  '->' -> (builtin) key=sat:lambda::(lambda #1)::operator()@51:25<S> how=builtin routes=none
+52:15-52:21  expr  'lambda' -> lambda@51:16 in=static_assert@52:1 routes=ord(::->lambda@51:16)
+52:34-52:35  type  'S' -> S@13:8 in=static_assert@52:1 routes=ord(::->S@13:8)
+52:21-52:22  operator  '(' -> (lambda)::operator()<S>@51:25 found=(lambda)::operator()@51:25 close=52:47 in=static_assert@52:1 how=member routes=none search=operator():member+conversions
+54:22-54:23  type  'T' -> T@54:19 in=(anonymous)@54:25
+54:47-54:48  type  'T' -> T@54:19 in=in_template()::(lambda)::operator()@54:10
+54:44-54:46  expr  'dv' -> (dependent) in=in_template()::(lambda)::operator()@54:10 held def=1+adl
+54:44-54:46  expr  'dv' def=dv@10:22
+54:44-54:46  expr  'dv' -> dv<S *>@10:22 found=dv@10:22 spec=in_template()::(lambda)::operator()@54:10 adl-ns= routes=ord(::->dv@10:22)
+54:44-54:46  expr  'dv' -> dv<S *>@10:22 found=dv@10:22 key=sat:in_template<int>() -> int template<type-parameter-0-0>::(lambda #1)::operator()@54:10<S> adl-ns= routes=ord(::->dv@10:22)
+54:55-54:56  nns  'A' -> A@11:8 in=in_template()::(lambda)::operator()@54:10
+54:55-54:56  nns  'A' -> S::A@13:25 spec=in_template()::(lambda)::operator()@54:10
+54:55-54:56  nns  'A' -> S::A@13:25 key=sat:in_template<int>() -> int template<type-parameter-0-0>::(lambda #1)::operator()@54:10<S>
+54:58-54:62  member  'size' -> (dependent) q=54:55 in=in_template()::(lambda)::operator()@54:10
+54:58-54:62  member  'size' -> Z::size@12:17 spec=in_template()::(lambda)::operator()@54:10
+54:58-54:62  member  'size' -> Z::size@12:17 key=sat:in_template<int>() -> int template<type-parameter-0-0>::(lambda #1)::operator()@54:10<S>
+54:53-54:55  operator  '->' -> (dependent) in=in_template()::(lambda)::operator()@54:10 search=operator->:per-instantiation(member)
+54:53-54:55  operator  '->' -> (builtin) spec=in_template()::(lambda)::operator()@54:10 how=builtin routes=none
+54:53-54:55  operator  '->' -> (builtin) key=sat:in_template<int>() -> int template<type-parameter-0-0>::(lambda #1)::operator()@54:10<S> how=builtin routes=none
+54:96-54:97  type  'S' -> S@13:8 in=in_template@53:32 routes=ord(::->S@13:8)
+54:83-54:84  operator  '(' -> (dependent) close=54:109 in=in_template@53:32 search=operator():per-instantiation(member,conversions)
+54:83-54:84  operator  '(' -> in_template()::(lambda)::operator()<S>@54:10 found=in_template()::(lambda)::operator()@54:10 spec=in_template<int>@53:32 how=member routes=none search=operator():member+conversions
+56:15-56:26  expr  'in_template' -> in_template<int>@53:32 found=in_template@53:32 in=static_assert@56:1 adl-ns= routes=ord(::->in_template@53:32)
+59:51-59:52  type  'T' -> T@59:17 in=twice@59:25
+59:48-59:50  expr  'dv' -> (dependent) in=twice@59:25 held def=1+adl
+59:48-59:50  expr  'dv' def=dv@10:22
+59:48-59:50  expr  'dv' -> dv<S *>@10:22 found=dv@10:22 spec=twice<S>@59:25 adl-ns= routes=ord(::->dv@10:22)
+59:59-59:60  nns  'A' -> A@11:8 in=twice@59:25
+59:59-59:60  nns  'A' -> S::A@13:25 spec=twice<S>@59:25
+59:62-59:66  member  'size' -> (dependent) q=59:59 in=twice@59:25
+59:62-59:66  member  'size' -> Z::size@12:17 spec=twice<S>@59:25
+59:57-59:59  operator  '->' -> (dependent) in=twice@59:25 search=operator->:per-instantiation(member)
+59:57-59:59  operator  '->' -> (builtin) spec=twice<S>@59:25 how=builtin routes=none
+60:51-60:52  type  'T' -> T@60:17 in=twice@60:25
+60:48-60:50  expr  'dv' -> (dependent) in=twice@60:25 held def=1+adl
+60:48-60:50  expr  'dv' def=dv@10:22
+60:59-60:60  nns  'A' -> A@11:8 in=twice@60:25
+60:62-60:66  member  'size' -> (dependent) q=60:59 in=twice@60:25
+60:57-60:59  operator  '->' -> (dependent) in=twice@60:25 search=operator->:per-instantiation(member)
+60:25-60:30  redecl  'twice' -> twice@59:25 in=twice@60:25
+61:28-61:29  type  'S' -> S@13:8 in=static_assert@61:1 routes=ord(::->S@13:8)
+61:22-61:27  expr  'twice' -> twice<S>@59:25 found=twice@60:25 in=static_assert@61:1 adl-ns= routes=ord(::->twice@60:25)
 keys  key=alias:Size@19:26<S> rows=4 unaccounted=0 cert=1
 keys  key=alias:Size@19:26<S> place=subst:deduce:through(int) -> decltype(sizeof(decltype(dv<type-parameter-0-0 *>()->A::size)) , type-parameter-0-0::nope) template<type-parameter-0-0><S>#signature/e1
 keys  key=alias:Size@19:26<S> place=subst:sat:HasSize@37:28<S>
@@ -153,7 +209,8 @@ keys  key=alias:Size@19:26<S> root[0]=decltype(dv<S *>()->size)
 keys  key=base-clause:Derived@30:27<S> rows=4 unaccounted=0 cert=1
 keys  key=base-clause:Derived@30:27<S> place=written:nns@31:15
 keys  key=base-clause:Derived@30:27<S> root[0]=Base<sizeof (dv<S *>()->size)>
-keys  key=deduce:through(int) -> decltype(sizeof(decltype(dv<type-parameter-0-0 *>()->A::size)) , type-parameter-0-0::nope) template<type-parameter-0-0><S>#signature/e1 rows=1 unaccounted=0 failed cert=1
+keys  key=deduce:through(int) -> decltype(sizeof(decltype(dv<type-parameter-0-0 *>()->A::size)) , type-parameter-0-0::nope) template<type-parameter-0-0><S>#signature/e1 rows=1 unaccounted=0 failed behind-failure=1 cert=1
+keys  key=deduce:through(int) -> decltype(sizeof(decltype(dv<type-parameter-0-0 *>()->A::size)) , type-parameter-0-0::nope) template<type-parameter-0-0><S>#signature/e1 skipped-at=34:65 reason=needs-failed-operand
 keys  key=deduce:through(int) -> decltype(sizeof(decltype(dv<type-parameter-0-0 *>()->A::size)) , type-parameter-0-0::nope) template<type-parameter-0-0><S>#signature/e1 fail=sema_no_member at=34:70
 keys  key=deduce:through(int) -> decltype(sizeof(decltype(dv<type-parameter-0-0 *>()->A::size)) , type-parameter-0-0::nope) template<type-parameter-0-0><S>#signature/e1 delegation=alias:Size@19:26<S>
 keys  key=deduce:through(int) -> decltype(sizeof(decltype(dv<type-parameter-0-0 *>()->A::size)) , type-parameter-0-0::nope) template<type-parameter-0-0><S>#signature/e1 place=written:expr@36:22
@@ -176,7 +233,10 @@ keys  key=partial:Partial@26:27<S, char> place=written:nns@27:15
 keys  key=partial:Partial@26:27<S, char> place=unplaced reason=unrecorded-selection
 keys  key=partial:Partial@26:27<S, char> root[0]=S
 keys  key=partial:Partial@26:27<S, char> root[1]=decltype(dv<S *>()->size)
-keys  key=partial:Partial@26:27<S, int> rows=4 unaccounted=0 failed cert=1
+keys  key=partial:Partial@26:27<S, int> rows=4 unaccounted=1 failed cert=0
+keys  key=partial:Partial@26:27<S, int> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:Partial@26:27<S, int> skipped-reason=unknown:1
+keys  key=partial:Partial@26:27<S, int> skipped-at=26:35 reason=unknown
 keys  key=partial:Partial@26:27<S, int> fail=mismatch
 keys  key=partial:Partial@26:27<S, int> place=written:nns@27:43
 keys  key=partial:Partial@26:27<S, int> place=unplaced reason=unrecorded-selection
@@ -207,6 +267,22 @@ keys  key=sat:Outer<char>::In@45:10@45:10<S> made=spec:44:48-44:50 operator '->'
 keys  key=sat:Outer<char>::In@45:10@45:10<S> made=spec:44:50-44:51 nns 'A' -> S::A@13:25 spec=Outer<char>::In@45:10
 keys  key=sat:Outer<char>::In@45:10@45:10<S> made=spec:44:53-44:57 member 'size' -> Z::size@12:17 spec=Outer<char>::In@45:10
 keys  key=sat:Outer<char>::In@45:10@45:10<S> root[0]=sizeof (dv<S *>()->size) == sizeof(char)
+keys  key=sat:in_template<int>() -> int template<type-parameter-0-0>::(lambda #1)::operator()@54:10<S> rows=4 unaccounted=? cert=0
+keys  key=sat:in_template<int>() -> int template<type-parameter-0-0>::(lambda #1)::operator()@54:10<S> skipped=? unrecorded=? text-only=0 through=0
+keys  key=sat:in_template<int>() -> int template<type-parameter-0-0>::(lambda #1)::operator()@54:10<S> place=spec:operator@54:83 in=in_template<int>@53:32
+keys  key=sat:in_template<int>() -> int template<type-parameter-0-0>::(lambda #1)::operator()@54:10<S> made=spec:54:44-54:46 expr 'dv' -> dv<S *>@10:22 found=dv@10:22 spec=in_template()::(lambda)::operator()@54:10 adl-ns= routes=ord(::->dv@10:22)
+keys  key=sat:in_template<int>() -> int template<type-parameter-0-0>::(lambda #1)::operator()@54:10<S> made=spec:54:53-54:55 operator '->' -> (builtin) spec=in_template()::(lambda)::operator()@54:10 how=builtin routes=none
+keys  key=sat:in_template<int>() -> int template<type-parameter-0-0>::(lambda #1)::operator()@54:10<S> made=spec:54:55-54:56 nns 'A' -> S::A@13:25 spec=in_template()::(lambda)::operator()@54:10
+keys  key=sat:in_template<int>() -> int template<type-parameter-0-0>::(lambda #1)::operator()@54:10<S> made=spec:54:58-54:62 member 'size' -> Z::size@12:17 spec=in_template()::(lambda)::operator()@54:10
+keys  key=sat:in_template<int>() -> int template<type-parameter-0-0>::(lambda #1)::operator()@54:10<S> root[0]=sizeof (dv<S *>()->size) == 1
+keys  key=sat:lambda::(lambda #1)::operator()@51:25<S> rows=4 unaccounted=1 cert=0
+keys  key=sat:lambda::(lambda #1)::operator()@51:25<S> place=written:operator@52:21
+keys  key=sat:lambda::(lambda #1)::operator()@51:25<S> made=spec:51:59-51:61 expr 'dv' -> dv<S *>@10:22 found=dv@10:22 spec=(lambda)::operator()@51:25 adl-ns= routes=ord(::->dv@10:22)
+keys  key=sat:lambda::(lambda #1)::operator()@51:25<S> made=spec:51:68-51:70 operator '->' -> (builtin) spec=(lambda)::operator()@51:25 how=builtin routes=none
+keys  key=sat:lambda::(lambda #1)::operator()@51:25<S> made=spec:51:70-51:71 nns 'A' -> S::A@13:25 spec=(lambda)::operator()@51:25
+keys  key=sat:lambda::(lambda #1)::operator()@51:25<S> made=spec:51:73-51:77 member 'size' -> Z::size@12:17 spec=(lambda)::operator()@51:25
+keys  key=sat:lambda::(lambda #1)::operator()@51:25<S> root[0]=sizeof (dv<S *>()->size) == 1
+keys  key=sat:lambda::(lambda #1)::operator()@51:25<S> unaccounted-misses=1
 token-less  15:64  builtin-conversion -> (builtin) in=Has@15:28 how=builtin
 token-less  16:67  builtin-conversion -> (builtin) in=HasNot@16:28 how=builtin
 token-less  20:34  builtin-conversion -> (builtin) in=static_assert@20:1 how=builtin
@@ -214,3 +290,8 @@ token-less  23:37  builtin-conversion -> (builtin) in=static_assert@23:1 how=bui
 token-less  30:42  builtin-conversion -> (builtin) in=Derived@30:27 spec=Derived<S>@30:27 how=builtin
 token-less  36:40  builtin-conversion -> (builtin) in=static_assert@36:1 how=builtin
 token-less  37:57  builtin-conversion -> (builtin) in=HasSize@37:28 how=builtin
+token-less  51:82  builtin-conversion -> (builtin) in=(lambda)::operator()@51:25 how=builtin
+token-less  52:39  builtin-conversion -> (builtin) in=static_assert@52:1 how=builtin
+token-less  54:67  builtin-conversion -> (builtin) in=in_template()::(lambda)::operator()@54:10 how=builtin
+token-less  54:101  builtin-conversion -> (builtin) in=in_template@53:32 how=builtin
+token-less  61:38  builtin-conversion -> (builtin) in=static_assert@61:1 how=builtin
