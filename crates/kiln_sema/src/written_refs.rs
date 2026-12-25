@@ -5592,6 +5592,7 @@ impl Sema<'_, '_> {
         let Some(hit) = found.decls.iter().map(|&d| self.unwrap_indirect_field(d)).find(|&d| {
             let f = self.ast.first(d);
             f == key
+                || (qual_ns.is_some() && self.ast.entity_key(f) == self.ast.entity_key(key))
                 || (p.in_class
                     && (Some(f) == class_key
                         || (names_template
@@ -6248,8 +6249,20 @@ impl Sema<'_, '_> {
         }
         let mut index = self.index_written_udirs(qualified.name, p);
         let mut paths = FxHashMap::default();
-        let mut routes = Vec::with_capacity(qualified.raws.len());
-        for &raw in &qualified.raws {
+        let key = self.ast.written_refs.get(id).entity.map(|e| self.qualified_route_key(e));
+        // A declarator that redeclares a hidden friend reaches the entity by
+        // redeclaration matching alone: one route to the declaration the
+        // namespace's table holds. Other hidden friends of the name are not
+        // candidates, and neither is any when the declarator matches none
+        // (spec/ast.md §18.16.4, WP-6391).
+        let raws: Vec<DeclId> = qualified
+            .raws
+            .iter()
+            .chain(qualified.hidden.iter().filter(|&&h| Some(self.qualified_route_key(h)) == key))
+            .copied()
+            .collect();
+        let mut routes = Vec::with_capacity(raws.len());
+        for &raw in &raws {
             let n = if p.udirs.is_empty() {
                 ns
             } else if let Some(hit) = index.by_decl.get(&raw) {
@@ -6284,9 +6297,8 @@ impl Sema<'_, '_> {
             routes.push(Route { found, kind: RouteKind::Qualified { ns, path } });
         }
         let complete = qualified.complete
-            && routes.len() == qualified.raws.len()
-            && self.ast.written_refs.get(id).entity.is_none_or(|e| {
-                let key = self.qualified_route_key(e);
+            && routes.len() == raws.len()
+            && key.is_none_or(|key| {
                 routes.iter().any(|rt| self.qualified_route_key(rt.found) == key)
             });
         if !complete {
@@ -6307,12 +6319,15 @@ impl Sema<'_, '_> {
 
     /// Type, function, and variable specializations use their template
     /// as the lookup key. A declaration can also record the pattern of a
-    /// template that the namespace table held.
+    /// template that the namespace table held. An entity that a friend of a
+    /// class template's pattern declared first is recorded as that friend,
+    /// so its declarations compare by [`Ast::entity_key`] (WP-6391).
     fn qualified_route_key(&self, d: DeclId) -> DeclId {
         let d = self.unwrap_indirect_field(self.ast.strip_shadow(d));
-        self.ast
-            .described_template(d)
-            .map_or_else(|| self.winner_lookup_key(d), |t| self.ast.first(t))
+        self.ast.described_template(d).map_or_else(
+            || self.ast.entity_key(self.winner_lookup_key(d)),
+            |t| self.ast.entity_key(t),
+        )
     }
 
     /// A qualified specialization's candidate set is the definition's

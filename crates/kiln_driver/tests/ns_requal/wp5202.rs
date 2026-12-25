@@ -1389,3 +1389,82 @@ int main() { return legacy::v + legacy::in::w + legacy::in::C::s + legacy::f(1);
         });
     }
 }
+
+/// WP-6391 ([namespace.memdef]/3, [class.friend]/11): a declarator that
+/// redeclares a hidden friend, or a function a friend of a class template
+/// declares first, and a friend declaration that names one have a complete
+/// route set with the function selected, and the queries still refuse them:
+/// lookup after the edit does not see a hidden friend. With a declaration
+/// before the friend both are admitted.
+#[test]
+fn qualified_redeclarations_of_hidden_friends_stay_refused() {
+    const REST: &str = "\
+int legacy::f() { return 1; }
+struct Host { friend int legacy::g(); };
+";
+    let cases = [
+        ("class Box { friend int f(); friend int g(); };", "int stays();", false),
+        (
+            "template <class T> class Box { friend int f(); friend int g(); };\n  \
+             template class Box<int>;",
+            "int stays();",
+            false,
+        ),
+        (
+            "template <class T> class Box { friend int f(); friend int g(); };\n  \
+             int f(); int g();",
+            "int stays();",
+            false,
+        ),
+        (
+            "template <class T> class Box { friend int f(); friend int g(); };",
+            "int f(); int g();",
+            false,
+        ),
+        (
+            "int f(); int g();\n  class Box { friend int f(); friend int g(); };",
+            "int stays();",
+            true,
+        ),
+    ];
+    for (moved, stays, admitted) in cases {
+        let src = format!("namespace legacy {{\n  {moved}\n  // CUT\n  {stays}\n}}\n{REST}");
+        for compat in [19, 22] {
+            let scratch = Scratch::new();
+            let path = scratch.write("test.cpp", &src);
+            parse_at_compat(&path, &src, compat, |fe, _, _| {
+                let refs = &fe.ast.written_refs;
+                let session = split_at_cut(fe, &src, "// CUT");
+                let acme = fe.ast.symbols().intern("acme");
+                for (text, role) in [
+                    ("int legacy::f()", RefRole::Redecl),
+                    ("friend int legacy::g()", RefRole::Elaborated),
+                ] {
+                    let label = format!("c{compat} {text}\n{src}");
+                    let id = row(fe, src.find(text).unwrap() + text.len() - 3, role);
+                    assert!(refs.routes_complete(id), "{label}");
+                    let [route] = refs.routes(id) else { panic!("{label}") };
+                    assert!(refs.route_selected(id, route), "{label}");
+                    let split = respell_admissible(&session, id, 1, NsRef::New(0), false);
+                    let projected = respell_admissible_projected(&session, id, 1, false);
+                    if admitted {
+                        assert_eq!(split, Ok(vec![acme]), "{label}");
+                        assert_eq!(projected, Ok(vec![acme]), "{label}");
+                    } else {
+                        assert_eq!(split, Err(RequalReason::QualifierUnstable), "{label}");
+                        assert!(projected.is_err(), "{label}");
+                    }
+                    for (replaced, target) in
+                        [(0, NsRef::Real(fe.ast.tu)), (1, NsRef::Real(fe.ast.tu))]
+                    {
+                        assert_eq!(
+                            respell_admissible(&session, id, replaced, target, false),
+                            Err(RequalReason::QualifierUnstable),
+                            "{label}"
+                        );
+                    }
+                }
+            });
+        }
+    }
+}
