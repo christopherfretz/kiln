@@ -302,7 +302,15 @@ impl Sema<'_, '_> {
             };
             return (DeleteReason::Yes, notes);
         }
-        if k != K::DefaultCtor && k != K::Dtor && bits.contains(DefinitionBits::ANONYMOUS) {
+        // The copy and move members of an anonymous union are never called;
+        // `walk_subobjects` of the enclosing class visits the variant
+        // members instead. Those of an anonymous struct are called by the
+        // enclosing class's, and are deleted as its members require.
+        if k != K::DefaultCtor
+            && k != K::Dtor
+            && bits.contains(DefinitionBits::ANONYMOUS)
+            && self.is_union(class)
+        {
             return (DeleteReason::No, Vec::new());
         }
         let mut notes = Vec::new();
@@ -806,7 +814,12 @@ impl Sema<'_, '_> {
                     .arg(w.head())
                     .arg(self.decl_arg(class))
                     .arg(if kind == 4 { 2u8 } else { 1u8 })
-                    .arg(self.decl_arg(f)),
+                    // An anonymous struct is named by its type, as clang does.
+                    .arg(if self.is_anonymous_member(f) {
+                        self.ty_arg(self.ast.decls.get(f).ty().unwrap_or(QualType::ERROR))
+                    } else {
+                        self.decl_arg(f)
+                    }),
                 Subobject::Base(b) => self
                     .diag(DiagId::note_deleted_subobject, b.loc)
                     .arg(w.head())

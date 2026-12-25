@@ -1330,6 +1330,17 @@ default constructor is implicitly deleted` [-Wdefaulted-function-deleted] +
 note `replace 'default' with 'delete'` (or an error when the declared type
 differs, [dcl.fct.def.default]/2).
 
+**Anonymous structs and unions (WP-6272).** The implicit copy and move members
+of an anonymous STRUCT are deleted as its members require, like those of a
+named one, and through them those of the enclosing class: a class with
+`struct { NoCopy n; };` is not copy constructible, one with `struct { const
+int c; };` or `struct { int &r; };` is not assignable. clang 22 and g++ do the
+same; clang 19 answers yes for the traits of all three and refuses the copy
+itself. Those of an anonymous UNION are never deleted, because nothing calls
+them: `walk_subobjects` of the enclosing class visits the variant members at
+any depth. A `const` variant member of non-class type is not among the reasons
+there, as in clang (g++ and [class.copy.assign]/7.2 delete the operator).
+
 **Trivial unions (P3074R7, C++26; WP-743; `trivial_unions()`).** From
 `-std=c++26`, the rules change for a union's default constructor and
 destructor, named or anonymous. They change in two ways, with one exception.
@@ -1811,9 +1822,9 @@ Tests: `class.prop/trivial-eligible-special-members.cpp`,
   or move member: a class is not trivially copyable for them if it, or the
   class of a base or member at any depth (`holds_user_copy`), has one that is
   not deleted. A deleted member and one that finds nothing to call do not
-  count. (g++ also counts a user-provided member that loses to a more
-  constrained deleted one, `holds_user_copy` does not; clang and the wording
-  say yes there.) So:
+  count. A user-provided member counts also where a deleted member of the
+  same signature with stronger constraints displaces it, and not where a
+  defaulted one does. So:
   - clang no, g++ yes: trivially copyable if [class.prop]/1 says so. Examples
     of yes: `struct C { const E e; };` with a trivially copyable `E` (no
     function to call for the implicit move assignment), a deleted `T(const T
@@ -1826,6 +1837,14 @@ Tests: `class.prop/trivial-eligible-special-members.cpp`,
     move member; clang alone accepts a `__builtin_bit_cast` of it. Of yes: the
     same `T` around an `X` that has a trivial copy constructor beside its
     user-provided move constructor.
+
+  Anonymous members need two rules more. An implicit copy or move member of a
+  union that is not trivial is deleted ([class.union.general]/4), so for the
+  wording it is not eligible, also in an anonymous union, for which
+  `should_delete` says no (§4.2). And clang takes the members of an anonymous
+  member for members of the enclosing class (rule 3 above goes through them,
+  `selected_all_trivial`), so a deleted copy or move member of the anonymous
+  class itself hides none of them.
 
   Where they agree against the wording, kiln follows them: a `const std::pair`
   member (no; `std::pair` has a user-provided assignment operator), a class of
@@ -1889,7 +1908,9 @@ decides and clang says no), `class.prop/trivially-copyable-const-capture-cxx*.cp
 `class.prop/trivially-copyable-const-member-function-run.cpp`,
 `class.prop/trivially-copyable-matrix*.cpp`,
 `class.prop/no-eligible-copy-not-trivially-copyable.cpp`,
-`tests/codegen/abi_matrix_trivially_copyable.cpp`, and
+`tests/codegen/abi_matrix_trivially_copyable.cpp`,
+`class.prop/trivially-copyable-anonymous-members.cpp`,
+`class.prop/trivially-copyable-displaced-move.cpp`, and
 `crates/kiln_driver/tests/trivially_copyable_objects.rs`, which links
 objects of two compilers and of two language standards.
 

@@ -162,7 +162,13 @@ impl Sema<'_, '_> {
         }
         // g++ says yes if there is no user-provided member. If that is
         // clang's answer too, it stands.
-        if self.holds_user_copy(d) != clang {
+        let mut unsure = Vec::new();
+        let user = self.holds_user_copy(d, &mut unsure)
+            || unsure.into_iter().any(|m| {
+                let loc = self.ast.decls.get(m).loc();
+                self.check_function_constraints(m, loc).is_none_or(|s| self.sat_ok(s))
+            });
+        if user != clang {
             return clang;
         }
         self.copyable_by_wording(d)
@@ -171,25 +177,48 @@ impl Sema<'_, '_> {
     /// Whether class `d`, or the class of a base or member at any depth, has
     /// a user-provided copy or move member that is not deleted and that the
     /// constraints do not rule out, a virtual function or a virtual base.
-    fn holds_user_copy(&self, d: DeclId) -> bool {
+    /// For g++ a deleted member that is more constrained does not rule it
+    /// out. `unsure` gets those of them for which the answer depends on
+    /// their own constraints.
+    fn holds_user_copy(&self, d: DeclId, unsure: &mut Vec<DeclId>) -> bool {
         let bits = self.defn_bits(d);
         if bits.contains(DefinitionBits::POLYMORPHIC)
             || bits.contains(DefinitionBits::HAS_VIRTUAL_BASES)
         {
             return true;
         }
-        let holds = |c: DeclId| self.holds_user_copy(self.class_def(c));
-        self.ast.own_members(d).any(|m| {
-            self.special_kind_of(m).is_some_and(|k| COPY_KINDS.contains(&k))
-                && self.fn_spec(m).defaulted() == Defaulted::No
-                && self.is_eligible_special(m)
-        }) || self.ast.decls.bases(d, &self.ast.lists).filter_map(|b| self.base_class(b)).any(holds)
-            || self
-                .special_fields_iter(d)
-                .filter_map(|f| self.ast.decls.get(f).ty())
-                .filter(|&t| !self.ast.types.is_reference(t))
-                .filter_map(|t| self.element_class(t))
-                .any(holds)
+        for m in self.ast.own_members(d) {
+            let Some(k) = self.special_kind_of(m).filter(|k| COPY_KINDS.contains(k)) else {
+                continue;
+            };
+            let spec = self.fn_spec(m);
+            if spec.defaulted() != Defaulted::No || self.is_deleted_fn(m) {
+                continue;
+            }
+            if !spec.not_selected() {
+                return true;
+            }
+            let (mut deleted, mut eligible) = (false, false);
+            for o in self.ast.own_members(d) {
+                if o != m && self.special_kind_of(o) == Some(k) && self.same_special_kind(m, o, k) {
+                    eligible |= self.is_eligible_special(o);
+                    deleted |= self.is_deleted_fn(o) && !self.fn_spec(o).not_selected();
+                }
+            }
+            if deleted && !eligible {
+                if self.ast.templates.trailing_requires.get(m).is_none() {
+                    return true;
+                }
+                unsure.push(m);
+            }
+        }
+        let bases = self.ast.decls.bases(d, &self.ast.lists).filter_map(|b| self.base_class(b));
+        let fields = self
+            .special_fields_iter(d)
+            .filter_map(|f| self.ast.decls.get(f).ty())
+            .filter(|&t| !self.ast.types.is_reference(t))
+            .filter_map(|t| self.element_class(t));
+        bases.chain(fields).any(|c| self.holds_user_copy(self.class_def(c), unsure))
     }
 
     /// [class.prop]/1 for finishing class `d` without virtual functions and
@@ -214,9 +243,16 @@ impl Sema<'_, '_> {
             .filter_map(|m| Some((m, self.special_kind_of(m)?)))
             .filter(|&(m, k)| COPY_KINDS.contains(&k) && self.is_eligible_special(m))
             .collect();
+        // An implicit copy or move member of a union is trivial or deleted
+        // ([class.union.general]/4); `should_delete` says no for one of an
+        // anonymous union, which nothing calls.
+        let union = self.is_union(d);
         let mut any = false;
         for (m, k) in own {
-            if self.fn_spec(m).defaulted() == Defaulted::Explicit && self.should_delete(m, k) {
+            let spec = self.fn_spec(m);
+            if spec.defaulted() == Defaulted::Explicit && self.should_delete(m, k)
+                || union && !spec.is_trivial() && !self.is_user_declared(m)
+            {
                 continue;
             }
             if !self.fn_spec(m).is_trivial() {
@@ -227,10 +263,11 @@ impl Sema<'_, '_> {
         // The implicit members not declared yet.
         for k in COPY_KINDS {
             if self.needs_implicit(d, k) && !self.known_deleted(d, k) {
-                if !self.has_trivial(d, k) {
+                if self.has_trivial(d, k) {
+                    any = true;
+                } else if !union {
                     return false;
                 }
-                any = true;
             }
         }
         any

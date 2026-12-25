@@ -1483,7 +1483,7 @@ impl Sema<'_, '_> {
     /// overload resolution, is trivial ([class.copy.ctor]/11,
     /// [class.copy.assign]/9; clang `SpecialMemberIsTrivial`): no virtual
     /// functions or bases, and [`Sema::subobject_call_trivial`] for each
-    /// direct base and class-type field.
+    /// direct base and class-type field, those of anonymous members included.
     fn selected_all_trivial(&mut self, d: DeclId, k: SpecialKind, const_arg: bool) -> bool {
         let bits = self.defn_bits(d);
         if bits.contains(DefinitionBits::POLYMORPHIC)
@@ -1500,13 +1500,21 @@ impl Sema<'_, '_> {
             .filter_map(|b| self.base_class(b))
             .map(|c| (c, Quals::NONE, arg, Quals::NONE, None))
             .collect();
-        for f in self.special_fields(d) {
+        // The members of an anonymous struct or union count as members of `d`,
+        // whether its own copy and move members are deleted or not.
+        let mut fields = self.special_fields(d);
+        fields.reverse();
+        while let Some(f) = fields.pop() {
             let Some(t) = self.ast.decls.get(f).ty() else { continue };
             if self.ast.types.is_reference(t) {
                 continue;
             }
             let elem = self.base_element(t);
             let Some(c) = self.element_class(elem) else { continue };
+            if self.is_anonymous_member(f) {
+                fields.extend(self.special_fields(self.class_def(c)).into_iter().rev());
+                continue;
+            }
             let q = self.ast.types.effective_quals(elem) & Quals::CV;
             let rhs = if const_arg && !self.field_is_mutable(f) { q | Quals::CONST } else { q };
             subs.push((c, q, rhs, if k.is_assign() { q } else { Quals::NONE }, Some(f)));

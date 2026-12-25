@@ -148,7 +148,7 @@ impl Sema<'_, '_> {
     /// `k`: any two (non-template) default constructors; copy/move
     /// members with the same first non-object parameter type and the same
     /// object parameter (cv-, ref-qualifiers, explicit object type).
-    fn same_special_kind(&self, a: DeclId, b: DeclId, k: SpecialKind) -> bool {
+    pub(super) fn same_special_kind(&self, a: DeclId, b: DeclId, k: SpecialKind) -> bool {
         if k == SpecialKind::DefaultCtor {
             return true;
         }
