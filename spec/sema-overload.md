@@ -1457,7 +1457,8 @@ entity so does a class member lookup when the template is defined. A call
 of a namespace-scope function that is not dependent is bound when the
 template is defined and sees what a lookup outside a template sees at that
 point. Open: member calls in templates do not see a default argument that
-a redeclaration adds after the using-declaration (WP-6484, WP-6341), nor
+a redeclaration adds after the using-declaration, nor uses of a static data
+member an array bound (WP-6484, WP-6341), nor
 do calls with a dependent argument whose argument-dependent lookup finds
 the function through one (WP-6341); a member call without a
 using-declaration in a template sees a redeclaration written after the
