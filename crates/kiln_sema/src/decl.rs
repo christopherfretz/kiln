@@ -14936,8 +14936,10 @@ impl Sema<'_, '_> {
             .with(DefinitionBits::STRUCTURAL);
         if self.ast.decls.record(r).is_some_and(|x| x.lambda.is_some()) {
             // [expr.prim.lambda.closure]/2: a closure type is not an
-            // aggregate.
-            bits = bits.without(DefinitionBits::AGGREGATE);
+            // aggregate. The rules that read the bits of a class being
+            // finished, such as the deleted copy assignment operator of a
+            // closure with a capture (/13), see that it is a closure type.
+            bits = bits.without(DefinitionBits::AGGREGATE).with(DefinitionBits::LAMBDA);
             let captures = self
                 .ast
                 .decls

@@ -42,6 +42,7 @@ mod decl_used;
 mod definition_candidates;
 mod instantiation_points;
 mod namespace_introductions;
+mod nothrow_trait;
 mod partial_arg_ranges;
 mod pseudo_dtor_links;
 #[path = "../tests/toolchain/mod.rs"]

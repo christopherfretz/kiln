@@ -566,6 +566,7 @@ fn excluded(args: &Args) -> Args {
         // Inputs, outputs, the action and its reports.
         inputs: d.inputs,
         output: d.output,
+        input_files: d.input_files,
         action: d.action,
         compile: d.compile,
         precompile: d.precompile,
@@ -576,6 +577,8 @@ fn excluded(args: &Args) -> Args {
         // installation (the search path) are compared.
         argv0: d.argv0,
         launcher: d.launcher,
+        gcc_ignored_options: d.gcc_ignored_options,
+        gcc_ignored_words: d.gcc_ignored_words,
         program: d.program,
         version: d.version,
         verbose: d.verbose,
@@ -2153,6 +2156,18 @@ pub(crate) fn single_pass_blocker(
         (args.verify.is_some(), "-verify"),
         (crate::time_trace::settings(args).ok().flatten().is_some(), "a time trace"),
         (args.memory_report, "-fkiln-memory-report"),
+        (args.bmi_image_census || args.bmi_image_census_all, "-fkiln-bmi-image-census"),
+        (args.constexpr.report.is_some(), "-fconstexpr-report"),
+        (args.constexpr.profiling(), "constexpr profiling"),
+        (args.deps.missing_generated, "-MG"),
+    ];
+    blockers.iter().find(|b| b.0).map(|b| b.1).or_else(|| dump_option(args))
+}
+
+/// The first option of `args` whose text a `-fsyntax-only` job writes to
+/// the output.
+pub(crate) fn dump_option(args: &Args) -> Option<&'static str> {
+    let dumps = [
         (args.dump_ast.is_some(), "-fdump-ast"),
         (args.dump_record_layouts, "-fdump-record-layouts"),
         (args.dump_vtable_layouts, "-fdump-vtable-layouts"),
@@ -2171,12 +2186,8 @@ pub(crate) fn single_pass_blocker(
         (args.dump_friend_bindings, "-fkiln-dump-friend-bindings"),
         (args.dump_pp_record, "-fkiln-dump-pp-record"),
         (args.cfg_stats, "-fkiln-cfg-stats"),
-        (args.bmi_image_census || args.bmi_image_census_all, "-fkiln-bmi-image-census"),
-        (args.constexpr.report.is_some(), "-fconstexpr-report"),
-        (args.constexpr.profiling(), "constexpr profiling"),
-        (args.deps.missing_generated, "-MG"),
     ];
-    blockers.iter().find(|b| b.0).map(|b| b.1)
+    dumps.iter().find(|d| d.0).map(|d| d.1)
 }
 
 /// The header pass's result, from a single pass that ended without an

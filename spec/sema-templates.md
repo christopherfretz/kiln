@@ -10060,6 +10060,67 @@ used in type trait expression". Each "complete" check calls
   returns `{ok, trivial, nothrow}`.
 - `conv_check(F, T)` is the same for an implicit conversion of
   `declval<F>()` to `T`.
+- `nothrow` counts the destructor of the object the operation creates
+  ([except.spec]/6.2), an array's elements' and a conversion's result's
+  too (WP-5832; whether [meta.unary.prop] should is LWG 2116).
+
+**A trait in a template definition** (WP-5832). A trait none of whose
+operands is dependent is evaluated where the template is defined, as if
+outside one: the exception specification of an implicit member the
+operation calls is needed ([except.spec]/13) and computed there. That
+computation can instantiate a *noexcept-specifier* or a default member
+initializer that is ill-formed. It is no part of the trait's immediate
+context, so the program is ill-formed, but no diagnostic is required
+while the template has no instantiation ([temp.res.general]/6). kiln
+holds the error (`kiln_sema::trait_hold`): it does not print there, and
+the trait becomes value-dependent without a value, so each instantiation
+evaluates it again and diagnoses the error. clang diagnoses it at the
+definition; g++ as kiln.
+- No stored value, specification or definition may rest on the failure
+  (what a definition had *used* can: the limit below). Each step of the
+  computation in which the error was met (an instantiated
+  *noexcept-specifier* or default member initializer, valid or not, an
+  implicit specification, the definition of an implicit special member, an
+  inheriting constructor or a defaulted comparison) is put back when that
+  step ends, with the numbers of its closure types, and the rest of the
+  computation is not run. The next use computes it again, so a value and a
+  mangled name do not depend on whether a template held the trait (tests
+  `temp.res.general/nothrow-trait-put-back-run.cpp`, `…-names-run.cpp`,
+  `nothrow-trait-definition-put-back-run.cpp`,
+  `nothrow-trait-put-back-assignment-run.cpp`).
+- An error of the operation itself is never held: an operand that must be
+  complete, or the *noexcept-specifier* of a function the operation names
+  (`__is_nothrow_constructible(Y<int>)` with `Y`'s own ill-formed one).
+- Limit, to be corrected by WP-6458: a definition that is put back leaves
+  its uses behind. A member function with a body that it called stays
+  queued, and the vtable that an implicit or defaulted virtual destructor
+  uses stays in use. Both are instantiated at the end of the translation
+  unit, outside the hold, so the error prints there when the type is still
+  incomplete, though the template has no instantiation (g++ accepts, clang
+  diagnoses at the definition). An inheriting constructor that nothing uses
+  later stays marked as used, a false `-Wundefined-inline` (or
+  `-Wundefined-internal`). Warnings are held only after the error, so
+  `-Wdeprecated-copy` for an implicit copy assignment operator can print in
+  the definition that is put back and again in the next one. Tests
+  `temp.res.general/nothrow-trait-put-back-uses-errors.cpp`,
+  `…-uses-warnings.cpp`.
+- Limit: only a *noexcept-specifier*, a default member initializer and the
+  definition of an implicit member can be put back. An error with anything
+  else substituted or instantiated in between prints at the template's
+  definition, as in clang, where g++ accepts the program: a class
+  template's member, a variable template, a concept, a function's
+  signature, default argument or body (that of a user-written `constexpr`
+  constructor an initializer calls, too), a *lambda-expression* in the
+  initializer or specifier, a trait the initializer or specifier asks
+  itself, a *requires-expression* there (docs/status/deviations.md; tests
+  `temp.res.general/nothrow-trait-deeper-error.cpp`, `…-kinds.cpp`,
+  `…-nested.cpp`).
+- The computation happens at the definition: a specialization it
+  instantiates can no longer be explicitly specialized after the template
+  ([temp.expl.spec]/7), and an argument of a partial specialization whose
+  error would be held is diagnosed there, for it may not wait for an
+  instantiation (test `temp.res.general/nothrow-trait-definition-context.cpp`).
+- The queries of `<meta>` do not hold: g++ diagnoses there too.
 
 ### 9.1 Type predicates (`TypeTraitExpr`, `bool` prvalue, unevaluated operands)
 
@@ -10111,7 +10172,7 @@ assignment rules' compatibility. It is an integer constant expression.
 | `__is_trivially_equality_comparable(T)` | clang 19 (WP-166): not an enum or array; for a class, `const T& == const T&` (built under a SFINAE frame from the TU) selects a defaulted `operator==` whose parameters are `const T&` (or `T` when trivially copyable), recursively for every base and field (reference or enum fields fail; a union fails); then unique object representations without the trivially-copyable requirement | `cls` + `abi` + lookup |
 | `__is_trivially_relocatable(T)` | clang 19 (WP-166): a class that can be passed in registers (`canPassInRegisters`, as `__can_pass_in_regs`), or any other complete object type; references, functions and `void` are false. At `-fclang-compat=22` it also warns `sema_deprecated_builtin` (`-Wdeprecated-builtins`) naming `__builtin_is_cpp_trivially_relocatable`, as clang 22 (WP-355), where written and again per instantiation that rebuilds it; at 19 it does not (tests `ext.traits/is-trivially-relocatable-deprecated.cpp`, `-19.cpp`; WP-486) | `cls` |
 | `__is_base_of(B,D)` | both are classes (not unions), `D` is complete when the two differ, and `B` is `D` or a base of `D` (cv ignored) | `cls.bases` (S3C) |
-| `__is_convertible(F,T)` / `__is_nothrow_convertible(F,T)` | `conv_check(F,T).ok` (and `.nothrow`). WP-131 landed them (and `__is_convertible_to`): `To` void is true only for `From` void; `To` function or array, or `From` void, is false; otherwise the copy-initialization of a `To` from an opaque `declval<From>()` operand under a SFINAE frame, access from the TU; nothrow is `!can_throw` of the result | `conv_check` |
+| `__is_convertible(F,T)` / `__is_nothrow_convertible(F,T)` | `conv_check(F,T).ok` (and `.nothrow`). WP-131 landed them (and `__is_convertible_to`): `To` void is true only for `From` void; `To` function or array, or `From` void, is false; otherwise the copy-initialization of a `To` from an opaque `declval<From>()` operand under a SFINAE frame, access from the TU, its class result bound to a temporary (the destructor must be usable, WP-5832); nothrow is `!can_throw` of the result | `conv_check` |
 | `__is_constructible(T,A…)` / `__is_trivially_constructible` / `__is_nothrow_constructible` | `init_check(T, A…, Direct)`: `.ok`, `.ok && .trivial`, `.ok && .nothrow`. A reference `T` takes exactly one argument; it still counts as constructible when the reference binds to a temporary created by an implicit conversion (clang 19; only `__reference_constructs_from_temporary` excludes that). WP-131 landed `__is_constructible` and `__is_nothrow_constructible`: a temporary's direct-initialization (value-initialization for no arguments) built on opaque `declval` operands under a SFINAE frame, access from the TU; nothrow is `!can_throw` of the result | `init_check` |
 | `__is_assignable(T,U)` / `__is_trivially_assignable` / `__is_nothrow_assignable` | `declval<T>() = declval<U>()` is well-formed (unevaluated), and is trivial / cannot throw. `__is_nothrow_assignable` landed in WP-131 (`!can_throw` of the WP-130 assignment) | `init_check(Assign)` |
 | `__is_destructible(T)` / `__is_nothrow_destructible(T)` / `__is_trivially_destructible(T)` | [meta.unary.prop] (`void`, functions and arrays of unknown bound are false); the destructor's uninstantiated noexcept-specifier is instantiated first ([temp.inst]/14, WP-335) | `cls.dtor` |

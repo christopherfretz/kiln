@@ -23766,7 +23766,26 @@ no key when it names nothing.
   mismatch count, per-frame `spec-misses` count (`instantiation`, `unknown`),
   or per-template `spec-misses` count rises above the committed
   baseline in any suite, naming the regressing frame or template
-  (WP-4630 / WP-4787 / WP-4788).
+  (WP-4630 / WP-4787 / WP-4788). A number of files that differs from the
+  baseline's `files=` is printed and is no failure. A file that does not
+  compile, or whose compile crashes, is killed or runs into the timeout, or
+  that prints no complete census, fails the census with or without `--check`.
+  A census is complete when its last `census-` line is the whole
+  `census-naming-audit-misses` line; the compiler writes the number of
+  shadow-repeat mismatches before it.
+  Every suite still runs, and each such file is named with how it ended and
+  the first line of stderr (all of it for a header unit and for a verifier
+  failure). The compiler starts in the repository root. The conformance suite
+  reads a test's `//@` lines with the test runner's parser and replaces the
+  same placeholders. It compiles the C++ tests with `expect: compile-ok` that
+  need no second file, PCH or module, have no `verify`, `requires:` or
+  `min-oracle:` line, no module, PCH, `-verify` or `-x` flag in `args:`, and
+  are not skipped or xfailed for kiln. A test that names `%{gcc_toolchain}` or
+  `%{libcxx_modules}` is left out where there is no GCC or no libc++ module
+  sources. The suite prints the number of tests it leaves out, by reason, C
+  tests and header tests included, also when a file fails; the files without
+  a census are a number of their own in that line. A test whose `//@` lines
+  are malformed is named and fails the census (WP-6312).
 
 A limit: an `Args` slot holds an expression argument as substituted,
 before the conversion to the primary template's parameter type that the
@@ -26165,7 +26184,8 @@ identity and an implicit module's cache key. The hidden two-pass check
 runs with
 `-fkiln-discard-trials-log=<path>` (the first pass writes the identity
 of every trial, `D|` when it was discarded and `V|` when it was viable,
-sorted) and `-fkiln-discard-trials-skip=<path>` (the second pass reads
+sorted; nothing without `-fkiln-written-ref-keys`) and
+`-fkiln-discard-trials-skip=<path>` (the second pass reads
 the log and skips every trial that was discarded and never viable,
 leaving a non-viable placeholder candidate in its set); a key marked by
 the first pass must be absent from the second (`cargo xtask

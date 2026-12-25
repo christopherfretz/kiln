@@ -46,7 +46,8 @@ KILNPCH 2 ... end <checksum>\n        the record (UTF-8 text)
 
 The record is UTF-8 text, one field per line. Values are tab-separated,
 with `\\`, `\t`, `\n` and `\r` escaped. It is written atomically (a
-temporary file, then a rename). Lines, in order:
+temporary file, then a rename; spec/modules.md §11.3 "Written
+atomically" has the paths that are not regular files). Lines, in order:
 
 ```
 KILNPCH 2                               magic and format version
@@ -776,6 +777,7 @@ change the state at the end of the prefix:
 |---|---|
 | the inputs, `-o`, `-c`, `-S`, `-emit-llvm`, `-fsyntax-only`, `-E`, `--precompile`, `-fmodule-output` | the main file's compile and where it goes; the prefix is the same |
 | the program as written (`argv[0]`) and a compiler launcher in front of it (`ccache g++ ...`) | what the program decides is compared by effect: the driver mode in `options`, the language, the Clang level of a versioned name in the predefined macros and `options`, and its GCC installation in the include search path (WP-5681) |
+| the options of GCC's that a GCC driver's command had and kiln ignored (spec/driver.md "Options of a GCC driver's command", WP-6144) | kiln does nothing with them |
 | `-include` | the PCH's own are matched by the record; the consumer's later ones are entered after the restore |
 | `-include-pch` and the PCH options (`-f[no-]kiln-pch-*`, `-emit-pch`, `-fno-validate-pch`) | the mechanism itself |
 | `-M*`, `-MD`, `-MMD`, `-MF`, `-MT`, `-MQ`, `-MP`, `-MG`, `-MJ` | dependency output is written from the record's file list and the main file's |
@@ -1311,6 +1313,14 @@ compared with clang++-19), `preprocess_unreadable_pch` (`-E`);
   file with a `__clangast` section, which clang also accepts.
   `-Wp,-include,<h>` is probed, since kiln splices `-Wp,` into the
   driver's arguments; clang does not probe it.
+- A symbolic link given as the PCH's `-o` stays, and the file it names is
+  replaced (`tests/output_paths.rs`). clang 22 renames its temporary file
+  over the link and leaves the file it named as it was. Deliberate
+  (WP-6019), and the same as kiln's and clang's module files. An object is
+  written through a link too, but a tool that kiln runs can replace or
+  remove a link: the in-place `llvm-objcopy` of `-c -g -gz`, the linker
+  when it links onto a link to a file, and `llc` when it fails after it
+  opened the output (a bad `asm`).
 - `-fpch-preprocess` is an unknown argument; `-fpch-codegen` and
   `-fpch-debuginfo` are accepted and emit nothing (a PCH is not an
   object).

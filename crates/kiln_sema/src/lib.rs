@@ -178,6 +178,7 @@ pub mod target;
 pub mod templ;
 mod template_id_typo;
 mod tls_model;
+mod trait_hold;
 mod transparent_union;
 mod trivial_abi;
 mod try_stmt;
@@ -2341,6 +2342,9 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         // a capture would hold it: held, the request would outlive it and
         // drop the next error printed, perhaps the only one (WP-3283).
         if self.inst.suppress_next_error.replace(false) && !unheld {
+            return;
+        }
+        if !unheld && self.hold_trait_error(&d) {
             return;
         }
         if !unheld

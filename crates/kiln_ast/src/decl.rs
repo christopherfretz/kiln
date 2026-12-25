@@ -3709,6 +3709,13 @@ impl DeclArena {
         set_once(&mut self.field_mut(f).init, init, "FieldData.init", RawId::raw)
     }
 
+    /// Takes back the default member initializer of `f`, instantiated for
+    /// a computation that failed and instantiated again at the next use
+    /// (WP-5832).
+    pub fn clear_field_init(&mut self, f: DeclId) {
+        self.field_mut(f).init = None;
+    }
+
     /// Sets a bit-field's width expression (write-once; a module's
     /// declaration image builds it after the field, spec/modules.md
     /// §11.11 "Classes").

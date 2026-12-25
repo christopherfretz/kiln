@@ -78,6 +78,8 @@ tests/conformance/class.ctor/cwg2237-template-id-cdtor-cxx17.cpp unrecorded-sele
 tests/conformance/class.ctor/cwg2237-template-id-cdtor-cxx20.cpp unrecorded-selection=1
 tests/conformance/class.friend/friend-spec-constexpr-instantiated.cpp unrecorded-selection=1
 tests/conformance/class.local/member-body-after-tuple-binding-run.cpp unrecorded-selection=3
+tests/conformance/class.prop/trivially-copyable-closure-function-run.cpp unswept:spec-replay=2 unrecorded-selection=91
+tests/conformance/class.prop/trivially-copyable-closure-order.cpp unrecorded-selection=32
 tests/conformance/class.spaceship/deduce.cpp unrecorded-selection=3
 tests/conformance/class.static.data/run-static-member-def-default-init-access.cpp unrecorded-selection=1
 tests/conformance/class.temporary/run-template-argument-keeps-full-expression-cleanups.cpp unrecorded-selection=1
@@ -213,6 +215,7 @@ tests/conformance/expr.pre/fp-contract-flag-off-run.cpp unrecorded-selection=31
 tests/conformance/expr.pre/fp-contract-off-run.cpp unrecorded-selection=31
 tests/conformance/expr.prim.id.dtor/pseudo-destructor-vector-type-run.cpp unswept:spec-replay=1 unrecorded-selection=85
 tests/conformance/expr.prim.lambda.capture/capture-structured-binding-pack-run.cpp unrecorded-selection=47
+tests/conformance/expr.prim.lambda.closure/p13-capture-copy-assignment-run.cpp unswept:hook=1 unrecorded-selection=64
 tests/conformance/expr.prim.lambda.closure/p13-default-constructible-traits-cxx17.cpp unrecorded-selection=22
 tests/conformance/expr.prim.lambda.closure/p13-special-members-by-std-accepted.cpp unrecorded-selection=29
 tests/conformance/expr.prim.lambda/p2036-init-capture-scope.cpp unrecorded-selection=2
@@ -570,6 +573,8 @@ tests/conformance/temp.over.link/alignof-operand-two-units-run.cpp unrecorded-se
 tests/conformance/temp.over.link/substituted-pack-two-units-run.cpp unrecorded-selection=1
 tests/conformance/temp.param/class-template-placeholder-nttp.cpp unrecorded-selection=3
 tests/conformance/temp.pre/p6-template-cxx-linkage-ok.cpp unswept:spec-replay=2 unrecorded-selection=93
+tests/conformance/temp.res.general/nothrow-trait-held-only-errors.cpp unrecorded-selection=2
+tests/conformance/temp.res.general/nothrow-trait-put-back-comparison-array-run.cpp unrecorded-selection=29
 tests/conformance/temp.res/dependent-call-braced-args.cpp unrecorded-selection=3
 tests/conformance/temp.res/dependent-delete.cpp unrecorded-selection=4
 tests/conformance/temp.res/qualified-name-from-specialization.cpp unrecorded-selection=6

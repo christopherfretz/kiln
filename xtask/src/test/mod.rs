@@ -832,6 +832,22 @@ fn gcc_oracle_with(
     Ok(gcc)
 }
 
+/// What `%{gcc_toolchain}` stands for in a run without options.
+pub fn gcc_toolchain() -> Result<Option<PathBuf>, String> {
+    let require_gcc = crate::oracle::require_gcc_from_env();
+    let gcc = gcc_oracle(&Options { require_gcc, ..Options::default() })?;
+    Ok(gcc.and_then(|(path, _)| crate::oracle::gcc_toolchain_of(&path)))
+}
+
+/// What `%{libcxx_modules}` stands for in a run without options.
+pub fn libcxx_modules(compiler: &Path) -> Result<Option<PathBuf>, String> {
+    let toolchain = crate::oracle::Oracle::from_env()?;
+    let clang = PathBuf::from(toolchain.clang());
+    Ok([compiler, &clang]
+        .into_iter()
+        .find_map(|c| crate::util::libcxx_module_dir_of(c, &toolchain.llvm_dir())))
+}
+
 /// The GCC oracle: `--gcc`, else `KILN_GCC`, else `g++-16` (`spec/harness.md`
 /// "GCC oracle"), with its `--version` line. An explicitly named GCC that
 /// does not run, or is not GCC, is an infrastructure error; the default one
