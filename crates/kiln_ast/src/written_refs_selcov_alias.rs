@@ -53,7 +53,8 @@ fn is_clear_head_entry(ast: &Ast, entry: &WrittenRef) -> bool {
 
 /// Classifies recorded template argument lists into clear and opaque lists,
 /// returning:
-/// - `opaque_lists`: `(lo, hi)` of every opaque list in parse order,
+/// - `opaque_lists`: `(lo, hi)` of every opaque list by its end, which is
+///   the order in which the lists were parsed,
 /// - `in_opaque`: per-entry flag for every entry inside any opaque list,
 /// - `discarded_alias_arg`: per-entry flag for every `REF_DEPENDENT` entry
 ///   inside any opaque list (Clause A).
@@ -97,6 +98,7 @@ pub(super) fn classify_arg_lists(
         }
     }
 
+    opaque_lists.sort_by_key(|&(_, hi)| hi);
     (opaque_lists, in_opaque, discarded_alias_arg)
 }
 
@@ -113,8 +115,12 @@ pub(super) fn opaque_lists_match(
         return true;
     }
     let entries = refs.slice(0..refs.len());
-    let mut qa = ix.opaque_lists.iter().copied().filter(|&(lo, hi)| a.lo <= lo && hi <= a.hi);
-    let mut qb = ix.opaque_lists.iter().copied().filter(|&(lo, hi)| b.lo <= lo && hi <= b.hi);
+    let within = |s: RegionSpan| {
+        let from = ix.opaque_lists.partition_point(|&(_, hi)| hi <= s.lo);
+        let ends = ix.opaque_lists[from..].iter().copied();
+        ends.take_while(move |&(_, hi)| hi <= s.hi).filter(move |&(lo, _)| s.lo <= lo)
+    };
+    let (mut qa, mut qb) = (within(a), within(b));
     loop {
         match (qa.next(), qb.next()) {
             (None, None) => return true,

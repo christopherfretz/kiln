@@ -26,8 +26,10 @@ use kiln_ast::templates::SpecKind;
 
 use crate::mangle;
 
+mod const_or_pure;
 mod modules;
 mod variables;
+pub use const_or_pure::ConstOrPure;
 pub use variables::VariableInstantiation;
 
 /// The command-line inputs of the emission rules. Optimization does not

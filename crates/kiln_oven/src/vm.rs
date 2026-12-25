@@ -5159,16 +5159,14 @@ impl Oven {
         }
         if self.types.info(ty).has_union {
             let (so, dof) = (u64::from(Ptr::decode(src).off), u64::from(Ptr::decode(dst).off));
-            let (a, z) = self.types.info(ty).upos;
-            for i in a..z {
-                let (o, ut) = self.types.union_pos[i as usize];
+            self.types.unions(ty).each(|o, ut| {
                 let sk = Ptr::union_key(src, so + o, ut);
                 let v = self.mem.unions.get(&sk).copied();
                 self.mem.union_put(Ptr::union_key(dst, dof + o, ut), v);
                 if let Some(&m) = self.mem.union_alts.get(&sk) {
                     self.mem.union_alts_put(Ptr::union_key(dst, dof + o, ut), Some(m));
                 }
-            }
+            });
         }
         Ok(())
     }
@@ -5188,7 +5186,7 @@ impl Oven {
         let so = u64::from(Ptr::decode(src).off);
         // The member ranges of the unions that are alive with a member
         // (active or ended): a destroyed union has no entry.
-        let mut pos = self.types.union_pos[info.upos.0 as usize..info.upos.1 as usize].to_vec();
+        let mut pos: Vec<(u64, OTy)> = self.types.unions(ty).iter().collect();
         if matches!(info.kind, TyKind::Record { union: true, .. }) {
             pos.push((0, ty));
         }
@@ -5363,11 +5361,9 @@ impl Oven {
             TyKind::Record { union, first, count, .. } => {
                 if union {
                     // Clear stale entries of nested unions first.
-                    let (a, z) = self.types.info(t).upos;
-                    for i in a..z {
-                        let (o, ut) = self.types.union_pos[i as usize];
+                    self.types.unions(t).each(|o, ut| {
                         self.mem.union_put(Ptr::union_key(raw, off + o, ut), None);
-                    }
+                    });
                     if count == 0 {
                         return;
                     }
@@ -6042,11 +6038,9 @@ impl Oven {
             // with their lifetimes.
             if self.types.info(ty).has_union {
                 let off = u64::from(Ptr::decode(raw).off);
-                let (a0, z) = self.types.info(ty).upos;
-                for i in a0..z {
-                    let (o, ut) = self.types.union_pos[i as usize];
+                self.types.unions(ty).each(|o, ut| {
                     self.mem.union_put(Ptr::union_key(raw, off + o, ut), None);
-                }
+                });
             }
         }
         Ok(())
@@ -6150,7 +6144,7 @@ impl Oven {
             return false;
         }
         let mut us: Vec<(u64, u64)> =
-            self.types.unions(ty).iter().map(|&(o, u)| (o, o + self.types.size(u))).collect();
+            self.types.unions(ty).iter().map(|(o, u)| (o, o + self.types.size(u))).collect();
         us.sort_unstable();
         let off = u64::from(Ptr::decode(raw).off);
         let live = |a: u64, b: u64| {
@@ -6246,11 +6240,9 @@ impl Oven {
         if size > 0 && abs % crate::mem::GRAN == 0 && size.is_multiple_of(crate::mem::GRAN) {
             sp.set_ptr(abs, size, false);
         }
-        let (a0, z) = self.types.info(uty).upos;
-        for i in a0..z {
-            let (o, ut) = self.types.union_pos[i as usize];
+        self.types.unions(uty).each(|o, ut| {
             self.mem.union_put(Ptr::union_key(raw, off + o, ut), None);
-        }
+        });
         self.mem.union_put(Ptr::union_key(raw, off, uty), Some(idx));
     }
 

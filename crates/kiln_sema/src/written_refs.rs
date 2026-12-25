@@ -6,8 +6,10 @@
 
 mod declarative_verify;
 mod inst_verify;
+mod reflect;
 mod selection_verify;
 mod template_id;
+pub use reflect::ReflectName;
 pub use template_id::{TemplateIdCapture, TemplateIdRecordSite};
 
 use kiln_ast::decl::{DeclFlags, DeclKind, FriendTarget};
@@ -263,6 +265,24 @@ impl Sema<'_, '_> {
             }
             t => t,
         };
+        self.note_written_name_target(e, target, resolved_dep_node, at, role, q, member)
+    }
+
+    /// Records the name at `at`, which built `e` and names `target`
+    /// ([`Self::note_written_name`]; the operand of `^^`, whose `e` does
+    /// not hold the name expression, says what its lookup found).
+    #[allow(clippy::too_many_arguments, reason = "the parts of one written name")]
+    fn note_written_name_target(
+        &mut self,
+        e: Option<ExprId>,
+        target: Target,
+        resolved_dep_node: Option<ExprId>,
+        at: MeasuredName,
+        role: RefRole,
+        q: RefQualifier,
+        member: bool,
+    ) -> Option<WrittenRefId> {
+        let range = at.written;
         let role = match target {
             Target::Concept(_) => RefRole::Concept,
             Target::Type(_) => RefRole::Type,
@@ -330,6 +350,54 @@ impl Sema<'_, '_> {
             }
         }
         Some(id)
+    }
+
+    /// Whether pseudo-destructor `x` keeps the qualifier the definition
+    /// found, to be looked up again in the object's class
+    /// (`Sema::note_dtor_qualifier`; WP-5792).
+    pub(crate) fn dtor_keeps_qualifier(&self, x: ExprId) -> bool {
+        self.ast.exprs.get(x).kind() == ExprKind::CXXPseudoDestructorExpr
+            && self.ast.templates.expr_nns.contains(x)
+            && !self.ast.templates.pseudo_dtor_name.contains(x)
+    }
+
+    /// Registers the entry of `F` (type `ty`, written at `at`) of the
+    /// pseudo-destructor `x`, `p->S::F::~Q()`, for its per-specialization
+    /// rows, if `x` [keeps its qualifier](Self::dtor_keeps_qualifier).
+    pub(crate) fn note_written_dtor_first_node(&mut self, x: ExprId, ty: QualType, at: Loc) {
+        if self.ast.written_refs.records_pattern_nodes()
+            && self.dtor_keeps_qualifier(x)
+            && let Some(id) = self.ast.written_refs.last_entry_at(at)
+            && self.ast.written_refs.get(id).role == RefRole::Type
+        {
+            let node = PatternNode::Type(ty.without_quals(), at);
+            self.ast.written_refs.note_pattern_node(node, id);
+        }
+    }
+
+    /// [`Sema::note_written_dtor_first_node`] for `x.S::F<A>::~Q()`, whose
+    /// `F<A>` was parsed as the last component of the qualifier (`link`),
+    /// where [`crate::templ::subst`] looks for it.
+    pub fn note_written_dtor_qualifier_node(&mut self, x: ExprId, link: RefQualifier) {
+        if self.ast.written_refs.records_pattern_nodes()
+            && self.dtor_keeps_qualifier(x)
+            && let QualLink::Entry(id) = link.link()
+            && let Some(&nns) = self.ast.templates.expr_nns.get(x)
+            && let Nns::Type { ty, .. } = self.ast.types.nns_view(nns)
+        {
+            let at = self.dtor_first_loc(x, nns);
+            let node = PatternNode::Type(ty.without_quals(), at);
+            self.ast.written_refs.note_pattern_node(node, id);
+        }
+    }
+
+    /// Where `F` of the pseudo-destructor `x`, `p->S::F::~Q()` with
+    /// qualifier `nns` (`S::F::`), is written; the qualifier's start if
+    /// that was not recorded.
+    pub(crate) fn dtor_first_loc(&self, x: ExprId, nns: NnsId) -> Loc {
+        let loc = self.ast.exprs.get(x).loc();
+        self.last_written_before(crate::templ::written::WrittenKey::Nns(nns), loc)
+            .unwrap_or_else(|| self.ast.templates.expr_begin.get(x).copied().unwrap_or(loc))
     }
 
     /// Attaches lookup provenance, using-directive paths, overload walks, and
@@ -472,6 +540,13 @@ impl Sema<'_, '_> {
             self.note_pattern_found(id, x);
         } else if let Some(x) = resolved_dep_node {
             self.ast.written_refs.note_pattern_node(PatternNode::Expr(x), id);
+        } else if let Some(x) = peeled_expr
+            && let Target::Type(t) = target
+            && self.dtor_keeps_qualifier(x)
+        {
+            self.ast.written_refs.note_pattern_node(PatternNode::Expr(x), id);
+            let t = self.unelaborated(t).without_quals();
+            self.ast.written_refs.note_pattern_node(PatternNode::Type(t, at), id);
         } else if let Some(t) = dtor_dep_ty {
             self.note_written_type_pattern_node(id, t, at);
             self.note_written_loc(crate::templ::written::WrittenKey::Type(t.without_quals()), at);
@@ -557,6 +632,26 @@ impl Sema<'_, '_> {
         else {
             return;
         };
+        let dep_object =
+            ExprId::try_new(base_raw).is_some_and(|b| self.ast.types.is_dependent(self.ety(b)));
+        self.push_written_dtor_type(destroyed, lookup, dep_object, member_id, at, q, tilde);
+    }
+
+    /// Records the type-name of a destructor name written at `at`, which
+    /// names `destroyed`, beside the destructor's own entry `member_id`
+    /// (spec/ast.md §18.11.2). `lookup` says where the type-name was
+    /// found, `dep_object` that the object expression is dependent.
+    #[allow(clippy::too_many_arguments, reason = "the parts of a destructor name")]
+    fn push_written_dtor_type(
+        &mut self,
+        destroyed: QualType,
+        lookup: Option<crate::lookup::DtorTypeLookup>,
+        dep_object: bool,
+        member_id: WrittenRefId,
+        at: MeasuredName,
+        q: RefQualifier,
+        tilde: Loc,
+    ) {
         let (entity, found) = match self.written_type_entity(destroyed, 0) {
             Some((d, f)) => {
                 let f = f.or_else(|| lookup.and_then(|l| l.shadow)).filter(|&f| f != d);
@@ -581,8 +676,7 @@ impl Sema<'_, '_> {
             crate::lookup::DtorLookupOrigin::InObjectClass => (RefQualifier::NONE, REF_MEMBER),
             crate::lookup::DtorLookupOrigin::Lexical => (RefQualifier::NONE, 0),
         };
-        let dep_member_dtor = origin == crate::lookup::DtorLookupOrigin::Lexical
-            && ExprId::try_new(base_raw).is_some_and(|b| self.ast.types.is_dependent(self.ety(b)));
+        let dep_member_dtor = dep_object && origin == crate::lookup::DtorLookupOrigin::Lexical;
         let prev_member_class = if dep_member_dtor {
             Some(std::mem::replace(&mut self.written_walk_prov.nns_member_class_found, true))
         } else {
@@ -1004,7 +1098,14 @@ impl Sema<'_, '_> {
                     let dep_found = self.ast.dependent_member_found(x);
                     if dep_found.is_empty() {
                         let Some((f, class)) = self.written_member_found(&r, x) else { return };
-                        (f.decls, f.found, f.naming.or(Some(class)), 0)
+                        // The instantiation looks the qualifier up again in
+                        // the object's class, so it can leave the set.
+                        let open = self.written_member_qualifier_open(x);
+                        if open && f.decls.is_empty() {
+                            return;
+                        }
+                        let flags = if open { FOUND_DEPENDENT_BASE } else { 0 };
+                        (f.decls, f.found, f.naming.or(Some(class)), flags)
                     } else {
                         let decls: Vec<DeclId> =
                             dep_found.iter().map(|&f| self.ast.strip_shadow(f)).collect();
@@ -1061,6 +1162,19 @@ impl Sema<'_, '_> {
             })
     }
 
+    /// Whether the first name of the qualifier of member access `x` is
+    /// looked up again in the object's class at instantiation although that
+    /// class is known ([`Sema::object_class_qualifier_open`]).
+    fn written_member_qualifier_open(&self, x: ExprId) -> bool {
+        let n = self.ast.exprs.get(x);
+        let Some(b) = <ExprId as kiln_ast::ids::RawId>::from_raw(n.a()) else { return false };
+        self.ast
+            .templates
+            .expr_nns
+            .get(x)
+            .is_some_and(|&q| self.object_class_qualifier_open(self.ety(b), n.aux() & 1 != 0, q))
+    }
+
     /// What the class member lookup at the definition found for the
     /// dependent member access `x` of entry `r` (spec/ast.md §18.12):
     /// written `this->m`, `o.m` (in the object's class), `C::m` (in the
@@ -1069,7 +1183,8 @@ impl Sema<'_, '_> {
     /// no lookup ran at the definition: a dependent qualifier or object
     /// type, a dependent conversion-function-id, or a name the current
     /// instantiation does not declare in a class with a dependent base
-    /// (a member of an unknown specialization, [temp.dep.type]/6).
+    /// (a member of an unknown specialization, [temp.dep.type]/6), also a
+    /// qualified one if the object's class has the dependent base.
     fn written_member_found(
         &self,
         r: &WrittenRef,
@@ -1095,14 +1210,22 @@ impl Sema<'_, '_> {
             None => (self.this_class()?.0, true),
         };
         let obj = if arrow { self.pointee_sugared(bt)? } else { bt };
-        let class = qual.or_else(|| self.ast.types.as_record(obj))?;
+        let object = self.ast.types.as_record(obj);
+        let class = qual.or(object)?;
         let found = if r.flags & REF_MEMBER == 0 && qual.is_none() {
             // `m` with an implicit `this`: the unqualified scope walk.
             self.lookup_name_dn(name, crate::lookup::LookupKind::Ordinary)
         } else {
             self.current_member_lookup(bt, arrow, qual, name)?
         };
-        if found.decls.is_empty() && self.has_dependent_bases_in(class, 0) {
+        // Nothing in `C` of `this->C::m` either if only a dependent base of
+        // the object's class can make `C` a base (WP-5792).
+        if found.decls.is_empty()
+            && [Some(class), object.or_else(|| self.friend_current_instantiation(obj))]
+                .into_iter()
+                .flatten()
+                .any(|c| self.has_dependent_bases_in(c, 0))
+        {
             return None;
         }
         Some((found, class))
@@ -1580,6 +1703,13 @@ impl Sema<'_, '_> {
             && let Some(t) = ty
         {
             self.note_written_type_pattern_node(id, t, range.lo);
+        }
+        // A tag found through a using-directive or written with a namespace
+        // qualifier has routes (spec/ast.md §18.16.1). The first keeps its
+        // directive beside them: without routes it is a fault, not listed.
+        let refs = &mut self.ast.written_refs;
+        if is_elab_tag && refs.route_set_id(id).is_none() && refs.using_directive(id).is_none() {
+            refs.note_elaborated_tag(id);
         }
         Some(id)
     }
@@ -2314,6 +2444,7 @@ impl Sema<'_, '_> {
                 r.how,
                 refs.adl_set(id).is_some(),
                 false,
+                |_| false,
                 refs.route_state(id),
             );
         }
@@ -2326,6 +2457,10 @@ impl Sema<'_, '_> {
                 r.how,
                 refs.spec_adl_set(r).is_some(),
                 r.naming_class.is_some(),
+                |q| {
+                    refs.specs_for(r.spec)
+                        .any(|(_, s)| s.entry == q && self.row_names_class(s.entity))
+                },
                 refs.spec_route_state(r),
             );
         }
@@ -2339,6 +2474,11 @@ impl Sema<'_, '_> {
                     r.how,
                     refs.subst_adl_set(r).is_some(),
                     r.naming_class.is_some(),
+                    |q| {
+                        refs.subst_rows(kid)
+                            .iter()
+                            .any(|s| s.entry == q && self.row_names_class(s.entity))
+                    },
                     refs.subst_route_state(r),
                 );
             }
@@ -2366,6 +2506,15 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Whether a row's `entity` is a type or template.
+    fn row_names_class(&self, entity: Option<DeclId>) -> bool {
+        entity.is_some_and(|d| self.kind_of(self.ast.resolve_alias(d)) != DeclKind::Namespace)
+    }
+
+    /// `class_prefix`: whether a qualifier entry that names a namespace at
+    /// the definition names a class in the row's specialization (`N` of
+    /// `t->N::B::~B()`, found in the object's class): a name after it is
+    /// looked up in that class.
     #[allow(clippy::too_many_arguments, reason = "row fields for invariant P check")]
     fn check_route_presence(
         &self,
@@ -2376,6 +2525,7 @@ impl Sema<'_, '_> {
         how: RefLookup,
         has_adl: bool,
         class_lookup: bool,
+        class_prefix: impl Fn(WrittenRefId) -> bool,
         state: kiln_ast::written_refs::RouteState,
     ) {
         use kiln_ast::written_refs::{
@@ -2426,9 +2576,7 @@ impl Sema<'_, '_> {
                 && Self::is_plain_ns_nonfn_role(r.role, key_kind)
                 && !self.written_walk_prov.non_plain_walk_entries.contains(&w)
                 && !self.is_enclosing_spec_template(r.enclosing, key)
-                && !(r.role == RefRole::Type
-                    && crate::lookup::is_tag_kind(key_kind)
-                    && Self::preceded_by_tag_keyword(sm, r.range.lo))
+                && !refs.is_elaborated_tag(w)
                 && !(r.role == RefRole::Nns && Self::preceded_by_member_access(sm, r.range.lo));
             if plain_ns_nonfn {
                 let at = sm.spelling_loc(r.range.lo);
@@ -2465,9 +2613,11 @@ impl Sema<'_, '_> {
             && r.flags & REF_MEMBER == 0
             && match r.qualifier.link() {
                 QualLink::Global => true,
-                QualLink::Entry(q) => refs.get(q).entity.is_some_and(|d| {
-                    self.kind_of(self.ast.resolve_alias(d)) == DeclKind::Namespace
-                }),
+                QualLink::Entry(q) => {
+                    refs.get(q).entity.is_some_and(|d| {
+                        self.kind_of(self.ast.resolve_alias(d)) == DeclKind::Namespace
+                    }) && !class_prefix(q)
+                }
                 QualLink::Specifier => refs.specifier_namespace(w).is_some(),
                 QualLink::None => false,
             };
@@ -2582,7 +2732,13 @@ impl Sema<'_, '_> {
         }
         // An unlinked delegation can make the whole key incomplete. A
         // written row also needs its own evidence when the key missed it.
+        let skipped = refs.subst_skipped_names(id);
         for (entry, part, _) in refs.subst_unaccounted_region_entries(&self.ast, id) {
+            // This key never reached the name (it stands behind a failed
+            // requirement): the row is another key's (WP-6252).
+            if skipped.iter().any(|n| n.entry == Some(entry)) {
+                continue;
+            }
             let mut rows =
                 refs.specs_of(entry).filter(|(_, r)| self.ast.first(r.spec) == key.template);
             let Some((_, first)) = rows.next() else { continue };
@@ -3110,6 +3266,7 @@ impl Sema<'_, '_> {
                     for r in wr.subst_rows(id) {
                         if r.flags & SUBST_EXPANDED == 0
                             && region_entries.binary_search(&r.entry).is_err()
+                            && !wr.subst_resolved_entry_ok(&self.ast, id, r.entry, Some(r))
                         {
                             emit_err(
                                 at,
@@ -3125,6 +3282,7 @@ impl Sema<'_, '_> {
                     if let Some(failure) = wr.subst_fail(id)
                         && let Some(entry) = failure.entry
                         && region_entries.binary_search(&entry).is_err()
+                        && !wr.subst_resolved_entry_ok(&self.ast, id, entry, None)
                         && !wr
                             .subst_rows(id)
                             .iter()
@@ -5809,38 +5967,6 @@ impl Sema<'_, '_> {
             trimmed = before.trim_end();
         }
         trimmed.ends_with('.') || trimmed.ends_with("->")
-    }
-
-    /// True when the token immediately preceding `loc` in its spelling buffer
-    /// is a tag keyword (`struct`, `class`, `union`, or `enum`), used by
-    /// invariant P to distinguish elaborated-tag `Type` rows (`struct S *p;`)
-    /// from plain `Type` rows (WP-5497).
-    fn preceded_by_tag_keyword(sm: &SourceManager, loc: Loc) -> bool {
-        let sp = sm.spelling_loc(loc);
-        let Some((fid, off)) = sm.offset_of(sp) else { return false };
-        let src = sm.text(fid);
-        let prefix = src.get(..off as usize).unwrap_or("");
-        let mut s = prefix.as_bytes();
-        loop {
-            while let Some(&b) = s.last()
-                && b.is_ascii_whitespace()
-            {
-                s = &s[..s.len() - 1];
-            }
-            if s.ends_with(b"*/")
-                && let Some(pos) = s[..s.len() - 2].windows(2).rposition(|w| w == b"/*")
-            {
-                s = &s[..pos];
-                continue;
-            }
-            break;
-        }
-        let end = s.len();
-        let mut start = end;
-        while start > 0 && (s[start - 1].is_ascii_alphanumeric() || s[start - 1] == b'_') {
-            start -= 1;
-        }
-        matches!(&s[start..end], b"struct" | b"class" | b"union" | b"enum")
     }
 
     /// The object when the component being recorded is a type name that

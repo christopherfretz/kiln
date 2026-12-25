@@ -6376,14 +6376,16 @@ impl Cg<'_> {
         let ety = self.mty(eq);
         let ealign = min_align(dest.align, esz);
         let begin = dest.v;
-        // [except.ctor]/3: the elements initialized so far are destroyed
-        // if a later initializer throws. The EH cleanup reads how far the
+        // [except.ctor]/3, [stmt.jump]/2: the elements initialized so far
+        // are destroyed if a later initializer throws or leaves by a jump
+        // out of a statement expression (or by destroying the suspended
+        // coroutine). The cleanup, normal and EH, reads how far the
         // initialization got from `arrayinit.endOfInit` and is
         // deactivated once the array is complete (clang `EmitArrayInit`,
-        // `pushIrregularPartialArrayCleanup`, only when `needsEHCleanup`);
-        // `dominator` stands for clang's `dominatingIP`.
+        // `pushIrregularPartialArrayCleanup`, with and without
+        // exceptions); `dominator` stands for clang's `dominatingIP`.
         let mut partial = None;
-        if let Some(record) = self.destructed_class(eq).filter(|_| self.opts.exceptions) {
+        if let Some(record) = self.destructed_class(eq) {
             let z = V::C(self.m.const_bool(false));
             let dominator =
                 self.f.fir.push(Op::Bin { op: BinOp::Or, flags: Flags::NONE, l: z, r: z }, LTy::I1);
@@ -6407,7 +6409,7 @@ impl Cg<'_> {
                 elem,
                 record,
             };
-            self.push_full_expr_cleanup(Cleanup::IrregularPartialArray(Box::new(p)), false, true);
+            self.push_full_expr_cleanup(Cleanup::IrregularPartialArray(Box::new(p)), true, true);
             self.add_aux_allocas(mark);
             partial = Some((self.f.cl.depth(), dominator, slot, al));
         }

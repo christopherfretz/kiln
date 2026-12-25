@@ -101,13 +101,23 @@ impl Sema<'_, '_> {
         if self.ast.types.is_void(ty) || self.ast.types.is_dependent(ty) {
             return e;
         }
+        let to = conv::strip_cv(self, ty);
+        let at = self.begin_loc(e);
         if self.ast.types.as_record(ty).is_some() && !n.value_category().is_glvalue() {
+            // [class.abstract]/3: before C++17 a call's result is copied
+            // into the result object, a copy that is not built here.
+            if self.std < kiln_lex::Std::Cxx17 && self.require_non_abstract_alloc(at, to) {
+                return self.recover(to, &[e], at);
+            }
             return e;
         }
         // A class glvalue is copied by its copy (or move) constructor
         // into the result object (clang `InitializeStmtExprResult`).
-        let to = conv::strip_cv(self, ty);
-        let at = self.begin_loc(e);
+        // clang asks no complete type for the result, here an enumeration
+        // in its own list, whose initialization would be refused.
+        if self.is_open_enum_instance(to) {
+            return conv::lvalue_to_rvalue(self, e);
+        }
         let collecting = self.push_attempt_collector();
         let res =
             self.with_selection_place(None, |s| s.convert_for_init(e, to, ConvCtx::Initialization));

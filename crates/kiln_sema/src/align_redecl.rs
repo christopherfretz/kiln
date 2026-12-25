@@ -16,10 +16,13 @@
 
 use kiln_ast::attr::{AttrKind, AttrSyntax};
 use kiln_ast::decl::DeclKind;
+use kiln_ast::expr::TraitKind;
 use kiln_ast::ids::RawId;
+use kiln_ast::types::TypeView;
 use kiln_ast::{AttrId, DeclId, ExprId, QualType};
 use kiln_diag::DiagId;
 use kiln_source::Loc;
+use kiln_source::fx::{FxHashMap, FxHashSet};
 
 use crate::Sema;
 
@@ -34,7 +37,150 @@ struct AlignSet {
     alignas: Option<AttrId>,
 }
 
+/// What a translation unit has used of enumerations declared with a fixed
+/// underlying type and not defined yet. Not carried by a precompiled
+/// header's snapshot or a declaration image.
+#[derive(Debug, Default)]
+pub(crate) struct OpaqueEnumUses {
+    /// Whether an opaque enumeration was declared: nothing else is recorded
+    /// or asked before.
+    pub(crate) declared: bool,
+    /// The alignment used, by the enumeration's first declaration.
+    aligns: FxHashMap<DeclId, u64>,
+    /// The classes whose members were visited (first declarations).
+    classes: FxHashSet<DeclId>,
+}
+
+impl OpaqueEnumUses {
+    /// Whether the layout of class `first` may be a use not recorded yet.
+    pub(crate) fn is_new(&self, first: DeclId) -> bool {
+        self.declared && !self.classes.contains(&first)
+    }
+}
+
 impl Sema<'_, '_> {
+    /// Records that the alignment of `ty` was used, and with it that of
+    /// every opaque enumeration without a definition that it holds by value.
+    pub(crate) fn note_opaque_enum_use(&mut self, ty: QualType) {
+        if !self.opaque_enum_uses.declared {
+            return;
+        }
+        let mut todo = vec![ty];
+        while let Some(t) = todo.pop() {
+            match self.ast.types.canonical_view(t) {
+                TypeView::ConstantArray(a) => todo.push(a.elem),
+                TypeView::IncompleteArray(elem)
+                | TypeView::VariableArray { elem, .. }
+                | TypeView::Atomic(elem) => todo.push(elem),
+                TypeView::Enum(d) if self.ast.definition(d).is_none() => {
+                    let first = self.ast.first(d);
+                    if !self.opaque_enum_uses.aligns.contains_key(&first) {
+                        let align = self.enum_align_for_warning(t);
+                        self.opaque_enum_uses.aligns.insert(first, align);
+                    }
+                }
+                TypeView::Record(d) => {
+                    let Some(def) = self.ast.definition(d) else { continue };
+                    if !self.opaque_enum_uses.classes.insert(self.ast.first(d)) {
+                        continue;
+                    }
+                    todo.extend(self.ast.decls.bases(def, &self.ast.lists).map(|b| b.ty));
+                    todo.extend(
+                        self.ast
+                            .members(def)
+                            .filter(|&m| self.ast.decls.get(m).kind() == DeclKind::Field)
+                            .filter_map(|m| self.ast.decls.get(m).ty()),
+                    );
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Whether `ty` is an enumeration whose definition is still to come, or
+    /// an array of one, `_Atomic` or a reference to one: one whose alignment
+    /// may differ after it.
+    fn is_opaque_enum(&self, ty: QualType) -> bool {
+        let mut t = ty;
+        loop {
+            t = match self.ast.types.canonical_view(t) {
+                TypeView::ConstantArray(a) => a.elem,
+                TypeView::IncompleteArray(x)
+                | TypeView::VariableArray { elem: x, .. }
+                | TypeView::Atomic(x)
+                | TypeView::LValueRef(x)
+                | TypeView::RValueRef(x) => x,
+                TypeView::Enum(d) => return self.ast.definition(d).is_none(),
+                _ => return false,
+            }
+        }
+    }
+
+    /// The new trait expression `e` with an operand of type `ty`: the value
+    /// of an `alignof` is that at the place where it is written, in code
+    /// emitted at the end of the translation unit and in one that imports it
+    /// too ([`kiln_ast::ExprArena::fix_alignof`]).
+    pub(crate) fn fix_opaque_enum_alignof(&mut self, e: ExprId, ty: QualType) {
+        if !matches!(self.ast.exprs.trait_kind(e), TraitKind::AlignOf | TraitKind::PreferredAlignOf)
+            || !self.is_opaque_enum(ty)
+            || self.ast.exprs.get(e).is_value_dependent()
+        {
+            return;
+        }
+        if let Some(v) = self.fold_int(e).and_then(|v| u64::try_from(v).ok())
+            && v.is_power_of_two()
+        {
+            self.ast.exprs.fix_alignof(e, v);
+        }
+    }
+
+    /// The operand `ty` of an alignment specifier at `loc` as an expression,
+    /// when its alignment may change later: `alignas(T)` is
+    /// `alignas(alignof(T))` ([dcl.align]/3), whose value is fixed here.
+    pub(crate) fn opaque_enum_alignas(
+        &mut self,
+        ty: QualType,
+        loc: Loc,
+        syntax: AttrSyntax,
+    ) -> Option<ExprId> {
+        if !self.is_opaque_enum(ty) {
+            return None;
+        }
+        let st = self.size_type();
+        let e = self.builder().trait_of_type(TraitKind::AlignOf, ty, st, loc, loc);
+        self.fix_opaque_enum_alignof(e, ty);
+        self.check_alignment_expr(e, loc, syntax)
+    }
+
+    /// [`Self::note_opaque_enum_use`] for the size of `ty`: that of an
+    /// enumeration, or of an array of one, does not depend on its alignment.
+    pub(crate) fn note_opaque_enum_size_use(&mut self, ty: QualType) {
+        if self.opaque_enum_uses.declared && !self.is_opaque_enum(ty) {
+            self.note_opaque_enum_use(ty);
+        }
+    }
+
+    /// `}` of enumeration `e`: warns when its definition gives it another
+    /// alignment (`aligned`) than the one used since its opaque declaration.
+    /// The definition's holds from here on, at every compatibility level.
+    pub(crate) fn check_enum_alignment_change(&mut self, e: DeclId) {
+        let first = self.ast.first(e);
+        let Some(old) = self.opaque_enum_uses.aligns.remove(&first) else { return };
+        let ty = self.tag_type(e);
+        let new = self.enum_align_for_warning(ty);
+        if new == old {
+            return;
+        }
+        let note = self.diag(DiagId::note_previous_declaration, self.ast.decls.get(first).loc());
+        let msg = self
+            .diag(DiagId::sema_enum_alignment_changed, self.ast.decls.get(e).loc())
+            .arg(self.ty_arg(ty))
+            .arg(old.to_string())
+            .arg(new.to_string())
+            .with_note(note);
+        self.emit(msg);
+    }
+
     /// The alignment one `ALIGNED` attribute requests, in bytes (`alignas(0)`
     /// requests 0, ignored by [dcl.align]/4); `None` if dependent.
     pub(crate) fn requested_align(&mut self, a: AttrId) -> Option<u64> {
