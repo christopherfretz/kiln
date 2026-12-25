@@ -362,6 +362,52 @@ fn old_evaluation_policies_recompute_capsule_constants() {
     }
 }
 
+/// [temp.dep.type]/5.4, WP-5817: a qualifier that names nothing where the
+/// template is defined is looked up in the class of the importer's
+/// instantiation, read from the source in the file and from its declaration
+/// image.
+#[test]
+fn unknown_member_qualifier_from_image() {
+    let source = "export module m;\n\
+        int A;\n\
+        export struct B2 { int d = 2; constexpr int m() const { return d; } };\n\
+        export template <class T> struct C : T {\n\
+        constexpr int f() const { return this->A::m(); }\n\
+        constexpr const C *operator->() const { return this; }\n\
+        constexpr int g(const C &c) const { return c->M::Q::m(); }\n\
+        constexpr int h() const { return [this](auto a) { return this->A::d + a; }(0); }\n\
+        template <class U> static constexpr bool has = requires(const C &c, U) { c.A::m(); };\n\
+        template <class U> static constexpr bool no = requires(const C &c, U) { c.Zq::m(); }; };\n\
+        export template <class T> constexpr int k(const T &t) { return t.A::m(); }\n";
+    let user = "import m;\n\
+        struct X : B2 { using A = B2; struct M { using Q = B2; }; };\n\
+        constexpr C<X> c;\n\
+        static_assert(c.f() == 2 && c.g(c) == 2 && c.h() == 2 && k(c) == 2);\n\
+        static_assert(C<X>::has<int> && !C<X>::no<int>);\n";
+    for compat in ["-fclang-compat=22", "-fclang-compat=19"] {
+        for image in [false, true] {
+            let d = scratch(&format!("unknown-member-qualifier-{}-{image}", &compat[15..]));
+            std::fs::write(d.join("m.cppm"), source).unwrap();
+            std::fs::write(d.join("u.cpp"), user).unwrap();
+            let with = |rest: &[&'static str]| {
+                let mut a = vec![compat];
+                a.extend(image.then_some("-fkiln-bmi-image"));
+                a.extend_from_slice(rest);
+                a
+            };
+            ok(&d, &with(&["--precompile", "m.cppm", "-o", "m.pcm"]));
+            let o = kiln(&d, &with(&["-v", "-fsyntax-only", "-fmodule-file=m=m.pcm", "u.cpp"]));
+            assert_eq!(o.code, 0, "{compat} {image}: {}", o.stderr);
+            assert_eq!(
+                o.stderr.contains("imported 'm' from its declaration image"),
+                image,
+                "{compat}: {}",
+                o.stderr
+            );
+        }
+    }
+}
+
 /// [basic.lookup.qual.general]/2-3, WP-5792. The constants and the declaration
 /// image of a kiln that kept the definition's answer have the same layout: the
 /// value of a constant whose member access has a qualifier, and a destructor
@@ -437,8 +483,8 @@ fn old_member_qualifier_lookup_replays_capsule() {
 /// does not find to the instantiation, and the stored qualifier says so. The
 /// parser's note about the array is not stored, so a template restored from a
 /// precompiled header's snapshot, replayed from a module file of either kind
-/// or built from the declaration image answers as the textual one. The call
-/// itself waits for WP-5817: only the routes are compared.
+/// or built from the declaration image answers as the textual one: the names
+/// are found in the class of the instantiation (WP-5817), or are an error.
 #[test]
 fn array_object_member_qualifier_survives_every_route() {
     let template = |export: &str| {
@@ -449,20 +495,23 @@ fn array_object_member_qualifier_survives_every_route() {
              int n() {{ C a[1]; return a->N::Q::m(); }}\n\
              int s() {{ C a[1]; return a->S::Q::m(); }}\n\
              static constexpr int none() {{ return 1; }}\n\
-             static constexpr bool r() {{ return requires(C (&a)[1]) {{ a->A::m(); }}\n\
-             || requires(C (&a)[1]) {{ a->N::Q::m(); }}\n\
-             || requires(C (&a)[1]) {{ a->S::Q::m(); }}; }}\n}};\n"
+             static constexpr int r() {{ return requires(C (&a)[1]) {{ a->A::m(); }}\n\
+             + requires(C (&a)[1]) {{ a->N::Q::m(); }}\n\
+             + requires(C (&a)[1]) {{ a->S::Q::m(); }}; }}\n}};\n"
         )
     };
     let have = "struct B { int m(); };\n\
         struct X : B { using A = B; struct N { using Q = B; }; struct S { using Q = B; }; };\n";
     // The program, and whether it has to be accepted.
     let uses = [
-        (format!("{have}C<X> x;\nstatic_assert(x.none() == 1);\n"), true),
-        ("struct Y {};\nstatic_assert(!C<Y>::r());\n".to_owned(), true),
-        (format!("{have}int i = C<X>{{}}.f();\n"), false),
-        (format!("{have}int i = C<X>{{}}.n();\n"), false),
-        (format!("{have}int i = C<X>{{}}.s();\n"), false),
+        (format!("{have}C<X> x;\nstatic_assert(x.none() == 1 && x.r() == 3);\n"), true),
+        ("struct Y {};\nstatic_assert(C<Y>::r() == 0);\n".to_owned(), true),
+        (format!("{have}int i = C<X>{{}}.f();\n"), true),
+        (format!("{have}int i = C<X>{{}}.n();\n"), true),
+        (format!("{have}int i = C<X>{{}}.s();\n"), true),
+        ("struct Y {};\nint i = C<Y>{}.f();\n".to_owned(), false),
+        ("struct Y {};\nint i = C<Y>{}.n();\n".to_owned(), false),
+        ("struct Y {};\nint i = C<Y>{}.s();\n".to_owned(), false),
     ];
     same_by_every_route("array-object-qualifier", &template, &uses);
 }
@@ -528,9 +577,8 @@ fn same_by_every_route(name: &str, template: &dyn Fn(&str) -> String, uses: &[(S
             std::fs::write(d.join("u.cpp"), format!("import m;\n{program}")).unwrap();
             let read = |args: &[&str]| kiln(&d, &[&[compat, "-v", "-fsyntax-only"], args].concat());
             let textual = read(&["t.cpp"]);
-            if *accepted {
-                assert_eq!(textual.code, 0, "{compat}\n{program}{}", textual.stderr);
-            }
+            let code = i32::from(!accepted);
+            assert_eq!(textual.code, code, "{compat}\n{program}{}", textual.stderr);
             let same = |route: &str, o: &Out, note: &str| {
                 assert!(o.stderr.contains(note), "{route}: {}", o.stderr);
                 assert_eq!(

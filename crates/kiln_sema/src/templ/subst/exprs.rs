@@ -2287,7 +2287,11 @@ impl Substituter<'_, '_, '_> {
             Some(q) => {
                 let at = self.sema.ast.templates.expr_begin.get(e).copied().unwrap_or(loc);
                 let saved_nns = self.take_failed_nns();
-                let relooked = if self.relook_applies(relook, base, arrow) {
+                let relooks = self.relook_applies(relook, base, arrow);
+                // A first name that the definition did not find is looked up
+                // in the class of the object, also of `c->` with an
+                // `operator->` of the current instantiation (WP-5817).
+                if relooks || self.rooted_in_member(q) {
                     match self.member_object_for_qualifier(e, base, arrow, loc) {
                         Ok(v) => (base, arrow) = v,
                         Err(r) => {
@@ -2296,6 +2300,8 @@ impl Substituter<'_, '_, '_> {
                             return Ok(r);
                         }
                     }
+                }
+                let relooked = if relooks {
                     match self.relook_member_root(q, base, arrow, at) {
                         Ok(RelookedRoot::Other(v)) => Some(v),
                         Ok(RelookedRoot::Same(c, f)) => {
@@ -3208,6 +3214,13 @@ impl Substituter<'_, '_, '_> {
         self.sema.member_qualifier_performer(e, nns_head, loc)
     }
 
+    /// The type of the object of a member access on a base of type `bt`:
+    /// for `arrow` what it points to, or the element type of an array.
+    fn arrow_object(&self, bt: QualType, arrow: bool) -> Option<QualType> {
+        let t = &self.sema.ast.types;
+        if arrow { t.pointee(bt).or_else(|| t.element(bt)) } else { Some(bt) }
+    }
+
     /// The substituted qualifier `n` of a member access (see
     /// [`Self::member_qualifier`]); `place` performs the completion of its
     /// final class component.
@@ -3225,7 +3238,7 @@ impl Substituter<'_, '_, '_> {
         // ([basic.lookup.qual.general]/2, [temp.dep.type]/6).
         if self.rooted_in_member(n) {
             let bt = self.sema.ety(base);
-            let obj = if arrow { self.sema.ast.types.pointee(bt) } else { Some(bt) };
+            let obj = self.arrow_object(bt, arrow);
             if self.sema.ast.types.is_dependent(obj.unwrap_or(bt)) {
                 return Ok((self.sema.decltype_scope_marker(), n));
             }
@@ -3233,7 +3246,7 @@ impl Substituter<'_, '_, '_> {
         match self.sema.ast.types.nns_view(n) {
             Nns::Identifier { prefix: None, name } => {
                 let bt = self.sema.ety(base);
-                let obj = if arrow { self.sema.ast.types.pointee(bt) } else { Some(bt) };
+                let obj = self.arrow_object(bt, arrow);
                 let Some(rec) = obj.and_then(|o| self.sema.ast.types.as_record(o)) else {
                     let d = self
                         .sema
@@ -3469,9 +3482,7 @@ impl Substituter<'_, '_, '_> {
             return Ok(RelookedRoot::NotInClass);
         }
         let bt = self.sema.ety(base);
-        let t = &self.sema.ast.types;
-        let obj = if arrow { t.pointee(bt).or_else(|| t.element(bt)) } else { Some(bt) };
-        let Some(obj) = obj else { return Ok(RelookedRoot::NotInClass) };
+        let Some(obj) = self.arrow_object(bt, arrow) else { return Ok(RelookedRoot::NotInClass) };
         let (entity, found) = match self.sema.lookup_substituted_object_qualifier(obj, name) {
             ObjectClassQualifier::NotFound | ObjectClassQualifier::NotKnown => {
                 return Ok(RelookedRoot::NotInClass);

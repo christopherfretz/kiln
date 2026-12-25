@@ -15727,6 +15727,18 @@ classification for the supported patterns.
   on, so each entry has one row naming its own part
   (`Sema::written_dtor_scope_entry`, WP-6189;
   `tests/conformance/written_refs/spec-destructor-qualifier-template-id.cpp`).
+  A first name that the definition does not find, on an object of a
+  dependent type or of the current instantiation with a dependent base
+  (`this->A::B::m()` with `A` in the base only), has a dependent pattern
+  entry for each component and the member; every specialization adds a row
+  for each, one never instantiated none. Before an overloaded member
+  function or a member function template (`this->A::B::m(0)`,
+  `this->A::template m<int>()`) the components have no rows of a
+  specialization, only the member has: the rebuilt overload set does not
+  hold the qualifier. The same holds for an object of a dependent type
+  (`t.A::m(0)`). A key counts each such component as unaccounted and is
+  not certified (`cert=0`, §18.14); the rows are WP-6263 (WP-5817;
+  `tests/conformance/written_refs/spec-member-qualifier-dependent-base.cpp`).
 - **The first component found again as the same entity.** When the open
   class has the name `N` and it names what the definition found (`l.B1::m()`
   with `B1` the injected-class-name of a base), the first component gets a
@@ -30076,11 +30088,17 @@ pre-computed verdict in `DeclExtents::imported_ranges`):
   indexed `#include`/`#embed` sites and cross-file macro invocation
   endpoints (`SourceManager::has_inclusion_or_embed_in`,
   `SourceManager::has_cross_file_macro_in`, O(log N) per query after one
-  linear scan). The interior check is conservative: any recorded inclusion
-  inside `[start, end)` — including a zero-token `#include` that actually
-  entered the file — returns `Err(FileRangeError::SpansFiles)`, whereas a
-  skipped re-include (include guard or `#pragma once`) records no inclusion
-  and gives `Ok`, as do normal single-file macro invocations inside
+  linear scan). The two indexes are separate, each with two cursors of its
+  own (WP-5627). An inclusion query, which ordinary compiles make too, scans
+  the new file and inclusion ranges for their `#include` sites, tests the
+  kind of each new expansion entry and resolves only the `#embed` ones. The
+  macro endpoints are resolved on the first cross-file macro query and
+  brought up to date by each later one; the second cursor there follows the
+  recorded macro names. The interior check is conservative: any recorded
+  inclusion inside `[start, end)` — including a zero-token `#include` that
+  actually entered the file — returns `Err(FileRangeError::SpansFiles)`,
+  whereas a skipped re-include (include guard or `#pragma once`) records no
+  inclusion and gives `Ok`, as do normal single-file macro invocations inside
   `[start, end)` and directives outside `[start, end)`.
   - `FileRangeError::NoExtent`: `d` has no recorded extent row (recording
     is off, or `d` is implicit or an instantiation).
@@ -30137,6 +30155,8 @@ pre-computed verdict in `DeclExtents::imported_ranges`):
 
 Tests: `crates/kiln_source/src/manager.rs`
 (`range_boundary_queries_cover_inclusions_embeds_and_cross_file_macros`,
+`cross_file_macros_are_indexed_only_when_asked`,
+`boundary_halves_agree_across_threads`,
 `file_matches_disk_enforces_path_identity_against_work_dir`),
 `crates/kiln_ast/src/decl_extents.rs` (row sizes, off records
 nothing, set and share, `semi`/`prefix`, truncation, lambda names,
@@ -30160,6 +30180,11 @@ declarations and copies, no instantiation has one, and
 and `namespace_unclosed_eof_dumps_rbrace_none`, WP-3875),
 `crates/kiln_driver/src/snap_tests.rs` (`snapshot_round_trip_decl_extents`,
 verifying `namespace_defs()` round-trip and invariant),
+`crates/kiln_driver/src/snap_tests/range_boundaries.rs` (the cross-file
+macro index asked late after a precompiled header (snapshot, replay,
+textual), a module import (replay, image), a header-unit import, in a
+requal session and in both units of an exact-path re-run, and never by an
+ordinary compile, WP-5627),
 `crates/kiln_driver/tests/modules_bmi.rs`
 (`image_decl_file_range_preserves_interior_errors_and_ok_controls`,
 `image_span_file_range_rejects_partial_records`,

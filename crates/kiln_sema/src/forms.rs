@@ -473,9 +473,10 @@ impl Sema<'_, '_> {
         );
         let converted = self.ast.exprs.get(x).kind() == ExprKind::ImplicitCastExpr
             && self.ast.types.as_record(ty).is_some();
-        // The element is a temporary already, bound when it was built;
-        // binding it again (around `(C{})`) destroys the object twice.
-        let x = if element { x } else { self.maybe_bind_temporary(x) };
+        // Does nothing for an element whose object is a bound temporary
+        // (`C{(C{})}`, WP-6087); one that is the value of an immediate
+        // invocation, or an arm that is, has no bind yet (WP-5995).
+        let x = self.maybe_bind_temporary(x);
         let flags = match (converted, element) {
             (true, _) => ExprFlags::NONE,
             (false, true) => ExprFlags::ELIDED_LIST,

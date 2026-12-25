@@ -45,6 +45,7 @@ mod namespace_introductions;
 mod nothrow_trait;
 mod partial_arg_ranges;
 mod pseudo_dtor_links;
+mod range_boundaries;
 #[path = "../tests/toolchain/mod.rs"]
 mod toolchain;
 mod using_declaration_routes;

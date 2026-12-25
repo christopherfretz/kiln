@@ -3299,6 +3299,25 @@ switch and the step-by-step path cannot drift:
    command, naming every failed case; so does a run that leaves no
    `.profraw` file (the compiler was not instrumented).
 3. *Merge:* `llvm-profdata merge -o <out> <dir>/*.profraw` (printed).
+   Then the *check* (WP-6225, `pgo::check_counts`): the profile is
+   refused, and the command fails, when one block holds more than 5 % of
+   its counts (`pgo::MAX_BLOCK_PERCENT`). The message names each such
+   function, the counter's index, its count and its share, and the
+   profile is renamed to `<out>.refused`, so that no later step builds
+   with it. In a sound profile the largest block
+   (`SourceManager::find_expansion`) holds 0.9 %, and 1.0 % without the
+   cases that need GCC 16. Each of the 1,000 largest blocks is compared
+   with the sum of itself and all smaller ones, not of the whole
+   profile, so that several damaged counters do not hide each other. A
+   profile with counts for fewer than 10,000 blocks is refused too: it
+   is not one of the training (112,000). So is a merged file that
+   `llvm-profdata` cannot read back. The check reads the counters only;
+   it does not see a false count below the limit. Many of those together
+   can still hide each other: it takes about 50 before that matters (45
+   blocks just under the limit leave 90 % of the true counts hot, 80
+   leave 40 %). What such a count comes from: docs/KNOWN_ISSUES.md
+   "Profile counters". A profile merged by hand after `pgo-train` is not
+   checked.
 4. *Final build:* the same plan in the normal target directory with
    `-Cprofile-use=<absolute path>` and
    `-Cllvm-args=-pgo-warn-missing-function`; xtask hides those per-function

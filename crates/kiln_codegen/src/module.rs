@@ -188,6 +188,8 @@ pub(crate) struct Cg<'a> {
     pub weak_rtti: Option<std::cell::RefCell<FxHashMap<DeclId, bool>>>,
     /// The begins [`Cg::begin_loc`] found by long walks (WP-2201).
     pub begin_memo: std::cell::RefCell<FxHashMap<kiln_ast::ExprId, Loc>>,
+    /// For the calls in the operands of `__builtin_constant_p`.
+    pub const_or_pure: std::cell::RefCell<kiln_abi::emission::ConstOrPure>,
     /// Discardable definitions not yet needed: first declaration → definition.
     pub deferred: FxHashMap<DeclId, DeclId>,
     /// Each class definition's index in completion order
@@ -586,6 +588,7 @@ impl<'a> Cg<'a> {
                 has_weak_class.then(std::cell::RefCell::default)
             },
             begin_memo: std::cell::RefCell::default(),
+            const_or_pure: std::cell::RefCell::default(),
             di: None,
         }
     }

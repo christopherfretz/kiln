@@ -242,7 +242,17 @@ clang's `CodeGenModule` pipeline:
    emitted at its `HandleTopLevelDecl` (clang `HasSideEffects` with
    possible effects: a call, and a read of a volatile glvalue,
    [intro.execution]/7, so LLVM's `static int AnchorDest = AnchorSource;`
-   with `extern volatile int AnchorSource;` is emitted; WP-801).
+   with `extern volatile int AnchorSource;` is emitted; WP-801). The
+   effects of the default member initializers, default arguments and
+   lambda captures an initializer uses are its own
+   ([basic.stc.static]/2, [class.base.init]/9; `G a{};` with
+   `struct G { int f = start(); };`), while an operand `_Generic` or
+   `__builtin_choose_expr` does not select has none (`Emit::
+   may_have_side_effects`, which also answers for the linkage-names query
+   and for which imported units have an initializer; WP-5909). Every call
+   counts, also one to a `const` or `pure` function, and so does a
+   statement expression: clang drops a variable initialized by such a
+   call, or by a statement expression without effects, and kiln keeps it.
 2. **Key-function vtables** (`emit_key_function_vtables`, clang
    `DefineUsedVTables` -> `HandleVTable`), together with those of
    explicitly instantiated classes, in one order: where the key function
@@ -814,7 +824,33 @@ them, the aggregate path included (a reversed `<=>` with a class result).
       ptr e)`, and `__builtin_constant_p(x)` that the frontend could not
       fold is `zext (call i1 @llvm.is.constant.<ty>(x))` for an integer,
       enumeration or floating operand without side effects, else `0`
-      (clang `CGBuiltin`; spec/landed/codegen/WP-1288.md).
+      (clang `CGBuiltin`; spec/landed/codegen/WP-1288.md). A statement
+      expression here has the side effects of what its body evaluates, the
+      bounds of a variable length array declared in it included; a
+      temporary's destructor and `__builtin_va_arg` are side effects
+      (`Cg::operand_may_have_side_effects`, clang `SideEffectFinder`;
+      WP-5909). So is the destruction of a variable that a declaration
+      statement of the body declares, of a variable length array always; that
+      of a condition variable is not counted yet (WP-6384). A call is one
+      unless the function it names (also through `_Generic`,
+      `__builtin_choose_expr` or `__extension__`) is a builtin that is `const`
+      or `pure`, or has the attribute: on the declaration the call names, or
+      on one before it that clang merges with that one, which a declaration
+      in a block that has ended is only when lookup found no other
+      (`kiln_abi::emission::ConstOrPure`, clang `Expr::HasSideEffects`).
+      "Before" and "ended" are asked of the text after the preprocessor
+      (WP-6413): a macro's token stands where the macro is used, then where it
+      is in the expansion, and a file's where it is included; a declaration
+      after the call in the same generic lambda, whose pattern is made before
+      its instance, does not count. Not seen yet (WP-6386,
+      docs/status/deviations.md): the attribute of a member of a class template
+      that only its definition outside the class or its explicit specialization
+      has, that of a pointer declared in a template, and that a nested
+      `__builtin_constant_p` does not evaluate its operand.
+      The arguments of the call are looked at all the same. This holds for
+      the operand only: an unused variable initialized by such a call is kept
+      (§2a). A bound counts also with parentheses round the declared name,
+      where clang evaluates it (docs/status/deviations.md).
       The unwinder builtins (WP-1428, clang `EmitBuiltinExpr`):
       `__builtin_dwarf_cfa()` is `call ptr @llvm.eh.dwarf.cfa(i32 0)`,
       `__builtin_sponentry()` (AArch64) `call ptr @llvm.sponentry.p0()`,
@@ -3818,6 +3854,13 @@ pointer, a VTT or a virtual call reports a `CodegenError` naming WP-080.
   branch fixups, the `cleanup.dest.slot` switch, and the single-exit
   rewrite. Destructors run in this order: member destructors in reverse
   declaration order, then base destructors.
+  - A cleanup that only its active flag switched off is popped like an
+    active one when the fall-through of an inner cleanup already branches
+    to its entry and forward `goto`s need that entry: index 0 gets a case
+    of the exit switch and code generation goes on there. **Deviation
+    (WP-5995):** clang 19 and 22 give the switch no such case (the path
+    without the `goto` ends in `unreachable`) and crash when a statement
+    follows (`T a[2] = {mk(Tmp()), ({ if (c) goto out; T{}; })};`).
   - `ExprWithCleanups` opens a full-expression scope.
   - `CXXBindTemporaryExpr` and `MaterializeTemporaryExpr` push
     destructor cleanups. Lifetime-extended temporaries move to the
@@ -4521,8 +4564,12 @@ off and sema rejects `try`/`throw`).
   the elements of an array being constructed
   (`RegularPartialArrayDestroy`), the elements of an array initialized
   from a braced list (`IrregularPartialArrayDestroy`, reading
-  `arrayinit.endOfInit`; only with exceptions on, as clang's
-  `needsEHCleanup`), and each base and member of a braced aggregate
+  `arrayinit.endOfInit`; a normal cleanup too, with exceptions on or off,
+  as clang 19 and 22 push it: a jump out of a statement expression in a
+  later element, or destroying the coroutine suspended there, destroys the
+  elements initialized so far, WP-5995; the temporaries of the elements are
+  destroyed before all of them, not each after its element, as clang does and
+  against [class.temporary]/4, WP-6466), and each base and member of a braced aggregate
   initialization (`pushDestroyAndDeferDeactivation`; all of these are
   deactivated, innermost first, once the object is complete, using a
   placeholder for clang's dominating instruction). An element slot of
@@ -5362,13 +5409,16 @@ operand (`T({...})`; its sema is WP-200's).
   `new T[n](...)`).
 - **Array cookies** (§7g) were re-verified for `new T[n]` with a
   non-trivial destructor. What was missing is the EH cleanup of a
-  braced-list `new T[n]{...}` (clang `EmitNewArrayInitializer`): with
-  exceptions on and a destructed element, an `array.init.end` slot (no
+  braced-list `new T[n]{...}` (clang `EmitNewArrayInitializer`): with a
+  destructed element, an `array.init.end` slot (no
   initial store) holds the current element pointer, stored before each
   explicit element, before the constructor filler loop and right after the
   `phi` of the generic loop; an `IrregularPartialArrayDestroy` over the
   base element type (no extra zero GEPs for a multidimensional array)
-  destroys `[begin, *slot)` on unwind and is deactivated on every exit.
+  destroys `[begin, *slot)` on unwind and when a later element leaves by a
+  jump (a normal cleanup too since WP-5995). It is deactivated after the
+  last initializer; where the generic loop fills the rest, after the first
+  element of that loop and on the edge that skips the loop (below).
   Inside a conditional (nothrow `new`), `begin` is saved to a slot first
   (`IrregularPartialArray::saved`).
 - **Auxiliary allocas** (clang `AddAuxAllocas` / `AllocaTrackerRAII`;
@@ -5376,7 +5426,7 @@ operand (`T({...})`; its sema is WP-200's).
   `erase_with_users`): allocas created while pushing an irregular partial
   array cleanup belong to it; when the cleanup is popped with neither a
   normal nor an EH entry, they are erased with every user, so a list that
-  cannot throw has no `arrayinit.endOfInit` / `array.init.end` traffic.
+  can neither throw nor be left has no `arrayinit.endOfInit` / `array.init.end` traffic.
 - **Allocation attributes on virtual calls**: a virtual call takes the
   allocation attributes of the method it names (`allocsize`, `noalias` for
   `malloc`, ret `align N` for a constant `alloc_align`); a non-constant
@@ -5490,7 +5540,16 @@ triples), `eh_array_destroy_throwing_global.cpp` (x86_64 exact);
   the caller's full-expression (spec/sema.md §5.10).
 - **`new T[n]{...}` generic loop:** the list's irregular partial-array
   cleanup is deactivated in the loop body after the first element's
-  initializer (clang `EmitNewArrayInitializer`). clang's
+  initializer (clang `EmitNewArrayInitializer`). With a run-time bound the
+  loop is skipped when the list has written every element. **Deviation
+  (WP-5995):** when a cleanup of the full-expression lies above it (a live
+  temporary, an awaiter), so that only its active flag switches it off,
+  the flag is cleared on the skip edge too. clang 19 and 22 clear it in the
+  loop only: where a jump makes the cleanup a normal one they destroy the
+  elements at the end of the full-expression and again by `delete[]`, and a
+  jump or an exception later in the full-expression destroys them although
+  the new-expression is complete (for a bound of 0, whatever the unset slot
+  points past). clang's
   `pushRegularPartialArrayCleanup` for a non-list `new T[n](...)` /
   `new T[n]` loop is reachable only for an element initializer that is
   neither a `CXXConstructExpr` nor a memsettable value-initialization
@@ -5504,6 +5563,7 @@ triples), `eh_array_destroy_throwing_global.cpp` (x86_64 exact);
 
 Tests: `tests/codegen/array_temporary.cpp`, `array_temporary_global.cpp`
 (x86_64 exact), `default_arg_temporary.cpp`,
+`default_arg_temporary_new_list.cpp` (deviation, WP-5995),
 `explicit_instantiation_base_dtors.cpp`; `run` tests
 `class.temporary/run-array-temporary`,
 `dcl.fct.default/run-default-arg-temporary`; constexpr tests

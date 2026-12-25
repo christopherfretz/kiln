@@ -314,6 +314,14 @@ pub(crate) struct WrittenWalkScratch {
     /// It is here because this state is transient and in no snapshot. Consumed
     /// by the first NNS component.
     pub member_array_element: bool,
+    /// True when the object of `begin_member_qualifier` is `x` of `x->N::m()`
+    /// with `x` known to be of the current instantiation, whose own
+    /// `operator->` gives the object (`is_own_arrow_object`). What that
+    /// returns is not known at the definition, but the type of `x` is, so a
+    /// template named `N` ends the search as for `this->`
+    /// (`member_qualifier_first`, WP-5817). Transient, as the field above.
+    /// Consumed by the first NNS component.
+    pub member_own_arrow: bool,
     /// True when the most recent identifier NNS component was resolved by
     /// `member_qualifier_first` in the object's class rather than in the
     /// enclosing namespace scope (WP-5497).

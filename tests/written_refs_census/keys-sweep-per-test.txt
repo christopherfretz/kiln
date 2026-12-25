@@ -82,6 +82,8 @@ tests/conformance/class.prop/trivially-copyable-closure-function-run.cpp unswept
 tests/conformance/class.prop/trivially-copyable-closure-order.cpp unrecorded-selection=32
 tests/conformance/class.spaceship/deduce.cpp unrecorded-selection=3
 tests/conformance/class.static.data/run-static-member-def-default-init-access.cpp unrecorded-selection=1
+tests/conformance/class.temporary/result-object-passed-on-coroutine-run.cpp unrecorded-selection=33
+tests/conformance/class.temporary/result-object-passed-on-std-string-run.cpp unswept:spec-replay=4 unrecorded-selection=51
 tests/conformance/class.temporary/run-template-argument-keeps-full-expression-cleanups.cpp unrecorded-selection=1
 tests/conformance/class.union/constexpr-union-copy-ended-member-in-class.cpp unrecorded-selection=399
 tests/conformance/cmp.categories/builtin.cpp unrecorded-selection=2
@@ -203,6 +205,7 @@ tests/conformance/expr.const/register-locals/cases-oven.cpp unrecorded-selection
 tests/conformance/expr.const/register-locals/cases.cpp unrecorded-selection=399
 tests/conformance/expr.const/register-locals/move-compound-operands.cpp unrecorded-selection=31
 tests/conformance/expr.delete/type-aware-operator-delete-redecl-dedup-run.cpp unrecorded-selection=29
+tests/conformance/expr.new/array-list-bound-as-written-asan-run.cpp unrecorded-selection=60
 tests/conformance/expr.new/class-operator-new-template-run.cpp unrecorded-selection=31
 tests/conformance/expr.new/constexpr-placement-ok.cpp unswept:spec-replay=1 unrecorded-selection=23
 tests/conformance/expr.new/libcxx-constexpr-containers.cpp unswept:spec-replay=7 unrecorded-selection=237

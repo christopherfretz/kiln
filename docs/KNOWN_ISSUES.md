@@ -90,6 +90,54 @@ has too (WP-1354, found by the hod project).
   line-tables-only compile unit (llc 19 and 22; `-gline-tables-only`
   and `-g1` emit no variable records or globals).
 
+## Profile counters
+
+An LLVM 19 and 22 defect that concerns a program built with IR profile
+instrumentation (`-Cprofile-generate` in rustc, `-fprofile-generate` in
+clang), so also kiln's own profile-guided build (WP-6225). The program
+runs right. Its profile can hold a false count.
+
+- **A counter is raised by a value that was never written.** For
+  `match r { None => .., Some(r) => r.field.map_or(..) }` SimplifyCFG
+  moves the load of `field`'s tag before the test for `None` and makes a
+  `select` of it:
+
+  ```llvm
+  %none = icmp eq i64 %tag, -9223372036854775807
+  %d = load i32, ptr %p, align 8, !range !0   ; not written when %none
+  %has = trunc nuw i32 %d to i1
+  %kind = select i1 %has, i32 5, i32 17
+  %k = select i1 %none, i32 0, i32 %kind
+  ```
+
+  That is allowed: with `%none` the result does not depend on `%d`. The
+  instrumentation then counts how often `%has` is true and adds it,
+  extended to 64 bits, to a counter, without a `freeze` and without
+  regard to `%none`. The extension becomes "add `%d` as it is", because
+  its `!range` says 0 or 1, and for `None` that is whatever the stack
+  held. One such counter in `HeaderSearch::resolve` came to 8.9e12 where
+  the whole training counts 1.5e10. With 99.8 % of all counts in one
+  block, LLVM took every other block for cold, and the profile-guided
+  build kept a fraction of its gain, with no error anywhere. (The two
+  constants matter: LLVM 22 can turn a `select` of 2 and 1 into an
+  addition first, and then it has nothing to count.)
+
+  kiln avoids the shape in the place where it was seen
+  (`HeaderSearch::record` in `crates/kiln_pp/src/resolver.rs` is not
+  inlined, so the field is read after the test), and
+  `cargo xtask build --pgo`, `dist --pgo` and `pgo-profile` refuse a
+  profile in which one block holds more than 5 % of all counts
+  (`spec/harness.md` "PGO build"). When that names a function: look there
+  for a field that is read before the test that says whether it was
+  written, and keep the reading function out of line.
+  `-Cllvm-args=-pgo-instr-select=false` for the instrumented and the
+  final build avoids the defect as a whole, and loses the counts of
+  every `select`. kiln does not use it.
+  The same step on the result of a comparison (`%d != -1`) adds at most
+  1 each time the block runs. Such counters remain in kiln's own
+  profile. They are too large by at most the count of their block, which
+  no check can see and which changes little.
+
 ## C mode
 
 `kiln` compiles C from 1.1.0 (`.c`, `.h`, `.i`, or `-x c`; `-std=c89`

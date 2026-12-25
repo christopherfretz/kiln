@@ -5442,6 +5442,93 @@ here because the GCC cases reaching them are template tests:
      ambiguity and access are diagnosed there. When it has none, the
      definition's `N` stands (clang's `FirstQualifierInScope`).
   3. The definition's answer is final when the class was not open.
+  4. When the definition finds no `N` that is a namespace or a type,
+     `N::` is dependent if an instantiation can find `N` in the object's
+     class (`Sema::object_class_can_gain_member`, WP-5817;
+     [temp.dep.type]/5.4): for an object of a dependent type (`T`, or a
+     member or local class of the template), and for an object of a
+     class template or partial specialization that has a dependent base
+     (`this->N::f()` in `struct S : T`), also in a friend or a nested
+     class. The instantiation looks `N` up in the class of the
+     substituted object, for `x->` after its `operator->`, and only
+     there (`Substituter::member_nns`): a namespace declared since is
+     not found. Otherwise `N` is an error at the definition ("use of
+     undeclared identifier").
+     A member or local class without a dependent base gets the same
+     error where it is the current instantiation (`this->N::f()`), but
+     only for an object that is known to be of it
+     (`Sema::check_member_qualifier`, when the qualifier is parsed):
+     `this`, a cast, a variable or a data member of such an object,
+     declared with the class, a pointer or a reference to it, and `*`
+     and parentheses on these. The class is not known, and `N` is
+     accepted until the instantiation, for what a member of another
+     class of the template has or returns (`h.p->N::f()`) and for a
+     deduced type, as in clang and g++. Nor is a member class the
+     current instantiation in the body or the *noexcept-specifier* of a
+     friend defined in it (as clang; g++ differs). For some other
+     objects that clang rejects (`o[0]`, `++o`, `O()`, `new O`, a
+     statement expression, a constant template parameter) kiln gives the
+     error in the instantiation only.
+     The `->` of a dependent array has no known class either (as clang):
+     an `N` that neither the element's class nor the context has is left
+     to the instantiation, whatever bases the class has
+     (`Sema::array_object`), and so is a later name that the `N` of the
+     definition does not have (`a->N::Q::f()`).
+     A base that is itself the current instantiation (`struct L : S` in
+     `S`) is dependent for clang 19; at level 22 its own bases decide.
+     What cannot stand before `::` is not found: a variable, a function,
+     an enumerator, a concept, or such a member of `S`
+     ([basic.lookup.qual.general]/1). A class or alias template or a
+     template template parameter named `N` still ends the search for an
+     object whose class is known (`N::` lacks its arguments); for an
+     object of type `T` the class of the instantiation is asked first.
+     In `x->N::f()` with an `x` of the current instantiation and its own
+     `operator->`, the object's class is not known at the definition, so
+     an unknown `N` is dependent, whatever bases the class has; but where
+     the type of `x` is known, a template `N` ends the search as for
+     `this->`, whatever the operator returns (as clang, which looks at
+     `x` only; `Sema::member_qualifier_first`). It is known for `this`, a
+     cast, a new object, a variable and a member of the class itself (or
+     of an anonymous union in it) with a written type, and for `*`, `++`,
+     `--`, an element, a statement expression and what `_Generic` or
+     `__builtin_choose_expr` selects on these; not for what a call, `&`,
+     `p + 0`, a comma, a conditional or a member of a member class gives,
+     nor with `auto` or `decltype`. The index of an element and the
+     controlling expression of `_Generic` count: one operand, condition or
+     argument in them, at any depth, whose type is not known in this sense
+     or is dependent makes the whole unknown. A cast to a written type,
+     `sizeof` and `noexcept` have a known type whatever they hold
+     (`Sema::is_own_arrow_object`). Where it is not known the instantiation's
+     class is asked first, as for `T`. For a template template parameter
+     `N` the error comes in the instantiation, for `this->` too; clang
+     gives it at the definition.
+     This walk approximates what clang knows of the type of `x`; clang
+     stores it when it builds the expression (WP-6424 is to do so).
+     Where the walk says unknown and clang knows the type, an ill-formed
+     `x->N::f()` with a class or alias template `N` in scope is accepted
+     and calls the member of the object's own `N`. Examples: a call of a
+     function that is no member, a name declared with `auto` or an
+     unscoped enumerator in the index; there too `-`, `~`, `+`, `!` or
+     `*` on a member of a base that is not dependent (`a[-k]`, `a[*kp]`)
+     or on a static member named through an object (`a[-s.c]`); `!` and
+     `+` on a pointer to the class; an object made in place, of the
+     class (`a[S().n]`) or, in a statement expression, of any class
+     (`({ a[V{0}.k]; })`); a statement expression without a value
+     (`a[(({ int i = 0; }), 0)]`); `delete` and `throw` with an operand
+     of dependent type (`a[(delete a, 0)]`, `a[0 ? throw h.z : 0]`);
+     `*__builtin_va_arg(l, S *)`; `*a` and `a->` on an array `a` of the
+     class (WP-5875).
+     Where the walk says known and clang does not know the type, a program
+     that clang accepts is refused, as it was before WP-5817; g++ refuses
+     it too. Examples: a member of a base that is not dependent, in the
+     index (`a[this->k]`, `a[s.k]`, `a[h.k]` with `struct H : K`);
+     `a[({ s.c; }) + 0]` with a static member `c`; `a[({ h.v; }).k]` with
+     a member `v` of a class that is not dependent; `__builtin_choose_expr`
+     with a condition such as `sizeof(h.z) == 4`; `_Generic` with a
+     dependent type as its controlling operand; `a[e ?: 0]` with an
+     unscoped enumerator `e` of the class or the member function.
+     Access is a gap (WP-6262): `this->N::f()` is accepted when the `N`
+     of the instantiation is a public alias of a private base.
 
   An object's class is open when an instantiation can find another
   member `N` in it:
@@ -5513,6 +5600,9 @@ here because the GCC cases reaching them are template tests:
   `struct L { S *p; } l;`. clang 19 and 22 look `N` up again for these
   seven; g++ 13, 14 and 16.1 keep the definition's
   (docs/status/deviations.md).
+  Such an object is dependent for all of them, also when `S` has no
+  base: `h.p->N::m()` with an `N` that nothing declares is accepted until
+  it is instantiated, and an error at the definition in kiln.
 
   *How the instantiation tells.* Nothing is stored at the definition. The
   substitution compares the type that the pattern's object has with the

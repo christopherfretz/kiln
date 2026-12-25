@@ -2132,7 +2132,7 @@ impl Parser<'_, '_> {
             self.s.begin_member_qualifier(e, arrow, self.ident());
             let q = self.parse_nested_name_nns();
             self.s.end_member_qualifier();
-            let Ok(q) = q else { return None };
+            let q = q.ok().filter(|&q| self.s.check_member_qualifier(e, arrow, q))?;
             if q.is_some() {
                 link = self.nns_link;
             }
@@ -2439,7 +2439,7 @@ impl Parser<'_, '_> {
             self.s.begin_member_qualifier(e, arrow, self.ident());
             let q = self.parse_nested_name_upto(Some(first_at - 1));
             self.s.end_member_qualifier();
-            let q = q.ok()?;
+            let q = q.ok().filter(|&q| self.s.check_member_qualifier(e, arrow, q))?;
             if self.pos() + 1 != first_at {
                 return None;
             }
