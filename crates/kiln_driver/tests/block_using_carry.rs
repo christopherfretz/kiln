@@ -40,7 +40,8 @@ fn ok(dir: &Path, args: &[&str]) -> String {
 }
 
 /// The name and line of the entity of each `DIImportedEntity` of `ir` in a
-/// function: those of a namespace are not repeated in an importer.
+/// function: those of a namespace are not repeated in an importer. A type of
+/// the compiler's own has no line.
 fn imported(ir: &str) -> Vec<String> {
     let field = |l: &str, f: &str| {
         let at = l.find(f).unwrap_or_else(|| panic!("no {f} in {l}")) + f.len();
@@ -59,7 +60,8 @@ fn imported(ir: &str) -> Vec<String> {
         })
         .map(|l| {
             let e = node(l, "entity: ");
-            format!("{}@{}", field(e, "name: "), field(e, " line: "))
+            let line = if e.contains(" line: ") { field(e, " line: ") } else { String::new() };
+            format!("{}@{line}", field(e, "name: "))
         })
         .collect();
     out.sort();
@@ -237,7 +239,7 @@ fn a_target_without_a_record_is_looked_up() {
         let (image, notes) = observe(&d, &[level, "-fkiln-bmi-image", module]);
         assert!(notes.lines().any(|l| l == IMAGE), "{level}:\n{notes}");
         assert_eq!((replay.0, image.0), (2, 1), "{level}: the instantiation's alone");
-        assert_eq!(replay.1, image.1, "{level}");
+        assert_eq!((&replay.1, &image.1), (&vec!["__int128_t@".to_owned()], &replay.1), "{level}");
     }
 }
 
