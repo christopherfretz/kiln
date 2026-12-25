@@ -410,7 +410,9 @@ impl Sema<'_, '_> {
         }
         // `Always<T>::n` for an alias template that ignores its argument:
         // the declaration found does not name `T`.
-        if u.any && let Some(&x) = ex.decl_ref_extra(e) {
+        if u.any
+            && let Some(&x) = ex.decl_ref_extra(e)
+        {
             if let Some(q) = x.qualifier {
                 self.used_in_nns(q, u, d)?;
             }
