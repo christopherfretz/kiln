@@ -25561,15 +25561,16 @@ out (WP-6249). The later requirements count, so the key itself stays
 `cert=0`. When the check of `C` was cut short, or looks up what its key has no
 row for, the requirement keeps its place.
 
-**Where the check stopped.** Each requires-expression whose check ended at a
-failed requirement, and which has a skipped place in that requirement or
-behind it, gives its key one line `skipped-after=`, and the `skipped-at=` line
-of each such place repeats it as ` after=` (WP-6249). The value is the
-position of the first token of the failed requirement, `#`, and the number of
-that requirement among those of its requires-expression, from 1:
-`skipped-after=1:57#2`. The first token is that of the expression, so it
-stands behind the `{` of a compound requirement and behind the `requires` of
-a nested one; a type requirement begins at its `typename`.
+**Where the check stopped.** A requires-expression whose check ended at a
+failed requirement has a *stop*. Each stop with a skipped place in that
+requirement or behind it gives the key exactly one line `skipped-after=`, so a
+key has as many as it has such stops, and the `skipped-at=` line of each such
+place repeats its stop as ` after=` (WP-6249). The value is the position of the
+first token of the failed requirement, `#`, and the number of that requirement
+among those of its requires-expression, from 1: `skipped-after=1:57#2`. The
+first token is that of the expression, so it stands behind the `{` of a
+compound requirement and behind the `requires` of a nested one; a type
+requirement begins at its `typename`.
 
 - The number counts the requirements as written. A pack expansion or a fold
   inside a requirement does not make it more than one, and a requirement that
@@ -25577,22 +25578,34 @@ a nested one; a type requirement begins at its `typename`.
   requirements alone can move the position and leaves the number.
 - `#0` with the position of the `requires`: a parameter of the
   requires-expression failed, so no requirement was checked.
-- A place inside two requires-expressions that both stopped belongs to the
-  inner one.
-- A failed requirement that is itself a requires-expression
-  (`requires requires { ... };`, also in parentheses) failed because that one
-  stopped: the line gives the inner stop, position and number, and the places
-  behind the outer requirement belong to it too. In a longer requirement
-  (`requires requires { ... } && B<T>;`) each has a line of its own.
+- The number is that of the list the place stands in: a place belongs to the
+  innermost requires-expression around it that stopped. In
+  `requires { requires requires { t.b; t.c; }; hit(t); }` without a `b`, `c`
+  has `#1` of the inner list and `hit` has `#1` of the outer one, and the key
+  has two lines `skipped-after=`. So when the requirement that failed changes
+  places with one that holds, the number of the places behind both changes,
+  whatever kind of requirement it is. An inner stop with no place left
+  (`requires { t.b; }`) has no line.
+- That holds also when the two ended in different evaluations, the outer one
+  for one element of a fold and the inner one for another: the places in the
+  inner one have the inner stop, in whatever order the elements stand. A place
+  of the inner one in front of its stop was left out only where the outer one
+  ended, and has the outer stop.
 - When the requires-expression was checked more than once under the key (the
   elements of a fold over it, or a check in steps), the line gives the
   failed requirement with the lowest number. Another element can have ended
   later or passed; the reason of such a place is never `later-requirement`.
 - A concept named by a concept has a key of its own, and the line is there.
 - A place that no failed requirement cut off (the right side of a decided
-  `&&` or `||`, an element behind the failed one of a pack expansion outside a
-  requires-expression, the rest of a declaration, the body of a lambda, which
-  is checked by itself) has no ` after=`.
+  `&&` or `||` outside the failed requirement, an element behind the failed
+  one of a pack expansion outside a requires-expression, the rest of a
+  declaration, the body of a lambda, which is checked by itself) has no
+  ` after=`.
+- The closed list of WP-6223 above alone decides `later-requirement`. The
+  ` after=` with its number is a fact of its own that every skipped place in or
+  behind a failed requirement keeps, also with the reason `unknown`: in
+  `requires { requires Full<T>; t.b; }` with an unsatisfied `Full<T>`, `b` is
+  `unknown` and has its ` after=`.
 - The line is no reason and changes no count: `cert=0` stays.
 
 **`rest-of-declaration`** says that g++ 13, 14 and 16.1 and clang 19 and 22

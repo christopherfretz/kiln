@@ -22,7 +22,7 @@ use kiln_ast::written_refs::{
 use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_diag::DiagId;
 use kiln_source::fx::{FxHashMap, FxHashSet};
-use kiln_source::{Loc, Span};
+use kiln_source::{ExpansionKind, Loc, Span};
 
 use super::{KeyAccount, KeyScope, KeyScopeMark, ScopeEvent, is_qualifying_subst_row};
 use crate::Sema;
@@ -201,15 +201,10 @@ impl Sema<'_, '_> {
         self.ast.templates.requirements(rq).get((n as usize).checked_sub(1)?)
     }
 
-    /// The requires-expression that a requirement `requires requires { ... }`
-    /// is: number `n` (from 1) of requires-expression `e`.
-    fn requirement_is_requires(&self, e: ExprId, n: u32) -> Option<ExprId> {
-        let Requirement::Nested(x) = *self.requirement(e, n)? else { return None };
-        let x = self.ignore_parens(x);
-        self.ast.requires_of(x).map(|_| x)
-    }
-
-    /// Whether `a` stands before `b` in the text after macro expansion.
+    /// Whether `a` stands before `b` in the text after macro expansion. The
+    /// answer is the same in a unit that has the places from a module image:
+    /// that keeps where each expansion is and what it is spelled from, but
+    /// not the order in which the expansions were made.
     fn is_written_before(&self, a: Loc, b: Loc) -> bool {
         let sm = self.diags.sm();
         // The invocation in the file, then the place in the text of each
@@ -225,19 +220,36 @@ impl Sema<'_, '_> {
             out.reverse();
             out
         };
-        if !a.is_valid() || !b.is_valid() {
-            return false;
+        let (mut a, mut b) = (a, b);
+        loop {
+            if !a.is_valid() || !b.is_valid() {
+                return false;
+            }
+            if a.is_file() && b.is_file() || sm.expansion_loc(a) != sm.expansion_loc(b) {
+                return kiln_ast::exact_map::is_before_in_tu(sm, a, b);
+            }
+            let (pa, pb) = (path(a), path(b));
+            let Some((&x, &y)) = pa.iter().zip(&pb).find(|(x, y)| x != y) else {
+                return pa.len() < pb.len();
+            };
+            match (sm.expansion_info(x), sm.expansion_info(y)) {
+                // Two pieces of the argument for one parameter: they stand in
+                // the order in which that argument was written.
+                (Some(p), Some(q))
+                    if p.base != q.base
+                        && p.kind == ExpansionKind::MacroArg
+                        && q.kind == ExpansionKind::MacroArg =>
+                {
+                    (a, b) = (p.spelling, q.spelling);
+                }
+                _ => return x < y,
+            }
         }
-        if a.is_file() && b.is_file() || sm.expansion_loc(a) != sm.expansion_loc(b) {
-            return kiln_ast::exact_map::is_before_in_tu(sm, a, b);
-        }
-        path(a) < path(b)
     }
 
     /// The number of the first failed requirement of each requires-expression
     /// (by its place) that was checked under key `s`, 0 for a parameter: the
-    /// least when several evaluations ended, each at its own. In the order
-    /// in which the first of them ended, so an inner one stands first.
+    /// least when several evaluations ended, each at its own.
     fn requires_ends(&self, s: &KeyScope) -> Vec<(ExprId, u32)> {
         let mut out: Vec<(ExprId, u32)> = Vec::new();
         let mut by_place: FxHashMap<Loc, usize> = FxHashMap::default();
@@ -896,46 +908,59 @@ impl Sema<'_, '_> {
     }
 
     /// Gives each skipped place of `out` in a requires-expression whose check
-    /// ended the failed requirement it belongs to or stands behind: that of
-    /// the innermost such expression around it. Keeps the requirements with
-    /// such a place.
+    /// ended the failed requirement it belongs to or stands behind. In
+    /// several such expressions that of the innermost, in whatever order they
+    /// ended. Keeps the requirements with such a place.
     fn attribute_to_stops(&self, s: &KeyScope, out: &mut KeySkipAccount) {
         if out.names.is_empty() {
             return;
         }
+        struct End {
+            /// The `requires`.
+            start: Loc,
+            /// The failed requirement, by its first token and number.
+            stop: SkipStop,
+            /// The end of the expression.
+            hi: Loc,
+            /// The stop's number in the key's list, 0 while no place has it.
+            number: u16,
+        }
+        let mut ends: Vec<End> = self
+            .requires_ends(s)
+            .into_iter()
+            .map(|(e, ordinal)| {
+                let start = self.ast.exprs.get(e).loc();
+                let at = self.requirement_begin(e, ordinal, true).unwrap_or(start);
+                let hi = self.ast.exprs.end_loc(e).unwrap_or_else(|| self.whole_range(e).hi);
+                End { start, stop: SkipStop { at, ordinal }, hi, number: 0 }
+            })
+            .collect();
         let refs = &self.ast.written_refs;
-        let ends = self.requires_ends(s);
-        let mut numbers: FxHashMap<ExprId, u16> = FxHashMap::default();
-        for &(e, failed) in &ends {
-            // A requirement that is itself a requires-expression failed
-            // because that one stopped, which says it more closely.
-            let (mut inner, mut told) = (e, failed);
-            while let Some(x) = self.requirement_is_requires(inner, told)
-                && let Some(&(x, n)) = ends.iter().find(|y| y.0 == x)
-            {
-                (inner, told) = (x, n);
+        for n in &mut out.names {
+            let place = n.entry.map_or(n.at, |w| refs.get(w).range.lo);
+            if !place.is_valid() {
+                continue;
             }
-            let start = self.ast.exprs.get(e).loc();
-            let begin = |e: ExprId, n: u32| {
-                self.requirement_begin(e, n, true).unwrap_or_else(|| self.ast.exprs.get(e).loc())
-            };
-            let (lo, at) = (begin(e, failed), begin(inner, told));
-            let hi = self.ast.exprs.end_loc(e).unwrap_or_else(|| self.whole_range(e).hi);
-            for n in out.names.iter_mut().filter(|n| n.stop == 0) {
-                let place = n.entry.map_or(n.at, |w| refs.get(w).range.lo);
+            let mut inner: Option<usize> = None;
+            for (i, x) in ends.iter().enumerate() {
                 // An operand at the start stands for all that is left.
-                let whole = n.entry.is_none() && place == start;
-                if !place.is_valid()
-                    || !whole
-                        && (self.is_written_before(place, lo) || self.is_written_before(hi, place))
+                let whole = n.entry.is_none() && place == x.start;
+                if (whole
+                    || !self.is_written_before(place, x.stop.at)
+                        && !self.is_written_before(x.hi, place))
+                    && inner.is_none_or(|j| self.is_written_before(ends[j].start, x.start))
                 {
-                    continue;
+                    inner = Some(i);
                 }
-                n.stop = *numbers.entry(inner).or_insert_with(|| {
-                    out.stops.push(SkipStop { at, ordinal: told });
-                    u16::try_from(out.stops.len()).unwrap_or(0)
-                });
             }
+            let Some(x) = inner.map(|i| &mut ends[i]) else { continue };
+            if x.number == 0
+                && let Ok(number) = u16::try_from(out.stops.len() + 1)
+            {
+                out.stops.push(x.stop);
+                x.number = number;
+            }
+            n.stop = x.number;
         }
     }
 

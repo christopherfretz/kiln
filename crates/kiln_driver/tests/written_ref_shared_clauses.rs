@@ -28,6 +28,16 @@ const DUMP: [&str; 2] = ["-fsyntax-only", "-fkiln-dump-written-refs"];
 /// The sorted lines of kiln's dump for `args` about the satisfaction keys
 /// that begin with `of`, with `acme::S` written as `legacy::S`.
 fn key_lines(dir: &Path, level: &str, of: &str, args: &[&[&str]]) -> Vec<String> {
+    lines_and_messages(dir, level, of, args).0
+}
+
+/// [`key_lines`], and kiln's messages.
+fn lines_and_messages(
+    dir: &Path,
+    level: &str,
+    of: &str,
+    args: &[&[&str]],
+) -> (Vec<String>, String) {
     let out = Command::new(env!("CARGO_BIN_EXE_kiln"))
         .current_dir(dir)
         .args(["--driver-mode=g++", "--target=aarch64-unknown-linux-gnu", "-std=c++20", "-w"])
@@ -35,7 +45,8 @@ fn key_lines(dir: &Path, level: &str, of: &str, args: &[&[&str]]) -> Vec<String>
         .args(args.concat())
         .output()
         .unwrap();
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let messages = String::from_utf8(out.stderr).unwrap();
+    assert!(out.status.success(), "{messages}");
     // A mark of the unit itself, which is not carried (§18.14.14).
     let mut lines: Vec<String> = String::from_utf8(out.stdout)
         .unwrap()
@@ -46,7 +57,7 @@ fn key_lines(dir: &Path, level: &str, of: &str, args: &[&[&str]]) -> Vec<String>
         .map(str::to_owned)
         .collect();
     lines.sort();
-    lines
+    (lines, messages)
 }
 
 /// The lines for `text` with class `S` in `legacy`, and with it in `acme`.
@@ -154,8 +165,10 @@ fn the_implicit_equality_has_the_account_of_the_clause() {
     }
 }
 
-/// The account of the `==` in a precompiled header, a module file and a
-/// module image is the one of the text.
+/// The account of the `==` in a precompiled header and a module file is the
+/// one of the text. A module in which a defaulted `<=>` declared an `==` has
+/// no image, so its reader has the lines from the replayed module. When such
+/// a module gets an image, this test fails and has to compare its lines.
 #[test]
 fn the_account_of_the_implicit_equality_is_carried() {
     let header = format!(
@@ -188,10 +201,14 @@ fn the_account_of_the_implicit_equality_is_carried() {
         two(&included);
         file("m.cppm", &format!("export module m;\nexport {{\n{header}}}\n"));
         file("t.cpp", &format!("import m;\n{unit}"));
-        for image in [&[][..], &["-fkiln-bmi-image"]] {
-            let _ = kiln(&[image, &["--precompile", "m.cppm", "-o", "m.pcm"]]);
-            let carried = kiln(&[&DUMP, image, &["-fmodule-file=m=m.pcm", "t.cpp"]]);
-            assert_eq!(included, carried, "module, {image:?}, level {level}");
+        let refused =
+            "no declaration image: a defaulted three-way comparison that declared an equality";
+        for (image, said) in [("-fno-kiln-bmi-image", ""), ("-fkiln-bmi-image", refused)] {
+            let module = ["-v", image, "--precompile", "m.cppm", "-o", "m.pcm"];
+            let (_, messages) = lines_and_messages(&dir, level, "W<", &[&module]);
+            assert!(messages.contains(said), "{messages}");
+            let carried = kiln(&[&DUMP, &[image, "-fmodule-file=m=m.pcm", "t.cpp"]]);
+            assert_eq!(included, carried, "module, {image}, level {level}");
         }
     }
 }

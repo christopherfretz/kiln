@@ -69,6 +69,7 @@ fn places_and_stops(tag: &str, source: &str, level: u32, of: &str) -> Lines {
         let first = text.chars().next().unwrap();
         let token: String =
             text.chars().take_while(|&c| name(c) == name(first) && c != ' ' && c != '(').collect();
+        let token = if token.is_empty() { first.to_string() } else { token };
         ((row, column), token)
     };
     let stop_of = |text: &str| {
@@ -388,21 +389,38 @@ fn a_key_says_where_the_check_stopped() {
             &["t#1", "typename#2", "T#1"],
             &[("b", Some("t#1")), ("d", Some("typename#2")), ("f", Some("T#1"))],
         ),
-        // A requirement that is a requires-expression failed where that one
-        // stopped, with or without something behind it in there.
+        // A requirement that is a requires-expression: what stands behind
+        // the outer requirement has the number in the outer list, and what is
+        // left in the inner one that in the inner list. Each stop with a
+        // place has one line.
         (
             "stop_nested",
-            concept("requires (T t) { sizeof(T); requires (requires { sizeof(t); T::n; }); t.b; }"),
+            concept("requires (T t) { requires (requires { sizeof(t); T::n; }); t.b; }"),
             "sat:C@",
-            &["T#2"],
-            &[("b", Some("T#2"))],
+            &["(#1"],
+            &[("b", Some("(#1"))],
         ),
         (
             "stop_nested_more",
             concept("requires (T t) { requires requires { T::n; hit(t); }; t.b; }"),
             "sat:C@",
-            &["T#1"],
-            &[("hit", Some("T#1")), ("b", Some("T#1"))],
+            &["requires#1", "T#1"],
+            &[("hit", Some("T#1")), ("b", Some("requires#1"))],
+        ),
+        (
+            "stop_nested_twice",
+            concept(
+                "requires (T t) { sizeof(T); requires requires { requires requires { T::n; \
+                 hit(t); }; t.a; }; t.b; t.c; }",
+            ),
+            "sat:C@",
+            &["requires#2", "requires#1", "T#1"],
+            &[
+                ("hit", Some("T#1")),
+                ("a", Some("requires#1")),
+                ("b", Some("requires#2")),
+                ("c", Some("requires#2")),
+            ],
         ),
         // One inside a longer requirement is a stop of its own.
         (
@@ -502,8 +520,8 @@ fn the_number_counts_the_requirements_as_written() {
         ("sat:Over@", &[]),
         ("sat:Named@", &[2]),
         ("sat:Conj@", &[2]),
-        // The inner requires-expression, whose one requirement failed.
-        ("sat:Nest@", &[1]),
+        // The place stands behind the outer requirement.
+        ("sat:Nest@", &[2]),
         // Two keys, for `E, E` and `G, E`: in each an element stopped at 1.
         ("sat:Fold@", &[1, 1]),
         // One element stopped at 2 and one at 1: the first requirement at
@@ -612,10 +630,92 @@ fn the_stop_follows_the_failure() {
     }
 }
 
+/// Two requirements of a list change places and the check stops at another
+/// one: the number of what stands behind both changes, also when they are
+/// requires-expressions.
+#[test]
+fn a_swap_of_two_requirements_changes_the_number() {
+    let pairs = [
+        ("T::n;", "sizeof(T);"),
+        ("requires requires { t.b; };", "requires requires { t.a; };"),
+        ("requires requires { t.b; };", "sizeof(T);"),
+        ("requires (requires { sizeof(T); t.b; t.c; });", "sizeof(T);"),
+        ("requires requires { requires requires { t.b; }; };", "{ t.a } noexcept;"),
+    ];
+    let text = |first: &str, second: &str| {
+        format!(
+            "struct A {{ int a; }};\ntemplate <class T> int hit(T);\ntemplate <class T> \
+             concept C = requires (T t) {{ {first} {second} hit(t); }};\nbool x = C<A>;\n"
+        )
+    };
+    for (i, (fails, holds)) in pairs.iter().enumerate() {
+        for level in [19, 22] {
+            for (source, number) in [(text(fails, holds), "#1"), (text(holds, fails), "#2")] {
+                let tag = format!("swap-{i}{number}").replace('#', "-");
+                let (found, _) = places_and_stops(&tag, &source, level, "sat:C@");
+                let (_, _, after) = found.iter().find(|x| x.0 == "hit").unwrap();
+                let after = after.as_deref().unwrap();
+                assert!(after.ends_with(number), "{source}, level {level}: {after}");
+            }
+        }
+    }
+}
+
+/// A place in a requires-expression inside another one belongs to the inner
+/// one, also when the outer one ended for one element of a pack and the inner
+/// one for another, in whatever order the elements stand. A place in front of
+/// the inner stop was left out only where the outer one ended.
+#[test]
+fn a_place_belongs_to_the_inner_expression_in_every_order_of_a_pack() {
+    let text = "struct E {};\nstruct B { int b, c; };\nstruct D { int a, b, c, m; };\n\
+        template <class T> int hit(T);\n\
+        template <class... T> concept C = (requires (T t) { sizeof(T); t.b; \
+        requires requires { sizeof(T); t.c; t.a; T::m; hit(t); T::l; }; hit(t); } || ...);\n";
+    // `E` stops at `t.b`, `B` at `t.a` and `D` at `T::l`.
+    for order in ["E, B", "B, E", "D, E, B", "B, D, E", "E, B, D"] {
+        for level in [19, 22] {
+            let tag = format!("order-{}", order.replace(", ", ""));
+            let source = format!("{text}bool x = C<{order}>;\n");
+            let (found, stops) = places_and_stops(&tag, &source, level, "sat:C@");
+            let found: Vec<(&str, &str)> =
+                found.iter().map(|(t, _, a)| (&t[..], a.as_deref().unwrap_or(""))).collect();
+            let (outer, inner) = ("t#2", "t#3");
+            let want = [
+                ("c", outer),
+                ("a", inner),
+                ("m", inner),
+                ("hit", inner),
+                ("l", inner),
+                ("hit", outer),
+            ];
+            assert_eq!(found, want, "{order}, level {level}");
+            assert_eq!(stops, [outer, inner], "{order}, level {level}");
+        }
+    }
+}
+
+/// With several evaluations the number is the lowest, wherever the element
+/// stands that ended there.
+#[test]
+fn the_lowest_number_counts() {
+    let text = "struct A { int a; };\nstruct G { using n = int; int a, b; };\n\
+        template <class T> int hit(T);\ntemplate <class... T> concept C = (requires { \
+        sizeof(T); T().a; typename T::n; T().b; hit(T()); T::m; hit(T()); } || ...);\n";
+    for order in ["A, G, G", "G, A, G", "G, G, A"] {
+        for level in [19, 22] {
+            let tag = format!("lowest-{}", order.replace(", ", ""));
+            let source = format!("{text}bool x = C<{order}>;\n");
+            let (_, stops) = places_and_stops(&tag, &source, level, "sat:C@");
+            assert_eq!(stops, ["typename#3"], "{order}, level {level}");
+        }
+    }
+}
+
 const DUMP: [&str; 2] = ["-fsyntax-only", "-fkiln-dump-written-refs"];
 
-/// The sorted lines about skipped places that kiln prints for `args`.
-fn skip_lines(dir: &std::path::Path, level: &str, args: &[&[&str]]) -> Vec<String> {
+/// The sorted lines about skipped places that kiln prints for `args`, and
+/// its messages.
+fn run(dir: &std::path::Path, level: &str, args: &[&[&str]]) -> (Vec<String>, String) {
     let out = Command::new(env!("CARGO_BIN_EXE_kiln"))
         .current_dir(dir)
         .args(["--driver-mode=g++", "--target=aarch64-unknown-linux-gnu", "-std=c++20", "-w"])
@@ -623,7 +723,8 @@ fn skip_lines(dir: &std::path::Path, level: &str, args: &[&[&str]]) -> Vec<Strin
         .args(args.concat())
         .output()
         .unwrap();
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let messages = String::from_utf8(out.stderr).unwrap();
+    assert!(out.status.success(), "{messages}");
     let mut lines: Vec<String> = String::from_utf8(out.stdout)
         .unwrap()
         .lines()
@@ -631,11 +732,15 @@ fn skip_lines(dir: &std::path::Path, level: &str, args: &[&[&str]]) -> Vec<Strin
         .map(str::to_owned)
         .collect();
     lines.sort();
-    lines
+    (lines, messages)
 }
 
-/// A precompiled header, a module file and a module image keep the stops,
-/// position and number.
+fn skip_lines(dir: &std::path::Path, level: &str, args: &[&[&str]]) -> Vec<String> {
+    run(dir, level, args).0
+}
+
+/// A precompiled header and a module file keep the stops, position and
+/// number. This text has no module image: that is [`an_image_has_the_stops`].
 #[test]
 fn stops_are_carried() {
     let text = format!(
@@ -682,10 +787,65 @@ namespace in_header {{
         assert_eq!(count(&included, " skipped-after="), 36, "{included:#?}");
         file("m.cppm", &format!("export module m;\nexport {{\n{text}}}\n"));
         file("t.cpp", &format!("import m;\n{unit}"));
-        for image in [&[][..], &["-fkiln-bmi-image"]] {
-            let _ = kiln(&[image, &["--precompile", "m.cppm", "-o", "m.pcm"]]);
-            let carried = kiln(&[&DUMP, image, &["-fmodule-file=m=m.pcm", "t.cpp"]]);
-            assert_eq!(included, carried, "module, {image:?}, level {level}");
+        let _ = kiln(&[&["--precompile", "m.cppm", "-o", "m.pcm"]]);
+        let carried = kiln(&[&DUMP, &["-fmodule-file=m=m.pcm", "t.cpp"]]);
+        assert_eq!(included, carried, "module, level {level}");
+    }
+}
+
+/// A module of which kiln makes an image. The keys of `Def` are in it with
+/// their stops, two of them for one key. The reader makes that of `f` from a
+/// constraint that macros write, one place by an argument of an argument.
+const IMAGED: &str = "\
+#define MEM(T, m) T().m
+#define RR(...) requires { __VA_ARGS__ }
+struct A { int a; };
+struct G { using n = int; int a, b; };
+template <class T> int hit(T);
+template <class T, bool Q = requires { T().a; T::n; hit(T()); T::m; }
+                         || requires { T().b; hit(T()); T::m; }>
+struct Def { static constexpr int v = 3; };
+inline int c1() { return Def<A>::v + Def<G>::v; }
+template <class T> requires RR(MEM(T, a); hit(T());) constexpr int f(T) { return 1; }
+constexpr int f(...) { return 2; }
+inline int h() { return f(A()); }
+";
+
+/// The reader of a module image has the lines of the text.
+#[test]
+fn an_image_has_the_stops() {
+    let unit = "struct E {};\nint u() { return f(E()); }\n\
+                int v = Def<A>::v + Def<G>::v + Def<E>::v;\n";
+    for level in ["19", "22"] {
+        let dir = scratch(&format!("skips-stops-image-{level}"));
+        let file = |name: &str, text: &str| fs::write(dir.join(name), text).unwrap();
+        file("m.cppm", &format!("\n\n{IMAGED}"));
+        file("t.cpp", &format!("#include \"m.cppm\"\n{unit}"));
+        let (text, _) = run(&dir, level, &[&DUMP, &["t.cpp"]]);
+        let number = |key: &str| -> Vec<&str> {
+            let of = |l: &&String| l.contains(key) && l.contains(" skipped-after=");
+            text.iter().filter(of).map(|l| l.rsplit_once('#').unwrap().1).collect()
+        };
+        // `A`, `E` and `G`.
+        assert_eq!(number("default:Def@"), ["2", "1", "1", "1", "2"], "{text:#?}");
+        assert_eq!(number("sat:f@"), ["1"], "{text:#?}");
+        file("m.cppm", &format!("export module m;\nexport {{\n{IMAGED}}}\n"));
+        file("t.cpp", &format!("import m;\n{unit}"));
+        for (image, made, read) in [
+            (
+                "-fkiln-bmi-image",
+                "with a declaration image of",
+                "imported 'm' from its declaration image",
+            ),
+            ("-fno-kiln-bmi-image", "", ""),
+        ] {
+            let module = ["-v", image, "--precompile", "m.cppm", "-o", "m.pcm"];
+            let (_, messages) = run(&dir, level, &[&module]);
+            assert!(messages.contains(made), "{messages}");
+            let args = ["-v", image, "-fmodule-file=m=m.pcm", "t.cpp"];
+            let (lines, messages) = run(&dir, level, &[&DUMP, &args]);
+            assert!(messages.contains(read), "{messages}");
+            assert_eq!(text, lines, "{image}, level {level}");
         }
     }
 }
