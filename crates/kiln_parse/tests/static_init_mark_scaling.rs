@@ -121,9 +121,30 @@ fn trait_of_parameters() {
     }
 }
 
-/// 200 variables that use one kept specialization of a constructor template,
-/// whose signature depends on a chain of 200 classes: the chain is read once
-/// for each variable.
+/// 200 variables that use one kept answer of a concept, which depends on a
+/// chain of 200 classes: the chain is read once for each variable.
+#[test]
+fn kept_satisfaction() {
+    if kiln_ast::expr::walk_steps().is_none() {
+        return;
+    }
+    for opts in [opts19(), ParseOptions::default()] {
+        let src = format!(
+            "{CHAIN}template <class T> concept C = S<200 + 0 * sizeof(T)>::v > 0;\n\
+             template <int N> struct Y {{ static int m; }};\n\
+             template <int N> int Y<N>::m = C<int> && N;\n\
+             template <int N> int sum() {{\n  if constexpr (N == 0) return 0;\n  \
+             else return Y<N>::m + sum<N - 1>();\n}}\nint r() {{ return sum<200>(); }}\n"
+        );
+        let (steps, p) = added(&src, &opts);
+        assert!(!p.dump.contains("static-init-late"), "a walk gave up");
+        eprintln!("a kept answer 200 times (clang {}): {steps}", opts.clang_compat);
+        assert!(steps <= 200 * 200 * 8, "{steps} steps");
+    }
+}
+
+/// The same for a kept specialization of a constructor template, whose
+/// signature depends on the chain.
 #[test]
 fn kept_formation() {
     if kiln_ast::expr::walk_steps().is_none() {

@@ -532,9 +532,7 @@ impl Sema<'_, '_> {
             let needs = &self.vis_namespaces.needs;
             let on = needs.satisfied.get(&key).copied();
             let found = needs.prefix_len.saturating_sub(1);
-            // Not what the check computed (WP-6112).
-            let found = on.map_or(found, |on| on.found);
-            self.note_kept(Kept { found, made: 0 });
+            self.note_kept(on.unwrap_or(Kept { found, made: 0 }));
         }
     }
 

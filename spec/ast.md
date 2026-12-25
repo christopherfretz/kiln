@@ -29840,7 +29840,8 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
     finds: **a kept answer keeps its record**, and whoever uses it again
     depends on what its making computed (`Kept`). That holds for the
     signature and the *explicit-specifier* of a function template's
-    specialization, a failed one too (`mark_by_kept_formation`). One that a precompiled
+    specialization, a failed one too (`mark_by_kept_formation`), and for a
+    satisfaction check (`mark_by_kept_satisfaction`). One that a precompiled
     header made has no record and counts as made at the header's end. What was visited
     for one constant is not visited again for one evaluated before it, so
     the whole walk has one budget.
