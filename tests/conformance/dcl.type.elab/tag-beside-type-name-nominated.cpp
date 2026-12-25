@@ -5,8 +5,8 @@
 //@ std: c++17
 //@ expect: compile-fail
 //@ strict-diags
-//@ diag: 26:47 error "redefinition of 'S' as different kind of symbol"
-//@ diag: 26:25 note "previous definition is here"
+//@ diag: 27:34 error "redefinition of 'S' as different kind of symbol"
+//@ diag: 25:22 note "previous definition is here"
 //@ diag: 31:48 error "redefinition of 'S' as different kind of symbol"
 //@ diag: 31:23 note "previous definition is here"
 //@ diag: 34:11 error "reference to 'S' is ambiguous"
@@ -23,9 +23,9 @@
 //@ diag: 41:39 note "declaration hides type"
 // One class; the alias template that redefines it is diagnosed once.
 namespace z { struct S {}; }
-namespace a1 { using z::S; template <class T> using S = T; }
 namespace a2 { using z::S; }
-namespace a { using namespace a1; using namespace a2; }
+namespace z { template <class T> using S = T; }
+namespace a { using namespace z; using namespace a2; }
 struct a::S *ap;
 // Another class in the second namespace.
 namespace b1 { struct S {}; template <class T> using S = T; }

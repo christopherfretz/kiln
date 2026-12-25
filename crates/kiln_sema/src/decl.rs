@@ -13871,22 +13871,31 @@ impl Sema<'_, '_> {
     /// class `raw` of namespace `ns`: the latest one, when each
     /// using-declaration through which `ns` has the class names a
     /// typedef-name for it ([`kiln_ast::Ast::using_result`]).
-    fn friend_using_typedef_name(&self, ns: DeclId, name: Symbol, raw: DeclId) -> Option<DeclId> {
+    fn friend_using_typedef_name(&self, ns: DeclId, ident: Symbol, raw: DeclId) -> Option<DeclId> {
         if self.ast.using_result(raw) == raw {
             return None;
         }
         let names = |d: DeclId| self.ast.using_result(d) == d;
         let first = self.ast.first(self.ast.strip_shadow(raw));
-        let local = self.ast.lookup_local(ns, DeclName::ident(name));
-        let other = local
-            .iter_ordinary()
-            .flat_map(|d| self.ast.self_and_prev(d))
-            .any(|d| self.ast.first(self.ast.strip_shadow(d)) == first && names(d));
-        if other {
+        let name = DeclName::ident(ident);
+        // A later using-declaration of the class replaces the shadow of an
+        // earlier one in the lookup table, so this reads the declarations.
+        let usings = self
+            .ast
+            .redecls_of(ns)
+            .flat_map(|opening| self.ast.members(opening))
+            .filter(|&d| self.kind_of(d) == DeclKind::Using)
+            .flat_map(|using| self.ast.using_shadows(using));
+        let mut classes = self.ast.lookup_local(ns, name).iter_ordinary().chain(usings);
+        if classes.any(|d| {
+            self.ast.first(self.ast.strip_shadow(d)) == first
+                && self.ast.decls.get(d).name() == name
+                && names(d)
+        }) {
             return None;
         }
-        let types = self.lookup_friend_class_name(ns, name, LookupKind::Type);
-        self.friend_tag_candidates(ns, name, &types)
+        let types = self.lookup_friend_class_name(ns, ident, LookupKind::Type);
+        self.friend_tag_candidates(ns, ident, &types)
             .rfind(|&(d, raw, _)| self.is_typedef_name(d) && names(raw))
             .map(|(d, _, _)| d)
     }
