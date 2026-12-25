@@ -116,6 +116,8 @@ pub struct Substituter<'s, 'a, 'sm> {
     /// placeholder for a deduced class type ([dcl.type.class.deduct]/1;
     /// clang's `DeducedTSTContext`).
     pub(crate) ctad_typename: Option<QualType>,
+    /// The type of a new-expression is being substituted.
+    pub(crate) new_type: bool,
     /// The start of the declarator's type (the declaration's
     /// decl-specifiers, clang's `FunctionTypeLoc` begin): where a
     /// substituted function type returning an array or function is
@@ -350,6 +352,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             pairs: Vec::new(),
             declarator_name: None,
             ctad_typename: None,
+            new_type: false,
             type_begin: None,
             ref_loc: None,
             chunk_loc: None,
@@ -2127,6 +2130,36 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             }
             _ => Ok(n),
         }
+    }
+
+    /// Substitutes template name `n` of the class template placeholder `q`.
+    ///
+    /// `M<decltype(sizeof(Q))>::G(x)` in an expression has no type in clang
+    /// and GCC (its `typename` is missing); the parser takes it for one where
+    /// `G` has no constraint. Where the instantiation finds a constrained `G`
+    /// of another class than the qualifier names, the expression is an error,
+    /// and a substitution failure in an immediate context, as there.
+    /// Everywhere else that is for [`Sema::placeholder_of_other_class`] in
+    /// the deduction.
+    pub(super) fn placeholder_template_name(
+        &mut self,
+        n: TemplateNameId,
+        q: QualType,
+        loc: Loc,
+    ) -> SubstResult<TemplateNameId> {
+        let r = self.template_name(n, loc)?;
+        if !self.new_type
+            && self.ctad_typename != Some(q.without_quals())
+            && let TemplateName::Qualified { nns, .. } = self.sema.ast.types.template_name_view(n)
+            && let Some(to) = self.sema.ast.types.template_decl(r)
+            && self.sema.only_known_decltypes(nns) == Some(true)
+            && let Some((_, shown)) = self.sema.placeholder_of_other_class(r, to, loc)?
+        {
+            let d = self.sema.diag(kiln_diag::DiagId::sema_ctad_no_viable, loc).arg(shown);
+            self.sema.emit(d);
+            return Err(SubstFail);
+        }
+        Ok(r)
     }
 
     /// Substitutes a dependent qualified template name `T::template M`.

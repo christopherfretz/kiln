@@ -2265,19 +2265,21 @@ there. `Sema::is_unknown_member` then decides from its scope:
   too.
 - A qualifier that waits only for a `decltype` whose operand is not
   type-dependent (`M<decltype(sizeof(Q))>`, `Sema::only_known_decltypes`):
-  unknown where the arguments of a member class template are to be deduced
-  and it has a constraint. Otherwise the name stays a type, and the
-  instantiation refuses it where it finds a constrained template of another
-  class than the qualifier names (`Sema::placeholder_of_other_class`,
-  below). This split is no rule of the
-  standard. The deduction uses the class with the pattern's argument,
-  `M<Q>` in place of `M<unsigned long>` (WP-6539): the type can be wrong, a
-  specialization of `M<unsigned long>` is not seen, and a constraint would
-  be checked for the wrong class. clang 19 and 22 take every such qualifier
-  for unknown, but for one whose operand names a member of the current
-  instantiation: with `static constexpr int n = 1;` in the class template
-  around the use, `M<decltype(n)>` is a known class for them and for GCC.
-  kiln treats it as the others, so a constrained `G` is refused in this
+  unknown where an operand names a template parameter
+  (`Sema::names_template_param`), the arguments of a member class template are
+  to be deduced and it has a constraint. Otherwise the name stays a type, and
+  the instantiation refuses it where it finds a constrained template of
+  another class than the qualifier names: with such an operand and no
+  declaration or new-expression as a substitution failure
+  (`Substituter::placeholder_template_name`), else as below. This split is no
+  rule of the standard. The deduction uses the class with the pattern's
+  argument, `M<Q>` in place of `M<unsigned long>` (WP-6539): the type can be
+  wrong, a specialization of `M<unsigned long>` is not seen, and a constraint
+  would be checked for the wrong class. clang 19 and 22 take every such
+  qualifier for unknown, but for one whose operand names a member of the
+  current instantiation: with `static constexpr int n = 1;` in the class
+  template around the use, `M<decltype(n)>` is a known class for them and for
+  GCC. For kiln the name is a type there; a constrained `G` is refused in this
   valid program and an unconstrained one is deduced in the wrong class
   (WP-6539). GCC 14 and 16.1 do for `sizeof(Q)` and the like; they accept
   `M<decltype(N)>::G(x)` with a constant template parameter `N`, and a
@@ -2289,19 +2291,21 @@ there. `Sema::is_unknown_member` then decides from its scope:
   take it for unknown and can select another overload (WP-6581;
   `-known-decltype-run.cpp` pins it).
 
-Not covered: a declaration without `typename` (`M<Q>::G g(x);`) is
-accepted (WP-6463). At block scope that is invalid; a member declaration
-needs no `typename` ([temp.res.general]/4). With a constrained `G` it was
-rejected before, because the constraint was checked at the wrong level. It
-still is where the class is another than the one with the pattern's
-arguments that the deduction uses (`static inline M<Q *>::G g = x;`,
-WP-6539): the deduction (`Sema::placeholder_of_other_class`) looks the
-name up in the substituted qualifier and refuses a constrained template that
-is not the one found there, also where both would give the same value. It
-deduces for the one found, only to choose the error: that deduction's own
-where it fails, else `sema_ctad_other_class_unsupported` (kiln's own text).
-In an immediate context either is a substitution failure. An unconstrained
-template is accepted as before, and its class can be the wrong one.
+Not covered: a declaration without `typename` (`M<Q>::G g(x);`) is accepted
+(WP-6463). At block scope that is invalid; a member declaration needs no
+`typename` ([temp.res.general]/4). With a constrained `G` it was rejected
+before, because the constraint was checked at the wrong level. It still is
+where the class is another than the one with the pattern's arguments that the
+deduction uses (`static inline M<Q *>::G g = x;`, WP-6539): the deduction
+(`Sema::placeholder_of_other_class`) looks the name up in the substituted
+qualifier and refuses a constrained template that is not the one found there,
+also where both would give the same value. It deduces for the one found, only
+to choose the error: that deduction's own where it fails, else
+`sema_ctad_other_class_unsupported` (kiln's own text). In an immediate context
+the first is a substitution failure and the second an error all the same
+(`is_sfinae_report`): to drop out would choose another overload without a
+message. An unconstrained template is accepted as before, and its class can be
+the wrong one.
 Tests: `temp.res.general/member-class-template-without-typename*.cpp`;
 `-unseen-run.cpp` pins the declaration, `-size-unconstrained-run.cpp` the
 wrong type (WP-6539); `member-class-template-declaration-other-class*.cpp`

@@ -2752,7 +2752,10 @@ impl Substituter<'_, '_, '_> {
             }
             None => None,
         };
-        let base = self.written_expr_ty(x.allocated_ty, e, x.type_loc)?;
+        let outer = std::mem::replace(&mut self.new_type, true);
+        let base = self.written_expr_ty(x.allocated_ty, e, x.type_loc);
+        self.new_type = outer;
+        let base = base?;
         let new_place = self.sema.expr_type_performer(e);
         let mut declarator = Declarator::new(DeclaratorContext::TypeName, x.type_loc);
         declarator.site = crate::declspec::DeclSite::New;

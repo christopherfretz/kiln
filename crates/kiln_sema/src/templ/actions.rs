@@ -3606,11 +3606,15 @@ impl Sema<'_, '_> {
     /// only for a `decltype` that is not dependent, the name is a type, but
     /// the deduction uses the class with the pattern's argument (`M<Q>` for
     /// `M<decltype(sizeof(Q))>`, WP-6539). A constraint would be checked
-    /// for that class, so a constrained `d` is not taken for a type.
+    /// for that class, so a constrained `d` is not taken for a type. It is
+    /// where no operand names a template parameter (`M<decltype(n)>`,
+    /// [`Sema::only_known_decltypes`]): the program is valid, and the
+    /// deduction reports the other class ([`Sema::placeholder_of_other_class`]).
     pub fn is_unknown_member(&self, q: crate::using::Qualifier, d: DeclId, deduced: bool) -> bool {
         if self.is_dependent_ctx(q.ctx) {
-            return !self.only_known_decltypes(q.nns)
-                || deduced && !self.associated_constraints(d).is_empty();
+            return self.only_known_decltypes(q.nns).is_none_or(|names_param| {
+                names_param && deduced && !self.associated_constraints(d).is_empty()
+            });
         }
         self.is_unentered_dependent_member_qualifier(q.ctx)
             || self.found_in_dependent_base(self.type_name_qualifier(q.ctx), d)

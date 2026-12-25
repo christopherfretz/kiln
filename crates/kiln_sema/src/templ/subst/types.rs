@@ -1251,7 +1251,7 @@ impl Substituter<'_, '_, '_> {
             // argument's template ([dcl.type.class.deduct]).
             TypeView::DeducedTemplateSpecialization { name, deduced } => match deduced {
                 Some(d) if d == QualType::DEPENDENT => {
-                    let name = self.template_name(name, loc)?;
+                    let name = self.placeholder_template_name(name, q, loc)?;
                     Ok(self.sema.ast.types.deduced_template_specialization(name, None))
                 }
                 Some(d) => {
@@ -1259,7 +1259,7 @@ impl Substituter<'_, '_, '_> {
                     Ok(self.sema.ast.types.deduced_template_specialization(name, Some(d)))
                 }
                 None if self.sema.ast.types.is_dependent(q) => {
-                    let name = self.template_name(name, loc)?;
+                    let name = self.placeholder_template_name(name, q, loc)?;
                     Ok(self.sema.ast.types.deduced_template_specialization(name, None))
                 }
                 None => Ok(q),

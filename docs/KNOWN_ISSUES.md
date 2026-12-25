@@ -344,13 +344,15 @@ template <class T> struct G { G(T); }; };`), named without `typename`:
   x;` in a class template is valid. kiln deduces it in the class with the
   template's own arguments, `M<Q>` (WP-6539). With a constraint on `G` the
   valid program is rejected ("... is not supported yet"), also where both
-  classes would give the same value; without one the type and the value can be
-  wrong, without a message. `typename` does not help; `M<Q *>::template
-  G<Z> g = x;` does.
+  classes would give the same value; so is `new M<Q *>::G(x)`, and in the
+  signature of an overload or a `requires` it is an error, not a fallback.
+  Without one the type and the value can be wrong, without a message.
+  `typename` does not help; `M<Q *>::template G<Z> g = x;` does.
 - `M<decltype(n)>::G(x)` in a class template with its own `static constexpr
-  int n = 1;` is valid too. kiln deduces it in the wrong class (WP-6539):
-  with a constraint on `G` it is rejected, or another overload is called;
-  without one the type and the value can be wrong, without a message.
+  int n = 1;` is valid too. kiln deduces it in the wrong class (WP-6539): with
+  a constraint on `G` it is rejected ("... is not supported yet"), in the
+  signature of an overload too; without one the type and the value can be
+  wrong, without a message.
 - `M<decltype(sizeof(Q))>::G(x)` is taken for a type where `G` has no
   constraint, and the type can be wrong: the arguments are deduced in
   `M<Q>`, not in `M<unsigned long>` (WP-6539). clang and GCC reject it. In

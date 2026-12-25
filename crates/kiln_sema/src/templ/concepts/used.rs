@@ -55,10 +55,17 @@ struct Used {
     /// With no depth: walk types too, and take a `decltype` of an operand
     /// that is not type-dependent for a known type.
     known_decltype: bool,
+    /// One of those `decltype` operands names a template parameter.
+    decltype_param: bool,
+    /// Stop at the first parameter of any depth.
+    any: bool,
 }
 
 impl Used {
     fn mark(&mut self, depth: u32, index: u32) -> Option<()> {
+        if self.any {
+            return None;
+        }
         if depth == self.level? {
             if index >= 64 {
                 return None;
@@ -106,22 +113,33 @@ impl Sema<'_, '_> {
     /// operand is not type-dependent (`M<decltype(sizeof(T))>::`): such a
     /// type is not dependent ([temp.dep.type]/7), though its canonical
     /// type waits for the instantiation as in clang.
-    pub(crate) fn only_known_decltypes(&self, n: NnsId) -> bool {
+    /// Then whether an operand names a template parameter
+    /// ([`Sema::names_template_param`]); `None` for any other specifier.
+    pub(crate) fn only_known_decltypes(&self, n: NnsId) -> Option<bool> {
         let mut u = Used { known_decltype: true, ..Used::default() };
         let mut cur = Some(n);
         while let Some(n) = cur {
             cur = match self.ast.types.nns_view(n) {
                 Nns::Global | Nns::Namespace { .. } | Nns::NamespaceAlias { .. } => None,
                 Nns::Type { prefix, ty, .. } => {
-                    if self.used_in_type(self.ast.types.canonical(ty), &mut u, 0).is_none() {
-                        return false;
-                    }
+                    self.used_in_type(self.ast.types.canonical(ty), &mut u, 0)?;
                     prefix
                 }
-                Nns::Identifier { .. } | Nns::Splice(_) => return false,
+                Nns::Identifier { .. } | Nns::Splice(_) => return None,
             };
         }
-        true
+        Some(u.decltype_param)
+    }
+
+    /// Whether `decltype` operand `e` names a template parameter, its value
+    /// waits for one, or the walk cannot tell. Else `e` waits only because it
+    /// names a member of the current instantiation (`decltype(n)` with a
+    /// `static constexpr int n = 1;` of the class template), and its type is
+    /// known in the pattern.
+    fn names_template_param(&self, e: ExprId) -> bool {
+        // No parameter has that depth: `mark` reports every other one.
+        let mut u = Used { level: Some(u32::MAX), any: true, ..Used::default() };
+        self.expr_is_value_dependent(e) || self.used_in_expr(e, &mut u, 0).is_none()
     }
 
     /// Whether substituting an initializer can need dependent lookup.
@@ -539,6 +557,7 @@ impl Sema<'_, '_> {
             TypeView::Invalid | TypeView::UnresolvedUsing(_) => None,
             TypeView::TemplateTypeParm(p) => self.used_decl(p, u),
             TypeView::CanonTemplateTypeParm { depth: pd, index, .. } => u.mark(pd, index),
+            TypeView::InjectedClassName { .. } if u.any => Some(()),
             TypeView::Pointer(x)
             | TypeView::LValueRef(x)
             | TypeView::RValueRef(x)
@@ -596,11 +615,10 @@ impl Sema<'_, '_> {
             }
             TypeView::DependentBitInt { width, .. } => self.used_in_operand(width, u, d),
             TypeView::DependentDecltype(p) if u.known_decltype => {
-                let e = t.profile_expr(p)?;
-                (!self.expr_is_type_dependent(e)).then_some(())
+                self.used_in_known_decltype(t.profile_expr(p)?, u)
             }
             TypeView::Decltype { expr, .. } if u.known_decltype => {
-                (!self.expr_is_type_dependent(expr)).then_some(())
+                self.used_in_known_decltype(expr, u)
             }
             TypeView::DependentDecltype(p) => self.used_in_operand(ExprOperand::Profile(p), u, d),
             TypeView::Decltype { expr, .. } => self.used_in_expr(expr, u, d),
@@ -672,6 +690,15 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// A `decltype(e)` of a specifier walked with `known_decltype`.
+    fn used_in_known_decltype(&self, e: ExprId, u: &mut Used) -> Option<()> {
+        if self.expr_is_type_dependent(e) {
+            return None;
+        }
+        u.decltype_param |= self.names_template_param(e);
+        Some(())
+    }
+
     /// A dependent class or enumeration type `r`: a closure type walks
     /// its lambda; a local enumeration or class whose declaration a
     /// walked body holds was accounted for there; a class template
@@ -688,6 +715,10 @@ impl Sema<'_, '_> {
         }
         let first = self.ast.first(r);
         if u.locals.contains(&first) {
+            return Some(());
+        }
+        // A class of the pattern itself names no parameter.
+        if u.any && self.ast.closure_lambda(r).is_none() {
             return Some(());
         }
         if let Some(l) = self.ast.closure_lambda(r) {

@@ -2207,7 +2207,7 @@ impl Sema<'_, '_> {
     /// qualifier names (`P<Q *>::R` gives `P<Y>::R`; WP-6539, WP-6463); a
     /// constrained one is refused rather than deduced in the wrong class
     /// without a message. An error where the qualifier has no such template.
-    fn placeholder_of_other_class(
+    pub(crate) fn placeholder_of_other_class(
         &mut self,
         name: TemplateNameId,
         tmpl: DeclId,

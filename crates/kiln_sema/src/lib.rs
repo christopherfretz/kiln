@@ -2974,10 +2974,12 @@ impl<'a, 'sm> Sema<'a, 'sm> {
 fn is_sfinae_report(id: DiagId) -> bool {
     // `err_template_recursion_depth_exceeded` is `NoSFINAE` too: a
     // satisfaction check that recurses in a deduction stops with it
-    // (WP-1456).
+    // (WP-1456). `sema_ctad_other_class_unsupported` is kiln's own: a valid
+    // form that kiln cannot do is no answer to select another overload by.
     matches!(
         id,
         DiagId::sema_constraint_depends_on_self
+            | DiagId::sema_ctad_other_class_unsupported
             | DiagId::sema_template_recursion_depth
             | DiagId::sema_non_bool_atomic_constraint
             | DiagId::sema_non_constant_constraint
