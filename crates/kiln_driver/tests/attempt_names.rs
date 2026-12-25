@@ -1,0 +1,610 @@
+//! WP-6333: a substitution key (spec/ast.md §18.14.1) names the closures of
+//! the first attempt, also when a repeat of a failed function template
+//! deduction made it. The program can tell the attempts apart, so a key that
+//! a repeat shares with the first attempt certifies nothing.
+//!
+//! - Every program of two grids (what the two identities differ in, the kind
+//!   of the key that hides the difference, the order of the two) compiles
+//!   with keys on, and its shared key is `diverged`. The control without
+//!   the second identity is certified where a key of that form can be, and
+//!   the edit that a certificate would have hidden changes the program's
+//!   meaning. In the first grid one identity names closures of both
+//!   attempts; in the second each names one, and a constraint compares it
+//!   with the other.
+//! - The same keys come from text, from a PCH and from a module, with the
+//!   repeat before and after the restore.
+#![forbid(unsafe_code)]
+
+mod scratch;
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use scratch::scratch;
+
+struct Out {
+    code: i32,
+    stdout: String,
+    stderr: String,
+}
+
+fn kiln(dir: &Path, level: &str, args: &[&str]) -> Out {
+    let exe: PathBuf = Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++");
+    let o = Command::new(exe)
+        .args(["-std=c++20", "--target=x86_64-unknown-linux-gnu", level])
+        .args(args)
+        .current_dir(dir)
+        .env("KILN_SNAP_TIMING", "1")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    Out {
+        code: o.status.code().unwrap_or(-1),
+        stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&o.stderr).into_owned(),
+    }
+}
+
+/// `f`'s signature makes a closure and fails until `Inc` is complete; both
+/// attempts give their closure to `leak(R<1>)` and `leak(R<2>)`. `@TYPES@`
+/// declares the type over them, `@FIRST@` is what the first attempt forms,
+/// `@SPECIAL@` can name `L<1>` and `L<2>`.
+const ATTEMPTS: &str = r"
+template <int N> struct R { friend constexpr auto leak(R); };
+template <int N, class T> struct Leak {
+  friend constexpr auto leak(R<N>) { return static_cast<T *>(nullptr); }
+};
+struct No {};
+template <class T> char q(...);
+template <class T> auto q(int) -> char (&)[sizeof(typename T::qq) - 2];
+template <class X> struct Next;
+@TYPES@
+char dc(...);
+struct Inc;
+template <class T> struct Dep { using type = Inc; };
+template <class T, int = sizeof(typename Dep<T>::type)> constexpr bool armed(int) { return true; }
+template <class T> constexpr bool armed(...) { return false; }
+template <class T, bool> struct Gate { char x[sizeof(Leak<1, T>)]; @FIRST@ };
+template <class T> struct Gate<T, true> { char x[sizeof(Leak<2, T>)]; using type = char; };
+template <class T, bool B = armed<T>(0)> struct G : Gate<T, B> {};
+template <class T> auto f(T t) -> typename G<decltype([] { return 0; })>::type;
+int f(...);
+static_assert(sizeof(f(0)) == sizeof(int));
+struct Inc {};
+static_assert(sizeof(f(0)) == 1);
+template <class T> struct Un;
+template <class T> struct Un<T *> { using type = T; };
+template <int N> using L = typename Un<decltype(leak(R<N>{}))>::type;
+@SPECIAL@
+template <class T, int> struct Step;
+char go(...);
+char h(...);
+template <bool> struct En {};
+template <> struct En<true> { using t = char (&)[2]; };
+@KIND@
+template <class X> struct Next { @NEXT@ };
+template <class T, int> struct Step { typename @HELD@::next m; };
+template <class T> struct Step<T, 2> { using none = void; };
+@USES@
+";
+
+/// What the shared name hides: the value a key reads of a type `@`, and the
+/// definition of that type for the second identity, before and after an edit.
+struct Difference {
+    name: &'static str,
+    /// 1 before the edit, 2 after it.
+    value: &'static str,
+    /// The base clause and the member.
+    before: (&'static str, &'static str),
+    after: (&'static str, &'static str),
+    /// The member of the type for the first identity.
+    first: &'static str,
+}
+
+const DIFFERENCES: &[Difference] = &[
+    // A candidate only an associated class of the second identity's type brings.
+    Difference {
+        name: "adl",
+        value: "sizeof(dc(@{}))",
+        before: (": B0", ""),
+        after: (": B0", ""),
+        first: "",
+    },
+    // A member of a base, and members of the class itself.
+    Difference {
+        name: "base",
+        value: "@::bw",
+        before: (": B0", ""),
+        after: (": B0", ""),
+        first: "static constexpr int bw = 1;",
+    },
+    Difference {
+        name: "member",
+        value: "@::w",
+        before: ("", "static constexpr int w = 1;"),
+        after: ("", "static constexpr int w = 2;"),
+        first: "static constexpr int w = 1;",
+    },
+    Difference {
+        name: "function",
+        value: "@::fn(0)",
+        before: ("", "static constexpr int fn(int) { return 1; }"),
+        after: ("", "static constexpr int fn(int) { return 2; }"),
+        first: "static constexpr int fn(int) { return 1; }",
+    },
+    Difference {
+        name: "enumerator",
+        value: "int(@::k)",
+        before: ("", "enum K { k = 1 };"),
+        after: ("", "enum K { k = 2 };"),
+        first: "enum K { k = 1 };",
+    },
+    Difference {
+        name: "size",
+        value: "sizeof(@)",
+        before: ("", "char s[1];"),
+        after: ("", "char s[2];"),
+        first: "char s[1];",
+    },
+    // Properties of the class that no lookup finds.
+    Difference {
+        name: "base-of",
+        value: "1 + __is_base_of(No, @)",
+        before: ("", ""),
+        after: (": No", ""),
+        first: "",
+    },
+    Difference {
+        name: "convertible",
+        value: "1 + __is_convertible(@, int)",
+        before: ("", ""),
+        after: ("", "operator int();"),
+        first: "",
+    },
+    Difference {
+        name: "constructible",
+        value: "1 + __is_constructible(@, int)",
+        before: ("", ""),
+        after: ("", "@(int);"),
+        first: "",
+    },
+    Difference {
+        name: "empty",
+        value: "1 + __is_empty(@)",
+        before: ("", "char s;"),
+        after: ("", ""),
+        first: "char s;",
+    },
+    Difference {
+        name: "polymorphic",
+        value: "1 + __is_polymorphic(@)",
+        before: ("", ""),
+        after: ("", "virtual void vf();"),
+        first: "",
+    },
+    // A new name that a failed substitution looked for.
+    Difference {
+        name: "new-name",
+        value: "sizeof(q<@>(0))",
+        before: ("", ""),
+        after: ("", "using qq = int;"),
+        first: "",
+    },
+];
+
+/// How the key that hides the difference is written: its declaration, over
+/// `@V@`, and the condition over a type that `go` and `h` test.
+const KINDS: &[(&str, &str, &str)] = &[
+    (
+        "partial",
+        "template <class T, class = void> struct M { static constexpr int v = 0; };
+         template <class T> struct M<T, typename Step<T, (@V@)>::none> { static constexpr int v = 1; };",
+        "M<@T@>::v == 1",
+    ),
+    (
+        "alias",
+        "template <class T> using M = typename Step<T, (@V@)>::none;",
+        "__is_same(M<@T@>, void)",
+    ),
+    (
+        "default",
+        "template <class T, class U = typename Step<T, (@V@)>::none> struct M {
+           static constexpr int v = 1; };",
+        "M<@T@>::v == 1",
+    ),
+    ("sat", "template <class T> concept M = requires { typename Step<T, (@V@)>::none; };", "M<@T@>"),
+];
+
+/// How the program tells the attempts' closures `L1` and `L2` apart.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Tell {
+    /// `Pair<L2, L1>` is another specialization than `Pair<L1, L1>`.
+    Pair,
+    /// The keys are over `L1` and `L2` alone, and the constraint of a
+    /// partial specialization of `Tr` compares them with `L2`.
+    Compare,
+    /// `Tr<L2>` is an explicit specialization. No key over `Tr` is
+    /// certified then, also without a repeat: only the routes use it.
+    Explicit,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Order {
+    /// Only the first attempt's identity: the control.
+    Control,
+    /// The first attempt's identity, then the one that gets its name.
+    FirstThenOther,
+    OtherThenFirst,
+    /// The first attempt's while the other is open (`Tell::Pair` only).
+    FirstInsideOther,
+}
+
+fn program(
+    tell: Tell,
+    d: &Difference,
+    kind: (&str, &str, &str),
+    order: Order,
+    edited: bool,
+) -> String {
+    let (base, member) = if edited { d.after } else { d.before };
+    let (friend, bw) = if edited { ("char (&dc(B0))[2]", 2) } else { ("char dc(B0, No *)", 1) };
+    let class = if tell == Tell::Pair { "Pair" } else { "Tr" };
+    let member = member.replace('@', class);
+    let b0 = format!("struct B0 {{ friend {friend}; static constexpr int bw = {bw}; }};");
+    let on = |t: &str| kind.2.replace("@T@", t);
+    let (types, special, formed, value, decls, first, other) = match tell {
+        Tell::Pair => (
+            format!(
+                "{b0}
+                 template <class X, class Y> struct Pair {base} {{ using next = Next<Y>; {member} }};
+                 template <class X> struct Pair<X, X> {{ using next = No; {} }};",
+                d.first
+            ),
+            String::new(),
+            "char y[sizeof(Pair<T, T>)];",
+            d.value.replace('@', "T"),
+            format!(
+                "template <class X, class Y> auto go(X *, Y *) -> typename En<{}>::t;
+                 template <class X> auto h(X *) -> typename En<{}>::t;",
+                on("Pair<X, Y>"),
+                on("Pair<X, X>")
+            ),
+            "static_assert(sizeof(h(leak(R<1>{}))) == 1);\n",
+            "static_assert(sizeof(go(leak(R<2>{}), leak(R<1>{}))) == 1);\n",
+        ),
+        Tell::Compare | Tell::Explicit => (
+            format!("{b0}\ntemplate <class X> struct Tr {{ using next = No; {} }};", d.first),
+            format!(
+                "{} {base} {{ using next = No; {member} }};",
+                if tell == Tell::Explicit {
+                    "template <> struct Tr<L<2>>"
+                } else {
+                    "template <class X> requires (__is_same(X, L<2>)) struct Tr<X>"
+                }
+            ),
+            if tell == Tell::Explicit { "" } else { "char y[sizeof(Tr<T>)];" },
+            d.value.replace('@', if tell == Tell::Explicit { "T" } else { "Tr<T>" }),
+            format!(
+                "template <class X> auto h(X *) -> typename En<{}>::t;",
+                on(if tell == Tell::Explicit { "Tr<X>" } else { "X" })
+            ),
+            "static_assert(sizeof(h(leak(R<1>{}))) == 1);\n",
+            "static_assert(sizeof(h(leak(R<2>{}))) == 1);\n",
+        ),
+    };
+    let uses = match order {
+        Order::Control => first.to_owned(),
+        Order::FirstThenOther => format!("{first}{other}"),
+        Order::OtherThenFirst => format!("{other}{first}"),
+        Order::FirstInsideOther => other.to_owned(),
+    };
+    let next = if order == Order::FirstInsideOther {
+        "decltype(h(static_cast<X *>(nullptr))) a;"
+    } else {
+        ""
+    };
+    let held = if tell == Tell::Compare { "Tr<T>" } else { "T" };
+    ATTEMPTS
+        .replace("@TYPES@", &types)
+        .replace("@FIRST@", formed)
+        .replace("@SPECIAL@", &special)
+        .replace("@KIND@", &format!("{}\n{decls}", kind.1.replace("@V@", &value)))
+        .replace("@NEXT@", next)
+        .replace("@HELD@", held)
+        .replace("@USES@", &uses)
+}
+
+/// The account of each key of the template `M`, one per key.
+fn accounts(dump: &str) -> Vec<&str> {
+    dump.lines()
+        .filter(|l| {
+            l.starts_with("keys  key=")
+                && l.split_once(':').is_some_and(|(_, l)| {
+                    l.starts_with("M@") || l.starts_with("M(") || l.contains(">::M(")
+                })
+        })
+        .filter_map(|l| l.rfind(" rows=").map(|i| &l[i..]))
+        .collect()
+}
+
+const KEYS: [&str; 3] = ["-fsyntax-only", "-fkiln-written-ref-keys", "-fkiln-dump-written-refs"];
+
+/// Whether every key of `M` is there and certifies nothing.
+fn uncertified(keys: &[&str]) -> bool {
+    !keys.is_empty() && keys.iter().all(|a| a.contains(" diverged") && a.ends_with(" cert=0"))
+}
+
+/// What is wrong with the programs of one difference and kind, if anything.
+fn check(
+    dir: &Path,
+    level: &str,
+    tell: Tell,
+    d: &Difference,
+    kind: (&str, &str, &str),
+) -> Vec<String> {
+    let mut faults = Vec::new();
+    let orders =
+        [Order::Control, Order::FirstThenOther, Order::OtherThenFirst, Order::FirstInsideOther];
+    let orders = if tell == Tell::Pair { &orders[..] } else { &orders[..3] };
+    for &order in orders {
+        let id = format!("{tell:?}-{}-{}-{order:?}{level}", d.name, kind.0);
+        let mut fault = |s: String| faults.push(format!("{id}: {s}"));
+        let (file, new) = (format!("{id}.cpp"), format!("{id}-edited.cpp"));
+        std::fs::write(dir.join(&file), program(tell, d, kind, order, false)).unwrap();
+        let out = kiln(dir, level, &[&KEYS[..], &[&file]].concat());
+        if out.code != 0 {
+            fault(format!("exit {}: {}", out.code, out.stderr));
+            continue;
+        }
+        let keys = accounts(&out.stdout);
+        if order == Order::Control {
+            // Never certified over a type that is made from a template: a
+            // read of its size, and any constraint (WP-5645).
+            let open = d.name == "size" || kind.0 == "sat";
+            if !open && !keys.iter().any(|a| a.ends_with(" cert=1")) {
+                fault(format!("not certified without the repeat: {keys:?}"));
+            }
+            continue;
+        }
+        if !uncertified(&keys) {
+            fault(format!("{keys:?}"));
+        }
+        std::fs::write(dir.join(&new), program(tell, d, kind, order, true)).unwrap();
+        if kiln(dir, level, &["-fsyntax-only", &new]).code != 1 {
+            fault("the edit changes nothing".to_owned());
+        }
+    }
+    faults
+}
+
+/// Runs `job` on every item of `work`, on a few threads.
+fn each<T: Sync>(work: &[T], job: impl Fn(&T) -> Vec<String> + Sync) {
+    let next = AtomicUsize::new(0);
+    let run = || {
+        let mut faults = Vec::new();
+        while let Some(w) = work.get(next.fetch_add(1, Ordering::Relaxed)) {
+            faults.extend(job(w));
+        }
+        faults
+    };
+    let faults: Vec<String> = std::thread::scope(|s| {
+        let threads: Vec<_> = (0..4).map(|_| s.spawn(run)).collect();
+        threads.into_iter().flat_map(|t| t.join().unwrap()).collect()
+    });
+    assert!(faults.is_empty(), "{} faults:\n{}", faults.len(), faults.join("\n"));
+}
+
+const LEVELS: [&str; 2] = ["-fclang-compat=22", "-fclang-compat=19"];
+
+fn grid(tell: Tell) {
+    let dir = scratch(&format!("attempt-names-{tell:?}"));
+    let mut work = Vec::new();
+    for level in LEVELS {
+        for d in DIFFERENCES {
+            work.extend(KINDS.iter().map(|&kind| (level, d, kind)));
+        }
+    }
+    each(&work, |&(level, d, kind)| check(&dir, level, tell, d, kind));
+}
+
+#[test]
+fn an_identity_over_two_attempts_is_not_certified() {
+    grid(Tell::Pair);
+}
+
+#[test]
+fn an_identity_that_a_constraint_tells_apart_is_not_certified() {
+    grid(Tell::Compare);
+}
+
+/// Every kind of key whose name a repeat can share: its name in the dump,
+/// the template `M` over a value of `@`, and a use that is 1. The last two
+/// close in other functions than the rest.
+const PLACES: &[(&str, &str, &str)] = &[
+    (
+        "partial",
+        "template <class T, class U = int> struct M { static constexpr int v = 0; };
+         template <class T> struct M<T, typename Num<sizeof(dc(T{}))>::t> {
+           static constexpr int v = sizeof(dc(T{})); };",
+        "M<@>::v",
+    ),
+    ("alias", "template <class T> using M = Num<sizeof(dc(T{}))>;", "M<@>::v"),
+    (
+        "default",
+        "template <class T, int N = sizeof(dc(T{}))> struct M { static constexpr int v = N; };",
+        "M<@>::v",
+    ),
+    (
+        "nttp-type",
+        "template <class T, typename Num<sizeof(dc(T{}))>::t N> struct M {
+           static constexpr int v = 1; };",
+        "M<@, 1>::v",
+    ),
+    ("sat", "template <class T> concept M = sizeof(dc(T{})) == 1;", "int(M<@>)"),
+    ("base-clause", "template <class T> struct M : Num<sizeof(dc(T{}))> {};", "M<@>::v"),
+    (
+        "var-init",
+        "template <class T> constexpr int M = __is_constructible(T);
+         template <class T> struct Z : Num<M<T>> {};",
+        "Z<@>::v",
+    ),
+    (
+        "constexpr-body",
+        "template <class T> constexpr int M() { return __is_same(T, No) ? 2 : 1; }
+         template <class T> struct Z : Num<M<T>()> {};",
+        "Z<@>::v",
+    ),
+    (
+        "deduce",
+        "template <class T> auto M(T *) -> typename Num<sizeof(dc(T{}))>::none;
+         char M(...);",
+        "int(sizeof(M(static_cast<@ *>(nullptr))))",
+    ),
+    // The arguments of this one are the same in both attempts: its template
+    // is a member of the class.
+    (
+        "deduce",
+        "template <class T> struct Has {
+           template <class U> static auto M(U *) -> typename Num<__is_empty(T) * sizeof(U)>::none;
+           static char M(...); };",
+        "int(sizeof(Has<@>::M(static_cast<int *>(nullptr))))",
+    ),
+];
+
+#[test]
+fn every_kind_of_key_that_a_repeat_shares_is_uncertified() {
+    let dir = scratch("attempt-names-places");
+    let types = "struct B0 { friend char dc(B0, No *); };
+        template <class X, class Y> struct Pair : B0 {};
+        template <class X> struct Pair<X, X> {};";
+    let (one, two) = ("Pair<L<1>, L<1>>", "Pair<L<2>, L<1>>");
+    let mut work = Vec::new();
+    for level in LEVELS {
+        for place in PLACES {
+            // The control, the first attempt's identity first, and last.
+            for uses in [vec![one], vec![one, two], vec![two, one]] {
+                work.push((level, place, uses));
+            }
+        }
+    }
+    each(&work, |(level, (name, decl, value), uses)| {
+        let uses: Vec<String> = uses
+            .iter()
+            .map(|t| format!("static_assert({} == 1);", value.replace('@', t)))
+            .collect();
+        let id = format!("{name}{}-{}{}{level}", decl.len(), uses.len(), uses[0].contains("L<2>"));
+        let text = ATTEMPTS
+            .replace("@TYPES@", types)
+            .replace("@FIRST@", "char y[sizeof(Pair<T, T>)];")
+            .replace(
+                "@SPECIAL@",
+                "template <int N> struct Num { static constexpr int v = N; using t = int; };",
+            )
+            .replace("@KIND@", decl)
+            .replace("@NEXT@", "")
+            .replace("@HELD@", "T")
+            .replace("@USES@", &uses.join("\n"));
+        std::fs::write(dir.join(format!("{id}.cpp")), text).unwrap();
+        let out = kiln(&dir, level, &[&KEYS[..], &[&format!("{id}.cpp")]].concat());
+        let keys = accounts(&out.stdout);
+        let certified = !keys.is_empty() && keys.iter().all(|a| a.ends_with(" cert=1"));
+        // See `check` for the constraint.
+        let good = if uses.len() == 1 { certified || *name == "sat" } else { uncertified(&keys) };
+        let of_kind = out
+            .stdout
+            .lines()
+            .any(|l| l.starts_with(&format!("keys  key={name}:")) && accounts(l).len() == 1);
+        if out.code == 0 && good && of_kind {
+            Vec::new()
+        } else {
+            vec![format!("{id}: exit {}, {keys:?}\n{}", out.code, out.stderr)]
+        }
+    });
+}
+
+/// The key lines of a dump, without the marks that a PCH does not carry.
+fn key_lines(dump: &str) -> Vec<&str> {
+    dump.lines()
+        .filter(|l| !l.contains(" discarded-only=") && !l.starts_with("census-discarded-only-"))
+        .collect()
+}
+
+/// Compiles `text`, split after its `at`th `static_assert`, with the first
+/// part as an included file, as a PCH and as a module, and compares.
+fn routes(dir: &Path, level: &str, id: &str, text: &str, at: usize) -> Vec<String> {
+    let dir = &dir.join(format!("{id}-{at}{level}"));
+    std::fs::create_dir(dir).unwrap();
+    let cut = text.match_indices("\nstatic_assert(").nth(at).unwrap().0;
+    let end = cut + 1 + text[cut + 1..].find('\n').unwrap() + 1;
+    let (head, rest) = text.split_at(end);
+    std::fs::write(dir.join("p.h"), head).unwrap();
+    std::fs::write(dir.join("m.cpp"), rest).unwrap();
+    std::fs::write(
+        dir.join("m.cppm"),
+        format!("export module m;\nexport extern \"C++\" {{\n{head}}}\n"),
+    )
+    .unwrap();
+    std::fs::write(dir.join("u.cpp"), format!("import m;\n{rest}")).unwrap();
+
+    let mut faults = Vec::new();
+    let mut run = |route: &str, args: &[&str], dumps: bool| {
+        let o = kiln(dir, level, &[&["-fkiln-written-ref-keys"], args].concat());
+        if o.code != 0 || (dumps && !uncertified(&accounts(&o.stdout))) {
+            faults.push(format!(
+                "{id} {level} split {at}, {route}: exit {}, {:?}\n{}",
+                o.code,
+                accounts(&o.stdout),
+                o.stderr
+            ));
+        }
+        o
+    };
+    let dump = ["-fsyntax-only", "-fkiln-dump-written-refs"];
+    let included = run("text", &[&dump[..], &["-include", "p.h", "m.cpp"]].concat(), true);
+    let write = ["-fkiln-pch-snapshot=write", "-x", "c++-header", "p.h", "-o", "p.pch"];
+    run("PCH build", &write, false);
+    let load = ["-fkiln-pch-snapshot=load", "-include-pch", "p.pch", "m.cpp"];
+    let pch = run("PCH", &[&dump[..], &load].concat(), true);
+    for (name, image) in [("image", &["-fkiln-bmi-image"][..]), ("replay", &[])] {
+        let pcm = format!("{name}.pcm");
+        run(name, &[image, &["--precompile", "m.cppm", "-o", &pcm]].concat(), false);
+        let file = format!("-fmodule-file=m={pcm}");
+        run(name, &[&dump[..], image, &[&file, "u.cpp"]].concat(), true);
+    }
+    if key_lines(&included.stdout) != key_lines(&pch.stdout) {
+        faults.push(format!("{id} {level} split {at}: the PCH's dump is not the text's"));
+    }
+    if !pch.stderr.contains("snapshot-timing: restore") {
+        faults.push(format!("{id} {level} split {at}: the PCH was not restored"));
+    }
+    faults
+}
+
+/// Each program is split after the first attempt (the repeat comes after the
+/// restore), after the repeat, and between the two uses of the shared name.
+#[test]
+fn a_shared_name_is_uncertified_on_every_route() {
+    let dir = scratch("attempt-names-routes");
+    let difference = |name| DIFFERENCES.iter().find(|d| d.name == name).unwrap();
+    let kind = |name| *KINDS.iter().find(|k| k.0 == name).unwrap();
+    let mut work = Vec::new();
+    for level in LEVELS {
+        for (tell, d, k, order) in [
+            (Tell::Pair, "adl", "partial", Order::FirstThenOther),
+            (Tell::Pair, "adl", "partial", Order::OtherThenFirst),
+            (Tell::Compare, "empty", "sat", Order::FirstThenOther),
+            (Tell::Compare, "empty", "sat", Order::OtherThenFirst),
+            // The first attempt makes no such specialization: what stands
+            // for the later ones is found again after a restore.
+            (Tell::Explicit, "adl", "alias", Order::OtherThenFirst),
+            (Tell::Explicit, "member", "alias", Order::OtherThenFirst),
+            (Tell::Explicit, "size", "alias", Order::OtherThenFirst),
+        ] {
+            let text = program(tell, difference(d), kind(k), order, false);
+            let id = format!("{tell:?}-{d}-{k}-{order:?}");
+            work.extend((0..3).map(|at| (level, id.clone(), text.clone(), at)));
+        }
+    }
+    each(&work, |(level, id, text, at)| routes(&dir, level, id, text, *at));
+}
