@@ -30415,8 +30415,14 @@ This section is the promise kiln makes, and where it makes none.
   `ExprArena::is_braced_element`: its location is the `{`, its stored end
   the `}`), because instantiation starts again from the written list
   ([dcl.init.list]/3.9, /3.10): without them `{{x}}` would be `{x}`, and
-  `{x}` the expression `x`. `Ast::end_loc` and the extents do not use its
-  end; no instantiated tree and no tree outside a template has one.
+  `{x}` the expression `x`. The element of a scalar's inner list
+  (`const int &r = {{i}};`, `int k{{i}};`), which the scalar's one
+  `InitListExpr` holds, is under such a cast too. No tree outside a template
+  has one; an instantiated tree has one only inside a subtree that it shares
+  with the pattern (or copies from it) because nothing in it is substituted.
+  The cast is printed by `-fdump-ast`. It is not a written expression:
+  `dump::written_exprs` leaves it out, so it has no row in §21.4, and
+  `Ast::end_loc` does not use its end.
 - **Substituted template arguments**: a `SubstNonTypeTemplateParmExpr`
   (the value of a non-type template argument in an instantiated
   member's initializer) is the one token of the parameter's name it

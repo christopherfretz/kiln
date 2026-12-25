@@ -737,18 +737,13 @@ impl Collect<'_> {
         // A reference is usable in constant expressions when its
         // initializer is constant ([expr.const]/4): its named uses read
         // through the value (`Cg::constant_ref_lvalue`, WP-231).
-        // A template pattern's variable of dependent type has no value, though
-        // its initializer need not be dependent: the list of `const A<T> &r =
-        // {C(1)};` has no type until it is instantiated (WP-6441).
-        let dependent = ast.types.is_dependent(ty);
-        let constant_init = !dependent
-            && (is_static
-                || v.spec.is_constexpr()
-                || ast.types.is_reference(ty)
-                || (quals.is_const()
-                    && !quals.is_volatile()
-                    && (ast.types.is_integral(ty)
-                        || matches!(ast.types.canonical_view(ty), TypeView::Enum(_)))));
+        let constant_init = is_static
+            || v.spec.is_constexpr()
+            || ast.types.is_reference(ty)
+            || (quals.is_const()
+                && !quals.is_volatile()
+                && (ast.types.is_integral(ty)
+                    || matches!(ast.types.canonical_view(ty), TypeView::Enum(_))));
         // An automatic aggregate's value is used only when it is POD
         // (clang `IsConstantAggregate`, `Cg::emit_var_init`) or, for
         // its destruction, when it is `const` ([expr.const]/7,
@@ -756,23 +751,25 @@ impl Collect<'_> {
         // which would build its whole object once per variable (a
         // non-trivial class holding a large class by value, WP-633).
         let fold = constant_init
-            || !dependent
-                && match ast.types.canonical_view(ty) {
-                    TypeView::ConstantArray(_) | TypeView::Record(_) => {
-                        quals.is_const() || crate::class::is_pod(ast, ty)
-                    }
-                    TypeView::LValueRef(_) | TypeView::RValueRef(_) => true,
-                    _ => false,
-                };
-        if fold {
+            || match ast.types.canonical_view(ty) {
+                TypeView::ConstantArray(_) | TypeView::Record(_) => {
+                    quals.is_const() || crate::class::is_pod(ast, ty)
+                }
+                TypeView::LValueRef(_) | TypeView::RValueRef(_) => true,
+                _ => false,
+            };
+        // A template pattern's variable of dependent type has no value, though
+        // its initializer need not be dependent: the list of `const A<T> &r =
+        // {C(1)};` has no type until it is instantiated (WP-6441).
+        if fold && !ast.types.is_dependent(ty) {
             self.out.push(init);
             if let Some(x) = flexible_elements_init(ast, init) {
                 self.out.push(x);
                 self.fams.push((init, x));
             }
-        }
-        if constant_init {
-            self.inits.insert(init, d);
+            if constant_init {
+                self.inits.insert(init, d);
+            }
         }
         if is_static && ast.lang_c {
             self.c_static.insert(init);

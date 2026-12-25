@@ -818,7 +818,10 @@ impl Sema<'_, '_> {
         let a = self.arg_info(*e);
         let (u1, u2) = (self.unqualified_canonical(r), self.unqualified_canonical(a.ty));
         let at = self.begin_loc(*e);
-        self.ref_related(u1, u2, at).0.then_some(a)
+        // Similar types are reference-related too (CWG2352).
+        let related =
+            self.ref_related(u1, u2, at).0 || similar_ref_relation(self, r, a.ty).is_some();
+        related.then_some(a)
     }
 
     /// [over.ics.list]/9: the ICS of braced-init-list `l` to the

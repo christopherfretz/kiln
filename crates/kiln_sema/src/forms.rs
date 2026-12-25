@@ -460,10 +460,10 @@ impl Sema<'_, '_> {
     /// keeps, as clang, a no-op functional cast to the written type `T`
     /// over the conversion, so an instantiation of a pattern holding it
     /// converts to `T` again (not to the enclosing initialization's type).
-    fn finish_list_construct(&mut self, x: ExprId, ty: QualType, loc: Loc, rbrace: Loc) -> ExprId {
+    fn finish_list_construct(&mut self, x: ExprId, ty: QualType, l: &InitList, loc: Loc) -> ExprId {
         let elided = self.ast.exprs.get(x).kind() == ExprKind::ImplicitCastExpr
             && self.ast.types.as_record(ty).is_some();
-        let x = self.maybe_bind_temporary(x);
+        let x = self.bind_list_temporary(x, l);
         if !elided {
             return x;
         }
@@ -474,7 +474,7 @@ impl Sema<'_, '_> {
             ValueCategory::PRValue,
             None,
             loc,
-            rbrace,
+            l.rbrace,
             ExprFlags::NONE,
         )
     }
@@ -517,11 +517,7 @@ impl Sema<'_, '_> {
         if let Some(x) =
             self.list_construct(ty, l, crate::class::InitStyle::DirectList, loc, Some(l.rbrace))
         {
-            return if self.is_err_expr(x) {
-                x
-            } else {
-                self.finish_list_construct(x, ty, loc, l.rbrace)
-            };
+            return if self.is_err_expr(x) { x } else { self.finish_list_construct(x, ty, l, loc) };
         }
         if self.ast.types.as_record(ty).is_some() && self.is_complete(ty) {
             // An aggregate temporary: the list, destroyed at the end of
@@ -532,7 +528,7 @@ impl Sema<'_, '_> {
             if self.is_err_expr(init) {
                 return self.recover(ty, &[init], loc);
             }
-            let init = self.maybe_bind_temporary(init);
+            let init = self.bind_list_temporary(init, l);
             return self.builder().functional_cast(
                 CastKind::NoOp,
                 init,

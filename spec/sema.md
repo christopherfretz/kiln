@@ -13532,7 +13532,9 @@ evaluated and emitted to nearest.
   `{}` with size 0 (WP-1496,
   `dcl.init.list/initializer-list-ctor-inner-empty-braces-{run,errors}.cpp`).
 - **References** (`reference_list_init`, [dcl.init.list]/3.10): when
-  the single element is not reference-related, a temporary of the
+  the single element is not reference-related (similar types are,
+  CWG2352: `const int *const &r = {p};` binds to the `int *` lvalue `p`,
+  WP-6441), a temporary of the
   referenced type is list-initialized with the reference's own kind
   (direct for `T& r{..}`, copy for `T& r = {..}`, a call argument or
   a `return`). A failed constructor call for that temporary names the

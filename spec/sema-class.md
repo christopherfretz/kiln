@@ -2495,6 +2495,16 @@ an error (§3.4).
   `ConvCtx::Argument` (WP-310; before that fix the parameter of `f({1, 2})`
   was never destroyed;
   `tests/conformance/expr.call/run-braced-arg-temporary-destroyed.cpp`).
+- A list whose single element is a prvalue of the class initializes the object
+  from that prvalue ([dcl.init.list]/3.2, [dcl.init.general]/16.6.1), and the
+  element's own analysis bound it: `f({C(1)})`, `C{C(1)}`, `(C){C(1)}`.
+  `bind_list_temporary` does not bind it again, which destroyed the object
+  twice (WP-6441,
+  `tests/conformance/dcl.init.list/braced-argument-destroyed-once-run.cpp`).
+  The constant of an immediate function's call is the exception: its binding is
+  inside the `ConstantExpr`, which is not evaluated at run time, so the list
+  binds the object. clang 22 and 19 never destroy such a parameter; g++ does
+  (`braced-argument-immediate-run.cpp`).
 - `materialize_temporary(e, bound_to_lvalue_ref)` (temporary
   materialization, [conv.rval]; WP-067b owns it and the
   `MaterializeTemporaryExpr`/`CXXBindTemporaryExpr`/`ExprWithCleanups`
