@@ -591,8 +591,8 @@ impl Sema<'_, '_> {
         }
         // The first bound of `new T[n]` (WP-1595, clang `BuildCXXNew`'s
         // `BuildArrayType` of the allocated type); clang reports it at
-        // the type-id. A rebuilt expression whose allocated type is not
-        // dependent was checked where it is written (WP-6345).
+        // the type-id. Not again in a rebuilt expression whose element was
+        // checked where it is written (WP-6345).
         if !arrays.is_empty()
             && !d.array_elem_checked
             && self.check_array_element_alignment(elem, tid.loc)

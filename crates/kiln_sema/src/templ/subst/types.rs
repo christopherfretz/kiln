@@ -417,10 +417,8 @@ impl Substituter<'_, '_, '_> {
     }
 
     /// The array of `size` elements of type `elem`, substituted from
-    /// `pattern`. An element type that is not dependent was checked where the
-    /// array is written: the definition of an enumeration declared there may
-    /// have raised its alignment since (`enum E : char;`, `E[N]`, then
-    /// `enum __attribute__((aligned(8))) E : char { X };`; WP-6345).
+    /// `pattern`. The element is not checked again if it was where the array
+    /// is written ([`crate::Sema::array_element_was_checked`]).
     fn array_chunk(
         &mut self,
         pattern: QualType,
@@ -430,7 +428,7 @@ impl Substituter<'_, '_, '_> {
         loc: Loc,
     ) -> SubstResult<QualType> {
         let mut d = Declarator::new(DeclaratorContext::TypeName, loc);
-        d.array_elem_checked = !self.sema.is_dependent_type(pattern);
+        d.array_elem_checked = self.sema.array_element_was_checked(pattern);
         self.chunk_of(elem, d, Chunk::Array { size: Some(size), loc: at }, loc)
     }
 

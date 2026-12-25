@@ -15,6 +15,9 @@
 //@ stdout: one size 2 2 3 2 2 24
 //@ stdout: two rows apart 2
 //@ stdout: new 3 4 5 4 6
+//@ stdout: known bound 8
+//@ stdout: arrays of arrays apart 8
+//@ stdout: array typedef with an attribute 12
 extern "C" int printf(const char *, ...);
 enum E : char;
 template <class T> int variable(int n) { return sizeof(E[n]); }
@@ -44,6 +47,11 @@ int step(Pair *p) { return (char *)(p + 1) - (char *)p; }
 struct Rows { Pair rows[4]; };
 template <class T> int rows_apart(int n, void *p) { typedef E Table[n][2]; Table *t = (Table *)p; return t + 2 - t; }
 char storage[48];
+template <class T> int known_bound() { return sizeof(E[sizeof(sizeof(T))]); }
+typedef E Table[2][3];
+int tables_apart(Table *p, int n) { Table *q = p + n; return q - p; }
+typedef E Four[4] __attribute__((may_alias));
+template <int N> int with_attribute() { return sizeof(Four[N]); }
 template <class T> struct Member { static E a[sizeof(T) * 2]; E own[sizeof(T) * 2][3]; };
 enum __attribute__((aligned(8))) E : char { X };
 int main() {
@@ -57,4 +65,7 @@ int main() {
          (int)__builtin_offsetof(Rows, rows[1]), (int)((char *)&((Rows *)storage)->rows[1] - storage), (int)((Pair *)(storage + 48) - (Pair *)storage));
   printf("two rows apart %d\n", rows_apart<int>(3, storage));
   printf("new %d %d %d %d %d\n", new_value<3>(), new_type<int>(), new_list<int>(5), new_lambda(4), new_rows<int>(3));
+  printf("known bound %d\n", known_bound<int>());
+  printf("arrays of arrays apart %d\n", tables_apart((Table *)storage, 8));
+  printf("array typedef with an attribute %d\n", with_attribute<3>());
 }

@@ -1910,19 +1910,29 @@ Redeclaration and linkage rules:
   __attribute__((aligned(4))) E : char;`, `alignof(E)` is 4 and `alignof(Old)`
   1 (docs/status/deviations.md;
   `dcl.enum/run-opaque-enumeration-redeclared-aligned-before-definition.cpp`).
-  The check is made where
-  the array type is written: when a template is instantiated, an element type
-  that is not dependent is not checked again (`Declarator::array_elem_checked`),
-  so `E[N]` written after `enum E : char;` stays valid after a definition with
-  `aligned(8)`, and an array of enumerations keeps the size of its elements
-  (`E[2]` is 2 bytes) in the emitted layout too. As a member of a class such
-  an array still takes a multiple of the alignment, unlike clang (WP-6246;
-  `Layouter::member_info`). No other array is concerned: a member whose type is
-  a typedef of an array with `aligned` takes the size of the array
-  (`dcl.align/typedef-aligned-array-member-layout-run.cpp`).
+  The check of an element type is made where the array type is written, if the
+  type is complete and not dependent there. When a template is instantiated,
+  the check is made for an element it was not made for (a dependent type, or an
+  `aligned` typedef of a class that was incomplete). It is not made again for
+  an enumeration with a fixed underlying type, which is complete from its first
+  declaration on (`Sema::array_element_was_checked`): `E[N]` written after
+  `enum E : char;` stays valid after a definition with `aligned(8)`, and an
+  array of enumerations keeps the size of its elements (`E[2]` is 2 bytes) in
+  the emitted layout too. As a member of a class such an array still takes a
+  multiple of the alignment, unlike clang (WP-6246; `Layouter::member_info`),
+  so a class that holds one has padding and its
+  `__has_unique_object_representations` is false. No other array is concerned:
+  a member whose type is a typedef of an array with `aligned` takes the size of
+  the array (`dcl.align/typedef-aligned-array-member-layout-run.cpp`).
+  At level 19 an array of the enumeration formed after the definition is checked
+  against the raised alignment also when the enumeration was used before the
+  attribute; clang 19 keeps the alignment it was asked for first and accepts it
+  (`dcl.array/run-array-of-enumeration-used-before-redeclaration.cpp`).
   Tests:
-  `dcl.array/over-aligned-enum{,-element-errors}.cpp`,
-  `dcl.array/run-array-of-enumeration-aligned-later.cpp`,
+  `dcl.array/over-aligned-enum{,-element-errors,-dependent-element-errors}.cpp`,
+  `dcl.array/over-aligned-class-element-completed-later-errors.cpp`,
+  `dcl.array/run-over-aligned-element-deduction.cpp`,
+  `dcl.array/run-array-of-enumeration-aligned-later{,-class-layout}.cpp`,
   `dcl.enum/{run-opaque-enumeration-aligned-redeclaration,opaque-enumeration-aligned-redeclaration-array}.cpp`,
   `tests/c/dcl/{over-aligned-enum,aligned-enum-middle-redeclaration}.c`.
 - **Alignment of an enumeration declared before its definition** (WP-5906).
@@ -1958,12 +1968,18 @@ Redeclaration and linkage rules:
   | a call evaluated there | in the places of the next two rows, the initializer of a variable with static storage duration, and a returned value or condition in code emitted where it is written: what the evaluation of a `constexpr` call reaches (`f() == 1` with `constexpr unsigned long f() { return alignof(E); }`), also of a constructor |
   | an operand of an operator, in any function | `n + alignof(E)`, `alignof(E) == 8`, `-alignof(E)`, `p[alignof(E)]`, the first operand of `?:` |
   | an implicit conversion to another type | `alignof(E)` returned as `long long`, `int` or `double`, or as a default argument of type `int`; a `new` array bound |
-  | the size of `E` | arithmetic on `E *`, a subscript, an array type of `E`, `new E` |
+  | the size of `E` | `p + n`, `p - q` and `p += n` on `E *`, a subscript, `new E` |
+  | an array type of `E` | each one written, in a declaration, a typedef, a parameter or a template too, also without a bound (`extern E a[];`) |
+  | a variable emitted there | `E e;` with external linkage, of a class with a member `E` too; a function emitted there with a parameter of type `E`, or of a class type or a reference to a class that holds one; at levels before 22 also of type `E &` |
+  | a returned name | `return e;` of a variable or parameter of type `E`, also in an inline function or a template; the result `E` of a function emitted there |
+  | an explicit conversion to a pointer | `(void *)alignof(E)` |
 
   | does not ask | form |
   |---|---|
   | evaluated at its use | a default argument, default member initializer or default template argument of type `unsigned long`; a plain `return alignof(E);` in an inline or `static` function, a lambda or a template; a value-dependent operand |
-  | an explicit conversion | `static_cast<int>(alignof(E))` |
+  | another explicit conversion | `static_cast<int>(alignof(E))` |
+  | a variable not emitted there | `inline E e;`, `static E e;` that nothing uses |
+  | a step of a pointer | `p -= n`, `++p` on `E *` |
   | a `constexpr` call that nothing evaluates there | `return f();` in an inline function, `(int)f()`, an argument, the initializer of a local variable that is not `const` |
   | a bare condition | `if (alignof(E))`, a loop or `switch` condition, a conversion to `bool` |
   | not evaluated | `sizeof(alignof(E))`, `decltype(alignof(E))` |
@@ -2000,7 +2016,7 @@ Redeclaration and linkage rules:
   `dcl.enum/run-opaque-enumeration-alignof-{written-before,after}-definition.cpp`,
   `dcl.enum/run-opaque-enumeration-alignof-written-before-definition-c.c`,
   `dcl.enum/run-opaque-enumeration-alignof-deferred-operand.cpp`,
-  `dcl.enum/run-opaque-enumeration-alignment-asked-{before-definition,by-constexpr-call}.cpp`,
+  `dcl.enum/run-opaque-enumeration-alignment-asked-{before-definition,by-constexpr-call,by-reference-parameter,by-reference-parameter-clang19}.cpp`,
   `dcl.enum/opaque-enumeration-alignof-deferred-no-warning.cpp`,
   `dcl.enum/run-opaque-enumeration-class-laid-out-before-definition.cpp`
   (`xfail`, WP-6246), `kiln_driver`

@@ -2238,9 +2238,9 @@ impl Ast {
     }
 
     /// Whether a declaration of enumeration `d` carries attributes. An
-    /// `aligned` one counts on each declaration up to the definition, an opaque
-    /// redeclaration between the first and the definition included; one after
-    /// the definition changes nothing (the layout does not look at it).
+    /// `aligned` one counts up to the definition, on an opaque redeclaration
+    /// before it too; one after the definition is found here, but does not
+    /// change the alignment, which the layout decides.
     #[must_use]
     pub fn enum_has_attrs(&self, d: DeclId) -> bool {
         self.redecls_of(d).any(|x| self.decls.get(x).has(DeclFlags::HAS_ATTRS))

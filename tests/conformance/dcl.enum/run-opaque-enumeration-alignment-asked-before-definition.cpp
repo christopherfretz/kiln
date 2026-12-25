@@ -17,7 +17,7 @@
 //@ stdout: returned 1 1 1 1
 //@ stdout: compound 1 1 1 1
 //@ stdout: cast 8 8 1
-//@ stdout: no object 8 8 8 8 8 8 8 8
+//@ stdout: no object 8 8 8 8 8 8 8
 //@ stdout: not asked 8 8 8 8 8 8 8 8 8 8
 //@ stdout: condition 8 8 8 8
 //@ stdout: declared 8 8 8 8 8 8 8 8 8
@@ -108,11 +108,10 @@ FORM(K3) inline void *k3() { return (void *)alignof(K3); }
 FORM(Q1) inline Q1 q1;
 FORM(Q2) static Q2 q2;
 FORM(Q3) namespace { Q3 q3; }
-FORM(Q4) void q4(Q4 &) {}
-FORM(Q5) inline Q5 q5(Q5 &e) { return e; }
-FORM(Q6) inline void q6(Q6 *p) { p -= 1; ++p; }
-FORM(Q7) extern Q7 q7; extern const Q7 q7c;
-FORM(Q8) template <class T> struct Q8Array { T a[2]; }; inline void q8(Q8Array<Q8> *) {}
+FORM(Q4) inline Q4 q4(Q4 &e) { return e; }
+FORM(Q5) inline void q5(Q5 *p) { p -= 1; ++p; }
+FORM(Q6) extern Q6 q6; extern const Q6 q6c;
+FORM(Q7) template <class T> struct Q7Array { T a[2]; }; inline void q7(Q7Array<Q7> *) {}
 
 // No question: evaluated later, or not at all.
 FORM(N1) inline Long n1() { return alignof(N1); }
@@ -156,7 +155,7 @@ DEFINE4(W) DEFINE(W5)
 DEFINE4(R)
 DEFINE4(M)
 DEFINE(K1) DEFINE(K2) DEFINE(K3)
-DEFINE4(Q) DEFINE(Q5) DEFINE(Q6) DEFINE(Q7) DEFINE(Q8)
+DEFINE4(Q) DEFINE(Q5) DEFINE(Q6) DEFINE(Q7)
 DEFINE4(N) DEFINE(N5) DEFINE(N6) DEFINE(N7) DEFINE(N8) DEFINE(N9) DEFINE(N10)
 DEFINE4(B)
 DEFINE4(D) DEFINE(D5) DEFINE(D6) DEFINE(D7) DEFINE(D8) DEFINE(D9)
@@ -174,8 +173,7 @@ int main() {
   printf("returned %d %d %d %d\n", V(R1), V(R2), V(R3), V(R4));
   printf("compound %d %d %d %d\n", V(M1), V(M2), V(M3), V(M4));
   printf("cast %d %d %d\n", V(K1), V(K2), V(K3));
-  printf("no object %d %d %d %d %d %d %d %d\n", V(Q1), V(Q2), V(Q3), V(Q4), V(Q5), V(Q6), V(Q7),
-         V(Q8));
+  printf("no object %d %d %d %d %d %d %d\n", V(Q1), V(Q2), V(Q3), V(Q4), V(Q5), V(Q6), V(Q7));
   printf("not asked %d %d %d %d %d %d %d %d %d %d\n", V(N1), V(N2), V(N3), V(N4), V(N5), V(N6), V(N7),
          V(N8), V(N9), V(N10));
   printf("condition %d %d %d %d\n", V(B1), V(B2), V(B3), V(B4));
