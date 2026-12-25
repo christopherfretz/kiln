@@ -1908,13 +1908,13 @@ Redeclaration and linkage rules:
   An array of enumerations written before the attribute keeps the size of its
   elements (`E[2]` is 2 bytes), in the emitted layout too (WP-6345). As a member
   of a class such an array still takes a multiple of the alignment, unlike clang
-  (WP-6246; `Layouter::member_info`). No other array is concerned: a member whose
+  (WP-6641; `Layouter::member_info`). No other array is concerned: a member whose
   type is a typedef of an array with `aligned` takes the size of the array
   (`dcl.align/typedef-aligned-array-member-layout-run.cpp`). Tests:
   `dcl.array/over-aligned-enum{,-element-errors,-dependent-element-errors}.cpp`,
   `dcl.array/over-aligned-class-element-completed-later-errors.cpp`,
   `dcl.array/run-over-aligned-element-deduction.cpp`,
-  `dcl.array/run-array-of-enumeration-aligned-later{,-class-layout}.cpp`,
+  `dcl.array/run-array-of-enumeration-aligned-later{,-class-layout,-offsetof}.cpp`,
   `dcl.array/run-array-of-enumeration-redeclared-in-template.cpp`,
   `tests/c/dcl/over-aligned-enum.c`.
 - **Alignment of an enumeration declared before its definition** (WP-5906).

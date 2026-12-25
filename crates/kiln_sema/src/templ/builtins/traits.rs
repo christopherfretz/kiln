@@ -1528,7 +1528,7 @@ impl Sema<'_, '_> {
 
     /// [`Sema::size_bits`] of the type of a class member, as the class layout
     /// counts it. The padding of an array of an enumeration aligned later is
-    /// not seen: clang has none there, and the answer is clang's (WP-6246).
+    /// not seen: clang has none there, and the answer is clang's (WP-6641).
     fn member_size_bits(&mut self, q: QualType) -> Option<u64> {
         let bits = self.size_bits(q)?;
         if !self.ast.types.is_array(q) {

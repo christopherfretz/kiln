@@ -490,7 +490,7 @@ impl<'a> Layouter<'a> {
     /// [`Self::type_info`] of the type of a class member. Only an array whose
     /// element enumeration was given a larger alignment after the array type
     /// was written differs: each of its dimensions takes a multiple of the
-    /// alignment (WP-6246).
+    /// alignment, unlike clang (WP-6641).
     fn member_info(&mut self, q: QualType) -> Info {
         let outer = std::mem::replace(&mut self.in_member, true);
         let info = self.type_info(q);

@@ -892,27 +892,29 @@ X typedef E A[3];
 X struct M { A m[4]; };
 X enum __attribute__((aligned(8))) E : char { V };
 X template <int N> struct Value { static constexpr int value = N; };
-X constexpr int constant = __builtin_offsetof(M, m[1]);
-X using Named = Value<__builtin_offsetof(M, m[2])>;
+X typedef char Bound[__builtin_offsetof(M, m[2])];
+X enum Enumerator { enumerator = __builtin_offsetof(M, m[2]) };
+X struct Holder { char c[__builtin_offsetof(M, m[2])]; };
 X constexpr bool unique = __has_unique_object_representations(M);
 X inline int emitted(M &m) { return (char *)&m.m[1] - (char *)&m; }
 X inline int apart(A *p, int n) { A *q = p + n; return q - p; }
 ";
-    let user = r"static_assert(constant == 3 && Named::value == 6 && unique);
+    // An image has no form for a `__builtin_offsetof` expression: of the
+    // declarations above it holds the value 6, and with these there is none.
+    let constants = r"X constexpr int constant = __builtin_offsetof(M, m[1]);
+X using Named = Value<__builtin_offsetof(M, m[2])>;
+";
+    let use_constants = "static_assert(constant == 3 && Named::value == 6);\n";
+    let user = r"static_assert(sizeof(Bound) == 6 && enumerator == 6 && sizeof(Holder) == 6);
+static_assert(unique && Value<__builtin_offsetof(M, m[2])>::value == 6);
 static_assert(sizeof(A) == 3 && sizeof(M) == 32 && __builtin_offsetof(M, m[1]) == 3);
 M m;
 int main() { return emitted(m) == 3 && apart(m.m, 2) == 2 ? 0 : 1; }
 ";
-    let text = decls.replace("X ", "");
+    let text = format!("{decls}{constants}").replace("X ", "");
     std::fs::write(d.join("al.h"), &text).unwrap();
-    std::fs::write(
-        d.join("al.cppm"),
-        format!("export module al;\n{}", decls.replace("X ", "export ")),
-    )
-    .unwrap();
-    std::fs::write(d.join("t.cpp"), format!("{text}{user}")).unwrap();
-    std::fs::write(d.join("p.cpp"), user).unwrap();
-    std::fs::write(d.join("u.cpp"), format!("import al;\n{user}")).unwrap();
+    std::fs::write(d.join("t.cpp"), format!("{text}{use_constants}{user}")).unwrap();
+    std::fs::write(d.join("p.cpp"), format!("{use_constants}{user}")).unwrap();
     let run = |what: &str| {
         let status = Command::new(d.join("u")).status().unwrap();
         assert!(status.success(), "{what}");
@@ -929,11 +931,18 @@ int main() { return emitted(m) == 3 && apart(m.m, 2) == 2 ? 0 : 1; }
             ("-fkiln-bmi-image", false),
             ("-fkiln-bmi-image", true),
         ] {
+            let image = kind == "-fkiln-bmi-image";
+            let (more, use_more) = if image { ("", "") } else { (constants, use_constants) };
+            let unit = format!("export module al;\n{decls}{more}").replace("X ", "export ");
+            std::fs::write(d.join("al.cppm"), unit).unwrap();
+            std::fs::write(d.join("u.cpp"), format!("import al;\n{use_more}{user}")).unwrap();
             ok(&d, &[level, kind, "--precompile", "al.cppm", "-o", "al.pcm"]);
             ok(&d, &[level, "-c", "al.pcm", "-o", "al.o"]);
-            if blank {
+            if image {
                 let c = bmi::read(&std::fs::read(d.join("al.pcm")).unwrap()).unwrap();
                 assert!(c.section(bmi::SECTION_IMAGE).is_some(), "{level}");
+            }
+            if blank {
                 blank_source(&d, "al.pcm", "al.pcm");
             }
             ok(&d, &[level, kind, "-fmodule-file=al=al.pcm", "u.cpp", "al.o", "-o", "u"]);

@@ -2,7 +2,7 @@
 // dcl.array/array-of-enumeration-aligned-later-in-template-errors.cpp, here with a class
 // whose layout depends on the array, its element or the enumeration. The error keeps the
 // program from a wrong layout: a class here takes the alignment of the definition for a
-// member of type `E` or `E[N]` (WP-6246).
+// member of type `E` or `E[N]`.
 //@ std: c++20
 //@ skip(clang): accepts them, sizeof(E[N]) is N
 //@ skip(gcc): accepts them, sizeof(E[N]) is N
