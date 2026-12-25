@@ -24942,15 +24942,15 @@ special-member, type-trait, and partial-specialization match attempts:
   `ConstEval`, `DeductionGuide`, or `ClassDefinition` — when
   `subst_keys_complete()`). Per-suite
   ceilings on `unswept:*` and `unrecorded-selection` keys are tracked in
-  `tests/written_refs_census/unswept-ratchet.txt` and enforced by both
-  `cargo xtask written-refs census --check` and
-  `cargo xtask test --written-ref-keys-sweep tests/conformance` (suite
-  `conformance-keys-sweep <arch>`, one per host architecture): a count may only fall, an unlisted reason with
-  count > 0 fails, and a listed reason that reaches zero fails a full check so
-  it must be removed. The keys sweep also holds each conformance test to
-  its own ceilings in `tests/written_refs_census/keys-sweep-per-test.txt`
-  (WP-4965), which a CI shard can check exactly (spec/harness.md
-  "Keys-sweep ratchet").
+  `tests/written_refs_census/unswept-ratchet.txt` and enforced by
+  `cargo xtask written-refs census --check`: a count may only fall, an
+  unlisted reason with count > 0 fails, and a listed reason that reaches
+  zero fails so it must be removed. The keys sweep, `cargo xtask test
+  --written-ref-keys-sweep tests/conformance`, has no suite ceilings
+  (WP-6400): it holds each conformance test to the test's own ceilings in
+  `tests/written_refs_census/keys-sweep-per-test.txt` (WP-4965), one
+  section per host architecture, which a CI shard can check exactly
+  (spec/harness.md "Keys-sweep ratchet").
 - **Completions no type names (WP-5819):** some constructs need a complete
   class although no type is written there: `++p` and `p--` on a pointer
   ([expr.pre.incr], [expr.post.incr]), the built-in `p[i]` ([expr.sub]), a

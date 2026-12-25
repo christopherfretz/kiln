@@ -30,7 +30,7 @@ cargo xtask test [options] [paths...]
 | `--external <dir>` | Instead of the corpus, the never-crash run of a directory outside the repository (see "External corpora"). |
 | `--filter <substr>` | Keep only tests whose name (repo-relative path) contains `<substr>`. |
 | `--shard K/N` | Run only shard `K` of `N` (`1 <= K <= N`, else a usage error): of the sorted test list (after `--filter`), test `i` (0-based) runs iff `i % N == K - 1`. Round-robin, so a slow directory is spread over every shard, and shards `1..N` of one `N` are exactly the unsharded run, each test in one shard. A shard of a list shorter than `N` may be empty, which is not an error (an empty selection before sharding still is). The run's first line says `(shard K/N of M)`. Not with `--external` (usage error). `ci --shard` passes it to both corpus runs (WP-692, "CI"). |
-| `--update` | Rewrite existing pp and ast `.expected` goldens with the actual output; with `--written-ref-keys-sweep`, record the host architecture's per-test ceilings (and, after an unsharded, unfiltered run without failures, its suite ceilings) instead of checking them, at level 22 only ("Keys-sweep ratchet"). |
+| `--update` | Rewrite existing pp and ast `.expected` goldens with the actual output; with `--written-ref-keys-sweep`, record the host architecture's per-test ceilings instead of checking them, at level 22 only ("Keys-sweep ratchet"). |
 | `--pp-compare tokens\|text` | Override every pp test's `pp-compare:` directive (see "pp comparison"). |
 | `--report-parity <file>` | After the run, write a parity table into `<file>` (see "Parity report"). A relative path is relative to the repo root. |
 | `-j, --jobs <N>` | Parallel tests. Default `min(available CPUs, 8)`, capped at the test count. Under an inherited jobserver an upper bound (see "Jobserver"). |
@@ -727,61 +727,59 @@ of `tests/conformance` (step 8 of "CI"): unsharded locally unless given
 
 - in any run, whatever its paths and its level, on an `unplaced` key, an
   `unswept:*` reason the harness does not know, or an `unswept:type-head`
-  or `unswept:ambient` key (no keys-sweep section lists these two);
-- in a run of tests under `tests/conformance` (sharded, filtered or not):
-  on a total above the host architecture's ceiling in
-  `tests/written_refs_census/unswept-ratchet.txt` (the section
-  `[conformance-keys-sweep <arch>]`, `<arch>` being
-  `std::env::consts::ARCH`; the counts differ between `aarch64` and
-  `x86_64`, and a bare `[conformance-keys-sweep]` is rejected), or on a
-  reason that section does not list (implicit ceiling 0); an unsharded,
-  unfiltered run of the whole directory without failures also fails
-  when a listed reason reached 0 (remove it). An architecture without a
-  section has no suite ceilings: the run prints `suite ratchet: no
-  [conformance-keys-sweep <arch>] section ...; suite ceilings not
-  checked` and applies only the first item's checks. Both CI
-  architectures have a section, and a unit test keeps it so;
-- in such a run, when the host architecture (`std::env::consts::ARCH`)
-  has a section in `tests/written_refs_census/keys-sweep-per-test.txt`:
-  on any swept test whose count of a reason is above that test's
-  ceiling there (`<test> <reason>=<n> ...` lines, a test or reason not
-  listed has ceiling 0). The file holds one line per test, sorted by test
-  name within each section, so parallel changes conflict only where they
-  insert adjacent lines; parsing rejects an unsorted or repeated line.
-  For each test whose counts rose or that is not listed, the failure
-  prints `add to [<arch>] in
+  or `unswept:ambient` key (no test's line lists these two);
+- in a run of tests under `tests/conformance` (sharded, filtered or not),
+  when the host architecture (`std::env::consts::ARCH`) has a section in
+  `tests/written_refs_census/keys-sweep-per-test.txt`: on any swept test
+  whose count of a reason is above that test's ceiling there (`<test>
+  <reason>=<n> ...` lines; a test or reason not listed has ceiling 0, so
+  a new test with counts and no line fails). The file holds one line per
+  test, sorted by test name within each section, so parallel changes
+  conflict only where they insert adjacent lines; parsing rejects an
+  unsorted or repeated line. For each test whose counts rose or that is
+  not listed, the failure prints `add to [<arch>] in
   tests/written_refs_census/keys-sweep-per-test.txt:` and then the
   test's line in canonical form with all its current counts, ready to
-  paste in place (replacing the test's old line). Only this per-test check is sound in a shard: a
-  shard sees a fraction of the suite, and a rise inside it stays far
-  below the suite's ceiling, while a test's ceiling is checked in full by
-  whichever shard runs the test, whatever the shard count. GitHub CI runs
-  the sweep in six shards on each architecture (step 8 of "CI"), so a +1
-  of any reason in any test fails the aarch64 job that sweeps it (see
-  below for what only x86_64 sweeps). The check is per test, not per
-  suite: a fall in one test does not pay for a rise in another. An
-  architecture without a section has no per-test check; the run prints
-  `per-test ratchet: no [<arch>] section ...; not checked`. Today that is
-  `x86_64`, whose per-test counts no aarch64 host can record: on
-  `x86_64`, a sharded run checks each shard's totals against the
-  `x86_64` suite ceilings only, so a rise inside one shard can still pass
-  there. The hosted aarch64 shards catch it unless it is x86_64-only: a
-  test gated to x86_64 (26 tests carry `requires: target-x86_64`), or a
-  count that depends on the architecture. Those are covered only by the
-  `x86_64` suite ceilings, which only an unsharded, unfiltered x86_64 run
-  checks in full;
-- in an unsharded, unfiltered run of the whole directory, when a test
-  listed in the host architecture's section of the per-test file was not
-  swept: skipped (a tool missing, such as GCC 16 for `%{gcc_toolchain}`),
-  failed, or no longer selected (deleted or renamed). Each such test is
-  named with its outcome. This run is checked even when it swept no test
-  at all; a sharded or filtered run that swept nothing is not. So an
-  unsharded local `cargo xtask ci` on a host without GCC 16 (`KILN_GCC`)
-  fails here, on the listed tests that need `%{gcc_toolchain}`.
+  paste in place (replacing the test's old line). The check is per test,
+  not per suite: a fall in one test does not pay for a rise in another.
+  An architecture without a section has no per-test check; the run prints
+  `per-test ratchet: no [<arch>] section ...; not checked`. Both CI
+  architectures have a section, and a unit test keeps it so;
+- in a shard, when a listed test the shard selected was not swept, and in
+  an unsharded, unfiltered run of the whole directory, when any listed
+  test was not swept: skipped (a tool missing, such as GCC 16 for
+  `%{gcc_toolchain}`), failed, or, in the unsharded run, no longer
+  selected (deleted or renamed; a shard takes such a test for another
+  shard's, so a unit test requires that every listed test exists). Each
+  such test is named with its outcome. These runs are checked even when
+  they swept no test at all; a filtered run that swept nothing is not. So
+  a local `cargo xtask ci` on a host without GCC 16 (`KILN_GCC`) fails
+  here, on the listed tests that need `%{gcc_toolchain}`.
+
+The per-test lines are the sweep's only ceilings (WP-6400). A test's line
+is checked in full by whichever shard runs the test, whatever the shard
+count, and the shards of a lane together sweep every test once, so the
+lane checks the whole suite without a job that adds the shards up. There
+is no ceiling on the total: until WP-6400 `unswept-ratchet.txt` had one
+per architecture (`[conformance-keys-sweep <arch>]`), but every hosted
+job is a shard and compared its part with the whole suite's ceiling, so
+main stood above it unseen; on `x86_64`, which had no per-test lines, a
+rise inside a shard passed. Such a section is now rejected when the file
+is parsed. That a lane is whole is held by unit tests over the workflow
+files ("CI"): the shard list is exactly 1 to N, and the two required
+checks need the whole lane's success.
+
+A ceiling above its test's count is never a failure. The run prints how
+many there are and by how many keys they are too high, and below that,
+under `ceilings that can be lowered (not a failure)`, the line with the
+current counts of every such test, so the ceilings can be lowered from the
+logs of one hosted run; a test whose counts are all 0 is named with
+`(remove the line: every count is 0)`. A rise up to a loose ceiling passes
+until it is lowered.
 
 **The ceilings are counts at level 22** (WP-6250). A run at another level
-(`KILN_ORACLE=19`) applies none of them, neither the suite's nor a test's,
-and does not ask that every listed test was swept. Whatever its paths, it
+(`KILN_ORACLE=19`) applies none of them, sharded or not, and does not ask
+that every listed test was swept. Whatever its paths, it
 prints `written-ref-keys-sweep ratchet: the ceilings are level 22 counts;
 not applied at level 19` and the census as usual, and still fails on what
 must be 0 at any level: the keys and reasons of the first item above,
@@ -795,21 +793,20 @@ write that level's counts over the ceilings.
 host architecture's section of the per-test file for the tests the run
 swept (a test whose counts are all 0 loses its line; an unsharded,
 unfiltered run also drops the lines of tests that no longer exist, while
-a test it selected but did not sweep keeps its line unchanged) and,
-after an unsharded, unfiltered run without failures that swept every
-listed test, the host architecture's `[conformance-keys-sweep <arch>]`
-suite ceilings (the other architectures' sections are kept as they
-are). A full `--update` run that did not sweep a listed test still
-fails the check above, and writes no suite ceilings (it says `not
-updating ...`): its total lacks the missed tests' counts and would lower
-the ceilings below the suite's real count. The counts depend on the headers a test compiles, so record
-them on the CI image's toolchain (docs/VALIDATION.md "GitHub Actions"):
-GCC 16.1 as `KILN_GCC` ("GCC oracle"; without it the tests that need
-`%{gcc_toolchain}` are not swept, so their lines are neither checked nor
-rewritten) and libc++ 19 as the only libc++ (CI installs `libc++-19-dev`;
-a host whose `/usr/lib/llvm-22` has libc++ 22 counts the `-stdlib=libc++`
-and `import std` tests differently). The run's summary says how many
-per-test ceilings are above the observed counts (`could be lowered`).
+a test it selected but did not sweep keeps its line unchanged, and the
+run still fails the check above). The other architectures' sections are
+kept as they are. The counts depend on the headers a test compiles, so
+record them on the CI image's toolchain (docs/VALIDATION.md "GitHub
+Actions"): GCC 16.1 as `KILN_GCC` ("GCC oracle"; without it the tests that
+need `%{gcc_toolchain}` are not swept, so their lines are neither checked
+nor rewritten), libstdc++ 14, and libc++ 19 as the only libc++ (CI
+installs `libc++-19-dev`; a host whose `/usr/lib/llvm-22` has libc++ 22
+counts the `-stdlib=libc++` and `import std` tests differently). A run
+that fails on a ceiling asks the compiler for the two libraries' versions
+(`_LIBCPP_VERSION`, `_GLIBCXX_RELEASE`) and prints one `missing header
+set: ...` line for each of the three sets that is not CI's, with what it
+found instead: on such a host the failure may come from the headers and
+not from the change.
 
 ### verify tests
 
@@ -2886,12 +2883,10 @@ if the first fails, so one cannot hide the other:
    against those keys-off artifacts, failing if exit status or the parsed
    diagnostic sequence (including multiplicity and order) differs on any
    producer, consumer, or `unit:` TU. Its place-incomplete counts are held by
-   the ratchet ("Keys-sweep ratchet", WP-4965): every aarch64 shard checks
-   each test it sweeps against that test's own ceiling, so a rise in one
-   shard fails that shard without any job adding up the others; x86_64
-   has no per-test ceilings yet, so a rise only x86_64 sees (an
-   x86_64-gated test or an architecture-dependent count) meets only the
-   `x86_64` suite ceilings. Selected by
+   the ratchet ("Keys-sweep ratchet", WP-4965, WP-6400): on both
+   architectures every shard checks each test it sweeps against that
+   test's own ceiling, so a rise in one shard fails that shard without any
+   job adding up the others. Selected by
    `--step kiln`, takes the same `--shard`; `--oracle-only` skips it.
 
 `ci` then prints one line per corpus run, `xtask ci: corpus (<run>): <line>`,
@@ -3538,23 +3533,30 @@ or infrastructure error. Parse errors name their line.
   the fake clang oracle carries `-fno-crash-diagnostics`.
 - Debug-info sweep (WP-910): `debug_sweep_mode_selection` (tests.rs);
   the sweep of `tests/conformance` (docs/VALIDATION.md).
-- Keys-sweep ratchet (WP-4965), in `xtask/src/written_refs.rs`:
+- Keys-sweep ratchet (WP-4965, WP-6400), in `xtask/src/written_refs.rs`:
   `keys_sweep_per_test_catches_a_rise_in_any_one_shard` (a +1 of a
   ratcheted reason in one test of a six-way round-robin sweep fails the
-  per-test check in exactly the shard that runs the test, while every
-  shard's suite check passes it unless the reason is unlisted),
+  per-test check in exactly the shard that runs the test; a fall is
+  reported with the line to lower),
   `keys_sweep_per_test_full_run_must_sweep_every_listed_test` (a listed
   test an unsharded run skipped or no longer selects fails it, named
-  with its outcome), `keys_sweep_update_never_records_a_partial_total`
-  (a full `--update` that missed a listed test keeps its line and writes
-  no suite ceilings), `keys_sweep_per_test_update_parse_and_caps` and
+  with its outcome; a shard reports only those it selected),
+  `keys_sweep_per_test_update_parse_and_caps`,
   `committed_keys_sweep_per_test_file_is_canonical` (which also requires
-  the `aarch64` and `x86_64` suite sections);
-  `keys_sweep_suite_ceilings_are_per_arch` (x86_64's totals pass its own
-  section and fail aarch64's; a bare `[conformance-keys-sweep]` is
-  rejected; a missing section keeps the `unplaced` and unknown-reason
-  gates) and `unswept_ratchet_enforces_ceilings_unlisted_and_zero_removal`
-  for the suite ceilings.
+  the `aarch64` and `x86_64` sections and that every listed test exists),
+  `keys_sweep_has_no_suite_ceilings` (a `[conformance-keys-sweep ...]`
+  section is rejected; the `unplaced` and unknown-reason gates need no
+  ceiling) and `sweep_headers_name_the_missing_set`;
+  `unswept_ratchet_enforces_ceilings_unlisted_and_zero_removal` for the
+  other suites' ceilings. In `xtask/src/test/tests.rs`,
+  `keys_sweep_ratchet_checks_each_shard_in_full` runs the command's check
+  over a shard, a filtered and a full run: a rise, a swept test without a
+  line, and a selected listed test that was skipped fail the shard with
+  the line to paste, and a full `--update` that missed a listed test
+  keeps its line and still fails. In `xtask/src/main.rs`,
+  `the_keys_sweep_shards_make_a_whole_lane` holds the workflow files to
+  the shard list 1 to N, `--shard K/N` with N the list's length, no
+  `continue-on-error`, and required checks that need the lane's success.
 - The level of the keys sweep (WP-6250), in tests.rs:
   `written_ref_keys_sweep_passes_its_level_to_every_command` (the command
   lines of a fake kiln at levels 19 and 22),

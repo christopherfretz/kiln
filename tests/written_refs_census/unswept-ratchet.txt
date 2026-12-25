@@ -3,16 +3,6 @@
 # A count may only fall; an unlisted reason with count > 0 fails;
 # a reason that reaches zero must be removed.
 
-[conformance-keys-sweep aarch64]
-unswept:spec-replay = 455
-unswept:hook = 3
-unrecorded-selection = 54812
-
-[conformance-keys-sweep x86_64]
-unswept:spec-replay = 454
-unswept:hook = 4
-unrecorded-selection = 55339
-
 [conformance-written-refs]
 unswept:spec-replay = 2
 unswept:hook = 1

@@ -106,14 +106,15 @@ reviewable diff (roughly: one module, one spec section, < ~2k lines).
    `CHANGELOG.md` directly remain accepted until the next release.
 12. A PR that adds or changes conformance tests with non-zero
    written-ref keys-sweep counts adds or updates their lines in
-   `tests/written_refs_census/keys-sweep-per-test.txt` in the same PR
-   (and the `[conformance-keys-sweep <arch>]` ceilings in
-   `unswept-ratchet.txt` if the totals rise). Either paste the lines the
-   failing aarch64 CI shard prints (one sorted line per test), or run `cargo
+   `tests/written_refs_census/keys-sweep-per-test.txt` in the same PR: one
+   line per test in `[aarch64]` and one in `[x86_64]` (a test gated to one
+   architecture has only that one). Either paste the lines the failing CI
+   shards print (each lane prints its own architecture's), or run `cargo
    xtask test --compiler <kiln> --written-ref-keys-sweep --update
    tests/conformance` on CI's toolchain (GCC 16.1 as `KILN_GCC`, libc++
-   19 headers). Lowered counts may be re-recorded freely
-   (spec/harness.md "Keys-sweep ratchet").
+   19 headers), which writes the host architecture's lines only. Lowered
+   counts may be re-recorded freely; every shard prints the lines that can
+   be lowered (spec/harness.md "Keys-sweep ratchet").
 
 ## Review gates (supervisor)
 

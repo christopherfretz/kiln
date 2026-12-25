@@ -1691,6 +1691,51 @@ mod ci_tests {
         corpus
     }
 
+    /// WP-6400: the keys sweep has no ceiling on its total, so what the
+    /// shards check together is the whole suite only while the lane is
+    /// whole: kiln-22's shard list is exactly 1 to N, each job runs `--shard
+    /// K/N` with N the list's length, none may fail unseen, and the two
+    /// required checks need the success of the whole lane
+    /// (spec/harness.md "Keys-sweep ratchet").
+    #[test]
+    fn the_keys_sweep_shards_make_a_whole_lane() {
+        let (yml, blocks) = lane_workflow();
+        assert!(!yml.contains("continue-on-error"), "a job of ci-lane.yml may fail unseen");
+        let (_, kiln) = blocks.iter().find(|(n, _)| n == "kiln-22").expect("job `kiln-22`");
+        let list = kiln
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("shard: &kiln-shards ["))
+            .and_then(|l| l.strip_suffix(']'))
+            .expect("kiln-22's shard list");
+        let shards: Vec<usize> = list.split(',').map(|n| n.trim().parse().unwrap()).collect();
+        assert_eq!(shards, (1..=shards.len()).collect::<Vec<_>>(), "kiln-22's shards");
+        assert!(kiln.contains(
+            "      - run: cargo xtask ci --step kiln --shard \
+             ${{ matrix.shard }}/${{ strategy.job-total }}\n"
+        ));
+        assert!(
+            !kiln.contains("exclude:") && !kiln.contains("include:"),
+            "kiln-22's matrix is not the plain shard list"
+        );
+
+        let ci = util::repo_root().join(".github/workflows/ci.yml");
+        let (ci_yml, jobs) = workflow_jobs(&ci);
+        assert!(!ci_yml.contains("continue-on-error"), "a job of ci.yml may fail unseen");
+        for (check, lane, runner) in
+            [("check", "arm", "ubuntu-24.04-arm"), ("check-x86_64", "x86_64", "ubuntu-24.04")]
+        {
+            let job = |name: &str| {
+                &jobs.iter().find(|(n, _)| n == name).unwrap_or_else(|| panic!("job `{name}`")).1
+            };
+            assert!(job(lane).contains("    uses: ./.github/workflows/ci-lane.yml\n"), "{lane}");
+            assert!(job(lane).contains(&format!("runner: {runner},")), "{lane} runs elsewhere");
+            let fan_in = job(check);
+            assert!(fan_in.contains(&format!("    needs: [{lane}]\n")), "{check} needs {lane}");
+            let wants = format!("test \"${{{{ needs.{lane}.result }}}}\" = success\n");
+            assert!(fan_in.contains(&wants), "{check} does not require {lane}'s success");
+        }
+    }
+
     /// The debugger tests cannot silently skip in GitHub CI (WP-816,
     /// spec/harness.md "Debugger tests"): `.github/workflows/ci-lane.yml`
     /// sets `KILN_REQUIRE_DEBUGGERS: "1"`, and every job that runs a corpus
