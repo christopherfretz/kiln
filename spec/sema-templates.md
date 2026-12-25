@@ -2252,18 +2252,34 @@ there. `Sema::is_unknown_member` then decides from its scope:
 - The current instantiation, with the template found in a dependent base
   (`D<O>::G(x)` in `D : M<O>`): unknown. One of a base with known
   arguments (`D : M<Y>`) is not.
+- A member class template that has a constraint and is to be deduced, named
+  through a dependent class that is not the current instantiation, whatever
+  class declares it (`Sema::through_unknown_class`): unknown. So
+  `L::G(x)` is, with a local class `struct L : M<Y> {}` of a function
+  template, a generic lambda or a member function of a class template,
+  outside `L`; so is `L::B::G(x)` with its member `using B = M<Y>`, also
+  through an alias of `L::B`; and `D::G(x)` in `struct D : S {}` with a
+  sibling member or local class `struct S : M<Y> {}`. With `using S::G;` in
+  `D`, both `D::G(x)` and `G(x)` are (`Sema::unknown_using_scope`). Without a
+  constraint such a name is still taken for a type; clang and GCC refuse it
+  too.
 - A qualifier that waits only for a `decltype` whose operand is not
   type-dependent (`M<decltype(sizeof(Q))>`, `Sema::only_known_decltypes`):
   unknown where the arguments of a member class template are to be deduced
   and it has a constraint. Otherwise the name stays a type, and the
-  instantiation refuses it where it finds a constrained template in a
-  specialization of the class
+  instantiation refuses it where it finds a template of another class than
+  the qualifier names, with a constraint on the enclosing arguments
   (`Substituter::placeholder_template_name`). This split is no rule of the
   standard. The deduction uses the class with the pattern's argument,
   `M<Q>` in place of `M<unsigned long>` (WP-6539): the type can be wrong, a
   specialization of `M<unsigned long>` is not seen, and a constraint would
   be checked for the wrong class. clang 19 and 22 take every such qualifier
-  for unknown. GCC 14 and 16.1 do for `sizeof(Q)` and the like; they accept
+  for unknown, but for one whose operand names a member of the current
+  instantiation: with `static constexpr int n = 1;` in the class template
+  around the use, `M<decltype(n)>` is a known class for them and for GCC.
+  kiln treats it as the others, so a constrained `G` is refused in this
+  valid program and an unconstrained one is deduced in the wrong class
+  (WP-6539). GCC 14 and 16.1 do for `sizeof(Q)` and the like; they accept
   `M<decltype(N)>::G(x)` with a constant template parameter `N`, and a
   concept-id as the operand.
 - A function template-id whose argument is an alias that drops its own
@@ -2274,11 +2290,21 @@ there. `Sema::is_unknown_member` then decides from its scope:
   `-known-decltype-run.cpp` pins it).
 
 Not covered: a declaration without `typename` (`M<Q>::G g(x);`) is
-accepted (WP-6463). With a constrained `G` it was rejected before, because
-the constraint was checked at the wrong level.
+accepted (WP-6463). At block scope that is invalid; a member declaration
+needs no `typename` ([temp.res.general]/4). With a constrained `G` it was
+rejected before, because the constraint was checked at the wrong level. It
+still is where the class is another than the one with the pattern's
+arguments that the deduction uses (`static inline M<Q *>::G g = x;`,
+WP-6539): `Substituter::placeholder_template_name` looks the name up in
+the substituted qualifier and refuses a template that is not the one found
+there and has a constraint on the enclosing arguments
+(`Sema::constrains_enclosing_args`). One constrained on its own arguments
+alone is accepted as before, like an unconstrained one: the class can be
+the wrong one.
 Tests: `temp.res.general/member-class-template-without-typename*.cpp`;
 `-unseen-run.cpp` pins the declaration, `-size-unconstrained-run.cpp` the
-wrong type (WP-6539).
+wrong type (WP-6539); `member-class-template-declaration-other-class.cpp`
+the refused member declaration.
 
 A member access the pattern resolved into the current instantiation
 (`l.base()` with `l` a `const C&`, in a friend's trailing `decltype`

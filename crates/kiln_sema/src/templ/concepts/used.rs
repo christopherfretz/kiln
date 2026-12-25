@@ -82,6 +82,15 @@ impl Sema<'_, '_> {
         r
     }
 
+    /// Whether a constraint of the member template `tmpl` names a template
+    /// parameter of an enclosing template, or the walk cannot tell.
+    pub(crate) fn constrains_enclosing_args(&mut self, tmpl: DeclId) -> bool {
+        let orig = self.inst_template(tmpl);
+        let own = self.template_param_depth(orig);
+        let all = self.associated_constraints(orig);
+        all.iter().any(|&e| (0..own).any(|l| self.used_template_params(e, l) != Some(0)))
+    }
+
     /// Whether a dependent lambda-expression stands in `e`, or the walk
     /// cannot tell (`e` is nested deeper than [`MAX_DEPTH`]).
     pub(crate) fn may_hold_lambda(&self, e: ExprId) -> bool {

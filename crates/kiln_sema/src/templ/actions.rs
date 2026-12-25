@@ -201,6 +201,11 @@ impl Sema<'_, '_> {
             // [temp.dep.type]/6; WP-1084). A value in a local class is bound
             // now: a local class cannot be explicitly specialized.
             Some(q.nns)
+        } else if !template_id
+            && let crate::decl::NameClass::TypeTemplate(d) = self.classify_name(name, Some(q.ctx))
+            && self.is_constrained_unknown_template(q, d)
+        {
+            Some(q.nns)
         } else if !self.names_dependent_using(q.ctx, name)
             && self.nns_traverses_dependent_base_inherited(q.nns, DeclName::ident(name))
         {
@@ -1680,32 +1685,35 @@ impl Sema<'_, '_> {
     pub(crate) fn nns_step_ident(&self, nns: NnsId) -> Option<Symbol> {
         match self.ast.types.nns_view(nns) {
             Nns::Identifier { name, .. } => Some(name),
-            Nns::Type { mut ty, .. } => {
-                for _ in 0..8 {
-                    match self.ast.types.view(ty.ty()) {
-                        TypeView::Elaborated { nns: None, named, .. } | TypeView::Paren(named) => {
-                            ty = named;
-                        }
-                        _ => break,
-                    }
+            Nns::Type { ty, .. } => self.type_step_ident(ty),
+            _ => None,
+        }
+    }
+
+    /// The written identifier of a component that names type `ty`.
+    fn type_step_ident(&self, mut ty: QualType) -> Option<Symbol> {
+        for _ in 0..8 {
+            match self.ast.types.view(ty.ty()) {
+                TypeView::Elaborated { nns: None, named, .. } | TypeView::Paren(named) => {
+                    ty = named;
                 }
-                match self.ast.types.view(ty.ty()) {
-                    TypeView::Record(d)
-                    | TypeView::Enum(d)
-                    | TypeView::Typedef { decl: d, .. }
-                    | TypeView::InjectedClassName { pattern: d, .. } => {
-                        self.ast.decls.get(d).name().as_ident()
-                    }
-                    TypeView::Using { shadow, .. } => self.ast.decls.get(shadow).name().as_ident(),
-                    TypeView::TemplateSpecialization { name, .. } => {
-                        let d = self.ast.types.template_decl(name)?;
-                        self.ast.decls.get(d).name().as_ident()
-                    }
-                    TypeView::DependentName { name, .. }
-                    | TypeView::DependentTemplateSpecialization { name, .. } => Some(name),
-                    _ => None,
-                }
+                _ => break,
             }
+        }
+        match self.ast.types.view(ty.ty()) {
+            TypeView::Record(d)
+            | TypeView::Enum(d)
+            | TypeView::Typedef { decl: d, .. }
+            | TypeView::InjectedClassName { pattern: d, .. } => {
+                self.ast.decls.get(d).name().as_ident()
+            }
+            TypeView::Using { shadow, .. } => self.ast.decls.get(shadow).name().as_ident(),
+            TypeView::TemplateSpecialization { name, .. } => {
+                let d = self.ast.types.template_decl(name)?;
+                self.ast.decls.get(d).name().as_ident()
+            }
+            TypeView::DependentName { name, .. }
+            | TypeView::DependentTemplateSpecialization { name, .. } => Some(name),
             _ => None,
         }
     }
@@ -3606,6 +3614,82 @@ impl Sema<'_, '_> {
         }
         self.is_unentered_dependent_member_qualifier(q.ctx)
             || self.found_in_dependent_base(self.type_name_qualifier(q.ctx), d)
+            || deduced && self.is_constrained_unknown_template(q, d)
+    }
+
+    /// The qualifier of the using-declaration through which the unqualified
+    /// `name` finds a member class template with a constraint, where that
+    /// makes it a member of an unknown specialization (`using B::R;` in a
+    /// class with the dependent base `B`): `name` is `B::R` and no type, as
+    /// in [`Sema::is_unknown_member`].
+    pub fn unknown_using_scope(&self, name: Symbol) -> Option<NnsId> {
+        let found = self.lookup_name_unrecorded(name, LookupKind::Ordinary);
+        let (&[d], &[f]) = (&found.decls[..], &found.found[..]) else { return None };
+        if self.kind_of(d) != DeclKind::ClassTemplate || self.associated_constraints(d).is_empty() {
+            return None;
+        }
+        let q = self.ast.using_qualifier(self.ast.shadow_using(f)?)?;
+        self.through_unknown_class(q, DeclName::ident(name), 0).then_some(q)
+    }
+
+    /// Whether member class template `d` has a constraint and parsed
+    /// qualifier `q` reaches it through a dependent class that is not the
+    /// current instantiation. Such a `d` is known to the parser where a base
+    /// or an alias with known arguments declares it (`L::R` with a local
+    /// class `L : M<Y>`), but not a type here. An unconstrained one is
+    /// still taken for a type.
+    fn is_constrained_unknown_template(&self, q: crate::using::Qualifier, d: DeclId) -> bool {
+        !self.associated_constraints(d).is_empty()
+            && self.through_unknown_class(q.nns, self.ast.decls.get(d).name(), 0)
+    }
+
+    /// Whether a component of `n`, followed by `name`, names a dependent
+    /// class that is not the current instantiation (a local class of a
+    /// templated entity outside its definition), or the next name is a
+    /// member of a dependent base of the current instantiation, whatever
+    /// class declares it. A typedef is followed into the qualifier it was
+    /// declared with, a using-declaration into its own.
+    fn through_unknown_class(&self, n: NnsId, name: DeclName, depth: u32) -> bool {
+        let Nns::Type { prefix, ty, .. } = self.ast.types.nns_view(n) else { return false };
+        if depth > 64 {
+            return true;
+        }
+        if let Some(c) = self.ast.types.as_record(ty)
+            && self.ast.decls.get(c).has(DeclFlags::DEPENDENT_CTX)
+        {
+            // `using B::R;` with a dependent `B` is a member of `B`.
+            let of_unknown = |&f: &DeclId| {
+                let q = self.ast.shadow_using(f).and_then(|u| self.ast.using_qualifier(u));
+                q.is_some_and(|q| self.through_unknown_class(q, name, depth + 1))
+            };
+            let found = self.found_in_known_bases(c, name);
+            if self.is_unentered_dependent_class(c)
+                || found.is_empty()
+                || found.iter().any(of_unknown)
+            {
+                return true;
+            }
+        }
+        let next = |p: NnsId, t: QualType| {
+            self.type_step_ident(t)
+                .is_some_and(|i| self.through_unknown_class(p, DeclName::ident(i), depth + 1))
+        };
+        if prefix.is_some_and(|p| next(p, ty)) {
+            return true;
+        }
+        let mut t = ty;
+        loop {
+            if let TypeView::Elaborated { nns: Some(p), named, .. } = self.ast.types.view(t.ty())
+                && next(p, named)
+            {
+                return true;
+            }
+            let u = self.ast.types.desugar_once(t);
+            if u == t {
+                return false;
+            }
+            t = u;
+        }
     }
 
     /// Whether `d`, found by lookup in the class `q` around the current

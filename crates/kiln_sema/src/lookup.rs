@@ -1744,6 +1744,13 @@ impl Sema<'_, '_> {
             && !self.encloses(b, self.ctx)
     }
 
+    /// The declarations of `name` that the search of class `c`, the current
+    /// instantiation, finds outside its dependent bases, as found (with
+    /// their using-shadows).
+    pub(crate) fn found_in_known_bases(&self, c: DeclId, name: DeclName) -> Vec<DeclId> {
+        self.lookup_in_class_with(c, name, LookupKind::Ordinary, true, false).found
+    }
+
     /// The class member search of `name` in `c`: a qualified name, a
     /// member access, a class-specific operator, or the class-scope step
     /// of an unqualified lookup (which goes on to the enclosing scopes).

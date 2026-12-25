@@ -2966,6 +2966,22 @@ impl Parser<'_, '_> {
         }
     }
 
+    /// The scope of the unqualified `name`, whose next token is `after`,
+    /// where a using-declaration makes it a member of an unknown
+    /// specialization (`Sema::unknown_using_scope`) before `(` or `{`.
+    fn unknown_using_scope(
+        &self,
+        name: kiln_source::symbol::Symbol,
+        after: usize,
+    ) -> Option<kiln_ast::ids::NnsId> {
+        let call =
+            matches!(Self::punct_of(self.tok_at(after)), Some(Punct::LParen | Punct::LBrace));
+        let class = call
+            && self.s.in_template()
+            && matches!(self.s.classify_name(name, None), NameClass::TypeTemplate(_));
+        if class { self.s.unknown_using_scope(name) } else { None }
+    }
+
     /// A primary expression starting with a name or `::`: a functional
     /// cast of a type name, or an id-expression.
     fn parse_name_primary(&mut self, loc: Loc) -> PExpr {
@@ -3021,6 +3037,12 @@ impl Parser<'_, '_> {
                 return Some(self.s.act_on_error_expr(&[], loc));
             }
             return self.parse_functional_cast();
+        }
+        if let Some((end, NameClass::TypeTemplate(_), name)) = self.scan_name(self.pos())
+            && end == self.pos() + 1
+            && self.unknown_using_scope(name, end).is_some()
+        {
+            return self.parse_id_expression_rest();
         }
         // A class template's injected-class-name used as a type
         // ([temp.local]/1): `X(args)` / `X{args}` in its definition.
@@ -3346,9 +3368,11 @@ impl Parser<'_, '_> {
                                 NameClass::FunctionTemplate(..) | NameClass::VarTemplate(..)
                             ))
                 }));
-        if let Some(q) = qual
-            && let Some(nns) = self.s.dep_member_nns(q, name, template_id)
-        {
+        let unknown = match qual {
+            Some(q) => self.s.dep_member_nns(q, name, template_id),
+            None => self.unknown_using_scope(name, self.pos()),
+        };
+        if let Some(nns) = unknown {
             // `T::template f` with no template argument list
             // ([temp.names]/6; clang's `TNK_Dependent_template_name`).
             if template_kw && !self.at(Punct::Less) {

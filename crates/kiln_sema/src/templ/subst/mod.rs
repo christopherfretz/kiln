@@ -2129,11 +2129,13 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         }
     }
 
-    /// Substitutes template name `n` of a class template placeholder. Where
-    /// the qualifier waits only for a `decltype` that is not dependent, the
-    /// class is the one with the pattern's argument (WP-6539), so a template
-    /// of another pattern of the class (a specialization of it) can be the
-    /// wrong one: it is refused when it has a constraint.
+    /// Substitutes template name `n` of a class template placeholder. The
+    /// template is the pattern's, instantiated with the arguments of this
+    /// substitution, not the member of the class the qualifier names
+    /// (`P<Q *>::R` gives `P<Y>::R`; WP-6539, WP-6463). Where the two
+    /// differ and the template has a constraint on the enclosing arguments,
+    /// that would be checked for the wrong class: the placeholder is
+    /// refused.
     pub(super) fn placeholder_template_name(
         &mut self,
         n: TemplateNameId,
@@ -2141,12 +2143,13 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
     ) -> SubstResult<TemplateNameId> {
         let r = self.template_name(n, loc)?;
         let types = &self.sema.ast.types;
-        if let TemplateName::Qualified { nns, .. } = types.template_name_view(n)
-            && let (Some(from), Some(to)) = (types.template_decl(n), types.template_decl(r))
-            && from != to
-            && self.sema.inst_template(to) != self.sema.inst_template(from)
-            && !self.sema.associated_constraints(to).is_empty()
-            && self.sema.only_known_decltypes(nns)
+        if let TemplateName::Qualified { nns, .. } = types.template_name_view(r)
+            && let Some(to) = types.template_decl(r)
+            && self.sema.constrains_enclosing_args(to)
+            && !self.nns_still_dependent(nns)
+            && let Some(name) = self.sema.ast.decls.get(to).name().as_ident()
+            && let named = self.member_template_named(nns, name, loc)?
+            && self.sema.ast.first(named) != self.sema.ast.first(to)
         {
             let ty = self.sema.ast.types.deduced_template_specialization(r, None);
             let shown = self.sema.ty_str(ty);

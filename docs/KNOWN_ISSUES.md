@@ -338,8 +338,18 @@ in CI too if you rely on rejection.
 A member class template of a dependent class (`template <class O> struct M {
 template <class T> struct G { G(T); }; };`), named without `typename`:
 
-- A declaration `M<Q>::G g(x);` is accepted (WP-6463). clang and GCC reject
-  it.
+- A declaration `M<Q>::G g(x);` in a function is accepted (WP-6463). clang
+  and GCC reject it.
+- A member declaration needs no `typename`, so `static inline M<Q *>::G g =
+  x;` in a class template is valid. kiln deduces it in the class with the
+  template's own arguments, `M<Q>` (WP-6539). With a constraint on `G` that
+  names `O` the valid program is rejected; else the type and the value can
+  be wrong, without a message. `typename` does not help; `M<Q *>::template
+  G<Z> g = x;` does.
+- `M<decltype(n)>::G(x)` in a class template with its own `static constexpr
+  int n = 1;` is valid too. kiln deduces it in the wrong class (WP-6539):
+  with a constraint on `G` it is rejected, or another overload is called;
+  without one the type and the value can be wrong, without a message.
 - `M<decltype(sizeof(Q))>::G(x)` is taken for a type where `G` has no
   constraint, and the type can be wrong: the arguments are deduced in
   `M<Q>`, not in `M<unsigned long>` (WP-6539). clang and GCC reject it. In
