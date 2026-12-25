@@ -20,6 +20,7 @@ and perf-sensitive behavior ships with a recorded baseline.
 | GCC C torture | GCC 16.1's `gcc.c-torture` (`execute`, `execute/ieee`, `execute/builtins`, `compile`; `scripts/fetch-gcc-tests.sh`, gitignored `.oss/gcc-tests`, never vendored), driven by `cargo xtask gcc-torture` (spec/harness.md "GCC testsuites"); informational, not part of `ci`; status in `docs/status/c-mode.md` | kiln's C mode compiles and runs GCC's C tests at `-O0` and `-O2` as GCC 16.1 and clang-19 do; each case is pass, compile-reject, crash, wrong or timeout beside the oracles' result |
 | GCC C++ testsuite | GCC 16.1's `g++.dg` (with `g++.dg/torture`), `c-c++-common` and `g++.old-deja` (same sparse checkout, `scripts/fetch-gcc-tests.sh`, never vendored), driven by `cargo xtask gxx-dg` (spec/harness.md "The g++.dg runner"); informational, not part of `ci`; status in `docs/status/gxx-dg.md` | kiln++ meets each test's `dg-error` expectations (and the errors its `dg-message` and `dg-regexp` regexps name) by line and severity (never by message) at the standards GCC's `g++-dg.exp` picks, compiles valid tests and runs `dg-do run` ones; each case is pass, rejects-valid, accept-invalid, wrong-line, wrong, crash or timeout (or expect-unknown, counted apart, where the file does not decide), with GCC 16.1 and clang on the cases kiln fails |
 | libstdc++ headers | every public header of the system libstdc++ (`/usr/include/c++/14`) as a one-line TU, driven by `cargo xtask libstdcxx` (`spec/libstdcxx.md`); informational, not part of `ci`; status in `docs/status/libstdcxx.md` | The other real world (GCC's library) |
+| libstdc++ programs | `tests/header-use/` (its `README.md`), driven by `cargo xtask stress`, not part of `ci`; 18 more of the set are in `tests/conformance/` as `gnu23-*.cpp` | Real uses of the headers in the GNU dialect with `-fPIC`: they compile, link, run and print what g++ 13 prints |
 | Feature table | `docs/STANDARD_SUPPORT.md`, the standard support table (one section per standard, C++98/03 to C++26, reflection and kiln extensions), checked by `cargo xtask features` (`spec/harness.md` "Feature table"); manual/M4-gate check, not part of `ci` | Every core-language feature marked `done` has passing tests and clang 22's `__cpp_*` value at its standard; the summary matches the sections |
 | Static gaps | `docs/status/static-gaps.md`, every source site that reports a known-incomplete language corner ("not supported yet", "not yet implemented", mangling, codegen fallbacks, Oven traps, reflection), checked by `cargo xtask static-gaps` in `ci --step lints` (spec/harness.md "CI", step 0). Each site carries a `// kiln-gap: GAP-NNN` marker naming its entry, so the check ignores line shifts; it fails on an unmarked site, an entry with no site left, an entry whose sites cell is stale, and an entry whose BACKLOG row is not open | No language gap exists that the inventory and a BACKLOG row do not name; a fixed gap leaves the list |
 | Local paths | every tracked text file, checked in `ci --step lints` (`xtask/src/local_paths.rs`, spec/harness.md "CI", step 0) | No committed file holds an absolute path of a developer's machine (`/Volumes/`, `/Users/`, `/home/<user>/`, `/root/`, `/tmp/claude`); records and docs use paths relative to the checkout (bench records write `target/release/kiln++`, spec/bench.md "Recording") |
@@ -311,7 +312,9 @@ per standard plus hand-written text; `docs/status/libstdcxx.md` is that
 page, with the hand-written cluster triage and its corpus repros
 (`libstdcxx-*.cpp` under `tests/conformance/`). The exit status is non-zero
 only for a tool error (kiln did not build, a compile could not be run, the
-report could not be written), never for header failures. The contract is
+report could not be written), never for header failures. `--std gnu++23`,
+`--sysroot`, `-fPIC` and `--experimental` measure the configuration of a
+build that uses a GCC toolchain under a sysroot. The contract is
 `spec/libstdcxx.md`.
 
 `cargo xtask clang-neg` measures what kiln wrongly accepts, also outside
@@ -589,8 +592,8 @@ host's `va_list` against goldens recorded with that clang on that host.
 above ("The defects found so far"): the corpus self-check and the kiln run pass
 with it (the GH111477 probes skip), but it is not what CI runs.
 `KILN_REQUIRE_LLVM=1` turns a missing LLVM tool into a failure instead of a
-skip, and `KILN_REQUIRE_GCC=1` a missing GCC 16.1 `<meta>` or libstdc++
-(spec/harness.md "Missing toolchains", WP-6065).
+skip, and `KILN_REQUIRE_GCC=1` a missing GCC 16.1, its `<meta>` or libstdc++;
+spec/harness.md "Missing toolchains" says for which tests (WP-6065).
 
 **Debuggers** (WP-816). The corpus jobs (`self-check`, `kiln-22`,
 `kiln-19`) and `unit xtask` pass `debuggers: "true"` to the setup
@@ -919,8 +922,10 @@ mismatch fixed gets a reduced test under `tests/mangle/` (or
 
 ### GCC 16.1 header sweep
 
-Real reflection code needs GCC 16.1's libstdc++ (its `<meta>`). CI has
-no GCC 16 tree, so this sweep is run by hand. `KILN_GCC16_ROOT` is the root
+Real reflection code needs GCC 16.1's libstdc++ (its `<meta>`). The hosted
+jobs have it (their image is `gcc:16.1.0-trixie`) and compile `<meta>` in the
+unit tests (spec/harness.md "Missing toolchains") and the `oracle: gcc`
+tests, but no job runs this sweep: run it by hand. `KILN_GCC16_ROOT` is the root
 of an unpacked GCC 16.1 image: headers under
 `$KILN_GCC16_ROOT/usr/local/include/c++/16.1.0`, the installation under
 `$KILN_GCC16_ROOT/usr/local/lib/gcc/<triple>/16.1.0` (with `crtbegin.o`).

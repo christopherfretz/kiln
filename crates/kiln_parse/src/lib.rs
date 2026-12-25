@@ -175,6 +175,11 @@ pub struct ParseOptions {
     /// (`-fkiln-written-ref-marks`; spec/ast.md §18.17): off by default,
     /// effective only with `written_refs`.
     pub written_ref_marks: bool,
+    /// The choice made by a completion that no type names keeps no place
+    /// of its own (`Sema::completing_at`; the hidden
+    /// `-fkiln-omit-completion-places-for-testing`, spec/driver.md): off
+    /// by default.
+    pub omit_completion_places: bool,
     /// What the use graph of the discarded-only marks does
     /// (spec/ast.md §18.14.14): marks by default; the hidden driver
     /// switches turn it off or run a pass of the two-pass check.
@@ -219,6 +224,9 @@ pub struct ParseOptions {
     /// The class the overlay of the lexical lists leaves out
     /// (`KILN_FAULT_LEXICAL_LISTS`; a test hook).
     pub fault_lexical_lists: Option<String>,
+    /// Check the held-variable contract at the end of a unit without
+    /// errors (`KILN_VERIFY_HELD_VARS`, spec/ast.md §5.1).
+    pub verify_held_vars: bool,
     /// Record the clause-extent table (`-fkiln-clause-extents`; spec/ast.md
     /// §27, WP-3703): off by default.
     pub clause_extents: bool,
@@ -345,6 +353,7 @@ impl Default for ParseOptions {
             written_refs: false,
             written_ref_keys: false,
             written_ref_marks: false,
+            omit_completion_places: false,
             discard_check: kiln_sema::DiscardCheck::Marks,
             static_init_facts: false,
             fn_names: false,
@@ -354,6 +363,7 @@ impl Default for ParseOptions {
             decl_order_verify: false,
             verify_lexical_lists: false,
             fault_lexical_lists: None,
+            verify_held_vars: false,
             decl_extents: false,
             ns_layout: true,
             clause_extents: false,
@@ -632,6 +642,7 @@ fn configure(s: &mut Sema<'_, '_>, opts: &ParseOptions) {
     s.set_fault_no_boundary(opts.fault_no_boundary);
     s.set_fault_skip_nns_probe(opts.fault_skip_nns_probe);
     s.set_written_ref_marks(opts.written_ref_marks);
+    s.set_omit_completion_places(opts.omit_completion_places);
     s.set_discard_check(opts.discard_check.clone());
     s.ast.static_init_facts = opts.static_init_facts;
     if opts.odr_uses || opts.verify_odr_uses {
@@ -874,22 +885,7 @@ fn finish_tu<'a, 'sm>(
         s.ast.written_refs.note_unit_errors();
     }
     finish_instantiation_verdict(&mut s, opts);
-    if opts.verify_subst_failed {
-        s.report_subst_failed_violations();
-    }
-    if opts.verify_written_refs {
-        s.report_written_ref_faults();
-        s.report_duplicate_written_key_headers(src.preprocessor().main_file());
-    }
-    if opts.decl_order_verify {
-        s.report_decl_order_violations(src.source_manager());
-    }
-    if opts.verify_lexical_lists {
-        s.report_lexical_list_faults(src.source_manager());
-    }
-    if opts.verify_odr_uses {
-        s.report_odr_use_faults();
-    }
+    report_self_checks(&mut s, &mut src, opts);
     // A fatal error after the end-of-unit work (a self-check above)
     // stopped nothing that was left (WP-5444).
     let stop = unit_stop.or_else(|| {
@@ -966,6 +962,29 @@ fn finish_tu<'a, 'sm>(
         stop,
     };
     (tu, src.into_preprocessor())
+}
+
+/// The self-checks `opts` asks for at the end of a unit: an error per fault.
+fn report_self_checks(s: &mut Sema<'_, '_>, src: &mut TokenSource<'_, '_>, opts: &ParseOptions) {
+    if opts.verify_subst_failed {
+        s.report_subst_failed_violations();
+    }
+    if opts.verify_written_refs {
+        s.report_written_ref_faults();
+        s.report_duplicate_written_key_headers(src.preprocessor().main_file());
+    }
+    if opts.decl_order_verify {
+        s.report_decl_order_violations(src.source_manager());
+    }
+    if opts.verify_lexical_lists {
+        s.report_lexical_list_faults(src.source_manager());
+    }
+    if opts.verify_held_vars && !s.has_errors() {
+        s.report_held_var_faults();
+    }
+    if opts.verify_odr_uses {
+        s.report_odr_use_faults();
+    }
 }
 
 /// Captures front-end provenance before Sema decides whether it can seal.
@@ -1116,6 +1135,7 @@ pub fn continue_preprocessed<'a, 'sm>(
     p.s.set_fault_no_boundary(opts.fault_no_boundary);
     p.s.set_fault_skip_nns_probe(opts.fault_skip_nns_probe);
     p.s.set_written_ref_marks(opts.written_ref_marks);
+    p.s.set_omit_completion_places(opts.omit_completion_places);
     p.s.set_discard_check(opts.discard_check.clone());
     // The consumer records its own facts (spec/ast.md §25.5).
     p.s.ast.static_init_facts = opts.static_init_facts;

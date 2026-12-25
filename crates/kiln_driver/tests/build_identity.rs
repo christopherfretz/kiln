@@ -13,7 +13,7 @@ use source_digest::{source_digest, source_files};
 
 /// Named in `kiln_driver::version::build_id`: a stored file of a build with
 /// the feature is not read by one without it.
-const MARKED: [&str; 1] = ["kiln_sema/odr-verify-mutation"];
+const MARKED: [&str; 2] = ["kiln_sema/held-verify-mutation", "kiln_sema/odr-verify-mutation"];
 
 /// Not named: each leaves the meaning of every program, and so what a
 /// stored file holds, as it is (the reasons are in spec/driver.md).
@@ -66,9 +66,11 @@ fn every_feature_is_marked_or_harmless() {
 }
 
 /// Files outside the crates' `src` that only test code includes.
-const TEST_ONLY: [&str; 4] = [
+const TEST_ONLY: [&str; 6] = [
     "crates/kiln_driver/pch-snapshot-format.txt",
     "crates/kiln_driver/tests/fixtures/partial_argument_range.hpp",
+    "crates/kiln_driver/tests/fixtures/pseudo_dtor_forms.hpp",
+    "crates/kiln_driver/tests/gcc_driver_file/mod.rs",
     "crates/kiln_driver/tests/toolchain/mod.rs",
     "crates/kiln_driver/tests/using_declaration_routes/dependent.cpp",
 ];
