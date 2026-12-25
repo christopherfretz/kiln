@@ -15,7 +15,7 @@
 19:40-19:41  type  'K' -> m::K@19:22 in=(anonymous)@19:43 routes=ord(m@19:11->m::K@19:22)
 20:39-20:40  expr  'g' -> (dependent) in=T2@20:74 held def=0+adl
 20:39-20:40  expr  'g' -> m::g@19:32 spec=T2@20:74 how=adl adl-ns=m@19:11 adl-cls=m::K@19:22 adl-bring=m@19:11<-m::K@19:22 routes=adl-ns(m@19:11->m::g@19:32)
-20:39-20:40  expr  'g' -> m::g@22:19 spec=T2@20:74 how=adl adl-ns=m@19:11 adl-cls=m::K@19:22 adl-bring=m@19:11<-m::K@19:22 routes=adl-ns(m@19:11->m::g@22:19)
+20:39-20:40  expr  'g' -> m::g@22:19 spec=T2@20:74 how=adl adl-ns=m@19:11 adl-cls=m::K@19:22 adl-bring=m@19:11<-m::K@19:22 routes=adl-ns(m@19:11->m::g@22:19) cand=adl(m::g@19:32~m::g@22:19)
 20:39-20:40  expr  'g' -> m::g@19:32 key=default:T2@20:74<m::K>#1 how=adl adl-ns=m@19:11 adl-cls=m::K@19:22 adl-bring=m@19:11<-m::K@19:22 routes=adl-ns(m@19:11->m::g@19:32)
 20:49-20:50  type  'T' -> T@20:17 in=T2@20:74
 21:4-21:5  nns  'm' -> m@19:11 in=b1@21:11 routes=ord(::->m@19:11)
@@ -37,7 +37,7 @@ keys  key=default:T2@20:74<m::K>#1 rows=1 unaccounted=1 diverged cert=0
 keys  key=default:T2@20:74<m::K>#1 place=written:template@21:1
 keys  key=default:T2@20:74<m::K>#1 place=written:template@23:1
 keys  key=default:T2@20:74<m::K>#1 made=spec:20:39-20:40 expr 'g' -> m::g@19:32 spec=T2@20:74 how=adl adl-ns=m@19:11 adl-cls=m::K@19:22 adl-bring=m@19:11<-m::K@19:22 routes=adl-ns(m@19:11->m::g@19:32)
-keys  key=default:T2@20:74<m::K>#1 made=spec:20:39-20:40 expr 'g' -> m::g@22:19 spec=T2@20:74 how=adl adl-ns=m@19:11 adl-cls=m::K@19:22 adl-bring=m@19:11<-m::K@19:22 routes=adl-ns(m@19:11->m::g@22:19)
+keys  key=default:T2@20:74<m::K>#1 made=spec:20:39-20:40 expr 'g' -> m::g@22:19 spec=T2@20:74 how=adl adl-ns=m@19:11 adl-cls=m::K@19:22 adl-bring=m@19:11<-m::K@19:22 routes=adl-ns(m@19:11->m::g@22:19) cand=adl(m::g@19:32~m::g@22:19)
 keys  key=default:T2@20:74<m::K>#1 made=tokenless:20:53  builtin-conversion -> (builtin) in=T2@20:74 spec=T2@20:74 how=builtin
 keys  key=default:T2@20:74<m::K>#1 root[0]=decltype(g(*(const m::K *)nullptr, 1))
 token-less  14:54  builtin-conversion -> (builtin) in=S@14:72 spec=S@14:72 how=builtin
