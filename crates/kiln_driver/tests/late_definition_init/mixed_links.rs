@@ -498,6 +498,38 @@ fn a_thread_local_known_late_is_guarded() {
     }
 }
 
+/// The variables of the shared library test: a name, the form and the read.
+const LIBRARY_KINDS: [(&str, &str, &str); 8] = [
+    ("inline", "inline const int m = v + 1; int Q() { return m; }", "m"),
+    ("inline_double", "inline const double m = v + 1; int Q() { return (int)m; }", "m"),
+    (
+        "member",
+        "template <class T> struct C { static const int m; };\n\
+         template <class T> const int C<T>::m = v + 1; static int q = C<int>::m + 1;",
+        "C<int>::m",
+    ),
+    ("template", "template <class T> const int m = v + 1; static int q = m<int> + 1;", "m<int>"),
+    ("thread_local", "inline thread_local const int m = v + 1; int Q() { return m; }", "m"),
+    (
+        "weak",
+        "namespace N { namespace { extern const int v; }\n\
+         __attribute__((weak)) extern const int m = v + 1; int Q() { return m; }\n\
+         namespace { extern const int v = 4; } }",
+        "N::m",
+    ),
+    (
+        "static_local",
+        "inline const int *g() { static const int m = v + 1; return m + 1 ? &m : nullptr; }",
+        "*g()",
+    ),
+    (
+        "static_local_destructor",
+        "struct P { int n; constexpr P(int x) : n(x) {} ~P() {} }; inline const int *g() {\n\
+         static const P m = P(v + 1); return m.n + 1 ? &m.n : nullptr; }",
+        "*g()",
+    ),
+];
+
 /// An executable by kiln and a shared library by clang, or the reverse. The
 /// library's start finds the executable's variable, which is read-only data
 /// when kiln wrote it, and its guard, which says "started".
@@ -514,42 +546,8 @@ fn a_shared_library_shares_the_variable() {
         extern \"C\" int two(); extern \"C\" const void *at_two(); int one(); const void *at_one();\n\
         int main() { int b = two(); int a = one();\n\
         printf(\"%d %d%s\\n\", a, b, at_two() == at_one() ? \" one\" : \"\"); }\n";
-    let kinds = [
-        ("inline", "inline const int m = v + 1; int Q() { return m; }", "m"),
-        ("inline_double", "inline const double m = v + 1; int Q() { return (int)m; }", "m"),
-        (
-            "member",
-            "template <class T> struct C { static const int m; };\n\
-             template <class T> const int C<T>::m = v + 1; static int q = C<int>::m + 1;",
-            "C<int>::m",
-        ),
-        (
-            "template",
-            "template <class T> const int m = v + 1; static int q = m<int> + 1;",
-            "m<int>",
-        ),
-        ("thread_local", "inline thread_local const int m = v + 1; int Q() { return m; }", "m"),
-        (
-            "weak",
-            "namespace N { namespace { extern const int v; }\n\
-             __attribute__((weak)) extern const int m = v + 1; int Q() { return m; }\n\
-             namespace { extern const int v = 4; } }",
-            "N::m",
-        ),
-        (
-            "static_local",
-            "inline const int *g() { static const int m = v + 1; return m + 1 ? &m : nullptr; }",
-            "*g()",
-        ),
-        (
-            "static_local_destructor",
-            "struct P { int n; constexpr P(int x) : n(x) {} ~P() {} }; inline const int *g() {\n\
-             static const P m = P(v + 1); return m.n + 1 ? &m.n : nullptr; }",
-            "*g()",
-        ),
-    ];
     let mut wrong = Vec::new();
-    for (name, form, read) in kinds {
+    for (name, form, read) in LIBRARY_KINDS {
         let dir = scratch::scratch(&format!("mixed_links_library_{name}"));
         let w = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
         let header = format!("{V}{form}{V4}");
