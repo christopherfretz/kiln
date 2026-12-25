@@ -419,11 +419,11 @@ keys  key=alias:FX@35:26<DC<int>> rows=1 unaccounted=0 cert=1
 keys  key=alias:FX@35:26<DC<int>> place=written:template@100:12
 keys  key=alias:FX@35:26<DC<int>> made=spec:35:42-35:43 expr 'f' -> DC<int>::f@99:53 spec=FX@35:26
 keys  key=alias:FX@35:26<DC<int>> root[0]=IC<int, DC<int>::f()>
-keys  key=alias:FX@35:26<Karr> rows=1 unaccounted=0 cert=1
-keys  key=alias:FX@35:26<Karr> delegation=constexpr-body:Arr::size@147:22<int, 3U>
+keys  key=alias:FX@35:26<Karr> rows=1 unaccounted=1 cert=0
 keys  key=alias:FX@35:26<Karr> place=written:template@177:14
 keys  key=alias:FX@35:26<Karr> made=spec:35:42-35:43 expr 'f' -> Karr::f@176:36 spec=FX@35:26
 keys  key=alias:FX@35:26<Karr> root[0]=IC<int, Karr::f()>
+keys  key=alias:FX@35:26<Karr> unaccounted-misses=1
 keys  key=alias:FX@35:26<Kbc> rows=1 unaccounted=0 cert=1
 keys  key=alias:FX@35:26<Kbc> place=written:template@180:13
 keys  key=alias:FX@35:26<Kbc> made=spec:35:42-35:43 expr 'f' -> Kbc::f@179:35 spec=FX@35:26

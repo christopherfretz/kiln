@@ -21434,8 +21434,16 @@ initialization that chooses a constructor (`T(1)`, `new T(1)`,
 [over.match.ctor]), and so does an operator, a subscript or a call for each
 operand of class type, whose conversion functions give the built-in candidates
 ([over.match.oper]/3.3) and the surrogate calls ([over.call.object]/2), and the
-size of a *new-expression*. In a construction without arguments (`T()`, `T{}`) nothing
-is converted, so nothing is charged. An implicit conversion that an expression
+size of a *new-expression*. A call of an object whose own class is a closure
+charges nothing where the `operator()` has no explicit object parameter and no
+`enable_if` and is `const` or `static` or the object is not `const`: nothing
+outside the lambda's own text can change that class, and the `operator()` has
+the parameters of the surrogate with an identity conversion of the object
+against a user-defined one, so the surrogate cannot win while the `operator()`
+is viable ([expr.prim.lambda.closure]/9). Every other call of a closure is
+charged: of a `mutable` lambda through a `const` object, and of a class derived
+from a closure. In a construction without arguments (`T()`, `T{}`) nothing is
+converted, so nothing is charged. An implicit conversion that an expression
 performs has a row that names the constructor or conversion function, and with
 it the class (§18.15). The others leave no record of the class: the conversion
 fails (no function is viable, the best one is deleted, explicit or ambiguous,
@@ -21461,8 +21469,8 @@ pointer to member reads the declaration of its class only, so that class is not
 in the closure, and an edit of it is no edit of the class with the member. The
 closure stops at a class whose definition was instantiated: a specialization is
 recorded by its name only. An associated class in the row of an operator or a
-call (`adl-cls=`) does not name the class. An explicit specialization is followed like any
-other class. What is left is not named: a class that is only in the signature
+call (`adl-cls=`) does not name the class. An explicit specialization is
+followed like any other class. What is left is not named: a class that is only in the signature
 of a recorded function, as `P` above, only the result of a conversion function
 (whether it is derived from the target is read), only the type of a static
 member, or a base or member of an instantiated class. So a conversion that a

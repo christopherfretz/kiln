@@ -411,19 +411,31 @@ fn uses(check: Check) -> String {
 /// The arguments of a run that dumps the keys.
 const DUMP: &[&str] = &["-fsyntax-only", "-fkiln-written-ref-keys", "-fkiln-dump-written-refs"];
 
-/// The standard output and the standard error of `kiln++`.
-fn run(dir: &Path, level: &str, args: &[&str]) -> (String, String) {
-    let out = Command::new(Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++"))
+/// What `kiln++` does with `args` in `dir`.
+fn output(dir: &Path, level: &str, args: &[&str]) -> std::process::Output {
+    Command::new(Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++"))
         .current_dir(dir)
         .env("KILN_VERIFY_WRITTEN_REFS", "1")
         .args(["--target=x86_64-unknown-linux-gnu", "-std=c++20"])
         .arg(format!("-fclang-compat={level}"))
         .args(args)
         .output()
-        .unwrap();
+        .unwrap()
+}
+
+/// The standard output and the standard error of `kiln++`.
+fn run(dir: &Path, level: &str, args: &[&str]) -> (String, String) {
+    let out = output(dir, level, args);
     let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
     assert!(out.status.success(), "{} {args:?}, level {level}:\n{stderr}", dir.display());
     (String::from_utf8(out.stdout).unwrap(), stderr)
+}
+
+/// The standard error of `kiln++` for a program that is an error.
+fn run_rejected(dir: &Path, level: &str, args: &[&str]) -> String {
+    let out = output(dir, level, args);
+    assert_eq!(out.status.code(), Some(1), "{} {args:?}, level {level}", dir.display());
+    String::from_utf8_lossy(&out.stderr).into_owned()
 }
 
 /// `unaccounted=` and `cert=` of each key of `text` that starts with one of
@@ -840,6 +852,182 @@ fn the_closure_of_a_named_class_is_named() {
         }
     }
     assert!(faults.is_empty(), "{}:\n{}", faults.len(), faults.join("\n"));
+}
+
+/// A call of an object of a closure type, or of a class made from one.
+struct ClosureCall {
+    name: &'static str,
+    /// The declaration of `get`: `@` is where `lambda` and the edits go.
+    declared: &'static str,
+    lambda: &'static str,
+    /// The size of the result after each edit, or `0` if the call is an error;
+    /// before them it is 4.
+    edits: &'static [(&'static str, usize)],
+    /// `unaccounted=` and `cert=` of the key, before and after the edits.
+    account: (&'static str, &'static str),
+}
+
+const BY_VALUE: &str = "using L = decltype(@); L get();";
+const THROUGH_CONST: &str = "using L = decltype(@); const L &get();";
+
+const CLOSURE_CALLS: &[ClosureCall] = &[
+    // The conversion to a pointer to function is chosen, or may be.
+    ClosureCall {
+        name: "mutable, through const",
+        declared: THROUGH_CONST,
+        lambda: "[](int) mutable -> int { return 1; }",
+        edits: &[
+            ("[k = 1](int) mutable -> int { return 1; }", 0),
+            ("[](int) mutable -> char { return 1; }", 1),
+        ],
+        account: ("2", "0"),
+    },
+    ClosureCall {
+        name: "enable_if",
+        declared: BY_VALUE,
+        lambda: "[](int) __attribute__((enable_if(false, \"\"))) -> int { return 1; }",
+        edits: &[
+            ("[k = 1](int) __attribute__((enable_if(false, \"\"))) -> int { return 1; }", 0),
+            ("[](int) __attribute__((enable_if(false, \"\"))) -> char { return 1; }", 1),
+        ],
+        account: ("2", "0"),
+    },
+    ClosureCall {
+        name: "explicit object parameter",
+        declared: BY_VALUE,
+        lambda: "[](this auto, int) -> int { return 1; }",
+        edits: &[
+            ("[k = 1](this auto, int) -> int { return 1; }", 4),
+            ("[](this auto, int) -> char { return 1; }", 1),
+        ],
+        account: ("2", "0"),
+    },
+    ClosureCall {
+        name: "derived from a closure",
+        declared: "using L = decltype([](int) mutable -> int { return 1; });
+            struct D : L { using F = char (*)(unsigned long); @ };
+            const D &get();",
+        lambda: "",
+        edits: &[("operator F() const;", 1)],
+        account: ("2", "0"),
+    },
+    ClosureCall {
+        name: "converted to a closure",
+        declared: "using L = decltype([](int) -> int { return 1; });
+            struct D {
+              using E = int (*)(int); using F = char (*)(unsigned long);
+              operator L() const; operator E() const; @
+            };
+            const D &get();",
+        lambda: "",
+        edits: &[("operator F() const;", 1)],
+        account: ("2", "0"),
+    },
+    // It cannot win.
+    ClosureCall {
+        name: "plain",
+        declared: BY_VALUE,
+        lambda: "[](int) -> int { return 1; }",
+        edits: &[("[k = 1](int) -> int { return 1; }", 4), ("[](int) -> char { return 1; }", 1)],
+        account: ("0", "1"),
+    },
+    ClosureCall {
+        name: "plain, through const",
+        declared: THROUGH_CONST,
+        lambda: "[](int) -> int { return 1; }",
+        edits: &[("[k = 1](int) -> int { return 1; }", 4), ("[](int) -> char { return 1; }", 1)],
+        account: ("0", "1"),
+    },
+    ClosureCall {
+        name: "mutable",
+        declared: BY_VALUE,
+        lambda: "[](int) mutable -> int { return 1; }",
+        edits: &[
+            ("[k = 1](int) mutable -> int { return 1; }", 4),
+            ("[](int) mutable -> char { return 1; }", 1),
+        ],
+        account: ("0", "1"),
+    },
+    ClosureCall {
+        name: "generic",
+        declared: BY_VALUE,
+        lambda: "[](auto) -> int { return 1; }",
+        edits: &[("[k = 1](auto) -> int { return 1; }", 4), ("[](auto) -> char { return 1; }", 1)],
+        account: ("0", "1"),
+    },
+    // The one miss is that of the constraint, which has a key of its own.
+    ClosureCall {
+        name: "requires-clause",
+        declared: BY_VALUE,
+        lambda: "[](auto x) -> int requires (sizeof(x) == 8) { return 1; }",
+        edits: &[
+            ("[k = 1](auto x) -> int requires (sizeof(x) == 8) { return 1; }", 4),
+            ("[](auto x) -> char requires (sizeof(x) == 8) { return 1; }", 1),
+        ],
+        account: ("1", "0"),
+    },
+    ClosureCall {
+        name: "static",
+        declared: BY_VALUE,
+        lambda: "[](int) static -> int { return 1; }",
+        edits: &[("[](int) -> int { return 1; }", 4), ("[](int) static -> char { return 1; }", 1)],
+        account: ("0", "1"),
+    },
+];
+
+/// A call of a closure counts its class only where the conversion to a pointer
+/// to function may be chosen instead of the `operator()`. Elsewhere a row names
+/// the `operator()`, and nothing but the text of the lambda decides the call.
+#[test]
+fn a_closure_is_counted_where_its_conversion_may_win_a_call() {
+    let dir = scratch("conversion-reads-closures");
+    let source = |call: &ClosureCall, text: &str, size: usize| {
+        format!(
+            "{}\ntemplate <int> struct Z {{}};\n\
+             template <class T> using K = Z<sizeof(get()(sizeof(T)))>;\n\
+             static_assert(__is_same(K<int>, Z<{size}>));\n",
+            call.declared.replace('@', text)
+        )
+    };
+    for call in CLOSURE_CALLS {
+        for level in ["22", "19"] {
+            let args = [DUMP, &["-std=c++23", "a.cpp"]].concat();
+            for &(text, size) in [(call.lambda, 4)].iter().chain(call.edits) {
+                let name = format!("{}, level {level}: {text}", call.name);
+                std::fs::write(dir.join("a.cpp"), source(call, text, size)).unwrap();
+                if size == 0 {
+                    let stderr = run_rejected(&dir, level, &args);
+                    assert!(stderr.contains("no matching function"), "{name}\n{stderr}");
+                    continue;
+                }
+                let (dump, _) = run(&dir, level, &args);
+                assert_eq!(accounts(&dump, &["alias:K@"]), [call.account], "{name}\n{dump}");
+                let row = dump.lines().any(|l| {
+                    l.contains("operator  '(' -> (lambda)::operator()") && l.contains(" in=K@")
+                });
+                assert!(row || call.account.1 == "0", "{name}\n{dump}");
+            }
+        }
+    }
+}
+
+/// A closure that is the argument of the key is named by it.
+#[test]
+fn a_closure_that_is_an_argument_is_not_counted() {
+    let dir = scratch("conversion-reads-closure-argument");
+    for (text, size) in [("int", 4), ("char", 1)] {
+        let source = format!(
+            "using L = decltype([](int) mutable -> {text} {{ return 1; }});\n\
+             template <int> struct Z {{}}; template <class F> const F &get();\n\
+             template <class F> using K = Z<sizeof(get<F>()(1))>;\n\
+             static_assert(__is_same(K<L>, Z<{size}>));\n"
+        );
+        std::fs::write(dir.join("a.cpp"), source).unwrap();
+        for level in ["22", "19"] {
+            let (dump, _) = run(&dir, level, &[DUMP, &["-std=c++23", "a.cpp"]].concat());
+            assert_eq!(accounts(&dump, &["alias:K@"]), [("0", "1")], "{level}\n{dump}");
+        }
+    }
 }
 
 /// A class that is only the result of a conversion function, in a deduction:

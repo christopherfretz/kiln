@@ -88,7 +88,7 @@ impl Sema<'_, '_> {
     }
 
     /// Whether function declaration `f` has an `enable_if` attribute.
-    fn has_enable_if(&self, f: DeclId) -> bool {
+    pub(crate) fn has_enable_if(&self, f: DeclId) -> bool {
         self.ast
             .lists
             .iter::<AttrId>(self.ast.attrs.of_decl(f))

@@ -37585,8 +37585,9 @@ enum Counted {
     /// and the edit in the comment changes the key's answer (clang 22, clang
     /// 19 and GCC 16 agree).
     Right,
-    /// The certificate was right: the class is written, without a dependent
-    /// part, in the pattern of the key or in a declaration the key names.
+    /// The certificate was right: the class is written in the pattern of the
+    /// key or in a declaration the key names, without a dependent part or
+    /// where no conversion of it can change the answer.
     /// To be given back where WP-6465 records the class.
     GivenBack,
     /// As `GivenBack`, but the records of the classes that a piece of text
@@ -37882,6 +37883,18 @@ const CONVERSION_READS: &[ConversionRead] = {
         ),
         ("holder_charges_forms.cpp", &["alias:x_conv_A<int>"], NAMED, &["IC<int, 1>"], Right),
         ("wp5095", &["alias:ClassHeadNttpCleanKey<int>"], BOTH, &["N's default: X, SC"], GivenBack),
+        // Operands of `a[1]`, `+` and `==`, for which an operator function is
+        // an exact match. The body writes the first, the pattern the second,
+        // as `x_oper_S<T>`, and a constructor the third.
+        ("extent-constexpr-bodies", &["alias:FX<Karr>"], BOTH, &["Arr<int, 3>"], GivenBack),
+        (
+            "holder_charges_forms.cpp",
+            &["alias:x_oper_A<int>"],
+            NAMED,
+            &["x_oper_S<int>"],
+            GivenBack,
+        ),
+        ("extent-traits", &["alias:NtCtor0<UsesEqC>"], BOTH, &["EqC<int>"], Blind),
     ]
 };
 
@@ -45536,7 +45549,7 @@ fn constexpr_bodies_value_flip_twins() {
             for label in CONSTEXPR_BODIES_COMPLETE {
                 assert_eq!(
                     accounts.get(label),
-                    Some(&Some(0)),
+                    Some(&Some(conversion_reads("extent-constexpr-bodies", label, size))),
                     "{label} sizeof({size}) compat {compat}:\n{dump}"
                 );
             }

@@ -1659,14 +1659,14 @@ keys  key=alias:x_memtmpl_A@59:26<int> made=spec:59:85-59:90 expr 'value' -> IC<
 keys  key=alias:x_memtmpl_A@59:26<int> made=spec:59:91-59:92 operator '+' -> (builtin) spec=x_memtmpl_A@59:26 how=builtin routes=none
 keys  key=alias:x_memtmpl_A@59:26<int> root[0]=IC<int, decltype(x_memtmpl_B<int>().get(int()))::value + 0>
 keys  key=alias:x_memtmpl_A@59:26<int> unaccounted-misses=1
-keys  key=alias:x_oper_A@66:26<int> rows=3 unaccounted=1 cert=0
+keys  key=alias:x_oper_A@66:26<int> rows=3 unaccounted=2 cert=0
 keys  key=alias:x_oper_A@66:26<int> delegation=partial:PS@44:38<int, x_oper, void>
 keys  key=alias:x_oper_A@66:26<int> place=written:nns@67:15
 keys  key=alias:x_oper_A@66:26<int> made=spec:66:68-66:69 operator '+' -> operator+<int>@65:50 found=operator+@65:50 spec=x_oper_A@66:26 how=both adl-ns=:: adl-cls=x_oper_S@64:27 adl-bring=::<-x_oper_S@64:27 routes=ord(::->operator+@65:50),adl-ns(::->operator+@65:50) search=operator+:member+unqualified+adl(operator+@65:50)
 keys  key=alias:x_oper_A@66:26<int> made=spec:66:86-66:91 expr 'value' -> IC<int, 2>::value@32:56 spec=x_oper_A@66:26 routes=member(IC<int, 2>@32:32->IC<int, 2>::value@32:56)
 keys  key=alias:x_oper_A@66:26<int> made=spec:66:92-66:93 operator '+' -> (builtin) spec=x_oper_A@66:26 how=builtin routes=none
 keys  key=alias:x_oper_A@66:26<int> root[0]=IC<int, decltype(x_oper_S<int>() + x_oper_S<int>())::value + 0>
-keys  key=alias:x_oper_A@66:26<int> unaccounted-misses=1
+keys  key=alias:x_oper_A@66:26<int> unaccounted-misses=2
 keys  key=alias:x_requires_inline_A@243:26<int> rows=3 unaccounted=0 cert=0
 keys  key=alias:x_requires_inline_A@243:26<int> delegation=sat:x_requires_inline_f@241:12<int>
 keys  key=alias:x_requires_inline_A@243:26<int> place=written:nns@244:15

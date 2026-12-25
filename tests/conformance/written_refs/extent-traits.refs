@@ -365,9 +365,10 @@ keys  key=alias:NtCtor0@58:26<NsdmiFixed<int>> rows=0 unaccounted=1 cert=0
 keys  key=alias:NtCtor0@58:26<NsdmiFixed<int>> place=written:template@114:12
 keys  key=alias:NtCtor0@58:26<NsdmiFixed<int>> root[0]=IC<bool, __is_nothrow_constructible(NsdmiFixed<int>)>
 keys  key=alias:NtCtor0@58:26<NsdmiFixed<int>> unaccounted-misses=1
-keys  key=alias:NtCtor0@58:26<UsesEqC> rows=0 unaccounted=0 cert=1
+keys  key=alias:NtCtor0@58:26<UsesEqC> rows=0 unaccounted=1 cert=0
 keys  key=alias:NtCtor0@58:26<UsesEqC> place=written:template@100:13
 keys  key=alias:NtCtor0@58:26<UsesEqC> root[0]=IC<bool, __is_nothrow_constructible(UsesEqC)>
+keys  key=alias:NtCtor0@58:26<UsesEqC> unaccounted-misses=1
 keys  key=alias:NtCtor0@58:26<UsesEqD2> rows=0 unaccounted=1 cert=0
 keys  key=alias:NtCtor0@58:26<UsesEqD2> place=written:template@150:12
 keys  key=alias:NtCtor0@58:26<UsesEqD2> root[0]=IC<bool, __is_nothrow_constructible(UsesEqD2)>

@@ -29,7 +29,9 @@ impl Sema<'_, '_> {
     /// object argument) after its `operator()` candidates.
     pub(crate) fn add_surrogates(&mut self, set: &mut OverloadCandidateSet, obj: ExprId) {
         let t = self.ety(obj);
-        self.note_conversion_read(t);
+        if !self.closure_call_decides(t) {
+            self.note_conversion_read(t);
+        }
         for (found, f) in self.conversion_functions(t) {
             if self.kind_of(f) != DeclKind::CXXConversion || self.fn_spec(f).is_explicit() {
                 continue;
@@ -39,6 +41,28 @@ impl Sema<'_, '_> {
             self.add_surrogate(set, f, found, &proto);
             self.end_cand_attempt_bracket(cm, set);
         }
+    }
+
+    /// Whether an object of type `t` is a closure whose `operator()` is viable
+    /// wherever its conversion to a pointer to function is as a surrogate, and
+    /// so better: both have the same parameters ([expr.prim.lambda.closure]/9),
+    /// and the surrogate converts the object. The conversion is `const`, so the
+    /// `operator()` of a `mutable` lambda is not viable for a `const` object;
+    /// and it has none of the `enable_if` conditions of the `operator()`.
+    fn closure_call_decides(&self, t: QualType) -> bool {
+        let call_op = self
+            .ast
+            .types
+            .as_record(t)
+            .and_then(|r| self.ast.closure_lambda(r))
+            .and_then(|l| self.ast.exprs.lambdas.get(l).call_op);
+        call_op.is_some_and(|f| {
+            !self.has_explicit_object(f)
+                && !self.has_enable_if(f)
+                && (self.is_static_method(f)
+                    || self.method_object_quals(f).0.is_const()
+                    || !self.ast.types.effective_quals(t).is_const())
+        })
     }
 
     fn add_surrogate(
