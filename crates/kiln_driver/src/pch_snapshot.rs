@@ -545,7 +545,10 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// its token-less twin).
 /// Version 393 (WP-5674) adds the skipped fields `InstState::arg_uses_left`
 /// and `InstState::dependent_cast`; the bytes are those of version 392.
-pub(crate) const FORMAT_VERSION: u32 = 393;
+/// Version 394 (WP-5906) is a new diagnostic id
+/// (`sema_enum_alignment_changed`) and the uses of opaque enumerations
+/// behind it (`Sema::opaque_enum_uses`, not written, named by the schema).
+pub(crate) const FORMAT_VERSION: u32 = 394;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
@@ -842,6 +845,13 @@ const BLOCK_DIRECTIVE_LOOKUP_POLICY: &str = "1";
 const DEFAULTED_CMP_LOOKUP: &str = "defaulted comparison lookup";
 const DEFAULTED_CMP_LOOKUP_POLICY: &str = "1";
 
+/// The producer's evaluator read the layout of an array, an atomic type or an
+/// enumeration from the completed class or enumeration, and `alignof(T[])`
+/// from the element (WP-5906). Stored constants and class layouts hold the
+/// answers, in C as well.
+const DERIVED_LAYOUTS: &str = "array and atomic type layouts";
+const DERIVED_LAYOUTS_POLICY: &str = "1";
+
 /// The producer derived the stored properties of a class (its definition
 /// bits, layout and key function) without the member functions of other
 /// classes that it befriends (WP-5993; the snapshot schema is unchanged).
@@ -968,6 +978,7 @@ fn identity_and_list(
     add(DESIGNATED_INIT_PROFILES, DESIGNATED_INIT_PROFILES_POLICY.to_owned());
     add(ELIDED_LIST_CASTS, ELIDED_LIST_CASTS_POLICY.to_owned());
     add(ATTRIBUTE_PARAMETER_INDICES, ATTRIBUTE_PARAMETER_INDEX_POLICY.to_owned());
+    add(DERIVED_LAYOUTS, DERIVED_LAYOUTS_POLICY.to_owned());
     add(SOURCE_LOCATION_POSITIONS, SOURCE_LOCATION_POSITIONS_POLICY.to_owned());
     add(DEPENDENT_LOOKUP, DEPENDENT_LOOKUP_POLICY.to_owned());
     add(REJECTED_SUBSTITUTIONS, REJECTED_SUBSTITUTION_POLICY.to_owned());
@@ -1648,6 +1659,9 @@ fn snapshot_head(
     }
     if component(&id, ATTRIBUTE_PARAMETER_INDICES) != Some(ATTRIBUTE_PARAMETER_INDEX_POLICY) {
         return Err((Refusal::configuration("attribute parameter indices differ"), false));
+    }
+    if component(&id, DERIVED_LAYOUTS) != Some(DERIVED_LAYOUTS_POLICY) {
+        return Err((Refusal::configuration("array and atomic type layouts differ"), false));
     }
     if component(&id, SOURCE_LOCATION_POSITIONS) != Some(SOURCE_LOCATION_POSITIONS_POLICY) {
         return Err((Refusal::configuration("source-location positions differ"), false));

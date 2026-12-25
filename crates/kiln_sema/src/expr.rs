@@ -8715,6 +8715,9 @@ impl Sema<'_, '_> {
             self.emit(Self::with_range(msg, range));
             return false;
         }
+        if !size_like || self.ast.types.as_record(check).is_some() {
+            self.note_opaque_enum_use(check);
+        }
         if reads_alignment {
             let _ = self.query_type_size_align(check);
         } else {
@@ -8805,7 +8808,9 @@ impl Sema<'_, '_> {
                 if s.check_trait_operand(kind, ty, loc, range) {
                     s.note_vla_type_use(ty);
                     let st = s.size_type();
-                    s.builder().trait_of_type(kind, ty, st, loc, rparen)
+                    let e = s.builder().trait_of_type(kind, ty, st, loc, rparen);
+                    s.fix_opaque_enum_alignof(e, ty);
+                    e
                 } else {
                     s.recover_err(&[], loc)
                 }
@@ -8816,7 +8821,9 @@ impl Sema<'_, '_> {
             if s.check_trait_operand(kind, ty, loc, range) {
                 s.note_vla_type_use(ty);
                 let st = s.size_type();
-                s.builder().trait_of_type(kind, ty, st, loc, rparen)
+                let e = s.builder().trait_of_type(kind, ty, st, loc, rparen);
+                s.fix_opaque_enum_alignof(e, ty);
+                e
             } else {
                 s.recover_err(&[], loc)
             }
@@ -8923,7 +8930,9 @@ impl Sema<'_, '_> {
             }
         }
         let st = self.size_type();
-        self.builder().trait_of_expr(kind, e, st, loc)
+        let x = self.builder().trait_of_expr(kind, e, st, loc);
+        self.fix_opaque_enum_alignof(x, ty);
+        x
     }
 
     /// clang `CheckUnaryExprOrTypeTraitOperand`'s `sizeof` warnings
@@ -8938,6 +8947,7 @@ impl Sema<'_, '_> {
             let p = self.ast.exprs.decl(x);
             if self.kind_of(p) == DeclKind::ParmVar
                 && self.ast.types.is_pointer(n.ty())
+                && !self.is_dependent_type(n.ty())
                 && let Some(o) = self.ast.decls.param(p).and_then(|d| d.original_ty)
                 && self.ast.types.is_array(o)
             {

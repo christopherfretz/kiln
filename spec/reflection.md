@@ -760,11 +760,41 @@ before. Tested by
   hash set; `Types::refresh` runs at the start of every evaluation and on
   an `intern` hit on a provisional slot, and does nothing unless sema's
   class-completion epoch (`DeclArena::completion_epoch`, moved only by
-  `complete_definition`) changed since the last refresh; it then visits
-  the provisional slots in creation order, so thousands of
-  forward-declared classes cost nothing per evaluation
-  (`tests/stress/provisional-types-scale.cpp`; WP-471).
+  `complete_definition`) changed since the last refresh; it then reads
+  the completion log from the last epoch on and rebuilds the slots of the
+  classes named there, so thousands of forward-declared classes cost
+  nothing per evaluation (`tests/stress/provisional-types-scale.cpp`;
+  WP-471, §6.2).
   `define_aggregate` refreshes its target's slot immediately (§6.2).
+- **Types derived from an incomplete type** (WP-5906). An entry's size and
+  alignment are read without asking whether they are current, so an entry
+  that copies them from a type that may still change is provisional too,
+  and is rebuilt in place right after that type's slot
+  (`Types::rebuild_derived`): an array of known, unknown or variable
+  bound, of any depth, and `_Atomic(T)`. The table keeps these entries by
+  the type they copy from, so a completed class costs one lookup and the
+  entries over it, however many others are provisional
+  (`tests/stress/provisional-arrays-scale.cpp`). The index is not written
+  to a snapshot: it is built from the provisional entries on first use after
+  a restore. No other entry copies the layout of an
+  incomplete type: a pointer, a reference and a pointer to member have
+  their own size, and vectors, `_Complex` and members need a complete type.
+- **A class met behind a pointer while another is being filled** (WP-5906).
+  Filling a class's slot interns its members' types, and a pointer member
+  can lead to a type that holds the class by value: an array of it, or a
+  class with a member or a base of it. Its entry would copy flags the class
+  has not got yet (a mutable or const member). So while a class is being
+  filled, a class first met behind a pointer or a reference gets its slot
+  only, and is filled when the outermost one is done, before
+  `Types::intern` returns; arrays over a class being filled are derived
+  entries as above. Nothing evaluates in between: the type table asks only
+  the bridge, for layouts, and never the evaluator.
+- **Enumerations** are provisional until their definition is complete: one
+  without a fixed underlying type gets it at `}` (`enum E { A, B = ((E *)0
+  == nullptr), C = 1LL << 40 };`), and an opaque one may be defined with an
+  `aligned` attribute, which changes its alignment (spec/sema.md §4.2).
+  The completion log names classes only: an enumeration's slot is rebuilt
+  by the `intern` hit on it, on an array over it or on a pointer to either.
 
 ### 3.8 Accounting
 - A reflection call is ordinary Oven work: steps, calls and bytes of the

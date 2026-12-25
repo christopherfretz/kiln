@@ -925,7 +925,11 @@ impl Sema<'_, '_> {
             }
             return self.is_complete(elem);
         }
-        target::is_complete_object(&self.ast, q)
+        // One view for both: every use of a type comes through here.
+        match self.ast.types.canonical_view(q) {
+            TypeView::Atomic(v) => self.is_complete(v),
+            view => target::is_complete_view(&self.ast, view),
+        }
     }
 
     /// An operator-function-id (literal-operator-id) declarator written
@@ -13278,6 +13282,7 @@ impl Sema<'_, '_> {
                 self.check_template_param_shadow(n, nloc);
             }
             let opaque_enum = is_enum && fixed.is_some();
+            self.opaque_enum_uses.declared |= opaque_enum && use_ != TagUse::Definition;
             // [temp.local]/6, [dcl.type.elab]/2: `struct T *p;` whose
             // name finds a type or template template parameter redeclares
             // it (clang `ActOnTag`: diagnosed, then the lookup result is
@@ -15565,6 +15570,7 @@ impl Sema<'_, '_> {
             self.ast.decls.replace_fixed_enum_int_type(e, t);
         }
         let _ = self.builder().complete_enum_definition(e, computed);
+        self.check_enum_alignment_change(e);
     }
 
     // -- namespaces and linkage --------------------------------------------------
@@ -20238,7 +20244,12 @@ impl Sema<'_, '_> {
                 let e = self.check_alignment_expr(*e, loc, syntax)?;
                 a = e.raw();
             }
-            (AttrKind::ALIGNED, Some(AttrArg::Type(t))) => b = t.to_raw(),
+            (AttrKind::ALIGNED, Some(AttrArg::Type(t))) => {
+                match self.opaque_enum_alignas(*t, loc, syntax) {
+                    Some(e) => a = e.raw(),
+                    None => b = t.to_raw(),
+                }
+            }
             // The assumption as written; converted by
             // `act_on_attributed_stmt` once its statement is known.
             (AttrKind::ASSUME, Some(AttrArg::Expr(e))) => a = e.raw(),

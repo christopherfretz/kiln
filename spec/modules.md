@@ -2188,7 +2188,7 @@ Values nest at most 48 levels, like keys (an entry's value has no length cap).
 - **Versioned.** Version 1 (WP-985) had no marker, version or
   instantiation table, and no `inst` field; its first word is the path
   count, never `0xffffffff`. The reader reads version 1 as written (every
-  entry at index 0) and accepts versions 1 through 31. Version 2 (WP-1046)
+  entry at index 0) and accepts versions 1 through 32. Version 2 (WP-1046)
   is version 3 without tags 5–10 and the `U` entity. Version 3 (WP-1047)
   omits the forms marked version 4 above. Version 4 omits pointer flag
   bit 2, version 5 omits tag 11, and version 6 omits tag-11 data member
@@ -2208,6 +2208,9 @@ Values nest at most 48 levels, like keys (an entry's value has no length cap).
   that definition (WP-5674).
   Version 31 also requires the lookup of a member access's qualifier in the
   object's class at the instantiation (WP-5792, spec/sema-templates.md).
+  Version 32 also requires the layouts of arrays, atomic types and
+  enumerations completed after their first use, and the alignment of an
+  array of unknown bound (WP-5906, spec/oven.md).
   Capsule replay validates earlier sections and recomputes their constants
   from source. Only carried keys are written.
   Instantiation keys that no kept entry uses are dropped and the rest
@@ -6317,7 +6320,14 @@ unit-level reason prints "image census for '<module>': no image:
 refused top-level declaration in source order, "refused: <example>:
 <reason>", for per-header tables.
 
-**Versioning and the fingerprint.** Version 283 (WP-5792) has the layout of
+**Versioning and the fingerprint.** Version 284 (WP-5906) adds a word to the
+`sizeof` and `alignof` records of version 283, the second word of a
+`UnaryExprOrTypeTraitExpr`: the alignment an `alignof` keeps
+(`ExprArena::fixed_alignof`). An older image can hold values, class layouts and
+template arguments computed from the size 0 of an array whose element was
+completed after its first use, the alignment 1 of an array of unknown bound, or
+an atomic type laid out before its class.
+Version 283 (WP-5792) has the layout of
 version 277. It requires the written qualifier of a destructor name
 (`x.N::B::~B()`) in `expr_nns`, and the lookup of a member access's qualifier
 in the object's class at the instantiation. An older image has no qualifier for

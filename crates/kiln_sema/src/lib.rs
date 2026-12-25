@@ -665,6 +665,9 @@ pub struct Sema<'a, 'sm> {
     /// The functions (first declarations) clang 22 infers `noreturn`
     /// (`InferredNoReturnAttr`, [`Sema::infer_noreturn`]).
     pub(crate) inferred_noreturn: kiln_source::fx::FxHashSet<DeclId>,
+    /// The alignments of opaque enumerations used before their definition
+    /// (`Sema::check_enum_alignment_change`).
+    pub(crate) opaque_enum_uses: align_redecl::OpaqueEnumUses,
     /// The classes (first declarations) clang infers `[[gsl::Pointer]]`
     /// on from a `std` container's `iterator` typedef naming them
     /// (`Sema::inferGslPointerAttribute`, spec/sema-class.md §5.6).
@@ -1921,6 +1924,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             cfg_body: cfg::BodyCfg::default(),
             uninit_scratch: uninit::Scratch::default(),
             inferred_noreturn: kiln_source::fx::FxHashSet::default(),
+            opaque_enum_uses: align_redecl::OpaqueEnumUses::default(),
             gsl_inferred_pointers: kiln_source::fx::FxHashSet::default(),
             in_typedef_instantiation: false,
             scopes: scope::ScopeStack::from(vec![scope::Scope {

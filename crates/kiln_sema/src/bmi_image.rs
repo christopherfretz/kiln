@@ -343,7 +343,13 @@ use locs::{FileRec, LocTable, SlocRec};
 /// a member access's qualifier in the object's class at the instantiation:
 /// stored patterns, bodies and values of an older image can name what the
 /// definition found.
-pub const IMAGE_VERSION: u32 = 283;
+/// Version 284 (WP-5906) carries the alignment an `alignof` keeps
+/// (`ExprArena::fix_alignof`), one more word in each `sizeof` and `alignof`
+/// record. Values, class layouts and template arguments of an older image can
+/// come from the size 0 of an array whose element was completed later, from
+/// the alignment 1 of an array of unknown bound, or from an atomic type laid
+/// out before its class.
+pub const IMAGE_VERSION: u32 = 284;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

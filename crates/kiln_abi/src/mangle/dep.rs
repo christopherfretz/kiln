@@ -1097,6 +1097,8 @@ impl Mangler<'_, '_> {
             TypeView::LValueRef(r) | TypeView::RValueRef(r) => r,
             _ => operand,
         };
+        // Not the alignment an `alignof` keeps (`ExprArena::fixed_alignof`): a
+        // name is made at the end of the unit, in clang too.
         let layout = || crate::layout::type_size_align(ast, operand, &target);
         let value = match kind {
             TraitKind::SizeOf => layout().size,

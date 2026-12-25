@@ -3468,6 +3468,11 @@ impl Sema<'_, '_> {
         let depth = self.prototype_params.len() + self.requires_param_scopes.saturating_sub(1);
         flags |= kiln_ast::decl::ParamData::scope_depth_flags(depth);
         let d = self.builder().param(body, name, p.loc, p.ty, idx, flags);
+        // The array as declared, which a substitution checks (`T t[]`
+        // with `void`; WP-6276).
+        if let Some(o) = p.original_ty {
+            self.ast.decls.set_param_original_ty(d, o);
+        }
         if p.invalid {
             self.invalidate(d);
         }

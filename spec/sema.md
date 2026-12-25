@@ -312,7 +312,11 @@ them changes what is accepted, rejected or emitted.
   declares array parameter as static here".
 - `sizeof` warnings (clang `CheckUnaryExprOrTypeTraitOperand`):
   - -Wsizeof-array-argument: `sizeof` of a parameter declared as an
-    array.
+    array. In a template it is reported at the definition, unless the
+    element type depends on a template parameter (`T t[3]`, `int t[2][N]`):
+    then it is reported at each instantiation (WP-6276). For `int t[N]` it
+    comes at the definition only; clang 22 reports it at each instantiation
+    as well, clang 19 only there (WP-3621).
   - -Wsizeof-array-decay: `sizeof` of a pointer operation whose operand
     is a decayed array.
   - Both are in `most` and also apply in C++.
@@ -1914,6 +1918,55 @@ Redeclaration and linkage rules:
   `alignof(E)` was 1 while the layout used 8; WP-1604). Tests:
   `dcl.array/over-aligned-enum{,-element-errors}.cpp`,
   `tests/c/dcl/over-aligned-enum.c`.
+- **Alignment of an enumeration declared before its definition** (WP-5906).
+  An opaque enumeration (`enum E : char;`) has the alignment of its opaque
+  declaration until its definition. If the definition has an `aligned`
+  attribute, its alignment holds from the `}` on: for `alignof`, `alignas`,
+  the layout of a class and arrays, under each name of the type, at every
+  compatibility level and whatever was asked before. An `alignof` or
+  `alignas(T)` written before the definition keeps the opaque declaration's
+  alignment, in a constant, in emitted code and in a unit that imports the
+  expression: the value is computed where the operand is written and stored in
+  the node (`ExprArena::fix_alignof`; `alignas(T)` becomes
+  `alignas(alignof(T))`). For a value-dependent operand that place is the
+  instantiation, so `alignof(T)` with `T` = `E` is the definition's when the
+  template is instantiated after it. Known deviation (WP-6345): the value is
+  computed early also where clang evaluates the operand only at its use after
+  the definition (a default argument or default member initializer of type
+  `unsigned long`, an inline function that returns it, a default template
+  argument, a value-dependent expression); clang then has the definition's
+  alignment, which is the target. With type `int` clang checks the conversion
+  where the operand is written, and all agree on the declaration's. A mangled
+  name made of such an `alignof` holds the definition's alignment, as clang's:
+  it is made at the end of the unit. A class laid out before the definition
+  has two layouts (WP-6246): `sizeof`, `offsetof` and constants keep the first
+  one, emitted code lays the class out anew with the definition's alignment;
+  clang and GCC keep the first. clang keeps the first
+  alignment it was asked for, so its answer depends on the uses, the release
+  and the action; GCC ignores the attribute there (docs/status/deviations.md).
+  A definition that changes an alignment already used is warned about
+  (`sema_enum_alignment_changed`, `-Wenum-alignment-changed`, on by default,
+  kiln's own): used by `alignof` or `alignas` of a type that holds the
+  enumeration by value, by the layout of such a class, or by a layout query of
+  `<meta>` (`alignment_of`, `size_of`, `bit_size_of`) on one. `sizeof` of the
+  enumeration, a variable and a pointer are not such uses, and neither is the
+  layout the evaluator computes for a class only named behind a pointer or
+  reference (`constexpr const H *p = nullptr;`,
+  `SemaBridge::layout_behind_pointer`) until a constant expression has an
+  object of the class (`SemaBridge::awaits_layout_use`). The record of uses
+  (`OpaqueEnumUses`) belongs to one parse and starts when an opaque
+  enumeration is declared: a use inside a precompiled header's snapshot or a
+  module's declaration image, with the definition after it, is not warned
+  about. Tests:
+  `dcl.enum/opaque-enumeration-{aligned-by-definition,aligned-agreed,alignment-used}.cpp`,
+  `dcl.enum/opaque-enumeration-{alignment-used-kinds,alignment-used-reflection,class-behind-pointer}.cpp`,
+  `dcl.enum/run-opaque-enumeration-alignof-{written-before,after}-definition.cpp`,
+  `dcl.enum/run-opaque-enumeration-alignof-written-before-definition-c.c`,
+  `dcl.enum/run-opaque-enumeration-alignof-deferred-operand.cpp` (WP-6345),
+  `dcl.enum/run-opaque-enumeration-class-laid-out-before-definition.cpp`
+  (`xfail`, WP-6246), `kiln_driver`
+  `pch_snapshot::{opaque_enum_alignment_used_in_prefix,alignof_before_definition_and_arrays_of_unions}`,
+  `modules_bmi::alignof_before_definition_and_arrays_of_unions_in_every_kind`.
 
 ### 4.3 Functions
 - `act_on_start_function` and `act_on_finish_function` bracket a body.

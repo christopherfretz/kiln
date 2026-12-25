@@ -11746,7 +11746,7 @@ written", is an interface change (docs/AGENTS.md rule 4).
 | a C-style cast's type | `CStyleCastExpr` | the node's type |
 | a named or functional cast's type | `CXXStaticCastExpr`, `CXXConstCastExpr`, `CXXReinterpretCastExpr`, `CXXDynamicCastExpr`, `CXXFunctionalCastExpr` | `ExprArena::cast_written_type(e)`, else the node's type (a glvalue cast's written type is the node's type plus `&` / `&&` by value category; §5.3) |
 | a functional cast's type in a pattern (dependent type or arguments) | `CXXUnresolvedConstructExpr` | `ExprArena::unresolved_construct_type(e)` |
-| `sizeof` / `alignof` type operand (`__alignof`, `__datasizeof`, `vec_step` the same) | `UnaryExprOrTypeTraitExpr` | `ExprArena::trait_type_arg(e)` |
+| `sizeof` / `alignof` type operand (`__alignof`, `__datasizeof`, `vec_step` the same) | `UnaryExprOrTypeTraitExpr` | `ExprArena::trait_type_arg(e)`; the value of an `alignof` whose operand's alignment a later definition may change is `ExprArena::fixed_alignof(e)` (word `b`: log2 + 1, 0 for none; spec/sema.md §4.2, WP-5906), for a type and an expression operand alike |
 | type trait operands | `TypeTraitExpr` | `ExprArena::type_trait_args(e)` (a `ListId` of `QualType`s) |
 | `typeid` type operand | `CXXTypeidExpr` | `ExprArena::typeid_operand(e)` (`TypeidOperand::Type`) |
 | `new`'s allocated type | `CXXNewExpr` | `ExprArena::new_extra(e).allocated_ty` (an array new's element type; its first bound is `array_size`, an expression, §5.7); when a placeholder or CTAD type (`new C<f(1L)> auto(0)`) carried written expressions before deduction, `ExprArena::cast_written_type(e)` keeps the pre-deduction written type (WP-3784) |
@@ -24971,6 +24971,8 @@ special-member, type-trait, and partial-specialization match attempts:
     written type of `__builtin_offsetof(C, m)`, `__builtin_va_arg(v, C)` and a
     non-type template parameter;
   - else an on-demand `type-query` row at the token, as `sizeof(*p)` has.
+    `_Atomic(C)` and `_Atomic C`, which complete `C` wherever they are
+    written (WP-5906, as clang), have it at the `_Atomic`.
   Keys of other kinds make no row there and keep the place of the enclosing
   construct. In an instantiation the row is the specialization's, so each
   specialization has its own. In a constraint the choice stands at the token

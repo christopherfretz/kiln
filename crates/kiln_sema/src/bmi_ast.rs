@@ -759,8 +759,11 @@ const VERSIONED: u32 = u32::MAX;
 /// before it (WP-5674).
 /// Version 31 also requires the lookup of a member access's qualifier in the
 /// object's class at the instantiation (WP-5792).
-const VERSION: u32 = 31;
-const EVAL_POLICY_VERSION: u32 = 31;
+/// Version 32 also requires the layouts of arrays, atomic types and
+/// enumerations completed after their first use, and the alignment of an
+/// array of unknown bound (WP-5906).
+const VERSION: u32 = 32;
+const EVAL_POLICY_VERSION: u32 = 32;
 
 fn put_u32(out: &mut Vec<u8>, v: u32) {
     out.extend_from_slice(&v.to_le_bytes());

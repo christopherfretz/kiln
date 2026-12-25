@@ -331,8 +331,8 @@ fn kind2_falls_back_to_kind1() {
 }
 
 /// WP-4563, WP-4655, WP-5557 (10 and 11), WP-5556 (12), WP-6087 (17), WP-5792
-/// (30). The importer validates older constant sections and re-evaluates their
-/// source under the current policy.
+/// (30), WP-5906 (31). The importer validates older constant sections and
+/// re-evaluates their source under the current policy.
 #[test]
 fn old_evaluation_policies_recompute_capsule_constants() {
     use kiln_pp::bmi;
@@ -353,7 +353,7 @@ fn old_evaluation_policies_recompute_capsule_constants() {
     assert_eq!(fresh.code, 1, "the importer should use the cached value: {}", fresh.stderr);
     assert!(fresh.stderr.contains("static assertion failed"), "{}", fresh.stderr);
 
-    for version in [7u32, 8, 9, 10, 11, 12, 17, 28, 30] {
+    for version in [7u32, 8, 9, 10, 11, 12, 17, 28, 30, 31] {
         let constants = capsule.sections.iter_mut().find(|s| s.tag == bmi::SECTION_CONSTS).unwrap();
         assert_eq!(&constants.bytes[..4], &u32::MAX.to_le_bytes());
         constants.bytes[4..8].copy_from_slice(&version.to_le_bytes());
@@ -882,6 +882,197 @@ fn kind2_declaration_image() {
     ok(&d, &["-fkiln-bmi-image", "-fsyntax-only", "-fmodule-file=im=blank.pcm", "u.cpp"]);
     let o = kiln(&d, &["-fsyntax-only", "-fmodule-file=im=blank.pcm", "u.cpp"]);
     assert_eq!(o.code, 1, "replaying a blank source fails: {}", o.stderr);
+}
+
+/// Classes declared and named in arrays by a unit whose declaration image
+/// the importer loads, and defined by the importer: the same layouts and
+/// members as in one text (WP-5906; the evaluator's index of waiting type
+/// entries is not stored).
+#[test]
+fn image_classes_completed_by_importer() {
+    use kiln_pp::bmi;
+    let d = scratch("image-completed-by-importer");
+    let unit = r#"extern "C++" { struct S; struct Outer; }
+constexpr S (*s2)[2] = nullptr;
+constexpr S (*s23)[2][3] = nullptr;
+constexpr Outer (*outers)[2] = nullptr;
+constexpr bool none = !s2 && !s23 && !outers;
+extern "C++" { struct Early { Early (*kids)[2]; mutable int hits; int k; }; }
+constexpr Early early{nullptr, 0, 1};
+"#;
+    let user = r"
+static_assert(none && !s2 && !s23 && early.k == 1);
+constexpr S (*s5)[5] = nullptr;
+static_assert(!s5);
+struct alignas(16) S { S (*self)[2]; long a; mutable int m; };
+struct Inner { Outer (*up)[2]; mutable int hits; int k; };
+struct Outer { Inner in[2]; long l; };
+static_assert(sizeof(S[2]) == 64 && sizeof(S[2][3]) == 192 && sizeof(S[5]) == 160);
+constexpr S sv[2][3] = {{{nullptr, 1, 2}, {nullptr, 3, 4}}, {{nullptr, 5, 6}, {nullptr, 7, 8}}};
+static_assert(sv[1][1].a == 7 && s23 == nullptr);
+constexpr Outer ov[2] = {{{{nullptr, 0, 3}, {nullptr, 0, 4}}, 5}, {{{nullptr, 0, 6}, {nullptr, 0, 7}}, 8}};
+static_assert(ov[1].in[1].k == 7 && sizeof(Outer[2]) == 80 && outers == nullptr);
+constexpr Early ev[2] = {{nullptr, 0, 2}, {nullptr, 0, 3}};
+";
+    let exported = unit
+        .replace("{ struct", "{ export struct")
+        .replace("; struct Outer", "; export struct Outer")
+        .replace("\nconstexpr", "\nexport constexpr");
+    std::fs::write(d.join("w.cppm"), format!("export module w;\n{exported}")).unwrap();
+    for (name, head) in [("u", "import w;\n"), ("text", unit)] {
+        std::fs::write(d.join(format!("{name}.cpp")), format!("{head}{user}")).unwrap();
+        for member in ["sv[1][1].m", "ov[1].in[1].hits", "ev[1].hits"] {
+            let bad = format!("{head}{user}constexpr int no = {member};\n");
+            std::fs::write(d.join(format!("{name}-{}.cpp", &member[..2])), bad).unwrap();
+        }
+    }
+    for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+        ok(&d, &[level, "-fkiln-bmi-image", "--precompile", "w.cppm", "-o", "w.pcm"]);
+        // From the image alone: with the unit's source blanked.
+        let mut c = bmi::read(&std::fs::read(d.join("w.pcm")).unwrap()).unwrap();
+        assert!(c.section(bmi::SECTION_IMAGE).is_some(), "{level}");
+        let text = &mut c.files[0].text;
+        *text = text.bytes().map(|b| if b == b'\n' { '\n' } else { ' ' }).collect();
+        std::fs::write(d.join("w.pcm"), bmi::write(&c)).unwrap();
+        let base = [level, "-fkiln-bmi-image", "-fsyntax-only", "-fmodule-file=w=w.pcm"];
+        for name in ["u", "text"] {
+            ok(&d, &[&base[..], &[&format!("{name}.cpp")]].concat());
+            for v in ["sv", "ov", "ev"] {
+                let o = kiln(&d, &[&base[..], &[&format!("{name}-{v}.cpp")]].concat());
+                assert_eq!(o.code, 1, "{level} {name} {v}");
+                assert!(o.stderr.contains("read of mutable member"), "{name} {v}: {}", o.stderr);
+            }
+        }
+    }
+}
+
+/// The evaluator's array types over a class completed later, in the
+/// module or (declared in its global module fragment) by the importer, have
+/// the complete class's size and alignment, whether the importer replays the
+/// unit, takes its constants or builds it from the image alone (WP-5906).
+#[test]
+fn array_of_class_completed_later_in_every_kind() {
+    use kiln_pp::bmi;
+    let d = scratch("array-completed-later");
+    let unit = r"export module al;
+export struct S;
+constexpr S (*early)[2][3] = nullptr;
+static_assert(early == nullptr);
+export struct S { long a, b; };
+export constexpr S rows[2][3] = {{{1, 2}, {3, 4}, {5, 6}}, {{7, 8}, {9, 10}, {11, 12}}};
+export constexpr unsigned long size = sizeof(S[3]);
+export constexpr int second(const S (*p)[3]) { return p[1][2].b; }
+export enum E { A, B = ((E(*)[3])0 == nullptr), C = 1LL << 40 };
+export constexpr E big = C;
+export constexpr unsigned long unbounded = alignof(S[][3]), unbounded_int = alignof(int[]);
+template <class T> struct Pair { T a, b; };
+export struct Cell { _Atomic(Pair<int>) v; char z; };
+export constexpr unsigned long cell = sizeof(Cell);
+export template <class T> struct Slot { _Atomic(Pair<T>) v; char z; };
+";
+    let user = r"import al;
+static_assert(size == 48 && sizeof(S[3]) == 48 && second(rows) == 12);
+static_assert(big == C && sizeof(E[3]) == 24);
+static_assert(unbounded == 8 && unbounded_int == 4);
+static_assert(cell == 16 && sizeof(Cell) == 16 && sizeof(Slot<short>) == 8);
+int array[size == sizeof(rows[0]) ? 1 : -1];
+";
+    // A unit with a global module fragment has no declaration image.
+    let global = format!(
+        "module;\nstruct G;\n{unit}export using GA = G[3];\nexport constexpr GA *none = nullptr;\n\
+         export constexpr bool is_none = none == nullptr;\n"
+    );
+    let global_user = format!(
+        "struct G;\n{user}static_assert(is_none && none == nullptr);\nstruct G {{ double x, y; }};\n\
+         static_assert(sizeof(GA) == 48 && alignof(GA) == 8 && alignof(G[]) == 8);\n"
+    );
+    for (name, text) in
+        [("al.cppm", unit), ("u.cpp", user), ("g.cppm", &global), ("gu.cpp", &global_user)]
+    {
+        std::fs::write(d.join(name), text).unwrap();
+    }
+    for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+        for kind in ["-fkiln-bmi-kind=1", "-fkiln-bmi-kind=2", "-fkiln-bmi-image"] {
+            for (unit, user) in [("al.cppm", "u.cpp"), ("g.cppm", "gu.cpp")] {
+                ok(&d, &[level, kind, "--precompile", unit, "-o", "al.pcm"]);
+                ok(&d, &[level, kind, "-fsyntax-only", "-fmodule-file=al=al.pcm", user]);
+            }
+        }
+        // From the image alone: with the unit's source blanked.
+        ok(&d, &[level, "-fkiln-bmi-image", "--precompile", "al.cppm", "-o", "al.pcm"]);
+        let mut c = bmi::read(&std::fs::read(d.join("al.pcm")).unwrap()).unwrap();
+        assert!(c.section(bmi::SECTION_IMAGE).is_some(), "{level}");
+        let text = &mut c.files[0].text;
+        *text = text.bytes().map(|b| if b == b'\n' { '\n' } else { ' ' }).collect();
+        std::fs::write(d.join("al.pcm"), bmi::write(&c)).unwrap();
+        ok(&d, &[level, "-fkiln-bmi-image", "-fsyntax-only", "-fmodule-file=al=al.pcm", "u.cpp"]);
+    }
+}
+
+/// The value of an `alignof` and `alignas` operand written in the unit, before
+/// the importer defines the opaque enumeration it names, and the active
+/// members of the unions of an exported array ([expr.alignof],
+/// [class.union.general]/2, WP-5906): in a program linked from a module file
+/// of each kind, and from the declaration image alone.
+#[test]
+fn alignof_before_definition_and_arrays_of_unions_in_every_kind() {
+    use kiln_pp::bmi;
+    let d = scratch("alignof-before-definition");
+    std::fs::write(
+        d.join("al.cppm"),
+        r#"export module al;
+extern "C++" { export enum E : char; }
+export int plain() { return alignof(E); }
+export inline int in_inline() { return alignof(E[2]); }
+export inline int of_expression(E &e) { return __alignof__(e); }
+export template <class T> int in_template() { return alignof(E) + sizeof(T); }
+export template <class T> int of_parameter() { return alignof(T); }
+export struct Aligned { char a; alignas(E) char b; };
+export union U { int i; char c; };
+export constexpr U letter(char c) { U u{0}; u.c = c; return u; }
+export constexpr U table[3] = {{1}, letter('b'), {3}};
+export constexpr U grid[2][2] = {{{1}, letter('c')}, {letter('d'), {4}}};
+export constexpr int read(const U (&t)[3]) { auto [p, q, r] = t; return p.i + (q.c == 'b') + r.i; }
+export constexpr U (*huge)[1L << 40] = nullptr;
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        d.join("u.cpp"),
+        r"import al;
+enum __attribute__((aligned(8))) E : char { X };
+static_assert(table[1].c == 'b' && table[2].i == 3 && grid[1][0].c == 'd' && read(table) == 5);
+constexpr int copied() { auto [a, b] = grid; return a[0].i + (a[1].c == 'c') + (b[0].c == 'd') + b[1].i; }
+static_assert(copied() == 7 && !huge);
+int main() {
+  E e = X;
+  return plain() == 1 && in_inline() == 1 && of_expression(e) == 1 && in_template<char>() == 2 &&
+         of_parameter<E>() == 8 && sizeof(Aligned) == 2 && alignof(E) == 8 ? 0 : 1;
+}
+",
+    )
+    .unwrap();
+    for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+        for (kind, blank) in [
+            ("-fkiln-bmi-kind=1", false),
+            ("-fkiln-bmi-kind=2", false),
+            ("-fkiln-bmi-image", false),
+            ("-fkiln-bmi-image", true),
+        ] {
+            ok(&d, &[level, kind, "--precompile", "al.cppm", "-o", "al.pcm"]);
+            ok(&d, &[level, "-c", "al.pcm", "-o", "al.o"]);
+            if blank {
+                let mut c = bmi::read(&std::fs::read(d.join("al.pcm")).unwrap()).unwrap();
+                assert!(c.section(bmi::SECTION_IMAGE).is_some(), "{level}");
+                let text = &mut c.files[0].text;
+                *text = text.bytes().map(|b| if b == b'\n' { '\n' } else { ' ' }).collect();
+                std::fs::write(d.join("al.pcm"), bmi::write(&c)).unwrap();
+            }
+            ok(&d, &[level, kind, "-fmodule-file=al=al.pcm", "u.cpp", "al.o", "-o", "u"]);
+            let status = Command::new(d.join("u")).status().unwrap();
+            assert!(status.success(), "{level} {kind} blank: {blank}");
+        }
+    }
 }
 
 /// A unit that reverts a trait keyword (`struct __is_void`, spec/parse.md
@@ -2445,8 +2636,10 @@ fn kind2_declaration_image_fallback() {
 /// version without definition-only routes (WP-5764), 238, the last one whose
 /// key accounts lack the charge of a bare missing place (WP-5838), 262, the
 /// last one without the candidates of a call (WP-5763), 263, whose keys lack
-/// the place of a completion no type names (WP-5819), and 277, the last one
-/// without the qualifier of a destructor name (WP-5792).
+/// the place of a completion no type names (WP-5819), 277, the last one
+/// without the qualifier of a destructor name (WP-5792), and 283, the last one
+/// whose `sizeof` and `alignof` records are a word shorter and whose stored
+/// layouts of arrays and atomic types can be wrong (WP-5906).
 #[test]
 fn kind2_older_image_replays_capsule() {
     use kiln_pp::bmi;
@@ -2454,7 +2647,7 @@ fn kind2_older_image_replays_capsule() {
     ok(&d, &["-fkiln-bmi-image", "--precompile", "im.cppm", "-o", "im.pcm"]);
     let mut c = bmi::read(&std::fs::read(d.join("im.pcm")).unwrap()).unwrap();
     let version = kiln_sema::MODULE_IMAGE_VERSION;
-    for older in [225, 231, 238, 242, 262, 263, 277, version - 1] {
+    for older in [225, 231, 238, 242, 262, 263, 277, 283, version - 1] {
         let image = c.sections.iter_mut().find(|s| s.tag == bmi::SECTION_IMAGE).unwrap();
         image.bytes[..4].copy_from_slice(&older.to_le_bytes());
         std::fs::write(d.join("older.pcm"), bmi::write(&c)).unwrap();

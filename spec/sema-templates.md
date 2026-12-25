@@ -6142,7 +6142,9 @@ after the other, oldest first:
   declaration's when it is stricter than all of the newer one's, and an
   `alignas` when the newer one has none; nothing at a step where either
   side has a dependent one. So `aligned(sizeof(T) * 8)` on the first
-  declaration alone does not align the specializations, as in clang.
+  declaration alone does not align the specializations, as in clang; g++
+  inherits it (docs/status/deviations.md; WP-6275).
+  Tests: `dcl.attr.grammar/template-redecl-dependent-aligned-*.cpp`.
 - Not merged: `visibility` and `type_visibility` (codegen reads the
   pattern's), `mode`, `abi_tag` and `preferred_name` (read from the
   template).
@@ -6188,7 +6190,8 @@ with that warning. The exceptions:
   layout attributes count as in clang: not at namespace scope, nor for a
   definition out of the class; for the next declaration in the class when the
   friend declaration is in the member's own class
-  (`Sema::take_held_friend_attrs`); not after the definition. g++ inherits
+  (`Sema::take_held_friend_attrs`); not after the definition, where it is
+  reported with the warning for a late attribute above. g++ inherits
   the dependent `aligned`, and the friend's rule above would give neither
   compiler's layout.
 - An unqualified friend that reaches a class template of an inline (or
@@ -9877,6 +9880,42 @@ nearest enclosing namespace ([basic.scope.pdecl]/7.2), not in the
 requires-expression's parameter scope. Tests:
 `expr.prim.req.general/bound-member-function-substitution-failure.cpp`,
 `basic.scope.pdecl/elaborated-type-in-requires-expression.cpp`. WP-1509.
+
+The type of a parameter is determined as for a function parameter
+([expr.prim.req.general]/4, [dcl.fct]/4-5; WP-6276). A substituted type
+goes through the check that a function's parameters go through (§7.1,
+`Substituter::param_type`), each element of a pack too:
+
+- `void`, with or without cv-qualifiers, is invalid, and the
+  requires-expression is `false`. A written `requires(void)` is the empty
+  list and is not checked, as in GCC (clang makes the expression `false`
+  when it is substituted). The same holds for one unnamed parameter whose
+  type is an alias template that is `void` for every argument
+  (`requires(void_t<T>)`), also as in GCC: the arguments are substituted,
+  and the result is not checked. kiln does not check
+  `requires(typename Id<void_t<T>>::type)` either, with
+  `template <class T> struct Id { using type = T; };`, but there clang and
+  GCC give `false` (WP-6388). The parameter stays in the expression, because
+  the mangled name has it (`rQv_`), as in clang. Any other written `void`
+  parameter (`(void v)`, `(int, void)`, `(const void)`) is ill-formed; it
+  is not diagnosed yet (WP-6313) and makes the expression `false`, as in
+  clang 19.
+- An array or function type becomes a pointer, so for `requires(T t)`
+  with `T = int[3]`, `decltype(t)` is `int *` and `++t` is valid.
+- The parameter keeps its type as declared beside the adjusted one, and
+  the next substitution starts from it: `requires(T t[])` is `false` for
+  `void`, an abstract class, a function type and an array of unknown bound,
+  as in clang, because an array of these is invalid. GCC adjusts the type
+  first and gives `true`.
+- A pack of arrays (`T (...t)[3]`) is expanded from its type as declared:
+  one array per element, which is checked and becomes a pointer.
+- The note for an invalid parameter names it, also for an element of a pack
+  (`because 't' would be invalid`).
+
+The mangled name of a requires-expression in a signature (`rQ`, `rq`)
+holds the adjusted type, as in clang. An unnamed pack (`requires(T...)`)
+is parsed as in a function's parameter list. Tests:
+`expr.prim.req.general/p4-*.cpp`.
 
 A parameter pack in the parameter list (`requires(T... t, U u)`) is
 expanded like a function parameter pack (§7.2): one parameter per
