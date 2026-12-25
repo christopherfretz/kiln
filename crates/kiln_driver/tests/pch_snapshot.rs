@@ -741,17 +741,19 @@ int main() {
             let path = d.join("h.pch");
             let pch = std::fs::read(&path).unwrap();
             // Policy 1 ignored an attribute on a middle redeclaration of an
-            // enumeration in `alignof` (WP-6345).
+            // enumeration in `alignof` (WP-6345), policy 2 gave an `alignof`
+            // written before the definition the declaration's alignment
+            // whether something had asked for it or not (WP-6404).
             let layouts = "array and atomic type layouts";
             let old = with_identity_component(&pch, layouts, None);
-            let earlier = with_identity_component(&pch, layouts, Some("1"));
+            let earlier = ["1", "2"].map(|v| with_identity_component(&pch, layouts, Some(v)));
             for flags in [&[][..], &["-Xclang", "-fno-validate-pch"][..]] {
                 let mut args = vec![std, "-v", "-include-pch", "h.pch", "-fsyntax-only"];
                 args.extend_from_slice(flags);
                 args.extend_from_slice(&["-x", main, "t.src"]);
                 std::fs::write(&path, &pch).unwrap();
                 assert_eq!(note(&ok(&d, &args)), USED, "{std}");
-                for old in [&old, &earlier] {
+                for old in [&old, &earlier[0], &earlier[1]] {
                     std::fs::write(&path, old).unwrap();
                     let why = "not used: array and atomic type layouts differ";
                     assert_eq!(note(&ok(&d, &args)), why, "{std}");

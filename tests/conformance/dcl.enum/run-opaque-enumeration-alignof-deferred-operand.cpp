@@ -1,20 +1,18 @@
-// KNOWN DEVIATION (WP-6404), pinned as it is today, not as it should be: an
-// `alignof` written before the definition of an opaque enumeration, where clang
-// evaluates it only at its use after the definition: a default argument, a
-// default member initializer, an inline function, a default template argument,
-// a value-dependent expression. kiln gives the alignment of the declaration
-// (1), as GCC does; clang 19 and 22 give that of the definition (8), and 8 is
-// the target. When WP-6404 lands, the values here change to clang's. One
-// enumeration per form: clang keeps the first answer it gave for a type.
+// [EXT] An `alignof` written before the definition of an opaque enumeration and
+// evaluated at its use after it (a default argument, a default member
+// initializer, an inline function, a default template argument, a
+// value-dependent expression) has the alignment of the definition (8) when
+// nothing asked for the alignment earlier: clang 19 and 22 and kiln agree, GCC
+// keeps that of the declaration (1). One enumeration per form, because a first
+// question fixes the value (run-opaque-enumeration-alignment-asked-before-definition.cpp).
 //@ std: c++20
-//@ skip(clang): gives 8 for each, 32 for the two sizes, and S<8>
 //@ expect: run
-//@ stdout: default argument 1 1
-//@ stdout: member initializer 1 1
-//@ stdout: inline 1 1 1
-//@ stdout: template argument 4 1 1 1
-//@ stdout: template 1 1 1 1 1 1
-//@ stdout: dependent 4 1 1 1 1 1 1
+//@ stdout: default argument 8 8
+//@ stdout: member initializer 8 8
+//@ stdout: inline 8 8 8
+//@ stdout: template argument 32 8 8 8
+//@ stdout: template 8 8 8 8 8 8
+//@ stdout: dependent 32 8 8 8 8 8 8
 //@ stdout: call 1
 extern "C" int printf(const char *, ...);
 using Long = unsigned long;
@@ -68,10 +66,10 @@ DEFINE(E1); DEFINE(E2); DEFINE(E3); DEFINE(E4); DEFINE(E5); DEFINE(E6);
 DEFINE(F1); DEFINE(F2); DEFINE(F3); DEFINE(F4); DEFINE(F5); DEFINE(F6); DEFINE(F7);
 DEFINE(G1); DEFINE(G2);
 
-// The mangled name holds the template argument: clang's is `..P1SILi8EE`.
+// The mangled name holds the template argument: `..P1SILi8EE`.
 void named(S<> *) {}
-extern "C" void by_symbol(S<> *) __asm__("_Z5namedP1SILi1EE");
-static_assert(__is_same(S<>, S<1>));
+extern "C" void by_symbol(S<> *) __asm__("_Z5namedP1SILi8EE");
+static_assert(__is_same(S<>, S<8>));
 
 int main() {
   constexpr Long constant = constant_argument();
@@ -86,5 +84,5 @@ int main() {
          in_condition<char>(), Small<char> ? 1 : 8, noexcept(in_noexcept<char>()) ? 1 : 8,
          (int)alignof(Aligned<char>), (int)Enumerator<int>::value);
   by_symbol(nullptr);
-  printf("call %d\n", parameter<char>((char(*)[2]) nullptr));
+  printf("call %d\n", parameter<char>((char(*)[9]) nullptr));
 }

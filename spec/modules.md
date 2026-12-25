@@ -6281,7 +6281,10 @@ unit-level reason prints "image census for '<module>': no image:
 refused top-level declaration in source order, "refused: <example>:
 <reason>", for per-header tables.
 
-**Versioning and the fingerprint.** Version 251 (WP-6345) has the layout of
+**Versioning and the fingerprint.** Version 252 (WP-6404) carries
+`EnumData::ALIGN_ASKED` in the flags of an enumeration declaration: the
+alignment was asked for before the definition, so an `alignof` written before
+it keeps its value (spec/sema.md §4.2). Version 251 (WP-6345) has the layout of
 version 250; an older image can hold values and template arguments computed
 from the `alignof` of an enumeration without the attribute of a redeclaration
 before its definition. Version 250 (WP-5906) adds a word to the `sizeof` and

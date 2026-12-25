@@ -904,6 +904,7 @@ impl Sema<'_, '_> {
             // once, before the checks below fold `e` (WP-1129).
             self.evaluate_immediates_early(e);
             self.check_implicit_conversions(e, cc);
+            self.ask_checked_alignments(e);
             // clang `CheckCompletedExpr`: not for a `constexpr`
             // variable's initializer (its evaluation reports it).
             let v = self.pending_var_init();
@@ -8686,8 +8687,9 @@ impl Sema<'_, '_> {
             self.emit(Self::with_range(msg, range));
             return false;
         }
+        self.note_opaque_enum_named(check);
         if !size_like || self.ast.types.as_record(check).is_some() {
-            self.note_opaque_enum_use(check);
+            self.note_opaque_enum_operand(check);
         }
         if reads_alignment {
             let _ = self.query_type_size_align(check);

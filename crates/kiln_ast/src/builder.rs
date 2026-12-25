@@ -692,7 +692,7 @@ impl<'a> AstBuilder<'a> {
             let dep = self.nested_in_template();
             Some(QualType::unqual(self.ast.types.enum_type_dependent(d, dep)))
         };
-        let mut flags = flags & (EnumData::SCOPED | EnumData::SCOPED_STRUCT);
+        let mut flags = flags & EnumData::STORED;
         if fixed.is_some() {
             flags |= EnumData::FIXED;
         }

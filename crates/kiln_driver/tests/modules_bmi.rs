@@ -946,6 +946,99 @@ int main() {
     }
 }
 
+/// [EXT] An `alignof` written before the definition of an opaque enumeration
+/// and evaluated after it (WP-6404): the declaration's alignment for an
+/// enumeration something asked for (`A`), the definition's otherwise (`B`), in
+/// constants, emitted code and template arguments, from the text, a PCH, each
+/// kind of module file and the image alone. Two modules that declare one
+/// enumeration, one of which asks, agree in both import orders.
+#[test]
+fn enumeration_alignment_asked_before_its_definition_in_every_kind() {
+    use kiln_pp::bmi;
+    let d = scratch("enumeration-alignment-asked");
+    let one = r#"C { X enum A : char; }
+C { X enum B : char; }
+X constexpr unsigned long asked = alignof(A);
+X constexpr unsigned long a_argument(unsigned long n = alignof(A)) { return n; }
+X constexpr unsigned long b_argument(unsigned long n = alignof(B)) { return n; }
+X inline unsigned long a_inline() { return alignof(A); }
+X inline unsigned long b_inline() { return alignof(B); }
+X template <int N = alignof(A)> struct AValue { static constexpr int value = N; };
+X template <int N = alignof(B)> struct BValue { static constexpr int value = N; };
+X template <class T> struct ARows { char bytes[alignof(A) * sizeof(T)]; };
+X template <class T> struct BRows { char bytes[alignof(B) * sizeof(T)]; };
+C { X enum C : char; }
+C { X enum D : char; X extern D object; }
+X constexpr unsigned long c_function() { return alignof(C); }
+X inline bool c_call() { return c_function() == 1; }
+X constexpr unsigned long c_argument(unsigned long n = alignof(C)) { return n; }
+X inline unsigned long d_object() { return __alignof__(object); }
+"#;
+    let two = r#"C { X enum A : char; }
+C { X enum B : char; }
+X inline unsigned long a_second() { return alignof(A); }
+X inline unsigned long b_second() { return alignof(B); }
+"#;
+    let user = r"enum __attribute__((aligned(8))) A : char { a };
+enum __attribute__((aligned(8))) B : char { b };
+static_assert(asked == 1 && a_argument() == 1 && AValue<>::value == 1 && sizeof(ARows<int>) == 4);
+static_assert(b_argument() == 8 && BValue<>::value == 8 && sizeof(BRows<int>) == 32);
+static_assert(alignof(A) == 8 && alignof(B) == 8);
+enum __attribute__((aligned(8))) C : char { c };
+enum __attribute__((aligned(8))) D : char { d };
+static_assert(c_argument() == 1 && c_function() == 1);
+int main() {
+  return c_call() && c_argument() == 1 && d_object() == 8 && a_argument() == 1 &&
+         a_inline() == 1 && a_second() == 1 && b_argument() == 8 && b_inline() == 8 && b_second() == 8 ? 0 : 1;
+}
+";
+    let text = format!("{one}{two}").replace("X ", "").replace("C {", "extern \"C++\" {");
+    std::fs::write(d.join("al.h"), &text).unwrap();
+    for (name, decls) in [("one", one), ("two", two)] {
+        let decls = decls.replace("X ", "export ").replace("C {", "extern \"C++\" {");
+        std::fs::write(d.join(format!("{name}.cppm")), format!("export module {name};\n{decls}"))
+            .unwrap();
+    }
+    std::fs::write(d.join("t.cpp"), format!("{text}{user}")).unwrap();
+    std::fs::write(d.join("p.cpp"), user).unwrap();
+    std::fs::write(d.join("u12.cpp"), format!("import one;\nimport two;\n{user}")).unwrap();
+    std::fs::write(d.join("u21.cpp"), format!("import two;\nimport one;\n{user}")).unwrap();
+    let run = |what: &str| {
+        let status = Command::new(d.join("u")).status().unwrap();
+        assert!(status.success(), "{what}");
+    };
+    for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+        ok(&d, &[level, "t.cpp", "-o", "u"]);
+        run(&format!("{level} text"));
+        ok(&d, &[level, "-x", "c++-header", "al.h", "-o", "al.pch"]);
+        ok(&d, &[level, "-include-pch", "al.pch", "p.cpp", "-o", "u"]);
+        run(&format!("{level} PCH"));
+        for (kind, blank) in [
+            ("-fkiln-bmi-kind=1", false),
+            ("-fkiln-bmi-kind=2", false),
+            ("-fkiln-bmi-image", false),
+            ("-fkiln-bmi-image", true),
+        ] {
+            for name in ["one", "two"] {
+                let (source, pcm) = (format!("{name}.cppm"), format!("{name}.pcm"));
+                ok(&d, &[level, kind, "--precompile", &source, "-o", &pcm]);
+                ok(&d, &[level, "-c", &pcm, "-o", &format!("{name}.o")]);
+                if blank {
+                    let c = bmi::read(&std::fs::read(d.join(&pcm)).unwrap()).unwrap();
+                    assert!(c.section(bmi::SECTION_IMAGE).is_some(), "{level}");
+                    blank_source(&d, &pcm, &pcm);
+                }
+            }
+            for user in ["u12.cpp", "u21.cpp"] {
+                let files = ["-fmodule-file=one=one.pcm", "-fmodule-file=two=two.pcm"];
+                let rest = [user, "one.o", "two.o", "-o", "u"];
+                ok(&d, &[&[level, kind][..], &files, &rest].concat());
+                run(&format!("{level} {kind} {user} blank: {blank}"));
+            }
+        }
+    }
+}
+
 /// A unit that reverts a trait keyword (`struct __is_void`, spec/parse.md
 /// §1 "Trait keywords") writes no declaration image, so its importers
 /// replay it and see the name as an identifier, as clang 22's do
@@ -2378,7 +2471,8 @@ fn kind2_declaration_image_fallback() {
 /// `sizeof` and `alignof` records are a word shorter and whose stored layouts
 /// of arrays and atomic types can be wrong (WP-5906), and 250, which has the
 /// layout of 251 and whose `alignof` of an enumeration can miss an attribute
-/// (WP-6345).
+/// (WP-6345), and 251, which does not say whether something asked for the
+/// alignment of an enumeration before its definition (WP-6404).
 #[test]
 fn kind2_older_image_replays_capsule() {
     use kiln_pp::bmi;
@@ -2386,7 +2480,7 @@ fn kind2_older_image_replays_capsule() {
     ok(&d, &["-fkiln-bmi-image", "--precompile", "im.cppm", "-o", "im.pcm"]);
     let mut c = bmi::read(&std::fs::read(d.join("im.pcm")).unwrap()).unwrap();
     let version = kiln_sema::MODULE_IMAGE_VERSION;
-    for older in [225, 231, 238, 250, version - 1].into_iter().filter(|&v| v < version) {
+    for older in [225, 231, 238, 250, 251, version - 1].into_iter().filter(|&v| v < version) {
         let image = c.sections.iter_mut().find(|s| s.tag == bmi::SECTION_IMAGE).unwrap();
         image.bytes[..4].copy_from_slice(&older.to_le_bytes());
         std::fs::write(d.join("older.pcm"), bmi::write(&c)).unwrap();

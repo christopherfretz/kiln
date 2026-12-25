@@ -273,6 +273,19 @@ impl SemaBridge for Bridge<'_, '_, '_> {
         &self.sema.ast
     }
 
+    fn kept_alignof(&mut self, e: ExprId) -> Option<u64> {
+        // Not a speculative fold's: only an evaluation the language requires
+        // counts (`enum_align_use.rs`).
+        if self.sema.inst.eval_loc.is_some() {
+            self.sema.ask_trait(e);
+        }
+        self.sema.ast.kept_alignof(e)
+    }
+
+    fn asks_open_alignment(&mut self, e: ExprId) -> bool {
+        self.sema.trait_asks(e)
+    }
+
     fn sources(&self) -> Option<&kiln_source::SourceManager> {
         Some(self.sema.diags.sm())
     }
@@ -1444,6 +1457,16 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         }
         let v = r?;
         self.const_int(v).ok_or_else(|| EvalFailure::silent(kiln_oven::FailKind::NotConstant))
+    }
+
+    /// Evaluates `e` for the alignments the evaluation asks for
+    /// (`enum_align_use.rs`), as one the language requires; silent.
+    pub(crate) fn ask_by_evaluation(&mut self, e: ExprId) {
+        if self.oven.is_none() || !self.eval_stack_ok(e) {
+            return;
+        }
+        let loc = self.expr_loc(e);
+        let _ = self.with_oven(Some(loc), EvalRoot::Continuation, |oven, b| oven.try_fold(b, e));
     }
 
     /// [`Sema::try_fold`] of an integral (or `bool`) expression.

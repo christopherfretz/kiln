@@ -1992,6 +1992,7 @@ impl Oven {
                 | Op::Cx
                 | Op::Speculate
                 | Op::LabelAddr
+                | Op::AskAlign
                 | Op::UnknownThis
                 | Op::VoidCast
                 | Op::Cce
@@ -2849,6 +2850,19 @@ impl Oven {
             Op::LabelAddr => {
                 let Some(e) = ExprId::try_new(arg!(1) as u32) else { fail!(Fault::Invalid) };
                 reg!(0) = u128::from(self.label_addr(b, e));
+                pc += 3;
+            }
+            Op::AskAlign => {
+                let Some(e) = ExprId::try_new(arg!(1) as u32) else { fail!(Fault::Invalid) };
+                let kept = b.kept_alignof(e);
+                // A caller's memo would answer without asking.
+                self.run.no_memo += 1;
+                if aux & 1 != 0 {
+                    reg!(0) = match kept {
+                        Some(v) => u128::from(v),
+                        None => self.late_alignof(b, e),
+                    };
+                }
                 pc += 3;
             }
             Op::VoidCast if aux == crate::kbc::VOID_TAG => {

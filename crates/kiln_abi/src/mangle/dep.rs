@@ -1097,8 +1097,9 @@ impl Mangler<'_, '_> {
             TypeView::LValueRef(r) | TypeView::RValueRef(r) => r,
             _ => operand,
         };
-        // Not the alignment an `alignof` keeps (`ExprArena::fixed_alignof`): a
-        // name is made at the end of the unit, in clang too.
+        // A name is made at the end of the unit: an `alignof` written before the
+        // definition of its enumeration has the definition's alignment unless
+        // something asked for it earlier (`Ast::kept_alignof`).
         let layout = || crate::layout::type_size_align(ast, operand, &target);
         let value = match kind {
             TraitKind::SizeOf => layout().size,
@@ -1106,7 +1107,7 @@ impl Mangler<'_, '_> {
             // target (aarch64, x86-64).
             TraitKind::AlignOf | TraitKind::PreferredAlignOf => match decl {
                 Some(d) => crate::layout::decl_align(ast, d, &target, true),
-                None => layout().align,
+                None => ast.kept_alignof(e).unwrap_or_else(|| layout().align),
             },
             // A class's `dsize` (without the tail padding a derived class
             // may reuse), any other type's size (clang

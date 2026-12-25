@@ -72,6 +72,7 @@ mod discard_marks;
 mod empty_body;
 mod enable_if;
 mod entity;
+mod enum_align_use;
 mod error_attr;
 pub mod except;
 mod expansion;

@@ -45,8 +45,13 @@ pub(crate) struct OpaqueEnumUses {
     /// Whether an opaque enumeration was declared: nothing else is recorded
     /// or asked before.
     pub(crate) declared: bool,
-    /// The alignment used, by the enumeration's first declaration.
-    aligns: FxHashMap<DeclId, u64>,
+    /// The alignment used, by the enumeration's first declaration, and
+    /// whether more than the operand of an `alignof` used it: such an operand
+    /// has the definition's alignment unless something asked for the earlier
+    /// one ([`kiln_ast::Ast::kept_alignof`]).
+    aligns: FxHashMap<DeclId, (u64, bool)>,
+    /// The enumerations named by the operand of a `sizeof` or `alignof`.
+    pub(crate) operands: FxHashSet<DeclId>,
     /// The classes whose members were visited (first declarations).
     classes: FxHashSet<DeclId>,
 }
@@ -62,6 +67,28 @@ impl Sema<'_, '_> {
     /// Records that the alignment of `ty` was used, and with it that of
     /// every opaque enumeration without a definition that it holds by value.
     pub(crate) fn note_opaque_enum_use(&mut self, ty: QualType) {
+        self.note_opaque_enum(ty, true);
+    }
+
+    /// [`Self::note_opaque_enum_use`] for the operand `ty` of an `alignof`.
+    pub(crate) fn note_opaque_enum_operand(&mut self, ty: QualType) {
+        if self.opaque_enum_uses.declared {
+            self.note_opaque_enum(ty, !self.is_opaque_enum(ty));
+        }
+    }
+
+    /// The operand `ty` of a `sizeof` or `alignof`, if it is an opaque
+    /// enumeration.
+    pub(crate) fn note_opaque_enum_named(&mut self, ty: QualType) {
+        if self.opaque_enum_uses.declared
+            && let Some(d) = self.ast.types.as_enum(self.ast.types.canonical(ty))
+            && self.ast.definition(d).is_none()
+        {
+            self.opaque_enum_uses.operands.insert(self.ast.first(d));
+        }
+    }
+
+    fn note_opaque_enum(&mut self, ty: QualType, used: bool) {
         if !self.opaque_enum_uses.declared {
             return;
         }
@@ -74,9 +101,11 @@ impl Sema<'_, '_> {
                 | TypeView::Atomic(elem) => todo.push(elem),
                 TypeView::Enum(d) if self.ast.definition(d).is_none() => {
                     let first = self.ast.first(d);
-                    if !self.opaque_enum_uses.aligns.contains_key(&first) {
+                    if let Some(a) = self.opaque_enum_uses.aligns.get_mut(&first) {
+                        a.1 |= used;
+                    } else {
                         let align = self.enum_align_for_warning(t);
-                        self.opaque_enum_uses.aligns.insert(first, align);
+                        self.opaque_enum_uses.aligns.insert(first, (align, used));
                     }
                 }
                 TypeView::Record(d) => {
@@ -149,6 +178,7 @@ impl Sema<'_, '_> {
         let st = self.size_type();
         let e = self.builder().trait_of_type(TraitKind::AlignOf, ty, st, loc, loc);
         self.fix_opaque_enum_alignof(e, ty);
+        self.ask_alignment_of(ty);
         self.check_alignment_expr(e, loc, syntax)
     }
 
@@ -165,7 +195,10 @@ impl Sema<'_, '_> {
     /// The definition's holds from here on, at every compatibility level.
     pub(crate) fn check_enum_alignment_change(&mut self, e: DeclId) {
         let first = self.ast.first(e);
-        let Some(old) = self.opaque_enum_uses.aligns.remove(&first) else { return };
+        let Some((old, used)) = self.opaque_enum_uses.aligns.remove(&first) else { return };
+        if !used && !self.ast.enum_alignment_asked(e) {
+            return;
+        }
         let ty = self.tag_type(e);
         let new = self.enum_align_for_warning(ty);
         if new == old {

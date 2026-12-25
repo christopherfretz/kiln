@@ -24,7 +24,7 @@
 //! - `Builtin`'s operands after `dst` are kind-specific (registers, types,
 //!   constant ids, intrinsic call-site indices) and are not verified;
 //! - an AST operand (`VCall`'s method and `MpCast`'s class, nonzero
-//!   `DeclId`s; `LabelAddr`'s `ExprId`; `TypeId`'s `QualType`, with a
+//!   `DeclId`s; `LabelAddr`'s and `AskAlign`'s `ExprId`; `TypeId`'s `QualType`, with a
 //!   nonzero type index) is returned for the AST's own range check.
 //!
 //! And of the tables that hold code positions: every compiled function's
@@ -186,7 +186,7 @@ pub(crate) fn kinds(op: Op, aux: u32) -> &'static [K] {
         Op::Catch => &[R, T, J],
         Op::Cce => &[R, R, Tr],
         Op::AddrInt => &[R, R, R, I],
-        Op::LabelAddr => &[R, E],
+        Op::LabelAddr | Op::AskAlign => &[R, E],
         Op::ContractTrial => &[R, J, Tr],
         Op::Inl => &[N, R],
         Op::InlRet => &[R, R, X],

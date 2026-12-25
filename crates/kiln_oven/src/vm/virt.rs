@@ -999,6 +999,32 @@ impl Oven {
         p
     }
 
+    /// `Op::AskAlign`: the `alignof` `e` of an enumeration without a
+    /// definition when it was compiled, which keeps no value: the alignment
+    /// of the declaration or type it names now.
+    pub(crate) fn late_alignof(&mut self, b: &mut dyn SemaBridge, e: ExprId) -> u128 {
+        if let Some(d) = crate::compile::trait_operand_decl(b.ast(), e) {
+            let v = b.alignof_decl(d);
+            if v != 0 {
+                return u128::from(v);
+            }
+        }
+        let ast = b.ast();
+        let q = match ast.exprs.trait_type_arg(e) {
+            Some(q) => q,
+            None => ast.exprs.get(ExprId::new(ast.exprs.get(e).a())).ty(),
+        };
+        let q = ast.layout_ref_pointee(q).unwrap_or(q);
+        if crate::leaf::typedef_attributed(ast, q) {
+            let (size, align) = b.opaque_size_align(q);
+            if size != 0 {
+                return u128::from(align);
+            }
+        }
+        let t = self.types.intern(b, q);
+        u128::from(self.types.info(t).align)
+    }
+
     /// `Op::LabelAddr`: the address `&&l` (`AddrLabelExpr` `e`, of type
     /// `void *`) evaluates to; made on first use.
     pub(crate) fn label_addr(&mut self, b: &mut dyn SemaBridge, e: ExprId) -> u64 {

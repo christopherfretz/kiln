@@ -1620,7 +1620,7 @@ pub struct EnumData {
     pub promotion_type: Option<QualType>,
     /// [`EnumData::SCOPED`], [`EnumData::SCOPED_STRUCT`],
     /// [`EnumData::FIXED`], [`EnumData::BEING_DEFINED`],
-    /// [`EnumData::COMPLETE`].
+    /// [`EnumData::COMPLETE`], [`EnumData::ALIGN_ASKED`].
     pub flags: u32,
     /// Template link.
     pub templ: TemplLink,
@@ -1637,6 +1637,12 @@ impl EnumData {
     pub const BEING_DEFINED: u32 = 8;
     /// `}` seen.
     pub const COMPLETE: u32 = 16;
+    /// The alignment was asked for before the definition: an `alignof`
+    /// written before it keeps its value ([`crate::Ast::kept_alignof`]).
+    pub const ALIGN_ASKED: u32 = 32;
+    /// The flags a declaration is made with and a module image stores; the
+    /// others follow from the declaration's type and definition.
+    pub const STORED: u32 = Self::SCOPED | Self::SCOPED_STRUCT | Self::ALIGN_ASKED;
 
     /// A scoped enumeration.
     pub const fn is_scoped(&self) -> bool {
@@ -3690,6 +3696,11 @@ impl DeclArena {
     /// attribute on its definition (its promotion follows `int_type`).
     pub fn replace_fixed_enum_int_type(&mut self, e: DeclId, int_type: QualType) {
         self.enumeration_mut(e).int_type = Some(int_type);
+    }
+
+    /// Marks declaration `e` of an enumeration [`EnumData::ALIGN_ASKED`].
+    pub(crate) fn mark_enum_align_asked(&mut self, e: DeclId) {
+        self.enumeration_mut(e).flags |= EnumData::ALIGN_ASKED;
     }
 
     /// `}` of an enumeration definition.

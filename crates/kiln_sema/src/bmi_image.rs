@@ -306,7 +306,10 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 251 (WP-6345) has the layout of version 250. Values and template
 /// arguments of an older image can come from the `alignof` of an enumeration
 /// that ignored an attribute on a middle redeclaration.
-pub const IMAGE_VERSION: u32 = 251;
+/// Version 252 (WP-6404) carries [`EnumData::ALIGN_ASKED`] in the flags of an
+/// enumeration. An older image does not say whether an `alignof` written
+/// before the definition keeps its value.
+pub const IMAGE_VERSION: u32 = 252;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
@@ -741,11 +744,11 @@ enum Payload {
         extending: u32,
         index: u32,
     },
-    /// `scoped` is `EnumData` `SCOPED | SCOPED_STRUCT`; `def` is present
+    /// `flags` is `EnumData` `STORED`; `def` is present
     /// for a definition, holding the computed (underlying, promotion)
     /// types of one without a fixed underlying type.
     Enum {
-        scoped: u8,
+        flags: u8,
         fixed: Option<(QRef, QRef)>,
         // Three states: a declaration only, a definition with a fixed
         // type, a definition with computed types (spec/modules.md §11.11
@@ -1610,8 +1613,8 @@ fn encode_decl(w: &mut Wr, d: &DeclRec) {
             w.u32(*holding);
             w.u32(*expr);
         }
-        Payload::Enum { scoped, fixed, def } => {
-            w.u8(*scoped);
+        Payload::Enum { flags, fixed, def } => {
+            w.u8(*flags);
             w.pair(*fixed);
             match def {
                 None => w.u8(0),
@@ -2417,14 +2420,14 @@ fn decode_decl(r: &mut Rd<'_>) -> Res<DeclRec> {
         K_LABEL => Payload::Label,
         K_LET => Payload::Let { ty: r.q()?, extending: r.u32()?, index: r.u32()? },
         K_ENUM => {
-            let scoped = r.u8()?;
+            let flags = r.u8()?;
             let fixed = r.pair()?;
             let def = match r.u8()? {
                 0 => None,
                 1 => Some(r.pair()?),
                 _ => return bad("bad flag byte"),
             };
-            Payload::Enum { scoped, fixed, def }
+            Payload::Enum { flags, fixed, def }
         }
         K_ENUMERATOR => {
             let ty = r.q()?;
@@ -3978,8 +3981,8 @@ fn validate(img: &Image, lookup: &[(u32, u32, u32)]) -> Res<()> {
                 }
                 specinit::validate_init_section(img, i, &d.payload, &qref_at)?;
             }
-            Payload::Enum { scoped, def, .. } => {
-                if u32::from(*scoped) & !(EnumData::SCOPED | EnumData::SCOPED_STRUCT) != 0 {
+            Payload::Enum { flags, def, .. } => {
+                if u32::from(*flags) & !EnumData::STORED != 0 {
                     return bad("bad enumeration flags");
                 }
                 if def.is_some() {
@@ -4425,7 +4428,7 @@ fn gated_names(img: &Image) -> Vec<u32> {
             let transparent = match &c.payload {
                 Payload::Export => true,
                 Payload::Namespace => c.name == NONE,
-                Payload::Enum { scoped, .. } => *scoped == 0,
+                Payload::Enum { flags, .. } => u32::from(*flags) & EnumData::SCOPED == 0,
                 _ => false,
             };
             if !transparent {
@@ -5196,8 +5199,13 @@ impl Writer<'_, '_, '_> {
                     (true, true) => Some(None),
                     (true, false) => Some(pair(self)?),
                 };
-                let scoped = (ed.flags & (EnumData::SCOPED | EnumData::SCOPED_STRUCT)) as u8;
-                Payload::Enum { scoped, fixed, def }
+                let mut flags = ed.flags & EnumData::STORED;
+                if ast.enum_alignment_asked(d) {
+                    // Asked for in this unit, although the first declaration,
+                    // which has the mark, may be another image's.
+                    flags |= EnumData::ALIGN_ASKED;
+                }
+                Payload::Enum { flags: flags as u8, fixed, def }
             }
             DeclKind::EnumConstant => {
                 let ec = *ast.decls.enumerator(d).ok_or("a malformed enumerator")?;
@@ -7303,14 +7311,14 @@ impl Sema<'_, '_> {
                     let ext = ids[*extending as usize];
                     self.builder().lifetime_extended_temporary(ext, *index, lty, h.loc)
                 }
-                Payload::Enum { scoped, fixed, def } => {
+                Payload::Enum { flags, fixed, def } => {
                     let fixed = fixed.map(|(a, b)| {
                         (
                             self.image_ty(img, &mut tys, &ids, a),
                             self.image_ty(img, &mut tys, &ids, b),
                         )
                     });
-                    let e = self.builder().enumeration(h, u32::from(*scoped), fixed, prev);
+                    let e = self.builder().enumeration(h, u32::from(*flags), fixed, prev);
                     if let Some(computed) = def {
                         let _ = self.builder().begin_enum_definition(e);
                         open = Some((e, *computed));
@@ -8480,7 +8488,7 @@ mod tests {
                     loc: 60,
                     prev: NONE,
                     payload: Payload::Enum {
-                        scoped: 1,
+                        flags: 1,
                         fixed: Some((q(int), q(int))),
                         def: Some(None),
                     },

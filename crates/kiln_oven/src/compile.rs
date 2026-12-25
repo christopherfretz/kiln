@@ -5053,9 +5053,17 @@ impl Compiler<'_> {
     }
 
     fn trait_expr(&mut self, e: ExprId, dst: u32, ty: OTy) {
+        let kind = self.ast().exprs.trait_kind(e);
+        if self.b.asks_open_alignment(e) {
+            let value = matches!(kind, TraitKind::AlignOf | TraitKind::PreferredAlignOf)
+                && self.ast().trait_operand_open_enum(e).is_some();
+            self.emit_at(Op::AskAlign, u32::from(value), &[dst, e.index()], e);
+            if value {
+                return;
+            }
+        }
         let ast = self.ast();
-        let kind = ast.exprs.trait_kind(e);
-        if let Some(v) = ast.exprs.fixed_alignof(e) {
+        if let Some(v) = ast.kept_alignof(e) {
             let (w, s) = int_of(self.kind(ty)).unwrap_or((64, false));
             self.konst(dst, crate::arith::canon(u128::from(v), w, s));
             return;
@@ -5176,15 +5184,7 @@ impl Compiler<'_> {
     /// The declaration an `alignof e` operand names: `e` (under
     /// parentheses) is a `DeclRefExpr` or `MemberExpr`.
     fn trait_operand_decl(&self, e: ExprId) -> Option<DeclId> {
-        let ast = self.ast();
-        if ast.exprs.trait_type_arg(e).is_some() {
-            return None;
-        }
-        let op = skip_parens(ast, ExprId::new(ast.exprs.get(e).a()));
-        match ast.exprs.get(op).kind() {
-            ExprKind::DeclRefExpr | ExprKind::MemberExpr => Some(ast.exprs.decl(op)),
-            _ => None,
-        }
+        trait_operand_decl(self.ast(), e)
     }
 
     fn unary(&mut self, e: ExprId, dst: u32, ty: OTy) {
@@ -9439,4 +9439,17 @@ fn is_invalid_record(ast: &kiln_ast::Ast, mut q: QualType) -> bool {
         .as_record(q)
         .and_then(|r| ast.definition(r))
         .is_some_and(|d| ast.decls.get(d).has(kiln_ast::decl::DeclFlags::INVALID))
+}
+
+/// The variable or data member the expression operand of the `sizeof` or
+/// `alignof` `e` names.
+pub(crate) fn trait_operand_decl(ast: &kiln_ast::Ast, e: ExprId) -> Option<DeclId> {
+    if ast.exprs.trait_type_arg(e).is_some() {
+        return None;
+    }
+    let op = skip_parens(ast, ExprId::new(ast.exprs.get(e).a()));
+    match ast.exprs.get(op).kind() {
+        ExprKind::DeclRefExpr | ExprKind::MemberExpr => Some(ast.exprs.decl(op)),
+        _ => None,
+    }
 }

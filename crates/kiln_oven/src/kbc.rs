@@ -418,6 +418,12 @@ ops! {
     // [dst, src, target]: the return of an inlined body: `dst` (the
     // call's arg base) = `src`, then the call's successor `target`.
     InlRet = 3,
+    // [dst, expr]: a `sizeof` or `alignof` whose operand holds an
+    // enumeration without a definition is evaluated: the evaluation asks
+    // for its alignment (`SemaBridge::kept_alignof`; spec/sema.md §4.2).
+    // aux = 1: `dst` = the value of the `alignof`, which the definition may
+    // change after this code was compiled.
+    AskAlign = 2,
 }
 
 /// The sub-operations of `Op::Wide`. Binary ones are `*d = *a op *b`

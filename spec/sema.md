@@ -1902,12 +1902,14 @@ Redeclaration and linkage rules:
   `alignof(E)` was 1 while the layout used 8; WP-1604). An attribute on any
   declaration of the enumeration up to the definition counts
   (`Ast::enum_has_attrs`), an opaque redeclaration between the first
-  declaration and the definition included (WP-6345). Known deviation
-  (WP-6404): until the `{` of the definition, and without one, the first
-  declaration's alignment holds, as in clang 19 (`alignof(E)` inside the braces
-  too, if the size or the alignment was asked before); clang 22 uses that of
-  the declaration a name refers to, the redeclaration's
-  (`dcl.enum/run-opaque-enumeration-redeclared-aligned-before-definition.cpp`).
+  declaration and the definition included (WP-6345). Until
+  the `{` of the definition, and without one, the first declaration's
+  alignment holds, for each name of the type, as in clang 19 and GCC. clang 22
+  takes that of the declaration a name refers to, so that one type has two
+  alignments: after `enum E : char; typedef E Old; enum
+  __attribute__((aligned(4))) E : char;`, `alignof(E)` is 4 and `alignof(Old)`
+  1 (docs/status/deviations.md;
+  `dcl.enum/run-opaque-enumeration-redeclared-aligned-before-definition.cpp`).
   The check is made where
   the array type is written: when a template is instantiated, an element type
   that is not dependent is not checked again (`Declarator::array_elem_checked`),
@@ -1926,34 +1928,64 @@ Redeclaration and linkage rules:
 - **Alignment of an enumeration declared before its definition** (WP-5906).
   An opaque enumeration (`enum E : char;`) has the alignment of its opaque
   declaration until its definition. If the definition has an `aligned`
-  attribute, its alignment holds from the `}` on: for `alignof`, `alignas`,
+  attribute, its alignment holds from the `{` on: for `alignof`, `alignas`,
   the layout of a class and arrays, under each name of the type, at every
   compatibility level and whatever was asked before. An `alignof` or
-  `alignas(T)` written before the definition keeps the opaque declaration's
-  alignment, in a constant, in emitted code and in a unit that imports the
-  expression: the value is computed where the operand is written and stored in
-  the node (`ExprArena::fix_alignof`; `alignas(T)` becomes
-  `alignas(alignof(T))`). For a value-dependent operand that place is the
+  `alignas(T)` written before the definition has the opaque declaration's
+  alignment if something asked for the alignment before the definition,
+  otherwise the definition's (WP-6404); constants, emitted code, template
+  arguments and mangled names agree. clang gives the same answers at both
+  levels, because it computes a type's alignment once, at the first need; GCC
+  gives the declaration's in each case. The value at the place where the
+  operand is written is stored in the node (`ExprArena::fix_alignof`;
+  `alignas(T)` becomes `alignas(alignof(T))`), and `Ast::kept_alignof` returns
+  it when it holds. The question is `EnumData::ALIGN_ASKED` on the
+  enumeration's first declaration. A precompiled header and a module image
+  carry it, and one on any declaration counts, so the order of imports does not
+  matter. What asks is clang's list, by the form of the code
+  (`enum_align_use.rs`), never one of kiln's own needs (a warning, a dump, a
+  fold that is not required). It is decided for the enumeration, not for the
+  operand: one question fixes every operand written before the definition.
+  Code the evaluator compiles before the definition does not hold the
+  alignment: `Op::AskAlign` reads it at each run and records the question
+  (spec/oven.md).
+
+  | asks for the alignment | form |
+  |---|---|
+  | a constant expression | `alignof(E)` or `sizeof(E)` in one, also of a class with a member `E`; `alignas(E)` |
+  | code emitted where it is written | `alignof(E)`, `sizeof(E)`, a variable, parameter or other lvalue of type `E` in a function that is not inline, in the initializer of a variable with static storage duration or of a `const` integral one; a default argument used there |
+  | a `constexpr` function before C++23 | what the check that it can be constant evaluates ("Never constant"): the `return alignof(E);` of `constexpr unsigned long f()`, not one behind `if (b)` on a parameter |
+  | a call evaluated there | in the places of the next two rows, the initializer of a variable with static storage duration, and a returned value or condition in code emitted where it is written: what the evaluation of a `constexpr` call reaches (`f() == 1` with `constexpr unsigned long f() { return alignof(E); }`), also of a constructor |
+  | an operand of an operator, in any function | `n + alignof(E)`, `alignof(E) == 8`, `-alignof(E)`, `p[alignof(E)]`, the first operand of `?:` |
+  | an implicit conversion to another type | `alignof(E)` returned as `long long`, `int` or `double`, or as a default argument of type `int`; a `new` array bound |
+  | the size of `E` | arithmetic on `E *`, a subscript, an array type of `E`, `new E` |
+
+  | does not ask | form |
+  |---|---|
+  | evaluated at its use | a default argument, default member initializer or default template argument of type `unsigned long`; a plain `return alignof(E);` in an inline or `static` function, a lambda or a template; a value-dependent operand |
+  | an explicit conversion | `static_cast<int>(alignof(E))` |
+  | a `constexpr` call that nothing evaluates there | `return f();` in an inline function, `(int)f()`, an argument, the initializer of a local variable that is not `const` |
+  | a bare condition | `if (alignof(E))`, a loop or `switch` condition, a conversion to `bool` |
+  | not evaluated | `sizeof(alignof(E))`, `decltype(alignof(E))` |
+  | a declaration | `extern E e;`, a function declaration, a member of a class whose layout nothing needs, a pointer to `E` |
+
+  For a value-dependent operand the place is the
   instantiation, so `alignof(T)` with `T` = `E` is the definition's when the
-  template is instantiated after it. Known deviation (WP-6404): the value is
-  computed early also where clang evaluates the operand only at its use after
-  the definition (a default argument or default member initializer of type
-  `unsigned long`, an inline function that returns it, a default template
-  argument, a value-dependent expression); clang then has the definition's
-  alignment, which is the target. With type `int` clang checks the conversion
-  where the operand is written, and all agree on the declaration's. A mangled
-  name made of such an `alignof` holds the definition's alignment, as clang's:
-  it is made at the end of the unit. A class laid out before the definition
+  template is instantiated after it.
+  A class laid out before the definition
   has two layouts (WP-6246): `sizeof`, `offsetof` and constants keep the first
   one, emitted code lays the class out anew with the definition's alignment;
   clang and GCC keep the first. clang keeps the first
-  alignment it was asked for, so its answer depends on the uses, the release
-  and the action; GCC ignores the attribute there (docs/status/deviations.md).
+  alignment it was asked for after the definition too, so there its answer
+  depends on the uses, the release and the action; GCC ignores the attribute
+  there (docs/status/deviations.md).
   A definition that changes an alignment already used is warned about
   (`sema_enum_alignment_changed`, `-Wenum-alignment-changed`, on by default,
   kiln's own): used by `alignof` or `alignas` of a type that holds the
   enumeration by value, by the layout of such a class, or by a layout query of
-  `<meta>` (`alignment_of`, `size_of`, `bit_size_of`) on one. `sizeof` of the
+  `<meta>` (`alignment_of`, `size_of`, `bit_size_of`) on one. An `alignof` of
+  the enumeration itself counts only if the alignment was asked for before the
+  definition: otherwise it has the definition's (WP-6404). `sizeof` of the
   enumeration, a variable and a pointer are not such uses, and neither is the
   layout the evaluator computes for a class only named behind a pointer or
   reference (`constexpr const H *p = nullptr;`,
@@ -1967,11 +1999,13 @@ Redeclaration and linkage rules:
   `dcl.enum/opaque-enumeration-{alignment-used-kinds,alignment-used-reflection,class-behind-pointer}.cpp`,
   `dcl.enum/run-opaque-enumeration-alignof-{written-before,after}-definition.cpp`,
   `dcl.enum/run-opaque-enumeration-alignof-written-before-definition-c.c`,
-  `dcl.enum/run-opaque-enumeration-alignof-deferred-operand.cpp` (WP-6404),
+  `dcl.enum/run-opaque-enumeration-alignof-deferred-operand.cpp`,
+  `dcl.enum/run-opaque-enumeration-alignment-asked-{before-definition,by-constexpr-call}.cpp`,
+  `dcl.enum/opaque-enumeration-alignof-deferred-no-warning.cpp`,
   `dcl.enum/run-opaque-enumeration-class-laid-out-before-definition.cpp`
   (`xfail`, WP-6246), `kiln_driver`
   `pch_snapshot::{opaque_enum_alignment_used_in_prefix,alignof_before_definition_and_arrays_of_unions}`,
-  `modules_bmi::alignof_before_definition_and_arrays_of_unions_in_every_kind`.
+  `modules_bmi::{alignof_before_definition_and_arrays_of_unions_in_every_kind,enumeration_alignment_asked_before_its_definition_in_every_kind}`.
 
 ### 4.3 Functions
 - `act_on_start_function` and `act_on_finish_function` bracket a body.

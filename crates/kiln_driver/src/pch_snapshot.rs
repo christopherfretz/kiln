@@ -800,9 +800,11 @@ const DEFAULTED_CMP_LOOKUP_POLICY: &str = "1";
 /// enumeration from the completed class or enumeration, and `alignof(T[])`
 /// from the element (WP-5906). Stored constants and class layouts hold the
 /// answers, in C as well. Policy 2: an enumeration's alignment counts the
-/// attributes of all its declarations (WP-6345).
+/// attributes of its declarations up to the definition (WP-6345). Policy 3:
+/// whether something asked for the alignment before the definition is stored
+/// and decides the value of an `alignof` written before it (WP-6404).
 const DERIVED_LAYOUTS: &str = "array and atomic type layouts";
-const DERIVED_LAYOUTS_POLICY: &str = "2";
+const DERIVED_LAYOUTS_POLICY: &str = "3";
 
 /// Whether the producer recorded odr-use records (spec/ast.md §29.6.11):
 /// their version, or "off". A consumer that records refuses a snapshot

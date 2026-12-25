@@ -2026,6 +2026,9 @@ impl Sema<'_, '_> {
             v => v,
         };
         self.note_return_stmt(loc);
+        if let Some(e) = value {
+            self.ask_returned_name(e);
+        }
         let Some((fdecl, mut ret)) = self.func.as_ref().map(|f| (f.decl, f.ret)) else {
             return self.builder().return_stmt(value, None, loc);
         };

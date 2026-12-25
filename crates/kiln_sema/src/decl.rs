@@ -2517,6 +2517,7 @@ impl Sema<'_, '_> {
                             .arg(self.ty_arg(ty));
                         self.emit(msg);
                     }
+                    self.ask_alignment_of(ty);
                     // [dcl.array]/1 (clang `BuildArrayType`): the elements
                     // are contiguous, so an over-aligned typedef element
                     // whose size is not a multiple of its alignment is an
@@ -10658,6 +10659,7 @@ impl Sema<'_, '_> {
         } else {
             self.fix_const_int_init(v, e);
         }
+        self.ask_variable(v, e);
         self.warn_constant_evaluated_init(v, e);
         self.check_contract_init(v, e);
     }
@@ -11354,6 +11356,7 @@ impl Sema<'_, '_> {
         };
         self.report_deferred_immediates(v, constinit_ok);
         self.check_consteval_only_var(v);
+        self.ask_defined_variable(v);
     }
 
     fn act_on_uninit_inner(&mut self, v: DeclId) {
@@ -12285,6 +12288,7 @@ impl Sema<'_, '_> {
             Some(_) => {}
         }
         self.check_constexpr_body_vars(f, body);
+        self.ask_finished_function(f, body);
         self.module_flush_exposures(f);
         self.module_resolve_escapes(f);
         if self.ast.modules.active && !self.in_template() && self.fn_spec(f).return_deduced() {

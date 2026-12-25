@@ -419,6 +419,18 @@ impl EvalContext {
 pub trait SemaBridge {
     /// The AST (re-borrowed per use, never held).
     fn ast(&self) -> &Ast;
+    /// The `sizeof` or `alignof` `e` is evaluated: the value it keeps
+    /// ([`Ast::kept_alignof`]), if any. Sema also records there that the
+    /// alignment of an enumeration without a definition was asked for.
+    fn kept_alignof(&mut self, e: ExprId) -> Option<u64> {
+        self.ast().kept_alignof(e)
+    }
+    /// Whether the operand of the `sizeof` or `alignof` `e` holds an
+    /// enumeration without a definition: evaluating it asks for that one's
+    /// alignment, each time ([`Self::kept_alignof`]).
+    fn asks_open_alignment(&mut self, e: ExprId) -> bool {
+        self.ast().trait_operand_open_enum(e).is_some()
+    }
     /// The translation unit's sources, for the `F:L:C` of an unnamed
     /// class a note names (`(anonymous union at F:L:C)`, WP-773). The
     /// default has none, and the location is left out.

@@ -5617,6 +5617,19 @@ it in every mode:
 P2280R4 was adopted as a defect report, so kiln applies it in every
 mode (WP-1527).
 
+### Alignment of an enumeration without a definition (WP-6404)
+A thunk or function body compiled before the definition of an opaque
+enumeration is run after it too, so the value of an `alignof` of one is not
+compiled in. `trait_expr` emits `Op::AskAlign [dst, expr]` when the operand
+holds an enumeration without a definition
+(`SemaBridge::asks_open_alignment`). It calls `SemaBridge::kept_alignof`,
+which records the question in an evaluation the language requires, and with
+aux = 1 (an `alignof` of the enumeration itself, an array of or a reference to
+one) sets `dst` to the kept value or else to the alignment now
+(`Oven::late_alignof`). The call that runs it is not memoized: a memo hit
+would neither ask nor see the definition. The semantics are in spec/sema.md
+§4.2.
+
 ### Label addresses — Landed (WP-444)
 GNU `&&l` (clang's `AddrLabelExpr` lvalue base: an object of unknown
 value, distinct per expression) is a constant `void *`.

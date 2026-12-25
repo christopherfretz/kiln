@@ -1325,6 +1325,18 @@ impl Types {
         let (d, class) = match ast.types.canonical_view(c) {
             TypeView::Record(d) if !Self::incomplete(ast, d) => (d, true),
             TypeView::Enum(d) if !Self::unsettled_enum(ast, d) => (d, false),
+            TypeView::Enum(d) if ast.definition(d).is_some() => {
+                // Inside its list of enumerators: the attributes of the
+                // definition count from its `{` on.
+                let (_, align, _) = self.enum_repr(bridge, c, d);
+                if align != self.info(t).align {
+                    self.infos[t.0 as usize].align = align;
+                    self.paths.clear();
+                    self.rebuilt = self.rebuilt.wrapping_add(1);
+                    self.rebuild_derived(bridge.ast(), t);
+                }
+                return;
+            }
             _ => return,
         };
         let first = ast.first(d);

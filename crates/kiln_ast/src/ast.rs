@@ -2237,12 +2237,70 @@ impl Ast {
         std::iter::successors(Some(self.latest(d)), move |&x| self.prev(x))
     }
 
-    /// Whether a declaration of enumeration `d` carries attributes: an
-    /// `aligned` one counts on each of them, an opaque redeclaration between
-    /// the first and the definition included.
+    /// Whether a declaration of enumeration `d` carries attributes. An
+    /// `aligned` one counts on each declaration up to the definition, an opaque
+    /// redeclaration between the first and the definition included; one after
+    /// the definition changes nothing (the layout does not look at it).
     #[must_use]
     pub fn enum_has_attrs(&self, d: DeclId) -> bool {
         self.redecls_of(d).any(|x| self.decls.get(x).has(DeclFlags::HAS_ATTRS))
+    }
+
+    /// Whether the alignment of enumeration `d` was asked for before its
+    /// definition ([`EnumData::ALIGN_ASKED`] on any declaration).
+    #[must_use]
+    pub fn enum_alignment_asked(&self, d: DeclId) -> bool {
+        self.redecls_of(d).any(|x| {
+            self.decls.enumeration(x).is_some_and(|e| e.flags & EnumData::ALIGN_ASKED != 0)
+        })
+    }
+
+    /// Records that the alignment of enumeration `d` is asked for; nothing
+    /// once it has a definition.
+    pub fn ask_enum_alignment(&mut self, d: DeclId) {
+        if self.definition(d).is_none() && !self.enum_alignment_asked(d) {
+            let first = self.first(d);
+            self.decls.mark_enum_align_asked(first);
+        }
+    }
+
+    /// The value the `alignof` `e` keeps from the place where it is written,
+    /// in bytes ([`ExprArena::fixed_alignof`]): its operand is an enumeration
+    /// that had no definition there and still has none, or one whose alignment
+    /// was asked for before its definition. `None`: the operand's alignment.
+    #[must_use]
+    pub fn kept_alignof(&self, e: ExprId) -> Option<u64> {
+        let v = self.exprs.fixed_alignof(e)?;
+        let Some(d) = self.trait_operand_enum(e) else { return Some(v) };
+        (self.definition(d).is_none() || self.enum_alignment_asked(d)).then_some(v)
+    }
+
+    /// The enumeration without a definition whose alignment is that of the
+    /// operand of the `sizeof` or `alignof` `e`.
+    #[must_use]
+    pub fn trait_operand_open_enum(&self, e: ExprId) -> Option<DeclId> {
+        self.trait_operand_enum(e).filter(|&d| self.definition(d).is_none())
+    }
+
+    /// The enumeration that the operand of the `sizeof` or `alignof` `e` is,
+    /// or is an array of, `_Atomic` or a reference to one.
+    fn trait_operand_enum(&self, e: ExprId) -> Option<DeclId> {
+        let mut t = match self.exprs.trait_type_arg(e) {
+            Some(t) => t,
+            None => self.exprs.get(ExprId::new(self.exprs.get(e).a())).ty(),
+        };
+        loop {
+            t = match self.types.canonical_view(t) {
+                crate::types::TypeView::ConstantArray(a) => a.elem,
+                crate::types::TypeView::IncompleteArray(x)
+                | crate::types::TypeView::VariableArray { elem: x, .. }
+                | crate::types::TypeView::Atomic(x)
+                | crate::types::TypeView::LValueRef(x)
+                | crate::types::TypeView::RValueRef(x) => x,
+                crate::types::TypeView::Enum(d) => return Some(d),
+                _ => return None,
+            }
+        }
     }
 
     /// The latest declaration in `d`'s redeclaration chain that is not an
