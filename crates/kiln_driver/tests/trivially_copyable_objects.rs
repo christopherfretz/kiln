@@ -1,4 +1,4 @@
-//! WP-6272: object files that share a `std::function` agree on where it
+//! WP-6272, WP-6566: object files that share a `std::function` agree on where it
 //! keeps the callable. libstdc++ stores a trivially copyable callable in
 //! place and any other on the heap, in inline functions, of which the
 //! linker keeps one copy. So the answer of `__is_trivially_copyable` for the
