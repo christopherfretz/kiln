@@ -178,9 +178,10 @@ linker prints its version; Meson's linker probe, WP-920), and `-c
 | `-fcrash-diagnostics[=compiler\|all\|off]`, `-fno-crash-diagnostics` | whether an internal compiler error writes the crash reproducer (default on; `=off` and the negative turn it off, the last wins); see "Internal compiler errors" (WP-911) |
 | `-fcrash-diagnostics-dir=<dir>` | where the crash reproducer is written (default `$TMPDIR`, else `/tmp`) (WP-911) |
 | `-fkiln-crash-for-testing=<phase>` | hidden (kiln's tests): panic on purpose in `<phase>`; see "Internal compiler errors" (WP-911) |
+| `-fkiln-omit-completion-places-for-testing` | hidden (kiln's tests): the choice of a partial specialization made by a completion that no type names (`++p`, `p[1]`; spec/ast.md §18.14.12) gets no place of its own; see "Omitted completion places" (WP-5819) |
 | `-fkiln-host-call-test-handler` | hidden (kiln's tests only, not a supported interface): register the test host-call handler, which makes `__builtin_kiln_host_call` visible (spec/host-calls.md §7). An error with a precompiled header or module interface output (WP-1990) |
 | `-fkiln-bmi-kind=<1\|2>` | hidden (kiln's tests and measurements): the kind of module file `--precompile` / `-fmodule-output` writes. `1`: the source capsule only; `2` (the default): the capsule plus the carried constant results when at least one is carried, else kind 1. `-v` names the kind written and why (spec/modules.md §11.11). Any other value is `invalid value`; the last one wins (WP-985) |
-| `-fkiln-discard-trials-log=<path>`, `-fkiln-discard-trials-skip=<path>` | hidden (kiln's tests and measurements): the two passes of the discarded-only marks' over-mark check (spec/ast.md §18.14.14); `-log` writes the identity of every overload trial, `D|` discarded or `V|` viable, and `-skip` reads such a log and skips every trial that was discarded and never viable. Outside the PCH identity and an implicit module's cache key; the last one (with `-fkiln-discard-marks=`) wins (WP-5127) |
+| `-fkiln-discard-trials-log=<path>`, `-fkiln-discard-trials-skip=<path>` | hidden (kiln's tests and measurements): the two passes of the discarded-only marks' over-mark check (spec/ast.md §18.14.14); `-log` writes the identity of every overload trial, `D|` discarded or `V|` viable, and `-skip` reads such a log and skips every trial that was discarded and never viable. Nothing is written without `-fkiln-written-ref-keys`. Outside the PCH identity and an implicit module's cache key; the last one (with `-fkiln-discard-marks=`) wins (WP-5127) |
 | `-fkiln-bmi-image`, `-fno-kiln-bmi-image` | hidden, **off by default** (kiln's tests and measurements): at `--precompile` / `-fmodule-output`, also write the declaration image section when the unit qualifies (the file is then kind 2 even with no constant result carried; `-v` adds ", with a declaration image of N declarations" or "(no declaration image: <reason>)"); at an import, build a module whose file has an image from the image instead of replaying its capsule. Either side alone is harmless: no section is written, or a present one is ignored. Not part of the flags fingerprint. The last one wins (spec/modules.md §11.11 "Part 2a", WP-1048) |
 | `-fkiln-bmi-image-census` | hidden (kiln's measurements): with `--precompile` / `-fmodule-output`, also print on stderr how much of the unit the declaration image carries: per fallback reason, how many top-level declarations it refuses first and the first example, and the attributes of those refused for their attributes; the module file is unchanged. `=all` also lists every refused declaration with its reason (WP-1320). See spec/modules.md §11.11 "Fallback census" (WP-1070) |
 
@@ -1711,9 +1712,10 @@ kept, and need not be 0:
 
 The answers are the same for `void f`, `static void f`, `inline void f`,
 `static inline void f` and `inline __attribute__((always_inline)) void f`. Only
-with `static inline __attribute__((always_inline)) void f` does g++ 13 keep the
-store of the second row, at every level, and not when the program also takes the
-address of `fill`. Keeping it there is WP-6399.
+with `static inline __attribute__((always_inline)) void f` and a `fill` that has
+external linkage or is marked `used` does g++ 13 keep the store of the second
+row, at every level, and not when the program also takes the address of `fill`.
+Keeping it there is WP-6399.
 
 **Forms that are refused.** An option is refused when it withdraws an
 assumption that kiln makes, or promises something that a program can observe,
@@ -2191,11 +2193,13 @@ The `<built-in>` buffer is `kiln_pp::build_predefines(base, cfg, -D/-U)`.
 (`19` or `22`), `kiln++ -E -dM` matches `clang++-N -E -dM` except for
 these intended classes:
 
-- GCC 14's P1467 extended-float limit macros (`__BFLT16_*`,
-  `__FLT32/64/128/32X/64X_*`, `__FLT16_IS_IEC_60559__`; WP-361/380), plus
-  from C++23 under default libstdc++ the P1467 alias macros
+- the 102 extended floating-point macros of GCC, which clang does not
+  define: in every mode the 97 limit macros (`__BFLT16_*`,
+  `__FLT32/64/128/32X/64X_*`, `__FLT16_IS_IEC_60559__`; WP-361/380), and
+  from C++23 under default libstdc++ the 5 P1467 alias macros
   (`__STDCPP_FLOAT16_T__`, `__STDCPP_FLOAT32_T__`, `__STDCPP_FLOAT64_T__`,
-  `__STDCPP_FLOAT128_T__`, `__STDCPP_BFLOAT16_T__`);
+  `__STDCPP_FLOAT128_T__`, `__STDCPP_BFLOAT16_T__`). Their values are those
+  of g++ 13.3 (below);
 - `__cpp_*` feature-test macros match `clang++-22`'s set at every compat
   level (`docs/STANDARD_SUPPORT.md`), omitting P2786's removed
   `__cpp_trivial_relocatability`, and in `-std=c++26` defining kiln's
@@ -2211,8 +2215,26 @@ these intended classes:
   `22.1.8 (1~deb13u4)` for `-fclang-compat=22`).
 
 Pinned by `predefines_match_clang_except_intended_classes` in
-`crates/kiln_driver/tests/driver.rs` across `-std=c++17`, `-std=c++20`,
-`-std=c++23`, and `-std=c++26` against `clang++-19` and `clang++-22`.
+`crates/kiln_driver/tests/driver.rs` against `clang++-19` and `clang++-22`,
+in 32 configurations (`predefine_configs`): C++17, C++20, C++23 and C++26,
+each as `-std=c++NN` and as `-std=gnu++NN`, with and without `-fPIC`, on
+`x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu` (WP-5911). The
+intended classes do not depend on the dialect. The same test requires
+`linux` and `unix` in the GNU dialect alone, `__STRICT_ANSI__` in the strict
+one alone, and `__PIE__` only without `-fPIC`.
+
+**Values of the extended floating-point macros (WP-5911).** libstdc++'s
+`<limits>`, `<cmath>`, `<charconv>` and `<format>` choose their `_FloatN`
+parts by these macros, so they have the values that g++ 13.3 gives them (g++
+14.2 gives the same). Pinned by `extended_float_predefines_have_gcc_13_values`
+in `crates/kiln_driver/tests/driver.rs`: all 102, from the output of
+`g++-13 -std=gnu++23 -dM -E` on x86-64
+(`tests/fixtures/extended_float_predefines_gcc13_x86_64.txt`), at
+`-fclang-compat=19` and `22`, for `c++` and `gnu++` 17, 20 and 23, on both
+targets; and that the alias macros are absent below C++23. On AArch64
+`_Float64x` has another format, so the test leaves out the 16 `__FLT64X_*`
+macros there; `conformance/basic.extended.fp/float-nx-aarch64.cpp` covers
+that type.
 
 The layout follows clang:
 
@@ -2738,6 +2760,7 @@ driver's environment (`Args::env`: the process's for the executable,
 | `KILN_VERIFY_LEXICAL_LISTS` | the lexical list check (`env::verify_lexical_lists`, read where the parser's options are made) | routed: `1` makes every declaration that is in two lexical lists, or in none without a reason spec/ast.md §6.1 lists, and every class or enumeration that is not listed at its point of declaration, an error at the end of the unit (spec/ast.md §6.1); `cargo xtask test` sets it |
 | `KILN_FAULT_LEXICAL_LISTS` | a test switch (`env::fault_lexical_lists`, read with the above) | routed: a class of this name that an elaborated-type-specifier first declares is left out of the overlay of the lexical lists, a fault the check of `KILN_VERIFY_LEXICAL_LISTS` reports; without the check nothing is reported (spec/ast.md §6.1) |
 | `KILN_VERIFY_ODR_USES` | the odr-use check (`env::verify_odr_uses`, read through `Args::verify_odr_uses`) | routed: `1` turns the odr-use records on (as `-fkiln-odr-uses`, also for a PCH producer) and checks them at the end of the unit against its definitions (V1) and, in a compile to code, against the module (V2); each fault is the error `drv_verify_odr_uses` (spec/ast.md §29.6.10, WP-5141). A module built in process for an importer is not checked |
+| `KILN_VERIFY_HELD_VARS` | the held-variable check (`env::verify_held_vars`, read where the parser's options are made) | routed: `1` checks at the end of a unit without errors that every initialized block-scope variable is declared by a statement and that nothing names one that sema made and none declares; each fault is the error `drv_verify_held_vars` at the variable (spec/ast.md §5.1, WP-5619) |
 | `KILN_VERIFY_WRITTEN_REFS` | the written-reference range check (`env::verify_written_refs`, read where the parser's options are made) | routed: `1` turns the table on and makes every entry whose range breaks the range contract an error at the end of the unit (spec/ast.md §18.2.1, WP-3866); it turns the table on for a PCH producer too, so `tests/conformance/written_refs/pch-off.cpp`, whose premise is a producer without the table, fails under it (expected: no other test changes) |
 | `KILN_FN_NAMES_VERIFY` | the function-name span table's self-check (`env::fn_names_verify`, read where the parser's options are made) | routed: `1` turns the table on and makes a failed self-check an error (spec/ast.md §24.7) |
 | `KILN_STATIC_INIT_FACTS` | the static-initialization facts' self-check (`env::static_init_facts`, read where code generation's parser options are made) | routed: `1` turns `-fkiln-static-init-facts` on for a compile to code; the IR must not change (spec/ast.md §25.6) |
@@ -2751,7 +2774,7 @@ driver's environment (`Args::env`: the process's for the executable,
 | `KILN_CHECK_OPT_PREDICATE` | the checked mode of the in-process back end's `opt` predicate (`codegen_cmd.rs`) | process-wide: a check that changes no output; code generation only |
 | `TMPDIR` (through `std::env::temp_dir`) | code generation's temporary directory (`codegen_cmd.rs` `TempDir`) | process-wide; code generation only |
 | `PATH` | `kiln-scan-deps` (`scan_deps.rs`) | process-wide: a process of its own |
-| `KILN_SNAP_REPORT`, `KILN_SNAP_OUT`, `KILN_SNAP_DECODE`, `KILN_GCC16_ROOT`, `KILN_UCD_NORMALIZATION_TEST` | unit tests (`snap_tests.rs`, `kiln_oven` `meta`, `kiln_lex` `unicode.rs`) | test-only |
+| `KILN_SNAP_REPORT`, `KILN_SNAP_OUT`, `KILN_SNAP_DECODE`, `KILN_GCC`, `KILN_REQUIRE_GCC`, `KILN_UCD_NORMALIZATION_TEST` | unit tests (`snap_tests.rs`, `kiln_oven` `meta`, `kiln_lex` `unicode.rs`) | test-only |
 | `OUT_DIR`, `CARGO_MANIFEST_DIR`, `KILN_GIT_SHA` | build scripts (`kiln_diag`, `kiln_driver` `build.rs`) | build time |
 
 `working_directory` (WP-2121, WP-3693, an
@@ -4173,8 +4196,16 @@ stands for (`--imacros=f` as `-imacros`, `f`), `-target X` as
 and written whatever the jobs' outcome; `-###` writes none (clang's). A
 file that cannot be written is the driver error `compilation database
 '<file>' could not be opened: <reason>` (`drv_compilation_database`),
-exit 1. The executable path is kiln's own, the one difference from a
-clang fragment.
+exit 1, and no job for a source or an assembler file and no link runs
+(clang's when a C++ source or a `.S` is among the inputs; with only `.s`
+files and objects clang does not look at `-MJ`). An exception is a header
+that is precompiled (`-c`, `-S` or a link, with `h.h`, `-x c++-header h.h`
+or `-x c++-user-header h.h`, without `--precompile` and `-fmodule-header`):
+its job runs before the file is opened, so its output is made, and a run
+without another job ignores `-MJ` (WP-6478). Under `-E`, `-M` and
+`-fsyntax-only` the file is written for a header too, and one that cannot be
+written stops the run. Two things differ from a clang fragment: the
+executable path is kiln's own, and a `.s` input has an entry too.
 
 ## Time trace
 
@@ -4206,7 +4237,8 @@ dot in a directory is not one; a name with none gets `.json`). A trace
 that cannot be written is `unable to open output file '<path>': '<os
 error>'`, as clang's (an error line), and the exit status is unchanged:
 0 when the compile succeeded, the output written (clang 19 and 22;
-WP-1128).
+WP-1128). A trace that is an input of the run is not written, and the exit
+status is 1 ("Output, diagnostics, exit status").
 
 **Format.** `{"traceEvents":[...],"beginningOfTime":N}` (N: the start, µs
 since the Unix epoch). Events, in clang's order: the complete events
@@ -4345,8 +4377,21 @@ never sets `HOD_FALLBACK_LLC`/`--fallback`.
 | status 2 (declined) | today's steps, `opt` if the IR needs it then `llc`, byte-identical to `-fkiln-backend=llvm` (a module with a coroutine body: the whole `-O0` pipeline, as its `await_suspend` wrappers are `alwaysinline`; one with only handle operations: the coroutine lowering alone; then `llc`); no diagnostic (`-v`: one line ` (hod declined '<reason>'; falling back to llc)`, then the `opt` and `llc` commands) |
 | status 1, any other status, a signal, or hod cannot be started | warning `hod failed (<exit code N \| signal N \| not started>): <its first stderr line, or "no message">; falling back to llc`, then today's steps; with `KILN_HOD_STRICT=1` an error instead (`hod failed (...): ... (KILN_HOD_STRICT=1: no fallback)`), the input fails, with or without `-Werror`. The warning is `-Whod-fallback`, of clang's `DefaultWarnNoWerror` class (WP-1477): the fallback is meant to make the build succeed, so a blanket `-Werror` leaves it a warning and the llc result is the output; `-Werror=hod-fallback` makes it an error (`[-Werror,-Whod-fallback]`) and the input fails as in strict mode, with no object; `-Wno-error=hod-fallback` undoes that; `-Wno-hod-fallback` and `-w` silence it and keep the fallback |
 
-  After any non-zero status the `-o` file is removed before the
-  fallback (or the error): a stale or partial object never survives.
+  The fallback leaves the `-o` path as hod left it, and `llc` writes
+  over it as it does without hod: a device stays a device, a FIFO a FIFO,
+  a symbolic link is written through (WP-6019; before, the path was
+  removed). An input that fails after hod failed (an error here, or `opt`
+  or `llc` failing in the fallback) leaves no stale or partial object: a
+  regular file is removed (its other names, hard links, keep what hod or
+  `llc` wrote); the regular file a symbolic link names is emptied, as is
+  a file that cannot be removed; anything else is not touched, nor is a file that cannot be opened for writing, which neither
+  hod nor `llc` can have cut. kiln itself never removes the link; `llc`
+  does when it fails after it opened the output (a bad `asm`), as without
+  hod, so the link is resolved before hod runs. The default route keeps
+  the earlier object when `opt` or `llc` fails before the output is
+  opened; here hod may already have cut or half written it. A decline (hod touches no file) ends as the
+  default route does. What hod wrote to a device or a FIFO before it
+  failed has been read and cannot be taken back.
   hod's own bugs, `internal-error` and `internal-panic` (a panic hod
   contained), are status 1 in hod's contract ("Reasons", "Exit
   status"), never a decline: a warning and the fallback, or the error
@@ -4439,8 +4484,10 @@ contained-panic scope:
 | `Failed(message)` | warning `hod failed (in process): <message>; falling back to llc` (`-Whod-fallback`, as above), then the LLVM route; an error under `KILN_HOD_STRICT=1` or `-Werror=hod-fallback`, the input failed |
 | a panic (on the calling thread or a thread the back end started) | as `Failed`, the message `internal-panic: <the first panic's first line>`; the statistics reason `internal-panic` |
 
-After any answer but `Done` an existing `-o` file is removed before the
-fallback (or the error), as on the external route. **`-###`** prints
+After any answer but `Done` the `-o` path is kept for the fallback, and
+an input that fails after `Failed` or a panic leaves no object there, as
+on the external route.
+**`-###`** prints
 ` (in-process) hod "<llc arguments>"` in place of the hod command (then
 the fallback line and `llc`); **`-v`** prints the same line unquoted
 before calling the back end. **`-ftime-trace`**: the call is a
@@ -4626,7 +4673,8 @@ failure. The file is opened in append mode and the line written with a
 single `write` of at most 4096 bytes, so the lines of concurrent kiln
 processes (a parallel build sharing one log) never interleave; a line
 whose input path would exceed the bound has the path cut and
-`"truncated":true`. A log that cannot be opened or written is ignored:
+`"truncated":true`. A log that cannot be opened or written, or that is an
+input of the run, is ignored:
 the variable never changes an output, the tools run or the exit status.
 Off, it costs one environment lookup per run: no phase sums, no walk of
 the IR.
@@ -4819,6 +4867,44 @@ its functions to bytecode.
   files. Standard output still receives the text, as clang does.
 - An output that cannot be opened reports
   `unable to open output file '<f>': '<reason>'`.
+- An output that is one of the run's input files, by its name, through
+  symbolic links or as a hard link, is an error (WP-6019, WP-6287): `unable
+  to open output file '<f>': 'it is the input file <input>'`, with exit
+  status 1, and the input is never written. Each output is checked when the
+  job is about to open it, under the path it opens, and before a tool that
+  writes it is started (hod, `opt`, `llc`, the assembler, the linker). So an
+  output that no job writes is never an error, whatever its name (a `-MF`
+  without `-MD`, the module file of a unit that is no interface, an object
+  under `-###`). Precompiled headers, header units and module files, with
+  their dependency files and traces, are written under `-###` too today
+  (WP-6378), and so they are checked there.
+  After such an error the outputs that were written before, by an earlier job
+  of the command or by the same one, are there and complete, and a link is
+  not run. What the same job would have written later may or may not be
+  there. After a refused report, log or module file its object never is, but
+  a dependency file or a `-fconstexpr-profile=` file can be: after a refused
+  `m.pcm` of `-fmodule-output -MD` the job still writes `m.d`. The error
+  itself holds for every output a job writes, named
+  (`-o`, `-MF`, `-MJ`, `-fmodule-output=`, `-ftime-trace=`,
+  `-fconstexpr-report=`, `-fconstexpr-profile=`) or by default (`x.o`,
+  `x.pcm`, `x.d`, `x.json`, `x.dwo`, `x.gcno`, `a.out`, ...). A trace that
+  is an input is an error too, unlike one that cannot be opened. Only
+  regular files count: `-x c++ /dev/null -o /dev/null` works. The inputs are
+  the command line's input files, with a `-fmodule-header=user|system`
+  header as it is found; included headers, `-include` files, imported module
+  files, response files, standard input and what only the linker reads (`-l`,
+  `-T`, `-Wl,`) are not compared. Nor are outputs that kiln does not name:
+  those of options passed through to a tool (`-Wl,-Map=<f>`, `-Wa,-MD,<f>`,
+  and `-Xlinker -o -Xlinker <f>`, with which the linker writes `<f>`).
+  `kiln-scan-deps` compares its `-o` and each scanned command's `-MF` file
+  with the inputs of all the commands it scans, whichever comes first, and
+  with the compilation database. clang overwrites the input; g++ has
+  the error for `-o` (`tests/output_paths.rs`).
+- `-fsyntax-only` leaves the `-o` path alone, as clang: nothing is opened,
+  created or cut (WP-6019; before, the file was made empty). Two cases
+  have text for `-o` and write there, with the error above when it is an
+  input: a dump option (`-fdump-ast`, `-fkiln-dump-cfg`, ...) and a `.S`
+  input, whose preprocessed text clang writes there too.
 
 Driver diagnostics, in clang's wording:
 
@@ -5003,6 +5089,26 @@ and `codegen`.
 - An unknown phase is `invalid value`. The flag is not listed in
   `--help`.
 
+### Omitted completion places
+
+The hidden `-fkiln-omit-completion-places-for-testing` (WP-5819) gives the
+tests of keys with a bare missing place (spec/ast.md §18.14.12) a program
+that has one. While it is on, a check that completes a class at a token
+without a type (`++p`, `p[1]`, pointer arms of `?:`) does not collect the
+choices made there, so a choice no enclosing construct holds is `unplaced`.
+
+- It can only take a place away: a key can lose its certificate and its
+  `unaccounted` count can rise; no key gains a certificate and no count
+  falls. A program without such a completion has the same dump.
+- It has no value and no effect without `-fkiln-written-ref-keys`. It is
+  not listed in `--help`.
+- It never reaches a compile without it. A PCH snapshot made with it has the
+  identity component "written-reference completion places" (spec/pch.md), and
+  a module file has the fingerprint field `completion-places`
+  (spec/modules.md §11.4), so a compile that differs in the option replays
+  the header, also with `-fno-validate-pch`, and refuses the module file. The
+  module cache keeps such a build apart.
+
 ## `-v`, `--version`, `--help`
 
 - `--version` prints to standard output:
@@ -5016,12 +5122,13 @@ and `codegen`.
   Build: <12 digits> (<commit>)
   ```
 
-  The `Build:` line is always the last (WP-5749): the first 12 digits of
-  the build identity ("Build identity") and `GIT_SHA` when it is known, or
-  `Build: none`. `-v` has the identity in full. The `LLVM backend:` line
-  (WP-1016) names the installation "LLVM discovery"
-  selected; with none, `LLVM backend: none (kiln supports LLVM 19 and
-  22)`. It never says `clang version` (the identity rule, "Identity").
+  The `Build:` line is always the last (WP-5749): the first 12 digits of the
+  build identity ("Build identity") and `GIT_SHA`, or `(unknown)` when the
+  build found no commit (WP-6076); without an identity `Build: none`. `-v`
+  has the identity in full. The `LLVM backend:` line (WP-1016) names the
+  installation "LLVM discovery" selected; with none, `LLVM backend: none
+  (kiln supports LLVM 19 and 22)`. It never says `clang version` (the
+  identity rule, "Identity").
 
 - `-v` prints the same to standard error, plus the selected clang
   compatibility level and its source (`Clang compat: <major> (flag|program
@@ -5050,7 +5157,8 @@ and `codegen`.
   evaluation, kiln development, information). `[kiln]` opens the
   description of an option clang does not have. It is a summary: this
   section's "Options" is the complete list, and hidden options
-  (`--driver-mode=`, `-fkiln-crash-for-testing=`) are not in it.
+  (`--driver-mode=`, `-fkiln-crash-for-testing=`,
+  `-fkiln-omit-completion-places-for-testing`) are not in it.
 - Every option `--help` names is accepted: a unit test expands each
   listed form (`[...]` with and without, `<...>` with a sample value),
   parses it with an input, and requires no argument error and no
@@ -5071,14 +5179,73 @@ docs/STABILITY.md; it is changed there and nowhere else (WP-927).
 - `MAJOR`, `MINOR`, `PATCH` are `__KILN_MAJOR__`, `__KILN_MINOR__`,
   `__KILN_PATCH__` ("Predefines") and `MAJOR` names the installed
   resource directory `lib/kiln/<major>` ("Installation layout");
-- `GIT_SHA` is the 12-digit commit the binary was built from, recorded
-  by `crates/kiln_driver/build.rs`: `$KILN_GIT_SHA` at build time when it
-  is 7-40 hex digits, else `git rev-parse --short=12 HEAD` when the
-  workspace is the root of a git work tree (a source archive unpacked
-  inside another repository does not take that repository's commit),
-  else none; a build without git or `.git` records nothing and succeeds.
-  `long_version()` is `<v> (<sha>)`. The identity text is "Identity"
+- `GIT_SHA` is the 12-digit commit the binary was built from, recorded by
+  `crates/kiln_driver/build.rs`: `$KILN_GIT_SHA` at build time when it is
+  7-40 hex digits, else `git rev-parse --short=12 HEAD` when the workspace
+  is the root of a git work tree (a source archive unpacked inside another
+  repository does not take that repository's commit), else none, which
+  `--version` and a crash report call `unknown`; a build without git or
+  `.git` succeeds. `$KILN_GIT_SHA` wins in each case. The commit is right
+  after each commit, checkout, reset, merge, rebase or other update of
+  `HEAD`, except the limits in "When the commit is read" below (WP-6076).
+  A build without such an update runs no script and compiles nothing,
+  except the runs named there. `long_version()` is
+  `<v> (<sha>)` or `<v> (unknown)`. The identity text is "Identity"
   (WP-920); `-dumpversion` prints the compatibility version, not `<v>`.
+
+### When the commit is read
+
+`git_commit` (`crates/kiln_driver/src/git_commit.rs`, WP-6076) finds the
+commit for the build script, and the files whose change makes cargo run
+the script again. Only paths that exist are named: cargo runs a script
+on every build while a named path is missing. `git rev-parse --git-path`
+gives the paths. A submodule has all of them for itself. A linked work
+tree has only its own `HEAD` (with `reftable`, one `tables.list`); the
+branch's file, `packed-refs` and the reflog are the repository's, shared
+by its work trees.
+
+| Case | Watched |
+|---|---|
+| always, except with `reftable` | `HEAD`: a checkout, a commit on a detached `HEAD` |
+| the branch has a file (`refs/heads/<branch>`) | the file; `git pack-refs` and `git gc` remove it, which runs the script once more |
+| the branch is only in `packed-refs` | `packed-refs`, and the branch's reflog (`logs/refs/heads/<branch>`), to which git appends each update from any work tree |
+| only in `packed-refs`, without a reflog, or no commit yet | `packed-refs` if there is one, and the nearest directory above the branch's file |
+| the `reftable` format | only `reftable/tables.list` of the work tree and of the repository; its `HEAD` file never changes |
+
+The reflog is the branch's and not `HEAD`'s, which does not record an
+update of the branch from another work tree. A directory is also shared: a
+new or changed branch in it runs the script although `HEAD` is the same,
+until the branch's next commit gives it a file. With `reftable` that is so
+for each update of any branch in any work tree. `git reflog expire`
+rewrites the reflog and costs one run. A commit made while kiln is being
+built is in the next build.
+
+`git` is asked about the repository the sources are in: `GIT_DIR`,
+`GIT_WORK_TREE` and `GIT_COMMON_DIR` do not count, which a hook of another
+repository has set. So a checkout of kiln whose git directory only these
+variables name has no commit of its own: such a build sets `KILN_GIT_SHA`.
+Not seen until something else runs the script: a source tree that
+becomes a git repository (or in which git starts to work) after the
+build, a linked work tree or a submodule whose `.git` file is taken away
+after the build, and a symbolic ref between `HEAD` and the branch that
+is pointed at another branch.
+
+Two more limits; WP-6177 is to remove them, and until then such a build
+sets `KILN_GIT_SHA`:
+
+- Names that are not UTF-8. While `HEAD` names a branch whose name is
+  not, only `HEAD` is watched (without `reftable`): no commit on the
+  branch is seen, also not after `git pack-refs`, and the old commit
+  stays. The script before WP-6076 watched `packed-refs` too and named
+  the right commit again after `git pack-refs`. A work tree has no
+  commit (`unknown`) when its own path is not UTF-8, as before, or, for
+  a linked one, when the path of its main repository is not; there the
+  script before WP-6076 found the commit.
+- `HEAD` kept as a symbolic link (git's `core.preferSymlinkRefs`): a
+  checkout of another branch is not seen, because the file the link
+  points to is what is looked at. A later commit on that branch is seen
+  only if the branch of the last build had a file then, and was not only
+  in `packed-refs`. It was so before WP-6076.
 
 ### Build identity
 
@@ -5158,7 +5325,10 @@ being changed (the limit below).
     `include-paths/` is reference data that kiln does not read.
 - A cargo feature that changes what a program means is named after the
   digest: `+odr-verify-mutation` (`kiln_sema::ODR_VERIFY_MUTATION`), which
-  drops records on purpose. The others are not named: `op-stats`, `split`,
+  drops records on purpose, and `+held-verify-mutation`
+  (`kiln_sema::HELD_VERIFY_MUTATION`), which leaves initializers in the tree
+  on purpose; with both, in the order `+held-verify-mutation+odr-verify-mutation`.
+  The others are not named: `op-stats`, `split`,
   `inst-work-counter` and `pp-profile` only count or time,
   `leaf-check` compares two answers and stops on a difference,
   `std-intern` keeps the same types in another table, and `dist` leaves

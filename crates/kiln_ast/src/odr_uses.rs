@@ -476,6 +476,58 @@ impl OdrUses {
         row.kinds.insert(kind);
     }
 
+    /// Forgets every record of `first`, a variable that sema made for a
+    /// computation of its own and retires
+    /// ([`crate::decl::DeclArena::retire_init`]): the query answers for it
+    /// as for a variable nothing names, and sema marks it no more. Its
+    /// marks in a default member initializer go at the end of that
+    /// ([`OdrUses::forget_dmi_marks`]). No declaration of a template
+    /// declares such a variable, so it has no declared-from edge.
+    pub fn forget(&mut self, first: DeclId) {
+        let Some(row) = self.rows.remove(&first) else { return };
+        self.forget_derived();
+        if row.pattern.is_some() {
+            self.patterns.retain(|p| p.entity != first);
+            self.pattern_seen.retain(|&(e, _)| e != first);
+            self.implicit_sites.retain(|&(e, _)| e != first);
+        }
+    }
+
+    /// The number of marks made in default member initializers
+    /// ([`OdrUses::note_dmi`]).
+    pub fn dmi_marks(&self) -> usize {
+        self.dmi.len()
+    }
+
+    /// Forgets the marks made in default member initializers from number
+    /// `from` ([`OdrUses::dmi_marks`]) on whose entity is `gone`: sema calls
+    /// it once at the end of an outermost default member initializer, for
+    /// the variables retired in it, which are locals of a statement
+    /// expression there. A search at each retirement would be quadratic in
+    /// the length of the initializer.
+    pub fn forget_dmi_marks(&mut self, from: usize, gone: impl Fn(DeclId) -> bool) {
+        crate::expr::note_search_steps((self.dmi.len() - from) as u64);
+        if self.dmi[from..].iter().any(|m| gone(m.entity)) {
+            let marks = self.dmi.split_off(from);
+            self.dmi.extend(marks.into_iter().filter(|m| !gone(m.entity)));
+            self.forget_derived();
+        }
+    }
+
+    /// The entities the records name, some more than once, in no fixed
+    /// order: those with a record, a mark in a default member initializer
+    /// or a declared-from edge, and the holders.
+    pub(crate) fn named(&self) -> impl Iterator<Item = DeclId> + '_ {
+        let holders = |r: &Row| {
+            [r.witness, r.pattern].into_iter().flatten().filter_map(|w: OdrWitness| w.holder)
+        };
+        self.rows
+            .iter()
+            .flat_map(move |(&d, r)| std::iter::once(d).chain(holders(r)))
+            .chain(self.dmi.iter().map(|m| m.entity))
+            .chain(self.decl_edges.iter().flat_map(|&(i, p)| [i, p]))
+    }
+
     /// Records that the body of `unit` (a pattern function, as the
     /// first declaration at the end of its `instantiated_from` chain) was
     /// instantiated: its pattern witnesses are held (D3).
@@ -1141,6 +1193,47 @@ mod tests {
         assert!(back.decl_edge_seen.contains(&(id(11), id(10))));
         assert!(!back.local_links.contains_key(&id(11)));
         assert!(back.is_implicit_site(id(3), at(11)));
+    }
+
+    /// A forgotten entity is in no record; the others keep theirs.
+    #[test]
+    fn a_forgotten_entity_has_no_record() {
+        let (gone, kept) = (DeclId::new(1), DeclId::new(2));
+        let (unit, at) = (Some(DeclId::new(3)), Loc::from_raw(10));
+        let mut r = OdrUses::default();
+        r.enable();
+        for d in [gone, kept] {
+            r.note(d, at, None, None, OdrUseKind::Named);
+            r.note(d, at, None, unit, OdrUseKind::Pattern);
+            r.note_implicit_site(d, at);
+        }
+        r.forget(gone);
+        assert_eq!(r.named().collect::<Vec<_>>(), [kept]);
+        assert_eq!(r.patterns.iter().map(|p| p.entity).collect::<Vec<_>>(), [kept]);
+        assert_eq!(r.pattern_seen, FxHashSet::from_iter([(kept, unit)]));
+        assert_eq!(r.implicit_sites, FxHashSet::from_iter([(kept, at)]));
+        // One without a record.
+        r.forget(gone);
+        assert_eq!(r.len(), 1);
+    }
+
+    /// Of the marks made in default member initializers, only those from
+    /// the given one on are searched, and only those of a retired entity go.
+    #[test]
+    fn a_forgotten_entity_has_no_mark_in_an_open_member_initializer() {
+        let (gone, kept, field) = (DeclId::new(1), DeclId::new(2), DeclId::new(3));
+        let at = Loc::from_raw(10);
+        let mut r = OdrUses::default();
+        r.enable();
+        r.note_dmi(field, kept, at, OdrUseKind::Named);
+        let open = r.dmi_marks();
+        for d in [gone, kept, gone] {
+            r.note_dmi(field, d, at, OdrUseKind::Named);
+        }
+        r.forget_dmi_marks(r.dmi_marks(), |d| d == gone);
+        assert_eq!(r.dmi_marks(), 4);
+        r.forget_dmi_marks(open, |d| d == gone);
+        assert_eq!(r.dmi.iter().map(|m| m.entity).collect::<Vec<_>>(), [kept, kept]);
     }
 
     /// The reasons of `Unknown` are a stable, closed list (spec/ast.md

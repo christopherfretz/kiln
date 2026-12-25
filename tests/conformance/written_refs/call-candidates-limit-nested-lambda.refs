@@ -1,0 +1,9 @@
+13:17-13:18  template  'K' -> K@10:27 in=(anonymous)@13:25 routes=ord(::->K@10:27)
+16:26-16:31  expr  'touch' -> touch@11:5 in=x@16:15 how=both adl-ns=:: adl-cls=(anonymous)@14:52 adl-bring=::<-(anonymous)@14:52 routes=ord(::->touch@11:5),adl-ns(::->touch@11:5) cand=ord(touch@11:5)+adl(touch@11:5)+incomplete:unsearched
+16:32-16:36  nns  'acme' -> acme@12:11 in=x@16:15 routes=ord(::->acme@12:11)
+16:38-16:40  template  'LL' -> acme::LL@14:26 q=16:32 in=x@16:15 routes=qual(acme@12:11->acme::LL@14:26)
+16:47-16:48  operator  '(' -> (lambda)::operator()@14:40 close=16:48 in=x@16:15 how=member routes=none search=operator():member+conversions
+17:36-17:41  expr  'probe' -> probe@9:30 in=p@17:29 routes=ord(::->probe@9:30)
+17:50-17:51  expr  'p' -> p@17:29 in=main@17:5
+token-less  16:19  builtin-conversion -> (builtin) in=x@16:15 how=builtin
+token-less  17:50  builtin-conversion -> (builtin) in=main@17:5 how=builtin

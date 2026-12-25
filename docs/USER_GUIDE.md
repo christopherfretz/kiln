@@ -747,6 +747,13 @@ of GCC's that kiln does not know is an `unknown argument` error, as it is with
 every other program (spec/driver.md, "Options of a GCC driver's command", has
 both lists).
 
+`KILN_GIT_SHA` is the
+commit that `--version` and a crash report name (7 to 40 hex digits). Without
+it the build takes the commit of the checkout it is in, and a build from a
+source archive says `unknown`. A checkout whose git directory is named only by
+`GIT_DIR`, `GIT_WORK_TREE` or `GIT_COMMON_DIR` needs `KILN_GIT_SHA`: the build
+ignores those variables.
+
 Experimental: `cargo xtask kiln-hod build --profile release` builds a
 `kiln`/`kiln++` with the hod back end linked in (the `kiln_hod/`
 workspace; it fetches hod from GitHub at a pinned revision). With
