@@ -29827,9 +29827,21 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
     a type trait that asks for the kind of a type (`__is_class`, `__is_same`:
     the list is `trait_names_only`), do not count either: what depends on
     them uses the class itself. Every other trait (`__is_convertible`,
-    `__is_polymorphic`) does (`mark_by_definition_trait`), and reaches the
-    constants of the functions of the class, its bases and its members too:
-    it does not say which it chooses (`mark_by_trait_overload`). What was visited
+    `__is_polymorphic`) does (`mark_by_definition_trait`), and follows the
+    functions that it can choose in the class, its bases and its members, and
+    the types of their parameters and results: it does not say which it
+    chooses (`mark_by_trait_overload`, `mark_by_trait_choice`). Those are the
+    constructors, the destructor, the conversion functions and the
+    assignment operators, `operator()` for a trait that calls, and every
+    function for a trait not listed (`trait_choice`). The
+    *noexcept-specifiers* of their specializations count for a trait that asks
+    for them; they are no part of the choice. What else the choice takes, a
+    deduction or a constraint, the trait's own evaluation computes, or
+    finds: **a kept answer keeps its record**, and whoever uses it again
+    depends on what its making computed (`Kept`). That holds for the
+    signature and the *explicit-specifier* of a function template's
+    specialization, a failed one too (`mark_by_kept_formation`). One that a precompiled
+    header made has no record and counts as made at the header's end. What was visited
     for one constant is not visited again for one evaluated before it, so
     the whole walk has one budget.
     A variable's initializer is not recorded: what uses it names the

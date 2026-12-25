@@ -98,3 +98,48 @@ fn trait_of_a_hierarchy() {
         assert!(steps <= 400 * 20, "{steps} steps");
     }
 }
+
+/// A trait can convert an argument to the parameter of a constructor, whose
+/// class has such a constructor: 400 of them, each once.
+#[test]
+fn trait_of_parameters() {
+    if kiln_ast::expr::walk_steps().is_none() {
+        return;
+    }
+    for opts in [opts19(), ParseOptions::default()] {
+        let src = "template <int N> struct S { S(S<N - 1>, int) noexcept(N > 0); };\n\
+                   template <> struct S<0> {};\n\
+                   template <int N> constexpr bool v = __is_nothrow_constructible(S<N>, S<N - 1>, int) && v<N - 1>;\n\
+                   template <> constexpr bool v<0> = true;\n\
+                   template <class T> struct X { static int m; };\n\
+                   template <class T> int X<T>::m = v<400>;\n\
+                   int r() { return X<int>::m; }\n";
+        let (steps, p) = added(src, &opts);
+        assert!(!p.dump.contains("static-init-late"), "the walk gave up");
+        eprintln!("400 parameters (clang {}): {steps}", opts.clang_compat);
+        assert!(steps <= 400 * 40, "{steps} steps");
+    }
+}
+
+/// 200 variables that use one kept specialization of a constructor template,
+/// whose signature depends on a chain of 200 classes: the chain is read once
+/// for each variable.
+#[test]
+fn kept_formation() {
+    if kiln_ast::expr::walk_steps().is_none() {
+        return;
+    }
+    for opts in [opts19(), ParseOptions::default()] {
+        let src = format!(
+            "{CHAIN}struct E {{ template <class U> E(U, char (*)[S<200 + 0 * sizeof(U)>::v] = 0) {{}} }};\n\
+             template <int N> struct Y {{ static int m; }};\n\
+             template <int N> int Y<N>::m = __is_constructible(E, int) && N;\n\
+             template <int N> int sum() {{\n  if constexpr (N == 0) return 0;\n  \
+             else return Y<N>::m + sum<N - 1>();\n}}\nint r() {{ return sum<200>(); }}\n"
+        );
+        let (steps, p) = added(&src, &opts);
+        assert!(!p.dump.contains("static-init-late"), "a walk gave up");
+        eprintln!("a kept specialization 200 times (clang {}): {steps}", opts.clang_compat);
+        assert!(steps <= 200 * 200 * 8, "{steps} steps");
+    }
+}
