@@ -245,7 +245,9 @@ fn an_importer_retains_the_members_the_interface_instantiated() {
                     let defined = object
                         .get(&format!("_ZNW1m1{class}IiE1{member}E"))
                         .is_some_and(|&k| k != 'U');
-                    let expected = member == "h" && (class == "U" || named);
+                    // What the interface uses is defined, whether the type is
+                    // written or comes from the initializer (WP-6511).
+                    let expected = class == "U" || named && member == "h";
                     assert_eq!(
                         (defined, retained),
                         (expected, expected),
