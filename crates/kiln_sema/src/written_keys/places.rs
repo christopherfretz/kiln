@@ -7,7 +7,9 @@
 use kiln_ast::DeclId;
 use kiln_ast::decl::DeclKind;
 use kiln_ast::decl_order::tu_cmp;
-use kiln_ast::written_refs::{SubstDelegation, TemplateIdRecognitionBasis, WrittenRefs};
+use kiln_ast::written_refs::{
+    SubstDelegation, TemplateDeclKind, TemplateIdRecognitionBasis, WrittenRefs,
+};
 use kiln_source::{Loc, Span};
 
 use super::KeyScope;
@@ -59,6 +61,17 @@ impl Sema<'_, '_> {
         let refs = &self.ast.written_refs;
         let of = |t: DeclId| self.ast.first(WrittenRefs::subst_written_decl(&self.ast, t));
         let want = of(d.template);
+        let is_function = self.ast.decls.get(want).kind() == DeclKind::FunctionTemplate;
+        // Function templates stand for no other kind of template, whichever
+        // of them the arguments choose (`std::declval<T>()`).
+        let is_open = |basis| match basis {
+            TemplateIdRecognitionBasis::AssumedTemplate { .. } => false,
+            TemplateIdRecognitionBasis::LookupFoundTemplate { kind, .. }
+            | TemplateIdRecognitionBasis::ClassMemberTemplate { kind, .. } => {
+                is_function || kind != TemplateDeclKind::Function
+            }
+            _ => true,
+        };
         let mut out = Vec::new();
         for (w, _, _) in self.region_names(s, |_, _| true) {
             let r = refs.get(w);
@@ -68,9 +81,9 @@ impl Sema<'_, '_> {
                 }
                 Some(e) if of(e) == want => out.push(r.range),
                 Some(_) => {}
-                None if refs.template_id_recognition_at(r.range.lo).is_some_and(|t| {
-                    !matches!(t.basis, TemplateIdRecognitionBasis::AssumedTemplate { .. })
-                }) =>
+                None if refs
+                    .template_id_recognition_at(r.range.lo)
+                    .is_some_and(|t| is_open(t.basis)) =>
                 {
                     return None;
                 }

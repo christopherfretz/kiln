@@ -25,6 +25,7 @@ template <class T> using F = typename T::x;
 template <class T, int> using F2 = typename T::x;
 template <class T> concept Any = true;
 int any(...);
+template <class T> T &&dv(); template <int> int dv();
 #define SZ(a) sizeof(a)
 #define ID(...) __VA_ARGS__
 #define TWO(a, b) sizeof(a) + sizeof(b)
@@ -236,6 +237,12 @@ constexpr int z$ = sizeof(O$<F>::c$(B{{}}, 1));"
     // In front of the failure, which is written.
     out.push((
         ttp("class S", "S, ", "sizeof(Inj<T>) + sizeof(F<T>)", "(R{}, B{}, 1)"),
+        "deduce:c$(",
+        vec![],
+    ));
+    // Function templates stand for no alias template: the place is known.
+    out.push((
+        ttp("class S", "S, ", "sizeof(dv<T>()) + sizeof(Inj<T>) + sizeof(F<T>)", "(R{}, B{}, 1)"),
         "deduce:c$(",
         vec![],
     ));

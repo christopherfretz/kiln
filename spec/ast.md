@@ -25500,6 +25500,8 @@ for certain to stand in front of the failure or outside the operand.
   template template parameter in it, or a template-id whose template is found
   only with the arguments (`typename Q::template M<T>`), it has none, and
   every text with a parameter counts, also text in front of the failure.
+  A function template's name (`std::declval<T>()`) stands for no key of
+  another kind of template.
 - *The later elements of a failed pack expansion* have their own place. It
   says nothing of the text beside the expansion, in the pattern of the element
   that failed or in the rest of the template argument list, which is looked at
