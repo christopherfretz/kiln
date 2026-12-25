@@ -781,12 +781,12 @@ fn an_argument_beside_a_renamed_one_keeps_its_sugar() {
         opts.written_ref_keys = true;
         let mut first = Vec::new();
         let report = run_front_end("kiln++", &args.map(str::to_owned), opts, |fe| {
-            let (ast, refs) = (&*fe.ast, &fe.ast.written_refs);
+            let refs = &fe.ast.written_refs;
             for (id, _) in refs.subst_keys().filter(|(_, k)| k.kind == SubstKind::Alias) {
                 let Some(s) = refs.subst_spelling(id) else { continue };
-                if let [a, _] = *ast.types.args(s.args) {
+                if let [a, _] = *fe.ast.types.args(s.args) {
                     let mut name = String::new();
-                    kiln_ast::types::write_template_arg(&ast.types, ast, a, &mut name);
+                    kiln_ast::types::write_template_arg(&fe.ast.types, fe.ast, a, &mut name);
                     first.push((name, refs.subst_diverged(id)));
                 }
             }
