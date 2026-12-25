@@ -275,6 +275,9 @@ impl Sema<'_, '_> {
         if !loc.is_valid() {
             return TokenLessSpec::Skip;
         }
+        if let Some((_, spec)) = self.omitted_init_rows() {
+            return spec.map_or(TokenLessSpec::Pattern, TokenLessSpec::Spec);
+        }
         if !allow_implicit_special && self.in_implicit_special_def() {
             return TokenLessSpec::Skip;
         }
@@ -300,6 +303,29 @@ impl Sema<'_, '_> {
         TokenLessSpec::Spec(spec)
     }
 
+    /// The holder and the specialization of the rows of the initializer that
+    /// [`Self::build_omitted_init`] builds now: those of its array
+    /// new-expression, not of the use it is built for (WP-6073).
+    fn omitted_init_rows(&self) -> Option<(DeclId, Option<DeclId>)> {
+        self.init_build.rows_of.filter(|_| self.unmarked())
+    }
+
+    /// The holder and the specialization of a row in the default argument or
+    /// default member initializer of `d`.
+    pub(crate) fn token_less_holder_of(&self, d: DeclId) -> (DeclId, Option<DeclId>) {
+        let ctx = self.ast.decls.get(d).ctx();
+        let spec = match ctx {
+            Some(f)
+                if self.kind_of(d) == DeclKind::ParmVar && self.ast.decls.function(f).is_some() =>
+            {
+                f
+            }
+            _ => d,
+        };
+        let holder = self.token_less_pattern_holder(spec, spec);
+        if holder == spec { (d, None) } else { (holder, Some(spec)) }
+    }
+
     /// Interns an `AdlSet` (with bringers, WP-3885) over `args` at `loc`.
     fn token_less_adl_set(&mut self, args: &[ExprId], loc: Loc) -> AdlSetId {
         let a = self.adl_associated_set_with_bringers(args, loc);
@@ -318,6 +344,9 @@ impl Sema<'_, '_> {
     /// specialization. A defaulted comparison's rows are built by
     /// [`Self::make_token_less_defaulted_cmp`].
     fn token_less_holder(&self, cause: TokenLessCause, spec: Option<DeclId>) -> DeclId {
+        if let Some((holder, _)) = self.omitted_init_rows() {
+            return holder;
+        }
         let h = match cause {
             TokenLessCause::Decl(d) => d,
             TokenLessCause::Expr(_) | TokenLessCause::Stmt(_) | TokenLessCause::None => {

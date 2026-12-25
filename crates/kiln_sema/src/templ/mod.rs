@@ -841,6 +841,9 @@ pub(crate) struct InitBuild {
     /// built without marking what it uses ([`Sema::without_marks`]): the
     /// instantiation depth it is built at.
     pub(crate) unmarked_at: Option<usize>,
+    /// While that is done for a use ([`Sema::build_omitted_init`]): the
+    /// holder and the specialization of its token-less written references.
+    pub(crate) rows_of: Option<(DeclId, Option<DeclId>)>,
 }
 
 /// The instantiation engine's state (spec/sema-templates.md §11.2).

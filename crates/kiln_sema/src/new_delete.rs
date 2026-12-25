@@ -13,6 +13,7 @@ use kiln_ast::expr::{
 };
 use kiln_ast::names::{DeclName, OverloadedOperator};
 use kiln_ast::types::{ExcSpec, FuncInfo, Nns, Quals, TagKeyword};
+use kiln_ast::written_refs::TokenLessCause;
 use kiln_ast::{DeclHead, DeclId, ExprId, QualType};
 use kiln_diag::DiagId;
 use kiln_source::Loc;
@@ -2921,8 +2922,9 @@ impl Sema<'_, '_> {
                     kids.extend(self.ast.lists.iter::<ExprId>(l));
                 }
                 if !full {
-                    let filler =
-                        list.filler.or_else(|| self.build_omitted_init(list.init, owner?, marks));
+                    let filler = list
+                        .filler
+                        .or_else(|| self.build_omitted_init(x, list.init, owner?, marks));
                     stack.extend(filler.map(|f| (f, true, owner)));
                 }
             } else {
@@ -2932,11 +2934,13 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// Builds the initializer of the elements that `list`, in the default
-    /// argument or default member initializer of `owner`, leaves out at a
-    /// use, and gives it to the list. Its own uses are not marked yet.
+    /// Builds the initializer of the elements that `list`, of the array
+    /// new-expression `new` in the default argument or default member
+    /// initializer of `owner`, leaves out at a use, and gives it to the
+    /// list. Its own uses are not marked yet.
     fn build_omitted_init(
         &mut self,
+        new: ExprId,
         list: ExprId,
         owner: DeclId,
         marks: OmittedMarks,
@@ -2954,6 +2958,12 @@ impl Sema<'_, '_> {
             return None;
         }
         let ctx = self.ast.decls.get(owner).ctx().unwrap_or(self.ast.tu);
+        let refs = &self.ast.written_refs;
+        let first_row = refs.token_less_mark();
+        let rows_of = refs
+            .token_less_ids_for_cause(TokenLessCause::Expr(new))
+            .find_map(|(_, r)| Some((r.holder?, r.spec)))
+            .unwrap_or_else(|| self.token_less_holder_of(owner));
         let filler = self.in_inst_context(ctx, |s| {
             // A template may never be instantiated: no error for it here.
             if matches!(marks, OmittedMarks::Constants)
@@ -2961,13 +2971,16 @@ impl Sema<'_, '_> {
             {
                 return None;
             }
+            s.init_build.rows_of = Some(rows_of);
             let filler = s.with_omitted_init(crate::init::OmittedInit::Trailing(at), |s| {
                 s.without_marks(|s| {
                     if paren { s.paren_value_init(elem, at) } else { s.filler(elem, at) }
                 })
             });
+            s.init_build.rows_of = None;
             (!s.is_err_expr(filler)).then_some(filler)
         })?;
+        self.ast.written_refs.pin_token_less_since(first_row, rows_of.0);
         self.ast.exprs.set_array_list_filler(list, filler);
         Some(filler)
     }

@@ -404,8 +404,8 @@ impl<T: AtRest> AtRest for RefCell<T> {
 
 impl AtRest for crate::templ::InitBuild {
     fn at_rest(&self) -> bool {
-        let Self { substituted, in_stmt_expr, unmarked_at } = self;
-        substituted.is_none() && !in_stmt_expr && unmarked_at.is_none()
+        let Self { substituted, in_stmt_expr, unmarked_at, rows_of } = self;
+        substituted.is_none() && !in_stmt_expr && unmarked_at.is_none() && rows_of.is_none()
     }
 }
 
