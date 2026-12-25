@@ -19,7 +19,7 @@ Set `KILN_BUILD` to a directory on a fast disk outside every checkout; everythin
 | `mutants.sh NAMES COMMAND...` | all mutants from one build, through an environment switch | after the head, if asked for |
 | `corpus-noanswer.py ROOT < rows` | which files of a corpus comparison compared nothing | with every corpus comparison |
 | `test-cmp.py A.log B.log` | the tests of two `cargo test` logs, by name and result | if you run tests in parallel yourself |
-| `layer.sh new, move, size` | the merge commits of a landing stack and their size for the reviewer | landing |
+| `layer.sh new, move, size, order` | the merge commits of a landing stack (first parent = the package's reviewed head, second = the layer below), their size for the reviewer, and a check of the parents' order | landing |
 | `pr-body.sh NUMBER COPY NEW` | replaces a PR's text only if nobody changed it since your copy | PR text |
 
 `XTASK` must be built in the worktree that it checks: its root is compiled in. A copied compiler must be named `kiln++`, and it reads
