@@ -488,9 +488,7 @@ fn libstdcxx_enum_completeness_and_comparison_keys_stay_certified() {
                     // answer about copying depends on that type (WP-6366).
                     let cert = match (key, which) {
                         ("alias:L8" | "alias:L9", "E9") => " unaccounted=0 cert=0",
-                        ("alias:S4" | "base-clause:std::optional", "E9") => {
-                            " unaccounted=1 cert=0"
-                        }
+                        ("alias:S4" | "base-clause:std::optional", "E9") => " unaccounted=1 cert=0",
                         _ => " unaccounted=0 cert=1",
                     };
                     cases.push((key, which, cert));
