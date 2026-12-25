@@ -20410,6 +20410,37 @@ with one header, which the header check rejects (WP-6011). A closure that
 belongs to the pattern, as one in a parameter's type can, has a new ordinal
 in every attempt (WP-5677). The map is derived from the closures' owners, so
 nothing of it is carried in a snapshot or an image.
+Three rules go with this renaming (WP-6333):
+- **A renamed key certifies nothing.** A key is `diverged` as soon as a
+  substitution closes under it that got its name by the renaming, that is, one
+  whose own arguments name a closure of a repeat. It does not matter which run
+  the key records, in which order they ran, or whether they found the same. So
+  a name whose key carries a certificate belongs to one identity. The program
+  can tell the attempts apart, which no comparison of what the runs recorded
+  shows: with `L1` and `L2` made from one lambda-expression by the first attempt
+  and a repeat, `Pair<L2, L1>` gets the name of `Pair<L1, L1>`, a specialization
+  with other bases, members and partial specializations, and the base of
+  `template <class X> struct Q : Sel<__is_same(X, L2)> {}` is `Sel<false>` in
+  `Q<L1>` and `Sel<true>` in `Q<L2>`. This takes back what WP-5613 certified for
+  equal repeats: their key is still one key, and is now `diverged` too. The key
+  of the repeated deduction itself is not renamed when its arguments name no
+  such closure; it is compared as in §18.14.12 and stays certified when the
+  attempts agree.
+- **One declaration per name.** The first attempt need not have made what a
+  repeat names: it can have left a class incomplete, or never have named the
+  specialization. So the declaration that stands for the others with its name
+  is the first one made: of the specializations with one template and one
+  argument list after the renaming, and of the members at one place of the
+  classes with one name. Without this two keys have one header.
+- **The spelling follows the name.** The recorded spelling (§18.14.13) of a key
+  that a repeat commits holds the first attempt's arguments.
+Two limits. A key over a class template that has an explicit specialization
+for a repeat's closure (`template <> struct Tr<L2>`) is uncertified for another
+reason, also where no repeat shares it: the explicit specialization is an
+unaccounted miss. And closures that meet only while a key's substitution runs,
+in no argument of the key, do not rename it: its name belongs to one
+substitution. A renamed key it delegates to is `diverged` and so leaves it
+without a certificate.
 Keys generally use concrete arguments. Default and alias substitutions
 can also record a completed definition-time run with dependent
 arguments; a later concrete substitution records its own key. The rules
@@ -23712,10 +23743,12 @@ The candidates a call's lookups found (§18.13.11) are not compared: a
 repeat at a later point can find a function the first run did not, and a
 successful call's row says so without a change of any other field. A
 committed row then takes the candidates of the repeat's row of the same
-entry and associated set, in a `Skip` scope too, so the key's rows name
-every candidate some run of the key had. This is the one change a repeat
-makes to a committed row. A repeat whose associated set differs is
-compared as before.
+entry and associated set, in a `Skip` scope too, so the rows of a key that
+is not `diverged` name every candidate some run of the key had. This is the
+one change a repeat makes to a committed row. A repeat whose associated set
+differs is compared as before, and its candidates are not added. Two runs
+over the closures of two attempts can differ so; their key is `diverged`
+(§18.14.1, WP-6333).
 
 When a replayed written-lookup memo carries a miss covered by the committed
 `Failed` `Alias` key matching the exact `(template, canonical args)`
@@ -23783,8 +23816,13 @@ written argument it checked. A pass at the identity its own attempt
 ended at is left to that attempt's repeat comparison. The attempts of a
 template whose signature holds a closure follow the same rule: one that
 differs from the first (a class completed in between) marks the shared key
-of §18.14.1 `diverged` (WP-5613). An equal repeat can mark it too, when a row
-or the root names a specialization over the repeat's own closure (WP-6011). With every
+of §18.14.1 `diverged` (WP-5613). `diverged` also stands for a key that a
+substitution shares only because its closure was renamed, whether or not the
+two agree (§18.14.1, WP-6333): the repeat's keys over its own closures are
+always marked. The key of the attempt itself, whose arguments name no closure
+of a repeat, is compared, and an equal repeat leaves it certified; it can
+still mark it when a row or the root names a specialization over the repeat's
+own closure (WP-6011). With every
 argument explicit under `-fclang-compat` 22 and later, the
 explicit-argument pass shares its identity with the associated
 constraint check that follows, so only that check records it. A
@@ -25168,7 +25206,7 @@ that has one, `WrittenRefs::subst_spelling(id)`):
 
 | field | holds |
 |---|---|
-| `args` | the converted arguments the key's first completed run converted, sugared: one per template parameter, a trailing pack one `Pack`; `canonical_args(args)` is the key's `args` |
+| `args` | the converted arguments the key's first completed run converted, sugared: one per template parameter, a trailing pack one `Pack`; `canonical_args(args)` is the key's `args`. An argument that names a closure of a repeated attempt is the first attempt's, canonical (§18.14.1, WP-6333) |
 | `written` | how many leading positions of `args` came from the template-id's own arguments |
 | `rest` | `SpellingRest`: where the other positions came from: `Default` (the parameters' default template arguments, formed during the conversion, [temp.arg.general]/9), `Deduced` (a deduction's, explicitly specified ones included), `Specialization` (a specialization's arguments) |
 | `formed` | the template-id was formed by the compiler (an enclosing pattern's substitution, an implicit use) rather than written: its arguments are the substituted forms of the arguments the enclosing pattern wrote |

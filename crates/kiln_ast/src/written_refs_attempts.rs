@@ -13,8 +13,16 @@
 //! committed identity.
 //!
 //! The map holds no state of its own: it is a function of the closures'
-//! owners, so nothing of it is carried in a snapshot or a declaration
-//! image, and the first use after a restore reads the restored closures.
+//! owners and of the specializations made so far, so nothing of it is
+//! carried in a snapshot or a declaration image, and the first use after a
+//! restore reads the restored closures.
+//!
+//! Two attempts are not the same to the program that can name both: it can
+//! write `Pair<L2, L1>` for the closures `L1` and `L2` they made from one
+//! lambda-expression, which gets the name of `Pair<L1, L1>`, or compare a
+//! type with `L2`. So a name taken from another attempt gives one key where
+//! two would have one header, and certifies nothing: the key is `diverged`
+//! (WP-6333).
 
 use kiln_source::Loc;
 use kiln_source::fx::FxHashMap;
@@ -53,6 +61,15 @@ pub(super) struct AttemptClosures {
     /// far, and their count.
     parameters: FxHashMap<DeclId, DeclId>,
     templates: u32,
+    /// The closures of repeats that stand for each first closure.
+    repeats: FxHashMap<DeclId, Vec<DeclId>>,
+    /// The specializations made under each name: the template and the
+    /// arguments, both of the first attempt.
+    specs: FxHashMap<(DeclId, ArgListId), Vec<DeclId>>,
+    /// The last specialization of each template that `specs` has.
+    specs_read: FxHashMap<DeclId, DeclId>,
+    /// What each specialization and class member asked for stands for.
+    named: FxHashMap<DeclId, DeclId>,
 }
 
 impl AttemptClosures {
@@ -70,6 +87,13 @@ impl AttemptClosures {
         }
         self.parameters.clear();
         self.templates = 0;
+        self.repeats.clear();
+        for (&repeat, &first) in &self.decls {
+            self.repeats.entry(first).or_default().push(repeat);
+        }
+        self.specs.clear();
+        self.specs_read.clear();
+        self.named.clear();
     }
 
     /// The identity `(kind, template, args, extra)` with the first
@@ -150,6 +174,7 @@ impl Ast {
             }
             std::collections::hash_map::Entry::Occupied(e) => {
                 let _ = attempts.decls.insert(closure, *e.get());
+                attempts.repeats.entry(*e.get()).or_default().push(closure);
             }
         }
     }
@@ -278,22 +303,7 @@ impl Ast {
         if depth > MAX_DEPTH {
             return d;
         }
-        let n = self.decls.get(d);
-        let (kind, ctx) = (n.kind(), n.ctx());
-        if let Some((_, info)) = self.spec_info(d) {
-            // The template differs for a call operator, the arguments for a
-            // template of the program.
-            let (template, args) = (self.first(info.template), info.args);
-            let args = self.types.canonical_args(args);
-            let t = self.first_attempt_decl(template, depth + 1);
-            let a = self.first_attempt_args(args, depth + 1);
-            if (t, a) != (template, args)
-                && let Some(x) = self.templates.find_spec(t, a)
-            {
-                return x;
-            }
-            return d;
-        }
+        let kind = self.decls.get(d).kind();
         if matches!(
             kind,
             DeclKind::TemplateTypeParm
@@ -313,33 +323,136 @@ impl Ast {
             let at = params(t).and_then(|mut ps| ps.position(|p| p == d));
             return at.and_then(|i| params(first)?.nth(i)).unwrap_or(d);
         }
-        let Some(ctx) = ctx else { return d };
+        if let Some(&x) = self.written_refs.subst.attempts.named.get(&d) {
+            return x;
+        }
+        // The first one made, also when the first attempt made none
+        // (WP-6333). A later one never comes before it, so the answer does
+        // not change.
+        let first = self
+            .named_alike(d, depth)
+            .into_iter()
+            .fold(d, |x, y| if y.index() < x.index() { y } else { x });
+        let _ = self.written_refs.subst.attempts.named.insert(d, first);
+        first
+    }
+
+    /// The declarations made so far that have one name when the closures of
+    /// repeated attempts have the first attempt's, `d` with them: for a
+    /// closure, a specialization or a member of a class.
+    fn named_alike(&mut self, d: DeclId, depth: u32) -> Vec<DeclId> {
+        if depth > MAX_DEPTH {
+            return vec![d];
+        }
+        if let Some((_, info)) = self.spec_info(d) {
+            // The template differs for a call operator, the arguments for a
+            // template of the program.
+            let (template, args) = (self.first(info.template), info.args);
+            let args = self.types.canonical_args(args);
+            let t = self.first_attempt_decl(template, depth + 1);
+            let a = self.first_attempt_args(args, depth + 1);
+            for x in self.named_alike(template, depth + 1) {
+                self.read_specs(t, x, depth);
+            }
+            let made = self.written_refs.subst.attempts.specs.get(&(t, a));
+            return made.cloned().unwrap_or_else(|| vec![d]);
+        }
+        let attempts = &self.written_refs.subst.attempts;
+        let closure = attempts.decls.get(&d).copied().unwrap_or(d);
+        if let Some(repeats) = attempts.repeats.get(&closure) {
+            return std::iter::once(closure).chain(repeats.iter().copied()).collect();
+        }
+        let n = self.decls.get(d);
+        let (kind, name) = (n.kind(), n.name());
+        let Some(ctx) = n.ctx() else { return vec![d] };
         if !matches!(
             self.decls.get(ctx).kind(),
             DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization
         ) {
-            return d;
+            return vec![d];
         }
         let ctx = self.first(ctx);
-        let first = self.first_attempt_decl(ctx, depth + 1);
-        if first == ctx {
-            return d;
+        let classes = self.named_alike(ctx, depth + 1);
+        if classes.len() < 2 {
+            return vec![d];
         }
-        // A class specialization can make its members in another order than
-        // the first one. No test does.
-        if let Some(pattern) = self.instantiated_from(d)
-            && let Some(x) = self.templates.find_member(first, self.first(pattern))
-        {
-            return x;
-        }
-        // The call operator (its template in a generic lambda) is made first
-        // of its kind. The static invoker and an implicit assignment operator
-        // can be of the same kind, but are made after it.
+        // From the same pattern, or else the one at the same place among
+        // those of its kind and name: classes with one name can come from
+        // different partial specializations.
+        let pattern = self.instantiated_from(d).map(|p| self.first(p));
         let same = |s: &Self, c: DeclId| -> Vec<DeclId> {
-            s.members(c).filter(|&m| s.decls.get(m).kind() == kind).collect()
+            let alike = |m: DeclId| {
+                let n = s.decls.get(m);
+                n.kind() == kind && n.name() == name
+            };
+            s.members(c).filter(|&m| alike(m)).collect()
         };
         let at = same(self, ctx).iter().position(|&m| m == d);
-        at.and_then(|i| same(self, first).get(i).copied()).unwrap_or(d)
+        let mut all = vec![d];
+        for c in classes.into_iter().filter(|&c| c != ctx) {
+            all.extend(
+                pattern
+                    .and_then(|p| self.templates.find_member(c, p))
+                    .or_else(|| same(self, c).get(at?).copied()),
+            );
+        }
+        all
+    }
+
+    /// Enters the specializations of `template` made since the last call
+    /// under their names, whose template is `first`.
+    fn read_specs(&mut self, first: DeclId, template: DeclId, depth: u32) {
+        let read = self.written_refs.subst.attempts.specs_read.get(&template).copied();
+        let mut new: Vec<DeclId> = self
+            .templates
+            .specs_of(template)
+            .iter()
+            .rev()
+            .copied()
+            .take_while(|&s| read.is_none_or(|r| s.index() > r.index()))
+            .collect();
+        if let Some(&last) = new.first() {
+            let _ = self.written_refs.subst.attempts.specs_read.insert(template, last);
+        }
+        new.reverse();
+        for s in new {
+            let Some((_, info)) = self.spec_info(s) else { continue };
+            let own = self.types.canonical_args(info.args);
+            // A specialization its arguments name is older, so it is in
+            // the map already.
+            let a = self.first_attempt_args(own, depth + 1);
+            self.written_refs.subst.attempts.specs.entry((first, a)).or_default().push(s);
+        }
+    }
+
+    /// The spelling `args` of an identity that a repeat opened, under the
+    /// name of the first attempt's: an argument that names a closure of the
+    /// repeat is the first attempt's canonical one, any other keeps its
+    /// sugar (§18.14.13, WP-6333).
+    pub fn first_attempt_spelling(&mut self, args: ArgListId) -> ArgListId {
+        if !self.written_refs.subst.attempts.any() {
+            return args;
+        }
+        let canonical = self.types.canonical_args(args);
+        if self.first_attempt_args(canonical, 0) == canonical {
+            return args;
+        }
+        let new: Vec<TemplateArg> = self
+            .types
+            .args(args)
+            .to_vec()
+            .into_iter()
+            .map(|a| match a.view() {
+                ArgView::Type(q) => {
+                    let c = self.types.canonical(q);
+                    let x = self.first_attempt_type(c, 0);
+                    if x == c { a } else { TemplateArg::ty(x) }
+                }
+                ArgView::Pack(l) => TemplateArg::pack(self.first_attempt_spelling(l)),
+                _ => a,
+            })
+            .collect();
+        self.types.arg_list(&new)
     }
 
     fn first_attempt_args(&mut self, args: ArgListId, depth: u32) -> ArgListId {

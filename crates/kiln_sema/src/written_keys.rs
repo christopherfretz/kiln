@@ -1167,6 +1167,10 @@ pub(crate) struct KeyScope {
     /// The scope closes under the identity of an equal earlier attempt
     /// ([`Sema::settle_attempt_scope`]).
     repeats_attempt: bool,
+    /// The identity named a closure of a repeated attempt and got the first
+    /// attempt's instead: the key with that name is `diverged`
+    /// ([`Sema::mark_renamed_key`]).
+    renamed: bool,
     /// The error count at the open: an error diagnosed inside the scope
     /// keeps the key from being committed.
     pub(crate) errors: u32,
@@ -2955,6 +2959,7 @@ impl Sema<'_, '_> {
             reflection_failed: false,
             root_missing: false,
             repeats_attempt: false,
+            renamed: false,
             errors: self.diags.error_count(),
             serial,
             sig_seen: false,
@@ -3066,6 +3071,7 @@ impl Sema<'_, '_> {
             reflection_failed: false,
             root_missing: false,
             repeats_attempt: false,
+            renamed: false,
             errors: self.diags.error_count(),
             serial,
             sig_seen: false,
@@ -3469,6 +3475,9 @@ impl Sema<'_, '_> {
         let attached_reach_frame = self.nested_scope_frame_home(id);
         let Some(mut s) = self.key_scopes.scopes.pop() else { return (None, false) };
         self.settle_attempt_scope(&mut s);
+        if !matches!(close, CloseKind::Aborted) {
+            self.mark_renamed_key(&s);
+        }
         #[cfg(debug_assertions)]
         self.finish_naming_audit_holder(
             NamingAuditHolder::Key(id.0, s.serial),
@@ -7084,7 +7093,12 @@ impl Sema<'_, '_> {
         let shadow_replay = self.key_scopes.shadow_alias_replays != 0;
         let canonical = self.ast.types.canonical_args(args);
         self.ast.note_attempt_identity(s.template, canonical, None);
-        let canonical = self.ast.written_refs.settled_args(canonical);
+        // Only now is the template mapped too: `settle_attempt_scope` ran
+        // before the arguments were known.
+        let own = SubstDelegation { kind: s.kind, template: s.template, args: canonical, extra: 0 };
+        let first = self.ast.written_refs.settled_delegation(own);
+        s.renamed |= first != own;
+        let canonical = first.args;
         let memoized = memo_spec.is_some()
             && DeductionExtra::try_new(step, explicit_count, index).is_some_and(|extra| {
                 self.find_memo_deduction_key(s.template, canonical, step, extra, outcome).is_some()
@@ -7118,6 +7132,7 @@ impl Sema<'_, '_> {
         }
         s.args = canonical;
         s.extra = extra.encode();
+        self.mark_renamed_key(s);
         s.root.clear();
 
         let dependent = self
@@ -19457,6 +19472,20 @@ impl Sema<'_, '_> {
         (previous.outcome == SubstOutcome::Failed).then_some(existing)
     }
 
+    /// Marks the key of settled scope `s` diverged when `s` got its name
+    /// from another attempt (§18.14.1, WP-6333). The program can tell the
+    /// attempts apart, by naming both closures in one type or by comparing a
+    /// type with one of them, and the key records one run only. So a key
+    /// without the mark has a name that belongs to one identity. Called
+    /// when the scope finds its key on record, and again when it commits it.
+    fn mark_renamed_key(&mut self, s: &KeyScope) {
+        if s.renamed
+            && let Some(k) = self.ast.written_refs.subst_key_of(s.kind, s.template, s.args, s.extra)
+        {
+            self.ast.written_refs.mark_subst_diverged(k);
+        }
+    }
+
     /// Names the first attempt's entities in closing scope `s` when a
     /// repeat of a failed deduction made it (§18.14.1, WP-5613): the scope
     /// closes under the first attempt's identity, and its rows and
@@ -19477,6 +19506,7 @@ impl Sema<'_, '_> {
             s.region_decl = first.template;
         }
         s.repeats_attempt = first != own;
+        s.renamed = first != own;
         (s.template, s.args, s.extra) = (first.template, first.args, first.extra);
         for d in s.delegations.iter_mut().chain(&mut s.skip_failed_child) {
             *d = refs.settled_delegation(*d);
@@ -19644,8 +19674,11 @@ impl Sema<'_, '_> {
         if let Some(key_id) = id {
             self.ast.written_refs.set_subst_exempt(key_id, &s.exempt);
             if let Some(sp) = s.spelling {
+                let args = self.ast.first_attempt_spelling(sp.args);
+                let sp = kiln_ast::written_refs::KeySpelling { args, ..sp };
                 self.ast.written_refs.set_subst_spelling(key_id, sp);
             }
+            self.mark_renamed_key(s);
             if account.unaccounted != SUBST_NO_ACCOUNT {
                 for &d in &s.delegations {
                     if !self.ast.written_refs.is_delegation_linked(&self.ast, d) {
