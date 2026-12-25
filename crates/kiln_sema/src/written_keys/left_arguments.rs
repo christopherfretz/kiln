@@ -147,6 +147,11 @@ impl Sema<'_, '_> {
     /// no user-declared constructor or destructor, and only non-static data
     /// members of class-free types.
     ///
+    /// The order is known only in the text of this translation unit, included
+    /// files and a precompiled header among it. When the class or that first
+    /// declaration comes from an imported module or header unit, the positions
+    /// of the two do not tell which came first.
+    ///
     /// Such a class is complete before the constraint and its implicit
     /// functions name no other class, so a call that returns it completes
     /// nothing. A member with a destructor would not do: g++ instantiates the
@@ -160,6 +165,10 @@ impl Sema<'_, '_> {
             return false;
         };
         let first = ast.first(d);
+        let is_imported = |d: DeclId| ast.modules.owner(d).unit != 0;
+        if is_imported(def) || is_imported(first) {
+            return false;
+        }
         ast.decls.record(def).is_some_and(|r| {
             r.defn.contains(DefinitionBits::COMPLETE)
                 && !r.defn.contains(DefinitionBits::POLYMORPHIC)

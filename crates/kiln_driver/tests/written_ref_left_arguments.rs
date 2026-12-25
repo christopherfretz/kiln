@@ -865,12 +865,26 @@ fn a_class_in_the_call_counts() {
     }
 }
 
+/// Calls whose certificate rests on a class that stands before the function:
+/// it is known in the text of one translation unit only.
+const NEEDS_THE_ORDER: [&str; 4] = ["n::p0(", "n::p1(", "n::p2(", "n::qk("];
+
 /// The concepts in a precompiled header and in a module file, checked there
 /// or in the unit.
 #[test]
 fn carried_through_a_header_and_a_module() {
     let forms = [NO_SUCH_MEMBER, NO_CANDIDATE_FITS].concat();
     let (concepts, uses) = unit(&forms);
+    // Class and function come from the module. The unit that imports it gives
+    // no certificate, also where the module checked the concept itself.
+    let mut imported = forms.clone();
+    for form in &mut imported {
+        if form.2.0 && NEEDS_THE_ORDER.iter().any(|f| form.0.contains(f)) {
+            form.2 = COUNTS;
+        }
+    }
+    let lost = imported.iter().zip(&forms).filter(|(a, b)| a.2 != b.2).count();
+    assert_eq!(lost, 5);
     for level in [19, 22] {
         for (tag, inner, outer) in [("there", &uses[..], ""), ("here", "", &uses[..])] {
             let dir = scratch(&format!("left-carried-{tag}-{level}"));
@@ -888,7 +902,56 @@ fn carried_through_a_header_and_a_module() {
             let image = "-fkiln-bmi-image";
             let _ = kiln(&dir, level, &[image, "--precompile", "m.cppm", "-o", "m.pcm"]);
             let module = dump(&[image, "-fmodule-file=m=m.pcm", "t.cpp"]);
-            check(&module, &forms, &format!("{tag}, module"));
+            check(&module, &imported, &format!("{tag}, module"));
+        }
+    }
+}
+
+/// A class that is returned certifies only where it is known to stand before
+/// the function: in the text of the unit, with its included files and its
+/// precompiled header. From a module or a header unit the call counts, also
+/// where the class did come first (a true certificate that is lost).
+#[test]
+fn the_returned_class_and_the_function_in_different_files() {
+    const CLASS: &str = "extern \"C++\" struct R { char *p; int e; };\n";
+    const FORWARD: &str = "extern \"C++\" struct R;\n";
+    const FUNCTION: &str = "extern \"C++\" { namespace n { R f(double *); int f(char *); } }\n";
+    const USE: &str = "template <class T> concept C = requires(T t) { n::f(t); };
+static_assert(!C<int *>);\n";
+    // The file, the unit, and the certificate as text and from a module.
+    let cases = [
+        ("class, function", CLASS.to_owned(), FUNCTION.to_owned(), true, false),
+        ("function, class", format!("{FORWARD}{FUNCTION}"), CLASS.to_owned(), false, false),
+        ("both, none", format!("{CLASS}{FUNCTION}"), String::new(), true, false),
+        ("none, both", "extern int other;\n".to_owned(), format!("{CLASS}{FUNCTION}"), true, true),
+    ];
+    for (i, (tag, file, unit, in_text, imported)) in cases.iter().enumerate() {
+        for level in [19, 22] {
+            let dir = scratch(&format!("left-order-{i}-{level}"));
+            let put = |name: &str, text: String| fs::write(dir.join(name), text).unwrap();
+            let cert = |args: &[&str], how: &str, expected: bool| {
+                let is = said(&kiln(&dir, level, &[&DUMP[..], args].concat()), "C");
+                let words: &[&str] = if expected { &[] } else { &["unknown"] };
+                assert_eq!(is.cert, expected, "{tag}, {how}, {level}: {is:?}");
+                assert_eq!(is.words, words, "{tag}, {how}, {level}");
+            };
+            put("h.h", file.clone());
+            put("rest.h", unit.clone());
+            put("u.cpp", format!("#include \"rest.h\"\n{USE}"));
+            cert(&["-include", "h.h", "u.cpp"], "text", *in_text);
+            let _ = kiln(&dir, level, &["-x", "c++-header", "h.h", "-o", "h.pch"]);
+            cert(&["-include-pch", "h.pch", "u.cpp"], "precompiled header", *in_text);
+
+            put("m.cppm", format!("export module m;\nexport {{\n{file}}}\n"));
+            put("i.cpp", format!("import m;\n{unit}{USE}"));
+            for image in ["-fkiln-bmi-image", "-fno-kiln-bmi-image"] {
+                let _ = kiln(&dir, level, &[image, "--precompile", "m.cppm", "-o", "m.pcm"]);
+                cert(&[image, "-fmodule-file=m=m.pcm", "i.cpp"], image, *imported);
+            }
+
+            let _ = kiln(&dir, level, &["-fmodule-header=user", "h.h", "-o", "hu.pcm"]);
+            put("hu.cpp", format!("import \"h.h\";\n{unit}{USE}"));
+            cert(&["-fmodule-file=hu.pcm", "hu.cpp"], "header unit", *imported);
         }
     }
 }

@@ -26371,9 +26371,16 @@ false certificates**, point 6).
     not. clang 19 and 22 complete the class that a deleted function returns.
     g++ does not know `enable_if`. So a function counts by what it returns,
     whichever compiler chooses it.
-- A *plain class* is defined, outside templates and in a namespace, before the
-  first declaration of the function, which is no friend declaration in a
-  class. It has no base, no virtual function, no user-declared constructor or
+- A *plain class* is a class or union that is defined, outside templates and in
+  a namespace, before the first declaration of the function, which is no friend
+  declaration in a class. Both stand in the text of one translation unit, where
+  the order is known; included files and a precompiled header are part of that
+  text. When the class or that first declaration comes from an imported module
+  or header unit, the function counts. That also takes true certificates away:
+  when the class, the function and the constraint all stand in one module file,
+  the key is certified there and not in a unit that imports it.
+
+  The class has no base, no virtual function, no user-declared constructor or
   destructor, and each non-static data member has a class-free type. Such a
   class is complete before the constraint and its implicit functions name no
   other class, so a call that returns it completes nothing.
