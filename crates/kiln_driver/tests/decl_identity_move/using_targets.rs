@@ -255,14 +255,21 @@ template <class T> constexpr int go(const T &v) { return legacy::isa<Token>(v) +
             (format!("namespace acme {{ inline namespace v1 {{ {decl} }} }}"), &own),
             (format!("namespace other {{ {decl} }}\nnamespace acme {{ {other} }}"), &other),
             (format!("namespace other {{ {decl} }}\nnamespace acme {{ {other} }}"), &own),
-            (
-                format!(
-                    "namespace other {{ {decl} }}\nnamespace acme {{ using namespace other; }}"
-                ),
-                &other,
-            ),
         ] {
             forms.push(form(&world, moved, &format!("static_assert({test});"), Ok, All));
+        }
+        // Not a member yet: found through a using-directive, or named later.
+        let enumerator = if name == "A" { "U::" } else { "" };
+        let existing: &'static str =
+            Box::leak(format!("other::{enumerator}{name}").into_boxed_str());
+        for (early, late) in [("using namespace other;", ""), ("", &*other)] {
+            forms.push(form(
+                &format!("namespace other {{ {decl} }}\nnamespace acme {{ {early} }}"),
+                &other,
+                &format!("namespace acme {{ {late} }}\nstatic_assert({test});"),
+                Plan::Collision(existing),
+                All,
+            ));
         }
     }
     check(&forms, "using-targets-same");
@@ -311,9 +318,7 @@ namespace acme { struct Dep { long d; }; }",
             Plan::Collision(existing("acme")),
             edited,
         ));
-        // The destination's own using-declaration of a third namespace. For
-        // a function that is an ambiguous destination.
-        let function = name == "g";
+        // The destination's own using-declaration of a third namespace.
         forms.push(form(
             &format!(
                 "namespace other {{ {decl} }}\nnamespace third {{ {decl} }}
@@ -321,8 +326,8 @@ namespace acme {{ using third::{name}; }}"
             ),
             &moved,
             "",
-            if function { Plan::Ambiguous } else { Plan::Collision(existing("third")) },
-            if function { All } else { edited },
+            Plan::Collision(existing("third")),
+            if name == "g" { All } else { edited },
         ));
     }
     let types = "namespace other { using T = int; }\nnamespace acme { typedef long T; }";
@@ -335,8 +340,10 @@ namespace acme { template <class T> struct V {}; }";
     check(&forms, "using-targets-other");
 }
 
+// Another overload at the destination: a call through either namespace can
+// choose it, or the moved one, in the edited text.
 #[test]
-fn each_function_target_is_compared_by_its_own_signature() {
+fn an_overload_of_the_destination_is_a_collision() {
     use Edited::{All, Nobody};
     use Plan::{Collision, Ok};
     let f_test = "static_assert(legacy::f(1) == 3 && legacy::f(1l) == 1);";
@@ -349,10 +356,16 @@ fn each_function_target_is_compared_by_its_own_signature() {
             &both,
             "using acme::f;",
             &format!("namespace acme {{ constexpr int f(char) {{ return 6; }} }}\n{f_test}"),
-            Ok,
+            Collision("acme::f"),
             All,
         ),
-        form(&both, "using other::f;", "static_assert(legacy::f(1l) == 1);", Ok, All),
+        form(
+            &both,
+            "using other::f;",
+            "static_assert(legacy::f(1l) == 1);",
+            Collision("acme::f"),
+            All,
+        ),
         form(
             &functions("int h(int); int h(long);"),
             "using other::h;",
@@ -360,7 +373,15 @@ fn each_function_target_is_compared_by_its_own_signature() {
             Collision("acme::h"),
             Nobody,
         ),
-        form(&functions("int h(long);"), "using other::h;", h_test, Ok, All),
+        form(&functions("int h(long);"), "using other::h;", h_test, Collision("acme::h"), All),
+        // The value of a call changes in both namespaces.
+        form(
+            &functions("constexpr int h(long) { return 6; }"),
+            "using other::h;",
+            "static_assert(legacy::h(1l) == 2 && acme::h(1) == 6);",
+            Collision("acme::h"),
+            Nobody,
+        ),
         form(&functions("long h(int);"), "using other::h;", "", Collision("acme::h"), Nobody),
         form(
             &functions("int h(int) noexcept;"),
@@ -369,7 +390,13 @@ fn each_function_target_is_compared_by_its_own_signature() {
             Collision("acme::h"),
             Nobody,
         ),
-        form(&functions("template <class T> int h(T);"), "using other::h;", h_test, Ok, All),
+        form(
+            &functions("template <class T> int h(T);"),
+            "using other::h;",
+            h_test,
+            Collision("acme::h"),
+            All,
+        ),
         // One target of two competes.
         form(
             "namespace other { int k(int); int k(char); }\nnamespace acme { int k(char); }",
@@ -392,7 +419,7 @@ namespace other { int k(acme::S); }",
 namespace acme { template <class T> long k(T); template <class T, int N = 1> int k(T); }",
             "using other::k;",
             "",
-            Ok,
+            Collision("acme::k"),
             All,
         ),
         form(
@@ -404,22 +431,22 @@ namespace acme { extern \"C\" int c(int); }",
             Collision("c"),
             All,
         ),
-        // A using-directive brings another overload: it would be hidden.
+        // A using-directive brings another overload, which would be hidden.
         form(
             "namespace other { int k(long); }\nnamespace third { int k(int); }
 namespace acme { using namespace other; using namespace third; }",
             "using other::k;",
             "",
-            Plan::Ambiguous,
+            Collision("third::k"),
             All,
         ),
     ];
     check(&forms, "using-targets-functions");
 }
 
-// A header of using-declarations for the casting
-// templates and the containers of another namespace, read before the
-// classes are complete, and possibly before some of the overloads.
+// A header of using-declarations for the casting templates and the
+// containers of another namespace, read before the classes are complete,
+// and possibly before some of the overloads.
 #[test]
 fn a_header_of_using_declarations_moves_with_its_namespace() {
     let world = "
@@ -497,35 +524,22 @@ int kind(const legacy::Decl &d) { return legacy::cast<legacy::VarDecl>(d).kind; 
     let world = format!("{world}{overloads}");
     check(&[form(&world, header, tail, Plan::Ok, Edited::All)], "using-targets-header");
 
-    // Overloads declared after the header are found in the edited text
-    // without the using-declaration. They are the only difference.
+    // Overloads that the destination declares after the header compete with
+    // it, although the edited text is valid.
     let dir = scratch("using-targets-header-later");
     let path = dir.join("test.cpp");
     let late = form(
         world.strip_suffix(overloads).unwrap(),
         header,
         &format!("{overloads}{tail}"),
-        Plan::Ok,
+        Plan::Collision("acme::cast"),
         Edited::All,
     );
     for compat in [19, 22] {
-        let (moved, _) = front_end(&path, &before(&late), compat, |fe| {
-            let ast = fe.ast;
-            let plan = DeclIdentityMove::new(ast, fe.sm, RENAME, &selection(ast), &[]).unwrap();
-            calls(fe, Some(&plan))
-        });
-        let (edited, clean) = front_end(&path, &after(&late), compat, |fe| calls(fe, None));
-        let (moved, edited) = (moved.unwrap(), edited.unwrap());
-        assert!(clean && moved.len() == edited.len());
-        let mut added = 0;
-        for (moved, edited) in moved.iter().zip(&edited) {
-            assert!(moved.is_subset(edited));
-            // An added function is found directly.
-            assert!(edited.difference(moved).all(|(decl, found)| decl == found));
-            added += edited.len() - moved.len();
-        }
-        assert_eq!(added, 3);
+        let answer = refusal(&path, &before(&late), compat);
+        assert_eq!(answer.as_deref(), Some("collision acme::cast"));
     }
+    assert!(compiles(&path, &after(&late)));
 }
 
 /// The plan's error for `text`, with the names of its declarations.
@@ -707,15 +721,6 @@ int d() { return legacy::f(1); }",
 int a() { return acme::f(1); }\nint b() { return legacy::f(1); }",
             2,
         ),
-        // An overload after it: named directly, in the destination.
-        (
-            "namespace acme { int f(int); }".into(),
-            "using acme::f;".into(),
-            "namespace acme { long f(long); }
-int a() { return acme::f(1); }\nlong b() { return acme::f(1L); }
-template <class T> auto c(T t) { return acme::f(t); }",
-            3,
-        ),
         (
             "namespace acme { struct A {}; A operator+(A, A); }".into(),
             "extern \"C++\" { using acme::operator+; }".into(),
@@ -774,15 +779,6 @@ namespace acme { namespace v1 { int f(int); } }"
             "int a() { return acme::f(1); }\nint b() { return legacy::f(1); }",
             2,
         ),
-        // The inline namespace gains an overload after it.
-        (
-            "namespace acme { inline namespace v1 { int f(int); } }".into(),
-            "using acme::v1::f;".into(),
-            "namespace acme { inline namespace v1 { long f(long); } }
-int a() { return acme::f(1); }\nlong b() { return acme::f(1L); }
-template <class T> auto c(T t) { return acme::f(t); }",
-            3,
-        ),
         // An inline namespace that moves too.
         (
             String::new(),
@@ -800,22 +796,6 @@ fn a_using_declaration_of_another_namespace_stays_in_found_key() {
     let path = dir.join("test.cpp");
     let visible = |keys: &Keys| keys.iter().all(|(decl, found)| decl != found);
     for compat in [19, 22] {
-        // `acme` has the target only through a using-directive. Before the
-        // edit the call finds `other::f` there, after it the shadow.
-        for using in ["using other::f;", "using acme::f;"] {
-            let f = form(
-                "namespace other { int f(int); }\nnamespace acme { using namespace other; }",
-                using,
-                "int a() { return acme::f(1); }\nint b() { return legacy::f(1); }",
-                Plan::Ok,
-                Edited::All,
-            );
-            let (moved, edited) = both_calls(&path, &before(&f), &after(&f), compat);
-            assert!(moved[1] == edited[1] && visible(&moved[1]));
-            assert!(!visible(&moved[0]) && visible(&edited[0]));
-            assert!(moved[0].iter().map(|k| &k.0).eq(edited[0].iter().map(|k| &k.0)));
-        }
-
         // A nested namespace that is not inline, below and above an inline one.
         for world in [
             "namespace acme { namespace v1 { int f(int); } }",
@@ -900,57 +880,77 @@ int c() { return legacy::h(1); }",
     }
 }
 
-// Limits: the plan has no positions, so it cannot see these rejections.
+// An overload that the named namespace gained after the using-declaration.
+// It matters to the plan only if the destination has it too.
 #[test]
-fn a_later_overload_that_competes_in_one_place_is_not_seen() {
-    let dir = scratch("using-targets-place");
-    let path = dir.join("test.cpp");
-    let source = |using: &str, acme: &str| {
-        format!(
-            "namespace other {{ int f(long); }}
-namespace alias = other;
-namespace legacy {{ using {using}::f; }}
-namespace other {{ int f(char); }}
-namespace acme {{ {acme} }}"
-        )
-    };
-    for compat in [19, 22] {
-        for (using, acme, answer) in [
-            ("other", "int f(char);", None),
-            ("alias", "int f(char);", None),
-            ("other", "using other::f;", None),
-            // The using-declaration would hide the overload.
-            ("other", "using namespace other;", Some("ambiguous")),
-            ("alias", "using namespace other;", Some("ambiguous")),
-            ("other", "int f(char); int f(long);", Some("collision acme::f")),
-        ] {
-            let text = source(using, acme);
-            assert_eq!(refusal(&path, &text, compat).as_deref(), answer, "{text}");
-        }
-        // The destination is the named namespace.
-        for acme in ["int f(char);", "inline namespace v1 { int f(char); }"] {
-            let text = format!(
-                "namespace acme {{ int f(int); }}
-namespace legacy {{ using acme::f; }}
-namespace acme {{ {acme} }}"
-            );
-            assert_eq!(refusal(&path, &text, compat), None, "{text}");
-        }
-    }
-    let edited = |first: &str, last: &str| {
-        format!(
-            "namespace other {{ int f(long); }}
-{first}
-namespace other {{ int f(char); }}
-namespace acme {{ int f(char); }}
-{last}"
-        )
-    };
-    let using = "namespace acme { using other::f; }";
-    assert!(!compiles(&path, &edited("", using)));
-    assert!(compiles(&path, &edited(using, "")));
+fn a_later_overload_at_the_destination_is_a_collision() {
+    use Edited::{All, Nobody};
+    use Plan::{Collision, Ok};
+    let first = "constexpr int f(int) { return 1; }";
+    let later = "constexpr int f(long) { return 6; }";
+    let acme = format!("namespace acme {{ {first} }}");
+    let own = format!("namespace acme {{ {later} }}");
+    let other = format!("namespace other {{ {first} }}");
+    let gains = format!("namespace other {{ {later} }}");
+    let has = "namespace acme { using other::f; }";
+    let changes = "static_assert(legacy::f(1l) == 1);";
+    let keeps = "static_assert(legacy::f(1) == 1 && acme::f(1) == 1);";
+    let own_long = "namespace acme { int f(long); }";
+    let forms = [
+        // The later call chooses the new overload in the edited text.
+        form(&acme, "using acme::f;", &format!("{own}\n{changes}"), Collision("acme::f"), Nobody),
+        // This one does not, but the plan does not judge calls.
+        form(&acme, "using acme::f;", &format!("{own}\n{keeps}"), Collision("acme::f"), All),
+        form(
+            &format!("namespace acme {{ inline namespace v1 {{ {first} }} }}"),
+            "using acme::v1::f;",
+            &format!("namespace acme {{ inline namespace v1 {{ {later} }} }}\n{changes}"),
+            Collision("acme::v1::f"),
+            Nobody,
+        ),
+        form(
+            &other,
+            "using other::f;",
+            &format!("{gains}\n{has}\n{changes}"),
+            Collision("other::f"),
+            Nobody,
+        ),
+        // The destination named the function before that.
+        form(
+            &format!("{other}\n{has}"),
+            "using other::f;",
+            &format!("{gains}\n{keeps}\n{changes}"),
+            Ok,
+            All,
+        ),
+        // It named the function before that, and the moved one has both.
+        form(
+            &format!("{other}\n{has}\n{gains}"),
+            "using other::f;",
+            "static_assert(acme::f(1l) == 1);",
+            Collision("other::f"),
+            Nobody,
+        ),
+        // Valid only while the using-declaration stands before the overload.
+        form(
+            &format!("{other}\nnamespace acme {{}}"),
+            "using other::f;",
+            &format!("namespace other {{ int f(long); }}\n{own_long}"),
+            Collision("acme::f"),
+            All,
+        ),
+        form(
+            &format!("{other}\nnamespace acme {{ using namespace other; }}"),
+            "using other::f;",
+            &gains,
+            Collision("other::f"),
+            All,
+        ),
+    ];
+    check(&forms, "using-targets-place");
 }
 
+// Limit: the plan has no positions, so it cannot see this rejection.
 #[test]
 fn a_using_declaration_placed_before_its_target_is_not_seen() {
     let dir = scratch("using-targets-before");
@@ -971,9 +971,16 @@ fn a_using_enum_declaration_introduces_its_enumerators() {
     let uses = "static_assert(int(legacy::A) == 4 && int(legacy::B) == 5);";
     let own = "namespace acme { enum class E { A = 4, B };";
     let forms = [
-        form(&format!("{own} }}"), "using enum acme::E;", uses, Ok, All),
         form(&format!("{own} using enum E; }}"), "using enum acme::E;", uses, Ok, All),
-        form(&format!("{own} using E::A; }}"), "using enum acme::E;", uses, Ok, All),
+        // The destination has not all enumerators.
+        form(&format!("{own} }}"), "using enum acme::E;", uses, Collision("acme::E"), All),
+        form(
+            &format!("{own} using E::A; }}"),
+            "using enum acme::E;",
+            uses,
+            Collision("acme::E"),
+            All,
+        ),
         // Another qualifier.
         form(
             &format!("{own} using E::A; }}"),
@@ -982,8 +989,15 @@ fn a_using_enum_declaration_introduces_its_enumerators() {
             Collision("acme::E::A"),
             All,
         ),
-        // Only the enumerators are introduced, not the enumeration.
-        form(&format!("{e} {{ struct E {{}}; }}"), "using enum other::E;", uses, Ok, All),
+        // The enumeration is not introduced, but the destination would have
+        // its enumerators beside another entity of its name.
+        form(
+            &format!("{e} {{ struct E {{}}; }}"),
+            "using enum other::E;",
+            uses,
+            Collision("acme::E"),
+            All,
+        ),
         form(
             &format!("{e} {{ int A; }}"),
             "using enum other::E;",
@@ -1002,7 +1016,7 @@ fn a_using_enum_declaration_introduces_its_enumerators() {
             &format!("{e} {{ enum class E {{ A, B }}; using enum E; }}"),
             "using enum other::E;",
             "",
-            Collision("acme::E::A"),
+            Collision("acme::E"),
             Nobody,
         ),
         // The named namespace has another enumeration of that name by now.
@@ -1058,8 +1072,22 @@ fn a_nested_or_repeated_enumeration_introduces_its_enumerators() {
     let uses = "static_assert(int(legacy::A) == 4 && int(legacy::B) == 5);";
     let own = "namespace acme { enum class E { A = 4, B };";
     let forms = [
+        // The enumerators hide what is around the destination.
+        form(
+            &format!("constexpr int A = 6;\n{own} }}"),
+            "using enum acme::E;",
+            "namespace acme { constexpr int a = int(A); }\nstatic_assert(acme::a == 6);",
+            Collision("acme::E"),
+            Nobody,
+        ),
         // Named twice in the source namespace, or nested in a class.
-        form(&format!("{own} }}"), "using enum acme::E; using enum acme::E;", uses, Ok, All),
+        form(
+            &format!("{own} using enum E; }}"),
+            "using enum acme::E; using enum acme::E;",
+            uses,
+            Ok,
+            All,
+        ),
         form(
             "namespace acme { struct C { enum class E { A = 4, B }; }; }",
             "using enum acme::C::E;",
@@ -1084,6 +1112,66 @@ fn a_nested_or_repeated_enumeration_introduces_its_enumerators() {
         form(&format!("{own} int A; }}"), "using acme::E::A;", "", Collision("acme::A"), Nobody),
     ];
     check(&forms, "using-targets-enum-nested");
+}
+
+// The destination has the target through a using-directive, or names it later.
+// Its unqualified calls find an overload of the namespace around it, which
+// the using-declaration hides.
+#[test]
+fn an_overload_around_the_destination_that_becomes_hidden_is_a_collision() {
+    use Edited::{All, Nobody};
+    use Plan::{Collision, Ok};
+    let f = "constexpr int f(int) { return 1; }";
+    let wide = "constexpr int f(long) { return 6; }";
+    let other = format!("namespace other {{ {f} }}");
+    let call = |value: i32| {
+        format!(
+            "namespace acme {{ constexpr int g() {{ return f(1l); }} }}
+static_assert(acme::g() == {value});"
+        )
+    };
+    let has = |member: &str| format!("namespace acme {{ {member} }}");
+    let directive = has("using namespace other;");
+    let using = "using other::f;";
+    let forms = [
+        form(
+            &format!("{other}\n{wide}\n{directive}"),
+            using,
+            &call(6),
+            Collision("other::f"),
+            Nobody,
+        ),
+        // One that comes later.
+        form(&format!("{other}\n{directive}"), using, wide, Collision("other::f"), All),
+        // The destination names the target only after the call.
+        form(
+            &format!("{other}\n{wide}"),
+            using,
+            &format!("{}\n{}", call(6), has(using)),
+            Collision("other::f"),
+            Nobody,
+        ),
+        // Without that overload no call changes. The plan does not judge that.
+        form(&format!("{other}\n{directive}"), using, &call(1), Collision("other::f"), All),
+        // Hidden before the edit too.
+        form(&format!("{other}\n{wide}\n{}", has(using)), using, &call(1), Ok, All),
+    ];
+    check(&forms, "using-targets-around");
+
+    // Argument-dependent lookup finds a using-declaration, but nothing
+    // through a using-directive.
+    let world = "namespace acme { struct T {}; }
+namespace other { constexpr int f(acme::T) { return 1; } }";
+    let call =
+        "namespace third { constexpr int f(...) { return 6; } constexpr int g = f(acme::T{}); }
+static_assert(third::g == 6);";
+    let forms = [
+        form(&format!("{world}\n{directive}"), using, call, Collision("other::f"), Nobody),
+        form(world, using, &format!("{call}\n{}", has(using)), Collision("other::f"), Nobody),
+        // Limit, as before: a wrong `Ok` if the destination has nothing.
+        form(world, using, call, Ok, Nobody),
+    ];
+    check(&forms, "using-targets-around-adl");
 }
 
 // The using-declaration names what the namespace had then. An entity that
@@ -1327,8 +1415,9 @@ fn a_destination_name_that_captures_the_qualifier_is_a_collision() {
         assert!(compiles(&path, &after(&f)));
     }
 
-    // Limit, a wrong `Ok` (WP-6679): a `using enum` declaration does not record that an
-    // alias named the enumeration. The edited text names another one.
+    // Limit, a wrong `Ok` (WP-6679): a `using enum` declaration does not
+    // record that an alias named the enumeration. The edited text names
+    // another one.
     let world = "enum class E { A = 1 };\ntypedef E D;
 namespace acme { enum class F { A = 2 }; typedef F D; }";
     let f = form(world, "using enum D;", "static_assert(int(legacy::A) == 1);", Ok, Nobody);
@@ -1446,18 +1535,28 @@ fn an_imported_name_captures_the_qualifier() {
 #[test]
 fn a_target_of_the_global_namespace_is_like_any_other() {
     let f = "constexpr int f(int) { return 1; }";
-    // An overload that the global namespace gained, and the destination has.
-    let later = "constexpr int f(char) { return 2; }\nnamespace acme { using ::f; }";
-    check(
-        &[form(
+    // An overload that the global namespace gained. The destination has it
+    // only if it names the function after that.
+    let later = "constexpr int f(char) { return 2; }";
+    let has = "namespace acme { using ::f; }";
+    let test = "static_assert(legacy::f(1) == 1 && acme::f(1) == 1);";
+    let forms = [
+        form(
             f,
             "using ::f;",
-            &format!("{later}\nstatic_assert(legacy::f(1) == 1 && acme::f(1) == 1);"),
+            &format!("{later}\n{has}\n{test}"),
+            Plan::Collision("f"),
+            Edited::All,
+        ),
+        form(
+            &format!("{f}\n{has}"),
+            "using ::f;",
+            &format!("{later}\n{test}"),
             Plan::Ok,
             Edited::All,
-        )],
-        "using-targets-global",
-    );
+        ),
+    ];
+    check(&forms, "using-targets-global");
     let call = "int a() { return ::f(1); }";
     same_calls(
         "using-targets-global-calls",
