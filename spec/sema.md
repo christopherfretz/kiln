@@ -1902,7 +1902,12 @@ Redeclaration and linkage rules:
   `alignof(E)` was 1 while the layout used 8; WP-1604). An attribute on any
   declaration of the enumeration up to the definition counts
   (`Ast::enum_has_attrs`), an opaque redeclaration between the first
-  declaration and the definition included (WP-6345). The check is made where
+  declaration and the definition included (WP-6345). Known deviation
+  (WP-6404): until the definition, and without one, the first declaration's
+  alignment holds, as in clang 19; clang 22 uses that of the declaration a name
+  refers to, the redeclaration's
+  (`dcl.enum/run-opaque-enumeration-redeclared-aligned-before-definition.cpp`).
+  The check is made where
   the array type is written: when a template is instantiated, an element type
   that is not dependent is not checked again (`Declarator::array_elem_checked`),
   so `E[N]` written after `enum E : char;` stays valid after a definition with

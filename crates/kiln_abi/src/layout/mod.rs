@@ -386,19 +386,7 @@ impl<'a> Layouter<'a> {
                 };
                 Info { width: size * 8, align: t.pointer_size * 8 }
             }
-            TypeView::ConstantArray(a) => {
-                let e = self.type_info(a.elem);
-                let width = e.width.saturating_mul(a.size);
-                // An element's size is a multiple of its alignment, or the
-                // array type is ill-formed; but the definition of an
-                // enumeration may raise the alignment after the type was
-                // written. The array keeps its size (WP-6345).
-                let mut rounded = align_to(width, e.align);
-                if rounded != width && self.is_enum_element(a.elem) {
-                    rounded = width;
-                }
-                Info { width: rounded, align: e.align }
-            }
+            TypeView::ConstantArray(a) => self.array_info(a.elem, a.size),
             TypeView::IncompleteArray(elem) => Info { width: 0, align: self.type_info(elem).align },
             TypeView::VariableArray { elem, .. } | TypeView::DependentSizedArray { elem, .. } => {
                 Info { width: 0, align: self.type_info(elem).align }
@@ -477,6 +465,21 @@ impl<'a> Layouter<'a> {
                 if c.ty() == q.ty() { Info::DEGENERATE } else { self.type_info(c) }
             }
         }
+    }
+
+    /// [`Self::type_info`] of an array of `count` elements of type `elem`. An
+    /// element's size is a multiple of its alignment, or the array type is
+    /// ill-formed; but the definition of an enumeration may raise the
+    /// alignment after the type was written. The array keeps its size
+    /// (WP-6345).
+    fn array_info(&mut self, elem: QualType, count: u64) -> Info {
+        let e = self.type_info(elem);
+        let width = e.width.saturating_mul(count);
+        let mut rounded = align_to(width, e.align);
+        if rounded != width && self.is_enum_element(elem) {
+            rounded = width;
+        }
+        Info { width: rounded, align: e.align }
     }
 
     /// Whether the elements of an array of `q` are enumerations, through
