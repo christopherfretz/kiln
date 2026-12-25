@@ -72,6 +72,7 @@ tests/conformance/class.ctor/cwg2237-template-id-cdtor-cxx20.cpp unrecorded-sele
 tests/conformance/class.local/member-body-after-tuple-binding-run.cpp unrecorded-selection=3
 tests/conformance/class.spaceship/deduce.cpp unrecorded-selection=3
 tests/conformance/class.static.data/run-static-member-def-default-init-access.cpp unrecorded-selection=1
+tests/conformance/class.temporary/extension-later-element-throws-run.cpp unrecorded-selection=2
 tests/conformance/class.temporary/run-template-argument-keeps-full-expression-cleanups.cpp unrecorded-selection=1
 tests/conformance/class.union/constexpr-union-copy-ended-member-in-class.cpp unrecorded-selection=399
 tests/conformance/cmp.categories/builtin.cpp unrecorded-selection=2
