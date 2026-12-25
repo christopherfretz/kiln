@@ -25328,7 +25328,7 @@ A substitution does not always reach every name of its pattern: it stops
 at the first failure, and a constraint is decided without the operands
 that no longer matter. The result is right without them, and still an
 edit can change what the text left out would find. A key therefore
-records the places it skipped, each with a reason. In five known classes of
+records the places it skipped, each with a reason. In three known classes of
 programs it misses one and still reads `cert=1`: **Known false
 certificates** below. Every other statement of this section is to be read
 with that exception.
@@ -25405,8 +25405,7 @@ with that exception.
 **What was reached.** Text with a parameter but no dependent name (`B<T>`,
 `sizeof(T)`) leaves no record of its own, so what stands beside a failure is
 taken for substituted only on one of these grounds. Anything else counts,
-where kiln sees that it is there (**Known false certificates**, points 1, 2
-and 6).
+where kiln sees that it is there (**Known false certificates**, point 3).
 
 - *A recorded lookup needed it*: the qualifier of the name, with its template
   arguments; the template arguments of a type's name, but not those of a
@@ -25429,8 +25428,8 @@ and 6).
   none), an array of arrays, a fold with an initial value,
   `__builtin_convertvector`, or a lambda or statement expression, whose
   inside is not looked at. The list is not complete (**Known false
-  certificates**, point 4). Where the failure stands is read from the text
-  and can be wrong (point 3).
+  certificates**, point 1). The place of the failure has to be known, see
+  **Where text stands**.
 - *It is a given template argument's place*: given arguments are in the
   whole signature before anything is deduced, unless that substitution is
   what failed. A trailing return type is left for the last step and is not
@@ -25447,7 +25446,7 @@ in a constraint do not count only when no class can take part in the failure.
 That is decided on the expression tree and the substituted types, never on the
 text, and by this closed list. Whatever is not named here counts when kiln
 sees a template parameter in it. Text that names none is not seen (**Known
-false certificates**, point 6).
+false certificates**, point 3).
 
 - A type is *class-free* when it is built only from arithmetic types, `void`,
   `std::nullptr_t` and complete enumerations declared in a namespace, with
@@ -25479,15 +25478,33 @@ false certificates**, point 6).
   data member, counts: `x` is a class there.
 - *A call by a qualified name* `n::f(...)` for which no declaration was
   chosen: the call is the whole last requirement, as above, because g++ goes
-  on into an operand beside it (`c ? n::f(t) : ((void)r, 1)`). The lookup at the definition found only functions, none of them a
-  function template or a class member, and every parameter of each has a
-  class-free type. A function template counts even when it cannot take that
-  many arguments.
+  on into an operand beside it (`c ? n::f(t) : ((void)r, 1)`). The lookup at
+  the definition found only functions, none of them a function template or a
+  class member, and every parameter of each has a class-free type. A function
+  template counts even when it cannot take that many arguments.
 - In both, every argument is class-free. One that is does not excuse the one
   beside it.
 
 Some true certificates are not given because the list is closed, among them
 those for a pointer to a class.
+
+**Where text stands** (WP-6132). A name counts as left out unless it is known
+for certain to stand in front of the failure or outside the operand.
+
+- *A name that a macro writes* stands where the outermost macro is expanded.
+  Two tokens of one expansion have no known order: the one counts as behind
+  the other. When a macro writes an end of the operand, everything of the same
+  expansion belongs to it.
+- *The failure through another key* has a place only when the pattern names
+  that key's template and nothing in the pattern can stand for it. With a
+  template template parameter in it, or a template-id whose template is found
+  only with the arguments (`typename Q::template M<T>`), it has none, and
+  every text with a parameter counts, also text in front of the failure.
+- *The later elements of a failed pack expansion* have their own place. It
+  says nothing of the text beside the expansion, in the pattern of the element
+  that failed or in the rest of the template argument list, which is looked at
+  as behind any other failure.
+- *The end of a template argument list* is the `>` that the parser saw.
 
 **Behind a failure.** A place behind the failure of a key does not count,
 and is listed under `behind-failure=`, when the failure is on record (a row
@@ -25524,8 +25541,8 @@ program's value can depend on it. In detail:
 - For point 1 the place of the failure is the name that failed or, when the
   substitution of another template failed, the place where the pattern names
   that template. A template named twice in the pattern, one use of which
-  failed, takes nothing out. A template named once is taken for the one that
-  failed, which can be wrong (**Known false certificates**, point 3).
+  failed, takes nothing out. Nor does one in a pattern that has no known
+  place for it (**Where text stands**).
 
 *The failures* are a closed list, for the origin of the failure in the key it
 failed through: a missing nested type; a missing member; `X::` with an `X`
@@ -25566,14 +25583,14 @@ word is a claim about what every supported compiler does.
 | `unknown` | everything else | no |
 
 The words are never merged, and a place that cannot tell is `unknown`.
-`needs-failed-operand` rests on the place of the failure and is given
-wrongly where that is wrong (**Known false certificates**, point 3).
+`needs-failed-operand` rests on the place of the failure and is not given
+where that is not known (**Where text stands**).
 `discarded-statement`, `concept-argument-of-skipped`,
 `atom-operand-after-deciding`, `discarded-in-dependent-lambda`,
 `rest-of-expression`, `later-requirement`, `rest-of-trial` and
 `rest-of-deduction` are reserved: places of those kinds print `unknown`
 where they are found (a candidate left out of a trial at level 22 is not:
-**Known false certificates**, point 5). A skipped operand of a constraint is
+**Known false certificates**, point 2). A skipped operand of a constraint is
 `unknown` when the constraint can be substituted with the arguments of an
 enclosing template first (a friend, a member of a templated class).
 
@@ -25673,39 +25690,15 @@ out of the image, like one with such a row. `through`, `text-only`, the place
 `unknown` of an absent key and the number behind `exempt=` are computed in the
 unit that reads them. An importer that already has a key keeps its own record.
 
-**Known false certificates.** In six classes of programs a key reads
+**Known false certificates.** In three classes of programs a key reads
 `cert=1` although text that some supported compiler substitutes was left out
 and is in no line. Each was found with a program whose value changes from 7
-to 50 under g++ 13 and 14 (points 1 to 4), clang 19 (point 5) or g++ 13
-(point 6) when a class template used only in that text gets a friend
-function, or, for the operator of point 3, when a class moves to another
-namespace. The list is what is known. A reader that has to be right must not rely on a certificate
+to 50 under g++ 13 and 14 (point 1), clang 19 (point 2) or g++ 13 (point 3)
+when a class template used only in that text gets a friend function. The list
+is what is known. A reader that has to be right must not rely on a certificate
 for such a pattern.
 
-1. **Macro text beside a failure** (WP-6132). In a constraint, an operand that
-   a macro writes, beside the one that failed, does not count:
-   `requires { sizeof(typename T::x) + SZ(Inj<T>); }` with
-   `#define SZ(a) sizeof(a)`. Seen for the definition of a concept, a nested
-   requirement, a trailing requires-clause and the constraint of a partial
-   specialization. The same goes for an argument of a failed member call,
-   `requires(T t) { t.foo(SZ(Inj<U>)); }`, under g++ 16.1 too. In a deduction,
-   an alias and the arguments of a partial specialization the same macro text
-   counts.
-2. **A failed pack expansion in the same part** (WP-6132). In
-   `sizeof(H<typename U::x...>) + sizeof(Inj<T>)`, when an element of `U` that
-   is not the last one fails, the later elements are listed as
-   `pack-element-after-failed`, and the operand `sizeof(Inj<T>)` is not
-   listed. A comma between the two makes no difference. When the last element
-   fails, the operand counts.
-3. **A failure place guessed from a template name** (WP-6132). When the
-   substitution of another template failed, the place of the failure is where
-   the pattern names that template. That is the wrong place when the failed
-   use goes through a template template parameter. In
-   `sizeof(TT<T>) + (sizeof(Inj<T>) + sizeof(F<R>))` with `F` for `TT`, the
-   good `F<R>` is taken for the failure and `Inj<T>` for text in front of it.
-   In `sizeof(TT<T>) * sizeof(t + F<R>())` the `+` gets the word
-   `needs-failed-operand` and does not count.
-4. **Type forms that kiln does not substitute in the order written**
+1. **Type forms that kiln does not substitute in the order written**
    (WP-6133). The list under **What was reached** lacks the pointer to member
    function: in `int (Arr<int, sizeof(Inj<T>)>::*)(typename T::x)` the class
    is written first and kiln substitutes the function type first. Seen in a
@@ -25713,12 +25706,12 @@ for such a pattern.
    argument, an alias template and a partial specialization. It also lacks
    `int (X::*)[T::x]`, `int (*(*)(H<A<T>>))(typename T::x)` and a vector whose
    element type fails, for which no compiler tried here changes a value.
-5. **Candidates left out of a trial at level 22** (WP-6134). With
+2. **Candidates left out of a trial at level 22** (WP-6134). With
    `-fclang-compat=22` a function template whose signature is not substituted,
    because a function that is no template matches exactly or because its
    constraints do not hold, is in no line of the key that ran the trial.
    Clang 19 substitutes the signature. At level 19 the key reads `cert=0`.
-6. **Text behind a failure that names no template parameter.** Such text is no
+3. **Text behind a failure that names no template parameter.** Such text is no
    skipped place, and g++ 13 can complete a class for it only when the
    constraint is checked. With `extern X<int> &r;` these are
    `requires(T t) { t.foo(((void)r, 1)); }` for a type without members and

@@ -403,6 +403,11 @@ impl Sema<'_, '_> {
                     .and_then(|&d| refs.subst_delegation_key(d))
                     .is_some_and(|k| refs.subst_fail(k).is_some()),
             });
+        // The account charges a name that failed without a row, so no reason
+        // taken from such a failure could certify the key.
+        debug_assert!(
+            recorded || account.unaccounted != 0 || failure.is_none_or(|f| f.entry.is_none())
+        );
         let origin = if recorded { self.failure_origin(s, failure) } else { None };
         let origin = origin.and_then(|f| f.reason.diag());
         let ends_pack = origin.is_some_and(ends_a_pack);
@@ -506,36 +511,30 @@ impl Sema<'_, '_> {
                 continue;
             }
             let range = self.whole_range(e);
-            let within = |w: WrittenRefId| {
-                let r = refs.get(w).range;
-                range.lo <= r.lo && r.lo <= r.hi && r.hi <= range.hi
-            };
+            // A macro at an end of the range can write names outside of it
+            // too: they are counted with it.
+            let exact = range.lo.is_file() && range.hi.is_file();
+            let within = |w: WrittenRefId| self.can_be_within(refs.get(w).range, range);
             let mut any = false;
-            if range.lo.is_file() && range.hi.is_file() {
-                if s.kind == SubstKind::Deduction {
-                    for w in self.unexplained_entries(s, within) {
-                        if !seen_of(w).looked()
-                            && !seen_of(w).not_reached
-                            && !names.contains_key(&w)
-                        {
-                            let needs = needs_failed(w);
-                            if needs {
-                                left.insert(w);
-                            }
-                            let word = if needs {
-                                SkipReason::NeedsFailedOperand
-                            } else {
-                                SkipReason::Unknown
-                            };
-                            names.insert(w, (word, false));
+            if s.kind == SubstKind::Deduction {
+                for w in self.unexplained_entries(s, within) {
+                    if !seen_of(w).looked() && !seen_of(w).not_reached && !names.contains_key(&w) {
+                        let needs = needs_failed(w);
+                        if needs {
+                            left.insert(w);
                         }
+                        let word = if needs {
+                            SkipReason::NeedsFailedOperand
+                        } else {
+                            SkipReason::Unknown
+                        };
+                        names.insert(w, (word, false));
                     }
                 }
-                for (&w, slot) in names.iter_mut().filter(|(w, _)| within(**w) && !left.contains(w))
-                {
-                    any = true;
-                    slot.0 = if assigned.insert(w) { reason } else { SkipReason::Unknown };
-                }
+            }
+            for (&w, slot) in names.iter_mut().filter(|(w, _)| within(**w) && !left.contains(w)) {
+                any = true;
+                slot.0 = if assigned.insert(w) && exact { reason } else { SkipReason::Unknown };
             }
             if any {
                 continue;
@@ -555,7 +554,11 @@ impl Sema<'_, '_> {
                     .map(|x| x.0)
                     .filter(|&w| within(w) && open(w))
                     .collect();
-                let from = from.filter(|&p| range.lo <= p && p <= range.hi);
+                let from = from.filter(|&p| self.can_be_within(Span::empty(p), range));
+                let names: Vec<WrittenRefId> = names
+                    .into_iter()
+                    .filter(|&w| from.is_none_or(|p| self.written_by(p, refs.get(w).range.lo)))
+                    .collect();
                 if let Some((at, word)) = self.left_in_requirement(s, e, from, &names) {
                     let reason = if word == SkipReason::Unknown { reason } else { word };
                     operands.push(SkippedName::operand(at, reason));
@@ -564,8 +567,12 @@ impl Sema<'_, '_> {
         }
         if failed && s.kind != SubstKind::Satisfaction {
             // An operand beside one that failed has its own place.
-            let taken: FxHashSet<WrittenRefId> =
-                names.keys().copied().filter(|w| !left.contains(w)).collect();
+            // So has the text beside the elements of a pack expansion.
+            let taken: FxHashSet<WrittenRefId> = names
+                .iter()
+                .filter(|(w, slot)| !left.contains(w) && slot.0 != SkipReason::PackElement)
+                .map(|(&w, _)| w)
+                .collect();
             operands.extend(self.plain_parts_behind(s, failure, &taken));
         }
 
@@ -688,7 +695,7 @@ impl Sema<'_, '_> {
 
     /// The names written in the region of `s`, in parts `of`, with the part
     /// and its parameter.
-    fn region_names<'a>(
+    pub(super) fn region_names<'a>(
         &'a self,
         s: &KeyScope,
         of: impl Fn(RegionPart, u16) -> bool + 'a,
@@ -739,8 +746,8 @@ impl Sema<'_, '_> {
     /// that failed that names a template parameter, but no dependent name
     /// (`B<T>`, `sizeof(T)`): no lookup was left out, and still the text was
     /// not substituted. One place per part; `taken` are the names listed
-    /// already. A part with one of them gets no place, also when that name
-    /// does not count (a known gap: spec/ast.md §18.14.15, "Known false certificates").
+    /// already that stand for the rest of their part. A part with one of
+    /// them gets no place.
     fn plain_parts_behind(
         &self,
         s: &KeyScope,
@@ -925,9 +932,11 @@ impl Sema<'_, '_> {
             }),
             _ => own.is_none() && self.depends_by_declaration(d),
         };
+        // A name of a macro that is expanded in front of `from` counts too.
+        let is_behind = |from: Loc, at: Loc| from <= at || self.written_by(from, at);
         let mut template: Option<Loc> = None;
         let mut behind: Vec<WrittenRefId> =
-            names.filter(|&w| from.is_none_or(|f| f <= refs.get(w).range.lo)).collect();
+            names.filter(|&w| from.is_none_or(|f| is_behind(f, refs.get(w).range.lo))).collect();
         behind.sort_unstable_by_key(|&w| refs.get(w).range.lo);
         for w in behind {
             let r = refs.get(w);
@@ -1076,7 +1085,8 @@ impl Sema<'_, '_> {
             match (role, n.kind()) {
                 (RefRole::Member, ExprKind::MemberExpr | ExprKind::CXXDependentScopeMemberExpr) => {
                     let base = kids.first().map(|&b| self.whole_range(b).hi);
-                    if base.is_some_and(|hi| hi <= at) && at <= self.whole_range(e).hi {
+                    let hi = self.whole_range(e).hi;
+                    if base.is_some_and(|hi| hi <= at) && at <= hi && hi.is_file() {
                         return Some(e);
                     }
                 }
@@ -1089,6 +1099,7 @@ impl Sema<'_, '_> {
                 ) if n.loc() == at => return Some(e),
                 (RefRole::Expr, ExprKind::CallExpr | ExprKind::CXXMemberCallExpr) => {
                     if let Some(f) = kids.first().map(|&f| self.whole_range(f))
+                        && f.hi.is_file()
                         && f.lo <= at
                         && at < f.hi
                         && call.is_none_or(|(_, x)| f.hi < x.hi)
@@ -1102,12 +1113,6 @@ impl Sema<'_, '_> {
             self.ast.expr_written_exprs(e, &mut stack);
         }
         call.map(|x| x.0)
-    }
-
-    /// The end of the name at `range`, with the template argument list
-    /// written behind it.
-    fn name_end(&self, range: Span) -> Loc {
-        self.template_args_end(range.hi).unwrap_or(range.hi)
     }
 
     /// Whether function template `decl` has a trailing return type.
@@ -1144,23 +1149,16 @@ impl Sema<'_, '_> {
     }
 
     /// The end of the first template-id in the region of `s` that names the
-    /// template of child key `d`. It need not be the use that failed
-    /// (spec/ast.md §18.14.15, "Known false certificates").
+    /// template of child key `d`, the first use that can have failed. `None`
+    /// when a use need not name it ([`Self::child_sites`]).
     fn child_site_end(&self, s: &KeyScope, d: SubstDelegation) -> Option<Loc> {
-        let refs = &self.ast.written_refs;
-        let of = |t: DeclId| self.ast.first(WrittenRefs::subst_written_decl(&self.ast, t));
-        let want = of(d.template);
-        self.region_names(s, |_, _| true)
-            .map(|(w, _, _)| refs.get(w))
-            .filter(|r| r.entity.is_some_and(|e| of(e) == want))
-            .map(|r| r.range)
-            .min_by_key(|r| r.lo)
-            .map(|r| self.name_end(r))
+        let sites = self.child_sites(s, d)?;
+        sites.into_iter().min_by_key(|r| r.lo).map(|r| self.name_end(r))
     }
 
     /// The end of the template argument list that starts at `at`, by its
     /// text. `None` when there is none, or it cannot be read plainly.
-    fn template_args_end(&self, at: Loc) -> Option<Loc> {
+    pub(super) fn template_args_end(&self, at: Loc) -> Option<Loc> {
         let sm = self.diags.sm();
         let (file, off) = sm.offset_of(at)?;
         let text = sm.text(file).as_bytes();
@@ -1300,8 +1298,8 @@ impl Sema<'_, '_> {
         {
             last = kid;
             let hi = self.expr_range(kid).hi;
-            if r.hi.is_file() && hi.is_file() {
-                r.hi = r.hi.max(hi);
+            if self.written_by(r.hi, hi) {
+                r.hi = hi;
             }
         }
         r
@@ -1312,9 +1310,8 @@ impl Sema<'_, '_> {
     /// `s` inside one of its operands, at any depth. A closed list of
     /// expressions: a failure inside a lambda, a statement expression or a
     /// requires-expression does not end what is around it. Empty when there
-    /// is no single place for the failure ([`Self::only_site_of`], which can
-    /// name the wrong one). (The name of a call
-    /// around the failure is not among them: it was looked up at the
+    /// is no single place for the failure ([`Self::only_site_of`]). (The name
+    /// of a call around the failure is not among them: it was looked up at the
     /// definition, and the account counts it.)
     fn operators_around_failure(&self, s: &KeyScope, failure: Option<SubstFail>) -> FxHashSet<Loc> {
         let mut out = FxHashSet::default();
@@ -1335,7 +1332,7 @@ impl Sema<'_, '_> {
         let (exprs, lists) = (&self.ast.exprs, &self.ast.lists);
         let holds = |e: ExprId| {
             let r = self.whole_range(e);
-            r.lo <= at && at < r.hi.max(r.lo.with_offset(1))
+            r.lo.is_file() && r.hi.is_file() && r.lo <= at && at < r.hi.max(r.lo.with_offset(1))
         };
         let mut seen: FxHashSet<ExprId> = FxHashSet::default();
         // An expression around the failure, with the operators outside it. A
@@ -1402,19 +1399,12 @@ impl Sema<'_, '_> {
     }
 
     /// Where the template of child key `d` is named in the region of `s`,
-    /// when it is named there once. The failed use can be another one, through
-    /// a template template parameter (spec/ast.md §18.14.15, "Known false certificates").
+    /// when it is named there once and every use names it
+    /// ([`Self::child_sites`]).
     fn only_site_of(&self, s: &KeyScope, d: SubstDelegation) -> Option<Loc> {
-        let refs = &self.ast.written_refs;
-        let of = |t: DeclId| self.ast.first(WrittenRefs::subst_written_decl(&self.ast, t));
-        let want = of(d.template);
-        let mut sites = self
-            .region_names(s, |_, _| true)
-            .map(|(w, _, _)| refs.get(w))
-            .filter(|r| r.entity.is_some_and(|e| of(e) == want))
-            .map(|r| r.range.lo);
-        let first = sites.next()?;
-        sites.all(|x| x == first).then_some(first)
+        let sites = self.child_sites(s, d)?;
+        let first = sites.first()?.lo;
+        sites.iter().all(|r| r.lo == first).then_some(first)
     }
 
     /// Whether parameter `index` of function template `decl` is a pack.
