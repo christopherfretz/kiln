@@ -7,7 +7,7 @@
 // definition's: 4, as in clang 19 and 22 (WP-6021). GCC has not every form.
 //@ expect: run
 //@ std: c++20
-//@ stdout: 91 rows
+//@ stdout: 103 rows
 extern "C" int printf(const char *, ...);
 namespace std { class type_info; }
 void *operator new(decltype(sizeof 0), void *p) noexcept { return p; }
@@ -47,6 +47,23 @@ template <int I, int J = I> using Nd = typename Ic<J>::type;
 template <class...> struct Pt { using type = int; };
 template <class U, class... V> using Pf = U;
 template <class U, class... V> using Pm = typename Pt<V...>::type;
+template <template <class> class F, class U> using Tt = F<U>;
+template <template <class> class F, class U> using Tt2 = Tt<F, U>;
+template <template <class> class F, class U> using Tn = typename F<U>::type;
+template <template <class...> class F, class... U> using Tp = F<U...>;
+template <template <class, class, class> class F, class... V> using Tq = F<V..., int>;
+template <template <class, class> class F, class U, class V> using Tr = F<V, U>;
+template <template <int, int> class F, int... I> using Tv = F<I...>;
+template <class U, template <class> class F = Id> using Td = F<U>;
+template <class U, template <class> class F = Al> using Te = F<U>;
+template <template <template <class> class, class> class F, template <class> class G, class U>
+using Ty = F<G, U>;
+template <class U> using Id2 = Id<U>;
+template <class U> using Al2 = Al<Id<U>>;
+template <class U> using Pti = Pt<int>;
+template <class U, class V> using Snd = V;
+template <int I, int> using Nf = typename Ic<I>::type;
+template <class U, class V, class W> using Mid = V;
 struct Gt { template <class> int gt() { return 0; } };
 template <int> struct In0 { struct In { static constexpr int s = 0; }; };
 typedef int V4 __attribute__((vector_size(16)));
@@ -89,6 +106,18 @@ struct Bn { int n = 0; int fb() { return 0; } static int sb() { return 0; } };
   R(own_cast, ((C *)h.p)->own, ) R(base_name, n, ) R(base_qualified, this->Bn::n, )            \
   R(base_static, sb(), ) R(static_, si(0), ) R(default_argument, sd(0), )                      \
   R(own_bound, os[0], ) R(index_first, 0[k], int k[1] = {})                                    \
+  R(given_alias, k, Tt<Al, __typeof__(h.z)> k = 0)                                             \
+  R(given_second_alias, k, Tt<Al2, __typeof__(h.z)> k = 0)                                     \
+  R(given_through_alias, k, Tt2<Al, __typeof__(h.z)> k = 0)                                    \
+  R(given_class, k, Tn<Pti, __typeof__(h.z)> k = 0)                                            \
+  R(given_pack_alias, k, Tp<Pf, int, __typeof__(h.z)> k = 0)                                   \
+  R(given_pack_element, k, Tq<Mid, __typeof__(h.z), int> k = 0)                                \
+  R(given_default, k, Tt<Dg, __typeof__(h.z)> k = 0)                                           \
+  R(given_default_type, k, Tt<Df, __typeof__(h.z)> k = 0)                                      \
+  R(given_by_default, k, Te<__typeof__(h.z)> k = 0)                                            \
+  R(given_order, k, Tr<Snd, int, __typeof__(h.z)> k = 0)                                       \
+  R(given_template, k, Ty<Tt, Al, __typeof__(h.z)> k = 0)                                      \
+  R(given_value_pack, k, Tv<Nf, 0, sizeof(h.z)> k = 0)                                         \
   R(alias_default, k, Df<__typeof__(h.z)> k = 0)                                               \
   R(alias_default_alias, k, Dg<__typeof__(h.z)> k = 0)                                         \
   R(alias_default_given, k, Nd<sizeof(h.z), 1> k = 0)                                          \

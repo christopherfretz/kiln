@@ -5365,8 +5365,9 @@ here because the GCC cases reaching them are template tests:
   expressions in it (`(__typeof__(h.z))0`, `I()` with `typedef
   __typeof__(h.z) I`). An alias template counts as the type it names, with
   those of its arguments that this type names, also through a default
-  argument (`Id<__typeof__(h.z)>` with `template <class U> using Id = U`),
-  and without the others (`Al<__typeof__(h.z)>` with `template <class>
+  argument (`Id<__typeof__(h.z)>` with `template <class U> using Id = U`)
+  and through the alias template given for a template template parameter
+  (`Tt<Id, __typeof__(h.z)>` with `using Tt = F<U>`), and without the others (`Al<__typeof__(h.z)>` with `template <class>
   using Al = int` is `int`):
   - the type is written: a C-style, functional, `static_cast`,
     `const_cast`, `reinterpret_cast`, `dynamic_cast` or
@@ -5431,9 +5432,8 @@ here because the GCC cases reaching them are template tests:
   `__builtin_offsetof` is written with; `alignof` of a variable with
   `alignas(sizeof(h.z))`; an index in a designator that gives a bound
   (`int k[] = {[sizeof(h.z) - 4] = 0}`); an operand declared with
-  `__typeof__(sizeof(h.z))` (`k + 0`); an argument for an alias template
-  with a template template parameter (`Tt<Id, __typeof__(h.z)>`); the type
-  of a lambda's call written in an alias template; and, against clang 19
+  `__typeof__(sizeof(h.z))` (`k + 0`); an alias template that drops its
+  argument and is written with a lambda; and, against clang 19
   only, an array bound in a parameter of a function type
   (`int (*k)(int[sizeof(h.z)])`), for which clang 22 agrees with kiln.
 

@@ -14,6 +14,8 @@ namespace legacy { struct B { int m(); }; }
 int f(int);
 struct Base { int n; };
 template <class> using Int = int;
+template <class U> using Id = U;
+template <template <class> class F, class U> using Apply = F<U>;
 template <class T> struct C : legacy::B, Base {
   C *self;
   struct H {
@@ -54,6 +56,8 @@ template <class T> struct C : legacy::B, Base {
     a[i]->legacy::B::m();
     typedef __typeof__(h.z) I;
     I()[a]->legacy::B::m();
+    Apply<Id, __typeof__(h.z)> v{};
+    v[a]->legacy::B::m();
     _Generic(0, int: p, __typeof__(h.p): p)->legacy::B::m();
     a[((int[]){h.z})[0]]->legacy::B::m();
     struct S { static int f() { return 0; } };
@@ -72,6 +76,8 @@ template <class T> struct C : legacy::B, Base {
     a[k[0]]->legacy::B::m();
     Int<__typeof__(h.z)> i = 0;
     a[i]->legacy::B::m();
+    Apply<Int, __typeof__(h.z)> v = 0;
+    v[a]->legacy::B::m();
     return 0;
   }
 };
