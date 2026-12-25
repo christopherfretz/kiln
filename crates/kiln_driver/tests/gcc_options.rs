@@ -1171,6 +1171,15 @@ fn a_call_in_tail_position_returns_to_its_caller() {
             ];
             assert_eq!(host.link_and_run(&objects), "2\n", "{words:?}");
         }
+        // The last one wins: a jump again.
+        let words = [level, "-O2", "-fno-optimize-sibling-calls", "-foptimize-sibling-calls"];
+        let objects = [
+            host.object("start", &[level, "-O2"]),
+            "-Wl,--no-as-needed".to_owned(),
+            library("wrapper", &words),
+            library("real", &[level]),
+        ];
+        assert_eq!(host.link_and_run(&objects), "1\n", "{words:?}");
     }
 }
 
@@ -1345,7 +1354,8 @@ fn an_importer_aligns_functions() {
     }
 }
 
-/// A `-MJ` fragment names kiln as its program, which does not know them.
+/// A `-MJ` fragment names kiln as its program, which does not know them. An
+/// option that kiln has for every program stays.
 #[test]
 fn a_fragment_leaves_them_out() {
     let host = host("gcc-options-mj");
@@ -1353,6 +1363,7 @@ fn a_fragment_leaves_them_out() {
         &["-fno-lifetime-dse", "-fstack-reuse=none", "--param", "inline-unit-growth=40"][..],
         &[],
         &["-malign-functions=6"],
+        &["-falign-functions=64"],
     ]
     .map(|w| {
         let fragment = text(&host.root.join("fragment.json"));
@@ -1363,6 +1374,7 @@ fn a_fragment_leaves_them_out() {
     assert_eq!(fragments[0], fragments[1]);
     assert_eq!(fragments[0], fragments[2]);
     assert!(fragments[0].contains("-fsyntax-only"), "{}", fragments[0]);
+    assert!(fragments[3].contains(r#""-falign-functions=64""#), "{}", fragments[3]);
 }
 
 /// `scripts/gen-gcc-options.py --check` compares a table with compilers. Of
