@@ -774,12 +774,6 @@ pub(crate) enum ScopeEvent {
     /// The number of that requirement among those of its requires-expression
     /// (from 1; 0 for a parameter).
     RequiresStop(u32),
-    /// Where that requirement failed and where the next one begins, when
-    /// every supported compiler stops there (`templ/concepts/stops.rs`).
-    SkipLater(Span),
-    /// A requires-expression was substituted without stopping at a
-    /// requirement.
-    RequiresPassed(ExprId),
     /// A place left out that has no operand of its own to name: the pattern
     /// of a pack expansion with elements left (§18.14.15).
     SkippedAt(Loc, SkipReason),
@@ -7223,8 +7217,6 @@ impl Sema<'_, '_> {
                 | ScopeEvent::Skipped(..)
                 | ScopeEvent::SkipFrom(..)
                 | ScopeEvent::RequiresStop(..)
-                | ScopeEvent::SkipLater(..)
-                | ScopeEvent::RequiresPassed(..)
                 | ScopeEvent::SkippedAt(..)
                 | ScopeEvent::FailedPart(..)
                 | ScopeEvent::Cut(..)
@@ -19964,8 +19956,6 @@ impl Sema<'_, '_> {
                 | ScopeEvent::Skipped(..)
                 | ScopeEvent::SkipFrom(..)
                 | ScopeEvent::RequiresStop(..)
-                | ScopeEvent::SkipLater(..)
-                | ScopeEvent::RequiresPassed(..)
                 | ScopeEvent::SkippedAt(..)
                 | ScopeEvent::FailedPart(..)
                 | ScopeEvent::Cut(..)
@@ -21704,8 +21694,6 @@ impl Sema<'_, '_> {
             | ScopeEvent::Skipped(..)
             | ScopeEvent::SkipFrom(..)
             | ScopeEvent::RequiresStop(..)
-            | ScopeEvent::SkipLater(..)
-            | ScopeEvent::RequiresPassed(..)
             | ScopeEvent::SkippedAt(..)
             | ScopeEvent::FailedPart(..)
             | ScopeEvent::Cut(..)
