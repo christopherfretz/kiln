@@ -2371,7 +2371,11 @@ impl<'a, 'sm> Sema<'a, 'sm> {
                     return;
                 }
                 // Clang's SFINAE response is fixed by the diagnostic ID.
-                let failure = hard_error || is_sfinae_failure(id);
+                // A requirement its definition checked is not substituted
+                // again there, so only an error fails it here.
+                let checked =
+                    self.inst.sfinae.borrow().last().is_some_and(|s| s.checked_requirement);
+                let failure = hard_error || (is_sfinae_failure(id) && !checked);
                 if failure && let Some(s) = self.inst.sfinae.borrow_mut().last_mut() {
                     s.errors += 1;
                     if s.first.is_none() {
