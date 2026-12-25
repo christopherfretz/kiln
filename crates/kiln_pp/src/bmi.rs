@@ -27,11 +27,12 @@ use crate::include::IncludeKind;
 pub const MAGIC: [u8; 8] = *b"KILNBMI\0";
 /// The first 4 bytes of a clang module file (an AST file).
 pub const CLANG_MAGIC: [u8; 4] = *b"CPCH";
-/// The layout version this writer produces. Version 3 (WP-4188) adds an
-/// optional input digest for header-unit constant reuse; the reader also
-/// accepts version 2.
-pub const FORMAT_VERSION: u32 = 3;
-const FORMAT_WITHOUT_HEADER_INPUT_EVIDENCE: u32 = 2;
+/// The layout version this kiln writes and reads. Version 3 (WP-4188) adds
+/// an optional input digest for header-unit constant reuse. Version 4
+/// (WP-5749) has the layout of 3 and holds the build identity where 3 held
+/// a commit nothing compared: a kiln that does not compare it refuses the
+/// file by its version.
+pub const FORMAT_VERSION: u32 = 4;
 /// The kind byte of a source capsule.
 pub const KIND_CAPSULE: u8 = 1;
 /// The kind byte of a capsule followed by sections (spec/modules.md
@@ -61,11 +62,14 @@ pub const INCLUDER_NONE: u32 = u32::MAX - 1;
 /// The version of kiln that writes and accepts module files.
 pub const KILN_VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// The git sha of this kiln build, when the build recorded one
-/// (`KILN_GIT_SHA` at compile time); empty otherwise.
+/// Whether a file stored by the build `writer` may be read by the build
+/// `reader` (spec/driver.md "Build identity"): only when both have an
+/// identity and it is the same one. The one comparison every stored file
+/// goes through (WP-5749); a build without an identity shares nothing, not
+/// even with itself, since it cannot tell itself from another.
 #[must_use]
-pub fn kiln_sha() -> &'static str {
-    option_env!("KILN_GIT_SHA").unwrap_or("")
+pub fn same_build(writer: &str, reader: &str) -> bool {
+    !reader.is_empty() && writer == reader
 }
 
 /// Which kind of importable unit a capsule holds.
@@ -196,8 +200,9 @@ pub struct EmbedEntry {
 pub struct Capsule {
     /// The kiln version that wrote it.
     pub version: String,
-    /// The git sha of that kiln, or empty.
-    pub sha: String,
+    /// The identity of the kiln build that wrote it
+    /// ([`crate::ModuleOptions::build`]), or empty.
+    pub build: String,
     /// The module key: `M` or `M:P`.
     pub module: String,
     /// The unit's kind.
@@ -287,8 +292,8 @@ impl Capsule {
 pub struct Header {
     /// The kiln version that wrote it.
     pub version: String,
-    /// Its git sha, or empty.
-    pub sha: String,
+    /// Its build identity, or empty.
+    pub build: String,
     /// The module key.
     pub module: String,
     /// The unit's kind.
@@ -666,7 +671,7 @@ pub fn write(c: &Capsule) -> Vec<u8> {
     w.u32(FORMAT_VERSION);
     w.u8(c.file_kind());
     w.str(&c.version);
-    w.str(&c.sha);
+    w.str(&c.build);
     w.str(&c.module);
     w.u8(c.kind.code());
     w.opt_u64(c.header_input_digest);
@@ -848,24 +853,67 @@ fn sections(r: &mut R<'_>) -> Res<Vec<Section>> {
 }
 
 /// Writes `bytes` to `path` atomically: to a temporary file beside it,
-/// then renamed over it, so an interrupted compile never leaves a
-/// half-written module file. A path that exists and is not a regular
-/// file (`-o /dev/null`, a FIFO) is written in place, as clang does:
-/// renaming over it would replace the device with a regular file.
+/// then renamed over it, so an interrupted compile leaves no half-written
+/// module file (one written in place, below, can). A path the user named
+/// never becomes another kind of file:
+/// - one that is not a regular file (a device, a FIFO, or a link to one)
+///   is written in place, as clang does: renaming over it would replace
+///   the device with a regular file. A directory is an error;
+/// - a symbolic link stays (WP-6019): the file it names, through any
+///   number of links, is the one replaced, with the temporary file beside
+///   that. Where none can be made there, or the link names no file yet,
+///   the file is written in place, as opening the link for writing does.
+///   Its old content is then lost at once: a write that fails removes the
+///   file if it made it and empties it otherwise, and a process that is
+///   killed leaves a part of the module file. A file that opening the link
+///   for writing would refuse (a read-only one) is an error and stays.
 ///
 /// # Errors
-/// The I/O error of creating, writing or renaming the file.
+/// The I/O error of resolving the link or opening its file, or of
+/// creating, writing or renaming the file.
 pub fn write_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let in_place =
+        |mut f: &std::fs::File| -> io::Result<()> { f.write_all(bytes).and_then(|()| f.flush()) };
     if std::fs::metadata(path).is_ok_and(|m| !m.is_file()) {
-        let mut f = std::fs::OpenOptions::new().write(true).open(path)?;
-        return f.write_all(bytes).and_then(|()| f.flush());
+        return in_place(&std::fs::OpenOptions::new().write(true).open(path)?);
     }
-    let mut tmp = path.as_os_str().to_owned();
+    let link = std::fs::symlink_metadata(path).is_ok_and(|m| m.is_symlink());
+    let target = if link {
+        match std::fs::canonicalize(path) {
+            Ok(target) => {
+                // Not cut here: the rename replaces it as a whole.
+                std::fs::OpenOptions::new().write(true).open(&target)?;
+                target
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                let file = std::fs::File::create(path)?;
+                let made = std::fs::canonicalize(path);
+                return in_place(&file).inspect_err(|_| {
+                    // The file the link names, never the link.
+                    if made.and_then(std::fs::remove_file).is_err() {
+                        let _ = file.set_len(0);
+                    }
+                });
+            }
+            Err(e) => return Err(e),
+        }
+    } else {
+        path.to_owned()
+    };
+    let mut tmp = target.as_os_str().to_owned();
     tmp.push(format!(".tmp.{}", std::process::id()));
     let tmp = std::path::PathBuf::from(tmp);
-    let res = std::fs::File::create(&tmp)
-        .and_then(|mut f| f.write_all(bytes).and_then(|()| f.flush()))
-        .and_then(|()| std::fs::rename(&tmp, path));
+    let file = match std::fs::File::create(&tmp) {
+        Ok(file) => file,
+        Err(_) if link => {
+            let file = std::fs::OpenOptions::new().write(true).truncate(true).open(&target)?;
+            return in_place(&file).inspect_err(|_| {
+                let _ = file.set_len(0);
+            });
+        }
+        Err(e) => return Err(e),
+    };
+    let res = in_place(&file).and_then(|()| std::fs::rename(&tmp, &target));
     if res.is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
@@ -1002,7 +1050,7 @@ impl R<'_> {
 
 /// Checks the magic and the format version of the `len`-byte module file
 /// `src`.
-fn prefix(src: &mut dyn io::Read, len: u64) -> Res<(R<'_>, u32)> {
+fn prefix(src: &mut dyn io::Read, len: u64) -> Res<R<'_>> {
     let mut p = [0u8; PREFIX_LEN];
     let have = usize::try_from(len.min(PREFIX_LEN as u64)).unwrap_or(PREFIX_LEN);
     if src.read_exact(&mut p[..have]).is_err() {
@@ -1015,7 +1063,7 @@ fn prefix(src: &mut dyn io::Read, len: u64) -> Res<(R<'_>, u32)> {
         return corrupt("truncated");
     }
     let format = u32::from_le_bytes([p[8], p[9], p[10], p[11]]);
-    if format != FORMAT_VERSION && format != FORMAT_WITHOUT_HEADER_INPUT_EVIDENCE {
+    if format != FORMAT_VERSION {
         return Err(BmiError::Format(format));
     }
     if p[12] != KIND_CAPSULE && p[12] != KIND_SECTIONS {
@@ -1028,12 +1076,12 @@ fn prefix(src: &mut dyn io::Read, len: u64) -> Res<(R<'_>, u32)> {
         sum: fnv(FNV_OFFSET, &p),
         track: true,
     };
-    Ok((reader, format))
+    Ok(reader)
 }
 
 fn header(r: &mut R<'_>) -> Res<Header> {
     let version = r.str()?;
-    let sha = r.str()?;
+    let build = r.str()?;
     let module = r.str()?;
     let Some(kind) = UnitKind::from_code(r.u8()?) else {
         return corrupt("unknown unit kind");
@@ -1041,7 +1089,7 @@ fn header(r: &mut R<'_>) -> Res<Header> {
     if module.is_empty() {
         return corrupt("empty module name");
     }
-    Ok(Header { version, sha, module, kind })
+    Ok(Header { version, build, module, kind })
 }
 
 /// The header of a module file, without reading or checking the rest
@@ -1053,7 +1101,7 @@ fn header(r: &mut R<'_>) -> Res<Header> {
 /// format, or whose header is malformed.
 pub fn peek(bytes: &[u8]) -> Result<Header, BmiError> {
     let mut src = bytes;
-    let (mut r, _) = prefix(&mut src, bytes.len() as u64)?;
+    let mut r = prefix(&mut src, bytes.len() as u64)?;
     header(&mut r)
 }
 
@@ -1144,8 +1192,8 @@ pub fn read_file(path: &Path) -> Result<Capsule, BmiError> {
 /// truncated or malformed body, an out-of-range file index or trailing
 /// bytes.
 pub fn read_from(src: &mut dyn io::Read, len: u64) -> Result<Capsule, BmiError> {
-    let (mut r, format) = prefix(src, len)?;
-    let body = body(&mut r, format);
+    let mut r = prefix(src, len)?;
+    let body = body(&mut r);
     let sum_ok = match r.checksum_ok() {
         Ok(ok) => ok,
         // A body error found before the file ran short explains it best.
@@ -1159,10 +1207,9 @@ pub fn read_from(src: &mut dyn io::Read, len: u64) -> Result<Capsule, BmiError> 
 
 /// Decodes the body after the prefix; on success every body byte has
 /// been read.
-fn body(r: &mut R<'_>, format: u32) -> Res<Capsule> {
+fn body(r: &mut R<'_>) -> Res<Capsule> {
     let h = header(r)?;
-    let header_input_digest =
-        if format == FORMAT_WITHOUT_HEADER_INPUT_EVIDENCE { None } else { r.opt_u64()? };
+    let header_input_digest = r.opt_u64()?;
     if header_input_digest.is_some() && h.kind != UnitKind::HeaderUnit {
         return corrupt("header input evidence on a named module");
     }
@@ -1242,7 +1289,7 @@ fn body(r: &mut R<'_>, format: u32) -> Res<Capsule> {
     }
     Ok(Capsule {
         version: h.version,
-        sha: h.sha,
+        build: h.build,
         module: h.module,
         kind: h.kind,
         header_input_digest,
@@ -1256,10 +1303,36 @@ fn body(r: &mut R<'_>, format: u32) -> Res<Capsule> {
     })
 }
 
-/// The fingerprint fields that differ between a module file's `recorded`
+/// The fingerprint field that is no option: the digest of the predefined
+/// macros' data file (`resource/predefines/<triple>.<std>.txt`) as the
+/// writer read it. A module file's text is read with its writer's macros,
+/// so a reader whose data gives others is another kiln, whatever its build
+/// (spec/driver.md "Build identity"; WP-5749). What the command line does
+/// to the macros (`-D`, `-O`, `-march=`) is not in it.
+pub const FINGERPRINT_PREDEFINES: &str = "predefines";
+
+/// The digests of the predefined macros' data ([`FINGERPRINT_PREDEFINES`])
+/// of a module file's `recorded` fingerprint and the `current`
+/// compilation's, `"(none)"` for a missing one, when they differ. Compared
+/// after [`mismatches`]: another standard or target reads another file.
+#[must_use]
+pub fn other_predefines(
+    recorded: &[(String, String)],
+    current: &[(String, String)],
+) -> Option<(String, String)> {
+    let get = |v: &[(String, String)]| {
+        let field = v.iter().find(|(n, _)| n == FINGERPRINT_PREDEFINES);
+        field.map_or_else(|| "(none)".to_owned(), |(_, s)| s.clone())
+    };
+    let (was, now) = (get(recorded), get(current));
+    (was != now).then_some((was, now))
+}
+
+/// The options that differ between a module file's `recorded`
 /// fingerprint and the `current` compilation's, in recorded order, then
 /// fields only the current one has: (recorded spelling, current
-/// spelling), `"(none)"` for a missing field.
+/// spelling), `"(none)"` for a missing field. [`FINGERPRINT_PREDEFINES`]
+/// is left to [`other_predefines`].
 #[must_use]
 pub fn mismatches(
     recorded: &[(String, String)],
@@ -1269,13 +1342,14 @@ pub fn mismatches(
         v.iter().find(|(n, _)| n == k).map_or_else(|| "(none)".to_owned(), |(_, s)| s.clone())
     };
     let mut out = Vec::new();
-    for (k, v) in recorded {
+    let option = |f: &&(String, String)| f.0 != FINGERPRINT_PREDEFINES;
+    for (k, v) in recorded.iter().filter(option) {
         let cur = get(current, k);
         if &cur != v {
             out.push((v.clone(), cur));
         }
     }
-    for (k, v) in current {
+    for (k, v) in current.iter().filter(option) {
         if !recorded.iter().any(|(n, _)| n == k) {
             out.push(("(none)".to_owned(), v.clone()));
         }
@@ -1290,7 +1364,7 @@ mod tests {
     fn sample() -> Capsule {
         Capsule {
             version: KILN_VERSION.to_owned(),
-            sha: "abc".to_owned(),
+            build: "abc".to_owned(),
             module: "m:p".to_owned(),
             kind: UnitKind::InterfacePartition,
             header_input_digest: None,
@@ -1386,24 +1460,32 @@ mod tests {
         assert_eq!(read(&b), Err(BmiError::Format(9)));
     }
 
+    /// WP-5749: a missing identity equals nothing, another missing one
+    /// included, and it is what a host that sets no identity has.
     #[test]
-    fn header_input_evidence_round_trips_and_v2_has_none() {
+    fn a_missing_build_identity_equals_nothing() {
+        assert!(same_build("abc", "abc"));
+        assert!(!same_build("abc", "abd"));
+        assert!(!same_build("", "abc"));
+        assert!(!same_build("abc", ""));
+        assert!(!same_build("", ""));
+        assert_eq!(crate::ModuleOptions::default().build, "");
+    }
+
+    #[test]
+    fn header_input_evidence_round_trips_and_older_formats_are_refused() {
         let mut c = sample2();
         c.module = "\"/proj/h.h".to_owned();
         c.kind = UnitKind::HeaderUnit;
         c.header_input_digest = Some(0x7654_3210_fedc_ba98);
         let bytes = write(&c);
-        assert_eq!(read(&bytes), Ok(c.clone()));
-
-        let flag = PREFIX_LEN + 3 * 4 + c.version.len() + c.sha.len() + c.module.len() + 1;
-        let mut previous = bytes[..bytes.len() - 8].to_vec();
-        assert_eq!(previous[flag], 1);
-        previous.drain(flag..flag + 9);
-        previous[8..12].copy_from_slice(&FORMAT_WITHOUT_HEADER_INPUT_EVIDENCE.to_le_bytes());
-        previous.extend_from_slice(&checksum(&previous).to_le_bytes());
-        assert_eq!(peek(&previous).unwrap().kind, UnitKind::HeaderUnit);
-        c.header_input_digest = None;
-        assert_eq!(read(&previous), Ok(c));
+        assert_eq!(read(&bytes), Ok(c));
+        for old in [2, 3] {
+            let mut previous = bytes.clone();
+            previous[8] = old;
+            assert_eq!(read(&previous), Err(BmiError::Format(old.into())));
+            assert_eq!(peek(&previous), Err(BmiError::Format(old.into())));
+        }
     }
 
     /// Every truncation and every single-byte flip is an error, never a
@@ -1527,6 +1609,20 @@ mod tests {
             ]
         );
         assert!(mismatches(&rec, &rec).is_empty());
+        // The data field is no option and is told apart.
+        let data = |d: &str| {
+            let field = (FINGERPRINT_PREDEFINES.to_owned(), d.to_owned());
+            [rec.as_slice(), &[field]].concat()
+        };
+        let (a, b, none) = (data("a"), data("b"), "(none)");
+        let pair = |was: &str, now: &str| Some((was.to_owned(), now.to_owned()));
+        assert!(mismatches(&a, &b).is_empty() && mismatches(&a, &rec).is_empty());
+        assert!(mismatches(&rec, &a).is_empty());
+        assert_eq!(other_predefines(&a, &b), pair("a", "b"));
+        assert_eq!(other_predefines(&a, &rec), pair("a", none));
+        assert_eq!(other_predefines(&rec, &a), pair(none, "a"));
+        assert_eq!(other_predefines(&a, &a), None);
+        assert_eq!(other_predefines(&rec, &rec), None);
     }
 
     /// The section-block checksum (WP-1392): pinned, length-sensitive,
@@ -1604,14 +1700,30 @@ mod tests {
         }
     }
 
-    /// `-o /dev/null` writes through the device; renaming a temporary file
-    /// over it (as root) would replace /dev/null with a regular file.
+    /// A FIFO, here for every file that is not a regular one, is written
+    /// through; renaming a temporary file over it would replace it (as
+    /// root, `-o /dev/null` would replace the device).
     #[cfg(unix)]
     #[test]
-    fn write_file_keeps_a_device_output_a_device() {
+    fn write_file_keeps_a_fifo_a_fifo() {
+        use std::io::Read as _;
         use std::os::unix::fs::FileTypeExt as _;
-        let null = Path::new("/dev/null");
-        write_file(null, b"module bytes").unwrap();
-        assert!(std::fs::metadata(null).unwrap().file_type().is_char_device());
+        let dir = std::env::temp_dir().join(format!("kiln-pp-wp6019-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let fifo = dir.join("fifo");
+        let made = std::process::Command::new("mkfifo").arg(&fifo).status().unwrap();
+        assert!(made.success());
+        std::os::unix::fs::symlink("fifo", dir.join("link")).unwrap();
+        // Open for both, so that neither end waits; the bytes fit the pipe.
+        let mut end = std::fs::File::options().read(true).write(true).open(&fifo).unwrap();
+        for name in ["fifo", "link"] {
+            write_file(&dir.join(name), b"module bytes").unwrap();
+            assert!(std::fs::symlink_metadata(&fifo).unwrap().file_type().is_fifo(), "{name}");
+            let mut got = [0; 12];
+            end.read_exact(&mut got).unwrap();
+            assert_eq!(&got, b"module bytes", "{name}");
+        }
+        assert!(std::fs::symlink_metadata(dir.join("link")).unwrap().is_symlink());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

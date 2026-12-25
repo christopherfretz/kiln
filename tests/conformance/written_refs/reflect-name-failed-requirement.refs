@@ -1,0 +1,99 @@
+spec-miss  52:44 spec=call@52:15 frame=discarded-no-key
+spec-miss  59:40 spec=pick@59:15 frame=discarded-no-key
+spec-miss  61:40 spec=pick@61:15 frame=discarded-no-key
+20:32-20:33  nns  'T' -> T@19:17 in=Alias@20:7
+20:35-20:39  expr  'size' -> (dependent) q=20:32 op=^^ in=Alias@20:7 dep-lookup=type-member
+20:35-20:39  expr  'size' -> S::size@15:7 spec=Alias@20:7
+20:35-20:39  expr  'size' -> (unresolved) key=alias:Alias@20:7<N>
+20:35-20:39  expr  'size' -> S::size@15:7 key=alias:Alias@20:7<S>
+21:28-21:29  type  'S' -> S@14:8 in=static_assert@21:1 routes=ord(::->S@14:8)
+21:22-21:27  template  'Alias' -> Alias@20:7 in=static_assert@21:1 routes=ord(::->Alias@20:7)
+22:28-22:29  type  'N' -> N@13:8 in=static_assert@22:1 routes=ord(::->N@13:8)
+22:22-22:27  template  'Alias' -> Alias@20:7 in=static_assert@22:1 routes=ord(::->Alias@20:7)
+25:42-25:43  nns  'T' -> T@25:17 in=Default@26:8
+25:45-25:49  expr  'size' -> (dependent) q=25:42 op=^^ in=Default@26:8 dep-lookup=type-member
+25:45-25:49  expr  'size' -> S::size@15:7 spec=Default@26:8
+25:45-25:49  expr  'size' -> (unresolved) key=default:Default@26:8<N>#1
+25:45-25:49  expr  'size' -> S::size@15:7 key=default:Default@26:8<S>#1
+27:33-27:34  expr  'B' -> B@25:25 in=Default::value@27:25
+29:23-29:24  type  'S' -> S@14:8 in=static_assert@29:1 routes=ord(::->S@14:8)
+29:15-29:22  nns  'Default' -> Default@26:8 in=static_assert@29:1 routes=ord(::->Default@26:8)
+29:27-29:32  expr  'value' -> Default<S>::value@27:25 q=29:15 in=static_assert@29:1
+30:24-30:25  type  'N' -> N@13:8 in=static_assert@30:1 routes=ord(::->N@13:8)
+30:16-30:23  nns  'Default' -> Default@26:8 in=static_assert@30:1 routes=ord(::->Default@26:8)
+30:28-30:33  expr  'value' -> Default<N>::value@27:25 q=30:16 in=static_assert@30:1
+33:42-33:43  nns  'T' -> T@33:17 in=Param@34:8
+33:45-33:49  expr  'size' -> (dependent) q=33:42 op=^^ in=Param@34:8 dep-lookup=type-member
+33:45-33:49  expr  'size' -> S::size@15:7 spec=Param@34:8
+33:45-33:49  expr  'size' -> (unresolved) key=nttp-type:Param@34:8<N>#1
+33:45-33:49  expr  'size' -> S::size@15:7 key=nttp-type:Param@34:8<S>#1
+35:7-35:8  type  'S' -> S@14:8 in=ps@35:10 routes=ord(::->S@14:8)
+35:1-35:6  template  'Param' -> Param@34:8 in=ps@35:10 routes=ord(::->Param@34:8)
+36:7-36:8  type  'N' -> N@13:8 in=pn@36:10 routes=ord(::->N@13:8)
+36:1-36:6  template  'Param' -> Param@34:8 in=pn@36:10 routes=ord(::->Param@34:8)
+44:14-44:15  type  'T' -> T@43:17 in=Match@44:8
+44:56-44:57  nns  'T' -> T@43:17 in=Match@44:8
+44:59-44:63  expr  'size' -> (dependent) q=44:56 op=^^ in=Match@44:8 dep-lookup=type-member
+44:59-44:63  expr  'size' -> (unresolved) key=partial:Match@44:8<N, void> failed
+44:59-44:63  expr  'size' -> S::size@15:7 key=partial:Match@44:8<S, void>
+44:8-44:13  spec-target  'Match' -> Match@40:8 in=Match@44:8
+47:21-47:22  type  'S' -> S@14:8 in=static_assert@47:1 routes=ord(::->S@14:8)
+47:15-47:20  nns  'Match' -> Match@40:8 in=static_assert@47:1 routes=ord(::->Match@40:8)
+47:25-47:30  expr  'value' -> Match<S>::value@45:24 q=47:15 in=static_assert@47:1
+48:21-48:22  type  'N' -> N@13:8 in=static_assert@48:1 routes=ord(::->N@13:8)
+48:15-48:20  nns  'Match' -> Match@40:8 in=static_assert@48:1 routes=ord(::->Match@40:8)
+48:25-48:30  expr  'value' -> Match<N>::value@41:24 q=48:15 in=static_assert@48:1
+52:41-52:42  nns  'T' -> T@51:17 in=(anonymous)@52:26
+52:44-52:48  expr  'nope' -> (dependent) q=52:41 op=^^ in=(anonymous)@52:26 dep-lookup=type-member
+55:20-55:21  type  'N' -> N@13:8 in=static_assert@55:1 routes=ord(::->N@13:8)
+55:15-55:19  expr  'call' -> call<N>@54:15 found=call@54:15 in=static_assert@55:1 adl-ns= routes=ord(::->call@54:15)
+59:37-59:38  nns  'T' -> T@58:17 in=(anonymous)@59:45
+59:40-59:42  expr  'na' -> (dependent) q=59:37 op=^^ in=(anonymous)@59:45 dep-lookup=type-member
+61:37-61:38  nns  'T' -> T@60:17 in=(anonymous)@61:45
+61:40-61:42  expr  'nb' -> (dependent) q=61:37 op=^^ in=(anonymous)@61:45 dep-lookup=type-member
+64:20-64:21  type  'N' -> N@13:8 in=static_assert@64:1 routes=ord(::->N@13:8)
+64:15-64:19  expr  'pick' -> pick<N>@63:15 found=pick@63:15 in=static_assert@64:1 adl-ns= routes=ord(::->pick@63:15)
+keys  key=alias:Alias@20:7<N> rows=1 unaccounted=1 cert=0
+keys  key=alias:Alias@20:7<N> place=written:template@22:22
+keys  key=alias:Alias@20:7<N> root[0]=int[2]
+keys  key=alias:Alias@20:7<N> unaccounted-misses=1
+keys  key=alias:Alias@20:7<S> rows=1 unaccounted=1 cert=0
+keys  key=alias:Alias@20:7<S> place=written:template@21:22
+keys  key=alias:Alias@20:7<S> made=spec:20:35-20:39 expr 'size' -> S::size@15:7 spec=Alias@20:7
+keys  key=alias:Alias@20:7<S> root[0]=int[1]
+keys  key=alias:Alias@20:7<S> unaccounted-misses=1
+keys  key=default:Default@26:8<N>#1 rows=1 unaccounted=1 cert=0
+keys  key=default:Default@26:8<N>#1 place=written:nns@30:16
+keys  key=default:Default@26:8<N>#1 root[0]=false
+keys  key=default:Default@26:8<N>#1 unaccounted-misses=1
+keys  key=default:Default@26:8<S>#1 rows=1 unaccounted=1 cert=0
+keys  key=default:Default@26:8<S>#1 place=written:nns@29:15
+keys  key=default:Default@26:8<S>#1 made=spec:25:45-25:49 expr 'size' -> S::size@15:7 spec=Default@26:8
+keys  key=default:Default@26:8<S>#1 root[0]=true
+keys  key=default:Default@26:8<S>#1 unaccounted-misses=1
+keys  key=nttp-type:Param@34:8<N>#1 rows=1 unaccounted=1 cert=0
+keys  key=nttp-type:Param@34:8<N>#1 place=written:template@36:1
+keys  key=nttp-type:Param@34:8<N>#1 root[0]=int (*)[2]
+keys  key=nttp-type:Param@34:8<N>#1 unaccounted-misses=1
+keys  key=nttp-type:Param@34:8<S>#1 rows=1 unaccounted=1 cert=0
+keys  key=nttp-type:Param@34:8<S>#1 place=written:template@35:1
+keys  key=nttp-type:Param@34:8<S>#1 made=spec:33:45-33:49 expr 'size' -> S::size@15:7 spec=Param@34:8
+keys  key=nttp-type:Param@34:8<S>#1 root[0]=int (*)[1]
+keys  key=nttp-type:Param@34:8<S>#1 unaccounted-misses=1
+keys  key=partial:Match@44:8<N, void> rows=1 unaccounted=2 failed cert=0
+keys  key=partial:Match@44:8<N, void> skipped=1 unrecorded=0 text-only=0 through=0
+keys  key=partial:Match@44:8<N, void> skipped-reason=unknown:1
+keys  key=partial:Match@44:8<N, void> skipped-at=44:14 reason=unknown
+keys  key=partial:Match@44:8<N, void> fail=sema_typecheck_negative_array_size
+keys  key=partial:Match@44:8<N, void> place=written:nns@48:15
+keys  key=partial:Match@44:8<N, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:Match@44:8<N, void> root[0]=N
+keys  key=partial:Match@44:8<N, void> root[1]=failed
+keys  key=partial:Match@44:8<N, void> unaccounted-misses=1
+keys  key=partial:Match@44:8<S, void> rows=1 unaccounted=1 cert=0
+keys  key=partial:Match@44:8<S, void> place=written:nns@47:15
+keys  key=partial:Match@44:8<S, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:Match@44:8<S, void> root[0]=S
+keys  key=partial:Match@44:8<S, void> root[1]=decltype((void)sizeof(int[1]))
+keys  key=partial:Match@44:8<S, void> unaccounted-misses=1
+token-less  22:35  builtin-conversion -> (builtin) in=static_assert@22:1 how=builtin

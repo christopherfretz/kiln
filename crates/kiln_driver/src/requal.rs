@@ -267,10 +267,13 @@ pub struct RequalSession<'a, 'c> {
     direct_call_callee_locs: OnceCell<Box<[Loc]>>,
     dependent_member_access_locs: OnceCell<Box<[Loc]>>,
     retained_use_memo: RefCell<RetainedUseCache>,
+    reopened_root: RefCell<Option<Box<in_place::ReopenedRoot<'a, 'c>>>>,
     landing: landing::LandingState,
     dependent_site: OnceCell<Box<dependent_site::DependentSiteState>>,
     #[cfg(test)]
     retained_use_scans: Cell<usize>,
+    #[cfg(test)]
+    reopened_root_builds: Cell<usize>,
 }
 
 impl fmt::Debug for RequalSession<'_, '_> {
@@ -322,10 +325,13 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             direct_call_callee_locs: OnceCell::new(),
             dependent_member_access_locs: OnceCell::new(),
             retained_use_memo: RefCell::new(HashMap::new()),
+            reopened_root: RefCell::new(None),
             landing: landing::LandingState::default(),
             dependent_site: OnceCell::new(),
             #[cfg(test)]
             retained_use_scans: Cell::new(0),
+            #[cfg(test)]
+            reopened_root_builds: Cell::new(0),
         }
     }
 
@@ -649,7 +655,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
 
     /// Checks retained declarations against an in-place opening split and
     /// using-directives inserted into the resulting namespace layout.
-    /// `openings` and the fresh `new_root` follow [`respell_out_of_line_in_place`].
+    /// `openings` and `new_root` follow [`respell_out_of_line_in_place`].
     /// Each selected opening (top-level or nested, including a component of a
     /// nested-namespace-definition) resolves to its enclosing top-level opening
     /// and renames that outermost namespace, not the nested namespace itself;
@@ -790,10 +796,12 @@ impl<'a, 'c> RequalSession<'a, 'c> {
 
     /// [`Self::with_split_segments`] for renaming a namespace `root` at any
     /// depth. `root` is any opening of a named, non-inline namespace; its
-    /// lexical openings are the root openings of the plan, and `new_name` must
-    /// be fresh in the namespace that encloses `root` (and its inline
-    /// namespace set). The destination is a member of that same enclosing
-    /// namespace: only the name of `root` changes.
+    /// lexical openings are the root openings of the plan. In the namespace that
+    /// encloses `root`, `new_name` is new, or names an ordinary namespace that
+    /// is a direct member (WP-6068). The renamed openings then reopen that
+    /// namespace, and the session answers from the members of both. The
+    /// destination is a member of that same enclosing namespace: only the name
+    /// of `root` changes.
     ///
     /// # Errors
     /// As [`Self::with_split_segments`], with root openings in place of
@@ -6603,7 +6611,7 @@ fn namespace_matches_original(
     if after_ns == NsRef::Real(orig) {
         return true;
     }
-    if lookup.split_original_namespace(after_ns) == Some(orig) {
+    if lookup.split_namespace_contains(after_ns, orig) {
         return true;
     }
     matches!(after_ns, NsRef::Real(_)) && lookup.namespace(NsRef::Real(orig)) == Ok(after_ns)

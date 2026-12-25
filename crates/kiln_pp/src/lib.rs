@@ -77,7 +77,8 @@ pub use lookups::{Found, Lookup, LookupForm, LookupLog, Trust};
 pub use macros::{AttrMacro, MacroDef, MacroTable};
 pub use modules::{
     DirectiveKind, DirectiveParts, ImageImport, LoadedBmi, ModuleDirective, ModuleOptions,
-    StdModuleCache, StdModuleFile, has_module_lines, header_unit_key, header_unit_key_in,
+    StdModuleCache, StdModuleFile, StdModuleLookup, has_module_lines, header_unit_key,
+    header_unit_key_in,
 };
 pub use options::{
     ClangCompat, Havoc, MetaHint, MetaHintLib, MetaProbe, PpOptions, PpRecordScope, Shadow,

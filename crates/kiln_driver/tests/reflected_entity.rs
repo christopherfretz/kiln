@@ -53,7 +53,17 @@ fn run<T: Send>(
     let args: Vec<String> =
         FLAGS.iter().chain(&["-fsyntax-only"]).chain(flags).map(|s| (*s).to_owned()).collect();
     let args = [args, vec!["t.cpp".to_owned()]].concat();
-    let scoped = source.contains("access_context::current()");
+    // `parent_of` gives one from a non-dependent alias declared in a
+    // template (`parent_of(gx<int>(0))`: of the alias `gx` returns).
+    let scoped = [
+        "access_context::current()",
+        "current_function()",
+        "current_class()",
+        "parent_of(^^",
+        "parent_of(gx<",
+    ]
+    .iter()
+    .any(|call| source.contains(call));
     let r = run_front_end("kiln++", &args, opts, |fe| {
         assert_eq!(answers_holding_a_pattern(fe.ast) != 0, scoped);
         check(fe)
@@ -65,8 +75,11 @@ fn run<T: Send>(
 
 /// How many reflections of `ast` have an answer whose `entity` or `owner`
 /// [`Ast::reflected_key`] changes: a template's pattern, or as an `owner`
-/// also a class template partial specialization. Only
-/// `access_context::current()` in a template's body gives either.
+/// also a class template partial specialization. In the sources of this
+/// file only what is current in a template's own body
+/// (`access_context::current()`, `current_function()`, `current_class()`)
+/// and `parent_of` a non-dependent alias declared there give either; `run`
+/// checks that no other source has such an answer.
 ///
 /// Checked of every answer on the way: each declaration in it is an entity
 /// key, and no other reflection has the same answer, unmapped (an
@@ -169,16 +182,30 @@ fn gen_arg(ast: &Ast, t: QualType) -> Option<ReflectionId> {
     }
 }
 
-/// The reflection in the type `Gen<...>` of variable `var`.
-fn arg(ast: &Ast, var: &str) -> ReflectionId {
-    let mut found = ast.decls.ids().filter_map(|d| {
+/// The reflection in the type `Gen<...>` of each variable `var`.
+fn args(ast: &Ast, var: &str) -> Vec<ReflectionId> {
+    let args = ast.decls.ids().filter_map(|d| {
         let n = ast.decls.get(d);
         let id = gen_arg(ast, n.ty().filter(|_| n.kind() == DeclKind::Var)?)?;
         (name(ast, d).rsplit("::").next() == Some(var)).then_some(id)
     });
-    let id = found.next().unwrap_or_else(|| panic!("no variable {var}"));
-    assert_eq!(found.next(), None, "two variables {var}");
+    args.collect()
+}
+
+/// The reflection in the type `Gen<...>` of the only variable `var`.
+fn arg(ast: &Ast, var: &str) -> ReflectionId {
+    let found = args(ast, var);
+    let [id] = found[..] else { panic!("{} variables {var}", found.len()) };
     id
+}
+
+/// The answer for the argument of the local variable `var` of a template,
+/// which is not dependent: the template and its one instance have the same.
+fn of_both(ast: &Ast, var: &str) -> ReflectedEntity {
+    let found = args(ast, var);
+    let [template, instance] = found[..] else { panic!("{} variables {var}", found.len()) };
+    assert_eq!(template, instance, "{var}");
+    ast.reflected_entity(template)
 }
 
 /// The answer for the argument of `var`.
@@ -584,10 +611,10 @@ TO<int> c1; O::M<int> c2; W<int>::N<int> c3; Gen<^^TO> to; Gen<^^O::M> m; Gen<^^
     });
 }
 
-/// The one way a template's pattern gets into an answer: no `^^` gives it
-/// (`in1`, `dep`), the scope of `access_context::current()` in the
-/// template's body does. To compare such an `entity` or `owner` with a row,
-/// both go through `reflected_key`.
+/// A template's pattern gets into an answer for example from what is
+/// current in the template's own body, here the scope of
+/// `access_context::current()`; no `^^` gives it (`in1`, `dep`). To compare
+/// such an `entity` or `owner` with a row, both go through `reflected_key`.
 #[test]
 fn a_scope_inside_a_template_is_the_pattern() {
     let src = "template<class T> void ft(int p) { Gen<access_context::current().scope_()> g1;
@@ -622,6 +649,98 @@ Gen<^^ft> t1; Gen<^^O::m> t3; Gen<^^W> t4; Gen<^^an> t6;
         assert_eq!(part, ReflectedPart::Param(i.into()));
         let f = u.ast.decls.get(p).ctx().unwrap();
         assert_eq!(u.ast.reflected_key(f), u.ast.reflected_key(owner));
+    });
+}
+
+/// `current_function()` and `current_class()` give a pattern and a partial
+/// specialization too, not only the scope of `access_context::current()`.
+#[test]
+fn what_is_current_inside_a_template_is_the_pattern() {
+    let src = "template<class T> void ft(int p) { Gen<current_function()> cf; Gen<parameters_of(current_function())[0]> cp; }
+template<class T> struct W { };
+template<class T> struct [[=1]] W<T *> { void g() { Gen<annotations_of(current_class())[0]> pa; } };
+Gen<^^ft> t; Gen<^^W> w;
+";
+    parse("current", src, |u| {
+        assert_eq!(answers_holding_a_pattern(u.ast), 3);
+        let (pattern, of) = entity(u.ast, "cf");
+        assert_eq!(of, None);
+        assert_eq!(u.ast.described_template(pattern), Some(entity(u.ast, "t").0));
+        assert_eq!(u.ast.reflected_key(pattern), entity(u.ast, "t").0);
+        assert_eq!(part(u.ast, "cp"), (pattern, ReflectedPart::Param(0)));
+        let (owner, annotation) = part(u.ast, "pa");
+        let first = ReflectedPart::Annotation { on: AnnotatedPlace::Entity, ordinal: Some(0) };
+        assert_eq!(annotation, first);
+        assert!(u.ast.partial_spec_info(owner).is_some());
+        assert_eq!(u.ast.reflected_key(owner), entity(u.ast, "w").0);
+    });
+}
+
+/// `parent_of` a non-dependent alias declared in a function template is
+/// the pattern, also outside the body (`o`); `parent_of` a dependent one
+/// is the instance.
+#[test]
+fn the_parent_of_an_alias_in_a_function_template() {
+    let src = "template<class T> void ft(int p) { using LX = int; Gen<parent_of(^^LX)> pl; Gen<parameters_of(parent_of(^^LX))[0]> pp;
+  using LY = T; Gen<parent_of(^^LY)> py; }
+template void ft<int>(int);
+template<class T> consteval info gx(int p) { using LY = int; return ^^LY; }
+Gen<^^ft> t; Gen<^^ft<int>> ti; Gen<^^gx> g; Gen<parent_of(gx<int>(0))> o;
+";
+    parse("parent-function", src, |u| {
+        assert_eq!(answers_holding_a_pattern(u.ast), 3, "pl, pp, o");
+        let ReflectedEntity::Entity { entity: pattern, template: None } = of_both(u.ast, "pl")
+        else {
+            panic!()
+        };
+        let t = entity(u.ast, "t").0;
+        assert_eq!(u.ast.described_template(pattern), Some(t));
+        assert_eq!(u.ast.reflected_key(pattern), t);
+        let first = ReflectedEntity::Part { owner: pattern, part: ReflectedPart::Param(0) };
+        assert_eq!(of_both(u.ast, "pp"), first);
+        // The other side: the instance, unchanged.
+        assert_eq!(entity(u.ast, "py"), (entity(u.ast, "ti").0, Some(t)));
+        let instance = entity(u.ast, "py").0;
+        assert_eq!(u.ast.reflected_key(instance), instance);
+        let (pattern, of) = entity(u.ast, "o");
+        assert_eq!(of, None);
+        assert_eq!(u.ast.described_template(pattern), Some(entity(u.ast, "g").0));
+        assert_eq!(u.ast.reflected_key(pattern), entity(u.ast, "g").0);
+    });
+}
+
+/// The same in a class template: the owner of an annotation of the parent
+/// is the pattern (`b`) or the partial specialization (`nd`).
+#[test]
+fn the_parent_of_an_alias_in_a_class_template() {
+    let src = "template<class T> struct [[=7]] W { using X = int; void g() { Gen<annotations_of(parent_of(^^X))[0]> b; } };
+template<class T> struct [[=1]] W<T *> { using X = int; void g() { Gen<annotations_of(parent_of(^^X))[0]> nd; }
+  using Y = T; void h() { Gen<parent_of(^^Y)> y; Gen<annotations_of(parent_of(^^Y))[0]> yn; } };
+template struct W<int *>;
+Gen<^^W> w; Gen<^^W<int *>> wi;
+";
+    parse("parent-class", src, |u| {
+        assert_eq!(answers_holding_a_pattern(u.ast), 2, "b, nd");
+        let w = entity(u.ast, "w").0;
+        let first = ReflectedPart::Annotation { on: AnnotatedPlace::Entity, ordinal: Some(0) };
+        let (pattern, annotation) = part(u.ast, "b");
+        assert_eq!(annotation, first);
+        assert_eq!(u.ast.described_template(pattern), Some(w));
+        assert!(u.ast.partial_spec_info(pattern).is_none());
+        assert_eq!(u.ast.reflected_key(pattern), w);
+        let ReflectedEntity::Part { owner, part: annotation } = of_both(u.ast, "nd") else {
+            panic!()
+        };
+        assert_eq!(annotation, first);
+        assert!(u.ast.partial_spec_info(owner).is_some());
+        assert_ne!(u.ast.reflected_key(owner), owner);
+        assert_eq!(u.ast.reflected_key(owner), w);
+        // The other side: the instance, unchanged.
+        let instance = type_of(u.ast, "y").unwrap();
+        assert_eq!(Some(instance), type_of(u.ast, "wi"));
+        assert_eq!(name(u.ast, instance.entity), "W<int *>");
+        assert_eq!(part(u.ast, "yn"), (instance.entity, first));
+        assert_eq!(u.ast.reflected_key(instance.entity), instance.entity);
     });
 }
 
@@ -665,21 +784,134 @@ Gen<^^Ft> f; Gen<^^Q> q; Gen<^^W<short>::N> n;
     });
 }
 
-/// Which dependent types name something: an alias and the
-/// injected-class-name do.
+/// Which dependent types name something: an alias, the
+/// injected-class-name, and a member or local class or enumeration do;
+/// the class's own template-id (`d4`) and a member of a member class
+/// named through it (`e7`) do not.
 #[test]
 fn dependent_types() {
     let src = "template<class T> struct TO { }; template<class T> using AT = TO<T>;
-template<class T> struct V { using X = T; T *d1; typename T::x *d2; TO<T> *d3; V<T> *d4; AT<T> *d5; X *d6; V *d7; };
+template<class T> struct V { using X = T; T *d1; typename T::x *d2; TO<T> *d3; V<T> *d4; AT<T> *d5; X *d6; V *d7;
+  struct N { struct NN { }; NN *n1; }; enum E { }; struct Fwd;
+  N *e1; const N *e2; typename V<T>::N *e3; E *e4; Fwd *e5; typename V<T *>::N *e6; typename N::NN *e7; };
+template<class T> void ft() { struct L { }; enum LE { }; L *l1; LE *l2; }
 ";
     parse("dependent", src, |u| {
-        let names = ["d1", "d2", "d3", "d4", "d5", "d6", "d7"].map(|field| {
-            let d = u.ast.decls.ids().find(|&d| name(u.ast, d) == format!("V::{field}")).unwrap();
+        for (var, want) in [
+            ("d1", None),
+            ("d2", None),
+            ("d3", None),
+            ("d4", None),
+            ("d5", Some("AT")),
+            ("d6", Some("V::X")),
+            ("d7", Some("V")),
+            ("e1", Some("V::N")),
+            ("e2", Some("V::N")),
+            ("e3", Some("V::N")),
+            ("e4", Some("V::E")),
+            ("e5", Some("V::Fwd")),
+            ("e6", None),
+            ("n1", Some("V::N::NN")),
+            // `N` can be explicitly specialized.
+            ("e7", None),
+            ("l1", Some("L")),
+            ("l2", Some("LE")),
+        ] {
+            let mut named =
+                u.ast.decls.ids().filter(|&d| name(u.ast, d).rsplit("::").next() == Some(var));
+            let d = named.next().unwrap();
+            assert_eq!(named.next(), None, "{var}");
             let ty = u.ast.types.pointee_sugared(u.ast.decls.get(d).ty().unwrap()).unwrap();
-            u.ast.type_entity(ty).map(|t| name(u.ast, t.entity))
-        });
-        let want = [None, None, None, None, Some("AT"), Some("V::X"), Some("V")];
-        assert_eq!(names, want.map(|n| n.map(str::to_owned)));
+            let got = u.ast.type_entity(ty).map(|t| name(u.ast, t.entity));
+            assert_eq!(got.as_deref(), want, "{var}");
+        }
+    });
+}
+
+/// One attribute before several declarators: outside a template one
+/// annotation, owned by the first declarator's entity; in an instance one
+/// for each declarator, owned by its entity.
+#[test]
+fn an_attribute_of_several_declarators_in_an_instance() {
+    let src = "struct N { [[=1]] int a, b; };
+template<class T> struct C { [[=1]] T a, b; [[=2]] void f(), g(); [[=3]] static inline T s{}, t{}; [[=4]] typedef T X, Y; };
+template<class T> void lf() { [[=5]] T p{}, q{}; Gen<^^p> p1; Gen<^^q> q1; Gen<annotations_of(^^p)[0]> pn; Gen<annotations_of(^^q)[0]> qn; }
+template void lf<int>();
+Gen<^^N::a> na1; Gen<annotations_of(^^N::a)[0]> nan; Gen<annotations_of(^^N::b)[0]> nbn;
+Gen<^^C<int>::a> a1; Gen<annotations_of(^^C<int>::a)[0]> an; Gen<^^C<int>::b> b1; Gen<annotations_of(^^C<int>::b)[0]> bn;
+Gen<^^C<int>::f> f1; Gen<annotations_of(^^C<int>::f)[0]> fn; Gen<^^C<int>::g> g1; Gen<annotations_of(^^C<int>::g)[0]> gn;
+Gen<^^C<int>::s> s1; Gen<annotations_of(^^C<int>::s)[0]> sn; Gen<^^C<int>::t> t1; Gen<annotations_of(^^C<int>::t)[0]> tn;
+Gen<^^C<int>::X> x1; Gen<annotations_of(^^C<int>::X)[0]> xn; Gen<^^C<int>::Y> y1; Gen<annotations_of(^^C<int>::Y)[0]> yn;
+";
+    parse("declarators", src, |u| {
+        let annotation = ReflectedPart::Annotation { on: AnnotatedPlace::Entity, ordinal: Some(0) };
+        let declarator = |var: &str| match of(u.ast, var) {
+            ReflectedEntity::Type(t) => u.ast.type_entity(t).unwrap().entity,
+            _ => entity(u.ast, var).0,
+        };
+        assert_eq!(arg(u.ast, "nan"), arg(u.ast, "nbn"), "one annotation");
+        assert_eq!(part(u.ast, "nan"), (declarator("na1"), annotation));
+        for (first, second) in [("a", "b"), ("f", "g"), ("s", "t"), ("x", "y"), ("p", "q")] {
+            let declarators = [first, second].map(|d| declarator(&format!("{d}1")));
+            assert_ne!(declarators[0], declarators[1]);
+            let parts = [first, second].map(|d| part(u.ast, &format!("{d}n")));
+            assert_eq!(parts, declarators.map(|d| (d, annotation)), "{first}, {second}");
+        }
+    });
+}
+
+/// A non-dependent typedef in a template: in the body `^^` names the
+/// template's own declaration, that of an instance too, so its annotation
+/// is the template's one, owned by the first declarator. A dependent one
+/// is the instance's.
+#[test]
+fn an_attribute_of_a_non_dependent_typedef_in_a_template() {
+    let src = "template<class T> void lf() { [[=9]] typedef int LX, LY; Gen<^^LX> lx1; Gen<^^LY> ly1; Gen<annotations_of(^^LX)[0]> lxn; Gen<annotations_of(^^LY)[0]> lyn; }
+template void lf<int>();
+template<class T> void ld() { [[=9]] typedef T DX, DY; Gen<^^DX> dx1; Gen<^^DY> dy1; Gen<annotations_of(^^DX)[0]> dxn; Gen<annotations_of(^^DY)[0]> dyn; }
+template void ld<int>();
+Gen<^^lf> l; Gen<^^lf<int>> li; Gen<^^ld<int>> di;
+";
+    parse("typedef-declarators", src, |u| {
+        let annotation = ReflectedPart::Annotation { on: AnnotatedPlace::Entity, ordinal: Some(0) };
+        let alias = |answer| match answer {
+            ReflectedEntity::Type(t) => u.ast.type_entity(t).unwrap().entity,
+            other => panic!("{other:?}"),
+        };
+        let function = |d: DeclId| u.ast.decls.get(d).ctx().unwrap();
+        let [x, y] = ["lx1", "ly1"].map(|var| alias(of_both(u.ast, var)));
+        assert_ne!(x, y);
+        assert_eq!(u.ast.described_template(function(x)), Some(entity(u.ast, "l").0));
+        assert_ne!(function(x), entity(u.ast, "li").0);
+        assert_eq!(args(u.ast, "lxn"), args(u.ast, "lyn"), "one annotation");
+        for var in ["lxn", "lyn"] {
+            let got = of_both(u.ast, var);
+            assert_eq!(got, ReflectedEntity::Part { owner: x, part: annotation }, "{var}");
+        }
+        let [x, y] = ["dx1", "dy1"].map(|var| alias(of(u.ast, var)));
+        assert_ne!(x, y);
+        assert_eq!(function(x), entity(u.ast, "di").0);
+        assert_eq!(part(u.ast, "dxn"), (x, annotation));
+        assert_eq!(part(u.ast, "dyn"), (y, annotation));
+    });
+}
+
+/// A namespace alias declared again is another declaration: two answers,
+/// and each row joins the one that lookup found there.
+#[test]
+fn a_namespace_alias_declared_again() {
+    let src = "namespace n { inline constexpr int v = 0; }
+namespace al = n; constexpr info r1 = ^^al; Gen<r1> first; int u1 = al::v;
+namespace al = n; constexpr info r2 = ^^al; Gen<r2> second; int u2 = al::v;
+";
+    parse("alias-again", src, |u| {
+        let [first, second] = ["first", "second"].map(|var| entity(u.ast, var));
+        assert_ne!(first, second);
+        for (marker, answer, other) in [("u1 = al", first, second), ("u2 = al", second, first)] {
+            let row = u.ast.reflected_key(u.row_entity(marker, "al", RefRole::Nns));
+            assert_eq!((row, None), answer, "{marker}");
+            assert_ne!((row, None), other, "{marker}");
+        }
     });
 }
 

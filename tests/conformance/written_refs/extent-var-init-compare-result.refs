@@ -1,0 +1,71 @@
+11:54-11:55  expr  'N' -> N@11:15 in=I::n@11:50
+16:16-16:31  type  'strong_ordering' -> std::strong_ordering@14:8 in=std::strong_ordering::less@16:32 shared=std::strong_ordering::equal@16:38,std::strong_ordering::greater@16:45 how=injected
+17:36-17:51  type  'strong_ordering' -> std::strong_ordering@14:8 in=a@17:52 how=injected
+17:55-17:59  type  'zero' -> std::zero@13:8 in=(anonymous)@17:59 routes=ord(std@12:11->std::zero@13:8)
+18:35-18:50  type  'strong_ordering' -> std::strong_ordering@14:8 in=a@18:51 how=injected
+18:54-18:58  type  'zero' -> std::zero@13:8 in=(anonymous)@18:58 routes=ord(std@12:11->std::zero@13:8)
+17:70-17:71  expr  'a' -> a@17:52 in=std::operator==@17:25
+17:72-17:73  member  'v' -> std::strong_ordering::v@15:15 in=std::operator==@17:25
+18:69-18:70  expr  'a' -> a@18:51 in=std::operator<@18:25
+18:71-18:72  member  'v' -> std::strong_ordering::v@15:15 in=std::operator<@18:25
+20:18-20:33  type  'strong_ordering' -> std::strong_ordering@14:8 in=std::strong_ordering::less@20:51 shared=std::strong_ordering::equal@20:78,std::strong_ordering::greater@21:22 routes=ord(std@12:11->std::strong_ordering@14:8)
+20:34-20:49  nns  'strong_ordering' -> std::strong_ordering@14:8 in=std::strong_ordering::less@20:51 routes=ord(std@12:11->std::strong_ordering@14:8)
+20:51-20:55  redecl  'less' -> std::strong_ordering::less@16:32 q=20:34 in=std::strong_ordering::less@20:51
+20:61-20:76  nns  'strong_ordering' -> std::strong_ordering@14:8 in=std::strong_ordering::equal@20:78 routes=ord(std@12:11->std::strong_ordering@14:8)
+20:78-20:83  redecl  'equal' -> std::strong_ordering::equal@16:38 q=20:61 in=std::strong_ordering::equal@20:78
+21:5-21:20  nns  'strong_ordering' -> std::strong_ordering@14:8 in=std::strong_ordering::greater@21:22 routes=ord(std@12:11->std::strong_ordering@14:8)
+21:22-21:29  redecl  'greater' -> std::strong_ordering::greater@16:45 q=21:5 in=std::strong_ordering::greater@21:22
+24:51-24:52  type  'V' -> V@24:17 in=a1::W::W<V>@24:31
+25:26-25:29  nns  'std' -> std@12:11 in=(anonymous)@25:46 routes=ord(::->std@12:11)
+25:31-25:46  type  'strong_ordering' -> std::strong_ordering@14:8 q=25:26 in=(anonymous)@25:46 routes=qual(std@12:11->std::strong_ordering@14:8)
+25:71-25:72  template  'W' -> a1::W@24:27 in=a1::operator<@25:16 routes=ord(a1@23:11->a1::W@24:27)
+26:20-26:23  nns  'std' -> std@12:11 in=a1::Op::operator<=>@26:41 routes=ord(::->std@12:11)
+26:25-26:40  type  'strong_ordering' -> std::strong_ordering@14:8 q=26:20 in=a1::Op::operator<=>@26:41 routes=qual(std@12:11->std::strong_ordering@14:8)
+26:59-26:61  type  'Op' -> a1::Op@26:8 in=(anonymous)@26:63 how=injected
+26:103-26:105  type  'Op' -> a1::Op@26:8 in=(anonymous)@26:107 how=injected
+27:39-27:41  type  'Op' -> a1::Op@26:8 in=a1::i@27:34 routes=ord(a1@23:11->a1::Op@26:8)
+27:47-27:49  type  'Op' -> a1::Op@26:8 in=a1::i@27:34 routes=ord(a1@23:11->a1::Op@26:8)
+27:45-27:46  operator  '<' -> a1::Op::operator<@26:87 in=a1::i@27:34 how=member adl-ns=a1@23:11 adl-cls=a1::Op@26:8 adl-bring=a1@23:11<-a1::Op@26:8 names=operator<,operator<=> routes=none search=operator<:member+unqualified+adl(a1::operator<@25:16) search=operator<=>:member+member-rev+unqualified+adl() cand=ord(a1::operator<@25:16)
+28:34-28:35  type  'T' -> T@28:17 in=a1::R@28:26
+28:32-28:33  expr  'i' -> a1::i@27:34 in=a1::R@28:26 routes=ord(a1@23:11->a1::i@27:34)
+28:30-28:31  template  'I' -> I@11:25 in=a1::R@28:26 routes=ord(::->I@11:25)
+29:15-29:16  nns  'R' -> a1::R@28:26 in=static_assert@29:1 routes=ord(a1@23:11->a1::R@28:26)
+29:23-29:24  expr  'n' -> I<2>::n@11:50 q=29:15 in=static_assert@29:1
+32:51-32:52  type  'V' -> V@32:17 in=a2::W::W<V>@32:31
+33:20-33:21  spec-target  'W' -> a2::W@32:27 in=a2::W@33:20
+34:26-34:29  nns  'std' -> std@12:11 in=(anonymous)@34:46 routes=ord(::->std@12:11)
+34:31-34:46  type  'strong_ordering' -> std::strong_ordering@14:8 q=34:26 in=(anonymous)@34:46 routes=qual(std@12:11->std::strong_ordering@14:8)
+34:71-34:72  template  'W' -> a2::W@32:27 in=a2::operator<@34:16 routes=ord(a2@31:11->a2::W@32:27)
+35:20-35:23  nns  'std' -> std@12:11 in=a2::Op::operator<=>@35:41 routes=ord(::->std@12:11)
+35:25-35:40  type  'strong_ordering' -> std::strong_ordering@14:8 q=35:20 in=a2::Op::operator<=>@35:41 routes=qual(std@12:11->std::strong_ordering@14:8)
+35:59-35:61  type  'Op' -> a2::Op@35:8 in=(anonymous)@35:63 how=injected
+35:103-35:105  type  'Op' -> a2::Op@35:8 in=(anonymous)@35:107 how=injected
+36:39-36:41  type  'Op' -> a2::Op@35:8 in=a2::i@36:34 routes=ord(a2@31:11->a2::Op@35:8)
+36:47-36:49  type  'Op' -> a2::Op@35:8 in=a2::i@36:34 routes=ord(a2@31:11->a2::Op@35:8)
+36:45-36:46  operator  '<' -> a2::Op::operator<@35:87 in=a2::i@36:34 how=member adl-ns=a2@31:11 adl-cls=a2::Op@35:8 adl-bring=a2@31:11<-a2::Op@35:8 names=operator<,operator<=> routes=none search=operator<:member+unqualified+adl(a2::operator<@34:16) search=operator<=>:member+member-rev+unqualified+adl() cand=ord(a2::operator<@34:16)
+37:34-37:35  type  'T' -> T@37:17 in=a2::R@37:26
+37:32-37:33  expr  'i' -> a2::i@36:34 in=a2::R@37:26 routes=ord(a2@31:11->a2::i@36:34)
+37:30-37:31  template  'I' -> I@11:25 in=a2::R@37:26 routes=ord(::->I@11:25)
+38:15-38:16  nns  'R' -> a2::R@37:26 in=static_assert@38:1 routes=ord(a2@31:11->a2::R@37:26)
+38:23-38:24  expr  'n' -> I<1>::n@11:50 q=38:15 in=static_assert@38:1
+keys  key=alias:a1::R@28:26<int> rows=0 unaccounted=1 cert=0
+keys  key=alias:a1::R@28:26<int> place=written:nns@29:15
+keys  key=alias:a1::R@28:26<int> root[0]=I<i>
+keys  key=alias:a1::R@28:26<int> unaccounted-misses=1
+keys  key=alias:a2::R@37:26<int> rows=0 unaccounted=1 cert=0
+keys  key=alias:a2::R@37:26<int> place=written:nns@38:15
+keys  key=alias:a2::R@37:26<int> root[0]=I<i>
+keys  key=alias:a2::R@37:26<int> unaccounted-misses=1
+token-less  17:72  builtin-conversion -> (builtin) in=std::operator==@17:25 how=builtin
+token-less  18:71  builtin-conversion -> (builtin) in=std::operator<@18:25 how=builtin
+token-less  20:56  builtin-conversion -> (builtin) in=std::strong_ordering::less@20:51 how=builtin
+token-less  20:84  builtin-conversion -> (builtin) in=std::strong_ordering::equal@20:78 how=builtin
+token-less  21:30  builtin-conversion -> (builtin) in=std::strong_ordering::greater@21:22 how=builtin
+token-less  24:57  builtin-conversion -> (builtin) in=a1::W::W<V>@24:31 how=builtin
+token-less  26:41  defaulted-cmp-member[0] -> (builtin) in=a1::Op::operator<=>@26:41 how=builtin routes=none
+token-less  26:41  defaulted-cmp-member[0] -> (builtin) in=a1::Op::operator==@26:41 how=builtin routes=none
+token-less  26:87  defaulted-cmp-member[0] -> a1::Op::operator<=>@26:41 in=a1::Op::operator<@26:87 rewritten how=member adl-ns=a1@23:11 adl-cls=a1::Op@26:8 adl-bring=a1@23:11<-a1::Op@26:8 names=operator<,operator<=> routes=none cand=ord(a1::operator<@25:16)+adl(a1::operator<@25:16)
+token-less  32:57  builtin-conversion -> (builtin) in=a2::W::W<V>@32:31 how=builtin
+token-less  35:41  defaulted-cmp-member[0] -> (builtin) in=a2::Op::operator<=>@35:41 how=builtin routes=none
+token-less  35:41  defaulted-cmp-member[0] -> (builtin) in=a2::Op::operator==@35:41 how=builtin routes=none
+token-less  35:87  defaulted-cmp-member[0] -> a2::Op::operator<=>@35:41 in=a2::Op::operator<@35:87 rewritten how=member adl-ns=a2@31:11 adl-cls=a2::Op@35:8 adl-bring=a2@31:11<-a2::Op@35:8 names=operator<,operator<=> routes=none cand=ord(a2::operator<@34:16)+adl(a2::operator<@34:16)

@@ -2,7 +2,7 @@ classes.cpp errors=0
 --- refs.rows 634094518912e451 1855
 --- refs.keys 09612b07b5ecb5a5 2
 --- refs.specs 09612b07b5ecb5a5 2
---- refs.lines c0d315cfe3ca4641 206444
+--- refs.lines d41b602492492345 206914
 --- refs.dump ab608fac2f096433 658
 --- extents dbd651822305c2ce 3559
 --- extents.dump 99dcddf33f264e3f 871
@@ -23,7 +23,7 @@ templates.cpp errors=0
 --- refs.rows f8941b943e5d076d 4623
 --- refs.keys 09612b07b5ecb5a5 2
 --- refs.specs 6c84eed4e9538e7f 457
---- refs.lines fb9d543dc9330029 232873
+--- refs.lines c6025ec0180673f1 234441
 --- refs.dump 7f4b69fe6a55d5c7 1986
 --- extents 99e1e2c157f42b40 4111
 --- extents.dump ecedd87dbc164f50 1277
@@ -44,7 +44,7 @@ errors.cpp errors=3
 --- refs.rows f764509ccc671c38 1084
 --- refs.keys 09612b07b5ecb5a5 2
 --- refs.specs 09612b07b5ecb5a5 2
---- refs.lines 0be4f5abb1247591 201637
+--- refs.lines 12d04f08423d42e6 202985
 --- refs.dump 0ad61496d371b185 422
 --- extents c4ba957abb0d313f 1989
 --- extents.dump 02d52b7e5dae0255 472
@@ -65,7 +65,7 @@ macros.cpp errors=0
 --- refs.rows 63a1d7e5faa0bccf 710
 --- refs.keys 09612b07b5ecb5a5 2
 --- refs.specs 09612b07b5ecb5a5 2
---- refs.lines 8ee1ff5901c0affb 206771
+--- refs.lines 6c96a8e3e7e7bf4f 207241
 --- refs.dump 705357a4d4deb1d7 376
 --- extents 122bea96344ec179 1868
 --- extents.dump 01fc092cff4873dc 364
