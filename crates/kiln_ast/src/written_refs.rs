@@ -1108,7 +1108,9 @@ impl FoundSetId {
 pub const FOUND_ADL: u8 = 1;
 /// [`FoundSet::flags`]: the class searched has a dependent base and does
 /// not declare the name itself, so the instantiation's lookup can find
-/// more ([temp.dep.type], [class.member.lookup]/2).
+/// more ([temp.dep.type], [class.member.lookup]/2); or the first name of the
+/// member's qualifier is looked up again in the object's class
+/// ([basic.lookup.qual.general]/3).
 pub const FOUND_DEPENDENT_BASE: u8 = 2;
 /// [`FoundSet::flags`]: an element is a dependent using-declarator,
 /// whose target exists per specialization only.
@@ -1172,8 +1174,8 @@ impl FoundSet<'_> {
     }
 
     /// True when the class searched has a dependent base that could
-    /// supply the name: the class does not declare it itself
-    /// (spec/ast.md §18.12.2).
+    /// supply the name: the class does not declare it itself; or when the
+    /// instantiation can search another class (spec/ast.md §18.12.2).
     pub fn dependent_base(&self) -> bool {
         self.flags & FOUND_DEPENDENT_BASE != 0
     }
@@ -1383,6 +1385,9 @@ pub struct RefMark {
     pub decls: u32,
     /// Token-less selection rows before the mark (§18.15).
     pub token_less: u32,
+    /// Judged checks noted before the mark
+    /// ([`WrittenRefs::note_judged_check`]).
+    pub judged_checks: u32,
 }
 
 /// The AST node that causes a token-less selection (spec/ast.md §18.15, WP-3706).
@@ -2220,6 +2225,15 @@ struct SubstTable {
     /// Sparse map for keys whose matched written/member declaration differs
     /// from `key.template` (e.g. a redeclaration of a partial specialization).
     key_region_decl: HashMap<SubstKeyId, DeclId>,
+    /// The completed constraint checks that were found to select nothing
+    /// without a token, and whose answer no key of this table has (§18.14.4,
+    /// WP-6214): those that gave no key because they were trivial, and those
+    /// whose key an imported image could not carry. The entity's first
+    /// declaration and the canonical arguments, with the check's place in
+    /// the order they were noted in. Later declarations do not change the
+    /// answer. Being here does not make a check trivial: its region decides
+    /// that first. Carried in snapshots and declaration images; never dumped.
+    judged_checks: FxHashMap<(DeclId, ArgListId), u32>,
     /// Sparse spelling records of the keys whose opening site converted a
     /// template-id (§18.14.13, WP-5118). Empty when keys are off.
     key_spelling: FxHashMap<SubstKeyId, KeySpelling>,
@@ -3844,6 +3858,30 @@ pub enum RegionPart {
     Members = 17,
     /// A function parameter's written default argument (§18.19; no key reads it).
     FunctionDefault = 18,
+    /// The type of a non-type template parameter in a class's template head
+    /// that an out-of-class member declaration repeats (`index` = the head's
+    /// template depth; §18.19; no key reads it).
+    EnclosingNttpType = 19,
+    /// A template template parameter's own list in a repeated class head
+    /// (`index` as [`RegionPart::EnclosingNttpType`]).
+    EnclosingTtpParams = 20,
+    /// The requires-clause or a type-constraint of a repeated class head
+    /// (`index` as [`RegionPart::EnclosingNttpType`]). After the two others:
+    /// a placeholder type-constraint has the extent of its parameter's type,
+    /// and the later part classifies the entry, as in the class's own head.
+    EnclosingConstraint = 21,
+    /// A requires-clause or a type-constraint of a function template one of
+    /// whose constraints has no span (`index` as [`RegionPart::Constraint`]).
+    /// Its satisfaction keys keep no account and no key reads this part. A
+    /// guard that no known form reaches (§18.19).
+    AbbreviatedConstraint = 22,
+    /// The template arguments of a class template's partial specialization
+    /// that the qualifier of an out-of-class declaration repeats
+    /// (`template <class T> struct A<T, P<T>>::N {};`; `index` as
+    /// [`RegionPart::EnclosingNttpType`]). A function or variable that is a
+    /// member of the partial specialization itself has them as its own
+    /// [`RegionPart::Args`].
+    EnclosingArgs = 23,
 }
 
 impl RegionPart {
@@ -3869,13 +3907,52 @@ impl RegionPart {
             16 => Some(RegionPart::Body),
             17 => Some(RegionPart::Members),
             18 => Some(RegionPart::FunctionDefault),
+            19 => Some(RegionPart::EnclosingNttpType),
+            20 => Some(RegionPart::EnclosingTtpParams),
+            21 => Some(RegionPart::EnclosingConstraint),
+            22 => Some(RegionPart::AbbreviatedConstraint),
+            23 => Some(RegionPart::EnclosingArgs),
             _ => None,
         }
     }
 
+    /// The part of an out-of-class member declaration that repeats this part
+    /// of its class's template head ([temp.mem]/1) or a partial
+    /// specialization's arguments (§18.19 "Copies of a class's head").
+    pub const fn repeated(self) -> Option<RegionPart> {
+        match self {
+            RegionPart::NttpType => Some(RegionPart::EnclosingNttpType),
+            RegionPart::TtpParams => Some(RegionPart::EnclosingTtpParams),
+            RegionPart::Constraint => Some(RegionPart::EnclosingConstraint),
+            RegionPart::Args => Some(RegionPart::EnclosingArgs),
+            _ => None,
+        }
+    }
+
+    /// Whether the part is a declaration's own requires-clause or
+    /// type-constraint, with an account ([`RegionPart::Constraint`]) or
+    /// without ([`RegionPart::AbbreviatedConstraint`]).
+    pub const fn is_constraint(self) -> bool {
+        matches!(self, RegionPart::Constraint | RegionPart::AbbreviatedConstraint)
+    }
+
+    /// Whether the part lies in a repeated class head or in the qualifier
+    /// after it. Such a span says
+    /// nothing about the declaration's own parts.
+    pub const fn is_enclosing(self) -> bool {
+        matches!(
+            self,
+            RegionPart::EnclosingNttpType
+                | RegionPart::EnclosingTtpParams
+                | RegionPart::EnclosingConstraint
+                | RegionPart::EnclosingArgs
+        )
+    }
+
     /// Whether this part belongs to a substitution key of `kind`. The
     /// selection-coverage parts (`DeclType`, `EnumBase`, `Contract`, `Body`,
-    /// `Members`, `FunctionDefault`, §18.19) belong to none.
+    /// `Members`, `FunctionDefault`, the `Enclosing` parts and
+    /// `AbbreviatedConstraint`, §18.19) belong to none.
     pub const fn belongs_to(self, kind: SubstKind) -> bool {
         match kind {
             SubstKind::PartialMatch => {
@@ -3916,6 +3993,13 @@ pub struct RegionSpan {
     /// Parameter position for `NttpType`/`TtpParams`/`DefaultArg`/`ParamType`,
     /// or 0 for `Args`/others.
     pub index: u16,
+}
+
+impl RegionSpan {
+    /// Whether `entry` is in the span.
+    pub fn contains(&self, entry: WrittenRefId) -> bool {
+        (self.lo as usize..self.hi as usize).contains(&entry.index())
+    }
 }
 
 /// Whether a delegation edge on a substitution key was produced directly by
@@ -7439,6 +7523,7 @@ impl WrittenRefs {
             entries: self.entries.len() as u32,
             decls: decls as u32,
             token_less: self.token_less.len() as u32,
+            judged_checks: self.subst.judged_checks.len() as u32,
         }
     }
 
@@ -9543,7 +9628,7 @@ mod tests {
         assert_eq!(t.using_directive(first), None);
         t.set_how(second, RefLookup::Adl);
         assert_eq!(t.get(second).how, RefLookup::Adl);
-        t.truncate(RefMark { entries: 1, decls: 0, token_less: 0 });
+        t.truncate(RefMark { entries: 1, decls: 0, token_less: 0, judged_checks: 0 });
         assert_eq!(t.using_directive(second), None);
         assert!(t.adl_set(first).is_some());
         assert!(t.provenance_mem().0 > 0);
@@ -10026,7 +10111,7 @@ mod tests {
         t.set_target(outer, None, None, REF_DEPENDENT);
         let ids: Vec<_> = t.found_rows().iter().map(|r| r.0).collect();
         assert_eq!(ids, [outer, later]);
-        t.truncate(RefMark { entries: 2, decls: 0, token_less: 0 });
+        t.truncate(RefMark { entries: 2, decls: 0, token_less: 0, judged_checks: 0 });
         assert_eq!(t.found_rows(), &[(outer, s)]);
         assert_eq!(t.found_set_count(), 1, "the sets stay interned");
     }
@@ -10072,7 +10157,7 @@ mod tests {
         t.note_pattern_udir(w0, DeclId::new(30), DeclId::new(31));
         t.note_pattern_udir(w1, DeclId::new(30), DeclId::new(32));
         assert_eq!(t.pattern_udir(w1, DeclId::new(30)), Some(DeclId::new(32)));
-        t.truncate(RefMark { entries: 1, decls: 0, token_less: 0 });
+        t.truncate(RefMark { entries: 1, decls: 0, token_less: 0, judged_checks: 0 });
         assert_eq!(t.pattern_entry(PatternNode::Expr(ExprId::new(7))), None);
         assert_eq!(t.pattern_udir(w1, DeclId::new(30)), None);
         assert_eq!(t.pattern_udir(w0, DeclId::new(30)), Some(DeclId::new(31)));

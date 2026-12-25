@@ -644,7 +644,7 @@ impl Cg<'_> {
                 let ty = ast.exprs.get(a0).ty();
                 let t = &ast.types;
                 let numeric = t.is_integral(ty) || t.as_enum(ty).is_some() || t.is_floating(ty);
-                if !numeric || self.may_have_side_effects(a0) {
+                if !numeric || self.operand_may_have_side_effects(a0) {
                     V::C(self.m.const_int(LTy::I32, 0))
                 } else {
                     let v = self.emit_scalar(a0)?;

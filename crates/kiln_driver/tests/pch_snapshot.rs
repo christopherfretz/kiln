@@ -158,6 +158,59 @@ static_assert(alignof(typename [: saved :]) == 16);
         assert_eq!(note(&loaded), USED, "{}", loaded.stderr);
     }
 
+    // [expr.sizeof], WP-5906: the evaluator's array types over a class that
+    // is incomplete at the end of the prefix are the complete class's in the
+    // consumer, as in the text; so are those completed inside the prefix.
+    #[test]
+    fn array_of_class_completed_after_restore() {
+        let d = scratch("array_completed_later");
+        std::fs::write(
+            d.join("h.h"),
+            r"#pragma once
+struct S;
+constexpr S (*rows)[2][3] = nullptr;
+static_assert(rows == nullptr);
+struct D;
+constexpr D (*later)[3] = nullptr;
+static_assert(later == nullptr);
+struct D { long a, b; };
+inline constexpr unsigned long size = sizeof(D[3]);
+enum E { A, B = ((E(*)[3])0 == nullptr), C = 1LL << 40 };
+inline constexpr E big = C;
+enum { bound = sizeof(E[3]) };
+inline constexpr unsigned long unbounded = alignof(D[]);
+template <class T> struct Pair { T a, b; };
+struct Cell { _Atomic(Pair<int>) v; char z; };
+inline constexpr unsigned long cell = sizeof(Cell);
+template <class T> struct Slot { _Atomic(Pair<T>) v; char z; };
+",
+        )
+        .unwrap();
+        std::fs::write(
+            d.join("t.cpp"),
+            r"
+struct alignas(8) S { int a, b; };
+static_assert(sizeof(S[3]) == 24 && alignof(S[3]) == 8 && sizeof(S[2][3]) == 48);
+constexpr S k[2][3] = {{{1, 2}, {3, 4}, {5, 6}}, {{7, 8}, {9, 10}, {11, 12}}};
+constexpr const S (*p)[3] = k;
+static_assert(p[1][2].b == 12 && &p[1] - &p[0] == 1);
+static_assert(size == 48 && sizeof(D[3]) == 48);
+static_assert(sizeof(E[3]) == 24 && bound == 24 && big == C);
+static_assert(unbounded == 8 && alignof(S[]) == 8 && alignof(D[][2]) == 8);
+static_assert(cell == 16 && sizeof(Cell) == 16 && sizeof(Slot<short>) == 8);
+int array[bound == 24 ? 1 : -1];
+",
+        )
+        .unwrap();
+        for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+            ok(&d, &["-std=c++20", level, "-include", "h.h", "-fsyntax-only", "t.cpp"]);
+            ok(&d, &["-std=c++20", level, "-x", "c++-header", "h.h", "-o", "h.pch"]);
+            let a = ["-std=c++20", level, "-include-pch", "h.pch", "-v", "-fsyntax-only", "t.cpp"];
+            let loaded = ok(&d, &a);
+            assert_eq!(note(&loaded), USED, "{}", loaded.stderr);
+        }
+    }
+
     /// The modes: the default and bare (both sides), `=write` and `=load`
     /// (one side each), `-fno-` (neither), the last one winning.
     #[test]
@@ -367,7 +420,9 @@ static_assert(alignof(typename [: saved :]) == 16);
         let old = format!("its section has format version 0, expected {}", format_version());
         // The last version without definition-only routes (WP-5764).
         let without = format!("its section has format version 353, expected {}", format_version());
-        let cases: [(&str, Box<Edit>); 4] = [
+        // The last version without the judged checks (WP-6214).
+        let before = format!("its section has format version 396, expected {}", format_version());
+        let cases: [(&str, Box<Edit>); 5] = [
             ("its section is truncated (no header)", Box::new(|b: &[u8]| b[..5].to_vec())),
             (
                 "its section is not a kiln snapshot (bad magic)",
@@ -377,6 +432,10 @@ static_assert(alignof(typename [: saved :]) == 16);
             (
                 &without,
                 Box::new(|b: &[u8]| [&b[..8], &353_u32.to_le_bytes()[..], &b[12..]].concat()),
+            ),
+            (
+                &before,
+                Box::new(|b: &[u8]| [&b[..8], &396_u32.to_le_bytes()[..], &b[12..]].concat()),
             ),
         ];
         for (why, edit) in cases {
@@ -478,6 +537,27 @@ static_assert(alignof(typename [: saved :]) == 16);
         }
     }
 
+    /// WP-6087: a snapshot that holds `T{T{}}` as `T{}` is not used, even
+    /// when the schema and the build agree.
+    #[test]
+    fn old_elided_list_casts_replay() {
+        let d = built("old-elided-list-casts", &[]);
+        let pch = std::fs::read(d.join("h.pch")).unwrap();
+        let old_versions = [None, Some("0")]
+            .map(|policy| with_identity_component(&pch, "elided list casts", policy));
+        for flags in [&[][..], &["-Xclang", "-fno-validate-pch"][..]] {
+            let args = consume(flags);
+            std::fs::write(d.join("h.pch"), &pch).unwrap();
+            assert_eq!(note(&ok(&d, &args)), USED);
+            for old in &old_versions {
+                std::fs::write(d.join("h.pch"), old).unwrap();
+                let replay = ok(&d, &args);
+                assert_eq!(note(&replay), "not used: elided list casts differ");
+                assert!(replay.stderr.contains("[-Wpch-snapshot-unused]"), "{}", replay.stderr);
+            }
+        }
+    }
+
     /// [support.srcloc.cons], WP-5556: a snapshot whose source-location
     /// values are those of a macro invocation's start is not used, even
     /// when the schema and the build agree.
@@ -496,6 +576,43 @@ static_assert(alignof(typename [: saved :]) == 16);
                 let replay = ok(&d, &args);
                 assert_eq!(note(&replay), "not used: source-location positions differ");
                 assert!(replay.stderr.contains("[-Wpch-snapshot-unused]"), "{}", replay.stderr);
+            }
+        }
+    }
+
+    /// WP-5674: the producer's record of the variable template definitions
+    /// to instantiate decides what a consumer defines. An older one missed
+    /// `M::m<int *>` here: a restored snapshot left it undefined.
+    #[test]
+    fn old_variable_template_definitions_replay() {
+        let d = scratch("old-variable-template-definitions");
+        std::fs::write(
+            d.join("h.h"),
+            "struct M { template<class T> static T m; template<class T> static T m<T *>; };\n\
+             struct D { int id; D() : id(7) {} };\n\
+             template<class T> T M::m<T *>;\n\
+             inline int in_header() { return M::m<D *>.id; }\n",
+        )
+        .unwrap();
+        std::fs::write(d.join("use.cpp"), "int use() { return in_header(); }\n").unwrap();
+        ok(&d, &["-std=c++20", "-x", "c++-header", "h.h", "-o", "h.pch"]);
+        let path = d.join("h.pch");
+        let pch = std::fs::read(&path).unwrap();
+        let old = [None, Some("0")]
+            .map(|policy| with_identity_component(&pch, "variable template definitions", policy));
+        for flags in [&[][..], &["-Xclang", "-fno-validate-pch"][..]] {
+            let base = ["-std=c++20", "-v", "-S", "-emit-llvm", "-include-pch", "h.pch", "use.cpp"];
+            let args = [&base[..], flags, &["-o", "-"]].concat();
+            std::fs::write(&path, &pch).unwrap();
+            let restored = ok(&d, &args);
+            assert_eq!(note(&restored), USED);
+            assert!(restored.stdout.contains("@_ZN1M1mIP1DEE = linkonce_odr"));
+            for old in &old {
+                std::fs::write(&path, old).unwrap();
+                let replay = ok(&d, &args);
+                assert_eq!(note(&replay), "not used: variable template definitions differ");
+                assert!(replay.stderr.contains("[-Wpch-snapshot-unused]"), "{}", replay.stderr);
+                assert_eq!(replay.stdout, restored.stdout);
             }
         }
     }
@@ -566,6 +683,318 @@ static_assert(alignof(typename [: saved :]) == 16);
             let replay = ok(&d, &args);
             assert_eq!(note(&replay), "not used: befriended member functions differ");
             assert!(replay.stderr.contains("[-Wpch-snapshot-unused]"), "{}", replay.stderr);
+        }
+    }
+
+    /// [basic.lookup.qual.general]/2-3, WP-5792. A snapshot of a kiln that
+    /// kept the definition's answer has the same layout: the value of a
+    /// constant whose member access has a qualifier, and a destructor call
+    /// without its qualifier. The header changes after the build so that the
+    /// snapshot holds the old answers and the replay gives the new ones.
+    #[test]
+    fn old_member_qualifier_lookup_replays() {
+        for compat in ["-fclang-compat=22", "-fclang-compat=19"] {
+            let d = scratch(&format!("old-member-qualifier-lookup-{}", &compat[15..]));
+            let header = "template <int I> struct Lg { static constexpr int f() { return I; } };\n\
+                 struct B1 { int *p; ~B1() { *p = 1; } };\n\
+                 struct B2 { int *p; ~B2() { *p = 2; } };\n\
+                 namespace N { using B = Lg<1>; using D = B1; }\n\
+                 struct HN { struct N { using B = Lg<2>; using D = B2; }; };\n\
+                 template <class T> constexpr int h() {\n\
+                 struct L : T, Lg<1>, Lg<2> {}; L l{}; return l.N::B::f(); }\n\
+                 constexpr int v = h<HN>();\n\
+                 template <class T> void destroy(T *t) { t->N::D::~D(); }\n";
+            std::fs::write(
+                d.join("t.cpp"),
+                "struct X : B1, B2, HN {};\nvoid use(X *x) { destroy(x); }\nint g = v;\n",
+            )
+            .unwrap();
+            let old_answers =
+                header.replace("using B = Lg<2>; using D = B2;", "using B = Lg<1>; using D = B1;");
+            assert_ne!(old_answers, header);
+            std::fs::write(d.join("h.h"), old_answers).unwrap();
+            let write = [
+                "-std=c++20",
+                compat,
+                "-fkiln-pch-snapshot",
+                "-x",
+                "c++-header",
+                "h.h",
+                "-o",
+                "h.pch",
+            ];
+            ok(&d, &write);
+            let pch = std::fs::read(d.join("h.pch")).unwrap();
+            // The same size and time: the snapshot's file check sees no change.
+            let time = std::fs::metadata(d.join("h.h")).unwrap().modified().unwrap();
+            std::fs::write(d.join("h.h"), header).unwrap();
+            let h = std::fs::File::options().write(true).open(d.join("h.h")).unwrap();
+            h.set_modified(time).unwrap();
+            let read = [
+                "-std=c++20",
+                compat,
+                "-include-pch",
+                "h.pch",
+                "-v",
+                "-Xclang",
+                "-fno-validate-pch",
+                "-S",
+                "-emit-llvm",
+                "t.cpp",
+                "-o",
+                "t.ll",
+            ];
+            let answers = || {
+                let ir = std::fs::read_to_string(d.join("t.ll")).unwrap();
+                [1, 2].map(|n| {
+                    (
+                        ir.contains(&format!("global i32 {n}")),
+                        ir.contains(&format!("call void @_ZN2B{n}D")),
+                    )
+                })
+            };
+            assert_eq!(note(&ok(&d, &read)), USED);
+            assert_eq!(answers(), [(true, true), (false, false)], "the snapshot's answers");
+            for old in [None, Some("0")] {
+                let old = with_identity_component(&pch, "member qualifier lookup", old);
+                std::fs::write(d.join("h.pch"), old).unwrap();
+                assert_eq!(note(&ok(&d, &read)), "not used: member qualifier lookup differs");
+                assert_eq!(answers(), [(false, false), (true, true)], "{compat}");
+            }
+        }
+    }
+
+    /// WP-5906: the type table's index of entries that wait for their class
+    /// is not stored. Loaded entries, new ones over the same classes made
+    /// before and after they are complete, and classes filled while another
+    /// one is, have the layouts and members they have in the text.
+    #[test]
+    fn waiting_type_entries_after_restore() {
+        let d = scratch("waiting_type_entries");
+        std::fs::write(
+            d.join("h.h"),
+            r"#pragma once
+struct S; struct Never; struct Inner; struct Outer; enum E : char;
+constexpr S (*s2)[2] = nullptr;
+constexpr S (*s23)[2][3] = nullptr;
+constexpr Never (*never)[2] = nullptr;
+constexpr Outer (*outers)[2] = nullptr;
+constexpr E (*es)[4] = nullptr;
+static_assert(!s2 && !s23 && !never && !outers && !es);
+struct Early { Early (*kids)[2]; mutable int hits; int k; };
+constexpr Early early{nullptr, 0, 1};
+static_assert(early.k == 1);
+",
+        )
+        .unwrap();
+        std::fs::write(
+            d.join("t.cpp"),
+            r"
+constexpr S (*s5)[5] = nullptr;
+constexpr S (*s235)[5][2][3] = nullptr;
+static_assert(!s5 && !s235 && !s2);
+struct alignas(16) S { S (*self)[2]; long a; mutable int m; };
+struct Inner { Outer (*up)[2]; mutable int hits; int k; };
+struct Outer { Inner in[2]; long l; };
+enum E : char { A, B };
+template <unsigned long> struct Num;
+Num<sizeof(S[2])> *n1; Num<sizeof(S[2][3])> *n2; Num<sizeof(S[5])> *n3; Num<sizeof(S[5][2][3])> *n4;
+static_assert(sizeof(S[2]) == 64 && sizeof(S[2][3]) == 192 && alignof(S[2][3]) == 16);
+static_assert(sizeof(S[5]) == 160 && sizeof(S[5][2][3]) == 960 && sizeof(E[4]) == 4);
+constexpr S sv[2][3] = {{{nullptr, 1, 2}, {nullptr, 3, 4}}, {{nullptr, 5, 6}, {nullptr, 7, 8}}};
+static_assert(sv[1][1].a == 7);
+constexpr Outer ov[2] = {{{{nullptr, 0, 3}, {nullptr, 0, 4}}, 5}, {{{nullptr, 0, 6}, {nullptr, 0, 7}}, 8}};
+static_assert(ov[1].in[1].k == 7 && ov[1].l == 8 && sizeof(Outer[2]) == 80);
+constexpr Early ev[2] = {{nullptr, 0, 2}, {nullptr, 0, 3}};
+static_assert(ev[1].k == 3);
+int loads() { return sv[1][1].m + ov[1].in[1].hits + ev[1].hits; }
+int folds() { return sv[1][1].a + ov[1].in[1].k + ev[1].k; }
+",
+        )
+        .unwrap();
+        for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+            let base = ["-std=c++20", level, "-O0", "-S", "-emit-llvm", "-o", "-"];
+            let text = ok(&d, &[&base[..], &["-include", "h.h", "t.cpp"]].concat()).stdout;
+            ok(&d, &["-std=c++20", level, "-x", "c++-header", "h.h", "-o", "h.pch"]);
+            let loaded = ok(&d, &[&base[..], &["-include-pch", "h.pch", "-v", "t.cpp"]].concat());
+            assert_eq!(note(&loaded), USED, "{}", loaded.stderr);
+            assert_eq!(loaded.stdout, text, "{level}");
+            let mutable = "constexpr int no = MEMBER;\n";
+            for member in ["sv[1][1].m", "ov[1].in[1].hits", "ev[1].hits"] {
+                let main = std::fs::read_to_string(d.join("t.cpp")).unwrap();
+                std::fs::write(d.join("e.cpp"), main + &mutable.replace("MEMBER", member)).unwrap();
+                let args = ["-std=c++20", level, "-fsyntax-only", "-include-pch", "h.pch", "e.cpp"];
+                let o = kiln(&d, &args);
+                assert_eq!(o.code, 1, "{level} {member}");
+                assert!(o.stderr.contains("read of mutable member"), "{member}: {}", o.stderr);
+            }
+        }
+    }
+
+    /// [EXT] `aligned` on the definition of an opaque enumeration, WP-5906
+    /// (spec/sema.md §4.2): the definition's alignment holds from there on.
+    /// The warning about an earlier use of the other alignment belongs to one
+    /// parse: a use inside a snapshot or a declaration image is not known,
+    /// and the same text warns. This pins that silent case.
+    #[test]
+    fn opaque_enum_alignment_used_in_prefix() {
+        let d = scratch("opaque_enum_alignment");
+        std::fs::write(
+            d.join("h.h"),
+            "enum U : char;\nstruct HU { char c; U e; };\n\
+             inline constexpr unsigned long used = alignof(U) * 10 + sizeof(HU);\nenum N : char;\n",
+        )
+        .unwrap();
+        let after = "static_assert(used == 12);\n\
+                     enum __attribute__((aligned(8))) U : char { A };\n\
+                     static_assert(alignof(U) == 8 && sizeof(HU) == 2);\n\
+                     struct Later { char c; U e; };\nstatic_assert(sizeof(Later) == 16);\n";
+        std::fs::write(d.join("t.cpp"), after).unwrap();
+        // Declared in the prefix, used after it: known.
+        let known = format!(
+            "{after}static_assert(alignof(N) == 1);\n\
+             enum __attribute__((aligned(4))) N : char {{ B }};\nstatic_assert(alignof(N) == 4);\n"
+        );
+        std::fs::write(d.join("n.cpp"), known).unwrap();
+        std::fs::write(
+            d.join("m.cppm"),
+            "export module m;\nextern \"C++\" {\nexport enum U : char;\n\
+             export struct HU { char c; U e; };\n\
+             export inline constexpr unsigned long used = alignof(U) * 10 + sizeof(HU);\n}\n",
+        )
+        .unwrap();
+        for hu in [2, 16] {
+            let user = after.replace("sizeof(HU) == 2", &format!("sizeof(HU) == {hu}"));
+            std::fs::write(d.join(format!("u{hu}.cpp")), format!("import m;\n{user}")).unwrap();
+        }
+        let warned = |o: &Out, name: &str| {
+            let n = o.stderr.matches("-Wenum-alignment-changed").count();
+            assert_eq!(n, o.stderr.matches(&format!("definition of '{name}' changes")).count());
+            n
+        };
+        for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+            let base = ["-std=c++20", level, "-fsyntax-only"];
+            let text = ok(&d, &[&base[..], &["-include", "h.h", "t.cpp"]].concat());
+            assert_eq!(warned(&text, "U"), 1, "{level}: {}", text.stderr);
+            ok(&d, &["-std=c++20", level, "-x", "c++-header", "h.h", "-o", "h.pch"]);
+            let pch = [&base[..], &["-include-pch", "h.pch", "-v"]].concat();
+            let silent = ok(&d, &[&pch[..], &["t.cpp"]].concat());
+            assert_eq!(note(&silent), USED, "{}", silent.stderr);
+            assert_eq!(warned(&silent, "U"), 0, "{level}: {}", silent.stderr);
+            let later = ok(&d, &[&pch[..], &["n.cpp"]].concat());
+            assert_eq!(note(&later), USED, "{}", later.stderr);
+            assert_eq!(warned(&later, "N"), 1, "{level}: {}", later.stderr);
+            // Replayed from its text the unit's use is known; from its
+            // declaration image it is not. Kind 1 lays `HU` out with the
+            // text; the others when the importer asks, after the definition
+            // (as clang).
+            for (kind, user, n) in [
+                ("-fkiln-bmi-kind=1", "u2.cpp", 1),
+                ("-fkiln-bmi-kind=2", "u16.cpp", 1),
+                ("-fkiln-bmi-image", "u16.cpp", 0),
+            ] {
+                ok(&d, &["-std=c++20", level, kind, "--precompile", "m.cppm", "-o", "m.pcm"]);
+                let args = [&base[..], &[kind, "-fmodule-file=m=m.pcm", user]].concat();
+                let import = ok(&d, &args);
+                assert_eq!(warned(&import, "U"), n, "{level} {kind}: {}", import.stderr);
+            }
+        }
+    }
+
+    /// [expr.alignof], [class.union.general]/2, WP-5906: a prefix carries the
+    /// value of an `alignof` and `alignas` operand written before the
+    /// definition of an opaque enumeration, and the active members of the
+    /// unions of an array. The program is the one compiled from the text.
+    #[test]
+    fn alignof_before_definition_and_arrays_of_unions() {
+        let d = scratch("alignof_before_definition");
+        std::fs::write(
+            d.join("h.h"),
+            r"enum E : char;
+int plain() { return alignof(E); }
+inline int in_inline() { return alignof(E[2]); }
+inline int of_expression(E &e) { return __alignof__(e); }
+template <class T> int in_template() { return alignof(E) + sizeof(T); }
+template <class T> int of_parameter() { return alignof(T); }
+struct Aligned { char a; alignas(E) char b; };
+union U { int i; char c; };
+constexpr U letter(char c) { U u{0}; u.c = c; return u; }
+constexpr U table[3] = {{1}, letter('b'), {3}};
+constexpr U grid[2][2] = {{{1}, letter('c')}, {letter('d'), {4}}};
+constexpr int read(const U (&t)[3]) { auto [p, q, r] = t; return p.i + (q.c == 'b') + r.i; }
+constexpr U (*huge)[1L << 40] = nullptr;
+",
+        )
+        .unwrap();
+        std::fs::write(
+            d.join("t.cpp"),
+            r"enum __attribute__((aligned(8))) E : char { X };
+static_assert(table[1].c == 'b' && table[2].i == 3 && grid[1][0].c == 'd' && read(table) == 5);
+constexpr int copied() { auto [a, b] = grid; return a[0].i + (a[1].c == 'c') + (b[0].c == 'd') + b[1].i; }
+static_assert(copied() == 7 && !huge);
+int main() {
+  E e = X;
+  return plain() == 1 && in_inline() == 1 && of_expression(e) == 1 && in_template<char>() == 2 &&
+         of_parameter<E>() == 8 && sizeof(Aligned) == 2 && alignof(E) == 8 ? 0 : 1;
+}
+",
+        )
+        .unwrap();
+        for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+            let base = ["-std=c++20", level, "-o", "t"];
+            ok(&d, &[&base[..], &["-include", "h.h", "t.cpp"]].concat());
+            assert!(Command::new(d.join("t")).status().unwrap().success(), "{level} text");
+            ok(&d, &["-std=c++20", level, "-x", "c++-header", "h.h", "-o", "h.pch"]);
+            let o = ok(&d, &[&base[..], &["-include-pch", "h.pch", "-v", "t.cpp"]].concat());
+            assert_eq!(note(&o), USED, "{}", o.stderr);
+            assert!(Command::new(d.join("t")).status().unwrap().success(), "{level} snapshot");
+        }
+    }
+
+    /// [expr.sizeof], [expr.alignof], C17 6.5.3.4, WP-5906. A prefix can carry
+    /// the size 0 of an array whose element was completed after its first use
+    /// and the alignment 1 of `T[]`, in C++ and in C.
+    #[test]
+    fn old_array_and_atomic_layouts_replay() {
+        for std in ["-std=c++20", "-std=c17"] {
+            let cxx = std == "-std=c++20";
+            let (header, main) = if cxx { ("c++-header", "c++") } else { ("c-header", "c") };
+            let d = scratch(if cxx { "old-array-layouts" } else { "old-array-layouts-c" });
+            std::fs::write(d.join("h.h"), "enum { bound = _Alignof(long[]) };\n").unwrap();
+            std::fs::write(d.join("t.src"), "int x[bound == _Alignof(long) ? 1 : -1];\n").unwrap();
+            ok(&d, &[std, "-x", header, "h.h", "-o", "h.pch"]);
+            let path = d.join("h.pch");
+            let pch = std::fs::read(&path).unwrap();
+            let old = with_identity_component(&pch, "array and atomic type layouts", None);
+            for flags in [&[][..], &["-Xclang", "-fno-validate-pch"][..]] {
+                let mut args = vec![std, "-v", "-include-pch", "h.pch", "-fsyntax-only"];
+                args.extend_from_slice(flags);
+                args.extend_from_slice(&["-x", main, "t.src"]);
+                std::fs::write(&path, &pch).unwrap();
+                assert_eq!(note(&ok(&d, &args)), USED, "{std}");
+                std::fs::write(&path, &old).unwrap();
+                let why = "not used: array and atomic type layouts differ";
+                assert_eq!(note(&ok(&d, &args)), why, "{std}");
+            }
+        }
+    }
+
+    /// [class.temporary]/4, WP-5995. An inline function, a default argument
+    /// or a default member initializer in an older prefix destroys the
+    /// object of `Y{Y{}}` twice. A snapshot without the component (every
+    /// one before WP-5995) is not used.
+    #[test]
+    fn old_result_object_binding_replays() {
+        let d = built("old-result-object-binding", &[]);
+        let path = d.join("h.pch");
+        let pch = std::fs::read(&path).unwrap();
+        let old = with_identity_component(&pch, "temporary result object binding", None);
+        for flags in [&[][..], &["-Xclang", "-fno-validate-pch"][..]] {
+            let args = consume(flags);
+            std::fs::write(&path, &pch).unwrap();
+            assert_eq!(note(&ok(&d, &args)), USED);
+            std::fs::write(&path, &old).unwrap();
+            assert_eq!(note(&ok(&d, &args)), "not used: temporary result object binding differs");
         }
     }
 
@@ -958,21 +1387,27 @@ static_assert(alignof(typename [: saved :]) == 16);
     /// WP-4696, WP-4712, WP-4986: an older satisfaction-key policy can carry
     /// misses that policy 13 accounts for (pure dependent values and bases,
     /// `BaseClause` substitution keys) even when the layout and schema match.
+    /// One of policy 14 can certify a key whose constraint has a trait that
+    /// completes a specialization (`sat:Fo<int>`): policy 15 counts that
+    /// (WP-5645).
     #[test]
     fn old_satisfaction_key_policy_replays() {
         let d = scratch("old-satisfaction-key-policy");
-        std::fs::write(
-            d.join("h.h"),
+        let header = concat!(
             include_str!("../../../tests/conformance/written_refs/subst-pure-dependent-values.cpp"),
-        )
-        .unwrap();
+            "template<class T> struct Y { T t; };\n\
+             template<class T> concept C = sizeof(T) > 0;\n\
+             template<class T> concept Fo = C<T> && !__is_empty(Y<T>);\n\
+             inline constexpr bool q = Fo<int>;\n"
+        );
+        std::fs::write(d.join("h.h"), header).unwrap();
         std::fs::write(d.join("t.cpp"), "").unwrap();
         let keys = "-fkiln-written-ref-keys";
         ok(&d, &["-std=c++20", keys, "-x", "c++-header", "h.h", "-o", "h.pch"]);
         let pch = std::fs::read(d.join("h.pch")).unwrap();
         let current =
-            with_identity_component(&pch, "written-reference satisfaction keys", Some("14"));
-        let old_versions = [None, Some("11"), Some("12"), Some("13")].map(|policy| {
+            with_identity_component(&pch, "written-reference satisfaction keys", Some("15"));
+        let old_versions = [None, Some("12"), Some("13"), Some("14")].map(|policy| {
             with_identity_component(&pch, "written-reference satisfaction keys", policy)
         });
         for flags in [
@@ -988,6 +1423,10 @@ static_assert(alignof(typename [: saved :]) == 16);
                 let replayed = ok(&d, &args);
                 assert_eq!(note(&replayed), "not used: written-reference satisfaction keys differ");
                 assert!(replayed.stderr.contains("[-Wpch-snapshot-unused]"), "{}", replayed.stderr);
+                let mut fo = replayed.stdout.lines().filter(|l| l.contains("key=sat:Fo@"));
+                let key = fo.find(|l| l.contains("<int> rows="));
+                let key = key.unwrap_or_else(|| panic!("{}", replayed.stdout));
+                assert!(key.contains(" unaccounted=1 ") && key.ends_with(" cert=0"), "{key}");
                 assert_eq!(restored.stdout, replayed.stdout);
             }
         }
@@ -1346,6 +1785,83 @@ static_assert(alignof(typename [: saved :]) == 16);
             assert!(note(&o).starts_with("not used: kiln build differs"), "{}", o.stderr);
             assert!(o.stderr.contains("[-Wpch-snapshot-unused]"), "{}", o.stderr);
             assert_eq!(o.stdout, include.stdout, "{level}");
+        }
+    }
+
+    /// WP-5824 over WP-5749: a PCH holds the certificates of the build that
+    /// wrote it, and new keys of its reader take them over: three aliases of
+    /// the header and three new ones of the unit. The snapshot is built over
+    /// a system header where all six are certified; the text is then the one
+    /// whose values follow an exception specification no row names. Written
+    /// by another build the snapshot is not used, and all six are charged.
+    #[test]
+    fn certificates_of_another_build_are_not_used() {
+        let now = "struct X { X(); };
+template <class V> struct Cl { Cl() noexcept(sizeof(V) == 8 && noexcept(X())); };
+template <int N> struct I { static constexpr int n = N; };
+constexpr int fx() { return noexcept(Cl<long>()) ? 1 : 2; }
+template <class U> constexpr int wv = noexcept(U()) ? 1 : 2;
+constexpr int earlier() { return wv<Cl<long>>; }
+template <class T> constexpr T va = fx();
+template <class T> constexpr T vb = wv<Cl<long>>;
+template <class T> constexpr int vc = va<long>;
+template <class T> using RA = I<va<T>>;
+template <class T> using RB = I<vb<T>>;
+template <class T> using RC = I<vc<T>>;
+using ra = RA<int>;
+using rb = RB<int>;
+using rc = RC<int>;
+";
+        let unit = "template <class T> using UA = I<va<T>>;
+template <class T> using UB = I<vb<T>>;
+template <class T> using UC = I<vc<T>>;
+using ua = UA<int>;
+using ub = UB<int>;
+using uc = UC<int>;
+";
+        // The same length and lines, with nothing to charge.
+        let mut then = now.to_owned();
+        for read in ["noexcept(Cl<long>()) ? 1 : 2", "noexcept(U()) ? 1 : 2"] {
+            assert_eq!(then.matches(read).count(), 1);
+            then = then.replace(read, &format!("{:<1$}", 2, read.len()));
+        }
+        let certs = |o: &Out| -> Vec<String> {
+            let mut all: Vec<String> = Vec::new();
+            for l in o.stdout.lines().filter_map(|l| l.strip_prefix("keys  key=alias:")) {
+                if let (Some((name, _)), Some((_, cert))) =
+                    (l.split_once('@'), l.split_once(" cert="))
+                {
+                    all.push(format!("{name}={cert}"));
+                }
+            }
+            all.sort();
+            all
+        };
+        let all = |c: u8| ["RA", "RB", "RC", "UA", "UB", "UC"].map(|n| format!("{n}={c}"));
+        for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+            let d = scratch("another-build-certificates");
+            let s = d.join("sys/s.h");
+            std::fs::write(&s, &then).unwrap();
+            std::fs::write(d.join("h.h"), "#include <s.h>\n").unwrap();
+            std::fs::write(d.join("t.cpp"), unit).unwrap();
+            let flags = ["-std=c++20", level, "-isystem", "sys", "-fkiln-written-ref-keys", "-v"];
+            let run = |extra: &[&str]| ok(&d, &[&flags[..], extra].concat());
+            run(&["-x", "c++-header", "h.h", "-o", "h.pch"]);
+            let read = ["-fkiln-dump-written-refs", "-fsyntax-only", "t.cpp", "-include-pch"];
+            let own = run(&[&read[..], &["h.pch"]].concat());
+            assert_eq!(note(&own), USED, "{level}: {}", own.stderr);
+            assert_eq!(certs(&own), all(1), "{level}");
+
+            let t0 = mtime(&s);
+            std::fs::write(&s, now).unwrap();
+            set_mtime(&s, t0);
+            let pch = std::fs::read(d.join("h.pch")).unwrap();
+            for section in [false, true] {
+                std::fs::write(d.join("other.pch"), of_another_build(&pch, section).1).unwrap();
+                let o = run(&[&read[..], &["other.pch"]].concat());
+                assert!(o.stderr.contains("[-Wpch-snapshot-unused]"), "{level}: {}", o.stderr);
+                assert_eq!(certs(&o), all(0), "{level}");
+            }
         }
     }
 

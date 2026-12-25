@@ -1976,6 +1976,18 @@ whether one is.
   non-trivial member (`T(const T&, ...) = delete` beside `T(T&&) =
   default`, a union whose variant member has a non-trivial copy
   constructor but trivial assignments) does not count.
+  Closure types are the exception (`holds_nontrivial_closure`): the
+  deleted copy assignment operator of a closure with a capture
+  ([expr.prim.lambda.closure]/13) counts by its triviality, as in clang
+  and g++, for the closure type and for a class that has one as a base or
+  member and that clang does not call trivially copyable. libstdc++'s
+  `std::function` stores a trivially copyable callable in place and any
+  other on the heap, and inline functions of objects from different
+  compilers share that choice. The answer does not depend on an earlier
+  question that declared the operator. One closure type still differs from
+  clang and g++, as before: a captured `const` object of a class with a
+  non-trivial copy assignment operator (WP-6272). WP-5832; tests
+  `class.prop/trivially-copyable-closure{,-order,-function-run}.cpp`.
 - **Trivial** (`is_trivial_class`, `__is_trivial`): trivially copyable and
   one or more eligible default constructors, all trivial. Whether the
   implicit default constructor is deleted ([class.default.ctor]/2: a
@@ -2479,12 +2491,52 @@ an error (§3.4).
   Clang binds a call result even when it then initializes a variable by
   guaranteed elision (`S s2 = make();` dumps `ExprWithCleanups >
   CXXBindTemporaryExpr > CallExpr`); kiln does the same and the Oven/codegen
-  treat such a bind as a no-op. A conversion function's call is bound when
-  it is built, so an `ImplicitCastExpr` (`UserDefinedConversion`, or `NoOp`
-  over one) whose operand is already a `CXXBindTemporaryExpr` is returned
-  unchanged: binding it again destroyed the CWG2327 result of `S{tl}`
-  (`TL::operator S()`) twice (WP-811,
+  treat such a bind as a no-op.
+  A prvalue whose result object is a temporary that is bound already is
+  returned unchanged (`result_object_bound`): from C++17 on an expression
+  that only passes its operand's result object on creates none of its own
+  ([basic.lval]/2, [dcl.init.general]/16.6.1), and a second bind destroyed
+  the object twice. The operand is followed through parentheses, casts that
+  are `NoOp`, `ConstructorConversion` or `UserDefinedConversion`,
+  `__extension__`, the right operand of a comma, the arms of `?:` and
+  `a ?: b`, the selected operand of `_Generic` and
+  `__builtin_choose_expr`, a compound
+  literal's initializer, a rewritten comparison and the result of
+  `co_await` / `co_yield`: the forms codegen emits into the slot of the
+  whole expression. So `Y{Y{}}`, `T{(mk())}`, `T{c ? T{} : mk()}`, `T{T(y)}`
+  and the parameter of `f({T{}})` destroy one object once (WP-5995,
+  `tests/conformance/class.temporary/result-object-passed-on-*-run.cpp`),
+  as does the CWG2327 result of `S{tl}` (`TL::operator S()`; WP-811,
   `tests/conformance/class.temporary/conversion-function-result-in-braced-cast-destroyed-once-run.cpp`).
+  A prvalue `y` of the class that initializes the object of `T{y}` itself
+  (C++17, [dcl.init.general]/16.6.1) is not bound for `T{y}` either: it was
+  bound when it was built, also inside parentheses (`C{(C{})}` was destroyed
+  twice, WP-6087,
+  `tests/conformance/class.temporary/run-braced-parenthesized-temporary-destroyed-once-cxx17.cpp`).
+  The no-op `CXXFunctionalCastExpr` that `T{y}` then is (spec/ast.md §21.2)
+  passes the bound temporary on, so a list around it (`take({C{C{2}}})`) does
+  not bind it either (WP-6087,
+  `tests/conformance/class.temporary/run-braced-element-destroyed-once.cpp`).
+  One object has one destruction, so an inaccessible destructor is reported
+  once, at the operand that creates the object; clang repeats the error for a
+  compound literal `(P){P{}}` (docs/status/deviations.md,
+  `tests/conformance/class.temporary/compound-literal-private-destructor-once.cpp`).
+  Known fault: a braced element in parentheses, after a comma or in `?:` whose
+  class has a private defaulted destructor gets the error twice (WP-6476): a
+  trivial destructor makes no bind that would show the element as checked
+  (`tests/conformance/class.temporary/braced-element-private-defaulted-destructor-twice.cpp`).
+  A `ConstantExpr` is not followed: the value of an immediate invocation is
+  stored without running its operand, so the bind inside it destroys nothing
+  and one around it is needed. When no arm of a conditional operator makes
+  a bound temporary, the whole expression is bound; when one does, a bind
+  around the whole would destroy that arm's object twice and none would leave
+  the other's alive, so each arm whose object is not bound is bound itself
+  (`bind_unbound_arms`, `ExprArena::set_cond_arm`): `Y{c ? ce() : mk()}` with
+  a `consteval` `ce` is `Y{c ? <bind ce()> : <bind mk()>}` and destroys one
+  object whichever arm is evaluated, also discarded and as a by-value
+  argument. Clang binds neither the arm nor the whole and never destroys the
+  value of `ce()` there (docs/status/deviations.md,
+  `tests/conformance/class.temporary/result-object-passed-on-one-arm-run.cpp`).
 - A by-value class parameter is a temporary the caller destroys at the end of
   the full-expression ([expr.call]/7; clang `shouldBindAsTemporary` is true
   for a parameter entity). This holds however the parameter is initialized:
@@ -2973,7 +3025,7 @@ calls (members of class template specializations, inline functions,
 conversion functions, lambda call operators, implicit special members,
 temporaries' destructors) are odr-used, so defined or instantiated
 ([basic.def.odr]/4, [temp.inst]/5), and its temporaries belong to the
-enclosing full-expression (`mark_typeid_operand_evaluated`, WP-1322). A
+enclosing full-expression (`mark_operand_evaluated`, WP-1322). A
 non-polymorphic operand stays unevaluated: nothing in it is odr-used. Its
 immediate invocations ([expr.const]/16) are wrapped in a `ConstantExpr` as
 it is built, as in an evaluated context, whenever the `typeid` operand is
@@ -3969,7 +4021,9 @@ access, out-of-line declarator scope.**
   `e.N::m`, `p->B::f()`, `this->Base::x`, dependent qualifiers.
   `begin_member_qualifier`/`end_member_qualifier` bracket the qualifier
   (`Sema.member_scope: Option<MemberScope>`: the object's class is looked
-  up first, [basic.lookup.qual.general]/2), then `act_on_member_q` /
+  up first, [basic.lookup.qual.general]/2; when and where it is looked up
+  again in an instantiation: spec/sema-templates.md, "The first name of a
+  member access's qualifier"), then `act_on_member_q` /
   `act_on_template_member_q`. A template-id first component
   (`x.TB<int>::f()`) names the object's class's member template `TB`
   before one the context finds (`Sema::member_qualifier_class`, read by

@@ -327,7 +327,41 @@ use locs::{FileRec, LocTable, SlocRec};
 /// missing place of a key is a defect. An older image can hold such a key for
 /// valid code, which the self-check of a dump rejects: its source capsule is
 /// replayed instead.
-pub const IMAGE_VERSION: u32 = 264;
+/// Version 273 requires the constraint region of a lambda's own
+/// requires-clause (WP-5645, WP-5685). In an older image the clause is part of
+/// the declaration around the lambda, whose names would read as covered while
+/// the lambda's satisfaction key is open (`spec/ast.md` §18.19).
+/// Version 276 (WP-6087) keeps the layout. `T{y}` with a prvalue `y` of the
+/// class is a marked cast over `y` (`ExprFlags::ELIDED_LIST`); an older image
+/// holds `y` alone, which matches and mangles as `y`.
+/// Version 277 (WP-5674) has the layout of version 276. Types, constants
+/// and bodies of an older image can hold the bound 1 for a static data
+/// member template declared as an array of unknown bound and used before
+/// its definition; the definition's bound is stored now.
+/// Version 283 (WP-5792) has the layout of version 277 and requires the
+/// written qualifier of a destructor name (`x.N::B::~B()`) and the lookup of
+/// a member access's qualifier in the object's class at the instantiation:
+/// stored patterns, bodies and values of an older image can name what the
+/// definition found.
+/// Version 284 (WP-5906) carries the alignment an `alignof` keeps
+/// (`ExprArena::fix_alignof`), one more word in each `sizeof` and `alignof`
+/// record. Values, class layouts and template arguments of an older image can
+/// come from the size 0 of an array whose element was completed later, from
+/// the alignment 1 of an array of unknown bound, or from an atomic type laid
+/// out before its class.
+/// Version 285 (WP-5944) has the layout of version 284. An older image can
+/// hold a wrong value for an enumerator whose value names its own
+/// enumeration in an instantiation, and what was computed from it.
+/// Version 286 (WP-5691) records the class heads that out-of-class member
+/// declarations repeat (`RegionPart::Enclosing*`) and the constraints of
+/// abbreviated function templates (`RegionPart::AbbreviatedConstraint`) as
+/// region spans in `refs`. An older image would answer that a class head
+/// has no copies.
+/// Version 287 (WP-6214) carries the completed constraint checks that were
+/// found to select nothing without a token and have no key here: they were
+/// trivial, or their key is left out (`judged_checks`, after
+/// `key_fail_regions`) in `refs`.
+pub const IMAGE_VERSION: u32 = 287;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
@@ -5988,9 +6022,17 @@ impl Writer<'_, '_, '_> {
             .deferred_default_uses
             .iter()
             .filter_map(|(&e, uses)| {
-                (!uses.is_empty())
-                    .then(|| self.expr_word(e).ok().map(|ix| (ix, uses.clone())))
-                    .flatten()
+                // Without the parameter or field that marks uses a dependent
+                // cast left (`Sema::instantiating_default`): the importer's
+                // first use outside a template definition makes them.
+                let uses: Vec<_> = uses
+                    .iter()
+                    .filter(|&&(d, _)| {
+                        !matches!(self.s.kind_of(d), DeclKind::ParmVar | DeclKind::Field)
+                    })
+                    .copied()
+                    .collect();
+                (!uses.is_empty()).then(|| self.expr_word(e).ok().map(|ix| (ix, uses))).flatten()
             })
             .collect();
         entries.sort_unstable_by_key(|&(ix, _)| ix);

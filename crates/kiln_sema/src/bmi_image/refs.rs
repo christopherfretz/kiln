@@ -407,6 +407,12 @@ pub(super) struct RefsRec {
     /// tagged delegation records of kind `Deduction` (§18.14.12, WP-5001);
     /// one the image cannot carry is counted in `keys_left_out`.
     key_fail_regions: Vec<DelegRec>,
+    /// The completed constraint checks found to select nothing without a
+    /// token, and not carried as a key (spec/ast.md §18.14.4, WP-6214):
+    /// those that were trivial, and those whose key is left out. Template
+    /// word and arguments. The importer judges one the image cannot carry
+    /// anew.
+    judged_checks: Vec<(u32, Vec<ArgRec>)>,
     /// Token-less selections (spec/ast.md §18.15, WP-3706).
     token_less: Vec<TokenLessRec>,
     /// Friend template-head written-reference ranges (`[friend_rec, head_idx,
@@ -2264,6 +2270,8 @@ impl Writer<'_, '_, '_> {
         // Per producer key, the image index the next carried key takes: a
         // spelling's run start in image indices.
         let mut image_index_at: Vec<u32> = Vec::with_capacity(t.subst_key_len());
+        let mut kept_checks = t.judged_checks_sorted();
+        let mut certified = None;
         for (id, k) in t.subst_keys() {
             image_index_at.push(out.keys.len() as u32);
             let rows = t.subst_rows(id);
@@ -2446,6 +2454,12 @@ impl Writer<'_, '_, '_> {
             } else {
                 out.keys_left_out[0] += 1;
                 out.keys_left_out[1] += k.row_len();
+                if k.kind == SubstKind::Satisfaction
+                    && certified.get_or_insert_with(|| t.subst_certified(&s.ast))[id.index()]
+                    && t.check_names_something(&s.ast, k.delegation())
+                {
+                    kept_checks.push((k.template, k.args));
+                }
             }
         }
         // Carry regions whose declaration word and contiguous entry runs are
@@ -2457,7 +2471,19 @@ impl Writer<'_, '_, '_> {
             let mut out_spans = Vec::with_capacity(spans.len());
             let mut ok = true;
             for sp in spans {
-                if sp.lo == sp.hi {
+                // A repeated class head whose run is not carried keeps an
+                // empty span: it leaves the class's group open and says
+                // nothing about the declaration's own parts.
+                let run = sp.lo as usize..sp.hi as usize;
+                let lost = sp.part.is_enclosing() && {
+                    let first = map.get(run.start).copied().unwrap_or(NONE);
+                    first == NONE
+                        || !run.clone().all(|i| {
+                            let at = first.wrapping_add((i - run.start) as u32);
+                            map.get(i).copied() == Some(at)
+                        })
+                };
+                if sp.lo == sp.hi || lost {
                     out_spans.push(RegionSpanRec {
                         lo: NONE,
                         hi: NONE,
@@ -2543,6 +2569,15 @@ impl Writer<'_, '_, '_> {
                     (Some(rec), true) => out.key_fail_regions.push(rec),
                     (None, _) => out.keys_left_out[0] += 1,
                 }
+            }
+        }
+        kept_checks.sort_unstable();
+        kept_checks.dedup();
+        for (template, args) in kept_checks {
+            if let Some(word) = self.ref_word(template)
+                && let Ok(args) = self.spec_arg_recs_with_holes(args, true)
+            {
+                out.judged_checks.push((word, args));
             }
         }
         self.ref_template_ids(map, memos, out);
@@ -3592,6 +3627,11 @@ fn encode_keys(b: &mut Wr, t: &RefsRec) {
             b.u32(d.extra);
         }
     }
+    b.len(t.judged_checks.len());
+    for (template, args) in &t.judged_checks {
+        b.u32(*template);
+        b.args(args);
+    }
 }
 
 /// The `N` words of a fixed-size record, in order.
@@ -4204,6 +4244,9 @@ fn decode_keys(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
             };
             if fail { t.key_fail_regions.push(d) } else { t.key_passes.push(d) }
         }
+    }
+    for _ in 0..r.count(4 + 4)? {
+        t.judged_checks.push((r.u32()?, r.args_with_holes(true)?));
     }
     Ok(())
 }
@@ -5102,6 +5145,9 @@ fn keys_ok(
                     && key_extra_ok(img, SubstKind::Deduction, d.template, raw, word_ok)
             })
         })
+        && t.judged_checks
+            .iter()
+            .all(|(w, args)| *w != LEX_TU && word_ok(*w) && list_ok(args, true))
         && t.inst_caller_events
             .windows(2)
             .all(|w| (w[0].entity, w[0].reach) < (w[1].entity, w[1].reach))
@@ -5179,6 +5225,7 @@ fn keys_ok(
                 && t.key_outer_bounds.is_empty()
                 && t.key_passes.is_empty()
                 && t.key_fail_regions.is_empty()
+                && t.judged_checks.is_empty()
                 && t.inst_caller_events.is_empty()
                 && t.fn_sig_keys.is_empty()
                 && t.late_vertices.is_empty()
@@ -6413,9 +6460,10 @@ impl Sema<'_, '_> {
         let mut at = 0usize;
         let mut rows = Vec::new();
         let mut imported_delegations = Vec::new();
+        let mut unmapped_checks = Vec::new();
         let mut key_ids: Vec<Option<SubstKeyId>> = Vec::with_capacity(t.keys.len());
         let keys_before = self.ast.written_refs.subst_key_len();
-        for k in &t.keys {
+        for (at_key, k) in t.keys.iter().enumerate() {
             let recs = &t.key_rows[at..at + k.rows as usize];
             at += k.rows as usize;
             rows.clear();
@@ -6581,6 +6629,36 @@ impl Sema<'_, '_> {
                 key_ids.push(None);
                 left_keys += 1;
                 left_rows += k.rows;
+                let relies = !k.delegations.is_empty()
+                    || t.place_attempts.iter().any(|&(tag, place, _, key)| {
+                        tag & 0x7F == 3 && place as usize == at_key && key != place
+                    });
+                if k.kind == SubstKind::Satisfaction as u8
+                    && k.unaccounted == 0
+                    && !k.diverged
+                    && !relies
+                {
+                    unmapped_checks.push((k.template, &k.args));
+                }
+            }
+        }
+        // Before the accounts below are settled: a check that the exporter
+        // judged keeps its answer, although the importer, which has the
+        // unit's later declarations too, may judge it otherwise (WP-6214).
+        // So does one whose key is in the image but could not be mapped, if
+        // that key is certified by itself.
+        let judged = t.judged_checks.iter().map(|(template, args)| (*template, args, false));
+        let unmapped = unmapped_checks.into_iter().map(|(template, args)| (template, args, true));
+        for (template, args, had_key) in judged.chain(unmapped) {
+            if let Some(template) = dec(template)
+                && let Some(args) = self.image_key_args(img, tys, cx.ids, args, true)
+            {
+                let template = self.ast.first(template);
+                let kind = SubstKind::Satisfaction;
+                let d = SubstDelegation { kind, template, args, extra: 0 };
+                if !had_key || self.ast.written_refs.check_names_something(&self.ast, d) {
+                    self.ast.written_refs.note_judged_check(template, args);
+                }
             }
         }
         // Reconcile delegation accounts after all keys in the image have been
@@ -7392,6 +7470,10 @@ mod tests {
                 t.key_fail_regions[0].extra = t.key_passes[0].extra;
             }),
             ("failed region of a non-template", |t| t.key_fail_regions[0].template = LEX_TU),
+            ("judged check of the unit", |t| t.judged_checks.push((LEX_TU, Vec::new()))),
+            ("judged check of a template out of range", |t| {
+                t.judged_checks.push((9999, Vec::new()));
+            }),
             ("unknown failed region", |t| t.key_fail_regions[0].extra |= 0xF << 28),
             ("passed step with keys off", |t| {
                 t.keys.clear();

@@ -131,6 +131,7 @@ pub(crate) struct DmTrialMark {
 #[derive(Debug, Default)]
 struct TwoPass {
     log: Option<PathBuf>,
+    log_text: Option<String>,
     discarded: FxHashSet<String>,
     viable: FxHashSet<String>,
     skip: Option<FxHashSet<String>>,
@@ -788,13 +789,14 @@ impl Sema<'_, '_> {
     }
 
     /// Rule Z: after the unit's last instantiation, decides the marks and
-    /// hands them to the table. Writes the two-pass log when asked.
+    /// hands them to the table. Keeps the two-pass log's text when asked
+    /// ([`Sema::take_discard_log`]).
     pub fn finalize_discard_marks(&mut self) {
         if !self.dm_on() {
             return;
         }
-        if let Some(tp) = &self.key_scopes.dm.two_pass
-            && let Some(p) = &tp.log
+        if let Some(tp) = &mut self.key_scopes.dm.two_pass
+            && tp.log.is_some()
         {
             let mut lines: Vec<String> = tp
                 .discarded
@@ -805,7 +807,7 @@ impl Sema<'_, '_> {
             lines.sort_unstable();
             let mut text = lines.join("\n");
             text.push('\n');
-            let _ = std::fs::write(p, text);
+            tp.log_text = Some(text);
         }
         self.dm_sync_rollback();
         // A trial that never ended is no evidence.
@@ -816,6 +818,13 @@ impl Sema<'_, '_> {
         }
         let marks = self.dm_decide();
         self.ast.written_refs.set_discard_marks(marks);
+    }
+
+    /// The two-pass log for the driver to write: its path and its text.
+    /// `None` when no log was asked for or the marks are not kept.
+    pub fn take_discard_log(&mut self) -> Option<(PathBuf, String)> {
+        let tp = self.key_scopes.dm.two_pass.as_mut()?;
+        Some((tp.log.clone()?, tp.log_text.take()?))
     }
 
     /// Rule Z's walk: the roots are the discarded trials whose context is

@@ -159,6 +159,9 @@ cargo xtask pgo-profile --out "$PWD/kiln.profdata"   # instrumented build, train
 RUSTFLAGS="$RUSTFLAGS -Cprofile-use=$PWD/kiln.profdata" cargo build --release
 ```
 
+The pre-step fails, and leaves no `kiln.profdata`, if the merged profile
+is damaged (one block holds more than 5 % of all counts).
+
 Give the pre-step the same `RUSTFLAGS` (or `CARGO_ENCODED_RUSTFLAGS` /
 `CARGO_BUILD_RUSTFLAGS`) as the final build. It drops any
 `-Cprofile-use` it finds there. Use the same rustc, source tree,

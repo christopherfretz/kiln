@@ -456,31 +456,39 @@ keys  key=alias:C5@174:26<char> made=tokenless:174:46  builtin-conversion -> (bu
 keys  key=alias:C5@174:26<char> root[0]=IC<long, fc5() + 0 * sizeof(char)>
 keys  key=alias:C5@174:26<char> unaccounted-misses=1
 keys  key=alias:D1@46:26<char> rows=0 unaccounted=1 cert=0
+keys  key=alias:D1@46:26<char> delegation=sat:Q1@38:28<char>
 keys  key=alias:D1@46:26<char> place=written:template@55:12
 keys  key=alias:D1@46:26<char> root[0]=IC<bool, Q1<char>>
 keys  key=alias:D1@46:26<char> unaccounted-misses=1
 keys  key=alias:D1@46:26<int> rows=0 unaccounted=1 cert=0
+keys  key=alias:D1@46:26<int> delegation=sat:Q1@38:28<int>
 keys  key=alias:D1@46:26<int> place=written:template@58:13
 keys  key=alias:D1@46:26<int> root[0]=IC<bool, Q1<int>>
 keys  key=alias:D1@46:26<int> unaccounted-misses=1
 keys  key=alias:D2@82:26<char> rows=0 unaccounted=1 cert=0
+keys  key=alias:D2@82:26<char> delegation=sat:Q2@72:28<char>
 keys  key=alias:D2@82:26<char> place=written:template@91:12
 keys  key=alias:D2@82:26<char> root[0]=IC<bool, Q2<char>>
 keys  key=alias:D2@82:26<char> unaccounted-misses=1
 keys  key=alias:D2@82:26<int> rows=0 unaccounted=1 cert=0
+keys  key=alias:D2@82:26<int> delegation=sat:Q2@72:28<int>
 keys  key=alias:D2@82:26<int> place=written:template@94:13
 keys  key=alias:D2@82:26<int> root[0]=IC<bool, Q2<int>>
 keys  key=alias:D2@82:26<int> unaccounted-misses=1
 keys  key=alias:D3@114:26<char> rows=0 unaccounted=0 cert=1
+keys  key=alias:D3@114:26<char> delegation=sat:Q3@106:28<char>
 keys  key=alias:D3@114:26<char> place=written:template@123:12
 keys  key=alias:D3@114:26<char> root[0]=IC<bool, Q3<char>>
 keys  key=alias:D3@114:26<int> rows=0 unaccounted=0 cert=1
+keys  key=alias:D3@114:26<int> delegation=sat:Q3@106:28<int>
 keys  key=alias:D3@114:26<int> place=written:template@126:13
 keys  key=alias:D3@114:26<int> root[0]=IC<bool, Q3<int>>
 keys  key=alias:D4@148:26<char> rows=0 unaccounted=0 cert=1
+keys  key=alias:D4@148:26<char> delegation=sat:Q4@139:28<char>
 keys  key=alias:D4@148:26<char> place=written:template@157:12
 keys  key=alias:D4@148:26<char> root[0]=IC<bool, Q4<char>>
 keys  key=alias:D4@148:26<int> rows=0 unaccounted=0 cert=1
+keys  key=alias:D4@148:26<int> delegation=sat:Q4@139:28<int>
 keys  key=alias:D4@148:26<int> place=written:template@160:13
 keys  key=alias:D4@148:26<int> root[0]=IC<bool, Q4<int>>
 keys  key=alias:F1@47:26<char> rows=1 unaccounted=1 cert=0
@@ -634,6 +642,38 @@ keys  key=deduce:p6(type-parameter-0-0) -> decltype(f6(function-parameter-0-0:ty
 keys  key=deduce:p6(type-parameter-0-0) -> decltype(f6(function-parameter-0-0:type-parameter-0-0) , 0L) template<type-parameter-0-0><n6::Tag>#signature/e0 fail=sema_undeclared_var_use at=181:55
 keys  key=deduce:p6(type-parameter-0-0) -> decltype(f6(function-parameter-0-0:type-parameter-0-0) , 0L) template<type-parameter-0-0><n6::Tag>#signature/e0 place=written:expr@183:21
 keys  key=deduce:p6(type-parameter-0-0) -> decltype(f6(function-parameter-0-0:type-parameter-0-0) , 0L) template<type-parameter-0-0><n6::Tag>#signature/e0 discarded-only=candidate:p6(type-parameter-0-0) -> decltype(f6(function-parameter-0-0:type-parameter-0-0) , 0L) template<type-parameter-0-0>@181:35 for=written:expr@183:21@183:21
+keys  key=sat:Q1@38:28<char> rows=0 unaccounted=1 cert=0
+keys  key=sat:Q1@38:28<char> place=subst:alias:D1@46:26<char>
+keys  key=sat:Q1@38:28<char> place=written:concept@54:15
+keys  key=sat:Q1@38:28<char> root[0]=fb1() + 0 * sizeof(char) == 1
+keys  key=sat:Q1@38:28<char> unaccounted-misses=1
+keys  key=sat:Q1@38:28<int> rows=0 unaccounted=1 cert=0
+keys  key=sat:Q1@38:28<int> place=subst:alias:D1@46:26<int>
+keys  key=sat:Q1@38:28<int> root[0]=fb1() + 0 * sizeof(int) == 1
+keys  key=sat:Q1@38:28<int> unaccounted-misses=1
+keys  key=sat:Q2@72:28<char> rows=0 unaccounted=1 cert=0
+keys  key=sat:Q2@72:28<char> place=subst:alias:D2@82:26<char>
+keys  key=sat:Q2@72:28<char> place=written:concept@90:15
+keys  key=sat:Q2@72:28<char> root[0]=fb2() + 0 * sizeof(char) == 1
+keys  key=sat:Q2@72:28<char> unaccounted-misses=1
+keys  key=sat:Q2@72:28<int> rows=0 unaccounted=1 cert=0
+keys  key=sat:Q2@72:28<int> place=subst:alias:D2@82:26<int>
+keys  key=sat:Q2@72:28<int> root[0]=fb2() + 0 * sizeof(int) == 1
+keys  key=sat:Q2@72:28<int> unaccounted-misses=1
+keys  key=sat:Q3@106:28<char> rows=0 unaccounted=0 cert=1
+keys  key=sat:Q3@106:28<char> place=subst:alias:D3@114:26<char>
+keys  key=sat:Q3@106:28<char> place=written:concept@122:15
+keys  key=sat:Q3@106:28<char> root[0]=fb3() + 0 * sizeof(char) == 1
+keys  key=sat:Q3@106:28<int> rows=0 unaccounted=0 cert=1
+keys  key=sat:Q3@106:28<int> place=subst:alias:D3@114:26<int>
+keys  key=sat:Q3@106:28<int> root[0]=fb3() + 0 * sizeof(int) == 1
+keys  key=sat:Q4@139:28<char> rows=0 unaccounted=0 cert=1
+keys  key=sat:Q4@139:28<char> place=subst:alias:D4@148:26<char>
+keys  key=sat:Q4@139:28<char> place=written:concept@156:15
+keys  key=sat:Q4@139:28<char> root[0]=fb4() + 0 * sizeof(char) == 1
+keys  key=sat:Q4@139:28<int> rows=0 unaccounted=0 cert=1
+keys  key=sat:Q4@139:28<int> place=subst:alias:D4@148:26<int>
+keys  key=sat:Q4@139:28<int> root[0]=fb4() + 0 * sizeof(int) == 1
 token-less  31:75  builtin-conversion -> (builtin) in=p1@31:35 spec=p1<n1::Tag>@31:35 how=builtin
 token-less  32:33  builtin-conversion -> (builtin) in=p1@32:16 how=builtin
 token-less  34:39  builtin-conversion -> (builtin) in=fc1@34:16 how=builtin
