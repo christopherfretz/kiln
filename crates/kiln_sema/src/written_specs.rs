@@ -3690,10 +3690,10 @@ impl Sema<'_, '_> {
         }
         let refs = &self.ast.written_refs;
         let mut root = None;
-        let mut link = refs.pattern_entry(node).map(|w| refs.get(w).qualifier);
-        while let Some(QualLink::Entry(q)) = link.map(|l| l.link()) {
+        let mut link = refs.pattern_entry(node).map(|w| refs.get(w).qualifier.link());
+        while let Some(QualLink::Entry(q)) = link {
             root = Some(q);
-            link = Some(refs.get(q).qualifier);
+            link = Some(refs.get(q).qualifier.link());
         }
         self.written_walk_prov.relooked_root =
             root.zip(class).map(|(entry, class)| crate::lookup::RelookedRootName {
