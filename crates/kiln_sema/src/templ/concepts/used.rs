@@ -42,6 +42,9 @@ use crate::Sema;
 /// Deeper than this, the walk gives up (`None`).
 const MAX_DEPTH: u32 = 256;
 
+/// How many expressions and types a walk of unmarked expressions visits.
+const MAX_STEPS: u32 = 1 << 16;
+
 /// The parameters of one depth found so far, one bit per index.
 /// With no depth, the walk stops at nodes that can need dependent lookup.
 #[derive(Default)]
@@ -59,6 +62,11 @@ struct Used {
     decltype_param: bool,
     /// Stop at the first parameter of any depth.
     any: bool,
+    /// Walk expressions that are not marked dependent too: a call of
+    /// `f<Always<T>>` for an alias template that ignores its argument.
+    unmarked: bool,
+    /// The expressions and types looked at with `unmarked`.
+    steps: u32,
 }
 
 impl Used {
@@ -136,10 +144,175 @@ impl Sema<'_, '_> {
     /// names a member of the current instantiation (`decltype(n)` with a
     /// `static constexpr int n = 1;` of the class template), and its type is
     /// known in the pattern.
-    fn names_template_param(&self, e: ExprId) -> bool {
+    fn names_template_param(&self, e: ExprId, steps: &mut u32) -> bool {
         // No parameter has that depth: `mark` reports every other one.
-        let mut u = Used { level: Some(u32::MAX), any: true, ..Used::default() };
-        self.expr_is_value_dependent(e) || self.used_in_expr(e, &mut u, 0).is_none()
+        let mut u = Used {
+            level: Some(u32::MAX),
+            any: true,
+            unmarked: true,
+            steps: *steps,
+            ..Used::default()
+        };
+        let r = self.expr_is_value_dependent(e) || self.used_in_expr(e, &mut u, 0).is_none();
+        *steps = u.steps;
+        r
+    }
+
+    /// Whether a `decltype` in specifier `n`, as written, has an operand that
+    /// names a template parameter, be `n` marked dependent or not
+    /// (`M<decltype(f<Always<T>>())>::`), or the walk cannot tell.
+    pub(crate) fn decltype_names_template_param(&self, n: NnsId) -> bool {
+        let mut steps = 0;
+        let mut cur = Some(n);
+        while let Some(n) = cur {
+            cur = match self.ast.types.nns_view(n) {
+                Nns::Type { prefix, ty, .. } => {
+                    if self.type_decltype_names_param(ty, &mut steps, 0) {
+                        return true;
+                    }
+                    prefix
+                }
+                Nns::Identifier { prefix, .. } => prefix,
+                _ => None,
+            };
+        }
+        false
+    }
+
+    /// [`Sema::decltype_names_template_param`] for type `q`. An argument
+    /// that an alias template ignores is no part of the type
+    /// (`M<Always<decltype(e)>>` is `M<Y>`).
+    fn type_decltype_names_param(&self, q: QualType, steps: &mut u32, depth: u32) -> bool {
+        let t = &self.ast.types;
+        if depth > MAX_DEPTH || *steps > MAX_STEPS {
+            return true;
+        }
+        *steps += 1;
+        match t.view(q.ty()) {
+            TypeView::Decltype { expr, .. }
+            | TypeView::TypeOf { operand: TypeOfOperand::Expr(expr), .. } => {
+                self.names_template_param(expr, steps)
+            }
+            TypeView::ConstantArray(a) => {
+                self.type_decltype_names_param(a.elem, steps, depth + 1)
+                    || a.size_expr.is_some_and(|e| self.expr_decltype_names_param(e, steps))
+            }
+            TypeView::QualifiedArray { base, .. } => {
+                self.type_decltype_names_param(QualType::unqual(base), steps, depth + 1)
+            }
+            TypeView::Function(p) => {
+                self.type_decltype_names_param(p.ret(), steps, depth + 1)
+                    || t.params(&p)
+                        .iter()
+                        .any(|&x| self.type_decltype_names_param(x, steps, depth + 1))
+            }
+            TypeView::MemberPointer { pointee, class } => {
+                self.type_decltype_names_param(pointee, steps, depth + 1)
+                    || self.type_decltype_names_param(QualType::unqual(class), steps, depth + 1)
+            }
+            TypeView::TemplateSpecialization { args, alias: false, .. } => {
+                self.args_decltype_names_param(args, steps, depth + 1)
+            }
+            // clang 19 substitutes an alias with canonical arguments, which
+            // name no parameter any more.
+            TypeView::TemplateSpecialization { name, args, alias: true, .. }
+                if self.alias_arg_decltype_names_param(name, args, steps, depth + 1) =>
+            {
+                true
+            }
+            TypeView::Elaborated { nns: Some(n), named, .. } => {
+                let prefix = |n: NnsId| match t.nns_view(n) {
+                    Nns::Type { ty, .. } => Some(ty),
+                    _ => None,
+                };
+                prefix(n).is_some_and(|x| self.type_decltype_names_param(x, steps, depth + 1))
+                    || self.type_decltype_names_param(named, steps, depth + 1)
+            }
+            TypeView::Pointer(x)
+            | TypeView::LValueRef(x)
+            | TypeView::RValueRef(x)
+            | TypeView::IncompleteArray(x)
+            | TypeView::Complex(x)
+            | TypeView::Atomic(x)
+            | TypeView::Vector { elem: x, .. }
+            | TypeView::UnaryTransform { base: x, .. }
+            | TypeView::ExtQual { base: x, .. } => {
+                self.type_decltype_names_param(x, steps, depth + 1)
+            }
+            _ => {
+                let u = t.desugar_once(q);
+                u.ty() != q.ty() && self.type_decltype_names_param(u, steps, depth + 1)
+            }
+        }
+    }
+
+    /// Whether a `decltype` in type `q`, as written, names a template
+    /// parameter, also where its operand is not marked dependent.
+    pub(crate) fn type_names_param_in_decltype(&self, q: QualType) -> bool {
+        self.type_decltype_names_param(q, &mut 0, 0)
+    }
+
+    /// [`Sema::decltype_names_template_param`] for the arguments of alias
+    /// `name<args>` that its aliased type uses.
+    fn alias_arg_decltype_names_param(
+        &self,
+        name: TemplateNameId,
+        args: ArgListId,
+        steps: &mut u32,
+        depth: u32,
+    ) -> bool {
+        let t = &self.ast.types;
+        let mut u = None;
+        t.args(args).iter().enumerate().any(|(i, &a)| {
+            if !self.arg_decltype_names_param(a, steps, depth) {
+                return false;
+            }
+            let mask = *u.get_or_insert_with(|| {
+                let d = t.template_decl(name)?;
+                let info = self.ast.template_info(d)?;
+                let aliased = self.ast.decls.typedef(info.pattern?)?.underlying;
+                let mut u = Used {
+                    level: Some(u32::from(self.template_param_depth(d))),
+                    ..Used::default()
+                };
+                self.used_in_type(t.canonical(aliased), &mut u, 0)?;
+                Some((
+                    u.mask,
+                    self.ast.lists.get(self.ast.templates.param_list(info.params).params).len(),
+                ))
+            });
+            // A default argument that is used may name any parameter.
+            mask.is_none_or(|(mask, n)| {
+                mask >> i.min(n.max(1) - 1) & 1 != 0 || mask >> t.args(args).len().min(63) != 0
+            })
+        })
+    }
+
+    fn args_decltype_names_param(&self, l: ArgListId, steps: &mut u32, depth: u32) -> bool {
+        self.ast.types.args(l).iter().any(|&a| self.arg_decltype_names_param(a, steps, depth))
+    }
+
+    /// The same for a constant (`I<sizeof(decltype(e))>`). A parameter that
+    /// only the constant itself names leaves the class known.
+    fn expr_decltype_names_param(&self, e: ExprId, steps: &mut u32) -> bool {
+        let mut u =
+            Used { level: Some(u32::MAX), unmarked: true, steps: *steps, ..Used::default() };
+        let r = self.used_in_expr(e, &mut u, 0).is_none();
+        *steps = u.steps;
+        r
+    }
+
+    fn arg_decltype_names_param(&self, a: TemplateArg, steps: &mut u32, depth: u32) -> bool {
+        match a.view() {
+            ArgView::Type(q) => self.type_decltype_names_param(q, steps, depth),
+            ArgView::Pack(l) => self.args_decltype_names_param(l, steps, depth + 1),
+            ArgView::Expr { expr, .. } => self.expr_decltype_names_param(expr, steps),
+            ArgView::Null
+            | ArgView::Value { .. }
+            | ArgView::Profile(_)
+            | ArgView::Template(_)
+            | ArgView::TemplateExpansion { .. } => false,
+        }
     }
 
     /// Whether substituting an initializer can need dependent lookup.
@@ -160,7 +333,13 @@ impl Sema<'_, '_> {
             return None;
         }
         let n = *self.ast.exprs.get(e);
-        if !n.deps().intersects(ExprDeps::TYPE_VALUE_INST)
+        // The types of a chain of `decltype(a + a)` name each expression twice.
+        u.steps += u32::from(u.unmarked);
+        if u.steps > MAX_STEPS {
+            return None;
+        }
+        if !u.unmarked
+            && !n.deps().intersects(ExprDeps::TYPE_VALUE_INST)
             && !n.deps().contains(ExprDeps::UNEXPANDED_PACK)
         {
             return Some(());
@@ -323,6 +502,11 @@ impl Sema<'_, '_> {
                 }
             }
             ExprKind::OffsetOfExpr => {
+                if u.unmarked
+                    && let Some(&(t, _)) = ex.cold.offsetof_designator.get(e)
+                {
+                    self.used_in_type(t, u, d)?;
+                }
                 if let Some((t, comps)) = ex.offsetof_pattern(e) {
                     self.used_in_type(t, u, d)?;
                     for c in comps {
@@ -537,6 +721,9 @@ impl Sema<'_, '_> {
             return None;
         }
         let t = &self.ast.types;
+        if u.unmarked && self.type_decltype_names_param(q, &mut u.steps, 0) {
+            return None;
+        }
         if !t.flags(q.ty()).intersects(TypeFlags::DEPENDENT_INSTANTIATION) {
             return Some(());
         }
@@ -669,6 +856,12 @@ impl Sema<'_, '_> {
                 }
             }
             TypeView::DependentName { nns, .. } => self.used_in_nns(nns, u, d),
+            // `F<T>` in `F` is the current instantiation, as the plain `F`.
+            TypeView::TemplateSpecialization { name, args, alias: false, .. }
+                if u.any && t.template_decl(name).is_some_and(|c| self.names_own_args(c, args)) =>
+            {
+                Some(())
+            }
             TypeView::TemplateSpecialization { name, args, .. } => {
                 self.used_in_template_name(name, u, d)?;
                 self.used_in_args(args, u, d)
@@ -711,7 +904,7 @@ impl Sema<'_, '_> {
         if self.expr_is_type_dependent(e) {
             return None;
         }
-        u.decltype_param |= self.names_template_param(e);
+        u.decltype_param |= self.names_template_param(e, &mut u.steps);
         Some(())
     }
 

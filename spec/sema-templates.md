@@ -2291,10 +2291,14 @@ there. `Sema::is_unknown_member` then decides from its scope:
 - A function template-id whose argument is an alias that drops its own
   (`val<Always<Q>>` with `template <class> using Always = Y;`) is not marked
   dependent, nor is a member access `y.Always<Q>::n`, so
-  `M<decltype(val<Always<Q>>())>` is `M<Y>` at once and its member is taken for
-  a type, with or without a constraint. clang and GCC
-  take it for unknown and can select another overload (WP-6581;
-  `-known-decltype-run.cpp` pins it).
+  `M<decltype(val<Always<Q>>())>` is `M<Y>` at once. For a member class
+  template with a constraint `Sema::decltype_names_template_param` finds the
+  parameter in the qualifier as written, also below an array, a function
+  type, a cast, `sizeof` or an alias template that uses the argument, and the name is unknown, as for clang and GCC. A
+  search that takes too many steps answers the same. Without a constraint the
+  member is taken for a type, and another overload can be selected (WP-6581;
+  `-known-decltype-run.cpp` pins both). A C-style cast in a template records
+  its type as written where dropping `const` would lose such a `decltype`.
 
 Not covered: a declaration without `typename` (`M<Q>::G g(x);`) is accepted
 (WP-6463). At block scope that is invalid; a member declaration needs no

@@ -1605,7 +1605,8 @@ pub struct ColdExprData {
     /// The type as written of a named cast or functional cast, when the
     /// dump cannot rebuild it from the node (clang `getTypeAsWritten`): a
     /// non-class `CI{1}` / `static_cast<CI>(x)` whose prvalue drops the
-    /// qualifiers and sugar of `CI`, a reference named by an alias.
+    /// qualifiers and sugar of `CI`, a reference named by an alias. Also of a
+    /// C-style cast to a `const` `decltype` that names a template parameter.
     pub cast_written: ColdMap<ExprId, QualType>,
     /// The type as written of a `CompoundLiteralExpr` whose node type is
     /// not it (spec/ast.md §5.11, WP-3589): `(T[]){1, 2}`, whose node
@@ -1631,8 +1632,9 @@ pub struct ColdExprData {
     pub offsetof_layout: ColdMap<ExprId, Box<[OffsetofStep]>>,
     /// A non-dependent `OffsetOfExpr`: the operand type as written and
     /// the designator as sema resolved it (WP-2360; spec/ast.md §5,
-    /// "`OffsetOfExpr`"), for tooling clients. Nothing in the compiler
-    /// reads it: the value is the node's (or `offsetof_layout`'s).
+    /// "`OffsetOfExpr`"), for tooling clients and the search for a
+    /// template parameter behind an alias. The value is the node's (or
+    /// `offsetof_layout`'s).
     pub offsetof_designator: ColdMap<ExprId, (QualType, Box<[OffsetofNode]>)>,
     /// A dependent `CXXSpliceExpr` written as a template-id,
     /// `template [: r :] < args >` (P2996 [expr.prim.splice]): the
@@ -2272,7 +2274,8 @@ impl ExprArena {
         CastKind::from_u8(n.aux).expect("invariant: the builder stores a valid CastKind in aux")
     }
 
-    /// The type as written of a named or functional cast, when it is not
+    /// The type as written of a named or functional cast, or of a C-style
+    /// cast to a `decltype` that names a template parameter, when it is not
     /// the node's type (plus `&`/`&&` for a glvalue); see
     /// [`ColdExprData::cast_written`].
     pub fn cast_written_type(&self, e: ExprId) -> Option<QualType> {

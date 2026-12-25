@@ -356,10 +356,9 @@ template <class T> struct G { G(T); }; };`), named without `typename`:
   `typename M<decltype(sizeof(Q))>::G g(x);` is right. The same holds for
   `decltype(Always<Q>::n)` with an alias template that ignores `Q`.
 - `M<decltype(val<Always<Q>>())>::G(x)`, with `template <class> using Always
-  = Y;` and a function template `val`, is taken for the type in `M<Y>`, with
-  or without a constraint on `G` (WP-6581); so is `decltype(y.Always<Q>::n)`
-  with a member access. clang and GCC reject it. In the
-  signature of an overload they drop that overload; kiln keeps it and can
+  = Y;` and a function template `val`, is taken for the type in `M<Y>` where
+  `G` has no constraint (WP-6581); so is `decltype(y.Always<Q>::n)` with a
+  member access. clang and GCC reject it. In the signature of an overload they drop that overload; kiln keeps it and can
   call another function than they do, without a message. The class and its
   value are right.
 

@@ -9228,14 +9228,21 @@ impl Sema<'_, '_> {
     /// and `static_cast<CI>(x)`; a reference named by an alias.
     pub(crate) fn note_cast_written_type(&mut self, r: ExprId, ty: QualType) {
         let n = *self.ast.exprs.get(r);
-        if !matches!(
-            n.kind(),
-            ExprKind::CXXFunctionalCastExpr
-                | ExprKind::CXXStaticCastExpr
-                | ExprKind::CXXConstCastExpr
-                | ExprKind::CXXReinterpretCastExpr
-                | ExprKind::CXXDynamicCastExpr
-        ) || self.is_error_type(ty)
+        // A C-style cast only when dropping `const` loses a `decltype` that
+        // names a template parameter (`Sema::type_names_param_in_decltype`).
+        let c_style = n.kind() == ExprKind::CStyleCastExpr
+            && ty != n.ty()
+            && self.type_names_param_in_decltype(ty);
+        if !(c_style
+            || matches!(
+                n.kind(),
+                ExprKind::CXXFunctionalCastExpr
+                    | ExprKind::CXXStaticCastExpr
+                    | ExprKind::CXXConstCastExpr
+                    | ExprKind::CXXReinterpretCastExpr
+                    | ExprKind::CXXDynamicCastExpr
+            ))
+            || self.is_error_type(ty)
         {
             return;
         }

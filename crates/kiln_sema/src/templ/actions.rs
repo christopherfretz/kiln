@@ -3613,7 +3613,9 @@ impl Sema<'_, '_> {
     pub fn is_unknown_member(&self, q: crate::using::Qualifier, d: DeclId, deduced: bool) -> bool {
         if self.is_dependent_ctx(q.ctx) {
             return self.only_known_decltypes(q.nns).is_none_or(|names_param| {
-                names_param && deduced && !self.associated_constraints(d).is_empty()
+                (names_param || self.decltype_names_template_param(q.nns))
+                    && deduced
+                    && !self.associated_constraints(d).is_empty()
             });
         }
         self.is_unentered_dependent_member_qualifier(q.ctx)
@@ -3638,13 +3640,16 @@ impl Sema<'_, '_> {
 
     /// Whether member class template `d` has a constraint and parsed
     /// qualifier `q` reaches it through a dependent class that is not the
-    /// current instantiation. Such a `d` is known to the parser where a base
-    /// or an alias with known arguments declares it (`L::R` with a local
-    /// class `L : M<Y>`), but not a type here. An unconstrained one is
-    /// still taken for a type.
+    /// current instantiation, or a `decltype` in `q` names a template
+    /// parameter that its operand is not marked dependent for
+    /// (`M<decltype(f<Always<T>>())>`). Such a `d` is known to the parser
+    /// where a base or an alias with known arguments declares it (`L::R` with
+    /// a local class `L : M<Y>`), but not a type here. An unconstrained one
+    /// is still taken for a type.
     fn is_constrained_unknown_template(&self, q: crate::using::Qualifier, d: DeclId) -> bool {
         !self.associated_constraints(d).is_empty()
-            && self.through_unknown_class(q.nns, self.ast.decls.get(d).name(), 0)
+            && (self.through_unknown_class(q.nns, self.ast.decls.get(d).name(), 0)
+                || self.decltype_names_template_param(q.nns))
     }
 
     /// Whether a component of `n`, followed by `name`, names a dependent
