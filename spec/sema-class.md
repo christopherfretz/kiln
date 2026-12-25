@@ -1154,22 +1154,39 @@ virtual base 'A'`).
   Tests: `tests/conformance/class.abstract/abstract-result-of-conversion.cpp`,
   `abstract-result-of-conversion-sfinae.cpp`,
   `abstract-result-of-conversion-ok.cpp`.
-  Also WP-5869: a by-value parameter initialized by a constructor from another
-  type or from a braced list (`f(1)`, `f({})`; `construct_converted`,
-  `init_list_entity`), not only from an object of the class. A call's result
-  passed on, `f(g())` or `f({g()})`, initializes the parameter itself and
-  stays accepted from C++17 on, as in clang
-  (`abstract-parameter-constructed.cpp`).
+  Every object that a constructor creates is checked in one place, where the
+  selected constructor is taken (`use_ctor`; clang `checkAbstractType` in
+  `InitializationSequence::Perform`): temporaries, casts, by-value parameters
+  (`f(1)`, `f({})`), returned objects, a lambda's written return type
+  included, copied or converted operands of the conditional operator, and the
+  value of a statement expression. The error is at the place where a deleted
+  constructor is reported. A base subobject and a delegating constructor
+  create no object of their own and are exempt, and so is a constructor that
+  is only declared (`abstract-base-subobject-ok.cpp`). Two objects that no
+  constructor call stands for are checked where they are formed: from C++17
+  on the cast of a call's result to the class the call returns (`Z(g())`,
+  `auto(g())`; at the cast), and the backing array of a non-empty
+  `std::initializer_list`, one error with the type `const Z`
+  (`std_initializer_list_init`, which instantiates the class first;
+  `tests/conformance/dcl.init.list/initializer-list-element-instantiated.cpp`).
+  A call's result passed on, `f(g())` or `f({g()})`, initializes the
+  parameter itself and stays accepted from C++17 on, as in clang; before, it
+  is copied and rejected.
+  Tests: `abstract-parameter-constructed.cpp`, `abstract-cast-of-call.cpp`,
+  `abstract-cast-auto.cpp`, `abstract-conditional-copy.cpp`,
+  `abstract-conditional-converted.cpp`, `abstract-initializer-list.cpp`,
+  `abstract-lambda-returned.cpp`, `abstract-statement-expression.cpp`,
+  `abstract-copy-cxx14.cpp`; for constraints and deduction
+  `abstract-object-sfinae.cpp`.
   An initialized variable is checked again after deduction and after its
   class is instantiated for the initializer (`act_on_init_inner`), because the
   declarator could not tell: `auto x = f();`
   (`abstract-deduced-variable.cpp`).
   The returned object of a function with a deduced return type is checked at
-  the operand (`ConvCtx::Return`); before C++17 so is the copy of a prvalue
-  into a parameter or returned object (`abstract-deduced-return.cpp`).
+  the operand (`abstract-deduced-return.cpp`).
   A lambda's parameters are checked as a function definition's
   (`check_abstract_param`); its written return type is not, as in clang
-  (`abstract-lambda-parameter.cpp`).
+  (`abstract-lambda-parameter.cpp`, `abstract-lambda-parameter-default.cpp`).
   An init-capture's class is instantiated before the check, so
   `[x = ref_to_specialization()]` is rejected even when nothing completed the
   class before (`abstract-class-instantiated-by-initializer.cpp`).
@@ -1177,8 +1194,6 @@ virtual base 'A'`).
   the class; a substitution failure is none, so it neither has them nor uses
   them up (`abstract-note-after-failed-substitution.cpp`,
   and for an error a type trait holds back `abstract-note-after-held-error.cpp`).
-  The conditional operator's copy of an lvalue operand into a prvalue result
-  is checked at the operand (`abstract-conditional-copy.cpp`).
 - **Wrong kinds**: `'virtual' can only appear on non-static member functions`,
   `constructor cannot be declared 'virtual'`, `'virtual' cannot be specified on
   member function templates`.
@@ -3247,7 +3262,7 @@ specifiers and virtual base-specifiers are no longer `sema_unsupported`.
   `tests/conformance/class.virtual/exception-spec-deferred*.cpp`.
 - Abstract classes (`abstract_.rs`): `AbstractUse { Return, Param,
   Variable, Field }`, `require_non_abstract(loc, ty, use)`,
-  `require_non_abstract_alloc` (new-expression, functional casts),
+  `require_non_abstract_alloc` (every created object, §3.4),
   `require_non_abstract_element` (arrays), `check_abstract_var`,
   `check_abstract_signature` (definitions only), and
   `recheck_abstract_members` for uses inside the class being defined

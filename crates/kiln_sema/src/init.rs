@@ -933,6 +933,15 @@ impl Sema<'_, '_> {
         }
         let n = u64::try_from(l.items.len()).unwrap_or(u64::MAX);
         let celem = self.ast.types.qualify(elem, kiln_ast::types::Quals::CONST);
+        // [class.abstract]/3: the backing array holds objects of the
+        // element type, also those a call returns (no constructor call,
+        // from C++17 on, that `use_ctor` could check).
+        if let Some(r) = self.ast.types.as_record(elem).filter(|_| n > 0) {
+            self.instantiate_for_init(r, at);
+        }
+        if n > 0 && self.require_non_abstract_alloc(at, celem) {
+            return Some(self.recover(ty, &[], at));
+        }
         let arr = self.ast.types.constant_array(celem, n, None);
         let init = self.init_from_list_at(arr, l, Some(at));
         let mte = self.materialize_temporary(init, arr, false);
@@ -1528,14 +1537,6 @@ impl Sema<'_, '_> {
     ) -> ExprId {
         let e = self.init_list_entity_unbound(ty, l, entity, ctx, param);
         if ctx == ConvCtx::Argument && !self.is_err_expr(e) {
-            // [class.abstract]/3: a by-value parameter constructed from
-            // the list. `f({g()})` is no such object: the call's result is
-            // the parameter ([dcl.init.list]/3.2), as in `f(g())`.
-            if self.ast.exprs.get(self.ignore_implicit(e)).kind() == ExprKind::CXXConstructExpr
-                && self.require_non_abstract_alloc(l.lbrace, ty)
-            {
-                return self.recover(ty, &[e], l.lbrace);
-            }
             self.maybe_bind_temporary(e)
         } else {
             e

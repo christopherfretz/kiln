@@ -6604,13 +6604,6 @@ impl Sema<'_, '_> {
                     // `InitializeTemporary`), for a glvalue arm's copy as
                     // for the elidable copy of a prvalue arm.
                     Ok(x) if !self.is_err_expr(x) => {
-                        // [class.abstract]/3: the copy is an object of
-                        // an abstract class.
-                        let at = self.begin_loc(a);
-                        if x != a && self.require_non_abstract_alloc(at, ty) {
-                            self.propagate_selection_attempts(attempts);
-                            return self.recover_err(&[c, t, f], loc);
-                        }
                         let has_new_tl = self.records_written_refs()
                             && self.ast.written_refs.token_less_len_raw() > raw_tl_mark;
                         self.finish_cond_arm_conversion(
@@ -7963,8 +7956,12 @@ impl Sema<'_, '_> {
                 }
                 let ty = self.ast.types.canonical(t).without_quals();
                 let outer = self.vararg_copying.replace(a);
-                let _ = self.class_init_from_expr(ty, a, ConvCtx::Initialization, at);
+                let copy = self.class_init_from_expr(ty, a, ConvCtx::Initialization, at);
                 self.vararg_copying = outer;
+                // One error for an argument that cannot be copied (clang).
+                if copy.is_some_and(|x| self.is_err_expr(x)) {
+                    continue;
+                }
             }
             if self.ast.types.is_void(t) {
                 let msg = self
@@ -9455,11 +9452,14 @@ impl Sema<'_, '_> {
                 return x;
             }
             if x == e {
+                // [class.abstract]/3: `T(f())` creates an object of `T`
+                // like any other cast to it, though from C++17 on no
+                // constructor is called for it (clang
+                // `TryStaticImplicitCast`).
+                if self.require_non_abstract_alloc(loc, ty) {
+                    return self.recover(ty, &[x], loc);
+                }
                 return self.explicit_cast(style, CastKind::NoOp, x, ty, loc, rparen);
-            }
-            // [class.abstract]/3: a temporary of an abstract class.
-            if self.require_non_abstract_alloc(loc, ty) {
-                return self.recover(ty, &[x], loc);
             }
             let x = self.maybe_bind_temporary(x);
             return self.explicit_cast(style, CastKind::ConstructorConversion, x, ty, loc, rparen);
@@ -9504,12 +9504,6 @@ impl Sema<'_, '_> {
                     self.keep_paren_list_begin(x, loc);
                     self.mark_explicit(x, e);
                     return self.explicit_cast(style, CastKind::NoOp, x, ty, loc, rparen);
-                }
-                // [class.abstract]/3: a temporary of an abstract class
-                // (clang's `checkAbstractType` for the constructor call,
-                // at the cast's location).
-                if self.require_non_abstract_alloc(loc, ty) {
-                    return self.recover(ty, &[x], loc);
                 }
                 let kind = if self.ast.exprs.get(x).kind() == ExprKind::CXXParenListInitExpr {
                     // The cast of one operand begins it, `T(a)` too, as

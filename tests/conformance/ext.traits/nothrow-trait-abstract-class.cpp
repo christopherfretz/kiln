@@ -63,7 +63,8 @@ namespace convertible_rvalue_trivial_destructor {
 #define MEMBER
 #include "Inputs/nothrow-trait-abstract-class.h"
 }
-#if __has_builtin(__is_nothrow_invocable)
+// kiln has the trait, but answers 0 for `__has_builtin`, as clang does.
+#if defined(__KILN_MAJOR__) || __has_builtin(__is_nothrow_invocable)
 namespace invocable {
 #define TRAIT(Z, W) __is_nothrow_invocable(F, W)
 #define MEMBER X x;

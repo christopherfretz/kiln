@@ -1263,6 +1263,19 @@ impl Sema<'_, '_> {
                     self.emit(msg);
                     return None;
                 }
+                // [class.abstract]/3: no object of an abstract class is
+                // created except as a base subobject, also by a delegating
+                // constructor (clang `checkAbstractType` in
+                // `InitializationSequence::Perform`). The one place for
+                // every constructed object; one that no constructor
+                // creates is checked where it is formed
+                // (spec/sema-class.md §3.4).
+                if matches!(entity, InitEntity::Var)
+                    && call.info.kind == ConstructionKind::Complete
+                    && self.require_non_abstract_alloc(sites.deleted, ty)
+                {
+                    return None;
+                }
                 // An inheriting constructor is accessed, and takes its
                 // arguments (with default arguments), as the base
                 // constructor ([namespace.udecl]/19, [class.inhctor.init]).
