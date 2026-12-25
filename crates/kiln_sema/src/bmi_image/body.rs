@@ -2362,6 +2362,12 @@ impl Writer<'_, '_, '_> {
                 let n = *ast.exprs.get(e);
                 let k = n.kind();
                 let ki = EXPR_KINDS.iter().position(|&x| x == k).ok_or(expr_reason(k))?;
+                // `ConceptState::new_auto_locs` is not carried: whether the
+                // type of `new auto(e)` depends on `e` (WP-6021).
+                if k == ExprKind::CXXNewExpr && self.s.inst.concepts.new_auto_locs.contains_key(&e)
+                {
+                    return Err("a new expression with a placeholder type");
+                }
                 // An unexpanded pack (WP-1279) occurs only in a pattern.
                 if n.deps().intersects(ExprDeps::ERROR) {
                     return Err("a pack expansion or an invalid expression");

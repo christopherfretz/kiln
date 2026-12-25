@@ -463,6 +463,11 @@ impl Sema<'_, '_> {
     fn finish_list_construct(&mut self, x: ExprId, ty: QualType, loc: Loc, rbrace: Loc) -> ExprId {
         let elided = self.ast.exprs.get(x).kind() == ExprKind::ImplicitCastExpr
             && self.ast.types.as_record(ty).is_some();
+        // `initializer_list<int>{y}` has no cast either: its written type
+        // tells it from the list alone.
+        if self.ast.exprs.get(x).kind() == ExprKind::CXXStdInitializerListExpr {
+            self.builder().set_cast_written_type(x, ty);
+        }
         let x = self.maybe_bind_temporary(x);
         if !elided {
             return x;

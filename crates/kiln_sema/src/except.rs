@@ -498,52 +498,7 @@ impl Sema<'_, '_> {
                 // of a pseudo-destructor is not looked at either, so
                 // `noexcept(f().~I())` is true for any `f`.
                 | ExprKind::CXXPseudoDestructorExpr => continue,
-                ExprKind::CXXThrowExpr => return true,
-                // [except.spec]/6.1: a new-expression invokes its
-                // allocation function (then the initializer, a child);
-                // a placement `::new (p) T(...)` through the non-throwing
-                // `operator new(size_t, void*)` is not potentially-throwing
-                // when the initialization is not (clang `canThrow`, WP-783).
-                ExprKind::CXXNewExpr
-                    if exprs.new_extra(x).operator_new.is_none_or(|f| self.fn_can_throw(f)) =>
-                {
-                    return true;
-                }
-                // A delete-expression invokes the destroyed type's
-                // destructor and the deallocation function (clang
-                // `canThrow`): `delete p` with a `noexcept(false)`
-                // destructor is potentially-throwing.
-                ExprKind::CXXDeleteExpr if self.delete_can_throw(x) => return true,
-                ExprKind::CallExpr | ExprKind::CXXOperatorCallExpr
-                    if self.callee_can_throw(exprs.callee(x)) =>
-                {
-                    return true;
-                }
-                ExprKind::CXXMemberCallExpr if self.member_call_can_throw(exprs.callee(x)) => {
-                    return true;
-                }
-                ExprKind::CXXConstructExpr | ExprKind::CXXTemporaryObjectExpr
-                    if !self.decl_is_nothrow(exprs.constructor(x)) =>
-                {
-                    return true;
-                }
-                ExprKind::CXXBindTemporaryExpr
-                    if self
-                        .ast
-                        .types
-                        .as_record(n.ty())
-                        .and_then(|r| self.ast.definition(r))
-                        .and_then(|r| self.ast.destructor(r))
-                        .is_some_and(|d| !self.decl_is_nothrow(d)) =>
-                {
-                    return true;
-                }
-                ExprKind::CXXDynamicCastExpr
-                    if n.value_category() != ValueCategory::PRValue
-                        && exprs.cast_kind(x) == CastKind::Dynamic =>
-                {
-                    return true;
-                }
+                _ if self.throws_itself(x) => return true,
                 ExprKind::CXXDefaultArgExpr => {
                     if let Some(def) = self.ast.default_arg_expr(x) {
                         stack.push(def);
@@ -556,16 +511,68 @@ impl Sema<'_, '_> {
                 }
                 _ => {}
             }
-            // Before C++17, the elidable copy of a prvalue that sema
-            // checked but did not build.
-            if !self.elided_ctors.is_empty()
-                && self.elided_ctors.get(&x).is_some_and(|&c| !self.decl_is_nothrow(c))
-            {
-                return true;
-            }
             exprs.children_into(x, &self.ast.lists, &mut stack);
         }
         false
+    }
+
+    /// Whether expression `x` can throw apart from its operands
+    /// ([except.spec]/6.1 to 6.3).
+    pub(crate) fn throws_itself(&self, x: ExprId) -> bool {
+        let exprs = &self.ast.exprs;
+        let n = exprs.get(x);
+        let throws = match n.kind() {
+            ExprKind::CXXThrowExpr => true,
+            // [except.spec]/6.1: a new-expression invokes its
+            // allocation function (then the initializer, a child);
+            // a placement `::new (p) T(...)` through the non-throwing
+            // `operator new(size_t, void*)` is not potentially-throwing
+            // when the initialization is not (clang `canThrow`, WP-783).
+            ExprKind::CXXNewExpr
+                if exprs.new_extra(x).operator_new.is_none_or(|f| self.fn_can_throw(f)) =>
+            {
+                true
+            }
+            // A delete-expression invokes the destroyed type's
+            // destructor and the deallocation function (clang
+            // `canThrow`): `delete p` with a `noexcept(false)`
+            // destructor is potentially-throwing.
+            ExprKind::CXXDeleteExpr if self.delete_can_throw(x) => true,
+            ExprKind::CallExpr | ExprKind::CXXOperatorCallExpr
+                if self.callee_can_throw(exprs.callee(x)) =>
+            {
+                true
+            }
+            ExprKind::CXXMemberCallExpr if self.member_call_can_throw(exprs.callee(x)) => true,
+            ExprKind::CXXConstructExpr | ExprKind::CXXTemporaryObjectExpr
+                if !self.decl_is_nothrow(exprs.constructor(x)) =>
+            {
+                true
+            }
+            ExprKind::CXXBindTemporaryExpr
+                if self
+                    .ast
+                    .types
+                    .as_record(n.ty())
+                    .and_then(|r| self.ast.definition(r))
+                    .and_then(|r| self.ast.destructor(r))
+                    .is_some_and(|d| !self.decl_is_nothrow(d)) =>
+            {
+                true
+            }
+            ExprKind::CXXDynamicCastExpr
+                if n.value_category() != ValueCategory::PRValue
+                    && exprs.cast_kind(x) == CastKind::Dynamic =>
+            {
+                true
+            }
+            _ => false,
+        };
+        // Before C++17, the elidable copy of a prvalue that sema
+        // checked but did not build.
+        throws
+            || !self.elided_ctors.is_empty()
+                && self.elided_ctors.get(&x).is_some_and(|&c| !self.decl_is_nothrow(c))
     }
 
     /// Whether function `f`'s type has a non-throwing exception

@@ -1605,7 +1605,8 @@ pub struct ColdExprData {
     /// The type as written of a named cast or functional cast, when the
     /// dump cannot rebuild it from the node (clang `getTypeAsWritten`): a
     /// non-class `CI{1}` / `static_cast<CI>(x)` whose prvalue drops the
-    /// qualifiers and sugar of `CI`, a reference named by an alias.
+    /// qualifiers and sugar of `CI`, a reference named by an alias. The
+    /// type of `std::initializer_list<int>{1}`, which has no cast node.
     pub cast_written: ColdMap<ExprId, QualType>,
     /// The type as written of a `CompoundLiteralExpr` whose node type is
     /// not it (spec/ast.md §5.11, WP-3589): `(T[]){1, 2}`, whose node
