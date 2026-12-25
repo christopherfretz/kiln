@@ -1388,9 +1388,13 @@ as before WP-5697. A constraint that needs the argument of a level around it
 then reads the lambda's own argument, or is still dependent, which is an
 internal error where the lambda is called. In a requires-expression that error
 makes the expression false, and a constraint in a requires-clause of the outer
-template is not checked (WP-6185; docs/status/deviations.md lists the
-positions and what each does). A constraint in the positions 1 to 3 is checked
-with every level known, or is that internal error.
+template is not checked (WP-6185, WP-5796; docs/status/deviations.md lists the
+positions and what each does). In the positions 1 to 3 a constraint that names
+a level still open is checked once that level is known, and is that internal
+error otherwise. One gap is left there, as in any generic lambda's body at
+clang 19 compatibility: a lambda that is not generic, whose constraint names
+no open level, is called before the lambda around it is instantiated, and
+`check_function_constraints` checks nothing while a level is open.
 
 The generic lambdas of one such operand wait together: what is built from a
 generic lambda that names none of the open parameters keeps its own parameters
