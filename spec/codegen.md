@@ -1957,8 +1957,16 @@ order, so `-S -emit-llvm -g` output equals clang's after `opt-19`
   lambda outside functions in a class or variable template (a default
   member initializer, a variable template's initializer) is instantiated
   with the class or variable, which is not counted: it keeps the most
-  recently declared, where clang reverses for this instantiation too
-  (`Cg::using_order_reversed`, WP-6501); a
+  recently declared, where clang reverses for this instantiation too.
+  So does a generic lambda in an explicit specialization of a class or
+  variable template, where clang names the first declared (WP-6711).
+  Targets count as those of one namespace when they have the same semantic
+  context (`Cg::one_namespace`): each linkage-specification or `export`
+  before a single declaration, and each inline namespace, counts as a
+  namespace of its own, so of `extern "C++" int g(int); extern "C++" int
+  g(char *);` the most recently declared is named, where clang reverses
+  (WP-6711); the declarations in the braces of one linkage-specification or
+  export count as those of one (`Cg::using_order_reversed`, WP-6501); a
   line-tables-only unit has no `globals:`, `retainedTypes:`, `enums:`,
   `imports:` and no variable records;
 - every `DISubprogram`'s `type:` (definition, member declaration in

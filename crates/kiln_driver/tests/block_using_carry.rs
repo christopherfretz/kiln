@@ -397,9 +397,42 @@ fn debug_info_names_the_last_declared_of_several_namespaces() {
             "_ZN1d1gEPc",
         ),
     ];
-    let d = scratch("block-using-namespaces");
+    assert_function_targets("block-using-namespaces", IN, &cases);
+}
+
+/// A namespace declared in parts is one namespace: its first declared
+/// function is named, although each target is in a part of its own.
+#[test]
+fn debug_info_takes_a_reopened_namespace_as_one() {
+    let parts = "namespace d { int g(int); } namespace d { int g(char *); }";
+    let function =
+        "template <class T> int f(T t) { using d::g; return g(t); } int u() { return f(1); }";
+    assert_function_targets("block-using-reopened", "", &[(parts, function, "_ZN1d1gEi")]);
+}
+
+/// A generic lambda outside functions in no specialization, in the default
+/// member initializer of a class or the initializer of a variable: its call
+/// operator is instantiated once, so the first declared target is named.
+#[test]
+fn debug_info_counts_a_lambda_outside_templates_once() {
+    let own = "namespace d { int g(int); int g(char *); }";
+    let cases = [
+        (
+            own,
+            "struct S { int v = [](auto t) { using d::g; return g(t); }(1); }; int f() { return S().v; }",
+            "_ZN1d1gEi",
+        ),
+        (own, "int v = [](auto t) { using d::g; return g(t); }(1);", "_ZN1d1gEi"),
+    ];
+    assert_function_targets("block-using-lambda-outside", "", &cases);
+}
+
+/// Compiles each case, its first two parts after `before`, and compares the
+/// linkage names of the entities imported into functions with its last.
+fn assert_function_targets(name: &str, before: &str, cases: &[(&str, &str, &str)]) {
+    let d = scratch(name);
     for (names, function, want) in cases {
-        std::fs::write(d.join("u.cpp"), format!("{IN}{names}\n{function}\n")).unwrap();
+        std::fs::write(d.join("u.cpp"), format!("{before}{names}\n{function}\n")).unwrap();
         for level in LEVELS {
             ok(&d, &[level, "-g", "-S", "-emit-llvm", "u.cpp", "-o", "u.ll"]);
             let ir = std::fs::read_to_string(d.join("u.ll")).unwrap();
@@ -409,7 +442,7 @@ fn debug_info_names_the_last_declared_of_several_namespaces() {
                 .filter(|l| !node(&ir, l, "scope: ").contains("!DICompileUnit("))
                 .map(|l| field(node(&ir, l, "entity: "), "linkageName: "))
                 .collect();
-            assert_eq!(got, [want], "{level}: {names} {function}");
+            assert_eq!(got, [*want], "{level}: {names} {function}");
         }
     }
 }

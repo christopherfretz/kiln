@@ -6911,11 +6911,12 @@ specializations ([class.mem.general]/7, [except.spec]/13, [temp.inst]/14):
       outermost block of a function; at namespace scope it refuses the
       same with a class at that scope;
     - declarations after the using-declaration that clang refuses and kiln
-      still accepts (WP-6631): a namespace alias, a structured binding, an
-      elaborated type specifier that declares the class
+      still accepts (WP-6631): a namespace alias in a block, a structured
+      binding, an elaborated type specifier that declares the class
       (`struct later *p;`), an enumerator of an unscoped enumeration at
       namespace scope, and a class that a friend declaration of a local
-      class names first, also when the block then declares it;
+      class, or of a class at namespace scope, names first, also when the
+      block or namespace then declares it;
   - a dependent using-declarator (`using A::f;` in a template whose `A` is
     a dependent base) conflicts with nothing: `using A::f; using P::f;` is
     valid in the definition and checked in each instantiation (WP-811);

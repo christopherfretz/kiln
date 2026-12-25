@@ -5668,7 +5668,11 @@ here because the GCC cases reaching them are template tests:
   information names one target: the last declared, or, when all are of one
   namespace, the first declared in an instantiated function; every further
   function instantiation the declaration goes through (a generic lambda in
-  an instantiated function) reverses the choice (codegen.md §5.1). The name
+  an instantiated function) reverses the choice. Targets each in a
+  linkage-specification or `export` of its own, or spread over inline
+  namespaces, do not count as those of one namespace, and a generic lambda in
+  an explicit specialization of a class or variable template keeps the last
+  declared (both WP-6711; codegen.md §5.1). The name
   is looked up in the instantiation when the qualifier is dependent, when it
   names a local class or enumeration of the pattern (its members are the
   instantiation's own), and when a module's declaration image could not
