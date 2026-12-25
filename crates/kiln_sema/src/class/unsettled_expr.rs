@@ -399,8 +399,11 @@ impl<'a, 's, 'd> Walk<'a, 's, 'd> {
         let mut uses: Vec<Use> = last.into_iter().collect();
         let mut base = e;
         loop {
-            // Each operand of a `noexcept` operator is asked for: once.
-            if let Some(&unsettled) = self.known.get(&(base, Asked::Type)) {
+            // Each operand of a `noexcept` operator is asked for: once. A
+            // conversion has the answer of its operand, not the type.
+            if x.get(base).kind() != ExprKind::ImplicitCastExpr
+                && let Some(&unsettled) = self.known.get(&(base, Asked::Type))
+            {
                 let q = s.ety(base);
                 let t = &s.ast.types;
                 let points = t.is_pointer(q)
