@@ -1539,19 +1539,19 @@ fn a_target_of_the_global_namespace_is_like_any_other() {
     // only if it names the function after that.
     let later = "constexpr int f(char) { return 2; }";
     let has = "namespace acme { using ::f; }";
-    let test = "static_assert(legacy::f(1) == 1 && acme::f(1) == 1);";
+    let keeps = "static_assert(legacy::f(1) == 1 && acme::f(1) == 1);";
     let forms = [
         form(
             f,
             "using ::f;",
-            &format!("{later}\n{has}\n{test}"),
+            &format!("{later}\n{has}\n{keeps}"),
             Plan::Collision("f"),
             Edited::All,
         ),
         form(
             &format!("{f}\n{has}"),
             "using ::f;",
-            &format!("{later}\n{test}"),
+            &format!("{later}\n{keeps}"),
             Plan::Ok,
             Edited::All,
         ),
