@@ -21542,8 +21542,11 @@ Over-reporting is acceptable; under-reporting is a defect.
   X &, int);`, `constexpr bool operator!=(std::strong_ordering, int);`). So the class also charges when
   the lookups at the `= default` found such an operator (`!=`, or `==` for its rewritten form, for
   `<=>`) of which one parameter takes a comparison category of `std` or is of a dependent type, and the
-  other is of neither class nor enumeration type. An operator that needs a user's conversion for either
-  operand is never better than the category's own, and does not count. Any other comparison of built-in
+  other is of neither class nor enumeration type. For `!=` the other may be of class type too
+  (`constexpr bool operator!=(std::strong_ordering, Z);` with `struct Z { constexpr Z(int); };`): when the
+  conversions of `0` tie, `!=` is preferred to `std`'s `==`, which is rewritten. Any other operator that
+  needs a user's conversion for one of the operands is never better than the category's own, and does
+  not count. Any other comparison of built-in
   members runs only the functions of the comparison category types of `std`, which are taken as built-in
   here, and stays complete (`struct Op { int m; bool operator==(const Op &) const = default; };`). This
   over-reports: `Op{} == Op{}` over a member

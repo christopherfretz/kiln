@@ -7,14 +7,14 @@ dependent-no-account-commits=0
 failed-run-no-remark=2
 place-incomplete:  unrecorded-selection 690  unswept:spec-replay 2
 written-rows-under-declared-performer=42
-extent-charges: a=389 b=403 c=458 d=515 e=69 f=21 g=4224 h=43 i=1702 j=86
-extent-drops: none=2515 blocked=534 repeat=46  by-decl: ns=2457 class=27 class-tmpl=28 fn=253 fn-tmpl=8 var=297 var-tmpl=0 alias=25 enum=0 field=0 param=0 concept=0 other=0
+extent-charges: a=389 b=412 c=480 d=520 e=69 f=21 g=4260 h=43 i=1720 j=86
+extent-drops: none=2556 blocked=534 repeat=46  by-decl: ns=2498 class=27 class-tmpl=28 fn=253 fn-tmpl=8 var=297 var-tmpl=0 alias=25 enum=0 field=0 param=0 concept=0 other=0
 nested-place: construct=656 reason=20 cycle=0 dead=0
 operand-rows: made=3200 unkeyed=41 unattributed=0
 discarded-only: keys=524 roots=776 more=3 unplaced=3
-kind=alias keys=2586 complete=970 certified=944 no-account=0 rows=1627 unkeyed=14 failed=61 rejected=0 diverged=3
+kind=alias keys=2619 complete=976 certified=950 no-account=0 rows=1627 unkeyed=14 failed=61 rejected=0 diverged=3
   unaccounted by role:   none
-  unaccounted by reason: silent 0  miss 1615  delegation:alias 0  delegation:sat 1  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  unaccounted by reason: silent 0  miss 1642  delegation:alias 0  delegation:sat 1  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0  after-failure 9
   foreign: 0  expanded: 0
 kind=base-clause keys=561 complete=232 certified=221 no-account=0 rows=522 unkeyed=0
@@ -1226,6 +1226,30 @@ unaccounted leaves by template family:
   kind=alias unaccounted=1 no-account=0 tus=1 template=cleanin::RI
   kind=alias unaccounted=1 no-account=0 tus=1 template=cleanin::RT
   kind=alias unaccounted=1 no-account=0 tus=1 template=cleankey::K
+  kind=alias unaccounted=1 no-account=0 tus=1 template=clsfri1::K
+  kind=alias unaccounted=1 no-account=0 tus=1 template=clsfri1::RI
+  kind=alias unaccounted=1 no-account=0 tus=1 template=clsfri1::RT
+  kind=alias unaccounted=1 no-account=0 tus=1 template=clsfri2::K
+  kind=alias unaccounted=1 no-account=0 tus=1 template=clsfri2::RI
+  kind=alias unaccounted=1 no-account=0 tus=1 template=clsfri2::RT
+  kind=alias unaccounted=1 no-account=0 tus=1 template=clsfriabove1::K
+  kind=alias unaccounted=1 no-account=0 tus=1 template=clsfriabove1::RI
+  kind=alias unaccounted=1 no-account=0 tus=1 template=clsfriabove1::RT
+  kind=alias unaccounted=1 no-account=0 tus=1 template=clsfriabove2::K
+  kind=alias unaccounted=1 no-account=0 tus=1 template=clsfriabove2::RI
+  kind=alias unaccounted=1 no-account=0 tus=1 template=clsfriabove2::RT
+  kind=alias unaccounted=1 no-account=0 tus=1 template=clsmem1::K
+  kind=alias unaccounted=1 no-account=0 tus=1 template=clsmem1::RI
+  kind=alias unaccounted=1 no-account=0 tus=1 template=clsmem1::RT
+  kind=alias unaccounted=1 no-account=0 tus=1 template=clsmem2::K
+  kind=alias unaccounted=1 no-account=0 tus=1 template=clsmem2::RI
+  kind=alias unaccounted=1 no-account=0 tus=1 template=clsmem2::RT
+  kind=alias unaccounted=1 no-account=0 tus=1 template=clsmemabove1::K
+  kind=alias unaccounted=1 no-account=0 tus=1 template=clsmemabove1::RI
+  kind=alias unaccounted=1 no-account=0 tus=1 template=clsmemabove1::RT
+  kind=alias unaccounted=1 no-account=0 tus=1 template=clsmemabove2::K
+  kind=alias unaccounted=1 no-account=0 tus=1 template=clsmemabove2::RI
+  kind=alias unaccounted=1 no-account=0 tus=1 template=clsmemabove2::RT
   kind=alias unaccounted=1 no-account=0 tus=1 template=d_clsdefault_entity_A
   kind=alias unaccounted=1 no-account=0 tus=1 template=d_fndefault_A
   kind=alias unaccounted=1 no-account=0 tus=1 template=dfa::R
@@ -1406,6 +1430,9 @@ unaccounted leaves by template family:
   kind=alias unaccounted=1 no-account=0 tus=1 template=neqmemabove2::K
   kind=alias unaccounted=1 no-account=0 tus=1 template=neqmemabove2::RI
   kind=alias unaccounted=1 no-account=0 tus=1 template=neqmemabove2::RT
+  kind=alias unaccounted=1 no-account=0 tus=1 template=neqother::K
+  kind=alias unaccounted=1 no-account=0 tus=1 template=neqother::RI
+  kind=alias unaccounted=1 no-account=0 tus=1 template=neqother::RT
   kind=alias unaccounted=1 no-account=0 tus=1 template=nested::RI
   kind=alias unaccounted=1 no-account=0 tus=1 template=nested::RT
   kind=alias unaccounted=1 no-account=0 tus=1 template=none1::K
