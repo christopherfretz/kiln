@@ -21131,19 +21131,85 @@ A form for which either condition cannot be decided mechanically is counted. A
 failed lookup in an unread member that belongs to no key is not listed
 anywhere.
 
-Known gaps, `cert=1` although the instantiation of a class was neither
-recorded nor counted: the read of a specialization's definition by a built-in
-type trait, where
+**Class definitions that a key read** (WP-5834). A built-in type trait, an
+implicit choice of a constructor, destructor or assignment operator, a
+`noexcept` over one, a conversion to a base class, `sizeof`, a member access
+and a reflection query depend on what the definition of a class holds, and the
+key has no row that names the class: `S<Y<int>>` with
+`template <class T> struct S : bc<__is_empty(T)> {}` names only its own
+argument, and `__is_empty(P<T>)` a specialization that no lookup finds. So
+the key records the read itself. For every class whose definition was asked
+for while the key was the innermost holder and that a template has a say in (a
+specialization, a member of one, or a class written outside templates that is
+not *closed*, below) the dump has a line
 
-- the pattern forms the specialization itself (`__is_empty(P<T>)`) in an
-  alias, a default template argument, a base clause, the initializer of a
-  variable template or the arguments of a partial specialization (WP-5825), or
-- the specialization is one of the key's own arguments (`is_empty<Y<int>>`):
-  the key has no edge to the records its instantiation left (WP-5834),
+```
+keys  key=<text> reads-class=<class>
+```
 
-and by an implicit choice of a constructor, destructor or assignment operator,
-a `noexcept` over one, or a conversion to a base class (WP-5834). This list is
-what is known; WP-5834 lists every place that reads a definition.
+and `WrittenRefs::class_reads` gives the list. A class that had no definition
+when it was asked for is listed too, because one that is added changes the
+answer. A declaration, a function body and an exception specification have a
+list of their own, because a key that uses them need not have read the classes
+itself:
+
+```
+reads-class  in=<entity> part=<declaration|noexcept|body> class=<class>
+```
+
+A consumer goes on from a listed class to the rows, keys and lists with that
+class as `in=` or `spec=`, and so reaches the template that a program could
+specialize. The bases, the classes of the fields and what selected the
+definition are on the list of the class or among its rows.
+
+The certificate answers for these reads. A definition with a miss of its own,
+or one that relies on a key that is not certified, charges each key that reads
+it one miss, and the key then has the line
+`keys  key=<text> miss-at=<pos> reason=miss-in-class`, with the position of
+its template. A class that was read without a definition and has one at the end
+of the unit does the same. A consumer compares the word, never the position.
+
+What an evaluation asks for is read by the key around the evaluation: an
+exception specification that the evaluator needs, and every reflection query.
+How the evaluator keeps its table of types is no read: which classes it lays
+out again depends on the evaluations before this one, and a key would have a
+class on its list or not after an unrelated `static_assert`.
+
+In a build with debug assertions the written-reference verifier checks the
+list: each lookup of a class definition in kiln is logged with its
+place in kiln's source, and one that a certified key, or a declaration without
+a miss, made without a record is an internal error. Two kinds of lookups are
+exempt by hand, each with its reason in the source: one that asks where the
+definition stands and not what is in it, and the recorder's own.
+
+Known gaps, reads that are neither recorded nor counted by themselves:
+
+- **The initializer of a static data member of a class template** has no key
+  of its own (WP-6393). `ratio<1, 10>::den`, initialized with
+  `D / gcd<N, D>::value`, reads `gcd`, and a key that relies on `den` through
+  types only does not lead there. One form is known in which such a key was
+  certified: the class `gps` names the key inside itself.
+
+  ```cpp
+  template <long A, long B> struct gcd { static constexpr long value = 1; };
+  template <long N, long D> struct ratio {
+    static constexpr long den = D / gcd<N, D>::value;
+    typedef ratio<N, den> type;
+  };
+  template <class R, class P> struct dur { using period = typename P::type; };
+  template <class C, class U = typename C::duration> struct S { U u; };
+  struct sys { using duration = dur<long, ratio<1, 10>>; using period = duration::period; };
+  struct gps { using duration = dur<long, sys::period>; using tp = S<gps>; };
+  ```
+
+  The key of `S<gps>`'s default argument was certified there with and without
+  a specialization of `gcd<1, 10>`. Now it reads `gps`, whose declaration has
+  a miss, and has `cert=0` on both sides.
+- **The class of the exception that a failed reflection query throws.**
+  Whether `std::basic_string_view<char>` is trivially destructible decides
+  whether the query's failure can be caught. That is read once in a unit and
+  is on no list. A program may not specialize the class; only an edit of the
+  library's header shows it.
 
 An `alias:` key speaks for the alias's type-id only, not for the alias
 template's constraint. The constraint has a `Satisfaction` key of its own, or
@@ -21245,31 +21311,23 @@ no key when it names nothing.
   lambda, a statement expression and any kind of expression added later count
   as selecting. So `requires (sizeof(x) == 4)` gives no key for `int` and
   gives one for a specialization of a class template.
-  A built-in type trait written in the constraint itself that looks into a
-  class made from a template completes it, which is
-  a substitution without a record of its own. It counts beside a name too, and
-  in a written template-head: `!__is_empty(X<T>)`, where the constraint forms
-  the specialization, and `D<T> && !__is_empty(T)` with one as the argument:
-  the arguments of the key name it, not what completing it looked up. A trait
-  that asks about one type does not complete the class for a pointer or a
-  reference to it. One that converts between two types can, to look for a base
-  (`__is_convertible(X<T> *, B *)`), and counts whatever the other type is.
-  An example in libstdc++ is `__primary_traits_iter<I>`, which is
+  A built-in type trait, `sizeof`, `noexcept`, a conversion and every other
+  form that looks into a class made from a template completes it, which is a
+  substitution without a row in the key. That holds for `!__is_empty(X<T>)`,
+  where the constraint forms the specialization, and for
+  `D<T> && !__is_empty(T)` with one as the argument, which the key names
+  without what completing it looked up. The class is on the key's list of the
+  definitions it read ("Class definitions that a key read", above), so beside
+  a name such a form counts nothing by itself (WP-5834). An example in libstdc++ is
+  `__primary_traits_iter<I>`, which is
   `__is_base_of(__iterator_traits<I, void>, iterator_traits<I>)`: a program
-  that specializes `iterator_traits<I>` flips the answer. It is counted, with
-  the keys that reach it (`__iter_traits`, `__iter_concept`), until such a key
-  reaches the records of the class that it completes (WP-5834).
+  that specializes `iterator_traits<I>` flips the answer, and the key has
+  `reads-class=` with that specialization.
   Limits that remain, in a written template-head and in a concept (a
   form whose clause is not judged, see above, is never certified):
-  - Of the constructs that complete a class made from a template, only the
-    built-in type traits, `sizeof` and `alignof` written in the constraint
-    itself count beside a name. The others read `cert=1` although another
-    definition of a template that the class uses changes the answer:
-    `noexcept` of a constructor, a destructor, a copy or an assignment,
-    `static_cast` to a base, an argument or a pointer converted to a base, and
-    a trait behind a name (`std::is_empty_v<T>`, `std::is_empty<T>::value`)
-    (WP-5834). So does the body of a `constexpr` constructor that the
-    constraint runs (WP-6096).
+  - The body of a `constexpr` constructor that the constraint runs is not
+    read: `cert=1` although another definition of a template that the body
+    uses changes the answer (WP-6096).
   - Any other clause with a name that also selects without a token is
     accounted for its names and operators alone, and such a selection that
     failed is not shown (WP-5788). The substitution of an alias template or of
@@ -21289,18 +21347,21 @@ no key when it names nothing.
   templates can be made from a template all the same: `enum G : typename
   Tr<int>::type {}`, `struct D : Y<int> {}`. A specialization of `Tr<int>` or
   `Y<int>` flips `sizeof(G) == 4` or `__is_base_of(M, D)`, and the key names
-  only `G` or `D`. So a check of a written template-head or of a concept counts
-  one unaccounted lookup when a type that its arguments (or those
-  of a class around the declaration) are made of is written outside templates
-  and is not *closed*, and its constraint does more with the arguments than
-  name them. These forms only name them: a parameter; `&&`, `||`, `noexcept`,
-  `sizeof...` and a pack expansion; an operator, a conditional, a fold and a
-  cast between values whose types do not depend on a template; `decltype`; a
-  trait that only reads the form of a type and the arguments of a concept, when
-  the types written there are made of parameters, pointers, references, arrays
-  and specializations of class templates. A `sizeof` or `alignof` of such a
-  type asks for the *layout* of the arguments, points 1 to 7 below without the
-  functions and static members of a class. Any other form asks for everything.
+  only `G` or `D`. A class that is not *closed* is on the list of the
+  definitions that a key read, whoever reads it (WP-5834). Three things are not
+  on a list, and count one unaccounted lookup in a check of a written
+  template-head or of a concept:
+  - an argument of the check, or of a class around the declaration, is made of
+    an enumeration that is not closed: an enumeration's values and underlying
+    type are read without a record, so every such check counts, one that only
+    asks for the form of the type too;
+  - a class of this kind is an argument, and a `requires`-expression names a
+    member template of the argument with its arguments written out
+    (`requires { T::template w<int>; }`): the specialization that it selects
+    has no record that the key leads to;
+  - the constraint names nothing that is looked up, and reads the class
+    without a token (`sizeof(T) >= 1`, `!__is_base_of(M, T)`, the item before).
+
   The walk reads a type as it is written, because the canonical type of
   `typename Tr<int>::type` is only `int`. This is the list of what is closed.
   Any other type, and a class that is not complete, is not:
@@ -21340,8 +21401,9 @@ no key when it names nothing.
   Where there is a reflection, no class and no enumeration is closed: a
   splice leaves only what it names, and `define_aggregate` only the members it
   adds, not how they were chosen. The rule is for the whole unit: one that
-  has a reflection anywhere, or imports or loads something with one, loses
-  its class-based certificates, true ones too. That is every unit that
+  has a reflection anywhere, or imports or loads something with one, lists
+  every class that a key reads, and the three cases above count for every class
+  and enumeration. That is every unit that
   includes `<meta>`. It is also a C++26 unit with almost any header of
   libstdc++ 16.1: kiln defines `__cpp_impl_reflection` at plain
   `-std=c++26`, and `<type_traits>` then writes `decltype(^^int)`. A rule
@@ -21349,17 +21411,11 @@ no key when it names nothing.
   the list above are redundant only while the rule for the unit stands, and
   have to be tested again without it: the name of a typedef (point 4) and an
   alignment written on a declaration can both come from a splice.
-  A reason to count that lies in a class made from a template is counted
-  although the specialization could be named: a certificate of such a check
-  comes back when the key reaches the records of the class (WP-5834). The
-  list also counts checks whose answer no template can change.
-  `std::same_as<D, int>` counts, because `is_same_v<D, int>` behind it cannot
-  be told from `is_base_of_v<D, int>` where the check is. For a closed type the
-  variable is not read either: a specialization of `is_same_v` changes the
-  answer, and the check is certified with both (WP-6079). To ask whether the
-  arguments are closed does not help there: with a closed `P`, the program can
-  specialize `same_v<P, int>` after the constraint, and only a record of the
-  variable's own selection would show it.
+  The three cases also count checks whose answer no template can change
+  (`std::same_as<G, int>`). The variable template that a constraint asks is not
+  read: a specialization of `is_same_v` changes the answer of
+  `std::same_as<D, int>`, and the check is certified with both (WP-6079).
+  Only a record of the variable's own selection would show it.
 - **Forms with and without a region.**
   A non-template function of a templated class, including a friend or a
   constructor, owns the span of its trailing requires-clause (WP-4529).
@@ -22265,7 +22321,14 @@ no key when it names nothing.
   graph is part of the template state, which a PCH snapshot carries whole and a module image carries
   as the part its pending bits and waiting keys reach, renumbered in order, and a module unit settles
   its own keys and carries the waits still open to the importer, whose end of unit settles them
-  again. A shadow replay or an image build records no wait (it commits no key). Known
+  again. The graph also has the edges to the class definitions a holder read (WP-5834): at the end of
+  the unit a class that a template has a say in counts as not certified when its own extent has a miss,
+  when the choice of its definition or of its base clause has one, or when a base or the class of a
+  field counts as such, and each key that waits on it is charged. An edge to a class without a definition
+  charges when the class has one by then. An edge to a class is taken by the holder around a constant
+  evaluation, where a pending bit read inside the evaluation is not. A module image that cannot name a
+  class carries an edge that always charges. A shadow replay or an image build records no wait (it commits
+  no key). Known
   approximations, all conservative or bounded: a wait taken inside a lambda body held out of a
   namespace-scope declaration's extent stays on the declaration; a wait the module image cannot name
   is dropped. The census counts the late charges a conserve could not keep as a wait
