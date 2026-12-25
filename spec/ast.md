@@ -21441,8 +21441,9 @@ outside the lambda's own text can change that class, and the `operator()` has
 the parameters of the surrogate with an identity conversion of the object
 against a user-defined one, so the surrogate cannot win while the `operator()`
 is viable ([expr.prim.lambda.closure]/9). Every other call of a closure is
-charged: of a `mutable` lambda through a `const` object, and of a class derived
-from a closure. In a construction without arguments (`T()`, `T{}`) nothing is
+charged: of a `mutable` lambda through a `const` object, of an `operator()` with
+an `enable_if` or an explicit object parameter, and of a class derived from a
+closure. In a construction without arguments (`T()`, `T{}`) nothing is
 converted, so nothing is charged. An implicit conversion that an expression
 performs has a row that names the constructor or conversion function, and with
 it the class (§18.15). The others leave no record of the class: the conversion
