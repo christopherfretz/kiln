@@ -3868,6 +3868,27 @@ census refusal of a function body or of a type in a declaration.
   non-local records (a shadow's of the same name); a using-enum names an
   earlier defined enumeration. The importer never adds a block-scope
   directive to the function's own using-directive list.
+  Since WP-6501 (`IMAGE_VERSION` 291) the record of a block-scope
+  using-declaration or using-enum-declaration is followed by a record of
+  each of its shadows, in introduction order. A shadow's `using` word names
+  that declaration, and its `named` word the shadow the lookup found, as at
+  namespace scope. Both are earlier records of the shadow's name, `using`
+  one of the same function and `named` one of no function; the shadow of a
+  using-enum-declaration is one of an enumerator instead. `prev` is none,
+  also for a repeated using-declaration. An instantiation introduces
+  these targets (sema-templates.md §5.5). When one of the shadows cannot be
+  carried, none of them names its declaration: the importer then has no
+  list, and an instantiation looks the name up. The body stays in the image.
+  Such a lookup sees what the module declares after the template, so the
+  outcome can depend on the route: the unresolved target of a
+  `using_if_exists` has no record, and `export module m; export namespace n
+  {} export template <class T> int f(T) { using n::later
+  __attribute__((using_if_exists)); return 1; } export namespace n {
+  namespace later {} }` with `f(1)` in the importer is an error from the
+  image ("using declaration cannot refer to a namespace") and accepted from
+  the replayed source, as in clang (WP-6610).
+  An instantiation makes the shadows of a using-enum-declaration from the
+  enumeration, with or without a list.
 - *Structured bindings.* A block-scope decomposition is its `Var` record
   followed by one `Binding` record per name (decl tag 28, `K_BINDING`, after WP-1342's 27 `K_TTTP`: a
   flag byte and type, then the decomposition variable, the holding
@@ -6351,7 +6372,12 @@ unit-level reason prints "image census for '<module>': no image:
 refused top-level declaration in source order, "refused: <example>:
 <reason>", for per-header tables.
 
-**Versioning and the fingerprint.** Version 290 (WP-5560) carries the
+**Versioning and the fingerprint.** Version 291 (WP-6501) has the layout of
+version 290. Each shadow of a block-scope using-declaration has a record that
+names it, unless one of them cannot be carried. An older image has no such
+record, and an instantiation from it would look the name up again
+("Block-scope using family").
+Version 290 (WP-5560) carries the
 marks of the entries that name the operand of a `^^` (`reflect_operands`,
 after `pseudo_dtors`) in `refs` (spec/ast.md §18.4.1). A previous image
 has neither the marks nor the entries of operands that are no type-id.

@@ -984,8 +984,10 @@ impl Substituter<'_, '_, '_> {
 
     /// A block-scope using-declaration ([namespace.udecl]; clang
     /// `TemplateDeclInstantiator::VisitUsingDecl`): the qualifier is
-    /// substituted and the declarator is redone in the instantiation's
-    /// block scope, introducing its shadows there.
+    /// substituted and the declarator's shadows are introduced in the
+    /// instantiation's block scope: the pattern's targets when its
+    /// qualifier is not dependent ([temp.nondep]/1), else what a lookup
+    /// finds now.
     fn local_using_decl(
         &mut self,
         d: DeclId,
@@ -1066,13 +1068,41 @@ impl Substituter<'_, '_, '_> {
             loc,
         );
         let ctx = self.nns_context_with_place(nns, qloc, nns_place)?;
-        // A using-declaration whose lookup finds nothing survives in the
-        // pattern only with `using_if_exists` (the qualifier is not
-        // dependent, so the lookup is the definition's). A dependent one
-        // (`UnresolvedUsingValue`) is checked now.
-        let if_exists = self.sema.kind_of(d) == DeclKind::Using
-            && self.sema.lookup_qualified_dn(ctx, dname, crate::lookup::LookupKind::All).is_empty();
         let q = crate::using::Qualifier { ctx, nns, loc: qloc };
+        // A `Using` pattern's qualifier is not dependent: the name was
+        // looked up at the definition, and its targets are the
+        // instantiation's too. Substitution leaves such a qualifier as it
+        // is; the test of `nns` and `ctx` below only keeps a target of the
+        // pattern out of an instantiation's own class or enumeration. A
+        // qualifier that names a local class or enumeration of the pattern
+        // is dependent. An `UnresolvedUsingValue` is looked up now, and so
+        // is a pattern whose module's declaration image could not carry its
+        // targets (spec/modules.md, "Block-scope using family").
+        let using = self.sema.kind_of(d) == DeclKind::Using;
+        let carried = self.sema.ast.decls.using_shadow_list(d).is_some();
+        // In this translation unit only a declaration whose every target was
+        // diagnosed as conflicting has none.
+        debug_assert!(
+            !using
+                || carried
+                || self.sema.ast.modules.owner(d).unit != 0
+                || self.sema.diags.error_count() > 0,
+            "a using-declaration of this translation unit without its targets"
+        );
+        let bound = using
+            && carried
+            && (nns == pnns
+                || matches!(
+                    self.sema.kind_of(ctx),
+                    DeclKind::Namespace | DeclKind::TranslationUnit
+                ));
+        if bound {
+            return Ok(Some(self.sema.instantiate_bound_using(using_loc, q, dname, loc, d)));
+        }
+        // A using-declaration whose lookup finds nothing survives in the
+        // pattern only with `using_if_exists`.
+        let if_exists = using
+            && self.sema.lookup_qualified_dn(ctx, dname, crate::lookup::LookupKind::All).is_empty();
         let r = self.sema.act_on_using_declarator(using_loc, Some(q), dname, loc, if_exists, None);
         r.map(Some).ok_or(SubstFail)
     }

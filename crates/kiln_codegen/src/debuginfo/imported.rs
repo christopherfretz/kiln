@@ -11,6 +11,7 @@
 
 use kiln_ast::DeclId;
 use kiln_ast::decl::{DeclFlags, DeclKind};
+use kiln_ast::templates::SpecKind;
 use kiln_ast::types::TypeView;
 use kiln_llvm::{MdField, MdNode, MetadataId};
 
@@ -124,7 +125,8 @@ impl Cg<'_> {
     }
 
     /// clang `EmitUsingDecl`: one entity, for the first shadow in clang's
-    /// order (the most recently declared entity first) that is not a
+    /// order (the most recently declared entity first, or last: see
+    /// [`Self::using_order_reversed`]) that is not a
     /// function whose return type is still to be deduced; "debuggers can
     /// detect that this is an overloaded name". A shadow naming a
     /// template, an enumerator or anything else without an entity emits
@@ -134,6 +136,9 @@ impl Cg<'_> {
         let mut targets: Vec<DeclId> =
             self.using_shadows(d).map(|s| self.shadow_target(s)).collect();
         targets.sort_by_key(|&t| std::cmp::Reverse(ast.first(t)));
+        if local && self.one_namespace(&targets) && self.using_order_reversed(d) {
+            targets.reverse();
+        }
         let Some(t) = targets.into_iter().find(|&t| !self.undeduced_at(t, d, local)) else {
             return;
         };
@@ -159,6 +164,90 @@ impl Cg<'_> {
             }
             Target::Deferred(t) => self.di_import_deferred(scope, t, loc, local),
         }
+    }
+
+    /// Whether `targets` are declared in one namespace. Those of several,
+    /// found through using-directives or other using-declarations, are in
+    /// clang's list as its lookup found them, which need not be the order
+    /// of declaration: the most recently declared is named then, however
+    /// often the body was instantiated (WP-6501).
+    fn one_namespace(&self, targets: &[DeclId]) -> bool {
+        let ast = self.ast;
+        let mut all = targets.iter().map(|&t| ast.decls.get(t).ctx().map(|c| ast.first(c)));
+        let first = all.next();
+        all.all(|c| Some(c) == first)
+    }
+
+    /// Whether clang has the shadows of block-scope using-declaration `d`
+    /// the other way round, the first declared entity first (WP-6501).
+    /// clang keeps the list with the newest shadow in front, and an
+    /// instantiation walks it to add the new declaration's
+    /// (`VisitBaseUsingDecls`), so each instantiation reverses it. The body
+    /// of a function template specialization, of a member of a class
+    /// template specialization, and of a lambda or local class in one of
+    /// them is instantiated once: the first target. The call operator of a
+    /// generic lambda is instantiated once more, from the body the enclosing
+    /// function's instantiation made: the last target again for a generic
+    /// lambda in a function template specialization, the first for a generic
+    /// lambda in that one. A lambda outside functions in the instantiation
+    /// of a class or variable (a default member initializer, the
+    /// initializer of a variable template) is instantiated with it, which
+    /// is not counted: its order is not reversed.
+    fn using_order_reversed(&self, d: DeclId) -> bool {
+        let ast = self.ast;
+        let mut odd = false;
+        let mut at = ast.decls.get(d).ctx();
+        while let Some(f) = at {
+            let class = ast.decls.get(f).ctx();
+            // The function a local class's (or closure type's) member is in.
+            let outer = class.and_then(|c| self.enclosing_fn(c));
+            if outer.is_none() && class.is_some_and(|c| self.closure_of_instantiation(c)) {
+                return false;
+            }
+            odd ^= match (ast.spec_info(f), ast.member_spec_info(f)) {
+                (Some((_, s)), _) => {
+                    s.kind != SpecKind::ExplicitSpecialization
+                        || ast.class_scope_specialization_pattern(f).is_some()
+                }
+                (None, Some((_, m))) => {
+                    outer.is_none() && m.kind != SpecKind::ExplicitSpecialization
+                }
+                (None, None) => outer.is_none() && ast.instantiated_from(f).is_some(),
+            };
+            at = outer;
+        }
+        odd
+    }
+
+    /// Whether `c` is the closure type of a lambda in a specialization of a
+    /// class or variable template, outside functions.
+    fn closure_of_instantiation(&self, c: DeclId) -> bool {
+        let ast = self.ast;
+        let mut at = ast.closure_owner(c);
+        while let Some(x) = at {
+            if ast.spec_info(x).is_some() {
+                return true;
+            }
+            at = ast.closure_owner(x).or_else(|| ast.decls.get(x).ctx());
+        }
+        false
+    }
+
+    /// The innermost function around the class `c`, if it is a local one.
+    fn enclosing_fn(&self, c: DeclId) -> Option<DeclId> {
+        let decls = &self.ast.decls;
+        let mut at = Some(c);
+        while let Some(x) = at {
+            let n = decls.get(x);
+            if n.kind().is_function() {
+                return Some(x);
+            }
+            if matches!(n.kind(), DeclKind::Namespace | DeclKind::TranslationUnit) {
+                return None;
+            }
+            at = n.ctx();
+        }
+        None
     }
 
     /// The shadows using-declaration `d` introduced: sema creates them

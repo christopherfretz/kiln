@@ -1987,7 +1987,32 @@ order, so `-S -emit-llvm -g` output equals clang's after `opt-19`
   same top-level declaration or an earlier one than the point clang emits
   it at: the using-declaration's top-level declaration at namespace scope,
   the enclosing function's at block scope, the end of the unit for a
-  deferred (inline, internal or instantiated) body (WP-1389); a
+  deferred (inline, internal or instantiated) body (WP-1389); of several
+  targets the entity names the most recently declared. clang names the one
+  its lookup found last, which is another when targets of several
+  namespaces, found through using-directives or using-declarations, are not
+  found in the order of their declaration. In a block, when all targets are
+  declared in one namespace, each instantiation of a function that the
+  using-declaration went through reverses the order, as in clang, whose list
+  has the newest shadow in front and is copied front to back: the first
+  declared target in
+  a specialization of a function template, in a member of a class template
+  specialization, and in a lambda or local class in one of them; the last
+  declared one in a generic lambda in an instantiated function, which is
+  instantiated twice; the first in a generic lambda in that lambda. A
+  lambda outside functions in a class or variable template (a default
+  member initializer, a variable template's initializer) is instantiated
+  with the class or variable, which is not counted: it keeps the most
+  recently declared, where clang reverses for this instantiation too.
+  So does a generic lambda in an explicit specialization of a class or
+  variable template, where clang names the first declared (WP-6711).
+  Targets count as those of one namespace when they have the same semantic
+  context (`Cg::one_namespace`): each linkage-specification or `export`
+  before a single declaration, and each inline namespace, counts as a
+  namespace of its own, so of `extern "C++" int g(int); extern "C++" int
+  g(char *);` the most recently declared is named, where clang reverses
+  (WP-6711); the declarations in the braces of one linkage-specification or
+  export count as those of one (`Cg::using_order_reversed`, WP-6501); a
   line-tables-only unit has no `globals:`, `retainedTypes:`, `enums:`,
   `imports:` and no variable records;
 - every `DISubprogram`'s `type:` (definition, member declaration in
