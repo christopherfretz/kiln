@@ -1,9 +1,9 @@
 //@ expect: run
 //@ std: c++20
 //@ stdout: 1 1 1 1 1
-// WP-6666: a constant that only another variable's initializer reads starts
-// before it, as with clang 19/22 and g++ 14/16.1 (each read 0): Sema hands it
-// over at the reference the initializer is instantiated for (WP-6004).
+// A constant that only another variable's initializer reads starts before it, as
+// with clang 19/22 and g++ 14/16.1 (each read 0): Sema hands it over at the
+// reference the initializer is instantiated for (WP-6004; the rest is WP-6666).
 extern "C" int printf(const char *, ...);
 int e(int i) { return i; }
 template <class T> inline const int v = e(1);

@@ -360,7 +360,7 @@ clang's `CodeGenModule` pipeline:
    no program can fail at the link through this rule
    (tests/conformance/temp.inst/var-template-auto-{named-only*,template-use-run,initializer-use-run,uses-*}.cpp,
    var-template-deduced-class-named-only-run.cpp,
-   tests/codegen/var_template_auto_named_only.cpp).
+   tests/codegen/var_template_auto_{named_only,used_member}.cpp).
 
    The answer is the same for a unit's text, a precompiled header, a named
    module, its declaration image and a header unit. Clang 19 and 22 differ
