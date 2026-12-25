@@ -78,4 +78,7 @@ void silent() {
   D x3(1);
   auto x4 = [a = Agg{mk(1)}] {};
   int x5 = Agg(mk(1)).r.v;
+  Nest x6 = Nest{Agg(mk(1))};
+  auto x7 = Nest{Agg(mk(1))};
+  Nest x8[]{Nest{Agg(mk(1))}};
 }

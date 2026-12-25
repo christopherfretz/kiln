@@ -1,7 +1,7 @@
 // [class.temporary]/6, -Wdangling: a default member initializer
 // `Agg a = Agg(mk());` binds a temporary that dies with the
-// full-expression unless the variable's own braces hold the member; clang 22
-// says so, at the initializer (for some forms twice).
+// full-expression unless the variable's own braces hold the member. The
+// warning is at the initializer; clang 22 also gives it for the class alone.
 //@ expect: compile-ok
 //@ std: c++20
 //@ requires: clang>=22
