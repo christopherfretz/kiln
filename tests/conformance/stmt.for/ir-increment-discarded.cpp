@@ -23,15 +23,19 @@ int reads_plain(volatile int *p, int n) {
 
 struct Pair { int a, b; };
 
+// The size of a closure that captures an object of `type` in clang. A macro, so
+// that both compilers see the same assertion.
+#ifdef __KILN__
+#define CLOSURE_SIZE(type) 1
+#else
+#define CLOSURE_SIZE(type) sizeof(type)
+#endif
+
 // Never called, so it has no IR: the closures differ from clang's.
 inline void sizes() {
   constexpr int k = 5;
   constexpr Pair c{1, 2};
   auto scalar = [=] { int r = 0; for (int i = 0; i < 6; ++i, k) ++r; return r; };
   auto object = [=] { int r = 0; for (int i = 0; i < 6; ++i, c) ++r; return r; };
-#ifdef __KILN__
-  static_assert(sizeof scalar == 1 && sizeof object == 1);
-#else
-  static_assert(sizeof scalar == sizeof(int) && sizeof object == sizeof(Pair));
-#endif
+  static_assert(sizeof scalar == CLOSURE_SIZE(int) && sizeof object == CLOSURE_SIZE(Pair));
 }
