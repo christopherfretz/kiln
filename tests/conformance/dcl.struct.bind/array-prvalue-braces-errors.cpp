@@ -6,8 +6,10 @@
 //@ expect: compile-fail
 //@ skip(clang): clang 22 copies nothing, clang 19 rejects the form for every class
 //@ strict-diags
-//@ diag: 22:8 error "call to deleted constructor of 'Deleted[2]'"
-//@ diag: 23:8 error "call to implicitly-deleted copy constructor of 'MoveOnly[2]'"
+//@ diag: 24:8 error "call to deleted constructor of 'Deleted[2]'"
+//@ diag: 16:3 note "'Deleted' has been explicitly marked deleted here"
+//@ diag: 25:8 error "call to implicitly-deleted copy constructor of 'MoveOnly[2]'"
+//@ diag: 21:3 note "copy constructor is implicitly deleted because 'MoveOnly' has a user-declared move constructor"
 struct Deleted {
   int v;
   Deleted(int x) : v(x) {}
