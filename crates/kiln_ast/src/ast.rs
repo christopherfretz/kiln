@@ -244,7 +244,9 @@ impl Ast {
     /// postfix operator).
     pub fn end_loc(&self, mut e: ExprId) -> kiln_source::Loc {
         loop {
-            if let Some(l) = self.exprs.end_loc(e) {
+            if let Some(l) = self.exprs.end_loc(e)
+                && !self.exprs.is_braced_element(e)
+            {
                 // clang `UserDefinedLiteral::getEndLoc`: the literal's last
                 // token, the last piece of a concatenated string.
                 if self.is_udl_call(e) {
@@ -3157,7 +3159,8 @@ impl Ast {
             ExprKind::BinaryOperator if self.exprs.binary_op(x).is_ptr_mem() => return None,
             _ => {}
         }
-        Some(arg)
+        // The kept braces of a pattern's argument are not its form.
+        Some(if self.exprs.is_braced_element(arg) { self.exprs.operand(arg) } else { arg })
     }
 
     /// The constructors of class `record` declared so far (a table read:
