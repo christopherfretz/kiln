@@ -325,8 +325,11 @@ struct Results {
     rules: Vec<Rule>,
     /// `None` for a command whose scan failed (`"commands": []`).
     units: Vec<Option<FullCommand>>,
-    /// The input files of every command, which the scanner's own output
-    /// may not be.
+    /// The input files of every command of a compilation database and the
+    /// database, known before the first scan; `None` after `--`.
+    all_input_files: Option<InputFiles>,
+    /// What no output may be, the scanner's own neither: these, or the
+    /// input files of the command after `--`.
     input_files: InputFiles,
 }
 
@@ -385,15 +388,15 @@ pub(crate) fn run(argv0: &str, words: &[String], mut io: Io) -> i32 {
     // is one thread of a process of its own, so it changes the process's
     // working directory, and restores it before writing its result.
     let cwd = std::env::current_dir().ok();
-    let mut results = Results::default();
     // A file that one command writes (`-MF`) can be the input of another,
     // a later one too; the database is an input of the scanner itself. The
     // files of the command after `--` are found by its own scan.
-    let known = opts.database.as_deref().map(|db| {
+    let all_input_files = opts.database.as_deref().map(|db| {
         let db = InputFiles::one(db);
         let of = |c| input_files(c, scanner_compat, cwd.as_deref());
         InputFiles::all(std::iter::once(db).chain(commands.iter().map(of)))
     });
+    let mut results = Results { all_input_files, ..Results::default() };
     let mut rc = 0;
     for c in &commands {
         if !scan_command(
@@ -402,7 +405,6 @@ pub(crate) fn run(argv0: &str, words: &[String], mut io: Io) -> i32 {
             flavour,
             scanner_compat,
             cwd.as_deref(),
-            known.as_ref(),
             &mut io,
             &mut results,
         ) {
@@ -435,7 +437,6 @@ fn scan_command(
     flavour: Flavour,
     scanner_compat: Option<ClangCompat>,
     cwd: Option<&std::path::Path>,
-    known: Option<&InputFiles>,
     io: &mut Io,
     results: &mut Results,
 ) -> bool {
@@ -470,7 +471,7 @@ fn scan_command(
 
     let capture = Capture::default();
     let diags = SharedWriter::new(capture.clone());
-    let scanned = scan(&mut args, &c.words, known, diags);
+    let scanned = scan(&mut args, &c.words, results.all_input_files.as_ref(), diags);
     results.input_files = args.input_files.clone();
     let text = String::from_utf8_lossy(&capture.0.lock().unwrap_or_else(PoisonError::into_inner))
         .into_owned();
