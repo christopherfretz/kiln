@@ -638,7 +638,14 @@ impl Cg<'_> {
         if self.gi.delayed.get(&ast.first(d)) == Some(&DONE) {
             return Ok(());
         }
-        if perform || dtor { self.guarded_init(d, g, perform) } else { Ok(()) }
+        let shared =
+            self.m.global(g).linkage == Linkage::LinkOnceOdr && self.starts_shared_local(d, init);
+        if shared && !perform && !dtor {
+            // The start is for another object's storage. With a destructor
+            // the guard is not set: its registration is still to come.
+            self.preset_guard(ast.first(d), g, true)?;
+        }
+        if perform || dtor || shared { self.guarded_init(d, g, perform || shared) } else { Ok(()) }
     }
 
     /// A static local whose constant initializer holds a label address
@@ -729,24 +736,39 @@ impl Cg<'_> {
     /// data. In one link the linker drops the start with the storage it does
     /// not keep, unless the variable is `thread_local`, but a shared library
     /// runs its own start on the executable's variable, which can be read-only
-    /// data.
+    /// data. A GNU `weak` variable has no comdat: every start stays in the
+    /// link, and the first object's guard goes with the first object's data.
     pub(crate) fn started_guard(&mut self, first: DeclId, g: GlobalId) -> R<()> {
-        if self.m.global(g).comdat.is_none()
+        if (self.m.global(g).comdat.is_none() && self.m.global(g).linkage != Linkage::Weak)
             || !self.late_shared(first)
             || self.var_is_tls(first) && !self.is_dynamic_tls(first)
         {
             return Ok(());
         }
-        let guard = self.guard_var(first, g, false, LTy::I64, 8);
+        let guard = self.preset_guard(first, g, false)?;
+        // Nothing here reads it.
+        self.gi_add_used(gval(guard));
+        self.gi.started_data.insert(first);
+        Ok(())
+    }
+
+    /// The guard of variable `first` with data in `g`, set to "started".
+    fn preset_guard(&mut self, first: DeclId, g: GlobalId, local: bool) -> R<GlobalId> {
+        let guard = self.guard_var(first, g, local, LTy::I64, 8);
         let one = self.m.const_int(LTy::I64, 1);
         if let Err(e) = self.m.set_initializer(guard, Some(one)) {
             let loc = Some(self.ast.decls.get(first).loc());
             return err(loc, format!("bad guard variable: {e:?}"));
         }
-        // Nothing here reads it.
-        self.gi_add_used(gval(guard));
-        self.gi.started_data.insert(first);
-        Ok(())
+        Ok(guard)
+    }
+
+    /// Whether the function of static local `d` starts it even if it has data
+    /// here: another object file can define the variable without the value
+    /// ([`Cg::late_shared`]), and the linker takes the variable and each
+    /// function that uses it from any of the objects.
+    pub(crate) fn starts_shared_local(&self, d: DeclId, init: Option<ExprId>) -> bool {
+        init.is_some() && self.late_shared(self.ast.first(d))
     }
 
     /// clang `ItaniumCXXABI::EmitGuardedInit`: initializes `g` of variable

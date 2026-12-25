@@ -16,7 +16,7 @@ const V4: &str = "\nnamespace { extern const int v = 4; }\n";
 
 /// The name, the declarations between those of `v`, and the expression that
 /// both units read. It is 5.
-const FORMS: [(&str, &str, &str); 25] = [
+const FORMS: [(&str, &str, &str); 52] = [
     // An element of an array completed later: started, as in clang.
     ("element_local", "inline int &g() { static int m = w[1]; return m; }", "g()"),
     ("element_inline", "inline int m = w[1];", "m"),
@@ -101,6 +101,156 @@ const FORMS: [(&str, &str, &str); 25] = [
         "g()",
     ),
     ("reference_thread", "inline int a[2] = {5, 6}; inline thread_local int &m = a[v - 4];", "m"),
+    // A static local: each function that uses it can come from either object.
+    ("local", "inline int g() { static const int m = v + 1; return m + 1; }", "g() - 1"),
+    ("local_variable", "inline int g() { static int m = v + 1; return m + 1; }", "g() - 1"),
+    (
+        "local_pointer",
+        "inline int a[9]; inline int g() { static int *const m = a + v; return int(m - a); }",
+        "g() + 1",
+    ),
+    (
+        "local_thread",
+        "inline int g() { static thread_local const int m = v + 1; return m + 1; }",
+        "g() - 1",
+    ),
+    (
+        "local_in_loop",
+        "inline int g() { int r = 0; for (int i = 0; i < 3; ++i) { static const int m = v + 1; r = m + 1; } return r; }",
+        "g() - 1",
+    ),
+    (
+        "local_member",
+        "struct S { int g() { static const int m = v + 1; return m + 1; } };",
+        "S().g() - 1",
+    ),
+    (
+        "local_constructor",
+        "struct S { int n; S() { static const int m = v + 1; n = m + 1; } };\n\
+         struct T : virtual S { T() { static const int m = v + 1; n += m + 1; } };",
+        "T().n - 7",
+    ),
+    (
+        "local_template",
+        "template <class T> int g() { static const T m = v + 1; return m + 1; }",
+        "g<int>() - 1",
+    ),
+    (
+        "local_template_member",
+        "template <class T> struct S { int g() { static const int m = v + 1; return m + 1; } };",
+        "S<int>().g() - 1",
+    ),
+    (
+        "local_explicit",
+        "template <class T> int g() { static const int m = v + 1; return m + 1; }\n\
+         template int g<int>();",
+        "g<int>() - 1",
+    ),
+    (
+        "local_lambda",
+        "inline int g() { return [] { static const int m = v + 1; return m + 1; }(); }",
+        "g() - 1",
+    ),
+    (
+        "local_generic_lambda",
+        "inline int g() { return [](auto x) { static const int m = v + 1; return m + x; }(1); }",
+        "g() - 1",
+    ),
+    (
+        "local_read_in_lambda",
+        "inline int g() { static const int m = v + 1; return [] { return m + 1; }(); }",
+        "g() - 1",
+    ),
+    ("local_reference", "inline int g() { static const int &m = v + 1; return m + 1; }", "g() - 1"),
+    (
+        "local_class",
+        "struct P { int n; constexpr P(int x) : n(x) {} };\n\
+         inline int g() { static const P m = P(v + 1); return m.n + 1; }",
+        "g() - 1",
+    ),
+    (
+        "local_destructor",
+        "struct P { int n; constexpr P(int x) : n(x) {} ~P() {} };\n\
+         inline int g() { static const P m = P(v + 1); return m.n + 1; }",
+        "g() - 1",
+    ),
+    (
+        "local_thread_destructor",
+        "struct P { int n; constexpr P(int x) : n(x) {} ~P() {} };\n\
+         inline int g() { static thread_local const P m = P(v + 1); return m.n + 1; }",
+        "g() - 1",
+    ),
+    (
+        "inline_class",
+        "struct P { int n; constexpr P(int x) : n(x) {} };\n\
+         inline const P m = P(v + 1); inline int q() { return m.n + 1; }",
+        "m.n",
+    ),
+    (
+        "inline_destructor",
+        "struct P { int n; constexpr P(int x) : n(x) {} ~P() {} };\n\
+         inline const P m = P(v + 1); inline int q() { return m.n + 1; }",
+        "m.n",
+    ),
+    // A GNU `weak` variable has no comdat: both starts stay in the program. It
+    // has data in a namespace, whose end is where it is folded; at file scope
+    // it is started.
+    (
+        "weak_at_file_scope",
+        "__attribute__((weak)) extern const int m = v + 1; inline int q() { return m + 1; }",
+        "m",
+    ),
+    (
+        "weak",
+        "namespace N { namespace { extern const int v; }\n\
+         __attribute__((weak)) extern const int m = v + 1; inline int q() { return m + 1; }\n\
+         namespace { extern const int v = 4; } }",
+        "N::m",
+    ),
+    (
+        "weak_variable",
+        "namespace N { namespace { extern const int v; }\n\
+         __attribute__((weak)) int m = v + 1; inline int q() { return m + 1; }\n\
+         namespace { extern const int v = 4; } }",
+        "N::m",
+    ),
+    (
+        "weak_thread",
+        "namespace N { namespace { extern const int v; }\n\
+         __attribute__((weak)) extern thread_local const int m = v + 1; inline int q() { return m + 1; }\n\
+         namespace { extern const int v = 4; } }",
+        "N::m",
+    ),
+    (
+        "weak_thread_class",
+        "namespace N { namespace { extern const int v; }\n\
+         struct P { int n; constexpr P(int x) : n(x) {} ~P() {} };\n\
+         __attribute__((weak)) extern thread_local const P m = P(v + 1);\n\
+         inline int q() { return m.n + 1; }\n\
+         namespace { extern const int v = 4; } }",
+        "N::m.n",
+    ),
+    (
+        "weak_reference",
+        "namespace N { namespace { extern const int v; }\n\
+         inline int a[2] = {5, 6}; __attribute__((weak)) int &m = a[v - 4]; inline int q() { return m + 1; }\n\
+         namespace { extern const int v = 4; } }",
+        "N::m",
+    ),
+    (
+        "inline_in_namespace",
+        "namespace N { namespace { extern const int v; }\n\
+         inline const int m = v + 1; inline int q() { return m + 1; }\n\
+         namespace { extern const int v = 4; } }",
+        "N::m",
+    ),
+    (
+        "local_in_namespace",
+        "namespace N { namespace { extern const int v; }\n\
+         inline int g() { static const int m = v + 1; return m + 1; }\n\
+         namespace { extern const int v = 4; } }",
+        "N::g() - 1",
+    ),
 ];
 
 /// Runs `compiler` in `dir`; `None` where there is no such compiler.
@@ -134,7 +284,9 @@ fn printed(dir: &Path, objects: &[&str]) -> String {
     }
 }
 
-/// `one` by kiln and `two` by clang, in both link orders.
+/// `one` by kiln and `two` by clang, in both link orders, with the same
+/// optimization level and with different ones: at -O2 a unit has its own copy
+/// of an inline function's body, and its variable can be gone.
 #[test]
 fn both_objects_read_the_value() {
     let mut wrong = Vec::new();
@@ -152,24 +304,78 @@ fn both_objects_read_the_value() {
         std::fs::write(dir.join("main.cpp"), MAIN).unwrap();
         run(&dir, "kiln++", &["-c", "main.cpp", "-o", "main.o"]).unwrap();
         for (level, clang) in LEVEL_CLANG {
+            let mut have_clang = true;
             for o in ["-O0", "-O2"] {
                 let flags = ["-std=c++20", "-w", o, "-c"];
-                run(&dir, "kiln++", &[&flags[..], &[level, "one.cpp", "-o", "k.o"]].concat());
-                let c = run(&dir, clang, &[&flags[..], &["two.cpp", "-o", "c.o"]].concat());
-                if c.is_none() {
-                    eprintln!("skipping: {clang} not found");
-                    continue;
-                }
-                for order in [["main.o", "k.o", "c.o"], ["main.o", "c.o", "k.o"]] {
-                    let got = printed(&dir, &order);
-                    if got != "5 5" {
-                        wrong.push(format!("{name} {level} {o} {order:?}: {got}"));
+                let (k, c) = (format!("k{o}.o"), format!("c{o}.o"));
+                run(&dir, "kiln++", &[&flags[..], &[level, "one.cpp", "-o", k.as_str()]].concat());
+                have_clang &=
+                    run(&dir, clang, &[&flags[..], &["two.cpp", "-o", c.as_str()]].concat())
+                        .is_some();
+            }
+            if !have_clang {
+                eprintln!("skipping: {clang} not found");
+                continue;
+            }
+            for k in ["k-O0.o", "k-O2.o"] {
+                for c in ["c-O0.o", "c-O2.o"] {
+                    for order in [["main.o", k, c], ["main.o", c, k]] {
+                        let got = printed(&dir, &order);
+                        if got != "5 5" {
+                            wrong.push(format!("{name} {level} {order:?}: {got}"));
+                        }
                     }
                 }
             }
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The form of a shared static local and of a `weak` variable: data and a
+/// guard that says "started", which the function tests. A static local whose
+/// value is known at its declaration, or that no other object can define,
+/// keeps clang's form.
+#[test]
+fn a_static_local_and_a_weak_variable_are_guarded() {
+    let dir = scratch::scratch("mixed_links_local_form");
+    let text = format!(
+        "{V}inline int g() {{ static const int m = v + 1; return m + 1; }}\n\
+         inline int k() {{ static const int m = 7; return m + 1; }}\n\
+         int e() {{ static const int m = v + 1; return m + 1; }}\n\
+         static int s() {{ static const int m = v + 1; return m + 1; }}\n\
+         namespace N {{ {V}__attribute__((weak)) extern const int w = v + 1;{V4} }}{V4}\
+         int u() {{ return g() + k() + s(); }}\n"
+    );
+    std::fs::write(dir.join("a.cpp"), text).unwrap();
+    for level in LEVELS {
+        for target in ["--target=x86_64-unknown-linux-gnu", "--target=aarch64-unknown-linux-gnu"] {
+            let args = ["-std=c++20", "-w", level, "-S", "-emit-llvm", "-o", "-", "a.cpp", target];
+            let (ir, _) = ok(&dir, &args);
+            let line = |start: &str| {
+                let mut all = ir.lines().filter(|l| l.starts_with(start));
+                let l = all.next().unwrap_or_else(|| panic!("{level} {target} {start}: {ir}"));
+                assert!(all.next().is_none(), "{level} {target} {start}: twice");
+                l
+            };
+            let of = format!("{level} {target}: {ir}");
+            assert!(line("@_ZZ1gvE1m = ").contains("global i32 5, comdat, align 4"), "{of}");
+            assert!(line("@_ZGVZ1gvE1m = ").contains("global i64 1, comdat, align 8"), "{of}");
+            assert_eq!(ir.matches("@__cxa_guard_acquire(ptr @_ZGVZ1gvE1m)").count(), 1, "{of}");
+            assert!(line("@_ZZ1kvE1m = ").contains(" constant i32 7, comdat"), "{of}");
+            for data in ["@_ZZ1evE1m = ", "@_ZZL1svE1m = "] {
+                assert!(line(data).contains("internal global i32 0, align 4"), "{of}");
+            }
+            assert!(
+                line("@_ZN1N1wE = ").contains("weak dso_local constant i32 5, align 4"),
+                "{of}"
+            );
+            assert!(line("@_ZGVN1N1wE = ").contains("weak dso_local global i64 1, comdat"), "{of}");
+            let used = line("@llvm.used = ");
+            assert!(used.contains("@_ZGVN1N1wE") && !used.contains("_ZGVZ1g"), "{of}");
+            assert_eq!(ir.lines().filter(|l| l.starts_with("@_ZGV")).count(), 4, "{of}");
+        }
+    }
 }
 
 /// The destructor of an object that a thread made runs once, whichever
@@ -205,6 +411,42 @@ fn a_destructor_runs_once() {
             }
         }
     }
+}
+
+/// The destructor of a static local runs once and on the value, whichever
+/// object file the linker takes the variable and the function from.
+#[test]
+fn a_destructor_of_a_static_local_runs_once() {
+    let mut wrong = Vec::new();
+    for storage in ["static", "static thread_local"] {
+        let dir = scratch::scratch(&format!("mixed_links_local_{}", storage.len()));
+        let header = format!(
+            "extern \"C\" int printf(const char *, ...);\nstruct D {{ int n; constexpr D(int x) : n(x) \
+             {{}} ~D() {{ printf(\"dead %d\\n\", n); }} }};\n\
+             {V}inline int g() {{ {storage} const D m = D(v + 1); return m.n + 1; }}{V4}"
+        );
+        write_units(&dir, &header, "g() - 1");
+        std::fs::write(dir.join("main.cpp"), MAIN).unwrap();
+        run(&dir, "kiln++", &["-c", "main.cpp", "-o", "main.o"]).unwrap();
+        for (level, clang) in LEVEL_CLANG {
+            for (k, c) in [("-O0", "-O0"), ("-O0", "-O2"), ("-O2", "-O0"), ("-O2", "-O2")] {
+                let flags = ["-std=c++20", "-w", "-c"];
+                run(&dir, "kiln++", &[&flags[..], &[k, level, "one.cpp", "-o", "k.o"]].concat());
+                if run(&dir, clang, &[&flags[..], &[c, "two.cpp", "-o", "c.o"]].concat()).is_none()
+                {
+                    eprintln!("skipping: {clang} not found");
+                    continue;
+                }
+                for order in [["main.o", "k.o", "c.o"], ["main.o", "c.o", "k.o"]] {
+                    let got = printed(&dir, &order);
+                    if got != "5 5\ndead 5" {
+                        wrong.push(format!("{storage} {level} {k} {c} {order:?}: {got}"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 /// The form of such a `thread_local` variable, for both targets: data, a
@@ -287,6 +529,24 @@ fn a_shared_library_shares_the_variable() {
             "m<int>",
         ),
         ("thread_local", "inline thread_local const int m = v + 1; int Q() { return m; }", "m"),
+        (
+            "weak",
+            "namespace N { namespace { extern const int v; }\n\
+             __attribute__((weak)) extern const int m = v + 1; int Q() { return m; }\n\
+             namespace { extern const int v = 4; } }",
+            "N::m",
+        ),
+        (
+            "static_local",
+            "inline const int *g() { static const int m = v + 1; return m + 1 ? &m : nullptr; }",
+            "*g()",
+        ),
+        (
+            "static_local_destructor",
+            "struct P { int n; constexpr P(int x) : n(x) {} ~P() {} }; inline const int *g() {\n\
+             static const P m = P(v + 1); return m.n + 1 ? &m.n : nullptr; }",
+            "*g()",
+        ),
     ];
     let mut wrong = Vec::new();
     for (name, form, read) in kinds {

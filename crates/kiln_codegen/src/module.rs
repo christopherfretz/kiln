@@ -4586,13 +4586,16 @@ impl<'a> Cg<'a> {
         let align = self.var_align(d);
         let init_expr = v.init.filter(|&e| !ast.is_trivial_default_construction(e));
         let dynamic = self.static_needs_init(d, init_expr);
-        let constant = (ast.types.effective_quals(ty).is_const() && !has_mutable(ast, ty)
-            || ast.types.is_reference(ty))
-            && !dynamic;
         let encl = mangle::enclosing_function(ast, first);
         let inline_fn = encl.is_some_and(|f| {
             (self.fn_is_inline(f) || self.is_explicit_inst_definition(f)) && !self.fn_internal(f)
         });
+        // `static_local_init` stores to a started one.
+        let started = inline_fn && self.starts_shared_local(d, init_expr);
+        let constant = (ast.types.effective_quals(ty).is_const() && !has_mutable(ast, ty)
+            || ast.types.is_reference(ty))
+            && !dynamic
+            && !started;
         let comdat = if inline_fn { Some(self.m.comdat(&name, ComdatKind::Any)) } else { None };
         let vis = if inline_fn { self.decl_visibility(first, true) } else { Visibility::Default };
         let section = self.decl_section(d);

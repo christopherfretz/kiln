@@ -29947,9 +29947,10 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
     the variable, so nothing has to agree with it.
   - *Where.* `Sema::emission` gives the place: the declaration, the end of the
     outermost namespace, linkage specification or `export` block, or the end of
-    the unit. Where it is the declaration (an explicit instantiation at
-    file scope, `inline int m = f();`, whose call can have side effects, a
-    `used` variable) the storage is decided there too: *dynamic*.
+    the unit. Where it is the declaration (an explicit instantiation or a
+    `weak` variable that is not inline, at file scope, `inline int m = f();`,
+    whose call can have side effects, a `used` variable) the storage is decided
+    there too: *dynamic*.
   - *Why.* clang's object reads the data without a guard. If this unit started
     the variable and its object came first in the link, clang's code would
     read zero.
@@ -29984,13 +29985,20 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
     | `return mm + 1;`, `return *&mm;`, in any of these | started |
 
     A read of a `const double` starts it in each of these functions; a
-    `const` pointer is always started; a variable that is not `const`, a class
-    object, an array and a static local are not affected by reads. Two units can
+    `const` pointer is always started; a variable of scalar type that is not
+    `const` and an array of scalars are not affected by reads. The static locals
+    of an inline function follow rules of the same kind: `return m + 1;` starts a
+    `const` one or a reference, `return m;` does not, and one of a template
+    instantiated at the end of the unit is data. An object of class type, with
+    a destructor or not, is started when a member is an operand. Two units can
     differ in these reads and share the variable, so no rule of this kind
     makes all objects of a program agree, clang's own included.
   - *The form that is right with either* (`kiln_codegen` `Cg::late_shared`).
     The data has a guard that says "started": `_ZGV<name>`, an `i64` 1,
-    writable, in the variable's comdat and in `@llvm.used`. In one link the
+    writable, in the variable's comdat and in `@llvm.used`. A GNU `weak`
+    variable has no comdat, so its guard has its own, as in clang; there every
+    object's start stays in the program and runs on the first object's
+    variable, whose guard is linked with it. For the others, in one link the
     linker keeps the start with the storage it belongs to, and nothing more is
     needed, except for a `thread_local` variable: there each object reaches the
     storage in the way its own needs. So every access, taking the address
@@ -30004,8 +30012,18 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
     cured:* the reverse, a library of kiln that reads such a variable while it
     starts, where the executable is clang's and starts it later: it reads zero
     (docs/status/deviations.md). Nothing here applies to a variable whose
-    initializer has a value at its declaration, to one of this unit only, or to
-    a static local.
+    initializer has a value at its declaration, or to one of this unit only.
+  - *A shared static local* (`Cg::starts_shared_local`) has the same data and
+    guard, but the guard alone is not enough. The linker takes the function and
+    the variable from any object, and at -O2 a unit has its own copy of the
+    function's body: kiln's function can meet clang's zero, not started yet,
+    and clang's start can meet kiln's data. So kiln's function tests the guard
+    and starts the variable as if the initializer had no value, and the data is
+    writable. With kiln's own data the start never runs. The price is one load
+    and test of the guard at each pass, as in clang's code for a variable that
+    it starts. One with a non-trivial destructor has a guard that is 0, since
+    its destructor is still to be registered, and its start stores the value
+    too, also over kiln's own data.
   - *The fact* (§25.2) is that of the storage: *early static* where the
     second fold gave a value, else *dynamic*; never *constant*.
   - *The bits.* `is_init_final` (24) says that every read fails;
@@ -30039,11 +30057,13 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
   (2) A shared variable whose initializer needs a definition that only one unit
   has (`extern const int v; inline int &g() { static int m = v + 1; return m;
   }` in a header, `extern const int v = 4;` in one unit) is data there and
-  started in the others. At -O2 the unit that has it as data reads it without a
-  guard, so it reads zero when another unit's object comes first in the link; in
-  clang too (WP-6104). g++ starts every such variable: linked with g++'s object
-  first, a unit of kiln or of clang reads zero. (3) The fold outside a constant
-  context runs in kiln for the types and forms named above; clang folds
+  started in the others. clang reads that data without a guard, so at -O2 the
+  unit reads zero when another unit's object comes first in the link, one of
+  g++, which starts every such variable, included. kiln's function tests the
+  guard and is right (WP-6104). At namespace scope a `const` variable of kiln or
+  clang is read-only data, and the start in g++'s object writes to it. (3) The
+  fold outside a constant context runs in kiln for the types and forms named
+  above; clang folds
   any initializer, so `P v = P{__builtin_is_constant_evaluated() ?
   run() : 5};` at file scope is *dynamic* in kiln (WP-5683). (4) An index before
   the start of an array of unknown bound (`&a[-1] - a`) does not fold in kiln,

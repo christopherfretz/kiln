@@ -151,7 +151,8 @@ fn storage(ir: &str) -> Storage {
     };
     let v = all.split("; ").find(m).unwrap_or_else(|| panic!("no `m`: {all}"));
     match (v.rsplit(' ').next().unwrap(), ir.contains("@__cxa_guard_acquire")) {
-        ("5", false) => Folded,
+        // The function of a shared static local tests a guard beside the data.
+        ("5", _) => Folded,
         ("0", _) => Started,
         _ => panic!("{all}"),
     }
@@ -432,10 +433,10 @@ fn linked_with_clang() {
     }
 }
 
-/// Open: a program with a definition that only one unit has. That unit emits 5
-/// and reads it without a guard; the other emits zero and a guard. With the
-/// other first in the link, `one` reads 0. Pinned as it is today; clang 19 and
-/// 22 give the same, g++ 13 reads 5. The right exit code is 55.
+/// A program with a definition that only one unit has. That unit emits 5, the
+/// other zero, and each function starts the variable where its guard is 0
+/// (WP-6104). With the other first in the link, `one` of clang 19 and 22 reads
+/// 0; g++ 13 reads 5.
 #[test]
 fn a_definition_in_one_unit_only() {
     for (name, form) in FORMS {
@@ -446,7 +447,7 @@ fn a_definition_in_one_unit_only() {
             let unit = |file| object(&dir, &["kiln++", level], file).unwrap();
             let (with, without) = (unit("one.cpp"), unit("two.cpp"));
             assert_eq!(linked(&dir, level, &[&with, &without]), 55, "{name} {level}");
-            assert_eq!(linked(&dir, level, &[&without, &with]), 5, "{name} {level}");
+            assert_eq!(linked(&dir, level, &[&without, &with]), 55, "{name} {level}");
         }
     }
 }
@@ -474,9 +475,8 @@ fn an_explicit_instantiation_in_a_namespace() {
 /// 55 is right. 5 (`one` reads 0) where the storage is data.
 const CLANG_FIRST: i32 = 55;
 
-/// Open: g++ emits zero and a guard for such a variable. With g++'s object
-/// first in the link, kiln's unit reads 0, as clang's does. Pinned as it is
-/// today; the right exit code is 55.
+/// g++ emits zero and a guard for such a variable. With g++'s object first in
+/// the link, clang's unit reads 0; kiln's function starts it.
 #[test]
 fn linked_with_gcc() {
     for (name, form) in FORMS {
@@ -494,7 +494,7 @@ fn linked_with_gcc() {
         for level in LEVELS {
             let ours = object(&dir, &["kiln++", level], "one.cpp").unwrap();
             assert_eq!(linked(&dir, level, &[&ours, &theirs]), 55, "{name} {level}");
-            assert_eq!(linked(&dir, level, &[&theirs, &ours]), 5, "{name} {level}");
+            assert_eq!(linked(&dir, level, &[&theirs, &ours]), 55, "{name} {level}");
         }
     }
 }

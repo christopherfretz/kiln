@@ -8,7 +8,7 @@ h04_tmpl_static | 55 | _ZZ2slIiEDavE1v=global i32 55; x=global i32 4; init 0; gu
 h05_tmpl_thread_local | 55 | _ZZ2slIiEDavE1v=global i32 55; x=global i32 4; init 0; guard 0 | v early-static/trivial, x constant/trivial
 h06_tmpl_lambda_static | 55 | _ZZZ2slIiEDavENKUlvE_clEvE1v=global i32 55; x=global i32 4; init 0; guard 0 | v early-static/trivial, x constant/trivial
 h07_tmpl_static_const | 55 | _ZZ2slIiEDavE1v=global i32 0; x=global i32 4; init 0; guard 1 | v early-static/trivial, x constant/trivial
-h07_tmpl_static_const ! _ZZ2slIiEDavE1v=constant i32 55; x=global i32 4; init 0; guard 0 ! clang keeps a failed evaluation cached and emits a guard
+h07_tmpl_static_const ! _ZZ2slIiEDavE1v=global i32 55; x=global i32 4; init 0; guard 0 ! clang keeps a failed evaluation cached and emits a guard; the function starts a shared static local (WP-5804)
 h08_inline_fn_static | 55 | _ZZ1gvE1v=global i32 55; init 0; guard 0 | v early-static/trivial
 h09_static_fn_static | 55 | _ZZL1gvE1v=global i32 55; init 0; guard 0 | v dynamic/trivial
 h09_static_fn_static ! _ZZL1gvE1v=global i32 0; init 0; guard 1 ! WP-5804: the verdict at the declaration is final; clang folds again where it emits the variable, g++ starts it at run time too
@@ -77,13 +77,18 @@ form_t_late | 30 | _ZZ2slIiEDavE1v=global i32 30; init 0; guard 0 | v constant/t
 form_t_ref | 55 | x=global i32 4; init 0; guard 0 | x constant/trivial
 form_t_s | 55 | _ZZ2slIiEDavE1v=global i32 55; x=global i32 4; init 0; guard 0 | v early-static/trivial, x constant/trivial
 form_t_sc | 55 | _ZZ2slIiEDavE1v=constant i32 55; x=global i32 4; init 0; guard 0 | v early-static/trivial, x constant/trivial
+form_t_sc ! _ZZ2slIiEDavE1v=global i32 55; x=global i32 4; init 0; guard 0 ! WP-5804: the function starts a shared static local, so its data is writable
 form_t_tl | 55 | _ZZ2slIiEDavE1v=global i32 55; x=global i32 4; init 0; guard 0 | v early-static/trivial, x constant/trivial
 shared_s01_static | 61 | _ZZ1tIiEDavE1v=global i32 55; _ZZ1tIlEDavE1v=global i32 30; early=global i32 4; init 0; guard 0 | v early-static/trivial, v constant/trivial, early constant/trivial
 shared_s01_static_rev | 41 | _ZZ1tIiEDavE1v=global i32 30; _ZZ1tIlEDavE1v=global i32 55; early=global i32 4; init 0; guard 0 | v early-static/trivial, v constant/trivial, early constant/trivial
 shared_s02_static_const | 61 | _ZZ1tIiEDavE1v=constant i32 55; _ZZ1tIlEDavE1v=constant i32 30; early=global i32 4; init 0; guard 0 | v early-static/trivial, v constant/trivial, early constant/trivial
+shared_s02_static_const ! _ZZ1tIiEDavE1v=global i32 55; _ZZ1tIlEDavE1v=constant i32 30; early=global i32 4; init 0; guard 0 ! WP-5804: the function starts a shared static local, so its data is writable
 shared_s02_static_const_rev | 41 | _ZZ1tIiEDavE1v=constant i32 30; _ZZ1tIlEDavE1v=constant i32 55; early=global i32 4; init 0; guard 0 | v early-static/trivial, v constant/trivial, early constant/trivial
+shared_s02_static_const_rev ! _ZZ1tIiEDavE1v=constant i32 30; _ZZ1tIlEDavE1v=global i32 55; early=global i32 4; init 0; guard 0 ! WP-5804: the function starts a shared static local, so its data is writable
 shared_s03_static_const_ptr | 61 | _ZZ1tIiEDavE1v=constant i32 55; _ZZ1tIlEDavE1v=constant i32 30; early=global i32 4; init 0; guard 0 | v early-static/trivial, v constant/trivial, early constant/trivial
+shared_s03_static_const_ptr ! _ZZ1tIiEDavE1v=global i32 55; _ZZ1tIlEDavE1v=constant i32 30; early=global i32 4; init 0; guard 0 ! WP-5804: the function starts a shared static local, so its data is writable
 shared_s03_static_const_ptr_rev | 41 | _ZZ1tIiEDavE1v=constant i32 30; _ZZ1tIlEDavE1v=constant i32 55; early=global i32 4; init 0; guard 0 | v early-static/trivial, v constant/trivial, early constant/trivial
+shared_s03_static_const_ptr_rev ! _ZZ1tIiEDavE1v=constant i32 30; _ZZ1tIlEDavE1v=global i32 55; early=global i32 4; init 0; guard 0 ! WP-5804: the function starts a shared static local, so its data is writable
 shared_s04_thread_local | 61 | _ZZ1tIiEDavE1v=global i32 55; _ZZ1tIlEDavE1v=global i32 30; early=global i32 4; init 0; guard 0 | v early-static/trivial, v constant/trivial, early constant/trivial
 shared_s04_thread_local_rev | 41 | _ZZ1tIiEDavE1v=global i32 30; _ZZ1tIlEDavE1v=global i32 55; early=global i32 4; init 0; guard 0 | v early-static/trivial, v constant/trivial, early constant/trivial
 shared_s05_lambda_static | 61 | _ZZZ1tIiEDavENKUlvE_clEvE1v=global i32 55; _ZZZ1tIlEDavENKUlvE_clEvE1v=global i32 30; early=global i32 4; init 0; guard 0 | v early-static/trivial, v constant/trivial, early constant/trivial
@@ -105,8 +110,9 @@ shared_s13_member_const_explicit | 61 | _ZN1XIiE1mE=global i32 0; _ZN1XIlE1mE=co
 shared_s14_member_inline_explicit | 61 | _ZN1XIiE1mE=global i32 0; _ZN1XIlE1mE=global i32 30; init 1; guard 1 | m constant/trivial, m dynamic/trivial
 fold_m_static | 55 | _ZZ1gvE1v=global i32 0; init 0; guard 1 | v dynamic/trivial
 fold_x61_static_const | 61 | _ZZ1tIiEDavE1v=global i32 0; _ZZ1tIlEDavE1v=constant i32 30; early=global i32 4; init 0; guard 1 | v early-static/trivial, v constant/trivial, early constant/trivial
-fold_x61_static_const ! _ZZ1tIiEDavE1v=constant i32 55; _ZZ1tIlEDavE1v=constant i32 30; early=global i32 4; init 0; guard 0 ! clang keeps a failed evaluation cached and emits a guard
+fold_x61_static_const ! _ZZ1tIiEDavE1v=global i32 55; _ZZ1tIlEDavE1v=constant i32 30; early=global i32 4; init 0; guard 0 ! clang keeps a failed evaluation cached and emits a guard; the function starts a shared static local (WP-5804)
 fold_x61_static_ptr | 61 | _ZZ1tIiEDavE1v=constant i32 55; _ZZ1tIlEDavE1v=constant i32 30; early=global i32 4; init 0; guard 0 | v early-static/trivial, v constant/trivial, early constant/trivial
+fold_x61_static_ptr ! _ZZ1tIiEDavE1v=global i32 55; _ZZ1tIlEDavE1v=constant i32 30; early=global i32 4; init 0; guard 0 ! WP-5804: the function starts a shared static local, so its data is writable
 emit_e01_explicit_inst_fn | 55 | _ZZ1fIiEivE1s=global i32 0; early=global i32 0; init 1; guard 1 | s dynamic/trivial, early dynamic/trivial
 emit_e02_used_static_fn | 5 | _ZZL1fvE1s=global i32 0; init 0; guard 1 | s dynamic/trivial
 emit_e03_used_static_var | 5 | _ZL1v=global i32 0; c=constant i32 5; init 1; guard 0 | v dynamic/trivial, c constant/trivial
@@ -236,6 +242,7 @@ btw_explicit_spec | 100 | _Z1vIPiE=global i32 30; _Z1vIcE=global i32 0; _Z1vIiE=
 btw_own_type | 89 | _ZN1XI1KE1mE=global %struct.K { i32 31 }; _ZN1XI1RE1mE=global %struct.R zeroinitializer; _ZN1XIaE1mE=global i8 1; _ZN1XIiE1mE=global i32 1; init 1; guard 1 | m dynamic/trivial, m constant/trivial, m constant/trivial, m constant/trivial
 btw_current | 97 | _ZN1XIcE1pE=global i32 78; _ZN1XIcE1qE=constant i32 77; _ZN1XIiE1mE=global i32 5; _ZN1XIiE1pE=global i32 5; _ZN1XIlE1pE=global i32 9; init 0; guard 0 | k constant/trivial, q constant/trivial, m constant/trivial, p constant/trivial, q constant/trivial, p constant/trivial, q constant/trivial, p constant/trivial
 btw_auto_const | 0 | _ZZ1tIiEDavE1v=constant i32 55; _ZZ1tIlEDavE1v=constant i32 30; init 0; guard 0 | v early-static/trivial, v constant/trivial
+btw_auto_const ! _ZZ1tIiEDavE1v=global i32 55; _ZZ1tIlEDavE1v=constant i32 30; init 0; guard 0 ! WP-5804: the function starts a shared static local, so its data is writable
 btw_auto_plain | 0 | _ZZ1tIiEDavE1v=global i32 55; _ZZ1tIlEDavE1v=global i32 30; init 0; guard 0 | v early-static/trivial, v constant/trivial
 btw_auto_ref | 0 | _ZGRZ1tIiEDavE1v_=global i32 55; _ZGRZ1tIlEDavE1v_=global i32 30; _ZZ1tIiEDavE1v=global ptr null; _ZZ1tIlEDavE1v=constant ptr @_ZGRZ1tIlEDavE1v_; init 0; guard 1 | v dynamic/trivial, v constant/trivial
 btw_auto_ref ! _ZGRZ1tIiEDavE1v_=global i32 0; _ZGRZ1tIlEDavE1v_=global i32 30; _ZZ1tIiEDavE1v=global ptr null; _ZZ1tIlEDavE1v=constant ptr @_ZGRZ1tIlEDavE1v_; init 0; guard 1 ! WP-5804: the verdict at the declaration is final; clang folds again where it emits the variable, g++ starts it at run time too
@@ -567,6 +574,7 @@ waiting_unit_enum | 20 | _ZZ1gvE1n=global i32 10; early=global i32 0; s=global %
 waiting_unit_member | 20 | _ZZ1gvE1n=global i64 4; early=global i32 0; s=global %struct.S { i32 1, i32 10 }; init 1; guard 0 | early dynamic/trivial, s constant/trivial, zero constant/trivial, n early-static/trivial
 waiting_unit_nullptr | 20 | _ZZ1gvE1n=global ptr null; early=global i32 0; s=global %struct.S { i32 1, i32 10 }; init 1; guard 0 | early dynamic/trivial, s constant/trivial, zero constant/trivial, n early-static/trivial
 waiting_unit_reference | 20 | _ZL4zero=constant i32 10; _ZZ1gvE1n=constant ptr @_ZL4zero; early=global i32 0; s=global %struct.S { i32 1, i32 10 }; init 1; guard 0 | early dynamic/trivial, s constant/trivial, zero constant/trivial, n early-static/trivial
+waiting_unit_reference ! _ZL4zero=constant i32 10; _ZZ1gvE1n=global ptr @_ZL4zero; early=global i32 0; s=global %struct.S { i32 1, i32 10 }; init 1; guard 0 ! WP-5804: the function starts a shared static local, so its data is writable
 waiting_unit_vector@22 | 20 | _ZZ1gvE1n=global <4 x i32> splat (i32 10); early=global i32 0; s=global %struct.S { i32 1, i32 10 }; init 1; guard 0 | early dynamic/trivial, s constant/trivial, zero constant/trivial, n early-static/trivial
 waiting_unit_vector@19 | 20 | _ZZ1gvE1n=global <4 x i32> <i32 10, i32 10, i32 10, i32 10>; early=global i32 0; s=global %struct.S { i32 1, i32 10 }; init 1; guard 0 | early dynamic/trivial, s constant/trivial, zero constant/trivial, n early-static/trivial
 waiting_namespace_forms | 80 | _ZN1N1aE=global i32 10; _ZN1N1mE=global [2 x [2 x %"struct.N::F"]] [[2 x %"struct.N::F"] [%"struct.N::F" { i32 10 }, %"struct.N::F" { i32 10 }], [2 x %"struct.N::F"] [%"struct.N::F" { i32 10 }, %"struct.N::F" { i32 10 }]]; _ZN1N1nE=global [2 x %"struct.N::F"] [%"struct.N::F" { i32 10 }, %"struct.N::F" { i32 10 }]; _ZN1N1zE=global { double, double } { double 1.000000e+01, double 0.000000e+00 }; early=global i32 0; init 1; guard 0 | early dynamic/trivial, n dynamic/trivial, m dynamic/trivial, z dynamic/trivial, a dynamic/trivial
