@@ -184,8 +184,8 @@ keys  key=sat:ctor_init@constraint-dependent-construction.h:22:53<N::X> made=spe
 keys  key=sat:ctor_init@constraint-dependent-construction.h:22:53<N::X> discarded-only=candidate:ctor_init(type-parameter-0-0) -> int template<type-parameter-0-0> head requires((Initialized<type-parameter-0-0>{}.b))@constraint-dependent-construction.h:22:53 for=subst:sat:Init@constraint-dependent-construction.h:37:27<N::X>@constraint-dependent-construction.h:37:50
 keys  key=sat:ctor_init@constraint-dependent-construction.h:22:53<N::X> root[0]=Initialized<X>{}.b
 keys  key=sat:ctor_init@constraint-dependent-construction.h:22:53<N::X> unaccounted-misses=1
-keys  key=sat:nested@constraint-dependent-construction.h:26:61<N::X> rows=0 unaccounted=1 unsatisfied cert=0
+keys  key=sat:nested@constraint-dependent-construction.h:26:61<N::X> rows=0 unaccounted=3 unsatisfied cert=0
 keys  key=sat:nested@constraint-dependent-construction.h:26:61<N::X> place=subst:sat:Nest@constraint-dependent-construction.h:41:27<N::X>
 keys  key=sat:nested@constraint-dependent-construction.h:26:61<N::X> discarded-only=candidate:nested(type-parameter-0-0) -> int template<type-parameter-0-0> head requires((Nested(Initialized<type-parameter-0-0>{}).b))@constraint-dependent-construction.h:26:61 for=subst:sat:Nest@constraint-dependent-construction.h:41:27<N::X>@constraint-dependent-construction.h:41:50
 keys  key=sat:nested@constraint-dependent-construction.h:26:61<N::X> root[0]=Nested(Initialized<X>{}).b
-keys  key=sat:nested@constraint-dependent-construction.h:26:61<N::X> unaccounted-misses=1
+keys  key=sat:nested@constraint-dependent-construction.h:26:61<N::X> unaccounted-misses=3

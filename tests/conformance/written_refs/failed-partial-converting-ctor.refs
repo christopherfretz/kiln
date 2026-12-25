@@ -63,8 +63,8 @@ keys  key=base-clause:F@18:58<X, void, P3, pack<P2>...> root[0]=F<X, void, P2>
 keys  key=base-clause:F@18:58<X, void, P4, pack<P2>...> rows=0 unaccounted=0 cert=1
 keys  key=base-clause:F@18:58<X, void, P4, pack<P2>...> place=written:nns@38:11
 keys  key=base-clause:F@18:58<X, void, P4, pack<P2>...> root[0]=F<X, void, P2>
-keys  key=partial:F@20:8<X, void, P1, pack<P2>...> rows=2 unaccounted=1 failed cert=0
-keys  key=partial:F@20:8<X, void, P1, pack<P2>...> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:F@20:8<X, void, P1, pack<P2>...> rows=2 unaccounted=2 failed cert=0
+keys  key=partial:F@20:8<X, void, P1, pack<P2>...> skipped=1 unrecorded=0 text-only=0 through=0
 keys  key=partial:F@20:8<X, void, P1, pack<P2>...> skipped-reason=unknown:1
 keys  key=partial:F@20:8<X, void, P1, pack<P2>...> skipped-at=20:50 reason=unknown
 keys  key=partial:F@20:8<X, void, P1, pack<P2>...> fail=sema_no_viable_conversion at=20:25
@@ -74,6 +74,7 @@ keys  key=partial:F@20:8<X, void, P1, pack<P2>...> root[0]=X
 keys  key=partial:F@20:8<X, void, P1, pack<P2>...> root[1]=failed
 keys  key=partial:F@20:8<X, void, P1, pack<P2>...> root[2]=-
 keys  key=partial:F@20:8<X, void, P1, pack<P2>...> root[3]=-
+keys  key=partial:F@20:8<X, void, P1, pack<P2>...> unaccounted-misses=1
 keys  key=partial:F@20:8<X, void, P2, pack<>...> rows=2 unaccounted=0 cert=1
 keys  key=partial:F@20:8<X, void, P2, pack<>...> place=spec-entry:base@18:62 in=F<X, void, P1, P2>@18:58
 keys  key=partial:F@20:8<X, void, P2, pack<>...> place=spec-entry:base@18:62 in=F<X, void, P3, P2>@18:58
@@ -83,8 +84,8 @@ keys  key=partial:F@20:8<X, void, P2, pack<>...> root[0]=X
 keys  key=partial:F@20:8<X, void, P2, pack<>...> root[1]=decltype(P2::PrintValue(declval<const X &>(), nullptr))
 keys  key=partial:F@20:8<X, void, P2, pack<>...> root[2]=P2
 keys  key=partial:F@20:8<X, void, P2, pack<>...> root[3]=<empty>
-keys  key=partial:F@20:8<X, void, P3, pack<P2>...> rows=2 unaccounted=1 failed cert=0
-keys  key=partial:F@20:8<X, void, P3, pack<P2>...> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:F@20:8<X, void, P3, pack<P2>...> rows=2 unaccounted=2 failed cert=0
+keys  key=partial:F@20:8<X, void, P3, pack<P2>...> skipped=1 unrecorded=0 text-only=0 through=0
 keys  key=partial:F@20:8<X, void, P3, pack<P2>...> skipped-reason=unknown:1
 keys  key=partial:F@20:8<X, void, P3, pack<P2>...> skipped-at=20:50 reason=unknown
 keys  key=partial:F@20:8<X, void, P3, pack<P2>...> fail=sema_conv_deleted_ctor at=20:25
@@ -94,8 +95,9 @@ keys  key=partial:F@20:8<X, void, P3, pack<P2>...> root[0]=X
 keys  key=partial:F@20:8<X, void, P3, pack<P2>...> root[1]=failed
 keys  key=partial:F@20:8<X, void, P3, pack<P2>...> root[2]=-
 keys  key=partial:F@20:8<X, void, P3, pack<P2>...> root[3]=-
-keys  key=partial:F@20:8<X, void, P4, pack<P2>...> rows=2 unaccounted=1 failed cert=0
-keys  key=partial:F@20:8<X, void, P4, pack<P2>...> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:F@20:8<X, void, P3, pack<P2>...> unaccounted-misses=1
+keys  key=partial:F@20:8<X, void, P4, pack<P2>...> rows=2 unaccounted=2 failed cert=0
+keys  key=partial:F@20:8<X, void, P4, pack<P2>...> skipped=1 unrecorded=0 text-only=0 through=0
 keys  key=partial:F@20:8<X, void, P4, pack<P2>...> skipped-reason=unknown:1
 keys  key=partial:F@20:8<X, void, P4, pack<P2>...> skipped-at=20:50 reason=unknown
 keys  key=partial:F@20:8<X, void, P4, pack<P2>...> fail=sema_access_ctor at=20:25
@@ -105,6 +107,7 @@ keys  key=partial:F@20:8<X, void, P4, pack<P2>...> root[0]=X
 keys  key=partial:F@20:8<X, void, P4, pack<P2>...> root[1]=failed
 keys  key=partial:F@20:8<X, void, P4, pack<P2>...> root[2]=-
 keys  key=partial:F@20:8<X, void, P4, pack<P2>...> root[3]=-
+keys  key=partial:F@20:8<X, void, P4, pack<P2>...> unaccounted-misses=1
 keys  key=partial:same@16:35<P2, P2> rows=0 unaccounted=0 cert=1
 keys  key=partial:same@16:35<P2, P2> place=written:expr@29:15
 keys  key=partial:same@16:35<P2, P2> place=written:expr@34:15

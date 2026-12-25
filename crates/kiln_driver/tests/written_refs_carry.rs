@@ -15359,7 +15359,8 @@ fn trait_key_accounts(dump: &str) -> std::collections::BTreeMap<String, String> 
 /// interface (its image and its replay) and evaluates the trait gives the
 /// same accounts as one file: a conversion function's result class, a
 /// converting constructor's parameter class and a derived-to-base pointee
-/// built on the missed `H<long>` charge, their clean twins stay complete.
+/// built on the missed `H<long>` charge. Their clean twins miss at most the
+/// class that only the conversion names (WP-6409).
 #[test]
 fn wp5055_trait_read_sets_carry_through_pch_and_bmi() {
     let dir = scratch("wp5055-trait-read-carry");
@@ -16290,9 +16291,11 @@ static_assert(ca5::value && ca6::value == 1);
 /// `exc_spec_miss` (an exception specification) where it is written, and a
 /// PCH and a module interface
 /// carry all three, so a consumer whose keys reuse the part gives the same
-/// accounts as one file: each shape over the missed `D6` charges, its twin
-/// over the clean `D6C` stays complete (but `CA5`, charged conservatively by
-/// its member declaration extent, WP-5068).
+/// accounts as one file: each shape over the missed `D6` charges. Of the twins
+/// over the clean `D6C`, those that convert nothing (`CA11` to `CA13`) stay
+/// complete; the others miss the classes of their conversion (WP-6409), and
+/// `CA5` was charged conservatively by its member declaration extent before
+/// (WP-5068).
 #[test]
 fn wp5078_part_read_sets_carry_through_pch_and_bmi() {
     let dir = scratch("wp5078-part-reads-carry");
@@ -17756,9 +17759,10 @@ bool eq(const std::optional<n::M> &a, const std::optional<n::M> &b) {{ return a 
 /// `__and_v<is_copy_constructible<int>, is_copy_assignable<int>>` (and the
 /// move pair), certifies since WP-5139 (rule R4), so in `pre` (C++17, no
 /// constrained `optional` constructors) `std::__optional_eq_t<n::M, n::M>`
-/// and its siblings are pinned as complete; `post` moves `M` out of `n`,
-/// so the `n::M` keys are absent and its three `b::M` keys are pinned as
-/// complete too (two of them read `std::optional<b::M>`'s base choice).
+/// and its siblings miss only the classes of their conversions (WP-6409);
+/// `post` moves `M` out of `n`, so the `n::M` keys are absent, and of its
+/// three `b::M` keys the one that converts nothing is complete (the other two
+/// read `std::optional<b::M>`'s base choice).
 /// That is compat 22: at 19 the rejected `in_place_t` constructors leave
 /// their default template arguments out, which counts (WP-5745).
 /// The value-flip control `MA : optional<DT<T>>` (`DT<int>` default
@@ -17879,8 +17883,9 @@ bool eq(const std::optional<n::M> &a, const std::optional<n::M> &b) { return a =
 /// extent. `Flip` reads `cv<Bot, A<3>>`, which `Bot`'s member flips (`true`
 /// with `H<int>`, `false` with `H<long>`, both through `H`'s unkeyed
 /// `noexcept`); `Deep` reads `cv<R, A<1>>`, whose evaluation reads it in
-/// turn. Both readers of the extents charge with either `H` and are
-/// complete with the clean `HC<long>`, at compat 19 and 22.
+/// turn. Both readers of the extents charge with either `H`. With the clean
+/// `HC<long>` they miss only the classes of the traits' conversions
+/// (WP-6409), at compat 19 and 22.
 #[test]
 fn wp5059_member_static_assert_reads() {
     let dir = scratch("wp5059-member-static-assert");
@@ -18024,18 +18029,20 @@ struct R {{
 /// WP-5059 r2, r3 (spec/ast.md §18.14.11): a chain of trait-form variables,
 /// each read several times by the trait of the one before it (constructor
 /// templates of `R` guarded by `cv<Tgt<N>::type, A<N + 1>>`, `Tgt<N>` naming
-/// `R` below the depth `D`), is evaluated again for its reader a bounded
-/// number of times, not a number exponential in its length: depth 2 is
-/// complete, depth 24 charges (its read graph is 16 deep). So do a chain of
-/// 60 and a DAG of 30 (two guards per constructor, `A` and `B`) whose bottom
-/// `Bot` holds the missed `H<long>`: every holder that reads it is charged,
-/// and the holder-free memo of charged reads and the work budget keep the
-/// many holders of the reader's deduction from evaluating the graph again
-/// each. The accounts are the same through a PCH, a module (image and
-/// replay) and when the middle of the chain was evaluated first. The bound
-/// on the work is pinned by counting trait-form evaluations, in
-/// `wp5059_trait_initializer_work_is_bounded` (`kiln_parse`'s
-/// `tests/written_refs.rs`); the time limit here only stops a hang.
+/// `R` below the depth `D`), is evaluated again for its reader a bounded number
+/// of times, not a number exponential in its length: at depth 2 every
+/// initializer is proved, and the key misses only the classes of its
+/// conversions (WP-6409); depth 24 charges an initializer (its read graph is 16
+/// deep), which the census counts under `b`. So do a chain of 60 and a DAG of
+/// 30 (two guards per constructor, `A` and `B`) whose bottom `Bot` holds the
+/// missed `H<long>`: every holder that reads it is charged, and the holder-free
+/// memo of charged reads and the work budget keep the many holders of the
+/// reader's deduction from evaluating the graph again each. The accounts are
+/// the same through a PCH, a module (image and replay) and when the middle of
+/// the chain was evaluated first. The bound on the work is pinned by counting
+/// trait-form evaluations, in `wp5059_trait_initializer_work_is_bounded`
+/// (`kiln_parse`'s `tests/written_refs.rs`); the time limit here only stops a
+/// hang.
 #[test]
 fn wp5059_trait_initializer_chain_is_bounded() {
     let dir = scratch("wp5059-trait-init-chain");
@@ -18083,13 +18090,10 @@ static_assert(s::value);
     let keys = "-fkiln-written-ref-keys";
     let image = "-fkiln-bmi-image";
     for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
-        for (depth, bot, want) in [
-            // Complete but for the classes of its conversions (WP-6409).
-            (2, None, "0 unaccounted=1"),
-            (24, None, "0 unaccounted=1"),
-            (60, Some(false), "0 unaccounted=1"),
-            (30, Some(true), "0 unaccounted=1"),
-        ] {
+        for (depth, bot, proved) in
+            [(2, None, true), (24, None, false), (60, Some(false), false), (30, Some(true), false)]
+        {
+            let want = "0 unaccounted=1";
             let shared = shared(depth, bot);
             std::fs::write(dir.join("one.cpp"), format!("{shared}{consumer}")).unwrap();
             std::fs::write(
@@ -18114,6 +18118,10 @@ static_assert(s::value);
                 Some(want),
                 "{at}: {one:?}"
             );
+            let census = "-fkiln-dump-written-ref-census";
+            let census = run(&[std, compat, keys, "-fsyntax-only", census, "one.cpp"]);
+            let charges = census.lines().find(|l| l.starts_with("census-extent-charges "));
+            assert_eq!(charges.map(|l| l.contains(" b=0 ")), Some(proved), "{at}: {charges:?}");
             assert_eq!(accounts(&["first.cpp"]), one, "{at}: middle of the chain first");
             let _ = run(&[std, compat, keys, "-x", "c++-header", "h.h", "-o", "h.pch"]);
             assert_eq!(accounts(&["-include-pch", "h.pch", "use.cpp"]), one, "{at}: PCH");
@@ -18261,7 +18269,8 @@ static_assert(!e3::value && !e4::value);
 /// function, argument-dependent lookup through a chosen base's hidden
 /// friend), on the class and on a class derived from it. A member the class
 /// declares itself, also named by a defaulted constructor's requires-clause
-/// (`VK`, `VI`), and the clean twins stay complete; a requires-clause that
+/// (`VK`, `VI`), and the clean twins stay complete, but for `RCv` and `RIc`,
+/// which convert to a class no record names (WP-6409); a requires-clause that
 /// converts the class through its chosen base charges the constructibility
 /// trait (`VC2`, `VC3`).
 #[test]
@@ -18832,8 +18841,9 @@ static_assert(__is_same(F1, long) && __is_same(G1, long) && __is_same(D1, long))
 /// one file: a variable template's pattern (its written initializer's
 /// constructor choice is a base query of the missed `D6`), a specialization
 /// instantiated in the prefix (a cast), a namespace-scope variable and a
-/// static data member of a non-template class charge; the clean twins stay
-/// complete.
+/// static data member of a non-template class charge. The clean twin `CA2`
+/// stays complete; `CA1` and `CA8` miss the classes their initializer
+/// converts (WP-6409).
 #[test]
 fn wp5058_var_init_read_sets_carry_through_pch_and_bmi() {
     let dir = scratch("wp5058-var-init-carry");

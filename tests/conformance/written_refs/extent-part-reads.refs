@@ -517,7 +517,6 @@
 275:37-275:41  expr  'test' def=CHas18::test@273:34
 275:37-275:41  expr  'test' def=CHas18::test@274:36
 275:37-275:41  expr  'test' -> CHas18<int>::test<CProv18<int>>@273:34 found=CHas18<int>::test@273:34 spec=CHas18<int>@271:27 routes=none
-275:37-275:41  expr  'test' -> CHas18<int>::test<CProv18<int>>@273:34 found=CHas18<int>::test@273:34 key=var-init:CHas18::value@275:21<int> routes=none
 277:49-277:50  type  'T' -> T@277:17 in=CP18@277:26
 277:42-277:48  nns  'CHas18' -> CHas18@271:27 in=CP18@277:26 routes=ord(::->CHas18@271:27)
 277:53-277:58  expr  'value' -> (dependent) q=277:42 in=CP18@277:26 dep-lookup=type-member
@@ -785,15 +784,17 @@
 403:48-403:49  operator  '+' -> (builtin) in=O15@403:26 how=builtin adl-ns=:: adl-cls=K36@394:58 adl-enum=(anonymous)@397:3 adl-bring=::<-K36@394:58,(anonymous)@397:3 routes=none search=operator+:unqualified+adl()
 403:32-403:34  template  'IC' -> IC@41:32 in=O15@403:26 routes=ord(::->IC@41:32)
 404:13-404:16  template  'O15' -> O15@403:26 in=o15@404:7 routes=ord(::->O15@403:26)
-keys  key=alias:CP10@243:26<int> rows=0 unaccounted=0 cert=1
+keys  key=alias:CP10@243:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:CP10@243:26<int> place=written:template@244:14
 keys  key=alias:CP10@243:26<int> made=tokenless:243:49  builtin-conversion -> (builtin) in=CP10@243:26 spec=CP10@243:26 how=builtin
 keys  key=alias:CP10@243:26<int> root[0]=IC<int, CE10::v + 0 * sizeof(int)>
-keys  key=alias:CP11@246:26<int> rows=1 unaccounted=0 cert=1
+keys  key=alias:CP10@243:26<int> unaccounted-misses=1
+keys  key=alias:CP11@246:26<int> rows=1 unaccounted=1 cert=0
 keys  key=alias:CP11@246:26<int> place=written:template@247:14
 keys  key=alias:CP11@246:26<int> made=spec:246:50-246:51 expr 'b' -> CE11<int>::b@245:56 spec=CP11@246:26 naming=CE11<int>@245:27
 keys  key=alias:CP11@246:26<int> made=tokenless:246:50  builtin-conversion -> (builtin) in=CP11@246:26 spec=CP11@246:26 how=builtin
 keys  key=alias:CP11@246:26<int> root[0]=IC<int, CE11<int>::b>
+keys  key=alias:CP11@246:26<int> unaccounted-misses=1
 keys  key=alias:CP12@249:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:CP12@249:26<int> place=written:template@250:14
 keys  key=alias:CP12@249:26<int> root[0]=IC<bool, __is_nothrow_constructible(CZ12<int>)>
@@ -802,83 +803,97 @@ keys  key=alias:CP13@252:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:CP13@252:26<int> place=written:template@253:14
 keys  key=alias:CP13@252:26<int> root[0]=IC<bool, __is_nothrow_destructible(CZ13<int>)>
 keys  key=alias:CP13@252:26<int> unaccounted-misses=1
-keys  key=alias:CP14@255:26<int> rows=0 unaccounted=1 cert=0
+keys  key=alias:CP14@255:26<int> rows=0 unaccounted=2 cert=0
 keys  key=alias:CP14@255:26<int> place=written:template@256:14
 keys  key=alias:CP14@255:26<int> root[0]=IC<bool, __is_nothrow_convertible(int, CZ14<int>)>
-keys  key=alias:CP14@255:26<int> unaccounted-misses=1
-keys  key=alias:CP15@258:26<int> rows=0 unaccounted=0 cert=1
+keys  key=alias:CP14@255:26<int> unaccounted-misses=2
+keys  key=alias:CP15@258:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:CP15@258:26<int> place=written:template@259:14
 keys  key=alias:CP15@258:26<int> made=tokenless:258:54  builtin-conversion -> (builtin) in=CP15@258:26 spec=CP15@258:26 how=builtin
 keys  key=alias:CP15@258:26<int> root[0]=IC<int, sizeof(CK15) + 0 * sizeof(int)>
-keys  key=alias:CP16@264:26<int> rows=0 unaccounted=0 cert=1
+keys  key=alias:CP15@258:26<int> unaccounted-misses=1
+keys  key=alias:CP16@264:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:CP16@264:26<int> place=written:template@265:14
 keys  key=alias:CP16@264:26<int> made=tokenless:264:54  builtin-conversion -> (builtin) in=CP16@264:26 spec=CP16@264:26 how=builtin
 keys  key=alias:CP16@264:26<int> root[0]=IC<int, sizeof(CK16) + 0 * sizeof(int)>
-keys  key=alias:CP17@267:26<int> rows=0 unaccounted=0 cert=1
+keys  key=alias:CP16@264:26<int> unaccounted-misses=1
+keys  key=alias:CP17@267:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:CP17@267:26<int> place=written:template@268:14
 keys  key=alias:CP17@267:26<int> made=tokenless:267:54  builtin-conversion -> (builtin) in=CP17@267:26 spec=CP17@267:26 how=builtin
 keys  key=alias:CP17@267:26<int> root[0]=IC<int, sizeof(CE17) + 0 * sizeof(int)>
-keys  key=alias:CP18@277:26<int> rows=1 unaccounted=0 cert=1
-keys  key=alias:CP18@277:26<int> delegation=var-init:CHas18::value@275:21<int>
+keys  key=alias:CP17@267:26<int> unaccounted-misses=1
+keys  key=alias:CP18@277:26<int> rows=1 unaccounted=1 cert=0
 keys  key=alias:CP18@277:26<int> place=written:template@278:14
 keys  key=alias:CP18@277:26<int> made=spec:277:53-277:58 expr 'value' -> CHas18<int>::value@275:21 spec=CP18@277:26
 keys  key=alias:CP18@277:26<int> root[0]=IC<bool, CHas18<int>::value>
-keys  key=alias:CP19@281:26<int> rows=1 unaccounted=0 cert=1
+keys  key=alias:CP18@277:26<int> unaccounted-misses=1
+keys  key=alias:CP19@281:26<int> rows=1 unaccounted=1 cert=0
 keys  key=alias:CP19@281:26<int> place=written:template@282:14
 keys  key=alias:CP19@281:26<int> made=spec:281:50-281:51 expr 'g' -> CM19<int>::g@279:55 spec=CP19@281:26
 keys  key=alias:CP19@281:26<int> root[0]=IC<int, CM19<int>::g()>
-keys  key=alias:CP1@210:26<int> rows=1 unaccounted=0 cert=1
+keys  key=alias:CP19@281:26<int> unaccounted-misses=1
+keys  key=alias:CP1@210:26<int> rows=1 unaccounted=1 cert=0
 keys  key=alias:CP1@210:26<int> place=written:template@211:13
 keys  key=alias:CP1@210:26<int> made=spec:210:48-210:49 expr 'g' -> CM1<int>::g@209:54 spec=CP1@210:26
 keys  key=alias:CP1@210:26<int> root[0]=IC<int, CM1<int>::g()>
+keys  key=alias:CP1@210:26<int> unaccounted-misses=1
 keys  key=alias:CP20@285:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:CP20@285:26<int> place=written:template@286:14
 keys  key=alias:CP20@285:26<int> root[0]=IC<bool, __is_nothrow_constructible(CZ20<int>)>
 keys  key=alias:CP20@285:26<int> unaccounted-misses=1
-keys  key=alias:CP21@288:26<int> rows=0 unaccounted=0 cert=1
+keys  key=alias:CP21@288:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:CP21@288:26<int> place=written:template@289:14
 keys  key=alias:CP21@288:26<int> made=tokenless:288:54  builtin-conversion -> (builtin) in=CP21@288:26 spec=CP21@288:26 how=builtin
 keys  key=alias:CP21@288:26<int> root[0]=IC<int, sizeof(CK21) + 0 * sizeof(int)>
-keys  key=alias:CP22@291:26<int> rows=0 unaccounted=0 cert=1
+keys  key=alias:CP21@288:26<int> unaccounted-misses=1
+keys  key=alias:CP22@291:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:CP22@291:26<int> place=written:template@292:14
 keys  key=alias:CP22@291:26<int> made=tokenless:291:54  builtin-conversion -> (builtin) in=CP22@291:26 spec=CP22@291:26 how=builtin
 keys  key=alias:CP22@291:26<int> root[0]=IC<int, sizeof(CK22) + 0 * sizeof(int)>
+keys  key=alias:CP22@291:26<int> unaccounted-misses=1
 keys  key=alias:CP23@295:26<int> rows=0 unaccounted=0 cert=1
 keys  key=alias:CP23@295:26<int> place=written:template@296:14
 keys  key=alias:CP23@295:26<int> made=tokenless:295:54  builtin-conversion -> (builtin) in=CP23@295:26 spec=CP23@295:26 how=builtin
 keys  key=alias:CP23@295:26<int> root[0]=IC<int, sizeof(CK23) + 0 * sizeof(int)>
-keys  key=alias:CP24@298:26<int> rows=0 unaccounted=0 cert=1
+keys  key=alias:CP24@298:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:CP24@298:26<int> place=written:template@299:14
 keys  key=alias:CP24@298:26<int> made=tokenless:298:55  builtin-conversion -> (builtin) in=CP24@298:26 spec=CP24@298:26 how=builtin
 keys  key=alias:CP24@298:26<int> root[0]=IC<int, alignof(CE24) + 0 * sizeof(int)>
-keys  key=alias:CP25@301:26<int> rows=0 unaccounted=0 cert=1
+keys  key=alias:CP24@298:26<int> unaccounted-misses=1
+keys  key=alias:CP25@301:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:CP25@301:26<int> place=written:template@302:14
 keys  key=alias:CP25@301:26<int> made=tokenless:301:46  builtin-conversion -> (builtin) in=CP25@301:26 spec=CP25@301:26 how=builtin
 keys  key=alias:CP25@301:26<int> root[0]=IC<int, ce21 + 0 * sizeof(int)>
-keys  key=alias:CP26@305:26<int> rows=0 unaccounted=0 cert=1
+keys  key=alias:CP25@301:26<int> unaccounted-misses=1
+keys  key=alias:CP26@305:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:CP26@305:26<int> place=written:template@306:14
 keys  key=alias:CP26@305:26<int> made=tokenless:305:62  builtin-conversion -> (builtin) in=CP26@305:26 spec=CP26@305:26 how=builtin
 keys  key=alias:CP26@305:26<int> root[0]=IC<int, sizeof(COut26::CK26) + 0 * sizeof(int)>
-keys  key=alias:CP27@308:26<int> rows=0 unaccounted=0 cert=1
+keys  key=alias:CP26@305:26<int> unaccounted-misses=1
+keys  key=alias:CP27@308:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:CP27@308:26<int> place=written:template@309:14
 keys  key=alias:CP27@308:26<int> made=tokenless:308:54  builtin-conversion -> (builtin) in=CP27@308:26 spec=CP27@308:26 how=builtin
 keys  key=alias:CP27@308:26<int> root[0]=IC<int, sizeof(CQ27) + 0 * sizeof(int)>
+keys  key=alias:CP27@308:26<int> unaccounted-misses=1
 keys  key=alias:CP28@311:26<int> rows=0 unaccounted=0 cert=1
 keys  key=alias:CP28@311:26<int> place=written:template@312:14
 keys  key=alias:CP28@311:26<int> made=tokenless:311:54  builtin-conversion -> (builtin) in=CP28@311:26 spec=CP28@311:26 how=builtin
 keys  key=alias:CP28@311:26<int> root[0]=IC<int, sizeof(CQ28) + 0 * sizeof(int)>
-keys  key=alias:CP29@314:26<int> rows=0 unaccounted=0 cert=1
+keys  key=alias:CP29@314:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:CP29@314:26<int> place=written:template@315:14
 keys  key=alias:CP29@314:26<int> made=tokenless:314:54  builtin-conversion -> (builtin) in=CP29@314:26 spec=CP29@314:26 how=builtin
 keys  key=alias:CP29@314:26<int> root[0]=IC<int, sizeof(CQ29) + 0 * sizeof(int)>
-keys  key=alias:CP2@216:26<int> rows=1 unaccounted=0 cert=1
+keys  key=alias:CP29@314:26<int> unaccounted-misses=1
+keys  key=alias:CP2@216:26<int> rows=1 unaccounted=1 cert=0
 keys  key=alias:CP2@216:26<int> place=written:template@217:13
 keys  key=alias:CP2@216:26<int> made=spec:216:49-216:50 member 'v' -> CM2<int>::v@213:7 spec=CP2@216:26
 keys  key=alias:CP2@216:26<int> root[0]=IC<int, CM2<int>().v>
-keys  key=alias:CP30@317:26<int> rows=0 unaccounted=0 cert=1
+keys  key=alias:CP2@216:26<int> unaccounted-misses=1
+keys  key=alias:CP30@317:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:CP30@317:26<int> place=written:template@318:14
 keys  key=alias:CP30@317:26<int> made=tokenless:317:60  builtin-conversion -> (builtin) in=CP30@317:26 spec=CP30@317:26 how=builtin
 keys  key=alias:CP30@317:26<int> root[0]=IC<int, sizeof(CH30::CQ30) + 0 * sizeof(int)>
+keys  key=alias:CP30@317:26<int> unaccounted-misses=1
 keys  key=alias:CP31@320:26<int> rows=0 unaccounted=0 cert=1
 keys  key=alias:CP31@320:26<int> place=written:template@321:14
 keys  key=alias:CP31@320:26<int> made=tokenless:320:54  builtin-conversion -> (builtin) in=CP31@320:26 spec=CP31@320:26 how=builtin
@@ -899,34 +914,41 @@ keys  key=alias:CP35@334:26<int> rows=0 unaccounted=0 cert=1
 keys  key=alias:CP35@334:26<int> place=written:template@335:14
 keys  key=alias:CP35@334:26<int> made=tokenless:334:54  builtin-conversion -> (builtin) in=CP35@334:26 spec=CP35@334:26 how=builtin
 keys  key=alias:CP35@334:26<int> root[0]=IC<int, sizeof(CK35) + 0 * sizeof(int)>
-keys  key=alias:CP3@221:26<int> rows=1 unaccounted=0 cert=1
+keys  key=alias:CP3@221:26<int> rows=1 unaccounted=1 cert=0
 keys  key=alias:CP3@221:26<int> place=written:template@222:13
 keys  key=alias:CP3@221:26<int> made=spec:221:49-221:50 member 'g' -> CM3<int>::g<int>@219:36 found=CM3<int>::g@219:36 spec=CP3@221:26
 keys  key=alias:CP3@221:26<int> root[0]=IC<int, CM3<int>().g(0)>
-keys  key=alias:CP4@224:26<int> rows=1 unaccounted=0 cert=1
+keys  key=alias:CP3@221:26<int> unaccounted-misses=1
+keys  key=alias:CP4@224:26<int> rows=1 unaccounted=1 cert=0
 keys  key=alias:CP4@224:26<int> place=written:template@225:13
 keys  key=alias:CP4@224:26<int> made=spec:224:48-224:49 expr 'g' -> CM4<int>::g@223:54 spec=CP4@224:26
 keys  key=alias:CP4@224:26<int> root[0]=IC<int, CM4<int>::g()>
-keys  key=alias:CP5@227:26<int> rows=0 unaccounted=0 cert=1
+keys  key=alias:CP4@224:26<int> unaccounted-misses=1
+keys  key=alias:CP5@227:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:CP5@227:26<int> place=written:template@228:13
 keys  key=alias:CP5@227:26<int> made=tokenless:227:46  builtin-conversion -> (builtin) in=CP5@227:26 spec=CP5@227:26 how=builtin
 keys  key=alias:CP5@227:26<int> root[0]=IC<int, ch5() + 0 * sizeof(int)>
-keys  key=alias:CP6@230:26<int> rows=0 unaccounted=0 cert=1
+keys  key=alias:CP5@227:26<int> unaccounted-misses=1
+keys  key=alias:CP6@230:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:CP6@230:26<int> place=written:template@231:13
 keys  key=alias:CP6@230:26<int> made=tokenless:230:49  builtin-conversion -> (builtin) in=CP6@230:26 spec=CP6@230:26 how=builtin
 keys  key=alias:CP6@230:26<int> root[0]=IC<int, CM6::g() + 0 * sizeof(int)>
-keys  key=alias:CP7@234:26<int> rows=1 unaccounted=0 cert=1
+keys  key=alias:CP6@230:26<int> unaccounted-misses=1
+keys  key=alias:CP7@234:26<int> rows=1 unaccounted=1 cert=0
 keys  key=alias:CP7@234:26<int> place=written:template@235:13
 keys  key=alias:CP7@234:26<int> made=spec:234:47-234:48 member 'm' -> CQ7<int>::m@232:37 spec=CP7@234:26
 keys  key=alias:CP7@234:26<int> root[0]=IC<int, cq7<int>.m>
-keys  key=alias:CP8@237:26<int> rows=0 unaccounted=0 cert=1
+keys  key=alias:CP7@234:26<int> unaccounted-misses=1
+keys  key=alias:CP8@237:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:CP8@237:26<int> place=written:template@238:13
 keys  key=alias:CP8@237:26<int> made=tokenless:237:48  builtin-conversion -> (builtin) in=CP8@237:26 spec=CP8@237:26 how=builtin
 keys  key=alias:CP8@237:26<int> root[0]=IC<int, CQ8{...}.m + 0 * sizeof(int)>
-keys  key=alias:CP9@240:26<int> rows=0 unaccounted=0 cert=1
+keys  key=alias:CP8@237:26<int> unaccounted-misses=1
+keys  key=alias:CP9@240:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:CP9@240:26<int> place=written:template@241:13
 keys  key=alias:CP9@240:26<int> made=tokenless:240:44  builtin-conversion -> (builtin) in=CP9@240:26 spec=CP9@240:26 how=builtin
 keys  key=alias:CP9@240:26<int> root[0]=IC<int, ce9 + 0 * sizeof(int)>
+keys  key=alias:CP9@240:26<int> unaccounted-misses=1
 keys  key=alias:O10@383:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:O10@383:26<int> place=written:template@384:13
 keys  key=alias:O10@383:26<int> made=tokenless:383:52  builtin-conversion -> (builtin) in=O10@383:26 spec=O10@383:26 how=builtin
@@ -1018,10 +1040,10 @@ keys  key=alias:P13@107:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:P13@107:26<int> place=written:template@108:13
 keys  key=alias:P13@107:26<int> root[0]=IC<bool, __is_nothrow_destructible(Z13<int>)>
 keys  key=alias:P13@107:26<int> unaccounted-misses=1
-keys  key=alias:P14@110:26<int> rows=0 unaccounted=1 cert=0
+keys  key=alias:P14@110:26<int> rows=0 unaccounted=2 cert=0
 keys  key=alias:P14@110:26<int> place=written:template@111:13
 keys  key=alias:P14@110:26<int> root[0]=IC<bool, __is_nothrow_convertible(int, Z14<int>)>
-keys  key=alias:P14@110:26<int> unaccounted-misses=1
+keys  key=alias:P14@110:26<int> unaccounted-misses=2
 keys  key=alias:P15@113:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:P15@113:26<int> place=written:template@114:13
 keys  key=alias:P15@113:26<int> made=tokenless:113:52  builtin-conversion -> (builtin) in=P15@113:26 spec=P15@113:26 how=builtin
@@ -1201,9 +1223,6 @@ keys  key=partial:Pick@40:37<false, int, long long> place=unplaced reason=unreco
 keys  key=partial:Pick@40:37<false, int, long long> root[0]=false
 keys  key=partial:Pick@40:37<false, int, long long> root[1]=int
 keys  key=partial:Pick@40:37<false, int, long long> root[2]=long long
-keys  key=var-init:CHas18::value@275:21<int> rows=1 unaccounted=0 cert=1
-keys  key=var-init:CHas18::value@275:21<int> place=subst:alias:CP18@277:26<int>
-keys  key=var-init:CHas18::value@275:21<int> place=unplaced reason=class-definition
 token-less  48:53  builtin-conversion -> (builtin) in=S::operator D6 *@48:22 how=builtin
 token-less  49:55  builtin-conversion -> (builtin) in=SC::operator D6C *@49:23 how=builtin
 token-less  50:63  builtin-conversion -> (builtin) in=SN::operator D6 *@50:23 how=builtin

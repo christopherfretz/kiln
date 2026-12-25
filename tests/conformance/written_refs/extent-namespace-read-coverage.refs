@@ -908,10 +908,12 @@ keys  key=alias:QFixed@420:26<E9> made=spec:420:63-420:69 expr 'qFixed' -> qFixe
 keys  key=alias:QFixed@420:26<E9> made=spec:420:70-420:78 expr 'qDeclval' -> qDeclval<E9>@412:24 found=qDeclval@412:24 spec=QFixed@420:26 adl-ns= routes=ord(::->qDeclval@412:24)
 keys  key=alias:QFixed@420:26<E9> made=tokenless:420:70  builtin-conversion -> (builtin) in=QFixed@420:26 spec=QFixed@420:26 how=builtin
 keys  key=alias:QFixed@420:26<E9> root[0]=IC<bool, __is_same(decltype(qFixed(qDeclval<E9>())), void)>
-keys  key=alias:QNarrow@440:26<CleanChar> rows=1 unaccounted=0 cert=1
+keys  key=alias:QNarrow@440:26<CleanChar> rows=1 unaccounted=1 cert=0
+keys  key=alias:QNarrow@440:26<CleanChar> delegation=partial:FitsChar@437:27<CleanChar, void>
 keys  key=alias:QNarrow@440:26<CleanChar> place=written:template@447:18
 keys  key=alias:QNarrow@440:26<CleanChar> made=spec:440:58-440:63 expr 'value' -> FitsChar<CleanChar>::value@438:27 spec=QNarrow@440:26
 keys  key=alias:QNarrow@440:26<CleanChar> root[0]=IC<bool, FitsChar<CleanChar>::value>
+keys  key=alias:QNarrow@440:26<CleanChar> unaccounted-misses=1
 keys  key=alias:QNarrow@440:26<E9> rows=1 unaccounted=1 cert=0
 keys  key=alias:QNarrow@440:26<E9> skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=alias:QNarrow@440:26<E9> delegation=partial:FitsChar@437:27<E9, void>
@@ -1333,11 +1335,12 @@ keys  key=partial:EnumBitCastable@454:27<E9, void> place=subst:alias:R9@457:26<E
 keys  key=partial:EnumBitCastable@454:27<E9, void> root[0]=E9
 keys  key=partial:EnumBitCastable@454:27<E9, void> root[1]=decltype(void(__builtin_bit_cast(E9, 0)))
 keys  key=partial:EnumBitCastable@454:27<E9, void> unaccounted-misses=1
-keys  key=partial:FitsChar@437:27<CleanChar, void> rows=1 unaccounted=0 cert=1
+keys  key=partial:FitsChar@437:27<CleanChar, void> rows=1 unaccounted=1 cert=0
 keys  key=partial:FitsChar@437:27<CleanChar, void> place=subst:alias:QNarrow@440:26<CleanChar>
 keys  key=partial:FitsChar@437:27<CleanChar, void> root[0]=CleanChar
 keys  key=partial:FitsChar@437:27<CleanChar, void> root[1]=decltype(void(CharBox{qDeclval<CleanChar>()}))
-keys  key=partial:FitsChar@437:27<E9, void> rows=1 unaccounted=2 failed cert=0
+keys  key=partial:FitsChar@437:27<CleanChar, void> unaccounted-misses=1
+keys  key=partial:FitsChar@437:27<E9, void> rows=1 unaccounted=3 failed cert=0
 keys  key=partial:FitsChar@437:27<E9, void> skipped=1 unrecorded=0 text-only=0 through=0
 keys  key=partial:FitsChar@437:27<E9, void> skipped-reason=unknown:1
 keys  key=partial:FitsChar@437:27<E9, void> skipped-at=437:36 reason=unknown
@@ -1345,7 +1348,7 @@ keys  key=partial:FitsChar@437:27<E9, void> fail=sema_init_list_variable_narrowi
 keys  key=partial:FitsChar@437:27<E9, void> place=subst:alias:QNarrow@440:26<E9>
 keys  key=partial:FitsChar@437:27<E9, void> root[0]=E9
 keys  key=partial:FitsChar@437:27<E9, void> root[1]=failed
-keys  key=partial:FitsChar@437:27<E9, void> unaccounted-misses=1
+keys  key=partial:FitsChar@437:27<E9, void> unaccounted-misses=2
 keys  key=partial:Pick@27:37<false, Meta, Other> rows=0 unaccounted=0 cert=1
 keys  key=partial:Pick@27:37<false, Meta, Other> place=spec-entry:nns@30:55 in=TrB<long>@30:27
 keys  key=partial:Pick@27:37<false, Meta, Other> place=written:nns@134:32

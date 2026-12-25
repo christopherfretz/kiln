@@ -181,19 +181,20 @@ keys  key=sat:Combine@constraint-variable-template-initializer-forms.h:40:27<N::
 keys  key=sat:Combine@constraint-variable-template-initializer-forms.h:40:27<N::X> place=written:concept@constraint-variable-template-initializer-forms.h:55:15
 keys  key=sat:Combine@constraint-variable-template-initializer-forms.h:40:27<N::X> root[0]=combined
 keys  key=sat:Combine@constraint-variable-template-initializer-forms.h:40:27<N::X> unaccounted-misses=1
-keys  key=sat:FromTrait@constraint-variable-template-initializer-forms.h:42:27<N::X> rows=0 unaccounted=0 cert=1
+keys  key=sat:FromTrait@constraint-variable-template-initializer-forms.h:42:27<N::X> rows=0 unaccounted=0 cert=0
 keys  key=sat:FromTrait@constraint-variable-template-initializer-forms.h:42:27<N::X> delegation=sat:HasBar@constraint-variable-template-initializer-forms.h:4:27<N::X>
 keys  key=sat:FromTrait@constraint-variable-template-initializer-forms.h:42:27<N::X> place=written:concept@constraint-variable-template-initializer-forms.h:57:15
 keys  key=sat:FromTrait@constraint-variable-template-initializer-forms.h:42:27<N::X> root[0]=from_trait
-keys  key=sat:HasBar@constraint-variable-template-initializer-forms.h:4:27<N::X> rows=1 unaccounted=0 cert=1
+keys  key=sat:HasBar@constraint-variable-template-initializer-forms.h:4:27<N::X> rows=1 unaccounted=1 cert=0
 keys  key=sat:HasBar@constraint-variable-template-initializer-forms.h:4:27<N::X> made=spec:constraint-variable-template-initializer-forms.h:4:52-constraint-variable-template-initializer-forms.h:4:55 expr 'bar' -> N::bar@constraint-variable-template-initializer-forms.h:26:20 spec=HasBar@constraint-variable-template-initializer-forms.h:4:27 how=adl adl-ns=N@constraint-variable-template-initializer-forms.h:1:11 adl-cls=N::X@constraint-variable-template-initializer-forms.h:1:22 adl-bring=N@constraint-variable-template-initializer-forms.h:1:11<-N::X@constraint-variable-template-initializer-forms.h:1:22 routes=adl-ns(N@constraint-variable-template-initializer-forms.h:1:11->N::bar@constraint-variable-template-initializer-forms.h:26:20) cand=adl(N::bar@constraint-variable-template-initializer-forms.h:26:20,N::bar@constraint-variable-template-initializer-forms.h:26:33)
 keys  key=sat:HasBar@constraint-variable-template-initializer-forms.h:4:27<N::X> place=unplaced reason=unswept:spec-replay
 keys  key=sat:HasBar@constraint-variable-template-initializer-forms.h:4:27<N::X> root[0]=requires (N::X t) { }
+keys  key=sat:HasBar@constraint-variable-template-initializer-forms.h:4:27<N::X> unaccounted-misses=1
 keys  key=sat:Impure@constraint-variable-template-initializer-forms.h:50:27<N::X> rows=0 unaccounted=0 cert=1
 keys  key=sat:Impure@constraint-variable-template-initializer-forms.h:50:27<N::X> delegation=var-init:impure@constraint-variable-template-initializer-forms.h:22:34<N::X>
 keys  key=sat:Impure@constraint-variable-template-initializer-forms.h:50:27<N::X> place=written:concept@constraint-variable-template-initializer-forms.h:63:53
 keys  key=sat:Impure@constraint-variable-template-initializer-forms.h:50:27<N::X> root[0]=impure
-keys  key=sat:Linked@constraint-variable-template-initializer-forms.h:41:27<N::X> rows=0 unaccounted=0 cert=1
+keys  key=sat:Linked@constraint-variable-template-initializer-forms.h:41:27<N::X> rows=0 unaccounted=0 cert=0
 keys  key=sat:Linked@constraint-variable-template-initializer-forms.h:41:27<N::X> delegation=sat:HasBar@constraint-variable-template-initializer-forms.h:4:27<N::X>
 keys  key=sat:Linked@constraint-variable-template-initializer-forms.h:41:27<N::X> place=written:concept@constraint-variable-template-initializer-forms.h:56:15
 keys  key=sat:Linked@constraint-variable-template-initializer-forms.h:41:27<N::X> root[0]=linked

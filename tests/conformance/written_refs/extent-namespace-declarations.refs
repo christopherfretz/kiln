@@ -695,10 +695,10 @@ keys  key=alias:DB2@196:26<int> place=written:template@197:13
 keys  key=alias:DB2@196:26<int> made=spec:196:45-196:46 operator ',' -> (builtin) spec=DB2@196:26 how=builtin adl-ns=:: adl-cls=Other@32:8 adl-bring=::<-Other@32:8 routes=none search=operator,:unqualified+adl()
 keys  key=alias:DB2@196:26<int> root[0]=decltype((int{} , sb2))
 keys  key=alias:DB2@196:26<int> unaccounted-misses=1
-keys  key=alias:DGT@70:26<int> rows=0 unaccounted=1 cert=0
+keys  key=alias:DGT@70:26<int> rows=0 unaccounted=2 cert=0
 keys  key=alias:DGT@70:26<int> place=written:template@71:12
 keys  key=alias:DGT@70:26<int> root[0]=decltype(DG<TrB<long>::type>(int{}))
-keys  key=alias:DGT@70:26<int> unaccounted-misses=1
+keys  key=alias:DGT@70:26<int> unaccounted-misses=2
 keys  key=alias:DT@213:26<int> rows=1 unaccounted=1 cert=0
 keys  key=alias:DT@213:26<int> place=written:template@214:13
 keys  key=alias:DT@213:26<int> made=spec:213:44-213:45 operator ',' -> (builtin) spec=DT@213:26 how=builtin adl-ns=:: adl-cls=Other@32:8 adl-bring=::<-Other@32:8 routes=none search=operator,:unqualified+adl()
@@ -960,13 +960,13 @@ keys  key=alias:VT@147:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:VT@147:26<int> place=written:template@148:13
 keys  key=alias:VT@147:26<int> root[0]=IC<bool, vt>
 keys  key=alias:VT@147:26<int> unaccounted-misses=1
-keys  key=partial:HasPQ@91:27<Tq, void> rows=1 unaccounted=1 failed cert=0
+keys  key=partial:HasPQ@91:27<Tq, void> rows=1 unaccounted=3 failed cert=0
 keys  key=partial:HasPQ@91:27<Tq, void> fail=sema_ovl_no_viable_function_in_call at=91:51
 keys  key=partial:HasPQ@91:27<Tq, void> place=written:nns@94:21
 keys  key=partial:HasPQ@91:27<Tq, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:HasPQ@91:27<Tq, void> root[0]=Tq
 keys  key=partial:HasPQ@91:27<Tq, void> root[1]=failed
-keys  key=partial:HasPQ@91:27<Tq, void> unaccounted-misses=1
+keys  key=partial:HasPQ@91:27<Tq, void> unaccounted-misses=3
 keys  key=partial:Pick@30:37<false, Meta, Other> rows=0 unaccounted=0 cert=1
 keys  key=partial:Pick@30:37<false, Meta, Other> place=spec-entry:nns@34:55 in=TrB<long>@34:27
 keys  key=partial:Pick@30:37<false, Meta, Other> place=unplaced reason=unrecorded-selection
