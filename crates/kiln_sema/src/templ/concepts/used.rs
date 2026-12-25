@@ -80,7 +80,7 @@ impl Sema<'_, '_> {
     }
 
     /// Whether a dependent lambda-expression stands in `e`, or the walk
-    /// cannot tell.
+    /// cannot tell (`e` is nested deeper than [`MAX_DEPTH`]).
     pub(crate) fn may_hold_lambda(&self, e: ExprId) -> bool {
         let mut u = Used { level: Some(u32::MAX), ..Used::default() };
         self.used_in_expr(e, &mut u, 0).is_none() || !u.lambdas.is_empty()

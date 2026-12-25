@@ -881,6 +881,9 @@ impl Sema<'_, '_> {
     /// with a definition of its own, `g` keeps the constraints of its head.
     fn member_guide_constraints(&mut self, g: DeclId, tmpl: DeclId) {
         let orig = self.inst_template(tmpl);
+        // The first two conditions, and the one for an unconstrained
+        // template in `only_class_constraints`, only save the entry: no
+        // known program's answer depends on them.
         if orig != tmpl
             && self.pattern_of(tmpl).is_some_and(|p| self.ast.definition(p).is_none())
             && self.only_class_constraints(orig)

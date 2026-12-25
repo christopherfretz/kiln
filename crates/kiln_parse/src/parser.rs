@@ -2238,16 +2238,18 @@ impl<'a, 'sm> Parser<'a, 'sm> {
         self.scan_name_walk_dep(i, scope).map(|(n, _)| n)
     }
 
-    /// Whether the qualifier of the name at token `i` names an unknown
-    /// specialization ([`Parser::scan_name_walk_dep`]).
+    /// Whether the qualifier of the name at token `i` certainly names an
+    /// unknown specialization ([`Parser::scan_name_walk_dep`]).
     pub(crate) fn follows_unknown_specialization(&self, i: usize) -> bool {
-        self.scan_name_walk_dep(i, None).is_ok_and(|((_, split, ..), dep)| dep && !split)
+        self.scan_name_walk_dep(i, None).is_ok_and(|(_, unknown)| unknown)
     }
 
-    /// [`Parser::scan_name_walk_in`], also whether the qualifier names an
-    /// unknown specialization (a class template with dependent arguments
-    /// outside its own scope, [temp.dep.type]/6): a type name after it is
-    /// already `Dependent`, a class template name stays one.
+    /// [`Parser::scan_name_walk_in`], also whether the qualifier certainly
+    /// names an unknown specialization ([temp.dep.type]/6): its first
+    /// component with dependent arguments is a class template outside its
+    /// own scope, found unqualified or in a namespace, with an argument
+    /// that [`Parser::template_args_certainly_dependent`] knows. False in
+    /// doubt.
     #[allow(clippy::too_many_lines, reason = "single qualified-name scanning loop")]
     fn scan_name_walk_dep(
         &self,
@@ -2263,6 +2265,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
         // arguments outside its own scope ([temp.dep.type]/6): a type
         // found in it by lookahead is a member of an unknown specialization.
         let mut dep_tid = false;
+        let mut unknown = false;
         // The qualifier component was `X<args>::` naming the current
         // instantiation ([temp.dep.type]/1): its members stay dependent.
         let mut qual_cur_inst = false;
@@ -2332,13 +2335,19 @@ impl<'a, 'sm> Parser<'a, 'sm> {
                     if self.s.may_name_current_instantiation(d) {
                         cur_inst = true;
                     } else {
+                        unknown |= !dep_tid
+                            && qual.is_none_or(|q| {
+                                let kind = self.s.ast.decls.get(q).kind();
+                                matches!(kind, DeclKind::Namespace | DeclKind::TranslationUnit)
+                            })
+                            && self.template_args_certainly_dependent(end, close);
                         dep_tid = true;
                     }
                 }
                 let (nondep, with_args) = self.class_with_args(class, split, end, close);
                 (nondep_class, class) = (nondep_class | nondep, with_args);
                 if split {
-                    return Ok(((close, true, class, name, qual), dep_tid));
+                    return Ok(((close, true, class, name, qual), unknown));
                 }
                 end = close + 1;
             }
@@ -2411,7 +2420,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             {
                 class = NameClass::Dependent;
             }
-            return Ok(((end, false, class, name, qual), dep_tid));
+            return Ok(((end, false, class, name, qual), unknown));
         }
     }
 
@@ -2532,6 +2541,59 @@ impl<'a, 'sm> Parser<'a, 'sm> {
                 _ => false,
             }
         })
+    }
+
+    /// Whether an argument of the list between `<` at `lt` and its closer
+    /// at `close` is dependent for every substitution: it is a template
+    /// parameter, or a class template-id with such an argument, with or
+    /// without cv-qualifiers, or the expansion of one.
+    /// [`Parser::template_args_dependent`] also takes an argument that may
+    /// name the same type for each one (`Always<Q>`, an alias template
+    /// that ignores `Q`). An argument of any other form ends the search.
+    fn template_args_certainly_dependent(&self, lt: usize, close: usize) -> bool {
+        let skip_cv = |mut k: usize| {
+            while matches!(self.kw_of(self.tok_at(k)), Some(Kw::Const | Kw::Volatile)) {
+                k += 1;
+            }
+            k
+        };
+        let mut j = lt + 1;
+        loop {
+            j = skip_cv(j);
+            let class = self.ident_of(self.tok_at(j)).map(|name| self.s.classify_name(name, None));
+            let kind = |d: DeclId| self.s.ast.decls.get(d).kind();
+            let mut end = j + 1;
+            let dependent = match class {
+                Some(NameClass::Type(_, d)) => kind(d) == DeclKind::TemplateTypeParm,
+                Some(NameClass::Value(d)) => kind(d) == DeclKind::NonTypeTemplateParm,
+                Some(NameClass::TypeTemplate(d)) if kind(d) == DeclKind::ClassTemplate => {
+                    match self.skip_template_args(end) {
+                        Some((c, split))
+                            if Self::punct_of(self.tok_at(end)) == Some(Punct::Less) =>
+                        {
+                            let dependent = self.template_args_certainly_dependent(end, c);
+                            end = if split { c } else { c + 1 };
+                            dependent
+                        }
+                        _ => false,
+                    }
+                }
+                Some(NameClass::TypeTemplate(d)) => kind(d) == DeclKind::TemplateTemplateParm,
+                _ => false,
+            };
+            end = skip_cv(end);
+            if Self::punct_of(self.tok_at(end)) == Some(Punct::Ellipsis) {
+                end += 1;
+            }
+            let more = Self::punct_of(self.tok_at(end)) == Some(Punct::Comma);
+            if end != close && !more {
+                return false;
+            }
+            if dependent || !more {
+                return dependent;
+            }
+            j = end + 1;
+        }
     }
 
     /// Skips the template argument list whose `<` is at index `i`

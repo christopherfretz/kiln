@@ -2228,18 +2228,39 @@ template" with "class template declared here", and a call of it "called
 object type 'A::template X<int>' is not a function or function pointer"
 (`temp.names/template-kw-instantiated-to-type-template.cpp`).
 
-A class or alias template named after a class template with dependent
-arguments (`M<Q>::G(x)`, `M<Q>::G{x}`, `M<Q>::template G<A>(x)`; WP-6256)
-is a member of an unknown specialization too, although the parser's
-lookahead finds it in the primary `M`. Without `typename` it is not a type
-in a function-style cast ([temp.res.general]/4): the primary expression is
-an id-expression (`Parser::at_unknown_member_class_template`), as it
-already was for a member type (`M<Q>::C(x)`) and for `Q::G(x)`. Naming a
+A class or alias template named after `M<Q>::` (`M<Q>::G(x)`,
+`M<Q>::G{x}`, `M<Q>::template G<A>(x)`; WP-6256) is a member of an
+unknown specialization too, although the parser's lookahead finds it in
+the primary `M`. Without `typename` it is not a type in a function-style
+cast ([temp.res.general]/4): where the parser is certain of the qualifier,
+the primary expression is an id-expression
+(`Parser::at_unknown_member_class_template`), as for `Q::G(x)`. Naming a
 template, it is then clang's "use of class template 'M<X>::G' requires
 template arguments" at the instantiation, or a substitution failure.
-Contexts that imply `typename`, the current instantiation and a
-non-dependent `M<X>` are not affected.
-Tests: `temp.res.general/member-class-template-without-typename{,-run}.cpp`.
+
+The parser decides from the tokens
+(`Parser::template_args_certainly_dependent`). It is certain where the
+first component with dependent arguments is a class template, named
+unqualified or in a namespace and outside its own scope, and one of the
+arguments is a template parameter or a class template-id of which the same
+holds, with or without cv-qualifiers, or the expansion of one (`M<Q>`,
+`M<const Q>`, `M<S<Q>>`, `M<Y, Q>`, `V<Q...>`); the arguments before it
+have to be of these forms or a single name. In doubt the name stays a
+type:
+
+- `M<Always<Q>>::G(x)`, where `Always` is an alias template that ignores
+  its parameter, is valid: `M<Always<Q>>` is not dependent. So are
+  `M<typename Always<Q>::t>` and `I<Always<Q>::n>`.
+- `M<Q*>`, `M<typename Q::t>` and `M<decltype(Q{})>` are dependent, as is
+  a qualifier written through an alias template (`MA<Q>` for `M<Q>`), and
+  the own class can have a dependent base (`D<O>::G(x)` in `D : M<O>`).
+  `typename` is missing there too, but kiln takes `G` for a type
+  (WP-6433).
+
+A declaration (`M<Q>::G g(x);`) without `typename` is accepted as well
+(WP-6433).
+Tests: `temp.res.general/member-class-template-without-typename*.cpp`;
+`-unseen-run.cpp` pins the answers that are to change.
 
 A member access the pattern resolved into the current instantiation
 (`l.base()` with `l` a `const C&`, in a friend's trailing `decltype`
@@ -7726,13 +7747,15 @@ made only where the class template's are all there are
 (`Sema::only_class_constraints`). The guide keeps the constraints it is
 formed with, and so the wrong level, where any constructor or
 constructor template of the class template has a constraint of its own,
-or where a lambda-expression stands in the class template's constraint
-(WP-6258); a guide of an alias template made from such a guide does not
-use the entry either (WP-6259). A member template with a definition of
-its own for one enclosing specialization ([temp.expl.spec]/16) has its
-guides from that definition, with that definition's constraint. A
-constraint of the written specialization that kiln evaluates wrongly is
-now wrong in the guide too.
+where a lambda-expression stands in the class template's constraint, or
+where that constraint is nested deeper than 256 expressions
+(`MAX_DEPTH` in `concepts/used.rs`), so that the walk for a
+lambda-expression gives up (WP-6258); a guide of an alias template made
+from such a guide does not use the entry either (WP-6259). A member
+template with a definition of its own for one enclosing specialization
+([temp.expl.spec]/16) has its guides from that definition, with that
+definition's constraint. A constraint of the written specialization that
+kiln evaluates wrongly is now wrong in the guide too.
 Tests: `over.match.class.deduct/p1-member-template-guide-class-constraint*.cpp`;
 `-waiting.cpp` pins the answers that are to change.
 
