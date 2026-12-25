@@ -1,7 +1,9 @@
 // [temp.deduct.call]/1, [over.match.viable]/2.2: an ellipsis after one or
 // several function parameter packs takes the arguments that are more than the
-// packs have elements, if no pack is in a deduced context. The packs are at the
-// end of the parameter-declaration-list, and nothing is deduced for them.
+// packs have elements, if the pattern of the last one deduces nothing. The
+// packs are at the end of the parameter-declaration-list. Their length comes
+// from an earlier parameter or from explicit template arguments; without
+// either a pack is empty (p1-packs-before-ellipsis-explicit.cpp).
 //@ std: c++17
 //@ expect: compile-ok
 //@ skip(clang): drops a template with more arguments than its packs have elements

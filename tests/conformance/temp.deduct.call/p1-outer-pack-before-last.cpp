@@ -1,4 +1,4 @@
-// [temp.deduct.type]/5.7: a function parameter pack that is not the last
+// [temp.deduct.type]/5.10: a function parameter pack that is not the last
 // parameter is not deduced from its arguments. If it also names a pack of the
 // enclosing class template, an argument that does not match leaves the
 // template in: its return type is formed, and an error in it is an error.
