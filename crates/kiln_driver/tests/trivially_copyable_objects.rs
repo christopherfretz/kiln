@@ -205,7 +205,7 @@ extern "C" int printf(const char *, ...);
 FORM(None, , )            FORM(NoneD, , NoneD() = default;)
 FORM(Deleted, = delete, ) FORM(DeletedD, = delete, DeletedD() = default;)
 FORM(Default, = default, ) FORM(DefaultD, = default, DefaultD() = default;)
-// Plain classes: clang 19 passes a class template's holder in memory.
+// Plain classes: clang 19 passes a class template's holder in memory (WP-6556).
 #define HOLD(M)                                                                \
   struct M##1 { union { M<int> m; int j; }; M##1(int i) : m(i) {} };           \
   struct M##2 { union { struct { M<int> m; }; int j; }; M##2(int i) : m(i) {} }; \
