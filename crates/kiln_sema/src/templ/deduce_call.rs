@@ -1731,7 +1731,7 @@ impl Sema<'_, '_> {
                     self.ast.types.proto(pfn).is_some_and(kiln_ast::types::FuncProto::variadic);
                 let mut rest = &args[i..];
                 if variadic {
-                    rest = &rest[..self.args_before_ellipsis(pat, before, skip, rest.len(), &d)];
+                    rest = &rest[..self.args_before_ellipsis(pat, before, rest.len(), &mut d)];
                 }
                 let r = self.deduce_trailing_pack(pat, before, skip, rest, &mut d);
                 let named = match r {
@@ -2915,11 +2915,7 @@ impl Sema<'_, '_> {
             let r = s.deduce_call_arg(pat, &rest[k], d);
             // Asked only on failure, as for a parameter that is not a pack.
             if r != Tdk::Success
-                && !*deducible.get_or_insert_with(|| {
-                    dependent
-                        && (s.has_deducible_params(pat, d, true)
-                            || s.has_deducible_pack_expansion(pat, d))
-                })
+                && !*deducible.get_or_insert_with(|| dependent && s.pattern_deduces(pat, d))
             {
                 held.get_or_insert((r, d.info));
                 return Tdk::Success;
@@ -2938,40 +2934,59 @@ impl Sema<'_, '_> {
         Ok(named)
     }
 
+    /// Whether pattern `pat` of the trailing function parameter pack names
+    /// a template parameter in a deduced context.
+    fn pattern_deduces(&mut self, pat: QualType, d: &DeducedArgs) -> bool {
+        self.has_deducible_params(pat, d, true) || self.has_deducible_pack_expansion(pat, d)
+    }
+
     /// The number of the `n` arguments left for the trailing function
     /// parameter pack of pattern `pat` and the packs in a row before it that
     /// these packs take, in a function with an ellipsis. A pack that deduces
-    /// nothing has the length its packs were given elsewhere
+    /// nothing has the length its packs have without it
     /// ([temp.deduct.call]/1, [temp.deduct.type]/4), and an argument more
     /// matches the ellipsis ([over.match.viable]/2.2). It is `n` when a
     /// length is not known, when there are not more arguments than elements,
     /// or when `pat` deduces: one argument more is then one element more. A
-    /// pack that is not last never deduces ([temp.deduct.type]/5.7).
+    /// pack that is not last never deduces ([temp.deduct.type]/5.10).
+    ///
+    /// No parameter is left that deduces: a pack given explicitly keeps the
+    /// elements given, and one that nothing deduced is empty
+    /// ([temp.arg.explicit]/4), which is recorded in `d`.
     fn args_before_ellipsis(
         &mut self,
         pat: QualType,
         before: &[QualType],
-        explicit: Option<(u16, usize)>,
         n: usize,
-        d: &DeducedArgs,
+        d: &mut DeducedArgs,
     ) -> usize {
-        let first = before
-            .iter()
-            .position(|&t| crate::templ::pack::type_pattern(self, t).is_some())
-            .unwrap_or(before.len());
-        let Some(lens) = self.pack_lens(&before[first..], pat, explicit, d) else { return n };
-        let total = lens.iter().map(|x| x.1).sum();
-        let more = n > total
-            && !self.has_deducible_params(pat, d, true)
-            && !self.has_deducible_pack_expansion(pat, d);
-        if more { total } else { n }
+        if self.pattern_deduces(pat, d) {
+            return n;
+        }
+        let pattern = |t| crate::templ::pack::type_pattern(self, t);
+        let row: Vec<QualType> =
+            before.iter().copied().skip_while(|&t| pattern(t).is_none()).collect();
+        let patterns: Vec<QualType> = row.iter().filter_map(|&t| pattern(t)).chain([pat]).collect();
+        let recorded = d.empty_packs.len();
+        for p in patterns {
+            for idx in self.pattern_packs_named(TemplateArg::ty(p), d.depth).0 {
+                if self.deduced_pack(idx, d).is_none() {
+                    d.empty_packs.push(idx);
+                }
+            }
+        }
+        let Some(lens) = self.pack_lens(&row, pat, None, d) else {
+            d.empty_packs.truncate(recorded);
+            return n;
+        };
+        n.min(lens.iter().map(|x| x.1).sum())
     }
 
     /// The pattern of each of the function parameter packs `packs` and of
     /// the trailing one after them, `last`, with the number of arguments it
-    /// takes, when the parameters before them deduced every pack the
-    /// patterns name. `None` when a length is not known, also of a pack that
-    /// was given explicitly and may be longer (`explicit`), or when a
+    /// takes, when the length of every pack the patterns name is known
+    /// ([`Self::deduced_pack`]). `None` when one is not, also of the pack
+    /// `explicit` that was given explicitly and may be longer, or when a
     /// parameter that is no pack stands between them.
     fn pack_lens(
         &self,

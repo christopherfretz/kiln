@@ -7376,13 +7376,17 @@ type is kept.
      more arguments than the packs have elements, every length is known and
      the last pattern deduces nothing, the packs take as many arguments as they
      have elements and the ellipsis takes the rest
-     (`args_before_ellipsis`): the packs are at the end of the
+     (`args_before_ellipsis`). No parameter is left that could deduce an
+     element, so a pack given explicitly has the elements given (`f<char>(&i,
+     &i)` with `f(typename Box<P>::type *..., ...)`), and one that nothing
+     deduced is empty ([temp.arg.explicit]/4; `f(&i)`). The packs are at the end of the
      parameter-declaration-list and nothing is deduced for them
      ([temp.deduct.call]/1), so the template is viable
      ([over.match.viable]/2.2) and its function type is formed. GCC does
      the same; clang drops the template (docs/status/deviations.md). A
-     pattern that deduces (`P *...`) gets a second element from the
-     argument one too many, which is `Inconsistent`.
+     pattern that deduces (`P *...`) gets one element more from the
+     argument one too many, which is `Inconsistent` with the length an
+     earlier parameter deduced.
      A pack deduced as empty has the length 0,
      from a template argument list (`List<P...>` against `List<>`) and from
      the parameter list of a function type (`void (*)(P...)` against
@@ -7417,7 +7421,9 @@ type is kept.
      overload.
      Tests: `temp.deduct.call/p1-non-deduced-pack-*.cpp`,
      `p1-empty-pack-of-function-type.cpp`, `p1-packs-before-ellipsis.cpp`,
+     `p1-packs-before-ellipsis-explicit.cpp`,
      `p1-packs-before-ellipsis-return-type.cpp`,
+     `p1-packs-before-ellipsis-explicit-return-type.cpp`,
      `p1-outer-pack-before-last.cpp`.
    - **A P without template params.** It is not deduced. Its conversion
      is checked after deduction (CWG1391) and gives
