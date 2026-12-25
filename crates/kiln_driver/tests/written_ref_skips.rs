@@ -1320,6 +1320,9 @@ struct M { int m; };
         ("noexcept_value", "requires { typename Size<noexcept(N) + 1>; }", ""),
         ("decltype_value", "requires { typename Id<decltype(N) *>; }", ""),
         ("macro_argument", "requires { typename Second<sizeof(T) AND_SHORT>; }", "short"),
+        ("less", "(Any<Size<sizeof(N) < 5>(T)> == sizeof(T) > 0)", "char (*)[1]"),
+        ("sizeof_comma", "requires (T t) { typename Size<sizeof(t, 1)>; }", ""),
+        ("lambda", "requires { typename Size<([](T *) {}, 4)>; }", ""),
         // No alias: a class, a variable and a concept.
         ("class", "requires { typename Inj<char (*)[sizeof(N)]>::type; }", "char (*)[4]"),
         ("class_in_concept", "Any<Inj<char (*)[sizeof(N)]>>", ""),
