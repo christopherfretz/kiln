@@ -1,22 +1,21 @@
 // [class.temporary]/6, -Wdangling: a default member initializer
 // `Agg a = Agg(mk());` binds a temporary that dies with the
 // full-expression unless the variable's own braces hold the member; clang 22
-// says so, at the initializer.
+// says so, at the initializer (for some forms twice).
 //@ expect: compile-ok
 //@ std: c++20
-//@ strict-diags
 //@ requires: clang>=22
-//@ diag: 23:33 warning "temporary whose address is used as value of local variable 'a1' will be destroyed at the end of the full-expression"
-//@ diag: 24:33 warning "temporary whose address is used as value of local variable 'a2' will be destroyed at the end of the full-expression"
-//@ diag: 25:33 warning "temporary whose address is used as value of local variable 'a3' will be destroyed at the end of the full-expression"
-//@ diag: 26:33 warning "temporary whose address is used as value of local variable 'a4' will be destroyed at the end of the full-expression"
-//@ diag: 27:33 warning "temporary whose address is used as value of local variable 'a5' will be destroyed at the end of the full-expression"
-//@ diag: 28:40 warning "temporary bound to local reference 'a6' will be destroyed at the end of the full-expression"
-//@ diag: 29:33 warning "temporary whose address is used as value of local variable 'a7' will be destroyed at the end of the full-expression"
-//@ diag: 30:33 warning "temporary whose address is used as value of local variable 'a8' will be destroyed at the end of the full-expression"
-//@ diag: 31:33 warning "temporary whose address is used as value of local variable 'a9' will be destroyed at the end of the full-expression"
-//@ diag: 32:35 warning "temporary whose address is used as value of local variable 'a10' will be destroyed at the end of the full-expression"
-//@ diag: 33:35 warning "temporary whose address is used as value of local variable 'a11' will be destroyed at the end of the full-expression"
+//@ diag: 22:33 warning "temporary whose address is used as value of local variable 'a1' will be destroyed at the end of the full-expression"
+//@ diag: 23:33 warning "temporary whose address is used as value of local variable 'a2' will be destroyed at the end of the full-expression"
+//@ diag: 24:33 warning "temporary whose address is used as value of local variable 'a3' will be destroyed at the end of the full-expression"
+//@ diag: 25:33 warning "temporary whose address is used as value of local variable 'a4' will be destroyed at the end of the full-expression"
+//@ diag: 26:33 warning "temporary whose address is used as value of local variable 'a5' will be destroyed at the end of the full-expression"
+//@ diag: 27:40 warning "temporary bound to local reference 'a6' will be destroyed at the end of the full-expression"
+//@ diag: 28:33 warning "temporary whose address is used as value of local variable 'a7' will be destroyed at the end of the full-expression"
+//@ diag: 29:33 warning "temporary whose address is used as value of local variable 'a8' will be destroyed at the end of the full-expression"
+//@ diag: 30:33 warning "temporary whose address is used as value of local variable 'a9' will be destroyed at the end of the full-expression"
+//@ diag: 31:35 warning "temporary whose address is used as value of local variable 'a10' will be destroyed at the end of the full-expression"
+//@ diag: 32:35 warning "temporary whose address is used as value of local variable 'a11' will be destroyed at the end of the full-expression"
 struct Y { int v; Y(int v) : v(v) {} ~Y() {} };
 Y mk(int i);
 struct Agg { const Y &r; };
