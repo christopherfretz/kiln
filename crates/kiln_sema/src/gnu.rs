@@ -44,6 +44,9 @@ struct OffsetofOut<'a> {
     /// The member names recorded in the written-reference table so far
     /// (the rest are recorded unresolved after an error; WP-2471).
     noted: usize,
+    /// The designator is the parse's own, not a substitution's rebuild:
+    /// its names are recorded.
+    written: bool,
 }
 
 impl Sema<'_, '_> {
@@ -310,8 +313,36 @@ impl Sema<'_, '_> {
         &mut self,
         loc: Loc,
         ty: QualType,
+        place: Option<crate::performer::Performer>,
         comps: &[OffsetofComponent],
         rparen: Loc,
+    ) -> ExprId {
+        self.build_offsetof(loc, ty, place, comps, rparen, true)
+    }
+
+    /// The offsetof expression again with its operand substituted (clang
+    /// `RebuildOffsetOfExpr`). The parse recorded the designator's names;
+    /// a substitution with no instantiation open (the partial ordering of
+    /// [temp.spec.partial.order]) records none (spec/ast.md §18.4).
+    pub(crate) fn rebuild_builtin_offsetof(
+        &mut self,
+        loc: Loc,
+        ty: QualType,
+        place: Option<crate::performer::Performer>,
+        comps: &[OffsetofComponent],
+        rparen: Loc,
+    ) -> ExprId {
+        self.build_offsetof(loc, ty, place, comps, rparen, false)
+    }
+
+    fn build_offsetof(
+        &mut self,
+        loc: Loc,
+        ty: QualType,
+        place: Option<crate::performer::Performer>,
+        comps: &[OffsetofComponent],
+        rparen: Loc,
+        written: bool,
     ) -> ExprId {
         // A dependent operand type or a value-dependent index defers the
         // whole designator to instantiation (clang `BuildBuiltinOffsetOf`
@@ -327,7 +358,9 @@ impl Sema<'_, '_> {
                 OffsetofComponent::Field { .. } => false,
             });
         if dependent {
-            self.note_written_dependent_offsetof(ty, comps);
+            if written {
+                self.note_written_dependent_offsetof(ty, comps);
+            }
             let st = self.size_type();
             return self.builder().dependent_offsetof(st, ty, comps, loc, rparen);
         }
@@ -337,9 +370,17 @@ impl Sema<'_, '_> {
         let mut steps = Vec::new();
         let mut nodes = Vec::new();
         let mut invalid = false;
-        let mut out =
-            OffsetofOut { indices: &mut indices, steps: &mut steps, nodes: &mut nodes, noted: 0 };
-        if !self.offsetof_steps(loc, ty, comps, &mut out, &mut invalid) {
+        let mut out = OffsetofOut {
+            indices: &mut indices,
+            steps: &mut steps,
+            nodes: &mut nodes,
+            written,
+            noted: 0,
+        };
+        let ok = self.completing_in(place, loc, |s| {
+            s.offsetof_steps(loc, ty, comps, &mut out, &mut invalid)
+        });
+        if !ok {
             // Every member name after the error names nothing
             // (spec/ast.md §18.2, §18.4; WP-2471).
             let noted = out.noted;
@@ -347,8 +388,10 @@ impl Sema<'_, '_> {
                 OffsetofComponent::Field { end, .. } => Some(end),
                 OffsetofComponent::Index { .. } => None,
             });
-            for end in rest.skip(noted).collect::<Vec<_>>() {
-                self.note_written_offsetof_member(end, None, false);
+            if written {
+                for end in rest.skip(noted).collect::<Vec<_>>() {
+                    self.note_written_offsetof_member(end, None, false);
+                }
             }
             return self.recover_err(&indices, loc);
         }
@@ -362,6 +405,9 @@ impl Sema<'_, '_> {
         for step in &steps {
             let add = match *step {
                 OffsetofStep::Offset(b) => Some(b),
+                // Another one in each use of a default member initializer
+                // or default argument (WP-5556).
+                OffsetofStep::Index { index, .. } if self.differs_per_use(index) => None,
                 OffsetofStep::Index { index, elem_size } => {
                     self.fold_int(index).map(|v| (v as u64).wrapping_mul(elem_size))
                 }
@@ -506,7 +552,9 @@ impl Sema<'_, '_> {
             return None;
         }
         let chain = self.offsetof_member_chain(&found.decls);
-        self.note_written_offsetof_member(end, chain.last().copied(), false);
+        if out.written {
+            self.note_written_offsetof_member(end, chain.last().copied(), false);
+        }
         out.noted += 1;
         let Some(&field) = chain.last() else {
             let d = self

@@ -38,12 +38,32 @@ pub(crate) struct Folds {
     /// that fold (clang `Expr::tryEvaluateObjectSize`), by (argument,
     /// `t`).
     pub obj_size: FxHashMap<(ExprId, u32), u64>,
+    /// WP-5556: the expressions inside a default argument or default
+    /// member initializer that hold a source-location builtin (or a use
+    /// with source-location values). `expr` has the value of those that
+    /// are candidates at the place they are written in, `uses` the one in
+    /// a use.
+    pub located: FxHashSet<ExprId>,
+    /// The values of the `located` candidates per use: (expression, the
+    /// use whose source-location values apply).
+    pub uses: FxHashMap<(ExprId, ExprId), ConstValueId>,
 }
 
 impl Folds {
     /// The folded value of `e`, if it is a candidate that folded.
     pub fn get(&self, e: ExprId) -> Option<ConstValueId> {
         self.expr.get(&e).copied()
+    }
+
+    /// The folded value of `e` in the default argument or default member
+    /// initializer use `at` whose source-location values apply (`None`:
+    /// outside of one). `None` for a located expression that did not fold
+    /// in the use: its value elsewhere is not the use's.
+    pub fn get_in(&self, e: ExprId, at: Option<ExprId>) -> Option<ConstValueId> {
+        match at {
+            Some(at) if self.located.contains(&e) => self.uses.get(&(e, at)).copied(),
+            _ => self.get(e),
+        }
     }
 }
 
@@ -158,7 +178,7 @@ impl SemaBridge for Bridge<'_> {
 
 /// Folds every candidate expression of the translation unit.
 pub(crate) fn prepass(ast: &mut Ast, oven: &mut Oven, target: &Target) -> Folds {
-    let (cands, inits, c_static, imm, statics, dtors, ps_args, arr_lists, fams) = {
+    let (cands, inits, c_static, imm, statics, dtors, ps_args, arr_lists, fams, located, uses) = {
         let mut c = Collect {
             ast,
             compat: oven.clang_compat(),
@@ -173,9 +193,26 @@ pub(crate) fn prepass(ast: &mut Ast, oven: &mut Oven, target: &Target) -> Folds 
             arr_lists: Vec::new(),
             fams: Vec::new(),
             cover: None,
+            srclocs: 0,
+            root: None,
+            located: FxHashMap::default(),
+            uses: Vec::new(),
+            walked: FxHashSet::default(),
         };
         c.tu();
-        (c.out, c.inits, c.c_static, c.imm, c.statics, c.dtors, c.ps_args, c.arr_lists, c.fams)
+        (
+            c.out,
+            c.inits,
+            c.c_static,
+            c.imm,
+            c.statics,
+            c.dtors,
+            c.ps_args,
+            c.arr_lists,
+            c.fams,
+            c.located,
+            c.uses,
+        )
     };
     let mut b =
         Bridge { ast, abi: target, cxx_year: oven.cxx_year(), aligns: FxHashMap::default() };
@@ -293,6 +330,9 @@ pub(crate) fn prepass(ast: &mut Ast, oven: &mut Oven, target: &Target) -> Folds 
         }
     }
     array_lists(&mut b, oven, &mut folds, &tried, arr_lists);
+    use_folds(&mut b, oven, &mut folds, (&located, &uses), |e| {
+        tried.contains(&e) && !inits.contains_key(&e)
+    });
     for (e, init) in statics {
         if let Some(v) = folds.get(init).filter(|_| !refolded.contains(&init)) {
             folds.expr.entry(e).or_insert(v);
@@ -383,16 +423,7 @@ fn array_lists(
         if tried.contains(&e) || folds.expr.contains_key(&e) {
             continue;
         }
-        let ty = b.ast.exprs.get(e).ty();
-        let Some(elem) = b.ast.types.element(ty) else { continue };
-        let n = match b.ast.exprs.get(e).kind() {
-            ExprKind::CXXParenListInitExpr => {
-                b.ast.lists.get(b.ast.exprs.paren_list_inits(e)).len()
-            }
-            _ => b.ast.lists.get(b.ast.exprs.init_list_inits(e)).len(),
-        };
-        let size = kiln_abi::type_size_align(b.ast, elem, b.abi).size;
-        if (n as u64).saturating_mul(size) <= 16 {
+        if !copied_size(b, e) {
             continue;
         }
         if let Some(v) =
@@ -401,6 +432,71 @@ fn array_lists(
             folds.expr.insert(e, v);
         }
     }
+}
+
+/// The `located` expressions of each use of a default argument or default
+/// member initializer again (WP-5556): the value there, with the
+/// source-location values of the use `Use::at`, is what clang's
+/// `constinit` global holds too. Nothing is evaluated for a use without
+/// such values, or for an expression that holds no source location. A use
+/// inside an array list that folded has its values too: the list of an
+/// array new-expression is emitted element by element, and a `sizeof` or
+/// the mask of `__builtin_isfpclass` there has no other form.
+/// `candidate` tells the expressions the main pass tried, a variable's
+/// constant initializer excepted.
+fn use_folds(
+    b: &mut Bridge<'_>,
+    oven: &mut Oven,
+    folds: &mut Folds,
+    (located, uses): (&FxHashMap<ExprId, Vec<ExprId>>, &[Use]),
+    candidate: impl Fn(ExprId) -> bool,
+) {
+    folds.located = located.values().flatten().copied().collect();
+    for u in uses {
+        for &e in located.get(&u.root).into_iter().flatten() {
+            if !folds.uses.contains_key(&(e, u.at))
+                && (candidate(e) || (is_array_list(b.ast, e) && copied_size(b, e)))
+                && let Some(v) = oven
+                    .fold_rvalue_in(b, e, u.at)
+                    .filter(|&v| kiln_oven::automatic_referent(b.ast, v).is_none())
+            {
+                folds.uses.insert((e, u.at), v);
+            }
+        }
+    }
+}
+
+/// Whether the explicit elements of array list `e` take more than the 16
+/// bytes from which clang copies a constant.
+fn copied_size(b: &mut Bridge<'_>, e: ExprId) -> bool {
+    let ty = b.ast.exprs.get(e).ty();
+    let Some(elem) = b.ast.types.element(ty) else { return false };
+    let n = match b.ast.exprs.get(e).kind() {
+        ExprKind::CXXParenListInitExpr => b.ast.lists.get(b.ast.exprs.paren_list_inits(e)).len(),
+        _ => b.ast.lists.get(b.ast.exprs.init_list_inits(e)).len(),
+    };
+    let size = kiln_abi::type_size_align(b.ast, elem, b.abi).size;
+    (n as u64).saturating_mul(size) > 16
+}
+
+/// Whether `e` is an array initializer list clang's
+/// `AggExprEmitter::EmitArrayInit` tries as a constant (WP-1008); the
+/// size condition needs the layout ([`copied_size`]).
+fn is_array_list(ast: &Ast, e: ExprId) -> bool {
+    let n = ast.exprs.get(e);
+    matches!(n.kind(), ExprKind::InitListExpr | ExprKind::CXXParenListInitExpr)
+        && ast.types.is_array(n.ty())
+        && !n.is_type_dependent()
+        && !n.is_value_dependent()
+        && crate::class::is_trivially_copyable(ast, n.ty())
+}
+
+/// A use of default argument or default member initializer `root`, whose
+/// source-location builtins take the values of `at` (that use, or the
+/// outermost one around it).
+struct Use {
+    root: ExprId,
+    at: ExprId,
 }
 
 /// The value sema computed for `constexpr` variable `d`'s initializer.
@@ -550,6 +646,18 @@ struct Collect<'a> {
     /// being walked: an array list, or a variable initializer whose value
     /// is emitted as a constant when it folds.
     cover: Option<ExprId>,
+    /// How many source-location builtins, and uses with source-location
+    /// values, the walk has met: an expression holds one when it grew
+    /// inside.
+    srclocs: u32,
+    /// The default argument or default member initializer being walked.
+    root: Option<ExprId>,
+    /// The expressions that hold a source location, by `root`.
+    located: FxHashMap<ExprId, Vec<ExprId>>,
+    /// The uses with source-location values.
+    uses: Vec<Use>,
+    /// The initializers [`Collect::immediates`] has walked, by use.
+    walked: FxHashSet<(ExprId, Option<ExprId>)>,
 }
 
 impl Collect<'_> {
@@ -599,10 +707,10 @@ impl Collect<'_> {
                 // `static const int c = 5;` to `store i32 5`).
                 DeclKind::Field => {
                     if let Some(init) = ast.decls.field(d).and_then(|f| f.init) {
-                        self.immediates(init, None, 0);
+                        self.immediates(Some((init, None)));
                         let n = ast.exprs.get(init);
                         if !n.is_type_dependent() && !n.is_value_dependent() {
-                            self.expr(init);
+                            self.initializer(init);
                         }
                     }
                 }
@@ -883,7 +991,28 @@ impl Collect<'_> {
         self.expr(e);
     }
 
+    /// Default argument or default member initializer `e`, whose uses
+    /// share the expression.
+    fn initializer(&mut self, e: ExprId) {
+        let saved = self.root.replace(e);
+        self.expr(e);
+        self.root = saved;
+    }
+
     fn expr(&mut self, e: ExprId) {
+        let before = self.srclocs;
+        self.candidates(e);
+        if self.srclocs != before
+            && let Some(root) = self.root
+        {
+            self.located.entry(root).or_default().push(e);
+        }
+    }
+
+    /// The candidates in `e` (inlined: the walk recurses once per level).
+    #[allow(clippy::inline_always, reason = "a second frame per level costs stack")]
+    #[inline(always)]
+    fn candidates(&mut self, e: ExprId) {
         let ast = self.ast;
         let n = ast.exprs.get(e);
         match n.kind() {
@@ -952,15 +1081,7 @@ impl Collect<'_> {
             | ExprKind::CXXTemporaryObjectExpr => {
                 self.ps_args.extend(crate::builtins::object_size_args(ast, e));
             }
-            // clang `AggExprEmitter::EmitArrayInit` tries an array of
-            // trivially copyable elements as a constant (WP-1008); the size
-            // condition needs the layout ([`array_lists`]).
-            ExprKind::InitListExpr | ExprKind::CXXParenListInitExpr
-                if ast.types.is_array(n.ty())
-                    && !n.is_type_dependent()
-                    && !n.is_value_dependent()
-                    && crate::class::is_trivially_copyable(ast, n.ty()) =>
-            {
+            ExprKind::InitListExpr | ExprKind::CXXParenListInitExpr if is_array_list(ast, e) => {
                 self.arr_lists.push((e, self.cover));
                 let saved = self.cover.replace(e);
                 for c in ast.exprs.children(e, &ast.lists) {
@@ -969,6 +1090,7 @@ impl Collect<'_> {
                 self.cover = saved;
                 return;
             }
+            ExprKind::SourceLocExpr => self.srclocs += 1,
             // clang `EmitCXXNewAllocSize` tries the array bound as a constant.
             ExprKind::CXXNewExpr => self.out.extend(ast.exprs.new_extra(e).array_size),
             ExprKind::StmtExpr => self.stmt(ast.exprs.stmt_expr_body(e)),
@@ -979,14 +1101,18 @@ impl Collect<'_> {
                 if self.defaults.insert(p)
                     && let Some(d) = ast.decls.param(p).and_then(|x| x.default_arg)
                 {
-                    self.expr(d);
+                    self.initializer(d);
                 }
-                self.default_arg(e, None, 0);
+                if ast.exprs.source_loc_values(e).is_some() {
+                    self.srclocs += 1;
+                }
+                self.immediates(default_arg_init(ast, e));
             }
             // A default member initializer use with its own source-location
             // values: its immediate invocations are evaluated per use.
             ExprKind::CXXDefaultInitExpr if ast.exprs.source_loc_values(e).is_some() => {
-                self.default_init(e, None, 0);
+                self.srclocs += 1;
+                self.immediates(default_member_init(ast, e));
             }
             // clang `ScalarExprEmitter::VisitArraySubscriptExpr` visits a
             // vector base as a scalar: `VisitDeclRefExpr`'s
@@ -1031,57 +1157,63 @@ impl Collect<'_> {
 }
 
 impl Collect<'_> {
-    /// The immediate invocations of the default argument use `u` (nested
-    /// in the use `at`, if any): sema leaves them unevaluated in the
+    /// The immediate invocations of the default argument or default member
+    /// initializer `init` of a use (an initializer, with the use when that
+    /// has source-location values): sema leaves them unevaluated in the
     /// parameter's default argument (spec/sema.md §5.10), so the prepass
     /// evaluates them per use, with that use's source-location values
-    /// (clang `BuildCXXDefaultArgExpr`'s rewritten argument).
-    fn default_arg(&mut self, u: ExprId, at: Option<ExprId>, depth: u32) {
+    /// (clang `BuildCXXDefaultArgExpr`'s rewritten argument). The uses in
+    /// it, at any depth, are evaluated in the outermost one with values.
+    /// An initializer is walked once per such use, however often the use
+    /// takes it.
+    fn immediates(&mut self, init: Option<(ExprId, Option<ExprId>)>) {
         let ast = self.ast;
-        let p = ast.exprs.default_arg_param(u);
-        let Some(d) = ast.decls.param(p).and_then(|x| x.default_arg) else { return };
-        if depth > 32 {
-            return;
-        }
-        let at = at.or_else(|| ast.exprs.source_loc_values(u).is_some().then_some(u));
-        self.immediates(d, at, depth);
-    }
-
-    /// As [`Collect::default_arg`], for the default member initializer
-    /// use `u`.
-    fn default_init(&mut self, u: ExprId, at: Option<ExprId>, depth: u32) {
-        let ast = self.ast;
-        let f = ast.exprs.default_init_field(u);
-        let Some(d) = ast.decls.field(f).and_then(|x| x.init) else { return };
-        if depth > 32 {
-            return;
-        }
-        let at = at.or_else(|| ast.exprs.source_loc_values(u).is_some().then_some(u));
-        self.immediates(d, at, depth);
-    }
-
-    /// The unevaluated immediate invocations in `root`, a default argument
-    /// or default member initializer (evaluated in the use `at`).
-    fn immediates(&mut self, root: ExprId, at: Option<ExprId>, depth: u32) {
-        let ast = self.ast;
-        let mut stack = vec![root];
-        while let Some(x) = stack.pop() {
-            match ast.exprs.get(x).kind() {
-                ExprKind::ConstantExpr if ast.exprs.constant_value(x).is_none() => {
-                    self.imm.push((x, at));
-                }
-                ExprKind::CXXDefaultArgExpr => self.default_arg(x, at, depth + 1),
-                ExprKind::CXXDefaultInitExpr if at.is_some() => {
-                    self.default_init(x, at, depth + 1);
-                }
-                ExprKind::CXXNoexceptExpr
-                | ExprKind::TypeTraitExpr
-                | ExprKind::ArrayTypeTraitExpr
-                | ExprKind::ExpressionTraitExpr => {}
-                _ => ast.exprs.children_into(x, &ast.lists, &mut stack),
+        let mut roots: Vec<_> = init.into_iter().collect();
+        let mut stack = Vec::new();
+        while let Some(key @ (root, at)) = roots.pop() {
+            if !self.walked.insert(key) {
+                continue;
             }
+            if let Some(at) = at {
+                self.uses.push(Use { root, at });
+            }
+            let first = roots.len();
+            stack.push(root);
+            while let Some(x) = stack.pop() {
+                let init = match ast.exprs.get(x).kind() {
+                    ExprKind::ConstantExpr if ast.exprs.constant_value(x).is_none() => {
+                        self.imm.push((x, at));
+                        continue;
+                    }
+                    ExprKind::CXXDefaultArgExpr => default_arg_init(ast, x),
+                    ExprKind::CXXDefaultInitExpr if at.is_some() => default_member_init(ast, x),
+                    ExprKind::CXXNoexceptExpr
+                    | ExprKind::TypeTraitExpr
+                    | ExprKind::ArrayTypeTraitExpr
+                    | ExprKind::ExpressionTraitExpr => continue,
+                    _ => {
+                        ast.exprs.children_into(x, &ast.lists, &mut stack);
+                        continue;
+                    }
+                };
+                roots.extend(init.map(|(d, u)| (d, at.or(u))));
+            }
+            roots[first..].reverse();
         }
     }
+}
+
+/// The default argument the use `u` takes, with `u` when it has
+/// source-location values.
+fn default_arg_init(ast: &Ast, u: ExprId) -> Option<(ExprId, Option<ExprId>)> {
+    let d = ast.decls.param(ast.exprs.default_arg_param(u))?.default_arg?;
+    Some((d, ast.exprs.source_loc_values(u).map(|_| u)))
+}
+
+/// As [`default_arg_init`], for the default member initializer use `u`.
+fn default_member_init(ast: &Ast, u: ExprId) -> Option<(ExprId, Option<ExprId>)> {
+    let d = ast.decls.field(ast.exprs.default_init_field(u))?.init?;
+    Some((d, ast.exprs.source_loc_values(u).map(|_| u)))
 }
 
 /// Whether `e` (through parentheses and no-op casts) names a variable of const,

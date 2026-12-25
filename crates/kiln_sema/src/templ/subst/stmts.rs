@@ -464,6 +464,7 @@ impl Substituter<'_, '_, '_> {
                     let (var, c) = self.condition(l.cond_var, l.cond, loc)?;
                     let c = c.map(|c| self.sema.act_on_condition_at(c, loc));
                     let inc = self.recovering_expr(l.inc, loc)?;
+                    let inc = inc.map(|e| self.sema.act_on_for_increment(e));
                     let body = l.body.map(|b| self.sub_stmt(b));
                     let body = body.unwrap_or_else(|| self.sema.act_on_null_stmt(loc));
                     Ok(self.sema.act_on_for(init, var, c, inc, body, loc))
@@ -836,6 +837,7 @@ impl Substituter<'_, '_, '_> {
                         (me.sema.ast.stmts.get(x).loc(), me.sema.uninit_stmt_end(x))
                     });
                     me.discarded.push((l, r));
+                    me.sema.drop_template_arg_uses(l, r);
                     me.sema.act_on_compound(&[], l, r)
                 };
                 let then = match d.then {

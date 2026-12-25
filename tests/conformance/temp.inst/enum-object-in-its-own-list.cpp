@@ -2,7 +2,9 @@
 // enumeration without a fixed underlying type the enumeration is incomplete:
 // no assignment to it, no parameter or result of it, no `!`, no
 // `reinterpret_cast`, no cast of it to another enumeration, no index of it, no
-// pseudo-destructor. Each is a substitution failure, as in clang.
+// pseudo-destructor. Each is a substitution failure, as in clang. The uses that
+// kiln still accepts are in enum-incomplete-uses-accepted-in-its-own-list.cpp
+// (WP-6355).
 // Reading it as an integer or a `bool` is valid. WP-5944.
 //@ std: c++20
 //@ expect: compile-ok

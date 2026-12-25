@@ -327,6 +327,13 @@ pub struct CodegenOptions {
     /// `null_pointer_is_valid`, and references, `this` and `operator new`
     /// carry no `nonnull` (`this` is `dereferenceable_or_null`).
     pub null_pointer_is_valid: bool,
+    /// `-fno-optimize-sibling-calls` (clang `CodeGenOpts.DisableTailCalls`):
+    /// every function is `"disable-tail-calls"="true"`.
+    pub disable_tail_calls: bool,
+    /// `-falign-functions=<n>` (clang `LangOpts.FunctionAlignment`): the
+    /// alignment of the functions without an `aligned` attribute, a power of
+    /// two above 1.
+    pub function_align: Option<u64>,
     /// `-fno-builtin` / `-ffreestanding` (clang `LangOpts.NoBuiltin`):
     /// every function and call site is `"no-builtins"`, a call site also
     /// `nobuiltin`, and no library function is lowered as its builtin
@@ -871,6 +878,8 @@ impl Default for CodegenOptions {
             trapv: false,
             trapv_handler: None,
             null_pointer_is_valid: false,
+            disable_tail_calls: false,
+            function_align: None,
             no_builtin: false,
             no_builtin_fns: Vec::new(),
             target_cpu: None,

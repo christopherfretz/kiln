@@ -28,10 +28,11 @@
 //! | `overlay` | configuration | not stored: a restored manager has none (spec/source.md "Overlay") |
 //! | `overlay_dirs` | rebuilt (lost) | the overlay's per-run directory cache, empty in a restored manager |
 //! | `overlay_failures` | rebuilt (lost) | the run's failed overlay loads, empty in a restored manager |
-//! | `range_boundaries` | transient | lazily-built interior boundary index, restored empty |
+//! | `range_boundaries` | transient | lazily-built interior boundary indexes, restored empty |
 //! | `partial_bases` | state | sorted raw base locations recreated from partial image location tables |
 //! | `volatile_locs` | state | sorted file locations of `_Pragma` runs and `__COUNTER__` expansions |
 //! | `gcc_names` | state | as data |
+//! | `unit_entry` | transient | the run's main file, command line buffers and `#include` directives: the consumer's preprocessor tells its own |
 //!
 //! `FileEntry`:
 //!
@@ -269,6 +270,7 @@ impl Snap for SourceManager {
             restored_file_end: _,
             partial_bases,
             volatile_locs,
+            unit_entry: _,
         } = self;
         presumed_names.put(w);
         files.put(w);
@@ -318,13 +320,14 @@ impl Snap for SourceManager {
             overlay: OnceLock::new(),
             overlay_dirs: Mutex::new(super::DirCache::default()),
             overlay_failures: super::LoadFailures::default(),
-            range_boundaries: RwLock::new(super::RangeBoundaryIndex::default()),
+            range_boundaries: super::RangeBoundaryIndex::default(),
             empty_macros: RwLock::new(Vec::new()),
             macro_output: RwLock::default(),
             source_path_uses: Mutex::default(),
             restored_file_end: u32::try_from(restored_file_end).unwrap_or(u32::MAX),
             partial_bases,
             volatile_locs,
+            unit_entry: RwLock::default(),
         };
         if let Err(why) =
             kiln_snap::timing::timed_part("SourceManager check", || sm.check_restored())

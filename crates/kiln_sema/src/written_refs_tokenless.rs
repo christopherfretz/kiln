@@ -7,14 +7,16 @@
 //! Every entry point is guarded at the call site by `self.records_written_refs()`
 //! (one branch when recording is off; zero allocations).
 
+use std::sync::Arc;
+
 use kiln_ast::decl::DeclKind;
 use kiln_ast::expr::{BinaryOp, CastKind, ExprFlags, ExprKind, UnaryOp};
 use kiln_ast::names::{DeclName, OverloadedOperator as OO};
 use kiln_ast::oper_lookup::{OperCandidate, OperSetId};
 use kiln_ast::written_refs::{
-    AdlSet, AdlSetId, KnownDivergence, KnownDivergenceKind, REF_REVERSED, REF_REWRITTEN,
-    ROUTES_COMPLETE, RefLookup, Route, RouteSetId, TOKEN_LESS_DEPENDENT, TokenLessCause,
-    TokenLessRole, TokenLessSelection,
+    AdlSetId, KnownDivergence, KnownDivergenceKind, REF_REVERSED, REF_REWRITTEN, ROUTES_COMPLETE,
+    RefLookup, Route, RouteSetId, TOKEN_LESS_DEPENDENT, TokenLessCause, TokenLessRole,
+    TokenLessSelection,
 };
 use kiln_ast::{DeclId, ExprId, StmtId};
 use kiln_source::Loc;
@@ -24,6 +26,7 @@ use crate::Sema;
 use crate::class::CmpOrdRoutes;
 use crate::overload::oper::{OperForm, rewritten_of};
 use crate::overload::{OvlOutcome, Rewrite};
+use crate::written_candidates::CallLookup;
 
 /// The operator whose lookups a token-less operator row of `role` records
 /// (spec/ast.md §18.15, §18.16.7).
@@ -300,10 +303,43 @@ impl Sema<'_, '_> {
         TokenLessSpec::Spec(spec)
     }
 
-    /// Interns an `AdlSet` (with bringers, WP-3885) over `args` at `loc`.
-    fn token_less_adl_set(&mut self, args: &[ExprId], loc: Loc) -> AdlSetId {
-        let a = self.adl_associated_set_with_bringers(args, loc);
-        self.ast.written_refs.intern_adl(AdlSet::from_assoc(&a))
+    /// The lookups of operator `op` at `loc` applied to `args`, and their
+    /// interned `AdlSet` (with bringers, WP-3885) with its candidates.
+    fn token_less_adl_set(
+        &mut self,
+        op: OO,
+        args: &[ExprId],
+        loc: Loc,
+    ) -> (AdlSetId, Arc<CallLookup>) {
+        let l = self.oper_call_lookup(op, args, loc);
+        let set = self.adl_set_of_lookup(&l);
+        (self.ast.written_refs.intern_adl(set), l)
+    }
+
+    /// Records what the unqualified lookups of `l` found on the row `id`.
+    fn note_token_less_lookup(
+        &mut self,
+        id: Option<kiln_ast::written_refs::TokenLessId>,
+        l: Option<&CallLookup>,
+    ) {
+        if let (Some(id), Some(l)) = (id, l) {
+            self.note_token_less_oper_ordinary(id, l);
+        }
+    }
+
+    /// The lookup of the protocol function `dn` at `loc` applied to `args`,
+    /// and its interned `AdlSet` with its candidates.
+    fn token_less_named_adl_set(
+        &mut self,
+        dn: DeclName,
+        args: &[ExprId],
+        loc: Loc,
+    ) -> (AdlSetId, Arc<CallLookup>) {
+        let l = self
+            .kept_call_lookup(dn, loc, args)
+            .unwrap_or_else(|| self.made_call_lookup(dn, &[dn], args, loc));
+        let set = self.adl_set_of_lookup(&l);
+        (self.ast.written_refs.intern_adl(set), l)
     }
 
     /// The holder of a token-less row caused by `cause` for specialization
@@ -710,7 +746,8 @@ impl Sema<'_, '_> {
     /// (or `None` to query `lookup_operator_name_provenance` from the current
     /// scopes) and `ord_routes` the routes that definition-context walk gave
     /// each of them (a defaulted comparison's, WP-3957; `None` when not
-    /// stored, which fails closed).
+    /// stored, which fails closed). `l` is what the resolution's lookups
+    /// found.
     #[allow(clippy::too_many_arguments, reason = "operator provenance inputs")]
     fn token_less_nonmember_oper_prov(
         &mut self,
@@ -718,8 +755,7 @@ impl Sema<'_, '_> {
         names: &[DeclName],
         entity: DeclId,
         found: Option<DeclId>,
-        args: &[ExprId],
-        loc: Loc,
+        l: &CallLookup,
         adl_only: bool,
         ord_override: Option<&[(DeclId, DeclId)]>,
         ord_routes: Option<&[CmpOrdRoutes]>,
@@ -729,7 +765,7 @@ impl Sema<'_, '_> {
         }
         let ord_routes = ord_routes.filter(|_| ord_override.is_some());
         let mut prov_walk = None;
-        let mut fns: Vec<(DeclId, DeclId)> = if adl_only {
+        let fns: Vec<(DeclId, DeclId)> = if adl_only {
             Vec::new()
         } else if let Some(ov) = ord_override {
             if ord_routes.is_none() && !ov.is_empty() && self.any_using_directive() {
@@ -743,13 +779,7 @@ impl Sema<'_, '_> {
             prov_walk = Some((f, p));
             list
         };
-        self.suspend_attempt_lookup_count(true);
-        let facts_opt = self.adl_lookup_explained(dn, args, loc, &mut fns, true);
-        self.suspend_attempt_lookup_count(false);
-        let Some(facts) = facts_opt else {
-            let how = if adl_only { RefLookup::Adl } else { RefLookup::Unqualified };
-            return (how, None, None, None);
-        };
+        let facts = self.call_lookup_facts(l, Some((dn, &fns)));
         let Some((refined, set)) = self.written_call_lookup(Some(entity), found, &facts) else {
             let how = if adl_only { RefLookup::Adl } else { RefLookup::Unqualified };
             return (how, None, None, None);
@@ -1003,11 +1033,14 @@ impl Sema<'_, '_> {
                 Some(winner_key),
             );
         }
+        let args = args.to_vec();
+        let searched = written_op.unwrap_or(op);
         if matches!(self.kind_of(d), DeclKind::CXXMethod | DeclKind::CXXConversion) {
             let adl = (!self.is_c() && crate::overload::oper::has_nonmember_candidates(op))
-                .then(|| self.token_less_adl_set(args, n.loc()));
+                .then(|| self.token_less_adl_set(searched, &args, n.loc()));
+            let (adl, l) = adl.unzip();
             let routes = Some(self.intern_empty_complete_routes(&names));
-            return self.push_token_less_resolved(
+            let id = self.push_token_less_resolved(
                 cause,
                 loc,
                 spec,
@@ -1021,6 +1054,8 @@ impl Sema<'_, '_> {
                 routes,
                 flags,
             );
+            self.note_token_less_lookup(id, l.as_deref());
+            return id;
         }
         let dn = DeclName::operator(op);
         let ord: Option<Vec<(DeclId, DeclId)>> = ord_set.map(|id| {
@@ -1036,20 +1071,22 @@ impl Sema<'_, '_> {
         let stmt_ord_buf =
             pattern_stmt.and_then(|ps| self.stmt_ord_routes_for_winner(ps, winner_key));
         let adl_only = n.has(ExprFlags::ADL);
+        let l = self.oper_call_lookup(searched, &args, n.loc());
         let (how, udir, adl, routes) = self.token_less_nonmember_oper_prov(
             dn,
             &names,
             d,
             found,
-            args,
-            n.loc(),
+            &l,
             adl_only,
             ord.as_deref(),
             stmt_ord_buf.as_ref().map(AsRef::as_ref),
         );
-        self.push_token_less_resolved(
+        let id = self.push_token_less_resolved(
             cause, loc, spec, role, index, entity, found, how, udir, adl, routes, flags,
-        )
+        );
+        self.note_token_less_lookup(id, Some(&l));
+        id
     }
 
     /// Looks up stored definition-context ordinary lookup routes for `winner_key`
@@ -1225,13 +1262,16 @@ impl Sema<'_, '_> {
                                 None,
                             );
                         }
-                        let adl = (!self.is_c() && overloadable)
-                            .then(|| self.token_less_adl_set(&[l, r], n.loc()));
-                        let routes = crate::overload::oper::binary_oper(bop).map(|op| {
+                        let op = crate::overload::oper::binary_oper(bop);
+                        let (adl, looked) = op
+                            .filter(|_| !self.is_c() && overloadable)
+                            .map(|op| self.token_less_adl_set(op, &[l, r], n.loc()))
+                            .unzip();
+                        let routes = op.map(|op| {
                             let names = self.oper_lookup_names(op, true);
                             self.intern_empty_complete_routes(&names)
                         });
-                        self.push_token_less_resolved(
+                        let id = self.push_token_less_resolved(
                             cause,
                             loc,
                             spec,
@@ -1244,7 +1284,9 @@ impl Sema<'_, '_> {
                             adl,
                             routes,
                             0,
-                        )
+                        );
+                        self.note_token_less_lookup(id, looked.as_deref());
+                        id
                     }
                 } else {
                     None
@@ -1273,11 +1315,12 @@ impl Sema<'_, '_> {
                                     None,
                                 );
                             }
-                            let adl = (!self.is_c() && overloadable)
-                                .then(|| self.token_less_adl_set(&[o], n.loc()));
+                            let (adl, looked) = (!self.is_c() && overloadable)
+                                .then(|| self.token_less_adl_set(op, &[o], n.loc()))
+                                .unzip();
                             let names = self.oper_lookup_names(op, false);
                             let routes = Some(self.intern_empty_complete_routes(&names));
-                            self.push_token_less_resolved(
+                            let id = self.push_token_less_resolved(
                                 cause,
                                 loc,
                                 spec,
@@ -1290,7 +1333,9 @@ impl Sema<'_, '_> {
                                 adl,
                                 routes,
                                 0,
-                            )
+                            );
+                            self.note_token_less_lookup(id, looked.as_deref());
+                            id
                         }
                     } else {
                         None
@@ -1646,9 +1691,9 @@ impl Sema<'_, '_> {
                     let (adl, routes) = if self.is_c() {
                         (None, None)
                     } else {
-                        let a = self.adl_associated_set_with_bringers(&args, colon);
-                        let adl_id = self.ast.written_refs.intern_adl(AdlSet::from_assoc(&a));
-                        let adl_routes = self.collect_adl_routes(dn, self.winner_lookup_key(d), &a);
+                        let (adl_id, l) = self.token_less_named_adl_set(dn, &args, colon);
+                        let key = self.winner_lookup_key(d);
+                        let adl_routes = self.collect_adl_routes(dn, key, &l.assoc);
                         let rs = self.intern_nonmember_routes(
                             RefLookup::Adl,
                             &[dn],
@@ -1832,9 +1877,8 @@ impl Sema<'_, '_> {
             (RefLookup::Adl, None, None)
         } else {
             let a = self.written_oper_unconverted(arg);
-            let assoc = self.adl_associated_set_with_bringers(&[a], arg_loc);
-            let adl_id = self.ast.written_refs.intern_adl(AdlSet::from_assoc(&assoc));
-            let adl_routes = self.collect_adl_routes(dn, self.winner_lookup_key(d), &assoc);
+            let (adl_id, l) = self.token_less_named_adl_set(dn, &[a], arg_loc);
+            let adl_routes = self.collect_adl_routes(dn, self.winner_lookup_key(d), &l.assoc);
             let rs =
                 self.intern_nonmember_routes(RefLookup::Adl, &[dn], Vec::new(), true, adl_routes);
             (RefLookup::Adl, Some(adl_id), Some(rs))
@@ -2377,7 +2421,9 @@ impl Sema<'_, '_> {
             emit(self, Some(spec))
         });
         if let Some(perf) = tl_perf {
-            self.attach_selection_attempts(perf, attempts);
+            // In a constraint that opened no key scope the row is the
+            // template's and the attempts are not (WP-5819).
+            self.attach_selection_attempts_held(perf, attempts);
         } else {
             self.propagate_selection_attempts(attempts);
         }
@@ -2849,11 +2895,12 @@ impl Sema<'_, '_> {
             } else {
                 let spec = decision.key();
                 let a = self.written_oper_unconverted(awaitable);
-                let adl = (!self.is_c() && self.overloadable_operand(a))
-                    .then(|| self.token_less_adl_set(&[a], loc));
+                let (adl, looked) = (!self.is_c() && self.overloadable_operand(a))
+                    .then(|| self.token_less_adl_set(OO::Coawait, &[a], loc))
+                    .unzip();
                 let routes =
                     Some(self.intern_empty_complete_routes(&[DeclName::operator(OO::Coawait)]));
-                self.push_token_less_resolved(
+                let id = self.push_token_less_resolved(
                     cause,
                     loc,
                     spec,
@@ -2866,7 +2913,9 @@ impl Sema<'_, '_> {
                     adl,
                     routes,
                     0,
-                )
+                );
+                self.note_token_less_lookup(id, looked.as_deref());
+                id
             }
         };
         self.note_token_less_udir_candidates(id, loc, TokenLessRole::OperatorCoAwait, false);
@@ -2885,6 +2934,20 @@ impl Sema<'_, '_> {
         }
         self.note_token_less_coro_member(cause, loc, TokenLessRole::AwaitSuspend, susp);
         self.note_token_less_coro_member(cause, loc, TokenLessRole::AwaitResume, resume);
+    }
+
+    /// The `OperatorCoAwait` row at `loc` holds what the lookup of `operator
+    /// co_await` completed. The choices are on `operand`: with no such
+    /// operator the operand itself is the awaiter (WP-5819).
+    pub(crate) fn attach_coawait_operand_attempts(&mut self, operand: ExprId, loc: Loc) {
+        let attempts = self.take_expr_attempts(operand);
+        if attempts.is_unused() {
+            return;
+        }
+        match self.existing_token_less_performer(loc, TokenLessRole::OperatorCoAwait) {
+            Some(perf) => self.attach_selection_attempts(perf, attempts),
+            None => self.propagate_selection_attempts(attempts),
+        }
     }
 
     /// Records the promise lifecycle hooks and frame allocation/deallocation
@@ -3051,7 +3114,7 @@ impl Sema<'_, '_> {
         found: DeclId,
         rewrite: Rewrite,
         adl_only: bool,
-    ) -> Option<TokenLessSelection> {
+    ) -> Option<(TokenLessSelection, Option<Arc<CallLookup>>)> {
         let first_f = self.ast.first(f);
         let loc = self.ast.decls.get(f).loc();
         if !loc.is_valid() {
@@ -3082,6 +3145,9 @@ impl Sema<'_, '_> {
             Rewrite::Reversed | Rewrite::DifferentReversed => REF_REWRITTEN | REF_REVERSED,
         };
         let names = self.oper_lookup_names(op, true);
+        let looked = (!self.is_c() && (overloadable || decl.is_some()))
+            .then(|| self.token_less_adl_set(op, &[xi, xi], loc));
+        let (adl_id, looked) = looked.unzip();
         let (entity, found, how, udir, adl, routes) = if let Some(fd) = decl {
             let entity = norm_entity.expect("decl is Some");
             let found_decl = if found != fd && self.kind_of(found) == DeclKind::UsingShadow {
@@ -3094,10 +3160,8 @@ impl Sema<'_, '_> {
             };
             let found_decl = found_decl.map(|x| self.ast.first(x)).filter(|&x| x != entity);
             if matches!(self.kind_of(fd), DeclKind::CXXMethod | DeclKind::CXXConversion) {
-                let adl = (!self.is_c() && crate::overload::oper::has_nonmember_candidates(op))
-                    .then(|| self.token_less_adl_set(&[xi, xi], loc));
                 let routes = Some(self.intern_empty_complete_routes(&names));
-                (Some(entity), found_decl, RefLookup::Member, None, adl, routes)
+                (Some(entity), found_decl, RefLookup::Member, None, adl_id, routes)
             } else {
                 let looked_op = if rewrite == Rewrite::None {
                     op
@@ -3116,26 +3180,27 @@ impl Sema<'_, '_> {
                         .collect()
                 });
                 let stored = self.cmp_ord_routes_of(first_f);
-                let (how, udir, adl, routes) = self.token_less_nonmember_oper_prov(
-                    dn,
-                    &names,
-                    entity,
-                    found_decl,
-                    &[xi, xi],
-                    loc,
-                    adl_only,
-                    ord.as_deref(),
-                    stored.as_deref(),
-                );
+                let how = if adl_only { RefLookup::Adl } else { RefLookup::Unqualified };
+                let (how, udir, adl, routes) = match looked.as_deref() {
+                    Some(l) => self.token_less_nonmember_oper_prov(
+                        dn,
+                        &names,
+                        entity,
+                        found_decl,
+                        l,
+                        adl_only,
+                        ord.as_deref(),
+                        stored.as_deref(),
+                    ),
+                    None => (how, None, None, None),
+                };
                 (Some(entity), found_decl, how, udir, adl, routes)
             }
         } else {
-            let adl =
-                (!self.is_c() && overloadable).then(|| self.token_less_adl_set(&[xi, xi], loc));
             let routes = Some(self.intern_empty_complete_routes(&names));
-            (None, None, RefLookup::Builtin, None, adl, routes)
+            (None, None, RefLookup::Builtin, None, adl_id, routes)
         };
-        Some(TokenLessSelection {
+        let row = TokenLessSelection {
             cause: TokenLessCause::Decl(first_f),
             loc,
             holder: Some(spec.map_or(f, |s| self.token_less_pattern_holder(f, s))),
@@ -3149,6 +3214,7 @@ impl Sema<'_, '_> {
             role: TokenLessRole::DefaultedCmpMember,
             how,
             flags,
-        })
+        };
+        Some((row, looked))
     }
 }
