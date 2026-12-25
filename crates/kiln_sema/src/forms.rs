@@ -415,7 +415,8 @@ impl Sema<'_, '_> {
     /// clang's `RequireCompleteType(TyBeginLoc, ElemTy,
     /// err_invalid_incomplete_type_use, FullRange)` in
     /// `BuildCXXTypeConstructExpr`: the class `ty` names (the element
-    /// class of an array) must be complete for `T(...)` or `T{...}`
+    /// class of an array), or an enumeration in its own instantiated
+    /// list, must be complete for `T(...)` or `T{...}`
     /// ([expr.type.conv]/2 creates an object of it, [basic.def]/5). False
     /// after a diagnostic: an undefined class template specialization is
     /// reported by its instantiation ("implicit instantiation of undefined
@@ -424,7 +425,7 @@ impl Sema<'_, '_> {
     /// declaration's note.
     pub(crate) fn require_complete_construct(&mut self, ty: QualType, loc: Loc, end: Loc) -> bool {
         let elem = self.base_element(ty);
-        if self.ast.types.as_record(elem).is_none() {
+        if self.ast.types.as_record(elem).is_none() && !self.is_open_enum_instance(elem) {
             return true;
         }
         let reported = self.undefined_spec(elem).is_some_and(|r| {
@@ -454,19 +455,34 @@ impl Sema<'_, '_> {
         r
     }
 
-    /// The result `x` of `T{...}` built by `list_construct`, with its
-    /// temporary bound. `T{y}` whose copy is elided to `y`'s conversion
-    /// function (`operator T()`, [dcl.init.list]/3.7, [class.copy.elision])
-    /// keeps, as clang, a no-op functional cast to the written type `T`
-    /// over the conversion, so an instantiation of a pattern holding it
-    /// converts to `T` again (not to the enclosing initialization's type).
-    fn finish_list_construct(&mut self, x: ExprId, ty: QualType, loc: Loc, rbrace: Loc) -> ExprId {
-        let elided = self.ast.exprs.get(x).kind() == ExprKind::ImplicitCastExpr
+    /// The result `x` of `T{...}` built by `list_construct` from `l`, with
+    /// its temporary bound. `T{y}` whose copy is elided keeps, as clang, a
+    /// no-op functional cast to the written type `T`:
+    /// - over `y`'s conversion function (`operator T()`,
+    ///   [dcl.init.list]/3.7, [class.copy.elision]), so an instantiation of
+    ///   a pattern holding it converts to `T` again (not to the enclosing
+    ///   initialization's type);
+    /// - over a prvalue `y` of the class (`T{T{}}`, `T{(T{})}`,
+    ///   [dcl.init.general]/16.6.1), which initializes the object itself:
+    ///   without the cast no node had the written extent of `T{y}`
+    ///   (spec/ast.md §21.2, WP-6087). It is marked, for `T(y)` is
+    ///   another expression ([`ExprFlags::ELIDED_LIST`]).
+    fn finish_list_construct(&mut self, x: ExprId, ty: QualType, l: &InitList, loc: Loc) -> ExprId {
+        let element = matches!(
+            l.items.as_slice(),
+            [InitItem { value: InitValue::Expr(y), .. }] if *y == x
+        );
+        let converted = self.ast.exprs.get(x).kind() == ExprKind::ImplicitCastExpr
             && self.ast.types.as_record(ty).is_some();
+        // Does nothing for an element whose object is a bound temporary
+        // (`C{(C{})}`, WP-6087); one that is the value of an immediate
+        // invocation, or an arm that is, has no bind yet (WP-5995).
         let x = self.maybe_bind_temporary(x);
-        if !elided {
-            return x;
-        }
+        let flags = match (converted, element) {
+            (true, _) => ExprFlags::NONE,
+            (false, true) => ExprFlags::ELIDED_LIST,
+            (false, false) => return x,
+        };
         self.builder().functional_cast(
             CastKind::NoOp,
             x,
@@ -474,8 +490,8 @@ impl Sema<'_, '_> {
             ValueCategory::PRValue,
             None,
             loc,
-            rbrace,
-            ExprFlags::NONE,
+            l.rbrace,
+            flags,
         )
     }
 
@@ -517,11 +533,7 @@ impl Sema<'_, '_> {
         if let Some(x) =
             self.list_construct(ty, l, crate::class::InitStyle::DirectList, loc, Some(l.rbrace))
         {
-            return if self.is_err_expr(x) {
-                x
-            } else {
-                self.finish_list_construct(x, ty, loc, l.rbrace)
-            };
+            return if self.is_err_expr(x) { x } else { self.finish_list_construct(x, ty, l, loc) };
         }
         if self.ast.types.as_record(ty).is_some() && self.is_complete(ty) {
             // An aggregate temporary: the list, destroyed at the end of

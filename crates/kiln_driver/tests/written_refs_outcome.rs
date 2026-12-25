@@ -5201,3 +5201,67 @@ using r = decltype(try_rej(0));
         },
     );
 }
+
+/// The rows of the qualifier of a destructor name that the object's class
+/// supplies, `p->N::W<int>::~W<int>()`, in the key of a deduction that fails
+/// after it: each component names its own part, `N` what the class calls `N`
+/// (WP-6189).
+#[test]
+fn failed_deduction_keys_each_qualifier_component_of_a_destructor_name() {
+    let src = r"
+template <class T> T dv() noexcept;
+struct Z {};
+namespace N {
+template <class X> struct W {};
+namespace M { template <class X> struct W {}; }
+}
+struct S : Z {
+  struct N {
+    template <class X> using W = Z;
+    struct M { template <class X> using W = Z; };
+  };
+};
+template <class T> auto two(int) -> decltype(dv<T *>()->N::template W<int>::~W<int>(), T::nope);
+template <class T> char two(...);
+template <class T>
+auto three(int) -> decltype(dv<T *>()->N::M::template W<int>::~W<int>(), T::nope);
+template <class T> char three(...);
+static_assert(sizeof(two<S>(0)) == 1 && sizeof(three<S>(0)) == 1);
+";
+    parse_with_keys("failed_deduction_dtor_qualifier", src, |fe| {
+        let ast = fe.ast;
+        let wr = &ast.written_refs;
+        let name = |d| match ast.decls.get(d).name().as_ident() {
+            Some(s) => s.as_str(ast.symbols()).to_owned(),
+            None => String::new(),
+        };
+        let rows = |function: &str| {
+            let (id, _) = wr
+                .subst_keys()
+                .find(|(_, k)| k.kind == SubstKind::Deduction && name(k.template) == function)
+                .unwrap_or_else(|| panic!("no deduction key of {function}"));
+            let mut rows: Vec<_> = wr
+                .subst_rows(id)
+                .iter()
+                .filter(|r| matches!(wr.get(r.entry).role, RefRole::Nns | RefRole::Type))
+                .map(|r| {
+                    let e = wr.get(r.entry);
+                    let mut path = r.entity.map(name).unwrap_or_default();
+                    let mut up = r.entity.and_then(|d| ast.semantic_parent(d));
+                    while let Some(p) = up.filter(|&p| !name(p).is_empty()) {
+                        path = format!("{}::{path}", name(p));
+                        up = ast.semantic_parent(p);
+                    }
+                    (e.range.lo, format!("{} -> {path}", fe.sm.span_text(e.range).unwrap()))
+                })
+                .collect();
+            rows.sort();
+            rows.into_iter().map(|(_, r)| r).collect::<Vec<_>>()
+        };
+        assert_eq!(rows("two"), ["N -> S::N", "W -> S::N::W", "W -> S::N::W"]);
+        assert_eq!(
+            rows("three"),
+            ["N -> S::N", "M -> S::N::M", "W -> S::N::M::W", "W -> S::N::M::W"]
+        );
+    });
+}

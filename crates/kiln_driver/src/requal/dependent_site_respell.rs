@@ -287,11 +287,9 @@ pub fn dependent_site_respell_admissible(
         return Err(R::NoEvidence(N::Coverage(CoverageGap::KeysOff)));
     }
     let ix = dep_state(session).selcov_index(ast, session.sm);
-    let group =
-        refs.selection_group(ast, ix, site).map_err(|gap| R::NoEvidence(N::Coverage(gap)))?;
-
-    let mut members: Vec<WrittenRefId> =
-        std::iter::once(site).chain(group.twins.iter().copied()).collect();
+    // All copies, from whichever of them the client asks.
+    let mut members =
+        refs.selection_copies(ast, ix, site).map_err(|gap| R::NoEvidence(N::Coverage(gap)))?;
     members.sort_unstable_by_key(|&m| (refs.get(m).range.lo, m));
     members.dedup();
 

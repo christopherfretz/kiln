@@ -10,6 +10,8 @@ use crate::args::{Action, Args};
 use crate::codegen_cmd::Phase;
 use crate::link::Command;
 use crate::toolchain::Tool;
+use crate::{SharedWriter, report_output_error};
+use kiln_diag::DiagOptions;
 use kiln_source::trace::{self, Span};
 use std::time::Instant;
 
@@ -204,21 +206,43 @@ impl InputTrace {
     }
 
     /// Ends the spans, stops the recorder and, when nothing failed,
-    /// writes the trace (merging the children's).
-    ///
-    /// # Errors
-    ///
-    /// The trace file could not be written: its path and the error.
-    pub fn finish(mut self, program: &str) -> Result<(), (String, String)> {
+    /// writes the trace (merging the children's). A trace that cannot be
+    /// written is reported as clang's `unable to open output file` and
+    /// leaves the exit status alone (clang 19 / 22 `cc1_main`: the error is
+    /// printed after the compile, which already succeeded). True after the
+    /// error for a trace that is an input, which fails the run.
+    #[must_use]
+    pub(crate) fn finish_or_report(
+        self,
+        args: &Args,
+        diag_opts: &DiagOptions,
+        stderr: &SharedWriter,
+    ) -> bool {
+        let path = self.path.clone();
+        let Some(json) = self.finish(&args.program) else { return false };
+        // Named by [`path`]: joined onto the working directory already.
+        let file = std::path::Path::new(&path);
+        let refused = args.input_files.check(file);
+        let is_input = refused.is_err();
+        let written = refused.and_then(|()| std::fs::write(file, json).map_err(|e| e.to_string()));
+        if let Err(e) = written {
+            report_output_error(diag_opts, stderr, &path, &e);
+        }
+        is_input
+    }
+
+    /// Ends the spans and stops the recorder; the trace's text (with the
+    /// children's merged) when nothing failed.
+    fn finish(mut self, program: &str) -> Option<String> {
         if let Some(b) = self.backend.take() {
             trace::end(b, String::new);
         }
         if let Some(e) = self.execute.take() {
             trace::end(e, String::new);
         }
-        let Some(mut t) = trace::finish() else { return Ok(()) };
+        let mut t = trace::finish()?;
         if self.failed {
-            return Ok(());
+            return None;
         }
         if self.no_sources {
             t.events.retain(|e| e.name != "Source");
@@ -232,8 +256,7 @@ impl InputTrace {
             }
         }
         let thread = crate::args::program_basename(program);
-        let json = t.to_json(std::process::id(), "kiln", thread);
-        std::fs::write(&self.path, json).map_err(|e| (self.path.clone(), e.to_string()))
+        Some(t.to_json(std::process::id(), "kiln", thread))
     }
 }
 
