@@ -3513,11 +3513,11 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
                 if let Some(trace) = &trace {
                     trace.borrow_mut().record_hit(n, &own);
                 }
-                candidates.extend(own);
+                candidates.extend(edges.nominated(own));
                 stopped
             },
         );
-        let matched = edges.classify(candidates);
+        let matched = ExactEdges::for_lookup(self, kind.of_nominated(), limit).classify(candidates);
         if let Some(trace) = trace.map(RefCell::into_inner)
             && !matched.is_empty()
         {
@@ -4226,6 +4226,30 @@ impl<'q, 'a, 'c> ExactEdges<'q, 'a, 'c> {
         ExactMatch { found, new: candidates.new, forwarded }
     }
 
+    /// The candidates `own` of one namespace that a qualifying namespace
+    /// nominates, as they join the others' ([`LookupKind::of_nominated`]).
+    fn nominated(&self, mut own: ExactCandidates) -> ExactCandidates {
+        if self.kind != LookupKind::Elaborated || own.raw.len() + own.via.len() < 2 {
+            return own;
+        }
+        let ast = self.view.ast;
+        let entity = |d| ast.first(ast.strip_shadow(d));
+        let kept: HashSet<DeclId> = ast
+            .filter_lookup(
+                own.raw.iter().copied().chain(own.via.iter().map(|via| via.decl)),
+                self.kind,
+                &mut |d| ast.accept_lookup(d, self.kind, ast.lang_c),
+                &mut |d| ast.module_visible_redecl(d, &self.exact().module_visibility),
+            )
+            .decls
+            .into_iter()
+            .map(entity)
+            .collect();
+        own.raw.retain(|&d| kept.contains(&entity(d)));
+        own.via.retain(|via| kept.contains(&entity(via.decl)));
+        own
+    }
+
     fn canonicalize_forwarded(&self, candidates: &mut ExactCandidates) {
         if candidates.via.is_empty() {
             return;
@@ -4764,11 +4788,11 @@ impl View<'_, '_> {
             |n, _| {
                 let own = edges.own(n, name);
                 let stopped = !own.is_empty();
-                candidates.extend(own);
+                candidates.extend(edges.nominated(own));
                 stopped
             },
         );
-        edges.classify(candidates)
+        ExactEdges::for_view(self, kind.of_nominated(), limit).classify(candidates)
     }
 
     fn unqualified_exact(

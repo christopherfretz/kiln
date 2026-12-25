@@ -440,8 +440,8 @@ pub enum LookupKind {
     /// `[basic.lookup.elab]`): only non-type names are ignored. A
     /// typedef-name or a type template is found, beside a tag or instead of
     /// one of a farther scope, and makes the reference ill-formed
-    /// (`[dcl.type.elab]/2`). A typedef-name for a class or enumeration of
-    /// the same name and scope (`typedef struct S S;`) is looked through.
+    /// (`[dcl.type.elab]/2`). A typedef-name found beside the tag it
+    /// designates is ignored (`typedef struct S S;`).
     Elaborated,
     /// The name before `::` (`[basic.lookup.qual]/1`): namespaces, types,
     /// enumerations, and type templates.
@@ -484,6 +484,16 @@ pub fn is_tag_kind(k: DeclKind) -> bool {
 pub fn is_invalid_typedef_name(ast: &Ast, d: DeclId) -> bool {
     let n = ast.decls.get(d);
     matches!(n.kind(), DeclKind::Typedef | DeclKind::TypeAlias) && n.has(DeclFlags::INVALID)
+}
+
+/// True if `d` is an alias template diagnosed as redefining a name of
+/// another kind.
+fn is_invalid_alias_template(ast: &Ast, d: DeclId) -> bool {
+    ast.decls.get(d).kind() == DeclKind::TypeAliasTemplate
+        && ast
+            .template_info(d)
+            .and_then(|i| i.pattern)
+            .is_some_and(|p| is_invalid_typedef_name(ast, p))
 }
 
 /// The scope used by `[basic.scope.hiding]/2` (`clang::getContextForScopeMatching`):
@@ -632,6 +642,17 @@ fn all_namespaces(ast: &Ast, decls: &[DeclId]) -> bool {
     })
 }
 
+impl LookupKind {
+    /// The kind that unites the results of the namespaces a qualifying
+    /// namespace nominates ([namespace.qual]/2). A typedef-name of one
+    /// namespace for the tag of another one makes `struct Q::S` ill-formed
+    /// (clang `AmbiguousTagHiding`), so [`LookupKind::Elaborated`] prefers
+    /// the tag only within each namespace.
+    pub(crate) fn of_nominated(self) -> Self {
+        if self == Self::Elaborated { Self::Type } else { self }
+    }
+}
+
 impl Ast {
     /// True if declaration `d` is accepted by a lookup of `kind` under
     /// language mode `is_c`.
@@ -761,10 +782,23 @@ impl Ast {
         if out.decls.len() > 1 && out.decls.iter().any(|&d| is_tag_kind(self.decls.get(d).kind())) {
             keep(&mut out, &|d| !is_invalid_typedef_name(self, d));
         }
-        if kind == LookupKind::Elaborated
-            && out.decls.iter().any(|&d| is_tag_kind(self.decls.get(d).kind()))
-        {
-            keep(&mut out, &|d| !self.typedef_names_own_tag(d));
+        if kind == LookupKind::Elaborated && out.decls.len() > 1 {
+            // Two names for one type are one result, for which clang's
+            // `isPreferredLookupResult` takes the tag; a type template
+            // diagnosed as redefining the tag is ignored.
+            let tags: Vec<QualType> = out
+                .decls
+                .iter()
+                .filter(|&&d| is_tag_kind(self.decls.get(d).kind()))
+                .filter_map(|&d| self.designated_type(d))
+                .collect();
+            if !tags.is_empty() {
+                keep(&mut out, &|d| {
+                    is_tag_kind(self.decls.get(d).kind())
+                        || !self.designated_type(d).is_some_and(|t| tags.contains(&t))
+                            && !is_invalid_alias_template(self, d)
+                });
+            }
         }
         if kind == LookupKind::Ordinary
             && out.decls.iter().any(|&d| !is_tag_kind(self.decls.get(d).kind()))
@@ -918,27 +952,28 @@ impl Ast {
             },
             |n, via| {
                 on_arrive(n, via);
-                let here: Vec<DeclId> = edges.local_ordinary(n, name).collect();
+                let mut here: Vec<DeclId> = edges.local_ordinary(n, name).collect();
                 let mut vis_in_n = |raw: DeclId| {
                     visible(raw).or_else(|| {
                         self.is_exported_unscoped_enumerator_in_edges(edges, n, raw, visible)
                             .then_some(raw)
                     })
                 };
-                if self
-                    .filter_lookup_origins(
-                        here.iter().copied(),
-                        kind,
-                        accept,
-                        &mut vis_in_n,
-                        origins.as_deref_mut(),
-                    )
-                    .is_empty()
-                {
+                let own = self.filter_lookup_origins(
+                    here.iter().copied(),
+                    kind,
+                    accept,
+                    &mut vis_in_n,
+                    origins.as_deref_mut(),
+                );
+                if own.is_empty() {
                     return false;
                 }
                 for &decl in &here {
                     on_udir_hit(decl, n, via);
+                }
+                if kind == LookupKind::Elaborated {
+                    here = own.found;
                 }
                 for decl in here {
                     if self.decls.hidden_shadow(decl).is_none()
@@ -950,7 +985,7 @@ impl Ast {
                 true
             },
         );
-        let found = self.filter_lookup(v, kind, accept, &mut Some);
+        let found = self.filter_lookup(v, kind.of_nominated(), accept, &mut Some);
         if let Some(origins) = origins {
             origins.retain(|&raw| {
                 let key = self.first(self.strip_shadow(raw));

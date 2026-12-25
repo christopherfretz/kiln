@@ -6409,6 +6409,7 @@ impl Sema<'_, '_> {
                 // An alias template is not a type (clang
                 // `ActOnAliasDeclaration`).
                 self.diag_typedef_different_kind(tag, name, alias_using, d.name_loc());
+                invalid = true;
             } else {
                 invalid = !self.check_typedef_of_tag(tag, underlying, d.name_loc());
             }
@@ -12964,7 +12965,7 @@ impl Sema<'_, '_> {
         }
         match use_ {
             TagUse::Reference if !opaque_enum => {
-                let o = self.lookup_name(n, LookupKind::Nested).decls;
+                let o = self.lookup_name(n, LookupKind::Elaborated).decls;
                 self.diagnose_tag_reference_non_tag(keyword, n, &o, nloc)
             }
             TagUse::Reference => false,
@@ -13811,7 +13812,7 @@ impl Sema<'_, '_> {
         let prev = selected.map(|(d, _, _)| d);
         // The class-key cannot name a typedef or template in the same
         // search. Recovery keeps a tag that was also found.
-        let types = self.lookup_friend_class_name(ns, n, LookupKind::Type);
+        let types = self.lookup_friend_class_name(ns, n, LookupKind::Elaborated);
         let ty = self.friend_tag_candidates(ns, n, &types).next_back().map(|(d, _, _)| d);
         let non_tag = !ambiguous && self.diagnose_friend_tag_non_tag(keyword, n, prev, ty, nloc);
         if let Some((p, raw, rule)) = selected {

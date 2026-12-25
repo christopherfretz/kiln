@@ -2897,18 +2897,21 @@ argument deduction not allowed in function prototype"); the ids
     ([basic.lookup.elab]/1): a typedef-name, class template or alias
     template that `LookupKind::Elaborated` finds instead of the tag or
     beside it makes the reference ill-formed ([dcl.type.elab]/2). A
-    typedef-name for the tag of its own name and scope
-    (`typedef struct S S;`) is looked through. The texts are clang's:
+    typedef-name found beside the very type it designates is ignored
+    (`typedef struct S S;`; `using ::tm; typedef struct ::tm tm;` of one
+    nominated namespace), and so is an alias template diagnosed as
+    redefining the tag. The texts are clang's:
     "typedef 'S' cannot be referenced with the 'struct' specifier" when
     the lookup finds no tag; "a type named 'S' is hidden by a
     declaration in a different namespace" when a qualified name finds a
-    tag of one nominated namespace and a non-tag of another one;
+    tag of one nominated namespace and a non-tag of another one, also a
+    typedef-name for that tag;
     "reference to 'S' is ambiguous" for the other pairs. The reference
     recovers with the tag. A tag of a dependent qualifier
     (`struct T::S`) is checked at the instantiation, a substitution
     failure in the immediate context. `friend struct S;` keeps its own
     check (`diagnose_friend_tag_non_tag`). Tests:
-    `dcl.type.elab/tag-beside-type-name{,-ok,-friend,-hides-two,-inline,-inline-directive,-moved,-moved-run}.cpp`,
+    `dcl.type.elab/tag-beside-type-name{,-ok,-friend,-hides-two,-inline,-inline-directive,-moved,-moved-run,-one-type,-one-type-bad,-redefinition}.cpp`,
     `.c` (WP-6279).
   - `struct N::X;` (or an opaque `enum N::E : int;`) outside an
     explicit specialization or instantiation is "forward declaration

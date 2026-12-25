@@ -379,7 +379,8 @@ impl Sema<'_, '_> {
         qualifier: Option<DeclId>,
         tag: DeclId,
     ) -> bool {
-        // C17 6.2.3p1: a typedef name never hides a tag in C.
+        // C17 6.2.3p1: a typedef name never hides a tag in C. The lookup
+        // below finds tags only there; this return saves it.
         if self.is_c() {
             return false;
         }
@@ -388,6 +389,7 @@ impl Sema<'_, '_> {
             return true;
         }
         let first = self.ast.first(tag);
+        // The tag itself, or a tag diagnosed as redefining a typedef-name.
         if found.decls.iter().any(|&d| self.ast.first(d) == first) {
             return false;
         }
@@ -425,10 +427,7 @@ impl Sema<'_, '_> {
             return;
         }
         let found = self.lookup_elaborated(name, qualifier).decls;
-        if !found.iter().any(|&d| is_tag_kind(self.kind_of(d)))
-            && !found.iter().any(|&d| self.ast.typedef_names_own_tag(d))
-            && self.diagnose_tag_reference_non_tag(keyword, name, &found, loc)
-        {
+        if self.diagnose_tag_reference_non_tag(keyword, name, &found, loc) {
             return;
         }
         let mut tags = tags.to_vec();
@@ -443,8 +442,7 @@ impl Sema<'_, '_> {
     /// using-directives of a qualifying namespace, a tag of one namespace
     /// beside another name of a second one is clang's `err_hidden_tag`, also
     /// when a typedef-name designates that tag; otherwise two names for one
-    /// type are no ambiguity ([basic.lookup.general]/4). True when
-    /// diagnosed.
+    /// type are no ambiguity ([basic.lookup.general]/4). True when diagnosed.
     fn diagnose_ambiguous_tag(
         &mut self,
         name: Symbol,
@@ -456,18 +454,22 @@ impl Sema<'_, '_> {
         if self.diagnose_member_ambiguity(&found, dname, loc) {
             return true;
         }
-        let nominated = qualifier.is_some_and(|q| {
-            matches!(self.kind_of(q), DeclKind::Namespace | DeclKind::TranslationUnit)
-                && self.lookup_in(q, name, LookupKind::Elaborated).is_empty()
-        });
         let is_tag = |d: DeclId| is_tag_kind(self.kind_of(d));
-        // clang lists the declarations latest-nominated first.
-        let decls: Vec<DeclId> = if nominated {
-            found.decls.iter().rev().copied().collect()
-        } else {
-            found.decls.clone()
-        };
-        if nominated && decls.iter().any(|&d| is_tag(d)) && decls.iter().any(|&d| !is_tag(d)) {
+        // clang lists the declarations latest-nominated first, and resolves
+        // each nominated namespace alone: one with a tag and a typedef-name
+        // for it gives the tag.
+        let nominated = qualifier.map_or(Vec::new(), |q| self.nominated_results(q, dname));
+        let mut decls: Vec<DeclId> = Vec::new();
+        for &d in nominated.iter().rev().flatten() {
+            if found.decls.contains(&d) && !decls.contains(&d) {
+                decls.push(d);
+            }
+        }
+        if nominated.is_empty() {
+            decls.clone_from(&found.decls);
+        }
+        let of_tag = |own: &[DeclId]| matches!(own, &[d] if is_tag(d));
+        if nominated.iter().any(|own| of_tag(own)) && nominated.iter().any(|own| !of_tag(own)) {
             let mut msg = self.diag(DiagId::sema_hidden_tag, loc).arg(sym_str(self, name));
             for (tags, note) in
                 [(true, DiagId::note_hidden_tag), (false, DiagId::note_hiding_object)]
@@ -484,6 +486,17 @@ impl Sema<'_, '_> {
         }
         self.diagnose_ambiguous_reference(dname, &decls, qualifier.is_none(), loc);
         true
+    }
+
+    /// What `struct q::name` finds in each namespace that `q` nominates, in
+    /// the order of the lookup. Empty when `q` itself declares the name.
+    fn nominated_results(&self, q: DeclId, name: DeclName) -> Vec<Vec<DeclId>> {
+        self.lmarks.suspend(true);
+        let hits = self.lookup_qualified_walk(q, name, LookupKind::Elaborated, true).1.udirs;
+        self.lmarks.suspend(false);
+        hits.chunk_by(|a, b| a.nominated == b.nominated)
+            .map(|own| self.filter(own.iter().map(|h| h.decl), LookupKind::Elaborated).decls)
+            .collect()
     }
 
     /// `friend class-key name;` whose ordinary lookup finds a typedef,

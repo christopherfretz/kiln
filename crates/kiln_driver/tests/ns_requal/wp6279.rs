@@ -5,7 +5,7 @@
 
 use std::process::Command;
 
-use kiln_driver::respell_admissible_written;
+use kiln_driver::{KeptLookupCandidate, KeptQualifiedRefWitness, respell_admissible_written};
 
 use super::*;
 
@@ -75,6 +75,18 @@ const LOUD: &[Case] = &[
         text: "namespace b { typedef int S; }\nusing namespace a; using namespace b;\n@ *p;\n",
         targets: &["", "::"],
     },
+    // A typedef of the class in another nominated namespace.
+    Case {
+        text: "namespace b { typedef a::S S; }\n\
+               namespace c { using namespace a; using namespace b; }\n@ *p;\n",
+        targets: &["c", "::c"],
+    },
+    Case { text: "namespace { typedef a::S S; }\nusing namespace a;\n@ *p;\n", targets: &["::"] },
+    // A typedef of another class beside the class.
+    Case {
+        text: "using namespace a;\ntypedef struct { int q; } S;\n@ *p;\n",
+        targets: &["", "::"],
+    },
     // The nearer typedef hides two tags, which alone would be ambiguous.
     Case {
         text: "namespace b { struct S {}; }\nusing namespace a; using namespace b;\n\
@@ -114,6 +126,37 @@ const VALID: &[Case] = &[
         targets: &[""],
     },
     Case { text: "using namespace a;\n@ *p;\n", targets: &["", "::"] },
+];
+
+/// A typedef-name found beside the very type it designates. Clang and kiln
+/// accept; GCC refuses some of the typedef-names of another scope.
+const ONE_TYPE: &[Case] = &[
+    Case {
+        text: "inline namespace i { using S = a::S; }\nusing namespace a;\nextern @ *p;\n",
+        targets: &[""],
+    },
+    Case {
+        text: "namespace { typedef a::S S; }\nusing namespace a;\nextern @ *p;\n",
+        targets: &[""],
+    },
+    Case {
+        text: "namespace n { using namespace a; typedef a::S S; }\n\
+               using namespace n;\nextern @ *p;\n",
+        targets: &[""],
+    },
+    Case { text: "typedef a::S S;\nusing namespace a;\nextern @ *p;\n", targets: &[""] },
+    // One nominated namespace has both names, or a second one has them too.
+    Case {
+        text: "namespace a { inline namespace i { typedef a::S S; } }\n\
+               namespace c { using namespace a; }\nextern @ *p;\n",
+        targets: &["c", "::c"],
+    },
+    Case {
+        text: "namespace a { inline namespace i { using S = a::S; } }\n\
+               namespace d { using namespace a; }\n\
+               namespace c { using namespace a; using namespace d; }\nextern @ *p;\n",
+        targets: &["c", "::c", "d"],
+    },
 ];
 
 /// The levels of kiln and the clang version of each.
@@ -206,6 +249,11 @@ fn wp6279_a_non_type_name_or_the_tags_own_typedef_refuses_nothing() {
     check(VALID, true);
 }
 
+#[test]
+fn wp6279_a_typedef_beside_its_own_type_refuses_nothing() {
+    check(ONE_TYPE, true);
+}
+
 /// A plain move of namespace `legacy` to `acme`: `struct legacy::S` finds the
 /// class through a using-directive, `struct acme::S` also the typedef of
 /// another nominated namespace.
@@ -234,6 +282,88 @@ fn wp6279_a_namespace_move_beside_a_nominated_typedef_is_refused() {
                 }
             }
         }
+    }
+}
+
+/// The same move, where `acme` nominates one namespace with the class and a
+/// typedef of it, or two namespaces with one of them each.
+#[test]
+fn wp6279_a_namespace_move_counts_one_result_per_nominated_namespace() {
+    for (tag, definition) in TAGS {
+        for (other, valid) in [
+            ("namespace v { inline namespace i { typedef v::S S; } }\nnamespace w {}", true),
+            ("namespace w { typedef v::S S; }", false),
+        ] {
+            let src = format!(
+                "namespace v {{ {definition} }}\n{other}\n\
+                 namespace legacy {{ using namespace v; }}\n\
+                 namespace acme {{ using namespace v; using namespace w; }}\n\
+                 int main() {{ {tag} legacy::S *p = nullptr; return !p; }}\n"
+            );
+            parse(&src, |fe, _, _| ask_moved(fe, valid, &src));
+            let edited = src.replace("legacy", "acme");
+            let edited = if valid { with_proof(&edited, "::v::S") } else { edited };
+            assert_eq!(compiles(&edited), valid, "{edited}");
+        }
+    }
+}
+
+/// The witness for a kept `struct n::S`: what the edited name finds, a
+/// typedef-name instead of the class or beside it.
+#[test]
+fn wp6279_a_kept_tag_names_the_typedef_in_the_way() {
+    let src = "namespace a { struct S {}; }\nnamespace m { typedef int S; }\n\
+               namespace n { using namespace a; }\nnamespace x {}\n\
+               namespace n { using namespace x; }\nstruct n::S *p;\n";
+    parse(src, |fe, _, _| {
+        let of = |scope: &str| KeptLookupCandidate::Decl(lookup(fe.ast, ns(fe.ast, &[scope]), "S"));
+        let id = row(fe, src.find("n::S *p").unwrap() + 3, RefRole::Type);
+        for (to, witness) in [
+            (
+                "n",
+                KeptQualifiedRefWitness::ReboundTerminal {
+                    namespace: NsRef::Real(ns(fe.ast, &["n"])),
+                    found: vec![of("m")],
+                },
+            ),
+            (
+                "x",
+                KeptQualifiedRefWitness::AmbiguousTerminal { candidates: vec![of("a"), of("m")] },
+            ),
+        ] {
+            let path = [fe.ast.symbols().intern(to)];
+            let rename = [(ns(fe.ast, &["m"]), &path[..])];
+            let cf = NsCounterfactual { rename_ns: &rename, ..NsCounterfactual::NONE };
+            let session = RequalSession::new(fe.ast, fe.sm, fe.pp.record().unwrap(), &cf);
+            let kept = session.check_kept_qualified_refs_in_file(fe.main_file.unwrap());
+            let check = kept.iter().find(|check| check.row == id).expect("the kept name");
+            let refused = check.verdict.as_ref().expect_err("the typedef is in the way");
+            assert_eq!(refused.witness, Some(witness), "m -> {to}");
+        }
+    });
+}
+
+/// The failed `struct T::S` of an instantiation has its row.
+#[test]
+fn wp6279_a_failed_dependent_tag_keeps_its_specialization_row() {
+    let scratch = Scratch::new();
+    let path = scratch.write(
+        "test.cpp",
+        "struct A { struct S {}; };\nstruct H : A { typedef int S; };\n\
+         template <class T> struct Q { struct T::S *n; };\nQ<H> q;\n",
+    );
+    for level in LEVELS {
+        let output = Command::new(env!("CARGO_BIN_EXE_kiln"))
+            .args(["--driver-mode=g++", "-std=c++20", "-fsyntax-only"])
+            .args(["-fkiln-written-refs", "-fkiln-dump-written-refs"])
+            .arg(format!("-fclang-compat={level}"))
+            .arg(&path)
+            .output()
+            .unwrap();
+        let errors = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(errors.matches("error:").count(), 1, "{errors}");
+        let dump = String::from_utf8_lossy(&output.stdout);
+        assert!(dump.contains("'S' -> (unresolved) spec=Q<H>"), "{dump}");
     }
 }
 

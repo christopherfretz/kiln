@@ -2528,9 +2528,12 @@ and read-only tooling queries on a finished `Ast`:
   `is_tag_kind` / `is_type_kind` / `is_invalid_typedef_name` /
   `scope_for_hiding`. `Tag` finds tags only: what a declaration, definition
   or friend redeclares. `Elaborated` is the lookup of a reference
-  `struct S` ([basic.lookup.elab]/1): it finds what `Type` finds, except a
-  typedef-name for a tag of its own name and scope
-  (`Ast::typedef_names_own_tag`) beside a tag, and tags only in C. The
+  `struct S` ([basic.lookup.elab]/1): it finds what `Type` finds, and tags
+  only in C. Beside a tag it ignores a typedef-name for that very type, as
+  clang keeps one result per type, and an alias template diagnosed as
+  redefining the tag. Of the namespaces that a qualifying namespace
+  nominates, each gives its own result first: a class in one and a typedef
+  of it in another one refuse `struct Q::S`. The
   requalification queries ask it for the name of an
   elaborated-type-specifier, so a typedef-name or type template beside the
   tag, or in front of it, refuses the spelling (WP-6279). They still ask
@@ -8807,10 +8810,12 @@ namespace that declares it, an inline namespace being its own scope
 A class or enumeration in one nominated namespace and a non-type declaration
 of the same name in another are ambiguous, even if their declarations shared
 a namespace before the split ([namespace.udir]). Keeping such an unqualified
-spelling refuses with `QualifierUnstable`. An elaborated-type-specifier still
-uses tag lookup ([dcl.type.elab]), including qualified and block-scope
-elaborated-type-specifiers (`enum ns::E`, `struct ns::S`, `void f() { enum E x; }`)
-preceded by a class-key or `enum` keyword at the same macro position (WP-5192).
+spelling refuses with `QualifierUnstable`. The name of an
+elaborated-type-specifier preceded by its class-key or `enum` keyword at the
+same macro position (`enum ns::E`, `struct ns::S`, `void f() { enum E x; }`,
+WP-5192) has the lookup of [basic.lookup.elab]/1, which ignores non-type names
+only (`LookupKind::Elaborated`, WP-6279): a function or variable refuses
+nothing, a typedef-name or type template beside the tag does.
 
 Under a split projection, `NamespaceLookupAt::tag_at` classifies an
 elaborated-type-specifier whose target tag has ordinary declarations in a

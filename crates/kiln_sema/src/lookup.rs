@@ -399,7 +399,7 @@ impl Sema<'_, '_> {
     }
 
     /// Filters the results of one scope via [`kiln_ast::Ast::filter_lookup`].
-    fn filter(&self, v: impl IntoIterator<Item = DeclId>, kind: LookupKind) -> Found {
+    pub(crate) fn filter(&self, v: impl IntoIterator<Item = DeclId>, kind: LookupKind) -> Found {
         let filtered = self.ast.filter_lookup(v, kind, &mut |d| self.accept(d, kind), &mut |raw| {
             self.module_visible_redecl(raw)
         });
@@ -922,16 +922,13 @@ impl Sema<'_, '_> {
                     .find(|e| e.0 == name && e.2 == Ns::Tag && !hidden(e.1))
                     .map(|e| e.1)
             }),
-            LookupKind::All => {
+            LookupKind::All | LookupKind::Elaborated => {
                 let v: Vec<DeclId> =
                     s.locals.iter().filter(|e| e.0 == name && !hidden(e.1)).map(|e| e.1).collect();
                 let found = self.filter(v, kind);
                 return (!found.is_empty()).then_some(found);
             }
-            LookupKind::Nested
-            | LookupKind::Type
-            | LookupKind::Elaborated
-            | LookupKind::Namespace => s
+            LookupKind::Nested | LookupKind::Type | LookupKind::Namespace => s
                 .locals
                 .iter()
                 .rev()
