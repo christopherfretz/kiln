@@ -1414,8 +1414,9 @@ and the format-attribute and immediate-invocation checks apply
 using-declaration names an entity, so what a later redeclaration adds is
 seen through it from there on: a default argument, an array bound
 ([dcl.array]/8). An alignment is not: `alignof` of a name found through a
-using-declaration reads the declaration that one named
-(`trait_operand_decl` in the Oven, from `DeclRefExtra::found_decl`), as in
+using-declaration reads the declaration that one named, the first
+using-declaration where one names another's (`trait_operand_decl` in the
+Oven, from `DeclRefExtra::found_decl` and `Ast::shadow_named`), as in
 clang. A `UsingShadow` keeps as its
 target the declaration found at the using-declaration (written once,
 spec/ast.md §4.2), and `Found::found` stays that shadow. For a function,
