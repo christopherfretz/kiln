@@ -982,8 +982,10 @@ impl Substituter<'_, '_, '_> {
 
     /// A block-scope using-declaration ([namespace.udecl]; clang
     /// `TemplateDeclInstantiator::VisitUsingDecl`): the qualifier is
-    /// substituted and the declarator is redone in the instantiation's
-    /// block scope, introducing its shadows there.
+    /// substituted and the declarator's shadows are introduced in the
+    /// instantiation's block scope: the pattern's targets when its
+    /// qualifier is not dependent ([temp.nondep]/1), else what a lookup
+    /// finds now.
     fn local_using_decl(
         &mut self,
         d: DeclId,
@@ -1064,14 +1066,25 @@ impl Substituter<'_, '_, '_> {
             loc,
         );
         let ctx = self.nns_context_with_place(nns, qloc, nns_place)?;
-        // A using-declaration whose lookup finds nothing survives in the
-        // pattern only with `using_if_exists` (the qualifier is not
-        // dependent, so the lookup is the definition's). A dependent one
-        // (`UnresolvedUsingValue`) is checked now.
-        let if_exists = self.sema.kind_of(d) == DeclKind::Using
-            && self.sema.lookup_qualified_dn(ctx, dname, crate::lookup::LookupKind::All).is_empty();
         let q = crate::using::Qualifier { ctx, nns, loc: qloc };
-        let r = self.sema.act_on_using_declarator(using_loc, Some(q), dname, loc, if_exists, None);
+        // A `Using` pattern's qualifier is not dependent: the name was
+        // looked up at the definition, and its targets are the
+        // instantiation's too. The one exception is a qualifier that
+        // substitution maps to a class or enumeration of the instantiation
+        // (a local one of the pattern), whose own members are the targets;
+        // nothing is added to such a scope later, so looking them up there
+        // finds the pattern's set. An `UnresolvedUsingValue` is looked up
+        // now.
+        let bound = self.sema.kind_of(d) == DeclKind::Using
+            && (nns == pnns
+                || matches!(
+                    self.sema.kind_of(ctx),
+                    DeclKind::Namespace | DeclKind::TranslationUnit
+                ));
+        if bound {
+            return Ok(Some(self.sema.instantiate_bound_using(using_loc, q, dname, loc, d)));
+        }
+        let r = self.sema.act_on_using_declarator(using_loc, Some(q), dname, loc, false, None);
         r.map(Some).ok_or(SubstFail)
     }
 
