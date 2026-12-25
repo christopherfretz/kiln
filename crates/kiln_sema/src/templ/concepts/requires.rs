@@ -9,7 +9,7 @@ use kiln_ast::decl::ParamData;
 use kiln_ast::expr::{ExprDeps, ValueCategory};
 use kiln_ast::ids::{ArgListId, RawId};
 use kiln_ast::templates::Requirement;
-use kiln_ast::types::{TemplateArg, TypeFlags};
+use kiln_ast::types::{ArgView, TemplateArg, TypeFlags};
 use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_diag::{Diag, DiagId};
 use kiln_oven::{EvalContext, EvalKind};
@@ -490,13 +490,16 @@ impl Substituter<'_, '_, '_> {
         let dep_expr = |s: &Self, x: ExprId| s.sema.ast.exprs.get(x).deps().intersects(deps);
         match r {
             Requirement::Simple(e) => {
-                let x = self.req_expr(body, e, recs)?;
+                let checked = !self.instantiation_dependent(e);
+                let x = self.req_expr(body, e, checked, recs)?;
                 *dependent |= dep_expr(self, x);
                 Some(Requirement::Simple(x))
             }
             Requirement::Type(t, loc) => self.type_requirement(body, t, loc, recs, dependent),
             Requirement::Compound { expr, noexcept, constraint } => {
-                let x = self.req_expr(body, expr, recs)?;
+                let checked = !self.instantiation_dependent(expr)
+                    && constraint.is_none_or(|c| !self.written_args_dependent(c));
+                let x = self.req_expr(body, expr, checked, recs)?;
                 if dep_expr(self, x) {
                     *dependent = true;
                     let c = match constraint {
@@ -596,9 +599,37 @@ impl Substituter<'_, '_, '_> {
         }
     }
 
+    /// Whether pattern `e` depends on a template parameter in any way.
+    fn instantiation_dependent(&self, e: ExprId) -> bool {
+        let deps = ExprDeps::TYPE_VALUE_INST.with(ExprDeps::UNEXPANDED_PACK);
+        self.sema.ast.exprs.get(e).deps().intersects(deps)
+    }
+
+    /// Whether an argument written in type-constraint `c` depends on a
+    /// template parameter. Its first argument, the invented parameter of
+    /// [`crate::Sema::act_on_return_type_requirement`], is not written.
+    fn written_args_dependent(&self, c: ExprId) -> bool {
+        let types = &self.sema.ast.types;
+        let Some(l) = ArgListId::from_raw(self.sema.ast.exprs.get(c).b()) else { return false };
+        types.args(l).iter().skip(1).any(|&a| match a.view() {
+            ArgView::Expr { expr, .. } => self.instantiation_dependent(expr),
+            _ => types
+                .arg_flags(a)
+                .intersects(TypeFlags::DEPENDENT_INSTANTIATION | TypeFlags::UNEXPANDED_PACK),
+        })
+    }
+
     /// Substitutes the expression of a simple or compound requirement;
-    /// `None` (with the "would be invalid" note) when it fails.
-    fn req_expr(&mut self, body: DeclId, e: ExprId, recs: &mut Vec<SatRecord>) -> Option<ExprId> {
+    /// `None` (with the "would be invalid" note) when it fails. `checked`:
+    /// nothing in the requirement depends on a template parameter
+    /// ([`crate::templ::stack::SfinaeState::checked_requirement`]).
+    fn req_expr(
+        &mut self,
+        body: DeclId,
+        e: ExprId,
+        checked: bool,
+        recs: &mut Vec<SatRecord>,
+    ) -> Option<ExprId> {
         let loc = self.sema.begin_loc(e);
         // An expression of overloaded-function type with no target
         // (`&X::operator()` naming a template) is invalid
@@ -607,7 +638,10 @@ impl Substituter<'_, '_, '_> {
         // called (`t.*pmf`, `t.f`, [expr.mptr.oper]/6, [expr.ref]/7.3.2):
         // the requirement is not satisfied, a substitution failure, not
         // the error at the end of a full-expression.
-        let checked = |s: &mut Self| {
+        let formed = |s: &mut Self| {
+            if let Some(st) = s.sema.inst.sfinae.borrow_mut().last_mut() {
+                st.checked_requirement = checked;
+            }
             let x = s.expr(e).ok()?;
             let dependent = s.sema.ast.exprs.get(x).deps().intersects(ExprDeps::TYPE_VALUE_INST);
             if dependent {
@@ -625,7 +659,7 @@ impl Substituter<'_, '_, '_> {
             }
             (!s.sema.check_overload_use(x)).then_some(x)
         };
-        match self.sfinae_as(FrameKind::RequirementInstantiation, body, loc, checked) {
+        match self.sfinae_as(FrameKind::RequirementInstantiation, body, loc, formed) {
             Some((Some(x), Ok(()))) => Some(x),
             Some((_, st)) => {
                 let first = st.err().flatten();

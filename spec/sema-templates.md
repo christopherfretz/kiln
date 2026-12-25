@@ -9864,6 +9864,21 @@ matching can compare that value with a `false` template argument
 ([temp.spec.partial.match]/2, WP-4274). Checking the formed concept-id's
 satisfaction runs after that frame closes.
 
+A simple or compound requirement of which nothing depends on a template
+parameter (neither `E` nor an argument written in the type-constraint) was
+checked where it is written. clang does not substitute it again
+(`TransformExprRequirement`), so only an error makes it unsatisfied here, not
+a warning of the `SFINAEFailure` class: `requires { int{{i}}; }` holds, with
+its warning about the braces at the definition
+(`SfinaeState::checked_requirement`, WP-6441). A requirement that depends on a
+parameter in one part is substituted, and such a warning fails it:
+`requires { g(t, int{{i}}); }` with `T t` and a local `i` does not hold. A part
+that names no local variable and no template parameter is shared with the
+pattern, not formed again: with a global `i` the same requirement holds, where
+clang says it does not. Tests:
+`dcl.init.list/template-requirement-braces-run.cpp`,
+`-global-run.cpp`.
+
 A `requires`-expression outside any template whose requirement is
 ill-formed is a hard error ([expr.prim.req.general]/5, clang).
 

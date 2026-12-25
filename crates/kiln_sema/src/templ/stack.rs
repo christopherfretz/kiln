@@ -1398,6 +1398,11 @@ pub struct SfinaeState {
     pub(crate) pending: Vec<crate::subst_failed::Pending>,
     /// The number of errors printed when it began.
     pub(crate) printed: u32,
+    /// The context substitutes a requirement that depends on no template
+    /// parameter. Its definition checked it, and clang does not substitute
+    /// it again (`TransformExprRequirement`): only an error fails it, not a
+    /// warning of the class clang marks `SFINAEFailure`.
+    pub(crate) checked_requirement: bool,
 }
 
 fn is_explicit_read_owner_frame(kind: FrameKind) -> bool {

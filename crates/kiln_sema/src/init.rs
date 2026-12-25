@@ -1601,7 +1601,7 @@ impl Sema<'_, '_> {
         true
     }
 
-    /// The braced argument `l`, initialized as `e`, with its braces kept in
+    /// The braced argument or member initializer `l`, initialized as `e`, with its braces kept in
     /// a template pattern. A reference bound directly to the list's single
     /// element ([dcl.init.list]/3.9) and a prvalue element that initializes
     /// the parameter itself ([dcl.init.general]/16.6.1) leave the element
@@ -1624,12 +1624,27 @@ impl Sema<'_, '_> {
         self.builder().braced_element(e, l.lbrace, l.rbrace)
     }
 
+    /// Whether a member of type `ty` initialized from `sub` is a reference to
+    /// the list's one element, of class type. Alone in the aggregate's own
+    /// list, that element could be of the aggregate's class: `A x = {{a}};`
+    /// initializes the member of `struct A { const A &r; };`, `{a}` copies
+    /// `a` ([dcl.init.list]/3.2). A pattern keeps the inner braces.
+    fn binds_class_element(&self, ty: QualType, sub: &InitList) -> bool {
+        let [InitItem { value: InitValue::Expr(x), designator }] = sub.items.as_slice() else {
+            return false;
+        };
+        designator.is_empty()
+            && self.ast.types.is_reference(ty)
+            && self.ast.types.as_record(self.ety(*x)).is_some()
+    }
+
     /// The node an analyzed operand `x` keeps the braced-init-list it was
     /// initialized from in ([dcl.init.list]/1), seen through the implicit
     /// nodes semantic analysis added: an `InitListExpr`, the backing array of
     /// a `std::initializer_list` (`CXXStdInitializerListExpr`,
     /// [dcl.init.list]/5), a list-initializing `CXXConstructExpr`, or the
-    /// element of a braced argument ([`Self::keep_argument_braces`]).
+    /// element of a braced argument or of a reference member's list
+    /// ([`Self::keep_argument_braces`]).
     pub(crate) fn list_source(&self, mut x: ExprId) -> Option<ExprId> {
         let ex = &self.ast.exprs;
         loop {
@@ -2942,7 +2957,11 @@ impl Sema<'_, '_> {
                 // unless a `.m{...}` designator located it.
                 let scalar = self.is_scalar(ty);
                 let at = entity.or(scalar.then_some(sub.lbrace));
-                self.init_from_list_at(ty, sub, at)
+                let e = self.init_from_list_at(ty, sub, at);
+                if items.len() == 1 && self.binds_class_element(ty, sub) {
+                    return self.keep_argument_braces(e, sub);
+                }
+                e
             }
             InitValue::Expr(e) => {
                 let e = *e;

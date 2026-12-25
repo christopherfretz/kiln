@@ -30627,7 +30627,10 @@ This section is the promise kiln makes, and where it makes none.
   ([dcl.init.list]/3.9, /3.10): without them `{{x}}` would be `{x}`, and
   `{x}` the expression `x`. The element of a scalar's inner list
   (`const int &r = {{i}};`, `int k{{i}};`), which the scalar's one
-  `InitListExpr` holds, is under such a cast too. No tree outside a template
+  `InitListExpr` holds, is under such a cast too. So is the one element, of
+  class type, of a list that initializes a reference member alone in its
+  aggregate's list: for `struct A { const A &r; };`, `A x = {{a}};` binds `r`
+  to `a` and `A x = {a};` copies `a`. No tree outside a template
   has one; an instantiated tree has one only inside a subtree that it shares
   with the pattern (or copies from it) because nothing in it is substituted.
   The cast is printed by `-fdump-ast`. It is not a written expression:
