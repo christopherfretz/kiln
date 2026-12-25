@@ -6124,27 +6124,17 @@ impl Substituter<'_, '_, '_> {
             let r = self.sema.ast.exprs.end_loc(peeled).unwrap_or(pn.loc());
             return Ok(Some(Initializer::Paren(args, pn.loc(), r)));
         }
-        // `std::initializer_list<E> x = {…}` (WP-106): redone from the list.
-        if pk == ExprKind::InitListExpr
-            && self.sema.ast.types.is_array(self.sema.ety(peeled))
-            && self.sema.ast.types.as_record(self.sema.ety(init)).is_some()
-        {
+        // `= {…}` and `{…}` alike: list-initialization from the written list
+        // ([dcl.init.list]/1), also of a `std::initializer_list` (WP-106) and
+        // of a reference bound to the temporary that the list initialized
+        // (`const long &r = {i};`, `const A &r{i, 2};`, /3.10).
+        if pk == ExprKind::InitListExpr {
             return Ok(Some(Initializer::List(self.init_list(peeled)?)));
         }
-        // A reference bound to a temporary that a list initialized
-        // (`const long &r = {i};`, `const A &r{i, 2};`): the reference is
-        // initialized from the list again ([dcl.init.list]/3.10).
-        if pk == ExprKind::InitListExpr && self.materialized(init) {
-            return Ok(Some(Initializer::List(self.reference_list(peeled)?)));
-        }
-        // A list whose elements bind temporaries is under its
-        // full-expression (`T a[] = {{1}}` with `T(const int&)`).
         let init = match self.sema.ast.exprs.get(init).kind() {
             ExprKind::ExprWithCleanups
-                if matches!(
-                    self.sema.ast.exprs.get(self.sema.ast.exprs.operand(init)).kind(),
-                    ExprKind::InitListExpr | ExprKind::ParenListExpr
-                ) =>
+                if self.sema.ast.exprs.get(self.sema.ast.exprs.operand(init)).kind()
+                    == ExprKind::ParenListExpr =>
             {
                 self.sema.ast.exprs.operand(init)
             }
@@ -6161,8 +6151,6 @@ impl Substituter<'_, '_, '_> {
                 let r = self.sema.ast.exprs.end_loc(init).unwrap_or(n.loc());
                 Initializer::Paren(args, n.loc(), r)
             }
-            // `= {…}` and `{…}` alike: list-initialization ([dcl.init.list]/1).
-            ExprKind::InitListExpr => Initializer::List(self.init_list(init)?),
             // `T x(args...)`: the one written argument is an expansion.
             ExprKind::PackExpansionExpr => {
                 let args = self.expand_exprs(&[init])?;
@@ -6194,50 +6182,6 @@ impl Substituter<'_, '_, '_> {
                 }
             }
         }))
-    }
-
-    /// Whether initializer `init` is a materialized temporary, under its
-    /// full-expression or not.
-    fn materialized(&self, mut init: ExprId) -> bool {
-        let ex = &self.sema.ast.exprs;
-        if ex.get(init).kind() == ExprKind::ExprWithCleanups {
-            init = ex.operand(init);
-        }
-        ex.get(init).kind() == ExprKind::MaterializeTemporaryExpr
-    }
-
-    /// The written list of a reference whose pattern has a temporary made
-    /// from the list `peeled`. `const int &r = {{i}};` gets the braces back
-    /// that its `InitListExpr` does not keep ([`Self::binds_element`]).
-    fn reference_list(&mut self, peeled: ExprId) -> SubstResult<InitList> {
-        let l = self.init_list(peeled)?;
-        if !self.binds_element(peeled) {
-            return Ok(l);
-        }
-        let (lbrace, rbrace) = (l.lbrace, l.rbrace);
-        let value = InitValue::List(l);
-        Ok(InitList { items: vec![InitItem { designator: Vec::new(), value }], lbrace, rbrace })
-    }
-
-    /// Whether a reference initialized from `{x}`, `x` the element of the
-    /// scalar's list `list`, binds to `x` itself ([dcl.init.list]/3.9). A
-    /// pattern whose reference has a temporary made from such a list was
-    /// written with more braces (`const int &r = {{i}};`), which a scalar's
-    /// `InitListExpr` does not keep.
-    fn binds_element(&self, list: ExprId) -> bool {
-        let ex = &self.sema.ast.exprs;
-        let &[x] = self.sema.ast.lists.get(ex.init_list_inits(list)) else { return false };
-        let mut x = ExprId::new(x);
-        while ex.get(x).kind() == ExprKind::ImplicitCastExpr
-            && matches!(ex.cast_kind(x), CastKind::LValueToRValue | CastKind::NoOp)
-        {
-            x = ex.operand(x);
-        }
-        let ty = ex.get(list).ty();
-        self.sema.is_scalar(ty)
-            && self.sema.ast.types.same_unqualified(ty, ex.get(x).ty())
-            && ex.get(x).value_category().is_glvalue()
-            && crate::conv::source_bit_field(self.sema, x).is_none()
     }
 
     /// `src`, or `peeled` (its written operand) when `src` is a temporary

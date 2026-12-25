@@ -82,6 +82,11 @@ fn parse() -> Parsed {
 }
 
 fn parse_src(src: &str) -> Parsed {
+    parse_with_errors(src, 0)
+}
+
+/// Parses `src`, which has `errors` errors.
+fn parse_with_errors(src: &str, errors: u32) -> Parsed {
     let sm = SourceManager::new();
     let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
     let interner = Arc::new(Interner::new());
@@ -89,7 +94,7 @@ fn parse_src(src: &str) -> Parsed {
     let opts = ParseOptions::default();
     let target = Target::for_arch(Arch::X86_64);
     let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
-    assert_eq!(engine.error_count(), 0, "the source has errors");
+    assert_eq!(engine.error_count(), errors, "the errors of the source");
     drop(engine);
     Parsed { sm, interner, tu }
 }
@@ -4478,4 +4483,103 @@ fn instantiated_sizeof_and_pack_index_keep_pattern_written_extents() {
             assert!(ok, "{name}: {k} `{x}`");
         }
     }
+}
+
+/// Statements with braced elements that the tree of a template pattern keeps
+/// under the no-op cast of `AstBuilder::braced_element` (WP-6441).
+const KEPT_BRACES: &str = r"
+struct C { int v; C(int); C(const C &); ~C(); };
+struct O { O &operator=(const C &); int operator[](const C &) const; };
+int rd(const C &); int value(C); extern C g;
+void plain(C lv, O o, int i) {
+  rd({lv}); rd({C(1)}); rd({g}); value({C(i)}); o = {lv}; o[{lv}]; const C &r = {g}; const int &s = {{i}}; int k{{{i}}};
+}
+template <class T> void pattern(C lv, O o, int i) {
+  rd({lv}); rd({C(1)}); rd({g}); value({C(i)}); o = {lv}; o[{lv}]; const C &r = {g}; const int &s = {{i}}; int k{{{i}}};
+}
+template <class T> void nested(C lv) { auto l = [](auto x) { C y(T(1)); return rd({y}); }; l(1); }
+template void pattern<int>(C, O, int);
+template void nested<int>(C);
+";
+
+/// WP-6441, spec/ast.md §21.2: the cast that keeps the braces is in a
+/// template's pattern, not outside templates, and in an instantiation only in
+/// a subtree shared with the pattern. The written walk leaves it out, so a
+/// template's rows are those of the same code outside one, and each cast runs
+/// from its `{` to its `}`, also when an instantiation rebuilt an inner
+/// pattern (the generic lambda).
+#[test]
+fn kept_braces_are_not_a_written_expression() {
+    let p = parse_src(KEPT_BRACES);
+    let ast = &p.tu.ast;
+    let line_of = |l| p.sm.line_col(l).expect("location").line as usize;
+    let text = |l: kiln_source::Loc| {
+        let x = p.sm.line_col(l).expect("location");
+        KEPT_BRACES.lines().nth(x.line as usize - 1).unwrap().as_bytes()[x.col as usize - 1]
+    };
+    let rows = |line: usize| {
+        let x =
+            ExprExtents::new(ast, &p.sm, &p.interner, LexOptions::new(ParseOptions::default().std));
+        let mut v = Vec::new();
+        for e in written_exprs(ast) {
+            assert!(!ast.exprs.is_braced_element(e), "the kept braces are a written expression");
+            if line_of(ast.begin_loc(e)) != line {
+                continue;
+            }
+            let of = |(f, b, end): (_, u32, u32)| p.sm.text(f)[b as usize..end as usize].to_owned();
+            let own = kiln_lex::token_range(
+                &p.sm,
+                &p.interner,
+                ast.begin_loc(e),
+                ast.end_loc(e),
+                LexOptions::new(ParseOptions::default().std),
+            );
+            let kind = format!("{:?}", ast.exprs.get(e).kind());
+            v.push((kind, x.written_range(e).map(of), own.map(of)));
+        }
+        v
+    };
+    assert!(rows(6).len() > 40);
+    assert_eq!(rows(6), rows(9), "the template's rows are those of the plain function");
+
+    let kept = |name: &str, spec: bool| {
+        let mut out = Vec::new();
+        for d in ast.decls.ids() {
+            let named = ast.decls.get(d).name().as_ident() == p.interner.get(name);
+            let Some(body) = ast.decls.function(d).and_then(|f| f.body).filter(|_| named) else {
+                continue;
+            };
+            if ast.spec_info(d).is_some() == spec {
+                out.extend(
+                    body_exprs(ast, body).into_iter().filter(|&e| ast.exprs.is_braced_element(e)),
+                );
+            }
+        }
+        for &e in &out {
+            let end = ast.exprs.end_loc(e).expect("the closing brace");
+            assert_eq!((text(ast.exprs.get(e).loc()), text(end)), (b'{', b'}'), "{name}");
+        }
+        out.len()
+    };
+    assert_eq!(kept("plain", false), 0, "outside a template");
+    assert_eq!(kept("pattern", false), 9, "the pattern");
+    assert_eq!(kept("pattern", true), 2, "the arguments `C(1)` and `g` are shared");
+    assert_eq!(kept("nested", false), 1, "the generic lambda");
+    assert_eq!(kept("nested", true), 1, "the rebuilt pattern of the generic lambda");
+}
+
+/// A refused braced argument in a template pattern is an error expression as
+/// outside a template, not a kept element (WP-6441).
+#[test]
+fn refused_braced_argument_keeps_no_braces() {
+    let p = parse_with_errors(
+        r"
+struct C { C(int); }; int rd(const C &); struct K { K(C); };
+template <class T> void f(int *p) { rd({p}); K k({p}); }
+",
+        2,
+    );
+    let ex = &p.tu.ast.exprs;
+    let kept = (1..=ex.len() as u32).map(kiln_ast::ExprId::new);
+    assert_eq!(kept.filter(|&e| ex.is_braced_element(e)).count(), 0);
 }
