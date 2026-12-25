@@ -1808,3 +1808,77 @@ namespace legacy {
         });
     }
 }
+
+/// `[temp.over.link]/6`: a name in a class template's head is respelled in
+/// every member definition that repeats the head, so the planned spelling is
+/// checked at each of them, whichever of them is asked.
+#[test]
+fn class_head_copies_are_respelled_together() {
+    let program = |root: &str, class: &str, copy: &str, between: &str| {
+        format!(
+            "\
+namespace {root} {{ template <class T> constexpr bool h() {{ return true; }} }}
+namespace legacy {{
+template <class T> requires (&{class}h<T> != nullptr)
+struct G {{ int m(); }};
+}}
+{between}namespace legacy {{
+template <class T> requires (&{copy}h<T> != nullptr)
+int G<T>::m() {{ return 4; }}
+}}
+int main() {{ return legacy::G<int>{{}}.m(); }}
+"
+        )
+    };
+    let plain = program("legacy", "", "", "");
+    // `acme` is a macro at the member's definition, and not at the class.
+    let with_macro = program("legacy", "", "", "#define acme legacy\n");
+    for compat in [19u8, 22] {
+        for (src, macro_at_copy) in [(&plain, false), (&with_macro, true)] {
+            parse_dep(compat, "-std=c++20", src, |fe| {
+                let openings = openings_named(fe, "legacy");
+                let acme = fe.ast.symbols().intern("acme");
+                let session = RequalSession::with_retained_openings(
+                    fe.ast,
+                    fe.sm,
+                    fe.pp.record().unwrap(),
+                    &[openings[0]],
+                    acme,
+                    &[],
+                )
+                .unwrap();
+                for after in ["struct G", "int G<T>::m()"] {
+                    let head = src[..src.find(after).unwrap()].rfind("template").unwrap();
+                    let site = dep_ref_at(
+                        fe,
+                        src,
+                        &src[head..],
+                        "template <class T> requires (&",
+                        RefRole::Expr,
+                    );
+                    let answer = dependent_site_respell_admissible(
+                        &session,
+                        site,
+                        DependentRespellSpelling::rooted(&[acme]),
+                        TemplateIdObserver::CXX20,
+                    );
+                    if macro_at_copy {
+                        assert_eq!(
+                            answer,
+                            Err(R::InvalidSpelling(RequalReason::QualifierIsMacro(acme))),
+                            "compat={compat} {after}"
+                        );
+                    } else {
+                        let cert =
+                            answer.unwrap_or_else(|e| panic!("compat={compat} {after}: {e:?}"));
+                        assert_eq!(cert.qualified.len(), 1);
+                    }
+                }
+            });
+        }
+        let edited = program("acme", "::acme::", "::acme::", "");
+        assert_clang_and_kiln_match(compat, "-std=c++20", "class_head_copies", &plain, &edited);
+        let one_copy = program("acme", "::acme::", "", "");
+        clang_must_reject(compat, "-std=c++20", "class_head_one_copy", &one_copy);
+    }
+}

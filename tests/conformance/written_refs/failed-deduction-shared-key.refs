@@ -21,11 +21,11 @@ spec-miss  55:175 spec=attr@55:16 frame=discarded-no-key
 16:96-16:98  operator  '->' -> (dependent) in=(lambda)::operator()@16:38 search=operator->:per-instantiation(member)
 16:144-16:145  expr  't' -> t@16:23 in=lost@16:16
 16:143-16:144  operator  '(' -> (dependent) close=16:145 in=lost@16:16 search=operator():per-instantiation(member,conversions)
-20:15-20:19  expr  'lost' -> lost@19:15 in=static_assert@20:1 how=both adl-ns=:: adl-cls=S@11:8 adl-bring=::<-S@11:8 routes=ord(::->lost@19:15),adl-ns(::->lost@19:15)
+20:15-20:19  expr  'lost' -> lost@19:15 in=static_assert@20:1 how=both adl-ns=:: adl-cls=S@11:8 adl-bring=::<-S@11:8 routes=ord(::->lost@19:15),adl-ns(::->lost@19:15) cand=ord(lost@16:16,lost@19:15)+adl(lost@16:16,lost@19:15)
 20:20-20:21  type  'S' -> S@11:8 in=static_assert@20:1 routes=ord(::->S@11:8)
-21:15-21:19  expr  'lost' -> lost@19:15 in=static_assert@21:1 how=both adl-ns=:: adl-cls=S@11:8 adl-bring=::<-S@11:8 routes=ord(::->lost@19:15),adl-ns(::->lost@19:15)
+21:15-21:19  expr  'lost' -> lost@19:15 in=static_assert@21:1 how=both adl-ns=:: adl-cls=S@11:8 adl-bring=::<-S@11:8 routes=ord(::->lost@19:15),adl-ns(::->lost@19:15) cand=ord(lost@16:16,lost@19:15)+adl(lost@16:16,lost@19:15)
 21:20-21:21  type  'S' -> S@11:8 in=static_assert@21:1 routes=ord(::->S@11:8)
-22:15-22:19  expr  'lost' -> lost@19:15 in=static_assert@22:1 how=both adl-ns=:: adl-cls=Q@12:8 adl-bring=::<-Q@12:8 routes=ord(::->lost@19:15),adl-ns(::->lost@19:15)
+22:15-22:19  expr  'lost' -> lost@19:15 in=static_assert@22:1 how=both adl-ns=:: adl-cls=Q@12:8 adl-bring=::<-Q@12:8 routes=ord(::->lost@19:15),adl-ns(::->lost@19:15) cand=ord(lost@16:16,lost@19:15)+adl(lost@16:16,lost@19:15)
 22:20-22:21  type  'Q' -> Q@12:8 in=static_assert@22:1 routes=ord(::->Q@12:8)
 26:21-26:22  type  'T' -> T@25:17 in=t@26:24
 26:63-26:64  expr  'p' -> p@26:48 in=(lambda)::operator()@26:39
@@ -39,11 +39,11 @@ spec-miss  55:175 spec=attr@55:16 frame=discarded-no-key
 27:86-27:87  expr  't' -> t@26:24 in=memb@26:16
 27:85-27:86  operator  '(' -> (dependent) close=27:87 in=memb@26:16 search=operator():per-instantiation(member,conversions)
 26:77-26:78  operator  ',' -> (dependent) in=memb@26:16 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
-31:15-31:19  expr  'memb' -> memb@30:15 in=static_assert@31:1 how=both adl-ns=:: adl-cls=S@11:8 adl-bring=::<-S@11:8 routes=ord(::->memb@30:15),adl-ns(::->memb@30:15)
+31:15-31:19  expr  'memb' -> memb@30:15 in=static_assert@31:1 how=both adl-ns=:: adl-cls=S@11:8 adl-bring=::<-S@11:8 routes=ord(::->memb@30:15),adl-ns(::->memb@30:15) cand=ord(memb@26:16,memb@30:15)+adl(memb@26:16,memb@30:15)
 31:21-31:22  type  'S' -> S@11:8 in=static_assert@31:1 routes=ord(::->S@11:8)
-32:15-32:19  expr  'memb' -> memb@30:15 in=static_assert@32:1 how=both adl-ns=:: adl-cls=S@11:8 adl-bring=::<-S@11:8 routes=ord(::->memb@30:15),adl-ns(::->memb@30:15)
+32:15-32:19  expr  'memb' -> memb@30:15 in=static_assert@32:1 how=both adl-ns=:: adl-cls=S@11:8 adl-bring=::<-S@11:8 routes=ord(::->memb@30:15),adl-ns(::->memb@30:15) cand=ord(memb@26:16,memb@30:15)+adl(memb@26:16,memb@30:15)
 32:21-32:22  type  'S' -> S@11:8 in=static_assert@32:1 routes=ord(::->S@11:8)
-33:15-33:19  expr  'memb' -> memb@30:15 in=static_assert@33:1 how=both adl-ns=:: adl-cls=Q@12:8 adl-bring=::<-Q@12:8 routes=ord(::->memb@30:15),adl-ns(::->memb@30:15)
+33:15-33:19  expr  'memb' -> memb@30:15 in=static_assert@33:1 how=both adl-ns=:: adl-cls=Q@12:8 adl-bring=::<-Q@12:8 routes=ord(::->memb@30:15),adl-ns(::->memb@30:15) cand=ord(memb@26:16,memb@30:15)+adl(memb@26:16,memb@30:15)
 33:21-33:22  type  'Q' -> Q@12:8 in=static_assert@33:1 routes=ord(::->Q@12:8)
 37:21-37:22  type  'T' -> T@36:17 in=t@37:24
 37:73-37:74  type  'U' -> U@37:48 in=(anonymous)@37:76
@@ -53,9 +53,9 @@ spec-miss  55:175 spec=attr@55:16 frame=discarded-no-key
 38:64-38:68  member  'nope' -> (unresolved) key=deduce:head<S>(type-parameter-0-0 *) -> decltype(head(type-parameter-0-0 *) -> decltype((enclosing function)::(lambda #1)(function-parameter-0-0:type-parameter-0-0 *)) template<type-parameter-0-0>::(lambda #1)(function-parameter-0-0:type-parameter-0-0 *)) template<type-parameter-0-0>::(lambda #1)::operator()(type-parameter-0-0 *) const -> decltype(function-parameter-1-0:type-parameter-0-0 *->nope) template<type-parameter-0-0, type-parameter-0-1><S, head<S>(type-parameter-0-0 *) -> decltype(head(type-parameter-0-0 *) -> decltype((enclosing function)::(lambda #1)(function-parameter-0-0:type-parameter-0-0 *)) template<type-parameter-0-0>::(lambda #1)(function-parameter-0-0:type-parameter-0-0 *)) template<type-parameter-0-0>::(lambda #1)::operator()(type-parameter-0-0 *) const -> decltype(function-parameter-1-0:type-parameter-0-0 *->nope) template<type-parameter-0-0, type-parameter-0-1>::type-parameter-0-1::(lambda #1)>#signature/e0 naming=S@11:8 failed
 38:84-38:85  expr  't' -> t@37:24 in=head@37:16
 38:83-38:84  operator  '(' -> (dependent) close=38:85 in=head@37:16 search=operator():per-instantiation(member,conversions)
-42:15-42:19  expr  'head' -> head@41:15 in=static_assert@42:1 how=both adl-ns=:: adl-cls=S@11:8 adl-bring=::<-S@11:8 routes=ord(::->head@41:15),adl-ns(::->head@41:15)
+42:15-42:19  expr  'head' -> head@41:15 in=static_assert@42:1 how=both adl-ns=:: adl-cls=S@11:8 adl-bring=::<-S@11:8 routes=ord(::->head@41:15),adl-ns(::->head@41:15) cand=ord(head@37:16,head@41:15)+adl(head@37:16,head@41:15)
 42:21-42:22  type  'S' -> S@11:8 in=static_assert@42:1 routes=ord(::->S@11:8)
-43:15-43:19  expr  'head' -> head@41:15 in=static_assert@43:1 how=both adl-ns=:: adl-cls=S@11:8 adl-bring=::<-S@11:8 routes=ord(::->head@41:15),adl-ns(::->head@41:15)
+43:15-43:19  expr  'head' -> head@41:15 in=static_assert@43:1 how=both adl-ns=:: adl-cls=S@11:8 adl-bring=::<-S@11:8 routes=ord(::->head@41:15),adl-ns(::->head@41:15) cand=ord(head@37:16,head@41:15)+adl(head@37:16,head@41:15)
 43:21-43:22  type  'S' -> S@11:8 in=static_assert@43:1 routes=ord(::->S@11:8)
 47:18-47:19  type  'T' -> T@46:17 in=t@47:21
 47:43-47:44  type  'T' -> T@46:17 in=p@47:46
@@ -84,11 +84,11 @@ spec-miss  55:175 spec=attr@55:16 frame=discarded-no-key
 55:175-55:177  expr  'dv' -> dv<Good *>@10:22 found=dv@10:22 spec=attr<Good>@55:16 adl-ns= routes=ord(::->dv@10:22)
 55:174-55:175  operator  '(' -> (dependent) close=55:184 in=attr@55:16 search=operator():per-instantiation(member,conversions)
 55:174-55:175  operator  '(' -> (lambda)::operator()<Good>@55:45 found=(lambda)::operator()@55:45 spec=attr<Good>@55:16 how=member routes=none search=operator():member+conversions
-59:19-59:23  expr  'attr' -> attr@58:15 in=attr1@59:11 how=both adl-ns=:: adl-cls=S@11:8 adl-bring=::<-S@11:8 routes=ord(::->attr@58:15),adl-ns(::->attr@58:15)
+59:19-59:23  expr  'attr' -> attr@58:15 in=attr1@59:11 how=both adl-ns=:: adl-cls=S@11:8 adl-bring=::<-S@11:8 routes=ord(::->attr@58:15),adl-ns(::->attr@58:15) cand=ord(attr@55:16,attr@58:15)+adl(attr@55:16,attr@58:15)
 59:25-59:26  type  'S' -> S@11:8 in=attr1@59:11 routes=ord(::->S@11:8)
-59:47-59:51  expr  'attr' -> attr<Good>@55:16 found=attr@55:16 in=attr2@59:39 how=both adl-ns=:: adl-cls=Good@53:8 adl-bring=::<-Good@53:8 routes=ord(::->attr@55:16),adl-ns(::->attr@55:16)
+59:47-59:51  expr  'attr' -> attr<Good>@55:16 found=attr@55:16 in=attr2@59:39 how=both adl-ns=:: adl-cls=Good@53:8 adl-bring=::<-Good@53:8 routes=ord(::->attr@55:16),adl-ns(::->attr@55:16) cand=ord(attr@55:16,attr@58:15)+adl(attr@55:16,attr@58:15)
 59:53-59:57  type  'Good' -> Good@53:8 in=attr2@59:39 routes=ord(::->Good@53:8)
-59:78-59:82  expr  'attr' -> attr@58:15 in=attr3@59:70 how=both adl-ns=:: adl-cls=S@11:8 adl-bring=::<-S@11:8 routes=ord(::->attr@58:15),adl-ns(::->attr@58:15)
+59:78-59:82  expr  'attr' -> attr@58:15 in=attr3@59:70 how=both adl-ns=:: adl-cls=S@11:8 adl-bring=::<-S@11:8 routes=ord(::->attr@58:15),adl-ns(::->attr@58:15) cand=ord(attr@55:16,attr@58:15)+adl(attr@55:16,attr@58:15)
 59:84-59:85  type  'S' -> S@11:8 in=attr3@59:70 routes=ord(::->S@11:8)
 keys  key=deduce:attr<S>(type-parameter-0-0 *) -> decltype((void)(attr(type-parameter-0-0 *) -> decltype((void)((enclosing function)::(lambda #1)(dv<type-parameter-0-0 *>())) , 0) template<type-parameter-0-0>::(lambda #1)(dv<type-parameter-0-0 *>())) , 0) template<type-parameter-0-0>::(lambda #1)::operator()(type-parameter-0-0 *, int) const -> auto template<type-parameter-0-0>::function-parameter-1-1::(lambda #1)::operator()(type-parameter-1-0 *) const -> decltype(function-parameter-2-0:type-parameter-1-0 *->size) template<type-parameter-1-0><S>#signature/e0 rows=1 unaccounted=0 failed cert=1
 keys  key=deduce:attr<S>(type-parameter-0-0 *) -> decltype((void)(attr(type-parameter-0-0 *) -> decltype((void)((enclosing function)::(lambda #1)(dv<type-parameter-0-0 *>())) , 0) template<type-parameter-0-0>::(lambda #1)(dv<type-parameter-0-0 *>())) , 0) template<type-parameter-0-0>::(lambda #1)::operator()(type-parameter-0-0 *, int) const -> auto template<type-parameter-0-0>::function-parameter-1-1::(lambda #1)::operator()(type-parameter-1-0 *) const -> decltype(function-parameter-2-0:type-parameter-1-0 *->size) template<type-parameter-1-0><S>#signature/e0 fail=sema_no_member at=55:112

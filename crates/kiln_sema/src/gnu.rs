@@ -107,6 +107,11 @@ impl Sema<'_, '_> {
         // A class glvalue is copied by its copy (or move) constructor
         // into the result object (clang `InitializeStmtExprResult`).
         let to = conv::strip_cv(self, ty);
+        // clang asks no complete type for the result, here an enumeration
+        // in its own list, whose initialization would be refused.
+        if self.is_open_enum_instance(to) {
+            return conv::lvalue_to_rvalue(self, e);
+        }
         let at = self.begin_loc(e);
         let collecting = self.push_attempt_collector();
         let res =
@@ -308,10 +313,11 @@ impl Sema<'_, '_> {
         &mut self,
         loc: Loc,
         ty: QualType,
+        place: Option<crate::performer::Performer>,
         comps: &[OffsetofComponent],
         rparen: Loc,
     ) -> ExprId {
-        self.build_offsetof(loc, ty, comps, rparen, true)
+        self.build_offsetof(loc, ty, place, comps, rparen, true)
     }
 
     /// The offsetof expression again with its operand substituted (clang
@@ -322,16 +328,18 @@ impl Sema<'_, '_> {
         &mut self,
         loc: Loc,
         ty: QualType,
+        place: Option<crate::performer::Performer>,
         comps: &[OffsetofComponent],
         rparen: Loc,
     ) -> ExprId {
-        self.build_offsetof(loc, ty, comps, rparen, false)
+        self.build_offsetof(loc, ty, place, comps, rparen, false)
     }
 
     fn build_offsetof(
         &mut self,
         loc: Loc,
         ty: QualType,
+        place: Option<crate::performer::Performer>,
         comps: &[OffsetofComponent],
         rparen: Loc,
         written: bool,
@@ -369,7 +377,10 @@ impl Sema<'_, '_> {
             written,
             noted: 0,
         };
-        if !self.offsetof_steps(loc, ty, comps, &mut out, &mut invalid) {
+        let ok = self.completing_in(place, loc, |s| {
+            s.offsetof_steps(loc, ty, comps, &mut out, &mut invalid)
+        });
+        if !ok {
             // Every member name after the error names nothing
             // (spec/ast.md §18.2, §18.4; WP-2471).
             let noted = out.noted;

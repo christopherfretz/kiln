@@ -6,7 +6,7 @@
 17:56-17:64  type  'iterator' -> (unresolved) key=deduce:lib::u(type-parameter-0-0 &&, typename lib::id<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><int>#signature/e0 failed
 17:41-17:43  nns  'id' -> lib::id@15:27 in=(anonymous)@17:74 routes=ord(lib@14:11->lib::id@15:27)
 17:67-17:71  type  'type' -> (dependent) q=17:41 in=(anonymous)@17:74 dep-lookup=type-member
-19:22-19:23  expr  'u' -> lib::u@18:5 in=lib::use_u@19:5 adl-ns= routes=ord(lib@14:11->lib::u@18:5)
+19:22-19:23  expr  'u' -> lib::u@18:5 in=lib::use_u@19:5 adl-ns= routes=ord(lib@14:11->lib::u@18:5) cand=ord(lib::u@17:24,lib::u@18:5)+adl()
 21:26-21:27  type  'C' -> C@21:17 in=(anonymous)@21:30
 21:41-21:44  nns  'lib' -> lib@14:11 in=(anonymous)@21:79 routes=ord(::->lib@14:11)
 21:58-21:59  nns  'C' -> C@21:17 in=(anonymous)@21:79
@@ -14,7 +14,7 @@
 21:61-21:69  type  'iterator' -> (unresolved) key=deduce:lib::q(type-parameter-0-0 &&, typename lib::id<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><int>#signature/e0 failed
 21:46-21:48  nns  'id' -> lib::id@15:27 q=21:41 in=(anonymous)@21:79 routes=qual(lib@14:11->lib::id@15:27)
 21:72-21:76  type  'type' -> (dependent) q=21:46 in=(anonymous)@21:79 dep-lookup=type-member
-23:22-23:23  expr  'q' -> lib::q@22:5 in=lib::use_q@23:5 adl-ns= routes=ord(lib@14:11->lib::q@22:5)
+23:22-23:23  expr  'q' -> lib::q@22:5 in=lib::use_q@23:5 adl-ns= routes=ord(lib@14:11->lib::q@22:5) cand=ord(lib::q@21:24,lib::q@22:5)+adl()
 25:26-25:27  type  'C' -> C@25:17 in=(anonymous)@25:30
 25:43-25:46  nns  'lib' -> lib@14:11 q=::25:41 in=(anonymous)@25:81 routes=qual(::->lib@14:11)
 25:60-25:61  nns  'C' -> C@25:17 in=(anonymous)@25:81
@@ -22,7 +22,7 @@
 25:63-25:71  type  'iterator' -> (unresolved) key=deduce:lib::g(type-parameter-0-0 &&, typename lib::id<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><int>#signature/e0 failed
 25:48-25:50  nns  'id' -> lib::id@15:27 q=25:43 in=(anonymous)@25:81 routes=qual(lib@14:11->lib::id@15:27)
 25:74-25:78  type  'type' -> (dependent) q=25:48 in=(anonymous)@25:81 dep-lookup=type-member
-27:22-27:23  expr  'g' -> lib::g@26:5 in=lib::use_g@27:5 adl-ns= routes=ord(lib@14:11->lib::g@26:5)
+27:22-27:23  expr  'g' -> lib::g@26:5 in=lib::use_g@27:5 adl-ns= routes=ord(lib@14:11->lib::g@26:5) cand=ord(lib::g@25:24,lib::g@26:5)+adl()
 29:26-29:27  type  'C' -> C@29:17 in=(anonymous)@29:30
 29:43-29:48  nns  'other' -> other@10:11 q=::29:41 in=(anonymous)@29:83 routes=qual(::->other@10:11)
 29:62-29:63  nns  'C' -> C@29:17 in=(anonymous)@29:83
@@ -30,7 +30,7 @@
 29:65-29:73  type  'iterator' -> (unresolved) key=deduce:lib::o(type-parameter-0-0 &&, typename other::id<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><int>#signature/e0 failed
 29:50-29:52  nns  'id' -> other::id@11:27 q=29:43 in=(anonymous)@29:83 routes=qual(other@10:11->other::id@11:27)
 29:76-29:80  type  'type' -> (dependent) q=29:50 in=(anonymous)@29:83 dep-lookup=type-member
-31:22-31:23  expr  'o' -> lib::o@30:5 in=lib::use_o@31:5 adl-ns= routes=ord(lib@14:11->lib::o@30:5)
+31:22-31:23  expr  'o' -> lib::o@30:5 in=lib::use_o@31:5 adl-ns= routes=ord(lib@14:11->lib::o@30:5) cand=ord(lib::o@29:24,lib::o@30:5)+adl()
 keys  key=deduce:lib::g(type-parameter-0-0 &&, typename lib::id<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><int>#signature/e0 rows=1 unaccounted=1 failed cert=0
 keys  key=deduce:lib::g(type-parameter-0-0 &&, typename lib::id<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><int>#signature/e0 skipped=1 unrecorded=0 text-only=1 through=0
 keys  key=deduce:lib::g(type-parameter-0-0 &&, typename lib::id<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><int>#signature/e0 skipped-reason=unknown:1

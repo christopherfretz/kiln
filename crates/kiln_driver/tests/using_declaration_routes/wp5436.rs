@@ -400,6 +400,179 @@ bool tc = __is_trivially_copyable(decltype(val2(g())));
     assert_eq!(answer, "Exact\n");
 }
 
+/// A token that completes a class no type names (`++`, `[`, `?`, `switch`,
+/// `__builtin_offsetof`, WP-5819): the built-in operation looks up nothing.
+#[test]
+fn clears_the_anchors_of_completing_tokens() {
+    let (answer, rows) = type_queries(
+        "wp5819-completing",
+        "template <class T> struct Box<T *> : mason::Z { T x; operator int() const; };
+",
+        "void a(Box<int *> *p) { ++p; }
+void b(Box<long *> *p) { p--; }
+void c(Box<char *> *p) { (void)p[1]; }
+void d(Box<short *> *p, Z *z) { (void)(z ? p : z); }
+void e(Box<bool *> &r) { switch (r) { } }
+void f(Box<int **> *p) { for (; p; ++p) { } }
+",
+    );
+    for row in [
+        "type-query@use.cpp:13:25",
+        "type-query@use.cpp:14:27",
+        "type-query@use.cpp:15:33",
+        "type-query@use.cpp:16:42",
+        "type-query@use.cpp:17:26",
+        "type-query@use.cpp:18:36",
+    ] {
+        has_row(&rows, row);
+    }
+    assert_eq!(answer, "Exact\n");
+}
+
+/// `decltype` holds the class it gives a non-type template parameter, which
+/// looks up nothing (WP-5819).
+#[test]
+fn clears_the_anchor_of_a_decltype_parameter_type() {
+    let (answer, rows) = type_queries(
+        "wp5819-decltype",
+        "template <class T> struct Box<T *> { int x; };
+extern Box<int *> bi;
+",
+        "template <decltype(bi) V> struct N;\n",
+    );
+    has_row(&rows, "type-query@use.cpp:14:11");
+    assert_eq!(answer, "Exact\n");
+}
+
+/// A comparison trait whose operand is written `decltype(...)` has its row
+/// at its own keyword, not at the `decltype` that completes the class: in
+/// the expression of that `decltype` (`N`), and in the class it completes
+/// (`M`). The directive can bring `==` to both.
+#[test]
+fn keeps_a_comparison_trait_under_a_decltype_parameter_type_a_gap() {
+    let (answer, rows) = type_queries(
+        "wp5819-decltype-trait",
+        "template <class T> struct Box<T *> { int x; };
+template <bool> struct Pick { int x; static Box<int *> b; };
+",
+        "template <class T> struct Box<T **> { Pick<__is_trivially_equality_comparable(decltype(val2(g())))> x; };
+extern Box<int **> bi;
+template <decltype(Pick<__is_trivially_equality_comparable(decltype(val3(g())))>::b) V> struct N;
+template <decltype(bi) V> struct M;
+",
+    );
+    has_row(&rows, "type-query@use.cpp:16:11");
+    has_row(&rows, "type-query@use.cpp:17:11");
+    assert_eq!(
+        answer,
+        "Unknown
+  TokenLess(type-query @use.cpp:14:44) ImplicitLookup
+  TokenLess(type-query @use.cpp:16:25) ImplicitLookup
+"
+    );
+}
+
+/// A discarded volatile `*p` completes its class at the `*` and looks up
+/// nothing; a comparison trait in that class keeps its own row, a gap.
+#[test]
+fn clears_a_discarded_indirection_but_not_a_trait_in_its_class() {
+    let use_it = "void a(volatile Box<int *> *p) { *p; }\n";
+    let class = "template <class T> struct Box<T *> { int x; };\n";
+    let (answer, rows) = type_queries("wp5819-star", class, use_it);
+    has_row(&rows, "type-query@use.cpp:13:34");
+    assert_eq!(answer, "Exact\n");
+
+    let class = "template <class T> struct Box<T *> { Pick<__is_trivially_equality_comparable(decltype(val2(g())))> x; };\n";
+    let (answer, rows) = type_queries(
+        "wp5819-star-trait",
+        "template <bool> struct Pick { int x; };\n",
+        &format!("{class}{use_it}"),
+    );
+    has_row(&rows, "type-query@use.cpp:14:34");
+    assert_eq!(answer, "Unknown\n  TokenLess(type-query @use.cpp:13:43) ImplicitLookup\n");
+}
+
+/// The non-member `operator*` of a discarded volatile `*y` is a call with a
+/// row of its own: a witness, as written and in an instantiation.
+#[test]
+fn keeps_the_witness_of_an_overloaded_discarded_indirection() {
+    let src = "template <class T> struct Box;
+template <class T> struct Box<T *> { int x; };
+struct Y {};
+namespace mason { volatile Box<int *> &operator*(const Y &); }
+using namespace mason;
+void a(Y y) { *y; }
+template <class T> void b(T y) { *y; }
+void c(Y y) { b(y); }
+";
+    let (answer, rows) = run("wp5819-star-overloaded", "c++20", &[("use.cpp", src)], STAR);
+    assert!(rows.iter().all(|r| !r.starts_with("type-query")), "{rows:#?}");
+    assert_eq!(
+        answer,
+        r#"Exact
+  Written(Operator @use.cpp:6:15) found=mason::operator* moved=mason::operator* path=["use.cpp:5:1"] selected=true
+  Definition(@use.cpp:7:34 mason::operator*) found=mason::operator* moved=mason::operator* path=["use.cpp:5:1"] selected=false
+  Spec(@use.cpp:7:34) found=mason::operator* moved=mason::operator* path=["use.cpp:5:1"] selected=true
+"#
+    );
+}
+
+/// The promise's construction from the parameters completes `Box<int *>` at
+/// the coroutine keyword. What its overload resolution looks up outside a
+/// class has rows of its own, also where the resolution fails and the
+/// promise is default-initialized: the `==` of the constructor's constraint,
+/// and that of a trait in it.
+#[test]
+fn keeps_the_operators_of_a_promise_constructor() {
+    const HEAD: &str = "namespace std {
+template <class R, class...> struct coroutine_traits { using promise_type = typename R::promise_type; };
+template <class P = void> struct coroutine_handle {
+  static coroutine_handle from_address(void *) noexcept; static coroutine_handle from_promise(P &); };
+template <> struct coroutine_handle<void> {
+  template <class P> coroutine_handle(coroutine_handle<P>) noexcept;
+  static coroutine_handle from_address(void *) noexcept; };
+struct never { bool await_ready() noexcept; void await_suspend(coroutine_handle<>) noexcept; void await_resume() noexcept; };
+}
+struct Y {}; struct base {};
+template <class T> struct Box;
+template <class T> struct Box<T *> : base { int x; };
+template <bool> struct En {}; template <> struct En<true> { using type = int; };
+namespace mason { bool operator==(Y, Y); }
+using namespace mason;
+";
+    const EQ: &[Moved<'_>] = &[(&["mason"], "operator==")];
+    for (name, constructor, want) in [
+        ("none", "promise_type(Y, base &);", "Exact\n"),
+        (
+            "constraint",
+            "template <class T> requires requires (T t) { t == t; } promise_type(T, base &);",
+            r#"Exact
+  Definition(@use.cpp:19:50 mason::operator==) found=mason::operator== moved=mason::operator== path=["use.cpp:15:1"] selected=false
+  Spec(@use.cpp:19:50) found=mason::operator== moved=mason::operator== path=["use.cpp:15:1"] selected=true
+  Subst(@use.cpp:19:50) found=mason::operator== moved=mason::operator== path=["use.cpp:15:1"] selected=true
+"#,
+        ),
+        (
+            "failed-trait",
+            "template <class T, class = typename En<__is_trivially_equality_comparable(T)>::type> promise_type(T, base &);",
+            "Unknown\n  TokenLess(type-query @use.cpp:20:4) ImplicitLookup\n",
+        ),
+    ] {
+        let src = format!(
+            "{HEAD}struct Co {{ struct promise_type {{
+  std::never initial_suspend(); std::never final_suspend() noexcept; Co get_return_object();
+  void return_void(); void unhandled_exception(); promise_type();
+  {constructor} }}; }};
+Co f(Y y, Box<int *> &b) {{ co_return; }}
+"
+        );
+        let (answer, rows) =
+            run(&format!("wp5819-promise-{name}"), "c++20", &[("use.cpp", &src)], EQ);
+        has_row(&rows, "type-query@use.cpp:20:28");
+        assert_eq!(answer, want, "{name}");
+    }
+}
+
 /// `__is_trivially_equality_comparable` forms `==` from the translation
 /// unit, and `__builtin_lt_synthesizes_from_spaceship` forms `<` and
 /// `<=>`, with no row of their own: the directive can bring a moved
