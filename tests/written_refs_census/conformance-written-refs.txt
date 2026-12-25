@@ -1,18 +1,18 @@
-files=602
+files=603
 spec-misses=125
 spec-misses by frame:  instantiation 14  keyless-frame 2  committed-repeat 11  discarded-no-key 98
-withheld-run=944
+withheld-run=945
 inert-key-commits=23
 dependent-no-account-commits=0
 failed-run-no-remark=3
-place-incomplete:  unrecorded-selection 733  unswept:hook 1  unswept:spec-replay 2
+place-incomplete:  unrecorded-selection 733  unswept:hook 1  unswept:spec-replay 3
 written-rows-under-declared-performer=53
-extent-charges: a=379 b=181 c=273 d=392 e=72 f=18 g=3612 h=47 i=1657 j=80
-extent-drops: none=2328 blocked=445 repeat=48  by-decl: ns=2278 class=11 class-tmpl=28 fn=251 fn-tmpl=8 var=218 var-tmpl=0 alias=27 enum=0 field=0 param=0 concept=0 other=0
+extent-charges: a=379 b=181 c=294 d=392 e=72 f=18 g=3612 h=47 i=1657 j=80
+extent-drops: none=2349 blocked=445 repeat=48  by-decl: ns=2299 class=11 class-tmpl=28 fn=251 fn-tmpl=8 var=218 var-tmpl=0 alias=27 enum=0 field=0 param=0 concept=0 other=0
 nested-place: construct=658 reason=20 cycle=0 dead=0
 operand-rows: made=3192 unkeyed=42 unattributed=0
 discarded-only: keys=568 roots=846 more=3 unplaced=3
-kind=alias keys=2050 complete=867 certified=841 no-account=0 rows=1623 unkeyed=15 failed=62 rejected=0 diverged=3
+kind=alias keys=2052 complete=869 certified=843 no-account=0 rows=1623 unkeyed=15 failed=62 rejected=0 diverged=3
   unaccounted by role:   operator 1  type 1
   unaccounted by reason: silent 2  miss 1175  delegation:alias 0  delegation:sat 1  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0  after-failure 9
@@ -42,7 +42,7 @@ kind=nttp-type keys=93 complete=64 certified=63 no-account=0 rows=116 unkeyed=5 
   unaccounted by reason: silent 0  miss 26  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 2  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0  after-failure 1
   foreign: 0  expanded: 0
-kind=partial keys=1138 complete=766 certified=617 no-account=0 rows=1259 unkeyed=0 failed=509 rejected=0 diverged=0
+kind=partial keys=1139 complete=767 certified=618 no-account=0 rows=1259 unkeyed=0 failed=509 rejected=0 diverged=0
   unaccounted by role:   designator 3  expr 16  member 3  nns 3  operator 11  template 2  type 13
   unaccounted by reason: silent 50  miss 174  delegation:alias 1  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 1
   not-reached by reason: empty-expansion 28  short-circuit 0  after-failure 58

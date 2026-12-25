@@ -14,7 +14,7 @@ unswept:hook = 4
 unrecorded-selection = 55334
 
 [conformance-written-refs]
-unswept:spec-replay = 2
+unswept:spec-replay = 3
 unswept:hook = 1
 unrecorded-selection = 733
 
