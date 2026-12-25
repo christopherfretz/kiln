@@ -62,7 +62,7 @@ struct Walk<'a, 's, 'd> {
     todo: Vec<Step>,
     children: Vec<ExprId>,
     types: FxHashSet<TypeId>,
-    /// The object classes that `current` said yes to.
+    /// The classes that `current` said yes to.
     currents: FxHashSet<TypeId>,
     vars: FxHashSet<(DeclId, Asked)>,
     shared: FxHashSet<(ExprId, Asked)>,
@@ -612,12 +612,9 @@ impl<'a, 's, 'd> Walk<'a, 's, 'd> {
             // `m` of an anonymous union is a member of its class.
             let dependent = t.is_dependent(class)
                 && !t.as_record(class).is_some_and(|c| s.ast.is_anonymous_record(c));
-            if dependent && !self.currents.contains(&class.ty()) {
-                if !(self.current)(class) {
-                    self.unsettled = true;
-                    return;
-                }
-                self.currents.insert(class.ty());
+            if dependent && !self.is_current(class) {
+                self.unsettled = true;
+                return;
             }
             if x.get(b).kind() != ExprKind::ImplicitCastExpr {
                 break Some(class).filter(|_| dependent);
@@ -648,6 +645,12 @@ impl<'a, 's, 'd> Walk<'a, 's, 'd> {
         self.todo.push(Step::Expr(b, asked));
     }
 
+    /// Whether dependent class `class` is the current instantiation.
+    fn is_current(&mut self, class: QualType) -> bool {
+        self.currents.contains(&class.ty())
+            || (self.current)(class) && self.currents.insert(class.ty())
+    }
+
     /// Whether member `m` found in `class`, the current instantiation, is of
     /// a base, and a base of dependent type can have another.
     fn can_be_hidden(&self, m: DeclId, class: QualType) -> bool {
@@ -673,7 +676,7 @@ impl<'a, 's, 'd> Walk<'a, 's, 'd> {
         let Some(q) = s.ast.exprs.decl_ref_extra(e).and_then(|x| x.qualifier) else { return };
         if let Nns::Type { ty, .. } = s.ast.types.nns_view(q)
             && s.ast.types.is_dependent(ty)
-            && !(self.current)(ty)
+            && !self.is_current(ty)
         {
             self.unsettled = true;
         }
