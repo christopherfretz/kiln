@@ -1376,7 +1376,12 @@ ends the position, and so does a lambda between them that is itself taken as
 final: its operator can be instantiated before the outer parameter is known,
 and nothing checks a constraint inside it later (`LambdaSite::own_levels`).
 At clang 19 compatibility this also takes positions 1 and 2 from a generic
-lambda that stands in the body of another one.
+lambda that stands in the body of another one, unless an operand stands around
+it there. A generic lambda whose constraint names the parameter is then an
+internal error or no viable candidate, and one that is not generic is left
+unchecked, as before WP-5697
+(tests/conformance/temp.constr.atomic/p3-rebuilt-lambda-limit-nested-body-*-neg.cpp,
+p3-rebuilt-lambda-limits-run.cpp).
 
 What these positions have in common is that the closure type cannot leave
 them: only a size, an alignment or a truth value does. A closure that waits is
@@ -1385,12 +1390,25 @@ order of these, which is not the same in every file, so one that could be
 named from outside (`-> decltype([](auto) {...})`) would give one symbol to
 two functions with different bodies.
 
+A lambda that waits changes symbols. An operand that holds one in a parameter
+or return type of the outer lambda stays an expression in the mangled name:
+an array bound is `PAszcl...E_c`, before WP-5697 its value, `PA1_c`. For a
+return type g++ 16.1 gives the same name. For a parameter type it writes an
+expression too, but numbers the lambda one higher (`UlTL0__E0_` for
+`UlTL0__E_`), so the names differ. At clang
+19 compatibility a constrained lambda in an operand in the outer body takes a
+number there, so the next lambda with the same parameters is `UlS0_E0_` and no
+longer `UlS0_E_`, as at 22 and in clang and g++. An object of an older kiln has
+the old names: where the function around the lambda is inlined, a static
+variable of the lambda then exists twice
+(tests/conformance/temp.constr.atomic/p3-rebuilt-lambda-symbols-run.cpp).
+
 Everywhere else the inner lambda is rebuilt for the levels substituted alone,
 as before WP-5697. A constraint that needs the argument of a level around it
 then reads the lambda's own argument, or is still dependent, which is an
 internal error where the lambda is called. In a requires-expression that error
 makes the expression false, and a constraint in a requires-clause of the outer
-template is not checked (WP-6185, WP-5796; docs/status/deviations.md lists the
+template is not checked (WP-6185, WP-6411; docs/status/deviations.md lists the
 positions and what each does). In the positions 1 to 3 a constraint that names
 a level still open is checked once that level is known, and is that internal
 error otherwise. One gap is left there, as in any generic lambda's body at

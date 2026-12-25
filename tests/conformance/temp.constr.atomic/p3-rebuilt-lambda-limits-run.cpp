@@ -15,6 +15,9 @@ template <class... L> struct Over : L... {
   using L::operator()...;
 };
 template <class... L> Over(L...) -> Over<L...>;
+template <int N> struct C {
+  char c[N];
+};
 // 1 where `d` can be called with an int, 4 where it cannot.
 template <class D> constexpr int call(D d) {
   if constexpr (requires { d(0); })
@@ -36,17 +39,33 @@ template <class T> int returned() {
 }
 
 // The constraint of a lambda that is not generic is not checked at all: in a
-// requires-clause (WP-5796), and at clang 19 compatibility in the body of a
+// requires-clause (WP-6411), and at clang 19 compatibility in the body of a
 // generic lambda and in the declarator of one that stands in such a body.
 template <class X> requires (sizeof(Over{[](int) requires (sizeof(X) == 4) { return 'a'; }, [](...) { return 1; }}(1)) == 1) int clause(X) { return 1; }
 int clause(...) { return 4; }
 template <class T> int body() {
   return [](auto) { return (int)sizeof(Over{[](int) requires (sizeof(T) == 4) { return 'a'; }, [](...) { return 1; }}(1)); }(0);
 }
+// The outer generic lambda stands in the body of another one: its exception
+// specification, return type and parameter type. A generic lambda in place of
+// `[](int)` is an internal error there at clang 19 compatibility
+// (p3-rebuilt-lambda-limit-nested-body-*-neg.cpp).
 template <class T> int nested() {
   return [](auto) {
     auto l = []<class X>(X) noexcept(sizeof(Over{[](int) requires (sizeof(X) == 4) { return 'a'; }, [](...) { return 1; }}(1)) == 1) {};
     return (noexcept(l(1)) ? 1 : 4) * 10 + (noexcept(l('a')) ? 1 : 4);
+  }(0);
+}
+template <class T> int nested_return() {
+  return [](auto) {
+    auto l = []<class X>(X) -> C<sizeof(Over{[](int) requires (sizeof(X) == 4) { return 'a'; }, [](...) { return 1; }}(1))> { return {}; };
+    return (int)(sizeof(l(1)) * 10 + sizeof(l('a')));
+  }(0);
+}
+template <class T> int nested_parameter() {
+  return [](auto) {
+    auto l = []<class X>(X, C<sizeof(Over{[](int) requires (sizeof(X) == 4) { return 'a'; }, [](...) { return 1; }}(1))> *p) { return (int)sizeof(*p); };
+    return l(1, nullptr) * 10 + l('a', nullptr);
   }(0);
 }
 
@@ -61,5 +80,7 @@ int main() {
   constexpr int right = __clang_major__ >= 20 ? 4 : 1;  // 4 is right
   if (body<int>() != 1 || body<char>() != right) return 8;
   if (nested<int>() != 10 + right) return 9;
+  if (nested_return<int>() != 10 + right) return 10;
+  if (nested_parameter<int>() != 10 + right) return 11;
   return 0;
 }
