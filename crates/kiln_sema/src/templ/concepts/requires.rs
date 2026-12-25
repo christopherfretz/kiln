@@ -218,11 +218,7 @@ impl Substituter<'_, '_, '_> {
                 let was = dependent;
                 let watch = self.sema.miss_watch();
                 let checked = self.requirement(rq.body, r, at, &mut recs, &mut dependent);
-                let begin = |s: &Sema<'_, '_>| match r {
-                    Requirement::Simple(x) | Requirement::Nested(x) => s.begin_loc(x),
-                    Requirement::Compound { expr, .. } => s.begin_loc(expr),
-                    Requirement::Type(_, loc) => loc,
-                };
+                let begin = |s: &Sema<'_, '_>| s.requirement_loc(r);
                 self.sema.end_miss_watch(watch, SkipReason::MissInRequirement, begin);
                 if let Some(r) = checked {
                     new_reqs.push(r);
@@ -767,6 +763,15 @@ fn invalid_record(s: &Sema<'_, '_>, first: Option<&Diag>, loc: Loc, text: String
 }
 
 impl Sema<'_, '_> {
+    /// Where requirement `r` begins.
+    fn requirement_loc(&self, r: Requirement) -> Loc {
+        match r {
+            Requirement::Simple(x) | Requirement::Nested(x) => self.begin_loc(x),
+            Requirement::Compound { expr, .. } => self.begin_loc(expr),
+            Requirement::Type(_, loc) => loc,
+        }
+    }
+
     /// A type requirement's type as clang prints it (`typename T::type`).
     pub(crate) fn type_requirement_text(&self, t: QualType) -> String {
         let s = self.ty_str(t);

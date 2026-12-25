@@ -1128,7 +1128,7 @@ impl Sema<'_, '_> {
         for ev in &s.events {
             let ScopeEvent::OperandBehind(e, last, ordinal) = *ev else { continue };
             let range = self.whole_range(e);
-            for n in out.names.iter_mut() {
+            for n in &mut out.names {
                 let place = n.entry.map_or(n.at, |w| refs.get(w).range.lo);
                 if n.stop != 0
                     || n.reason != SkipReason::Conjunct
