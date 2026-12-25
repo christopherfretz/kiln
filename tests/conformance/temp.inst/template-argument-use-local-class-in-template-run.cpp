@@ -2,11 +2,12 @@
 // class's member function or in a member initializer, and directly in the body, of a function
 // template. The instantiation of the function starts the variable that the lambda's default argument
 // names as a template argument; a template that is never instantiated starts nothing. GCC 14 and 16
-// start all four, clang 22 and 19 none.
+// start all four, clang 22 and 19 none. So too for the body of a lambda in the default argument of
+// one in an unevaluated operand, whose own default argument starts nothing there.
 //@ expect: run
 //@ std: c++20
 //@ skip(clang): clang 22 and 19 start none of them
-//@ skip(gcc): GCC 14 and 16 start v<4> too
+//@ skip(gcc): GCC 14 and 16 start v<4> and v<6> too
 extern "C" int printf(const char *, ...);
 int started[8];
 int start(int i) {
@@ -22,6 +23,9 @@ template <class T> int in_template(T) {
   };
   return L{}.member() + L{}.data + [](auto, int j = A<&v<3>>{}.x) { return j; }(0);
 }
+template <class T> int in_operand(T) {
+  return sizeof([](int i = [] { return A<&v<5>>{}.x; }() + A<&v<6>>{}.x) { return i; });
+}
 template <class T> int never(T) {
   struct L {
     int member(int i = [](auto, int j = A<&v<4>>{}.x) { return j; }(0)) { return i; }
@@ -29,9 +33,9 @@ template <class T> int never(T) {
   return L{}.member();
 }
 int main() {
-  int wrong = in_template(0) != 3;
+  int wrong = in_template(0) != 3 || in_operand(0) != 1;
   for (int i = 1; i < 8; ++i)
-    if (started[i] != (i <= 3)) {
+    if (started[i] != (i <= 3 || i == 5)) {
       printf("%d started %d times\n", i, started[i]);
       wrong = 1;
     }
