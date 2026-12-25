@@ -365,7 +365,7 @@ static_assert(alignof(typename [: saved :]) == 16);
         std::fs::write(d.join("h.pch"), with_section(&pch, <[u8]>::to_vec)).unwrap();
         assert_eq!(note(&ok(&d, &consume(&["-fkiln-pch-snapshot"]))), USED);
         let old = format!("its section has format version 0, expected {}", format_version());
-        // The version before the trivial checks were stored (WP-6214).
+        // The version before the judged checks were stored (WP-6214).
         let before = format!("its section has format version 353, expected {}", format_version());
         let cases: [(&str, Box<Edit>); 4] = [
             ("its section is truncated (no header)", Box::new(|b: &[u8]| b[..5].to_vec())),

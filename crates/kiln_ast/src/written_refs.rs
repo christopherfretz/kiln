@@ -1311,9 +1311,9 @@ pub struct RefMark {
     pub decls: u32,
     /// Token-less selection rows before the mark (§18.15).
     pub token_less: u32,
-    /// Trivial checks noted before the mark
-    /// ([`WrittenRefs::note_trivial_check`]).
-    pub trivial_checks: u32,
+    /// Judged checks noted before the mark
+    /// ([`WrittenRefs::note_judged_check`]).
+    pub judged_checks: u32,
 }
 
 /// The AST node that causes a token-less selection (spec/ast.md §18.15, WP-3706).
@@ -2139,12 +2139,15 @@ struct SubstTable {
     /// Sparse map for keys whose matched written/member declaration differs
     /// from `key.template` (e.g. a redeclaration of a partial specialization).
     key_region_decl: HashMap<SubstKeyId, DeclId>,
-    /// The completed constraint checks that gave no key because they were
-    /// provably trivial then (§18.14.4, WP-6214): the entity's first
+    /// The completed constraint checks that were found to select nothing
+    /// without a token, and whose answer no key of this table has (§18.14.4,
+    /// WP-6214): those that gave no key because they were trivial, and those
+    /// whose key an imported image could not carry. The entity's first
     /// declaration and the canonical arguments, with the check's place in
     /// the order they were noted in. Later declarations do not change the
-    /// answer. Carried in snapshots and declaration images; never dumped.
-    trivial_checks: FxHashMap<(DeclId, ArgListId), u32>,
+    /// answer. Being here does not make a check trivial: its region decides
+    /// that first. Carried in snapshots and declaration images; never dumped.
+    judged_checks: FxHashMap<(DeclId, ArgListId), u32>,
     /// Sparse spelling records of the keys whose opening site converted a
     /// template-id (§18.14.13, WP-5118). Empty when keys are off.
     key_spelling: FxHashMap<SubstKeyId, KeySpelling>,
@@ -7329,7 +7332,7 @@ impl WrittenRefs {
             entries: self.entries.len() as u32,
             decls: decls as u32,
             token_less: self.token_less.len() as u32,
-            trivial_checks: self.subst.trivial_checks.len() as u32,
+            judged_checks: self.subst.judged_checks.len() as u32,
         }
     }
 
@@ -9347,7 +9350,7 @@ mod tests {
         assert_eq!(t.using_directive(first), None);
         t.set_how(second, RefLookup::Adl);
         assert_eq!(t.get(second).how, RefLookup::Adl);
-        t.truncate(RefMark { entries: 1, decls: 0, token_less: 0, trivial_checks: 0 });
+        t.truncate(RefMark { entries: 1, decls: 0, token_less: 0, judged_checks: 0 });
         assert_eq!(t.using_directive(second), None);
         assert!(t.adl_set(first).is_some());
         assert!(t.provenance_mem().0 > 0);
@@ -9760,7 +9763,7 @@ mod tests {
         t.set_target(outer, None, None, REF_DEPENDENT);
         let ids: Vec<_> = t.found_rows().iter().map(|r| r.0).collect();
         assert_eq!(ids, [outer, later]);
-        t.truncate(RefMark { entries: 2, decls: 0, token_less: 0, trivial_checks: 0 });
+        t.truncate(RefMark { entries: 2, decls: 0, token_less: 0, judged_checks: 0 });
         assert_eq!(t.found_rows(), &[(outer, s)]);
         assert_eq!(t.found_set_count(), 1, "the sets stay interned");
     }
@@ -9806,7 +9809,7 @@ mod tests {
         t.note_pattern_udir(w0, DeclId::new(30), DeclId::new(31));
         t.note_pattern_udir(w1, DeclId::new(30), DeclId::new(32));
         assert_eq!(t.pattern_udir(w1, DeclId::new(30)), Some(DeclId::new(32)));
-        t.truncate(RefMark { entries: 1, decls: 0, token_less: 0, trivial_checks: 0 });
+        t.truncate(RefMark { entries: 1, decls: 0, token_less: 0, judged_checks: 0 });
         assert_eq!(t.pattern_entry(PatternNode::Expr(ExprId::new(7))), None);
         assert_eq!(t.pattern_udir(w1, DeclId::new(30)), None);
         assert_eq!(t.pattern_udir(w0, DeclId::new(30)), Some(DeclId::new(31)));

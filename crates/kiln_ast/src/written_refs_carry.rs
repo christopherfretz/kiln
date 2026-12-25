@@ -38,7 +38,7 @@
 //! | `marks.directives`, `marks.block` | rebuilt from the declaration arena when the parse ends |
 //! | `subst.deduction_passed` (as `subst_deduction_passed`) | state: the `Deduction` step identities some attempt substituted without failure (§18.14.12, WP-5001), so that a consumer's failed attempt at one of them is `diverged` |
 //! | `subst.deduction_failed_regions` (as `subst_deduction_failed_regions`) | state: the regions the carried `Deduce`-step `Failed` keys failed in (§18.14.12, WP-5001), so that a consumer's pass contradicts a key only when it substituted one of them |
-//! | `subst.trivial_checks` (as `subst_trivial_checks`) | state: the completed constraint checks that gave no key because they were trivial (§18.14.4, WP-6214) |
+//! | `subst.judged_checks` (as `subst_judged_checks`) | state: the completed constraint checks found to select nothing without a token, trivial or with a key that an image left out (§18.14.4, WP-6214) |
 //! | `subst.inst_caller_events` (as `subst_inst_caller_events`) | state: the attempt events each instantiation gave its caller, which a reuse gives its own (§18.9.3, WP-4987) |
 //! | `subst.not_completed`, `subst.withheld_defaults`, `subst.withheld_runs`, `subst.inert_key_commits`, `subst.dependent_no_account_commits`, `subst.failed_run_no_remark`, `subst.extent_charges`, `subst.conserved_certified`, `subst.late_charges`, `subst.late_work` | the parse's own counts, not carried (a restore starts at 0) |
 //! | `adl_index`, `spec_seen`, `spec_miss_seen`, `found_index`, `subst.index`, `search.index` | rebuilt from `adl_sets`, the live rows of `specs`, `found_sets`, `subst.keys` and `search.pool` |
@@ -161,9 +161,9 @@ pub struct WrittenRefsSection {
     /// The regions `Deduce`-step `Failed` keys failed in, as tagged
     /// identities, strictly sorted (§18.14.12, WP-5001).
     subst_deduction_failed_regions: Vec<SubstDelegation>,
-    /// The completed constraint checks that gave no key because they were
-    /// trivial, strictly sorted (§18.14.4, WP-6214).
-    subst_trivial_checks: Vec<(DeclId, ArgListId)>,
+    /// The completed constraint checks found to select nothing without a
+    /// token, whose answer no key has, strictly sorted (§18.14.4, WP-6214).
+    subst_judged_checks: Vec<(DeclId, ArgListId)>,
     /// After-failure suffix lengths of not-reached runs, sorted by key id.
     subst_key_after_failure: Vec<(SubstKeyId, u32)>,
     /// Sparse per-key not-reached runs (sorted by `SubstKeyId`).
@@ -454,7 +454,7 @@ impl WrittenRefs {
             },
             subst_deduction_passed: self.deduction_passed_sorted(),
             subst_deduction_failed_regions: self.deduction_failed_regions_sorted(),
-            subst_trivial_checks: self.trivial_checks_sorted(),
+            subst_judged_checks: self.judged_checks_sorted(),
             subst_key_after_failure: sorted(&self.subst.key_after_failure),
             subst_key_not_reached_spans: sorted(&self.subst.key_not_reached_spans),
             subst_key_not_reached: self.subst.key_not_reached.clone(),
@@ -932,7 +932,7 @@ impl WrittenRefs {
             key_diverged: s.subst_key_diverged.drain(..).collect(),
             deduction_passed: s.subst_deduction_passed.drain(..).collect(),
             deduction_failed_regions: s.subst_deduction_failed_regions.drain(..).collect(),
-            trivial_checks: s.subst_trivial_checks.drain(..).zip(0..).collect(),
+            judged_checks: s.subst_judged_checks.drain(..).zip(0..).collect(),
             key_after_failure: s.subst_key_after_failure.drain(..).collect(),
             not_completed: [0; SubstKind::ALL.len()],
             withheld_defaults: 0,
@@ -1870,21 +1870,21 @@ impl Ast {
         })
     }
 
-    /// The list of trivial checks (§18.14.4, WP-6214): strictly sorted, each
+    /// The list of judged checks (§18.14.4, WP-6214): strictly sorted, each
     /// entry a declaration and an argument list of this AST, and none in a
     /// table without keys.
-    fn check_trivial_checks(&self, s: &WrittenRefsSection) -> Result<(), &'static str> {
+    fn check_judged_checks(&self, s: &WrittenRefsSection) -> Result<(), &'static str> {
         use crate::ids::{RawId as _, space};
-        let checks = &s.subst_trivial_checks;
+        let checks = &s.subst_judged_checks;
         if !(s.keys_on || checks.is_empty()) || !checks.windows(2).all(|w| w[0] < w[1]) {
-            return Err("a trivial check out of order");
+            return Err("a judged check out of order");
         }
         let bounds = self.id_bounds();
         let in_space = |sp: usize, i: u32| i != 0 && i as usize <= bounds[sp];
         let known = |&(d, args): &(DeclId, ArgListId)| {
             in_space(space::DECL, d.raw()) && in_space(space::ARG_LIST, args.raw())
         };
-        checks.iter().all(known).then_some(()).ok_or("a trivial check's handle out of range")
+        checks.iter().all(known).then_some(()).ok_or("a judged check's handle out of range")
     }
 
     /// The untyped payload of each carried substitution key (§18.14.5): a
@@ -1954,7 +1954,7 @@ impl Ast {
         if !tagged(&s.subst_deduction_failed_regions, false) {
             return Err("a failed deduction region out of order or out of range");
         }
-        self.check_trivial_checks(s)?;
+        self.check_judged_checks(s)?;
         if !s.subst_fn_sig_keys.iter().all(|(d, _)| in_space(space::DECL, d.index())) {
             return Err("a function signature key's specialization declaration out of range");
         }
@@ -3596,30 +3596,30 @@ mod tests {
         }
     }
 
-    /// The trivial checks round trip, sorted; ones out of order, out of range
+    /// The judged checks round trip, sorted; ones out of order, out of range
     /// or in a table without keys are refused (§18.14.4, WP-6214).
     #[test]
-    fn trivial_checks_round_trip_and_are_validated() {
+    fn judged_checks_round_trip_and_are_validated() {
         type Corrupt = (&'static str, fn(&mut WrittenRefsSection));
         let tu = DeclId::new(ast_tu_index());
         let (mut ast, l) = with_args();
         ast.written_refs.set_on(true);
         ast.written_refs.set_keys_on(true);
-        ast.written_refs.note_trivial_check(tu, l);
+        ast.written_refs.note_judged_check(tu, l);
         let bytes = put(&ast);
         let (mut back, _) = with_args();
         back.get_written_refs(&mut Reader::new(&bytes), (true, true), 0).expect("read");
-        assert_eq!(back.written_refs.trivial_checks_sorted(), [(tu, l)]);
+        assert_eq!(back.written_refs.judged_checks_sorted(), [(tu, l)]);
         assert_eq!(put(&back), bytes);
         let (mut plain, _) = with_args();
         plain.get_written_refs(&mut Reader::new(&bytes), (true, false), 0).expect("read");
-        assert!(plain.written_refs.trivial_checks_sorted().is_empty());
+        assert!(plain.written_refs.judged_checks_sorted().is_empty());
         let section = ast.written_refs.section();
         assert!(ast.check_subst_extras(&section).is_ok());
         let cases: &[Corrupt] = &[
-            ("repeated", |s| s.subst_trivial_checks.push(s.subst_trivial_checks[0])),
-            ("template out of range", |s| s.subst_trivial_checks[0].0 = DeclId::new(9999)),
-            ("arguments out of range", |s| s.subst_trivial_checks[0].1 = ArgListId::new(9999)),
+            ("repeated", |s| s.subst_judged_checks.push(s.subst_judged_checks[0])),
+            ("template out of range", |s| s.subst_judged_checks[0].0 = DeclId::new(9999)),
+            ("arguments out of range", |s| s.subst_judged_checks[0].1 = ArgListId::new(9999)),
             ("keys off", |s| s.keys_on = false),
         ];
         for (name, corrupt) in cases {

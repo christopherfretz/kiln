@@ -2891,6 +2891,12 @@ impl Sema<'_, '_> {
             && !shadow_failed
             && !shadow_dependent
             && kind != SubstKind::BaseClause
+            // A check that an imported module made keeps its answer: a bit
+            // set since is no part of the key made again (WP-6214).
+            && !self
+                .ast
+                .written_refs
+                .is_judged_check(SubstDelegation { kind, template, args, extra })
         {
             self.link_pattern_bit(template, region_decl);
         }
@@ -10495,13 +10501,19 @@ impl Sema<'_, '_> {
     /// reader: it opens no key of its default of its own, so every repeat
     /// of a default that substitutes to a new type each time (a
     /// lambda-expression's closure) is keyless alike.
+    ///
+    /// A completed check that was trivial when it was made keeps that
+    /// answer ([`WrittenRefs::note_judged_check`]): a bit set after it (by
+    /// an explicit specialization that follows, WP-6214) is no part of it,
+    /// as it is none of the account of a key committed before.
     pub(crate) fn delegation_trivial(&self, d: SubstDelegation) -> bool {
         let head_bit =
             d.kind == SubstKind::DefaultArg && self.kind_of(d.template) == DeclKind::ClassTemplate;
         let template = self.ast.first(d.template);
         (head_bit
             || self.templ.extent_miss.is_empty()
-            || !self.templ.extent_miss.contains(&template))
+            || !self.templ.extent_miss.contains(&template)
+            || self.ast.written_refs.is_judged_check(d))
             && self.ast.written_refs.is_delegation_trivial(&self.ast, d)
     }
 
@@ -25493,7 +25505,7 @@ mod tests {
                 entries: 1,
                 decls,
                 token_less: 0,
-                trivial_checks: 0,
+                judged_checks: 0,
             });
             let w3 = push_dep(s, 300, Some(ft2));
             let w4 = push_dep(s, 400, Some(ft2));

@@ -20010,8 +20010,8 @@ argument list for `PartialMatch`, the encoded step, count and index for
 expression or type must be in range and its unused payload zero.
 The failure point and after-failure suffix are checked as in §18.14.12.
 A key is carried as a whole, including its rows and root.
-The trivial checks (`subst_trivial_checks`, §18.14.4, WP-6214, `FORMAT_VERSION`
-397) are pairs of a template and an argument list, strictly sorted, in range,
+The judged checks (`subst_judged_checks`, §18.14.4, WP-6214, `FORMAT_VERSION`
+397: checks that select nothing without a token and have no key) are pairs of a template and an argument list, strictly sorted, in range,
 and none without keys.
 A consumer without keys drops what was carried;
 a consumer with keys continues the prefix's keys (their ids kept, the
@@ -20030,9 +20030,11 @@ argument lists are written as a declaration's written arguments are
 its operand's expression), and its nodes are those the image reaches.
 An importer that records keys maps each key and commits it (an identity
 it already has is kept as it is); one it cannot map is counted with the
-left-out ones. The trivial checks (§18.14.4, WP-6214, `IMAGE_VERSION` 264)
-follow; one that the image cannot carry is left out uncounted, and the
-importer judges that check when it makes it.
+left-out ones. The judged checks (§18.14.4, WP-6214, `IMAGE_VERSION` 264)
+follow: the trivial ones, and those whose key is certified and left out, since
+the importer makes that key again. A check whose key it cannot map joins them
+in the importer, if that key relies on no other. One that the image cannot carry is left
+out uncounted, and the importer judges that check when it makes it.
 Since WP-5006, key serialization emits carryable implicit
 specializations and specialization members on demand (`spec_rec` /
 `member_rec`) and runs before per-specialization rows are collected, so
@@ -20544,9 +20546,9 @@ Over-reporting is acceptable; under-reporting is a defect.
     (`Y<int>::k`) and what another concept names do not, and the check is
     certified although a specialization changes the answer (WP-6056).
   - A variable template that the constraint asks is not read (WP-6079, below).
-- **A trivial check stays trivial (WP-6214).** Whether a check is trivial is
+- **A judged check keeps its answer (WP-6214).** Whether a check is trivial is
   asked once, when it is made, and a check that is completed and trivial is
-  written down with its template and arguments (`WrittenRefs::note_trivial_check`),
+  written down with its template and arguments (`WrittenRefs::note_judged_check`),
   satisfied or not. `is_delegation_trivial` answers from that list afterwards.
   The question itself reads what is known of the types at that time, and a
   later declaration changes this without having had a part in the answer: a
@@ -20565,6 +20567,19 @@ Over-reporting is acceptable; under-reporting is a defect.
   order of the imports decides, as the order of the two parts does in one
   text. The importer reads the list of an image before it settles the accounts
   of the image's keys, because it knows the late declaration already.
+  - *A later head.* An explicit specialization, a partial specialization or
+    another redeclaration of the template asks its own heads, and a check in
+    them that counts sets a bit of the whole template. A check that was judged
+    before is asked first and does not count with it. While such a bit still
+    waits for the end of the unit (`LateNode::Extent`), a check of the template
+    is not trivial: it gives a key, which the bit charges when it is set.
+  - *A key that an image leaves out.* The importer makes such a key again and
+    would judge it by its own later declarations. So the list of an image also
+    holds the checks whose left-out key was certified. The list says that a check
+    selects nothing without a token, not that it is trivial: whether its clause
+    names something is asked first, and such a check has a key in the importer
+    too, with the rows of what it reads there. The key does not read the bit
+    of the template's heads, which only a later head can have set.
 - **Closed types (WP-5645).** A class or an enumeration written outside
   templates can be made from a template all the same: `enum G : typename
   Tr<int>::type {}`, `struct D : Y<int> {}`. A specialization of `Tr<int>` or

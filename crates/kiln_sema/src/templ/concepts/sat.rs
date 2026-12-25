@@ -505,6 +505,10 @@ impl Sema<'_, '_> {
                 let refs = &s.ast.written_refs;
                 refs.subst_key_of(d.kind, d.template, d.args, 0).is_none()
                     && s.delegation_trivial(d)
+                    // A head bit that can still be charged needs a key to
+                    // wait on it.
+                    && (refs.is_judged_check(d)
+                        || !s.late_pending(crate::written_keys::LateNode::Extent(d.template)))
             });
             let key = identity.filter(|_| trivial.is_none()).and_then(|d| {
                 s.key_scope_open_with_region(d.kind, d.template, entity, d.args, 0, None)
@@ -540,7 +544,7 @@ impl Sema<'_, '_> {
                 s.note_completed_written_substitution(identity);
                 // Trivial once and for all (spec/ast.md §18.14.4).
                 if let Some(d) = trivial {
-                    s.ast.written_refs.note_trivial_check(d.template, d.args);
+                    s.ast.written_refs.note_judged_check(d.template, d.args);
                 }
             }
             (ok, records)

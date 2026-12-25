@@ -130,11 +130,20 @@ fn carried(
     for kind in ["-fkiln-bmi-kind=1", "-fkiln-bmi-kind=2", "-fkiln-bmi-image"] {
         let args = [kind, "--precompile", "m.cppm", "-o", "m.pcm"];
         let (_, notes) = kiln(dir, level, false, &args);
-        // A module with a reflection value has no image and is replayed.
-        let image = kind == "-fkiln-bmi-image" && !made.concat().contains("= ^^");
+        // A module with a reflection value, a dependent name in an alias
+        // (`int[v<T>]`), a specialization of a member (`H<D>::k`) or a
+        // partial specialization has no image and is replayed.
+        let none = [
+            "a dependent written name",
+            "an explicit specialization of a member",
+            "an internal image inconsistency",
+        ];
+        let none = none.iter().any(|w| notes.contains(&format!("no declaration image: {w}")));
+        let image = kind == "-fkiln-bmi-image" && !made.concat().contains("= ^^") && !none;
         assert_eq!(notes.contains("with a declaration image"), image, "{notes}");
         let note = if image { "imported 'm' from its declaration image" } else { "" };
-        found.push((kind, keys(dir, level, &[kind, "-fmodule-file=m=m.pcm"], note)));
+        let carrier = if none { "module without an image" } else { kind };
+        found.push((carrier, keys(dir, level, &[kind, "-fmodule-file=m=m.pcm"], note)));
     }
     found
 }
@@ -288,4 +297,361 @@ fn an_image_without_the_list_is_replayed() {
         format!("replayed 'm': its declaration image version is {BEFORE}, expected {version}");
     let args = ["-fkiln-bmi-image", "-fmodule-file=m=older.pcm"];
     assert_eq!(keys(&dir, "22", &args, &note), CERTIFIED);
+}
+
+/// Declarations with a check in them, up to an alias `A` that asks for it,
+/// and a declaration that follows. The check of what follows counts (`D` is
+/// made from a template, and so is `G`), which sets the bit of the template's
+/// heads.
+const HEADS: [(&str, &str, &str); 12] = [
+    (
+        "class",
+        "template<class T> requires (!__is_abstract(T)) struct H {};\n\
+         template<class T> using A = H<T>;\n",
+        "template<> struct H<D> {};\n",
+    ),
+    (
+        "class, enumeration",
+        "template<class T> requires (!__is_abstract(T)) struct H {};\n\
+         template<class T> using A = H<T>;\n",
+        "template<> struct H<G> {};\n",
+    ),
+    (
+        "class, size",
+        "template<class T> requires (sizeof(T) == 4) struct H { T t; };\n\
+         template<class T> using A = H<T>;\n",
+        "template<> struct H<D> {};\n",
+    ),
+    (
+        "class, concept",
+        "template<class T> concept K = !__is_abstract(T);\n\
+         template<K T> struct H {};\n\
+         template<class T> using A = H<T>;\n",
+        "template<> struct H<D> {};\n",
+    ),
+    (
+        "class, default argument",
+        "template<class T, class U> requires (!__is_abstract(T)) struct H {};\n\
+         template<class T> using A = H<T, int>;\n",
+        "template<class T, class U = int[C<D>]> requires (!__is_abstract(T)) struct H;\n",
+    ),
+    (
+        "function",
+        "template<class T> requires (!__is_abstract(T)) int f(T) { return 1; }\n\
+         template<class T> using A = decltype(f(T()));\n",
+        "template<> int f(D) { return 2; }\n",
+    ),
+    (
+        "variable",
+        "template<class T> requires (!__is_abstract(T)) constexpr int v = 1;\n\
+         template<class T> using A = int[v<T>];\n",
+        "template<> constexpr int v<D> = 2;\n",
+    ),
+    (
+        "variable, size",
+        "template<class T> requires (sizeof(T) > 0) constexpr int v = 1;\n\
+         template<class T> using A = int[v<T>];\n",
+        "template<> constexpr int v<D> = 2;\n",
+    ),
+    (
+        "member template",
+        "struct O { template<class T> requires (!__is_abstract(T)) struct I {}; };\n\
+         template<class T> using A = O::I<T>;\n",
+        "template<> struct O::I<D> {};\n",
+    ),
+    (
+        "member",
+        "template<class T> requires (!__is_abstract(T)) struct H { static int k; };\n\
+         template<class T> using A = H<T>;\n",
+        "template<> int H<D>::k = 1;\n",
+    ),
+    (
+        "two uses in one alias",
+        "template<class T> requires (!__is_abstract(T)) struct H {};\n\
+         template<class T> requires (sizeof(T) == 4) struct H2 {};\n\
+         template<class A, class B> struct Two {};\n\
+         template<class T> using A = Two<H<T>, H2<T>>;\n",
+        "template<> struct H<D> {};\ntemplate<> struct H2<D> {};\n",
+    ),
+    (
+        "partial specialization",
+        "template<class T> requires (!__is_abstract(T)) struct H {};\n\
+         template<class T> using A = H<T>;\n",
+        "template<class T> requires (!__is_abstract(D)) struct H<T *> {};\n",
+    ),
+];
+
+/// What [`HEADS`] stand on.
+const TYPES: &str = "template<class> struct Y {};\n\
+    template<class> struct Tr { using type = int; };\n\
+    struct P { int i; };\nstruct D : Y<int> { int i; };\nenum G : Tr<int>::type {};\n\
+    template<class T> constexpr int C = sizeof(T);\n";
+
+/// An explicit specialization, another redeclaration of the template or a
+/// partial specialization has a check of its own, which can count. It is no
+/// part of a check that was made before: the keys are those of the unit
+/// without it.
+#[test]
+fn a_check_keeps_its_answer_when_a_specialization_follows() {
+    let dir = scratch("constraint-trivial-checks-heads");
+    for (name, heads, late) in HEADS {
+        let made = format!("{TYPES}{heads}");
+        let (before, after) = ("extern A<P> x;\n", "extern A<P> y;\n");
+        for level in ["22", "19"] {
+            std::fs::write(dir.join("a.cpp"), format!("{made}{before}{after}")).unwrap();
+            let expected = keys(&dir, level, &[], "");
+            let alias = expected.iter().find(|k| k.starts_with("alias:A<P> "));
+            assert!(alias.is_some_and(|k| k.ends_with(" cert=1")), "{name}: {expected:#?}");
+            // An image leaves out the key of a clause that names a concept.
+            // The alias counts it until the importer asks the check itself.
+            let has_key = expected.iter().any(|k| k.starts_with("sat:"));
+            let not_asked = |carrier: &str, rest: &str| {
+                has_key && carrier == "-fkiln-bmi-image" && !rest.contains("A<P>")
+            };
+            for (made, rest) in [
+                (format!("{made}{before}"), late.to_owned()),
+                (format!("{made}{before}"), format!("{late}{after}")),
+                (made.clone(), format!("{before}{late}{after}")),
+            ] {
+                let all = carried(&dir, level, [&made, "", ""], &rest);
+                assert!(
+                    !name.starts_with("class") || all.iter().any(|a| a.0 == "-fkiln-bmi-image"),
+                    "{name}: no image"
+                );
+                for (carrier, found) in all {
+                    if !not_asked(carrier, &rest) {
+                        assert_eq!(found, expected, "{name}, level {level}, {carrier}:\n{rest}");
+                    }
+                }
+            }
+            // All of it in the carrier.
+            let all = [&format!("{made}{before}"), late, after];
+            for (carrier, found) in carried(&dir, level, all, "") {
+                if !not_asked(carrier, "") {
+                    assert_eq!(found, expected, "{name}, level {level}, {carrier}, carried");
+                }
+            }
+        }
+    }
+}
+
+/// A check made while a check in the template's own heads waits for the end of
+/// the unit (`p(n::Tag{})` finds `n::f` only later): the check of `H<int[v]>`
+/// can still count, so the check of `H<P>` before it is settled gives a key
+/// that counts with it. Nothing is written down as trivial then.
+#[test]
+fn a_check_under_an_open_head_keeps_no_answer() {
+    let dir = scratch("constraint-trivial-checks-open-head");
+    let made = "struct P { int i; };\nnamespace n { struct Tag {}; }\n\
+        template<class T> auto p(T t) -> decltype(f(t), 0) { return 0; }\n\
+        constexpr long p(...) { return 1; }\nconstexpr long v = p(n::Tag{});\n\
+        template<class T> requires (!__is_abstract(T)) struct H {};\n\
+        template<> struct H<int[v]> {};\ntemplate<class T> using A = H<T>;\n\
+        template<class T> using B = H<T>;\nextern A<P> x;\n";
+    let late = "namespace n { int f(Tag); }\n";
+    let after = "long y = p(n::Tag{});\nextern B<P> z;\n";
+    let counted = [
+        "alias:A<P> rows=0 unaccounted=1 cert=0",
+        "alias:B<P> rows=0 unaccounted=1 cert=0",
+        "sat:H<P> rows=0 unaccounted=1 cert=0",
+    ];
+    let certified = [
+        "alias:A<P> rows=0 unaccounted=0 cert=1",
+        "alias:B<P> rows=0 unaccounted=0 cert=1",
+        "sat:H<P> rows=0 unaccounted=0 cert=1",
+    ];
+    for level in ["22", "19"] {
+        for (late, expected) in [(late, counted), ("", certified)] {
+            std::fs::write(dir.join("a.cpp"), format!("{made}{late}{after}")).unwrap();
+            assert_eq!(keys(&dir, level, &[], ""), expected, "level {level}, {late:?}");
+            // In a PCH, before and after the end of the prefix.
+            for (made, rest) in [
+                (made.to_owned(), format!("{late}{after}")),
+                (format!("{made}{late}{after}"), String::new()),
+            ] {
+                std::fs::write(dir.join("h.h"), made).unwrap();
+                std::fs::write(dir.join("a.cpp"), &rest).unwrap();
+                kiln(&dir, level, false, &["-x", "c++-header", "h.h", "-o", "h.pch"]);
+                let pch = ["-fkiln-pch-snapshot=load", "-include-pch", "h.pch"];
+                let found = keys(&dir, level, &pch, "snapshot matches; restoring it");
+                assert_eq!(found, expected, "level {level}, PCH, {late:?}, rest {rest:?}");
+            }
+        }
+    }
+}
+
+/// Checks that name something, so that they have a key: the entity `H` and
+/// what the alias reads. An image cannot carry the key of a clause that names
+/// a concept or a member of a specialization, and the importer makes it again.
+const NAMING: [(&str, &str, &str); 9] = [
+    ("type constraint on a pack, two", "template<K... T> struct H {};\n", "H<T, T>"),
+    ("type constraint on a pack, one", "template<K... T> struct H {};\n", "H<T>"),
+    ("fold, two", "template<class... T> requires (K<T> && ...) struct H {};\n", "H<T, T>"),
+    ("fold, one", "template<class... T> requires (K<T> && ...) struct H {};\n", "H<T>"),
+    ("fold over ||, two", "template<class... T> requires (K<T> || ...) struct H {};\n", "H<T, T>"),
+    ("fold over ||, one", "template<class... T> requires (K<T> || ...) struct H {};\n", "H<T>"),
+    (
+        "fold in a concept",
+        "template<class... T> concept J = (K<T> && ...);\n\
+         template<class T> requires J<T, T> struct H {};\n",
+        "H<T>",
+    ),
+    ("member", "template<class T> requires (Tr<T>::v == 1) struct H {};\n", "H<T>"),
+    (
+        "member and a trait",
+        "template<class T> requires (Tr<T>::v == 1 && !__is_abstract(T)) struct H {};\n",
+        "H<T>",
+    ),
+];
+
+/// A key that an image leaves out is made again by the importer. The check was
+/// complete in the module, and a declaration that follows it there changes
+/// nothing: the keys are those of the text.
+#[test]
+fn a_check_that_names_something_keeps_its_answer_in_an_importer() {
+    let dir = scratch("constraint-trivial-checks-naming");
+    for (name, head, used) in NAMING {
+        let made = format!(
+            "struct P {{ int i; void m(int); }};\ntemplate<class T> concept K = !__is_abstract(T);\n\
+             template<class T> struct Tr {{ static constexpr int v = 1; }};\n{head}\
+             template<class T> using A = {used};\ntemplate<class T> using B = {used};\n"
+        );
+        let late = "constexpr int one() { return 1; }\ninline void P::m(int = one()) {}\n";
+        for level in ["22", "19"] {
+            std::fs::write(dir.join("a.cpp"), format!("{made}extern A<P> x;\nextern B<P> y;\n"))
+                .unwrap();
+            let expected = keys(&dir, level, &[], "");
+            let aliases: Vec<_> = expected.iter().filter(|k| k.starts_with("alias:")).collect();
+            assert_eq!(aliases.len(), 2, "{name}: {expected:#?}");
+            assert!(aliases.iter().all(|k| k.ends_with(" cert=1")), "{name}: {expected:#?}");
+            let made = format!("{made}extern A<P> x;\n");
+            let all = carried(&dir, level, [&made, "", ""], &format!("{late}extern B<P> y;\n"));
+            assert!(all.iter().any(|a| a.0 == "-fkiln-bmi-image"), "{name}: no image");
+            for (carrier, found) in all {
+                assert_eq!(found, expected, "{name}, level {level}, {carrier}");
+            }
+        }
+    }
+}
+
+/// The aliases, and the checks of `H`, `J`, `K` and `S`, of `a.cpp` with their
+/// accounts, sorted.
+fn all_keys(dir: &Path, args: &[&str]) -> Vec<String> {
+    kiln(dir, "22", true, &[args, &["-fsyntax-only", "a.cpp"]].concat());
+    let dump = ["-fsyntax-only", "-fkiln-dump-written-refs", "a.cpp"];
+    let (text, _) = kiln(dir, "22", false, &[args, &dump].concat());
+    let mut found: Vec<String> = text
+        .lines()
+        .filter_map(|l| l.strip_prefix("keys  key="))
+        .filter(|l| l.contains(" rows="))
+        .filter(|l| ["alias:", "sat:"].iter().any(|k| l.starts_with(k)))
+        .map(|l| {
+            let (name, rest) = l.split_once('@').unwrap();
+            format!("{name}{}", &rest[rest.find('<').unwrap()..])
+        })
+        .collect();
+    found.sort();
+    found
+}
+
+/// An answer that a module kept is that of one check, and never makes a check
+/// trivial that names something: what the importer specializes or completes is
+/// still a miss, or a row, of every check that reads it and was not made in
+/// the module.
+#[test]
+fn an_importer_judges_the_checks_the_module_did_not_make() {
+    let dir = scratch("constraint-trivial-checks-importer");
+    let made = "struct P { int i; };\nstruct Z;\n\
+        template<class T> struct Tr { static constexpr int v = 1; };\n\
+        template<class T> concept K = Tr<T>::v == 1;\n\
+        template<class... T> requires (K<T> && ...) struct H {};\n\
+        template<class T> requires (!__is_abstract(T)) struct S {};\n\
+        template<class T> using A = H<T, T>;\ntemplate<class T> using B = S<T>;\n\
+        extern A<P> x1;\nextern B<P> x2;\n";
+    // The importer's own check reads the specialization; the kept one of `P`
+    // does not stand for it.
+    let late = "template<class> struct Y { int y; };\nstruct Z : Y<int> {};\n\
+        template<> struct Tr<Z> { static constexpr int v = 1 + 0; };\n";
+    let after = "extern A<Z> y1;\nextern B<Z> y2;\nextern A<P> y3;\nextern B<P> y4;\n";
+    std::fs::write(dir.join("a.cpp"), format!("{made}{late}{after}")).unwrap();
+    let expected = all_keys(&dir, &[]);
+    let cert = |key: &str| {
+        let found = expected.iter().find(|k| k.starts_with(key));
+        found.unwrap_or_else(|| panic!("{key}: {expected:#?}")).ends_with(" cert=1")
+    };
+    // `Z` is made from a template: its trivial-looking check counts.
+    assert!(!cert("sat:S<Z> ") && !cert("alias:B<Z> "), "{expected:#?}");
+    assert!(cert("alias:A<P> ") && cert("alias:B<P> "), "{expected:#?}");
+    std::fs::write(
+        dir.join("m.cppm"),
+        format!("export module m;\nexport extern \"C++\" {{\n{made}}}\n"),
+    )
+    .unwrap();
+    std::fs::write(dir.join("a.cpp"), format!("import m;\n{late}{after}")).unwrap();
+    let image = "-fkiln-bmi-image";
+    let (_, notes) = kiln(&dir, "22", false, &[image, "--precompile", "m.cppm", "-o", "m.pcm"]);
+    assert!(notes.contains("with a declaration image"), "{notes}");
+    assert_eq!(all_keys(&dir, &[image, "-fmodule-file=m=m.pcm"]), expected);
+}
+
+/// The same check in the module and in the importer, where something that its
+/// clause names has changed in between: a function that is found by argument
+/// type, a default argument that makes a call valid, a class that is completed.
+/// (name, clause, what follows, argument, bound of the array). The answer and
+/// the certificate are those of one text.
+const CHANGED: [(&str, &str, &str, &str, u32); 6] = [
+    ("function", "requires (T t) { f(t); }", "namespace n { int f(N); }\n", "n::N", 1),
+    ("default argument", "requires (T t) { t.m(); }", "inline void P::m(int = one()) {}\n", "P", 1),
+    (
+        "default argument, negated",
+        "!requires (T t) { t.m(); }",
+        "inline void P::m(int = one()) {}\n",
+        "P",
+        2,
+    ),
+    ("completed from a template", "requires { sizeof(T); }", "struct Z : Y<int> {};\n", "Z", 1),
+    ("completed, trait", "Tr<T>::v == 1", "struct Z : Y<int> {};\n", "Z", 2),
+    (
+        "specialization of a trait that is not asked",
+        "true || Tr<T>::v == 1",
+        "template<> struct Tr<P> { static constexpr int v = 2; };\n",
+        "P",
+        2,
+    ),
+];
+
+#[test]
+fn a_change_in_the_importer_gives_no_certificate_that_the_text_has_not() {
+    let dir = scratch("constraint-trivial-checks-changed");
+    for (name, clause, late, arg, bound) in CHANGED {
+        for (concept, used) in [
+            (String::new(), "K<T>"),
+            ("template<class... T> concept J = (K<T> && ...);\n".to_owned(), "J<T, T>"),
+        ] {
+            let made = format!(
+                "struct P {{ int i; void m(int); }};\nstruct Z;\n\
+                 template<class> struct Y {{ int y; }};\n\
+                 template<class T> struct Tr {{ static constexpr int v = 1; }};\n\
+                 constexpr int one() {{ return 1; }}\nnamespace n {{ struct N {{}}; }}\n\
+                 template<class T> concept K = {clause};\n{concept}\
+                 template<class T> using A = int[{used} ? 2 : 1];\n\
+                 template<class T> using B = int[{used} ? 2 : 1];\nextern A<{arg}> x;\n"
+            );
+            let rest =
+                format!("{late}extern B<{arg}> y;\nextern int y[{bound}];\nextern A<{arg}> z;\n");
+            std::fs::write(dir.join("a.cpp"), format!("{made}{rest}")).unwrap();
+            let expected = all_keys(&dir, &[]);
+            assert!(expected.iter().filter(|k| k.starts_with("alias:")).count() == 2, "{name}");
+            std::fs::write(
+                dir.join("m.cppm"),
+                format!("export module m;\nexport extern \"C++\" {{\n{made}}}\n"),
+            )
+            .unwrap();
+            std::fs::write(dir.join("a.cpp"), format!("import m;\n{rest}")).unwrap();
+            let image = "-fkiln-bmi-image";
+            kiln(&dir, "22", false, &[image, "--precompile", "m.cppm", "-o", "m.pcm"]);
+            let found = all_keys(&dir, &[image, "-fmodule-file=m=m.pcm"]);
+            assert_eq!(found, expected, "{name}, {used}");
+        }
+    }
 }
