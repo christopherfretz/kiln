@@ -563,7 +563,9 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// diagnostic id and `DeducedArgs::empty_packs`, which is not encoded.
 /// Version 399 (WP-5689) carries which `Type` entries name the tag of an
 /// elaborated-type-specifier (`WrittenRefsSection::elaborated_tags`).
-pub(crate) const FORMAT_VERSION: u32 = 399;
+/// Version 400 (WP-6249) carries the failed requirements that a key's
+/// skipped places stand behind (`WrittenRefsSection::subst_skip_stops`).
+pub(crate) const FORMAT_VERSION: u32 = 400;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

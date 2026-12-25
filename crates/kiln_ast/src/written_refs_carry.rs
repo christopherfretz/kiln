@@ -43,7 +43,7 @@
 //! | `subst.deduction_passed` (as `subst_deduction_passed`) | state: the `Deduction` step identities some attempt substituted without failure (§18.14.12, WP-5001), so that a consumer's failed attempt at one of them is `diverged` |
 //! | `subst.deduction_failed_regions` (as `subst_deduction_failed_regions`) | state: the regions the carried `Deduce`-step `Failed` keys failed in (§18.14.12, WP-5001), so that a consumer's pass contradicts a key only when it substituted one of them |
 //! | `subst.judged_checks` (as `subst_judged_checks`) | state: the completed constraint checks found to select nothing without a token, trivial or with a key that an image left out (§18.14.4, WP-6214) |
-//! | `subst.key_skips`, `subst.skipped_names`, `subst.key_exempt` (as `subst_key_skips`, `subst_skipped_names`, `subst_key_exempt`) | state: what each key skipped, could not record or reached at an exempt place (§18.14.11, §18.14.15, WP-5745) |
+//! | `subst.key_skips`, `subst.skipped_names`, `subst.skip_stops`, `subst.key_exempt` (as `subst_key_skips`, `subst_skipped_names`, `subst_skip_stops`, `subst_key_exempt`) | state: what each key skipped and behind which failed requirement, could not record or reached at an exempt place (§18.14.11, §18.14.15, WP-5745, WP-6249) |
 //! | `subst.inst_caller_events` (as `subst_inst_caller_events`) | state: the attempt events each instantiation gave its caller, which a reuse gives its own (§18.9.3, WP-4987) |
 //! | `subst.attempts` | rebuilt from the closures' owners at the first use after a restore (§18.14.3, WP-5613) |
 //! | `subst.not_completed`, `subst.withheld_defaults`, `subst.withheld_runs`, `subst.inert_key_commits`, `subst.dependent_no_account_commits`, `subst.failed_run_no_remark`, `subst.extent_charges`, `subst.conserved_certified`, `subst.late_charges`, `subst.late_work` | the parse's own counts, not carried (a restore starts at 0) |
@@ -63,7 +63,7 @@ use super::formed::FormedTable;
 use super::made_by::MadeBy;
 use super::pseudo_dtor::{PseudoDtorLink, links_ok};
 use super::search::SearchTable;
-use super::skips::KeySkipRec;
+use super::skips::{KeySkipRec, stops_ok};
 use super::template_id::TemplateIdTable;
 use super::{
     AdlReach, AdlSet, AdlSetId, CallerEvent, CauseIndices, DeclGroupRec, DeduceRegion,
@@ -76,11 +76,11 @@ use super::{
     REF_FOLDED_OPERAND, REF_GROUP, REF_WOULD_BE_DEPENDENT, ROUTES_AMBIGUOUS, ROUTES_COMPLETE,
     RefExtra, RefLead, RefRole, RefUdirPath, RegionSpan, RootSlot, RootTag, Route, RouteKind,
     RouteSetId, RouteSetKey, RouteSetRec, SPEC_DEAD, SelectionCoverageState, SelectionPlace,
-    SkippedName, SmallIds, SpecMiss, SpecRef, SpecRefId, SubstDelegation, SubstFail, SubstKey,
-    SubstKeyId, SubstKind, SubstOutcome, SubstRef, SubstTable, TID_FLAGS_MASK, TOKEN_LESS_DEAD,
-    TOKEN_LESS_DEPENDENT, TemplateIdRecognition, TokenLessCause, TokenLessId, TokenLessKey,
-    TokenLessSelection, UdirChainId, UdirChainRec, UdirPath, Unrecorded, WrittenRef, WrittenRefId,
-    WrittenRefs,
+    SkipStop, SkippedName, SmallIds, SpecMiss, SpecRef, SpecRefId, SubstDelegation, SubstFail,
+    SubstKey, SubstKeyId, SubstKind, SubstOutcome, SubstRef, SubstTable, TID_FLAGS_MASK,
+    TOKEN_LESS_DEAD, TOKEN_LESS_DEPENDENT, TemplateIdRecognition, TokenLessCause, TokenLessId,
+    TokenLessKey, TokenLessSelection, UdirChainId, UdirChainRec, UdirPath, Unrecorded, WrittenRef,
+    WrittenRefId, WrittenRefs,
 };
 use crate::Ast;
 use crate::decl::DeclKind;
@@ -201,6 +201,9 @@ pub struct WrittenRefsSection {
     /// pool of the skipped places, tiled by the records (§18.14.15, WP-5745).
     subst_key_skips: Vec<(SubstKeyId, KeySkipRec)>,
     subst_skipped_names: Vec<SkippedName>,
+    /// The failed requirements some of those places stand behind, tiled by
+    /// the same records (WP-6249).
+    subst_skip_stops: Vec<SkipStop>,
     /// The keys each key reached at a place its certificate leaves out,
     /// sorted by key id (§18.14.11, WP-5745).
     subst_key_exempt: Vec<(SubstKeyId, Vec<ExemptReach>)>,
@@ -330,15 +333,19 @@ fn groups_ok(s: &WrittenRefsSection) -> bool {
 }
 
 impl WrittenRefs {
-    /// The skip records by key id, and their pool in the same order.
-    fn skips_section(&self) -> (Vec<(SubstKeyId, KeySkipRec)>, Vec<SkippedName>) {
+    /// The skip records by key id, and their pools in the same order.
+    fn skips_section(&self) -> (Vec<(SubstKeyId, KeySkipRec)>, Vec<SkippedName>, Vec<SkipStop>) {
         let mut records = sorted(&self.subst.key_skips);
         let mut names = Vec::with_capacity(self.subst.skipped_names.len());
+        let mut stops = Vec::with_capacity(self.subst.skip_stops.len());
         for (id, r) in &mut records {
             r.lo = names.len() as u32;
             names.extend_from_slice(self.subst_skipped_names(*id));
+            let run = self.subst_skip_stops(*id);
+            r.stop_lo = stops.len() as u32;
+            stops.extend_from_slice(run);
         }
-        (records, names)
+        (records, names, stops)
     }
 
     #[allow(clippy::too_many_lines, reason = "packs all written-reference table sections")]
@@ -364,7 +371,7 @@ impl WrittenRefs {
                 }
             }
         }
-        let (subst_key_skips, subst_skipped_names) = self.skips_section();
+        let (subst_key_skips, subst_skipped_names, subst_skip_stops) = self.skips_section();
         let mut subst_place_attempts = Vec::new();
         let mut subst_place_attempt_roles: Vec<DelegationRole> = Vec::new();
         if !self.subst.attempts_by_place.is_empty() {
@@ -518,6 +525,7 @@ impl WrittenRefs {
             subst_key_reach_short: self.subst.key_reach_short.clone(),
             subst_key_skips,
             subst_skipped_names,
+            subst_skip_stops,
             subst_key_exempt: {
                 let mut keys: Vec<_> =
                     self.subst.key_exempt.iter().map(|(&id, r)| (id, r.to_vec())).collect();
@@ -1025,6 +1033,7 @@ impl WrittenRefs {
             key_after_failure: s.subst_key_after_failure.drain(..).collect(),
             key_skips: s.subst_key_skips.drain(..).collect(),
             skipped_names: std::mem::take(&mut s.subst_skipped_names),
+            skip_stops: std::mem::take(&mut s.subst_skip_stops),
             key_exempt: s.subst_key_exempt.drain(..).map(|(id, r)| (id, r.into())).collect(),
             not_completed: [0; SubstKind::ALL.len()],
             withheld_defaults: 0,
@@ -1079,7 +1088,7 @@ impl WrittenRefs {
     /// that the key's account and its counted places cover.
     fn check_subst_skips(s: &WrittenRefsSection) -> Result<(), &'static str> {
         let key = |id: SubstKeyId| s.subst_keys.get(id.index());
-        let mut end = 0usize;
+        let (mut end, mut stop_end) = (0usize, 0usize);
         if !s.subst_key_skips.windows(2).all(|w| w[0].0 < w[1].0)
             || !s.subst_key_skips.iter().all(|&(id, r)| {
                 let lo = end;
@@ -1087,12 +1096,18 @@ impl WrittenRefs {
                 let (Some(k), Some(names)) = (key(id), s.subst_skipped_names.get(lo..end)) else {
                     return false;
                 };
-                r.lo as usize == lo
+                let stop_lo = stop_end;
+                stop_end = stop_end.saturating_add(usize::from(r.stops));
+                let Some(stops) = s.subst_skip_stops.get(stop_lo..stop_end) else { return false };
+                r.stop_lo as usize == stop_lo
+                    && stops_ok(names.iter().map(|n| n.stop), stops.len())
+                    && r.lo as usize == lo
                     && (r.len != 0 || r.unrecorded != 0)
                     && k.unaccounted().is_none_or(|n| r.charged <= n)
                     && usize::from(r.charged) <= names.iter().filter(|n| n.reason.counts()).count()
             })
             || end != s.subst_skipped_names.len()
+            || stop_end != s.subst_skip_stops.len()
         {
             return Err("a substitution key's skipped places out of order or out of range");
         }
@@ -3463,6 +3478,9 @@ mod tests {
         ("skipped entry out of range", |s| {
             s.subst_skipped_names[0].entry = Some(WrittenRefId::from_index(99));
         }),
+        ("a skipped place behind no stop of its key", |s| s.subst_skipped_names[0].stop = 2),
+        ("a stop with no place behind it", |s| s.subst_skipped_names[0].stop = 0),
+        ("a stop of no key", |s| s.subst_key_skips[0].1.stops = 0),
         ("skipped places of no key", |s| s.subst_key_skips.clear()),
         ("a skip record of no key", |s| s.subst_key_skips[0].0 = SubstKeyId::from_index(99)),
         ("a skip charge past the counted places", |s| s.subst_key_skips[0].1.charged = 2),
@@ -3506,9 +3524,10 @@ mod tests {
         ast.written_refs.set_outer_bound(tu, &[ob]);
         let deleg = SubstDelegation { kind: K::Alias, template: tu, args, extra: 0 };
         let skipped = [
-            SkippedName::entry(e1, SkipReason::Conjunct),
+            SkippedName { stop: 1, ..SkippedName::entry(e1, SkipReason::Conjunct) },
             SkippedName::operand(Loc::from_raw(9), SkipReason::ParameterOnly),
         ];
+        let stops = [SkipStop { at: Loc::from_raw(7), ordinal: 2 }];
         let key = ast
             .written_refs
             .commit_subst_with_account(
@@ -3531,7 +3550,7 @@ mod tests {
                     failure: None,
                     diverged: false,
                     reach_short: &[e0],
-                    skips: SkipCommit { names: &skipped, unrecorded: 1, charged: 1 },
+                    skips: SkipCommit { names: &skipped, stops: &stops, unrecorded: 1, charged: 1 },
                 },
             )
             .unwrap();
@@ -3552,6 +3571,7 @@ mod tests {
         assert_eq!(wr.subst_not_reached(key), &[e1]);
         assert_eq!(wr.subst_reach_short(key), &[e0]);
         assert_eq!(wr.subst_skipped_names(key), &skipped);
+        assert_eq!(wr.subst_skip_stops(key), &stops);
         assert_eq!((wr.subst_unrecorded(key), wr.subst_skip_charge(key)), (1, 1));
         assert_eq!(&*wr.subst.key_exempt[&key], &exempt);
 

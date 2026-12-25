@@ -364,7 +364,9 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 288 (WP-5689) carries which `Type` entries name the tag of an
 /// elaborated-type-specifier (`elaborated_tags`, after `dtor_companions`) in
 /// `refs`.
-pub const IMAGE_VERSION: u32 = 288;
+/// Version 289 (WP-6249) carries the failed requirements that a key's
+/// skipped places stand behind (§18.14.15).
+pub const IMAGE_VERSION: u32 = 289;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

@@ -6350,7 +6350,10 @@ unit-level reason prints "image census for '<module>': no image:
 refused top-level declaration in source order, "refused: <example>:
 <reason>", for per-header tables.
 
-**Versioning and the fingerprint.** Version 288 (WP-5689) carries the names of
+**Versioning and the fingerprint.** Version 289 (WP-6249) carries, with the
+skipped places of a key, the failed requirements they stand behind
+(spec/ast.md §18.14.15).
+Version 288 (WP-5689) carries the names of
 elaborated-type-specifiers without a route set (`elaborated_tags`, after
 `dtor_companions`) in `refs` (spec/ast.md §18.16.1).
 Version 285 (WP-5944) has the layout of

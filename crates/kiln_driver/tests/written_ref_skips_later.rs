@@ -75,6 +75,8 @@ fn places(tag: &str, source: &str, level: u32, of: &str) -> Vec<(String, String)
         }
         let Some((_, at)) = line.split_once(" skipped-at=") else { continue };
         let (at, word) = at.split_once(" reason=").unwrap();
+        // Where the check stopped is `written_ref_stops.rs`'s.
+        let word = word.split_once(" after=").map_or(word, |x| x.0);
         let (row, column) = at.split_once(':').unwrap();
         let (row, column): (usize, usize) = (row.parse().unwrap(), column.parse().unwrap());
         let text = &lines[row - 1][column - 1..];

@@ -2136,7 +2136,8 @@ keys  key=sat:s1::NC@891:28<s1::Cl<long>> unaccounted-misses=1
 keys  key=sat:s1::NR@892:28<s1::Cl<long>> rows=0 unaccounted=2 unsatisfied cert=0
 keys  key=sat:s1::NR@892:28<s1::Cl<long>> skipped=1 unrecorded=0 text-only=0 through=0
 keys  key=sat:s1::NR@892:28<s1::Cl<long>> skipped-reason=unknown:1
-keys  key=sat:s1::NR@892:28<s1::Cl<long>> skipped-at=892:46 reason=unknown
+keys  key=sat:s1::NR@892:28<s1::Cl<long>> skipped-after=892:46#1
+keys  key=sat:s1::NR@892:28<s1::Cl<long>> skipped-at=892:46 reason=unknown after=892:46#1
 keys  key=sat:s1::NR@892:28<s1::Cl<long>> place=written:concept@899:37
 keys  key=sat:s1::NR@892:28<s1::Cl<long>> place=written:concept@902:39
 keys  key=sat:s1::NR@892:28<s1::Cl<long>> root[0]=requires { }

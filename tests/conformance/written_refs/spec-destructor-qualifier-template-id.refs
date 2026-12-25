@@ -230,7 +230,8 @@ keys  key=sat:Fails@63:28<S> unaccounted-misses=1
 keys  key=sat:Holds@61:28<No> rows=4 unaccounted=2 unsatisfied cert=0
 keys  key=sat:Holds@61:28<No> skipped=1 unrecorded=0 text-only=0 through=0
 keys  key=sat:Holds@61:28<No> skipped-reason=unknown:1
-keys  key=sat:Holds@61:28<No> skipped-at=62:22 reason=unknown
+keys  key=sat:Holds@61:28<No> skipped-after=62:22#1
+keys  key=sat:Holds@61:28<No> skipped-at=62:22 reason=unknown after=62:22#1
 keys  key=sat:Holds@61:28<No> place=written:concept@87:16
 keys  key=sat:Holds@61:28<No> made=spec:62:37-62:38 nns 'W' -> No::N::W@86:49 spec=Holds@61:28
 keys  key=sat:Holds@61:28<No> made=spec:62:46-62:47 type 'W' -> No::N::W@86:49 spec=Holds@61:28

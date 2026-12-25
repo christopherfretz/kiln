@@ -38,7 +38,8 @@ keys  key=sat:C@22:28<S> unaccounted-misses=1
 keys  key=sat:C@22:28<int> rows=0 unaccounted=2 unsatisfied cert=0
 keys  key=sat:C@22:28<int> skipped=1 unrecorded=0 text-only=0 through=0
 keys  key=sat:C@22:28<int> skipped-reason=unknown:1
-keys  key=sat:C@22:28<int> skipped-at=22:45 reason=unknown
+keys  key=sat:C@22:28<int> skipped-after=22:43#1
+keys  key=sat:C@22:28<int> skipped-at=22:45 reason=unknown after=22:43#1
 keys  key=sat:C@22:28<int> place=written:concept@24:16
 keys  key=sat:C@22:28<int> root[0]=requires { }
 keys  key=sat:C@22:28<int> unaccounted-misses=1

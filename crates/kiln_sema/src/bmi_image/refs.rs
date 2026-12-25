@@ -46,12 +46,12 @@ use kiln_ast::written_refs::{
     ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RefLookup, RefQualifier, RefRole, RefUdirPath, RegionPart,
     RegionSpan, RootSlot, RootTag, Route, RouteKind, RouteSetId, SEARCH_ADL, SEARCH_CONVERSIONS,
     SEARCH_FLAGS, SEARCH_MEMBER, SEARCH_MEMBER_REVERSED, SEARCH_PER_INSTANTIATION,
-    SUBST_NO_ACCOUNT, SelectionPlace, SkipCommit, SkipReason, SkippedName, SpecMissFrame, SpecRef,
-    SpecRefId, SubstAccountCommit, SubstDelegation, SubstFail, SubstKeyId, SubstKind, SubstOutcome,
-    SubstRef, TID_FLAGS_MASK, TOKEN_LESS_DEPENDENT, TemplateDeclKind, TemplateIdContext,
-    TemplateIdRecognition, TemplateIdRecognitionBasis, TokenLessCause, TokenLessId, TokenLessRole,
-    TokenLessSelection, UdirChainId, UdirPath, Unrecorded, WrittenRef, WrittenRefId, search_names,
-    search_reversible,
+    SUBST_NO_ACCOUNT, SelectionPlace, SkipCommit, SkipReason, SkipStop, SkippedName, SpecMissFrame,
+    SpecRef, SpecRefId, SubstAccountCommit, SubstDelegation, SubstFail, SubstKeyId, SubstKind,
+    SubstOutcome, SubstRef, TID_FLAGS_MASK, TOKEN_LESS_DEPENDENT, TemplateDeclKind,
+    TemplateIdContext, TemplateIdRecognition, TemplateIdRecognitionBasis, TokenLessCause,
+    TokenLessId, TokenLessRole, TokenLessSelection, UdirChainId, UdirPath, Unrecorded, WrittenRef,
+    WrittenRefId, search_names, search_reversible, stops_ok,
 };
 use kiln_ast::written_refs::{
     CallerEvent, DefOnlyObject, DefOnlyRoute, DefOnlyRoutes, DefOnlySite, DependentBaseAnswer,
@@ -96,7 +96,9 @@ const KEY_SPELLING: u8 = 4;
 const KEY_SKIPS: u8 = 8;
 /// The key carries what its certificate leaves out (§18.14.11).
 const KEY_EXEMPT: u8 = 16;
-const SKIP_NAME_BYTES: usize = 4 + 4 + 1;
+const SKIP_NAME_BYTES: usize = 4 + 4 + 1 + 2;
+/// The bytes of one stop of a key.
+const SKIP_STOP_BYTES: usize = 4 + 4;
 const KEYS_ON: u8 = 1;
 const KEYS_DIAG_SCHEMA: u8 = 2;
 const DELEG_LINKED: u8 = 0x80;
@@ -678,22 +680,26 @@ pub(super) struct KeyRec {
 }
 
 /// What a key skipped (spec/ast.md §18.14.15): the names it looked up and
-/// has no row for, the part of its account that stands for `names`, and the
-/// skipped places.
+/// has no row for, the part of its account that stands for `names`, the
+/// skipped places, and the failed requirements some stand behind (first
+/// token or `NONE`, and the number).
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(super) struct SkipsRec {
     unrecorded: u32,
     charged: u16,
     names: Vec<SkipNameRec>,
+    stops: Vec<(u32, u32)>,
 }
 
 /// One skipped place: its entry, or `NONE` and where the operand starts
-/// (`NONE` too for a place the image has no offset of), and the reason.
+/// (`NONE` too for a place the image has no offset of), the reason, and the
+/// number of its stop from 1 (0: none).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) struct SkipNameRec {
     entry: u32,
     at: u32,
     reason: u8,
+    stop: u16,
 }
 
 /// A key's spelling record (spec/ast.md §18.14.13, WP-5118): written
@@ -2412,13 +2418,18 @@ impl Writer<'_, '_, '_> {
                     if n.entry.is_some() && entry == NONE {
                         return None;
                     }
-                    names.push(SkipNameRec { entry, at, reason: n.reason as u8 });
+                    names.push(SkipNameRec { entry, at, reason: n.reason as u8, stop: n.stop });
+                }
+                let mut stops = Vec::with_capacity(t.subst_skip_stops(id).len());
+                for s in t.subst_skip_stops(id) {
+                    stops.push((self.ref_loc(s.at).unwrap_or(NONE), s.ordinal));
                 }
                 let (unrecorded, charged) = (t.subst_unrecorded(id), t.subst_skip_charge(id));
                 let skips = (!names.is_empty() || unrecorded != 0).then_some(SkipsRec {
                     unrecorded,
                     charged,
                     names,
+                    stops,
                 });
                 let mut exempt = Vec::with_capacity(t.subst_exempt_reaches(id).len());
                 for x in t.subst_exempt_reaches(id) {
@@ -3583,6 +3594,12 @@ fn encode_keys(b: &mut Wr, t: &RefsRec) {
                 b.u32(n.entry);
                 b.u32(n.at);
                 b.u8(n.reason);
+                b.u16(n.stop);
+            }
+            b.len(s.stops.len());
+            for &(at, ordinal) in &s.stops {
+                b.u32(at);
+                b.u32(ordinal);
             }
         }
         if !k.exempt.is_empty() {
@@ -4178,9 +4195,14 @@ fn decode_keys(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
             let (unrecorded, charged) = (r.u32()?, r.u16()?);
             let mut names = Vec::new();
             for _ in 0..r.count(SKIP_NAME_BYTES)? {
-                names.push(SkipNameRec { entry: r.u32()?, at: r.u32()?, reason: r.u8()? });
+                let (entry, at, reason, stop) = (r.u32()?, r.u32()?, r.u8()?, r.u16()?);
+                names.push(SkipNameRec { entry, at, reason, stop });
             }
-            Some(SkipsRec { unrecorded, charged, names })
+            let mut stops = Vec::new();
+            for _ in 0..r.count(SKIP_STOP_BYTES)? {
+                stops.push((r.u32()?, r.u32()?));
+            }
+            Some(SkipsRec { unrecorded, charged, names, stops })
         } else {
             None
         };
@@ -4985,8 +5007,8 @@ fn key_failure_ok(key: &KeyRec, outcome: SubstOutcome, entries: &[EntryRec]) -> 
 }
 
 /// A skip record that holds something, of a key with an account: places of
-/// known reasons, each an entry once or an operand, and no more of them in
-/// the account than count.
+/// known reasons, each an entry once or an operand, no more of them in the
+/// account than count, and stops that fit them.
 fn skips_ok(s: &SkipsRec, unaccounted: u16, entries: u32) -> bool {
     let reason = |n: &SkipNameRec| SkipReason::from_u8(n.reason);
     let counted = s.names.iter().filter(|n| reason(n).is_some_and(SkipReason::counts)).count();
@@ -4995,6 +5017,7 @@ fn skips_ok(s: &SkipsRec, unaccounted: u16, entries: u32) -> bool {
         && unaccounted != SUBST_NO_ACCOUNT
         && s.charged <= unaccounted
         && usize::from(s.charged) <= counted
+        && stops_ok(s.names.iter().map(|n| n.stop), s.stops.len())
         && s.names.iter().all(|n| {
             reason(n).is_some()
                 && (n.entry == NONE || n.entry < entries && n.at == NONE && seen.insert(n.entry))
@@ -5285,7 +5308,11 @@ pub(super) fn refs_offsets(img: &Image, offs: &mut Vec<u32>) {
     }
     offs.extend(t.spec_misses.iter().map(|m| m.1).filter(|&o| o != NONE));
     let skips = t.keys.iter().filter_map(|k| k.skips.as_ref());
-    offs.extend(skips.flat_map(|s| &s.names).map(|n| n.at).filter(|&o| o != NONE));
+    offs.extend(
+        skips
+            .flat_map(|s| s.names.iter().map(|n| n.at).chain(s.stops.iter().map(|x| x.0)))
+            .filter(|&o| o != NONE),
+    );
 }
 
 /// The section's declaration words, argument-dependent sets and route sets,
@@ -6574,21 +6601,27 @@ impl Sema<'_, '_> {
                         how: RefLookup::from_u8(r.how).unwrap_or_default(),
                     });
                 }
-                let (mut skipped_names, mut skips) = (Vec::new(), SkipCommit::default());
+                let (mut skipped_names, mut stops) = (Vec::new(), Vec::new());
+                let mut skips = SkipCommit::default();
+                let loc_or_none = |at| if at == NONE { Loc::INVALID } else { cx.main.get(at) };
                 if let Some(s) = &k.skips {
                     for n in &s.names {
                         let reason = SkipReason::from_u8(n.reason)?;
-                        skipped_names.push(if n.entry != NONE {
-                            SkippedName::entry(*pushed.get(n.entry as usize)?, reason)
-                        } else if n.at != NONE {
-                            SkippedName::operand(cx.main.get(n.at), reason)
+                        let place = if n.entry == NONE {
+                            SkippedName::operand(loc_or_none(n.at), reason)
                         } else {
-                            SkippedName::operand(Loc::INVALID, reason)
-                        });
+                            SkippedName::entry(*pushed.get(n.entry as usize)?, reason)
+                        };
+                        skipped_names.push(SkippedName { stop: n.stop, ..place });
                     }
+                    stops.extend(
+                        s.stops
+                            .iter()
+                            .map(|&(at, ordinal)| SkipStop { at: loc_or_none(at), ordinal }),
+                    );
                     (skips.unrecorded, skips.charged) = (s.unrecorded, s.charged);
                 }
-                skips.names = &skipped_names;
+                (skips.names, skips.stops) = (&skipped_names, &stops);
                 let mut exempt = Vec::with_capacity(k.exempt.len());
                 for (d, reason) in &k.exempt {
                     let reason = *ExemptReason::ALL.get(usize::from(*reason))?;
@@ -7334,10 +7367,17 @@ mod tests {
             unrecorded: 1,
             charged: 1,
             names: vec![
-                SkipNameRec { entry: 1, at: NONE, reason: SkipReason::Conjunct as u8 },
-                SkipNameRec { entry: NONE, at: 3, reason: SkipReason::ParameterOnly as u8 },
-                SkipNameRec { entry: NONE, at: NONE, reason: SkipReason::Unknown as u8 },
+                SkipNameRec { entry: 1, at: NONE, reason: SkipReason::Conjunct as u8, stop: 2 },
+                SkipNameRec {
+                    entry: NONE,
+                    at: 3,
+                    reason: SkipReason::ParameterOnly as u8,
+                    stop: 0,
+                },
+                SkipNameRec { entry: NONE, at: NONE, reason: SkipReason::Unknown as u8, stop: 1 },
             ],
+            // One with an offset and one without.
+            stops: vec![(2, 1), (NONE, 3)],
         });
         alias.exempt = vec![(
             DelegRec {
@@ -7465,8 +7505,11 @@ mod tests {
             ("unknown skip reason", |t| skips(t).names[0].reason = 99),
             ("a skip charge past the account", |t| skips(t).charged = 2),
             ("a skip charge past the counted places", |t| skips(t).names.truncate(0)),
+            ("a skipped place behind no stop of its key", |t| skips(t).names[0].stop = 3),
+            ("a stop with no place behind it", |t| skips(t).names[0].stop = 0),
             ("a skip record of nothing", |t| {
-                *skips(t) = SkipsRec { unrecorded: 0, charged: 0, names: Vec::new() };
+                *skips(t) =
+                    SkipsRec { unrecorded: 0, charged: 0, names: Vec::new(), stops: Vec::new() };
             }),
             ("unknown exempt reason", |t| t.keys[0].exempt[0].1 = 2),
             ("an exempt key of a non-template word", |t| t.keys[0].exempt[0].0.template = 1000),

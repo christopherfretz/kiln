@@ -253,6 +253,8 @@ pub(crate) struct Saved {
     /// `a < b` there) is not part of the template, so its immediate
     /// invocations are evaluated ([expr.const]/25).
     dependent_depth: u32,
+    /// The mem-initializer that needed the definition makes no object in it.
+    ctor_entity: Option<(InitEntity, ConstructionKind)>,
     /// The lookups of the calls around the use, whose rows are not made
     /// yet: the body's calls do not push them out.
     call_lookups: crate::written_candidates::CallLookups,
@@ -346,6 +348,7 @@ impl Sema<'_, '_> {
             pending_tid_uses: std::mem::take(&mut self.special.pending_tid_uses),
             access_ctx: self.access_ctx.take(),
             dependent_depth: std::mem::take(&mut self.ast.templates.dependent_depth),
+            ctor_entity: self.ctor_entity.take(),
             call_lookups: std::mem::take(&mut self.written_walk_prov.call_lookups),
         };
         self.ctx = member;
@@ -379,6 +382,7 @@ impl Sema<'_, '_> {
         self.special.pending_tid_uses.extend(inner);
         self.access_ctx = saved.access_ctx;
         self.ast.templates.dependent_depth = saved.dependent_depth;
+        self.ctor_entity = saved.ctor_entity;
         self.written_walk_prov.call_lookups = saved.call_lookups;
     }
 
@@ -1268,6 +1272,30 @@ impl Sema<'_, '_> {
                         msg = msg.with_note(n);
                     }
                     self.emit(msg);
+                    return None;
+                }
+                // [class.abstract]/3: no object of an abstract class is
+                // created except as a base subobject, also by a delegating
+                // constructor (clang `checkAbstractType` in
+                // `InitializationSequence::Perform`). The one place for
+                // every constructed object; one that no constructor
+                // creates is checked where it is formed
+                // (spec/sema-class.md §3.4).
+                // The member of a closure is not asked here: the capture
+                // has its own error.
+                if matches!(entity, InitEntity::Var)
+                    && call.info.kind == ConstructionKind::Complete
+                    && self.abstract_class(ty).is_some()
+                {
+                    // clang names the type that a user-defined conversion
+                    // from a class creates without its cv-qualifiers.
+                    let from_class = matches!(sites.deleted_as, DeletedAs::Conversion(_))
+                        && call
+                            .args
+                            .iter()
+                            .any(|&a| self.ast.types.as_record(self.ety(a)).is_some());
+                    let made = if from_class { conv::strip_cv(self, ty) } else { ty };
+                    self.require_non_abstract_alloc(sites.deleted, made);
                     return None;
                 }
                 // An inheriting constructor is accessed, and takes its

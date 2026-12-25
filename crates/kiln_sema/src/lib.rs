@@ -1437,7 +1437,15 @@ pub struct Sema<'a, 'sm> {
     /// The subobject the next constructor call initializes, set by a
     /// mem-initializer and consumed by the outermost constructor call it
     /// builds (clang's `InitializedEntity` for bases, members and
-    /// delegation; spec/sema-class.md §4.9).
+    /// delegation; spec/sema-class.md §4.9). It stands for the call that
+    /// makes that subobject itself: nothing made on the way sees it (§3.4).
+    ///
+    /// Four of the places that take or put back the mark are guards that no
+    /// known program needs, because a mem-initializer's arguments are analysed
+    /// before the mark is set and most constructor paths take it first: the
+    /// take and the put back around a synthesized definition (`push_synth`,
+    /// `pop_synth`), the put back after an instantiation (`in_inst_context`)
+    /// and the take in `check_elided_ctor`.
     pub(crate) ctor_entity: Option<(class::InitEntity, kiln_ast::expr::ConstructionKind)>,
     /// The type a failed constructor call names instead of the class:
     /// the reference a list-initialized temporary binds to (`'const E &'`,

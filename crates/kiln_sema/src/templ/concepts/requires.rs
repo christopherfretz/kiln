@@ -220,8 +220,8 @@ impl Substituter<'_, '_, '_> {
         let mut new_reqs = Vec::with_capacity(items.len());
         // Whether a requirement stands behind the place that failed.
         let mut left = !ok && !items.is_empty();
-        // Where the failed requirement begins.
-        let mut from = None;
+        // The failed requirement: its number from 1, 0 for a parameter.
+        let mut failed = (!ok).then_some(0);
         if ok {
             let n = items.len();
             for (i, &r) in items.iter().enumerate() {
@@ -231,11 +231,7 @@ impl Substituter<'_, '_, '_> {
                 } else {
                     ok = false;
                     left = i + 1 < n;
-                    from = Some(match r {
-                        Requirement::Simple(x) | Requirement::Nested(x) => self.sema.begin_loc(x),
-                        Requirement::Compound { expr, .. } => self.sema.begin_loc(expr),
-                        Requirement::Type(_, loc) => loc,
-                    });
+                    failed = Some(i as u32 + 1);
                     break;
                 }
                 // The first requirement left dependent decides nothing
@@ -287,7 +283,7 @@ impl Substituter<'_, '_, '_> {
         }
         if !ok {
             // The requirements behind the failed one are left out.
-            self.sema.note_skipped_requirements(e, from, left);
+            self.sema.note_skipped_requirements(e, failed, left);
         }
         // An unsatisfied requirement settles the value even when a local
         // parameter's type still names a retained level

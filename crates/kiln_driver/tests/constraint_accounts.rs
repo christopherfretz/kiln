@@ -872,7 +872,11 @@ fn a_guide_whose_signature_failed_lists_its_places() {
             let found = of(key, " unaccounted=");
             assert!(found.len() == 1 && found[0].starts_with(account), "{key} {level}\n{text}");
         }
-        assert_eq!(of("C", " skipped-at="), ["4:47 reason=unknown"], "level {level}\n{text}");
+        assert_eq!(
+            of("C", " skipped-at="),
+            ["4:47 reason=unknown after=4:47#1"],
+            "level {level}\n{text}"
+        );
     }
 }
 
@@ -2710,23 +2714,39 @@ fn an_open_key_of_a_repeated_clause_leaves_the_written_one_incomplete() {
     }
 }
 
-/// The forms of open satisfaction keys that do not lead to the clause they
-/// checked, whose names read complete all the same. Each names the package
-/// that closes it, which has to turn its line here.
+/// The key of the implicit `operator==` of a constrained `<=>` answers for the
+/// clause as written, as that function's does ([class.compare.default]/4):
+/// it has an account, and what it counts leaves the names incomplete (WP-6249).
 #[test]
-fn open_keys_without_a_link_to_their_clause() {
+fn the_key_of_an_implicit_equality_answers_for_the_clause() {
     let ordering = "namespace std { struct strong_ordering { int v;\n\
          static const strong_ordering equal, less, greater;\n\
          friend constexpr bool operator==(strong_ordering, int) { return true; }\n\
          friend constexpr bool operator<(strong_ordering, int) { return false; } };\n\
          inline constexpr strong_ordering strong_ordering::equal{0}, strong_ordering::less{-1}, strong_ordering::greater{1}; }\n";
-    let spaceship = format!(
-        "{ordering}template<class T> struct W {{ int v; std::strong_ordering operator<=>(const W&) const requires (T::v) = default; }};\n\
-         bool b = W<Y>{{1}} == W<Y>{{1}};"
-    );
+    for (clause, state) in [("(T::v)", "complete"), ("(true || T::v)", "incomplete(key-account")] {
+        for (name, op) in [("implicit-equality", "=="), ("its-spaceship", "<=>")] {
+            let source = format!(
+                "{GUIDES}{ordering}template<class T> struct W {{ int v; std::strong_ordering operator<=>(const W&) const requires {clause} = default; }};\n\
+                 auto b = W<Y>{{1}} {op} W<Y>{{1}};\n"
+            );
+            for level in ["22", "19"] {
+                assert_eq!(
+                    clause_coverage(name, level, &source, clause),
+                    (vec![state.to_owned()], false),
+                    "{name}, level {level}, {clause}"
+                );
+            }
+        }
+    }
+}
+
+/// The forms of open satisfaction keys that do not lead to the clause they
+/// checked, whose names read complete all the same. Each names the package
+/// that closes it, which has to turn its line here.
+#[test]
+fn open_keys_without_a_link_to_their_clause() {
     for (name, state, source) in [
-        // WP-5686: the implicit `operator==` of a constrained `<=>`.
-        ("implicit-equality", "complete", spaceship.as_str()),
         // WP-5686: the clause of a lambda that is not generic is no part of
         // its own, but of the body the lambda is in.
         (

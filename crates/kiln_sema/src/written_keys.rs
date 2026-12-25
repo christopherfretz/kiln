@@ -784,6 +784,9 @@ pub(crate) enum ScopeEvent {
     /// Where the requirement begins that failed in the requires-expression
     /// of the next `Skipped`: what stands in front of it was substituted.
     SkipFrom(Loc),
+    /// The number of that requirement among those of its requires-expression
+    /// (from 1; 0 for a parameter).
+    RequiresStop(u32),
     /// A place left out that has no operand of its own to name: the pattern
     /// of a pack expansion with elements left (§18.14.15).
     SkippedAt(Loc, SkipReason),
@@ -7527,6 +7530,7 @@ impl Sema<'_, '_> {
                 | ScopeEvent::Unrecorded
                 | ScopeEvent::Skipped(..)
                 | ScopeEvent::SkipFrom(..)
+                | ScopeEvent::RequiresStop(..)
                 | ScopeEvent::SkippedAt(..)
                 | ScopeEvent::FailedPart(..)
                 | ScopeEvent::Cut(..)
@@ -19995,6 +19999,7 @@ impl Sema<'_, '_> {
                 reach_short: &account.reach_short,
                 skips: SkipCommit {
                     names: &skips.names,
+                    stops: &skips.stops,
                     unrecorded: skips.unrecorded,
                     charged: skips.charged,
                 },
@@ -20573,6 +20578,7 @@ impl Sema<'_, '_> {
                 | ScopeEvent::Unrecorded
                 | ScopeEvent::Skipped(..)
                 | ScopeEvent::SkipFrom(..)
+                | ScopeEvent::RequiresStop(..)
                 | ScopeEvent::SkippedAt(..)
                 | ScopeEvent::FailedPart(..)
                 | ScopeEvent::Cut(..)
@@ -22363,6 +22369,7 @@ impl Sema<'_, '_> {
             | ScopeEvent::Unrecorded
             | ScopeEvent::Skipped(..)
             | ScopeEvent::SkipFrom(..)
+            | ScopeEvent::RequiresStop(..)
             | ScopeEvent::SkippedAt(..)
             | ScopeEvent::FailedPart(..)
             | ScopeEvent::Cut(..)
@@ -30795,7 +30802,7 @@ pub(crate) mod tests {
                                 failure: None,
                                 diverged: false,
                                 reach_short: &[],
-                                skips: SkipCommit { names: &[], unrecorded, charged: 0 },
+                                skips: SkipCommit { unrecorded, ..SkipCommit::default() },
                             },
                         )
                         .unwrap()

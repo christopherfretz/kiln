@@ -1238,16 +1238,12 @@ fn bind_reference(
                     s.emit(d);
                     return Ok(s.recover_err(&[e], at));
                 }
-                // [class.abstract]/3: the /5.4.1 temporary is an object
-                // of an abstract class (clang's `checkAbstractType`). From
-                // a class, only a converting constructor creates one, not a
-                // conversion function.
+                // A temporary of an abstract class was rejected
+                // ([class.abstract]/3): nothing is bound, so its lifetime
+                // is not judged (clang's `ExprError`).
                 if let Ok(x) = r
-                    && !s.is_err_expr(x)
-                    && (!class_src
-                        || s.ast.exprs.get(s.ignore_implicit(x)).kind()
-                            == ExprKind::CXXConstructExpr)
-                    && s.require_non_abstract_alloc(at, if class_src { r_un } else { referee })
+                    && s.is_err_expr(s.ignore_implicit(x))
+                    && s.abstract_class(referee).is_some()
                 {
                     return Ok(s.recover_err(&[x], at));
                 }

@@ -97,6 +97,9 @@ impl Sema<'_, '_> {
     /// definition, not from where the instantiation was required).
     pub(crate) fn in_inst_context<R>(&mut self, ctx: DeclId, f: impl FnOnce(&mut Self) -> R) -> R {
         let saved = self.enter_inst_context(ctx);
+        // An instantiation makes no part of the object that the outer
+        // mem-initializer initializes ([`Sema::ctor_entity`]).
+        let entity = self.ctor_entity.take();
         // Likewise the outer expression's deleted functions and template-id
         // warnings waiting for their use: an instantiated body's
         // full-expressions do not report them (WP-1170).
@@ -105,6 +108,7 @@ impl Sema<'_, '_> {
         let default_uses = self.inst.default_arg_uses.take();
         let dependent_cast = std::mem::take(&mut self.inst.dependent_cast);
         let r = self.setting_aside_uses_outside(&[], f);
+        self.ctor_entity = entity;
         self.inst.default_arg_uses = default_uses;
         self.inst.dependent_cast = dependent_cast;
         self.exit_inst_context(saved);

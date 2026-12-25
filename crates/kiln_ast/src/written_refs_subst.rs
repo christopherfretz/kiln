@@ -3058,6 +3058,7 @@ impl WrittenRefs {
             let mut key_reach_short = Vec::new();
             let mut key_skips = FxHashMap::default();
             let mut skipped_names = Vec::new();
+            let mut skip_stops = Vec::new();
             let mut key_exempt = FxHashMap::default();
             let mut key_place_incomplete = FxHashMap::default();
             let mut lost_waiters: Vec<(SubstIdentity, SubstKeyId)> = Vec::new();
@@ -3141,7 +3142,10 @@ impl WrittenRefs {
                     skipped_names.extend_from_slice(
                         &t.skipped_names[rec.lo as usize..(rec.lo + rec.len) as usize],
                     );
-                    key_skips.insert(new_id, super::skips::KeySkipRec { lo, ..rec });
+                    let stop_lo = skip_stops.len() as u32;
+                    let stops = rec.stop_lo as usize..rec.stop_lo as usize + usize::from(rec.stops);
+                    skip_stops.extend_from_slice(&t.skip_stops[stops]);
+                    key_skips.insert(new_id, super::skips::KeySkipRec { lo, stop_lo, ..rec });
                 }
                 if let Some(reached) = t.key_exempt.remove(&old_id) {
                     key_exempt.insert(new_id, reached);
@@ -3191,6 +3195,7 @@ impl WrittenRefs {
             t.key_reach_short = key_reach_short;
             t.key_skips = key_skips;
             t.skipped_names = skipped_names;
+            t.skip_stops = skip_stops;
             t.key_exempt = key_exempt;
             t.key_place_incomplete = key_place_incomplete;
             t.attempt_keys = u32::try_from(
@@ -3426,6 +3431,7 @@ impl WrittenRefs {
         let kdiverged = (size_of::<SubstKeyId>() as u64) * 2;
         let kskips = (size_of::<(SubstKeyId, super::skips::KeySkipRec)>() as u64) * 2;
         let skipped = size_of::<super::SkippedName>() as u64;
+        let stop = size_of::<super::SkipStop>() as u64;
         let exempt_slot = (size_of::<(SubstKeyId, Box<[super::ExemptReach]>)>() as u64) * 2;
         let exempt_heap = t.key_exempt.values().map(|r| size_of_val(&**r) as u64).sum::<u64>();
         let exempt_live = t.key_exempt.len() as u64 * exempt_slot + exempt_heap;
@@ -3488,6 +3494,7 @@ impl WrittenRefs {
             + t.key_diverged.len() as u64 * kdiverged
             + t.key_skips.len() as u64 * kskips
             + t.skipped_names.len() as u64 * skipped
+            + t.skip_stops.len() as u64 * stop
             + exempt_live
             + t.deduction_passed.len() as u64 * deleg * 2
             + t.deduction_failed_regions.len() as u64 * deleg * 2
@@ -3529,6 +3536,7 @@ impl WrittenRefs {
             + t.key_diverged.capacity() as u64 * kdiverged
             + t.key_skips.capacity() as u64 * kskips
             + t.skipped_names.capacity() as u64 * skipped
+            + t.skip_stops.capacity() as u64 * stop
             + t.key_exempt.capacity() as u64 * exempt_slot
             + exempt_heap
             + t.deduction_passed.capacity() as u64 * deleg * 2

@@ -1330,6 +1330,84 @@ virtual base 'A'`).
   - a variable of a class template specialization that is found abstract
     once instantiated (`variable type 'S<int>' is an abstract class`).
   Test: `tests/conformance/class.abstract/abstract-temporary-for-param.cpp`.
+  WP-5869: a call of a conversion function whose result is a prvalue of an
+  abstract class ([basic.lval]: such a prvalue has no abstract class type) is
+  rejected where the function is called (`conversion_function_call`, at the
+  converted operand), whatever takes the result, a reference included, and in
+  an unevaluated operand too; an explicit call `w.operator Z()` is a call
+  expression, not a conversion. It is a substitution failure, so a constraint,
+  a type trait or `decltype` in a trailing return type sees it.
+  Tests: `tests/conformance/class.abstract/abstract-result-of-conversion.cpp`,
+  `abstract-result-of-conversion-sfinae.cpp`,
+  `abstract-result-of-conversion-ok.cpp`.
+  Every object that a constructor creates is checked in one place, where the
+  selected constructor is taken (`use_ctor`; clang `checkAbstractType` in
+  `InitializationSequence::Perform`): temporaries, casts, by-value parameters
+  (`f(1)`, `f({})`), returned objects, a lambda's written return type
+  included, copied or converted operands of the conditional operator, and the
+  lvalue whose copy is the value of a statement expression. The error is at the place where a deleted
+  constructor is reported. A base subobject and a delegating constructor
+  create no object of their own and are exempt, and so is a constructor that
+  is only declared (`abstract-base-subobject-ok.cpp`). The exemption, like the
+  base-object constructor variant, goes by the mark of the mem-initializer
+  (`Sema::ctor_entity`): *the mark stands for the one constructor call that
+  makes the named member, base or object itself, so it is set only for a class
+  or an array of a class, is dropped before the elements of a braced aggregate
+  or array are initialized, and is not seen by overload resolution, an
+  instantiation or an implicit definition*
+  (a member of class type of a braced aggregate that has an initializer of its
+  own in the list gets a mark of its own, so that an access error names the
+  member: `class.access/aggregate-element-access-error.cpp`; a member without
+  one gets none, nor does a base whose braces the list leaves out, WP-6668:
+  `docs/status/deviations.md`)
+  (`abstract-in-mem-initializer-run.cpp`, a table of entity, type and form;
+  `abstract-in-mem-initializer.cpp`,
+  `abstract-in-mem-initializer-conversion.cpp`,
+  `abstract-in-mem-initializer-instantiated.cpp`,
+  `class.base.init/aggregate-base-member-virtual-base-run.cpp`,
+  `abstract-in-mem-initializer-array.cpp`,
+  `abstract-in-mem-initializer-list-ctor-run.cpp`). The member of a closure is
+  marked as a field: the capture has its own error, and the constructor call
+  adds none (`abstract-capture-one-error.cpp`). Where the type of the object is
+  written or deduced (`T()`, `T{}`, `new T`, a compound literal, a capture by
+  copy), it is checked there too, before the initialization. A braced
+  temporary bound to a reference is checked after its initialization, and only
+  if that gave no error (`const Z &r = {1, 2, 3};` is an error about the
+  constructor). Besides these, the result of a conversion function (above) and
+  the thrown object (`throw g()`, checked by the rules for `throw`), these
+  objects that no constructor call stands for are
+  checked where they are formed: from C++17 on the cast of a call's result to the class the call returns (`Z(g())`,
+  `auto(g())`; at the cast); before C++17 a call's result that is the value of
+  a statement expression (`({ g(); })`, `stmt_expr_result_value`;
+  from C++17 on it is accepted); and the backing array of a non-empty
+  `std::initializer_list`, one error with the type `const Z`
+  (`std_initializer_list_init`, which instantiates the class first;
+  `tests/conformance/dcl.init.list/initializer-list-element-instantiated.cpp`).
+  A call's result passed on, `f(g())` or `f({g()})`, initializes the
+  parameter itself and stays accepted from C++17 on, as in clang; before, it
+  is copied and rejected.
+  Tests: `abstract-parameter-constructed.cpp`, `abstract-cast-of-call.cpp`,
+  `abstract-cast-auto.cpp`, `abstract-conditional-copy.cpp`,
+  `abstract-conditional-converted.cpp`, `abstract-initializer-list.cpp`,
+  `abstract-lambda-returned.cpp`, `abstract-statement-expression.cpp`,
+  `abstract-copy-cxx14.cpp`; for constraints and deduction
+  `abstract-object-sfinae.cpp`.
+  An initialized variable is checked again after deduction and after its
+  class is instantiated for the initializer (`act_on_init_inner`), because the
+  declarator could not tell: `auto x = f();`
+  (`abstract-deduced-variable.cpp`).
+  The returned object of a function with a deduced return type is checked at
+  the operand (`abstract-deduced-return.cpp`).
+  A lambda's parameters are checked as a function definition's
+  (`check_abstract_param`); its written return type is not, as in clang
+  (`abstract-lambda-parameter.cpp`, `abstract-lambda-parameter-default.cpp`).
+  An init-capture's class is instantiated before the check, so
+  `[x = ref_to_specialization()]` is rejected even when nothing completed the
+  class before (`abstract-class-instantiated-by-initializer.cpp`).
+  The notes `unimplemented pure virtual method` go with the first error about
+  the class; a substitution failure is none, so it neither has them nor uses
+  them up (`abstract-note-after-failed-substitution.cpp`,
+  and for an error a type trait holds back `abstract-note-after-held-error.cpp`).
 - **Wrong kinds**: `'virtual' can only appear on non-static member functions`,
   `constructor cannot be declared 'virtual'`, `'virtual' cannot be specified on
   member function templates`.
@@ -3442,7 +3520,7 @@ specifiers and virtual base-specifiers are no longer `sema_unsupported`.
   `tests/conformance/class.virtual/exception-spec-deferred*.cpp`.
 - Abstract classes (`abstract_.rs`): `AbstractUse { Return, Param,
   Variable, Field }`, `require_non_abstract(loc, ty, use)`,
-  `require_non_abstract_alloc` (new-expression, functional casts),
+  `require_non_abstract_alloc` (every created object, §3.4),
   `require_non_abstract_element` (arrays), `check_abstract_var`,
   `check_abstract_signature` (definitions only), and
   `recheck_abstract_members` for uses inside the class being defined
