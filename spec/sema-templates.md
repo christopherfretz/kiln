@@ -8427,6 +8427,14 @@ the bit (WP-6028, WP-6382; tests
 `inst-dependent-value-pack-places-run.cpp`,
 `inst-dependent-value-pack-places-call-run.cpp`).
 
+A pack handed on through an alias with a pack parameter (`template <class... X>
+using La = L<X...>;`, `La<Arg...>`) has one element per element of the pack at
+every compat level, also when `Arg` names the pack without depending on it
+(`template <class T, class...> using F = long;`, `La<F<T>...>`): `La<Arg...>`
+is `L<Arg...>` ([temp.alias]/2). clang 19 keeps one element there; clang 22
+does not (docs/status/deviations.md; WP-6382; test
+`temp.alias/pack-of-constant-aliases-through-alias-run.cpp`).
+
 In a template definition outside any lambda (WP-367),
 `Sema::diagnose_unexpanded_written` checks an expression statement, a
 `return` operand and a condition ("expression contains …", at the
