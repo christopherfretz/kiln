@@ -29835,21 +29835,25 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
     assignment operators, `operator()` for a trait that calls, and every
     function for a trait not listed (`trait_choice`). The
     *noexcept-specifiers* of their specializations count for a trait that asks
-    for them; they are no part of the choice. What else the choice takes, a
+    for them; they are no part of the choice
+    (`mark_by_trait_member`). What else the choice takes, a
     deduction or a constraint, the trait's own evaluation computes, or
-    finds: **a kept answer keeps its record**, and whoever uses it again
-    depends on what its making computed (`Kept`). That holds for the
-    signature and the *explicit-specifier* of a function template's
-    specialization, a failed one too (`mark_by_kept_formation`), and for a
-    satisfaction check (`mark_by_kept_satisfaction`). The
-    choice between the partial specializations of a template is part of the
-    specialization it is made for (`mark_by_partial_choice`). An answer that a
-    precompiled header made has no record and counts as made at the header's
-    end. What was visited
+    finds as an answer that was kept. Two kinds of these have a record of
+    what their making computed (`Kept`), which whoever uses one again
+    depends on: the signature and the *explicit-specifier* of a function
+    template's specialization, a failed one too (`mark_by_kept_formation`),
+    and the answer for a concept's or a declaration's whole constraint
+    (`mark_by_kept_satisfaction`). For the other kinds see "No record"
+    below. The choice between the partial specializations of a template is
+    part of the specialization it is made for (`mark_by_partial_choice`). An
+    answer of the first two kinds that a precompiled header made has no
+    record and counts as made at the header's end
+    (`mark_by_kept_formation_precompiled`). What was visited
     for one constant is not visited again for one evaluated before it, so
     the whole walk has one budget.
-    A variable's initializer is not recorded: what uses it names the
-    variable. Nor is a requires-expression that is a constraint; the
+    A variable's initializer is not recorded, that of a `const` or
+    `constexpr` static data member neither: what uses its value names the
+    variable (`no_mark`). Nor is a requires-expression that is a constraint; the
     constants evaluated for its requirements are, and what
     argument-dependent lookup found.
     Reaching an entity whose substitution or unevaluated
@@ -29857,6 +29861,16 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
     after the first point marks too: a constraint can depend on it. The
     answer of a satisfaction check is kept, so what the check found
     counts for everything that uses the answer later.
+  - No record (WP-6694): four kinds of answers are computed once and used
+    again without one, and a variable that rests on a later definition only
+    through them is *constant* without the mark. The answer for an atomic
+    constraint on its own, where a constrained member template of a class
+    template is checked; an exception specification that something else
+    asked for first, unless it belongs to a function that a type trait can
+    choose (above); what a default member initializer computed, when
+    something else used it first; and what the initializer of a static
+    local of a function template computes, which is recorded for the
+    function and not asked for by the variable.
   - In doubt it marks: the walk follows a kind of expression, statement,
     declaration, type, template argument or value only by an arm of its own
     (`kiln_ast` `dump/reached.rs`), and every other kind marks: a

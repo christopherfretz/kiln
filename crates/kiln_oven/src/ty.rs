@@ -1707,6 +1707,44 @@ impl Types {
         }
     }
 
+    /// Whether an array of 0 elements in an object of type `t` starts so that
+    /// a `p` in its element 0 is at byte `off`, which may be the end of `t`.
+    /// `seen` keeps nested unions of one type linear.
+    pub(crate) fn empty_array_at(
+        &self,
+        t: OTy,
+        off: u64,
+        p: OTy,
+        seen: &mut Vec<(OTy, u64)>,
+    ) -> bool {
+        if seen.contains(&(t, off)) {
+            return false;
+        }
+        seen.push((t, off));
+        match self.kind(t) {
+            TyKind::Array { elem, n: 0 } => self.subobject_in(elem, off, p),
+            TyKind::Array { elem, n } => {
+                let es = self.size(elem);
+                if es == 0 {
+                    return self.empty_array_at(elem, off, p, seen);
+                }
+                // At the end of one element and the start of the next, both.
+                let i = off / es;
+                (i < n && self.empty_array_at(elem, off - i * es, p, seen))
+                    || (i > 0 && off.is_multiple_of(es) && self.empty_array_at(elem, es, p, seen))
+            }
+            TyKind::Record { .. } => self.fields(t).iter().any(|f| {
+                f.width.is_none()
+                    && off.checked_sub(f.offset).is_some_and(|o| {
+                        // An array of 0 elements holds what its element would.
+                        (o <= self.size(f.ty) || self.size(f.ty) == 0)
+                            && self.empty_array_at(f.ty, o, p, seen)
+                    })
+            }),
+            _ => false,
+        }
+    }
+
     /// Whether the storage unit of a bit-field of type `p` lies at `off`
     /// inside `root` (a bit-field is not a subobject that a pointer can
     /// designate, but its accesses still go through the unions above it).

@@ -356,8 +356,7 @@ fn unsized_element(ast: &kiln_ast::Ast, mut e: ExprId, mut pointer: bool) -> Uns
     let exprs = &ast.exprs;
     loop {
         e = skip_parens(ast, e);
-        let n = exprs.get(e);
-        match n.kind() {
+        match exprs.get(e).kind() {
             ExprKind::ArraySubscriptExpr if !pointer => {
                 let [a, b] = exprs.operands(e);
                 let a_is_ptr = ast.types.is_pointer(exprs.get(a).ty());
@@ -389,9 +388,7 @@ fn unsized_element(ast: &kiln_ast::Ast, mut e: ExprId, mut pointer: bool) -> Uns
                 };
                 let Some(d) = regs::direct_callee(ast, e) else { return UnsizedElement::No };
                 let addressof = kiln_ast::decl::builtin::ADDRESSOF;
-                if pointer == n.value_category().is_glvalue()
-                    || ast.decls.builtin_id(d) != Some(addressof) && !is_std_builtin(ast, d)
-                {
+                if ast.decls.builtin_id(d) != Some(addressof) && !is_std_builtin(ast, d) {
                     return UnsizedElement::No;
                 }
                 (e, pointer) = (x, false);
@@ -7985,12 +7982,16 @@ impl Compiler<'_> {
                 // libc++'s `__cxx_atomic_base_impl(T)`, WP-334). The
                 // object initialized or copied is the operand's `T`; the
                 // promoted tail of a wider `_Atomic(T)` stays padding.
-                let ty = match self.ast().exprs.cast_kind(e) {
-                    CastKind::NonAtomicToAtomic => self.ety(op),
-                    _ => ty,
-                };
+                let kind = self.ast().exprs.cast_kind(e);
+                let ty = if kind == CastKind::NonAtomicToAtomic { self.ety(op) } else { ty };
                 if self.node(op).value_category().is_glvalue() {
+                    // A vector or a complex value that initializes an object
+                    // is read here.
+                    let read = (kind == CastKind::LValueToRValue).then(|| self.unsized_enter(op));
                     let src = self.lv_mem(op, Access::Read);
+                    if let Some(read) = read {
+                        self.unsized_read(read, op);
+                    }
                     self.emit_at(Op::Copy, 1, &[p, src, ty.0], e);
                 } else {
                     self.init_inner(op, p, ty);

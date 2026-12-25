@@ -845,9 +845,10 @@ impl Walk<'_, '_> {
         if self.late.decl(first) || self.template_args(first) || !named && self.computed(first) {
             return true;
         }
-        // The class a member belongs to, the enumeration of an enumerator.
+        // The class a member belongs to. An enumerator's enumeration is
+        // reached by the type of the expression that names it.
         if let Some(c) = ast.decls.get(first).ctx()
-            && (ast.decls.record(c).is_some() || ast.decls.get(c).kind() == DeclKind::Enum)
+            && ast.decls.record(c).is_some()
             && self.decl(c)
         {
             return true;

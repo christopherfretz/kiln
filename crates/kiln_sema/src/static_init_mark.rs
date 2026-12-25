@@ -401,7 +401,6 @@ impl Sema<'_, '_> {
                 ExprKind::ConstantExpr | ExprKind::ParenExpr | ExprKind::ImplicitCastExpr => {
                     e = exprs.operand(e);
                 }
-                ExprKind::SubstNonTypeTemplateParmExpr => e = exprs.subst_replacement(e),
                 // Its value is in the expression itself.
                 ExprKind::IntegerLiteral
                 | ExprKind::CharacterLiteral
@@ -764,6 +763,8 @@ impl LateAt<'_> {
             todo.extend(&made.inner);
             for c in &made.computed {
                 // One computed before the first point saw nothing late.
+                // `until` tells that too: this only saves following it
+                // (0.77 % of a unit of all standard library headers).
                 if c.at.is_none_or(|clock| clock >= self.clock) && self.followed.insert(*c) {
                     self.pending.push((c.at.unwrap_or(u32::MAX), c.expr));
                 }
