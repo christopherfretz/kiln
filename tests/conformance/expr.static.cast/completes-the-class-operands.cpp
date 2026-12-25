@@ -1,7 +1,7 @@
 // [expr.static.cast]/2, [temp.inst]/2: which class a `static_cast` to a
 // reference completes when the operand is no class, an array or an incomplete
-// class, and the cast forms of completes-the-class.cpp in `decltype`, in
-// `sizeof` and evaluated. clang asks whether the operand's type is complete,
+// class (an overload set is not here: WP-6451), and the cast forms of
+// completes-the-class.cpp in `decltype`, in `sizeof` and evaluated. clang asks whether the operand's type is complete,
 // then, only if it is, whether the referent is. An array of unknown bound is
 // not complete and completes nothing; another array completes its element.
 // The definition of `X<N>` defines the friend `flag(Tag<N>)`, whose deduced
@@ -65,11 +65,20 @@ ROW(25, true, false, static_cast<U (&)[][3]>(lv<U[][3]>()))
 ROW(26, false, false, static_cast<U &>(lv<U[]>()))
 ROW(27, false, false, static_cast<int &>(lv<U[]>()))
 ROW(28, false, false, static_cast<U (&)[2]>(lv<U[]>()))
+// The operand's type is complete, the referent of unknown bound is not.
+ROW(32, false, false, static_cast<U (&)[]>(lv<int>()))
+ROW(33, false, false, static_cast<U (&)[]>(lv<Bs>()))
+ROW(34, false, false, static_cast<U (&&)[]>(xv<Bs>()))
 // An operand of an incomplete class: the referent is not asked. For the
 // rvalue reference it is, for its constructors, after that.
 ROW(29, false, false, static_cast<U &>(lv<Undefined>()))
 ROW(30, false, true, static_cast<U &&>(xv<Undefined>()))
 ROW(31, false, true, static_cast<Undefined &>(lv<U>()))
+// The C-style and functional casts are a reinterpret_cast then (g++ completes
+// the referent).
+ROW(35, true, false, (U &)lv<Undefined>())
+ROW(36, true, false, Id<U &>(lv<Undefined>()))
+ROW(37, true, true, (Undefined &)lv<U>())
 
 // The cast in `decltype`, in `sizeof` and evaluated; `E` names the class.
 #define CELLS(N, SEEN, ...)                                                   \
@@ -113,6 +122,7 @@ CELLS(290, false, reinterpret_cast<Un &>(lv<E>()))
 CELLS(300, true, dynamic_cast<E &>(lv<Bs>()))
 CELLS(310, true, dynamic_cast<Bs &>(lv<E>()))
 CELLS(320, true, dynamic_cast<Un &>(lv<E>()))
+CELLS(400, false, (E &)lv<Undefined>())
 
 // A pointer to the class, and the class by value.
 #define VALUES(N, SEEN, ...)                                                  \

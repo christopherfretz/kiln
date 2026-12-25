@@ -1,9 +1,11 @@
 // [expr.static.cast]/2, [temp.inst]/5: clang leaves the body of `std::move`
 // alone only when nothing needs it (std-move-completes-nothing.cpp). Its
-// address (allowed before C++20), an explicit instantiation, an explicit
-// specialization and a function that is no template have a body, whose cast
-// completes the class; also when a call came first. A lambda and a local class
-// in a body nobody needs complete nothing. WP-6353.
+// address (allowed before C++20), an explicit instantiation, a call after an
+// `extern template`, an explicit specialization and a function that is no
+// template have a body, whose cast completes the class. The rows are the orders
+// in which kiln does so too; spec/sema.md "Which class a cast completes" names
+// those in which only clang does (WP-6563). A lambda and a local class in a
+// body nobody needs complete nothing. WP-6353.
 //@ expect: compile-ok
 //@ std: c++17
 //@ args: -Wno-everything
@@ -33,6 +35,9 @@ template <class T> constexpr const T &as_const(T &t) noexcept {
   };
   return L::f(t);
 }
+template <class T> T *__addressof(T &t) noexcept { // not constexpr
+  return __builtin_addressof(static_cast<T &>(t));
+}
 } // namespace std
 
 template <int N> struct Tag {
@@ -57,13 +62,66 @@ X<2> &&(*p2)(X<2> &) = &std::move<X<2> &>;
 SEEN(2, true);
 X<3> &&(&p3)(X<3> &) = std::move<X<3> &>;
 SEEN(3, true);
-
-// An explicit instantiation, alone and after a call.
-template X<4> &&std::move<X<4> &>(X<4> &) noexcept;
+X<4> &&c4(X<4> &x) { return std::forward<X<4>>(x); } // the cast is in a lambda
+X<4> &&(*p4)(X<4> &) = &std::forward<X<4>>;
 SEEN(4, true);
-X<5> &&c5(X<5> &x) { return std::move(x); }
-template X<5> &&std::move<X<5> &>(X<5> &) noexcept;
+
+// The address after an explicit instantiation declaration, and with a call
+// before that.
+extern template X<5> &&std::move<X<5> &>(X<5> &) noexcept;
+X<5> &&(*p5)(X<5> &) = &std::move<X<5> &>;
 SEEN(5, true);
+X<12> &&c12(X<12> &x) { return std::move(x); }
+extern template X<12> &&std::move<X<12> &>(X<12> &) noexcept;
+X<12> &&(*p12)(X<12> &) = &std::move<X<12> &>;
+SEEN(12, true);
+
+// The address in an unevaluated operand and in a template that is never
+// instantiated: with a call before or after it.
+X<13> &&c13(X<13> &x) { return std::move(x); }
+using D13 = decltype(&std::move<X<13> &>);
+SEEN(13, true);
+using D14 = decltype(&std::move<X<14> &>);
+X<14> &&c14(X<14> &x) { return std::move(x); }
+SEEN(14, true);
+X<15> &&c15(X<15> &x) { return std::move(x); }
+template <class T> void g15() { auto p = &std::move<X<15> &>; }
+SEEN(15, true);
+template <class T> void g16() { auto p = &std::move<X<16> &>; }
+X<16> &&c16(X<16> &x) { return std::move(x); }
+SEEN(16, true);
+
+// An explicit instantiation definition: alone, after a call, after its
+// declaration, and after the declaration and then a call.
+template X<17> &&std::move<X<17> &>(X<17> &) noexcept;
+SEEN(17, true);
+X<18> &&c18(X<18> &x) { return std::move(x); }
+template X<18> &&std::move<X<18> &>(X<18> &) noexcept;
+SEEN(18, true);
+extern template X<19> &&std::move<X<19> &>(X<19> &) noexcept;
+template X<19> &&std::move<X<19> &>(X<19> &) noexcept;
+SEEN(19, true);
+extern template X<20> &&std::move<X<20> &>(X<20> &) noexcept;
+X<20> &&c20(X<20> &x) { return std::move(x); }
+template X<20> &&std::move<X<20> &>(X<20> &) noexcept;
+SEEN(20, true);
+// Of a function that is not constexpr, alone and after a call.
+template X<21> *std::__addressof<X<21>>(X<21> &) noexcept;
+SEEN(21, true);
+X<22> *c22(X<22> &x) { return std::__addressof(x); }
+template X<22> *std::__addressof<X<22>>(X<22> &) noexcept;
+SEEN(22, true);
+
+// A call after an explicit instantiation declaration completes the class; the
+// declaration after a call, or alone, does not.
+extern template X<23> &&std::move<X<23> &>(X<23> &) noexcept;
+X<23> &&c23(X<23> &x) { return std::move(x); }
+SEEN(23, true);
+X<24> &&c24(X<24> &x) { return std::move(x); }
+extern template X<24> &&std::move<X<24> &>(X<24> &) noexcept;
+SEEN(24, false);
+extern template X<25> &&std::move<X<25> &>(X<25> &) noexcept;
+SEEN(25, false);
 
 // An explicit specialization.
 namespace std {
