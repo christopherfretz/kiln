@@ -565,7 +565,7 @@ fn a_completion_in_a_constraint_is_refused_with_its_reason() {
                     // Some shapes also have the place of the construct that
                     // needed the constraint, such as the call.
                     let got = places(&text, &o.stdout);
-                    let reason = got.iter().any(|p| p == "unplaced reason=unswept:spec-replay");
+                    let reason = got.iter().any(|p| p.starts_with("tokenless:type-query["));
                     if !o.ok || account != [(0, 1)] || !(reason || omit) {
                         let e = o.stderr.lines().find(|l| l.contains("error")).unwrap_or("");
                         wrong.push(format!(
