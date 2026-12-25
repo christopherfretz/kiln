@@ -7643,7 +7643,7 @@ impl Sema<'_, '_> {
     /// where nothing else would record the event.
     fn extent_holder(&self) -> ExtentHolder {
         let mut first = None;
-        let holder = self.walk_extent_holder(|id| {
+        let holder = self.walk_extent_holder(true, |id| {
             let _ = first.get_or_insert(id);
         });
         match (holder, first) {
@@ -7662,8 +7662,14 @@ impl Sema<'_, '_> {
     /// (§18.14.11); a succeeding one commits nothing, and the holder keeps
     /// the evidence as before.
     fn extent_holder_tees(&self) -> (ExtentHolder, Vec<KeyScopeId>) {
+        self.extent_holder_tees_in(true)
+    }
+
+    /// [`Self::extent_holder_tees`]; with `lends_block` false the walk goes on
+    /// past a `lend_oven` boundary, to the holder around the evaluation.
+    fn extent_holder_tees_in(&self, lends_block: bool) -> (ExtentHolder, Vec<KeyScopeId>) {
         let mut tees = Vec::new();
-        let holder = self.walk_extent_holder(|id| tees.push(id));
+        let holder = self.walk_extent_holder(lends_block, |id| tees.push(id));
         match holder {
             ExtentHolder::None | ExtentHolder::Blocked | ExtentHolder::Repeat
                 if !tees.is_empty() =>
@@ -7677,15 +7683,22 @@ impl Sema<'_, '_> {
 
     /// The H1 walk of [`Self::extent_holder`], calling `on_deduction` for
     /// each recording `Deduction` scope it passes before it stops.
-    fn walk_extent_holder(&self, mut on_deduction: impl FnMut(KeyScopeId)) -> ExtentHolder {
+    /// `lends_block`: it stops at the innermost `lend_oven` boundary.
+    fn walk_extent_holder(
+        &self,
+        lends_block: bool,
+        mut on_deduction: impl FnMut(KeyScopeId),
+    ) -> ExtentHolder {
         let frames = &self.inst.stack.frames;
-        let cur_ce = self.key_scopes.const_eval_stamps.len() as u32;
-        let lend_depth = self.key_scopes.const_eval_stamps.last().map(|&(fi, _)| fi);
+        let stamps: &[(usize, usize)] =
+            if lends_block { &self.key_scopes.const_eval_stamps } else { &[] };
+        let cur_ce = stamps.len() as u32;
+        let lend_depth = stamps.last().map(|&(fi, _)| fi);
         let active_ext_depth = self
             .key_scopes
             .extents
             .last()
-            .filter(|e| e.const_eval_depth == cur_ce)
+            .filter(|e| !lends_block || e.const_eval_depth == cur_ce)
             .map(|e| e.depth as usize);
         let through = |on_deduction: &mut dyn FnMut(KeyScopeId)| {
             if let Some(id) = self.key_scopes.extents.last().and_then(|e| e.through)
@@ -10008,7 +10021,7 @@ impl Sema<'_, '_> {
     fn extent_is_inside(&self, d: DeclId) -> bool {
         let class = self.ast.first(d);
         let Some(entity) = self.key_scopes.extents.last().map(|e| e.entity) else { return false };
-        self.extent_holder() == ExtentHolder::Extent
+        self.extent_holder_tees_in(false).0 == ExtentHolder::Extent
             && std::iter::successors(self.ast.semantic_parent(entity), |&p| {
                 self.ast.semantic_parent(p)
             })

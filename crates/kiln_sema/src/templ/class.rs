@@ -1303,7 +1303,9 @@ impl Sema<'_, '_> {
         loc: Loc,
         oven: &mut kiln_oven::Oven,
     ) -> bool {
-        if self.undefined_spec(t).is_some() {
+        if let Some(r) = self.undefined_spec(t) {
+            // The query's answer may rest on it (spec/ast.md §18.14.11).
+            self.note_class_read(r);
             return true;
         }
         if self.eval_replay.is_some()

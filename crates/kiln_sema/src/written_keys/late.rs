@@ -229,19 +229,19 @@ impl Sema<'_, '_> {
     /// question: a read whose edge is dropped passed no gate).
     #[cfg(debug_assertions)]
     fn late_read_has_holder(&self) -> bool {
-        let (holder, tees) = self.extent_holder_tees();
+        let (holder, tees) = self.extent_holder_tees_in(false);
         !tees.is_empty()
-            || matches!(
-                holder,
-                ExtentHolder::Key(_) | ExtentHolder::Extent | ExtentHolder::Attempt
-            )
+            || matches!(holder, ExtentHolder::Key(_) | ExtentHolder::Extent | ExtentHolder::Attempt)
     }
 
     fn late_queue(&self, source: LateSource) {
         if self.key_scopes.reads_muted.get() != 0 || !self.late_recording() {
             return;
         }
-        let (holder, tees) = self.extent_holder_tees();
+        // What an evaluation asks sema for (a reflection query, an exception
+        // specification) is part of the value the holder around it reads.
+        let bit = matches!(source, LateSource::Node(_));
+        let (holder, tees) = self.extent_holder_tees_in(bit);
         let mut q = self.key_scopes.late_reads.borrow_mut();
         if matches!(holder, ExtentHolder::Key(_) | ExtentHolder::Extent | ExtentHolder::Attempt) {
             q.push(LateRead { source, target: self.charge_target_for(holder) });
@@ -445,7 +445,7 @@ impl Sema<'_, '_> {
         if !self.late_recording() {
             return;
         }
-        let (mut holder, mut tees) = self.extent_holder_tees();
+        let (mut holder, mut tees) = self.extent_holder_tees_in(false);
         if let Some(id) = skip {
             tees.retain(|&t| t != id);
             if holder == ExtentHolder::Key(id) {
@@ -652,7 +652,7 @@ impl Sema<'_, '_> {
         }
         // The holder is the class's own extent: nothing else reads it here.
         if self.key_scopes.extents.last().is_some_and(|e| e.entity == first)
-            && self.extent_holder() == ExtentHolder::Extent
+            && self.extent_holder_tees_in(false).0 == ExtentHolder::Extent
         {
             return;
         }
