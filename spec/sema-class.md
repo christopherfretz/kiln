@@ -1910,7 +1910,8 @@ decides and clang says no), `class.prop/trivially-copyable-const-capture-cxx*.cp
 `class.prop/no-eligible-copy-not-trivially-copyable.cpp`,
 `tests/codegen/abi_matrix_trivially_copyable.cpp`,
 `class.prop/trivially-copyable-anonymous-members.cpp`,
-`class.prop/trivially-copyable-displaced-move.cpp`, and
+`class.prop/trivially-copyable-displaced-move.cpp`,
+`class.prop/trivially-copyable-anonymous-struct.cpp`, and
 `crates/kiln_driver/tests/trivially_copyable_objects.rs`, which links
 objects of two compilers and of two language standards.
 
