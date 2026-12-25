@@ -31,3 +31,10 @@ template <class T> char in_id(...);
 static_assert(sizeof(first<Template>(0)) == 1 && sizeof(middle<Incomplete>(0)) == 1);
 static_assert(sizeof(id<NoType>(0)) == 1 && sizeof(in_id<NoType>(0)) == 1);
 static_assert(sizeof(first<PrivateN>(0)) == 1 && sizeof(first<PrivateB>(0)) == 1);
+
+// `~B` names the object's own class and is private: no name gets the blame, so
+// the failure has no place (`at=`).
+struct PrivateSelf { class N { typedef PrivateSelf B; }; };
+template <class T> auto self(int) -> decltype(dv<T *>()->N::B::~B(), 0);
+template <class T> char self(...);
+static_assert(sizeof(self<PrivateSelf>(0)) == 1);

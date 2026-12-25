@@ -60,6 +60,23 @@
 33:22-33:27  expr  'first' -> first<PrivateN>@24:25 found=first@24:25 in=static_assert@33:1 adl-ns= routes=ord(::->first@24:25)
 33:63-33:71  type  'PrivateB' -> PrivateB@21:8 in=static_assert@33:1 routes=ord(::->PrivateB@21:8)
 33:57-33:62  expr  'first' -> first<PrivateB>@24:25 found=first@24:25 in=static_assert@33:1 adl-ns= routes=ord(::->first@24:25)
+37:40-37:51  type  'PrivateSelf' -> PrivateSelf@37:8 in=PrivateSelf::N::B@37:52 how=injected
+38:50-38:51  type  'T' -> T@38:17 in=self@38:25
+38:47-38:49  expr  'dv' -> (dependent) in=self@38:25 held def=1+adl
+38:47-38:49  expr  'dv' def=dv@11:22
+38:47-38:49  expr  'dv' -> dv<PrivateSelf *>@11:22 found=dv@11:22 key=deduce:self(int) -> decltype(dv<type-parameter-0-0 *>()->~B() , 0) template<type-parameter-0-0><PrivateSelf>#signature/e1 adl-ns= routes=ord(::->dv@11:22) failed
+38:58-38:59  nns  'N' -> N@12:11 in=self@38:25 def-only=dependent-object,base=unknown:ord(::->N@12:11)
+38:58-38:59  nns  'N' -> PrivateSelf::N@37:28 key=deduce:self(int) -> decltype(dv<type-parameter-0-0 *>()->~B() , 0) template<type-parameter-0-0><PrivateSelf>#signature/e1 failed
+38:61-38:62  type  'B' -> N::B@13:8 q=38:58 in=self@38:25 def-only=dependent-object,base=unknown:qual(N@12:11->N::B@13:8)
+38:61-38:62  type  'B' -> PrivateSelf::N::B@37:52 key=deduce:self(int) -> decltype(dv<type-parameter-0-0 *>()->~B() , 0) template<type-parameter-0-0><PrivateSelf>#signature/e1 failed
+38:65-38:66  type  'B' -> N::B@13:8 q=38:58 tilde=38:64 in=self@38:25 def-only=dependent-object,base=unknown:qual(N@12:11->N::B@13:8)
+38:65-38:66  type  'B' -> PrivateSelf::N::B@37:52 key=deduce:self(int) -> decltype(dv<type-parameter-0-0 *>()->~B() , 0) template<type-parameter-0-0><PrivateSelf>#signature/e1 failed
+38:56-38:58  operator  '->' -> (dependent) in=self@38:25 search=operator->:per-instantiation(member)
+38:56-38:58  operator  '->' -> (builtin) key=deduce:self(int) -> decltype(dv<type-parameter-0-0 *>()->~B() , 0) template<type-parameter-0-0><PrivateSelf>#signature/e1 how=builtin routes=none failed
+38:68-38:69  operator  ',' -> (dependent) in=self@38:25 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
+38:68-38:69  operator  ',' -> (builtin) key=deduce:self(int) -> decltype(dv<type-parameter-0-0 *>()->~B() , 0) template<type-parameter-0-0><PrivateSelf>#signature/e1 how=builtin routes=none failed
+40:27-40:38  type  'PrivateSelf' -> PrivateSelf@37:8 in=static_assert@40:1 routes=ord(::->PrivateSelf@37:8)
+40:22-40:26  expr  'self' -> self<PrivateSelf>@39:25 found=self@39:25 in=static_assert@40:1 adl-ns= routes=ord(::->self@39:25)
 keys  key=deduce:first(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><PrivateB>#signature/e1 rows=4 unaccounted=0 failed cert=1
 keys  key=deduce:first(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><PrivateB>#signature/e1 fail=sema_access_member at=23:65
 keys  key=deduce:first(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><PrivateB>#signature/e1 place=written:expr@33:57
@@ -84,9 +101,14 @@ keys  key=deduce:middle(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) te
 keys  key=deduce:middle(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Incomplete>#signature/e1 fail=sema_incomplete_nested_name_spec at=25:62
 keys  key=deduce:middle(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Incomplete>#signature/e1 place=written:expr@31:57
 keys  key=deduce:middle(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0><Incomplete>#signature/e1 discarded-only=candidate:middle(int) -> decltype(dv<type-parameter-0-0 &>().~B() , 0) template<type-parameter-0-0>@25:25 for=written:expr@31:57@31:57
+keys  key=deduce:self(int) -> decltype(dv<type-parameter-0-0 *>()->~B() , 0) template<type-parameter-0-0><PrivateSelf>#signature/e1 rows=6 unaccounted=0 failed cert=1
+keys  key=deduce:self(int) -> decltype(dv<type-parameter-0-0 *>()->~B() , 0) template<type-parameter-0-0><PrivateSelf>#signature/e1 fail=sema_access_member
+keys  key=deduce:self(int) -> decltype(dv<type-parameter-0-0 *>()->~B() , 0) template<type-parameter-0-0><PrivateSelf>#signature/e1 place=written:expr@40:22
+keys  key=deduce:self(int) -> decltype(dv<type-parameter-0-0 *>()->~B() , 0) template<type-parameter-0-0><PrivateSelf>#signature/e1 discarded-only=candidate:self(int) -> decltype(dv<type-parameter-0-0 *>()->~B() , 0) template<type-parameter-0-0>@38:25 for=written:expr@40:22@40:22
 token-less  31:45  builtin-conversion -> (builtin) in=static_assert@31:1 how=builtin
 token-less  31:83  builtin-conversion -> (builtin) in=static_assert@31:1 how=builtin
 token-less  32:40  builtin-conversion -> (builtin) in=static_assert@32:1 how=builtin
 token-less  32:73  builtin-conversion -> (builtin) in=static_assert@32:1 how=builtin
 token-less  33:45  builtin-conversion -> (builtin) in=static_assert@33:1 how=builtin
 token-less  33:80  builtin-conversion -> (builtin) in=static_assert@33:1 how=builtin
+token-less  40:47  builtin-conversion -> (builtin) in=static_assert@40:1 how=builtin
