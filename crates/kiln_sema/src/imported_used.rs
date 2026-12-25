@@ -310,9 +310,11 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// Whether function `f` was handed over already (a short scan: the
-    /// table holds the few definitions handed over at a reference; the
-    /// end-of-TU list only matters during the drain).
+    /// Whether function `f` was handed over already. A scan: the table holds
+    /// the definitions handed over at a reference, and one entry for each
+    /// reference to a constant `auto` variable template specialization; only
+    /// the `used` functions of imported units ask. The end-of-TU list only
+    /// matters during the drain.
     fn handed(&self, f: DeclId) -> bool {
         self.ast.templates.ref_var_insts().iter().any(|&(_, _, v)| v == f)
             || (self.inst.at_end_of_tu && self.ast.templates.end_of_tu_defs().contains(&f))

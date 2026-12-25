@@ -392,6 +392,15 @@ const INSTANCES: &[(&str, &str, bool, bool)] = &[
         true,
         true,
     ),
+    // clang 19 deduces the type of a member template of a class template
+    // instance only at an odr-use, but knows `constexpr`.
+    (
+        "template <class U> struct S { template <class T> [[gnu::used]] static constexpr auto v = 3; };\n\
+      template <class T> int f() { return S<int>::v<int>; }",
+        "_ZN1SIiE1vIiEE",
+        true,
+        true,
+    ),
     (
         "struct S { template <class T> [[gnu::used]] static inline int v = 3; };\n\
       int size = sizeof(S::v<int>);",

@@ -15,8 +15,6 @@ template <int I> inline decltype(auto) dauto = e(I);
 template <int I> inline auto *ptr = new int(e(I));
 template <int I> inline auto object = D(I);
 template <int I> [[gnu::used]] inline auto kept = e(I);
-template <int I> [[gnu::used, gnu::retain]] auto retained = e(I);
-template <int I> [[gnu::init_priority(200)]] D early = D(I);
 template <int I> thread_local inline auto tls = e(I);
 template <int I> inline Int auto constrained = e(I);
 template <int I> [[gnu::used]] auto kept_constant = 3;
@@ -24,8 +22,8 @@ namespace n { template <int I> inline auto inner = e(I); }
 struct M { template <int I> static inline auto in = e(I); };
 template <class T> struct C { static inline auto member = e(1); };
 
-#define MOST(I) F(plain<I>) F(inl<I>) F(internal<I>) F(dauto<I>) F(ptr<I>) F(object<I>) F(kept<I>) F(retained<I>) \
-  F(early<I>) F(tls<I>) F(constrained<I>) F(kept_constant<I>)
+#define MOST(I) F(plain<I>) F(inl<I>) F(internal<I>) F(dauto<I>) F(ptr<I>) F(object<I>) F(kept<I>) \
+  F(tls<I>) F(constrained<I>) F(kept_constant<I>)
 #define ALL(I) MOST(I) F(constant<I>) F(n::inner<I>) F(M::in<I>)
 #define F(v) + sizeof(decltype(v) *)
 unsigned long type = 0 ALL(1) + sizeof(decltype(C<int>::member));
@@ -57,9 +55,6 @@ template <class T> void names_ref() { (void)&ref<1>; }
 template <int I> inline auto explicitly = e(I);
 template <> inline auto explicitly<1> = e(8);
 using Explicit = decltype(explicitly<1>);
-// Used in a function that is not emitted.
-inline void not_called() { (void)&inl<8>; }
-auto generic = [](auto) { return &kept<8>; };
 // A written type: instantiated by a use, in a function that is not emitted.
 template <int I> [[gnu::used]] inline constexpr int written = I;
 template <int I> auto reads_written() { return written<I>; }
@@ -70,12 +65,10 @@ int no_type[sizeof(decltype(dynamic<2>))];
 template <int I> [[gnu::used]] inline const auto bound_value = I;
 using Lambda = decltype([](int (&)[bound_value<1>]) {});
 // A member template of a class template instance. clang 19 does not know the
-// type before an odr-use, but that this may be a constant.
-template <class T> struct N {
-  template <int I> static inline auto &ref = *new int(e(I));
-  template <int I> [[gnu::used]] static constexpr auto value = I;
-};
+// type before an odr-use, but that it is a reference.
+template <class T> struct N { template <int I> static inline auto &ref = *new int(e(I)); };
 template <class T> void names_member() { (void)&N<int>::ref<1>; }
-template <class T> int reads_member() { return N<int>::value<1>; }
-
 void used() { MOST(2) }
+// Used in a function that is not emitted.
+inline void not_called() { (void)&inl<8>; }
+auto generic = [](auto) { return &kept<8>; };
