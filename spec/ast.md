@@ -20428,8 +20428,8 @@ Three rules go with this renaming (WP-6333):
   equal repeats: their key is still one key, and is now `diverged` too. The key
   of the repeated deduction itself is not renamed when its arguments name no
   such closure; it is compared as in §18.14.12 and stays certified when the
-  attempts agree. The mark misses some names, so a certificate does not
-  prove that its name belongs to one identity: see the known faults below.
+  attempts agree. The mark misses some names, so a certificate does not prove
+  that its name belongs to one identity: see the known faults below.
 - **One declaration per name.** The first attempt need not have made what a
   repeat names: it can have left a class incomplete, or never have named the
   specialization. So the declaration that stands for the others with its name
@@ -20458,8 +20458,8 @@ belongs to two identities, or two keys can have one header:
   prints with the same name.
 - **Member closures found by their place.** In two classes from different
   partial specializations, or where two member variable templates made their
-  closures in another order, the place can be that of another member's closure, or of
-  none.
+  closures in another order, the place can be that of another member's closure,
+  or of none.
 In the last three, two keys can have one header with a certificate on each. Then
 the check of the headers, which the dump and the verifier run, stops a valid
 program ("distinct substitution keys share the header"). With the keys alone it

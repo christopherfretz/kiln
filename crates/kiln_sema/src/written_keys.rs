@@ -1168,9 +1168,9 @@ pub(crate) struct KeyScope {
     /// The scope closes under the identity of an equal earlier attempt
     /// ([`Sema::settle_attempt_scope`]).
     repeats_attempt: bool,
-    /// The identity named a closure of a repeated attempt and got the first
-    /// attempt's instead: the key with that name is `diverged`
-    /// ([`Sema::mark_renamed_key`]).
+    /// The identity the scope opened with is not the first one made under its
+    /// name, so it closes under that one's: the key with that name is
+    /// `diverged` ([`Sema::mark_renamed_key`]).
     renamed: bool,
     /// The error count at the open: an error diagnosed inside the scope
     /// keeps the key from being committed.
