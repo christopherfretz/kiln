@@ -1908,13 +1908,15 @@ Redeclaration and linkage rules:
   An array of enumerations written before the attribute keeps the size of its
   elements (`E[2]` is 2 bytes), in the emitted layout too (WP-6345). As a member
   of a class such an array still takes a multiple of the alignment, unlike clang
-  (WP-6641; `Layouter::member_info`). The emitted layout rounds every other array
-  up to its alignment (`Layouter::array_info`), also an array of enumerations
-  whose element goes through a typedef or alias with attributes, which may carry
-  the alignment itself. The check reads this size, so an array of `V[2]`, `V` a
-  12-byte array typedef aligned to 16, passes where `V[2]` was written before its
-  element type was known (`dcl.array/run-array-of-arrays-over-aligned-typedef.cpp`;
-  clang accepts it, as it checks the innermost element's type). The same is
+  (WP-6641; `Layouter::member_info`). `Layouter::array_info` rounds every other
+  array up to its alignment, also an array of enumerations if the type names a
+  typedef or alias with attributes, which may carry the alignment itself. Emitted
+  code and `offsetof` ask for the canonical type, which names none, so they have
+  one size for such an array too; the check of an element type asks for the type
+  as written. So an array of `V[2]`, `V` a 12-byte array typedef aligned to 16,
+  passes where `V[2]` was written before its element type was known
+  (`dcl.array/run-array-of-arrays-over-aligned-typedef.cpp`; clang accepts it, as
+  it checks the innermost element's type). The same is
   accepted for a class (`AS[2]`), where clang rejects it
   (`dcl.array/run-array-of-arrays-over-aligned-class-typedef.cpp`). A member whose
   type is a typedef of an array with `aligned` takes the size of the array
