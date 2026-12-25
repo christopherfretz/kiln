@@ -408,6 +408,16 @@ impl Sema<'_, '_> {
         if let Some(t) = ex.conv_written_type(e) {
             self.used_in_type(t, u, d)?;
         }
+        // `Always<T>::n` for an alias template that ignores its argument:
+        // the declaration found does not name `T`.
+        if u.any && let Some(&x) = ex.decl_ref_extra(e) {
+            if let Some(q) = x.qualifier {
+                self.used_in_nns(q, u, d)?;
+            }
+            if let Some(l) = x.template_args {
+                self.used_in_args(l, u, d)?;
+            }
+        }
         if let Some(&l) = self.ast.templates.expr_targs.get(e) {
             self.used_in_args(l, u, d)?;
         }
@@ -581,6 +591,10 @@ impl Sema<'_, '_> {
                     self.used_in_nns(n, u, d)?;
                 }
                 self.used_in_type(named, u, d)
+            }
+            // `using A = Always<T>;`: the canonical type does not name `T`.
+            TypeView::Typedef { .. } | TypeView::Using { .. } if u.any => {
+                self.used_in_type(t.desugar_once(q), u, d)
             }
             TypeView::Typedef { .. } | TypeView::Using { .. } => {
                 self.used_in_type(t.canonical(q), u, d)

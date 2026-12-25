@@ -2266,8 +2266,9 @@ there. `Sema::is_unknown_member` then decides from its scope:
 - A qualifier that waits only for a `decltype` whose operand is not
   type-dependent (`M<decltype(sizeof(Q))>`, `Sema::only_known_decltypes`):
   unknown where an operand names a template parameter
-  (`Sema::names_template_param`), the arguments of a member class template are
-  to be deduced and it has a constraint. Otherwise the name stays a type, and
+  (`Sema::names_template_param`; also one that an alias template ignores,
+  `Always<Q>::n`, as written or through a typedef), the arguments of a member
+  class template are to be deduced and it has a constraint. Otherwise the name stays a type, and
   the instantiation refuses it as a substitution failure where it finds a
   constrained template of another class than the qualifier names, with such an
   operand and no declaration or new-expression
@@ -2289,8 +2290,9 @@ there. `Sema::is_unknown_member` then decides from its scope:
   concept-id as the operand.
 - A function template-id whose argument is an alias that drops its own
   (`val<Always<Q>>` with `template <class> using Always = Y;`) is not marked
-  dependent, so `M<decltype(val<Always<Q>>())>` is `M<Y>` at once and its
-  member is taken for a type, with or without a constraint. clang and GCC
+  dependent, nor is a member access `y.Always<Q>::n`, so
+  `M<decltype(val<Always<Q>>())>` is `M<Y>` at once and its member is taken for
+  a type, with or without a constraint. clang and GCC
   take it for unknown and can select another overload (WP-6581;
   `-known-decltype-run.cpp` pins it).
 
@@ -2316,7 +2318,8 @@ wrong type (WP-6539), `-current-operand-run.cpp` `decltype(F::n)`;
 `member-class-template-declaration-other-class*-run.cpp` the deduction in the
 named class, in a precompiled header and a module too, `-declaration-nested-class-run.cpp`
 one in a member class, `-declaration-ill-formed.cpp` its errors, `-statement-run.cpp`
-that `P<Q>::G (y);` stays an expression.
+that `P<Q>::G (y);` stays an expression, `member-class-template-alias-operand*-run.cpp`
+an operand behind an alias.
 
 A member access the pattern resolved into the current instantiation
 (`l.base()` with `l` a `const C&`, in a friend's trailing `decltype`
