@@ -3217,9 +3217,13 @@ fn implicit_subobject_initializers_count_once_on_the_constructing_constraint() {
                         };
                         let name = ast.symbols().as_str(name);
                         match name {
+                            // `Unevaluated` calls `Implicit<T>()`, whose computed
+                            // exception specification instantiates the
+                            // initializer of `Inner<T>::b` (WP-5829).
                             "Stable" | "Unevaluated" => {
-                                assert_eq!(key.unaccounted(), Some(0), "{name}");
-                                assert_eq!(refs.subst_misses(id), 0, "{name}");
+                                let misses = u16::from(name == "Unevaluated");
+                                assert_eq!(key.unaccounted(), Some(misses), "{name}");
+                                assert_eq!(refs.subst_misses(id), misses, "{name}");
                                 stable += 1;
                             }
                             "F" | "G" | "H" | "J" => {
