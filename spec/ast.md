@@ -21470,13 +21470,15 @@ itself (an extent, below) the same rule holds with its own rows, and the
 census counts the charge under the letter `k`. A conversion in a default
 argument is instantiated outside the immediate context, so one that fails is an
 error of the program; the class is still counted, because another constructor
-of it can change whether the call is `noexcept`. The records do not say which
+of it can change whether the call is `noexcept`. An entity that is accounted by
+itself counts at most one miss in its readers, however many classes it leaves
+unnamed. The records do not say which
 class was read; a record of the class that lets such a key keep its certificate
 is WP-6465.
 
 The count does not ask whether an edit of the class can change the answer, so
-it also takes the certificate of keys that could keep it, until WP-6465 gives
-it back. Such a key reads a class that loses to an identity conversion, as in
+it also takes the certificate of keys that could keep it. WP-6465 gives it back
+where a record names the class. Such a key reads a class that loses to an identity conversion, as in
 a tag dispatch or in the copy of a class that has a converting constructor
 from another class as well:
 
@@ -21501,6 +21503,15 @@ class is not counted when nothing names it (WP-6567):
 
 The same holds for a comparison of two pointers, a `static_cast` between them
 and a conversion function whose result is a `D *`.
+
+A construction without arguments reads its class too, and is not counted: the
+constraint below is satisfied and certified, and an explicit specialization
+added later changes it. WP-5834 records the class of such a construction.
+
+    struct S {};
+    template <class T> struct I {};
+    template <class T> concept D = requires { I<T>{}; };
+    bool d = D<S>;      // `template <> struct I<S> { I() = delete; I(int); };`
 
 Three kinds of substitution made by the completion of a class are exempt, as a
 stated limit: the key that completed the class can keep its certificate
