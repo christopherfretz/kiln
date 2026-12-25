@@ -1,4 +1,5 @@
 export module aoc;
+import aocm;
 
 struct Any { int *p; template <class T> Any(T &t) : p(&t.v) {} };
 int g(Any) { return 1; }
@@ -25,5 +26,8 @@ export struct E { int v = 0; };
 export struct Other { int v = 0; };
 export inline bool in() {
   E e;
-  return call(e) == 1 && add(e) == 1 && swapped(e) == 1 && nested(e) == 1 && by_vtable(e) == 1;
+  // The `g` for this one is in a module that `aoc` does not import itself.
+  auto b = base();
+  return call(b) == 2 && call(e) == 1 && add(e) == 1 && swapped(e) == 1 &&
+         nested(e) == 1 && by_vtable(e) == 1;
 }
