@@ -1,4 +1,4 @@
-// [temp.deduct.type]/9: a pack that the parameter list of a function type
+// [temp.deduct.type]/10: a pack that the parameter list of a function type
 // deduced as empty is deduced, as one of a template argument list. A trailing
 // function parameter pack that takes an argument does not match it, and the
 // template drops out before its function type is formed: `OnlyEmpty` would be
