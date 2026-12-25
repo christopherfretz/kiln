@@ -110,6 +110,10 @@ impl Sema<'_, '_> {
         enable_if_loc: Loc,
     ) -> (OverloadCandidateSet, OvlOutcome) {
         let c = self.class_def(class);
+        self.note_conversion_read(self.class_type(c));
+        if let [a] = args {
+            self.note_conversion_read(self.ety(*a));
+        }
         let loc = args.first().map_or(Loc::INVALID, |&a| self.begin_loc(a));
         // [over.match.copy]: converting constructors only, the argument
         // without user-defined conversions ([over.best.ics]/4.2). A

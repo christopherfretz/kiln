@@ -48,6 +48,7 @@ use crate::performer::{Performer, SiteKind};
 use crate::templ::concepts::AtomKey;
 use crate::templ::stack::FrameKind;
 
+mod conversions;
 mod guide;
 mod late;
 mod skips;
@@ -766,6 +767,10 @@ pub(crate) enum ScopeEvent {
     /// A place that had its lookup's result found no entry for it (counted
     /// in the scope's misses).
     Unrecorded,
+    /// A conversion looked for the constructors or conversion functions of
+    /// this class (a first declaration, WP-6409); `true` when the extent of
+    /// the specialization being formed has the read too.
+    Conversion(DeclId, bool),
     /// An operand left out, wholly (`true`) or behind the place in it that
     /// failed (§18.14.15).
     Skipped(ExprId, SkipReason, bool),
@@ -945,6 +950,12 @@ struct Extent {
     /// late charge can still reach (spec/ast.md §18.14.11, WP-5121), as
     /// late-wait edges: a clear bit it publishes waits on them.
     late: Vec<LateEdge>,
+    /// The classes whose conversions the extent read, looked at when it ends
+    /// ([`Sema::extent_conversion_missed`]), with the rows' tables' lengths
+    /// at its start.
+    conversions: Vec<DeclId>,
+    spec_mark: usize,
+    tl_mark: usize,
 }
 
 /// The innermost holder of an extent-accounting event as taken at the
@@ -3504,6 +3515,10 @@ impl Sema<'_, '_> {
         let attached_reach_frame = self.nested_scope_frame_home(id);
         let Some(mut s) = self.key_scopes.scopes.pop() else { return (None, false) };
         self.settle_attempt_scope(&mut s);
+        if s.mode == KeyMode::Record {
+            let args = s.args;
+            self.count_conversion_reads(&mut s, args);
+        }
         #[cfg(debug_assertions)]
         self.finish_naming_audit_holder(
             NamingAuditHolder::Key(id.0, s.serial),
@@ -3824,7 +3839,19 @@ impl Sema<'_, '_> {
     /// ends: one whose key is not certified by now (or was never
     /// committed, unless its target is provably trivial) charges it.
     fn resolve_extent_pending(&mut self) {
+        if self
+            .key_scopes
+            .extents
+            .last()
+            .is_some_and(|e| !e.missed && self.extent_conversion_missed(e))
+        {
+            let target = self.charge_target_for(ExtentHolder::Extent);
+            let counted =
+                self.key_scopes.shadow_alias_replays == 0 && self.key_scopes.image_builds == 0;
+            self.apply_extent_charge(target, counted, None, ExtentChargeEvent::UnnamedConversion);
+        }
         let Some(ext) = self.key_scopes.extents.last_mut() else { return };
+        ext.conversions.clear();
         if ext.pending.is_empty() {
             return;
         }
@@ -6892,6 +6919,8 @@ impl Sema<'_, '_> {
             && s.mode == KeyMode::Record;
         let handed_delegations = if handed { s.delegations.clone() } else { Vec::new() };
         let handed_misses = handed && s.all_misses() != 0;
+        let handed_reads =
+            if handed { self.unnamed_conversion_reads(&s, s.args, true) } else { Vec::new() };
         let key = match close {
             DeductionClose::Succeeded => None,
             DeductionClose::Aborted => {
@@ -6964,6 +6993,7 @@ impl Sema<'_, '_> {
             std::mem::take(&mut s.sfinae_attempt_keys),
         );
         self.hand_off_deduction(handed_delegations, handed_misses, key, (handed, shadow, &s.late));
+        self.hand_off_conversion_reads(handed_reads);
         self.recycle_key_scope(s);
         key
     }
@@ -7203,6 +7233,7 @@ impl Sema<'_, '_> {
         let canonical = self.ast.types.canonical_args(args);
         self.ast.note_attempt_identity(s.template, canonical, None);
         let canonical = self.ast.written_refs.settled_args(canonical);
+        self.count_conversion_reads(s, canonical);
         let memoized = memo_spec.is_some()
             && DeductionExtra::try_new(step, explicit_count, index).is_some_and(|extra| {
                 self.find_memo_deduction_key(s.template, canonical, step, extra, outcome).is_some()
@@ -7498,6 +7529,7 @@ impl Sema<'_, '_> {
                 | ScopeEvent::FailedChild(_)
                 | ScopeEvent::Carried(_)
                 | ScopeEvent::Unrecorded
+                | ScopeEvent::Conversion(..)
                 | ScopeEvent::Skipped(..)
                 | ScopeEvent::SkipFrom(..)
                 | ScopeEvent::SkippedAt(..)
@@ -8877,6 +8909,9 @@ impl Sema<'_, '_> {
             kind: ExtentKind::Normal,
             pending: Vec::new(),
             late: Vec::new(),
+            conversions: Vec::new(),
+            spec_mark: self.ast.written_refs.spec_len_raw(),
+            tl_mark: self.ast.written_refs.token_less_len_raw(),
         });
         #[cfg(debug_assertions)]
         self.sync_read_audit();
@@ -19604,6 +19639,11 @@ impl Sema<'_, '_> {
                 *d = self.ast.first_attempt_entity(*d);
             }
         }
+        for e in &mut s.events {
+            if let ScopeEvent::Conversion(d, _) = e {
+                *d = self.ast.first_attempt_entity(*d);
+            }
+        }
     }
 
     fn finish_failed_key(
@@ -20356,6 +20396,7 @@ impl Sema<'_, '_> {
                 | ScopeEvent::FailedChild(_)
                 | ScopeEvent::Carried(_)
                 | ScopeEvent::Unrecorded
+                | ScopeEvent::Conversion(..)
                 | ScopeEvent::Skipped(..)
                 | ScopeEvent::SkipFrom(..)
                 | ScopeEvent::SkippedAt(..)
@@ -22146,6 +22187,7 @@ impl Sema<'_, '_> {
             | ScopeEvent::FailedChild(_)
             | ScopeEvent::Carried(_)
             | ScopeEvent::Unrecorded
+            | ScopeEvent::Conversion(..)
             | ScopeEvent::Skipped(..)
             | ScopeEvent::SkipFrom(..)
             | ScopeEvent::SkippedAt(..)

@@ -21426,6 +21426,44 @@ complete; a key with an unplaced place is marked place-incomplete.
 What it says about text that a substitution left out, and the known programs in
 which kiln misses such text, is in §18.14.15.
 
+**The classes of a conversion (WP-6409).** To look for a user-defined
+conversion reads a class: the constructors of the target, or the conversion
+functions of the source ([over.match.copy], [over.match.conv],
+[over.match.ref], [over.match.list], [conv]/3 to /5). So does an
+initialization that chooses a constructor (`T(1)`, `new T(1)`,
+[over.match.ctor]). An implicit conversion that an expression performs has a
+row that names the constructor or conversion function, and with it the class
+(§18.15). The others leave no record of the class: the conversion fails (no
+function is viable, the best one is deleted, explicit or ambiguous, or a later
+check of the chosen one fails: access, narrowing, a constant expression), it
+belongs to an overload that is not chosen, or its place records no row (an
+explicit constructor call, the arguments of a partial specialization). An edit
+of the class can still change the answer. So the key counts one miss for each
+such class that is not recorded for it, and is not certified, whether it
+failed or was satisfied:
+
+    struct P { P(void *); };
+    struct H { void pick(P); };
+    template <class Q> concept C = requires(Q &x) { x.pick(1); };
+    bool b = C<H>;      // unsatisfied; `P(int)` changes that
+
+The only row is `pick`, and it names `H::pick` and `H`; nothing names `P`. A
+class is recorded here as said above: a row of the key names it or a member of
+it, or the key's arguments or the scopes around its template do. A class that
+a client reaches only through the type or the text of a recorded entity is
+not: one in the signature of a recorded function, as `P` above, a base of a
+recorded class or the type of one of its members. So a conversion that a
+conversion function performs can still count its target class, whose
+constructors were candidates as well. The reason of the miss is the *unnamed
+conversion class*. The key's lines do not say it: the miss is one
+of `unaccounted-misses`. For an entity whose instantiation is accounted by
+itself (an extent, below) the same rule holds with its own rows, and the
+census counts the charge under the letter `k`. A conversion in a default
+argument needs no rule of its own: the argument is instantiated outside the
+immediate context, so a failure there is an error of the program and selects
+nothing else. The records do not say which class was read; a record of the
+class that lets such a key keep its certificate is WP-6465.
+
 Three kinds of substitution made by the completion of a class are exempt, as a
 stated limit: the key that completed the class can keep its certificate
 although an account they opened stays open.
@@ -24788,7 +24826,11 @@ special-member, type-trait, and partial-specialization match attempts:
   parse-local, not carried by a snapshot or image; 0 since WP-5121, where
   every such conserve keeps a wait settled at the end of the unit), which
   the census reports as `late-charges=<n>` when not zero and ratchets (it
-  may only fall), and (WP-5093)
+  may only fall),
+  `census-extent-charges a=<n> ... j=<n>` (WP-5026, WP-5068; one count for
+  each letter of `ExtentChargeEvent`, and since WP-6409 ` k=<n>` when it is
+  not zero: a conversion class that no record of the extent names;
+  parse-local, reported as `extent-charges:`), and (WP-5093)
   `census-extent-drops none=<n> blocked=<n> repeat=<n>  by-decl: ns=<n> ... other=<n>`
   (reported as `extent-drops:` when non-zero and ratcheted per holder and
   declaration kind) and `census-naming-audit-misses <count>` (parse-local,

@@ -953,6 +953,7 @@ impl Sema<'_, '_> {
                 return self.list_ctor_conversion(l, c, to, opts);
             }
             // /8: an aggregate.
+            self.note_conversion_read(to);
             if self.aggregate_list_fits(l, to) {
                 let id = StandardConversion::identity(to, to, RefBinding::NONE);
                 return Ics::UserDefined(UserConv {
@@ -1226,6 +1227,7 @@ impl Sema<'_, '_> {
         to: QualType,
         opts: IcsOptions,
     ) -> Ics {
+        self.note_conversion_read(to);
         let mut set = self.begin_set(SetKind::ListCtor { phase: 1 }, Loc::INVALID);
         // Phase 1: the list as the only argument of an initializer-list
         // constructor.
@@ -1730,6 +1732,8 @@ impl Sema<'_, '_> {
             // of the source) are read.
             s.note_type_read(a.ty);
             s.note_type_read(to);
+            s.note_conversion_read(a.ty);
+            s.note_conversion_read(to);
             if let Some(t) = s.ast.types.as_record(to)
                 && s.require_complete_operand(to, |s| s.operand_loc(a, Sema::expr_loc))
             {
@@ -2350,6 +2354,7 @@ impl Sema<'_, '_> {
         if !self.require_complete_operand(a.ty, |s| s.operand_loc(a, Sema::begin_loc)) {
             return None;
         }
+        self.note_conversion_read(a.ty);
         let fns = self.conversion_functions_all(a.ty);
         if fns.is_empty() {
             return None;

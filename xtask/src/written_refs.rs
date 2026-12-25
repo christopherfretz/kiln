@@ -143,7 +143,7 @@ pub(crate) struct CensusReport {
     /// Number of written rows pushed while a declared performer was open in the same home.
     pub written_rows_under_declared_performer: u64,
     /// Extent-accounting charge counts for events (a)–(j) (spec/ast.md §18.14.11, WP-5026).
-    pub extent_charges: [u64; 10],
+    pub extent_charges: [u64; 11],
     /// Dropped `note_extent_miss` events by holder kind (`none`, `blocked`,
     /// `repeat`; spec/ast.md §18.14.11, WP-5093).
     pub extent_drop_holders: [u64; 3],
@@ -946,6 +946,7 @@ impl CensusReport {
                             "h" => Some(7),
                             "i" => Some(8),
                             "j" => Some(9),
+                            "k" => Some(10),
                             _ => None,
                         }
                     {
@@ -1146,11 +1147,15 @@ impl CensusReport {
         }
         if self.extent_charges.iter().any(|&n| n != 0) {
             let ec = self.extent_charges;
-            let _ = writeln!(
+            let _ = write!(
                 out,
                 "extent-charges: a={} b={} c={} d={} e={} f={} g={} h={} i={} j={}",
                 ec[0], ec[1], ec[2], ec[3], ec[4], ec[5], ec[6], ec[7], ec[8], ec[9],
             );
+            if ec[10] != 0 {
+                let _ = write!(out, " k={}", ec[10]);
+            }
+            out.push('\n');
         }
         if self.extent_drop_holders.iter().any(|&n| n != 0)
             || self.extent_drop_decls.iter().any(|&n| n != 0)

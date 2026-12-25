@@ -813,6 +813,7 @@ impl Sema<'_, '_> {
         let collecting = self.push_attempt_collector();
         let idx = u32::try_from(self.ovl.lists.len()).unwrap_or(u32::MAX);
         self.ovl.lists.push(l.clone());
+        self.note_conversion_read(self.class_type(class));
         let mut set = self.begin_set(SetKind::ListCtor { phase: 1 }, at);
         set.args.push(ArgInfo {
             list: Some(idx),

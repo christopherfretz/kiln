@@ -4494,11 +4494,15 @@ impl WrittenRefs {
             self.written_rows_under_declared_performer()
         );
         let ec = self.extent_charges();
-        let _ = writeln!(
+        let _ = write!(
             out,
             "census-extent-charges a={} b={} c={} d={} e={} f={} g={} h={} i={} j={}",
             ec[0], ec[1], ec[2], ec[3], ec[4], ec[5], ec[6], ec[7], ec[8], ec[9],
         );
+        if ec[10] != 0 {
+            let _ = write!(out, " k={}", ec[10]);
+        }
+        out.push('\n');
         let dh = self.extent_drop_holders();
         let dd = self.extent_drop_decls();
         out.push_str("census-extent-drops");

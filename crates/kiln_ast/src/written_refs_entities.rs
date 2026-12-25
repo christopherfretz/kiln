@@ -182,6 +182,16 @@ impl Reached {
 }
 
 impl WrittenRefs {
+    /// The declarations the header of a key names: `template` and every
+    /// declaration in `args` and in the arguments of the specializations
+    /// around it, each with the scopes around it that are not namespaces.
+    pub fn header_decls(ast: &crate::Ast, template: DeclId, args: ArgListId) -> FxHashSet<DeclId> {
+        let mut r = Reached::default();
+        r.args(ast, args, false);
+        r.decl(ast, template);
+        r.decls.into_iter().collect()
+    }
+
     /// The declarations, files and namespaces of key `id`, computed for this
     /// call.
     pub fn subst_key_entities(

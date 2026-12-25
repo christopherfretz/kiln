@@ -2268,7 +2268,7 @@ struct SubstTable {
     /// Non-committing failed/aborted runs that skipped re-marking at least one
     /// ordinary `Twin` row as unkeyed (parse-local census counter, WP-4666 / WP-4787).
     failed_run_no_remark: u32,
-    /// Per-event-letter extent charge counts `(a)`..`(j)` (parse-local census
+    /// Per-event-letter extent charge counts `(a)`..`(k)` (parse-local census
     /// counter, WP-5026).
     extent_charges: [u64; ExtentChargeEvent::ALL.len()],
     /// Dropped `note_extent_miss` events by holder kind (`none`, `blocked`,
@@ -3268,7 +3268,8 @@ impl SubstKind {
 /// How a keyed substitution completed (spec/ast.md §18.14.1): not part
 /// of a key's identity (one identity has one outcome).
 /// Closed list of extent-accounting charge events (§18.14.11, WP-5026),
-/// matching design §4 letters `(a)`..`(h)`, and `(i)`, `(j)` (WP-5068).
+/// matching design §4 letters `(a)`..`(h)`, `(i)`, `(j)` (WP-5068) and `(k)`
+/// (WP-6409).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 #[repr(u8)]
 pub enum ExtentChargeEvent {
@@ -3292,11 +3293,13 @@ pub enum ExtentChargeEvent {
     ChildKey = 8,
     /// `(j)` class member lookup that found a member whose own bit is set (rule M).
     MemberBit = 9,
+    /// `(k)` conversion to or from a class that no record of the extent names.
+    UnnamedConversion = 10,
 }
 
 impl ExtentChargeEvent {
-    /// All events in letter order `a`..`j`.
-    pub const ALL: [Self; 10] = [
+    /// All events in letter order `a`..`k`.
+    pub const ALL: [Self; 11] = [
         Self::Unevaluated,
         Self::VarInit,
         Self::FunctionBody,
@@ -3307,9 +3310,10 @@ impl ExtentChargeEvent {
         Self::UncommittedScope,
         Self::ChildKey,
         Self::MemberBit,
+        Self::UnnamedConversion,
     ];
 
-    /// Single-letter census label (`a`..`j`).
+    /// Single-letter census label (`a`..`k`).
     #[must_use]
     pub const fn letter(self) -> char {
         match self {
@@ -3323,6 +3327,7 @@ impl ExtentChargeEvent {
             Self::UncommittedScope => 'h',
             Self::ChildKey => 'i',
             Self::MemberBit => 'j',
+            Self::UnnamedConversion => 'k',
         }
     }
 }
