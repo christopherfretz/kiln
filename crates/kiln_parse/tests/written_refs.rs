@@ -18586,13 +18586,12 @@ int f(tup<int, long>& t) { return h<0>(t); }
     }
 }
 
-/// WP-4761 (F9, `[over.ref]/1`, `[expr.prim.id.dtor]`,
-/// `[temp.deduct.general]/8`): alias-template route, cache order (accepted
-/// scalar pseudo-destructor call before and after rejected deduction), and a
-/// regression guard for conversion-function member access (`ARROWCONV`) through
-/// overloaded `operator->` all record concrete keyed `'->'` rows.
+/// The alias of the next test over `Sel<0>::Mem`, a member of a specialization:
+/// `->` completes it and no row names it (WP-6366). An alias over dependent
+/// arguments that counts anything has no key; the rejected deduction that
+/// formed it carries the charge.
 #[test]
-fn wp4761_arrow_pseudo_dtor_alias_cache_and_conv() {
+fn wp4761_an_alias_over_an_arrow_pseudo_dtor_that_counts_has_no_key() {
     use kiln_ast::written_refs::{SubstKind, SubstOutcome};
 
     const ARROWDTOR_ALIAS: &str = r"
@@ -18605,6 +18604,34 @@ template<int I, class U> A<I, U> h(pr<U>&);
 template<int I, class... T> int h(tup<T...>&);
 int f(tup<int, long>& t) { return h<0>(t); }
 ";
+
+    for clang_compat in [19, 22] {
+        let (_, _, off) =
+            parse_written_refs_checked("arrowdtor_alias.cpp", ARROWDTOR_ALIAS, clang_compat, false);
+        let (tu, _, on) =
+            parse_written_refs_checked("arrowdtor_alias.cpp", ARROWDTOR_ALIAS, clang_compat, true);
+        assert_eq!(off, on, "arrowdtor_alias compat {clang_compat}");
+        let refs = &tu.ast.written_refs;
+        assert!(refs.subst_keys().all(|(_, k)| k.kind != SubstKind::Alias), "{on}");
+        let rejected: Vec<_> = refs
+            .subst_keys()
+            .filter(|(_, k)| k.kind == SubstKind::Deduction && k.outcome == SubstOutcome::Rejected)
+            .collect();
+        assert_eq!(rejected.len(), 1, "arrowdtor_alias:\n{on}");
+        assert!(rejected[0].1.unaccounted().is_some_and(|n| n > 0), "arrowdtor_alias:\n{on}");
+        assert!(on.contains(" unaccounted-delegation=alias:A@"), "arrowdtor_alias:\n{on}");
+    }
+}
+
+/// WP-4761 (F9, `[over.ref]/1`, `[expr.prim.id.dtor]`,
+/// `[temp.deduct.general]/8`): alias-template route, cache order (accepted
+/// scalar pseudo-destructor call before and after rejected deduction), and a
+/// regression guard for conversion-function member access (`ARROWCONV`) through
+/// overloaded `operator->` all record concrete keyed `'->'` rows.
+#[test]
+fn wp4761_arrow_pseudo_dtor_alias_cache_and_conv() {
+    use kiln_ast::written_refs::{SubstKind, SubstOutcome};
+
     // `Mem` is written outside of a template: nothing in the alias completes
     // a class that no row names.
     const ARROWDTOR_ALIAS_ORDINARY: &str = r"
@@ -18641,24 +18668,6 @@ int f(tup<int, long>& t) { return h<0>(t); }
 ";
 
     for clang_compat in [19, 22] {
-        let (_, _, off) =
-            parse_written_refs_checked("arrowdtor_alias.cpp", ARROWDTOR_ALIAS, clang_compat, false);
-        let (tu, sm, on) =
-            parse_written_refs_checked("arrowdtor_alias.cpp", ARROWDTOR_ALIAS, clang_compat, true);
-        assert_eq!(off, on, "arrowdtor_alias compat {clang_compat}");
-        // `->` completes `Sel<0>::Mem`, which no row names (WP-6366). An alias
-        // over dependent arguments that counts anything has no key; the
-        // rejected deduction that formed it carries the charge.
-        let refs = &tu.ast.written_refs;
-        assert!(refs.subst_keys().all(|(_, k)| k.kind != SubstKind::Alias), "{on}");
-        let rejected: Vec<_> = refs
-            .subst_keys()
-            .filter(|(_, k)| k.kind == SubstKind::Deduction && k.outcome == SubstOutcome::Rejected)
-            .collect();
-        assert_eq!(rejected.len(), 1, "arrowdtor_alias:\n{on}");
-        assert!(rejected[0].1.unaccounted().is_some_and(|n| n > 0), "arrowdtor_alias:\n{on}");
-        assert!(on.contains(" unaccounted-delegation=alias:A@"), "arrowdtor_alias:\n{on}");
-
         let (_, _, off) = parse_written_refs_checked(
             "arrowdtor_alias.cpp",
             ARROWDTOR_ALIAS_ORDINARY,
