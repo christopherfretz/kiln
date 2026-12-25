@@ -2,6 +2,7 @@
 //! accounts across conformance tests, libstdc++ (`<bits/stdc++.h>`), and libc++
 //! umbrella headers (spec/ast.md §18.14, WP-4245 §7.2).
 
+use std::cell::OnceCell;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
@@ -12,9 +13,10 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use crate::test::directives::DEFAULT_CXX_STD;
+use crate::test::directives::{self, Expect, Lang, TestSpec};
+use crate::test::discover::{self, TestCase};
 use crate::util::process;
-use crate::util::{Profile, build_kiln_with, isolate_caches, repo_root, target_dir};
+use crate::util::{CompilerKind, Profile, build_kiln_with, isolate_caches, repo_root, target_dir};
 
 const USAGE: &str = "\
 usage: cargo xtask written-refs <census|llvm-support-cost|discard-check> [options] [<input>...]
@@ -22,7 +24,10 @@ usage: cargo xtask written-refs <census|llvm-support-cost|discard-check> [option
 Subcommand `census`:
   Compiles inputs with `-fsyntax-only -fkiln-written-ref-keys -fkiln-dump-written-ref-census`
   and aggregates per-key completeness accounts by kind, role, and reason (WP-4245 §7.2).
-  An input that does not compile fails the run (WP-6312).
+  An input that does not compile fails the run and is named (WP-6312). The
+  conformance suite reads the `//@` lines as `cargo xtask test` does, takes the
+  C++ tests with `expect: compile-ok` that one compile can check, and prints how
+  many tests it leaves out, by reason.
 
   --std <c++20|c++23>    C++ standard (default: c++20 for explicit inputs; both
                          c++20 and c++23 for libstdcxx/libcxx; c++17 for llvm-support)
@@ -1875,68 +1880,44 @@ fn census_main(args: impl Iterator<Item = String>) -> ExitCode {
         opts.stds.iter().map(String::as_str).collect()
     };
 
+    // Every suite runs, so that each file without a census is named.
     let mut named_reports: Vec<(String, CensusReport)> = Vec::new();
+    let mut failed = Vec::new();
+    let mut take = |name: String, rep: Result<CensusReport, String>| match rep {
+        Ok(rep) => named_reports.push((name, rep)),
+        Err(e) => failed.push(format!("{name} census failed: {e}")),
+    };
     if suite == "all" || suite == "conformance" {
         let conformance = root.join("tests/conformance/written_refs");
-        match run_conformance_written_refs(&compiler, &conformance, opts.verify, opts.timeout) {
-            Ok((rep, left_out)) => {
-                eprintln!("conformance-written-refs: {}", left_out.summary(rep.files));
-                named_reports.push(("conformance-written-refs".to_owned(), rep));
-            }
-            Err(e) => {
-                eprintln!("error: conformance census failed: {e}");
-                return ExitCode::FAILURE;
-            }
-        }
+        let rep = run_conformance_written_refs(&compiler, &conformance, opts.verify, opts.timeout);
+        let rep = rep.map(|(rep, left_out)| {
+            eprintln!("conformance-written-refs: {}", left_out.summary(rep.files));
+            rep
+        });
+        take("conformance-written-refs".to_owned(), rep);
     }
-    if suite == "all" || suite == "libstdcxx" {
+    let mut header_units = |lib: &str, src: &str, extra: &[&str]| {
         for &std in &stds {
-            let tag = std.replace("++", "xx");
-            match run_header_tu(
-                &compiler,
-                "#include <bits/stdc++.h>\n",
-                std,
-                &[],
-                opts.verify,
-                opts.timeout,
-            ) {
-                Ok(rep) => named_reports.push((format!("libstdcxx-{tag}"), rep)),
-                Err(e) => {
-                    eprintln!("error: libstdcxx ({std}) census failed: {e}");
-                    return ExitCode::FAILURE;
-                }
-            }
+            let rep = run_header_tu(&compiler, src, std, extra, opts.verify, opts.timeout);
+            take(format!("{lib}-{}", std.replace("++", "xx")), rep);
         }
+    };
+    if suite == "all" || suite == "libstdcxx" {
+        header_units("libstdcxx", "#include <bits/stdc++.h>\n", &[]);
     }
     if (suite == "all" || suite == "libcxx") && libcxx_available() {
         let mut src = String::new();
         for h in LIBCXX_UMBRELLA_HEADERS {
             let _ = writeln!(src, "#include <{h}>");
         }
-        for &std in &stds {
-            let tag = std.replace("++", "xx");
-            match run_header_tu(
-                &compiler,
-                &src,
-                std,
-                &["-stdlib=libc++"],
-                opts.verify,
-                opts.timeout,
-            ) {
-                Ok(rep) => named_reports.push((format!("libcxx-{tag}"), rep)),
-                Err(e) => {
-                    eprintln!("error: libcxx ({std}) census failed: {e}");
-                    return ExitCode::FAILURE;
-                }
-            }
-        }
+        header_units("libcxx", &src, &["-stdlib=libc++"]);
     }
     if suite == "llvm-support" {
         let (llvm_src, llvm_bld) =
             llvm_paths.expect("llvm-support paths resolved before compiler build");
         let std = opts.stds.first().map_or("c++17", String::as_str);
         let tag = std.replace("++", "xx");
-        match run_llvm_support(
+        let rep = run_llvm_support(
             &compiler,
             &root,
             &llvm_src,
@@ -1944,94 +1925,97 @@ fn census_main(args: impl Iterator<Item = String>) -> ExitCode {
             std,
             opts.verify,
             opts.timeout,
-        ) {
-            Ok(rep) => named_reports.push((format!("llvm-support-{tag}"), rep)),
-            Err(e) => {
-                eprintln!("error: llvm-support ({std}) census failed: {e}");
-                return ExitCode::FAILURE;
-            }
+        );
+        take(format!("llvm-support-{tag}"), rep);
+    }
+    if !failed.is_empty() {
+        for e in &failed {
+            eprintln!("error: {e}");
         }
+        return ExitCode::FAILURE;
     }
 
-    let mut regressions = Vec::new();
-    let ratchet_path = baseline_dir.join(UNSWEPT_RATCHET_FILE);
-    let mut ratchet = if opts.update {
-        match std::fs::read_to_string(&ratchet_path) {
-            Ok(s) => match UnsweptRatchet::parse_text(&s) {
-                Ok(r) => r,
-                Err(e) => {
-                    eprintln!("error: {e}");
-                    return ExitCode::FAILURE;
-                }
-            },
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => UnsweptRatchet::default(),
-            Err(e) => {
-                eprintln!("error: cannot read {}: {e}", ratchet_path.display());
-                return ExitCode::FAILURE;
-            }
-        }
-    } else if opts.check {
-        match std::fs::read_to_string(&ratchet_path)
-            .map_err(|e| format!("cannot read ratchet {}: {e}", ratchet_path.display()))
-            .and_then(|s| UnsweptRatchet::parse_text(&s))
-        {
-            Ok(r) => r,
-            Err(e) => {
-                eprintln!("error: {e}");
-                return ExitCode::FAILURE;
-            }
-        }
-    } else {
-        UnsweptRatchet::default()
+    let mode = match (opts.update, opts.check) {
+        (true, _) => Baselines::Update,
+        (_, true) => Baselines::Check,
+        _ => Baselines::Ignore,
     };
+    match report_suites(&named_reports, &baseline_dir, mode, &mut std::io::stderr()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::FAILURE
+        }
+    }
+}
 
-    for (name, rep) in &named_reports {
+/// What a census run does with the committed baselines.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Baselines {
+    Ignore,
+    Check,
+    Update,
+}
+
+/// Prints the censuses and compares them with the baselines in
+/// `baseline_dir`, or records them there. What is no failure goes to `notes`
+/// ([`CensusReport::files_note`]).
+fn report_suites(
+    reports: &[(String, CensusReport)],
+    baseline_dir: &Path,
+    mode: Baselines,
+    notes: &mut dyn std::io::Write,
+) -> Result<(), String> {
+    let ratchet_path = baseline_dir.join(UNSWEPT_RATCHET_FILE);
+    let read_ratchet = || match std::fs::read_to_string(&ratchet_path) {
+        Ok(s) => UnsweptRatchet::parse_text(&s).map_err(|e| format!("error: {e}")),
+        Err(e) if mode == Baselines::Update && e.kind() == std::io::ErrorKind::NotFound => {
+            Ok(UnsweptRatchet::default())
+        }
+        Err(e) => Err(format!("error: cannot read ratchet {}: {e}", ratchet_path.display())),
+    };
+    let mut ratchet = match mode {
+        Baselines::Ignore => UnsweptRatchet::default(),
+        Baselines::Check | Baselines::Update => read_ratchet()?,
+    };
+    let write = |path: &Path, text: &str| {
+        std::fs::create_dir_all(baseline_dir)
+            .and_then(|()| std::fs::write(path, text))
+            .map_err(|e| format!("error: failed to write {}: {e}", path.display()))
+    };
+    let mut regressions = Vec::new();
+    for (name, rep) in reports {
         let text = rep.format_text();
         println!("=== {name} ===\n{text}");
         let path = baseline_dir.join(format!("{name}.txt"));
-        if opts.update {
-            if let Err(e) =
-                std::fs::create_dir_all(&baseline_dir).and_then(|()| std::fs::write(&path, &text))
-            {
-                eprintln!("error: failed to write {}: {e}", path.display());
-                return ExitCode::FAILURE;
+        match mode {
+            Baselines::Ignore => {}
+            Baselines::Update => {
+                write(&path, &text)?;
+                ratchet.update_suite(name, rep);
             }
-            ratchet.update_suite(name, rep);
-        } else if opts.check {
-            match std::fs::read_to_string(&path)
-                .map_err(|e| format!("cannot read baseline {}: {e}", path.display()))
-                .and_then(|s| CensusReport::parse_text(&s))
-            {
-                Ok(base) => {
-                    if let Some(note) = rep.files_note(&base, name) {
-                        eprintln!("{note}");
-                    }
-                    regressions.extend(rep.check_regressions(&base, name));
+            Baselines::Check => {
+                let base = std::fs::read_to_string(&path)
+                    .map_err(|e| format!("error: cannot read baseline {}: {e}", path.display()))
+                    .and_then(|s| {
+                        CensusReport::parse_text(&s)
+                            .map_err(|e| format!("error: {}: {e}", path.display()))
+                    })?;
+                if let Some(note) = rep.files_note(&base, name) {
+                    let _ = writeln!(notes, "{note}");
                 }
-                Err(e) => {
-                    eprintln!("error: {e}");
-                    return ExitCode::FAILURE;
-                }
+                regressions.extend(rep.check_regressions(&base, name));
+                regressions.extend(ratchet.check_suite(name, rep));
             }
-            regressions.extend(ratchet.check_suite(name, rep));
         }
     }
-    if opts.update
-        && !named_reports.is_empty()
-        && let Err(e) = std::fs::create_dir_all(&baseline_dir)
-            .and_then(|()| std::fs::write(&ratchet_path, ratchet.format_text()))
-    {
-        eprintln!("error: failed to write {}: {e}", ratchet_path.display());
-        return ExitCode::FAILURE;
+    if mode == Baselines::Update && !reports.is_empty() {
+        write(&ratchet_path, &ratchet.format_text())?;
     }
-    if !regressions.is_empty() {
-        eprintln!("written-refs census regression(s):");
-        for r in &regressions {
-            eprintln!("  {r}");
-        }
-        return ExitCode::FAILURE;
+    if regressions.is_empty() {
+        return Ok(());
     }
-    ExitCode::SUCCESS
+    Err(format!("written-refs census regression(s):\n  {}", regressions.join("\n  ")))
 }
 
 fn libcxx_available() -> bool {
@@ -2040,8 +2024,15 @@ fn libcxx_available() -> bool {
         || Path::new("/usr/lib/llvm-22/include/c++/v1/type_traits").is_file()
 }
 
+/// `path` for a process that runs in another directory.
+fn absolute(path: &Path) -> PathBuf {
+    std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
 const VERIFIER_FAILED: &str = "kiln internal check failed (written-reference ranges)";
 
+/// Runs in the repository root, as the test runner does: `args:` may name
+/// files relative to it.
 fn run_one(
     compiler: &Path,
     file: &Path,
@@ -2049,13 +2040,16 @@ fn run_one(
     verify: bool,
     timeout: Duration,
 ) -> Result<process::Output, String> {
-    let mut cmd = Command::new(compiler);
+    // A bare name is looked up in `PATH`.
+    let bare = compiler.components().count() < 2;
+    let mut cmd = Command::new(if bare { compiler.to_owned() } else { absolute(compiler) });
     isolate_caches(&mut cmd);
+    cmd.current_dir(repo_root());
     cmd.args(["-fsyntax-only", "-fkiln-written-ref-keys", "-fkiln-dump-written-ref-census"]);
     for f in extra_flags {
         cmd.arg(f);
     }
-    cmd.arg(file);
+    cmd.arg(absolute(file));
     if verify {
         cmd.env("KILN_VERIFY_WRITTEN_REFS", "1");
     } else {
@@ -2066,7 +2060,8 @@ fn run_one(
 
 /// The census text of one compile. A compile that failed has none: the error
 /// says how it ended (exit code, signal, timeout) and what it wrote first, or
-/// with `all` everything it wrote. Nor has a compiler that printed none.
+/// everything it wrote with `all` (a header unit, whose file is gone). Nor has
+/// a compiler that printed none.
 fn census_of_compile(
     what: &str,
     out: &process::Output,
@@ -2095,15 +2090,16 @@ fn census_of_compile(
 
 /// Compiles every file and sums the censuses. A file without one would lower
 /// every count and pass `--check`, so it fails the run (WP-6312); all such
-/// files are named.
+/// files are named, after those in `failed` that could not even be compiled.
 fn census_files(
     compiler: &Path,
     files: &[(PathBuf, Vec<String>)],
+    mut failed: Vec<String>,
     verify: bool,
     timeout: Duration,
 ) -> Result<CensusReport, String> {
+    let total = files.len() + failed.len();
     let mut rep = CensusReport::default();
-    let mut failed = Vec::new();
     for (file, flags) in files {
         let out = run_one(compiler, file, flags, verify, timeout)?;
         match census_of_compile(&file.display().to_string(), &out, verify, false) {
@@ -2114,15 +2110,16 @@ fn census_files(
             Err(e) => failed.push(e),
         }
     }
+    complete(rep, &failed, total)
+}
+
+/// `rep`, unless one of the `total` files gave no census.
+fn complete(rep: CensusReport, failed: &[String], total: usize) -> Result<CensusReport, String> {
     if failed.is_empty() {
         return Ok(rep);
     }
-    Err(format!(
-        "{} of {} files gave no census:\n  {}",
-        failed.len(),
-        files.len(),
-        failed.join("\n  ")
-    ))
+    let n = failed.len();
+    Err(format!("{n} of {total} files gave no census:\n  {}", failed.join("\n  ")))
 }
 
 fn run_explicit_inputs(
@@ -2142,7 +2139,7 @@ fn run_explicit_inputs(
     }
     files.sort();
     let files: Vec<_> = files.into_iter().map(|f| (f, vec![format!("-std={std}")])).collect();
-    census_files(compiler, &files, verify, timeout)
+    census_files(compiler, &files, Vec::new(), verify, timeout)
 }
 
 /// The tests the conformance census does not compile, counted by reason.
@@ -2159,49 +2156,83 @@ impl LeftOut {
     }
 }
 
+/// What `%{gcc_toolchain}` and `%{libcxx_modules}` stand for, looked up when
+/// the first test names one of them.
+struct Toolchains<'a> {
+    compiler: &'a Path,
+    gcc: OnceCell<Result<Option<PathBuf>, String>>,
+    libcxx: OnceCell<Result<Option<PathBuf>, String>>,
+}
+
+impl Toolchains<'_> {
+    fn gcc(&self) -> Result<Option<&Path>, String> {
+        let found = self.gcc.get_or_init(crate::test::gcc_toolchain);
+        found.as_ref().map(Option::as_deref).map_err(Clone::clone)
+    }
+
+    fn libcxx(&self) -> Result<Option<&Path>, String> {
+        let found = self.libcxx.get_or_init(|| crate::test::libcxx_modules(self.compiler));
+        found.as_ref().map(Option::as_deref).map_err(Clone::clone)
+    }
+}
+
+/// How the census treats a conformance test.
+enum Taken {
+    Compiled(Vec<String>),
+    LeftOut(&'static str),
+}
+
 /// The census flags of a conformance test, or the reason why the census does
-/// not take it.
-fn conformance_flags(src: &str, dir: &Path) -> Result<Vec<String>, &'static str> {
-    let dir = dir.display().to_string();
-    let mut flags = Vec::new();
-    let mut std = None;
-    let mut expect_ok = true;
-    let mut skip = None;
-    for line in src.lines().take(40) {
-        let Some(rest) = line.trim().strip_prefix("//@") else { continue };
-        let rest = rest.trim();
-        if let Some(v) = rest.strip_prefix("expect:") {
-            expect_ok &= v.trim() == "compile-ok";
-        } else if let Some(v) = rest.strip_prefix("std:") {
-            std = Some(v.trim().to_owned());
-        } else if let Some(v) = rest.strip_prefix("args:").or_else(|| rest.strip_prefix("flags:")) {
-            for tok in v.split_whitespace() {
-                if ["-fmodule", "-include-pch", "-verify", "-x"].iter().any(|x| tok.contains(x)) {
-                    skip.get_or_insert("module, PCH, `-verify` or `-x` flags");
-                }
-                if tok != "-fkiln-written-ref-keys" && tok != "-fkiln-dump-written-refs" {
-                    flags.push(tok.replace("%{test_dir}", &dir));
-                }
-            }
-        } else if rest.starts_with("aux-file:") || rest.starts_with("module:") {
-            skip.get_or_insert("needs a module or a second file");
-        } else if rest.starts_with("pch:") {
-            skip.get_or_insert("needs a PCH");
-        } else if rest.starts_with("requires:") {
-            skip.get_or_insert("has a `requires:` line");
-        }
+/// not take it. The outer error is a test nobody can run.
+fn conformance_flags(
+    spec: &TestSpec,
+    case: &TestCase,
+    root: &Path,
+    tools: &Toolchains<'_>,
+) -> Result<Taken, String> {
+    let mode_flag =
+        |a: &String| ["-fmodule", "-include-pch", "-verify", "-x"].iter().any(|f| a.starts_with(f));
+    let left_out = [
+        (spec.skip_reason(CompilerKind::Kiln).is_some(), "`skip:`"),
+        (spec.xfail_reason(CompilerKind::Kiln).is_some(), "`xfail:`"),
+        (case.lang == Lang::C, "a C test"),
+        (case.is_header, "a header"),
+        (spec.expect != Expect::CompileOk, "not `expect: compile-ok`"),
+        (spec.verify, "`verify`"),
+        (spec.has_requirement(), "has a `requires:` line"),
+        (spec.pch.is_some(), "needs a PCH"),
+        (
+            !spec.modules.is_empty()
+                || !spec.units.is_empty()
+                || !spec.header_units.is_empty()
+                || spec.as_header_unit,
+            "needs a module or a second file",
+        ),
+        (spec.args.iter().any(mode_flag), "module, PCH, `-verify` or `-x` flags"),
+    ];
+    if let Some((_, why)) = left_out.iter().find(|(hit, _)| *hit) {
+        return Ok(Taken::LeftOut(why));
     }
-    if !expect_ok {
-        return Err("not `expect: compile-ok`");
+    let names = |what: &str| spec.args.iter().any(|a| a.contains(what));
+    let needs_gcc = names("%{gcc_toolchain}");
+    let gcc_toolchain = if needs_gcc { tools.gcc()? } else { None };
+    if needs_gcc && gcc_toolchain.is_none() {
+        return Ok(Taken::LeftOut("no GCC for `%{gcc_toolchain}`"));
     }
-    if let Some(why) = skip {
-        return Err(why);
+    let needs_libcxx = names("%{libcxx_modules}");
+    let libcxx_modules = if needs_libcxx { tools.libcxx()? } else { None };
+    if needs_libcxx && libcxx_modules.is_none() {
+        return Ok(Taken::LeftOut("no libc++ module sources for `%{libcxx_modules}`"));
     }
-    if !flags.iter().any(|x| x.starts_with("-std=")) {
-        flags.push(format!("-std={}", std.as_deref().unwrap_or(DEFAULT_CXX_STD)));
-    }
-    flags.push(format!("-I{dir}"));
-    Ok(flags)
+    let places = directives::Placeholders { root, test: &case.path, gcc_toolchain, libcxx_modules };
+    let mut flags = vec![format!("-std={}", spec.std)];
+    flags.extend(
+        spec.args
+            .iter()
+            .filter(|a| !["-fkiln-written-ref-keys", "-fkiln-dump-written-refs"].contains(&&***a))
+            .map(|a| directives::substitute(a, |n| places.value(n))),
+    );
+    Ok(Taken::Compiled(flags))
 }
 
 fn run_conformance_written_refs(
@@ -2210,20 +2241,28 @@ fn run_conformance_written_refs(
     verify: bool,
     timeout: Duration,
 ) -> Result<(CensusReport, LeftOut), String> {
-    let mut paths = Vec::new();
-    collect_cpp_files(dir, &mut paths)?;
-    paths.sort();
+    let root = repo_root();
+    let tools = Toolchains { compiler, gcc: OnceCell::new(), libcxx: OnceCell::new() };
     let mut files = Vec::new();
+    let mut failed = Vec::new();
     let mut left_out = LeftOut::default();
-    for f in paths {
-        let src =
-            std::fs::read_to_string(&f).map_err(|e| format!("cannot read {}: {e}", f.display()))?;
-        match conformance_flags(&src, f.parent().unwrap_or(dir)) {
-            Ok(flags) => files.push((f, flags)),
-            Err(why) => *left_out.0.entry(why).or_default() += 1,
+    for case in discover::discover(&root, &[dir.to_path_buf()], None)? {
+        let taken = std::fs::read(&case.path)
+            .map_err(|e| format!("cannot read the test: {e}"))
+            .and_then(|b| {
+                directives::parse(&String::from_utf8_lossy(&b), case.lang).map_err(|errs| {
+                    let errs: Vec<_> = errs.iter().map(ToString::to_string).collect();
+                    format!("malformed directives: {}", errs.join("; "))
+                })
+            })
+            .and_then(|spec| conformance_flags(&spec, &case, &root, &tools));
+        match taken {
+            Ok(Taken::Compiled(flags)) => files.push((case.path, flags)),
+            Ok(Taken::LeftOut(why)) => *left_out.0.entry(why).or_default() += 1,
+            Err(e) => failed.push(format!("{}: {e}", case.path.display())),
         }
     }
-    Ok((census_files(compiler, &files, verify, timeout)?, left_out))
+    Ok((census_files(compiler, &files, failed, verify, timeout)?, left_out))
 }
 
 fn run_header_tu(
@@ -2298,7 +2337,7 @@ fn resolve_llvm_support_paths(
         eprintln!("skipping llvm-support: {msg}");
         return Ok(None);
     }
-    Ok(Some((llvm_src, llvm_bld)))
+    Ok(Some((absolute(&llvm_src), absolute(&llvm_bld))))
 }
 
 /// The LLVM 19 source and build trees from `KILN_LLVM19_SRC` and
@@ -2429,7 +2468,7 @@ fn run_llvm_support(
                     }
                     let (rel, path, flags) = &jobs[idx];
                     let outcome = run_one(compiler, path, flags, verify, timeout)
-                        .and_then(|out| census_of_compile(rel, &out, verify, true));
+                        .and_then(|out| census_of_compile(rel, &out, verify, false));
                     *results[idx].lock().unwrap() = Some(outcome);
                 }
             });
@@ -2437,12 +2476,17 @@ fn run_llvm_support(
     });
 
     let mut rep = CensusReport::default();
+    let mut failed = Vec::new();
     for slot in results {
-        let stdout = slot.into_inner().unwrap().ok_or("missing llvm-support worker result")??;
-        rep.files += 1;
-        rep.ingest(&stdout);
+        match slot.into_inner().unwrap().ok_or("missing llvm-support worker result")? {
+            Ok(stdout) => {
+                rep.files += 1;
+                rep.ingest(&stdout);
+            }
+            Err(e) => failed.push(e),
+        }
     }
-    Ok(rep)
+    complete(rep, &failed, jobs.len())
 }
 
 const COST_MODES: &[(&str, &[&str])] = &[
@@ -2499,7 +2543,7 @@ fn run_cost_once(
         &unused_rss,
         timeout,
         None,
-        crate::util::CompilerKind::Kiln,
+        CompilerKind::Kiln,
     )
     .map_err(|e| format!("spawn {}: {e}", compiler.display()))?;
     let Some(status) = measured.status else {
@@ -3854,40 +3898,148 @@ census-spec-miss count=2 frame=keyless-frame template=llvm::Bar
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// WP-6312: the tests the conformance census does not compile are counted
-    /// by reason, never as compiled; the others get their own directory for
-    /// `%{test_dir}` and the standard of the test runner.
+    /// WP-6312: the census reads a test's `//@` lines as the test runner
+    /// does. What it does not compile is counted by reason, never an error;
+    /// with the compiled tests the counts add up to the runner's tests.
     #[cfg(unix)]
     #[test]
-    fn census_counts_the_tests_it_leaves_out() {
+    fn census_reads_tests_as_the_test_runner() {
+        let late = format!("{}//@ expect: compile-fail\n", "//\n".repeat(45));
+        let late_args = format!("{}//@ args: -DLATE\n", "//\n".repeat(45));
         let files = [
             ("args.cpp", "//@ args: -include %{test_dir}/a.h\n"),
-            ("bad.cpp", "//@ expect: compile-fail\n//@ requires: x\n"),
-            ("module.cpp", "//@ module: m.cppm\n"),
+            ("bad.cpp", "//@ expect: compile-fail\n//@ requires: clang>=22\n"),
+            ("c.c", "int i;\n"),
+            ("header.h", "//@ expect: compile-ok\n"),
+            ("include.h", "int i;\n"),
+            ("late-args.cpp", &late_args),
+            ("late.cpp", &late),
+            ("module.cpp", "//@ module: m=m.cppm\n"),
             ("ok.cpp", "//@ expect: compile-ok\n//@ std: c++23\n"),
             ("pch.cpp", "//@ pch: a.h\n"),
-            ("requires.cpp", "//@ requires: clang\n"),
+            ("places.cpp", "//@ args: -I%{repo_root}/x -I%{resource_dir}/y\n"),
+            ("quoted.cpp", "//@ args: '-DDECL=int j;' -fkiln-written-ref-keys\n"),
+            ("requires.cpp", "//@ requires: clang>=22\n"),
+            ("skip-clang.cpp", "//@ skip(clang): kiln only\n"),
+            ("skip.cpp", "//@ skip(kiln): known gap\n"),
+            ("verify.cpp", "//@ verify\n"),
+            ("x.cpp", "//@ args: -x c\n"),
+            ("xfail.cpp", "//@ xfail(kiln): known gap\n"),
         ];
-        let dir = census_test_dir("left-out", &files);
+        let dir = census_test_dir("as-the-runner", &files);
         let t = dir.join("t");
+        std::fs::write(t.join("bytes.cpp"), b"// \xff\xfe\n//@ args: -DBYTES\n").unwrap();
+        std::fs::create_dir(t.join("sub")).unwrap();
+        std::fs::write(t.join("sub/deep.cpp"), "//@ args: -I%{test_dir}/Inputs\n").unwrap();
         let stub = stub_compiler(
             &dir,
-            "#!/bin/sh\necho \"$@\" >> \"$0.log\"\necho census-spec-misses 0\n",
+            "#!/bin/sh\npwd >> \"$0.pwd\"\nfor a; do printf '[%s]' \"$a\"; done >> \"$0.log\"\n\
+             echo >> \"$0.log\"\necho census-spec-misses 0\n",
         );
-        let (rep, left_out) =
-            run_conformance_written_refs(&stub, &t, false, Duration::from_secs(60)).unwrap();
-        assert_eq!(rep.files, 2);
+        let limit = Duration::from_secs(60);
+        let (rep, left_out) = run_conformance_written_refs(&stub, &t, false, limit).unwrap();
         assert_eq!(
             left_out.summary(rep.files),
-            "2 files compiled, 1 left out (has a `requires:` line), 1 left out (needs a PCH), \
-             1 left out (needs a module or a second file), 1 left out (not `expect: compile-ok`)"
+            "8 files compiled, 1 left out (`skip:`), 1 left out (`verify`), 1 left out (`xfail:`), \
+             1 left out (a C test), 1 left out (a header), 1 left out (has a `requires:` line), \
+             1 left out (module, PCH, `-verify` or `-x` flags), 1 left out (needs a PCH), \
+             1 left out (needs a module or a second file), 2 left out (not `expect: compile-ok`)"
         );
+        let tests = discover::discover(&repo_root(), std::slice::from_ref(&t), None).unwrap();
+        assert_eq!(rep.files + left_out.0.values().sum::<u64>(), tests.len() as u64);
+
+        let root = repo_root();
         let log = std::fs::read_to_string(dir.join("stub.sh.log")).unwrap();
-        let t = t.display();
-        let lines: Vec<_> = log.lines().collect();
-        assert_eq!(lines.len(), 2, "{log}");
-        assert!(lines[0].contains(&format!("-include {t}/a.h -std=c++26 -I{t} {t}/args.cpp")));
-        assert!(lines[1].contains(&format!("-std=c++23 -I{t} {t}/ok.cpp")), "{log}");
+        let t = std::fs::canonicalize(&t).unwrap();
+        let (r, t) = (root.display(), t.display());
+        let want = [
+            format!("[-std=c++26][-include][{t}/a.h][{t}/args.cpp]"),
+            format!("[-std=c++26][-DBYTES][{t}/bytes.cpp]"),
+            format!("[-std=c++26][-DLATE][{t}/late-args.cpp]"),
+            format!("[-std=c++23][{t}/ok.cpp]"),
+            format!("[-std=c++26][-I{r}/x][-I{r}/resource/y][{t}/places.cpp]"),
+            format!("[-std=c++26][-DDECL=int j;][{t}/quoted.cpp]"),
+            format!("[-std=c++26][{t}/skip-clang.cpp]"),
+            format!("[-std=c++26][-I{t}/sub/Inputs][{t}/sub/deep.cpp]"),
+        ];
+        let mode = "[-fsyntax-only][-fkiln-written-ref-keys][-fkiln-dump-written-ref-census]";
+        let got: Vec<_> = log.lines().map(|l| l.strip_prefix(mode).unwrap()).collect();
+        assert_eq!(got, want);
+        // `cargo test` starts in `xtask/`, the compiler in the root.
+        let pwd = std::fs::read_to_string(dir.join("stub.sh.pwd")).unwrap();
+        let root = std::fs::canonicalize(&root).unwrap();
+        for d in pwd.lines() {
+            assert_eq!(std::fs::canonicalize(d).unwrap(), root);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// WP-6312: a named input is found from the caller's directory although
+    /// the compiler starts in the repository root.
+    #[cfg(unix)]
+    #[test]
+    fn census_named_inputs_are_relative_to_the_caller() {
+        let dir = census_test_dir("relative", &[]);
+        let stub = stub_compiler(
+            &dir,
+            "#!/bin/sh\nfor f; do :; done\n[ -f \"$f\" ] && echo census-spec-misses 0\n",
+        );
+        let input = [PathBuf::from("src/written_refs.rs")];
+        assert!(input[0].is_file() && !repo_root().join(&input[0]).exists());
+        let rep = run_explicit_inputs(&stub, &input, "c++20", false, Duration::from_secs(60));
+        assert_eq!(rep.unwrap().files, 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// WP-6312: a test the runner cannot read or parse fails the census and
+    /// is named, beside the files that do not compile.
+    #[cfg(unix)]
+    #[test]
+    fn census_names_unreadable_and_malformed_tests() {
+        let files = [("bad.cpp", "//@ no-such-key: 1\n"), ("crash.cpp", ""), ("good.cpp", "")];
+        let dir = census_test_dir("unreadable", &files);
+        let t = dir.join("t");
+        std::os::unix::fs::symlink("nowhere.cpp", t.join("dangling.cpp")).unwrap();
+        let stub = stub_compiler(
+            &dir,
+            "#!/bin/sh\nfor f; do :; done\ncase $f in */good.cpp) echo census-spec-misses 0;;\n\
+             *) exit 134;; esac\n",
+        );
+        let err =
+            run_conformance_written_refs(&stub, &t, false, Duration::from_secs(60)).unwrap_err();
+        assert!(err.starts_with("3 of 4 files gave no census:"), "{err}");
+        assert!(err.contains("bad.cpp: malformed directives: line 1: "), "{err}");
+        assert!(err.contains("dangling.cpp: cannot read the test: "), "{err}");
+        assert!(err.contains("crash.cpp: exit code 134: empty stderr"), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// WP-6312: every LLVM unit that does not compile is named, not the first
+    /// one only, and none is left out.
+    #[cfg(unix)]
+    #[test]
+    fn census_names_every_failed_llvm_unit() {
+        let dir = census_test_dir("llvm", &[]);
+        let list = dir.join("tests/written_refs_census/llvm-support");
+        std::fs::create_dir_all(&list).unwrap();
+        std::fs::write(list.join("tus.txt"), "# units\nA.cpp\nB.cpp\nC.cpp\n").unwrap();
+        let stub = |script: &str| {
+            let stub = stub_compiler(&dir, script);
+            let limit = Duration::from_secs(60);
+            run_llvm_support(&stub, &dir, &dir, &dir, "c++17", false, limit)
+        };
+        let err = stub(
+            "#!/bin/sh\nfor f; do :; done\ncase $f in */B.cpp) echo census-spec-misses 1;;\n\
+             *) printf 'overflow\\nmore\\n' >&2; exit 134;; esac\n",
+        )
+        .unwrap_err();
+        assert_eq!(
+            err,
+            "2 of 3 files gave no census:\n  A.cpp: exit code 134: overflow\n  \
+             C.cpp: exit code 134: overflow"
+        );
+        let rep = stub("#!/bin/sh\necho census-spec-misses 1\n").unwrap();
+        assert_eq!((rep.files, rep.spec_misses), (3, 3));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -3907,5 +4059,21 @@ census-spec-miss count=2 frame=keyless-frame template=llvm::Bar
         }
         let err = CensusReport::parse_text("spec-misses=0\n").unwrap_err();
         assert!(err.contains("no `files=` line"), "{err}");
+
+        let dir = std::env::temp_dir().join(format!("kiln-census-check-{}", std::process::id()));
+        let run = |files, mode| {
+            let mut notes = Vec::new();
+            let rep = CensusReport { files, ..Default::default() };
+            let r = report_suites(&[("s".to_owned(), rep)], &dir, mode, &mut notes);
+            (r, String::from_utf8(notes).unwrap())
+        };
+        assert_eq!(run(3, Baselines::Update), (Ok(()), String::new()));
+        assert_eq!(run(3, Baselines::Check), (Ok(()), String::new()));
+        let note = "s: files=2, the baseline has files=3\n".to_owned();
+        assert_eq!(run(2, Baselines::Check), (Ok(()), note));
+        std::fs::write(dir.join("s.txt"), "spec-misses=0\n").unwrap();
+        let (err, _) = run(3, Baselines::Check);
+        assert!(err.unwrap_err().contains("no `files=` line"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

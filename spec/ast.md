@@ -23134,8 +23134,16 @@ no key when it names nothing.
   (WP-4630 / WP-4787 / WP-4788). A number of files that differs from the
   baseline's `files=` is printed and is no failure. A file that does not compile, or
   whose compile crashes, is killed or runs into the timeout, fails the
-  census with or without `--check`: each such file is named with how it
-  ended and the first line of stderr (WP-6312).
+  census with or without `--check`. Every suite still runs, and each such
+  file is named with how it ended and the first line of stderr (all of it
+  for a header unit and for a verifier failure). The compiler starts in the
+  repository root. The conformance suite reads a test's `//@` lines with
+  the test runner's parser and replaces the same placeholders. It compiles
+  the C++ tests with `expect: compile-ok` that need no second file, PCH or
+  module, have no `verify` or `requires:` line and are not skipped or
+  xfailed for kiln; it prints the number of tests it leaves out, by reason,
+  C tests and header tests included. A test whose `//@` lines are malformed
+  is named and fails the census (WP-6312).
 
 A limit: an `Args` slot holds an expression argument as substituted,
 before the conversion to the primary template's parameter type that the

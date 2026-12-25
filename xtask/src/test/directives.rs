@@ -14,9 +14,6 @@ pub use crate::util::header::{
 };
 pub use crate::util::{ClangVersion, CompilerKind, parse_version};
 
-/// The standard of a C++ test without a `std:` line.
-pub const DEFAULT_CXX_STD: &str = "c++26";
-
 /// What a test expects of the compiler.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Expect {
@@ -166,6 +163,30 @@ pub fn substitute(arg: &str, value: impl Fn(&str) -> Option<String>) -> String {
     }
     out.push_str(rest);
     out
+}
+
+/// What the placeholders of a test stand for: the runner's, and those of
+/// every other reader of a test's `args:`.
+pub struct Placeholders<'a> {
+    pub root: &'a Path,
+    /// The test file (`%{test_dir}` is its directory).
+    pub test: &'a Path,
+    pub gcc_toolchain: Option<&'a Path>,
+    pub libcxx_modules: Option<&'a Path>,
+}
+
+impl Placeholders<'_> {
+    pub fn value(&self, name: &str) -> Option<String> {
+        let path = match name {
+            "gcc_toolchain" => self.gcc_toolchain?.to_path_buf(),
+            "libcxx_modules" => self.libcxx_modules?.to_path_buf(),
+            "repo_root" => self.root.to_path_buf(),
+            "resource_dir" => self.root.join("resource"),
+            "test_dir" => self.test.parent()?.to_path_buf(),
+            _ => return None,
+        };
+        Some(path.to_string_lossy().into_owned())
+    }
 }
 
 /// Source language, from the file extension (`.c` is C, everything else C++).
@@ -487,6 +508,19 @@ impl TestSpec {
     /// target of kiln and clang.
     pub fn target_arch<'a>(&'a self, host: &'a str) -> &'a str {
         self.target_triple().map_or(host, triple_arch)
+    }
+
+    /// Whether the test has a `requires:` or `min-oracle:` line.
+    pub fn has_requirement(&self) -> bool {
+        self.requires_target.is_some()
+            || self.requires_host.is_some()
+            || self.requires_sanitizer_runtime
+            || self.requires_bmi_image
+            || self.requires_clang.is_some()
+            || self.requires_clang_below.is_some()
+            || self.min_oracle.is_some()
+            || self.requires_llvm.is_some()
+            || self.requires_llvm_below.is_some()
     }
 
     /// Why the test cannot run, if it cannot: `host` is the harness's
@@ -1680,7 +1714,7 @@ impl Parser {
             return Err(self.errors);
         }
         let default_std = match self.lang {
-            Lang::Cxx => DEFAULT_CXX_STD,
+            Lang::Cxx => "c++26",
             Lang::C => "c17",
         };
         Ok(TestSpec {

@@ -1530,15 +1530,13 @@ impl Test<'_> {
 
     /// The value of an `args:` placeholder (`spec/harness.md` "Placeholders").
     fn placeholder(&self, name: &str) -> Option<String> {
-        let path = match name {
-            "gcc_toolchain" => self.cfg.gcc_toolchain.clone()?,
-            "libcxx_modules" => self.cfg.libcxx_modules.clone()?,
-            "repo_root" => self.cfg.root.clone(),
-            "resource_dir" => self.cfg.root.join("resource"),
-            "test_dir" => self.case.path.parent()?.to_path_buf(),
-            _ => return None,
-        };
-        Some(path.to_string_lossy().into_owned())
+        directives::Placeholders {
+            root: &self.cfg.root,
+            test: &self.case.path,
+            gcc_toolchain: self.cfg.gcc_toolchain.as_deref(),
+            libcxx_modules: self.cfg.libcxx_modules.as_deref(),
+        }
+        .value(name)
     }
 
     /// Whether `program` is kiln (as the compiler under test or the oracle).
