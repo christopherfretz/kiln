@@ -40,15 +40,8 @@ impl Sema<'_, '_> {
     /// that is no class has no member, so no name is looked up.
     fn fails_at_member_without_class(&self, s: &KeyScope, e: ExprId, from: Loc) -> bool {
         let ast = &self.ast;
-        let Some(data) = ast.requires_of(e) else { return false };
-        let Some(
-            &(Requirement::Simple(x) | Requirement::Compound { expr: x, constraint: None, .. }),
-        ) = ast.templates.requirements(data).last()
-        else {
-            return false;
-        };
-        let call = self.without_parens(x);
-        if ast.exprs.get(call).kind() != ExprKind::CallExpr || self.begin_loc(x) != from {
+        let Some((x, call)) = self.last_required_call(e) else { return false };
+        if self.begin_loc(x) != from {
             return false;
         }
         let callee = ast.exprs.callee(call);
@@ -70,12 +63,37 @@ impl Sema<'_, '_> {
             && self.has_class_free_arguments(s, call)
     }
 
+    /// The last requirement of requires-expression `e`, when it is nothing
+    /// but a call (alone or in `{ }` or `{ } noexcept`), and that call.
+    fn last_required_call(&self, e: ExprId) -> Option<(ExprId, ExprId)> {
+        let ast = &self.ast;
+        let last = ast.templates.requirements(ast.requires_of(e)?).last()?;
+        let &(Requirement::Simple(x) | Requirement::Compound { expr: x, constraint: None, .. }) =
+            last
+        else {
+            return None;
+        };
+        let call = self.without_parens(x);
+        (ast.exprs.get(call).kind() == ExprKind::CallExpr).then_some((x, call))
+    }
+
     /// Whether no class can take part in the overload resolution of `call`,
     /// a call in satisfaction `s` by a qualified name that no declaration was
     /// chosen for: every candidate is a plain function with class-free
-    /// parameters, and each argument is class-free.
-    pub(super) fn is_failed_call_without_class(&self, s: &KeyScope, call: ExprId) -> bool {
+    /// parameters, and each argument is class-free. Only for a call that is
+    /// the whole last requirement of one of `roots`: a compiler goes on into
+    /// an operand beside it, which can name a class without a template
+    /// parameter that kiln sees.
+    pub(super) fn is_failed_call_without_class(
+        &self,
+        s: &KeyScope,
+        roots: &[ExprId],
+        call: ExprId,
+    ) -> bool {
         let ast = &self.ast;
+        if !roots.iter().any(|&e| self.last_required_call(e).is_some_and(|(_, c)| c == call)) {
+            return false;
+        }
         let callee = ast.exprs.callee(call);
         if ast.exprs.get(callee).kind() != ExprKind::UnresolvedLookupExpr
             || !ast.templates.expr_nns.contains(callee)

@@ -37,6 +37,7 @@ template <class T> extern int var;
 namespace n {
 int f(char *, float);
 int f(char *, double);
+int h(...);
 int f3(char *, float);
 template <class T> int f3(T, int, int, int = 0);
 int f2(char *, float);
@@ -178,6 +179,14 @@ const NO_CANDIDATE_FITS: &[Form] = &[
     ("requires(T t, U u) { n::e(u, t); }", "int *, char *", NONE),
     ("requires(T t, U u) { n::f(t, u); }", "int, E", NONE),
     ("requires(T t, U u) { n::cr(u, t); }", "int, char *", NONE),
+    ("requires(T t, U u) { (n::f(u, t)); }", "int *, char *", NONE),
+    ("requires(T t, U u) { { n::f(u, t) }; }", "int *, char *", NONE),
+    ("requires(T t, U u) { { n::f(u, t) } noexcept; }", "int *, char *", NONE),
+    // Not the whole last requirement.
+    ("requires(T t, U u) { { n::f(u, t) } -> Same2<int>; }", "int *, char *", COUNTS),
+    ("requires(T t, U u) { num ? n::f(u, t) : 1; }", "int *, char *", COUNTS),
+    ("requires(T t, U u) { static_cast<int>(n::f(u, t)); }", "int *, char *", COUNTS),
+    ("requires(T t, U u) { n::f(u, t); num; }", "int *, char *", COUNTS),
     // A template among the candidates, also one out by the number of the
     // arguments: g++ 13 deduces before it counts them.
     ("requires(T t, U u) { n::f3(u, t); }", "int *, char *", COUNTS),
@@ -385,6 +394,42 @@ const WITH_A_CLASS: &[(&str, &str)] = &[
     ),
     (
         "template <class T> concept C = requires(T t) { n::f(t, ((void)r, 1)); };
+      constexpr bool c = C<int *>;",
+        "C",
+    ),
+    // Beside the failed call stands an operand in which kiln sees no template
+    // parameter: a macro writes it, or it names none. g++ goes on into it.
+    (
+        "#define SZ(a) sizeof(a)
+      template <class T, class U> concept C = requires(T t) { num ? n::f(t, 1) : SZ(X<U>); };
+      constexpr bool c = C<int *, int>;",
+        "C",
+    ),
+    (
+        "#define SZ(a) sizeof(a)
+      template <class T, class U> concept C = requires(T t) { num ? SZ(X<U>) : n::f(t, 1); };
+      constexpr bool c = C<int *, int>;",
+        "C",
+    ),
+    (
+        "#define SZ(a) sizeof(a)
+      template <class T, class U> concept C = requires(T t) { n::h(n::f(t, 1), SZ(X<U>)); };
+      constexpr bool c = C<int *, int>;",
+        "C",
+    ),
+    (
+        "template <class T> concept C = requires(T t) { num ? n::f(t, 1) : ((void)r, 1); };
+      constexpr bool c = C<int *>;",
+        "C",
+    ),
+    (
+        "template <class T> concept C = requires(T t) { n::h(n::f(t, 1), ((void)r, 1)); };
+      constexpr bool c = C<int *>;",
+        "C",
+    ),
+    (
+        "template <class T> concept C =
+        requires(T t) { static_cast<int>(n::f(t, 1)) + ((void)r, 1); };
       constexpr bool c = C<int *>;",
         "C",
     ),

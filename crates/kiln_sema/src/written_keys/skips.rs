@@ -1036,7 +1036,7 @@ impl Sema<'_, '_> {
                 }
                 RefRole::Expr if missed => self
                     .expr_naming(roots, r.range.lo, RefRole::Expr)
-                    .filter(|&call| self.is_failed_call_without_class(s, call)),
+                    .filter(|&call| self.is_failed_call_without_class(s, roots, call)),
                 RefRole::Member | RefRole::Operator => self.expr_naming(roots, r.range.lo, r.role),
                 _ => None,
             };
