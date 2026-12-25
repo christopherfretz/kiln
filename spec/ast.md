@@ -21695,6 +21695,20 @@ no key when it names nothing.
     and a specialization of `Q` changes it;
   - a class written outside templates itself, unless the next item counts it.
 
+  Counted although no specialization changes the answer, so that a right
+  certificate is lost: a trait that reads functions, in an alias or a base
+  clause (`template<class T, class U> using Al = IC<__is_constructible(T, U)>;`
+  or `std::is_constructible`), asked about
+  - a closure that holds no class made from a template: `Al<L, const L &>`
+    with `auto l = [] { return 1; };`, with captures by reference only, or
+    with a copy of an `int` (WP-6486);
+  - a reference bound to its own class, also with `const` added: `Al<E &, E &>`
+    with `struct E { Q<int> d() const; };` (WP-6486);
+  - a class with a constrained constructor template: `Al<Y, T *>` with
+    `struct Y { template<class T> requires C<T> Y(T *); };` (WP-6486);
+  - any class at all in a unit with a reflection, there also a trait that reads
+    the layout (WP-6098).
+
   A key that names the class it completes, instead of counting it, is WP-6486,
   and one that names the classes inside of an ordinary class WP-5834: the
   count is the safe side until then.
