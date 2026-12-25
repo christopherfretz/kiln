@@ -1469,32 +1469,19 @@ t.cpp:1:18: note: implicitly declared private here
     assert!(runner::keys_sweep_diag_diff(one_err, other_loc, false, false).is_some());
 }
 
-/// WP-6400: the command's keys-sweep check over a shard, a filtered run and
-/// the full run. The per-test lines are the only ceilings, so a shard fails
-/// on a rise in one test, on a swept test without a line, and on a listed
-/// test it selected but did not sweep, each with what to paste or what is
-/// missing; its small total is compared with nothing. A loose ceiling is
-/// printed with its line and fails nothing.
-#[test]
-fn keys_sweep_ratchet_checks_each_shard_in_full() {
-    use crate::written_refs::{CensusReport, KeysSweepPerTest, PerTestCounts, SweepHeaders};
+/// A `keys_sweep_ratchet` run at `level` under `root`: `(test, count)` of the
+/// swept tests of `tests/conformance`, the skipped ones, and whether the host
+/// has CI's headers.
+fn ratchet_run(
+    root: &Path,
+    opts: &Options,
+    level: u32,
+    swept: &[(&str, u64)],
+    skipped: &[&str],
+    ci: bool,
+) -> (Vec<String>, String) {
+    use crate::written_refs::{CensusReport, PerTestCounts, SweepHeaders};
     const REASON: &str = "unrecorded-selection";
-    let arch = std::env::consts::ARCH;
-    let root = std::env::temp_dir().join(format!("xtask-keys-ratchet-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    std::fs::create_dir_all(root.join("tests/conformance")).unwrap();
-    std::fs::create_dir_all(root.join("tests/written_refs_census")).unwrap();
-    let line = |t: &str, n: u64| format!("tests/conformance/{t}.cpp {REASON}={n}\n");
-    let file = format!("[{arch}]\n{}{}{}", line("a", 500), line("b", 5), line("z", 7));
-    std::fs::write(KeysSweepPerTest::path(&root), file).unwrap();
-
-    let shard = Options {
-        shard: Some(Shard { index: 1, count: 6 }),
-        paths: vec![root.join("tests/conformance")],
-        ..Options::default()
-    };
-    let filtered = Options { shard: None, filter: Some("a".to_owned()), ..shard.clone() };
-    let full = Options { shard: None, ..shard.clone() };
     let result = |t: &str, status| TestResult {
         name: format!("tests/conformance/{t}.cpp"),
         status,
@@ -1507,29 +1494,64 @@ fn keys_sweep_ratchet_checks_each_shard_in_full() {
         host_retry: None,
         elapsed: Duration::ZERO,
     };
+    let mut rep = CensusReport { files: swept.len() as u64, ..CensusReport::default() };
+    let mut counts = PerTestCounts::new();
+    let mut results: Vec<TestResult> = skipped.iter().map(|t| result(t, Status::Skip)).collect();
+    for (t, n) in swept {
+        *rep.place_incomplete_by_reason.entry(REASON.to_owned()).or_default() += n;
+        let of_test = if *n == 0 { None } else { Some((REASON.to_owned(), *n)) };
+        counts.insert(format!("tests/conformance/{t}.cpp"), of_test.into_iter().collect());
+        results.push(result(t, Status::Pass));
+    }
+    let headers = || SweepHeaders {
+        libcxx: Some(if ci { 190_107 } else { 220_108 }),
+        libstdcxx: Some(14),
+        gcc: Some("g++ (GCC) 16.1.0".to_owned()),
+    };
+    let mut text = String::new();
+    let errs = keys_sweep_ratchet(root, opts, level, &results, &rep, &counts, &headers, &mut text);
+    (errs, text)
+}
+
+/// A line of the per-test file for `ratchet_run`.
+fn ratchet_line(t: &str, n: u64) -> String {
+    format!("tests/conformance/{t}.cpp unrecorded-selection={n}\n")
+}
+
+/// A scratch root `name` whose per-test file is `file`.
+fn ratchet_root(name: &str, file: &str) -> PathBuf {
+    let root = std::env::temp_dir().join(format!("xtask-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("tests/conformance/d")).unwrap();
+    std::fs::create_dir_all(root.join("tests/written_refs_census")).unwrap();
+    std::fs::write(crate::written_refs::KeysSweepPerTest::path(&root), file).unwrap();
+    root
+}
+
+/// WP-6400: the command's keys-sweep check over a shard, a filtered run and
+/// the full run. The per-test lines are the only ceilings, so a shard fails
+/// on a rise in one test, on a swept test without a line, and on a listed
+/// test it selected but did not sweep, each with what to paste or what is
+/// missing; its small total is compared with nothing. A loose ceiling is
+/// printed with its line and fails nothing.
+#[test]
+fn keys_sweep_ratchet_checks_each_shard_in_full() {
+    use crate::written_refs::KeysSweepPerTest;
+    let arch = std::env::consts::ARCH;
+    let line = ratchet_line;
+    let file = format!("[{arch}]\n{}{}{}", line("a", 500), line("b", 5), line("z", 7));
+    let root = ratchet_root("keys-ratchet", &file);
+
+    let shard = Options {
+        shard: Some(Shard { index: 1, count: 6 }),
+        paths: vec![root.join("tests/conformance")],
+        ..Options::default()
+    };
+    let filtered = Options { shard: None, filter: Some("a".to_owned()), ..shard.clone() };
+    let full = Options { shard: None, ..shard.clone() };
     let level = std::cell::Cell::new(22);
-    // `(test, count)` of the swept tests, the skipped tests, CI's headers?
     let run = |opts: &Options, swept: &[(&str, u64)], skipped: &[&str], ci: bool| {
-        let mut rep = CensusReport { files: swept.len() as u64, ..CensusReport::default() };
-        let mut counts = PerTestCounts::new();
-        let mut results: Vec<TestResult> =
-            skipped.iter().map(|t| result(t, Status::Skip)).collect();
-        for (t, n) in swept {
-            *rep.place_incomplete_by_reason.entry(REASON.to_owned()).or_default() += n;
-            let of_test = if *n == 0 { None } else { Some((REASON.to_owned(), *n)) };
-            counts.insert(format!("tests/conformance/{t}.cpp"), of_test.into_iter().collect());
-            results.push(result(t, Status::Pass));
-        }
-        let headers = || SweepHeaders {
-            libcxx: Some(if ci { 190_107 } else { 220_108 }),
-            libstdcxx: Some(14),
-            gcc: Some("g++ (GCC) 16.1.0".to_owned()),
-        };
-        let mut text = String::new();
-        let level = level.get();
-        let errs =
-            keys_sweep_ratchet(&root, opts, level, &results, &rep, &counts, &headers, &mut text);
-        (errs, text)
+        ratchet_run(&root, opts, level.get(), swept, skipped, ci)
     };
 
     // At the ceilings; z is another shard's and is not asked for.
@@ -1588,6 +1610,15 @@ fn keys_sweep_ratchet_checks_each_shard_in_full() {
         assert!(text.contains("level 22 counts; not applied at level 19"), "{text}");
         assert!(!text.contains("per-test ratchet"), "{text}");
     }
+    // The full run must still sweep something; a part of it may select only
+    // tests the level skips.
+    assert_eq!(
+        run(&full, &[], &["a", "b"], true).0,
+        ["written-ref-keys-sweep: no test was swept at level 19"]
+    );
+    for opts in [&shard, &filtered] {
+        assert_eq!(run(opts, &[], &["a", "b"], true).0, Vec::<String>::new());
+    }
     level.set(22);
 
     // A full `--update` lowers a, drops z, which is gone, and keeps the line
@@ -1599,6 +1630,86 @@ fn keys_sweep_ratchet_checks_each_shard_in_full() {
     let written = std::fs::read_to_string(KeysSweepPerTest::path(&root)).unwrap();
     let section = written.split_once(&format!("[{arch}]\n")).unwrap().1;
     assert_eq!(section, format!("{}{}", line("a", 460), line("b", 5)));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// WP-6400: `--update` of a part of the suite (a path, a filter, a shard)
+/// rewrites the lines of the tests it swept and no other: not those it did
+/// not select, not the one it selected and skipped, not another
+/// architecture's. Only the full run drops the line of a test it did not
+/// select, which is then gone.
+#[test]
+fn keys_sweep_partial_update_keeps_the_other_lines() {
+    let arch = std::env::consts::ARCH;
+    let line = ratchet_line;
+    let other = format!("\n[zz-other]\n{}{}", line("a", 9), line("gone", 9));
+    let section = |a: &str, new: &str, gone: &str| {
+        let kept = format!("{}{}", line("b", 5), line("d/c", 7));
+        format!("[{arch}]\n{a}{kept}{gone}{new}{other}")
+    };
+    let gone = line("gone", 3);
+    let root = ratchet_root("keys-partial-update", "");
+    let path = crate::written_refs::KeysSweepPerTest::path(&root);
+    let written = |opts: &Options, swept: &[(&str, u64)], skipped: &[&str]| {
+        std::fs::write(&path, section(&line("a", 500), "", &gone)).unwrap();
+        let (errs, _) = ratchet_run(&root, opts, 22, swept, skipped, true);
+        let text = std::fs::read_to_string(&path).unwrap();
+        (errs, text[text.find('[').unwrap()..].to_owned())
+    };
+    let conf = root.join("tests/conformance");
+    let full = Options { update: true, paths: vec![conf.clone()], ..Options::default() };
+    let shard = Some(Shard { index: 1, count: 6 });
+    let parts = [
+        Options { paths: vec![conf.join("a.cpp"), conf.join("new.cpp")], ..full.clone() },
+        Options { paths: vec![conf.join("d")], ..full.clone() },
+        Options { filter: Some("a".to_owned()), ..full.clone() },
+        Options { filter: Some("a".to_owned()), paths: Vec::new(), ..full.clone() },
+        Options { shard, ..full.clone() },
+        Options { shard, paths: Vec::new(), ..full.clone() },
+    ];
+    for opts in &parts {
+        let (errs, text) = written(opts, &[("a", 460), ("new", 1)], &[]);
+        assert_eq!(errs, Vec::<String>::new(), "{opts:?}");
+        assert_eq!(text, section(&line("a", 460), &line("new", 1), &gone), "{opts:?}");
+        // A swept test whose keys are gone loses its line, a skipped one not.
+        let (_, text) = written(opts, &[("a", 0), ("new", 1), ("d/c", 7)], &["b"]);
+        assert_eq!(text, section("", &line("new", 1), &gone), "{opts:?}");
+    }
+    let all = [("a", 460), ("b", 5), ("d/c", 7), ("new", 1)];
+    for opts in [&full, &Options { paths: Vec::new(), ..full.clone() }] {
+        let (errs, text) = written(opts, &all, &[]);
+        assert_eq!(errs, Vec::<String>::new());
+        assert_eq!(text, section(&line("a", 460), &line("new", 1), ""), "`gone` is pruned");
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// WP-6400: when every listed test a run swept counts 0, the census is what
+/// broke: any run fails, and `--update` leaves the file as it was. One key in
+/// one listed test, or a run without a listed test, is no such case.
+#[test]
+fn keys_sweep_that_counts_nothing_fails() {
+    let arch = std::env::consts::ARCH;
+    let file = format!("[{arch}]\n{}{}", ratchet_line("a", 500), ratchet_line("b", 5));
+    let root = ratchet_root("keys-all-zero", &file);
+    let path = crate::written_refs::KeysSweepPerTest::path(&root);
+    let full = Options { paths: vec![root.join("tests/conformance")], ..Options::default() };
+    let shard = Options { shard: Some(Shard { index: 1, count: 6 }), ..full.clone() };
+    let filtered = Options { filter: Some("a".to_owned()), ..full.clone() };
+    for opts in [full, shard, filtered] {
+        for update in [false, true] {
+            let opts = Options { update, ..opts.clone() };
+            let run = |swept: &[(&str, u64)]| ratchet_run(&root, &opts, 22, swept, &[], true).0;
+            let errs = run(&[("a", 0), ("b", 0), ("new", 0)]);
+            assert_eq!(errs.len(), 1, "{errs:?}");
+            assert!(errs[0].contains("each of the 2 test(s) this run swept that"), "{errs:?}");
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), file, "update: {update}");
+            let guard = |errs: &[String]| errs.iter().any(|e| e.contains("counts 0 keys"));
+            assert!(!guard(&run(&[("new", 0)])), "no listed test was swept");
+            assert!(!guard(&run(&[("a", 1), ("b", 0)])), "a counts one key");
+            std::fs::write(&path, &file).unwrap();
+        }
+    }
     let _ = std::fs::remove_dir_all(&root);
 }
 

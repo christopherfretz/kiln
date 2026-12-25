@@ -885,6 +885,8 @@ const KEYS_SWEEP_CEILINGS_LEVEL: u32 = 22;
 /// failure. An architecture without a section is not checked against it (a
 /// notice says so). `--update` rewrites the host architecture's ceilings
 /// for the swept tests (a full run also prunes the tests that are gone).
+/// A run in which every listed test it swept counts 0 fails and records
+/// nothing: then the census is what broke.
 /// `headers` finds the host's header sets; it is asked only on a failure.
 /// Every ceiling is a count at [`KEYS_SWEEP_CEILINGS_LEVEL`]: a run at
 /// another `level` applies none and asks for no listed test (a line says
@@ -1002,6 +1004,15 @@ fn keys_sweep_ratchet(
             return errs;
         }
     };
+    if let Some(n) = file.all_reached_zero(arch, &conf_tests) {
+        errs.push(format!(
+            "written-ref-keys-sweep: each of the {n} test(s) this run swept that \
+             {KEYS_SWEEP_PER_TEST_FILE} [{arch}] lists counts 0 keys, so the census itself is in \
+             doubt; no line is checked or recorded. If their keys are really all gone, delete \
+             their lines by hand"
+        ));
+        return errs;
+    }
     if opts.update {
         file.update(arch, &conf_tests, |t| is_full_conf && !selected.contains_key(t));
         let path = KeysSweepPerTest::path(root);
@@ -1048,7 +1059,8 @@ fn keys_sweep_ratchet(
             ceiling_errs.push(format!(
                 "a shard must sweep every test of its part that {KEYS_SWEEP_PER_TEST_FILE} \
                  [{arch}] lists, and an unsharded, unfiltered sweep every listed test; a full run \
-                 with --update prunes the lines of tests that are gone"
+                 with --update prunes the lines of tests that are gone, no other line of a test \
+                 it did not sweep"
             ));
         }
     }

@@ -890,20 +890,23 @@ fn ci_written_ref_keys_sweep(
         "xtask ci: cargo xtask test --compiler {} --written-ref-keys-sweep tests/conformance{shard_flag}",
         kiln.display()
     );
-    let root = test::repo_root();
-    let opts = test::Options {
-        compiler: Some(kiln.to_path_buf()),
-        written_ref_keys_sweep: true,
-        shard,
-        paths: vec![root.join("tests/conformance")],
-        ..test::Options::default()
-    };
     let start = std::time::Instant::now();
-    let run = test::execute(&opts);
+    let run = test::execute(&ci_keys_sweep_options(kiln, shard));
     if let Err(e) = &run {
         eprintln!("xtask test: error: {e}");
     }
     test::CorpusOutcome::of(&run, start.elapsed())
+}
+
+/// The options of [`ci_written_ref_keys_sweep`].
+fn ci_keys_sweep_options(kiln: &std::path::Path, shard: Option<test::Shard>) -> test::Options {
+    test::Options {
+        compiler: Some(kiln.to_path_buf()),
+        written_ref_keys_sweep: true,
+        shard,
+        paths: vec![test::repo_root().join("tests/conformance")],
+        ..test::Options::default()
+    }
 }
 
 /// Exercise the ordinary golden path with verification inherited by its
@@ -1691,17 +1694,60 @@ mod ci_tests {
         corpus
     }
 
+    /// A job's text without its comment lines.
+    fn workflow_code(block: &str) -> String {
+        block.lines().filter(|l| !l.trim_start().starts_with('#')).flat_map(|l| [l, "\n"]).collect()
+    }
+
+    /// The steps of a job (`workflow_code`) whose text has `needle`, each
+    /// from its `- ` line to the next step.
+    fn steps_with<'a>(code: &'a str, needle: &str) -> Vec<&'a str> {
+        let steps = &code[code.find("    steps:\n").expect("steps") + "    steps:\n".len()..];
+        let mut starts: Vec<usize> = steps
+            .match_indices("      - ")
+            .map(|(i, _)| i)
+            .filter(|&i| i == 0 || steps.as_bytes()[i - 1] == b'\n')
+            .collect();
+        starts.push(steps.len());
+        let all = starts.windows(2).map(|w| &steps[w[0]..w[1]]);
+        all.filter(|step| step.contains(needle)).collect()
+    }
+
     /// WP-6400: the keys sweep has no ceiling on its total, so what the
     /// shards check together is the whole suite only while the lane is
-    /// whole: kiln-22's shard list is exactly 1 to N, each job runs `--shard
-    /// K/N` with N the list's length, none may fail unseen, and the two
-    /// required checks need the success of the whole lane
-    /// (spec/harness.md "Keys-sweep ratchet").
+    /// whole (spec/harness.md "Keys-sweep ratchet"). On each architecture
+    /// ci.yml calls ci-lane.yml without `quick`, so kiln-22, whose only
+    /// condition is `!inputs.quick`, runs; its shard list is exactly 1 to N,
+    /// and each job runs `--shard K/N` with N the list's length, in a step
+    /// that has no condition and no environment of its own, so the level is
+    /// the default one; that command's keys sweep is on and gets the shard;
+    /// no job may fail without failing its lane, and the two required checks
+    /// need the success of the whole lane.
     #[test]
     fn the_keys_sweep_shards_make_a_whole_lane() {
         let (yml, blocks) = lane_workflow();
         assert!(!yml.contains("continue-on-error"), "a job of ci-lane.yml may fail unseen");
+        assert!(
+            yml.contains("\n      quick: { type: boolean, required: false, default: false }\n"),
+            "ci-lane.yml's `quick` is not false by default"
+        );
+        let top = workflow_code(&yml[..yml.find("\njobs:\n").expect("a jobs: map")]);
+        assert!(!top.contains("KILN_ORACLE"), "ci-lane.yml sets every job's level");
         let (_, kiln) = blocks.iter().find(|(n, _)| n == "kiln-22").expect("job `kiln-22`");
+        let kiln = workflow_code(kiln);
+        // Every key of the job: no `env:`, `needs:` or the like beside them.
+        let keys: Vec<&str> = kiln
+            .lines()
+            .filter_map(|l| l.strip_prefix("    ").filter(|l| !l.starts_with(' ')))
+            .map(|l| l.split(':').next().unwrap())
+            .collect();
+        assert_eq!(
+            keys,
+            ["name", "if", "runs-on", "timeout-minutes", "container", "strategy", "steps"],
+            "kiln-22's keys"
+        );
+        assert!(kiln.contains("\n    if: ${{ !inputs.quick }}\n"), "kiln-22 may be skipped");
+        assert!(kiln.contains("\n    runs-on: ${{ inputs.runner }}\n"), "kiln-22's runner");
         let list = kiln
             .lines()
             .find_map(|l| l.trim().strip_prefix("shard: &kiln-shards ["))
@@ -1709,14 +1755,30 @@ mod ci_tests {
             .expect("kiln-22's shard list");
         let shards: Vec<usize> = list.split(',').map(|n| n.trim().parse().unwrap()).collect();
         assert_eq!(shards, (1..=shards.len()).collect::<Vec<_>>(), "kiln-22's shards");
-        assert!(kiln.contains(
-            "      - run: cargo xtask ci --step kiln --shard \
-             ${{ matrix.shard }}/${{ strategy.job-total }}\n"
-        ));
         assert!(
-            !kiln.contains("exclude:") && !kiln.contains("include:"),
+            kiln.contains(&format!(
+                "      matrix:\n        shard: &kiln-shards [{list}]\n    steps:\n"
+            )),
             "kiln-22's matrix is not the plain shard list"
         );
+        assert_eq!(
+            steps_with(&kiln, "xtask ci"),
+            ["      - run: cargo xtask ci --step kiln --shard \
+              ${{ matrix.shard }}/${{ strategy.job-total }}\n"],
+            "kiln-22's sweep step"
+        );
+        assert!(!kiln.contains("KILN_ORACLE"), "kiln-22 sets its level");
+
+        let shard = Some(test::Shard { index: 3, count: shards.len() });
+        let opts = crate::ci_keys_sweep_options(Path::new("kiln++"), shard);
+        let want = test::Options {
+            compiler: Some("kiln++".into()),
+            written_ref_keys_sweep: true,
+            shard,
+            paths: vec![test::repo_root().join("tests/conformance")],
+            ..test::Options::default()
+        };
+        assert_eq!(opts, want, "the keys sweep of `ci --step kiln --shard`");
 
         let ci = util::repo_root().join(".github/workflows/ci.yml");
         let (ci_yml, jobs) = workflow_jobs(&ci);
@@ -1725,15 +1787,36 @@ mod ci_tests {
             [("check", "arm", "ubuntu-24.04-arm"), ("check-x86_64", "x86_64", "ubuntu-24.04")]
         {
             let job = |name: &str| {
-                &jobs.iter().find(|(n, _)| n == name).unwrap_or_else(|| panic!("job `{name}`")).1
+                let found = jobs.iter().find(|(n, _)| n == name);
+                workflow_code(&found.unwrap_or_else(|| panic!("job `{name}`")).1)
             };
-            assert!(job(lane).contains("    uses: ./.github/workflows/ci-lane.yml\n"), "{lane}");
-            assert!(job(lane).contains(&format!("runner: {runner},")), "{lane} runs elsewhere");
+            let call = job(lane);
+            assert!(call.contains("    uses: ./.github/workflows/ci-lane.yml\n"), "{lane}");
+            assert!(call.contains(&format!("runner: {runner},")), "{lane} runs elsewhere");
+            assert!(!call.contains("quick"), "{lane} is the pull-request lane");
             let fan_in = job(check);
             assert!(fan_in.contains(&format!("    needs: [{lane}]\n")), "{check} needs {lane}");
+            assert!(fan_in.contains("\n    if: always()\n"), "{check} may be skipped");
+            assert_eq!(fan_in.matches("if:").count(), 1, "{check}'s step has a condition");
             let wants = format!("test \"${{{{ needs.{lane}.result }}}}\" = success\n");
             assert!(fan_in.contains(&wants), "{check} does not require {lane}'s success");
         }
+    }
+
+    /// WP-6400: kiln-19 is the lane of the second oracle: its one corpus
+    /// step sets `KILN_ORACLE=19`. Without it the job would run kiln-22's
+    /// level again and pass.
+    #[test]
+    fn kiln_19_runs_at_level_19() {
+        let (_, blocks) = lane_workflow();
+        let (_, kiln) = blocks.iter().find(|(n, _)| n == "kiln-19").expect("job `kiln-19`");
+        assert_eq!(
+            steps_with(&workflow_code(kiln), "xtask ci"),
+            [
+                "      - run: >-\n          KILN_ORACLE=19 cargo xtask ci --oracle-only --step kiln\n\
+              \x20         --shard ${{ matrix.shard }}/${{ strategy.job-total }}\n"
+            ]
+        );
     }
 
     /// The debugger tests cannot silently skip in GitHub CI (WP-816,

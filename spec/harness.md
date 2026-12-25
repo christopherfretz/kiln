@@ -751,22 +751,33 @@ of `tests/conformance` (step 8 of "CI"): unsharded locally unless given
   `%{gcc_toolchain}`), failed, or, in the unsharded run, no longer
   selected (deleted or renamed; a shard takes such a test for another
   shard's, so a unit test requires that every listed test exists). Each
-  such test is named with its outcome. These runs are checked even when
+  such test is named with its outcome; if the sweep never counts such a
+  test (it expects an error now, or is an xfail for kiln), the message
+  says to delete its line. These runs are checked even when
   they swept no test at all; a filtered run that swept nothing is not. So
   a local `cargo xtask ci` on a host without GCC 16 (`KILN_GCC`) fails
-  here, on the listed tests that need `%{gcc_toolchain}`.
+  here, on the listed tests that need `%{gcc_toolchain}`;
+- in a run of tests under `tests/conformance` (sharded, filtered or not),
+  when the run swept listed tests and every one of them counts 0 (WP-6400):
+  then the census broke, not the keys. No line is checked, and
+  `--update` records nothing. If the keys of all the listed tests a run
+  names are really gone, their lines are deleted by hand.
 
 The per-test lines are the sweep's only ceilings (WP-6400). A test's line
 is checked in full by whichever shard runs the test, whatever the shard
-count, and the shards of a lane together sweep every test once, so the
-lane checks the whole suite without a job that adds the shards up. There
+count, and each test is in exactly one shard, so a whole lane checks
+every line without a job that adds the shards up. There
 is no ceiling on the total: until WP-6400 `unswept-ratchet.txt` had one
 per architecture (`[conformance-keys-sweep <arch>]`), but every hosted
 job is a shard and compared its part with the whole suite's ceiling, so
 main stood above it unseen; on `x86_64`, which had no per-test lines, a
 rise inside a shard passed. Such a section is now rejected when the file
-is parsed. That a lane is whole is held by unit tests over the workflow
-files ("CI"): the shard list is exactly 1 to N, and the two required
+is parsed. That a lane is whole is held by a unit test over the workflow
+files and the options of the `ci` step
+(`the_keys_sweep_shards_make_a_whole_lane`, "Tests backing this spec"):
+each architecture's call of ci-lane.yml is not the pull-request lane, only
+that lane skips kiln-22, the shard list is exactly 1 to N, the sweep's step
+has no condition and no environment of its own, and the two required
 checks need the whole lane's success.
 
 A ceiling above its test's count is never a failure. The run prints how
@@ -791,10 +802,10 @@ write that level's counts over the ceilings.
 
 `--update` with the sweep records instead of failing: it rewrites the
 host architecture's section of the per-test file for the tests the run
-swept (a test whose counts are all 0 loses its line; an unsharded,
-unfiltered run also drops the lines of tests that no longer exist, while
-a test it selected but did not sweep keeps its line unchanged, and the
-run still fails the check above). The other architectures' sections are
+swept and keeps every other line (a test whose counts are all 0 loses its
+line; an unsharded, unfiltered run also drops the lines of tests that no
+longer exist, while a test it selected but did not sweep keeps its line
+unchanged, and the run still fails the check above). The other architectures' sections are
 kept as they are. The counts depend on the headers a test compiles, so
 record them on the CI image's toolchain (docs/VALIDATION.md "GitHub
 Actions"): GCC 16.1 as `KILN_GCC` ("GCC oracle"; without it the tests that
@@ -3546,17 +3557,27 @@ or infrastructure error. Parse errors name their line.
   the `aarch64` and `x86_64` sections and that every listed test exists),
   `keys_sweep_has_no_suite_ceilings` (a `[conformance-keys-sweep ...]`
   section is rejected; the `unplaced` and unknown-reason gates need no
-  ceiling) and `sweep_headers_name_the_missing_set`;
+  ceiling), `sweep_headers_name_the_missing_set` and
+  `sweep_headers_ask_each_library_for_its_version`;
   `unswept_ratchet_enforces_ceilings_unlisted_and_zero_removal` for the
   other suites' ceilings. In `xtask/src/test/tests.rs`,
   `keys_sweep_ratchet_checks_each_shard_in_full` runs the command's check
   over a shard, a filtered and a full run: a rise, a swept test without a
   line, and a selected listed test that was skipped fail the shard with
   the line to paste, and a full `--update` that missed a listed test
-  keeps its line and still fails. In `xtask/src/main.rs`,
+  keeps its line and still fails;
+  `keys_sweep_partial_update_keeps_the_other_lines` runs `--update` for a
+  path, a filter and a shard, which keep the lines of the tests they did
+  not sweep, and the full run, which drops the line of a test that is
+  gone; `keys_sweep_that_counts_nothing_fails` gives every listed test the
+  count 0. In `xtask/src/main.rs`,
   `the_keys_sweep_shards_make_a_whole_lane` holds the workflow files to
-  the shard list 1 to N, `--shard K/N` with N the list's length, no
-  `continue-on-error`, and required checks that need the lane's success.
+  lanes called without `quick`, kiln-22 with no other condition than
+  `!inputs.quick`, the shard list 1 to N, `--shard K/N` with N the list's
+  length in a step without `if:` and `env:`, no `continue-on-error`, and
+  required checks that always run and need the lane's success, and the
+  `ci` step's options to the sweep and its shard;
+  `kiln_19_runs_at_level_19` holds kiln-19 to `KILN_ORACLE=19`.
 - The level of the keys sweep (WP-6250), in tests.rs:
   `written_ref_keys_sweep_passes_its_level_to_every_command` (the command
   lines of a fake kiln at levels 19 and 22),

@@ -460,6 +460,10 @@ fn parse_fields<const N: usize>(
 /// `tests/written_refs_census/` (WP-4965).
 pub(crate) const KEYS_SWEEP_PER_TEST_FILE: &str = "keys-sweep-per-test.txt";
 
+/// In the skip reason of a test the keys sweep leaves out on every host (an
+/// xfail for kiln, a kind of test it does not sweep), not for a missing tool.
+pub(crate) const KEYS_SWEEP_LEFT_OUT: &str = "`--written-ref-keys-sweep`";
+
 /// Most per-test ratchet failures listed one by one before the rest are
 /// summarized.
 const PER_TEST_ERRS_SHOWN: usize = 40;
@@ -720,6 +724,14 @@ impl KeysSweepPerTest {
                 continue;
             }
             errs.push(match selected.get(test) {
+                // PASS without counts: a test that expects an error.
+                Some(outcome) if outcome == "PASS" || outcome.contains(KEYS_SWEEP_LEFT_OUT) => {
+                    format!(
+                        "{test}: listed in {KEYS_SWEEP_PER_TEST_FILE} [{arch}] but the sweep takes \
+                         no counts from it any more ({outcome}; it counts valid code that is not \
+                         an xfail): delete its line"
+                    )
+                }
                 Some(outcome) => format!(
                     "{test}: listed in {KEYS_SWEEP_PER_TEST_FILE} [{arch}] but not swept: {outcome}"
                 ),
@@ -733,6 +745,22 @@ impl KeysSweepPerTest {
             errs.push(format!("... and {} more listed test(s) not swept", missing - errs.len()));
         }
         errs
+    }
+
+    /// How many of the tests `arch` lists are in `observed`, if every one of
+    /// them counts 0 there; `None` if one counts something or none is listed.
+    pub(crate) fn all_reached_zero(&self, arch: &str, observed: &PerTestCounts) -> Option<usize> {
+        let listed = self.arches.get(arch)?;
+        let mut swept = observed.iter().filter(|(t, _)| listed.contains_key(*t)).peekable();
+        swept.peek()?;
+        let mut n = 0;
+        for (_, counts) in swept {
+            if counts.values().any(|&n| n != 0) {
+                return None;
+            }
+            n += 1;
+        }
+        Some(n)
     }
 
     /// Records `observed` as `arch`'s ceilings, creating the section. Tests
@@ -3463,6 +3491,37 @@ census-spec-miss count=2 frame=keyless-frame template=llvm::Bar
         assert_eq!(SweepHeaders::probe_value("KILN_SWEEP_PROBE _LIBCPP_VERSION\n"), None);
     }
 
+    /// WP-6400: each library is asked for its own macro under its own
+    /// `-stdlib`: the fake compiler knows a library's version macro only
+    /// there, as a real one does.
+    #[cfg(unix)]
+    #[test]
+    fn sweep_headers_ask_each_library_for_its_version() {
+        let dir = std::env::temp_dir().join(format!("xtask-sweep-of-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // The shell writes the script, so no child of another test's thread
+        // holds it open for writing (ETXTBSY).
+        let (text, kiln) = (dir.join("kiln.txt"), dir.join("kiln++"));
+        let script = "#!/bin/sh\n\
+             [ \"$2 $3\" = '-E -P' ] || exit 1\n\
+             case \"$1\" in\n\
+             -stdlib=libc++) exec sed '1d; s/_LIBCPP_VERSION/190107/' \"$4\" ;;\n\
+             -stdlib=libstdc++) exec sed '1d; s/_GLIBCXX_RELEASE/14/' \"$4\" ;;\n\
+             esac\nexit 1\n";
+        std::fs::write(&text, script).unwrap();
+        let cp = "cp \"$1\" \"$2\" && chmod 755 \"$2\"";
+        let made = Command::new("sh").args(["-c", cp, "sh"]).args([&text, &kiln]).status();
+        assert!(made.unwrap().success());
+        let found = SweepHeaders::of(&kiln, Some("g++ (GCC) 16.1.0"));
+        let none = SweepHeaders::of(&dir.join("absent"), None);
+        let _ = std::fs::remove_dir_all(&dir);
+        let gcc = Some("g++ (GCC) 16.1.0".to_owned());
+        assert_eq!(found, SweepHeaders { libcxx: Some(190_107), libstdcxx: Some(14), gcc });
+        assert!(found.missing().is_empty());
+        assert_eq!(none, SweepHeaders::default());
+    }
+
     /// WP-4965 F2: an unsharded, unfiltered run must sweep every test the
     /// host architecture's section lists; a shard every listed test it
     /// selected, and a test of another shard is not reported (WP-6400). A
@@ -3522,6 +3581,18 @@ census-spec-miss count=2 frame=keyless-frame template=llvm::Bar
         assert!(errs[0].starts_with("tests/conformance/b.cpp: listed in"), "{}", errs[0]);
         // Nothing swept at all: every listed test is reported.
         assert_eq!(ratchet.not_swept("aarch64", &PerTestCounts::new(), &selected, true).len(), 3);
+        // b now expects an error, is an xfail or is no compile test: the
+        // sweep will never count it again, on any host.
+        for outcome in [
+            "PASS",
+            "SKIP (xfail for kiln (`WP-1`, `--written-ref-keys-sweep`))",
+            "SKIP (not swept (`expect: pp`, `--written-ref-keys-sweep`))",
+        ] {
+            selected.insert("tests/conformance/b.cpp".to_owned(), outcome.to_owned());
+            let errs = ratchet.not_swept("aarch64", &swept, &selected, false);
+            assert_eq!(errs.len(), 1, "{errs:?}");
+            assert!(errs[0].contains(outcome) && errs[0].ends_with("delete its line"), "{errs:?}");
+        }
         // No section for the host: nothing to check.
         assert!(ratchet.not_swept("x86_64", &PerTestCounts::new(), &selected, true).is_empty());
 
