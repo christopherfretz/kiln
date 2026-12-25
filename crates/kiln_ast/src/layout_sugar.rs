@@ -87,7 +87,7 @@ impl Ast {
                     x = a.elem;
                     continue;
                 }
-                TypeView::IncompleteArray(elem) => {
+                TypeView::IncompleteArray(elem) | TypeView::VariableArray { elem, .. } => {
                     x = elem;
                     continue;
                 }

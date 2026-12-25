@@ -853,24 +853,67 @@ fn sections(r: &mut R<'_>) -> Res<Vec<Section>> {
 }
 
 /// Writes `bytes` to `path` atomically: to a temporary file beside it,
-/// then renamed over it, so an interrupted compile never leaves a
-/// half-written module file. A path that exists and is not a regular
-/// file (`-o /dev/null`, a FIFO) is written in place, as clang does:
-/// renaming over it would replace the device with a regular file.
+/// then renamed over it, so an interrupted compile leaves no half-written
+/// module file (one written in place, below, can). A path the user named
+/// never becomes another kind of file:
+/// - one that is not a regular file (a device, a FIFO, or a link to one)
+///   is written in place, as clang does: renaming over it would replace
+///   the device with a regular file. A directory is an error;
+/// - a symbolic link stays (WP-6019): the file it names, through any
+///   number of links, is the one replaced, with the temporary file beside
+///   that. Where none can be made there, or the link names no file yet,
+///   the file is written in place, as opening the link for writing does.
+///   Its old content is then lost at once: a write that fails removes the
+///   file if it made it and empties it otherwise, and a process that is
+///   killed leaves a part of the module file. A file that opening the link
+///   for writing would refuse (a read-only one) is an error and stays.
 ///
 /// # Errors
-/// The I/O error of creating, writing or renaming the file.
+/// The I/O error of resolving the link or opening its file, or of
+/// creating, writing or renaming the file.
 pub fn write_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let in_place =
+        |mut f: &std::fs::File| -> io::Result<()> { f.write_all(bytes).and_then(|()| f.flush()) };
     if std::fs::metadata(path).is_ok_and(|m| !m.is_file()) {
-        let mut f = std::fs::OpenOptions::new().write(true).open(path)?;
-        return f.write_all(bytes).and_then(|()| f.flush());
+        return in_place(&std::fs::OpenOptions::new().write(true).open(path)?);
     }
-    let mut tmp = path.as_os_str().to_owned();
+    let link = std::fs::symlink_metadata(path).is_ok_and(|m| m.is_symlink());
+    let target = if link {
+        match std::fs::canonicalize(path) {
+            Ok(target) => {
+                // Not cut here: the rename replaces it as a whole.
+                std::fs::OpenOptions::new().write(true).open(&target)?;
+                target
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                let file = std::fs::File::create(path)?;
+                let made = std::fs::canonicalize(path);
+                return in_place(&file).inspect_err(|_| {
+                    // The file the link names, never the link.
+                    if made.and_then(std::fs::remove_file).is_err() {
+                        let _ = file.set_len(0);
+                    }
+                });
+            }
+            Err(e) => return Err(e),
+        }
+    } else {
+        path.to_owned()
+    };
+    let mut tmp = target.as_os_str().to_owned();
     tmp.push(format!(".tmp.{}", std::process::id()));
     let tmp = std::path::PathBuf::from(tmp);
-    let res = std::fs::File::create(&tmp)
-        .and_then(|mut f| f.write_all(bytes).and_then(|()| f.flush()))
-        .and_then(|()| std::fs::rename(&tmp, path));
+    let file = match std::fs::File::create(&tmp) {
+        Ok(file) => file,
+        Err(_) if link => {
+            let file = std::fs::OpenOptions::new().write(true).truncate(true).open(&target)?;
+            return in_place(&file).inspect_err(|_| {
+                let _ = file.set_len(0);
+            });
+        }
+        Err(e) => return Err(e),
+    };
+    let res = in_place(&file).and_then(|()| std::fs::rename(&tmp, &target));
     if res.is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
@@ -1657,14 +1700,30 @@ mod tests {
         }
     }
 
-    /// `-o /dev/null` writes through the device; renaming a temporary file
-    /// over it (as root) would replace /dev/null with a regular file.
+    /// A FIFO, here for every file that is not a regular one, is written
+    /// through; renaming a temporary file over it would replace it (as
+    /// root, `-o /dev/null` would replace the device).
     #[cfg(unix)]
     #[test]
-    fn write_file_keeps_a_device_output_a_device() {
+    fn write_file_keeps_a_fifo_a_fifo() {
+        use std::io::Read as _;
         use std::os::unix::fs::FileTypeExt as _;
-        let null = Path::new("/dev/null");
-        write_file(null, b"module bytes").unwrap();
-        assert!(std::fs::metadata(null).unwrap().file_type().is_char_device());
+        let dir = std::env::temp_dir().join(format!("kiln-pp-wp6019-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let fifo = dir.join("fifo");
+        let made = std::process::Command::new("mkfifo").arg(&fifo).status().unwrap();
+        assert!(made.success());
+        std::os::unix::fs::symlink("fifo", dir.join("link")).unwrap();
+        // Open for both, so that neither end waits; the bytes fit the pipe.
+        let mut end = std::fs::File::options().read(true).write(true).open(&fifo).unwrap();
+        for name in ["fifo", "link"] {
+            write_file(&dir.join(name), b"module bytes").unwrap();
+            assert!(std::fs::symlink_metadata(&fifo).unwrap().file_type().is_fifo(), "{name}");
+            let mut got = [0; 12];
+            end.read_exact(&mut got).unwrap();
+            assert_eq!(&got, b"module bytes", "{name}");
+        }
+        assert!(std::fs::symlink_metadata(dir.join("link")).unwrap().is_symlink());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

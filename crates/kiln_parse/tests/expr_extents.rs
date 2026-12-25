@@ -769,6 +769,155 @@ A h(A a) { return A{a}; }
     }
 }
 
+/// The classes of the WP-6087 tests: `C` has constructors, `G` is an
+/// aggregate, `B` a template whose argument ends in `>>`.
+const TEMPORARIES: &str = r"
+#define RB }
+#define GG >>
+#define ID(...) __VA_ARGS__
+using size_t = decltype(sizeof 0);
+inline void *operator new(size_t, void *p) noexcept { return p; }
+struct C {
+  C(); C(int); C(const C &); ~C();
+  int n;
+  C m() const; bool operator!() const; C operator+(const C &) const;
+};
+struct G { int n; C c; };
+template <int I> struct Id {};
+template <class T> struct B { B(); B(int); int n; };
+struct Any { template <class T> Any(T &&); };
+int f(Any); int f(int, Any);
+bool k; C c; void *p;
+";
+
+/// Every `x` put for `@` in `places` is an expression with exactly that
+/// text, at both levels: in a function and in a template's pattern, which
+/// its instantiation shares or repeats.
+fn whole_text_in(places: &[&str], x: &str, std: kiln_lex::Std, at: &str) {
+    use std::fmt::Write;
+    let missing = |places: &[&str], clang_compat: u32| {
+        let mut src = TEMPORARIES.to_owned();
+        for (i, place) in places.iter().enumerate() {
+            let body = place.replace('@', x);
+            let _ = write!(
+                src,
+                "auto plain{i}() {{ {body} }}\n\
+                 template <class T> auto tmpl{i}(T) {{ {body} }}\n\
+                 template auto tmpl{i}(int);\n"
+            );
+        }
+        let opts = ParseOptions { clang_compat, std, ..ParseOptions::default() };
+        let found: Vec<String> =
+            views(&src, &opts).into_iter().filter_map(|(_, client, _)| client).collect();
+        let want: usize = places.iter().map(|p| 2 * p.matches('@').count()).sum();
+        let whole = found.iter().filter(|t| *t == x).count();
+        let cut = x.strip_suffix(">>").map(|t| format!("{t}>"));
+        whole < want || cut.is_some_and(|c| found.contains(&c))
+    };
+    for clang_compat in [19, 22] {
+        if missing(places, clang_compat) {
+            let bad: Vec<_> = places.iter().filter(|p| missing(&[**p], clang_compat)).collect();
+            panic!("{at} level {clang_compat}: `{x}` is no expression's text in {bad:?}");
+        }
+    }
+}
+
+/// WP-6087: a `new` without an initializer ends at the last token of its
+/// type, also when that is the second `>` of a split `>>`.
+#[test]
+fn a_new_expression_without_initializer_ends_at_its_types_last_token() {
+    let news = [
+        "new B<Id<21>>",
+        "new B<Id<21> >",
+        "new B<B<Id<21>>>",
+        "new B<B<B<Id<21>>>>",
+        "new (p) B<Id<21>>",
+        "::new B<Id<21>>",
+        "new B<Id<21>>*",
+        "new B<Id<21>>[3]",
+        "new const B<Id<21>>",
+        "new (B<Id<21>>)",
+        "new B<Id<21>>()",
+        "new B<Id<21>>{}",
+        "new C",
+    ];
+    let places = [
+        "f(@);",
+        "f(1, @);",
+        "auto v = @; (void)v;",
+        "return @;",
+        "(void)@;",
+        "static_cast<void>(@);",
+        "(void)(k ? @ : @);",
+        "throw @;",
+        "(void)(1, @);",
+        "(void)!@;",
+        "(void)(@ > (@));",
+        "(void)(@ >= (@));",
+        "delete @;",
+    ];
+    for x in news {
+        whole_text_in(&places, x, kiln_lex::Std::Cxx20, "C++20");
+        if !x.ends_with('*') {
+            whole_text_in(&["(void)(@)->n;"], x, kiln_lex::Std::Cxx20, "C++20");
+        }
+    }
+}
+
+/// WP-6087: `T{y}` with a prvalue `y` of the class is a node from `T` to
+/// its `}`, though `y` initializes the object itself.
+#[test]
+fn a_braced_prvalue_of_the_class_has_its_own_node() {
+    let lists = [
+        "C{C{}}",
+        "C{(C{})}",
+        "C{((C{}))}",
+        "C{C{C{}}}",
+        "C{C{C{(C{C{}})}}}",
+        "C{C{},}",
+        "C{C{1}}",
+        "C{C(1)}",
+        "C{C()}",
+        "C{k ? C{} : C{}}",
+        "C{c + c}",
+        "C{c.m()}",
+        "C{static_cast<C>(c)}",
+        "C<%C<%%>%>",
+        "C{C{} RB",
+        "B<Id<21>>{B<Id<21>>{}}",
+        "B<Id<21>>{(B<Id<21>>())}",
+        "G{G{}}",
+        "G{(G{})}",
+        "C((C{}))",
+        "C{c}",
+        "C{}",
+    ];
+    let places = [
+        "f(@);",
+        "f(1, @);",
+        "auto v = @; (void)v;",
+        "const auto &v = @; (void)v;",
+        "return @;",
+        "(void)@;",
+        "static_cast<void>(@);",
+        "(void)(k ? @ : @);",
+        "throw @;",
+        "(void)(1, @);",
+        "(void)(@, 1);",
+        "(void)@.n;",
+        "(void)sizeof(@);",
+    ];
+    for x in lists {
+        for (std, at) in [(kiln_lex::Std::Cxx17, "C++17"), (kiln_lex::Std::Cxx20, "C++20")] {
+            whole_text_in(&places, x, std, at);
+        }
+        if x.starts_with('C') {
+            let operands = ["(void)!@;", "(void)(@ + @);", "(void)@.m();"];
+            whole_text_in(&operands, x, kiln_lex::Std::Cxx20, "C++20");
+        }
+    }
+}
+
 /// A name after a `decltype(...)::` or splice specifier
 /// ([dcl.type.decltype], [expr.prim.id.qual]/1, [temp.names]/3).
 const SPECIFIERS: &str = r"

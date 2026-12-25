@@ -171,7 +171,7 @@ token-less  40:59  builtin-conversion -> (builtin) in=UseBoxCap@40:27 spec=UseBo
 token-less  40:59  builtin-conversion -> (builtin) in=UseBoxCap@40:27 spec=UseBoxCap<int>@40:27 how=builtin
 token-less  46:46  builtin-conversion -> (builtin) in=Chain@46:27 spec=Chain<char>@46:27 how=builtin
 token-less  46:63  builtin-conversion -> (builtin) in=Chain@46:27 spec=Chain<char>@46:27 how=builtin
-token-less  46:65  builtin-conversion -> (builtin) in=Chain@46:27 spec=Chain<char>@46:27 how=builtin
+token-less  46:65  builtin-conversion -> (builtin) in=Chain::b@46:57 spec=Chain<char>@46:27 how=builtin
 token-less  47:57  builtin-conversion -> (builtin) in=UseChain@47:27 spec=UseChain<char>@47:27 how=builtin
 token-less  52:47  builtin-conversion -> (builtin) in=Call@52:27 spec=Call<char>@52:27 how=builtin
 token-less  53:55  builtin-conversion -> (builtin) in=UseCall@53:27 spec=UseCall<char>@53:27 how=builtin
@@ -179,5 +179,5 @@ token-less  58:48  builtin-conversion -> (builtin) in=Sibling@58:27 spec=Sibling
 token-less  58:65  builtin-conversion -> (builtin) in=Sibling@58:27 spec=Sibling<char>@58:27 how=builtin
 token-less  59:61  builtin-conversion -> (builtin) in=UseSibling@59:27 spec=UseSibling<char>@59:27 how=builtin
 token-less  63:52  builtin-conversion -> (builtin) in=Fixed::cap@63:46 how=builtin
-token-less  63:55  builtin-conversion -> (builtin) in=Fixed@63:27 spec=Fixed<char>@63:27 how=builtin
+token-less  63:55  builtin-conversion -> (builtin) in=Fixed::cap@63:46 spec=Fixed<char>@63:27 how=builtin
 token-less  64:57  builtin-conversion -> (builtin) in=UseFixed@64:27 spec=UseFixed<char>@64:27 how=builtin

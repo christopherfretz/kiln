@@ -1884,20 +1884,24 @@ keys  key=alias:IO@200:26<SNC<long>> delegation=default:IsOne@198:47<SNC<long>>#
 keys  key=alias:IO@200:26<SNC<long>> place=written:template@220:14
 keys  key=alias:IO@200:26<SNC<long>> made=spec:200:50-200:54 type 'type' -> IsOne<SNC<long>>::type@199:50 spec=IO@200:26
 keys  key=alias:IO@200:26<SNC<long>> root[0]=typename IsOne<SNC<long>>::type
-keys  key=alias:KAg@647:26<AgM<long>> rows=0 unaccounted=1 cert=0
+keys  key=alias:KAg@647:26<AgM<long>> rows=0 unaccounted=0 cert=0
+keys  key=alias:KAg@647:26<AgM<long>> skipped=0 unrecorded=0 text-only=0 through=1
+keys  key=alias:KAg@647:26<AgM<long>> delegation=sat:KAgg@646:28<AgM<long>>
 keys  key=alias:KAg@647:26<AgM<long>> place=written:template@651:13
 keys  key=alias:KAg@647:26<AgM<long>> root[0]=IC<bool, KAgg<AgM<long>>>
-keys  key=alias:KAg@647:26<AgM<long>> unaccounted-misses=1
-keys  key=alias:KAg@647:26<AgMc<long>> rows=0 unaccounted=0 cert=1
+keys  key=alias:KAg@647:26<AgMc<long>> rows=0 unaccounted=0 cert=0
+keys  key=alias:KAg@647:26<AgMc<long>> delegation=sat:KAgg@646:28<AgMc<long>>
 keys  key=alias:KAg@647:26<AgMc<long>> place=written:template@657:14
 keys  key=alias:KAg@647:26<AgMc<long>> root[0]=IC<bool, KAgg<AgMc<long>>>
-keys  key=alias:KAg@647:26<Agc<long>> rows=0 unaccounted=0 cert=1
+keys  key=alias:KAg@647:26<Agc<long>> rows=0 unaccounted=0 cert=0
+keys  key=alias:KAg@647:26<Agc<long>> delegation=sat:KAgg@646:28<Agc<long>>
 keys  key=alias:KAg@647:26<Agc<long>> place=written:template@656:14
 keys  key=alias:KAg@647:26<Agc<long>> root[0]=IC<bool, KAgg<Agc<long>>>
-keys  key=alias:KAg@647:26<Agw<long>> rows=0 unaccounted=1 cert=0
+keys  key=alias:KAg@647:26<Agw<long>> rows=0 unaccounted=0 cert=0
+keys  key=alias:KAg@647:26<Agw<long>> skipped=0 unrecorded=0 text-only=0 through=1
+keys  key=alias:KAg@647:26<Agw<long>> delegation=sat:KAgg@646:28<Agw<long>>
 keys  key=alias:KAg@647:26<Agw<long>> place=written:template@650:13
 keys  key=alias:KAg@647:26<Agw<long>> root[0]=IC<bool, KAgg<Agw<long>>>
-keys  key=alias:KAg@647:26<Agw<long>> unaccounted-misses=1
 keys  key=alias:LA@454:26<SL1<long>> rows=1 unaccounted=1 cert=0
 keys  key=alias:LA@454:26<SL1<long>> place=written:template@457:13
 keys  key=alias:LA@454:26<SL1<long>> made=spec:454:43-454:44 expr 'f' -> SL1<long>::f@450:16 spec=LA@454:26
@@ -2255,10 +2259,10 @@ keys  key=alias:VCC@423:26<long> place=written:template@426:14
 keys  key=alias:VCC@423:26<long> made=spec:423:41-423:46 expr 'sigcc' -> sigcc<long>@422:38 found=sigcc@422:38 spec=VCC@423:26 adl-ns= routes=ord(::->sigcc@422:38)
 keys  key=alias:VCC@423:26<long> root[0]=decltype(sigcc(long()))
 keys  key=base-clause:Agc@654:27<long> rows=2 unaccounted=0 cert=1
-keys  key=base-clause:Agc@654:27<long> place=written:type@646:46
+keys  key=base-clause:Agc@654:27<long> place=subst:sat:KAgg@646:28<Agc<long>>
 keys  key=base-clause:Agc@654:27<long> root[0]=Pick<__is_same(typename TrBC<long>::type, Meta), Ag2, Ag1>::type
 keys  key=base-clause:Agw@648:27<long> rows=2 unaccounted=1 cert=0
-keys  key=base-clause:Agw@648:27<long> place=written:type@646:46
+keys  key=base-clause:Agw@648:27<long> place=subst:sat:KAgg@646:28<Agw<long>>
 keys  key=base-clause:Agw@648:27<long> root[0]=Pick<__is_same(typename TrB<long>::type, Meta), Ag2, Ag1>::type
 keys  key=base-clause:Agw@648:27<long> unaccounted-misses=1
 keys  key=base-clause:And@182:27<SN<long>> rows=1 unaccounted=1 cert=0
@@ -2599,6 +2603,34 @@ keys  key=sat:IsMC@350:28<long> place=spec:expr@423:41 in=VCC@423:26
 keys  key=sat:IsMC@350:28<long> place=subst:sat:CPC@352:44@352:44<long>
 keys  key=sat:IsMC@350:28<long> place=unplaced reason=unswept:spec-replay
 keys  key=sat:IsMC@350:28<long> root[0]=__is_same(TAC<long>, Meta)
+keys  key=sat:KAgg@646:28<AgM<long>> rows=0 unaccounted=2 unsatisfied cert=0
+keys  key=sat:KAgg@646:28<AgM<long>> skipped=1 unrecorded=0 text-only=0 through=0
+keys  key=sat:KAgg@646:28<AgM<long>> skipped-reason=unknown:1
+keys  key=sat:KAgg@646:28<AgM<long>> skipped-after=646:46#1
+keys  key=sat:KAgg@646:28<AgM<long>> skipped-at=646:46 reason=unknown after=646:46#1
+keys  key=sat:KAgg@646:28<AgM<long>> place=subst:alias:KAg@647:26<AgM<long>>
+keys  key=sat:KAgg@646:28<AgM<long>> place=written:concept@653:15
+keys  key=sat:KAgg@646:28<AgM<long>> root[0]=requires { }
+keys  key=sat:KAgg@646:28<AgM<long>> unaccounted-misses=1
+keys  key=sat:KAgg@646:28<AgMc<long>> rows=0 unaccounted=1 cert=0
+keys  key=sat:KAgg@646:28<AgMc<long>> place=subst:alias:KAg@647:26<AgMc<long>>
+keys  key=sat:KAgg@646:28<AgMc<long>> place=written:concept@659:15
+keys  key=sat:KAgg@646:28<AgMc<long>> root[0]=requires { }
+keys  key=sat:KAgg@646:28<AgMc<long>> unaccounted-misses=1
+keys  key=sat:KAgg@646:28<Agc<long>> rows=0 unaccounted=1 cert=0
+keys  key=sat:KAgg@646:28<Agc<long>> place=subst:alias:KAg@647:26<Agc<long>>
+keys  key=sat:KAgg@646:28<Agc<long>> place=written:concept@658:15
+keys  key=sat:KAgg@646:28<Agc<long>> root[0]=requires { }
+keys  key=sat:KAgg@646:28<Agc<long>> unaccounted-misses=1
+keys  key=sat:KAgg@646:28<Agw<long>> rows=0 unaccounted=2 unsatisfied cert=0
+keys  key=sat:KAgg@646:28<Agw<long>> skipped=1 unrecorded=0 text-only=0 through=0
+keys  key=sat:KAgg@646:28<Agw<long>> skipped-reason=unknown:1
+keys  key=sat:KAgg@646:28<Agw<long>> skipped-after=646:46#1
+keys  key=sat:KAgg@646:28<Agw<long>> skipped-at=646:46 reason=unknown after=646:46#1
+keys  key=sat:KAgg@646:28<Agw<long>> place=subst:alias:KAg@647:26<Agw<long>>
+keys  key=sat:KAgg@646:28<Agw<long>> place=written:concept@652:15
+keys  key=sat:KAgg@646:28<Agw<long>> root[0]=requires { }
+keys  key=sat:KAgg@646:28<Agw<long>> unaccounted-misses=1
 token-less  92:51  builtin-conversion -> (builtin) in=TQ::rd@92:28 how=builtin
 token-less  96:51  builtin-conversion -> (builtin) in=N1::rd@96:28 how=builtin
 token-less  104:51  builtin-conversion -> (builtin) in=TQC::rd@104:28 how=builtin
