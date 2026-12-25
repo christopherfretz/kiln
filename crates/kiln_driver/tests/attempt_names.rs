@@ -11,6 +11,7 @@
 //!   meaning. In the first grid one identity names closures of both
 //!   attempts; in the second each names one, and a constraint compares it
 //!   with the other.
+//! - With three attempts, a member of the classes they made has one name.
 //! - The same keys come from text, from a PCH and from a module, with the
 //!   repeat before and after the restore.
 #![forbid(unsafe_code)]
@@ -516,6 +517,98 @@ fn every_kind_of_key_that_a_repeat_shares_is_uncertified() {
             .lines()
             .any(|l| l.starts_with(&format!("keys  key={name}:")) && accounts(l).len() == 1);
         if out.code == 0 && good && of_kind {
+            Vec::new()
+        } else {
+            vec![format!("{id}: exit {}, {keys:?}\n{}", out.code, out.stderr)]
+        }
+    });
+}
+
+/// Three attempts: two fail, one for each of `I1` and `I2`, and the third
+/// holds. `@FIRST@` is what the first forms of its closure `T`.
+const THREE_ATTEMPTS: &str = r"
+template <int N> struct R { friend constexpr auto leak(R); };
+template <int N, class T> struct Leak {
+  friend constexpr auto leak(R<N>) { return static_cast<T *>(nullptr); }
+};
+struct No {};
+template <class X> struct Tr {
+  struct In { using next = No; static constexpr int w = 1; };
+  template <class U> struct Mt { using next = No; static constexpr int w = 1; };
+};
+template <class X, class Y> struct Pr : Tr<X> {
+  struct In { using next = No; static constexpr int w = 1; };
+};
+template <class X> struct Pr<X, X> : Tr<X> {
+  struct In { using next = No; static constexpr int w = 1; };
+};
+struct I1;
+struct I2;
+template <class T> struct D1 { using type = I1; };
+template <class T> struct D2 { using type = I2; };
+template <class T, int = sizeof(typename D1<T>::type)> constexpr int a1(int) { return 1; }
+template <class T> constexpr int a1(...) { return 0; }
+template <class T, int = sizeof(typename D2<T>::type)> constexpr int a2(int) { return 1; }
+template <class T> constexpr int a2(...) { return 0; }
+template <class T, int> struct Gate { char x[sizeof(Leak<1, T>)]; @FIRST@ };
+template <class T> struct Gate<T, 1> { char x[sizeof(Leak<2, T>)]; };
+template <class T> struct Gate<T, 2> { char x[sizeof(Leak<3, T>)]; using type = char; };
+template <class T, int B = a1<T>(0) + a2<T>(0)> struct G : Gate<T, B> {};
+template <class T> auto f(T t) -> typename G<decltype([] { return 0; })>::type;
+int f(...);
+static_assert(sizeof(f(0)) == sizeof(int));
+struct I1 {};
+static_assert(sizeof(f(0)) == sizeof(int));
+struct I2 {};
+static_assert(sizeof(f(0)) == 1);
+template <class T> struct Un;
+template <class T> struct Un<T *> { using type = T; };
+template <int N> using L = typename Un<decltype(leak(R<N>{}))>::type;
+template <class T, int> struct Step;
+template <bool> struct En {};
+template <> struct En<true> { using t = char (&)[2]; };
+template <class T, class = void> struct M { static constexpr int v = 0; };
+template <class T> struct M<T, typename Step<T, T::w>::none> { static constexpr int v = 1; };
+template <class X> auto k(X *) -> typename En<M<X>::v == 1>::t;
+char k(...);
+template <class T, int> struct Step { typename T::next m; };
+template <class T> struct Step<T, 2> { using none = void; };
+";
+
+/// The class of the first attempt can be incomplete, so that it has no
+/// members, and the classes with one name can come from different partial
+/// specializations. A member of each has one name too: the table's check
+/// stops the program if it does not.
+#[test]
+fn members_of_classes_with_one_name_have_one_name() {
+    const ORDERS: [[usize; 3]; 6] =
+        [[1, 2, 3], [1, 3, 2], [2, 1, 3], [2, 3, 1], [3, 1, 2], [3, 2, 1]];
+    let dir = scratch("attempt-names-members");
+    let forms: [(&str, &str, fn(usize) -> String); 4] = [
+        ("incomplete", "char y[sizeof(Tr<T> *)];", |n| format!("typename Tr<L<{n}>>::In")),
+        ("template", "char y[sizeof(Tr<T> *)];", |n| {
+            format!("typename Tr<L<{n}>>::template Mt<int>")
+        }),
+        ("complete", "char y[sizeof(Tr<T>)];", |n| format!("typename Tr<L<{n}>>::In")),
+        ("partial", "", |n| format!("typename Pr<L<{n}>, L<{}>>::In", n.min(2))),
+    ];
+    let mut work = Vec::new();
+    for level in LEVELS {
+        for form in forms {
+            work.extend(ORDERS.iter().map(|order| (level, form, order)));
+        }
+    }
+    each(&work, |(level, (form, first, member), order)| {
+        let mut text = THREE_ATTEMPTS.replace("@FIRST@", first);
+        for &n in *order {
+            let member = member(n);
+            text += &format!("static_assert(sizeof(k(static_cast<{member} *>(nullptr))) == 1);\n");
+        }
+        let id = format!("{form}-{order:?}{level}").replace([' ', '[', ']', ','], "");
+        std::fs::write(dir.join(format!("{id}.cpp")), text).unwrap();
+        let out = kiln(&dir, level, &[&KEYS[..], &[&format!("{id}.cpp")]].concat());
+        let keys = accounts(&out.stdout);
+        if out.code == 0 && uncertified(&keys) {
             Vec::new()
         } else {
             vec![format!("{id}: exit {}, {keys:?}\n{}", out.code, out.stderr)]
