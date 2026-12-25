@@ -1,7 +1,7 @@
 //@ expect: run
 //@ skip(clang): clang names the namespace's own `h` in `late` and prints 3 3 3 3 5 5
 //@ unit: Inputs/friend-body-block-declaration-tu2.cpp
-//@ stdout: 3 5 3 5 5 7\n
+//@ stdout: 3 5 3 5 5 7
 // [basic.def.odr]/1, [temp.inst]/3: a block-scope declaration defines nothing. In
 // the template `late` it declares `a::h`, its instance redeclares `a::i::h` (a
 // limit, docs/status/deviations.md). The instance took the body of `a::h`, of a

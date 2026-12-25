@@ -1,6 +1,6 @@
 //@ expect: run
 //@ skip(clang): clang calls `h` of a, b and c in `late` too and prints 3 3 3 3 3 3
-//@ stdout: 3 5 3 5 3 5\n
+//@ stdout: 3 5 3 5 3 5
 // [dcl.meaning.general]/3.5, [namespace.memdef]/3: a limit. The friend defines
 // `a::h`, and the block-scope declaration in `late` declares that one too. kiln
 // takes the later `a::i::h` there, as it does without the friend: the 5s are its
