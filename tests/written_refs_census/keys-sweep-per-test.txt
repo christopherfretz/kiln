@@ -51,6 +51,9 @@ tests/conformance/basic.link/exposure-instantiation-gmf-accepted.cpp unswept:spe
 tests/conformance/basic.lookup.argdep/instantiates-associated-class.cpp unrecorded-selection=2
 tests/conformance/basic.lookup.argdep/p3-meta-info-is-object.cpp unswept:spec-replay=1 unrecorded-selection=169
 tests/conformance/basic.lookup.argdep/p3-meta-info-std-meta.cpp unswept:spec-replay=1 unrecorded-selection=169
+tests/conformance/basic.lookup.qual.general/p3-member-qualifier-friend-of-member-class-run.cpp unrecorded-selection=1
+tests/conformance/basic.lookup.qual.general/p3-member-qualifier-own-class-run.cpp unswept:spec-replay=2
+tests/conformance/basic.lookup.qual.general/p3-member-qualifier-this-outside-body-run.cpp unrecorded-selection=1
 tests/conformance/basic.lookup.unqual/qualified-declarator-run.cpp unrecorded-selection=1
 tests/conformance/basic.splice/operand-converted-to-info.cpp unswept:spec-replay=1 unrecorded-selection=169
 tests/conformance/basic.splice/p3293-base-subobject.cpp unswept:spec-replay=1 unrecorded-selection=170
@@ -442,6 +445,7 @@ tests/conformance/stmt.expand/constexpr-destructuring-in-template.cpp unrecorded
 tests/conformance/stmt.expand/constexpr-elements-in-template.cpp unswept:spec-replay=1 unrecorded-selection=127
 tests/conformance/stmt.expand/destructuring-xvalue-elements-run.cpp unrecorded-selection=47
 tests/conformance/stmt.expand/reflection-info-range-run.cpp unswept:spec-replay=1 unrecorded-selection=205
+tests/conformance/stmt.for/increment-co-await-run.cpp unrecorded-selection=33
 tests/conformance/stmt.ranged/constexpr-sum.cpp unrecorded-selection=31
 tests/conformance/stmt.return.coroutine/immediate-invocation-in-template-operand-run.cpp unrecorded-selection=33
 tests/conformance/stmt.return/returned-temporary-make-from-tuple-cxx23.cpp unrecorded-selection=1
@@ -537,6 +541,7 @@ tests/conformance/temp.inst/layout-specialization-names.cpp unrecorded-selection
 tests/conformance/temp.inst/member-elaborated-qualifier-nested-run.cpp unswept:spec-replay=1
 tests/conformance/temp.inst/member-elaborated-qualifier-specialization-run.cpp unrecorded-selection=2
 tests/conformance/temp.inst/static-member-def-from-template-variant-storage.cpp unswept:spec-replay=1 unrecorded-selection=8
+tests/conformance/temp.inst/var-template-coroutine-order-run.cpp unrecorded-selection=33
 tests/conformance/temp.local/injected-name-pack-expansion-args.cpp unrecorded-selection=2
 tests/conformance/temp.mem.class/partial-spec-member-class.cpp unrecorded-selection=2
 tests/conformance/temp.mem/libstdcxx-out-of-line-friend-of-partial-spec.cpp unrecorded-selection=1
@@ -729,6 +734,7 @@ tests/conformance/written_refs/holder-charges-memo.cpp unrecorded-selection=5
 tests/conformance/written_refs/inst-explicit-bool.cpp unrecorded-selection=1
 tests/conformance/written_refs/inst-member-template-head.cpp unrecorded-selection=1
 tests/conformance/written_refs/inst-template-head.cpp unrecorded-selection=1
+tests/conformance/written_refs/keys-member-qualifier-relooked.cpp unrecorded-selection=3
 tests/conformance/written_refs/lambda-param-partial-place.cpp unrecorded-selection=1
 tests/conformance/written_refs/late-charge-selection.cpp unrecorded-selection=4
 tests/conformance/written_refs/member-using-shadow-template.cpp unrecorded-selection=3
@@ -854,6 +860,9 @@ tests/conformance/basic.link/exposure-instantiation-gmf-accepted.cpp unswept:spe
 tests/conformance/basic.lookup.argdep/instantiates-associated-class.cpp unrecorded-selection=2
 tests/conformance/basic.lookup.argdep/p3-meta-info-is-object.cpp unswept:spec-replay=1 unrecorded-selection=169
 tests/conformance/basic.lookup.argdep/p3-meta-info-std-meta.cpp unswept:spec-replay=1 unrecorded-selection=169
+tests/conformance/basic.lookup.qual.general/p3-member-qualifier-friend-of-member-class-run.cpp unrecorded-selection=1
+tests/conformance/basic.lookup.qual.general/p3-member-qualifier-own-class-run.cpp unswept:spec-replay=2
+tests/conformance/basic.lookup.qual.general/p3-member-qualifier-this-outside-body-run.cpp unrecorded-selection=1
 tests/conformance/basic.lookup.unqual/qualified-declarator-run.cpp unrecorded-selection=1
 tests/conformance/basic.splice/operand-converted-to-info.cpp unswept:spec-replay=1 unrecorded-selection=169
 tests/conformance/basic.splice/p3293-base-subobject.cpp unswept:spec-replay=1 unrecorded-selection=170
@@ -1246,6 +1255,7 @@ tests/conformance/stmt.expand/constexpr-destructuring-in-template.cpp unrecorded
 tests/conformance/stmt.expand/constexpr-elements-in-template.cpp unswept:spec-replay=1 unrecorded-selection=127
 tests/conformance/stmt.expand/destructuring-xvalue-elements-run.cpp unrecorded-selection=47
 tests/conformance/stmt.expand/reflection-info-range-run.cpp unswept:spec-replay=1 unrecorded-selection=205
+tests/conformance/stmt.for/increment-co-await-run.cpp unrecorded-selection=33
 tests/conformance/stmt.ranged/constexpr-sum.cpp unrecorded-selection=31
 tests/conformance/stmt.return.coroutine/immediate-invocation-in-template-operand-run.cpp unrecorded-selection=33
 tests/conformance/stmt.return/returned-temporary-make-from-tuple-cxx23.cpp unrecorded-selection=1
@@ -1341,6 +1351,7 @@ tests/conformance/temp.inst/layout-specialization-names.cpp unrecorded-selection
 tests/conformance/temp.inst/member-elaborated-qualifier-nested-run.cpp unswept:spec-replay=1
 tests/conformance/temp.inst/member-elaborated-qualifier-specialization-run.cpp unrecorded-selection=2
 tests/conformance/temp.inst/static-member-def-from-template-variant-storage.cpp unswept:spec-replay=1 unrecorded-selection=8
+tests/conformance/temp.inst/var-template-coroutine-order-run.cpp unrecorded-selection=33
 tests/conformance/temp.local/injected-name-pack-expansion-args.cpp unrecorded-selection=2
 tests/conformance/temp.mem.class/partial-spec-member-class.cpp unrecorded-selection=2
 tests/conformance/temp.mem/libstdcxx-out-of-line-friend-of-partial-spec.cpp unrecorded-selection=1
@@ -1533,6 +1544,7 @@ tests/conformance/written_refs/holder-charges-memo.cpp unrecorded-selection=5
 tests/conformance/written_refs/inst-explicit-bool.cpp unrecorded-selection=1
 tests/conformance/written_refs/inst-member-template-head.cpp unrecorded-selection=1
 tests/conformance/written_refs/inst-template-head.cpp unrecorded-selection=1
+tests/conformance/written_refs/keys-member-qualifier-relooked.cpp unrecorded-selection=3
 tests/conformance/written_refs/lambda-param-partial-place.cpp unrecorded-selection=1
 tests/conformance/written_refs/late-charge-selection.cpp unrecorded-selection=4
 tests/conformance/written_refs/member-using-shadow-template.cpp unrecorded-selection=3

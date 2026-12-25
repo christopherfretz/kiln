@@ -1219,17 +1219,19 @@ keys  key=sat:InSat@120:28<Bad> made=spec:120:56-120:58 operator '->' -> (builti
 keys  key=sat:InSat@120:28<Bad> root[0]=requires { }
 keys  key=sat:InSat@120:28<Bad> unaccounted-silent=120:64 member 'more'
 keys  key=sat:InSat@120:28<Bad> unaccounted-silent=120:62 operator '->'
-keys  key=sat:SfHasSat@178:28<Fs> rows=2 unaccounted=1 unsatisfied cert=0
+keys  key=sat:SfHasSat@178:28<Fs> rows=2 unaccounted=2 unsatisfied cert=0
 keys  key=sat:SfHasSat@178:28<Fs> skipped=0 unrecorded=1 text-only=0 through=0
 keys  key=sat:SfHasSat@178:28<Fs> place=written:concept@180:16
 keys  key=sat:SfHasSat@178:28<Fs> made=spec:178:53-178:55 expr 'sf' -> Fs::sf@130:23 spec=SfHasSat@178:28
 keys  key=sat:SfHasSat@178:28<Fs> made=spec:178:57-178:61 member 'size' -> S::size@13:16 spec=SfHasSat@178:28
 keys  key=sat:SfHasSat@178:28<Fs> root[0]=requires { }
 keys  key=sat:SfHasSat@178:28<Fs> unaccounted-silent=178:55 operator '->'
-keys  key=sat:SfSat@151:28<Fs> rows=3 unaccounted=0 unsatisfied cert=1
+keys  key=sat:SfHasSat@178:28<Fs> unaccounted-misses=1
+keys  key=sat:SfSat@151:28<Fs> rows=3 unaccounted=1 unsatisfied cert=0
 keys  key=sat:SfSat@151:28<Fs> place=written:concept@153:16
 keys  key=sat:SfSat@151:28<Fs> made=spec:151:50-151:52 expr 'sf' -> Fs::sf@130:23 spec=SfSat@151:28
 keys  key=sat:SfSat@151:28<Fs> root[0]=requires { }
+keys  key=sat:SfSat@151:28<Fs> unaccounted-misses=1
 keys  key=sat:TmChainSat@32:28<ToS> rows=3 unaccounted=0 unsatisfied cert=1
 keys  key=sat:TmChainSat@32:28<ToS> place=written:concept@33:51
 keys  key=sat:TmChainSat@32:28<ToS> made=spec:32:52-32:54 expr 'dv' -> dv<ToS &>@11:22 found=dv@11:22 spec=TmChainSat@32:28 adl-ns= routes=ord(::->dv@11:22)

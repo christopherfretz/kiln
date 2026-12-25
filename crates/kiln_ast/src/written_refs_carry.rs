@@ -635,12 +635,11 @@ impl WrittenRefs {
         let nroutes = s.route_sets.len();
         let rows_ok = s.subst_rows.iter().all(|r| {
             r.entry.index() < n
-                && s.entries[r.entry.index()].flags & REF_DEPENDENT != 0
                 && r.adl.is_none_or(|a| (a.0.get() as usize) <= nsets)
                 && r.routes.is_none_or(|rt| (rt.0.get() as usize) <= nroutes)
         });
         if !rows_ok {
-            return Err("a keyed row of an entry out of range or not dependent");
+            return Err("a keyed row of an entry out of range");
         }
         let mut index = HashMap::with_capacity(s.subst_keys.len());
         for (i, k) in s.subst_keys.iter().enumerate() {
@@ -1113,9 +1112,7 @@ impl WrittenRefs {
             || !failures.iter().all(|&(id, fail)| {
                 failed(id)
                     && FailReason::from_raw(fail.reason.raw()).is_some()
-                    && fail.entry.is_none_or(|e| {
-                        s.entries.get(e.index()).is_some_and(|r| r.flags & REF_DEPENDENT != 0)
-                    })
+                    && fail.entry.is_none_or(|e| e.index() < s.entries.len())
                     && (fail.child == SubstFail::NO_CHILD
                         || u32::from(fail.child) < s.subst_delegation_spans[id.index()].1)
             })
@@ -1190,6 +1187,9 @@ impl WrittenRefs {
         let token_less_made_by = std::mem::take(&mut s.subst_token_less_made_by);
         let template_ids = Self::validate_template_ids(&mut s)?;
         let mut t = WrittenRefs { subst, template_ids, ..Self::from_section_main(s, on)? };
+        if !t.resolved_rows_have_member_form() {
+            return Err("a keyed row or failure point of a resolved entry of no member access");
+        }
         t.restore_made_by(&spec_made_by, &token_less_made_by)?;
         t.spec_nodes = spec_nodes;
         t.restore_marks(marks.0, marks.1, marks.2, marks.3)?;
@@ -1859,7 +1859,8 @@ impl Ast {
             .and_then(|()| self.check_proto_param_owners(&s))
             .and_then(|()| self.check_member_default_spec_owners(&s))
             .and_then(|()| self.check_subst_extras(&s))
-            .and_then(|()| WrittenRefs::from_section(s, on));
+            .and_then(|()| WrittenRefs::from_section(s, on))
+            .and_then(|t| t.check_resolved_rows(self).map(|()| t));
         let finished = sub.finish();
         match (checked, finished) {
             (Ok(mut t), Ok(())) => {
@@ -3768,6 +3769,264 @@ mod tests {
             corrupt(&mut bad, pass);
             assert!(ast.check_subst_extras(&bad).is_err(), "{name}");
         }
+    }
+
+    /// A written name of a table made by hand: its text, its qualifier's entry,
+    /// and whether it is a member's name, a destructor name after a `~`, or a
+    /// dependent name.
+    #[derive(Clone, Copy)]
+    struct Name(&'static str, Option<usize>, NameIs);
+
+    #[derive(Clone, Copy, PartialEq)]
+    enum NameIs {
+        Resolved,
+        /// Resolved, to an entity of another name through a declaration of
+        /// the written one.
+        Through,
+        Dependent,
+        Member,
+        Dtor,
+    }
+
+    /// What a row says it found.
+    #[derive(Clone, Copy, Debug)]
+    enum RowOf {
+        /// Another declaration with the name of the entry.
+        Other,
+        /// The declaration that the definition found, by an unqualified or
+        /// qualified lookup.
+        Own,
+        /// That declaration as a member.
+        OwnMember,
+        /// That declaration in a naming class.
+        OwnNamed,
+        /// A declaration with another name.
+        OtherName,
+        /// The translation unit.
+        Unit,
+        /// Nothing.
+        Nothing,
+        /// Another declaration of that name, by a lookup in the pattern of an
+        /// alias (`SUBST_EXPANDED`).
+        Expanded,
+        /// Another declaration of that name, on a key that counts a row outside
+        /// its region.
+        Foreign,
+        /// An entity of another name, through a declaration of the written one.
+        Through,
+        /// No row: the key failed at the entry.
+        Failure,
+        /// `Expanded`, and the key failed at the entry.
+        ExpandedFailure,
+    }
+
+    /// Whether `WrittenRefs::subst_resolved_entry_ok` accepts a failed
+    /// deduction's `row` on entry `at` of `names`, with region `spans`. The
+    /// table read back from a snapshot must give the same answer.
+    fn resolved_row_ok(
+        names: &[Name],
+        spans: &[(u32, u32, crate::written_refs::RegionPart)],
+        at: usize,
+        row: RowOf,
+    ) -> bool {
+        use crate::written_refs::{REF_MEMBER, REF_UNRESOLVED, SUBST_EXPANDED, SubstAccountCommit};
+        let (mut ast, args, template) = with_deduction_template();
+        ast.written_refs.set_on(true);
+        ast.written_refs.set_keys_on(true);
+        let decl = |ast: &mut Ast, text: &str| {
+            let name = DeclName::ident(ast.symbols().intern(text));
+            let head = crate::DeclHead::new(ast.tu, name, Loc::INVALID);
+            ast.builder().template_type_parm(head, 0, 0, false, false)
+        };
+        for &Name(text, qualifier, is) in names {
+            let written = decl(&mut ast, text);
+            let entity = if is == NameIs::Through { decl(&mut ast, "Target") } else { written };
+            let resolved = !matches!(is, NameIs::Dependent | NameIs::Member);
+            let link = qualifier
+                .map_or(RefQualifier::NONE, |q| RefQualifier::entry(WrittenRefId::from_index(q)));
+            let id = ast
+                .written_refs
+                .push(WrittenRef {
+                    entity: resolved.then_some(entity),
+                    found: (is == NameIs::Through).then_some(written),
+                    role: if is == NameIs::Member { RefRole::Member } else { RefRole::Type },
+                    flags: match is {
+                        NameIs::Resolved | NameIs::Through | NameIs::Dtor => 0,
+                        NameIs::Dependent => REF_DEPENDENT,
+                        NameIs::Member => REF_DEPENDENT | REF_MEMBER,
+                    },
+                    ..entry(link)
+                })
+                .unwrap();
+            if is == NameIs::Dtor {
+                ast.written_refs.set_tilde(id, Loc::from_raw(4));
+            }
+        }
+        let spans: Vec<RegionSpan> =
+            spans.iter().map(|&(lo, hi, part)| RegionSpan { lo, hi, part, index: 0 }).collect();
+        ast.written_refs.set_subst_region(template, &spans);
+        let at = WrittenRefId::from_index(at);
+        let own = ast.written_refs.get(at).entity;
+        let class = Some(ast.tu);
+        let (entity, naming_class, how) = match row {
+            RowOf::Other | RowOf::Expanded | RowOf::Foreign | RowOf::ExpandedFailure => {
+                (Some(decl(&mut ast, names[at.index()].0)), None, RefLookup::Qualified)
+            }
+            RowOf::Own => (own, None, RefLookup::Qualified),
+            RowOf::OwnMember => (own, None, RefLookup::Member),
+            RowOf::OwnNamed => (own, class, RefLookup::Qualified),
+            RowOf::OtherName | RowOf::Through => {
+                (Some(decl(&mut ast, "Other")), None, RefLookup::Qualified)
+            }
+            RowOf::Unit => (Some(ast.tu), None, RefLookup::Qualified),
+            RowOf::Nothing | RowOf::Failure => (None, None, RefLookup::Qualified),
+        };
+        let through = matches!(row, RowOf::Through);
+        let found = through.then(|| decl(&mut ast, names[at.index()].0));
+        let r = SubstRef {
+            entry: at,
+            entity,
+            found,
+            adl: None,
+            routes: None,
+            udir: None,
+            naming_class,
+            flags: match row {
+                RowOf::Expanded | RowOf::ExpandedFailure => SUBST_EXPANDED,
+                RowOf::Nothing => REF_UNRESOLVED,
+                _ => 0,
+            },
+            how,
+        };
+        let no_row = matches!(row, RowOf::Failure);
+        let is_failure = no_row || matches!(row, RowOf::ExpandedFailure);
+        let key = ast
+            .written_refs
+            .commit_subst_with_account(
+                SubstKind::Deduction,
+                SubstOutcome::Failed,
+                template,
+                args,
+                DeductionExtra::new(DeductionStep::Signature, 0, 0).encode(),
+                if no_row { &[] } else { std::slice::from_ref(&r) },
+                &[],
+                SubstAccountCommit {
+                    unaccounted: 0,
+                    foreign: u16::from(matches!(row, RowOf::Foreign)),
+                    failure: Some(SubstFail {
+                        entry: is_failure.then_some(at),
+                        child: SubstFail::NO_CHILD,
+                        reason: FailReason::MISMATCH,
+                    }),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let asked = (!is_failure).then_some(&r);
+        let ok = ast.written_refs.subst_resolved_entry_ok(&ast, key, at, asked);
+        let bytes = put(&ast);
+        let read = ast.get_written_refs(&mut Reader::new(&bytes), (true, true), 0);
+        assert_eq!(read.is_ok(), ok, "the reader of a snapshot and the condition differ: {read:?}");
+        ok
+    }
+
+    /// WP-6088: a key may have a row, or its failure point, on a name that the
+    /// definition resolved only if it is written in the key's region, there
+    /// belongs to the qualifier or the destructor name of a member, and the
+    /// row says what a lookup in the object's class can have found.
+    #[test]
+    fn rows_on_resolved_names_need_a_member_access_in_the_region() {
+        use crate::written_refs::RegionPart::{BaseClause, ParamType, ReturnType};
+        use NameIs::{Dependent, Dtor, Member, Resolved};
+        type Spans = &'static [(u32, u32, crate::written_refs::RegionPart)];
+        let ret = |hi| (0, hi, ReturnType);
+        // `t.A::m`.
+        let am = [Name("A", None, Resolved), Name("m", Some(0), Member)];
+        // `t.N::B::~B()`, and `t.N::B::~W()` with the name after the `~`
+        // written after `B`.
+        let dtor =
+            [Name("N", None, Resolved), Name("B", Some(0), Resolved), Name("B", Some(0), Dtor)];
+        let dtor_deep =
+            [Name("N", None, Resolved), Name("B", Some(0), Resolved), Name("W", Some(1), Dtor)];
+        for row in [RowOf::Other, RowOf::OwnMember, RowOf::OwnNamed, RowOf::Nothing, RowOf::Failure]
+        {
+            assert!(resolved_row_ok(&am, &[ret(2)], 0, row), "`A`: {row:?}");
+            // The name after the `~` too.
+            for at in 0..3 {
+                assert!(resolved_row_ok(&dtor, &[ret(3)], at, row), "`~B`, {at}: {row:?}");
+                assert!(resolved_row_ok(&dtor_deep, &[ret(3)], at, row), "`~W`, {at}: {row:?}");
+            }
+        }
+        // What the row found.
+        for row in [RowOf::Own, RowOf::OtherName, RowOf::Unit] {
+            assert!(!resolved_row_ok(&am, &[ret(2)], 0, row), "`A`: {row:?}");
+            assert!(!resolved_row_ok(&dtor, &[ret(3)], 2, row), "`~B`: {row:?}");
+        }
+        // Where the entry and the member are written; `Q` is a name after them.
+        let am_q = [am[0], am[1], Name("Q", None, Dependent)];
+        let places: [(&str, Spans); 6] = [
+            ("both outside", &[(2, 3, ReturnType)]),
+            (
+                "the qualifier in a part that is not the key's",
+                &[(0, 1, BaseClause), (1, 2, ReturnType)],
+            ),
+            ("both in a part that is not the key's", &[(0, 2, BaseClause), (2, 3, ReturnType)]),
+            ("the member after the region", &[(0, 1, ReturnType)]),
+            ("the qualifier before the region", &[(1, 2, ReturnType)]),
+            ("the two in different parts", &[(0, 1, ParamType), (1, 2, ReturnType)]),
+        ];
+        for (what, spans) in places {
+            for row in [RowOf::Other, RowOf::Failure] {
+                assert!(!resolved_row_ok(&am_q, spans, 0, row), "{what}: {row:?}");
+            }
+            // The place says nothing about a row that can stand elsewhere.
+            for row in [RowOf::Expanded, RowOf::Foreign] {
+                assert!(resolved_row_ok(&am_q, spans, 0, row), "{what}: {row:?}");
+            }
+        }
+        // What the entry is: `N` of the type `N::T`, `N` of the dependent
+        // `N::x`, and `B`, a parameter's type, beside `p->~B()`.
+        let of_type = [Name("N", None, Resolved), Name("T", Some(0), Resolved)];
+        let of_name = [Name("N", None, Resolved), Name("x", Some(0), Dependent)];
+        let beside = [Name("B", None, Resolved), Name("B", None, Dtor)];
+        for row in [RowOf::Other, RowOf::Expanded, RowOf::Foreign, RowOf::Failure] {
+            assert!(!resolved_row_ok(&of_type, &[ret(2)], 0, row), "`N::T`: {row:?}");
+            assert!(!resolved_row_ok(&of_name, &[ret(2)], 0, row), "`N::x`: {row:?}");
+            assert!(!resolved_row_ok(&beside, &[ret(2)], 0, row), "`B`: {row:?}");
+        }
+        // That destructor name itself has no qualifier.
+        assert!(resolved_row_ok(&beside, &[ret(2)], 1, RowOf::Other));
+        assert!(resolved_row_ok(&beside, &[ret(2)], 1, RowOf::Failure));
+    }
+
+    /// WP-6088: the clauses of the same condition that accept more than a row
+    /// in the region on the name in front of a member.
+    #[test]
+    fn rows_on_resolved_names_without_a_place_or_through_another_declaration() {
+        use crate::written_refs::RegionPart::ReturnType;
+        use NameIs::{Dependent, Dtor, Member, Resolved, Through};
+        let am = [Name("A", None, Resolved), Name("m", Some(0), Member)];
+        // A key without a recorded region has no place to compare with.
+        for row in [RowOf::Other, RowOf::Failure] {
+            assert!(resolved_row_ok(&am, &[], 0, row), "no region: {row:?}");
+        }
+        assert!(!resolved_row_ok(&am, &[], 0, RowOf::Own));
+        // A failure point that an alias's pattern has: the key has a row there.
+        let am_q = [am[0], am[1], Name("Q", None, Dependent)];
+        let after = [(2, 3, ReturnType)];
+        assert!(resolved_row_ok(&am_q, &after, 0, RowOf::ExpandedFailure));
+        assert!(!resolved_row_ok(&am_q, &after, 0, RowOf::Failure));
+        // `B` of `t.N::B::~B()` recorded after the destructor name.
+        let dtor =
+            [Name("N", None, Resolved), Name("B", Some(0), Dtor), Name("B", Some(0), Resolved)];
+        assert!(resolved_row_ok(&dtor, &[(0, 3, ReturnType)], 2, RowOf::Other));
+        // The name of the declaration that a lookup went through counts, on
+        // the side of the row and on the side of the entry.
+        let whole = [(0, 2, ReturnType)];
+        assert!(resolved_row_ok(&am, &whole, 0, RowOf::Through));
+        let through = [Name("A", None, Through), am[1]];
+        assert!(resolved_row_ok(&through, &whole, 0, RowOf::Other));
+        assert!(!resolved_row_ok(&through, &whole, 0, RowOf::Unit));
     }
 
     /// §18.14.5: every check of a carried keyed table.

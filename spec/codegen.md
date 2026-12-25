@@ -291,6 +291,31 @@ clang's `CodeGenModule` pipeline:
    defined at its anchor, as clang emits the declaration it loads from
    a module file.
 
+   **A variable template specialization whose definition Sema did not
+   instantiate is not defined here** ([temp.inst]/4, /7; WP-5674). Naming a
+   specialization in an unevaluated operand (`sizeof(v<4>)`, `decltype`,
+   `requires`, `noexcept`, ...) instantiates its declaration, not its
+   definition, but the declaration is listed in its namespace or class all the
+   same and has the form of a definition. `Ast::is_uninstantiated_var_spec`
+   (spec/ast.md §29.1) tells the two apart: an implicit instantiation without
+   an initializer that Sema handed over by neither of the tables above.
+   `var_must_emit` is false for it before it looks at the destructor or a
+   `used` attribute, so naming it emits nothing, and it is not a module
+   initializer. If its definition would run an initializer or a default
+   constructor (`Ast::is_declared_only_var_spec`), a reference that code
+   generation makes to it is an external declaration too: `emit_global_var`
+   defers nothing, and `instantiated_var_def` and `tls_var_def` find no
+   definition. This is clang's `VarDecl::isThisDeclarationADefinition`,
+   `DeclarationOnly` until `IsCompleteDefinition` is set. A definition would be
+   a weak symbol with a guard and a destructor registration but no constructor
+   call, and the linker keeps it if its object comes first. The three are
+   guards: Sema instantiates every specialization the unit uses, and no known
+   program changes without them. If Sema misses a use, the program fails at
+   the link instead of reading 0
+   (`crates/kiln_codegen/tests/var_spec_missed_use.rs` makes such an AST;
+   tests/codegen/var_template_named_only*.cpp,
+   tests/conformance/temp.inst/var-template-named-only*.cpp).
+
    Inside a top-level namespace, linkage specification or export block
    these parse-time handovers (the variables above and the explicit
    instantiation definitions, §7h) come before the block's own
@@ -2597,7 +2622,7 @@ Never written: `abi.struct-return` (i386 only; kiln has no i386 target),
 of 11-17, WP-1581), flags 0: `odr.layout-scheme`, value `kiln-odr-1`,
 exactly when the unit has kind 3 rows (its name changes with any change
 to the layout serialization below), and `odr.scheme` (O-11), which names
-the definition hash of kind 2, value `kiln-odr-1`
+the definition hash of kind 2, value `kiln-odr-3`
 (`mason_defs::DEF_SCHEME` = `kiln_abi::odr_def::ODR_DEF_SCHEME`, renamed
 by every package that changes what is hashed; spec/abi.md "Definition
 hash" has its history), exactly when the unit has kind 2 rows. So a

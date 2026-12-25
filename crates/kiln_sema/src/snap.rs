@@ -857,7 +857,7 @@ impl Sema<'_, '_> {
             _ => return Err("the scopes are not the translation unit's alone"),
         }
         self.ctx = tu;
-        self.written_memos.restore(&self.ast.written_refs)
+        self.written_memos.restore(&self.ast)
     }
 }
 

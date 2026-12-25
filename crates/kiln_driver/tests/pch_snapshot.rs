@@ -478,6 +478,27 @@ static_assert(alignof(typename [: saved :]) == 16);
         }
     }
 
+    /// WP-6087: a snapshot that holds `T{T{}}` as `T{}` is not used, even
+    /// when the schema and the build agree.
+    #[test]
+    fn old_elided_list_casts_replay() {
+        let d = built("old-elided-list-casts", &[]);
+        let pch = std::fs::read(d.join("h.pch")).unwrap();
+        let old_versions = [None, Some("0")]
+            .map(|policy| with_identity_component(&pch, "elided list casts", policy));
+        for flags in [&[][..], &["-Xclang", "-fno-validate-pch"][..]] {
+            let args = consume(flags);
+            std::fs::write(d.join("h.pch"), &pch).unwrap();
+            assert_eq!(note(&ok(&d, &args)), USED);
+            for old in &old_versions {
+                std::fs::write(d.join("h.pch"), old).unwrap();
+                let replay = ok(&d, &args);
+                assert_eq!(note(&replay), "not used: elided list casts differ");
+                assert!(replay.stderr.contains("[-Wpch-snapshot-unused]"), "{}", replay.stderr);
+            }
+        }
+    }
+
     /// [support.srcloc.cons], WP-5556: a snapshot whose source-location
     /// values are those of a macro invocation's start is not used, even
     /// when the schema and the build agree.
@@ -496,6 +517,43 @@ static_assert(alignof(typename [: saved :]) == 16);
                 let replay = ok(&d, &args);
                 assert_eq!(note(&replay), "not used: source-location positions differ");
                 assert!(replay.stderr.contains("[-Wpch-snapshot-unused]"), "{}", replay.stderr);
+            }
+        }
+    }
+
+    /// WP-5674: the producer's record of the variable template definitions
+    /// to instantiate decides what a consumer defines. An older one missed
+    /// `M::m<int *>` here: a restored snapshot left it undefined.
+    #[test]
+    fn old_variable_template_definitions_replay() {
+        let d = scratch("old-variable-template-definitions");
+        std::fs::write(
+            d.join("h.h"),
+            "struct M { template<class T> static T m; template<class T> static T m<T *>; };\n\
+             struct D { int id; D() : id(7) {} };\n\
+             template<class T> T M::m<T *>;\n\
+             inline int in_header() { return M::m<D *>.id; }\n",
+        )
+        .unwrap();
+        std::fs::write(d.join("use.cpp"), "int use() { return in_header(); }\n").unwrap();
+        ok(&d, &["-std=c++20", "-x", "c++-header", "h.h", "-o", "h.pch"]);
+        let path = d.join("h.pch");
+        let pch = std::fs::read(&path).unwrap();
+        let old = [None, Some("0")]
+            .map(|policy| with_identity_component(&pch, "variable template definitions", policy));
+        for flags in [&[][..], &["-Xclang", "-fno-validate-pch"][..]] {
+            let base = ["-std=c++20", "-v", "-S", "-emit-llvm", "-include-pch", "h.pch", "use.cpp"];
+            let args = [&base[..], flags, &["-o", "-"]].concat();
+            std::fs::write(&path, &pch).unwrap();
+            let restored = ok(&d, &args);
+            assert_eq!(note(&restored), USED);
+            assert!(restored.stdout.contains("@_ZN1M1mIP1DEE = linkonce_odr"));
+            for old in &old {
+                std::fs::write(&path, old).unwrap();
+                let replay = ok(&d, &args);
+                assert_eq!(note(&replay), "not used: variable template definitions differ");
+                assert!(replay.stderr.contains("[-Wpch-snapshot-unused]"), "{}", replay.stderr);
+                assert_eq!(replay.stdout, restored.stdout);
             }
         }
     }
@@ -566,6 +624,84 @@ static_assert(alignof(typename [: saved :]) == 16);
             let replay = ok(&d, &args);
             assert_eq!(note(&replay), "not used: befriended member functions differ");
             assert!(replay.stderr.contains("[-Wpch-snapshot-unused]"), "{}", replay.stderr);
+        }
+    }
+
+    /// [basic.lookup.qual.general]/2-3, WP-5792. A snapshot of a kiln that
+    /// kept the definition's answer has the same layout: the value of a
+    /// constant whose member access has a qualifier, and a destructor call
+    /// without its qualifier. The header changes after the build so that the
+    /// snapshot holds the old answers and the replay gives the new ones.
+    #[test]
+    fn old_member_qualifier_lookup_replays() {
+        for compat in ["-fclang-compat=22", "-fclang-compat=19"] {
+            let d = scratch(&format!("old-member-qualifier-lookup-{}", &compat[15..]));
+            let header = "template <int I> struct Lg { static constexpr int f() { return I; } };\n\
+                 struct B1 { int *p; ~B1() { *p = 1; } };\n\
+                 struct B2 { int *p; ~B2() { *p = 2; } };\n\
+                 namespace N { using B = Lg<1>; using D = B1; }\n\
+                 struct HN { struct N { using B = Lg<2>; using D = B2; }; };\n\
+                 template <class T> constexpr int h() {\n\
+                 struct L : T, Lg<1>, Lg<2> {}; L l{}; return l.N::B::f(); }\n\
+                 constexpr int v = h<HN>();\n\
+                 template <class T> void destroy(T *t) { t->N::D::~D(); }\n";
+            std::fs::write(
+                d.join("t.cpp"),
+                "struct X : B1, B2, HN {};\nvoid use(X *x) { destroy(x); }\nint g = v;\n",
+            )
+            .unwrap();
+            let old_answers =
+                header.replace("using B = Lg<2>; using D = B2;", "using B = Lg<1>; using D = B1;");
+            assert_ne!(old_answers, header);
+            std::fs::write(d.join("h.h"), old_answers).unwrap();
+            let write = [
+                "-std=c++20",
+                compat,
+                "-fkiln-pch-snapshot",
+                "-x",
+                "c++-header",
+                "h.h",
+                "-o",
+                "h.pch",
+            ];
+            ok(&d, &write);
+            let pch = std::fs::read(d.join("h.pch")).unwrap();
+            // The same size and time: the snapshot's file check sees no change.
+            let time = std::fs::metadata(d.join("h.h")).unwrap().modified().unwrap();
+            std::fs::write(d.join("h.h"), header).unwrap();
+            let h = std::fs::File::options().write(true).open(d.join("h.h")).unwrap();
+            h.set_modified(time).unwrap();
+            let read = [
+                "-std=c++20",
+                compat,
+                "-include-pch",
+                "h.pch",
+                "-v",
+                "-Xclang",
+                "-fno-validate-pch",
+                "-S",
+                "-emit-llvm",
+                "t.cpp",
+                "-o",
+                "t.ll",
+            ];
+            let answers = || {
+                let ir = std::fs::read_to_string(d.join("t.ll")).unwrap();
+                [1, 2].map(|n| {
+                    (
+                        ir.contains(&format!("global i32 {n}")),
+                        ir.contains(&format!("call void @_ZN2B{n}D")),
+                    )
+                })
+            };
+            assert_eq!(note(&ok(&d, &read)), USED);
+            assert_eq!(answers(), [(true, true), (false, false)], "the snapshot's answers");
+            for old in [None, Some("0")] {
+                let old = with_identity_component(&pch, "member qualifier lookup", old);
+                std::fs::write(d.join("h.pch"), old).unwrap();
+                assert_eq!(note(&ok(&d, &read)), "not used: member qualifier lookup differs");
+                assert_eq!(answers(), [(false, false), (true, true)], "{compat}");
+            }
         }
     }
 
@@ -958,21 +1094,27 @@ static_assert(alignof(typename [: saved :]) == 16);
     /// WP-4696, WP-4712, WP-4986: an older satisfaction-key policy can carry
     /// misses that policy 13 accounts for (pure dependent values and bases,
     /// `BaseClause` substitution keys) even when the layout and schema match.
+    /// One of policy 14 can certify a key whose constraint has a trait that
+    /// completes a specialization (`sat:Fo<int>`): policy 15 counts that
+    /// (WP-5645).
     #[test]
     fn old_satisfaction_key_policy_replays() {
         let d = scratch("old-satisfaction-key-policy");
-        std::fs::write(
-            d.join("h.h"),
+        let header = concat!(
             include_str!("../../../tests/conformance/written_refs/subst-pure-dependent-values.cpp"),
-        )
-        .unwrap();
+            "template<class T> struct Y { T t; };\n\
+             template<class T> concept C = sizeof(T) > 0;\n\
+             template<class T> concept Fo = C<T> && !__is_empty(Y<T>);\n\
+             inline constexpr bool q = Fo<int>;\n"
+        );
+        std::fs::write(d.join("h.h"), header).unwrap();
         std::fs::write(d.join("t.cpp"), "").unwrap();
         let keys = "-fkiln-written-ref-keys";
         ok(&d, &["-std=c++20", keys, "-x", "c++-header", "h.h", "-o", "h.pch"]);
         let pch = std::fs::read(d.join("h.pch")).unwrap();
         let current =
-            with_identity_component(&pch, "written-reference satisfaction keys", Some("14"));
-        let old_versions = [None, Some("11"), Some("12"), Some("13")].map(|policy| {
+            with_identity_component(&pch, "written-reference satisfaction keys", Some("15"));
+        let old_versions = [None, Some("12"), Some("13"), Some("14")].map(|policy| {
             with_identity_component(&pch, "written-reference satisfaction keys", policy)
         });
         for flags in [
@@ -988,6 +1130,10 @@ static_assert(alignof(typename [: saved :]) == 16);
                 let replayed = ok(&d, &args);
                 assert_eq!(note(&replayed), "not used: written-reference satisfaction keys differ");
                 assert!(replayed.stderr.contains("[-Wpch-snapshot-unused]"), "{}", replayed.stderr);
+                let mut fo = replayed.stdout.lines().filter(|l| l.contains("key=sat:Fo@"));
+                let key = fo.find(|l| l.contains("<int> rows="));
+                let key = key.unwrap_or_else(|| panic!("{}", replayed.stdout));
+                assert!(key.contains(" unaccounted=1 ") && key.ends_with(" cert=0"), "{key}");
                 assert_eq!(restored.stdout, replayed.stdout);
             }
         }

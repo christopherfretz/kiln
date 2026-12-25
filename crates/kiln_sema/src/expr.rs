@@ -2111,6 +2111,21 @@ impl Sema<'_, '_> {
         ) {
             return None;
         }
+        if self.ast.exprs.elided_list_element(x).is_some() {
+            // `T{y}` that is `y` itself: clang asks its `InitListExpr`,
+            // which only knows the class (WP-6087).
+            let class = self.ast.types.as_record(self.ast.exprs.get(x).ty())?;
+            let attr = *self.ast.attrs.get(self.find_attr(class, AttrKind::NODISCARD)?);
+            let text = ExprId::from_raw(attr.a).and_then(|m| self.string_msg(m));
+            let name = format!("'{}'", self.nodiscard_shown(&attr));
+            return Some(if self.clang_compat >= 22 {
+                self.unused_type_warning("0", class, name, text, loc)
+            } else if let Some(text) = text {
+                (DiagId::sema_unused_result_msg, loc, vec![name, text])
+            } else {
+                (DiagId::sema_unused_result, loc, vec![name])
+            });
+        }
         let inner = self.ignore_imp_casts(self.ast.exprs.operand(x));
         match self.ast.exprs.get(inner).kind() {
             ExprKind::CallExpr | ExprKind::CXXOperatorCallExpr | ExprKind::CXXMemberCallExpr => {
@@ -3408,6 +3423,9 @@ impl Sema<'_, '_> {
             {
                 let kind = self.odr_name_kind();
                 self.note_odr_pattern(d, at, kind);
+            }
+            if self.unevaluated == 0 && self.deferring_template_id_use.is_none() {
+                self.note_use_in_template_head(d, at);
             }
             self.exc_spec_needed(d, at);
             if let Some(ule) = self.deferring_template_id_use {
@@ -8895,6 +8913,14 @@ impl Sema<'_, '_> {
         if kind == TraitKind::SizeOf {
             self.warn_sizeof_array_decay(e);
             self.capture_vla_operand(e, ty);
+            // An operand of variably modified type is evaluated (a GNU
+            // extension; clang's `TransformToPotentiallyEvaluated`).
+            let flags = self.ast.types.qflags(ty);
+            if self.unevaluated == 0
+                && flags.contains(kiln_ast::types::TypeFlags::VARIABLY_MODIFIED)
+            {
+                self.mark_operand_evaluated(e);
+            }
         }
         let st = self.size_type();
         self.builder().trait_of_expr(kind, e, st, loc)
@@ -9199,7 +9225,13 @@ impl Sema<'_, '_> {
         if !self.misaligned.is_empty() && style != CastStyle::Dynamic {
             self.discard_misaligned_member_address(ty, e);
         }
-        let r = self.build_explicit_cast(style, ty, e, loc, rparen);
+        let r = if matches!(style, CastStyle::CStyle | CastStyle::Functional)
+            && self.expr_is_value_dependent(e)
+        {
+            self.checking_dependent_cast(|s| s.build_explicit_cast(style, ty, e, loc, rparen))
+        } else {
+            self.build_explicit_cast(style, ty, e, loc, rparen)
+        };
         if !self.is_err_expr(r) && !self.expr_is_type_dependent(r) {
             self.commit_template_id_use(e);
         }

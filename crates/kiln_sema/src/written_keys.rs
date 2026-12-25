@@ -48,6 +48,7 @@ use crate::performer::{Performer, SiteKind};
 use crate::templ::concepts::AtomKey;
 use crate::templ::stack::FrameKind;
 
+mod guide;
 mod late;
 mod skips;
 pub(crate) use late::{LateBits, LateEdge, LateNode, push_edge as push_late_edge};
@@ -2688,6 +2689,34 @@ impl Sema<'_, '_> {
         } else {
             let first = self.ast.first(written);
             refs.has_subst_region_for(first, kind).then_some(first)
+        }
+    }
+
+    /// Gives `to`, a declaration no one wrote, the constraint region of the
+    /// declarations `from` whose associated constraints it has (its
+    /// `Constraint` spans only). Without the region of one of them it gets
+    /// none: its keys would claim a complete account over the others.
+    pub(crate) fn repeat_constraint_region(&mut self, to: DeclId, from: &[DeclId]) {
+        if !self.ast.written_refs.subst_keys_on() {
+            return;
+        }
+        let mut spans = Vec::new();
+        for &d in from {
+            let constrained = if self.ast.template_info(d).is_some() {
+                !self.associated_constraints(d).is_empty()
+            } else {
+                self.ast.templates.trailing_requires.get(d).is_some()
+            };
+            if !constrained {
+                continue;
+            }
+            let region = self.written_key_pattern_region(d, SubstKind::Satisfaction);
+            let Some(region) = region else { return };
+            let written = self.ast.written_refs.subst_region_spans(region);
+            spans.extend(written.iter().filter(|s| s.part.belongs_to(SubstKind::Satisfaction)));
+        }
+        if !spans.is_empty() {
+            self.ast.written_refs.set_subst_region(to, &spans);
         }
     }
 
@@ -19682,6 +19711,35 @@ impl Sema<'_, '_> {
         self.commit_recorded_key(s, SubstOutcome::Failed, &account, Some(failure))
     }
 
+    /// The declaration a committed key records as its region's: the one it
+    /// was opened with, if that is another than its template. A
+    /// `Satisfaction` key without an account names the pattern whose
+    /// constraints were checked (`ConceptState::member_constraints`): for a
+    /// closure's call operator rebuilt in a template nothing else leads from
+    /// the key to the clause, whose names would read as covered (§18.19).
+    /// The conversion function template of a generic lambda outside a
+    /// template has no such pattern: it names the call operator's template,
+    /// whose clause it shares.
+    fn committed_region_decl(&self, s: &KeyScope, account: &KeyAccount) -> Option<DeclId> {
+        // `member_constraints` is about the check of constraints: a key of
+        // another kind answers for a region of its own.
+        if s.kind == SubstKind::Satisfaction && account.unaccounted == SUBST_NO_ACCOUNT {
+            let pattern = match self.inst.concepts.member_constraints.get(&s.template) {
+                Some(&(pattern, _)) => Some(pattern),
+                None => self.lambda_conversion_call_template(s.template),
+            };
+            // An entry can name its own template, as `associated_constraints`
+            // allows for: that is the default, not another declaration.
+            if let Some(pattern) = pattern
+                && pattern != s.template
+                && self.written_key_pattern_region(pattern, s.kind).is_some()
+            {
+                return Some(pattern);
+            }
+        }
+        (s.region_decl != s.template).then_some(s.region_decl)
+    }
+
     fn commit_recorded_key(
         &mut self,
         s: &KeyScope,
@@ -19712,7 +19770,7 @@ impl Sema<'_, '_> {
                 unaccounted,
                 foreign: account.foreign,
                 misses: s.misses,
-                region_decl: (s.region_decl != s.template).then_some(s.region_decl),
+                region_decl: self.committed_region_decl(s, account),
                 delegations: &s.delegations,
                 delegation_roles: &s.delegation_roles,
                 not_reached: &account.not_reached,
@@ -19956,6 +20014,33 @@ impl Sema<'_, '_> {
             self.add_constexpr_lookup_misses(s);
         }
         self.add_default_arg_delegation_miss(s);
+        self.add_token_less_miss(s);
+    }
+
+    /// A constraint can select a function or a partial specialization where
+    /// nothing is written (a range-based `for`, a conversion to `bool`, an
+    /// initialisation): no region entry stands for the selection, and one
+    /// that fails leaves no record. One miss, so that neither the key nor
+    /// its caller is certified (spec/ast.md §18.14.11). The key of an
+    /// implicit deduction guide always has one (WP-5685).
+    fn add_token_less_miss(&self, s: &mut KeyScope) {
+        if s.kind != SubstKind::Satisfaction {
+            return;
+        }
+        let d =
+            SubstDelegation { kind: s.kind, template: s.template, args: s.args, extra: s.extra };
+        if WrittenRefs::checks_implicit_guide(&self.ast, d) {
+            // A miss of its own, whatever else the key counts: a charge for
+            // a delegation is taken back when its target gets a key.
+            s.misses = s.misses.max(1);
+            return;
+        }
+        if s.dependent_args || s.has_miss() {
+            return;
+        }
+        if self.ast.written_refs.selects_without_token(&self.ast, d) {
+            s.misses = 1;
+        }
     }
 
     /// A specialization formed with a default template argument has that
@@ -25609,6 +25694,44 @@ pub(crate) mod tests {
         s.ast.builder().template_decl(DeclKind::FunctionTemplate, pattern, plist, None)
     }
 
+    /// WP-5685: an implicit declaration repeats the `Constraint` spans of
+    /// every declaration its constraints come from, or it has no region. A
+    /// part of them would read as a complete account.
+    #[test]
+    fn a_repeated_constraint_region_is_whole_or_absent() {
+        use kiln_ast::QualType;
+        use kiln_ast::written_refs::{RegionPart, RegionSpan, SubstKind};
+
+        with_sema(|s| {
+            let [guide, class, ctor] = std::array::from_fn(|_| dummy_fn_template(s, 1));
+            let w = [entry(s), entry(s)].map(|w| w.index() as u32);
+            let span = |lo, part| RegionSpan { lo, hi: lo + 1, part, index: 0 };
+            let of_class = span(w[0], RegionPart::Constraint);
+            let of_ctor = span(w[1], RegionPart::Constraint);
+            s.ast.written_refs.set_subst_region(class, &[of_class]);
+            // An unconstrained source needs no region.
+            for d in [class, ctor] {
+                s.repeat_constraint_region(guide, &[d]);
+                assert!(!s.ast.written_refs.has_subst_region(guide));
+            }
+            for d in [class, ctor] {
+                let f = s.templated_function(d).unwrap();
+                let yes = s.ast.builder().bool_literal(QualType::BOOL, true, Loc::INVALID);
+                assert!(s.ast.templates.trailing_requires.insert(f, yes).is_ok());
+            }
+            // The region of the constructor is missing.
+            s.repeat_constraint_region(guide, &[class, ctor]);
+            assert!(!s.ast.written_refs.has_subst_region(guide));
+            // Its other spans are not repeated.
+            s.ast
+                .written_refs
+                .set_subst_region(ctor, &[span(w[0], RegionPart::ParamType), of_ctor]);
+            s.repeat_constraint_region(guide, &[class, ctor]);
+            assert_eq!(s.ast.written_refs.subst_region_spans(guide), [of_class, of_ctor]);
+            assert!(s.ast.written_refs.has_subst_region_for(guide, SubstKind::Satisfaction));
+        });
+    }
+
     /// PR1 carry-forward: `Deduction` key index overflow (`> u16::MAX` or
     /// `>= param_count`) withholds the key and counts `not_completed`.
     #[test]
@@ -27282,6 +27405,180 @@ pub(crate) mod tests {
             assert_eq!(diags.len(), 1, "{diags:?}");
             assert!(diags[0].message.contains("spurious SpecMiss"), "{diags:?}");
             assert_eq!(diags[0].span.lo, lo(4));
+        });
+    }
+
+    /// WP-6088: a `Deduction` key may have a row on a resolved name of a
+    /// member's qualifier or destructor name in its region, unless the row says
+    /// what the definition found, and on no other resolved name there, nor on
+    /// any name outside it. The same for its failure point.
+    #[test]
+    fn verifier_accepts_rows_on_relooked_member_qualifiers_only() {
+        use kiln_ast::QualType;
+        use kiln_ast::types::TemplateArg;
+        use kiln_ast::written_refs::{
+            DeductionExtra, DeductionStep, FailReason, REF_MEMBER, REF_UNRESOLVED, RegionPart,
+            RegionSpan, SubstAccountCommit, SubstFail, SubstOutcome,
+        };
+
+        with_diagnostics(|s, sink| {
+            // `t.A::m`, a parameter of type `P`, `Q` after the region,
+            // `t.N::B::~B()`, and `t.C::x` after the region.
+            let text = "A m P Q N B ~B C x".to_owned();
+            let f = s.diags.sm().add_virtual("q.cpp", text).unwrap();
+            let lo = |off| s.diags.sm().loc(f, off);
+            let tu = s.ast.tu;
+            let mut add = |off, role, qualifier, flags| {
+                s.ast
+                    .written_refs
+                    .push(WrittenRef {
+                        range: Span::new(lo(off), lo(off + 1)),
+                        entity: (flags & REF_DEPENDENT == 0).then_some(tu),
+                        found: None,
+                        enclosing: None,
+                        qualifier,
+                        role,
+                        flags,
+                        extra_flags: 0,
+                        how: RefLookup::None,
+                    })
+                    .expect("on")
+            };
+            let none = RefQualifier::NONE;
+            let a = add(0, RefRole::Nns, none, 0);
+            let m = add(2, RefRole::Member, RefQualifier::entry(a), REF_DEPENDENT | REF_MEMBER);
+            let p = add(4, RefRole::Type, none, 0);
+            let q = add(6, RefRole::Type, none, 0);
+            let n = add(8, RefRole::Nns, none, 0);
+            let b = add(10, RefRole::Type, RefQualifier::entry(n), 0);
+            let d = add(13, RefRole::Type, RefQualifier::entry(n), 0);
+            let c = add(15, RefRole::Nns, none, 0);
+            let x = add(17, RefRole::Member, RefQualifier::entry(c), REF_DEPENDENT | REF_MEMBER);
+            s.ast.written_refs.set_tilde(d, lo(12));
+            let span = |x: WrittenRefId, y: WrittenRefId, part| RegionSpan {
+                lo: x.index() as u32,
+                hi: y.index() as u32 + 1,
+                part,
+                index: 0,
+            };
+            s.ast.written_refs.set_subst_region(
+                tu,
+                &[span(a, p, RegionPart::ParamType), span(n, d, RegionPart::ReturnType)],
+            );
+            let rows = [a, m, p, q, n, b, d, c, x].map(|entry| SubstRef {
+                entry,
+                entity: None,
+                found: None,
+                adl: None,
+                routes: None,
+                udir: None,
+                naming_class: None,
+                flags: REF_UNRESOLVED,
+                how: RefLookup::None,
+            });
+            // `A` found where the definition found it is no answer of a lookup in
+            // the object's class.
+            let own = SubstRef { entity: Some(tu), flags: 0, ..rows[0] };
+            let rows = [&rows[..], &[own]].concat();
+            s.set_verify_written_substitutions(true);
+            // The first key failed at the destructor name, the second one at the
+            // parameter's type.
+            for (arg, rows, failed_at) in [(QualType::INT, &rows[..], d), (QualType::ERROR, &[], p)]
+            {
+                let args = s.ast.types.arg_list(&[TemplateArg::ty(arg)]);
+                let account = SubstAccountCommit {
+                    unaccounted: 0,
+                    failure: Some(SubstFail {
+                        entry: Some(failed_at),
+                        child: SubstFail::NO_CHILD,
+                        reason: FailReason::MISMATCH,
+                    }),
+                    ..SubstAccountCommit::default()
+                };
+                let _ = s.ast.written_refs.commit_subst_with_account(
+                    SubstKind::Deduction,
+                    SubstOutcome::Failed,
+                    tu,
+                    args,
+                    DeductionExtra::new(DeductionStep::Signature, 0, 0).encode(),
+                    rows,
+                    &[],
+                    account,
+                );
+            }
+            s.report_written_ref_faults();
+            let outside: Vec<String> = sink
+                .take()
+                .into_iter()
+                .map(|d| d.message)
+                .filter(|m| m.contains("outside its recorded region"))
+                .collect();
+            assert_eq!(outside.len(), 6, "{outside:?}");
+            for (w, m) in [p, q, c, x, a].into_iter().zip(&outside) {
+                assert!(m.contains(&format!("row entry {} is", w.index())), "{outside:?}");
+            }
+            let failure = format!("failure entry {} is", p.index());
+            assert!(outside[5].contains(&failure), "{outside:?}");
+        });
+    }
+
+    /// WP-6088: a snapshot's memo of an alias may have a row on a name that the
+    /// definition resolved only on a name of a member access, and not one that
+    /// the row says was found where the definition found it.
+    #[test]
+    fn restored_memos_check_rows_on_resolved_names() {
+        use crate::written_memos::WrittenMemoFact;
+        use kiln_ast::written_refs::{REF_MEMBER, SpecRef};
+
+        with_diagnostics(|s, _| {
+            let f = s.diags.sm().add_virtual("q.cpp", "A m P".to_owned()).unwrap();
+            let lo = |off| s.diags.sm().loc(f, off);
+            let tu = s.ast.tu;
+            let mut add = |off, qualifier, flags| {
+                s.ast
+                    .written_refs
+                    .push(WrittenRef {
+                        range: Span::new(lo(off), lo(off + 1)),
+                        entity: (flags & REF_DEPENDENT == 0).then_some(tu),
+                        found: None,
+                        enclosing: None,
+                        qualifier,
+                        role: RefRole::Type,
+                        flags,
+                        extra_flags: 0,
+                        how: RefLookup::None,
+                    })
+                    .expect("on")
+            };
+            let a = add(0, RefQualifier::NONE, 0);
+            let m = add(2, RefQualifier::entry(a), REF_DEPENDENT | REF_MEMBER);
+            let p = add(4, RefQualifier::NONE, 0);
+            let row = |entry, how| SpecRef {
+                entry,
+                spec: tu,
+                entity: Some(tu),
+                found: None,
+                adl: None,
+                routes: None,
+                udir: None,
+                naming_class: None,
+                flags: 0,
+                how,
+                unkeyed: 0,
+            };
+            let args = s.ast.types.arg_list(&[]);
+            let cases = [
+                (m, RefLookup::Qualified, true),
+                (a, RefLookup::Member, true),
+                (a, RefLookup::Qualified, false),
+                (p, RefLookup::Member, false),
+            ];
+            for (entry, how, ok) in cases {
+                let fact = WrittenMemoFact::row(row(entry, how));
+                s.written_memos.rhs.clear();
+                s.written_memos.rhs.insert((tu, args), std::sync::Arc::from([fact]));
+                assert_eq!(s.written_memos.restore(&s.ast).is_ok(), ok, "{entry:?} {how:?}");
+            }
         });
     }
 

@@ -907,7 +907,9 @@ fn substituted_for_a_static_assert() {
                 assert_eq!(certs("base-clause:P@"), ["0"], "{tag}: {keys:?}");
                 let first: &[&str] = if ok { &["1"] } else { &[] };
                 assert_eq!(certs("sat:First@"), first, "{tag}: {keys:?}");
-                assert_eq!(certs("sat:Later@"), ["1"], "{tag}: {keys:?}");
+                // The class with the failed assertion was completed for it.
+                let later = if ok { "1" } else { "0" };
+                assert_eq!(certs("sat:Later@"), [later], "{tag}: {keys:?}");
                 let over: &[&str] = if ok || before { &["1"] } else { &[] };
                 assert_eq!(certs("alias:Over@"), over, "{tag}: {keys:?}");
                 // The key that completed the class says what it leaves out.

@@ -63,6 +63,16 @@ use crate::scope::{Ns, Scope, ScopeKind};
 /// arguments after the constrained type.
 pub type TypeConstraint = (DeclId, Vec<TemplateArg>);
 
+/// Whether `spans` holds one span of written references for each of
+/// `constraints` constraints. Two that name something have distinct spans;
+/// clauses that name nothing (`requires true`) can share an empty one.
+fn has_constraint_spans(constraints: usize, spans: impl Iterator<Item = (u32, u32)>) -> bool {
+    let mut spans: Vec<(u32, u32)> = spans.collect();
+    spans.sort_unstable();
+    spans.dedup_by(|a, b| a == b && a.0 < a.1);
+    spans.len() >= constraints
+}
+
 /// A template parameter list being parsed or waiting for its
 /// declaration (one per `ScopeKind::TemplateParams` scope, plus invented
 /// heads of abbreviated function templates).
@@ -828,6 +838,7 @@ pub type DefaultArgUses = (Option<DeclId>, Vec<(DeclId, Loc)>);
 
 /// The instantiation engine's state (spec/sema-templates.md §11.2).
 #[derive(Debug, Default, kiln_snap::Snap)]
+#[allow(clippy::struct_excessive_bools, reason = "independent flags")]
 pub struct InstState {
     /// The active instantiations, innermost last (§10.1).
     pub(crate) stack: stack::InstantiationStack,
@@ -893,14 +904,24 @@ pub struct InstState {
     /// A default argument's deferred instantiations, keyed by the stored
     /// default argument: queued where a call uses it.
     pub(crate) deferred_default_uses: kiln_source::fx::FxHashMap<ExprId, Vec<(DeclId, Loc)>>,
+    /// While a cast that is dependent in clang is checked
+    /// (`Sema::checking_dependent_cast`): it uses nothing yet.
+    /// Not in a snapshot: transient, `false` at a snapshot point.
+    #[snap(skip)]
+    pub(crate) dependent_cast: bool,
     /// The function template specializations a template function
-    /// definition names as non-type template arguments (`A<f>`), keyed
-    /// by the definition's first declaration: odr-used ([basic.def.odr]/7;
-    /// a template argument is potentially evaluated), so each
-    /// instantiation of the definition marks them referenced, which
-    /// instantiates them (the argument is not substituted again;
+    /// definition names as non-type template arguments (`A<f>`), and the
+    /// variables a function's or class's one does (`A<&v<int>>`,
+    /// WP-5674), keyed by the definition's first declaration: odr-used
+    /// ([basic.def.odr]/7; a template argument is potentially evaluated),
+    /// so each instantiation of the definition marks them referenced,
+    /// which instantiates them (the argument is not substituted again;
     /// WP-1533).
     pub(crate) template_arg_uses: kiln_source::fx::FxHashMap<DeclId, Vec<(DeclId, Loc)>>,
+    /// The ones the innermost body being instantiated has yet to make.
+    /// Not in a snapshot: transient, `None` at a snapshot point.
+    #[snap(skip)]
+    pub(crate) arg_uses_left: Option<pending::TemplateArgUses>,
     /// Inline static data members of specializations whose initializer
     /// is not instantiated yet ([temp.inst]/4: on first reference).
     pub(crate) deferred_inits: kiln_source::fx::FxHashSet<DeclId>,
@@ -3081,6 +3102,58 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Records the written type-constraint `refs` of the invented template
+    /// parameter just added to the innermost head (`C auto`, [dcl.fct]/22):
+    /// the same `Constraint` span a written `template<C T>` head records
+    /// (keys on only; WP-5645).
+    pub fn note_invented_constraint_span(&mut self, refs: Option<(u32, u32)>) {
+        let Some((lo, hi)) = refs else { return };
+        if !self.ast.written_refs.subst_keys_on() || !self.inst.stack.is_empty() {
+            return;
+        }
+        if let Some(h) = self.templ.heads.last_mut().filter(|h| !h.taken) {
+            h.region_spans.push(kiln_ast::written_refs::RegionSpan {
+                lo,
+                hi,
+                part: kiln_ast::written_refs::RegionPart::Constraint,
+                index: 0,
+            });
+        }
+    }
+
+    /// Whether every constraint of the function template with parameter
+    /// list `pl` has its `Constraint` span: `head` holds one per
+    /// constrained parameter and one for the head's requires-clause, and
+    /// the declarator the trailing clause's. A region with a constraint
+    /// left out would let a key claim a complete account over the others
+    /// (WP-4742, WP-5645).
+    fn constraint_spans_complete(
+        &self,
+        pl: &kiln_ast::templates::TemplateParamList,
+        head: &[kiln_ast::written_refs::RegionSpan],
+        d: &crate::Declarator,
+    ) -> bool {
+        use kiln_ast::written_refs::RegionPart;
+
+        if d.trailing_requires.is_some() && d.trailing_requires_refs.is_none() {
+            return false;
+        }
+        let constrained = self
+            .ast
+            .lists
+            .iter::<DeclId>(pl.params)
+            .filter(|&p| self.ast.template_parm(p).is_some_and(|i| i.constraint.is_some()))
+            .count();
+        // The trailing clause of a function that is no lambda's is on the
+        // head too.
+        let trailing = usize::from(!d.lambda && d.trailing_requires.is_some());
+        let constraints = constrained + usize::from(pl.requires.is_some()) + trailing;
+        has_constraint_spans(
+            constraints,
+            head.iter().filter(|s| s.part == RegionPart::Constraint).map(|s| (s.lo, s.hi)),
+        )
+    }
+
     /// Attach the head's spans to the class or variable template declaration
     /// that wrote this list. Other template kinds record their head spans
     /// when they are formed.
@@ -3130,23 +3203,13 @@ impl Sema<'_, '_> {
         let Some(info) = self.ast.template_info(tmpl) else { return };
         let list = info.params;
         let pl = *self.ast.templates.param_list(list);
-        // Any abbreviated/invented template parameter (`auto` / `C auto`,
-        // [dcl.fct]/22) is created without recording a `Constraint` span for
-        // its type-constraint. Withhold `Constraint` spans whenever the head
-        // is invented or contains any invented parameter so `Satisfaction`
-        // keys fail closed (`unaccounted=?`) rather than claiming a complete
-        // account over an incomplete constraint set.
-        let has_invented_param = self
-            .ast
-            .lists
-            .iter::<DeclId>(pl.params)
-            .any(|p| self.ast.decls.get(p).flags().contains(DeclFlags::IMPLICIT));
         let mut spans: Vec<RegionSpan> = Vec::new();
-        let mut allow_constraint = !d.lambda && !has_invented_param;
+        let mut allow_constraint = false;
         if let Some(head) = self.templ.heads.iter().rev().find(|h| h.list == Some(list)) {
-            if head.invented {
-                allow_constraint = false;
-            }
+            // Without the span of one of its constraints the declaration
+            // gets none, so its `Satisfaction` keys fail closed
+            // (`unaccounted=?`).
+            allow_constraint = self.constraint_spans_complete(&pl, &head.region_spans, d);
             for &s in &head.region_spans {
                 if s.part == RegionPart::Constraint && !allow_constraint {
                     continue;
@@ -3162,6 +3225,10 @@ impl Sema<'_, '_> {
                 }
                 spans.push(s);
             }
+        }
+        // `Constraint` marks a region even when the clause names nothing.
+        if allow_constraint && let Some((lo, hi)) = d.trailing_requires_refs {
+            spans.push(RegionSpan { lo, hi, part: RegionPart::Constraint, index: 0 });
         }
         let mut push = |lo: u32, hi: u32, part: RegionPart, index: u16| {
             if lo < hi {
@@ -3787,6 +3854,7 @@ impl InstState {
             ("selecting", !self.selecting.is_empty()),
             ("drain_capture", self.drain_capture.is_some()),
             ("default_arg_uses", self.default_arg_uses.is_some()),
+            ("dependent_cast", self.dependent_cast),
             ("at_end_of_tu", self.at_end_of_tu && !end_of_unit_verifier),
             ("deferring_init", self.deferring_init),
             ("suppress_next_error", self.suppress_next_error.get()),
@@ -4007,5 +4075,26 @@ impl TemplState {
             ("entering_context", self.entering_context),
         ];
         open.iter().find(|o| o.1).map(|o| o.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::has_constraint_spans;
+
+    /// A constraint without its span withholds the region of the others
+    /// (spec/ast.md §18.14.11).
+    #[test]
+    fn every_constraint_needs_its_own_span() {
+        let holds = |n, spans: &[(u32, u32)]| has_constraint_spans(n, spans.iter().copied());
+        assert!(holds(0, &[]));
+        assert!(holds(2, &[(3, 5), (0, 2)]));
+        assert!(!holds(1, &[]));
+        assert!(!holds(2, &[(0, 2)]));
+        // One span recorded twice stands for one constraint.
+        assert!(!holds(2, &[(0, 2), (0, 2)]));
+        // `requires true` in the head and after the declarator.
+        assert!(holds(2, &[(4, 4), (4, 4)]));
+        assert!(!holds(3, &[(4, 4), (4, 4)]));
     }
 }

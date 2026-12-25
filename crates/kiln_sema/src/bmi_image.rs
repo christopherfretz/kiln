@@ -327,7 +327,23 @@ use locs::{FileRec, LocTable, SlocRec};
 /// missing place of a key is a defect. An older image can hold such a key for
 /// valid code, which the self-check of a dump rejects: its source capsule is
 /// replayed instead.
-pub const IMAGE_VERSION: u32 = 264;
+/// Version 273 requires the constraint region of a lambda's own
+/// requires-clause (WP-5645, WP-5685). In an older image the clause is part of
+/// the declaration around the lambda, whose names would read as covered while
+/// the lambda's satisfaction key is open (`spec/ast.md` §18.19).
+/// Version 276 (WP-6087) keeps the layout. `T{y}` with a prvalue `y` of the
+/// class is a marked cast over `y` (`ExprFlags::ELIDED_LIST`); an older image
+/// holds `y` alone, which matches and mangles as `y`.
+/// Version 277 (WP-5674) has the layout of version 276. Types, constants
+/// and bodies of an older image can hold the bound 1 for a static data
+/// member template declared as an array of unknown bound and used before
+/// its definition; the definition's bound is stored now.
+/// Version 283 (WP-5792) has the layout of version 277 and requires the
+/// written qualifier of a destructor name (`x.N::B::~B()`) and the lookup of
+/// a member access's qualifier in the object's class at the instantiation:
+/// stored patterns, bodies and values of an older image can name what the
+/// definition found.
+pub const IMAGE_VERSION: u32 = 283;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
@@ -5988,9 +6004,17 @@ impl Writer<'_, '_, '_> {
             .deferred_default_uses
             .iter()
             .filter_map(|(&e, uses)| {
-                (!uses.is_empty())
-                    .then(|| self.expr_word(e).ok().map(|ix| (ix, uses.clone())))
-                    .flatten()
+                // Without the parameter or field that marks uses a dependent
+                // cast left (`Sema::instantiating_default`): the importer's
+                // first use outside a template definition makes them.
+                let uses: Vec<_> = uses
+                    .iter()
+                    .filter(|&&(d, _)| {
+                        !matches!(self.s.kind_of(d), DeclKind::ParmVar | DeclKind::Field)
+                    })
+                    .copied()
+                    .collect();
+                (!uses.is_empty()).then(|| self.expr_word(e).ok().map(|ix| (ix, uses))).flatten()
             })
             .collect();
         entries.sort_unstable_by_key(|&(ix, _)| ix);

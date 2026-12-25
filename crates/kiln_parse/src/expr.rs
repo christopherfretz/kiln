@@ -2129,7 +2129,7 @@ impl Parser<'_, '_> {
         // component up in the object's class, then here).
         let mut link = RefQualifier::NONE;
         let qual = if self.at_member_qualifier(template_kw) {
-            self.s.begin_member_qualifier(e, arrow);
+            self.s.begin_member_qualifier(e, arrow, self.ident());
             let q = self.parse_nested_name_nns();
             self.s.end_member_qualifier();
             let Ok(q) = q else { return None };
@@ -2224,13 +2224,18 @@ impl Parser<'_, '_> {
                 self.push_wname_attempts(attempts);
                 return match res {
                     Ok(TemplateIdRef::Type(t)) => Some(self.collect_wname_attempts(|p| {
-                        p.s.act_on_member_destructor_type_q(e, Some(q), t, tl, nl, loc, arrow)
+                        let r =
+                            p.s.act_on_member_destructor_type_q(e, Some(q), t, tl, nl, loc, arrow);
+                        p.s.note_written_dtor_qualifier_node(r, link);
+                        r
                     })),
                     _ => None,
                 };
             }
             return Some(self.collect_wname_attempts(|p| {
-                p.s.act_on_member_destructor_q(e, Some(q), None, name, tl, nl, loc, arrow)
+                let r = p.s.act_on_member_destructor_q(e, Some(q), None, name, tl, nl, loc, arrow);
+                p.s.note_written_dtor_qualifier_node(r, link);
+                r
             }));
         }
         if self.at(Punct::Tilde) {
@@ -2431,7 +2436,7 @@ impl Parser<'_, '_> {
                 loc: start,
             })
         } else if self.pos() < first_at {
-            self.s.begin_member_qualifier(e, arrow);
+            self.s.begin_member_qualifier(e, arrow, self.ident());
             let q = self.parse_nested_name_upto(Some(first_at - 1));
             self.s.end_member_qualifier();
             let q = q.ok()?;
@@ -2446,9 +2451,8 @@ impl Parser<'_, '_> {
         } else {
             None
         };
-        let dep_member_obj = qual.is_none() && self.s.is_dependent_member_object(e, arrow);
         let (first, fl, first_ty, first_id) =
-            self.parse_pseudo_dtor_first(qual, cc, link, dep_member_obj)?;
+            self.parse_pseudo_dtor_first(qual, cc, link, (e, arrow))?;
         self.bump();
         let tl = self.bump().span.lo;
         if let Some(id) = first_id {
@@ -2511,7 +2515,7 @@ impl Parser<'_, '_> {
         qual: Option<kiln_sema::using::Qualifier>,
         cc: usize,
         link: RefQualifier,
-        dep_member_obj: bool,
+        object: (ExprId, bool),
     ) -> Option<(
         kiln_source::symbol::Symbol,
         Loc,
@@ -2550,7 +2554,7 @@ impl Parser<'_, '_> {
             None
         };
         let first_id = if self.s.records_written_refs() {
-            self.note_pseudo_dtor_first_type(qual, first, fl, first_ty, link, dep_member_obj)
+            self.note_pseudo_dtor_first_type(qual, first, fl, first_ty, link, object)
         } else {
             None
         };
@@ -2573,13 +2577,24 @@ impl Parser<'_, '_> {
         fl: Loc,
         first_ty: Option<QualType>,
         link: RefQualifier,
-        dep_member_obj: bool,
+        object: (ExprId, bool),
     ) -> Option<kiln_ast::written_refs::WrittenRefId> {
-        let ty = first_ty.or_else(|| self.s.pseudo_destructor_first_type(qual, first));
+        let dep_member_obj =
+            qual.is_none() && self.s.is_dependent_member_object(object.0, object.1);
+        let ty = first_ty.or_else(|| self.s.pseudo_destructor_first_type(qual, first, object));
         let span = self.token_span_at(fl);
-        let lookup = qual
-            .filter(|q| self.s.is_dependent_ctx(q.ctx))
-            .map_or(Some((first, qual.map(|q| q.ctx))), |_| None);
+        // Looked up at instantiation, in a dependent `S` or in the `S` of
+        // the object's class.
+        let late = qual.is_some_and(|q| {
+            self.s.is_dependent_ctx(q.ctx)
+                || ty.is_some_and(|t| {
+                    matches!(
+                        self.s.ast.types.view(t.ty()),
+                        kiln_ast::types::TypeView::DependentName { .. }
+                    )
+                })
+        });
+        let lookup = (!late).then(|| (first, qual.map(|q| q.ctx)));
         if let Some(id) =
             self.s.note_written_pseudo_dtor_first_type(span, ty, link, lookup, dep_member_obj)
         {

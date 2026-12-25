@@ -488,7 +488,17 @@ impl Substituter<'_, '_, '_> {
 
     /// Initializes `v` as pattern variable `d` is.
     pub(crate) fn var_init(&mut self, d: DeclId, v: DeclId) -> SubstResult<()> {
-        self.var_init_with_place(d, v, None)
+        // A static data member's own record of the uses in template
+        // arguments (`Sema::note_template_arg_vars`).
+        let recorded = !self.sema.inst.template_arg_uses.is_empty()
+            && self.sema.inst.template_arg_uses.contains_key(&self.sema.ast.first(d));
+        if !recorded {
+            return self.var_init_with_place(d, v, None);
+        }
+        let outer = self.sema.begin_template_arg_uses(d);
+        let r = self.var_init_with_place(d, v, None);
+        self.sema.end_template_arg_uses(outer);
+        r
     }
 
     #[allow(
