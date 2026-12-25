@@ -475,6 +475,76 @@ shows whether the oracle ran. `tests/conformance/meta.reflection.ci/`
 holds the `oracle: gcc` tests that need nothing past the reflection on
 `main` when CI first ran GCC (WP-502).
 
+### Missing toolchains
+
+A unit or integration test that needs a toolchain, header set or tool the
+host lacks ends early, and `cargo test` counts it as passed. So that this
+cannot go unseen (WP-6065):
+
+- **The test says so.** It prints `skipped: <test>: <reason>`, one line for
+  each reason, through `crates/kiln_driver/tests/toolchain/mod.rs`, which
+  the tests of `kiln_pp`, `kiln_parse`, `kiln_oven` and `kiln_driver`
+  include. The line is written to the standard error handle, which `cargo
+  test`'s capture does not cover, so it is in the log although the test
+  passes.
+- **Under the group's variable, set to exactly `1`, the test fails** and
+  names what it needs. `KILN_REQUIRE_GCC=1` covers GCC 16.1 and libstdc++'s
+  headers, `KILN_REQUIRE_LLVM=1` the LLVM tools and libc++.
+
+This holds for the tests that use the helper: those of GCC 16.1 and of
+clang's search list (named below), `using_decl.rs`,
+`real_libstdcxx_iterator_and_type_traits` (which fails under `CI` too),
+`libstdcxx_visibility_attributes_allow_using_namespace_std` (its libstdc++
+part), `stdlib_rows_from_the_macros` and `library_rows_agree_across_units` of
+`mason_meta.rs` (each for both libraries),
+`libcxx_enum_fact_keys_distinguish_representation_from_convertibility` and
+`libstdcxx_enum_completeness_and_comparison_keys_stay_certified`. The others
+are under "The LLVM tools" and "Other header-set tests" below.
+
+The compiler these tests take is the one `KILN_GCC` names, or `g++-16` on
+`PATH` when `KILN_GCC` is unset or blank, as for the GCC oracle. GCC 16.1's
+`<meta>` is the one below that compiler's installation prefix, else below
+`.toolchain/gcc-16.1.0-image/usr/local` in the checkout or a directory above
+it. The header decides, not the compiler's version: `KILN_GCC` may name an
+older GCC or a wrapper script. The tests are `round_trip_meta`,
+`continue_meta`, `reflection_prefix`, `snapshot_round_trip_meta`,
+`wp4790_real_meta_const_eval_row_is_unplaced` and
+`gcc16_meta_names_match_the_header`. The eight link tests of
+`reflection_mangling.rs` need the compiler itself: one whose
+`-dumpfullversion` is not 16.1.x, or that does not run, counts as missing,
+whatever its file name. A test that parses the host's libstdc++ takes
+clang's search list from `resource/include-paths/`; where that list has no
+libstdc++ directory (x86_64), the directories of the host's newest GCC with
+headers are added.
+
+**The LLVM tools.** Several hundred tests compare with a clang or LLVM tool
+and end early without it, many of them silently. They are not checked one by
+one: with `KILN_REQUIRE_LLVM=1`, `cargo xtask ci` with the `unit` step exits 2
+before running anything when a program or file of `UNIT_TOOLS` and
+`UNIT_FILES` (`xtask/src/oracle.rs`) is missing, and names all that are: the
+clang and LLVM 19 and 22 tools, `nm`, `c++`, `gcc-14`, `cpp-14`, `python3`,
+libc++ 19 with its `std` module and libstdc++ 14. A test that needs another
+tool adds it there. **This covers `cargo xtask ci` only: a direct `cargo
+test` on a machine without the tools still skips those tests.**
+
+**Other header-set tests.** Some tests that compile an installed libstdc++ or
+libc++ do not use the helper: without the headers they leave that part out,
+silently or with a message that the capture hides, under either variable too.
+They are in `decl_digest.rs`, `designator_lookup.rs`,
+`elaborated_lexical_lists.rs`, `mason_context.rs`, `mason_defs.rs`,
+`ns_requal/wp5580.rs`, `pp_record_carry.rs` and
+`src/requal/landing/decay/friends.rs` of `kiln_driver` and in
+`mason_def_hash.rs` of `kiln_codegen`; `libstdcxx_map_insert_hint_pair_ctor_ir`
+of `codegen.rs` ends early when the libstdc++ lacks the function it reads.
+Only the check of `UNIT_FILES` above holds them, that is `cargo xtask ci`
+with `KILN_REQUIRE_LLVM=1`.
+
+**Exceptions**, which GitHub CI skips, each with its line:
+`coverage_mapping_end_to_end` needs compiler-rt's profile runtime
+(`libclang-rt-19-dev`), and `differential_against_clang_scan_deps` needs
+`clang-scan-deps-19` or `-22` (`clang-tools-N`) and an unversioned
+`clang++`; the unit jobs install neither.
+
 ### GCC as the compiler under test
 
 `cargo xtask test --compiler $KILN_GCC <paths>` runs the corpus with GCC
@@ -655,8 +725,9 @@ Those counts may only fall. `cargo xtask ci` runs this sweep over all
 of `tests/conformance` (step 8 of "CI"): unsharded locally unless given
 `--shard`, in six shards on GitHub. The run fails (WP-4790, WP-4965):
 
-- in any run, on an `unplaced` key or an `unswept:*` reason the harness
-  does not know;
+- in any run, whatever its paths and its level, on an `unplaced` key, an
+  `unswept:*` reason the harness does not know, or an `unswept:type-head`
+  or `unswept:ambient` key (no keys-sweep section lists these two);
 - in a run of tests under `tests/conformance` (sharded, filtered or not):
   on a total above the host architecture's ceiling in
   `tests/written_refs_census/unswept-ratchet.txt` (the section
@@ -695,7 +766,7 @@ of `tests/conformance` (step 8 of "CI"): unsharded locally unless given
   `x86_64`, a sharded run checks each shard's totals against the
   `x86_64` suite ceilings only, so a rise inside one shard can still pass
   there. The hosted aarch64 shards catch it unless it is x86_64-only: a
-  test gated to x86_64 (24 tests carry `requires: target-x86_64`), or a
+  test gated to x86_64 (26 tests carry `requires: target-x86_64`), or a
   count that depends on the architecture. Those are covered only by the
   `x86_64` suite ceilings, which only an unsharded, unfiltered x86_64 run
   checks in full;
@@ -710,12 +781,12 @@ of `tests/conformance` (step 8 of "CI"): unsharded locally unless given
 
 **The ceilings are counts at level 22** (WP-6250). A run at another level
 (`KILN_ORACLE=19`) applies none of them, neither the suite's nor a test's,
-and does not ask that every listed test was swept. It prints
-`written-ref-keys-sweep ratchet: the ceilings are level 22 counts; not
-applied at level 19`, prints the census as usual, and still fails on what
-must be 0 at any level: `unplaced` keys, an `unswept:*` reason the harness
-does not know, cyclic or dead nested places, unattributed operand rows,
-and naming-audit misses. An unsharded, unfiltered run of the whole
+and does not ask that every listed test was swept. Whatever its paths, it
+prints `written-ref-keys-sweep ratchet: the ceilings are level 22 counts;
+not applied at level 19` and the census as usual, and still fails on what
+must be 0 at any level: the keys and reasons of the first item above,
+cyclic or dead nested places, unattributed operand rows, and naming-audit
+misses. An unsharded, unfiltered run of the whole
 directory that swept no test fails too. `--update` with the sweep at
 another level than 22 is an error (exit 2) before any test runs: it would
 write that level's counts over the ceilings.
@@ -1311,6 +1382,12 @@ before a release candidate, and after a change to header-heavy Sema paths.
 | Suite | Contents | Cost |
 |---|---|---|
 | `tests/header-guard/` | the libc++ header no-crash guard: one `expect: no-crash` test per libc++ header, in `libcxx/`, `libcxx/experimental/` and `libcxx-c/` (the pp corpus's directories, minus `sysroot/`), each with `-stdlib=libc++ -ferror-limit=0` and `mem<=2048` | 131 tests, about 75 s at `-j 2` (debug kiln, 2026-11): over the ~60 s budget for `ci` |
+| `tests/header-use/` | programs that use libstdc++'s public headers in the GNU dialect (`-std=gnu++23 -fPIC`): `expect: run` tests with the output of g++ 13 (WP-5911; its `README.md`) | 146 tests, about 340 s of CPU time, the oracle's compiles included (release kiln, measured under load, libstdc++ 14, 2026-12); a debug kiln compiles them about 13 times as slowly |
+
+`tests/header-use/` is written by hand. Run it with a release kiln
+(`--compiler <kiln++>`): compiling is nearly all of its time. A name on the
+command line runs with the suites, so for `tests/header-use/` alone use
+`cargo xtask test tests/header-use`.
 
 `cargo xtask gen-pp-corpus --no-crash` generates the guard. It uses the
 pp generator's header enumeration and exclusions and accepts `--std`,
@@ -2755,7 +2832,9 @@ then the corpus runs, all over the default paths (`tests/c`, `tests/conformance`
 `clang++-N` (N from `KILN_ORACLE`, default 22; "Oracle toolchain"), the
 default GCC oracle ("GCC oracle") and the
 default `--mem-limit` (8192 MiB). A bad `KILN_ORACLE` fails `ci` (exit 2)
-before step 0, and so does `KILN_REQUIRE_GCC=1` without a usable GCC. All run even
+before step 0, and so do `KILN_REQUIRE_GCC=1` without a usable GCC and, with
+the `unit` step, `KILN_REQUIRE_LLVM=1` without the unit tests' tools ("Missing
+toolchains"). All run even
 if the first fails, so one cannot hide the other:
 
 3. **clang self-check**: `cargo xtask test --compiler clang++-N` (printed
@@ -2833,7 +2912,8 @@ step) selects among `lints` (step 0 and fmt and clippy), `unit` (`cargo
 test --workspace`, or under `--oracle-only` the `ORACLE_TESTS` targets),
 `self-check` (run 3; step 2's build is not needed for it) and `kiln` (step
 2 and run 4); an unknown name is a usage error. The bad-`KILN_ORACLE` and
-`KILN_REQUIRE_GCC` checks run in every invocation. An unselected step
+`KILN_REQUIRE_GCC` checks run in every invocation, the `KILN_REQUIRE_LLVM`
+one with the `unit` step. An unselected step
 prints `xtask ci: <step>: skipped (--step)`, and an unselected corpus run
 reports `corpus (<run>): skipped (--step)`, which passes like a `--quick`
 skip; `ci_corpus_passes` judges the runs that ran. `--shard K/N` is passed
@@ -2895,7 +2975,8 @@ detection, plus GCC 16.1 in `/usr/local` as the GCC oracle), with
 `clang-19 llvm-19 lld-19 libc++-19-dev libc++abi-19-dev` installed,
 `KILN_REQUIRE_LLVM=1`, `KILN_GCC=/usr/local/bin/g++`,
 `KILN_REQUIRE_GCC=1`, `KILN_REQUIRE_DEBUGGERS=1` and
-`KILN_REQUIRE_SANITIZER_RUNTIME=1`, so no capability skip happens there
+`KILN_REQUIRE_SANITIZER_RUNTIME=1`, so no capability skip happens there but
+the two of "Missing toolchains"
 (docs/VALIDATION.md "GitHub Actions", WP-226, WP-502, WP-816, WP-1034):
 a test whose capability is missing is an ERROR, not a SKIP. The corpus
 jobs install compiler-rt for both clangs (`libclang-rt-19-dev
@@ -3477,7 +3558,9 @@ or infrastructure error. Parse errors name their line.
 - The level of the keys sweep (WP-6250), in tests.rs:
   `written_ref_keys_sweep_passes_its_level_to_every_command` (the command
   lines of a fake kiln at levels 19 and 22),
-  `keys_sweep_ceilings_apply_at_level_22_only` and
+  `keys_sweep_ceilings_apply_at_level_22_only`,
+  `keys_sweep_gates_apply_to_every_path_and_level`,
+  `keys_sweep_run_prints_its_level` (the census line of a whole run) and
   `keys_sweep_update_is_refused_at_another_level`.
 - `module:` / `min-oracle:` (WP-405): `module_and_min_oracle_directives`
   (directives.rs) and the `xtask/fixtures/basic` fixtures

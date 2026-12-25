@@ -499,8 +499,14 @@ fn meta_header_dir(
 
 /// Runs the selected tests, printing results and the summary to stdout.
 /// `Err` is an infrastructure problem (exit status 2).
-#[allow(clippy::too_many_lines, reason = "one linear setup / run / report sequence")]
 pub fn execute(opts: &Options) -> Result<Vec<TestResult>, String> {
+    // `print!` (not a raw stdout handle) so libtest captures it in unit tests.
+    execute_emitting(opts, &mut |text| print!("{text}"))
+}
+
+/// [`execute`], handing the text of the results and the summary to `emit`.
+#[allow(clippy::too_many_lines, reason = "one linear setup / run / report sequence")]
+fn execute_emitting(opts: &Options, emit: &mut dyn FnMut(&str)) -> Result<Vec<TestResult>, String> {
     let start = Instant::now();
     // First, so a bad `KILN_ORACLE` fails before anything is built or run.
     let toolchain = match opts.toolchain {
@@ -708,7 +714,6 @@ pub fn execute(opts: &Options) -> Result<Vec<TestResult>, String> {
     let results = run_all(&cfg, &cases, jobs);
     let _ = std::fs::remove_dir_all(&cfg.scratch);
 
-    // `print!` (not a raw stdout handle) so libtest captures it in unit tests.
     let mut text = String::new();
     for r in &results {
         text.push_str(&report::format_result(r, opts.verbose));
@@ -741,7 +746,7 @@ pub fn execute(opts: &Options) -> Result<Vec<TestResult>, String> {
             &mut text,
         );
     }
-    print!("{text}");
+    emit(&text);
     if !keys_sweep_ratchet_errs.is_empty() {
         return Err(format!(
             "written-ref-keys-sweep unswept ratchet failed:\n  {}",
@@ -860,7 +865,10 @@ const KEYS_SWEEP_CEILINGS_LEVEL: u32 = 22;
 /// The written-ref keys sweep's ratchet (spec/harness.md "Keys-sweep
 /// ratchet"): prints the census line into `text` and returns the
 /// failures. A run that swept nothing is not checked, unless it is the
-/// unsharded, unfiltered conformance run. `unplaced` must be 0 in any run;
+/// unsharded, unfiltered conformance run. Any run, whatever its paths and
+/// `level`, has the checks that need no ceiling
+/// ([`crate::written_refs::UnsweptRatchet::check_gates_only`]: `unplaced`
+/// must be 0, an unknown `unswept:*` reason fails, ...);
 /// a run under `tests/conformance` also checks the host architecture's
 /// suite ceilings in [`crate::written_refs::UNSWEPT_RATCHET_FILE`] (the
 /// whole suite only when unsharded and unfiltered, else as a partial run)
@@ -873,7 +881,8 @@ const KEYS_SWEEP_CEILINGS_LEVEL: u32 = 22;
 /// also prunes the tests that are gone and, without failures, rewrites
 /// that architecture's suite ceilings). Every ceiling is a count at
 /// [`KEYS_SWEEP_CEILINGS_LEVEL`]: a run at another `level` applies none
-/// (a line says so), only the checks that need no ceiling (WP-6250).
+/// (a line says so, for any path), only the checks that need no ceiling
+/// (WP-6250).
 #[allow(clippy::too_many_lines, reason = "one linear sequence of ratchet checks and updates")]
 fn keys_sweep_ratchet(
     root: &Path,
@@ -948,19 +957,6 @@ fn keys_sweep_ratchet(
     let has_failures = results.iter().any(|r| {
         matches!(r.status, runner::Status::Fail | runner::Status::Error | runner::Status::Killed)
     });
-    if !is_under_conf {
-        let unplaced = rep.place_incomplete_by_reason.get("unplaced").copied().unwrap_or(0);
-        if unplaced != 0 {
-            errs.push(format!(
-                "written-ref-keys-sweep: observed {unplaced} `unplaced` key(s) (must be 0)"
-            ));
-        }
-        // A nested key with a cyclic or dead `Subst` chain, or a
-        // template-keyed row with neither a maker nor a mark (WP-5087);
-        // under conformance the suite checks below report these.
-        errs.extend(crate::written_refs::unattributed_nested_errs("written-ref-keys-sweep", rep));
-        return errs;
-    }
     if level != KEYS_SWEEP_CEILINGS_LEVEL {
         let _ = writeln!(
             text,
@@ -972,8 +968,11 @@ fn keys_sweep_ratchet(
         if rep.files == 0 {
             errs.push(format!("written-ref-keys-sweep: no test was swept at level {level}"));
         }
-        let suite = keys_sweep_suite(std::env::consts::ARCH);
-        errs.extend(UnsweptRatchet::check_gates_only(&suite, rep));
+    }
+    // The ceilings are those of `tests/conformance` at one level; any other
+    // run has the checks that need none (WP-6250).
+    if !is_under_conf || level != KEYS_SWEEP_CEILINGS_LEVEL {
+        errs.extend(UnsweptRatchet::check_gates_only("written-ref-keys-sweep", rep));
         return errs;
     }
     // Only conformance tests have per-test ceilings.

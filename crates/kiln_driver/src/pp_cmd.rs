@@ -951,7 +951,11 @@ impl Job<'_> {
             ("reflection-mangling", format!("-fkiln-reflection-mangling={mangling}")),
             ("clang-compat", format!("-fclang-compat={}", p.clang_compat.major())),
         ];
-        fields.into_iter().map(|(k, v)| (k.to_owned(), v)).collect()
+        // Only a module file built with this testing option has the field.
+        let omitted = a
+            .omit_completion_places
+            .then(|| ("completion-places", "-fkiln-omit-completion-places-for-testing".to_owned()));
+        fields.into_iter().chain(omitted).map(|(k, v)| (k.to_owned(), v)).collect()
     }
 
     /// Where this job's module file goes (spec/modules.md §11.6):

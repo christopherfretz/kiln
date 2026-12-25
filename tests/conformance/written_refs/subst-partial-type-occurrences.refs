@@ -95,7 +95,10 @@ keys  key=partial:HS@21:27<S, void> place=written:nns@24:25
 keys  key=partial:HS@21:27<S, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:HS@21:27<S, void> root[0]=S
 keys  key=partial:HS@21:27<S, void> root[1]=void_t<typename S::X>
-keys  key=partial:PS@15:27<Missing, void, void> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:PS@15:27<Missing, void, void> rows=1 unaccounted=1 failed cert=0
+keys  key=partial:PS@15:27<Missing, void, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:PS@15:27<Missing, void, void> skipped-reason=unknown:1
+keys  key=partial:PS@15:27<Missing, void, void> skipped-at=15:75 reason=unknown
 keys  key=partial:PS@15:27<Missing, void, void> fail=sema_typename_nested_not_found at=15:52
 keys  key=partial:PS@15:27<Missing, void, void> not-reached=after-failure at=15:75
 keys  key=partial:PS@15:27<Missing, void, void> place=written:nns@18:56
@@ -128,7 +131,10 @@ keys  key=partial:TypeFirst@46:8<S, void, 4> place=unplaced reason=unrecorded-se
 keys  key=partial:TypeFirst@46:8<S, void, 4> root[0]=S
 keys  key=partial:TypeFirst@46:8<S, void, 4> root[1]=void_t<typename S::X>
 keys  key=partial:TypeFirst@46:8<S, void, 4> root[2]=sizeof(typename S::X)
-keys  key=partial:pv@34:35<Missing, void> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:pv@34:35<Missing, void> rows=1 unaccounted=1 failed cert=0
+keys  key=partial:pv@34:35<Missing, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:pv@34:35<Missing, void> skipped-reason=unknown:1
+keys  key=partial:pv@34:35<Missing, void> skipped-at=34:38 reason=unknown
 keys  key=partial:pv@34:35<Missing, void> fail=sema_typename_nested_not_found at=34:60
 keys  key=partial:pv@34:35<Missing, void> place=written:expr@35:25
 keys  key=partial:pv@34:35<Missing, void> root[0]=Missing
