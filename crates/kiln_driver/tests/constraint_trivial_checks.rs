@@ -594,7 +594,7 @@ const READ_AGAIN: [(&str, &str, &str, &str); 5] = [
     ("", "P", "!__is_constructible(T, int, int, int)", "BD"),
     (": Q<int>", "P", "!__is_empty(T)", ""),
     (": Q<int>", "P", "!__is_abstract(T)", ""),
-    ("", "Q<int>", "requires { ++*(T **)0; }", ""),
+    ("", "Q<P>", "requires { ++*(T **)0; }", ""),
 ];
 
 #[test]

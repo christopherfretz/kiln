@@ -22095,6 +22095,12 @@ no key when it names nothing.
   - a lambda has a parameter by value. `sizeof([](T) {})` for `Q<X>` fails when
     `Q<X>` is only declared.
 
+  Also open (WP-6758), on the safe side: a key that closes under the name of
+  another attempt ("A renamed key certifies nothing", §18.14.1) can count a
+  class that one of its rows names, because the row has the first attempt's
+  class then and the completed class keeps its own name; such a key is
+  `diverged` in any case.
+
   Counted although no specialization changes the answer, so that a right
   certificate is lost: a trait that reads functions, in an alias or a base
   clause (`Al` below, or `std::is_constructible`), asked about
