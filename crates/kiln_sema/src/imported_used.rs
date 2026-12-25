@@ -181,7 +181,7 @@ impl Sema<'_, '_> {
     /// [`Sema::walk_body_refs`]: expression `e`'s children in reading
     /// order (`children()`, clang's `AddStmt` order, reversed), then `e`
     /// itself when it names a declaration.
-    fn body_expr_kids(&self, e: ExprId, kids: &mut Vec<Walk>) {
+    pub(crate) fn body_expr_kids(&self, e: ExprId, kids: &mut Vec<Walk>) {
         let exprs = &self.ast.exprs;
         let kind = exprs.get(e).kind();
         match kind {
@@ -198,7 +198,7 @@ impl Sema<'_, '_> {
     /// [`Sema::walk_body_refs`]: statement `s`'s parts in reading order:
     /// the reverse of clang's `ASTStmtWriter` `AddStmt` order, which for
     /// `if`, `switch` and `do` is not the source order.
-    fn body_stmt_kids(&self, s: StmtId, kids: &mut Vec<Walk>) {
+    pub(crate) fn body_stmt_kids(&self, s: StmtId, kids: &mut Vec<Walk>) {
         let stmts = &self.ast.stmts;
         let lists = &self.ast.lists;
         let st = |s: Option<StmtId>, kids: &mut Vec<Walk>| kids.extend(s.map(Walk::S));
@@ -341,7 +341,7 @@ impl Sema<'_, '_> {
 }
 
 /// A node of [`Sema::walk_body_refs`]'s walk.
-enum Walk {
+pub(crate) enum Walk {
     S(StmtId),
     E(ExprId),
     /// A `DeclRefExpr` or `MemberExpr`, whose declaration is read after

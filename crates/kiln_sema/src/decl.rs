@@ -10658,6 +10658,7 @@ impl Sema<'_, '_> {
         } else {
             self.fix_const_int_init(v, e);
         }
+        self.ask_variable(v, e);
         self.warn_constant_evaluated_init(v, e);
         self.check_contract_init(v, e);
     }
@@ -12285,6 +12286,7 @@ impl Sema<'_, '_> {
             Some(_) => {}
         }
         self.check_constexpr_body_vars(f, body);
+        self.ask_finished_function(f, body);
         self.module_flush_exposures(f);
         self.module_resolve_escapes(f);
         if self.ast.modules.active && !self.in_template() && self.fn_spec(f).return_deduced() {

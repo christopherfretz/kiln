@@ -70,6 +70,7 @@ mod diag_subject;
 mod diagnose_if;
 mod discard_marks;
 mod empty_body;
+mod enum_align_use;
 mod enable_if;
 mod entity;
 mod error_attr;

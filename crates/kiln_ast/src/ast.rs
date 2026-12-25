@@ -2245,6 +2245,52 @@ impl Ast {
         self.redecls_of(d).any(|x| self.decls.get(x).has(DeclFlags::HAS_ATTRS))
     }
 
+    /// Whether the alignment of enumeration `d` was asked for before its
+    /// definition ([`crate::decl::EnumData::ALIGN_ASKED`] on any declaration).
+    #[must_use]
+    pub fn enum_alignment_asked(&self, d: DeclId) -> bool {
+        self.redecls_of(d).any(|x| {
+            self.decls
+                .enumeration(x)
+                .is_some_and(|e| e.flags & crate::decl::EnumData::ALIGN_ASKED != 0)
+        })
+    }
+
+    /// Records that the alignment of enumeration `d` is asked for; nothing
+    /// once it has a definition.
+    pub fn ask_enum_alignment(&mut self, d: DeclId) {
+        if self.definition(d).is_none() && !self.enum_alignment_asked(d) {
+            let first = self.first(d);
+            self.decls.mark_enum_align_asked(first);
+        }
+    }
+
+    /// The value the `alignof` `e` keeps from the place where it is written,
+    /// in bytes ([`ExprArena::fixed_alignof`]): its operand is an enumeration
+    /// that had no definition there and still has none, or one whose alignment
+    /// was asked for before its definition. `None`: the operand's alignment.
+    #[must_use]
+    pub fn kept_alignof(&self, e: ExprId) -> Option<u64> {
+        let v = self.exprs.fixed_alignof(e)?;
+        let mut t = match self.exprs.trait_type_arg(e) {
+            Some(t) => t,
+            None => self.exprs.get(ExprId::new(self.exprs.get(e).a())).ty(),
+        };
+        let d = loop {
+            t = match self.types.canonical_view(t) {
+                TypeView::ConstantArray(a) => a.elem,
+                TypeView::IncompleteArray(x)
+                | TypeView::VariableArray { elem: x, .. }
+                | TypeView::Atomic(x)
+                | TypeView::LValueRef(x)
+                | TypeView::RValueRef(x) => x,
+                TypeView::Enum(d) => break d,
+                _ => return Some(v),
+            }
+        };
+        (self.definition(d).is_none() || self.enum_alignment_asked(d)).then_some(v)
+    }
+
     /// The latest declaration in `d`'s redeclaration chain that is not an
     /// explicit-instantiation directive-only redeclaration (WP-4738, WP-4753).
     #[must_use]

@@ -904,6 +904,7 @@ impl Sema<'_, '_> {
             // once, before the checks below fold `e` (WP-1129).
             self.evaluate_immediates_early(e);
             self.check_implicit_conversions(e, cc);
+            self.ask_checked_alignments(e);
             // clang `CheckCompletedExpr`: not for a `constexpr`
             // variable's initializer (its evaluation reports it).
             let v = self.pending_var_init();

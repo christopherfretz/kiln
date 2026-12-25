@@ -273,6 +273,15 @@ impl SemaBridge for Bridge<'_, '_, '_> {
         &self.sema.ast
     }
 
+    fn kept_alignof(&mut self, e: ExprId) -> Option<u64> {
+        // Not a speculative fold's: only an evaluation the language requires
+        // counts (`enum_align_use.rs`).
+        if self.sema.inst.eval_loc.is_some() {
+            self.sema.ask_trait(e);
+        }
+        self.sema.ast.kept_alignof(e)
+    }
+
     fn sources(&self) -> Option<&kiln_source::SourceManager> {
         Some(self.sema.diags.sm())
     }
