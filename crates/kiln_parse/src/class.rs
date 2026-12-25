@@ -2206,6 +2206,7 @@ impl Parser<'_, '_> {
         let ds_depr_mark = self.s.delayed_deprecation_mark();
         let begin = self.ext_begin();
         let specs_pos = self.pos();
+        let specs_mark = self.s.selection_mark();
         let mut ds = self.parse_decl_specifiers(DeclaratorContext::Member);
         let ds_place = self.s.performer_from_type_head(ds.type_head);
         let specs_end = self.ext_specs_end(specs_pos);
@@ -2286,14 +2287,15 @@ impl Parser<'_, '_> {
             let mut decl_locus = self.prev_end();
             if !self.at(Punct::Colon) {
                 let saved = self.member_ds_range.replace(ds_range);
-                let lo = if d.typed { ds.loc } else { self.loc() };
+                // The specifiers' selections go with the first declarator.
+                let mark = if first { specs_mark } else { self.s.selection_mark() };
                 self.parse_declarator_in_group(&ds, &mut d);
                 if d.is_function_declarator()
                     && !d.friend
                     && !is_typedef
                     && tmpl_kind != Some(TemplateDeclKind::Template)
                 {
-                    self.s.hold_declarator_selections(lo);
+                    self.s.hold_declarator_selections(mark);
                 }
                 self.member_ds_range = saved;
                 decl_locus = self.prev_end();

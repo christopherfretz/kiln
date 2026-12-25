@@ -32,6 +32,11 @@ const SCRATCH: &str = "<scratch space>";
 /// Exclusive end of the macro-location space (`[2^31, 2^32)`).
 const MACRO_SPACE_END: u64 = 1 << 32;
 
+/// Macro locations left below which [`SourceManager::token_in`] answers
+/// no: an expansion that finds none keeps its spelling locations, which
+/// every expansion of the same macro then shares.
+const MACRO_SPACE_RESERVE: u64 = 1 << 24;
+
 /// The location space (2^31 positions each for buffers and for macro
 /// expansions) is exhausted. Fatal for the translation unit, like clang's
 /// "ran out of source locations".
@@ -3266,6 +3271,47 @@ impl SourceManager {
             loc = self.find_expansion(loc).map_or(Loc::INVALID, |e| e.expansion.lo);
         }
         loc
+    }
+
+    /// The order of tokens `a` and `b` of one translation unit, across
+    /// macro expansions and `#include`s, where raw locations do not follow
+    /// the tokens (a macro location is above every file location): what an
+    /// expansion produced stands at its invocation, a macro argument at its
+    /// parameter in the replacement list, and an included file at its
+    /// `#include` (clang `isBeforeInTranslationUnit`). An invocation comes
+    /// before what it produced, an invalid location before every other.
+    pub fn token_order(&self, a: Loc, b: Loc) -> std::cmp::Ordering {
+        if a == b || self.same_entry(a, b) {
+            return a.cmp(&b);
+        }
+        // From the main file inwards. At one place, the entries (the runs
+        // of a macro argument) are in creation order, so the raw values of
+        // the first difference compare.
+        let path = |mut l: Loc| {
+            let mut v = Vec::new();
+            while l.is_valid() {
+                v.push(l);
+                l = if l.is_macro() {
+                    self.find_expansion(l).map_or(Loc::INVALID, |e| e.expansion.lo)
+                } else {
+                    self.include_loc(l)
+                };
+            }
+            v.reverse();
+            v
+        };
+        path(a).cmp(&path(b))
+    }
+
+    /// Whether token `t` is one of the tokens `lo..=hi`, in the order of
+    /// [`token_order`](Self::token_order). Two tokens have the same place
+    /// only if their locations are equal, which happens when the space of
+    /// macro locations is used up: the answer is no from shortly before.
+    pub fn token_in(&self, t: Loc, lo: Loc, hi: Loc) -> bool {
+        lo.is_valid()
+            && lock(&self.alloc).next_macro <= MACRO_SPACE_END - MACRO_SPACE_RESERVE
+            && self.token_order(lo, t).is_le()
+            && self.token_order(t, hi).is_le()
     }
 
     /// The file location of the end of the outermost macro invocation that

@@ -4152,9 +4152,18 @@ reports a dropped statement, part or declaration lookup.
   type-constraint's arguments, a member function's parameters, the return
   type and declarator of one that is no template, a type template
   parameter's default, the type of a non-type one, a member alias template's
-  type and a scoped enumeration's enumerator. One in a functional cast of a
-  value-dependent operand, which each instantiation of a class builds again,
-  is not recorded for the class at all, unless a constraint has it. A held
+  type and a scoped enumeration's enumerator. The declarator's are those
+  recorded since its first specifier. One in a functional or C-style cast of
+  a value-dependent operand, which each instantiation of a class builds
+  again, is not recorded for the class at all, unless a constraint has it.
+  Nor is one in the body of a lambda in a constraint, which is not in the
+  constraint's immediate context: kiln accepts it, clang and g++ report an
+  error (WP-6417, `class.friend/dependent-replay-constraint-lambda.cpp`).
+  A row does not name its constraint. It belongs to the one that has its
+  location, in the order of the tokens after preprocessing
+  (`SourceManager::token_order`): raw locations and expansion locations do
+  not tell two constraints of one macro apart. When macro locations run
+  short, two tokens can share one; then no row is found and none checked. A held
   selection in an atomic constraint is checked while the atom is substituted
   (`Sema::replay_constraint_access`): a failure leaves it unsatisfied, never
   an error of the class. This is not done for a function template other than

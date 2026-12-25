@@ -1293,22 +1293,31 @@ impl Sema<'_, '_> {
         self.enter_held_part(part)
     }
 
-    /// Holds the selections since `lo`, in the return type or declarator
-    /// of a member function that is no template: they are the function's
+    /// The number of checks recorded for the class being defined, a mark
+    /// for [`Sema::hold_declarator_selections`].
+    pub fn selection_mark(&self) -> usize {
+        self.dependent_access.get(&self.ast.first(self.ctx)).map_or(0, Vec::len)
+    }
+
+    /// Holds the selections recorded since `mark`
+    /// ([`Sema::selection_mark`]), in the return type or declarator of a
+    /// member function that is no template: they are the function's
     /// ([`Sema::held_checks_of`]), not its class's.
-    pub fn hold_declarator_selections(&mut self, lo: Loc) {
+    pub fn hold_declarator_selections(&mut self, mark: usize) {
         let k = self.ast.first(self.ctx);
         let Some(mut checks) = self.dependent_access.remove(&k) else { return };
-        for c in &mut checks {
-            if c.loc >= lo && self.is_selection(c) {
+        for c in checks.iter_mut().skip(mark) {
+            if self.is_selection(c) {
                 c.object_class = None;
             }
         }
         self.dependent_access.insert(k, checks);
     }
 
-    /// The held selections written in `lo..=hi` of a declaration in
-    /// context `ctx` (a pattern's).
+    /// The held selections in the tokens `lo..=hi` of a declaration in
+    /// context `ctx` (a pattern's). A recorded check does not name its
+    /// clause, so its place among the tokens stands for it, in the order
+    /// that holds across macro expansions ([`SourceManager::token_order`]).
     fn held_checks(&mut self, ctx: Option<DeclId>, lo: Loc, hi: Loc) -> Vec<AccessCheck> {
         let Some(ctx) = ctx.filter(|_| !self.dependent_access.is_empty()) else {
             return Vec::new();
@@ -1319,8 +1328,7 @@ impl Sema<'_, '_> {
             return Vec::new();
         };
         let sm = self.diags.sm();
-        let range = sm.expansion_loc(lo)..=sm.expansion_loc(hi);
-        let held = |c: &&AccessCheck| self.is_held(c) && range.contains(&sm.expansion_loc(c.loc));
+        let held = |c: &&AccessCheck| self.is_held(c) && sm.token_in(c.loc, lo, hi);
         all.iter().filter(held).map(|&c| self.released(c)).collect()
     }
 
@@ -1391,9 +1399,8 @@ impl Sema<'_, '_> {
         {
             return true;
         }
-        let span = self.expr_range(e);
         let ctx = self.ast.decls.get(pattern).ctx();
-        let checks = self.held_checks(ctx, span.lo, span.hi);
+        let checks = self.held_checks(ctx, self.begin_loc(e), self.expr_end_loc(e));
         let saved = self.requires_access_replay.replace(false);
         let ok = checks.into_iter().all(|c| self.run_access_check(c));
         self.requires_access_replay = saved;
@@ -2106,15 +2113,19 @@ impl Sema<'_, '_> {
         let mut clauses = vec![self.ast.templates.trailing_requires.get(f).copied()];
         if let Some(i) = self.ast.described_template(f).and_then(|t| self.ast.template_info(t)) {
             let head = self.ast.templates.param_list(i.params);
-            lo = lo.min(head.template_loc);
+            if head.template_loc.is_valid() {
+                lo = head.template_loc;
+            }
             clauses.push(head.requires);
         }
         let mut checks = self.held_checks(ctx, lo, self.stmt_begin_loc(body));
         // clang 19 does not check a constructor's constraint again here. It
         // does for other members, which kiln leaves out at that level.
         if self.diags.clang_compat() < 22 {
-            for r in clauses.into_iter().flatten().map(|e| self.expr_range(e)) {
-                checks.retain(|c| c.loc < r.lo || c.loc > r.hi);
+            let sm = self.diags.sm();
+            for e in clauses.into_iter().flatten() {
+                let (lo, hi) = (self.begin_loc(e), self.expr_end_loc(e));
+                checks.retain(|c| !sm.token_in(c.loc, lo, hi));
             }
         }
         checks

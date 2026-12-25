@@ -535,8 +535,10 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// the counting probes of an expansion statement
 /// (`ExpansionData::count`, `count_form`) and the loops of a body made to
 /// iterate a range argument (`eval_loops`).
-/// Version 406 (WP-6009) adds the transient `Sema::held_part` and
-/// `Sema::formed_once`: not written, but named by the schema.
+/// Version 406 (WP-6009) writes rows for selected constructors and
+/// destructors into `Sema::dependent_access`, the held ones without an
+/// object class, and names the transient `Sema::held_part` and
+/// `Sema::formed_once` in the schema.
 pub(crate) const FORMAT_VERSION: u32 = 406;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;

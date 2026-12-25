@@ -372,6 +372,30 @@ fn nested_expansion() -> (SourceManager, FileId, [Loc; 3], [Loc; 3]) {
 // character was written, expansion locations go to the outermost
 // invocation in the file.
 #[test]
+fn token_order_across_expansions_and_inclusions() {
+    let (sm, f, [two, plus, one], [e_b, ..]) = nested_expansion();
+    let b_loc = sm.loc(f, nth(sm.text(f), "B", 1));
+    // `2+1` from `B`: the argument's location is above that of the `+`.
+    assert!(two > plus);
+    let after = b_loc.with_offset(1);
+    let tokens = [sm.loc(f, 0), b_loc, e_b, two, plus, one, after];
+    for (i, &a) in tokens.iter().enumerate() {
+        for (j, &b) in tokens.iter().enumerate() {
+            assert_eq!(sm.token_order(a, b), i.cmp(&j), "{i} {j}");
+        }
+        assert_eq!(sm.token_in(a, two, one), (3..=5).contains(&i));
+        assert!(!sm.token_in(a, Loc::INVALID, after) && !sm.token_in(Loc::INVALID, a, after));
+    }
+
+    // One file included twice stands at each `#include`.
+    let g = sm.add_virtual("m.inc", "x".to_owned()).unwrap();
+    let first = sm.add_inclusion(g, sm.loc(f, 0)).unwrap();
+    let second = sm.add_inclusion(g, b_loc).unwrap();
+    let tokens = [sm.loc(f, 0), first, sm.loc(f, 1), second, after];
+    assert!(tokens.windows(2).all(|w| sm.token_order(w[0], w[1]).is_lt()));
+}
+
+#[test]
 fn cpp_rescan_nested_expansion_spelling_and_expansion() {
     let (sm, f, [two, plus, one], [e_b, e_a, arg]) = nested_expansion();
     let src = sm.text(f);

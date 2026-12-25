@@ -581,8 +581,13 @@ Version 376 (WP-5579) adds the written qualifiers of pseudo-destructors
 (`pseudo_dtors`) to `WrittenRefsSection`, validated on restore
 (spec/ast.md §18.10.1, §18.11.1).
 
-Version 406 (WP-6009) adds `Sema::held_part` and `Sema::formed_once`,
-transient fields that are not written; their names change the schema hash.
+Version 406 (WP-6009) writes more into `Sema::dependent_access`: a row for
+each selected constructor or destructor whose access waits for an
+instantiation, where a row with `repeat` and `reflected` set but no object
+class is a held one (spec/sema-templates.md §4.8). An older reader would check
+such a row as an error of the class. The schema hash changes only by the names
+of the transient fields `Sema::held_part` and `Sema::formed_once`, which are not
+written.
 
 ### SCHEMA_HASH and SHAPE_HASH
 
