@@ -8,11 +8,13 @@
 //! `std::function` stores a trivially copyable callable in place), so it is
 //! part of the ABI that object files of kiln, clang and g++ share. Where
 //! clang and g++ differ, the wording decides: [`Sema::finished_copyable`].
-//! One class bit (`TRIVIALLY_COPYABLE`) holds the answer, and every reader
-//! takes it from there: the traits, the checks of `std::bit_cast` and the
-//! atomic builtins, the constant evaluator and code generation (WP-6272).
-//! Debug info asks for clang's own answer. Passing in registers is another
-//! question (`kiln_abi::call::can_pass_in_registers`).
+//! One class bit (`TRIVIALLY_COPYABLE`) holds the answer, and what a program
+//! can ask takes it from there: the traits, the checks of `std::bit_cast` and
+//! the atomic builtins, and the constant evaluator (WP-6272). Code generation,
+//! some warnings and the "is a POD" checks copy a query of clang and read
+//! `Ast::copies_like_clang`; debug info reads clang's own answer
+//! (`DefinitionBits::copies_trivially_in_clang`). Passing in registers is
+//! another question (`kiln_abi::call::can_pass_in_registers`).
 
 use kiln_ast::DeclId;
 use kiln_ast::decl::{DeclKind, Defaulted, DefinitionBits};
