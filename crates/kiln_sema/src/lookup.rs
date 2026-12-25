@@ -363,8 +363,6 @@ pub(crate) struct RelookedRootName {
     pub entry: kiln_ast::written_refs::WrittenRefId,
     /// The class of the object.
     pub class: DeclId,
-    /// The using-declaration's member that the lookup found, if any.
-    pub shadow: Option<DeclId>,
 }
 
 /// The first component of a member-access qualifier that a specialization

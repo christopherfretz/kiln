@@ -3729,14 +3729,9 @@ impl Sema<'_, '_> {
 
     /// Remembers that the first name of the qualifier written before the name
     /// of `node`, of a member access or a destructor name, was looked up in
-    /// `class`, the class of the object, with the result `found`
+    /// `class`, the class of the object
     /// ([`crate::lookup::RelookedRootName`]).
-    pub(crate) fn note_relooked_root(
-        &mut self,
-        node: PatternNode,
-        class: Option<DeclId>,
-        found: &crate::lookup::Found,
-    ) {
+    pub(crate) fn note_relooked_root(&mut self, node: PatternNode, class: Option<DeclId>) {
         if !self.ast.written_refs.has_pattern_nodes() {
             return;
         }
@@ -3747,16 +3742,9 @@ impl Sema<'_, '_> {
             root = Some(q);
             link = Some(refs.get(q).qualifier.link());
         }
-        self.written_walk_prov.relooked_root =
-            root.zip(class).map(|(entry, class)| crate::lookup::RelookedRootName {
-                entry,
-                class: self.ast.first(class),
-                shadow: found
-                    .decls
-                    .iter()
-                    .copied()
-                    .find(|&d| self.kind_of(d) == DeclKind::UsingShadow),
-            });
+        self.written_walk_prov.relooked_root = root.zip(class).map(|(entry, class)| {
+            crate::lookup::RelookedRootName { entry, class: self.ast.first(class) }
+        });
     }
 
     /// The name of [`Self::note_relooked_root`] was found and cannot be used.
@@ -3819,7 +3807,7 @@ impl Sema<'_, '_> {
             r.entry,
             keys,
             entity,
-            found.or(r.shadow),
+            found,
             0,
             Some(RefLookup::Member),
             Some(r.class),

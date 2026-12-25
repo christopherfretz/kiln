@@ -3262,7 +3262,7 @@ impl Substituter<'_, '_, '_> {
                 };
                 let def = self.sema.ast.definition(rec).unwrap_or(rec);
                 let found = self.sema.lookup_in_class(def, name, crate::lookup::LookupKind::Nested);
-                self.sema.note_relooked_root(node, Some(def), &found);
+                self.sema.note_relooked_root(node, Some(def));
                 let Some((c, spelled)) = self.sema.nested_name_from_found(None, name, &found, loc)
                 else {
                     let at = self.occurrence(crate::templ::written::WrittenKey::Nns(n), loc, false);
@@ -3514,7 +3514,7 @@ impl Substituter<'_, '_, '_> {
             _ => None,
         };
         let node = kiln_ast::written_refs::PatternNode::Expr(e);
-        self.sema.note_relooked_root(node, class, &found);
+        self.sema.note_relooked_root(node, class);
         let trapped = self.sema.sfinae_errors();
         let Some((c, spelled)) = self.sema.nested_name_from_found(None, name, &found, loc) else {
             return Err(RelookStop { done: None, found: found.decls.first().copied() });

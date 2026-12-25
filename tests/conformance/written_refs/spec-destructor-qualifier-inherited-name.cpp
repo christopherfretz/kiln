@@ -70,3 +70,13 @@ struct Same : Base, Holder {};
 using BB = Base;
 template <class T> void same(T *t) { t->BB::~BB(); t->BB::size = 0; }
 void use_same(Same *s) { same(s); }
+
+// A second such access inside the first one: each `N` names the class of its own
+// object (`Left`, then `Right`).
+struct Nest { struct N { struct B { int f(); operator int(); }; }; };
+struct Left : Nest, Nest::N::B {};
+struct Right : Nest, Nest::N::B {};
+template <class T, class U>
+auto convert(int) -> decltype(dv<T &>().N::B::operator decltype(dv<U &>().N::B::f())());
+template <class T, class U> char convert(...);
+static_assert(sizeof(convert<Left, Right>(0)) == sizeof(int));
