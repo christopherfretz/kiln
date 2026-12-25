@@ -18551,14 +18551,37 @@ A moved using-declaration introduces declarations, and competes at the
 destination under their names, target by target ([namespace.udecl]/1,
 WP-6524). An existing entity that is one of its targets does not collide,
 whether the destination declares it or has it through an inline namespace,
-a using-declaration or a using-directive. Any other existing entity
-follows the rules here once for each target, with that target's kind and
-signature. A `using enum` declaration competes under the names of its
-enumerators, not that of the enumeration ([enum.udecl]/3). The
-using-declaration itself moves: `declaration_key` of its shadows has the
-destination as parent. Two typedefs of one type, an alias and the class it
-denotes, and a class beside a function are still collisions, although the
-edited program can be valid.
+a using-declaration or a using-directive, except that:
+
+- A class or enumeration collides if another target that is neither hides
+  it there and the destination does not have that one yet
+  ([basic.scope.hiding]).
+- Where the namespace that the using-declaration names has another entity
+  under the name by now, the targets collide with it. That entity would hide
+  a target, conflict with the using-declaration, or be named instead. Only
+  functions and function templates with other signatures, beside targets that
+  are functions or function templates and are still found there, are
+  accepted. If the destination has such an overload only through a
+  using-directive, the destination is ambiguous: the using-declaration would
+  hide it.
+- A target that the destination has by a declaration of its own collides if
+  `declaration_key` of the two differs, because the using-declaration names
+  it with another qualifier or through another using-declaration. Later uses
+  of the name would find the moved one.
+
+Any other existing entity follows the rules here once for each target, with
+that target's kind and signature. A `using enum` declaration competes under
+the names of its enumerators, not that of the enumeration
+([enum.udecl]/3). The using-declaration itself moves: `declaration_key` of
+its shadows has the destination as parent. Two typedefs of one type, an
+alias and the class it denotes, and a class beside a function are still
+collisions, although the edited program can be valid.
+
+The first component of what the using-declaration names is looked up from
+the destination in the edited text. A namespace, class or enumeration of the
+destination, or of a namespace around it, that has this name and was
+declared before the using-declaration is a collision, unless it is the same
+entity or has the same targets.
 
 The answer is about the destination's name: whether it collides there, and
 the identity of what the declaration names. A call inside the destination
@@ -18574,7 +18597,7 @@ namespace of it at any depth, is transparent for `found_key`, in
 `definition_candidates` and in `definition_candidates_after_move`: the key
 is that of the member. Lookup there finds the member without the
 using-declaration too, and finds the one or the other depending only on
-which was declared before the use; the plan has no positions. Both
+which was declared before the use. Both
 namespaces are taken by their paths after the move, so the namespace a
 using-declaration lands in decides. Under a namespace-wide rename a
 declaration of the destination has no key, so there only a member of the
@@ -18586,23 +18609,27 @@ A target the destination has only through a using-directive is no member
 of it, and stays visible however the using-declaration names it. A later
 qualified call of it in the destination keeps its `decl_key` and has
 another `found_key` in the edited parse. The difference is real: the
-using-declaration hides what else the directive brings, such as a later
-overload ([namespace.qual]/2). A using-declaration in an inline namespace
+using-declaration hides what else the directive brings later
+([namespace.qual]/2). A using-declaration in an inline namespace
 for a member of the namespace around it stays visible too: the inline
 namespace does not have that member without it.
 
-The plan has no positions, and two more questions are left to the edited
-text's parse. A using-declaration that the edit puts before its target is
-accepted, and that text does not compile. If the named namespace gained an
-overload after the using-declaration and the edit puts it after that one,
-it names more functions after the move. The plan accepts it, also when the
-destination has an overload of its own with that signature, where the
-edited text compiles with the using-declaration in the earlier place and
-not in the later one. The candidate queries give what the pre-edit parse
-found, without the added function: a call that chooses it, or a dependent
-call that can, differs from the edited parse there and nowhere else. If
-the named namespace is the destination, its later overloads are found in
-the edited text in either place.
+Three more questions are left to the edited text's parse, because the plan
+does not compare positions there. A using-declaration that the edit puts
+before its target is accepted, and that text does not compile. If the named
+namespace gained an overload after the using-declaration and the edit puts
+it after that one, it names more functions after the move. The plan accepts
+it, also when the destination has an overload of its own with that
+signature, where the edited text compiles with the using-declaration in the
+earlier place and not in the later one. The candidate queries give what the
+pre-edit parse found, without the added function: a call that chooses it, or
+a dependent call that can, differs from the edited parse there and nowhere
+else. If the named namespace is the destination, its later overloads are
+found in the edited text in either place. Last, a using-declaration of
+another namespace that stays, stands after the moved one and names the same
+function names the moved one in the edited text. A call through it keeps its
+`decl_key`, and has another `found_key` in the edited parse than
+`definition_candidates_after_move` gives.
 
 Overload correspondence uses the selectively encoded signature, including
 the actual parameter types, template head and return type where overload
