@@ -141,9 +141,9 @@ fn carried(
         let none = none.iter().any(|w| notes.contains(&format!("no declaration image: {w}")));
         let image = kind == "-fkiln-bmi-image" && !made.concat().contains("= ^^") && !none;
         assert_eq!(notes.contains("with a declaration image"), image, "{notes}");
-        let note = if image { "imported 'm' from its declaration image" } else { "" };
+        let route = if image { "imported 'm' from its declaration image" } else { "" };
         let carrier = if none { "module without an image" } else { kind };
-        found.push((carrier, keys(dir, level, &[kind, "-fmodule-file=m=m.pcm"], note)));
+        found.push((carrier, keys(dir, level, &[kind, "-fmodule-file=m=m.pcm"], route)));
     }
     found
 }
