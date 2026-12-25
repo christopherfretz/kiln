@@ -1689,6 +1689,12 @@ impl Sema<'_, '_> {
                     self.type_packs(t, out, depth + 1);
                 }
             }
+            ExprKind::CXXPseudoDestructorExpr => {
+                if let Some(&(t, _)) = self.ast.templates.pseudo_dtor_first.get(e) {
+                    self.type_packs(t, out, depth + 1);
+                }
+                self.type_packs(self.ast.exprs.pseudo_destructor(e).2, out, depth + 1);
+            }
             // The local parameters' types, then the requirements
             // ([temp.variadic]/5; clang's `TraverseRequiresExpr`).
             ExprKind::RequiresExpr => {
@@ -1703,7 +1709,12 @@ impl Sema<'_, '_> {
                         Requirement::Simple(x) | Requirement::Nested(x) => {
                             self.expr_packs(x, out, depth + 1);
                         }
-                        Requirement::Compound { expr, .. } => self.expr_packs(expr, out, depth + 1),
+                        Requirement::Compound { expr, constraint, .. } => {
+                            self.expr_packs(expr, out, depth + 1);
+                            if let Some(c) = constraint {
+                                self.expr_packs(c, out, depth + 1);
+                            }
+                        }
                         Requirement::Type(t, _) => self.type_packs(t, out, depth + 1),
                     }
                 }
@@ -1713,6 +1724,25 @@ impl Sema<'_, '_> {
         }
         if let Some(t) = self.ast.exprs.conv_written_type(e) {
             self.type_packs(t, out, depth + 1);
+        }
+        // The qualifier (`Ts::value`, `X<Ts>::value`) and the explicit
+        // template arguments (`t.template f<Ts>()`).
+        let (qualifier, targs) = match self.ast.member_access_name(e) {
+            Some(m) => (m.qualifier, m.template_args),
+            None => (
+                if n.kind() == ExprKind::DependentScopeDeclRefExpr {
+                    NnsId::try_new(n.a())
+                } else {
+                    self.ast.templates.expr_nns.get(e).copied()
+                },
+                self.ast.templates.expr_targs.get(e).copied(),
+            ),
+        };
+        if let Some(q) = qualifier {
+            self.nns_packs(q, out, depth + 1);
+        }
+        if let Some(l) = targs {
+            self.arg_list_packs(l, out, depth + 1);
         }
         let before = out.len();
         for k in self.ast.exprs.children(e, &self.ast.lists) {

@@ -820,6 +820,18 @@ impl Sema<'_, '_> {
     /// and the initializer is its own full-expression. WP-066b (temporaries
     /// WP-067b).
     pub fn act_on_field_init(&mut self, field: DeclId, init: Initializer) {
+        // [temp.variadic]/12: "initializer contains unexpanded parameter
+        // pack", at the `{` of a braced one; the field becomes invalid
+        // (clang's `ActOnFinishCXXInClassMemberInitializer`).
+        let (es, at) = match &init {
+            Initializer::Expr(e) => (vec![*e], None),
+            Initializer::Paren(es, l, _) => (es.clone(), Some(*l)),
+            Initializer::List(l) => (Self::list_exprs(l), Some(l.lbrace)),
+        };
+        if es.iter().any(|&e| self.diagnose_unexpanded_written(e, "initializer", at)) {
+            self.act_on_failed_field_init(field);
+            return;
+        }
         let fty = self.ast.decls.get(field).ty().unwrap_or(QualType::ERROR);
         let loc = match &init {
             Initializer::Expr(e) => self.begin_loc(*e),
