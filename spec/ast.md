@@ -18563,7 +18563,8 @@ a using-declaration or a using-directive, except that:
   are functions or function templates and are still found there, are
   accepted. If the destination has such an overload only through a
   using-directive, the destination is ambiguous: the using-declaration would
-  hide it.
+  hide it. A `using enum` for an enumeration of the destination collides if
+  the destination has another type under that name by now.
 - A target that the destination has by a declaration of its own collides if
   `declaration_key` of the two differs, because the using-declaration names
   it with another qualifier or through another using-declaration. Later uses
@@ -18583,6 +18584,11 @@ destination, or of a namespace around it, that has this name and was
 declared before the using-declaration is a collision, unless it is the same
 entity or has the same targets.
 
+One wrong answer remains (WP-6679): an unqualified `using enum D;` where `D`
+is an alias. The declaration records only the enumeration, so a `D` of the
+destination that is another enumeration is accepted, and the edited text
+introduces the enumerators of that one.
+
 The answer is about the destination's name: whether it collides there, and
 the identity of what the declaration names. A call inside the destination
 whose candidates change is not judged here but on the edited text's own
@@ -18597,9 +18603,8 @@ namespace of it at any depth, is transparent for `found_key`, in
 `definition_candidates` and in `definition_candidates_after_move`: the key
 is that of the member. Lookup there finds the member without the
 using-declaration too, and finds the one or the other depending only on
-which was declared before the use. Both
-namespaces are taken by their paths after the move, so the namespace a
-using-declaration lands in decides. Under a namespace-wide rename a
+which was declared before the use. Both namespaces are taken by their paths
+after the move, so the namespace a using-declaration lands in decides. Under a namespace-wide rename a
 declaration of the destination has no key, so there only a member of the
 renamed namespace is concerned. In a chain, the first using-declaration
 for a member of another namespace stays visible. `decl_key` and `how` do
@@ -18625,7 +18630,9 @@ earlier place and not in the later one. The candidate queries give what the
 pre-edit parse found, without the added function: a call that chooses it, or
 a dependent call that can, differs from the edited parse there and nowhere
 else. If the named namespace is the destination, its later overloads are
-found in the edited text in either place. Last, a using-declaration of
+found in the edited text in either place. If the destination has nothing
+under the name, a later entity of any kind in the named namespace is no
+collision, and a using-declaration placed after it can name that one. Last, a using-declaration of
 another namespace that stays, stands after the moved one and names the same
 function names the moved one in the edited text. A call through it keeps its
 `decl_key`, and has another `found_key` in the edited parse than
