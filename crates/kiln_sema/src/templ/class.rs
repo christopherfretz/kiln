@@ -2814,7 +2814,7 @@ impl Sema<'_, '_> {
             {
                 self.replay_inst_caller_events(v, kiln_ast::written_refs::InstReach::Initializer);
             }
-            self.record_placeholder_spec(v, odr, decl_only);
+            self.record_placeholder_spec(v, loc, odr, decl_only);
             if self.is_var_spec(v) && self.var_pattern_def(v).is_none() {
                 let used = odr;
                 let poi = self.inst.undefined_var_uses.entry(v).or_insert((loc, used));
@@ -2947,9 +2947,16 @@ impl Sema<'_, '_> {
     /// named, so nothing else says that the definition is wanted, which need
     /// not be an odr-use (`Ast::is_only_named_var_spec`; WP-6004). Recorded at
     /// each such reference: code generation makes a definition once, at the
-    /// first.
-    fn record_placeholder_spec(&mut self, v: DeclId, odr: bool, decl_only: bool) {
-        if decl_only || !self.might_be_constant_var(v) {
+    /// first. One that cannot be constant is queued at an odr-use
+    /// ([`Self::is_implicit_var_typed_by_init`]).
+    fn record_placeholder_spec(&mut self, v: DeclId, loc: Loc, odr: bool, decl_only: bool) {
+        if decl_only {
+            return;
+        }
+        if !self.might_be_constant_var(v) {
+            if odr && self.is_implicit_var_typed_by_init(v) {
+                self.queue_var_use(v, loc);
+            }
             return;
         }
         // In an unevaluated operand of a constant expression (see
@@ -2982,6 +2989,26 @@ impl Sema<'_, '_> {
             let d = self.ast.described_template(d).unwrap_or(d);
             self.ast.templates.add_ref_var_inst(d, after, v);
         }
+    }
+
+    /// Whether `v` is an implicitly instantiated variable template
+    /// specialization or static data member that has its initializer already,
+    /// because its type comes from it ([`Self::var_pattern_deduces_type`]). One
+    /// that is not constant is queued at an odr-use like any other variable,
+    /// although nothing of it is left to instantiate: the queue gives the order
+    /// in which the definitions are handed to codegen, and what the initializer
+    /// reads was queued before it (clang `DoMarkVarDeclReferenced`; WP-6511).
+    pub(super) fn is_implicit_var_typed_by_init(&self, v: DeclId) -> bool {
+        !self.inst.deferred_inits.contains(&v)
+            && !self.inst.member_defs.contains(&v)
+            && self.ast.decls.var(v).is_some_and(|x| x.init.is_some())
+            && (self.is_implicit_var_spec(v)
+                || self
+                    .ast
+                    .member_spec_info(self.ast.first(v))
+                    .is_some_and(|(_, m)| m.kind == SpecKind::ImplicitInstantiation))
+            && self.var_pattern_deduces_type(v)
+            && self.ast.governing_explicit_inst_kind(v).is_none()
     }
 
     /// Where [`Self::record_ref_var_inst`] hands a definition named at

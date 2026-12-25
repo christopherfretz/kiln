@@ -354,6 +354,24 @@ clang's `CodeGenModule` pipeline:
    files, and not when it is in the unit's text. GCC's precompiled
    header behaves as its text (docs/status/deviations.md).
 
+   Such a variable that cannot be constant is an end-of-TU instantiation at its
+   first odr-use, as one with a written type is, although its initializer is
+   there already (WP-6511; `Sema::is_implicit_var_typed_by_init`). The drain
+   instantiates nothing for it and hands it over: what the initializer reads was
+   queued when the initializer was made, so before the variable, and starts
+   first. The walk alone would start the variables in the order in which they
+   were first named, a reader before what it reads:
+   `template <class T> inline auto v = e(1); template <class T> inline auto w =
+   v<T>;` with a use of `w<int>` gave `w<int>` the value 0. The same holds for a
+   static data member of a class template instance, and for a type that takes a
+   class template's arguments or an array's bound from the initializer. An
+   explicit specialization or instantiation keeps the place where it is
+   written. Clang hands a variable over again at each use, and one whose
+   initializer has no side effect then moves behind the later use; kiln hands
+   it over once (docs/status/deviations.md).
+   (tests/conformance/temp.inst/var-template-auto-{read,chain*,start-order,again,order}-run.cpp,
+   var-template-{deduced-class,unknown-bound}-read-run.cpp)
+
    Inside a top-level namespace, linkage specification or export block
    these parse-time handovers (the variables above and the explicit
    instantiation definitions, §7h) come before the block's own
@@ -7028,7 +7046,8 @@ or `[[clang::uninitialized]]`.
   §4.6 "Points of instantiation"): an implicitly instantiated variable
   template specialization is recorded in `end_of_tu_defs` like a
   static data member, after the instantiations its initializer requires
-  (post-order). Its global, its
+  (post-order), also if the initializer was instantiated before, for the
+  type (§2a, WP-6511). Its global, its
   `__cxx_global_var_init.N` and its `@llvm.global_ctors` entry follow
   everything else in the TU, in clang's order, at both compat levels
   (`tests/codegen/var_template_init_order.cpp`,

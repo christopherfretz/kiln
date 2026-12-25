@@ -4871,6 +4871,10 @@ the same rule, which is clang's `DoMarkVarDeclReferenced`.
   f<T>();`, clang's `isUndeducedType`; WP-792,
   `tests/conformance/temp.inst/static-member-deduced-class-type.cpp`) or
   an array of unknown bound.
+  Such a member, and a variable template specialization of such a type, has
+  its initializer before the first odr-use. If it cannot be constant, that use
+  queues it all the same, for its place among the definitions
+  (`is_implicit_var_typed_by_init`, spec/codegen.md §2a; WP-6511).
 
 This is why the chain `R<N>::v = R<N-1>::v` recurses one frame per level
 in clang (the d1 test in §10.2). Kiln matches its notes exactly.
