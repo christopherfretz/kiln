@@ -10,7 +10,20 @@ mod scratch;
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::sync::Arc;
 
+use kiln_abi::{Arch, Target};
+use kiln_ast::decl::DeclKind;
+use kiln_ast::exact_map::{
+    DeclMap, ResolvedFileEdit, TextReplacement, UnmappedReason, file_identity_in_sm,
+};
+use kiln_ast::{Ast, DeclId};
+use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
+use kiln_driver::decl_identity_key;
+use kiln_lex::Std;
+use kiln_parse::{ConstexprLimits, ParseOptions, parse_tu};
+use kiln_source::symbol::Interner;
+use kiln_source::{FileId, SourceManager};
 use scratch::scratch;
 
 /// Three templates that only differ in `C{C{x}}`, `C(C{x})` and `C{x}`, and
@@ -27,19 +40,26 @@ template <class T> int f(T, int (*)[C(C{sizeof(T)}).g()], int) { return 2; }
 template <class T> int f(T, int (*)[C{sizeof(T)}.g()], long) { return 3; }
 template <class T> auto r(T) -> decltype(C{C{sizeof(T)}}.n) { return 4; }
 template <class T> int body(T t) { return C{C{t}}.g() + C{(C{t})}.g(); }
+template <class X> struct M {
+  template <class T> auto m(T) -> decltype(C{C{sizeof(T)}}.n) { return 5; }
+  template <class T> friend auto fr(M, T) -> decltype(C{C{sizeof(T)}}.n) { return 6; }
+};
 ";
 
 const USE: &str = "\
 int a[4];
-int use() { return f(1, &a) + f(1, &a, 1) + f(1, &a, 1L) + r(1) + body(1); }
+int use() { return f(1, &a) + f(1, &a, 1) + f(1, &a, 1L) + r(1) + body(1) + M<int>().m(1) + fr(M<int>(), 1); }
 ";
 
-/// clang 19's and 22's names of the four signatures.
-const NAMES: [&str; 4] = [
+/// clang 22's names of the signatures; clang 19's too but for the last two,
+/// where it writes `cv` for the inner `C{x}` (kiln has clang 22's at both).
+const NAMES: [&str; 6] = [
     "_Z1fIiEiT_PAcldttl1CtlS1_stS0_EE1gE_i",
     "_Z1fIiEiT_PAcldtcv1CtlS1_stS0_E1gE_ii",
     "_Z1fIiEiT_PAcldttl1CstS0_E1gE_il",
     "_Z1rIiEDtdttl1CtlS0_stT_EE1nES1_",
+    "_ZN1MIiE1mIiEEDtdttl1CtlS2_stT_EE1nES3_",
+    "_Z2frIiEDtdttl1CtlS0_stT_EE1nE1MIiES1_",
 ];
 
 fn kiln(dir: &Path, args: &[&str]) -> (String, String) {
@@ -80,7 +100,8 @@ fn a_precompiled_header_and_module_files_keep_the_braces() {
     // Two modules with the declarations in their global module fragments:
     // one template each after the merge.
     for m in ["g1", "g2"] {
-        let names = "export using ::C; export using ::f; export using ::r; export using ::body;";
+        let names = "export using ::C; export using ::f; export using ::r; export using ::body; \
+                     export using ::M;";
         write(
             &format!("{m}.cppm"),
             &format!("module;\n#include \"h.h\"\nexport module {m};\n{names}\n"),
@@ -127,4 +148,79 @@ fn the_braces_are_printed() {
     let (tree, _) = kiln(&d, &["-fsyntax-only", "-fdump-ast", "t.cpp"]);
     assert!(tree.contains("C{C{sizeof(T)}}.g()"), "{tree}");
     assert!(tree.contains("C(C{sizeof(T)}).g()"), "{tree}");
+}
+
+/// `src` with its extents.
+fn parsed(src: &str) -> (Ast, SourceManager, FileId) {
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("t.cpp", src.to_owned()).unwrap();
+    let interner = Arc::new(Interner::new());
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let opts = ParseOptions { std: Std::Cxx20, decl_extents: true, ..ParseOptions::default() };
+    let target = Target::for_arch(Arch::X86_64);
+    let limits = ConstexprLimits::default();
+    let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, limits);
+    assert_eq!(engine.error_count(), 0);
+    drop(engine);
+    (tu.ast, sm, file)
+}
+
+/// The function templates named `name`.
+fn templates(ast: &Ast, name: &str) -> Vec<DeclId> {
+    let named = |d: &DeclId| {
+        let n = ast.decls.get(*d);
+        n.kind() == DeclKind::FunctionTemplate
+            && n.name().as_ident().is_some_and(|s| ast.symbols().as_str(s) == name)
+    };
+    ast.decls.ids().filter(named).collect()
+}
+
+/// `kiln_driver::decl_identity_key`: signatures that only differ in the
+/// braces have a key each (the stored constants of a module file are looked
+/// up by the same encoding). The element is a call and no member is read:
+/// a signature with a constructor call or a materialized temporary has no key.
+#[test]
+fn the_braces_are_in_the_identity_key() {
+    // One parameter list: only the expressions differ.
+    let (ast, sm, _) = parsed(
+        "\
+struct C { int n; constexpr C(int v = 0) : n(v) {} constexpr C(const C &o) : n(o.n) {} };
+C make(unsigned long);
+template <class T> auto f(T) -> decltype(sizeof(C{make(sizeof(T))}) + sizeof(T));
+template <class T> auto f(T) -> decltype(sizeof(C(make(sizeof(T)))) + sizeof(T));
+template <class T> auto f(T) -> decltype(sizeof(make(sizeof(T))) + sizeof(T));
+",
+    );
+    let all = templates(&ast, "f");
+    assert_eq!(all.len(), 3);
+    let keys: BTreeSet<_> =
+        all.into_iter().map(|t| decl_identity_key(&ast, &sm, t, None).unwrap()).collect();
+    assert_eq!(keys.len(), 3, "two of the three signatures share a key");
+}
+
+/// `DeclMap`: a macro changed from `C{C{x}}` to `C(C{x})` changes the
+/// signature that uses it; the text of the declaration is the same.
+#[test]
+fn the_braces_are_in_the_signature_that_a_declaration_map_compares() {
+    let rest = "\
+struct C { int n; constexpr C(int v = 0) : n(v) {} constexpr C(const C &o) : n(o.n) {} };
+#ifdef B
+#define W C(C{sizeof(T)})
+#else
+#define W C{C{sizeof(T)}}
+#endif
+template <class T> auto f(T) -> decltype(W.n);
+template <class T> auto same(T) -> decltype(C{C{sizeof(T)}}.n);
+";
+    let (old, old_sm, old_file) = parsed(&format!("//         \n{rest}"));
+    let (new, new_sm, _) = parsed(&format!("#define B 1\n{rest}"));
+    let edits = [ResolvedFileEdit {
+        file: file_identity_in_sm(&old_sm, old_file).unwrap(),
+        replacements: vec![TextReplacement::new(0, 11, "#define B 1")],
+    }];
+    let map = DeclMap::build(&old, &old_sm, &new, &new_sm, &edits, &[]);
+    let (f, same) = (templates(&old, "f")[0], templates(&old, "same")[0]);
+    assert_eq!(map.get(same), Some(templates(&new, "same")[0]));
+    assert_eq!(map.get(f), None);
+    assert_eq!(map.unmapped_reason(f), Some(UnmappedReason::SignatureChanged));
 }

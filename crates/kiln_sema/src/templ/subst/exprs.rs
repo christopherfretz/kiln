@@ -287,6 +287,9 @@ impl Substituter<'_, '_, '_> {
         } else {
             None
         };
+        // Put the caller's note back, not `Unapplied`: a member access applies
+        // its `->` before its class is complete, and instantiating that class
+        // comes here for the expressions in it (WP-6033).
         let arrow = std::mem::replace(&mut self.sema.written_walk_prov.applied_arrow, saved_arrow);
         let oper_ops = self.oper_operands.take().filter(|(p, _, _)| *p == e);
         if let Ok(r) = r {
@@ -1242,7 +1245,8 @@ impl Substituter<'_, '_, '_> {
                 let (list, written, ty_loc) = ex(self).va_arg(e);
                 let ty = self.written_expr_ty(written, e, ty_loc)?;
                 let list = self.expr(list)?;
-                Ok(self.sema.act_on_va_arg(list, ty, ty_loc, loc, end))
+                let place = self.sema.expr_type_performer(e);
+                Ok(self.sema.act_on_va_arg(list, ty, ty_loc, place, loc, end))
             }
             // clang `TransformChooseExpr`: all three operands, then
             // `ActOnChooseExpr` again.
@@ -1300,7 +1304,8 @@ impl Substituter<'_, '_, '_> {
                         f @ crate::OffsetofComponent::Field { .. } => f,
                     });
                 }
-                Ok(self.sema.act_on_builtin_offsetof(loc, operand, &out, end))
+                let place = self.sema.expr_type_performer(e);
+                Ok(self.sema.rebuild_builtin_offsetof(loc, operand, place, &out, end))
             }
             ExprKind::ShuffleVectorExpr => {
                 // clang `TransformShuffleVectorExpr`: the operands, rebuilt
@@ -1384,6 +1389,7 @@ impl Substituter<'_, '_, '_> {
             // type; a declaration of the pattern its instantiation; a
             // template template parameter its argument.
             ExprKind::CXXReflectExpr => {
+                let before = self.sema.active_attempt_evidence_mark();
                 let r = match ex(self).reflect_operand(e) {
                     Reflectee::Type(q) => {
                         let q = self.expansion_dealias(q);
@@ -1408,8 +1414,29 @@ impl Substituter<'_, '_, '_> {
                     }),
                     _ => self.reflect_dependent_name(e, loc, end),
                 };
+                // The name of a dependent operand (`size` of `^^T::size`)
+                // has no entry in the written-reference table.
+                let exprs = &self.sema.ast.exprs;
+                let name = |x| exprs.reflect_dependent_name(x).map(|d| exprs.get(d).loc());
+                let unrowed = name(e);
                 if r.is_err() || r.is_ok_and(|x| self.sema.is_err_expr(x)) {
-                    self.poison_req_key();
+                    self.poison_req_only_key();
+                    if self.pack.found.is_none() {
+                        self.sema.note_failed_reflection();
+                    }
+                    // Else the operand recorded the lookup that failed
+                    // (`type` of `^^typename T::type`).
+                    if !self.sema.active_attempt_has_new_evidence(before) {
+                        self.miss_attempt_key(unrowed.unwrap_or(loc));
+                    }
+                } else if let Some(at) = unrowed
+                    && r.is_ok_and(|x| {
+                        exprs.get(x).kind() != ExprKind::CXXReflectExpr || name(x).is_none()
+                    })
+                {
+                    // Resolved now: a miss, as no row can say to what
+                    // (spec/ast.md §18.9.4 "Misses").
+                    self.sema.note_reflected_name_miss(at);
                 }
                 r
             }

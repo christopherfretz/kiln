@@ -10,7 +10,7 @@ mod selection_verify;
 mod template_id;
 pub use template_id::{TemplateIdCapture, TemplateIdRecordSite};
 
-use kiln_ast::decl::{DeclFlags, DeclKind};
+use kiln_ast::decl::{DeclFlags, DeclKind, FriendTarget};
 use kiln_ast::expr::{ExprFlags, ExprKind};
 use kiln_ast::names::{DeclName, OverloadedOperator as OO};
 use kiln_ast::types::{ArgView, Nns, TemplateName, TypeFlags, TypeView};
@@ -1944,6 +1944,35 @@ impl Sema<'_, '_> {
         self.fill_written_provenance(id);
     }
 
+    /// How the declarator-id of a friend that names a function template
+    /// specialization by deduction (`friend int N::f(S &);`) is recorded:
+    /// its role, and whether each specialization of a class template
+    /// that a dependent one belongs to has a row of its own (spec/ast.md
+    /// §18.9.4). This function alone decides both; for the rows of a
+    /// friend with a template argument list (§18.4) it would return
+    /// `(RefRole::Elaborated, true)`.
+    pub fn deduced_friend_rows() -> (RefRole, bool) {
+        (RefRole::SpecTarget, false)
+    }
+
+    /// The dependent friend function `fd` of a class template pattern,
+    /// whose entry is `id`: its pattern node, for the rows of the
+    /// specializations that match a function template specialization
+    /// ([`Self::note_written_spec_deduced_friend`]).
+    pub fn note_written_deduced_friend(&mut self, id: WrittenRefId, fd: DeclId) {
+        let function = match self.ast.decls.friend_target(fd) {
+            FriendTarget::Decl(f) => self.kind_of(f).is_function(),
+            FriendTarget::Type { ty, .. } => self.ast.types.is_function(ty),
+        };
+        if function
+            && Self::deduced_friend_rows().1
+            && self.records_written_refs()
+            && self.inst.stack.is_empty()
+        {
+            self.ast.written_refs.note_pattern_node(PatternNode::Decl(fd), id);
+        }
+    }
+
     /// What the qualified friend `fd` written with declarator `d` names
     /// when sema kept it with its type only (`FriendTarget::Type`): its
     /// row's entity and `DEPENDENT` flag (spec/ast.md §23.3, one source
@@ -2558,7 +2587,7 @@ impl Sema<'_, '_> {
 
         let refs = &self.ast.written_refs;
         let key = refs.subst_key(id);
-        if key.unaccounted() == Some(0) {
+        if refs.subst_lookup_account(id) == Some(0) {
             return;
         }
         // An unlinked delegation can make the whole key incomplete. A
@@ -3028,7 +3057,7 @@ impl Sema<'_, '_> {
                 }
             }
 
-            let Some(stored) = k.unaccounted() else {
+            let Some(stored) = wr.subst_lookup_account(id) else {
                 // `0xFFFF` ("no account"): only valid when no region spans exist
                 // for `region_decl` (e.g. imported from a keys-off prefix/BMI).
                 // `Deduction` keys always have a numeric account.
@@ -3144,11 +3173,13 @@ impl Sema<'_, '_> {
                     .count();
                 let misses = usize::from(wr.subst_misses(id));
                 let diverged = usize::from(wr.subst_diverged(id));
+                let place = usize::from(wr.subst_place_charged(id));
                 let recomputed = u16::try_from(
                     reach_short
                         .saturating_add(misses)
                         .saturating_add(unlinked)
-                        .saturating_add(diverged),
+                        .saturating_add(diverged)
+                        .saturating_add(place),
                 )
                 .unwrap_or(SUBST_UNACCOUNTED_MAX)
                 .min(SUBST_UNACCOUNTED_MAX);
@@ -3156,14 +3187,15 @@ impl Sema<'_, '_> {
                     emit_err(
                         at,
                         format!(
-                            "deduction key {} unaccounted mismatch: stored {} != recomputed {} (reach_short={}, misses={}, unlinked={}, diverged={})",
+                            "deduction key {} unaccounted mismatch: stored {} != recomputed {} (reach_short={}, misses={}, unlinked={}, diverged={}, place={})",
                             id.index(),
                             stored,
                             recomputed,
                             reach_short,
                             misses,
                             unlinked,
-                            diverged
+                            diverged,
+                            place
                         ),
                     );
                 }
@@ -3347,11 +3379,13 @@ impl Sema<'_, '_> {
                 .count();
             let misses = usize::from(wr.subst_misses(id));
             let diverged = usize::from(wr.subst_diverged(id));
+            let place = usize::from(wr.subst_place_charged(id));
             let recomputed = u16::try_from(
                 unacc_region
                     .saturating_add(misses)
                     .saturating_add(unlinked)
-                    .saturating_add(diverged),
+                    .saturating_add(diverged)
+                    .saturating_add(place),
             )
             .unwrap_or(SUBST_UNACCOUNTED_MAX)
             .min(SUBST_UNACCOUNTED_MAX);
@@ -3359,14 +3393,15 @@ impl Sema<'_, '_> {
                 emit_err(
                     at,
                     format!(
-                        "key {} unaccounted mismatch: stored {} != recomputed {} (region={}, misses={}, unlinked={}, diverged={})",
+                        "key {} unaccounted mismatch: stored {} != recomputed {} (region={}, misses={}, unlinked={}, diverged={}, place={})",
                         id.index(),
                         stored,
                         recomputed,
                         unacc_region,
                         misses,
                         unlinked,
-                        diverged
+                        diverged,
+                        place
                     ),
                 );
             }
@@ -3378,7 +3413,7 @@ impl Sema<'_, '_> {
 
     /// WP-4979: a failed function template deduction or partial
     /// specialization match whose scope buffered evidence and whose key was
-    /// lost only to a recording gap ([`Sema::key_scope_droppable`]) charges
+    /// lost only to a recording gap ([`Sema::key_scope_lost_attempt`]) charges
     /// the key whose answer depended on it. One that did neither is lost: no
     /// key, no miss on an enclosing key, and the unit's keys still claim to be
     /// complete.
@@ -3404,7 +3439,9 @@ impl Sema<'_, '_> {
     /// 1. Every reached occurrence of a failed attempt has a covering keyed row
     ///    or a `SpecMiss`.
     /// 2. No `SpecMiss` remains at an occurrence covered by failed key(s) when
-    ///    no uncovered attempt or non-attempt miss justifies it.
+    ///    no uncovered attempt or non-attempt miss justifies it. A miss loaded
+    ///    from a snapshot or a declaration image is justified: the unit that
+    ///    wrote it had the attempts, and ran this check if it verified.
     fn verify_failed_attempt_evidence(&self) {
         use kiln_ast::written_refs::{SubstKind, SubstOutcome};
 
@@ -3543,8 +3580,7 @@ impl Sema<'_, '_> {
                 continue;
             }
             let name = self.decl_name(attempt.owner);
-            let key_claims_complete =
-                attempt.key.is_some_and(|k| wr.subst_key(k).unaccounted() == Some(0));
+            let key_claims_complete = attempt.key.is_some_and(|k| wr.subst_reached_accounted(k));
             let has_miss = wr
                 .spec_misses()
                 .iter()
@@ -3592,8 +3628,7 @@ impl Sema<'_, '_> {
         }
         let wr = &self.ast.written_refs;
         let sm = self.diags.sm();
-        let key_claims_complete =
-            attempt.key.is_some_and(|k| wr.subst_key(k).unaccounted() == Some(0));
+        let key_claims_complete = attempt.key.is_some_and(|k| wr.subst_reached_accounted(k));
         // Post-order stack of `(node_id, verified_subtree_deficit)` for
         // strictly nested child nodes already verified against `WrittenRefs`.
         let mut verified_children: Vec<(u32, u32)> = Vec::new();
@@ -3688,9 +3723,9 @@ impl Sema<'_, '_> {
             return;
         }
         let mut all_complete = FxHashMap::<DeclId, bool>::default();
-        for (id, key) in wr.subst_keys().filter(|(_, key)| key.kind == SubstKind::PartialMatch) {
+        for (id, _) in wr.subst_keys().filter(|(_, key)| key.kind == SubstKind::PartialMatch) {
             let decl = wr.subst_region_decl(&self.ast, id);
-            let complete = key.unaccounted() == Some(0);
+            let complete = wr.subst_reached_accounted(id);
             all_complete.entry(decl).and_modify(|all| *all &= complete).or_insert(complete);
         }
         for miss in wr.spec_misses() {
@@ -3921,6 +3956,24 @@ impl Sema<'_, '_> {
             };
             self.ast.written_refs.set_routes(w, rs);
         }
+    }
+
+    /// Records on the row `w` what the lookup of its call's name found
+    /// before argument-dependent lookup, selected or not (spec/ast.md
+    /// §18.13.11); nothing without `cands` (a class member's name).
+    pub(crate) fn note_written_call_ordinary(
+        &mut self,
+        w: WrittenRefId,
+        cands: Option<&[(DeclId, DeclId)]>,
+    ) {
+        let Some(cands) = cands else { return };
+        let how = if self.ast.written_refs.get(w).qualifier.link() == QualLink::None {
+            RefLookup::Unqualified
+        } else {
+            RefLookup::Qualified
+        };
+        let s = self.intern_cands(cands, how, 0);
+        self.ast.written_refs.set_ordinary_candidates(w, s);
     }
 
     fn failed_written_call_routes(
@@ -5403,7 +5456,7 @@ impl Sema<'_, '_> {
     /// `Both`, or none to keep) and the associated set; `None` when a
     /// class member was selected (spec/ast.md §18.7.4).
     pub(crate) fn written_call_lookup(
-        &self,
+        &mut self,
         entity: Option<DeclId>,
         found: Option<DeclId>,
         f: &crate::overload::adl::AdlFacts,
@@ -5435,7 +5488,7 @@ impl Sema<'_, '_> {
                 None
             }
         });
-        Some((how, AdlSet::from_assoc(&f.assoc)))
+        Some((how, self.adl_set_of_facts(f)))
     }
 
     /// Sets `how` and the using-directive of entry `id`, which just got
