@@ -5,7 +5,9 @@ use std::fmt;
 use kiln_ast::decl::{DeclKind, FriendKind, PayloadClass};
 use kiln_ast::exact_map::is_before_in_tu;
 use kiln_ast::linkage::LanguageLinkage;
-use kiln_ast::lookup::{LookupKind, NsLookupEntry, NsLookupResult, is_type_kind};
+use kiln_ast::lookup::{
+    LookupEdgeProvider, LookupKind, NsLookupEntry, NsLookupResult, is_type_kind,
+};
 use kiln_ast::names::DeclName;
 use kiln_ast::types::{Nns, TypeView};
 use kiln_ast::{Ast, DeclId, NnsId};
@@ -21,6 +23,35 @@ use super::{
 /// A block declaration can occupy an identity without introducing a
 /// binding into its target namespace. Index those names for this check only.
 type BlockExterns = FxHashMap<(DeclId, DeclName), Vec<DeclId>>;
+
+/// What the first name that a moved using-declaration writes finds from its
+/// new place, compared with what it found before.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FirstName {
+    /// The declaration it named, declared before the using-declaration.
+    Same,
+    /// This one instead of it, or beside it.
+    Other(DeclId),
+    /// Nothing, or no answer that is certain.
+    Unknown,
+}
+
+/// The first name that a using-declaration writes.
+enum Written {
+    /// `::`, which every place reads alike.
+    Global,
+    /// A name for this declaration.
+    Name(DeclId),
+    /// A template of this declaration, with arguments that name more.
+    Template(DeclId),
+    /// The operand of `using enum` without a qualifier.
+    Enumeration(DeclName),
+    Unreadable,
+}
+
+/// The namespaces whose members one level of unqualified lookup sees, each
+/// with the placement that its members must have to be seen there.
+type Level = Vec<(DeclId, Option<bool>)>;
 
 /// Why an identity could not be matched under a selective namespace move.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -373,10 +404,18 @@ impl<'a> DeclIdentityMove<'a> {
         }
         let ast = self.ast;
         let mut incoming = Vec::new();
+        let mut nested = Vec::new();
         let mut blocks = BlockExterns::default();
         for d in ast.decls.ids() {
             if let Some(ns) = kiln_abi::mangle::local_extern_ns(ast, d) {
                 blocks.entry((ast.first(ns), ast.decls.get(d).name())).or_default().push(d);
+            }
+            if matches!(ast.decls.get(d).kind(), DeclKind::Using | DeclKind::UsingEnum)
+                && !self.moved.contains(&d)
+                && self.is_moved(d) == Some(true)
+                && ast.semantic_parent(d).is_some_and(|p| is_ns(ast.decls.get(p).kind()))
+            {
+                nested.push(d);
             }
             // A selected namespace must land at an unoccupied path. Its
             // descendants then cannot compete with a pre-image name there.
@@ -399,6 +438,9 @@ impl<'a> DeclIdentityMove<'a> {
         for d in incoming {
             self.check_destination(d, &blocks)?;
         }
+        for d in nested {
+            self.check_first_name(d)?;
+        }
         Ok(())
     }
 
@@ -409,24 +451,26 @@ impl<'a> DeclIdentityMove<'a> {
     ) -> Result<(), DeclIdentityMoveError> {
         let ast = self.ast;
         let kind = ast.decls.get(d).kind();
-        let ns = ast.enclosing_namespace_by_ctx(d);
-        let path = namespace_path(ast, ns).ok_or(DeclIdentityMoveError::Unkeyable(d))?;
-        let tail =
-            path.strip_prefix(self.rename.from).ok_or(DeclIdentityMoveError::Unkeyable(d))?;
-        let effective = self.rename.to.iter().chain(tail).copied();
+        let effective = self.destination_path(d).ok_or(DeclIdentityMoveError::Unkeyable(d))?;
+        let effective = effective.iter().copied();
         if kind == DeclKind::Namespace {
-            if let Some(existing) = self.existing_namespace(d, effective.clone())? {
+            if let Some(existing) = self.existing_namespace(d, effective)? {
                 return Err(DeclIdentityMoveError::DestinationCollision { incoming: d, existing });
             }
-        } else if let Some(scope) = self.existing_namespace(d, effective.clone())? {
+        } else if let Some(scope) = self.existing_namespace(d, effective)? {
             self.check_destination_name(d, scope, blocks)?;
         }
         if matches!(kind, DeclKind::Using | DeclKind::UsingEnum) {
-            let existing = |n| self.existing_namespace(d, effective.clone().take(n)).ok()?;
-            let nearest = (0..=effective.clone().count()).rev().find_map(existing);
-            self.check_qualifier(d, nearest.unwrap_or(ast.tu))?;
+            self.check_first_name(d)?;
         }
         Ok(())
+    }
+
+    // The path of the namespace that the edited text has moved `d` in.
+    fn destination_path(&self, d: DeclId) -> Option<Vec<&'a str>> {
+        let path = namespace_path(self.ast, self.ast.enclosing_namespace_by_ctx(d))?;
+        let tail = path.strip_prefix(self.rename.from)?;
+        Some(self.rename.to.iter().chain(tail).copied().collect())
     }
 
     fn existing_namespace<'p>(
@@ -494,59 +538,108 @@ impl<'a> DeclIdentityMove<'a> {
         Ok(())
     }
 
-    // The first component of what using-declaration `u` names is looked up
-    // from the destination after the move. A name that an enclosing
-    // namespace `scope` has there, declared before `u`, captures it.
-    fn check_qualifier(&self, u: DeclId, scope: DeclId) -> Result<(), DeclIdentityMoveError> {
+    fn check_first_name(&self, u: DeclId) -> Result<(), DeclIdentityMoveError> {
+        match self.first_name(u) {
+            FirstName::Other(existing) => {
+                Err(DeclIdentityMoveError::DestinationCollision { incoming: u, existing })
+            }
+            FirstName::Same | FirstName::Unknown => Ok(()),
+        }
+    }
+
+    // Look up the first name that using-declaration `u` writes from its new
+    // place ([basic.lookup.unqual]): among what the destination and the
+    // namespaces around it have before `u`, and what moves there with it.
+    fn first_name(&self, u: DeclId) -> FirstName {
         let ast = self.ast;
-        let Some((first, name, whole)) = first_component(ast, u) else { return Ok(()) };
-        let entity = |d| {
-            let d = ast.resolve_alias(ast.strip_shadow(d));
-            canonical_selection(ast, self.target(d).unwrap_or(d))
+        let from = self.rename.from.len();
+        let to = self.rename.to.len();
+        let mut source: Vec<_> = enclosing(ast, ast.enclosing_namespace_by_ctx(u)).collect();
+        source.reverse();
+        let (first, name, kind, arguments) = match written_first(ast, self.sm, u) {
+            Written::Global => return FirstName::Same,
+            Written::Unreadable => return FirstName::Unknown,
+            Written::Name(d) => (d, ast.decls.get(d).name(), LookupKind::Nested, false),
+            Written::Template(d) => (d, ast.decls.get(d).name(), LookupKind::Nested, true),
+            Written::Enumeration(name) => {
+                let levels: Vec<Level> = source.iter().map(|&ns| vec![(ns, None)]).collect();
+                let found = self.nearest(u, name, LookupKind::All, &levels);
+                let [(first, _)] = found[..] else { return FirstName::Unknown };
+                (first, name, LookupKind::All, false)
+            }
         };
-        let source: Vec<_> = enclosing(ast, ast.enclosing_namespace_by_ctx(u)).collect();
-        for ns in enclosing(ast, scope).take_while(|ns| !source.contains(ns)) {
-            let (NsLookupResult::Found(found) | NsLookupResult::Ambiguous(found)) =
-                ast.lookup_ns_qualified(ns, name, LookupKind::Nested)
-            else {
-                continue;
-            };
-            for e in found {
-                let other = entity(e.decl);
-                if other == entity(first)
-                    || self.is_later(e.found, u)
-                    || whole && self.names_targets(u, other)
-                {
-                    continue;
+        let Some(path) = self.destination_path(u) else { return FirstName::Unknown };
+        let level = |depth: usize| {
+            let there = self.existing_namespace(u, path.iter().copied().take(depth));
+            let there = there.ok().flatten().map(|ns| (ns, Some(false)));
+            let along = depth.checked_sub(to).and_then(|below| source.get(from + below));
+            there.into_iter().chain(along.map(|&ns| (ns, Some(true)))).collect()
+        };
+        let levels: Vec<Level> = (0..=path.len()).map(level).collect();
+        let found = self.nearest(u, name, kind, &levels);
+        let first = written_entity(ast, first);
+        if let Some(&(other, _)) = found.iter().find(|(d, _)| *d != first) {
+            FirstName::Other(other)
+        } else if !arguments && found.iter().any(|&(_, before)| before) {
+            FirstName::Same
+        } else {
+            FirstName::Unknown
+        }
+    }
+
+    // What `name` finds from the innermost of `levels`, and whether each is
+    // certain to be declared before `u`. What is certain to come after `u`
+    // is not found. A using-directive puts what it brings at the innermost
+    // level around the nominated namespace ([namespace.udir]/2). The lookup
+    // tables do not say where a directive stands: that is never certain.
+    fn nearest(
+        &self,
+        u: DeclId,
+        name: DeclName,
+        kind: LookupKind,
+        levels: &[Level],
+    ) -> Vec<(DeclId, bool)> {
+        let ast = self.ast;
+        let mut found: Vec<Vec<(DeclId, bool)>> = vec![Vec::new(); levels.len()];
+        for (depth, level) in levels.iter().enumerate() {
+            for &(ns, moves) in level {
+                for d in lookup_in(ast, &Members(ast), ns, name, kind) {
+                    let entity = written_entity(ast, d.decl);
+                    let orders: Vec<_> = ast
+                        .local_ordinary(ns, name)
+                        .filter(|&r| written_entity(ast, r) == entity)
+                        .filter(|&r| moves.is_none() || self.is_moved(r) != moves.map(|m| !m))
+                        .map(|r| self.is_moved(r).and_then(|_| self.is_before(r, u)))
+                        .filter(|&before| before != Some(false))
+                        .collect();
+                    if !orders.is_empty() {
+                        found[depth].push((entity, orders.contains(&Some(true))));
+                    }
                 }
-                let existing = canonical_selection(ast, other);
-                return Err(DeclIdentityMoveError::DestinationCollision { incoming: u, existing });
+                for d in lookup_in(ast, &Nominated(ast, ns), ns, name, kind) {
+                    let around: Vec<_> =
+                        enclosing(ast, ast.enclosing_namespace_by_ctx(d.found)).collect();
+                    let at = levels[..=depth]
+                        .iter()
+                        .rposition(|level| level.iter().any(|(ns, _)| around.contains(ns)));
+                    found[at.unwrap_or(0)].push((written_entity(ast, d.decl), false));
+                }
             }
         }
-        Ok(())
+        found.into_iter().rev().find(|at| !at.is_empty()).unwrap_or_default()
     }
 
-    // Whether `d` was first declared after `u`. What another unit declares
-    // was imported before.
-    fn is_later(&self, d: DeclId, u: DeclId) -> bool {
+    // Whether `d` was declared before `u`. `None` if their positions do not
+    // say: in one macro expansion, or in another unit.
+    fn is_before(&self, d: DeclId, u: DeclId) -> Option<bool> {
         let ast = self.ast;
-        let unit = |d| ast.modules.owner(ast.first(d)).unit;
-        let at = |d| ast.decls.get(ast.first(d)).loc();
-        unit(d) == unit(u) && is_before_in_tu(self.sm, at(u), at(d))
-    }
-
-    // Whether namespace `ns` has exactly the targets of `u` under its name.
-    fn names_targets(&self, u: DeclId, ns: DeclId) -> bool {
-        let ast = self.ast;
-        let entity = |d| canonical_selection(ast, ast.strip_shadow(d));
-        let targets: FxHashSet<_> = ast.using_shadows(u).map(entity).collect();
-        ast.decls.get(ns).kind() == DeclKind::Namespace
-            && match ast.lookup_ns_qualified(ns, ast.decls.get(u).name(), LookupKind::All) {
-                NsLookupResult::Found(v) => {
-                    v.iter().map(|e| entity(e.decl)).collect::<FxHashSet<_>>() == targets
-                }
-                _ => false,
-            }
+        let unit = |d| ast.modules.owner(d).unit;
+        let at = |d| ast.decls.get(d).loc();
+        let known = |a, b| unit(a) == unit(b) && is_before_in_tu(self.sm, at(a), at(b));
+        if ast.redecls_of(d).any(|r| known(r, u)) {
+            return Some(true);
+        }
+        ast.redecls_of(d).all(|r| known(u, r)).then_some(false)
     }
 
     // The edit can put using-declaration `u` after whatever the namespace
@@ -595,20 +688,16 @@ impl<'a> DeclIdentityMove<'a> {
     // using-directive. Then the moved one adds nothing to any lookup.
     fn is_member_before(&self, u: DeclId, scope: DeclId, name: DeclName, target: DeclId) -> bool {
         let ast = self.ast;
-        let member = |e: &NsLookupEntry| {
-            canonical_selection(ast, ast.strip_shadow(e.decl)) == target
-                && around(ast, e.found).any(|ns| ns == scope)
-                && !self.is_later(e.found, u)
-        };
-        match ast.lookup_ns_qualified(scope, name, LookupKind::All) {
-            NsLookupResult::Found(v) => v.iter().any(member),
-            _ => false,
-        }
+        let is_target = |d| canonical_selection(ast, ast.strip_shadow(d)) == target;
+        lookup_in(ast, ast, scope, name, LookupKind::All).iter().any(|e| is_target(e.decl))
+            && ast
+                .local_ordinary(scope, name)
+                .any(|d| is_target(d) && self.is_before(d, u) == Some(true))
     }
 
     // A `using enum` where the destination has something under the name of the
-    // enumeration. Only one that adds no enumerator is accepted, unless it
-    // would name another enumeration there now ([enum.udecl]/1).
+    // enumeration. Only one that still names it and adds no enumerator is
+    // accepted ([enum.udecl]/1).
     fn check_enumeration_name(
         &self,
         u: DeclId,
@@ -630,7 +719,7 @@ impl<'a> DeclIdentityMove<'a> {
         let known = |(name, targets): &(DeclName, Vec<DeclId>)| {
             targets.iter().all(|&t| self.is_member_before(u, scope, *name, t))
         };
-        if !introduced.iter().all(known) {
+        if self.first_name(u) != FirstName::Same || !introduced.iter().all(known) {
             return found.first().map_or(Ok(()), |e| Err(collision(entity(e.decl))));
         }
         let ns = ast.decl_qualifier(u).and_then(|nns| named_namespace(ast, nns));
@@ -720,12 +809,16 @@ impl<'a> DeclIdentityMove<'a> {
         if matches!(kind, DeclKind::Using | DeclKind::UsingEnum) {
             // A call through either namespace would choose among the targets
             // and what else is there after the move: only a target is exempt,
-            // and only if a using-declaration of it adds nothing.
+            // and only if the using-declaration still names it and adds nothing.
             let new = |&t: &DeclId| {
                 kind == DeclKind::Using && !self.is_member_before(incoming, scope, name, t)
             };
             let other = candidates.into_iter().find(|d| !targets.contains(d));
             let other = other.or_else(|| targets.iter().copied().find(new));
+            let other = other.or_else(|| {
+                let same = kind != DeclKind::Using || self.first_name(incoming) == FirstName::Same;
+                targets.first().copied().filter(|_| !same)
+            });
             return other.map_or(Ok(()), |existing| Err(collision(existing)));
         }
         let mut incoming_shape = None;
@@ -783,28 +876,95 @@ fn enclosing(ast: &Ast, ns: DeclId) -> impl Iterator<Item = DeclId> + '_ {
     std::iter::successors(Some(ast.first(ns)), |&ns| ast.semantic_parent(ns).map(|p| ast.first(p)))
 }
 
-// The declaration that the first written component of what using-declaration
-// `u` names denotes, unless that is `::`, its name, and whether it is the
-// whole qualifier.
-fn first_component(ast: &Ast, u: DeclId) -> Option<(DeclId, DeclName, bool)> {
-    let Some(written) = ast.decl_qualifier(u) else {
-        let named = ast.using_target(u).filter(|_| ast.decls.get(u).kind() == DeclKind::UsingEnum);
-        return named.map(|e| (e, ast.decls.get(u).name(), false));
+// A declaration as a name in the text denotes it: an alias is not what it
+// names.
+fn written_entity(ast: &Ast, d: DeclId) -> DeclId {
+    canonical_selection(ast, ast.strip_shadow(d))
+}
+
+fn written_first(ast: &Ast, sm: &SourceManager, u: DeclId) -> Written {
+    let Some(mut first) = ast.decl_qualifier(u) else {
+        return written_name(ast, sm, u).map_or(Written::Unreadable, Written::Enumeration);
     };
-    let mut first = written;
     while let Some(prefix) = ast.types.nns_prefix(first) {
         first = prefix;
     }
-    let d = match ast.types.nns_view(first) {
-        Nns::Namespace { ns, .. } => ns,
-        Nns::NamespaceAlias { alias, .. } => alias,
+    match ast.types.nns_view(first) {
+        Nns::Global => Written::Global,
+        Nns::Namespace { ns, .. } => Written::Name(ns),
+        Nns::NamespaceAlias { alias, .. } => Written::Name(alias),
         Nns::Type { ty, .. } => match ast.types.view(ty.ty()) {
-            TypeView::Typedef { decl, .. } => decl,
-            _ => ast.types.as_record(ty).or_else(|| ast.types.as_enum(ty))?,
+            TypeView::Typedef { decl, .. } => Written::Name(decl),
+            TypeView::Using { shadow, .. } => Written::Name(ast.strip_shadow(shadow)),
+            TypeView::TemplateSpecialization { name, .. } => {
+                ast.types.template_decl(name).map_or(Written::Unreadable, Written::Template)
+            }
+            TypeView::Record(d) | TypeView::Enum(d) => ast
+                .spec_info(d)
+                .map_or(Written::Name(d), |(_, spec)| Written::Template(spec.template)),
+            _ => Written::Unreadable,
         },
-        _ => return None,
-    };
-    Some((d, ast.decls.get(d).name(), first == written))
+        _ => Written::Unreadable,
+    }
+}
+
+// The name in the text at `u`, a `using enum` declaration. Its own name is
+// that of the enumeration, also where a typedef is written.
+fn written_name(ast: &Ast, sm: &SourceManager, u: DeclId) -> Option<DeclName> {
+    let (file, at) = sm.offset_of(sm.spelling_loc(ast.decls.get(u).loc()))?;
+    let text = sm.text(file).get(at as usize..)?;
+    let end = text.find(|c: char| !c.is_alphanumeric() && c != '_')?;
+    let (name, rest) = text.split_at(end);
+    let name = ast.symbols().get(name).filter(|_| !rest.starts_with('\\'))?;
+    Some(DeclName::ident(name))
+}
+
+fn lookup_in(
+    ast: &Ast,
+    edges: &impl LookupEdgeProvider,
+    ns: DeclId,
+    name: DeclName,
+    kind: LookupKind,
+) -> Vec<NsLookupEntry> {
+    match ast.lookup_ns_qualified_with_edges(edges, ns, name, kind) {
+        NsLookupResult::NotFound => Vec::new(),
+        NsLookupResult::Found(v) | NsLookupResult::Ambiguous(v) => v,
+    }
+}
+
+// The members of a namespace without what its using-directives bring.
+struct Members<'a>(&'a Ast);
+
+impl LookupEdgeProvider for Members<'_> {
+    fn local_ordinary(&self, ctx: DeclId, name: DeclName) -> impl Iterator<Item = DeclId> + '_ {
+        self.0.local_ordinary(ctx, name)
+    }
+
+    fn using_directives(&self, _: DeclId) -> impl DoubleEndedIterator<Item = DeclId> + '_ {
+        std::iter::empty()
+    }
+
+    fn has_no_using_directives(&self) -> bool {
+        true
+    }
+}
+
+// What the using-directives of a namespace bring, without its members.
+struct Nominated<'a>(&'a Ast, DeclId);
+
+impl LookupEdgeProvider for Nominated<'_> {
+    fn local_ordinary(&self, ctx: DeclId, name: DeclName) -> impl Iterator<Item = DeclId> + '_ {
+        let member = self.0.first(ctx) == self.0.first(self.1);
+        self.0.local_ordinary(ctx, name).filter(move |_| !member)
+    }
+
+    fn using_directives(&self, ctx: DeclId) -> impl DoubleEndedIterator<Item = DeclId> + '_ {
+        self.0.using_directives(ctx)
+    }
+
+    fn has_no_using_directives(&self) -> bool {
+        self.0.has_no_using_directives()
+    }
 }
 
 fn named_namespace(ast: &Ast, nns: NnsId) -> Option<DeclId> {

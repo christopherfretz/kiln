@@ -18583,24 +18583,51 @@ These collisions include edited programs that are valid and mean the same.
 The plan does not judge calls. One example is a header that names a function
 of the destination between two of its overloads (WP-6683).
 
-The first component of what the using-declaration names is looked up from
-the destination in the edited text. A namespace, class or enumeration of the
-destination, or of a namespace around it, that has this name and was
-declared before the using-declaration is a collision, unless it is the same
-entity or has the same targets.
+The first name that the using-declaration writes (`third` in
+`using third::f;`, `D` in `using enum D;`) is looked up from its new place:
+among what the destination and the namespaces around it have, and what moves
+with it ([basic.lookup.unqual]). `::` needs no lookup.
 
-One wrong answer remains (WP-6679): an unqualified `using enum D;` where `D`
-is an alias. The declaration records only the enumeration, so a `D` of the
-destination that is another enumeration is accepted, and the edited text
-introduces the enumerators of that one.
+- If it finds another declaration, or another one beside the one it named,
+  that is a collision, also where the destination has nothing under the name
+  of the target. A namespace alias, typedef or alias template of the same
+  name is another declaration, whatever it denotes, and so is a namespace
+  with the same targets: the edited text can mean the same, but its shadows
+  have another qualifier. For an unqualified `using enum` a declaration of
+  any kind counts.
+- The exemption for targets that the destination has already holds only if
+  the name is certain to find the declaration it named. It is not if nothing
+  is found, if a using-directive brings it, if the name has template
+  arguments, which are not looked up, or if positions do not say what comes
+  first: within one macro expansion, or for a declaration of another unit.
+  The same holds for the order of a target and the using-declaration.
+- A declaration that certainly comes after the using-declaration is not
+  found. What a using-directive or an import brings counts as found, wherever
+  that stands.
+
+A using-declaration in a namespace that moves as a whole is checked in the
+same way.
+
+Some answers are `Ok` although the edited text means something else, or does
+not compile. The known ones, which need not be all:
+
+- a using-declaration in a class that moves: its names are not looked up;
+- a first name with template arguments of which the destination captures one,
+  or a first name that is not found any more, where the destination has
+  nothing under the name of the target;
+- a function or another declaration that moves beside an overload (WP-6684):
+  a call can choose the other one.
 
 The answer is about the destination's name: whether it collides there, and
 the identity of what the declaration names. A call inside the destination
 whose candidates change is not judged here but on the edited text's own
-parse, as for any name new in the destination. This matters only if the
+parse, as for any name new in the destination. This matters if the
 destination has nothing under the name: a call there, or argument-dependent
-lookup, can then find the moved name where it found another one. For an
-unqualified call that is resolved at the definition,
+lookup, can then find the moved name where it found another one. It matters
+too for a moved `using enum` declaration if the destination has an enumerator
+of it only through a using-directive, has only some of the enumerators, or
+names one only later: a use there can then find the enumerator where it found
+something else. For an unqualified call that is resolved at the definition,
 `definition_candidates_after_move` gives no candidates to compare.
 
 A using-declaration for a member of its own namespace, or of an inline
