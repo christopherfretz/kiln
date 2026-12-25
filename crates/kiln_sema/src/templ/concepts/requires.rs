@@ -495,12 +495,13 @@ impl Substituter<'_, '_, '_> {
                 // namespace-declaration or satisfaction holder, prove `x`
                 // through the closed exception-specification walk (WP-5099);
                 // under other holders, charge as an unproven operand (WP-5018).
+                let mut unneeded = Vec::new();
                 if let Some(at) = noexcept {
-                    self.sema.resolve_operand_exc_specs(x, at);
+                    unneeded = self.sema.resolve_operand_exc_specs(x, at);
                     self.sema.note_requires_noexcept_operand(x);
                 }
                 if let Some(at) = noexcept
-                    && self.sema.can_throw(x)
+                    && self.sema.can_throw_without(x, &unneeded)
                 {
                     recs.push(SatRecord {
                         id: DiagId::note_requirement_may_throw,

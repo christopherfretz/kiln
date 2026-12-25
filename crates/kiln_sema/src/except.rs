@@ -371,8 +371,8 @@ impl Sema<'_, '_> {
             return self.recover_err(&[e], loc);
         }
         self.check_unevaluated_side_effects(e);
-        self.resolve_operand_exc_specs(e, loc);
-        let value = !self.can_throw(e);
+        let unneeded = self.resolve_operand_exc_specs(e, loc);
+        let value = !self.can_throw_without(e, &unneeded);
         self.builder().noexcept_expr(e, value, QualType::BOOL, loc, rparen)
     }
 
@@ -380,18 +380,25 @@ impl Sema<'_, '_> {
     /// `e` ([except.spec]/13: needed by `noexcept(e)`): an operand kept
     /// from a template pattern was built without resolving them (`V()`
     /// with `V`'s implicit default constructor, WP-802), as clang's
-    /// `canThrow` resolves each (`ResolveExceptionSpec`).
-    pub(crate) fn resolve_operand_exc_specs(&mut self, e: ExprId, loc: Loc) {
+    /// `canThrow` resolves each (`ResolveExceptionSpec`). Returns the
+    /// initializers of elements that the lists of array new-expressions
+    /// leave out at no use in `e` (WP-6073): no such element is built, so
+    /// what it would call is neither resolved nor looked at.
+    pub(crate) fn resolve_operand_exc_specs(&mut self, e: ExprId, loc: Loc) -> Vec<ExprId> {
         let mut fns = Vec::new();
-        let exprs = &self.ast.exprs;
-        let mut stack = vec![e];
+        let mut unneeded = Vec::new();
+        // With each expression the use of the default argument or default
+        // member initializer it is in.
+        let mut stack = vec![(e, None)];
+        let mut kids = Vec::new();
         let mut seen = 0usize;
-        while let Some(x) = stack.pop() {
+        while let Some((x, place)) = stack.pop() {
             seen += 1;
             if seen > 100_000 {
                 break;
             }
-            let n = exprs.get(x);
+            let exprs = &self.ast.exprs;
+            let n = *exprs.get(x);
             match n.kind() {
                 ExprKind::UnaryExprOrTypeTraitExpr
                 | ExprKind::CXXNoexceptExpr
@@ -421,18 +428,20 @@ impl Sema<'_, '_> {
                     }
                 }
                 ExprKind::CXXDefaultArgExpr => {
-                    if let Some(def) = self.ast.default_arg_expr(x) {
-                        stack.push(def);
-                    }
+                    stack.extend(self.ast.default_arg_expr(x).map(|e| (e, Some(x))));
                 }
                 ExprKind::CXXDefaultInitExpr => {
-                    if let Some(init) = self.ast.default_init_expr(x) {
-                        stack.push(init);
-                    }
+                    stack.extend(self.ast.default_init_expr(x).map(|e| (e, Some(x))));
                 }
                 _ => {}
             }
-            exprs.children_into(x, &self.ast.lists, &mut stack);
+            exprs.children_into(x, &self.ast.lists, &mut kids);
+            stack.extend(kids.drain(..).filter(|k| !unneeded.contains(k)).map(|k| (k, place)));
+            if n.kind() == ExprKind::CXXNewExpr
+                && let Some(u) = place
+            {
+                unneeded.extend(self.unneeded_omitted_init(x, u));
+            }
         }
         for f in fns {
             self.resolve_exc_for_type(f, loc);
@@ -456,6 +465,7 @@ impl Sema<'_, '_> {
                 }
             }
         }
+        unneeded
     }
 
     /// Whether `e` is potentially-throwing ([except.spec]/6), clang's
@@ -478,6 +488,11 @@ impl Sema<'_, '_> {
     /// (`CXXConstructExpr`), destructors of bound temporaries
     /// (`CXXBindTemporaryExpr`) and conversion functions (member calls).
     pub fn can_throw(&self, e: ExprId) -> bool {
+        self.can_throw_without(e, &[])
+    }
+
+    /// [`Sema::can_throw`], not looking at the `unneeded` subexpressions.
+    pub(crate) fn can_throw_without(&self, e: ExprId, unneeded: &[ExprId]) -> bool {
         let exprs = &self.ast.exprs;
         let mut stack = vec![e];
         while let Some(x) = stack.pop() {
@@ -564,6 +579,9 @@ impl Sema<'_, '_> {
                 return true;
             }
             exprs.children_into(x, &self.ast.lists, &mut stack);
+            if !unneeded.is_empty() {
+                stack.retain(|k| !unneeded.contains(k));
+            }
         }
         false
     }

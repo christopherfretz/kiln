@@ -11288,7 +11288,18 @@ needed later). Values of non-constant-context folding (`try_fold`) are
   `use-array-new-unneeded-run.cpp`). Their initializer is built without a
   mark (`Sema::without_marks`): it is itself the record, apart from the
   deferred uses of the rest, which are replayed for every use
-  (`use-array-new-needed-run.cpp`). At each use
+  (`use-array-new-needed-run.cpp`). Building it can itself instantiate a
+  default argument, a default template argument, an exception
+  specification or the default member initializer of an aggregate
+  ([temp.inst]/3, /12, /14). For a class where it can
+  (`Sema::omitted_init_instantiates`), and for every class in an
+  initializer that is substituted, a list with a value for each element
+  where it is written gets no such initializer: the first use that leaves
+  an element out builds it, in the context of the initializer
+  (`Sema::build_omitted_init`), and the list keeps it for later uses
+  (`use-array-new-lazy-run.cpp`). A *noexcept-expression* does not look at
+  the initializer of elements that no use in its operand leaves out. At
+  each use
   `Sema::mark_omitted_elements` walks the default argument or default
   member initializer, evaluates each such bound for the use, and marks
   the initializer of the elements left out where the bound is larger than
@@ -11300,11 +11311,13 @@ needed later). Values of non-constant-context folding (`try_fold`) are
   in the initializer itself, in a template or in a discarded statement.
   There the constexpr functions that elements left out at that place need
   are defined at once, as clang defines every constexpr function it marks
-  (`Sema::for_constants`, `use-array-new-written-run.cpp`). A statement
-  expression, which the walk does not enter, marks at once. Building the
-  initializer still instantiates a default member initializer of an
-  aggregate and a default argument that overload resolution needs
-  (docs/status/deviations.md).
+  (`Sema::for_constants`, `use-array-new-written-run.cpp`), also where no
+  use leaves an element out (docs/status/deviations.md). An initializer
+  that is not built yet is not built for a use inside another default
+  argument or default member initializer: a constant there that needs it
+  is refused. A statement expression, which the walk does not enter, marks
+  at once; in an initializer that is substituted its list is the one of
+  the bound where it is written.
   Three things in an initializer are not evaluated for the use and keep
   their own place. As in clang, a builtin written directly in an
   immediate invocation takes the end of ITS OWN invocation, and the body

@@ -4368,8 +4368,20 @@ impl Sema<'_, '_> {
     /// default member initializer that is parsed, converted or substituted.
     pub(crate) fn in_default_init(&self) -> bool {
         let current = self.func.as_ref().map(|s| s.decl);
-        self.init_build.substituted == Some(current)
-            || self.inst.default_arg_uses.as_ref().is_some_and(|(owner, _)| *owner == current)
+        self.init_build.substituted == Some(current) || self.defers_default_uses()
+    }
+
+    /// Whether what the expression being built uses is deferred
+    /// ([`Sema::begin_default_arg_uses`]).
+    pub(crate) fn defers_default_uses(&self) -> bool {
+        let current = self.func.as_ref().map(|s| s.decl);
+        self.inst.default_arg_uses.as_ref().is_some_and(|(owner, _)| *owner == current)
+    }
+
+    /// Whether the expression being built is in a GNU statement expression
+    /// of a substituted default argument or default member initializer.
+    pub(crate) fn in_substituted_stmt_expr(&self) -> bool {
+        self.init_build.in_stmt_expr && !self.defers_default_uses()
     }
 
     /// Begins the substitution of a default argument or default member

@@ -20,11 +20,18 @@ int largeThen() {
          Template<S<7>>{}.p[3].v;
 }
 #line 1000
+int pendingSmall() { return PendingMember{}.p[1].v * 100 + pendingBefore() * 10 + pending(1); }
 int nestedSmall() { return SmallOuter{}.m.p[1].v * 10 + SmallOuter{}.r; }
 #line 2000
+int pendingLarge() {
+  constexpr int r = constant(3);
+  return PendingMember{}.p[3].v * 1000 + PendingBefore{}.p[2].v * 100 + pending(3) * 10 + r;
+}
 int nestedLarge() { return SmallOuter{}.m.p[3].v * 10 + LargeOuter{}.r; }
+int pendingNested() { return PendingOuter{}.r; }
 int main() {
   printf("large, small %d %d\n", largeFirst(), smallThen());
   printf("small, large %d %d\n", smallFirst(), largeThen());
   printf("nested %d %d\n", nestedSmall(), nestedLarge());
+  printf("pending %d %d %d\n", pendingSmall(), pendingLarge(), pendingNested());
 }

@@ -6,5 +6,6 @@
 //@ stdout: large, small 5555 2222
 //@ stdout: small, large 2222 5555
 //@ stdout: nested 22 55
+//@ stdout: pending 222 5575 7
 import use_array_new_order;
 #include "Inputs/use-array-new-order.inc"

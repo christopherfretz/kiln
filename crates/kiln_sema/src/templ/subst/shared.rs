@@ -424,7 +424,9 @@ impl Sema<'_, '_> {
     }
 
     /// Replaying an omitted argument marks the declarations it uses even
-    /// in an unevaluated operand (clang's `CheckCXXDefaultArgExpr`).
+    /// in an unevaluated operand (clang's `CheckCXXDefaultArgExpr`). The use
+    /// is passed too: a list of an array new-expression that leaves elements
+    /// out at it is refused if they cannot be initialized, as by clang.
     pub(crate) fn replay_shared_unevaluated_defaults(&mut self, e: ExprId) {
         for (p, u) in self.deferred_default_args_in(e) {
             self.queue_default_arg_uses(p, Some(u));
@@ -436,11 +438,17 @@ impl Sema<'_, '_> {
     /// out, without visiting nested function bodies.
     pub(crate) fn deferred_default_args_in(&mut self, e: ExprId) -> Vec<(DeclId, ExprId)> {
         let mut params = Vec::new();
+        let located = self.ast.exprs.has_source_loc_values();
+        if self.inst.deferred_default_uses.is_empty() && !located {
+            return params;
+        }
         let mut stack = self.take_walk_stack(e);
         while let Some(x) = stack.pop() {
             if self.ast.exprs.get(x).kind() == ExprKind::CXXDefaultArgExpr {
                 let p = self.ast.exprs.default_arg_param(x);
-                if self.deferred_default_arg_uses(p).is_some() || self.holds_located_array_new(p) {
+                if self.deferred_default_arg_uses(p).is_some()
+                    || located && self.holds_located_array_new(p)
+                {
                     params.push((p, x));
                 }
             } else {

@@ -2521,6 +2521,25 @@ impl ExprArena {
         n.bits |= ExprFlags::DESIGNATED.0;
     }
 
+    /// Gives the list `e` of an array new-expression the initializer of the
+    /// elements it leaves out, built for the first use that has such
+    /// elements.
+    ///
+    /// # Panics
+    /// If `e` is no initializer list or has one.
+    pub fn set_array_list_filler(&mut self, e: ExprId, filler: ExprId) {
+        let n = &mut self.nodes[e.index() as usize];
+        if n.kind == ExprKind::CXXParenListInitExpr {
+            assert!(n.b == 0, "the list has a filler");
+            n.b = filler.raw();
+            return;
+        }
+        assert!(n.kind == ExprKind::InitListExpr, "expected a list, found {:?}", n.kind);
+        let extra = &mut self.init_lists[n.b as usize];
+        assert!(extra.array_filler.is_none(), "the list has a filler");
+        extra.array_filler = Some(filler);
+    }
+
     /// Makes the prefix `++`/`--` `e` a prvalue: C17 6.5.3.1p2 defines
     /// `++E` as `E += 1`, which is not an lvalue in C (6.5.16p3).
     pub fn set_c_prefix_incdec_prvalue(&mut self, e: ExprId) {
@@ -3106,6 +3125,11 @@ impl ExprArena {
     /// computed them.
     pub fn source_loc_values(&self, e: ExprId) -> Option<&SourceLocValues> {
         self.cold.source_loc.get(e)
+    }
+
+    /// Whether any expression has source-location values.
+    pub fn has_source_loc_values(&self) -> bool {
+        !self.cold.source_loc.is_empty()
     }
 
     /// Records the source-location values of `e` (once).

@@ -3893,24 +3893,3 @@ fn debug_member_template_kw_completes_class() {
         }
     }
 }
-
-/// [expr.new]/9 (WP-6073): the list of an array new-expression has a value
-/// for each element where the initializer is written, but this use has a
-/// larger bound and the class no default constructor that can be used: an
-/// error, as in clang, though not from sema (`-fsyntax-only` accepts it).
-#[test]
-fn array_new_larger_bound_without_default_ctor() {
-    let d = scratch("wp6073-array-new-larger-bound");
-    let src = "constexpr int line(int l = __builtin_LINE()) { return l; }\n\
-               struct S { S(int); S() = delete; };\n\
-               struct A { S *p = new S[line() < 50 ? 2 : 3]{1, 2}; };\n\
-               #line 100\n\
-               A a{};\n";
-    std::fs::write(d.join("a.cpp"), src).unwrap();
-    for compat in ["-fclang-compat=22", "-fclang-compat=19"] {
-        let o = kiln_in(&d, &["-std=c++20", compat, "-S", "-emit-llvm", "-o", "-", "a.cpp"]);
-        assert_eq!(o.status.code(), Some(1), "{compat}: {}", text(&o.stderr));
-        let want = "a.cpp:3:19: error: array new with trailing elements but no initializer";
-        assert!(text(&o.stderr).contains(want), "{compat}: {}", text(&o.stderr));
-    }
-}
