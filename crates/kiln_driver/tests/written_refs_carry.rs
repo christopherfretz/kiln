@@ -14912,14 +14912,24 @@ static_assert(a && !b && !c && d && e && f && g && h);
             "traits.cpp",
         ]);
         assert_eq!(o.code, 0, "{compat}:\n{}", o.stderr);
-        for ok_case in ["NoThrowFn", "ThrowFn", "ZeroArgNt", "TwoArgNt", "std::hash<int>"] {
+        // `__call_is_nt(typename _Result::__invoke_type{})` picks the overload
+        // of `std::__invoke_other`. The conversions to the tags of the other
+        // overloads that take as many arguments read each tag and
+        // `__invoke_other`, and no record names them (WP-6409).
+        for (ok_case, tags) in [
+            ("NoThrowFn", 5),
+            ("ThrowFn", 5),
+            ("ZeroArgNt", 0),
+            ("TwoArgNt", 3),
+            ("std::hash<int>", 5),
+        ] {
             assert!(
                 o.stdout.lines().any(|l| {
                     l.starts_with("keys  key=base-clause:std::__call_is_nothrow@")
                         && l.contains(ok_case)
-                        && no_cert(l).ends_with("unaccounted=0")
+                        && no_cert(l).ends_with(&format!("unaccounted={tags}"))
                 }),
-                "{compat}: expected unaccounted=0 __call_is_nothrow for {ok_case}:\n{}",
+                "{compat}: expected unaccounted={tags} __call_is_nothrow for {ok_case}:\n{}",
                 o.stdout
             );
             assert!(
@@ -14937,9 +14947,9 @@ static_assert(a && !b && !c && d && e && f && g && h);
                 o.stdout.lines().any(|l| {
                     l.starts_with("keys  key=base-clause:std::__call_is_nothrow@")
                         && l.contains(charge_case)
-                        && no_cert(l).ends_with("unaccounted=1")
+                        && no_cert(l).ends_with("unaccounted=6")
                 }),
-                "{compat}: {charge_case} must fail closed with unaccounted=1:\n{}",
+                "{compat}: {charge_case} must fail closed with unaccounted=6:\n{}",
                 o.stdout
             );
         }
@@ -15411,12 +15421,14 @@ static_assert(!a1::value && !a2::value && !a3::value && c1::value && c2::value);
     let keys = "-fkiln-written-ref-keys";
     let dump = [std, keys, "-fsyntax-only", "-fkiln-dump-written-refs"];
     let one = trait_key_accounts(&run(&[&dump[..], &["one.cpp"]].concat()));
+    // One of each is the class between, which no record names: `D`, `P`,
+    // `DC` and `PC` (WP-6409).
     let want = [
-        ("Conv<Src, Meta>", "0 unaccounted=1"),
-        ("Ctor<T2, Src2>", "0 unaccounted=1"),
+        ("Conv<Src, Meta>", "0 unaccounted=2"),
+        ("Ctor<T2, Src2>", "0 unaccounted=2"),
         ("Conv<S6, Meta *>", "0 unaccounted=1"),
-        ("Conv<SrcC, Meta>", "0 unaccounted=0"),
-        ("Ctor<T2C, Src2>", "0 unaccounted=0"),
+        ("Conv<SrcC, Meta>", "0 unaccounted=1"),
+        ("Ctor<T2C, Src2>", "0 unaccounted=1"),
     ];
     for (k, a) in want {
         assert_eq!(one.get(k).map(String::as_str), Some(a), "{k}: {one:?}");
@@ -16311,8 +16323,9 @@ fn wp5078_part_read_sets_carry_through_pch_and_bmi() {
     for i in 1..=13 {
         // `CA5`'s class template member exception specification is held by
         // its member declaration extent, which charges it conservatively
-        // (WP-5068).
-        let clean = if i == 5 { "unaccounted=1" } else { "unaccounted=0" };
+        // (WP-5068). The others up to 10 convert to `X` from `SC` in the part,
+        // whose records name neither (WP-6409, one miss for the part).
+        let clean = if i <= 10 { "unaccounted=1" } else { "unaccounted=0" };
         for (pre, want) in [("A", "unaccounted=1"), ("CA", clean)] {
             let k = format!("{pre}{i}<int>");
             assert!(one.get(&k).is_some_and(|a| a.ends_with(want)), "{k}: {one:?}");
@@ -17798,9 +17811,14 @@ bool eq(const std::optional<n::M> &a, const std::optional<n::M> &b) { return a =
         }
         // At compat 19 the conversions to `std::optional` reject constructor
         // templates before their default arguments: those count (WP-5745).
-        let optional = if compat.ends_with("19") { "3 unaccounted=1" } else { "3 unaccounted=0" };
-        for k in keys {
-            assert_eq!(pre.get(k).map(String::as_str), Some(optional), "{compat} pre {k}");
+        let left_out = u16::from(compat.ends_with("19"));
+        // The conversions of `n::M` to `MA` and of `std::optional<n::M>` to
+        // `std::nullopt_t` read a class that no record names (WP-6409).
+        // At compat 22 one declaration that the mixed keys read has a miss for
+        // the same reason; at 19 it had one before.
+        for (k, reads) in keys.into_iter().zip([1 + left_out, 3, 3]) {
+            let want = format!("3 unaccounted={reads}");
+            assert_eq!(pre.get(k), Some(&want), "{compat} pre {k}");
         }
         let post = run("post.cpp", "-std=c++17");
         assert!(post.keys().all(|k| !k.contains("n::M")), "{compat} post: {post:?}");
@@ -17811,16 +17829,19 @@ bool eq(const std::optional<n::M> &a, const std::optional<n::M> &b) { return a =
         // the `__and_v` pairs over `b::M` and certifies by rule R4 (charged
         // before WP-5139).
         for k in keys.map(|k| k.replace("n::M", "b::M")) {
-            let got = post.get(&k).map(String::as_str);
-            // The unmixed key converts nothing after the move.
-            let want = if k.contains("optional<") { optional } else { "3 unaccounted=0" };
-            assert_eq!(got, Some(want), "{compat} post {k}: {post:?}");
+            // The unmixed key converts nothing after the move. The mixed ones
+            // read `std::nullopt_t`.
+            let reads = if k.contains("optional<") { 1 + left_out } else { 0 };
+            let want = format!("3 unaccounted={reads}");
+            assert_eq!(post.get(&k), Some(&want), "{compat} post {k}: {post:?}");
         }
         for f in ["ctl_int.cpp", "ctl_long.cpp"] {
             let ctl = run(f, "-std=c++17");
-            for k in keys {
-                let want = Some("3 unaccounted=1");
-                assert_eq!(ctl.get(k).map(String::as_str), want, "{compat} {f} {k}");
+            // The missed base choice, `MA` and, for the mixed ones,
+            // `std::nullopt_t`.
+            for (k, reads) in keys.into_iter().zip([2, 3, 3]) {
+                let want = format!("3 unaccounted={reads}");
+                assert_eq!(ctl.get(k), Some(&want), "{compat} {f} {k}");
             }
         }
         let corpus =
@@ -17829,13 +17850,14 @@ bool eq(const std::optional<n::M> &a, const std::optional<n::M> &b) { return a =
             ("Conv<Sel<int>, Meta>", "0 unaccounted=0"),
             ("Conv<Sel<HC<long>>, Meta>", "0 unaccounted=0"),
             ("Conv<Sel<DT<int>>, Meta>", "0 unaccounted=1"),
-            ("Conv<Sel<DT<long>>, Meta>", "0 unaccounted=1"),
+            // And `Other`, the result of the conversion function (WP-6409).
+            ("Conv<Sel<DT<long>>, Meta>", "0 unaccounted=2"),
             ("Copy<MA<int>>", "0 unaccounted=0"),
             ("Copy<MA<HC<long>>>", "0 unaccounted=0"),
             ("Copy<MA<DT<int>>>", "0 unaccounted=1"),
             ("Copy<MA<DT<long>>>", "0 unaccounted=1"),
             ("Conv<SelT<int>, Meta>", "0 unaccounted=1"),
-            ("Conv<SelT<long>, Meta>", "0 unaccounted=1"),
+            ("Conv<SelT<long>, Meta>", "0 unaccounted=2"),
         ];
         for (k, a) in want {
             assert_eq!(corpus.get(k).map(String::as_str), Some(a), "{compat} {k}: {corpus:?}");
@@ -17901,7 +17923,9 @@ static_assert(kf::value && kd::value);
         for (member, want) in [
             ("H<int>", "0 unaccounted=1"),
             ("H<long>", "0 unaccounted=1"),
-            ("HC<long>", "0 unaccounted=0"),
+            // `Flip` and `Deep` run the variable's trait again, and nothing in
+            // their account names its classes (WP-6409).
+            ("HC<long>", "0 unaccounted=1"),
         ] {
             std::fs::write(dir.join("t.cpp"), src(member)).unwrap();
             let flags = ["-std=c++20", "-fsyntax-only", "-fkiln-written-ref-keys"];
@@ -18060,7 +18084,8 @@ static_assert(s::value);
     let image = "-fkiln-bmi-image";
     for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
         for (depth, bot, want) in [
-            (2, None, "0 unaccounted=0"),
+            // Complete but for the classes of its conversions (WP-6409).
+            (2, None, "0 unaccounted=1"),
             (24, None, "0 unaccounted=1"),
             (60, Some(false), "0 unaccounted=1"),
             (30, Some(true), "0 unaccounted=1"),
@@ -18267,6 +18292,7 @@ fn wp5074_base_choice_reads_carry_through_pch_and_bmi() {
         let keys = "-fkiln-written-ref-keys";
         let dump = [std, compat, keys, "-fsyntax-only", "-fkiln-dump-written-refs"];
         let one = trait_key_accounts(&run(&[&dump[..], &["one.cpp"]].concat()));
+        // `RCv` and `RIc` convert to `Meta`, which no record names (WP-6409).
         let want = [
             ("Cm<S10<long>>", "0 unaccounted=1"),
             ("Cv<S9<long>>", "0 unaccounted=1"),
@@ -18281,14 +18307,14 @@ fn wp5074_base_choice_reads_carry_through_pch_and_bmi() {
             ("Pk<S10C<long>>", "1 unaccounted=0"),
             ("RPtr<Bi<long>>", "1 unaccounted=1"),
             ("RBo<Bi<long>>", "0 unaccounted=1"),
-            ("RCv<Bi<long>>", "0 unaccounted=1"),
+            ("RCv<Bi<long>>", "0 unaccounted=2"),
             ("RAdt<Bi<long>>", "2 unaccounted=1"),
-            ("RIc<Bi<long>>", "2 unaccounted=1"),
+            ("RIc<Bi<long>>", "2 unaccounted=2"),
             ("RPtr<BDn<long>>", "1 unaccounted=1"),
             ("RAdt<BDn<long>>", "2 unaccounted=1"),
             ("RPtr<BCi<long>>", "1 unaccounted=0"),
             ("RAdt<BCi<long>>", "2 unaccounted=0"),
-            ("RCv<BCi<long>>", "0 unaccounted=0"),
+            ("RCv<BCi<long>>", "0 unaccounted=1"),
             ("RO<VK<long>>", "1 unaccounted=0"),
             ("RO<VI<long>>", "1 unaccounted=0"),
             ("DC<VC2<long>>", "0 unaccounted=1"),
@@ -18886,9 +18912,10 @@ static_assert(ca1::value == 1 && ca2::value == 1 && ca8::value == 1 && pre == 2 
         ("A2<Hold>", "1 unaccounted=1"),
         ("A8<int>", "0 unaccounted=1"),
         ("A9<int>", "0 unaccounted=1"),
-        ("CA1<int>", "0 unaccounted=0"),
+        // `X(SC{})` in the initializer: `X` and `SC` (WP-6409).
+        ("CA1<int>", "0 unaccounted=1"),
         ("CA2<Hold>", "1 unaccounted=0"),
-        ("CA8<int>", "0 unaccounted=0"),
+        ("CA8<int>", "0 unaccounted=1"),
     ];
     for (k, a) in want {
         assert_eq!(one.get(k).map(String::as_str), Some(a), "{k}: {one:?}");
