@@ -10,7 +10,7 @@
 //! zero-length array is not an array). The traits clang 20-22 added
 //! follow clang 22.1 (`cxx26`).
 
-use kiln_ast::decl::{Access, DefinitionBits};
+use kiln_ast::decl::{Access, DefinitionBits, TagKind};
 use kiln_ast::expr::{BinaryOp, ExprDeps, ExprKind, TypeTrait, ValueCategory};
 use kiln_ast::types::{ExcSpec, Quals, TypeFlags, TypeView};
 use kiln_ast::{DeclId, ExprId, QualType};
@@ -588,7 +588,11 @@ impl Sema<'_, '_> {
                 else {
                     return false;
                 };
-                if self.is_union(base) || self.is_union(derived) {
+                // Each declaration of a class says whether it is a union: the
+                // definition of `base` is not read (WP-5834).
+                let union =
+                    |s: &Self, r| s.ast.decls.record(r).is_some_and(|x| x.tag == TagKind::Union);
+                if union(self, base) || self.is_union(derived) {
                     return false;
                 }
                 if self.ast.first(base) == self.ast.first(derived) {

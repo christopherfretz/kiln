@@ -9948,7 +9948,9 @@ impl Sema<'_, '_> {
         match var_init_trait_read(t) {
             VarInitTraitRead::Pure => Some(self.key_scopes.class_read_depth.replace(0)),
             VarInitTraitRead::Operands => {
-                for &q in operands {
+                // As in `eval_type_trait_reads_keeping`: the first class of
+                // `__is_base_of` is only compared.
+                for &q in operands.iter().skip(usize::from(t == TypeTrait::IsBaseOf)) {
                     self.note_type_read(q);
                 }
                 None
@@ -10036,7 +10038,7 @@ impl Sema<'_, '_> {
         let def = self.ast.definition_unaudited(d).unwrap_or(d);
         if self.ast.decls.bases(def, &self.ast.lists).next().is_none() && self.extent_is_inside(d) {
             #[cfg(debug_assertions)]
-            kiln_ast::trait_read_audit::note_gate(self.ast.first(d));
+            self.audit_gate(self.ast.first(d));
         } else {
             self.late_class_read(d, false);
         }
@@ -11834,7 +11836,19 @@ impl Sema<'_, '_> {
         // drains the queue, and would otherwise find the target gone.
         self.drain_base_choice_reads();
         let hidden = self.key_scopes.extents.split_off(keep);
+        // What the walk reads is the enclosing holder's for the audit too.
+        #[cfg(debug_assertions)]
+        let suspend = |off| {
+            for e in &hidden {
+                let extent = kiln_ast::trait_read_audit::Holder::Extent(e.serial);
+                kiln_ast::trait_read_audit::suspend_holder(extent, off);
+            }
+        };
+        #[cfg(debug_assertions)]
+        suspend(true);
         walk(self);
+        #[cfg(debug_assertions)]
+        suspend(false);
         self.key_scopes.extents.extend(hidden);
     }
 

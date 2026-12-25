@@ -125,10 +125,16 @@ pub fn suspend_holder(holder: Holder, off: bool) {
     });
 }
 
-/// A read of class `first` (a first declaration) passed the gate.
-pub fn note_gate(first: DeclId) {
+/// A read of class `first` (a first declaration) passed the gate, and its edge
+/// goes to holder `to`; `None`: to the innermost one.
+pub fn note_gate(first: DeclId, to: Option<Holder>) {
     AUDIT.with(|a| {
-        if let Some(h) = a.borrow_mut().holder() {
+        let mut a = a.borrow_mut();
+        let holder = match to {
+            Some(to) => a.holders.iter_mut().rfind(|h| h.holder == Some(to)),
+            None => a.holder(),
+        };
+        if let Some(h) = holder {
             let _ = h.gated.insert(first);
         }
     });

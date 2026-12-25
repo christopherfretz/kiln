@@ -228,13 +228,28 @@ impl Sema<'_, '_> {
         self.late_queue(LateSource::Edge(e));
     }
 
-    /// Whether an edge recorded now has a holder to go to (the audit's
-    /// question: a read whose edge is dropped passed no gate).
+    /// Tells the audit that a read of class `first` passed the gate, for each
+    /// holder that gets its edge ([`Self::late_queue`]). A read whose edge is
+    /// dropped passed no gate, and one whose edge goes to another holder than
+    /// the one the audit logs the lookup for did not for that one.
     #[cfg(debug_assertions)]
-    fn late_read_has_holder(&self) -> bool {
+    pub(crate) fn audit_gate(&self, first: DeclId) {
+        use kiln_ast::trait_read_audit::{Holder, note_gate};
+        let ks = &self.key_scopes;
         let (holder, tees) = self.extent_holder_tees_in(false);
-        !tees.is_empty()
-            || matches!(holder, ExtentHolder::Key(_) | ExtentHolder::Extent | ExtentHolder::Attempt)
+        let key = |id: KeyScopeId| ks.scopes.get(id.0 as usize).map(|s| Holder::Key(s.serial));
+        let to = match holder {
+            ExtentHolder::Key(id) => key(id),
+            ExtentHolder::Extent => ks.extents.last().map(|e| Holder::Extent(e.serial)),
+            ExtentHolder::Attempt => {
+                note_gate(first, None);
+                None
+            }
+            _ => None,
+        };
+        for h in to.into_iter().chain(tees.into_iter().filter_map(key)) {
+            note_gate(first, Some(h));
+        }
     }
 
     fn late_queue(&self, source: LateSource) {
@@ -641,9 +656,7 @@ impl Sema<'_, '_> {
             return;
         }
         #[cfg(debug_assertions)]
-        if self.late_read_has_holder() {
-            kiln_ast::trait_read_audit::note_gate(first);
-        }
+        self.audit_gate(first);
         if !self.late_recording() || self.no_extent_holder_open() {
             return;
         }

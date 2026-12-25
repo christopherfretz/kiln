@@ -2334,10 +2334,13 @@ impl Sema<'_, '_> {
         if self.kind_of(r) == DeclKind::Enum {
             return self.instantiate_member_enum(r, def, (&args, &outer), poi);
         }
+        // The extent is around the frame, as a specialization's is: the key of
+        // the base clause opens in the frame and holds what the clause reads.
+        let extent = self.begin_extent(r);
         if !self.push_inst_frame(FrameKind::MemberClass, r, pattern, poi) {
+            self.end_extent(extent, Some(r));
             return false;
         }
-        let extent = self.begin_extent(r);
         let unit = self.sess_unit_begin();
         let parent = self.ast.decls.get(r).ctx().unwrap_or(self.ast.tu);
         self.in_inst_context(parent, |s| s.instantiate_class_body(r, def, &args, &outer));
