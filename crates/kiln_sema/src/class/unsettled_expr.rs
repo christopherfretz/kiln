@@ -63,10 +63,12 @@ struct Written {
 }
 
 /// Whether an expression of `kind` is unsettled over an array, a pointer or a
-/// function whose bound, pointee or parameters are not known: `k + 0`, `k ==
-/// p`, `(0, k)`, `z ? k : k`, `f(k)`, `&k`, and the value of `sizeof(k)`.
-/// Every form that is not here, nor has an arm of its own in [`Walk::expr`],
-/// is settled over one, as clang's `!k` is.
+/// function whose bound, pointee or parameters are not known: a binary
+/// operator (`k + 0`, `k == p`, the comma of `(0, k)`), a compound assignment,
+/// a conditional operator (`z ? k : k`, `k ?: k`), a call (`f(k)`), `&k`, and
+/// the value of `sizeof(k)`. A subscript has an arm of its own in
+/// [`Walk::expr`]. Every form that is on no list keeps the answer it has
+/// without this walk: settled.
 fn is_open_over_pointer(kind: ExprKind) -> bool {
     matches!(
         kind,
@@ -504,12 +506,17 @@ impl<'a, 's, 'd> Walk<'a, 's, 'd> {
                 _ => break,
             };
         }
+        match self.type_of_name(base) {
+            Some((w, deduced)) => self.used(base, w, deduced, uses),
+            None => self.todo.push(Step::Expr(base, asked)),
+        }
+    }
+
+    /// `base` of type `w`, and `uses` done to it, the last one first.
+    fn used(&mut self, base: ExprId, mut w: Written, deduced: bool, mut uses: Vec<Use>) {
+        let s = self.sema;
         // Whether the type is a pointer to `w`, not `w`.
-        let mut pointer = x.get(base).kind() == ExprKind::CXXNewExpr;
-        let Some((mut w, deduced)) = self.type_of_name(base) else {
-            self.todo.push(Step::Expr(base, asked));
-            return;
-        };
+        let mut pointer = s.ast.exprs.get(base).kind() == ExprKind::CXXNewExpr;
         while let Some(last) = uses.pop() {
             let whole = w;
             if !pointer {
@@ -846,9 +853,9 @@ impl<'a, 's, 'd> Walk<'a, 's, 'd> {
             | ExprKind::ArraySubscriptExpr
             | ExprKind::BinaryOperator
             | ExprKind::CompoundAssignOperator
+            | ExprKind::UnaryOperator
             | ExprKind::CStyleCastExpr
             | ExprKind::CXXStaticCastExpr => self.asks(n, Asked::Type),
-            ExprKind::UnaryOperator => self.asks(n, Asked::Type),
             // `!p` is settled for `__typeof__(h.z) *p`, but it reads `p`, an
             // expression of a type that is not known.
             ExprKind::ImplicitCastExpr

@@ -5395,11 +5395,13 @@ here because the GCC cases reaching them are template tests:
   overloaded operator only where the operand can be of a class, and builds
   the others at the definition. By default such an operand does not count,
   whatever the form is. It counts in the forms to which clang gives a
-  dependent type (`is_open_over_pointer`): a binary, comma or compound
-  assignment operator, a conditional operator, a call and `&e` (`k ==
-  nullptr`, `*(k + 0)`, `**&k`, `k ? 0 : 0`), and in the value of
-  `sizeof(k)`. A form that is on no list keeps the definition's `N`. What is read from it has a type of its own
-  (`Walk::built_in`):
+  dependent type (`is_open_over_pointer`): a binary operator, the comma
+  included, a compound assignment, a conditional operator, a call and `&e`
+  (`k == nullptr`, `*(k + 0)`, `(0, k)`, `k ? 0 : 0`, `**&k`), a subscript
+  (below), and in the value of `sizeof(k)`. A form that is on no list has
+  the answer of before WP-6021, the definition's `N`: one that is missing
+  here is a known difference, not a changed program. What is read from
+  such an operand has a type of its own (`Walk::built_in`):
   - `*e` is the element: settled for `int k[sizeof(h.z)]` (`*k`, `(*k)++`,
     `*({ k; })`; `**k` and `*k[0]` with `int k[2][sizeof(h.z)]`), not for
     `__typeof__(h.z) *p`. The object of `k->m` is `*k`;
