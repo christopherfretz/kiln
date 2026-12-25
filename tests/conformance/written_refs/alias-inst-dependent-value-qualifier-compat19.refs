@@ -1,0 +1,76 @@
+16:20-16:22  spec-target  'Co' -> Co@15:26 in=Co@16:20
+17:43-17:44  type  'X' -> X@17:17 in=Pair::x@17:45
+17:48-17:49  type  'Y' -> Y@17:26 in=Pair::y@17:50
+19:16-19:17  type  'X' -> X@18:17 in=Size::type@19:9
+20:38-20:39  type  'X' -> X@18:17 in=Size::two@20:25
+21:26-21:27  type  'X' -> X@18:17 in=Size::is_two@21:10
+22:45-22:46  type  'X' -> X@18:17 in=Size::f@22:25
+27:56-27:57  expr  'B' -> B@27:16 in=Pa@27:34
+27:53-27:55  nns  'Co' -> Co@15:26 in=Pa@27:34 routes=ord(::->Co@15:26)
+27:60-27:64  type  'type' -> (dependent) q=27:53 in=Pa@27:34 dep-lookup=type-member
+27:60-27:64  type  'type' -> Co<false>::type@16:38 spec=Pa@27:34
+27:60-27:64  type  'type' -> Co<false>::type@16:38 key=alias:Pa@27:34<false, short>
+27:60-27:64  type  'type' -> Co<false>::type@16:38 key=alias:Pa@27:34<false, type-parameter-0-0>
+27:66-27:67  type  'X' -> X@27:25 in=Pa@27:34
+27:39-27:43  template  'Pair' -> Pair@17:36 in=Pa@27:34 routes=ord(::->Pair@17:36)
+28:40-28:41  type  'U' -> U@28:17 in=v@28:43
+28:30-28:32  template  'Pa' -> Pa@27:34 in=v@28:43 routes=ord(::->Pa@27:34)
+25:40-25:41  type  'T' -> T@29:29 in=v@29:80 exp=29:48
+25:22-25:23  template  'V' -> V@14:27 in=v@29:80 exp=29:48 routes=ord(::->V@14:27)
+26:48-26:49  type  'T' -> T@29:29 in=v@29:80 exp=29:61
+26:30-26:31  template  'V' -> V@14:27 in=v@29:80 exp=29:61 routes=ord(::->V@14:27)
+29:56-29:60  nns  'Size' -> Size@18:27 in=v@29:80 routes=ord(::->Size@18:27)
+29:69-29:72  expr  'two' -> Size<char[1]>::two@20:25 q=29:56 in=v@29:80
+29:74-29:75  type  'U' -> U@29:17 in=v@29:80
+29:45-29:47  template  'Pa' -> Pa@27:34 in=v@29:80 routes=ord(::->Pa@27:34)
+25:40-25:41  type  'T' -> T@30:29 in=v@30:85 exp=30:50
+25:22-25:23  template  'V' -> V@14:27 in=v@30:85 exp=30:50 routes=ord(::->V@14:27)
+26:48-26:49  type  'T' -> T@30:29 in=v@30:85 exp=30:63
+26:30-26:31  template  'V' -> V@14:27 in=v@30:85 exp=30:63 routes=ord(::->V@14:27)
+30:58-30:62  nns  'Size' -> Size@18:27 in=v@30:85 routes=ord(::->Size@18:27)
+30:71-30:77  expr  'is_two' -> Size<char[1]>::is_two@21:10 q=30:58 in=v@30:85
+30:55-30:57  operator  '&&' -> (builtin) in=v@30:85 how=builtin adl-ns=:: adl-cls=Size@18:27 adl-enum=(anonymous)@21:3 adl-bring=::<-Size@18:27,(anonymous)@21:3 routes=none search=operator&&:unqualified+adl()
+30:79-30:80  type  'U' -> U@30:17 in=v@30:85
+30:47-30:49  template  'Pa' -> Pa@27:34 in=v@30:85 routes=ord(::->Pa@27:34)
+25:40-25:41  type  'T' -> T@31:29 in=v@31:80 exp=31:48
+25:22-25:23  template  'V' -> V@14:27 in=v@31:80 exp=31:48 routes=ord(::->V@14:27)
+26:48-26:49  type  'T' -> T@31:29 in=v@31:80 exp=31:61
+26:30-26:31  template  'V' -> V@14:27 in=v@31:80 exp=31:61 routes=ord(::->V@14:27)
+31:56-31:60  nns  'Size' -> Size@18:27 in=v@31:80 routes=ord(::->Size@18:27)
+31:69-31:70  expr  'f' -> Size<char[1]>::f@22:25 q=31:56 in=v@31:80
+31:74-31:75  type  'U' -> U@31:17 in=v@31:80
+31:45-31:47  template  'Pa' -> Pa@27:34 in=v@31:80 routes=ord(::->Pa@27:34)
+25:40-25:41  type  'T' -> T@32:29 in=v@32:106 exp=32:51
+25:22-25:23  template  'V' -> V@14:27 in=v@32:106 exp=32:51 routes=ord(::->V@14:27)
+26:48-26:49  type  'T' -> T@32:29 in=v@32:106 exp=32:80
+26:30-26:31  template  'V' -> V@14:27 in=v@32:106 exp=32:80 routes=ord(::->V@14:27)
+32:75-32:79  nns  'Size' -> Size@18:27 in=v@32:106 routes=ord(::->Size@18:27)
+32:88-32:92  type  'type' -> Size<char[1]>::type@19:9 q=32:75 in=v@32:106
+32:100-32:101  type  'U' -> U@32:17 in=v@32:106
+32:48-32:50  template  'Pa' -> Pa@27:34 in=v@32:106 routes=ord(::->Pa@27:34)
+33:9-33:14  expr  'plain' -> plain<short>@28:24 found=plain@28:24 in=i@33:5 adl-ns= routes=ord(::->plain@28:24)
+keys  key=alias:Pa@27:34<false, short> rows=1 unaccounted=0 cert=1
+keys  key=alias:Pa@27:34<false, short> place=written:expr@33:9
+keys  key=alias:Pa@27:34<false, short> made=spec:27:60-27:64 type 'type' -> Co<false>::type@16:38 spec=Pa@27:34
+keys  key=alias:Pa@27:34<false, short> root[0]=Pair<typename Co<false>::type, short>
+keys  key=alias:Pa@27:34<false, type-parameter-0-0> rows=1 unaccounted=0 cert=1
+keys  key=alias:Pa@27:34<false, type-parameter-0-0> place=written:template@28:30
+keys  key=alias:Pa@27:34<false, type-parameter-0-0> place=written:template@32:48
+keys  key=alias:Pa@27:34<false, type-parameter-0-0> made=spec:27:60-27:64 type 'type' -> Co<false>::type@16:38 spec=Pa@27:34
+keys  key=alias:Pa@27:34<false, type-parameter-0-0> root[0]=Pair<char, type-parameter-0-0>
+keys  key=constexpr-body:Size::f@22:25<char[1]> rows=0 unaccounted=0 cert=1
+keys  key=constexpr-body:Size::f@22:25<char[1]> place=unplaced reason=const-eval
+token-less  20:44  builtin-conversion -> (builtin) in=Size::two@20:25 how=builtin
+token-less  21:29  builtin-conversion -> (builtin) in=Size@18:27 spec=Size<char[1]>@18:27 how=builtin
+token-less  21:32  builtin-conversion -> (builtin) in=Size::is_two@21:10 how=builtin
+token-less  22:51  builtin-conversion -> (builtin) in=Size::f@22:25 how=builtin
+token-less  25:51  builtin-conversion -> (builtin) in=v@29:80 how=builtin
+token-less  25:51  builtin-conversion -> (builtin) in=v@30:85 how=builtin
+token-less  25:51  builtin-conversion -> (builtin) in=v@31:80 how=builtin
+token-less  25:51  builtin-conversion -> (builtin) in=v@32:106 how=builtin
+token-less  26:20  builtin-conversion -> (builtin) in=v@29:80 how=builtin
+token-less  26:20  builtin-conversion -> (builtin) in=v@30:85 how=builtin
+token-less  26:20  builtin-conversion -> (builtin) in=v@31:80 how=builtin
+token-less  26:20  builtin-conversion -> (builtin) in=v@32:106 how=builtin
+token-less  30:71  builtin-conversion -> (builtin) in=v@30:85 how=builtin
+token-less  32:97  builtin-conversion -> (builtin) in=v@32:106 how=builtin

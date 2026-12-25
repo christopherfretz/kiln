@@ -1277,14 +1277,19 @@ impl Sema<'_, '_> {
     /// Whether the value of `e`, which holds an unexpanded pack and is
     /// not value-dependent, was evaluated: a type trait over a pack is not
     /// and reads `false` until the expansion
-    /// (`__is_same(void_t<decltype(T::x)>, void)`). Only the forms listed
-    /// here count, with everything below them, the types they write
-    /// included (`sizeof(char[__is_same(..) + 1])`); any other keeps its
-    /// expression.
+    /// (`__is_same(void_t<decltype(T::x)>, void)`). Of the parts that hold
+    /// the pack only the forms listed here count, with everything below
+    /// them, the types they write included
+    /// (`sizeof(char[__is_same(..) + 1])`); any other keeps its expression.
+    /// A part that does not name the pack is no placeholder, whatever its
+    /// form.
     fn pack_value_is_evaluated(&self, e: kiln_ast::ExprId) -> bool {
         let x = &self.ast.exprs;
         let mut stack = vec![e];
         while let Some(e) = stack.pop() {
+            if !x.get(e).deps().contains(kiln_ast::expr::ExprDeps::UNEXPANDED_PACK) {
+                continue;
+            }
             let written = match x.get(e).kind() {
                 ExprKind::IntegerLiteral
                 | ExprKind::CXXBoolLiteralExpr
@@ -1319,9 +1324,11 @@ impl Sema<'_, '_> {
 
     /// Whether `e` names a function with written template arguments that hold
     /// an unexpanded pack (`f<__is_same(void_t<decltype(T::x)>, void)>()`),
-    /// itself or in a type or argument written in it. The reference to the
-    /// function, and so `e`, does not show the pack (WP-6028): its value may
-    /// be the placeholder of [`Self::pack_value_is_evaluated`].
+    /// itself or in a type or argument written in it, or a member of a class
+    /// template specialization with an expression over one in its written
+    /// arguments (`S<char[__is_same(void_t<decltype(T::x)>, void) + 1]>::n`,
+    /// WP-6347). The reference, and so `e`, does not show the pack (WP-6028):
+    /// its value may be the placeholder of [`Self::pack_value_is_evaluated`].
     pub(crate) fn named_args_hold_pack(&self, e: kiln_ast::ExprId) -> bool {
         let (x, types) = (&self.ast.exprs, &self.ast.types);
         let mut stack = vec![e];
@@ -1334,12 +1341,24 @@ impl Sema<'_, '_> {
                     types.written_arg_exprs(args, &mut stack);
                 }
                 if let Some(nns) = extra.qualifier {
+                    let first = stack.len();
                     types.written_nns_exprs(nns, &mut stack);
+                    // One that is dependent (`decltype(T::x)`) needs no guard:
+                    // a value that needs it would be value-dependent.
+                    if stack[first..].iter().any(|&w| {
+                        let deps = x.get(w).deps();
+                        deps.contains(kiln_ast::expr::ExprDeps::UNEXPANDED_PACK)
+                            && !deps.contains(kiln_ast::expr::ExprDeps::TYPE)
+                            && !deps.contains(kiln_ast::expr::ExprDeps::VALUE)
+                    }) {
+                        return true;
+                    }
                 }
             }
             let written = match x.get(e).kind() {
                 ExprKind::UnaryExprOrTypeTraitExpr => x.trait_type_arg(e),
-                k if k.is_cast() => x.cast_written_type(e),
+                // The written type of a cast is not looked at: no program is
+                // known where its arguments alone hold a pack.
                 _ => None,
             };
             if let Some(t) = written {

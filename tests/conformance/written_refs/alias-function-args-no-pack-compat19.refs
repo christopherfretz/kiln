@@ -1,0 +1,26 @@
+13:37-13:38  expr  'B' -> B@13:16 in=nx@13:23
+15:31-15:32  type  'T' -> T@15:17 in=P@15:27
+15:29-15:30  template  'L' -> L@12:28 in=P@15:27 routes=ord(::->L@12:28)
+15:72-15:73  nns  'T' -> T@15:17 in=P@15:27
+15:75-15:76  expr  'x' -> (dependent) q=15:72 in=P@15:27 dep-lookup=type-member
+15:61-15:62  template  'V' -> V@9:27 in=P@15:27 routes=ord(::->V@9:27)
+15:48-15:50  expr  'nx' -> nx<__is_same(V<decltype(T::x)>, void)>@13:23 found=nx@13:23 in=P@15:27 adl-ns= routes=ord(::->nx@13:23)
+15:103-15:104  type  'T' -> T@15:17 in=P@15:27
+15:37-15:38  template  'I' -> I@11:23 in=P@15:27 routes=ord(::->I@11:23)
+15:35-15:36  template  'L' -> L@12:28 in=P@15:27 routes=ord(::->L@12:28)
+15:27-15:28  spec-target  'P' -> P@14:32 in=P@15:27
+16:19-16:20  type  'A' -> A@10:8 in=static_assert@16:1 routes=ord(::->A@10:8)
+16:17-16:18  template  'L' -> L@12:28 in=static_assert@16:1 routes=ord(::->L@12:28)
+16:25-16:26  template  'I' -> I@11:23 in=static_assert@16:1 routes=ord(::->I@11:23)
+16:23-16:24  template  'L' -> L@12:28 in=static_assert@16:1 routes=ord(::->L@12:28)
+16:15-16:16  nns  'P' -> P@14:32 in=static_assert@16:1 routes=ord(::->P@14:32)
+16:33-16:34  expr  'v' -> P<L<A>, L<I<4>>>::v@15:132 q=16:15 in=static_assert@16:1
+keys  key=partial:P@15:27<L<pack<A>...>, L<pack<I<4>>...>> rows=0 unaccounted=2 cert=0
+keys  key=partial:P@15:27<L<pack<A>...>, L<pack<I<4>>...>> place=written:nns@16:15
+keys  key=partial:P@15:27<L<pack<A>...>, L<pack<I<4>>...>> place=unplaced reason=unrecorded-selection
+keys  key=partial:P@15:27<L<pack<A>...>, L<pack<I<4>>...>> root[0]=L<A>
+keys  key=partial:P@15:27<L<pack<A>...>, L<pack<I<4>>...>> root[1]=L<I<noexcept(nx()) * 0 + sizeof(A)>>
+keys  key=partial:P@15:27<L<pack<A>...>, L<pack<I<4>>...>> unaccounted-silent=15:75 expr 'x'
+keys  key=partial:P@15:27<L<pack<A>...>, L<pack<I<4>>...>> unaccounted-misses=1
+token-less  15:39  builtin-conversion -> (builtin) in=P@15:27 how=builtin
+token-less  15:90  builtin-conversion -> (builtin) in=P@15:27 how=builtin
