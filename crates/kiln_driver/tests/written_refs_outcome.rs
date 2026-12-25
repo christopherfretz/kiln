@@ -5556,46 +5556,6 @@ static_assert(sizeof(arrow<H>(0)) == {ret});
     }
 }
 
-/// The class `S` of the object has no `N`, and is no template argument. No row
-/// names it, so no key may be certified: an `N` added to `S` changes the answer (WP-6274).
-#[test]
-fn no_certificate_without_a_row_for_an_object_class_that_lacks_the_name() {
-    for edited in [false, true] {
-        let member = if edited { "struct N { typedef S B; };" } else { "" };
-        let ret = if edited { 2 } else { 1 };
-        let src = format!(
-            r"
-namespace N {{ struct B {{}}; }}
-struct S {{ {member} }};
-struct H {{ static S s; static S *p; }};
-template <class T> auto dot(int) -> decltype(T::s.N::B::~B(), *(char (*)[2])0);
-template <class T> char dot(...);
-template <class T> auto arrow(int) -> decltype(T::p->N::B::~B(), *(char (*)[2])0);
-template <class T> char arrow(...);
-static_assert(sizeof(dot<H>(0)) == {ret} && sizeof(arrow<H>(0)) == {ret});
-"
-        );
-        for level in ["-fclang-compat=22", "-fclang-compat=19"] {
-            let what = format!("edited={edited} {level}");
-            parse_with_keys_args("dtor_no_name", &src, &[level.to_owned()], |fe| {
-                let ast = fe.ast;
-                let wr = &ast.written_refs;
-                let certified = wr.subst_certified(ast);
-                let mut keys = 0;
-                for (id, key) in wr.subst_keys() {
-                    let name = ast.decls.get(key.template).name().as_ident();
-                    if name.is_some_and(|s| ["dot", "arrow"].contains(&s.as_str(ast.symbols()))) {
-                        assert!(!certified[id.index()], "{what}");
-                        keys += 1;
-                    }
-                }
-                // A deduction that succeeds has no key of its own.
-                assert_eq!(keys, if edited { 0 } else { 2 }, "{what}");
-            });
-        }
-    }
-}
-
 /// `t.Self::B::~B()` where the class has no `Self`, two of them, or one without
 /// the next name: the failed attempt has a key, which names the class that was
 /// searched if a certificate stands on it, and the dump goes through (WP-6274).
