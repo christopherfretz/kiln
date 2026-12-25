@@ -448,6 +448,41 @@ fn the_order_of_macro_text() {
     assert!(wrong.is_empty(), "{wrong}");
 }
 
+/// A requires-expression written by the argument of a macro, inside another
+/// one and beside a second operand: each place names the expression it is in,
+/// and the lines of the stops are in the order of their text.
+#[test]
+fn the_stops_of_an_expression_in_a_macro_argument() {
+    let source = "\
+        #define ID(...) __VA_ARGS__\n\
+        template <class T> int hit(T);\n\
+        struct E {};\n\
+        template <class T> concept C = requires { \
+        requires ID(requires { T().x; hit(T()); }) || requires { T().y; hit(T()); }; hit(T()); };\n\
+        bool u = C<E>;\n";
+    let want = [
+        "skipped-after=4:100#1",
+        "skipped-after=4:55#1",
+        "skipped-after=4:66#1",
+        "skipped-at=4:107 after=4:100#1",
+        "skipped-at=4:120 after=4:55#1",
+        "skipped-at=4:55 after=4:66#1",
+        "skipped-at=4:73 after=4:66#1",
+    ];
+    let dir = scratch("skip-stops-macro-argument");
+    fs::write(dir.join("t.cpp"), source).unwrap();
+    for level in ["19", "22"] {
+        let lines = skip_lines(&dir, level, &[&DUMP, &["t.cpp"]]);
+        let words = |l: &String| {
+            let words = l.split(' ');
+            let of = |w: &&str| w.starts_with("skipped-a") || w.starts_with("after=");
+            words.filter(of).collect::<Vec<_>>().join(" ")
+        };
+        let found: Vec<String> = lines.iter().map(words).filter(|w| !w.is_empty()).collect();
+        assert_eq!(found, want, "level {level}: {lines:#?}");
+    }
+}
+
 /// Behind an unsatisfied nested requirement a place is `unknown` and names
 /// the requirement, and so it is where a part behind the failure depends on
 /// no parameter. The requirement itself is no place when one behind it is.
