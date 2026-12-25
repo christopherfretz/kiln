@@ -2252,16 +2252,27 @@ there. `Sema::is_unknown_member` then decides from its scope:
 - The current instantiation, with the template found in a dependent base
   (`D<O>::G(x)` in `D : M<O>`): unknown. One of a base with known
   arguments (`D : M<Y>`) is not.
-- A qualifier that is dependent only through a `decltype` whose operand
-  is not type-dependent (`M<decltype(sizeof(Q))>`,
-  `Sema::only_known_decltypes`): known, by [temp.dep.type]/7. Clang and
-  GCC take every `decltype` that names a template parameter for a
-  dependent type (a row in `docs/status/deviations.md`).
+- A qualifier that waits only for a `decltype` whose operand is not
+  type-dependent (`M<decltype(sizeof(Q))>`, `Sema::only_known_decltypes`):
+  unknown where the arguments of a member class template are to be deduced
+  and it has a constraint, or the template of that name in a partial
+  specialization of a class around it has
+  (`Sema::may_be_constrained`; one declared later is not seen). Otherwise
+  the name stays a type. This split is no rule of the standard. The
+  deduction uses the class with the pattern's argument, `M<Q>` in place of
+  `M<unsigned long>` (WP-6539): the type can be wrong, a specialization of
+  `M<unsigned long>` is not seen, and a constraint would be checked for the
+  wrong class. clang 19 and 22 take every such qualifier for unknown. GCC
+  14 and 16.1 do for `sizeof(Q)` and the like; they accept
+  `M<decltype(N)>::G(x)` with a constant template parameter `N`, and a
+  concept-id as the operand.
 
 Not covered: a declaration without `typename` (`M<Q>::G g(x);`) is
-accepted (WP-6463).
+accepted (WP-6463). With a constrained `G` it was rejected before, because
+the constraint was checked at the wrong level.
 Tests: `temp.res.general/member-class-template-without-typename*.cpp`;
-`-unseen-run.cpp` pins the declaration.
+`-unseen-run.cpp` pins the declaration, `-size-unconstrained-run.cpp` the
+wrong type (WP-6539).
 
 A member access the pattern resolved into the current instantiation
 (`l.base()` with `l` a `const C&`, in a friend's trailing `decltype`

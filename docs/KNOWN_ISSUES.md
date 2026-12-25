@@ -335,6 +335,16 @@ code is not affected.
 Code that clang rejects may compile with kiln, so build with clang or GCC
 in CI too if you rely on rejection.
 
+A member class template of a dependent class (`template <class O> struct M {
+template <class T> struct G { G(T); }; };`), named without `typename`:
+
+- A declaration `M<Q>::G g(x);` is accepted (WP-6463). clang and GCC reject
+  it.
+- `M<decltype(sizeof(Q))>::G(x)` is accepted, and its type can be wrong: the
+  arguments are deduced in `M<Q>`, not in `M<unsigned long>` (WP-6539).
+  clang and GCC reject it. `typename M<decltype(sizeof(Q))>::G g(x);` is
+  right.
+
 Diagnostic wording follows clang's but is not always identical, and some
 warnings clang has are missing. Wording is not covered by
 [STABILITY.md](STABILITY.md).

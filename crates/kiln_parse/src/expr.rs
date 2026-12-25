@@ -2960,9 +2960,8 @@ impl Parser<'_, '_> {
         self.annotate_scope_before(end);
         let Some(q) = self.pending_scope() else { return false };
         match self.scan_name_qual_at(self.pos()) {
-            Some((_, _, NameClass::Type(_, d) | NameClass::TypeTemplate(d), ..)) => {
-                self.s.is_unknown_member(q, d)
-            }
+            Some((_, _, NameClass::Type(_, d), ..)) => self.s.is_unknown_member(q, d, false),
+            Some((_, _, NameClass::TypeTemplate(d), ..)) => self.s.is_unknown_member(q, d, true),
             _ => true,
         }
     }

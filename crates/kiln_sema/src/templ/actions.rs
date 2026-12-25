@@ -3593,12 +3593,57 @@ impl Sema<'_, '_> {
     /// parsed qualifier `q` is a member of an unknown specialization
     /// ([temp.dep.type]/6): `q` is dependent and not the current
     /// instantiation, or `d` is a member of a dependent base of it.
-    pub fn is_unknown_member(&self, q: crate::using::Qualifier, d: DeclId) -> bool {
+    ///
+    /// `deduced`: `d` is named without template arguments. Where `q` waits
+    /// only for a `decltype` that is not dependent, the name is a type, but
+    /// the deduction uses the class with the pattern's argument (`M<Q>` for
+    /// `M<decltype(sizeof(Q))>`, WP-6539). A constraint would be checked
+    /// for that class, so a constrained `d` is not taken for a type.
+    pub fn is_unknown_member(&self, q: crate::using::Qualifier, d: DeclId, deduced: bool) -> bool {
         if self.is_dependent_ctx(q.ctx) {
-            return !self.only_known_decltypes(q.nns);
+            return !self.only_known_decltypes(q.nns) || deduced && self.may_be_constrained(d);
         }
         self.is_unentered_dependent_member_qualifier(q.ctx)
             || self.found_in_dependent_base(self.type_name_qualifier(q.ctx), d)
+    }
+
+    /// Whether member class template `d` has a constraint, or the template
+    /// of that name in a partial specialization of a class around it has.
+    fn may_be_constrained(&self, d: DeclId) -> bool {
+        let name = self.ast.decls.get(d).name();
+        let around =
+            std::iter::successors(self.ast.decls.get(d).ctx(), |&c| self.ast.decls.get(c).ctx());
+        !self.associated_constraints(d).is_empty()
+            || around
+                .filter_map(|c| self.ast.described_template(c))
+                .any(|t| self.constrained_in_partials(t, name))
+    }
+
+    fn constrained_in_partials(&self, t: DeclId, name: DeclName) -> bool {
+        let tables = &self.ast.templates;
+        tables
+            .partials_of(self.ast.first(t))
+            .iter()
+            .filter_map(|&i| tables.partial(i))
+            .any(|p| self.has_constrained_member(p.partial, name))
+    }
+
+    /// Whether class `c` or a class in it has a constrained member class
+    /// template `name`.
+    fn has_constrained_member(&self, c: DeclId, name: DeclName) -> bool {
+        let Some(def) = self.ast.definition(c) else { return false };
+        self.ast.members(def).any(|m| match self.kind_of(m) {
+            DeclKind::ClassTemplate => {
+                self.ast.decls.get(m).name() == name && !self.associated_constraints(m).is_empty()
+                    || self.pattern_of(m).is_some_and(|p| self.has_constrained_member(p, name))
+                    || self.constrained_in_partials(m, name)
+            }
+            DeclKind::CXXRecord => {
+                self.ast.definition(m).is_some_and(|d| d != def)
+                    && self.has_constrained_member(m, name)
+            }
+            _ => false,
+        })
     }
 
     /// Whether `d`, found by lookup in the class `q` around the current
