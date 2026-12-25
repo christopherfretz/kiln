@@ -345,9 +345,8 @@ fn wp6279_a_split_session_counts_one_result_per_nominated_namespace() {
                 let respelled = respell_admissible(&session, id, 1, target, false);
                 assert_eq!(respelled.is_ok(), valid, "{respelled:?}\n{text}");
             });
-            let edited = text
-                .replace("legacy { int j", "acme { int j")
-                .replace("v::S *p", "c::S *p");
+            let edited =
+                text.replace("legacy { int j", "acme { int j").replace("v::S *p", "c::S *p");
             let edited = if valid { with_proof(&edited, "::v::S") } else { edited };
             assert_eq!(compiles(&edited), valid, "{edited}");
         }
@@ -367,8 +366,12 @@ fn wp6279_a_rooted_tag_beside_a_using_of_its_typedef_stays_as_written() {
                  int f() {{ {block} {tag} ::S *p = nullptr; return !p; }}\n"
             );
             parse(&src, |fe, _, _| {
-                let session =
-                    RequalSession::new(fe.ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+                let session = RequalSession::new(
+                    fe.ast,
+                    fe.sm,
+                    fe.pp.record().unwrap(),
+                    &NsCounterfactual::NONE,
+                );
                 let id = row(fe, src.rfind("::S *p").unwrap() + 2, RefRole::Type);
                 let whole = NsRef::Real(fe.ast.tu);
                 for rooted in [false, true] {
