@@ -67,8 +67,10 @@ impl Sema<'_, '_> {
     /// clang's `CheckTemplateIdType` instantiates the pattern's
     /// attributes onto it before diagnosing the use.
     pub(crate) fn own_avail(&self, d: DeclId, kind: AttrKind) -> Option<AttrId> {
-        if self.kind_of(d) == DeclKind::Namespace {
-            // Not inherited by a reopening (`act_on_namespace_attrs`).
+        if self.kind_of(d) == DeclKind::Namespace || self.ast.class_keeps_own_attrs(d) {
+            // Not inherited by a reopening (`act_on_namespace_attrs`), nor
+            // by a later declaration of an explicit or partial
+            // specialization of a class template (WP-5800).
             let l = self.ast.latest(d);
             return self
                 .ast
@@ -80,7 +82,15 @@ impl Sema<'_, '_> {
             return Some(a);
         }
         let from = self.avail_pattern(d)?;
-        self.find_attr(self.ast.latest(from), kind)
+        // A variable template specialization has those of the first
+        // declaration of its pattern (`Ast::var_spec_attr_decls`; a member
+        // template's out-of-line definition comes too late for a use).
+        let from = if self.ast.decls.var(from).is_some() {
+            self.ast.first(from)
+        } else {
+            self.ast.latest(from)
+        };
+        self.find_attr(from, kind)
     }
 
     /// The declaration whose attributes `d` has when it has none of its
@@ -368,7 +378,7 @@ impl Sema<'_, '_> {
     /// in-place static member initializers without setting `self.depr_init`
     /// for module exposure), falling back to `self.depr_init` when a variable
     /// has no explicit initializer delay point.
-    fn active_depr_init(&self) -> Option<DeclId> {
+    pub(crate) fn active_depr_init(&self) -> Option<DeclId> {
         if let Some(&(point, _, v)) = self.depr_points.iter().rev().find(|&&(_, _, v)| v.is_some())
         {
             return self.ctx_in_depr_scope(point).then_some(v).flatten();

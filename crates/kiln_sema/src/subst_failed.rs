@@ -17,6 +17,8 @@
 //!   ends ([`Sema::pop_sfinae_state`], the only way one ends) they are
 //!   confirmed if no error was printed while it was open, else dropped
 //!   (the error explains them);
+//! - a trait hold ([`crate::trait_hold`]) keeps its entries until the
+//!   trait's evaluation ends, and confirms them if it held an error;
 //! - a capture keeps its entries under its serial number; releasing the
 //!   stash ([`Sema::release`]) re-files them with the trap the
 //!   diagnostics go to, or drops them when one prints; a stash that is
@@ -42,6 +44,7 @@ use kiln_source::Loc;
 
 use crate::Sema;
 use crate::templ::stack::SfinaeState;
+use crate::trait_hold::TraitHold;
 
 /// An invalidation filed with a trap, waiting for the trap's end.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,6 +59,8 @@ pub(crate) struct Pending {
 pub(crate) enum Trap {
     /// The open diagnostic capture with this serial number.
     Capture(u32),
+    /// The open trait hold ([`crate::trait_hold`]).
+    TraitHold,
     /// The innermost SFINAE context.
     Sfinae,
 }
@@ -123,7 +128,9 @@ pub(crate) struct SubstLedger {
     /// Entries of captures not yet released, by serial number.
     captured: Vec<(u32, Pending)>,
     /// Entries whose trap ended silently.
-    confirmed: Vec<Pending>,
+    pub(crate) confirmed: Vec<Pending>,
+    /// The nothrow trait whose errors are held ([`crate::trait_hold`]).
+    pub(crate) trait_hold: Option<TraitHold>,
     /// The last capture serial number handed out.
     serial: u32,
     /// Formations of failed function template specializations (kept only
@@ -188,7 +195,7 @@ impl Sema<'_, '_> {
     /// Files `ps` with the current trap: a SFINAE context, a capture, else
     /// the innermost discard scope; outside all of them an error explains
     /// them (or the checker reports them).
-    fn file_pending(&self, ps: Vec<Pending>) {
+    pub(crate) fn file_pending(&self, ps: Vec<Pending>) {
         if ps.is_empty() {
             return;
         }
@@ -200,6 +207,11 @@ impl Sema<'_, '_> {
             }
             Some(Trap::Capture(n)) => {
                 self.subst_ledger.borrow_mut().captured.extend(ps.into_iter().map(|p| (n, p)));
+            }
+            Some(Trap::TraitHold) => {
+                if let Some(h) = self.subst_ledger.borrow_mut().trait_hold.as_mut() {
+                    h.pending.extend(ps);
+                }
             }
             None => {
                 if let Some((_, scope)) = self.subst_ledger.borrow_mut().discards.last_mut() {
@@ -264,11 +276,14 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// The trap an error emitted now goes to: the open capture when it
-    /// holds at this depth, else the innermost SFINAE context when it is
-    /// one, else none (it prints). [`Self::emit`] decides with the same
-    /// two predicates.
+    /// The trap an error emitted now goes to: the open trait hold when it
+    /// covers this point, else the open capture when it holds at this
+    /// depth, else the innermost SFINAE context when it is one, else none
+    /// (it prints). [`Self::emit`] decides with the same predicates.
     pub(crate) fn trap_now(&self) -> Option<Trap> {
+        if self.trait_hold_covers() {
+            return Some(Trap::TraitHold);
+        }
         if let Some(c) = self.diag_capture.borrow().as_ref()
             && self.capture_holds(c)
         {
@@ -444,6 +459,11 @@ impl Sema<'_, '_> {
             Some(Trap::Capture(n)) => {
                 let mut l = self.subst_ledger.borrow_mut();
                 l.captured.iter_mut().filter(|(m, _)| *m == n).for_each(|(_, p)| mine(p));
+            }
+            Some(Trap::TraitHold) => {
+                if let Some(h) = self.subst_ledger.borrow_mut().trait_hold.as_mut() {
+                    h.pending.iter_mut().for_each(mine);
+                }
             }
         }
     }
@@ -738,6 +758,28 @@ impl Sema<'_, '_> {
     pub fn report_subst_failed_violations(&self) {
         for v in self.verify_subst_failed() {
             self.diag(DiagId::drv_verify_subst_failed, Loc::INVALID).arg(v).emit(self.diags);
+        }
+    }
+
+    /// Emits the violations of the held-variable contract as errors at the
+    /// variables (`KILN_VERIFY_HELD_VARS=1`, spec/ast.md §5.1).
+    pub fn report_held_var_faults(&self) {
+        use kiln_ast::held::HeldVarFault;
+        for f in self.ast.held_var_faults() {
+            let n = self.ast.decls.get(f.var());
+            let of = n.ctx().map_or_else(String::new, |c| format!(" of '{}'", self.decl_name(c)));
+            let what = match f {
+                HeldVarFault::Unheld(_) => {
+                    "has an initializer and is declared by no statement".to_owned()
+                }
+                HeldVarFault::NamedBy(_, e) => {
+                    let kind = self.ast.exprs.get(e).kind();
+                    format!("is declared by no statement and named by an expression ({kind:?})")
+                }
+                _ => "is declared by no statement and named by a record".to_owned(),
+            };
+            let msg = format!("variable '{}'{of} {what}", self.decl_name(f.var()));
+            self.diag(DiagId::drv_verify_held_vars, n.loc()).arg(msg).emit(self.diags);
         }
     }
 

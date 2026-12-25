@@ -178,6 +178,10 @@ pub struct Parser<'a, 'sm> {
     /// [`Parser::wname`], linked to its `WrittenRef` in `with_written_name`
     /// (§18.18).
     pub(crate) wname_tid: Option<kiln_ast::written_refs::TemplateIdRecognitionId>,
+    /// The last qualifier component written before the `::~` of the
+    /// destructor name being parsed (spec/ast.md §18.11.1), for the link
+    /// `with_written_name` gives the pseudo-destructor it built.
+    pub(crate) wname_dtor_qual: RefQualifier,
     /// The qualifier link the last nested-name-specifier parsed leaves
     /// for the name after it (its last component's entry).
     pub(crate) nns_link: RefQualifier,
@@ -185,6 +189,9 @@ pub struct Parser<'a, 'sm> {
     /// parsed (`C` of `A<int>::C<U>::`; clang 19's
     /// `getLastQualifierNameLoc`), invalid when it had none.
     pub(crate) nns_last_loc: Loc,
+    /// The partial specializations that the last nested-name-specifier
+    /// parsed names, outermost first (with keys on).
+    pub(crate) nns_partial_args: Vec<kiln_sema::PartialArgsRefs>,
     /// The written-reference mark of the member declaration being
     /// parsed, claimed by its declarators (spec/ast.md §18.3).
     pub(crate) member_ref_mark: Option<kiln_ast::written_refs::RefMark>,
@@ -206,6 +213,8 @@ pub struct Parser<'a, 'sm> {
     pub(crate) ext_tag_qual: Loc,
     /// The written-reference link of that qualifier (spec/ast.md §18.4).
     pub(crate) tag_link: RefQualifier,
+    /// The partial specializations that qualifier names (§18.19).
+    pub(crate) tag_partial_args: Vec<kiln_sema::PartialArgsRefs>,
     /// Whether that tag's head attributes so far read a missed class
     /// (`kiln_sema::PartRead::TagHead`).
     pub(crate) tag_head_missed: bool,
@@ -613,7 +622,9 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             wname_role: None,
             wname_attempts: kiln_sema::AttemptBuf::new(),
             wname_tid: None,
+            wname_dtor_qual: RefQualifier::NONE,
             nns_link: RefQualifier::NONE,
+            nns_partial_args: Vec::new(),
             nns_last_loc: Loc::INVALID,
             member_ref_mark: None,
             templated_decl: None,
@@ -621,6 +632,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             ext_lead: None,
             ext_tag_qual: Loc::INVALID,
             tag_link: RefQualifier::NONE,
+            tag_partial_args: Vec::new(),
             tag_head_missed: false,
             tag_mark: None,
             tag_template_kw: None,
@@ -990,7 +1002,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
     /// | `targs_memo` | rebuilt | a memo valid for one lookup stamp |
     /// | `replay`, `late`, `late_fn`, `mods`, `depth`, `decl_order_exempt_depth`, `fp_pragmas`, `loop_hints`, `stmt_attrs`, `lead_decl_attrs`, `chunk_decl_attrs`, `decltype_scope`, `template_delay_level`, `template_decl_kind`, `member_depr`, `halt`, `unit_stop`, `in_stmt_expr` | transient, checked | token replay, late-parsed class members and default arguments, a module unit (refused), open brackets, exempt-region nesting, pragmas and attributes waiting for their construct |
     /// | `cur`, `prev_hi`, `prev_lo`, `pos` | transient | the token position: the consumer starts at its main file's first token |
-    /// | `gnu_attr_end`, `cxx11_attr_run`, `expr_invalid`, `cast_paren_list`, `paren_callee`, `comma_loc`, `greater_is_op`, `greater_off_depth`, `pack_hint`, `addr_operand_at`, `offsetof_at`, `catch_declarator`, `member_ds_range`, `in_exception_decl`, `type_id_constraint`, `type_id_constraint_refs`, `named_cast_type_id`, `type_id_attrs`, `param_typename`, `param_recovery`, `next_tag_site`, `parsing_alias_template_rhs`, `param_abort`, `typename_failed`, `typename_pack_index`, `type_id_spec_loc`, `stmt_attrs_loc`, `fp_intrin`, `wname`, `wname_role`, `nns_link`, `nns_last_loc`, `member_ref_mark`, `templated_decl`, `last_tname` | transient | handed from one grammar rule to the next within a declaration; a new parser starts from the defaults, as it does at the start of a translation unit |
+    /// | `gnu_attr_end`, `cxx11_attr_run`, `expr_invalid`, `cast_paren_list`, `paren_callee`, `comma_loc`, `greater_is_op`, `greater_off_depth`, `pack_hint`, `addr_operand_at`, `offsetof_at`, `catch_declarator`, `member_ds_range`, `in_exception_decl`, `type_id_constraint`, `type_id_constraint_refs`, `named_cast_type_id`, `type_id_attrs`, `param_typename`, `param_recovery`, `next_tag_site`, `parsing_alias_template_rhs`, `param_abort`, `typename_failed`, `typename_pack_index`, `type_id_spec_loc`, `stmt_attrs_loc`, `fp_intrin`, `wname`, `wname_role`, `wname_dtor_qual`, `nns_link`, `nns_last_loc`, `nns_partial_args`, `member_ref_mark`, `templated_decl`, `last_tname` | transient | handed from one grammar rule to the next within a declaration; a new parser starts from the defaults, as it does at the start of a translation unit |
     /// | `pragma_state_log`, `ordered_pragmas`, `attr_pragma_entry_digests` | transient (exact-path only) | intentionally omitted from PCH snapshots (zero schema impact); unreachable on the exact path today because `-include-pch` is refused at `run_exact_path` entry (`ExactPathError::PchRefused`) |
     /// | `attr_serial`, `other_attr_serial`, `lead_decl_had_attrs`, `lead_decl_other_attrs` | transient | compared only within a declaration |
     /// | `trace` | transient | test-only parse trace |
@@ -1041,14 +1053,17 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             wname_role: _,
             wname_attempts: _,
             wname_tid: _,
+            wname_dtor_qual: _,
             nns_link: _,
             nns_last_loc: _,
+            nns_partial_args: _,
             member_ref_mark: _,
             templated_decl: _,
             last_tname: _,
             ext_lead: _,
             ext_tag_qual: _,
             tag_link: _,
+            tag_partial_args: _,
             tag_head_missed: _,
             tag_mark: _,
             tag_template_kw: _,
@@ -3520,16 +3535,22 @@ impl<'a, 'sm> Parser<'a, 'sm> {
         &mut self,
         limit: Option<usize>,
     ) -> Result<Option<Qualifier>, ()> {
-        self.parse_nested_name_with_partial_args(limit, None)
+        let track_args = self.s.ast.written_refs.subst_keys_on();
+        let mut partial_args = Vec::new();
+        let qual =
+            self.parse_nested_name_components(limit, track_args.then_some(&mut partial_args));
+        self.nns_partial_args = partial_args;
+        qual
     }
 
-    /// Also captures the argument entries of a partial specialization
-    /// named in a qualified member declarator-id (§18.19).
+    /// The components of [`Parser::parse_nested_name_upto`]. Also captures
+    /// the argument entries of each partial specialization they name
+    /// (§18.19).
     #[allow(clippy::too_many_lines, reason = "one loop over the specifier's components")]
-    pub(crate) fn parse_nested_name_with_partial_args(
+    fn parse_nested_name_components(
         &mut self,
         limit: Option<usize>,
-        mut partial_args: Option<&mut Option<(u32, u32)>>,
+        mut partial_args: Option<&mut Vec<kiln_sema::PartialArgsRefs>>,
     ) -> Result<Option<Qualifier>, ()> {
         let mut start = self.loc();
         let mut qual: Option<(DeclId, NnsId)> = None;
@@ -3773,9 +3794,10 @@ impl<'a, 'sm> Parser<'a, 'sm> {
                 return Err(());
             };
             if let Some(out) = partial_args.as_deref_mut()
+                && let Some((lo, hi)) = args_span
                 && self.s.ast.partial_spec_info(q.0).is_some()
             {
-                *out = args_span;
+                out.push(kiln_sema::PartialArgsRefs { partial: q.0, lo, hi });
             }
             let prev_link = link;
             if self.s.records_written_refs() {
