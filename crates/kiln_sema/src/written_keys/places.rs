@@ -80,14 +80,13 @@ impl Sema<'_, '_> {
                     return None;
                 }
                 Some(e) if of(e) == want => out.push(r.range),
-                Some(_) => {}
                 None if refs
                     .template_id_recognition_at(r.range.lo)
                     .is_some_and(|t| is_open(t.basis)) =>
                 {
                     return None;
                 }
-                None => {}
+                _ => {}
             }
         }
         Some(out)
