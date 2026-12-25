@@ -1600,6 +1600,7 @@ impl Sema<'_, '_> {
         }
         let scoped = t.as_enum(ety).is_some_and(|en| self.is_scoped_enum(en));
         let class = t.as_record(ety).is_some();
+        self.note_conversion_read(ety);
         if scoped
             || self.is_nullptr_type(ety)
             || class && !conv::has_conversion_functions(self, ety)

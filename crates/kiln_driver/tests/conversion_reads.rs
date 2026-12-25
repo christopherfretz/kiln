@@ -3,7 +3,8 @@
 //! Each program has one check twice: `0` and `1` differ in a constructor or a
 //! conversion function of a class `P` that the checked expression does not
 //! name, and that edit changes which of two overloads is chosen. The key of
-//! the check must not be certified where no record leads to `P`.
+//! the check must not be certified where no record leads to `P`. The associated
+//! classes of a row lead to nothing.
 #![forbid(unsafe_code)]
 
 mod scratch;
@@ -115,13 +116,56 @@ use Check::{Between, Concept, Signature};
 const CHAR_OR_INT: &str = "struct H$ { static char take(P$); static int take(...); };
     template <class Q> concept C$ = sizeof(Q::take(1)) == 1;";
 
+const TO_INT: &str = "operator int() const;";
+const TO_POINTER: &str = "operator int *() const;";
+const TO_REFERENCE: &str = "operator int &() const;";
+const TO_FUNCTION: &str = "using F = int (*)(int); operator F() const;";
+
+/// Operators and sizes whose operands all have the type `P`: a name, the
+/// expression, a member of `P` in both versions and the conversion function
+/// that the edit adds. At most the associated class of a row leads to `P`.
+const OPERANDS: &[(&str, &str, &str, &str)] = &[
+    ("call", "Q::mk()(1)", "", TO_FUNCTION),
+    ("call, operator()", "Q::mk()(1)", "void operator()(int, int);", TO_FUNCTION),
+    ("subscript of a class", "Q::mk()[0]", "", TO_POINTER),
+    ("size of new", "new int[Q::mk()]", "", TO_INT),
+    ("size of new, initialized", "new int[Q::mk()]{}", "", TO_INT),
+    ("size of new, two bounds", "new int[Q::mk()][2]", "", TO_INT),
+    ("unary *", "*Q::mk()", "", TO_POINTER),
+    ("unary -", "-Q::mk()", "", TO_INT),
+    ("unary +", "+Q::mk()", "", TO_INT),
+    ("~", "~Q::mk()", "", TO_INT),
+    ("++", "++Q::r()", "", TO_REFERENCE),
+    ("--", "--Q::r()", "", TO_REFERENCE),
+    ("postfix ++", "Q::r()++", "", TO_REFERENCE),
+    ("<", "Q::mk() < Q::mk()", "", TO_INT),
+    ("==", "Q::mk() == Q::mk()", "", TO_INT),
+    ("<=>", "Q::mk() <=> Q::mk()", "", TO_INT),
+    ("+", "Q::mk() + Q::mk()", "", TO_INT),
+    ("-", "Q::mk() - Q::mk()", "", TO_POINTER),
+    ("->*", "Q::mk()->*Q::pm()", "", "operator M$ *() const;"),
+];
+
+/// The class of the operands' functions, and what a built-in `<=>` returns.
+const OPERAND_CLASS: &str = "
+#ifndef ORDERING
+#define ORDERING
+namespace std {
+struct strong_ordering { int n; static const strong_ordering less, equal, equivalent, greater; };
+inline constexpr strong_ordering strong_ordering::less{-1}, strong_ordering::equal{0},
+    strong_ordering::equivalent{0}, strong_ordering::greater{1};
+}
+#endif
+struct H$ { static P$ mk(); static P$ &r(); static int M$::*pm(); };
+";
+
 /// The places a conversion can stand in, each with the edits it is tried with.
 /// A default argument has none: it is instantiated outside the immediate
 /// context, so the failure is an error of the program and no overload changes.
 #[expect(clippy::too_many_lines, reason = "one flat table")]
 fn places() -> Vec<(&'static str, Check, Vec<Edit>)> {
     let no_ctor = || vec![FROM_INT[0]];
-    vec![
+    let mut places = vec![
         ("parameter", Signature("struct H$ { void pick(P$); };", "x.pick(1)"), FROM_INT.to_vec()),
         (
             "reference parameter",
@@ -320,13 +364,19 @@ fn places() -> Vec<(&'static str, Check, Vec<Edit>)> {
             ),
             vec![("no constructor", "P$(void *);", "", "P$(int) noexcept;")],
         ),
-    ]
+    ];
+    places.extend(OPERANDS.iter().map(|&(place, expr, both, after)| {
+        let edit = ("no conversion function", both, "", after);
+        (place, Signature(OPERAND_CLASS, expr), vec![edit])
+    }));
+    places
 }
 
 /// The class `P$` with `edit`, before (`0`) or after (`1`) it.
 fn class(edit: Edit, after: bool) -> String {
     let (_, both, before, now) = edit;
-    format!("struct P$ {{ {both} {} }};\n", if after { now } else { before })
+    let own = if after { now } else { before };
+    format!("struct M$ {{ int m; }};\nstruct P$ {{ {both} {own} }};\n")
 }
 
 /// The declarations of `check` with `edit`, the names numbered by `n`.

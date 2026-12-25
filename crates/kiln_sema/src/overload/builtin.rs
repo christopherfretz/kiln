@@ -309,6 +309,11 @@ impl Sema<'_, '_> {
         set.builtin_op = Some(op);
         let mut vis = Quals::CONST;
         for &t in types {
+            // Each use reads the class, although `ovl.conv_types` has the
+            // answer. No built-in `&x` takes a class.
+            if op != OO::Amp || types.len() == 2 {
+                self.note_conversion_read(t);
+            }
             vis |= self.visible_vr(t);
         }
         let logical = matches!(op, OO::Exclaim | OO::AmpAmp | OO::PipePipe);

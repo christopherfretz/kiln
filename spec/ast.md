@@ -21431,7 +21431,10 @@ conversion reads a class: the constructors of the target, or the conversion
 functions of the source ([over.match.copy], [over.match.conv],
 [over.match.ref], [over.match.list], [conv]/3 to /5). So does an
 initialization that chooses a constructor (`T(1)`, `new T(1)`,
-[over.match.ctor]). In a construction without arguments (`T()`, `T{}`) nothing
+[over.match.ctor]), and so does an operator, a subscript or a call for each
+operand of class type, whose conversion functions give the built-in candidates
+([over.match.oper]/3.3) and the surrogate calls ([over.call.object]/2), and the
+size of a *new-expression*. In a construction without arguments (`T()`, `T{}`) nothing
 is converted, so nothing is charged. An implicit conversion that an expression
 performs has a row that names the constructor or conversion function, and with
 it the class (§18.15). The others leave no record of the class: the conversion
@@ -21457,7 +21460,8 @@ a member of its element type, whatever its bounds; a pointer, a reference or a
 pointer to member reads the declaration of its class only, so that class is not
 in the closure, and an edit of it is no edit of the class with the member. The
 closure stops at a class whose definition was instantiated: a specialization is
-recorded by its name only. An explicit specialization is followed like any
+recorded by its name only. An associated class in the row of an operator or a
+call (`adl-cls=`) does not name the class. An explicit specialization is followed like any
 other class. What is left is not named: a class that is only in the signature
 of a recorded function, as `P` above, only the result of a conversion function
 (whether it is derived from the target is read), only the type of a static
@@ -21503,6 +21507,11 @@ class is not counted when nothing names it (WP-6567):
 
 The same holds for a comparison of two pointers, a `static_cast` between them
 and a conversion function whose result is a `D *`.
+
+An operand whose member or base decides, and not a conversion of it, is not
+counted either (WP-6682): `d->m`, to which an `operator->` is added, `d.*(&M::m)`,
+to whose class the base `M` is added, and `&d` and `(d, d)`, whose deleted member
+operator is made usable.
 
 A construction without arguments reads its class too, and is not counted: the
 constraint below is satisfied and certified, and an explicit specialization
