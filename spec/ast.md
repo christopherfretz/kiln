@@ -20780,6 +20780,10 @@ with its operand), comma-separated, `<empty>` for none; `-` for
 expression for `Expr`. An expression argument with a canonical profile
 in a dependent alias root prints its template parameters by position.
 A root's text has no source position.
+The other lines of a key follow its slots; among them are one line
+`keys  key=<...> reads-class=<class>` for each class definition it read, and
+for a key that such a read charged `keys  key=<...> miss-at=<position>
+reason=miss-in-class` (§18.14.11, WP-5834).
 The gaps print first, with §18.10.3's: `unrecorded  precompiled prefix
 keys (<n> files)`, `unrecorded  module <key> keys (<main file's base
 name>, <n> files)`, `unrecorded  module <key> keys left out (<k> keys,
