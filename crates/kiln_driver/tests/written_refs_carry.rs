@@ -1186,6 +1186,9 @@ fn keyed_row_covers_miss(off: &str, dump: &str, line: &str, at: &str, owner: &st
     if kind == "default" && !failed && !rejected && owner_delegates_to(dump, owner, key) {
         return true;
     }
+    if kind == "default" && !failed && !rejected && unkeyed_attempt_made(dump, key, owner) {
+        return true;
+    }
     // The key's kind precedes the owner and its arguments follow it.
     if rest.strip_prefix(owner).is_some_and(|args| args.starts_with('<')) {
         return true;
@@ -1202,6 +1205,18 @@ fn keyed_row_covers_miss(off: &str, dump: &str, line: &str, at: &str, owner: &st
         return true;
     }
     failed_partial && member_partial_arguments(rest, owner).is_some()
+}
+
+/// Whether an attempt of `owner` that has no key of its own can have made
+/// default-argument key `key` (spec/ast.md §18.14.8, WP-6333): the key's
+/// place is then the written call, and the attempt keeps a miss.
+fn unkeyed_attempt_made(dump: &str, key: &str, owner: &str) -> bool {
+    let kept = format!(" spec={owner} frame=discarded-no-key");
+    dump.lines().any(|l| l.starts_with("spec-miss  ") && l.ends_with(&kept))
+        && dump
+            .lines()
+            .filter_map(|l| l.strip_prefix("keys  key=")?.split_once(" place=written:"))
+            .any(|(h, _)| key.strip_prefix(h).is_some_and(|t| t.is_empty() || t.starts_with(' ')))
 }
 
 /// The arguments (from their `<`) of partial key `key` (after the kind) when
@@ -1560,6 +1575,28 @@ fn only_a_failed_key_that_counts_a_miss_covers_it() {
     // The miss of a completed substitution is not one of a failed key.
     let completed = one.replace("discarded-no-key", "keyless-frame");
     assert!(refusal(&completed, &failed).starts_with("miss disappeared without a matching"));
+}
+
+/// A default-argument key covers a miss of an attempt that has no key only
+/// when the attempt keeps another miss and the key's place is a written one.
+#[test]
+fn an_unkeyed_attempt_that_keeps_a_miss_can_lose_one_to_a_default() {
+    let gone = "spec-miss  5:17 spec=f@8:9 frame=discarded-no-key\n";
+    let kept = "spec-miss  8:20 spec=f@8:9 frame=discarded-no-key\n";
+    let row = "5:17-5:21  expr  'g' -> g@4:5 key=default:G@5:8<A>#1 routes=ord(::->g@4:5)\n\
+               keys  key=default:G@5:8<A>#1 rows=1 unaccounted=0 cert=1\n";
+    let place = "keys  key=default:G@5:8<A>#1 place=written:expr@9:9\n";
+    let off = format!("{gone}{kept}");
+    let compare = |on: &[&str]| compare_keys_dump(&off, &on.concat());
+    assert_eq!(compare(&[kept, row, place]), Ok(()));
+    let no_miss = compare_keys_dump(gone, &[row, place].concat());
+    assert!(no_miss.is_err(), "no miss is left");
+    let other = kept.replace("f@8:9", "h@8:9");
+    let others = compare_keys_dump(&[gone, &other].concat(), &[&other, row, place].concat());
+    assert!(others.is_err(), "another's miss");
+    assert!(compare(&[kept, row]).is_err(), "no written place");
+    assert!(compare(&[kept, row, &place.replace("<A>", "<B>")]).is_err(), "another key's place");
+    assert!(compare(&[kept, &row.replace("5:17", "5:18"), place]).is_err(), "another occurrence");
 }
 
 /// Pin the comparison's exceptions using the dump format.

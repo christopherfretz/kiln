@@ -21223,7 +21223,10 @@ row for the same occurrence or, when the name that failed has no entry
 position for it, and the count is a lower bound: it is at least 1 whenever
 such a name failed, and several such names that fail in requirements of one
 attempt may be counted once. An attempt that commits no key keeps its
-`SpecMiss` (WP-5613). A lookup with an ordinary row owner retains its
+`SpecMiss` (WP-5613), except for a lookup in a default template argument
+that it filled: the argument's own key has that row, with the written call as
+its place, and at least one other `SpecMiss` of the attempt stays (WP-6333).
+A lookup with an ordinary row owner retains its
 `SpecMiss` even if a substitution key counts it.
 For a retained `SpecMiss` at the same `(spec, at)`, turning keys on may
 promote `SpecMiss::frame` in **exactly two directions** (§18.9.4, WP-4794):

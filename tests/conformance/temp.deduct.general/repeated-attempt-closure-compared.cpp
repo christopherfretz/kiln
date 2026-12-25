@@ -1,5 +1,5 @@
-// attempt-name-compare.cpp with other definitions for `L2` alone: the two
-// static assertions about it fail, those about `L1` hold (WP-6333). A
+// written_refs/attempt-name-compare.cpp with other definitions for `L2` alone:
+// the two static assertions about it fail, those about `L1` hold (WP-6333). A
 // certified key for the two would have hidden the edits.
 //@ verify
 //@ std: c++20

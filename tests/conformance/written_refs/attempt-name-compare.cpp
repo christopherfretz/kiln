@@ -2,9 +2,9 @@
 // attempt to deduce `f` makes `L1` and fails, the second makes `L2`. A key
 // names the first attempt's closure in both, so `Q<L1>` and `Q<L2>` have one
 // base-clause key and `Plain<L1>` and `Plain<L2>` one satisfaction key. But
-// the program compares the argument with `L2`, and the two differ:
-// attempt-name-compare-edited.cpp changes what only `L2` uses. So the key is
-// diverged and carries no certificate (WP-6333, spec/ast.md 18.14.1).
+// the program compares the argument with `L2`, and what only `L2` uses can
+// change (temp.deduct.general/repeated-attempt-closure-compared.cpp). So the
+// key is diverged and carries no certificate (WP-6333, spec/ast.md 18.14.1).
 //@ std: c++20
 //@ args: -fkiln-written-ref-keys --target=x86_64-unknown-linux-gnu
 //@ written-refs: attempt-name-compare.refs
