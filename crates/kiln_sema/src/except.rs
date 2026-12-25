@@ -404,7 +404,7 @@ impl Sema<'_, '_> {
                     fns.push(exprs.constructor(x));
                 }
                 ExprKind::CXXBindTemporaryExpr => {
-                    fns.extend(self.element_class(n.ty()).and_then(|r| self.ast.destructor(r)))
+                    fns.extend(self.element_class(n.ty()).and_then(|r| self.ast.destructor(r)));
                 }
                 ExprKind::CallExpr
                 | ExprKind::CXXOperatorCallExpr

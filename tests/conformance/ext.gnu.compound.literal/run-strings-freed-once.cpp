@@ -1,5 +1,5 @@
 // `(std::string){conv}` freed its memory twice, and the strings of
-// `(std::string[1]){...}` were never freed (WP-6319).
+// a discarded `(std::string[2]){"a", "b"}` leaked (WP-6319).
 //@ expect: run
 //@ std: c++17
 //@ stdout: 120 0
