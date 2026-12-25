@@ -5,7 +5,7 @@
 use kiln_source::fx::FxHashSet;
 
 use crate::Ast;
-use crate::decl::{DeclKind, DefinitionBits, VarStorage};
+use crate::decl::{DeclFlags, DeclKind, DefinitionBits, VarPlaceholder, VarStorage};
 use crate::ids::{DeclId, QualType};
 use crate::templates::SpecKind;
 
@@ -241,12 +241,13 @@ impl Ast {
         self.instantiated_from(v)
     }
 
-    /// The variables whose definition Sema instantiated at the end of the
-    /// translation unit. One instantiated at a reference before that is
-    /// usable in constant expressions, so its definition has an initializer.
+    /// The variables whose definition Sema instantiated for a use and
+    /// recorded for code generation: at the end of the translation unit, or
+    /// at a reference before that. First declarations.
     pub fn handed_over_vars(&self) -> FxHashSet<DeclId> {
-        let defs = self.templates.end_of_tu_defs().iter();
-        defs.copied().filter(|&d| self.decls.var(d).is_some()).collect()
+        let at_references = self.templates.ref_var_insts().iter().map(|(_, _, v)| v);
+        let defs = self.templates.end_of_tu_defs().iter().chain(at_references);
+        defs.map(|&d| self.first(d)).filter(|&d| self.decls.var(d).is_some()).collect()
     }
 
     /// Whether `v` is an implicit variable template specialization whose
@@ -266,6 +267,26 @@ impl Ast {
         self.spec_info(first).is_some_and(|(_, s)| s.kind == SpecKind::ImplicitInstantiation)
             && !handed_over.contains(&first)
             && self.redecls_of(first).all(|r| self.decls.var(r).is_some_and(|x| x.init.is_none()))
+    }
+
+    /// Whether `v` is an implicit variable template specialization that is
+    /// only named: nothing makes this unit define it. As
+    /// [`Self::is_uninstantiated_var_spec`], or its type has a placeholder:
+    /// then Sema instantiates the initializer where `v` is first named, for
+    /// the type ([dcl.spec.auto.general]/11), but an unevaluated operand
+    /// (`decltype(v<int>)`) and a discarded statement use no definition
+    /// ([basic.def.odr], [temp.inst]/7; WP-6004). Code generation still
+    /// makes the definition if a function that is emitted refers to `v`.
+    pub fn is_only_named_var_spec(&self, v: DeclId, handed_over: &FxHashSet<DeclId>) -> bool {
+        let first = self.first(v);
+        self.is_uninstantiated_var_spec(v, handed_over)
+            || self.spec_info(first).is_some_and(|(_, s)| s.kind == SpecKind::ImplicitInstantiation)
+                && self
+                    .decls
+                    .var(first)
+                    .is_some_and(|x| x.spec.placeholder() != VarPlaceholder::None)
+                && !self.decls.get(first).has(DeclFlags::USED)
+                && !handed_over.contains(&first)
     }
 
     /// Whether a variable of type `t` cannot be defined without an

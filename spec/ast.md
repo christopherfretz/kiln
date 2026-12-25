@@ -32215,8 +32215,14 @@ that emits or reports definitions also asks (WP-5674):
   initializer it does not have (`Ast::requires_initializer`), so `v` as it is
   cannot stand for it. False for `Partial::n<int *>` above, whose
   zero-initialized storage is the whole definition.
+- `Ast::is_only_named_var_spec(v, &handed_over)`: as the first, or `v` is an
+  implicit instantiation whose type has a placeholder
+  ([dcl.spec.auto.general]/11), without `DeclFlags::USED` on its first
+  declaration and not in the set. Sema instantiates the initializer of such a
+  specialization where it is first named, for the type, so the initializer
+  does not tell whether a use needs the definition (WP-6004).
 
-Code generation (spec/codegen.md §2a) and the linkage-name query use both.
+Code generation (spec/codegen.md §2a) and the linkage-name query use them.
 
 ### 29.2 Associated entities of a type ([basic.lookup.argdep]/3)
 

@@ -127,10 +127,10 @@ impl Cg<'_> {
     /// value is emitted for its external `x`, `y`, which do not refer to
     /// it). A variable template specialization that is only named here
     /// never is, whatever its type and attributes (clang asks
-    /// `isThisDeclarationADefinition` first; WP-5674).
+    /// `isThisDeclarationADefinition` first; WP-5674, WP-6004).
     pub(crate) fn var_must_emit(&self, d: DeclId) -> bool {
         let ast = self.ast;
-        if ast.is_uninstantiated_var_spec(d, &self.handed_over_vars) {
+        if ast.is_only_named_var_spec(d, &self.handed_over_vars) {
             return false;
         }
         // clang `DeclMustBeEmitted`: a `used` variable is emitted (an

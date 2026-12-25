@@ -326,6 +326,34 @@ clang's `CodeGenModule` pipeline:
    tests/codegen/var_template_named_only*.cpp,
    tests/conformance/temp.inst/var-template-named-only*.cpp).
 
+   **A specialization whose type has a placeholder** (`template <class T>
+   inline auto v = e();`, `decltype(auto)`, `auto &`, a constrained `auto`)
+   has its initializer from the first naming on, because the type comes from
+   it. `var_must_emit` therefore asks `Ast::is_only_named_var_spec`, which
+   wants a use besides (WP-6004): `DeclFlags::USED`, or an entry in the tables
+   above. A reference of clang's that instantiates one that may be constant (a
+   reference, or `const` of integral or enumeration type) although it is not an
+   odr-use adds the entry, too (`record_placeholder_spec`): `[[gnu::used]]
+   inline const auto v = 3; int z = v<int>;`, or `&r<int>` for an `auto &r` in
+   a discarded statement or in a template that is never instantiated. Clang
+   19 deduces the type of a member template of a class template instance
+   (`C<int>::v<int>`) only at an odr-use, so there a `const auto` one that is
+   neither `constexpr` nor a reference adds no entry before. So
+   `decltype(v<int>)` starts nothing, nor does, for the other types, a
+   discarded statement, an unused default argument or default member
+   initializer, or a template that is never instantiated. This holds for
+   `[[gnu::used]]` too: the attribute keeps a definition, it does not ask for
+   one. A reference that code generation makes still finds the initializer, so
+   no program can fail at the link through this rule
+   (tests/conformance/temp.inst/var-template-auto-named-only*.cpp,
+   tests/codegen/var_template_auto_named_only.cpp).
+
+   The answer is the same for a unit's text, a precompiled header, a named
+   module, its declaration image and a header unit. Clang 19 and 22 differ
+   between them: they start `v<int>` when the naming comes from one of these
+   files, and not when it is in the unit's text. GCC's precompiled
+   header behaves as its text (docs/status/deviations.md).
+
    Inside a top-level namespace, linkage specification or export block
    these parse-time handovers (the variables above and the explicit
    instantiation definitions, §7h) come before the block's own

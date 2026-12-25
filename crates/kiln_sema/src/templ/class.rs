@@ -2814,6 +2814,19 @@ impl Sema<'_, '_> {
             {
                 self.replay_inst_caller_events(v, kiln_ast::written_refs::InstReach::Initializer);
             }
+            // In an unevaluated operand of a constant expression (see
+            // [`Self::use_var_named_before`]) the value may be needed
+            // (`sizeof(int[v<int>])`) or not (`sizeof(v<int>)`). One that is
+            // needed is constant, so only `used` tells the two apart.
+            if !decl_only
+                && self.might_be_constant_var(v)
+                && (odr || self.clang_compat >= 22 || !self.had_undeduced_type_in_clang19(v))
+                && (self.unevaluated == 0
+                    || self.ast.inherited_attr(v, kiln_ast::attr::AttrKind::USED).is_some()
+                        && self.usable_in_constant_expressions(v))
+            {
+                self.record_placeholder_spec(v);
+            }
             if self.is_var_spec(v) && self.var_pattern_def(v).is_none() {
                 let used = odr;
                 let poi = self.inst.undefined_var_uses.entry(v).or_insert((loc, used));
@@ -2940,6 +2953,33 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Records for codegen variable template specialization `v`, which may
+    /// be constant, at a reference that instantiates its definition, if its
+    /// type has a placeholder: the initializer is there since `v` was first
+    /// named, so nothing else says that the definition is wanted, which need
+    /// not be an odr-use (`Ast::is_only_named_var_spec`; WP-6004).
+    fn record_placeholder_spec(&mut self, v: DeclId) {
+        let v = self.ast.first(v);
+        if !self.is_implicit_var_spec(v)
+            || self.ast.decls.var(v).is_none_or(|x| {
+                x.init.is_none() || x.spec.placeholder() == kiln_ast::decl::VarPlaceholder::None
+            })
+            || !self.inst.placeholder_specs_recorded.insert(v)
+        {
+            return;
+        }
+        // The initializer of another specialization is in no declaration of
+        // the unit: there the anchor is that of the reference it is made for.
+        let anchor = self.inst_outer_anchor.map_or_else(|| self.parse_anchor(), |o| o.0);
+        if self.inst.at_end_of_tu {
+            self.ast.templates.add_end_of_tu_def(v);
+        } else if let Some((d, after)) = anchor {
+            // The namespace lists the template, not what it describes.
+            let d = self.ast.described_template(d).unwrap_or(d);
+            self.ast.templates.add_ref_var_inst(d, after, v);
+        }
+    }
+
     /// Where [`Self::record_ref_var_inst`] hands a definition named at
     /// the current point to codegen: `(anchor, after)` as in
     /// `TemplateTables::ref_var_insts`, or `None` inside an instantiation
@@ -3004,6 +3044,23 @@ impl Sema<'_, '_> {
     /// instantiated (not explicitly specialized or instantiated).
     pub(crate) fn is_implicit_var_spec(&self, v: DeclId) -> bool {
         self.ast.spec_info(v).is_some_and(|(_, s)| s.kind == SpecKind::ImplicitInstantiation)
+    }
+
+    /// Whether clang 19 does not know yet, at a reference to `v`, that it may
+    /// be constant: it deduces the type of a specialization of a member
+    /// template of an instantiated class (`C<int>::v<int>`) only at an
+    /// odr-use, so `const auto` is no `const int` to it before.
+    fn had_undeduced_type_in_clang19(&self, v: DeclId) -> bool {
+        let Some(x) = self.ast.decls.var(v) else { return false };
+        let ty = self.ast.decls.get(v).ty().unwrap_or(QualType::ERROR);
+        let of_member_template = self
+            .ast
+            .spec_info(v)
+            .is_some_and(|(_, s)| self.ast.templates.instantiated_from_map(s.template).is_some());
+        of_member_template
+            && x.spec.placeholder() != kiln_ast::decl::VarPlaceholder::None
+            && !x.spec.is_constexpr()
+            && !self.ast.types.is_reference(ty)
     }
 
     /// clang's `mightBeUsableInConstantExpressions`: `constexpr`, or a

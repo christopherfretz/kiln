@@ -48,8 +48,8 @@ impl Record<'_> {
         let inst = self.emit.var_instantiation_linkage(d);
         if self.emit.discardable_var(def) {
             // As `Cg::var_must_emit`, a specialization that is only named
-            // is not retained (WP-5674).
-            let named_only = ast.is_uninstantiated_var_spec(d, &self.handed_over_vars);
+            // is not retained (WP-5674, WP-6004).
+            let named_only = ast.is_only_named_var_spec(d, &self.handed_over_vars);
             // Code generation gets an implicit instantiation where a use
             // instantiates its definition and where its walk of the unit
             // finds one. Neither holds for an `auto` member of a class
@@ -57,7 +57,7 @@ impl Record<'_> {
             // in it, before any use. The same for what an imported unit
             // instantiated.
             let handed_over = inst != Some(VariableInstantiation::Implicit)
-                || self.instantiated_vars.contains(&d)
+                || self.handed_over_vars.contains(&d)
                 || self.emit.walk_reaches_var(d);
             let retained = !named_only
                 && handed_over
@@ -220,7 +220,7 @@ impl Record<'_> {
     // request a wrapper even if the initializer later folds. No alias is
     // then needed when Cg::emit_tls_wrapper_body examines the final value.
     fn pending_tls_initializer(&self, d: DeclId) -> bool {
-        self.emit.var_instantiation_linkage(d).is_some() && self.instantiated_vars.contains(&d)
+        self.emit.var_instantiation_linkage(d).is_some() && self.handed_over_vars.contains(&d)
     }
 
     pub(super) fn local_names(

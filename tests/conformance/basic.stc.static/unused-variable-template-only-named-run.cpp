@@ -1,12 +1,11 @@
 // WP-6004: an `auto` variable template that is only named, in an unevaluated
 // operand, a discarded statement, a default argument or a template that is
-// never instantiated, is started where the lambda in its initializer captures
-// a value whose computation has an effect. clang 19/22 do not start it
-// (docs/status/deviations.md); g++ does. To be `main` alone with WP-6004.
+// never instantiated, is not started, also where the lambda in its
+// initializer captures a value whose computation has an effect. g++ starts
+// them.
 //@ expect: run
-//@ skip(clang): clang 19/22 start none of them
 //@ std: c++20
-//@ stdout: 1 2 3 4 5 main
+//@ stdout: main
 extern "C" int printf(const char *, ...);
 int start(int i) { return printf("%d ", i); }
 template <int I> struct Started { int f = start(I); };

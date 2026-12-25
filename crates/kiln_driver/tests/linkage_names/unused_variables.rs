@@ -325,13 +325,72 @@ const INSTANCES: &[(&str, &str, bool, bool)] = &[
         false,
         false,
     ),
-    // Only measured: kiln emits the first, clang none (WP-6004).
+    // Only measured, or named where nothing needs the definition.
     (
         "struct S { template <class T> static inline auto v = e(); };\n\
       int size = sizeof(S::v<int>);",
         "_ZN1S1vIiEE",
-        true,
         false,
+        false,
+    ),
+    (
+        "template <class T> inline auto v = e();\n\
+      using Y = decltype(v<int>);",
+        "_Z1vIiE",
+        false,
+        false,
+    ),
+    (
+        "template <class T> [[gnu::used]] inline auto v = e();\n\
+      using Y = decltype(v<int>);",
+        "_Z1vIiE",
+        false,
+        false,
+    ),
+    (
+        "template <class T> [[gnu::used, gnu::retain]] inline auto v = e();\n\
+      using Y = decltype(v<int>);",
+        "_Z1vIiE",
+        false,
+        false,
+    ),
+    (
+        "template <class T> inline auto v = e();\n\
+      template <class T> int f() { if constexpr (sizeof(T) == 1) return v<int>; else return 0; }\n\
+      int u = f<int>();",
+        "_Z1vIiE",
+        false,
+        false,
+    ),
+    (
+        "template <class T> inline auto v = e();\n\
+      using Y = decltype(v<int>);\n\
+      inline int u() { return v<int>; }",
+        "_Z1vIiE",
+        true,
+        true,
+    ),
+    // A constant is instantiated for its value, which no odr-use needs.
+    (
+        "template <class T> [[gnu::used]] inline const auto v = 3;\n\
+      int u = v<int>;",
+        "_Z1vIiE",
+        true,
+        true,
+    ),
+    (
+        "template <class T> [[gnu::used]] inline const auto v = 3;\n\
+      int u[sizeof(int[v<int>])];",
+        "_Z1vIiE",
+        true,
+        true,
+    ),
+    (
+        "template <class T> inline auto &v = *new int(e());\n\
+      template <class T> void f() { (void)&v<int>; }",
+        "_Z1vIiE",
+        true,
+        true,
     ),
     (
         "struct S { template <class T> [[gnu::used]] static inline int v = 3; };\n\
