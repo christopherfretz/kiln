@@ -25343,11 +25343,11 @@ with that exception.
   part, at its first template name or parameter. In a requires-expression
   that includes a name which depends on a parameter by its declaration only:
   an alias of the enclosing class template whose type is dependent, another
-  member of it, or that class itself (`sizeof(In)` with `using In = B<T>`). Text that depends on no
-  parameter (`B<int>`) is recorded where the template is defined and is
-  never skipped. Neither is a name the instantiation of an enclosing class
-  already looked up: it has a row for exactly the specialization the
-  template is a member of, and depends on nothing else. In the same way a
+  member of it, or that class itself (`sizeof(In)` with `using In = B<T>`).
+  Text that depends on no parameter (`B<int>`) is recorded where the template
+  is defined and is never skipped. Neither is a name the instantiation of an
+  enclosing class already looked up: it has a row for exactly the
+  specialization the template is a member of, and depends on nothing else. In the same way a
   part with no parameter of the template being deduced is not a skipped
   substitution. Text that was substituted before the failure is not
   skipped wherever it is written, by the rules under **What was reached**.
@@ -25412,11 +25412,11 @@ where kiln sees that it is there (**Known false certificates**, points 1 and 2).
   function's or a variable's; the object expression of a member; the operands
   of an operator; the arguments of a call by an unqualified name without
   template arguments that no declaration was chosen for, and of a call whose
-  overload resolution failed. In a constraint that is also such a call by a
-  qualified name, when it is **a call without a class** (below). Otherwise the
-  arguments count, although they were substituted. This ground does not rest
-  on an order the language leaves open, and it is the only one inside a
-  requirement of a constraint.
+  overload resolution failed. In a constraint, a failed call by a qualified
+  name has this ground only when it is **a call without a class** (below):
+  its arguments count otherwise, although they were substituted. This ground
+  does not rest on an order the language leaves open, and it is the only one
+  inside a requirement of a constraint.
 - *It stands in an earlier requirement*, or in the parameters, of the
   requires-expression that failed. A requirement of another
   requires-expression is judged there.
@@ -25482,8 +25482,8 @@ text, and by this closed list. Whatever is not named here counts.
 - In both, every argument is class-free. One that is does not excuse the one
   beside it.
 
-Some true certificates are not given for that reason, among them those for a
-pointer to a class.
+Some true certificates are not given because the list is closed, among them
+those for a pointer to a class.
 
 **Behind a failure.** A place behind the failure of a key does not count,
 and is listed under `behind-failure=`, when the failure is on record (a row
@@ -25558,7 +25558,7 @@ word is a claim about what every supported compiler does.
 | `disjunct-after-satisfied` | the right side of `\|\|` in a constraint, skipped whole | yes |
 | `rest-of-declaration` | a later part of a function template's declaration, by the list below; not counted | yes |
 | `fold-element-after-deciding` | a fold element behind the one that decided | no |
-| `parameter-only` | a part that is nothing but a parameter, or a cast of one to its own type, by the definition above; not counted | no |
+| `parameter-only` | a part that is nothing but a parameter, or the arguments of a call without a class, by the definition above; not counted | no |
 | `unknown` | everything else | no |
 
 The words are never merged, and a place that cannot tell is `unknown`.
@@ -25683,8 +25683,10 @@ for such a pattern.
    `requires { sizeof(typename T::x) + SZ(Inj<T>); }` with
    `#define SZ(a) sizeof(a)`. Seen for the definition of a concept, a nested
    requirement, a trailing requires-clause and the constraint of a partial
-   specialization. In a deduction, an alias and the arguments of a partial
-   specialization the same macro text counts.
+   specialization. The same goes for an argument of a failed member call,
+   `requires(T t) { t.foo(SZ(Inj<U>)); }`, under g++ 16.1 too. In a deduction,
+   an alias and the arguments of a partial specialization the same macro text
+   counts.
 2. **A failed pack expansion in the same part** (WP-6132). In
    `sizeof(H<typename U::x...>) + sizeof(Inj<T>)`, when an element of `U` that
    is not the last one fails, the later elements are listed as

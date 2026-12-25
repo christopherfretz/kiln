@@ -1,9 +1,9 @@
 //! The arguments of a call that failed in a constraint (spec/ast.md
 //! §18.14.15, "A call without a class", WP-6247). They do not count when no
 //! class can take part in the failure, by a closed list; every other argument
-//! counts. The programs with a class below give another exit code with one of
-//! g++ 13, 14, 16.1, clang 19 and 22 when a friend moves into `X`, where kiln
-//! has no trace of the class; the few that do not are marked.
+//! counts. In each program of `WITH_A_CLASS` one of g++ 13, 14, 16.1, clang 19
+//! and 22 completes a specialization of `X`, seen by the friend in it, and the
+//! key has to count; the programs in which none does are marked.
 
 #![forbid(unsafe_code)]
 
@@ -25,6 +25,7 @@ template <class T> struct X { T *p;
   enum E { a };
 };
 template <class T> struct Y { using type = T; };
+template <class T> struct Z { enum E { a }; };
 template <class T> using Same = T;
 enum class E { a };
 struct K { enum E { a }; static int v; };
@@ -49,7 +50,7 @@ template <class T, class... R> int fp(T *, T, R...);
 template <class T> int g(T, float);
 int e(char *, E);
 int e(char *, E *);
-int ce(char *, X<int>::E);
+int ce(char *, Z<int>::E);
 int ce(char *, float);
 int cp(char *, X<int> *);
 int cp(char *, float);
@@ -210,10 +211,10 @@ const NO_CANDIDATE_FITS: &[Form] = &[
     ("requires(T t, U u) { f(u, t); }", "int *, char *", NONE),
 ];
 
-/// Each program lost its trace of a class once: what it adds to [`COMMON`],
-/// and the template whose key has to count. All of these read `cert=1` in an
-/// earlier form of the rule that asked only whether kiln had substituted the
-/// argument or whether it was a parameter.
+/// What a program adds to [`COMMON`], and the template whose key has to
+/// count. Most of these read `cert=1` in an earlier form of the rule, which
+/// asked only whether kiln had substituted the argument or whether it was a
+/// parameter.
 const WITH_A_CLASS: &[(&str, &str)] = &[
     // clang converts the arguments behind the first that does not fit.
     (
@@ -247,11 +248,13 @@ const WITH_A_CLASS: &[(&str, &str)] = &[
         "C",
     ),
     (
-        "struct L { template <class V> requires (sizeof(V) > 100) typename Y<V>::type foo(V); };
+        "struct L { template <class V> requires (sizeof(V) > 100) typename X<V>::E foo(V); };
       template <class T, class U> concept C = requires(T t, U u) { t.foo(u); };
       constexpr bool c = C<L, int>;",
         "C",
     ),
+    // No compiler here completes a class for these four. They count because
+    // the list is closed.
     (
         "struct L { private: int foo(int); };
       template <class T, class U> concept C = requires(T t, U u) { t.foo(u); };
@@ -342,7 +345,7 @@ const WITH_A_CLASS: &[(&str, &str)] = &[
     // The class of a candidate's parameter has a constructor template.
     (
         "struct L { template <class V> requires (sizeof(V) > 100)
-        L(V, typename Y<V>::type * = nullptr); };
+        L(V, typename X<V>::E * = nullptr); };
       namespace n { int k(L, char *); int k(L, float); }
       template <class T, class U> concept C = requires(T t, U u) { n::k(u, t); };
       constexpr bool c = C<int *, int>;",
