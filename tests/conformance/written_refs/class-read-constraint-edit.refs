@@ -1,0 +1,176 @@
+18:39-18:40  type  'T' -> T@18:19 in=grows::Q@18:55
+18:57-18:58  type  'T' -> T@18:19 in=grows::Q@18:55
+18:55-18:56  spec-target  'Q' -> grows::Q@17:29 in=grows::Q@18:55
+19:39-19:40  type  'T' -> T@19:19 in=grows::Q@19:55
+19:57-19:58  type  'T' -> T@19:19 in=grows::Q@19:55
+19:55-19:56  spec-target  'Q' -> grows::Q@17:29 in=grows::Q@19:55
+20:47-20:48  type  'T' -> T@20:19 in=grows::A@20:28
+20:45-20:46  template  'Q' -> grows::Q@17:29 in=grows::A@20:28 routes=ord(grows@11:11->grows::Q@17:29)
+20:32-20:33  template  'I' -> I@9:23 in=grows::A@20:28 routes=ord(::->I@9:23)
+21:5-21:6  type  'P' -> grows::P@15:10 in=grows::a@21:9 routes=ord(grows@11:11->grows::P@15:10)
+21:3-21:4  template  'A' -> grows::A@20:28 in=grows::a@21:9 routes=ord(grows@11:11->grows::A@20:28)
+31:43-31:44  type  'T' -> T@31:19 in=empty::Q@31:54
+31:56-31:57  type  'T' -> T@31:19 in=empty::Q@31:54
+31:54-31:55  spec-target  'Q' -> empty::Q@30:29 in=empty::Q@31:54
+32:44-32:45  type  'T' -> T@32:19 in=empty::Q@32:55
+32:57-32:58  type  'T' -> T@32:19 in=empty::Q@32:55
+32:55-32:56  spec-target  'Q' -> empty::Q@30:29 in=empty::Q@32:55
+33:47-33:48  type  'T' -> T@33:19 in=empty::A@33:28
+33:45-33:46  template  'Q' -> empty::Q@30:29 in=empty::A@33:28 routes=ord(empty@24:11->empty::Q@30:29)
+33:32-33:33  template  'I' -> I@9:23 in=empty::A@33:28 routes=ord(::->I@9:23)
+34:5-34:6  type  'P' -> empty::P@28:10 in=empty::a@34:9 routes=ord(empty@24:11->empty::P@28:10)
+34:3-34:4  template  'A' -> empty::A@33:28 in=empty::a@34:9 routes=ord(empty@24:11->empty::A@33:28)
+42:39-42:40  type  'T' -> T@42:19 in=edited::Q@42:54
+42:56-42:57  type  'T' -> T@42:19 in=edited::Q@42:54
+42:54-42:55  spec-target  'Q' -> edited::Q@38:29 in=edited::Q@42:54
+44:47-44:48  type  'T' -> T@44:19 in=edited::A@44:28
+44:45-44:46  template  'Q' -> edited::Q@38:29 in=edited::A@44:28 routes=ord(edited@37:11->edited::Q@38:29)
+44:32-44:33  template  'I' -> I@9:23 in=edited::A@44:28 routes=ord(::->I@9:23)
+45:3-45:4  template  'A' -> edited::A@44:28 in=edited::a@45:11 routes=ord(edited@37:11->edited::A@44:28)
+54:54-54:55  nns  'T' -> T@54:19 in=concepts::C@54:30
+54:57-54:58  type  'c' -> (dependent) q=54:54 in=concepts::C@54:30 dep-lookup=type-member
+54:57-54:58  type  'c' -> (unresolved) key=sat:concepts::C@54:30<concepts::P> unsatisfied
+55:54-55:55  nns  'T' -> T@55:19 in=concepts::D@55:30
+55:57-55:58  type  'd' -> (dependent) q=55:54 in=concepts::D@55:30 dep-lookup=type-member
+55:57-55:58  type  'd' -> concepts::P::d@52:20 spec=concepts::D@55:30
+55:57-55:58  type  'd' -> concepts::P::d@52:20 key=sat:concepts::D@55:30<concepts::P>
+57:13-57:14  concept  'C' -> concepts::C@54:30 in=concepts::Q@57:25 routes=ord(concepts@48:11->concepts::C@54:30)
+57:27-57:28  type  'T' -> T@57:15 in=concepts::Q@57:25
+57:25-57:26  spec-target  'Q' -> concepts::Q@56:29 in=concepts::Q@57:25
+58:13-58:14  concept  'D' -> concepts::D@55:30 in=concepts::Q@58:25 routes=ord(concepts@48:11->concepts::D@55:30)
+58:27-58:28  type  'T' -> T@58:15 in=concepts::Q@58:25
+58:25-58:26  spec-target  'Q' -> concepts::Q@56:29 in=concepts::Q@58:25
+59:47-59:48  type  'T' -> T@59:19 in=concepts::A@59:28
+59:45-59:46  template  'Q' -> concepts::Q@56:29 in=concepts::A@59:28 routes=ord(concepts@48:11->concepts::Q@56:29)
+59:32-59:33  template  'I' -> I@9:23 in=concepts::A@59:28 routes=ord(::->I@9:23)
+60:5-60:6  type  'P' -> concepts::P@52:10 in=concepts::a@60:9 routes=ord(concepts@48:11->concepts::P@52:10)
+60:3-60:4  template  'A' -> concepts::A@59:28 in=concepts::a@60:9 routes=ord(concepts@48:11->concepts::A@59:28)
+65:41-65:42  type  'T' -> T@65:19 in=several::C@65:30
+67:22-67:23  concept  'C' -> several::C@65:30 in=several::Q@67:68 routes=ord(several@64:11->several::C@65:30)
+67:38-67:39  type  'T' -> T@67:19 in=several::Q@67:68
+67:36-67:37  concept  'C' -> several::C@65:30 in=several::Q@67:68 routes=ord(several@64:11->several::C@65:30)
+67:52-67:53  type  'T' -> T@67:19 in=several::Q@67:68
+67:70-67:71  type  'T' -> T@67:19 in=several::Q@67:68
+67:73-67:74  type  'U' -> U@67:24 in=several::Q@67:68
+67:68-67:69  spec-target  'Q' -> several::Q@66:38 in=several::Q@67:68
+69:22-69:23  concept  'C' -> several::C@65:30 in=several::Q@71:10 routes=ord(several@64:11->several::C@65:30)
+70:16-70:17  type  'T' -> T@69:19 in=several::Q@71:10
+70:14-70:15  concept  'C' -> several::C@65:30 in=several::Q@71:10 routes=ord(several@64:11->several::C@65:30)
+71:12-71:13  type  'T' -> T@69:19 in=several::Q@71:10
+71:15-71:16  type  'U' -> U@69:24 in=several::Q@71:10
+71:10-71:11  spec-target  'Q' -> several::Q@66:38 in=several::Q@71:10
+73:47-73:48  type  'T' -> T@73:19 in=several::A@73:28
+73:50-73:51  type  'T' -> T@73:19 in=several::A@73:28
+73:45-73:46  template  'Q' -> several::Q@66:38 in=several::A@73:28 routes=ord(several@64:11->several::Q@66:38)
+73:32-73:33  template  'I' -> I@9:23 in=several::A@73:28 routes=ord(::->I@9:23)
+74:3-74:4  template  'A' -> several::A@73:28 in=several::a@74:11 routes=ord(several@64:11->several::A@73:28)
+keys  key=alias:concepts::A@59:28<concepts::P> rows=0 unaccounted=0 cert=1
+keys  key=alias:concepts::A@59:28<concepts::P> delegation=partial:concepts::Q@57:25<concepts::P>
+keys  key=alias:concepts::A@59:28<concepts::P> place=written:template@60:3
+keys  key=alias:concepts::A@59:28<concepts::P> root[0]=I<__is_empty(Q<P>) ? 1 : 2>
+keys  key=alias:concepts::A@59:28<concepts::P> reads-class=concepts::Q<concepts::P>@58:25 from=partial:<T> constraint=D<T>
+keys  key=alias:edited::A@44:28<int> rows=0 unaccounted=0 cert=1
+keys  key=alias:edited::A@44:28<int> place=written:template@45:3
+keys  key=alias:edited::A@44:28<int> root[0]=I<__is_empty(Q<int>) ? 1 : 2>
+keys  key=alias:edited::A@44:28<int> reads-class=edited::Q<int>@42:54 from=partial:<T> constraint=(sizeof(T) < 5)
+keys  key=alias:empty::A@33:28<empty::P> rows=0 unaccounted=0 cert=1
+keys  key=alias:empty::A@33:28<empty::P> delegation=partial:empty::Q@31:54<empty::P>
+keys  key=alias:empty::A@33:28<empty::P> place=written:template@34:3
+keys  key=alias:empty::A@33:28<empty::P> root[0]=I<__is_empty(Q<P>) ? 1 : 2>
+keys  key=alias:empty::A@33:28<empty::P> reads-class=empty::Q<empty::P>@32:55 from=partial:<T> constraint=(!__is_empty(T))
+keys  key=alias:grows::A@20:28<grows::P> rows=0 unaccounted=0 cert=1
+keys  key=alias:grows::A@20:28<grows::P> delegation=partial:grows::Q@18:55<grows::P>
+keys  key=alias:grows::A@20:28<grows::P> place=written:template@21:3
+keys  key=alias:grows::A@20:28<grows::P> root[0]=I<__is_empty(Q<P>) ? 1 : 2>
+keys  key=alias:grows::A@20:28<grows::P> reads-class=grows::Q<grows::P>@19:55 from=partial:<T> constraint=(sizeof(T) == 8)
+keys  key=alias:several::A@73:28<int> rows=0 unaccounted=1 cert=0
+keys  key=alias:several::A@73:28<int> skipped=0 unrecorded=0 text-only=0 through=1
+keys  key=alias:several::A@73:28<int> delegation=partial:several::Q@67:68<int, int *>
+keys  key=alias:several::A@73:28<int> place=written:template@74:3
+keys  key=alias:several::A@73:28<int> root[0]=I<__is_empty(Q<int, int *>) ? 1 : 2>
+keys  key=alias:several::A@73:28<int> unaccounted-misses=1
+keys  key=alias:several::A@73:28<int> reads-class=several::Q<int, int *>@71:10 from=partial:<T, U *> constraint=C<U> && C<T>
+keys  key=alias:several::A@73:28<int> miss-at=73:28 reason=miss-in-class
+keys  key=partial:concepts::Q@57:25<concepts::P> rows=0 unaccounted=0 failed cert=1
+keys  key=partial:concepts::Q@57:25<concepts::P> fail=constraint
+keys  key=partial:concepts::Q@57:25<concepts::P> delegation=sat:concepts::Q@57:25@57:25<concepts::P>
+keys  key=partial:concepts::Q@57:25<concepts::P> place=tokenless:type-query@59:34 in=concepts::A@59:28
+keys  key=partial:concepts::Q@57:25<concepts::P> place=unplaced reason=unrecorded-selection
+keys  key=partial:concepts::Q@57:25<concepts::P> root[0]=concepts::P
+keys  key=partial:concepts::Q@58:25<concepts::P> rows=0 unaccounted=0 cert=1
+keys  key=partial:concepts::Q@58:25<concepts::P> delegation=sat:concepts::Q@58:25@58:25<concepts::P>
+keys  key=partial:concepts::Q@58:25<concepts::P> place=tokenless:type-query@59:34 in=concepts::A@59:28
+keys  key=partial:concepts::Q@58:25<concepts::P> place=unplaced reason=unrecorded-selection
+keys  key=partial:concepts::Q@58:25<concepts::P> root[0]=concepts::P
+keys  key=partial:edited::Q@42:54<int> rows=0 unaccounted=0 cert=1
+keys  key=partial:edited::Q@42:54<int> place=tokenless:type-query@44:34 in=edited::A@44:28
+keys  key=partial:edited::Q@42:54<int> place=unplaced reason=unrecorded-selection
+keys  key=partial:edited::Q@42:54<int> root[0]=int
+keys  key=partial:empty::Q@31:54<empty::P> rows=0 unaccounted=0 failed cert=1
+keys  key=partial:empty::Q@31:54<empty::P> fail=constraint
+keys  key=partial:empty::Q@31:54<empty::P> place=tokenless:type-query@33:34 in=empty::A@33:28
+keys  key=partial:empty::Q@31:54<empty::P> place=unplaced reason=unrecorded-selection
+keys  key=partial:empty::Q@31:54<empty::P> root[0]=empty::P
+keys  key=partial:empty::Q@32:55<empty::P> rows=0 unaccounted=0 cert=1
+keys  key=partial:empty::Q@32:55<empty::P> place=tokenless:type-query@33:34 in=empty::A@33:28
+keys  key=partial:empty::Q@32:55<empty::P> place=unplaced reason=unrecorded-selection
+keys  key=partial:empty::Q@32:55<empty::P> root[0]=empty::P
+keys  key=partial:grows::Q@18:55<grows::P> rows=0 unaccounted=0 failed cert=1
+keys  key=partial:grows::Q@18:55<grows::P> fail=constraint
+keys  key=partial:grows::Q@18:55<grows::P> place=tokenless:type-query@20:34 in=grows::A@20:28
+keys  key=partial:grows::Q@18:55<grows::P> place=unplaced reason=unrecorded-selection
+keys  key=partial:grows::Q@18:55<grows::P> root[0]=grows::P
+keys  key=partial:grows::Q@19:55<grows::P> rows=0 unaccounted=0 cert=1
+keys  key=partial:grows::Q@19:55<grows::P> place=tokenless:type-query@20:34 in=grows::A@20:28
+keys  key=partial:grows::Q@19:55<grows::P> place=unplaced reason=unrecorded-selection
+keys  key=partial:grows::Q@19:55<grows::P> root[0]=grows::P
+keys  key=partial:several::Q@67:68<int, int *> rows=0 unaccounted=0 cert=0
+keys  key=partial:several::Q@67:68<int, int *> skipped=0 unrecorded=0 text-only=1 through=1
+keys  key=partial:several::Q@67:68<int, int *> delegation=sat:several::Q@67:68@67:68<int, int>
+keys  key=partial:several::Q@67:68<int, int *> place=tokenless:type-query@73:34 in=several::A@73:28
+keys  key=partial:several::Q@67:68<int, int *> place=unplaced reason=unrecorded-selection
+keys  key=partial:several::Q@67:68<int, int *> root[0]=int
+keys  key=partial:several::Q@67:68<int, int *> root[1]=int *
+keys  key=partial:several::Q@71:10<int, int *> rows=0 unaccounted=0 cert=1
+keys  key=partial:several::Q@71:10<int, int *> delegation=sat:several::Q@71:10@71:10<int, int>
+keys  key=partial:several::Q@71:10<int, int *> place=tokenless:type-query@73:34 in=several::A@73:28
+keys  key=partial:several::Q@71:10<int, int *> place=unplaced reason=unrecorded-selection
+keys  key=partial:several::Q@71:10<int, int *> root[0]=int
+keys  key=partial:several::Q@71:10<int, int *> root[1]=int *
+keys  key=sat:concepts::C@54:30<concepts::P> rows=1 unaccounted=0 unsatisfied cert=1
+keys  key=sat:concepts::C@54:30<concepts::P> place=subst:sat:concepts::Q@57:25@57:25<concepts::P>
+keys  key=sat:concepts::C@54:30<concepts::P> root[0]=requires { }
+keys  key=sat:concepts::D@55:30<concepts::P> rows=1 unaccounted=0 cert=1
+keys  key=sat:concepts::D@55:30<concepts::P> place=subst:sat:concepts::Q@58:25@58:25<concepts::P>
+keys  key=sat:concepts::D@55:30<concepts::P> made=spec:55:57-55:58 type 'd' -> concepts::P::d@52:20 spec=concepts::D@55:30
+keys  key=sat:concepts::D@55:30<concepts::P> root[0]=requires { }
+keys  key=sat:concepts::Q@57:25@57:25<concepts::P> rows=0 unaccounted=0 unsatisfied cert=1
+keys  key=sat:concepts::Q@57:25@57:25<concepts::P> delegation=sat:concepts::C@54:30<concepts::P>
+keys  key=sat:concepts::Q@57:25@57:25<concepts::P> place=unplaced reason=unswept:ambient
+keys  key=sat:concepts::Q@57:25@57:25<concepts::P> root[0]=C<concepts::P>
+keys  key=sat:concepts::Q@58:25@58:25<concepts::P> rows=0 unaccounted=0 cert=1
+keys  key=sat:concepts::Q@58:25@58:25<concepts::P> delegation=sat:concepts::D@55:30<concepts::P>
+keys  key=sat:concepts::Q@58:25@58:25<concepts::P> place=unplaced reason=unswept:ambient
+keys  key=sat:concepts::Q@58:25@58:25<concepts::P> root[0]=D<concepts::P>
+keys  key=sat:several::Q@67:68@67:68<int, int> rows=0 unaccounted=1 cert=0
+keys  key=sat:several::Q@67:68@67:68<int, int> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=sat:several::Q@67:68@67:68<int, int> skipped-reason=disjunct-after-satisfied:1
+keys  key=sat:several::Q@67:68@67:68<int, int> skipped-at=67:45 reason=disjunct-after-satisfied
+keys  key=sat:several::Q@67:68@67:68<int, int> place=unplaced reason=unswept:ambient
+keys  key=sat:several::Q@67:68@67:68<int, int> root[0]=C<int>
+keys  key=sat:several::Q@67:68@67:68<int, int> root[1]=C<int>
+keys  key=sat:several::Q@67:68@67:68<int, int> root[2]=-
+keys  key=sat:several::Q@71:10@71:10<int, int> rows=0 unaccounted=0 cert=1
+keys  key=sat:several::Q@71:10@71:10<int, int> place=unplaced reason=unswept:ambient
+keys  key=sat:several::Q@71:10@71:10<int, int> root[0]=C<int>
+keys  key=sat:several::Q@71:10@71:10<int, int> root[1]=C<int>
+token-less  18:45  builtin-conversion -> (builtin) in=grows::Q@18:55 how=builtin
+token-less  19:45  builtin-conversion -> (builtin) in=grows::Q@19:55 how=builtin
+token-less  20:34  type-query -> (none) in=grows::A@20:28 spec=grows::A@20:28
+token-less  33:34  type-query -> (none) in=empty::A@33:28 spec=empty::A@33:28
+token-less  42:44  builtin-conversion -> (builtin) in=edited::Q@42:54 how=builtin
+token-less  44:34  type-query -> (none) in=edited::A@44:28 spec=edited::A@44:28
+token-less  59:34  type-query -> (none) in=concepts::A@59:28 spec=concepts::A@59:28
+token-less  65:47  builtin-conversion -> (builtin) in=several::C@65:30 how=builtin
+token-less  67:58  builtin-conversion -> (builtin) in=several::Q@67:68 how=builtin
+token-less  73:34  type-query -> (none) in=several::A@73:28 spec=several::A@73:28

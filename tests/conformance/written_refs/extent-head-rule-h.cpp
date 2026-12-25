@@ -4,10 +4,10 @@
 // primary template's; an explicit specialization's primary template's). Each
 // X row reads a missed base choice (`SN<long>`'s base follows `W`'s
 // `noexcept`) in a head, so its value flips with `W`; its key charges
-// (`cert=0`) in both worlds. Certified on purpose: X13b (a nested lambda's
-// body is not the head), X14 (a qualifier naming the declarator's own class
-// is not a read), X17 (a partial specialization's initializer binds only
-// that partial specialization), and the O rows formed before the declaration
+// (`cert=0`) in both worlds. X14 and X17 charge though their values stay: the
+// class that declares the member they name counts as a whole (WP-5834).
+// Certified on purpose: X13b (a nested lambda's body is not the
+// head), and the O rows formed before the declaration
 // that sets the bit (O1a, O5a, O9a; O9c is a clean twin), O5b (it reads
 // `Od5<char, int>`, whose pattern was chosen before the partial
 // specialization that misses was declared: an identity-only name does not

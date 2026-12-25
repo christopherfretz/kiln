@@ -152,8 +152,8 @@ using go2 = GO2<char>;
 // primary template, read where `GR1<char, Meta>` is completed. GI3s has a
 // non-template class named through a missed base choice as the owner, and
 // only the class that receives the member in this world is charged (the
-// known limit WP-5143); its concept counts what it reads of the class
-// (WP-5645), so GI3s charges in both worlds too.
+// known limit WP-5143); a reader of a class with a constant member that has
+// no value yet counts (WP-5834), so GI3s charges in both worlds too.
 template <class X> struct GE1 { static constexpr bool val = false; };
 using ge1m = GE1<Meta>;
 template <> struct GE1<SN<long>::type> { static constexpr bool val = true; };

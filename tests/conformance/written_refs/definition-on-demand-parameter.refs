@@ -1,0 +1,19 @@
+9:30-9:31  type  'T' -> T@9:17 in=std::addressof@9:33
+9:43-9:44  type  'T' -> T@9:17 in=r@9:46
+9:67-9:86  expr  '__builtin_addressof' -> __builtin_addressof@9:67 in=std::addressof@9:33 how=builtin routes=none
+9:87-9:88  expr  'r' -> r@9:46 in=std::addressof@9:33
+11:34-11:35  type  'C' -> C@11:17 in=Sink::c@11:36
+13:8-13:9  type  'C' -> C@12:17 in=It::p@13:12
+13:3-13:7  template  'Sink' -> Sink@11:27 in=It::p@13:12 routes=ord(::->Sink@11:27)
+14:30-14:31  type  'C' -> C@12:17 in=s@14:34
+14:25-14:29  template  'Sink' -> Sink@11:27 in=s@14:34 routes=ord(::->Sink@11:27)
+14:39-14:40  mem-init  'p' -> It::p@13:12 in=It::It<C>@14:22 would-be-dep
+14:41-14:44  nns  'std' -> std@8:11 in=It::It<C>@14:22 routes=ord(::->std@8:11)
+14:46-14:55  expr  'addressof' -> (dependent) q=14:41 in=It::It<C>@14:22 routes=qual(std@8:11->std::addressof@9:33) def=1
+14:46-14:55  expr  'addressof' def=std::addressof@9:33
+14:46-14:55  expr  'addressof' -> std::addressof<Sink<char>>@9:33 found=std::addressof@9:33 spec=It<char>::It@14:22 routes=qual(std@8:11->std::addressof@9:33)
+14:56-14:57  expr  's' -> s@14:34 in=It::It<C>@14:22
+16:8-16:12  template  'Sink' -> Sink@11:27 in=s@16:20 routes=ord(::->Sink@11:27)
+16:25-16:27  template  'It' -> It@12:27 in=i@16:34 routes=ord(::->It@12:27)
+16:36-16:37  expr  's' -> s@16:20 in=i@16:34
+reads-class  in=It<char>::It@14:22 part=body class=It<char>@12:27 from=primary
