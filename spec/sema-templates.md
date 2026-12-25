@@ -4153,7 +4153,8 @@ reports a dropped statement, part or declaration lookup.
   type and declarator of one that is no template, a type template
   parameter's default, the type of a non-type one, a member alias template's
   type and a scoped enumeration's enumerator. The declarator's are those
-  recorded since its first specifier. One in a functional or C-style cast of
+  recorded since its first specifier, or without a type specifier since the
+  declarator (an `explicit(...)` is the class's). One in a functional or C-style cast of
   a value-dependent operand, which each instantiation of a class builds
   again, is not recorded for the class at all, unless a constraint has it.
   Nor is one in the body of a lambda in a constraint, which is not in the

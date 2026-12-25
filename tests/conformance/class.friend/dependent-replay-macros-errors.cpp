@@ -5,16 +5,20 @@
 //@ expect: compile-fail
 //@ std: c++20
 //@ strict-diags
-//@ diag: 31:12 error "calling a private constructor of class 'C'"
-//@ diag: 18:18 note "expanded from macro 'ONE'"
-//@ diag: 35:9 note "in instantiation of template class 'R<long>' requested here"
-//@ diag: 21:3 note "implicitly declared private here"
-//@ diag: 38:31 error "calling a private constructor of class 'C'"
-//@ diag: 18:18 note "expanded from macro 'ONE'"
-//@ diag: 42:18 note "in instantiation of member function 'S<long>::f' requested here"
-//@ diag: 21:3 note "implicitly declared private here"
+//@ diag: 35:12 error "calling a private constructor of class 'C'"
+//@ diag: 22:18 note "expanded from macro 'ONE'"
+//@ diag: 39:9 note "in instantiation of template class 'R<long>' requested here"
+//@ diag: 25:3 note "implicitly declared private here"
+//@ diag: 42:31 error "calling a private constructor of class 'C'"
+//@ diag: 22:18 note "expanded from macro 'ONE'"
+//@ diag: 46:18 note "in instantiation of member function 'S<long>::f' requested here"
+//@ diag: 25:3 note "implicitly declared private here"
+//@ diag: 57:19 error "calling a private constructor of class 'D'"
+//@ diag: 59:26 note "in instantiation of template class 'E<long>' requested here"
+//@ diag: 50:3 note "implicitly declared private here"
 template <class Z> struct R;
 template <class Z> struct S;
+template <class Z> struct E;
 #define ONE(...) C(__VA_ARGS__)
 #define STATIC static
 class C {
@@ -40,3 +44,16 @@ template <class Z> struct S {
 };
 int x = S<int>::f() + S<long>::g();
 int y = S<long>::f();
+
+// An explicit-specifier belongs to the class, not to the constructor.
+class D {
+  D(int) {}
+  friend struct E<int>;
+
+public:
+  D();
+};
+template <class Z> struct E {
+  explicit(sizeof(D(1)) > 0) E(int);
+};
+int z = sizeof(E<int>) + sizeof(E<long>);

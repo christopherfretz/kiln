@@ -2287,8 +2287,9 @@ impl Parser<'_, '_> {
             let mut decl_locus = self.prev_end();
             if !self.at(Punct::Colon) {
                 let saved = self.member_ds_range.replace(ds_range);
-                // The specifiers' selections go with the first declarator.
-                let mark = if first { specs_mark } else { self.s.selection_mark() };
+                // The type's selections go with the first declarator. Without
+                // a type they are the class's: `explicit(sizeof(C(1)) > 0)`.
+                let mark = if first && d.typed { specs_mark } else { self.s.selection_mark() };
                 self.parse_declarator_in_group(&ds, &mut d);
                 if d.is_function_declarator()
                     && !d.friend
