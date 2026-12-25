@@ -2983,13 +2983,7 @@ impl Sema<'_, '_> {
             return;
         }
         let v = self.ast.first(v);
-        if odr
-            && self.is_implicit_static_member(v)
-            && self.ast.decls.var(v).is_some_and(|x| x.init.is_some() && !x.spec.is_constexpr())
-            && self.ast.var_type_deduced_from_init(v)
-        {
-            self.queue_var_use(v, loc);
-        } else if self.is_implicit_var_spec(v)
+        if (self.is_implicit_var_spec(v) || self.is_implicit_static_member(v))
             && self.ast.decls.var(v).is_some_and(|x| x.init.is_some())
             && self.ast.var_type_deduced_from_init(v)
         {
