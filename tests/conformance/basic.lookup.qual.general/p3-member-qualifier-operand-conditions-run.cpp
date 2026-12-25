@@ -8,8 +8,17 @@
 //@ expect: run
 //@ skip(gcc): keeps the definition's `N` in most rows
 //@ std: c++20
-//@ stdout: 7 open, 10 settled
+//@ stdout: 9 open, 10 settled
 extern "C" int printf(const char *, ...);
+namespace std {
+template <class E> class initializer_list {
+  const E *p;
+  decltype(sizeof(0)) n;
+public:
+  constexpr decltype(sizeof(0)) size() const { return n; }
+};
+}
+using List = std::initializer_list<decltype(sizeof 0)>;
 struct B1 { int m() { return 4; } };
 struct B2 { int m() { return 50; } };
 namespace N { using B = B1; }
@@ -17,6 +26,8 @@ struct X : B2 { struct N { using B = B2; }; };
 struct Td { Td(int) noexcept {} ~Td() noexcept(false) {} };
 struct X0 { virtual ~X0() {} };
 struct X1 : X0 {};
+inline int throws() { return 0; }
+inline int gn(int) noexcept { return 0; }
 inline int gtd(int, Td) noexcept { return 0; }
 template <class U> using Id = U;
 template <class> using Al = int;
@@ -33,6 +44,9 @@ template <class A, class... B> using Pack = Pr<A, B...>;
   R(delete_, k[0], int k[noexcept(delete q) + 1] = {})                                        \
   R(temporary_argument, k[0], int k[noexcept(gtd(i, 0)) + 1] = {})                            \
   R(destroyed, k[0], typedef int In; int k[noexcept(q->~In()) + 1] = {})                      \
+  R(destroyed_settled, k[0],                                                                  \
+    typedef int In; int k[noexcept(((throws(), j).~In(), gn(i))) + 1] = {})                   \
+  R(list_value, k[0], int k[List{sizeof(h.z)}.size()] = {})                                   \
   R(given, k, Given<__typeof__(h.z), Id> k = 0)                                               \
   R(given_used, k[0], int k[sizeof(First<Bx, __typeof__(h.z), int>)] = {})                    \
   R(given_pack, k[0], int k[sizeof(All<Pack, __typeof__(h.z), int>)] = {})

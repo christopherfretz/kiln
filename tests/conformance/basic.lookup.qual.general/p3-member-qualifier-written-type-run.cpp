@@ -3,6 +3,7 @@
 // `(std::initializer_list<int>){h.z}` have the type that is written. As in clang 19 and 22
 // (WP-6021).
 // GCC keeps the definition's (docs/status/deviations.md, WP-6021).
+// Three operands are macros: kiln's source ranges of `auto(e)` and `List{e}.size` are not clang's.
 //@ expect: run
 //@ std: c++23
 //@ stdout: 50 50 50 50 | 4 4 4 4 4 4
@@ -21,16 +22,19 @@ struct B2 { int m() { return 50; } };
 namespace N { using B = B1; }
 struct X : B2 { struct N { using B = B2; }; };
 int zero(List) { return 0; }
+#define DECAY auto(h.z)
+#define DECAY_LIST auto{h.z}
+#define SIZE List{h.z}.size()
 template <class T> struct C : T, B1 {
   struct H { int z; };
   C *a[4];
   void f(H h) {
     auto i = {h.z};
-    printf("%d %d %d %d | ", a[auto(h.z)]->N::B::m(), a[auto{h.z}]->N::B::m(),
+    printf("%d %d %d %d | ", a[DECAY]->N::B::m(), a[DECAY_LIST]->N::B::m(),
            a[zero({h.z})]->N::B::m(), a[i.size() - 1]->N::B::m());
     auto k = List{h.z};
     List j = {h.z};
-    printf("%d %d %d %d %d %d\n", a[List{h.z}.size() - 1]->N::B::m(),
+    printf("%d %d %d %d %d %d\n", a[SIZE - 1]->N::B::m(),
            a[zero(List{h.z})]->N::B::m(), a[zero((List{h.z}))]->N::B::m(),
            a[k.size() - 1]->N::B::m(), a[j.size() - 1]->N::B::m(),
            a[zero((List){h.z})]->N::B::m());
