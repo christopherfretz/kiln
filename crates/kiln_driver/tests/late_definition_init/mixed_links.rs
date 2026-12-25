@@ -630,10 +630,13 @@ fn a_shared_library_shares_the_variable() {
             for o in ["-O0", "-O2"] {
                 for (exe, lib) in [("kiln++", clang), (clang, "kiln++")] {
                     // The options of both objects and of the library's link,
-                    // and whether the two share one variable.
+                    // and whether the two share one variable. clang emits
+                    // this temporary before `v` has a value; without data
+                    // it does not get the hidden visibility.
+                    let visible = name == "temporary_file_class";
                     for (options, link, shared) in [
                         (&[][..], &[][..], true),
-                        (&["-fvisibility=hidden"], &[], false),
+                        (&["-fvisibility=hidden"], &[], visible),
                         (&[], &["-Wl,-Bsymbolic"], false),
                     ] {
                         let object = |compiler: &str, args: &[&str]| {
