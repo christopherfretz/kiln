@@ -167,8 +167,8 @@ keys  key=partial:hasv@28:15<S, void> rows=3 unaccounted=0 cert=1
 keys  key=partial:hasv@28:15<S, void> place=written:expr@29:15
 keys  key=partial:hasv@28:15<S, void> root[0]=S
 keys  key=partial:hasv@28:15<S, void> root[1]=decltype((void)(...(dv<S>())))
-keys  key=partial:out<S, void>::in@38:10<No, void> rows=2 unaccounted=1 failed cert=0
-keys  key=partial:out<S, void>::in@38:10<No, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:out<S, void>::in@38:10<No, void> rows=2 unaccounted=2 failed cert=0
+keys  key=partial:out<S, void>::in@38:10<No, void> skipped=1 unrecorded=0 text-only=0 through=0
 keys  key=partial:out<S, void>::in@38:10<No, void> skipped-reason=unknown:1
 keys  key=partial:out<S, void>::in@38:10<No, void> skipped-at=38:59 reason=unknown
 keys  key=partial:out<S, void>::in@38:10<No, void> fail=sema_ovl_no_viable_object_call at=38:78
@@ -178,6 +178,7 @@ keys  key=partial:out<S, void>::in@38:10<No, void> place=unplaced reason=unrecor
 keys  key=partial:out<S, void>::in@38:10<No, void> root[0]=No
 keys  key=partial:out<S, void>::in@38:10<No, void> root[1]=failed
 keys  key=partial:out<S, void>::in@38:10<No, void> unaccounted-silent=38:59 member 'size'
+keys  key=partial:out<S, void>::in@38:10<No, void> unaccounted-misses=1
 keys  key=partial:out<S, void>::in@38:10<S, void> rows=2 unaccounted=1 cert=0
 keys  key=partial:out<S, void>::in@38:10<S, void> skipped=1 unrecorded=0 text-only=1 through=0
 keys  key=partial:out<S, void>::in@38:10<S, void> skipped-reason=unknown:1

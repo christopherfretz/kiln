@@ -271,6 +271,7 @@ impl Sema<'_, '_> {
             }
         }
         let tys: Vec<QualType> = args.iter().map(|a| a.0).collect();
+        self.note_trait_operands(t, &tys);
         let suspended = self.var_init_trait_reads(t, &tys);
         // No operand is dependent, so the operation is not part of the
         // template being defined: it is formed as outside one, where the

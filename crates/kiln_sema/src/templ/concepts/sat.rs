@@ -519,6 +519,10 @@ impl Sema<'_, '_> {
                 let written = usize::from(sp.written);
                 s.key_scope_set_spelling(id, sp.args, written, sp.formed, sp.rest);
             }
+            let outside = s.key_scopes.outside_kept_check;
+            if trivial.is_some_and(|d| s.ast.written_refs.is_judged_check(d)) {
+                s.key_scopes.outside_kept_check = s.key_scopes.scopes.len() as u32;
+            }
             let errors = s.errors_so_far();
             let mut roots = key.filter(|&id| s.key_scope_records(id)).map(|_| Vec::new());
             let mut records = Vec::new();
@@ -533,6 +537,7 @@ impl Sema<'_, '_> {
                     }
                 }
             }
+            s.key_scopes.outside_kept_check = outside;
             let completed = (ok || !records.is_empty()) && s.errors_so_far() == errors;
             if let Some(id) = key {
                 if let Some(roots) = roots {

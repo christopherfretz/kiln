@@ -115,6 +115,10 @@ pub(crate) struct QualifiedLookupProvenance {
     pub name: DeclName,
     /// Raw origins retained alongside the selected lookup representatives.
     pub raws: Vec<DeclId>,
+    /// The hidden friends of the name in the namespace's table, invisible to
+    /// the lookup itself; captured for a qualified declarator only, which may
+    /// redeclare one of them ([namespace.memdef]/3, WP-6391).
+    pub hidden: Vec<DeclId>,
     /// Every lookup representative has a verified origin in the walk.
     pub complete: bool,
     /// The result found distinct entities that are not an overload set.
@@ -644,7 +648,8 @@ impl Sema<'_, '_> {
                     && self.is_ambiguous_lookup(found)
             }
         };
-        p.qualified = Some(QualifiedLookupProvenance { name, raws, complete, ambiguous });
+        p.qualified =
+            Some(QualifiedLookupProvenance { name, raws, hidden: Vec::new(), complete, ambiguous });
     }
 
     /// Whether `found` from a `LookupKind::All` qualified lookup is ambiguous
@@ -752,7 +757,11 @@ impl Sema<'_, '_> {
 
     /// Capture a qualified redeclaration's namespace/inline members
     /// before insertion. Using-directive visibility does not let a
-    /// declaration redeclare an entity there ([dcl.meaning]/2).
+    /// declaration redeclare an entity there ([dcl.meaning]/2). The hidden
+    /// friends of the name are kept beside the walk: the declaration may
+    /// redeclare one, whose route is then recorded (WP-6391). A friend of a
+    /// class template's pattern declares nothing to redeclare
+    /// ([`Self::is_dependent_friend_fn`]).
     pub(crate) fn note_qualified_redecl_walk(
         &mut self,
         ctx: DeclId,
@@ -766,6 +775,21 @@ impl Sema<'_, '_> {
         self.lmarks.suspend(true);
         self.lookup_in_written_namespace(ctx, name, kind, loc);
         self.lmarks.suspend(false);
+        let hidden: Vec<DeclId> = self
+            .ast
+            .lookup_local(ctx, name)
+            .iter_with_flags()
+            .filter(|&(d, flags)| {
+                flags.contains(LookupFlags::ADL_ONLY) && !self.is_dependent_friend_fn(d)
+            })
+            .map(|(d, _)| d)
+            .collect();
+        if !hidden.is_empty()
+            && let Some(q) =
+                self.written_walk_prov.declarators.get_mut(&loc).and_then(|p| p.qualified.as_mut())
+        {
+            q.hidden = hidden;
+        }
     }
 
     pub(crate) fn records_namespace_lookup(&self, ctx: DeclId, loc: kiln_source::Loc) -> bool {

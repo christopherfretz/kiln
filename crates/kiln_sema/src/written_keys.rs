@@ -73,6 +73,12 @@ fn charges_constant_evaluation(kind: SubstKind) -> bool {
     accounts_for_dependent_values(kind) || kind == SubstKind::Alias
 }
 
+/// Whether a key of `kind` counts a class it completes and does not name
+/// ([`Sema::note_key_completion`], spec/ast.md §18.14.11).
+const fn counts_completions(kind: SubstKind) -> bool {
+    matches!(kind, SubstKind::Satisfaction | SubstKind::Alias | SubstKind::PartialMatch)
+}
+
 /// The closed transparent whitelist of the constant-evaluation root walk
 /// (H5, spec/ast.md §18.14.11, WP-5026): node kinds descended without a
 /// charge. Every other kind is listed with its own rule or charges.
@@ -795,6 +801,12 @@ pub(crate) enum ScopeEvent {
     /// An entry an element of a pack expansion was not substituted for,
     /// because an earlier place failed (§18.14.15).
     Cut(WrittenRefId, SkipReason),
+    /// The substitution asked for the definition of this class, a
+    /// specialization or a member of one ([`Sema::note_key_completion`]).
+    Completes(DeclId),
+    /// A trait read the definition of a class outside templates that is made
+    /// from one ([`Sema::note_trait_operands`]).
+    ReadsUnnamed,
 }
 
 /// How an attempt-capable key scope ended.
@@ -1187,6 +1199,10 @@ pub(crate) struct KeyScope {
     /// The scope closes under the identity of an equal earlier attempt
     /// ([`Sema::settle_attempt_scope`]).
     repeats_attempt: bool,
+    /// The identity the scope opened with is not the first one made under its
+    /// name, so it closes under that one's: the key with that name is
+    /// `diverged` ([`Sema::mark_renamed_key`]).
+    renamed: bool,
     /// The error count at the open: an error diagnosed inside the scope
     /// keeps the key from being committed.
     pub(crate) errors: u32,
@@ -1881,10 +1897,24 @@ pub(crate) enum FnSigKeyCapture {
     Direct(DeclId),
 }
 
+/// What the instantiation verifier recorded for a function template whose
+/// arguments are being deduced ([`Sema::verified_row_owner`]).
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum DeducedRecord {
+    /// An instantiated declaration ([`KeyScopes::verified_inst_patterns`]).
+    Decl(DeclId),
+    /// A resolved name ([`KeyScopes::resolved_names`]).
+    Name(WrittenRefId),
+}
+
 /// The scope stack and its buffer pool (a field of [`Sema`], transient).
 #[derive(Debug, Default)]
 pub(crate) struct KeyScopes {
     pub(crate) scopes: Vec<KeyScope>,
+    /// The scopes below this index are outside of a check that is made again
+    /// and keeps its answer: they count no class that it completes or reads
+    /// ([`Sema::push_key_event`]).
+    pub(crate) outside_kept_check: u32,
     /// [`Sema::set_omit_completion_places`].
     omit_completion_places: bool,
     /// Prototype (WP-5127): the discarded-candidate use graph.
@@ -1984,6 +2014,14 @@ pub(crate) struct KeyScopes {
     /// observed at instantiation time (WP-4755, WP-4805). Absent unless
     /// `KILN_VERIFY_WRITTEN_REFS=1` is active.
     pub(crate) verified_inst_patterns: Option<FxHashMap<DeclId, (DeclId, Option<DeclId>)>>,
+    /// Verifier-only: the dependent names a substitution resolved, each with
+    /// the specialization its row belongs to. In a requires-expression only
+    /// these need a row: a name that failed there, or was not reached, has none
+    /// (spec/ast.md §18.9.1, WP-6252). Absent like `verified_inst_patterns`.
+    pub(crate) resolved_names: Option<FxHashSet<(WrittenRefId, DeclId)>>,
+    /// Verifier-only: what [`Sema::verified_row_owner`] left without an owner,
+    /// under the function template being deduced.
+    pub(crate) deduced_records: Vec<(DeclId, DeducedRecord)>,
     /// Only concrete, recording satisfaction runs populate these facts.
     pub(crate) atoms: FxHashMap<AtomKey, std::sync::Arc<KeyedAtom>>,
     /// Active direct (non-deduction-scope) function-signature key captures
@@ -2257,6 +2295,7 @@ impl KeyScopes {
             && self.no_value_extents.is_empty()
             && self.member_aliases.is_empty()
             && self.unobservable_exc_depth == 0
+            && self.outside_kept_check == 0
             && self.trait_init_frames.is_empty()
             && self.trait_init_memo.is_empty()
             && self.trait_init_outer.visited.is_empty()
@@ -2787,15 +2826,22 @@ impl Sema<'_, '_> {
 
     /// Enables verifier-only tracking of instantiated declarations whose
     /// pattern link is not stored in `Ast::instantiated_from`
-    /// (`KILN_VERIFY_WRITTEN_REFS=1`, WP-4755).
+    /// (`KILN_VERIFY_WRITTEN_REFS=1`, WP-4755), and of the names a
+    /// substitution resolved (WP-6252). What is tracked already stays: a unit
+    /// that makes a precompiled header calls this again after its snapshot, to
+    /// go on with the same state.
     pub fn set_verify_written_refs(&mut self, verify: bool) {
-        self.key_scopes.verified_inst_patterns = verify.then(FxHashMap::default);
+        let scopes = &mut self.key_scopes;
+        let (patterns, names) =
+            (scopes.verified_inst_patterns.take(), scopes.resolved_names.take());
+        scopes.verified_inst_patterns = verify.then(|| patterns.unwrap_or_default());
+        scopes.resolved_names = verify.then(|| names.unwrap_or_default());
         self.key_scopes.unbound_holders = verify.then(Vec::new);
         self.written_memos.selection_satisfactions = verify.then(FxHashMap::default);
         self.ast.written_refs.enable_arg_list_verify(verify);
     }
 
-    /// Records `(inst -> (pattern, written_spec_key()))` for the written-refs
+    /// Records `inst -> (pattern, owner of its rows)` for the written-refs
     /// instantiation verifier when `KILN_VERIFY_WRITTEN_REFS=1` is active.
     /// The same link of a local variable feeds the odr-use roll-up and D3
     /// while odr-use recording is on ([`Sema::note_odr_local_link`]).
@@ -2804,9 +2850,54 @@ impl Sema<'_, '_> {
         if inst == pattern || self.key_scopes.verified_inst_patterns.is_none() {
             return;
         }
-        let spec = self.written_spec_key().map(|s| self.ast.first(s));
+        let owner = self.written_spec_key();
+        let spec = self.verified_row_owner(owner, DeducedRecord::Decl(inst));
         if let Some(map) = &mut self.key_scopes.verified_inst_patterns {
             map.insert(inst, (pattern, spec));
+        }
+    }
+
+    /// The owner of the instantiation verifier's `record`, whose rows are
+    /// recorded for `owner`. Rows of a function template itself are recorded
+    /// while its arguments are deduced, and are dropped or become the
+    /// specialization's (§18.9.3): `None`, until
+    /// [`Self::settle_deduced_records`] says which.
+    pub(crate) fn verified_row_owner(
+        &mut self,
+        owner: Option<DeclId>,
+        record: DeducedRecord,
+    ) -> Option<DeclId> {
+        let owner = self.ast.first(owner?);
+        if self.kind_of(owner) != DeclKind::FunctionTemplate {
+            return Some(owner);
+        }
+        self.key_scopes.deduced_records.push((owner, record));
+        None
+    }
+
+    /// The rows recorded for function template `ft` since `mark` were dropped,
+    /// or became those of `spec`: so do the verifier's records.
+    pub(crate) fn settle_deduced_records(&mut self, mark: u32, ft: DeclId, spec: Option<DeclId>) {
+        let scopes = &mut self.key_scopes;
+        let spec = spec.map(|s| self.ast.first(s));
+        for (_, record) in
+            scopes.deduced_records.extract_if(mark as usize.., |&mut (owner, _)| owner == ft)
+        {
+            let Some(spec) = spec else { continue };
+            match record {
+                DeducedRecord::Decl(d) => {
+                    if let Some((_, owner)) =
+                        scopes.verified_inst_patterns.as_mut().and_then(|m| m.get_mut(&d))
+                    {
+                        *owner = Some(spec);
+                    }
+                }
+                DeducedRecord::Name(w) => {
+                    if let Some(names) = &mut scopes.resolved_names {
+                        names.insert((w, spec));
+                    }
+                }
+            }
         }
     }
 
@@ -2992,6 +3083,7 @@ impl Sema<'_, '_> {
             reflection_failed: false,
             root_missing: false,
             repeats_attempt: false,
+            renamed: false,
             errors: self.diags.error_count(),
             serial,
             sig_seen: false,
@@ -3108,6 +3200,7 @@ impl Sema<'_, '_> {
             reflection_failed: false,
             root_missing: false,
             repeats_attempt: false,
+            renamed: false,
             errors: self.diags.error_count(),
             serial,
             sig_seen: false,
@@ -3510,6 +3603,9 @@ impl Sema<'_, '_> {
         let attached_reach_frame = self.nested_scope_frame_home(id);
         let Some(mut s) = self.key_scopes.scopes.pop() else { return (None, false) };
         self.settle_attempt_scope(&mut s);
+        if !matches!(close, CloseKind::Aborted) {
+            self.mark_renamed_key(&s);
+        }
         #[cfg(debug_assertions)]
         self.finish_naming_audit_holder(
             NamingAuditHolder::Key(id.0, s.serial),
@@ -3643,7 +3739,8 @@ impl Sema<'_, '_> {
             && owner_key.is_none()
             && charges_constant_evaluation(s.kind)
             && (s.has_miss()
-                || s.events.iter().any(|e| matches!(e, ScopeEvent::ConstexprLookup(_))));
+                || s.events.iter().any(|e| matches!(e, ScopeEvent::ConstexprLookup(_)))
+                || self.completes_unnamed_class(&s));
         // WP-4981: a key of another kind than an attempt is placed where it
         // was substituted, from the home the closed scope leaves.
         // WP-5479: entity-part keys closed in their own entity frame are
@@ -6528,6 +6625,7 @@ impl Sema<'_, '_> {
     /// The reader also reads the class's base-specifier choice (rule B,
     /// [`Self::note_completion_base_read`]).
     pub(crate) fn link_completion(&mut self, spec: DeclId, site: Option<Performer>) {
+        self.note_key_completion(spec);
         self.link_completion_as(spec, site, true, None);
     }
 
@@ -6540,6 +6638,7 @@ impl Sema<'_, '_> {
         site: Option<Performer>,
         selected_partial: Option<DeclId>,
     ) {
+        self.note_key_completion(spec);
         self.link_completion_as(spec, site, true, selected_partial);
     }
 
@@ -6552,7 +6651,118 @@ impl Sema<'_, '_> {
     /// (rule B), so a member found in the derived class or in a base that
     /// hides the chosen one stays complete. The exemptions of rule B.
     pub(crate) fn link_completion_no_base_read(&mut self, spec: DeclId) {
+        self.note_key_completion(spec);
         self.link_completion_as(spec, None, false, None);
+    }
+
+    /// The substitution of a concept, an alias template or a partial
+    /// specialization asks for the definition of `class`: whether there is
+    /// one, and what it declares, can change the answer, and no place in
+    /// the pattern has a row for the question
+    /// (spec/ast.md §18.14.11, WP-6366). The key decides at its close, when
+    /// all its rows are there ([`Self::completes_unnamed_class`]). A default
+    /// template argument that deduction fills reads it for its caller. An
+    /// ordinary class is not noted.
+    fn note_key_completion(&mut self, class: DeclId) {
+        if self.key_scopes.scopes.is_empty() || !self.ast.written_refs.subst_keys_on() {
+            return;
+        }
+        let class = self.ast.first(class);
+        if self.is_of_specialization(class) {
+            self.push_key_event(ScopeEvent::Completes(class));
+        }
+    }
+
+    /// The substitution of a concept, an alias template or a partial
+    /// specialization evaluates trait `t`: whether the answer depends on a
+    /// class outside templates that is made from one, by a base, a member or
+    /// a function of it ([`WrittenRefs::trait_reads_inside`]). No row names
+    /// that template, so the key counts it.
+    pub(crate) fn note_trait_operands(&mut self, t: TypeTrait, operands: &[QualType]) {
+        if self.key_scopes.scopes.is_empty() || !self.ast.written_refs.subst_keys_on() {
+            return;
+        }
+        match WrittenRefs::trait_reads_inside(&self.ast, t, operands) {
+            Some(classes) => {
+                for class in classes {
+                    self.push_key_event(ScopeEvent::Completes(class));
+                }
+            }
+            None => self.push_key_event(ScopeEvent::ReadsUnnamed),
+        }
+    }
+
+    /// Puts `event` into the key scope that a definition read now is read
+    /// for, if there is one of a kind that counts them. Not when a check
+    /// without a key reads it that was judged before (an imported module made
+    /// it): its reader did not count it there either (WP-6214).
+    fn push_key_event(&mut self, event: ScopeEvent) {
+        let id = match self.extent_holder() {
+            ExtentHolder::Key(id) => id,
+            ExtentHolder::Attempt => {
+                let Some(a) = self.key_scopes.deduced_default_attempts.last() else { return };
+                let caller = a.caller;
+                if self
+                    .key_scopes
+                    .scopes
+                    .get(caller.index as usize)
+                    .is_none_or(|s| s.serial != caller.serial)
+                {
+                    return;
+                }
+                KeyScopeId(caller.index)
+            }
+            _ => return,
+        };
+        if id.0 < self.key_scopes.outside_kept_check {
+            return;
+        }
+        let Some(s) = self.key_scopes.scopes.get_mut(id.0 as usize) else { return };
+        if counts_completions(s.kind) && s.events.last() != Some(&event) {
+            s.events.push(event);
+        }
+    }
+
+    /// Whether `class` is made from a template: a specialization, or a
+    /// class inside of one.
+    fn is_of_specialization(&self, class: DeclId) -> bool {
+        self.ast.decls.record(class).is_some()
+            && std::iter::successors(Some(class), |&d| self.ast.semantic_parent(d))
+                .any(|d| self.ast.spec_info(d).is_some())
+    }
+
+    /// Whether `s` asked for the definition of a class
+    /// ([`Self::note_key_completion`]) that none of its rows names: the
+    /// class itself, something declared in it, or a name looked up in it.
+    /// A check that an imported module made without a miss keeps that answer
+    /// when it is made again (WP-6214): a declaration since can leave a class
+    /// not closed that was.
+    fn completes_unnamed_class(&self, s: &KeyScope) -> bool {
+        let d =
+            SubstDelegation { kind: s.kind, template: s.template, args: s.args, extra: s.extra };
+        if self.ast.written_refs.is_judged_check(d) {
+            return false;
+        }
+        let named = |class: DeclId| {
+            let inside = |d: DeclId| {
+                std::iter::successors(Some(d), |&d| self.ast.semantic_parent(d))
+                    .any(|d| self.ast.first(d) == class)
+            };
+            s.rows.iter().any(|r| {
+                r.naming_class.is_some_and(|c| self.ast.first(c) == class)
+                    || r.entity.is_some_and(inside)
+                    || r.found.is_some_and(inside)
+            })
+        };
+        let mut last = None;
+        s.events.iter().any(|event| match *event {
+            ScopeEvent::Completes(class) if last != Some(class) => {
+                last = Some(class);
+                !named(class)
+            }
+            ScopeEvent::ReadsUnnamed => true,
+            _ => false,
+        })
     }
 
     #[allow(
@@ -7206,7 +7416,12 @@ impl Sema<'_, '_> {
         let shadow_replay = self.key_scopes.shadow_alias_replays != 0;
         let canonical = self.ast.types.canonical_args(args);
         self.ast.note_attempt_identity(s.template, canonical, None);
-        let canonical = self.ast.written_refs.settled_args(canonical);
+        // Only now is the template mapped too: `settle_attempt_scope` ran
+        // before the arguments were known.
+        let own = SubstDelegation { kind: s.kind, template: s.template, args: canonical, extra: 0 };
+        let first = self.ast.written_refs.settled_delegation(own);
+        s.renamed |= first != own;
+        let canonical = first.args;
         let memoized = memo_spec.is_some()
             && DeductionExtra::try_new(step, explicit_count, index).is_some_and(|extra| {
                 self.find_memo_deduction_key(s.template, canonical, step, extra, outcome).is_some()
@@ -7239,6 +7454,7 @@ impl Sema<'_, '_> {
         }
         s.args = canonical;
         s.extra = extra.encode();
+        self.mark_renamed_key(s);
         s.root.clear();
 
         let dependent = self
@@ -7507,6 +7723,8 @@ impl Sema<'_, '_> {
                 | ScopeEvent::SkippedAt(..)
                 | ScopeEvent::FailedPart(..)
                 | ScopeEvent::Cut(..)
+                | ScopeEvent::Completes(_)
+                | ScopeEvent::ReadsUnnamed
                 | ScopeEvent::Twin(_, _)
                 | ScopeEvent::TokenLessTwin(_, _) => {}
             }
@@ -9455,6 +9673,12 @@ impl Sema<'_, '_> {
     /// declarations, once each, and walks every class with a definition
     /// (a pattern's specializations are what complete); `link` also links
     /// each as a completion of the holder. Whether a walk missed.
+    ///
+    /// The link counts nothing for a class without a name
+    /// ([`Self::note_key_completion`]): a trait that needs a definition has
+    /// asked for it itself. The other reads are operands that it does not
+    /// complete (`B` of `__is_base_of(B, D)`) and bases and members, which
+    /// the definition of another class completed.
     fn drain_class_reads(&mut self, reads: &mut Vec<DeclId>, link: bool) -> bool {
         for d in reads.iter_mut() {
             *d = self.ast.first(*d);
@@ -9468,7 +9692,7 @@ impl Sema<'_, '_> {
                 continue;
             }
             if link {
-                self.link_completion(c, None);
+                self.link_completion_as(c, None, true, None);
             } else if missed {
                 break;
             }
@@ -19764,6 +19988,23 @@ impl Sema<'_, '_> {
         (previous.outcome == SubstOutcome::Failed).then_some(existing)
     }
 
+    /// Marks the key of settled scope `s` diverged when the identity `s`
+    /// opened with is not the first one made under its name (§18.14.1,
+    /// WP-6333). The program can tell the attempts apart, by naming both
+    /// closures in one type or by comparing a type with one of them, and the
+    /// key records one run only. Called when the scope finds its key on
+    /// record, and again when it commits it. A key without the mark can still
+    /// have a name of two identities: a partial match that fails can close no
+    /// scope, or find no key to mark, and `first_attempt_decl` does not follow
+    /// every name (WP-6754).
+    fn mark_renamed_key(&mut self, s: &KeyScope) {
+        if s.renamed
+            && let Some(k) = self.ast.written_refs.subst_key_of(s.kind, s.template, s.args, s.extra)
+        {
+            self.ast.written_refs.mark_subst_diverged(k);
+        }
+    }
+
     /// Names the first attempt's entities in closing scope `s` when a
     /// repeat of a failed deduction made it (§18.14.1, WP-5613): the scope
     /// closes under the first attempt's identity, and its rows and
@@ -19784,6 +20025,7 @@ impl Sema<'_, '_> {
             s.region_decl = first.template;
         }
         s.repeats_attempt = first != own;
+        s.renamed = first != own;
         (s.template, s.args, s.extra) = (first.template, first.args, first.extra);
         for d in s.delegations.iter_mut().chain(&mut s.skip_failed_child) {
             *d = refs.settled_delegation(*d);
@@ -19809,12 +20051,15 @@ impl Sema<'_, '_> {
         if let Some(existing) =
             self.ast.written_refs.subst_key_of(s.kind, s.template, s.args, s.extra)
         {
-            // Only the verifier's repeat with dependent arguments
-            // (`shadow_dependent`) finds its key here: another scope records
-            // when its key is not committed, and while it is open a second
-            // one of the same key does not record. Substituting dependent
-            // arguments that fails is an error of the program, not a trial,
-            // so its candidates are not added (spec/ast.md §18.14.12).
+            // Two kinds of scope find their key here. One is the verifier's
+            // repeat with dependent arguments (`shadow_dependent`). The
+            // other belongs to a repeated failed deduction: it opened with
+            // the repeat's own closures, so a scope with the first
+            // attempt's closures inside it did not find it open and
+            // recorded, and `settle_attempt_scope` then gave both one
+            // identity. Either is compared as a repeat, and a binding that
+            // differs marks the key diverged. The candidates it found are
+            // not added to the key's rows.
             return self.repeat_failed_key(existing, s, reached);
         }
         if self.key_scopes.shadow_alias_replays != 0 || s.shadow_dependent {
@@ -19871,6 +20116,7 @@ impl Sema<'_, '_> {
             self.add_constexpr_lookup_misses(s);
         }
         self.add_default_arg_delegation_miss(s);
+        self.add_completion_miss(s);
         let prefix = if entry.is_some()
             || child != SubstFail::NO_CHILD
             || !matches!(reason, FailReason::MISMATCH | FailReason::CONSTRAINT)
@@ -19977,8 +20223,11 @@ impl Sema<'_, '_> {
         if let Some(key_id) = id {
             self.ast.written_refs.set_subst_exempt(key_id, &s.exempt);
             if let Some(sp) = s.spelling {
+                let args = self.ast.first_attempt_spelling(sp.args);
+                let sp = kiln_ast::written_refs::KeySpelling { args, ..sp };
                 self.ast.written_refs.set_subst_spelling(key_id, sp);
             }
+            self.mark_renamed_key(s);
             if account.unaccounted != SUBST_NO_ACCOUNT {
                 for &d in &s.delegations {
                     if !self.ast.written_refs.is_delegation_linked(&self.ast, d) {
@@ -20200,7 +20449,18 @@ impl Sema<'_, '_> {
             self.add_constexpr_lookup_misses(s);
         }
         self.add_default_arg_delegation_miss(s);
+        self.add_completion_miss(s);
         self.add_token_less_miss(s);
+    }
+
+    /// One miss for the classes that `s` completed and no row of it names
+    /// ([`Self::completes_unnamed_class`]), whatever their number. The key
+    /// of the partial specialization such a class was made from is no
+    /// record of it: that key is the same with and without a definition.
+    fn add_completion_miss(&self, s: &mut KeyScope) {
+        if !s.has_miss() && self.completes_unnamed_class(s) {
+            s.misses = 1;
+        }
     }
 
     /// A constraint can select a function or a partial specialization where
@@ -20548,6 +20808,8 @@ impl Sema<'_, '_> {
                 | ScopeEvent::SkippedAt(..)
                 | ScopeEvent::FailedPart(..)
                 | ScopeEvent::Cut(..)
+                | ScopeEvent::Completes(_)
+                | ScopeEvent::ReadsUnnamed
                 | ScopeEvent::Twin(_, _)
                 | ScopeEvent::TokenLessTwin(_, _) => {}
             }
@@ -22324,6 +22586,8 @@ impl Sema<'_, '_> {
             | ScopeEvent::SkippedAt(..)
             | ScopeEvent::FailedPart(..)
             | ScopeEvent::Cut(..)
+            | ScopeEvent::Completes(_)
+            | ScopeEvent::ReadsUnnamed
             | ScopeEvent::Twin(_, _)
             | ScopeEvent::TokenLessTwin(_, _) => None,
         };

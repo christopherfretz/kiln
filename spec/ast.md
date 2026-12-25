@@ -15973,6 +15973,37 @@ classification for the supported patterns.
   trailing `requires`-clause or contract specifier; WP-4819, WP-4836) — and
   emits `drv_verify_written_refs` if it
   received neither a live `SpecRef`/keyed row nor a covering `SpecMiss`.
+  A name in a requires-expression needs one only when the substitution resolved
+  it. The substitution goes on after a name whose lookup failed there
+  ([expr.prim.req.general]/5) and does not reach every name: not those behind
+  the failure, nor an operand that a logical operator does not need. Such a
+  name has neither (§18.9.3). For this the verifier keeps, in no stored field,
+  the names that resolved, each with the specialization its row belongs to
+  (WP-6252). Three functions of §18.9.4 note them, before they record anything:
+  `note_written_spec_target` (an expression), `note_written_spec_node` (a type
+  or template name) and `resolve_written_spec` (an overload set, once a call or
+  a target type selects from it). A new recording site that bypasses the three
+  would leave its names there unchecked. In three cases the loss of a row shows
+  only when no row of the name is left: names whose rows belong to the owner of
+  a constraint have one row for all specializations; the elements of a pack
+  expansion share one; and a declaration in a lambda in an alias template, a
+  concept, or a default argument of a class or variable template is checked
+  against the rows of that template, which holds those of all its argument lists
+  together (with or without a requires-expression). A unit that starts from a
+  snapshot has no notes for what was instantiated before it; there it checks the
+  names outside requires-expressions. The unit that made the snapshot goes on
+  with the state it had, keeps its notes
+  (`Sema::set_verify_written_refs`), and checks all.
+  What the verifier keeps belongs to the specialization whose rows were being
+  recorded. While a function template's arguments are deduced that is the
+  template: `end_written_spec_sfinae` and `end_written_spec_deduction` then drop
+  the verifier's records with the rows, or give them to the specialization with
+  the rows (§18.9.3). So a parameter of a lambda in a signature is checked in
+  the specialization and not in the deduction. One in an alias, a default
+  argument of a class or variable template or a concept is checked against the
+  rows of that template (WP-6414). A member of a local class of a lambda in an
+  alias template is not covered: with written-reference keys, at clang level 22,
+  its instantiation records no rows, and the check stops (WP-6240).
   Occurrences carrying an unexpanded pack or lying inside a
   `PackExpansionExpr` pattern, a `CXXFoldExpr`'s pack-bearing operand, or a
   `TypeView::PackExpansion` within the written pattern declaration's declared
@@ -20650,6 +20681,67 @@ with one header, which the header check rejects (WP-6011). A closure that
 belongs to the pattern, as one in a parameter's type can, has a new ordinal
 in every attempt (WP-5677). The map is derived from the closures' owners, so
 nothing of it is carried in a snapshot or an image.
+Three rules go with this renaming (WP-6333):
+- **A renamed key certifies nothing.** A key is `diverged` as soon as a
+  substitution closes under it whose identity (template and arguments) is not
+  the first one made under its name. It does not matter which run the key
+  records or whether they found the same. A closure of a repeat is never the
+  first one with its name, but a type made from it can be: when the program
+  uses `Pair<L2, L1>` and never `Pair<L1, L1>` (both explained below), nothing
+  is renamed, one identity has the name, and its key can carry a certificate.
+  If `Pair<L1, L1>` follows, it is the later one and marks the key. The program
+  can tell the attempts apart, which no comparison of what the runs recorded
+  shows: with `L1` and `L2` made from one lambda-expression by the first attempt
+  and a repeat, `Pair<L2, L1>` gets the name of `Pair<L1, L1>`, a specialization
+  with other bases, members and partial specializations, and the base of
+  `template <class X> struct Q : Sel<__is_same(X, L2)> {}` is `Sel<false>` in
+  `Q<L1>` and `Sel<true>` in `Q<L2>`. This takes back what WP-5613 certified for
+  equal repeats: their key is still one key, and is now `diverged` too. The key
+  of the repeated deduction itself is not renamed when its arguments name no
+  such closure; it is compared as in §18.14.12 and stays certified when the
+  attempts agree. The mark misses some names, so a certificate does not prove
+  that its name belongs to one identity: see the known faults below.
+- **One declaration per name.** The first attempt need not have made what a
+  repeat names: it can have left a class incomplete, or never have named the
+  specialization. So the declaration that stands for the others with its name
+  is the first one made: of the specializations with one template and one
+  argument list after the renaming, and of the members of the classes with one
+  name that are made from one declaration or, where there is none, that are at
+  one place among those of their kind and name. Without this two keys have one
+  header.
+- **The spelling follows the name.** The recorded spelling (§18.14.13) of a key
+  that a repeat commits holds the first attempt's arguments.
+Known faults (WP-6754). In these cases a key can be certified although its name
+belongs to two identities, or two keys can have one header:
+- **A partial specialization that does not match.** A match that fails in the
+  deduction itself, or later without a lookup or another substitution to
+  record, has no key. With `template <class X> constexpr int V<X, X>`, the match
+  of `V<L2, L1>` fails in the deduction and marks nothing: the key of
+  `V<L1, L1>`, which has the same name and matches, stays certified in either
+  order. The same holds for class templates. With `V<X, __remove_cv(X)>`, whose
+  match fails later, it depends on the order: the key is certified when the
+  failed match ran first, and `diverged` when it ran second.
+- **Deep names.** The renaming follows 64 steps, which is about 20 class
+  templates inside each other, and leaves what is deeper as it is. The answer
+  is kept, so a shallow name inside a deep one is wrong from then on too.
+- **Local classes.** A class in the body of a function that is a member of a
+  class made from the closure, or a specialization over it, is not renamed, but
+  prints with the same name.
+- **Member closures found by their place.** In two classes from different
+  partial specializations, or where two member variable templates made their
+  closures in another order, the place can be that of another member's closure,
+  or of none.
+In the last three, two keys can have one header with a certificate on each. Then
+the check of the headers, which the dump and the verifier run, stops a valid
+program ("distinct substitution keys share the header"). With the keys alone it
+compiles.
+Two limits. A key over a class template that has an explicit specialization
+for a repeat's closure (`template <> struct Tr<L2>`) is uncertified for another
+reason, also where no repeat shares it: the explicit specialization is an
+unaccounted miss. And closures that meet only while a key's substitution runs,
+in no argument of the key, do not rename it: its name belongs to one
+substitution. A renamed key it delegates to is `diverged` and so leaves it
+without a certificate.
 Keys generally use concrete arguments. Default and alias substitutions
 can also record a completed definition-time run with dependent
 arguments; a later concrete substitution records its own key. The rules
@@ -20741,6 +20833,13 @@ Bound ordinary rows of a completed run without a key retain or receive
 the `Alias` mark, including when a memo replays those rows (WP-4658).
 Equal ordinary rows from different expansions share one entry. Its
 mark persists when any of those expansions leaves the binding unkeyed.
+The verifier wants the mark on a bound row of an entry that an incomplete
+key does not cover. It leaves out the entries the key lists as skipped
+(§18.14.15): the key did not reach them behind a name that failed, and the
+row is that of another argument (WP-6252). It still wants the mark on the
+callee of a call by an unqualified name in such a requirement, as `h` in
+`requires { h(T::q); }`: the key reached the callee but formed no call, and
+lists it as unaccounted, not as skipped (WP-6429).
 
 For `DefaultArg`, every completed substitution of a non-trivial
 dependent default template argument of a class, variable or alias
@@ -21447,7 +21546,10 @@ destructor name that fails in a requirement), by a miss that the key counts.
 The key gives no position for it, and the count is a lower bound: it is at
 least 1 whenever such a name failed, and several such names that fail in
 requirements of one attempt may be counted once. An attempt that commits no key keeps its
-`SpecMiss` (WP-5613). A lookup with an ordinary row owner retains its
+`SpecMiss` (WP-5613), except for a lookup in a default template argument
+that it filled: the argument's own key has that row, with the written call as
+its place, and at least one other `SpecMiss` of the attempt stays (WP-6333).
+A lookup with an ordinary row owner retains its
 `SpecMiss` even if a substitution key counts it.
 For a retained `SpecMiss` at the same `(spec, at)`, turning keys on may
 promote `SpecMiss::frame` in **exactly two directions** (§18.9.4, WP-4794):
@@ -21812,7 +21914,7 @@ no key when it names nothing.
   known type, traits that only read the form of a type (`__is_same`,
   `__is_class`, `__is_signed`), and `sizeof`, `alignof` and `typeid` of a type
   that is complete without selecting anything. That is a built-in type, a
-  *closed* enumeration or class (the next item), a pointer to any type, a
+  *closed* enumeration or class ("Closed types" below), a pointer to any type, a
   reference to or array of these, and a parameter whose argument is, or for a
   constant template parameter has, one of these types. The bound of an array
   is an expression, which is looked at by itself (`char[U{}]` counts,
@@ -21851,25 +21953,22 @@ no key when it names nothing.
   that specializes `iterator_traits<I>` flips the answer. It is counted, with
   the keys that reach it (`__iter_traits`, `__iter_concept`), until such a key
   reaches the records of the class that it completes (WP-5834).
+  Every other form that completes such a class is counted where it asks for
+  the definition ("Closed types" below), beside a name too.
   Limits that remain, in a written template-head and in a concept (a
   form whose clause is not judged, see above, is never certified):
-  - Of the constructs that complete a class made from a template, only the
-    built-in type traits, `sizeof` and `alignof` written in the constraint
-    itself count beside a name. The others read `cert=1` although another
-    definition of a template that the class uses changes the answer:
-    `noexcept` of a constructor, a destructor, a copy or an assignment,
-    `static_cast` to a base, an argument or a pointer converted to a base, and
-    a trait behind a name (`std::is_empty_v<T>`, `std::is_empty<T>::value`)
-    (WP-5834). So does the body of a `constexpr` constructor that the
-    constraint runs (WP-6096).
+  - A trait behind a name (`std::is_empty_v<T>`, `std::is_empty<T>::value`)
+    completes the class in a variable or a class of its own, which the key
+    does not count (WP-5834). Nor does it count what the body of a
+    `constexpr` constructor that the constraint runs asks for (WP-6096).
   - Any other clause with a name that also selects without a token is
     accounted for its names and operators alone, and such a selection that
     failed is not shown (WP-5788). The substitution of an alias template or of
     a default template argument, and the operand of `^^`, are not checked for
     selections without a token (WP-5786).
   - What the constraint itself names, and not through an argument, is not
-    substituted. It counts when it is one of these and not closed (the next
-    item): the type that `sizeof` or `alignof` asks about, a type that a trait
+    substituted. It counts when it is one of these and not closed ("Closed
+    types" below): the type that `sizeof` or `alignof` asks about, a type that a trait
     reads more than the form of, a variable, a static data member, or an
     enumerator, written outside templates. So with
     `enum G : typename Tr<int>::type {}` the check of `sizeof(G) == 4` counts.
@@ -21877,6 +21976,163 @@ no key when it names nothing.
     (`Y<int>::k`) and what another concept names do not, and the check is
     certified although a specialization changes the answer (WP-6056).
   - A variable template that the constraint asks is not read (WP-6079, below).
+- **Classes completed without a name (WP-6366).** `++p`, `p[0]`, `sizeof(*p)`,
+  `sizeof(T)`, `new T`, `delete p`, `static_cast<B *>(p)`, `noexcept(T())`, an
+  argument converted to a base and an operand of class type each need the
+  definition of a class, and no token names the question. Whether there is a
+  definition, and which functions it declares as friends, changes the answer.
+  A `Satisfaction`, `Alias` or `PartialMatch` key whose substitution asks for
+  the definition of a class made from a template (a specialization, or a class
+  inside of one) counts one unaccounted lookup, however many such classes
+  there are, when none of its rows names the class: as its entity, as the
+  class of its entity or of the using-declaration that the name found, or as
+  the class that the name was looked up in. So with
+  `template<class T> struct X<T *> { int x; };` the key of `requires(T *p) {
+  ++p; typename Y<T>; }` for `X<int *>` reads `unaccounted=1 cert=0`, and that
+  of `requires(T &r) { r.x; }` can be certified, because `x` is a member of
+  `X<int *>`. There is a fourth way, for argument-dependent lookup only: the
+  row of the call lists the classes that the lookup read under `adl-cls=`, and
+  what the lookup itself completes does not count. So with
+  `template<class T> struct Q {};` the key of `requires(T *p) { gv(p); }` for
+  `Q<X>` reads `unaccounted=0 cert=1` although a friend `gv` in `Q` changes the
+  answer, and its row, `'gv' -> (unresolved)`, has `Q` under `adl-cls=`. This
+  does not stand for what another operation asks: `++p` beside `gv(p)` counts.
+  The class counts wherever its type comes from: an argument of the key, a
+  type that the constraint forms, the type that a function named there returns
+  (`sizeof(f(q))`). It counts whether this request completes it or it was
+  complete before, in the same file, a precompiled header or a module. The
+  `partial:` key of the partial specialization that the class was made from
+  does not stand for it: it reads the same with and without a definition. A
+  key that has another unaccounted lookup counts none for this; the skipped
+  places of a failed key (§18.14.15) count beside it. A check that an imported
+  module judged ("A judged check keeps its answer" below) and that the importer
+  makes again counts none, and neither does the key that asks for it, although a
+  later declaration can leave a class not closed that was.
+  A default template argument that deduction fills counts for its caller.
+  An operand of a built-in trait counts when the trait needs its definition:
+  `D` of `__is_base_of(B, D)` does and `B` does not, also where `B` is complete
+  already. A call that copies
+  its argument needs the definition of the argument's class, so an alias over
+  `sizeof(f(declval<T>()))` counts it when the parameter of `f` is not a
+  reference.
+  An argument written outside templates names its class, and with it what the
+  definition of that class says, but not which specialization a base or a
+  member of it is. With `template<class T> struct Q {};` and
+  `struct B : Q<X> {}` the answer of `__is_empty(B)` changes with a
+  `template<> struct Q<X> { int y; }`. So a trait also counts each
+  specialization that it reads inside of such an operand and that no row
+  names: a base, a member or an element of one, the same of the ordinary
+  classes among them, and the class that a type written there is a member of
+  (`typename Tr<X>::type`). A trait that reads functions (`__is_constructible`,
+  `__is_convertible` and the like) reads the types in the declarations of all
+  members as well; one that reads the layout does not. What a reference member
+  refers to counts for every trait except those whose answer cannot depend on
+  it: `__is_empty`, `__is_aggregate`, `__is_final`, `__is_polymorphic`,
+  `__is_standard_layout`, `__is_base_of`, `__builtin_is_virtual_base_of` and
+  `__is_pointer_interconvertible_base_of`, which read the layout, and the
+  traits that only read the form of a type. A trait that is not on this list
+  counts it: with `struct Rf { const Q<X> &m; };` a `template<> struct Q<X> {
+  Q(int); }` changes `__is_constructible(Rf, int)`. A specialization that only
+  stands behind a pointer is not read, although an answer can depend on it
+  ("Open" below), and an operand that is a pointer to a class only when another
+  operand is made of a different class: converting `D *` to `D *` needs no
+  definition. An enumeration, and a form inside of the class, that is not
+  closed in another way (point 1 to 7 of "Closed types" below; `nullptr` and
+  braces around closed expressions are closed here) counts. This is read from
+  the written definition, not when the class is completed, so it does not
+  matter whether another key, a plain question or an object completed the class
+  before. The other operations (a cast, `new`, a
+  conversion and so on) do not read an ordinary class like this and record no
+  row for what they find in a base or a member of it. A `Satisfaction` key
+  counts such a class, an `Alias` or `PartialMatch` key can miss it ("Open"
+  below).
+  A constraint of a member counts its own class when it names another member of
+  it, as in `template<class T> struct C { using own = typename Tr<T>::type; C()
+  requires D<own>; };`: the key has no row for `own` or `Tr<T>::type`, and a
+  specialization of `Tr` changes the answer. `D<typename Tr<T>::type>` written
+  there has the row and does not count. A typedef that is only a parameter of
+  the class (`own = T`) counts as well, although it needs no account.
+  Not counted:
+  - a class that the signature of a function template completes when the
+    constraint calls the function. With
+    `template<class T> auto f(T *) -> decltype(++*(X<T *> **)0, char());` and
+    `char (&f(...))[2];` the check of `requires(T *p) { typename Y<T>;
+    sizeof(char[sizeof(f(p)) == 1 ? 1 : -1]); }` reads `cert=1`, although it
+    fails without the definition of `X<T *>`. The same holds for a parameter
+    type, a default template argument that is a type and the type of a constant
+    template parameter (WP-5834). A `sizeof(X<T *>)` in the signature is
+    counted, as a value;
+  - a class that the definition of another class, a variable or a function body
+    completes (WP-5834; the forms under "Open" are not part of it). For a
+    trait this is a known error, also where the class stands in the initializer
+    of a variable template or of a static data member, in a default template
+    argument, in a base clause or in the return type of a called function
+    template: the alias `int[var<T> ? 1 : 2]` over
+    `template<class T> constexpr bool var = __is_empty(Q<T>);` is certified,
+    and a specialization of `Q` changes it;
+  - a class written outside templates itself, unless "Closed types" below
+    counts it.
+
+  Open (WP-6758): in these forms an `Alias` or `PartialMatch` key is certified
+  although a specialization changes the answer and no row names it. No
+  certificate of such a key can be trusted there yet. A `Satisfaction` key
+  counts them. `Q` is `template<class T> struct Q {};` where nothing else is
+  said:
+  - an operation that is no trait reads a specialization that is a base or a
+    member of an ordinary class. With `struct B {};`,
+    `template<class T> struct Q : B {};` and `struct D : Q<X> {};` the alias
+    over `sizeof(static_cast<B *>(static_cast<T *>(nullptr)))` is certified for
+    `D`, and a `template<> struct Q<X> {};` makes the cast fail. `new T` for
+    `struct M { Q<X> m; };` is another one;
+  - a trait reads a specialization behind a pointer in the declaration of a
+    member. With `struct Mid : Q<X> {};` and
+    `struct S { operator Mid *() const; };` the answer of
+    `__is_convertible(S, Far *)` depends on whether `Q<X>` is derived from
+    `Far`;
+  - a trait reads the parameter types of a function operand. With
+    `struct Mid : Q<X> { using Q<X>::Q; };` the answer of
+    `__is_invocable(void (*)(Mid), int)` depends on the constructors of `Q<X>`;
+  - a lambda has a parameter by value. `sizeof([](T) {})` for `Q<X>` fails when
+    `Q<X>` is only declared.
+
+  Also open (WP-6758), on the safe side: a key that closes under the name of
+  another attempt ("A renamed key certifies nothing", §18.14.1) can count a
+  class that one of its rows names, because the row has the first attempt's
+  class then and the completed class keeps its own name; such a key is
+  `diverged` in any case.
+
+  Counted although no specialization changes the answer, so that a right
+  certificate is lost: a trait that reads functions, in an alias or a base
+  clause (`Al` below, or `std::is_constructible`), asked about
+  - every closure that holds no class made from a template: without a capture,
+    with captures by reference only, or with a copy of an `int` (WP-6486). The
+    certificate before WP-6366 was right, so this is a loss and not a cure. In
+    this program
+
+    ```cpp
+    template<bool> struct IC {};
+    template<class T, class U> using Al = IC<__is_constructible(T, U)>;
+    template<class T> Al<T, const T &> f(T) { return {}; }
+    int main() { auto l = [] { return 1; }; f(l); }
+    ```
+
+    the key `Al<L, const L &>`, where `L` is the type of `l`, read
+    `unaccounted=0 cert=1` before and reads `unaccounted=1 cert=0` now;
+  - a reference bound to its own class, also with `const` added: `Al<E &, E &>`
+    with `struct E { Q<int> d() const; };` (WP-6486);
+  - a class with a constrained constructor template: `Al<Y, T *>` with
+    `struct Y { template<class T> requires C<T> Y(T *); };` (WP-6486);
+  - a class with a class type in a member that names a constant template
+    argument, also behind a pointer, in a typedef or in a friend declaration:
+    `Al<S, int>` with `template<int> struct Tm {};` and
+    `struct S { S(Tm<1> *); };`. With a type as the argument
+    (`S(Tc<X> *)`) the key keeps its certificate;
+  - any class at all in a unit with a reflection, there also a trait that reads
+    the layout (WP-6098).
+
+  A key that names the class it completes, instead of counting it, is WP-6486,
+  and one that names the classes inside of an ordinary class WP-5834: the
+  count is the safe side until then.
 - **A judged check keeps its answer (WP-6214).** Whether a check is trivial is
   asked once, when it is made, and a check that is completed and trivial is
   written down with its template and arguments (`WrittenRefs::note_judged_check`),
@@ -24421,10 +24677,14 @@ The candidates a call's lookups found (§18.13.11) are not compared: a
 repeat at a later point can find a function the first run did not, and a
 successful call's row says so without a change of any other field. A
 committed row then takes the candidates of the repeat's row of the same
-entry and associated set, in a `Skip` scope too, so the key's rows name
-every candidate some run of the key had. This is the one change a repeat
-makes to a committed row. A repeat whose associated set differs is
-compared as before.
+entry and associated set, in a `Skip` scope too, so the rows of a key that
+is not `diverged` name every candidate some run of the key had. This is the
+one change a repeat makes to a committed row. A repeat whose associated set
+differs is compared as before, and its candidates are not added. Two runs
+over the closures of two attempts can differ so; their key is `diverged`
+(§18.14.1, WP-6333). The known faults listed in §18.14.1 are the exception to
+both sentences: there a certified key can lack a candidate that another run
+under its name had (WP-6754).
 
 When a replayed written-lookup memo carries a miss covered by the committed
 `Failed` `Alias` key matching the exact `(template, canonical args)`
@@ -24492,8 +24752,14 @@ written argument it checked. A pass at the identity its own attempt
 ended at is left to that attempt's repeat comparison. The attempts of a
 template whose signature holds a closure follow the same rule: one that
 differs from the first (a class completed in between) marks the shared key
-of §18.14.1 `diverged` (WP-5613). An equal repeat can mark it too, when a row
-or the root names a specialization over the repeat's own closure (WP-6011). With every
+of §18.14.1 `diverged` (WP-5613). A key is also marked `diverged` when a
+substitution closes under it whose identity is not the first one made under its
+name, whether or not the runs agree (§18.14.1, WP-6333; the names it misses are
+listed there, WP-6754). A key of the repeat over its own closures is not marked
+when that identity is the first one with the name. The key of the attempt
+itself, whose arguments name no closure of a repeat, is compared, and an equal
+repeat leaves it certified; it can still mark it when a row or the root names a
+specialization over the repeat's own closure (WP-6011). With every
 argument explicit under `-fclang-compat` 22 and later, the
 explicit-argument pass shares its identity with the associated
 constraint check that follows, so only that check records it. A
@@ -25948,7 +26214,7 @@ that has one, `WrittenRefs::subst_spelling(id)`):
 
 | field | holds |
 |---|---|
-| `args` | the converted arguments the key's first completed run converted, sugared: one per template parameter, a trailing pack one `Pack`; `canonical_args(args)` is the key's `args` |
+| `args` | the converted arguments the key's first completed run converted, sugared: one per template parameter, a trailing pack one `Pack`; `canonical_args(args)` is the key's `args`. An argument that names a closure of a repeated attempt is the first attempt's, canonical (§18.14.1, WP-6333) |
 | `written` | how many leading positions of `args` came from the template-id's own arguments |
 | `rest` | `SpellingRest`: where the other positions came from: `Default` (the parameters' default template arguments, formed during the conversion, [temp.arg.general]/9), `Deduced` (a deduction's, explicitly specified ones included), `Specialization` (a specialization's arguments) |
 | `formed` | the template-id was formed by the compiler (an enclosing pattern's substitution, an implicit use) rather than written: its arguments are the substituted forms of the arguments the enclosing pattern wrote |
@@ -27909,6 +28175,32 @@ function declaration). Specifically, after the redeclaration forms of
   replace the namespace lookup table's entry). An ADL lookup finding a
   first-declared hidden friend (`RouteKind::AdlFriend`) reports the hidden
   friend declaration itself.
+- A **qualified declarator that redeclares a hidden friend**
+  (`namespace n { class C { friend void f(C &); }; }`, then
+  `void n::f(C &) {}` or `friend void n::f(n::C &);`,
+  [namespace.memdef]/3, [dcl.meaning.general]/2, [class.friend]/11) has one
+  `Qualified` route to the friend, with the inline-namespace steps of the
+  qualifier, beside the routes to the declarations of the name that lookup
+  sees (WP-6391). Its `found` is the declaration the namespace's lookup
+  table holds. Of several friend declarations of the function that is the
+  one which took the entry last: a friend of a class takes it where it is
+  written, a friend in a class template's pattern only when that class is
+  instantiated, or when it is the first declaration of the function. The
+  route records which declaration the declarator matched; it does not say
+  that lookup finds the friend. A reader tells it from a route to a lookup
+  result by `found`, whose friend kind is `FriendKind::Undeclared` exactly
+  for the hidden friend: qualified lookup never returns one.
+  Another hidden friend of the name has no route, a declarator that
+  matches no declaration has none to any, and a use of the name
+  (`n::f(c)`) never has one. A class cannot be redeclared this way
+  (WP-6397). A friend declaration that names a specialization of a hidden
+  friend template (role `SpecTarget`) has the route to that template by
+  the same rule.
+- For a function, a class or a class template whose first declaration is a
+  friend in a class template's pattern (`Ast::entity_key`, §4.4), the row's
+  entity is that friend while the table holds a later declaration.
+  Completeness and `WrittenRefs::route_selected` compare the two by
+  `entity_key` (WP-6391).
 - After a **block-scope function declaration** (`int f();` inside function
   `g`), unqualified lookup inside the block
   (`RouteKind::Ordinary { scope: g, .. }`) reports the **block-scope
@@ -27971,6 +28263,8 @@ PCH/BMI round-trip tests in `written_refs.rs`
   raw declaration that survives its originating lookup and the final
   qualified lookup ([namespace.qual]/2). This includes distinct raw
   declarations of the same entity from different nominated namespaces.
+  A declarator's set also has the hidden friend it redeclares (WP-6391,
+  the rule for `found` above).
   The single `found` on a use row still reports the representative of the
   lookup. A member route set records each raw
   declaration the class lookup retained. An ordinary or ADL route set
@@ -30055,9 +30349,12 @@ complete|incomplete(<gap>) part=<part>[<index>] twins=<pos,...> rows=<n>`
 known), then `coverage-census  <class>  <count>` lines.
 
 **Verify.** Under `KILN_VERIFY_WRITTEN_REFS=1`, a dependent entry located
-between the `<` and `>` of a recorded argument list written in the same
-file must have its id in [*lo*, *hi*); with keys on, the end of the unit
-adds four further checks, each fault a `drv_verify_written_refs`:
+between the `<` and `>` of a recorded argument list must have its id in
+[*lo*, *hi*). The check compares locations, not file offsets, and takes a
+list only when both angles are in one inclusion of a file: a header that is
+included twice has lists and entries at the same bytes, and those of one
+inclusion say nothing about the other (WP-6375). With keys on, the end of
+the unit adds four further checks, each fault a `drv_verify_written_refs`:
 
 1. *Partition.* No two spans of one declaration overlap without nesting,
    and every covered `DEPENDENT` entry whose owner has more than one

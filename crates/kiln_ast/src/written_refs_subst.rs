@@ -1192,6 +1192,21 @@ impl WrittenRefs {
         })
     }
 
+    /// The specializations that trait `t` reads inside of the classes among
+    /// `operands` that are written outside templates, by their bases and
+    /// members: `struct B : Q<X> {}` is another class with another
+    /// specialization of `Q`, and its name does not tell (spec/ast.md
+    /// §18.14.11). `None` when a template has a say in an operand in another
+    /// way. Read from the definition as it is written, so that it is the same
+    /// whoever asks first.
+    pub fn trait_reads_inside(
+        ast: &crate::Ast,
+        t: crate::expr::TypeTrait,
+        operands: &[crate::ids::QualType],
+    ) -> Option<Vec<DeclId>> {
+        trivial::trait_reads_inside(ast, t, operands)
+    }
+
     /// Records that the constraint check of `template` (a first
     /// declaration) with the canonical `args` was completed, satisfied or
     /// not, and can select nothing without a token
@@ -1706,6 +1721,17 @@ impl WrittenRefs {
         extra: u32,
     ) -> bool {
         self.subst.index.remove(&SubstIdentity::new(kind, template, args, extra)).is_some()
+    }
+
+    /// Takes the resolution from the rows of key `id` for name `entry`, as if
+    /// its substitution had lost them (for integration tests checking that the
+    /// verifier of the alias marks still sees such a key, WP-6252).
+    #[doc(hidden)]
+    pub fn unbind_subst_rows(&mut self, id: SubstKeyId, entry: WrittenRefId) -> usize {
+        let (start, len) = self.subst.keys[id.index()].rows;
+        let lo = start as usize;
+        let rows = self.subst.rows[lo..lo + len as usize].iter_mut();
+        rows.filter(|r| r.entry == entry).map(|r| (r.entity, r.flags) = (None, 0)).count()
     }
 
     /// The rows of key `id`, in the order its substitution reached the

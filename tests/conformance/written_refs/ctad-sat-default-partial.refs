@@ -23,12 +23,13 @@ keys  key=partial:PS@13:27<int, void> rows=0 unaccounted=0 cert=1
 keys  key=partial:PS@13:27<int, void> place=subst:sat:C@15:28<int>
 keys  key=partial:PS@13:27<int, void> root[0]=int
 keys  key=partial:PS@13:27<int, void> root[1]=void
-keys  key=sat:C@15:28<int> rows=2 unaccounted=0 cert=1
+keys  key=sat:C@15:28<int> rows=2 unaccounted=1 cert=0
 keys  key=sat:C@15:28<int> place=subst:sat:S@16:23<int>
 keys  key=sat:C@15:28<int> made=spec:15:51-15:56 expr 'value' -> CT<int, 1>::value@14:82 spec=C@15:28 routes=member(CT<int, 1>@14:49->CT<int, 1>::value@14:82)
 keys  key=sat:C@15:28<int> made=spec:15:57-15:59 operator '==' -> (builtin) spec=C@15:28 how=builtin routes=none
 keys  key=sat:C@15:28<int> root[0]=decltype(CT<int, 1>(int()))::value == 1
-keys  key=sat:S@16:23<int> rows=0 unaccounted=0 cert=1
+keys  key=sat:C@15:28<int> unaccounted-misses=1
+keys  key=sat:S@16:23<int> rows=0 unaccounted=0 cert=0
 keys  key=sat:S@16:23<int> delegation=sat:C@15:28<int>
 keys  key=sat:S@16:23<int> place=written:template@17:1
 keys  key=sat:S@16:23<int> root[0]=C<int>

@@ -2351,6 +2351,12 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// The argument-list span check (spec/ast.md §18.19 "Verify"): a
+    /// dependent entry between the angles of a recorded list has its index
+    /// in the list's span. Locations are compared, not file offsets, and
+    /// only for a list whose angles are in one inclusion of a file: every
+    /// inclusion of a header has lists and entries at the same offsets
+    /// (WP-6375).
     fn report_arg_list_span_faults(&self) {
         let refs = &self.ast.written_refs;
         if refs.unit_errors() || self.is_c() {
@@ -2361,34 +2367,18 @@ impl Sema<'_, '_> {
             return;
         }
         let sm = self.diags.sm();
-        let mut dep_by_file: FxHashMap<FileId, Vec<(u32, u32, Loc)>> = FxHashMap::default();
-        for (id, entry) in refs.iter() {
-            if entry.flags & REF_DEPENDENT == 0 || !entry.range.lo.is_file() {
-                continue;
-            }
-            if let Some((file, off)) = sm.offset_of(entry.range.lo) {
-                dep_by_file.entry(file).or_default().push((off, id.index() as u32, entry.range.lo));
-            }
-        }
-        for list in dep_by_file.values_mut() {
-            list.sort_unstable_by_key(|&(off, idx, _)| (off, idx));
-        }
+        let mut dependent: Vec<(Loc, u32)> = refs
+            .iter()
+            .filter(|(_, entry)| entry.flags & REF_DEPENDENT != 0 && entry.range.lo.is_file())
+            .map(|(id, entry)| (entry.range.lo, id.index() as u32))
+            .collect();
+        dependent.sort_unstable();
         for &(l, r, lo, hi) in angles {
-            if !l.is_file() || !r.is_file() {
+            if sm.same_entry_distance(l, r).is_none() {
                 continue;
             }
-            let (Some((lf, l_off)), Some((rf, r_off))) = (sm.offset_of(l), sm.offset_of(r)) else {
-                continue;
-            };
-            if lf != rf || l_off >= r_off {
-                continue;
-            }
-            let Some(entries) = dep_by_file.get(&lf) else { continue };
-            let start = entries.partition_point(|&(off, _, _)| off <= l_off);
-            for &(off, idx, at) in &entries[start..] {
-                if off >= r_off {
-                    break;
-                }
+            let start = dependent.partition_point(|&(at, _)| at <= l);
+            for &(at, idx) in dependent[start..].iter().take_while(|&&(at, _)| at < r) {
                 if !(lo <= idx && idx < hi) {
                     self.diag(DiagId::drv_verify_written_refs, sm.spelling_loc(at))
                         .arg(
@@ -2742,7 +2732,13 @@ impl Sema<'_, '_> {
         }
         // An unlinked delegation can make the whole key incomplete. A
         // written row also needs its own evidence when the key missed it.
+        let skipped = refs.subst_skipped_names(id);
         for (entry, part, _) in refs.subst_unaccounted_region_entries(&self.ast, id) {
+            // This key never reached the name (it stands behind a failed
+            // requirement): the row is another key's (WP-6252).
+            if skipped.iter().any(|n| n.entry == Some(entry)) {
+                continue;
+            }
             let mut rows =
                 refs.specs_of(entry).filter(|(_, r)| self.ast.first(r.spec) == key.template);
             let Some((_, first)) = rows.next() else { continue };
@@ -5817,7 +5813,15 @@ impl Sema<'_, '_> {
         let names_template = self.kind_of(key) == DeclKind::ClassTemplate;
         let Some(hit) = found.decls.iter().map(|&d| self.unwrap_indirect_field(d)).find(|&d| {
             let f = self.ast.first(d);
+            // A friend of a class template's pattern that is the first
+            // declaration of the entity is its key (WP-6391). Only a
+            // qualified name compares by it here. An unqualified row keeps
+            // the record it had: `friend class M;` in `M` itself, which such
+            // a friend declares first, does not say that the name was found
+            // as the injected-class-name. That record is wrong, and to
+            // correct it is WP-6710.
             f == key
+                || (qual_ns.is_some() && self.ast.entity_key(f) == self.ast.entity_key(key))
                 || (p.in_class
                     && (Some(f) == class_key
                         || (names_template
@@ -6442,8 +6446,20 @@ impl Sema<'_, '_> {
         }
         let mut index = self.index_written_udirs(qualified.name, p);
         let mut paths = FxHashMap::default();
-        let mut routes = Vec::with_capacity(qualified.raws.len());
-        for &raw in &qualified.raws {
+        let key = self.ast.written_refs.get(id).entity.map(|e| self.qualified_route_key(e));
+        // A declarator that redeclares a hidden friend reaches the entity by
+        // redeclaration matching alone: one route to the declaration the
+        // namespace's table holds. Other hidden friends of the name are not
+        // candidates, and neither is any when the declarator matches none
+        // (spec/ast.md §18.16.4, WP-6391).
+        let raws: Vec<DeclId> = qualified
+            .raws
+            .iter()
+            .chain(qualified.hidden.iter().filter(|&&h| Some(self.qualified_route_key(h)) == key))
+            .copied()
+            .collect();
+        let mut routes = Vec::with_capacity(raws.len());
+        for &raw in &raws {
             let n = if p.udirs.is_empty() {
                 ns
             } else if let Some(hit) = index.by_decl.get(&raw) {
@@ -6478,9 +6494,8 @@ impl Sema<'_, '_> {
             routes.push(Route { found, kind: RouteKind::Qualified { ns, path } });
         }
         let complete = qualified.complete
-            && routes.len() == qualified.raws.len()
-            && self.ast.written_refs.get(id).entity.is_none_or(|e| {
-                let key = self.qualified_route_key(e);
+            && routes.len() == raws.len()
+            && key.is_none_or(|key| {
                 routes.iter().any(|rt| self.qualified_route_key(rt.found) == key)
             });
         if !complete {
@@ -6501,12 +6516,15 @@ impl Sema<'_, '_> {
 
     /// Type, function, and variable specializations use their template
     /// as the lookup key. A declaration can also record the pattern of a
-    /// template that the namespace table held.
+    /// template that the namespace table held. An entity that a friend of a
+    /// class template's pattern declared first is recorded as that friend,
+    /// so its declarations compare by [`Ast::entity_key`] (WP-6391).
     fn qualified_route_key(&self, d: DeclId) -> DeclId {
         let d = self.unwrap_indirect_field(self.ast.strip_shadow(d));
-        self.ast
-            .described_template(d)
-            .map_or_else(|| self.winner_lookup_key(d), |t| self.ast.first(t))
+        self.ast.described_template(d).map_or_else(
+            || self.ast.entity_key(self.winner_lookup_key(d)),
+            |t| self.ast.entity_key(t),
+        )
     }
 
     /// A qualified specialization's candidate set is the definition's

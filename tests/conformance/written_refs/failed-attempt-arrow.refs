@@ -1243,20 +1243,22 @@ keys  key=sat:D<Mid>::h@152:70<D<Mid> *> made=spec:152:42-152:44 expr 'dv' -> dv
 keys  key=sat:D<Mid>::h@152:70<D<Mid> *> discarded-only=candidate:D<Mid>::h(int) -> int template<type-parameter-0-0> head requires(requires { dv<type-parameter-1-0>()->D<type-parameter-0-0>::m; })@152:70 for=written:expr@159:54@159:46
 keys  key=sat:D<Mid>::h@152:70<D<Mid> *> root[0]=requires { }
 keys  key=sat:D<Mid>::h@152:70<D<Mid> *> unaccounted-silent=152:49 operator '->'
-keys  key=sat:D<Mid>::h@152:70<Ptr<D<Mid>>> rows=3 unaccounted=1 unsatisfied cert=0
+keys  key=sat:D<Mid>::h@152:70<Ptr<D<Mid>>> rows=3 unaccounted=2 unsatisfied cert=0
 keys  key=sat:D<Mid>::h@152:70<Ptr<D<Mid>>> skipped=0 unrecorded=1 text-only=0 through=0
 keys  key=sat:D<Mid>::h@152:70<Ptr<D<Mid>>> place=written:expr@160:54
 keys  key=sat:D<Mid>::h@152:70<Ptr<D<Mid>>> made=spec:152:42-152:44 expr 'dv' -> dv<Ptr<D<Mid>>>@10:24 found=dv@10:24 spec=D<Mid>::h@152:70 adl-ns= routes=ord(::->dv@10:24)
 keys  key=sat:D<Mid>::h@152:70<Ptr<D<Mid>>> discarded-only=candidate:D<Mid>::h(int) -> int template<type-parameter-0-0> head requires(requires { dv<type-parameter-1-0>()->D<type-parameter-0-0>::m; })@152:70 for=written:expr@160:54@160:46
 keys  key=sat:D<Mid>::h@152:70<Ptr<D<Mid>>> root[0]=requires { }
 keys  key=sat:D<Mid>::h@152:70<Ptr<D<Mid>>> unaccounted-silent=152:49 operator '->'
-keys  key=sat:D<Mid>::i@154:72<Ptr<D<Mid>>> rows=3 unaccounted=1 unsatisfied cert=0
+keys  key=sat:D<Mid>::h@152:70<Ptr<D<Mid>>> unaccounted-misses=1
+keys  key=sat:D<Mid>::i@154:72<Ptr<D<Mid>>> rows=3 unaccounted=2 unsatisfied cert=0
 keys  key=sat:D<Mid>::i@154:72<Ptr<D<Mid>>> skipped=0 unrecorded=1 text-only=0 through=0
 keys  key=sat:D<Mid>::i@154:72<Ptr<D<Mid>>> place=written:expr@161:55
 keys  key=sat:D<Mid>::i@154:72<Ptr<D<Mid>>> made=spec:154:42-154:44 expr 'dv' -> dv<Ptr<D<Mid>>>@10:24 found=dv@10:24 spec=D<Mid>::i@154:72 adl-ns= routes=ord(::->dv@10:24)
 keys  key=sat:D<Mid>::i@154:72<Ptr<D<Mid>>> discarded-only=candidate:D<Mid>::i(int) -> int template<type-parameter-0-0> head requires(requires { dv<type-parameter-1-0>()->D<type-parameter-0-0>::n(); })@154:72 for=written:expr@161:55@161:47
 keys  key=sat:D<Mid>::i@154:72<Ptr<D<Mid>>> root[0]=requires { }
 keys  key=sat:D<Mid>::i@154:72<Ptr<D<Mid>>> unaccounted-silent=154:49 operator '->'
+keys  key=sat:D<Mid>::i@154:72<Ptr<D<Mid>>> unaccounted-misses=1
 keys  key=sat:D<Other>::h@152:70<D<Other> *> rows=4 unaccounted=0 cert=1
 keys  key=sat:D<Other>::h@152:70<D<Other> *> place=written:expr@157:53
 keys  key=sat:D<Other>::h@152:70<D<Other> *> made=spec:152:42-152:44 expr 'dv' -> dv<D<Other> *>@10:24 found=dv@10:24 spec=D<Other>::h@152:70 adl-ns= routes=ord(::->dv@10:24)

@@ -53,7 +53,7 @@ struct Row<'a> {
     answers: [char; 2],
     /// For each head, whether the alias that asks has a certificate: `-` not,
     /// `C` with both answers, `F` as well although the answers differ, `H` only
-    /// for the first one.
+    /// for the first one, `S` only for the second one.
     certified: &'a str,
     /// The same before WP-5645.
     before: &'a str,
@@ -98,6 +98,8 @@ fn dump(dir: &Path, source: &str, level: &str, flip: bool) -> String {
 
 /// Asks every question of the grid in form `head`. `A<T>` has the answer in
 /// its type, so the certificate of its key speaks for the answer.
+/// A head that is satisfied copies the argument, so the alias completes the
+/// class of an argument that is a specialization and counts it (WP-6366).
 fn ask(head: usize) {
     let (name, param, decl) = HEADS[head];
     let dir = scratch(&format!("constraint-closed-types-{head}"));
@@ -110,6 +112,7 @@ fn ask(head: usize) {
         let expected = match expected {
             'C' | 'F' => "CC",
             'H' => "C-",
+            'S' => "-C",
             _ => "--",
         };
         for level in ["22", "19"] {
@@ -151,7 +154,7 @@ fn no_row_expects_a_false_certificate() {
             let fits = match now {
                 '-' => true,
                 'C' => !flips,
-                'F' | 'H' => flips && before == 'F' && form.starts_with("gap WP-"),
+                'F' | 'H' | 'S' => flips && before == 'F' && form.starts_with("gap WP-"),
                 _ => false,
             };
             assert!(fits, "{row}");

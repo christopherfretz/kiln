@@ -581,6 +581,54 @@ fn a_check_that_names_something_keeps_its_answer_in_an_importer() {
     }
 }
 
+/// A check that the module judged reads a class again in the importer, where a
+/// later declaration has left the class not closed. The checks of `H` and of
+/// `K` keep their answer, and so does what asks for them (WP-6366). A check
+/// that reads a class made from a template counts before and after, and so does
+/// one that selects a function and names nothing. In the last row only the
+/// class that `++` completes counts. The key of `H` is left out of the image,
+/// and the importer must not take a check that counted for one that keeps its
+/// answer. (base of `P`, argument, clause, the aliases that are certified)
+const READ_AGAIN: [(&str, &str, &str, &str); 5] = [
+    ("", "P", "!__is_abstract(T)", "ABCD"),
+    ("", "P", "!__is_constructible(T, int, int, int)", "BD"),
+    (": Q<int>", "P", "!__is_empty(T)", ""),
+    (": Q<int>", "P", "!__is_abstract(T)", ""),
+    ("", "Q<P>", "requires { ++*(T **)0; }", ""),
+];
+
+#[test]
+fn a_judged_check_counts_no_class_when_it_is_made_again() {
+    let dir = scratch("constraint-trivial-checks-read-again");
+    for (base, on, clause, certified) in READ_AGAIN {
+        let made = format!(
+            "template<class> struct Q {{ int x; }};\n\
+             struct P {base} {{ int i; void m(int); }};\n\
+             template<class T> struct Tr {{ static constexpr int v = 1; }};\n\
+             template<class T> concept K = {clause};\n\
+             template<class T> requires (Tr<T>::v == 1 && {clause}) struct H {{}};\n\
+             template<class T> using A = int[K<T> ? 2 : 1];\ntemplate<class T> using B = H<T>;\n\
+             template<class T> using C = int[K<T> ? 2 : 1];\ntemplate<class T> using D = H<T>;\n\
+             extern A<{on}> a;\nextern B<{on}> b;\n"
+        );
+        let late = format!(
+            "constexpr int one() {{ return 1; }}\ninline void P::m(int = one()) {{}}\n\
+             extern C<{on}> c;\nextern D<{on}> d;\n"
+        );
+        for level in ["22", "19"] {
+            let all = carried(&dir, level, [&made, "", ""], &late);
+            assert!(all.iter().any(|a| a.0 == "-fkiln-bmi-image"), "{clause}: no image");
+            for (carrier, found) in all {
+                let aliases = found.iter().filter_map(|k| k.strip_prefix("alias:"));
+                let (yes, no): (Vec<_>, Vec<_>) = aliases.partition(|k| k.ends_with(" cert=1"));
+                assert_eq!(yes.len() + no.len(), 4, "{clause}, level {level}, {carrier}");
+                let yes: String = yes.iter().map(|k| &k[..1]).collect();
+                assert_eq!(yes, certified, "{clause}, level {level}, {carrier}: {found:#?}");
+            }
+        }
+    }
+}
+
 /// The aliases, and the checks of `H`, `J`, `K` and `S`, of `a.cpp` with their
 /// accounts, sorted.
 fn all_keys(dir: &Path, args: &[&str]) -> Vec<String> {

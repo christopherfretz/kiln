@@ -359,9 +359,19 @@ fn key_lines(dump: &str) -> Vec<&str> {
     k
 }
 
+/// `one`, the key lines of a unit that calls once, as the unit has them that
+/// calls again: a repeat has closures of its own under the first attempt's
+/// names, so each complete key is `diverged` and certifies nothing (WP-6333,
+/// spec/ast.md §18.14.12).
+fn repeated(one: &[&str]) -> Vec<String> {
+    let (single, twice) = ("unaccounted=0 failed cert=1", "unaccounted=1 diverged failed cert=0");
+    one.iter().map(|l| l.replace(single, twice)).collect()
+}
+
 /// A failed call substitutes the signature again each time, with a closure
 /// of its own, and the attempts share one key (spec/ast.md §18.14.1): that of
-/// a unit which calls once, wherever the calls are.
+/// a unit which calls once, wherever the calls are. A repeat takes its
+/// certificate away ([`repeated`]).
 #[test]
 fn equal_failed_calls_share_one_key() {
     for (name, std, ret, account) in FAILED_CALLS {
@@ -385,12 +395,16 @@ fn equal_failed_calls_share_one_key() {
                 assert!(row.ends_with(&format!("#signature/e0 {account}")), "{level}: {row}");
                 assert!(row.starts_with("keys  key=deduce:f<S>("), "{level}: {row}");
             }
-            // All in the header, then one there and two after it.
+            // All in one expression, then one there and two after it. In one
+            // expression kiln reuses the failed attempt (WP-6614), so there
+            // is no repeat. Clang substitutes again: once kiln does too,
+            // these keys are `diverged` as well, and the first comparison
+            // expects `repeated(&one)`.
             let three = dump_each_way(&format!("{test}-3"), std, level, true, &hdr(thrice));
             assert_eq!(key_lines(&three), one, "{name} {level}, three calls");
             let main = format!("int main() {{ return {more}; }}\n");
             let split = dump_split(&format!("{test}-s"), std, level, true, &hdr(single), &main);
-            assert_eq!(key_lines(&split), one, "{name} {level}, calls on both sides");
+            assert_eq!(key_lines(&split), repeated(&one), "{name} {level}, calls on both sides");
         }
     }
 }
@@ -415,7 +429,7 @@ fn a_closure_in_a_lambdas_head_is_found_after_a_restore() {
         let one = dump_each_way("wp5613-head-1", std, level, true, &single);
         assert!(!key_lines(&one).is_empty(), "{level}:\n{one}");
         let split = dump_split("wp5613-head-s", std, level, true, &single, main);
-        assert_eq!(key_lines(&split), key_lines(&one), "{level}, calls on both sides");
+        assert_eq!(key_lines(&split), repeated(&key_lines(&one)), "{level}, calls on both sides");
     }
 }
 
@@ -452,7 +466,7 @@ fn a_signature_formed_inside_another_keeps_its_closures() {
         }
         let twice = hdr(&format!("{single} + {single} + in((S *)nullptr)"));
         let twice = dump_each_way("wp5613-inside-2", &["-std=c++20"], level, true, &twice);
-        assert_eq!(key_lines(&twice), key_lines(&one), "{level}");
+        assert_eq!(key_lines(&twice), repeated(&key_lines(&one)), "{level}");
     }
 }
 
@@ -501,7 +515,8 @@ fn the_key_of_an_attempt_that_makes_a_closure() {
 }
 
 /// Other arguments are another attempt, and the closures of one signature
-/// keep their places in it in every attempt.
+/// keep their places in it in every attempt. The calls with `S` are repeated,
+/// so their keys certify nothing ([`repeated`]).
 #[test]
 fn failed_calls_with_other_arguments_have_other_keys() {
     let hdr = "\
@@ -519,8 +534,13 @@ inline int use() { return f(S{}) + f(Q{}) + f(S{}) + g(S{}) + g(Q{}) + g(S{}); }
             .into_iter()
             .map(|l| {
                 let (key, account) = l.split_once("#signature/e0 ").expect("a signature key");
-                assert_eq!(account, "rows=1 unaccounted=0 failed cert=1", "{level}: {l}");
                 let owner = key["keys  key=deduce:".len()..].split('(').next().unwrap();
+                let want = if owner.ends_with("<S>") {
+                    "rows=1 unaccounted=1 diverged failed cert=0"
+                } else {
+                    "rows=1 unaccounted=0 failed cert=1"
+                };
+                assert_eq!(account, want, "{level}: {l}");
                 let (_, op) = key.split_once("::operator()").expect("a call operator");
                 let ordinal = &key[key.len() - op.len() - "(lambda #1)::operator()".len()..];
                 format!("{owner} {}", &ordinal[.."(lambda #1)".len()])
@@ -566,12 +586,13 @@ inline int use() {{ return (int)al<S>() + D<S>::v + N1<S, 1>::v + P<S>::v; }}
 }
 
 /// The shared key keeps the first attempt's content. A later attempt with
-/// another outcome or failure marks it `diverged` (spec/ast.md §18.14.12), as
-/// for `h`, which has no closure; an equal one does not. `h` also counts the
+/// another outcome or failure marks it `diverged` (spec/ast.md §18.14.12) and
+/// an equal one does not: that is `h`, which has no closure. The key of `f` is
+/// over the attempt's closure, so every repeat marks it. `h` also counts the
 /// written names behind its failure (§18.14.15). The first attempt can
 /// be in the snapshot or the module file and the second after it.
 #[test]
-fn a_shared_key_is_diverged_by_a_different_attempt_only() {
+fn a_shared_key_is_diverged_by_a_different_or_renamed_attempt() {
     const EQUAL: &str = "rows=1 unaccounted=0 failed cert=1";
     const DIVERGED: &str = "rows=1 unaccounted=1 diverged failed cert=0";
     // The accounts of `h` with written names behind its failure: before and
@@ -650,8 +671,11 @@ inline int early() {{ return f(s) + h(s); }}
             };
             let one = "int main() { return early(); }\n";
             check(&run("one", &hdr, one), [EQUAL, h_one]);
-            check(&run("in", &format!("{hdr}{between}\n{late}\n"), main), [account, h_account]);
-            check(&run("split", &hdr, &format!("{between}\n{late}\n{main}")), [account, h_account]);
+            check(&run("in", &format!("{hdr}{between}\n{late}\n"), main), [DIVERGED, h_account]);
+            check(
+                &run("split", &hdr, &format!("{between}\n{late}\n{main}")),
+                [DIVERGED, h_account],
+            );
         }
     }
 }
@@ -1235,5 +1259,117 @@ fn an_equal_attempt_with_a_row_over_its_closure_marks_the_key() {
             assert!(rows[0].starts_with("keys  key=sat:D<"), "{level}: {}", rows[0]);
             assert!(rows[0].ends_with(account), "{level} {calls}: {}", rows[0]);
         }
+    }
+}
+
+const REFLECT: [&str; 2] = ["-std=c++26", "-freflection"];
+
+/// WP-6252, WP-5932 ([expr.prim.req.general]/5): a declared type whose
+/// requirement fails for `N` and holds for `S`. The checks of the table stop
+/// neither the unit that instantiates it nor one that restores it.
+#[test]
+fn a_failed_requirement_in_a_declared_type_passes_the_checks() {
+    let mut hdr = String::from(
+        "struct N { int ok; }; struct S { int ok, zz; using ty = int; S me(); };\n\
+         template<bool> struct Q {}; inline int any(...) { return 0; } inline int use() { return 0; }\n",
+    );
+    let requirements = [
+        "{ ^^T::zz; }",
+        "{ T::zz; }",
+        "{ typename T::ty; }",
+        "{ any(T::ok, ^^T::zz, T::ok); }",
+        "{ T::ok; T::zz; ^^T::zz; sizeof(typename T::ty); }",
+        "{ requires requires { ^^T::zz; }; }",
+        "{ requires (sizeof(^^T::zz) > 0) || true; T::ok; }",
+        "{ requires true || (sizeof(T::zz) > 0); }",
+        "(T t) { t.me().ok; }",
+        "(int (*a)[sizeof(T::ok)], int (*b)[sizeof(T::zz)]) { ^^T::ok; }",
+    ];
+    for (n, requirement) in requirements.iter().enumerate() {
+        hdr += &"namespace n% {
+template<class T> int f(int (*)[R ? 1 : 2]) { return 0; }
+template<class T> int g(Q<R> *) { return 0; }
+template<class T> int h(decltype([](Q<R> *) {}) *) { return 0; }
+template<class T> int v[R ? 1 : 2];
+template<class T> int l() { int a[R ? 1 : 2]; return sizeof(a); }
+template<class T> struct D {
+  D(int (*)[R ? 1 : 2]) {}
+  void m(int (*)[R ? 1 : 2]) {}
+  int d[R ? 1 : 2]; static int s[R ? 1 : 2]; using t = int[R ? 1 : 2];
+};
+inline int x = f<N>(0) + f<S>(0) + g<N>(0) + g<S>(0) + h<N>(0) + h<S>(0) + *v<N> + *v<S> + l<N>() + l<S>();
+inline D<N> dn(0); inline D<S> ds(0);
+}
+"
+        .replace('%', &n.to_string())
+        .replace('R', &format!("requires {requirement}"));
+    }
+    for (level, keys) in LEVELS.into_iter().flat_map(|l| [(l, false), (l, true)]) {
+        dump_each_way("failed-requirement", &REFLECT, level, keys, &hdr);
+    }
+}
+
+/// A parameter of a lambda whose type names a member of a template argument,
+/// with and without `^^`: the lambda stands in a function's signature, an
+/// alias, a default template argument or a concept (WP-6252, WP-6414).
+#[test]
+fn a_lambda_parameter_outside_a_body_passes_the_checks() {
+    let mut hdr = String::from(
+        "struct N { static int ok; }; struct S { static int ok; }; inline int use() { return 0; }\n",
+    );
+    for (n, name) in ["T::ok", "^^T::ok"].into_iter().enumerate() {
+        hdr += &"namespace n% {
+template<class T> int f(decltype([](int (*)[sizeof(E)]) {}) *) { return 0; }
+template<class T> int g(T *, decltype([] { int a[sizeof(E)]; }) *) { return 0; }
+template<class T> using A = decltype([](int (*)[sizeof(E)]) {});
+template<class T, class U = decltype([](int (*)[sizeof(E)]) {})> struct D {};
+template<class T, class U = decltype([](int (*)[sizeof(E)]) {})> int h() { return 0; }
+template<class T> concept C = sizeof([](int (*)[sizeof(E)]) {}) > 0;
+template<class T> requires C<T> int k() { return 0; }
+template<class T> int all() {
+  A<T> *a = nullptr; D<T> d;
+  return f<T>(nullptr) + g((T *)nullptr, nullptr) + h<T>() + k<T>() + sizeof(a) + sizeof(d);
+}
+inline int x = all<N>() + all<S>();
+}
+"
+        .replace('%', &n.to_string())
+        .replace('E', name);
+    }
+    for (level, keys) in LEVELS.into_iter().flat_map(|l| [(l, false), (l, true)]) {
+        dump_each_way("lambda-parameter", &REFLECT, level, keys, &hdr);
+    }
+}
+
+/// WP-6252 (spec/ast.md §18.14.15): an alias over a requires-expression where
+/// another name fails for each argument. The check of the alias's rows does
+/// not ask the key of one for a name that it skipped.
+#[test]
+fn an_alias_whose_names_fail_for_different_arguments_passes_the_checks() {
+    use std::fmt::Write as _;
+
+    let mut hdr = String::from(
+        "struct No {}; struct S { int a, b; using ty = S; }; struct A { int a; using ty = No; };\n\
+         struct B { int b; using ty = A; }; inline int use() { return 0; }\n",
+    );
+    let requirements = [
+        "^^T::ty::a;",
+        "^^T::a; ^^T::b;",
+        "^^T::b; ^^T::a;",
+        "T::ty::a;",
+        "T::a; T::b;",
+        "sizeof(T::a) + sizeof(T::b);",
+    ];
+    for (n, requirement) in requirements.iter().enumerate() {
+        write!(
+            hdr,
+            "namespace n{n} {{ template<class T> using X = int[requires {{ {requirement} }} ? 1 : 2];
+template<class T> struct D {{ X<T> x; }};
+inline X<S> s; inline X<No> n; inline X<A> a; inline X<B> b; inline D<S> ds; inline D<A> da; }}\n"
+        )
+        .unwrap();
+    }
+    for level in LEVELS {
+        dump_each_way("alias-failed-requirement", &REFLECT, level, true, &hdr);
     }
 }
