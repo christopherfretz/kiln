@@ -1170,7 +1170,9 @@ fn is_file_context_builder() {
 
 /// (WP-4734): references to non-dependent local variables and parameters in a
 /// dependent function carry `ExprDeps::LOCAL` instead of `INSTANTIATION`, while
-/// class-template static data members and NTTPs keep `INSTANTIATION`.
+/// class-template static data members and NTTPs keep `INSTANTIATION`. A static
+/// data member without an initializer in its class is value-dependent too
+/// ([temp.dep.constexpr]/2, WP-6030).
 #[test]
 fn template_local_deps_use_local_bit_not_instantiation() {
     let mut ast = new_ast();
@@ -1194,6 +1196,12 @@ fn template_local_deps_use_local_bit_not_instantiation() {
         let h = head(&ast, dep_cls, "sdm").flags(DeclFlags::DEPENDENT_CTX);
         ast.builder().var(h, builtin(INT), VarSpec::new(), None)
     };
+    let one = lit(&mut ast, 1);
+    ast.builder().set_var_init(sdm, one).unwrap();
+    let sdm_no_init = {
+        let h = head(&ast, dep_cls, "sdm_no_init").flags(DeclFlags::DEPENDENT_CTX);
+        ast.builder().var(h, builtin(INT), VarSpec::new(), None)
+    };
     let free_fn = {
         let h = head(&ast, tu, "h");
         ast.builder().function(h, DeclKind::Function, builtin(BOOL), FnSpec::new(), None)
@@ -1203,6 +1211,8 @@ fn template_local_deps_use_local_bit_not_instantiation() {
     let r_param = b.decl_ref(param, builtin(INT), L, None, NonOdrUse::None, ExprFlags::NONE);
     let r_local = b.decl_ref(local, builtin(INT), L, None, NonOdrUse::None, ExprFlags::NONE);
     let r_sdm = b.decl_ref(sdm, builtin(INT), L, None, NonOdrUse::None, ExprFlags::NONE);
+    let r_sdm_no_init =
+        b.decl_ref(sdm_no_init, builtin(INT), L, None, NonOdrUse::None, ExprFlags::NONE);
     let r_fn = b.decl_ref(free_fn, builtin(BOOL), L, None, NonOdrUse::None, ExprFlags::NONE);
     let call_local = b.call(
         r_fn,
@@ -1226,6 +1236,7 @@ fn template_local_deps_use_local_bit_not_instantiation() {
     assert_eq!(ast.exprs.get(r_sdm).deps(), ExprDeps::INSTANTIATION);
     assert!(ast.exprs.get(r_sdm).is_instantiation_dependent());
     assert!(ast.exprs.get(call_sdm).is_instantiation_dependent());
+    assert_eq!(ast.exprs.get(r_sdm_no_init).deps(), ExprDeps::VALUE_INST);
 }
 
 /// (WP-4734): direct AST unit tests for
