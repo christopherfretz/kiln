@@ -1072,7 +1072,12 @@ pub fn compile(
                 crate::cdb::CdbJob { input, output: Some(output) }
             })
             .collect();
-        crate::cdb::write(args, tc, &jobs, &drv);
+        // As clang, no job runs without it.
+        if !crate::cdb::write(args, tc, &jobs, &drv) {
+            temp.remove();
+            drv.flush();
+            return 1;
+        }
     }
     if args.print_commands {
         print_version(&mut io.stderr, tc, None);

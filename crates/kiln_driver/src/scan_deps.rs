@@ -277,18 +277,21 @@ impl Command {
     }
 }
 
-/// The input files of `c`, before anything is scanned; none for an entry
-/// whose directory cannot be entered (its scan reports that). Leaves the
-/// process in the entry's directory, as [`scan_command`].
+/// The input files of `c`, before anything is scanned; of an entry whose
+/// directory cannot be entered (its scan reports that) those with an
+/// absolute path. Leaves the process in the entry's directory, as
+/// [`scan_command`].
 fn input_files(
     c: &Command,
     scanner_compat: Option<ClangCompat>,
     cwd: Option<&std::path::Path>,
 ) -> InputFiles {
-    if c.directory.is_some() && std::env::set_current_dir(c.base(cwd)).is_err() {
-        return InputFiles::default();
+    let entered = c.directory.is_none() || std::env::set_current_dir(c.base(cwd)).is_ok();
+    let mut args = c.parse(scanner_compat);
+    if !entered {
+        args.inputs =
+            args.inputs.iter().filter(|i| args.fs_path(&i.path).is_absolute()).cloned().collect();
     }
-    let args = c.parse(scanner_compat);
     // The scan reports what is wrong with the command.
     let sm = SourceManager::new();
     let silent = SharedWriter::new(std::io::sink());

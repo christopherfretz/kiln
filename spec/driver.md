@@ -3737,7 +3737,7 @@ stands for (`--imacros=f` as `-imacros`, `f`), `-target X` as
 and written whatever the jobs' outcome; `-###` writes none (clang's). A
 file that cannot be written is the driver error `compilation database
 '<file>' could not be opened: <reason>` (`drv_compilation_database`),
-exit 1. The executable path is kiln's own, the one difference from a
+exit 1, and no job runs (clang's). The executable path is kiln's own, the one difference from a
 clang fragment.
 
 ## Time trace

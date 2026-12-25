@@ -826,6 +826,47 @@ fn an_input_at_the_name_a_job_writes_is_an_error() {
     }
 }
 
+/// A refused output of a compile keeps the link from running.
+#[test]
+fn no_link_runs_after_a_refused_output() {
+    if !tools() {
+        return;
+    }
+    for (link, options) in [
+        ("T", "-MJ T"),
+        ("T", "-MD -MF T"),
+        ("app-a.json", "-ftime-trace"),
+        ("app-b.json", "-ftime-trace"),
+        ("app-a.gcno", "--coverage"),
+        ("app-a.dwo", "-g -gsplit-dwarf"),
+        ("T", "-fconstexpr-report=T"),
+        ("T", "-fconstexpr-profile=T"),
+        ("T", "-fkiln-written-ref-keys -fkiln-discard-trials-log=T"),
+    ] {
+        let d = linked("out-no-link", &[(link, "b.cpp")]);
+        let before = tree(&d);
+        let line = format!("a.cpp b.cpp -o app {options}");
+        let o = output(in_dir(Command::new(kilnpp()), &d).args(words(&line)));
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert_eq!(o.status.code(), Some(1), "{line}: {err}");
+        assert!(err.contains("it is the input file b.cpp"), "{line}: {err}");
+        kept(&d, &before, &line);
+        assert!(!d.join("app").exists(), "{line}: linked");
+    }
+    // Without the file of `-MJ` no job runs, as with clang, whatever the
+    // reason.
+    for mj in ["T", "none/t.json"] {
+        for line in ["-c a.cpp", "a.cpp -o app", "-E a.cpp -o x.i", "-fsyntax-only -MD a.cpp"] {
+            let d = linked("out-no-job", &[("T", "a.cpp")]);
+            let before = tree(&d);
+            let line = format!("{line} -MJ {mj}");
+            let o = output(in_dir(Command::new(kilnpp()), &d).args(words(&line)));
+            assert_eq!(o.status.code(), Some(1), "{line}");
+            assert_eq!(tree(&d), before, "{line}");
+        }
+    }
+}
+
 /// Files that are no output of a command line, whose failure is never an
 /// error: the statistics log leaves an input alone. The scanner's outputs
 /// are held against the inputs of the commands it scans.
@@ -1069,6 +1110,28 @@ fn a_scan_keeps_the_inputs_of_every_command() {
         assert_eq!(o.status.code(), Some(1), "{line}: {err}");
         assert!(err.contains(&format!("it is the input file {input}")), "{line}: {err}");
         kept(&d, &before, line);
+    }
+    // So has one whose directory cannot be entered.
+    let line = "-format=p1689 -compilation-database db.json -o";
+    for (cmd, out) in [
+        (format!("-c {dir}/a.cpp"), "T"),
+        (format!("-c {dir}/a.cpp"), "a.cpp"),
+        (format!("-working-directory={dir} -c a.cpp"), "T"),
+    ] {
+        for no_dir in ["none", "b.cpp"] {
+            let db = format!(
+                r#"[{}, {{"directory": "{dir}/{no_dir}", "file": "a.cpp", "command": "kiln++ {cmd}"}}]"#,
+                entry("-c b.cpp")
+            );
+            std::fs::write(d.join("db.json"), db).unwrap();
+            let before = tree(&d);
+            let o = output(in_dir(Command::new(&scan), &d).args(words(line)).arg(out));
+            let err = String::from_utf8_lossy(&o.stderr);
+            assert_eq!(o.status.code(), Some(1), "{cmd}, -o {out}: {err}");
+            assert!(err.contains("cannot change to directory"), "{cmd}, -o {out}: {err}");
+            assert!(err.contains("it is the input file "), "{cmd}, -o {out}: {err}");
+            kept(&d, &before, &cmd);
+        }
     }
 }
 
