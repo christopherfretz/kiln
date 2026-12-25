@@ -9169,6 +9169,42 @@ mod tests {
         img
     }
 
+    /// The shadows of function 2 (`f`): 19 of `using na::f;` (18), found
+    /// through the namespace-scope shadow 11, and 21 of `using na::v;`
+    /// (20), found through 16. 23 is the shadow of enumerator `a` that
+    /// `using enum E;` (22) of the same function makes. 24 and 25 are
+    /// `using na::f;` and its shadow in function 7 (`g`).
+    fn local_sample() -> Image {
+        let mut img = using_sample();
+        assert_eq!(img.decls.len(), 18);
+        let at = img.pnames.len() as u32;
+        img.pnames.extend(["f", "v", "E", "a"].map(String::from));
+        let rec = |name: u32, ctx, payload| DeclRec {
+            flags: 0,
+            owner: 3,
+            access: 0,
+            name: at + name,
+            ctx,
+            lexical: NONE,
+            loc: 210,
+            prev: NONE,
+            payload,
+        };
+        let using = || Payload::Using { steps: vec![NnsRec::Ns(0)] };
+        let shadow = |target, using, named| Payload::Shadow { target, using, hidden: NONE, named };
+        img.decls.extend([
+            rec(0, 2, using()),
+            rec(0, 2, shadow(2, 18, 11)),
+            rec(1, 2, using()),
+            rec(1, 2, shadow(6, 20, 16)),
+            rec(2, 2, Payload::UsingEnum { e: 3 }),
+            rec(3, 2, shadow(4, 22, NONE)),
+            rec(0, 7, using()),
+            rec(0, 7, shadow(2, 24, NONE)),
+        ]);
+        img
+    }
+
     /// The links of a block-scope shadow (WP-6501): its using-declaration,
     /// the namespace-scope shadow its lookup found, no previous declaration
     /// and no hiding member. A damaged one is an error.
@@ -9179,42 +9215,6 @@ mod tests {
         fn set(i: &mut Image, using: u32, named: u32) {
             i.decls[21].payload = Payload::Shadow { target: 6, using, hidden: NONE, named };
         }
-        // The shadows of function 2 (`f`): 19 of `using na::f;` (18), found
-        // through the namespace-scope shadow 11, and 21 of `using na::v;`
-        // (20), found through 16. 23 is the shadow of enumerator `a` that
-        // `using enum E;` (22) of the same function makes. 24 and 25 are
-        // `using na::f;` and its shadow in function 7 (`g`).
-        let local_sample = || {
-            let mut img = using_sample();
-            assert_eq!(img.decls.len(), 18);
-            let at = img.pnames.len() as u32;
-            img.pnames.extend(["f", "v", "E", "a"].map(String::from));
-            let rec = |name: u32, ctx, payload| DeclRec {
-                flags: 0,
-                owner: 3,
-                access: 0,
-                name: at + name,
-                ctx,
-                lexical: NONE,
-                loc: 210,
-                prev: NONE,
-                payload,
-            };
-            let using = || Payload::Using { steps: vec![NnsRec::Ns(0)] };
-            let shadow =
-                |target, using, named| Payload::Shadow { target, using, hidden: NONE, named };
-            img.decls.extend([
-                rec(0, 2, using()),
-                rec(0, 2, shadow(2, 18, 11)),
-                rec(1, 2, using()),
-                rec(1, 2, shadow(6, 20, 16)),
-                rec(2, 2, Payload::UsingEnum { e: 3 }),
-                rec(3, 2, shadow(4, 22, NONE)),
-                rec(0, 7, using()),
-                rec(0, 7, shadow(2, 24, NONE)),
-            ]);
-            img
-        };
         let img = local_sample();
         assert_eq!(decode(&encode(&img)).as_ref(), Ok(&img));
         // No list: a shadow without its using-declaration.
