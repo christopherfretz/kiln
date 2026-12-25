@@ -1,6 +1,6 @@
 // [over.match.class.deduct]/1: a member declaration that is ill-formed for
-// the class its qualifier names gets the error for that class, not the one
-// for a deduction that kiln does not support yet (WP-6539).
+// the class its qualifier names gets the error for that class, also where the
+// class with the pattern's argument would do.
 //@ std: c++20
 //@ expect: compile-fail
 //@ diag: 20:65 error "no viable constructor or deduction guide for deduction of template arguments of 'P<Y *>::R'"

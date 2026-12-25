@@ -2204,9 +2204,10 @@ impl Sema<'_, '_> {
     /// the constrained member template `tmpl`, does name, where that is
     /// another one, and its spelling. Substitution gives the pattern's
     /// template with the new arguments, not the member of the class the
-    /// qualifier names (`P<Q *>::R` gives `P<Y>::R`; WP-6539, WP-6463); a
-    /// constrained one is refused rather than deduced in the wrong class
-    /// without a message. An error where the qualifier has no such template.
+    /// qualifier names (`P<Q *>::R` gives `P<Y>::R`), so [`Sema::deduce_ctad`]
+    /// deduces for this one. Not yet for a template without a constraint,
+    /// whose type can be the wrong class's (WP-6539). An error where the
+    /// qualifier has no such template.
     pub(crate) fn placeholder_of_other_class(
         &mut self,
         name: TemplateNameId,
@@ -2288,16 +2289,13 @@ impl Sema<'_, '_> {
             return None;
         }
         if let Some((named, shown)) = self.placeholder_of_other_class(name, tmpl, loc).ok()? {
-            // Deduced for the template the placeholder names only to tell an
-            // ill-formed declaration, which gets its own error.
-            let id = if self.undeduced_ctad(named).is_none() {
-                DiagId::sema_ctad_no_viable
-            } else if self.deduce_ctad_from(named, args, braced, how, init, loc).is_some() {
-                DiagId::sema_ctad_other_class_unsupported
-            } else {
-                return None;
-            };
-            let msg = self.diag(id, loc).arg(shown);
+            // The guides, constraints and arguments of the class that the
+            // qualifier names ([over.match.class.deduct]/1).
+            if self.undeduced_ctad(named).is_some() {
+                let named = QualType::new(named.ty(), named.quals_bits() | declared.quals_bits());
+                return self.deduce_ctad_from(named, args, braced, how, init, loc);
+            }
+            let msg = self.diag(DiagId::sema_ctad_no_viable, loc).arg(shown);
             self.emit(msg);
             return None;
         }
