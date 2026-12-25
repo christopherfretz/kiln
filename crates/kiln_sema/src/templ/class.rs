@@ -697,13 +697,10 @@ impl Sema<'_, '_> {
         // Below level 22 the key has the value of an argument that is only
         // instantiation-dependent (`sizeof(void_t<decltype(T::x)> *) != 0`),
         // so the value is what is substituted, as clang 19 does (spec §4.10,
-        // WP-5845). A use whose value fails or is not known yet keeps its
-        // arguments as written. The value in its canonical list can be the
-        // placeholder of a type trait over a pack, so the list names another
-        // specialization: such a use neither reads nor fills the alias cache,
+        // WP-5845). A use whose value fails keeps its arguments as written: it
+        // neither reads nor fills the alias cache, whose entry has the value,
         // and it has no written-reference key, also where another argument is
-        // dependent (`Ct<__is_same(void_t<decltype(T::x)>, void), U>...` is not
-        // `Ct<false, U>`).
+        // dependent.
         let as_written =
             self.clang_compat < 22 && self.holds_inst_dependent_value(conv.sugared, conv.canonical);
         if as_written
@@ -1250,153 +1247,23 @@ impl Sema<'_, '_> {
     }
 
     /// `sugared` with the value from `canonical` for every argument
-    /// [`Self::is_inst_dependent_value`] names. `None` when one of them
-    /// still holds an unexpanded pack and what it was converted to may be
-    /// a placeholder ([`Self::pack_value_is_evaluated`]).
-    fn inst_dependent_values(
-        &mut self,
-        sugared: ArgListId,
-        canonical: ArgListId,
-    ) -> Option<ArgListId> {
+    /// [`Self::is_inst_dependent_value`] names, one over an unexpanded pack
+    /// included: below level 22 no value is a placeholder there
+    /// ([`Self::build_type_trait`]).
+    fn inst_dependent_values(&mut self, sugared: ArgListId, canonical: ArgListId) -> ArgListId {
         let mut out = self.ast.types.args(sugared).to_vec();
         for (s, &c) in out.iter_mut().zip(self.ast.types.args(canonical)) {
             if self.is_inst_dependent_value(*s, c) {
-                let pack = self.ast.types.arg_flags(*s).contains(TypeFlags::UNEXPANDED_PACK);
-                if let ArgView::Expr { expr, .. } = s.view()
-                    && (pack && !self.pack_value_is_evaluated(expr)
-                        || self.named_args_hold_pack(expr))
-                {
-                    return None;
-                }
                 *s = c;
             }
         }
-        Some(self.ast.types.arg_list(&out))
-    }
-
-    /// Whether the value of `e`, which holds an unexpanded pack and is
-    /// not value-dependent, was evaluated: a type trait over a pack is not
-    /// and reads `false` until the expansion
-    /// (`__is_same(void_t<decltype(T::x)>, void)`). Only the forms listed
-    /// here count, with everything below them, the types they write
-    /// included (`sizeof(char[__is_same(..) + 1])`); any other keeps its
-    /// expression.
-    fn pack_value_is_evaluated(&self, e: kiln_ast::ExprId) -> bool {
-        let x = &self.ast.exprs;
-        let mut stack = vec![e];
-        while let Some(e) = stack.pop() {
-            let written = match x.get(e).kind() {
-                ExprKind::IntegerLiteral
-                | ExprKind::CXXBoolLiteralExpr
-                | ExprKind::CharacterLiteral
-                | ExprKind::ParenExpr
-                | ExprKind::InitListExpr
-                | ExprKind::UnaryOperator
-                | ExprKind::BinaryOperator
-                | ExprKind::ConditionalOperator
-                | ExprKind::ImplicitCastExpr
-                | ExprKind::CXXNoexceptExpr
-                | ExprKind::ExpressionTraitExpr => None,
-                ExprKind::CStyleCastExpr
-                | ExprKind::CXXFunctionalCastExpr
-                | ExprKind::CXXStaticCastExpr => {
-                    Some(x.cast_written_type(e).unwrap_or_else(|| x.get(e).ty()))
-                }
-                ExprKind::UnaryExprOrTypeTraitExpr => x.trait_type_arg(e),
-                ExprKind::CallExpr if self.calls_plain_function(e) => {
-                    stack.extend(self.ast.lists.iter::<kiln_ast::ExprId>(x.call_args(e)));
-                    continue;
-                }
-                _ => return false,
-            };
-            x.children_into(e, &self.ast.lists, &mut stack);
-            if written.is_some_and(|t| !self.pack_type_exprs_into(t, &mut stack)) {
-                return false;
-            }
-        }
-        true
-    }
-
-    /// Whether `e` names a function with written template arguments that hold
-    /// an unexpanded pack (`f<__is_same(void_t<decltype(T::x)>, void)>()`),
-    /// itself or in a type or argument written in it. The reference to the
-    /// function, and so `e`, does not show the pack (WP-6028): its value may
-    /// be the placeholder of [`Self::pack_value_is_evaluated`].
-    pub(crate) fn named_args_hold_pack(&self, e: kiln_ast::ExprId) -> bool {
-        let (x, types) = (&self.ast.exprs, &self.ast.types);
-        let mut stack = vec![e];
-        while let Some(e) = stack.pop() {
-            if let Some(extra) = x.decl_ref_extra(e) {
-                if let Some(args) = extra.template_args {
-                    if types.arg_list_flags(args).contains(TypeFlags::UNEXPANDED_PACK) {
-                        return true;
-                    }
-                    types.written_arg_exprs(args, &mut stack);
-                }
-                if let Some(nns) = extra.qualifier {
-                    types.written_nns_exprs(nns, &mut stack);
-                }
-            }
-            let written = match x.get(e).kind() {
-                ExprKind::UnaryExprOrTypeTraitExpr => x.trait_type_arg(e),
-                k if k.is_cast() => x.cast_written_type(e),
-                _ => None,
-            };
-            if let Some(t) = written {
-                types.written_exprs(t, &mut stack);
-            }
-            x.children_into(e, &self.ast.lists, &mut stack);
-        }
-        false
-    }
-
-    /// Adds to `out` the array bounds that the written type `t` holds over an
-    /// unexpanded pack, also in a template argument. `false` for a type of
-    /// any other form. A type that is itself dependent (`decltype(T::x)`)
-    /// adds none: an expression whose value needs it is value-dependent.
-    fn pack_type_exprs_into(&self, t: QualType, out: &mut Vec<kiln_ast::ExprId>) -> bool {
-        let types = &self.ast.types;
-        let mut stack = vec![TemplateArg::ty(t)];
-        while let Some(a) = stack.pop() {
-            let flags = types.arg_flags(a);
-            if !flags.contains(TypeFlags::UNEXPANDED_PACK) || flags.contains(TypeFlags::DEPENDENT) {
-                continue;
-            }
-            let ArgView::Type(t) = a.view() else {
-                return false;
-            };
-            match types.view(t.ty()) {
-                TypeView::Pointer(u) | TypeView::LValueRef(u) | TypeView::RValueRef(u) => {
-                    stack.push(TemplateArg::ty(u));
-                }
-                TypeView::ConstantArray(a) => {
-                    stack.push(TemplateArg::ty(a.elem));
-                    out.extend(a.size_expr);
-                }
-                TypeView::TemplateSpecialization { args, .. } => {
-                    stack.extend_from_slice(types.args(args));
-                }
-                TypeView::Elaborated { named, .. } => stack.push(TemplateArg::ty(named)),
-                _ => return false,
-            }
-        }
-        true
-    }
-
-    /// Whether `call` calls a function that is no template specialization,
-    /// by its name: nothing below the callee can then hold an expression
-    /// over a pack.
-    fn calls_plain_function(&self, call: kiln_ast::ExprId) -> bool {
-        self.call_callee_ref(call)
-            .map(|r| self.ast.exprs.decl(r))
-            .is_some_and(|f| self.ast.spec_info(self.ast.first(f)).is_none())
+        self.ast.types.arg_list(&out)
     }
 
     /// The aliased type of `tmpl` for `conv` with the values of its
     /// instantiation-dependent arguments, as a use that writes the values
-    /// has it. `None` when a value is not known yet or the substitution
-    /// fails: no diagnostic, because the use may be in a template that is
-    /// never instantiated.
+    /// has it. `None` when the substitution fails: no diagnostic, because the
+    /// use may be in a template that is never instantiated.
     fn alias_type_by_value(
         &mut self,
         name: TemplateNameId,
@@ -1405,7 +1272,7 @@ impl Sema<'_, '_> {
         loc: Loc,
         check_availability: bool,
     ) -> Option<QualType> {
-        let values = self.inst_dependent_values(conv.sugared, conv.canonical)?;
+        let values = self.inst_dependent_values(conv.sugared, conv.canonical);
         let args = self.flat_template_args(values);
         let form = |s: &mut Self| {
             s.alias_template_type_with_availability(name, tmpl, &args, &[], loc, false)

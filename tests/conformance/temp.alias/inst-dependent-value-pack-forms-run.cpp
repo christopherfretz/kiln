@@ -1,15 +1,14 @@
 // [temp.variadic]/8: which operand forms of an alias argument over an
 // unexpanded pack have a value before the expansion does not change what an
 // element gives. `differ`: the value differs per element, `true` for `A` and
-// `false` for `B`. `below`: a type trait, `true` for both, is part of a form
-// that is evaluated in the pattern; the trait is not, so the whole argument
-// keeps its expression at clang compat 19 (WP-5845).
+// `false` for `B`. `below`: a type trait, `true` for both, is part of the form.
+// It is evaluated in the pattern at clang compat 19 (WP-5845, WP-6382).
 //@ expect: run
 //@ std: c++20
 //@ stdout: 12 12 12 12 12 12 12 12 12 12
 //@ stdout: 12 12 12 12
 //@ stdout: 11 11 11 11 11 11 11 11 11 11
-//@ stdout: 11 11 11 11 11 11 11 11
+//@ stdout: 11 11 11 11 11 11 11
 //@ stdout: 11 11 11 11 11 11
 extern "C" int printf(const char *, ...);
 template <class...> using V = void;
@@ -72,7 +71,6 @@ FORM(static_, static_cast<bool>(TRAIT))
 FORM(functional, bool(TRAIT))
 FORM(braced, F<bool, X>{TRAIT})
 FORM(call, id(TRAIT))
-FORM(call_type, sizeof(by_type(dv<Ct<TRAIT, A, B>>())) == 1)
 FORM(call_member, SIZE && Member<TRAIT>::f())
 FORM(deduced, deduce(TRAIT))
 FOLD(bound, sizeof(char[TRAIT + 1]) == 2)
@@ -94,7 +92,7 @@ int main() {
   printf("%d %d %d %d\n", D(braced), D(call), D(call_type), D(bound));
   printf("%d %d %d %d %d %d ", W(plain), W(and_), W(or_), W(cond), W(cond2), W(unary));
   printf("%d %d %d %d\n", W(c_cast), W(static_), W(functional), W(size_type));
-  printf("%d %d %d %d ", W(braced), W(call), W(call_type), W(deduced));
+  printf("%d %d %d ", W(braced), W(call), W(deduced));
   printf("%d %d %d %d\n", W(call_member), W(bound), W(bound_arg), W(bound_cast));
   printf("%d %d %d ", W(call_static), W(type_array), W(type_pointer));
   printf("%d %d %d\n", W(type_lvalue_ref), W(type_rvalue_ref), W(type_template_id));

@@ -1,10 +1,7 @@
 // The Itanium C++ ABI mangles an alias as the type it names. At clang compat
 // 19 the value of an alias argument is substituted, also over an unexpanded
-// pack when every part of the expression is evaluated there: `sizeof`,
-// `alignof`, `noexcept`, casts, braced initializers, operators, literals,
-// expression traits and calls of a plain function. The parameters are then
-// plain `long`, as clang 19 has them. A type trait has no value before the
-// expansion and keeps its expression (WP-5845).
+// pack. The parameters are then plain `long`, as clang 19 has them (WP-5845,
+// WP-6382).
 //@ expect: ir
 //@ requires: clang<22
 //@ std: c++17

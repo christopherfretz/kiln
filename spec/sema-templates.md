@@ -4577,30 +4577,22 @@ and the §6.2 tests.
   ordinary use does. When it fails (`enable_if<false>` has no `type`), the
   arguments are substituted as written, with no diagnostic, and the use
   neither enters nor reads the cache and has no `alias:` key, also where
-  another argument is dependent. The value of an argument that still
-  holds an unexpanded pack is used only when every part of the expression
-  is of a form that is evaluated there (`Sema::pack_value_is_evaluated`):
-  `sizeof`, `alignof`, `noexcept`, a cast (C-style, functional, static or
-  implicit), a braced initializer, a unary, binary or conditional operator,
-  parentheses, an integer, `bool` or character literal, an expression trait
-  (`__is_rvalue_expr`), and a call, by its name, of a function that is
-  no template specialization; and in the types these
-  write, a pointer, a reference, an array with its bound, a template-id with
-  type arguments, and a qualified name of one of these. Any other form may have a placeholder for its value
-  (`__is_same(void_t<decltype(T::x)>, void)` in a pattern over the pack `T`
-  reads `false` until the expansion), so it is substituted as written
-  too. So is an argument that names a function with template arguments over
-  a pack (`noexcept(f<__is_same(void_t<decltype(T::x)>, void)>())`):
-  a reference to a specialization does not carry the flag of the pack.
-  `Sema::named_args_hold_pack` looks at the written arguments, and below
-  level 22 substitution keeps them on the reference it rebuilds. An error in the body of a class the value names is not a
-  failure of that frame and is reported at the definition, as by clang.
+  another argument is dependent. An instantiation-dependent argument over
+  an unexpanded pack is its value too (WP-6382): a type trait that only
+  holds the pack (`__is_same(void_t<decltype(T::x)>, void)` in a pattern
+  over the pack `T`) is evaluated in the pattern below level 22 (§9.1), so
+  no value is the placeholder `false`. Two arguments that differ only in
+  what a symbol does not show, the text of a string literal, name two
+  functions when their values differ. An error in the body of a class
+  the value names is not a failure of that frame and is reported at the
+  definition, as by clang.
   Nor does a use enter the cache at 19 whose argument is dependent only as
   written, `Q_t<enable_if_t<sizeof(void_t<decltype(T::x)> *) != 0, long>>`:
   it would be the entry of the ordinary `Q_t<long>` but has no `alias:` key.
   `check_alias_cache_key` asserts at each store that no argument was
-  substituted as an expression whose value the key has. A result whose substitution checked access,
-  checked availability/deprecation (`availability_checked`, including
+  substituted as an expression whose value the key has. A result whose
+  substitution checked access, checked availability/deprecation
+  (`availability_checked`, including
   clang 22 `typename T::X` deprecation diagnostics on member typedefs,
   WP-4835), created a lambda, had an error trapped by a SFINAE context,
   or produced any error or SFINAE-failure-class diagnostic regardless of
@@ -9610,6 +9602,12 @@ used in type trait expression". Each "complete" check calls
   `declval<F>()` to `T`.
 
 ### 9.1 Type predicates (`TypeTraitExpr`, `bool` prvalue, unevaluated operands)
+
+A trait with a dependent operand has no value before the instantiation. At
+clang compat 22 neither has one whose operand only holds an unexpanded pack
+(`__is_same(void_t<decltype(T::x)>, void)`), which reads `false` until the
+expansion; below 22 it is evaluated in the pattern, as by clang 19 and 22,
+because an alias argument is its value there (§4.10; WP-6382).
 
 The clang `ALIAS` keywords `__is_same_as` and `__is_literal_type` build
 a `TypeTraitExpr` of the aliased trait (`__is_same`, `__is_literal`),

@@ -1,13 +1,13 @@
-// Itanium ABI 5.1.5, row 1 of 4 of WP-6037: the value of an alias argument
-// over a pack that names a variable template specialization is not taken at
-// clang compat 19, because its template arguments could hold a type trait,
-// which is not evaluated before the expansion. The symbol of `g` then has
-// the expression:
-//   kiln, at 19 and 22:         ...DpN1CIL_Z4sameIvvEET_cE4typeEEE
-//   clang 19, kiln before
-//   WP-5845 at 19:              ...DpN1CILb1ET_cE4typeEEE
-// The parameter types and the call are right.
+// Itanium ABI 5.1.5, row 1 of 4 of WP-6037: an alias argument over a pack
+// that names a variable template specialization, at clang compat 22. The symbol
+// of `g` has the expression:
+//   kiln at 22:             ...DpN1CIL_Z4sameIvvEET_cE4typeEEE
+//   clang 19 and 22,
+//   kiln at 19:             ...DpN1CILb1ET_cE4typeEEE
+// The parameter types and the call are right. For level 19 see
+// inst-dependent-value-pack-symbols-ir-clang19.cpp (WP-6382).
 //@ expect: run
+//@ requires: clang>=22
 //@ std: c++17
 //@ oracle: none
 //@ xfail(clang): it mangles the value of the argument (WP-6037)

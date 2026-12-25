@@ -1,206 +1,310 @@
-21:59-21:60  type  'Y' -> Y@21:32 in=C::type@21:52
-22:44-22:45  type  'X' -> X@22:17 in=C@22:36
-22:47-22:48  type  'Y' -> Y@22:26 in=C@22:36
-22:36-22:37  spec-target  'C' -> C@21:42 in=C@22:36
-22:65-22:66  type  'X' -> X@22:17 in=C::type@22:58
-23:59-23:60  expr  'B' -> B@23:16 in=Ct@23:43
-23:62-23:63  type  'X' -> X@23:25 in=Ct@23:43
-23:65-23:66  type  'Y' -> Y@23:34 in=Ct@23:43
-23:57-23:58  nns  'C' -> C@21:42 in=Ct@23:43 routes=ord(::->C@21:42)
-23:69-23:73  type  'type' -> (dependent) q=23:57 in=Ct@23:43 dep-lookup=type-member
-23:69-23:73  type  'type' -> C<true, long long, char[2]>::type@22:58 spec=Ct@23:43
-23:69-23:73  type  'type' -> C<true, long long, char[3]>::type@22:58 spec=Ct@23:43
-23:69-23:73  type  'type' -> C<true, long long, char[4]>::type@22:58 spec=Ct@23:43
-23:69-23:73  type  'type' -> C<true, long long, char[5]>::type@22:58 spec=Ct@23:43
-23:69-23:73  type  'type' -> C<true, long, char>::type@22:58 spec=Ct@23:43
-23:69-23:73  type  'type' -> C<true, long long, char[2]>::type@22:58 key=alias:Ct@23:43<true, long long, char[2]>
-23:69-23:73  type  'type' -> C<true, long long, char[3]>::type@22:58 key=alias:Ct@23:43<true, long long, char[3]>
-23:69-23:73  type  'type' -> C<true, long long, char[4]>::type@22:58 key=alias:Ct@23:43<true, long long, char[4]>
-23:69-23:73  type  'type' -> C<true, long long, char[5]>::type@22:58 key=alias:Ct@23:43<true, long long, char[5]>
-23:69-23:73  type  'type' -> C<true, long, char>::type@22:58 key=alias:Ct@23:43<true, long, char>
-25:57-25:58  nns  'T' -> T@25:20 in=v@25:87
-25:60-25:61  expr  'x' -> (dependent) q=25:57 in=v@25:87 dep-lookup=type-member
-25:60-25:61  expr  'x' -> A::x@20:16 spec=param<A>@25:27
-25:46-25:47  template  'V' -> V@19:27 in=v@25:87 routes=ord(::->V@19:27)
-25:33-25:35  template  'Ct' -> Ct@23:43 in=v@25:87 routes=ord(::->Ct@23:43)
-25:107-25:108  expr  'v' -> v@25:87 in=param@25:27
-27:58-27:59  nns  'T' -> T@26:20 in=O::nested@27:86
-27:61-27:62  expr  'x' -> (dependent) q=27:58 in=O::nested@27:86 dep-lookup=type-member
-27:61-27:62  expr  'x' -> A::x@20:16 spec=O<A, A>::nested<long, long>@27:86
-27:61-27:62  expr  'x' -> A::x@20:16 spec=O<A, A>@26:30
-27:47-27:48  template  'V' -> V@19:27 in=O::nested@27:86 routes=ord(::->V@19:27)
-27:73-27:74  type  'U' -> U@27:22 in=O::nested@27:86
-27:34-27:36  template  'Ct' -> Ct@23:43 in=O::nested@27:86 routes=ord(::->Ct@23:43)
-27:32-27:33  template  'L' -> L@24:28 in=O::nested@27:86 routes=ord(::->L@24:28)
-29:75-29:76  nns  'T' -> T@29:20 in=fold@29:27
-29:78-29:79  expr  'x' -> (dependent) q=29:75 in=fold@29:27 dep-lookup=type-member
-29:78-29:79  expr  'x' -> A::x@20:16 spec=fold<A, A>@29:27
-29:64-29:65  template  'V' -> V@19:27 in=fold@29:27 routes=ord(::->V@19:27)
-29:51-29:53  template  'Ct' -> Ct@23:43 in=fold@29:27 routes=ord(::->Ct@23:43)
-30:40-30:41  type  'U' -> U@30:17 in=F@30:36
-33:43-33:44  type  'W' -> W@33:17 in=w@33:45
-33:57-33:58  expr  'w' -> w@33:45 in=deduced@33:35
-35:15-35:22  expr  'by_type' -> by_type@31:6 in=(anonymous)@35:86 adl-ns= routes=ord(::->by_type@31:6)
-35:44-35:45  nns  'T' -> T@34:20 in=(anonymous)@35:86
-35:47-35:48  expr  'x' -> (dependent) q=35:44 in=(anonymous)@35:86 dep-lookup=type-member
-35:33-35:34  template  'V' -> V@19:27 in=(anonymous)@35:86 routes=ord(::->V@19:27)
-35:5-35:7  template  'Ct' -> Ct@23:43 in=(anonymous)@35:86 routes=ord(::->Ct@23:43)
-36:25-36:26  nns  'T' -> T@34:20 in=(anonymous)@36:97
-36:28-36:29  expr  'x' -> (dependent) q=36:25 in=(anonymous)@36:97 dep-lookup=type-member
-36:8-36:9  template  'F' -> F@30:36 in=(anonymous)@36:97 routes=ord(::->F@30:36)
-36:53-36:54  nns  'T' -> T@34:20 in=(anonymous)@36:97
-36:56-36:57  expr  'x' -> (dependent) q=36:53 in=(anonymous)@36:97 dep-lookup=type-member
-36:42-36:43  template  'V' -> V@19:27 in=(anonymous)@36:97 routes=ord(::->V@19:27)
-36:5-36:7  template  'Ct' -> Ct@23:43 in=(anonymous)@36:97 routes=ord(::->Ct@23:43)
-37:42-37:43  nns  'T' -> T@34:20 in=(anonymous)@37:106
-37:45-37:46  expr  'x' -> (dependent) q=37:42 in=(anonymous)@37:106 dep-lookup=type-member
-37:26-37:27  template  'F' -> F@30:36 in=(anonymous)@37:106 routes=ord(::->F@30:36)
-37:70-37:71  nns  'T' -> T@34:20 in=(anonymous)@37:106
-37:73-37:74  expr  'x' -> (dependent) q=37:70 in=(anonymous)@37:106 dep-lookup=type-member
-37:59-37:60  template  'V' -> V@19:27 in=(anonymous)@37:106 routes=ord(::->V@19:27)
-37:5-37:7  template  'Ct' -> Ct@23:43 in=(anonymous)@37:106 routes=ord(::->Ct@23:43)
-38:41-38:42  nns  'T' -> T@34:20 in=(anonymous)@38:87
-38:44-38:45  expr  'x' -> (dependent) q=38:41 in=(anonymous)@38:87 dep-lookup=type-member
-38:30-38:31  template  'V' -> V@19:27 in=(anonymous)@38:87 routes=ord(::->V@19:27)
-38:5-38:7  template  'Ct' -> Ct@23:43 in=(anonymous)@38:87 routes=ord(::->Ct@23:43)
-39:8-39:15  expr  'deduced' -> deduced<bool>@33:35 found=deduced@33:35 in=(anonymous)@39:71 adl-ns= routes=ord(::->deduced@33:35)
-39:34-39:35  nns  'T' -> T@34:20 in=(anonymous)@39:71
-39:37-39:38  expr  'x' -> (dependent) q=39:34 in=(anonymous)@39:71 dep-lookup=type-member
-39:23-39:24  template  'V' -> V@19:27 in=(anonymous)@39:71 routes=ord(::->V@19:27)
-39:5-39:7  template  'Ct' -> Ct@23:43 in=(anonymous)@39:71 routes=ord(::->Ct@23:43)
-41:15-41:22  expr  'by_type' -> by_type@31:6 in=(anonymous)@41:81 adl-ns= routes=ord(::->by_type@31:6)
-41:40-41:41  nns  'T' -> T@40:20 in=(anonymous)@41:81
-41:43-41:44  expr  'x' -> (dependent) q=41:40 in=(anonymous)@41:81 dep-lookup=type-member
-41:24-41:25  template  'F' -> F@30:36 in=(anonymous)@41:81 routes=ord(::->F@30:36)
-41:5-41:7  template  'Ct' -> Ct@23:43 in=(anonymous)@41:81 routes=ord(::->Ct@23:43)
-42:25-42:26  nns  'T' -> T@40:20 in=(anonymous)@42:63
-42:28-42:29  expr  'x' -> (dependent) q=42:25 in=(anonymous)@42:63 dep-lookup=type-member
-42:8-42:9  template  'F' -> F@30:36 in=(anonymous)@42:63 routes=ord(::->F@30:36)
-42:5-42:7  template  'Ct' -> Ct@23:43 in=(anonymous)@42:63 routes=ord(::->Ct@23:43)
-43:42-43:43  nns  'T' -> T@40:20 in=(anonymous)@43:77
-43:45-43:46  expr  'x' -> (dependent) q=43:42 in=(anonymous)@43:77 dep-lookup=type-member
-43:26-43:27  template  'F' -> F@30:36 in=(anonymous)@43:77 routes=ord(::->F@30:36)
-43:5-43:7  template  'Ct' -> Ct@23:43 in=(anonymous)@43:77 routes=ord(::->Ct@23:43)
-44:38-44:39  nns  'T' -> T@40:20 in=(anonymous)@44:80
-44:41-44:42  expr  'x' -> (dependent) q=44:38 in=(anonymous)@44:80 dep-lookup=type-member
-44:27-44:28  template  'V' -> V@19:27 in=(anonymous)@44:80 routes=ord(::->V@19:27)
-44:5-44:7  template  'Ct' -> Ct@23:43 in=(anonymous)@44:80 routes=ord(::->Ct@23:43)
-45:37-45:38  expr  'B' -> B@45:16 in=nx@45:23
-48:70-48:71  nns  'T' -> T@47:20 in=N::named@48:105
-48:73-48:74  expr  'x' -> (dependent) q=48:70 in=N::named@48:105 dep-lookup=type-member
-48:59-48:60  template  'V' -> V@19:27 in=N::named@48:105 routes=ord(::->V@19:27)
-48:46-48:48  expr  'nx' -> nx<__is_same(V<decltype(T::x)>, void)>@45:23 found=nx@45:23 in=N::named@48:105 adl-ns= routes=ord(::->nx@45:23)
-48:89-48:90  type  'U' -> U@48:22 in=N::named@48:105
-48:34-48:36  template  'Ct' -> Ct@23:43 in=N::named@48:105 routes=ord(::->Ct@23:43)
-48:32-48:33  template  'L' -> L@24:28 in=N::named@48:105 routes=ord(::->L@24:28)
-49:82-49:83  nns  'T' -> T@47:20 in=N::inner@49:121
-49:85-49:86  expr  'x' -> (dependent) q=49:82 in=N::inner@49:121 dep-lookup=type-member
-49:71-49:72  template  'V' -> V@19:27 in=N::inner@49:121 routes=ord(::->V@19:27)
-49:58-49:60  expr  'nx' -> nx<__is_same(V<decltype(T::x)>, void)>@45:23 found=nx@45:23 in=N::inner@49:121 adl-ns= routes=ord(::->nx@45:23)
-49:46-49:48  expr  'nx' -> nx<noexcept(nx<__is_same(V<decltype(T::x)>, void)>())>@45:23 found=nx@45:23 in=N::inner@49:121 adl-ns= routes=ord(::->nx@45:23)
-49:105-49:106  type  'U' -> U@49:22 in=N::inner@49:121
-49:34-49:36  template  'Ct' -> Ct@23:43 in=N::inner@49:121 routes=ord(::->Ct@23:43)
-49:32-49:33  template  'L' -> L@24:28 in=N::inner@49:121 routes=ord(::->L@24:28)
-50:86-50:87  nns  'T' -> T@47:20 in=N::qualifier@50:133
-50:89-50:90  expr  'x' -> (dependent) q=50:86 in=N::qualifier@50:133 dep-lookup=type-member
-50:75-50:76  template  'V' -> V@19:27 in=N::qualifier@50:133 routes=ord(::->V@19:27)
-50:62-50:64  expr  'nx' -> nx<__is_same(V<decltype(T::x)>, void)>@45:23 found=nx@45:23 in=N::qualifier@50:133 adl-ns= routes=ord(::->nx@45:23)
-50:46-50:47  nns  'W' -> W@46:27 in=N::qualifier@50:133 routes=ord(::->W@46:27)
-50:111-50:112  expr  's' -> W<char[1]>::s@46:43 q=50:46 in=N::qualifier@50:133
-50:117-50:118  type  'U' -> U@50:22 in=N::qualifier@50:133
-50:34-50:36  template  'Ct' -> Ct@23:43 in=N::qualifier@50:133 routes=ord(::->Ct@23:43)
-50:32-50:33  template  'L' -> L@24:28 in=N::qualifier@50:133 routes=ord(::->L@24:28)
-51:82-51:83  nns  'T' -> T@47:20 in=N::type@51:129
-51:85-51:86  expr  'x' -> (dependent) q=51:82 in=N::type@51:129 dep-lookup=type-member
-51:71-51:72  template  'V' -> V@19:27 in=N::type@51:129 routes=ord(::->V@19:27)
-51:58-51:60  expr  'nx' -> nx<__is_same(V<decltype(T::x)>, void)>@45:23 found=nx@45:23 in=N::type@51:129 adl-ns= routes=ord(::->nx@45:23)
-51:112-51:113  type  'U' -> U@51:22 in=N::type@51:129
-51:34-51:36  template  'Ct' -> Ct@23:43 in=N::type@51:129 routes=ord(::->Ct@23:43)
-51:32-51:33  template  'L' -> L@24:28 in=N::type@51:129 routes=ord(::->L@24:28)
-53:15-53:16  type  'A' -> A@20:8 in=a@53:5 routes=ord(::->A@20:8)
-53:9-53:14  expr  'param' -> param<A>@25:27 found=param@25:27 in=a@53:5 adl-ns= routes=ord(::->param@25:27)
-54:1-54:2  template  'L' -> L@24:28 in=b@54:15 routes=ord(::->L@24:28)
-54:21-54:22  type  'A' -> A@20:8 in=b@54:15 routes=ord(::->A@20:8)
-54:24-54:25  type  'A' -> A@20:8 in=b@54:15 routes=ord(::->A@20:8)
-54:19-54:20  nns  'O' -> O@26:30 in=b@54:15 routes=ord(::->O@26:30)
-54:28-54:34  expr  'nested' -> O<A, A>::nested<long, long>@27:86 found=O<A, A>::nested@27:86 q=54:19 in=b@54:15
-55:14-55:15  type  'A' -> A@20:8 in=c@55:5 routes=ord(::->A@20:8)
-55:17-55:18  type  'A' -> A@20:8 in=c@55:5 routes=ord(::->A@20:8)
-55:9-55:13  expr  'fold' -> fold<A, A>@29:27 found=fold@29:27 in=c@55:5 adl-ns= routes=ord(::->fold@29:27)
-56:22-56:23  type  'A' -> A@20:8 in=D@56:7 routes=ord(::->A@20:8)
-56:25-56:26  type  'A' -> A@20:8 in=D@56:7 routes=ord(::->A@20:8)
-56:20-56:21  nns  'N' -> N@47:30 in=D@56:7 routes=ord(::->N@47:30)
-56:29-56:34  expr  'named' -> N<A, A>::named<long, long>@48:105 found=N<A, A>::named@48:105 q=56:20 in=D@56:7
-57:22-57:23  type  'A' -> A@20:8 in=E@57:7 routes=ord(::->A@20:8)
-57:25-57:26  type  'A' -> A@20:8 in=E@57:7 routes=ord(::->A@20:8)
-57:20-57:21  nns  'N' -> N@47:30 in=E@57:7 routes=ord(::->N@47:30)
-57:29-57:34  expr  'inner' -> N<A, A>::inner<long, long>@49:121 found=N<A, A>::inner@49:121 q=57:20 in=E@57:7
-58:23-58:24  type  'A' -> A@20:8 in=F9@58:7 routes=ord(::->A@20:8)
-58:26-58:27  type  'A' -> A@20:8 in=F9@58:7 routes=ord(::->A@20:8)
-58:21-58:22  nns  'N' -> N@47:30 in=F9@58:7 routes=ord(::->N@47:30)
-58:30-58:39  expr  'qualifier' -> N<A, A>::qualifier<long, long>@50:133 found=N<A, A>::qualifier@50:133 q=58:21 in=F9@58:7
-59:22-59:23  type  'A' -> A@20:8 in=G@59:7 routes=ord(::->A@20:8)
-59:25-59:26  type  'A' -> A@20:8 in=G@59:7 routes=ord(::->A@20:8)
-59:20-59:21  nns  'N' -> N@47:30 in=G@59:7 routes=ord(::->N@47:30)
-59:29-59:33  expr  'type' -> N<A, A>::type<long, long>@51:129 found=N<A, A>::type@51:129 q=59:20 in=G@59:7
-keys  key=alias:Ct@23:43<true, long long, char[2]> rows=1 unaccounted=0 cert=1
-keys  key=alias:Ct@23:43<true, long long, char[2]> place=written:template@41:5
-keys  key=alias:Ct@23:43<true, long long, char[2]> made=spec:23:69-23:73 type 'type' -> C<true, long long, char[2]>::type@22:58 spec=Ct@23:43
-keys  key=alias:Ct@23:43<true, long long, char[2]> root[0]=typename C<true, long long, char[2]>::type
-keys  key=alias:Ct@23:43<true, long long, char[3]> rows=1 unaccounted=0 cert=1
-keys  key=alias:Ct@23:43<true, long long, char[3]> place=written:template@42:5
-keys  key=alias:Ct@23:43<true, long long, char[3]> made=spec:23:69-23:73 type 'type' -> C<true, long long, char[3]>::type@22:58 spec=Ct@23:43
-keys  key=alias:Ct@23:43<true, long long, char[3]> root[0]=typename C<true, long long, char[3]>::type
-keys  key=alias:Ct@23:43<true, long long, char[4]> rows=1 unaccounted=0 cert=1
-keys  key=alias:Ct@23:43<true, long long, char[4]> place=written:template@43:5
-keys  key=alias:Ct@23:43<true, long long, char[4]> made=spec:23:69-23:73 type 'type' -> C<true, long long, char[4]>::type@22:58 spec=Ct@23:43
-keys  key=alias:Ct@23:43<true, long long, char[4]> root[0]=typename C<true, long long, char[4]>::type
-keys  key=alias:Ct@23:43<true, long long, char[5]> rows=1 unaccounted=0 cert=1
-keys  key=alias:Ct@23:43<true, long long, char[5]> place=written:template@44:5
-keys  key=alias:Ct@23:43<true, long long, char[5]> made=spec:23:69-23:73 type 'type' -> C<true, long long, char[5]>::type@22:58 spec=Ct@23:43
-keys  key=alias:Ct@23:43<true, long long, char[5]> root[0]=typename C<true, long long, char[5]>::type
-keys  key=alias:Ct@23:43<true, long, char> rows=1 unaccounted=0 cert=1
-keys  key=alias:Ct@23:43<true, long, char> place=written:expr@53:9
-keys  key=alias:Ct@23:43<true, long, char> place=written:expr@54:28
-keys  key=alias:Ct@23:43<true, long, char> made=spec:23:69-23:73 type 'type' -> C<true, long, char>::type@22:58 spec=Ct@23:43
-keys  key=alias:Ct@23:43<true, long, char> place=unplaced reason=unswept:spec-replay
-keys  key=alias:Ct@23:43<true, long, char> root[0]=typename C<true, long, char>::type
-keys  key=partial:C@22:36<true, long long, char[2]> rows=0 unaccounted=0 cert=1
-keys  key=partial:C@22:36<true, long long, char[2]> place=subst:alias:Ct@23:43<true, long long, char[2]>
-keys  key=partial:C@22:36<true, long long, char[2]> root[0]=true
-keys  key=partial:C@22:36<true, long long, char[2]> root[1]=long long
-keys  key=partial:C@22:36<true, long long, char[2]> root[2]=char[2]
-keys  key=partial:C@22:36<true, long long, char[3]> rows=0 unaccounted=0 cert=1
-keys  key=partial:C@22:36<true, long long, char[3]> place=subst:alias:Ct@23:43<true, long long, char[3]>
-keys  key=partial:C@22:36<true, long long, char[3]> root[0]=true
-keys  key=partial:C@22:36<true, long long, char[3]> root[1]=long long
-keys  key=partial:C@22:36<true, long long, char[3]> root[2]=char[3]
-keys  key=partial:C@22:36<true, long long, char[4]> rows=0 unaccounted=0 cert=1
-keys  key=partial:C@22:36<true, long long, char[4]> place=subst:alias:Ct@23:43<true, long long, char[4]>
-keys  key=partial:C@22:36<true, long long, char[4]> root[0]=true
-keys  key=partial:C@22:36<true, long long, char[4]> root[1]=long long
-keys  key=partial:C@22:36<true, long long, char[4]> root[2]=char[4]
-keys  key=partial:C@22:36<true, long long, char[5]> rows=0 unaccounted=0 cert=1
-keys  key=partial:C@22:36<true, long long, char[5]> place=subst:alias:Ct@23:43<true, long long, char[5]>
-keys  key=partial:C@22:36<true, long long, char[5]> root[0]=true
-keys  key=partial:C@22:36<true, long long, char[5]> root[1]=long long
-keys  key=partial:C@22:36<true, long long, char[5]> root[2]=char[5]
-keys  key=partial:C@22:36<true, long, char> rows=0 unaccounted=0 cert=1
-keys  key=partial:C@22:36<true, long, char> place=subst:alias:Ct@23:43<true, long, char>
-keys  key=partial:C@22:36<true, long, char> root[0]=true
-keys  key=partial:C@22:36<true, long, char> root[1]=long
-keys  key=partial:C@22:36<true, long, char> root[2]=char
-token-less  25:99  builtin-conversion -> (builtin) in=param@25:27 spec=param<A>@25:27 how=builtin
-token-less  29:43  builtin-conversion -> (builtin) in=fold@29:27 spec=fold<A, A>@29:27 how=builtin
-token-less  35:23  builtin-conversion -> (builtin) in=(anonymous)@35:86 how=builtin
-token-less  35:63  builtin-conversion -> (builtin) in=(anonymous)@35:86 how=builtin
-token-less  37:49  builtin-conversion -> (builtin) in=(anonymous)@37:106 how=builtin
-token-less  38:20  builtin-conversion -> (builtin) in=(anonymous)@38:87 how=builtin
-token-less  38:64  builtin-conversion -> (builtin) in=(anonymous)@38:87 how=builtin
-token-less  39:47  builtin-conversion -> (builtin) in=(anonymous)@39:71 how=builtin
-token-less  41:54  builtin-conversion -> (builtin) in=(anonymous)@41:81 how=builtin
-token-less  44:53  builtin-conversion -> (builtin) in=(anonymous)@44:80 how=builtin
-token-less  50:53  builtin-conversion -> (builtin) in=N::qualifier@50:133 how=builtin
-token-less  51:49  builtin-conversion -> (builtin) in=N::type@51:129 how=builtin
-token-less  51:109  builtin-conversion -> (builtin) in=N::type@51:129 how=builtin
-token-less  53:18  builtin-conversion -> (builtin) in=a@53:5 how=builtin
+19:59-19:60  type  'Y' -> Y@19:32 in=C::type@19:52
+20:44-20:45  type  'X' -> X@20:17 in=C@20:36
+20:47-20:48  type  'Y' -> Y@20:26 in=C@20:36
+20:36-20:37  spec-target  'C' -> C@19:42 in=C@20:36
+20:65-20:66  type  'X' -> X@20:17 in=C::type@20:58
+21:59-21:60  expr  'B' -> B@21:16 in=Ct@21:43
+21:62-21:63  type  'X' -> X@21:25 in=Ct@21:43
+21:65-21:66  type  'Y' -> Y@21:34 in=Ct@21:43
+21:57-21:58  nns  'C' -> C@19:42 in=Ct@21:43 routes=ord(::->C@19:42)
+21:69-21:73  type  'type' -> (dependent) q=21:57 in=Ct@21:43 dep-lookup=type-member
+21:69-21:73  type  'type' -> C<false, short, char[5]>::type@19:52 spec=Ct@21:43
+21:69-21:73  type  'type' -> C<true, long long, char[2]>::type@20:58 spec=Ct@21:43
+21:69-21:73  type  'type' -> C<true, long long, char[3]>::type@20:58 spec=Ct@21:43
+21:69-21:73  type  'type' -> C<true, long long, char[4]>::type@20:58 spec=Ct@21:43
+21:69-21:73  type  'type' -> C<true, long long, char[5]>::type@20:58 spec=Ct@21:43
+21:69-21:73  type  'type' -> C<true, long, char>::type@20:58 spec=Ct@21:43
+21:69-21:73  type  'type' -> C<true, long, char[10]>::type@20:58 spec=Ct@21:43
+21:69-21:73  type  'type' -> C<true, long, char[7]>::type@20:58 spec=Ct@21:43
+21:69-21:73  type  'type' -> C<true, long, char[8]>::type@20:58 spec=Ct@21:43
+21:69-21:73  type  'type' -> C<true, long, char[9]>::type@20:58 spec=Ct@21:43
+21:69-21:73  type  'type' -> C<true, short, char[2]>::type@20:58 spec=Ct@21:43
+21:69-21:73  type  'type' -> C<true, short, char[3]>::type@20:58 spec=Ct@21:43
+21:69-21:73  type  'type' -> C<true, short, char[4]>::type@20:58 spec=Ct@21:43
+21:69-21:73  type  'type' -> C<true, short, char[6]>::type@20:58 spec=Ct@21:43
+21:69-21:73  type  'type' -> C<false, short, char[5]>::type@19:52 key=alias:Ct@21:43<false, short, char[5]>
+21:69-21:73  type  'type' -> C<true, long long, char[2]>::type@20:58 key=alias:Ct@21:43<true, long long, char[2]>
+21:69-21:73  type  'type' -> C<true, long long, char[3]>::type@20:58 key=alias:Ct@21:43<true, long long, char[3]>
+21:69-21:73  type  'type' -> C<true, long long, char[4]>::type@20:58 key=alias:Ct@21:43<true, long long, char[4]>
+21:69-21:73  type  'type' -> C<true, long long, char[5]>::type@20:58 key=alias:Ct@21:43<true, long long, char[5]>
+21:69-21:73  type  'type' -> C<true, long, char>::type@20:58 key=alias:Ct@21:43<true, long, char>
+21:69-21:73  type  'type' -> C<true, long, char[10]>::type@20:58 key=alias:Ct@21:43<true, long, char[10]>
+21:69-21:73  type  'type' -> C<true, long, char[7]>::type@20:58 key=alias:Ct@21:43<true, long, char[7]>
+21:69-21:73  type  'type' -> C<true, long, char[8]>::type@20:58 key=alias:Ct@21:43<true, long, char[8]>
+21:69-21:73  type  'type' -> C<true, long, char[9]>::type@20:58 key=alias:Ct@21:43<true, long, char[9]>
+21:69-21:73  type  'type' -> C<true, short, char[2]>::type@20:58 key=alias:Ct@21:43<true, short, char[2]>
+21:69-21:73  type  'type' -> C<true, short, char[3]>::type@20:58 key=alias:Ct@21:43<true, short, char[3]>
+21:69-21:73  type  'type' -> C<true, short, char[4]>::type@20:58 key=alias:Ct@21:43<true, short, char[4]>
+21:69-21:73  type  'type' -> C<true, short, char[6]>::type@20:58 key=alias:Ct@21:43<true, short, char[6]>
+23:57-23:58  nns  'T' -> T@23:20 in=v@23:87
+23:60-23:61  expr  'x' -> (dependent) q=23:57 in=v@23:87 dep-lookup=type-member
+23:60-23:61  expr  'x' -> A::x@18:16 spec=param<A>@23:27
+23:46-23:47  template  'V' -> V@17:27 in=v@23:87 routes=ord(::->V@17:27)
+23:33-23:35  template  'Ct' -> Ct@21:43 in=v@23:87 routes=ord(::->Ct@21:43)
+23:107-23:108  expr  'v' -> v@23:87 in=param@23:27
+25:58-25:59  nns  'T' -> T@24:20 in=O::nested@25:86
+25:61-25:62  expr  'x' -> (dependent) q=25:58 in=O::nested@25:86 dep-lookup=type-member
+25:61-25:62  expr  'x' -> A::x@18:16 spec=O<A, A>::nested<long, long>@25:86
+25:61-25:62  expr  'x' -> A::x@18:16 spec=O<A, A>@24:30
+25:47-25:48  template  'V' -> V@17:27 in=O::nested@25:86 routes=ord(::->V@17:27)
+25:73-25:74  type  'U' -> U@25:22 in=O::nested@25:86
+25:34-25:36  template  'Ct' -> Ct@21:43 in=O::nested@25:86 routes=ord(::->Ct@21:43)
+25:32-25:33  template  'L' -> L@22:28 in=O::nested@25:86 routes=ord(::->L@22:28)
+27:75-27:76  nns  'T' -> T@27:20 in=fold@27:27
+27:78-27:79  expr  'x' -> (dependent) q=27:75 in=fold@27:27 dep-lookup=type-member
+27:78-27:79  expr  'x' -> A::x@18:16 spec=fold<A, A>@27:27
+27:64-27:65  template  'V' -> V@17:27 in=fold@27:27 routes=ord(::->V@17:27)
+27:51-27:53  template  'Ct' -> Ct@21:43 in=fold@27:27 routes=ord(::->Ct@21:43)
+28:40-28:41  type  'U' -> U@28:17 in=F@28:36
+31:43-31:44  type  'W' -> W@31:17 in=w@31:45
+31:57-31:58  expr  'w' -> w@31:45 in=deduced@31:35
+33:15-33:22  expr  'by_type' -> by_type@29:6 in=(anonymous)@33:86 adl-ns= routes=ord(::->by_type@29:6)
+33:44-33:45  nns  'T' -> T@32:20 in=(anonymous)@33:86
+33:47-33:48  expr  'x' -> (dependent) q=33:44 in=(anonymous)@33:86 dep-lookup=type-member
+33:33-33:34  template  'V' -> V@17:27 in=(anonymous)@33:86 routes=ord(::->V@17:27)
+33:5-33:7  template  'Ct' -> Ct@21:43 in=(anonymous)@33:86 routes=ord(::->Ct@21:43)
+34:25-34:26  nns  'T' -> T@32:20 in=(anonymous)@34:97
+34:28-34:29  expr  'x' -> (dependent) q=34:25 in=(anonymous)@34:97 dep-lookup=type-member
+34:8-34:9  template  'F' -> F@28:36 in=(anonymous)@34:97 routes=ord(::->F@28:36)
+34:53-34:54  nns  'T' -> T@32:20 in=(anonymous)@34:97
+34:56-34:57  expr  'x' -> (dependent) q=34:53 in=(anonymous)@34:97 dep-lookup=type-member
+34:42-34:43  template  'V' -> V@17:27 in=(anonymous)@34:97 routes=ord(::->V@17:27)
+34:5-34:7  template  'Ct' -> Ct@21:43 in=(anonymous)@34:97 routes=ord(::->Ct@21:43)
+35:42-35:43  nns  'T' -> T@32:20 in=(anonymous)@35:106
+35:45-35:46  expr  'x' -> (dependent) q=35:42 in=(anonymous)@35:106 dep-lookup=type-member
+35:26-35:27  template  'F' -> F@28:36 in=(anonymous)@35:106 routes=ord(::->F@28:36)
+35:70-35:71  nns  'T' -> T@32:20 in=(anonymous)@35:106
+35:73-35:74  expr  'x' -> (dependent) q=35:70 in=(anonymous)@35:106 dep-lookup=type-member
+35:59-35:60  template  'V' -> V@17:27 in=(anonymous)@35:106 routes=ord(::->V@17:27)
+35:5-35:7  template  'Ct' -> Ct@21:43 in=(anonymous)@35:106 routes=ord(::->Ct@21:43)
+36:41-36:42  nns  'T' -> T@32:20 in=(anonymous)@36:87
+36:44-36:45  expr  'x' -> (dependent) q=36:41 in=(anonymous)@36:87 dep-lookup=type-member
+36:30-36:31  template  'V' -> V@17:27 in=(anonymous)@36:87 routes=ord(::->V@17:27)
+36:5-36:7  template  'Ct' -> Ct@21:43 in=(anonymous)@36:87 routes=ord(::->Ct@21:43)
+37:8-37:15  expr  'deduced' -> deduced<bool>@31:35 found=deduced@31:35 in=(anonymous)@37:71 adl-ns= routes=ord(::->deduced@31:35)
+37:34-37:35  nns  'T' -> T@32:20 in=(anonymous)@37:71
+37:37-37:38  expr  'x' -> (dependent) q=37:34 in=(anonymous)@37:71 dep-lookup=type-member
+37:23-37:24  template  'V' -> V@17:27 in=(anonymous)@37:71 routes=ord(::->V@17:27)
+37:5-37:7  template  'Ct' -> Ct@21:43 in=(anonymous)@37:71 routes=ord(::->Ct@21:43)
+39:15-39:22  expr  'by_type' -> by_type@29:6 in=(anonymous)@39:81 adl-ns= routes=ord(::->by_type@29:6)
+39:40-39:41  nns  'T' -> T@38:20 in=(anonymous)@39:81
+39:43-39:44  expr  'x' -> (dependent) q=39:40 in=(anonymous)@39:81 dep-lookup=type-member
+39:24-39:25  template  'F' -> F@28:36 in=(anonymous)@39:81 routes=ord(::->F@28:36)
+39:5-39:7  template  'Ct' -> Ct@21:43 in=(anonymous)@39:81 routes=ord(::->Ct@21:43)
+40:25-40:26  nns  'T' -> T@38:20 in=(anonymous)@40:63
+40:28-40:29  expr  'x' -> (dependent) q=40:25 in=(anonymous)@40:63 dep-lookup=type-member
+40:8-40:9  template  'F' -> F@28:36 in=(anonymous)@40:63 routes=ord(::->F@28:36)
+40:5-40:7  template  'Ct' -> Ct@21:43 in=(anonymous)@40:63 routes=ord(::->Ct@21:43)
+41:42-41:43  nns  'T' -> T@38:20 in=(anonymous)@41:77
+41:45-41:46  expr  'x' -> (dependent) q=41:42 in=(anonymous)@41:77 dep-lookup=type-member
+41:26-41:27  template  'F' -> F@28:36 in=(anonymous)@41:77 routes=ord(::->F@28:36)
+41:5-41:7  template  'Ct' -> Ct@21:43 in=(anonymous)@41:77 routes=ord(::->Ct@21:43)
+42:38-42:39  nns  'T' -> T@38:20 in=(anonymous)@42:80
+42:41-42:42  expr  'x' -> (dependent) q=42:38 in=(anonymous)@42:80 dep-lookup=type-member
+42:27-42:28  template  'V' -> V@17:27 in=(anonymous)@42:80 routes=ord(::->V@17:27)
+42:5-42:7  template  'Ct' -> Ct@21:43 in=(anonymous)@42:80 routes=ord(::->Ct@21:43)
+43:37-43:38  expr  'B' -> B@43:16 in=nx@43:23
+46:70-46:71  nns  'T' -> T@45:20 in=N::named@46:105
+46:73-46:74  expr  'x' -> (dependent) q=46:70 in=N::named@46:105 dep-lookup=type-member
+46:73-46:74  expr  'x' -> A::x@18:16 spec=N<A, A>::named<long, long>@46:105
+46:73-46:74  expr  'x' -> A::x@18:16 spec=N<A, A>@45:30
+46:59-46:60  template  'V' -> V@17:27 in=N::named@46:105 routes=ord(::->V@17:27)
+46:46-46:48  expr  'nx' -> nx<__is_same(V<decltype(T::x)>, void)>@43:23 found=nx@43:23 in=N::named@46:105 adl-ns= routes=ord(::->nx@43:23)
+46:89-46:90  type  'U' -> U@46:22 in=N::named@46:105
+46:34-46:36  template  'Ct' -> Ct@21:43 in=N::named@46:105 routes=ord(::->Ct@21:43)
+46:32-46:33  template  'L' -> L@22:28 in=N::named@46:105 routes=ord(::->L@22:28)
+47:82-47:83  nns  'T' -> T@45:20 in=N::inner@47:121
+47:85-47:86  expr  'x' -> (dependent) q=47:82 in=N::inner@47:121 dep-lookup=type-member
+47:85-47:86  expr  'x' -> A::x@18:16 spec=N<A, A>::inner<long, long>@47:121
+47:85-47:86  expr  'x' -> A::x@18:16 spec=N<A, A>@45:30
+47:71-47:72  template  'V' -> V@17:27 in=N::inner@47:121 routes=ord(::->V@17:27)
+47:58-47:60  expr  'nx' -> nx<__is_same(V<decltype(T::x)>, void)>@43:23 found=nx@43:23 in=N::inner@47:121 adl-ns= routes=ord(::->nx@43:23)
+47:46-47:48  expr  'nx' -> nx<noexcept(nx<__is_same(V<decltype(T::x)>, void)>())>@43:23 found=nx@43:23 in=N::inner@47:121 adl-ns= routes=ord(::->nx@43:23)
+47:105-47:106  type  'U' -> U@47:22 in=N::inner@47:121
+47:34-47:36  template  'Ct' -> Ct@21:43 in=N::inner@47:121 routes=ord(::->Ct@21:43)
+47:32-47:33  template  'L' -> L@22:28 in=N::inner@47:121 routes=ord(::->L@22:28)
+48:86-48:87  nns  'T' -> T@45:20 in=N::qualifier@48:133
+48:89-48:90  expr  'x' -> (dependent) q=48:86 in=N::qualifier@48:133 dep-lookup=type-member
+48:89-48:90  expr  'x' -> A::x@18:16 spec=N<A, A>::qualifier<long, long>@48:133
+48:89-48:90  expr  'x' -> A::x@18:16 spec=N<A, A>@45:30
+48:75-48:76  template  'V' -> V@17:27 in=N::qualifier@48:133 routes=ord(::->V@17:27)
+48:62-48:64  expr  'nx' -> nx<__is_same(V<decltype(T::x)>, void)>@43:23 found=nx@43:23 in=N::qualifier@48:133 adl-ns= routes=ord(::->nx@43:23)
+48:46-48:47  nns  'W' -> W@44:27 in=N::qualifier@48:133 routes=ord(::->W@44:27)
+48:111-48:112  expr  's' -> W<char[2]>::s@44:43 q=48:46 in=N::qualifier@48:133
+48:117-48:118  type  'U' -> U@48:22 in=N::qualifier@48:133
+48:34-48:36  template  'Ct' -> Ct@21:43 in=N::qualifier@48:133 routes=ord(::->Ct@21:43)
+48:32-48:33  template  'L' -> L@22:28 in=N::qualifier@48:133 routes=ord(::->L@22:28)
+49:82-49:83  nns  'T' -> T@45:20 in=N::type@49:129
+49:85-49:86  expr  'x' -> (dependent) q=49:82 in=N::type@49:129 dep-lookup=type-member
+49:85-49:86  expr  'x' -> A::x@18:16 spec=N<A, A>::type<long, long>@49:129
+49:85-49:86  expr  'x' -> A::x@18:16 spec=N<A, A>@45:30
+49:71-49:72  template  'V' -> V@17:27 in=N::type@49:129 routes=ord(::->V@17:27)
+49:58-49:60  expr  'nx' -> nx<__is_same(V<decltype(T::x)>, void)>@43:23 found=nx@43:23 in=N::type@49:129 adl-ns= routes=ord(::->nx@43:23)
+49:112-49:113  type  'U' -> U@49:22 in=N::type@49:129
+49:34-49:36  template  'Ct' -> Ct@21:43 in=N::type@49:129 routes=ord(::->Ct@21:43)
+49:32-49:33  template  'L' -> L@22:28 in=N::type@49:129 routes=ord(::->L@22:28)
+51:15-51:16  type  'A' -> A@18:8 in=a@51:5 routes=ord(::->A@18:8)
+51:9-51:14  expr  'param' -> param<A>@23:27 found=param@23:27 in=a@51:5 adl-ns= routes=ord(::->param@23:27)
+52:1-52:2  template  'L' -> L@22:28 in=b@52:15 routes=ord(::->L@22:28)
+52:21-52:22  type  'A' -> A@18:8 in=b@52:15 routes=ord(::->A@18:8)
+52:24-52:25  type  'A' -> A@18:8 in=b@52:15 routes=ord(::->A@18:8)
+52:19-52:20  nns  'O' -> O@24:30 in=b@52:15 routes=ord(::->O@24:30)
+52:28-52:34  expr  'nested' -> O<A, A>::nested<long, long>@25:86 found=O<A, A>::nested@25:86 q=52:19 in=b@52:15
+53:14-53:15  type  'A' -> A@18:8 in=c@53:5 routes=ord(::->A@18:8)
+53:17-53:18  type  'A' -> A@18:8 in=c@53:5 routes=ord(::->A@18:8)
+53:9-53:13  expr  'fold' -> fold<A, A>@27:27 found=fold@27:27 in=c@53:5 adl-ns= routes=ord(::->fold@27:27)
+54:22-54:23  type  'A' -> A@18:8 in=D@54:7 routes=ord(::->A@18:8)
+54:25-54:26  type  'A' -> A@18:8 in=D@54:7 routes=ord(::->A@18:8)
+54:20-54:21  nns  'N' -> N@45:30 in=D@54:7 routes=ord(::->N@45:30)
+54:29-54:34  expr  'named' -> N<A, A>::named<long, long>@46:105 found=N<A, A>::named@46:105 q=54:20 in=D@54:7
+55:22-55:23  type  'A' -> A@18:8 in=E@55:7 routes=ord(::->A@18:8)
+55:25-55:26  type  'A' -> A@18:8 in=E@55:7 routes=ord(::->A@18:8)
+55:20-55:21  nns  'N' -> N@45:30 in=E@55:7 routes=ord(::->N@45:30)
+55:29-55:34  expr  'inner' -> N<A, A>::inner<long, long>@47:121 found=N<A, A>::inner@47:121 q=55:20 in=E@55:7
+56:23-56:24  type  'A' -> A@18:8 in=F9@56:7 routes=ord(::->A@18:8)
+56:26-56:27  type  'A' -> A@18:8 in=F9@56:7 routes=ord(::->A@18:8)
+56:21-56:22  nns  'N' -> N@45:30 in=F9@56:7 routes=ord(::->N@45:30)
+56:30-56:39  expr  'qualifier' -> N<A, A>::qualifier<long, long>@48:133 found=N<A, A>::qualifier@48:133 q=56:21 in=F9@56:7
+57:22-57:23  type  'A' -> A@18:8 in=G@57:7 routes=ord(::->A@18:8)
+57:25-57:26  type  'A' -> A@18:8 in=G@57:7 routes=ord(::->A@18:8)
+57:20-57:21  nns  'N' -> N@45:30 in=G@57:7 routes=ord(::->N@45:30)
+57:29-57:33  expr  'type' -> N<A, A>::type<long, long>@49:129 found=N<A, A>::type@49:129 q=57:20 in=G@57:7
+keys  key=alias:Ct@21:43<false, short, char[5]> rows=1 unaccounted=0 cert=1
+keys  key=alias:Ct@21:43<false, short, char[5]> place=written:template@36:5
+keys  key=alias:Ct@21:43<false, short, char[5]> made=spec:21:69-21:73 type 'type' -> C<false, short, char[5]>::type@19:52 spec=Ct@21:43
+keys  key=alias:Ct@21:43<false, short, char[5]> root[0]=typename C<false, short, char[5]>::type
+keys  key=alias:Ct@21:43<true, long long, char[2]> rows=1 unaccounted=0 cert=1
+keys  key=alias:Ct@21:43<true, long long, char[2]> place=written:template@39:5
+keys  key=alias:Ct@21:43<true, long long, char[2]> made=spec:21:69-21:73 type 'type' -> C<true, long long, char[2]>::type@20:58 spec=Ct@21:43
+keys  key=alias:Ct@21:43<true, long long, char[2]> root[0]=typename C<true, long long, char[2]>::type
+keys  key=alias:Ct@21:43<true, long long, char[3]> rows=1 unaccounted=0 cert=1
+keys  key=alias:Ct@21:43<true, long long, char[3]> place=written:template@40:5
+keys  key=alias:Ct@21:43<true, long long, char[3]> made=spec:21:69-21:73 type 'type' -> C<true, long long, char[3]>::type@20:58 spec=Ct@21:43
+keys  key=alias:Ct@21:43<true, long long, char[3]> root[0]=typename C<true, long long, char[3]>::type
+keys  key=alias:Ct@21:43<true, long long, char[4]> rows=1 unaccounted=0 cert=1
+keys  key=alias:Ct@21:43<true, long long, char[4]> place=written:template@41:5
+keys  key=alias:Ct@21:43<true, long long, char[4]> made=spec:21:69-21:73 type 'type' -> C<true, long long, char[4]>::type@20:58 spec=Ct@21:43
+keys  key=alias:Ct@21:43<true, long long, char[4]> root[0]=typename C<true, long long, char[4]>::type
+keys  key=alias:Ct@21:43<true, long long, char[5]> rows=1 unaccounted=0 cert=1
+keys  key=alias:Ct@21:43<true, long long, char[5]> place=written:template@42:5
+keys  key=alias:Ct@21:43<true, long long, char[5]> made=spec:21:69-21:73 type 'type' -> C<true, long long, char[5]>::type@20:58 spec=Ct@21:43
+keys  key=alias:Ct@21:43<true, long long, char[5]> root[0]=typename C<true, long long, char[5]>::type
+keys  key=alias:Ct@21:43<true, long, char> rows=1 unaccounted=0 cert=1
+keys  key=alias:Ct@21:43<true, long, char> place=written:expr@51:9
+keys  key=alias:Ct@21:43<true, long, char> place=written:expr@52:28
+keys  key=alias:Ct@21:43<true, long, char> place=written:template@23:33
+keys  key=alias:Ct@21:43<true, long, char> place=written:template@27:51
+keys  key=alias:Ct@21:43<true, long, char> made=spec:21:69-21:73 type 'type' -> C<true, long, char>::type@20:58 spec=Ct@21:43
+keys  key=alias:Ct@21:43<true, long, char> place=unplaced reason=unswept:spec-replay
+keys  key=alias:Ct@21:43<true, long, char> root[0]=typename C<true, long, char>::type
+keys  key=alias:Ct@21:43<true, long, char[10]> rows=1 unaccounted=0 cert=1
+keys  key=alias:Ct@21:43<true, long, char[10]> place=written:expr@57:29
+keys  key=alias:Ct@21:43<true, long, char[10]> made=spec:21:69-21:73 type 'type' -> C<true, long, char[10]>::type@20:58 spec=Ct@21:43
+keys  key=alias:Ct@21:43<true, long, char[10]> root[0]=typename C<true, long, char[10]>::type
+keys  key=alias:Ct@21:43<true, long, char[7]> rows=1 unaccounted=0 cert=1
+keys  key=alias:Ct@21:43<true, long, char[7]> place=written:expr@54:29
+keys  key=alias:Ct@21:43<true, long, char[7]> made=spec:21:69-21:73 type 'type' -> C<true, long, char[7]>::type@20:58 spec=Ct@21:43
+keys  key=alias:Ct@21:43<true, long, char[7]> root[0]=typename C<true, long, char[7]>::type
+keys  key=alias:Ct@21:43<true, long, char[8]> rows=1 unaccounted=0 cert=1
+keys  key=alias:Ct@21:43<true, long, char[8]> place=written:expr@55:29
+keys  key=alias:Ct@21:43<true, long, char[8]> made=spec:21:69-21:73 type 'type' -> C<true, long, char[8]>::type@20:58 spec=Ct@21:43
+keys  key=alias:Ct@21:43<true, long, char[8]> root[0]=typename C<true, long, char[8]>::type
+keys  key=alias:Ct@21:43<true, long, char[9]> rows=1 unaccounted=0 cert=1
+keys  key=alias:Ct@21:43<true, long, char[9]> place=written:expr@56:30
+keys  key=alias:Ct@21:43<true, long, char[9]> made=spec:21:69-21:73 type 'type' -> C<true, long, char[9]>::type@20:58 spec=Ct@21:43
+keys  key=alias:Ct@21:43<true, long, char[9]> root[0]=typename C<true, long, char[9]>::type
+keys  key=alias:Ct@21:43<true, short, char[2]> rows=1 unaccounted=0 cert=1
+keys  key=alias:Ct@21:43<true, short, char[2]> place=written:template@33:5
+keys  key=alias:Ct@21:43<true, short, char[2]> made=spec:21:69-21:73 type 'type' -> C<true, short, char[2]>::type@20:58 spec=Ct@21:43
+keys  key=alias:Ct@21:43<true, short, char[2]> root[0]=typename C<true, short, char[2]>::type
+keys  key=alias:Ct@21:43<true, short, char[3]> rows=1 unaccounted=0 cert=1
+keys  key=alias:Ct@21:43<true, short, char[3]> place=written:template@34:5
+keys  key=alias:Ct@21:43<true, short, char[3]> made=spec:21:69-21:73 type 'type' -> C<true, short, char[3]>::type@20:58 spec=Ct@21:43
+keys  key=alias:Ct@21:43<true, short, char[3]> root[0]=typename C<true, short, char[3]>::type
+keys  key=alias:Ct@21:43<true, short, char[4]> rows=1 unaccounted=0 cert=1
+keys  key=alias:Ct@21:43<true, short, char[4]> place=written:template@35:5
+keys  key=alias:Ct@21:43<true, short, char[4]> made=spec:21:69-21:73 type 'type' -> C<true, short, char[4]>::type@20:58 spec=Ct@21:43
+keys  key=alias:Ct@21:43<true, short, char[4]> root[0]=typename C<true, short, char[4]>::type
+keys  key=alias:Ct@21:43<true, short, char[6]> rows=1 unaccounted=0 cert=1
+keys  key=alias:Ct@21:43<true, short, char[6]> place=written:template@37:5
+keys  key=alias:Ct@21:43<true, short, char[6]> made=spec:21:69-21:73 type 'type' -> C<true, short, char[6]>::type@20:58 spec=Ct@21:43
+keys  key=alias:Ct@21:43<true, short, char[6]> root[0]=typename C<true, short, char[6]>::type
+keys  key=partial:C@20:36<true, long long, char[2]> rows=0 unaccounted=0 cert=1
+keys  key=partial:C@20:36<true, long long, char[2]> place=subst:alias:Ct@21:43<true, long long, char[2]>
+keys  key=partial:C@20:36<true, long long, char[2]> root[0]=true
+keys  key=partial:C@20:36<true, long long, char[2]> root[1]=long long
+keys  key=partial:C@20:36<true, long long, char[2]> root[2]=char[2]
+keys  key=partial:C@20:36<true, long long, char[3]> rows=0 unaccounted=0 cert=1
+keys  key=partial:C@20:36<true, long long, char[3]> place=subst:alias:Ct@21:43<true, long long, char[3]>
+keys  key=partial:C@20:36<true, long long, char[3]> root[0]=true
+keys  key=partial:C@20:36<true, long long, char[3]> root[1]=long long
+keys  key=partial:C@20:36<true, long long, char[3]> root[2]=char[3]
+keys  key=partial:C@20:36<true, long long, char[4]> rows=0 unaccounted=0 cert=1
+keys  key=partial:C@20:36<true, long long, char[4]> place=subst:alias:Ct@21:43<true, long long, char[4]>
+keys  key=partial:C@20:36<true, long long, char[4]> root[0]=true
+keys  key=partial:C@20:36<true, long long, char[4]> root[1]=long long
+keys  key=partial:C@20:36<true, long long, char[4]> root[2]=char[4]
+keys  key=partial:C@20:36<true, long long, char[5]> rows=0 unaccounted=0 cert=1
+keys  key=partial:C@20:36<true, long long, char[5]> place=subst:alias:Ct@21:43<true, long long, char[5]>
+keys  key=partial:C@20:36<true, long long, char[5]> root[0]=true
+keys  key=partial:C@20:36<true, long long, char[5]> root[1]=long long
+keys  key=partial:C@20:36<true, long long, char[5]> root[2]=char[5]
+keys  key=partial:C@20:36<true, long, char> rows=0 unaccounted=0 cert=1
+keys  key=partial:C@20:36<true, long, char> place=subst:alias:Ct@21:43<true, long, char>
+keys  key=partial:C@20:36<true, long, char> root[0]=true
+keys  key=partial:C@20:36<true, long, char> root[1]=long
+keys  key=partial:C@20:36<true, long, char> root[2]=char
+keys  key=partial:C@20:36<true, long, char[10]> rows=0 unaccounted=0 cert=1
+keys  key=partial:C@20:36<true, long, char[10]> place=subst:alias:Ct@21:43<true, long, char[10]>
+keys  key=partial:C@20:36<true, long, char[10]> root[0]=true
+keys  key=partial:C@20:36<true, long, char[10]> root[1]=long
+keys  key=partial:C@20:36<true, long, char[10]> root[2]=char[10]
+keys  key=partial:C@20:36<true, long, char[7]> rows=0 unaccounted=0 cert=1
+keys  key=partial:C@20:36<true, long, char[7]> place=subst:alias:Ct@21:43<true, long, char[7]>
+keys  key=partial:C@20:36<true, long, char[7]> root[0]=true
+keys  key=partial:C@20:36<true, long, char[7]> root[1]=long
+keys  key=partial:C@20:36<true, long, char[7]> root[2]=char[7]
+keys  key=partial:C@20:36<true, long, char[8]> rows=0 unaccounted=0 cert=1
+keys  key=partial:C@20:36<true, long, char[8]> place=subst:alias:Ct@21:43<true, long, char[8]>
+keys  key=partial:C@20:36<true, long, char[8]> root[0]=true
+keys  key=partial:C@20:36<true, long, char[8]> root[1]=long
+keys  key=partial:C@20:36<true, long, char[8]> root[2]=char[8]
+keys  key=partial:C@20:36<true, long, char[9]> rows=0 unaccounted=0 cert=1
+keys  key=partial:C@20:36<true, long, char[9]> place=subst:alias:Ct@21:43<true, long, char[9]>
+keys  key=partial:C@20:36<true, long, char[9]> root[0]=true
+keys  key=partial:C@20:36<true, long, char[9]> root[1]=long
+keys  key=partial:C@20:36<true, long, char[9]> root[2]=char[9]
+keys  key=partial:C@20:36<true, short, char[2]> rows=0 unaccounted=0 cert=1
+keys  key=partial:C@20:36<true, short, char[2]> place=subst:alias:Ct@21:43<true, short, char[2]>
+keys  key=partial:C@20:36<true, short, char[2]> root[0]=true
+keys  key=partial:C@20:36<true, short, char[2]> root[1]=short
+keys  key=partial:C@20:36<true, short, char[2]> root[2]=char[2]
+keys  key=partial:C@20:36<true, short, char[3]> rows=0 unaccounted=0 cert=1
+keys  key=partial:C@20:36<true, short, char[3]> place=subst:alias:Ct@21:43<true, short, char[3]>
+keys  key=partial:C@20:36<true, short, char[3]> root[0]=true
+keys  key=partial:C@20:36<true, short, char[3]> root[1]=short
+keys  key=partial:C@20:36<true, short, char[3]> root[2]=char[3]
+keys  key=partial:C@20:36<true, short, char[4]> rows=0 unaccounted=0 cert=1
+keys  key=partial:C@20:36<true, short, char[4]> place=subst:alias:Ct@21:43<true, short, char[4]>
+keys  key=partial:C@20:36<true, short, char[4]> root[0]=true
+keys  key=partial:C@20:36<true, short, char[4]> root[1]=short
+keys  key=partial:C@20:36<true, short, char[4]> root[2]=char[4]
+keys  key=partial:C@20:36<true, short, char[6]> rows=0 unaccounted=0 cert=1
+keys  key=partial:C@20:36<true, short, char[6]> place=subst:alias:Ct@21:43<true, short, char[6]>
+keys  key=partial:C@20:36<true, short, char[6]> root[0]=true
+keys  key=partial:C@20:36<true, short, char[6]> root[1]=short
+keys  key=partial:C@20:36<true, short, char[6]> root[2]=char[6]
+token-less  23:99  builtin-conversion -> (builtin) in=param@23:27 spec=param<A>@23:27 how=builtin
+token-less  27:43  builtin-conversion -> (builtin) in=fold@27:27 spec=fold<A, A>@27:27 how=builtin
+token-less  33:23  builtin-conversion -> (builtin) in=(anonymous)@33:86 how=builtin
+token-less  33:63  builtin-conversion -> (builtin) in=(anonymous)@33:86 how=builtin
+token-less  35:49  builtin-conversion -> (builtin) in=(anonymous)@35:106 how=builtin
+token-less  36:20  builtin-conversion -> (builtin) in=(anonymous)@36:87 how=builtin
+token-less  36:64  builtin-conversion -> (builtin) in=(anonymous)@36:87 how=builtin
+token-less  37:47  builtin-conversion -> (builtin) in=(anonymous)@37:71 how=builtin
+token-less  39:54  builtin-conversion -> (builtin) in=(anonymous)@39:81 how=builtin
+token-less  42:53  builtin-conversion -> (builtin) in=(anonymous)@42:80 how=builtin
+token-less  48:53  builtin-conversion -> (builtin) in=N::qualifier@48:133 how=builtin
+token-less  49:49  builtin-conversion -> (builtin) in=N::type@49:129 how=builtin
+token-less  49:109  builtin-conversion -> (builtin) in=N::type@49:129 how=builtin
+token-less  51:18  builtin-conversion -> (builtin) in=a@51:5 how=builtin

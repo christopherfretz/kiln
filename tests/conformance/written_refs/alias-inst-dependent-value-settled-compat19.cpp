@@ -1,14 +1,13 @@
-// A use of an alias template that keeps its arguments as written has no
-// written-reference key at clang compat 19 (spec/sema-templates.md §4.10,
-// WP-5845). In each `trait` function the first argument is a type trait over
-// an unexpanded pack: its converted form is the placeholder `false`, and
-// every element is `true`. The other argument is dependent, and the lookup in
-// the alias needs only the first one, so the ordinary use `<false, U>` in
-// `plain` has a key for the pattern. The use in `trait` is no place of that
-// key and leaves it certified, whichever is declared first: `trait` comes
-// first in `b` and second in the others. The lookup is a type in `Pa` and
-// `Pb`, an expression in `Na`, and below another alias in `Fa`. `Po` has none,
-// so its pattern has no key.
+// The written-reference key of an alias use whose argument is a type trait
+// over an unexpanded pack, at clang compat 19 (spec/sema-templates.md §4.10,
+// WP-5845, WP-6382). In each `trait` function the trait is `true` for every
+// element and is evaluated in the pattern, so the use has the key `<true, U>`
+// there: it is one more place of the key of an ordinary use (`other` in `a`),
+// and the lookup in the alias finds the member of `Co<true>` that each
+// expansion finds. The ordinary use `<false, U>` in `plain` has its own key,
+// whichever is declared first: `trait` comes first in `b` and second in the
+// others. The lookup is a type in `Pa` and `Pb`, an expression in `Na`, and
+// below another alias in `Fa`. `Po` has none, so its pattern has no key.
 //@ std: c++20
 //@ requires: clang<22
 //@ args: -fkiln-written-ref-keys

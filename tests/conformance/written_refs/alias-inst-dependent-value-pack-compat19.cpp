@@ -1,17 +1,15 @@
-// A type trait over an unexpanded pack has no value yet (spec/ast.md
-// §18.14, spec/sema-templates.md §4.10, WP-5845). At clang compat 19 its
-// converted form is a placeholder, `false`: no `alias:` key may name it,
-// also where another argument is dependent and would make the use keyable
-// (`Ct<..., U, char>`). Every element is `true`, so the only keys of `Ct`
-// for a list of types are those with `true`. The same holds for a trait
-// below a call, a braced initializer, an expression trait or an array
-// bound, and for a call of a template specialization: `below` is not
-// instantiated, so nothing may form a `Ct` with `short`; the values in
-// `beside`, without a trait, do form `Ct<true, long long, ...>`. A
-// function whose template argument is such a trait, as in `N::named`, stays
-// as written too, also below another function (`inner`), a qualifier
-// (`qualifier`) or a type (`type`): there is no `Ct` with `char[7]` to
-// `char[10]`.
+// A type trait over an unexpanded pack is evaluated in the pattern at clang
+// compat 19 (spec/sema-templates.md §4.10, §9.1; WP-5845, WP-6382), so an
+// alias argument that has one is its value and the `alias:` key names what
+// each element names. Every trait here is `true` for every element. A
+// placeholder `false` would give the uses with `char[2]` to `char[10]` the
+// other value: `Ct<false, ..>`, and `Ct<true, short, char[5]>`, where
+// `sizeof(char[2]) == 1` is `false`. The trait is the argument itself, also
+// beside a dependent one (`Ct<..., U, char>`), or below a call, a braced
+// initializer, an expression trait or an array bound (`below`; `beside` has
+// the forms without a trait), or in the template argument of a function that
+// the argument calls (`N::named`), also below another function (`inner`), a
+// qualifier (`qualifier`) or a type (`type`).
 //@ std: c++20
 //@ requires: clang<22
 //@ args: -fkiln-written-ref-keys
