@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 mod scratch;
+mod toolchain;
 
 use std::path::{Path, PathBuf};
 
@@ -2457,12 +2458,15 @@ fn cov_rows(report: &str) -> Vec<String> {
 /// and `llvm-cov report/show` read it, and the report is clang 19's, in
 /// both compat modes with that LLVM's tools. The link uses clang++-19
 /// (its profile runtime; the LLVM 22 one is not installed everywhere), and
-/// the test skips where clang 19's profile runtime is missing too.
+/// the test skips where clang 19's profile runtime is missing too, with no
+/// `KILN_REQUIRE_...` check: GitHub CI's unit jobs do not install it
+/// (spec/harness.md "Missing toolchains").
 #[test]
 fn coverage_mapping_end_to_end() {
+    let test = "coverage_mapping_end_to_end";
     let need = ["clang++-19", "llvm-profdata-19", "llvm-cov-19"];
     if let Some(t) = need.iter().find(|t| !have(t)) {
-        eprintln!("skipping: {t} not found");
+        toolchain::skipped(test, &format!("no {t} on PATH"));
         return;
     }
     let d = scratch("covmap-e2e");
@@ -2480,7 +2484,8 @@ fn coverage_mapping_end_to_end() {
         let mut lines = why.lines();
         let why = lines.clone().find(|l| l.contains("cannot find"));
         let why = why.or_else(|| lines.find(|l| l.contains("error"))).unwrap_or("link failed");
-        eprintln!("SKIP: clang++-19 has no profile runtime (libclang_rt.profile): {why}");
+        let why = format!("clang 19 has no libclang_rt.profile (libclang-rt-19-dev): {why}");
+        toolchain::skipped(test, &why);
         return;
     }
     std::fs::write(d.join("cov.h"), COV_H).unwrap();
@@ -2490,7 +2495,7 @@ fn coverage_mapping_end_to_end() {
     for compat in ["19", "22"] {
         let (profdata, cov) = (format!("llvm-profdata-{compat}"), format!("llvm-cov-{compat}"));
         if !have(&profdata) || !have(&cov) {
-            eprintln!("skipping compat {compat}: {profdata} / {cov} not found");
+            toolchain::skipped(test, &format!("compat {compat}: no {profdata} or {cov} on PATH"));
             continue;
         }
         let exe = format!("k{compat}");

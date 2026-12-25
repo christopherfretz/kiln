@@ -168,13 +168,17 @@ impl Sema<'_, '_> {
     /// type of `t`, or `None` after diagnosing an array, function,
     /// reference, atomic, cv-qualified or `_BitInt` `t` (clang
     /// `BuildAtomicType`, which rejects every bit-precise integer type).
-    /// A dependent `t` is checked at instantiation.
+    /// A dependent `t` is checked at instantiation. As in clang, the type
+    /// requires `t` complete, so a class template specialization is
+    /// instantiated here: nothing that uses the atomic type looks through
+    /// it to do so.
     pub fn act_on_atomic_type(&mut self, t: QualType, loc: Loc) -> Option<QualType> {
         if t == QualType::ERROR {
             return None;
         }
         let dependent = self.ast.types.qflags(t).intersects(TypeFlags::DEPENDENT);
         if !dependent {
+            let _ = self.completing_at(loc, |s| s.require_complete_silent(t, loc));
             let c = self.ast.types.canonical(t);
             let bad = match self.ast.types.view(c.ty()) {
                 _ if self.ast.types.is_array(c) => Some(0),

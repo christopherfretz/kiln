@@ -26,8 +26,8 @@ discard_mark.h:10:60-10:61  operator  '(' -> (dependent) close=discard_mark.h:10
 10:65-10:70  expr  'value' -> dm::integral_constant<bool, true>::value@discard_mark.h:4:71 key=deduce:p(type-parameter-0-0, int *) -> void template<type-parameter-0-0, type-parameter-0-1><int, void>#deduce/e0 naming=dm::is_convertible<int, long>@discard_mark.h:9:8 rejected
 10:28-10:39  template  'enable_if_t' -> dm::enable_if_t@discard_mark.h:7:41 in=p@10:78 udir=dm@9:1 routes=ord(::,udir=dm@9:1->dm::enable_if_t@discard_mark.h:7:41)
 10:80-10:81  type  'T' -> T@10:17 in=(anonymous)@10:81
-12:20-12:21  expr  'p' -> p@11:6 in=discarded@12:6 adl-ns= routes=ord(::->p@11:6)
-13:17-13:18  expr  'p' -> p<int, enable_if_t<is_convertible<int, long>::value>>@10:78 found=p@10:78 in=viable@13:6 adl-ns= routes=ord(::->p@10:78)
+12:20-12:21  expr  'p' -> p@11:6 in=discarded@12:6 adl-ns= routes=ord(::->p@11:6) cand=ord(p@10:78,p@11:6)+adl()
+13:17-13:18  expr  'p' -> p<int, enable_if_t<is_convertible<int, long>::value>>@10:78 found=p@10:78 in=viable@13:6 adl-ns= routes=ord(::->p@10:78) cand=ord(p@10:78,p@11:6)+adl()
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<true, void> rows=1 unaccounted=0 cert=1
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<true, void> place=subst:deduce:p(type-parameter-0-0, int *) -> void template<type-parameter-0-0, type-parameter-0-1><int, void>#deduce/e0
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<true, void> place=written:expr@13:17
@@ -37,7 +37,8 @@ keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<int, long> rows=0 un
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<int, long> place=subst:deduce:p(type-parameter-0-0, int *) -> void template<type-parameter-0-0, type-parameter-0-1><int, void>#deduce/e0
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<int, long> place=written:expr@13:17
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<int, long> root[0]=integral_constant<bool, __is_convertible(int, long)>
-keys  key=deduce:p(type-parameter-0-0, int *) -> void template<type-parameter-0-0, type-parameter-0-1><int, void>#deduce/e0 rows=1 unaccounted=0 rejected cert=1
+keys  key=deduce:p(type-parameter-0-0, int *) -> void template<type-parameter-0-0, type-parameter-0-1><int, void>#deduce/e0 rows=1 unaccounted=0 rejected parameter-only=1 cert=1
+keys  key=deduce:p(type-parameter-0-0, int *) -> void template<type-parameter-0-0, type-parameter-0-1><int, void>#deduce/e0 skipped-at=10:80 reason=parameter-only
 keys  key=deduce:p(type-parameter-0-0, int *) -> void template<type-parameter-0-0, type-parameter-0-1><int, void>#deduce/e0 delegation=alias:dm::enable_if_t@discard_mark.h:7:41<true, void>
 keys  key=deduce:p(type-parameter-0-0, int *) -> void template<type-parameter-0-0, type-parameter-0-1><int, void>#deduce/e0 place=written:expr@12:20
 keys  key=deduce:p(type-parameter-0-0, int *) -> void template<type-parameter-0-0, type-parameter-0-1><int, void>#deduce/e0 discarded-only=candidate:p(type-parameter-0-0, int *) -> void template<type-parameter-0-0, type-parameter-0-1>@10:78 for=written:expr@12:20@12:20

@@ -7,6 +7,7 @@
 #![forbid(unsafe_code)]
 
 mod scratch;
+mod toolchain;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -572,7 +573,9 @@ fn full_shape(text: &str) -> Vec<Vec<Vec<String>>> {
 /// through kiln-scan-deps under the same names gives the same make
 /// rules, the same P1689 document, and the same `experimental-full`
 /// documents up to the command lines (clang's `-cc1` jobs, kiln's driver
-/// command) and context hashes.
+/// command) and context hashes. A release whose tool is missing is skipped
+/// with no `KILN_REQUIRE_...` check: GitHub CI installs neither tool
+/// (spec/harness.md "Missing toolchains").
 #[test]
 fn differential_against_clang_scan_deps() {
     fn with<'a>(cxx: &[&'a str], src: &'a str, o: &[&'a str]) -> Vec<&'a str> {
@@ -611,7 +614,8 @@ fn differential_against_clang_scan_deps() {
     for v in ["19", "22"] {
         let real = format!("clang-scan-deps-{v}");
         if !have(&real) || !have("clang++") {
-            eprintln!("note: {real} or clang++ not installed; skipping its differential");
+            let why = format!("no {real} (clang-tools-{v}) or no clang++ on PATH");
+            toolchain::skipped("differential_against_clang_scan_deps", &why);
             continue;
         }
         ran += 1;

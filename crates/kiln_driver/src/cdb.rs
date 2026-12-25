@@ -24,6 +24,7 @@ use kiln_source::Span;
 use crate::args::{
     Args, ClangCompatSource, DriverMode, Input, Lang, SEPARATE_OR_EQ, Valued, split_valued,
 };
+use crate::gcc_selection::GccOrigin;
 use crate::toolchain::Toolchain;
 
 /// One frontend job of the fragment: its input and output (`None` under
@@ -72,6 +73,14 @@ pub(crate) fn fragment(args: &Args, tc: &Toolchain, jobs: &[CdbJob<'_>]) -> Stri
     let dir = args.work_dir.current().map(|d| d.display().to_string()).unwrap_or_default();
     let exe = std::env::current_exe().map(|e| e.display().to_string()).unwrap_or_default();
     let rest = render_args(&args.argv);
+    let libcxx = args.stdlib == Some(crate::toolchain::StdLib::LibCxx);
+    let moved_headers = tc.gcc_sysroot_headers.as_ref().filter(|_| !libcxx).map(|_| {
+        crate::pp_cmd::Job::search_specs(args, tc, "", true)
+            .into_iter()
+            .filter(|dir| dir.origin == kiln_pp::SearchDirOrigin::CxxStdlib)
+            .map(|dir| dir.path)
+            .collect::<Vec<_>>()
+    });
     let mut out = String::new();
     for job in jobs {
         let input = &job.input.path;
@@ -109,8 +118,23 @@ pub(crate) fn fragment(args: &Args, tc: &Toolchain, jobs: &[CdbJob<'_>]) -> Stri
         if args.predef.clang_compat_source == ClangCompatSource::ProgramName {
             arg(&format!("-fclang-compat={}", args.predef.clang_compat.major()));
         }
+        // The fragment names kiln, so the installation the command's own
+        // program chose has to be written (WP-5681).
+        if tc.gcc_origin == GccOrigin::Program
+            && let Some(gcc) = &tc.gcc
+        {
+            arg(&format!("--gcc-install-dir={}", gcc.path));
+        }
         for a in &rest {
             arg(a);
+        }
+        // Nor can that option tell that the sysroot has the C++ headers.
+        if let Some(dirs) = &moved_headers {
+            arg("-nostdinc++");
+            for dir in dirs {
+                arg("-cxx-isystem");
+                arg(dir);
+            }
         }
         arg(&format!("--target={}", tc.target.triple));
         out.push_str("]},\n");
