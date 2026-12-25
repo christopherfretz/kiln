@@ -362,7 +362,14 @@ clang's `CodeGenModule` pipeline:
    defined: with `inline auto w = reg(&S<T>::v)`, `decltype(w<int>)` starts
    `S<int>::v` and not `w<int>`. No code is generated for that reference, so
    Sema hands over what it instantiates there (`record_ref_var_inst`, at the
-   anchor of the outermost reference). This holds for
+   anchor of the outermost reference). At clang 19 a member template's
+   specialization is the exception again: its initializer is instantiated at an
+   odr-use, so the static data members and member templates' specializations
+   that it uses are kept until then (`Sema::leave_to_clang19_use`,
+   tests/conformance/temp.inst/member-template-auto-initializer-named-run.cpp).
+   Kiln keeps no functions so, whose bodies may start something, and nothing in
+   a header unit or a module interface, whose importers find the initializer
+   instantiated. What is said of a naming holds for
    `[[gnu::used]]` too: the attribute keeps a definition, it does not ask for
    one. A reference that code generation makes still finds the initializer, so
    no program can fail at the link through this rule

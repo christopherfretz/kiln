@@ -282,6 +282,7 @@ impl Sema<'_, '_> {
             s.inst.at_end_of_tu = true;
             debug_assert!(s.inst.stack.is_empty(), "the drain starts on an empty stack");
             s.inst.stack.drain_phase = true;
+            s.make_left_clang19_init_uses();
             if !s.special.pending_tid_uses.is_empty() {
                 #[cfg(debug_assertions)]
                 if std::env::var_os("KILN_TRACE_TID_USES").is_some() {

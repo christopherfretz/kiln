@@ -8,6 +8,7 @@
 use kiln_ast::decl::{DeclFlags, DeclKind, DefinitionBits, SubstFailedKind, TagKind};
 use kiln_ast::expr::ExprKind;
 use kiln_ast::ids::{ArgListId, TemplateNameId};
+use kiln_ast::modules::UnitKind;
 use kiln_ast::names::{DeclName, DeclNameView};
 use kiln_ast::templates::SpecKind;
 use kiln_ast::types::{ArgView, TagKeyword, TemplateArg, TemplateName, TypeFlags, TypeView};
@@ -2876,7 +2877,7 @@ impl Sema<'_, '_> {
                 if !self.might_be_constant_var(v) {
                     self.queue_var_use(v, loc);
                 } else if self.instantiate_late_var_spec(v, loc) {
-                    self.record_instantiated_var(v);
+                    self.record_instantiated_var(v, loc, odr);
                 }
             }
             return;
@@ -2888,7 +2889,7 @@ impl Sema<'_, '_> {
         if deferred && constant {
             self.instantiate_static_member_init(v, loc);
             if !self.inst.deferred_inits.contains(&v) {
-                self.record_instantiated_var(v);
+                self.record_instantiated_var(v, loc, odr);
             }
             // A `constexpr` member before C++17 is not inline: an
             // odr-use needs its out-of-line definition too (WP-1517).
@@ -2922,7 +2923,7 @@ impl Sema<'_, '_> {
             }
             self.instantiate_static_member_def(v, loc);
             if !self.inst.member_defs.contains(&v) {
-                self.record_instantiated_var(v);
+                self.record_instantiated_var(v, loc, odr);
             } else if odr && !self.is_var_spec(v) && self.inst.quiet_pending.insert(v) {
                 // No out-of-line definition yet: the end of the TU is a
                 // point of instantiation too ([temp.point]/7).
@@ -2977,8 +2978,10 @@ impl Sema<'_, '_> {
     /// constant expression, whose value may need it
     /// ([`Self::use_var_named_before`]): the operand that an instantiation
     /// makes leaves `v` to the next reference (WP-6004).
-    fn record_instantiated_var(&mut self, v: DeclId) {
-        if self.unevaluated == 0 || self.ref_anchor().is_some() {
+    fn record_instantiated_var(&mut self, v: DeclId, loc: Loc, odr: bool) {
+        if (self.unevaluated == 0 || self.ref_anchor().is_some())
+            && !self.leave_to_clang19_use(v, loc, odr)
+        {
             self.record_ref_var_inst(v);
         }
     }
@@ -2997,7 +3000,11 @@ impl Sema<'_, '_> {
             return;
         }
         if !self.might_be_constant_var(v) {
-            if odr && self.is_implicit_var_typed_by_init(v) {
+            if odr
+                && self.is_implicit_var_typed_by_init(v)
+                && !self.leave_to_clang19_use(v, loc, odr)
+            {
+                self.make_clang19_init_uses(v);
                 self.queue_var_use(v, loc);
             }
             return;
@@ -3015,6 +3022,10 @@ impl Sema<'_, '_> {
         {
             return;
         }
+        if self.leave_to_clang19_use(v, loc, odr) {
+            return;
+        }
+        self.make_clang19_init_uses(v);
         let v = self.ast.first(v);
         if odr
             && self.is_implicit_static_member(v)
@@ -3049,6 +3060,100 @@ impl Sema<'_, '_> {
             // ([`Self::record_instantiated_var`]). A unit that is imported has
             // handed over what it instantiated.
             self.record_ref_var_inst(v);
+        }
+    }
+
+    /// At clang 19, whether the reference to `v` at `loc` is in an initializer
+    /// that is instantiated here only for the type of its variable, which
+    /// clang 19 deduces at an odr-use
+    /// ([`Self::had_undeduced_type_in_clang19`]), or in one that such an
+    /// initializer needs. The reference is kept under the variable whose
+    /// initializer it is in, for [`Self::make_clang19_init_uses`] (WP-6004).
+    /// Only for a static data member and a member template's specialization:
+    /// kiln has always started the other variables where the initializer is
+    /// instantiated. Not in a unit that others import: they find the
+    /// initializer instantiated and would not make its uses. A reference that
+    /// is not an odr-use is kept without its place.
+    fn leave_to_clang19_use(&mut self, v: DeclId, loc: Loc, odr: bool) -> bool {
+        if self.clang_compat >= 22
+            || !self.is_implicit_static_member(v)
+                && !self.is_spec_of_instantiated_member_template(v)
+        {
+            return false;
+        }
+        let unit = usize::from(self.module_current_unit());
+        let imported = self
+            .ast
+            .modules
+            .units
+            .get(unit)
+            .is_some_and(|u| !matches!(u.kind, UnitKind::NonModule | UnitKind::Implementation));
+        if imported {
+            return false;
+        }
+        let mut inits = self
+            .inst
+            .stack
+            .frames
+            .iter()
+            .rev()
+            .filter(|f| matches!(f.kind, FrameKind::VarTemplateInit | FrameKind::StaticDataMember))
+            .map(|f| self.ast.first(f.entity))
+            .peekable();
+        let Some(&w) = inits.peek() else { return false };
+        if !inits.any(|w| self.is_init_only_for_type_in_clang19(w)) {
+            return false;
+        }
+        let loc = if odr { loc } else { Loc::INVALID };
+        self.inst.template_arg_uses.entry(w).or_default().push((v, loc));
+        true
+    }
+
+    /// Whether clang 19 instantiates the initializer of `w` at an odr-use
+    /// although the type comes from it.
+    fn is_init_only_for_type_in_clang19(&self, w: DeclId) -> bool {
+        let ty = self.ast.decls.get(w).ty().unwrap_or(QualType::ERROR);
+        self.is_spec_of_instantiated_member_template(w)
+            && self.is_implicit_var_spec(w)
+            && (self.var_pattern_deduces_type(w) || self.var_pattern_has_ctad(w))
+            && self.ast.decls.var(w).is_some_and(|x| !x.spec.is_constexpr())
+            && !self.ast.types.is_reference(ty)
+    }
+
+    /// Whether `w` is a variable that an instantiation made.
+    fn is_instantiated_var(&self, w: DeclId) -> bool {
+        self.ast.decls.var(w).is_some()
+            && (self.is_var_spec(w) || self.ast.instantiated_from(self.ast.first(w)).is_some())
+    }
+
+    /// `w` is used: makes the uses of its initializer that
+    /// [`Self::leave_to_clang19_use`] kept.
+    fn make_clang19_init_uses(&mut self, w: DeclId) {
+        if self.clang_compat < 22
+            && self.is_instantiated_var(w)
+            && let Some(uses) = self.inst.template_arg_uses.remove(&self.ast.first(w))
+        {
+            for (v, loc) in uses {
+                self.note_var_reference_inner(v, loc, loc != Loc::INVALID, false);
+            }
+        }
+    }
+
+    /// Makes at the end of the unit the uses that
+    /// [`Self::leave_to_clang19_use`] kept for a variable that has a
+    /// definition here by an explicit instantiation, without a reference.
+    pub(super) fn make_left_clang19_init_uses(&mut self) {
+        if self.clang_compat >= 22 {
+            return;
+        }
+        let mut left: Vec<DeclId> = self.inst.template_arg_uses.keys().copied().collect();
+        // The other keys are of templates' definitions.
+        left.retain(|&w| {
+            self.is_instantiated_var(w) && self.ast.governing_explicit_inst_kind(w).is_some()
+        });
+        left.sort_unstable();
+        for w in left {
+            self.make_clang19_init_uses(w);
         }
     }
 
