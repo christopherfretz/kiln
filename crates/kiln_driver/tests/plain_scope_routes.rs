@@ -3199,6 +3199,12 @@ const ELABORATED_FORMS: &[(&str, &str, &str, &str)] = &[
     ("line-comment", "", "struct // c\nS *p;", "struct S *p;"),
     ("block-comment", "", "struct /* // */ S *p;", "struct S *p;"),
     ("attribute", "", "struct __attribute__((unused)) S *p;", "struct S *p;"),
+    (
+        "friend",
+        "#define N S",
+        "class D { friend struct N; struct N *p; };",
+        "class D { friend struct S; struct S *p; };",
+    ),
 ];
 
 /// Runs kiln with the written-reference dump, which checks the invariants,
@@ -3254,12 +3260,13 @@ fn an_elaborated_tag_name_passes_invariant_p_however_it_is_written() {
     }
 }
 
-/// WP-5689: a PCH or module image does not say which rows are elaborated.
-/// Its user reads the text and passes a row that the text does not settle.
+/// WP-5689: a PCH and a module image say which rows are elaborated. The user
+/// of the PCH has a row of its own in one unit and none in another.
 #[test]
 fn a_carried_elaborated_tag_name_passes_invariant_p() {
     let dir = scratch("wp5689_carried");
     std::fs::write(dir.join("use.cpp"), "S after;\n").unwrap();
+    std::fs::write(dir.join("no-row.cpp"), "int after;\n").unwrap();
     // A row of the unit comes before the module's: `import` is no prefix.
     std::fs::write(dir.join("before.h"), "struct Before {}; Before *before;\n").unwrap();
     let import = "#include \"before.h\"\nimport m;\nS after;\n";
@@ -3272,6 +3279,7 @@ fn a_carried_elaborated_tag_name_passes_invariant_p() {
             let pch = format!("{name}.pch");
             let make = ["-std=c++20", TARGET_AARCH64, compat, "-fkiln-written-ref-keys"];
             run_kiln(&dir, &[&make[..], &["-x", "c++-header", &header, "-o", &pch]].concat());
+            checked_dump(&dir, name, &[compat, "-include-pch", &pch, "no-row.cpp"]);
             let dump = checked_dump(&dir, name, &[compat, "-include-pch", &pch, "use.cpp"]);
             let prologue = format!("{header}:1:");
             let carried = |l: &str| !l.starts_with("1:") && !l.starts_with(&prologue);
@@ -3298,8 +3306,9 @@ fn a_carried_elaborated_tag_name_passes_invariant_p() {
     }
 }
 
-/// An elaborated-type-specifier whose tokens stand apart in the file: a name,
-/// the text, and the text of `n.h`, which it may include.
+/// An elaborated-type-specifier for which the text before its name reads as
+/// if no tag keyword stood there, or does not tell: a name, the text, and the
+/// text of `n.h`, which it may include.
 const SPLIT_SPECIFIERS: &[(&str, &str, &str)] = &[
     ("skipped-group", "struct\n#if 0\nint x;\n#endif\nS *p;", ""),
     ("taken-else", "struct\n#if 0\nint x;\n#else\nS *p;\n#endif", ""),
@@ -3315,12 +3324,24 @@ const SPLIT_SPECIFIERS: &[(&str, &str, &str)] = &[
     ("pragma-operator", "struct _Pragma(\"x;\") S *p;", ""),
     ("directive-behind-comment", "struct\n/* a */ #define N ;\nS *p;", ""),
     ("directive-with-comment", "struct\n#define N /* a\n */ ;\nS *p;", ""),
+    (
+        "url-in-raw-string",
+        "S *g(const char *, struct S *);\n\
+         S *p = g(R\"(usage:\n  see http://example.org)\", (struct S *)0);",
+        "",
+    ),
+    ("directive-in-raw-string", "const char *r = R\"(\n#define A)\"; struct S *p;", ""),
+    ("comment-end-in-line-comment", "struct //*** node ***/\nS *p;", ""),
+    ("comment-start-in-literal", "const char *r = \"/*\"; struct // */\nS *p;", ""),
+    ("splice-with-blank", "struct // c \\ \n x;\nS *p;", ""),
+    ("trigraph-splice", "struct // c ??/\n x;\nS *p;", ""),
+    ("macro-named-like-keyword", "#define inline\nstruct inline S *p;", ""),
 ];
 
-/// WP-5689: the user of a PCH or module passes an elaborated name whose
-/// keyword another file or a conditional directive separates from it.
+/// WP-5689: no text before an elaborated name decides whether it passes, in
+/// the unit that records it or in the user of a PCH or module.
 #[test]
-fn a_carried_name_apart_from_its_tag_keyword_passes_invariant_p() {
+fn an_elaborated_name_passes_invariant_p_whatever_text_stands_before_it() {
     let dir = scratch("wp5689_split");
     std::fs::write(dir.join("use.cpp"), "S after;\n").unwrap();
     std::fs::write(dir.join("import.cpp"), "import m;\nS after;\n").unwrap();
@@ -3329,11 +3350,13 @@ fn a_carried_name_apart_from_its_tag_keyword_passes_invariant_p() {
         let header = format!("{name}.h");
         std::fs::write(dir.join(&header), format!("struct S {{ int v; }};\n{text}\n")).unwrap();
         for compat in ["-fclang-compat=22", "-fclang-compat=19"] {
-            checked_dump(&dir, name, &[compat, "-x", "c++-header", &header]);
+            checked_dump(&dir, name, &[compat, "-trigraphs", "-x", "c++-header", &header]);
             let pch = format!("{name}.pch");
-            let make = ["-std=c++20", TARGET_AARCH64, compat, "-fkiln-written-ref-keys"];
+            let make =
+                ["-std=c++20", TARGET_AARCH64, "-trigraphs", compat, "-fkiln-written-ref-keys"];
             run_kiln(&dir, &[&make[..], &["-x", "c++-header", &header, "-o", &pch]].concat());
-            let dump = checked_dump(&dir, name, &[compat, "-include-pch", &pch, "use.cpp"]);
+            let dump =
+                checked_dump(&dir, name, &[compat, "-trigraphs", "-include-pch", &pch, "use.cpp"]);
             assert!(dump.contains(" in=p@"), "{name} {compat}: no row of `p`\n{dump}");
         }
         let module = format!(
@@ -3341,12 +3364,12 @@ fn a_carried_name_apart_from_its_tag_keyword_passes_invariant_p() {
         );
         std::fs::write(dir.join("m.cppm"), module).unwrap();
         for kind in ["-fkiln-bmi-kind=1", "-fkiln-bmi-kind=2"] {
-            let make = ["-std=c++20", TARGET_AARCH64, "-fkiln-bmi-image", kind];
+            let make = ["-std=c++20", TARGET_AARCH64, "-trigraphs", "-fkiln-bmi-image", kind];
             let source = ["--precompile", "-fkiln-written-ref-keys", "m.cppm", "-o", "m.pcm"];
             run_kiln(&dir, &[&make[..], &source].concat());
-            checked_dump(&dir, name, &["-fmodule-file=m=m.pcm", "import.cpp"]);
+            checked_dump(&dir, name, &["-trigraphs", "-fmodule-file=m=m.pcm", "import.cpp"]);
         }
-        let image = ["-v", "-fkiln-bmi-image", "-fmodule-file=m=m.pcm", "import.cpp"];
+        let image = ["-v", "-trigraphs", "-fkiln-bmi-image", "-fmodule-file=m=m.pcm", "import.cpp"];
         let (_, notes) = checked_run(&dir, name, &image);
         assert!(notes.contains("imported 'm' from its declaration image"), "{name}: {notes}");
     }
@@ -3414,11 +3437,11 @@ fn lose_type_routes(refs: &mut kiln_ast::written_refs::WrittenRefs) {
     }
 }
 
-/// The lines that invariant P reports in a unit of [`ROUTELESS`], after
-/// `change` to what the unit recorded.
-fn lines_reported_after(change: impl FnOnce(&mut kiln_sema::Sema<'_, '_>)) -> Vec<u32> {
+/// The lines that invariant P reports in the unit `text`, after `change` to
+/// what the unit recorded.
+fn lines_reported_after(text: &str, change: impl FnOnce(&mut kiln_sema::Sema<'_, '_>)) -> Vec<u32> {
     let sm = SourceManager::new();
-    let fid = sm.add_virtual("t.cpp", ROUTELESS.to_owned()).expect("file");
+    let fid = sm.add_virtual("t.cpp", text.to_owned()).expect("file");
     let interner = std::sync::Arc::new(kiln_source::symbol::Interner::new());
     let sink = kiln_diag::MemorySink::new();
     let engine = kiln_diag::DiagEngine::new(&sm, &kiln_diag::DiagOptions::default(), sink.clone());
@@ -3452,7 +3475,7 @@ fn lines_reported_after(change: impl FnOnce(&mut kiln_sema::Sema<'_, '_>)) -> Ve
 #[test]
 fn a_unit_reports_every_plain_name_that_it_recorded_without_routes() {
     // By the line where the name is spelled: that of `d` in the body of `N`.
-    let lost = lines_reported_after(|sema| lose_type_routes(&mut sema.ast.written_refs));
+    let lost = lines_reported_after(ROUTELESS, |sema| lose_type_routes(&mut sema.ast.written_refs));
     assert_eq!(lost, [3, 4, 6, 7]);
 }
 
@@ -3460,7 +3483,7 @@ fn a_unit_reports_every_plain_name_that_it_recorded_without_routes() {
 /// excuse the row that gets its id: here `h`, replaced by a second `a`.
 #[test]
 fn a_dropped_elaborated_name_does_not_excuse_the_row_that_gets_its_id() {
-    let lost = lines_reported_after(|sema| {
+    let lost = lines_reported_after(ROUTELESS, |sema| {
         let named = type_rows(&sema.ast.written_refs);
         let last = named[7];
         let mark = kiln_ast::written_refs::RefMark {
@@ -3479,58 +3502,264 @@ fn a_dropped_elaborated_name_does_not_excuse_the_row_that_gets_its_id() {
     assert_eq!(lost, [3]);
 }
 
-/// WP-5689, the limit of the check for carried rows. The same rows without
-/// routes come from a PCH. Its user reports `a`, `b` and `c`, whose text
-/// settles that no tag keyword stands before them. It does not report `d`,
-/// which comes from a macro: only the unit that recorded `d` does (above).
-#[test]
-fn the_user_of_a_pch_reports_a_lost_route_only_where_the_text_settles_it() {
-    let dir = scratch("wp5689_lost");
-    let header = dir.join("h.h");
-    std::fs::write(&header, ROUTELESS).unwrap();
-    // The restored source manager reads the header's text by this path.
-    let header = header.to_str().unwrap();
+/// Makes a PCH of `header`, changes what its written references are after the
+/// restore, and continues with `main`. Returns the lines that invariant P
+/// reports and what `read` finds in the finished unit.
+fn use_pch<R>(
+    label: &str,
+    header: &str,
+    main: &str,
+    change: impl FnOnce(&mut kiln_ast::written_refs::WrittenRefs),
+    read: impl FnOnce(&Ast) -> R,
+) -> (Vec<u32>, R) {
+    let dir = scratch(label);
+    let path = dir.join("h.h");
+    std::fs::write(&path, header).unwrap();
     let make = ["-std=c++20", TARGET_AARCH64, "-fkiln-written-refs", "-fkiln-pch-snapshot"];
-    run_kiln(&dir, &[&make[..], &["-x", "c++-header", header, "-o", "h.pch"]].concat());
+    let path = path.to_str().unwrap();
+    run_kiln(&dir, &[&make[..], &["-x", "c++-header", path, "-o", "h.pch"]].concat());
 
     let pch = std::fs::read(dir.join("h.pch")).unwrap();
     let layout = kiln_driver::pch_fuzz::layout(&pch).expect("pch layout");
     let section = &pch[layout.snapshot().expect("snapshot section")];
     let roots = kiln_driver::pch_fuzz::lookup_log_range(section).expect("lookup log range").end;
-    for lose in [false, true] {
-        let mut reader = kiln_snap::Reader::new(&section[roots..]);
-        let sm: SourceManager = reader.get().expect("SourceManager");
-        let interner: std::sync::Arc<kiln_source::symbol::Interner> =
-            reader.get().expect("Interner");
-        let sink = kiln_diag::MemorySink::new();
-        let options = kiln_diag::DiagOptions::default();
-        let mut engine = kiln_diag::DiagEngine::new(&sm, &options, sink.clone());
-        engine.snap_restore(&mut reader).expect("DiagEngine");
-        let mut pp = kiln_pp::Preprocessor::new(
-            &sm,
-            &engine,
-            &interner,
-            kiln_pp::PpOptions::new(kiln_lex::Std::Cxx20),
-        );
-        pp.snap_restore(&mut reader).expect("Preprocessor");
-        let popts = written_ref_options();
-        let target =
-            kiln_sema::target::Target::from_triple("aarch64-unknown-linux-gnu").expect("target");
-        let mut sema = kiln_parse::new_sema(
-            std::sync::Arc::clone(&interner),
-            &engine,
-            target.clone(),
-            &popts,
-            kiln_parse::ConstexprLimits::default(),
-        );
-        sema.snap_restore(&mut reader).expect("Sema");
-        if lose {
-            lose_type_routes(&mut sema.ast.written_refs);
-        }
-        let main = sm.add_virtual("use.cpp", "S after;\n".to_owned()).expect("main file");
-        pp.enter_next_main_file(main).expect("enter main file");
-        let _ = kiln_parse::continue_preprocessed(sema, pp, &target, &popts);
-        let want: &[u32] = if lose { &[3, 4, 6] } else { &[] };
-        assert_eq!(invariant_p_lines(&sm, &sink), want, "lose={lose}");
+    let mut reader = kiln_snap::Reader::new(&section[roots..]);
+    let sm: SourceManager = reader.get().expect("SourceManager");
+    let interner: std::sync::Arc<kiln_source::symbol::Interner> = reader.get().expect("Interner");
+    let sink = kiln_diag::MemorySink::new();
+    let options = kiln_diag::DiagOptions::default();
+    let mut engine = kiln_diag::DiagEngine::new(&sm, &options, sink.clone());
+    engine.snap_restore(&mut reader).expect("DiagEngine");
+    let mut pp = kiln_pp::Preprocessor::new(
+        &sm,
+        &engine,
+        &interner,
+        kiln_pp::PpOptions::new(kiln_lex::Std::Cxx20),
+    );
+    pp.snap_restore(&mut reader).expect("Preprocessor");
+    let popts = written_ref_options();
+    let target =
+        kiln_sema::target::Target::from_triple("aarch64-unknown-linux-gnu").expect("target");
+    let mut sema = kiln_parse::new_sema(
+        std::sync::Arc::clone(&interner),
+        &engine,
+        target.clone(),
+        &popts,
+        kiln_parse::ConstexprLimits::default(),
+    );
+    sema.snap_restore(&mut reader).expect("Sema");
+    change(&mut sema.ast.written_refs);
+    let main = sm.add_virtual("use.cpp", main.to_owned()).expect("main file");
+    pp.enter_next_main_file(main).expect("enter main file");
+    let (tu, _) = kiln_parse::continue_preprocessed(sema, pp, &target, &popts);
+    let found = read(&tu.ast);
+    (invariant_p_lines(&sm, &sink), found)
+}
+
+/// WP-5689: the user of a PCH reports the same names as the unit that
+/// recorded them (above), and none if nothing is lost.
+#[test]
+fn the_user_of_a_pch_reports_every_plain_name_that_lost_its_routes() {
+    for (main, name) in [("S after;\n", "own-row"), ("int after;\n", "no-own-row")] {
+        let label = format!("wp5689_lost_{name}");
+        let (lines, ()) = use_pch(&label, ROUTELESS, main, |_| (), |_| ());
+        assert!(lines.is_empty(), "{name}: {lines:?}");
+        let (lines, ()) = use_pch(&label, ROUTELESS, main, lose_type_routes, |_| ());
+        assert_eq!(lines, [3, 4, 6, 7], "{name}");
     }
+}
+
+/// Plain names after words that no tag keyword can precede, one on each line
+/// that ends in `// plain`, among elaborated ones.
+const AFTER_WORDS: &str = "\
+namespace std {
+template<class R, class...> struct coroutine_traits { using promise_type = typename R::promise_type; };
+template<class = void> struct coroutine_handle {
+  static coroutine_handle from_address(void *) { return {}; }
+  operator coroutine_handle<>() const { return {}; }
+};
+}
+struct A {
+  bool await_ready() noexcept { return true; }
+  void await_suspend(std::coroutine_handle<>) noexcept {}
+  void await_resume() noexcept {}
+};
+struct S { int v; explicit constexpr operator bool() const { return true; } };
+struct Q {
+  operator
+    S(); // plain
+  friend
+    S // plain
+    mk(Q);
+  friend struct S;
+};
+bool conj(bool b) { return b and
+    S{1}; } // plain
+bool disj(bool b) { return b or
+    S{1}; } // plain
+bool neg() { return not
+    S{1}; } // plain
+int label(int n) {
+  switch (n) { case
+    S{4}.v: // plain
+    return 1; }
+  return sizeof(struct S);
+}
+struct Task {
+  struct promise_type {
+    Task get_return_object() { return {}; }
+    A initial_suspend() { return {}; } // plain
+    A final_suspend() noexcept { return {}; } // plain
+    A yield_value( // plain
+      S) { return {}; } // plain
+    void return_value(
+      S) {} // plain
+    void unhandled_exception() {}
+  };
+};
+Task co() { // plain
+  co_yield
+    S{1}; // plain
+  co_return
+    S{2}; // plain
+}
+struct S *elaborated;
+";
+
+/// WP-5689: no word before a plain name excuses it, in its own unit or in the
+/// user of a PCH.
+#[test]
+fn a_plain_name_without_routes_is_reported_after_any_word() {
+    let plain: Vec<u32> = (1..)
+        .zip(AFTER_WORDS.lines())
+        .filter(|(_, line)| line.ends_with("// plain"))
+        .map(|(n, _)| n)
+        .collect();
+    assert_eq!(plain.len(), 14);
+    let lose = |refs: &mut kiln_ast::written_refs::WrittenRefs| {
+        let types = refs.iter().filter(|(_, r)| r.role == RefRole::Type);
+        for id in types.map(|(id, _)| id).collect::<Vec<_>>() {
+            refs.clear_routes(id);
+        }
+    };
+    let own = lines_reported_after(AFTER_WORDS, |sema| lose(&mut sema.ast.written_refs));
+    assert_eq!(own, plain);
+    let (carried, ()) = use_pch("wp5689_words", AFTER_WORDS, "int after;\n", lose, |_| ());
+    assert_eq!(carried, plain);
+}
+
+/// For each named declaration that holds a `Type` row, whether the row is
+/// noted as the name of an elaborated-type-specifier.
+fn elaborated_by_holder(ast: &Ast) -> Vec<(String, bool)> {
+    let refs = &ast.written_refs;
+    refs.iter()
+        .filter(|(_, r)| r.role == RefRole::Type)
+        .map(|(id, r)| (decl_name(ast, r.enclosing.unwrap()), refs.is_elaborated_tag(id)))
+        .collect()
+}
+
+fn holders(want: &[(&str, bool)]) -> Vec<(String, bool)> {
+    want.iter().map(|&(name, elaborated)| (name.to_owned(), elaborated)).collect()
+}
+
+/// WP-5689: what is noted for a row of a PCH holds for that row alone. The
+/// first row of the user, which follows the last one of the PCH, is its own.
+/// An elaborated name that has a route set is not noted (`q`, `d`).
+#[test]
+fn a_row_after_a_pch_is_noted_apart_from_the_carried_ones() {
+    let header = "struct S { int v; };\n#define N S\nN a1;\nstruct N *a2;\n\
+        template<class T> T a3(T);\nstruct N *a4;\n\
+        namespace n { struct I {}; }\nusing n::I;\nstruct I *u;\nstruct n::I *q;\n\
+        namespace k { struct J {}; }\nusing namespace k;\nstruct J *d;\n";
+    let main = "N b1;\nN b2;\nstruct N *b3;\nN b4;\n";
+    let (lines, noted) = use_pch("wp5689_after_pch", header, main, |_| (), elaborated_by_holder);
+    assert!(lines.is_empty(), "{lines:?}");
+    let want = [
+        ("a1", false),
+        ("a2", true),
+        ("a3", false),
+        ("", false),
+        ("a4", true),
+        ("u", true),
+        ("q", false),
+        ("d", false),
+        ("b1", false),
+        ("b2", false),
+        ("b3", true),
+        ("b4", false),
+    ];
+    assert_eq!(noted, holders(&want));
+}
+
+/// WP-5689: the rows of several module images get new ids between the rows of
+/// the importer, and each keeps what its own unit noted. `mb` reaches the
+/// importer twice: by itself and through `ma`, whose image does not carry the
+/// rows of `mb`. An elaborated name with a route set is not noted (`q`, `d`).
+#[test]
+fn rows_of_module_images_keep_what_their_unit_noted() {
+    let dir = scratch("wp5689_images");
+    let unit = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+    unit(
+        "mb.cppm",
+        "export module mb;\nexport struct SB {};\n#define N SB\n\
+         export N b1;\nexport struct N *b2;\nexport N b3;\n",
+    );
+    unit(
+        "ma.cppm",
+        "export module ma;\nexport import mb;\nexport struct SA {};\n#define N SA\n\
+         export struct N *a1;\nexport N a2;\nexport namespace n { struct I {}; }\n\
+         export struct n::I *q;\nexport using namespace n;\nexport struct I *d;\n",
+    );
+    unit(
+        "import.cpp",
+        "struct S {};\n#define N S\nstruct N *c1;\nimport ma;\nN c2;\nN c3;\nimport mb;\n\
+         N c4;\nstruct N *c5;\n",
+    );
+    let make = ["-std=c++20", TARGET_AARCH64, "-fkiln-bmi-image", "-fkiln-written-refs"];
+    let build = |module: &str, more: &[&str]| {
+        let (source, pcm) = (format!("{module}.cppm"), format!("{module}.pcm"));
+        run_kiln(&dir, &[&make[..], more, &["--precompile", &source, "-o", &pcm]].concat());
+    };
+    build("mb", &[]);
+    build("ma", &["-fmodule-file=mb=mb.pcm"]);
+    let modules = ["-fmodule-file=ma=ma.pcm", "-fmodule-file=mb=mb.pcm"];
+    let run = [&["-v", "-fkiln-bmi-image"][..], &modules, &["import.cpp"]].concat();
+    let (_, notes) = checked_run(&dir, "modules", &run);
+    for module in ["ma", "mb"] {
+        let note = format!("imported '{module}' from its declaration image");
+        assert!(notes.contains(&note), "{notes}");
+    }
+
+    let path = |name: &str| dir.join(name).to_str().unwrap().to_owned();
+    let args = [
+        "-std=c++20".to_owned(),
+        TARGET_AARCH64.to_owned(),
+        "-fkiln-bmi-image".to_owned(),
+        "-fsyntax-only".to_owned(),
+        format!("-fmodule-file=ma={}", path("ma.pcm")),
+        format!("-fmodule-file=mb={}", path("mb.pcm")),
+        path("import.cpp"),
+    ];
+    let mut opts = FrontEndOptions::default();
+    opts.written_refs = true;
+    let report = run_front_end("kiln++", &args, opts, |fe| elaborated_by_holder(fe.ast)).unwrap();
+    assert_eq!(report.errors, 0, "{:?}", report.first_error);
+    let mut noted = report.value.unwrap();
+    // The order of the two modules' rows is that of their images.
+    noted.sort();
+    let want = [
+        ("a1", true),
+        ("a2", false),
+        ("b1", false),
+        ("b2", true),
+        ("b3", false),
+        ("c1", true),
+        ("c2", false),
+        ("c3", false),
+        ("c4", false),
+        ("c5", true),
+        ("d", false),
+        ("q", false),
+    ];
+    assert_eq!(noted, holders(&want));
 }
