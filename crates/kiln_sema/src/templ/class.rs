@@ -3699,8 +3699,13 @@ impl Sema<'_, '_> {
             return ctx;
         }
         let lambdas = self.lambdas.get(self.lambda_base..).unwrap_or_default();
-        if lambdas.iter().any(|l| l.post_params && !l.body_open && heads.len() > l.heads) {
-            return ctx;
+        let mut inner = heads.len();
+        for l in lambdas.iter().rev() {
+            // A head between this introducer and the next one is this lambda's.
+            if l.post_params && !l.body_open && inner > l.heads {
+                return ctx;
+            }
+            inner = l.heads;
         }
         let mut outer = ctx;
         while (self.kind_of(outer).is_function()

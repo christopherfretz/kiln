@@ -40,9 +40,26 @@ int inner(auto, int i = []() noexcept([] { return A<&v<13>>{}.x; }() == 1) { ret
   return i;
 }
 
-// 14-17: started, in the parameters of a generic lambda.
+// 14-22: started, in the parameters of a generic lambda, also of one behind the parameters
+// of a lambda that is not generic.
 auto in_default = [](auto, int i = [] { return A<&v<14>>{}.x; }()) { return i; };
 auto in_type = [](auto, decltype([] { return A<&v<15>>{}.x; }())) { return 1; };
+auto in_plain_return = []() -> decltype(sizeof([](auto, int i = [] { return A<&v<18>>{}.x; }()) {
+  return i;
+})) { return 1; };
+auto in_plain_noexcept = []() noexcept(sizeof([](auto, int i = [] { return A<&v<19>>{}.x; }()) {
+  return i;
+}) == 1) { return 1; };
+auto in_generic_default = [](auto, int i = sizeof([](auto, int j = [] { return A<&v<20>>{}.x; }()) {
+  return j;
+})) { return i; };
+int in_function_requires(auto) requires (sizeof([](auto, int i = [] { return A<&v<21>>{}.x; }()) {
+  return i;
+}) == 1) { return 1; }
+int local_class(auto) noexcept([] {
+  struct Local { int x = A<&v<22>>{}.x; };
+  return Local{}.x;
+}() == 1) { return 1; }
 int lambda_parameters() {
   auto local = [](auto, int i = [] { return A<&v<16>>{}.x; }()) { return i; };
   // The default argument is in the parameters, the requires-clause is not.
@@ -52,7 +69,7 @@ int lambda_parameters() {
   return local(0);
 }
 
-// 31-43: never started, after the parameters of a generic lambda. clang 22 crashes on a
+// 31-47: never started, after the parameters of a generic lambda. clang 22 crashes on a
 // call of one with a lambda in its requires-clause.
 auto lambda_requires = [](auto) requires ([] { return A<&v<32>>{}.x; }() == 1) { return 1; };
 auto lambda_noexcept = [](auto) noexcept([] { return A<&v<33>>{}.x; }() == 1) { return 1; };
@@ -72,6 +89,19 @@ struct M {
 int nested(auto, int i = [](auto) noexcept([] { return A<&v<40>>{}.x; }() == 1) { return 1; }(0)) {
   return i;
 }
+auto twice = [](auto) noexcept(noexcept([](auto, int i = [] { return A<&v<44>>{}.x; }()) {
+  return i;
+})) { return 1; };
+auto inner_noexcept = [](auto) -> decltype([](auto) noexcept([] { return A<&v<45>>{}.x; }() == 1) {
+  return 1;
+}) { return {}; };
+int inner_requires(auto) requires (sizeof([](auto) requires ([] { return A<&v<46>>{}.x; }() == 1) {
+  return 1;
+}) == 1) { return 1; }
+auto lambda_local_class = [](auto) noexcept([] {
+  struct Local { int x = A<&v<47>>{}.x; };
+  return Local{}.x;
+}() == 1) { return 1; };
 // A member's `noexcept`, and a written head: never.
 struct Late {
   int member(auto) noexcept([] { return A<&v<43>>{}.x; }() == 1) { return 1; }
@@ -82,7 +112,7 @@ template <class T> auto mixed(T, auto) -> decltype([] { return A<&v<42>>{}.x; }(
 int main() {
   int bad = called(0) + called('a') + lambda_parameters() + in_function() + lambda_noexcept(0) != 5;
   for (int i = 1; i < 64; ++i)
-    if (started[i] != (i <= 17)) {
+    if (started[i] != (i <= 22)) {
       printf("%d started %d times\n", i, started[i]);
       bad = 1;
     }
