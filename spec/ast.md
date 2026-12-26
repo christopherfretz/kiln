@@ -18729,6 +18729,129 @@ in namespace lookup. A plan that would separate two block declarations
 of one entity, or a block declaration from a namespace redeclaration,
 fails with `ConflictingSelection` because one projected key cannot
 describe both resulting entities.
+
+A moved using-declaration introduces declarations, and competes at the
+destination under their names, target by target ([namespace.udecl]/1,
+WP-6524). If the destination has anything under the name, it must have
+exactly the targets, each as a member before the using-declaration: declared
+there or in an inline namespace of it, or named by a using-declaration. Then
+the moved using-declaration adds nothing to any lookup. Everything else is a
+collision, as before:
+
+- another entity, also a function with another signature. A call through
+  either namespace would choose among both in the edited text;
+- a target that the destination has only through a using-directive, or names
+  only later, and a target it does not have beside one it has. An
+  unqualified name or argument-dependent lookup can find it after the move
+  where it found something else;
+- a target that the destination has by a declaration of its own whose
+  `declaration_key` differs, because the using-declaration names it with
+  another qualifier or through another using-declaration. Later uses of the
+  name would find the moved one.
+
+If the namespace that the using-declaration names has another entity under
+the name by now, it collides with that, or the name is ambiguous there. That
+entity would hide a target, conflict with the using-declaration, or be named
+instead. Only functions and function templates with other signatures, beside
+targets that are functions or function templates, are accepted, and only if
+the destination does not have them.
+
+A `using enum` declaration competes under the names of its enumerators, not
+that of the enumeration ([enum.udecl]/3). If the destination has anything
+under the name of the enumeration, that collides, unless the destination has
+every enumerator as a member before. The using-declaration itself moves:
+`declaration_key` of its shadows has the destination as parent.
+
+These collisions include edited programs that are valid and mean the same.
+The plan does not judge calls. One example is a header that names a function
+of the destination between two of its overloads (WP-6683).
+
+The first name that the using-declaration writes (`third` in
+`using third::f;`, `D` in `using enum D;`) is looked up from its new place:
+among what the destination and the namespaces around it have, and what moves
+with it ([basic.lookup.unqual]). `::` needs no lookup.
+
+- If it finds another declaration, or another one beside the one it named,
+  that is a collision, also where the destination has nothing under the name
+  of the target. A namespace alias, typedef or alias template of the same
+  name is another declaration, whatever it denotes, and so is a namespace
+  with the same targets: the edited text can mean the same, but its shadows
+  have another qualifier. For an unqualified `using enum` a declaration of
+  any kind counts.
+- The exemption for targets that the destination has already holds only if
+  the name is certain to find the declaration it named. It is not if nothing
+  is found, if a using-directive brings it, if the name has template
+  arguments, which are not looked up, or if positions do not say what comes
+  first: within one macro expansion, or for a declaration of another unit.
+  The same holds for the order of a target and the using-declaration.
+- A declaration that certainly comes after the using-declaration is not
+  found. What a using-directive or an import brings counts as found, wherever
+  that stands.
+
+A using-declaration in a namespace that moves as a whole is checked in the
+same way.
+
+Some answers are `Ok` although the edited text means something else, or does
+not compile. The known ones, which need not be all:
+
+- a using-declaration in a class that moves: its names are not looked up;
+- a first name with template arguments of which the destination captures one,
+  or a first name that is not found any more, where the destination has
+  nothing under the name of the target;
+- a function or another declaration that moves beside an overload (WP-6684):
+  a call can choose the other one.
+
+The answer is about the destination's name: whether it collides there, and
+the identity of what the declaration names. A call inside the destination
+whose candidates change is not judged here but on the edited text's own
+parse, as for any name new in the destination. This matters if the
+destination has nothing under the name: a call there, or argument-dependent
+lookup, can then find the moved name where it found another one. It matters
+too for a moved `using enum` declaration if the destination has an enumerator
+of it only through a using-directive, has only some of the enumerators, or
+names one only later: a use there can then find the enumerator where it found
+something else. For an unqualified call that is resolved at the definition,
+`definition_candidates_after_move` gives no candidates to compare.
+
+A using-declaration for a member of its own namespace, or of an inline
+namespace of it at any depth, is transparent for `found_key`, in
+`definition_candidates` and in `definition_candidates_after_move`: the key
+is that of the member. Lookup there finds the member without the
+using-declaration too, and finds the one or the other depending only on
+which was declared before the use. Both namespaces are taken by their paths
+after the move, so the namespace a using-declaration lands in decides. Under
+a namespace-wide rename a declaration of the destination has no key, so there
+only a member of the renamed namespace is concerned. In a chain, the first
+using-declaration for a member of another namespace stays visible. `decl_key`
+and `how` do not change.
+
+A target that a namespace has only through a using-directive is no member of
+it, and a using-declaration for it stays visible, however it is written. The
+difference is real: the using-declaration hides what else the directive
+brings later ([namespace.qual]/2). A using-declaration in an inline namespace
+for a member of the namespace around it stays visible too: the inline
+namespace does not have that member without it.
+
+Three more questions are left to the edited text's parse, because the plan
+does not compare positions there. A using-declaration that the edit puts
+before its target is accepted, and that text does not compile. If the named
+namespace gained an overload after the using-declaration, the destination
+does not have it, and the edit puts the using-declaration after it, that
+names more functions after the move. The candidate queries give what the
+pre-edit parse found, without the added function: a call that chooses it, or
+a dependent call that can, differs from the edited parse there and nowhere
+else. If the destination has nothing under the name, a later entity of any
+kind in the named namespace is no collision, and a using-declaration placed
+after it can name that one. Last, a using-declaration of another namespace
+that stays, stands after the moved one and names the same function names the
+moved one in the edited text. A call through it keeps its `decl_key`, and
+has another `found_key` in the edited parse than
+`definition_candidates_after_move` gives.
+
+A moved function or function template beside an overload of the destination
+is accepted, although a call can choose the other one in the edited text
+(WP-6684).
+
 Overload correspondence uses the selectively encoded signature, including
 the actual parameter types, template head and return type where overload
 identity uses them, and associated constraints ([basic.scope.scope],
