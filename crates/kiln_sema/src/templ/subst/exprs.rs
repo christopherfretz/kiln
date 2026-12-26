@@ -6423,9 +6423,10 @@ impl Substituter<'_, '_, '_> {
         }
     }
 
-    /// The pattern full-expression `e` of a `return` operand or a default
-    /// argument without its `ExprWithCleanups`, as clang's
-    /// `TransformInitializer` strips it there too (`TransformReturnStmt`,
+    /// The pattern full-expression `e` of a `return` or `co_return`
+    /// operand or a default argument without its `ExprWithCleanups`, as
+    /// clang's `TransformInitializer` strips it there too
+    /// (`TransformReturnStmt`, `TransformCoreturnStmt`,
     /// `SubstDefaultArgument`). The instantiation converts the operand to
     /// a type the pattern could not (a dependent or deduced return type,
     /// a dependent parameter type), and the rebuilt action finishes the

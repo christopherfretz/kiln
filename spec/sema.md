@@ -15410,6 +15410,11 @@ own full-expressions and do not take them (`coro_isolated`), and in a
 template pattern the operand is finished as a full-expression, so an
 instantiation keeps the non-dependent values (`co_return sq(3) + t;`,
 `tests/conformance/stmt.return.coroutine/immediate-invocation-in-template-operand-run.cpp`).
+The pattern's full-expression ends there only: the instantiation strips
+its `ExprWithCleanups` (`Substituter::without_cleanups`), and the
+operand's temporaries are destroyed at the end of the full-expression of
+the `return_value` call, as outside a template ([class.temporary]/4,
+WP-6321; `tests/conformance/stmt.return.coroutine/operand-order-cxx20-o0-run.cpp`).
 
 **The body (`complete_coroutine_body`, clang
 `CheckCompletedCoroutineBody`).** At the end of a non-template

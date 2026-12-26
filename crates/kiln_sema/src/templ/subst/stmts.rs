@@ -591,7 +591,10 @@ impl Substituter<'_, '_, '_> {
                 Ok(self.sema.builder().attributed_stmt(&kept, sub, loc))
             }
             StmtKind::CXXTryStmt => self.try_stmt(s),
-            // [stmt.return.coroutine] (clang `TransformCoreturnStmt`).
+            // [stmt.return.coroutine] (clang `TransformCoreturnStmt`). The
+            // operand is a full-expression in the pattern only: here it is
+            // part of the `return_value` call, whose end destroys its
+            // temporaries ([class.temporary]/4), as for `return`.
             StmtKind::CoreturnStmt => {
                 let v = self.sema.ast.stmts.coreturn_operand(s);
                 let v = match v.and_then(|v| self.braced_source(v)) {
@@ -599,7 +602,7 @@ impl Substituter<'_, '_, '_> {
                         let l = self.braced_list(b)?;
                         Some(self.sema.act_on_braced_arg(l))
                     }
-                    None => self.opt_expr(v)?,
+                    None => self.opt_expr(v.map(|v| self.without_cleanups(v)))?,
                 };
                 Ok(self.sema.build_coreturn(v, loc))
             }
