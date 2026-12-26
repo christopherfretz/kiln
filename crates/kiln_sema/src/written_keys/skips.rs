@@ -668,13 +668,14 @@ impl Sema<'_, '_> {
                     let at = refs.get(w).range.lo;
                     !done.iter().any(|d| d.lo <= at && at < d.hi)
                 };
-                if let Some(at) = self.parameter_behind(
-                    self.region_names(s, |_, _| true)
-                        .map(|x| x.0)
-                        .filter(|&w| within(w) && open(w)),
-                    None,
-                    from.filter(|&p| range.lo <= p && p <= range.hi),
-                ) {
+                let names: Vec<WrittenRefId> = self
+                    .region_names(s, |_, _| true)
+                    .map(|x| x.0)
+                    .filter(|&w| within(w) && open(w))
+                    .collect();
+                let from = from.filter(|&p| range.lo <= p && p <= range.hi);
+                if let Some((at, word)) = self.left_in_requirement(s, e, from, &names) {
+                    let reason = if word == SkipReason::Unknown { reason } else { word };
                     operands.push(SkippedName::operand(at, reason));
                 }
             }
@@ -1084,8 +1085,10 @@ impl Sema<'_, '_> {
     /// template parameter behind `from` (anywhere when that is not known):
     /// the template name in front of the parameter if there is one, else the
     /// parameter. `own`: only parameters of that template level, without
-    /// that many given ones.
-    fn parameter_behind(
+    /// that many given ones. Without it, a name that a class template declares
+    /// stands for the parameters it depends on
+    /// ([`Self::depends_by_declaration`]).
+    pub(super) fn parameter_behind(
         &self,
         names: impl Iterator<Item = WrittenRefId>,
         own: Option<(u16, u16)>,
@@ -1103,7 +1106,7 @@ impl Sema<'_, '_> {
             DeclKind::ParmVar => self.ast.decls.get(d).ty().is_some_and(|t| {
                 self.ast.types.qflags(t).intersects(TypeFlags::DEPENDENT_INSTANTIATION)
             }),
-            _ => false,
+            _ => own.is_none() && self.depends_by_declaration(d),
         };
         let mut template: Option<Loc> = None;
         let mut behind: Vec<WrittenRefId> =
@@ -1120,6 +1123,31 @@ impl Sema<'_, '_> {
             }
         }
         None
+    }
+
+    /// Whether `d`, no template parameter, depends on one by its declaration:
+    /// a class template's pattern itself, or a member of one (or of a class
+    /// in one), and a type alias only when its type is dependent. No template
+    /// parameter is written where such a name stands (`sizeof(In)` with
+    /// `using In = X<T>`).
+    fn depends_by_declaration(&self, d: DeclId) -> bool {
+        let ast = &self.ast;
+        let of_template =
+            |c| ast.described_template(c).is_some() || ast.partial_spec_info(c).is_some();
+        let decl = ast.decls.get(d);
+        if matches!(decl.kind(), DeclKind::Typedef | DeclKind::TypeAlias) {
+            return decl.ty().is_some_and(|t| {
+                ast.types.qflags(t).intersects(TypeFlags::DEPENDENT_INSTANTIATION)
+            });
+        }
+        let mut cur = if decl.kind() == DeclKind::CXXRecord { Some(d) } else { decl.ctx() };
+        while let Some(c) = cur {
+            if of_template(c) {
+                return true;
+            }
+            cur = ast.decls.get(c).ctx();
+        }
+        false
     }
 
     /// The expressions written in pattern `region`, outside its body.
@@ -1148,8 +1176,10 @@ impl Sema<'_, '_> {
     /// The text of the expressions `roots` (in `range`, when one is given)
     /// that the lookups of `s` needed: the qualifier of a name, the object
     /// expression of a member, the operands of an operator, the arguments of
-    /// a call by an unqualified name that no declaration was chosen for and
-    /// of the call whose overload resolution failed. No lookup can take
+    /// a call by an unqualified name that no declaration was chosen for, of
+    /// such a call by a qualified name in which no class can take part
+    /// ([`Self::is_failed_call_without_class`]) and of the call whose
+    /// overload resolution failed. No lookup can take
     /// place before they are substituted, so this does not rest on an order
     /// between other parts, which the language does not give (a conversion
     /// to a type, a trailing return type, the operand of a fold).
@@ -1187,6 +1217,9 @@ impl Sema<'_, '_> {
                 RefRole::Expr | RefRole::Member if rejected || unqualified => {
                     self.expr_naming(roots, r.range.lo, RefRole::Expr)
                 }
+                RefRole::Expr if missed => self
+                    .expr_naming(roots, r.range.lo, RefRole::Expr)
+                    .filter(|&call| self.is_failed_call_without_class(s, roots, call)),
                 RefRole::Member | RefRole::Operator => self.expr_naming(roots, r.range.lo, r.role),
                 _ => None,
             };
