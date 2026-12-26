@@ -9,6 +9,8 @@
 //@ stdout: three dimensions 4 12
 //@ stdout: alias 4 6
 //@ stdout: pointer to array 6
+//@ stdout: cv-qualified 4 4 4 4 4
+//@ stdout: dependent 4 4 4 4 4 4
 //@ stdout: run-time bound 0 2 6 12
 //@ stdout: subobject destructors 4
 //@ stdout: trivial destructor 10
@@ -88,6 +90,79 @@ constexpr int pointer_to_array() {
 }
 static_assert(pointer_to_array() == 6);
 
+// Rows of cv-qualified objects: qualified in the new-expression, by the
+// conversion of the pointer, and through an alias.
+constexpr int const_rows() {
+  Log l;
+  const Y (*p)[2] = new const Y[2][2]{{&l, &l}, {&l, &l}};
+  delete[] p;
+  return l.result();
+}
+static_assert(const_rows() == 4);
+
+constexpr int volatile_rows() {
+  Log l;
+  volatile Y (*p)[2] = new volatile Y[2][2]{{&l, &l}, {&l, &l}};
+  delete[] p;
+  return l.result();
+}
+static_assert(volatile_rows() == 4);
+
+constexpr int added_const() {
+  Log l;
+  const Y (*p)[2] = new Y[2][2]{{&l, &l}, {&l, &l}};
+  delete[] p;
+  return l.result();
+}
+static_assert(added_const() == 4);
+
+using CA = const Y[2];
+constexpr int alias_of_const() {
+  Log l;
+  auto p = new CA[2]{{&l, &l}, {&l, &l}};
+  delete[] p;
+  return l.result();
+}
+static_assert(alias_of_const() == 4);
+
+constexpr int const_alias() {
+  Log l;
+  const A *p = new const A[2]{{&l, &l}, {&l, &l}};
+  delete[] p;
+  return l.result();
+}
+static_assert(const_alias() == 4);
+
+// In a template: a dependent element type, a dependent row type, and a
+// template argument that is itself the row.
+template <class T> constexpr int dependent() {
+  Log l;
+  auto p = new T[2][2]{{&l, &l}, {&l, &l}};
+  delete[] p;
+  return l.result();
+}
+static_assert(dependent<Y>() == 4);
+static_assert(dependent<const Y>() == 4);
+
+template <class T> struct W { using row = T[2]; };
+template <class T> constexpr int dependent_row() {
+  Log l;
+  auto p = new typename W<T>::row[2]{{&l, &l}, {&l, &l}};
+  delete[] p;
+  return l.result();
+}
+static_assert(dependent_row<Y>() == 4);
+static_assert(dependent_row<const Y>() == 4);
+
+template <class T> constexpr int argument_is_row() {
+  Log l;
+  auto p = new T[2]{{&l, &l}, {&l, &l}};
+  delete[] p;
+  return l.result();
+}
+static_assert(argument_is_row<A>() == 4);
+static_assert(argument_is_row<const A>() == 4);
+
 // The first bound is a function parameter, 0 included. The objects are
 // default-initialized and entered in the log afterwards.
 constexpr int bound(int n) {
@@ -159,6 +234,14 @@ int main() {
   printf(" %d\n", f());
   f = pointer_to_array;
   printf("pointer to array %d\n", f());
+  int (*volatile cv[])() = {const_rows, volatile_rows, added_const, alias_of_const, const_alias};
+  printf("cv-qualified");
+  for (auto h : cv) printf(" %d", h());
+  int (*volatile dep[])() = {dependent<Y>, dependent<const Y>, dependent_row<Y>,
+                             dependent_row<const Y>, argument_is_row<A>, argument_is_row<const A>};
+  printf("\ndependent");
+  for (auto h : dep) printf(" %d", h());
+  printf("\n");
   int (*volatile g)(int) = bound;
   printf("run-time bound %d %d %d", g(0), g(1), g(3));
   g = bound_three;
