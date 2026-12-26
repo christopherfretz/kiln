@@ -13611,7 +13611,16 @@ evaluated and emitted to nearest.
   element, not an initializer_list aggregate-initialized from the inner
   `{}` with size 0 (WP-1496,
   `dcl.init.list/initializer-list-ctor-inner-empty-braces-{run,errors}.cpp`).
-- **References** (`reference_list_init`, [dcl.init.list]/3.10): when
+- **References** (`reference_list_init`, [dcl.init.list]/3.9-10): a
+  single element that the referee is reference-related to initializes
+  the reference as without braces. The relation is the one of the
+  binding and of its conversion sequence (`Sema::ref_relation`), similar
+  types (CWG2352), function types up to `noexcept` and qualifiers under an
+  array included: `const int *const &r = {q};` with `int *q` binds to
+  `q`, and `const int *const &&r = {q};` is an error (WP-6525; both made
+  a copy of `q` before;
+  `dcl.init.list/reference-similar-element-{run,constant,errors}.cpp`).
+  `{{q}}` has no such element and makes a temporary. When
   the single element is not reference-related, a temporary of the
   referenced type is list-initialized with the reference's own kind
   (direct for `T& r{..}`, copy for `T& r = {..}`, a call argument or
