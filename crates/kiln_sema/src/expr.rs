@@ -8075,7 +8075,7 @@ impl Sema<'_, '_> {
         {
             let call = crate::deduce::DeferredCall { loc, ty, callee, at };
             let unevaluated = self.unevaluated;
-            if let Some((depth, calls)) = self.decltype_calls.last_mut()
+            if let Some((depth, calls)) = self.decltype_calls.open.last_mut()
                 && *depth == unevaluated
             {
                 calls.push(call);

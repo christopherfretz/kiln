@@ -3802,7 +3802,61 @@ reports a dropped statement, part or declaration lookup.
   with the pattern (`reference_shared_decl`); by a call that uses the default
   argument or a constructor that uses the member initializer
   (`queue_default_arg_uses`); and, for a non-type template argument, which is
-  converted once, from the record above (`note_template_arg_vars`). A class
+  converted once, from the record above (`note_template_arg_vars`). There is a
+  record only where the declaration context is dependent. What a default
+  argument of a member template of an ordinary class, or of a generic lambda in
+  an ordinary function, names is used where it is written, called or not, as in
+  clang and GCC (WP-6464,
+  `temp.inst/member-template-default-argument-variable-run.cpp`). A default
+  argument or default member initializer is a context of its own
+  (`Sema::enter_default_init`): it is potentially evaluated, and no part of the
+  constraint, also in the parameter of a lambda in an unevaluated operand or a
+  constraint-expression, because a call of the closure can use the functions it
+  names (`decltype([](int i = G<&v<4>>::get()) { return i; }){}()`). Nor is it a
+  part of the `decltype` operand around the lambda: a call there binds its
+  temporary. Two things follow the operand all the same
+  (`DecltypeCalls::in_default_arg`), as in clang. In the definition of a template,
+  the default argument's template arguments start nothing, neither there nor in
+  an instantiation; GCC starts them. The functions it calls are not covered: in
+  two forms they start a variable that clang 22 does not
+  (`temp.inst/operand-default-argument-call-*-run.cpp`; WP-5594 cures it). A
+  template head alone is no definition:
+  `template <class T> concept C = sizeof([](int i = A<&v<4>>{}.x) {}) > 0;`
+  starts `v<4>`. And a warning about run-time behavior is dropped for a generic
+  lambda and in a template (`operand_default_arg_quiet`,
+  `expr.prim.lambda/default-argument-in-operand-warnings.cpp`), where a
+  `consteval` call waits for the instantiation too. Behind the parameters of a generic
+  lambda the context is its call operator, a template (`Sema::behind_generic_lambda_params`): what
+  its return type, `noexcept` or requires-clause names starts nothing, called
+  or not, as in clang; GCC starts it. A function specialization named as a
+  template argument follows the variable (`note_template_arg_use`)
+  (`temp.inst/template-argument-use-declarator-run.cpp`,
+  `…-function-two-tu-run.cpp`). Where a generic lambda stands in a local class
+  or in the body of a function template, the instantiation of the function
+  makes the uses; GCC does too, clang does not
+  (`…-local-class-in-template-run.cpp`). In a
+  discarded statement such a template argument starts nothing at compat 22, as in
+  clang 22 (which starts it when the lambda also stands in an unevaluated operand
+  of an ordinary function; kiln does not); before,
+  one in a lambda's or local class's default argument or member initializer
+  written there does, outside a template (WP-6492, `…-variable-discarded-run.cpp`). A lambda in the default
+  argument of a function or generic lambda is part of the template: its body's
+  uses are made at a call, and what it names only as a template argument, never,
+  as in clang. At compat 22 the body of one that is not generic, with the local
+  classes there, is ordinary code when every template parameter is invented
+  (`g(auto, int i = [] { return v<4>; }())`) and no template encloses the
+  function: its uses, of variables and functions, are made where it is written.
+  One in a member function's default argument or `noexcept` stays part of the
+  template, one in a generic lambda's default argument in a member initializer
+  does not. The other parts of a function's declarator follow the same rule, a
+  member function's too (`int g(auto) requires ([] { return A<&v<4>>{}.x; }() == 1)`).
+  In a generic lambda only its parameters do: a lambda in its `noexcept`, return
+  type or requires-clause is part of the template
+  (`temp.inst/declarator-lambda-body-variable-run.cpp`). Before 22, clang 19 has
+  this for a function whose template parameters are all `auto` packs, and in a
+  requires-clause also when no other parameter has a name; kiln does not
+  (`Sema::outside_default_arg_lambdas`,
+  `temp.inst/default-argument-lambda-body-variable-run.cpp`). A class
   template's member declarations have such a record under the class, replayed
   when the class is instantiated (`mark_class_template_arg_uses`), and the
   initializer of a data member one under the member, replayed when that

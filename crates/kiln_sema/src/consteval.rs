@@ -319,9 +319,12 @@ impl Sema<'_, '_> {
     /// here: unevaluated, or in a manifestly constant-evaluated
     /// expression. A template definition is checked like clang does: its
     /// non-dependent invocations now (an instantiation shares them),
-    /// the dependent ones at instantiation.
+    /// the dependent ones at instantiation. So are those in the default
+    /// argument of a generic lambda in an unevaluated operand, which no
+    /// full-expression around it checks (WP-6464).
     pub(crate) fn immediate_exempt(&self) -> bool {
         self.unevaluated > 0
+            || self.decltype_calls.in_default_arg && self.in_template()
             || self.immediate > 0
             || self.imm.pending.const_eval > 0
             || self.func.as_ref().is_some_and(|s| self.is_consteval_kind(s.decl))

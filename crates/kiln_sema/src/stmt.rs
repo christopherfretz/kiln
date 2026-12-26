@@ -1177,6 +1177,7 @@ impl Sema<'_, '_> {
     /// or an immediate function context.
     pub(crate) fn runtime_diag_quiet(&self) -> bool {
         self.unevaluated > 0
+            || self.operand_default_arg_quiet()
             || self.constant_full_expr > 0
             || self.in_constant_evaluated()
             || self.func.as_ref().is_some_and(|f| f.rt_quiet > 0)
@@ -2617,8 +2618,12 @@ impl Sema<'_, '_> {
     /// and dropped there when `anchor` is unreachable; outside one, not
     /// emitted in the initializer of a constexpr variable or of a static
     /// data member's first, non-inline declaration (clang reads its
-    /// `ManglingContextDecl`).
+    /// `ManglingContextDecl`). Dropped where
+    /// [`Sema::operand_default_arg_quiet`].
     pub(crate) fn diag_if_reachable(&mut self, msg: kiln_diag::Diag, anchor: ExprId) {
+        if self.operand_default_arg_quiet() {
+            return;
+        }
         if let Some(st) = self.func.as_mut() {
             st.runtime_diags.push((msg, Some(anchor)));
             return;

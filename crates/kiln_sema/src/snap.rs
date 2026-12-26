@@ -403,6 +403,12 @@ impl<T: AtRest> AtRest for RefCell<T> {
     }
 }
 
+impl AtRest for crate::deduce::DecltypeCalls {
+    fn at_rest(&self) -> bool {
+        self.open.is_empty() && !self.in_default_arg
+    }
+}
+
 impl AtRest for crate::written_keys::KeyScopes {
     fn at_rest(&self) -> bool {
         crate::written_keys::KeyScopes::at_rest(self)

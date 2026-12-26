@@ -73,9 +73,18 @@ impl Sema<'_, '_> {
     /// instantiation does not convert it again. Only a non-dependent
     /// specialization of a function template is recorded.
     pub(crate) fn note_template_arg_use(&mut self, f: DeclId, loc: Loc) {
-        if self.ast.spec_info(f).is_some() {
-            let _ = self.record_template_arg_use(f, loc);
+        if self.ast.spec_info(f).is_none()
+            || self.in_dependent_operand_default()
+            || self.record_template_arg_use(f, loc)
+            || self.in_dependent_context()
+            || self.clang_compat >= 22 && self.in_discarded_statement()
+        {
+            return;
         }
+        // Used here, also in a default argument that no call uses (WP-6464).
+        let outer = self.inst.default_arg_uses.take();
+        self.note_used_for_instantiation(f, loc);
+        self.inst.default_arg_uses = outer;
     }
 
     /// Records the variables that non-type template argument `e`, formed in
@@ -89,9 +98,15 @@ impl Sema<'_, '_> {
     /// instantiated here (clang and GCC).
     pub(crate) fn note_template_arg_vars(&mut self, e: ExprId) {
         let in_template = self.in_template();
-        if self.unevaluated > 0 || !in_template && !self.in_default_arg_uses() {
+        if self.unevaluated > 0
+            || !in_template && !self.in_default_arg_uses()
+            || self.in_dependent_operand_default()
+        {
             return;
         }
+        // A lambda or local class written in a discarded statement: clang uses
+        // the argument there before clang 22 (WP-6492).
+        let discarded = self.clang_compat >= 22 && self.in_discarded_statement();
         let mut stack = self.take_walk_stack(e);
         while let Some(x) = stack.pop() {
             match self.ast.exprs.get(x).kind() {
@@ -102,7 +117,7 @@ impl Sema<'_, '_> {
                             || self.ast.instantiated_from(v).is_some())
                     {
                         let loc = self.eloc(x);
-                        if !in_template || !self.record_template_arg_use(v, loc) {
+                        if (!in_template || !self.record_template_arg_use(v, loc)) && !discarded {
                             self.odr_use_var_named_before(v, loc);
                         }
                     }
@@ -122,12 +137,28 @@ impl Sema<'_, '_> {
         self.put_walk_stack(stack);
     }
 
+    /// Whether a default argument or default member initializer written in an
+    /// unevaluated operand is in a template's definition: a template argument
+    /// there uses nothing, now or in an instantiation, as in clang
+    /// (`sizeof([](int i = A<&v<4>>{}.x) {})` in a function template;
+    /// WP-6464).
+    fn in_dependent_operand_default(&self) -> bool {
+        self.decltype_calls.in_default_arg && self.in_dependent_context()
+    }
+
     /// Whether the use of `f` at `loc` is recorded for the instantiations
     /// of the definition being parsed, or needs no record because `f`
     /// belongs to a template pattern.
     fn record_template_arg_use(&mut self, f: DeclId, loc: Loc) -> bool {
         if self.ast.decls.get(f).ctx().is_some_and(|c| self.is_dependent_decl_context(c)) {
             return true;
+        }
+        // The default argument of a member template of an ordinary class, or
+        // of a generic lambda in an ordinary function: neither the class nor
+        // the function is instantiated, so no record of theirs is read. The
+        // use is made here (clang and GCC, WP-6464).
+        if !self.in_dependent_context() {
+            return false;
         }
         let Some(mut cur) = self.func.as_ref().map(|s| s.decl) else {
             // In a class template's definition: its instantiation replays, or
@@ -136,7 +167,7 @@ impl Sema<'_, '_> {
             if self.kind_of(class).payload() != PayloadClass::Record
                 || self.kind_of(f) != DeclKind::Var
             {
-                return false;
+                return self.behind_generic_lambda_params();
             }
             let member = match self.nsdmi_this.last() {
                 Some(&(f, _)) if self.ast.decls.field(f).is_some() => Some(f),

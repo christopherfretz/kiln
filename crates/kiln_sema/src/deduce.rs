@@ -24,6 +24,20 @@ pub(crate) struct DeferredCall {
     pub at: Loc,
 }
 
+/// The operands being parsed that a lambda's body, a default argument and
+/// an instantiation set aside together ([`Sema::decltype_calls`]).
+#[derive(Debug, Default)]
+pub(crate) struct DecltypeCalls {
+    /// The operands of the `decltype`s, innermost last: the unevaluated
+    /// depth of each and the calls with an incomplete class prvalue result
+    /// it deferred ([dcl.type.decltype]/2).
+    pub(crate) open: Vec<(u32, Vec<DeferredCall>)>,
+    /// In a default argument or default member initializer written in an
+    /// unevaluated operand, where [`Sema::enter_default_init`] sets
+    /// `unevaluated` to zero (WP-6464).
+    pub(crate) in_default_arg: bool,
+}
+
 /// Marker bit on `Sema::decltype_calls` depth entries pushed by
 /// [`Sema::enter_noexcept_expr`] (WP-3956): clears clang's `LambdaContextDecl`
 /// without matching `decltype`'s `depth == self.unevaluated` checks.
@@ -75,7 +89,7 @@ impl Sema<'_, '_> {
     /// arena length so only this operand's references are completed.
     pub fn enter_decltype(&mut self) -> usize {
         self.enter_unevaluated();
-        self.decltype_calls.push((self.unevaluated, Vec::new()));
+        self.decltype_calls.open.push((self.unevaluated, Vec::new()));
         self.ast.exprs.len()
     }
 
@@ -87,7 +101,7 @@ impl Sema<'_, '_> {
     pub fn exit_decltype(&mut self, e: Option<ExprId>, mark: usize) -> bool {
         self.exit_unevaluated();
         let invalid = self.flush_member_refs_since(mark);
-        let Some((_, calls)) = self.decltype_calls.pop() else { return invalid };
+        let Some((_, calls)) = self.decltype_calls.open.pop() else { return invalid };
         if invalid || calls.is_empty() {
             return invalid;
         }
@@ -109,13 +123,13 @@ impl Sema<'_, '_> {
     /// `LambdaContextDecl` cleared (WP-3956).
     pub fn enter_noexcept_expr(&mut self) {
         self.enter_unevaluated();
-        self.decltype_calls.push((self.unevaluated | NOEXCEPT_EXPR_BIT, Vec::new()));
+        self.decltype_calls.open.push((self.unevaluated | NOEXCEPT_EXPR_BIT, Vec::new()));
     }
 
     /// Leaves the operand of `noexcept(e)`.
     pub fn exit_noexcept_expr(&mut self) {
         self.exit_unevaluated();
-        let _ = self.decltype_calls.pop();
+        let _ = self.decltype_calls.open.pop();
     }
 
     /// The location of the call `e` denotes for [dcl.type.decltype]/2.

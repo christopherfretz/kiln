@@ -977,7 +977,7 @@ impl Parser<'_, '_> {
                 if let Some(&param) = params.get(i) {
                     p.s.act_on_start_delayed_default_arg(param);
                 }
-                let mark = p.s.begin_default_arg_uses();
+                let mark = p.s.enter_default_init();
                 let reads = p.s.begin_part_extent_reads(
                     kiln_sema::PartRead::DefaultArg,
                     params.get(i).copied(),
@@ -1022,7 +1022,7 @@ impl Parser<'_, '_> {
                     kiln_sema::PartRead::DefaultArg,
                     params.get(i).copied(),
                 );
-                p.s.end_default_arg_uses(mark, arg);
+                p.s.exit_default_init(mark, arg);
                 p.s.act_on_end_delayed_default_arg();
                 p.s.claim_written_refs(wmark, params.get(i).copied());
                 if let (Some(&param), Some(wmark)) = (params.get(i), wmark) {
@@ -1095,7 +1095,7 @@ impl Parser<'_, '_> {
         let wmark = self.s.written_ref_mark();
         self.trace(|p| format!("start_field_init({})", p.decl_name(field)));
         self.s.act_on_start_field_init(field);
-        let mark = self.s.begin_default_arg_uses();
+        let mark = self.s.enter_default_init();
         // clang 19's `ActOnFinishCXXInClassMemberInitializer` corrects the
         // delayed typos before the initialization, with no filter (WP-408).
         let typos = self.begin_typo_correction();
@@ -1120,7 +1120,7 @@ impl Parser<'_, '_> {
         let arg = (!self.s.ast.decls.get(field).has(DeclFlags::INVALID))
             .then(|| self.s.ast.decls.field(field).and_then(|x| x.init))
             .flatten();
-        self.s.end_default_arg_uses(mark, arg);
+        self.s.exit_default_init(mark, arg);
         self.s.claim_written_refs(wmark, Some(field));
         self.finish_replay();
     }
