@@ -5424,13 +5424,15 @@ here because the GCC cases reaching them are template tests:
   `ConstantExpr`, `ExprWithCleanups`, and `CXXBindTemporaryExpr`
   around written expressions (`CXXTemporaryObjectExpr`, `CallExpr`, etc.)
   stay intact because the shared inner expression is not rebuilt. The
-  full-expression of a `return` operand and of a default argument is the
-  exception: as clang's `TransformInitializer` does for them
-  (`TransformReturnStmt`, `SubstDefaultArgument`), the instantiation
-  strips the pattern's `ExprWithCleanups` before it substitutes the
-  operand (`Substituter::without_cleanups`), and the rebuilt `return` or
-  default argument finishes a full-expression of its own around the
-  operand's conversion. The pattern could not convert the operand to a
+  full-expression of a `return` or `co_return` operand and of a default
+  argument is the exception: as clang's `TransformInitializer` does for
+  them (`TransformReturnStmt`, `TransformCoreturnStmt`,
+  `SubstDefaultArgument`), the instantiation strips the pattern's
+  `ExprWithCleanups` before it substitutes the operand
+  (`Substituter::without_cleanups`), and the rebuilt `return`, `co_return`
+  (its `return_value` call, WP-6321) or default argument finishes a
+  full-expression of its own around the operand's conversion. The pattern
+  could not convert the operand to a
   deduced or dependent return type or to a dependent parameter type, so
   the instantiation does, and the operand's temporaries must outlive that
   conversion ([class.temporary]/4). Before WP-5103 the conversion wrapped

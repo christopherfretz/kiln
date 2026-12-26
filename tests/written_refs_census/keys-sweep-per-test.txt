@@ -473,6 +473,11 @@ tests/conformance/stmt.expand/reflection-info-range-run.cpp unswept:spec-replay=
 tests/conformance/stmt.for/increment-co-await-run.cpp unrecorded-selection=33
 tests/conformance/stmt.ranged/constexpr-sum.cpp unrecorded-selection=31
 tests/conformance/stmt.return.coroutine/immediate-invocation-in-template-operand-run.cpp unrecorded-selection=33
+tests/conformance/stmt.return.coroutine/operand-forms-in-template-run.cpp unrecorded-selection=41
+tests/conformance/stmt.return.coroutine/operand-order-cxx20-o0-run.cpp unrecorded-selection=43
+tests/conformance/stmt.return.coroutine/operand-order-cxx20-o2-run.cpp unrecorded-selection=43
+tests/conformance/stmt.return.coroutine/operand-order-cxx23-o0-run.cpp unrecorded-selection=43
+tests/conformance/stmt.return.coroutine/operand-order-cxx23-o2-run.cpp unrecorded-selection=43
 tests/conformance/stmt.return/returned-temporary-make-from-tuple-cxx23.cpp unrecorded-selection=1
 tests/conformance/stringbuf.virtuals/libcxx-intmax-payload-compile-mem.cpp unswept:spec-replay=5 unrecorded-selection=179
 tests/conformance/support.c.headers.other/stddef-global-nullptr-t-ok.cpp unrecorded-selection=1
