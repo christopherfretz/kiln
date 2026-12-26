@@ -9,9 +9,10 @@
 //! an upcast a `DerivedToBase` cast and a downcast a `BaseToDerived` cast,
 //! each with its base path (as clang's `CastOperation` builds them).
 
-use kiln_ast::expr::{CastKind, ExprFlags, ValueCategory};
+use kiln_ast::expr::{CastKind, ExprFlags, ExprKind, ValueCategory};
+use kiln_ast::templates::SpecKind;
 use kiln_ast::types::TypeView;
-use kiln_ast::{ExprId, ListId, QualType};
+use kiln_ast::{DeclId, ExprId, ListId, QualType};
 use kiln_diag::DiagId;
 use kiln_source::Loc;
 
@@ -22,6 +23,76 @@ use crate::conv::bases::{BaseSearch, ambiguous_paths_string, find_base, path_lis
 use crate::init::Initializer;
 
 impl Sema<'_, '_> {
+    /// Whether the code being checked is in the body of an implicit
+    /// instantiation of `std::move`, `std::forward` or another of the
+    /// library templates clang knows as builtins
+    /// ([`Sema::is_non_addressable_std_fn`]) that nothing needs. clang does
+    /// not instantiate such a body (`InstantiateFunctionDefinition`), so a
+    /// cast in it, or in a lambda or a local class of it, completes no
+    /// class there; kiln does instantiate it (WP-6353). The body is needed
+    /// when the function's address was taken (allowed before C++20).
+    fn in_unneeded_std_fn_body(&self) -> bool {
+        let mut at = Some(self.ctx);
+        while let Some(d) = at {
+            if let Some((_, info)) = self.ast.spec_info(d)
+                && matches!(info.kind, SpecKind::ImplicitInstantiation | SpecKind::Undeclared)
+                && self.is_non_addressable_std_fn(d)
+            {
+                let f = self.ast.first(d);
+                return !self
+                    .std_non_addr_warned
+                    .iter()
+                    .any(|&e| self.ast.first(self.ast.exprs.decl(e)) == f);
+            }
+            at = self.ast.decls.get(d).ctx();
+        }
+        false
+    }
+
+    /// Completes the classes the casts in `f`'s body look at, which its
+    /// implicit instantiation left out ([`Sema::in_unneeded_std_fn_body`]):
+    /// something needs the body now, its address or an explicit
+    /// instantiation at `loc`. Nothing for another function or one not
+    /// instantiated yet.
+    pub(crate) fn complete_std_fn_casts(&mut self, f: DeclId, loc: Loc) {
+        if self.ast.spec_info(f).is_none() || !self.is_non_addressable_std_fn(f) {
+            return;
+        }
+        let Some(def) = self.ast.definition(f) else { return };
+        let mut casts = Vec::new();
+        kiln_ast::dump::for_each_decl_expr(&self.ast, def, |e| {
+            let n = self.ast.exprs.get(e);
+            if n.kind() == ExprKind::CXXStaticCastExpr
+                && n.value_category() != ValueCategory::PRValue
+            {
+                let kids = self.ast.exprs.children(e, &self.ast.lists);
+                let from = kids.first().map(|&k| self.ast.exprs.get(k).ty());
+                casts.extend(from.map(|from| (from, n.ty())));
+            }
+        });
+        for (from, to) in casts {
+            self.complete_static_ref_cast(from, to, loc);
+        }
+    }
+
+    /// [expr.static.cast]/2 comes first: whether the referent `to` is
+    /// derived from the operand's class is only known for complete classes,
+    /// so a `static_cast` of a `from` completes the operand's type and
+    /// then, if that is complete, the referent, also when they are the same
+    /// or no classes (clang `TryStaticDowncast`; WP-6353). An array
+    /// completes its element class unless its bound is unknown: that type is
+    /// incomplete whatever its element is. An undefined template is no
+    /// error.
+    fn complete_static_ref_cast(&mut self, from: QualType, to: QualType, loc: Loc) {
+        for q in [from, to] {
+            let t = &self.ast.types;
+            let unknown_bound = matches!(t.canonical_view(q), TypeView::IncompleteArray(_));
+            if unknown_bound || !(t.is_function(q) || self.require_complete_silent(q, loc)) {
+                return;
+            }
+        }
+    }
+
     /// `style<ty>(e)` for a reference type `ty`. `loc` is the cast's
     /// start, `rparen` its `)`.
     pub(super) fn ref_cast(
@@ -52,6 +123,14 @@ impl Sema<'_, '_> {
         let keeps_cv =
             self.ast.types.effective_quals(r).contains(self.ast.types.effective_quals(et));
         let same = self.ast.types.same_unqualified(r, et);
+        // A C-style or functional cast is a `const_cast` before it is a
+        // `static_cast`, so one to the same class completes nothing.
+        if style == CastStyle::Static
+            && (!lref || evk == ValueCategory::LValue)
+            && !self.in_unneeded_std_fn_body()
+        {
+            self.complete_static_ref_cast(et, r, loc);
+        }
         if binds {
             // [expr.static.cast]/4, [expr.const.cast]/4: the same type,
             // (for `const_cast` and the C-style cast) cv-qualification
@@ -250,13 +329,7 @@ impl Sema<'_, '_> {
 
     /// clang `err_static_downcast_via_virtual` ([expr.static.cast]/2,
     /// /11): a downcast from `from` to `to` through virtual base `v`.
-    fn static_downcast_via_virtual(
-        &mut self,
-        from: QualType,
-        to: QualType,
-        v: kiln_ast::DeclId,
-        loc: Loc,
-    ) {
+    fn static_downcast_via_virtual(&mut self, from: QualType, to: QualType, v: DeclId, loc: Loc) {
         let vt = QualType::unqual(self.ast.types.record_type(v));
         let msg = self
             .diag(DiagId::sema_static_downcast_via_virtual, loc)
@@ -276,18 +349,20 @@ impl Sema<'_, '_> {
         &mut self,
         style: CastStyle,
         from: QualType,
-        fc: kiln_ast::DeclId,
+        fc: DeclId,
         to: QualType,
-        tc: kiln_ast::DeclId,
+        tc: DeclId,
         loc: Loc,
         operand: Loc,
-    ) -> Result<Option<(CastKind, Option<ListId>)>, kiln_ast::DeclId> {
+    ) -> Result<Option<(CastKind, Option<ListId>)>, DeclId> {
         let (fu, tu) = (conv::strip_cv(self, from), conv::strip_cv(self, to));
         // The relation is only known for complete classes: a class
         // template specialization is instantiated first ([temp.inst]/2;
         // clang `isCompleteType` in `TryStaticDowncast`).
-        let _ = self.require_complete_silent(fu, loc);
-        let _ = self.require_complete_silent(tu, loc);
+        // It looks at the other class only when the operand's is complete.
+        if self.require_complete_silent(fu, loc) {
+            let _ = self.require_complete_silent(tu, loc);
+        }
         match find_base(self, fc, tc) {
             BaseSearch::Unique(p) => {
                 if !style.ignores_base_access() {

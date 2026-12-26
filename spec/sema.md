@@ -7836,6 +7836,86 @@ the initializer, or after default initialization, and before the
     ([expr.static.cast]/4, a parenthesized aggregate initialization); when that initialization fails its
     diagnostics are dropped for the generic message
     (`expr.static.cast/cast-to-array*.cpp`; WP-1497).
+- **Which class a cast completes** ([expr.static.cast]/2, [temp.inst]/2;
+  WP-6353). A `static_cast` of an lvalue to a reference, or of any operand to
+  an rvalue reference, first completes the operand's type and then, if that is
+  complete now, the referent (clang `TryStaticDowncast`), also when both are
+  the same class and when one of them is no class: `static_cast<U &>(u)`, a
+  forwarding `static_cast<T &&>(t)` and the invalid `static_cast<U &>(i)` of
+  an `int` instantiate `U`. (The name of an overload set is an operand of no
+  class too: clang instantiates `U` for `static_cast<U &>(f)`, kiln does not,
+  WP-6451.) An ill-formed definition is an error there, in a
+  requirement too; an undefined class is none. An array of known bound
+  completes its element class (clang; g++ 14 and 16 do not); an array of
+  unknown bound is an incomplete type and completes nothing.
+
+  The body of an implicit instantiation of `std::move`, `std::forward` or
+  another library function clang treats as a builtin
+  (`is_non_addressable_std_fn`: not under `-fno-builtin`) completes nothing by
+  such a cast, nor do the lambdas and local classes in it, because clang does
+  not instantiate that body for a call (`in_unneeded_std_fn_body`). An explicit
+  specialization, a function that is no template and a user's own `move` are
+  functions as any other. clang does instantiate the body when something else
+  needs it (`complete_std_fn_casts`). For a `constexpr` function, as
+  `std::move` and `std::forward` are from C++14 and `std::addressof` from
+  C++17, kiln completes the classes as clang does in these orders, each a row
+  of `std-move-body-needed.cpp`:
+  - the address is taken (allowed before C++20): alone, after a call, after an
+    explicit instantiation declaration, and after a call and then that
+    declaration;
+  - the address stands in an unevaluated operand (`decltype(&std::move<U &>)`)
+    or, not dependent, in a template that is never instantiated, and there is
+    a call before or after it;
+  - an explicit instantiation definition: alone, after a call, after the
+    declaration, and after the declaration and then a call;
+  - a call after the explicit instantiation declaration, with no call before
+    the declaration.
+
+  clang 19 and 22 complete the classes in these orders too, and kiln does not
+  (WP-6563):
+  - a call, the explicit instantiation declaration, and then another call or
+    the definition;
+  - the address in an unevaluated operand or in a template that is never
+    instantiated, without any call;
+  - the explicit instantiation declaration, and then calls only in templates
+    that are never instantiated;
+  - the address of a function that is not `constexpr`; kiln completes the
+    classes of such a function at an explicit instantiation definition only;
+  - for a cast in a type the body names (a typedef, the trailing return type of
+    a lambda), the address or the explicit instantiation definition after a
+    call.
+
+  Only these casts are left out. Anything else in such a body that needs a
+  complete class, a cast to a base class or `sizeof(t)` for example, completes
+  it in kiln for a call too, and in clang not (WP-6563). A call of a library
+  function whose return type is deduced (`auto && as_const(T &)`) is an error in
+  clang, "cannot be used before it is defined"; kiln accepts it and completes
+  nothing.
+
+  These complete nothing: a `static_cast` of an xvalue to `const U &`; a
+  C-style or functional cast to a reference to the same class, which is a
+  `const_cast` first; `const_cast` and `reinterpret_cast`; a cast to a pointer
+  to the same class or to or from `void *` (`dynamic_cast` excepted); and a
+  cast to `void` of a glvalue that is not volatile (a volatile one: "discarded
+  volatile glvalues"). Between a class and its base, a derived or an unrelated
+  class, `static_cast` and the C-style and functional casts complete the
+  classes, through pointers too, as `dynamic_cast` always does; when the
+  operand of a cast to an lvalue reference to non-const is of an incomplete
+  class, the referent is left alone, as in clang (g++ completes it). Not
+  completed, where clang does complete (WP-6451): the referent of a C-style or functional cast
+  whose operand is no class or an array; the element class of an array in such
+  a cast, behind a pointer, or in a `static_cast` of an xvalue array to an
+  lvalue reference to another type (`const U (&)[]`, `U &`); `U` in
+  `static_cast<U (&&)[2]>` of an lvalue of an incomplete class; and the class
+  of a pointer cast to or from an unrelated pointer to no class or, by
+  `static_cast` from a pointer to const, to `void *`. Completed, where clang
+  does not: `U` in a cast to `U *` of a pointer to an undefined class.
+  Tests: `expr.static.cast/completes-the-class.cpp`,
+  `completes-the-class-operands.cpp`, `completes-the-class-run.cpp`,
+  `completes-the-class-unknown-bound-run.cpp`,
+  `completes-ill-formed-class.cpp`, `std-move-completes-nothing.cpp`,
+  `std-move-body-needed.cpp`, `std-move-function-list.cpp`,
+  `std-move-no-builtin.cpp`.
 - **Member-pointer conversions through a base** ([conv.mem]/2,
   [expr.static.cast]/12, [expr.cast]/4; WP-1539): the implicit
   conversion from `T B::*` to `T D::*` and `static_cast` the other way
