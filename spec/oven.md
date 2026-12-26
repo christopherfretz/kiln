@@ -5257,6 +5257,12 @@ clang 19's `ComplexExprEvaluator` folds on the two parts in registers
 (`cx_regs`), left operand first; `cx_init` stores a result into its
 destination. A complex value from anything else (a call, a list, `?:`,
 a statement expression) is materialized and its parts loaded.
+A list of two clauses holds the parts; a list of one clause holds the whole
+value, already converted to the complex type (clang `CheckComplexType`,
+`VisitInitListExpr`; `init_aggr`, WP-5812). The operand `x` of GNU `x ?: y` is
+evaluated once into a temporary that its opaque values read
+(`bind_source`). A complex conversion asked for as a scalar (`cast`) has
+no constant value: the generic note, not an internal error.
 - **Folded:** unary `+ - ~` (`~` is the conjugate) and `__extension__`;
   binary `+ - * /`; `==`/`!=` (both parts equal; a NaN part compares
   unequal); every complex cast (real-to-complex, complex-to-complex,
@@ -5297,7 +5303,9 @@ a statement expression) is materialized and its parts loaded.
   and wider elements kiln keeps clang's Annex G formula, where GCC
   rounds correctly with MPC (an open question for M6).
 - Tests: `tests/conformance/ext.complex/constexpr.cpp`,
-  `imaginary.cpp`, `compound-assign.cpp`, `complex-bf16-rounding.cpp`.
+  `imaginary.cpp`, `compound-assign.cpp`, `complex-bf16-rounding.cpp`,
+  `one-clause-list-constexpr.cpp`;
+  `expr.cond/gnu-binary-conditional-complex-run.cpp`.
 
 ### Exceptions — Landed (WP-357, WP-368)
 P3068 (C++26, `__cpp_constexpr_exceptions` 202411L): a throw-expression,
