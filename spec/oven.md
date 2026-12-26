@@ -4451,7 +4451,9 @@ runs ([class.dtor]/5).
 
 **Destruction (cleanups).** `PushCleanup [p, dtor, ty]` registers the
 destruction of the object (or of each element of an array, aux 1: of a
-heap array whose count is the allocation's) on the Oven's cleanup stack
+heap array whose count is the allocation's, `ty` being its innermost
+element type, so that every class object of an array of arrays is
+destroyed, [expr.delete]/6) on the Oven's cleanup stack
 (`Oven::cleanups`, entries `Cleanup { this, func, pc, depth }`, `depth`
 the call-stack depth of the registering frame; kept there rather than as
 a mark in `Frame`, which every call pushes and which stays at 32 bytes).

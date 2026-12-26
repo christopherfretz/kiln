@@ -573,7 +573,13 @@ impl Compiler<'_> {
                 }
             };
             let loc = self.ast().exprs.get(e).loc();
-            self.push_cleanup(p, pointee, u32::from(array), loc);
+            // Every class object is an element here: those of an array of
+            // arrays are the elements of its rows.
+            let mut obj = pointee;
+            while array && let TyKind::Array { elem, .. } = self.kind(obj) {
+                obj = elem;
+            }
+            self.push_cleanup(p, obj, u32::from(array), loc);
             self.emit(Op::ScopeExit, 0, &[mark]);
             self.next = m;
         }
