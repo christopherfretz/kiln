@@ -89,4 +89,15 @@ mod tests {
         let names: Vec<_> = phases.ended.iter().map(|(name, _)| *name).collect();
         assert_eq!(names, ["build", "corpus"]);
     }
+
+    /// The seconds of a phase are measured: one that sleeps is recorded with
+    /// at least that time and its line does not read `0.0s`.
+    #[test]
+    fn a_timed_phase_is_measured() {
+        let mut phases = Phases::new(Vec::new());
+        phases.time("build", || std::thread::sleep(Duration::from_millis(120)));
+        assert!(phases.ended[0].1 >= Duration::from_millis(120));
+        let printed = String::from_utf8(phases.out.clone()).unwrap();
+        assert!(!printed.ends_with(": 0.0s\n"), "{printed}");
+    }
 }
