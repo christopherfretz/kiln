@@ -55,6 +55,14 @@ const NEUTRAL: &[AttrKind] = &[
 /// The attributes the walk of a name looks at by itself.
 const WALKED: &[AttrKind] = &[AttrKind::ABI_TAG, AttrKind::ENABLE_IF, AttrKind::PASS_OBJECT_SIZE];
 
+/// The attributes g++ 13 to 16 write into the name of a function type and
+/// the parser does not know. They leave no node, only their spelling.
+const UNSEEN_OF_FUNCTION_TYPES: &[&str] =
+    &["transaction_safe", "transaction_unsafe", "no_callee_saved_registers"];
+
+/// The one they write into the name of any type.
+const UNSEEN_OF_TYPES: &[&str] = &["strub"];
+
 /// The attributes of a unit that a name of g++ may depend on.
 #[derive(Default)]
 pub(super) struct Marks {
@@ -75,7 +83,11 @@ pub(super) struct Marks {
 impl Marks {
     /// The marks of unit `ast`.
     pub(super) fn of(ast: &Ast) -> Marks {
-        let mut m = Marks::default();
+        let mut m = Marks {
+            function_types: UNSEEN_OF_FUNCTION_TYPES.iter().any(|w| is_spelled(ast, w)),
+            types: UNSEEN_OF_TYPES.iter().any(|w| is_spelled(ast, w)),
+            ..Marks::default()
+        };
         for d in ast.decls.ids() {
             m.declaration(ast, d);
         }
@@ -158,6 +170,14 @@ impl Marks {
     pub(super) fn has_tag(&self, ast: &Ast, d: DeclId) -> bool {
         any_source(ast, &self.tagged, d)
     }
+}
+
+/// Whether the unit spells the attribute `word`, or anything else that is
+/// written like it. An interner that is shared may have the word from
+/// another unit, which refuses more names and gives no wrong one.
+fn is_spelled(ast: &Ast, word: &str) -> bool {
+    let symbols = ast.symbols();
+    symbols.get(word).is_some() || symbols.get(&format!("__{word}__")).is_some()
 }
 
 /// Whether `set` has `d`, its template or what they are instantiated from.

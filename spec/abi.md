@@ -2888,8 +2888,11 @@ and template named in it. The attributes of function types are not kept in
 template arguments: where a unit has one that is not `noreturn`, each name
 with a function type is refused; where it has an attribute of another kind
 of type, or one on a `typedef`, each name with a type is. An attribute the
-parser does not know leaves no trace in the AST and is not seen:
-`transaction_safe`, which g++ writes (`PDxF…`), is one.
+parser does not know leaves no node in the AST. Of those g++ 13, 14 and 16
+have, four of this kind change a name: `transaction_safe` (`PDxF…`),
+`transaction_unsafe` and `no_callee_saved_registers` of a function type, and
+`strub` of any type. A unit that spells one of these words, as an attribute
+or not, has the same names refused.
 
 *Abi tags.* A name with a tag has a shorter list of forms that may stand
 beside it (`TESTED_WITH_TAG`). The tag may be one of a namespace, a class

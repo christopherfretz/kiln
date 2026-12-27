@@ -508,6 +508,41 @@ const PROGRAMS: &[(&str, &str)] = &[
     ("type_attributes", include_str!("unit_symbols/type_attributes.cpp")),
 ];
 
+/// An attribute that kiln does not know and g++ writes into a name refuses
+/// the names it may be in: those with a function type, or with any type (a
+/// return type is one, though it may not be written).
+#[test]
+fn an_attribute_only_gnu_knows_refuses_the_names_of_its_types() {
+    const SOURCE: &str = "typedef int *Fn(const char *, ...) ATTR;\ntypedef int Ob ATTR;\n\
+        void takes(Fn *) {}\nvoid object(Ob *) {}\nvoid plain() {}\n\
+        template <class T> int t(T *) { return 1; }\n\
+        int use(Fn *f, Ob *o) { return t(f) + t(o); }\n";
+    const FUNCTIONS: [&str; 3] = ["_Z5takesPFPiPKczE", "_Z1tIFPiPKczEEiPT_", "_Z3usePFPiPKczES_"];
+    const OBJECTS: [&str; 3] = ["_Z6objectPi", "_Z1tIiEiPT_", "_Z5plainv"];
+    let (real, _) = compilers();
+    for (word, objects) in [
+        ("", false),
+        ("transaction_safe", false),
+        ("__transaction_safe__", false),
+        ("transaction_unsafe", false),
+        ("no_callee_saved_registers", false),
+        ("strub", true),
+        ("__strub__", true),
+    ] {
+        let src = SOURCE.replace("ATTR", &format!("__attribute__(({word}))"));
+        let tu = parse(&src, 22);
+        for r in real.iter().filter(|r| r.compiler.family == Family::Gnu) {
+            let rows = unit_symbols(&tu.ast, r.compiler);
+            let names = ok_names(&rows);
+            let what = format!("{word:?} for {:?}: {names:?}", r.compiler);
+            assert!(FUNCTIONS.iter().all(|&n| names.contains(n) == word.is_empty()), "{what}");
+            assert!(OBJECTS.iter().all(|&n| names.contains(n) != objects), "{what}");
+            let symbols = nm(r, "attribute_only_gnu_knows", &src);
+            assert!(names.is_subset(&symbols), "{what}, of {symbols:?}");
+        }
+    }
+}
+
 /// Every `Ok` name for g++ is a symbol of its object, and every symbol of
 /// g++ 13's object of a computed role has its name but for those listed. The
 /// later versions make aliases for older manglings, which are not compared.
