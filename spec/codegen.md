@@ -429,14 +429,17 @@ clang's `CodeGenModule` pipeline:
    itself and waits for the end of the unit before that. It keeps that place
    when the end of the unit hands it over again. `template <class T> inline
    auto a = e(1); template <class T> inline const auto b = a<T> + 1;` with a
-   use of `b<int>` starts `a<int>`, `b<int>`. Clang starts `b<int>` first, which reads 0; GCC has
-   kiln's order. The same holds for an explicit instantiation of `b<int>`.
+   use of `b<int>` starts `a<int>`, `b<int>`. Clang starts `b<int>` first, which
+   reads 0; GCC has kiln's order. This is a deliberate exception from clang's
+   order. The same holds for an explicit instantiation of `b<int>`.
    Only names that are evaluated count (`Cg::named_in_initializer`): not those
    in the operand of `sizeof`, `decltype`, `noexcept` or a requires-expression,
    in the branch that a constant condition leaves out, or in the body of a
    lambda, which nothing need call. A constant static data member whose type
    its initializer gave takes the other way: its odr-use queues it for the end
-   of the unit, behind what it reads (`Sema::record_placeholder_spec`).
+   of the unit, behind what it reads (`Sema::record_placeholder_spec`). That is
+   the order kiln had before, kept on purpose, and not clang's, which starts
+   the member at its reference.
    (docs/status/deviations.md;
    tests/conformance/temp.inst/{constant-reads-auto,constant-names-auto,static-member-constant}-*run.cpp)
 
