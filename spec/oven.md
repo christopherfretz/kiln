@@ -722,7 +722,8 @@ pays nothing for it.
         to the union of recorded expression flags on truncation).
         `Oven::static_init` enables checking under `track_c19` matching
         `fold_constant_init` so memo hits preserve stored flags for
-        `static_init_facts`. When
+        `static_init_facts`, which keeps them in its own side table
+        (spec/ast.md §25.3), not in `Ast::eval_rejected`. When
         `Ast::has_eval_rejected()` is true, `compile.rs` emits cold
         `bi::NOTE_REJECTED` (zero effect on unchecked folds or diagnostics,
         zero overhead when `eval_rejected` is `None`), and `resolve_var` /

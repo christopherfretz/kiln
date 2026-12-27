@@ -1,0 +1,518 @@
+//! The static-initialization facts change no declaration and reach no
+//! stored format (spec/ast.md §25.3, §25.5, WP-6796): a unit parsed with
+//! `-fkiln-static-init-facts` has the `VarData` (`spec` and `eval`) of the
+//! same unit parsed without it, bit for bit, and a PCH or a module image
+//! made with the option equals the one made without it.
+//!
+//! The fixed programs always run. Two environment variables add more, and
+//! a third counts what else the option changes:
+//!
+//! - `KILN_STATIC_INIT_CORPUS=1`: the single-file C++ tests of
+//!   `tests/codegen` and `tests/conformance`, with their `std:` and `args:`
+//!   (at level 19 with `KILN_ORACLE=19`);
+//! - `KILN_STATIC_INIT_LIST=<file>`: one unit per line, its directory and
+//!   its compiler arguments, separated by tabs;
+//! - `KILN_STATIC_INIT_REPORT=<file>`: writes, for each of those units, a
+//!   line per kind of difference outside the side table, with its size and
+//!   an example, and prints the totals. The count compares the common
+//!   declarations' headers and payloads, the size of every arena and table
+//!   of the memory report, the AST dump of the whole unit (implicit
+//!   declarations and headers included, the facts' own words taken out), the
+//!   written-reference dump, the odr-use dump and the diagnostics. It does
+//!   not see a change in place of an expression, statement or type node that
+//!   the dump does not print, nor sema's and the evaluator's own state.
+//!
+//! `KILN_STATIC_INIT_JOBS` is the number of units at a time (4).
+#![forbid(unsafe_code)]
+
+mod scratch;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use kiln_ast::Ast;
+use kiln_ast::decl::DeclKind;
+use kiln_ast::dump::{DumpOptions, dump_to_string};
+use kiln_ast::ids::DeclId;
+use kiln_driver::front_end::{FrontEndError, FrontEndOptions, run_front_end};
+
+/// One variable: its name, its specifier bits and its evaluation state.
+#[derive(PartialEq, Eq)]
+struct Var {
+    id: DeclId,
+    name: String,
+    spec: u32,
+    eval: String,
+}
+
+/// What one parse of a unit left, as far as the comparison looks.
+#[derive(Default)]
+struct Unit {
+    vars: Vec<Var>,
+    /// Everything else, only for the count.
+    rest: Option<Rest>,
+}
+
+#[derive(Default)]
+struct Rest {
+    /// Kind, name, flags, and the payload with the flags left out.
+    decls: Vec<(DeclKind, String, u8, String)>,
+    /// Elements of each arena and table.
+    sizes: BTreeMap<String, u64>,
+    dump: String,
+    refs: String,
+    odr: String,
+    diags: Vec<String>,
+}
+
+fn name_of(ast: &Ast, d: DeclId) -> String {
+    ast.decls.get(d).name().as_ident().map_or("", |s| ast.symbols().as_str(s)).to_owned()
+}
+
+/// The dump without the words the facts themselves add to a variable.
+fn without_fact_words(dump: &str) -> String {
+    let mut out = String::with_capacity(dump.len());
+    for line in dump.lines() {
+        if line.contains(" static-init=") {
+            let words = line
+                .split(' ')
+                .filter(|w| !w.starts_with("static-init=") && !w.starts_with("static-destroy="));
+            for (i, w) in words.enumerate() {
+                if i > 0 {
+                    out.push(' ');
+                }
+                out.push_str(w);
+            }
+        } else {
+            out.push_str(line);
+        }
+        out.push('\n');
+    }
+    out
+}
+
+/// Parses the unit of `args` in `dir`, or `None` when it has no AST (a
+/// command line that is not one syntax-only unit, or that the driver
+/// refuses).
+fn parse(dir: &Path, args: &[String], facts: bool, count: bool) -> Option<Unit> {
+    let mut o = FrontEndOptions::default();
+    o.static_init_facts = facts;
+    o.working_directory = Some(dir.to_owned());
+    o.call_on_cut_short = true;
+    if count {
+        o.written_refs = true;
+        o.written_ref_keys = true;
+        o.written_ref_marks = true;
+        o.odr_uses = true;
+    }
+    let r = run_front_end("kiln++", args, o, |fe| {
+        let ast = fe.ast;
+        let vars = ast.decls.ids().filter_map(|id| {
+            let v = ast.decls.var(id)?;
+            let eval = format!("{:?}", v.eval.state());
+            Some(Var { id, name: name_of(ast, id), spec: v.spec.bits(), eval })
+        });
+        let mut unit = Unit { vars: vars.collect(), rest: None };
+        if count {
+            let mut rest = Rest::default();
+            for d in ast.decls.ids() {
+                let n = ast.decls.get(d);
+                let mut data = format!("{:?} {:?} {:?} {:?} ", n.misc(), n.name(), n.ctx(), n.ty());
+                if let Some(f) = ast.decls.function(d) {
+                    let _ = write!(data, "{f:?}");
+                }
+                if let Some(r) = ast.decls.record(d) {
+                    let _ = write!(data, "{r:?}");
+                }
+                if let Some(v) = ast.decls.var(d) {
+                    let _ = write!(data, "{:?} {:?}", v.redecl, v.init);
+                }
+                rest.decls.push((n.kind(), name_of(ast, d), n.flags().bits(), data));
+            }
+            for row in ast.memory().rows {
+                // The table under test, and two rows that measure other rows.
+                if row.name != "static_init_records"
+                    && !row.name.starts_with("journal.")
+                    && !row.name.starts_with("instantiation.")
+                {
+                    rest.sizes.insert(row.name, row.count);
+                }
+            }
+            let opts = DumpOptions {
+                implicit: true,
+                all_files: true,
+                sources: Some(fe.sm),
+                main_file: fe.main_file,
+                ..DumpOptions::default()
+            };
+            rest.dump = without_fact_words(&dump_to_string(ast, &opts));
+            rest.refs = ast.written_refs.dump(ast, fe.sm, fe.main_file);
+            rest.odr = kiln_ast::odr_uses::dump(ast, fe.sm, fe.main_file);
+            unit.rest = Some(rest);
+        }
+        unit
+    });
+    let r = match r {
+        Ok(r) => r,
+        Err(FrontEndError::NotSyntaxOnly | FrontEndError::NotOneInput) => return None,
+        Err(e) => panic!("{args:?}: {e}"),
+    };
+    let mut unit = r.value?;
+    if let Some(rest) = &mut unit.rest {
+        rest.diags =
+            r.diagnostics.iter().map(|d| format!("{:?}: {}", d.level, d.message)).collect();
+    }
+    Some(unit)
+}
+
+/// The differences between the variables of `off` and those of `on`, one
+/// line each. A declaration only `on` has is the count's matter.
+fn var_differences(off: &Unit, on: &Unit) -> Vec<String> {
+    let on_vars: BTreeMap<DeclId, &Var> = on.vars.iter().map(|v| (v.id, v)).collect();
+    let mut out = Vec::new();
+    for a in &off.vars {
+        match on_vars.get(&a.id) {
+            None => out.push(format!("{} ({:?}): missing with the option", a.name, a.id)),
+            Some(b) if a != *b => out.push(format!(
+                "{} ({:?}): spec {:#010x} -> {:#010x}, eval {} -> {}",
+                a.name, a.id, a.spec, b.spec, a.eval, b.eval
+            )),
+            Some(_) => {}
+        }
+    }
+    out
+}
+
+/// The lines of `on` that `off` lacks and the reverse (as multisets), and
+/// one of them.
+fn line_differences(off: &str, on: &str) -> Option<(u64, String)> {
+    if off == on {
+        return None;
+    }
+    let mut lines: BTreeMap<&str, i64> = BTreeMap::new();
+    for l in on.lines() {
+        *lines.entry(l.trim_start_matches([' ', '|', '`', '-'])).or_default() += 1;
+    }
+    for l in off.lines() {
+        *lines.entry(l.trim_start_matches([' ', '|', '`', '-'])).or_default() -= 1;
+    }
+    let n = lines.values().map(|v| v.unsigned_abs()).sum::<u64>();
+    let example = lines.iter().find(|(_, v)| **v != 0).map_or_else(
+        || "the same lines in another order".to_owned(),
+        |(l, v)| format!("{} {l}", if *v > 0 { '+' } else { '-' }),
+    );
+    Some((n.max(1), example.chars().take(200).collect()))
+}
+
+/// Every kind of difference outside the side table: kind, size, example.
+fn count_differences(off: &Rest, on: &Rest) -> Vec<(String, u64, String)> {
+    let mut out: BTreeMap<String, (u64, String)> = BTreeMap::new();
+    let mut add = |kind: String, n: u64, example: &dyn Fn() -> String| {
+        out.entry(kind).or_insert_with(|| (0, example())).0 += n;
+    };
+    for (a, b) in off.decls.iter().zip(&on.decls) {
+        if a.2 != b.2 {
+            add(format!("declaration flags changed: {:?}", a.0), 1, &|| {
+                format!("{}: {:#04x} -> {:#04x}", a.1, a.2, b.2)
+            });
+        }
+        if a.3 != b.3 {
+            add(format!("declaration data changed: {:?}", a.0), 1, &|| {
+                format!("{}: {} -> {}", a.1, a.3, b.3).chars().take(600).collect()
+            });
+        }
+    }
+    for b in on.decls.iter().skip(off.decls.len()) {
+        add(format!("declaration added: {:?}", b.0), 1, &|| b.1.clone());
+    }
+    for (name, n) in &on.sizes {
+        let was = off.sizes.get(name).copied().unwrap_or(0);
+        if *n != was {
+            add(format!("size: {name}"), n.abs_diff(was), &|| format!("{was} -> {n}"));
+        }
+    }
+    for (kind, a, b) in [
+        ("AST dump lines", &off.dump, &on.dump),
+        ("written-reference dump lines", &off.refs, &on.refs),
+        ("odr-use dump lines", &off.odr, &on.odr),
+        ("diagnostics", &off.diags.join("\n"), &on.diags.join("\n")),
+    ] {
+        if let Some((n, example)) = line_differences(a, b) {
+            add(kind.to_owned(), n, &|| example.clone());
+        }
+    }
+    out.into_iter().map(|(k, (n, e))| (k, n, e)).collect()
+}
+
+/// A tooling client's program first, then one variable or more of each
+/// kind the facts distinguish.
+const PROGRAMS: [(&str, &str); 12] = [
+    ("static local", "int g(); int f() { static int s = 3 * 7; return s + g(); }\n"),
+    (
+        "namespace-scope const class object",
+        "struct P { int a, b; constexpr P(int x) : a(x), b(x + 1) {} };\nconst P p(4);\n\
+         int use() { return p.a; }\n",
+    ),
+    ("dynamic thread_local", "int g(); thread_local int t = g();\nint use() { return t; }\n"),
+    (
+        "inline variable of a class template specialization",
+        "template <class T> struct H { static inline T v = T(6) * 7; };\n\
+         int use() { return H<int>::v; }\n",
+    ),
+    (
+        "out-of-line member of a class template",
+        "template <class T> struct Tr { int v; static Tr r; };\n\
+         template <class T> Tr<T> Tr<T>::r{1};\nint use() { return Tr<int>::r.v; }\n",
+    ),
+    (
+        "references to temporaries",
+        "struct A { int a; };\nstatic const int &r = 5;\nconst A &ra = A{3};\n\
+         int g();\nconst int &rd = g();\nint use() { static const A &l = A{r}; return l.a; }\n",
+    ),
+    (
+        "destruction",
+        "struct D { int x; constexpr D(int v) : x(v) {} constexpr ~D() {} };\n\
+         struct R { int x; constexpr R(int v) : x(v) {} ~R(); };\nD d(1); R r(2);\n\
+         static const D cd(3);\n",
+    ),
+    (
+        "constant and early static",
+        "constexpr int c = 3; const int n = c + 1; constinit int ci = n; int z; int m = n * 2;\n\
+         extern const int e; int early = e; const int e = 9; double q = 1.0 / 4; int *pz = &z;\n",
+    ),
+    (
+        "variable templates",
+        "template <class T> T vt = T(3); template <class T> inline T ivt = vt<T> + 1;\n\
+         template <> int vt<char> = 8;\nint use() { return vt<int> + ivt<long> + vt<char>; }\n",
+    ),
+    (
+        "functions the evaluation needs",
+        "template <class T> constexpr T twice(T t) { return t + t; }\n\
+         template <class T> struct W { T t; constexpr W(T u) : t(twice(u)) {} };\n\
+         W<int> w(5); int s = twice(4L);\nint use() { static W<char> l('a'); return l.t + s; }\n",
+    ),
+    (
+        "arrays and pointers",
+        "int a[] = {1, 2, 3}; const char *s = \"xy\"; struct S { int a[2]; const char *n; };\n\
+         S t[] = {{{1, 2}, \"a\"}, {{3}, \"b\"}}; int f(); int (*fp)() = f; int *end = a + 3;\n",
+    ),
+    (
+        "reliance on an enumerator range",
+        "enum E { A, B };\ninline int id(int n) { return n; }\nstatic int v = (int)(E)1;\n\
+         static union { int bu; };\nint use() { static const int k = id(v) + bu; return k; }\n",
+    ),
+];
+
+fn words(w: &[&str]) -> Vec<String> {
+    w.iter().map(|&s| s.to_owned()).collect()
+}
+
+/// With the option every variable is what it is without it.
+#[test]
+fn a_variable_is_the_same_with_the_facts() {
+    let dir = scratch::scratch("side-table");
+    let mut bad = String::new();
+    for level in ["22", "19"] {
+        for (name, src) in PROGRAMS {
+            std::fs::write(dir.join("main.cpp"), src).unwrap();
+            let compat = format!("-fclang-compat={level}");
+            let args = words(&["-fsyntax-only", "-std=c++23", "-w", &compat, "main.cpp"]);
+            let off = parse(&dir, &args, false, false).expect("parsed");
+            let on = parse(&dir, &args, true, false).expect("parsed");
+            assert!(!off.vars.is_empty(), "{name}");
+            for d in var_differences(&off, &on) {
+                let _ = writeln!(bad, "level {level}, {name}: {d}");
+            }
+        }
+    }
+    assert!(bad.is_empty(), "variables differ with the option:\n{bad}");
+}
+
+fn cpp_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    let mut entries: Vec<PathBuf> =
+        std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).collect();
+    entries.sort();
+    for p in entries {
+        if p.is_dir() {
+            cpp_files(&p, out);
+        } else if p.extension().is_some_and(|e| e == "cpp") {
+            out.push(p);
+        }
+    }
+}
+
+/// The single-file tests of the corpus: a test with modules or further
+/// units, or whose arguments name a toolchain file, is left out.
+fn corpus() -> Vec<(PathBuf, Vec<String>)> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
+    let mut files = Vec::new();
+    cpp_files(&root.join("tests/codegen"), &mut files);
+    cpp_files(&root.join("tests/conformance"), &mut files);
+    let mut out = Vec::new();
+    for p in files {
+        let Ok(src) = std::fs::read_to_string(&p) else { continue };
+        let header = || src.lines().filter_map(|l| l.strip_prefix("//@ "));
+        if header().any(|l| {
+            ["module:", "header-unit:", "unit:", "expect: pp", "expect: ice"]
+                .iter()
+                .any(|k| l.starts_with(k))
+        }) {
+            continue;
+        }
+        let test_dir = p.parent().unwrap().to_str().unwrap();
+        let mut args = words(&["-fsyntax-only", "-w"]);
+        let std = header().find_map(|l| l.strip_prefix("std:")).map_or("c++26", str::trim);
+        args.push(format!("-std={std}"));
+        if std::env::var("KILN_ORACLE").is_ok_and(|v| v == "19") {
+            args.push("-fclang-compat=19".to_owned());
+        }
+        for l in header().filter_map(|l| l.strip_prefix("args:")) {
+            args.extend(l.split_whitespace().map(|w| w.replace("%{test_dir}", test_dir)));
+        }
+        if args.iter().any(|a| a.contains("%{") || a.contains(['"', '\'', '\\'])) {
+            continue;
+        }
+        args.push(p.to_str().unwrap().to_owned());
+        out.push((root.clone(), args));
+    }
+    out
+}
+
+/// The same over the units the environment names (the module comment).
+#[test]
+fn listed_units_are_the_same_with_the_facts() {
+    let mut units = Vec::new();
+    if std::env::var_os("KILN_STATIC_INIT_CORPUS").is_some() {
+        units.extend(corpus());
+    }
+    if let Some(list) = std::env::var_os("KILN_STATIC_INIT_LIST") {
+        for l in std::fs::read_to_string(list).unwrap().lines() {
+            let mut w = l.split('\t').map(str::to_owned);
+            let dir = PathBuf::from(w.next().unwrap());
+            units.push((dir, w.collect()));
+        }
+    }
+    let report = std::env::var_os("KILN_STATIC_INIT_REPORT");
+    let jobs = std::env::var("KILN_STATIC_INIT_JOBS").map_or(4, |n| n.parse().unwrap());
+    let next = AtomicUsize::new(0);
+    // Per unit: whether it parsed, its variables' differences, the count.
+    type Row = (usize, bool, Vec<String>, Vec<(String, u64, String)>);
+    let rows: Mutex<Vec<Row>> = Mutex::new(Vec::new());
+    std::thread::scope(|s| {
+        for _ in 0..jobs {
+            s.spawn(|| {
+                loop {
+                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    let Some((dir, args)) = units.get(i) else { break };
+                    let count = report.is_some();
+                    let row = match (parse(dir, args, false, count), parse(dir, args, true, count))
+                    {
+                        (Some(off), Some(on)) => {
+                            let diffs = match (&off.rest, &on.rest) {
+                                (Some(a), Some(b)) => count_differences(a, b),
+                                _ => Vec::new(),
+                            };
+                            (i, true, var_differences(&off, &on), diffs)
+                        }
+                        (None, None) => (i, false, Vec::new(), Vec::new()),
+                        _ => panic!("{args:?}: the option decides whether there is an AST"),
+                    };
+                    rows.lock().unwrap().push(row);
+                }
+            });
+        }
+    });
+    let mut rows = rows.into_inner().unwrap();
+    rows.sort_by_key(|r| r.0);
+    let parsed = rows.iter().filter(|r| r.1).count();
+    let differ = rows.iter().filter(|r| !r.3.is_empty()).count();
+    println!("units {}, parsed {parsed}, a VarData differs in {}", units.len(), {
+        rows.iter().filter(|r| !r.2.is_empty()).count()
+    });
+    if let Some(report) = report {
+        let mut text = String::new();
+        let mut totals: BTreeMap<&str, (usize, u64)> = BTreeMap::new();
+        for (i, _, _, diffs) in &rows {
+            let unit = units[*i].1.last().unwrap();
+            for (kind, n, example) in diffs {
+                let _ = writeln!(text, "{unit}\t{kind}\t{n}\t{example}");
+                let t = totals.entry(kind).or_default();
+                *t = (t.0 + 1, t.1 + n);
+            }
+        }
+        std::fs::write(report, text).unwrap();
+        println!("units that differ outside the side table: {differ}");
+        for (kind, (units, n)) in totals {
+            println!("{units:6} units {n:8}  {kind}");
+        }
+    }
+    let bad: BTreeSet<String> = rows
+        .iter()
+        .flat_map(|r| r.2.iter().map(|d| format!("{}: {d}", units[r.0].1.last().unwrap())))
+        .collect();
+    let first: Vec<&String> = bad.iter().take(40).collect();
+    assert!(bad.is_empty(), "{} variables differ with the option: {first:#?}", bad.len());
+}
+
+/// Declarations every one of which an image carries, with a variable of
+/// each kind whose fact has a value.
+const STORED: &str = "\
+struct P { int a, b; constexpr P(int x) : a(x), b(x + 1) {} };
+struct D { int x; constexpr D(int v) : x(v) {} constexpr ~D() {} };
+template <class T> constexpr T twice(T t) { return t + t; }
+template <class T> struct H { static inline T v = T(6) * 7; };
+enum E { A, B };
+int g();
+const P p(4);
+D d(1);
+int plain = 3 * 7;
+int called = twice(4);
+int ranged = (int)(E)1;
+inline int in = 5;
+thread_local int t = g();
+double q = 1.0 / 4;
+const char *s = \"xy\";
+inline int f() { static int l = 3 * 7; return l + H<int>::v; }
+";
+
+fn kiln(dir: &Path, args: &[&str]) -> String {
+    let exe = Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++");
+    let o = Command::new(exe).current_dir(dir).args(args).output().unwrap();
+    let err = String::from_utf8_lossy(&o.stderr).into_owned();
+    assert!(o.status.success(), "{args:?}: {err}");
+    err + &String::from_utf8_lossy(&o.stdout)
+}
+
+/// A PCH and a module file with a declaration image are byte for byte the
+/// same with the option.
+#[test]
+fn a_stored_unit_is_the_same_with_the_facts() {
+    let dir = scratch::scratch("side-table-stores");
+    std::fs::write(dir.join("h.h"), STORED).unwrap();
+    std::fs::write(dir.join("m.cppm"), format!("export module m;\nexport {{\n{STORED}}}\n"))
+        .unwrap();
+    for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+        let store = |out: &str, input: &[&str]| {
+            let made = |facts: &[&str]| {
+                let head = ["-std=c++23", "-w", level];
+                let log = kiln(&dir, &[&head, facts, input, &["-o", out]].concat());
+                (std::fs::read(dir.join(out)).unwrap(), log)
+            };
+            let (off, log) = made(&[]);
+            let (on, _) = made(&["-fkiln-static-init-facts"]);
+            assert!(off == on, "{level} {out}: {} bytes, {} with the option", off.len(), on.len());
+            log
+        };
+        store("h.pch", &["-x", "c++-header", "h.h"]);
+        let log = store(
+            "m.pcm",
+            &["-fkiln-bmi-image", "-fkiln-bmi-image-census", "--precompile", "m.cppm"],
+        );
+        // The module file has its image: nothing kept it from being made.
+        assert!(log.contains(" carried, 0 not"), "{level}: {log}");
+    }
+}

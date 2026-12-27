@@ -762,7 +762,7 @@ struct VarData {                    // 28 bytes
     spec: VarSpec,                  // u32: storage(3) tls(2) init_style(2: c/call/list/paren-list) constexpr(1) constinit(1)
                                     //   inline(1) nrvo(1) exception_var(1) cxx_for_range(1) inline_implied(1)
                                     //   placeholder(2: none/auto/decltype(auto)/__auto_type, bits 14-15)
-                                    //   static_init_fact(8, bits 16-23, §25.3; not in module images)
+                                    //   unused(8, bits 16-23, always zero: §25.3)
                                     //   retired(1, bit 24, §5.1; not in module images)
     eval: VarEval,                  // u32, §9.2: 0 NotEvaluated | MAX Evaluating | MAX-1 NotConstant | else ConstValueId
     templ: TemplLink,
@@ -13194,7 +13194,7 @@ struct UnionMember { at: u32, field: DeclId }       // active member of the unio
 | cache | content |
 |---|---|
 | `ConstantExpr.b` | value of a constant expression (§5.5) |
-| `VarData.eval` | `NotEvaluated → Evaluating → Value(id) / NotConstant`; `Evaluating` detects self-reference; used for `constexpr`/`constinit` vars, `const` integral vars usable in constant expressions, and static-storage constant initialization (codegen emits the value); when it is written: below |
+| `VarData.eval` | `NotEvaluated → Evaluating → Value(id) / NotConstant`; `Evaluating` detects self-reference; used for `constexpr`/`constinit` vars, `const` integral vars usable in constant expressions; when it is written: below. The value of any other static-storage constant initialization is not here: the static-initialization facts keep theirs in a side table (§25.3) |
 | `EnumConstant` payload | value (`Int`) |
 | `TemplateArg::Value` | the converted non-type argument (spec/types.md §8.3) |
 | `TemplateParamObject` | the object's value |
@@ -13219,8 +13219,8 @@ the two forms of a `const` static data member agree: each has its value
 from its check (before WP-2504 the in-class form was evaluated by its
 check but the value dropped). A dependent initializer (a template's
 pattern) is not evaluated and stays `NotEvaluated`. A later use never
-writes `eval` (except, with `-fkiln-static-init-facts`, the end-of-unit
-pass of §25.2): an Oven that reads a variable still `NotEvaluated` (one
+writes `eval`, nor does the end-of-unit pass of
+`-fkiln-static-init-facts` (§25.2; WP-6796): an Oven that reads a variable still `NotEvaluated` (one
 no check covers: a non-`const` one read by a lax fold, an initializer
 not yet instantiated) evaluates its initializer into its own global
 object, which that Oven keeps, and leaves `eval` as it is. A module or
@@ -33147,8 +33147,10 @@ not, register a destructor or not. Without the facts it must evaluate
 the initializers again and can disagree with the compiler. With
 `-fkiln-static-init-facts` (`FrontEndOptions::static_init_facts`,
 `ParseOptions::static_init_facts`, the transient `Ast::static_init_facts`)
-sema records both on the variable, and code generation reads them
-instead of deciding again, so the two agree by construction. Off by
+sema records both in a side table of the AST, and code generation reads
+them instead of deciding again, so the two agree by construction. On, no
+variable changes: every `VarData` is bit for bit what it is without the
+option (WP-6796). Off by
 default: off, nothing is recorded, nothing is evaluated beyond what was
 before, and the IR is unchanged.
 
@@ -33211,15 +33213,17 @@ on the declaration that holds its initializer (else its definition);
 
 Each variable is evaluated at most once. A variable whose `VarData.eval`
 is already written (§9.2: `constexpr`, `const` integral) reuses it; for
-any other the constant-initialization result is written to `eval` then
-(`Value(id)` or `NotConstant`; a resource limit writes nothing), as
-clang's `CheckCompleteVariableDeclaration` caches it. Code generation
-emits a *constant* variable's value from `eval`, and reruns only the
+any other the constant-initialization result goes to the side table with
+the fact (§25.3) and `eval` stays as it is. Code generation emits a
+*constant* variable's value from the side table, and reruns only the
 early-static fold (the same `Oven::fold_static_fallback` the decision
-ran). Writing `eval` for such a variable is the one change the option
-makes beyond the fact: an `eval` value read later (debug info of a
-static data member, a lax fold of a `const` object) is the same value
-code generation would have folded.
+ran). Every other reader of `eval` (debug info of a static data member, a
+lax fold of a `const` object) finds what it finds without the option.
+
+The evaluation itself runs in the unit's own AST. What it needs, it
+makes, as any evaluation does: interned constant values and record
+layouts, and the definition of a `constexpr` function or a class template
+specialization nothing used before. Those additions are not undone.
 
 Not decided, `NotEvaluated(why)` (code generation then decides on its
 own as before): `invalid` (an invalid declaration), `init-errors` (an
@@ -33234,12 +33238,25 @@ value-dependent initializer has no fact.
 ### 25.3 Storage
 
 `kiln_ast::static_init::StaticInitFact { init: StaticInit, destruction:
-Option<StaticDestruction> }`, in spare bits 16 to 23 of `VarSpec`
-(`VarSpec::static_init_fact`, `DeclArena::set_static_init_fact`): bits 16
-to 18 the initialization (0 none, 1 constant, 2 early static, 3 dynamic,
-4 not evaluated), 19 to 21 the reason, 22 and 23 the destruction (0
-undecided, 1 trivial, 2 constant, 3 registered). No node grows; a
-round-trip unit test covers the encoding.
+Option<StaticDestruction> }`, in a side table of the `Ast` with one
+`StaticInitRecord { fact, value, rejected }` per entity, keyed by the
+declaration that holds the initializer (else the definition):
+
+- `Ast::static_init_fact(d)` is the fact, `Ast::static_init_value(d)` the
+  value of a *constant* initialization that had an initializer to
+  evaluate, `Ast::static_init_record(d)` the whole record, each from any
+  redeclaration of `d`, and `None` for a retired variable (§5.1);
+- `rejected` holds the reliance flags of the evaluation that gave the
+  value (below `-fclang-compat=22`). They are not in `Ast::eval_rejected`,
+  which is stored; a value reused from `eval` has its flags there, from
+  the check that wrote it;
+- `Ast::set_static_init_record` is the only writer. It changes no
+  declaration.
+
+The table costs nothing while it is empty, and is the row
+`static_init_records` of the memory report when it is not. Bits 16 to 23
+of `VarSpec`, which held the fact before WP-6796, are unused and always
+zero; `retired` keeps bit 24, because a snapshot holds the raw word.
 
 ### 25.4 Dump
 
@@ -33251,11 +33268,12 @@ dump is unchanged.
 ### 25.5 Snapshots and modules
 
 The option is not part of a snapshot's identity (spec/pch.md
-"Identity"). A prefix records no facts, so a snapshot holds none (the
-`VarSpec` bits are carried raw; `FORMAT_VERSION` unchanged). A module
-image never carries them: its writer masks them
-(`VarSpec::without_static_init_fact`, `IMAGE_VERSION` unchanged), and an
-importer's own definitions get its own facts.
+"Identity"). The side table is in no stored format: a snapshot leaves it
+out (and a prefix records no facts), a module image has no section for
+it, and an importer's own definitions get its own facts. The image is
+taken after the end of the unit, when the facts are recorded; because
+they change no variable, the image has the variables it has without the
+option.
 
 ### 25.6 Self-check
 
@@ -33264,9 +33282,13 @@ every compile to code (not `-fsyntax-only`, whose dumps would change):
 `KILN_STATIC_INIT_FACTS=1 cargo xtask test tests/codegen` checks that
 code generation reading the facts gives the IR it gives deciding alone.
 
-Tests: `crates/kiln_ast/src/static_init.rs` (encoding round trip),
-`crates/kiln_driver/tests/static_init_facts.rs` (every kind, the IR the
-same with the option on and off).
+Tests: `crates/kiln_driver/tests/static_init_facts.rs` (every kind, the
+IR the same with the option on and off) and
+`crates/kiln_driver/tests/static_init_side_table.rs` (every `VarData`, a
+precompiled header and a module file the same with the option on and off;
+with `KILN_STATIC_INIT_CORPUS`, `KILN_STATIC_INIT_LIST` and
+`KILN_STATIC_INIT_REPORT` also over the corpus or a list of units, with a
+count of what else in the AST differs).
 
 ## 26. Written extents of statements (WP-3702)
 

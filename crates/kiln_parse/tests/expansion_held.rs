@@ -15,7 +15,7 @@ use kiln_ast::expr_extent::WrittenExtents;
 use kiln_ast::held::HeldVarFault;
 use kiln_ast::ids::{DeclId, ExprId, StmtId};
 use kiln_ast::odr_uses::{OdrUseKind, OdrUseKinds, OdrUseState, OdrUses};
-use kiln_ast::static_init::{StaticDestruction, StaticInit, StaticInitFact};
+use kiln_ast::static_init::{StaticDestruction, StaticInit, StaticInitFact, StaticInitRecord};
 use kiln_ast::stmt::{ExpansionCount, StmtKind};
 use kiln_ast::written_refs::WrittenRef;
 use kiln_diag::{DiagEngine, DiagOptions, Level, MemorySink};
@@ -379,7 +379,7 @@ fn a_retired_variable_keeps_nothing_of_its_initializer() {
         init: StaticInit::Constant,
         destruction: Some(StaticDestruction::Trivial),
     };
-    ast.decls.set_static_init_fact(begin, fact);
+    ast.set_static_init_record(begin, StaticInitRecord { fact, value: None, rejected: 0 });
     let state = |ast: &Ast| {
         let v = ast.decls.var(begin).expect("a variable");
         let evaluated = v.eval.state() != VarEvalState::NotEvaluated;

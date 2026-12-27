@@ -4982,8 +4982,8 @@ checks every case above against clang on both triples.
 With `-fkiln-static-init-facts` (spec/ast.md §25) sema has recorded,
 for each static or thread variable, the initialization kind and the
 destruction kind by this rule and §7f's; the fold prepass then takes a
-recorded *constant* initialization's value from `VarData.eval`, reruns
-only an *early static* one's fallback fold
+recorded *constant* initialization's value from the facts' side table
+(`Ast::static_init_value`), reruns only an *early static* one's fallback fold
 (`Oven::fold_static_fallback`), folds nothing for a *dynamic* one, and
 takes a recorded destruction kind as is (`const_destroyed` for
 *constant*). A *not evaluated* fact, or none, leaves the decision to the
