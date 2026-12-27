@@ -7,24 +7,43 @@
 //! its declarator ends: one in an init-capture or in the trailing return
 //! type comes before the one around it, one in the body belongs to the call
 //! operator.
+//!
+//! Before 16, a lambda with a `static` call operator is counted by its
+//! parameters without the first one. That is not written here: what holds
+//! such a lambda gives none of its closure types a number.
 
 use std::collections::hash_map::Entry;
 
 use kiln_ast::Ast;
-use kiln_ast::decl::DeclKind;
+use kiln_ast::decl::{DeclKind, FnStorage};
 use kiln_ast::ids::DeclId;
 use kiln_source::fx::{FxHashMap, FxHashSet};
 
 use crate::emission::Emit;
 use crate::mangle::{self, gnu::GnuClosure};
 
-/// The numbers of the closure types whose place g++ is known to count so:
-/// not those of `apart`, nor any that shares its place with one of these.
+/// The closure types of a unit.
+#[derive(Default)]
+pub(super) struct Closures {
+    /// The numbers of those whose place g++ is known to count so: not those
+    /// of `apart`, nor any that shares its place with one of these.
+    pub(super) numbers: FxHashMap<DeclId, GnuClosure>,
+    /// Those beside a lambda with a `static` call operator, itself included,
+    /// which the version counts otherwise.
+    pub(super) beside_static: FxHashSet<DeclId>,
+}
+
+/// The first g++ that counts a lambda with a `static` call operator as any
+/// other.
+const COUNTS_STATIC: u32 = 16;
+
+/// How g++ `version` counts the closure types of `ast`.
 pub(super) fn numbers(
     ast: &Ast,
     emit: &Emit<'_>,
+    version: u32,
     apart: &FxHashSet<DeclId>,
-) -> FxHashMap<DeclId, GnuClosure> {
+) -> Closures {
     let mut places: FxHashMap<DeclId, Vec<(DeclId, DeclId)>> = FxHashMap::default();
     let mut unsettled: FxHashSet<DeclId> = FxHashSet::default();
     for d in ast.decls.ids().filter(|&d| ast.first(d) == d) {
@@ -46,8 +65,12 @@ pub(super) fn numbers(
             }
         }
     }
-    let mut out = FxHashMap::default();
+    let mut out = Closures::default();
     for (owner, mut closures) in places {
+        if version < COUNTS_STATIC && closures.iter().any(|&(op, _)| is_static(ast, op)) {
+            out.beside_static.extend(closures.iter().map(|&(_, d)| d));
+            continue;
+        }
         if unsettled.contains(&owner) {
             continue;
         }
@@ -72,10 +95,15 @@ pub(super) fn numbers(
                 }
                 Entry::Vacant(e) => *e.insert(1),
             };
-            out.insert(d, GnuClosure { number, owner: (!in_function).then_some(owner) });
+            out.numbers.insert(d, GnuClosure { number, owner: (!in_function).then_some(owner) });
         }
     }
     out
+}
+
+/// Whether call operator `op` is `static`.
+fn is_static(ast: &Ast, op: DeclId) -> bool {
+    ast.decls.function(op).is_some_and(|f| f.spec.storage() == FnStorage::Static)
 }
 
 /// Whether `owner` holds closure type `d` in a place g++ counts by: the body

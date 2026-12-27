@@ -2903,8 +2903,7 @@ Three forms made of these are refused, because g++ writes them otherwise:
   (`D<T, int, 3>`), for an operator over literals while the type is the
   template's own parameter (`C<T, 1 + 2>`), for a template parameter as
   the argument (`D<T, long, N>`), and for an argument with a name such as
-  `X<T>::n`. An alias template decides by its own parameters
-  as well.
+  `X<T>::n`. An alias template decides by its own parameters as well.
 - `std::allocator<T>` as a qualifier, `T` the first parameter of its
   template. g++ may take it for the class template itself and write `Sa`
   without arguments and without a substitution (`srSa5value`,
@@ -2942,8 +2941,13 @@ with g++ 13, 14 and 16:
 
 g++ numbers every closure type, those of one signature apart, in the
 function body or the initializer that holds the lambda-expression, in the
-order in which their declarators end. g++ 13 writes no constraint at all;
-a constrained friend is a member of its namespace for it. Beside one of
+order in which their declarators end. g++ 16 counts a lambda with a `static`
+call operator among them; g++ 13 and 14 count it by its parameters without
+the first one, so that `[](char, int) static` shares its numbers with
+`[](int)`. That count is not written: for g++ before 16, a function body or
+initializer that holds such a lambda answers `KnownDivergence` for all its
+closure types and what is named after them. g++ 13 writes no constraint at
+all; a constrained friend is a member of its namespace for it. Beside one of
 these forms a name may also hold what is `NotModelled` alone: an entity no
 other unit can name, an unnamed namespace (before g++ 16), a closure type
 both compilers number alike, a dependent specialization or member type, a
@@ -2964,7 +2968,9 @@ These keep a Reason: a constrained template for g++ 14 and later
 closure type in a default argument, in the initializer of a static data
 member (g++ 13 and 14 count it in the class, 16 does not), in a type or a
 signature, or beside one of these or a requires-expression in the same
-function; an explicit specialization of a `static` template of a namespace;
+function; the closure types of a function whose signatures name a closure
+type, and those beside a `static` lambda before g++ 16; a closure type in the
+initializer of a variable with an ABI tag (`NotModelled`); an explicit specialization of a `static` template of a namespace;
 and a `static` or constant variable of an unnamed namespace.
 
 The names are g++'s own. g++ also emits aliases with the names of older

@@ -224,8 +224,10 @@ pub fn unit_symbols(ast: &Ast, compiler: Compiler) -> Vec<UnitSymbol> {
         if compiler.family == Family::Clang {
             apart.extend(closures::counted_apart(ast));
         } else {
-            let closures = gnu_closures::numbers(ast, &emit, &unit.apart_closures);
-            unit.anon = unit.anon.with_gnu_qualifiers().with_gnu_names(compiler.version, closures);
+            let v = compiler.version;
+            let closures = gnu_closures::numbers(ast, &emit, v, &unit.apart_closures);
+            unit.anon = unit.anon.with_gnu_qualifiers().with_gnu_names(v, closures.numbers);
+            apart.extend(closures.beside_static);
         }
         apart.extend(&unit.apart_closures);
         unit.apart_locals = locals::beside_anonymous_unions(ast);
