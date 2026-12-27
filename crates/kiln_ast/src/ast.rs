@@ -186,6 +186,9 @@ pub struct Ast {
     /// Number of declarations restored from a PCH snapshot prefix (0 for a
     /// fresh source unit; never serialized; WP-4534).
     pub(crate) restored_decls: u32,
+    /// How many definitions were recorded ([`Ast::definitions_recorded`];
+    /// never serialized).
+    definitions: u32,
     symbols: Arc<Interner>,
     inst: InstantiationMeter,
 }
@@ -711,6 +714,7 @@ impl Ast {
             instance_id: next_ast_id(),
             eval_rejected_gen: 0,
             restored_decls: 0,
+            definitions: 0,
             symbols,
             inst: InstantiationMeter::default(),
         }
@@ -2364,7 +2368,15 @@ impl Ast {
         let r = self.decls.redecl(d).expect("set_definition on a non-redeclarable decl");
         self.redecls.set_definition(r.group, d)?;
         self.decls.mark_definition(d);
+        self.definitions = self.definitions.wrapping_add(1);
         Ok(())
+    }
+
+    /// How many times [`Ast::set_definition`] recorded one so far, also
+    /// for an entity declared long before. Only a difference within one
+    /// parse means anything.
+    pub fn definitions_recorded(&self) -> u32 {
+        self.definitions
     }
 
     /// Makes `d` its entity's definition in place of an earlier one (a C

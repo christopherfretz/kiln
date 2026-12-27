@@ -24,10 +24,6 @@ pub struct RedeclTable {
     /// The declaration that stopped being its group's latest, at every
     /// [`RedeclTable::push_redecl`] (WP-658; see [`Journal`]).
     pub journal: Journal<DeclId>,
-    /// How many definitions were recorded ([`RedeclTable::defined`]).
-    /// Not in a snapshot: only a difference within one parse is read.
-    #[snap(skip)]
-    defined: u32,
 }
 
 impl Default for RedeclTable {
@@ -36,7 +32,6 @@ impl Default for RedeclTable {
         Self {
             groups: vec![RedeclGroup { first: d, latest: d, definition: None }],
             journal: Journal::default(),
-            defined: 0,
         }
     }
 }
@@ -79,15 +74,7 @@ impl RedeclTable {
             return Err(AlreadySet { slot: "RedeclGroup.definition", existing: old.raw() });
         }
         grp.definition = Some(d);
-        self.defined += 1;
         Ok(())
-    }
-
-    /// How many times a class, an enumeration, a function or a variable got
-    /// its definition so far: it moves with every one, also one of an
-    /// entity declared long before.
-    pub fn defined(&self) -> u32 {
-        self.defined
     }
 
     /// Makes `d` the definition of `g` in place of an earlier one,

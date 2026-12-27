@@ -387,12 +387,6 @@ pub struct InstantiationStack {
     /// Not in a snapshot: transient, empty at a snapshot point (`Sema::snapshot_ready`).
     #[snap(skip)]
     pub(crate) frames: Vec<InstFrame>,
-    /// How many instantiations and substitutions
-    /// [`Sema::push_inst_frame`] let start, and exception specifications
-    /// of defaulted members were computed. Not in a snapshot: only a
-    /// difference within one parse is read ([`Sema::watch_image_argument`]).
-    #[snap(skip)]
-    pub(crate) started: u32,
     /// Frames that are not instantiations.
     pub(crate) non_inst: u32,
     /// The `ConstraintsCheck` / `ConceptCheck` frames: clang counts them
@@ -916,7 +910,7 @@ impl Sema<'_, '_> {
             self.ast.written_refs.note_instantiation_gap();
             return false;
         }
-        self.inst.stack.started = self.inst.stack.started.wrapping_add(1);
+        self.bmi.started = self.bmi.started.wrapping_add(1);
         self.record_instantiation_frame(kind, entity, template, local_trial);
         if kind.is_instantiation() {
             self.inst.report.open();

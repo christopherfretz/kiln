@@ -184,6 +184,11 @@ pub(crate) struct BmiState {
     /// The main unit has an attribute argument that no declaration image
     /// can be written with ([`Sema::watch_image_argument`]).
     pub(crate) argument_made: bool,
+    /// How many instantiations and substitutions [`Sema::push_inst_frame`]
+    /// let start, and exception specifications of defaulted members were
+    /// computed. Only a difference within one parse is read
+    /// ([`Sema::watch_image_argument`]).
+    pub(crate) started: u32,
 }
 
 impl std::fmt::Debug for BmiState {

@@ -38,8 +38,8 @@ impl Sema<'_, '_> {
     fn argument_watch(&self) -> ArgumentWatch {
         ArgumentWatch {
             decls: self.ast.decls.len(),
-            defined: self.ast.redecls.defined(),
-            started: self.inst.stack.started,
+            defined: self.ast.definitions_recorded(),
+            started: self.bmi.started,
             scheduled: self.inst.pending.len(),
         }
     }
