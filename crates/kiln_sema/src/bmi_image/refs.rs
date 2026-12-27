@@ -2492,8 +2492,8 @@ impl Writer<'_, '_, '_> {
                         order_dependent: sp.order_dependent,
                     })
                 });
-                let mut names = Vec::with_capacity(t.subst_skipped_names(id).len());
-                for n in t.subst_skipped_names(id) {
+                let mut names = Vec::with_capacity(t.subst_key_places(id).len());
+                for n in t.subst_key_places(id) {
                     let (entry, at) = match n.entry {
                         Some(w) => (map[w.index()], NONE),
                         None => (NONE, self.ref_loc(n.at).unwrap_or(NONE)),
@@ -5178,7 +5178,7 @@ fn key_failure_ok(key: &KeyRec, outcome: SubstOutcome, entries: &[EntryRec]) -> 
 
 /// A skip record that holds something, of a key with an account: places of
 /// known reasons, each an entry once or an operand, no more of them in the
-/// account than count, and stops that fit them.
+/// account than count, stops that fit them, and the places of counted misses last.
 fn skips_ok(s: &SkipsRec, unaccounted: u16, entries: u32) -> bool {
     let reason = |n: &SkipNameRec| SkipReason::from_u8(n.reason);
     let counted = s.names.iter().filter(|n| reason(n).is_some_and(SkipReason::counts)).count();
@@ -5187,6 +5187,7 @@ fn skips_ok(s: &SkipsRec, unaccounted: u16, entries: u32) -> bool {
         && unaccounted != SUBST_NO_ACCOUNT
         && s.charged <= unaccounted
         && usize::from(s.charged) <= counted
+        && s.names.is_sorted_by_key(|n| reason(n).is_some_and(SkipReason::is_miss))
         && stops_ok(s.names.iter().map(|n| n.stop), s.stops.len())
         && s.names.iter().all(|n| {
             reason(n).is_some()

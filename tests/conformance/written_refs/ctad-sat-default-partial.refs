@@ -29,6 +29,7 @@ keys  key=sat:C@15:28<int> made=spec:15:51-15:56 expr 'value' -> CT<int, 1>::val
 keys  key=sat:C@15:28<int> made=spec:15:57-15:59 operator '==' -> (builtin) spec=C@15:28 how=builtin routes=none
 keys  key=sat:C@15:28<int> root[0]=decltype(CT<int, 1>(int()))::value == 1
 keys  key=sat:C@15:28<int> unaccounted-misses=1
+keys  key=sat:C@15:28<int> miss-at=15:28 reason=miss-in-key
 keys  key=sat:S@16:23<int> rows=0 unaccounted=0 cert=0
 keys  key=sat:S@16:23<int> delegation=sat:C@15:28<int>
 keys  key=sat:S@16:23<int> place=written:template@17:1

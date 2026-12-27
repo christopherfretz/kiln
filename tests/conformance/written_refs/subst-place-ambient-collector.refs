@@ -35,6 +35,7 @@ keys  key=alias:diff_t@29:26<char *> made=spec:29:61-29:65 nns 'type' -> impl<ch
 keys  key=alias:diff_t@29:26<char *> made=spec:29:67-29:71 type 'diff' -> traits<char *>::diff@18:9 spec=diff_t@29:26
 keys  key=alias:diff_t@29:26<char *> root[0]=typename impl<char *, inc<char *>>::type::diff
 keys  key=alias:diff_t@29:26<char *> unaccounted-misses=1
+keys  key=alias:diff_t@29:26<char *> miss-at=29:26 reason=miss-in-key
 keys  key=partial:impl@26:8<char *, inc<char *>> rows=0 unaccounted=0 failed cert=0
 keys  key=partial:impl@26:8<char *, inc<char *>> fail=constraint
 keys  key=partial:impl@26:8<char *, inc<char *>> delegation=sat:impl@26:8@26:8<char *, inc<char *>>
@@ -54,6 +55,7 @@ keys  key=sat:primary@22:9<char *> rows=0 unaccounted=1 unsatisfied cert=0
 keys  key=sat:primary@22:9<char *> place=subst:sat:impl@26:8@26:8<char *, inc<char *>>
 keys  key=sat:primary@22:9<char *> root[0]=__is_base_of(base_traits<char *, void>, traits<char *>)
 keys  key=sat:primary@22:9<char *> unaccounted-misses=1
+keys  key=sat:primary@22:9<char *> miss-at=22:9 reason=miss-in-key
 keys  key=sat:traits@17:8@17:8<char> rows=0 unaccounted=0 cert=1
 keys  key=sat:traits@17:8@17:8<char> place=unplaced reason=unswept:ambient
 keys  key=sat:traits@17:8@17:8<char> root[0]=is_obj

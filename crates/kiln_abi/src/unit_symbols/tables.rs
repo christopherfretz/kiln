@@ -254,9 +254,7 @@ impl Unit<'_> {
     fn agrees_class(&self, d: DeclId) -> Result<(), Reason> {
         match self.compiler.family {
             Family::Clang => Ok(()),
-            Family::Gnu => {
-                gnu::agrees_class(self.ast, self.compiler.version, &self.apart_closures, d)
-            }
+            Family::Gnu => gnu::agrees_class(self.ast, self.compiler.version, &self.anon, d),
         }
     }
 
@@ -294,7 +292,7 @@ impl Unit<'_> {
                     return Err(Reason::KnownDivergence);
                 }
                 if u.is_gnu() {
-                    gnu::agrees_type(u.ast, u.compiler.version, &u.apart_closures, q)?;
+                    gnu::agrees_type(u.ast, u.compiler.version, &u.anon, q)?;
                 }
                 u.spelled(|ast, anon| mangle::mangle_rtti(ast, anon, q, prefix))
             });
@@ -453,7 +451,9 @@ impl Unit<'_> {
         if self.is_gnu() && mangle::asm_label_bytes(self.ast, d).is_some() {
             return Err(Reason::NotModelled);
         }
-        self.agrees(d)?;
+        if self.is_gnu() {
+            gnu::agrees_plain(self.ast, self.compiler.version, &self.anon, d)?;
+        }
         self.spelled(|ast, anon| mangle::mangle_thunk(ast, anon, d, v, this, ret))
     }
 
@@ -486,6 +486,9 @@ impl Unit<'_> {
                 u.derives(d)?;
                 0
             };
+            if u.is_gnu() {
+                gnu::agrees_plain(ast, u.compiler.version, &u.anon, d)?;
+            }
             u.derived_name(d, |ast, anon| mangle::mangle_ref_temporary(ast, anon, d, number, index))
         });
     }
@@ -499,7 +502,7 @@ impl Unit<'_> {
             }
             if u.is_gnu() {
                 let ty = ast.decls.get(d).ty().ok_or(Reason::NotComputed)?;
-                gnu::agrees_object(ast, u.compiler.version, &u.apart_closures, ty)?;
+                gnu::agrees_object(ast, u.compiler.version, &u.anon, ty)?;
             }
             u.spelled(|ast, anon| mangle::mangle_param_object(ast, anon, d))
         });

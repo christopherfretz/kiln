@@ -42,14 +42,17 @@ keys  key=alias:GE@18:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:GE@18:26<int> place=written:template@19:12
 keys  key=alias:GE@18:26<int> root[0]=IC<bool, decltype(lame){}() && sizeof(int)>
 keys  key=alias:GE@18:26<int> unaccounted-misses=1
+keys  key=alias:GE@18:26<int> miss-at=18:26 reason=miss-in-key
 keys  key=alias:KD@30:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:KD@30:26<int> place=written:template@31:12
 keys  key=alias:KD@30:26<int> root[0]=IC<bool, D3<>::type{}() && sizeof(int)>
 keys  key=alias:KD@30:26<int> unaccounted-misses=1
+keys  key=alias:KD@30:26<int> miss-at=30:26 reason=miss-in-key
 keys  key=alias:KE@21:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:KE@21:26<int> place=written:template@22:12
 keys  key=alias:KE@21:26<int> root[0]=IC<bool, decltype(lamf){}() && sizeof(int)>
 keys  key=alias:KE@21:26<int> unaccounted-misses=1
+keys  key=alias:KE@21:26<int> miss-at=21:26 reason=miss-in-key
 token-less  18:62  builtin-conversion -> (builtin) in=GE@18:26 how=builtin
 token-less  21:62  builtin-conversion -> (builtin) in=KE@21:26 how=builtin
 token-less  30:58  builtin-conversion -> (builtin) in=KD@30:26 how=builtin

@@ -28,6 +28,7 @@ use kiln_source::fx::{FxHashMap, FxHashSet};
 
 mod constraint;
 mod dep;
+pub(crate) mod gnu;
 pub use dep::{
     CallSpellingContext, call_spelling_is_adl_open, call_spelling_uses_dependent_lookup,
     call_spelling_uses_dependent_lookup_in,
@@ -96,6 +97,11 @@ pub struct AnonIds {
     /// What clang may write otherwise, noted for [`crate::unit_symbols`];
     /// `None` in code generation.
     doubts: Option<Box<Doubts>>,
+    /// The qualifier of a dependent name in an expression is written as
+    /// `g++` writes it ([`AnonIds::with_gnu_qualifiers`]).
+    gnu_qualifiers: bool,
+    /// Names are those of a `g++` ([`AnonIds::with_gnu_names`]).
+    gnu: Option<Box<gnu::GnuNames>>,
     /// Local-tag discriminators (built on first use): the index of each
     /// named class or enumeration directly in a function among those of
     /// the same name there, in declaration order.
@@ -157,6 +163,15 @@ impl AnonIds {
     #[must_use]
     pub(crate) fn with_doubts(self, shared: FxHashSet<DeclId>, apart: FxHashSet<DeclId>) -> Self {
         AnonIds { doubts: Some(Box::new(Doubts { shared, apart, ..Doubts::default() })), ..self }
+    }
+
+    /// This table, writing the qualifier of a dependent name in an
+    /// expression (`X<T>::value`) as `g++` does: `sr` and the type, where
+    /// clang writes the qualifier as spelled. For [`crate::unit_symbols`]
+    /// only: the names kiln emits are clang's.
+    #[must_use]
+    pub(crate) fn with_gnu_qualifiers(self) -> Self {
+        AnonIds { gnu_qualifiers: true, ..self }
     }
 
     /// Ends one name: whether the unit does not settle clang's, and whether
@@ -579,7 +594,7 @@ pub(crate) fn effective_ctx(ast: &Ast, d: DeclId) -> Option<DeclId> {
 /// clang `isMemberLikeConstrainedFriend`): a non-template friend
 /// function with a requires-clause mangles in its class's scope, its
 /// name prefixed by `F` (`_ZN1XIiEF2frES0_Q1CIT_E`).
-fn constrained_friend_class(ast: &Ast, d: DeclId) -> Option<DeclId> {
+pub(crate) fn constrained_friend_class(ast: &Ast, d: DeclId) -> Option<DeclId> {
     if !is_function_kind(ast.decls.get(d).kind()) || !ast.templates.trailing_requires.contains(d) {
         return None;
     }
@@ -597,6 +612,16 @@ fn constrained_friend_class(ast: &Ast, d: DeclId) -> Option<DeclId> {
 fn in_local_class_closure(ast: &Ast, d: DeclId) -> bool {
     ast.closure_lambda(d).is_some()
         && effective_ctx(ast, d).is_some_and(|c| !is_function_kind(ast.decls.get(c).kind()))
+}
+
+/// Whether `d` is the function a lambda without captures converts to a
+/// pointer to: clang names it `__invoke`, g++ `_FUN`.
+pub(crate) fn is_closure_invoker(ast: &Ast, d: DeclId) -> bool {
+    ast.decls.get(d).kind() == DeclKind::CXXMethod
+        && ast.decls.get(d).ctx().is_some_and(|r| {
+            ast.closure_lambda(r).is_some()
+                && ast.closure_invoker(r).is_some_and(|i| ast.first(i) == ast.first(d))
+        })
 }
 
 /// The parameter whose default argument created closure type `d`.
@@ -1661,6 +1686,37 @@ pub(crate) fn is_c_specialization(ast: &Ast, d: DeclId) -> bool {
     is_function_kind(ast.decls.get(d).kind()) && ast.spec_info(d).is_some() && is_extern_c(ast, d)
 }
 
+/// [`effective_ctx`] of `d`, looking through linkage specifications and
+/// `export`.
+fn enclosing_scope(ast: &Ast, d: DeclId) -> Option<DeclId> {
+    skip_linkage_scopes(ast, effective_ctx(ast, d))
+}
+
+/// The first context outside any linkage specifications and exports.
+fn skip_linkage_scopes(ast: &Ast, mut c: Option<DeclId>) -> Option<DeclId> {
+    while let Some(ctx) = c
+        && matches!(ast.decls.get(ctx).kind(), DeclKind::LinkageSpec | DeclKind::Export)
+    {
+        c = ast.decls.get(ctx).ctx();
+    }
+    c
+}
+
+/// Whether `ns` is the namespace `::std`.
+fn is_std_namespace(ast: &Ast, ns: DeclId) -> bool {
+    ast.decls.get(ns).kind() == DeclKind::Namespace
+        && decl_name(ast, ns) == "std"
+        && enclosing_scope(ast, ns)
+            .is_none_or(|p| ast.decls.get(p).kind() == DeclKind::TranslationUnit)
+}
+
+/// Whether `t` is the class template `::std::allocator`, abbreviated `Sa`.
+pub(crate) fn is_std_allocator(ast: &Ast, t: DeclId) -> bool {
+    ast.decls.get(t).kind() == DeclKind::ClassTemplate
+        && decl_name(ast, t) == "allocator"
+        && enclosing_scope(ast, t).is_some_and(|n| is_std_namespace(ast, n))
+}
+
 /// Whether template `t` has constraints that its specializations' names
 /// hold: a requires-clause, of the head or trailing, or a constrained
 /// parameter.
@@ -2599,14 +2655,10 @@ impl<'a, 'b> Mangler<'a, 'b> {
         {
             return Some(c);
         }
-        let mut c = effective_ctx(self.ast, d);
-        while let Some(ctx) = c {
-            match self.ast.decls.get(ctx).kind() {
-                DeclKind::LinkageSpec | DeclKind::Export => c = self.ast.decls.get(ctx).ctx(),
-                _ => return Some(ctx),
-            }
+        if self.unconstrained() && constrained_friend_class(self.ast, d).is_some() {
+            return skip_linkage_scopes(self.ast, self.ast.decls.get(d).ctx());
         }
-        None
+        enclosing_scope(self.ast, d)
     }
 
     /// The class of member-like constrained friend template `t`, one
@@ -2616,6 +2668,9 @@ impl<'a, 'b> Mangler<'a, 'b> {
     /// is that class's (`_ZN1AIiEF1gIiEEiS0_T_Q1CIS2_E`; clang 19's is
     /// empty, `_ZNF1gIiEEi1AIiET_Q1CIS2_E`; WP-1146).
     fn member_like_friend_class(&self, t: DeclId) -> Option<DeclId> {
+        if self.unconstrained() {
+            return None;
+        }
         let m = &self.ast.templates.member_like_friend;
         m.get(t).or_else(|| m.get(self.ast.first(t))).copied()
     }
@@ -2631,6 +2686,9 @@ impl<'a, 'b> Mangler<'a, 'b> {
     /// namespace scope first is not (WP-1146).
     fn member_like_spec(&self, t: DeclId) -> bool {
         let ast = self.ast;
+        if self.unconstrained() {
+            return false;
+        }
         let Some(p) = ast.template_info(t).and_then(|i| i.pattern) else { return false };
         if !is_function_kind(ast.decls.get(p).kind()) {
             return false;
@@ -2669,11 +2727,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
     }
 
     fn is_std(&self, ns: DeclId) -> bool {
-        self.ast.decls.get(ns).kind() == DeclKind::Namespace
-            && decl_name(self.ast, ns) == "std"
-            && self
-                .parent(ns)
-                .is_none_or(|p| self.ast.decls.get(p).kind() == DeclKind::TranslationUnit)
+        is_std_namespace(self.ast, ns)
     }
 
     /// The Itanium standard abbreviation of `d` ([abi:mangling.compression],
@@ -3455,7 +3509,10 @@ impl<'a, 'b> Mangler<'a, 'b> {
             // <local-name> := Z <function encoding> E <entity name>
             self.out.push('Z');
             let (used, emitted) = (self.used_tags.len(), self.emitted_tags.len());
+            let structors = self.scope_structors();
+            let saved = std::mem::replace(&mut self.structors, structors);
             self.encoding(f, Structor::Complete);
+            self.structors = saved;
             // Tags used implicitly (from namespaces) by the encoding are
             // not available to the entity; the written ones are (clang
             // `mangleLocalName`'s `LocalAbiTags`).
@@ -3522,6 +3579,9 @@ impl<'a, 'b> Mangler<'a, 'b> {
     /// `d`, which prefixes its name (`<closure-prefix>`, clang
     /// `getClosurePrefix`).
     fn closure_prefix_decl(&self, d: DeclId) -> Option<DeclId> {
+        if self.anon.is_gnu() {
+            return self.anon.gnu_closure(self.ast, d)?.owner;
+        }
         let l = self.ast.closure_lambda(d)?;
         let c = self.ast.exprs.lambdas.get(l).mangling.context?;
         matches!(self.ast.decls.get(c).kind(), DeclKind::Var | DeclKind::Field).then_some(c)
@@ -3544,9 +3604,12 @@ impl<'a, 'b> Mangler<'a, 'b> {
             if let Some(p) = self.parent(c) {
                 self.prefix(p, stop);
             }
+            if self.anon.is_gnu() {
+                self.l_prefix(c);
+            }
             self.unqualified(c, Structor::Complete);
         }
-        self.out.push('M');
+        self.closure_prefix_end(c);
         self.subs.push(key);
     }
 
@@ -3732,7 +3795,8 @@ impl<'a, 'b> Mangler<'a, 'b> {
             self.visit_std(t, false);
             self.out.push_str("St");
         }
-        let internal_l = self.template_l_prefix(t);
+        // g++ marks an internal template in a <nested-name> only.
+        let internal_l = !self.anon.is_gnu() && self.template_l_prefix(t);
         self.unqualified_with_module(t, Structor::Complete, !internal_l);
         self.subs.push(key);
     }
@@ -3775,8 +3839,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
         if emit_module {
             self.module_prefix(d);
         }
-        if constrained_friend_class(self.ast, d).is_some()
-            || self.member_like_friend_class(d).is_some()
+        if self.constrained_friend_scope(d).is_some() || self.member_like_friend_class(d).is_some()
         {
             self.out.push('F');
         }
@@ -3890,6 +3953,9 @@ impl<'a, 'b> Mangler<'a, 'b> {
 
     fn unqualified_untagged(&mut self, d: DeclId, v: Structor) {
         let ast = self.ast;
+        if self.anon.is_gnu() && is_closure_invoker(ast, d) {
+            return self.source_name("_FUN");
+        }
         let n = ast.decls.get(d);
         match ast.names.view(n.name()) {
             DeclNameView::Operator(op) => {
@@ -4013,14 +4079,18 @@ impl<'a, 'b> Mangler<'a, 'b> {
     fn closure_name(&mut self, d: DeclId, l: kiln_ast::ids::LambdaId) {
         let ast = self.ast;
         let data = ast.exprs.lambdas.get(l);
-        let number = data.mangling.number;
+        let gnu = self.anon.gnu_closure(ast, d);
+        let number = gnu.map_or(data.mangling.number, |g| g.number);
+        if gnu.is_none() && self.anon.is_gnu() {
+            self.anon.note_divergence();
+        }
         if number == 0 {
             self.anon.unresolved();
             self.anon_struct_id(d);
             return;
         }
         self.anon.visit(d);
-        if data.mangling.context.is_none() {
+        if data.mangling.context.is_none() && gnu.is_none() {
             self.anon.note_closure(ast, d, number);
         }
         self.out.push_str("Ul");
@@ -4175,7 +4245,8 @@ impl<'a, 'b> Mangler<'a, 'b> {
     /// deduced or dependent type, `Tp` for a pack.
     fn template_args_of(&mut self, t: DeclId, list: ArgListId) {
         let ast = self.ast;
-        let overloadable = ast.decls.get(t).kind() == DeclKind::FunctionTemplate
+        let overloadable = !self.unconstrained()
+            && ast.decls.get(t).kind() == DeclKind::FunctionTemplate
             && self
                 .parent(t)
                 .is_none_or(|c| ast.decls.record(c).is_none_or(|r| r.lambda.is_none()));
@@ -5782,7 +5853,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
             // (clang `isTypeSubstitutable`, ABI compat > Clang 6).
             // A constrained placeholder (`Dk`/`DK <type-constraint>`) is
             // not a candidate either.
-            TypeView::Auto { keyword, concept: Some(c), args, .. } => {
+            TypeView::Auto { keyword, concept: Some(c), args, .. } if !self.unconstrained() => {
                 self.out.push_str(match keyword {
                     kiln_ast::types::AutoKeyword::DecltypeAuto => "DK",
                     _ => "Dk",
