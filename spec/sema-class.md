@@ -2586,6 +2586,29 @@ an error (§3.4).
   `tests/conformance/class.temporary/result-object-passed-on-*-run.cpp`),
   as does the CWG2327 result of `S{tl}` (`TL::operator S()`; WP-811,
   `tests/conformance/class.temporary/conversion-function-result-in-braced-cast-destroyed-once-run.cpp`).
+  The result of list-initializing a temporary (a by-value argument, the object
+  of `T{y}` or of the compound literal `(T){y}`) is bound only if the
+  initialization made an object. A prvalue element can itself initialize
+  the object from C++17 on ([dcl.init.general]/16.6.1). A conversion function
+  can also supply the object, bound with its call (`(C){conv}`,
+  `run-converted-element-of-compound-literal-destroyed-once.cpp`). In particular,
+  parentheses, casts (converting or not), `?:`, a comma, a statement expression
+  or `_Generic` around the construction require no extra bind in the list.
+  Each of these forms used to destroy the object twice (WP-6319,
+  `tests/conformance/class.temporary/run-list-element-wrapped-destroyed-once-cxx17.cpp`,
+  `run-list-element-positions-destroyed-once.cpp`,
+  `run-list-element-aggregate-destroyed-once.cpp`). Before C++17 the element is
+  copied by a constructor call, a node of its own, which is bound; codegen and
+  the Oven leave the copy out where it is elidable (§5.5). The same elision
+  applies in `C c({y})`, `throw C({y})` and `new C({y})` at every standard,
+  where clang moves (docs/status/deviations.md, WP-6319).
+  An array compound literal in a C++ function, `(T[2]){a, b}`, is an array
+  temporary and is bound as `Arr{a, b}` is: the elements are destroyed in
+  reverse order at the end of the full-expression, or with the reference that
+  extends the literal
+  (`tests/conformance/ext.gnu.compound.literal/run-array-elements-destroyed.cpp`).
+  A literal that is an lvalue (every literal in C, an array literal at namespace
+  scope) is an object of its own and never bound.
   A prvalue `y` of the class that initializes the object of `T{y}` itself
   (C++17, [dcl.init.general]/16.6.1) is not bound for `T{y}` either: it was
   bound when it was built, also inside parentheses (`C{(C{})}` was destroyed

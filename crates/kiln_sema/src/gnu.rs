@@ -1000,7 +1000,10 @@ impl Sema<'_, '_> {
             self.builder().compound_literal(ty, init, lparen)
         };
         self.builder().set_compound_literal_written(e, written);
-        e
+        // In C++ outside a file scope the literal is an array temporary: its
+        // elements are destroyed with it ([class.temporary]/4). An lvalue
+        // literal is an object of its own and not bound.
+        self.maybe_bind_temporary(e)
     }
 
     /// clang's `CheckForConstantInitializer` for a namespace-scope

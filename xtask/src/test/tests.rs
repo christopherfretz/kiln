@@ -2288,7 +2288,8 @@ fn keys_sweep_gates_apply_to_every_path_and_level() {
 }
 
 /// WP-6250: a whole run prints the level it compiled at in the census line,
-/// not the level of the ceilings.
+/// not the level of the ceilings. WP-6766: it lists its slowest tests, and a
+/// run that is no sweep does not.
 #[cfg(unix)]
 #[test]
 fn keys_sweep_run_prints_its_level() {
@@ -2298,26 +2299,28 @@ fn keys_sweep_run_prints_its_level() {
     let (kiln, _) = command_logging_kiln(&dir);
     let source = dir.join("t.cpp");
     std::fs::write(&source, "//@ expect: compile-ok\n").unwrap();
-    let printed = [19, 22].map(|level| {
+    let printed = [(19, true), (22, true), (22, false)].map(|(level, sweep)| {
         let opts = Options {
             compiler: Some(kiln.clone()),
             toolchain: Some(crate::oracle::Oracle { version: level }),
             no_gcc: true,
-            written_ref_keys_sweep: true,
+            written_ref_keys_sweep: sweep,
             jobs: Some(1),
             paths: vec![source.clone()],
             ..Options::default()
         };
         let mut text = String::new();
         let results = execute_emitting(&opts, &mut |t| text.push_str(t));
-        (level, results, text)
+        (level, sweep, results, text)
     });
     let _ = std::fs::remove_dir_all(&dir);
-    for (level, results, text) in printed {
+    for (level, sweep, results, text) in printed {
         assert_eq!(results.unwrap()[0].status, Status::Pass, "{text}");
         let line = format!("written-ref-keys-sweep census (files=1, level={level}): ");
-        assert_eq!(text.matches(&line).count(), 1, "{text}");
+        assert_eq!(text.matches(&line).count(), usize::from(sweep), "{text}");
         assert_eq!(text.contains("; not applied at level 19\n"), level == 19, "{text}");
+        assert_eq!(text.matches("\nslowest 1 of 1 tests (").count(), usize::from(sweep), "{text}");
+        assert_eq!(text.matches("slowest ").count(), usize::from(sweep), "{text}");
     }
 }
 

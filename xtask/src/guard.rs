@@ -868,16 +868,21 @@ pub fn summary(flags: &[Flag], base: &str, head: &str) -> String {
     s
 }
 
-/// A `::warning::` workflow command for `f` (GitHub's escaping of `%`,
-/// CR and LF in the message, and also `,` and `:` in properties).
+/// `s` as the message of a workflow command (GitHub's escaping of `%`, CR
+/// and LF).
+pub fn escape_message(s: &str) -> String {
+    s.replace('%', "%25").replace('\r', "%0D").replace('\n', "%0A")
+}
+
+/// A `::warning::` workflow command for `f` (properties also escape `,` and
+/// `:`).
 pub fn annotation(f: &Flag) -> String {
-    let msg = |s: &str| s.replace('%', "%25").replace('\r', "%0D").replace('\n', "%0A");
-    let prop = |s: &str| msg(s).replace(':', "%3A").replace(',', "%2C");
+    let prop = |s: &str| escape_message(s).replace(':', "%3A").replace(',', "%2C");
     format!(
         "::warning file={},title={}::{}",
         prop(&f.file),
         prop(&format!("Risky change: {}", f.risk.title())),
-        msg(&f.detail)
+        escape_message(&f.detail)
     )
 }
 

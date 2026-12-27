@@ -353,6 +353,7 @@ impl Substituter<'_, '_, '_> {
         let saved_callee_noted = self.callee_noted.take();
         let saved_parent = self.parent_expr.replace(e);
         let saved_arrow = std::mem::take(&mut self.sema.written_walk_prov.applied_arrow);
+        let saved_root = self.sema.written_walk_prov.relooked_root.take();
         let r = if self.written_locs && self.writes_template_args(e) {
             // Its template arguments are written after its name, inside
             // it (spec/sema-templates.md §5.8).
@@ -484,6 +485,7 @@ impl Substituter<'_, '_, '_> {
                 self.sema.finish_carry_node(carry_mark, false);
             }
         }
+        self.sema.written_walk_prov.relooked_root = saved_root;
         let r = r?;
         self.sema.note_inst_consteval_only(e, r);
         if self.sema.is_err_expr(r) {
@@ -1147,7 +1149,9 @@ impl Substituter<'_, '_, '_> {
                     None => self.callee(e),
                 }
             }
-            ExprKind::MemberExpr => self.subst_member_expr(e, n, loc, end),
+            ExprKind::MemberExpr => {
+                self.with_object_lookup(e, loc, |s| s.subst_member_expr(e, n, loc, end))
+            }
             ExprKind::CXXPseudoDestructorExpr => {
                 // The object expression's failure is its own sites' to
                 // account, as for any member access (WP-5029).
@@ -1160,7 +1164,10 @@ impl Substituter<'_, '_, '_> {
                     }
                 };
                 let before = self.sema.active_attempt_evidence_mark();
-                let r = self.pseudo_destructor_expr(e, base, loc);
+                let r = self.with_object_lookup(e, loc, |s| {
+                    s.note_site_object(loc, base, arrow);
+                    s.pseudo_destructor_expr(e, base, loc)
+                });
                 if let Ok(x) = r
                     && self.sema.ast.exprs.get(x).kind() == ExprKind::CXXPseudoDestructorExpr
                 {
@@ -1191,7 +1198,7 @@ impl Substituter<'_, '_, '_> {
                 r
             }
             ExprKind::CXXDependentScopeMemberExpr => {
-                self.subst_dependent_scope_member_expr(e, n, loc)
+                self.with_object_lookup(e, loc, |s| s.subst_dependent_scope_member_expr(e, n, loc))
             }
             ExprKind::DependentScopeDeclRefExpr => {
                 self.subst_dependent_scope_decl_ref_expr(e, n, loc)
@@ -2106,6 +2113,7 @@ impl Substituter<'_, '_, '_> {
         // from the substituted `x` ([over.ref]/1).
         let base = if arrow { self.sema.arrow_chain_object(orig_base) } else { orig_base };
         let (base, this_at) = self.member_base_deferred(base)?;
+        self.note_site_object(loc, base, arrow);
         // A member splice `x.[: r :]` resolved in the pattern
         // designates its member ([expr.ref]/7, [expr.prim.splice]):
         // the access is formed again from the substituted object
@@ -2301,6 +2309,7 @@ impl Substituter<'_, '_, '_> {
         let mut arrow = n.aux() & 1 != 0;
         let relook = self.pattern_object_dependent(orig_base, arrow);
         let (mut base, this_at) = self.member_base_deferred(orig_base)?;
+        self.note_site_object(loc, base, arrow);
         let orig_q = self.sema.ast.templates.expr_nns.get(e).copied();
         let qual = match orig_q {
             Some(q) => {
@@ -2321,22 +2330,22 @@ impl Substituter<'_, '_, '_> {
                     }
                 }
                 let relooked = if relooks {
-                    match self.relook_member_root(q, base, arrow, at) {
+                    match self.relook_member_root(e, q, base, arrow, at) {
                         Ok(RelookedRoot::Other(v)) => Some(v),
-                        Ok(RelookedRoot::Same(c, f)) => {
+                        Ok(RelookedRoot::Same(c)) => {
                             // A dependent object's (`T`) is recorded when
                             // the class names something else.
                             if matches!(relook, PatternObject::Class) {
-                                self.sema.note_written_spec_root_in_class(e, c, f);
+                                self.sema.note_written_spec_root_in_class(e, c);
                             }
                             None
                         }
                         Ok(RelookedRoot::NotInClass) => None,
-                        Err(err) => {
+                        Err(RelookStop { .. }) => {
                             self.failed_nns = saved_nns;
                             self.poison_req_key();
                             self.sema.poison_failed_lookup_prefix();
-                            return Err(err);
+                            return Err(SubstFail);
                         }
                     }
                 } else {
@@ -3356,7 +3365,8 @@ impl Substituter<'_, '_, '_> {
         loc: Loc,
     ) -> SubstResult<crate::using::Qualifier> {
         let place = self.member_qualifier_place(e, n, loc);
-        let (ctx, nns) = self.member_nns(n, base, arrow, loc, place)?;
+        let node = kiln_ast::written_refs::PatternNode::Expr(e);
+        let (ctx, nns) = self.member_nns(node, n, base, arrow, loc, place)?;
         Ok(crate::using::Qualifier { ctx, nns, loc })
     }
 
@@ -3392,11 +3402,13 @@ impl Substituter<'_, '_, '_> {
         if arrow { t.pointee(bt).or_else(|| t.element(bt)) } else { Some(bt) }
     }
 
-    /// The substituted qualifier `n` of a member access (see
+    /// The substituted qualifier `n` of a member access, written before the
+    /// name of the pattern node `node` (see
     /// [`Self::member_qualifier`]); `place` performs the completion of its
     /// final class component.
     fn member_nns(
         &mut self,
+        node: kiln_ast::written_refs::PatternNode,
         n: NnsId,
         base: ExprId,
         arrow: bool,
@@ -3428,8 +3440,11 @@ impl Substituter<'_, '_, '_> {
                 };
                 let def = self.sema.ast.definition(rec).unwrap_or(rec);
                 let found = self.sema.lookup_in_class(def, name, crate::lookup::LookupKind::Nested);
+                self.sema.note_relooked_root(node, Some(def));
                 let Some((c, spelled)) = self.sema.nested_name_from_found(None, name, &found, loc)
                 else {
+                    let at = self.occurrence(crate::templ::written::WrittenKey::Nns(n), loc, false);
+                    self.note_failed_nns_found(at, None, found.decls.first().copied());
                     return Err(SubstFail);
                 };
                 let n = self.sema.nns_component(None, c, spelled);
@@ -3437,7 +3452,7 @@ impl Substituter<'_, '_, '_> {
                 Ok((c, n))
             }
             Nns::Identifier { prefix: Some(p), name } if self.rooted_in_member(p) => {
-                let (pc, pn) = self.member_nns(p, base, arrow, loc, None)?;
+                let (pc, pn) = self.member_nns(node, p, base, arrow, loc, None)?;
                 let nl = self.written(crate::templ::written::WrittenKey::Nns(n), loc);
                 let pat_nl = if self.written_locs {
                     nl
@@ -3615,7 +3630,7 @@ impl Substituter<'_, '_, '_> {
         })
     }
 
-    /// The qualifier `N::...::` of a member access on substituted object
+    /// The qualifier `N::...::` of the member access `e` on substituted object
     /// `base` whose pattern object was type-dependent
     /// ([`Self::pattern_object_dependent`]) and whose first component `N`
     /// the definition context found: `N` is looked up in the object's
@@ -3630,11 +3645,12 @@ impl Substituter<'_, '_, '_> {
     /// dependent).
     fn relook_member_root(
         &mut self,
+        e: ExprId,
         n: NnsId,
         base: ExprId,
         arrow: bool,
         loc: Loc,
-    ) -> SubstResult<RelookedRoot> {
+    ) -> Result<RelookedRoot, RelookStop> {
         let mut chain = vec![n];
         let mut cur = n;
         while let Some(p) = self.sema.ast.types.nns_prefix(cur) {
@@ -3654,6 +3670,7 @@ impl Substituter<'_, '_, '_> {
         }
         let bt = self.sema.ety(base);
         let Some(obj) = self.arrow_object(bt, arrow) else { return Ok(RelookedRoot::NotInClass) };
+        let class = self.sema.ast.types.as_record(obj);
         let (entity, found) = match self.sema.lookup_substituted_object_qualifier(obj, name) {
             ObjectClassQualifier::NotFound | ObjectClassQualifier::NotKnown => {
                 return Ok(RelookedRoot::NotInClass);
@@ -3674,17 +3691,19 @@ impl Substituter<'_, '_, '_> {
             }
             _ => None,
         };
+        let node = kiln_ast::written_refs::PatternNode::Expr(e);
+        self.sema.note_relooked_root(node, class);
+        let trapped = self.sema.sfinae_errors();
         let Some((c, spelled)) = self.sema.nested_name_from_found(None, name, &found, loc) else {
-            return Err(SubstFail);
+            return Err(RelookStop { done: None, found: found.decls.first().copied() });
         };
+        // `N` is private there: the failure is its own.
+        if self.sema.sfinae_errors() > trapped {
+            self.sema.note_relooked_root_failure();
+        }
         let first = |d: DeclId| self.sema.ast.first(d);
         if was.map(first) == entity.map(first) {
-            let shadow = found
-                .decls
-                .iter()
-                .copied()
-                .find(|&d| self.sema.kind_of(d) == DeclKind::UsingShadow);
-            return Ok(RelookedRoot::Same(self.sema.nns_component(None, c, spelled), shadow));
+            return Ok(RelookedRoot::Same(self.sema.nns_component(None, c, spelled)));
         }
         let mut q = (c, self.sema.nns_component(None, c, spelled));
         self.note_relooked(q.1);
@@ -3727,15 +3746,16 @@ impl Substituter<'_, '_, '_> {
         (pc, pn): (DeclId, NnsId),
         comp: NnsId,
         loc: Loc,
-    ) -> SubstResult<(DeclId, NnsId)> {
+    ) -> Result<(DeclId, NnsId), RelookStop> {
+        let stop = |found| RelookStop { done: Some(pn), found };
         match self.later_component_kind(comp) {
             Some(LaterComponent::Name(name)) => {
                 let Some((c, spelled)) = self.sema.act_on_nested_name_spelled(Some(pc), name, loc)
                 else {
-                    return Err(SubstFail);
+                    return Err(stop(None));
                 };
                 if !self.sema.require_complete_nns_ctx(c, loc) {
-                    return Err(SubstFail);
+                    return Err(stop(Some(c)));
                 }
                 Ok((c, self.sema.nns_component(Some(pn), c, spelled)))
             }
@@ -3751,22 +3771,22 @@ impl Substituter<'_, '_, '_> {
                 let Some(tmpl) = tmpl else {
                     // Diagnosed as the lookup of a plain name is.
                     let _ = self.sema.act_on_nested_name_spelled(Some(pc), id, loc);
-                    return Err(SubstFail);
+                    return Err(stop(None));
                 };
-                let l = self.args(args, loc)?;
+                let l = self.args(args, loc).map_err(|SubstFail| stop(Some(tmpl)))?;
                 let list = self.sema.ast.types.args(l).to_vec();
                 let tn = self.sema.template_name_for(tmpl);
                 let Ok(crate::templ::actions::TemplateIdRef::Type(t)) =
                     self.sema.act_template_id(tn, &list, loc, loc)
                 else {
-                    return Err(SubstFail);
+                    return Err(stop(Some(tmpl)));
                 };
                 self.sema
                     .act_on_nested_name_template_id(Some(pn), tmpl, t, template_kw, loc, true)
-                    .ok_or(SubstFail)
+                    .ok_or_else(|| stop(Some(tmpl)))
             }
             // Ruled out by `relook_member_root`.
-            None => Err(SubstFail),
+            None => Err(stop(None)),
         }
     }
 
@@ -3803,10 +3823,10 @@ impl Substituter<'_, '_, '_> {
                 if dependent {
                     return Ok(q);
                 }
-                let (_, n) = self.member_nns(nns, base, arrow, root_at, None)?;
+                let n = self.member_rooted_scope((q, loc), nns, base, arrow, root_at)?;
                 let t = self.sema.ast.types.dependent_name(keyword, n, name);
                 self.alias_pattern_type(q, loc, t);
-                self.ty(t, loc)
+                self.relooked_ty(t, loc)
             }
             // `Self::template TI<int>` (WP-1192).
             TypeView::DependentTemplateSpecialization { keyword, nns, name, args }
@@ -3817,14 +3837,45 @@ impl Substituter<'_, '_, '_> {
                     let t = &mut self.sema.ast.types;
                     return Ok(t.dependent_template_specialization(keyword, nns, name, args));
                 }
-                let (_, n) = self.member_nns(nns, base, arrow, root_at, None)?;
+                let n = self.member_rooted_scope((q, loc), nns, base, arrow, root_at)?;
                 let t =
                     self.sema.ast.types.dependent_template_specialization(keyword, n, name, args);
                 self.alias_pattern_type(q, loc, t);
-                self.ty(t, loc)
+                self.relooked_ty(t, loc)
             }
             _ => self.ty(q, loc),
         }
+    }
+
+    /// The qualifier `n` of [`Self::member_rooted_type`]'s type `q` at `at`. A
+    /// failure in it is recorded for the name it stops at, as for a member's
+    /// qualifier.
+    fn member_rooted_scope(
+        &mut self,
+        (q, at): (QualType, Loc),
+        n: NnsId,
+        base: ExprId,
+        arrow: bool,
+        loc: Loc,
+    ) -> SubstResult<NnsId> {
+        let saved = self.take_failed_nns();
+        let node = self.pattern_type_node(q, at);
+        let r = self.member_nns(node, n, base, arrow, loc, None);
+        if r.is_ok() {
+            self.failed_nns = saved;
+        } else {
+            self.flush_failed_nns(node, saved);
+        }
+        r.map(|(_, n)| n)
+    }
+
+    /// The type `t`, a name `S::Q` whose `S` this access looked up in the class
+    /// of its object just now ([`Substituter::relooked_name`]).
+    fn relooked_ty(&mut self, t: QualType, loc: Loc) -> SubstResult<QualType> {
+        let saved = self.relooked_name.replace(t.without_quals());
+        let r = self.ty(t, loc);
+        self.relooked_name = saved;
+        r
     }
 
     /// True if specifier `n` starts with a dependent `name::` of a
@@ -4199,10 +4250,14 @@ impl Substituter<'_, '_, '_> {
             Err(r) => return Ok(RelookedDtor::Done(r)),
         };
         let at = self.sema.ast.templates.expr_begin.get(e).copied().unwrap_or(loc);
-        let s = match self.relook_member_root(scope, base, arrow, at)? {
+        let root = self.relook_member_root(e, scope, base, arrow, at).map_err(|stop| {
+            self.note_dtor_stop(|s| s.note_written_dtor_qualifier_stop(e, stop.done, stop.found));
+            SubstFail
+        })?;
+        let s = match root {
             RelookedRoot::Other(s) => s,
-            RelookedRoot::Same(c, f) => {
-                self.sema.note_written_spec_root_in_class(e, c, f);
+            RelookedRoot::Same(c) => {
+                self.sema.note_written_spec_root_in_class(e, c);
                 return Ok(RelookedDtor::Object(base, arrow));
             }
             RelookedRoot::NotInClass => return Ok(RelookedDtor::Object(base, arrow)),
@@ -4224,18 +4279,27 @@ impl Substituter<'_, '_, '_> {
         }
         let place = self.sema.expr_row_performer(e);
         // `Q` before `F`, as clang does.
-        let destroyed = self.relooked_type_name(s, qn, (q, loc))?;
-        let first = self.relooked_type_name(s, nns, (f, fl))?;
+        let destroyed = self.relooked_type_name(e, s, qn, (q, loc))?;
+        let first = self.relooked_type_name(e, s, nns, (f, fl))?;
         Ok(RelookedDtor::Done(self.sema.with_selection_place(place, |x| {
             x.rebuild_pseudo_destructor_first(base, (first, fl), destroyed, loc, op, arrow)
         })))
     }
 
-    /// The type that `comp` (`F` or `Q` of `p->S::F::~Q()`; type `was` at
-    /// `loc` in the pattern) names in `s`, which the object's class supplied
-    /// ([`Self::relook_member_root`]).
+    /// Notes a failed lookup of a destructor name in the written-reference
+    /// tables, except in the sweeps that look for an unexpanded pack.
+    fn note_dtor_stop(&mut self, note: impl FnOnce(&mut crate::Sema<'_, '_>)) {
+        if self.pack.found.is_none() && self.sema.ast.written_refs.has_pattern_nodes() {
+            note(self.sema);
+        }
+    }
+
+    /// The type that `comp` (`F` or `Q` of the pseudo-destructor `e`,
+    /// `p->S::F::~Q()`; type `was` at `loc` in the pattern) names in `s`,
+    /// which the object's class supplied ([`Self::relook_member_root`]).
     fn relooked_type_name(
         &mut self,
+        e: ExprId,
         s: (DeclId, NnsId),
         comp: NnsId,
         (was, loc): (QualType, Loc),
@@ -4245,10 +4309,15 @@ impl Substituter<'_, '_, '_> {
             let kw = kiln_ast::types::TagKeyword::None;
             let t = self.sema.ast.types.dependent_name(kw, s.1, name);
             self.alias_pattern_type(was, loc, t);
-            return self.ty(t, loc);
+            return self.relooked_ty(t, loc);
         }
         // `p->S::F<A>::~F<A>()`.
-        let n = self.relook_member_component(s, comp, loc)?.1;
+        let (_, n) = self.relook_member_component(s, comp, loc).map_err(|stop| {
+            self.note_dtor_stop(|x| {
+                x.note_written_dtor_template_id_stop(e, (was, loc), s.1, stop.found);
+            });
+            SubstFail
+        })?;
         self.sema.note_written_spec_dtor_template_id(was, loc, n);
         match self.sema.ast.types.nns_view(n) {
             Nns::Type { ty, .. } => Ok(ty),
@@ -6784,12 +6853,21 @@ enum RelookedRoot {
     /// Nothing, or it is not looked up there: the definition's specifier
     /// stands.
     NotInClass,
-    /// What the definition found (the component as the class names it, and
-    /// the class's using-declaration it was found through): the
+    /// What the definition found (the component as the class names it): the
     /// definition's specifier stands.
-    Same(NnsId, Option<DeclId>),
+    Same(NnsId),
     /// Something else: the specifier's scope, formed again.
     Other((DeclId, NnsId)),
+}
+
+/// Where [`Substituter::relook_member_root`] failed, already diagnosed.
+#[derive(Clone, Copy)]
+struct RelookStop {
+    /// The components formed before the failing one (`None`: it is the
+    /// first).
+    done: Option<NnsId>,
+    /// What the failing component's name found and cannot use.
+    found: Option<DeclId>,
 }
 
 /// What [`Substituter::pseudo_destructor_relooked`] did.
