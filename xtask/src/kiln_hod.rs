@@ -23,7 +23,8 @@
 //!   A `DIFF` row ends with how each compile ended ([`ended`]). A compile
 //!   that is over the time limit without having used the processor is
 //!   started once more, with a `LIMIT` line at once; the sweep fails when
-//!   that one is over the limit too, and nothing else is started twice.
+//!   that one is over the limit too, and nothing else is started twice. In
+//!   a GitHub job each `LIMIT` line is also a warning annotation.
 //! - `bridge-eq [options] <dir|file>...`: the bridge's IR-equality test.
 //!   The wrapper compiles every test file (as `sweep`, without `-g`) with
 //!   `KILN_HOD_BRIDGE_EQ=1`: each module the bridge takes is compared with
@@ -311,6 +312,10 @@ impl Sweep {
         let scratch = hod_target()?.join("sweep");
         let _ = std::fs::remove_dir_all(&scratch);
         std::fs::create_dir_all(&scratch).map_err(|e| format!("{}: {e}", scratch.display()))?;
+        let print = Printer {
+            github: std::env::var_os("GITHUB_ACTIONS").is_some_and(|v| !v.is_empty()),
+            out: &|line| eprintln!("{line}"),
+        };
         let tools = Tools {
             mode: self.mode,
             mem_limit: self.mem_limit,
@@ -320,6 +325,7 @@ impl Sweep {
             scratch: &scratch,
             time_limit: TIME_LIMIT,
             slow: SLOW,
+            print: &print,
         };
         let next = AtomicUsize::new(0);
         let results: Mutex<Vec<(usize, Verdict)>> = Mutex::new(Vec::new());
@@ -346,7 +352,7 @@ impl Sweep {
         if self.mode == Mode::BridgeEq {
             return self.summarize_eq(&root, &jobs, &results);
         }
-        self.summarize(&jobs, &results)
+        self.summarize(&print, &jobs, &results)
     }
 
     /// The test files under the inputs: those whose directives say they
@@ -410,7 +416,12 @@ impl Sweep {
         Ok(out)
     }
 
-    fn summarize(&self, jobs: &[Job<'_>], results: &[(usize, Verdict)]) -> Result<(), String> {
+    fn summarize(
+        &self,
+        print: &Printer<'_>,
+        jobs: &[Job<'_>],
+        results: &[(usize, Verdict)],
+    ) -> Result<(), String> {
         let mut counts: BTreeMap<String, usize> = BTreeMap::new();
         let mut reasons: BTreeMap<String, usize> = BTreeMap::new();
         let mut routes: BTreeMap<String, usize> = BTreeMap::new();
@@ -425,36 +436,35 @@ impl Sweep {
             if let Some(r) = &v.route {
                 *routes.entry(r.clone()).or_default() += 1;
             }
-            let line = format!("{}\t{}\t{}\t{}", job.describe(), v.external, v.in_process, v.kind);
-            let _ = writeln!(tsv, "{line}");
+            let _ = writeln!(tsv, "{}", v.row(job));
             if v.bad {
-                let word = if v.kind.starts_with("LIMIT") { "LIMIT" } else { "DIFF" };
-                bad.push(format!("{word} {line}\t{}", v.cause));
+                bad.push(v.bad_row(job));
             }
         }
         if let Some(r) = &self.report {
             std::fs::write(r, &tsv).map_err(|e| format!("{}: {e}", r.display()))?;
         }
-        eprintln!("xtask kiln-hod sweep: {} jobs", results.len());
+        print.line(&format!("xtask kiln-hod sweep: {} jobs", results.len()));
         for (k, n) in &counts {
-            eprintln!("  {k}: {n}");
+            print.line(&format!("  {k}: {n}"));
         }
         let again: usize = results.iter().map(|(_, v)| v.tries.again.len()).sum();
-        eprintln!("  started twice (held up over the time limit): {again}");
+        print.line(&format!("  started twice (held up over the time limit): {again}"));
         if let Some((i, v)) = results.iter().max_by_key(|(_, v)| v.tries.longest) {
             let job = jobs[*i].describe().replace('\t', " ");
-            eprintln!("  longest compile: {:.1}s ({job})", v.tries.longest.as_secs_f64());
+            print
+                .line(&format!("  longest compile: {:.1}s ({job})", v.tries.longest.as_secs_f64()));
         }
-        eprintln!("  declines by reason (both routes):");
+        print.line("  declines by reason (both routes):");
         for (r, n) in &reasons {
-            eprintln!("    {r}: {n}");
+            print.line(&format!("    {r}: {n}"));
         }
-        eprintln!("  the wrapper's route (modules):");
+        print.line("  the wrapper's route (modules):");
         for (r, n) in &routes {
-            eprintln!("    {r}: {n}");
+            print.line(&format!("    {r}: {n}"));
         }
         for b in &bad {
-            eprintln!("{b}");
+            print.line(b);
         }
         if bad.is_empty() {
             return Ok(());
@@ -566,6 +576,25 @@ struct Tools<'a> {
     scratch: &'a Path,
     time_limit: Duration,
     slow: Duration,
+    print: &'a Printer<'a>,
+}
+
+/// Where the sweep's lines go.
+struct Printer<'a> {
+    /// In a GitHub job: every `LIMIT` line is also a warning annotation, so
+    /// that a job that passes shows it.
+    github: bool,
+    out: &'a (dyn Fn(&str) + Sync),
+}
+
+impl Printer<'_> {
+    fn line(&self, line: &str) {
+        (self.out)(line);
+        if self.github && line.starts_with("LIMIT ") {
+            let text = crate::guard::escape_message(line);
+            (self.out)(&format!("::warning title=Sweep compile over the time limit::{text}"));
+        }
+    }
 }
 
 /// One compile's statistics line, the fields the sweep reads.
@@ -631,6 +660,19 @@ struct Verdict {
     tries: Tries,
 }
 
+impl Verdict {
+    /// The job's row in the report.
+    fn row(&self, job: &Job<'_>) -> String {
+        format!("{}\t{}\t{}\t{}", job.describe(), self.external, self.in_process, self.kind)
+    }
+
+    /// The printed row of a result that fails the sweep.
+    fn bad_row(&self, job: &Job<'_>) -> String {
+        let word = if self.kind.starts_with("LIMIT") { "LIMIT" } else { "DIFF" };
+        format!("{word} {}\t{}", self.row(job), self.cause)
+    }
+}
+
 impl Job<'_> {
     /// The job as the report's rows begin.
     fn describe(&self) -> String {
@@ -646,17 +688,24 @@ impl Job<'_> {
 
     /// [`Self::compile_once`], and once more when that was held up. Every
     /// other end stands: a crash, an exit status and a compile that ran away
-    /// are results, however rarely they happen.
+    /// are results, however rarely they happen. So is a difference that the
+    /// wrapper logged before it was held up: that compile failed.
     fn compile(&self, t: &Tools<'_>, dir: &Path, exe: &Path, name: &str, tries: &mut Tries) -> Ran {
-        let first = self.compile_once(t, dir, exe, name);
+        let mut first = self.compile_once(t, dir, exe, name);
         tries.longest = tries.longest.max(first.ended.elapsed);
         if first.ended.how != How::HeldUp {
+            return first;
+        }
+        if exe == t.wrapper && holds_difference(&dir.join("bridge.jsonl")) {
+            first.ended.how = How::Failed;
+            first.ended.text.push_str("; not started again: its bridge log holds a difference");
+            t.print.line(&format!("LIMIT {}\t{name}: {}", self.describe(), first.ended.text));
             return first;
         }
         let second = self.compile_once(t, dir, exe, name);
         tries.longest = tries.longest.max(second.ended.elapsed);
         let both = format!("{name}: {}; once more: {}", first.ended.text, second.ended.text);
-        eprintln!("LIMIT {}\t{both}", self.describe());
+        t.print.line(&format!("LIMIT {}\t{both}", self.describe()));
         tries.again.push(both);
         second
     }
@@ -705,8 +754,8 @@ impl Job<'_> {
             if elapsed >= t.time_limit {
                 at_limit = Some(look);
             } else {
-                let job = self.describe();
-                eprintln!("SLOW {job}\t{name}: after {:.0}s: {}", elapsed.as_secs_f64(), look.text);
+                let (job, after) = (self.describe(), elapsed.as_secs_f64());
+                t.print.line(&format!("SLOW {job}\t{name}: after {after:.0}s: {}", look.text));
             }
         });
         let ended = Ended::new(&out, at_limit.as_ref());
@@ -820,6 +869,19 @@ fn judge(a: &Ran, b: Option<&Ran>) -> (&'static str, Option<String>, bool) {
         _ => "DIFF: object bytes",
     };
     (kind, sa.reason.clone().filter(|_| sa.backend != "hod"), !same)
+}
+
+/// Whether the bridge log names a difference: a module whose equality check
+/// says anything but equal, not compared or refused equally, or whose two
+/// objects differ.
+fn holds_difference(log: &Path) -> bool {
+    let any = |key: &str, good: fn(&str) -> bool| {
+        route(log, key).is_some_and(|v| v.split(';').any(|one| !good(one)))
+    };
+    let compared = |eq: &str| {
+        eq == "equal" || eq == "debug" || eq.starts_with("refused:") || eq.starts_with("fallback:")
+    };
+    any("eq", compared) || any("dual", |dual| dual == "equal")
 }
 
 /// The value of `key` in the bridge log's lines (one per module), joined
