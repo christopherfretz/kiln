@@ -2793,16 +2793,14 @@ impl Sema<'_, '_> {
     /// in a trailing return type behind a parameter. Kiln has always queued a
     /// variable whose definition is still to be instantiated. One that has its initializer already, for its type,
     /// starts only at a use of clang's (WP-6004): a static data member, and
-    /// what clang 19 counts among them, a member template's specialization,
-    /// also a `const auto` one, which it does not know to be constant
-    /// ([`Self::had_undeduced_type_in_clang19`]).
+    /// what clang 19 counts among them, a member template's specialization
+    /// ([`Self::had_undeduced_type_in_clang19`]). One that may be constant was
+    /// started already where the template names it
+    /// ([`Self::record_placeholder_spec`]).
     pub(super) fn is_unused_as_template_arg_in_template(&self, v: DeclId) -> bool {
-        let at_19 = self.clang_compat < 22;
         let member = self.is_implicit_static_member(self.ast.first(v))
-            || at_19 && self.is_spec_of_instantiated_member_template(v);
-        let constant =
-            self.might_be_constant_var(v) && !(at_19 && self.had_undeduced_type_in_clang19(v));
-        member && !constant && self.is_implicit_var_typed_by_init(v)
+            || self.clang_compat < 22 && self.is_spec_of_instantiated_member_template(v);
+        member && self.is_implicit_var_typed_by_init(v)
     }
 
     /// [`Self::note_var_referenced`] with its context decided: `odr`

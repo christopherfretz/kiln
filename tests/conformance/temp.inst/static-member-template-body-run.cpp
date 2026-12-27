@@ -6,7 +6,8 @@
 // use of the member beside the argument does, in its own place, and so does an
 // argument that depends on a parameter. Clang 19 treats a member template's
 // specialization like the member, also a `const auto` one, whose type it does
-// not know yet; clang 22 starts it.
+// not know yet; clang 22 starts it. A member with a written type is started by a
+// default argument that a call uses.
 int count, started[32];
 struct E {
   int n;
@@ -53,12 +54,16 @@ template <class T> int constant() { X<&C<int>::w<16>> x; return 0; }
 template <class T> struct Base : X<&C<int>::w<17>> { X<&C<int>::w<18>> *member(); };
 int g = constant<int>();
 Base<int> h;
+template <class U> struct Written { static inline int v = U(start(19)); };
+template <class T> int default_argument(bool b = X<&Written<int>::v>::ok) { return b; }
+int i = default_argument<int>();
 
 int main() {
   for (int i = 1; i <= 10; ++i)
     if (started[i]) return i;
   for (int i = 11; i <= 14; ++i)
     if (!started[i]) return i;
+  if (!started[19]) return 19;
   if (started[13] > started[14]) return 20;
   for (int i = 15; i <= 18; ++i)
     if (!started[i] != (__clang_major__ < 22)) return i;
