@@ -5,7 +5,8 @@
 // with it: an instantiation does not start the static data member it names. A
 // use of the member beside the argument does, in its own place, and so does an
 // argument that depends on a parameter. Clang 19 treats a member template's
-// specialization like the member, clang 22 starts it.
+// specialization like the member, also a `const auto` one, whose type it does
+// not know yet; clang 22 starts it.
 int count, started[32];
 struct E {
   int n;
@@ -20,6 +21,8 @@ template <class U> struct W {
 };
 template <class U, int I> struct D { static inline W v = W(U(I)); };
 template <class U> struct N { template <int I> static inline auto w = U(I); };
+int start(int i) { started[i] = ++count; return i; }
+template <class U> struct C { template <int I> static inline const auto w = U(start(I)); };
 template <auto *> struct X { static constexpr bool ok = true; };
 int reg(const void *) { return 1; }
 
@@ -46,6 +49,10 @@ int d = dependent<E>() + used<int>();
 
 template <class T> int member_template() { X<&N<E>::w<15>> x; return 0; }
 int f = member_template<int>();
+template <class T> int constant() { X<&C<int>::w<16>> x; return 0; }
+template <class T> struct Base : X<&C<int>::w<17>> { X<&C<int>::w<18>> *member(); };
+int g = constant<int>();
+Base<int> h;
 
 int main() {
   for (int i = 1; i <= 10; ++i)
@@ -53,5 +60,6 @@ int main() {
   for (int i = 11; i <= 14; ++i)
     if (!started[i]) return i;
   if (started[13] > started[14]) return 20;
-  if (!started[15] != (__clang_major__ < 22)) return 15;
+  for (int i = 15; i <= 18; ++i)
+    if (!started[i] != (__clang_major__ < 22)) return i;
 }
