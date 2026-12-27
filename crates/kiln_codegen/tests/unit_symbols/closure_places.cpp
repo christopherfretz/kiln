@@ -55,6 +55,20 @@ inline int only_default() { struct L { int g(int x = [](int) { return 1; }(1)) {
 inline int only_param() { auto k = [](int a, int x = [](int) { return 1; }(1)) { return a + x; };
     return k(1); }
 template <class T> int body_template(T) { Bx<decltype([](T) { return 1; })> b; return b.g(); }
+// Operands that are not evaluated, and a default argument the function itself uses.
+namespace std { struct type_info { int a; }; }
+inline int in_noexcept() {
+    bool b = noexcept([](int) { return 1; }(1));
+    return b + call([](int x) { return x; });
+}
+inline int in_typeid() {
+    const void* p = &typeid([](int) { return 1; }(1));
+    return (p != nullptr) + call([](int x) { return x; });
+}
+struct Again {
+    int m(int n, int x = [](int) { static int w; return ++w; }(1)) { return n ? m(0) : x; }
+};
+int use_operands() { return in_noexcept() + in_typeid() + Again().m(1); }
 void use() {
     S s; s.m(); S::sm(); s.o(); s.two(); S s2(1); s.mt(1); s(1); fr(s); S::In().i();
     TS<int>().m(); dt(); dv(); CT<>().g();
@@ -63,13 +77,15 @@ void use() {
     only_type(); only_member(); only_default(); only_param(); body_template(1);
 }
 // idle _Z5blocki _ZN1S{C1,C2,C5}EOS_ _ZN1S{C1,C2,C5}ERKS_ _ZN1S{D1,D2,D5}Ev _ZN1S2In{C1,C2,C5}Ev
-// idle _ZN2Dv{C1,C2,C5}Ev _ZZ12only_defaultvEN1L{C1,C2,C5}Ev
+// idle _ZN2Dv{C1,C2,C5}Ev _ZN5Again{C1,C2,C5}Ev _ZZ12only_defaultvEN1L{C1,C2,C5}Ev
 // left _Z2alUlcE_
 // left _Z2dtIUlvE1_Evv
 // left _Z2dvIXtlUlvE2_EEEiv
 // left _Z2rqIiEiT_
 // left _Z4callIUliE_EiT_
+// left _Z4callIZ11in_noexceptvEUliE0_EiT_
 // left _Z4callIZ7in_bodyvEUliE0_EiT_
+// left _Z4callIZ9in_typeidvEUliE0_EiT_
 // left _Z4callIZNKUliE_clEiEUliE_EiT_
 // left _Z6nestedIi2BxIUliE1_EEiT_
 // left _ZGVZZNKUliE_clEiENKUliE_clEiE1s
@@ -93,6 +109,7 @@ void use() {
 // left _ZZ10only_paramvENKUliE0_clEi
 // left _ZZ10only_paramvENKUliE_clEi
 // left _ZZ10only_paramvENKUliiE_clEii
+// left _ZZ11in_noexceptvENKUliE0_clEi
 // left _ZZ11only_membervENK1L1fMUliE_clEi
 // left _ZZ2dtIUlvE1_EvvE1y
 // left _ZZ2dvIXtlUlvE2_EEEivE1z
@@ -102,6 +119,7 @@ void use() {
 // left _ZZ7in_bodyvENKUliE2_clEi
 // left _ZZ7in_bodyvENKUliiE2_clEii
 // left _ZZ7in_bodyvENKUliiE_clEii
+// left _ZZ9in_typeidvENKUliE0_clEi
 // left _ZZN1S1mEiEd0_NKUlvE_clEv
 // left _ZZN1S1oEiEd_NKUlcE_clEc
 // left _ZZN1S2In1iEiEd_NKUljE_clEj
@@ -112,8 +130,10 @@ void use() {
 // left _ZZN1SC4EiiEd_NKUlsE_clEs
 // left _ZZN1SclEiiEd_NKUliiE_clEii
 // left _ZZN2TSIiE1mEiEd_NKUliE_clEi
+// left _ZZN5Again1mEiiEd_NKUliE_clEi
 // left _ZZNKUliE_clEiENKUliE_clEi
 // left _ZZZ12only_defaultvEN1L1gEiEd_NKUliE_clEi
 // left _ZZZ7in_bodyvEN1L1gEiEd_NKUliE_clEi
 // left _ZZZN1S1mEiEd0_NKUlvE_clEvE1w
+// left _ZZZN5Again1mEiiEd_NKUliE_clEiE1w
 // left _ZZZNKUliE_clEiENKUliE_clEiE1s

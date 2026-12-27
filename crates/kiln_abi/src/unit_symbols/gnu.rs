@@ -161,9 +161,9 @@ enum Shape {
     InternalC,
     /// An abi tag of a member of a class template, or one the first
     /// declaration lacks: the compilers copy it at different times. One of
-    /// an inherited constructor, which only g++ writes, from 14 on. One of a
-    /// variable template that is explicitly specialized, or any the mangler
-    /// does not see.
+    /// an inherited constructor, which only g++ writes, from 14 on. Any the
+    /// mangler does not see, as that of a variable template that is explicitly
+    /// specialized.
     MemberTag,
     /// An abi tag of an enumeration, or of an entity whose name is not
     /// mangled.
@@ -822,13 +822,8 @@ impl<'a> Form<'a> {
         if self.unit.marks.has_doubtful_tag(self.ast, d) {
             self.add(Shape::MemberTag);
         }
-        let explicit = self.ast.decls.get(d).kind() == DeclKind::VarTemplateSpecialization
-            && self
-                .ast
-                .spec_info(d)
-                .is_some_and(|(_, s)| s.kind == SpecKind::ExplicitSpecialization);
         let tags = mangle::abi_tags(self.ast, d);
-        if (explicit || tags.is_none()) && self.unit.marks.has_tag(self.ast, d) {
+        if tags.is_none() && self.unit.marks.has_tag(self.ast, d) {
             self.add(Shape::MemberTag);
         }
         if let Some(tags) = tags {

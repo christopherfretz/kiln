@@ -86,7 +86,9 @@ fn home(ast: &Ast, d: DeclId, context: Option<DeclId>) -> Option<DeclId> {
 }
 
 /// Collects the lambda-expressions of statements and expressions that are
-/// evaluated. What it does not follow leaves them unfound.
+/// evaluated. What it does not follow leaves them unfound; the
+/// expression of a default argument or default member initializer is no
+/// child of its use.
 struct Walk<'a> {
     ast: &'a Ast,
     found: FxHashSet<DeclId>,
@@ -107,12 +109,7 @@ impl Walk<'_> {
                 }
                 ExprKind::CXXNoexceptExpr
                 | ExprKind::UnaryExprOrTypeTraitExpr
-                | ExprKind::CXXTypeidExpr
-                | ExprKind::RequiresExpr
-                | ExprKind::ConceptSpecializationExpr
-                | ExprKind::GenericSelectionExpr
-                | ExprKind::CXXDefaultArgExpr
-                | ExprKind::CXXDefaultInitExpr => continue,
+                | ExprKind::CXXTypeidExpr => continue,
                 _ => {}
             }
             ast.exprs.children_into(x, &ast.lists, &mut stack);

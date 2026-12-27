@@ -2688,7 +2688,8 @@ guess.
   label is LLVM's marker, not part of the symbol.
 - **Meaning of `Ok`.** The name the symbol has in every object in which
   this compiler emits or references it. Whether this unit's object does
-  is the emission query's answer. The comdat of a structor (`C5`, `D5`)
+  is the emission query's answer. The `Ok` name of a guard is the name if
+  the compiler emits a guard. The comdat of a structor (`C5`, `D5`)
   names a section group.
 - **Subject.** The first declaration, or the type of a type descriptor.
 - **Compiler.** The family, the major version and the ABI flags of the
@@ -2863,7 +2864,11 @@ name in its function, in namespaces (unnamed ones too) and classes, of
 functions as well. Their signatures are made of fundamental types (the
 extended floating-point types too), class and enumeration types, pointers,
 references, functions, arrays and pointers to members, with their
-qualifiers, and of specializations over these. With them the name may have:
+qualifiers, and of specializations over these. The fundamental types are a
+list too (`plain_builtin`); `__float128`, `_BitInt`, vector and complex types
+are not on it: `mode(TF)` gives kiln the same type as `__float128`, and g++
+writes `DF128_` for the one and `g` for the other. With them the name may
+have:
 
 - integral, enumeration, null pointer, `float` and `double` values, the
   addresses of entities and pointers to members as template arguments, and
@@ -2873,8 +2878,24 @@ qualifiers, and of specializations over these. With them the name may have:
   members of dependent types (`typename A<T>::B`);
 - `auto` and `decltype(auto)` as the return type of a template;
 - abi tags, as said below;
-- closure types and unnamed classes that clang numbers;
+- closure types whose lambda-expression stands in a proven place (below),
+  and unnamed classes that clang numbers;
 - conversion functions, literal operators and inherited constructors.
+
+*Closure types.* The compilers number the closure types of a scope as they
+meet them, and g++ meets those outside a body in another order or scope: a
+default argument is `d0_` in g++ where it is `d_` in clang, and a lambda in a
+default template argument is numbered anew for each use. A closure type has
+a name only when its lambda-expression is found (`unit_symbols/places.rs`)
+in one of two places: the body of a function, or the initializer of a
+variable of a namespace or class. Not looked into are default arguments and
+default member initializers, the operands of `noexcept`, `sizeof` and
+`typeid`, requires-expressions, concepts, `_Generic` selections, case labels,
+array bounds, template arguments, base classes and specifiers. A closure
+type that is not found is `NotModelled`, with its members and what is named
+through it, and so are the other closure types of each function and variable
+around it, whose numbers it may shift. The conversion function of a closure
+type is `NotModelled`: g++ makes no symbol of it.
 
 *Attributes.* g++ writes some attributes into a name (`sysv_abi`, `ms_abi`
 and, before 16, `regparm` of a function type), and clang others (`Ua…`, an
@@ -2887,7 +2908,8 @@ and functions around it, of its parameters, and of each class, enumeration
 and template named in it. The attributes of function types are not kept in
 template arguments: where a unit has one that is not `noreturn`, each name
 with a function type is refused; where it has an attribute of another kind
-of type, or one on a `typedef`, each name with a type is. An attribute the
+of type, or one on a `typedef`, each name with a type is. The attribute
+`nothrow` of a function type counts as one: only clang writes it (`Do`). An attribute the
 parser does not know leaves no node in the AST. Of those g++ 13, 14 and 16
 have, four of this kind change a name: `transaction_safe` (`PDxF…`),
 `transaction_unsafe` and `no_callee_saved_registers` of a function type, and
@@ -2902,8 +2924,13 @@ a member of a class template (the compilers copy it to the instantiation at
 different times: `_ZN1LIJicEE6uniqueB1tEv` for g++, without `B1t` for
 clang), one that the first declaration lacks, one in the signature of a
 closure type's call operator, one of a deduced return type, one in an
-inherited constructor, that of a function or variable template, and one beside
-the address of an entity as an argument.
+inherited constructor or of the constructor it comes from (g++ writes the
+latter from 14 on), that of a function or variable template, also where an
+explicit specialization does not have it, one beside the address of an
+entity as an argument, and one that only a value argument brings in: of the
+type of the value, a null pointer too, or of the entity it names. A type that
+is not written, whose tags the name would show, is looked through for the
+same forms as a written one.
 
 `NotModelled` stay too: an expression in a signature other than a parameter
 (`decltype(…)`), a type that depends on a parameter for its instantiation
@@ -2942,7 +2969,9 @@ braces of these; with integral, null pointer, qualification and object
 pointer conversions around them. Any other initializer is `NotModelled`:
 arithmetic, a call, a floating-point conversion, an object of a class with
 a constructor. The guard of a `weak` or `selectany` variable is
-`NotModelled`. A `thread_local` variable other units cannot name has no TLS
+`NotModelled`, and so are the guard and the TLS functions of a reference:
+g++ names them after the temporary the reference is bound to (`_ZGV2rd_` for
+`rd`). A `thread_local` variable other units cannot name has no TLS
 initialization function in g++, which calls the function of the unit.
 
 `KnownDivergence` for g++ alone, in every version but as noted:
@@ -2955,6 +2984,8 @@ initialization function in g++, which calls the function of the unit.
 - a class template in a namespace whose member an expression of a
   dependent signature names (`srNS_8hashable…` in g++, `sr8hashable…` in
   clang);
+- the function a closure type converts to (`__invoke` in clang, `_FUN` in
+  g++);
 - a closure type in the default member initializer of a class template
   (g++ writes the member's name before it) and in the initializer of a
   variable template (clang writes an `M` behind the variable);
@@ -2994,7 +3025,8 @@ initialization function in g++, which calls the function of the unit.
   only clang writes.
 
 Tests: `crates/kiln_codegen/tests/unit_symbols.rs` compares both ways
-with the symbols `nm` lists for clang 19 and 22 and g++ 13, 14 and 16,
+with the symbols `nm` lists for clang 19 and 22 and g++ 13, 14 and 16 (for
+g++ the names of implicit members too; one without a symbol is listed),
 and with the module kiln makes (the programs of its `unit_symbols/`
 directory with g++ only); `emission_query.rs` asks for the symbols
 of every unit of the corpus and compares them with the module.
