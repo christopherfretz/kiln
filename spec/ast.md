@@ -16178,7 +16178,14 @@ classification for the supported patterns.
   it. The substitution goes on after a name whose lookup failed there
   ([expr.prim.req.general]/5) and does not reach every name: not those behind
   the failure, nor an operand that a logical operator does not need. Such a
-  name has neither (§18.9.3). For this the verifier keeps, in no stored field,
+  name has neither (§18.9.3), except in an operand that a nested requirement
+  skips, where it has a miss of its specialization (§18.9.4). One
+  specialization can skip a name that another resolves. So a miss covers a name
+  that resolved in a requires-expression only when it belongs to one of the
+  specializations the name is checked for; anywhere else a miss at the location
+  covers the name, whichever specialization it belongs to (WP-5771,
+  `crates/kiln_parse/tests/failed_requirement_refs.rs`).
+  For this the verifier keeps, in no stored field,
   the names that resolved, each with the specialization its row belongs to
   (WP-6252). Three functions of §18.9.4 note them, before they record anything:
   `note_written_spec_target` (an expression), `note_written_spec_node` (a type
@@ -17116,7 +17123,11 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   template-id, whether or not the name is in a requirement (WP-5613). A
   translation-unit miss with neither
   takes the nearest frame's valid point of instantiation, if any. An overload set awaits concrete
-  selection before its pending miss is recorded. A module declaration image
+  selection before its pending miss is recorded. The operand that `&&` or
+  `||` skips in a nested requirement ([temp.constr.op]) is not substituted;
+  where its names have their rows under a specialization, not under a key,
+  each dependent one written in it has a miss there (WP-5771). A module
+  declaration image
   writes a miss (frame `instantiation`) for a row of a complete class
   specialization it carries whose declarations it cannot carry, at the
   pattern entry's location, since the importer takes that specialization's
@@ -27320,10 +27331,14 @@ enumerator, the operand stays `unknown`. An argument that a concept-id hands to
 the conjunction is no part of the operand: in `C2<T, typename Inj<T>::type>`
 with `C2 = A<T> && Any<U>` clang and kiln substitute the argument before they
 check `C2`, and its lookup is on the key of the clause it is written in. In a
-nested requirement
-(`requires { requires A<T> && B<T>; }`) kiln itself instantiates the right side of a false
-`&&`, which the other compilers do not: such an operand has no word, it stays
-`unknown` and counts. The word alone does not name the false operand (WP-6273).
+nested requirement (`requires { requires A<T> && B<T>; }`) kiln skips the right
+side of a false `&&` too when every template argument is known (WP-5771), but
+such an operand has no word: it stays `unknown` and counts. In a partial
+substitution, and in a requirement that names the pack of the expansion around
+it, kiln still substitutes both sides (WP-6580), except the rebuild of the
+current instantiation that matches an out-of-line definition, which goes
+operand by operand although `T` is open (docs/status/deviations.md). The word
+alone does not name the false operand (WP-6273).
 
 **Where the check stopped.** A requires-expression whose check ended at a
 failed requirement has a *stop*. Each stop with a skipped place in that

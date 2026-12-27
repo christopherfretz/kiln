@@ -4030,7 +4030,13 @@ reports a dropped statement, part or declaration lookup.
     || f<int>(); }` does not instantiate `f<int>`, but `requires
     bool(true || f<int>())`, one atom, does. A requires-clause, a concept
     and a constrained declaration substitute an atom only when it is checked
-    (`sat.rs`); a nested requirement is substituted as a whole, and
+    (`sat.rs`), and so does a nested requirement when every template argument
+    is known (`Substituter::nested_constraint`, WP-5771). A partial
+    substitution, and one of a requirement that names the pack of the
+    expansion around it, takes the requirement as a whole, except
+    the rebuild of the current instantiation that matches an out-of-line
+    definition, which goes operand by operand although `T` is open
+    (docs/status/deviations.md), and
     `Substituter::constraint_expr` and `Sema::note_shared_constraint` go
     along its atoms by the same rule. All of them split a constraint with
     `Sema::constraint_step`: at parentheses, `&&` and `||`; `!`, `?:` and a
@@ -10019,6 +10025,37 @@ whose head the notes name. It evaluates:
     `begin` is then a failed substitution (unsatisfied), not an atom left
     naming the pattern's dependent `t` (WP-1716, a regression since 1.2.1;
     `expr.prim.req.nested/p1-local-parameter-{substitution-failure,default-argument}.cpp`).
+    When every argument is known, a nested requirement is substituted
+    operand by operand along its normalization spine, left to right
+    (`Substituter::nested_constraint`): after a left operand that has type
+    `bool` and is a constant expression, the right operand of `&&` is
+    substituted only when the left one is satisfied, that of `||` only when
+    it is not ([temp.constr.op]/2, /3). A skipped operand instantiates
+    nothing, is not diagnosed (not `bool`, not a constant expression) and
+    has no note; the recording substitution key counts its names as skipped
+    (spec/ast.md §18.14.15), and where the names have their rows under a
+    specialization each has a miss (spec/ast.md §18.9.4). Each operand is
+    evaluated once: the value of the requirement is that of the last operand
+    evaluated, so an instantiation the right operand causes cannot change
+    the left one's answer. Any other left operand decides nothing, and the
+    whole expression is substituted and checked. The operators inside one
+    atom (`requires bool(A<T> && B<T>)`, `!(A<T> && B<T>)`) skip nothing.
+    A partial substitution (`Substituter::keeps_params`: a kept level, a
+    dependent argument or one not deduced yet, or a place inside a generic
+    lambda or behind the head of a member template that the same
+    substitution rebuilds) substitutes the whole expression at once, as one
+    constraint: the mangled name, the profile and the match of an explicit
+    specialization show the result. An operand that the final arguments
+    would skip is then instantiated all the same, and one that still depends
+    on a parameter behind an operand that does not substitute is an internal
+    error (WP-6580, `expr.prim.req.nested/p1-partial-*.cpp`). The question
+    is about the substitution, not about the names in the requirement:
+    a name can hide the parameter it depends on. An expression that names
+    the pack of the expansion around it is substituted at once too, because
+    the expansion takes its length from it ([temp.variadic]/8). WP-5771,
+    `expr.prim.req.nested/p1-skipped-operand*.cpp`,
+    `expr.prim.req.nested/p1-left-operand-not-bool.cpp`,
+    `written_refs/nested-requirement-skipped-operand{,-member}.cpp`.
     The first failure is the
     "substituted constraint expression is ill-formed" note. Tests:
     `temp.constr.normal/concept-id-unused-argument-substitution-failure.cpp`,

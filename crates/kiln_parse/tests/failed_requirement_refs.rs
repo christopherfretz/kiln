@@ -171,8 +171,9 @@ const REQUIREMENTS: &[(&str, &str, &str)] = &[
     ("{ T::one + T::two; }", "one", "one two"),
     // A failed name in a requirement that holds, and names it never reaches.
     ("{ requires (sizeof(^^T::two) > 0) || true; T::one; }", "one", "one two"),
-    ("{ requires (sizeof(T::two) > 0) || (sizeof(T::one) > 0); }", "one", "one two"),
-    ("{ requires true || (sizeof(^^T::two) > 0); }", "", "two"),
+    // S skips the second operand. Its miss must not hide a deleted row for N.
+    ("{ requires (sizeof(T::two) > 0) || (sizeof(T::one) > 0); }", "one", "two"),
+    ("{ requires true || (sizeof(^^T::two) > 0); }", "", ""),
     ("{ requires sizeof(T) > 999; T::one; T::two; }", "", ""),
     ("{ requires !requires { T::two; }; T::one; }", "one", "two"),
     // A member behind the name that failed.
@@ -550,5 +551,31 @@ fn a_failed_requirement_leaves_the_enclosing_default_or_alias_key() {
                 }
             }
         }
+    }
+}
+
+#[test]
+fn a_miss_of_the_same_specialization_covers_a_resolved_name() {
+    let src = format!(
+        "{CLASSES}template<class T> int f(Q<requires {{ requires sizeof(T::one) > 0; }}> *) {{ return 0; }}\nint x = f<N>(nullptr);\n"
+    );
+    for level in [19, 22] {
+        let [recorded, damaged] = faults(level, &src, false, |sema| {
+            let rows: Vec<_> =
+                sema.ast.written_refs.specs().map(|(_, r)| (r.entry, r.spec)).collect();
+            assert!(!rows.is_empty());
+            sema.ast.written_refs.drop_specs_since(0, |_| true);
+            for (entry, spec) in rows {
+                let at = sema.ast.written_refs.get(entry).range.lo;
+                let frame = kiln_ast::written_refs::SpecMissFrame::Instantiation;
+                sema.ast.written_refs.note_spec_miss(kiln_ast::written_refs::SpecMiss {
+                    spec,
+                    at,
+                    frame,
+                });
+            }
+        });
+        assert_eq!(recorded, [], "{level}");
+        assert_eq!(damaged, [], "{level}");
     }
 }
