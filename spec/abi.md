@@ -2895,10 +2895,15 @@ Three forms made of these are refused, because g++ writes them otherwise:
   `Li3E`); once it is known, the value converted to it
   (`template <class T, class U, U V> struct D`: `D<T, long, 1 + 2>` is
   `1DIT_lLl3EE`). `Ok` is given for a literal of exactly the known type
-  (`D<T, int, 3>`), for an operator over literals while the type is the
-  template's own parameter (`C<T, 1 + 2>`), and for an argument with a
-  name such as `X<T>::n`. An alias template decides by its own parameters
-  as well.
+  (`D<T, int, 3>`), for an operator over literals while the type is still
+  dependent, in the parameter list of the class template itself
+  (`C<T, 1 + 2>`), and for an argument with a name such as `X<T>::n`.
+  Through an alias template with such a parameter
+  (`template <class T, T V> using A = C<T, V>;`) the operator is refused
+  (`A<T, 1 + 2>` is `KnownDivergence`): the alias can pass the argument on
+  to a parameter of a known type, where g++ keeps the expression and the
+  mangler has the constant. It is refused too where a default argument
+  passes it on in parentheses (`class Z = C<T, (V)>`).
 - `std::allocator<T>` as a qualifier, `T` the first parameter of its
   template. g++ may take it for the class template itself and write `Sa`
   without arguments and without a substitution (`srSa5value`,
@@ -2907,19 +2912,36 @@ Three forms made of these are refused, because g++ writes them otherwise:
   its own it keeps its arguments (`SaIT_E`) and is given, as are
   `std::allocator` over any other type and the other abbreviations (`St`,
   `Sb`, `Ss`, `Si`, `So`, `Sd`).
-- Two specializations that differ in parentheses only (`I<X<T>::n>` and
-  `I<(X<T>::n)>`): one type for g++, and one substitution.
+- Two specializations that differ in parentheses only. Where these are
+  redundant (`I<X<T>::n>` and `I<(X<T>::n)>`), g++ has one type and one
+  substitution, the mangler two. Where they group otherwise
+  (`I<a && b || c>` and `I<a && (b || c)>`), the types are two for g++ as
+  well; they are refused with the others, because the check compares the
+  arguments without their parentheses.
 
 Which reason a refused signature has depends on where the scoped name is
 written. It is `KnownDivergence` where the name stands in a template
-argument of the return type or of a parameter's type, or of a type these
-name, reached through pointers, references, specializations and the
-qualifiers of member types: the qualifier diverges from clang's, whatever
-stands beside it. It is `NotModelled` where the name stands in a function
-type or an array type (`void (*)(enable_if_t<X<T>::value, T>)`,
-`enable_if_t<X<T>::value, T> (&)[2]`) or in the operand of `decltype`:
-these are not looked into. A dependent specialization or member type in a
-signature without such a name is `NotModelled` too.
+argument of the return type or of a parameter's type, or of a type reached
+from these through pointers, references, the arguments of specializations
+and the type that directly qualifies a member type or member template
+(`typename B<X<T>::value>::a*`): the qualifier diverges from clang's,
+whatever stands beside it. No other place is looked into, and the reason
+is `NotModelled` where the name stands in such places only:
+
+- a function type or an array type (`void (*)(enable_if_t<X<T>::value, T>)`,
+  `enable_if_t<X<T>::value, T> (&)[2]`);
+- a pointer to member (`enable_if_t<X<T>::value, T> X<int>::*`);
+- the qualifier of a member type two or more levels up
+  (`typename B<X<T>::value>::a::b*`);
+- the type an alias template stands for, and an omitted default argument
+  (`H<T>`, where `H` or a default argument of it holds `X<T>::value`);
+- a pack expansion, the operand of `decltype`, and a type inside an
+  expression (`sizeof(I<X<T>::value>)`).
+
+This is about the reason only: `typename B<X<T>::value>::a::b*` is given
+where all of the signature is of the forms above.
+A dependent specialization or member type in a signature without such a
+name is `NotModelled` too.
 
 The symbol of a variable or function with C language linkage or an asm
 label is the name written. The symbols derived from a variable are not: g++
@@ -2937,7 +2959,7 @@ function and for an asm label. `KnownDivergence` for g++ alone:
 - a static local of a constructor or destructor (`C4`, `D4`);
 - a signature that names a member of a dependent type in an expression
   beside a form that is not listed above, or in a form refused above,
-  unless a function type, an array type or `decltype` holds the name;
+  unless the name stands only in places that are not looked into;
 - a closure type in the default member initializer of a class template
   (g++ writes the member's name before it);
 - a specialization of a `static` template (`_Z1vIcE` in g++, `_ZL1vIcE`

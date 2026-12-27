@@ -809,16 +809,30 @@ template <class T> void alias_sum(typename enable_if<X<T>::value, T>::type, A<T,
 template <class T> void alias_not(typename enable_if<X<T>::value, T>::type, A<T, !true>*) {}
 template <class T> void passed_on(typename enable_if<X<T>::value, T>::type, Passes<T, 1 + 2>*) {}
 template <class T> void grouping(I<X<T>::value && X<T>::value || X<T>::value>*, I<X<T>::value && (X<T>::value || X<T>::value)>*) {}
+template <class T> using Holds = typename enable_if<X<T>::value, T>::type;
+template <class T, bool V = X<T>::value> struct Omits {};
+template <class T> void in_alias(Holds<T>*, T, int (&)[3]) {}
+template <class T> void in_default(Omits<T>*, int (&)[3]) {}
+template <class T> void in_sizeof(I<sizeof(I<X<T>::value>) == 1>*, int (&)[3]) {}
+template <class... T> void in_expansion(int (&)[3], I<X<T>::value>*...) {}
+template <class T> void alias_alone(Holds<T>*, T*) {}
+template <class T> void two_levels_alone(typename B<X<T>::value>::a::b*, T*) {}
 void use() {
-  int a[3];
+  int a[3]; I<true>* i = nullptr;
+  in_alias<int>(nullptr, 1, a); in_default<int>(nullptr, a); in_sizeof<int>(nullptr, a);
+  in_expansion<int, long>(a, i, i); alias_alone<int>(a, a); two_levels_alone<int>(nullptr, a);
   one_level<int>(nullptr, a); two_levels<int>(nullptr, a); member_pointer<int>(nullptr);
   alias_sum<int>(0, nullptr); alias_not<int>(0, nullptr); passed_on<int>(0, nullptr);
   grouping<int>(nullptr, nullptr);
 }
 ",
-        idle: &["_ZN1XIiE5valueE"],
+        idle: &["_ZN1XIiE5valueE", "_ZN1XIlE5valueE"],
         clang: &[],
         gnu: &[
+            "_Z10in_defaultIiEvP5OmitsIT_Xsr1XIS1_E5valueEERA3_i",
+            "_Z12in_expansionIJilEEvRA3_iDpP1IIXsr1XIT_E5valueEE",
+            "_Z8in_aliasIiEvPN9enable_ifIXsr1XIT_E5valueES2_E4typeES2_RA3_i",
+            "_Z9in_sizeofIiEvP1IIXeqstS0_IXsr1XIT_E5valueEELi1EEERA3_i",
             "_Z10two_levelsIiEvPN1BIXsr1XIT_E5valueEE1a1bERA3_i",
             "_Z14member_pointerIiEvM1XIiEN9enable_ifIXsrS0_IT_E5valueES3_E4typeE",
             "_Z8groupingIiEvP1IIXooaasr1XIT_E5valuesrS3_5valuesrS3_5valueEEPS0_IXaasrS3_5valueoosrS3_5valuesrS3_5valueEE",
@@ -2251,6 +2265,10 @@ fn a_scoped_name_in_a_refused_form_has_its_reason() {
             ("alias_not", KnownDivergence),
             ("passed_on", KnownDivergence),
             ("grouping", KnownDivergence),
+            ("in_alias", NotModelled),
+            ("in_default", NotModelled),
+            ("in_sizeof", NotModelled),
+            ("in_expansion", NotModelled),
         ],
     );
 }
