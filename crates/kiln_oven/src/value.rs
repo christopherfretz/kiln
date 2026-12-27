@@ -2625,6 +2625,7 @@ impl Oven {
         } else {
             self.run.depth_base
         };
+        self.stats.note_read_init();
         let p = self.placeholder(g, ty, d);
         self.globals[g as usize].state = GState::Resolved(p);
         let saved = (

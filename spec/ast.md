@@ -33218,8 +33218,10 @@ side table with the fact (§25.3) and `eval` stays as it is. Whoever would
 evaluate the initializer again asks `Ast::var_eval_state(holder)`: `eval`
 where a check wrote it, else what the recorded evaluation found (the
 value, not constant, or still not evaluated where a budget stopped it).
-The Oven does when an evaluation reads another variable, so a chain of
-variables costs one evaluation each, with the reliance flags of
+The Oven does when an evaluation reads another variable, so one declared
+before those that read it is evaluated once, however many they are (one
+that is not a constant expression is folded once more, for the first of
+them), with the reliance flags of
 `Ast::var_value_rejected(d)`; debug information does for the constant of a
 static data member, so with `-g` the entry of a non-`const` one has its
 value (`extraData:`; without the option no check evaluates such a member,

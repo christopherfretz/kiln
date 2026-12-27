@@ -74,8 +74,8 @@ struct Unit {
     /// Classes whose table differs from the one computed on demand now that
     /// the unit ended.
     late: Vec<String>,
-    /// Steps of all evaluations of the unit.
-    steps: u64,
+    /// Initializers the evaluator ran because something read the variable.
+    read_inits: u64,
     /// Everything else, only for the count.
     rest: Option<Rest>,
 }
@@ -189,7 +189,7 @@ fn parse(dir: &Path, args: &[String], facts: bool, count: bool) -> Option<Unit> 
             decls: decls.collect(),
             cold: format!("{:?}", ast.decls.cold),
             consts: ast.consts.ids().map(|c| const_of(ast, c)).collect(),
-            steps: fe.oven.stats().jobs().steps,
+            read_inits: fe.oven.stats().read_inits(),
             ..Unit::default()
         };
         let classes = ast.decls.ids().filter(|&d| {
@@ -512,27 +512,29 @@ fn a_table_computed_for_a_fact_is_the_later_one() {
     }
 }
 
-/// A variable that others read is evaluated once for its fact, however many
-/// read it (spec/ast.md §25.2): counted in the evaluator's steps.
+/// A constant variable that others read is evaluated once, for its fact:
+/// no read runs its initializer again, however many there are (spec/ast.md
+/// §25.2). One whose initializer is not a constant expression is not tried
+/// as one again either; its first read folds it, as without a record, and
+/// the evaluator keeps the result for the others.
 #[test]
 fn a_variable_is_evaluated_once_for_the_facts() {
     let dir = scratch::scratch("side-table-once");
     let head = "struct W { double s; constexpr W(int n) : s(0) {\n\
-                for (int i = 0; i < n; ++i) s += i * 0.5; } };\nconst W a(2000);\n";
-    let readers: String = (0..8)
-        .map(|i| format!("extern const double r{i}; const double r{i} = a.s + {i};\n"))
-        .collect();
+                for (int i = 0; i < n; ++i) s += i * 0.5; } };\nint g();\n";
+    let constant = "const W a(100), b(200); const double c = 1.5;\n\
+                    double r0 = a.s, r1 = a.s + b.s, r2 = c, r3 = b.s + c;\n\
+                    int use() { static double l = b.s + c; return l > 0; }\n";
+    let folded = "const W a(100); const double c = a.s + 1, d = g() + 0.5;\n\
+                  double r0 = c, r1 = d, r2 = c + d, r3 = c, r4 = d;\n";
     for level in ["22", "19"] {
-        let steps = |src: String, facts: bool| {
-            std::fs::write(dir.join("main.cpp"), src).unwrap();
-            parse(&dir, &program_args(level), facts, false).expect("parsed").steps
-        };
-        // What the facts add: once `a`, then eight short sums.
-        let alone = steps(head.to_owned(), true) - steps(head.to_owned(), false);
-        let all = format!("{head}{readers}");
-        let read = steps(all.clone(), true) - steps(all, false);
-        assert!(alone > 2000, "level {level}: {alone}");
-        assert!(read < alone + alone / 2, "level {level}: {alone} steps alone, {read} when read");
+        for (src, runs) in [(constant, 0), (folded, 2)] {
+            std::fs::write(dir.join("main.cpp"), format!("{head}{src}")).unwrap();
+            let reads = |facts: bool| {
+                parse(&dir, &program_args(level), facts, false).expect("parsed").read_inits
+            };
+            assert_eq!((reads(false), reads(true)), (0, runs), "level {level}: {src}");
+        }
     }
 }
 
