@@ -2656,7 +2656,7 @@ fn a_lambda_in_a_parameter_refuses_the_closures_of_the_initializer() {
          int f(int q = [] {{ return sink(3); }}()) {{ return q; }}\n\
          int use() {{ return v + f(); }}\n"
     );
-    const NAMES: [&str; 4] = [
+    let expected = [
         "_ZNK1vMUlvE_clEv",
         "_ZNK1vMUlvE0_clEv",
         "_ZZNK1vMUlvE0_clEvE1s",
@@ -2665,7 +2665,7 @@ fn a_lambda_in_a_parameter_refuses_the_closures_of_the_initializer() {
     for r in real.iter().filter(|r| r.compiler.family == Family::Gnu) {
         let names = ok_names(&unit_symbols(&parse(&src, 22).ast, r.compiler));
         let symbols = nm(r, "unshifted_closures", &src);
-        for n in NAMES {
+        for n in expected {
             assert!(names.contains(n) && symbols.contains(n), "{}: {n} {names:?}", r.command);
         }
     }
