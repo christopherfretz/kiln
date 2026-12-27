@@ -261,6 +261,38 @@ impl<'a> VTableSession<'a> {
         }
     }
 
+    /// Gives the thunks of a pure function that adjust its result too, as
+    /// g++ makes them where the function is defined. clang makes none, and
+    /// the slot of the table refers to none of them: only for the names of
+    /// [`crate::unit_symbols`].
+    #[must_use]
+    pub(crate) fn with_pure_results(mut self) -> Self {
+        self.cx.pure_results = true;
+        self
+    }
+
+    /// Whether the class of a covariant result of `m` has the class of an
+    /// overridden function's result as a base more than once. clang adjusts
+    /// to the first of them, g++ to the one on the way to the slot.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::vtable_layout`].
+    pub(crate) fn result_base_is_ambiguous(&mut self, m: DeclId) -> Result<bool, VTableError> {
+        let ast = self.cx.ast();
+        let Some(derived) = classes::result_class(ast, m) else { return Ok(false) };
+        for o in classes::all_overridden(ast, m) {
+            let Some(base) = classes::result_class(ast, o).filter(|&b| b != derived) else {
+                continue;
+            };
+            let paths = self.cx.paths_to(derived, base)?;
+            if paths.windows(2).any(|p| (p[0].vbase, p[0].nv) != (p[1].vbase, p[1].nv)) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// Every class layout the session's builders computed so far, keyed
     /// by first declaration (in no particular order).
     pub fn layouts(&self) -> impl Iterator<Item = (DeclId, &kiln_ast::types::RecordLayout)> + '_ {

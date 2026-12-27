@@ -21,7 +21,8 @@
 //! [`Reason::KnownDivergence`], any other [`Reason::NotModelled`].
 
 use kiln_ast::Ast;
-use kiln_ast::decl::{DeclFlags, DeclKind, DefinitionBits};
+use kiln_ast::attr::AttrKind;
+use kiln_ast::decl::{DeclFlags, DeclKind, DefinitionBits, TagKind};
 use kiln_ast::expr::{BinaryOp, CastKind, ExprKind, UnaryOp};
 use kiln_ast::ids::{ArgListId, DeclId, ExprId, NnsId, QualType};
 use kiln_ast::names::{DeclName, DeclNameView};
@@ -33,6 +34,7 @@ use kiln_ast::types::{
 use kiln_source::symbol::Symbol;
 
 use super::Reason;
+use crate::layout::props;
 use crate::mangle::{self, AnonIds};
 
 /// How deep a type is followed.
@@ -41,6 +43,21 @@ const DEPTH: u32 = 32;
 /// Whether g++ `version` names `d` as the mangler does with table `anon`,
 /// which holds the closure types g++ is known to number.
 pub(super) fn agrees(ast: &Ast, version: u32, anon: &AnonIds, d: DeclId) -> Result<(), Reason> {
+    agrees_with(Form::new(ast, version, anon), d)
+}
+
+/// The underlying function of a thunk or variable of a reference temporary.
+pub(super) fn agrees_plain(
+    ast: &Ast,
+    version: u32,
+    anon: &AnonIds,
+    d: DeclId,
+) -> Result<(), Reason> {
+    agrees_with(Form::plain(ast, version, anon), d)
+}
+
+fn agrees_with(mut form: Form<'_>, d: DeclId) -> Result<(), Reason> {
+    let ast = form.ast;
     let local = ast.is_static_local(d);
     if !ast.modules.units.is_empty() || (local && ast.lang_c) {
         return Err(Reason::NotModelled);
@@ -50,7 +67,6 @@ pub(super) fn agrees(ast: &Ast, version: u32, anon: &AnonIds, d: DeclId) -> Resu
     {
         return Ok(());
     }
-    let mut form = Form::new(ast, version, anon);
     form.entity(d, DEPTH);
     // Entities other units cannot name: g++ 16 marks those of an unnamed
     // namespace. A static local is named after its function.
@@ -99,6 +115,84 @@ enum Mark {
     Specialized,
 }
 
+/// Whether g++ names the tables and the type descriptor of class `d` as
+/// kiln does.
+pub(super) fn agrees_class(
+    ast: &Ast,
+    version: u32,
+    anon: &AnonIds,
+    d: DeclId,
+) -> Result<(), Reason> {
+    if !ast.modules.units.is_empty() {
+        return Err(Reason::NotModelled);
+    }
+    let mut form = Form::plain(ast, version, anon);
+    form.entity(d, DEPTH);
+    if mangle::class_is_internal(ast, d) {
+        form.fail(Reason::NotModelled);
+    }
+    form.answer()
+}
+
+/// Whether g++ names the type descriptor of type `q` as kiln does.
+pub(super) fn agrees_type(
+    ast: &Ast,
+    version: u32,
+    anon: &AnonIds,
+    q: QualType,
+) -> Result<(), Reason> {
+    if !ast.modules.units.is_empty() || !mangle::type_externally_visible(ast, q) {
+        return Err(Reason::NotModelled);
+    }
+    let mut form = Form::plain(ast, version, anon);
+    form.ty(q, DEPTH);
+    form.answer()
+}
+
+/// Whether g++ names a template parameter object of class type `ty` as
+/// kiln does: a class without bases whose members are integers,
+/// enumerators and such classes. g++ writes the value of a bit-field with a
+/// type of its width (`La1E` for `int a : 3`).
+pub(super) fn agrees_object(
+    ast: &Ast,
+    version: u32,
+    anon: &AnonIds,
+    ty: QualType,
+) -> Result<(), Reason> {
+    let mut left = DEPTH;
+    let mut stack = vec![ty];
+    while let Some(q) = stack.pop() {
+        left = left.checked_sub(1).ok_or(Reason::NotModelled)?;
+        match ast.types.canonical_view(q) {
+            TypeView::Builtin(b) if b.is_integral() && plain_builtin(b) => {}
+            TypeView::Enum(d) => agrees_class(ast, version, anon, d)?,
+            TypeView::Record(d) => {
+                agrees_class(ast, version, anon, d)?;
+                let def = ast.definition(d).ok_or(Reason::NotModelled)?;
+                let is_union = ast.decls.record(def).is_none_or(|r| r.tag == TagKind::Union);
+                if is_union || ast.decls.bases(def, &ast.lists).next().is_some() {
+                    return Err(Reason::NotModelled);
+                }
+                for m in ast.decls.members(def) {
+                    if ast.decls.get(m).kind() == DeclKind::Field {
+                        let f = ast.decls.field(m).ok_or(Reason::NotModelled)?;
+                        if f.bit_width.is_some() {
+                            return Err(Reason::KnownDivergence);
+                        }
+                        // g++ leaves out an empty one before 16.
+                        if props::attrs(ast, m).any(|a| a.kind == AttrKind::NO_UNIQUE_ADDRESS) {
+                            return Err(Reason::NotModelled);
+                        }
+                        stack.push(ast.decls.get(m).ty().ok_or(Reason::NotModelled)?);
+                    }
+                }
+            }
+            _ => return Err(Reason::NotModelled),
+        }
+    }
+    Ok(())
+}
+
 /// Whether `d` is the default constructor of a class that declares other
 /// constructors and inherits one a call without arguments can use
 /// (`struct D : B { using B::B; D(D&&) = default; };`). clang and g++ from
@@ -122,6 +216,9 @@ struct Form<'a> {
     version: u32,
     anon: &'a AnonIds,
     verdict: Option<Reason>,
+    /// The tables, thunks, temporaries and parameter objects are proven
+    /// only for the forms common to both manglers.
+    plain: bool,
     /// What the name holds ([`Mark`]).
     marks: [bool; 5],
     /// The members of dependent types that qualify a name (`X<T>::Y::`), and
@@ -141,6 +238,7 @@ impl<'a> Form<'a> {
             version,
             anon,
             verdict: None,
+            plain: false,
             marks: [false; 5],
             qualifiers: Vec::new(),
             members: Vec::new(),
@@ -148,9 +246,19 @@ impl<'a> Form<'a> {
         }
     }
 
+    fn plain(ast: &'a Ast, version: u32, anon: &'a AnonIds) -> Self {
+        Self { plain: true, ..Self::new(ast, version, anon) }
+    }
+
     /// The answer once the name is walked.
     fn answer(mut self) -> Result<(), Reason> {
-        if (self.has(Mark::Beside) && !self.has(Mark::Own))
+        // An internal class or a local scope may already have given
+        // NotModelled. A known difference in the name takes precedence.
+        if self.plain && self.has(Mark::Own) {
+            return Err(Reason::KnownDivergence);
+        }
+        if (self.plain && self.has(Mark::Named))
+            || (self.has(Mark::Beside) && !self.has(Mark::Own))
             || (self.has(Mark::Specialized) && !self.has(Mark::Named) && !self.has(Mark::Own))
             || self.qualifiers.iter().any(|q| self.members.contains(q))
             || self.parted_by_parens()
@@ -508,8 +616,9 @@ impl<'a> Form<'a> {
     /// A constraint of the name: g++ writes none before 14, later versions
     /// write some otherwise than clang.
     fn constraint(&mut self) {
-        self.mark(Mark::Own);
-        if self.version >= 14 {
+        if self.version < 14 {
+            self.mark(Mark::Own);
+        } else {
             self.fail(Reason::NotModelled);
         }
     }
@@ -581,8 +690,11 @@ impl<'a> Form<'a> {
             q = e;
         }
         let mut inner = Form::new(self.ast, self.version, self.anon);
+        inner.plain = self.plain;
         inner.ty(q, depth);
-        inner.mark(Mark::Own);
+        if !self.plain {
+            inner.mark(Mark::Own);
+        }
         if inner.answer().is_err() {
             self.fail(Reason::NotModelled);
         }

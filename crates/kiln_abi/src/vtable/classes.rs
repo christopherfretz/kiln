@@ -106,6 +106,9 @@ pub(crate) struct Classes<'a> {
     depth_ok: FxHashSet<DeclId>,
     /// Per class, its base-subobject table.
     tables: FxHashMap<DeclId, Rc<SubobjectTable>>,
+    /// Whether a slot of a pure function has the adjustment of its result
+    /// ([`super::VTableSession::with_pure_results`]).
+    pub pure_results: bool,
     /// Remaining builder steps before [`VTableError::TooComplex`].
     fuel: u64,
 }
@@ -123,6 +126,7 @@ impl<'a> Classes<'a> {
             template_counts: (0, 0),
             depth_ok: FxHashSet::default(),
             tables: FxHashMap::default(),
+            pure_results: false,
             fuel: FUEL,
         }
     }
@@ -441,6 +445,16 @@ pub(crate) fn can_share_vcall_offset(ast: &Ast, a: DeclId, b: DeclId) -> bool {
 pub(crate) fn return_type(ast: &Ast, m: DeclId) -> Option<QualType> {
     let t = fn_type(ast, m)?;
     ast.types.proto(t).map(|p| ast.types.canonical(p.ret()))
+}
+
+/// The class the result of `m` points or refers to.
+pub(crate) fn result_class(ast: &Ast, m: DeclId) -> Option<DeclId> {
+    match ast.types.canonical_view(return_type(ast, m)?) {
+        TypeView::Pointer(p) | TypeView::LValueRef(p) | TypeView::RValueRef(p) => {
+            record_of(ast, ast.types.canonical(p))
+        }
+        _ => None,
+    }
 }
 
 /// The class `q` designates (first declaration).

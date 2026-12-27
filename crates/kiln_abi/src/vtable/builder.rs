@@ -621,7 +621,7 @@ impl VTableBuilder<'_, '_> {
                 self.components.push(VTableComponent::UnusedFunc(overrider.method));
                 continue;
             }
-            let rbo = if is_pure(ast, overrider.method) {
+            let rbo = if is_pure(ast, overrider.method) && !self.cx.pure_results {
                 BaseOffset::EMPTY
             } else {
                 self.return_adjustment_base_offset(overrider.method, m)?

@@ -2791,13 +2791,52 @@ and `…S6_`). Without a row are:
 | structor variant, structor comdat | computed | the forms below |
 | static local, guard | computed | the forms below |
 | TLS wrapper, TLS init | computed | the forms below |
-| vtable, VTT, construction vtable | `NotComputed` | `NotComputed` |
-| typeinfo, typeinfo name | `NotComputed` | `NotComputed` |
-| thunk, reference temporary, template parameter object | `NotComputed` | `NotComputed` |
+| vtable, VTT, construction vtable | computed | the forms below |
+| typeinfo, typeinfo name | computed | the forms below |
+| thunk, reference temporary | computed | the forms below |
+| template parameter object | computed | classes of integers and enumerations |
 
-A role that is not computed has one row per entity where the entity's
-symbols are not told apart yet (`Thunk { slot: None }`,
-`ConstructionVtable { base_path: None }`).
+**Tables, thunks and temporaries** (WP-6793). `Ok` says how the symbol is
+named, as for every role, not that this object has it. A class whose key
+function is defined elsewhere has a row with the name: an object that
+builds one refers to the table (`U _ZTV1K`). Every class has the names of
+its type descriptor, which an object writes only for a `typeid`, a `throw`,
+a table or another descriptor that needs it, and with `-fno-rtti` for none
+of the tables; the AST does not record that option.
+
+- *Typeinfo, typeinfo name*: each class with a definition, then the types
+  the unit names in `typeid`, `throw`, a handler or a dynamic exception
+  specification, without reference and top-level cv-qualifiers, and what
+  pointers and pointers to members among them point to. The descriptor of
+  a pointer to a `noexcept` function points to that of the function type
+  without `noexcept` (`_ZTIFvvE`). Its row requires that the unit hold the
+  latter type. The fundamental types a unit writes only because it defines
+  the runtime's `__cxxabiv1::__fundamental_type_info` have no row.
+- *Vtable*: each dynamic class. *VTT*: each class with virtual bases.
+- *Construction vtable*: one row for each table the VTT points into beside
+  the class's own, in the order of the VTT. `base_path` lists the bases
+  that lead to the subobject, a virtual base after the first class that
+  names it. A class whose VTT points into no other table has one row with
+  `base_path: None` and `NoSymbol`.
+- *Thunk*: one row for each adjustment of a virtual function that some
+  table of its class needs, `slot` counting from 0 in the order code
+  generation defines them. A destructor has the thunks of the complete
+  destructor, then those of the deleting one. A virtual function without
+  thunks has one row with `slot: None` and `NoSymbol`. An override that
+  adjusts `this` and a covariant result has in g++ one more thunk, which
+  adjusts the result alone (`_ZTch0_h8_N1S1cEv` beside
+  `_ZTchn16_h8_N1S1cEv`); it has the last places. A pure function with a
+  covariant result has only those: g++ makes them where the function is
+  defined, clang makes none. No table refers to them, so the accessor asks
+  the layouts for them (`VTableSession::with_pure_results`) and code
+  generation does not.
+- *Reference temporary*: one row for each temporary a variable extends,
+  with its number, given for three shapes of the initializer (see below).
+  That of an automatic variable is on the stack: `NoSymbol`.
+- *Template parameter object*: one row for each value.
+
+Where a class has no layout, or a table is too large to lay out, the row
+is `NotComputed`, with `slot` or `base_path` `None`.
 
 The reasons, a closed list; a templated entity is `Dependent` for every
 compiler, and a compiler that is not modelled is `NotModelled` for the
@@ -2812,15 +2851,20 @@ rest:
   deleted function, the complete constructor of an abstract class
   (clang), the comdat of a structor of a class with virtual bases or of
   one that is neither `weak` nor `weak_odr`, the guard or TLS
-  initialization of a variable that runs no code.
+  initialization of a variable that runs no code, the thunk of a function
+  that needs none, the construction vtable of a class that has none, the
+  temporary of an automatic variable.
 - `Dependent`: a templated entity; its instantiations have rows.
-- `NotComputed`: the role is not computed yet, or the unit does not
-  settle the name.
+- `NotComputed`: the unit does not settle the name, or a class has no
+  layout.
 
 **One path.** Every name comes from the function of `kiln_abi::mangle`
 that code generation calls: `mangle_decl`, `mangle_structor`,
 `mangle_structor_comdat`, `mangle_static_local`, `mangle_guard`,
-`mangle_thread_local`. The discriminator of a static local comes from
+`mangle_thread_local`, `mangle_class_special`, `mangle_ctor_vtable`,
+`mangle_rtti`, `mangle_thunk`, `mangle_ref_temporary`,
+`mangle_param_object`; the adjustments of the thunks and the construction
+vtables come from the vtable layouts it lowers (§8.5). The discriminator of a static local comes from
 `mangle::StaticLocalNumbers` in both: code generation hands in the static
 locals as it emits them, the accessor as they are declared.
 
@@ -2937,7 +2981,59 @@ noted) are `KnownDivergence`:
   T> B(T...)`): clang declares a default constructor (`_ZN1DC2Ev`), kiln uses
   the inherited one (`_ZN1DCI21BIJEEEDpT_`);
 - at level 19, `C{x}` in the signature of a member template of a
-  specialization: clang writes `cv`, kiln `tl`.
+  specialization: clang writes `cv`, kiln `tl`;
+- the descriptor of an array with qualified elements in a dynamic exception
+  specification. Clang keeps the qualifiers here (`_ZTIA2_K1I` for
+  `throw(const I (&)[2])`). Kiln conservatively refuses this name;
+- at level 19, a construction virtual table in whose name the base is
+  written with a substitution from the class's own name. Clang 19 does not
+  make one of the class itself, or for the base as a whole: for the base
+  `Y` of `D<Y>` it writes `_ZTC1DI1YE0_1Y` and for the base `M<D>` of `D`
+  `_ZTC1D0_1MI1DE`, clang 22 and kiln `_ZTC1DI1YE0_S0_` and
+  `_ZTC1D0_1MIS_E`. The name is given only where the base's name mangled
+  alone is the one in it, which also leaves out names clang 19 writes as
+  kiln does (`_ZTCN1n1GE0_NS_1BE`);
+- for every family, each temporary of a variable whose initializer has none
+  of the three shapes below.
+
+**Reference temporaries that are given.** The compilers do not extend the
+same temporaries, and do not number them alike: clang extends nothing that
+a class prvalue binds which initializes a member by value, and g++ nothing
+in an operand of `?:`. None extends what parenthesized aggregate
+initialization binds; kiln does (a fault of its front end, WP-6800). In a
+default member initializer clang 19 extends nothing, and clang 22 can number
+what it extends there first. Clang numbers the temporaries of a list with
+designators as they are written, kiln as the members are declared. So the
+accessor does not look for the forms that differ. It gives the temporaries
+of a variable only if its whole initializer has a shape for which all five
+compilers write the same symbols, each for the same temporary, and answers
+`KnownDivergence` for all of them otherwise:
+
+- a *reference* bound directly to one temporary: `const long& r = 2L;`,
+  `const A& a = A{k};`;
+- a *`std::initializer_list`*, or a reference to one, made from a braced
+  list: its array is one temporary, and for the reference the list object
+  is the other, numbered first;
+- an object of a class without base classes, initialized by a *braced list*
+  (`R r = { A{1}, 2, 3L };`, not `R r = R{…}`) that writes an element for
+  each member, with its braces, in the order of the members, and does not
+  come from a macro. Each element is a temporary bound directly to a
+  reference member, or creates none. The order check compares source
+  offsets. It does not guard against an out-of-order designated list
+  whose designators or braces are in different files. Clang accepts this
+  order as an extension and g++ rejects it. For clang the accessor may
+  swap the names of the temporaries.
+
+The type of such a temporary, of an element of the `std::initializer_list`
+and of a member initialized by value holds no reference and no array of
+classes, in its own members and bases neither. What initializes them is
+made only of literals, names, members, unary and binary operators but the
+comma, implicit conversions, constructor calls, braced lists and `T(…)` or
+`T{…}` for a class `T`. Everything else is not proven: `?:`, a comma,
+other written conversions, calls, default arguments and default member
+initializers, a list that leaves out elements, parenthesized aggregate
+initialization, a temporary bound to a reference to its base, and an array
+of classes.
 
 The accessor looks for these forms in the unit, or the mangler notes them
 as it writes a name (`mangle::Doubts`), and only when the accessor asks:
@@ -2950,6 +3046,39 @@ units can name, and a static local that is the only one of its name in
 such a function, declared in named namespaces and classes, whose
 signature is made of fundamental, class and enumeration types, pointers
 and references, and specializations over these types.
+
+The tables and type descriptors, thunks, reference temporaries and
+template parameter objects use only the forms common to the two manglers.
+The extra spellings below for declarations do not extend to these roles.
+An otherwise ordinary class local to a function or in an unnamed
+namespace gives `NotModelled`.
+The descriptor of another type is given for fundamental types, enumerations
+and pointers to these forms. A template parameter object requires a class
+without bases whose members are integers, enumerations or such classes,
+none of them a bit-field or `[[no_unique_address]]`. A reference temporary
+also requires one of the three initializer shapes above.
+
+For these roles a form for which the mangler has g++'s own spelling
+(`Mark::Own`) gives `KnownDivergence`, even when an internal class or
+local scope alone would give `NotModelled`. This includes the following
+forms in a name or its enclosing scopes.
+
+- A constructor or destructor enclosing a static local or a closure uses
+  `C4` or `D4` in g++, even when the local's own row has a name.
+- A closure that clang leaves unnumbered, or one in the default member
+  initializer of a class template, uses g++'s numbering or member prefix.
+- A specialization of a `static` function or variable template uses g++'s
+  rule for the linkage marker `L`.
+- A constrained template loses the constraint in g++ 13. A constraint
+  alone remains `NotModelled` from 14 on.
+- A call of a function template looked up again at instantiation can lose
+  its namespace in g++.
+
+These roles also refuse a member of a dependent type named in an
+expression (`Mark::Named`). The rules below for where the scoped name is
+written distinguish `KnownDivergence` from `NotModelled`. A type checked
+only for ABI tags, such as the return type of a non-template function, gives
+`NotModelled` if it fails the same checks.
 
 One form written otherwise is the qualifier of a dependent name in an
 expression of a signature (`X<T>::value`, WP-6761). g++ writes `sr` and
@@ -3119,6 +3248,15 @@ function and for an asm label. `KnownDivergence` for g++ alone:
   beside a form that is not listed above, or in a form refused above,
   unless the name stands only in places that are not looked into;
 - an explicit specialization of a `static` template of a namespace;
+- a template parameter object of a class with a bit-field, whose value g++
+  writes with a type of its width (`_ZTAXtl2BfLa1EEE` in g++,
+  `_ZTAXtl2BfLi1EEE` in clang, for `struct Bf { int a : 3; }`);
+- the thunks of a function with a covariant result whose class has that of
+  an overridden function's result as a base more than once: in
+  `struct D : L, R { D* c() override; }`, with `A* c()` in a base `A` of
+  both, clang and kiln adjust the result to the first `A`
+  (`_ZThn16_N1D1cEv`), g++ to that of `R` (`_ZTchn16_h16_N1D1cEv`). The
+  function has one row with `slot: None`.
 - the implicit default constructor of a class that inherits constructors and
   declares another one, for g++ 13, which uses the inherited constructor
   (`_ZN1DCI11BEv` for `struct D : B { using B::B; D(D&&) = default; };`,

@@ -539,19 +539,10 @@ fn compare_unit_symbols(
     rows: &[UnitSymbol],
     tally: &mut Tally,
 ) -> Vec<String> {
-    // The roles that are not computed, a module's initializer and what the
+    // The tables of the C++ runtime, a module's initializer and what the
     // compiler calls by itself.
-    const OTHER: [&str; 14] = [
-        "_ZTV",
-        "_ZTT",
-        "_ZTI",
-        "_ZTS",
-        "_ZTC",
-        "_ZTh",
-        "_ZTv",
-        "_ZTc",
-        "_ZGR",
-        "_ZTA",
+    const OTHER: [&str; 5] = [
+        "_ZTVN10__cxxabiv1",
         "_ZGI",
         "_ZSt9terminatev",
         "_Z25handle_contract_violation",
@@ -576,25 +567,30 @@ fn compare_unit_symbols(
             bad.push(format!("unit symbols: {name:?} is not in the module"));
         }
     }
-    let explained = rows.iter().any(|(_, role, n)| {
-        let computed = matches!(
-            role,
-            Role::Declaration
-                | Role::StructorVariant(_)
-                | Role::StaticLocal
-                | Role::Guard
-                | Role::TlsWrapper
-                | Role::TlsInit
-        );
-        computed
-            && matches!(
-                n,
-                Err(Reason::NotComputed | Reason::KnownDivergence | Reason::Unmangleable)
-            )
+    let explained = rows.iter().any(|(_, _, n)| {
+        matches!(n, Err(Reason::NotComputed | Reason::KnownDivergence | Reason::Unmangleable))
     });
+    // Two kinds of descriptors are of types the unit does not have: those of
+    // all fundamental types, where the runtime's own class for them is
+    // defined, and that of the function type without `noexcept` a pointer to
+    // a `noexcept` function points to.
+    let runtime = syms.contains_key("_ZTVN10__cxxabiv123__fundamental_type_infoE");
+    let no_type = |n: &str| {
+        let Some(t) = n.strip_prefix("_ZTI").or_else(|| n.strip_prefix("_ZTS")) else {
+            return false;
+        };
+        let pointee = t.trim_start_matches('P').trim_start_matches('K');
+        let fundamental = match pointee.as_bytes() {
+            [b] | [b'D', b] => b.is_ascii_lowercase(),
+            _ => false,
+        };
+        (runtime && fundamental)
+            || (t.starts_with('F') && syms.contains_key(format!("_ZTIPDo{t}").as_str()))
+    };
     // A name with a dot is a part of a function (`f.resume`).
     for n in syms.keys().filter(|n| n.starts_with("_Z") && !n.contains('.')) {
-        if !explained && !named.contains(n.as_bytes()) && !OTHER.iter().any(|t| n.starts_with(t)) {
+        let other = OTHER.iter().any(|t| n.starts_with(t)) || no_type(n);
+        if !explained && !named.contains(n.as_bytes()) && !other {
             bad.push(format!("unit symbols: {n} of the module has no row"));
         }
     }
