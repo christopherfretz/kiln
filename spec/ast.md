@@ -10161,6 +10161,76 @@ per-declaration side/span placement all share the exact same
 straddle scan and `projected_owner`, so the detail query never disagrees with
 the split decision.
 
+##### Names of the refusal reasons (WP-5441)
+
+`RequalReason::name()` and `PlacementReason::name()` give a `&'static str`
+for grouping and reports. The names are part of the public interface:
+
+- A name identifies the variant. A variant that carries a cause (`Landing`,
+  `DirectivePairs`, `DirectiveRespelling`, `Unchanged`, and `RetainedStub`
+  inside `DirectivePairs`) has the name of the cause after a `/`, at every
+  level: `RequalReason::Unchanged(UnchangedDeclarator::CLanguageLinkage(..))`
+  is `Unchanged/CLanguageLinkage`. Such a variant has no name without its
+  cause.
+- No other payload (a declaration, a macro name, a file, a conditional, a
+  linkage record) changes the name.
+- Every variant with every cause has a name of its own.
+- A name in use does not change, also not when its variant is renamed. A new
+  variant gets a new name and a line here. The names are written out in the
+  code and are not derived from the `Debug` text, which is not stable.
+- A name is an ASCII identifier, or several joined by `/`.
+
+`Unchanged/CLanguageLinkage` is no refusal, as `RequalReason::Unchanged` is
+none.
+
+Names of `RequalReason`:
+
+```text
+NotLeader NoNameToken InsideMacroInvocation DependentName
+DependentMemberQualifier InjectedClassName NotNamespaceMember HiddenEntity
+DeclaresTag FindsMovedTag DeclaratorId FriendDeclares FriendMemberDeclarator
+KeptClassRedeclaration MemberSpecialization ConversionTypeLookup
+DeclarativeRow QualifierUnstable SignatureUnstable GccPortability
+QualifierGlues QualifierIsMacro TriviaInExtent UnsupportedForm
+TrailingReturnForm TrailingReturnLookup DirectiveSite DirectiveNomination
+Forwarder NoEvidence LayoutNotRecorded
+Unchanged/CLanguageLinkage
+Landing/NoRecord Landing/Restored Landing/Unrecorded Landing/Stringized
+Landing/StringizedUnknown Landing/LengthObserved Landing/Pasted
+Landing/Dropped Landing/Invoked Landing/Directive Landing/Empty
+Landing/NoLandingRow Landing/LandingDiffers Landing/QualifierIsParameter
+Landing/MacroRedefined Landing/EarlierInExpansion
+DirectivePairs/Empty DirectivePairs/DuplicateDirective
+DirectivePairs/DuplicateGuardId DirectivePairs/DifferentOpening
+DirectivePairs/OverlappingNominee
+DirectivePairs/RetainedStub/NoPair DirectivePairs/RetainedStub/Duplicate
+DirectivePairs/RetainedStub/WrongPath
+DirectivePairs/RetainedStub/InlineNamespace
+DirectivePairs/RetainedStub/MacroSite DirectivePairs/RetainedStub/MacroName
+DirectivePairs/RetainedStub/NotDeclarationBoundary
+DirectivePairs/RetainedStub/NotFileScope
+DirectivePairs/RetainedStub/DifferentOpening
+DirectivePairs/RetainedStub/AfterDirective
+DirectivePairs/RetainedStub/PrecedesFirstOpening
+DirectivePairs/RetainedStub/ConflictingDeclaration
+DirectiveRespelling/NotADirective DirectiveRespelling/MacroWritten
+DirectiveRespelling/DuplicateDirective DirectiveRespelling/InferredRespelling
+DirectiveRespelling/PairDirective DirectiveRespelling/UnrespelledCopy
+DirectiveRespelling/ForeignTarget DirectiveRespelling/WrongTarget
+```
+
+Names of `PlacementReason`:
+
+```text
+NotInUnit NotEditable MultipleInstances OutsideIncludeGuard SkippedGroup
+InsideMacroInvocation InsideDirective InsideComment NotMemberBoundary
+InsideLinkageOrExport OpeningSpansFiles UnknownText ConditionalArmChangesScope
+OuterNotEnclosing ConditionalEntry SystemIncludesUserText NoRecord
+```
+
+Tests: `requal::reason_name::tests` in `kiln_driver`, which compare both
+lists with the code.
+
 ### 4.4 Redeclaration chains
 `RedeclGroup { first: DeclId, latest: DeclId, definition: Option<DeclId> }`
 (12 B), shared by all redeclarations; each redeclarable payload stores

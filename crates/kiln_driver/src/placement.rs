@@ -1205,6 +1205,34 @@ pub enum PlacementReason {
     NoRecord,
 }
 
+impl PlacementReason {
+    /// The stable name of this reason, for grouping and reports. It has no
+    /// payload in it and is a public contract: written out here, never
+    /// derived from `Debug`, and listed in spec/ast.md §4.3.1.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::NotInUnit => "NotInUnit",
+            Self::NotEditable => "NotEditable",
+            Self::MultipleInstances => "MultipleInstances",
+            Self::OutsideIncludeGuard => "OutsideIncludeGuard",
+            Self::SkippedGroup => "SkippedGroup",
+            Self::InsideMacroInvocation => "InsideMacroInvocation",
+            Self::InsideDirective => "InsideDirective",
+            Self::InsideComment => "InsideComment",
+            Self::NotMemberBoundary => "NotMemberBoundary",
+            Self::InsideLinkageOrExport => "InsideLinkageOrExport",
+            Self::OpeningSpansFiles => "OpeningSpansFiles",
+            Self::UnknownText => "UnknownText",
+            Self::ConditionalArmChangesScope { .. } => "ConditionalArmChangesScope",
+            Self::OuterNotEnclosing => "OuterNotEnclosing",
+            Self::ConditionalEntry { .. } => "ConditionalEntry",
+            Self::SystemIncludesUserText => "SystemIncludesUserText",
+            Self::NoRecord => "NoRecord",
+        }
+    }
+}
+
 /// Checks a decoded byte offset in the file belonging to this finished
 /// unit. Requires the declaration-extent table and the preprocessing
 /// record. A structure-only record is enough. Paste with a newline on
