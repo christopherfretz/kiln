@@ -96,6 +96,9 @@ pub struct AnonIds {
     /// What clang may write otherwise, noted for [`crate::unit_symbols`];
     /// `None` in code generation.
     doubts: Option<Box<Doubts>>,
+    /// The qualifier of a dependent name in an expression is written as
+    /// `g++` writes it ([`AnonIds::with_gnu_qualifiers`]).
+    gnu_qualifiers: bool,
     /// Local-tag discriminators (built on first use): the index of each
     /// named class or enumeration directly in a function among those of
     /// the same name there, in declaration order.
@@ -157,6 +160,15 @@ impl AnonIds {
     #[must_use]
     pub(crate) fn with_doubts(self, shared: FxHashSet<DeclId>, apart: FxHashSet<DeclId>) -> Self {
         AnonIds { doubts: Some(Box::new(Doubts { shared, apart, ..Doubts::default() })), ..self }
+    }
+
+    /// This table, writing the qualifier of a dependent name in an
+    /// expression (`X<T>::value`) as `g++` does: `sr` and the type, where
+    /// clang writes the qualifier as spelled. For [`crate::unit_symbols`]
+    /// only: the names kiln emits are clang's.
+    #[must_use]
+    pub(crate) fn with_gnu_qualifiers(self) -> Self {
+        AnonIds { gnu_qualifiers: true, ..self }
     }
 
     /// Ends one name: whether the unit does not settle clang's, and whether
