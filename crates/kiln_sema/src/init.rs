@@ -781,10 +781,10 @@ impl Sema<'_, '_> {
         ctor_at: Loc,
         param_note: Option<&Diag>,
     ) -> Option<ExprId> {
-        use crate::class::{CtorCall, Selected, SpecialKind};
+        use crate::class::{CtorCall, InitEntity, Selected, SpecialKind};
         use crate::overload::{ArgInfo, IcsOptions, SetKind};
         use crate::written_keys::AttemptBuf;
-        use kiln_ast::expr::ConstructInfo;
+        use kiln_ast::expr::{ConstructInfo, ConstructionKind};
         let target = self.ast.types.as_record(ty)?;
         // G7 (spec/ast.md §18.14.11, WP-5055): the class is read.
         self.note_class_read(target);
@@ -810,6 +810,8 @@ impl Sema<'_, '_> {
         {
             return None;
         }
+        // Not seen by what the overload resolution makes.
+        let entity = self.ctor_entity.take();
         let collecting = self.push_attempt_collector();
         let idx = u32::try_from(self.ovl.lists.len()).unwrap_or(u32::MAX);
         self.ovl.lists.push(l.clone());
@@ -826,8 +828,10 @@ impl Sema<'_, '_> {
                 let attempts = self.pop_attempt_collector();
                 self.propagate_selection_attempts(attempts);
             }
+            self.ctor_entity = entity;
             return None;
         }
+        let (entity, ck) = entity.unwrap_or((InitEntity::Var, ConstructionKind::Complete));
         let out = self.best_viable(&mut set);
         let sel = self.selected_of(set, out);
         self.ovl.lists.pop();
@@ -838,7 +842,6 @@ impl Sema<'_, '_> {
             // initializer-list constructors without a best one make the
             // initialization ill-formed (clang's `err_ovl_ambiguous_init`
             // with the candidates as notes, at the initialized entity).
-            let (entity, _) = self.take_ctor_entity();
             let mut site = ConstructSite::at(at);
             site.sites.access = ctor_at;
             if let Some(n) = param_note {
@@ -858,7 +861,6 @@ impl Sema<'_, '_> {
             let flat = Self::list_exprs(l);
             return Some(self.recover(ty, &flat, l.lbrace));
         };
-        let (entity, ck) = self.take_ctor_entity();
         let p = self.param_decls(f)[0];
         let pty = self.ast.decls.get(p).ty().unwrap_or(QualType::ERROR);
         let pty = if self.ast.types.is_reference(pty) { pty } else { conv::strip_cv(self, pty) };
@@ -945,6 +947,16 @@ impl Sema<'_, '_> {
         }
         let n = u64::try_from(l.items.len()).unwrap_or(u64::MAX);
         let celem = self.ast.types.qualify(elem, kiln_ast::types::Quals::CONST);
+        // [class.abstract]/3: the backing array holds objects of the
+        // element type, also those a call returns (no constructor call,
+        // from C++17 on, that `use_ctor` could check).
+        let made = self.base_element(elem);
+        if let Some(r) = self.ast.types.as_record(made).filter(|_| n > 0) {
+            self.instantiate_for_init(r, at);
+        }
+        if n > 0 && self.require_non_abstract_alloc(at, celem) {
+            return Some(self.recover(ty, &[], at));
+        }
         let arr = self.ast.types.constant_array(celem, n, None);
         let init = self.init_from_list_at(arr, l, Some(at));
         let mte = self.materialize_temporary(init, arr, false);
@@ -2576,7 +2588,10 @@ impl Sema<'_, '_> {
         // [class.abstract]/3: the temporary would be an object of an
         // abstract class (clang's `checkAbstractType` when performing a
         // valid sequence, at the initialization's location).
-        if !self.is_err_expr(tmp) && self.require_non_abstract_alloc(at, r) {
+        // Either way nothing is bound, and no lifetime is judged.
+        if self.abstract_class(r).is_some()
+            && (self.is_err_expr(tmp) || self.require_non_abstract_alloc(at, r))
+        {
             let flat = Self::list_exprs(l);
             return self.recover(ty, &flat, l.lbrace);
         }
@@ -2963,6 +2978,9 @@ impl Sema<'_, '_> {
         lbrace: Loc,
         rbrace: Loc,
     ) -> ExprId {
+        // No constructor makes the aggregate, and its elements are complete
+        // objects ([`Sema::ctor_entity`]).
+        self.ctor_entity = None;
         if self.ast.types.is_array(ty) {
             return self.check_array(ty, items, pos, sub, lbrace, rbrace);
         }
@@ -3205,8 +3223,15 @@ impl Sema<'_, '_> {
                     }),
                     _ => {
                         let k = if cur < nb { entity::BASE } else { entity::MEMBER };
+                        if cur >= nb && self.ast.types.as_record(ety).is_some() {
+                            self.ctor_entity = Some((
+                                crate::class::InitEntity::Field(fields[cur - nb]),
+                                kiln_ast::expr::ConstructionKind::Complete,
+                            ));
+                        }
                         let e =
                             self.with_init_entity(k, |s| s.init_element(ety, items, pos, lbrace));
+                        self.ctor_entity = None;
                         if cur >= nb {
                             let at = self.begin_loc(e);
                             self.check_bit_field_init(fields[cur - nb], e, at);

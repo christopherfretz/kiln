@@ -890,11 +890,9 @@ using legacy::detail::not_here __attribute__((using_if_exists));
         oracle: None,
         std_args: STD_CXX20,
     },
-    // Both C++26 reflection rows refuse because their reflection operand
+    // The C++26 reflection rows refuse because their reflection operand
     // (`^^legacy::detail::sub` / `^^legacy::detail::anchor`) leaves the
-    // `detail` `RefRole::Nns` row unconsumed; plain `[: ^^legacy::detail :]::x`
-    // records only a `legacy` `RefRole::Nns` row (with `detail` as the terminal
-    // reflection operand) and certifies when `x` stays in `legacy::detail`.
+    // `detail` `RefRole::Nns` row unconsumed.
     NegativeRefusalCase {
         label: "unconsumed-nns-reflection-splice-scope-old-root-refuses",
         source: "\
@@ -903,6 +901,56 @@ namespace legacy::detail { namespace sub { int x = 1; } }
 namespace legacy::detail { using other_ns::helper; int anchor(); }
 int legacy::detail::anchor() { return 0; }
 int use_splice() { return [: ^^legacy::detail::sub :]::x; }
+",
+        anchor: "legacy::detail::anchor",
+        sel_indices: &[1],
+        oracle: None,
+        std_args: STD_CXX26_REFL,
+    },
+    // `[: ^^legacy::detail :]::x` certified before WP-5560 only because the
+    // operand `detail` had no row: the checker never saw that the unmoved
+    // code reads the split namespace. Its row is an unconsumed
+    // `RefRole::Nns` row now. (`x` stays, so this one edit is harmless; the
+    // twin below, with the moved name in place of `x`, is not, and no row
+    // of the splice says which of the two is written.)
+    NegativeRefusalCase {
+        label: "reflected-split-namespace-splice-scope-old-root-refuses",
+        source: "\
+namespace other_ns { int helper(long) { return 0; } }
+namespace legacy::detail { int x = 1; }
+namespace legacy::detail { using other_ns::helper; int anchor(); }
+int legacy::detail::anchor() { return 0; }
+int use_splice() { return [: ^^legacy::detail :]::x; }
+",
+        anchor: "legacy::detail::anchor",
+        sel_indices: &[1],
+        oracle: None,
+        std_args: STD_CXX26_REFL,
+    },
+    NegativeRefusalCase {
+        label: "reflected-split-namespace-splices-the-moved-using",
+        source: "\
+namespace other_ns { int helper(long) { return 0; } }
+namespace legacy::detail { int helper(int) { return 1; } }
+namespace legacy::detail { using other_ns::helper; int anchor(); }
+int legacy::detail::anchor() { return 0; }
+int use_splice() { return [: ^^legacy::detail :]::helper(42L); }
+",
+        anchor: "legacy::detail::anchor",
+        sel_indices: &[1],
+        oracle: None,
+        std_args: STD_CXX26_REFL,
+    },
+    // A bare template name (`^^legacy::detail::C`) keeps the refusal it had
+    // without a row; `^^legacy::detail::C<int>` is a type-id.
+    NegativeRefusalCase {
+        label: "unconsumed-nns-reflected-template-old-root-refuses",
+        source: "\
+namespace other_ns { int helper(long) { return 0; } }
+namespace legacy::detail { template<class T> struct C {}; }
+namespace legacy::detail { using other_ns::helper; int anchor(); }
+int legacy::detail::anchor() { return 0; }
+constexpr auto r = ^^legacy::detail::C;
 ",
         anchor: "legacy::detail::anchor",
         sel_indices: &[1],
@@ -994,6 +1042,37 @@ fn wp4800_non_moved_only_explicit_old_root_and_broken_inline_still_refuse() {
                         case.label
                     );
                 }
+            });
+        }
+    }
+}
+
+/// The twins of the reflection refusals above whose operand is a type-id:
+/// they had an entry before WP-5560, and its mark changes no answer.
+#[test]
+fn wp5560_reflected_types_of_a_split_namespace_still_certify() {
+    for operand in ["S", "C<int>", "C<5>"] {
+        let param = if operand == "C<5>" { "int" } else { "class" };
+        let source = format!(
+            "\
+namespace other_ns {{ int helper(long) {{ return 0; }} }}
+namespace legacy::detail {{ struct S {{}}; template<{param} T> struct C {{}}; }}
+namespace legacy::detail {{ using other_ns::helper; int anchor(); }}
+int legacy::detail::anchor() {{ return 0; }}
+constexpr auto r = ^^legacy::detail::{operand};
+"
+        );
+        let sources = Sources::new("", &source);
+        for compat in ["19", "22"] {
+            sources.check_with_args(compat, STD_CXX26_REFL, |fe| {
+                let ast = fe.ast;
+                let pp = fe.pp.record().unwrap();
+                let session = RequalSession::new(ast, fe.sm, pp, &NsCounterfactual::NONE);
+                let chosen = [opening_nth(fe, "detail", 1)];
+                let acme = ast.symbols().intern("acme");
+                let terminal = redecl_row(fe, &source, "legacy::detail::anchor");
+                let answer = respell_out_of_line_in_place(&session, terminal, &chosen, acme);
+                assert!(answer.is_ok(), "{operand} c{compat}: {answer:?}");
             });
         }
     }

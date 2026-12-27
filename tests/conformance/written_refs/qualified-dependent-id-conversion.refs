@@ -36,8 +36,8 @@
 33:12-33:15  nns  'lib' -> lib@11:11 in=(anonymous)@33:19 routes=ord(::->lib@11:11)
 33:17-33:19  type  'FQ' -> lib::FQ@22:8 q=33:12 in=(anonymous)@33:19 routes=qual(lib@11:11->lib::FQ@22:8)
 34:12-34:13  type  'S' -> S@28:8 in=(anonymous)@34:13 routes=ord(::->S@28:8)
-36:3-36:8  expr  'raw_u' -> raw_u@32:6 in=g@35:6 adl-ns= routes=ord(::->raw_u@32:6)
-37:3-37:8  expr  'raw_q' -> raw_q@34:6 in=g@35:6 adl-ns= routes=ord(::->raw_q@34:6)
+36:3-36:8  expr  'raw_u' -> raw_u@32:6 in=g@35:6 adl-ns= routes=ord(::->raw_u@32:6) cand=ord(raw_u@31:6,raw_u@32:6)+adl()
+37:3-37:8  expr  'raw_q' -> raw_q@34:6 in=g@35:6 adl-ns= routes=ord(::->raw_q@34:6) cand=ord(raw_q@33:6,raw_q@34:6)+adl()
 keys  key=deduce:lib::FQ::FQ(type-parameter-0-0 &&, typename lib::enable_if<(<dependent type>)lib::is_void<decltype(lib::declval<type-parameter-0-0>()())>::value, void>::type *) -> void template<type-parameter-0-0><const char (&)[3]>#signature/e0 rows=2 unaccounted=1 failed cert=0
 keys  key=deduce:lib::FQ::FQ(type-parameter-0-0 &&, typename lib::enable_if<(<dependent type>)lib::is_void<decltype(lib::declval<type-parameter-0-0>()())>::value, void>::type *) -> void template<type-parameter-0-0><const char (&)[3]>#signature/e0 skipped=1 unrecorded=0 text-only=1 through=0
 keys  key=deduce:lib::FQ::FQ(type-parameter-0-0 &&, typename lib::enable_if<(<dependent type>)lib::is_void<decltype(lib::declval<type-parameter-0-0>()())>::value, void>::type *) -> void template<type-parameter-0-0><const char (&)[3]>#signature/e0 skipped-reason=unknown:1

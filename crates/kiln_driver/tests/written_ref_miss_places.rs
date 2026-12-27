@@ -415,10 +415,13 @@ template <class T> inline constexpr int size_v = sizeof(K<int>) + sizeof(T);
             "template <class T> concept C = sizeof(T) == 4 && %!conv_v<T, const K<int> &>;",
             &["miss-in-constraint"],
         ),
+        // Unlike header-variable, the conversion trait here has its own
+        // satisfaction key (§18.14.11, "Constraints that select without a
+        // token"). C has no counted miss, hence no places (§18.14.15).
         (
             "header-concept",
-            "template <class T> concept C = %requires (T t) { { %t } -> Into<const K<int> &>; };",
-            &["miss-in-constraint", "miss-in-requirement"],
+            "template <class T> concept C = requires (T t) { { t } -> Into<const K<int> &>; };",
+            &[],
         ),
     ];
     for level in ["22", "19"] {
@@ -429,6 +432,10 @@ template <class T> inline constexpr int size_v = sizeof(K<int>) + sizeof(T);
             );
             let (unit, want) = marked(&unit, words);
             assert_eq!(places(&tag, header, &unit, "sat:C@", level), want, "{tag}");
+            if name == "header-concept" {
+                let delegated = places(&tag, header, &unit, "sat:Into@", level);
+                assert_eq!(delegated, ["h.h:3:44 miss-in-trait"], "{tag}");
+            }
         }
     }
 }
@@ -559,7 +566,7 @@ bool r = C<n::E>;";
     let before = "namespace n { struct Z { template <class U, bool = %__is_convertible_to(U, const K<int> &)> Z(U *); }; int d(Z); }
 template <class T> concept C = %requires (T t) { %d(&t); };
 bool r = C<n::E>;";
-    let programs: [(&str, String, &[&str]); 9] = [
+    let programs: [(&str, String, &[&str]); 10] = [
         (
             "rejected",
             format!("{DEFAULT}template <class T> concept C = %requires (T t) {{ %d(t, t); }};\nbool r = C<E>;"),
@@ -572,12 +579,19 @@ bool r = C<n::E>;";
             ),
             &["miss-in-constraint", "miss-in-value", "miss-in-requirement"],
         ),
-        // Alone, the rejected constructor gives the key no miss.
+        // The trait can select without a token (§18.14.11) even though
+        // this constructor loses. The one miss gives both places.
+        (
+            "trait-rejected-constructor",
+            format!(
+                "{CLASS}template <class T> concept C = %requires {{ requires %__is_constructible(Cv, T, T); }};\nbool r = C<E>;"
+            ),
+            &["miss-in-constraint", "miss-in-trait"],
+        ),
+        // The row for E::v accounts for the whole check.
         (
             "no-miss",
-            format!(
-                "{CLASS}template <class T> concept C = requires {{ requires __is_constructible(Cv, T, T); }};\nbool r = C<E>;"
-            ),
+            "template <class T> concept C = requires (T t) { t.v; };\nbool r = C<E>;".to_owned(),
             &[],
         ),
         (

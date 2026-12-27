@@ -7,7 +7,7 @@
 //! `mangleTemplatePrefix(TemplateName)`, `mangleUnresolvedPrefix`,
 //! `mangleExpression`).
 
-use super::{AnonIds, Mangler, Structor, Sub};
+use super::{AnonIds, Mangler, Structor, Sub, is_function_kind};
 use kiln_ast::Ast;
 use kiln_ast::decl::{DeclFlags, DeclKind};
 use kiln_ast::expr::{BinaryOp, CastKind, ExprDeps, ExprFlags, ExprKind, TraitKind, UnaryOp};
@@ -1097,6 +1097,8 @@ impl Mangler<'_, '_> {
             TypeView::LValueRef(r) | TypeView::RValueRef(r) => r,
             _ => operand,
         };
+        // Not the alignment an `alignof` keeps (`ExprArena::fixed_alignof`): a
+        // name is made at the end of the unit, in clang too.
         let layout = || crate::layout::type_size_align(ast, operand, &target);
         let value = match kind {
             TraitKind::SizeOf => layout().size,
@@ -1429,6 +1431,14 @@ impl Mangler<'_, '_> {
             | DeclKind::CXXMethod
             | DeclKind::CXXConversion
             | DeclKind::TemplateParamObject => {
+                if arity == UNKNOWN_ARITY
+                    && is_function_kind(ast.decls.get(d).kind())
+                    && ast.spec_info(d).is_some()
+                {
+                    // A template-id naming a function that is not called:
+                    // clang leaves it unresolved beside a dependent operand.
+                    self.anon.note_unsettled();
+                }
                 let before = self.out.len();
                 let saved_cycle = std::mem::replace(&mut self.cycle_hit, false);
                 self.out.push('L');
@@ -2420,6 +2430,10 @@ impl Mangler<'_, '_> {
             let b = self.skip_transparent(b);
             let bn = ast.exprs.get(b);
             if bn.kind() == ExprKind::CXXThisExpr && ast.exprs.this_is_implicit(b) {
+                if node.kind() != ExprKind::MemberExpr || node.ty() == QualType::OVERLOAD {
+                    // clang writes the object of a resolved member only.
+                    self.anon.note_divergence();
+                }
                 self.out.push_str("dtdefpT");
             } else {
                 spelled = bn.is_type_dependent();
@@ -2498,6 +2512,18 @@ impl Mangler<'_, '_> {
         let ast = self.ast;
         let node = ast.exprs.get(expr);
         match node.kind() {
+            // `T{y}` that is `y` itself (no `InitListExpr` between).
+            ExprKind::CXXFunctionalCastExpr
+                if let Some(element) = ast.exprs.elided_list_element(expr) =>
+            {
+                self.out.push_str("tl");
+                self.ty(node.ty());
+                if !self.expression(element) {
+                    return false;
+                }
+                self.out.push('E');
+                true
+            }
             ExprKind::CXXFunctionalCastExpr => {
                 let mut sub = self.skip_implicit(ast.exprs.operand(expr));
                 if ast.exprs.get(sub).kind() == ExprKind::CXXConstructExpr
@@ -2522,6 +2548,9 @@ impl Mangler<'_, '_> {
                 let info = ast.exprs.construct_info(expr);
                 let args: Vec<ExprId> =
                     ast.lists.iter::<ExprId>(ast.exprs.construct_args(expr)).collect();
+                if info.list {
+                    self.anon.note_braced_construction(ast, self.root_decl);
+                }
                 self.out.push_str(if info.list { "tl" } else { "cv" });
                 self.ty(node.ty());
                 let wrap = !info.list && args.len() != 1;

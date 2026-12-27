@@ -39,7 +39,7 @@ discard_mark.h:10:60-10:61  operator  '(' -> use()::(lambda)::operator()@18:25 k
 16:26-16:29  template  'ref' -> ref@9:26 in=(anonymous)@16:36 routes=ord(::->ref@9:26)
 17:30-17:34  type  'Meta' -> dm::Meta@discard_mark.h:12:8 in=(anonymous)@17:37 udir=dm@8:1 routes=ord(::,udir=dm@8:1->dm::Meta@discard_mark.h:12:8)
 17:26-17:29  template  'ref' -> ref@9:26 in=(anonymous)@17:37 routes=ord(::->ref@9:26)
-18:14-18:19  expr  'begin' -> begin@16:6 in=use@18:6 how=both adl-ns=:: adl-cls=(anonymous)@18:25 adl-bring=::<-(anonymous)@18:25 routes=ord(::->begin@16:6),adl-ns(::->begin@16:6)
+18:14-18:19  expr  'begin' -> begin@16:6 in=use@18:6 how=both adl-ns=:: adl-cls=(anonymous)@18:25 adl-bring=::<-(anonymous)@18:25 routes=ord(::->begin@16:6),adl-ns(::->begin@16:6) cand=ord(begin@16:6,begin@17:6)+adl(begin@16:6,begin@17:6)
 18:37-18:40  type  'Str' -> dm::Str@discard_mark.h:11:8 in=use()::(lambda)::operator()@18:25 udir=dm@8:1 routes=ord(::,udir=dm@8:1->dm::Str@discard_mark.h:11:8)
 19:31-19:34  type  'Str' -> dm::Str@discard_mark.h:11:8 in=static_assert@19:1 udir=dm@8:1 routes=ord(::,udir=dm@8:1->dm::Str@discard_mark.h:11:8)
 19:36-19:40  type  'Meta' -> dm::Meta@discard_mark.h:12:8 in=static_assert@19:1 udir=dm@8:1 routes=ord(::,udir=dm@8:1->dm::Meta@discard_mark.h:12:8)

@@ -1,6 +1,7 @@
 //! Exact-site using-directive opening evidence for source and module inputs.
 
 mod scratch;
+mod toolchain;
 
 use std::path::Path;
 use std::process::Command;
@@ -662,12 +663,17 @@ fn libstdcxx_visibility_attributes_allow_using_namespace_std() {
                  vector<int>{7}.front() == 7 && chrono::seconds{1}.count() == 1); }\n\
                #else\nint main() { return 0; }\n#endif\n";
     write(&dir, "stdlib.cpp", src);
+    // The installed headers are the host's, so not [`TARGET`]'s everywhere.
+    let host = format!("--target={}", kiln_driver::toolchain::Target::host().triple);
     for compat in [19, 22] {
-        compile(&dir, compat, &["-stdlib=libstdc++", "-fsyntax-only", "stdlib.cpp"], 0, |fe| {
+        let args = [&host[..], "-stdlib=libstdc++", "-fsyntax-only", "stdlib.cpp"];
+        compile(&dir, compat, &args, 0, |fe| {
             let ast = fe.ast;
             let sentinel = ast.symbols().intern("wp4680_has_libstdcxx");
             if !ast.decls.ids().any(|d| ast.decls.get(d).name().as_ident() == Some(sentinel)) {
-                eprintln!("skipping libstdc++ opening census: required headers were not found");
+                let test = "libstdcxx_visibility_attributes_allow_using_namespace_std";
+                let why = "no libstdc++ headers on this host";
+                toolchain::missing(toolchain::REQUIRE_GCC, test, why);
                 return;
             }
             let main_directive = fe.ast.written_refs.iter().find_map(|(id, row)| {

@@ -406,7 +406,7 @@ impl Sema<'_, '_> {
                 ExprKind::CXXBindTemporaryExpr => fns.extend(
                     self.ast
                         .types
-                        .as_record(n.ty())
+                        .as_record(self.base_element(n.ty()))
                         .and_then(|r| self.ast.definition(r))
                         .and_then(|r| self.ast.destructor(r)),
                 ),
@@ -527,11 +527,12 @@ impl Sema<'_, '_> {
                 {
                     return true;
                 }
+                // Of an array, its elements' class.
                 ExprKind::CXXBindTemporaryExpr
                     if self
                         .ast
                         .types
-                        .as_record(n.ty())
+                        .as_record(self.base_element(n.ty()))
                         .and_then(|r| self.ast.definition(r))
                         .and_then(|r| self.ast.destructor(r))
                         .is_some_and(|d| !self.decl_is_nothrow(d)) =>
@@ -858,7 +859,7 @@ impl Sema<'_, '_> {
     /// one: `decltype(&h<true>)` is `void (*)() noexcept` in a template
     /// parameter's type or a template body, and a deduced argument
     /// carries it (spec/types.md §5.4, WP-756).
-    fn exc_resolvable_in_template(&self, f: DeclId) -> bool {
+    pub(crate) fn exc_resolvable_in_template(&self, f: DeclId) -> bool {
         self.uninstantiated_exc.contains_key(&self.ast.first(f))
             && !self.ast.decls.get(f).ty().is_some_and(|t| self.is_dependent_type(t))
     }
@@ -1053,12 +1054,13 @@ impl Sema<'_, '_> {
             }
             return;
         };
-        if self.exc_unparsed(pattern) {
+        if self.exc_unparsed(pattern) || self.trait_computation_void() {
             return;
         }
         self.uninstantiated_exc.remove(&f);
         let pty = self.ast.decls.get(pattern).ty().unwrap_or(QualType::ERROR);
         let Some(pp) = self.sugared_proto(pty) else { return };
+        let step = self.begin_trait_step();
         let spec = match self.ast.types.exc_spec(&pp) {
             ExcSpec::NoexceptExpr { expr, value }
                 if matches!(value, NoexceptValue::Dependent(_)) || self.expr_needs_subst(expr) =>
@@ -1066,7 +1068,7 @@ impl Sema<'_, '_> {
                 let quals = pp.info().this_quals();
                 let what = ExcSource::Noexcept(expr, quals);
                 let resolved = self.substitute_exception_spec(f, pattern, what, poi);
-                resolved.unwrap_or(ExcSpec::None)
+                Some(resolved.unwrap_or(ExcSpec::None))
             }
             known @ ExcSpec::NoexceptExpr { expr, .. } => {
                 // Its operand is a constant expression, potentially
@@ -1074,18 +1076,23 @@ impl Sema<'_, '_> {
                 // specification is needed, as clang marks it (spec/sema.md
                 // §5.2).
                 self.mark_shared_expr_evaluated(expr);
-                known
+                Some(known)
             }
             ExcSpec::Dynamic(l) if self.deferred_dynamic_exc_spec(&pp) => {
                 let quals = pp.info().this_quals();
                 let what = ExcSource::Dynamic(l, quals);
                 let resolved = self.substitute_exception_spec(f, pattern, what, poi);
-                resolved.unwrap_or(ExcSpec::None)
+                Some(resolved.unwrap_or(ExcSpec::None))
             }
-            ExcSpec::Deferred(_) => return,
+            ExcSpec::Deferred(_) => None,
             // Known once the pattern's complete-class context was parsed.
-            other => other,
+            other => Some(other),
         };
+        if self.end_trait_step(step, Some(self.ast.first(f))) {
+            let _ = self.uninstantiated_exc.insert(f, pattern);
+            return;
+        }
+        let Some(spec) = spec else { return };
         // `f` itself too when it is a friend kept off its entity's chain
         // (`Ast::is_pattern_friend_link`, WP-5134).
         let mut redecls: Vec<DeclId> = self.ast.redecls_of(f).collect();

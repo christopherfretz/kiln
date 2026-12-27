@@ -362,7 +362,7 @@
 130:25-130:30  expr  'value' -> PR<long>::value@121:67 q=130:15 in=static_assert@130:1
 130:48-130:50  nns  'HF' -> HF@126:41 in=static_assert@130:1 routes=ord(::->HF@126:41)
 130:58-130:63  expr  'value' -> HF<long>::value@126:67 q=130:48 in=static_assert@130:1
-131:34-131:36  expr  'fd' -> fd@129:6 in=static_assert@131:1 adl-ns= routes=ord(::->fd@129:6)
+131:34-131:36  expr  'fd' -> fd@129:6 in=static_assert@131:1 adl-ns= routes=ord(::->fd@129:6) cand=ord(fd@128:25,fd@129:6)+adl()
 133:31-133:32  type  'T' -> T@133:17 in=PRC@133:27
 133:49-133:50  type  'T' -> T@133:17 in=PRC@133:27
 133:46-133:48  nns  'CN' -> CN@102:72 in=PRC@133:27 routes=ord(::->CN@102:72)
@@ -403,7 +403,7 @@
 141:26-141:31  expr  'value' -> PRC<long>::value@132:68 q=141:15 in=static_assert@141:1
 141:40-141:43  nns  'HFC' -> HFC@137:41 in=static_assert@141:1 routes=ord(::->HFC@137:41)
 141:51-141:56  expr  'value' -> HFC<long>::value@137:68 q=141:40 in=static_assert@141:1
-142:34-142:37  expr  'fdc' -> fdc@140:6 in=static_assert@142:1 adl-ns= routes=ord(::->fdc@140:6)
+142:34-142:37  expr  'fdc' -> fdc@140:6 in=static_assert@142:1 adl-ns= routes=ord(::->fdc@140:6) cand=ord(fdc@139:25,fdc@140:6)+adl()
 keys  key=alias:AA@63:26<long> rows=1 unaccounted=1 cert=0
 keys  key=alias:AA@63:26<long> delegation=default:AT@50:40<long>#1
 keys  key=alias:AA@63:26<long> delegation=alias:AT@50:40<long, 2>
