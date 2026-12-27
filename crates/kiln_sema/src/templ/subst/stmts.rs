@@ -1002,7 +1002,6 @@ impl Substituter<'_, '_, '_> {
         let x = self.local_using_decl_inner(d, loc, prev_loc)?;
         if let Some(x) = x {
             self.locals.insert(d, super::DeclOrPack::Decl(x));
-            self.note_active_fn_local(x);
         }
         Ok(x)
     }
@@ -1227,7 +1226,6 @@ impl Substituter<'_, '_, '_> {
                         self.sema.builder().set_decl_qualifier(ud, nns);
                     }
                 }
-                self.locals.insert(d, super::DeclOrPack::Decl(ud));
                 Ok(ud)
             }
             DeclKind::CXXRecord => Ok(self.local_class(d, None)),

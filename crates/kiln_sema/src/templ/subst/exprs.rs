@@ -5210,10 +5210,10 @@ impl Substituter<'_, '_, '_> {
         None
     }
 
-    /// The instantiation of block-scope using-declaration or
-    /// using-enum-declaration `u`: made by this substitution
-    /// (`Self::local_using_decl`), or, for a name in a member function of
-    /// a local class, by that of an enclosing function
+    /// The instantiation of block-scope using-declaration `u`, made by
+    /// this substitution (`Self::local_using_decl`) or, for a deferred
+    /// constraint on a lambda or local class member, by the substitution
+    /// of an enclosing function
     /// ([`Self::maybe_seed_enclosing_locals`]).
     fn instantiated_local_using(&mut self, u: DeclId) -> Option<DeclId> {
         if !self.locals.contains_key(&u) {

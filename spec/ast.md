@@ -12652,7 +12652,10 @@ kept here (§18.7, §18.9.1 for the written-reference table's).
   instantiation names the shadow which the instantiated using-declaration
   introduced (`DeclRefExpr::found_decl`, WP-6763; before, such a node
   lost the shadow, and a call of a function template named the template
-  itself). The map for a class member is structural:
+  itself). An expression the template already resolved is shared with
+  the specialization and keeps the template's shadow (visible only in
+  the API, where clang names the instantiation's shadow).
+  The map for a class member is structural:
   the specialization's shadow may be hidden there by a member of the
   specialization (`Ast::shadow_hider`, §4.2). A rebuilt overload set
   leaves out an element the pattern found through a shadow the
