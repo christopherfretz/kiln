@@ -6,11 +6,14 @@
 //! variable or of a data member. A lambda-expression takes its number where
 //! its declarator ends: one in an init-capture or in the trailing return
 //! type comes before the one around it, one in the body belongs to the call
-//! operator.
+//! operator. What holds a lambda-expression is settled by a walk
+//! ([`super::holders`]); no other holder gives its closure types a number.
 //!
 //! Before 16, a lambda with a `static` call operator is counted by its
 //! parameters without the first one. That is not written here: what holds
-//! such a lambda gives none of its closure types a number.
+//! such a lambda gives none of its closure types a number. Nor does what
+//! holds one with an explicit object parameter, which 14 counts so and 16
+//! does not.
 
 use std::collections::hash_map::Entry;
 
@@ -19,6 +22,7 @@ use kiln_ast::decl::{DeclKind, FnStorage};
 use kiln_ast::ids::DeclId;
 use kiln_source::fx::{FxHashMap, FxHashSet};
 
+use super::holders::Holders;
 use crate::emission::Emit;
 use crate::mangle::{self, gnu::GnuClosure};
 
@@ -45,7 +49,9 @@ pub(super) fn numbers(
     apart: &FxHashSet<DeclId>,
 ) -> Closures {
     let mut places: FxHashMap<DeclId, Vec<(DeclId, DeclId)>> = FxHashMap::default();
-    let mut unsettled: FxHashSet<DeclId> = FxHashSet::default();
+    // Holders with a closure type of a place that is not named.
+    let mut outside: FxHashSet<DeclId> = FxHashSet::default();
+    let holders = Holders::of(ast, apart);
     for d in ast.decls.ids().filter(|&d| ast.first(d) == d) {
         let Some(l) = ast.closure_lambda(d) else { continue };
         if emit.is_templated(d) {
@@ -56,12 +62,9 @@ pub(super) fn numbers(
         // One in a type or signature is parsed before what is declared.
         let inside = written < d && holds(ast, owner, d) && !apart.contains(&d);
         match ast.exprs.lambdas.get(l).call_op {
-            Some(op) if inside => {
-                places.entry(owner).or_default().push((op, d));
-            }
+            Some(op) if inside => places.entry(owner).or_default().push((op, d)),
             _ => {
-                unsettled.insert(owner);
-                unsettle_around(ast, d, &mut unsettled);
+                outside.insert(owner);
             }
         }
     }
@@ -71,7 +74,7 @@ pub(super) fn numbers(
             out.beside_static.extend(closures.iter().map(|&(_, d)| d));
             continue;
         }
-        if unsettled.contains(&owner) {
+        if outside.contains(&owner) || !holders.is_settled(ast, owner) {
             continue;
         }
         // The call operator is declared where the declarator ends.
@@ -130,26 +133,5 @@ fn holds(ast: &Ast, owner: DeclId, d: DeclId) -> bool {
         }
         DeclKind::Field => within(d).is_some() && within(d) == within(owner),
         _ => false,
-    }
-}
-
-/// Adds what may count closure type `d` with its own: every function around
-/// it, and what holds the lambda-expressions around it. g++ counts a lambda
-/// in the declarator of another with that one.
-fn unsettle_around(ast: &Ast, d: DeclId, out: &mut FxHashSet<DeclId>) {
-    let mut next = vec![d];
-    let mut seen = FxHashSet::default();
-    while let Some(x) = next.pop() {
-        if !seen.insert(x) {
-            continue;
-        }
-        if mangle::is_function_kind(ast.decls.get(x).kind()) || ast.closure_lambda(x).is_some() {
-            out.insert(ast.first(x));
-        }
-        if let Some(o) = ast.closure_owner(x) {
-            out.insert(ast.first(o));
-            next.push(o);
-        }
-        next.extend(ast.decls.get(x).ctx());
     }
 }

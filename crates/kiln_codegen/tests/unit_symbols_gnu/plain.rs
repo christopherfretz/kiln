@@ -211,3 +211,65 @@ namespace n {{ const Q& ref = Q{{1}}; }}"
         }
     }
 }
+
+/// g++ uses its own C4 or D4 spelling for the temporary of r
+/// (`_ZGRZN1TC4EvE1r_` in the constructor). The known limit is the
+/// refusal reason. Looking up the local index checks G first.
+#[test]
+fn a_local_type_is_checked_before_the_reference_temporary() {
+    for function in ["T", "~T"] {
+        for init in
+            ["enum G { z }; static const G& r = z;", "struct G {}; static const G& r = G{};"]
+        {
+            let src =
+                format!("const void* p; struct T {{ {function}() {{ {init} p = &r; }} }}; T t;");
+            for v in [13, 14, 16] {
+                let rows = rows_of(&src, Compiler::gnu(v), |r| {
+                    matches!(r, Role::ReferenceTemporary { .. })
+                });
+                assert_eq!(
+                    rows,
+                    [(Role::ReferenceTemporary { index: 0 }, Err(NotModelled))],
+                    "g++ {v} in {src}"
+                );
+            }
+        }
+    }
+}
+
+/// g++ uses its own spelling for the enclosing static function template.
+/// The known limit is the refusal reason for D*. The visibility check
+/// stops at D* before reaching the enclosing name. For D the walk reaches it.
+#[test]
+fn the_descriptor_of_a_pointer_to_a_local_class_is_refused_first() {
+    let src = "
+namespace std { class type_info { public: virtual ~type_info(); const char* n; }; }
+template<class T> static void foo() {
+    struct D { virtual void f() {} };
+    D d;
+    (void)&typeid(d);
+    (void)&typeid(D*);
+}
+void g() { foo<int>(); }
+";
+    for v in [13, 14, 16] {
+        let compiler = Compiler::gnu(v);
+        let tu = parse(src, level_of(compiler));
+        let ast = &tu.ast;
+        let mut counts = [0; 2];
+        for (subject, role, answer) in unit_symbols(ast, compiler) {
+            let (Subject::Type(q), Role::Typeinfo) = (subject, role) else { continue };
+            if answer == Err(Reason::Dependent) {
+                continue;
+            }
+            let pointer = ast.types.is_pointer(q);
+            let ty = if pointer { ast.types.pointee(q).unwrap() } else { q };
+            if ast.types.as_record(ty).is_some_and(|d| decl_name(ast, d) == "D") {
+                let reason = if pointer { NotModelled } else { KnownDivergence };
+                assert_eq!(answer, Err(reason), "g++ {v}, pointer = {pointer}");
+                counts[usize::from(pointer)] += 1;
+            }
+        }
+        assert_eq!(counts, [1, 1], "g++ {v} descriptors of D and D*");
+    }
+}

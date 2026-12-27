@@ -7,7 +7,8 @@
 //! the object, byte for byte, and every symbol of a computed role is an
 //! `Ok` name, but for those a case lists. A compiler that is missing is
 //! counted and reported; `KILN_REQUIRE_LLVM=1` makes a missing `clang++`
-//! a failure. `KILN_GCC` names one more `g++`.
+//! a failure, `KILN_REQUIRE_GNU="13 14 16"` each missing `g++` it lists.
+//! `KILN_GCC` names one more `g++`.
 //!
 //! `KILN_UNIT_SYMBOLS_DUMP=1` prints the rows of every case.
 
@@ -34,6 +35,7 @@ use kiln_source::SourceManager;
 use kiln_source::symbol::Interner;
 
 mod unit_symbols_gnu;
+mod unit_symbols_pairing;
 
 /// A program and what the accessor may leave out for it.
 struct Case {
@@ -1192,19 +1194,32 @@ fn try_parse(src: &str, level: u32, static_init_facts: bool) -> Result<ParsedTu,
 }
 
 fn parse_as(src: &str, opts: &ParseOptions) -> Result<ParsedTu, Vec<String>> {
-    let (tu, errors) = parse_opts(src, opts);
+    try_parse_in(&SourceManager::new(), src, opts)
+}
+
+/// [`try_parse`] with the caller's source manager and options.
+fn try_parse_in(
+    sm: &SourceManager,
+    src: &str,
+    opts: &ParseOptions,
+) -> Result<ParsedTu, Vec<String>> {
+    let (tu, errors) = parse_in(sm, src, opts);
     if errors.is_empty() { Ok(tu) } else { Err(errors) }
 }
 
 /// The unit of `src`, and the errors in it.
 fn parse_opts(src: &str, opts: &ParseOptions) -> (ParsedTu, Vec<String>) {
-    let sm = SourceManager::new();
+    parse_in(&SourceManager::new(), src, opts)
+}
+
+/// [`parse_opts`] with the caller's source manager.
+fn parse_in(sm: &SourceManager, src: &str, opts: &ParseOptions) -> (ParsedTu, Vec<String>) {
     let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
     let interner = Arc::new(Interner::new());
     let sink = MemorySink::new();
-    let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+    let engine = DiagEngine::new(sm, &DiagOptions::default(), sink.clone());
     let target = Target::for_arch(Arch::X86_64);
-    let tu = parse_tu(&sm, &interner, file, &engine, target, opts, ConstexprLimits::default());
+    let tu = parse_tu(sm, &interner, file, &engine, target, opts, ConstexprLimits::default());
     let errors: Vec<_> =
         sink.take().into_iter().filter(|d| d.level >= Level::Error).map(|d| d.message).collect();
     (tu, errors)
@@ -1272,9 +1287,15 @@ fn compilers() -> (Vec<Real>, Vec<String>) {
                 && ask("-dumpmachine")
                     .is_some_and(|m| m.starts_with("x86_64") && m.contains("linux"))
         });
-        match found {
-            Some(command) => out.push(Real { command, compiler: Compiler::gnu(v) }),
-            None => missing.push(format!("g++-{v}")),
+        if let Some(command) = found {
+            out.push(Real { command, compiler: Compiler::gnu(v) });
+        } else {
+            let listed = std::env::var("KILN_REQUIRE_GNU").unwrap_or_default();
+            assert!(
+                !listed.split_whitespace().any(|l| l == v.to_string()),
+                "KILN_REQUIRE_GNU lists {v} but g++-{v} is missing"
+            );
+            missing.push(format!("g++-{v}"));
         }
     }
     (out, missing)
@@ -1625,6 +1646,11 @@ int h = tf(1);
         clang: &[],
         gnu: &[
             ("_Z4callIZN1M1dEiEd_UliE_EiT_", "call", Role::Declaration, Reason::NotModelled),
+            // In a class with a lambda of a static data member, or beside one
+            // in a default argument.
+            ("_ZNK1M1mMUlvE_clEv", "operator()", Role::Declaration, Reason::NotModelled),
+            ("_ZNK1cMUlT_E_clIiEEDaS0_", "operator()", Role::Declaration, Reason::NotModelled),
+            ("_ZNK2TMIiE1mMUliE_clEi", "operator()", Role::Declaration, Reason::NotModelled),
             ("_ZZ2tfIiEiT_ENKUlS0_E_clIiEEDaS0_", "operator()", Role::Declaration, Reason::NotModelled),
             ("_ZZ2tfIiEiT_ENKUlS0_E_clIlEEDaS0_", "operator()", Role::Declaration, Reason::NotModelled),
             ("_ZZN1M1dEiEd_NKUliE_clEi", "operator()", Role::Declaration, Reason::NotModelled),

@@ -777,8 +777,11 @@ const VERSIONED: u32 = u32::MAX;
 /// array of unknown bound (WP-5906).
 /// Version 33 also requires that a name of an enumeration in its own list
 /// means the instantiated enumeration (WP-5944).
-const VERSION: u32 = 33;
-const EVAL_POLICY_VERSION: u32 = 33;
+/// Version 34 also requires the size of
+/// an array of enumerations written before the enumeration was aligned
+/// (WP-6345).
+const VERSION: u32 = 34;
+const EVAL_POLICY_VERSION: u32 = 34;
 
 fn put_u32(out: &mut Vec<u8>, v: u32) {
     out.extend_from_slice(&v.to_le_bytes());
