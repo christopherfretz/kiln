@@ -38,3 +38,4 @@
 20: Declaration Dependent
 21: Declaration _Z1yIiE
 21: Guard _ZGV1yIiE
+22: Declaration _Z1yIcE

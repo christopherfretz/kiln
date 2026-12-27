@@ -4,6 +4,8 @@
 //! A program has one carrier and one path, and every subject that can have
 //! them, each at a line of its own and under a name of its own.
 
+use std::fmt::Write as _;
+
 use super::{Cell, every, every_text};
 
 every_text! {
@@ -320,7 +322,7 @@ using F = {};\n",
         src.push_str(text);
         src.push('\n');
         if !expression.is_empty() {
-            used.push_str(&format!("(void)({expression});\n"));
+            let _ = writeln!(used, "(void)({expression});");
         }
     }
     src + "void use() {\n" + &used + "}\n"

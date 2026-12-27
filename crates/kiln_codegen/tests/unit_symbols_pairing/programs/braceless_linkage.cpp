@@ -19,8 +19,9 @@ template <> inline int x<long> = sink(1);
 template <> inline int x<char> = [] { static int s = sink(3); return ++s; }();
 extern "C++" template <class T> int y;
 template <> inline int y<int> = sink(1);
+template <> int y<char>;
 const void* use(int n) {
   const void* a[] = {&f<int>, &l<int>, &e<int>, &b<int>, &i<int>, &t<int>,
-                     &x<int>, &x<long>, &x<char>, &y<int>};
+                     &x<int>, &x<long>, &x<char>, &y<int>, &y<char>};
   return a[n];
 }
