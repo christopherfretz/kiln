@@ -883,4 +883,89 @@ void ul(H* h) { auto a = [](H*) { return 1; }; auto b = [h](int z) { return z; }
             ),
         ],
     },
+    Form {
+        name: "closure numbers, more places",
+        src: r#"
+struct Any { template <class T> operator T() const; };
+template <class F> int run(F f) { return f(Any()); } struct H {};
+// lambdas in lambdas, one signature, in nested blocks, loops, conditions, generic bodies
+int a(H* h) { int r = 0; for (int i = 0; i < run([](int z) { return z; }); i++) { if (auto l = [](int z) { return z; }; l(1)) r += l(1); else r += run([](int z) { return run([](int y) { return y; }) + run([](int y) { return y; }); }); } switch (run([](H*) { return 1; })) { case 1: r += run([](H*) { return 1; }); } while (run([](int) { return 0; })) {} return r; }
+static int s1() { struct L { int m() { return run([](int z) { return z; }) + run([](int z) { return z; }); } }; return L().m() + run([](int z) { return z; }); }
+static int s2(int n) { auto g = [n, m = run([](int q) { return q; })](int z) mutable { n++; return n + m + z; }; auto k = [&]() -> int { return g(1); }; return k() + run([k](int) { return k(); }); }
+template <class T> static int s3(T t) { auto x = [](T a) { return 1; }; auto y = [](int a) { return 2; }; auto z = [](auto a) { return 3; }; return run(x) + run(y) + z(t) ; }
+static int s4() { static int q = run([](int z) { return z; }); static auto l = [](int z) { return z; }; return q + l(1) + [](int z, int w) { return z; }(1, 2); }
+static int s5(H* h) try { return run([](H* p) { return 1; }); } catch (int) { return run([](H* p) { return 2; }); }
+static int s6(int x) { if constexpr (sizeof(int) == 8) { return run([](int z) { return z; }); } else { return run([](int z) { return z; }); } }
+static int s7(H* const p, const int c) { auto a = [](H* const p, const int c) { return 1; }; auto b = [](H* p, int c) { return 2; }; auto d = [](H& r, H&& s) noexcept { return 3; }; H h; return a(p, c) + b(p, c) + d(h, H()) + [](int (*f)(int), int v[3]) { return 4; }(nullptr, nullptr) + [](int (*f)(int), int* v) { return 5; }(nullptr, nullptr); }
+static int s8() { return []() { return []() { return []() { return 1; }(); }() + []() { return 2; }(); }() + []() { return 3; }(); }
+namespace { int s9() { return run([](int z) { return z; }); } struct P { int m = run([](int z) { return z; }); int f() { return run([](H*) { return m_; }) + run([](H*) { return 2; }); } static constexpr int m_ = 3; P() {} ~P() { run([](int) { return 1; }); } }; }
+inline int i1() { return run([](int z) { return z; }) + run([](int z) { return z; }) + []() { return 1; }(); }
+struct W { static int st() { return run([](int z) { return z; }); } friend int fr(W*) { return run([](int z) { return z; }); } int operator()(int) const { return run([](H*) { return 1; }); } W() : v(run([](int) { return 1; })) { run([](int) { return 2; }); } W(int) : W() { run([](int) { return 3; }); } ~W() { static int q = run([](int) { return 4; }); static int q2 = 0; q2 += q; } int v; int u = run([](int) { return 5; }) + run([](int) { return 6; }); };
+int top = run([](int) { return 1; }) + run([](int) { return 2; }); static int stop_ = run([](int) { return 1; }); int arr[2] = {run([](int) { return 1; }), run([](int) { return 2; })}; namespace n { int in = run([](int) { return 1; }); static const int cn = run([](int) { return 1; }); inline int il = run([](int) { return 1; }); }
+int all(H* h) { W w(1); n::cn; stop_++; return s1() + s2(1) + s3(1) + s3(h) + s4() + s5(h) + s6(1) + s7(h, 1) + s8() + s9() + P().f() + i1() + W::st() + fr(&w) + w(1); }
+"#,
+        idle: &["_Z3runIZL2s6iEUliE_EiT_", "_ZZL2s6iENKUliE_clEi"],
+        kept: &[
+            (
+                &[13, 14, 16],
+                &[
+                    "_Z3runIZ2frP1WEUliE_EiT_",
+                    "_Z3runIZ2i1vEUliE0_EiT_",
+                    "_Z3runIZ2i1vEUliE_EiT_",
+                    "_Z3runIZN12_GLOBAL__N_11P1fEvEUlP1HE0_EiT_",
+                    "_Z3runIZN12_GLOBAL__N_11P1fEvEUlP1HE_EiT_",
+                    "_Z3runIZN1W2stEvEUliE_EiT_",
+                    "_Z3runIZNK1WclEiEUlP1HE_EiT_",
+                    "_Z3runIZZL2s1vEN1L1mEvEUliE0_EiT_",
+                    "_Z3runIZZL2s1vEN1L1mEvEUliE_EiT_",
+                    "_ZGVZL2s4vE1q",
+                    "_ZL2s1v",
+                    "_ZL2s2i",
+                    "_ZL2s4v",
+                    "_ZL2s5P1H",
+                    "_ZL2s6i",
+                    "_ZL2s7P1Hi",
+                    "_ZL2s8v",
+                    "_ZL5stop_",
+                    "_ZN12_GLOBAL__N_11P1fEv",
+                    "_ZN12_GLOBAL__N_11P2m_E",
+                    "_ZN12_GLOBAL__N_11PC1Ev",
+                    "_ZN12_GLOBAL__N_11PC2Ev",
+                    "_ZN12_GLOBAL__N_11PD1Ev",
+                    "_ZN12_GLOBAL__N_11PD2Ev",
+                    "_ZN1nL2cnE",
+                    "_ZNK3AnycvT_IP1HEEv",
+                    "_ZNK3AnycvT_IiEEv",
+                    "_ZZ2frP1WENKUliE_clEi",
+                    "_ZZ2i1vENKUliE0_clEi",
+                    "_ZZ2i1vENKUliE_clEi",
+                    "_ZZ2i1vENKUlvE_clEv",
+                    "_ZZL2s1vEN1L1mEv",
+                    "_ZZL2s4vE1l",
+                    "_ZZL2s4vE1q",
+                    "_ZZL2s7P1HiENKUlPFiiEPiE0_clES2_S3_",
+                    "_ZZL2s7P1HiENKUlPFiiEPiE_clES2_S3_",
+                    "_ZZN12_GLOBAL__N_11P1fEvENKUlP1HE0_clES2_",
+                    "_ZZN12_GLOBAL__N_11P1fEvENKUlP1HE_clES2_",
+                    "_ZZN1W2stEvENKUliE_clEi",
+                    "_ZZNK1WclEiENKUlP1HE_clES1_",
+                    "_ZZZL2s1vEN1L1mEvENKUliE0_clEi",
+                    "_ZZZL2s1vEN1L1mEvENKUliE_clEi",
+                ],
+            ),
+            (&[13, 14], &["_ZN12_GLOBAL__N_12s9Ev"]),
+            (
+                &[16],
+                &[
+                    "_Z3runIN12_GLOBAL__N_11P1mMUliE_EEiT_",
+                    "_Z3runIZN12_GLOBAL__N_11PD4EvEUliE_EiT_",
+                    "_Z3runIZN12_GLOBAL__N_1L2s9EvEUliE_EiT_",
+                    "_ZN12_GLOBAL__N_1L2s9Ev",
+                    "_ZNK12_GLOBAL__N_11P1mMUliE_clEi",
+                    "_ZZN12_GLOBAL__N_11PD4EvENKUliE_clEi",
+                    "_ZZN12_GLOBAL__N_1L2s9EvENKUliE_clEi",
+                ],
+            ),
+        ],
+    },
 ];

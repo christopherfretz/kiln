@@ -1,15 +1,24 @@
 //! Which declarations `g++` names as kiln's mangler does.
 //!
-//! The mangler is clang's, with one form written as g++ writes it
-//! ([`mangle::AnonIds::with_gnu_qualifiers`]): the qualifier of a dependent
-//! name in an expression. g++ is answered for the forms a differential
-//! test proves equal for g++ 13, 14 and 16: functions, variables, structors
-//! and the static locals of functions, declared in named namespaces and
-//! classes, with fundamental, class and enumeration types, pointers and
-//! references in their signatures, specializations over such types, and
-//! signatures that name a member of a dependent class template
-//! specialization in an expression ([`Form::expr`]). Forms known to differ
-//! answer [`Reason::KnownDivergence`], any other [`Reason::NotModelled`].
+//! The mangler is clang's, with a mode that writes some forms as g++ does
+//! ([`mangle::AnonIds::with_gnu_qualifiers`],
+//! [`mangle::AnonIds::with_gnu_names`]). g++ is answered for the forms a
+//! differential test proves equal for g++ 13, 14 and 16:
+//!
+//! - functions, variables, structors and the static locals of functions,
+//!   declared in named namespaces and classes, with fundamental, class and
+//!   enumeration types, pointers and references in their signatures and
+//!   specializations over such types;
+//! - signatures that name a member of a dependent class template
+//!   specialization in an expression ([`Form::expr`]);
+//! - the forms g++ writes otherwise ([`Form::own`]): closure types clang
+//!   does not number, those of a structor or an initializer, the static
+//!   locals of a structor, specializations of `static` templates and, before
+//!   g++ 14, constrained templates.
+//!
+//! Some more forms are answered beside one of the last two only
+//! ([`Form::beside`], [`Form::specialized`]). Forms known to differ answer
+//! [`Reason::KnownDivergence`], any other [`Reason::NotModelled`].
 
 use kiln_ast::Ast;
 use kiln_ast::decl::DeclKind;

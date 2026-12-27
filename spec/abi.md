@@ -2852,7 +2852,7 @@ The accessor looks for these forms in the unit, or the mangler notes them
 as it writes a name (`mangle::Doubts`), and only when the accessor asks:
 code generation is not touched.
 
-**g++.** Kiln has clang's mangler, with a mode for one form g++ writes
+**g++.** Kiln has clang's mangler, with a mode for the forms g++ writes
 otherwise. `Ok` is given for the forms the differential test proves
 equal: functions, variables, constructors and destructors that other
 units can name, and a static local that is the only one of its name in
@@ -2860,7 +2860,7 @@ such a function, declared in named namespaces and classes, whose
 signature is made of fundamental, class and enumeration types, pointers
 and references, and specializations over these types.
 
-The form written otherwise is the qualifier of a dependent name in an
+One form written otherwise is the qualifier of a dependent name in an
 expression of a signature (`X<T>::value`, WP-6761). g++ writes `sr` and
 the type as it writes a type anywhere in the name, its namespace included
 and substituted, with no `E` after it; clang writes the qualifier as
@@ -2878,8 +2878,9 @@ The mode is a field of the mangler's table
 only for g++: the names kiln emits are clang's. A signature with such a
 name is given when all of it is made of the types above and of
 
-- specializations of class templates of a namespace without a parameter
-  pack, their omitted default type arguments included, the member types
+- specializations of class templates of a namespace, their omitted default
+  type arguments included, the arguments of a parameter pack in `J`...`E`
+  (`srSt4and_IJT_S1_EE5value`; clang writes them as spelled), the member types
   and member templates of these and of template parameters, and alias
   templates of a namespace that name such a specialization, or a member of
   one, over each of their parameters (`std::enable_if_t`);
@@ -2887,11 +2888,44 @@ name is given when all of it is made of the types above and of
   `==` over these, `int` and `bool` literals and parentheses, as template
   arguments; and `decltype` of one of the first two.
 
+The function may be a member template of a class template specialization.
 Another form beside such a name in a template argument is
 `KnownDivergence`, though the qualifier is written as g++ writes it:
 nothing proves the rest equal. A dependent specialization or member type
 in a signature without such a name is `NotModelled`, and so is any other
 operand of `decltype`.
+
+The other forms written otherwise (WP-6792; `mangle::gnu`), each compared
+with g++ 13, 14 and 16:
+
+| Form | g++ | clang |
+|---|---|---|
+| closure type in a function no other unit can name | `_ZZL1fvENKUlvE_clEv` | `_ZZL1fvENK3$_0clEv` |
+| closure type in the initializer of a variable `v` | `_ZNK1vMUlvE_clEv` | `_ZNK3$_0clEv` |
+| closure type in a default member initializer | `_ZNK1TIiE1fMUlvE_clEv` | `_ZNK1TIiEUlvE_clEv` |
+| closure type or static local of a structor | `_ZZN1AC4EvE1s` | `_ZZN1AC1EvE1s` |
+| specialization of a `static` template at global scope | `_Z1vIcE` | `_ZL1vIcE` |
+| constrained template, g++ 13 | `_Z1cIiEiT_` | `_Z1cIiQgtstT_Li1EEiS0_` |
+
+g++ numbers every closure type, those of one signature apart, in the
+function body or the initializer that holds the lambda-expression, in the
+order in which their declarators end. g++ 13 writes no constraint at all;
+a constrained friend is a member of its namespace for it. Beside one of
+these forms a name may also hold what is `NotModelled` alone: an entity no
+other unit can name, an unnamed namespace (before g++ 16), a closure type
+both compilers number alike, a dependent specialization or member type, and
+a member template of a class template specialization.
+
+These keep a Reason: a constrained template for g++ 14 and later
+(`NotModelled`: they write some constraints otherwise than clang); a
+closure type in a default argument, in the initializer of a static data
+member (g++ 13 and 14 count it in the class, 16 does not), in a type or a
+signature, or beside one of these or a requires-expression in the same
+function; an explicit specialization of a `static` template of a namespace;
+and a `static` or constant variable of an unnamed namespace.
+
+The names are g++'s own. g++ also emits aliases with the names of older
+versions (`-fabi-compat-version`); no row answers them.
 
 The symbol of a variable or function with C language linkage or an asm
 label is the name written. The symbols derived from a variable are not: g++
@@ -2904,16 +2938,12 @@ function and for an asm label. `KnownDivergence` for g++ alone:
 
 - the guard and the TLS functions of a variable with C language linkage
   that is not declared at global scope;
-- a closure type clang names `$_N` (g++ numbers each `UlvE_`), and one in
-  a constructor (`C4` in g++, `C1` in clang);
-- a static local of a constructor or destructor (`C4`, `D4`);
+- a closure type clang names `$_N`, or one of a structor or of a default
+  member initializer of a class template, in one of the places that keep a
+  Reason above;
 - a signature that names a member of a dependent type in an expression
   beside a form that is not listed above;
-- a closure type in the default member initializer of a class template
-  (g++ writes the member's name before it);
-- a specialization of a `static` template (`_Z1vIcE` in g++, `_ZL1vIcE`
-  in clang);
-- a constrained template, for g++ 13, which leaves the constraint out.
+- an explicit specialization of a `static` template of a namespace.
 
 Tests: `crates/kiln_codegen/tests/unit_symbols.rs` compares both ways
 with the symbols `nm` lists for clang 19 and 22 and g++ 13, 14 and 16,
