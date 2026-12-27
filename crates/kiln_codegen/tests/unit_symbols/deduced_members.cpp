@@ -1,0 +1,45 @@
+// Deduced return types of members and closures.
+struct __attribute__((abi_tag("t"))) T { int v; };
+template <class X> struct A { X x; };
+struct M {
+    template <class X> auto m(X) { return T(); }
+    template <class X> static decltype(auto) s(X) { return A<T>(); }
+    template <class X> auto w(X x) { return x; }
+    auto operator()(int) { return T(); }
+    template <class X> auto operator+(X) { return T(); }
+};
+template <class X> struct N {
+    template <class Y> auto m(Y) { return T(); }
+    template <class Y> auto k(Y) { return X(); }
+    auto z(int) { return A<X>(); }
+};
+inline int f() {
+    auto g = [](auto x) { return T(); }; auto h = [](auto x) { return x; };
+    auto i = [](auto x) -> decltype(auto) { return T(); }; T t;
+    return g(1).v + h(1) + h(t).v + i(1).v;
+}
+template <class X> auto id(X x) { return x; }
+template <class X> auto pt(X* x) { return A<X*>(); }
+template <class X> auto* pq(X* x) { return new T; }
+template <class X> auto v = [](auto x) { return x; };
+template <class X> auto q(X) { return [](auto) { return X(); }; }
+template <class X> auto self(X x) { struct L { X x; }; return L{x}; }
+template <class X> auto lt(X x) {
+    struct L { X g() { return X(); } auto h() { return X(); } }; return L().h();
+}
+int use() {
+    M m; m.m(1); M::s(1); T t; m.w(t); m(1); m + 1; N<int> n; n.m(1); n.k(1); n.z(1); N<T> o;
+    o.m(1); o.k(1); o.z(1); id(t); id(1); pt(&t); pt("c"); pq(&t); int i = 0; pq(&i); v<int>(1);
+    v<int>(t); q(1)(1); q(t)(1); self(1); self(t); lt(1); lt(t); return f();
+}
+// idle _ZZ2ltIiEDaT_EN1L1gEv
+// left _Z1qI1TB1tEDaT_
+// left _Z1qIiEDaT_
+// left _Z2pqIiEPDaPT_
+// left _Z4selfI1TB1tEDaT_
+// left _Z4selfIiEDaT_
+// left _ZNK1vIiEUlT_E_clI1TB1tEEDaS1_
+// left _ZNK1vIiEUlT_E_clIiEEDaS1_
+// left _ZZ1qI1TB1tEDaT_ENKUlS1_E_clIiEEDaS1_
+// left _ZZ1qIiEDaT_ENKUlS0_E_clIiEEDaS0_
+// left _ZZ2ltI1TB1tEDaT_EN1L1hEv

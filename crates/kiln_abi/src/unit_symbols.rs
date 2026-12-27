@@ -355,7 +355,9 @@ impl Unit<'_> {
     fn agrees(&self, d: DeclId) -> Result<(), Reason> {
         match self.compiler.family {
             Family::Clang => Ok(()),
-            Family::Gnu => gnu::agrees(self.ast, self.compiler.version, &self.apart_closures, d),
+            Family::Gnu => {
+                gnu::agrees(self.ast, &self.emit, self.compiler.version, &self.apart_closures, d)
+            }
         }
     }
 
@@ -369,7 +371,9 @@ impl Unit<'_> {
         }
         match self.compiler.family {
             Family::Clang => Ok(()),
-            Family::Gnu => gnu::derives(self.ast, self.compiler.version, &self.apart_closures, d),
+            Family::Gnu => {
+                gnu::derives(self.ast, &self.emit, self.compiler.version, &self.apart_closures, d)
+            }
         }
     }
 
@@ -571,16 +575,38 @@ impl Unit<'_> {
         }
     }
 
-    /// [`Self::needs_init`] as the answer whether a symbol exists. Which
-    /// initializers fold is each family's own: that nothing is run is
-    /// clang's answer only.
-    fn exists(&self, dynamic: Option<bool>) -> Result<(), Reason> {
+    /// [`Self::needs_init`] as the answer whether a symbol derived from `d`
+    /// exists. No compiler runs code for a constant initializer, but for
+    /// [`Self::may_run_in_gnu`]; which others fold is each family's own, and
+    /// the fact is clang's.
+    fn exists(&self, d: DeclId, dynamic: Option<bool>) -> Result<(), Reason> {
         match dynamic {
             Some(true) => Ok(()),
-            Some(false) if self.is_gnu() => Err(Reason::NotModelled),
+            Some(false) if self.is_gnu() && self.may_run_in_gnu(d) => Err(Reason::NotModelled),
             Some(false) => Err(Reason::NoSymbol),
             None => Err(Reason::NotComputed),
         }
+    }
+
+    /// Whether g++ may run code for variable `d`, which clang initializes
+    /// statically: an initializer clang folds though it is not constant, or
+    /// an array of class objects. Unless the variable is `constexpr` or
+    /// `constinit`, g++ evaluates the constructors of the elements as if at
+    /// run time, so that one that asks whether it is evaluated at compile
+    /// time (`std::char_traits<char>::length`) is called.
+    fn may_run_in_gnu(&self, d: DeclId) -> bool {
+        let ast = self.ast;
+        let folded =
+            ast.static_init_fact(d).is_some_and(|fact| fact.init == StaticInit::EarlyStatic);
+        let constant =
+            ast.decls.var(d).is_some_and(|v| v.spec.is_constexpr() || v.spec.is_constinit());
+        let mut element = ast.decls.get(d).ty();
+        let mut array = false;
+        while let Some(t) = element.filter(|&t| ast.types.is_array(t)) {
+            array = true;
+            element = ast.types.element(t);
+        }
+        folded || (array && !constant && element.is_some_and(|t| ast.types.as_record(t).is_some()))
     }
 
     fn local_index(&self, d: DeclId) -> Result<u32, Reason> {
@@ -610,9 +636,33 @@ impl Unit<'_> {
 
     fn static_local_guard(&mut self, d: DeclId) -> Result<SymbolName, Reason> {
         self.counted_alike(d)?;
-        self.exists(self.needs_init(d))?;
+        self.exists(d, self.needs_init(d))?;
         let index = self.local_index(d)?;
         self.derived_name(d, |ast, anon| mangle::mangle_guard(ast, anon, d, index))
+    }
+
+    /// Whether the family gives variable `d` internal linkage. g++ before 16
+    /// does to an implicit instantiation of a constant variable template that
+    /// is not `inline` (CWG 2387).
+    fn is_internal_variable(&self, d: DeclId) -> bool {
+        let ast = self.ast;
+        let member = mangle::effective_ctx(ast, d).is_some_and(|c| {
+            !matches!(
+                ast.decls.get(c).kind(),
+                DeclKind::Namespace | DeclKind::LinkageSpec | DeclKind::TranslationUnit
+            )
+        });
+        let constant = ast.decls.get(d).ty().is_some_and(|t| {
+            let q = ast.types.effective_quals(t);
+            q.is_const() && !q.is_volatile()
+        });
+        mangle::is_internal_symbol(ast, d)
+            || (self.is_gnu()
+                && self.compiler.version < 16
+                && !member
+                && constant
+                && !self.emit.var_is_inline(d)
+                && self.emit.var_instantiation_linkage(d) == Some(VariableInstantiation::Implicit))
     }
 
     fn definition(&self, d: DeclId) -> Option<DeclId> {
@@ -620,8 +670,7 @@ impl Unit<'_> {
     }
 
     fn variable_guard(&mut self, d: DeclId) -> Result<SymbolName, Reason> {
-        let ast = self.ast;
-        if mangle::is_internal_symbol(ast, d) || self.definition(d).is_none() {
+        if self.is_internal_variable(d) || self.definition(d).is_none() {
             return Err(Reason::NoSymbol);
         }
         if self.emit.elsewhere_reason(d).is_some() {
@@ -634,7 +683,7 @@ impl Unit<'_> {
             // Of a `weak` or `selectany` variable.
             return Err(Reason::NotModelled);
         }
-        self.exists(self.needs_init(d))?;
+        self.exists(d, self.needs_init(d))?;
         self.derives(d)?;
         self.derived_name(d, |ast, anon| mangle::mangle_guard(ast, anon, d, 0))
     }
@@ -679,13 +728,18 @@ impl Unit<'_> {
             // the wrapper, needed or not.
             let instantiated =
                 self.emit.var_instantiation_linkage(d) == Some(VariableInstantiation::Implicit);
-            self.exists(dynamic.filter(|&x| x || !instantiated))?;
+            self.exists(d, dynamic.filter(|&x| x || !instantiated))?;
         }
         self.tls_name(d, "_ZTW")
     }
 
     fn tls_init(&mut self, d: DeclId) -> Result<SymbolName, Reason> {
-        self.exists(self.tls_dynamic(d))?;
+        self.exists(d, self.tls_dynamic(d))?;
+        // For a variable other units cannot name g++ makes no alias of the
+        // unit's own initialization function.
+        if self.is_gnu() && self.is_internal_variable(d) {
+            return Err(Reason::NoSymbol);
+        }
         self.tls_name(d, "_ZTH")
     }
 
