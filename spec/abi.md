@@ -2920,7 +2920,7 @@ the clang answers still give; an internal function or variable declared in
 an `extern "C"` block.
 
 *GNU spellings.* The table checks the whole name. A refusal for another
-form still holds, including a non-type parameter of dependent type.
+form still holds.
 
 One form written otherwise is the qualifier of a dependent name in an
 expression of a signature (`X<T>::value`, WP-6761). g++ writes `sr` and
@@ -3005,7 +3005,21 @@ with g++ 13, 14 and 16:
 | closure type or static local of a structor | `_ZZN1AC4EvE1s` | `_ZZN1AC1EvE1s` |
 | specialization of a `static` template at global scope | `_Z1vIcE` | `_ZL1vIcE` |
 | constrained template, g++ 13 | `_Z1cIiEiT_` | `_Z1cIiQgtstT_Li1EEiS0_` |
+| function template, value of a parameter whose type depends on another (`template <class T, T V> int f()`, `enable_if<C, bool>::type = true`; WP-6804) | `_Z1fIiLi4EEiv` | `_Z1fIiTnT_Li4EEiv` |
+| function template, empty pack of values | `_Z1fIJEEiv` | `_Z1fITpTniJEEiv` |
+| function template, value of a parameter declared `auto`, g++ 13 | `_Z1fILi3EEiv` | `_Z1fITnDaLi3EEiv` |
 | call of a function template looked up again at each instantiation and named through a namespace (`std::declval<T>()`) | `cl7declvalIT_EE` | `clsr3stdE7declvalIT_EE` |
+
+The `Tn <type>` clang writes before such an argument declares the parameter.
+The types in it enter the substitutions, so what follows it can differ too:
+the `std::pair` constructor of g++ 13's library at C++17 is
+`_ZNSt4pairI1S1TEC1IS0_S1_Lb1EEEv` for g++ and
+`_ZNSt4pairI1S1TEC1IS0_S1_TnNSt9enable_ifIX…EbE4typeELb1EEEv` for clang.
+g++ 13 declares no non-type parameter. g++ 14 and 16 declare only one whose
+type is deduced (`NotModelled`), and none for an empty pack. Such a name is
+answered when everything else in it is on the common list above. Beside
+another form of this table or a closure type the value is an integer, an
+enumerator or a null object pointer; any other keeps its Reason.
 
 g++ numbers every closure type, those of one signature apart, in the
 function body or the initializer that holds the lambda-expression, in the
@@ -3020,8 +3034,8 @@ these forms a name may also hold these common forms: an entity no
 other unit can name, an unnamed namespace (before g++ 16), a closure type
 both compilers number alike, a dependent specialization or member type, a
 member template of a class template specialization, an integer or enumerator
-as a template argument (of a function template only when the type of the
-parameter is neither dependent nor deduced, including for g++ 13), an argument
+as a template argument (for g++ 14 and 16 not of a function template's
+parameter of a deduced type), an argument
 pack, and a function type without qualifiers, attributes or an exception
 specification. The last four are answered beside a member of a dependent
 type in an expression too.
@@ -3093,8 +3107,8 @@ initialization function in g++, which calls the function of the unit.
   constraint outside that table for g++ 13;
 - a specialization of a function template with a non-type parameter whose
   type depends on another parameter, or with an empty pack of non-type
-  parameters: clang writes the parameter before the argument (`Tn…`); for
-  g++ 13 also a parameter declared `auto`;
+  parameters, and for g++ 13 one declared `auto`, beside a form that is
+  refused;
 - the value `nullptr` of type `std::nullptr_t` as an argument (`LDnE` in
   g++, `LDn0E` in clang), and, before g++ 16, a `long double` value;
 - the address of a part of an object as an argument (g++ writes the path,

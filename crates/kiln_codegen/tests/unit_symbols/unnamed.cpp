@@ -38,7 +38,6 @@ int use() {
 }
 // idle _Z4sinki
 // left _Z3tda8._anon_7
-// left _Z3valIN1SUt1_ELS1_0EEiv
 // left _Z4takeI8._anon_0EiT_
 // left _Z4takeI8._anon_4EiT_
 // left _Z4takeI8._anon_7EiT_

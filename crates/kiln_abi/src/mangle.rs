@@ -4267,9 +4267,12 @@ impl<'a, 'b> Mangler<'a, 'b> {
         self.out.push('E');
     }
 
-    /// clang `needToMangleTemplateParam`.
+    /// clang `needToMangleTemplateParam`. g++ declares no non-type parameter
+    /// before 14, and from then on one with a deduced type only, not for an
+    /// empty pack.
     fn needs_param_decl(&mut self, p: DeclId, a: ArgView) -> bool {
         let ast = self.ast;
+        let gnu = self.anon.is_gnu();
         match ast.decls.get(p).kind() {
             DeclKind::TemplateTypeParm => return self.is_constrained_type_parm(p),
             DeclKind::TemplateTemplateParm => return self.template_head_differs(p, a),
@@ -4278,15 +4281,16 @@ impl<'a, 'b> Mangler<'a, 'b> {
         }
         if let ArgView::Pack(l) = a {
             match ast.types.args(l).first() {
-                None => return true,
+                None => return !gnu,
                 Some(x) => return self.needs_param_decl(p, x.view()),
             }
         }
-        ast.decls.get(p).ty().is_some_and(|t| {
-            ast.types.flags(t.ty()).intersects(
-                TypeFlags::DEPENDENT | TypeFlags::INSTANTIATION_DEPENDENT | TypeFlags::UNDEDUCED,
-            )
-        })
+        let declared = if gnu {
+            TypeFlags::UNDEDUCED
+        } else {
+            TypeFlags::DEPENDENT | TypeFlags::INSTANTIATION_DEPENDENT | TypeFlags::UNDEDUCED
+        };
+        ast.decls.get(p).ty().is_some_and(|t| ast.types.flags(t.ty()).intersects(declared))
     }
 
     /// <template-param-decl> of non-type parameter `p`: `[Tp] Tn <type>`.

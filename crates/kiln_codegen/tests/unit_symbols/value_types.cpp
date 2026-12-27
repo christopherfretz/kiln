@@ -27,17 +27,3 @@ int use() {
         N<int>().h() + N<int>().k<3>() + f7<3>() + f8<2>();
 }
 // idle _ZN2isIiE5valueE
-// left _Z2f1IiLi0EEiT_
-// left _Z2f2ILc99EEiv
-// left _Z2f2ILi3EEiv
-// left _Z2f3IiLi4EEiv
-// left _Z2f4IJEEiv
-// left _Z2f4IJLi1ELj2ELc99EEEiv
-// left _Z2f5IcJEEiv
-// left _Z2f5IiJLi1ELi2EEEiv
-// left _Z2f6ILi3EEiv
-// left _Z2f8ILi2EcLPc0EEiv
-// left _ZN1M1hILi3EEEiv
-// left _ZN1MC1IiLb1EEET_
-// left _ZN1MC2IiLb1EEET_
-// left _ZN1MC5IiLb1EEET_

@@ -4,6 +4,23 @@ use super::Form;
 
 pub(super) const FORMS: &[Form] = &[
     Form {
+        name: "parameters of a dependent type",
+        src: include_str!("../unit_symbols/dependent_parameters.cpp"),
+        idle: &["_ZN5TraitI1BE5valueE"],
+        kept: &[(
+            &[13, 14, 16],
+            &[
+                "_ZZ6localsI1ELS0_5EEiiENKUlPT_PZS_IS0_LS0_5EEiiE1LE_clIiEEDaS2_S4_",
+                "_ZZ6localsIiLi6EEiiENKUlPT_PZS_IiLi6EEiiE1LE_clIiEEDaS1_S3_",
+                "_ZZN4tags10two_localsINS_1YB1yELPS1_0EEEiS2_PT_E1yB1y",
+                "_ZZN4tags10two_localsIiLPNS_1YB1yE0EEEiS2_PT_E1yB1y",
+                "_ZZN4tags5localINS_1YB1yELPS1_0EEES1_PT_E1yB1y",
+                "_ZZN4tags5localINS_2v11TELPNS_1YB1yE0EEES3_PT_E1yB1y",
+                "_ZZN4tags5localIiLPNS_1YB1yE0EEES1_PT_E1yB1y",
+            ],
+        )],
+    },
+    Form {
         name: "constraints",
         src: r"
 namespace std { template <class T> concept integral = requires(T t) { t % t; }; template <class T, class U> concept conv = requires(T t, U u) { u = t; }; }
@@ -908,7 +925,6 @@ int use(H* h, int* p) { Base<H, true>::cp(p, h); Base<int, false>::cp(h, p); Bas
                     "_Z2f8I1HLi4EENSt9enable_ifIXsrSt4is_xIT_E5valueEvE4typeEPS3_P2NIIXplT0_Li1EEE",
                     "_Z2f9I1HJEENSt9enable_ifIXsrSt4is_xIT_E5valueEvE4typeEPS3_P2NPIJXspT0_EEE",
                     "_Z2f9I1HJLi1ELi2EEENSt9enable_ifIXsrSt4is_xIT_E5valueEvE4typeEPS3_P2NPIJXspT0_EEE",
-                    "_Z2t4IlLl3EEiv",
                 ],
             ),
             (
@@ -964,10 +980,7 @@ int use(H* h, int* p) { Base<H, true>::cp(p, h); Base<int, false>::cp(h, p); Bas
                     "_Z2f5IL1E0E1HENSt9enable_ifIXsrSt4is_xIT0_E5valueEvE4typeEPS4_",
                     "_Z2f5ILi3E1HENSt9enable_ifIXsrSt4is_xIT0_E5valueEvE4typeEPS3_",
                     "_Z2k3ILm2EiEPT0_RA4_S0_",
-                    "_Z2k5ILi3EEiv",
-                    "_Z2k6IcLc99EEiv",
                     "_Z2k7ILi2EEiP2NIIXT_EEPS0_IXngT_EE",
-                    "_Z2t3ILi3EEiv",
                     "_Z2tyI3NHPILP1H0EEEvPT_",
                     "_Z2tyI3NHPIXadL_Z2ghEEEEvPT_",
                     "_Z2tyI3NNPILDnEEEvPT_",
@@ -1227,8 +1240,6 @@ void use(H* h, void* p, int* q) { auto f = [] { return [] { return 1; }; }; auto
                     "_Z2s4I1HENSt9enable_ifIXaaeqL_ZNSt2icI1ELS3_1EE5valueEELS3_1EsrSt4is_xIT_E5valueEvE4typeEPS6_",
                     "_Z2s5I1HENSt9enable_ifIXaaeqL_ZN1n1XIS0_E1IIS0_E1kEELi1EsrSt4is_xIT_E5valueEvE4typeEPS8_",
                     "_Z2v2I1HENSt9enable_ifIXsrSt4is_xIT_E5valueEvE4typeEPS3_P2DVIS3_XstS3_EXgtstS3_Li2EEE",
-                    "_Z2v8IiLi1EJEENSt9enable_ifIXsrSt4is_xIT_E5valueEvE4typeEPS2_",
-                    "_Z2v8IiLi1EJLi2ELi3EEENSt9enable_ifIXsrSt4is_xIT_E5valueEvE4typeEPS2_",
                     "_ZN1K2kaI1HEENSt9enable_ifIXsrSt4is_xIDTcl2sfIT_EEEE5valueEvE4typeEPS4_",
                     "_ZN1K2kbI1HEENSt9enable_ifIXsrSt4is_xIDTclsrS_2sfIT_EEEE5valueEvE4typeEPS4_",
                     "_ZN1K2kcI1HEEDTcmcl7declvalIT_EEcl2sfIS2_EEEPS2_",
@@ -1248,8 +1259,6 @@ void use(H* h, void* p, int* q) { auto f = [] { return [] { return 1; }; }; auto
                     "_Z2tyISt2icIcLc0EEEvPT_QLb1E",
                     "_Z2tyISt2icIcLcn1EEEvPT_QLb1E",
                     "_Z2tyISt2icIlLln9223372036854775808EEEvPT_QLb1E",
-                    "_Z2v1I1HLi4ELb1EJEENSt9enable_ifIXsrSt4is_xIT_E5valueEvE4typeEPS3_P2DVIS3_XT0_EXT1_EE",
-                    "_Z2v1I1HLi4ELb1EJiS0_EENSt9enable_ifIXsrSt4is_xIT_E5valueEvE4typeEPS3_P2DVIS3_XT0_EXT1_EE",
                 ],
             ),
             (&[13], &["_Z2tyI2UEIL8._anon_03EEEvPT_"]),
@@ -1307,7 +1316,6 @@ int use() { a1<int>(1, nullptr); a2<int>(1, nullptr); a3<int>(1, nullptr); a4<in
                     "_Z2a7IiEiT_PN1CIS0_XLi3EEE1QE",
                     "_Z2a8IiEiT_P2N1I1CIS0_XLi3EEELi4EE",
                     "_Z2a9IiEiT_P2CPIS0_JXLi3EEEEPS1_IS0_JEE",
-                    "_Z2b8IiLi3EEiT_P1CIS0_XT0_EE",
                     "_Z2c1IiENSt9enable_ifIXsr1CIT_XLi3EEE5valueEvE4typeES2_",
                     "_Z2c4IiENSt9enable_ifIXsrN1CIT_XLi3EEE1IIS2_EE5valueEvE4typeES2_",
                     "_Z2d3IiEPSt4is_xIDTcl7declvalI1CIT_XLi3EEEEEEES2_PS1_IiLi3EE",

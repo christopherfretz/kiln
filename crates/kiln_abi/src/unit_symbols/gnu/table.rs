@@ -13,17 +13,20 @@
 //!   specialization in an expression ([`Form::expr`]);
 //! - the forms g++ writes otherwise ([`Mark::Own`]): closure types clang
 //!   does not number, those of a structor or an initializer, the static
-//!   locals of a structor, specializations of `static` templates and, before
-//!   g++ 14, constrained templates.
+//!   locals of a structor, specializations of `static` templates, those of
+//!   function templates with a value for a parameter of dependent type or an
+//!   empty pack of values and, before g++ 14, constrained templates and
+//!   parameters declared `auto`.
 //!
 //! Some more forms are answered beside one of the last two groups only
 //! ([`Mark::Beside`], [`Mark::Specialized`]). Forms known to differ answer
 //! [`Reason::KnownDivergence`], any other [`Reason::NotModelled`].
 
 use kiln_ast::Ast;
+use kiln_ast::consts::{ConstValue, Scalar};
 use kiln_ast::decl::DeclKind;
 use kiln_ast::expr::{BinaryOp, CastKind, ExprKind, UnaryOp};
-use kiln_ast::ids::{ArgListId, DeclId, ExprId, NnsId, QualType};
+use kiln_ast::ids::{ArgListId, ConstValueId, DeclId, ExprId, NnsId, QualType};
 use kiln_ast::names::{DeclName, DeclNameView};
 use kiln_ast::templates::SpecKind;
 use kiln_ast::types::{
@@ -548,21 +551,22 @@ impl<'a> Form<'a> {
             ast.lists.iter(ast.templates.param_list(i.params).params).collect()
         });
         let function = ast.decls.get(t).kind() == DeclKind::FunctionTemplate;
+        let lambda = mangle::effective_ctx(ast, t).is_some_and(|c| ast.closure_lambda(c).is_some());
         for (i, a) in ast.types.args(list).iter().enumerate() {
+            let param = params.get(i).or(params.last()).copied();
             // clang writes the declaration of a parameter of a function
-            // template whose type is dependent or deduced, as g++ 16 does.
-            let typed = params.get(i).or(params.last()).is_some_and(|&p| {
-                !function
-                    || self.version < 14
-                    || ast.decls.get(p).ty().is_none_or(|q| {
-                        !ast.types.flags(q.ty()).intersects(
-                            TypeFlags::DEPENDENT
-                                | TypeFlags::INSTANTIATION_DEPENDENT
-                                | TypeFlags::UNDEDUCED,
-                        )
-                    })
+            // template whose type is dependent or deduced, or an empty pack.
+            let declared = function && param.is_some_and(|p| self.declared_by_clang(p, a));
+            if declared && !lambda {
+                self.mark(Mark::Own);
+            }
+            let typed = param.is_some_and(|p| {
+                !declared || self.version < 14 || (!lambda && self.undeclared_by_gnu(p, a))
             });
             match a.view() {
+                ArgView::Value { ty, value } if typed && declared && self.is_null(value) => {
+                    self.null(ty, depth);
+                }
                 ArgView::Value { ty, .. } if typed => self.value(ty, depth),
                 ArgView::Pack(l) if typed => {
                     self.mark(Mark::Specialized);
@@ -577,6 +581,47 @@ impl<'a> Form<'a> {
                 ArgView::Type(q) => self.ty(q, depth),
                 _ => self.fail(Reason::NotModelled),
             }
+        }
+    }
+
+    /// Whether clang writes the declaration of parameter `p` of a function
+    /// template before argument `a`: that of a value whose type is dependent
+    /// or deduced, or an empty pack of values.
+    fn declared_by_clang(&self, p: DeclId, a: &TemplateArg) -> bool {
+        let ast = self.ast;
+        let written =
+            TypeFlags::DEPENDENT | TypeFlags::INSTANTIATION_DEPENDENT | TypeFlags::UNDEDUCED;
+        ast.decls.get(p).kind() == DeclKind::NonTypeTemplateParm
+            && (self.is_empty_pack(a)
+                || ast
+                    .decls
+                    .get(p)
+                    .ty()
+                    .is_none_or(|q| ast.types.flags(q.ty()).intersects(written)))
+    }
+
+    /// Whether g++ from 14 on leaves such a declaration out: it writes that
+    /// of a parameter with a deduced type.
+    fn undeclared_by_gnu(&self, p: DeclId, a: &TemplateArg) -> bool {
+        let ty = self.ast.decls.get(p).ty();
+        self.is_empty_pack(a)
+            || ty.is_some_and(|q| !self.ast.types.flags(q.ty()).contains(TypeFlags::UNDEDUCED))
+    }
+
+    fn is_empty_pack(&self, a: &TemplateArg) -> bool {
+        matches!(a.view(), ArgView::Pack(l) if self.ast.types.args(l).is_empty())
+    }
+
+    fn is_null(&self, value: ConstValueId) -> bool {
+        matches!(self.ast.consts.get(value), ConstValue::Scalar(Scalar::Null { .. }))
+    }
+
+    /// A null pointer of type `q` as an argument (`enable_if_t<...>* = nullptr`).
+    fn null(&mut self, q: QualType, depth: u32) {
+        self.mark(Mark::Specialized);
+        match self.ast.types.canonical_view(q) {
+            TypeView::Pointer(t) => self.ty(t, depth),
+            _ => self.fail(Reason::NotModelled),
         }
     }
 

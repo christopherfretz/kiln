@@ -66,7 +66,5 @@ int use() {
 // idle _ZN1n3TupIJiEED5Ev
 // idle _ZN1n3TupIJiiEE1gEv
 // idle _ZN3RecIJcEE1gEcPS_IJEE
-// left _Z2f7IJEEiN3lib4intsImJXspT_EEEE
-// left _Z2f9IJEEiv
 // left _Z2g7IJiEEDTcl4sinkspfp_EEDpT_
 // left _Z2g8IN1n3TupEJicEEiPT_IJDpT0_EE

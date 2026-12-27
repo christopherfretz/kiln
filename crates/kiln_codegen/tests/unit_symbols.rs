@@ -27,6 +27,7 @@ use kiln_ast::Ast;
 use kiln_ast::decl::DeclFlags;
 use kiln_codegen::{CodegenOptions, emit};
 use kiln_diag::{DiagEngine, DiagOptions, Level, MemorySink};
+use kiln_lex::Std;
 use kiln_parse::{ConstexprLimits, ParseOptions, ParsedTu, parse_tu};
 use kiln_source::SourceManager;
 use kiln_source::symbol::Interner;
@@ -715,7 +716,6 @@ void use(unsigned long* p) {
             "_ZN1n1m9al_memberImEENSt9enable_ifIXsrNSa2InIT_EE5valueENS_1HEE4typeEPS4_S9_",
             "_ZN1n1m9dec_parenImEEDTsrNS0_5TraitIT_EE5valueEPS3_S6_",
             "_ZN1n1m9kw_memberImEENSt9enable_ifIXsrNS0_5TraitIT_EE5valueEPNS5_4NestEE4typeEPS4_SA_",
-            "_ZN1n1m9parameterImLi0EEENS_1HEPT_S4_",
             "_ZN1n5Calls10op_convertINS_3OpsEEEDTclsrT_oncviEEPS3_",
             "_ZN1n5Calls16op_call_operatorINS_3OpsEEEDTclsrT_onclEEPS3_",
             "_ZN1n5Calls7op_plusINS_3OpsEEEDTclsrT_onplEEPS3_",
@@ -734,14 +734,20 @@ fn parse_with(src: &str, level: u32, static_init_facts: bool) -> ParsedTu {
 }
 
 fn try_parse(src: &str, level: u32, static_init_facts: bool) -> Result<ParsedTu, Vec<String>> {
-    let opts = ParseOptions { clang_compat: level, static_init_facts, ..ParseOptions::default() };
+    try_parse_as(
+        src,
+        &ParseOptions { clang_compat: level, static_init_facts, ..ParseOptions::default() },
+    )
+}
+
+fn try_parse_as(src: &str, opts: &ParseOptions) -> Result<ParsedTu, Vec<String>> {
     let sm = SourceManager::new();
     let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
     let interner = Arc::new(Interner::new());
     let sink = MemorySink::new();
     let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
     let target = Target::for_arch(Arch::X86_64);
-    let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+    let tu = parse_tu(&sm, &interner, file, &engine, target, opts, ConstexprLimits::default());
     let errors: Vec<_> =
         sink.take().into_iter().filter(|d| d.level >= Level::Error).map(|d| d.message).collect();
     if errors.is_empty() { Ok(tu) } else { Err(errors) }
@@ -821,6 +827,12 @@ fn nm(real: &Real, name: &str, src: &str) -> BTreeSet<String> {
 
 /// [`nm`], or what the compiler says against the program.
 fn try_nm(real: &Real, name: &str, src: &str) -> Result<BTreeSet<String>, String> {
+    let std = if real.compiler.family == Family::Clang { "-std=c++26" } else { "-std=c++23" };
+    try_nm_as(real, name, src, std)
+}
+
+/// [`try_nm`] in the language `std`.
+fn try_nm_as(real: &Real, name: &str, src: &str, std: &str) -> Result<BTreeSet<String>, String> {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("unit_symbols");
     std::fs::create_dir_all(&dir).expect("create the directory");
     let stem = format!(
@@ -833,11 +845,11 @@ fn try_nm(real: &Real, name: &str, src: &str) -> Result<BTreeSet<String>, String
     let (cpp, o) = (dir.join(format!("{stem}.cpp")), dir.join(format!("{stem}.o")));
     std::fs::write(&cpp, src).expect("write the program");
     let mut c = Command::new(&real.command);
-    c.args(["-c", "-O0", "-w", "-o"]).arg(&o).arg(&cpp);
+    c.args([std, "-c", "-O0", "-w", "-o"]).arg(&o).arg(&cpp);
     match real.compiler.family {
-        Family::Clang => c.args(["-std=c++26", "--target=x86_64-unknown-linux-gnu"]),
+        Family::Clang => c.arg("--target=x86_64-unknown-linux-gnu"),
         // Without the names of older versions, which g++ adds as aliases.
-        Family::Gnu => c.args(["-std=c++23", "-fabi-compat-version=0"]),
+        Family::Gnu => c.arg("-fabi-compat-version=0"),
     };
     let out = c.output().expect("run the compiler");
     if !out.status.success() {
@@ -1216,7 +1228,7 @@ int use() { return f<int, 4>(); }
 ",
         clang: "_Z1fIiTnT_Li4EEiv",
         gnu: &[(13, "_Z1fIiLi4EEiv"), (14, "_Z1fIiLi4EEiv"), (16, "_Z1fIiLi4EEiv")],
-        kept: true,
+        kept: false,
     },
     Divergence {
         name: "empty pack of values",
@@ -1226,7 +1238,7 @@ int use() { return f<>(); }
 ",
         clang: "_Z1fITpTniJEEiv",
         gnu: &[(13, "_Z1fIJEEiv"), (14, "_Z1fIJEEiv"), (16, "_Z1fIJEEiv")],
-        kept: true,
+        kept: false,
     },
     Divergence {
         name: "parameter declared auto",
@@ -1236,7 +1248,7 @@ int use() { return f<3>(); }
 ",
         clang: "_Z1fITnDaLi3EEiv",
         gnu: &[(13, "_Z1fILi3EEiv")],
-        kept: true,
+        kept: false,
     },
     Divergence {
         name: "value nullptr",
@@ -1554,6 +1566,129 @@ fn answer<'r>(rows: &'r [UnitSymbol], s: Subject, role: &Role) -> &'r Result<Sym
     &row.expect("the subject is listed for g++ too").2
 }
 
+/// The library's own guards: `std::pair` and `std::tuple` declare them as
+/// parameters whose type depends on another. The library is the one of the
+/// `g++` asked, preprocessed by kiln; its object gives the names.
+#[test]
+fn the_constructors_of_pair_and_tuple_are_named_for_gnu() {
+    const PAIR: &str = "#include <utility>
+namespace acme { struct T { T() {} }; }
+namespace legacy { struct S { int id = 0; }; }
+std::pair<legacy::S, acme::T> get() { return {}; }
+int main() { return get().first.id; }
+";
+    const TUPLE: &str = "#include <memory>
+namespace acme { struct Base { virtual ~Base() {} }; }
+namespace legacy { struct D : acme::Base {}; }
+std::unique_ptr<acme::Base> make() { return std::unique_ptr<legacy::D>(new legacy::D); }
+int main() { return make() ? 0 : 1; }
+";
+    // At C++17: from C++20 on the constructors of `pair` have constraints
+    // instead.
+    const CONSTRUCTORS: [(&str, &str, &str); 3] = [
+        (PAIR, "_ZNSt4pairIN6legacy1SEN4acme1TEEC", "IS1_S3_Lb1EEEv"),
+        (
+            TUPLE,
+            "_ZNSt5tupleIJPN4acme4BaseESt14default_deleteIS1_EEEC",
+            "IRS2_S3_IN6legacy1DEELb1EEEOT_OT0_",
+        ),
+        (TUPLE, "_ZNSt5tupleIJPN6legacy1DESt14default_deleteIS1_EEEC", "ILb1ELb1EEEv"),
+    ];
+    let (real, missing) = compilers();
+    let mut compared = Vec::new();
+    for r in real.iter().filter(|r| r.compiler.family == Family::Gnu) {
+        for (src, class, rest) in CONSTRUCTORS {
+            let Some(text) = preprocessed(r, src) else {
+                eprintln!("skipped: no library of {}", r.command);
+                continue;
+            };
+            let opts = ParseOptions {
+                std: Std::Cxx17,
+                gnu: true,
+                aligned_allocation: true,
+                ..ParseOptions::default()
+            };
+            let symbols = try_nm_as(r, "library", src, "-std=gnu++17").expect("compile");
+            let who = format!("{} {class}", r.command);
+            on_big_stack(|| {
+                let tu = try_parse_as(&text, &opts).unwrap_or_else(|e| panic!("{who}: {e:?}"));
+                let rows = unit_symbols(&tu.ast, r.compiler);
+                for (role, variant) in [
+                    (Role::StructorVariant(Structor::Complete), "1"),
+                    (Role::StructorVariant(Structor::Base), "2"),
+                    (Role::StructorComdat, "5"),
+                ] {
+                    let want = format!("{class}{variant}{rest}");
+                    assert!(symbols.contains(&want), "{who}: {want} is no symbol");
+                    let is = |n: &Result<SymbolName, _>| {
+                        n.as_ref().is_ok_and(|n| n.as_bytes() == want.as_bytes())
+                    };
+                    assert!(rows.iter().any(|(_, x, n)| *x == role && is(n)), "{who}: {want}");
+                }
+                let names = ok_names(&rows);
+                let left: Vec<_> = symbols
+                    .iter()
+                    .filter(|n| n.starts_with(class) && !names.contains(*n))
+                    .collect();
+                assert!(left.is_empty(), "{who}: {left:?}");
+            });
+            compared.push(who);
+        }
+    }
+    eprintln!("unit symbols: constructors of {compared:?}; missing: {missing:?}");
+}
+
+/// `src` preprocessed by kiln with the library of `real`, at C++17.
+fn preprocessed(real: &Real, src: &str) -> Option<String> {
+    use kiln_driver::{Io, SharedWriter, run};
+    let asked = Command::new(&real.command).arg("-print-libgcc-file-name").output().ok()?;
+    let archive = PathBuf::from(String::from_utf8_lossy(&asked.stdout).trim());
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("unit_symbols");
+    std::fs::create_dir_all(&dir).expect("create the directory");
+    let stem = format!("library-{}-{}", real.compiler.version, std::process::id());
+    let (cpp, ii) = (dir.join(format!("{stem}.cpp")), dir.join(format!("{stem}.ii")));
+    std::fs::write(&cpp, src).expect("write the program");
+    let args = [
+        "-E".to_owned(),
+        "-std=gnu++17".to_owned(),
+        "--target=x86_64-unknown-linux-gnu".to_owned(),
+        format!("--gcc-install-dir={}", archive.parent()?.display()),
+        "-o".to_owned(),
+        ii.display().to_string(),
+        cpp.display().to_string(),
+    ];
+    let io = Io {
+        stdout: Box::new(std::io::sink()),
+        stderr: SharedWriter::new(std::io::sink()),
+        stdin: Box::new(std::io::empty()),
+    };
+    let code = run(&args, io);
+    let text = std::fs::read_to_string(&ii).ok();
+    let _ = std::fs::remove_file(&cpp);
+    let _ = std::fs::remove_file(&ii);
+    text.filter(|_| code == 0)
+}
+
+fn on_big_stack(f: impl FnOnce() + Send) {
+    std::thread::scope(|s| {
+        std::thread::Builder::new().stack_size(1 << 30).spawn_scoped(s, f).unwrap().join().unwrap();
+    });
+}
+
+/// The names of `clang` for a value of a parameter of dependent type and an
+/// empty pack declare the parameter, which g++'s do not.
+#[test]
+fn a_parameter_of_a_dependent_type_is_declared_for_clang() {
+    let src = include_str!("unit_symbols/dependent_parameters.cpp");
+    let listed = include_str!("unit_symbols/dependent_parameters.clang");
+    for level in [19, 22] {
+        let rows = unit_symbols(&parse(src, level).ast, Compiler::clang(level));
+        let names = ok_names(&rows);
+        let got: Vec<_> = names.iter().map(String::as_str).collect();
+        assert_eq!(got, listed.lines().collect::<Vec<_>>(), "clang {level}");
+    }
+}
+
 /// Clang's name of each divergent form is given for clang; for g++ the same
 /// entity has the name of g++, or answers `KnownDivergence` where that is not
 /// written. That the compilers do name it so is
@@ -1610,7 +1745,6 @@ fn a_scoped_name_beside_another_form_keeps_its_reason() {
         ("cast", KnownDivergence),
         ("minus", KnownDivergence),
         ("literal_long", KnownDivergence),
-        ("parameter", KnownDivergence),
         ("size", NotModelled),
         ("dec_paren", NotModelled),
         ("dec_and", NotModelled),
@@ -1648,10 +1782,12 @@ fn a_scoped_name_beside_another_form_keeps_its_reason() {
         ("in_array", KnownDivergence),
     ];
     for version in [13, 14, 16] {
-        // Without a scoped expression these two signatures are common.
+        // Without a scoped expression these signatures are common, or of a
+        // form of g++ only.
         for (name, expected) in [
             ("no_scoped_name", "_ZN1n1m14no_scoped_nameImEENS0_5TraitIT_E4typeEPS3_S6_"),
             ("no_scoped_type", "_ZN1n1m14no_scoped_typeImEENS_1HEPT_PNS0_5TraitIS3_EE"),
+            ("parameter", "_ZN1n1m9parameterImLi0EEENS_1HEPT_S4_"),
         ] {
             let found = answers(&tu.ast, Compiler::gnu(version), name);
             assert!(

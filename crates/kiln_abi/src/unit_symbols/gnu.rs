@@ -453,6 +453,22 @@ impl Shapes {
         self.0 & (1 << s as u8) != 0
     }
 
+    /// The shapes beside the template parameters clang declares in the name
+    /// and g++ `version` does not; `None` without such a parameter. The
+    /// mangler leaves them out of a name of g++ too, so that a name with
+    /// nothing else but tested shapes is proved. Not one with a closure type,
+    /// which the names of g++ number otherwise: the GNU table checks it.
+    fn undeclared(self, version: u32) -> Option<Shapes> {
+        if self.has(Shape::Closure) {
+            return None;
+        }
+        let mut undeclared = Self::of(&[Shape::ParameterType]);
+        if version < 14 {
+            undeclared.add(Shape::AutoParameter);
+        }
+        (self.0 & undeclared.0 != 0).then_some(Shapes(self.0 & !undeclared.0))
+    }
+
     /// The answer of g++ `version` for a name of these shapes: a Reason
     /// unless there is one and each is on the list.
     fn verdict(self, version: u32) -> Result<(), Reason> {
@@ -493,8 +509,7 @@ pub(super) enum Spelling {
 
 /// The spelling proved for g++ `version`.
 pub(super) fn agrees(unit: Unit<'_>, version: u32, d: DeclId) -> Result<Spelling, Reason> {
-    // Only these parts can have a different proof in the GNU table. In
-    // particular a dependent parameter type still refuses the whole name.
+    // Only these parts can have a different proof in the GNU table.
     const GNU: Shapes = Shapes::of(&[
         Shape::ScopedValue,
         Shape::StructorLocal,
@@ -503,6 +518,8 @@ pub(super) fn agrees(unit: Unit<'_>, version: u32, d: DeclId) -> Result<Spelling
         Shape::VariableClosure,
         Shape::InternalTemplate,
         Shape::Constraint,
+        Shape::ParameterType,
+        Shape::AutoParameter,
         Shape::Expression,
         Shape::WrittenType,
         Shape::TableType,
@@ -516,6 +533,9 @@ pub(super) fn agrees(unit: Unit<'_>, version: u32, d: DeclId) -> Result<Spelling
             Ok(Spelling::Common)
         }
     });
+    if forms.undeclared(version).is_some_and(|rest| rest.verdict(version).is_ok()) {
+        return Ok(Spelling::Gnu);
+    }
     if forms.0 & !(Shapes::TESTED.0 | GNU.0) != 0
         || forms.0 & Shapes::TAGS.0 != 0
         || (version == 16 && forms.has(Shape::UnnamedMember))
