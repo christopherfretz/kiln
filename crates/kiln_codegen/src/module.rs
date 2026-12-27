@@ -272,8 +272,8 @@ pub(crate) struct Cg<'a> {
     pub no_object: FxHashMap<DeclId, bool>,
     /// [`Cg::var_align`] of each variable asked about.
     pub var_aligns: FxHashMap<DeclId, u64>,
-    /// Static locals emitted per (function, name), for discriminators.
-    pub static_local_names: FxHashMap<(Option<DeclId>, String), u32>,
+    /// The static locals emitted, numbered for their discriminators.
+    pub static_local_numbers: mangle::StaticLocalNumbers,
     /// `void *`, used to classify implicit object parameters.
     pub void_ptr: QualType,
     /// Constructor/destructor variants: (first declaration, variant) →
@@ -509,7 +509,7 @@ impl<'a> Cg<'a> {
             unnamed_consts: FxHashMap::default(),
             no_object: FxHashMap::default(),
             var_aligns: FxHashMap::default(),
-            static_local_names: FxHashMap::default(),
+            static_local_numbers: mangle::StaticLocalNumbers::default(),
             void_ptr,
             sfns: FxHashMap::default(),
             sdeferred: FxHashMap::default(),
@@ -4600,12 +4600,7 @@ impl<'a> Cg<'a> {
         // initializer creates follow it and a self-reference resolves.
         // The discriminator counts earlier static locals of the same name in
         // the same function (emission order is declaration order).
-        let key = (mangle::enclosing_function(ast, first), mangle::decl_name(ast, first));
-        let index = {
-            let n = self.static_local_names.entry(key).or_insert(0);
-            *n += 1;
-            *n - 1
-        };
+        let index = self.static_local_numbers.number(ast, first);
         let name = mangle::mangle_static_local(ast, &mut self.anon, first, index);
         let mt = self.mty(ty);
         let g = self.m.add_global(&name, mt);

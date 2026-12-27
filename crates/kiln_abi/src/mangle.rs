@@ -89,6 +89,9 @@ pub struct AnonIds {
     trace: Option<Box<NameTrace>>,
     ids: FxHashMap<DeclId, u32>,
     per_fn: FxHashMap<DeclId, u32>,
+    /// Ids the unit itself settles, whatever is mangled first
+    /// ([`crate::unit_symbols`]); empty in code generation.
+    settled: FxHashMap<DeclId, u32>,
     /// Local-tag discriminators (built on first use): the index of each
     /// named class or enumeration directly in a function among those of
     /// the same name there, in declaration order.
@@ -239,10 +242,17 @@ impl AnonIds {
         n
     }
 
+    /// This table with the ids `settled` fixed beforehand: naming one of
+    /// them is not order-dependent ([`Self::take_order_dependent_ids`]).
+    #[must_use]
+    pub(crate) fn with_settled_ids(self, settled: FxHashMap<DeclId, u32>) -> Self {
+        AnonIds { settled, ..self }
+    }
+
     /// The id of class `d` (first declaration), assigning the next one
     /// (of function `func`'s counter, if any) on first use.
     fn id(&mut self, d: DeclId, func: Option<DeclId>) -> u32 {
-        if let Some(&n) = self.ids.get(&d) {
+        if let Some(&n) = self.settled.get(&d).or_else(|| self.ids.get(&d)) {
             return n;
         }
         let n = match func {
@@ -366,7 +376,7 @@ fn local_tag_key(ast: &Ast, d: DeclId) -> Option<(DeclId, kiln_source::symbol::S
 /// struct L::C {};` mangles types, vtables, RTTI and thunks under `L`;
 /// WP-4292), and a block-scope `extern` declaration belongs to its
 /// namespace ([`local_extern_ns`]).
-fn effective_ctx(ast: &Ast, d: DeclId) -> Option<DeclId> {
+pub(crate) fn effective_ctx(ast: &Ast, d: DeclId) -> Option<DeclId> {
     if let Some(ns) = local_extern_ns(ast, d) {
         return Some(ns);
     }
@@ -580,7 +590,7 @@ fn is_record_kind(k: DeclKind) -> bool {
     )
 }
 
-fn is_function_kind(k: DeclKind) -> bool {
+pub(crate) fn is_function_kind(k: DeclKind) -> bool {
     matches!(
         k,
         DeclKind::Function
@@ -831,7 +841,7 @@ pub fn type_has_external_linkage(ast: &Ast, q: QualType) -> bool {
     Vis { spec_has_linkage: true, ..Vis::new(ast) }.ty(q)
 }
 
-fn tag_externally_visible(ast: &Ast, first: DeclId) -> bool {
+pub(crate) fn tag_externally_visible(ast: &Ast, first: DeclId) -> bool {
     Vis::new(ast).tag(first)
 }
 
@@ -1557,6 +1567,11 @@ pub fn enclosing_function(ast: &Ast, d: DeclId) -> Option<DeclId> {
 /// instantiation (clang `InstantiateAttrs`), so the attribute is read
 /// when no label is recorded.
 pub fn asm_label(ast: &Ast, d: DeclId) -> Option<String> {
+    asm_label_bytes(ast, d).map(|l| String::from_utf8_lossy(l).into_owned())
+}
+
+/// The bytes of [`asm_label`] as written: a label need not be UTF-8.
+pub(crate) fn asm_label_bytes(ast: &Ast, d: DeclId) -> Option<&[u8]> {
     let f = ast.first(d);
     let l = match ast.decls.cold.asm_label.get(f) {
         Some(l) => *l,
@@ -1568,7 +1583,7 @@ pub fn asm_label(ast: &Ast, d: DeclId) -> Option<String> {
         }
         None => return None,
     };
-    Some(String::from_utf8_lossy(ast.strings.bytes(l)).into_owned())
+    Some(ast.strings.bytes(l))
 }
 
 /// The `abi_tag` tags of `d` (sorted, unique, `,`-separated), from any
@@ -1583,7 +1598,7 @@ pub fn asm_label(ast: &Ast, d: DeclId) -> Option<String> {
 /// not (spec/abi.md §8.15). Declaration ids are allocated in creation
 /// order, so the instantiated member and the pattern definition compare by
 /// id.
-fn abi_tags(ast: &Ast, d: DeclId) -> Option<&str> {
+pub(crate) fn abi_tags(ast: &Ast, d: DeclId) -> Option<&str> {
     let mut work: Vec<(DeclId, Option<DeclId>)> = vec![(d, None)];
     let mut steps = 0;
     while let Some((cur, member)) = work.pop() {
@@ -1799,6 +1814,25 @@ fn const_object_type(ast: &Ast, ty: QualType) -> QualType {
         QualType::new(c.ty(), c.quals_bits() | Quals::CONST.bits())
     } else {
         c.without_quals()
+    }
+}
+
+/// The discriminator indices of the static locals of a unit: each static
+/// local handed in is numbered among those of the same name in the same
+/// function that were handed in before it. Code generation hands them in as
+/// it emits them, [`crate::unit_symbols`] as they are declared.
+#[derive(Default, Debug)]
+pub struct StaticLocalNumbers {
+    counts: FxHashMap<(Option<DeclId>, String), u32>,
+}
+
+impl StaticLocalNumbers {
+    /// The index of static local `d` (first declaration), the next of its
+    /// name in its function. Ask once for each.
+    pub fn number(&mut self, ast: &Ast, d: DeclId) -> u32 {
+        let n = self.counts.entry((enclosing_function(ast, d), decl_name(ast, d))).or_insert(0);
+        *n += 1;
+        *n - 1
     }
 }
 
