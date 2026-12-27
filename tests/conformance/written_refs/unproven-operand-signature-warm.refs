@@ -47,7 +47,7 @@
 25:21-25:22  expr  'f' -> f<long>@18:47 found=f@18:47 in=F1@25:7 adl-ns= routes=ord(::->f@18:47)
 26:21-26:22  expr  'g' -> g<int>@19:25 found=g@19:25 in=G0@26:7 adl-ns= routes=ord(::->g@19:25)
 27:21-27:22  expr  'g' -> g<long>@19:25 found=g@19:25 in=G1@27:7 adl-ns= routes=ord(::->g@19:25)
-28:21-28:22  expr  'r' -> r@21:12 in=R1@28:7 adl-ns= routes=ord(::->r@21:12)
+28:21-28:22  expr  'r' -> r@21:12 in=R1@28:7 adl-ns= routes=ord(::->r@21:12) cand=ord(r@20:68,r@21:12)+adl()
 29:21-29:22  expr  'c' -> c<int>@22:44 found=c@22:44 in=C0@29:7 adl-ns= routes=ord(::->c@22:44)
 30:21-30:22  expr  'e' -> e<int>@23:47 found=e@23:47 in=E0@30:7 adl-ns= routes=ord(::->e@23:47)
 32:38-32:39  expr  'f' -> (dependent) in=F@32:61 held def=1+adl
@@ -220,7 +220,8 @@ keys  key=alias:AC@53:26<int> place=written:nns@54:38
 keys  key=alias:AC@53:26<int> made=spec:53:53-53:54 expr 'c' -> c<int>@22:44 found=c@22:44 spec=AC@53:26 adl-ns= routes=ord(::->c@22:44)
 keys  key=alias:AC@53:26<int> made=spec:53:62-53:67 expr 'value' -> IC<unsigned int, 4>::value@10:56 spec=AC@53:26 routes=member(IC<unsigned int, 4>@10:32->IC<unsigned int, 4>::value@10:56)
 keys  key=alias:AC@53:26<int> root[0]=IC<unsigned int, decltype(c(int{}))::value>
-keys  key=deduce:r(type-parameter-0-0) -> typename EI<(bool)noexcept(W<type-parameter-0-0>()), IC<int, 1>>::type template<type-parameter-0-0><long>#signature/e0 rows=1 unaccounted=1 failed cert=0
+keys  key=deduce:r(type-parameter-0-0) -> typename EI<(bool)noexcept(W<type-parameter-0-0>()), IC<int, 1>>::type template<type-parameter-0-0><long>#signature/e0 rows=1 unaccounted=1 failed parameter-only=1 cert=0
+keys  key=deduce:r(type-parameter-0-0) -> typename EI<(bool)noexcept(W<type-parameter-0-0>()), IC<int, 1>>::type template<type-parameter-0-0><long>#signature/e0 skipped-at=20:70 reason=parameter-only
 keys  key=deduce:r(type-parameter-0-0) -> typename EI<(bool)noexcept(W<type-parameter-0-0>()), IC<int, 1>>::type template<type-parameter-0-0><long>#signature/e0 fail=sema_typename_nested_not_found at=20:63
 keys  key=deduce:r(type-parameter-0-0) -> typename EI<(bool)noexcept(W<type-parameter-0-0>()), IC<int, 1>>::type template<type-parameter-0-0><long>#signature/e0 place=spec:expr@34:37 in=R@34:60
 keys  key=deduce:r(type-parameter-0-0) -> typename EI<(bool)noexcept(W<type-parameter-0-0>()), IC<int, 1>>::type template<type-parameter-0-0><long>#signature/e0 place=spec:expr@46:41 in=C@46:28

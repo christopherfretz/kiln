@@ -297,7 +297,10 @@ keys  key=partial:PartFn@66:27<int, IC<bool, true>> place=unplaced reason=unreco
 keys  key=partial:PartFn@66:27<int, IC<bool, true>> root[0]=int
 keys  key=partial:PartFn@66:27<int, IC<bool, true>> root[1]=IC<bool, fn_noexcept<int>()>
 keys  key=partial:PartFn@66:27<int, IC<bool, true>> unaccounted-misses=1
-keys  key=partial:PartFn@66:27<long, IC<bool, true>> rows=1 unaccounted=1 failed cert=0
+keys  key=partial:PartFn@66:27<long, IC<bool, true>> rows=1 unaccounted=2 failed cert=0
+keys  key=partial:PartFn@66:27<long, IC<bool, true>> skipped=1 unrecorded=0 text-only=0 through=0
+keys  key=partial:PartFn@66:27<long, IC<bool, true>> skipped-reason=unknown:1
+keys  key=partial:PartFn@66:27<long, IC<bool, true>> skipped-at=66:34 reason=unknown
 keys  key=partial:PartFn@66:27<long, IC<bool, true>> fail=mismatch
 keys  key=partial:PartFn@66:27<long, IC<bool, true>> place=written:nns@83:38
 keys  key=partial:PartFn@66:27<long, IC<bool, true>> place=unplaced reason=unrecorded-selection

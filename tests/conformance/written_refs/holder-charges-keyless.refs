@@ -346,7 +346,8 @@ keys  key=alias:f3_sfinae_A@95:26<int> made=spec:95:76-95:81 expr 'value' -> IC<
 keys  key=alias:f3_sfinae_A@95:26<int> made=spec:95:82-95:83 operator '+' -> (builtin) spec=f3_sfinae_A@95:26 how=builtin routes=none
 keys  key=alias:f3_sfinae_A@95:26<int> root[0]=IC<int, decltype(f3_sfinae_g(int()))::value + 0>
 keys  key=alias:f3_sfinae_A@95:26<int> unaccounted-misses=1
-keys  key=deduce:f3_sfinae_f(type-parameter-0-0) -> typename EI<(<dependent type>)PS<type-parameter-0-0, f3_sfinae, void>::value == 1, IC<int, 1>>::type template<type-parameter-0-0><int>#signature/e0 rows=3 unaccounted=1 failed cert=0
+keys  key=deduce:f3_sfinae_f(type-parameter-0-0) -> typename EI<(<dependent type>)PS<type-parameter-0-0, f3_sfinae, void>::value == 1, IC<int, 1>>::type template<type-parameter-0-0><int>#signature/e0 rows=3 unaccounted=1 failed parameter-only=1 cert=0
+keys  key=deduce:f3_sfinae_f(type-parameter-0-0) -> typename EI<(<dependent type>)PS<type-parameter-0-0, f3_sfinae, void>::value == 1, IC<int, 1>>::type template<type-parameter-0-0><int>#signature/e0 skipped-at=92:92 reason=parameter-only
 keys  key=deduce:f3_sfinae_f(type-parameter-0-0) -> typename EI<(<dependent type>)PS<type-parameter-0-0, f3_sfinae, void>::value == 1, IC<int, 1>>::type template<type-parameter-0-0><int>#signature/e0 fail=sema_typename_nested_not_found at=92:75
 keys  key=deduce:f3_sfinae_f(type-parameter-0-0) -> typename EI<(<dependent type>)PS<type-parameter-0-0, f3_sfinae, void>::value == 1, IC<int, 1>>::type template<type-parameter-0-0><int>#signature/e0 delegation=partial:PS@39:38<int, f3_sfinae, void>
 keys  key=deduce:f3_sfinae_f(type-parameter-0-0) -> typename EI<(<dependent type>)PS<type-parameter-0-0, f3_sfinae, void>::value == 1, IC<int, 1>>::type template<type-parameter-0-0><int>#signature/e0 place=spec:expr@94:54 in=f3_sfinae_g<int>@94:25

@@ -1,6 +1,9 @@
 //! The ELF evidence used by the compiler identity query. The file is read
 //! as bytes. The query never loads it or opens its shared libraries.
+//! The facts a GCC driver stores about itself also pick its installation
+//! ([`crate::gcc_selection`], WP-5681).
 
+use std::ffi::CStr;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
@@ -15,7 +18,34 @@ const DT_NEEDED: u64 = 1;
 
 pub(super) enum Driver {
     Clang { clang_major: Major, llvm_major: Major },
-    Gcc(Option<(u32, u32, u32)>),
+    Gcc(GccDriver),
+}
+
+/// What a GCC driver's `.rodata` says about the driver.
+#[derive(Default)]
+pub(crate) struct GccDriver {
+    /// The version, when the resolved name's suffix confirms it.
+    version: Option<(u32, u32, u32)>,
+    /// Every whole string of the form `<major>.<minor>.<patch>`. The
+    /// driver's own version is one; a real driver also holds an unrelated
+    /// one (`2.1.0`).
+    pub(crate) versions: Vec<String>,
+    /// Every whole string that could be a target triple. The driver's own
+    /// target (`DEFAULT_TARGET_MACHINE`) is one.
+    pub(crate) triples: Vec<String>,
+    /// The command line GCC was configured with, what `-v` prints after
+    /// `Configured with: `. `None` when no string looks like one, or
+    /// several do.
+    pub(crate) configured: Option<String>,
+    /// The package version that `--version` prints is Debian's or
+    /// Ubuntu's.
+    pub(crate) debian: bool,
+}
+
+impl GccDriver {
+    pub(super) fn version(&self) -> Option<(u32, u32, u32)> {
+        self.version
+    }
 }
 
 pub(super) type Major = Result<Option<u32>, UnknownReason>;
@@ -27,10 +57,7 @@ pub(super) fn inspect(path: &Path) -> Result<Driver, UnknownReason> {
         return Err(UnknownReason::UnsupportedExecutable);
     }
     if magic.starts_with(b"#!")
-        || matches!(
-            path.file_name().and_then(|s| s.to_str()),
-            Some("ccache" | "distcc" | "sccache" | "icecc")
-        )
+        || path.file_name().and_then(|s| s.to_str()).is_some_and(crate::args::is_compiler_launcher)
     {
         return Err(UnknownReason::Wrapper);
     }
@@ -69,7 +96,26 @@ fn gcc_driver_data(data: &[u8], expected: Option<u32>) -> Option<Driver> {
     let mut found = [false; GCC_DRIVER_FORMATS.len()];
     let mut read_version_next = false;
     let mut version = None;
-    for string in data.split(|&byte| byte == 0).filter(|s| !s.is_empty()) {
+    let mut driver = GccDriver::default();
+    let mut configure_lines = 0;
+    for string in strings(data) {
+        // The first byte or the length rules out nearly every string.
+        match string[0] {
+            b'0'..=b'9' if version_triplet(string).is_some() => {
+                driver.versions.push(String::from_utf8_lossy(string).into_owned());
+            }
+            b'a'..=b'z' if triple_like(string) => {
+                driver.triples.push(String::from_utf8_lossy(string).into_owned());
+            }
+            b'(' if string.starts_with(b"(Debian") || string.starts_with(b"(Ubuntu") => {
+                driver.debian = true;
+            }
+            _ => {}
+        }
+        if string.len() >= b"configure".len() && configure_line(string) {
+            configure_lines += 1;
+            driver.configured = Some(String::from_utf8_lossy(string).into_owned());
+        }
         if read_version_next {
             version =
                 Some(version_triplet(string).filter(|&(major, _, _)| expected == Some(major)));
@@ -83,7 +129,40 @@ fn gcc_driver_data(data: &[u8], expected: Option<u32>) -> Option<Driver> {
             read_version_next = true;
         }
     }
-    found.iter().all(|&found| found).then_some(Driver::Gcc(version.flatten()))
+    driver.version = version.flatten();
+    driver.configured = driver.configured.filter(|_| configure_lines == 1);
+    found.iter().all(|&found| found).then_some(Driver::Gcc(driver))
+}
+
+/// The non-empty runs between the NUL bytes of `data`. `CStr`'s search
+/// takes a word at a time; `.rodata` is up to a megabyte.
+fn strings(data: &[u8]) -> impl Iterator<Item = &[u8]> {
+    let mut rest = data;
+    std::iter::from_fn(move || {
+        rest = &rest[rest.iter().position(|&byte| byte != 0)?..];
+        let end = CStr::from_bytes_until_nul(rest).map_or(rest.len(), CStr::count_bytes);
+        let string;
+        (string, rest) = rest.split_at(end);
+        Some(string)
+    })
+}
+
+/// `[<dir>/]configure <options>`. GCC stores `$0` and the options as the
+/// build's shell had them, and quotes a `$0` with special characters.
+fn configure_line(value: &[u8]) -> bool {
+    let (program, end) = match value {
+        [b'\'', quoted @ ..] => (quoted, b'\''),
+        _ => (value, b' '),
+    };
+    let program = program.split(|&b| b == end).next().unwrap_or_default();
+    program.strip_suffix(b"configure").is_some_and(|dir| dir.last().is_none_or(|&b| b == b'/'))
+}
+
+/// `<cpu>-<rest>` in the characters of a triple. The caller compares the
+/// strings with the triples it knows.
+fn triple_like(value: &[u8]) -> bool {
+    value.iter().all(|&b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+        && value.contains(&b'-')
 }
 
 /// The little-endian ELF64 section information for a Linux executable.
@@ -293,11 +372,71 @@ mod tests {
         x86_64-linux-gnuCOLLECT_GCC_OPTI\xff\0";
 
     #[test]
+    fn strings_between_nuls() {
+        for data in [&b""[..], b"\0", b"\0\0a", b"a\0", b"a\0\0bc\0d", b"\0ab\0\0\0c\0\0"] {
+            let split = data.split(|&byte| byte == 0).filter(|s| !s.is_empty());
+            assert!(strings(data).eq(split), "{data:?}");
+        }
+    }
+
+    #[test]
     fn gcc_version_requires_a_matching_resolved_file_suffix() {
         let data = AMD64_GCC_14;
-        assert!(matches!(gcc_driver_data(data, Some(14)), Some(Driver::Gcc(Some((14, 2, 0))))));
-        assert!(matches!(gcc_driver_data(data, Some(13)), Some(Driver::Gcc(None))));
-        assert!(matches!(gcc_driver_data(data, None), Some(Driver::Gcc(None))));
+        let version = |expected| match gcc_driver_data(data, expected) {
+            Some(Driver::Gcc(driver)) => driver.version,
+            _ => panic!("not a GCC driver"),
+        };
+        assert_eq!(version(Some(14)), Some((14, 2, 0)));
+        assert_eq!(version(Some(13)), None);
+        assert_eq!(version(None), None);
+    }
+
+    /// WP-5681: the stored versions and triples do not depend on the name.
+    #[test]
+    fn gcc_driver_lists_its_whole_versions_and_triples() {
+        let mut data = AMD64_GCC_14.to_vec();
+        data.extend_from_slice(b"2.1.0\0x86_64-linux-gnu\0--sysroot\0/x86_64-linux-gnu/\0");
+        data.extend_from_slice(b"../lib/configure.x\0../src/configure -v --prefix=/usr\0");
+        for expected in [None, Some(13), Some(14)] {
+            let Some(Driver::Gcc(driver)) = gcc_driver_data(&data, expected) else {
+                panic!("not a GCC driver");
+            };
+            assert_eq!(driver.versions, ["14.2.0", "2.1.0"]);
+            // The chunk of `x86_64-linux-gnuCOLLECT_GCC_OPTI` is no triple.
+            assert_eq!(driver.triples, ["x86_64-linux-gnu"]);
+            assert_eq!(driver.configured.as_deref(), Some("../src/configure -v --prefix=/usr"));
+        }
+    }
+
+    #[test]
+    fn configure_lines() {
+        for (text, want) in [
+            ("../src/configure -v --prefix=/usr", true),
+            ("/src/gcc/configure", true),
+            ("gcc-13.3.0/configure --prefix=/usr", true),
+            ("configure --prefix=/usr", true),
+            ("'/a b/configure' --prefix=/usr", true),
+            ("reconfigure --prefix=/usr", false),
+            ("configured --prefix=/usr", false),
+            ("../src/configure.gnu --prefix=/usr", false),
+            ("not /configure", false),
+            ("'/a b' /configure", false),
+        ] {
+            assert_eq!(configure_line(text.as_bytes()), want, "{text}");
+        }
+
+        // Two of them do not say which one is the driver's.
+        let mut data = AMD64_GCC_14.to_vec();
+        for (line, want) in
+            [("./configure --a", Some("./configure --a")), ("./configure --b", None)]
+        {
+            data.extend_from_slice(line.as_bytes());
+            data.push(0);
+            let Some(Driver::Gcc(driver)) = gcc_driver_data(&data, None) else {
+                panic!("not a GCC driver");
+            };
+            assert_eq!(driver.configured.as_deref(), want);
+        }
     }
 
     #[test]

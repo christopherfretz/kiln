@@ -25,6 +25,7 @@ use crate::templ::args::LevelMode;
 use crate::templ::deduce::{DeducedArgs, DeferredNttpType, TdfFlags, Tdk};
 use crate::templ::stack::FrameKind;
 use crate::templ::subst::Substituter;
+use crate::written_keys::LostAttempt;
 
 /// A partial specialization that matched, with its deduced arguments.
 #[derive(Clone, Copy, Debug)]
@@ -244,10 +245,9 @@ impl Sema<'_, '_> {
             None => None,
         };
         let keys_before = self.ast.written_refs.subst_key_len();
-        let droppable = key.is_some_and(|k| {
-            let stable = self.ast.exprs.lambdas.len() == lambdas;
-            self.key_scope_droppable(k, stable, Some(canonical))
-        });
+        let stable =
+            key.is_some_and(|k| r.is_some() || self.key_scope_stable(k, lambdas, Some(canonical)));
+        let lost_attempt = key.map(|k| self.key_scope_lost_attempt(k, stable, Some(canonical)));
         let key = key.and_then(|k| {
             let failure = r.is_none().then(|| {
                 let reason = if matched_args {
@@ -266,7 +266,7 @@ impl Sema<'_, '_> {
                 let reached = lookup.as_ref().map_or(&[][..], |a| a.occurrences.as_slice());
                 (reason, reached)
             });
-            self.close_partial_match_key(k, failure, self.ast.exprs.lambdas.len() == lambdas)
+            self.close_partial_match_key(k, failure, stable)
         });
         if self.ast.written_refs.subst_keys_on() {
             if let Some(ak) = key.or_else(|| {
@@ -288,26 +288,22 @@ impl Sema<'_, '_> {
         self.end_written_partial_attempt(written_attempt, r.is_some());
         if r.is_none() {
             let was_repeat = key.is_some_and(|k| k.index() < keys_before);
-            let dropped = droppable
-                && key.is_none()
-                && self
-                    .ast
-                    .written_refs
-                    .subst_key_of(
-                        kiln_ast::written_refs::SubstKind::PartialMatch,
-                        self.ast.first(partial),
-                        canonical,
-                        0,
-                    )
-                    .is_none();
+            let template = self.ast.first(partial);
+            let kind = kiln_ast::written_refs::SubstKind::PartialMatch;
+            // An earlier attempt's key accounts for one lost here, but not
+            // for the name that withheld this one's.
+            let lost_attempt = lost_attempt.filter(|&l| {
+                key.is_none()
+                    && (l == LostAttempt::Withheld
+                        || self
+                            .ast
+                            .written_refs
+                            .subst_key_of(kind, template, canonical, 0)
+                            .is_none())
+            });
             self.record_discarded_partial(lookup, key, caller, was_repeat);
-            if dropped {
-                self.note_dropped_attempt(
-                    kiln_ast::written_refs::SubstKind::PartialMatch,
-                    self.ast.first(partial),
-                    caller,
-                    poi,
-                );
+            if let Some(l) = lost_attempt {
+                self.charge_lost_attempt(l, kind, template, caller, poi);
             }
         }
         r
@@ -398,7 +394,9 @@ impl Sema<'_, '_> {
     /// `PartialMatch` key scope so
     /// resolved dependent names in the head (e.g. `void_t<typename T::X> *`)
     /// record keyed written-reference rows through the ordinary substitution
-    /// path. Records the substituted type before parameter adjustment.
+    /// path. Records the substituted type before parameter adjustment, or
+    /// `Failed` when its substitution trapped an error (WP-5603).
+    #[allow(clippy::too_many_lines, reason = "one parameter's checks in order")]
     fn check_deduced_partial_nttp_types(
         &mut self,
         partial: DeclId,
@@ -457,18 +455,23 @@ impl Sema<'_, '_> {
                     sub.final_subst = true;
                     sub.with_written_scope(scope, |sub| {
                         sub.expand_type_pattern(pattern, poi, None, false, |sub| {
-                            sub.ty(pattern, poi)
+                            let trapped = sub.sema.sfinae_errors();
+                            let ty = sub.ty(pattern, poi)?;
+                            Ok((ty, sub.sema.sfinae_errors() > trapped))
                         })
                     })
                 });
                 match expanded {
-                    Ok(Expansion::Elements(elem_tys)) => {
+                    Ok(Expansion::Elements(elems)) => {
                         if let Some(roots) = &mut roots
-                            && !elem_tys.is_empty()
+                            && !elems.is_empty()
                         {
                             roots.pop();
-                            roots.extend(elem_tys.iter().copied().map(RootSlot::ty));
+                            roots.extend(elems.iter().map(|&(ty, failed)| {
+                                if failed { RootSlot::FAILED } else { RootSlot::ty(ty) }
+                            }));
                         }
+                        let elem_tys: Vec<QualType> = elems.iter().map(|&(ty, _)| ty).collect();
                         if !self.check_partial_nttp_pack(&elem_tys, a, checks) {
                             return reject(self, roots, false);
                         }
@@ -489,6 +492,7 @@ impl Sema<'_, '_> {
                 continue;
             }
             let args = self.prior_levels(partial, depth, prior);
+            let trapped = self.sfinae_errors();
             let subst_ty = self.in_template_context(partial, |s| {
                 s.access_ctx = Some(partial);
                 let mut sub = Substituter::new(s, &args);
@@ -497,7 +501,12 @@ impl Sema<'_, '_> {
             });
             let Ok(subst_ty) = subst_ty else { return reject(self, roots, true) };
             if let Some(roots) = &mut roots {
-                *roots.last_mut().expect("slot for the current NTTP") = RootSlot::ty(subst_ty);
+                let slot = if self.sfinae_errors() > trapped {
+                    RootSlot::FAILED
+                } else {
+                    RootSlot::ty(subst_ty)
+                };
+                *roots.last_mut().expect("slot for the current NTTP") = slot;
             }
             let subst_ty = self.adjust_nttp_type(subst_ty);
             if !checks.all(|c| self.substituted_nttp_type_matches(subst_ty, c.ty))
@@ -731,9 +740,10 @@ impl Sema<'_, '_> {
         loc: Loc,
         key: Option<crate::written_keys::KeyScopeId>,
     ) -> bool {
-        // The root's slot bounds in `out`, only when the key records.
+        // The root's slot bounds in `out` and whether the slot's
+        // substitution trapped an error, only when the key records.
         let key = key.filter(|&k| self.key_scope_records(k));
-        let mut bounds: Vec<(usize, usize)> = Vec::new();
+        let mut bounds: Vec<(usize, usize, bool)> = Vec::new();
         let (written, packed) = self.partial_written_args(p);
         let deduced_elems: Vec<TemplateArg> = self.ast.types.args(deduced).to_vec();
         let mut args = Self::outer_levels(p.template, depth);
@@ -747,10 +757,11 @@ impl Sema<'_, '_> {
         let mut subst = |s: &mut Substituter<'_, '_, '_>| {
             for &a in &written {
                 let before = out.len();
+                let trapped = s.sema.sfinae_errors();
                 if let Some(i) = s.sema.bare_nttp_index(a, depth) {
                     out.push(deduced_elems.get(usize::from(i)).copied().unwrap_or(a));
                     if key.is_some() {
-                        bounds.push((before, out.len()));
+                        bounds.push((before, out.len(), false));
                     }
                     continue;
                 }
@@ -761,7 +772,7 @@ impl Sema<'_, '_> {
                         expanded = true;
                         out.extend(v);
                         if key.is_some() {
-                            bounds.push((before, out.len()));
+                            bounds.push((before, out.len(), s.sema.sfinae_errors() > trapped));
                         }
                         continue;
                     }
@@ -778,7 +789,7 @@ impl Sema<'_, '_> {
                 has_expr |= matches!(x.view(), ArgView::Expr { .. } | ArgView::Pack(_));
                 out.push(x);
                 if key.is_some() {
-                    bounds.push((before, out.len()));
+                    bounds.push((before, out.len(), s.sema.sfinae_errors() > trapped));
                 }
             }
         };
@@ -793,11 +804,20 @@ impl Sema<'_, '_> {
         // (a written pack group element by element), each the substituted
         // argument as written, before any conversion below; a pack
         // expansion's elements in order; a bare non-type parameter's
-        // deduced value.
+        // deduced value. A slot whose substitution trapped an error reads
+        // `Failed` whatever it returned: a node over an error, or a
+        // complete one (an access check, a narrowing). After a slot that
+        // returned a result the later slots are substituted (WP-5603).
         if let Some(k) = key {
             let mut slots: Vec<RootSlot> = bounds
                 .iter()
-                .map(|&(lo, hi)| RootSlot::args(self.ast.types.arg_list(&out[lo..hi])))
+                .map(|&(lo, hi, trapped)| {
+                    if trapped {
+                        RootSlot::FAILED
+                    } else {
+                        RootSlot::args(self.ast.types.arg_list(&out[lo..hi]))
+                    }
+                })
                 .collect();
             if failed {
                 slots.push(RootSlot::FAILED);
@@ -1600,10 +1620,10 @@ impl Sema<'_, '_> {
         let (Some(pa), Some(pb)) = (self.ordering_types(a, sa), self.ordering_types(b, sb)) else {
             return false;
         };
-        if !self.fn_at_least_as_specialized(&pa, b, &pb) {
+        if !self.fn_at_least_as_specialized(a, &pa, b, &pb) {
             return false;
         }
-        if !self.fn_at_least_as_specialized(&pb, a, &pa) {
+        if !self.fn_at_least_as_specialized(b, &pb, a, &pa) {
             return true;
         }
         // [temp.deduct.partial]/9-10: deduction succeeded both ways; a
@@ -1857,7 +1877,7 @@ impl Sema<'_, '_> {
         Some(v)
     }
 
-    /// Whether the template with ordering types `pa` is at least as
+    /// Whether template `a` with ordering types `pa` is at least as
     /// specialized as function template `b` with ordering types `pb`:
     /// `b`'s parameters deduce from `pa`, whose template parameters
     /// stand for unique synthesized types ([temp.func.order]/3-4,
@@ -1869,9 +1889,12 @@ impl Sema<'_, '_> {
     /// remaining type of `pa`; a pack of `pa` matched by a parameter of
     /// `b` that is not a pack fails; a pack of `b` that is not trailing
     /// is a non-deduced context; a trailing pack of `pa` left over
-    /// matches nothing and succeeds.
+    /// matches nothing and succeeds. A type of `pa` that the trailing pack
+    /// of `b` does not match may take no part ([`Self::pair_not_used`]), if
+    /// neither template has more than one function parameter pack.
     fn fn_at_least_as_specialized(
         &mut self,
+        a: DeclId,
         pa: &[OrderingType],
         b: DeclId,
         pb: &[OrderingType],
@@ -1891,6 +1914,9 @@ impl Sema<'_, '_> {
         d.nttp_types = true;
         d.params =
             self.ast.template_info(b).map(|i| self.ast.templates.param_list(i.params).params);
+        // With several packs in a row, the types left for the trailing one
+        // include those of another pack.
+        let one_pack = [pa, pb].iter().all(|x| x.iter().filter(|x| x.pack).count() <= 1);
         let mut ok = true;
         let mut ai = 0;
         for (pi, p) in pb.iter().enumerate() {
@@ -1909,11 +1935,16 @@ impl Sema<'_, '_> {
             if pi + 1 != pb.len() {
                 continue;
             }
-            let rest: Vec<QualType> = pa[ai.min(pa.len())..].iter().map(|x| x.ty).collect();
+            let rest: Vec<OrderingType> = pa[ai.min(pa.len())..].to_vec();
             ai = pa.len();
-            let r = self.deduce_pack_elements_from(None, rest.len(), &mut d, |s, k, d| {
-                s.deduce(p.ty, rest[k], TdfFlags::NONE, d)
-            });
+            let r =
+                self.deduce_pack_elements_from(None, None, rest.len(), &mut d, |s, k, d| {
+                    match s.deduce(p.ty, rest[k].ty, TdfFlags::NONE, d) {
+                        Tdk::Success => Tdk::Success,
+                        _ if one_pack && s.pair_not_used(a, rest[k], b, p.ty) => Tdk::Success,
+                        r => r,
+                    }
+                });
             if r != Tdk::Success {
                 ok = false;
                 break;
@@ -1945,6 +1976,29 @@ impl Sema<'_, '_> {
         }
         let failed = self.pop_sfinae_state().errors > 0;
         ok && !failed
+    }
+
+    /// For type `x` of template `a` that does not match the pattern `p` of
+    /// the trailing function parameter pack of `b`: whether the two take no
+    /// part in the ordering. No text says so since CWG2235 took the sentence
+    /// out of [temp.deduct.partial]/4, but GCC still orders this way, and
+    /// clang does if only cv-qualifiers differ. They take none when
+    /// neither names a template parameter in a deduced context and `p`
+    /// does not match `x` either (`const typename Box<P>::type *...` and
+    /// `typename Box<T>::type *`). A type of `a` that is no pack never
+    /// matches a pack of `b` ([temp.deduct.type]/10).
+    fn pair_not_used(&mut self, a: DeclId, x: OrderingType, b: DeclId, p: QualType) -> bool {
+        let nothing = |s: &mut Self, t: DeclId, q: QualType, pack: bool| {
+            let d = DeducedArgs::new(s.template_param_depth(t), s.template_params(t).len());
+            !s.has_deducible_params(q, &d, pack) && !s.has_deducible_pack_expansion(q, &d)
+        };
+        if !nothing(self, b, p, true) || !nothing(self, a, x.ty, x.pack) {
+            return false;
+        }
+        let mut d = DeducedArgs::new(self.template_param_depth(a), self.template_params(a).len());
+        d.ordering = true;
+        d.pack_cur = Some(Vec::new());
+        !x.pack || self.deduce(x.ty, p, TdfFlags::NONE, &mut d) != Tdk::Success
     }
 
     /// Under `-fclang-compat=22`, verifies non-deduced dependent

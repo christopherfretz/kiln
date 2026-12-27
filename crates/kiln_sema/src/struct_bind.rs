@@ -1063,6 +1063,7 @@ impl Sema<'_, '_> {
                 loc,
             );
             let saved = self.ovl.binding_get.replace(ule);
+            let outer = self.ovl.protocol_call.replace(ule);
             let collecting = self.push_attempt_collector();
             let call = self.act_on_call(ule, &[e], loc, loc);
             let attempts = if collecting {
@@ -1074,6 +1075,7 @@ impl Sema<'_, '_> {
                 self.stash_expr_attempts(call, attempts);
             }
             self.ovl.binding_get = saved;
+            self.ovl.protocol_call = outer;
             // The lookup is argument-dependent only ([dcl.struct.bind]/4),
             // so the function is clang's `IsADLCandidate` (dumped `adl`).
             let mut c = call;

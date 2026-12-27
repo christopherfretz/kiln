@@ -1155,6 +1155,8 @@ fn landing_query(
     let mode = session.object_lookup.mode();
     let key = (row, replaced, target, rooted, declarative, proposed.map(<[Symbol]>::to_vec), mode);
     if let Some((result, refused)) = session.landing.queries.borrow().get(&key) {
+        // Replay the refusal even on a hit. The outer certificate memo
+        // normally answers a repeated query for the same site first.
         session.object_lookup.note(*refused);
         return result.clone();
     }

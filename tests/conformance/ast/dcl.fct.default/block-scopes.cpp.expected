@@ -1,0 +1,67 @@
+TranslationUnitDecl
+|-FunctionDecl used pick 'int (int, int)'
+| |-ParmVarDecl 'int'
+| `-ParmVarDecl 'int'
+|-FunctionDecl used pick 'int (long)'
+| `-ParmVarDecl 'long'
+|-FunctionDecl siblings 'int ()'
+| `-CompoundStmt
+|   |-CompoundStmt
+|   | |-DeclStmt
+|   | | `-FunctionDecl used pick 'int (int, int)'
+|   | |   |-ParmVarDecl 'int'
+|   | |   `-ParmVarDecl 'int' cinit
+|   | |     `-IntegerLiteral 'int' 12
+|   | |-DeclStmt
+|   | | `-FunctionDecl used pick 'int (int, int)'
+|   | |   |-ParmVarDecl 'int'
+|   | |   `-ParmVarDecl 'int' cinit
+|   | |     `-IntegerLiteral 'int' 12
+|   | `-CallExpr 'int'
+|   |   |-ImplicitCastExpr 'int (*)(int, int)' <FunctionToPointerDecay>
+|   |   | `-DeclRefExpr 'int (int, int)' lvalue Function 'pick' 'int (int, int)'
+|   |   |-IntegerLiteral 'int' 0
+|   |   `-CXXDefaultArgExpr 'int'
+|   |     `-IntegerLiteral 'int' 12
+|   |-CompoundStmt
+|   | |-DeclStmt
+|   | | `-FunctionDecl used pick 'int (int, int)'
+|   | |   |-ParmVarDecl 'int'
+|   | |   `-ParmVarDecl 'int'
+|   | |-DeclStmt
+|   | | `-FunctionDecl used pick 'int (long)'
+|   | |   `-ParmVarDecl 'long'
+|   | `-CallExpr 'int'
+|   |   |-ImplicitCastExpr 'int (*)(long)' <FunctionToPointerDecay>
+|   |   | `-DeclRefExpr 'int (long)' lvalue Function 'pick' 'int (long)'
+|   |   `-ImplicitCastExpr 'long' <IntegralCast>
+|   |     `-IntegerLiteral 'int' 0
+|   `-ReturnStmt
+|     `-IntegerLiteral 'int' 0
+`-FunctionDecl nested 'int ()'
+  `-CompoundStmt
+    |-DeclStmt
+    | `-FunctionDecl used pick 'int (int, int)'
+    |   |-ParmVarDecl 'int'
+    |   `-ParmVarDecl 'int' cinit
+    |     `-IntegerLiteral 'int' 13
+    |-CompoundStmt
+    | |-DeclStmt
+    | | `-FunctionDecl used pick 'int (int, int)'
+    | |   |-ParmVarDecl 'int'
+    | |   `-ParmVarDecl 'int'
+    | |-DeclStmt
+    | | `-FunctionDecl used pick 'int (long)'
+    | |   `-ParmVarDecl 'long'
+    | `-CallExpr 'int'
+    |   |-ImplicitCastExpr 'int (*)(long)' <FunctionToPointerDecay>
+    |   | `-DeclRefExpr 'int (long)' lvalue Function 'pick' 'int (long)'
+    |   `-ImplicitCastExpr 'long' <IntegralCast>
+    |     `-IntegerLiteral 'int' 0
+    `-ReturnStmt
+      `-CallExpr 'int'
+        |-ImplicitCastExpr 'int (*)(int, int)' <FunctionToPointerDecay>
+        | `-DeclRefExpr 'int (int, int)' lvalue Function 'pick' 'int (int, int)'
+        |-IntegerLiteral 'int' 0
+        `-CXXDefaultArgExpr 'int'
+          `-IntegerLiteral 'int' 13

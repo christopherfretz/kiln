@@ -115,6 +115,10 @@ pub(crate) struct QualifiedLookupProvenance {
     pub name: DeclName,
     /// Raw origins retained alongside the selected lookup representatives.
     pub raws: Vec<DeclId>,
+    /// The hidden friends of the name in the namespace's table, invisible to
+    /// the lookup itself; captured for a qualified declarator only, which may
+    /// redeclare one of them ([namespace.memdef]/3, WP-6391).
+    pub hidden: Vec<DeclId>,
     /// Every lookup representative has a verified origin in the walk.
     pub complete: bool,
     /// The result found distinct entities that are not an overload set.
@@ -259,6 +263,10 @@ pub(crate) struct WrittenWalkScratch {
         kiln_ast::written_refs::WrittenRefId,
         (DeclName, Vec<kiln_ast::written_refs::Route>, bool),
     >,
+    /// What the lookups of the latest operator resolutions and protocol
+    /// calls found, for the rows made from the built expressions
+    /// (spec/ast.md §18.13.11, WP-5763).
+    pub call_lookups: crate::written_candidates::CallLookups,
     /// Most recent failed non-dependent operator lookup, consumed by
     /// `note_written_oper_failure`.
     pub last_failed_oper: Option<FailedOperWalk>,
@@ -308,6 +316,22 @@ pub(crate) struct WrittenWalkScratch {
     /// How the first component of the qualifier `begin_member_qualifier`
     /// entered is written (WP-5770).
     pub member_first_form: kiln_ast::written_refs::ObjectSiteForm,
+    /// True when the object of `begin_member_qualifier` is the element of a
+    /// dependent array (`a->N::Q::m()`), whose class clang does not know: a
+    /// later component missing from what the definition found leaves the
+    /// specifier dependent, as for `TemplState::member_dependent_chain`
+    /// (WP-5792). Not provenance: it decides whether the name is an error.
+    /// It is here because this state is transient and in no snapshot. Consumed
+    /// by the first NNS component.
+    pub member_array_element: bool,
+    /// True when the object of `begin_member_qualifier` is `x` of `x->N::m()`
+    /// with `x` known to be of the current instantiation, whose own
+    /// `operator->` gives the object (`is_own_arrow_object`). What that
+    /// returns is not known at the definition, but the type of `x` is, so a
+    /// template named `N` ends the search as for `this->`
+    /// (`member_qualifier_first`, WP-5817). Transient, as the field above.
+    /// Consumed by the first NNS component.
+    pub member_own_arrow: bool,
     /// True when the most recent identifier NNS component was resolved by
     /// `member_qualifier_first` in the object's class rather than in the
     /// enclosing namespace scope (WP-5497).
@@ -331,6 +355,24 @@ pub(crate) struct WrittenWalkScratch {
     /// get definition-only routes instead of routes (WP-5523, WP-5764).
     pub dep_member_nns_entries:
         FxHashMap<kiln_ast::written_refs::WrittenRefId, kiln_ast::written_refs::DefOnlyObject>,
+    /// What the `->` of the member access being rebuilt was applied to,
+    /// opened and read by `Substituter::expr` (WP-5603).
+    pub applied_arrow: AppliedArrow,
+    /// The first name of the qualifier of the member access being rebuilt, if
+    /// it was looked up in the class of the object; opened by
+    /// `Substituter::expr`, read for the rows of that name (WP-6274).
+    pub relooked_root: Option<RelookedRootName>,
+}
+
+/// `N` of the member access `t.N::B::f()` or `t.N::B::~B()`, looked up in the
+/// class of the substituted object ([basic.lookup.qual.general]/2). The
+/// component of the specifier has no prefix that would name this class.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct RelookedRootName {
+    /// The entry of `N` in the pattern.
+    pub entry: kiln_ast::written_refs::WrittenRefId,
+    /// The class of the object.
+    pub class: DeclId,
 }
 
 /// The first component of a member-access qualifier that a specialization
@@ -345,6 +387,23 @@ pub(crate) struct DepMemberFirst {
     pub names_type: bool,
     /// An explicit specialization can replace the object's class (WP-5770).
     pub replaceable: bool,
+}
+
+/// What the written `->` of a member access was applied to while the access
+/// was rebuilt (spec/ast.md §18.14.12, WP-5603). An access that fails is an
+/// error expression, whose operands do not say it: they are whatever the
+/// failing check had at hand.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) enum AppliedArrow {
+    /// Not applied: there was no `->`, or the access was refused before it.
+    #[default]
+    Unapplied,
+    /// Applied to an object of the type `object`.
+    To {
+        object: QualType,
+        /// The last `operator->` call of a finished chain ([over.ref]/1).
+        chain: Option<kiln_ast::ExprId>,
+    },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -612,7 +671,8 @@ impl Sema<'_, '_> {
                     && self.is_ambiguous_lookup(found)
             }
         };
-        p.qualified = Some(QualifiedLookupProvenance { name, raws, complete, ambiguous });
+        p.qualified =
+            Some(QualifiedLookupProvenance { name, raws, hidden: Vec::new(), complete, ambiguous });
     }
 
     /// Whether `found` from a `LookupKind::All` qualified lookup is ambiguous
@@ -720,7 +780,11 @@ impl Sema<'_, '_> {
 
     /// Capture a qualified redeclaration's namespace/inline members
     /// before insertion. Using-directive visibility does not let a
-    /// declaration redeclare an entity there ([dcl.meaning]/2).
+    /// declaration redeclare an entity there ([dcl.meaning]/2). The hidden
+    /// friends of the name are kept beside the walk: the declaration may
+    /// redeclare one, whose route is then recorded (WP-6391). A friend of a
+    /// class template's pattern declares nothing to redeclare
+    /// ([`Self::is_dependent_friend_fn`]).
     pub(crate) fn note_qualified_redecl_walk(
         &mut self,
         ctx: DeclId,
@@ -734,6 +798,21 @@ impl Sema<'_, '_> {
         self.lmarks.suspend(true);
         self.lookup_in_written_namespace(ctx, name, kind, loc);
         self.lmarks.suspend(false);
+        let hidden: Vec<DeclId> = self
+            .ast
+            .lookup_local(ctx, name)
+            .iter_with_flags()
+            .filter(|&(d, flags)| {
+                flags.contains(LookupFlags::ADL_ONLY) && !self.is_dependent_friend_fn(d)
+            })
+            .map(|(d, _)| d)
+            .collect();
+        if !hidden.is_empty()
+            && let Some(q) =
+                self.written_walk_prov.declarators.get_mut(&loc).and_then(|p| p.qualified.as_mut())
+        {
+            q.hidden = hidden;
+        }
     }
 
     pub(crate) fn records_namespace_lookup(&self, ctx: DeclId, loc: kiln_source::Loc) -> bool {
@@ -1011,10 +1090,11 @@ impl Sema<'_, '_> {
     /// re-entered namespace scope(s) on the scope stack, yet those template
     /// parameters hide members of the re-entered namespaces.
     ///
-    /// Stops at any non-namespace scope between `i` and the template
-    /// parameter scopes (such as an enclosing class or block scope of a
-    /// qualified friend declaration), so unrelated outer template parameters
-    /// do not hide members of the qualified namespace. `checked` remembers
+    /// Stops at any scope between `i` and the template parameter scopes that
+    /// is no namespace (such as an enclosing class or block scope of a
+    /// qualified friend declaration; a linkage specification or `export`
+    /// block is passed through), so unrelated outer template parameters do
+    /// not hide members of the qualified namespace. `checked` remembers
     /// the last template parameter scope index already searched for an inner
     /// namespace in the same contiguous chain so nested namespaces (`a::b::g`)
     /// scan the template heads at most once per lookup walk.
@@ -1034,7 +1114,11 @@ impl Sema<'_, '_> {
         if *checked == last_tp {
             return None;
         }
-        if !self.scopes[last_tp + 1..i].iter().rev().all(|s| s.kind == ScopeKind::Namespace) {
+        if !self.scopes[last_tp + 1..i]
+            .iter()
+            .rev()
+            .all(|s| s.kind == ScopeKind::Namespace || s.is_transparent())
+        {
             return None;
         }
         *checked = last_tp;

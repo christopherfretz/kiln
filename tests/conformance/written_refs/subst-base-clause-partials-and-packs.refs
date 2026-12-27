@@ -270,11 +270,14 @@ keys  key=alias:ar_t@19:25<int> place=subst:base-clause:DArAlias@22:26<int>
 keys  key=alias:ar_t@19:25<int> place=subst:base-clause:KPlusP@64:30<pack<int>...>
 keys  key=alias:ar_t@19:25<int> made=spec:19:48-19:52 type 'type' -> AR<int>::type@18:54 spec=ar_t@19:25
 keys  key=alias:ar_t@19:25<int> root[0]=typename AR<int>::type
-keys  key=alias:ar_t@19:25<void> rows=1 unaccounted=0 cert=1
+keys  key=alias:ar_t@19:25<void> rows=1 unaccounted=1 cert=0
+keys  key=alias:ar_t@19:25<void> skipped=0 unrecorded=0 text-only=0 through=1
+keys  key=alias:ar_t@19:25<void> delegation=partial:AR@18:26<void, void>
 keys  key=alias:ar_t@19:25<void> place=subst:base-clause:DArAlias@22:26<void>
 keys  key=alias:ar_t@19:25<void> place=subst:base-clause:KPlusP@64:30<pack<void>...>
 keys  key=alias:ar_t@19:25<void> made=spec:19:48-19:52 type 'type' -> AR<void>::type@17:51 spec=ar_t@19:25
 keys  key=alias:ar_t@19:25<void> root[0]=typename AR<void>::type
+keys  key=alias:ar_t@19:25<void> unaccounted-misses=1
 keys  key=alias:bad_p_t@96:25<adl_ns::S> rows=1 unaccounted=1 cert=0
 keys  key=alias:bad_p_t@96:25<adl_ns::S> delegation=partial:BadP@95:8<adl_ns::S, void>
 keys  key=alias:bad_p_t@96:25<adl_ns::S> place=subst:base-clause:DBadAlias@100:26<adl_ns::S>
@@ -318,7 +321,8 @@ keys  key=base-clause:DArAlias@22:26<int> delegation=alias:ar_t@19:25<int>
 keys  key=base-clause:DArAlias@22:26<int> place=subst:default:HArAlias@67:53<int>#1
 keys  key=base-clause:DArAlias@22:26<int> place=written:template@106:1
 keys  key=base-clause:DArAlias@22:26<int> root[0]=Y<int, ar_t<int>>
-keys  key=base-clause:DArAlias@22:26<void> rows=0 unaccounted=0 cert=1
+keys  key=base-clause:DArAlias@22:26<void> rows=0 unaccounted=0 cert=0
+keys  key=base-clause:DArAlias@22:26<void> skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=base-clause:DArAlias@22:26<void> delegation=alias:ar_t@19:25<void>
 keys  key=base-clause:DArAlias@22:26<void> place=subst:default:HArAlias@67:53<void>#1
 keys  key=base-clause:DArAlias@22:26<void> root[0]=Y<void, ar_t<void>>
@@ -326,9 +330,12 @@ keys  key=base-clause:DArDirect@23:26<int> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:DArDirect@23:26<int> delegation=partial:AR@18:26<int, void>
 keys  key=base-clause:DArDirect@23:26<int> place=subst:default:HArDirect@68:54<int>#1
 keys  key=base-clause:DArDirect@23:26<int> root[0]=Y<int, typename AR<int>::type>
-keys  key=base-clause:DArDirect@23:26<void> rows=1 unaccounted=0 cert=1
+keys  key=base-clause:DArDirect@23:26<void> rows=1 unaccounted=1 cert=0
+keys  key=base-clause:DArDirect@23:26<void> skipped=0 unrecorded=0 text-only=0 through=1
+keys  key=base-clause:DArDirect@23:26<void> delegation=partial:AR@18:26<void, void>
 keys  key=base-clause:DArDirect@23:26<void> place=subst:default:HArDirect@68:54<void>#1
 keys  key=base-clause:DArDirect@23:26<void> root[0]=Y<void, typename AR<void>::type>
+keys  key=base-clause:DArDirect@23:26<void> unaccounted-misses=1
 keys  key=base-clause:DBadAlias@100:26<adl_ns::S> rows=0 unaccounted=0 cert=0
 keys  key=base-clause:DBadAlias@100:26<adl_ns::S> delegation=alias:bad_p_t@96:25<adl_ns::S>
 keys  key=base-clause:DBadAlias@100:26<adl_ns::S> place=subst:default:HBadAlias@103:54<adl_ns::S>#1
@@ -384,7 +391,8 @@ keys  key=base-clause:KPlusP@64:30<pack<int>...> rows=0 unaccounted=0 cert=1
 keys  key=base-clause:KPlusP@64:30<pack<int>...> delegation=alias:ar_t@19:25<int>
 keys  key=base-clause:KPlusP@64:30<pack<int>...> place=subst:default:HKPlusP@80:51<int>#1
 keys  key=base-clause:KPlusP@64:30<pack<int>...> root[0]=Y<int, ar_t<int>>
-keys  key=base-clause:KPlusP@64:30<pack<void>...> rows=0 unaccounted=0 cert=1
+keys  key=base-clause:KPlusP@64:30<pack<void>...> rows=0 unaccounted=0 cert=0
+keys  key=base-clause:KPlusP@64:30<pack<void>...> skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=base-clause:KPlusP@64:30<pack<void>...> delegation=alias:ar_t@19:25<void>
 keys  key=base-clause:KPlusP@64:30<pack<void>...> place=subst:default:HKPlusP@80:51<void>#1
 keys  key=base-clause:KPlusP@64:30<pack<void>...> root[0]=Y<void, ar_t<void>>
@@ -402,7 +410,8 @@ keys  key=default:HArAlias@67:53<int>#1 delegation=base-clause:DArAlias@22:26<in
 keys  key=default:HArAlias@67:53<int>#1 place=written:template@110:1
 keys  key=default:HArAlias@67:53<int>#1 made=spec:67:39-67:44 expr 'value' -> Y<int, int &&>::value@20:57 spec=HArAlias@67:53 naming=DArAlias<int>@22:26
 keys  key=default:HArAlias@67:53<int>#1 root[0]=true
-keys  key=default:HArAlias@67:53<void>#1 rows=1 unaccounted=0 cert=1
+keys  key=default:HArAlias@67:53<void>#1 rows=1 unaccounted=0 cert=0
+keys  key=default:HArAlias@67:53<void>#1 skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=default:HArAlias@67:53<void>#1 delegation=base-clause:DArAlias@22:26<void>
 keys  key=default:HArAlias@67:53<void>#1 place=written:template@111:1
 keys  key=default:HArAlias@67:53<void>#1 made=spec:67:39-67:44 expr 'value' -> Y<void, void>::value@20:57 spec=HArAlias@67:53 naming=DArAlias<void>@22:26
@@ -412,7 +421,9 @@ keys  key=default:HArDirect@68:54<int>#1 delegation=base-clause:DArDirect@23:26<
 keys  key=default:HArDirect@68:54<int>#1 place=written:template@112:1
 keys  key=default:HArDirect@68:54<int>#1 made=spec:68:40-68:45 expr 'value' -> Y<int, int &&>::value@20:57 spec=HArDirect@68:54 naming=DArDirect<int>@23:26
 keys  key=default:HArDirect@68:54<int>#1 root[0]=true
-keys  key=default:HArDirect@68:54<void>#1 rows=1 unaccounted=0 cert=1
+keys  key=default:HArDirect@68:54<void>#1 rows=1 unaccounted=0 cert=0
+keys  key=default:HArDirect@68:54<void>#1 skipped=0 unrecorded=0 text-only=0 through=1
+keys  key=default:HArDirect@68:54<void>#1 delegation=partial:AR@18:26<void, void>
 keys  key=default:HArDirect@68:54<void>#1 delegation=base-clause:DArDirect@23:26<void>
 keys  key=default:HArDirect@68:54<void>#1 place=written:template@113:1
 keys  key=default:HArDirect@68:54<void>#1 made=spec:68:40-68:45 expr 'value' -> Y<void, void>::value@20:57 spec=HArDirect@68:54 naming=DArDirect<void>@23:26
@@ -476,7 +487,8 @@ keys  key=default:HKPlusP@80:51<int>#1 delegation=base-clause:KPlusP@64:30<pack<
 keys  key=default:HKPlusP@80:51<int>#1 place=written:template@128:1
 keys  key=default:HKPlusP@80:51<int>#1 made=spec:80:37-80:42 expr 'value' -> Y<int, int &&>::value@20:57 spec=HKPlusP@80:51 naming=KPlusP<int>@64:30
 keys  key=default:HKPlusP@80:51<int>#1 root[0]=true
-keys  key=default:HKPlusP@80:51<void>#1 rows=1 unaccounted=0 cert=1
+keys  key=default:HKPlusP@80:51<void>#1 rows=1 unaccounted=0 cert=0
+keys  key=default:HKPlusP@80:51<void>#1 skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=default:HKPlusP@80:51<void>#1 delegation=base-clause:KPlusP@64:30<pack<void>...>
 keys  key=default:HKPlusP@80:51<void>#1 place=written:template@129:1
 keys  key=default:HKPlusP@80:51<void>#1 made=spec:80:37-80:42 expr 'value' -> Y<void, void>::value@20:57 spec=HKPlusP@80:51 naming=KPlusP<void>@64:30
@@ -515,6 +527,15 @@ keys  key=partial:AR@18:26<int, void> place=subst:alias:ar_t@19:25<int>
 keys  key=partial:AR@18:26<int, void> place=subst:base-clause:DArDirect@23:26<int>
 keys  key=partial:AR@18:26<int, void> root[0]=int
 keys  key=partial:AR@18:26<int, void> root[1]=void_t<int &&>
+keys  key=partial:AR@18:26<void, void> rows=0 unaccounted=1 failed cert=0
+keys  key=partial:AR@18:26<void, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:AR@18:26<void, void> skipped-reason=unknown:1
+keys  key=partial:AR@18:26<void, void> skipped-at=18:29 reason=unknown
+keys  key=partial:AR@18:26<void, void> fail=sema_reference_to_void
+keys  key=partial:AR@18:26<void, void> place=subst:alias:ar_t@19:25<void>
+keys  key=partial:AR@18:26<void, void> place=subst:base-clause:DArDirect@23:26<void>
+keys  key=partial:AR@18:26<void, void> root[0]=void
+keys  key=partial:AR@18:26<void, void> root[1]=failed
 keys  key=partial:BadP@95:8<adl_ns::S, void> rows=1 unaccounted=1 cert=0
 keys  key=partial:BadP@95:8<adl_ns::S, void> delegation=alias:en_if_t@90:24<true>
 keys  key=partial:BadP@95:8<adl_ns::S, void> place=spec-entry:base@98:39 in=DBadDirect<adl_ns::S>@98:26

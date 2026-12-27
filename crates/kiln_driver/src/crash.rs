@@ -37,11 +37,7 @@ pub const BUG_REPORT_URL: &str = "https://github.com/christopherfretz/kiln/issue
 /// `kiln <version> (<git sha>)`: the compiler's identity in a report
 /// (`unknown` when the build recorded no commit, [`crate::version::GIT_SHA`]).
 pub fn version_line() -> String {
-    format!(
-        "kiln {} ({})",
-        crate::version::VERSION,
-        crate::version::GIT_SHA.filter(|s| !s.is_empty()).unwrap_or("unknown")
-    )
+    format!("kiln {}", crate::version::long_version())
 }
 
 /// The exit code after a crash with the reproducer written (or

@@ -170,8 +170,8 @@
 74:54-74:65  expr  'x_conv_pick' -> (dependent) in=x_conv_A@74:26 held def=2+adl
 74:54-74:65  expr  'x_conv_pick' def=x_conv_pick@72:31
 74:54-74:65  expr  'x_conv_pick' def=x_conv_pick@73:31
-74:54-74:65  expr  'x_conv_pick' -> x_conv_pick<int>@73:31 found=x_conv_pick@73:31 spec=x_conv_A@74:26 how=both adl-ns=:: adl-cls=x_conv_S@71:27 adl-bring=::<-x_conv_S@71:27 routes=ord(::->x_conv_pick@73:31),adl-ns(::->x_conv_pick@73:31)
-74:54-74:65  expr  'x_conv_pick' -> x_conv_pick<int>@73:31 found=x_conv_pick@73:31 key=alias:x_conv_A@74:26<int> how=both adl-ns=:: adl-cls=x_conv_S@71:27 adl-bring=::<-x_conv_S@71:27 routes=ord(::->x_conv_pick@73:31),adl-ns(::->x_conv_pick@73:31)
+74:54-74:65  expr  'x_conv_pick' -> x_conv_pick<int>@73:31 found=x_conv_pick@73:31 spec=x_conv_A@74:26 how=both adl-ns=:: adl-cls=x_conv_S@71:27 adl-bring=::<-x_conv_S@71:27 routes=ord(::->x_conv_pick@73:31),adl-ns(::->x_conv_pick@73:31) cand=adl(x_conv_pick@72:31,x_conv_pick@73:31)
+74:54-74:65  expr  'x_conv_pick' -> x_conv_pick<int>@73:31 found=x_conv_pick@73:31 key=alias:x_conv_A@74:26<int> how=both adl-ns=:: adl-cls=x_conv_S@71:27 adl-bring=::<-x_conv_S@71:27 routes=ord(::->x_conv_pick@73:31),adl-ns(::->x_conv_pick@73:31) cand=adl(x_conv_pick@72:31,x_conv_pick@73:31)
 74:78-74:79  type  'T' -> T@74:17 in=x_conv_A@74:26
 74:69-74:77  template  'x_conv_S' -> x_conv_S@71:27 in=x_conv_A@74:26 routes=ord(::->x_conv_S@71:27)
 74:86-74:91  expr  'value' -> (dependent) q=specifier:74:45 in=x_conv_A@74:26 dep-lookup=type-member
@@ -556,7 +556,7 @@
 182:88-182:92  type  'nope' -> (dependent) q=182:85 in=(anonymous)@182:93 dep-lookup=type-member
 182:88-182:92  type  'nope' -> (unresolved) key=deduce:t_failed_warm_f(type-parameter-0-0, typename type-parameter-0-0::nope) -> IC<int, (<dependent type>)PS<type-parameter-0-0, t_failed_warm, void>::value> template<type-parameter-0-0><int>#signature/e0 failed
 183:1-183:3  template  'IC' -> IC@32:32 in=t_failed_warm_f@183:12 routes=ord(::->IC@32:32)
-184:24-184:39  expr  't_failed_warm_f' -> t_failed_warm_f@183:12 in=static_assert@184:1 adl-ns= routes=ord(::->t_failed_warm_f@183:12)
+184:24-184:39  expr  't_failed_warm_f' -> t_failed_warm_f@183:12 in=static_assert@184:1 adl-ns= routes=ord(::->t_failed_warm_f@183:12) cand=ord(t_failed_warm_f@182:57,t_failed_warm_f@183:12)+adl()
 184:45-184:50  expr  'value' -> IC<int, 3>::value@32:56 q=specifier:184:15 in=static_assert@184:1 routes=member(IC<int, 3>@32:32->IC<int, 3>::value@32:56)
 185:31-185:32  type  'T' -> T@185:17 in=t_failed_warm_g@185:57
 185:34-185:47  type  't_failed_warm' -> t_failed_warm@181:8 in=t_failed_warm_g@185:57 routes=ord(::->t_failed_warm@181:8)
@@ -1047,7 +1047,7 @@
 334:64-334:65  operator  '+' -> (dependent) in=m_enum_A@334:26 search=operator+:unqualified+per-instantiation(member,adl) def=1+adl
 334:64-334:65  operator  '+' def=operator+@65:50
 334:64-334:65  operator  '+' -> (builtin) spec=m_enum_A@334:26 how=builtin adl-ns=:: adl-cls=m_enum_B@333:27 adl-enum=(anonymous)@333:38 adl-bring=::<-m_enum_B@333:27,(anonymous)@333:38 routes=none search=operator+:unqualified+adl(operator+@65:50)
-334:64-334:65  operator  '+' -> (builtin) key=alias:m_enum_A@334:26<int> how=builtin adl-ns=:: adl-cls=m_enum_B@333:27 adl-enum=(anonymous)@333:38 adl-bring=::<-m_enum_B@333:27,(anonymous)@333:38 routes=none
+334:64-334:65  operator  '+' -> (builtin) key=alias:m_enum_A@334:26<int> how=builtin adl-ns=:: adl-cls=m_enum_B@333:27 adl-enum=(anonymous)@333:38 adl-bring=::<-m_enum_B@333:27,(anonymous)@333:38 routes=none cand=adl(operator+@65:50)
 334:37-334:39  template  'IC' -> IC@32:32 in=m_enum_A@334:26 routes=ord(::->IC@32:32)
 335:15-335:23  nns  'm_enum_A' -> m_enum_A@334:26 in=static_assert@335:1 routes=ord(::->m_enum_A@334:26)
 335:30-335:35  expr  'value' -> IC<int, 2>::value@32:56 q=335:15 in=static_assert@335:1
@@ -1615,7 +1615,7 @@ keys  key=alias:x_body_mem_A@355:26<int> unaccounted-misses=1
 keys  key=alias:x_conv_A@74:26<int> rows=3 unaccounted=1 cert=0
 keys  key=alias:x_conv_A@74:26<int> delegation=partial:PS@44:38<int, x_conv, void>
 keys  key=alias:x_conv_A@74:26<int> place=written:nns@75:15
-keys  key=alias:x_conv_A@74:26<int> made=spec:74:54-74:65 expr 'x_conv_pick' -> x_conv_pick<int>@73:31 found=x_conv_pick@73:31 spec=x_conv_A@74:26 how=both adl-ns=:: adl-cls=x_conv_S@71:27 adl-bring=::<-x_conv_S@71:27 routes=ord(::->x_conv_pick@73:31),adl-ns(::->x_conv_pick@73:31)
+keys  key=alias:x_conv_A@74:26<int> made=spec:74:54-74:65 expr 'x_conv_pick' -> x_conv_pick<int>@73:31 found=x_conv_pick@73:31 spec=x_conv_A@74:26 how=both adl-ns=:: adl-cls=x_conv_S@71:27 adl-bring=::<-x_conv_S@71:27 routes=ord(::->x_conv_pick@73:31),adl-ns(::->x_conv_pick@73:31) cand=adl(x_conv_pick@72:31,x_conv_pick@73:31)
 keys  key=alias:x_conv_A@74:26<int> made=spec:74:86-74:91 expr 'value' -> IC<int, 2>::value@32:56 spec=x_conv_A@74:26 routes=member(IC<int, 2>@32:32->IC<int, 2>::value@32:56)
 keys  key=alias:x_conv_A@74:26<int> made=spec:74:92-74:93 operator '+' -> (builtin) spec=x_conv_A@74:26 how=builtin routes=none
 keys  key=alias:x_conv_A@74:26<int> made=tokenless:74:69  conversion-function -> x_conv_S<int>::operator IC<int, 2>@71:38 in=x_conv_A@74:26 spec=x_conv_A@74:26 how=member
@@ -1699,7 +1699,8 @@ keys  key=alias:x_varinit_call_A@342:26<int> made=spec:342:86-342:91 expr 'value
 keys  key=alias:x_varinit_call_A@342:26<int> made=spec:342:92-342:93 operator '+' -> (builtin) spec=x_varinit_call_A@342:26 how=builtin routes=none
 keys  key=alias:x_varinit_call_A@342:26<int> root[0]=IC<int, decltype(x_varinit_call_g(int()))::value + 0>
 keys  key=alias:x_varinit_call_A@342:26<int> unaccounted-misses=1
-keys  key=deduce:s_over_f(type-parameter-0-0, int) -> typename EI<(<dependent type>)PS<type-parameter-0-0, s_over, void>::value == 1, IC<int, 1>>::type template<type-parameter-0-0><int>#signature/e0 rows=3 unaccounted=1 failed cert=0
+keys  key=deduce:s_over_f(type-parameter-0-0, int) -> typename EI<(<dependent type>)PS<type-parameter-0-0, s_over, void>::value == 1, IC<int, 1>>::type template<type-parameter-0-0><int>#signature/e0 rows=3 unaccounted=1 failed parameter-only=1 cert=0
+keys  key=deduce:s_over_f(type-parameter-0-0, int) -> typename EI<(<dependent type>)PS<type-parameter-0-0, s_over, void>::value == 1, IC<int, 1>>::type template<type-parameter-0-0><int>#signature/e0 skipped-at=111:86 reason=parameter-only
 keys  key=deduce:s_over_f(type-parameter-0-0, int) -> typename EI<(<dependent type>)PS<type-parameter-0-0, s_over, void>::value == 1, IC<int, 1>>::type template<type-parameter-0-0><int>#signature/e0 fail=sema_typename_nested_not_found at=111:72
 keys  key=deduce:s_over_f(type-parameter-0-0, int) -> typename EI<(<dependent type>)PS<type-parameter-0-0, s_over, void>::value == 1, IC<int, 1>>::type template<type-parameter-0-0><int>#signature/e0 delegation=partial:PS@44:38<int, s_over, void>
 keys  key=deduce:s_over_f(type-parameter-0-0, int) -> typename EI<(<dependent type>)PS<type-parameter-0-0, s_over, void>::value == 1, IC<int, 1>>::type template<type-parameter-0-0><int>#signature/e0 place=spec:expr@113:54 in=s_over_A@113:26
@@ -1727,7 +1728,8 @@ keys  key=deduce:t_ctor_sfinae_conv_S<int>::t_ctor_sfinae_conv_S(type-parameter-
 keys  key=deduce:t_ctor_sfinae_conv_S<int>::t_ctor_sfinae_conv_S(type-parameter-0-0, typename EI<(<dependent type>)PS<type-parameter-0-0, t_ctor_sfinae_conv, void>::value == 1, int>::type) -> void template<type-parameter-0-0><int>#signature/e0 discarded-only=candidate:t_ctor_sfinae_conv_S<int>::t_ctor_sfinae_conv_S(type-parameter-0-0, typename EI<(<dependent type>)PS<type-parameter-0-0, t_ctor_sfinae_conv, void>::value == 1, int>::type) -> void template<type-parameter-0-0>@295:22 for=tokenless:type-query@297:57 in=t_ctor_sfinae_conv_A@297:26@297:57
 keys  key=deduce:t_ctor_sfinae_conv_S<int>::t_ctor_sfinae_conv_S(type-parameter-0-0, typename EI<(<dependent type>)PS<type-parameter-0-0, t_ctor_sfinae_conv, void>::value == 1, int>::type) -> void template<type-parameter-0-0><int>#signature/e0 place=unplaced reason=unrecorded-selection
 keys  key=deduce:t_ctor_sfinae_conv_S<int>::t_ctor_sfinae_conv_S(type-parameter-0-0, typename EI<(<dependent type>)PS<type-parameter-0-0, t_ctor_sfinae_conv, void>::value == 1, int>::type) -> void template<type-parameter-0-0><int>#signature/e0 unaccounted-misses=1
-keys  key=deduce:t_ctor_trait_S<int>::t_ctor_trait_S(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 rows=3 unaccounted=1 failed cert=0
+keys  key=deduce:t_ctor_trait_S<int>::t_ctor_trait_S(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 rows=3 unaccounted=1 failed parameter-only=1 cert=0
+keys  key=deduce:t_ctor_trait_S<int>::t_ctor_trait_S(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 skipped-at=152:103 reason=parameter-only
 keys  key=deduce:t_ctor_trait_S<int>::t_ctor_trait_S(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 fail=sema_typename_nested_not_found at=152:82
 keys  key=deduce:t_ctor_trait_S<int>::t_ctor_trait_S(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 delegation=partial:PS@44:38<int, t_ctor_trait, void>
 keys  key=deduce:t_ctor_trait_S<int>::t_ctor_trait_S(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 place=tokenless:type-query@154:51 in=t_ctor_trait_A@154:26

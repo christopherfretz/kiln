@@ -272,10 +272,13 @@ pub struct RequalSession<'a, 'c> {
     member_accesses: OnceCell<Box<[(Loc, ExprId)]>>,
     object_lookup: object_lookup::State,
     retained_use_memo: RefCell<RetainedUseCache>,
+    reopened_root: RefCell<Option<Box<in_place::ReopenedRoot<'a, 'c>>>>,
     landing: landing::LandingState,
     dependent_site: OnceCell<Box<dependent_site::DependentSiteState>>,
     #[cfg(test)]
     retained_use_scans: Cell<usize>,
+    #[cfg(test)]
+    reopened_root_builds: Cell<usize>,
 }
 
 impl fmt::Debug for RequalSession<'_, '_> {
@@ -330,10 +333,13 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             member_accesses: OnceCell::new(),
             object_lookup: object_lookup::State::default(),
             retained_use_memo: RefCell::new(HashMap::new()),
+            reopened_root: RefCell::new(None),
             landing: landing::LandingState::default(),
             dependent_site: OnceCell::new(),
             #[cfg(test)]
             retained_use_scans: Cell::new(0),
+            #[cfg(test)]
+            reopened_root_builds: Cell::new(0),
         }
     }
 
@@ -657,7 +663,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
 
     /// Checks retained declarations against an in-place opening split and
     /// using-directives inserted into the resulting namespace layout.
-    /// `openings` and the fresh `new_root` follow [`respell_out_of_line_in_place`].
+    /// `openings` and `new_root` follow [`respell_out_of_line_in_place`].
     /// Each selected opening (top-level or nested, including a component of a
     /// nested-namespace-definition) resolves to its enclosing top-level opening
     /// and renames that outermost namespace, not the nested namespace itself;
@@ -798,10 +804,12 @@ impl<'a, 'c> RequalSession<'a, 'c> {
 
     /// [`Self::with_split_segments`] for renaming a namespace `root` at any
     /// depth. `root` is any opening of a named, non-inline namespace; its
-    /// lexical openings are the root openings of the plan, and `new_name` must
-    /// be fresh in the namespace that encloses `root` (and its inline
-    /// namespace set). The destination is a member of that same enclosing
-    /// namespace: only the name of `root` changes.
+    /// lexical openings are the root openings of the plan. In the namespace that
+    /// encloses `root`, `new_name` is new, or names an ordinary namespace that
+    /// is a direct member (WP-6068). The renamed openings then reopen that
+    /// namespace, and the session answers from the members of both. The
+    /// destination is a member of that same enclosing namespace: only the name
+    /// of `root` changes.
     ///
     /// # Errors
     /// As [`Self::with_split_segments`], with root openings in place of
@@ -2752,6 +2760,8 @@ pub fn projected_respell_target(
     replaced: u8,
 ) -> Result<NsRef, RequalReason> {
     let target = projected_respell_target_inner(session, row, replaced)?;
+    // External callers use Direct mode. Keep the mode-aware path for
+    // any future use inside a compound query.
     object_lookup::apply(session, || object_lookup::check(session, row))?;
     Ok(target)
 }
@@ -2961,6 +2971,8 @@ fn check_spelling_inner(
             check_non_declarative_nns_delegation(session, id, member_step)?;
         }
         let query = (replaced, target, rooted, true);
+        // The delegated row shares the chain, terminal and object site.
+        // The outer call checks that site once.
         return check_spelling_inner(session, member_step, query, proposed);
     }
     let _certified =
@@ -3544,6 +3556,17 @@ fn check_namespace_spelling_impl(
             &expected,
             ownership,
         )?;
+        if refs.is_reflect_operand(id) {
+            check_reflect_operand(
+                session.ast,
+                lookup,
+                row,
+                (original.start, enclosing),
+                (&qualifier, rooted, name),
+                !original.qualifier.is_empty() && !qualifier.is_empty() && !rooted,
+                &after,
+            )?;
+        }
     }
     lookup.check_added_conflicts().map_err(lookup_refusal)?;
     namespace_declarator::check_declarator_own_signature(session, lookup, member, id, row)?;
@@ -3780,6 +3803,59 @@ fn check_in_expansion(
         &[orig_leader, new_leader],
         original.name,
     )
+}
+
+/// The operand of `^^` has the entry of the name without it, but its
+/// lookup is that of [expr.reflect] (spec/ast.md §18.4.1, WP-5560):
+///
+/// - a using-declaration is not reflected (/5). A real one is another
+///   declaration to every row; a synthetic one is not admitted in a unit
+///   with reflection (`ForwarderUnproved::Observer`);
+/// - lookup of a namespace operand is not restricted to namespaces, classes
+///   and enumerations as that of a qualifier is: a function or variable of
+///   that name is found first (`namespace q { namespace n { } int n(); }`:
+///   `^^q::n` is the function, `q::n::x` names the namespace);
+/// - a namespace alias is another reflection than its namespace.
+fn check_reflect_operand(
+    ast: &Ast,
+    lookup: &NamespaceLookupAt<'_, '_>,
+    row: &WrittenRef,
+    (at, enclosing): (Loc, DeclId),
+    (qualifier, rooted, name): (&[Symbol], bool, DeclName),
+    allow_block_directives: bool,
+    after: &PositionedLookup,
+) -> Result<(), RequalReason> {
+    use RequalReason as R;
+    if row.role != RefRole::Nns {
+        return Ok(());
+    }
+    let entity = row.entity.ok_or(R::NoEvidence)?;
+    let is_alias = |d: DeclId| ast.decls.get(d).kind() == DeclKind::NamespaceAlias;
+    let kind = LookupKind::Ordinary;
+    let ordinary = if allow_block_directives {
+        lookup.lookup_with_block_directives(at, enclosing, qualifier, false, name, kind)
+    } else {
+        lookup.lookup(at, enclosing, qualifier, rooted, name, kind)
+    }
+    .map_err(lookup_refusal)?
+    .ok_or(R::QualifierUnstable)?;
+    for positioned in [after, &ordinary] {
+        let same_kind = match &positioned.found {
+            NsLookupResult::Ambiguous(_) => false,
+            NsLookupResult::NotFound => !positioned.new_namespaces.is_empty() && !is_alias(entity),
+            NsLookupResult::Found(entries) => entries.iter().all(|e| {
+                if is_alias(entity) {
+                    ast.first(e.found) == ast.first(entity)
+                } else {
+                    ast.decls.get(e.found).kind() == DeclKind::Namespace
+                }
+            }),
+        };
+        if !same_kind {
+            return Err(R::QualifierUnstable);
+        }
+    }
+    Ok(())
 }
 
 /// Checks that `after` matches `expected` (or satisfies
@@ -5769,6 +5845,27 @@ fn can_unqualify_to_adl(
         && can_activate_adl(session, row.range.hi)
 }
 
+/// Whether the `^^` operand that `row` names is read as a type-id. A bare
+/// template name is not ([expr.reflect]/6); one in a macro body, whose next
+/// token is not looked for, is taken to be bare.
+fn reflects_type_id(session: &RequalSession<'_, '_>, row: &WrittenRef) -> bool {
+    match row.role {
+        RefRole::Type | RefRole::Elaborated => true,
+        RefRole::Template => {
+            let end = row.range.hi;
+            let Some((file, lo)) = session.sm.offset_of(end) else { return false };
+            let Some(hi) = session.sm.file_len(file) else { return false };
+            let Some(opts) = session.ast.placement_lex_options else { return false };
+            let base = Loc::from_raw(end.to_raw() - lo);
+            Lexer::new_in_range(session.sm, session.ast.symbols(), file, lo..hi, base, opts)
+                .next()
+                .kind
+                == TokKind::Punct(Punct::Less)
+        }
+        _ => false,
+    }
+}
+
 fn can_activate_adl(session: &RequalSession<'_, '_>, end: Loc) -> bool {
     let Some((file, lo)) = session.sm.offset_of(end) else { return true };
     let Some(hi) = session.sm.file_len(file) else { return true };
@@ -6589,7 +6686,7 @@ fn namespace_matches_original(
     if after_ns == NsRef::Real(orig) {
         return true;
     }
-    if lookup.split_original_namespace(after_ns) == Some(orig) {
+    if lookup.split_namespace_contains(after_ns, orig) {
         return true;
     }
     matches!(after_ns, NsRef::Real(_)) && lookup.namespace(NsRef::Real(orig)) == Ok(after_ns)

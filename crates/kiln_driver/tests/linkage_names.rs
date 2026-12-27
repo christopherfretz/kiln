@@ -218,8 +218,13 @@ mod providers;
 #[path = "linkage_names/tls.rs"]
 mod tls;
 
+#[path = "linkage_names/unused_variables.rs"]
+mod unused_variables;
+
 #[path = "linkage_names/modules.rs"]
 mod modules;
+#[path = "linkage_names/redeclared.rs"]
+mod redeclared;
 
 #[test]
 fn incomplete_evidence_cannot_leak_a_partial_symbol_set() {

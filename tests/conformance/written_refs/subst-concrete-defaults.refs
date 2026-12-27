@@ -133,7 +133,10 @@ keys  key=partial:HasValue@34:34<Constant, void> delegation=default:Value@31:44<
 keys  key=partial:HasValue@34:34<Constant, void> place=written:expr@35:15
 keys  key=partial:HasValue@34:34<Constant, void> root[0]=Constant
 keys  key=partial:HasValue@34:34<Constant, void> root[1]=Void<Value<Constant>>
-keys  key=partial:HasValue@34:34<NonConstant, void> rows=0 unaccounted=0 failed cert=1
+keys  key=partial:HasValue@34:34<NonConstant, void> rows=0 unaccounted=1 failed cert=0
+keys  key=partial:HasValue@34:34<NonConstant, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:HasValue@34:34<NonConstant, void> skipped-reason=unknown:1
+keys  key=partial:HasValue@34:34<NonConstant, void> skipped-at=34:43 reason=unknown
 keys  key=partial:HasValue@34:34<NonConstant, void> fail=child child=default:Value@31:44<NonConstant>#1
 keys  key=partial:HasValue@34:34<NonConstant, void> delegation=default:Value@31:44<NonConstant>#1
 keys  key=partial:HasValue@34:34<NonConstant, void> place=written:expr@36:16

@@ -810,7 +810,7 @@ impl<'a> Cg<'a> {
     /// (and is not explicitly specialized).
     fn di_explicit_member_definition(&self, def: DeclId) -> bool {
         let ast = self.ast;
-        ast.decls.members(def).any(|m| {
+        ast.own_members(def).any(|m| {
             ast.decls.get(m).kind().is_function()
                 && ast.instantiated_from(m).is_some_and(|p| {
                     !ast.decls.get(p).has(DeclFlags::IMPLICIT) && ast.definition(p) == Some(p)
@@ -1014,7 +1014,7 @@ impl<'a> Cg<'a> {
             }
         }
         // Member functions (clang `CollectCXXMemberFunctions`).
-        let members: Vec<DeclId> = ast.decls.members(def).collect();
+        let members: Vec<DeclId> = ast.own_members(def).collect();
         for m in members {
             let n = ast.decls.get(m);
             let k = n.kind();

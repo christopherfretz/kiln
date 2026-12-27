@@ -66,12 +66,17 @@ impl Sema<'_, '_> {
     }
 
     /// Whether function or variable `first` has a definition (a deleted
-    /// or defaulted function counts, as in clang `FunctionDecl::isDefined`).
+    /// or defaulted function counts, as in clang `FunctionDecl::isDefined`),
+    /// or is a retired variable (spec/ast.md §5.1), which needs none: in a
+    /// local class it would pass for a static data member.
     /// A builtin alias (`__clang_arm_builtin_alias`, WP-810) is a builtin:
     /// clang never notes its use (`getBuiltinID` is nonzero).
     fn entity_defined(&self, first: DeclId) -> bool {
         match self.ast.decls.get(first).kind() {
-            DeclKind::Var => self.ast.redecls_of(first).any(|r| self.ast.is_var_definition(r)),
+            DeclKind::Var => {
+                self.ast.decls.var_is_retired(first)
+                    || self.ast.redecls_of(first).any(|r| self.ast.is_var_definition(r))
+            }
             k if k.is_function() => {
                 self.ast.definition(first).is_some()
                     || self.inst.stack.frames.iter().any(|fr| {
