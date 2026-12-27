@@ -1,0 +1,359 @@
+form	name	kind	place	level	opt	executable_by	library_by	right	main	wp5584
+01	start_reads_the_variable	inline	file scope	22	-O0	kiln	clang	exe 55 lib 55	exe 55 lib 55	SIGSEGV
+01	start_reads_the_variable	inline	file scope	19	-O0	kiln	clang	exe 55 lib 55	exe 55 lib 55	SIGSEGV
+02	init_list	inline	file scope	22	-O0	kiln	clang	5 5	SIGSEGV	0 0
+02	init_list	inline	file scope	22	-O0	clang	kiln	5 5	5 5	SIGSEGV
+02	init_list	inline	file scope	22	-O2	kiln	clang	5 5	5 5	0 0
+02	init_list	inline	file scope	22	-O2	clang	kiln	5 5	5 5	SIGSEGV
+02	init_list	inline	namespace	22	-O0	kiln	clang	5 5	SIGSEGV	0 0
+02	init_list	inline	namespace	22	-O0	clang	kiln	5 5	5 5	SIGSEGV
+02	init_list	inline	namespace	22	-O2	kiln	clang	5 5	5 5	0 0
+02	init_list	inline	namespace	22	-O2	clang	kiln	5 5	5 5	SIGSEGV
+03	init_list_plain	inline	file scope	22	-O0	kiln	clang	5 5	5 5	0 0
+03	init_list_plain	inline	file scope	22	-O0	clang	kiln	5 5	5 5	SIGSEGV
+03	init_list_plain	inline	file scope	22	-O2	kiln	clang	5 5	5 5	0 0
+03	init_list_plain	inline	file scope	22	-O2	clang	kiln	5 5	5 5	SIGSEGV
+03	init_list_plain	inline	namespace	22	-O0	kiln	clang	5 5	5 5	0 0
+03	init_list_plain	inline	namespace	22	-O0	clang	kiln	5 5	5 5	SIGSEGV
+03	init_list_plain	inline	namespace	22	-O2	kiln	clang	5 5	5 5	0 0
+03	init_list_plain	inline	namespace	22	-O2	clang	kiln	5 5	5 5	SIGSEGV
+04	array_ref	inline	file scope	22	-O0	kiln	clang	5 5	5 5	0 0
+04	array_ref	inline	file scope	22	-O0	clang	kiln	5 5	5 5	SIGSEGV
+04	array_ref	inline	file scope	22	-O2	kiln	clang	5 5	5 5	0 0
+04	array_ref	inline	file scope	22	-O2	clang	kiln	5 5	5 5	SIGSEGV
+04	array_ref	inline	namespace	22	-O0	kiln	clang	5 5	5 5	0 0
+04	array_ref	inline	namespace	22	-O0	clang	kiln	5 5	5 5	SIGSEGV
+04	array_ref	inline	namespace	22	-O2	kiln	clang	5 5	5 5	0 0
+04	array_ref	inline	namespace	22	-O2	clang	kiln	5 5	5 5	SIGSEGV
+04	array_ref	variable template	file scope	22	-O0	kiln	clang	5 5	5 5	0 0
+04	array_ref	variable template	file scope	22	-O0	clang	kiln	5 5	5 5	SIGSEGV
+04	array_ref	variable template	file scope	22	-O2	kiln	clang	5 5	5 5	0 0
+04	array_ref	variable template	file scope	22	-O2	clang	kiln	5 5	5 5	SIGSEGV
+04	array_ref	variable template	namespace	22	-O0	kiln	clang	5 5	5 5	0 0
+04	array_ref	variable template	namespace	22	-O0	clang	kiln	5 5	5 5	SIGSEGV
+04	array_ref	variable template	namespace	22	-O2	kiln	clang	5 5	5 5	0 0
+04	array_ref	variable template	namespace	22	-O2	clang	kiln	5 5	5 5	SIGSEGV
+05	rvalue_ref	inline	file scope	22	-O0	kiln	clang	5 5	5 5	0 0
+05	rvalue_ref	inline	file scope	22	-O0	clang	kiln	5 5	5 5	5 5
+05	rvalue_ref	inline	file scope	22	-O2	kiln	clang	5 5	5 5	0 0
+05	rvalue_ref	inline	file scope	22	-O2	clang	kiln	5 5	5 5	5 5
+05	rvalue_ref	inline	namespace	22	-O0	kiln	clang	5 5	5 5	0 0
+05	rvalue_ref	inline	namespace	22	-O0	clang	kiln	5 5	5 5	5 5
+05	rvalue_ref	inline	namespace	22	-O2	kiln	clang	5 5	5 5	0 0
+05	rvalue_ref	inline	namespace	22	-O2	clang	kiln	5 5	5 5	5 5
+05	rvalue_ref	variable template	file scope	22	-O0	kiln	clang	5 5	5 5	0 0
+05	rvalue_ref	variable template	file scope	22	-O0	clang	kiln	5 5	5 5	5 5
+05	rvalue_ref	variable template	file scope	22	-O2	kiln	clang	5 5	5 5	0 0
+05	rvalue_ref	variable template	file scope	22	-O2	clang	kiln	5 5	5 5	5 5
+05	rvalue_ref	variable template	namespace	22	-O0	kiln	clang	5 5	5 5	0 0
+05	rvalue_ref	variable template	namespace	22	-O0	clang	kiln	5 5	5 5	5 5
+05	rvalue_ref	variable template	namespace	22	-O2	kiln	clang	5 5	5 5	0 0
+05	rvalue_ref	variable template	namespace	22	-O2	clang	kiln	5 5	5 5	5 5
+06	ref_member_plain	inline	file scope	22	-O0	kiln	clang	5 5	5 5	0 0
+06	ref_member_plain	inline	file scope	22	-O0	clang	kiln	5 5	5 5	5 5
+06	ref_member_plain	inline	file scope	22	-O2	kiln	clang	5 5	5 5	0 0
+06	ref_member_plain	inline	file scope	22	-O2	clang	kiln	5 5	5 5	5 5
+06	ref_member_plain	inline	namespace	22	-O0	kiln	clang	5 5	5 5	0 0
+06	ref_member_plain	inline	namespace	22	-O0	clang	kiln	5 5	5 5	5 5
+06	ref_member_plain	inline	namespace	22	-O2	kiln	clang	5 5	5 5	0 0
+06	ref_member_plain	inline	namespace	22	-O2	clang	kiln	5 5	5 5	5 5
+07	class	inline	namespace	22	-O0	kiln	clang	5 5	5 5	0 0
+07	class	inline	namespace	22	-O0	clang	kiln	5 5	5 5	5 5
+07	class	inline	namespace	22	-O2	kiln	clang	5 5	5 5	0 0
+07	class	inline	namespace	22	-O2	clang	kiln	5 5	5 5	5 5
+08	member_of_temp	inline	namespace	22	-O0	kiln	clang	5 5	5 5	0 0
+08	member_of_temp	inline	namespace	22	-O0	clang	kiln	5 5	5 5	5 5
+08	member_of_temp	inline	namespace	22	-O2	kiln	clang	5 5	5 5	0 0
+08	member_of_temp	inline	namespace	22	-O2	clang	kiln	5 5	5 5	5 5
+09	class_conv	inline	namespace	22	-O0	kiln	clang	5 5	5 5	0 0
+09	class_conv	inline	namespace	22	-O0	clang	kiln	5 5	5 5	SIGSEGV
+09	class_conv	inline	namespace	22	-O2	kiln	clang	5 5	5 5	0 0
+09	class_conv	inline	namespace	22	-O2	clang	kiln	5 5	5 5	SIGSEGV
+10	part_v	inline	file scope	22	-O0	kiln	clang	5 5	5 5	0 0
+10	part_v	inline	file scope	22	-O0	clang	kiln	5 5	5 5	5 5
+10	part_v	inline	file scope	22	-O2	kiln	clang	5 5	5 5	0 0
+10	part_v	inline	file scope	22	-O2	clang	kiln	5 5	5 5	5 5
+10	part_v	inline	file scope	19	-O0	kiln	clang	5 5	5 5	0 0
+10	part_v	inline	file scope	19	-O0	clang	kiln	5 5	5 5	5 5
+10	part_v	inline	file scope	19	-O2	kiln	clang	5 5	5 5	0 0
+10	part_v	inline	file scope	19	-O2	clang	kiln	5 5	5 5	5 5
+10	part_v	inline	namespace	22	-O0	kiln	clang	5 5	5 5	0 0
+10	part_v	inline	namespace	22	-O0	clang	kiln	5 5	5 5	5 5
+10	part_v	inline	namespace	22	-O2	kiln	clang	5 5	5 5	0 0
+10	part_v	inline	namespace	22	-O2	clang	kiln	5 5	5 5	5 5
+10	part_v	inline	namespace	19	-O0	kiln	clang	5 5	5 5	0 0
+10	part_v	inline	namespace	19	-O0	clang	kiln	5 5	5 5	5 5
+10	part_v	inline	namespace	19	-O2	kiln	clang	5 5	5 5	0 0
+10	part_v	inline	namespace	19	-O2	clang	kiln	5 5	5 5	5 5
+11	part_vr	inline	file scope	22	-O0	kiln	clang	5 5	5 5	0 0
+11	part_vr	inline	file scope	22	-O0	clang	kiln	5 5	5 5	5 5
+11	part_vr	inline	file scope	22	-O2	kiln	clang	5 5	5 5	0 0
+11	part_vr	inline	file scope	22	-O2	clang	kiln	5 5	5 5	5 5
+11	part_vr	inline	file scope	19	-O0	kiln	clang	5 5	5 5	0 0
+11	part_vr	inline	file scope	19	-O0	clang	kiln	5 5	5 5	5 5
+11	part_vr	inline	file scope	19	-O2	kiln	clang	5 5	5 5	0 0
+11	part_vr	inline	file scope	19	-O2	clang	kiln	5 5	5 5	5 5
+11	part_vr	inline	namespace	22	-O0	kiln	clang	5 5	5 5	0 0
+11	part_vr	inline	namespace	22	-O0	clang	kiln	5 5	5 5	5 5
+11	part_vr	inline	namespace	22	-O2	kiln	clang	5 5	5 5	0 0
+11	part_vr	inline	namespace	22	-O2	clang	kiln	5 5	5 5	5 5
+11	part_vr	inline	namespace	19	-O0	kiln	clang	5 5	5 5	0 0
+11	part_vr	inline	namespace	19	-O0	clang	kiln	5 5	5 5	5 5
+11	part_vr	inline	namespace	19	-O2	kiln	clang	5 5	5 5	0 0
+11	part_vr	inline	namespace	19	-O2	clang	kiln	5 5	5 5	5 5
+12	at_ref	inline	file scope	22	-O0	kiln	clang	5 5	5 5	0 0
+12	at_ref	inline	file scope	22	-O0	clang	kiln	5 5	5 5	5 5
+12	at_ref	inline	file scope	22	-O2	kiln	clang	5 5	5 5	0 0
+12	at_ref	inline	file scope	22	-O2	clang	kiln	5 5	5 5	5 5
+12	at_ref	inline	file scope	19	-O0	kiln	clang	5 5	5 5	0 0
+12	at_ref	inline	file scope	19	-O0	clang	kiln	5 5	5 5	5 5
+12	at_ref	inline	file scope	19	-O2	kiln	clang	5 5	5 5	0 0
+12	at_ref	inline	file scope	19	-O2	clang	kiln	5 5	5 5	5 5
+12	at_ref	inline	namespace	22	-O0	kiln	clang	5 5	5 5	0 0
+12	at_ref	inline	namespace	22	-O0	clang	kiln	5 5	5 5	5 5
+12	at_ref	inline	namespace	22	-O2	kiln	clang	5 5	5 5	0 0
+12	at_ref	inline	namespace	22	-O2	clang	kiln	5 5	5 5	5 5
+12	at_ref	inline	namespace	19	-O0	kiln	clang	5 5	5 5	0 0
+12	at_ref	inline	namespace	19	-O0	clang	kiln	5 5	5 5	5 5
+12	at_ref	inline	namespace	19	-O2	kiln	clang	5 5	5 5	0 0
+12	at_ref	inline	namespace	19	-O2	clang	kiln	5 5	5 5	5 5
+12	at_ref	variable template	file scope	22	-O0	kiln	clang	5 5	5 5	0 0
+12	at_ref	variable template	file scope	22	-O0	clang	kiln	5 5	5 5	5 5
+12	at_ref	variable template	file scope	22	-O2	kiln	clang	5 5	5 5	0 0
+12	at_ref	variable template	file scope	22	-O2	clang	kiln	5 5	5 5	5 5
+12	at_ref	variable template	file scope	19	-O0	kiln	clang	5 5	5 5	0 0
+12	at_ref	variable template	file scope	19	-O0	clang	kiln	5 5	5 5	5 5
+12	at_ref	variable template	file scope	19	-O2	kiln	clang	5 5	5 5	0 0
+12	at_ref	variable template	file scope	19	-O2	clang	kiln	5 5	5 5	5 5
+12	at_ref	variable template	namespace	22	-O0	kiln	clang	5 5	5 5	0 0
+12	at_ref	variable template	namespace	22	-O0	clang	kiln	5 5	5 5	5 5
+12	at_ref	variable template	namespace	22	-O2	kiln	clang	5 5	5 5	0 0
+12	at_ref	variable template	namespace	22	-O2	clang	kiln	5 5	5 5	5 5
+12	at_ref	variable template	namespace	19	-O0	kiln	clang	5 5	5 5	0 0
+12	at_ref	variable template	namespace	19	-O0	clang	kiln	5 5	5 5	5 5
+12	at_ref	variable template	namespace	19	-O2	kiln	clang	5 5	5 5	0 0
+12	at_ref	variable template	namespace	19	-O2	clang	kiln	5 5	5 5	5 5
+13	at_double	inline	file scope	22	-O0	kiln	clang	5 5	5 5	0 0
+13	at_double	inline	file scope	22	-O0	clang	kiln	5 5	5 5	SIGSEGV
+13	at_double	inline	file scope	22	-O2	kiln	clang	5 5	5 5	0 0
+13	at_double	inline	file scope	22	-O2	clang	kiln	5 5	5 5	SIGSEGV
+13	at_double	inline	file scope	19	-O0	kiln	clang	5 5	5 5	0 0
+13	at_double	inline	file scope	19	-O0	clang	kiln	5 5	5 5	SIGSEGV
+13	at_double	inline	file scope	19	-O2	kiln	clang	5 5	5 5	0 0
+13	at_double	inline	file scope	19	-O2	clang	kiln	5 5	5 5	SIGSEGV
+13	at_double	inline	namespace	22	-O0	kiln	clang	5 5	5 5	0 0
+13	at_double	inline	namespace	22	-O0	clang	kiln	5 5	5 5	SIGSEGV
+13	at_double	inline	namespace	22	-O2	kiln	clang	5 5	5 5	0 0
+13	at_double	inline	namespace	22	-O2	clang	kiln	5 5	5 5	SIGSEGV
+13	at_double	inline	namespace	19	-O0	kiln	clang	5 5	5 5	0 0
+13	at_double	inline	namespace	19	-O0	clang	kiln	5 5	5 5	SIGSEGV
+13	at_double	inline	namespace	19	-O2	kiln	clang	5 5	5 5	0 0
+13	at_double	inline	namespace	19	-O2	clang	kiln	5 5	5 5	SIGSEGV
+13	at_double	variable template	file scope	22	-O0	kiln	clang	5 5	5 5	0 0
+13	at_double	variable template	file scope	22	-O0	clang	kiln	5 5	5 5	SIGSEGV
+13	at_double	variable template	file scope	22	-O2	kiln	clang	5 5	5 5	0 0
+13	at_double	variable template	file scope	22	-O2	clang	kiln	5 5	5 5	SIGSEGV
+13	at_double	variable template	file scope	19	-O0	kiln	clang	5 5	5 5	0 0
+13	at_double	variable template	file scope	19	-O0	clang	kiln	5 5	5 5	SIGSEGV
+13	at_double	variable template	file scope	19	-O2	kiln	clang	5 5	5 5	0 0
+13	at_double	variable template	file scope	19	-O2	clang	kiln	5 5	5 5	SIGSEGV
+13	at_double	variable template	namespace	22	-O0	kiln	clang	5 5	5 5	0 0
+13	at_double	variable template	namespace	22	-O0	clang	kiln	5 5	5 5	SIGSEGV
+13	at_double	variable template	namespace	22	-O2	kiln	clang	5 5	5 5	0 0
+13	at_double	variable template	namespace	22	-O2	clang	kiln	5 5	5 5	SIGSEGV
+13	at_double	variable template	namespace	19	-O0	kiln	clang	5 5	5 5	0 0
+13	at_double	variable template	namespace	19	-O0	clang	kiln	5 5	5 5	SIGSEGV
+13	at_double	variable template	namespace	19	-O2	kiln	clang	5 5	5 5	0 0
+13	at_double	variable template	namespace	19	-O2	clang	kiln	5 5	5 5	SIGSEGV
+14	at_member	inline	file scope	22	-O0	kiln	clang	5 5	5 5	0 0
+14	at_member	inline	file scope	22	-O0	clang	kiln	5 5	5 5	5 5
+14	at_member	inline	file scope	22	-O2	kiln	clang	5 5	5 5	0 0
+14	at_member	inline	file scope	22	-O2	clang	kiln	5 5	5 5	5 5
+14	at_member	inline	file scope	19	-O0	kiln	clang	5 5	5 5	0 0
+14	at_member	inline	file scope	19	-O0	clang	kiln	5 5	5 5	5 5
+14	at_member	inline	file scope	19	-O2	kiln	clang	5 5	5 5	0 0
+14	at_member	inline	file scope	19	-O2	clang	kiln	5 5	5 5	5 5
+14	at_member	inline	namespace	22	-O0	kiln	clang	5 5	5 5	0 0
+14	at_member	inline	namespace	22	-O0	clang	kiln	5 5	5 5	5 5
+14	at_member	inline	namespace	22	-O2	kiln	clang	5 5	5 5	0 0
+14	at_member	inline	namespace	22	-O2	clang	kiln	5 5	5 5	5 5
+14	at_member	inline	namespace	19	-O0	kiln	clang	5 5	5 5	0 0
+14	at_member	inline	namespace	19	-O0	clang	kiln	5 5	5 5	5 5
+14	at_member	inline	namespace	19	-O2	kiln	clang	5 5	5 5	0 0
+14	at_member	inline	namespace	19	-O2	clang	kiln	5 5	5 5	5 5
+14	at_member	variable template	file scope	22	-O0	kiln	clang	5 5	5 5	0 0
+14	at_member	variable template	file scope	22	-O0	clang	kiln	5 5	5 5	5 5
+14	at_member	variable template	file scope	22	-O2	kiln	clang	5 5	5 5	0 0
+14	at_member	variable template	file scope	22	-O2	clang	kiln	5 5	5 5	5 5
+14	at_member	variable template	file scope	19	-O0	kiln	clang	5 5	5 5	0 0
+14	at_member	variable template	file scope	19	-O0	clang	kiln	5 5	5 5	5 5
+14	at_member	variable template	file scope	19	-O2	kiln	clang	5 5	5 5	0 0
+14	at_member	variable template	file scope	19	-O2	clang	kiln	5 5	5 5	5 5
+14	at_member	variable template	namespace	22	-O0	kiln	clang	5 5	5 5	0 0
+14	at_member	variable template	namespace	22	-O0	clang	kiln	5 5	5 5	5 5
+14	at_member	variable template	namespace	22	-O2	kiln	clang	5 5	5 5	0 0
+14	at_member	variable template	namespace	22	-O2	clang	kiln	5 5	5 5	5 5
+14	at_member	variable template	namespace	19	-O0	kiln	clang	5 5	5 5	0 0
+14	at_member	variable template	namespace	19	-O0	clang	kiln	5 5	5 5	5 5
+14	at_member	variable template	namespace	19	-O2	kiln	clang	5 5	5 5	0 0
+14	at_member	variable template	namespace	19	-O2	clang	kiln	5 5	5 5	5 5
+15	at_cmember	inline	file scope	22	-O0	kiln	clang	5 5	SIGSEGV	0 0
+15	at_cmember	inline	file scope	22	-O0	clang	kiln	5 5	5 5	5 5
+15	at_cmember	inline	file scope	22	-O2	kiln	clang	5 5	5 5	0 0
+15	at_cmember	inline	file scope	22	-O2	clang	kiln	5 5	5 5	5 5
+15	at_cmember	inline	file scope	19	-O0	kiln	clang	5 5	SIGSEGV	0 0
+15	at_cmember	inline	file scope	19	-O0	clang	kiln	5 5	5 5	5 5
+15	at_cmember	inline	file scope	19	-O2	kiln	clang	5 5	5 5	0 0
+15	at_cmember	inline	file scope	19	-O2	clang	kiln	5 5	5 5	5 5
+15	at_cmember	inline	namespace	22	-O0	kiln	clang	5 5	SIGSEGV	0 0
+15	at_cmember	inline	namespace	22	-O0	clang	kiln	5 5	5 5	5 5
+15	at_cmember	inline	namespace	22	-O2	kiln	clang	5 5	5 5	0 0
+15	at_cmember	inline	namespace	22	-O2	clang	kiln	5 5	5 5	5 5
+15	at_cmember	inline	namespace	19	-O0	kiln	clang	5 5	SIGSEGV	0 0
+15	at_cmember	inline	namespace	19	-O0	clang	kiln	5 5	5 5	5 5
+15	at_cmember	inline	namespace	19	-O2	kiln	clang	5 5	5 5	0 0
+15	at_cmember	inline	namespace	19	-O2	clang	kiln	5 5	5 5	5 5
+15	at_cmember	variable template	file scope	22	-O0	kiln	clang	5 5	SIGSEGV	0 0
+15	at_cmember	variable template	file scope	22	-O0	clang	kiln	5 5	5 5	5 5
+15	at_cmember	variable template	file scope	22	-O2	kiln	clang	5 5	5 5	0 0
+15	at_cmember	variable template	file scope	22	-O2	clang	kiln	5 5	5 5	5 5
+15	at_cmember	variable template	file scope	19	-O0	kiln	clang	5 5	SIGSEGV	0 0
+15	at_cmember	variable template	file scope	19	-O0	clang	kiln	5 5	5 5	5 5
+15	at_cmember	variable template	file scope	19	-O2	kiln	clang	5 5	5 5	0 0
+15	at_cmember	variable template	file scope	19	-O2	clang	kiln	5 5	5 5	5 5
+15	at_cmember	variable template	namespace	22	-O0	kiln	clang	5 5	SIGSEGV	0 0
+15	at_cmember	variable template	namespace	22	-O0	clang	kiln	5 5	5 5	5 5
+15	at_cmember	variable template	namespace	22	-O2	kiln	clang	5 5	5 5	0 0
+15	at_cmember	variable template	namespace	22	-O2	clang	kiln	5 5	5 5	5 5
+15	at_cmember	variable template	namespace	19	-O0	kiln	clang	5 5	SIGSEGV	0 0
+15	at_cmember	variable template	namespace	19	-O0	clang	kiln	5 5	5 5	5 5
+15	at_cmember	variable template	namespace	19	-O2	kiln	clang	5 5	5 5	0 0
+15	at_cmember	variable template	namespace	19	-O2	clang	kiln	5 5	5 5	5 5
+16	at_rvalue	inline	file scope	22	-O0	kiln	clang	5 5	SIGSEGV	0 0
+16	at_rvalue	inline	file scope	22	-O0	clang	kiln	5 5	5 5	5 5
+16	at_rvalue	inline	file scope	22	-O2	kiln	clang	5 5	5 5	0 0
+16	at_rvalue	inline	file scope	22	-O2	clang	kiln	5 5	5 5	5 5
+16	at_rvalue	inline	file scope	19	-O0	kiln	clang	5 5	SIGSEGV	0 0
+16	at_rvalue	inline	file scope	19	-O0	clang	kiln	5 5	5 5	5 5
+16	at_rvalue	inline	file scope	19	-O2	kiln	clang	5 5	5 5	0 0
+16	at_rvalue	inline	file scope	19	-O2	clang	kiln	5 5	5 5	5 5
+16	at_rvalue	inline	namespace	22	-O0	kiln	clang	5 5	SIGSEGV	0 0
+16	at_rvalue	inline	namespace	22	-O0	clang	kiln	5 5	5 5	5 5
+16	at_rvalue	inline	namespace	22	-O2	kiln	clang	5 5	5 5	0 0
+16	at_rvalue	inline	namespace	22	-O2	clang	kiln	5 5	5 5	5 5
+16	at_rvalue	inline	namespace	19	-O0	kiln	clang	5 5	SIGSEGV	0 0
+16	at_rvalue	inline	namespace	19	-O0	clang	kiln	5 5	5 5	5 5
+16	at_rvalue	inline	namespace	19	-O2	kiln	clang	5 5	5 5	0 0
+16	at_rvalue	inline	namespace	19	-O2	clang	kiln	5 5	5 5	5 5
+16	at_rvalue	variable template	file scope	22	-O0	kiln	clang	5 5	SIGSEGV	0 0
+16	at_rvalue	variable template	file scope	22	-O0	clang	kiln	5 5	5 5	5 5
+16	at_rvalue	variable template	file scope	22	-O2	kiln	clang	5 5	5 5	0 0
+16	at_rvalue	variable template	file scope	22	-O2	clang	kiln	5 5	5 5	5 5
+16	at_rvalue	variable template	file scope	19	-O0	kiln	clang	5 5	SIGSEGV	0 0
+16	at_rvalue	variable template	file scope	19	-O0	clang	kiln	5 5	5 5	5 5
+16	at_rvalue	variable template	file scope	19	-O2	kiln	clang	5 5	5 5	0 0
+16	at_rvalue	variable template	file scope	19	-O2	clang	kiln	5 5	5 5	5 5
+16	at_rvalue	variable template	namespace	22	-O0	kiln	clang	5 5	SIGSEGV	0 0
+16	at_rvalue	variable template	namespace	22	-O0	clang	kiln	5 5	5 5	5 5
+16	at_rvalue	variable template	namespace	22	-O2	kiln	clang	5 5	5 5	0 0
+16	at_rvalue	variable template	namespace	22	-O2	clang	kiln	5 5	5 5	5 5
+16	at_rvalue	variable template	namespace	19	-O0	kiln	clang	5 5	SIGSEGV	0 0
+16	at_rvalue	variable template	namespace	19	-O0	clang	kiln	5 5	5 5	5 5
+16	at_rvalue	variable template	namespace	19	-O2	kiln	clang	5 5	5 5	0 0
+16	at_rvalue	variable template	namespace	19	-O2	clang	kiln	5 5	5 5	5 5
+17	at_class	inline	file scope	22	-O0	kiln	clang	5 5	SIGSEGV	0 0
+17	at_class	inline	file scope	22	-O0	clang	kiln	5 5	5 5	5 5
+17	at_class	inline	file scope	22	-O2	kiln	clang	5 5	5 5	0 0
+17	at_class	inline	file scope	22	-O2	clang	kiln	5 5	5 5	5 5
+17	at_class	inline	file scope	19	-O0	kiln	clang	5 5	SIGSEGV	0 0
+17	at_class	inline	file scope	19	-O0	clang	kiln	5 5	5 5	5 5
+17	at_class	inline	file scope	19	-O2	kiln	clang	5 5	5 5	0 0
+17	at_class	inline	file scope	19	-O2	clang	kiln	5 5	5 5	5 5
+17	at_class	inline	namespace	22	-O0	kiln	clang	5 5	SIGSEGV	0 0
+17	at_class	inline	namespace	22	-O0	clang	kiln	5 5	5 5	5 5
+17	at_class	inline	namespace	22	-O2	kiln	clang	5 5	5 5	0 0
+17	at_class	inline	namespace	22	-O2	clang	kiln	5 5	5 5	5 5
+17	at_class	inline	namespace	19	-O0	kiln	clang	5 5	SIGSEGV	0 0
+17	at_class	inline	namespace	19	-O0	clang	kiln	5 5	5 5	5 5
+17	at_class	inline	namespace	19	-O2	kiln	clang	5 5	5 5	0 0
+17	at_class	inline	namespace	19	-O2	clang	kiln	5 5	5 5	5 5
+17	at_class	variable template	file scope	22	-O0	kiln	clang	5 5	SIGSEGV	0 0
+17	at_class	variable template	file scope	22	-O0	clang	kiln	5 5	5 5	5 5
+17	at_class	variable template	file scope	22	-O2	kiln	clang	5 5	5 5	0 0
+17	at_class	variable template	file scope	22	-O2	clang	kiln	5 5	5 5	5 5
+17	at_class	variable template	file scope	19	-O0	kiln	clang	5 5	SIGSEGV	0 0
+17	at_class	variable template	file scope	19	-O0	clang	kiln	5 5	5 5	5 5
+17	at_class	variable template	file scope	19	-O2	kiln	clang	5 5	5 5	0 0
+17	at_class	variable template	file scope	19	-O2	clang	kiln	5 5	5 5	5 5
+17	at_class	variable template	namespace	22	-O0	kiln	clang	5 5	SIGSEGV	0 0
+17	at_class	variable template	namespace	22	-O0	clang	kiln	5 5	5 5	5 5
+17	at_class	variable template	namespace	22	-O2	kiln	clang	5 5	5 5	0 0
+17	at_class	variable template	namespace	22	-O2	clang	kiln	5 5	5 5	5 5
+17	at_class	variable template	namespace	19	-O0	kiln	clang	5 5	SIGSEGV	0 0
+17	at_class	variable template	namespace	19	-O0	clang	kiln	5 5	5 5	5 5
+17	at_class	variable template	namespace	19	-O2	kiln	clang	5 5	5 5	0 0
+17	at_class	variable template	namespace	19	-O2	clang	kiln	5 5	5 5	5 5
+18	at_array	inline	file scope	22	-O0	kiln	clang	5 5	SIGSEGV	0 0
+18	at_array	inline	file scope	22	-O0	clang	kiln	5 5	5 5	SIGSEGV
+18	at_array	inline	file scope	22	-O2	kiln	clang	5 5	5 5	0 0
+18	at_array	inline	file scope	22	-O2	clang	kiln	5 5	5 5	SIGSEGV
+18	at_array	inline	file scope	19	-O0	kiln	clang	5 5	SIGSEGV	0 0
+18	at_array	inline	file scope	19	-O0	clang	kiln	5 5	5 5	SIGSEGV
+18	at_array	inline	file scope	19	-O2	kiln	clang	5 5	5 5	0 0
+18	at_array	inline	file scope	19	-O2	clang	kiln	5 5	5 5	SIGSEGV
+18	at_array	inline	namespace	22	-O0	kiln	clang	5 5	SIGSEGV	0 0
+18	at_array	inline	namespace	22	-O0	clang	kiln	5 5	5 5	SIGSEGV
+18	at_array	inline	namespace	22	-O2	kiln	clang	5 5	5 5	0 0
+18	at_array	inline	namespace	22	-O2	clang	kiln	5 5	5 5	SIGSEGV
+18	at_array	inline	namespace	19	-O0	kiln	clang	5 5	SIGSEGV	0 0
+18	at_array	inline	namespace	19	-O0	clang	kiln	5 5	5 5	SIGSEGV
+18	at_array	inline	namespace	19	-O2	kiln	clang	5 5	5 5	0 0
+18	at_array	inline	namespace	19	-O2	clang	kiln	5 5	5 5	SIGSEGV
+18	at_array	variable template	file scope	22	-O0	kiln	clang	5 5	SIGSEGV	0 0
+18	at_array	variable template	file scope	22	-O0	clang	kiln	5 5	5 5	SIGSEGV
+18	at_array	variable template	file scope	22	-O2	kiln	clang	5 5	5 5	0 0
+18	at_array	variable template	file scope	22	-O2	clang	kiln	5 5	5 5	SIGSEGV
+18	at_array	variable template	file scope	19	-O0	kiln	clang	5 5	SIGSEGV	0 0
+18	at_array	variable template	file scope	19	-O0	clang	kiln	5 5	5 5	SIGSEGV
+18	at_array	variable template	file scope	19	-O2	kiln	clang	5 5	5 5	0 0
+18	at_array	variable template	file scope	19	-O2	clang	kiln	5 5	5 5	SIGSEGV
+18	at_array	variable template	namespace	22	-O0	kiln	clang	5 5	SIGSEGV	0 0
+18	at_array	variable template	namespace	22	-O0	clang	kiln	5 5	5 5	SIGSEGV
+18	at_array	variable template	namespace	22	-O2	kiln	clang	5 5	5 5	0 0
+18	at_array	variable template	namespace	22	-O2	clang	kiln	5 5	5 5	SIGSEGV
+18	at_array	variable template	namespace	19	-O0	kiln	clang	5 5	SIGSEGV	0 0
+18	at_array	variable template	namespace	19	-O0	clang	kiln	5 5	5 5	SIGSEGV
+18	at_array	variable template	namespace	19	-O2	kiln	clang	5 5	5 5	0 0
+18	at_array	variable template	namespace	19	-O2	clang	kiln	5 5	5 5	SIGSEGV
+19	at_nested	inline	file scope	22	-O0	kiln	clang	5 5	SIGSEGV	SIGSEGV
+19	at_nested	inline	file scope	22	-O0	clang	kiln	5 5	5 5	SIGSEGV
+19	at_nested	inline	file scope	22	-O2	kiln	clang	5 5	5 5	SIGSEGV
+19	at_nested	inline	file scope	22	-O2	clang	kiln	5 5	5 5	SIGSEGV
+19	at_nested	inline	file scope	19	-O0	kiln	clang	5 5	SIGSEGV	SIGSEGV
+19	at_nested	inline	file scope	19	-O0	clang	kiln	5 5	5 5	SIGSEGV
+19	at_nested	inline	file scope	19	-O2	kiln	clang	5 5	5 5	SIGSEGV
+19	at_nested	inline	file scope	19	-O2	clang	kiln	5 5	5 5	SIGSEGV
+19	at_nested	inline	namespace	22	-O0	kiln	clang	5 5	SIGSEGV	SIGSEGV
+19	at_nested	inline	namespace	22	-O0	clang	kiln	5 5	5 5	SIGSEGV
+19	at_nested	inline	namespace	22	-O2	kiln	clang	5 5	5 5	SIGSEGV
+19	at_nested	inline	namespace	22	-O2	clang	kiln	5 5	5 5	SIGSEGV
+19	at_nested	inline	namespace	19	-O0	kiln	clang	5 5	SIGSEGV	SIGSEGV
+19	at_nested	inline	namespace	19	-O0	clang	kiln	5 5	5 5	SIGSEGV
+19	at_nested	inline	namespace	19	-O2	kiln	clang	5 5	5 5	SIGSEGV
+19	at_nested	inline	namespace	19	-O2	clang	kiln	5 5	5 5	SIGSEGV
+19	at_nested	variable template	file scope	22	-O0	kiln	clang	5 5	SIGSEGV	SIGSEGV
+19	at_nested	variable template	file scope	22	-O0	clang	kiln	5 5	5 5	SIGSEGV
+19	at_nested	variable template	file scope	22	-O2	kiln	clang	5 5	5 5	SIGSEGV
+19	at_nested	variable template	file scope	22	-O2	clang	kiln	5 5	5 5	SIGSEGV
+19	at_nested	variable template	file scope	19	-O0	kiln	clang	5 5	SIGSEGV	SIGSEGV
+19	at_nested	variable template	file scope	19	-O0	clang	kiln	5 5	5 5	SIGSEGV
+19	at_nested	variable template	file scope	19	-O2	kiln	clang	5 5	5 5	SIGSEGV
+19	at_nested	variable template	file scope	19	-O2	clang	kiln	5 5	5 5	SIGSEGV
+19	at_nested	variable template	namespace	22	-O0	kiln	clang	5 5	SIGSEGV	SIGSEGV
+19	at_nested	variable template	namespace	22	-O0	clang	kiln	5 5	5 5	SIGSEGV
+19	at_nested	variable template	namespace	22	-O2	kiln	clang	5 5	5 5	SIGSEGV
+19	at_nested	variable template	namespace	22	-O2	clang	kiln	5 5	5 5	SIGSEGV
+19	at_nested	variable template	namespace	19	-O0	kiln	clang	5 5	SIGSEGV	SIGSEGV
+19	at_nested	variable template	namespace	19	-O0	clang	kiln	5 5	5 5	SIGSEGV
+19	at_nested	variable template	namespace	19	-O2	kiln	clang	5 5	5 5	SIGSEGV
+19	at_nested	variable template	namespace	19	-O2	clang	kiln	5 5	5 5	SIGSEGV

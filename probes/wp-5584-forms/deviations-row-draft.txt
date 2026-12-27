@@ -1,0 +1,5 @@
+Draft, written 2026-12-27. No text of this row existed before; on 2026-12-24 only the
+decision was taken that it would be needed. To be checked against the landing merge.
+Columns as in docs/status/deviations.md. <test> = the expected-failure test.
+
+| [basic.def.odr]: an inline variable or a variable template is one object in the whole program, also when its units come from different compilers (WP-5584) | a shared variable whose initializer has no value at the declaration (`v` in it is defined later) or folds without being a constant expression (`1.0 / 0.0 > 0`) can be emitted differently from clang: the variable is data here and started there, or its temporary is 0 with a start here and data there. If an executable and a shared library share it and one is compiled by kiln, the other by clang, a read can give 0 or the program ends with SIGSEGV: `namespace { extern const int v; } inline int &&m = v + 1; namespace { extern const int v = 4; }` reads 0 in both with the executable by kiln. Within one static link, and with kiln on both sides, the programs of the test are right | clang 19/22 emit the temporary as data | spec/ast.md §25.1 | <test> |
