@@ -3320,8 +3320,12 @@ libc++ `tests/conformance/expr.new/libcxx-constexpr-*.cpp`).
   array of unknown bound has no end, so `const int &r = a[1];` and a
   reference member initialized so do not. An array inside an element has a
   bound, which counts: `a[0][0]` of `extern const int a[][0];` is past the end.
-  A pointer has only an address there: a member that starts where an array of
-  0 elements of its type does is refused with it (`struct N { int n; int
+  For a zero-length array, the check includes a base of its first element
+  and further empty arrays in that element. Their offsets can exceed the
+  size of the enclosing record. The check uses the actual array stride and
+  tries every enclosing element whose empty arrays can reach that byte.
+  Only the address and the referred-to type are available: a member at
+  the same address and of the same type is refused with it (`struct N { int n; int
   a[0]; int b; };`, `ns[0].b` of `extern const N ns[];`).
   `crates/kiln_driver/tests/late_definition_init`
 - *Address constants* (WP-1295; C23 6.6p9, [basic.start.static]/2

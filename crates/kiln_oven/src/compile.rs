@@ -7987,11 +7987,9 @@ impl Compiler<'_> {
                 if self.node(op).value_category().is_glvalue() {
                     // A vector or a complex value that initializes an object
                     // is read here.
-                    let read = (kind == CastKind::LValueToRValue).then(|| self.unsized_enter(op));
+                    let read = self.unsized_enter(op);
                     let src = self.lv_mem(op, Access::Read);
-                    if let Some(read) = read {
-                        self.unsized_read(read, op);
-                    }
+                    self.unsized_read(read, op);
                     self.emit_at(Op::Copy, 1, &[p, src, ty.0], e);
                 } else {
                     self.init_inner(op, p, ty);
