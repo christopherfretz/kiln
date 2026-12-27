@@ -4606,7 +4606,7 @@ template<class T> void pattern(C c, int i) {
   R yes = {{c}};
   Two multiple = {{c}, 1};
   Scalar scalar = {{i}};
-  Value value = {{c}};
+  Value value = {{C()}};
 }
 ",
     );
