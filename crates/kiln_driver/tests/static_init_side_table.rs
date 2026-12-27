@@ -382,6 +382,45 @@ fn corpus() -> Vec<(PathBuf, Vec<String>)> {
     out
 }
 
+/// The count is not blind: two units, one with a further instantiation, a
+/// further use and a further diagnostic, differ in every kind it compares.
+#[test]
+fn the_count_sees_what_differs() {
+    let dir = scratch::scratch("side-table-count");
+    let unit = |last: &str| {
+        let src = format!(
+            "template <class T> constexpr T twice(T t) {{ return t + t; }}\n\
+             struct Q {{ int q = 1; }};\nint only;\nint f(int);\nint g() {{ return f(1); }}\n{last}\n"
+        );
+        std::fs::write(dir.join("main.cpp"), src).unwrap();
+        let args = words(&["-fsyntax-only", "-std=c++23", "-Wunused-value", "main.cpp"]);
+        parse(&dir, &args, false, true).expect("parsed").rest.expect("counted")
+    };
+    let (a, b) = (unit(""), unit("void h() { static double k = twice(2.5); Q q; f(only); k; }"));
+    let same = count_differences(&a, &a);
+    assert!(same.is_empty(), "{same:?}");
+    let got = count_differences(&a, &b);
+    for kind in [
+        "declaration added: Function",
+        "declaration added: Var",
+        "declaration data changed: CXXRecord",
+        "declaration flags changed: Var",
+        "size: exprs.nodes",
+        "size: stmts.nodes",
+        "size: consts.nodes",
+        "AST dump lines",
+        "written-reference dump lines",
+        "odr-use dump lines",
+        "diagnostics",
+    ] {
+        assert!(got.iter().any(|(k, n, _)| k == kind && *n > 0), "{kind}: {got:#?}");
+    }
+}
+
+/// One listed unit: its index, whether it parsed, its variables'
+/// differences, the count.
+type Row = (usize, bool, Vec<String>, Vec<(String, u64, String)>);
+
 /// The same over the units the environment names (the module comment).
 #[test]
 fn listed_units_are_the_same_with_the_facts() {
@@ -399,8 +438,6 @@ fn listed_units_are_the_same_with_the_facts() {
     let report = std::env::var_os("KILN_STATIC_INIT_REPORT");
     let jobs = std::env::var("KILN_STATIC_INIT_JOBS").map_or(4, |n| n.parse().unwrap());
     let next = AtomicUsize::new(0);
-    // Per unit: whether it parsed, its variables' differences, the count.
-    type Row = (usize, bool, Vec<String>, Vec<(String, u64, String)>);
     let rows: Mutex<Vec<Row>> = Mutex::new(Vec::new());
     std::thread::scope(|s| {
         for _ in 0..jobs {

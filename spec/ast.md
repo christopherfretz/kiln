@@ -33220,10 +33220,11 @@ early-static fold (the same `Oven::fold_static_fallback` the decision
 ran). Every other reader of `eval` (debug info of a static data member, a
 lax fold of a `const` object) finds what it finds without the option.
 
-The evaluation itself runs in the unit's own AST. What it needs, it
-makes, as any evaluation does: interned constant values and record
-layouts, and the definition of a `constexpr` function or a class template
-specialization nothing used before. Those additions are not undone.
+The evaluation itself runs in the unit's own AST, and what it makes there
+stays: interned constant values, record layouts and final-overrider
+tables. Nothing keeps it from making more (an evaluation may ask sema for
+an instantiation); `KILN_STATIC_INIT_REPORT` of the tests below counts what
+a unit gets.
 
 Not decided, `NotEvaluated(why)` (code generation then decides on its
 own as before): `invalid` (an invalid declaration), `init-errors` (an
