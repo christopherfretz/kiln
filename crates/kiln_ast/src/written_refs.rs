@@ -10110,12 +10110,12 @@ mod tests {
         assert_eq!(t.suspended_instantiations(), 0);
         assert!(t.unattached().is_empty(), "a nested region is its outer one's");
         t.end_unattached(was, 0, at);
-        let none = (0, 0);
+        let empty = (0, 0);
         let rows = |hi| UnattachedRows {
             entries: (1, hi),
-            token_less: none,
-            specs: none,
-            decls: none,
+            token_less: empty,
+            specs: empty,
+            decls: empty,
             text: (at, at),
         };
         assert_eq!(t.unattached(), &[rows(2)]);
