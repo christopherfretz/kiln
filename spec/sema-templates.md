@@ -3965,7 +3965,10 @@ reports a dropped statement, part or declaration lookup.
     || f<int>(); }` does not instantiate `f<int>`, but `requires
     bool(true || f<int>())`, one atom, does. A requires-clause, a concept
     and a constrained declaration substitute an atom only when it is checked
-    (`sat.rs`); a nested requirement is substituted as a whole, and
+    (`sat.rs`), and so does a nested requirement when every template argument
+    is known (`Substituter::nested_constraint`, WP-5771). A partial
+    substitution, and one of a requirement that names the pack of the
+    expansion around it, takes the requirement as a whole, and
     `Substituter::constraint_expr` and `Sema::note_shared_constraint` go
     along its atoms by the same rule. All of them split a constraint with
     `Sema::constraint_step`: at parentheses, `&&` and `||`; `!`, `?:` and a
