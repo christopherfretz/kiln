@@ -35,6 +35,11 @@ pub struct Command {
     /// The directory it runs in: the toolchain's working directory
     /// ([`Toolchain::work_dir`]); `None`, the process's.
     pub dir: Option<PathBuf>,
+    /// The file it writes or changes ([`Command::output`],
+    /// [`Command::in_place`]); `None` for standard output.
+    pub output: Option<String>,
+    /// The split DWARF file it writes ([`Command::split_dwarf_output`]).
+    pub dwo: Option<String>,
 }
 
 impl Command {
@@ -46,13 +51,47 @@ impl Command {
             _ => None,
         };
         let dir = tc.work_dir.dir().map(std::path::Path::to_path_buf);
-        Command { tool, program, args: Vec::new(), missing_llvm, dir }
+        Command { tool, program, args: Vec::new(), missing_llvm, dir, output: None, dwo: None }
     }
 
     /// Appends an argument.
     pub fn arg(&mut self, a: impl Into<String>) -> &mut Command {
         self.args.push(a.into());
         self
+    }
+
+    /// Appends `-o` and the file `out`, which the command writes. `-` is
+    /// standard output, except for a linker, which makes a file of that
+    /// name.
+    pub fn output(&mut self, out: impl Into<String>) -> &mut Command {
+        let out = out.into();
+        self.output = Some(out.clone()).filter(|o| o != "-" || self.tool == Tool::Linker);
+        self.arg("-o").arg(out)
+    }
+
+    /// Appends the operand `file`, which the command changes in place. `-`
+    /// is standard input and output.
+    pub fn in_place(&mut self, file: impl Into<String>) -> &mut Command {
+        let file = file.into();
+        self.output = Some(file.clone()).filter(|f| f != "-");
+        self.arg(file)
+    }
+
+    /// Appends the option that writes split DWARF to `dwo`.
+    pub fn split_dwarf_output(&mut self, dwo: String) -> &mut Command {
+        self.arg(format!("-split-dwarf-output={dwo}"));
+        self.dwo = Some(dwo);
+        self
+    }
+
+    /// The files the command writes under a name the driver gave it, as
+    /// its arguments name them (relative to [`Command::dir`]); an output
+    /// to standard output is none. They are recorded when they are given,
+    /// never looked for among the arguments, where a file can be called
+    /// `-o`. Options the user passes through (`-Wl,`, `-Wa,`) are the
+    /// tool's own.
+    pub fn outputs(&self) -> impl Iterator<Item = &str> {
+        self.output.as_deref().into_iter().chain(self.dwo.as_deref())
     }
 
     /// The program as printed: its path, or its name when it was not found.
@@ -205,6 +244,43 @@ fn print_arg(s: &mut String, a: &str, quote: bool) {
 mod tests {
     use super::*;
 
+    /// What the driver compares with its inputs before it starts a tool:
+    /// the names it gave, whatever the arguments look like.
+    #[test]
+    fn outputs_are_the_names_the_driver_gives() {
+        let of = |tool: Tool| Command { tool, ..cmd(None, &[]) };
+        let outputs = |c: &Command| c.outputs().map(str::to_owned).collect::<Vec<_>>();
+
+        let mut c = of(Tool::Llc);
+        c.arg("-split-dwarf-file=a.dwo").split_dwarf_output("b.dwo".to_owned());
+        c.output("-o").arg("-");
+        assert_eq!(outputs(&c), ["-o", "b.dwo"]);
+        assert_eq!(
+            c.args,
+            ["-split-dwarf-file=a.dwo", "-split-dwarf-output=b.dwo", "-o", "-o", "-"]
+        );
+        let hod = crate::hod::command(std::path::Path::new("/x/hod"), &c);
+        assert_eq!(outputs(&hod), ["-o", "b.dwo"]);
+
+        let mut c = of(Tool::Assembler);
+        c.arg("-Xassembler").arg("-o").arg("-c").arg("x.s").output("x.o");
+        assert_eq!(outputs(&c), ["x.o"]);
+
+        let mut c = of(Tool::Opt);
+        c.output("-").arg("-");
+        assert_eq!(outputs(&c), [""; 0]);
+        assert_eq!(c.args, ["-o", "-", "-"]);
+
+        let mut c = of(Tool::Linker);
+        c.arg("a.o").output("-");
+        assert_eq!(outputs(&c), ["-"]);
+
+        let mut c = of(Tool::Objcopy);
+        c.arg("--compress-debug-sections=zlib").in_place("-o");
+        assert_eq!(outputs(&c), ["-o"]);
+        assert_eq!(c.args, ["--compress-debug-sections=zlib", "-o"]);
+    }
+
     fn cmd(program: Option<&str>, args: &[&str]) -> Command {
         Command {
             tool: Tool::Llc,
@@ -212,6 +288,8 @@ mod tests {
             args: args.iter().map(|a| (*a).to_owned()).collect(),
             missing_llvm: None,
             dir: None,
+            output: None,
+            dwo: None,
         }
     }
 

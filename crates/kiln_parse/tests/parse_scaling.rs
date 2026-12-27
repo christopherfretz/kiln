@@ -11,8 +11,9 @@
 //! flaky: [`kiln_ast::expr::walk_steps`] (expression walks) plus
 //! [`kiln_ast::expr::search_steps`] (label and case-value searches, the
 //! scopes the unqualified-lookup walk visits, the lookup-stamp
-//! fingerprints, rebuilds of the scope stack's walk index), and for the
-//! designated lists the number of expression nodes. Each shape is
+//! fingerprints, rebuilds of the scope stack's walk index, the odr-use
+//! marks of a default member initializer), and for the designated lists
+//! the number of expression nodes. Each shape is
 //! compiled at N and 4N, once; work repeated per element of the run
 //! grows the count about 16x, a linear front end about 4x. The bound,
 //! [`MAX_RATIO`], is the one of the bench scaling sweeps (spec/bench.md
@@ -23,6 +24,7 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 
 use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
+use kiln_lex::Std;
 use kiln_parse::{ParseOptions, parse_file};
 use kiln_sema::target::{Arch, Target};
 use kiln_source::SourceManager;
@@ -612,4 +614,80 @@ fn template_spec_shared_base_distinct_names_scaling() {
         }
         s
     });
+}
+
+/// WP-5619: n `template for` statements in one default member initializer
+/// of a local class, with the odr-uses recorded. Each retires variables,
+/// whose marks go in one pass at the end of the initializer; a search at
+/// each retirement visits the marks of every earlier statement.
+#[test]
+fn retired_variables_of_a_member_initializer() {
+    let generate = |n: usize| {
+        let mut s = String::from(
+            "struct It { const int *p;\n\
+               constexpr int operator*() const { return *p; }\n\
+               constexpr It &operator++() { ++p; return *this; }\n\
+               constexpr It operator+(long n) const { return {p + n}; }\n\
+               constexpr long operator-(It o) const { return p - o.p; }\n\
+               constexpr bool operator!=(It o) const { return p != o.p; } };\n\
+             struct R { int d[2]; constexpr It begin() const { return {d}; }\n\
+               constexpr It end() const { return {d + 2}; } };\n\
+             constexpr R r{{3, 4}};\n\
+             void g(int);\n\
+             int f() { struct S { int x = ({\n",
+        );
+        for _ in 0..n {
+            s.push_str("template for (constexpr int v : r) g(v);\n");
+        }
+        s.push_str("1; }); }; S s; return s.x; }\n");
+        s
+    };
+    let what = "retired variables of a member initializer";
+    for clang_compat in [19, 22] {
+        let opts = ParseOptions {
+            std: Std::Cxx26,
+            odr_uses: true,
+            clang_compat,
+            ..ParseOptions::default()
+        };
+        let small = cost(what, generate(25), opts.clone()).steps;
+        let large = cost(what, generate(100), opts).steps;
+        if kiln_ast::expr::search_steps().is_some() {
+            let r = ratio(small, large);
+            eprintln!("{what} (clang {clang_compat}): {small} -> {large} steps, {r:.2}x");
+            assert!(r <= MAX_RATIO, "{what}: {small} -> {large} steps: {r:.2}x");
+        }
+    }
+}
+
+/// WP-5619: n default member initializers in one class, with the odr-uses
+/// recorded. The end of each looks for marks of retired variables among
+/// its own marks only; a search from the first mark of the unit visits
+/// those of every earlier initializer.
+#[test]
+fn marks_of_many_member_initializers() {
+    let generate = |n: usize| {
+        let mut s = String::from("int g(int); inline int k = 1;\nstruct S {\n");
+        for i in 0..n {
+            let _ = writeln!(s, "int x{i} = g(k);");
+        }
+        s.push_str("};\nint f() { S s; return s.x0; }\n");
+        s
+    };
+    let what = "marks of many member initializers";
+    for clang_compat in [19, 22] {
+        let opts = ParseOptions {
+            std: Std::Cxx26,
+            odr_uses: true,
+            clang_compat,
+            ..ParseOptions::default()
+        };
+        let small = cost(what, generate(250), opts.clone()).steps;
+        let large = cost(what, generate(1000), opts).steps;
+        if kiln_ast::expr::search_steps().is_some() {
+            let r = ratio(small, large);
+            eprintln!("{what} (clang {clang_compat}): {small} -> {large} steps, {r:.2}x");
+            assert!(r <= MAX_RATIO, "{what}: {small} -> {large} steps: {r:.2}x");
+        }
+    }
 }

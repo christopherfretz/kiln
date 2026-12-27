@@ -78,6 +78,7 @@
 //! | `imported_bodies_walked` | rebuilt | imported bodies already walked for `used` functions; a walk again hands nothing new (the handed ones are in the AST) |
 //! | `cfg_body`, `uninit_scratch` | scratch | the flow graph and analysis buffers of the body being finished |
 //! | `walk_stack`, `conv_walk_stack`, `equiv_scratch`, `cand_scratch`, `deduce_scratch` | scratch | reused walk and deduction buffers |
+//! | `opaque_enum_uses` | scratch | which opaque enumerations' alignment the unit used, for `-Wenum-alignment-changed` alone: a use in the prefix is not carried, and a definition after it is silent (WP-5906) |
 //! | `complex_div_unmet` | scratch | the prefix's own end-of-TU warning list: clang does not serialize `ExcessPrecisionNotSatisfied`, so the consumer warns only about its own divisions (WP-1795) |
 //! | `recent_toks` | scratch | the last tokens the parser consumed, read only while a name it just parsed is recorded (WP-3866) |
 //! | `trait_oper_lookups` | scratch | delta counter of the non-member operator lookups builtin traits ran, read only within one trait's build (WP-5437) |
@@ -87,7 +88,7 @@
 //! | `emitted_failures` | scratch | delta counter of non-captured, non-SFINAE-trapped error/SFINAE-failure diagnostics read only within one `instantiate_alias_template` call (WP-4828) |
 //! | `ctx` | transient | the current declaration context: the translation unit at rest (else the prefix ends inside a namespace or linkage specification) |
 //! | `func`, `fn_saved`, `lambdas`, `lambda_base`, `classes`, `suspended_classes`, `defining`, `suspended_defining`, `enums`, `synth` | transient | the function, lambda, class, enumeration and implicit member being defined |
-//! | `prototype_params`, `declarator_records`, `requires_param_scopes`, `concept_uses`, `nsdmi_this`, `odr_dmi`, `contract_ctx`, `vis_namespaces` | transient | open parameter lists, declarator scopes, the concept definition being parsed, default member initializers, contract predicates, open namespaces: those with a visibility attribute, and the variables settled when the outermost one closes; not the needs of instantiated definitions recorded there, which a unit that goes on from the snapshot replaces (spec/ast.md §25.1, WP-5584) |
+//! | `prototype_params`, `declarator_records`, `lexical_owners`, `stmt_tags`, `requires_param_scopes`, `concept_uses`, `nsdmi_this`, `odr_dmi`, `contract_ctx`, `vis_namespaces` | transient | open parameter lists, declarator scopes, open blocks, class bodies and statements and the tags they collect, the concept definition being parsed, default member initializers, contract predicates, open namespaces: those with a visibility attribute, and the variables settled when the outermost one closes; not the needs of instantiated definitions recorded there, which a unit that goes on from the snapshot replaces (spec/ast.md §25.1, WP-5584) |
 //! | `subst_closures` | transient | the closures substituted in the current top-level declaration, emptied at its end (closure owners, WP-2023) |
 //! | `written_tl_claimant` | transient | the instantiated variable whose initializer is being substituted (spec/ast.md §18.15.1, WP-3957) |
 //! | `vararg_copying` | transient | the variadic argument being copied (`Sema::check_variadic_args`) |
@@ -101,7 +102,7 @@
 //! | `nttp_resolve` | transient | scratch capture/rewrite buffers for NTTP overload-set resolution (WP-3826) |
 //! | `subst_expr_depth`, `subst_template_id`, `expansion_element_init`, `expansion_vars`, `in_typedef_instantiation`, `instantiating_friend_template`, `friend_cmp_constraints`, `pending_friend_cmp`, `friend_template_apart`, `range_for_outer_depth` | transient | set while one substitution runs |
 //! | `mangled_types`, `unmangled_region`, `held_region` | transient | the constructs and region whose positions a mangled type may hold (spec/ast.md §18.12.8): zero and false at namespace scope |
-//! | `unevaluated`, `immediate`, `constant_full_expr`, `capture_reads_variable`, `discarding_init`, `address_operand`, `deref_after_amp`, `decltype_calls`, `typeid_operands`, `pending_odr`, `odr_implicit_at`, `written_dtor_name`, `odr_holder_fn`, `odr_implicit_refs`, `ref_odr_at_build`, `potential_caps`, `misaligned`, `deferred_call_refs`, `deferring_call_ref`, `classified_call_ref`, `extend_collector` | transient | the expression or full-expression being built |
+//! | `eval_ctxs`, `immediate`, `constant_full_expr`, `capture_reads_variable`, `discarding_init`, `address_operand`, `deref_after_amp`, `decltype_calls`, `typeid_operands`, `pending_odr`, `odr_implicit_at`, `written_dtor_name`, `odr_holder_fn`, `odr_implicit_refs`, `ref_odr_at_build`, `potential_caps`, `misaligned`, `deferred_call_refs`, `deferring_call_ref`, `classified_call_ref`, `extend_collector` | transient | the expression or full-expression being built |
 //! | `agg_error_mark`, `agg_excess`, `agg_list_end`, `designator_pending`, `designated_depth`, `written_lists`, `init_entity`, `init_var`, `ctor_entity`, `ctor_diag_ty`, `direct_list_entity`, `list_param_note`, `list_ctor_active`, `ref_temp_note`, `mem_inits`, `initializing` | transient | the initialization being checked |
 //! | `cleanup`, `cleanup_saved`, `cleanup_marks` | transient | the cleanups of the full-expression being built |
 //! | `delayed_diag_seq` | scratch | monotonic sequence counter for interleaved delayed access and deprecation diagnostics |
@@ -281,10 +282,11 @@ macro_rules! sema_fields {
             // a namespace or `extern "C" {`); then the construct stacks.
             transient: [ctx, classes, func, lambdas, enums, defining, suspended_defining, synth, fn_saved,
                 suspended_classes, lambda_base, prototype_params, declarator_records,
+                lexical_owners, stmt_tags,
                 requires_param_scopes, concept_uses, nsdmi_this, odr_dmi, subst_closures, written_tl_claimant, contract_ctx, vis_namespaces,
                 subst_expr_depth, subst_template_id, expansion_element_init,
                 expansion_vars, in_typedef_instantiation, instantiating_friend_template, friend_cmp_constraints,
-                pending_friend_cmp, friend_template_apart, range_for_outer_depth, inst_outer_scopes, unevaluated, mangled_types, unmangled_region, held_region, immediate,
+                pending_friend_cmp, friend_template_apart, range_for_outer_depth, inst_outer_scopes, eval_ctxs, mangled_types, unmangled_region, held_region, immediate,
                 constant_full_expr, capture_reads_variable, discarding_init, address_operand, deref_after_amp,
                 decltype_calls, typeid_operands, pending_odr, odr_implicit_at, written_dtor_name, odr_holder_fn, odr_implicit_refs, ref_odr_at_build, potential_caps, misaligned,
                 deferred_call_refs, deferring_call_ref, deferring_template_id_use, classified_call_ref, extend_collector, agg_error_mark,
@@ -305,10 +307,11 @@ macro_rules! sema_fields {
                 declspec_nulls, image_texprs, bmi, extensions_silenced,
                 temp_copy_second_step, vararg_copying, inst_outer_anchor, eval_replay,
                 key_scopes, alias_guide_scope, spec_key_kind, nttp_resolve],
-            scratch: [cfg_body, uninit_scratch, walk_stack, conv_walk_stack, equiv_scratch,
+            scratch: [cfg_body, uninit_scratch, opaque_enum_uses, walk_stack, conv_walk_stack, equiv_scratch,
                 cand_scratch, deduce_scratch, complex_div_unmet, recent_toks,
                 written_walk_prov, lmarks, emitted_failures, trait_oper_lookups, trait_oper_sites,
-                trait_oper_watch, trait_oper_places, delayed_diag_seq],
+                trait_oper_watch, trait_oper_places, delayed_diag_seq, lexical_text,
+                lexical_fault],
             rebuilt: [spare_oven, classify_memo, begin_memo, imported_bodies_walked],
             reference: [diags],
             owned_root: [ast, oven],
@@ -406,6 +409,12 @@ impl AtRest for crate::static_init_facts::OpenNamespaces {
     }
 }
 
+impl AtRest for crate::deduce::DecltypeCalls {
+    fn at_rest(&self) -> bool {
+        self.open.is_empty() && !self.in_default_arg
+    }
+}
+
 impl AtRest for crate::written_keys::KeyScopes {
     fn at_rest(&self) -> bool {
         crate::written_keys::KeyScopes::at_rest(self)
@@ -421,6 +430,12 @@ impl AtRest for crate::templ::NttpResolveScratch {
 impl AtRest for crate::subst_failed::SubstLedger {
     fn at_rest(&self) -> bool {
         self.is_empty()
+    }
+}
+
+impl AtRest for crate::eval_ctx::EvalStack {
+    fn at_rest(&self) -> bool {
+        self.at_base()
     }
 }
 
@@ -681,6 +696,8 @@ macro_rules! root_impl {
                 self.miss_sets_replaced();
                 self.sync_round_scope();
                 self.note_restored_prefix();
+                // The prefix may have declared some.
+                self.opaque_enum_uses.declared = true;
                 // The Oven's and these fields' ids index the AST decoded
                 // before them (spec/snap.md "Id ranges").
                 if let Err(why) = self.check_restored().and_then(|()| self.ast.check_ids(r)) {
@@ -761,8 +778,10 @@ macro_rules! root_impl {
                 let mut h = SchemaHash::new("configured root", "Sema")
                     .field::<Ast>("ast")
                     // Earlier snapshots can hold complete partial match accounts
-                    // whose roots still omit the non-type parameter types (WP-4246).
-                    .root_field("written refs with NTTP type roots", kiln_ast::written_refs::CARRY_SCHEMA_HASH)
+                    // whose roots still omit the non-type parameter types (WP-4246),
+                    // and failed ones whose roots keep the tree of a failed slot
+                    // (WP-5603).
+                    .root_field("written refs with failed root slots", kiln_ast::written_refs::CARRY_SCHEMA_HASH)
                     .root_field("oven", kiln_oven::Oven::SNAP_SCHEMA_HASH);
                 $( h = reg_hash(h, stringify!($s), |x| &x.$s); )*
                 $( h = h.skip(stringify!($c), "()"); )*
@@ -779,7 +798,7 @@ macro_rules! root_impl {
                 let mut d = Desc::new("configured root")
                     .hash(Self::SNAP_SCHEMA_HASH)
                     .field::<Ast>("ast")
-                    .field::<kiln_ast::written_refs::WrittenRefsSection>("written refs with NTTP type roots")
+                    .field::<kiln_ast::written_refs::WrittenRefsSection>("written refs with failed root slots")
                     .field::<kiln_oven::Oven>("oven");
                 $( d = reg(d, stringify!($s), |x| &x.$s); )*
                 $( d = d.skip::<()>(stringify!($c)); )*
@@ -860,7 +879,7 @@ impl Sema<'_, '_> {
             _ => return Err("the scopes are not the translation unit's alone"),
         }
         self.ctx = tu;
-        self.written_memos.restore(&self.ast.written_refs)
+        self.written_memos.restore(&self.ast)
     }
 }
 

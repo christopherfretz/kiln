@@ -184,13 +184,16 @@ impl Job {
     }
 
     /// Ends the job and appends its line to `log`. A log that cannot be
-    /// written is ignored: the statistics never change a compile's output
+    /// written, or that is an input, is ignored: the statistics never change a compile's output
     /// or exit status.
     pub fn finish(mut self, args: &Args, log: &OsStr) {
         self.mason_defs = self.mason_defs.or_else(|| MASON_DEFS.with(std::cell::Cell::take));
         let phases = trace::phases_finish();
         let total = self.start.elapsed();
         let line = self.line(args, &phases, u64::try_from(total.as_micros()).unwrap_or(u64::MAX));
+        if args.input_files.check(std::path::Path::new(log)).is_err() {
+            return;
+        }
         if let Ok(mut f) = std::fs::OpenOptions::new().append(true).create(true).open(log) {
             // One `write` of the whole line (`write_all` loops only on a
             // short write, which a regular file does not do for 4 KiB).

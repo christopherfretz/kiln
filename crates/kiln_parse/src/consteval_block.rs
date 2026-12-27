@@ -34,9 +34,9 @@ impl Parser<'_, '_> {
             let d = self.s.diag(DiagId::parse_consteval_block_cxx26, loc);
             self.emit(d);
         }
-        self.s.enter_constant_evaluated();
+        let context = self.s.enter_constant_expression();
         let call = self.parse_consteval_block_call(loc);
-        self.s.exit_constant_evaluated(Some(call));
+        self.s.exit_constant_expression(Some(call), context);
         let d = self.s.act_on_consteval_block(call, loc);
         self.ext_body(Some(d), open);
         self.ext_finish(&[d], begin);
