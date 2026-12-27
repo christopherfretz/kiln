@@ -4658,8 +4658,35 @@ process, for each LLVM dialect, with and without `-g`; the two routes
 must give the same answer and the same object bytes (jobs with `opt`
 triggers, which only the external route takes, are counted apart). Not
 part of `cargo xtask ci`: CI runs it in the `kiln-hod` job of `ci.yml`,
-outside the required set. `kiln_hod/README.md` has the layout and the
-pin update.
+outside the required set.
+
+How the sweep reports a compile that did not pass (WP-6510):
+
+- A `DIFF` row ends with how each of its compiles ended: the exit status or
+  signal, the time and, for a failed one, the last three lines of stderr.
+- A compile that has run for 60 s gets a `SLOW` line, once. It names what the
+  compile's processes are doing (processor time, major page faults, each
+  thread's state, kernel function and system call) and the machine's load,
+  free memory and pressure. All of it is read from `/proc`; what the system
+  does not offer is left out.
+- The time limit is 600 s per compile. At the limit the same facts are read
+  before the kill, and the processor time decides:
+  - **half of the time or more:** the compile ran away. That is a result: it
+    fails the sweep and is not started again.
+  - **less, or not known:** the compile was held up. It is started once more,
+    and a `LIMIT` line says how both ended, whatever the second one did. The
+    second one is judged like any other. If it is held up too, the sweep
+    fails.
+- Nothing else is started twice: not a crash, an exit status, the memory cap
+  or a difference in answers or bytes.
+- A stock compile over the limit fails the sweep as well, since it compared
+  nothing. One that ends with an error or at the memory cap is counted as
+  `compile failed (stock)`, as before.
+
+`bridge-eq` prints the same `SLOW` and `LIMIT` lines and starts a held-up
+compile once more; what it counts as a failure is unchanged.
+
+`kiln_hod/README.md` has the layout and the pin update.
 
 ## Compile statistics log
 

@@ -20,6 +20,10 @@
 //!   wrapper's route per job (bridge, or text and why) is counted.
 //!   `--dual`: the wrapper also runs with `KILN_HOD_DUAL=1` (the bridged
 //!   object compared with the text path's in process).
+//!   A `DIFF` row ends with how each compile ended ([`ended`]). A compile
+//!   that is over the time limit without having used the processor is
+//!   started once more, with a `LIMIT` line at once; the sweep fails when
+//!   that one is over the limit too, and nothing else is started twice.
 //! - `bridge-eq [options] <dir|file>...`: the bridge's IR-equality test.
 //!   The wrapper compiles every test file (as `sweep`, without `-g`) with
 //!   `KILN_HOD_BRIDGE_EQ=1`: each module the bridge takes is compared with
@@ -34,6 +38,12 @@ use std::process::{Command, ExitCode};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
+
+mod ended;
+#[cfg(all(test, unix))]
+mod tests;
+
+use self::ended::{Ended, How};
 
 use crate::test::directives::{self, Expect, Lang};
 use crate::util::json::Json;
@@ -66,6 +76,12 @@ bridge-eq
 /// The expected differences of `bridge-eq`: one test file per line (from
 /// the repository root), a tab, and why. Empty while there is none.
 const EXPECTED: &str = "kiln_hod/bridge-eq-expected.txt";
+
+/// The time limit of one compile; most take less than a second.
+const TIME_LIMIT: Duration = Duration::from_secs(600);
+
+/// A compile that has run this long gets a `SLOW` line, once.
+const SLOW: Duration = Duration::from_secs(60);
 
 /// The text of a failure to fetch hod: the network or the revision.
 const FETCH_HINT: &str = "cannot fetch hod at the revision kiln_hod/Cargo.toml pins \
@@ -302,6 +318,8 @@ impl Sweep {
             wrapper: &wrapper,
             hod: &hod,
             scratch: &scratch,
+            time_limit: TIME_LIMIT,
+            slow: SLOW,
         };
         let next = AtomicUsize::new(0);
         let results: Mutex<Vec<(usize, Verdict)>> = Mutex::new(Vec::new());
@@ -407,23 +425,11 @@ impl Sweep {
             if let Some(r) = &v.route {
                 *routes.entry(r.clone()).or_default() += 1;
             }
-            let line = format!(
-                "{} {}\t{}\t{}\t{}\t{}\t{}",
-                job.file.path.display(),
-                job.file
-                    .args
-                    .iter()
-                    .find(|a| a.starts_with("--target="))
-                    .map_or("", String::as_str),
-                job.llvm.display(),
-                u8::from(job.g),
-                v.external,
-                v.in_process,
-                v.kind
-            );
+            let line = format!("{}\t{}\t{}\t{}", job.describe(), v.external, v.in_process, v.kind);
             let _ = writeln!(tsv, "{line}");
             if v.bad {
-                bad.push(line);
+                let word = if v.kind.starts_with("LIMIT") { "LIMIT" } else { "DIFF" };
+                bad.push(format!("{word} {line}\t{}", v.cause));
             }
         }
         if let Some(r) = &self.report {
@@ -432,6 +438,12 @@ impl Sweep {
         eprintln!("xtask kiln-hod sweep: {} jobs", results.len());
         for (k, n) in &counts {
             eprintln!("  {k}: {n}");
+        }
+        let again: usize = results.iter().map(|(_, v)| v.tries.again.len()).sum();
+        eprintln!("  started twice (held up over the time limit): {again}");
+        if let Some((i, v)) = results.iter().max_by_key(|(_, v)| v.tries.longest) {
+            let job = jobs[*i].describe().replace('\t', " ");
+            eprintln!("  longest compile: {:.1}s ({job})", v.tries.longest.as_secs_f64());
         }
         eprintln!("  declines by reason (both routes):");
         for (r, n) in &reasons {
@@ -442,9 +454,16 @@ impl Sweep {
             eprintln!("    {r}: {n}");
         }
         for b in &bad {
-            eprintln!("DIFF {b}");
+            eprintln!("{b}");
         }
-        if bad.is_empty() { Ok(()) } else { Err(format!("{} differences", bad.len())) }
+        if bad.is_empty() {
+            return Ok(());
+        }
+        let limits = bad.iter().filter(|b| b.starts_with("LIMIT")).count();
+        Err(match (bad.len() - limits, limits) {
+            (n, 0) => format!("{n} differences"),
+            (n, l) => format!("{n} differences, {l} compiles over the time limit"),
+        })
     }
 }
 
@@ -545,6 +564,8 @@ struct Tools<'a> {
     wrapper: &'a Path,
     hod: &'a Path,
     scratch: &'a Path,
+    time_limit: Duration,
+    slow: Duration,
 }
 
 /// One compile's statistics line, the fields the sweep reads.
@@ -578,13 +599,20 @@ impl Stats {
     }
 }
 
-/// What one compile left: its status, statistics line and object.
+/// What one compile left: how it ended, its statistics line and object.
 struct Ran {
-    ok: bool,
-    /// The compile ran out of its `--mem-limit` cap.
-    capped: bool,
+    ended: Ended,
     stats: Option<Stats>,
     object: Option<Vec<u8>>,
+}
+
+/// What one job's compiles took.
+#[derive(Debug, Default)]
+struct Tries {
+    /// The compiles started a second time: how both ended.
+    again: Vec<String>,
+    /// The time of the longest compile.
+    longest: Duration,
 }
 
 /// One job's result.
@@ -598,11 +626,44 @@ struct Verdict {
     external: String,
     in_process: String,
     bad: bool,
+    /// For a bad result of `sweep`, how each compile ended.
+    cause: String,
+    tries: Tries,
 }
 
 impl Job<'_> {
-    fn compile(&self, t: &Tools<'_>, dir: &Path, exe: &Path, name: &str) -> Ran {
+    /// The job as the report's rows begin.
+    fn describe(&self) -> String {
+        let target = self.file.args.iter().find(|a| a.starts_with("--target="));
+        format!(
+            "{} {}\t{}\t{}",
+            self.file.path.display(),
+            target.map_or("", String::as_str),
+            self.llvm.display(),
+            u8::from(self.g),
+        )
+    }
+
+    /// [`Self::compile_once`], and once more when that was held up. Every
+    /// other end stands: a crash, an exit status and a compile that ran away
+    /// are results, however rarely they happen.
+    fn compile(&self, t: &Tools<'_>, dir: &Path, exe: &Path, name: &str, tries: &mut Tries) -> Ran {
+        let first = self.compile_once(t, dir, exe, name);
+        tries.longest = tries.longest.max(first.ended.elapsed);
+        if first.ended.how != How::HeldUp {
+            return first;
+        }
+        let second = self.compile_once(t, dir, exe, name);
+        tries.longest = tries.longest.max(second.ended.elapsed);
+        let both = format!("{name}: {}; once more: {}", first.ended.text, second.ended.text);
+        eprintln!("LIMIT {}\t{both}", self.describe());
+        tries.again.push(both);
+        second
+    }
+
+    fn compile_once(&self, t: &Tools<'_>, dir: &Path, exe: &Path, name: &str) -> Ran {
         let log = dir.join(format!("{name}.jsonl"));
+        let _ = std::fs::remove_file(&log);
         let program =
             if self.file.lang == Lang::C { exe.with_file_name("kiln") } else { exe.into() };
         let mut cmd = Command::new(program);
@@ -622,7 +683,9 @@ impl Job<'_> {
             .env_remove("KILN_HOD_DUAL")
             .env_remove("KILN_HOD_BRIDGE_EQ");
         if exe == t.wrapper {
-            cmd.env("KILN_HOD_BRIDGE_LOG", dir.join("bridge.jsonl"));
+            let bridge_log = dir.join("bridge.jsonl");
+            let _ = std::fs::remove_file(&bridge_log);
+            cmd.env("KILN_HOD_BRIDGE_LOG", bridge_log);
             match t.mode {
                 Mode::Dual => {
                     cmd.env("KILN_HOD_DUAL", "1");
@@ -636,12 +699,20 @@ impl Job<'_> {
         util::isolate_caches(&mut cmd);
         let cap = t.mem_limit.map(|l| l.with_kiln_stack(&self.file.args));
         let mut cmd = process::limited_compiler(&cmd, cap, CompilerKind::Kiln);
-        let out = process::run(&mut cmd, Duration::from_secs(600));
-        let ok = out.as_ref().is_ok_and(process::Output::success);
-        let capped = out.as_ref().is_ok_and(process::Output::out_of_memory);
+        let mut at_limit = None;
+        let out = process::run_watched(&mut cmd, t.time_limit, t.slow, &mut |group, elapsed| {
+            let look = ended::look(group);
+            if elapsed >= t.time_limit {
+                at_limit = Some(look);
+            } else {
+                let job = self.describe();
+                eprintln!("SLOW {job}\t{name}: after {:.0}s: {}", elapsed.as_secs_f64(), look.text);
+            }
+        });
+        let ended = Ended::new(&out, at_limit.as_ref());
         let object = std::fs::read(dir.join("out.o")).ok();
         let _ = std::fs::remove_file(dir.join("out.o"));
-        Ran { ok, capped, stats: Stats::read(&log), object }
+        Ran { ended, stats: Stats::read(&log), object }
     }
 
     fn run(&self, t: &Tools<'_>, n: usize) -> Verdict {
@@ -657,63 +728,40 @@ impl Job<'_> {
     }
 
     fn compare(&self, t: &Tools<'_>, dir: &Path) -> Verdict {
-        let verdict = |kind, reason: Option<&String>, a: &Ran, b: Option<&Ran>, bad| Verdict {
+        let mut tries = Tries::default();
+        let a = self.compile(t, dir, t.stock, "external", &mut tries);
+        let offered = a.ended.how == How::Passed
+            && a.stats.as_ref().is_some_and(|s| s.skip.is_none() && s.backend.starts_with("hod"));
+        let b = offered.then(|| self.compile(t, dir, t.wrapper, "in process", &mut tries));
+        let (kind, reason, bad) = judge(&a, b.as_ref());
+        let cause = |b: &Ran| format!("; in process: {}", b.ended.text);
+        Verdict {
             kind,
             route: None,
-            reason: reason.cloned(),
+            reason,
             external: a.stats.as_ref().map_or_else(|| "-".to_owned(), Stats::describe),
             in_process: b
+                .as_ref()
                 .and_then(|b| b.stats.as_ref())
                 .map_or_else(|| "-".to_owned(), Stats::describe),
             bad,
-        };
-        let a = self.compile(t, dir, t.stock, "external");
-        let Some(sa) = a.stats.as_ref().filter(|_| a.ok) else {
-            let kind = if a.capped {
-                "compile failed (stock, memory cap)"
+            cause: if bad {
+                format!("external: {}{}", a.ended.text, b.as_ref().map_or_else(String::new, cause))
             } else {
-                "compile failed (stock)"
-            };
-            return verdict(kind, None, &a, None, false);
-        };
-        if sa.skip.is_some() || !sa.backend.starts_with("hod") {
-            return verdict("not offered to hod", None, &a, None, false);
+                String::new()
+            },
+            tries,
         }
-        let b = self.compile(t, dir, t.wrapper, "in-process");
-        let Some(sb) = b.stats.as_ref().filter(|_| b.ok) else {
-            let kind = if b.capped {
-                "DIFF: the wrapper failed (memory cap)"
-            } else {
-                "DIFF: the wrapper failed"
-            };
-            return verdict(kind, None, &a, Some(&b), true);
-        };
-        if !sb.in_process {
-            // WP-1562: both routes take the same modules, the pre-`opt`
-            // ones (`alwaysinline`, coroutines) included.
-            return verdict("DIFF: not offered in process", None, &a, Some(&b), true);
-        }
-        if sa.backend != sb.backend || sa.reason != sb.reason {
-            return verdict("DIFF: answers differ", None, &a, Some(&b), true);
-        }
-        let same = a.object.is_some() && a.object == b.object;
-        let kind = match (sa.backend.as_str(), same) {
-            ("hod", true) => "taken in process, same bytes",
-            ("hod-declined", true) => "declined, same bytes",
-            ("hod-failed", true) => "failed, same bytes",
-            _ => "DIFF: object bytes",
-        };
-        let reason = (sa.backend != "hod").then_some(sa.reason.as_ref()).flatten();
-        verdict(kind, reason, &a, Some(&b), !same)
     }
 
     /// `bridge-eq`: the wrapper alone, with the equality check.
     fn equality(&self, t: &Tools<'_>, dir: &Path) -> Verdict {
-        let b = self.compile(t, dir, t.wrapper, "in-process");
+        let mut tries = Tries::default();
+        let b = self.compile(t, dir, t.wrapper, "in process", &mut tries);
         let eq = route(&dir.join("bridge.jsonl"), "eq");
         let (kind, bad) = match eq.as_deref() {
-            None if b.capped => ("not in process, memory cap", false),
-            None if !b.ok => ("not in process, compile failed", false),
+            None if b.ended.how == How::OutOfMemory => ("not in process, memory cap", false),
+            None if b.ended.how != How::Passed => ("not in process, compile failed", false),
             None => ("not in process", false),
             Some("equal") => ("equal", false),
             Some(e) if e.starts_with("refused:") => ("refused equally", false),
@@ -727,8 +775,51 @@ impl Job<'_> {
             external: String::new(),
             in_process: b.stats.as_ref().map_or_else(|| "-".to_owned(), Stats::describe),
             bad,
+            cause: String::new(),
+            tries,
         }
     }
+}
+
+/// `sweep`'s result of a job whose external compile left `a` and whose
+/// compile in process left `b` (`None`: not offered to hod): the kind, hod's
+/// reason, and whether it fails the sweep. A compile over the time limit
+/// compared nothing, so it fails the sweep on either route.
+fn judge(a: &Ran, b: Option<&Ran>) -> (&'static str, Option<String>, bool) {
+    let Some(sa) = a.stats.as_ref().filter(|_| a.ended.how == How::Passed) else {
+        return match a.ended.how {
+            How::OutOfMemory => ("compile failed (stock, memory cap)", None, false),
+            How::HeldUp => ("LIMIT: the stock compile was held up twice", None, true),
+            How::RanAway => ("LIMIT: the stock compile ran away", None, true),
+            How::Passed | How::Failed => ("compile failed (stock)", None, false),
+        };
+    };
+    let Some(b) = b else { return ("not offered to hod", None, false) };
+    let Some(sb) = b.stats.as_ref().filter(|_| b.ended.how == How::Passed) else {
+        let kind = match b.ended.how {
+            How::OutOfMemory => "DIFF: the wrapper failed (memory cap)",
+            How::HeldUp => "LIMIT: the wrapper was held up twice",
+            How::RanAway => "DIFF: the wrapper ran away",
+            How::Passed | How::Failed => "DIFF: the wrapper failed",
+        };
+        return (kind, None, true);
+    };
+    if !sb.in_process {
+        // WP-1562: both routes take the same modules, the pre-`opt`
+        // ones (`alwaysinline`, coroutines) included.
+        return ("DIFF: not offered in process", None, true);
+    }
+    if sa.backend != sb.backend || sa.reason != sb.reason {
+        return ("DIFF: answers differ", None, true);
+    }
+    let same = a.object.is_some() && a.object == b.object;
+    let kind = match (sa.backend.as_str(), same) {
+        ("hod", true) => "taken in process, same bytes",
+        ("hod-declined", true) => "declined, same bytes",
+        ("hod-failed", true) => "failed, same bytes",
+        _ => "DIFF: object bytes",
+    };
+    (kind, sa.reason.clone().filter(|_| sa.backend != "hod"), !same)
 }
 
 /// The value of `key` in the bridge log's lines (one per module), joined

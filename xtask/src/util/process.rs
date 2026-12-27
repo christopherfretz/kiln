@@ -418,6 +418,27 @@ pub fn run_with_input(
     input: Option<&[u8]>,
     timeout: Duration,
 ) -> io::Result<Output> {
+    run_looking(cmd, input, timeout, None)
+}
+
+/// Like [`run`], but calls `look` with the child's pid (its process group)
+/// and the time so far: once when the child has run for `slow`, and once at
+/// `timeout`, before the kill, while its processes can still be looked at.
+pub fn run_watched(
+    cmd: &mut Command,
+    timeout: Duration,
+    slow: Duration,
+    look: &mut dyn FnMut(u32, Duration),
+) -> io::Result<Output> {
+    run_looking(cmd, None, timeout, Some((slow, look)))
+}
+
+fn run_looking(
+    cmd: &mut Command,
+    input: Option<&[u8]>,
+    timeout: Duration,
+    mut watch: Option<(Duration, &mut dyn FnMut(u32, Duration))>,
+) -> io::Result<Output> {
     // One jobserver slot for the child's lifetime (released on every return
     // path, kill or panic by `Drop`); the timeout starts once it is held.
     let _slot = crate::jobs::global().acquire();
@@ -450,7 +471,14 @@ pub fn run_with_input(
         if let Some(s) = child.try_wait()? {
             break Some(s);
         }
-        if start.elapsed() >= timeout {
+        let elapsed = start.elapsed();
+        if let Some((slow, look)) = &mut watch
+            && (elapsed >= *slow || elapsed >= timeout)
+        {
+            look(pid, elapsed);
+            *slow = Duration::MAX;
+        }
+        if elapsed >= timeout {
             // The child may exit between try_wait and kill; both are fine
             // (the pid is not reaped, so not reused, until `wait`).
             kill_group(pid);
