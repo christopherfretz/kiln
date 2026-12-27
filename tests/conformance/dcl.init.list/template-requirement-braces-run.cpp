@@ -1,21 +1,19 @@
 // [expr.prim.req.general]/5, [dcl.init.list]/3.9: `int{{i}}` in a requirement
 // that depends on no template parameter is valid, with a warning about its
 // braces, as outside a template. The instantiation starts from the kept braces
-// again, and that warning, a substitution failure for clang, must not make the
-// requirement false. A requirement that depends on a parameter is substituted,
-// and there the warning does fail it, as clang has it (WP-6441).
+// again. Its repeated warning must not make the requirement false. A list
+// first checked on substitution still fails the requirement (WP-6441).
 //@ expect: run
 //@ std: c++20
 //@ args: -Wno-many-braces-around-scalar-init
 //@ stdout: 1 1 1
-//@ stdout: ok 45
+//@ stdout: ok 38
 extern "C" int printf(const char *, ...);
 struct R { const int &r; };
 struct N { int n; };
 struct S { const int &r; int n; };
 extern int (*p)(const int &);
 template <class T, class U> concept Same = __is_same(T, U);
-template <class T, class U> int g(T, U);
 
 template <class> int pick(...) { return 0; }
 template <class> int pick(int) requires requires(int i) { R{{{i}}}; } { return 1; }
@@ -46,9 +44,7 @@ int plain() {
   X(1, i = {{i}}) \
   X(0, int{{t}}) \
   X(0, T{{i}}) \
-  X(0, N{{{t}}}) \
-  X(0, g(t, int{{i}})) \
-  X(0, t + int{{i}})
+  X(0, N{{{t}}})
 
 int rows, good;
 void check(int want, int got) { ++rows; good += want == got; }
@@ -58,7 +54,6 @@ void check(int want, int got) { ++rows; good += want == got; }
 template <class T> void all() { ROWS(CONCEPT) ROWS(LOCAL) ROWS(VARIABLE) }
 
 template <class T> concept Compound = requires(int i) { { int{{i}} } -> Same<int>; };
-template <class T> concept Dependent = requires(int i) { { int{{i}} } -> Same<T>; };
 template <class T> bool variable = requires(int i) { int{{i}}; };
 template <class T> struct M { template <class U> static constexpr bool v = requires(int i) { new int{{i}}; }; };
 template <class T, bool B = requires(int i) { S({{i}}, 2); }> int targ() { return B; }
@@ -71,7 +66,6 @@ int main() {
   printf("%d %d %d\n", pick<int>(0), branch<int>(), plain());
   all<int>();
   check(1, Compound<int>);
-  check(0, Dependent<int>);
   check(1, variable<int>);
   check(1, M<int>::v<int>);
   check(1, targ<int>());

@@ -807,7 +807,9 @@ impl Substituter<'_, '_, '_> {
         if ex.is_braced_element(b) {
             let (lbrace, x) = (ex.get(b).loc(), ex.operand(b));
             let rbrace = ex.end_loc(b).unwrap_or(lbrace);
-            return Ok(InitList { items: self.init_items(&[x])?, lbrace, rbrace });
+            let items = self.init_items(&[x])?;
+            self.sema.replayed_braces.insert(lbrace);
+            return Ok(InitList { items, lbrace, rbrace });
         }
         self.init_list(b)
     }

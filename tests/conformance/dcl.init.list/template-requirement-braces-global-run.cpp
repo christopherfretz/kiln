@@ -2,8 +2,8 @@
 // template parameter, with a list that names a global variable or a constant.
 // kiln keeps that part as the definition formed it and the requirement is
 // true; clang forms it again and its warning about the braces makes the
-// requirement false. With a local variable both say false
-// (template-requirement-braces-run.cpp, WP-6441).
+// requirement false. See template-requirement-braces-mixed-run.cpp for
+// the corresponding local variables (WP-6441).
 //@ expect: run
 //@ std: c++20
 //@ args: -Wno-many-braces-around-scalar-init

@@ -849,6 +849,9 @@ pub struct Sema<'a, 'sm> {
     /// Braced-init-list call arguments awaiting their parameter types
     /// (placeholders of [`Sema::act_on_braced_arg`]).
     pub(crate) braced_args: Vec<(ExprId, InitList)>,
+    /// Opening braces replayed from already checked scalar elements.
+    /// Substitution rebuilds this set from the pattern, also after restore.
+    pub(crate) replayed_braces: kiln_source::fx::FxHashSet<Loc>,
     /// The parameters declared so far in each enclosing
     /// parameter-declaration-clause being parsed
     /// ([`Sema::act_on_start_prototype`]).
@@ -1983,6 +1986,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             host_calls: false,
             global_ops: new_delete::GlobalOps::default(),
             braced_args: Vec::new(),
+            replayed_braces: kiln_source::fx::FxHashSet::default(),
             prototype_params: Vec::new(),
             declarator_records: Vec::new(),
             lexical_owners: Vec::new(),
@@ -2317,7 +2321,12 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         if let Some(family) = d.id().and_then(diag_subject::subject_family) {
             d = self.default_subject(d, family);
         }
-        let is_failure = d.id().is_some_and(is_failure_diag);
+        // A checked scalar list keeps its inner braces so that the rebuilt
+        // initializer still binds to a copy. Its warning repeats, but this
+        // is not a new substitution failure (WP-6441).
+        let repeated_braces = d.id() == Some(DiagId::sema_many_braces_around_scalar)
+            && self.replayed_braces.contains(&d.loc());
+        let is_failure = !repeated_braces && d.id().is_some_and(is_failure_diag);
         if is_failure {
             self.failures.set(self.failures.get() + 1);
             for &o in self.omitted_inits.iter().rev() {
@@ -2388,11 +2397,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
                     return;
                 }
                 // Clang's SFINAE response is fixed by the diagnostic ID.
-                // A requirement its definition checked is not substituted
-                // again there, so only an error fails it here.
-                let checked =
-                    self.inst.sfinae.borrow().last().is_some_and(|s| s.checked_requirement);
-                let failure = hard_error || (is_sfinae_failure(id) && !checked);
+                let failure = hard_error || (!repeated_braces && is_sfinae_failure(id));
                 if failure && let Some(s) = self.inst.sfinae.borrow_mut().last_mut() {
                     s.errors += 1;
                     if s.first.is_none() {
