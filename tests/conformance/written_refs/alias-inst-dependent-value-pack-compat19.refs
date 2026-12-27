@@ -58,7 +58,7 @@
 28:40-28:41  type  'U' -> U@28:17 in=F@28:36
 31:43-31:44  type  'W' -> W@31:17 in=w@31:45
 31:57-31:58  expr  'w' -> w@31:45 in=deduced@31:35
-33:15-33:22  expr  'by_type' -> by_type@29:6 in=(anonymous)@33:86 adl-ns= routes=ord(::->by_type@29:6)
+33:15-33:22  expr  'by_type' -> by_type@29:6 in=(anonymous)@33:86 adl-ns= routes=ord(::->by_type@29:6) cand=ord(by_type@29:6,by_type@30:5)+adl()
 33:44-33:45  nns  'T' -> T@32:20 in=(anonymous)@33:86
 33:47-33:48  expr  'x' -> (dependent) q=33:44 in=(anonymous)@33:86 dep-lookup=type-member
 33:33-33:34  template  'V' -> V@17:27 in=(anonymous)@33:86 routes=ord(::->V@17:27)
@@ -86,7 +86,7 @@
 37:37-37:38  expr  'x' -> (dependent) q=37:34 in=(anonymous)@37:71 dep-lookup=type-member
 37:23-37:24  template  'V' -> V@17:27 in=(anonymous)@37:71 routes=ord(::->V@17:27)
 37:5-37:7  template  'Ct' -> Ct@21:43 in=(anonymous)@37:71 routes=ord(::->Ct@21:43)
-39:15-39:22  expr  'by_type' -> by_type@29:6 in=(anonymous)@39:81 adl-ns= routes=ord(::->by_type@29:6)
+39:15-39:22  expr  'by_type' -> by_type@29:6 in=(anonymous)@39:81 adl-ns= routes=ord(::->by_type@29:6) cand=ord(by_type@29:6,by_type@30:5)+adl()
 39:40-39:41  nns  'T' -> T@38:20 in=(anonymous)@39:81
 39:43-39:44  expr  'x' -> (dependent) q=39:40 in=(anonymous)@39:81 dep-lookup=type-member
 39:24-39:25  template  'F' -> F@28:36 in=(anonymous)@39:81 routes=ord(::->F@28:36)
@@ -109,7 +109,11 @@
 46:73-46:74  expr  'x' -> A::x@18:16 spec=N<A, A>::named<long, long>@46:105
 46:73-46:74  expr  'x' -> A::x@18:16 spec=N<A, A>@45:30
 46:59-46:60  template  'V' -> V@17:27 in=N::named@46:105 routes=ord(::->V@17:27)
-46:46-46:48  expr  'nx' -> nx<__is_same(V<decltype(T::x)>, void)>@43:23 found=nx@43:23 in=N::named@46:105 adl-ns= routes=ord(::->nx@43:23)
+46:46-46:48  expr  'nx' -> (dependent) in=N::named@46:105 held def=1+adl
+46:46-46:48  expr  'nx' def=nx@43:23
+46:46-46:48  expr  'nx' -> nx<__is_same(V<decltype(T::x)>, void)>@43:23 found=nx@43:23 spec=N<A, A>@45:30 adl-ns= routes=ord(::->nx@43:23)
+46:46-46:48  expr  'nx' -> nx<true>@43:23 found=nx@43:23 spec=N<A, A>::named<long, long>@46:105 adl-ns= routes=ord(::->nx@43:23)
+46:46-46:48  expr  'nx' -> nx<true>@43:23 found=nx@43:23 spec=N<A, A>@45:30 adl-ns= routes=ord(::->nx@43:23)
 46:89-46:90  type  'U' -> U@46:22 in=N::named@46:105
 46:34-46:36  template  'Ct' -> Ct@21:43 in=N::named@46:105 routes=ord(::->Ct@21:43)
 46:32-46:33  template  'L' -> L@22:28 in=N::named@46:105 routes=ord(::->L@22:28)
@@ -118,8 +122,16 @@
 47:85-47:86  expr  'x' -> A::x@18:16 spec=N<A, A>::inner<long, long>@47:121
 47:85-47:86  expr  'x' -> A::x@18:16 spec=N<A, A>@45:30
 47:71-47:72  template  'V' -> V@17:27 in=N::inner@47:121 routes=ord(::->V@17:27)
-47:58-47:60  expr  'nx' -> nx<__is_same(V<decltype(T::x)>, void)>@43:23 found=nx@43:23 in=N::inner@47:121 adl-ns= routes=ord(::->nx@43:23)
-47:46-47:48  expr  'nx' -> nx<noexcept(nx<__is_same(V<decltype(T::x)>, void)>())>@43:23 found=nx@43:23 in=N::inner@47:121 adl-ns= routes=ord(::->nx@43:23)
+47:58-47:60  expr  'nx' -> (dependent) in=N::inner@47:121 held def=1+adl
+47:58-47:60  expr  'nx' def=nx@43:23
+47:58-47:60  expr  'nx' -> nx<__is_same(V<decltype(T::x)>, void)>@43:23 found=nx@43:23 spec=N<A, A>@45:30 adl-ns= routes=ord(::->nx@43:23)
+47:58-47:60  expr  'nx' -> nx<true>@43:23 found=nx@43:23 spec=N<A, A>::inner<long, long>@47:121 adl-ns= routes=ord(::->nx@43:23)
+47:58-47:60  expr  'nx' -> nx<true>@43:23 found=nx@43:23 spec=N<A, A>@45:30 adl-ns= routes=ord(::->nx@43:23)
+47:46-47:48  expr  'nx' -> (dependent) in=N::inner@47:121 held def=1+adl
+47:46-47:48  expr  'nx' def=nx@43:23
+47:46-47:48  expr  'nx' -> nx<noexcept(nx<__is_same(V<decltype(T::x)>, void)>())>@43:23 found=nx@43:23 spec=N<A, A>@45:30 adl-ns= routes=ord(::->nx@43:23)
+47:46-47:48  expr  'nx' -> nx<true>@43:23 found=nx@43:23 spec=N<A, A>::inner<long, long>@47:121 adl-ns= routes=ord(::->nx@43:23)
+47:46-47:48  expr  'nx' -> nx<true>@43:23 found=nx@43:23 spec=N<A, A>@45:30 adl-ns= routes=ord(::->nx@43:23)
 47:105-47:106  type  'U' -> U@47:22 in=N::inner@47:121
 47:34-47:36  template  'Ct' -> Ct@21:43 in=N::inner@47:121 routes=ord(::->Ct@21:43)
 47:32-47:33  template  'L' -> L@22:28 in=N::inner@47:121 routes=ord(::->L@22:28)
@@ -128,9 +140,15 @@
 48:89-48:90  expr  'x' -> A::x@18:16 spec=N<A, A>::qualifier<long, long>@48:133
 48:89-48:90  expr  'x' -> A::x@18:16 spec=N<A, A>@45:30
 48:75-48:76  template  'V' -> V@17:27 in=N::qualifier@48:133 routes=ord(::->V@17:27)
-48:62-48:64  expr  'nx' -> nx<__is_same(V<decltype(T::x)>, void)>@43:23 found=nx@43:23 in=N::qualifier@48:133 adl-ns= routes=ord(::->nx@43:23)
+48:62-48:64  expr  'nx' -> (dependent) in=N::qualifier@48:133 held def=1+adl
+48:62-48:64  expr  'nx' def=nx@43:23
+48:62-48:64  expr  'nx' -> nx<__is_same(V<decltype(T::x)>, void)>@43:23 found=nx@43:23 spec=N<A, A>@45:30 adl-ns= routes=ord(::->nx@43:23)
+48:62-48:64  expr  'nx' -> nx<true>@43:23 found=nx@43:23 spec=N<A, A>::qualifier<long, long>@48:133 adl-ns= routes=ord(::->nx@43:23)
+48:62-48:64  expr  'nx' -> nx<true>@43:23 found=nx@43:23 spec=N<A, A>@45:30 adl-ns= routes=ord(::->nx@43:23)
 48:46-48:47  nns  'W' -> W@44:27 in=N::qualifier@48:133 routes=ord(::->W@44:27)
-48:111-48:112  expr  's' -> W<char[2]>::s@44:43 q=48:46 in=N::qualifier@48:133
+48:111-48:112  expr  's' -> (dependent) q=48:46 in=N::qualifier@48:133 dep-lookup=type-member held
+48:111-48:112  expr  's' -> W<char[2]>::s@44:43 spec=N<A, A>::qualifier<long, long>@48:133
+48:111-48:112  expr  's' -> W<char[2]>::s@44:43 spec=N<A, A>@45:30
 48:117-48:118  type  'U' -> U@48:22 in=N::qualifier@48:133
 48:34-48:36  template  'Ct' -> Ct@21:43 in=N::qualifier@48:133 routes=ord(::->Ct@21:43)
 48:32-48:33  template  'L' -> L@22:28 in=N::qualifier@48:133 routes=ord(::->L@22:28)
@@ -139,7 +157,11 @@
 49:85-49:86  expr  'x' -> A::x@18:16 spec=N<A, A>::type<long, long>@49:129
 49:85-49:86  expr  'x' -> A::x@18:16 spec=N<A, A>@45:30
 49:71-49:72  template  'V' -> V@17:27 in=N::type@49:129 routes=ord(::->V@17:27)
-49:58-49:60  expr  'nx' -> nx<__is_same(V<decltype(T::x)>, void)>@43:23 found=nx@43:23 in=N::type@49:129 adl-ns= routes=ord(::->nx@43:23)
+49:58-49:60  expr  'nx' -> (dependent) in=N::type@49:129 held def=1+adl
+49:58-49:60  expr  'nx' def=nx@43:23
+49:58-49:60  expr  'nx' -> nx<__is_same(V<decltype(T::x)>, void)>@43:23 found=nx@43:23 spec=N<A, A>@45:30 adl-ns= routes=ord(::->nx@43:23)
+49:58-49:60  expr  'nx' -> nx<true>@43:23 found=nx@43:23 spec=N<A, A>::type<long, long>@49:129 adl-ns= routes=ord(::->nx@43:23)
+49:58-49:60  expr  'nx' -> nx<true>@43:23 found=nx@43:23 spec=N<A, A>@45:30 adl-ns= routes=ord(::->nx@43:23)
 49:112-49:113  type  'U' -> U@49:22 in=N::type@49:129
 49:34-49:36  template  'Ct' -> Ct@21:43 in=N::type@49:129 routes=ord(::->Ct@21:43)
 49:32-49:33  template  'L' -> L@22:28 in=N::type@49:129 routes=ord(::->L@22:28)

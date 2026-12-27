@@ -76,6 +76,8 @@ FORM(New, noexcept(new char[SIZE]) || true)
 FORM(Throw, noexcept(throw SIZE) == false)
 FORM(Trait, TRAIT)
 FORM(VarTemplate, same<V<decltype(T::x)>, void>)
+template <bool B> constexpr bool flag = B;
+FORM(VarValue, flag<SIZE == 8>)
 FORM(NegatedTrait, !__is_same(V<decltype(T::x)>, int))
 FORM(SizeofTrait, sizeof(TRAIT ? 1 : 2) == 4)
 FORM(SizeofType, sizeof(Hold<char[TRAIT + 1]> *) == 8)

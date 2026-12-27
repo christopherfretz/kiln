@@ -1,10 +1,11 @@
-// [temp.alias]/2, [temp.variadic]/8, at clang compat 19: an alias argument that
-// names a function template specialization over a pack, `noexcept(nx<TRAIT>())`,
-// beside a dependent type argument. The trait is evaluated in the pattern, so
-// the alias is formed with the value there (WP-6382). kiln crashed at the call
-// before.
+// [temp.alias]/2, [temp.variadic]/8: an alias argument that names a function
+// template specialization over a pack, `noexcept(nx<TRAIT>())`, beside a
+// dependent type argument. At clang compat 19 the trait is evaluated in the
+// pattern, so the alias is formed with the value there (WP-6382); at 22 the
+// trait has no value there and each element resolves the call (WP-5832). kiln
+// crashed at the call before (WP-6028). At 22 the symbol of `f` holds the
+// expression, where clang 22 has the value (WP-6037).
 //@ expect: run
-//@ requires: clang<22
 //@ std: c++20
 //@ stdout: 16
 extern "C" int printf(const char *, ...);

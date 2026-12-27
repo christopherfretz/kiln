@@ -1,12 +1,11 @@
-// [temp.alias]/2, [temp.variadic]/8, at clang compat 19: an alias argument in a
-// pattern over the pack `T` that names a member of a class template
-// specialization with an array bound over the pack in its arguments. The type
-// trait in the bound is evaluated in the pattern and is `true`, so the
-// specialization is `Size<char[2]>` there, as with clang 19 (WP-6382).
-//   kiln before WP-5845 at 19   crash
-//   kiln, clang 19              11 11 11 11
+// [temp.alias]/2, [temp.variadic]/8: an alias argument in a pattern over the
+// pack `T` that names a member of a class template specialization with an array
+// bound over the pack in its arguments. At clang compat 19 the type trait in
+// the bound is evaluated in the pattern and is `true` (WP-6382); at 22 it has
+// no value there and each element chooses the specialization (WP-5832).
+//   kiln before at 19 (before WP-5845) and 22    crash, 22 22 22 22 (WP-6347)
+//   kiln, clang 19 and 22                        11 11 11 11
 //@ expect: run
-//@ requires: clang<22
 //@ std: c++20
 //@ stdout: 11 11 11 11
 extern "C" int printf(const char *, ...);

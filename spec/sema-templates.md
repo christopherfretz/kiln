@@ -4768,7 +4768,12 @@ and the §6.2 tests.
   over the pack `T`) is evaluated in the pattern below level 22 (§9.1), so
   no value is the placeholder `false`. Two arguments that differ only in
   what a symbol does not show, the text of a string literal, name two
-  functions when their values differ. An error in the body of a class
+  functions when their values differ and both values reach the key. A
+  limitation is a class template specialization over such an argument.
+  Kiln can still treat `Bool<ARG>::value`, `same<Bool<ARG>, Bool<true>>`
+  and `__is_same(Bool<ARG>, Bool<true>)` as value-dependent. The two
+  overloads can then share a symbol (WP-6604, docs/status/deviations.md).
+  An error in the body of a class
   the value names is not a failure of that frame and is reported at the
   definition, as by clang.
   Nor does a use enter the cache at 19 whose argument is dependent only as
@@ -9149,22 +9154,35 @@ template args. Every *full-expression*, declarator, base-specifier and
 template argument outside an expansion context is checked. A violation is
 "expression contains unexpanded parameter pack 'T'" (or "declaration
 type …", or "base type …"). The check walks the node, pruning on the
-flag, to name the first pack. Below clang compat 22 a reference to a
-specialization, or a member access, has the bit when only its written template
-arguments or its qualifier hold the pack
-(`f<Ct<sizeof(void_t<decltype(T::x)> *) != 0, A, B>>` names `f<A>`; clang
-`computeDependence(DeclRefExpr *)`; `Sema::mark_written_pack`), the walks look
-there too, and a substitution that leaves the pack unexpanded keeps those
-arguments on the rebuilt reference (`Substituter::written_args_with_pack`). A
-call that resolves to a specialization whose own type still names the pack
-(`template <bool B> enable_if_t<B, long> f(int)` called as
-`f<__is_same(void_t<decltype(T::x)>, void)>(0)`) stays as written and each
-element resolves it, because substitution does not form the type of a resolved
-specialization again (`Sema::act_on_call`). At 22 the reference does not have
-the bit (WP-6028, WP-6382; tests
-`temp.alias/inst-dependent-value-pack-named-spec-run.cpp`,
-`inst-dependent-value-pack-places-run.cpp`,
-`inst-dependent-value-pack-places-call-run.cpp`).
+flag, to name the first pack. Below clang compat 22 a reference to a specialization or a member access
+carries the bit when the pack occurs only in the written template arguments
+or qualifier (`Sema::mark_written_pack`). Both the diagnostic and the
+length check for an empty expansion walk those arguments and the qualifier.
+A substitution that leaves the pack unexpanded keeps the arguments on the
+rebuilt reference (`Substituter::written_args_with_pack`).
+
+For function template lookup with an explicit argument holding a pack,
+each element resolves the template-id, including where it names a function
+without calling it. For example, if `TR` is the trait
+`__is_same(void_t<decltype(T::x)>, void)`, the element of `sel<TR>()`
+selects the explicit specialization `sel<true>` when the trait holds.
+Resolving the pattern with the expression as a key could select the primary
+template instead. A variable template can have a known specialization
+already. When conversion gives a value, it names the same object as the
+literal value and keeps the written arguments for substitution. A dependent
+lookup stays unresolved (`Sema::defer_pack_lookup`). These rules are for
+level 19 (WP-6028, WP-6382, tests
+`temp.alias/inst-dependent-value-pack-selection-run.cpp`,
+`inst-dependent-value-pack-objects-run.cpp`,
+`inst-dependent-value-pack-reference.cpp` and
+`inst-dependent-value-pack-length.cpp`).
+
+In a lambda, a template argument, array bound or condition of
+`__builtin_choose_expr` can be inside a fold. At 19 its constant-expression
+check leaves the pack to the enclosing construct. For a lambda inside an
+expansion, a probe that reaches the pack in a local class default argument
+or default member initializer stops there. The check for a missing part
+applies to the completed elements (`inst-dependent-value-pack-lambda-defaults-run.cpp`).
 
 A pack handed on through an alias with a pack parameter (`template <class... X>
 using La = L<X...>;`, `La<Arg...>`) has one element per element of the pack at
@@ -10464,9 +10482,11 @@ definition; g++ as kiln.
 
 A trait with a dependent operand has no value before the instantiation. At
 clang compat 22 neither has one whose operand only holds an unexpanded pack
-(`__is_same(void_t<decltype(T::x)>, void)`), which reads `false` until the
-expansion; below 22 it is evaluated in the pattern, as by clang 19 and 22,
-because an alias argument is its value there (§4.10; WP-6382).
+(`__is_same(void_t<decltype(T::x)>, void)`): it is value-dependent there and
+each element evaluates it. Below 22 it is evaluated in the pattern (§4.10,
+WP-6382). Clang 19 and 22 can give a different result in an alias argument
+of a pack expansion, for example when comparing an array type whose bound
+names the pack (docs/status/deviations.md).
 
 The clang `ALIAS` keywords `__is_same_as` and `__is_literal_type` build
 a `TypeTraitExpr` of the aliased trait (`__is_same`, `__is_literal`),

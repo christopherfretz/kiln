@@ -1,11 +1,11 @@
 // The places of inst-dependent-value-pack-places-run.cpp with a call as the
-// alias argument, at clang compat 19. The return type of `call` names its own
-// template parameter, so the type of `call<TRAIT>` still names the pack: the
-// call stays as written and each element resolves it (WP-6382).
+// alias argument. The return type of `call` names its own template parameter,
+// so at clang compat 19 the type of `call<TRAIT>` still names the pack: the
+// call stays as written and each element resolves it (WP-6382). At 22 the trait
+// has no value in the pattern, with the same result (WP-5832).
 //   kiln before   rejected ("pack expansion does not contain any unexpanded
-//                 parameter packs"), as kiln still does at clang compat 22
+//                 parameter packs")
 //@ expect: run
-//@ requires: clang<22
 //@ std: c++20
 //@ stdout: 8 8 8 9 9 18 64 21 17 9
 //@ stdout: 24 28 8 16 1 0
