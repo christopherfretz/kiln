@@ -121,10 +121,13 @@ struct Verdict {
 /// Compiles the programs and reads what is defined where; an error for one
 /// g++ rejects. `nm` and `readelf` run once for all of them.
 fn evidence(gnu: &Real, cells: &[Cell]) -> Vec<Result<Evidence, String>> {
+    // The tests run side by side, and two generators can give one name.
+    static BATCHES: AtomicUsize = AtomicUsize::new(0);
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("unit_symbols_pairing");
     std::fs::create_dir_all(&dir).expect("create the directory");
+    let batch = BATCHES.fetch_add(1, Ordering::Relaxed);
     let files = |c: &Cell| {
-        let stem = format!("{}-{}-{}", c.name, gnu.compiler.version, std::process::id());
+        let stem = format!("{}-{}-{batch}", c.name, std::process::id());
         ["cpp", "s", "o"].map(|x| dir.join(format!("{stem}.{x}")))
     };
     let mut out: Vec<_> = cells.iter().map(|c| compile(gnu, &c.src, &files(c))).collect();
