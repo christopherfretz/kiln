@@ -13,6 +13,7 @@ use kiln_ast::decl::{DeclKind, FnStorage, VarStorage};
 use kiln_ast::expr::ExprKind;
 use kiln_ast::ids::{ArgListId, ConstValueId, DeclId, ExprId, NnsId, QualType, TemplateNameId};
 use kiln_ast::names::DeclNameView;
+use kiln_ast::templates::SpecKind;
 use kiln_ast::types::{
     ArgView, AutoKeyword, BuiltinType, ExprOperand, FuncProto, Nns, TemplateName, TypeFlags,
     TypeView,
@@ -174,6 +175,13 @@ enum Shape {
     /// A closure type in the initializer of a variable template: clang writes
     /// `M` behind the variable, g++ does not.
     VariableClosure,
+    /// A closure type in the initializer a static data member has in its
+    /// class: before 16 g++ does not write the member.
+    InClassClosure,
+    /// A closure type in the initializer a static data member has outside
+    /// its class: g++ does not write the member, unless its definition is
+    /// instantiated.
+    OutsideClosure,
     /// A member of an alias template specialization (`typename X<T>::type`):
     /// g++ names the alias, from 16 on not every one.
     AliasScope,
@@ -238,6 +246,7 @@ impl Shapes {
         Shape::LocalTag,
         Shape::UnnamedStatic,
         Shape::VariableClosure,
+        Shape::OutsideClosure,
         Shape::AliasNamed,
         Shape::Unnumbered,
     ]);
@@ -247,7 +256,8 @@ impl Shapes {
         Shapes::of(&[Shape::Constraint, Shape::TemplateTag, Shape::AutoParameter]);
 
     /// What differs in g++ 13 and 14.
-    const BEFORE_16: Shapes = Shapes::of(&[Shape::AliasScope, Shape::LongDoubleValue]);
+    const BEFORE_16: Shapes =
+        Shapes::of(&[Shape::AliasScope, Shape::LongDoubleValue, Shape::InClassClosure]);
 
     const fn of(all: &[Shape]) -> Shapes {
         let mut bits = 0;
@@ -282,7 +292,10 @@ impl Shapes {
             13 => Self::TESTED.0,
             14 => Self::TESTED.0 | 1 << Shape::TemplateTag as u8,
             16 => {
-                Self::TESTED.0 | 1 << Shape::TemplateTag as u8 | 1 << Shape::LongDoubleValue as u8
+                Self::TESTED.0
+                    | 1 << Shape::TemplateTag as u8
+                    | 1 << Shape::LongDoubleValue as u8
+                    | 1 << Shape::InClassClosure as u8
             }
             _ => 0,
         };
@@ -724,6 +737,30 @@ impl<'a> Form<'a> {
         }
     }
 
+    /// The initializer of variable `v`, which a closure type is in.
+    fn member_initializer(&mut self, v: DeclId) {
+        let ast = self.ast;
+        if mangle::effective_ctx(ast, v).is_none_or(|c| ast.decls.record(c).is_none()) {
+            return;
+        }
+        let mut written = v;
+        for _ in 0..256 {
+            match ast.instantiated_from(written) {
+                Some(from) if from != written => written = from,
+                _ => break,
+            }
+        }
+        if ast.decls.var(ast.first(written)).is_some_and(|x| x.init.is_some()) {
+            self.add(Shape::InClassClosure);
+        } else if written == v
+            || ast
+                .member_spec_info(ast.first(v))
+                .is_some_and(|(_, m)| m.kind == SpecKind::ExplicitSpecialization)
+        {
+            self.add(Shape::OutsideClosure);
+        }
+    }
+
     /// Closure type `d`.
     fn closure(&mut self, d: DeclId, depth: u32) {
         let ast = self.ast;
@@ -751,6 +788,7 @@ impl<'a> Form<'a> {
             if matches!(kind, DeclKind::Var | DeclKind::VarTemplateSpecialization) {
                 self.own_name(c, kind);
                 self.unnamed_member(c, true);
+                self.member_initializer(c);
                 if ast.spec_info(c).is_some() {
                     self.add(Shape::VariableClosure);
                 }

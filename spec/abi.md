@@ -2913,6 +2913,10 @@ function of the unit.
 - a closure type in the default member initializer of a class template
   (g++ writes the member's name before it) and in the initializer of a
   variable template (clang writes an `M` behind the variable);
+- a closure type in the initializer of a static data member, where only
+  clang writes the member (`_ZNK1C1sMUliE_clEi`): before g++ 16 one in the
+  class, in every version one outside it, unless the definition is
+  instantiated from a class template;
 - a specialization of an internal template (`_Z1vIcE` in g++, `_ZL1vIcE`
   in clang);
 - a constrained template, for g++ 13, which leaves the constraint out;

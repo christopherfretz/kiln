@@ -445,6 +445,7 @@ const PROGRAMS: &[(&str, &str)] = &[
     ("constant_templates", include_str!("unit_symbols/constant_templates.cpp")),
     ("local_tags", include_str!("unit_symbols/local_tags.cpp")),
     ("locals", include_str!("unit_symbols/locals.cpp")),
+    ("member_closures", include_str!("unit_symbols/member_closures.cpp")),
     ("members", include_str!("unit_symbols/members.cpp")),
     ("more_internal", include_str!("unit_symbols/more_internal.cpp")),
     ("more_tags", include_str!("unit_symbols/more_tags.cpp")),
@@ -807,6 +808,26 @@ int use() { return v<int>; }
             (14, "_Z4callIN1vIiEUliE_EEiT_"),
             (16, "_Z4callIN1vIiEUliE_EEiT_"),
         ],
+    },
+    Divergence {
+        name: "closure in a member's initializer in the class",
+        src: "
+struct C { static inline auto s = [](int) { return 9; }; };
+int use() { return C::s(1); }
+",
+        clang: "_ZNK1C1sMUliE_clEi",
+        gnu: &[(13, "_ZNK1CUliE_clEi"), (14, "_ZNK1CUliE_clEi")],
+    },
+    Divergence {
+        name: "closure in an inline member's initializer outside the class",
+        src: "
+int f(int);
+struct C { static int s; };
+inline int C::s = [](int i) { return f(i); }(1);
+int use() { return C::s; }
+",
+        clang: "_ZNK1C1sMUliE_clEi",
+        gnu: &[(13, "_ZNK1CUliE_clEi"), (14, "_ZNK1CUliE_clEi"), (16, "_ZNK1CUliE_clEi")],
     },
     Divergence {
         name: "closure in a member's initializer",
