@@ -32,8 +32,8 @@ impl Phases {
         let mut s = format!("xtask ci: kiln phases{shard}: {total:.1}s\n");
         for (name, took) in &self.0 {
             let secs = took.as_secs_f64();
-            let share = if total > 0.0 { 100.0 * secs / total } else { 0.0 };
-            let _ = writeln!(s, "  {secs:>7.1}s  {share:>5.1}%  {name}");
+            let percent = if total > 0.0 { 100.0 * secs / total } else { 0.0 };
+            let _ = writeln!(s, "  {secs:>7.1}s  {percent:>5.1}%  {name}");
         }
         s
     }
