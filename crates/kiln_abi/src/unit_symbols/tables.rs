@@ -11,8 +11,8 @@ use kiln_ast::stmt::StmtKind;
 use kiln_ast::types::{ExcSpec, TypeFlags, TypeView};
 use kiln_source::fx::{FxHashMap, FxHashSet};
 
-use super::{Family, Reason, Role, Subject, SymbolName, Unit, gnu};
-use crate::mangle::{self, Structor};
+use super::{Compiler, Family, Reason, Role, Subject, SymbolName, Unit, gnu};
+use crate::mangle::{self, AnonIds, Structor};
 
 /// An adjustment of a thunk: the non-virtual offset, and the offset of the
 /// virtual one in the vtable (0: none).
@@ -176,6 +176,11 @@ impl Unit<'_> {
     pub(super) fn named_type(&mut self, q: QualType) {
         for (role, prefix) in [(Role::Typeinfo, "_ZTI"), (Role::TypeinfoName, "_ZTS")] {
             self.row(Subject::Type(q), role, Ok(()), |u| {
+                // clang drops the qualifiers of an array's elements here,
+                // kiln keeps them.
+                if !u.ast.types.effective_quals(q).is_empty() {
+                    return Err(Reason::KnownDivergence);
+                }
                 if u.is_gnu() {
                     gnu::agrees_type(u.ast, u.compiler.version, &u.apart_closures, q)?;
                 }
@@ -230,7 +235,24 @@ impl Unit<'_> {
                 let offset = i64::try_from(offset).map_err(|_| Reason::NotComputed)?;
                 u.agrees_class(d)?;
                 u.agrees_class(base)?;
-                u.spelled(|ast, anon| mangle::mangle_ctor_vtable(ast, anon, d, offset, base))
+                let own = u.spelled(|ast, anon| mangle::mangle_class_special(ast, anon, "_ZTC", d));
+                let own = own?.as_bytes().len() + format!("{offset}_").len();
+                let spell = |ast: &Ast, anon: &mut AnonIds| {
+                    mangle::mangle_ctor_vtable(ast, anon, d, offset, base)
+                };
+                let name = u.spelled(spell)?;
+                // clang 19 writes the base's name out where it repeats a part
+                // of the class's own; the others and kiln abbreviate it.
+                let abbreviated = |base: &[u8]| {
+                    matches!(base, [b'S', seq @ .., b'_']
+                        if seq.iter().all(|c| c.is_ascii_digit() || c.is_ascii_uppercase()))
+                };
+                if u.compiler == Compiler::clang(19)
+                    && name.as_bytes().get(own..).is_none_or(abbreviated)
+                {
+                    return Err(Reason::KnownDivergence);
+                }
+                Ok(name)
             });
         }
         if seen.is_empty() {

@@ -1119,6 +1119,68 @@ struct D : N, virtual V { int d; };
     }
 }
 
+/// The array a pointer among the named types points to: the compilers drop
+/// the qualifiers of its elements, kiln keeps them.
+#[test]
+fn the_descriptor_of_an_array_of_qualified_elements() {
+    let src = "
+namespace std { class type_info { public: virtual ~type_info(); const char* n; }; }
+const std::type_info* p = &typeid(const int (*)[3]);
+";
+    let descriptor = |r: &Role| *r == Role::Typeinfo;
+    let (real, _) = compilers();
+    for r in &real {
+        let symbols = nm(r, "array of const", src);
+        assert!(symbols.contains("_ZTIA3_i") && !symbols.contains("_ZTIA3_Ki"), "{}", r.command);
+        let got: Vec<_> =
+            rows_of(src, r.compiler, descriptor).into_iter().map(|(_, n)| n).collect();
+        assert!(got.contains(&Err(Reason::KnownDivergence)), "{}: {got:?}", r.command);
+        assert!(!got.contains(&Ok("_ZTIA3_Ki".to_owned())), "{}: {got:?}", r.command);
+    }
+}
+
+/// A construction virtual table whose base the class's own name mentions:
+/// clang 19 writes the base's name out, the others and kiln abbreviate it.
+#[test]
+fn a_construction_table_of_a_base_that_is_an_argument() {
+    let src = "
+struct V { virtual ~V(); int v; }; V::~V() {}
+struct Y : virtual V { int y; };
+namespace n { template <class T> struct P : virtual V { T t; }; }
+template <class T> struct D : T { int d; }; D<Y> d1; D<n::P<int>> d2;
+template <class T> struct E : n::P<T> {}; E<n::P<int>> e;
+struct S0_ : virtual V {}; struct x_S0_ : S0_ {}; x_S0_ x;
+";
+    let table = |r: &Role| matches!(r, Role::ConstructionVtable { base_path: Some(_) });
+    let sorted = |c| {
+        let mut names: Vec<_> = rows_of(src, c, table).into_iter().map(|(_, n)| n).collect();
+        names.sort_by_key(|n| n.clone().ok());
+        names
+    };
+    let ok = |n: &str| Ok(n.to_owned());
+    let same = [ok("_ZTC1EIN1n1PIiEEE0_NS1_IS2_EE"), ok("_ZTC5x_S0_0_3S0_")];
+    let short = [ok("_ZTC1DI1YE0_S0_"), ok("_ZTC1DIN1n1PIiEEE0_S2_")];
+    let apart = vec![Err(Reason::KnownDivergence); 2];
+    assert_eq!(sorted(Compiler::clang(19)), [apart, same.to_vec()].concat());
+    let (real, _) = compilers();
+    for c in [Compiler::clang(22), Compiler::gnu(13), Compiler::gnu(14), Compiler::gnu(16)] {
+        assert_eq!(sorted(c), [short.to_vec(), same.to_vec()].concat(), "{c:?}");
+    }
+    for r in &real {
+        let symbols = nm(r, "construction tables", src);
+        let written = r.compiler == Compiler::clang(19);
+        for n in ["_ZTC1DI1YE0_1Y", "_ZTC1DIN1n1PIiEEE0_NS1_IiEE"] {
+            assert_eq!(symbols.contains(n), written, "{}: {n}", r.command);
+        }
+        for n in short.iter().flatten() {
+            assert_eq!(symbols.contains(n), !written, "{}: {n}", r.command);
+        }
+        for n in same.iter().flatten() {
+            assert!(symbols.contains(n), "{}: {n}", r.command);
+        }
+    }
+}
+
 /// The temporaries of default member initializers: clang 19 extends none,
 /// clang 22 numbers those of the variable's own class before the others,
 /// kiln and g++ number them in the order of the members.

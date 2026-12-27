@@ -2727,7 +2727,9 @@ of the tables; the AST does not record that option.
   specification, without reference and top-level cv-qualifiers, and what
   pointers and pointers to members among them point to. The descriptor of
   a pointer to a `noexcept` function points to that of the function type
-  without `noexcept` (`_ZTIFvvE`), which has no row.
+  without `noexcept` (`_ZTIFvvE`), which has no row. Neither have those of
+  the fundamental types a unit does not name and yet writes because it
+  defines the runtime's `__cxxabiv1::__fundamental_type_info`.
 - *Vtable*: each dynamic class. *VTT*: each class with virtual bases.
 - *Construction vtable*: one row for each table the VTT points into beside
   the class's own, in the order of the VTT. `base_path` lists the bases
@@ -2888,7 +2890,12 @@ noted) are `KnownDivergence`:
 - the temporaries of a variable whose initializer takes a default member
   initializer: clang 19 extends none of those in it, clang 22 can number
   them before the others, kiln in the order of the members. At level 22 the
-  name is given to the only temporary of a variable.
+  name is given to the only temporary of a variable;
+- the descriptor of an array of qualified elements that a pointer points
+  to: for `const int (*)[3]` clang writes `_ZTIA3_i`, kiln `_ZTIA3_Ki`;
+- a construction virtual table whose base is a part of the class's own
+  name: for the base `Y` of `D<Y>` clang 19 writes `_ZTC1DI1YE0_1Y`, clang
+  22 and kiln `_ZTC1DI1YE0_S0_`.
 
 The accessor looks for these forms in the unit, or the mangler notes them
 as it writes a name (`mangle::Doubts`), and only when the accessor asks:
