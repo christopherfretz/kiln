@@ -2,10 +2,9 @@
 //! `-fkiln-static-init-facts` (`FrontEndOptions::static_init_facts`) sema
 //! records, at the end of the translation unit, how each variable of
 //! static or thread storage duration is initialized and destroyed, and
-//! code generation reads the record. Each test checks the recorded facts
-//! through the front-end entry, and that the IR is byte for byte the same
-//! with the option on and off (the facts are code generation's own
-//! decisions).
+//! code generation reads the record. The tests check facts and reliance
+//! flags through the front-end entry, compare IR with the option on and
+//! off and check how code generation uses the recorded values.
 #![forbid(unsafe_code)]
 
 mod scratch;
@@ -164,6 +163,48 @@ fn temporaries_of_extended_lifetime() {
         }
         same_ir(src, &[level, "-g"]);
     }
+}
+
+/// The evaluator reads the temporary recorded for a variable template
+/// specialization when it folds the return value (spec/ast.md §25.2).
+#[test]
+fn a_variable_template_reads_its_extended_temporary() {
+    let src = "template <class T> const T &vt = T{17}; int h() { return vt<int>; }\n";
+    for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+        let s = Scratch::new("template-temporary");
+        let (_, on) = ir_off_on(&s, src, &[level]);
+        assert!(on.contains("ret i32 17"), "{level}: {on}");
+    }
+}
+
+/// At level 19 the out-of-range enum conversion leaves a reliance flag.
+/// Readers inherit it through references, including a second reference
+/// and a read of a subobject (spec/ast.md §25.3).
+#[test]
+fn readers_inherit_the_recorded_rejection() {
+    let s = Scratch::new("fact-rejection");
+    let src = "enum E { A, B };\n\
+               const int &r = (int)(E)5; const int &r2 = r; int y = r2;\n\
+               struct S { int a; }; const S &sr = S{(int)(E)5}; int u = sr.a;\n\
+               const double &dr = (int)(E)5; double d2 = dr;\n";
+    let args = [
+        "-fsyntax-only".into(),
+        "-std=c++26".into(),
+        "-fclang-compat=19".into(),
+        "-w".into(),
+        s.write("main.cpp", src),
+    ];
+    let mut o = FrontEndOptions::default();
+    o.static_init_facts = true;
+    let r = run_front_end("kiln++", &args, o, |fe| {
+        ["u", "r2", "y", "d2"].map(|name| {
+            let d = fe.ast.decls.ids().find(|&d| ident(fe.ast, d) == name).expect("declared");
+            fe.ast.static_init_record(d).expect("recorded").rejected
+        })
+    })
+    .unwrap();
+    assert_eq!(r.errors, 0);
+    assert_eq!(r.value.expect("parsed"), [1; 4], "rejected for u, r2, y, d2");
 }
 
 /// The case reduced from real code: a static data member of a class

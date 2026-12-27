@@ -602,6 +602,7 @@ keys  key=deduce:member(int) -> decltype(dv<type-parameter-0-0 &>().N::B::f()) *
 keys  key=deduce:member(int) -> decltype(dv<type-parameter-0-0 &>().N::B::f()) * template<type-parameter-0-0><Ambiguous>#signature/e1 place=spec:expr@62:12 in=none<Ambiguous>@59:35
 keys  key=deduce:member(int) -> decltype(dv<type-parameter-0-0 &>().N::B::f()) * template<type-parameter-0-0><Ambiguous>#signature/e1 discarded-only=candidate:member(int) -> decltype(dv<type-parameter-0-0 &>().N::B::f()) * template<type-parameter-0-0>@46:25 for=spec:expr@62:12 in=none<Ambiguous>@59:35@62:12
 keys  key=deduce:member(int) -> decltype(dv<type-parameter-0-0 &>().N::B::f()) * template<type-parameter-0-0><Ambiguous>#signature/e1 unaccounted-misses=1
+keys  key=deduce:member(int) -> decltype(dv<type-parameter-0-0 &>().N::B::f()) * template<type-parameter-0-0><Ambiguous>#signature/e1 miss-at=46:25 reason=miss-in-key
 keys  key=deduce:member(int) -> decltype(dv<type-parameter-0-0 &>().N::B::f()) * template<type-parameter-0-0><One>#signature/e1 rows=1 unaccounted=2 failed cert=0
 keys  key=deduce:member(int) -> decltype(dv<type-parameter-0-0 &>().N::B::f()) * template<type-parameter-0-0><One>#signature/e1 skipped=1 unrecorded=0 text-only=0 through=0
 keys  key=deduce:member(int) -> decltype(dv<type-parameter-0-0 &>().N::B::f()) * template<type-parameter-0-0><One>#signature/e1 skipped-reason=unknown:1
@@ -610,6 +611,7 @@ keys  key=deduce:member(int) -> decltype(dv<type-parameter-0-0 &>().N::B::f()) *
 keys  key=deduce:member(int) -> decltype(dv<type-parameter-0-0 &>().N::B::f()) * template<type-parameter-0-0><One>#signature/e1 place=spec:expr@62:12 in=none<One>@59:35
 keys  key=deduce:member(int) -> decltype(dv<type-parameter-0-0 &>().N::B::f()) * template<type-parameter-0-0><One>#signature/e1 discarded-only=candidate:member(int) -> decltype(dv<type-parameter-0-0 &>().N::B::f()) * template<type-parameter-0-0>@46:25 for=spec:expr@62:12 in=none<One>@59:35@62:12
 keys  key=deduce:member(int) -> decltype(dv<type-parameter-0-0 &>().N::B::f()) * template<type-parameter-0-0><One>#signature/e1 unaccounted-misses=1
+keys  key=deduce:member(int) -> decltype(dv<type-parameter-0-0 &>().N::B::f()) * template<type-parameter-0-0><One>#signature/e1 miss-at=46:25 reason=miss-in-key
 keys  key=deduce:member(int) -> decltype(dv<type-parameter-0-0 &>().N::B::f()) * template<type-parameter-0-0><Own>#signature/e1 rows=1 unaccounted=2 failed cert=0
 keys  key=deduce:member(int) -> decltype(dv<type-parameter-0-0 &>().N::B::f()) * template<type-parameter-0-0><Own>#signature/e1 skipped=1 unrecorded=0 text-only=0 through=0
 keys  key=deduce:member(int) -> decltype(dv<type-parameter-0-0 &>().N::B::f()) * template<type-parameter-0-0><Own>#signature/e1 skipped-reason=unknown:1
@@ -618,6 +620,7 @@ keys  key=deduce:member(int) -> decltype(dv<type-parameter-0-0 &>().N::B::f()) *
 keys  key=deduce:member(int) -> decltype(dv<type-parameter-0-0 &>().N::B::f()) * template<type-parameter-0-0><Own>#signature/e1 place=spec:expr@62:12 in=none<Own>@59:35
 keys  key=deduce:member(int) -> decltype(dv<type-parameter-0-0 &>().N::B::f()) * template<type-parameter-0-0><Own>#signature/e1 discarded-only=candidate:member(int) -> decltype(dv<type-parameter-0-0 &>().N::B::f()) * template<type-parameter-0-0>@46:25 for=spec:expr@62:12 in=none<Own>@59:35@62:12
 keys  key=deduce:member(int) -> decltype(dv<type-parameter-0-0 &>().N::B::f()) * template<type-parameter-0-0><Own>#signature/e1 unaccounted-misses=1
+keys  key=deduce:member(int) -> decltype(dv<type-parameter-0-0 &>().N::B::f()) * template<type-parameter-0-0><Own>#signature/e1 miss-at=46:25 reason=miss-in-key
 keys  key=deduce:member(int) -> decltype(dv<type-parameter-0-0 &>().N::B::f()) * template<type-parameter-0-0><Two>#signature/e1 rows=1 unaccounted=2 failed cert=0
 keys  key=deduce:member(int) -> decltype(dv<type-parameter-0-0 &>().N::B::f()) * template<type-parameter-0-0><Two>#signature/e1 skipped=1 unrecorded=0 text-only=0 through=0
 keys  key=deduce:member(int) -> decltype(dv<type-parameter-0-0 &>().N::B::f()) * template<type-parameter-0-0><Two>#signature/e1 skipped-reason=unknown:1
@@ -626,6 +629,7 @@ keys  key=deduce:member(int) -> decltype(dv<type-parameter-0-0 &>().N::B::f()) *
 keys  key=deduce:member(int) -> decltype(dv<type-parameter-0-0 &>().N::B::f()) * template<type-parameter-0-0><Two>#signature/e1 place=spec:expr@62:12 in=none<Two>@59:35
 keys  key=deduce:member(int) -> decltype(dv<type-parameter-0-0 &>().N::B::f()) * template<type-parameter-0-0><Two>#signature/e1 discarded-only=candidate:member(int) -> decltype(dv<type-parameter-0-0 &>().N::B::f()) * template<type-parameter-0-0>@46:25 for=spec:expr@62:12 in=none<Two>@59:35@62:12
 keys  key=deduce:member(int) -> decltype(dv<type-parameter-0-0 &>().N::B::f()) * template<type-parameter-0-0><Two>#signature/e1 unaccounted-misses=1
+keys  key=deduce:member(int) -> decltype(dv<type-parameter-0-0 &>().N::B::f()) * template<type-parameter-0-0><Two>#signature/e1 miss-at=46:25 reason=miss-in-key
 keys  key=deduce:member(int) -> decltype(dv<type-parameter-0-0 &>().N::B::f()) * template<type-parameter-0-0><Typedef>#signature/e1 rows=1 unaccounted=2 failed cert=0
 keys  key=deduce:member(int) -> decltype(dv<type-parameter-0-0 &>().N::B::f()) * template<type-parameter-0-0><Typedef>#signature/e1 skipped=1 unrecorded=0 text-only=0 through=0
 keys  key=deduce:member(int) -> decltype(dv<type-parameter-0-0 &>().N::B::f()) * template<type-parameter-0-0><Typedef>#signature/e1 skipped-reason=unknown:1
@@ -634,6 +638,7 @@ keys  key=deduce:member(int) -> decltype(dv<type-parameter-0-0 &>().N::B::f()) *
 keys  key=deduce:member(int) -> decltype(dv<type-parameter-0-0 &>().N::B::f()) * template<type-parameter-0-0><Typedef>#signature/e1 place=spec:expr@62:12 in=none<Typedef>@59:35
 keys  key=deduce:member(int) -> decltype(dv<type-parameter-0-0 &>().N::B::f()) * template<type-parameter-0-0><Typedef>#signature/e1 discarded-only=candidate:member(int) -> decltype(dv<type-parameter-0-0 &>().N::B::f()) * template<type-parameter-0-0>@46:25 for=spec:expr@62:12 in=none<Typedef>@59:35@62:12
 keys  key=deduce:member(int) -> decltype(dv<type-parameter-0-0 &>().N::B::f()) * template<type-parameter-0-0><Typedef>#signature/e1 unaccounted-misses=1
+keys  key=deduce:member(int) -> decltype(dv<type-parameter-0-0 &>().N::B::f()) * template<type-parameter-0-0><Typedef>#signature/e1 miss-at=46:25 reason=miss-in-key
 keys  key=deduce:member(int) -> decltype(dv<type-parameter-0-0 &>().N::B::f()) * template<type-parameter-0-0><Using>#signature/e1 rows=1 unaccounted=2 failed cert=0
 keys  key=deduce:member(int) -> decltype(dv<type-parameter-0-0 &>().N::B::f()) * template<type-parameter-0-0><Using>#signature/e1 skipped=1 unrecorded=0 text-only=0 through=0
 keys  key=deduce:member(int) -> decltype(dv<type-parameter-0-0 &>().N::B::f()) * template<type-parameter-0-0><Using>#signature/e1 skipped-reason=unknown:1
@@ -642,6 +647,7 @@ keys  key=deduce:member(int) -> decltype(dv<type-parameter-0-0 &>().N::B::f()) *
 keys  key=deduce:member(int) -> decltype(dv<type-parameter-0-0 &>().N::B::f()) * template<type-parameter-0-0><Using>#signature/e1 place=spec:expr@62:12 in=none<Using>@59:35
 keys  key=deduce:member(int) -> decltype(dv<type-parameter-0-0 &>().N::B::f()) * template<type-parameter-0-0><Using>#signature/e1 discarded-only=candidate:member(int) -> decltype(dv<type-parameter-0-0 &>().N::B::f()) * template<type-parameter-0-0>@46:25 for=spec:expr@62:12 in=none<Using>@59:35@62:12
 keys  key=deduce:member(int) -> decltype(dv<type-parameter-0-0 &>().N::B::f()) * template<type-parameter-0-0><Using>#signature/e1 unaccounted-misses=1
+keys  key=deduce:member(int) -> decltype(dv<type-parameter-0-0 &>().N::B::f()) * template<type-parameter-0-0><Using>#signature/e1 miss-at=46:25 reason=miss-in-key
 keys  key=deduce:middle(int) -> decltype(dv<type-parameter-0-0 &>().~B()) * template<type-parameter-0-0><Ambiguous>#signature/e1 rows=2 unaccounted=0 failed cert=1
 keys  key=deduce:middle(int) -> decltype(dv<type-parameter-0-0 &>().~B()) * template<type-parameter-0-0><Ambiguous>#signature/e1 fail=sema_ambiguous_member_types at=37:59
 keys  key=deduce:middle(int) -> decltype(dv<type-parameter-0-0 &>().~B()) * template<type-parameter-0-0><Ambiguous>#signature/e1 place=spec:expr@60:64 in=none<Ambiguous>@59:35
@@ -725,6 +731,7 @@ keys  key=deduce:self_id(int) -> decltype(dv<type-parameter-0-0 &>().~Self::temp
 keys  key=deduce:self_id(int) -> decltype(dv<type-parameter-0-0 &>().~Self::template W<int>()) * template<type-parameter-0-0><Ambiguous>#signature/e1 place=spec:expr@61:39 in=none<Ambiguous>@59:35
 keys  key=deduce:self_id(int) -> decltype(dv<type-parameter-0-0 &>().~Self::template W<int>()) * template<type-parameter-0-0><Ambiguous>#signature/e1 discarded-only=candidate:self_id(int) -> decltype(dv<type-parameter-0-0 &>().~Self::template W<int>()) * template<type-parameter-0-0>@41:25 for=spec:expr@61:39 in=none<Ambiguous>@59:35@61:39
 keys  key=deduce:self_id(int) -> decltype(dv<type-parameter-0-0 &>().~Self::template W<int>()) * template<type-parameter-0-0><Ambiguous>#signature/e1 unaccounted-misses=1
+keys  key=deduce:self_id(int) -> decltype(dv<type-parameter-0-0 &>().~Self::template W<int>()) * template<type-parameter-0-0><Ambiguous>#signature/e1 miss-at=41:25 reason=miss-in-key
 keys  key=deduce:self_id(int) -> decltype(dv<type-parameter-0-0 &>().~Self::template W<int>()) * template<type-parameter-0-0><One>#signature/e1 rows=3 unaccounted=1 failed cert=0
 keys  key=deduce:self_id(int) -> decltype(dv<type-parameter-0-0 &>().~Self::template W<int>()) * template<type-parameter-0-0><One>#signature/e1 skipped=1 unrecorded=0 text-only=1 through=0
 keys  key=deduce:self_id(int) -> decltype(dv<type-parameter-0-0 &>().~Self::template W<int>()) * template<type-parameter-0-0><One>#signature/e1 skipped-reason=unknown:1
@@ -1058,6 +1065,7 @@ keys  key=sat:Id@57:28<Using> made=spec:57:42-57:44 expr 'dv' -> dv<Using &>@11:
 keys  key=sat:Id@57:28<Using> place=unplaced reason=unswept:spec-replay
 keys  key=sat:Id@57:28<Using> root[0]=failed
 keys  key=sat:Id@57:28<Using> unaccounted-misses=1
+keys  key=sat:Id@57:28<Using> miss-at=57:28 reason=miss-in-key
 keys  key=sat:Last@56:28<Ambiguous> rows=2 unaccounted=1 unsatisfied cert=0
 keys  key=sat:Last@56:28<Ambiguous> skipped=1 unrecorded=0 text-only=1 through=0
 keys  key=sat:Last@56:28<Ambiguous> skipped-reason=unknown:1
@@ -1101,6 +1109,7 @@ keys  key=sat:Last@56:28<Using> made=spec:56:44-56:46 expr 'dv' -> dv<Using &>@1
 keys  key=sat:Last@56:28<Using> place=unplaced reason=unswept:spec-replay
 keys  key=sat:Last@56:28<Using> root[0]=failed
 keys  key=sat:Last@56:28<Using> unaccounted-misses=1
+keys  key=sat:Last@56:28<Using> miss-at=56:28 reason=miss-in-key
 token-less  60:27  builtin-conversion -> (builtin) in=none@59:35 how=builtin
 token-less  60:52  builtin-conversion -> (builtin) in=none@59:35 how=builtin
 token-less  60:81  builtin-conversion -> (builtin) in=none@59:35 how=builtin

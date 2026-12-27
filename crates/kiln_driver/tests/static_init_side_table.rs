@@ -470,6 +470,7 @@ fn a_table_computed_for_a_fact_is_the_later_one() {
                struct B { virtual int f() const { return 1; } int b = 2; };\n\
                struct C : B { constexpr C() {} int f() const override { return 5; } char c = 6; };\n\
                struct V : virtual B { int f() const override { return 7; } };\n\
+               struct P { virtual int f() const; int x; constexpr P(int x) : x(x) {} }; P p(3);\n\
                F f(3); C c; const B &r = c; V v; int i = c.f();\n";
     std::fs::write(dir.join("main.cpp"), src).unwrap();
     for level in ["22", "19"] {
@@ -486,7 +487,7 @@ fn a_table_computed_for_a_fact_is_the_later_one() {
                     };
                     ast.first(ast.decls.ids().find(is).expect("declared"))
                 };
-                let classes = ["E", "F", "B", "C", "V"].map(first);
+                let classes = ["E", "F", "B", "C", "V", "P"].map(first);
                 classes.map(|d| {
                     let virtuals = kiln_sema::class::compute_virtuals(ast, d);
                     (
@@ -502,26 +503,30 @@ fn a_table_computed_for_a_fact_is_the_later_one() {
             .expect("parsed")
         };
         let (off, on) = (run(false), run(true));
-        let mut early = 0;
+        let mut early_layouts = 0;
+        let mut early_virtuals = 0;
         for (off, on) in off.iter().zip(&on) {
             if let Some(l) = &on.0 {
-                early += usize::from(off.0.is_none());
+                early_layouts += usize::from(off.0.is_none());
                 assert_eq!(*l, off.2, "level {level}");
             }
             if let Some(v) = &on.1 {
+                early_virtuals += usize::from(off.1.is_none());
                 assert_eq!(*v, off.3, "level {level}");
             }
             assert_eq!((&on.2, &on.3), (&off.2, &off.3), "level {level}");
         }
-        assert!(early > 0, "level {level}: no fact computed a layout");
+        assert!(early_layouts > 0, "level {level}: no fact computed a layout");
+        assert!(early_virtuals > 0, "level {level}: no fact computed an overrider table");
     }
 }
 
-/// A constant variable that others read is evaluated once, for its fact:
-/// no read runs its initializer again, however many there are (spec/ast.md
-/// §25.2). One whose initializer is not a constant expression is not tried
-/// as one again either; its first read folds it, as without a record, and
-/// the evaluator keeps the result for the others.
+/// Here each constant variable is declared before its readers, so they
+/// reuse its recorded value (spec/ast.md §25.2). A later definition or
+/// a specialization instantiated by a read can be evaluated for that read
+/// and again for its own fact.
+/// For a non-constant initializer the first reader folds it and the
+/// evaluator keeps the result for the others.
 #[test]
 fn a_variable_is_evaluated_once_for_the_facts() {
     let dir = scratch::scratch("side-table-once");

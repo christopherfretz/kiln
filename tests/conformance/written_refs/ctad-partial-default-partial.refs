@@ -25,3 +25,4 @@ keys  key=partial:Q@17:27<int, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Q@17:27<int, void> root[0]=int
 keys  key=partial:Q@17:27<int, void> root[1]=decltype(void(CT<int, 1>(int())))
 keys  key=partial:Q@17:27<int, void> unaccounted-misses=1
+keys  key=partial:Q@17:27<int, void> miss-at=17:27 reason=miss-in-key

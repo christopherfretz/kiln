@@ -116,5 +116,6 @@ keys  key=sat:c@spec-destructor-qualifier-default-argument-replay.cpp:32:85<S> m
 keys  key=sat:c@spec-destructor-qualifier-default-argument-replay.cpp:32:85<S> made=spec:spec-destructor-qualifier-default-argument-replay.cpp:32:70-spec-destructor-qualifier-default-argument-replay.cpp:32:71 type 'W' -> S::N::W@spec-destructor-qualifier-default-argument-replay.cpp:15:28 spec=c@spec-destructor-qualifier-default-argument-replay.cpp:32:85
 keys  key=sat:c@spec-destructor-qualifier-default-argument-replay.cpp:32:85<S> root[0]=noexcept(dv<S &>().~S())
 keys  key=sat:c@spec-destructor-qualifier-default-argument-replay.cpp:32:85<S> unaccounted-misses=1
+keys  key=sat:c@spec-destructor-qualifier-default-argument-replay.cpp:32:85<S> miss-at=spec-destructor-qualifier-default-argument-replay.cpp:32:85 reason=miss-in-key
 token-less  spec-destructor-qualifier-default-argument-replay.cpp:27:26  builtin-conversion -> (builtin) in=h@spec-destructor-qualifier-default-argument-replay.cpp:27:82 spec=h<S, 4>@spec-destructor-qualifier-default-argument-replay.cpp:27:82 how=builtin
 token-less  spec-destructor-qualifier-default-argument-replay.cpp:36:10  builtin-conversion -> (builtin) in=d1@spec-destructor-qualifier-default-argument-replay.cpp:36:5 how=builtin

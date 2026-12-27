@@ -26,7 +26,7 @@ pub enum Family {
     /// `clang++`: versions 19 and 22 are modelled.
     Clang,
     /// `g++`: versions 13, 14 and 16 are modelled, for the declarations
-    /// proved to be named as clang names them.
+    /// whose names a test proves equal.
     Gnu,
 }
 
@@ -216,6 +216,8 @@ pub fn unit_symbols(ast: &Ast, compiler: Compiler) -> Vec<UnitSymbol> {
     if compiler.is_modelled() {
         if compiler.family == Family::Clang {
             unit.anon = unit.anon.with_settled_ids(closures::settled_ids(ast, &emit));
+        } else {
+            unit.anon = unit.anon.with_gnu_qualifiers();
         }
         let shared = locals::shared_numbers(ast, &emit);
         let mut apart = locals::redeclared_tags(ast);

@@ -1714,6 +1714,7 @@ keys  key=alias:QB@39:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:QB@39:26<int> place=written:template@40:12
 keys  key=alias:QB@39:26<int> root[0]=I<ib>
 keys  key=alias:QB@39:26<int> unaccounted-misses=1
+keys  key=alias:QB@39:26<int> miss-at=39:33 reason=miss-in-value
 keys  key=alias:RA@30:26<int> rows=0 unaccounted=0 cert=1
 keys  key=alias:RA@30:26<int> place=written:template@31:12
 keys  key=alias:RA@30:26<int> root[0]=I<va>
@@ -1721,3 +1722,4 @@ keys  key=alias:RB@33:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:RB@33:26<int> place=written:template@34:12
 keys  key=alias:RB@33:26<int> root[0]=I<vb>
 keys  key=alias:RB@33:26<int> unaccounted-misses=1
+keys  key=alias:RB@33:26<int> miss-at=33:33 reason=miss-in-value

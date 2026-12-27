@@ -1682,7 +1682,12 @@ impl Mangler<'_, '_> {
             ExprKind::RequiresExpr => return self.requires_expr(e),
             ExprKind::DependentScopeDeclRefExpr => {
                 let Some(nns) = NnsId::try_new(n.a()) else { return false };
-                if !self.unresolved_prefix(nns, false) {
+                let written = if self.anon.gnu_qualifiers {
+                    self.gnu_qualifier(nns)
+                } else {
+                    self.unresolved_prefix(nns, false)
+                };
+                if !written {
                     return false;
                 }
                 let args = ast.templates.expr_targs.get(e).copied();
@@ -2675,6 +2680,32 @@ impl Mangler<'_, '_> {
         }
         self.out.push('E');
         true
+    }
+
+    /// The qualifier of a dependent name as `g++` writes it: `sr <type>`,
+    /// the type spelled and substituted as anywhere else in the name, its
+    /// namespace included, and no closing `E`.
+    fn gnu_qualifier(&mut self, nns: NnsId) -> bool {
+        let ast = self.ast;
+        match ast.types.nns_view(nns) {
+            Nns::Type { ty, .. } => {
+                self.out.push_str("sr");
+                self.ty(ty);
+                true
+            }
+            // `X<T>::Y::`: the member type of a dependent type.
+            Nns::Identifier { prefix: Some(_), .. } => {
+                self.out.push_str("sr");
+                let key = Sub::Nns(ast.types.canonical_nns(nns));
+                if !self.try_sub(key) {
+                    self.out.push('N');
+                    self.nns_prefix(nns);
+                    self.out.push('E');
+                }
+                true
+            }
+            _ => false,
+        }
     }
 
     /// clang `mangleUnresolvedPrefix`: `sr` levels of a dependent
