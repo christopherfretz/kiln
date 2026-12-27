@@ -92,7 +92,7 @@ fn the_programs_keep_their_answers() {
     assert!(bad.is_empty(), "{} differ:\n{}", bad.len(), bad.join("\n"));
 }
 
-/// Where no g++ makes objects for x86_64 there is nothing to compare.
+/// Where no g++ makes objects for `x86_64` there is nothing to compare.
 #[test]
 fn without_a_gnu_nothing_differs() {
     assert_eq!(differences(&[]), Vec::<String>::new());

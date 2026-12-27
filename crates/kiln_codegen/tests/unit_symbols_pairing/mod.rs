@@ -338,10 +338,10 @@ fn implicit_is_paired(
             None => (!e.groups.keys().any(is_one)).then_some(false),
         };
     }
-    match here.contains(n) {
-        true => Some(true),
-        false => (!e.defined.iter().any(is_one)).then_some(false),
+    if here.contains(n) {
+        return Some(true);
     }
+    (!e.defined.iter().any(is_one)).then_some(false)
 }
 
 /// Judges the rows of the marked lines of `src` by what g++ defines.

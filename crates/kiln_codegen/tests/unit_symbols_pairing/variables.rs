@@ -358,14 +358,16 @@ impl Kind {
         if !self.has(i) {
             return None;
         }
-        let mut src = PRELUDE.to_owned();
-        let mut uses = String::new();
-        for v in vs {
+        let of = |v: &&str| {
             let (definition, name) = self.definition(i, v);
-            src += &format!("{definition}\n");
-            uses += &format!("(void*)&{name}, ");
-        }
-        src += &format!("void* use(int i) {{ void* all[] = {{{uses}}}; return all[i]; }}\n");
+            (definition + "\n", format!("(void*)&{name}, "))
+        };
+        let (definitions, uses): (Vec<_>, Vec<_>) = vs.iter().map(of).unzip();
+        let src = format!(
+            "{PRELUDE}{}void* use(int i) {{ void* all[] = {{{}}}; return all[i]; }}\n",
+            definitions.concat(),
+            uses.concat()
+        );
         let name = format!("{self:?}-{i:?}{}", if vs.len() > 1 { "-Two" } else { "" });
         Some(Cell { name, src, undefined: self.is_extern() })
     }
