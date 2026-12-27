@@ -179,6 +179,7 @@ keys  key=partial:out<S, void>::in@38:10<No, void> root[0]=No
 keys  key=partial:out<S, void>::in@38:10<No, void> root[1]=failed
 keys  key=partial:out<S, void>::in@38:10<No, void> unaccounted-silent=38:59 member 'size'
 keys  key=partial:out<S, void>::in@38:10<No, void> unaccounted-misses=1
+keys  key=partial:out<S, void>::in@38:10<No, void> miss-at=38:10 reason=miss-in-key
 keys  key=partial:out<S, void>::in@38:10<S, void> rows=2 unaccounted=1 cert=0
 keys  key=partial:out<S, void>::in@38:10<S, void> skipped=1 unrecorded=0 text-only=1 through=0
 keys  key=partial:out<S, void>::in@38:10<S, void> skipped-reason=unknown:1

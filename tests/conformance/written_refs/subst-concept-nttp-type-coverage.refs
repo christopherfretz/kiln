@@ -167,6 +167,7 @@ keys  key=sat:ClassCheck@34:27<n::A> made=spec:34:59-34:61 operator '==' -> (bui
 keys  key=sat:ClassCheck@34:27<n::A> made=tokenless:34:53  builtin-conversion -> (builtin) in=ClassCheck@34:27 spec=ClassCheck@34:27 how=builtin
 keys  key=sat:ClassCheck@34:27<n::A> root[0]=Class<A, 0>::width == sizeof(int)
 keys  key=sat:ClassCheck@34:27<n::A> unaccounted-misses=1
+keys  key=sat:ClassCheck@34:27<n::A> miss-at=34:40 reason=miss-in-constraint
 keys  key=sat:DefaultHole@42:27<n::A> rows=0 unaccounted=0 cert=1
 keys  key=sat:DefaultHole@42:27<n::A> delegation=nttp-type:detail::DefaultBeforeHole@40:9<n::A>#1
 keys  key=sat:DefaultHole@42:27<n::A> delegation=default:detail::DefaultBeforeHole@40:9<n::A, 0>#2
@@ -178,12 +179,14 @@ keys  key=sat:FnAgain@36:27<n::A> place=written:concept@49:52
 keys  key=sat:FnAgain@36:27<n::A> made=spec:36:44-36:46 expr 'Fn' -> Fn<n::A, 0>@33:48 found=Fn@33:48 spec=FnAgain@36:27 adl-ns= routes=ord(::->Fn@33:48)
 keys  key=sat:FnAgain@36:27<n::A> root[0]=sizeof (Fn<n::A, 0>()) == sizeof(int)
 keys  key=sat:FnAgain@36:27<n::A> unaccounted-misses=1
+keys  key=sat:FnAgain@36:27<n::A> miss-at=36:37 reason=miss-in-constraint
 keys  key=sat:FnCheck@35:27<n::A> rows=1 unaccounted=1 cert=0
 keys  key=sat:FnCheck@35:27<n::A> delegation=nttp-type:Fn@33:48<n::A>#1
 keys  key=sat:FnCheck@35:27<n::A> place=written:concept@49:35
 keys  key=sat:FnCheck@35:27<n::A> made=spec:35:44-35:46 expr 'Fn' -> Fn<n::A, 0>@33:48 found=Fn@33:48 spec=FnCheck@35:27 adl-ns= routes=ord(::->Fn@33:48)
 keys  key=sat:FnCheck@35:27<n::A> root[0]=sizeof (Fn<n::A, 0>()) == sizeof(int)
 keys  key=sat:FnCheck@35:27<n::A> unaccounted-misses=1
+keys  key=sat:FnCheck@35:27<n::A> miss-at=35:37 reason=miss-in-constraint
 keys  key=sat:Full@26:27<n::A> rows=0 unaccounted=0 cert=1
 keys  key=sat:Full@26:27<n::A> delegation=nttp-type:detail::CT@22:9<n::A, n::A>#2
 keys  key=sat:Full@26:27<n::A> place=written:concept@48:15

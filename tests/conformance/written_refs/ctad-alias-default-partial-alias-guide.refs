@@ -32,6 +32,7 @@ keys  key=alias:A@16:26<int> made=spec:16:57-16:62 expr 'value' -> CT<int, 1>::v
 keys  key=alias:A@16:26<int> made=spec:16:63-16:64 operator '+' -> (builtin) spec=A@16:26 how=builtin routes=none
 keys  key=alias:A@16:26<int> root[0]=IC<int, decltype(CT<int, 1>(int()))::value + 0>
 keys  key=alias:A@16:26<int> unaccounted-misses=1
+keys  key=alias:A@16:26<int> miss-at=16:26 reason=miss-in-key
 keys  key=alias:CA@15:48<int, 1> rows=0 unaccounted=0 cert=1
 keys  key=alias:CA@15:48<int, 1> place=subst:alias:A@16:26<int>
 keys  key=alias:CA@15:48<int, 1> root[0]=CT<int, 1>

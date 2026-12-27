@@ -958,3 +958,37 @@ FLOW(llvm::yaml::Hex8)
         });
     }
 }
+
+#[test]
+fn later_opening_refusal_precedes_the_object_check() {
+    let src = "#define NS(...) namespace legacy { __VA_ARGS__ }
+namespace legacy { template <class T> struct V { ~V() {} }; struct IO { void get(); }; }
+struct X : legacy::V<int> {};
+namespace legacy { template <class T> struct C { struct M : X {} u; void f(); }; }
+NS(template <class T> void C<T>::f() { this->u.legacy::V<int>::~T(); })
+void legacy::IO::get() {}
+int main() {}";
+    for compat in ["19", "22"] {
+        Sources::new("", src).check_with_record_scope(
+            compat,
+            &["-std=c++20"],
+            kiln_pp::PpRecordScope::Full,
+            |fe| {
+                let op = fe.ast.namespace_defs().find(|o| !o.namespace_kw.is_file()).unwrap().decl;
+                let terminal = row(fe, src, "IO::get");
+                let session = RequalSession::new(
+                    fe.ast,
+                    fe.sm,
+                    fe.pp.record().unwrap(),
+                    &NsCounterfactual::NONE,
+                );
+                let acme = fe.ast.symbols().intern("acme");
+                assert_eq!(
+                    respell_member_declarator_in_place(&session, terminal, &[op], acme, Unrooted),
+                    Err(R::QualifierUnstable),
+                    "level {compat}"
+                );
+            },
+        );
+    }
+}

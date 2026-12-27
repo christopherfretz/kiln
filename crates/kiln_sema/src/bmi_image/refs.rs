@@ -55,7 +55,8 @@ use kiln_ast::written_refs::{
 };
 use kiln_ast::written_refs::{
     CallerEvent, DefOnlyObject, DefOnlyRoute, DefOnlyRoutes, DefOnlySite, DependentBaseAnswer,
-    FormedType, InstReach, LookupMark, MARK_IMPORTED,
+    FormedType, InstReach, LookupMark, MARK_IMPORTED, ObjectClass, ObjectLookup, ObjectLookupGaps,
+    ObjectLookupOutcome, ObjectSite, ObjectSiteForm,
 };
 use kiln_ast::{ArgListId, DeclId, ExprId, QualType, RawId as _};
 use kiln_source::fx::{FxHashMap, FxHashSet};
@@ -126,6 +127,9 @@ const FORMED_BYTES: usize = 2 * 4 + 1;
 /// The smallest definition-only record and one of its routes.
 const DEF_ONLY_BYTES: usize = 4 + 3 + 4;
 const DEF_ONLY_ROUTE_BYTES: usize = 3 * 4;
+/// The smallest object-class lookup site and one of its rows.
+const OBJECT_SITE_BYTES: usize = 4 + 5 + 4;
+const OBJECT_LOOKUP_BYTES: usize = 3 * 4 + 1;
 /// `formed` kinds (spec/ast.md §18.12.10 (b), WP-5450).
 const FORMED_CLASS: u8 = 0;
 const FORMED_DEPENDENT: u8 = 1;
@@ -190,6 +194,30 @@ pub(super) struct DefOnlyRec {
     flags: u8,
     /// `(found, scope, steps)` declaration words.
     routes: Vec<(u32, u32, Vec<QualStepRec>)>,
+}
+
+/// The class of an [`ObjectSiteRec`] row is one the image does not carry.
+const CLASS_NOT_CARRIED: u8 = 0x80;
+
+/// What instantiations found in the object's class for the first name of a
+/// member-access qualifier (spec/ast.md §18.16.10, WP-5770).
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub(super) struct ObjectSiteRec {
+    entry: u32,
+    /// Index in [`DefOnlySite::ALL`].
+    site: u8,
+    /// Index in [`DependentBaseAnswer::ALL`].
+    base: u8,
+    replaceable: bool,
+    /// Index in [`ObjectSiteForm::ALL`].
+    form: u8,
+    /// [`ObjectLookupGaps::bits`].
+    gaps: u8,
+    /// `(spec, class, entity, outcome)`: declaration words, `NONE` for no
+    /// class or entity, and the index in [`ObjectLookupOutcome::ALL`], with
+    /// [`CLASS_NOT_CARRIED`] for a class the image does not carry (then
+    /// `NONE`).
+    rows: Vec<(u32, u32, u32, u8)>,
 }
 
 /// One lookup route in a route set: `tag` (`0 = Ordinary`, `1 = AdlNamespace`,
@@ -451,6 +479,9 @@ pub(super) struct RefsRec {
     /// The definition-only routes of member-access qualifier components,
     /// strictly sorted by entry (spec/ast.md §18.16.9, WP-5764).
     def_only: Vec<DefOnlyRec>,
+    /// The object-class lookup sites, strictly sorted by entry
+    /// (spec/ast.md §18.16.10, WP-5770).
+    object_sites: Vec<ObjectSiteRec>,
     /// Carried function-prototype `ParmVar`s and their canonical text-owning
     /// declarations (spec/ast.md §18.3.2, WP-4702).
     proto_params: Vec<ProtoParamRec>,
@@ -1113,6 +1144,47 @@ impl Writer<'_, '_, '_> {
         }
     }
 
+    /// The object-class lookup sites of the carried entries. A row that
+    /// names a declaration the image does not carry becomes a gap of its
+    /// site.
+    fn ref_object_sites(&self, map: &[u32], out: &mut RefsRec) {
+        for (id, site) in self.s.ast.written_refs.object_sites() {
+            let entry = map[id.index()];
+            if entry == NONE {
+                continue;
+            }
+            let mut gaps = site.gaps().bits();
+            let mut rows = Vec::with_capacity(site.rows().len());
+            for r in site.rows() {
+                let (class, lost) = match r.class {
+                    ObjectClass::Known(d) => match self.ref_word(d) {
+                        Some(class) => (class, 0),
+                        None => (NONE, CLASS_NOT_CARRIED),
+                    },
+                    ObjectClass::NoClass => (NONE, 0),
+                    ObjectClass::NotCarried => (NONE, CLASS_NOT_CARRIED),
+                };
+                let entity = r.entity.map_or(Some(NONE), |d| self.ref_word(d));
+                match (self.ref_word(r.spec), entity) {
+                    (Some(spec), Some(entity)) => {
+                        rows.push((spec, class, entity, r.outcome as u8 | lost));
+                    }
+                    _ => gaps |= ObjectLookupGaps::NOT_CARRIED.bits(),
+                }
+            }
+            out.object_sites.push(ObjectSiteRec {
+                entry,
+                site: site.site as u8,
+                base: site.object_dependent_base as u8,
+                replaceable: site.replaceable,
+                form: site.form as u8,
+                gaps,
+                rows,
+            });
+        }
+        out.object_sites.sort_unstable_by_key(|s| s.entry);
+    }
+
     fn ref_qual_path(
         &self,
         path: QualPath,
@@ -1386,6 +1458,7 @@ impl Writer<'_, '_, '_> {
         // type, WP-5006) are already in `self.recs` when `ref_specs` runs.
         let key_map = self.ref_keys(&map, &mut memos, &mut out);
         let spec_map = self.ref_specs(&map, &mut memos, &mut out)?;
+        self.ref_object_sites(&map, &mut out);
         self.ref_nodes(&map, &mut memos, &mut out)?;
         self.ref_paths(&map, &mut memos, &mut out)?;
         self.ref_found(&map, &mut memos, &mut out)?;
@@ -2419,8 +2492,8 @@ impl Writer<'_, '_, '_> {
                         order_dependent: sp.order_dependent,
                     })
                 });
-                let mut names = Vec::with_capacity(t.subst_skipped_names(id).len());
-                for n in t.subst_skipped_names(id) {
+                let mut names = Vec::with_capacity(t.subst_key_places(id).len());
+                for n in t.subst_key_places(id) {
                     let (entry, at) = match n.entry {
                         Some(w) => (map[w.index()], NONE),
                         None => (NONE, self.ref_loc(n.at).unwrap_or(NONE)),
@@ -3185,6 +3258,22 @@ fn encode_refs_tail(b: &mut Wr, t: &RefsRec) {
             encode_qual_steps(b, steps);
         }
     }
+    b.len(t.object_sites.len());
+    for s in &t.object_sites {
+        b.u32(s.entry);
+        b.u8(s.site);
+        b.u8(s.base);
+        b.u8(u8::from(s.replaceable));
+        b.u8(s.form);
+        b.u8(s.gaps);
+        b.len(s.rows.len());
+        for &(spec, class, entity, outcome) in &s.rows {
+            b.u32(spec);
+            b.u32(class);
+            b.u32(entity);
+            b.u8(outcome);
+        }
+    }
     encode_proto_params(b, &t.proto_params);
     b.len(t.dtor_companions.len());
     for &[companion, primary] in &t.dtor_companions {
@@ -3904,6 +3993,22 @@ fn decode_refs_tail(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
         }
         t.def_only.push(DefOnlyRec { entry, site, base, flags, routes });
     }
+    for _ in 0..r.count(OBJECT_SITE_BYTES)? {
+        let entry = r.u32()?;
+        let (site, base) = (r.u8()?, r.u8()?);
+        let replaceable = match r.u8()? {
+            0 => false,
+            1 => true,
+            _ => return bad("bad object-class lookup site"),
+        };
+        let (form, gaps) = (r.u8()?, r.u8()?);
+        let n = r.count(OBJECT_LOOKUP_BYTES)?;
+        let mut rows = Vec::with_capacity(n);
+        for _ in 0..n {
+            rows.push((r.u32()?, r.u32()?, r.u32()?, r.u8()?));
+        }
+        t.object_sites.push(ObjectSiteRec { entry, site, base, replaceable, form, gaps, rows });
+    }
     for _ in 0..r.count(PROTO_PARAM_BYTES)? {
         t.proto_params.push(ProtoParamRec {
             ctx: r.u32()?,
@@ -4320,6 +4425,45 @@ fn def_only_ok(img: &Image, t: &RefsRec, word_ok: &dyn Fn(u32) -> bool) -> bool 
                     word_ok(*found)
                         && word_ok(*scope)
                         && steps.iter().all(|&s| seen.insert(s) && qual_step_ok(img, s))
+                })
+        })
+}
+
+/// The object-class lookup sites are unrooted first components, once each,
+/// and their rows are distinct and well formed (spec/ast.md §18.16.10,
+/// WP-5770).
+fn object_sites_ok(t: &RefsRec, word_ok: &dyn Fn(u32) -> bool) -> bool {
+    use ObjectLookupOutcome as O;
+    t.object_sites.windows(2).all(|w| w[0].entry < w[1].entry)
+        && t.object_sites.iter().all(|s| {
+            let mut seen = FxHashSet::default();
+            let rooted = s.form == ObjectSiteForm::Rooted as u8;
+            let root = if rooted { Q_GLOBAL } else { NONE };
+            t.entries
+                .get(s.entry as usize)
+                .is_some_and(|e| e.role == RefRole::Nns as u8 && e.words[5] == root)
+                && usize::from(s.site) < DefOnlySite::ALL.len()
+                && usize::from(s.base) < DependentBaseAnswer::ALL.len()
+                && usize::from(s.form) < ObjectSiteForm::ALL.len()
+                && ObjectLookupGaps::from_bits(s.gaps).is_some()
+                && s.rows.iter().all(|&row| {
+                    let (spec, class, entity, outcome) = row;
+                    let lost = outcome & CLASS_NOT_CARRIED != 0;
+                    let Some(&o) = O::ALL.get(usize::from(outcome & !CLASS_NOT_CARRIED)) else {
+                        return false;
+                    };
+                    seen.insert(row)
+                        && (o == O::NotLookedUp) == rooted
+                        && word_ok(spec)
+                        && match class {
+                            NONE => lost || matches!(o, O::NotFound | O::NotLookedUp),
+                            class => !lost && word_ok(class),
+                        }
+                        && if matches!(o, O::NotFound | O::Ambiguous | O::NotLookedUp) {
+                            entity == NONE
+                        } else {
+                            entity != NONE && word_ok(entity)
+                        }
                 })
         })
 }
@@ -4841,6 +4985,7 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
         && ok_declared
         && ok_formed
         && def_only_ok(img, t, &word_ok)
+        && object_sites_ok(t, &word_ok)
         && ok_dtor_companions
         && ok_elaborated_tags
         && ok_pseudo_dtors
@@ -5033,7 +5178,7 @@ fn key_failure_ok(key: &KeyRec, outcome: SubstOutcome, entries: &[EntryRec]) -> 
 
 /// A skip record that holds something, of a key with an account: places of
 /// known reasons, each an entry once or an operand, no more of them in the
-/// account than count, and stops that fit them.
+/// account than count, stops that fit them, and the places of counted misses last.
 fn skips_ok(s: &SkipsRec, unaccounted: u16, entries: u32) -> bool {
     let reason = |n: &SkipNameRec| SkipReason::from_u8(n.reason);
     let counted = s.names.iter().filter(|n| reason(n).is_some_and(SkipReason::counts)).count();
@@ -5042,6 +5187,7 @@ fn skips_ok(s: &SkipsRec, unaccounted: u16, entries: u32) -> bool {
         && unaccounted != SUBST_NO_ACCOUNT
         && s.charged <= unaccounted
         && usize::from(s.charged) <= counted
+        && s.names.is_sorted_by_key(|n| reason(n).is_some_and(SkipReason::is_miss))
         && stops_ok(s.names.iter().map(|n| n.stop), s.stops.len())
         && s.names.iter().all(|n| {
             reason(n).is_some()
@@ -5583,6 +5729,7 @@ impl Sema<'_, '_> {
             }
         }
         self.image_leads(t, &pushed, &loc, &dec);
+        self.image_object_sites(t, &pushed, &dec);
         for &[companion, primary] in &t.dtor_companions {
             self.ast
                 .written_refs
@@ -5946,6 +6093,51 @@ impl Sema<'_, '_> {
             };
             self.ast.written_refs.set_def_only_routes(pushed[rec.entry as usize], set);
         }
+    }
+
+    /// The object-class lookup sites of the image's entries (spec/ast.md
+    /// §18.16.10, WP-5770), after their qualifiers and leads: the
+    /// specializations this unit makes find a site through them. A row
+    /// that names a declaration not in the importing unit becomes a gap.
+    fn image_object_sites(
+        &mut self,
+        t: &RefsRec,
+        pushed: &[WrittenRefId],
+        dec: &dyn Fn(u32) -> Option<DeclId>,
+    ) {
+        if t.object_sites.is_empty() {
+            return;
+        }
+        let refs = &mut self.ast.written_refs;
+        for rec in &t.object_sites {
+            let id = pushed[rec.entry as usize];
+            let object = DefOnlyObject {
+                site: DefOnlySite::ALL[usize::from(rec.site)],
+                dependent_base: DependentBaseAnswer::ALL[usize::from(rec.base)],
+            };
+            let form = ObjectSiteForm::ALL[usize::from(rec.form)];
+            refs.note_object_site(id, ObjectSite::new(object, rec.replaceable, form));
+            if let Some(gaps) = ObjectLookupGaps::from_bits(rec.gaps) {
+                refs.note_object_lookup_gap(id, gaps);
+            }
+            for &(spec, class, entity, outcome) in &rec.rows {
+                let lost = outcome & CLASS_NOT_CARRIED != 0;
+                let class = match dec(class) {
+                    Some(class) => ObjectClass::Known(class),
+                    None if class == NONE && !lost => ObjectClass::NoClass,
+                    None => ObjectClass::NotCarried,
+                };
+                match (dec(spec), entity == NONE, dec(entity)) {
+                    (Some(spec), no_entity, entity) if no_entity == entity.is_none() => {
+                        let outcome = usize::from(outcome & !CLASS_NOT_CARRIED);
+                        let outcome = ObjectLookupOutcome::ALL[outcome];
+                        refs.note_object_lookup(id, ObjectLookup { spec, class, outcome, entity });
+                    }
+                    _ => refs.note_object_lookup_gap(id, ObjectLookupGaps::NOT_CARRIED),
+                }
+            }
+        }
+        refs.relink_object_sites(pushed.iter().copied());
     }
 
     fn image_qual_paths(
@@ -8089,6 +8281,72 @@ mod tests {
         }
     }
 
+    /// WP-5770: object-class lookup sites round-trip, and one that no
+    /// recorder makes is refused.
+    #[test]
+    fn object_lookups_round_trip_and_validate() {
+        type Corrupt = (&'static str, fn(&mut RefsRec));
+        let mut img = with_ref_paths();
+        let t = table(&mut img);
+        for e in [0, 3] {
+            t.entries[e].role = RefRole::Nns as u8;
+            t.entries[e].words[5] = NONE;
+        }
+        t.entries[3].words[5] = Q_GLOBAL;
+        let rows = vec![
+            (1, 1, 1, 2),
+            (1, 1, NONE, 0),
+            (1, NONE, NONE, 0),
+            (1, 1, NONE, 4),
+            (1, NONE, 1, 2 | CLASS_NOT_CARRIED),
+        ];
+        t.object_sites = vec![
+            ObjectSiteRec {
+                site: 1,
+                base: 1,
+                replaceable: true,
+                form: 2,
+                rows,
+                ..Default::default()
+            },
+            ObjectSiteRec {
+                entry: 3,
+                form: 3,
+                gaps: 9,
+                rows: vec![(1, 1, NONE, 5)],
+                ..Default::default()
+            },
+        ];
+        assert_eq!(decode(&encode(&img)).as_ref(), Ok(&img));
+        let corrupt: [Corrupt; 18] = [
+            ("unsorted", |t| t.object_sites.swap(0, 1)),
+            ("twice", |t| t.object_sites[1].entry = 0),
+            ("past the entries", |t| t.object_sites[1].entry = 4),
+            ("no qualifier component", |t| t.entries[0].role = RefRole::Expr as u8),
+            ("rooted", |t| t.entries[0].words[5] = Q_GLOBAL),
+            ("unknown site", |t| t.object_sites[0].site = 3),
+            ("unknown answer", |t| t.object_sites[0].base = 3),
+            ("unknown form", |t| t.object_sites[0].form = 4),
+            ("unknown gap", |t| t.object_sites[0].gaps = 16),
+            ("unknown outcome", |t| t.object_sites[0].rows[0].3 = 6),
+            ("no entity", |t| t.object_sites[0].rows[0].2 = NONE),
+            ("entity of nothing", |t| t.object_sites[0].rows[1].2 = 1),
+            ("repeated row", |t| t.object_sites[0].rows[1] = (1, NONE, NONE, 0)),
+            ("ambiguous in no class", |t| t.object_sites[0].rows[3].1 = NONE),
+            ("a rooted form without the `::`", |t| t.entries[3].words[5] = NONE),
+            ("a name behind the `::`", |t| t.object_sites[1].form = 0),
+            ("looked up behind the `::`", |t| t.object_sites[0].rows[1].3 = 5),
+            ("a class not carried", |t| t.object_sites[0].rows[4].1 = 1),
+        ];
+        for (what, mutate) in corrupt {
+            let mut bad = img.clone();
+            mutate(table(&mut bad));
+            let bytes = encode(&bad);
+            assert!(decode(&bytes).is_err(), "{what}");
+            assert!(decode_with(&bytes, false).is_ok(), "{what}: skipped when recording off");
+        }
+    }
+
     /// WP-5764: definition-only routes keep their own steps and are refused
     /// beside routes, with an unknown site form, answer or flag, and when an
     /// incomplete record lists routes.
@@ -8131,6 +8389,83 @@ mod tests {
             let bytes = encode(&bad);
             assert!(decode(&bytes).is_err(), "{what}");
             assert!(decode_with(&bytes, false).is_ok(), "{what}: skipped when recording off");
+        }
+    }
+
+    /// WP-5770: a row whose class the image does not carry is not one of an
+    /// object without a class. No program is known that has one, so the
+    /// writer and the importer are called directly.
+    #[test]
+    fn object_site_classes_survive_writer_and_importer() {
+        use kiln_ast::Ast;
+        use kiln_ast::types::{TagKeyword, TargetTypes, TypeContext};
+        use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
+        use kiln_source::{SourceManager, symbol::Interner};
+        use std::sync::Arc;
+
+        let sm = SourceManager::new();
+        let main = sm.add_virtual("m.cppm", "struct L;".to_owned()).unwrap();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let target = TargetTypes::default();
+        let ast = Ast::new(Arc::new(Interner::new()), TypeContext::new(target.clone()));
+        let mut s = Sema::new(ast, &engine, target);
+        let tu = s.ast.tu;
+        s.ast.written_refs.set_on(true);
+        let (name, at) = (s.ast.symbols().intern("L"), sm.loc(main, 7));
+        let class = s.act_on_tag(
+            TagKeyword::Struct,
+            Some((name, at)),
+            None,
+            crate::decl::TagUse::Declaration,
+            0,
+            None,
+            at,
+        );
+        let entry = WrittenRef {
+            range: Span::new(Loc::INVALID, Loc::INVALID),
+            entity: None,
+            found: None,
+            enclosing: None,
+            role: RefRole::Nns,
+            flags: 0,
+            extra_flags: 0,
+            how: RefLookup::default(),
+            qualifier: RefQualifier::NONE,
+        };
+        let object = DefOnlyObject {
+            site: DefOnlySite::TemplatedClass,
+            dependent_base: DependentBaseAnswer::No,
+        };
+        for (class, carried, want) in [
+            (ObjectClass::Known(class), true, ObjectClass::Known(class)),
+            (ObjectClass::Known(class), false, ObjectClass::NotCarried),
+            (ObjectClass::NotCarried, true, ObjectClass::NotCarried),
+            (ObjectClass::NoClass, true, ObjectClass::NoClass),
+        ] {
+            let [from, to] = [(); 2].map(|()| s.ast.written_refs.push(entry).unwrap());
+            let outcome = ObjectLookupOutcome::NotFound;
+            let row = ObjectLookup { spec: tu, class, outcome, entity: None };
+            let site = ObjectSite::new(object, false, ObjectSiteForm::Name);
+            s.ast.written_refs.note_object_site(from, site);
+            s.ast.written_refs.note_object_lookup(from, row);
+            let Ok(mut writer) = Writer::new(&s, main, false) else { panic!("no writer") };
+            let known = match class {
+                ObjectClass::Known(class) => Some(class),
+                _ => None,
+            };
+            writer.recs.extend(known.filter(|_| carried).map(|class| (class, 0)));
+            let mut map = vec![NONE; to.index() + 1];
+            map[from.index()] = 0;
+            let mut t = RefsRec::default();
+            writer.ref_object_sites(&map, &mut t);
+            s.image_object_sites(&t, &[to], &|w| match w {
+                LEX_TU => Some(tu),
+                0 => known,
+                _ => None,
+            });
+            let [made, read] = [from, to].map(|id| s.ast.written_refs.object_site(id).unwrap());
+            assert_eq!(read.rows(), [ObjectLookup { class: want, ..row }], "{class:?} {carried}");
+            assert_eq!(read.gaps(), made.gaps());
         }
     }
 

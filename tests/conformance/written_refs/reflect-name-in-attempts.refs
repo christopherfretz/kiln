@@ -5,7 +5,7 @@ spec-miss  18:82 spec=Two@43:27 frame=discarded-no-key
 18:67-18:70  expr  'val' -> (dependent) in=Destroy@18:26 held def=1+adl
 18:67-18:70  expr  'val' def=val@17:22
 18:67-18:70  expr  'val' -> val<S *>@17:22 found=val@17:22 spec=Destroy@18:26 adl-ns= routes=ord(::->val@17:22)
-18:79-18:80  nns  'X' -> X@18:17 in=Destroy@18:26
+18:79-18:80  nns  'X' -> X@18:17 in=Destroy@18:26 obj-lookup=dependent-object,base=unknown,name,replaceable:incomplete(not-known)
 18:82-18:84  type  'na' -> (dependent) q=18:79 in=Destroy@18:26 dep-lookup=type-member
 18:87-18:89  type  'na' -> (dependent) q=18:79 tilde=18:86 in=Destroy@18:26 dep-lookup=type-member
 18:77-18:79  operator  '->' -> (dependent) in=Destroy@18:26 search=operator->:per-instantiation(member)
@@ -112,4 +112,5 @@ keys  key=partial:Two@43:27<S, void> root[0]=S
 keys  key=partial:Two@43:27<S, void> root[1]=failed
 keys  key=partial:Two@43:27<S, void> unaccounted-delegation=alias:Destroy@18:26<S>
 keys  key=partial:Two@43:27<S, void> unaccounted-misses=3
+keys  key=partial:Two@43:27<S, void> miss-at=43:27 reason=miss-in-key
 token-less  35:54  builtin-conversion -> (builtin) in=Caller@35:26 spec=Caller@35:26 how=builtin
