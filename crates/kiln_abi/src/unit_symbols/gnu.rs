@@ -17,8 +17,8 @@ use kiln_ast::expr::{BinaryOp, ExprKind, UnaryOp};
 use kiln_ast::ids::{ArgListId, DeclId, ExprId, NnsId, QualType};
 use kiln_ast::names::DeclNameView;
 use kiln_ast::types::{
-    ArgView, BuiltinType, Nns, PrintOptions, TagKeyword, TemplateName, TypeFlags, TypeView,
-    print_type,
+    ArgView, BuiltinType, Nns, PrintOptions, TagKeyword, TemplateArg, TemplateName, TypeFlags,
+    TypeView, print_type,
 };
 use kiln_source::fx::FxHashSet;
 use kiln_source::symbol::Symbol;
@@ -100,10 +100,9 @@ struct Form<'a> {
     /// substitution for g++, two for the mangler.
     qualifiers: Vec<(NnsId, Symbol)>,
     members: Vec<(NnsId, Symbol)>,
-    /// The dependent specializations, canonical, and whether an expression
-    /// has parentheses ([`Self::parted_by_parens`]).
+    /// The dependent specializations, canonical
+    /// ([`Self::parted_by_parens`]).
     specializations: Vec<QualType>,
-    parens: bool,
 }
 
 impl<'a> Form<'a> {
@@ -119,7 +118,6 @@ impl<'a> Form<'a> {
             qualifiers: Vec::new(),
             members: Vec::new(),
             specializations: Vec::new(),
-            parens: false,
         }
     }
 
@@ -142,7 +140,8 @@ impl<'a> Form<'a> {
     /// (`I<X<T>::n>`, `I<(X<T>::n)>`): one type, so one substitution, for
     /// g++, two for the mangler.
     fn parted_by_parens(&self) -> bool {
-        if !self.parens {
+        // Without a scoped name there is a reason already.
+        if !self.named {
             return false;
         }
         let types = &self.ast.types;
@@ -397,7 +396,8 @@ impl<'a> Form<'a> {
         else {
             return false;
         };
-        let Some(ArgView::Type(known)) = ast.types.args(list).get(index as usize).map(|a| a.view())
+        let Some(ArgView::Type(known)) =
+            ast.types.args(list).get(index as usize).map(TemplateArg::view)
         else {
             return false;
         };
@@ -539,7 +539,7 @@ impl<'a> Form<'a> {
         let TypeView::TemplateSpecialization { args, alias: false, .. } = view else {
             return false;
         };
-        let of = |a: &kiln_ast::types::TemplateArg| match a.view() {
+        let of = |a: &TemplateArg| match a.view() {
             ArgView::Type(q) => match ast.types.canonical_view(q) {
                 TypeView::CanonTemplateTypeParm { index, .. } => Some(index),
                 _ => None,
@@ -614,7 +614,6 @@ impl<'a> Form<'a> {
         let n = ast.exprs.get(e);
         match n.kind() {
             ExprKind::ParenExpr | ExprKind::ConstantExpr => {
-                self.parens |= n.kind() == ExprKind::ParenExpr;
                 self.expr(ast.exprs.operand(e), depth);
             }
             ExprKind::SubstNonTypeTemplateParmExpr => {
