@@ -1062,6 +1062,7 @@ template <class T> struct Done { using type = T; };
 template <class T> using OfDone = typename Done<T>::type;
 template <class T> struct Quiet { static int f() { return sizeof(W<T>); } };
 struct Defaulted { constexpr Defaulted() = default; int m = 0; };
+struct Settled { constexpr Settled() noexcept = default; int m = 0; };
 struct Use { Done<X> done; Quiet<X> quiet; };
 ";
 
@@ -1191,7 +1192,7 @@ fn preferred_type_argument_costs_the_image_wherever_it_is_written() {
 fn preferred_type_argument_costs_the_image_for_each_thing_watched() {
     let args = [
         "W<X> *",
-        "int[Defaulted().m + 1]",
+        "int[Settled().m + 1]",
         "OfDone<X>",
         "int[noexcept(Defaulted()) ? 1 : 2]",
         "int[&Quiet<X>::f ? 1 : 2]",
