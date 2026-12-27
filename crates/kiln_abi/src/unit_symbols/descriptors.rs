@@ -89,11 +89,12 @@ impl Found<'_> {
 
     /// For g++, adds the pointer that type `t` of a handler or an exception
     /// specification decays to when it is a reference to an array or a
-    /// function. Whether it is one.
+    /// function. Whether it is one: without the reference the type is the
+    /// pointer already.
     fn decayed(&mut self, t: QualType) -> bool {
         let types = &self.ast.types;
         let of = self.referent(t);
-        if !self.gnu || !types.is_reference(t) || types.is_dependent(t) {
+        if !self.gnu || types.is_dependent(t) {
             return false;
         }
         let pointee = match types.element(types.canonical(of)) {
@@ -106,7 +107,8 @@ impl Found<'_> {
         true
     }
 
-    /// Adds `t` and the types its descriptor refers to.
+    /// Adds `t` and the types its descriptor refers to. No placeholder type
+    /// comes here: an operand in error is no operand of the AST.
     fn add(&mut self, t: QualType) {
         let types = &self.ast.types;
         let mut next = Some(t);
@@ -117,7 +119,6 @@ impl Found<'_> {
             }
             match types.canonical_view(t) {
                 TypeView::Record(d) if self.ast.definition(d).is_some() => return,
-                TypeView::Builtin(b) if b.is_placeholder() => return,
                 TypeView::Pointer(p) => next = Some(self.bare(p)),
                 TypeView::MemberPointer { pointee, class } => {
                     self.add(QualType::unqual(class));

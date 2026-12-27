@@ -1093,12 +1093,13 @@ enum E {}; struct Inc; const void* p = &typeid(E Inc::*);
         src: "
 namespace std { class type_info; }
 enum I {}; enum J {}; typedef I IA[2]; typedef const I CIA[2]; typedef J JA[2][3]; typedef const J CJA[2][3];
-const void* p = &typeid(CIA*); const void* q = &typeid(CJA);
+struct Inc; enum K {}; typedef K KA[2]; typedef const K CKA[2]; extern KA ka;
+const void* p = &typeid(CIA*); const void* q = &typeid(CJA); const void* m = &typeid(CKA Inc::*);
 ",
         std: Std::Cxx23,
         flag: "",
-        clang: &["A2_1I", "A2_A3_1J", "PA2_K1I"],
-        gnu: &["A2_1I", "A2_A3_1J", "PA2_K1I"],
+        clang: &["A2_1I", "A2_A3_1J", "PA2_K1I", "3Inc", "A2_1K", "M3IncA2_K1K"],
+        gnu: &["A2_1I", "A2_A3_1J", "PA2_K1I", "3Inc", "A2_1K", "M3IncA2_K1K"],
     },
     Described {
         name: "handlers of references",
@@ -1117,7 +1118,7 @@ int e() { try { ext(); } catch (const IA& r) { return 1; } catch (CJA& r) { retu
     Described {
         name: "dynamic exception specification",
         src: "
-enum E {}; enum I {}; typedef const I CIA[2]; extern I* ip; extern void (*vp)();
+enum E {}; enum I {}; typedef const I CIA[2]; extern I* ip; extern I ia[2]; extern void (*vp)();
 void f() throw(E*, CIA&, void (&)()) {}
 ",
         std: Std::Cxx14,
@@ -1177,7 +1178,9 @@ int e() { try { ext(); } catch (const I (&r)[2]) { return 1; } catch (I (&r)(int
 fn a_type_without_a_descriptor_has_no_row() {
     let src = "
 namespace std { class type_info; }
+enum I {}; extern I* ip;
 template <class T> const void* g(T* t) { try { throw t; } catch (T) {} return &typeid(T*); }
+template <int N> void h() { try {} catch (I (&r)[N]) {} }
 ";
     for c in [Compiler::clang(22), Compiler::gnu(13)] {
         assert_eq!(described(src, c, Std::Cxx23), BTreeSet::new(), "{c:?}");
