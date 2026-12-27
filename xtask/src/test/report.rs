@@ -613,5 +613,10 @@ mod tests {
         let all = format_slowest_tests(&results, KEYS_SWEEP_SLOWEST);
         assert!(all.starts_with("slowest 4 of 4 tests (279.0s of 279.0s test time):\n"), "{all}");
         assert_eq!(all.lines().count(), 5, "{all}");
+        // The sweep's own count is the 20 of spec/harness.md "Output".
+        let many: Vec<_> = (0..21).map(|_| mk("tests/t.cpp", Status::Pass, 1_000)).collect();
+        let list = format_slowest_tests(&many, KEYS_SWEEP_SLOWEST);
+        assert!(list.starts_with("slowest 20 of 21 tests (20.0s of 21.0s test time):\n"), "{list}");
+        assert_eq!(list.lines().count(), 21, "{list}");
     }
 }
