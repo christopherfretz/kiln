@@ -1,0 +1,132 @@
+8:20-8:21  type  'T' -> T@8:17 in=dv@8:24
+15:33-15:34  type  'T' -> T@15:17 in=Match@15:27
+15:50-15:51  type  'T' -> T@15:17 in=Match@15:27
+15:47-15:49  expr  'dv' -> (dependent) in=Match@15:27 held def=1+adl
+15:47-15:49  expr  'dv' def=dv@8:24
+15:58-15:62  member  'nope' -> (dependent) in=Match@15:27
+15:56-15:58  operator  '->' -> (dependent) in=Match@15:27 search=operator->:per-instantiation(member)
+15:27-15:32  spec-target  'Match' -> Match@14:33 in=Match@15:27
+16:21-16:22  type  'S' -> S@9:8 in=static_assert@16:1 routes=ord(::->S@9:8)
+16:15-16:20  nns  'Match' -> Match@14:33 in=static_assert@16:1 routes=ord(::->Match@14:33)
+16:32-16:33  expr  'v' -> Match<S, false>::v@15:91 q=16:15 in=static_assert@16:1
+18:37-18:38  type  'T' -> T@18:17 in=MatchStar@18:27
+18:56-18:57  type  'T' -> T@18:17 in=MatchStar@18:27
+18:53-18:55  expr  'dv' -> (dependent) in=MatchStar@18:27 held def=1+adl
+18:53-18:55  expr  'dv' def=dv@8:24
+18:52-18:53  operator  '*' -> (dependent) in=MatchStar@18:27 search=operator*:unqualified+per-instantiation(member,adl) def=0+adl
+18:64-18:68  member  'nope' -> (dependent) in=MatchStar@18:27
+18:27-18:36  spec-target  'MatchStar' -> MatchStar@17:33 in=MatchStar@18:27
+19:25-19:26  type  'S' -> S@9:8 in=static_assert@19:1 routes=ord(::->S@9:8)
+19:15-19:24  nns  'MatchStar' -> MatchStar@17:33 in=static_assert@19:1 routes=ord(::->MatchStar@17:33)
+19:36-19:37  expr  'v' -> MatchStar<S, false>::v@18:97 q=19:15 in=static_assert@19:1
+22:47-22:48  type  'T' -> T@22:17 in=Al@22:26
+22:44-22:46  expr  'dv' -> (dependent) in=Al@22:26 held def=1+adl
+22:44-22:46  expr  'dv' def=dv@8:24
+22:44-22:46  expr  'dv' -> dv<S *>@8:24 found=dv@8:24 spec=Al@22:26 adl-ns= routes=ord(::->dv@8:24)
+22:55-22:59  member  'nope' -> (dependent) in=Al@22:26
+22:53-22:55  operator  '->' -> (dependent) in=Al@22:26 search=operator->:per-instantiation(member)
+22:53-22:55  operator  '->' -> (builtin) spec=Al@22:26 how=builtin routes=none
+22:31-22:32  template  'B' -> B@10:24 in=Al@22:26 routes=ord(::->B@10:24)
+23:53-23:54  type  'T' -> T@23:17 in=AlStar@23:26
+23:50-23:52  expr  'dv' -> (dependent) in=AlStar@23:26 held def=1+adl
+23:50-23:52  expr  'dv' def=dv@8:24
+23:50-23:52  expr  'dv' -> dv<S *>@8:24 found=dv@8:24 spec=AlStar@23:26 adl-ns= routes=ord(::->dv@8:24)
+23:49-23:50  operator  '*' -> (dependent) in=AlStar@23:26 search=operator*:unqualified+per-instantiation(member,adl) def=0+adl
+23:49-23:50  operator  '*' -> (builtin) spec=AlStar@23:26 how=builtin routes=none
+23:61-23:65  member  'nope' -> (dependent) in=AlStar@23:26
+23:35-23:36  template  'B' -> B@10:24 in=AlStar@23:26 routes=ord(::->B@10:24)
+24:4-24:5  type  'S' -> S@9:8 in=al@24:7 routes=ord(::->S@9:8)
+24:1-24:3  template  'Al' -> Al@22:26 in=al@24:7 routes=ord(::->Al@22:26)
+25:8-25:9  type  'S' -> S@9:8 in=al_star@25:11 routes=ord(::->S@9:8)
+25:1-25:7  template  'AlStar' -> AlStar@23:26 in=al_star@25:11 routes=ord(::->AlStar@23:26)
+28:43-28:44  type  'T' -> T@28:17 in=Dflt@28:67
+28:40-28:42  expr  'dv' -> (dependent) in=Dflt@28:67 held def=1+adl
+28:40-28:42  expr  'dv' def=dv@8:24
+28:40-28:42  expr  'dv' -> dv<S *>@8:24 found=dv@8:24 spec=Dflt@28:67 adl-ns= routes=ord(::->dv@8:24)
+28:51-28:55  member  'nope' -> (dependent) in=Dflt@28:67
+28:49-28:51  operator  '->' -> (dependent) in=Dflt@28:67 search=operator->:per-instantiation(member)
+28:49-28:51  operator  '->' -> (builtin) spec=Dflt@28:67 how=builtin routes=none
+29:45-29:46  type  'T' -> T@29:17 in=DfltStar@29:69
+29:42-29:44  expr  'dv' -> (dependent) in=DfltStar@29:69 held def=1+adl
+29:42-29:44  expr  'dv' def=dv@8:24
+29:42-29:44  expr  'dv' -> dv<S *>@8:24 found=dv@8:24 spec=DfltStar@29:69 adl-ns= routes=ord(::->dv@8:24)
+29:41-29:42  operator  '*' -> (dependent) in=DfltStar@29:69 search=operator*:unqualified+per-instantiation(member,adl) def=0+adl
+29:41-29:42  operator  '*' -> (builtin) spec=DfltStar@29:69 how=builtin routes=none
+29:53-29:57  member  'nope' -> (dependent) in=DfltStar@29:69
+30:6-30:7  type  'S' -> S@9:8 in=dflt@30:9 routes=ord(::->S@9:8)
+30:1-30:5  template  'Dflt' -> Dflt@28:67 in=dflt@30:9 routes=ord(::->Dflt@28:67)
+31:10-31:11  type  'S' -> S@9:8 in=dflt_star@31:13 routes=ord(::->S@9:8)
+31:1-31:9  template  'DfltStar' -> DfltStar@29:69 in=dflt_star@31:13 routes=ord(::->DfltStar@29:69)
+34:50-34:51  type  'T' -> T@34:17 in=Base@34:27
+34:47-34:49  expr  'dv' -> (dependent) in=Base@34:27 held def=1+adl
+34:47-34:49  expr  'dv' def=dv@8:24
+34:47-34:49  expr  'dv' -> dv<S *>@8:24 found=dv@8:24 spec=Base<S>@34:27 adl-ns= routes=ord(::->dv@8:24)
+34:58-34:62  member  'nope' -> (dependent) in=Base@34:27
+34:56-34:58  operator  '->' -> (dependent) in=Base@34:27 search=operator->:per-instantiation(member)
+34:56-34:58  operator  '->' -> (builtin) spec=Base<S>@34:27 how=builtin routes=none
+34:34-34:35  base  'B' -> B@10:24 in=Base@34:27 routes=ord(::->B@10:24)
+35:56-35:57  type  'T' -> T@35:17 in=BaseStar@35:27
+35:53-35:55  expr  'dv' -> (dependent) in=BaseStar@35:27 held def=1+adl
+35:53-35:55  expr  'dv' def=dv@8:24
+35:53-35:55  expr  'dv' -> dv<S *>@8:24 found=dv@8:24 spec=BaseStar<S>@35:27 adl-ns= routes=ord(::->dv@8:24)
+35:52-35:53  operator  '*' -> (dependent) in=BaseStar@35:27 search=operator*:unqualified+per-instantiation(member,adl) def=0+adl
+35:52-35:53  operator  '*' -> (builtin) spec=BaseStar<S>@35:27 how=builtin routes=none
+35:64-35:68  member  'nope' -> (dependent) in=BaseStar@35:27
+35:38-35:39  base  'B' -> B@10:24 in=BaseStar@35:27 routes=ord(::->B@10:24)
+36:6-36:7  type  'S' -> S@9:8 in=base@36:9 routes=ord(::->S@9:8)
+36:1-36:5  template  'Base' -> Base@34:27 in=base@36:9 routes=ord(::->Base@34:27)
+37:10-37:11  type  'S' -> S@9:8 in=base_star@37:13 routes=ord(::->S@9:8)
+37:1-37:9  template  'BaseStar' -> BaseStar@35:27 in=base_star@37:13 routes=ord(::->BaseStar@35:27)
+40:51-40:52  type  'T' -> T@40:17 in=Lacks@40:28
+40:48-40:50  expr  'dv' -> (dependent) in=Lacks@40:28 held def=1+adl
+40:48-40:50  expr  'dv' def=dv@8:24
+40:48-40:50  expr  'dv' -> dv<S *>@8:24 found=dv@8:24 spec=Lacks@40:28 adl-ns= routes=ord(::->dv@8:24)
+40:59-40:63  member  'nope' -> (dependent) in=Lacks@40:28
+40:57-40:59  operator  '->' -> (dependent) in=Lacks@40:28 search=operator->:per-instantiation(member)
+40:57-40:59  operator  '->' -> (builtin) spec=Lacks@40:28 how=builtin routes=none
+41:57-41:58  type  'T' -> T@41:17 in=LacksStar@41:28
+41:54-41:56  expr  'dv' -> (dependent) in=LacksStar@41:28 held def=1+adl
+41:54-41:56  expr  'dv' def=dv@8:24
+41:54-41:56  expr  'dv' -> dv<S *>@8:24 found=dv@8:24 spec=LacksStar@41:28 adl-ns= routes=ord(::->dv@8:24)
+41:53-41:54  operator  '*' -> (dependent) in=LacksStar@41:28 search=operator*:unqualified+per-instantiation(member,adl) def=0+adl
+41:53-41:54  operator  '*' -> (builtin) spec=LacksStar@41:28 how=builtin routes=none
+41:65-41:69  member  'nope' -> (dependent) in=LacksStar@41:28
+42:21-42:22  type  'S' -> S@9:8 in=static_assert@42:1 routes=ord(::->S@9:8)
+42:15-42:20  concept  'Lacks' -> Lacks@40:28 in=static_assert@42:1 routes=ord(::->Lacks@40:28)
+42:37-42:38  type  'S' -> S@9:8 in=static_assert@42:1 routes=ord(::->S@9:8)
+42:27-42:36  concept  'LacksStar' -> LacksStar@41:28 in=static_assert@42:1 routes=ord(::->LacksStar@41:28)
+45:65-45:66  type  'T' -> T@45:17 in=body@45:35
+45:62-45:64  expr  'dv' -> (dependent) in=body@45:35 def=1+adl
+45:62-45:64  expr  'dv' def=dv@8:24
+45:62-45:64  expr  'dv' -> dv<S *>@8:24 found=dv@8:24 spec=body<S>@45:35 adl-ns= routes=ord(::->dv@8:24)
+45:73-45:77  member  'nope' -> (dependent) in=body@45:35
+45:71-45:73  operator  '->' -> (dependent) in=body@45:35 search=operator->:per-instantiation(member)
+45:71-45:73  operator  '->' -> (builtin) spec=body<S>@45:35 how=builtin routes=none
+46:72-46:73  type  'T' -> T@46:17 in=body_star@46:35
+46:69-46:71  expr  'dv' -> (dependent) in=body_star@46:35 def=1+adl
+46:69-46:71  expr  'dv' def=dv@8:24
+46:69-46:71  expr  'dv' -> dv<S *>@8:24 found=dv@8:24 spec=body_star<S>@46:35 adl-ns= routes=ord(::->dv@8:24)
+46:68-46:69  operator  '*' -> (dependent) in=body_star@46:35 search=operator*:unqualified+per-instantiation(member,adl) def=0+adl
+46:68-46:69  operator  '*' -> (builtin) spec=body_star<S>@46:35 how=builtin routes=none
+46:80-46:84  member  'nope' -> (dependent) in=body_star@46:35
+47:21-47:22  type  'S' -> S@9:8 in=static_assert@47:1 routes=ord(::->S@9:8)
+47:16-47:20  expr  'body' -> body<S>@45:35 found=body@45:35 in=static_assert@47:1 adl-ns= routes=ord(::->body@45:35)
+47:40-47:41  type  'S' -> S@9:8 in=static_assert@47:1 routes=ord(::->S@9:8)
+47:30-47:39  expr  'body_star' -> body_star<S>@46:35 found=body_star@46:35 in=static_assert@47:1 adl-ns= routes=ord(::->body_star@46:35)
+51:67-51:68  type  'T' -> T@51:17 in=object@51:35
+51:64-51:66  expr  'dv' -> (dependent) in=object@51:35 def=1+adl
+51:64-51:66  expr  'dv' def=dv@8:24
+51:64-51:66  expr  'dv' -> dv<S &>@8:24 found=dv@8:24 spec=object<S>@51:35 adl-ns= routes=ord(::->dv@8:24)
+51:75-51:79  member  'size' -> (dependent) in=object@51:35
+51:75-51:79  member  'size' -> S::size@9:16 spec=object<S>@51:35
+51:73-51:75  operator  '->' -> (dependent) in=object@51:35 search=operator->:per-instantiation(member)
+52:74-52:75  type  'T' -> T@52:17 in=object_star@52:35
+52:71-52:73  expr  'dv' -> (dependent) in=object_star@52:35 def=1+adl
+52:71-52:73  expr  'dv' def=dv@8:24
+52:71-52:73  expr  'dv' -> dv<S &>@8:24 found=dv@8:24 spec=object_star<S>@52:35 adl-ns= routes=ord(::->dv@8:24)
+52:70-52:71  operator  '*' -> (dependent) in=object_star@52:35 search=operator*:unqualified+per-instantiation(member,adl) def=0+adl
+52:82-52:86  member  'size' -> (dependent) in=object_star@52:35
+53:23-53:24  type  'S' -> S@9:8 in=static_assert@53:1 routes=ord(::->S@9:8)
+53:16-53:22  expr  'object' -> object<S>@51:35 found=object@51:35 in=static_assert@53:1 adl-ns= routes=ord(::->object@51:35)
+53:44-53:45  type  'S' -> S@9:8 in=static_assert@53:1 routes=ord(::->S@9:8)
+53:32-53:43  expr  'object_star' -> object_star<S>@52:35 found=object_star@52:35 in=static_assert@53:1 adl-ns= routes=ord(::->object_star@52:35)

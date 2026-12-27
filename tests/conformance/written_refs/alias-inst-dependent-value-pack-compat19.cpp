@@ -1,17 +1,17 @@
-// A type trait over an unexpanded pack has no value yet (spec/ast.md
-// §18.14, spec/sema-templates.md §4.10, WP-5845). At clang compat 19 its
-// converted form is a placeholder, `false`: no `alias:` key may name it,
-// also where another argument is dependent and would make the use keyable
-// (`Ct<..., U, char>`). Every element is `true`, so the only keys of `Ct`
-// for a list of types are those with `true`. The same holds for a trait
-// below a call, a braced initializer, an expression trait or an array
-// bound, and for a call of a template specialization: `below` is not
-// instantiated, so nothing may form a `Ct` with `short`; the values in
-// `beside`, without a trait, do form `Ct<true, long long, ...>`. A
-// function whose template argument is such a trait, as in `N::named`, stays
-// as written too, also below another function (`inner`), a qualifier
-// (`qualifier`) or a type (`type`): there is no `Ct` with `char[7]` to
-// `char[10]`.
+// A trait over an unexpanded pack has no value yet (spec/ast.md
+// §18.14, spec/sema-templates.md §4.10, WP-5845). At clang compat 19
+// no alias key may use a placeholder for it. Both elements give true,
+// also when another argument is dependent (Ct<..., U, char>).
+// In below, the trait occurs in a call, a braced initializer, an
+// expression trait or an array bound. Nothing instantiates below,
+// so nothing forms a Ct with short. The four arguments of beside
+// do form Ct<true, long long, ...>.
+// In N, choose nx for each element. Its argument names a trait
+// over the pack and stays value-dependent until expansion (WP-5832).
+// The same holds in another function call (inner), a qualifier
+// (qualifier) and a type (type). The instantiated calls name nx<true>.
+// Each use of N<A, A> below forms the corresponding alias with
+// long and an array of 7, 8, 9 or 10 characters.
 //@ std: c++20
 //@ requires: clang<22
 //@ args: -fkiln-written-ref-keys

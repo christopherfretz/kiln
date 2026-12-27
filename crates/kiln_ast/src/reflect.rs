@@ -176,14 +176,15 @@ pub struct ReflectionTable {
     by_decl: Vec<u32>,
     /// The most reflections (null included) the table holds.
     limit: usize,
-    /// The data member descriptions by `DmsId` index − 1, as the
-    /// mangler reads them ([`ReflectionTable::set_dms`]).
+    /// The data member descriptions by `DmsId` index − 1
+    /// ([`ReflectionTable::set_dms`]).
     dms: Vec<DmsDesc>,
 }
 
 /// A data member description (the evaluator's `Dms`, which lives in the
-/// Oven) as the mangler reads it (spec/reflection.md §8.3: `ds`). Codegen
-/// copies the Oven's table in before mangling.
+/// Oven) as AST queries and the mangler read it (spec/reflection.md §8.3:
+/// `ds`). The end of every parse copies the Oven's table in, with
+/// `-fsyntax-only` and after errors too; codegen does so again.
 #[derive(Clone, PartialEq, Eq, Hash, Debug, kiln_snap::Snap)]
 pub struct DmsDesc {
     /// The member type.
@@ -232,14 +233,15 @@ impl ReflectionTable {
         }
     }
 
-    /// Records the data member descriptions, `DmsId` index − 1 each
-    /// (codegen, from the Oven; replaces any set before).
+    /// Records the data member descriptions, `DmsId` index − 1 each (the
+    /// end of the parse and codegen, from the Oven; replaces any set
+    /// before).
     pub fn set_dms(&mut self, dms: Vec<DmsDesc>) {
         self.dms = dms;
     }
 
-    /// The data member description `id`, once [`Self::set_dms`] has
-    /// recorded it.
+    /// The data member description `id`: `None` while the parse runs,
+    /// until [`Self::set_dms`] has recorded it.
     pub fn dms(&self, id: DmsId) -> Option<&DmsDesc> {
         (id.index() as usize).checked_sub(1).and_then(|i| self.dms.get(i))
     }

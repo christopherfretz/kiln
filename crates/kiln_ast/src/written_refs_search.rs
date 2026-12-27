@@ -101,8 +101,8 @@ pub struct OperSearch {
     pub flags: u8,
     /// Per name, the declarations argument-dependent lookup found (an
     /// interned found set, `how` [`RefLookup::Adl`](super::RefLookup::Adl),
-    /// no flags), present exactly when it ran (never on a
-    /// [`SEARCH_PER_INSTANTIATION`] record).
+    /// flags only for an incomplete set, §18.13.11), present exactly when
+    /// it ran (never on a [`SEARCH_PER_INSTANTIATION`] record).
     pub adl: [Option<FoundSetId>; 2],
     /// [over.match.oper]/4 (P2468): the scopes searched for `operator!=`
     /// to decide whether each `operator==` candidate of a rewritten
@@ -606,7 +606,7 @@ mod tests {
         t.set_spec_search(sid, off);
         t.set_spec_search(sid, ne);
         assert_eq!(t.spec_search(sid), Some(&off), "a row keeps its first");
-        t.truncate(RefMark { entries: 1, decls: 0, token_less: 0 });
+        t.truncate(RefMark { entries: 1, decls: 0, token_less: 0, judged_checks: 0 });
         assert_eq!(t.search(a), Some(&ne));
         assert!(t.search_rows().len() == 1 && t.spec_search_rows().is_empty());
         let mut off_table = WrittenRefs::default();

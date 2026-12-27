@@ -20,10 +20,10 @@
 20:20-20:22  template  'Et' -> Et@16:34 in=g@20:100 routes=ord(::->Et@16:34)
 20:102-20:103  type  'T' -> T@20:17 in=(anonymous)@20:103
 22:17-22:19  type  'Bn' -> Bn@18:8 in=static_assert@22:1 routes=ord(::->Bn@18:8)
-22:15-22:16  expr  'g' -> g<Bn>@21:34 found=g@21:34 in=static_assert@22:1 how=both adl-ns=:: adl-cls=Bn@18:8 adl-bring=::<-Bn@18:8 routes=ord(::->g@21:34),adl-ns(::->g@21:34)
+22:15-22:16  expr  'g' -> g<Bn>@21:34 found=g@21:34 in=static_assert@22:1 how=both adl-ns=:: adl-cls=Bn@18:8 adl-bring=::<-Bn@18:8 routes=ord(::->g@21:34),adl-ns(::->g@21:34) cand=ord(g@20:100,g@21:34)+adl(g@20:100,g@21:34)
 22:21-22:23  type  'Bn' -> Bn@18:8 in=static_assert@22:1 routes=ord(::->Bn@18:8)
 23:17-23:18  type  'A' -> A@17:8 in=static_assert@23:1 routes=ord(::->A@17:8)
-23:15-23:16  expr  'g' -> g<A, 0>@20:100 found=g@20:100 in=static_assert@23:1 how=both adl-ns=:: adl-cls=A@17:8 adl-bring=::<-A@17:8 routes=ord(::->g@20:100),adl-ns(::->g@20:100)
+23:15-23:16  expr  'g' -> g<A, 0>@20:100 found=g@20:100 in=static_assert@23:1 how=both adl-ns=:: adl-cls=A@17:8 adl-bring=::<-A@17:8 routes=ord(::->g@20:100),adl-ns(::->g@20:100) cand=ord(g@20:100,g@21:34)+adl(g@20:100,g@21:34)
 23:20-23:21  type  'A' -> A@17:8 in=static_assert@23:1 routes=ord(::->A@17:8)
 24:1-24:3  template  'Et' -> Et@16:34 in=after@24:15 routes=ord(::->Et@16:34)
 26:53-26:54  nns  'T' -> T@26:17 in=h@26:92
@@ -34,10 +34,10 @@
 26:20-26:22  template  'Et' -> Et@16:34 in=h@26:92 routes=ord(::->Et@16:34)
 26:94-26:95  type  'T' -> T@26:17 in=(anonymous)@26:95
 28:17-28:19  type  'Bn' -> Bn@18:8 in=static_assert@28:1 routes=ord(::->Bn@18:8)
-28:15-28:16  expr  'h' -> h<Bn>@27:34 found=h@27:34 in=static_assert@28:1 how=both adl-ns=:: adl-cls=Bn@18:8 adl-bring=::<-Bn@18:8 routes=ord(::->h@27:34),adl-ns(::->h@27:34)
+28:15-28:16  expr  'h' -> h<Bn>@27:34 found=h@27:34 in=static_assert@28:1 how=both adl-ns=:: adl-cls=Bn@18:8 adl-bring=::<-Bn@18:8 routes=ord(::->h@27:34),adl-ns(::->h@27:34) cand=ord(h@26:92,h@27:34)+adl(h@26:92,h@27:34)
 28:21-28:23  type  'Bn' -> Bn@18:8 in=static_assert@28:1 routes=ord(::->Bn@18:8)
 29:17-29:18  type  'A' -> A@17:8 in=static_assert@29:1 routes=ord(::->A@17:8)
-29:15-29:16  expr  'h' -> h<A, '\x00'>@26:92 found=h@26:92 in=static_assert@29:1 how=both adl-ns=:: adl-cls=A@17:8 adl-bring=::<-A@17:8 routes=ord(::->h@26:92),adl-ns(::->h@26:92)
+29:15-29:16  expr  'h' -> h<A, '\x00'>@26:92 found=h@26:92 in=static_assert@29:1 how=both adl-ns=:: adl-cls=A@17:8 adl-bring=::<-A@17:8 routes=ord(::->h@26:92),adl-ns(::->h@26:92) cand=ord(h@26:92,h@27:34)+adl(h@26:92,h@27:34)
 29:20-29:21  type  'A' -> A@17:8 in=static_assert@29:1 routes=ord(::->A@17:8)
 31:1-31:3  template  'Et' -> Et@16:34 in=before@31:16 routes=ord(::->Et@16:34)
 32:55-32:56  nns  'T' -> T@32:17 in=t@32:94
@@ -48,10 +48,10 @@
 32:20-32:22  template  'Et' -> Et@16:34 in=t@32:94 routes=ord(::->Et@16:34)
 32:96-32:97  type  'T' -> T@32:17 in=(anonymous)@32:97
 34:17-34:19  type  'Bn' -> Bn@18:8 in=static_assert@34:1 routes=ord(::->Bn@18:8)
-34:15-34:16  expr  't' -> t<Bn>@33:34 found=t@33:34 in=static_assert@34:1 how=both adl-ns=:: adl-cls=Bn@18:8 adl-bring=::<-Bn@18:8 routes=ord(::->t@33:34),adl-ns(::->t@33:34)
+34:15-34:16  expr  't' -> t<Bn>@33:34 found=t@33:34 in=static_assert@34:1 how=both adl-ns=:: adl-cls=Bn@18:8 adl-bring=::<-Bn@18:8 routes=ord(::->t@33:34),adl-ns(::->t@33:34) cand=ord(t@32:94,t@33:34)+adl(t@32:94,t@33:34)
 34:21-34:23  type  'Bn' -> Bn@18:8 in=static_assert@34:1 routes=ord(::->Bn@18:8)
 35:17-35:18  type  'A' -> A@17:8 in=static_assert@35:1 routes=ord(::->A@17:8)
-35:15-35:16  expr  't' -> t<A, 0L>@32:94 found=t@32:94 in=static_assert@35:1 how=both adl-ns=:: adl-cls=A@17:8 adl-bring=::<-A@17:8 routes=ord(::->t@32:94),adl-ns(::->t@32:94)
+35:15-35:16  expr  't' -> t<A, 0L>@32:94 found=t@32:94 in=static_assert@35:1 how=both adl-ns=:: adl-cls=A@17:8 adl-bring=::<-A@17:8 routes=ord(::->t@32:94),adl-ns(::->t@32:94) cand=ord(t@32:94,t@33:34)+adl(t@32:94,t@33:34)
 35:20-35:21  type  'A' -> A@17:8 in=static_assert@35:1 routes=ord(::->A@17:8)
 keys  key=alias:Et@16:34<true, char> rows=1 unaccounted=0 cert=1
 keys  key=alias:Et@16:34<true, char> place=written:expr@29:15

@@ -132,11 +132,12 @@ impl Allow {
     }
 }
 
-/// The jobserver FIFO a `--jobserver-auth=fifo:<path>` in `MAKEFLAGS` or
-/// `CARGO_MAKEFLAGS` names: cargo, xtask and rustc open it read-write to
-/// take tokens, which writes nothing to the file system (a development
-/// machine's shared pool; GitHub CI has none).
-fn jobserver_fifo() -> Option<PathBuf> {
+/// The job server path (a fifo or a terminal device) a
+/// `--jobserver-auth=fifo:<path>` in `MAKEFLAGS` or `CARGO_MAKEFLAGS`
+/// names: cargo, xtask and rustc open it read-write to take tokens, which
+/// writes nothing to the file system (a development machine's shared pool;
+/// GitHub CI has none).
+fn jobserver_path() -> Option<PathBuf> {
     ["CARGO_MAKEFLAGS", "MAKEFLAGS"].iter().find_map(|v| {
         let flags = std::env::var(v).ok()?;
         let path = flags.split_whitespace().find_map(|w| w.strip_prefix("--jobserver-auth=fifo:"));
@@ -148,7 +149,7 @@ fn allow_list(extra: Vec<PathBuf>) -> Result<Allow, Usage> {
     let root = crate::util::repo_root();
     let target = crate::util::target_dir(&root).map_err(error)?;
     let mut all = vec![target];
-    all.extend(jobserver_fifo());
+    all.extend(jobserver_path());
     all.extend(extra.into_iter().map(|p| if p.is_absolute() { p } else { root.join(p) }));
     Ok(Allow::new(&all))
 }
@@ -867,16 +868,21 @@ pub fn summary(flags: &[Flag], base: &str, head: &str) -> String {
     s
 }
 
-/// A `::warning::` workflow command for `f` (GitHub's escaping of `%`,
-/// CR and LF in the message, and also `,` and `:` in properties).
+/// `s` as the message of a workflow command (GitHub's escaping of `%`, CR
+/// and LF).
+pub fn escape_message(s: &str) -> String {
+    s.replace('%', "%25").replace('\r', "%0D").replace('\n', "%0A")
+}
+
+/// A `::warning::` workflow command for `f` (properties also escape `,` and
+/// `:`).
 pub fn annotation(f: &Flag) -> String {
-    let msg = |s: &str| s.replace('%', "%25").replace('\r', "%0D").replace('\n', "%0A");
-    let prop = |s: &str| msg(s).replace(':', "%3A").replace(',', "%2C");
+    let prop = |s: &str| escape_message(s).replace(':', "%3A").replace(',', "%2C");
     format!(
         "::warning file={},title={}::{}",
         prop(&f.file),
         prop(&format!("Risky change: {}", f.risk.title())),
-        msg(&f.detail)
+        escape_message(&f.detail)
     )
 }
 

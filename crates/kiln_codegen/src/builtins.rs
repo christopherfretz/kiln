@@ -562,7 +562,7 @@ impl Cg<'_> {
         {
             return Ok(BuiltinCall::Emitted(Some(v)));
         }
-        if let Some(c) = self.folds.get(e)
+        if let Some(c) = self.folded(e)
             && (ast.types.is_integral(q) || ast.types.is_floating(q))
         {
             return Ok(BuiltinCall::Emitted(Some(V::C(self.const_scalar_value(c, q)?))));
@@ -644,7 +644,7 @@ impl Cg<'_> {
                 let ty = ast.exprs.get(a0).ty();
                 let t = &ast.types;
                 let numeric = t.is_integral(ty) || t.as_enum(ty).is_some() || t.is_floating(ty);
-                if !numeric || self.may_have_side_effects(a0) {
+                if !numeric || self.operand_may_have_side_effects(a0) {
                     V::C(self.m.const_int(LTy::I32, 0))
                 } else {
                     let v = self.emit_scalar(a0)?;
@@ -1166,7 +1166,7 @@ impl Cg<'_> {
                 let ev = self.emit_scalar(a1)?;
                 let prob = match arg(2) {
                     Some(p) if b == id::EXPECT_WITH_PROBABILITY => {
-                        let Some(c) = self.folds.get(p) else {
+                        let Some(c) = self.folded(p) else {
                             return err(
                                 self.loc_of(e),
                                 "__builtin_expect_with_probability probability is not a constant",
@@ -1744,7 +1744,10 @@ impl Cg<'_> {
     /// `llvm.objectsize(v, min, nullunknown=true, dynamic)`.
     pub(crate) fn pass_object_size_arg(&mut self, a: ExprId, v: V, t: u32, dynamic: bool) -> V {
         let rt = self.lty(QualType::unqual(self.ast.types.target().size_t));
-        if let Some(&n) = self.folds.obj_size.get(&(a, t)) {
+        // The prepass found it where a default argument is written, which is
+        // not its size in a use with source-location values (WP-5556).
+        let located = self.srcloc.is_some() && self.folds.located.contains(&a);
+        if let Some(&n) = self.folds.obj_size.get(&(a, t)).filter(|_| !located) {
             return V::C(self.m.const_int(rt, i128::from(n)));
         }
         if let Some(d) = self.ps_param_ref(a)

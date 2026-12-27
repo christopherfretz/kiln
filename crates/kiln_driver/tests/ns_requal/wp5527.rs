@@ -297,7 +297,12 @@ fn assert_macro_arg_cert_exact(
         landings.push(eval_landing);
         landings.extend(str_landings);
     }
-    let expected = PlacementCertificate { site: expected_site, definition: None, landings };
+    let expected = PlacementCertificate {
+        site: expected_site,
+        definition: None,
+        landings,
+        before_object_lookup: Ok(()),
+    };
     let target = session.projected_ref_owner(row).expect("projected_ref_owner");
     let cert = stringized_argument_certificate(session, row, replaced, target, false)
         .unwrap_or_else(|e| panic!("{ctx}: missing certificate: {e:?}"));
