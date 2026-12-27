@@ -2852,13 +2852,215 @@ The accessor looks for these forms in the unit, or the mangler notes them
 as it writes a name (`mangle::Doubts`), and only when the accessor asks:
 code generation is not touched.
 
-**g++.** Kiln has clang's mangler only. `Ok` is given for the forms the
-differential test proves equal: functions, variables, constructors and
-destructors that other units can name, and a static local that is the
-only one of its name in such a function, declared in named namespaces and
-classes, whose signature is made of fundamental, class and enumeration
-types, pointers and references, and specializations over these types (an
-alias of a dependent type is not among them).
+**g++.** For the names g++ and clang write alike, answers fail closed: every
+part of a name is looked at, the plain ones too, and adds a form (`Shape`
+in `kiln_abi::unit_symbols`). `Ok` is given only when each form is on the
+list the differential test proves equal in g++ 13, 14 and 16. A form that
+differs is `KnownDivergence`, and what is on no list, or not known to the
+walk, is `NotModelled`. The list has functions, variables, constructors,
+destructors and operators, and a static local that is the only one of its
+name in its function, in namespaces (unnamed ones too) and classes, of
+functions as well. Their signatures are made of fundamental types (the
+extended floating-point types too), class and enumeration types, pointers,
+references, functions, arrays and pointers to members, with their
+qualifiers, and of specializations over these. With them the name may have:
+
+- integral, enumeration, null pointer, `float` and `double` values, the
+  addresses of entities and pointers to members as template arguments, and
+  non-type parameters in a signature;
+- template argument packs and their expansions;
+- member templates, specializations over a parameter, alias templates and
+  members of dependent types (`typename A<T>::B`);
+- `auto` and `decltype(auto)` as the return type of a template;
+- abi tags, as said below;
+- closure types and unnamed classes that clang numbers;
+- conversion functions, literal operators and inherited constructors.
+
+*Attributes.* g++ writes some attributes into a name (`sysv_abi`, `ms_abi`
+and, before 16, `regparm` of a function type), and clang others (`Ua…`, an
+address space), or gives a declaration another name for one
+(`internal_linkage`, `overloadable`). A name is given only when each
+attribute it can depend on is on a list of those a test proves to leave the
+name alone (`NEUTRAL` in `unit_symbols/marks.rs`), and is `NotModelled`
+otherwise. It depends on those of the entity, of the classes, namespaces
+and functions around it, of its parameters, and of each class, enumeration
+and template named in it. The attributes of function types are not kept in
+template arguments: where a unit has one that is not `noreturn`, each name
+with a function type is refused; where it has an attribute of another kind
+of type, or one on a `typedef`, each name with a type is. An attribute the
+parser does not know leaves no node in the AST. Of those g++ 13, 14 and 16
+have, four of this kind change a name: `transaction_safe` (`PDxF…`),
+`transaction_unsafe` and `no_callee_saved_registers` of a function type, and
+`strub` of any type. A unit that spells one of these words, as an attribute
+or not, has the same names refused.
+
+*Abi tags.* A name with a tag has a shorter list of forms that may stand
+beside it (`TESTED_WITH_TAG`). The tag may be one of a namespace, a class
+or class template, a function or variable that is no template, or the type
+of a variable or the return type of a function. `NotModelled` are a tag on
+a member of a class template (the compilers copy it to the instantiation at
+different times: `_ZN1LIJicEE6uniqueB1tEv` for g++, without `B1t` for
+clang), one that the first declaration lacks, one in the signature of a
+closure type's call operator, one of a deduced return type, one in an
+inherited constructor, that of a function or variable template, and one beside
+the address of an entity as an argument.
+
+Outside the GNU table below, `NotModelled` stay too: an expression in a signature other than a parameter
+(`decltype(…)`), a type that depends on a parameter for its instantiation
+only (`void_t<T>`), a template as a template argument, a value of class or
+array type, a structured binding, an explicit object parameter; a
+constraint and a non-type template parameter declared `auto` for g++ 14 and
+16; for g++ 16 a member of an alias template specialization, a `long
+double` value and a closure type in the initializer a static data member
+has in its class; the address of, or a reference to, an entity with C
+language linkage that is not a member of the global namespace, as an
+argument: the compilers write the plain name (`_Z1hIXadL_Z3ncvEEEvv`), the
+mangler the namespace of a variable too (`_Z1hIXadL_ZN1n3ncvEEEEvv`), which
+the clang answers still give; an internal function or variable declared in
+an `extern "C"` block.
+
+*GNU spellings.* The table checks the whole name. A refusal for another
+form still holds.
+
+One form written otherwise is the qualifier of a dependent name in an
+expression of a signature (`X<T>::value`, WP-6761). g++ writes `sr` and
+the type with its namespace, substituted, with no `E` after it; clang
+writes the qualifier as spelled:
+
+| Written in namespace `n` | g++ | clang |
+|---|---|---|
+| `X<T>::value`, `X` of `n` | `srNS_1XIT_EE5value` | `sr1XIT_EE5value` |
+| `X<T>::value`, `X` global | `sr1XIT_E5value` | `sr1XIT_EE5value` |
+| `std::X<T>::value` | `srSt1XIT_E5value` | `sr3std1XIT_EE5value` |
+| the same type again | `srS5_5value` | as the first time |
+
+The mode is a field of the mangler's table
+(`mangle::AnonIds::with_gnu_qualifiers`) that only the accessor sets, and
+only for g++: the names kiln emits are clang's. A signature with such a
+name is given when all of it is made of the types above and of
+
+- specializations of class templates of a namespace, their omitted default
+  type arguments included, the arguments of a parameter pack in `J`...`E`
+  (`srSt4and_IJT_S1_EE5value`; clang writes them as spelled), the member types
+  and member templates of these and of template parameters, and alias
+  templates of a namespace that name such a specialization, or a member of
+  one, over each of their parameters (`std::enable_if_t`);
+- the expressions `X<T>::value`, `!`, `&&`, `||`, `+` and `==` over these,
+  `int` and `bool` literals, parentheses, a template parameter that is not a
+  pack, a static data member that depends on no parameter, and a call whose
+  callee and arguments are such expressions, `f<T>()` with explicit
+  arguments or a specialization of a function template, as template
+  arguments; and `decltype` of `X<T>::value` or of a call.
+
+The function may be a member template of a class template specialization.
+Four forms made of these are refused, because g++ writes them otherwise:
+
+- A constant argument of a parameter whose type depends on the template's
+  other parameters. The parameter's type decides. While it is dependent
+  with the arguments given, g++ writes an expression, for a literal too
+  (`template <class T, T V> struct C`: `C<T, 3>` is `1CIT_XLi3EE`, not
+  `Li3E`); once it is known, the value converted to it
+  (`template <class T, class U, U V> struct D`: `D<T, long, 1 + 2>` is
+  `1DIT_lLl3EE`). `Ok` is given for a literal of exactly the known type
+  (`D<T, int, 3>`), for an operator over literals while the type is the
+  template's own parameter (`C<T, 1 + 2>`), for a template parameter as
+  the argument (`D<T, long, N>`), and for an argument with a name such as
+  `X<T>::n`. An alias template decides by its own parameters as well.
+- `std::allocator<T>` as a qualifier, `T` the first parameter of its
+  template. g++ may take it for the class template itself and write `Sa`
+  without arguments and without a substitution (`srSa5value`,
+  `NSa4typeE`); whether it does depends on the place in the declaration,
+  on the version, and on the other declarations of the unit. As a type of
+  its own it keeps its arguments (`SaIT_E`) and is given, as are
+  `std::allocator` over any other type and the other abbreviations (`St`,
+  `Sb`, `Ss`, `Si`, `So`, `Sd`).
+- Two specializations that differ in parentheses only (`I<X<T>::n>` and
+  `I<(X<T>::n)>`, `I<N>` and `I<(N)>`): one type for g++, and one
+  substitution.
+- An argument that depends on a parameter and has an integer or enumeration
+  type, for a parameter of type `bool` (`B<N>` with an `int N`, directly or
+  through an alias template): g++ writes the conversion, `XneT_Li0EE`. It
+  writes no other conversion of such an argument.
+
+Which reason a refused signature has depends on where the scoped name is
+written. It is `KnownDivergence` where the name stands in a template
+argument of the return type or of a parameter's type, or of a type these
+name, reached through pointers, references, specializations and the
+qualifiers of member types: the qualifier diverges from clang's, whatever
+stands beside it. The common walk also sees a scoped value inside a
+function or array type (`void (*)(enable_if_t<X<T>::value, T>)`,
+`enable_if_t<X<T>::value, T> (&)[2]`). The operand of a refused
+`decltype` can remain `NotModelled`. Where neither walk proves a name,
+a known difference takes precedence over `NotModelled`. A signature
+without a GNU-specific form uses the common list above.
+
+The other forms written otherwise (WP-6792; `mangle::gnu`), each compared
+with g++ 13, 14 and 16:
+
+| Form | g++ | clang |
+|---|---|---|
+| closure type in a function no other unit can name | `_ZZL1fvENKUlvE_clEv` | `_ZZL1fvENK3$_0clEv` |
+| closure type in the initializer of a variable `v` | `_ZNK1vMUlvE_clEv` | `_ZNK3$_0clEv` |
+| closure type in a default member initializer | `_ZNK1TIiE1fMUlvE_clEv` | `_ZNK1TIiEUlvE_clEv` |
+| closure type or static local of a structor | `_ZZN1AC4EvE1s` | `_ZZN1AC1EvE1s` |
+| specialization of a `static` template at global scope | `_Z1vIcE` | `_ZL1vIcE` |
+| constrained template, g++ 13 | `_Z1cIiEiT_` | `_Z1cIiQgtstT_Li1EEiS0_` |
+| function template, value of a parameter whose type depends on another (`template <class T, T V> int f()`, `enable_if<C, bool>::type = true`; WP-6804) | `_Z1fIiLi4EEiv` | `_Z1fIiTnT_Li4EEiv` |
+| function template, empty pack of values | `_Z1fIJEEiv` | `_Z1fITpTniJEEiv` |
+| function template, value of a parameter declared `auto`, g++ 13 | `_Z1fILi3EEiv` | `_Z1fITnDaLi3EEiv` |
+| call of a function template looked up again at each instantiation and named through a namespace (`std::declval<T>()`) | `cl7declvalIT_EE` | `clsr3stdE7declvalIT_EE` |
+
+The `Tn <type>` clang writes before such an argument declares the parameter.
+The types in it enter the substitutions, so what follows it can differ too:
+the `std::pair` constructor of g++ 13's library at C++17 is
+`_ZNSt4pairI1S1TEC1IS0_S1_Lb1EEEv` for g++ and
+`_ZNSt4pairI1S1TEC1IS0_S1_TnNSt9enable_ifIX…EbE4typeELb1EEEv` for clang.
+g++ 13 declares no non-type parameter. g++ 14 and 16 declare only one whose
+type is deduced (`NotModelled`), and none for an empty pack. Such a name is
+answered when everything else in it is on the common list above. Beside
+another form of this table or a closure type the value is an integer, an
+enumerator or a null object pointer; any other keeps its Reason.
+
+g++ numbers every closure type, those of one signature apart, in the
+function body or the initializer that holds the lambda-expression, in the
+order in which their declarators end. g++ 16 counts a lambda with a `static`
+call operator among them; g++ 13 and 14 count it by its parameters without
+the first one, so that `[](char, int) static` shares its numbers with
+`[](int)`. That count is not written: for g++ before 16, a function body or
+initializer that holds such a lambda answers `KnownDivergence` for all its
+closure types and what is named after them. g++ 13 writes no constraint at
+all; a constrained friend is a member of its namespace for it. Beside one of
+these forms a name may also hold these common forms: an entity no
+other unit can name, an unnamed namespace (before g++ 16), a closure type
+both compilers number alike, a dependent specialization or member type, a
+member template of a class template specialization, an integer or enumerator
+as a template argument (for g++ 14 and 16 not of a function template's
+parameter of a deduced type), an argument
+pack, and a function type without qualifiers, attributes or an exception
+specification. The last four are answered beside a member of a dependent
+type in an expression too.
+
+The four forms refused above are refused beside a form of this table too.
+An internal template still contributes its known difference in this case.
+The same refusal applies to a literal in an
+argument pack whose type is still dependent (`S<T, 3>` of
+`template <class T, T... V> struct S`).
+
+These keep a Reason: a constrained template for g++ 14 and later
+(`NotModelled`: they write some constraints otherwise than clang); a
+closure type in a default argument, in the initializer of a static data
+member (g++ 13 and 14 count it in the class, 16 does not), in a type or a
+signature, or beside one of these or a requires-expression in the same
+function; the closure types of a function whose signatures name a closure
+type, and those beside a `static` lambda before g++ 16; a closure type in the
+initializer of a variable with an ABI tag (`KnownDivergence` for a closure
+clang does not number); an explicit specialization of a `static` template
+of a namespace;
+and a `static` or constant variable of an unnamed namespace.
+
+The names are g++'s own. g++ also emits aliases with the names of older
+versions (`-fabi-compat-version`); no row answers them.
+
 The symbol of a variable or function with C language linkage or an asm
 label is the name written. The symbols derived from a variable are not: g++
 derives the guard and the TLS functions from the mangled name, namespaces
@@ -2866,25 +3068,75 @@ included (`_ZGVN1n1vE`, `_ZTWN1n1tE` for `extern "C"` variables of
 namespace `n`), where clang and kiln write the plain name (`_ZGV1v`,
 `_ZTW1t`). They are given for a variable with C language linkage at global
 scope, where the two are equal, and are `KnownDivergence` in a namespace or
-function and for an asm label. `KnownDivergence` for g++ alone:
+function and for an asm label.
+
+A variable g++ initializes statically, and does not destroy, has no guard
+and no TLS functions: `NoSymbol`. Clang's static-initialization fact does
+not say so for g++, which runs code for some initializers that clang folds
+(`1.0 / 0.0`, `1e38f * 10`, a long `constexpr` call) and not for others.
+So `NoSymbol` is given for a closed list of initializers
+(`unit_symbols/initializer.rs`), each compared with g++'s objects: none for
+a variable that is not of class type; an integer, character, `bool`,
+floating-point, string or null pointer literal, or such a number with a
+minus sign; an enumerator; the address of a function or of a variable of
+static storage duration that is not `thread_local`, or a reference to it;
+braces of these; with integral, null pointer, qualification and object
+pointer conversions around them. Any other initializer is `NotModelled`:
+arithmetic, a call, a floating-point conversion, an object of a class with
+a constructor. The guard of a `weak` or `selectany` variable is
+`NotModelled`. A `thread_local` variable other units cannot name has no TLS
+initialization function in g++, which calls the function of the unit.
+
+`KnownDivergence` for g++ alone, in every version but as noted:
 
 - the guard and the TLS functions of a variable with C language linkage
   that is not declared at global scope;
-- a closure type clang names `$_N` (g++ numbers each `UlvE_`), and one in
-  a constructor (`C4` in g++, `C1` in clang);
-- a static local of a constructor or destructor (`C4`, `D4`);
-- a class template in a namespace whose member an expression of a
-  dependent signature names (`srNS_8hashable…` in g++, `sr8hashable…` in
-  clang);
-- a closure type in the default member initializer of a class template
-  (g++ writes the member's name before it);
-- a specialization of a `static` template (`_Z1vIcE` in g++, `_ZL1vIcE`
-  in clang);
-- a constrained template, for g++ 13, which leaves the constraint out.
+- a closure type clang names `$_N`, or one of a structor or of a default
+  member initializer of a class template, in one of the places that keep a
+  Reason above;
+- a signature that names a member of a dependent type in an expression
+  beside a form that is not listed above, or in a form refused above,
+  unless only the operand of `decltype` holds the name;
+- an explicit specialization of a `static` template of a namespace;
+- a closure type in the initializer of a static data member, where only
+  clang writes the member (`_ZNK1C1sMUliE_clEi`): before g++ 16 one in the
+  class, in every version one outside it, unless the definition is
+  instantiated from a class template;
+- a local entity of a structor, a variable template's closure type or a
+  specialization of an internal template outside the table above, and a
+  constraint outside that table for g++ 13;
+- a specialization of a function template with a non-type parameter whose
+  type depends on another parameter, or with an empty pack of non-type
+  parameters, and for g++ 13 one declared `auto`, beside a form that is
+  refused;
+- the value `nullptr` of type `std::nullptr_t` as an argument (`LDnE` in
+  g++, `LDn0E` in clang), and, before g++ 16, a `long double` value;
+- the address of a part of an object as an argument (g++ writes the path,
+  clang the offset), and an address with a conversion as an argument of a
+  function template (only clang writes the conversion);
+- the abi tag of a type that is not in the signature, where only clang
+  writes it: of an entity other units cannot name; of a static local, or a
+  member of a local class, whose function is internal or neither inline
+  nor instantiated; of the type deduced for the return type of a function
+  template at global scope or in `std`. The same tag on a function and on
+  an entity of it is left out in different places;
+- the abi tag of a function or variable template, for g++ 13, which leaves
+  it out;
+- a constant or `static` entity in an unnamed namespace, which g++ marks
+  with `L`; g++ 16 marks every function and variable directly in one;
+- an unnamed class named by an alias declaration, which only clang uses as
+  its name, and an unnamed class without linkage (`$_0` in clang);
+- a member of an alias template specialization in a signature
+  (`typename X<T>::type`), for g++ 13 and 14, which write the alias;
+- a constructor inherited from a base class whose signature repeats a
+  component: g++ counts the base class among the substitutions;
+- a function with an `enable_if` or `pass_object_size` attribute, which
+  only clang writes.
 
 Tests: `crates/kiln_codegen/tests/unit_symbols.rs` compares both ways
 with the symbols `nm` lists for clang 19 and 22 and g++ 13, 14 and 16,
-and with the module kiln makes; `emission_query.rs` asks for the symbols
+and with the module kiln makes (the programs of its `unit_symbols/`
+directory with g++ only); `emission_query.rs` asks for the symbols
 of every unit of the corpus and compares them with the module.
 
 ## Translation-unit linkage names
