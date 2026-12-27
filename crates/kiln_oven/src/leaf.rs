@@ -608,6 +608,9 @@ impl Oven {
     fn leaf_trait(&mut self, b: &mut dyn SemaBridge, e: ExprId) -> Option<u128> {
         let ast = b.ast();
         let kind = ast.exprs.trait_kind(e);
+        if let Some(v) = ast.exprs.fixed_alignof(e) {
+            return Some(u128::from(v));
+        }
         let q = match ast.exprs.trait_type_arg(e) {
             Some(q) => q,
             None if kind == TraitKind::SizeOf => {
@@ -619,14 +622,14 @@ impl Oven {
         match kind {
             TraitKind::SizeOf if !is_vla(ast, q) => {
                 let t = self.types.intern(b, q);
-                if self.types.has_missing_layout(t) {
+                if self.types.has_missing_layout(b.ast(), t) {
                     return None;
                 }
                 Some(u128::from(self.types.sizeof_value(t)))
             }
             TraitKind::AlignOf | TraitKind::PreferredAlignOf if !typedef_attributed(ast, q) => {
                 let t = self.types.intern(b, q);
-                if self.types.has_missing_layout(t) {
+                if self.types.has_missing_layout(b.ast(), t) {
                     return None;
                 }
                 Some(u128::from(self.types.info(t).align))

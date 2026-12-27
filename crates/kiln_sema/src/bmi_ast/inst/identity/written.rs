@@ -162,7 +162,8 @@ impl IdentityCx<'_> {
             | K::CXXConstCastExpr
             | K::CXXReinterpretCastExpr
             | K::CXXDynamicCastExpr => {
-                self.out.push(n.value_category() as u8);
+                let braced = exprs.elided_list_element(expr).is_some();
+                self.out.push(n.value_category() as u8 | (u8::from(braced) << 7));
                 self.work.push(Work::Ty(exprs.cast_written_type(expr).unwrap_or_else(|| n.ty())));
                 self.work.push(Work::Expr(exprs.operand(expr)));
             }

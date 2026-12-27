@@ -1,6 +1,7 @@
 //! Namespace using-declaration insertions, with pre-edit and applied oracles.
 
 mod scratch;
+mod toolchain;
 
 use kiln_ast::decl::DeclKind;
 use kiln_driver::front_end::{FrontEnd, FrontEndOptions, run_front_end};
@@ -53,6 +54,7 @@ fn query(fe: &FrontEnd<'_, '_>, file: &str, name: &str) -> Result<UsingDeclPlace
 }
 
 fn check_case(
+    test: &str,
     code: &str,
     name: &str,
     check: impl Fn(&FrontEnd<'_, '_>, Result<UsingDeclPlacement, R>) + Sync,
@@ -65,8 +67,8 @@ fn check_case(
     fs::write(&applied, edit(code, name)).unwrap();
     for compat in ["19", "22"] {
         run(&source, compat, true, |fe| check(fe, query(fe, "main.cpp", name)));
-        clang(&source, compat, Oracle::Exit(0));
-        clang(&applied, compat, edited);
+        clang(test, &source, compat, Oracle::Exit(0));
+        clang(test, &applied, compat, edited);
     }
 }
 
@@ -76,24 +78,24 @@ enum Oracle {
     Error(&'static str),
 }
 
-fn clang(path: &Path, compat: &str, expect: Oracle) {
+/// `test` is the calling test, for its `skipped:` line.
+fn clang(test: &str, path: &Path, compat: &str, expect: Oracle) {
     let compiler = format!("clang++-{compat}");
     let exe = path.with_extension("run");
     let output =
         match Command::new(&compiler).arg("-std=c++20").arg(path).arg("-o").arg(&exe).output() {
             Ok(output) => output,
-            Err(err)
-                if err.kind() == std::io::ErrorKind::NotFound
-                    && std::env::var_os("KILN_REQUIRE_LLVM").is_none() =>
-            {
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                let why = format!("no {compiler} on PATH");
+                toolchain::missing(toolchain::REQUIRE_LLVM, test, &why);
                 return;
             }
             Err(err) => panic!("could not run {compiler}: {err}"),
         };
     let diagnostics = String::from_utf8_lossy(&output.stderr);
     match expect {
-        Oracle::Error(text) => assert!(
-            !output.status.success() && diagnostics.contains(text),
+        Oracle::Error(wanted) => assert!(
+            !output.status.success() && diagnostics.contains(wanted),
             "{compiler} on {}: {diagnostics}",
             path.display()
         ),
@@ -130,6 +132,7 @@ fn clean_inline_paste_and_use_before_paste_are_certified() {
         namespace dest { inline namespace version { int old = N; /*paste*/ } }
         int main() { return dest::old != 40; }";
     check_case(
+        "clean_inline_paste_and_use_before_paste_are_certified",
         code,
         "N",
         |fe, result| {
@@ -157,6 +160,7 @@ fn direct_reopening_and_same_signature_conflicts_refuse() {
         ),
     ] {
         check_case(
+            "direct_reopening_and_same_signature_conflicts_refuse",
             code,
             name,
             |fe, result| {
@@ -195,6 +199,7 @@ fn inline_and_using_declaration_conflicts_refuse_as_unproved() {
         ),
     ] {
         check_case(
+            "inline_and_using_declaration_conflicts_refuse_as_unproved",
             code,
             name,
             |fe, result| {
@@ -216,6 +221,7 @@ fn insertion_into_std_refuses() {
         namespace std { /*paste*/ }
         int main() {}";
     check_case(
+        "insertion_into_std_refuses",
         code,
         "N",
         |_, result| assert_eq!(result, Err(R::UnsupportedObserver)),
@@ -232,6 +238,7 @@ fn a_template_observer_can_certify_the_targets_introducing_token() {
         namespace dest { /*paste*/ }
         int main() { Box<int> b{0}; return b.t; }";
     check_case(
+        "a_template_observer_can_certify_the_targets_introducing_token",
         code,
         "N",
         |fe, result| {
@@ -280,6 +287,7 @@ fn ordinary_lookup_overload_growth_and_ambiguity_refuse_at_the_use() {
         ),
     ] {
         check_case(
+            "ordinary_lookup_overload_growth_and_ambiguity_refuse_at_the_use",
             code,
             name,
             |fe, result| {
@@ -301,6 +309,7 @@ fn dependent_adl_before_the_insertion_refuses_at_the_pattern() {
         namespace old { int pick(Base) { return 40; } }
         int main() { return call(dest::Tag{}) != 40; }";
     check_case(
+        "dependent_adl_before_the_insertion_refuses_at_the_pattern",
         code,
         "pick",
         |fe, result| {
@@ -319,6 +328,7 @@ fn macro_spelling_and_delivered_macro_identifiers_are_checked() {
         #undef using
         int main() {}";
     check_case(
+        "macro_spelling_and_delivered_macro_identifiers_are_checked",
         code,
         "N",
         |fe, result| {
@@ -332,6 +342,7 @@ fn macro_spelling_and_delivered_macro_identifiers_are_checked() {
         namespace dest { /*paste*/ int value = GET(); }
         int main() { return dest::value != 40; }";
     check_case(
+        "macro_spelling_and_delivered_macro_identifiers_are_checked",
         code,
         "N",
         |fe, result| {
@@ -344,6 +355,7 @@ fn macro_spelling_and_delivered_macro_identifiers_are_checked() {
         #define EMPTY()
         namespace dest { EMPTY(/*paste*/) } int main() {}";
     check_case(
+        "macro_spelling_and_delivered_macro_identifiers_are_checked",
         code,
         "N",
         |_, result| {
@@ -357,6 +369,7 @@ fn macro_spelling_and_delivered_macro_identifiers_are_checked() {
 fn unavailable_macro_history_refuses_an_otherwise_valid_insertion() {
     // Under [cpp.include] and [cpp.replace], this position-sensitive invocation
     // begins in a header and ends in the includer, leaving a gap in the history.
+    let test = "unavailable_macro_history_refuses_an_otherwise_valid_insertion";
     let dir = scratch::scratch("using-decl-macro-history");
     let source = dir.join("main.cpp");
     let applied = dir.join("applied.cpp");
@@ -376,14 +389,15 @@ int main() { return count; }
             let result = query(fe, "main.cpp", "N");
             assert_eq!(result, Err(R::UnknownMacroState(fe.interner.intern("using"))));
         });
-        clang(&source, compat, Oracle::Exit(0));
-        clang(&applied, compat, Oracle::Exit(0));
+        clang(test, &source, compat, Oracle::Exit(0));
+        clang(test, &applied, compat, Oracle::Exit(0));
     }
 }
 
 #[test]
 fn a_header_is_checked_independently_in_each_observer() {
     // [cpp.include] and [basic.scope.scope] make textual include order significant.
+    let test = "a_header_is_checked_independently_in_each_observer";
     let dir = scratch::scratch("using-decl-observers");
     let placements = "namespace dest { /*paste*/ }\n";
     let use_header = "namespace dest { int seen = N; }\n";
@@ -408,11 +422,11 @@ fn a_header_is_checked_independently_in_each_observer() {
             run(&before, compat, false, |fe| query(fe, "placement.h", "N")),
             Err(R::IncompleteObserver)
         );
-        clang(&before, compat, Oracle::Exit(0));
-        clang(&after, compat, Oracle::Exit(0));
+        clang(test, &before, compat, Oracle::Exit(0));
+        clang(test, &after, compat, Oracle::Exit(0));
         fs::write(&placement, edit(placements, "N")).unwrap();
-        clang(&before, compat, Oracle::Exit(0));
-        clang(&after, compat, Oracle::Exit(1));
+        clang(test, &before, compat, Oracle::Exit(0));
+        clang(test, &after, compat, Oracle::Exit(1));
         fs::write(&placement, placements).unwrap();
     }
 }
@@ -434,6 +448,7 @@ fn a_synthesized_range_lookup_is_outside_the_identifier_proof() {
         return total != 40;
     }";
     check_case(
+        "a_synthesized_range_lookup_is_outside_the_identifier_proof",
         code,
         "begin",
         |_, result| {
@@ -458,6 +473,7 @@ fn an_implicit_std_lookup_can_reach_the_destination_through_a_directive() {
     template<int I> int get(Range&&) { return 7; }
     int main() { auto [i] = Range{}; return i != 40; }";
     check_case(
+        "an_implicit_std_lookup_can_reach_the_destination_through_a_directive",
         code,
         "tuple_size",
         |_, result| assert_eq!(result, Err(R::UnsupportedTarget)),
@@ -485,6 +501,7 @@ fn expanded_pragma_operands_refuse_at_the_use() {
             int main() {{ dest::f(); }}"
         );
         check_case(
+            "expanded_pragma_operands_refuse_at_the_use",
             &code,
             "Count",
             |fe, result| {
@@ -505,6 +522,7 @@ fn expanded_pragma_operands_refuse_at_the_use() {
     }
     int main() { dest::call(); }"#;
     check_case(
+        "expanded_pragma_operands_refuse_at_the_use",
         code,
         "Count",
         |fe, result| {
@@ -550,6 +568,7 @@ fn earlier_lookup_pragma_operands_refuse_at_the_operand() {
         ),
     ] {
         check_case(
+            "earlier_lookup_pragma_operands_refuse_at_the_operand",
             code,
             name,
             |fe, result| {
@@ -571,6 +590,7 @@ fn the_inserted_spelling_must_precede_any_poisoning() {
             int main() {{}}"
         );
         check_case(
+            "the_inserted_spelling_must_precede_any_poisoning",
             &code,
             "N",
             |fe, result| {
@@ -584,5 +604,11 @@ fn the_inserted_spelling_must_precede_any_poisoning() {
         namespace dest { /*paste*/ }
         #pragma GCC poison N
         int main() {}";
-    check_case(code, "N", |_, result| assert!(result.is_ok(), "{result:?}"), Oracle::Exit(0));
+    check_case(
+        "the_inserted_spelling_must_precede_any_poisoning",
+        code,
+        "N",
+        |_, result| assert!(result.is_ok(), "{result:?}"),
+        Oracle::Exit(0),
+    );
 }

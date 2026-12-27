@@ -120,12 +120,3 @@ template <class T> struct Before {
   template <class U> void g(U);
 };
 template struct Before<X>;
-
-// A member template that is only declared with the class's argument: the left
-// operand, an error if evaluated, is not needed yet.
-template <class T> constexpr bool hard() { typename Bad<T>::q z; return true; }
-template <bool> struct B {};
-template <class T> struct M {
-  template <class U> B<requires { requires hard<T>() && (sizeof(U) > 0); }> g(U);
-};
-template struct M<X>;

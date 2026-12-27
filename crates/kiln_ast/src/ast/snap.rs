@@ -28,6 +28,7 @@
 //! | `fn_names` | transient | not written; read back empty and off: the consumer sets recording from its own options and marks the prefix unrecorded (spec/ast.md §24.6; stage B carries it) |
 //! | `split_greaters` | state | as data (spec/ast.md §21.2) |
 //! | `builtin_literals` | transient | not written; read back empty: a consumer's table holds its own literals only (spec/ast.md §22.4) |
+//! | `static_init_facts`, `static_init_records` | transient | not written; read back off and empty: the unit that records them records its own (spec/ast.md §25.5) |
 //! | `odr_uses` | state | as data, its query cache left out: a consumer that records continues the prefix's records, and one that does not drops them; a consumer that records refuses a snapshot made without records (spec/ast.md §29.6.11) |
 //! | `lexical_lists` | state | as data, then checked: the overlay of the lexical lists (spec/ast.md §6.1) |
 
@@ -201,6 +202,7 @@ impl Snap for Ast {
             split_greaters,
             builtin_literals: _,
             static_init_facts: _,
+            static_init_records: _,
             odr_uses,
             lexical_lists,
             availability_target: _,
@@ -209,6 +211,7 @@ impl Snap for Ast {
             instance_id: _,
             eval_rejected_gen: _,
             restored_decls: _,
+            definitions: _,
             symbols,
             inst,
         } = self;
@@ -318,6 +321,7 @@ impl Snap for Ast {
             split_greaters,
             builtin_literals: crate::builtin_literals::BuiltinLiterals::default(),
             static_init_facts: false,
+            static_init_records: crate::static_init::StaticInitRecords::default(),
             odr_uses,
             lexical_lists,
             availability_target: None,
@@ -325,6 +329,7 @@ impl Snap for Ast {
             dependent_libraries,
             instance_id: super::next_ast_id(),
             eval_rejected_gen: 0,
+            definitions: 0,
             restored_decls,
             symbols,
             inst,

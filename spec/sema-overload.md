@@ -1326,7 +1326,7 @@ old `ExprId` with `ParamFlags::INHERITED_DEFAULT`; giving one again is
 "redefinition of default argument" + "previous definition is here"; a
 parameter without a default after one with a default (after merging) is
 "missing default argument on parameter 'b'"; a block-scope redeclaration
-starts fresh (/4); friend declarations with defaults must be definitions;
+starts fresh in each block (/4; sema.md); friend declarations with defaults must be definitions;
 out-of-class members of class templates may not add defaults.
 A redeclaration of a function template may not add one ("default
 arguments cannot be added to a function template that has already been

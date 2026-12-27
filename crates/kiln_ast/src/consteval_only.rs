@@ -46,9 +46,7 @@ impl Ast {
     pub fn object_value(&self, d: DeclId) -> Option<ConstValueId> {
         match self.decls.get(d).kind() {
             DeclKind::TemplateParamObject => self.templates.param_object_value(d),
-            DeclKind::LifetimeExtendedTemporary => {
-                self.decls.lifetime_extended(d).and_then(|l| l.value)
-            }
+            DeclKind::LifetimeExtendedTemporary => self.temporary_value(d),
             DeclKind::Var => {
                 self.redecls_of(d).find_map(|x| match self.decls.var(x)?.eval.state() {
                     VarEvalState::Value(c) => Some(c),

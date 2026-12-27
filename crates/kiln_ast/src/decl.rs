@@ -1112,9 +1112,9 @@ pub enum VarPlaceholder {
 
 /// `VarData.spec`: `storage(3) tls(2) init_style(2) constexpr(1)
 /// constinit(1) inline(1) nrvo(1) exception_var(1) cxx_for_range(1)
-/// inline_implied(1) placeholder(2) static_init_fact(8) retired(1)` (the
-/// fact recorded by sema at the end of the unit when asked to, spec/ast.md
-/// §25).
+/// inline_implied(1) placeholder(2) unused(8) retired(1)`. The unused bits
+/// are always zero; `retired` stays above them because snapshots hold the
+/// raw word.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Default, Debug, kiln_snap::Snap)]
 pub struct VarSpec(u32);
 
@@ -1206,19 +1206,6 @@ impl VarSpec {
             | (1 << 6)
             | (1 << 5),
     );
-
-    /// The static-initialization fact recorded in bits 16 to 23
-    /// (spec/ast.md §25; [`DeclArena::set_static_init_fact`]), if any.
-    pub fn static_init_fact(self) -> Option<crate::static_init::StaticInitFact> {
-        crate::static_init::StaticInitFact::decode(self.0)
-    }
-
-    /// The specifiers without a static-initialization fact: what a module
-    /// image carries (the importer records its own).
-    #[must_use]
-    pub const fn without_static_init_fact(self) -> Self {
-        VarSpec(self.0 & !crate::static_init::FACT_MASK)
-    }
 }
 
 bit_accessors!(VarSpec:
@@ -1626,7 +1613,7 @@ pub struct EnumData {
     pub promotion_type: Option<QualType>,
     /// [`EnumData::SCOPED`], [`EnumData::SCOPED_STRUCT`],
     /// [`EnumData::FIXED`], [`EnumData::BEING_DEFINED`],
-    /// [`EnumData::COMPLETE`].
+    /// [`EnumData::COMPLETE`], [`EnumData::OPEN_INSTANCE`].
     pub flags: u32,
     /// Template link.
     pub templ: TemplLink,
@@ -1643,6 +1630,10 @@ impl EnumData {
     pub const BEING_DEFINED: u32 = 8;
     /// `}` seen.
     pub const COMPLETE: u32 = 16;
+    /// [`EnumData::BEING_DEFINED`] by an instantiation, without a fixed
+    /// underlying type: incomplete, and a cast to it is diagnosed
+    /// (WP-5944; a written one is WP-5954). Cleared with that bit.
+    pub const OPEN_INSTANCE: u32 = 32;
 
     /// A scoped enumeration.
     pub const fn is_scoped(&self) -> bool {
@@ -1844,7 +1835,9 @@ pub struct LetData {
     /// by `extending`.
     pub mangling_index: u32,
     /// The constant value (write-once, by the Oven for constant-initialized
-    /// static-storage references, ast.md §9).
+    /// static-storage references, ast.md §9). Read it with
+    /// [`crate::Ast::temporary_value`]: one that only the evaluation of a
+    /// static-initialization fact gave is not here (ast.md §25.3).
     pub value: Option<ConstValueId>,
 }
 
@@ -3389,7 +3382,7 @@ impl DeclArena {
     /// Retires variable `v`, one sema made for a computation of its own and
     /// that no statement, binding, capture or record names (spec/ast.md
     /// §2.4, §5.1; WP-5619): it loses its initializer, if it has one, its
-    /// `constexpr`, evaluation state, static-initialization fact and
+    /// `constexpr`, evaluation state and
     /// `USED` / `REFERENCED` flags, and is marked, so that every accessor
     /// answers for it as for a variable declared without an initializer
     /// that nothing names, whatever its context
@@ -3405,7 +3398,7 @@ impl DeclArena {
         debug_assert!(self.var_is_synthesized(v), "{v:?} is written in the source");
         let d = self.var_mut(v);
         let had_init = d.init.take().is_some();
-        d.spec = d.spec.with_constexpr(false).without_static_init_fact().with_retired(true);
+        d.spec = d.spec.with_constexpr(false).with_retired(true);
         d.eval = VarEval::default();
         let n = &mut self.nodes[v.index() as usize];
         n.flags = n.flags.without(DeclFlags::MONOTONE.without(DeclFlags::INVALID));
@@ -3477,13 +3470,6 @@ impl DeclArena {
     pub fn clear_var_constexpr(&mut self, v: DeclId) {
         let d = self.var_mut(v);
         d.spec = d.spec.with_constexpr(false);
-    }
-
-    /// Records variable `v`'s static-initialization fact (spec/ast.md
-    /// §25), replacing any recorded before.
-    pub fn set_static_init_fact(&mut self, v: DeclId, fact: crate::static_init::StaticInitFact) {
-        let d = self.var_mut(v);
-        d.spec = VarSpec((d.spec.0 & !crate::static_init::FACT_MASK) | fact.encode());
     }
 
     /// `NotEvaluated → Evaluating` (§9.2). Returns the current state
@@ -3709,6 +3695,13 @@ impl DeclArena {
         set_once(&mut self.field_mut(f).init, init, "FieldData.init", RawId::raw)
     }
 
+    /// Takes back the default member initializer of `f`, instantiated for
+    /// a computation that failed and instantiated again at the next use
+    /// (WP-5832).
+    pub fn clear_field_init(&mut self, f: DeclId) {
+        self.field_mut(f).init = None;
+    }
+
     /// Sets a bit-field's width expression (write-once; a module's
     /// declaration image builds it after the field, spec/modules.md
     /// §11.11 "Classes").
@@ -3770,7 +3763,17 @@ impl DeclArena {
     pub fn complete_enum_definition(&mut self, e: DeclId) {
         let d = self.enumeration_mut(e);
         assert!(d.flags & EnumData::BEING_DEFINED != 0, "complete_enum_definition without begin");
-        d.flags = (d.flags & !EnumData::BEING_DEFINED) | EnumData::COMPLETE;
+        let open = EnumData::BEING_DEFINED | EnumData::OPEN_INSTANCE;
+        d.flags = (d.flags & !open) | EnumData::COMPLETE;
+    }
+
+    /// The definition of `e` just begun is an instantiation's
+    /// ([`EnumData::OPEN_INSTANCE`]).
+    pub fn mark_open_enum_instance(&mut self, e: DeclId) {
+        let d = self.enumeration_mut(e);
+        if d.flags & EnumData::FIXED == 0 {
+            d.flags |= EnumData::OPEN_INSTANCE;
+        }
     }
 
     /// Sets an enumerator's value (once; enumerators with a value-dependent

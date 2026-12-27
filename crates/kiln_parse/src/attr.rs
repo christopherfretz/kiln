@@ -3,8 +3,9 @@
 //! The parser collects the attribute's scope, name and arguments and hands
 //! them to [`kiln_sema::Sema::act_on_attribute`], which decides what is
 //! known. Arguments are parsed as expressions only for the attributes that
-//! take them ([`takes_expr_args`]); the arguments of other attributes are
-//! skipped as balanced tokens.
+//! take them ([`takes_expr_args`]) and as a type-id for `preferred_name`,
+//! `preferred_type`, `gsl::Owner` and `gsl::Pointer`; the arguments of other
+//! attributes are skipped as balanced tokens.
 
 use kiln_ast::AttrId;
 use kiln_ast::attr::AttrSyntax;
@@ -1441,7 +1442,7 @@ impl Parser<'_, '_> {
                 // clang `ParseAttributeWithTypeArg`: the attribute starts
                 // at its name when it has an argument list.
                 loc = name_loc;
-                self.parse_gsl_type_arg()
+                self.parse_type_arg_clause()
             } else if clang_assume
                 && self.at(Punct::LParen)
                 && kiln_ast::attr::normalize_attr_name(&text) == "availability"
@@ -1825,10 +1826,11 @@ impl Parser<'_, '_> {
         matches!(kiln_ast::attr::normalize_attr_name(n), "enable_if" | "diagnose_if")
     }
 
-    /// `( type-id opt )` of `gsl::Owner` / `gsl::Pointer`, at the `(`
+    /// `( type-id opt )` of `gsl::Owner`, `gsl::Pointer` and
+    /// `preferred_type`, at the `(`
     /// (clang `ParseAttributeWithTypeArg`): a missing `)` is reported
     /// without skipping, so the attribute list resumes at the next token.
-    fn parse_gsl_type_arg(&mut self) -> Option<Vec<AttrArg>> {
+    fn parse_type_arg_clause(&mut self) -> Option<Vec<AttrArg>> {
         self.bump();
         if self.eat(Punct::RParen).is_some() {
             return Some(Vec::new());
@@ -1839,6 +1841,44 @@ impl Parser<'_, '_> {
         };
         self.expect(Punct::RParen)?;
         Some(vec![AttrArg::Type(t)])
+    }
+
+    /// `( type-id opt )` of `preferred_type`, at the `(` (clang
+    /// `ParseAttributeWithTypeArg`, WP-6602): the names are looked up
+    /// where the attribute is written, not at the end of the class, and
+    /// the type-id's diagnostics and written references are those of any
+    /// other. `None` for an invalid type, which drops the attribute as in
+    /// clang. Sema keeps no such attribute and clang substitutes nothing
+    /// in it, so no pattern node is remembered for a dependent name
+    /// (spec/ast.md §18.8). What the argument makes costs a module unit its
+    /// declaration image ([`kiln_sema::Sema::watch_image_argument`]).
+    fn parse_preferred_type_arg(&mut self, syntax: AttrSyntax) -> Option<Vec<AttrArg>> {
+        let made = self.s.watch_image_argument();
+        let attached = self.s.ast.written_refs.begin_unattached();
+        let args = if syntax == AttrSyntax::Gnu {
+            self.parse_gnu_preferred_type_arg()
+        } else {
+            self.parse_type_arg_clause()
+        };
+        self.s.ast.written_refs.end_unattached(attached);
+        self.s.end_image_argument(made);
+        args.filter(|a| !matches!(a[..], [AttrArg::Type(t)] if self.s.is_error_type(t)))
+    }
+
+    /// [`Parser::parse_preferred_type_arg`] in `__attribute__`: a missing
+    /// `)` is reported with its `(`, and the rest of the clause skipped.
+    fn parse_gnu_preferred_type_arg(&mut self) -> Option<Vec<AttrArg>> {
+        let open = self.bump().span.lo;
+        if self.eat(Punct::RParen).is_some() {
+            return Some(Vec::new());
+        }
+        let Some(t) = self.parse_type_id() else {
+            self.skip_until(&[Punct::RParen], false, true);
+            return None;
+        };
+        let closed = self.at(Punct::RParen);
+        self.expect_closing(Punct::RParen, Punct::LParen, open);
+        closed.then(|| vec![AttrArg::Type(t)])
     }
 
     /// The arguments of attribute `name`, if any: `Some(args)`, or `None`
@@ -2127,6 +2167,12 @@ impl Parser<'_, '_> {
         loc: Loc,
         check_count: bool,
     ) -> Option<Vec<AttrArg>> {
+        if self.at(Punct::LParen)
+            && kiln_ast::attr::normalize_attr_name(self.s.ast.symbols().as_str(name))
+                == "preferred_type"
+        {
+            return self.parse_preferred_type_arg(syntax);
+        }
         let args = self.parse_attr_args(name)?;
         if check_count
             && counted_at_parse(self.s.ast.symbols().as_str(name))
