@@ -10,14 +10,14 @@
 
 use kiln_abi::Target;
 use kiln_ast::consts::ConstStore;
-use kiln_ast::decl::{DeclFlags, DeclKind, VarStorage};
+use kiln_ast::decl::{DeclFlags, DeclKind, TlsKind, VarStorage};
 use kiln_ast::expr::{BinaryOp, CastKind, ExprFlags, ExprKind, UnaryOp};
 use kiln_ast::static_init::{StaticDestruction, StaticInit};
 use kiln_ast::stmt::StmtKind;
 use kiln_ast::types::{RecordLayout, TypeFlags, TypeView};
 use kiln_ast::{Ast, ConstValueId, DeclId, ExprId, QualType, StmtId};
 use kiln_diag::Diag;
-use kiln_oven::{Oven, SemaBridge, Subobject, SubobjectId};
+use kiln_oven::{Oven, SemaBridge, StaticInitEval, Subobject, SubobjectId};
 use kiln_source::fx::{FxHashMap, FxHashSet};
 
 /// The folded values of the expressions codegen may ask about.
@@ -45,6 +45,15 @@ pub(crate) struct Folds {
     /// that fold (clang `Expr::tryEvaluateObjectSize`), by (argument,
     /// `t`).
     pub obj_size: FxHashMap<(ExprId, u32), u64>,
+    /// WP-5556: the expressions inside a default argument or default
+    /// member initializer that hold a source-location builtin (or a use
+    /// with source-location values). `expr` has the value of those that
+    /// are candidates at the place they are written in, `uses` the one in
+    /// a use.
+    pub located: FxHashSet<ExprId>,
+    /// The values of the `located` candidates per use: (expression, the
+    /// use whose source-location values apply).
+    pub uses: FxHashMap<(ExprId, ExprId), ConstValueId>,
 }
 
 impl Folds {
@@ -61,6 +70,17 @@ impl Folds {
             return v;
         }
         self.get(e)
+    }
+
+    /// The folded value of `e` in the default argument or default member
+    /// initializer use `at` whose source-location values apply (`None`:
+    /// outside of one). `None` for a located expression that did not fold
+    /// in the use: its value elsewhere is not the use's.
+    pub fn get_in(&self, e: ExprId, at: Option<ExprId>) -> Option<ConstValueId> {
+        match at {
+            Some(at) if self.located.contains(&e) => self.uses.get(&(e, at)).copied(),
+            _ => self.get(e),
+        }
     }
 }
 
@@ -164,7 +184,11 @@ impl SemaBridge for Bridge<'_> {
 
     fn set_temporary_value(&mut self, t: DeclId, v: ConstValueId) {
         // The `_ZGR` global of a constant-initialized reference holds the
-        // value (write-once, as sema's bridge).
+        // value (write-once, as sema's bridge; one recorded with the
+        // static-initialization facts stays the value).
+        if self.ast.temporary_value(t).is_some() {
+            return;
+        }
         let _ = self.ast.decls.set_lifetime_extended_value(t, v);
     }
 
@@ -175,7 +199,20 @@ impl SemaBridge for Bridge<'_> {
 
 /// Folds every candidate expression of the translation unit.
 pub(crate) fn prepass(ast: &mut Ast, oven: &mut Oven, target: &Target) -> Folds {
-    let (cands, inits, shared, c_static, imm, statics, dtors, ps_args, arr_lists, fams) = {
+    let (
+        cands,
+        inits,
+        shared,
+        c_static,
+        imm,
+        statics,
+        dtors,
+        ps_args,
+        arr_lists,
+        fams,
+        located,
+        uses,
+    ) = {
         let mut c = Collect {
             ast,
             compat: oven.clang_compat(),
@@ -191,6 +228,11 @@ pub(crate) fn prepass(ast: &mut Ast, oven: &mut Oven, target: &Target) -> Folds 
             arr_lists: Vec::new(),
             fams: Vec::new(),
             cover: None,
+            srclocs: 0,
+            root: None,
+            located: FxHashMap::default(),
+            uses: Vec::new(),
+            walked: FxHashSet::default(),
         };
         c.tu();
         // Each entity once. A template's own variable, which shares its
@@ -211,8 +253,12 @@ pub(crate) fn prepass(ast: &mut Ast, oven: &mut Oven, target: &Target) -> Folds 
             c.ps_args,
             c.arr_lists,
             c.fams,
+            c.located,
+            c.uses,
         )
     };
+    // The initializer lists by their flexible array member's elements.
+    let objects: FxHashMap<ExprId, ExprId> = fams.iter().map(|&(init, x)| (x, init)).collect();
     let mut b =
         Bridge { ast, abi: target, cxx_year: oven.cxx_year(), aligns: FxHashMap::default() };
     let mut folds = Folds::default();
@@ -279,7 +325,17 @@ pub(crate) fn prepass(ast: &mut Ast, oven: &mut Oven, target: &Target) -> Folds 
             let (v, again) = fold_var_init(&mut b, oven, e, var);
             (form(&b, v), again)
         } else {
-            let v = oven.fold_rvalue(&mut b, e);
+            let object = objects.get(&e).filter(|_| !b.ast.lang_c);
+            let v = if let Some(init) = object {
+                // The elements follow their object, which is decided first.
+                let again = refolded.contains(init)
+                    || shared.get(init).is_some_and(|vars| {
+                        vars.iter().any(|&d| var_refolded.contains(&b.ast.first(d)))
+                    });
+                oven.static_elements(&mut b, e, again)
+            } else {
+                oven.fold_rvalue(&mut b, e)
+            };
             (form(&b, v), false)
         };
         oven.set_fold_c_static(false);
@@ -297,7 +353,7 @@ pub(crate) fn prepass(ast: &mut Ast, oven: &mut Oven, target: &Target) -> Folds 
     // the elements from it, the active member from the list).
     for &e in inits.keys() {
         if folds.get(e).is_none()
-            && let Some(x) = flexible_elements_init(b.ast, e)
+            && let Some(x) = b.ast.flexible_elements_init(e)
             && let Some(v) = folds.get(x)
             && b.ast.types.as_record(b.ast.exprs.get(e).ty()).is_some_and(|r| {
                 b.ast.decls.record(r).is_some_and(|d| d.tag == kiln_ast::decl::TagKind::Union)
@@ -322,6 +378,9 @@ pub(crate) fn prepass(ast: &mut Ast, oven: &mut Oven, target: &Target) -> Folds 
         }
     }
     array_lists(&mut b, oven, &mut folds, &tried, arr_lists);
+    use_folds(&mut b, oven, &mut folds, (&located, &uses), |e| {
+        tried.contains(&e) && !inits.contains_key(&e)
+    });
     for (e, init) in statics {
         let d = b.ast.exprs.decl(e);
         let again = refolded.contains(&init) || var_refolded.contains(&b.ast.first(d));
@@ -382,10 +441,9 @@ pub(crate) fn prepass(ast: &mut Ast, oven: &mut Oven, target: &Target) -> Folds 
             None if b.ast.is_dtor_final(d) => continue,
             None => {}
         }
-        let value = init
-            .filter(|e| !refolded.contains(e) && !var_refolded.contains(&first))
-            .and_then(|e| folds.get_var(b.ast, d, e));
-        let const_context = is_static && (init.is_none() || value.is_some());
+        let value = init.and_then(|e| folds.get_var(b.ast, d, e));
+        let again = init.is_some_and(|e| refolded.contains(&e)) || var_refolded.contains(&first);
+        let const_context = is_static && (init.is_none() || value.is_some() && !again);
         if oven.has_constant_destruction(&mut b, d, value, const_context) {
             folds.const_destroyed.insert(first);
         }
@@ -423,8 +481,8 @@ fn no_verdict(ast: &Ast, d: DeclId) -> bool {
 /// The folded value of `e`, the initializer of variable `var` (the
 /// declaration that holds it), and whether only the fallback fold gave it:
 /// the variable is then initialized statically, but not
-/// constant-initialized, so neither its uses nor its destruction see the
-/// value.
+/// constant-initialized, so its uses do not see the value, and only a
+/// `const` object's destruction does.
 fn fold_var_init(
     b: &mut Bridge<'_>,
     oven: &mut Oven,
@@ -437,11 +495,12 @@ fn fold_var_init(
         // Constant-initialized: sema's value of the initializer, not
         // evaluated again (none for a trivial default construction
         // whose object did not fold: zero-initialized all the same).
-        Some(StaticInit::Constant) => return (sema_any_value(b.ast, var), false),
-        // Not constant-initialized, initialized statically: the same
-        // fallback fold sema's decision ran.
+        Some(StaticInit::Constant) => return (b.ast.static_init_value(var), false),
+        // Not constant-initialized, initialized statically: the value of
+        // the fold where it is emitted, else the same fallback fold sema's
+        // decision ran.
         Some(StaticInit::EarlyStatic) => {
-            let v = oven.fold_static_fallback(b, e);
+            let v = sema_any_value(b.ast, var).or_else(|| oven.fold_static_fallback(b, e, var));
             return (v, v.is_some());
         }
         Some(StaticInit::Dynamic) => return (None, false),
@@ -454,8 +513,9 @@ fn fold_var_init(
     // bridge runs the reflection intrinsics (`constexpr bool b =
     // type_of(R) == ^^int;`, spec/reflection.md §8.3; `static
     // constexpr auto s = std::define_static_array(r);`, WP-479).
+    let noted = b.ast.decls.var(var).is_some_and(|v| v.spec.is_init_noted());
     if let Some(v) = sema_any_value(b.ast, var) {
-        return (Some(v), false);
+        return (Some(v), noted);
     }
     if b.ast.is_init_final(var) {
         return (None, false);
@@ -469,8 +529,20 @@ fn fold_var_init(
             .decls
             .var(var)
             .is_some_and(|v| v.eval.state() == kiln_ast::decl::VarEvalState::NotConstant);
-    if !not_constant && let Some(v) = oven.fold_constant_init(b, e, var) {
-        return (Some(v), false);
+    let refolds = is_scalar(b.ast, var) || is_init_list(b.ast, e);
+    if !not_constant {
+        // A static variable without a verdict (one an imported unit
+        // declares): decided as sema does.
+        if !b.ast.lang_c && has_static_duration(b.ast, var) {
+            return match oven.static_init(b, e, var, refolds, true) {
+                StaticInitEval::Constant(v) => (Some(v), false),
+                StaticInitEval::Folded(v) => (Some(v), true),
+                StaticInitEval::Noted | StaticInitEval::NotConstant(_) => (None, false),
+            };
+        }
+        if let Some(v) = oven.fold_constant_init(b, e, var) {
+            return (Some(v), false);
+        }
     }
     // clang `ConstantEmitter::tryEmitPrivateForVarInit`: an
     // initializer that is not constant is folded again outside
@@ -478,15 +550,14 @@ fn fold_var_init(
     // is false, a cast only a fold performs continues), where the
     // variable is emitted, and a value makes it a static initializer all
     // the same. Scalars, vectors and initializer lists (spec/codegen.md
-    // "Static initialization").
-    if !is_scalar(b.ast, var) && !is_init_list(b.ast, e) {
+    // "Static initialization"), and an initializer of any type that sema's
+    // evaluation gave a value, not constant only because of what clang notes.
+    if !refolds && !noted {
         return (None, false);
     }
     // An address cast to an integer stays one
     // (`static intptr_t i = (intptr_t)&g;`, C23 6.6p9).
-    oven.set_fold_addr_int(true);
-    let v = oven.fold_rvalue(b, e);
-    oven.set_fold_addr_int(false);
+    let v = oven.fold_static_fallback(b, e, var);
     (v, v.is_some())
 }
 
@@ -515,16 +586,7 @@ fn array_lists(
         if tried.contains(&e) || folds.expr.contains_key(&e) {
             continue;
         }
-        let ty = b.ast.exprs.get(e).ty();
-        let Some(elem) = b.ast.types.element(ty) else { continue };
-        let n = match b.ast.exprs.get(e).kind() {
-            ExprKind::CXXParenListInitExpr => {
-                b.ast.lists.get(b.ast.exprs.paren_list_inits(e)).len()
-            }
-            _ => b.ast.lists.get(b.ast.exprs.init_list_inits(e)).len(),
-        };
-        let size = kiln_abi::type_size_align(b.ast, elem, b.abi).size;
-        if (n as u64).saturating_mul(size) <= 16 {
+        if !copied_size(b, e) {
             continue;
         }
         if let Some(v) =
@@ -535,39 +597,77 @@ fn array_lists(
     }
 }
 
+/// The `located` expressions of each use of a default argument or default
+/// member initializer again (WP-5556): the value there, with the
+/// source-location values of the use `Use::at`, is what clang's
+/// `constinit` global holds too. Nothing is evaluated for a use without
+/// such values, or for an expression that holds no source location. A use
+/// inside an array list that folded has its values too: the list of an
+/// array new-expression is emitted element by element, and a `sizeof` or
+/// the mask of `__builtin_isfpclass` there has no other form.
+/// `candidate` tells the expressions the main pass tried, a variable's
+/// constant initializer excepted.
+fn use_folds(
+    b: &mut Bridge<'_>,
+    oven: &mut Oven,
+    folds: &mut Folds,
+    (located, uses): (&FxHashMap<ExprId, Vec<ExprId>>, &[Use]),
+    candidate: impl Fn(ExprId) -> bool,
+) {
+    folds.located = located.values().flatten().copied().collect();
+    for u in uses {
+        for &e in located.get(&u.root).into_iter().flatten() {
+            if !folds.uses.contains_key(&(e, u.at))
+                && (candidate(e) || (is_array_list(b.ast, e) && copied_size(b, e)))
+                && let Some(v) = oven
+                    .fold_rvalue_in(b, e, u.at)
+                    .filter(|&v| kiln_oven::automatic_referent(b.ast, v).is_none())
+            {
+                folds.uses.insert((e, u.at), v);
+            }
+        }
+    }
+}
+
+/// Whether the explicit elements of array list `e` take more than the 16
+/// bytes from which clang copies a constant.
+fn copied_size(b: &mut Bridge<'_>, e: ExprId) -> bool {
+    let ty = b.ast.exprs.get(e).ty();
+    let Some(elem) = b.ast.types.element(ty) else { return false };
+    let n = match b.ast.exprs.get(e).kind() {
+        ExprKind::CXXParenListInitExpr => b.ast.lists.get(b.ast.exprs.paren_list_inits(e)).len(),
+        _ => b.ast.lists.get(b.ast.exprs.init_list_inits(e)).len(),
+    };
+    let size = kiln_abi::type_size_align(b.ast, elem, b.abi).size;
+    (n as u64).saturating_mul(size) > 16
+}
+
+/// Whether `e` is an array initializer list clang's
+/// `AggExprEmitter::EmitArrayInit` tries as a constant (WP-1008); the
+/// size condition needs the layout ([`copied_size`]).
+fn is_array_list(ast: &Ast, e: ExprId) -> bool {
+    let n = ast.exprs.get(e);
+    matches!(n.kind(), ExprKind::InitListExpr | ExprKind::CXXParenListInitExpr)
+        && ast.types.is_array(n.ty())
+        && !n.is_type_dependent()
+        && !n.is_value_dependent()
+        && crate::class::is_trivially_copyable(ast, n.ty())
+}
+
+/// A use of default argument or default member initializer `root`, whose
+/// source-location builtins take the values of `at` (that use, or the
+/// outermost one around it).
+struct Use {
+    root: ExprId,
+    at: ExprId,
+}
+
 /// The value sema computed for `constexpr` variable `d`'s initializer.
 /// Only a `constexpr` one: sema records values only there today
 /// (`check_constexpr_init`), and a value computed for any other variable
 /// is the initialization's value only if the variable really is
 /// constant-initialized (`int y = std::is_constant_evaluated();` is 0 at
 /// run time), so the folder decides that itself.
-/// GNU: the initializer of the flexible array member that the list
-/// `init` of a static object gives elements (WP-1286). The Oven builds
-/// the object without them; they are folded on their own and
-/// `Cg::record_elems` appends them past the object.
-pub(crate) fn flexible_elements_init(ast: &Ast, init: ExprId) -> Option<ExprId> {
-    if ast.exprs.get(init).kind() != ExprKind::InitListExpr {
-        return None;
-    }
-    let r = ast.types.as_record(ast.exprs.get(init).ty())?;
-    let def = ast.definition(r)?;
-    let (parts, _, active) = crate::expr::agg_init_parts(ast, init);
-    // A union's flexible array member (GNU) is the member the list
-    // initializes; a structure's is its last member.
-    let last = if ast.decls.record(def).is_some_and(|x| x.tag == kiln_ast::decl::TagKind::Union) {
-        active?
-    } else {
-        ast.decls.members(def).filter(|&m| ast.decls.get(m).kind() == DeclKind::Field).last()?
-    };
-    let lt = ast.decls.get(last).ty()?;
-    let x = *parts.last()?;
-    let sized = matches!(
-        ast.types.canonical_view(ast.exprs.get(x).ty()),
-        TypeView::ConstantArray(c) if c.size > 0
-    );
-    (matches!(ast.types.canonical_view(lt), TypeView::IncompleteArray(_)) && sized).then_some(x)
-}
-
 /// The initialization kind sema recorded for variable `d` (spec/ast.md
 /// §25), when the unit records them and it was decided.
 fn recorded_init(ast: &Ast, d: DeclId) -> Option<StaticInit> {
@@ -586,14 +686,22 @@ fn recorded_destruction(ast: &Ast, d: DeclId) -> Option<StaticDestruction> {
     ast.static_init_fact(d).and_then(|f| f.destruction)
 }
 
-/// The evaluated value sema recorded for variable `d`, `constexpr` or
-/// not: with a recorded constant-initialization fact it is the value of
-/// that initialization (spec/ast.md §25.2).
+/// The evaluated value sema's checks recorded for variable `d`
+/// (spec/ast.md §9.2), `constexpr` or not.
 fn sema_any_value(ast: &Ast, d: DeclId) -> Option<ConstValueId> {
     match ast.decls.var(d)?.eval.state() {
         kiln_ast::decl::VarEvalState::Value(c) => Some(c),
         _ => None,
     }
+}
+
+/// Whether variable `d` has static or thread storage duration
+/// ([basic.stc.static], [basic.stc.thread]).
+fn has_static_duration(ast: &Ast, d: DeclId) -> bool {
+    let Some(v) = ast.decls.var(d) else { return false };
+    v.spec.tls() != TlsKind::None
+        || matches!(v.spec.storage(), VarStorage::Static | VarStorage::Extern)
+        || !ast.decls.get(d).ctx().is_some_and(|c| ast.decls.get(c).kind().is_function())
 }
 
 /// Whether variable `d` has a scalar type (arithmetic, enumeration,
@@ -679,12 +787,24 @@ struct Collect<'a> {
     arr_lists: Vec<(ExprId, Option<ExprId>)>,
     /// GNU: the variable initializers that give a flexible array member
     /// elements, each with those elements' initializer
-    /// ([`flexible_elements_init`]).
+    /// ([`Ast::flexible_elements_init`]).
     fams: Vec<(ExprId, ExprId)>,
     /// The innermost enclosing initializer that covers the expressions
     /// being walked: an array list, or a variable initializer whose value
     /// is emitted as a constant when it folds.
     cover: Option<ExprId>,
+    /// How many source-location builtins, and uses with source-location
+    /// values, the walk has met: an expression holds one when it grew
+    /// inside.
+    srclocs: u32,
+    /// The default argument or default member initializer being walked.
+    root: Option<ExprId>,
+    /// The expressions that hold a source location, by `root`.
+    located: FxHashMap<ExprId, Vec<ExprId>>,
+    /// The uses with source-location values.
+    uses: Vec<Use>,
+    /// The initializers [`Collect::immediates`] has walked, by use.
+    walked: FxHashSet<(ExprId, Option<ExprId>)>,
 }
 
 impl Collect<'_> {
@@ -734,10 +854,10 @@ impl Collect<'_> {
                 // `static const int c = 5;` to `store i32 5`).
                 DeclKind::Field => {
                     if let Some(init) = ast.decls.field(d).and_then(|f| f.init) {
-                        self.immediates(init, None, 0);
+                        self.immediates(Some((init, None)));
                         let n = ast.exprs.get(init);
                         if !n.is_type_dependent() && !n.is_value_dependent() {
-                            self.expr(init);
+                            self.initializer(init);
                         }
                     }
                 }
@@ -787,7 +907,7 @@ impl Collect<'_> {
             };
         if fold {
             self.out.push(init);
-            if let Some(x) = flexible_elements_init(ast, init) {
+            if let Some(x) = ast.flexible_elements_init(init) {
                 self.out.push(x);
                 self.fams.push((init, x));
             }
@@ -1027,7 +1147,28 @@ impl Collect<'_> {
         self.expr(e);
     }
 
+    /// Default argument or default member initializer `e`, whose uses
+    /// share the expression.
+    fn initializer(&mut self, e: ExprId) {
+        let saved = self.root.replace(e);
+        self.expr(e);
+        self.root = saved;
+    }
+
     fn expr(&mut self, e: ExprId) {
+        let before = self.srclocs;
+        self.candidates(e);
+        if self.srclocs != before
+            && let Some(root) = self.root
+        {
+            self.located.entry(root).or_default().push(e);
+        }
+    }
+
+    /// The candidates in `e` (inlined: the walk recurses once per level).
+    #[allow(clippy::inline_always, reason = "a second frame per level costs stack")]
+    #[inline(always)]
+    fn candidates(&mut self, e: ExprId) {
         let ast = self.ast;
         let n = ast.exprs.get(e);
         match n.kind() {
@@ -1096,15 +1237,7 @@ impl Collect<'_> {
             | ExprKind::CXXTemporaryObjectExpr => {
                 self.ps_args.extend(crate::builtins::object_size_args(ast, e));
             }
-            // clang `AggExprEmitter::EmitArrayInit` tries an array of
-            // trivially copyable elements as a constant (WP-1008); the size
-            // condition needs the layout ([`array_lists`]).
-            ExprKind::InitListExpr | ExprKind::CXXParenListInitExpr
-                if ast.types.is_array(n.ty())
-                    && !n.is_type_dependent()
-                    && !n.is_value_dependent()
-                    && crate::class::is_trivially_copyable(ast, n.ty()) =>
-            {
+            ExprKind::InitListExpr | ExprKind::CXXParenListInitExpr if is_array_list(ast, e) => {
                 self.arr_lists.push((e, self.cover));
                 let saved = self.cover.replace(e);
                 for c in ast.exprs.children(e, &ast.lists) {
@@ -1113,6 +1246,7 @@ impl Collect<'_> {
                 self.cover = saved;
                 return;
             }
+            ExprKind::SourceLocExpr => self.srclocs += 1,
             // clang `EmitCXXNewAllocSize` tries the array bound as a constant.
             ExprKind::CXXNewExpr => self.out.extend(ast.exprs.new_extra(e).array_size),
             ExprKind::StmtExpr => self.stmt(ast.exprs.stmt_expr_body(e)),
@@ -1123,14 +1257,18 @@ impl Collect<'_> {
                 if self.defaults.insert(p)
                     && let Some(d) = ast.decls.param(p).and_then(|x| x.default_arg)
                 {
-                    self.expr(d);
+                    self.initializer(d);
                 }
-                self.default_arg(e, None, 0);
+                if ast.exprs.source_loc_values(e).is_some() {
+                    self.srclocs += 1;
+                }
+                self.immediates(default_arg_init(ast, e));
             }
             // A default member initializer use with its own source-location
             // values: its immediate invocations are evaluated per use.
             ExprKind::CXXDefaultInitExpr if ast.exprs.source_loc_values(e).is_some() => {
-                self.default_init(e, None, 0);
+                self.srclocs += 1;
+                self.immediates(default_member_init(ast, e));
             }
             // clang `ScalarExprEmitter::VisitArraySubscriptExpr` visits a
             // vector base as a scalar: `VisitDeclRefExpr`'s
@@ -1175,57 +1313,63 @@ impl Collect<'_> {
 }
 
 impl Collect<'_> {
-    /// The immediate invocations of the default argument use `u` (nested
-    /// in the use `at`, if any): sema leaves them unevaluated in the
+    /// The immediate invocations of the default argument or default member
+    /// initializer `init` of a use (an initializer, with the use when that
+    /// has source-location values): sema leaves them unevaluated in the
     /// parameter's default argument (spec/sema.md §5.10), so the prepass
     /// evaluates them per use, with that use's source-location values
-    /// (clang `BuildCXXDefaultArgExpr`'s rewritten argument).
-    fn default_arg(&mut self, u: ExprId, at: Option<ExprId>, depth: u32) {
+    /// (clang `BuildCXXDefaultArgExpr`'s rewritten argument). The uses in
+    /// it, at any depth, are evaluated in the outermost one with values.
+    /// An initializer is walked once per such use, however often the use
+    /// takes it.
+    fn immediates(&mut self, init: Option<(ExprId, Option<ExprId>)>) {
         let ast = self.ast;
-        let p = ast.exprs.default_arg_param(u);
-        let Some(d) = ast.decls.param(p).and_then(|x| x.default_arg) else { return };
-        if depth > 32 {
-            return;
-        }
-        let at = at.or_else(|| ast.exprs.source_loc_values(u).is_some().then_some(u));
-        self.immediates(d, at, depth);
-    }
-
-    /// As [`Collect::default_arg`], for the default member initializer
-    /// use `u`.
-    fn default_init(&mut self, u: ExprId, at: Option<ExprId>, depth: u32) {
-        let ast = self.ast;
-        let f = ast.exprs.default_init_field(u);
-        let Some(d) = ast.decls.field(f).and_then(|x| x.init) else { return };
-        if depth > 32 {
-            return;
-        }
-        let at = at.or_else(|| ast.exprs.source_loc_values(u).is_some().then_some(u));
-        self.immediates(d, at, depth);
-    }
-
-    /// The unevaluated immediate invocations in `root`, a default argument
-    /// or default member initializer (evaluated in the use `at`).
-    fn immediates(&mut self, root: ExprId, at: Option<ExprId>, depth: u32) {
-        let ast = self.ast;
-        let mut stack = vec![root];
-        while let Some(x) = stack.pop() {
-            match ast.exprs.get(x).kind() {
-                ExprKind::ConstantExpr if ast.exprs.constant_value(x).is_none() => {
-                    self.imm.push((x, at));
-                }
-                ExprKind::CXXDefaultArgExpr => self.default_arg(x, at, depth + 1),
-                ExprKind::CXXDefaultInitExpr if at.is_some() => {
-                    self.default_init(x, at, depth + 1);
-                }
-                ExprKind::CXXNoexceptExpr
-                | ExprKind::TypeTraitExpr
-                | ExprKind::ArrayTypeTraitExpr
-                | ExprKind::ExpressionTraitExpr => {}
-                _ => ast.exprs.children_into(x, &ast.lists, &mut stack),
+        let mut roots: Vec<_> = init.into_iter().collect();
+        let mut stack = Vec::new();
+        while let Some(key @ (root, at)) = roots.pop() {
+            if !self.walked.insert(key) {
+                continue;
             }
+            if let Some(at) = at {
+                self.uses.push(Use { root, at });
+            }
+            let first = roots.len();
+            stack.push(root);
+            while let Some(x) = stack.pop() {
+                let init = match ast.exprs.get(x).kind() {
+                    ExprKind::ConstantExpr if ast.exprs.constant_value(x).is_none() => {
+                        self.imm.push((x, at));
+                        continue;
+                    }
+                    ExprKind::CXXDefaultArgExpr => default_arg_init(ast, x),
+                    ExprKind::CXXDefaultInitExpr if at.is_some() => default_member_init(ast, x),
+                    ExprKind::CXXNoexceptExpr
+                    | ExprKind::TypeTraitExpr
+                    | ExprKind::ArrayTypeTraitExpr
+                    | ExprKind::ExpressionTraitExpr => continue,
+                    _ => {
+                        ast.exprs.children_into(x, &ast.lists, &mut stack);
+                        continue;
+                    }
+                };
+                roots.extend(init.map(|(d, u)| (d, at.or(u))));
+            }
+            roots[first..].reverse();
         }
     }
+}
+
+/// The default argument the use `u` takes, with `u` when it has
+/// source-location values.
+fn default_arg_init(ast: &Ast, u: ExprId) -> Option<(ExprId, Option<ExprId>)> {
+    let d = ast.decls.param(ast.exprs.default_arg_param(u))?.default_arg?;
+    Some((d, ast.exprs.source_loc_values(u).map(|_| u)))
+}
+
+/// As [`default_arg_init`], for the default member initializer use `u`.
+fn default_member_init(ast: &Ast, u: ExprId) -> Option<(ExprId, Option<ExprId>)> {
+    let d = ast.decls.field(ast.exprs.default_init_field(u))?.init?;
+    Some((d, ast.exprs.source_loc_values(u).map(|_| u)))
 }
 
 /// Whether `e` (through parentheses and no-op casts) names a variable of const,

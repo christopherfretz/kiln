@@ -22,6 +22,7 @@
 pub(crate) mod attrs;
 mod names;
 mod pretty;
+mod reached;
 
 use std::fmt::Write as _;
 use std::io;
@@ -29,7 +30,9 @@ use std::io;
 use kiln_source::{FileId, Loc, SourceManager};
 
 pub use names::AstNames;
+pub(crate) use names::{write_param_position, write_replaced_param_position};
 pub use pretty::pretty_function;
+pub use reached::{Late, constant_reaches_late, reaches_late};
 
 use crate::Ast;
 use crate::attr::AttrKind;
@@ -470,8 +473,9 @@ impl<'a, W: io::Write> Dumper<'a, W> {
                 key: false,
                 subst_key_args: false,
                 subst_names: None,
-                subst_function_frame: None,
+                subst_name_frame: None,
                 positional_template_parms: false,
+                param_positions: false,
                 spans: None,
                 plain_ast: false,
                 exact_floats: false,
@@ -479,6 +483,7 @@ impl<'a, W: io::Write> Dumper<'a, W> {
                 pos_observer: None,
                 unnamed_locs: None,
                 dedup_nns_template_kw: opts.written_tags,
+                shared_part: None,
             },
             opts,
             out,
@@ -1760,7 +1765,7 @@ impl<'a, W: io::Write> Dumper<'a, W> {
             // The static-initialization fact, where it is recorded, while
             // the unit records them (§25.4).
             if ast.static_init_facts
-                && let Some(f) = spec.static_init_fact()
+                && let Some(f) = ast.static_init_records.get(d).map(|r| r.fact)
             {
                 self.line.push_str(" static-init=");
                 self.line.push_str(f.init.name());
@@ -1772,6 +1777,9 @@ impl<'a, W: io::Write> Dumper<'a, W> {
                 if let Some(x) = f.destruction {
                     self.line.push_str(" static-destroy=");
                     self.line.push_str(x.name());
+                }
+                if f.late {
+                    self.line.push_str(" static-init-late");
                 }
                 self.line.push_str(" static-plain=");
                 self.line.push_str(f.plain.name());

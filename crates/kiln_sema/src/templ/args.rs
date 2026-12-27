@@ -1672,7 +1672,7 @@ impl Sema<'_, '_> {
                             self.key_scope_set_spelling_root(key, t);
                         }
                     } else {
-                        self.key_scope_poison_missing_root(key);
+                        self.key_scope_note_missing_root(key);
                     }
                 } else {
                     self.check_skip_root_type(key, t);
@@ -1946,6 +1946,7 @@ impl Sema<'_, '_> {
             self.note_template_arg_use(f, self.eloc(e));
         }
         let arg = r?;
+        self.note_template_arg_vars(e);
         if let ArgView::Value { value, .. } = arg.view()
             && self.const_designates_templated(value)
         {
@@ -2306,7 +2307,7 @@ impl Sema<'_, '_> {
         } else {
             (e, ety)
         };
-        if self.in_template() && self.unevaluated == 0 {
+        if self.in_template() && !self.in_unevaluated() {
             *named = self.referenced_decl_of_callee(e).filter(|&f| self.kind_of(f).is_function());
         }
         let t = &self.ast.types;

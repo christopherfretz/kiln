@@ -364,7 +364,8 @@ impl DeclFlags {
     pub const DEPENDENT_CTX: DeclFlags = DeclFlags(64);
     /// Injected by `define_aggregate` (§10).
     pub const INJECTED: DeclFlags = DeclFlags(128);
-    /// The flags sema may set after creation (§2.4).
+    /// The flags sema may set after creation (§2.4); only retiring a
+    /// variable clears any ([`DeclArena::retire_init`]).
     pub const MONOTONE: DeclFlags = DeclFlags(1 | 4 | 8);
 
     /// No flags.
@@ -1111,10 +1112,10 @@ pub enum VarPlaceholder {
 
 /// `VarData.spec`: `storage(3) tls(2) init_style(2) constexpr(1)
 /// constinit(1) inline(1) nrvo(1) exception_var(1) cxx_for_range(1)
-/// inline_implied(1) placeholder(2) static_init_fact(8)
-/// init_final(1) dtor_final(1) static_plain(3)` (the fact, `static_plain`
-/// with it, recorded by sema at the end of the unit when asked to, the two
-/// `final` bits at the variable's declaration, spec/ast.md §25).
+/// inline_implied(1) placeholder(2) unused(8) retired(1)
+/// init_final(1) dtor_final(1) init_noted(1)` (spec/ast.md §25.1). The unused bits
+/// are always zero; `retired` stays above them because snapshots hold the
+/// raw word.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Default, Debug, kiln_snap::Snap)]
 pub struct VarSpec(u32);
 
@@ -1207,20 +1208,12 @@ impl VarSpec {
             | (1 << 5),
     );
 
-    /// The static-initialization fact recorded in bits 16 to 23 and 26 to 28
-    /// (spec/ast.md §25; [`DeclArena::set_static_init_fact`]), if any.
-    pub fn static_init_fact(self) -> Option<crate::static_init::StaticInitFact> {
-        crate::static_init::StaticInitFact::decode(self.0)
-    }
-
-    /// The specifiers without a static-initialization fact,
-    /// [`Self::is_init_final`] and [`Self::is_dtor_final`]: what a module
-    /// image carries (the importer records its own).
+    /// The specifiers without
+    /// [`Self::is_init_final`], [`Self::is_dtor_final`] and
+    /// [`Self::is_init_noted`]: what a module image carries (the importer records its own).
     #[must_use]
-    pub const fn without_static_init_fact(self) -> Self {
-        VarSpec(self.0 & !crate::static_init::FACT_MASK)
-            .with_init_final(false)
-            .with_dtor_final(false)
+    pub const fn without_init_verdicts(self) -> Self {
+        self.with_init_final(false).with_dtor_final(false).with_init_noted(false)
     }
 }
 
@@ -1244,17 +1237,33 @@ bit_accessors!(VarSpec:
     /// `!isInlineSpecified()`; codegen's `weak_odr` rule for a redundant
     /// out-of-class redeclaration, spec/codegen.md "Static data members").
     is_inline_implied / with_inline_implied = 13;
+    /// The variable is retired (spec/ast.md §5.1): set by
+    /// [`DeclArena::retire_init`] only, never cleared, and in no module
+    /// image (its writer refuses a variable that has it).
+    is_retired / with_retired = 24;
     /// The variable's initialization was settled as dynamic at its
     /// declaration: the initializer was no constant initializer there and
     /// did not fold, and the variable is emitted there, so a definition
     /// seen later does not change it (spec/ast.md §25.1; set by sema with
     /// [`VarEvalState::NotConstant`], [`DeclArena::set_init_final`]).
-    is_init_final / with_init_final = 24;
+    is_init_final / with_init_final = 25;
     /// The variable was found not to have constant destruction at its
     /// declaration: its destructor is registered, whatever definition is
     /// seen later (spec/ast.md §25.1; set by sema,
     /// [`DeclArena::set_dtor_final`]).
-    is_dtor_final / with_dtor_final = 25;
+    is_dtor_final / with_dtor_final = 26;
+    /// With [`VarEvalState::NotConstant`]: the variable's initializer has a
+    /// value at its declaration but relied on a behaviour that is not
+    /// constant (a floating division by zero, an enumeration value out of
+    /// range at compat >= 22), or the variable is neither a scalar nor
+    /// initialized by a list and is emitted at a later place than its
+    /// declaration (the end of the unit or of a namespace), and code generation folds it again whatever its
+    /// type ([`DeclArena::set_init_noted`]). With
+    /// [`VarEvalState::Value`]: the value is that fold's, taken where the
+    /// variable is emitted ([`DeclArena::set_static_fold`]): it is
+    /// initialized statically, but not constant-initialized (spec/ast.md
+    /// §25.1; set by sema).
+    is_init_noted / with_init_noted = 27;
 );
 
 /// The state of a variable's constant evaluation (spec/ast.md §9.2), 4
@@ -1636,7 +1645,7 @@ pub struct EnumData {
     pub promotion_type: Option<QualType>,
     /// [`EnumData::SCOPED`], [`EnumData::SCOPED_STRUCT`],
     /// [`EnumData::FIXED`], [`EnumData::BEING_DEFINED`],
-    /// [`EnumData::COMPLETE`].
+    /// [`EnumData::COMPLETE`], [`EnumData::OPEN_INSTANCE`].
     pub flags: u32,
     /// Template link.
     pub templ: TemplLink,
@@ -1653,6 +1662,10 @@ impl EnumData {
     pub const BEING_DEFINED: u32 = 8;
     /// `}` seen.
     pub const COMPLETE: u32 = 16;
+    /// [`EnumData::BEING_DEFINED`] by an instantiation, without a fixed
+    /// underlying type: incomplete, and a cast to it is diagnosed
+    /// (WP-5944; a written one is WP-5954). Cleared with that bit.
+    pub const OPEN_INSTANCE: u32 = 32;
 
     /// A scoped enumeration.
     pub const fn is_scoped(&self) -> bool {
@@ -1854,7 +1867,9 @@ pub struct LetData {
     /// by `extending`.
     pub mangling_index: u32,
     /// The constant value (write-once, by the Oven for constant-initialized
-    /// static-storage references, ast.md §9).
+    /// static-storage references, ast.md §9). Read it with
+    /// [`crate::Ast::temporary_value`]: one that only the evaluation of a
+    /// static-initialization fact gave is not here (ast.md §25.3).
     pub value: Option<ConstValueId>,
 }
 
@@ -1947,6 +1962,10 @@ pub struct ColdDeclData {
     pub record_pack: ColdMap<DeclId, u16>,
     /// Contract assertions (P2900): `ListId` of contract-spec indices.
     pub contracts: ColdMap<DeclId, ListId>,
+    /// Function of the library that the evaluator runs by a body made for
+    /// it → the range-based `for`s of that body, five expressions each
+    /// (a `ListId` of `ExprId`s; read by [`crate::ast::Ast::eval_loops`]).
+    pub eval_loops: ColdMap<DeclId, ListId>,
     /// `asm("label")`.
     pub asm_label: ColdMap<DeclId, StringLitId>,
     /// Alignment overrides (`alignas`).
@@ -2118,6 +2137,7 @@ impl Default for ColdDeclData {
             dtor_delete_this: ColdMap::new("dtor_delete_this"),
             record_pack: ColdMap::new("record_pack"),
             contracts: ColdMap::new("contracts"),
+            eval_loops: ColdMap::new("eval_loops"),
             asm_label: ColdMap::new("asm_label"),
             alignment: ColdMap::new("alignment"),
             deprecation: ColdMap::new("deprecation"),
@@ -2157,7 +2177,7 @@ impl Default for ColdDeclData {
 }
 
 impl ColdDeclData {
-    fn rows(&self) -> [MemRow; 46] {
+    fn rows(&self) -> [MemRow; 47] {
         [
             self.lexical_ctx.mem_row(),
             self.written_ns.mem_row(),
@@ -2172,6 +2192,7 @@ impl ColdDeclData {
             self.dtor_delete_this.mem_row(),
             self.record_pack.mem_row(),
             self.contracts.mem_row(),
+            self.eval_loops.mem_row(),
             self.asm_label.mem_row(),
             self.alignment.mem_row(),
             self.deprecation.mem_row(),
@@ -3390,6 +3411,68 @@ impl DeclArena {
         r
     }
 
+    /// Retires variable `v`, one sema made for a computation of its own and
+    /// that no statement, binding, capture or record names (spec/ast.md
+    /// §2.4, §5.1; WP-5619): it loses its initializer, if it has one, its
+    /// `constexpr`, evaluation state and
+    /// `USED` / `REFERENCED` flags, and is marked, so that every accessor
+    /// answers for it as for a variable declared without an initializer
+    /// that nothing names, whatever its context
+    /// ([`DeclArena::var_is_retired`]). The only way an initializer is ever
+    /// cleared; the odr-use records go apart
+    /// ([`crate::odr_uses::OdrUses::forget`]). The variable stays, and
+    /// [`DeclArena::var_is_synthesized`] says that sema made it.
+    ///
+    /// # Panics
+    /// If `v` is not a variable; in debug builds also if it is not
+    /// [`DeclArena::var_is_synthesized`].
+    pub fn retire_init(&mut self, v: DeclId) {
+        debug_assert!(self.var_is_synthesized(v), "{v:?} is written in the source");
+        let d = self.var_mut(v);
+        let had_init = d.init.take().is_some();
+        d.spec = d.spec.with_constexpr(false).with_retired(true);
+        d.eval = VarEval::default();
+        let n = &mut self.nodes[v.index() as usize];
+        n.flags = n.flags.without(DeclFlags::MONOTONE.without(DeclFlags::INVALID));
+        if had_init {
+            self.bump_decl_gen();
+        }
+    }
+
+    /// Whether variable `d` is retired ([`DeclArena::retire_init`]): sema
+    /// made it for a computation that is over, it has no initializer, and
+    /// nothing uses it. What decides is this mark, not the context: a
+    /// variable of a statement expression in a local class or enumeration
+    /// has that class or enumeration as its context, not a function. False
+    /// for a declaration that is not a variable.
+    pub fn var_is_retired(&self, d: DeclId) -> bool {
+        self.var(d).is_some_and(|v| v.spec.is_retired())
+    }
+
+    /// Whether sema made variable `v`, retired ([`DeclArena::retire_init`])
+    /// or not: it is implicit; or it is a local of
+    /// a defaulted function, which has none in the source; or it is an
+    /// unnamed structured binding declaration whose bindings all stand at
+    /// its own location (a written one's stand after its `[`).
+    pub fn var_is_synthesized(&self, v: DeclId) -> bool {
+        let n = self.get(v);
+        if n.kind() != DeclKind::Var {
+            return false;
+        }
+        n.has(DeclFlags::IMPLICIT)
+            || n.ctx()
+                .and_then(|c| self.function(c))
+                .is_some_and(|f| f.spec.defaulted() != Defaulted::No)
+            || n.name() == DeclName::EMPTY
+                && self.decomp_bindings(v).is_some()
+                && self
+                    .cold
+                    .binding_decomp
+                    .iter()
+                    .filter(|&(_, &d)| d == v)
+                    .all(|(b, _)| self.get(b).loc() == n.loc())
+    }
+
     /// Records the block-scope local object index (`Ast::local_index`,
     /// spec/ast.md §4.2; WP-4833) on variable `v`.
     pub fn set_local_index(&mut self, v: DeclId, index: u32) {
@@ -3421,18 +3504,35 @@ impl DeclArena {
         d.spec = d.spec.with_constexpr(false);
     }
 
-    /// Records variable `v`'s static-initialization fact (spec/ast.md
-    /// §25), replacing any recorded before.
-    pub fn set_static_init_fact(&mut self, v: DeclId, fact: crate::static_init::StaticInitFact) {
-        let d = self.var_mut(v);
-        d.spec = VarSpec((d.spec.0 & !crate::static_init::FACT_MASK) | fact.encode());
-    }
-
     /// Settles variable `v`'s initialization as dynamic
     /// ([`VarSpec::is_init_final`]).
     pub fn set_init_final(&mut self, v: DeclId) {
         let d = self.var_mut(v);
         d.spec = d.spec.with_init_final(true);
+    }
+
+    /// Notes that code generation folds variable `v`'s initializer again
+    /// whatever its type ([`VarSpec::is_init_noted`]).
+    pub fn set_init_noted(&mut self, v: DeclId) {
+        let d = self.var_mut(v);
+        d.spec = d.spec.with_init_noted(true);
+    }
+
+    /// `NotConstant → Value(value)` of variable `v`, not
+    /// constant-initialized, whose initializer folds to `value` where it
+    /// is emitted ([`VarSpec::is_init_noted`]).
+    ///
+    /// # Panics
+    /// If the state is not `NotConstant`.
+    pub fn set_static_fold(&mut self, v: DeclId, value: ConstValueId) {
+        let d = self.var_mut(v);
+        assert_eq!(
+            d.eval.state(),
+            VarEvalState::NotConstant,
+            "a fold of a variable with a verdict"
+        );
+        d.eval = VarEval(value.index());
+        d.spec = d.spec.with_init_noted(true);
     }
 
     /// Settles variable `v`'s destruction as registered
@@ -3665,6 +3765,13 @@ impl DeclArena {
         set_once(&mut self.field_mut(f).init, init, "FieldData.init", RawId::raw)
     }
 
+    /// Takes back the default member initializer of `f`, instantiated for
+    /// a computation that failed and instantiated again at the next use
+    /// (WP-5832).
+    pub fn clear_field_init(&mut self, f: DeclId) {
+        self.field_mut(f).init = None;
+    }
+
     /// Sets a bit-field's width expression (write-once; a module's
     /// declaration image builds it after the field, spec/modules.md
     /// §11.11 "Classes").
@@ -3726,7 +3833,17 @@ impl DeclArena {
     pub fn complete_enum_definition(&mut self, e: DeclId) {
         let d = self.enumeration_mut(e);
         assert!(d.flags & EnumData::BEING_DEFINED != 0, "complete_enum_definition without begin");
-        d.flags = (d.flags & !EnumData::BEING_DEFINED) | EnumData::COMPLETE;
+        let open = EnumData::BEING_DEFINED | EnumData::OPEN_INSTANCE;
+        d.flags = (d.flags & !open) | EnumData::COMPLETE;
+    }
+
+    /// The definition of `e` just begun is an instantiation's
+    /// ([`EnumData::OPEN_INSTANCE`]).
+    pub fn mark_open_enum_instance(&mut self, e: DeclId) {
+        let d = self.enumeration_mut(e);
+        if d.flags & EnumData::FIXED == 0 {
+            d.flags |= EnumData::OPEN_INSTANCE;
+        }
     }
 
     /// Sets an enumerator's value (once; enumerators with a value-dependent

@@ -470,7 +470,9 @@ its first written declaration (`Ast::contract_first`).
   violation block; the `contract_violation` object (`.contract`, with
   its `.contract.loc` source location `{file, function, line,
   column}`, where the function is clang's `__PRETTY_FUNCTION__` and
-  the column is the keyword's) is a private constant, one per
+  the column is the keyword's; in a macro invocation, line and column
+  are where the outermost invocation starts, as in GCC 16.1, spec/ast.md
+  §5.8 "Position") is a private constant, one per
   assertion and detection mode. Under `observe`/`enforce` the predicate
   runs in an implicit `catch (...)` whose handler calls
   `handle_contract_violation` with detection mode

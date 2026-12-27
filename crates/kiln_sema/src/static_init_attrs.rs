@@ -323,6 +323,10 @@ impl Sema<'_, '_> {
     /// written on it is off the lists and did not reach it.
     #[inline]
     pub(crate) fn note_lost_attrs(&mut self, to: DeclId, ds: &DeclSpec, d: &Declarator) {
+        // The two lists: `check_decl_attrs`, which every caller runs before,
+        // has marked `to` for each attribute it dropped. Most callers keep
+        // from it what goes into the type (a calling convention, `mode`):
+        // only the comparison here with what was attached finds that.
         if d.asm_label.is_some() || !d.attrs.is_empty() || !ds.attrs.is_empty() {
             self.note_written_attrs(to, ds, d);
         }

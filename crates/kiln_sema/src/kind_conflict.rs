@@ -24,7 +24,7 @@ use kiln_source::symbol::Symbol;
 
 use crate::Sema;
 use crate::decl::sym_str;
-use crate::lookup::{LookupKind, is_tag_kind};
+use crate::lookup::{Found, LookupKind, is_tag_kind};
 
 /// What a new declaration whose name may conflict is.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -364,49 +364,142 @@ impl Sema<'_, '_> {
         true
     }
 
-    /// An unqualified elaborated-type-specifier `keyword name` whose tag
-    /// lookup found `tag` in an outer scope while a nearer scope declares
-    /// `name` as a typedef, type alias or class template
-    /// ([basic.lookup.elab]/1 ignores only non-type names, so that one is
-    /// found; [dcl.type.elab]/2 then makes the reference ill-formed).
-    /// clang `LookupTagName` sees type names too, then
-    /// `err_tag_reference_non_tag`. A typedef of the same name in the
-    /// same scope naming a tag (`typedef struct A A;`) is looked through,
-    /// as clang's `ActOnTag` does. True when diagnosed.
+    /// The rule of [`LookupKind::Elaborated`] for `keyword name`, unqualified
+    /// or a name of `qualifier`, whose tag lookup found `tag`: a typedef,
+    /// type alias or type template that lookup finds instead of the tag, in a
+    /// nearer scope, or beside it makes the reference ill-formed
+    /// ([basic.lookup.elab]/1 ignores only non-type names,
+    /// [dcl.type.elab]/2). Reported as clang does: with
+    /// `err_tag_reference_non_tag` instead of the tag, and by
+    /// [`Self::diagnose_ambiguous_tag`] beside it. True when diagnosed.
     pub(crate) fn diagnose_tag_hidden_by_type_name(
         &mut self,
         keyword: TagKeyword,
-        name: Symbol,
+        (name, loc): (Symbol, Loc),
+        qualifier: Option<DeclId>,
         tag: DeclId,
-        loc: Loc,
     ) -> bool {
-        // C17 6.2.3p1: a typedef name never hides a tag in C.
+        // C17 6.2.3p1: a typedef name never hides a tag in C. The lookup
+        // below finds tags only there; this return saves it.
         if self.is_c() {
             return false;
         }
-        let found = self.lookup_name(name, LookupKind::Type).decls;
+        let found = self.lookup_elaborated(name, qualifier);
+        if found.decls.len() > 1 && self.diagnose_ambiguous_tag(name, qualifier, loc) {
+            return true;
+        }
         let first = self.ast.first(tag);
-        if found.is_empty() || found.iter().any(|&d| self.ast.first(d) == first) {
+        // The tag itself, also beside a typedef-name that the tag was
+        // diagnosed as redeclaring.
+        if found.decls.iter().any(|&d| self.ast.first(d) == first) {
             return false;
         }
-        if found.iter().any(|&d| self.typedef_names_own_tag(d, name)) {
+        if found.decls.iter().any(|&d| self.ast.typedef_names_own_tag(d)) {
             return false;
         }
-        self.diagnose_tag_reference_non_tag(keyword, name, &found, loc)
+        self.diagnose_tag_reference_non_tag(keyword, name, &found.decls, loc)
     }
 
-    /// Whether typedef `td` names a class or enumeration `name` of its
-    /// own scope (`typedef struct A A;`), which an elaborated name looks
-    /// through.
-    fn typedef_names_own_tag(&self, td: DeclId, name: Symbol) -> bool {
-        let Some(u) = self.ast.decls.typedef(td).map(|t| t.underlying) else { return false };
-        let t = self.ast.types.canonical(u);
-        let Some(x) = self.ast.types.as_record(t).or_else(|| self.ast.types.as_enum(t)) else {
-            return false;
+    /// What an elaborated-type-specifier's name finds
+    /// ([`LookupKind::Elaborated`]), for a check: the reference's own lookup
+    /// has set the lookup-time mark (spec/ast.md §18.17.1).
+    pub(crate) fn lookup_elaborated(&self, name: Symbol, qualifier: Option<DeclId>) -> Found {
+        self.lmarks.suspend(true);
+        let found = match qualifier {
+            Some(q) => self.lookup_qualified(q, name, LookupKind::Elaborated),
+            None => self.lookup_name(name, LookupKind::Elaborated),
         };
-        self.ast.decls.get(x).name() == DeclName::ident(name)
-            && self.ast.decls.get(x).ctx().map(|c| self.ast.redecl_context(c))
-                == self.ast.decls.get(td).ctx().map(|c| self.ast.redecl_context(c))
+        self.lmarks.suspend(false);
+        found
+    }
+
+    /// Reports the reference `keyword name`, unqualified or a name of
+    /// `qualifier`, whose tag lookup found the several entities `tags`. A
+    /// typedef-name or type template of a nearer scope hides them all
+    /// ([`LookupKind::Elaborated`] finds it alone) and is reported instead.
+    pub(crate) fn diagnose_ambiguous_tag_reference(
+        &mut self,
+        keyword: TagKeyword,
+        (name, loc): (Symbol, Loc),
+        qualifier: Option<DeclId>,
+        tags: &[DeclId],
+    ) {
+        if self.diagnose_ambiguous_tag(name, qualifier, loc) {
+            return;
+        }
+        let found = self.lookup_elaborated(name, qualifier).decls;
+        if self.diagnose_tag_reference_non_tag(keyword, name, &found, loc) {
+            return;
+        }
+        let mut tags = tags.to_vec();
+        if qualifier.is_some() {
+            tags.reverse();
+        }
+        self.diagnose_ambiguous_reference(DeclName::ident(name), &tags, qualifier.is_none(), loc);
+    }
+
+    /// Reports the reference to the tag `name`, unqualified or a name of
+    /// `qualifier`, whose lookup finds several entities. Through the
+    /// using-directives of a qualifying namespace, a tag of one namespace
+    /// beside another name of a second one is clang's `err_hidden_tag`, also
+    /// when a typedef-name designates that tag; otherwise two names for one
+    /// type are no ambiguity ([basic.lookup.general]/4). True when diagnosed.
+    fn diagnose_ambiguous_tag(
+        &mut self,
+        name: Symbol,
+        qualifier: Option<DeclId>,
+        loc: Loc,
+    ) -> bool {
+        let found = self.lookup_elaborated(name, qualifier);
+        let dname = DeclName::ident(name);
+        if self.diagnose_member_ambiguity(&found, dname, loc) {
+            return true;
+        }
+        let is_tag = |d: DeclId| is_tag_kind(self.kind_of(d));
+        // clang lists the declarations latest-nominated first, and resolves
+        // each nominated namespace alone: one with a tag and a typedef-name
+        // for it gives the tag.
+        let nominated = qualifier.map_or(Vec::new(), |q| self.nominated_results(q, dname));
+        let mut decls: Vec<DeclId> = Vec::new();
+        for &d in nominated.iter().rev().flatten() {
+            if found.decls.contains(&d) && !decls.contains(&d) {
+                decls.push(d);
+            }
+        }
+        if nominated.is_empty() {
+            decls.clone_from(&found.decls);
+        }
+        let of_tag = |own: &[DeclId]| matches!(own, &[d] if is_tag(d));
+        if nominated.iter().any(|own| of_tag(own)) && nominated.iter().any(|own| !of_tag(own)) {
+            let mut msg = self.diag(DiagId::sema_hidden_tag, loc).arg(sym_str(self, name));
+            for (tags, note) in
+                [(true, DiagId::note_hidden_tag), (false, DiagId::note_hiding_object)]
+            {
+                for &d in decls.iter().filter(|&&d| is_tag(d) == tags) {
+                    msg = msg.with_note(self.diag(note, self.conflict_loc(d)));
+                }
+            }
+            self.emit(msg);
+            return true;
+        }
+        if !self.is_ambiguous_lookup(&found) {
+            return false;
+        }
+        self.diagnose_ambiguous_reference(dname, &decls, qualifier.is_none(), loc);
+        true
+    }
+
+    /// What `struct q::name` finds in each namespace that `q` nominates, in
+    /// the order of the lookup. Empty when `q` itself declares the name.
+    fn nominated_results(&self, q: DeclId, name: DeclName) -> Vec<Vec<DeclId>> {
+        // For symmetry with `lookup_elaborated`. No test can see it: this only
+        // repeats a lookup that has left the same marks.
+        self.lmarks.suspend(true);
+        let hits = self.lookup_qualified_walk(q, name, LookupKind::Elaborated, true).1.udirs;
+        self.lmarks.suspend(false);
+        hits.chunk_by(|a, b| a.nominated == b.nominated)
+            .map(|own| self.filter(own.iter().map(|h| h.decl), LookupKind::Elaborated).decls)
+            .collect()
     }
 
     /// `friend class-key name;` whose ordinary lookup finds a typedef,
@@ -431,7 +524,7 @@ impl Sema<'_, '_> {
         );
         if !non_tag
             || prev.is_some_and(|p| self.ast.first(p) == self.ast.first(t))
-            || self.typedef_names_own_tag(t, name)
+            || self.ast.typedef_names_own_tag(t)
         {
             return false;
         }

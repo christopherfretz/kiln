@@ -945,12 +945,10 @@ impl Parser<'_, '_> {
                 self.parse_statement()
             };
         }
-        if constant {
-            self.s.enter_constant_evaluated();
-        }
+        let context = constant.then(|| self.s.enter_constant_expression());
         let c = self.parse_condition();
-        if constant {
-            self.s.exit_constant_evaluated(None);
+        if let Some(context) = context {
+            self.s.exit_constant_expression(None, context);
         }
         let Some(c) = c else {
             self.skip_until(&[Punct::RParen], false, true);
@@ -1983,7 +1981,7 @@ impl Parser<'_, '_> {
                 self.skip_sub_statement();
                 return None;
             };
-            inc = Some(e);
+            inc = Some(self.s.act_on_for_increment(e));
         }
         self.expect_closing(Punct::RParen, Punct::LParen, open);
         self.note_non_gluing_rparen();
