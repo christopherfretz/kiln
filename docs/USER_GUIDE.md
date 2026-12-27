@@ -736,7 +736,18 @@ building kiln, to compile in an LLVM directory to try before the search
 or a GCC driver outside `/usr` (spec/driver.md, "LLVM discovery" and
 "GCC installation"). When kiln is started under the name of a GCC driver
 (`argv[0]` is `/opt/gcc-16/bin/g++`, as a tool that replays a compilation
-database does), it uses that driver's own GCC instead. `KILN_GIT_SHA` is the
+database does), it uses that driver's own GCC instead. Such a command may
+also have GCC's code-generation options. kiln does what
+`-fno-lifetime-dse`, `-fstack-reuse=`, `-falign-functions=` and
+`-malign-functions=` ask for. With `-fstack-reuse=none` no two objects of a
+function share a place, variable length arrays excepted; a store that nothing
+reads by the language's rules can still be removed, as in g++. kiln ignores an
+option that only chooses how GCC optimizes; `-v` lists those. Any other option
+of GCC's that kiln does not know is an `unknown argument` error, as it is with
+every other program (spec/driver.md, "Options of a GCC driver's command", has
+both lists).
+
+`KILN_GIT_SHA` is the
 commit that `--version` and a crash report name (7 to 40 hex digits). Without
 it the build takes the commit of the checkout it is in, and a build from a
 source archive says `unknown`. A checkout whose git directory is named only by

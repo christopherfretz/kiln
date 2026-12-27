@@ -55,16 +55,22 @@ keys  key=sat:CStyle@20:37<int *, X<int, 3>> rows=1 unaccounted=0 cert=1
 keys  key=sat:CStyle@20:37<int *, X<int, 3>> place=written:concept@25:20
 keys  key=sat:CStyle@20:37<int *, X<int, 3>> made=spec:20:76-20:78 expr 'kk' -> kk@11:5 spec=CStyle@20:37 adl-ns= routes=ord(::->kk@11:5)
 keys  key=sat:CStyle@20:37<int *, X<int, 3>> root[0]=requires (int *t, X<int, 3> &u) { }
-keys  key=sat:Cast@17:37<int *, X<int, 0>> rows=1 unaccounted=0 cert=1
+keys  key=sat:Cast@17:37<int *, X<int, 0>> rows=1 unaccounted=1 cert=0
 keys  key=sat:Cast@17:37<int *, X<int, 0>> place=written:concept@22:20
 keys  key=sat:Cast@17:37<int *, X<int, 0>> made=spec:17:87-17:89 expr 'kk' -> kk@11:5 spec=Cast@17:37 adl-ns= routes=ord(::->kk@11:5)
 keys  key=sat:Cast@17:37<int *, X<int, 0>> root[0]=requires (int *t, X<int, 0> &u) { }
-keys  key=sat:Comma@18:37<int *, X<int, 1>> rows=2 unaccounted=0 cert=1
+keys  key=sat:Cast@17:37<int *, X<int, 0>> unaccounted-misses=1
+keys  key=sat:Cast@17:37<int *, X<int, 0>> miss-at=17:37 reason=miss-in-key
+keys  key=sat:Comma@18:37<int *, X<int, 1>> rows=2 unaccounted=1 cert=0
 keys  key=sat:Comma@18:37<int *, X<int, 1>> place=written:concept@23:20
 keys  key=sat:Comma@18:37<int *, X<int, 1>> made=spec:18:92-18:93 operator ',' -> (builtin) spec=Comma@18:37 how=builtin routes=none
 keys  key=sat:Comma@18:37<int *, X<int, 1>> made=spec:18:94-18:96 expr 'kk' -> kk@11:5 spec=Comma@18:37 adl-ns= routes=ord(::->kk@11:5)
 keys  key=sat:Comma@18:37<int *, X<int, 1>> root[0]=requires (int *t, X<int, 1> &u) { }
-keys  key=sat:Size@19:37<int *, X<int, 2>> rows=1 unaccounted=0 cert=1
+keys  key=sat:Comma@18:37<int *, X<int, 1>> unaccounted-misses=1
+keys  key=sat:Comma@18:37<int *, X<int, 1>> miss-at=18:37 reason=miss-in-key
+keys  key=sat:Size@19:37<int *, X<int, 2>> rows=1 unaccounted=1 cert=0
 keys  key=sat:Size@19:37<int *, X<int, 2>> place=written:concept@24:20
 keys  key=sat:Size@19:37<int *, X<int, 2>> made=spec:19:77-19:79 expr 'kk' -> kk@11:5 spec=Size@19:37 adl-ns= routes=ord(::->kk@11:5)
 keys  key=sat:Size@19:37<int *, X<int, 2>> root[0]=requires (int *t, X<int, 2> &u) { }
+keys  key=sat:Size@19:37<int *, X<int, 2>> unaccounted-misses=1
+keys  key=sat:Size@19:37<int *, X<int, 2>> miss-at=19:37 reason=miss-in-key

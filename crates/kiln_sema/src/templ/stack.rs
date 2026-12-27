@@ -910,6 +910,7 @@ impl Sema<'_, '_> {
             self.ast.written_refs.note_instantiation_gap();
             return false;
         }
+        self.bmi.started = self.bmi.started.wrapping_add(1);
         self.record_instantiation_frame(kind, entity, template, local_trial);
         if kind.is_instantiation() {
             self.inst.report.open();
@@ -1016,6 +1017,7 @@ impl Sema<'_, '_> {
         let _t = crate::templ::deduce_stats::timer("pop_inst_frame");
         let Some(f) = self.inst.stack.pop() else { return };
         self.dm_frame_popped();
+        self.written_walk_prov.call_lookups.leave(self.inst.stack.len());
         if let Some(part) = Self::on_demand_part_for_frame(f.kind) {
             // Not a read of the body being parsed: the evaluation that
             // reached the part accounts for it (spec/ast.md §18.14.11).

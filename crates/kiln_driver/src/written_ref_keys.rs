@@ -321,6 +321,19 @@ impl Keys<'_, '_> {
     }
 }
 
+/// `-fkiln-dump-written-ref-census`: the census of `ast`, and before it the
+/// number of shadow-comparison mismatches, if there are any. The census ends
+/// with its `census-naming-audit-misses` line: `cargo xtask written-refs
+/// census` takes an output without that end for one that was cut off
+/// (WP-6312).
+pub(crate) fn written_ref_census(ast: &Ast, shadow_repeat_mismatches: usize) -> String {
+    let census = ast.written_refs.dump_census(ast);
+    if shadow_repeat_mismatches == 0 {
+        return census;
+    }
+    format!("census-shadow-repeat-mismatches {shadow_repeat_mismatches}\n{census}")
+}
+
 #[cfg(test)]
 mod tests {
     use kiln_ast::written_refs::{
@@ -329,7 +342,7 @@ mod tests {
     };
     use kiln_source::{Loc, Span};
 
-    use super::{NoKeyReason, no_entity};
+    use super::{NoKeyReason, no_entity, written_ref_census};
 
     fn row(flags: u8) -> WrittenRef {
         WrittenRef {
@@ -355,5 +368,20 @@ mod tests {
         assert_eq!(no_entity(&row(REF_BUILTIN)), NoKeyReason::Builtin);
         assert_eq!(no_entity(&row(0)), NoKeyReason::NoEntity);
         assert_eq!(no_entity(&row(REF_INEXACT | REF_MEMBER)), NoKeyReason::NoEntity);
+    }
+
+    /// WP-6312: the naming line ends the census, with and without mismatches.
+    #[test]
+    fn the_naming_line_ends_the_census() {
+        let ast = kiln_ast::Ast::new(
+            std::sync::Arc::new(kiln_source::symbol::Interner::new()),
+            kiln_ast::types::TypeContext::default(),
+        );
+        for mismatches in [0, 2] {
+            let census = written_ref_census(&ast, mismatches);
+            assert!(census.ends_with("\ncensus-naming-audit-misses 0\n"), "{census}");
+            let line = census.contains("census-shadow-repeat-mismatches 2\n");
+            assert_eq!(line, mismatches == 2, "{census}");
+        }
     }
 }

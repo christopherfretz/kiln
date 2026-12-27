@@ -1763,7 +1763,7 @@ impl<'a, W: io::Write> Dumper<'a, W> {
             // The static-initialization fact, where it is recorded, while
             // the unit records them (§25.4).
             if ast.static_init_facts
-                && let Some(f) = spec.static_init_fact()
+                && let Some(f) = ast.static_init_records.get(d).map(|r| r.fact)
             {
                 self.line.push_str(" static-init=");
                 self.line.push_str(f.init.name());

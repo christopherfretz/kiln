@@ -1,0 +1,157 @@
+block_using_found_mod.cppm:3:36-3:37  type  'A' -> A@block_using_found_mod.cppm:3:17 in=(anonymous)@block_using_found_mod.cppm:3:37
+block_using_found_mod.cppm:4:36-4:37  type  'A' -> A@block_using_found_mod.cppm:4:17 in=(anonymous)@block_using_found_mod.cppm:4:37
+block_using_found_mod.cppm:8:36-8:37  type  'A' -> A@block_using_found_mod.cppm:8:17 in=(anonymous)@block_using_found_mod.cppm:8:37
+block_using_found_mod.cppm:8:39-8:40  type  'A' -> A@block_using_found_mod.cppm:8:17 in=(anonymous)@block_using_found_mod.cppm:8:40
+block_using_found_mod.cppm:11:47-11:48  type  'T' -> T@block_using_found_mod.cppm:11:24 in=t@block_using_found_mod.cppm:11:49
+block_using_found_mod.cppm:12:9-12:10  nns  'd' -> d@block_using_found_mod.cppm:2:11 in=g@block_using_found_mod.cppm:12:12 routes=ord(::->d@block_using_found_mod.cppm:2:11)
+block_using_found_mod.cppm:12:12-12:13  using-decl  'g' -> d::g@block_using_found_mod.cppm:3:34 q=block_using_found_mod.cppm:12:9 in=g@block_using_found_mod.cppm:12:12 routes=qual(d@block_using_found_mod.cppm:2:11->d::g@block_using_found_mod.cppm:3:34)
+block_using_found_mod.cppm:13:10-13:11  expr  'g' -> (dependent) in=plain@block_using_found_mod.cppm:11:41 def=1+adl
+block_using_found_mod.cppm:13:10-13:11  expr  'g' def=d::g@block_using_found_mod.cppm:3:34 found=g@block_using_found_mod.cppm:12:12
+block_using_found_mod.cppm:13:10-13:11  expr  'g' -> d::g<int>@block_using_found_mod.cppm:3:34 found=g@block_using_found_mod.cppm:12:12 spec=plain<int>@block_using_found_mod.cppm:11:41 adl-ns= routes=ord(plain@block_using_found_mod.cppm:11:41->g@block_using_found_mod.cppm:12:12)
+block_using_found_mod.cppm:13:12-13:13  expr  't' -> t@block_using_found_mod.cppm:11:49 in=plain@block_using_found_mod.cppm:11:41
+block_using_found_mod.cppm:13:19-13:20  type  'T' -> T@block_using_found_mod.cppm:11:24 in=plain@block_using_found_mod.cppm:11:41
+block_using_found_mod.cppm:13:17-13:18  expr  'g' -> (dependent) in=plain@block_using_found_mod.cppm:11:41 def=1+adl
+block_using_found_mod.cppm:13:17-13:18  expr  'g' def=d::g@block_using_found_mod.cppm:3:34 found=g@block_using_found_mod.cppm:12:12
+block_using_found_mod.cppm:13:17-13:18  expr  'g' -> d::g<int>@block_using_found_mod.cppm:3:34 found=g@block_using_found_mod.cppm:12:12 spec=plain<int>@block_using_found_mod.cppm:11:41 adl-ns= routes=ord(plain@block_using_found_mod.cppm:11:41->g@block_using_found_mod.cppm:12:12)
+block_using_found_mod.cppm:13:22-13:23  expr  't' -> t@block_using_found_mod.cppm:11:49 in=plain@block_using_found_mod.cppm:11:41
+block_using_found_mod.cppm:13:15-13:16  operator  '+' -> (dependent) in=plain@block_using_found_mod.cppm:11:41 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+block_using_found_mod.cppm:13:15-13:16  operator  '+' -> (builtin) spec=plain<int>@block_using_found_mod.cppm:11:41 how=builtin routes=none
+block_using_found_mod.cppm:13:28-13:29  expr  'g' -> (dependent) in=plain@block_using_found_mod.cppm:11:41 def=1
+block_using_found_mod.cppm:13:28-13:29  expr  'g' def=d::g@block_using_found_mod.cppm:3:34 found=g@block_using_found_mod.cppm:12:12
+block_using_found_mod.cppm:13:28-13:29  expr  'g' -> d::g<int>@block_using_found_mod.cppm:3:34 found=g@block_using_found_mod.cppm:12:12 spec=plain<int>@block_using_found_mod.cppm:11:41 routes=ord(plain@block_using_found_mod.cppm:11:41->g@block_using_found_mod.cppm:12:12)
+block_using_found_mod.cppm:13:31-13:32  expr  't' -> t@block_using_found_mod.cppm:11:49 in=plain@block_using_found_mod.cppm:11:41
+block_using_found_mod.cppm:13:25-13:26  operator  '+' -> (dependent) in=plain@block_using_found_mod.cppm:11:41 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+block_using_found_mod.cppm:13:25-13:26  operator  '+' -> (builtin) spec=plain<int>@block_using_found_mod.cppm:11:41 how=builtin routes=none
+block_using_found_mod.cppm:16:46-16:47  type  'T' -> T@block_using_found_mod.cppm:16:24 in=t@block_using_found_mod.cppm:16:48
+block_using_found_mod.cppm:17:9-17:10  nns  'd' -> d@block_using_found_mod.cppm:2:11 in=g@block_using_found_mod.cppm:17:12 routes=ord(::->d@block_using_found_mod.cppm:2:11)
+block_using_found_mod.cppm:17:12-17:13  using-decl  'g' -> d::g@block_using_found_mod.cppm:3:34 q=block_using_found_mod.cppm:17:9 in=g@block_using_found_mod.cppm:17:12 routes=qual(d@block_using_found_mod.cppm:2:11->d::g@block_using_found_mod.cppm:3:34)
+block_using_found_mod.cppm:18:9-18:10  nns  'k' -> k@block_using_found_mod.cppm:7:11 in=g@block_using_found_mod.cppm:18:12 routes=ord(::->k@block_using_found_mod.cppm:7:11)
+block_using_found_mod.cppm:18:12-18:13  using-decl  'g' -> k::g@block_using_found_mod.cppm:8:34 q=block_using_found_mod.cppm:18:9 in=g@block_using_found_mod.cppm:18:12 routes=qual(k@block_using_found_mod.cppm:7:11->k::g@block_using_found_mod.cppm:8:34)
+block_using_found_mod.cppm:19:10-19:11  expr  'g' -> (dependent) in=both@block_using_found_mod.cppm:16:41 def=2+adl
+block_using_found_mod.cppm:19:10-19:11  expr  'g' def=d::g@block_using_found_mod.cppm:3:34 found=g@block_using_found_mod.cppm:17:12
+block_using_found_mod.cppm:19:10-19:11  expr  'g' def=k::g@block_using_found_mod.cppm:8:34 found=g@block_using_found_mod.cppm:18:12
+block_using_found_mod.cppm:19:10-19:11  expr  'g' -> d::g<int>@block_using_found_mod.cppm:3:34 found=g@block_using_found_mod.cppm:17:12 spec=both<int>@block_using_found_mod.cppm:16:41 adl-ns= routes=ord(both@block_using_found_mod.cppm:16:41->g@block_using_found_mod.cppm:17:12)
+block_using_found_mod.cppm:19:12-19:13  expr  't' -> t@block_using_found_mod.cppm:16:48 in=both@block_using_found_mod.cppm:16:41
+block_using_found_mod.cppm:19:17-19:18  expr  'g' -> (dependent) in=both@block_using_found_mod.cppm:16:41 def=2+adl
+block_using_found_mod.cppm:19:17-19:18  expr  'g' def=d::g@block_using_found_mod.cppm:3:34 found=g@block_using_found_mod.cppm:17:12
+block_using_found_mod.cppm:19:17-19:18  expr  'g' def=k::g@block_using_found_mod.cppm:8:34 found=g@block_using_found_mod.cppm:18:12
+block_using_found_mod.cppm:19:17-19:18  expr  'g' -> k::g<int>@block_using_found_mod.cppm:8:34 found=g@block_using_found_mod.cppm:18:12 spec=both<int>@block_using_found_mod.cppm:16:41 adl-ns= routes=ord(both@block_using_found_mod.cppm:16:41->g@block_using_found_mod.cppm:18:12)
+block_using_found_mod.cppm:19:19-19:20  expr  't' -> t@block_using_found_mod.cppm:16:48 in=both@block_using_found_mod.cppm:16:41
+block_using_found_mod.cppm:19:22-19:23  expr  't' -> t@block_using_found_mod.cppm:16:48 in=both@block_using_found_mod.cppm:16:41
+block_using_found_mod.cppm:19:15-19:16  operator  '+' -> (dependent) in=both@block_using_found_mod.cppm:16:41 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+block_using_found_mod.cppm:19:15-19:16  operator  '+' -> (builtin) spec=both<int>@block_using_found_mod.cppm:16:41 how=builtin routes=none
+block_using_found_mod.cppm:22:48-22:49  type  'T' -> T@block_using_found_mod.cppm:22:24 in=t@block_using_found_mod.cppm:22:50
+block_using_found_mod.cppm:23:9-23:10  nns  'd' -> d@block_using_found_mod.cppm:2:11 in=g@block_using_found_mod.cppm:23:12 routes=ord(::->d@block_using_found_mod.cppm:2:11)
+block_using_found_mod.cppm:23:12-23:13  using-decl  'g' -> d::g@block_using_found_mod.cppm:3:34 q=block_using_found_mod.cppm:23:9 in=g@block_using_found_mod.cppm:23:12 routes=qual(d@block_using_found_mod.cppm:2:11->d::g@block_using_found_mod.cppm:3:34)
+block_using_found_mod.cppm:25:11-25:12  nns  'k' -> k@block_using_found_mod.cppm:7:11 in=g@block_using_found_mod.cppm:25:14 routes=ord(::->k@block_using_found_mod.cppm:7:11)
+block_using_found_mod.cppm:25:14-25:15  using-decl  'g' -> k::g@block_using_found_mod.cppm:8:34 q=block_using_found_mod.cppm:25:11 in=g@block_using_found_mod.cppm:25:14 routes=qual(k@block_using_found_mod.cppm:7:11->k::g@block_using_found_mod.cppm:8:34)
+block_using_found_mod.cppm:26:12-26:13  expr  'g' -> (dependent) in=nested@block_using_found_mod.cppm:22:41 def=1+adl
+block_using_found_mod.cppm:26:12-26:13  expr  'g' def=k::g@block_using_found_mod.cppm:8:34 found=g@block_using_found_mod.cppm:25:14
+block_using_found_mod.cppm:26:12-26:13  expr  'g' -> k::g<int>@block_using_found_mod.cppm:8:34 found=g@block_using_found_mod.cppm:25:14 spec=nested<int>@block_using_found_mod.cppm:22:41 adl-ns= routes=ord(nested@block_using_found_mod.cppm:22:41->g@block_using_found_mod.cppm:25:14)
+block_using_found_mod.cppm:26:14-26:15  expr  't' -> t@block_using_found_mod.cppm:22:50 in=nested@block_using_found_mod.cppm:22:41
+block_using_found_mod.cppm:26:17-26:18  expr  't' -> t@block_using_found_mod.cppm:22:50 in=nested@block_using_found_mod.cppm:22:41
+block_using_found_mod.cppm:30:48-30:49  type  'T' -> T@block_using_found_mod.cppm:30:24 in=t@block_using_found_mod.cppm:30:50
+block_using_found_mod.cppm:31:9-31:10  nns  'd' -> d@block_using_found_mod.cppm:2:11 in=g@block_using_found_mod.cppm:31:12 routes=ord(::->d@block_using_found_mod.cppm:2:11)
+block_using_found_mod.cppm:31:12-31:13  using-decl  'g' -> d::g@block_using_found_mod.cppm:3:34 q=block_using_found_mod.cppm:31:9 in=g@block_using_found_mod.cppm:31:12 routes=qual(d@block_using_found_mod.cppm:2:11->d::g@block_using_found_mod.cppm:3:34)
+block_using_found_mod.cppm:32:23-32:24  expr  'g' -> (dependent) in=lambda(type-parameter-0-0)::(lambda)::operator()@block_using_found_mod.cppm:32:10 def=1+adl
+block_using_found_mod.cppm:32:23-32:24  expr  'g' def=d::g@block_using_found_mod.cppm:3:34 found=g@block_using_found_mod.cppm:31:12
+block_using_found_mod.cppm:32:23-32:24  expr  'g' -> d::g<int>@block_using_found_mod.cppm:3:34 found=g@block_using_found_mod.cppm:31:12 spec=lambda<int>@block_using_found_mod.cppm:30:41 adl-ns= routes=ord(lambda@block_using_found_mod.cppm:30:41->g@block_using_found_mod.cppm:31:12)
+block_using_found_mod.cppm:32:25-32:26  expr  't' -> t@block_using_found_mod.cppm:30:50 in=lambda(type-parameter-0-0)::(lambda)::operator()@block_using_found_mod.cppm:32:10
+block_using_found_mod.cppm:32:30-32:31  operator  '(' -> (dependent) close=block_using_found_mod.cppm:32:31 in=lambda@block_using_found_mod.cppm:30:41 search=operator():per-instantiation(member,conversions)
+block_using_found_mod.cppm:32:30-32:31  operator  '(' -> lambda(int)::(lambda)::operator()@block_using_found_mod.cppm:32:10 spec=lambda<int>@block_using_found_mod.cppm:30:41 how=member routes=none search=operator():member+conversions
+block_using_found_mod.cppm:35:49-35:50  type  'T' -> T@block_using_found_mod.cppm:35:24 in=t@block_using_found_mod.cppm:35:51
+block_using_found_mod.cppm:36:9-36:10  nns  'd' -> d@block_using_found_mod.cppm:2:11 in=g@block_using_found_mod.cppm:36:12 routes=ord(::->d@block_using_found_mod.cppm:2:11)
+block_using_found_mod.cppm:36:12-36:13  using-decl  'g' -> d::g@block_using_found_mod.cppm:3:34 q=block_using_found_mod.cppm:36:9 in=g@block_using_found_mod.cppm:36:12 routes=qual(d@block_using_found_mod.cppm:2:11->d::g@block_using_found_mod.cppm:3:34)
+block_using_found_mod.cppm:38:11-38:12  nns  'd' -> d@block_using_found_mod.cppm:2:11 in=(lambda at block_using_found_mod.cppm:37:10)::h@block_using_found_mod.cppm:38:14 routes=ord(::->d@block_using_found_mod.cppm:2:11)
+block_using_found_mod.cppm:38:14-38:15  using-decl  'h' -> d::h@block_using_found_mod.cppm:4:34 q=block_using_found_mod.cppm:38:11 in=(lambda at block_using_found_mod.cppm:37:10)::h@block_using_found_mod.cppm:38:14 routes=qual(d@block_using_found_mod.cppm:2:11->d::h@block_using_found_mod.cppm:4:34)
+block_using_found_mod.cppm:39:32-39:33  expr  'g' -> (dependent) in=generic(type-parameter-0-0)::(lambda)::operator()(type-parameter-1-0)::(lambda)::operator()@block_using_found_mod.cppm:39:12 def=1+adl
+block_using_found_mod.cppm:39:32-39:33  expr  'g' def=d::g@block_using_found_mod.cppm:3:34 found=g@block_using_found_mod.cppm:36:12
+block_using_found_mod.cppm:39:32-39:33  expr  'g' -> d::g<int>@block_using_found_mod.cppm:3:34 found=g@block_using_found_mod.cppm:36:12 spec=generic(int)::(lambda)::operator()(int)::(lambda)::operator()<int>@block_using_found_mod.cppm:39:12 adl-ns= routes=ord(generic@block_using_found_mod.cppm:35:41->g@block_using_found_mod.cppm:36:12)
+block_using_found_mod.cppm:39:34-39:35  expr  'y' -> y@block_using_found_mod.cppm:39:20 in=generic(type-parameter-0-0)::(lambda)::operator()(type-parameter-1-0)::(lambda)::operator()@block_using_found_mod.cppm:39:12
+block_using_found_mod.cppm:39:39-39:40  expr  'h' -> (dependent) in=generic(type-parameter-0-0)::(lambda)::operator()(type-parameter-1-0)::(lambda)::operator()@block_using_found_mod.cppm:39:12 def=1+adl
+block_using_found_mod.cppm:39:39-39:40  expr  'h' def=d::h@block_using_found_mod.cppm:4:34 found=(lambda at block_using_found_mod.cppm:37:10)::h@block_using_found_mod.cppm:38:14
+block_using_found_mod.cppm:39:39-39:40  expr  'h' -> d::h<int>@block_using_found_mod.cppm:4:34 found=(lambda at block_using_found_mod.cppm:37:10)::h@block_using_found_mod.cppm:38:14 spec=generic(int)::(lambda)::operator()(int)::(lambda)::operator()<int>@block_using_found_mod.cppm:39:12 adl-ns= routes=ord(generic(type-parameter-0-0)::(lambda)::operator()@block_using_found_mod.cppm:37:10->(lambda at block_using_found_mod.cppm:37:10)::h@block_using_found_mod.cppm:38:14)
+block_using_found_mod.cppm:39:41-39:42  expr  'y' -> y@block_using_found_mod.cppm:39:20 in=generic(type-parameter-0-0)::(lambda)::operator()(type-parameter-1-0)::(lambda)::operator()@block_using_found_mod.cppm:39:12
+block_using_found_mod.cppm:39:37-39:38  operator  '+' -> (dependent) in=generic(type-parameter-0-0)::(lambda)::operator()(type-parameter-1-0)::(lambda)::operator()@block_using_found_mod.cppm:39:12 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+block_using_found_mod.cppm:39:37-39:38  operator  '+' -> (builtin) spec=generic(int)::(lambda)::operator()(int)::(lambda)::operator()<int>@block_using_found_mod.cppm:39:12 how=builtin routes=none
+block_using_found_mod.cppm:39:47-39:48  expr  'x' -> x@block_using_found_mod.cppm:37:18 in=generic(type-parameter-0-0)::(lambda)::operator()@block_using_found_mod.cppm:37:10
+block_using_found_mod.cppm:39:46-39:47  operator  '(' -> (dependent) close=block_using_found_mod.cppm:39:48 in=generic(type-parameter-0-0)::(lambda)::operator()@block_using_found_mod.cppm:37:10 search=operator():per-instantiation(member,conversions)
+block_using_found_mod.cppm:39:46-39:47  operator  '(' -> generic(int)::(lambda)::operator()(int)::(lambda)::operator()<int>@block_using_found_mod.cppm:39:12 found=generic(int)::(lambda)::operator()(int)::(lambda)::operator()@block_using_found_mod.cppm:39:12 spec=generic(int)::(lambda)::operator()<int>@block_using_found_mod.cppm:37:10 how=member routes=none search=operator():member+conversions
+block_using_found_mod.cppm:40:5-40:6  expr  't' -> t@block_using_found_mod.cppm:35:51 in=generic@block_using_found_mod.cppm:35:41
+block_using_found_mod.cppm:40:4-40:5  operator  '(' -> (dependent) close=block_using_found_mod.cppm:40:6 in=generic@block_using_found_mod.cppm:35:41 search=operator():per-instantiation(member,conversions)
+block_using_found_mod.cppm:40:4-40:5  operator  '(' -> generic(int)::(lambda)::operator()<int>@block_using_found_mod.cppm:37:10 found=generic(int)::(lambda)::operator()@block_using_found_mod.cppm:37:10 spec=generic<int>@block_using_found_mod.cppm:35:41 how=member routes=none search=operator():member+conversions
+block_using_found_mod.cppm:43:54-43:55  type  'T' -> T@block_using_found_mod.cppm:43:24 in=t@block_using_found_mod.cppm:43:56
+block_using_found_mod.cppm:44:9-44:10  nns  'd' -> d@block_using_found_mod.cppm:2:11 in=g@block_using_found_mod.cppm:44:12 routes=ord(::->d@block_using_found_mod.cppm:2:11)
+block_using_found_mod.cppm:44:12-44:13  using-decl  'g' -> d::g@block_using_found_mod.cppm:3:34 q=block_using_found_mod.cppm:44:9 in=g@block_using_found_mod.cppm:44:12 routes=qual(d@block_using_found_mod.cppm:2:11->d::g@block_using_found_mod.cppm:3:34)
+block_using_found_mod.cppm:45:21-45:22  expr  'g' -> (dependent) in=constrained@block_using_found_mod.cppm:43:42 def=1+adl
+block_using_found_mod.cppm:45:21-45:22  expr  'g' def=d::g@block_using_found_mod.cppm:3:34 found=g@block_using_found_mod.cppm:44:12
+block_using_found_mod.cppm:45:21-45:22  expr  'g' -> d::g<int>@block_using_found_mod.cppm:3:34 found=g@block_using_found_mod.cppm:44:12 spec=constrained<int>@block_using_found_mod.cppm:43:42 adl-ns= routes=ord(constrained@block_using_found_mod.cppm:43:42->g@block_using_found_mod.cppm:44:12)
+block_using_found_mod.cppm:45:23-45:24  expr  't' -> t@block_using_found_mod.cppm:43:56 in=constrained@block_using_found_mod.cppm:43:42
+block_using_found_mod.cppm:48:48-48:49  type  'T' -> T@block_using_found_mod.cppm:48:24 in=t@block_using_found_mod.cppm:48:50
+block_using_found_mod.cppm:49:24-49:25  type  'T' -> T@block_using_found_mod.cppm:48:24 in=branch@block_using_found_mod.cppm:48:41
+block_using_found_mod.cppm:50:11-50:12  nns  'd' -> d@block_using_found_mod.cppm:2:11 in=g@block_using_found_mod.cppm:50:14 routes=ord(::->d@block_using_found_mod.cppm:2:11)
+block_using_found_mod.cppm:50:14-50:15  using-decl  'g' -> d::g@block_using_found_mod.cppm:3:34 q=block_using_found_mod.cppm:50:11 in=g@block_using_found_mod.cppm:50:14 routes=qual(d@block_using_found_mod.cppm:2:11->d::g@block_using_found_mod.cppm:3:34)
+block_using_found_mod.cppm:51:12-51:13  expr  'g' -> (dependent) in=branch@block_using_found_mod.cppm:48:41 def=1+adl
+block_using_found_mod.cppm:51:12-51:13  expr  'g' def=d::g@block_using_found_mod.cppm:3:34 found=g@block_using_found_mod.cppm:50:14
+block_using_found_mod.cppm:51:12-51:13  expr  'g' -> d::g<int>@block_using_found_mod.cppm:3:34 found=g@block_using_found_mod.cppm:50:14 spec=branch<int>@block_using_found_mod.cppm:48:41 adl-ns= routes=ord(branch@block_using_found_mod.cppm:48:41->g@block_using_found_mod.cppm:50:14)
+block_using_found_mod.cppm:51:14-51:15  expr  't' -> t@block_using_found_mod.cppm:48:50 in=branch@block_using_found_mod.cppm:48:41
+block_using_found_mod.cppm:53:11-53:12  nns  'd' -> d@block_using_found_mod.cppm:2:11 in=h@block_using_found_mod.cppm:53:14 routes=ord(::->d@block_using_found_mod.cppm:2:11)
+block_using_found_mod.cppm:53:14-53:15  using-decl  'h' -> d::h@block_using_found_mod.cppm:4:34 q=block_using_found_mod.cppm:53:11 in=h@block_using_found_mod.cppm:53:14 routes=qual(d@block_using_found_mod.cppm:2:11->d::h@block_using_found_mod.cppm:4:34)
+block_using_found_mod.cppm:54:12-54:13  expr  'h' -> (dependent) in=branch@block_using_found_mod.cppm:48:41 def=1+adl
+block_using_found_mod.cppm:54:12-54:13  expr  'h' def=d::h@block_using_found_mod.cppm:4:34 found=h@block_using_found_mod.cppm:53:14
+block_using_found_mod.cppm:54:12-54:13  expr  'h' -> d::h<char>@block_using_found_mod.cppm:4:34 found=h@block_using_found_mod.cppm:53:14 spec=branch<char>@block_using_found_mod.cppm:48:41 adl-ns= routes=ord(branch@block_using_found_mod.cppm:48:41->h@block_using_found_mod.cppm:53:14)
+block_using_found_mod.cppm:54:14-54:15  expr  't' -> t@block_using_found_mod.cppm:48:50 in=branch@block_using_found_mod.cppm:48:41
+block_using_found_mod.cppm:58:53-58:54  type  'T' -> T@block_using_found_mod.cppm:58:24 in=t@block_using_found_mod.cppm:58:55
+block_using_found_mod.cppm:59:14-59:15  nns  'd' -> d@block_using_found_mod.cppm:2:11 in=E@block_using_found_mod.cppm:59:17 routes=ord(::->d@block_using_found_mod.cppm:2:11)
+block_using_found_mod.cppm:59:17-59:18  using-decl  'E' -> d::E@block_using_found_mod.cppm:5:12 q=block_using_found_mod.cppm:59:14 in=E@block_using_found_mod.cppm:59:17 routes=qual(d@block_using_found_mod.cppm:2:11->d::E@block_using_found_mod.cppm:5:12)
+block_using_found_mod.cppm:60:9-60:10  nns  'd' -> d@block_using_found_mod.cppm:2:11 in=g@block_using_found_mod.cppm:60:12 routes=ord(::->d@block_using_found_mod.cppm:2:11)
+block_using_found_mod.cppm:60:12-60:13  using-decl  'g' -> d::g@block_using_found_mod.cppm:3:34 q=block_using_found_mod.cppm:60:9 in=g@block_using_found_mod.cppm:60:12 routes=qual(d@block_using_found_mod.cppm:2:11->d::g@block_using_found_mod.cppm:3:34)
+block_using_found_mod.cppm:61:10-61:11  expr  'g' -> d::g<E>@block_using_found_mod.cppm:3:34 found=g@block_using_found_mod.cppm:60:12 in=enumerators@block_using_found_mod.cppm:58:41 how=both adl-ns=d@block_using_found_mod.cppm:2:11 adl-enum=d::E@block_using_found_mod.cppm:5:12 adl-bring=d@block_using_found_mod.cppm:2:11<-d::E@block_using_found_mod.cppm:5:12 routes=ord(enumerators@block_using_found_mod.cppm:58:41->g@block_using_found_mod.cppm:60:12),adl-ns(d@block_using_found_mod.cppm:2:11->d::g@block_using_found_mod.cppm:3:34)
+block_using_found_mod.cppm:61:12-61:13  expr  'a' -> d::E::a@block_using_found_mod.cppm:5:16 found=a@block_using_found_mod.cppm:59:17 in=enumerators@block_using_found_mod.cppm:58:41 routes=ord(enumerators@block_using_found_mod.cppm:58:41->a@block_using_found_mod.cppm:59:17)
+block_using_found_mod.cppm:61:17-61:18  expr  'g' -> (dependent) in=enumerators@block_using_found_mod.cppm:58:41 def=1+adl
+block_using_found_mod.cppm:61:17-61:18  expr  'g' def=d::g@block_using_found_mod.cppm:3:34 found=g@block_using_found_mod.cppm:60:12
+block_using_found_mod.cppm:61:17-61:18  expr  'g' -> d::g<int>@block_using_found_mod.cppm:3:34 found=g@block_using_found_mod.cppm:60:12 spec=enumerators<int>@block_using_found_mod.cppm:58:41 adl-ns= routes=ord(enumerators@block_using_found_mod.cppm:58:41->g@block_using_found_mod.cppm:60:12)
+block_using_found_mod.cppm:61:19-61:20  expr  't' -> t@block_using_found_mod.cppm:58:55 in=enumerators@block_using_found_mod.cppm:58:41
+block_using_found_mod.cppm:61:15-61:16  operator  '+' -> (dependent) in=enumerators@block_using_found_mod.cppm:58:41 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+block_using_found_mod.cppm:61:15-61:16  operator  '+' -> (builtin) spec=enumerators<int>@block_using_found_mod.cppm:58:41 how=builtin routes=none
+block_using_found_mod.cppm:64:51-64:52  type  'T' -> T@block_using_found_mod.cppm:64:24 in=t@block_using_found_mod.cppm:64:53
+block_using_found_mod.cppm:65:19-65:20  using-directive  'd' -> d@block_using_found_mod.cppm:2:11 in=using-directive@block_using_found_mod.cppm:65:3 routes=ord(::->d@block_using_found_mod.cppm:2:11)
+block_using_found_mod.cppm:66:10-66:11  expr  'h' -> (dependent) in=directive@block_using_found_mod.cppm:64:41 def=1+adl
+block_using_found_mod.cppm:66:10-66:11  expr  'h' def=d::h@block_using_found_mod.cppm:4:34 udir=d@block_using_found_mod.cppm:65:3
+block_using_found_mod.cppm:66:10-66:11  expr  'h' -> d::h<int>@block_using_found_mod.cppm:4:34 found=d::h@block_using_found_mod.cppm:4:34 spec=directive<int>@block_using_found_mod.cppm:64:41 udir=d@block_using_found_mod.cppm:65:3 adl-ns= routes=ord(::,udir=d@block_using_found_mod.cppm:65:3->d::h@block_using_found_mod.cppm:4:34)
+block_using_found_mod.cppm:66:12-66:13  expr  't' -> t@block_using_found_mod.cppm:64:53 in=directive@block_using_found_mod.cppm:64:41
+block_using_found_mod.cppm:69:47-69:48  type  'T' -> T@block_using_found_mod.cppm:69:24 in=t@block_using_found_mod.cppm:69:49
+block_using_found_mod.cppm:70:9-70:10  nns  'd' -> d@block_using_found_mod.cppm:2:11 in=g@block_using_found_mod.cppm:70:12 routes=ord(::->d@block_using_found_mod.cppm:2:11)
+block_using_found_mod.cppm:70:12-70:13  using-decl  'g' -> d::g@block_using_found_mod.cppm:3:34 q=block_using_found_mod.cppm:70:9 in=g@block_using_found_mod.cppm:70:12 routes=qual(d@block_using_found_mod.cppm:2:11->d::g@block_using_found_mod.cppm:3:34)
+block_using_found_mod.cppm:72:28-72:29  type  'T' -> T@block_using_found_mod.cppm:69:24 in=x@block_using_found_mod.cppm:72:30
+block_using_found_mod.cppm:73:34-73:35  expr  'g' -> (dependent) in=local(type-parameter-0-0)::L::f(type-parameter-0-0)::(lambda)::operator()@block_using_found_mod.cppm:73:14 def=1+adl
+block_using_found_mod.cppm:73:34-73:35  expr  'g' def=d::g@block_using_found_mod.cppm:3:34 found=g@block_using_found_mod.cppm:70:12
+block_using_found_mod.cppm:73:34-73:35  expr  'g' -> d::g<int>@block_using_found_mod.cppm:3:34 found=g@block_using_found_mod.cppm:70:12 spec=local(int)::L::f(int)::(lambda)::operator()<int>@block_using_found_mod.cppm:73:14 adl-ns= routes=ord(local@block_using_found_mod.cppm:69:41->g@block_using_found_mod.cppm:70:12)
+block_using_found_mod.cppm:73:36-73:37  expr  'y' -> y@block_using_found_mod.cppm:73:22 in=local(type-parameter-0-0)::L::f(type-parameter-0-0)::(lambda)::operator()@block_using_found_mod.cppm:73:14
+block_using_found_mod.cppm:73:42-73:43  expr  'x' -> x@block_using_found_mod.cppm:72:30 in=local(type-parameter-0-0)::L::f@block_using_found_mod.cppm:72:26
+block_using_found_mod.cppm:73:41-73:42  operator  '(' -> (dependent) close=block_using_found_mod.cppm:73:43 in=local(type-parameter-0-0)::L::f@block_using_found_mod.cppm:72:26 search=operator():per-instantiation(member,conversions)
+block_using_found_mod.cppm:73:41-73:42  operator  '(' -> local(int)::L::f(int)::(lambda)::operator()<int>@block_using_found_mod.cppm:73:14 found=local(int)::L::f(int)::(lambda)::operator()@block_using_found_mod.cppm:73:14 spec=local(int)::L::f@block_using_found_mod.cppm:72:26 how=member routes=none search=operator():member+conversions
+block_using_found_mod.cppm:76:10-76:11  nns  'L' -> L@block_using_found_mod.cppm:71:10 in=local@block_using_found_mod.cppm:69:41
+block_using_found_mod.cppm:76:13-76:14  expr  'f' -> local(type-parameter-0-0)::L::f@block_using_found_mod.cppm:72:26 q=block_using_found_mod.cppm:76:10 in=local@block_using_found_mod.cppm:69:41 would-be-dep
+block_using_found_mod.cppm:76:15-76:16  expr  't' -> t@block_using_found_mod.cppm:69:49 in=local@block_using_found_mod.cppm:69:41
+block_using_found_mod.cppm:80:38-80:39  type  'U' -> U@block_using_found_mod.cppm:80:19 in=u@block_using_found_mod.cppm:80:40
+block_using_found_mod.cppm:81:11-81:12  nns  'd' -> d@block_using_found_mod.cppm:2:11 in=C::g@block_using_found_mod.cppm:81:14 routes=ord(::->d@block_using_found_mod.cppm:2:11)
+block_using_found_mod.cppm:81:14-81:15  using-decl  'g' -> d::g@block_using_found_mod.cppm:3:34 q=block_using_found_mod.cppm:81:11 in=C::g@block_using_found_mod.cppm:81:14 routes=qual(d@block_using_found_mod.cppm:2:11->d::g@block_using_found_mod.cppm:3:34)
+block_using_found_mod.cppm:82:12-82:13  expr  'g' -> (dependent) in=C::m@block_using_found_mod.cppm:80:36 def=1+adl
+block_using_found_mod.cppm:82:12-82:13  expr  'g' def=d::g@block_using_found_mod.cppm:3:34 found=C::g@block_using_found_mod.cppm:81:14
+block_using_found_mod.cppm:82:12-82:13  expr  'g' -> d::g<int>@block_using_found_mod.cppm:3:34 found=C<int>::g@block_using_found_mod.cppm:81:14 spec=C<int>::m<int>@block_using_found_mod.cppm:80:36 adl-ns= routes=ord(C::m@block_using_found_mod.cppm:80:36->C::g@block_using_found_mod.cppm:81:14)
+block_using_found_mod.cppm:82:14-82:15  expr  'u' -> u@block_using_found_mod.cppm:80:40 in=C::m@block_using_found_mod.cppm:80:36
+10:15-10:20  expr  'plain' -> plain<int>@block_using_found_mod.cppm:11:41 found=plain@block_using_found_mod.cppm:11:41 in=static_assert@10:1 adl-ns= routes=ord(::->plain@block_using_found_mod.cppm:11:41)
+10:32-10:36  expr  'both' -> both<int>@block_using_found_mod.cppm:16:41 found=both@block_using_found_mod.cppm:16:41 in=static_assert@10:1 adl-ns= routes=ord(::->both@block_using_found_mod.cppm:16:41)
+11:15-11:21  expr  'nested' -> nested<int>@block_using_found_mod.cppm:22:41 found=nested@block_using_found_mod.cppm:22:41 in=static_assert@11:1 adl-ns= routes=ord(::->nested@block_using_found_mod.cppm:22:41)
+11:33-11:39  expr  'lambda' -> lambda<int>@block_using_found_mod.cppm:30:41 found=lambda@block_using_found_mod.cppm:30:41 in=static_assert@11:1 adl-ns= routes=ord(::->lambda@block_using_found_mod.cppm:30:41)
+11:51-11:58  expr  'generic' -> generic<int>@block_using_found_mod.cppm:35:41 found=generic@block_using_found_mod.cppm:35:41 in=static_assert@11:1 adl-ns= routes=ord(::->generic@block_using_found_mod.cppm:35:41)
+12:15-12:26  expr  'constrained' -> constrained<int>@block_using_found_mod.cppm:43:42 found=constrained@block_using_found_mod.cppm:43:42 in=static_assert@12:1 adl-ns= routes=ord(::->constrained@block_using_found_mod.cppm:43:42)
+12:33-12:39  expr  'branch' -> branch<int>@block_using_found_mod.cppm:48:41 found=branch@block_using_found_mod.cppm:48:41 in=static_assert@12:1 adl-ns= routes=ord(::->branch@block_using_found_mod.cppm:48:41)
+12:51-12:57  expr  'branch' -> branch<char>@block_using_found_mod.cppm:48:41 found=branch@block_using_found_mod.cppm:48:41 in=static_assert@12:1 adl-ns= routes=ord(::->branch@block_using_found_mod.cppm:48:41)
+13:15-13:26  expr  'enumerators' -> enumerators<int>@block_using_found_mod.cppm:58:41 found=enumerators@block_using_found_mod.cppm:58:41 in=static_assert@13:1 adl-ns= routes=ord(::->enumerators@block_using_found_mod.cppm:58:41)
+13:38-13:47  expr  'directive' -> directive<int>@block_using_found_mod.cppm:64:41 found=directive@block_using_found_mod.cppm:64:41 in=static_assert@13:1 adl-ns= routes=ord(::->directive@block_using_found_mod.cppm:64:41)
+14:15-14:20  expr  'local' -> local<int>@block_using_found_mod.cppm:69:41 found=local@block_using_found_mod.cppm:69:41 in=static_assert@14:1 adl-ns= routes=ord(::->local@block_using_found_mod.cppm:69:41)
+14:32-14:33  template  'C' -> C@block_using_found_mod.cppm:79:34 in=static_assert@14:1 routes=ord(::->C@block_using_found_mod.cppm:79:34)
+14:41-14:42  member  'm' -> C<int>::m<int>@block_using_found_mod.cppm:80:36 found=C<int>::m@block_using_found_mod.cppm:80:36 in=static_assert@14:1
+token-less  block_using_found_mod.cppm:49:29  builtin-conversion -> (builtin) in=branch@block_using_found_mod.cppm:48:41 how=builtin
