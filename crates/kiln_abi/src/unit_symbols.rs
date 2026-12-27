@@ -217,6 +217,7 @@ pub fn unit_symbols(ast: &Ast, compiler: Compiler) -> Vec<UnitSymbol> {
         gnu_names: None,
         locals: FxHashMap::default(),
         apart_locals: FxHashSet::default(),
+        binding: FxHashSet::default(),
         apart_closures: FxHashSet::default(),
         marks: marks::Marks::default(),
         placed: FxHashSet::default(),
@@ -228,6 +229,7 @@ pub fn unit_symbols(ast: &Ast, compiler: Compiler) -> Vec<UnitSymbol> {
             unit.marks = marks::Marks::of(ast);
             shifted = places::shifted(ast);
             unit.placed = places::proven(ast, &shifted);
+            unit.binding = destroyed_temporaries(ast);
         }
         if compiler.family == Family::Clang {
             unit.anon = unit.anon.with_settled_ids(closures::settled_ids(ast, &emit));
@@ -288,6 +290,9 @@ struct Unit<'a> {
     locals: FxHashMap<DeclId, u32>,
     /// The static locals every family counts otherwise than kiln does.
     apart_locals: FxHashSet<DeclId>,
+    /// The variables whose initializer binds a reference to a temporary that
+    /// needs destruction; none for clang.
+    binding: FxHashSet<DeclId>,
     /// The closure types a family may number otherwise than kiln does.
     apart_closures: FxHashSet<DeclId>,
     /// The attributes a name of g++ may depend on; none for clang.
@@ -711,8 +716,10 @@ impl Unit<'_> {
                 && self.emit.var_instantiation_linkage(d) == Some(VariableInstantiation::Implicit))
     }
 
-    /// Refuses what g++ derives from the name of a reference: it names the
-    /// guard after the temporary the reference is bound to (`_ZGV1r_`).
+    /// Refuses the guard and the TLS functions of a reference for g++. It
+    /// names the guard after the temporary the reference is bound to
+    /// (`_ZGV1r_`), the TLS functions after the reference (`_ZTW1r`); no test
+    /// proves the latter yet.
     fn unreferenced(&self, d: DeclId) -> Result<(), Reason> {
         let ast = self.ast;
         if self.is_gnu() && ast.decls.get(d).ty().is_none_or(|t| ast.types.is_reference(t)) {
@@ -742,6 +749,11 @@ impl Unit<'_> {
         }
         self.exists(d, self.needs_init(d))?;
         self.unreferenced(d)?;
+        if self.binding.contains(&self.ast.first(d)) {
+            // Named after the temporary (`_ZGV1v_`), unlike that of a static
+            // local.
+            return Err(Reason::NotModelled);
+        }
         let spelling = self.derives(d)?;
         self.derived_name(d, spelling, |ast, anon| mangle::mangle_guard(ast, anon, d, 0))
     }
@@ -829,4 +841,27 @@ impl Unit<'_> {
         self.uncomputed(ty, Role::Typeinfo, state);
         self.uncomputed(ty, Role::TypeinfoName, state);
     }
+}
+
+/// The variables whose initializer binds a reference, of the variable or of
+/// a part of it, to a temporary that needs destruction. Sema need not have
+/// declared the destructor of a temporary's class, so a class counts unless
+/// its destructor is known to be trivial.
+fn destroyed_temporaries(ast: &Ast) -> FxHashSet<DeclId> {
+    let is_destroyed = |mut t: QualType| {
+        while let Some(e) = ast.types.element(t).filter(|_| ast.types.is_array(t)) {
+            t = e;
+        }
+        ast.types.as_record(t).is_some_and(|r| {
+            let def = ast.definition(r).and_then(|d| ast.decls.record(d));
+            def.is_none_or(|x| !x.defn.contains(DefinitionBits::TRIVIAL_DTOR))
+        })
+    };
+    ast.decls
+        .ids()
+        .filter(|&t| ast.decls.get(t).kind() == DeclKind::LifetimeExtendedTemporary)
+        .filter(|&t| ast.decls.get(t).ty().is_none_or(is_destroyed))
+        .filter_map(|t| ast.decls.lifetime_extended(t))
+        .map(|t| ast.first(t.extending))
+        .collect()
 }

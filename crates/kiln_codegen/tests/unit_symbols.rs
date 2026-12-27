@@ -2858,6 +2858,81 @@ fn the_static_initializers_of_gnu_are_a_closed_list() {
     }
 }
 
+/// g++ names the guard of a variable at namespace scope after the temporary
+/// that needs destruction and that the initializer binds to a reference
+/// inside the variable (`_ZGV2il_`), the guard of a static local after the
+/// variable.
+#[test]
+fn the_guard_of_a_variable_that_binds_a_temporary_is_not_modelled_for_gnu() {
+    let src = "
+namespace std {
+template <class T> class initializer_list {
+  const T *p; unsigned long n;
+public:
+  constexpr initializer_list() noexcept : p(0), n(0) {}
+};
+}
+int sink(int); struct D { int x; ~D(); }; struct E { D d; }; struct P { int x; };
+struct W { const D &r; }; struct WE { const E &r; }; struct WP { const P &r; };
+struct A { const D &r = D{1}; }; struct Q { W w[2]; };
+inline std::initializer_list<D> il = {D{1}}; inline W w{D{2}}; inline WE we{E{D{2}}};
+struct S { static inline W m{D{3}}; };
+template <class T> W vt{D{4}};
+template <class T> struct C { static W cm; }; template <class T> W C<T>::cm{D{5}};
+inline A dm{}; inline Q q{{{D{1}}, {D{2}}}}; inline W arr[2] = {{D{1}}, {D{2}}};
+inline WP wp{P{sink(1)}}; inline std::initializer_list<P> pi = {P{sink(1)}};
+inline void f() { static W lw{D{6}}; static std::initializer_list<D> li = {D{7}}; }
+const void *use() {
+  static const void *v[] = {&il, &w, &we, &S::m, &vt<int>, &C<int>::cm, &dm, &q, &arr, &wp, &pi};
+  f();
+  return v;
+}
+";
+    let refused = [
+        ("il", "_ZGV2il"),
+        ("w", "_ZGV1w"),
+        ("we", "_ZGV2we"),
+        ("m", "_ZGVN1S1mE"),
+        ("vt", "_ZGV2vtIiE"),
+        ("cm", "_ZGVN1CIiE2cmE"),
+        ("dm", "_ZGV2dm"),
+        ("q", "_ZGV1q"),
+        ("arr", "_ZGV3arr"),
+    ];
+    let named =
+        [("wp", "_ZGV2wp"), ("pi", "_ZGV2pi"), ("lw", "_ZGVZ1fvE2lw"), ("li", "_ZGVZ1fvE2li")];
+    let guards = |c, of| -> Vec<Result<String, Reason>> {
+        answers_in(src, c, of)
+            .into_iter()
+            .filter(|(role, n)| *role == Role::Guard && *n != Err(Reason::Dependent))
+            .map(|(_, n)| n)
+            .collect()
+    };
+    for version in [13, 14, 16] {
+        let c = Compiler::gnu(version);
+        for (of, _) in refused {
+            assert_eq!(guards(c, of), [Err(Reason::NotModelled)], "{of} for g++ {version}");
+        }
+        for (of, name) in named {
+            assert_eq!(guards(c, of), [Ok(name.to_owned())], "{of} for g++ {version}");
+        }
+    }
+    for (of, name) in refused.iter().chain(&named) {
+        assert_eq!(guards(Compiler::clang(22), of), [Ok((*name).to_owned())], "{of} for clang");
+    }
+    let (real, _) = compilers();
+    for r in real.iter().filter(|r| r.compiler.family == Family::Gnu) {
+        let symbols = nm(r, "binding_guards", src);
+        for (of, name) in refused {
+            let after = format!("{name}_");
+            assert!(!symbols.contains(name) && symbols.contains(&after), "{}: {of}", r.command);
+        }
+        for (of, name) in named {
+            assert!(symbols.contains(name), "{}: {of}", r.command);
+        }
+    }
+}
+
 /// g++ runs the constructor of an array's elements that asks whether it is
 /// evaluated at compile time, though the initializer is constant.
 #[test]

@@ -2688,8 +2688,10 @@ guess.
   label is LLVM's marker, not part of the symbol.
 - **Meaning of `Ok`.** The name the symbol has in every object in which
   this compiler emits or references it. Whether this unit's object does
-  is the emission query's answer. The `Ok` name of a guard is the name if
-  the compiler emits a guard. The comdat of a structor (`C5`, `D5`)
+  is the emission query's answer. The `Ok` name of a guard is the one
+  guard the compiler makes for the variable, if it makes one. g++ can name
+  that guard after a temporary the variable binds; such a guard is
+  `NotModelled`. The comdat of a structor (`C5`, `D5`)
   names a section group.
 - **Subject.** The first declaration, or the type of a type descriptor.
 - **Compiler.** The family, the major version and the ABI flags of the
@@ -3143,9 +3145,16 @@ braces of these; with integral, null pointer, qualification and object
 pointer conversions around them. Any other initializer is `NotModelled`:
 arithmetic, a call, a floating-point conversion, an object of a class with
 a constructor. The guard of a `weak` or `selectany` variable is
-`NotModelled`, and so are the guard and the TLS functions of a reference:
-g++ names them after the temporary the reference is bound to (`_ZGV2rd_` for
-`rd`). A `thread_local` variable other units cannot name has no TLS
+`NotModelled`, and so are the guard and the TLS functions of a reference.
+g++ names the guard after the temporary the reference is bound to
+(`_ZGV2rd_` for `rd`), and the TLS functions after the reference itself
+(`_ZTW2tr`, `_ZTH2tr` for `tr`); those are refused with the guard, not
+because their names differ. The guard of a variable that is no reference is
+`NotModelled` when its initializer binds a temporary that needs destruction
+to a reference inside it: a member of an aggregate, or the array of a
+`std::initializer_list` (`_ZGV2il_` for `il`). This holds at namespace scope,
+for a static data member and for the instantiations of both. The guard of a
+static local has the variable's name (`_ZGVZ1fvE1w`). A `thread_local` variable other units cannot name has no TLS
 initialization function in g++, which calls the function of the unit.
 
 `KnownDivergence` for g++ alone, in every version but as noted:
