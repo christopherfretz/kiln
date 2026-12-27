@@ -200,6 +200,9 @@ impl Sema<'_, '_> {
 
     fn commit_one_tid_use(&mut self, u: super::PendingTidUse) {
         if u.in_template {
+            // Not that of a default template argument that is a template-id:
+            // it stays provisional (WP-5674).
+            self.note_use_in_template_head(u.decl, u.loc);
             if u.imm == Some(false) && self.std >= kiln_lex::Std::Cxx20 {
                 let _ = self.ensure_immediate_fn_checked(u.decl, u.loc);
                 self.note_immediate_ref_if_fn(u.at, u.decl);

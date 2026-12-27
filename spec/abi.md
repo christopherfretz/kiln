@@ -206,7 +206,10 @@ An `ALIGNED` `AttrNode` stores its argument in two fields:
 its own alignment attributes and those of the declarations before it
 (`Ast::self_and_prev`; clang `mergeAlignedAttrs` copies the strictest
 earlier request onto each redeclaration), never a later declaration's,
-so no layout depends on when it is first computed. Each user asks one
+so no layout depends on when it is first computed. An explicit or
+partial specialization of a class template has its definition's alone
+(`Ast::attr_self_and_prev`; spec/sema-templates.md "Attributes of a
+specialization", WP-5800). Each user asks one
 declaration: a class's layout its definition (`struct
 __attribute__((aligned(16))) C;` after a definition with `aligned(8)`
 leaves `alignof(C) == 8`); an enumeration its definition, else its
@@ -1901,7 +1904,12 @@ clang 19's mangling of C++20 constraints (cxx-abi #24, #47), checked by
   rule of §8.15: one level per enclosing `rQ`, less the parameter's
   scope depth). Member
   access (`dt`/`pt`), pseudo-destructors (`dn`), `ix`, `cv`/`tl`
-  construction, `nw`/`na` new-expressions and the assignment operators
+  construction (`tl` also for `T{y}` that is `y` itself, `C{C{x}}`:
+  `tl 1C tl 1C <x> E E`, spec/ast.md §21.2, WP-6087; not clang's name
+  where `x` converts to `C` through a conversion function, `C{C{Conv{x}}}`:
+  the inner braces are lost and the call of the conversion function is
+  mangled, so the name and the signature are those of
+  `C{C(Conv{x}.operator C())}`, WP-6320), `nw`/`na` new-expressions and the assignment operators
   (`aS`, `pL`, ...) are added for these. A reference to a lambda's own
   init-capture inside its call operator's requires-clause encodes as an
   implicit-object member access (`dtdefpT <source-name>`) rather than a
@@ -2667,6 +2675,306 @@ prior use only needed a complete type. If an earlier
 cases, a later explicit instantiation definition still instantiates its
 members at that point.
 
+## Unit symbols
+
+`kiln_abi::unit_symbols::unit_symbols(ast, compiler)` (WP-6773) lists the
+symbols a compiler makes for a finished unit, one row
+`(subject, role, Result<name, Reason>)` for each: the name of a symbol
+of a declaration or type, or why it is not given. A wrong name is worse
+than none, so what the unit does not settle is a `Reason`, never a
+guess.
+
+- **Name.** The raw bytes in the object file. A leading `\01` of an asm
+  label is LLVM's marker, not part of the symbol.
+- **Meaning of `Ok`.** The name the symbol has in every object in which
+  this compiler emits or references it. Whether this unit's object does
+  is the emission query's answer. The comdat of a structor (`C5`, `D5`)
+  names a section group.
+- **Subject.** The first declaration, or the type of a type descriptor.
+- **Compiler.** The family, the major version and the ABI flags of the
+  command. Modelled are clang 19 and 22 without `-fabi-version` and with
+  no `-fclang-abi-compat` below the version, and g++ 13, 14 and 16 with
+  no `-fabi-version` but 0.
+- **The unit** is parsed at the level asked for (`-fclang-compat=19` for
+  clang 19), which the AST does not record, and with
+  `static_init_facts`, without which a guard or a TLS initialization
+  function is `NotComputed`.
+
+Rows are in declaration order and cover the roles that apply to a
+declaration: an automatic variable or a deduction guide has none.
+
+| Role | clang 19, 22 | g++ 13, 14, 16 |
+|---|---|---|
+| declaration | computed | the forms below |
+| structor variant, structor comdat | computed | the forms below |
+| static local, guard | computed | the forms below |
+| TLS wrapper, TLS init | computed | the forms below |
+| vtable, VTT, construction vtable | `NotComputed` | `NotComputed` |
+| typeinfo, typeinfo name | `NotComputed` | `NotComputed` |
+| thunk, reference temporary, template parameter object | `NotComputed` | `NotComputed` |
+
+A role that is not computed has one row per entity where the entity's
+symbols are not told apart yet (`Thunk { slot: None }`,
+`ConstructionVtable { base_path: None }`).
+
+The reasons, a closed list; a templated entity is `Dependent` for every
+compiler, and a compiler that is not modelled is `NotModelled` for the
+rest:
+
+- `NotModelled`: the family, version or flags; for g++ also a form of
+  declaration that no test proves equal.
+- `KnownDivergence`: the compiler is known to name the form otherwise
+  than kiln does.
+- `Unmangleable`: an expression in the name has no encoding (§8.15).
+- `NoSymbol`: the compiler makes no symbol in this role: an immediate or
+  deleted function, the complete constructor of an abstract class
+  (clang), the comdat of a structor of a class with virtual bases or of
+  one that is neither `weak` nor `weak_odr`, the guard or TLS
+  initialization of a variable that runs no code.
+- `Dependent`: a templated entity; its instantiations have rows.
+- `NotComputed`: the role is not computed yet, or the unit does not
+  settle the name.
+
+**One path.** Every name comes from the function of `kiln_abi::mangle`
+that code generation calls: `mangle_decl`, `mangle_structor`,
+`mangle_structor_comdat`, `mangle_static_local`, `mangle_guard`,
+`mangle_thread_local`. The discriminator of a static local comes from
+`mangle::StaticLocalNumbers` in both: code generation hands in the static
+locals as it emits them, the accessor as they are declared.
+
+**Settled names.** These parts of a name depend on what is generated or
+named, in which order:
+
+- *The discriminator of a static local.* In a function other units can
+  name clang counts the static locals of one name as declared, those in
+  dead or discarded statements included; elsewhere as emitted. Kiln
+  counts as emitted. A name is given when the variable is the only static
+  local of its name in the function, or when it and those before it are
+  declared in the statements that always run: before the first that is not
+  a declaration, an expression that returns, or a block of these. The same
+  must hold, with the same number, in each function that declares a static
+  local at the same place: the pattern of an instantiated function, or of a
+  lambda or local class in one. An anonymous union has the name of its
+  first named member for the compilers and none for kiln: see the
+  divergences.
+- *The `$_N` of a closure type or unnamed class without a mangling
+  number.* Clang hands them out as it first writes each into a name,
+  which depends on the optimization level: `$_N` of two closures of one
+  function can swap between `-O0` and `-O1`. A name is given to the only
+  such class of a function, or of the unit; to several closure types of a
+  function only when its statements run in order and each closure type is
+  named by a call before the next lambda-expression is evaluated. A
+  generic lambda, or a function with a deduced return type or a
+  `constexpr` function specialized for a closure type, is instantiated
+  and named while the caller is parsed: such a closure type settles
+  nothing.
+- *The discriminator of a local class* of a function that is internal, or
+  neither inline nor instantiated. Clang counts the classes, enumerations
+  and static locals of one name together, and those without a name (the
+  classes a typedef names, the static structured bindings), as it first
+  names each; the static anonymous unions are among those without a name.
+  kiln counts each kind as declared. A name is given to the only one.
+- *The discriminator of a static structured binding.* In any other
+  function clang gives none (`_ZZ1fvEDC1c1dE` for the second), kiln
+  counts them, together with the static anonymous unions. A name is given
+  to the only one of a function that has no such union.
+- *The namespace of a tag* declared in an inline namespace and defined
+  outside it: clang writes the inline namespace until the definition,
+  kiln never (§8.15).
+- *A local class of an instantiation that a typedef names*: clang writes
+  `Ut_` while it completes the class and the typedef's name afterwards
+  (§8, D1 to D6).
+- *A template-id that names a function and is not called*, in a signature
+  (`decltype(&f<8>, x)`): clang leaves it unresolved beside a dependent
+  operand (`ad1fILi8EE`), kiln writes the function (`adL_Z1fILi8EE…E`).
+- *A `vectorcall` function*: LLVM appends the size of the arguments
+  (`_Z1vdd@@16`) after the name is made.
+
+**Divergences of kiln from the compilers** (clang at both levels, but as
+noted) are `KnownDivergence`:
+
+- for every family, g++ included: a static anonymous union of a function,
+  its guard, and each static local of the function that has the name of a
+  member of such a union, with its guard. The compilers name the union
+  after its first named member and count it among the static locals of that
+  name (`_ZZ1fvE1a`, then `_ZZ1fvE1a_0` for `static int a`); kiln counts the
+  unnamed variables of a function by themselves. A union in a discarded
+  statement of a template counts for clang;
+- for every family: the closure types of a scope that holds a lambda in a
+  requires-expression, and what is named through one (the call operator,
+  its static locals and their guards, a specialization over it). A scope is
+  a function body, the initializer of a variable or member, or a default
+  argument, and for a member of a class template the class. Whether the
+  lambda in the requires-expression is counted depends on the compiler, its
+  version and the kind of scope, and kiln agrees with none of them
+  everywhere;
+- the guard and the TLS functions of a variable with an asm label (clang
+  derives them from the mangled name, kiln from the label), and a label
+  that is not UTF-8;
+- the guard and the TLS functions of a variable with C language linkage
+  that has abi tags, its own or of its type: the compilers write the tags
+  (`_ZGV2tvB1x`), kiln derives them from the plain name;
+- a member of an anonymous union or struct in an expression or argument
+  (`f<&D::m>`): clang writes the unnamed type (`adL_ZN1DUt_1mEE`), kiln
+  leaves it out;
+- a signature that calls an overloaded or not yet resolved member of the
+  implicit object (`decltype(f(x))`): clang writes the name alone
+  (`cl1ffp_`), kiln and g++ the object too (`cldtdefpT1ffp_`);
+- a closure type numbered after one of another block of its namespace:
+  clang starts again in each block, and gives two types one name;
+- the closure types of a function in which one stands in the trailing
+  return type or requires-clause of another: clang gives that one no
+  number;
+- a local class of an inline or instantiated function whose name is
+  declared more than once there (`struct L; struct L {};`): clang counts
+  the declarations;
+- the address of, or a reference to, an object or function whose type is
+  not the one the parameter names (`const int&` to an `int`), as an
+  argument of a class or variable template: kiln writes the conversion
+  (`_ZN1HIXcvRKiL_Z2giEEE3getEv`), clang only for a function template
+  or a deduced parameter type (`_ZN1HIL_Z2giEE3getEv`);
+- a specialization of a function template instantiated in an `extern "C"`
+  block, and what is named after it: kiln takes the C linkage of the
+  block, clang and g++ mangle it;
+- an explicit specialization of a function template that is written
+  without a qualifier outside the template's inline namespace: clang
+  names it where it is written (`_Z2pfIiEiT_`);
+- an explicit specialization of a member function with a trailing
+  requires-clause, whose constraint clang leaves out, and a constructor
+  inherited from a constrained template, whose constraint kiln leaves
+  out;
+- an internal operator, conversion or literal operator function: clang
+  marks identifiers only with `L`;
+- at level 19, `C{x}` in the signature of a member template of a
+  specialization: clang writes `cv`, kiln `tl`.
+
+The accessor looks for these forms in the unit, or the mangler notes them
+as it writes a name (`mangle::Doubts`), and only when the accessor asks:
+code generation is not touched.
+
+**g++.** Kiln has clang's mangler, with a mode for one form g++ writes
+otherwise. `Ok` is given for the forms the differential test proves
+equal: functions, variables, constructors and destructors that other
+units can name, and a static local that is the only one of its name in
+such a function, declared in named namespaces and classes, whose
+signature is made of fundamental, class and enumeration types, pointers
+and references, and specializations over these types.
+
+The form written otherwise is the qualifier of a dependent name in an
+expression of a signature (`X<T>::value`, WP-6761). g++ writes `sr` and
+the type with its namespace, substituted, with no `E` after it; clang
+writes the qualifier as spelled:
+
+| Written in namespace `n` | g++ | clang |
+|---|---|---|
+| `X<T>::value`, `X` of `n` | `srNS_1XIT_EE5value` | `sr1XIT_EE5value` |
+| `X<T>::value`, `X` global | `sr1XIT_E5value` | `sr1XIT_EE5value` |
+| `std::X<T>::value` | `srSt1XIT_E5value` | `sr3std1XIT_EE5value` |
+| the same type again | `srS5_5value` | as the first time |
+
+The mode is a field of the mangler's table
+(`mangle::AnonIds::with_gnu_qualifiers`) that only the accessor sets, and
+only for g++: the names kiln emits are clang's. A signature with such a
+name is given when all of it is made of the types above and of
+
+- specializations of class templates of a namespace without a parameter
+  pack, their omitted default type arguments included, the member types
+  and member templates of these and of template parameters, and alias
+  templates of a namespace that name such a specialization, or a member of
+  one, over each of their parameters (`std::enable_if_t`);
+- the expressions `X<T>::value`, `X<T>::f()`, `!`, `&&`, `||`, `+` and
+  `==` over these, `int` and `bool` literals and parentheses, as template
+  arguments; and `decltype` of one of the first two.
+
+Three forms made of these are refused, because g++ writes them otherwise:
+
+- A constant argument of a parameter whose type depends on the template's
+  other parameters. The parameter's type decides. While it is dependent
+  with the arguments given, g++ writes an expression, for a literal too
+  (`template <class T, T V> struct C`: `C<T, 3>` is `1CIT_XLi3EE`, not
+  `Li3E`); once it is known, the value converted to it
+  (`template <class T, class U, U V> struct D`: `D<T, long, 1 + 2>` is
+  `1DIT_lLl3EE`). `Ok` is given for a literal of exactly the known type
+  (`D<T, int, 3>`) and for an argument with a name such as `X<T>::n`.
+  An operator over literals with a still dependent parameter type is
+  `Ok` only when that type is another parameter of the same list of the
+  class template itself (`template <class T, T V> struct C` with
+  `C<T, 1 + 2>`). Any other dependent type, such as `typename X<T>::type V`
+  or `decltype(T{}) V`, gives `KnownDivergence`.
+  Through an alias template with such a parameter
+  (`template <class T, T V> using A = C<T, V>;`) the operator is refused
+  (`A<T, 1 + 2>` is `KnownDivergence`): the alias can pass the argument on
+  to a parameter of a known type, where g++ keeps the expression and the
+  mangler has the constant. It is refused too where a default argument
+  passes it on (`class Z = C<T, V>` or `class Z = C<T, (V)>`).
+- `std::allocator<T>` as a qualifier, `T` the first parameter of its
+  template. g++ may take it for the class template itself and write `Sa`
+  without arguments and without a substitution (`srSa5value`,
+  `NSa4typeE`); whether it does depends on the place in the declaration,
+  on the version, and on the other declarations of the unit. As a type of
+  its own it keeps its arguments (`SaIT_E`) and is given, as are
+  `std::allocator` over any other type and the other abbreviations (`St`,
+  `Sb`, `Ss`, `Si`, `So`, `Sd`).
+- Two specializations that differ in parentheses only. Where these are
+  redundant (`I<X<T>::n>` and `I<(X<T>::n)>`), g++ has one type and one
+  substitution, the mangler two. Where they group otherwise
+  (`I<a && b || c>` and `I<a && (b || c)>`), the types are two for g++ as
+  well; they are refused with the others, because the check compares the
+  arguments without their parentheses.
+
+Which reason a refused signature has depends on where the scoped name is
+written. It is `KnownDivergence` where the name stands in a template
+argument of the return type or of a parameter's type, or of a type reached
+from these through pointers, references, the arguments of specializations
+and the type that directly qualifies a member type or member template
+(`typename B<X<T>::value>::a*`): the qualifier diverges from clang's,
+whatever stands beside it. An expression pack expansion in a template
+argument (`I<X<T>::value...>`) is looked into and gives `KnownDivergence`.
+The reason is `NotModelled` where the name stands only in these places:
+
+- a function type or an array type (`void (*)(enable_if_t<X<T>::value, T>)`,
+  `enable_if_t<X<T>::value, T> (&)[2]`);
+- a pointer to member (`enable_if_t<X<T>::value, T> X<int>::*`);
+- the qualifier of a member type two or more levels up
+  (`typename B<X<T>::value>::a::b*`);
+- the type an alias template stands for, and an omitted default argument
+  (`H<T>`, where `H` or a default argument of it holds `X<T>::value`);
+- an expansion of a type pack, the operand of `decltype`, and a type inside an
+  expression (`sizeof(I<X<T>::value>)`).
+
+This is about the reason only: `typename B<X<T>::value>::a::b*` is given
+where all of the signature is of the forms above.
+A dependent specialization or member type in a signature without such a
+name is `NotModelled` too.
+
+The symbol of a variable or function with C language linkage or an asm
+label is the name written. The symbols derived from a variable are not: g++
+derives the guard and the TLS functions from the mangled name, namespaces
+included (`_ZGVN1n1vE`, `_ZTWN1n1tE` for `extern "C"` variables of
+namespace `n`), where clang and kiln write the plain name (`_ZGV1v`,
+`_ZTW1t`). They are given for a variable with C language linkage at global
+scope, where the two are equal, and are `KnownDivergence` in a namespace or
+function and for an asm label. `KnownDivergence` for g++ alone:
+
+- the guard and the TLS functions of a variable with C language linkage
+  that is not declared at global scope;
+- a closure type clang names `$_N` (g++ numbers each `UlvE_`), and one in
+  a constructor (`C4` in g++, `C1` in clang);
+- a static local of a constructor or destructor (`C4`, `D4`);
+- a signature that names a member of a dependent type in an expression
+  beside a form that is not listed above, or in a form refused above,
+  unless the name stands only in places that are not looked into;
+- a closure type in the default member initializer of a class template
+  (g++ writes the member's name before it);
+- a specialization of a `static` template (`_Z1vIcE` in g++, `_ZL1vIcE`
+  in clang);
+- a constrained template, for g++ 13, which leaves the constraint out.
+
+Tests: `crates/kiln_codegen/tests/unit_symbols.rs` compares both ways
+with the symbols `nm` lists for clang 19 and 22 and g++ 13, 14 and 16,
+and with the module kiln makes; `emission_query.rs` asks for the symbols
+of every unit of the corpus and compares them with the module.
+
 ## Translation-unit linkage names
 
 For a verification parse, call `kiln_driver::linkage_names(fe, rename)`
@@ -2777,6 +3085,12 @@ object. `provider_unit` identifies the supplying main file or imported
 unit when known. `OnUse` is conditional, including the entry points of
 unused implicit members. The shared variable rules in `Emit` cover
 discardability, instantiation kind and initializer side effects.
+Side effects or `used` retain an implicitly instantiated variable only
+where object generation gets its definition: a use instantiated it
+([temp.inst]/3), or the walk of the translation unit finds it
+(`Emit::walk_reaches_var`; WP-5909). The walk follows member lists. They
+hold a variable template's instance and a static data member defined
+outside its class, but no implicit specialization of a class template.
 Imported non-discardable storage belongs to the defining module. A
 discardable inline variable, static data member or implicit instantiation
 can supply storage in the importer. The importer records its own
@@ -3290,7 +3604,7 @@ O-10..O-13). This section is its contract: a later kiln reproduces these
 bytes, or changes `ODR_DEF_SCHEME`. Codegen's kind 2 rows call it
 (WP-1583, K-3c; spec/codegen.md §5.5 "Kind 2").
 
-**Scheme.** `ODR_DEF_SCHEME = "kiln-odr-2"`, separate from the layout
+**Scheme.** `ODR_DEF_SCHEME = "kiln-odr-3"`, separate from the layout
 serialization's scheme. Bump rule (O-11): every change to what is
 serialized or how changes the constant; the golden test
 `crates/kiln_codegen/tests/mason_def_hash.golden` pins the bytes and says
@@ -3319,10 +3633,14 @@ WP-2361; a tooling client's audit of 11-22): a local class's tag,
 `#pragma pack` value and layout attributes and a local enumeration's
 underlying type, a coroutine lambda's wrapped body, a tuple-like
 binding's holding variable, a local's `cleanup(f)`, and `offsetof`'s
-operand type and resolved designator (each below). Any later change to
-what is serialized or how is `kiln-odr-3`. Objects written under an
-older scheme (`kiln-odr-1.d0` .. `kiln-odr-1.d5`, `kiln-odr-1`) are
-incomparable with newer ones: the scheme names differ, so mortar treats
+operand type and resolved designator (each below). `kiln-odr-3`
+(WP-6087): `T{y}` with a prvalue `y` of the class `T` is a cast over `y`
+with a mark for its braces ("Expressions" below); `kiln-odr-2` hashed `y`
+alone, so `C{C{2}}` and `C{2}` had one digest. The digests of all other
+definitions keep their bytes. Any later change to
+what is serialized or how is `kiln-odr-4`. Objects written under an
+older scheme (`kiln-odr-1.d0` .. `kiln-odr-1.d5`, `kiln-odr-1`,
+`kiln-odr-2`) are incomparable with newer ones: the scheme names differ, so mortar treats
 such a pair as incomparable (a miss, never a finding) even where the
 bytes are equal.
 
@@ -3479,7 +3797,9 @@ names the resolved function), the argument count and arguments. A
 rewritten comparison: the written operator and the semantic form.
 `sizeof`/`alignof`: the trait, then the type or the operand. A cast
 written in the source: the cast kind sema chose, the value category, the
-type, the operand.
+type, the operand. Bit 7 of the value category's byte is set for a `T{y}`
+that is its element `y` itself (spec/ast.md §21.2, `kiln-odr-3`), so
+`C{C{2}}` and `C(C{2})` differ.
 
 **Init area** (`odr_def/init.rs`, K-3c). A construct expression: an
 ELIDABLE copy or move (`Ast::elidable_copy_source`) is transparent, its

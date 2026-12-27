@@ -215,13 +215,48 @@ pub fn format_slow_tests(results: &[TestResult], threshold: Duration) -> String 
     if slow.is_empty() {
         return String::new();
     }
-    slow.sort_by(|a, b| b.elapsed.cmp(&a.elapsed).then_with(|| a.name.cmp(&b.name)));
+    sort_slowest_first(&mut slow);
     let mut s = format!("slow tests (>= {:.1}s):\n", threshold.as_secs_f64());
-    for r in slow {
+    push_timed_tests(&mut s, &slow);
+    s
+}
+
+/// How many tests the keys sweep lists with [`format_slowest_tests`].
+pub const KEYS_SWEEP_SLOWEST: usize = 20;
+
+/// The `count` slowest tests whatever their time, in the order and form of
+/// [`format_slow_tests`], under a line with their share of the test time (the
+/// sum over all `results`). Empty when there are no results.
+pub fn format_slowest_tests(results: &[TestResult], count: usize) -> String {
+    let mut tests: Vec<&TestResult> = results.iter().collect();
+    sort_slowest_first(&mut tests);
+    let top = &tests[..count.min(tests.len())];
+    if top.is_empty() {
+        return String::new();
+    }
+    let sum = |tests: &[&TestResult]| tests.iter().map(|r| r.elapsed).sum::<Duration>();
+    let mut s = format!(
+        "slowest {} of {} tests ({:.1}s of {:.1}s test time):\n",
+        top.len(),
+        tests.len(),
+        sum(top).as_secs_f64(),
+        sum(&tests).as_secs_f64()
+    );
+    push_timed_tests(&mut s, top);
+    s
+}
+
+/// Slowest first, ties by test name.
+fn sort_slowest_first(tests: &mut [&TestResult]) {
+    tests.sort_by(|a, b| b.elapsed.cmp(&a.elapsed).then_with(|| a.name.cmp(&b.name)));
+}
+
+/// One line per test: its seconds, name and status.
+fn push_timed_tests(s: &mut String, tests: &[&TestResult]) {
+    for r in tests {
         let _ =
             writeln!(s, "  {:>7.2}s  {} ({})", r.elapsed.as_secs_f64(), r.name, r.status.label());
     }
-    s
 }
 
 /// The outcome of one corpus run of `cargo xtask ci` (`spec/harness.md`
@@ -553,5 +588,35 @@ mod tests {
             format_slow_tests(&results, threshold),
             "slow tests (>= 30.0s):\n   120.05s  tests/hung.cpp (FAIL)\n    30.00s  tests/a.cpp (XFAIL)\n    30.00s  tests/b.cpp (PASS)\n"
         );
+    }
+
+    /// The keys sweep's list (WP-6766): the slowest tests however fast they
+    /// are, no more than asked for, and their share of the whole test time.
+    #[test]
+    fn slowest_test_reporting() {
+        let mk = |name: &str, status, ms| TestResult {
+            name: name.into(),
+            elapsed: Duration::from_millis(ms),
+            ..r(status)
+        };
+        assert_eq!(format_slowest_tests(&[], 20), "");
+        let results = [
+            mk("tests/fast.cpp", Status::Pass, 500),
+            mk("tests/b.cpp", Status::Pass, 2_000),
+            mk("tests/a.cpp", Status::Skip, 2_000),
+            mk("tests/std.cpp", Status::Fail, 274_510),
+        ];
+        assert_eq!(
+            format_slowest_tests(&results, 3),
+            "slowest 3 of 4 tests (278.5s of 279.0s test time):\n   274.51s  tests/std.cpp (FAIL)\n     2.00s  tests/a.cpp (SKIP)\n     2.00s  tests/b.cpp (PASS)\n"
+        );
+        let all = format_slowest_tests(&results, KEYS_SWEEP_SLOWEST);
+        assert!(all.starts_with("slowest 4 of 4 tests (279.0s of 279.0s test time):\n"), "{all}");
+        assert_eq!(all.lines().count(), 5, "{all}");
+        // The sweep's own count is the 20 of spec/harness.md "Output".
+        let many: Vec<_> = (0..21).map(|_| mk("tests/t.cpp", Status::Pass, 1_000)).collect();
+        let list = format_slowest_tests(&many, KEYS_SWEEP_SLOWEST);
+        assert!(list.starts_with("slowest 20 of 21 tests (20.0s of 21.0s test time):\n"), "{list}");
+        assert_eq!(list.lines().count(), 21, "{list}");
     }
 }

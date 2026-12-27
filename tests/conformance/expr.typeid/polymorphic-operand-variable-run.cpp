@@ -9,6 +9,7 @@
 //@ std: c++20
 //@ args: -Wno-potentially-evaluated-expression
 //@ skip(gcc): GCC initializes the variables in another order, which is not specified
+//@ stdout: init 16
 //@ stdout: init 1
 //@ stdout: init 2
 //@ stdout: init 3
@@ -24,7 +25,7 @@
 //@ stdout: init 13
 //@ stdout: init 14
 //@ stdout: init 15
-//@ stdout: 1 1 1 1 1 1 1 1 1 1 1
+//@ stdout: 1 1 1 1 1 1 1 1 1 1 1 1
 extern "C" int printf(const char *, ...);
 namespace std {
 class type_info {
@@ -54,6 +55,11 @@ template <class T> bool (*w)() = [] { return typeid(al<9>) == typeid(Al); };
 // operand (init 10 to 15), as with clang; g++ has another order.
 Al &mid(Al &, Al &b, Al &) { return b; }
 template <class T> bool m() { return typeid(mid(al<13>, al<14>, al<15>)) == typeid(Al); }
+// The variable template is only declared here and defined below; `n` is the
+// first function in the text, so init 16 comes first.
+template <int N> extern Al later;
+bool n() { return typeid(later<16>) == typeid(Al); }
+template <int N> Al later(N);
 
 int main() {
   bool r1 = typeid(al<1>) == typeid(Al);
@@ -67,6 +73,7 @@ int main() {
   bool r9 = w<int>();
   bool r10 = typeid(mid(al<10>, al<11>, al<12>)) == typeid(Al);
   bool r11 = m<int>();
-  printf("%d %d %d %d %d %d %d %d %d %d %d\n", r1, r2, r3, r4, r5, r6, r7, r8, r9,
-         r10, r11);
+  bool r12 = n();
+  printf("%d %d %d %d %d %d %d %d %d %d %d %d\n", r1, r2, r3, r4, r5, r6, r7, r8,
+         r9, r10, r11, r12);
 }

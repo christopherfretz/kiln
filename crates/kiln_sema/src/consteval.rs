@@ -393,7 +393,7 @@ impl Sema<'_, '_> {
     /// [`Sema::enter_constraint`]; its temporaries are not the enclosing
     /// full-expression's.
     pub fn exit_constraint(&mut self) {
-        self.pop_unevaluated();
+        self.pop_constraint();
         self.pop_cleanups();
     }
 

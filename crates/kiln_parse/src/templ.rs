@@ -1608,7 +1608,8 @@ impl Parser<'_, '_> {
                 None => ok = false,
             }
         }
-        let p = self.s.act_on_non_type_template_param(&info, pack);
+        let place = self.s.performer_from_type_head(ds.type_head);
+        let p = self.s.act_on_non_type_template_param(&info, pack, place);
         self.s.note_head_nttp_span(nttp_lo, nttp_hi, p);
         if let Some((e, eq, at, def_lo, def_hi)) = default {
             let a = self.s.builder().template_arg_expr(e);
@@ -3119,7 +3120,13 @@ impl Parser<'_, '_> {
                 }
                 let mut d = Declarator::new(DeclaratorContext::Prototype, start);
                 d.site = DeclSite::RequiresParam;
+                // An abstract pack declarator (`requires(Ts...)`), as in a
+                // function's parameter list.
+                let hint = ds.base == kiln_sema::TypeSpecKind::Named
+                    && ds.named.is_some_and(|t| self.s.has_unexpanded_pack(t));
+                let saved = std::mem::replace(&mut self.pack_hint, hint);
                 self.parse_declarator(&mut d);
+                self.pack_hint = saved;
                 let p = self.s.act_on_param_declarator(&ds, &d);
                 let idx = u16::try_from(params.len()).unwrap_or(u16::MAX);
                 let pid = self.s.act_on_requires_param(body, &p, idx);

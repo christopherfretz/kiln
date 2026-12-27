@@ -43,7 +43,7 @@ discard_mark_pch_use.h:11:31-11:34  type  'Str' -> dm::Str@discard_mark.h:11:8 i
 discard_mark_pch_use.h:11:36-11:40  type  'Meta' -> dm::Meta@discard_mark.h:12:8 in=static_assert@discard_mark_pch_use.h:11:1 udir=dm@discard_mark_pch_use.h:2:1 routes=ord(::,udir=dm@discard_mark_pch_use.h:2:1->dm::Meta@discard_mark.h:12:8)
 discard_mark_pch_use.h:11:16-11:30  nns  'is_convertible' -> dm::is_convertible@discard_mark.h:9:8 in=static_assert@discard_mark_pch_use.h:11:1 udir=dm@discard_mark_pch_use.h:2:1 routes=ord(::,udir=dm@discard_mark_pch_use.h:2:1->dm::is_convertible@discard_mark.h:9:8)
 discard_mark_pch_use.h:11:43-11:48  expr  'value' -> dm::integral_constant<bool, false>::value@discard_mark.h:4:71 q=discard_mark_pch_use.h:11:16 in=static_assert@discard_mark_pch_use.h:11:1
-9:20-9:25  expr  'begin' -> begin@discard_mark_pch_use.h:9:6 in=unit_call@9:6 how=both adl-ns=:: adl-cls=(anonymous)@9:31 adl-bring=::<-(anonymous)@9:31 routes=ord(::->begin@discard_mark_pch_use.h:9:6),adl-ns(::->begin@discard_mark_pch_use.h:9:6)
+9:20-9:25  expr  'begin' -> begin@discard_mark_pch_use.h:9:6 in=unit_call@9:6 how=both adl-ns=:: adl-cls=(anonymous)@9:31 adl-bring=::<-(anonymous)@9:31 routes=ord(::->begin@discard_mark_pch_use.h:9:6),adl-ns(::->begin@discard_mark_pch_use.h:9:6) cand=ord(begin@discard_mark_pch_use.h:10:6,begin@discard_mark_pch_use.h:9:6)+adl(begin@discard_mark_pch_use.h:10:6,begin@discard_mark_pch_use.h:9:6)
 9:43-9:46  type  'Str' -> dm::Str@discard_mark.h:11:8 in=unit_call()::(lambda)::operator()@9:31 udir=dm@discard_mark_pch_use.h:2:1 routes=ord(::,udir=dm@discard_mark_pch_use.h:2:1->dm::Str@discard_mark.h:11:8)
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> rows=1 unaccounted=0 failed cert=1
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> fail=sema_typename_nested_not_found_enable_if at=discard_mark.h:7:81
@@ -69,7 +69,8 @@ keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Str> ro
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Str> place=tokenless:converting-ctor@9:31
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Str> place=written:expr@9:20
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Str> root[0]=integral_constant<bool, __is_convertible(dm::Str, dm::Str)>
-keys  key=deduce:ref<dm::Meta ()>::ref(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><unit_call()::(lambda #1)>#default1/e0 rows=1 unaccounted=0 failed cert=1
+keys  key=deduce:ref<dm::Meta ()>::ref(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><unit_call()::(lambda #1)>#default1/e0 rows=1 unaccounted=0 failed parameter-only=1 cert=1
+keys  key=deduce:ref<dm::Meta ()>::ref(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><unit_call()::(lambda #1)>#default1/e0 skipped-at=discard_mark_pch_use.h:7:7 reason=parameter-only
 keys  key=deduce:ref<dm::Meta ()>::ref(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><unit_call()::(lambda #1)>#default1/e0 fail=child child=alias:dm::enable_if_t@discard_mark.h:7:41<false, void>
 keys  key=deduce:ref<dm::Meta ()>::ref(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><unit_call()::(lambda #1)>#default1/e0 delegation=alias:dm::result_t@discard_mark.h:10:26<unit_call()::(lambda #1)>
 keys  key=deduce:ref<dm::Meta ()>::ref(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><unit_call()::(lambda #1)>#default1/e0 delegation=alias:dm::enable_if_t@discard_mark.h:7:41<false, void>

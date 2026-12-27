@@ -63,7 +63,7 @@ impl Sema<'_, '_> {
     /// A lexer at the token spelled at `loc` (where its characters are,
     /// for a macro location), and that position; `None` when the text
     /// there cannot be read.
-    fn lexer_at(&self, loc: Loc) -> Option<(kiln_lex::Lexer<'_>, Loc)> {
+    pub(crate) fn lexer_at(&self, loc: Loc) -> Option<(kiln_lex::Lexer<'_>, Loc)> {
         let sm = self.diags.sm();
         let at = if loc.is_macro() { sm.spelling_loc(loc) } else { loc };
         if at.is_macro() {

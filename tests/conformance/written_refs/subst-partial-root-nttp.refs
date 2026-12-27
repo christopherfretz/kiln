@@ -54,7 +54,10 @@ keys  key=partial:PP@11:44<B *, (short)2> place=unplaced reason=unrecorded-selec
 keys  key=partial:PP@11:44<B *, (short)2> root[0]=B *
 keys  key=partial:PP@11:44<B *, (short)2> root[1]=2
 keys  key=partial:PP@11:44<B *, (short)2> root[2]=decltype(B::k)
-keys  key=partial:PP@11:44<NoK *, 1> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:PP@11:44<NoK *, 1> rows=1 unaccounted=1 failed cert=0
+keys  key=partial:PP@11:44<NoK *, 1> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:PP@11:44<NoK *, 1> skipped-reason=unknown:1
+keys  key=partial:PP@11:44<NoK *, 1> skipped-at=11:47 reason=unknown
 keys  key=partial:PP@11:44<NoK *, 1> fail=sema_no_member at=11:31
 keys  key=partial:PP@11:44<NoK *, 1> place=written:nns@14:16
 keys  key=partial:PP@11:44<NoK *, 1> place=unplaced reason=unrecorded-selection

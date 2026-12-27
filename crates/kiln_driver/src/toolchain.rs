@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 
 use kiln_pp::{DirGroup, SearchDirOrigin, SearchDirSpec, join_path};
 
+use crate::compiler_identity::CommandProgram;
+use crate::gcc_selection::{GccOrigin, ProgramGcc, ProgramGccUnused, program_gcc};
 use crate::llvm::{DEFAULT_LLVM_MAJOR, LlvmError, LlvmSelection, Search};
 
 /// A supported target.
@@ -50,6 +52,11 @@ const X86_64: Target = Target {
 };
 
 impl Target {
+    /// The triples a GCC for this target is installed under.
+    pub(crate) fn gcc_triples(&self) -> &'static [&'static str] {
+        self.gcc_triples
+    }
+
     /// The target of `--target=<s>`: an `aarch64`/`arm64` or
     /// `x86_64`/`amd64` Linux triple (vendor and environment may be
     /// omitted). `None` for anything else.
@@ -398,9 +405,17 @@ pub struct Toolchain {
     /// The installations the search saw, in its order (`-v`'s `Found
     /// candidate GCC installation` lines; empty for `--gcc-install-dir`).
     pub gcc_candidates: Vec<String>,
-    /// `gcc` is the installation [`DEFAULT_GCC`] reported, so the link
-    /// step names it to `clang++` (`--gcc-install-dir`) too.
-    pub gcc_from_driver: bool,
+    /// The step that supplied `gcc`. The link step names an installation
+    /// that `clang++` would not find by itself ([`GccOrigin::Program`],
+    /// [`GccOrigin::BuildDefault`]) with `--gcc-install-dir`.
+    pub gcc_origin: GccOrigin,
+    /// Why the GCC installation of the command's program was not used
+    /// ([`crate::gcc_selection::GccSelection::program_unused`]).
+    pub gcc_program_unused: Option<ProgramGccUnused>,
+    /// The C++ directories below the command's sysroot, for a program's
+    /// GCC that has them there and not in `gcc` (spec/driver.md "GCC
+    /// installation"). Empty when the sysroot has none.
+    pub(crate) gcc_sysroot_headers: Option<Vec<PathBuf>>,
     /// The working directory the tools run in ([`crate::link::Command`];
     /// spec/driver.md "Working directory"): the process's unless the
     /// command line or the library entry names one.
@@ -421,12 +436,30 @@ pub enum GccSearch<'a> {
     InstallDir(&'a str),
 }
 
+/// What a command names for the choice of its GCC installation
+/// ([`Toolchain::choose_gcc`]).
+#[derive(Clone, Copy, Default)]
+pub(crate) struct GccRequest<'a> {
+    /// `--gcc-install-dir`.
+    pub(crate) install_dir: Option<&'a str>,
+    /// `--gcc-toolchain`.
+    pub(crate) toolchain: Option<&'a str>,
+    /// The command's program and its file.
+    pub(crate) program: Option<(&'a str, &'a CommandProgram)>,
+    /// The root of the headers for that program: `-isysroot`, else
+    /// `--sysroot`.
+    pub(crate) header_sysroot: Option<&'a str>,
+    /// The build default ([`DEFAULT_GCC`]).
+    pub(crate) default_gcc: Option<&'a str>,
+}
+
 /// The GCC driver whose installation is used when there is no `--sysroot`,
-/// `--gcc-toolchain` or `--gcc-install-dir`: the `KILN_DEFAULT_GCC` kiln
-/// was built with, if set and non-empty (a distribution whose C++ compiler
-/// is a GCC outside `/usr`, reached through a wrapper, sets it). The
-/// installation is the `install:` line of its `-print-search-dirs`; when
-/// that fails or names an installation for another target, the
+/// `--gcc-toolchain` or `--gcc-install-dir` and the command's program is
+/// not a GCC driver with an installation of its own: the `KILN_DEFAULT_GCC`
+/// kiln was built with, if set and non-empty (a distribution whose C++
+/// compiler is a GCC outside `/usr`, reached through a wrapper, sets it).
+/// The installation is the `install:` line of its `-print-search-dirs`;
+/// when that fails or names an installation for another target, the
 /// `<sysroot>/usr` search runs as usual.
 pub const DEFAULT_GCC: Option<&str> = match option_env!("KILN_DEFAULT_GCC") {
     Some(d) if !d.is_empty() => Some(d),
@@ -538,6 +571,22 @@ impl Toolchain {
         llvm_dir: Option<&str>,
         env: &crate::env::Environment,
     ) -> Toolchain {
+        let mut tc = Toolchain::without_gcc(target, sysroot, resource_dir, llvm_dir, env);
+        let build_default = GccRequest { default_gcc: DEFAULT_GCC, ..GccRequest::default() };
+        // Only `--gcc-install-dir` can fail.
+        let _ = tc.choose_gcc(&build_default, env);
+        tc
+    }
+
+    /// [`Toolchain::new_in`] before a GCC installation is chosen
+    /// ([`Self::choose_gcc`]).
+    pub(crate) fn without_gcc(
+        target: Target,
+        sysroot: Option<&str>,
+        resource_dir: Option<&str>,
+        llvm_dir: Option<&str>,
+        env: &crate::env::Environment,
+    ) -> Toolchain {
         let default_res = default_resource_dir_in(env);
         let resource_dir =
             resource_dir.map_or_else(|| default_res.to_string_lossy().into_owned(), str::to_owned);
@@ -548,26 +597,73 @@ impl Toolchain {
         };
         let sysroot = sysroot.unwrap_or("").to_owned();
         let llvm = Search::from_environment(llvm_dir, env).run();
-        let driver_gcc = DEFAULT_GCC
-            .filter(|_| sysroot.is_empty())
-            .and_then(|g| driver_gcc_install(g, env))
-            .filter(|g| target.gcc_triples.contains(&g.triple.as_str()));
-        let gcc_from_driver = driver_gcc.is_some();
-        let (gcc, gcc_candidates) = match driver_gcc {
-            Some(g) => (Some(g), Vec::new()),
-            None => detect_gcc(&format!("{sysroot}/usr"), &target),
-        };
         Toolchain {
             target,
             sysroot,
             resource_dir,
             data_dir,
             llvm,
-            gcc,
-            gcc_candidates,
-            gcc_from_driver,
+            gcc: None,
+            gcc_candidates: Vec::new(),
+            gcc_origin: GccOrigin::default(),
+            gcc_program_unused: None,
+            gcc_sysroot_headers: None,
             work_dir: kiln_source::WorkDir::process(),
         }
+    }
+
+    /// Chooses the GCC installation (spec/driver.md "GCC installation").
+    /// The steps in order, the first that applies decides:
+    ///
+    /// 1. `--gcc-install-dir`, then `--gcc-toolchain`;
+    /// 2. the installation of the command's program, a GCC driver. As with
+    ///    the real driver, `--sysroot` does not replace it;
+    /// 3. the search below `<sysroot>/usr`, with `--sysroot`;
+    /// 4. the build default;
+    /// 5. the search below `/usr`.
+    ///
+    /// # Errors
+    /// As [`Self::select_gcc`].
+    pub(crate) fn choose_gcc(
+        &mut self,
+        request: &GccRequest<'_>,
+        env: &crate::env::Environment,
+    ) -> Result<(), String> {
+        if let Some(dir) = request.install_dir {
+            return self.select_gcc(GccSearch::InstallDir(dir));
+        }
+        if let Some(dir) = request.toolchain {
+            return self.select_gcc(GccSearch::Toolchain(dir));
+        }
+        let program = request
+            .program
+            .map(|(argv0, p)| program_gcc(argv0, p, request.header_sysroot, &self.target));
+        let unused = match program {
+            Some(Ok(Some(ProgramGcc { gcc, seen, sysroot_headers }))) => {
+                self.use_gcc(gcc, seen, GccOrigin::Program);
+                self.gcc_sysroot_headers = sysroot_headers;
+                return Ok(());
+            }
+            Some(Err(reason)) => Some(reason),
+            None | Some(Ok(None)) => None,
+        };
+        let build_default = request
+            .default_gcc
+            .filter(|_| self.sysroot.is_empty())
+            .and_then(|gcc| driver_gcc_install(gcc, env))
+            .filter(|gcc| self.target.gcc_triples.contains(&gcc.triple.as_str()));
+        match build_default {
+            Some(gcc) => self.use_gcc(gcc, Vec::new(), GccOrigin::BuildDefault),
+            None => self.select_gcc(GccSearch::Default)?,
+        }
+        self.gcc_program_unused = unused;
+        Ok(())
+    }
+
+    fn use_gcc(&mut self, gcc: GccInstall, seen: Vec<String>, origin: GccOrigin) {
+        (self.gcc, self.gcc_candidates) = (Some(gcc), seen);
+        (self.gcc_origin, self.gcc_program_unused) = (origin, None);
+        self.gcc_sysroot_headers = None;
     }
 
     /// Redoes the GCC installation search for `--gcc-toolchain=` or
@@ -575,7 +671,11 @@ impl Toolchain {
     /// the install directory holds no GCC installation (clang
     /// `err_drv_invalid_gcc_install_dir`); there is then no GCC.
     pub fn select_gcc(&mut self, search: GccSearch<'_>) -> Result<(), String> {
-        self.gcc_from_driver = false;
+        (self.gcc_program_unused, self.gcc_sysroot_headers) = (None, None);
+        self.gcc_origin = match search {
+            GccSearch::Default if self.sysroot.is_empty() => GccOrigin::Search,
+            _ => GccOrigin::Flag,
+        };
         match search {
             GccSearch::Default => {
                 (self.gcc, self.gcc_candidates) =
@@ -594,6 +694,13 @@ impl Toolchain {
             }
         }
         Ok(())
+    }
+
+    /// The installation, when `clang++` has to be told of it because its
+    /// own search below `<sysroot>/usr` could choose another.
+    pub(crate) fn gcc_unknown_to_clang(&self) -> Option<&GccInstall> {
+        let told = matches!(self.gcc_origin, GccOrigin::Program | GccOrigin::BuildDefault);
+        self.gcc.as_ref().filter(|_| told)
     }
 
     /// Whether `-moutline-atomics` is the default on `AArch64` (clang 19/22
@@ -787,35 +894,42 @@ impl Toolchain {
         candidates.into_iter().find(|p| p.is_file())
     }
 
-    /// clang `Generic_GCC::addGCCLibStdCxxIncludePaths`.
+    /// The libstdc++ directories of the installation, below the command's
+    /// sysroot when the program's GCC has its headers in its sysroot.
     fn libstdcxx_dirs(&self) -> Vec<PathBuf> {
         let Some(g) = &self.gcc else { return Vec::new() };
-        // clang `addGCCLibStdCxxIncludePaths`, first: `<libdir>/../<triple>
-        // /include/c++/<v>` (a cross GCC, such as Debian's `gcc-cross`
-        // packages), whose target directory is `.../<v>/<triple>`.
-        let cross = format!("{}/../../../../{}/include/c++/{}", g.path, g.triple, g.version);
-        if Path::new(&cross).is_dir() {
-            let target_dir = PathBuf::from(format!("{cross}/{}", g.triple));
-            let backward = PathBuf::from(format!("{cross}/backward"));
-            return vec![PathBuf::from(cross), target_dir, backward];
-        }
-        let inc = format!("{}/../../../../include", g.path);
-        let base = format!("{inc}/c++/{}", g.version);
-        if !Path::new(&base).is_dir() {
-            return Vec::new();
-        }
-        let triple_dir = PathBuf::from(format!("{inc}/{}/c++/{}", g.triple, g.version));
-        // clang `addLibStdCXXIncludePaths`: Debian's multiarch directory if
-        // it exists, else the nested one (listed even when missing, so `-v`
-        // reports it as nonexistent).
-        let target_dir = if triple_dir.is_dir() {
-            triple_dir
-        } else {
-            PathBuf::from(format!("{base}/{}", g.triple))
-        };
-        let backward = PathBuf::from(format!("{base}/backward"));
-        vec![PathBuf::from(base), target_dir, backward]
+        // As the real driver: only there, also when there are none.
+        self.gcc_sysroot_headers.clone().unwrap_or_else(|| gcc_libstdcxx_dirs(g))
     }
+}
+
+/// clang `Generic_GCC::addGCCLibStdCxxIncludePaths`.
+pub(crate) fn gcc_libstdcxx_dirs(g: &GccInstall) -> Vec<PathBuf> {
+    // clang `addGCCLibStdCxxIncludePaths`, first: `<libdir>/../<triple>
+    // /include/c++/<v>` (a cross GCC, such as Debian's `gcc-cross`
+    // packages), whose target directory is `.../<v>/<triple>`.
+    let cross = format!("{}/../../../../{}/include/c++/{}", g.path, g.triple, g.version);
+    if Path::new(&cross).is_dir() {
+        let target_dir = PathBuf::from(format!("{cross}/{}", g.triple));
+        let backward = PathBuf::from(format!("{cross}/backward"));
+        return vec![PathBuf::from(cross), target_dir, backward];
+    }
+    let inc = format!("{}/../../../../include", g.path);
+    let base = format!("{inc}/c++/{}", g.version);
+    if !Path::new(&base).is_dir() {
+        return Vec::new();
+    }
+    let triple_dir = PathBuf::from(format!("{inc}/{}/c++/{}", g.triple, g.version));
+    // clang `addLibStdCXXIncludePaths`: Debian's multiarch directory if
+    // it exists, else the nested one (listed even when missing, so `-v`
+    // reports it as nonexistent).
+    let target_dir = if triple_dir.is_dir() {
+        triple_dir
+    } else {
+        PathBuf::from(format!("{base}/{}", g.triple))
+    };
+    let backward = PathBuf::from(format!("{base}/backward"));
+    vec![PathBuf::from(base), target_dir, backward]
 }
 
 /// An external LLVM tool the driver runs (`spec/codegen.md` §5).
@@ -911,13 +1025,22 @@ impl Toolchain {
 /// `CandidateGCCInstallPaths` is a sorted set filled before the
 /// `crtbegin.o` check).
 fn detect_gcc(prefix: &str, target: &Target) -> (Option<GccInstall>, Vec<String>) {
+    scan_gcc(prefix, target.gcc_triples, |_| true)
+}
+
+/// [`detect_gcc`] for `triples`, among the version directories `accept`
+/// takes. The directories seen are listed whether accepted or not.
+pub(crate) fn scan_gcc(
+    prefix: &str,
+    triples: &[&str],
+    accept: impl Fn(&str) -> bool,
+) -> (Option<GccInstall>, Vec<String>) {
     let mut best: Option<(Vec<u32>, GccInstall)> = None;
     let mut seen = std::collections::BTreeSet::new();
     for lib in ["lib64", "lib"] {
         // clang `ScanLibDirForGCCTriple`'s suffixes: `gcc/<triple>`, then
         // Debian's cross compilers under `gcc-cross/<triple>`.
-        for (triple, sub) in target.gcc_triples.iter().flat_map(|t| [(t, "gcc"), (t, "gcc-cross")])
-        {
+        for (triple, sub) in triples.iter().flat_map(|t| [(t, "gcc"), (t, "gcc-cross")]) {
             let dir = format!("{prefix}/{lib}/{sub}/{triple}");
             let Ok(rd) = std::fs::read_dir(&dir) else { continue };
             for e in rd.flatten() {
@@ -925,7 +1048,10 @@ fn detect_gcc(prefix: &str, target: &Target) -> (Option<GccInstall>, Vec<String>
                 let Some(key) = gcc_version_key(&version) else { continue };
                 let path = format!("{dir}/{version}");
                 seen.insert(path.clone());
-                if key < vec![4, 1, 1] || !Path::new(&path).join("crtbegin.o").is_file() {
+                if key < vec![4, 1, 1]
+                    || !accept(&version)
+                    || !Path::new(&path).join("crtbegin.o").is_file()
+                {
                     continue;
                 }
                 if best.as_ref().is_none_or(|(k, _)| key > *k) {
@@ -1018,7 +1144,7 @@ fn gcc_install_dir(dir: &str) -> Option<GccInstall> {
 }
 
 /// `14`, `13.2.0` -> `[14]`, `[13, 2, 0]`; `None` if not a version.
-fn gcc_version_key(s: &str) -> Option<Vec<u32>> {
+pub(crate) fn gcc_version_key(s: &str) -> Option<Vec<u32>> {
     s.split('.').map(|p| p.parse::<u32>().ok()).collect()
 }
 

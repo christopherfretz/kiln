@@ -1305,6 +1305,7 @@ fn all_dumps() -> Vec<String> {
             canonical_types: bits & 4 != 0,
             implicit: bits & 8 != 0,
             all_files: bits & 16 != 0,
+            lexical: false,
             filter: None,
             sources: Some(&sm),
             main_file: Some(main),

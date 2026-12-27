@@ -44,7 +44,7 @@ impl Sema<'_, '_> {
     /// An expression operand is evaluated only if it is a glvalue of
     /// polymorphic class type ([expr.typeid]/3). It was parsed as an
     /// unevaluated operand, as clang's; an evaluated one is then made
-    /// potentially evaluated ([`Sema::mark_typeid_operand_evaluated`]).
+    /// potentially evaluated ([`Sema::mark_operand_evaluated`]).
     pub fn act_on_typeid(
         &mut self,
         operand: Result<ExprId, QualType>,
@@ -165,7 +165,7 @@ impl Sema<'_, '_> {
             && evaluated
         {
             self.check_typeid_side_effects(e);
-            self.mark_typeid_operand_evaluated(e);
+            self.mark_operand_evaluated(e);
         }
         let operand = match operand {
             Ok(e) if !self.ast.types.effective_quals(written).is_empty() => {
@@ -219,7 +219,8 @@ impl Sema<'_, '_> {
 
     /// The operand `e` of `typeid`, parsed (or substituted) as an
     /// unevaluated operand, turned out to be a glvalue of polymorphic
-    /// class type: it is potentially evaluated ([expr.typeid]/3), so
+    /// class type, or that of `sizeof` of variably modified type (a GNU
+    /// extension): it is potentially evaluated ([expr.typeid]/3), so
     /// what it names is odr-used ([basic.def.odr]/4-5) and its
     /// temporaries belong to the enclosing full-expression. clang
     /// re-transforms the operand (`TransformToPotentiallyEvaluated`);
@@ -230,31 +231,31 @@ impl Sema<'_, '_> {
     /// only its declaration, WP-5599), and
     /// then the operand is marked as a template instantiation marks an
     /// expression it shares with its pattern
-    /// ([`Sema::mark_shared_expr_referenced`],
+    /// ([`Sema::mark_shared_operand_referenced`],
     /// [`Sema::note_shared_temporaries`]): the functions it calls are
     /// defined or instantiated, and its variables decided at the end of
     /// the full-expression, where an odr-used one that no other name
     /// requested is instantiated
     /// ([`Sema::var_definition_not_requested`]; WP-1322: a member
     /// `operator*` used in `typeid(*p)` was never instantiated). In a
-    /// template definition both wait for the instantiation (clang
-    /// instantiates the variable already in the initializer of a variable
-    /// template that is never used, docs/status/deviations.md). A `typeid`
+    /// dependent definition both wait for the instantiation. In a
+    /// variable template initializer the reference is made where written
+    /// ([`Sema::in_dependent_definition`], WP-5674). A `typeid`
     /// that is itself in an unevaluated operand evaluates nothing, and its
     /// names keep the flag: a constraint's are needed when its satisfaction is decided
     /// ([`Sema::mark_shared_expr_referenced`]), and those of a `typeid`
     /// around it when that one turns out to be evaluated.
-    fn mark_typeid_operand_evaluated(&mut self, e: ExprId) {
+    pub(crate) fn mark_operand_evaluated(&mut self, e: ExprId) {
         if !self.in_unevaluated() {
             self.name_typeid_operand_again(e);
         }
-        self.mark_shared_expr_referenced(e);
+        self.mark_shared_operand_referenced(e);
         self.note_shared_temporaries(e);
     }
 
     /// The variables of the operand `e` of a `typeid` that may be usable in
     /// constant expressions are named again, in the context of the `typeid`
-    /// ([`Sema::mark_typeid_operand_evaluated`]). If that is evaluated, the
+    /// ([`Sema::mark_operand_evaluated`]). If that is evaluated, the
     /// operand's names lose `non_odr_use_unevaluated`. Only these: the value
     /// of a constant can be needed before the full-expression ends (a
     /// reference that names another variable, an index), so it is

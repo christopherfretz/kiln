@@ -21,4 +21,5 @@ keys  key=sat:B@8:42<char> rows=0 unaccounted=1 cert=0
 keys  key=sat:B@8:42<char> place=subst:default:D@9:43<char>#1
 keys  key=sat:B@8:42<char> root[0]=w
 keys  key=sat:B@8:42<char> unaccounted-misses=1
+keys  key=sat:B@8:42<char> miss-at=8:29 reason=miss-in-value
 token-less  7:52  builtin-conversion -> (builtin) in=w@7:35 how=builtin

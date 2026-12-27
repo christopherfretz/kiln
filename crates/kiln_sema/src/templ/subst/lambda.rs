@@ -727,9 +727,9 @@ impl Substituter<'_, '_, '_> {
 
     /// Maps pattern function `p`'s local declarations (`Var`, `Binding`,
     /// `Enum` and its `EnumConstant`s, local `CXXRecord`, `Typedef`,
-    /// `TypeAlias`, `Function`, `NamespaceAlias`) to those instantiated in
-    /// `n` along the lexical scope path to `child_n`, matched by
-    /// `(kind, name, loc)` with ambiguity rejection (duplicate keys in the
+    /// `TypeAlias`, `Function`, `NamespaceAlias`, `Using`) to
+    /// those instantiated in `n` along the lexical scope path to
+    /// `child_n`, matched by `(kind, name, loc)` with ambiguity rejection (duplicate keys in the
     /// same candidate set stay unmapped rather than letting a later
     /// expansion iteration win). Allows deferred constraints on lambdas or
     /// local class members to resolve enclosing `constexpr` /
@@ -753,6 +753,7 @@ impl Substituter<'_, '_, '_> {
                     | DeclKind::TypeAlias
                     | DeclKind::Function
                     | DeclKind::NamespaceAlias
+                    | DeclKind::Using
             )
         };
         let n_def = self.sema.ast.definition(n).unwrap_or(n);

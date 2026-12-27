@@ -21,6 +21,8 @@ pub(crate) enum EvalCtxKind {
     ConstantEvaluated,
     /// An unevaluated operand ([expr.context]/1).
     Unevaluated,
+    /// A constraint-expression where written, before satisfaction.
+    Constraint,
     /// The elements of a braced-init-list in an unevaluated operand: not
     /// evaluated, but potentially constant evaluated, as the narrowing
     /// check of the list may need their values ([expr.const]/21).
@@ -114,7 +116,10 @@ impl Sema<'_, '_> {
     /// is as many unevaluated operands deep as its list.
     pub fn enter_init_list(&mut self) -> Option<EvalMark> {
         let t = self.eval_ctxs.top();
-        let unevaluated = matches!(t.kind, EvalCtxKind::Unevaluated | EvalCtxKind::UnevaluatedList);
+        let unevaluated = matches!(
+            t.kind,
+            EvalCtxKind::Unevaluated | EvalCtxKind::Constraint | EvalCtxKind::UnevaluatedList
+        );
         (unevaluated && !self.is_c() && self.std >= kiln_lex::Std::Cxx11)
             .then(|| self.eval_ctxs.push(EvalCtx { kind: EvalCtxKind::UnevaluatedList, ..t }))
     }
@@ -140,11 +145,20 @@ impl Sema<'_, '_> {
     pub(crate) fn push_constraint(&mut self) {
         let t = self.eval_ctxs.top();
         let _ = self.eval_ctxs.push(EvalCtx {
-            kind: EvalCtxKind::Unevaluated,
+            kind: EvalCtxKind::Constraint,
             unevaluated: t.unevaluated + 1,
             constant: t.constant + 1,
             template_arg: false,
         });
+    }
+
+    pub(crate) fn pop_constraint(&mut self) {
+        self.eval_ctxs.pop(EvalCtxKind::Constraint);
+    }
+
+    /// Directly in a constraint, outside any nested constant-expression or body.
+    pub(crate) fn in_requires_clause(&self) -> bool {
+        self.eval_ctxs.top().kind == EvalCtxKind::Constraint
     }
 
     /// Enters a constant-evaluated context whose names stay unevaluated
@@ -288,7 +302,7 @@ impl Sema<'_, '_> {
     /// alone decides, so a constant-expression in an unevaluated operand
     /// is, and an unevaluated operand in a constant-expression is not.
     pub(crate) fn in_potentially_constant_evaluated(&self) -> bool {
-        self.eval_ctxs.top().kind != EvalCtxKind::Unevaluated
+        !matches!(self.eval_ctxs.top().kind, EvalCtxKind::Unevaluated | EvalCtxKind::Constraint)
     }
 
     /// Whether the expression being built is in an unevaluated operand but

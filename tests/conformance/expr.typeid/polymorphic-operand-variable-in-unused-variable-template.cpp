@@ -1,11 +1,11 @@
-// [temp.inst]/8, [temp.res.general]/6: a variable that an evaluated `typeid`
-// names in the initializer of a variable template is needed only where the
-// template is instantiated. clang 19 and 22 instantiate it at the definition
-// of the template (docs/status/deviations.md, WP-5599).
-//@ expect: compile-ok
+// [expr.typeid]/3: the operand names a variable of polymorphic type.
+// The use in a variable template initializer does not depend on T, so
+// clang and kiln instantiate bn<int, 1> at the definition (WP-5674, WP-5599).
+//@ expect: compile-fail
 //@ std: c++20
 //@ args: -Wno-potentially-evaluated-expression
-//@ skip(clang): clang instantiates the variable though the variable template is never used
+//@ diag: 11:34 error "type 'int' cannot be used prior to '::' because it has no members"
+//@ diag: 12:36 note "in instantiation of variable template specialization 'bn<int, 1>' requested here"
 namespace std { class type_info { public: virtual ~type_info(); bool operator==(const type_info &) const; }; }
 struct P { P(); P(int); virtual ~P(); };
 template <class T, int N> P bn = T::nope;

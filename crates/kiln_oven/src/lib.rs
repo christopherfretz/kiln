@@ -432,6 +432,12 @@ pub trait SemaBridge {
     /// evaluate nested constant expressions with `oven` meanwhile
     /// (R-OVEN-1: spec/oven.md "Nested evaluation").
     fn ensure_body(&mut self, f: DeclId, oven: &mut Oven) -> Option<StmtId>;
+    /// The evaluator is done with `body`, which
+    /// [`SemaBridge::ensure_body`] returned for `f`: it has compiled it,
+    /// or will not. Called once after each such return; a later need asks
+    /// for the body again. Sema then drops what only a body made for the
+    /// evaluator held (spec/reflection.md §3.5; WP-5619).
+    fn body_done(&mut self, _f: DeclId, _body: StmtId) {}
     /// A function-pointer call resolved to `f` in a run that records
     /// indirect body reads.
     fn observe_indirect_call(&mut self, _f: DeclId) {}
@@ -504,6 +510,19 @@ pub trait SemaBridge {
     /// The layout of a complete record (via `kiln_abi`); `None` while the
     /// class is incomplete (no definition, or still being defined).
     fn ensure_layout(&mut self, record: DeclId) -> Option<&RecordLayout>;
+    /// [`Self::ensure_layout`] of a class only named behind a pointer or
+    /// reference: the type table fills in its entry, but nothing uses its
+    /// size yet (a warning about such uses must not count it, WP-5906).
+    fn layout_behind_pointer(&mut self, record: DeclId) -> Option<&RecordLayout> {
+        self.ensure_layout(record)
+    }
+    /// Whether [`Self::ensure_layout`] is to be asked again for `record`,
+    /// so far only asked for with [`Self::layout_behind_pointer`], once an
+    /// object of the class is evaluated.
+    fn awaits_layout_use(&self, record: DeclId) -> bool {
+        let _ = record;
+        false
+    }
     /// `__builtin_is_corresponding_member` (`m2` is `Some`: whether the
     /// data members `m1` of class `s1` and `m2` of class `s2` correspond,
     /// [meta.member]/4) or `__builtin_is_pointer_interconvertible_with_class`
@@ -525,7 +544,9 @@ pub trait SemaBridge {
     /// via `kiln_abi`, so `sizeof`/`alignof` agree with layout. `_BitInt(N)`
     /// derives its target size and alignment from `Ast::types().target()` when
     /// this returns `(0, _)`, so bridges do not need to override it for
-    /// `_BitInt` scalars. The default is unknown (`(0, 1)`).
+    /// `_BitInt` scalars. An array of unknown bound has size 0 and its own
+    /// alignment, asked for only under an attributed typedef. The default is
+    /// unknown (`(0, 1)`).
     fn opaque_size_align(&mut self, ty: QualType) -> (u64, u32) {
         let _ = ty;
         (0, 1)
@@ -944,7 +965,7 @@ pub struct Oven {
     /// take that use's values.
     pub(crate) thunks_at: FxHashMap<(ExprId, ExprId, bool), u32>,
     /// The default argument use the next thunk is compiled in.
-    pub(crate) srcloc_root: Option<ExprId>,
+    pub(crate) srcloc_root: Option<compile::SrcLocScope>,
     /// The thunk compiled last, for a failed trial fold to reclaim
     /// (`reclaim.rs`).
     pub(crate) last_thunk: Option<reclaim::LastThunk>,
@@ -1929,6 +1950,29 @@ impl Oven {
         r
     }
 
+    /// [`Oven::fold_rvalue`] of `e`, part of the default argument or
+    /// default member initializer used by `at` (a `CXXDefaultArgExpr` /
+    /// `CXXDefaultInitExpr` with source-location values): every
+    /// source-location builtin in it takes that use's value, as in the
+    /// evaluation of the use itself (WP-5556).
+    pub fn fold_rvalue_in(
+        &mut self,
+        bridge: &mut dyn SemaBridge,
+        e: ExprId,
+        at: ExprId,
+    ) -> Option<ConstValueId> {
+        let saved = self.enter_use(Some(at), false);
+        let r = self.fold_rvalue(bridge, e);
+        self.srcloc_root = saved;
+        r
+    }
+
+    /// Sets the scope of the next thunk ([`compile::SrcLocScope`]);
+    /// returns the one to restore.
+    fn enter_use(&mut self, at: Option<ExprId>, own_pos: bool) -> Option<compile::SrcLocScope> {
+        std::mem::replace(&mut self.srcloc_root, at.map(|at| compile::SrcLocScope { at, own_pos }))
+    }
+
     /// As [`Oven::fold_rvalue`], with [`FoldPolicy`] reliance
     /// reporting/rejection (spec/oven.md "Checked silent folds", WP-3772).
     pub fn fold_rvalue_checked(
@@ -2061,7 +2105,7 @@ impl Oven {
         e: ExprId,
         at: Option<ExprId>,
     ) -> Option<ConstValueId> {
-        let saved = std::mem::replace(&mut self.srcloc_root, at);
+        let saved = self.enter_use(at, true);
         self.addr_next = is_glvalue(bridge.ast(), e);
         let host = self.host_enter(HostMode::Allowed);
         let r = self.eval_ctx(bridge, e, None, true, false, true).0.ok();
@@ -2084,7 +2128,7 @@ impl Oven {
         ctx: EvalContext,
         at: Option<ExprId>,
     ) -> Result<ConstValueId, EvalFailure> {
-        let saved = std::mem::replace(&mut self.srcloc_root, at);
+        let saved = self.enter_use(at, true);
         let r = self.evaluate(bridge, e, ctx);
         self.srcloc_root = saved;
         r
