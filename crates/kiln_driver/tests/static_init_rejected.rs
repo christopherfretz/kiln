@@ -240,3 +240,43 @@ fn reference_past_the_end_of_an_empty_array() {
         assert_eq!(places, want, "{level}");
     }
 }
+
+/// A base or nested member of the first element can lie beyond the end
+/// of the containing record. Check the valid neighbours in the same unit.
+#[test]
+fn empty_array_subobjects() {
+    let what = "must be initialized by a constant expression";
+    for level in LEVELS {
+        let want: &[&str] = if level == LEVELS[0] {
+            &[":9:14:", ":13:13:", ":17:13:", ":18:55:", ":22:14:", ":30:13:", ":34:13:", ":38:14:"]
+        } else {
+            &[]
+        };
+        assert_eq!(errors("empty_subobjects.cpp", level, what), want, "{level}");
+    }
+}
+
+/// A member inside the second element is static data. The end of an
+/// ordinary member array keeps its past-the-end bit even inside an
+/// incomplete array. The two levels disagree on folding the latter.
+#[test]
+fn empty_array_offsets() {
+    let src = source("empty_offsets.cpp");
+    for (level, past) in LEVELS.into_iter().zip([0, 1]) {
+        let ir = stdout(&mut command(&[
+            level,
+            "--target=x86_64-unknown-linux-gnu",
+            "-S",
+            "-emit-llvm",
+            "-o",
+            "-",
+            &src,
+        ]));
+        assert!(!ir.contains("@__cxx_global_var_init"), "{level}: {ir}");
+        assert!(ir.contains("@data =") && ir.contains("ptr @a, i64 12"), "{level}: {ir}");
+        for (name, expected) in [("past", past), ("inside", 1)] {
+            let line = ir.lines().find(|l| l.starts_with(&format!("@{name} ="))).unwrap();
+            assert!(line.contains(&format!("global i32 {expected},")), "{level}: {line}");
+        }
+    }
+}

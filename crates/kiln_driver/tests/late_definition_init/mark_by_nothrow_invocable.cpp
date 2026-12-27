@@ -1,5 +1,5 @@
-// `__is_nothrow_invocable` is GCC's (16 has it, clang 22 does not): the only
-// trait that calls through a pointer, or through an object's `operator()`.
+// `__is_nothrow_invocable` is GCC's (16 has it, clang 22 does not): like
+// `__is_invocable`, it calls through a pointer or an object's `operator()`.
 constexpr int f();
 #define LATE(T) __builtin_constant_p(f() + 0 * sizeof(T))
 struct Throw {

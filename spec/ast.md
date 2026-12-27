@@ -29871,6 +29871,13 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
     something else used it first; and what the initializer of a static
     local of a function template computes, which is recorded for the
     function and not asked for by the variable.
+    In particular, the in-class initializer of a class template's
+    `static const` integral member used to supply a mark even for a
+    variable that never used the member. With that record gone, a later
+    definition used by the member leaves no mark on a variable that
+    reaches it only through a saved constraint, exception specification
+    or default member initializer. This includes constraints on a
+    constructor, conversion function, member function or friend template.
   - In doubt it marks: the walk follows a kind of expression, statement,
     declaration, type, template argument or value only by an arm of its own
     (`kiln_ast` `dump/reached.rs`), and every other kind marks: a

@@ -4285,15 +4285,7 @@ impl Oven {
             return false;
         };
         let e = self.types.intern(b, q);
-        let (es, off) = (self.types.size(e), u64::from(p.off));
-        if p.past || es == 0 {
-            return false;
-        }
-        let (rel, mut seen) = (off % es, Vec::new());
-        // `x[0]` of `struct S { int n; int x[0]; }` starts where the next `S`
-        // does.
-        !(self.types.empty_array_at(e, rel, ty, &mut seen)
-            || rel == 0 && off != 0 && self.types.empty_array_at(e, es, ty, &mut seen))
+        !p.past && self.types.size(e) != 0 && !self.types.empty_array_at(e, u64::from(p.off), ty)
     }
 
     /// One past the end of a complete object.
