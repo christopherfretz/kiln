@@ -13,7 +13,7 @@
 13:33-13:34  type  'T' -> T@13:17 in=t@13:36
 13:41-13:42  expr  't' -> t@13:36 in=destroy@13:25
 13:44-13:45  nns  'N' -> N@9:11 in=destroy@13:25 def-only=dependent-object,base=unknown:ord(::->N@9:11)
-13:44-13:45  nns  'N' -> HN::N@7:20 spec=destroy<Has>@13:25
+13:44-13:45  nns  'N' -> HN::N@7:20 spec=destroy<Has>@13:25 naming=Has@11:8 how=member
 13:47-13:48  type  'B' -> N::B@9:21 q=13:44 in=destroy@13:25 def-only=dependent-object,base=unknown:qual(N@9:11->N::B@9:21)
 13:47-13:48  type  'B' -> HN::N::B@7:30 spec=destroy<Has>@13:25
 13:51-13:52  type  'B' -> N::B@9:21 q=13:44 tilde=13:50 in=destroy@13:25 def-only=dependent-object,base=unknown:qual(N@9:11->N::B@9:21)
@@ -21,7 +21,7 @@
 14:38-14:39  type  'T' -> T@14:17 in=t@14:41
 14:46-14:47  expr  't' -> t@14:41 in=destroy_only@14:25
 14:49-14:50  nns  'N' -> N@9:11 in=destroy_only@14:25 def-only=dependent-object,base=unknown:ord(::->N@9:11)
-14:49-14:50  nns  'N' -> HN::N@7:20 spec=destroy_only<Has>@14:25
+14:49-14:50  nns  'N' -> HN::N@7:20 spec=destroy_only<Has>@14:25 naming=Has@11:8 how=member
 14:52-14:56  type  'Only' -> (dependent) q=14:49 in=destroy_only@14:25 def-only=dependent-object,base=unknown:incomplete
 14:52-14:56  type  'Only' -> HN::N::Only@7:44 spec=destroy_only<Has>@14:25
 14:59-14:63  type  'Only' -> (dependent) q=14:49 tilde=14:58 in=destroy_only@14:25 def-only=dependent-object,base=unknown:incomplete
@@ -36,7 +36,7 @@
 18:41-18:42  type  'T' -> T@18:17 in=t@18:44
 18:49-18:50  expr  't' -> t@18:44 in=destroy_same_in@18:25
 18:52-18:54  nns  'HB' -> HB@16:8 in=destroy_same_in@18:25
-18:52-18:54  nns  'HB' -> HB@16:8 spec=destroy_same_in<HasHB>@18:25 how=member
+18:52-18:54  nns  'HB' -> HB@16:8 spec=destroy_same_in<HasHB>@18:25 naming=HasHB@17:8 how=member
 18:56-18:57  type  'B' -> HB::B@16:19 q=18:52 in=destroy_same_in@18:25
 18:60-18:61  type  'B' -> HB::B@16:19 q=18:52 tilde=18:59 in=destroy_same_in@18:25
 20:45-20:46  template  'V' -> V@19:27 in=N::TV@20:40 routes=ord(::->V@19:27)
@@ -46,7 +46,7 @@
 22:45-22:46  type  'T' -> T@22:17 in=t@22:48
 22:53-22:54  expr  't' -> t@22:48 in=destroy_template_id@22:25
 22:56-22:57  nns  'N' -> N@9:11 in=destroy_template_id@22:25 def-only=dependent-object,base=unknown:ord(::->N@20:11)
-22:56-22:57  nns  'N' -> HasTV::N@21:41 spec=destroy_template_id<HasTV>@22:25
+22:56-22:57  nns  'N' -> HasTV::N@21:41 spec=destroy_template_id<HasTV>@22:25 how=member
 22:71-22:72  type  'T' -> T@22:17 in=destroy_template_id@22:25
 22:68-22:70  nns  'TV' -> N::TV@20:40 q=22:56 in=destroy_template_id@22:25 def-only=dependent-object,base=unknown:qual(N@9:11->N::TV@20:40)
 22:68-22:70  nns  'TV' -> HasTV::N::TV@21:70 spec=destroy_template_id<HasTV>@22:25
