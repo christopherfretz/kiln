@@ -1,7 +1,7 @@
 5: Declaration Dependent
 5: Declaration KnownDivergence
 5: Guard Dependent
-5: Guard NoSymbol
+5: Guard NotModelled
 6: Declaration KnownDivergence
 6: Declaration NotModelled
 6: Declaration v

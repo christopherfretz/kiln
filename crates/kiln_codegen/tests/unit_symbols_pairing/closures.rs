@@ -65,6 +65,8 @@ every_text! {
         ExplicitObject => Operand("[](this Any self) { return 1; }()"),
         // g++ 14 counts it apart from the generic one after it.
         GenericExplicitObject => Operand("[](this auto self) { return 1; }() + [](auto q) { //@\n static int s = sink(q); //@\n return ++s; }(1)"),
+        // In the pattern only: the instantiation discards it.
+        DiscardedExplicitObject => Operand("({ if constexpr (sizeof(T) == 1) { auto n = [](this auto self) { return 1; }; n(); } 1; })"),
         InitCapture => Operand("[q =\n [] { return sink(1); }() //@\n] { return q; }()"),
         TrailingReturnType => Operand("[]() -> decltype([] { return 1; }()) { return 1; }()"),
         TemplateArgument => Operand("Value<[] { return 1; }>::value"),
@@ -321,9 +323,22 @@ int use() {{ return H<int>().h(); }}\n"
         })
     }
 
+    /// Whether it is a function with a template parameter `T` around it.
+    fn is_templated_function(self) -> bool {
+        matches!(
+            self,
+            Holder::FunctionTemplate
+                | Holder::MemberOfClassTemplate
+                | Holder::ConstructorInitializerOfClassTemplate
+        )
+    }
+
     /// The program with a second lambda-expression at `position`, between
     /// two of `subject`.
     fn program(self, position: Position, subject: &str) -> Option<String> {
+        if position == Position::DiscardedExplicitObject && !self.is_templated_function() {
+            return None;
+        }
         let (declared, text) = match position.text() {
             Empty => ("", self.around(&format!("{subject}+ {subject}"))),
             Operand(e) => ("", self.around(&format!("{subject}+ {e}\n+ {subject}"))),

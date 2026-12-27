@@ -3096,7 +3096,7 @@ A guard or a TLS function has no line: its name must be the one that follows
 from the symbol of the variable at the line (`_ZGV1vIiE` from `_Z1vIiE`,
 `_ZGV1v` from `v`). An implicit member of a closure type must be a member of
 the kind the row speaks of, in the closure type whose call operator is
-paired, and be defined at that line unless g++ makes no such member. Three
+paired, and be defined at that line unless g++ makes no such member. These
 rules leave out what is not proved, each by region:
 
 - *Holders of closure types.* What holds a lambda-expression is a function
@@ -3140,8 +3140,19 @@ rules leave out what is not proved, each by region:
   `const` (`v<const int>`) does not matter. A specialization instantiated
   from a template, or a partial specialization, whose first declaration is
   `extern` has no name at all, nor has a closure type it holds: no g++
-  defines it. These are `NotModelled`; the closure types answer as those of
-  any holder that is not settled.
+  defines it. A declaration without an initializer directly in a linkage
+  specification without braces (`extern "C++" template <class T> int f;`)
+  counts as `extern`; an explicit specialization is defined where it is
+  written. These are `NotModelled`; the closure types answer as those of any
+  holder that is not settled.
+- *Internal by a type.* clang makes a specialization over a closure type
+  internal, g++ shares it with other units when they can name the variable
+  that holds the lambda-expression: `v<decltype(lam)>` has a guard
+  (`_ZGV1vIN3lamMUlvE_EE`), `v<decltype(slam)>` of a `static` variable has
+  none. What is internal only for its type or for a template argument, not
+  for its own declaration (`static`, an unnamed namespace, a `static`
+  template), answers `NotModelled` for its guard, its TLS initialization
+  function and the comdat of a structor, never `NoSymbol`.
 
 These keep a Reason: a constrained template for g++ 14 and later
 (`NotModelled`: they write some constraints otherwise than clang); a

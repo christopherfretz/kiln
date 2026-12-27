@@ -18,18 +18,21 @@ use super::{
     Cell, Evidence, Real, Row, closure_member, derived, derived_prefix, evidence, gnus, rows, text,
 };
 
-const PROGRAMS: [&str; 16] = [
+const PROGRAMS: [&str; 19] = [
     "array_initializers",
+    "braceless_linkage",
     "closure_bodies",
     "closure_members",
     "closure_places",
     "closure_variables",
     "constant_templates",
     "default_argument_lambda",
+    "discarded_explicit_object",
     "extended_temporaries",
     "guards",
     "initializers",
     "internal",
+    "internal_types",
     "locals",
     "member_closures",
     "reference_guards",

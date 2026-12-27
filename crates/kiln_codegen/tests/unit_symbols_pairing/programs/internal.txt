@@ -34,6 +34,7 @@
 64: Declaration Dependent
 64: Declaration NotModelled
 64: Guard NoSymbol
+64: Guard NotModelled
 69: Guard NotModelled
 69: StaticLocal NotModelled
 73: Guard NotModelled
