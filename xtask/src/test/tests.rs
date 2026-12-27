@@ -2298,22 +2298,25 @@ fn keys_sweep_run_prints_its_level() {
     let (kiln, _) = command_logging_kiln(&dir);
     let source = dir.join("t.cpp");
     std::fs::write(&source, "//@ expect: compile-ok\n").unwrap();
-    let printed = [19, 22].map(|level| {
+    let run = |level, written_ref_keys_sweep| {
         let opts = Options {
             compiler: Some(kiln.clone()),
             toolchain: Some(crate::oracle::Oracle { version: level }),
             no_gcc: true,
-            written_ref_keys_sweep: true,
+            written_ref_keys_sweep,
             jobs: Some(1),
             paths: vec![source.clone()],
             ..Options::default()
         };
         let mut text = String::new();
         let results = execute_emitting(&opts, &mut |t| text.push_str(t));
-        (level, results, text)
-    });
+        (results, text)
+    };
+    let printed = [19, 22].map(|level| (level, run(level, true), run(level, false)));
     let _ = std::fs::remove_dir_all(&dir);
-    for (level, results, text) in printed {
+    for (level, (results, text), (plain_results, plain)) in printed {
+        assert_eq!(plain_results.unwrap()[0].status, Status::Pass, "{plain}");
+        assert!(!plain.contains("slowest "), "{plain}");
         assert_eq!(results.unwrap()[0].status, Status::Pass, "{text}");
         let line = format!("written-ref-keys-sweep census (files=1, level={level}): ");
         assert_eq!(text.matches(&line).count(), 1, "{text}");

@@ -13,10 +13,20 @@ pub struct Phases(Vec<(&'static str, Duration)>);
 impl Phases {
     /// Runs one phase, records its time and prints it.
     pub fn time<T>(&mut self, name: &'static str, run: impl FnOnce() -> T) -> T {
+        self.time_to(name, run, &mut std::io::stderr())
+    }
+
+    fn time_to<T>(
+        &mut self,
+        name: &'static str,
+        run: impl FnOnce() -> T,
+        out: &mut impl std::io::Write,
+    ) -> T {
         let start = Instant::now();
         let result = run();
         let took = start.elapsed();
-        eprintln!("xtask ci: kiln phase: {name}: {:.1}s", took.as_secs_f64());
+        writeln!(out, "xtask ci: kiln phase: {name}: {:.1}s", took.as_secs_f64())
+            .expect("failed to write the phase time");
         self.0.push((name, took));
         result
     }
@@ -59,6 +69,18 @@ mod tests {
         // Phases too short to measure divide by no zero.
         let instant = Phases(vec![("build", Duration::ZERO)]);
         assert_eq!(instant.table(""), "xtask ci: kiln phases: 0.0s\n      0.0s    0.0%  build\n");
+    }
+
+    /// A cancelled job may never print the table. Even a failed phase
+    /// must print its own time before control returns to the caller.
+    #[test]
+    fn a_phase_prints_its_time_when_it_ends() {
+        let mut phases = Phases::default();
+        let mut log = Vec::new();
+        let result = phases.time_to("keys sweep", || Err::<(), _>("failed"), &mut log);
+        assert_eq!(result, Err("failed"));
+        let seconds = phases.0[0].1.as_secs_f64();
+        assert_eq!(log, format!("xtask ci: kiln phase: keys sweep: {seconds:.1}s\n").as_bytes());
     }
 
     /// `time` hands the phase's result through and records it once.

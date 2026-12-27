@@ -590,6 +590,21 @@ mod tests {
         );
     }
 
+    #[test]
+    fn keys_sweep_lists_the_slowest_twenty_tests() {
+        let results: Vec<_> = (1..=21)
+            .map(|secs| TestResult {
+                name: format!("tests/{secs}.cpp"),
+                elapsed: Duration::from_secs(secs),
+                ..r(Status::Pass)
+            })
+            .collect();
+        let text = format_slowest_tests(&results, KEYS_SWEEP_SLOWEST);
+        assert!(text.starts_with("slowest 20 of 21 tests ("), "{text}");
+        assert_eq!(text.lines().count(), 21, "{text}");
+        assert!(!text.contains("tests/1.cpp"), "{text}");
+    }
+
     /// The keys sweep's list (WP-6766): the slowest tests however fast they
     /// are, no more than asked for, and their share of the whole test time.
     #[test]
