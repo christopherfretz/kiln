@@ -3760,17 +3760,40 @@ reports a dropped statement, part or declaration lookup.
   names (`decltype([](int i = G<&v<4>>::get()) { return i; }){}()`). Nor is it a
   part of the `decltype` operand around the lambda: a call there binds its
   temporary. Two things follow the operand all the same
-  (`DecltypeCalls::in_default_arg`), as in clang. In the definition of a template,
+  (`DecltypeCalls::in_default_arg`). In the definition of a template,
   the default argument's template arguments start nothing, neither there nor in
-  an instantiation; GCC starts them. The functions it calls are not covered: in
+  an instantiation; GCC starts them. clang does the same with three exceptions,
+  where the instantiation starts the variable and kiln
+  does not: (1) the operand calls the function with its default
+  argument, or makes an object with its member initializer, and that also holds a
+  `consteval` call, `sizeof([](int i = A<&v<4>>::k + ce(3)) { return i; }())`;
+  (2) the default argument or member initializer of a local class in a statement
+  expression reads the variable, itself or through a function,
+  `sizeof(({ struct L { int m(int i = G<&v<4>>::get()); }; 1; }))`, used or not;
+  (3) in clang 22, the operand makes an object with such a member initializer
+  that materializes a temporary,
+  `sizeof(({ struct L { int m = A<&v<4>>{}.x; }; L{}.m; }))`. The functions that
+  a lambda's default argument calls are not covered: in
   two forms they start a variable that clang 22 does not
   (`temp.inst/operand-default-argument-call-*-run.cpp`; WP-5594 cures it). A
   template head alone is no definition:
   `template <class T> concept C = sizeof([](int i = A<&v<4>>{}.x) {}) > 0;`
-  starts `v<4>`. And a warning about run-time behavior is dropped for a generic
+  starts `v<4>`. If the same lambda stands in the exception specification
+  or trailing return type of another lambda opened under the template head,
+  the outer call operator is already the context and `v<4>` does not start
+  (WP-6759, `temp.inst/lambda-in-declarator-default-start-run.cpp`). Only
+  heads open at the outer introducer count here. From clang 22 on, an
+  invented head alone (an abbreviated function template) does not count.
+  A warning about run-time behavior is dropped for a generic
   lambda and in a template (`operand_default_arg_quiet`,
   `expr.prim.lambda/default-argument-in-operand-warnings.cpp`), where a
-  `consteval` call waits for the instantiation too. Behind the parameters of a generic
+  `consteval` call waits for the instantiation too. Before clang 22 a lambda
+  outside a function keeps the warning while its parameters are parsed
+  (spec/sema.md §5.15). From clang 22 on the call operator also drops the
+  warning in a local class member's default argument in a statement expression
+  in that lambda's trailing return type inside a template. A local class
+  directly in an operand in the enclosing function still warns.
+  Behind the parameters of a generic
   lambda the context is its call operator, a template (`Sema::behind_generic_lambda_params`): what
   its return type, `noexcept` or requires-clause names starts nothing, called
   or not, as in clang; GCC starts it. A function specialization named as a

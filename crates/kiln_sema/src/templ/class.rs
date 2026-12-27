@@ -3610,14 +3610,16 @@ impl Sema<'_, '_> {
     /// drops it for a generic lambda and in a template; before clang 22 it
     /// keeps the one outside a function (WP-6464).
     pub(crate) fn operand_default_arg_quiet(&self) -> bool {
-        // Not for a member of a local class in a statement expression.
+        // A member of a local class in a statement expression normally
+        // warns. In a lambda declarator after its parameters clang 22
+        // gives the warning to the call operator too (WP-6759).
         self.decltype_calls.in_default_arg
             && self.in_template()
             && self
                 .lambdas
                 .get(self.lambda_base..)
                 .and_then(|l| l.last())
-                .is_some_and(|l| !l.post_params && !l.body_open)
+                .is_some_and(|l| !l.body_open && (!l.post_params || self.clang_compat >= 22))
             && (self.clang_compat >= 22
                 || self.func.is_some()
                 || self.kind_of(self.ctx).is_function())

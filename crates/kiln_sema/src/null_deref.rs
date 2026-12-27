@@ -21,6 +21,7 @@ use kiln_ast::types::Quals;
 use kiln_diag::DiagId;
 
 use crate::Sema;
+use crate::templ::stack::FrameKind;
 
 impl Sema<'_, '_> {
     /// clang `Expr::IgnoreParenCasts`: parentheses, `__extension__`,
@@ -76,7 +77,12 @@ impl Sema<'_, '_> {
         }
         if self.in_template() {
             let n = self.null_deref_rewarn.len();
-            self.null_deref_rewarn.entry(anchor).or_insert((n, msg.clone()));
+            // In another lambda's trailing return type the inner
+            // lambda belongs to that call operator. Its warning can
+            // recur when the outer lambda is rebuilt (WP-6759).
+            let direct_default = self.decltype_calls.in_default_arg
+                && matches!(self.lambdas.get(self.lambda_base..), Some([l]) if !l.post_params && !l.body_open);
+            self.null_deref_rewarn.entry(anchor).or_insert((n, msg.clone(), direct_default));
         }
         self.queue_null_deref(msg, anchor);
     }
@@ -91,6 +97,25 @@ impl Sema<'_, '_> {
         let msg = if self.inst.stack.is_empty() {
             msg
         } else {
+            // Before clang 22 a lambda parameter in an unevaluated
+            // operand in a function template's declarator warns when
+            // parsed. Substituting that declarator does not repeat the
+            // warning. Both replay of a shared expression and conversion
+            // of the rebuilt default argument come here (WP-6759).
+            if self.clang_compat < 22
+                && let [.., outer, arg] = self.inst.stack.frames.as_slice()
+                && arg.kind == FrameKind::DefaultFunctionArg
+                && matches!(
+                    outer.kind,
+                    FrameKind::DeducedArgSubstitution
+                        | FrameKind::ExplicitArgSubstitution
+                        | FrameKind::DefaultFunctionArg
+                )
+                && self.is_lambda_call_op(arg.template)
+                && matches!(self.null_deref_rewarn.get(&uo), Some((_, _, true)))
+            {
+                return;
+            }
             if !self.null_deref_seen.insert((uo, self.inst.stack.context_key())) {
                 return;
             }
@@ -118,12 +143,12 @@ impl Sema<'_, '_> {
     pub(crate) fn reissue_null_derefs(&mut self, derefs: &[ExprId]) {
         let mut hits: Vec<(usize, ExprId)> = derefs
             .iter()
-            .filter_map(|x| self.null_deref_rewarn.get(x).map(|(n, _)| (*n, *x)))
+            .filter_map(|x| self.null_deref_rewarn.get(x).map(|(n, _, _)| (*n, *x)))
             .collect();
         // In the order the definition checked them.
         hits.sort_unstable();
         for (_, uo) in hits {
-            if let Some((_, d)) = self.null_deref_rewarn.get(&uo) {
+            if let Some((_, d, _)) = self.null_deref_rewarn.get(&uo) {
                 let d = d.clone();
                 self.queue_null_deref(d, uo);
             }
