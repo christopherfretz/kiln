@@ -1389,4 +1389,109 @@ void use(H* h, void* p, int* q) { auto f = [] { return [] { return 1; }; }; auto
             (&[16], &["_Z2tyI2UEILUei2ue3EEEvPT_QLb1E"]),
         ],
     },
+    Form {
+        name: "literals and allocators beside a form of g++ only",
+        src: r"
+namespace std { template <class T> T&& declval() noexcept; template <class T> struct is_x { static constexpr bool value = true; using type = T; }; template <class T, T v> struct ic { static constexpr T value = v; }; template <bool B, class T = void> struct enable_if {}; template <class T> struct enable_if<true, T> { using type = T; }; template <bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type; template <class T> struct allocator { static constexpr bool value = true; struct In { static constexpr bool value = true; }; template <class U> struct rebind { static constexpr bool value = true; }; }; template <class T> struct char_traits { static constexpr bool value = true; }; template <class C, class Tr = char_traits<C>, class A = allocator<C>> struct basic_string { static constexpr bool value = true; }; template <class C, class Tr = char_traits<C>> struct basic_ostream { static constexpr bool value = true; }; }
+struct H { int v; int operator()(int); template <int I> struct X { static constexpr bool value = true; }; };
+template <class T, T V> struct C { static constexpr bool value = true; struct Q {}; template <class U> struct I { static constexpr bool value = true; }; }; template <class T, T... V> struct CP { static constexpr bool value = true; }; template <class T, int N> struct N1 { static constexpr bool value = true; }; template <class T, bool B> struct B1 { static constexpr bool value = true; }; template <class T, long L> struct L1 { static constexpr bool value = true; }; template <class T, class U, U V> struct W { static constexpr bool value = true; }; template <class T> using C3 = C<T, 3>; template <class T, int N> using CN = C<T, N>; template <class T, class U, T V> struct Y { static constexpr bool value = true; };
+// literals beside a form of g++ only
+template <class T> static int a1(T, C<T, 3>*) { return 1; } template <class T> static int a2(T, C<T, 1 + 2>*) { return 1; } template <class T> static int a3(T, C<T, (3)>*) { return 1; } template <class T> static int a4(T, C<T, true>*) { return 1; } template <class T> static int a5(T, C3<T>*) { return 1; } template <class T> static int a6(T, CN<T, 3>*) { return 1; } template <class T> static int a7(T, typename C<T, 3>::Q*) { return 1; } template <class T> static int a8(T, N1<C<T, 3>, 4>*) { return 1; } template <class T> static int a9(T, CP<T, 3>*, CP<T>*) { return 1; }
+template <class T> static int b1(T, N1<T, 3>*) { return 1; } template <class T> static int b2(T, B1<T, true>*, B1<T, 1>*) { return 1; } template <class T> static int b3(T, L1<T, 3>*) { return 1; } template <class T> static int b4(T, W<T, int, 3>*) { return 1; } template <class T> static int b5(T, C<int, 3>*) { return 1; } template <class T> static int b6(T, Y<int, T, 3>*) { return 1; } template <class T, int N> static int b7(T, C<int, N>*, N1<T, N>*) { return 1; } template <class T, T N> static int b8(T, C<T, N>*) { return 1; }
+template <class T> static std::enable_if_t<C<T, 3>::value> c1(T) {} template <class T> static std::enable_if_t<N1<T, 3>::value> c2(T) {} template <class T> static std::enable_if_t<T::template X<3>::value> c3(T) {} template <class T> static std::enable_if_t<C<T, 3>::template I<T>::value> c4(T) {}
+template <class T> requires (sizeof(T) > 1) int d1(T, C<T, 3>*) { return 1; } template <class T> requires (sizeof(T) > 1) int d2(T, N1<T, 3>*) { return 1; } template <class T> auto d3(T, C<int, 3>*) -> std::is_x<decltype(std::declval<C<T, 3>>())>* { return nullptr; } template <class T> auto d4(T) -> std::is_x<decltype(std::declval<N1<T, 3>>())>* { return nullptr; } template <class T> auto d5(T) -> std::is_x<decltype(std::declval<CP<T, 1, 2>>())>* { return nullptr; }
+template <class T, T V> struct M { template <class U> static std::enable_if_t<std::is_x<U>::value> f(U, C<U, 3>*) {} template <class U> static std::enable_if_t<std::is_x<U>::value> g(U, N1<U, 3>*) {} template <class U> static std::enable_if_t<std::allocator<U>::value> h(U) {} }; template <class T> struct M1 { template <class U> static std::enable_if_t<std::is_x<U>::value> f(U, C<U, 3>*) {} };
+// abbreviations of std beside a form of g++ only
+template <class T> static std::enable_if_t<std::allocator<T>::value> e1(T) {} template <class T> static std::enable_if_t<std::allocator<T>::In::value> e2(T) {} template <class T> static std::enable_if_t<std::allocator<T>::template rebind<T>::value> e3(T) {} template <class T> static std::enable_if_t<std::basic_string<T>::value> e4(T) {} template <class T> static std::enable_if_t<std::basic_ostream<T>::value> e5(T) {} template <class T> static std::enable_if_t<std::is_x<std::allocator<T>>::value> e6(T) {} template <class T> static int e7(T, std::allocator<T>*, std::basic_string<T>*, std::char_traits<T>*) { return 1; } template <class T> requires (sizeof(T) > 1) std::enable_if_t<std::allocator<T>::value> e8(T) {} template <class T> std::enable_if_t<std::is_x<decltype(std::declval<T>())>::value && std::allocator<T>::value> e9(T) {} template <class T> static std::enable_if_t<std::is_x<T>::value && std::char_traits<T>::value> f1(T) {} template <class T> static std::enable_if_t<std::allocator<int>::value && std::is_x<T>::value> f2(T) {} template <class T> static auto f3(T, std::allocator<T>*) -> std::is_x<decltype(std::declval<std::allocator<T>>())>* { return nullptr; } template <class T> static std::enable_if_t<std::allocator<T>::value> f4(T, std::allocator<T>*) {} template <class T, class... U> static std::enable_if_t<std::allocator<T*>::value> f5(T, U...) {}
+int use() { a1<int>(1, nullptr); a2<int>(1, nullptr); a3<int>(1, nullptr); a4<int>(1, nullptr); a5<int>(1, nullptr); a6<int>(1, nullptr); a7<int>(1, nullptr); a8<int>(1, nullptr); a9<int>(1, nullptr, nullptr); b1<int>(1, nullptr); b2<int>(1, nullptr, nullptr); b3<int>(1, nullptr); b4<int>(1, nullptr); b5<int>(1, nullptr); b6<int>(1, nullptr); b7<int, 3>(1, nullptr, nullptr); b8<int, 3>(1, nullptr); c1(1); c2(1); c3(H()); c4(1); d1<int>(1, nullptr); d2<int>(1, nullptr); d3<int>(1, nullptr); d4(1); d5(1); M<int, 4>::f<int>(1, nullptr); M<int, 4>::g<int>(1, nullptr); M<int, 4>::h<int>(1); M1<int>::f<int>(1, nullptr); e1(1); e2(1); e3(1); e4(1); e5(1); e6(1); e7<int>(1, nullptr, nullptr, nullptr); e8(1); e9(1); f1(1); f2(1); f3<int>(1, nullptr); f4<int>(1, nullptr); f5(1); return 1; }
+",
+        idle: &[
+            "_ZN1HclEi",
+            "_ZNSaIPiE5valueE",
+            "_ZNSaIiE2In5valueE",
+            "_ZNSaIiE5valueE",
+            "_ZNSaIiE6rebindIiE5valueE",
+            "_ZNSbIiSt11char_traitsIiESaIiEE5valueE",
+            "_ZNSt11char_traitsIiE5valueE",
+            "_ZNSt13basic_ostreamIiSt11char_traitsIiEE5valueE",
+            "_ZNSt4is_xIOiE5valueE",
+            "_ZNSt4is_xISaIiEE5valueE",
+            "_ZNSt4is_xIiE5valueE",
+            "_ZSt7declvalISaIiEEOT_v",
+            "_ZSt7declvalIiEOT_v",
+        ],
+        kept: &[
+            (
+                &[13, 14, 16],
+                &[
+                    "_Z2a1IiEiT_P1CIS0_XLi3EEE",
+                    "_Z2a3IiEiT_P1CIS0_XLi3EEE",
+                    "_Z2a4IiEiT_P1CIS0_XLb1EEE",
+                    "_Z2a5IiEiT_P1CIS0_XLi3EEE",
+                    "_Z2a6IiEiT_P1CIS0_XLi3EEE",
+                    "_Z2a7IiEiT_PN1CIS0_XLi3EEE1QE",
+                    "_Z2a8IiEiT_P2N1I1CIS0_XLi3EEELi4EE",
+                    "_Z2a9IiEiT_P2CPIS0_JXLi3EEEEPS1_IS0_JEE",
+                    "_Z2c1IiENSt9enable_ifIXsr1CIT_XLi3EEE5valueEvE4typeES2_",
+                    "_Z2c4IiENSt9enable_ifIXsrN1CIT_XLi3EEE1IIS2_EE5valueEvE4typeES2_",
+                    "_Z2d3IiEPSt4is_xIDTcl7declvalI1CIT_XLi3EEEEEEES2_PS1_IiLi3EE",
+                    "_Z2d5IiEPSt4is_xIDTcl7declvalI2CPIT_JXLi1EEXLi2EEEEEEEES2_",
+                    "_Z2e1IiENSt9enable_ifIXsrSa5valueEvE4typeET_",
+                    "_Z2e2IiENSt9enable_ifIXsrNSa2InE5valueEvE4typeET_",
+                    "_Z2e3IiENSt9enable_ifIXsrNSa6rebindIT_EE5valueEvE4typeES2_",
+                    "_Z2e9IiENSt9enable_ifIXaasrSt4is_xIDTcl7declvalIT_EEEE5valuesrSa5valueEvE4typeES2_",
+                    "_Z2f4IiENSt9enable_ifIXsrSa5valueEvE4typeET_PSaIS3_E",
+                    "_Z2f5IiJEENSt9enable_ifIXsrSaIPT_E5valueEvE4typeES1_DpT0_",
+                    "_ZN1MIiLi4EE1fIiEENSt9enable_ifIXsrSt4is_xIT_E5valueEvE4typeES4_P1CIS4_XLi3EEE",
+                    "_ZN1MIiLi4EE1hIiEENSt9enable_ifIXsrSa5valueEvE4typeET_",
+                    "_ZN2M1IiE1fIiEENSt9enable_ifIXsrSt4is_xIT_E5valueEvE4typeES4_P1CIS4_XLi3EEE",
+                ],
+            ),
+            (
+                &[14, 16],
+                &[
+                    "_Z2b8IiLi3EEiT_P1CIS0_XT0_EE",
+                    "_Z2d1IiQgtstT_Li1EEiS0_P1CIS0_XLi3EEE",
+                    "_Z2d2IiQgtstT_Li1EEiS0_P2N1IS0_Li3EE",
+                    "_Z2e8IiQgtstT_Li1EENSt9enable_ifIXsrSa5valueEvE4typeES0_",
+                ],
+            ),
+            (&[13], &["_Z2d1IiEiT_P1CIS0_XLi3EEE", "_Z2e8IiENSt9enable_ifIXsrSa5valueEvE4typeET_"]),
+        ],
+    },
+    Form {
+        name: "allocators over other parameters",
+        src: r"
+namespace std { template <class T> struct is_x { static constexpr bool value = true; using type = T; }; template <bool B, class T = void> struct enable_if {}; template <class T> struct enable_if<true, T> { using type = T; }; template <bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type; template <class T> struct allocator { static constexpr bool value = true; struct In { static constexpr bool value = true; }; }; template <class T> struct char_traits { static constexpr bool value = true; }; template <class C, class Tr = char_traits<C>, class A = allocator<C>> struct basic_string { static constexpr bool value = true; }; template <class T, class U = T> struct pair { static constexpr bool value = true; }; }
+template <class T> struct Box { static constexpr bool value = true; };
+template <class T, class U> static std::enable_if_t<std::allocator<U>::value> a1(T, U) {} template <class T, class U> static std::enable_if_t<std::allocator<T>::value && std::allocator<U>::value> a2(T, U) {} template <class T, class U, class V> static std::enable_if_t<std::basic_string<T, U, V>::value> a3(T, U, V) {} template <class T, class U, class V> static std::enable_if_t<std::basic_string<T, V, U>::value> a4(T, U, V) {} template <int N, class T> static std::enable_if_t<std::allocator<T>::value> a5(T) {} template <class T> static std::enable_if_t<Box<T>::value> a6(T) {} template <class T, class U> static std::enable_if_t<std::allocator<U>::In::value> a7(T, U) {} template <class T> static std::enable_if_t<std::allocator<const T>::value> a8(T) {} template <class T> static std::enable_if_t<std::allocator<Box<T>>::value> a9(T) {}
+template <class T> static std::enable_if_t<Box<std::allocator<T>>::value> b1(T) {} template <class T> static std::enable_if_t<std::is_x<typename std::allocator<T>::In>::value> b2(T) {} template <class T> static int b3(T, typename std::allocator<T>::In*) { return 1; } template <class... T> static std::enable_if_t<std::allocator<int>::value> b4(T...) {} template <class T> static std::enable_if_t<std::basic_string<T, std::char_traits<T>, std::allocator<T>>::value> b5(T) {}
+template <class T> struct M { template <class U> static std::enable_if_t<std::allocator<U>::value> f(U) {} template <class U> static std::enable_if_t<std::allocator<T>::value && Box<U>::value> g(U) {} template <class V, class U> static std::enable_if_t<std::allocator<U>::value> h(V, U) {} template <class U> struct I { template <class V> static std::enable_if_t<std::allocator<V>::value> k(V) {} }; };
+namespace n { template <class T> struct allocator { static constexpr bool value = true; }; } template <class T> static std::enable_if_t<n::allocator<T>::value> c1(T) {}
+int use() { c1(1); a1(1, 2L); a2(1, 2L); a3(1, 2, 3); a4(1, 2, 3); a5<3>(1); a6(1); a7(1, 2L); a8(1); a9(1); b1(1); b2(1); b3<int>(1, nullptr); b4(1); b5(1); M<int>::f(1); M<int>::g(1); M<int>::h(1, 2L); M<int>::I<int>::k(1); return 1; }
+",
+        idle: &[
+            "_ZN1n9allocatorIiE5valueE",
+            "_ZN3BoxISaIiEE5valueE",
+            "_ZN3BoxIiE5valueE",
+            "_ZNSaI3BoxIiEE5valueE",
+            "_ZNSaIKiE5valueE",
+            "_ZNSaIiE5valueE",
+            "_ZNSaIlE2In5valueE",
+            "_ZNSaIlE5valueE",
+            "_ZNSbIiSt11char_traitsIiESaIiEE5valueE",
+            "_ZNSbIiiiE5valueE",
+            "_ZNSt4is_xINSaIiE2InEE5valueE",
+        ],
+        kept: &[(
+            &[13, 14, 16],
+            &[
+                "_Z2a2IilENSt9enable_ifIXaasrSa5valuesrSaIT0_E5valueEvE4typeET_S1_",
+                "_Z2b2IiENSt9enable_ifIXsrSt4is_xINSa2InEE5valueEvE4typeET_",
+                "_Z2b4IJiEEvDpT_",
+                "_ZN1MIiE1IIiE1kIiEENSt9enable_ifIXsrSaIT_E5valueEvE4typeES5_",
+                "_ZN1MIiE1fIiEENSt9enable_ifIXsrSaIT_E5valueEvE4typeES3_",
+            ],
+        )],
+    },
 ];

@@ -2925,6 +2925,17 @@ pack, and a function type without qualifiers, attributes or an exception
 specification. The last four are answered beside a member of a dependent
 type in an expression too.
 
+Beside a form of this table two parts of a dependent type are
+`KnownDivergence`, because the mangler writes them as clang does:
+
+- a literal for a template parameter whose type is still dependent, `C<T, 3>`
+  of `template <class T, T V> struct C`: g++ writes an expression
+  (`1CIT_XLi3EEE`), clang a value (`1CIT_Li3EE`);
+- `std::allocator<T>` over the first parameter of a template as a scope in an
+  expression: g++ writes `Sa` alone. In a member template it does so only when
+  another template of the unit names the type, so that name depends on the
+  rest of the unit.
+
 These keep a Reason: a constrained template for g++ 14 and later
 (`NotModelled`: they write some constraints otherwise than clang); a
 closure type in a default argument, in the initializer of a static data
