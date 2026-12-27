@@ -23416,7 +23416,8 @@ no key when it names nothing.
   vertex per hand-off, linear in the unit however long a chain of readers is. At the end of the unit
   one pass, linear in the keys, their delegations and the graph's edges, finds every key that is not
   certified (on its own account, through a delegation, or through its own wait), and charges each
-  waiting key that reaches such a key other than itself one miss (`unaccounted-misses`), exactly as an
+  waiting key that reaches such a key other than itself one miss (`unaccounted-misses`, with a place:
+  §18.14.15), exactly as an
   eager read of a set bit would have charged it; a wait that never receives a charge costs nothing, so
   the readers stay certified. The verdict is therefore the same whichever comes first in the unit,
   the read or the late charge. A PCH prefix does not settle (the unit that includes it does); the
@@ -27105,8 +27106,8 @@ word is a claim about what every supported compiler does.
 |---|---|---|
 | `pack-element-after-failed` | a later element of a pack expansion in a template argument list or parameter list, behind a failure of the list above; not counted | yes |
 | `needs-failed-operand` | the lookup of an operator around the failure, by point 1 above; not counted | yes, a deleted function apart |
-| `conjunct-after-unsatisfied` | the right side of `&&` in a constraint, skipped whole | yes |
-| `disjunct-after-satisfied` | the right side of `\|\|` in a constraint, skipped whole | yes |
+| `conjunct-after-unsatisfied` | the right side of `&&` in a constraint, skipped whole | no, about kiln only (WP-6343) |
+| `disjunct-after-satisfied` | the right side of `\|\|` in a constraint, skipped whole | no, about kiln only (WP-6343) |
 | `rest-of-declaration` | a later part of a function template's declaration, by the list below; not counted | yes |
 | `fold-element-after-deciding` | a fold element behind the one that decided | no |
 | `parameter-only` | a part that is nothing but a parameter, by the definition above; not counted | no |
@@ -27122,7 +27123,8 @@ wrongly where that is wrong (**Known false certificates**, point 3).
 where they are found (a candidate left out of a trial at level 22 is not:
 **Known false certificates**, point 5). A skipped operand of a constraint is
 `unknown` when the constraint can be substituted with the arguments of an
-enclosing template first (a friend, a member of a templated class).
+enclosing template first (a friend, a member of a templated class): there g++
+or clang substitutes it, and the value of a program can depend on it.
 A place in a requirement of a requires-expression behind the one that failed
 is `unknown` too, whatever the failure is (WP-6223): `later-requirement` is
 not given, because a failure for kiln need not be one for g++, and because a
@@ -27135,7 +27137,52 @@ constraint, and normal forms order the candidates ([temp.constr.order]): a
 change of a concept named only there can make another overload, partial
 specialization or member the more constrained one, in every compiler, and no
 row and no other key shows it, because the comparison itself leaves no record.
-It counts wherever it stands, also where nothing is compared.
+It counts wherever it stands, also where nothing is compared. What the count
+protects is only a clause that holds as a whole, `(A<T> && B<T>) || D<T>`
+beside a competitor.
+
+**`conjunct-after-unsatisfied`** says that kiln does not substitute the
+operand; see WP-6343 for the cases where another compiler does. It is given
+only in the constraint of a concept, and in that of a template that is no
+friend and stands in no class template, no specialization of one and no lambda.
+It is never given for `&&` inside one atomic constraint, and not for an operand
+with a fold, with a part that depends on no parameter, written as a whole by a
+macro, or in front of a function body (`requires A<T> && B<T> { ... }`). *Limit
+(WP-6673).* A part that a macro writes inside an operand is not seen, but in the
+arguments of an alias template (below), and the word can be wrong there:
+`requires { typename T::a; REQ; }` has it with `typename Inj<short>::type` for
+`REQ`, and `Inj<short>` is made at the definition. The same holds for
+`disjunct-after-satisfied`. An alias
+template is replaced where the operand is written, so the operand has the word
+only when every argument written for the alias is dependent by itself. Naming a
+parameter is not enough: with `int N`, `sizeof(N)` is a constant at the
+definition. The arguments are read by their tokens, and an argument that is not
+dependent for certain gives `unknown`: a name that is recorded nowhere (a
+macro, `noexcept`), or `sizeof`, `alignof` and `decltype` of anything but a
+parameter of dependent type with its members, calls, subscripts, `*`, `&`, `++`
+and `--`. It is `unknown` as well for an alias with an empty pack, with a
+parameter `auto V`, or with a default argument in use, unless that is another
+parameter of the alias (`class U = T`). A class template, a variable template,
+a concept or a function template named with an argument list needs one such
+argument; that holds for `disjunct-after-satisfied` too. Four names that depend
+on no parameter are allowed in the operand, because they instantiate nothing
+there: a variable of a builtin type or, directly in front of the `(` of a call,
+of a class that is no template specialization (a function object, `fn(t)`), a
+parameter of a requires-expression of a builtin type or a pointer to one, an
+enumerator of a complete enumeration that is not a member of a class template
+(however it is found), and that enumeration's name. A class variable in any
+other place can be converted (`fn ? N : 1`, `!fn`), and that can instantiate a
+conversion function at the definition. With one, with a variable or a parameter
+of another non-dependent type, an enumeration that is only declared
+(`enum E : int;`) or one of a class template, or a class written in front of the
+enumerator, the operand stays `unknown`. An argument that a concept-id hands to
+the conjunction is no part of the operand: in `C2<T, typename Inj<T>::type>`
+with `C2 = A<T> && Any<U>` clang and kiln substitute the argument before they
+check `C2`, and its lookup is on the key of the clause it is written in. In a
+nested requirement
+(`requires { requires A<T> && B<T>; }`) kiln itself instantiates the right side of a false
+`&&`, which the other compilers do not: such an operand has no word, it stays
+`unknown` and counts. The word alone does not name the false operand (WP-6273).
 
 **Where the check stopped.** A requires-expression whose check ended at a
 failed requirement has a *stop*. Each stop with a skipped place in that
@@ -27233,6 +27280,70 @@ that is no class) by a program whose skipped text is a hard error when
 evaluated
 (`crates/kiln_driver/tests/written_ref_skips.rs`).
 
+**Where a miss stands (WP-6254).** A counted miss (`unaccounted-misses`,
+§18.14.11) says that the key read a result whose own lookups are not all on
+record. Each key with one says where, in one or more lines behind the count:
+
+```
+keys  key=<text> unaccounted-misses=<n>
+keys  key=<text> miss-at=<position> reason=<word>
+```
+
+| Word | Position |
+|---|---|
+| `miss-in-trait` | the type trait whose evaluation gave the key the miss, above all by a class it completed (`__is_convertible_to(T, const K<int> &)` completes `K<int>`) |
+| `miss-in-value` | an expression whose value the key read, with no key of its own for the evaluation |
+| `miss-in-requirement` | the start of the expression or type of the requirement whose check gave the miss (behind `requires` or `{`), or of a value it read that is written outside of it |
+| `miss-in-constraint` | the start of the atomic constraint whose check gave the miss, in the same way |
+| `miss-in-key` | the name of the key's template at the position in the key's text (of a definition, when there is one): none of the places above is known, or none of them can be printed |
+
+- **A key with a counted miss has at least one such line, and a key without
+  one has none.** So a certificate that a miss refuses never ends at a key
+  that says nothing.
+- A word says in which part of the pattern the miss was taken, not which
+  class or value has the open lookups. `miss-in-key` also stands for a charge
+  that reached the key at the end of the unit.
+- **The places are a superset.** Nothing that could have given the key a miss is
+  left out because another place is printed. So a requirement, the atomic
+  constraint around it (at the `requires` of the requires-expression) and a
+  trait or a value inside may all be printed for one miss, and so may a place
+  met in a deduction that was rejected in the end. A
+  place without a miss of its own is possible only in a key that has one: a
+  reader starts at the innermost place and does not take each line for a cause.
+- At one position one word is printed, the first one in this table.
+- The number of lines is not the number of misses: a position is printed once
+  with a word, and more than one miss can stand behind it. The number of misses
+  is a lower bound for some reads: a miss that the key takes when it has one
+  already can leave the number alone, and its place is printed all the same.
+- The place that reads another template is among the lines. The trait or value
+  inside of that template need not be. A trait in the initializer of a variable
+  template of the same file is printed only when it is the whole initializer and
+  its operands are parameters as they are (`= __is_convertible_to(T, U)`, not
+  with `const U &` or behind `!`), and not in that of a partial specialization
+  nor for a variable template that is defined behind the concept. That a key has
+  no `miss-in-trait` line does not show that such a template has no trait.
+- Not every miss of the pattern's own text that depends on no parameter
+  (`sizeof(K<int>)`) has a place: as an atomic constraint or a nested requirement
+  it has one, elsewhere `miss-in-key` stands for it, and only in a key with no
+  other line.
+- *Limit.* A part that begins with a member of a dependent object
+  (`D<T>{}.b`, `t.v`) is given at the name of the member and not at its start
+  (WP-6531).
+- A miss is no skipped place. It is in none of the numbers of this section,
+  is not in `subst_skipped_names`, and changes no certificate. A reader asks
+  `subst_miss_places`.
+- Only positions that no macro writes, in a file that declares the key's
+  template, are given, so text, a PCH, both kinds of module file and an image
+  print the same lines, by file (in the order of the declarations of the
+  template) and by position. This holds for a PCH that was made with
+  `-fkiln-written-ref-keys`. For one that was not, the table lists the prefix
+  under `unrecorded()`: a key can then lack places, have a lower count of misses,
+  and read `cert=1` where it reads `cert=0` from text (WP-6643). For a trait or a
+  value elsewhere (`is_convertible_v` in another header, a macro) only the
+  requirement or the atomic constraint that reads it is printed. Places are
+  stored behind the skipped places of the key; `miss-in-key` is computed for each
+  call and never stored.
+
 **The entities** (`subst_key_entities`, computed for each call): the
 template as written; every declaration its arguments name, at any depth,
 with the classes and functions around it; the files with a declaration of
@@ -27262,9 +27373,10 @@ with a skipped place has one more line:
 keys  key=<text> entities files=[<string>,...] namespaces=[<string>,...] complete=<0|1>
 ```
 
-**Carriage.** A PCH snapshot (`FORMAT_VERSION = 400`) and a module image
-(`IMAGE_VERSION = 289`) carry with each key its skipped places, the failed
-requirements some of them belong to, the `unrecorded` count, the part of the
+**Carriage.** A PCH snapshot (`FORMAT_VERSION = 403`) and a module image
+(`IMAGE_VERSION = 293`) carry with each key its skipped places, the places
+of its counted misses, the failed requirements some skipped places belong to,
+the `unrecorded` count, the part of the
 stored account that stands for skipped places, and the keys its certificate
 leaves out (§18.14.11). In the snapshot the records are sorted by key and
 their runs tile the two pools in that order. The image has them on the key,
@@ -29795,8 +29907,8 @@ access.
 dependent object is refused as `DependentMemberQualifier`, like the others.
 
 **Carriage.** PCH snapshots carry the sites
-(`WrittenRefsSection::object_sites`, `FORMAT_VERSION` 366) and module
-declaration images do (`object_sites` in `refs`, `IMAGE_VERSION` 314); the
+(`WrittenRefsSection::object_sites`, `FORMAT_VERSION` 402) and module
+declaration images do (`object_sites` in `refs`, `IMAGE_VERSION` 292); the
 unit that reads them adds the rows of its own instantiations. A section with
 an entry out of range or out of order, one that is no first qualifier
 component or whose form disagrees with its leading `::`, an unknown word, or a row that is repeated or malformed is

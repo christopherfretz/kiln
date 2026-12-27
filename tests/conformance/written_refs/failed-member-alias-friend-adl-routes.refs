@@ -78,6 +78,7 @@ keys  key=alias:smart::Holder<user::WrongPolicy, 0>::base_t@17:9<user::WrongPoli
 keys  key=alias:smart::Holder<user::WrongPolicy, 0>::base_t@17:9<user::WrongPolicy> place=subst:partial:smart::Holder<user::WrongPolicy, 0>::has_base@25:10<user::WrongPolicy, void>
 keys  key=alias:smart::Holder<user::WrongPolicy, 0>::base_t@17:9<user::WrongPolicy> made=spec:19:7-19:14 expr 'declval' -> smart::declval<user::WrongPolicy *>@10:23 found=smart::declval@10:23 spec=smart::Holder<user::WrongPolicy, 0>::base_t@17:9 adl-ns= routes=ord(smart@9:11->smart::declval@10:23)
 keys  key=alias:smart::Holder<user::WrongPolicy, 0>::base_t@17:9<user::WrongPolicy> unaccounted-misses=1
+keys  key=alias:smart::Holder<user::WrongPolicy, 0>::base_t@17:9<user::WrongPolicy> miss-at=17:9 reason=miss-in-key
 keys  key=partial:smart::Holder<user::Enabled, 0>::has_base@25:10<user::Enabled, void> rows=0 unaccounted=0 cert=1
 keys  key=partial:smart::Holder<user::Enabled, 0>::has_base@25:10<user::Enabled, void> delegation=alias:smart::Holder<user::Enabled, 0>::base_t@17:9<user::Enabled>
 keys  key=partial:smart::Holder<user::Enabled, 0>::has_base@25:10<user::Enabled, void> place=written:nns@45:48

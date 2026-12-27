@@ -283,6 +283,7 @@ keys  key=sat:lambda::(lambda #1)::operator()@51:25<S> made=spec:51:70-51:71 nns
 keys  key=sat:lambda::(lambda #1)::operator()@51:25<S> made=spec:51:73-51:77 member 'size' -> Z::size@12:17 spec=(lambda)::operator()@51:25
 keys  key=sat:lambda::(lambda #1)::operator()@51:25<S> root[0]=sizeof (dv<S *>()->size) == 1
 keys  key=sat:lambda::(lambda #1)::operator()@51:25<S> unaccounted-misses=1
+keys  key=sat:lambda::(lambda #1)::operator()@51:25<S> miss-at=51:25 reason=miss-in-key
 token-less  15:64  builtin-conversion -> (builtin) in=Has@15:28 how=builtin
 token-less  16:67  builtin-conversion -> (builtin) in=HasNot@16:28 how=builtin
 token-less  20:34  builtin-conversion -> (builtin) in=static_assert@20:1 how=builtin

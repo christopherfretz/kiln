@@ -128,12 +128,14 @@ keys  key=sat:evidence::ViaCachedMismatch@49:27<int> place=written:concept@68:72
 keys  key=sat:evidence::ViaCachedMismatch@49:27<int> made=spec:49:60-49:65 expr 'value' -> evidence::Pointers<int>::value@41:73 spec=evidence::ViaCachedMismatch@49:27
 keys  key=sat:evidence::ViaCachedMismatch@49:27<int> root[0]=Pointers<int>::value
 keys  key=sat:evidence::ViaCachedMismatch@49:27<int> unaccounted-misses=1
+keys  key=sat:evidence::ViaCachedMismatch@49:27<int> miss-at=49:47 reason=miss-in-constraint
 keys  key=sat:evidence::ViaCachedValue@57:27<evidence::X> rows=0 unaccounted=1 unsatisfied cert=0
 keys  key=sat:evidence::ViaCachedValue@57:27<evidence::X> skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=sat:evidence::ViaCachedValue@57:27<evidence::X> delegation=partial:evidence::matched_value@52:34<evidence::X, void>
 keys  key=sat:evidence::ViaCachedValue@57:27<evidence::X> place=written:concept@69:35
 keys  key=sat:evidence::ViaCachedValue@57:27<evidence::X> root[0]=matched_value
 keys  key=sat:evidence::ViaCachedValue@57:27<evidence::X> unaccounted-misses=1
+keys  key=sat:evidence::ViaCachedValue@57:27<evidence::X> miss-at=57:44 reason=miss-in-value
 keys  key=sat:evidence::ViaConstraint@62:27<evidence::X> rows=1 unaccounted=0 unsatisfied cert=1
 keys  key=sat:evidence::ViaConstraint@62:27<evidence::X> delegation=partial:evidence::Constraints@61:8<evidence::X, void>
 keys  key=sat:evidence::ViaConstraint@62:27<evidence::X> place=written:concept@69:57
@@ -146,6 +148,7 @@ keys  key=sat:evidence::ViaMismatch@48:27<int> place=written:concept@68:51
 keys  key=sat:evidence::ViaMismatch@48:27<int> made=spec:48:54-48:59 expr 'value' -> evidence::Pointers<int>::value@41:73 spec=evidence::ViaMismatch@48:27
 keys  key=sat:evidence::ViaMismatch@48:27<int> root[0]=Pointers<int>::value
 keys  key=sat:evidence::ViaMismatch@48:27<int> unaccounted-misses=1
+keys  key=sat:evidence::ViaMismatch@48:27<int> miss-at=48:41 reason=miss-in-constraint
 keys  key=sat:evidence::ViaNames@32:27<evidence::X> rows=1 unaccounted=0 unsatisfied cert=1
 keys  key=sat:evidence::ViaNames@32:27<evidence::X> delegation=partial:evidence::Names@29:26<evidence::X, void>
 keys  key=sat:evidence::ViaNames@32:27<evidence::X> place=written:concept@68:35
@@ -162,4 +165,5 @@ keys  key=sat:evidence::ViaValue@56:27<evidence::X> delegation=partial:evidence:
 keys  key=sat:evidence::ViaValue@56:27<evidence::X> place=written:concept@69:19
 keys  key=sat:evidence::ViaValue@56:27<evidence::X> root[0]=matched_value
 keys  key=sat:evidence::ViaValue@56:27<evidence::X> unaccounted-misses=1
+keys  key=sat:evidence::ViaValue@56:27<evidence::X> miss-at=56:38 reason=miss-in-value
 token-less  42:63  builtin-conversion -> (builtin) in=evidence::Pointers@42:26 how=builtin

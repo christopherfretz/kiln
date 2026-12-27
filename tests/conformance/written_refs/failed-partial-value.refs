@@ -57,9 +57,11 @@ keys  key=sat:FromValue@21:27<n::X> delegation=partial:result@15:34<n::X, void>
 keys  key=sat:FromValue@21:27<n::X> place=written:concept@27:16
 keys  key=sat:FromValue@21:27<n::X> root[0]=result
 keys  key=sat:FromValue@21:27<n::X> unaccounted-misses=1
+keys  key=sat:FromValue@21:27<n::X> miss-at=21:39 reason=miss-in-value
 keys  key=sat:FromValueAgain@22:27<n::X> rows=0 unaccounted=1 unsatisfied cert=0
 keys  key=sat:FromValueAgain@22:27<n::X> skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=sat:FromValueAgain@22:27<n::X> delegation=partial:result@15:34<n::X, void>
 keys  key=sat:FromValueAgain@22:27<n::X> place=written:concept@27:36
 keys  key=sat:FromValueAgain@22:27<n::X> root[0]=result
 keys  key=sat:FromValueAgain@22:27<n::X> unaccounted-misses=1
+keys  key=sat:FromValueAgain@22:27<n::X> miss-at=22:44 reason=miss-in-value
