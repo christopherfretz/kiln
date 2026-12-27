@@ -1915,8 +1915,34 @@ Redeclaration and linkage rules:
   template argument (its canonical type; clang's `BuildArrayType` checks
   it there too). The Oven's type model takes such an enumeration's
   alignment from `kiln_abi` (it read the underlying type's before, so
-  `alignof(E)` was 1 while the layout used 8; WP-1604). Tests:
-  `dcl.array/over-aligned-enum{,-element-errors}.cpp`,
+  `alignof(E)` was 1 while the layout used 8; WP-1604).
+  The check of an element type is made where the array type is written, if the
+  type is complete and not dependent there, and again when a template that names
+  the array is instantiated. Known deviation (WP-6641): the second check rejects
+  `E[N]` written after `enum E : char;` if the definition has `aligned(8)`; clang
+  accepts it (`dcl.array/array-of-enumeration-aligned-later-in-template{,-class,-uses}-errors.cpp`).
+  An array of enumerations written before the attribute keeps the size of its
+  elements (`E[2]` is 2 bytes), in the emitted layout too (WP-6345). As a member
+  of a class such an array still takes a multiple of the alignment, unlike clang
+  (WP-6641; `Layouter::member_info`). `Layouter::array_info` rounds every other
+  array up to its alignment. The check of an element type that is an array takes
+  the rounded size of any array (`kiln_abi::member_type_size`), so an array of
+  `V[2]`, `V` a 12-byte array typedef aligned to 16, passes where `V[2]` was
+  written before its element type was known, and one of an array of enumerations
+  whose typedef has a smaller `aligned` than the later definition
+  (`dcl.array/run-array-of-arrays-over-aligned-typedef.cpp`; clang accepts it, as
+  it checks the innermost element's type). The same is
+  accepted for a class (`AS[2]`), where clang rejects it
+  (`dcl.array/run-array-of-arrays-over-aligned-class-typedef.cpp`). A member whose
+  type is a typedef of an array with `aligned` takes the size of the array
+  (`dcl.align/typedef-aligned-array-member-layout-run.cpp`). Tests:
+  `dcl.array/over-aligned-enum{,-element-errors,-dependent-element-errors}.cpp`,
+  `dcl.array/over-aligned-class-element-completed-later-errors.cpp`,
+  `dcl.array/run-over-aligned-element-deduction.cpp`,
+  `dcl.array/run-array-of-enumeration-aligned-later{,-class-layout,-elements,-offsetof}.cpp`,
+  `dcl.array/run-array-of-enumeration-through-alias-template.cpp`,
+  `dcl.array/over-aligned-member-enum-element-errors.cpp`,
+  `dcl.array/run-array-of-enumeration-redeclared-in-template.cpp`,
   `tests/c/dcl/over-aligned-enum.c`.
 - **Alignment of an enumeration declared before its definition** (WP-5906).
   An opaque enumeration (`enum E : char;`) has the alignment of its opaque
@@ -1930,7 +1956,7 @@ Redeclaration and linkage rules:
   the node (`ExprArena::fix_alignof`; `alignas(T)` becomes
   `alignas(alignof(T))`). For a value-dependent operand that place is the
   instantiation, so `alignof(T)` with `T` = `E` is the definition's when the
-  template is instantiated after it. Known deviation (WP-6345): the value is
+  template is instantiated after it. Known deviation (WP-6404): the value is
   computed early also where clang evaluates the operand only at its use after
   the definition (a default argument or default member initializer of type
   `unsigned long`, an inline function that returns it, a default template
@@ -1962,7 +1988,7 @@ Redeclaration and linkage rules:
   `dcl.enum/opaque-enumeration-{alignment-used-kinds,alignment-used-reflection,class-behind-pointer}.cpp`,
   `dcl.enum/run-opaque-enumeration-alignof-{written-before,after}-definition.cpp`,
   `dcl.enum/run-opaque-enumeration-alignof-written-before-definition-c.c`,
-  `dcl.enum/run-opaque-enumeration-alignof-deferred-operand.cpp` (WP-6345),
+  `dcl.enum/run-opaque-enumeration-alignof-deferred-operand.cpp` (WP-6404),
   `dcl.enum/run-opaque-enumeration-class-laid-out-before-definition.cpp`
   (`xfail`, WP-6246), `kiln_driver`
   `pch_snapshot::{opaque_enum_alignment_used_in_prefix,alignof_before_definition_and_arrays_of_unions}`,
@@ -2973,6 +2999,34 @@ argument deduction not allowed in function prototype"); the ids
     and its parent's, [namespace.def.general]/7) is "reference to 'X'
     is ambiguous" with candidate notes, recovering with the last tag;
     the parser reports a class template-id `X<int>` the same way.
+  - The lookup of a reference ignores only non-type names
+    ([basic.lookup.elab]/1): a typedef-name, class template or alias
+    template that `LookupKind::Elaborated` finds instead of the tag or
+    beside it makes the reference ill-formed ([dcl.type.elab]/2). A
+    typedef-name found beside the very type it designates is ignored
+    (`typedef struct S S;`; `using ::tm; typedef struct ::tm tm;` of one
+    nominated namespace), and so is an alias template diagnosed as
+    redefining the tag. A using-declaration `using a::S;` is no such
+    lookup: when `a` has the class through a using-declaration and a
+    typedef-name for it, `using a::S;` names the typedef-name, and
+    `struct S` after it is ill-formed in a block, as is
+    `friend struct S;` in a namespace (`Ast::using_result`). kiln
+    accepts it at namespace scope (`struct d::S`), clang does not. kiln
+    does not check a using-declaration that finds a class of one nominated
+    namespace and a typedef-name for it of another one; clang refuses it.
+    The texts are clang's:
+    "typedef 'S' cannot be referenced with the 'struct' specifier" when
+    the lookup finds no tag; "a type named 'S' is hidden by a
+    declaration in a different namespace" when a qualified name finds a
+    tag of one nominated namespace and a non-tag of another one, also a
+    typedef-name for that tag;
+    "reference to 'S' is ambiguous" for the other pairs. The reference
+    recovers with the tag. A tag of a dependent qualifier
+    (`struct T::S`) is checked at the instantiation, a substitution
+    failure in the immediate context. `friend struct S;` keeps its own
+    check (`diagnose_friend_tag_non_tag`). Tests:
+    `dcl.type.elab/tag-beside-type-name{,-ok,-friend,-hides-two,-inline,-inline-directive,-moved,-moved-run,-one-type,-one-type-bad,-redefinition,-conflict,-nominated,-using,-using-ok,-using-nominated,-using-pch,-using-module,-using-header-unit}.cpp`,
+    `.c` (WP-6279).
   - `struct N::X;` (or an opaque `enum N::E : int;`) outside an
     explicit specialization or instantiation is "forward declaration
     of struct cannot have a nested name specifier" (or "of enum") at
@@ -13727,7 +13781,19 @@ evaluated and emitted to nearest.
   element, not an initializer_list aggregate-initialized from the inner
   `{}` with size 0 (WP-1496,
   `dcl.init.list/initializer-list-ctor-inner-empty-braces-{run,errors}.cpp`).
-- **References** (`reference_list_init`, [dcl.init.list]/3.10): when
+- **References** (`reference_list_init`, [dcl.init.list]/3.9-10): a
+  single element that the referee is reference-related to initializes
+  the reference as without braces. The list's binding, its conversion
+  sequence and that of an unbraced initializer ask one function
+  (`Sema::ref_relation`): similar types (CWG2352), function types up to
+  `noexcept` and qualifiers under an array are related. The unbraced
+  binding (`conv::bind_reference`) keeps its own copy of these steps, as
+  it needs the path to the base class as well: a change of the relation
+  goes into both. `const int *const &r = {q};` with `int *q` binds to
+  `q`, and `const int *const &&r = {q};` is an error (WP-6525; both made
+  a copy of `q` before;
+  `dcl.init.list/reference-similar-element-{run,constant,errors}.cpp`).
+  `{{q}}` has no such element and makes a temporary. When
   the single element is not reference-related, a temporary of the
   referenced type is list-initialized with the reference's own kind
   (direct for `T& r{..}`, copy for `T& r = {..}`, a call argument or

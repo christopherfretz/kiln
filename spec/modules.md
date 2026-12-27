@@ -2214,7 +2214,7 @@ Values nest at most 48 levels, like keys (an entry's value has no length cap).
 - **Versioned.** Version 1 (WP-985) had no marker, version or
   instantiation table, and no `inst` field; its first word is the path
   count, never `0xffffffff`. The reader reads version 1 as written (every
-  entry at index 0) and accepts versions 1 through 32. Version 2 (WP-1046)
+  entry at index 0) and accepts versions 1 through 34. Version 2 (WP-1046)
   is version 3 without tags 5–10 and the `U` entity. Version 3 (WP-1047)
   omits the forms marked version 4 above. Version 4 omits pointer flag
   bit 2, version 5 omits tag 11, and version 6 omits tag-11 data member
@@ -2239,6 +2239,8 @@ Values nest at most 48 levels, like keys (an entry's value has no length cap).
   array of unknown bound (WP-5906, spec/oven.md).
   Version 33 also requires that a name of an enumeration in its own list means
   the instantiated enumeration (WP-5944, spec/sema-templates.md).
+  Version 34 also requires the size of an array of enumerations written before
+  the enumeration was aligned, in `offsetof` (WP-6345, spec/sema.md §4.2).
   Capsule replay validates earlier sections and recomputes their constants
   from source. Only carried keys are written.
   Instantiation keys that no kept entry uses are dropped and the rest
@@ -6392,7 +6394,11 @@ unit-level reason prints "image census for '<module>': no image:
 refused top-level declaration in source order, "refused: <example>:
 <reason>", for per-header tables.
 
-**Versioning and the fingerprint.** Version 293 (WP-6254) carries the places
+**Versioning and the fingerprint.** Version 294 (WP-6345) has the layout of
+version 293. An older image can hold values and template arguments computed
+from an `offsetof` that rounded up the size of an array of an enumeration
+aligned later.
+Version 293 (WP-6254) carries the places
 of a key's counted misses after its skipped places, with five more reason
 values (spec/ast.md §18.14.15).
 Version 292 (WP-5770) carries the

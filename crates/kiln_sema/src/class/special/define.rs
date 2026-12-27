@@ -236,7 +236,7 @@ pub(crate) struct Saved {
     func: Option<crate::stmt::FnState>,
     cleanup: super::super::CleanupState,
     eval: crate::eval_ctx::EvalMark,
-    decltype_calls: Vec<(u32, Vec<crate::deduce::DeferredCall>)>,
+    decltype_calls: crate::deduce::DecltypeCalls,
     pending_odr: Vec<ExprId>,
     imm: crate::consteval::SavedImm,
     initializing: Option<DeclId>,

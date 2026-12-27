@@ -200,7 +200,7 @@ fn a_key_says_where_the_check_stopped() {
             ),
             "sat:C@",
             &["!!#2", "T#1"],
-            &[("hit", Some("T#1")), ("b", Some("!!#2"))],
+            &[("hit", Some("T#1")), ("(", Some("!!#2")), ("b", Some("!!#2"))],
         ),
         // A parameter failed: the start, and no requirement's number.
         (
@@ -495,23 +495,23 @@ fn a_place_behind_a_failed_concept_is_unknown_and_has_its_stop() {
         template <class T> concept Cut = requires (T t) { typename T::nope; hit(t); };\n\
         template <class T> concept Over = Cut<T>;\n";
     // The requirements of `C`, its places and their stops.
-    let cases = [
-        ("requires Full<T>; t.b;", "b", "Full#1"),
-        ("requires (Full<T>); t.b;", "b", "(#1"),
-        ("requires Cut<T>; t.b;", "b", "Cut#1"),
-        ("requires Over<T>; t.b;", "b", "Over#1"),
-        ("requires No<T>; t.b;", "b", "No#1"),
-        ("requires Full<Inj<T>>; t.b;", "b", "Full#1"),
-        ("requires Full<T> && Full<T>; t.b;", "b", "Full#1"),
-        ("sizeof(T); requires Full<T>; t.b;", "b", "Full#2"),
-        ("requires Full<T>;", "Full", "Full#1"),
-        ("requires Cut<T>;", "Cut", "Cut#1"),
+    let cases: &[(&str, &[&str], &str)] = &[
+        ("requires Full<T>; t.b;", &["b"], "Full#1"),
+        ("requires (Full<T>); t.b;", &["b"], "(#1"),
+        ("requires Cut<T>; t.b;", &["b"], "Cut#1"),
+        ("requires Over<T>; t.b;", &["b"], "Over#1"),
+        ("requires No<T>; t.b;", &["b"], "No#1"),
+        ("requires Full<Inj<T>>; t.b;", &["b"], "Full#1"),
+        ("requires Full<T> && Full<T>; t.b;", &["Full", "b"], "Full#1"),
+        ("sizeof(T); requires Full<T>; t.b;", &["b"], "Full#2"),
+        ("requires Full<T>;", &["Full"], "Full#1"),
+        ("requires Cut<T>;", &["Cut"], "Cut#1"),
         // With a part behind the failure that depends on no parameter.
-        ("T::nope; t.b; sizeof(Inj<int>);", "b", "T#1"),
-        ("sizeof(T); T::nope; sizeof(int);", "requires", "T#2"),
+        ("T::nope; t.b; sizeof(Inj<int>);", &["b"], "T#1"),
+        ("sizeof(T); T::nope; sizeof(int);", &["requires"], "T#2"),
     ];
     let mut wrong = String::new();
-    for (i, (body, place, after)) in cases.iter().enumerate() {
+    for (i, (body, places, after)) in cases.iter().enumerate() {
         // Also behind a concept that failed before it.
         for (front, level) in [("", 19), ("", 22), ("Cut<T> || ", 19), ("Cut<T> || ", 22)] {
             let source = format!(
@@ -520,8 +520,11 @@ fn a_place_behind_a_failed_concept_is_unknown_and_has_its_stop() {
             );
             let (found, stops) =
                 places_and_stops(&format!("concept-{i}"), &source, level, "sat:C@");
-            let want = (place.to_string(), UNKNOWN.to_owned(), Some(after.to_string()));
-            if found != [want] || stops != [*after] {
+            let want: Vec<_> = places
+                .iter()
+                .map(|place| (place.to_string(), UNKNOWN.to_owned(), Some(after.to_string())))
+                .collect();
+            if found != want || stops != [*after] {
                 let _ = writeln!(wrong, "{front}{body}, level {level}: {found:?}");
             }
         }
