@@ -23,7 +23,7 @@ use kiln_driver::front_end::{
     DiagRecord, FrontEndOptions, ParsedUnit, STATIC_INIT_FACTS_VERSION, StartEmission, StartPhase,
     StartupRefusal, StaticInitFacts, VariableStartup, run_front_end, run_front_end_unit,
 };
-use kiln_driver::{DesignatorOptions, designator_lookup};
+use kiln_driver::{DesignatorError, DesignatorOptions, designator_lookup};
 use kiln_sema::stack_guard::{RED_ZONE, StackGuard};
 
 fn kiln() -> PathBuf {
@@ -427,6 +427,7 @@ fn a_rejected_candidate_moves_the_start() {
                     assert_eq!(symbols(&seen), emitted_order(&ir), "{case}");
                     let exe = dir.join("a.out");
                     let mut c = Command::new(kiln());
+                    c.env("KILN_STATIC_INIT_FACTS", "1");
                     let o = c.args(["-w", std, level, &main, "-o"]).arg(&exe).output().unwrap();
                     assert!(o.status.success(), "{case}: {}", String::from_utf8_lossy(&o.stderr));
                     let status = Command::new(&exe).status().unwrap();
@@ -568,6 +569,16 @@ const FORMS: &[(&str, &str, &str)] = &[
         "t11:T _ZL2t7:T?",
     ),
     (
+        "used in another order than defined: thread_local, and with a priority",
+        "extern int g; static thread_local int a = g; static thread_local int b = g;\n\
+         int f1() { return b; } int h() { return a; }\n\
+         struct S { int v; };\n\
+         __attribute__((init_priority(300))) static S p1 = {g};\n\
+         __attribute__((init_priority(300))) static S p2 = {g};\n\
+         int k() { return p2.v; } int l() { return p1.v; }",
+        "_ZL2p1:P? _ZL2p2:P? _ZL1a:T? _ZL1b:T?",
+    ),
+    (
         "S09: not evaluated",
         "constexpr int deep(int n) { return n ? deep(n - 1) : 0; } int ne = deep(100000);",
         "ne:O??",
@@ -626,7 +637,8 @@ fn no_emitted_initializer_is_absent() {
 }
 
 /// Every reason to leave a variable that has a row out of the order: each
-/// `x` has a row and no initializer in this unit's code. (The rest are in
+/// `x` has a row and this unit's code has no initializer for it that runs
+/// at start-up (a function's local has a guarded one). (The rest are in
 /// [`rows_without_a_place`] and [`what_an_imported_unit_starts`].)
 #[test]
 fn what_is_left_out_is_not_emitted() {
@@ -675,10 +687,11 @@ fn what_is_left_out_is_not_emitted() {
 /// explicit instantiation and one that is only used; and a unit that
 /// imports it, straight or through a module that imports a header unit.
 /// The importer's list holds its own variables and the inline ones, and as
-/// `IfUsed` what its code would have to start itself if it used it: the
-/// internal variables behind the import. It does not hold the
-/// variable with one definition and the explicit instantiation, which the
-/// module's object file starts.
+/// `IfUsed` what its code has to start itself if it uses it: the
+/// internal variables behind the import, and `A<char>::m`, which the module
+/// instantiates in an inline function and the importer emits too. It does
+/// not hold the variable with one definition and the explicit
+/// instantiation, which the module's object file starts.
 #[test]
 fn what_an_imported_unit_starts() {
     for level in ["-fclang-compat=22", "-fclang-compat=19"] {
@@ -691,10 +704,12 @@ fn what_an_imported_unit_starts() {
                  export int uses() { return own + hu(); }\n\
                  export template <class T> struct A { static inline const int m = f(3);\n\
                  int g() { return m; } };\n\
-                 template struct A<int>;\n";
+                 template struct A<int>;\n\
+                 export inline int u() { return A<char>().g(); }\n";
         let m = write(&s, "m.cppm", m);
         let user = "import m; int f(int);\n\
-                    int a = A<int>().g(); int b = A<long>().g(); int c = f(4);\n";
+                    int a = A<int>().g(); int b = A<long>().g(); int c = f(4);\n\
+                    int d = u();\n";
         let user = write(&s, "user.cpp", user);
         let include = format!("-I{}", s.display());
         let at = |n: &str| s.join(n).to_str().unwrap().to_owned();
@@ -713,8 +728,10 @@ fn what_an_imported_unit_starts() {
             keeps_the_promise(&seen, &ir).unwrap_or_else(|e| panic!("{level} {main}: {e}"));
             written(&seen)
         };
-        let unit = "_ZW1m2in:U _ZNW1m1AIiE1mE:U _ZL2hs:O _ZL3own:O _ZW1m3out:O";
-        let importer = "_ZW1m2in:U _ZNW1m1AIlE1mE:U? _ZL2hs:O? _ZL3own:O? a:O b:O c:O";
+        let unit = "_ZW1m2in:U _ZNW1m1AIiE1mE:U _ZNW1m1AIcE1mE:U? _ZL2hs:O _ZL3own:O \
+                    _ZW1m3out:O";
+        let importer = "_ZW1m2in:U _ZNW1m1AIcE1mE:U? _ZNW1m1AIlE1mE:U? _ZL2hs:O? \
+                        _ZL3own:O? a:O b:O c:O d:O";
         let lists = (of(&[&hu], &m), of(&[&hu, &import], &user));
         assert_eq!(lists, (unit.into(), importer.into()), "{level}");
     }
@@ -971,9 +988,11 @@ fn module_unit_and_importer(flags: &[&str], image: bool) {
     let user = write(&s, "user.cpp", "import m;\nP own(4);\n");
     let pcm = s.join("m.pcm").to_str().unwrap().to_owned();
     let import = format!("-fmodule-file=m={pcm}");
-    // Compiles to code, with the check of the order.
+    // A compile to code runs with the option on and the order checked
+    // (spec/ast.md §25.6).
     let run = |args: &[&str]| {
         let mut c = Command::new(kiln());
+        c.env("KILN_STATIC_INIT_FACTS", "1");
         let o = c.args(["-w", "-v", "-fkiln-static-init-facts"]).args(flags).args(args);
         let o = o.output().unwrap();
         let err = String::from_utf8_lossy(&o.stderr).into_owned();
@@ -1045,7 +1064,7 @@ fn a_unit_that_cannot_answer_says_why() {
 
 /// Takes the call with too little native stack left for an evaluation.
 fn call_near_the_stack_s_end(
-    mut unit: ParsedUnit<'_, '_>,
+    unit: &mut ParsedUnit<'_, '_>,
 ) -> Result<StaticInitFacts, StartupRefusal> {
     let frame = std::hint::black_box([0u8; 16 << 10]);
     let left = StackGuard::current().remaining().expect("the thread has a guard");
@@ -1055,9 +1074,22 @@ fn call_near_the_stack_s_end(
     r
 }
 
+/// The answer of [`call_near_the_stack_s_end`], and with the whole stack
+/// back what a query for `::a` finds and what a second call answers.
+fn call_cut_short_then_again(
+    mut unit: ParsedUnit<'_, '_>,
+) -> (Result<StaticInitFacts, StartupRefusal>, Result<usize, DesignatorError>) {
+    let first = call_near_the_stack_s_end(&mut unit);
+    let options = DesignatorOptions::default();
+    let query = designator_lookup(&unit.front_end(), "::a", options).map(|found| found.len());
+    assert_eq!(unit.static_init_facts(), first);
+    (first, query)
+}
+
 /// The diagnostics are read after the call from the report, which owns
 /// them: those of the parse, unchanged, and after them the one the call can
-/// give. The unit was read to its end all the same.
+/// give. The unit was read to its end all the same, but its state stopped
+/// half way, so no query session opens on it and a second call refuses too.
 #[test]
 fn the_report_holds_the_diagnostics_after_the_call() {
     let s = scratch::scratch("startup-diagnostics");
@@ -1075,7 +1107,7 @@ fn the_report_holds_the_diagnostics_after_the_call() {
     let deep = |option| {
         let mut o = FrontEndOptions::default();
         o.static_init_facts = option;
-        run_front_end_unit("kiln++", &line, o, call_near_the_stack_s_end).unwrap()
+        run_front_end_unit("kiln++", &line, o, call_cut_short_then_again).unwrap()
     };
     let r = deep(false);
     assert_eq!(r.diagnostics[..1], parse.diagnostics);
@@ -1083,11 +1115,13 @@ fn the_report_holds_the_diagnostics_after_the_call() {
     assert_eq!(ids(&r.diagnostics[1..]), [exhausted]);
     assert_eq!((r.errors, r.fatal), (1, true));
     assert!(r.unit_end.is_complete());
-    assert_eq!(r.into_value().unwrap(), Err(StartupRefusal::Errors));
+    let refused = (Err(StartupRefusal::Errors), Err(DesignatorError::ScratchSetup));
+    assert_eq!(r.into_value().unwrap(), refused);
     // Recorded during the parse, the facts need no evaluation.
     let r = deep(true);
     assert_eq!(r.diagnostics, parse.diagnostics);
-    assert_eq!(r.value.unwrap().unwrap().variables.len(), 1);
+    let (facts, query) = r.value.unwrap();
+    assert_eq!((facts.unwrap().variables.len(), query), (1, Ok(1)));
 }
 
 /// A planted difference in each part of an entry is found by the check
@@ -1206,8 +1240,9 @@ fn cpp_files(dir: &Path, out: &mut Vec<PathBuf>) {
 /// the code generation corpus and the start-up chapters of the conformance
 /// corpus; `KILN_STARTUP_CORPUS=all` takes the whole of the latter, and
 /// `KILN_STARTUP_UNITS` names a file of more units, a command line each.
-/// Each unit of the code generation corpus with something to start is also
-/// compiled to code with the check of the order on (§25.6).
+/// Each unit of the code generation corpus with an answer is also compiled
+/// to code with the check of the order on (§25.6), one with an empty list
+/// too: a variable missing from it is found there.
 #[test]
 fn the_call_answers_as_the_option_does() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -1240,6 +1275,7 @@ fn the_call_answers_as_the_option_does() {
     let (answered, refused) = (AtomicUsize::new(0), AtomicUsize::new(0));
     let marks = AtomicUsize::new(0);
     let (checked, only_used) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    let started = AtomicUsize::new(0);
     let out = scratch::scratch("startup-corpus");
     let work = || {
         while let Some((name, line)) = lines.get(next.fetch_add(1, Ordering::Relaxed)) {
@@ -1261,8 +1297,7 @@ fn the_call_answers_as_the_option_does() {
                     let n = answered.fetch_add(1, Ordering::Relaxed);
                     let used = s.order.iter().filter(|e| e.2 == StartEmission::IfUsed).count();
                     only_used.fetch_add(used, Ordering::Relaxed);
-                    if !s.order.is_empty() && name.contains("tests/codegen/") {
-                        checked.fetch_add(1, Ordering::Relaxed);
+                    if name.contains("tests/codegen/") {
                         let ll = out.join(format!("{n}.ll"));
                         let mut c = Command::new(kiln());
                         c.env("KILN_STATIC_INIT_FACTS", "1").args(["-S", "-emit-llvm", "-o"]);
@@ -1270,6 +1305,12 @@ fn the_call_answers_as_the_option_does() {
                         let err = String::from_utf8_lossy(&o.stderr);
                         if err.contains("start order check") {
                             failures.lock().unwrap().push(format!("{name}: {err}"));
+                        } else if o.status.success() {
+                            checked.fetch_add(1, Ordering::Relaxed);
+                            let any = usize::from(!s.order.is_empty());
+                            started.fetch_add(any, Ordering::Relaxed);
+                        } else {
+                            println!("no code: {name}: {err}");
                         }
                     }
                 }
@@ -1299,7 +1340,12 @@ fn the_call_answers_as_the_option_does() {
     let marks = marks.into_inner();
     println!("{answered} units answered, {refused} refused, {marks} rows only the call marks");
     let (checked, only_used) = (checked.into_inner(), only_used.into_inner());
-    println!("{checked} compiled with the check of the order, {only_used} entries `IfUsed`");
+    let started = started.into_inner();
+    println!(
+        "{checked} compiled with the check of the order, {started} of them with something to \
+         start, {only_used} entries `IfUsed`"
+    );
     assert!(answered >= 600, "only {answered} units answered");
-    assert!(checked >= 75, "only {checked} units checked");
+    assert!(checked >= 500, "only {checked} units checked");
+    assert!(started >= 75, "only {started} units with something to start");
 }

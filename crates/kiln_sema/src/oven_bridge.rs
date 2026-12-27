@@ -1801,6 +1801,8 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         self.end_top_level_closures();
         // Queries run as ordinary lookups after the end-of-unit drain.
         self.inst.at_end_of_tu = false;
+        // A snapshot leaves this flag out, so a query session never sees
+        // it. It is cleared so that the state kept says what is true of it.
         self.inst.stack.drain_phase = false;
         self.snapshot_ready().is_ok()
     }
@@ -1808,6 +1810,10 @@ impl<'a, 'sm> Sema<'a, 'sm> {
     /// The tables of the AST that are written once nothing is analysed any
     /// more.
     pub(crate) fn close_tables(&mut self) {
+        // The parser flushes the failures before it takes the parts, so at
+        // the end of a parse none is left. It stays for an evaluation after
+        // the parse (`FinishedSema::record_static_init_facts`), which can
+        // substitute.
         self.flush_subst_failed();
         self.ast.build_route_selection_keys();
     }

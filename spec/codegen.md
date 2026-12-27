@@ -4861,8 +4861,8 @@ only an *early static* one's fallback fold
 takes a recorded destruction kind as is (`const_destroyed` for
 *constant*). A *not evaluated* fact, or none, leaves the decision to the
 prepass as above. Off, nothing changes; on, the IR is the same
-(`crates/kiln_driver/tests/static_init_facts.rs`, and
-`KILN_STATIC_INIT_FACTS=1` over the codegen corpus).
+(`crates/kiln_driver/tests/static_init_facts.rs` compiles its programs
+both ways).
 
 ## 7f. Landed (WP-178): dynamic initialization (`global_init.rs`)
 Mirrors clang's CGDeclCXX ([basic.start.static], [basic.start.dynamic],
