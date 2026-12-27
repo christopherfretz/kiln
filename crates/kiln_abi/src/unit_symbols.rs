@@ -190,6 +190,14 @@ pub type UnitSymbol = (Subject, Role, Result<SymbolName, Reason>);
 /// it (spec/abi.md "Unit symbols" lists the patterns).
 #[must_use]
 pub fn is_the_units_own(symbol: &[u8]) -> bool {
+    const PREFIXES: [&str; 6] = [
+        "_GLOBAL__",
+        "_Z41__static_initialization_and_destruction_",
+        "__dtor_",
+        "__tcf",
+        "_ZGIW",
+        "DW.ref.",
+    ];
     let Ok(s) = std::str::from_utf8(symbol) else { return false };
     let number = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
     let numbered = |prefix: &str| s.strip_prefix(prefix).is_some_and(number);
@@ -206,14 +214,6 @@ pub fn is_the_units_own(symbol: &[u8]) -> bool {
         let length = r.strip_suffix(of)?.parse::<usize>().ok()?;
         Some(of.starts_with("_ZGIW") && of.len() == length)
     };
-    const PREFIXES: [&str; 6] = [
-        "_GLOBAL__",
-        "_Z41__static_initialization_and_destruction_",
-        "__dtor_",
-        "__tcf",
-        "_ZGIW",
-        "DW.ref.",
-    ];
     PREFIXES.iter().any(|p| s.starts_with(p))
         || module_flag() == Some(true)
         || matches!(s, "__tls_init" | "__tls_guard" | "__clang_call_terminate")
