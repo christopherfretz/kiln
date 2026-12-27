@@ -5,7 +5,7 @@
 //! instantiated when used (`instantiate_function_definition`,
 //! [temp.inst]/4).
 
-use kiln_ast::decl::{DeclFlags, DeclKind, DefinitionBits, SubstFailedKind, TagKind};
+use kiln_ast::decl::{DeclFlags, DeclKind, DefinitionBits, PayloadClass, SubstFailedKind, TagKind};
 use kiln_ast::expr::ExprKind;
 use kiln_ast::ids::{ArgListId, TemplateNameId};
 use kiln_ast::names::{DeclName, DeclNameView};
@@ -26,6 +26,13 @@ use crate::templ::stack::FrameKind;
 use crate::templ::subst::{LocalLate, LocalMethod, SubstFail, SubstResult, Substituter};
 use crate::templ::written;
 
+/// What [`Sema::enter_default_init`] set aside.
+#[derive(Debug)]
+pub struct DefaultInitState {
+    uses: super::DefaultArgMark,
+    decltype_calls: crate::deduce::DecltypeCalls,
+}
+
 /// The parse state set aside while an instantiation runs in the context
 /// of its template (§4.5): an instantiation can be triggered from deep
 /// inside any declaration, statement or expression.
@@ -35,7 +42,7 @@ struct SavedState {
     ctx: Option<DeclId>,
     func: Option<crate::stmt::FnState>,
     eval: crate::eval_ctx::EvalMark,
-    decltype_calls: Vec<(u32, Vec<crate::deduce::DeferredCall>)>,
+    decltype_calls: crate::deduce::DecltypeCalls,
     immediate: u32,
     pending_odr: Vec<kiln_ast::ExprId>,
     potential_caps: Vec<kiln_ast::ExprId>,
@@ -3600,12 +3607,51 @@ impl Sema<'_, '_> {
         false
     }
 
+    /// Before a default argument or default member initializer written in the
+    /// source: a context of its own (clang's `PotentiallyEvaluatedIfUsed`),
+    /// potentially evaluated also in the parameter of a lambda in an
+    /// unevaluated operand (`decltype([](auto, int i = v<4>) {})`): a call of
+    /// the closure uses the functions it names. Nor is it a part of the
+    /// `decltype` operand around the lambda. Returns the state for
+    /// [`Self::exit_default_init`] (WP-6464).
+    pub fn enter_default_init(&mut self) -> DefaultInitState {
+        let unevaluated = self.in_unevaluated();
+        let decltype_calls = std::mem::take(&mut self.decltype_calls);
+        self.decltype_calls.in_default_arg = decltype_calls.in_default_arg || unevaluated;
+        DefaultInitState { uses: self.begin_default_arg_uses(), decltype_calls }
+    }
+
+    /// After it: `arg` is the converted expression, if there is one.
+    pub fn exit_default_init(&mut self, state: DefaultInitState, arg: Option<kiln_ast::ExprId>) {
+        self.decltype_calls = state.decltype_calls;
+        self.end_default_arg_uses(state.uses, arg);
+    }
+
+    /// Whether a run-time behavior diagnostic is dropped in the default
+    /// argument of a lambda that stands in an unevaluated operand. clang
+    /// gives such a diagnostic to the function or lambda around it, which
+    /// drops it for a generic lambda and in a template; before clang 22 it
+    /// keeps the one outside a function (WP-6464).
+    pub(crate) fn operand_default_arg_quiet(&self) -> bool {
+        // Not for a member of a local class in a statement expression.
+        self.decltype_calls.in_default_arg
+            && self.in_template()
+            && self
+                .lambdas
+                .get(self.lambda_base..)
+                .and_then(|l| l.last())
+                .is_some_and(|l| !l.post_params && !l.body_open)
+            && (self.clang_compat >= 22
+                || self.func.is_some()
+                || self.kind_of(self.ctx).is_function())
+    }
+
     /// Begins a potentially evaluated default argument. References in
     /// the argument itself are replayed only when a call uses it.
     ///
     /// It is evaluated only where it is used
     /// ([`Sema::enter_default_arg`]).
-    pub fn begin_default_arg_uses(&mut self) -> super::DefaultArgMark {
+    pub(crate) fn begin_default_arg_uses(&mut self) -> super::DefaultArgMark {
         let cur = self.func.as_ref().map(|s| s.decl);
         let uses = self.inst.default_arg_uses.replace((cur, Vec::new()));
         super::DefaultArgMark { uses, eval: self.enter_default_arg() }
@@ -3613,7 +3659,7 @@ impl Sema<'_, '_> {
 
     /// Ends a default argument, storing the uses with its converted
     /// expression if parsing and conversion succeeded.
-    pub fn end_default_arg_uses(
+    pub(crate) fn end_default_arg_uses(
         &mut self,
         saved: super::DefaultArgMark,
         arg: Option<kiln_ast::ExprId>,
@@ -3701,7 +3747,14 @@ impl Sema<'_, '_> {
         if !self.in_template() {
             return false;
         }
-        if self.in_requires_clause() {
+        self.in_requires_clause() || self.in_dependent_context()
+    }
+
+    /// [`Sema::in_dependent_definition`] without the requires-clause: a
+    /// variable or function that a template argument names there is used where
+    /// it is written, also when the constraint is never checked.
+    pub(crate) fn in_dependent_context(&self) -> bool {
+        if self.behind_generic_lambda_params() {
             return true;
         }
         let mut ctx = self.ast.redecl_context(self.context());
@@ -3709,7 +3762,54 @@ impl Sema<'_, '_> {
             let Some(parent) = self.ast.decls.get(ctx).ctx() else { break };
             ctx = self.ast.redecl_context(parent);
         }
-        self.is_dependent_decl_context(ctx)
+        self.is_dependent_decl_context(self.outside_default_arg_lambdas(ctx))
+    }
+
+    /// Whether an open generic lambda is past its parameters and before its
+    /// body: in its `noexcept`, return type or requires-clause. Its call
+    /// operator, a template, is the context there, as in clang, which enters it
+    /// at the end of the parameter list. Nothing written there is used before
+    /// the operator is instantiated (WP-6464, WP-6492).
+    pub(crate) fn behind_generic_lambda_params(&self) -> bool {
+        let mut inner = self.templ.heads.len();
+        for l in self.lambdas.get(self.lambda_base..).unwrap_or_default().iter().rev() {
+            // A head between this introducer and the next one is this lambda's.
+            // Once the body is open, the call operator is the declaration
+            // context and `is_dependent_decl_context` finds its template.
+            if l.post_params && !l.body_open && inner > l.heads {
+                return true;
+            }
+            inner = l.heads;
+        }
+        false
+    }
+
+    /// The template, or the namespace or function, around `ctx` when every open
+    /// template head is invented: a lambda that is not generic is then in the
+    /// declarator, `g(auto, int i = [] { return v<4>; }())`. clang 22 does not
+    /// take it for a part of the template, and its body, with the local
+    /// classes there, makes its uses where it is written; before, it is one,
+    /// as with a written head. A member function's default argument and
+    /// `noexcept` are parsed again under a written head
+    /// ([`Sema::act_on_reenter_template_scopes`]), as in clang (WP-6492).
+    fn outside_default_arg_lambdas(&self, ctx: DeclId) -> DeclId {
+        let heads = &self.templ.heads;
+        // With no open head the walk would pass only ordinary functions and
+        // classes, whose dependence is that of the context around them.
+        if self.clang_compat < 22 || heads.is_empty() || !heads.iter().all(|h| h.invented) {
+            return ctx;
+        }
+        let mut outer = ctx;
+        // A partial specialization is not reached: its own head is written.
+        while (self.kind_of(outer).is_function()
+            || self.kind_of(outer).payload() == PayloadClass::Record)
+            && self.ast.described_template(outer).is_none()
+            && self.ast.partial_spec_info(outer).is_none()
+            && let Some(parent) = self.ast.decls.get(outer).ctx()
+        {
+            outer = self.ast.redecl_context(parent);
+        }
+        outer
     }
 
     /// A call uses parameter `p`'s default argument. Outside a dependent

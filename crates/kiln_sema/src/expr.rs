@@ -8108,8 +8108,9 @@ impl Sema<'_, '_> {
             && (self.ast.types.as_record(ty).is_some() || self.is_open_enum_instance(ty))
         {
             let call = crate::deduce::DeferredCall { loc, ty, callee, at };
-            let direct = self.decltype_calls.last().is_some_and(|x| self.directly_in_operand(x.0));
-            if direct && let Some((_, calls)) = self.decltype_calls.last_mut() {
+            let direct =
+                self.decltype_calls.open.last().is_some_and(|x| self.directly_in_operand(x.0));
+            if direct && let Some((_, calls)) = self.decltype_calls.open.last_mut() {
                 calls.push(call);
             } else if !self.check_call_return(call) {
                 // An invalid call (clang's `ExprError`): no follow-on
