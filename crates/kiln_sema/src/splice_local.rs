@@ -25,7 +25,7 @@ impl Sema<'_, '_> {
     /// treats as potentially evaluated.
     pub fn enter_typeid_operand(&mut self) {
         self.enter_unevaluated();
-        self.typeid_operands.push((self.lambdas.len(), self.unevaluated));
+        self.typeid_operands.push((self.lambdas.len(), self.unevaluated_depth()));
     }
 
     /// Leaves a `typeid` operand entered by
@@ -40,7 +40,7 @@ impl Sema<'_, '_> {
     /// unevaluated level of the current lambda body is a `typeid`
     /// operand.
     pub(crate) fn evaluated_but_for_typeid(&self) -> bool {
-        let mut u = self.unevaluated;
+        let mut u = self.unevaluated_depth();
         let depth = self.lambdas.len();
         for &(l, at) in self.typeid_operands.iter().rev() {
             if u == 0 || l != depth || at != u {

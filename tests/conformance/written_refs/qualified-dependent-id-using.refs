@@ -9,7 +9,7 @@
 18:56-18:64  type  'iterator' -> (unresolved) key=deduce:user::u(type-parameter-0-0 &&, typename lib::id<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><int>#signature/e0 failed
 18:41-18:43  nns  'id' -> lib::id@10:27 found=user::id@17:14 in=(anonymous)@18:74 routes=ord(user@16:11->user::id@17:14)
 18:67-18:71  type  'type' -> (dependent) q=18:41 in=(anonymous)@18:74 dep-lookup=type-member
-20:22-20:23  expr  'u' -> user::u@19:5 in=user::use_u@20:5 adl-ns= routes=ord(user@16:11->user::u@19:5)
+20:22-20:23  expr  'u' -> user::u@19:5 in=user::use_u@20:5 adl-ns= routes=ord(user@16:11->user::u@19:5) cand=ord(user::u@18:24,user::u@19:5)+adl()
 22:26-22:27  type  'C' -> C@22:17 in=(anonymous)@22:30
 22:43-22:48  nns  'other' -> other@12:11 q=::22:41 in=(anonymous)@22:83 routes=qual(::->other@12:11)
 22:62-22:63  nns  'C' -> C@22:17 in=(anonymous)@22:83
@@ -17,7 +17,7 @@
 22:65-22:73  type  'iterator' -> (unresolved) key=deduce:user::q(type-parameter-0-0 &&, typename lib::id<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><int>#signature/e0 failed
 22:50-22:52  nns  'id' -> lib::id@10:27 found=other::id@13:14 q=22:43 in=(anonymous)@22:83 routes=qual(other@12:11->other::id@13:14)
 22:76-22:80  type  'type' -> (dependent) q=22:50 in=(anonymous)@22:83 dep-lookup=type-member
-24:22-24:23  expr  'q' -> user::q@23:5 in=user::use_q@24:5 adl-ns= routes=ord(user@16:11->user::q@23:5)
+24:22-24:23  expr  'q' -> user::q@23:5 in=user::use_q@24:5 adl-ns= routes=ord(user@16:11->user::q@23:5) cand=ord(user::q@22:24,user::q@23:5)+adl()
 keys  key=deduce:user::q(type-parameter-0-0 &&, typename lib::id<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><int>#signature/e0 rows=1 unaccounted=1 failed cert=0
 keys  key=deduce:user::q(type-parameter-0-0 &&, typename lib::id<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><int>#signature/e0 skipped=1 unrecorded=0 text-only=1 through=0
 keys  key=deduce:user::q(type-parameter-0-0 &&, typename lib::id<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><int>#signature/e0 skipped-reason=unknown:1
