@@ -4982,12 +4982,17 @@ checks every case above against clang on both triples.
 With `-fkiln-static-init-facts` (spec/ast.md §25) sema has recorded,
 for each static or thread variable, the initialization kind and the
 destruction kind by this rule and §7f's; the fold prepass then takes a
-recorded *constant* initialization's value from `VarData.eval`, reruns
-only an *early static* one's fallback fold
+recorded *constant* initialization's value from the facts' side table
+(`Ast::static_init_value`), reruns only an *early static* one's fallback fold
 (`Oven::fold_static_fallback`), folds nothing for a *dynamic* one, and
 takes a recorded destruction kind as is (`const_destroyed` for
 *constant*). A *not evaluated* fact, or none, leaves the decision to the
-prepass as above. Off, nothing changes; on, the IR is the same
+prepass as above. An extended temporary's value is read through
+`Ast::temporary_value`, which looks in the side table too. The IR differs only
+with `-g`. With the option, the debug entry of a non-`const` static data
+member of integral, `bool` or enumeration type with a constant value has
+that value (`extraData:`), read through `Ast::var_eval_state`. Without the
+option no check evaluated the member, and the entry has no value
 (`crates/kiln_driver/tests/static_init_facts.rs`, and
 `KILN_STATIC_INIT_FACTS=1` over the codegen corpus).
 

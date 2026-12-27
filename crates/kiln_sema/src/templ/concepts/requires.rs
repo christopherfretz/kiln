@@ -10,6 +10,7 @@ use kiln_ast::expr::{ExprDeps, ValueCategory};
 use kiln_ast::ids::{ArgListId, RawId};
 use kiln_ast::templates::Requirement;
 use kiln_ast::types::{TemplateArg, TypeFlags};
+use kiln_ast::written_refs::SkipReason;
 use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_diag::{Diag, DiagId};
 use kiln_oven::{EvalContext, EvalKind};
@@ -226,7 +227,18 @@ impl Substituter<'_, '_, '_> {
             let n = items.len();
             for (i, &r) in items.iter().enumerate() {
                 let was = dependent;
-                if let Some(r) = self.requirement(rq.body, r, at, &mut recs, &mut dependent) {
+                let watch = self.sema.miss_watch();
+                let checked = self.requirement(rq.body, r, at, &mut recs, &mut dependent);
+                let range = |s: &Sema<'_, '_>| match r {
+                    Requirement::Simple(x)
+                    | Requirement::Nested(x)
+                    | Requirement::Compound { expr: x, .. } => {
+                        (s.begin_loc(x), Some(s.ast.end_loc(x)))
+                    }
+                    Requirement::Type(_, loc) => (loc, None),
+                };
+                self.sema.end_miss_watch(watch, SkipReason::MissInRequirement, range);
+                if let Some(r) = checked {
                     new_reqs.push(r);
                 } else {
                     ok = false;
@@ -603,8 +615,13 @@ impl Substituter<'_, '_, '_> {
 
     /// Substitutes a nested-requirement constraint-expression `e` along its
     /// normalization spine ([temp.constr.normal]/1) in a SFINAE context.
+    /// It is a constant-expression, though its requires-expression is an
+    /// unevaluated operand ([expr.prim.req.nested]/2).
     fn req_subst_constraint(&mut self, body: DeclId, e: ExprId, loc: Loc) -> Option<ExprId> {
-        match self.sfinae(body, loc, |s| s.constraint_expr(e).ok()) {
+        self.sema.push_constant_evaluated();
+        let r = self.sfinae(body, loc, |s| s.constraint_expr(e).ok());
+        self.sema.pop_constant_evaluated();
+        match r {
             Some((Some(x), Ok(()))) => Some(x),
             _ => None,
         }

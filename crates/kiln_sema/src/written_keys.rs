@@ -36,7 +36,7 @@ use kiln_ast::written_refs::{
     SUBST_EXPANDED, SUBST_NO_ACCOUNT, SUBST_UNACCOUNTED_MAX, ScopeRef, SelectionPlace, SkipCommit,
     SkipReason, SpecMiss, SpecMissFrame, SpecRefId, SpecUnkeyedKind, SubstAccountCommit,
     SubstDelegation, SubstFail, SubstKeyId, SubstKind, SubstOutcome, SubstRef, TokenLessId,
-    WrittenRefId, WrittenRefs,
+    WrittenRefId, WrittenRefs, instantiated_variable, variable_chosen_by_default,
 };
 use kiln_ast::{ArgListId, Ast, DeclId, ExprId, NnsId, QualType, RawId};
 use kiln_source::fx::{FxHashMap, FxHashSet};
@@ -458,6 +458,7 @@ struct WalkStep {
 pub(crate) struct TraitReads {
     mark: usize,
     holder: HolderStamp,
+    watch: Option<skips::MissWatch>,
     #[cfg(debug_assertions)]
     audited: bool,
 }
@@ -801,6 +802,14 @@ pub(crate) enum ScopeEvent {
     /// An entry an element of a pack expansion was not substituted for,
     /// because an earlier place failed (§18.14.15).
     Cut(WrittenRefId, SkipReason),
+    /// Where the scope took a counted miss (§18.14.15): a place for its
+    /// `miss-at=` line, when `misses` is above 0 at the close.
+    MissAt(Loc, SkipReason),
+    /// The part of the pattern (a requirement, an atomic constraint) that
+    /// evaluated a [`Self::ConstexprLookup`] that is written outside of it (in
+    /// another template, a macro): where it begins and ends (`None`: not
+    /// known), its word, and how many events before this one are its own.
+    ValueIn { at: Loc, end: Option<Loc>, reason: SkipReason, own: u32 },
     /// The substitution asked for the definition of this class, a
     /// specialization or a member of one ([`Sema::note_key_completion`]).
     Completes(DeclId),
@@ -885,6 +894,7 @@ pub(crate) struct KeyScopeMark {
     call_args_len: usize,
     misses: u16,
     undelivered_misses: u32,
+    repeat_misses: u32,
     given_len: usize,
 }
 
@@ -1217,6 +1227,9 @@ pub(crate) struct KeyScope {
     /// The part of `misses` counted for looked up occurrences without a row
     /// when the attempt closed.
     uncovered_misses: u16,
+    /// Charges that `misses` does not show, because the scope had a miss
+    /// already: only [`Sema::end_miss_watch`] reads it.
+    repeat_misses: u32,
     /// Deduplicated concrete qualifying row writes absorbed by `rows` so Check 5
     /// can count concrete keyed rows directly from the row store (WP-4761 F1).
     pub(crate) concrete_dedup_hits: u32,
@@ -1557,6 +1570,16 @@ impl KeyScope {
     /// `misses != 0` the eager propagation (before WP-5039) read at this point.
     fn has_miss(&self) -> bool {
         self.misses != 0 || self.undelivered_misses != 0
+    }
+
+    /// Charges the scope a miss unless it has one: the count stays then, but
+    /// the place of this one is still to be told (§18.14.15).
+    fn charge_once(&mut self) {
+        if self.has_miss() {
+            self.repeat_misses = self.repeat_misses.saturating_add(1);
+        } else {
+            self.misses = 1;
+        }
     }
 
     /// Pushes `deleg` with `role` onto `self.delegations` / `self.delegation_roles`
@@ -3089,6 +3112,7 @@ impl Sema<'_, '_> {
             sig_seen: false,
             misses: 0,
             uncovered_misses: 0,
+            repeat_misses: 0,
             concrete_dedup_hits: 0,
             rows,
             root,
@@ -3206,6 +3230,7 @@ impl Sema<'_, '_> {
             sig_seen: false,
             misses: 0,
             uncovered_misses: 0,
+            repeat_misses: 0,
             concrete_dedup_hits: 0,
             rows,
             root,
@@ -6061,12 +6086,15 @@ impl Sema<'_, '_> {
 
     /// Clears transient non-template expression-place maps once no function,
     /// template pattern, instantiation, synthesis, collector, or declared place
-    /// is open.
+    /// is open. An unevaluated operand keeps them: a requires-expression is
+    /// decided at its end, by its requirements in turn, and what one makes is
+    /// placed at the row of the name that needs it.
     pub(crate) fn clear_local_expr_places_if_idle(&mut self) {
         if (self.key_scopes.local_expr_rows.is_empty()
             && self.key_scopes.local_expr_types.is_empty()
             && self.key_scopes.pending_deductions.is_empty())
             || self.in_template()
+            || self.in_unevaluated()
             || self.func.is_some()
             || !self.fn_saved.is_empty()
             || !self.inst.stack.frames.is_empty()
@@ -7723,6 +7751,8 @@ impl Sema<'_, '_> {
                 | ScopeEvent::SkippedAt(..)
                 | ScopeEvent::FailedPart(..)
                 | ScopeEvent::Cut(..)
+                | ScopeEvent::MissAt(..)
+                | ScopeEvent::ValueIn { .. }
                 | ScopeEvent::Completes(_)
                 | ScopeEvent::ReadsUnnamed
                 | ScopeEvent::Twin(_, _)
@@ -7986,6 +8016,32 @@ impl Sema<'_, '_> {
         false
     }
 
+    /// Accounts on the innermost holder for the choice of a partial
+    /// specialization that naming variable template specialization `var`
+    /// makes: the declared type comes from the chosen one, so an operand
+    /// that needs only the declaration ([temp.inst]/4, /8) reads the choice
+    /// too. Made where the specialization is chosen or found again,
+    /// whatever names it; the instantiation of the initializer, which reads
+    /// the choice as well, need not follow (WP-5599).
+    pub(crate) fn note_var_selection_read(&mut self, var: DeclId) {
+        if !self.reach_part_active() {
+            return;
+        }
+        self.with_body_extents_hidden(|this| {
+            let holder = this.extent_holder();
+            if matches!(holder, ExtentHolder::Blocked | ExtentHolder::Repeat | ExtentHolder::None)
+                || this.is_no_value_suppressed(holder)
+            {
+                return;
+            }
+            if this.var_partial_selection_charges(var, holder)
+                && !this.is_shadow_repeat_holder(holder)
+            {
+                this.note_extent_miss(None, ExtentChargeEvent::VarInit);
+            }
+        });
+    }
+
     fn partial_selection_missed(&self, spec: DeclId) -> bool {
         self.collect_accepted_partial_delegation(spec, &mut Vec::new()).is_err()
     }
@@ -8066,9 +8122,7 @@ impl Sema<'_, '_> {
                 if caller.serial == attempt.caller.serial {
                     let already_missed = (accepted && attempt.missed) || attempt.signature_missed;
                     if already_missed || signature_missed {
-                        if !caller.has_miss() {
-                            caller.misses = 1;
-                        }
+                        caller.charge_once();
                         if signature_missed && caller.is_shadow_repeat() {
                             shadow_sig_miss = true;
                         }
@@ -8548,8 +8602,8 @@ impl Sema<'_, '_> {
                     && !s.events.iter().any(|ev| matches!(ev, ScopeEvent::ConstexprLookup(_)));
                 if let Some(e) = expr {
                     s.events.push(ScopeEvent::ConstexprLookup(e));
-                } else if !s.has_miss() {
-                    s.misses = 1;
+                } else {
+                    s.charge_once();
                 }
                 newly && !s.shadow_failed && !s.shadow_dependent
             }
@@ -8732,11 +8786,7 @@ impl Sema<'_, '_> {
             let s = &mut self.key_scopes.scopes[id.0 as usize];
             match expr {
                 Some(e) => s.events.push(ScopeEvent::ConstexprLookup(e)),
-                None => {
-                    if !s.has_miss() {
-                        s.misses = 1;
-                    }
-                }
+                None => s.charge_once(),
             }
         }
     }
@@ -9617,9 +9667,14 @@ impl Sema<'_, '_> {
             self.key_scopes.audit_bases.push(self.key_scopes.extents.len() as u32);
             kiln_ast::trait_read_audit::arm();
         }
+        let watch = match holder {
+            HolderStamp::Key(id, _) => self.miss_watch_of(KeyScopeId(id)),
+            _ => None,
+        };
         Some(TraitReads {
             mark,
             holder,
+            watch,
             #[cfg(debug_assertions)]
             audited,
         })
@@ -9665,8 +9720,7 @@ impl Sema<'_, '_> {
         if !audit_log.is_empty() {
             self.audit_trait_reads(&reads, audit_log, loc);
         }
-        #[cfg(not(debug_assertions))]
-        let _ = loc;
+        self.end_miss_watch(r.watch, SkipReason::MissInTrait, |_| (loc, None));
     }
 
     /// The drain of a read scope (WP-5055 §3.3): maps `reads` to first
@@ -12694,11 +12748,10 @@ impl Sema<'_, '_> {
     pub(crate) fn note_accepted_default_miss(&mut self, template: DeclId, mark: u32) {
         let Some(owner) = self.written_key_scope() else { return };
         let index = owner.0 as usize;
-        if !accounts_for_dependent_values(self.key_scopes.scopes[index].kind)
-            || self.key_scopes.scopes[index].has_miss()
-        {
+        if !accounts_for_dependent_values(self.key_scopes.scopes[index].kind) {
             return;
         }
+        let had_miss = self.key_scopes.scopes[index].has_miss();
         let mut cache = std::mem::take(&mut self.key_scopes.purity_cache);
         cache.sync(self.ast.templates.partial_count());
         let mut delegs = Vec::new();
@@ -12716,8 +12769,8 @@ impl Sema<'_, '_> {
         });
         self.key_scopes.purity_cache = cache;
         if missed {
-            self.key_scopes.scopes[index].misses = 1;
-        } else {
+            self.key_scopes.scopes[index].charge_once();
+        } else if !had_miss {
             let scope = &mut self.key_scopes.scopes[index];
             for d in delegs {
                 scope.push_delegation(d, DelegationRole::Attempt);
@@ -13433,6 +13486,8 @@ impl Sema<'_, '_> {
                         let s = &mut self.key_scopes.scopes[id.0 as usize];
                         if s.misses == 0 {
                             s.misses = 1;
+                        } else {
+                            s.repeat_misses = s.repeat_misses.saturating_add(1);
                         }
                     }
                     ExtentHolder::Extent => {
@@ -14466,13 +14521,15 @@ impl Sema<'_, '_> {
         {
             return;
         }
-        self.with_body_extents_hidden(|this| this.note_key_constexpr_eval_walk(root));
+        self.with_body_extents_hidden(|this| this.note_key_constexpr_eval_walk(root, false));
     }
 
     /// Accounts for a required value, such as a template argument or an
     /// `if constexpr` condition, before it is folded into a body.
     pub(crate) fn note_required_constexpr_eval(&mut self, root: ExprId) {
-        self.with_constexpr_eval_holders(true, |this| this.note_key_constexpr_eval_walk(root));
+        self.with_constexpr_eval_holders(true, |this| {
+            this.note_key_constexpr_eval_walk(root, false);
+        });
     }
 
     /// Closed root walk for constant evaluations (H5, spec/ast.md §18.14.11,
@@ -14481,8 +14538,13 @@ impl Sema<'_, '_> {
     /// any unproved unevaluated form, variable/static-member/enumerator read,
     /// function reference/call/ctor/dtor, default arg/member init, polymorphic
     /// templated construction/temporary, or unlisted node kind.
+    ///
+    /// `written` when `root` is only written, not evaluated, here (an
+    /// operand of a constraint, [`Self::hold_constraint_expr`]): a variable
+    /// whose initializer waits for the satisfaction
+    /// ([`Self::initializer_waits`]) is then not read yet, only chosen.
     #[allow(clippy::too_many_lines, reason = "closed constant-evaluation root walk over ExprKind")]
-    fn note_key_constexpr_eval_walk(&mut self, root: ExprId) {
+    fn note_key_constexpr_eval_walk(&mut self, root: ExprId, written: bool) {
         if !self.records_written_refs()
             || !self.ast.written_refs.subst_keys_on()
             || (self.key_scopes.scopes.is_empty()
@@ -14599,36 +14661,10 @@ impl Sema<'_, '_> {
                         } else {
                             closure.push(decl);
                         }
-                    } else if self.var_partial_selection_charges(decl, holder)
-                        // Rule S: a static data member reads what selected
-                        // its class's definition.
-                        || self.class_selection_missed(self.ast.semantic_parent(decl), true)
-                    {
-                        charge = Some(ExtentChargeEvent::VarInit);
                     } else {
-                        match self.var_template_init_account(e, key_args) {
-                            VarInitAccount::Complete => {}
-                            VarInitAccount::Delegate(deleg) => {
-                                if !self.record_read_delegation(holder, deleg, &mut delegated)
-                                    && !self.reevaluate_trait_initializer(decl)
-                                    && !self.delegate_on_extent(holder, decl, deleg)
-                                {
-                                    charge = Some(ExtentChargeEvent::VarInit);
-                                } else if deleg.kind == SubstKind::Satisfaction
-                                    && self.ast.written_refs.subst_delegation_key(deleg).is_none()
-                                {
-                                    let node =
-                                        LateNode::Sat(self.ast.first(deleg.template), deleg.args);
-                                    if self.late_pending(node) {
-                                        self.late_read(node);
-                                    }
-                                }
-                            }
-                            VarInitAccount::Charge => {
-                                if !self.reevaluate_trait_initializer(decl) {
-                                    charge = Some(ExtentChargeEvent::VarInit);
-                                }
-                            }
+                        let waits = written && self.initializer_waits(decl);
+                        if self.variable_read_charges(e, holder, key_args, waits, &mut delegated) {
+                            charge = Some(ExtentChargeEvent::VarInit);
                         }
                     }
                 }
@@ -14735,6 +14771,178 @@ impl Sema<'_, '_> {
         {
             self.note_extent_miss(None, ev);
         }
+    }
+
+    /// Accounts on `holder` for the value of the variable or enumerator that
+    /// `e` names: by a delegation to the key of its initializer (`teed` as
+    /// in [`Self::record_read_delegation`]), or by proving it. When its
+    /// initializer `waits` ([`Self::initializer_waits`]) only what chose
+    /// the declaration is read. Whether the read has to charge instead.
+    fn variable_read_charges(
+        &mut self,
+        e: ExprId,
+        holder: ExtentHolder,
+        key_args: Option<ArgListId>,
+        waits: bool,
+        teed: &mut bool,
+    ) -> bool {
+        let decl = self.ast.exprs.decl(e);
+        if self.var_partial_selection_charges(decl, holder)
+            // Rule S: a static data member reads what selected its class's
+            // definition.
+            || self.class_selection_missed(self.ast.semantic_parent(decl), true)
+        {
+            return true;
+        }
+        if waits {
+            return false;
+        }
+        match self.var_template_init_account(e, key_args) {
+            VarInitAccount::Complete => false,
+            VarInitAccount::Delegate(deleg) => {
+                if !self.record_read_delegation(holder, deleg, teed)
+                    && !self.reevaluate_trait_initializer(decl)
+                    && !self.delegate_on_extent(holder, decl, deleg)
+                {
+                    return true;
+                }
+                if deleg.kind == SubstKind::Satisfaction
+                    && self.ast.written_refs.subst_delegation_key(deleg).is_none()
+                {
+                    let node = LateNode::Sat(self.ast.first(deleg.template), deleg.args);
+                    if self.late_pending(node) {
+                        self.late_read(node);
+                    }
+                }
+                false
+            }
+            VarInitAccount::Charge => !self.reevaluate_trait_initializer(decl),
+        }
+    }
+
+    /// Accounts on the key that checks atomic constraint `atom` (as written)
+    /// for the variables whose value was read where the atom is written, and
+    /// not under the key (spec/ast.md §18.14.11 "Pattern bits", WP-5599). A
+    /// part without a template parameter is decided there once: a whole
+    /// requires-expression, an array bound, the elements of a braced list. What stays
+    /// for the key is an answer, or a type, that no longer names the
+    /// variable it came from, so the constant evaluation the key makes
+    /// cannot see it. The walk goes by what is written, not by the form that
+    /// holds it: it visits every part of the atom through
+    /// [`Self::constraint_operands`], evaluated or not. Each instantiated
+    /// variable a part names is a read. While its initializer still waits
+    /// ([`Self::initializer_waits`]) that is a read of the declaration and
+    /// of the partial specialization it was chosen from only, and the key
+    /// accounts for the value when it reads it. A part that cannot be enumerated
+    /// charges the key, as it charges the declaration
+    /// ([`Self::hold_constraint_expr`]).
+    pub(crate) fn account_atom_variables(&mut self, atom: ExprId) {
+        if !self.records_written_refs() || !self.ast.written_refs.subst_keys_on() {
+            return;
+        }
+        let holder = self.extent_holder();
+        if !matches!(holder, ExtentHolder::Key(_) | ExtentHolder::Attempt)
+            || self.is_shadow_repeat_holder(holder)
+        {
+            return;
+        }
+        let key_args = self.holder_own_args(holder);
+        let mut exprs = vec![atom];
+        let mut held = Vec::new();
+        let mut stmts: Vec<kiln_ast::StmtId> = Vec::new();
+        let (mut work, mut seen) = (Vec::new(), FxHashSet::default());
+        let mut nodes = 0usize;
+        loop {
+            while let Some(e) = exprs.pop() {
+                nodes += 1;
+                let node = self.ast.exprs.get(e);
+                let dependent = matches!(
+                    node.kind(),
+                    ExprKind::UnresolvedLookupExpr | ExprKind::UnresolvedMemberExpr
+                ) || node.is_instantiation_dependent()
+                    || node.is_type_dependent()
+                    || node.is_value_dependent();
+                if nodes > BODY_CLOSURE_BUDGET
+                    || !self.constraint_operands(e, dependent, &mut exprs, &mut held, &mut stmts)
+                {
+                    self.note_extent_miss(None, ExtentChargeEvent::NodeKind);
+                    return;
+                }
+                exprs.append(&mut held);
+                if !matches!(node.kind(), ExprKind::DeclRefExpr | ExprKind::MemberExpr) {
+                    continue;
+                }
+                let decl = self.ast.exprs.decl(e);
+                let mut delegated = false;
+                let mut charges = false;
+                if instantiated_variable(&self.ast, decl) {
+                    // The partial specializations its choice rejected.
+                    self.note_reused_partial_selection(decl);
+                    let waits = self.initializer_waits(decl);
+                    charges = self.default_args_read_charges(e, holder)
+                        | self.variable_read_charges(e, holder, key_args, waits, &mut delegated);
+                } else if variable_chosen_by_default(&self.ast, decl) {
+                    charges = self.default_args_read_charges(e, holder);
+                }
+                if charges {
+                    self.note_extent_miss_with(
+                        Some(e),
+                        ExtentChargeEvent::VarInit,
+                        !delegated,
+                        None,
+                    );
+                }
+            }
+            let Some(s) = stmts.pop() else { return };
+            nodes += 1;
+            if nodes > BODY_CLOSURE_BUDGET
+                || !self.stmt_decl_operands(s, &mut exprs)
+                || !self
+                    .body_stmt_parts(s, &mut stmts, &mut exprs, &mut work, &mut seen, &mut false)
+            {
+                self.note_extent_miss(None, ExtentChargeEvent::NodeKind);
+                return;
+            }
+        }
+    }
+
+    /// Accounts on `holder` for the default template arguments of the
+    /// variable template specialization that `e` names as written, without
+    /// a substitution that would pass them (WP-5599): a delegation to the
+    /// key of each that depends on the arguments before it. Whether the read
+    /// has to charge instead: a default that depends on nothing, and so has
+    /// no key, names something, or one that depends on the arguments has
+    /// neither a key nor a trivial pattern. The latter is a fail-closed
+    /// guard: where the variable comes from a part compiled without keys, the
+    /// key is opened here, uncertified, and the delegation charges.
+    fn default_args_read_charges(&mut self, e: ExprId, holder: ExtentHolder) -> bool {
+        let Some((_, info)) = self.ast.spec_info(self.ast.exprs.decl(e)) else { return false };
+        let extra = self.ast.exprs.decl_ref_extra(e);
+        let written =
+            extra.and_then(|x| x.template_args).map_or(0, |x| self.ast.types.args(x).len());
+        let (tmpl, args) = (info.template, self.ast.types.canonical_args(info.args));
+        let mut charges = false;
+        for (i, p) in self.template_params(tmpl).into_iter().enumerate().skip(written) {
+            let Some(def) = self.template_default(p) else { continue };
+            let types = &self.ast.types;
+            let Some(prior) = types.args(args).get(..i).and_then(|x| types.find_arg_list(x)) else {
+                return true;
+            };
+            let d = SubstDelegation {
+                kind: SubstKind::DefaultArg,
+                template: self.ast.first(tmpl),
+                args: prior,
+                extra: self.written_default_param(tmpl, p).raw(),
+            };
+            if self.default_arg_substitution(tmpl, p, def) == (false, false) {
+                charges |= !self.ast.written_refs.default_arg_names_nothing(&self.ast, d);
+            } else if self.ast.written_refs.subst_delegation_key(d).is_some() {
+                self.record_delegation_on_holder(holder, d);
+            } else {
+                charges |= !self.delegation_trivial(d);
+            }
+        }
+        charges
     }
 
     /// Whether the parsed body of function `f`, or of the pattern it was
@@ -15467,6 +15675,28 @@ impl Sema<'_, '_> {
         self.ast
             .redecls_of(var)
             .find_map(|d| self.ast.decls.var(d)?.init.map(|e| self.ignore_paren_full_imp_casts(e)))
+    }
+
+    /// Whether variable `var` is a specialization, or a static data member
+    /// of one, whose initializer is written but not instantiated: nothing
+    /// can have read its value. The evaluation that needs it instantiates
+    /// it and accounts for the read under its own holder. Everything else is
+    /// taken as read, which charges at most too much: an explicitly
+    /// instantiated or specialized variable, and one whose pattern has no
+    /// initializer either (its constructor makes the value).
+    fn initializer_waits(&self, var: DeclId) -> bool {
+        let pattern = match self.ast.spec_info(var) {
+            Some((_, info)) if info.kind == SpecKind::ImplicitInstantiation => {
+                self.var_pattern_def(var).unwrap_or(info.from)
+            }
+            Some(_) => return false,
+            None => match self.ast.instantiated_from(var) {
+                Some(p) if p != var => p,
+                _ => return false,
+            },
+        };
+        self.written_var_initializer(var).is_none()
+            && self.written_var_initializer(pattern).is_some()
     }
 
     /// Follow direct forwarding expressions only as far as they establish
@@ -20394,6 +20624,7 @@ impl Sema<'_, '_> {
             })
             .collect();
         let mut delegs = Vec::new();
+        let mut missed = Vec::new();
         for expr in evaluated {
             let linked = match self.ast.exprs.get(expr).kind() {
                 ExprKind::CallExpr
@@ -20424,10 +20655,12 @@ impl Sema<'_, '_> {
             };
             if let Some(d) = linked {
                 delegs.push(d);
-            } else if s.misses == 0 {
-                s.misses = 1;
+            } else {
+                missed.push(expr);
+                s.misses = s.misses.max(1);
             }
         }
+        self.note_value_misses(s, &missed);
         for d in delegs {
             s.push_delegation(d, DelegationRole::Produced);
         }
@@ -20522,6 +20755,7 @@ impl Sema<'_, '_> {
             })
             .collect();
         let mut delegs = Vec::new();
+        let mut missed = Vec::new();
         for expr in evaluated {
             if matches!(
                 self.ast.exprs.get(expr).kind(),
@@ -20563,10 +20797,14 @@ impl Sema<'_, '_> {
             };
             if let Some(d) = linked {
                 delegs.push(d);
-            } else if !s.has_miss() {
-                s.misses = 1;
+            } else {
+                missed.push(expr);
+                if !s.has_miss() {
+                    s.misses = 1;
+                }
             }
         }
+        self.note_value_misses(s, &missed);
         if self.collect_row_binding_delegations(s, &mut delegs) && !s.has_miss() {
             s.misses = 1;
         }
@@ -20808,6 +21046,8 @@ impl Sema<'_, '_> {
                 | ScopeEvent::SkippedAt(..)
                 | ScopeEvent::FailedPart(..)
                 | ScopeEvent::Cut(..)
+                | ScopeEvent::MissAt(..)
+                | ScopeEvent::ValueIn { .. }
                 | ScopeEvent::Completes(_)
                 | ScopeEvent::ReadsUnnamed
                 | ScopeEvent::Twin(_, _)
@@ -21483,6 +21723,7 @@ impl Sema<'_, '_> {
             call_args_len: s.call_args.len(),
             misses: s.misses,
             undelivered_misses: s.undelivered_misses,
+            repeat_misses: s.repeat_misses,
             given_len: s.inst_given.len(),
         }
     }
@@ -21721,9 +21962,11 @@ impl Sema<'_, '_> {
             let unchanged = scope.misses == mark.misses
                 && (scope.undelivered_misses == mark.undelivered_misses
                     || self.queued_misses_since(index, mark.given_len) == 0);
+            let scope = &mut self.key_scopes.scopes[index];
             if unchanged {
-                let scope = &mut self.key_scopes.scopes[index];
                 scope.misses = scope.misses.saturating_add(1);
+            } else {
+                scope.repeat_misses = scope.repeat_misses.saturating_add(1);
             }
             if let Some((entity, reach)) = self.nested_scope_frame_home(id) {
                 let _ =
@@ -22417,11 +22660,11 @@ impl Sema<'_, '_> {
                 return;
             }
         } else {
+            let scope = &mut self.key_scopes.scopes[mark.index as usize];
             if mark.misses == 0 && mark.undelivered_misses == 0 {
-                let scope = &mut self.key_scopes.scopes[mark.index as usize];
-                if !scope.has_miss() {
-                    scope.misses = 1;
-                }
+                scope.charge_once();
+            } else {
+                scope.repeat_misses = scope.repeat_misses.saturating_add(1);
             }
             if let Some((entity, reach)) = self.nested_scope_frame_home(id) {
                 let _ =
@@ -22527,6 +22770,7 @@ impl Sema<'_, '_> {
         s.call_args.truncate(m.call_args_len);
         s.misses = m.misses;
         s.undelivered_misses = m.undelivered_misses;
+        s.repeat_misses = m.repeat_misses;
         if s.inst_given.len() > m.given_len {
             for (k, range) in
                 s.inst_given.drain(m.given_len..).zip(&s.inst_given_range[m.given_len..])
@@ -22599,6 +22843,8 @@ impl Sema<'_, '_> {
             | ScopeEvent::SkippedAt(..)
             | ScopeEvent::FailedPart(..)
             | ScopeEvent::Cut(..)
+            | ScopeEvent::MissAt(..)
+            | ScopeEvent::ValueIn { .. }
             | ScopeEvent::Completes(_)
             | ScopeEvent::ReadsUnnamed
             | ScopeEvent::Twin(_, _)
@@ -24183,13 +24429,17 @@ impl Sema<'_, '_> {
     /// parameters is substituted and evaluated by the satisfaction key that
     /// checks it, and charges nothing here; an overload set's name reads
     /// nothing by itself (the call's resolution is the key's), but its
-    /// explicit template arguments and qualifier are walked. The extent's
-    /// miss sets the declaring entity's bit in `extent_miss`, so every
-    /// reader and every satisfaction key over it charges regardless of
-    /// whether the read was the first of its part. The extent is charged
-    /// (fail closed) at a part the visitor cannot enumerate, at a statement
-    /// or local declaration form the walk does not list, and past
-    /// [`BODY_CLOSURE_BUDGET`] nodes.
+    /// explicit template arguments and qualifier are walked. A variable
+    /// specialization the constraint itself names whose initializer is not
+    /// instantiated yet charges nothing: the satisfaction that needs its
+    /// value instantiates it, and its key delegates to the variable's
+    /// (WP-5599); one a body names charges, since the body's readers go by
+    /// this bit. The extent's miss sets the declaring entity's bit in
+    /// `extent_miss`, so every reader and every satisfaction key over it
+    /// charges regardless of whether the read was the first of its part. The
+    /// extent is charged (fail closed) at a part the visitor cannot
+    /// enumerate, at a statement or local declaration form the walk does not
+    /// list, and past [`BODY_CLOSURE_BUDGET`] nodes.
     pub(crate) fn hold_constraint_expr(&mut self, e: ExprId) {
         if !self.extent_events_possible()
             || self.extent_holder() != ExtentHolder::Extent
@@ -24205,6 +24455,9 @@ impl Sema<'_, '_> {
         let (mut sub, mut held) = (Vec::new(), Vec::new());
         let (mut work, mut seen) = (Vec::new(), FxHashSet::default());
         let mut nodes = 0usize;
+        // Whether `exprs` holds operands of a body's statements: the
+        // constraint's own operands are all walked before the first one.
+        let mut in_body = false;
         let charge = |this: &mut Self| this.note_extent_miss(None, ExtentChargeEvent::NodeKind);
         loop {
             while let Some(x) = exprs.pop() {
@@ -24233,7 +24486,9 @@ impl Sema<'_, '_> {
                     exprs.append(&mut held);
                     continue;
                 }
-                self.note_key_constexpr_eval(x);
+                self.with_body_extents_hidden(|this| {
+                    this.note_key_constexpr_eval_walk(x, !in_body);
+                });
                 if missed(self) {
                     return;
                 }
@@ -24250,6 +24505,7 @@ impl Sema<'_, '_> {
                 exprs.append(&mut held);
             }
             let Some(s) = stmts.pop() else { break };
+            in_body = true;
             nodes += 1;
             if nodes > BODY_CLOSURE_BUDGET
                 || !self.stmt_decl_operands(s, &mut exprs)

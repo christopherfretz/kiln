@@ -73,18 +73,22 @@ keys  key=alias:RA@12:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:RA@12:26<int> place=written:template@17:12
 keys  key=alias:RA@12:26<int> root[0]=I<va>
 keys  key=alias:RA@12:26<int> unaccounted-misses=1
+keys  key=alias:RA@12:26<int> miss-at=12:33 reason=miss-in-value
 keys  key=alias:RB@13:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:RB@13:26<int> place=written:template@18:12
 keys  key=alias:RB@13:26<int> root[0]=I<vb>
 keys  key=alias:RB@13:26<int> unaccounted-misses=1
+keys  key=alias:RB@13:26<int> miss-at=13:33 reason=miss-in-value
 keys  key=alias:RC@14:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:RC@14:26<int> place=written:template@19:12
 keys  key=alias:RC@14:26<int> root[0]=I<vc>
 keys  key=alias:RC@14:26<int> unaccounted-misses=1
+keys  key=alias:RC@14:26<int> miss-at=14:33 reason=miss-in-value
 keys  key=alias:RD@15:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:RD@15:26<int> place=written:template@20:12
 keys  key=alias:RD@15:26<int> root[0]=I<vd>
 keys  key=alias:RD@15:26<int> unaccounted-misses=1
+keys  key=alias:RD@15:26<int> miss-at=15:33 reason=miss-in-value
 keys  key=alias:RE@16:26<int> rows=0 unaccounted=0 cert=1
 keys  key=alias:RE@16:26<int> place=written:template@21:12
 keys  key=alias:RE@16:26<int> root[0]=I<ve>
@@ -92,6 +96,7 @@ keys  key=alias:RI@23:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:RI@23:26<int> place=written:template@24:12
 keys  key=alias:RI@23:26<int> root[0]=I<i>
 keys  key=alias:RI@23:26<int> unaccounted-misses=1
+keys  key=alias:RI@23:26<int> miss-at=23:33 reason=miss-in-value
 token-less  27:28  builtin-conversion -> (builtin) in=static_assert@27:1 how=builtin
 token-less  extent_var_init_mod.cppm:3:66  builtin-conversion -> (builtin) in=Cl::Cl<V>@extent_var_init_mod.cppm:3:39 how=builtin
 token-less  extent_var_init_mod.cppm:13:44  conversion-function -> Conv::operator int@extent_var_init_mod.cppm:8:32 in=va@extent_var_init_mod.cppm:13:39 spec=va<int>@extent_var_init_mod.cppm:13:39 how=member

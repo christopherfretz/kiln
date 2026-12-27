@@ -110,6 +110,7 @@ pub struct EvalStats {
     records: Vec<EvalRecord>,
     totals: EvalTotals,
     jobs: JobTotals,
+    read_inits: u64,
 }
 
 impl EvalStats {
@@ -147,6 +148,18 @@ impl EvalStats {
         j.failed += u64::from(!ok);
         j.steps += steps;
         j.wall_us += wall_us;
+    }
+
+    /// Counts an initializer evaluated because an evaluation read its
+    /// variable, whose value nothing had recorded.
+    pub(crate) fn note_read_init(&mut self) {
+        self.read_inits += 1;
+    }
+
+    /// Initializers evaluated because an evaluation read their variable:
+    /// part of the reading context, so no job counts them.
+    pub fn read_inits(&self) -> u64 {
+        self.read_inits
     }
 
     /// Every context's totals.

@@ -348,7 +348,7 @@ impl WrittenRefs {
         let mut stops = Vec::with_capacity(self.subst.skip_stops.len());
         for (id, r) in &mut records {
             r.lo = names.len() as u32;
-            names.extend_from_slice(self.subst_skipped_names(*id));
+            names.extend_from_slice(self.subst_key_places(*id));
             let run = self.subst_skip_stops(*id);
             r.stop_lo = stops.len() as u32;
             stops.extend_from_slice(run);
@@ -1115,6 +1115,7 @@ impl WrittenRefs {
                     && (r.len != 0 || r.unrecorded != 0)
                     && k.unaccounted().is_none_or(|n| r.charged <= n)
                     && usize::from(r.charged) <= names.iter().filter(|n| n.reason.counts()).count()
+                    && names.is_sorted_by_key(|n| n.reason.is_miss())
             })
             || end != s.subst_skipped_names.len()
             || stop_end != s.subst_skip_stops.len()
@@ -1542,6 +1543,7 @@ impl WrittenRefs {
         Ok(WrittenRefs {
             on,
             no_nodes: false,
+            unattached_from: None,
             instantiation: super::selcov::instantiation::InstantiationRecord::carried(),
             raw_dump: false,
             entries: s.entries,

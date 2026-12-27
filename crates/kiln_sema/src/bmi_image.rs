@@ -96,6 +96,8 @@ mod specparam;
 mod splits;
 mod templ;
 mod tttp;
+mod unattached;
+pub use unattached::ArgumentWatch;
 mod varspec;
 mod written;
 
@@ -376,7 +378,9 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 292 (WP-5770) carries what instantiations find in the object's
 /// class for the first name of a member-access qualifier (`object_sites`,
 /// after `def_only`) in `refs`.
-pub const IMAGE_VERSION: u32 = 292;
+/// Version 293 (WP-6254) carries where the counted misses of a key stand,
+/// behind its skipped places (§18.14.15): five more reason values.
+pub const IMAGE_VERSION: u32 = 293;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
@@ -6855,8 +6859,19 @@ impl<'s, 'a, 'b> Writer<'s, 'a, 'b> {
     /// [`Writer::collect`], failed by a refusal a caller went on without
     /// ([`body::BodyState::pseudo_dtor_refused`]). That refusal came before
     /// any other the collection stopped at, so it is the reason.
+    ///
+    /// Nothing is collected when an attribute's argument made something
+    /// ([`Sema::watch_image_argument`]), except for a census, which counts
+    /// the unit's other reasons too.
     fn collect_image(&mut self) -> W<()> {
+        let made = self.s.bmi.argument_made;
+        if made && self.census.is_none() {
+            return Err(unattached::ARGUMENT_MADE);
+        }
         let collected = self.collect();
+        if made {
+            return Err(unattached::ARGUMENT_MADE);
+        }
         if self.bs.pseudo_dtor_refused { Err(body::PSEUDO_DTOR_IN_TYPE) } else { collected }
     }
 }
@@ -7696,14 +7711,17 @@ impl Sema<'_, '_> {
                 }
                 Payload::Spec { .. } => {
                     let loc = lo(self, r.loc);
-                    let s = self
-                        .image_spec(img, &mut tys, &ids, (i as u32, r), loc)
-                        .unwrap_or(self.ast.tu);
+                    let outer = std::mem::replace(&mut self.bmi.reforming_spec, true);
+                    let s = self.image_spec(img, &mut tys, &ids, (i as u32, r), loc);
+                    self.bmi.reforming_spec = outer;
+                    let s = s.unwrap_or(self.ast.tu);
                     self.image_fn_expl_decl(img, i as u32, s, loc, h.lexical);
                     s
                 }
                 Payload::Member { .. } => {
+                    let outer = std::mem::replace(&mut self.bmi.reforming_spec, true);
                     let m = self.image_member(&ids, r);
+                    self.bmi.reforming_spec = outer;
                     let loc = lo(self, r.loc);
                     self.image_member_expl_decl(img, i as u32, m, loc);
                     m

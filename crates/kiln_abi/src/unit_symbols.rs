@@ -19,6 +19,7 @@ use crate::mangle::{self, AnonIds, Structor};
 mod closures;
 mod descriptors;
 mod gnu;
+mod gnu_closures;
 mod locals;
 
 /// A family of compilers that share a mangler.
@@ -27,7 +28,7 @@ pub enum Family {
     /// `clang++`: versions 19 and 22 are modelled.
     Clang,
     /// `g++`: versions 13, 14 and 16 are modelled, for the declarations
-    /// proved to be named as clang names them.
+    /// whose names a test proves equal.
     Gnu,
 }
 
@@ -265,8 +266,15 @@ pub fn unit_symbols(ast: &Ast, compiler: Compiler) -> Vec<UnitSymbol> {
         }
         let shared = locals::shared_numbers(ast, &emit);
         let mut apart = locals::redeclared_tags(ast);
-        apart.extend(closures::counted_apart(ast));
         unit.apart_closures = closures::beside_requirements(ast);
+        if compiler.family == Family::Clang {
+            apart.extend(closures::counted_apart(ast));
+        } else {
+            let v = compiler.version;
+            let closures = gnu_closures::numbers(ast, &emit, v, &unit.apart_closures);
+            unit.anon = unit.anon.with_gnu_qualifiers().with_gnu_names(v, closures.numbers);
+            apart.extend(closures.beside_static);
+        }
         apart.extend(&unit.apart_closures);
         unit.apart_locals = locals::beside_anonymous_unions(ast);
         unit.locals = locals::settled_indices(ast, &emit);
@@ -405,7 +413,7 @@ impl Unit<'_> {
         match self.compiler.family {
             Family::Clang if self.is_inherited_without_symbol(d) => Err(Reason::KnownDivergence),
             Family::Clang => Ok(()),
-            Family::Gnu => gnu::agrees(self.ast, self.compiler.version, &self.apart_closures, d),
+            Family::Gnu => gnu::agrees(self.ast, self.compiler.version, &self.anon, d),
         }
     }
 
@@ -444,7 +452,7 @@ impl Unit<'_> {
         }
         match self.compiler.family {
             Family::Clang => Ok(()),
-            Family::Gnu => gnu::derives(self.ast, self.compiler.version, &self.apart_closures, d),
+            Family::Gnu => gnu::derives(self.ast, self.compiler.version, &self.anon, d),
         }
     }
 

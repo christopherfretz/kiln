@@ -137,6 +137,7 @@ impl Sema<'_, '_> {
         // exception-specification context at the use (a nested one at the
         // subobject that calls it).
         let inst_depth = self.inst.stack.len();
+        self.bmi.started = self.bmi.started.wrapping_add(1);
         self.synth.push(SynthContext {
             member: first,
             kind: SynthKind::ExceptionSpec,

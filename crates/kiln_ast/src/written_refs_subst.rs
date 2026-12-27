@@ -46,6 +46,38 @@ fn region_entry_needs_account(part: RegionPart, entry: &WrittenRef) -> bool {
         || (part == RegionPart::Constraint && entry.would_be_dependent())
 }
 
+/// Whether `e` is a variable whose value an instantiation makes: a variable
+/// template (named as its pattern or as an implicit specialization), or a
+/// static data member of a class specialization. A constraint that names one
+/// without a template parameter (`requires v<long>`) is satisfied by that
+/// variable's initializer, so its key has to lead there (WP-5599).
+pub fn instantiated_variable(ast: &crate::Ast, e: DeclId) -> bool {
+    ast.decls.get(e).kind() == DeclKind::Var
+        && (ast.described_template(e).is_some()
+            || ast.spec_info(e).map_or_else(
+                || ast.instantiated_from(e).is_some(),
+                |(_, i)| i.kind != crate::templates::SpecKind::ExplicitSpecialization,
+            ))
+}
+
+/// Whether `e` is an explicit specialization of a variable template that has
+/// a default template argument. Its initializer is written, but a name that
+/// leaves the argument out (`requires v<long>`) reaches it by that default's
+/// value, so the key of the constraint has to lead there (WP-5599).
+pub fn variable_chosen_by_default(ast: &crate::Ast, e: DeclId) -> bool {
+    ast.decls.get(e).kind() == DeclKind::Var
+        && ast.spec_info(e).is_some_and(|(_, i)| {
+            i.kind == crate::templates::SpecKind::ExplicitSpecialization
+                && ast.template_info(i.template).is_some_and(|t| {
+                    let params = ast.templates.param_list(t.params).params;
+                    ast.lists.iter::<DeclId>(params).any(|p| {
+                        ast.templates.defaults.contains(p)
+                            || ast.templates.inherited_defaults.contains(p)
+                    })
+                })
+        })
+}
+
 /// `d` with the first attempt's entities. A key scope settles its delegations
 /// when it closes; the calls here are for one that was added later or that no
 /// scope held, which no test has.
@@ -1164,10 +1196,46 @@ impl WrittenRefs {
         }
     }
 
+    /// The parameter whose region holds the default template argument that
+    /// `DefaultArg` delegation `d` names: its own, or the one of an earlier
+    /// redeclaration it inherits the default from. `None` without a region.
+    fn default_arg_region(&self, ast: &crate::Ast, d: SubstDelegation) -> Option<DeclId> {
+        let p = d.parameter()?;
+        let written = Self::subst_written_decl(ast, p);
+        if self.has_subst_region_for(written, SubstKind::DefaultArg) {
+            return Some(written);
+        }
+        let template = Self::subst_written_decl(ast, d.template);
+        let pat = ast.template_info(template).and_then(|i| i.pattern)?;
+        let pos = ast.template_parm(p).map(|i| i.index as usize)?;
+        ast.redecls_of(pat).into_iter().find_map(|r| {
+            let ti = ast.template_info(ast.described_template(r)?)?;
+            let pl = ast.templates.param_list(ti.params);
+            let op = ast.lists.iter::<DeclId>(pl.params).nth(pos)?;
+            self.has_subst_region_for(op, SubstKind::DefaultArg).then_some(op)
+        })
+    }
+
+    /// Whether the default template argument that `DefaultArg` delegation `d`
+    /// names was written without a name (`= true`, `= void *`). Fail-closed:
+    /// `false` when it has no recorded region (WP-5599).
+    pub fn default_arg_names_nothing(&self, ast: &crate::Ast, d: SubstDelegation) -> bool {
+        self.default_arg_region(ast, d).is_some_and(|p| {
+            self.subst_region_spans(p)
+                .iter()
+                .filter(|s| s.part.belongs_to(SubstKind::DefaultArg))
+                .all(|s| s.lo == s.hi)
+        })
+    }
+
     /// True when delegation `d`'s target has a recorded region whose spans
     /// cannot bind any dependent name or trigger any nested delegation
     /// (`void_t`, `type_identity_t`, `__void_t`, `concept = true`, trivial
     /// default arguments; spec/ast.md §18.14, WP-4245 §4, D9).
+    ///
+    /// A constraint that names an instantiated variable is never trivial, for
+    /// its `Satisfaction` key and for the `Alias` key of the alias template it
+    /// belongs to ([`instantiated_variable`], [`variable_chosen_by_default`]).
     ///
     /// Fail-closed: if the target has no recorded region (e.g. imported from a
     /// keys-off prefix) or a relevant span contains an entry that needs an
@@ -1285,33 +1353,7 @@ impl WrittenRefs {
     /// also when there is no recorded region.
     fn region_without_lookup(&self, ast: &crate::Ast, d: SubstDelegation) -> Option<DeclId> {
         let target = match d.kind {
-            SubstKind::DefaultArg => {
-                let p = d.parameter()?;
-                let written = Self::subst_written_decl(ast, p);
-                if self.has_subst_region_for(written, SubstKind::DefaultArg) {
-                    written
-                } else {
-                    // Inherited default from an earlier redeclaration's parameter.
-                    let template = Self::subst_written_decl(ast, d.template);
-                    let pat = ast.template_info(template).and_then(|i| i.pattern)?;
-                    let pos = ast.template_parm(p).map(|i| i.index as usize)?;
-                    let mut found = None;
-                    for r in ast.redecls_of(pat) {
-                        if let Some(t) = ast.described_template(r)
-                            && let Some(ti) = ast.template_info(t)
-                        {
-                            let pl = ast.templates.param_list(ti.params);
-                            if let Some(op) = ast.lists.iter::<DeclId>(pl.params).nth(pos)
-                                && self.has_subst_region_for(op, SubstKind::DefaultArg)
-                            {
-                                found = Some(op);
-                                break;
-                            }
-                        }
-                    }
-                    found?
-                }
-            }
+            SubstKind::DefaultArg => self.default_arg_region(ast, d)?,
             SubstKind::NttpType => {
                 let p = d.parameter()?;
                 let written = Self::subst_written_decl(ast, p);
@@ -1353,6 +1395,13 @@ impl WrittenRefs {
             let hi = (s.hi as usize).min(self.entries.len());
             for r in &self.entries[lo..hi] {
                 if region_entry_needs_account(s.part, r) {
+                    return None;
+                }
+                if s.part == RegionPart::Constraint
+                    && r.entity.is_some_and(|e| {
+                        instantiated_variable(ast, e) || variable_chosen_by_default(ast, e)
+                    })
+                {
                     return None;
                 }
                 if let Some(e) = r.entity
@@ -3937,11 +3986,7 @@ impl WrittenRefs {
             _ => template,
         };
         let names = names.for_key_arguments();
-        let parameter = if matches!(kind, SubstKind::DefaultArg | SubstKind::NttpType) {
-            DeclId::try_new(extra)
-        } else {
-            None
-        };
+        let parameter = Self::key_parameter(kind, extra);
         if kind == SubstKind::Deduction {
             names.write_key_function(shown, out);
         } else {
@@ -3966,6 +4011,21 @@ impl WrittenRefs {
             }
             let _ = write!(out, "/e{}", d.explicit_count);
         }
+    }
+
+    /// The template parameter that a key of `kind` with `extra` is about.
+    fn key_parameter(kind: SubstKind, extra: u32) -> Option<DeclId> {
+        matches!(kind, SubstKind::DefaultArg | SubstKind::NttpType)
+            .then(|| DeclId::try_new(extra))
+            .flatten()
+    }
+
+    /// The declaration of its template that the text of key `id` names by
+    /// position ([`Self::write_key_identity`]): a definition, when there is
+    /// one.
+    pub fn subst_key_origin(&self, ast: &crate::Ast, sm: &SourceManager, id: SubstKeyId) -> DeclId {
+        let k = self.subst_key(id);
+        dump_names(ast, sm).key_decl_origin(k.template, Self::key_parameter(k.kind, k.extra))
     }
 
     /// Whether the header of a key with this identity has a part known to
@@ -4101,6 +4161,22 @@ impl WrittenRefs {
         l
     }
 
+    /// The lines that say where the counted misses of a key stand.
+    fn dump_miss_lines(
+        &self,
+        ast: &crate::Ast,
+        sm: &SourceManager,
+        id: SubstKeyId,
+        key: &str,
+        pos: &dyn Fn(Loc) -> String,
+        out: &mut String,
+    ) {
+        for m in self.subst_miss_places(ast, sm, id) {
+            let (at, word) = (pos(m.at), m.reason.spelling());
+            let _ = writeln!(out, "keys  {key} miss-at={at} reason={word}");
+        }
+    }
+
     /// What the account of `id` holds beside the entries and delegations it
     /// names: misses, a divergence, left-out text and a bare missing place.
     fn charges_without_entry(&self, id: SubstKeyId) -> usize {
@@ -4207,6 +4283,7 @@ impl WrittenRefs {
                     let misses = self.subst_misses(id);
                     if misses != 0 {
                         let _ = writeln!(body, "keys  {key} unaccounted-misses={misses}");
+                        self.dump_miss_lines(ast, sm, id, &key, pos, &mut body);
                     }
                     let place = self.subst_place_charged(id);
                     if place {

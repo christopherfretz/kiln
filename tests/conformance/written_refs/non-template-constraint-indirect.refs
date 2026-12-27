@@ -52,18 +52,21 @@ keys  key=sat:Begins@non-template-constraint-indirect.h:28:27<Conjoined<N::X>> d
 keys  key=sat:Begins@non-template-constraint-indirect.h:28:27<Conjoined<N::X>> place=written:concept@non-template-constraint-indirect.h:37:16
 keys  key=sat:Begins@non-template-constraint-indirect.h:28:27<Conjoined<N::X>> root[0]=requires (Conjoined<N::X> a) { }
 keys  key=sat:Begins@non-template-constraint-indirect.h:28:27<Conjoined<N::X>> unaccounted-misses=1
+keys  key=sat:Begins@non-template-constraint-indirect.h:28:27<Conjoined<N::X>> miss-at=non-template-constraint-indirect.h:28:27 reason=miss-in-key
 keys  key=sat:Begins@non-template-constraint-indirect.h:28:27<Member<N::X>> rows=1 unaccounted=1 unsatisfied cert=0
 keys  key=sat:Begins@non-template-constraint-indirect.h:28:27<Member<N::X>> skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=sat:Begins@non-template-constraint-indirect.h:28:27<Member<N::X>> delegation=sat:Member<N::X>::begin@non-template-constraint-indirect.h:9:7<N::X>
 keys  key=sat:Begins@non-template-constraint-indirect.h:28:27<Member<N::X>> place=written:concept@non-template-constraint-indirect.h:36:16
 keys  key=sat:Begins@non-template-constraint-indirect.h:28:27<Member<N::X>> root[0]=requires (Member<N::X> a) { }
 keys  key=sat:Begins@non-template-constraint-indirect.h:28:27<Member<N::X>> unaccounted-misses=1
+keys  key=sat:Begins@non-template-constraint-indirect.h:28:27<Member<N::X>> miss-at=non-template-constraint-indirect.h:28:27 reason=miss-in-key
 keys  key=sat:Checks@non-template-constraint-indirect.h:29:27<Static<N::X>> rows=1 unaccounted=1 unsatisfied cert=0
 keys  key=sat:Checks@non-template-constraint-indirect.h:29:27<Static<N::X>> skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=sat:Checks@non-template-constraint-indirect.h:29:27<Static<N::X>> delegation=sat:Static<N::X>::check@non-template-constraint-indirect.h:13:14<N::X>
 keys  key=sat:Checks@non-template-constraint-indirect.h:29:27<Static<N::X>> place=written:concept@non-template-constraint-indirect.h:36:41
 keys  key=sat:Checks@non-template-constraint-indirect.h:29:27<Static<N::X>> root[0]=requires { }
 keys  key=sat:Checks@non-template-constraint-indirect.h:29:27<Static<N::X>> unaccounted-misses=1
+keys  key=sat:Checks@non-template-constraint-indirect.h:29:27<Static<N::X>> miss-at=non-template-constraint-indirect.h:29:27 reason=miss-in-key
 keys  key=sat:Conjoined<N::X>::begin@non-template-constraint-indirect.h:17:7<N::X> rows=1 unaccounted=2 unsatisfied cert=0
 keys  key=sat:Conjoined<N::X>::begin@non-template-constraint-indirect.h:17:7<N::X> skipped=1 unrecorded=0 text-only=0 through=0
 keys  key=sat:Conjoined<N::X>::begin@non-template-constraint-indirect.h:17:7<N::X> skipped-reason=unknown:1
@@ -75,6 +78,7 @@ keys  key=sat:Conjoined<N::X>::begin@non-template-constraint-indirect.h:17:7<N::
 keys  key=sat:Conjoined<N::X>::begin@non-template-constraint-indirect.h:17:7<N::X> root[1]=ok
 keys  key=sat:Conjoined<N::X>::begin@non-template-constraint-indirect.h:17:7<N::X> unaccounted-silent=non-template-constraint-indirect.h:17:43 expr 'ok'
 keys  key=sat:Conjoined<N::X>::begin@non-template-constraint-indirect.h:17:7<N::X> unaccounted-misses=1
+keys  key=sat:Conjoined<N::X>::begin@non-template-constraint-indirect.h:17:7<N::X> miss-at=non-template-constraint-indirect.h:17:7 reason=miss-in-key
 keys  key=sat:HasBar@non-template-constraint-indirect.h:5:27<N::X> rows=1 unaccounted=0 unsatisfied cert=1
 keys  key=sat:HasBar@non-template-constraint-indirect.h:5:27<N::X> place=unplaced reason=unswept:spec-replay
 keys  key=sat:HasBar@non-template-constraint-indirect.h:5:27<N::X> root[0]=requires (N::X t) { }
@@ -87,6 +91,7 @@ keys  key=sat:Member<N::X>::begin@non-template-constraint-indirect.h:9:7<N::X> p
 keys  key=sat:Member<N::X>::begin@non-template-constraint-indirect.h:9:7<N::X> root[0]=ok
 keys  key=sat:Member<N::X>::begin@non-template-constraint-indirect.h:9:7<N::X> unaccounted-silent=non-template-constraint-indirect.h:9:31 expr 'ok'
 keys  key=sat:Member<N::X>::begin@non-template-constraint-indirect.h:9:7<N::X> unaccounted-misses=1
+keys  key=sat:Member<N::X>::begin@non-template-constraint-indirect.h:9:7<N::X> miss-at=non-template-constraint-indirect.h:9:7 reason=miss-in-key
 keys  key=sat:Static<N::X>::check@non-template-constraint-indirect.h:13:14<N::X> rows=0 unaccounted=2 unsatisfied cert=0
 keys  key=sat:Static<N::X>::check@non-template-constraint-indirect.h:13:14<N::X> skipped=1 unrecorded=0 text-only=0 through=0
 keys  key=sat:Static<N::X>::check@non-template-constraint-indirect.h:13:14<N::X> skipped-reason=unknown:1
@@ -96,12 +101,14 @@ keys  key=sat:Static<N::X>::check@non-template-constraint-indirect.h:13:14<N::X>
 keys  key=sat:Static<N::X>::check@non-template-constraint-indirect.h:13:14<N::X> root[0]=ok
 keys  key=sat:Static<N::X>::check@non-template-constraint-indirect.h:13:14<N::X> unaccounted-silent=non-template-constraint-indirect.h:13:32 expr 'ok'
 keys  key=sat:Static<N::X>::check@non-template-constraint-indirect.h:13:14<N::X> unaccounted-misses=1
+keys  key=sat:Static<N::X>::check@non-template-constraint-indirect.h:13:14<N::X> miss-at=non-template-constraint-indirect.h:13:14 reason=miss-in-key
 keys  key=sat:TemplateBegins@non-template-constraint-indirect.h:30:27<Templated<N::X>> rows=1 unaccounted=1 unsatisfied cert=0
 keys  key=sat:TemplateBegins@non-template-constraint-indirect.h:30:27<Templated<N::X>> skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=sat:TemplateBegins@non-template-constraint-indirect.h:30:27<Templated<N::X>> delegation=sat:Templated<N::X>::begin@non-template-constraint-indirect.h:21:25<int>
 keys  key=sat:TemplateBegins@non-template-constraint-indirect.h:30:27<Templated<N::X>> place=written:concept@non-template-constraint-indirect.h:37:44
 keys  key=sat:TemplateBegins@non-template-constraint-indirect.h:30:27<Templated<N::X>> root[0]=requires (Templated<N::X> a) { }
 keys  key=sat:TemplateBegins@non-template-constraint-indirect.h:30:27<Templated<N::X>> unaccounted-misses=1
+keys  key=sat:TemplateBegins@non-template-constraint-indirect.h:30:27<Templated<N::X>> miss-at=non-template-constraint-indirect.h:30:27 reason=miss-in-key
 keys  key=sat:Templated<N::X>::begin@non-template-constraint-indirect.h:21:25<int> rows=0 unaccounted=2 unsatisfied cert=0
 keys  key=sat:Templated<N::X>::begin@non-template-constraint-indirect.h:21:25<int> skipped=1 unrecorded=0 text-only=0 through=0
 keys  key=sat:Templated<N::X>::begin@non-template-constraint-indirect.h:21:25<int> skipped-reason=unknown:1
@@ -112,3 +119,4 @@ keys  key=sat:Templated<N::X>::begin@non-template-constraint-indirect.h:21:25<in
 keys  key=sat:Templated<N::X>::begin@non-template-constraint-indirect.h:21:25<int> root[0]=ok
 keys  key=sat:Templated<N::X>::begin@non-template-constraint-indirect.h:21:25<int> unaccounted-silent=non-template-constraint-indirect.h:21:49 expr 'ok'
 keys  key=sat:Templated<N::X>::begin@non-template-constraint-indirect.h:21:25<int> unaccounted-misses=1
+keys  key=sat:Templated<N::X>::begin@non-template-constraint-indirect.h:21:25<int> miss-at=non-template-constraint-indirect.h:21:25 reason=miss-in-key

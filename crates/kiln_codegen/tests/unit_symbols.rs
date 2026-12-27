@@ -31,6 +31,8 @@ use kiln_parse::{ConstexprLimits, ParseOptions, ParsedTu, parse_tu};
 use kiln_source::SourceManager;
 use kiln_source::symbol::Interner;
 
+mod unit_symbols_gnu;
+
 /// A program and what the accessor may leave out for it.
 struct Case {
     name: &'static str,
@@ -41,6 +43,43 @@ struct Case {
     clang: &'static [&'static str],
     /// The same for g++.
     gnu: &'static [&'static str],
+}
+
+/// A program that names members of dependent types in the expressions of its
+/// signatures, after what every such program declares: `n::m` is left open.
+macro_rules! scoped {
+    ($src:literal) => {
+        concat!(
+            "
+namespace std {
+template <class T> struct is_integral { static constexpr bool value = true; };
+template <class T, class U> struct is_same { static constexpr bool value = true; };
+template <bool B, class T = void> struct enable_if {}; template <class T> struct enable_if<true, T> { using type = T; };
+template <bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
+}
+template <class T> struct Global { static constexpr bool value = true; using type = T; };
+template <int N> struct Int {};
+namespace other { template <class T> struct Trait { static constexpr bool value = true; }; }
+namespace n {
+struct H { unsigned long v; };
+template <class T> struct Outer { static constexpr bool value = true; using type = Global<T>; };
+template <class T, class U = void> struct Default { static constexpr bool value = true; };
+template <class T, class U = Outer<T>> struct Chain { static constexpr bool value = true; };
+inline namespace v1 { template <class T> struct Inline { static constexpr bool value = true; }; }
+template <class T> using Same = Outer<T>;
+template <class T> using Member = typename Outer<T>::type;
+namespace m {
+template <class T> struct Trait {
+  static constexpr bool value = true; static constexpr int n = 3; using type = T;
+  struct Nest { static constexpr bool value = true; using type = T; };
+  template <class U> struct In { static constexpr bool value = true; using type = U; };
+  static constexpr bool f(int = 0) { return true; }
+  template <class U> static constexpr bool g() { return true; }
+};
+",
+            $src
+        )
+    };
 }
 
 const CASES: &[Case] = &[
@@ -140,10 +179,6 @@ int use(int n) { K k(n); return hx::digit(n)+f1(n)+f2(n)+f3(n)+two(n)+branch(n)+
             "_ZGVZ6branchiE1x",
             "_ZZ6branchiE1x_0",
             "_ZGVZ6branchiE1x_0",
-            "_ZZN1KC4EiE1x",
-            "_ZGVZN1KC4EiE1x",
-            "_ZZN1KD4EvE1y",
-            "_ZGVZN1KD4EvE1y",
         ],
     },
     Case {
@@ -225,18 +260,575 @@ int use() { M m; return generic() + outer() + late(1) + in(2) + m.v + gen(3); }
         ],
         gnu: &[
             "_Z5applyIZ3genIiEiT_EUliE_EiS1_",
-            "_Z5applyIZ5outervEUliE0_EiT_",
             "_ZGVZZ2iniENKUliE_clEiE1x",
-            "_ZNK1M1vMUliE_clEi",
             "_ZZ2iniENKUliE_clEi",
             "_ZZ3genIiEiT_ENKUliE_clEi",
-            "_ZZ7genericvENKUlT_E_clIiEEDaS_",
-            "_ZZ7genericvENKUliE_clEi",
-            "_ZZ4lateiENKUliE0_clEi",
-            "_ZZ4lateiENKUliE_clEi",
-            "_ZZ5outervENKUliE0_clEi",
-            "_ZZ5outervENKUliE_clEi",
             "_ZZZ2iniENKUliE_clEiE1x",
+        ],
+    },
+    Case {
+        name: "scoped names in expressions",
+        src: scoped!(
+            "
+template <class T> std::enable_if_t<Trait<T>::value, H> ret_same(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Outer<T>::value, H> ret_enclosing(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<other::Trait<T>::value, H> ret_unrelated(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Global<T>::value, H> ret_global(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<std::is_integral<T>::value, H> ret_std(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Inline<T>::value, H> ret_inline(T*, T*) { return {1}; }
+template <class T> typename std::enable_if<Trait<T>::value, H>::type ret_member(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<n::m::Trait<T>::value, H> ret_qualified(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<::n::m::Trait<T>::value, H> ret_from_global(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Trait<T>::value> ret_void(T*, T*) {  }
+template <class T> std::enable_if_t<Default<T>::value, H> ret_default(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Chain<T>::value, H> ret_chain(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Default<T, H>::value, H> ret_two_args(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Trait<const T&>::value, const H*> ret_const(T*, T*) { return 0; }
+template <class T> std::enable_if_t<Trait<typename Trait<T>::type>::value, H> ret_argument(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Outer<T>::type::value, H> ret_member_type(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Same<T>::value, H> ret_alias(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Member<T>::value, H> ret_member_alias(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<T::value, typename T::type*> ret_parameter(T*, T*) { return 0; }
+template <class T> std::enable_if_t<T::type::value, H> ret_parameter_type(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Trait<T>::template In<T>::value, H> nest_template(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Trait<T>::Nest::value, H> nest_class(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Trait<T>::Nest::value && Trait<T>::Nest::value, H> nest_twice(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Trait<T>::template In<T>::value, typename Trait<T>::template In<T>*> nest_type(T*, T*) { return 0; }
+template <class T> std::enable_if_t<Trait<T>::template In<T>::value, typename Trait<T>::template In<T>::type> nest_type_type(T*, T*) { return 0; }
+template <class T> std::enable_if_t<!Trait<T>::value == false, H> op_not(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<!(Trait<T>::value && !Outer<T>::value) || 1 + Trait<T>::n == 4, H> op_mixed(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Trait<T>::f(), H> op_call(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Trait<T>::value && Trait<T>::value, H> op_same(T*, T*) { return {1}; }
+template <class T, class U> std::enable_if_t<std::is_same<T, U>::value && Outer<T>::value, Outer<T>*> two(T*, U*, Outer<U>*) { return 0; }
+template <class T> H par_same(T*, typename std::enable_if<Trait<T>::value, int*>::type) { return {1}; }
+template <class T> H par_enclosing(T*, std::enable_if_t<Outer<T>::value, int*>) { return {1}; }
+template <class T> H par_std(T*, std::enable_if_t<std::is_integral<T>::value, int*>) { return {1}; }
+template <class T> H par_two(std::enable_if_t<Trait<T>::value, T*>, std::enable_if_t<Trait<T>::value, int*>, std::enable_if_t<Outer<T>::value, int*>, T) { return {1}; }
+template <class T> H arg_same(T*, Int<Trait<T>::n>*) { return {1}; }
+template <class T> H arg_sum(T*, Int<Trait<T>::n + 1>*, Int<Trait<T>::n>*) { return {1}; }
+template <class T> H arg_nested(T*, std::enable_if<Trait<T>::value, std::enable_if<Outer<T>::value, T>>*) { return {1}; }
+template <class T> auto dec_value(T*, T*) -> decltype(Trait<T>::value) { return true; }
+template <class T> auto dec_call(T*, T*) -> decltype(Trait<T>::f()) { return true; }
+struct S {
+  template <class T> S(T*, std::enable_if_t<Trait<T>::value, int*>) {}
+  template <class T> std::enable_if_t<Trait<T>::value, S&> operator+=(T*) { return *this; }
+  template <class T> std::enable_if_t<Trait<T>::value, int> get(T*) const { return 1; }
+};
+template <class T> std::enable_if_t<Trait<T>::value, int> local(T*, int k) { static int x = k; return x; }
+} }
+template <class T> std::enable_if_t<Global<T>::value, n::H> from_global(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<n::m::Trait<T>::value, n::H> from_global_in(T*, T*) { return {1}; }
+void use(unsigned long* p, int* q, Global<int>* g, n::Outer<int>* o) {
+  using namespace n; using namespace n::m;
+  ret_same(p, p); ret_enclosing(p, p); ret_unrelated(p, p); ret_global(p, p); ret_std(p, p);
+  ret_inline(p, p); ret_member(p, p); ret_qualified(p, p); ret_from_global(p, p);
+  ret_void(p, p); ret_default(p, p); ret_chain(p, p); ret_two_args(p, p); ret_const(p, p);
+  ret_argument(p, p); ret_member_type(p, p); ret_alias(p, p); ret_member_alias(p, p); nest_template(p, p);
+  nest_class(p, p); nest_twice(p, p); nest_type(p, p); nest_type_type(p, p); op_not(p, p);
+  op_mixed(p, p); op_call(p, p); op_same(p, p); dec_value(p, p); dec_call(p, p);
+  from_global(p, p); from_global_in(p, p);
+  ret_parameter(g, g); ret_parameter_type(o, o); two(p, q, (Outer<int>*)0); par_same(p, q); par_enclosing(p, q); par_std(p, q);
+  par_two<unsigned long>(p, q, q, 1); arg_same(p, (Int<3>*)0); arg_sum(p, (Int<4>*)0, (Int<3>*)0);
+  arg_nested(p, (std::enable_if<true, std::enable_if<true, unsigned long>>*)0); S s(p, q); s += p; s.get(p); local(p, 1);
+}
+"
+        ),
+        idle: &[
+            "_ZN1n1m1SC1ImEEPT_NSt9enable_ifIXsr5TraitIS3_EE5valueEPiE4typeE",
+            "_ZN1n1m5TraitIRKmE1fEi",
+            "_ZN1n1m5TraitIRKmE1nE",
+            "_ZN1n1m5TraitIRKmE5valueE",
+            "_ZN1n1m5TraitImE1fEi",
+            "_ZN1n1m5TraitImE1nE",
+            "_ZN1n1m5TraitImE2InImE5valueE",
+            "_ZN1n1m5TraitImE4Nest5valueE",
+            "_ZN1n1m5TraitImE5valueE",
+            "_ZN1n2v16InlineImE5valueE",
+            "_ZN1n5ChainImNS_5OuterImEEE5valueE",
+            "_ZN1n5OuterIiE5valueE",
+            "_ZN1n5OuterImE5valueE",
+            "_ZN1n7DefaultImNS_1HEE5valueE",
+            "_ZN1n7DefaultImvE5valueE",
+            "_ZN5other5TraitImE5valueE",
+            "_ZN6GlobalIiE5valueE",
+            "_ZN6GlobalImE5valueE",
+            "_ZNSt11is_integralImE5valueE",
+            "_ZNSt7is_sameImiE5valueE",
+        ],
+        clang: &[],
+        gnu: &[],
+    },
+    Case {
+        name: "scoped names beside literals, aliases and member templates",
+        src: scoped!(
+            "
+} }
+namespace n {
+template <class T> concept Any = true;
+template <Any T> struct Con { static constexpr bool value = true; };
+template <class T> struct __attribute__((abi_tag(\"x\"))) Tag { static constexpr bool value = true; };
+template <class T> struct Two { template <class U, class V> struct In { static constexpr bool value = true; }; template <class... U> struct Pk { static constexpr bool value = true; }; using type = Two; static constexpr int one() { return 1; } static constexpr bool value = true; };
+template <class T> using Ptr = Outer<T*>; template <class T> using Con2 = const Outer<T>;
+template <class T, class U = T> using Def2 = Default<T, U>;
+extern \"C++\" { template <class T> struct Ext { static constexpr bool value = true; }; }
+enum E { e0 };
+namespace m {
+template <class T> std::enable_if_t<true && Trait<T>::value, H> lit_and(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<1 && Trait<T>::value, H> lit_one(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<1 == 1 && Trait<T>::value, H> lit_only_l(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<!0 && Trait<T>::value, H> lit_not(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<!false && Trait<T>::value, H> lit_not_t(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<1 + 2 == Trait<T>::n, H> lit_sum(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<(1) == 1 || Trait<T>::value, H> lit_paren(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Trait<T>::value == true, H> lit_bool_eq(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Trait<T>::value == 1, H> lit_int_eq(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Trait<T>::n + 2147483644 == 2147483647, H> lit_big(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Trait<T>::n == 0x3, H> lit_hex(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Con<T>::value, H> con(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Tag<T>::value, H> tag(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Two<T>::template In<T, T*>::value, H> two_args(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Two<T>::template Pk<T, T>::value, H> mem_pack(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Two<T>::template Pk<>::value, H> mem_pack0(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Ptr<T>::value, H> ptr_alias(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Con2<T>::value, H> const_alias(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Def2<T>::value, H> def_alias(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Ext<T>::value, H> ext(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Default<T, E>::value, E> enum_arg(T*, T*) { return e0; }
+template <class T> std::enable_if_t<Trait<T>::value, struct Trait<T>*> struct_kw(T*, T*) { return 0; }
+template <class T> std::enable_if_t<Trait<decltype(Trait<T>::f())>::value, H> dcl_scope(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Trait<T>::value, decltype(Trait<T>::f())> dcl_arg(T*, T*) { return true; }
+template <class T> std::enable_if_t<Trait<T>::value, decltype(Trait<T>::value)> dcl_arg_v(T*, T*) { return true; }
+template <class T> std::enable_if_t<Trait<const T>::value && Trait<volatile T>::value && Trait<T>::value, const T*> const_type(T*, T*) { return 0; }
+template <class T> std::enable_if_t<Trait<T**>::value && Trait<T*>::value, T**> ptrs(T*, T*) { return 0; }
+template <class T> std::enable_if_t<Two<T>::type::type::value, H> self_type(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Trait<T>::f() && Trait<T>::f(), H> call_twice(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<!!Trait<T>::f(), H> call_not(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Two<T>::one() + 1 == 2, H> one(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Trait<T&&>::value, T&&> rref(T*, T*) { return static_cast<T&&>(*new T); }
+template <class T> std::enable_if_t<Trait<std::enable_if_t<Trait<T>::value, T>>::value, H> nested_en(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<std::enable_if_t<Trait<T>::value, Trait<T>>::value, H> nested_en2(T*, T*) { return {1}; }
+template <class T> typename std::enable_if<std::is_integral<T>::value && std::is_same<T, T>::value, std::is_integral<T>>::type* member_std(T*, T*) { return 0; }
+template <class T> Trait<T>* spec_first(T*, T*) { return 0; }
+template <class T> H par_order(Trait<T>*, std::enable_if_t<Trait<T>::value, T*>) { return {1}; }
+template <class T> H par_member(typename Trait<T>::type*, std::enable_if_t<Trait<T>::value, T*>, T) { return {1}; }
+} }
+void use(unsigned long* p) { using namespace n; using namespace n::m;
+  lit_and(p, p); lit_one(p, p); lit_only_l(p, p); lit_not(p, p); lit_not_t(p, p); lit_sum(p, p);
+  lit_paren(p, p); lit_bool_eq(p, p); lit_int_eq(p, p); lit_big(p, p); lit_hex(p, p); con(p, p);
+  tag(p, p); two_args(p, p); mem_pack(p, p); mem_pack0(p, p); ptr_alias(p, p);
+  const_alias(p, p); def_alias(p, p); ext(p, p); enum_arg(p, p); struct_kw(p, p);
+  dcl_scope(p, p); dcl_arg(p, p); dcl_arg_v(p, p); const_type(p, p); ptrs(p, p);
+  self_type(p, p); call_twice(p, p); call_not(p, p); one(p, p); rref(p, p); nested_en(p, p);
+  nested_en2(p, p); member_std(p, p); spec_first(p, p); par_order<unsigned long>(0, p);
+  par_member<unsigned long>(p, p, 1);
+}
+"
+        ),
+        idle: &[
+            "_ZN1n1m5TraitIKmE1fEi",
+            "_ZN1n1m5TraitIKmE1nE",
+            "_ZN1n1m5TraitIKmE5valueE",
+            "_ZN1n1m5TraitIOmE1fEi",
+            "_ZN1n1m5TraitIOmE1nE",
+            "_ZN1n1m5TraitIOmE5valueE",
+            "_ZN1n1m5TraitIPPmE1fEi",
+            "_ZN1n1m5TraitIPPmE1nE",
+            "_ZN1n1m5TraitIPPmE5valueE",
+            "_ZN1n1m5TraitIPmE1fEi",
+            "_ZN1n1m5TraitIPmE1nE",
+            "_ZN1n1m5TraitIPmE5valueE",
+            "_ZN1n1m5TraitIVmE1fEi",
+            "_ZN1n1m5TraitIVmE1nE",
+            "_ZN1n1m5TraitIVmE5valueE",
+            "_ZN1n1m5TraitIbE1fEi",
+            "_ZN1n1m5TraitIbE1nE",
+            "_ZN1n1m5TraitIbE5valueE",
+            "_ZN1n1m5TraitImE1fEi",
+            "_ZN1n1m5TraitImE1nE",
+            "_ZN1n1m5TraitImE5valueE",
+            "_ZN1n3ConImE5valueE",
+            "_ZN1n3ExtImE5valueE",
+            "_ZN1n3TagB1xImE5valueE",
+            "_ZN1n3TwoImE2InImPmE5valueE",
+            "_ZN1n3TwoImE2PkIJEE5valueE",
+            "_ZN1n3TwoImE2PkIJmmEE5valueE",
+            "_ZN1n3TwoImE3oneEv",
+            "_ZN1n3TwoImE5valueE",
+            "_ZN1n5OuterIPmE5valueE",
+            "_ZN1n5OuterImE5valueE",
+            "_ZN1n7DefaultImNS_1EEE5valueE",
+            "_ZN1n7DefaultImmE5valueE",
+            "_ZNSt11is_integralImE5valueE",
+            "_ZNSt7is_sameImmE5valueE",
+        ],
+        clang: &[],
+        gnu: &[
+            "_ZN1n1m10spec_firstImEEPNS0_5TraitIT_EEPS3_S6_",
+            "_ZN1n1m3tagImEENSt9enable_ifIXsrNS_3TagB1xIT_EE5valueENS_1HEE4typeEPS4_S9_",
+            "_ZN1n1m7lit_notImEENSt9enable_ifIXaantLi0EsrNS0_5TraitIT_EE5valueENS_1HEE4typeEPS4_S9_",
+            "_ZN1n1m9ptr_aliasImEENSt9enable_ifIXsrNS_5OuterIPT_EE5valueENS_1HEE4typeES5_S5_",
+        ],
+    },
+    Case {
+        name: "scoped names beside dependent parameter types and std abbreviations",
+        src: scoped!(
+            "
+} }
+namespace std {
+template <class C> struct char_traits {};
+template <class T> struct allocator { static constexpr bool value = true; using type = T; static constexpr bool f() { return true; } template <class U> struct In { static constexpr bool value = true; }; };
+template <class C, class T = char_traits<C>, class A = allocator<C>> struct basic_string { static constexpr bool value = true; using type = C; };
+template <class C, class T = char_traits<C>> struct basic_istream { static constexpr bool value = true; };
+template <class C, class T = char_traits<C>> struct basic_ostream { static constexpr bool value = true; };
+template <class C, class T = char_traits<C>> struct basic_iostream { static constexpr bool value = true; };
+}
+namespace n {
+template <class T, T V> struct Val { static constexpr bool value = true; };
+template <class T, class U, U V> struct Val2 { static constexpr bool value = true; };
+template <class T, int V> struct IntVal { static constexpr bool value = true; };
+template <class T, auto V> struct AutoVal { static constexpr bool value = true; };
+template <class T, int V> using ValInt = IntVal<T, V>;
+namespace m {
+template <class T> std::enable_if_t<Val2<T, int, 3>::value, H> lit_known(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Val2<T, bool, true>::value, H> lit_known_bool(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Val2<T, int, (3)>::value, H> lit_known_paren(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<IntVal<T, 3>::value && AutoVal<T, 3>::value, H> lit_nondep(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<IntVal<T, 1 + 2>::value, H> lit_nondep_sum(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Val<T, 1 + 2>::value, H> dep_sum(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Val<T, !false>::value, H> dep_not(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Val<T, Trait<T>::n>::value && Val<int, Trait<T>::n>::value, H> dep_scoped(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Val<T, 1 + Trait<T>::n>::value, H> dep_scoped_sum(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<ValInt<T, 3>::value, H> lit_alias(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<std::allocator<T*>::value, typename std::allocator<T*>::type> al_pointer(T*, T*) { return 0; }
+template <class T> std::enable_if_t<std::allocator<const T>::value, H> al_const(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Trait<std::allocator<T>>::value, std::allocator<T>*> al_argument(T*, T*) { return 0; }
+template <class T> std::enable_if_t<std::basic_string<T>::value, H> str_all(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Trait<T>::value, typename std::basic_string<T>::type> str_type(T*, T*) { return 0; }
+template <class T> std::enable_if_t<Default<T, std::basic_string<char>>::value, std::basic_string<char>*> str_char(T*, T*) { return 0; }
+template <class T> std::enable_if_t<Default<T, const std::basic_string<char>>::value, H> str_const(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<std::basic_istream<T>::value && std::basic_ostream<T>::value && std::basic_iostream<T>::value, H> streams(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Default<T, std::basic_istream<char>>::value && Default<T, std::basic_ostream<char>>::value && Default<T, std::basic_iostream<char>>::value, H> streams_char(T*, T*) { return {1}; }
+template <class T> H par_known(T*, Val2<T, int, 3>*, Val2<T, int, 3>*, std::enable_if_t<Trait<T>::value, int*>) { return {1}; }
+template <class T, class U> std::enable_if_t<std::allocator<U>::value, H> al_second(T*, U*) { return {1}; }
+} }
+void use(unsigned long* p, int* q) {
+  using namespace n; using namespace n::m;
+  lit_known(p, p); lit_known_bool(p, p); lit_known_paren(p, p); lit_nondep(p, p);
+  lit_nondep_sum(p, p); dep_sum(p, p); dep_not(p, p); dep_scoped(p, p); dep_scoped_sum(p, p);
+  lit_alias(p, p); al_pointer(p, p); al_const(p, p); al_argument(p, p); str_all(p, p);
+  str_type(p, p); str_char(p, p); str_const(p, p); streams(p, p); streams_char(p, p);
+  par_known(p, (Val2<unsigned long, int, 3>*)0, (Val2<unsigned long, int, 3>*)0, q); al_second(p, q);
+}
+"
+        ),
+        idle: &[
+            "_ZN1n1m5TraitISaImEE1fEi",
+            "_ZN1n1m5TraitISaImEE1nE",
+            "_ZN1n1m5TraitISaImEE5valueE",
+            "_ZN1n1m5TraitImE1fEi",
+            "_ZN1n1m5TraitImE1nE",
+            "_ZN1n1m5TraitImE5valueE",
+            "_ZN1n3ValIiLi3EE5valueE",
+            "_ZN1n3ValImLm1EE5valueE",
+            "_ZN1n3ValImLm3EE5valueE",
+            "_ZN1n3ValImLm4EE5valueE",
+            "_ZN1n4Val2ImbLb1EE5valueE",
+            "_ZN1n4Val2ImiLi3EE5valueE",
+            "_ZN1n6IntValImLi3EE5valueE",
+            "_ZN1n7AutoValImLi3EE5valueE",
+            "_ZN1n7DefaultImKSsE5valueE",
+            "_ZN1n7DefaultImSdE5valueE",
+            "_ZN1n7DefaultImSiE5valueE",
+            "_ZN1n7DefaultImSoE5valueE",
+            "_ZN1n7DefaultImSsE5valueE",
+            "_ZNSaIKmE1fEv",
+            "_ZNSaIKmE5valueE",
+            "_ZNSaIPmE1fEv",
+            "_ZNSaIPmE5valueE",
+            "_ZNSaIiE1fEv",
+            "_ZNSaIiE5valueE",
+            "_ZNSbImSt11char_traitsImESaImEE5valueE",
+            "_ZNSt13basic_istreamImSt11char_traitsImEE5valueE",
+            "_ZNSt13basic_ostreamImSt11char_traitsImEE5valueE",
+            "_ZNSt14basic_iostreamImSt11char_traitsImEE5valueE",
+        ],
+        clang: &[],
+        gnu: &[],
+    },
+    Case {
+        name: "scoped names that keep a reason",
+        src: scoped!(
+            "
+} }
+namespace n {
+template <class... T> struct Pack { static constexpr bool value = true; };
+template <class T, bool B = true> struct Flag { static constexpr bool value = true; };
+template <class T, class U> using Unused = typename Outer<T>::type;
+template <bool B, class T, class U> using Third = typename std::enable_if<B, T>::type;
+struct Class { template <class T> struct In { static constexpr bool value = true; }; };
+}
+namespace std {
+template <class C> struct char_traits {};
+template <class T> struct allocator { static constexpr bool value = true; using type = T; static constexpr bool f() { return true; } template <class U> struct In { static constexpr bool value = true; }; };
+template <class C, class T = char_traits<C>, class A = allocator<C>> struct basic_string { static constexpr bool value = true; using type = C; };
+template <class C, class T = char_traits<C>> struct basic_istream { static constexpr bool value = true; };
+template <class C, class T = char_traits<C>> struct basic_ostream { static constexpr bool value = true; };
+template <class C, class T = char_traits<C>> struct basic_iostream { static constexpr bool value = true; };
+}
+namespace n {
+template <class T, T V> struct Val { static constexpr bool value = true; };
+template <class T, class U, U V> struct Val2 { static constexpr bool value = true; };
+template <class T, int V> struct IntVal { static constexpr bool value = true; };
+template <class T, auto V> struct AutoVal { static constexpr bool value = true; };
+template <class T, typename Outer<T>::type::type V> struct MemVal { static constexpr bool value = true; };
+template <class T, class U = Val<T, 3>> struct DefVal { static constexpr bool value = true; };
+template <class T, T V> using DepAlias = IntVal<T, V>; template <class T, bool V> using BoolAlias = Val<T, V>;
+template <class T> using Alloc = std::allocator<T>;
+template <class T, class U = typename std::allocator<T>::type> struct DefAlloc { static constexpr bool value = true; };
+struct Ops { struct Nest {}; static constexpr bool value = true; int operator()(); int operator[](int); operator int(); int operator+(); };
+template <class T> struct AllocIn { template <class U> static std::enable_if_t<std::allocator<U>::value, H> al_in(U*) { return {1}; } };
+struct Calls : Ops {
+  template <class T> auto op_call_operator(T*) -> decltype(T::operator()()) { return 0; }
+  template <class T> auto op_index(T*) -> decltype(T::operator[](1)) { return 0; }
+  template <class T> auto op_convert(T*) -> decltype(T::operator int()) { return 0; }
+  template <class T> auto op_plus(T*) -> decltype(T::operator+()) { return 0; }
+};
+namespace m {
+template <class T> std::enable_if_t<Pack<T, T>::value, H> pack(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Flag<T>::value, H> default_value(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Unused<T, H>::value, H> unused_alias(T*, T*) { return {1}; }
+template <class T> Third<Outer<T>::value, H, T> unused_in_third(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Class::In<T>::value, H> class_member(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Trait<T>::Nest::value, typename Trait<T>::Nest*> nest_and_type(T*, T*) { return 0; }
+template <class T> std::enable_if_t<Trait<T>::f(1), H> call_argument(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Trait<T>::template g<T>(), H> call_template(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<bool(Trait<T>::value), H> cast(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Trait<T>::n - 2 == 1, H> minus(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Trait<T>::n == 3L, H> literal_long(T*, T*) { return {1}; }
+template <class T> typename Trait<T>::type no_scoped_name(T*, T*) { return 1; }
+template <class T> H no_scoped_type(T*, Trait<T>*) { return {1}; }
+template <class T, std::enable_if_t<Trait<T>::value, int> = 0> H parameter(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<sizeof(Trait<T>) == 1, H> size(T*, T*) { return {1}; }
+template <class T> auto dec_paren(T*, T*) -> decltype((Trait<T>::value)) { return Trait<T>::value; }
+template <class T> auto dec_and(T*, T*) -> decltype(Trait<T>::value && true) { return true; }
+template <class T> std::enable_if_t<Val<T, 3>::value, H> lit_dep(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Val<T, (3)>::value, H> lit_dep_paren(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Val<T, true>::value, H> lit_dep_bool(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Trait<Val<T, 3>>::value, H> lit_dep_arg(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Trait<T>::value, Val<T, 3>*> lit_dep_result(T*, T*) { return 0; }
+template <class T> std::enable_if_t<MemVal<T, 1>::value, H> lit_member(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<DefVal<T>::value, H> lit_default(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<DepAlias<T, 3>::value, H> lit_alias_dep(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<BoolAlias<T, 1>::value, H> lit_alias_bool(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Val2<T, long, 3>::value, H> lit_convert(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Val2<T, int, 1 + 2>::value, H> lit_convert_sum(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<std::allocator<T>::value, H> al_value(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<std::allocator<T>::f(), H> al_call(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Trait<T>::value, typename std::allocator<T>::type> al_type(T*, T*) { return 0; }
+template <class T> std::enable_if_t<std::allocator<T>::template In<T>::value, H> al_member(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Alloc<T>::value, H> al_alias(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<DefAlloc<T>::value, H> al_default(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Trait<T>::n == 3, Int<-Trait<T>::n>*> un_minus(T*, T*) { return 0; }
+template <class T> std::enable_if_t<Trait<T>::n == 3, Int<~Trait<T>::n>*> un_tilde(T*, T*) { return 0; }
+template <class T> std::enable_if_t<Trait<T>::n == 3, Int<+Trait<T>::n>*> un_plus(T*, T*) { return 0; }
+template <class T> std::enable_if_t<Trait<T>::value, Default<Int<Trait<T>::n>, Int<(Trait<T>::n)>>*> parens(T*, T*) { return 0; }
+template <class T> std::enable_if_t<Trait<T>::value, struct Trait<T>::Nest*> kw_member(T*, T*) { return 0; }
+template <class T> H al_par(T*, std::enable_if_t<std::allocator<T>::value, int*>) { return {1}; }
+template <class T> auto al_dec(T*, T*) -> decltype(std::allocator<T>::value) { return true; }
+template <class T> std::enable_if_t<T::value, struct T::Nest*> kw_parameter(T*) { return 0; }
+template <class T> H in_function(void (*)(std::enable_if_t<Trait<T>::value, T>), T*) { return {1}; }
+template <class T> H in_array(std::enable_if_t<Trait<T>::value, T> (&)[2], T*) { return {1}; }
+} }
+void use(unsigned long* p) {
+  using namespace n; using namespace n::m;
+  pack(p, p); default_value(p, p); unused_alias(p, p);
+  unused_in_third(p, p); class_member(p, p); nest_and_type(p, p); call_argument(p, p);
+  call_template(p, p); cast(p, p); minus(p, p); literal_long(p, p); parameter(p, p); size(p, p);
+  dec_paren(p, p); dec_and(p, p);
+  no_scoped_name(p, p); no_scoped_type(p, (Trait<unsigned long>*)0);
+  lit_dep(p, p); lit_dep_paren(p, p); lit_dep_bool(p, p); lit_dep_arg(p, p);
+  lit_dep_result(p, p); lit_member(p, p); lit_default(p, p); lit_alias_dep(p, p);
+  lit_alias_bool(p, p); lit_convert(p, p); lit_convert_sum(p, p); al_value(p, p); al_call(p, p);
+  al_type(p, p); al_member(p, p); al_alias(p, p); al_default(p, p); un_minus(p, p);
+  un_tilde(p, p); un_plus(p, p); parens(p, p); kw_member(p, p); al_dec(p, p);
+  al_par(p, (int*)0); AllocIn<int>::al_in(p); Ops o; Calls c; kw_parameter(&o);
+  c.op_call_operator(&o); c.op_index(&o); c.op_convert(&o); c.op_plus(&o);
+  unsigned long a[2]; in_function(0, p); in_array(a, p);
+}
+"
+        ),
+        idle: &[
+            "_ZN1n1m5TraitINS_3ValImLm3EEEE1fEi",
+            "_ZN1n1m5TraitINS_3ValImLm3EEEE1nE",
+            "_ZN1n1m5TraitINS_3ValImLm3EEEE5valueE",
+            "_ZN1n1m5TraitImE1fEi",
+            "_ZN1n1m5TraitImE1gImEEbv",
+            "_ZN1n1m5TraitImE1nE",
+            "_ZN1n1m5TraitImE4Nest5valueE",
+            "_ZN1n3Ops5valueE",
+            "_ZN1n3OpsclEv",
+            "_ZN1n3OpscviEv",
+            "_ZN1n3OpsixEi",
+            "_ZN1n3OpspsEv",
+            "_ZN1n3ValImLm1EE5valueE",
+            "_ZN1n3ValImLm3EE5valueE",
+            "_ZN1n4FlagImLb1EE5valueE",
+            "_ZN1n4PackIJmmEE5valueE",
+            "_ZN1n4Val2ImiLi3EE5valueE",
+            "_ZN1n4Val2ImlLl3EE5valueE",
+            "_ZN1n5Class2InImE5valueE",
+            "_ZN1n5OuterImE5valueE",
+            "_ZN1n6DefValImNS_3ValImLm3EEEE5valueE",
+            "_ZN1n6IntValImLi3EE5valueE",
+            "_ZN1n6MemValImLm1EE5valueE",
+            "_ZN1n8DefAllocImmE5valueE",
+            "_ZN6GlobalImE5valueE",
+            "_ZNSaImE1fEv",
+            "_ZNSaImE2InImE5valueE",
+            "_ZNSaImE5valueE",
+        ],
+        clang: &[],
+        gnu: &[
+            "_ZN1n1m10al_defaultImEENSt9enable_ifIXsrNS_8DefAllocIT_NSa4typeEEE5valueENS_1HEE4typeEPS4_SA_",
+            "_ZN1n1m10lit_memberImEENSt9enable_ifIXsrNS_6MemValIT_XLi1EEEE5valueENS_1HEE4typeEPS4_S9_",
+            "_ZN1n1m11in_functionImEENS_1HEPFvNSt9enable_ifIXsrNS0_5TraitIT_EE5valueES5_E4typeEEPS5_",
+            "_ZN1n1m11lit_convertImEENSt9enable_ifIXsrNS_4Val2IT_lLl3EEE5valueENS_1HEE4typeEPS4_S9_",
+            "_ZN1n1m11lit_defaultImEENSt9enable_ifIXsrNS_6DefValIT_NS_3ValIS4_XLi3EEEEEE5valueENS_1HEE4typeEPS4_SB_",
+            "_ZN1n1m11lit_dep_argImEENSt9enable_ifIXsrNS0_5TraitINS_3ValIT_XLi3EEEEEE5valueENS_1HEE4typeEPS5_SB_",
+            "_ZN1n1m12class_memberImEENSt9enable_ifIXsrNS_5Class2InIT_EE5valueENS_1HEE4typeEPS5_SA_",
+            "_ZN1n1m12kw_parameterINS_3OpsEEENSt9enable_ifIXsrT_5valueEPNS4_4NestEE4typeEPS4_",
+            "_ZN1n1m12lit_dep_boolImEENSt9enable_ifIXsrNS_3ValIT_XLb1EEEE5valueENS_1HEE4typeEPS4_S9_",
+            "_ZN1n1m12literal_longImEENSt9enable_ifIXeqsrNS0_5TraitIT_EE1nLl3EENS_1HEE4typeEPS4_S9_",
+            "_ZN1n1m12unused_aliasImEENSt9enable_ifIXsrNS_5OuterIT_E4typeE5valueENS_1HEE4typeEPS4_SA_",
+            "_ZN1n1m13call_templateImEENSt9enable_ifIXclsrNS0_5TraitIT_EE1gIS4_EEENS_1HEE4typeEPS4_S9_",
+            "_ZN1n1m13lit_alias_depImEENSt9enable_ifIXsrNS_6IntValIT_XLi3EEEE5valueENS_1HEE4typeEPS4_S9_",
+            "_ZN1n1m13lit_dep_parenImEENSt9enable_ifIXsrNS_3ValIT_XLi3EEEE5valueENS_1HEE4typeEPS4_S9_",
+            "_ZN1n1m13nest_and_typeImEENSt9enable_ifIXsrNS0_5TraitIT_E4NestE5valueEPS6_E4typeEPS4_SA_",
+            "_ZN1n1m14lit_alias_boolImEENSt9enable_ifIXsrNS_3ValIT_XLb1EEEE5valueENS_1HEE4typeEPS4_S9_",
+            "_ZN1n1m14lit_dep_resultImEENSt9enable_ifIXsrNS0_5TraitIT_EE5valueEPNS_3ValIS4_XLi3EEEEE4typeEPS4_SB_",
+            "_ZN1n1m14no_scoped_nameImEENS0_5TraitIT_E4typeEPS3_S6_",
+            "_ZN1n1m14no_scoped_typeImEENS_1HEPT_PNS0_5TraitIS3_EE",
+            "_ZN1n1m15lit_convert_sumImEENSt9enable_ifIXsrNS_4Val2IT_iLi3EEE5valueENS_1HEE4typeEPS4_S9_",
+            "_ZN1n1m15unused_in_thirdImEENSt9enable_ifIXsrNS_5OuterIT_EE5valueENS_1HEE4typeEPS4_S9_",
+            "_ZN1n1m4castImEENSt9enable_ifIXcvbsrNS0_5TraitIT_EE5valueENS_1HEE4typeEPS4_S9_",
+            "_ZN1n1m4sizeImEENSt9enable_ifIXeqstNS0_5TraitIT_EELi1EENS_1HEE4typeEPS4_S9_",
+            "_ZN1n1m5minusImEENSt9enable_ifIXeqmisrNS0_5TraitIT_EE1nLi2ELi1EENS_1HEE4typeEPS4_S9_",
+            "_ZN1n1m6al_decImEEDtsrSaIT_E5valueEPS2_S5_",
+            "_ZN1n1m6al_parImEENS_1HEPT_NSt9enable_ifIXsrSaIS3_E5valueEPiE4typeE",
+            "_ZN1n1m6parensImEENSt9enable_ifIXsrNS0_5TraitIT_EE5valueEPNS_7DefaultI3IntIXsrS5_1nEES8_EEE4typeEPS4_SD_",
+            "_ZN1n1m7al_callImEENSt9enable_ifIXclsrSa1fEENS_1HEE4typeEPT_S7_",
+            "_ZN1n1m7al_typeImEENSt9enable_ifIXsrNS0_5TraitIT_EE5valueENSa4typeEE4typeEPS4_S9_",
+            "_ZN1n1m7dec_andImEEDTaasrNS0_5TraitIT_EE5valueLb1EEPS3_S6_",
+            "_ZN1n1m7lit_depImEENSt9enable_ifIXsrNS_3ValIT_XLi3EEEE5valueENS_1HEE4typeEPS4_S9_",
+            "_ZN1n1m7un_plusImEENSt9enable_ifIXeqsrNS0_5TraitIT_EE1nLi3EEP3IntIXpssrS5_1nEEE4typeEPS4_SB_",
+            "_ZN1n1m8al_aliasImEENSt9enable_ifIXsrSa5valueENS_1HEE4typeEPT_S7_",
+            "_ZN1n1m8al_valueImEENSt9enable_ifIXsrSa5valueENS_1HEE4typeEPT_S7_",
+            "_ZN1n1m8in_arrayImEENS_1HERA2_NSt9enable_ifIXsrNS0_5TraitIT_EE5valueES5_E4typeEPS5_",
+            "_ZN1n1m8un_minusImEENSt9enable_ifIXeqsrNS0_5TraitIT_EE1nLi3EEP3IntIXngsrS5_1nEEE4typeEPS4_SB_",
+            "_ZN1n1m8un_tildeImEENSt9enable_ifIXeqsrNS0_5TraitIT_EE1nLi3EEP3IntIXcosrS5_1nEEE4typeEPS4_SB_",
+            "_ZN1n1m9al_memberImEENSt9enable_ifIXsrNSa2InIT_EE5valueENS_1HEE4typeEPS4_S9_",
+            "_ZN1n1m9dec_parenImEEDTsrNS0_5TraitIT_EE5valueEPS3_S6_",
+            "_ZN1n1m9kw_memberImEENSt9enable_ifIXsrNS0_5TraitIT_EE5valueEPNS5_4NestEE4typeEPS4_SA_",
+            "_ZN1n1m9parameterImLi0EEENS_1HEPT_S4_",
+            "_ZN1n5Calls10op_convertINS_3OpsEEEDTclsrT_oncviEEPS3_",
+            "_ZN1n5Calls16op_call_operatorINS_3OpsEEEDTclsrT_onclEEPS3_",
+            "_ZN1n5Calls7op_plusINS_3OpsEEEDTclsrT_onplEEPS3_",
+            "_ZN1n5Calls8op_indexINS_3OpsEEEDTclsrT_onixLi1EEEPS3_",
+            "_ZN1n7AllocInIiE5al_inImEENSt9enable_ifIXsrSa5valueENS_1HEE4typeEPT_",
+        ],
+    },
+    Case {
+        name: "std allocator declared in a linkage specification",
+        src: "
+template <bool B> struct enable_if {}; template <> struct enable_if<true> { using type = int; };
+extern \"C++\" { namespace std { template <class T> struct allocator { static constexpr bool value = true; }; } }
+template <class T> typename enable_if<std::allocator<T>::value>::type around(T) { return 0; }
+void use() { around(1); }
+",
+        idle: &["_ZNSaIiE5valueE"],
+        clang: &[],
+        gnu: &["_Z6aroundIiEN9enable_ifIXsrSa5valueEE4typeET_"],
+    },
+    Case {
+        name: "linkage specification in namespace std",
+        src: "
+template <bool B> struct enable_if {}; template <> struct enable_if<true> { using type = int; };
+namespace std { extern \"C++\" { template <class T> struct allocator { static constexpr bool value = true; }; } }
+template <class T> typename enable_if<std::allocator<T>::value>::type inside(T) { return 0; }
+void use() { inside(1); }
+",
+        idle: &["_ZNSaIiE5valueE"],
+        clang: &[],
+        gnu: &["_Z6insideIiEN9enable_ifIXsrSa5valueEE4typeET_"],
+    },
+    Case {
+        name: "allocators of other namespaces",
+        src: "
+template <bool B> struct enable_if {}; template <> struct enable_if<true> { using type = int; };
+namespace n { template <class T> struct allocator { static constexpr bool value = true; }; }
+namespace n { namespace std { template <class T> struct allocator { static constexpr bool value = true; }; } }
+extern \"C++\" { namespace k { template <class T> struct allocator { static constexpr bool value = true; }; } }
+template <class T> typename enable_if<n::allocator<T>::value>::type not_std(T) { return 0; }
+template <class T> typename enable_if<n::std::allocator<T>::value>::type nested_std(T) { return 0; }
+template <class T> typename enable_if<k::allocator<T>::value>::type linkage(T) { return 0; }
+void use() { not_std(1); nested_std(1); linkage(1); }
+",
+        idle: &[
+            "_ZN1k9allocatorIiE5valueE",
+            "_ZN1n3std9allocatorIiE5valueE",
+            "_ZN1n9allocatorIiE5valueE",
+        ],
+        clang: &[],
+        gnu: &[],
+    },
+    Case {
+        name: "scoped names in forms that are refused",
+        src: "
+template <bool B, class R = void> struct enable_if {}; template <class R> struct enable_if<true, R> { using type = R; };
+template <class T> struct X { static constexpr bool value = true; };
+template <bool> struct B { struct a { struct b {}; }; };
+template <bool> struct I {};
+template <class T, T V> struct C {};
+template <class T, T V> using A = C<T, V>;
+template <class T, T V, class Z = C<T, (V)>> struct Passes {};
+template <class T> void one_level(typename B<X<T>::value>::a*, int (&)[3]) {}
+template <class T> void two_levels(typename B<X<T>::value>::a::b*, int (&)[3]) {}
+template <class T> void member_pointer(typename enable_if<X<T>::value, T>::type X<int>::*) {}
+template <class T> void alias_sum(typename enable_if<X<T>::value, T>::type, A<T, 1 + 2>*) {}
+template <class T> void alias_not(typename enable_if<X<T>::value, T>::type, A<T, !true>*) {}
+template <class T> void passed_on(typename enable_if<X<T>::value, T>::type, Passes<T, 1 + 2>*) {}
+template <class T> void grouping(I<X<T>::value && X<T>::value || X<T>::value>*, I<X<T>::value && (X<T>::value || X<T>::value)>*) {}
+template <class T> using Holds = typename enable_if<X<T>::value, T>::type;
+template <class T, bool V = X<T>::value> struct Omits {};
+template <class T> void in_alias(Holds<T>*, T, int (&)[3]) {}
+template <class T> void in_default(Omits<T>*, int (&)[3]) {}
+template <class T> void in_sizeof(I<sizeof(I<X<T>::value>) == 1>*, int (&)[3]) {}
+template <class... T> void in_expansion(int (&)[3], I<X<T>::value>*...) {}
+template <class T> void alias_alone(Holds<T>*, T*) {}
+template <class T> void two_levels_alone(typename B<X<T>::value>::a::b*, T*) {}
+void use() {
+  int a[3]; I<true>* i = nullptr;
+  in_alias<int>(nullptr, 1, a); in_default<int>(nullptr, a); in_sizeof<int>(nullptr, a);
+  in_expansion<int, long>(a, i, i); alias_alone<int>(a, a); two_levels_alone<int>(nullptr, a);
+  one_level<int>(nullptr, a); two_levels<int>(nullptr, a); member_pointer<int>(nullptr);
+  alias_sum<int>(0, nullptr); alias_not<int>(0, nullptr); passed_on<int>(0, nullptr);
+  grouping<int>(nullptr, nullptr);
+}
+",
+        idle: &["_ZN1XIiE5valueE", "_ZN1XIlE5valueE"],
+        clang: &[],
+        gnu: &[
+            "_Z10in_defaultIiEvP5OmitsIT_Xsr1XIS1_E5valueEERA3_i",
+            "_Z12in_expansionIJilEEvRA3_iDpP1IIXsr1XIT_E5valueEE",
+            "_Z8in_aliasIiEvPN9enable_ifIXsr1XIT_E5valueES2_E4typeES2_RA3_i",
+            "_Z9in_sizeofIiEvP1IIXeqstS0_IXsr1XIT_E5valueEELi1EEERA3_i",
+            "_Z10two_levelsIiEvPN1BIXsr1XIT_E5valueEE1a1bERA3_i",
+            "_Z14member_pointerIiEvM1XIiEN9enable_ifIXsrS0_IT_E5valueES3_E4typeE",
+            "_Z8groupingIiEvP1IIXooaasr1XIT_E5valuesrS3_5valuesrS3_5valueEEPS0_IXaasrS3_5valueoosrS3_5valuesrS3_5valueEE",
+            "_Z9alias_notIiEvN9enable_ifIXsr1XIT_E5valueES2_E4typeEP1CIS2_XntLb1EEE",
+            "_Z9alias_sumIiEvN9enable_ifIXsr1XIT_E5valueES2_E4typeEP1CIS2_XplLi1ELi2EEE",
+            "_Z9one_levelIiEvPN1BIXsr1XIT_E5valueEE1aERA3_i",
+            "_Z9passed_onIiEvN9enable_ifIXsr1XIT_E5valueES2_E4typeEP6PassesIS2_XplLi1ELi2EE1CIS2_XplLi1ELi2EEEE",
         ],
     },
 ];
@@ -380,7 +972,8 @@ fn try_nm_kinds(
     c.args(["-c", "-O0", "-w", "-o"]).arg(&o);
     match real.compiler.family {
         Family::Clang => c.args(["-std=c++26", "--target=x86_64-unknown-linux-gnu"]),
-        Family::Gnu => c.arg("-std=c++23"),
+        // Without the names of older versions, which g++ adds as aliases.
+        Family::Gnu => c.args(["-std=c++23", "-fabi-compat-version=0"]),
     };
     // g++ writes the interface of a module below the current directory.
     c.args(flags).arg(&cpp).current_dir(&dir);
@@ -511,6 +1104,8 @@ struct Divergence {
     clang: &'static str,
     /// The name each g++ version gives it.
     gnu: &'static [(u32, &'static str)],
+    /// Kiln does not write that name.
+    kept: bool,
 }
 
 const DIVERGENCES: &[Divergence] = &[
@@ -527,6 +1122,7 @@ namespace legacy { struct Pool { Pool(int); void* p; }; Pool::Pool(int) { p = st
             (14, "_ZN5StateIZN6legacy4PoolC4EiEUlvE_E3runEv"),
             (16, "_ZN5StateIZN6legacy4PoolC4EiEUlvE_E3runEv"),
         ],
+        kept: false,
     },
     Divergence {
         name: "closure in a function",
@@ -540,23 +1136,7 @@ int outer() { return apply([](int z) { return z; }); }
             (14, "_Z5applyIZ5outervEUliE_EiT_"),
             (16, "_Z5applyIZ5outervEUliE_EiT_"),
         ],
-    },
-    Divergence {
-        name: "class in an expression",
-        src: "
-namespace n {
-template <class T> struct hashable { static constexpr bool value = true; };
-template <bool B, class T> struct enable {}; template <class T> struct enable<true, T> { using type = T; };
-template <class T> typename enable<hashable<T>::value, int>::type hash(T) { return 1; }
-}
-int use() { return n::hash(3); }
-",
-        clang: "_ZN1n4hashIiEENS_6enableIXsr8hashableIT_EE5valueEiE4typeES2_",
-        gnu: &[
-            (13, "_ZN1n4hashIiEENS_6enableIXsrNS_8hashableIT_EE5valueEiE4typeES3_"),
-            (14, "_ZN1n4hashIiEENS_6enableIXsrNS_8hashableIT_EE5valueEiE4typeES3_"),
-            (16, "_ZN1n4hashIiEENS_6enableIXsrNS_8hashableIT_EE5valueEiE4typeES3_"),
-        ],
+        kept: false,
     },
     Divergence {
         name: "closure in a default member initializer",
@@ -566,10 +1146,11 @@ int use() { legacy::Opt<bool> o; return o.call(true); }
 ",
         clang: "_ZNK6legacy3OptIbEUlRKbE_clES3_",
         gnu: &[
-            (13, "_ZNK6legacy3OptIbE4callMUlRKbE_clES3_"),
-            (14, "_ZNK6legacy3OptIbE4callMUlRKbE_clES3_"),
+            (13, "_ZNK6legacy3OptIbE4callMUlRKbE_clES4_"),
+            (14, "_ZNK6legacy3OptIbE4callMUlRKbE_clES4_"),
             (16, "_ZNK6legacy3OptIbE4callMUlRKbE_clES4_"),
         ],
+        kept: false,
     },
     Divergence {
         name: "constrained template",
@@ -581,6 +1162,7 @@ int use() { return constrained(3); }
         gnu: &[
             (13, "_Z11constrainedIiEiT_"),
         ],
+        kept: false,
     },
     Divergence {
         name: "explicit specialization of a static variable template",
@@ -590,6 +1172,16 @@ template <> int v<char> = 2;
 ",
         clang: "_ZL1vIcE",
         gnu: &[(13, "_Z1vIcE"), (14, "_Z1vIcE"), (16, "_Z1vIcE")],
+        kept: false,
+    },
+    Divergence {
+        name: "explicit specialization of a static variable template of a namespace",
+        src: "
+namespace n { template <class T> static int v = 1; template <> int v<char> = 2; }
+",
+        clang: "_ZN1nL1vIcEE",
+        gnu: &[(13, "_ZN1n1vIcEE"), (14, "_ZN1n1vIcEE"), (16, "_ZN1n1vIcEE")],
+        kept: true,
     },
     // g++ 13 calls the constructor the class inherits, not one it declares.
     Divergence {
@@ -601,6 +1193,7 @@ D d;
 ",
         clang: "_ZN1DC2Ev",
         gnu: &[(13, "_ZN1DCI21BEv")],
+        kept: true,
     },
     Divergence {
         name: "inherited default constructor of a template",
@@ -611,6 +1204,7 @@ F<B> f;
 ",
         clang: "_ZN1FI1BEC2Ev",
         gnu: &[(13, "_ZN1FI1BECI2S0_Ev")],
+        kept: true,
     },
 ];
 
@@ -626,7 +1220,7 @@ struct Complete {
     clang: &'static [Unnamed],
     /// The same for g++ 13 and 14.
     gnu: &'static [Unnamed],
-    /// Second names g++ gives a listed function: it makes the function twice.
+    /// Second names g++ gives a function: it makes the function twice.
     twice: &'static [&'static str],
 }
 
@@ -652,13 +1246,10 @@ int h = tf(1);
         clang: &[],
         gnu: &[
             ("_Z4callIZN1M1dEiEd_UliE_EiT_", "call", Role::Declaration, Reason::NotModelled),
-            ("_ZNK1M1mMUlvE_clEv", "operator()", Role::Declaration, Reason::NotModelled),
-            ("_ZNK1cMUlT_E_clIiEEDaS0_", "operator()", Role::Declaration, Reason::NotModelled),
             ("_ZZ2tfIiEiT_ENKUlS0_E_clIiEEDaS0_", "operator()", Role::Declaration, Reason::NotModelled),
             ("_ZZ2tfIiEiT_ENKUlS0_E_clIlEEDaS0_", "operator()", Role::Declaration, Reason::NotModelled),
             ("_ZZN1M1dEiEd_NKUliE_clEi", "operator()", Role::Declaration, Reason::NotModelled),
             ("_ZZN2TMIiE1fEiEd_NKUlvE_clEv", "operator()", Role::Declaration, Reason::NotModelled),
-            ("_ZNK2TMIiE1mMUliE_clEi", "operator()", Role::Declaration, Reason::KnownDivergence),
             ("_ZN1cMUlT_E_4_FUNIiEEDTcldtdeLKPKS1_0EonclIS0_EscOS0_fp_EES0_", "__invoke", Role::Declaration, Reason::NotModelled),
             ("_ZZZ2tfIiEiT_ENKUlS0_E_clIiEEDaS0_E1n", "n", Role::StaticLocal, Reason::NotModelled),
             ("_ZZZ2tfIiEiT_ENKUlS0_E_clIlEEDaS0_E1n", "n", Role::StaticLocal, Reason::NotModelled),
@@ -674,11 +1265,8 @@ template <class T> struct O { int f = F<T>::go([](const T& t) { return t; }, T(1
 int k = O<int>().f;
 ",
         clang: &[],
-        gnu: &[
-            ("_ZN1FIiE2goIN1OIiE1fMUlRKiE_EEEiT_S5_", "go", Role::Declaration, Reason::KnownDivergence),
-            ("_ZNK1OIiE1fMUlRKiE_clES2_", "operator()", Role::Declaration, Reason::KnownDivergence),
-        ],
-        twice: &["_ZN1FIiE2goIN1OIiE1fMUlRKiE_EEEiT_S6_", "_ZNK1OIiE1fMUlRKiE_clES3_"],
+        gnu: &[],
+        twice: &["_ZN1FIiE2goIN1OIiE1fMUlRKiE_EEEiT_S5_", "_ZNK1OIiE1fMUlRKiE_clES2_"],
     },
     Complete {
         name: "dependent decltype",
@@ -702,7 +1290,6 @@ void use(S s) { a1(s); a2(s); a3(1); a4(s); a5(s); a6(1, 2L); a7(1, 2, 3); a8(s)
             ("_Z2a2I1SEDTcldtcl2dvIT_EE1fEES1_", "a2", Role::Declaration, Reason::NotModelled),
             ("_Z2a3IiEDTplfp_Li1EET_", "a3", Role::Declaration, Reason::NotModelled),
             ("_Z2a4I1SEDTcldtfp_1gIiELi1EEET_", "a4", Role::Declaration, Reason::NotModelled),
-            ("_Z2a5I1SEDtsrT_1sES1_", "a5", Role::Declaration, Reason::NotModelled),
             ("_Z2a6IilEDTquLb1Efp_fp0_ET_T0_", "a6", Role::Declaration, Reason::NotModelled),
             ("_Z2a7IJiiiEEDTfrplfp_EDpT_", "a7", Role::Declaration, Reason::NotModelled),
             ("_Z2a8I1SEDTadsrT_1fES1_", "a8", Role::Declaration, Reason::NotModelled),
@@ -1539,7 +2126,12 @@ fn every_defined_symbol_has_a_row() {
             let tu = parse(case.src, level_of(r.compiler));
             let rows = unit_symbols(&tu.ast, r.compiler);
             let names = ok_names(&rows);
-            let symbols = defined(r, case.name, case.src, &[]);
+            // With the second names, as g++ 13 and 14 make them by default.
+            let flags: &[&str] = match r.compiler.family {
+                Family::Clang => &[],
+                Family::Gnu => &["-fabi-compat-version=11"],
+            };
+            let symbols = defined(r, case.name, case.src, flags);
             let defined: BTreeSet<&str> = symbols
                 .iter()
                 .map(String::as_str)
@@ -1586,7 +2178,8 @@ fn answer<'r>(rows: &'r [UnitSymbol], s: Subject, role: &Role) -> &'r Result<Sym
 }
 
 /// Clang's name of each divergent form is given for clang; for g++ the same
-/// entity answers `KnownDivergence`. That the compilers do name it so is
+/// entity has the name of g++, or answers `KnownDivergence` where that is not
+/// written. That the compilers do name it so is
 /// asked of those installed.
 #[test]
 fn known_divergences_are_reasons() {
@@ -1599,10 +2192,14 @@ fn known_divergences_are_reasons() {
                 .iter()
                 .find(|(_, _, n)| n.as_ref().is_ok_and(|n| n.as_bytes() == d.clang.as_bytes()))
                 .unwrap_or_else(|| panic!("{} at {level}: {clang:#?}", d.name));
-            for &(v, _) in d.gnu {
+            for &(v, name) in d.gnu {
                 let gnu = unit_symbols(&tu.ast, Compiler::gnu(v));
                 let got = answer(&gnu, *subject, role);
-                assert_eq!(*got, Err(Reason::KnownDivergence), "{} for g++ {v}", d.name);
+                match got {
+                    Ok(n) if !d.kept => assert_eq!(n.as_bytes(), name.as_bytes(), "{}", d.name),
+                    Err(Reason::KnownDivergence) if d.kept => {}
+                    _ => panic!("{} for g++ {v}: {got:?}", d.name),
+                }
             }
         }
         for r in &real {
@@ -1615,6 +2212,74 @@ fn known_divergences_are_reasons() {
             let symbols = nm(r, d.name, d.src);
             assert!(symbols.contains(has), "{} {}: {has} not in {symbols:?}", r.command, d.name);
             assert!(!symbols.contains(lacks), "{} {}: {lacks}", r.command, d.name);
+        }
+    }
+}
+
+/// A member of a dependent type in an expression of a signature: what stands
+/// beside it and no differential test proves equal keeps its reason, and is
+/// never named.
+#[test]
+fn a_scoped_name_beside_another_form_keeps_its_reason() {
+    use Reason::{KnownDivergence, NotModelled};
+    let case = CASES.iter().find(|c| c.name == "scoped names that keep a reason").expect("case");
+    let tu = parse(case.src, 22);
+    let want = [
+        ("unused_alias", KnownDivergence),
+        ("unused_in_third", KnownDivergence),
+        ("class_member", KnownDivergence),
+        ("nest_and_type", KnownDivergence),
+        ("call_template", KnownDivergence),
+        ("cast", KnownDivergence),
+        ("minus", KnownDivergence),
+        ("literal_long", KnownDivergence),
+        ("parameter", NotModelled),
+        ("size", NotModelled),
+        ("dec_paren", NotModelled),
+        ("dec_and", NotModelled),
+        ("no_scoped_name", NotModelled),
+        ("no_scoped_type", NotModelled),
+        ("lit_dep", KnownDivergence),
+        ("lit_dep_paren", KnownDivergence),
+        ("lit_dep_bool", KnownDivergence),
+        ("lit_dep_arg", KnownDivergence),
+        ("lit_dep_result", KnownDivergence),
+        ("lit_member", KnownDivergence),
+        ("lit_default", KnownDivergence),
+        ("lit_alias_dep", KnownDivergence),
+        ("lit_alias_bool", KnownDivergence),
+        ("lit_convert", KnownDivergence),
+        ("lit_convert_sum", KnownDivergence),
+        ("al_value", KnownDivergence),
+        ("al_call", KnownDivergence),
+        ("al_type", KnownDivergence),
+        ("al_member", KnownDivergence),
+        ("al_alias", KnownDivergence),
+        ("al_default", KnownDivergence),
+        ("un_minus", KnownDivergence),
+        ("un_tilde", KnownDivergence),
+        ("un_plus", KnownDivergence),
+        ("parens", KnownDivergence),
+        ("kw_member", KnownDivergence),
+        ("al_par", KnownDivergence),
+        ("al_in", KnownDivergence),
+        ("kw_parameter", KnownDivergence),
+        ("al_dec", NotModelled),
+        ("op_call_operator", NotModelled),
+        ("op_index", NotModelled),
+        ("op_convert", NotModelled),
+        ("op_plus", NotModelled),
+        ("in_function", NotModelled),
+        ("in_array", NotModelled),
+    ];
+    for version in [13, 14, 16] {
+        for (name, reason) in want {
+            let got: Vec<_> = answers(&tu.ast, Compiler::gnu(version), name)
+                .into_iter()
+                .map(|(_, r)| r)
+                .filter(|r| *r != Err(Reason::Dependent))
+                .collect();
+            assert_eq!(got, [Err(reason)], "{name} for g++ {version}");
         }
     }
 }
@@ -2596,4 +3261,91 @@ fn listed_files_report() {
             }
         }
     }
+}
+
+/// The reasons of the function templates `want` names in `src`, for every
+/// g++.
+fn assert_refused(src: &str, want: &[(&str, Reason)]) {
+    let tu = parse(src, 22);
+    for version in [13, 14, 16] {
+        for &(name, reason) in want {
+            let got: Vec<_> = answers(&tu.ast, Compiler::gnu(version), name)
+                .into_iter()
+                .map(|(_, r)| r)
+                .filter(|r| *r != Err(Reason::Dependent))
+                .collect();
+            assert_eq!(got, [Err(reason)], "{name} for g++ {version}");
+        }
+    }
+}
+
+/// `std::allocator` is recognized through a linkage specification, around
+/// the namespace or in it, and the forms that are not looked into are
+/// `NotModelled`.
+#[test]
+fn a_scoped_name_in_a_refused_form_has_its_reason() {
+    use Reason::{KnownDivergence, NotModelled};
+    let src = |name: &str| CASES.iter().find(|c| c.name == name).expect("case").src;
+    assert_refused(
+        src("std allocator declared in a linkage specification"),
+        &[("around", KnownDivergence)],
+    );
+    assert_refused(src("linkage specification in namespace std"), &[("inside", KnownDivergence)]);
+    assert_refused(
+        src("scoped names in forms that are refused"),
+        &[
+            ("one_level", KnownDivergence),
+            ("two_levels", NotModelled),
+            ("member_pointer", NotModelled),
+            ("alias_sum", KnownDivergence),
+            ("alias_not", KnownDivergence),
+            ("passed_on", KnownDivergence),
+            ("grouping", KnownDivergence),
+            ("in_alias", NotModelled),
+            ("in_default", NotModelled),
+            ("in_sizeof", NotModelled),
+            ("in_expansion", NotModelled),
+        ],
+    );
+    // An expression pack expands inside the template argument.
+    let expression_pack = "
+template <bool B, class R = void> struct enable_if {};
+template <class R> struct enable_if<true, R> { using type = R; };
+template <class T> struct X { static constexpr bool value = true; };
+template <bool... V> struct Bv {};
+template <class... T> void f(Bv<X<T>::value...>*) {}
+void u() { Bv<true, true>* p = nullptr; f<int, long>(p); }
+";
+    assert_refused(expression_pack, &[("f", KnownDivergence)]);
+}
+
+/// An alias template whose parameter has a dependent type can pass the
+/// argument on to one of a known type: g++ writes the expression
+/// (`XplLi1ELi2EE`), the mangler the constant (`Li3E`).
+#[test]
+fn an_operator_through_an_alias_template_is_refused() {
+    let src = "
+template <bool B, class R = void> struct enable_if {}; template <class R> struct enable_if<true, R> { using type = R; };
+template <class T> struct X { static constexpr bool value = true; };
+template <class T, int N> struct K2 {};
+template <class T, T V> using A = K2<T, V>;
+template <class T> void f(typename enable_if<X<T>::value, T>::type, A<T, 1 + 2>*) {}
+void use() { f<int>(0, nullptr); }
+";
+    assert_refused(src, &[("f", Reason::KnownDivergence)]);
+}
+
+/// A parameter passed through an alias can have been converted already.
+/// It is no longer the bare parameter that g++ and clang write alike.
+#[test]
+fn a_parameter_converted_by_an_alias_is_refused() {
+    let src = "
+template <bool B, class T = void> struct EI {};
+template <class T> struct EI<true, T> { using type = T; };
+template <class T, T V> struct C { static const bool value = true; };
+template <class T, char N> using A = C<T, N>;
+template <class T, int M> static typename EI<A<T, M>::value, T>::type c0(T v) { return v; }
+void use() { c0<char, 1>('a'); }
+";
+    assert_refused(src, &[("c0", Reason::KnownDivergence)]);
 }
