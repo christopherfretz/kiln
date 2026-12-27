@@ -196,6 +196,236 @@ fn a_lookup_that_needs_the_failed_operand_does_not_count() {
     }
 }
 
+/// How a type becomes a key: the return type and a default template argument
+/// of a deduction, an alias, a partial specialization of a
+/// class template and of a variable template.
+const TYPE_KINDS: [(&str, &str, &str); 5] = [
+    (
+        "deduce:q(",
+        "template <class T> H<",
+        "> q(T *);\nlong q(...);\nlong b = sizeof(q((B *)0));\n",
+    ),
+    (
+        "deduce:q(",
+        "template <class T, class = H<",
+        ">> int q(T *);\nlong q(...);\nlong b = sizeof(q((B *)0));\n",
+    ),
+    (
+        "alias:Al@",
+        "template <class T> using Al = H<",
+        ">;\ntemplate <class T> Al<T> q(T *);\nlong q(...);\nlong b = sizeof(q((B *)0));\n",
+    ),
+    (
+        "partial:P@",
+        "template <class, class = void> struct P { static constexpr int v = 0; };\n\
+         template <class T> struct P<T, Void<",
+        ">> { static constexpr int v = 1; };\nint b = P<B>::v;\n",
+    ),
+    (
+        "partial:P@",
+        "template <class, class = void> constexpr int P = 0;\n\
+         template <class T> constexpr int P<T, Void<",
+        ">> = 1;\nint b = P<B>;\n",
+    ),
+];
+
+const TYPES: &str = "\
+template <class...> struct H {};
+template <class...> using Void = void;
+template <class T, int N> struct Arr {};
+template <class T> struct Id { using type = T; };
+template <class T> using Miss = typename T::missing;
+";
+
+/// Every key of the type `form`, at both levels.
+fn each_type(tag: &str, form: &str, mut look: impl FnMut(&str, Option<Key>)) {
+    for (k, (name, before, after)) in TYPE_KINDS.iter().enumerate() {
+        for level in [19, 22] {
+            let tag = format!("behind-{tag}-{k}-{level}");
+            let source = format!("{COMMON}{TYPES}{before}{form}{after}");
+            let found = key(&tag, level, &source, name);
+            look(&format!("{tag}: {before}{form}"), found);
+        }
+    }
+}
+
+/// A name behind a qualifier that failed, or that holds the failure, counts,
+/// although no compiler has a scope to look it up in. The certificate is
+/// withheld: what an alias drops in front of the failure is not substituted,
+/// and no line says so; see spec/ast.md §18.14.15, "Known false certificates",
+/// point 4. The name is what keeps such a key from a certificate.
+#[test]
+fn a_name_behind_a_failed_qualifier_counts() {
+    let forms: [(&str, &[&str]); 10] = [
+        ("typename T::missing::type", &["type"]),
+        ("typename T::missing::type::next", &["next", "type"]),
+        ("typename T::num, typename T::missing::type", &["type"]),
+        ("decltype(T::missing::value)", &["value"]),
+        ("typename T::missing::template apply<int>", &["apply"]),
+        ("typename decltype(T::missing)::type", &["type"]),
+        ("typename decltype(nofn(T()))::type", &["type"]),
+        ("typename decltype(two(T(), 0))::type", &["type"]),
+        ("typename Id<typename T::missing>::type", &["type"]),
+        ("Arr<T, T::missing::value>", &["value"]),
+    ];
+    for (n, (form, names)) in forms.into_iter().enumerate() {
+        each_type(&format!("qualifier-{n}"), form, |tag, found| {
+            let mut k = found.unwrap_or_else(|| panic!("{tag}: went on"));
+            // The parameter `T *` of the deduction itself.
+            k.at.retain(|(_, w)| w != "parameter-only");
+            let state = (u32::try_from(names.len()).unwrap(), 0, false);
+            assert_eq!((k.unaccounted, k.behind, k.cert), state, "{tag}: {:?}", k.at);
+            let want: Vec<_> =
+                names.iter().map(|n| ((*n).to_owned(), "unknown".to_owned())).collect();
+            assert_eq!(k.at, want, "{tag}");
+        });
+    }
+}
+
+/// The same with more text beside the failure: the template arguments of a
+/// name behind the qualifier, an argument beside the failure inside it, a
+/// later argument, and text written in front of the failure that is
+/// substituted behind it (g++ substitutes `Trap<T>` in the two pointers to
+/// member function).
+#[test]
+fn a_part_beside_a_failed_qualifier_counts() {
+    for (n, form) in [
+        "typename T::missing::template apply<Trap<T>>",
+        "typename T::missing::template apply<sizeof(Trap<T>)>",
+        "typename T::missing::type, Trap<T>",
+        "typename T::missing::type, Arr<T, sizeof(Trap<T>)>",
+        "typename H<typename T::missing, Trap<T>>::type",
+        "typename H<typename T::missing, Arr<T, sizeof(Trap<T>)>>::type",
+        "typename decltype(T::missing + hit(T()))::type",
+        "typename Id<decltype(nothing(T()) + hit(T()))>::type",
+        "typename Id<decltype(any(nothing(T()), hit(T())))>::type",
+        "typename T::num::missing, Void<typename T::last>",
+        "typename Id<int (Arr<int, sizeof(Trap<T>)>::*)(typename T::missing)>::type",
+        "decltype(Id<int (Arr<int, sizeof(Trap<T>)>::*)(typename T::missing)>::value)",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        each_type(&format!("beside-qualifier-{n}"), form, |tag, found| {
+            let k = found.unwrap_or_else(|| panic!("{tag}: went on"));
+            assert!(k.unaccounted > 0 && !k.cert, "{tag}: {:?}", k.at);
+        });
+    }
+}
+
+/// The same in a signature whose template arguments were given. An alias that
+/// drops its argument hides the failure from the substitution of the given
+/// arguments, so the signature fails later, and the places of a given argument
+/// are taken for substituted without a look at the order. The certificate is
+/// withheld: what an alias drops in front of the failure is not substituted;
+/// see spec/ast.md §18.14.15, "Known false certificates", point 4. g++
+/// substitutes `Inj<T>` in the first three.
+#[test]
+fn a_name_behind_a_failed_qualifier_counts_beside_given_arguments() {
+    const GIVEN: &str = "\
+template <class...> using Void = void; template <class...> struct Is { using type = void; };
+template <class T, int N> struct Arr {}; template <class T> struct Inj {}; struct X {};
+";
+    for (n, form) in [
+        "typename Is<int (Arr<int, sizeof(Inj<T>)>::*)(typename T::missing)>::type",
+        "decltype(sizeof(typename T::missing::type) + sizeof(Inj<T>))",
+        "typename Is<decltype(sizeof(typename T::missing) + sizeof(Inj<T>))>::type",
+        "typename Is<auto (*)(Arr<int, sizeof(Inj<T>)>) -> typename T::missing>::type",
+        "typename Is<Inj<T>, typename T::missing>::type",
+        "Is<Inj<T>, typename T::missing::type>",
+        "typename T::missing::type",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for level in [19, 22] {
+            let tag = format!("behind-given-{n}-{level}");
+            let source = format!(
+                "{GIVEN}template <class T> Void<{form}> c(int);\n\
+                 template <class> long c(...);\nlong z = sizeof(c<X>(0));\n"
+            );
+            let k = key(&tag, level, &source, "deduce:c(").unwrap();
+            assert_eq!((k.unaccounted, k.behind, k.cert), (1, 0, false), "{tag}: {form}");
+            assert_eq!(k.at, [("type".to_owned(), "unknown".to_owned())], "{tag}: {form}");
+        }
+    }
+}
+
+/// Programs whose value a certificate would hide: `Inj<T>` stands in a leading
+/// return type, in an argument that an alias drops, and the failure in a
+/// parameter. g++ 13, 14 and 16.1 and clang 19 and 22 substitute `Inj<T>`,
+/// whose friend makes the first three programs return 50; kiln does not, and
+/// no line of the key shows it. The certificate is withheld: what an alias
+/// drops in front of the failure is not substituted; see spec/ast.md
+/// §18.14.15, "Known false certificates", point 4. Only the name behind the
+/// failed qualifier counts. The last program has no such argument and reads
+/// the same.
+#[test]
+fn a_dropped_argument_in_front_of_a_failed_qualifier_gives_no_certificate() {
+    const PROGRAM: &str = "\
+template <class...> using Void = void;
+struct X {};
+struct Flag { friend constexpr int probe(Flag); };
+template <class T> struct Inj { friend constexpr int probe(Flag) { return 1; } };
+template <class T> DECL;
+template <class> long c(...);
+long z = sizeof(CALL);
+template <class F, int = probe(F{})> constexpr int seen(int) { return 50; }
+template <class F> constexpr int seen(long) { return 7; }
+int main() { return seen<Flag>(0); }
+";
+    const DROPPED: &str = "Void<decltype(sizeof(Inj<T>))>*";
+    let programs = [
+        (format!("{DROPPED} c(typename T::missing::type*)"), "c<X>(nullptr)", "type"),
+        (format!("{DROPPED} c(Void<typename T::missing::type>*)"), "c<X>(nullptr)", "type"),
+        (format!("{DROPPED} c(decltype(T::missing::value)*)"), "c<X>(nullptr)", "value"),
+        ("Void<typename T::x::type> c(int)".to_owned(), "decltype(c<X>(0)) *", "type"),
+    ];
+    for (n, (decl, call, name)) in programs.iter().enumerate() {
+        for level in [19, 22] {
+            let tag = format!("behind-dropped-{n}-{level}");
+            let source = PROGRAM.replace("DECL", decl).replace("CALL", call);
+            let k = key(&tag, level, &source, "deduce:c(").unwrap();
+            assert_eq!((k.unaccounted, k.behind, k.cert), (1, 0, false), "{tag}: {:?}", k.at);
+            assert_eq!(k.at, [((*name).to_owned(), "unknown".to_owned())], "{tag}");
+        }
+    }
+}
+
+/// In the text of a macro, where places are not ordered, the name behind the
+/// failed qualifier counts as in plain text.
+#[test]
+fn a_name_behind_a_failed_qualifier_in_a_macro() {
+    let source = "struct X {};\n\
+                  #define RET typename T::missing::type\n\
+                  template <class T> RET f(int);\n\
+                  template <class T> int f(long);\n\
+                  int a = f<X>(0);\n";
+    for level in [19, 22] {
+        let tag = format!("behind-macro-qualifier-{level}");
+        // The key of the other candidate names no lookup.
+        let k = key(&tag, level, source, "deduce:f(").unwrap();
+        assert_eq!((k.unaccounted, k.behind, k.cert), (1, 0, false), "{tag}: {:?}", k.at);
+        assert_eq!(k.at, [("type".to_owned(), "unknown".to_owned())], "{tag}");
+    }
+}
+
+/// Nothing is listed as behind the failure when that is not on the list, or is
+/// known only through the key of another template.
+#[test]
+fn a_name_behind_another_failure_counts() {
+    for (n, form) in
+        ["typename T::Open::type", "typename Miss<T>::type", "typename decltype(del(T()))::type"]
+            .into_iter()
+            .enumerate()
+    {
+        each_type(&format!("unlisted-qualifier-{n}"), form, |tag, found| {
+            let k = found.unwrap_or_else(|| panic!("{tag}: went on"));
+            assert!(k.behind == 0, "{tag}: {:?}", k.at);
+        });
+    }
+}
+
 /// The name of a call around the failure counts: its lookup began at the
 /// definition and its second half never took place. The operator beside it
 /// does not.

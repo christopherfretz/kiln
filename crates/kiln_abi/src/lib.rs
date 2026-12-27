@@ -23,6 +23,7 @@ pub mod odr_def;
 pub mod odr_verify;
 mod swift;
 pub mod target;
+pub mod unit_symbols;
 pub mod vtable;
 #[allow(clippy::unreadable_literal, reason = "feature masks as clang's tables write them")]
 pub mod x86_fmv;

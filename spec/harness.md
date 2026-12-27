@@ -2450,6 +2450,16 @@ slow tests (>= 30.0s):
    120.05s  tests/conformance/module.import/import-std-hidden.cpp (FAIL)
 ```
 
+A `--written-ref-keys-sweep` run also lists its 20 slowest tests, whatever
+their time and `--slow-threshold` (WP-6766), in the same order and form. The
+first line gives their share of the test time, the sum of every test's elapsed
+time (so more than the run's own time when tests run in parallel):
+
+```
+slowest 20 of 1865 tests (1702.1s of 4520.6s test time):
+   274.51s  tests/conformance/module.import/import-std-two-step.cpp (PASS)
+```
+
 Scratch files live in `<target>/xtask-test/run-<pid>-<nanos>/t<index>/`. Each
 test's directory is removed when the test finishes, and the run directory is
 removed at the end of the run.
@@ -2904,7 +2914,21 @@ if the first fails, so one cannot hide the other:
 
 `ci` then prints one line per corpus run, `xtask ci: corpus (<run>): <line>`,
 where `<line>` is the run's summary line ("Output"), `skipped (<reason>)`, or
-`error: <message>`. **`ci` passes only if** every step of 1–2 succeeds and
+`error: <message>`. With the `kiln` step it also prints the time of each of
+its phases (WP-6766): the build of step 2, runs 4 to 8 and, in shard 1, the
+`written_refs` tests under the verifier. Each phase prints `xtask ci: kiln
+phase: <name>: <secs>s` when it ends, so the log of a job cancelled by its
+time limit shows how far it came; after the corpus lines a table lists them
+all in run order, under their sum and with each one's share (a skipped run
+has no line):
+
+```
+xtask ci: kiln phases, shard 5/6: 2224.2s
+     78.5s    3.5%  build
+    553.7s   24.9%  corpus
+```
+
+**`ci` passes only if** every step of 1–2 succeeds and
 no corpus run has a FAIL, XPASS, ERROR, KILLED or HOST (XFAIL and SKIP are allowed)
 or an infrastructure error; otherwise it exits 1. The decision is
 `test::report::ci_corpus_passes`. A kiln gap is therefore recorded as
@@ -3307,6 +3331,25 @@ switch and the step-by-step path cannot drift:
    command, naming every failed case; so does a run that leaves no
    `.profraw` file (the compiler was not instrumented).
 3. *Merge:* `llvm-profdata merge -o <out> <dir>/*.profraw` (printed).
+   Then the *check* (WP-6225, `pgo::check_counts`): the profile is
+   refused, and the command fails, when one block holds more than 5 % of
+   its counts (`pgo::MAX_BLOCK_PERCENT`). The message names each such
+   function, the counter's index, its count and its share, and the
+   profile is renamed to `<out>.refused`, so that no later step builds
+   with it. In a sound profile the largest block
+   (`SourceManager::find_expansion`) holds 0.9 %, and 1.0 % without the
+   cases that need GCC 16. Each of the 1,000 largest blocks is compared
+   with the sum of itself and all smaller ones, not of the whole
+   profile, so that several damaged counters do not hide each other. A
+   profile with counts for fewer than 10,000 blocks is refused too: it
+   is not one of the training (112,000). So is a merged file that
+   `llvm-profdata` cannot read back. The check reads the counters only;
+   it does not see a false count below the limit. Many of those together
+   can still hide each other: it takes about 50 before that matters (45
+   blocks just under the limit leave 90 % of the true counts hot, 80
+   leave 40 %). What such a count comes from: docs/KNOWN_ISSUES.md
+   "Profile counters". A profile merged by hand after `pgo-train` is not
+   checked.
 4. *Final build:* the same plan in the normal target directory with
    `-Cprofile-use=<absolute path>` and
    `-Cllvm-args=-pgo-warn-missing-function`; xtask hides those per-function

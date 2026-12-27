@@ -447,35 +447,41 @@ keys  key=default:soundness::UseCmp@140:55<soundness::N::E>#1 made=spec:140:37-1
 keys  key=default:soundness::UseCmp@140:55<soundness::N::E>#1 made=spec:140:41-140:46 expr 'value' -> soundness::CmpV<soundness::N::E, soundness::N::a>::value@139:60 spec=soundness::UseCmp@140:55
 keys  key=default:soundness::UseCmp@140:55<soundness::N::E>#1 root[0]=true
 keys  key=default:soundness::UseCmp@140:55<soundness::N::E>#1 unaccounted-misses=1
+keys  key=default:soundness::UseCmp@140:55<soundness::N::E>#1 miss-at=140:55 reason=miss-in-key
 keys  key=default:soundness::UseCondConv@151:55<int>#1 rows=1 unaccounted=1 cert=0
 keys  key=default:soundness::UseCondConv@151:55<int>#1 place=written:nns@166:15
 keys  key=default:soundness::UseCondConv@151:55<int>#1 made=spec:151:41-151:46 expr 'value' -> soundness::CondConv<int, 1>::value@150:63 spec=soundness::UseCondConv@151:55
 keys  key=default:soundness::UseCondConv@151:55<int>#1 root[0]=1
 keys  key=default:soundness::UseCondConv@151:55<int>#1 unaccounted-misses=1
+keys  key=default:soundness::UseCondConv@151:55<int>#1 miss-at=151:55 reason=miss-in-key
 keys  key=default:soundness::UseCondEnum@149:56<soundness::N::E>#1 rows=2 unaccounted=1 cert=0
 keys  key=default:soundness::UseCondEnum@149:56<soundness::N::E>#1 place=written:nns@165:15
 keys  key=default:soundness::UseCondEnum@149:56<soundness::N::E>#1 made=spec:149:38-149:39 expr 'a' -> soundness::N::a@107:10 spec=soundness::UseCondEnum@149:56
 keys  key=default:soundness::UseCondEnum@149:56<soundness::N::E>#1 made=spec:149:42-149:47 expr 'value' -> CondOp<soundness::N::E, soundness::N::a>::value@88:61 spec=soundness::UseCondEnum@149:56
 keys  key=default:soundness::UseCondEnum@149:56<soundness::N::E>#1 root[0]=1
 keys  key=default:soundness::UseCondEnum@149:56<soundness::N::E>#1 unaccounted-misses=1
+keys  key=default:soundness::UseCondEnum@149:56<soundness::N::E>#1 miss-at=149:56 reason=miss-in-key
 keys  key=default:soundness::UseEq@138:54<soundness::N::E>#1 rows=2 unaccounted=1 cert=0
 keys  key=default:soundness::UseEq@138:54<soundness::N::E>#1 place=written:nns@159:15
 keys  key=default:soundness::UseEq@138:54<soundness::N::E>#1 made=spec:138:36-138:37 expr 'a' -> soundness::N::a@107:10 spec=soundness::UseEq@138:54
 keys  key=default:soundness::UseEq@138:54<soundness::N::E>#1 made=spec:138:40-138:45 expr 'value' -> soundness::EqV<soundness::N::E, soundness::N::a>::value@137:59 spec=soundness::UseEq@138:54
 keys  key=default:soundness::UseEq@138:54<soundness::N::E>#1 root[0]=true
 keys  key=default:soundness::UseEq@138:54<soundness::N::E>#1 unaccounted-misses=1
+keys  key=default:soundness::UseEq@138:54<soundness::N::E>#1 miss-at=138:54 reason=miss-in-key
 keys  key=default:soundness::UseNeg@136:54<soundness::N::E>#1 rows=2 unaccounted=1 cert=0
 keys  key=default:soundness::UseNeg@136:54<soundness::N::E>#1 place=written:nns@158:15
 keys  key=default:soundness::UseNeg@136:54<soundness::N::E>#1 made=spec:136:36-136:37 expr 'a' -> soundness::N::a@107:10 spec=soundness::UseNeg@136:54
 keys  key=default:soundness::UseNeg@136:54<soundness::N::E>#1 made=spec:136:40-136:45 expr 'value' -> soundness::NegV<soundness::N::E, soundness::N::a>::value@135:59 spec=soundness::UseNeg@136:54
 keys  key=default:soundness::UseNeg@136:54<soundness::N::E>#1 root[0]=-1
 keys  key=default:soundness::UseNeg@136:54<soundness::N::E>#1 unaccounted-misses=1
+keys  key=default:soundness::UseNeg@136:54<soundness::N::E>#1 miss-at=136:54 reason=miss-in-key
 keys  key=default:soundness::UseOr@134:53<soundness::N::E>#1 rows=2 unaccounted=1 cert=0
 keys  key=default:soundness::UseOr@134:53<soundness::N::E>#1 place=written:nns@157:15
 keys  key=default:soundness::UseOr@134:53<soundness::N::E>#1 made=spec:134:35-134:36 expr 'a' -> soundness::N::a@107:10 spec=soundness::UseOr@134:53
 keys  key=default:soundness::UseOr@134:53<soundness::N::E>#1 made=spec:134:39-134:44 expr 'value' -> soundness::OrV<soundness::N::E, soundness::N::a>::value@133:58 spec=soundness::UseOr@134:53
 keys  key=default:soundness::UseOr@134:53<soundness::N::E>#1 root[0]=1
 keys  key=default:soundness::UseOr@134:53<soundness::N::E>#1 unaccounted-misses=1
+keys  key=default:soundness::UseOr@134:53<soundness::N::E>#1 miss-at=134:53 reason=miss-in-key
 keys  key=default:traits::match_cv@45:8<void *const, void *, true>#3 rows=1 unaccounted=0 cert=1
 keys  key=default:traits::match_cv@45:8<void *const, void *, true>#3 place=written:nns@59:23
 keys  key=default:traits::match_cv@45:8<void *const, void *, true>#3 made=spec:44:78-44:83 expr 'value' -> traits::integral_constant<bool, false>::value@23:22 spec=traits::match_cv@45:8 naming=traits::is_volatile<void *const>@31:26
@@ -577,32 +583,38 @@ keys  key=sat:soundness::BoxFour@115:27<soundness::N::X> made=spec:115:59-115:61
 keys  key=sat:soundness::BoxFour@115:27<soundness::N::X> made=tokenless:115:62  builtin-conversion -> (builtin) in=soundness::BoxFour@115:27 spec=soundness::BoxFour@115:27 how=builtin
 keys  key=sat:soundness::BoxFour@115:27<soundness::N::X> root[0]=SizeOf<Box<X>>::value == 4
 keys  key=sat:soundness::BoxFour@115:27<soundness::N::X> unaccounted-misses=1
+keys  key=sat:soundness::BoxFour@115:27<soundness::N::X> miss-at=115:37 reason=miss-in-constraint
 keys  key=sat:soundness::DtCmp<soundness::N::E>::~DtCmp@148:34<soundness::N::E> rows=1 unaccounted=1 cert=0
 keys  key=sat:soundness::DtCmp<soundness::N::E>::~DtCmp@148:34<soundness::N::E> made=spec:148:64-148:65 expr 'a' -> soundness::N::a@107:10 spec=soundness::DtCmp<soundness::N::E>::~DtCmp@148:34
 keys  key=sat:soundness::DtCmp<soundness::N::E>::~DtCmp@148:34<soundness::N::E> place=unplaced reason=unswept:spec-replay
 keys  key=sat:soundness::DtCmp<soundness::N::E>::~DtCmp@148:34<soundness::N::E> root[0]=cmpv
 keys  key=sat:soundness::DtCmp<soundness::N::E>::~DtCmp@148:34<soundness::N::E> unaccounted-misses=1
+keys  key=sat:soundness::DtCmp<soundness::N::E>::~DtCmp@148:34<soundness::N::E> miss-at=148:53 reason=miss-in-value
 keys  key=sat:soundness::DtEq<soundness::N::E>::~DtEq@146:33<soundness::N::E> rows=1 unaccounted=1 cert=0
 keys  key=sat:soundness::DtEq<soundness::N::E>::~DtEq@146:33<soundness::N::E> made=spec:146:61-146:62 expr 'a' -> soundness::N::a@107:10 spec=soundness::DtEq<soundness::N::E>::~DtEq@146:33
 keys  key=sat:soundness::DtEq<soundness::N::E>::~DtEq@146:33<soundness::N::E> place=unplaced reason=unswept:spec-replay
 keys  key=sat:soundness::DtEq<soundness::N::E>::~DtEq@146:33<soundness::N::E> root[0]=eqv
 keys  key=sat:soundness::DtEq<soundness::N::E>::~DtEq@146:33<soundness::N::E> unaccounted-misses=1
+keys  key=sat:soundness::DtEq<soundness::N::E>::~DtEq@146:33<soundness::N::E> miss-at=146:51 reason=miss-in-value
 keys  key=sat:soundness::DtNeg<soundness::N::E>::~DtNeg@144:34<soundness::N::E> rows=2 unaccounted=1 cert=0
 keys  key=sat:soundness::DtNeg<soundness::N::E>::~DtNeg@144:34<soundness::N::E> made=spec:144:64-144:65 expr 'a' -> soundness::N::a@107:10 spec=soundness::DtNeg<soundness::N::E>::~DtNeg@144:34
 keys  key=sat:soundness::DtNeg<soundness::N::E>::~DtNeg@144:34<soundness::N::E> made=spec:144:67-144:69 operator '==' -> (builtin) spec=soundness::DtNeg<soundness::N::E>::~DtNeg@144:34 how=builtin routes=none
 keys  key=sat:soundness::DtNeg<soundness::N::E>::~DtNeg@144:34<soundness::N::E> place=unplaced reason=unswept:spec-replay
 keys  key=sat:soundness::DtNeg<soundness::N::E>::~DtNeg@144:34<soundness::N::E> root[0]=negv<soundness::N::E, E::a> == -1
 keys  key=sat:soundness::DtNeg<soundness::N::E>::~DtNeg@144:34<soundness::N::E> unaccounted-misses=1
+keys  key=sat:soundness::DtNeg<soundness::N::E>::~DtNeg@144:34<soundness::N::E> miss-at=144:53 reason=miss-in-value
 keys  key=sat:soundness::DtOr<soundness::N::E>::~DtOr@142:33<soundness::N::E> rows=2 unaccounted=1 cert=0
 keys  key=sat:soundness::DtOr<soundness::N::E>::~DtOr@142:33<soundness::N::E> made=spec:142:61-142:62 expr 'a' -> soundness::N::a@107:10 spec=soundness::DtOr<soundness::N::E>::~DtOr@142:33
 keys  key=sat:soundness::DtOr<soundness::N::E>::~DtOr@142:33<soundness::N::E> made=spec:142:64-142:66 operator '==' -> (builtin) spec=soundness::DtOr<soundness::N::E>::~DtOr@142:33 how=builtin routes=none
 keys  key=sat:soundness::DtOr<soundness::N::E>::~DtOr@142:33<soundness::N::E> place=unplaced reason=unswept:spec-replay
 keys  key=sat:soundness::DtOr<soundness::N::E>::~DtOr@142:33<soundness::N::E> root[0]=orv<soundness::N::E, E::a> == 1
 keys  key=sat:soundness::DtOr<soundness::N::E>::~DtOr@142:33<soundness::N::E> unaccounted-misses=1
+keys  key=sat:soundness::DtOr<soundness::N::E>::~DtOr@142:33<soundness::N::E> miss-at=142:51 reason=miss-in-value
 keys  key=sat:soundness::DtorBox<soundness::Box<soundness::N::X>>::~DtorBox@116:36<soundness::Box<soundness::N::X>> rows=0 unaccounted=1 unsatisfied cert=0
 keys  key=sat:soundness::DtorBox<soundness::Box<soundness::N::X>>::~DtorBox@116:36<soundness::Box<soundness::N::X>> place=unplaced reason=unswept:spec-replay
 keys  key=sat:soundness::DtorBox<soundness::Box<soundness::N::X>>::~DtorBox@116:36<soundness::Box<soundness::N::X>> root[0]=is_size4
 keys  key=sat:soundness::DtorBox<soundness::Box<soundness::N::X>>::~DtorBox@116:36<soundness::Box<soundness::N::X>> unaccounted-misses=1
+keys  key=sat:soundness::DtorBox<soundness::Box<soundness::N::X>>::~DtorBox@116:36<soundness::Box<soundness::N::X>> miss-at=116:56 reason=miss-in-value
 keys  key=sat:soundness::HasBar@112:27<soundness::N::X> rows=1 unaccounted=0 unsatisfied cert=1
 keys  key=sat:soundness::HasBar@112:27<soundness::N::X> place=subst:base-clause:soundness::BaseTrait@122:26<soundness::N::X>
 keys  key=sat:soundness::HasBar@112:27<soundness::N::X> place=subst:base-clause:soundness::SiblingImpure@125:26<soundness::N::X>

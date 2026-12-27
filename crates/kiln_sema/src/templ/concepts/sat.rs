@@ -502,18 +502,26 @@ impl Sema<'_, '_> {
         let suppress = self.inst.suppress_access.replace(false);
         let (ok, mut records) = self.in_inst_context(ctx, |s| {
             let identity = s.satisfaction_key(entity, levels, shown);
-            let key = identity.and_then(|d| {
+            // A key that is committed already keeps its account.
+            let trivial = identity.filter(|&d| {
                 let refs = &s.ast.written_refs;
-                let committed = refs.subst_key_of(d.kind, d.template, d.args, 0).is_some();
-                (committed || !s.delegation_trivial(d))
-                    .then(|| {
-                        s.key_scope_open_with_region(d.kind, d.template, entity, d.args, 0, None)
-                    })
-                    .flatten()
+                refs.subst_key_of(d.kind, d.template, d.args, 0).is_none()
+                    && s.delegation_trivial(d)
+                    // A head bit that can still be charged needs a key to
+                    // wait on it.
+                    && (refs.is_judged_check(d)
+                        || !s.late_pending(crate::written_keys::LateNode::Extent(d.template)))
+            });
+            let key = identity.filter(|_| trivial.is_none()).and_then(|d| {
+                s.key_scope_open_with_region(d.kind, d.template, entity, d.args, 0, None)
             });
             if let (Some(id), Some(sp)) = (key, spelling) {
                 let written = usize::from(sp.written);
                 s.key_scope_set_spelling(id, sp.args, written, sp.formed, sp.rest);
+            }
+            let outside = s.key_scopes.outside_kept_check;
+            if trivial.is_some_and(|d| s.ast.written_refs.is_judged_check(d)) {
+                s.key_scopes.outside_kept_check = s.key_scopes.scopes.len() as u32;
             }
             let errors = s.errors_so_far();
             let mut roots = key.filter(|&id| s.key_scope_records(id)).map(|_| Vec::new());
@@ -529,6 +537,7 @@ impl Sema<'_, '_> {
                     }
                 }
             }
+            s.key_scopes.outside_kept_check = outside;
             let completed = (ok || !records.is_empty()) && s.errors_so_far() == errors;
             if let Some(id) = key {
                 if let Some(roots) = roots {
@@ -540,6 +549,10 @@ impl Sema<'_, '_> {
             }
             if completed {
                 s.note_completed_written_substitution(identity);
+                // Trivial once and for all (spec/ast.md §18.14.4).
+                if let Some(d) = trivial {
+                    s.ast.written_refs.note_judged_check(d.template, d.args);
+                }
             }
             (ok, records)
         });
@@ -800,8 +813,25 @@ impl Sema<'_, '_> {
     /// result is ill-formed NDR, [temp.constr.atomic]/3). An evaluation
     /// that emitted an error, or whose arguments are dependent, is not
     /// cached, so its diagnostics are not lost on a later hit.
-    #[allow(clippy::too_many_lines, reason = "one cache probe, evaluation and commit sequence")]
     fn sat_atom(
+        &mut self,
+        entity: DeclId,
+        e: ExprId,
+        levels: &MultiLevelArgs,
+        recs: &mut Vec<SatRecord>,
+        roots: &mut Option<Vec<RootSlot>>,
+    ) -> bool {
+        let watch = self.miss_watch();
+        let ok = self.sat_atom_unwatched(entity, e, levels, recs, roots);
+        self.end_miss_watch(watch, SkipReason::MissInConstraint, |s| {
+            (s.begin_loc(e), Some(s.ast.end_loc(e)))
+        });
+        ok
+    }
+
+    /// [`Self::sat_atom`] without the place of a miss.
+    #[allow(clippy::too_many_lines, reason = "one cache probe, evaluation and commit sequence")]
+    fn sat_atom_unwatched(
         &mut self,
         entity: DeclId,
         e: ExprId,

@@ -259,6 +259,8 @@ Differences from clang's PCH (spec/pch.md "Deviations from clang"):
   accepted, and a same-size edit is reported as `content changed`;
   clang compares modification times (`mtime changed (was N, now M)`)
   and can miss an edit made within the same second.
+- **A symbolic link as `-o`** stays, and the file it names becomes the
+  PCH; clang replaces the link itself.
 - **The header's diagnostics** are not repeated by a consumer that
   restores, as in clang; one that replays repeats them.
 - **`-verify`** consumers replay when the header reported diagnostics or

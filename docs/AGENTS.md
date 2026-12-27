@@ -115,6 +115,9 @@ reviewable diff (roughly: one module, one spec section, < ~2k lines).
    19 headers), which writes the host architecture's lines only. Lowered
    counts may be re-recorded freely; every shard prints the lines that can
    be lowered (spec/harness.md "Keys-sweep ratchet").
+   A new test in `tests/conformance/written_refs/` compiles in `cargo xtask
+   written-refs census --suite conformance --check`; if that reports a rise,
+   record the census again with `--update` and give the reason in the PR.
 
 ## Review gates (supervisor)
 

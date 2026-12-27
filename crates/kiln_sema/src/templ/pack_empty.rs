@@ -494,7 +494,13 @@ impl Sema<'_, '_> {
         }
     }
 
-    fn collect_arg_packs(&self, a: TemplateArg, loc: Loc, col: &mut PackCollector, depth: u32) {
+    pub(crate) fn collect_arg_packs(
+        &self,
+        a: TemplateArg,
+        loc: Loc,
+        col: &mut PackCollector,
+        depth: u32,
+    ) {
         if col.unknown {
             return;
         }

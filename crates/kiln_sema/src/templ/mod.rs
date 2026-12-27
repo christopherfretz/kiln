@@ -103,6 +103,10 @@ pub(crate) struct HeadBuild {
     /// parameters and requires-clause (empty when `-fkiln-written-ref-keys` is
     /// off; spec/ast.md §18.14, WP-4245).
     region_spans: Vec<kiln_ast::written_refs::RegionSpan>,
+    /// The declaration's qualifier names the class whose head this one
+    /// repeats, and [`Sema::check_template_heads_match`] found the two
+    /// equivalent ([temp.mem]/1; spec/ast.md §18.19 "Copies of a class's head").
+    repeats_class: bool,
 }
 
 /// What a class of an out-of-line declaration's qualifier expects of
@@ -279,6 +283,7 @@ impl HeadBuild {
             uses: None,
             refs: (0, 0),
             region_spans: Vec::new(),
+            repeats_class: false,
         }
     }
 }
@@ -1084,6 +1089,7 @@ impl Sema<'_, '_> {
             uses: None,
             refs: (ref_start, ref_start),
             region_spans: Vec::new(),
+            repeats_class: false,
         });
         self.scopes.push(Scope::new(ScopeKind::TemplateParams, None));
         self.ast.templates.dependent_depth += 1;
@@ -1109,6 +1115,7 @@ impl Sema<'_, '_> {
             uses: None,
             refs: (0, 0),
             region_spans: Vec::new(),
+            repeats_class: false,
         });
         let f = self.func.as_ref().map(|f| f.decl);
         self.templ.expansions_open.push((f, self.ast.templates.dependent_depth));
@@ -1423,6 +1430,7 @@ impl Sema<'_, '_> {
             uses: None,
             refs: (ref_start, ref_start),
             region_spans: Vec::new(),
+            repeats_class: false,
         });
         self.scopes.push(Scope::new(ScopeKind::TemplateParams, None));
         self.ast.templates.dependent_depth += 1;
@@ -1881,7 +1889,8 @@ impl Sema<'_, '_> {
                     if let Some(list) = self.templ.heads[i].list
                         && !self.templ.heads[i].invented
                     {
-                        let _ = self.check_template_heads_match(list, expected);
+                        self.templ.heads[i].repeats_class =
+                            self.check_template_heads_match(list, expected);
                         self.reject_member_template_defaults(list);
                     }
                     member_of_template = true;
@@ -2683,6 +2692,7 @@ impl Sema<'_, '_> {
             uses: None,
             refs: (0, 0),
             region_spans: Vec::new(),
+            repeats_class: false,
         });
         let mut s = Scope::new(ScopeKind::TemplateParams, None);
         for p in params {
@@ -2759,6 +2769,7 @@ impl Sema<'_, '_> {
                 uses: None,
                 refs: (0, 0),
                 region_spans: Vec::new(),
+                repeats_class: false,
             });
             self.ast.templates.dependent_depth += 1;
             self.templ.invented = 0;
@@ -3156,7 +3167,9 @@ impl Sema<'_, '_> {
 
     /// Attach the head's spans to the class or variable template declaration
     /// that wrote this list. Other template kinds record their head spans
-    /// when they are formed.
+    /// when they are formed. A head that repeats the one of the class of an
+    /// out-of-class member gives the member's declaration `Enclosing` spans
+    /// (spec/ast.md §18.19 "Copies of a class's head").
     pub fn note_primary_template_head_region(
         &mut self,
         mark: Option<kiln_ast::written_refs::RefMark>,
@@ -3167,17 +3180,38 @@ impl Sema<'_, '_> {
             return;
         }
         let Some(mark) = mark else { return };
-        let Some(head) = self.templ.heads.last().filter(|h| h.list == Some(list)) else { return };
+        // The invented head of an abbreviated member (`void G<T>::m(auto)`)
+        // is still open above the one it repeats.
+        let Some(head) = self.templ.heads.iter().rev().find(|h| h.list == Some(list)) else {
+            return;
+        };
         if head.region_spans.is_empty() {
             return;
         }
         let Some(owner) = self.template_head_owner(mark.decls).or(parsed) else { return };
         let template = self.ast.described_template(owner).unwrap_or(owner);
+        if head.repeats_class {
+            let repeated = |s: &kiln_ast::written_refs::RegionSpan| {
+                // The member's own trailing requires-clause is noted on the
+                // innermost head as well, after the head's last name.
+                let written = s.lo < s.hi && s.hi <= head.refs.1;
+                let part = s.part.repeated().filter(|_| written)?;
+                Some(kiln_ast::written_refs::RegionSpan { part, index: head.depth, ..*s })
+            };
+            let spans: Vec<_> = head.region_spans.iter().filter_map(repeated).collect();
+            for span in spans {
+                self.ast.written_refs.append_subst_region(template, span);
+            }
+            return;
+        }
         if matches!(self.kind_of(template), DeclKind::ClassTemplate | DeclKind::VarTemplate)
             && self.ast.template_info(template).is_some_and(|info| info.params == list)
             && !self.ast.written_refs.has_subst_region(template)
         {
-            self.ast.written_refs.set_subst_region(template, &head.region_spans);
+            // The class heads and arguments it repeats are already there.
+            let mut spans = head.region_spans.clone();
+            spans.extend_from_slice(self.ast.written_refs.subst_region_spans(template));
+            self.ast.written_refs.set_subst_region(template, &spans);
         }
     }
 
@@ -3204,6 +3238,8 @@ impl Sema<'_, '_> {
         let list = info.params;
         let pl = *self.ast.templates.param_list(list);
         let mut spans: Vec<RegionSpan> = Vec::new();
+        // The constraints that no key may read (`AbbreviatedConstraint`).
+        let mut withheld: Vec<RegionSpan> = Vec::new();
         let mut allow_constraint = false;
         if let Some(head) = self.templ.heads.iter().rev().find(|h| h.list == Some(list)) {
             // Without the span of one of its constraints the declaration
@@ -3212,6 +3248,13 @@ impl Sema<'_, '_> {
             allow_constraint = self.constraint_spans_complete(&pl, &head.region_spans, d);
             for &s in &head.region_spans {
                 if s.part == RegionPart::Constraint && !allow_constraint {
+                    let is_param_type = head
+                        .region_spans
+                        .iter()
+                        .any(|t| t.part == RegionPart::NttpType && (t.lo, t.hi) == (s.lo, s.hi));
+                    if !d.lambda && s.lo < s.hi && !is_param_type {
+                        withheld.push(RegionSpan { part: RegionPart::AbbreviatedConstraint, ..s });
+                    }
                     continue;
                 }
                 if allow_constraint
@@ -3280,7 +3323,8 @@ impl Sema<'_, '_> {
         }
         // A member's repeated partial arguments are for coverage queries.
         // They cannot replace the empty signature marker of a deduction.
-        spans.extend(self.member_partial_args_span(d));
+        spans.extend(self.partial_args_spans(&d.partial_args_refs, d.qualifier));
+        spans.extend(withheld);
         if overflowed || spans.len() > usize::from(u16::MAX) {
             self.ast.written_refs.clear_subst_region(tmpl);
             return;
@@ -3346,8 +3390,8 @@ impl Sema<'_, '_> {
         }
         if spans.len() == before {
             if !had {
-                let mark = RegionSpan { lo: 0, hi: 0, part: RegionPart::ReturnType, index: 0 };
-                self.ast.written_refs.set_subst_region(decl, &[mark]);
+                spans.push(RegionSpan { lo: 0, hi: 0, part: RegionPart::ReturnType, index: 0 });
+                self.ast.written_refs.set_subst_region(decl, &spans);
             }
             return;
         }
@@ -3419,9 +3463,7 @@ impl Sema<'_, '_> {
         if let Some((lo, hi)) = d.trailing_return_refs {
             push(lo, hi, RegionPart::ReturnType, 0);
         }
-        if let Some(all) = self.member_partial_args_span(d) {
-            spans.push(all);
-        }
+        spans.extend(self.partial_args_spans(&d.partial_args_refs, d.qualifier));
         spans.sort_unstable_by_key(|s| (s.lo, s.hi, s.part, s.index));
         self.append_coverage_spans(f, &spans);
     }
@@ -3467,22 +3509,51 @@ impl Sema<'_, '_> {
                 });
             }
         }
-        spans.extend(self.member_partial_args_span(declarator));
+        spans.extend(self.partial_args_spans(&declarator.partial_args_refs, declarator.qualifier));
         spans.sort_unstable_by_key(|s| (s.lo, s.hi, s.part, s.index));
         self.append_coverage_spans(var, &spans);
     }
 
-    /// The out-of-line member's written copy of a class partial's argument
-    /// list. Stored on the member, outside the partial match's key region.
-    fn member_partial_args_span(
+    /// The copies of class partial specializations' arguments in the
+    /// qualifier of an out-of-class declaration, outside the partial match's
+    /// key region: `Args` for the class `member_of` that a function or a
+    /// variable is a member of, else `EnclosingArgs` with the depth of the
+    /// partial specialization's head.
+    fn partial_args_spans(
         &self,
-        d: &crate::Declarator,
-    ) -> Option<kiln_ast::written_refs::RegionSpan> {
+        written: &[crate::PartialArgsRefs],
+        member_of: Option<DeclId>,
+    ) -> Vec<kiln_ast::written_refs::RegionSpan> {
         use kiln_ast::written_refs::{RegionPart, RegionSpan};
 
-        self.ast.partial_spec_info(d.qualifier?)?;
-        let (lo, hi) = d.partial_args_refs?;
-        (lo < hi).then_some(RegionSpan { lo, hi, part: RegionPart::Args, index: 0 })
+        let span = |r: &crate::PartialArgsRefs| {
+            let (lo, hi) = (r.lo, r.hi);
+            if lo >= hi {
+                return None;
+            }
+            if member_of.is_some_and(|c| self.ast.first(c) == self.ast.first(r.partial)) {
+                return Some(RegionSpan { lo, hi, part: RegionPart::Args, index: 0 });
+            }
+            let (_, partial) = self.ast.partial_spec_info(r.partial)?;
+            let params = self.ast.templates.param_list(partial.params).params;
+            let first = self.ast.lists.iter::<DeclId>(params).next()?;
+            let index = self.ast.template_parm(first)?.depth;
+            Some(RegionSpan { lo, hi, part: RegionPart::EnclosingArgs, index })
+        };
+        written.iter().filter_map(span).collect()
+    }
+
+    /// Records the class partial specializations' arguments that the
+    /// qualifier of the out-of-class class or enumeration `d` repeats
+    /// (spec/ast.md §18.19 "Copies of a class's head"; keys on only).
+    pub fn note_enclosing_partial_args(&mut self, d: DeclId, written: &[crate::PartialArgsRefs]) {
+        if !self.ast.written_refs.subst_keys_on() || !self.inst.stack.is_empty() {
+            return;
+        }
+        let owner = self.ast.described_template(d).unwrap_or(d);
+        for span in self.partial_args_spans(written, None) {
+            self.ast.written_refs.append_subst_region(owner, span);
+        }
     }
 
     /// Records the written enum-base `[lo, hi)` of templated enumeration

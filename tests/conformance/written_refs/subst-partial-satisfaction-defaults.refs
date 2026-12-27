@@ -52,6 +52,7 @@ keys  key=sat:Nested@25:36<n1::A, (no value)> skipped=0 unrecorded=1 text-only=0
 keys  key=sat:Nested@25:36<n1::A, (no value)> place=subst:sat:NestedCaller@26:27<n1::A>
 keys  key=sat:Nested@25:36<n1::A, (no value)> root[0]=true
 keys  key=sat:Nested@25:36<n1::A, (no value)> unaccounted-misses=1
+keys  key=sat:Nested@25:36<n1::A, (no value)> miss-at=25:45 reason=miss-in-constraint
 keys  key=sat:NestedCaller@26:27<n1::A> rows=1 unaccounted=0 cert=0
 keys  key=sat:NestedCaller@26:27<n1::A> delegation=sat:Nested@25:36<n1::A, (no value)>
 keys  key=sat:NestedCaller@26:27<n1::A> place=written:concept@30:15
@@ -61,11 +62,13 @@ keys  key=sat:TypeCaller@23:27<n1::A> skipped=0 unrecorded=1 text-only=0 through
 keys  key=sat:TypeCaller@23:27<n1::A> place=written:concept@28:15
 keys  key=sat:TypeCaller@23:27<n1::A> root[0]=true
 keys  key=sat:TypeCaller@23:27<n1::A> unaccounted-misses=1
+keys  key=sat:TypeCaller@23:27<n1::A> miss-at=23:40 reason=miss-in-constraint
 keys  key=sat:ValueCaller@24:27<n1::A> rows=1 unaccounted=1 cert=0
 keys  key=sat:ValueCaller@24:27<n1::A> skipped=0 unrecorded=1 text-only=0 through=0
 keys  key=sat:ValueCaller@24:27<n1::A> place=written:concept@29:15
 keys  key=sat:ValueCaller@24:27<n1::A> root[0]=true
 keys  key=sat:ValueCaller@24:27<n1::A> unaccounted-misses=1
+keys  key=sat:ValueCaller@24:27<n1::A> miss-at=24:41 reason=miss-in-constraint
 token-less  18:49  builtin-conversion -> (builtin) in=TypeDefault@19:9 spec=TypeDefault@19:9 how=builtin
 token-less  19:64  builtin-conversion -> (builtin) in=TypeDefault@19:9 how=builtin
 token-less  20:36  builtin-conversion -> (builtin) in=ValueDefault@21:9 spec=ValueDefault@21:9 how=builtin

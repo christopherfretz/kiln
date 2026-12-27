@@ -241,9 +241,15 @@ mod tests {
             entries: entries.index() as u32,
             decls: 0,
             token_less: 0,
+            judged_checks: 0,
         };
         let mut t = full.clone();
-        t.truncate(RefMark { entries: full.len() as u32, decls: 0, token_less: 0 });
+        t.truncate(RefMark {
+            entries: full.len() as u32,
+            decls: 0,
+            token_less: 0,
+            judged_checks: 0,
+        });
         assert_eq!(t.pseudo_dtor_links().len(), 1, "no row was dropped");
         // Without the destroyed type's name, and without either.
         for m in [q, f] {

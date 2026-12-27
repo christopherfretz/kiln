@@ -60,7 +60,7 @@ pub fn packaged_gcc_driver(
 }
 
 /// An executable that is no compiler driver.
-#[allow(dead_code, reason = "used by one of the two test crates that include this file")]
+#[allow(dead_code, reason = "not used by every test crate that includes this file")]
 pub fn other_program() -> Vec<u8> {
     elf(b"no compiler\0")
 }
