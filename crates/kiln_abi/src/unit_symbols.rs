@@ -403,29 +403,35 @@ impl Unit<'_> {
     /// Whether the family names `d` as kiln does.
     fn agrees(&self, d: DeclId) -> Result<(), Reason> {
         match self.compiler.family {
-            Family::Clang if self.is_inherited_template_default(d) => Err(Reason::KnownDivergence),
+            Family::Clang if self.is_inherited_without_symbol(d) => Err(Reason::KnownDivergence),
             Family::Clang => Ok(()),
             Family::Gnu => gnu::agrees(self.ast, self.compiler.version, &self.apart_closures, d),
         }
     }
 
-    /// Whether `d` stands for a specialization of an inherited constructor
-    /// template that has no named parameter, with or without `...`
-    /// (`struct D : B { using B::B; D(D&&) = default; };` with
-    /// `template <class... T> B(T...)` or `template <class T = int>
-    /// B(...)`). clang declares a default constructor there (`_ZN1DC2Ev`),
-    /// kiln uses the inherited one (`_ZN1DCI21BIJEEEDpT_`). No name is lost:
-    /// a call with arguments for the `...` is one clang makes without a
-    /// symbol for the inherited constructor.
-    fn is_inherited_template_default(&self, d: DeclId) -> bool {
+    /// Whether `d` is an inherited constructor that clang does not call by a
+    /// name of its own.
+    ///
+    /// One declared with `...`: clang calls the base's constructor in place,
+    /// so `_ZN1DCI21BEiz` is no symbol for `struct D : B { using B::B; };`
+    /// with `B(int, ...)`. (The constructor of a virtual base is the
+    /// exception: a class derived from `D` calls `_ZN1DCI21VEiz`, which this
+    /// refuses too.)
+    ///
+    /// Or one without a parameter, which is a specialization of a template,
+    /// a default constructor not being inherited (`D(D&&) = default;` beside
+    /// `using B::B;` with `template <class... T> B(T...)`): clang declares a
+    /// default constructor (`_ZN1DC2Ev`), kiln uses the inherited one
+    /// (`_ZN1DCI21BIJEEEDpT_`).
+    fn is_inherited_without_symbol(&self, d: DeclId) -> bool {
         let ast = self.ast;
-        ast.decls.inherited_ctor(d).is_some_and(|b| ast.spec_info(b).is_some())
+        ast.decls.inherited_ctor(d).is_some()
             && ast
                 .decls
                 .get(d)
                 .ty()
                 .and_then(|t| ast.types.proto(t))
-                .is_some_and(|p| p.num_params() == 0)
+                .is_some_and(|p| p.variadic() || p.num_params() == 0)
     }
 
     /// Whether the family derives the names of the guard and the TLS

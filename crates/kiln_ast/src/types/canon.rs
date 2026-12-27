@@ -8,8 +8,8 @@ use super::context::{
 };
 use super::func::{ExcSpec, FuncInfo, FuncProto, NoexceptValue};
 use super::kinds::{
-    AddrSpace, AutoKeyword, BuiltinType, Quals, TagKeyword, TypeAttrKind, TypeFlags, TypeKind,
-    UnaryTransformKind, VectorKind,
+    AddrSpace, AutoKeyword, BuiltinType, Quals, RefQual, TagKeyword, TypeAttrKind, TypeFlags,
+    TypeKind, UnaryTransformKind, VectorKind,
 };
 use super::names::TemplateName;
 use super::node::{ConstArray, ExcKey, Key};
@@ -497,6 +497,21 @@ impl TypeContext {
             }
             _ => return Some(c),
         };
+        self.lookup(&key).ok().map(QualType::from)
+    }
+
+    /// The canonical function type `q` without `noexcept`, and without the
+    /// qualifiers of its object parameter (`const`, `volatile`, `&`, `&&`)
+    /// too if `unqualified`, if it is interned already: a read-only lookup
+    /// like [`Self::find_complex`]. `None` for any other type.
+    pub fn find_potentially_throwing(&self, q: QualType, unqualified: bool) -> Option<QualType> {
+        let TypeView::Function(p) = self.view(self.canonical(q).ty()) else { return None };
+        let mut info = p.info();
+        if unqualified {
+            info = info.with_this_quals(Quals::NONE).with_ref_qual(RefQual::None);
+        }
+        let exc = Self::exc_key(ExcSpec::None, &[])?;
+        let key = Key::Func { ret: p.ret(), params: self.params(&p), info, exc };
         self.lookup(&key).ok().map(QualType::from)
     }
 

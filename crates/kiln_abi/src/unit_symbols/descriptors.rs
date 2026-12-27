@@ -18,8 +18,12 @@ use kiln_source::fx::FxHashSet;
 ///
 /// `gnu` tells how a handler and an exception specification name a reference
 /// to an array or a function: g++ takes it for the pointer the type decays to
-/// (`_ZTIP1I` for `catch (const I (&)[2])`, `_ZTIA2_1I` in clang). A type the
-/// unit does not hold is not made: the type as written stands for it.
+/// (`_ZTIP1I` for `catch (const I (&)[2])`, `_ZTIA2_1I` in clang).
+///
+/// The descriptor can be of a type the unit does not write, such as `I[2]`
+/// for `typeid(const I (*)[2])`. Such a type is looked up and not made: when
+/// the unit does not hold it, its descriptor has no row, and neither has the
+/// type as written, whose descriptor no compiler defines.
 pub(super) fn asked_for(ast: &Ast, gnu: bool) -> Vec<QualType> {
     let mut found = Found { ast, gnu, seen: FxHashSet::default(), out: Vec::new() };
     for i in 1..=ast.exprs.len() {
@@ -54,7 +58,7 @@ pub(super) fn asked_for(ast: &Ast, gnu: bool) -> Vec<QualType> {
                 if !found.decayed(t) {
                     // clang keeps the qualifiers of an array's elements here
                     // (`_ZTIA2_K1I`), and only here.
-                    found.add(found.referent(t));
+                    found.add(Some(found.referent(t)));
                 }
             }
         }
@@ -76,42 +80,51 @@ impl Found<'_> {
         if types.is_reference(t) { types.pointee(t).unwrap_or(t) } else { t }
     }
 
-    /// `t` without qualifiers, those of an array's elements included.
-    fn bare(&self, t: QualType) -> QualType {
-        self.ast.types.find_unqualified(t).unwrap_or(t)
+    /// The type whose descriptor that of a pointer (to member) to `t`
+    /// refers to, if the unit holds it: `t` without qualifiers, those of an
+    /// array's elements included, and a function type without `noexcept`.
+    /// g++ leaves out the qualifiers of a member function too (`_ZTIFvvE`
+    /// for `void (S::*)() const`, `_ZTIKFvvE` in clang).
+    fn pointee(&self, t: QualType) -> Option<QualType> {
+        let types = &self.ast.types;
+        if types.is_function(t) {
+            types.find_potentially_throwing(t, self.gnu)
+        } else {
+            types.find_unqualified(t)
+        }
     }
 
     /// The descriptor of an operand is that of the type a reference refers
-    /// to.
+    /// to, for an array without the qualifiers of its elements.
     fn operand(&mut self, t: QualType) {
-        self.add(self.bare(self.referent(t)));
+        self.add(self.ast.types.find_unqualified(self.referent(t)));
     }
 
     /// For g++, adds the pointer that type `t` of a handler or an exception
     /// specification decays to when it is a reference to an array or a
-    /// function. Whether it is one: without the reference the type is the
-    /// pointer already.
+    /// function, and what the pointer points to. Whether it is one: without
+    /// the reference the type is the pointer already.
     fn decayed(&mut self, t: QualType) -> bool {
         let types = &self.ast.types;
         let of = self.referent(t);
         if !self.gnu || types.is_dependent(t) {
             return false;
         }
-        let pointee = match types.element(types.canonical(of)) {
-            Some(e) if types.is_array(of) => self.bare(e),
-            _ if types.is_function(of) => QualType::unqual(types.canonical(of).ty()),
+        let to = match types.element(types.canonical(of)) {
+            Some(e) if types.is_array(of) => e,
+            _ if types.is_function(of) => of,
             _ => return false,
         };
-        self.add(types.find_pointer_to(pointee).unwrap_or(of));
+        let pointee = self.pointee(to);
+        self.add(pointee.and_then(|p| types.find_pointer_to(p)));
         self.add(pointee);
         true
     }
 
-    /// Adds `t` and the types its descriptor refers to. No placeholder type
-    /// comes here: an operand in error is no operand of the AST.
-    fn add(&mut self, t: QualType) {
+    /// Adds `t`, if there is one, and the types its descriptor refers to.
+    fn add(&mut self, t: Option<QualType>) {
         let types = &self.ast.types;
-        let mut next = Some(t);
+        let mut next = t;
         while let Some(t) = next.take() {
             let t = QualType::unqual(types.canonical(t).ty());
             if types.is_dependent(t) || !self.seen.insert(t) {
@@ -119,10 +132,13 @@ impl Found<'_> {
             }
             match types.canonical_view(t) {
                 TypeView::Record(d) if self.ast.definition(d).is_some() => return,
-                TypeView::Pointer(p) => next = Some(self.bare(p)),
+                // The type of a declaration in error, which a handler of a
+                // unit with errors can have: `catch (Nope (&r)[2])`.
+                TypeView::Builtin(b) if b.is_placeholder() => return,
+                TypeView::Pointer(p) => next = self.pointee(p),
                 TypeView::MemberPointer { pointee, class } => {
-                    self.add(QualType::unqual(class));
-                    next = Some(self.bare(pointee));
+                    self.add(Some(QualType::unqual(class)));
+                    next = self.pointee(pointee);
                 }
                 _ => {}
             }

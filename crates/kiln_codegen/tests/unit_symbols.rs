@@ -920,6 +920,7 @@ fn the_units_own_symbols_are_told_by_name() {
         "C",
         "_ZW3foo3barv",
         "_ZZ1fvE9__in_chrg",
+        "_ZZ1fE9__in_chrg",
         "_ZZ8_ZGIW3fooE9__in_chrg",
         "_ZZ9_ZGIW3fooE1x",
         "._anon_",
@@ -1154,26 +1155,141 @@ fn the_types_asked_for_are_the_compilers() {
     }
 }
 
-/// A type the unit does not hold is not made for its row: the array as
-/// written stands for the array without `const` (clang) and for the pointer
-/// (g++), a function for the pointer to it (g++).
-#[test]
-fn a_type_the_unit_does_not_hold_is_stood_for() {
-    let src = "
+/// A program whose descriptors are of types it does not write.
+struct Unheld {
+    name: &'static str,
+    src: &'static str,
+    /// Declarations that use the types left out.
+    held: &'static str,
+    /// The types with a row, and those without one unless `held` is there.
+    clang: (&'static [&'static str], &'static [&'static str]),
+    gnu: (&'static [&'static str], &'static [&'static str]),
+}
+
+const UNHELD: &[Unheld] = &[
+    Unheld {
+        name: "handler of an array",
+        src: "
+enum I {}; void ext(); typedef I IA[2];
+int e() { try { ext(); } catch (const IA& r) { return 1; } return 0; }
+",
+        held: "extern I* ip;",
+        clang: (&["A2_1I"], &[]),
+        gnu: (&["1I"], &["P1I"]),
+    },
+    Unheld {
+        name: "handler of a function",
+        src: "
+enum I {}; enum J {}; void ext();
+int e() { try { ext(); } catch (I (&r)(int)) { return 1; } catch (const J (&s)[3]) { return 2; } return 0; }
+",
+        held: "extern I (*fp)(int); extern J* jp; extern J ja[3];",
+        clang: (&["F1IiE"], &["A3_1J"]),
+        gnu: (&["F1IiE", "1J"], &["PF1IiE", "P1J"]),
+    },
+    Unheld {
+        name: "handler of an array of qualified elements",
+        src: "
+enum I {}; enum J {}; void ext();
+int e() { try { ext(); } catch (volatile I (&r)[2]) { return 1; } catch (J* const (&s)[3]) { return 2; } return 0; }
+",
+        held: "extern I* ip; extern I ia[2]; extern J** jpp; extern J* jpa[3];",
+        clang: (&[], &["A2_1I", "A3_P1J"]),
+        gnu: (&["1I", "P1J", "1J"], &["P1I", "PP1J"]),
+    },
+    // g++ takes the reference for a pointer to the function type without
+    // `noexcept`.
+    Unheld {
+        name: "handler of a noexcept function",
+        src: "
 enum I {}; void ext();
-int e() { try { ext(); } catch (const I (&r)[2]) { return 1; } catch (I (&r)(int)) { return 2; } return 0; }
-";
+int e() { try { ext(); } catch (I (&r)() noexcept) { return 1; } return 0; }
+",
+        held: "extern I (*fp)();",
+        clang: (&["DoF1IvE"], &[]),
+        gnu: (&[], &["PF1IvE", "F1IvE"]),
+    },
+    Unheld {
+        name: "pointer to an array",
+        src: "
+namespace std { class type_info; } enum I {};
+const std::type_info& f() { return typeid(const I (*)[2]); }
+",
+        held: "extern I ia[2];",
+        clang: (&["PA2_K1I"], &["A2_1I"]),
+        gnu: (&["PA2_K1I"], &["A2_1I"]),
+    },
+    Unheld {
+        name: "pointer to an array of unknown bound",
+        src: "
+namespace std { class type_info; } enum I {};
+const std::type_info& f() { return typeid(const I (*)[]); }
+",
+        held: "extern I a[];",
+        clang: (&["PA_K1I"], &["A_1I"]),
+        gnu: (&["PA_K1I"], &["A_1I"]),
+    },
+    Unheld {
+        name: "pointer to a noexcept function",
+        src: "
+enum I {}; struct S { I m() noexcept; }; I f(int) noexcept; I (*p)(int) noexcept = f;
+void t1() { throw p; } void t2() { throw &S::m; }
+void t3() { try { t1(); } catch (I (*)(int) noexcept) {} }
+",
+        held: "I g(int); I h();",
+        clang: (&["1S", "PDoF1IiE", "M1SDoF1IvE"], &["F1IiE", "F1IvE"]),
+        gnu: (&["1S", "PDoF1IiE", "M1SDoF1IvE"], &["F1IiE", "F1IvE"]),
+    },
+    // The qualifiers of a member function are part of the function type for
+    // clang and not for g++.
+    Unheld {
+        name: "pointer to a qualified member function",
+        src: "
+namespace std { class type_info; } enum I {}; struct S {};
+const std::type_info& f() { return typeid(I (S::*)() const); }
+const std::type_info& g() { return typeid(I (S::*)(int) & noexcept); }
+",
+        held: "I h(); I k(int); typedef I L(int) &;",
+        clang: (&["1S", "M1SKF1IvE", "KF1IvE", "M1SDoF1IiRE"], &["F1IiRE"]),
+        gnu: (&["1S", "M1SKF1IvE", "M1SDoF1IiRE"], &["F1IvE", "F1IiE"]),
+    },
+];
+
+/// A descriptor of a type the unit does not hold has no row, and nothing
+/// stands for it: every row is of a descriptor the compilers define. With a
+/// declaration that uses the type the row is there.
+#[test]
+fn a_descriptor_of_a_type_the_unit_does_not_hold_has_no_row() {
     let set = |l: &[&str]| -> BTreeSet<String> { l.iter().map(|&n| n.to_owned()).collect() };
-    for v in [19, 22] {
-        assert_eq!(described(src, Compiler::clang(v), Std::Cxx23), set(&["A2_K1I", "F1IiE"]));
-    }
-    for v in [13, 14, 16] {
-        assert_eq!(described(src, Compiler::gnu(v), Std::Cxx23), set(&["A2_K1I", "1I", "F1IiE"]));
+    let (real, _) = compilers();
+    for u in UNHELD {
+        let held = format!("{}{}\n", u.src, u.held);
+        for c in [
+            Compiler::clang(19),
+            Compiler::clang(22),
+            Compiler::gnu(13),
+            Compiler::gnu(14),
+            Compiler::gnu(16),
+        ] {
+            let (rows, without) = if c.family == Family::Clang { u.clang } else { u.gnu };
+            let all: BTreeSet<String> = set(rows).union(&set(without)).cloned().collect();
+            assert_eq!(described(u.src, c, Std::Cxx23), set(rows), "{} for {c:?}", u.name);
+            assert_eq!(described(&held, c, Std::Cxx23), all, "{}, held, for {c:?}", u.name);
+            for r in real.iter().filter(|r| r.compiler == c) {
+                for src in [u.src, &held] {
+                    let made: BTreeSet<String> = defined(r, u.name, src, &[])
+                        .iter()
+                        .filter_map(|n| Some(n.strip_prefix("_ZTI")?.to_owned()))
+                        .collect();
+                    assert_eq!(made, all, "{} by {}", u.name, r.command);
+                }
+            }
+        }
     }
 }
 
-/// Neither a dependent type nor the type of an operand in error has a
-/// descriptor.
+/// Neither a dependent type nor the type of an operand or a handler in error
+/// has a descriptor.
 #[test]
 fn a_type_without_a_descriptor_has_no_row() {
     let src = "
@@ -1197,6 +1313,21 @@ template <int N> void h() { try {} catch (I (&r)[N]) {} }
         .filter(|&t| tu.ast.types.as_record(t).is_none())
         .collect();
     assert_eq!(asked, [kiln_ast::ids::QualType::INT]);
+    let src = "void j() { try {} catch (Nope (&r)[2]) {} }";
+    let (tu, errors) = parse_opts(src, &ParseOptions::default());
+    assert!(!errors.is_empty(), "{src} has an error");
+    for c in [Compiler::clang(22), Compiler::gnu(13)] {
+        let mut anon = AnonIds::default();
+        let types: Vec<_> = unit_symbols(&tu.ast, c)
+            .into_iter()
+            .filter_map(|(s, ..)| match s {
+                Subject::Type(t) => Some(mangle::mangle_rtti(&tu.ast, &mut anon, t, "")),
+                Subject::Decl(_) => None,
+            })
+            .filter(|n| !n.contains("__va_list_tag"))
+            .collect();
+        assert_eq!(types, [""; 0], "{c:?}");
+    }
 }
 
 /// The shapes beside the two refusals for inherited constructors, which the
@@ -1284,35 +1415,96 @@ fn an_inherited_constructor_with_only_an_ellipsis_is_a_divergence() {
 }
 
 /// Arguments for the `...` of an inherited constructor: clang calls the
-/// base's constructor in place, so the inherited one has no symbol and the
-/// refusal of a specialization without named parameters loses none.
+/// base's constructor in place, so the inherited one has no symbol.
 #[test]
 fn an_inherited_constructor_called_through_its_ellipsis_has_no_symbol() {
     let shapes = [
-        ("template <class T = int> B(...) {}", "_ZN1BC2IiEEz", "_ZN1DCI21BIiEEz", false),
-        (
-            "template <class... T> B(T..., ...) {}",
-            "_ZN1BC2IJiEEEDpT_z",
-            "_ZN1DCI21BIJiEEEDpT_z",
-            true,
-        ),
-        // Not a template: the answer stays.
-        ("B(...) {}", "_ZN1BC2Ez", "_ZN1DCI21BEz", true),
+        ("template <class T = int> B(...) {}", "_ZN1BC2IiEEz", "_ZN1DCI21BIiEEz"),
+        ("template <class... T> B(T..., ...) {}", "_ZN1BC2IJiEEEDpT_z", "_ZN1DCI21BIJiEEEDpT_z"),
+        ("B(...) {}", "_ZN1BC2Ez", "_ZN1DCI21BEz"),
+        ("B(int, ...) {}", "_ZN1BC2Eiz", "_ZN1DCI21BEiz"),
     ];
-    for (ctor, base, inherited, kept) in shapes {
+    for (ctor, base, inherited) in shapes {
         let src = format!(
             "struct B {{ {ctor} }}; struct D : B {{ using B::B; D(D&&) = default; }}; D d(1);"
         );
         for c in [Compiler::clang(19), Compiler::clang(22)] {
             let names = ok_names(&unit_symbols(&parse(&src, c.version).ast, c));
             assert!(names.contains(base), "{c:?}: {names:?}");
-            assert_eq!(names.contains(inherited), kept, "{c:?}: {names:?}");
+            assert!(!names.contains(inherited), "{c:?}: {names:?}");
         }
         for r in compilers().0.iter().filter(|r| r.compiler.family == Family::Clang) {
             let symbols = defined(r, "ellipsis", &src, &[]);
             let own: Vec<_> = symbols.iter().filter(|n| n.starts_with("_ZN")).collect();
             assert_eq!(own, [base], "{}", r.command);
         }
+    }
+}
+
+/// clang has no symbol for an inherited constructor declared with `...`, also
+/// where no argument is passed for the `...`. g++ has one, which is not
+/// modelled. Without the `...` the name is a symbol and stays `Ok`.
+#[test]
+fn an_inherited_constructor_with_an_ellipsis_is_a_divergence() {
+    // The constructor, the mangled end of its name, whether clang has it.
+    let shapes = [
+        ("template <class T = int> B(int = 1, ...) {}", "1BIiEEiz", false),
+        ("B(int = 1, ...) {}", "1BEiz", false),
+        ("template <class T = int> B(T = 3) {}", "1BIiEET_", true),
+        ("B(int = 1) {}", "1BEi", true),
+    ];
+    for (ctor, of, named) in shapes {
+        let src = format!(
+            "struct B {{ {ctor} }}; struct D : B {{ using B::B; D(D&&) = default; }}; D d; D e(5);"
+        );
+        let base = format!("_ZN1DCI2{of}");
+        for c in [Compiler::clang(19), Compiler::clang(22), Compiler::gnu(13), Compiler::gnu(14)] {
+            let tu = parse(&src, level_of(c));
+            let rows = unit_symbols(&tu.ast, c);
+            let got: Vec<_> = rows
+                .iter()
+                .filter(|(s, role, _)| {
+                    matches!(s, Subject::Decl(d) if tu.ast.decls.inherited_ctor(*d).is_some())
+                        && *role == Role::StructorVariant(Structor::Base)
+                })
+                .map(|(_, _, n)| n.as_ref().map(text).map_err(|&r| r))
+                .collect();
+            let want = match c.family {
+                Family::Clang if named => Ok(base.clone()),
+                Family::Clang => Err(Reason::KnownDivergence),
+                Family::Gnu => Err(Reason::NotModelled),
+            };
+            assert_eq!(got, [want], "{ctor} for {c:?}");
+            let refused = !named || c.family == Family::Gnu;
+            let names = ok_names(&rows);
+            assert!(!refused || !names.iter().any(|n| n.contains("DCI")), "{c:?}: {names:?}");
+        }
+        for r in &compilers().0 {
+            let symbols = defined(r, "inherited ellipsis", &src, &[]);
+            let has = named || r.compiler.family == Family::Gnu;
+            assert_eq!(symbols.contains(&base), has, "{ctor} by {}: {symbols:?}", r.command);
+            assert_eq!(symbols.iter().any(|n| n.contains("DCI")), has, "{}", r.command);
+        }
+    }
+}
+
+/// The one inherited constructor with `...` that clang calls by its name is
+/// that of a virtual base, from a class derived further: its arguments are
+/// not passed. It is refused with the others.
+#[test]
+fn an_inherited_constructor_of_a_virtual_base_is_refused_with_its_ellipsis() {
+    let src = "
+struct V { V(int, ...) {} };
+struct D : virtual V { using V::V; };
+struct F : D { using D::D; F() : V(1), D(2) {} };
+F f;
+";
+    for r in compilers().0.iter().filter(|r| r.compiler.family == Family::Clang) {
+        let names = ok_names(&unit_symbols(&parse(src, r.compiler.version).ast, r.compiler));
+        assert!(!names.iter().any(|n| n.contains("CI")), "{names:?}");
+        let symbols = defined(r, "virtual ellipsis", src, &[]);
+        let made: Vec<_> = symbols.iter().filter(|n| n.contains("CI")).collect();
+        assert_eq!(made, ["_ZN1DCI21VEiz"], "{}", r.command);
     }
 }
 
