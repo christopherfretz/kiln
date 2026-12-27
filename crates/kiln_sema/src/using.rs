@@ -224,17 +224,7 @@ impl Sema<'_, '_> {
         }
         if found.is_empty() {
             if if_exists {
-                // clang's UnresolvedUsingIfExistsDecl: lookup ignores it
-                // while anything else is found; a use is an error.
-                let using = self.new_using_decl(name, name_loc, q.nns);
-                if self.in_local_scope() && q.loc.is_valid() {
-                    let _ = self.ast.decls.cold.begin_loc.insert(using, q.loc);
-                }
-                let h = DeclHead::new(self.ctx, name, using_loc);
-                let uuie = self.builder().unresolved_using_if_exists(h);
-                let shadow = self.introduce_shadow(name, name_loc, uuie, None);
-                self.link_using_shadows(using, shadow.as_slice());
-                return Some(using);
+                return Some(self.missing_using(using_loc, q, name, name_loc));
             }
             let msg = self
                 .diag(DiagId::sema_no_member, name_loc)
@@ -255,15 +245,78 @@ impl Sema<'_, '_> {
             self.emit(msg);
             return None;
         }
+        let targets = (0..found.decls.len()).map(|i| (found.decls[i], found.shadow(i))).collect();
+        Some(self.using_of_targets(q, name, name_loc, targets))
+    }
+
+    /// The `Using` declaration of `using q::name;` outside a class, with a
+    /// shadow for each of `targets`: the declaration named and the shadow
+    /// lookup found it through, if any ([`kiln_ast::Ast::shadow_named`]).
+    fn using_of_targets(
+        &mut self,
+        q: Qualifier,
+        name: DeclName,
+        name_loc: Loc,
+        targets: Vec<(DeclId, Option<DeclId>)>,
+    ) -> DeclId {
         let using = self.new_using_decl(name, name_loc, q.nns);
         if self.in_local_scope() && q.loc.is_valid() {
             let _ = self.ast.decls.cold.begin_loc.insert(using, q.loc);
         }
-        let shadows: Vec<DeclId> = (0..found.decls.len())
-            .filter_map(|i| self.introduce_shadow(name, name_loc, found.decls[i], found.shadow(i)))
+        let shadows: Vec<DeclId> = targets
+            .into_iter()
+            .filter_map(|(t, named)| self.introduce_shadow(name, name_loc, t, named))
             .collect();
         self.link_using_shadows(using, &shadows);
-        Some(using)
+        using
+    }
+
+    /// The `Using` declaration of a `using_if_exists` declarator that names
+    /// nothing (clang's `UnresolvedUsingIfExistsDecl`): lookup ignores its
+    /// target while anything else is found; a use is an error.
+    fn missing_using(
+        &mut self,
+        using_loc: Loc,
+        q: Qualifier,
+        name: DeclName,
+        name_loc: Loc,
+    ) -> DeclId {
+        let using = self.new_using_decl(name, name_loc, q.nns);
+        if self.in_local_scope() && q.loc.is_valid() {
+            let _ = self.ast.decls.cold.begin_loc.insert(using, q.loc);
+        }
+        let h = DeclHead::new(self.ctx, name, using_loc);
+        let uuie = self.builder().unresolved_using_if_exists(h);
+        let shadow = self.introduce_shadow(name, name_loc, uuie, None);
+        self.link_using_shadows(using, shadow.as_slice());
+        using
+    }
+
+    /// Block-scope using-declaration `pattern` of a templated function,
+    /// whose qualifier is not dependent, in the instantiation's block
+    /// scope. Its name was bound where the template is defined
+    /// ([temp.nondep]/1), so the instantiation introduces what the pattern
+    /// did, without a lookup: a declaration of the name after the template
+    /// is not a target (clang `VisitBaseUsingDecls`). A conflict with a
+    /// declaration of the block is found as at the definition, as the
+    /// block's own declarations may have dependent types.
+    pub(crate) fn instantiate_bound_using(
+        &mut self,
+        using_loc: Loc,
+        q: Qualifier,
+        name: DeclName,
+        name_loc: Loc,
+        pattern: DeclId,
+    ) -> DeclId {
+        let targets: Vec<(DeclId, Option<DeclId>)> = self
+            .ast
+            .using_shadows(pattern)
+            .map(|s| (self.ast.strip_shadow(s), self.ast.shadow_named(s)))
+            .collect();
+        if targets.iter().any(|&(t, _)| self.kind_of(t) == DeclKind::UnresolvedUsingIfExists) {
+            return self.missing_using(using_loc, q, name, name_loc);
+        }
+        self.using_of_targets(q, name, name_loc, targets)
     }
 
     /// True if qualifier `q` is dependent (or instantiation-dependent).
@@ -1155,10 +1208,21 @@ impl Sema<'_, '_> {
         // template is instantiated, not against the members and the
         // using-declarators that follow it (clang `CheckUsingShadowDecl`
         // skips an `UnresolvedUsingValueDecl`; WP-811).
-        let unresolved =
-            |k| matches!(k, DeclKind::UnresolvedUsingIfExists | DeclKind::UnresolvedUsingValue);
-        if unresolved(ka) || unresolved(kb) {
+        if ka == DeclKind::UnresolvedUsingValue || kb == DeclKind::UnresolvedUsingValue {
             return false;
+        }
+        // The target of a `using_if_exists` that names nothing conflicts
+        // with anything but another one (clang `CheckUsingShadowDecl`,
+        // `checkUsingShadowRedecl`; WP-6501). clang's lookup for a
+        // using-declaration does not find a namespace or an alias of one
+        // (`LookupUsingDeclName`). A class that only a friend declaration
+        // in a local class names has no name in the block
+        // ([class.friend]/11).
+        let missing = |k| k == DeclKind::UnresolvedUsingIfExists;
+        let namespace = |k| matches!(k, DeclKind::Namespace | DeclKind::NamespaceAlias);
+        if missing(ka) || missing(kb) {
+            let unnamed = |d, k| namespace(k) || self.is_hidden_local_friend(d);
+            return ka != kb && !unnamed(a, ka) && !unnamed(b, kb);
         }
         let typedef = |k| matches!(k, DeclKind::Typedef | DeclKind::TypeAlias);
         if is_tag_kind(ka) || is_tag_kind(kb) {
@@ -1411,10 +1475,7 @@ impl Sema<'_, '_> {
             }
             if typedef(self, d)
                 && !is_type_kind(self.kind_of(t))
-                && !matches!(
-                    self.kind_of(t),
-                    DeclKind::UnresolvedUsingValue | DeclKind::UnresolvedUsingIfExists
-                )
+                && self.kind_of(t) != DeclKind::UnresolvedUsingValue
             {
                 // clang `MergeTypedefNameDecl`: a shadow whose target
                 // declares no type is "redefinition ... as different kind

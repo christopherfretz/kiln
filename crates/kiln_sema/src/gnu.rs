@@ -101,13 +101,23 @@ impl Sema<'_, '_> {
         if self.ast.types.is_void(ty) || self.ast.types.is_dependent(ty) {
             return e;
         }
+        let to = conv::strip_cv(self, ty);
+        let at = self.begin_loc(e);
         if self.ast.types.as_record(ty).is_some() && !n.value_category().is_glvalue() {
+            // [class.abstract]/3: before C++17 a call's result is copied
+            // into the result object, a copy that is not built here.
+            if self.std < kiln_lex::Std::Cxx17 && self.require_non_abstract_alloc(at, to) {
+                return self.recover(to, &[e], at);
+            }
             return e;
         }
         // A class glvalue is copied by its copy (or move) constructor
         // into the result object (clang `InitializeStmtExprResult`).
-        let to = conv::strip_cv(self, ty);
-        let at = self.begin_loc(e);
+        // clang asks no complete type for the result, here an enumeration
+        // in its own list, whose initialization would be refused.
+        if self.is_open_enum_instance(to) {
+            return conv::lvalue_to_rvalue(self, e);
+        }
         let collecting = self.push_attempt_collector();
         let res =
             self.with_selection_place(None, |s| s.convert_for_init(e, to, ConvCtx::Initialization));
@@ -308,10 +318,11 @@ impl Sema<'_, '_> {
         &mut self,
         loc: Loc,
         ty: QualType,
+        place: Option<crate::performer::Performer>,
         comps: &[OffsetofComponent],
         rparen: Loc,
     ) -> ExprId {
-        self.build_offsetof(loc, ty, comps, rparen, true)
+        self.build_offsetof(loc, ty, place, comps, rparen, true)
     }
 
     /// The offsetof expression again with its operand substituted (clang
@@ -322,16 +333,18 @@ impl Sema<'_, '_> {
         &mut self,
         loc: Loc,
         ty: QualType,
+        place: Option<crate::performer::Performer>,
         comps: &[OffsetofComponent],
         rparen: Loc,
     ) -> ExprId {
-        self.build_offsetof(loc, ty, comps, rparen, false)
+        self.build_offsetof(loc, ty, place, comps, rparen, false)
     }
 
     fn build_offsetof(
         &mut self,
         loc: Loc,
         ty: QualType,
+        place: Option<crate::performer::Performer>,
         comps: &[OffsetofComponent],
         rparen: Loc,
         written: bool,
@@ -369,7 +382,10 @@ impl Sema<'_, '_> {
             written,
             noted: 0,
         };
-        if !self.offsetof_steps(loc, ty, comps, &mut out, &mut invalid) {
+        let ok = self.completing_in(place, loc, |s| {
+            s.offsetof_steps(loc, ty, comps, &mut out, &mut invalid)
+        });
+        if !ok {
             // Every member name after the error names nothing
             // (spec/ast.md §18.2, §18.4; WP-2471).
             let noted = out.noted;
@@ -529,7 +545,7 @@ impl Sema<'_, '_> {
         };
         // [support.types.layout]/1: conditionally-supported unless
         // standard-layout (clang warns once, in evaluated contexts).
-        if !*warned && self.unevaluated == 0 && !self.is_standard_layout(def) {
+        if !*warned && !self.in_unevaluated() && !self.is_standard_layout(def) {
             let d = self.diag(DiagId::sema_offsetof_non_standard_layout, loc).arg(self.ty_arg(cur));
             self.emit(d);
             *warned = true;
@@ -984,7 +1000,10 @@ impl Sema<'_, '_> {
             self.builder().compound_literal(ty, init, lparen)
         };
         self.builder().set_compound_literal_written(e, written);
-        e
+        // In C++ outside a file scope the literal is an array temporary: its
+        // elements are destroyed with it ([class.temporary]/4). An lvalue
+        // literal is an object of its own and not bound.
+        self.maybe_bind_temporary(e)
     }
 
     /// clang's `CheckForConstantInitializer` for a namespace-scope

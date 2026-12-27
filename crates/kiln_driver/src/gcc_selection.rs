@@ -125,6 +125,9 @@ pub struct GccSelection {
     /// The compiler launcher that was skipped, as written
     /// ([`Args::launcher`]).
     pub launcher: Option<String>,
+    /// The options of the command that kiln read and ignored because its
+    /// program is a GCC driver ([`Args::gcc_ignored_options`]).
+    pub ignored_options: Vec<String>,
 }
 
 impl GccSelection {
@@ -137,6 +140,7 @@ impl GccSelection {
             origin: tc.gcc_origin,
             program_unused: tc.gcc_program_unused.clone(),
             launcher: args.launcher.clone(),
+            ignored_options: args.gcc_ignored_options.clone(),
         }
     }
 }
@@ -385,15 +389,24 @@ fn dirs_in_sysroot(
     Some(vec![base, target_dir, backward])
 }
 
-/// The installation of the command's `program`, spelled `argv0`. `Ok(None)`
-/// when neither the name nor the file it leads to has a GCC driver's name.
-/// `sysroot` is the command's root of the headers.
-pub(crate) fn program_gcc(
-    argv0: &str,
-    program: &CommandProgram,
-    sysroot: Option<&str>,
-    target: &Target,
-) -> Result<Option<ProgramGcc>, ProgramGccUnused> {
+/// A program with a GCC driver's name that is a GCC driver.
+struct NamedDriver<'a> {
+    /// The command's name for it, if that is a GCC driver's.
+    invoked: Option<GccName<'a>>,
+    /// The name of its file, if that is a GCC driver's.
+    resolved: Option<GccName<'a>>,
+    /// Its file, every symbolic link followed.
+    real: &'a Path,
+    driver: &'a GccDriver,
+}
+
+/// The GCC driver that the command's `program`, spelled `argv0`, is.
+/// `Ok(None)` when neither the name nor the file it leads to has a GCC
+/// driver's name.
+fn named_driver<'a>(
+    argv0: &'a str,
+    program: &'a CommandProgram,
+) -> Result<Option<NamedDriver<'a>>, ProgramGccUnused> {
     let invoked = GccName::parse(program_basename(argv0));
     let real = match program.real() {
         Ok(real) => real,
@@ -412,6 +425,28 @@ pub(crate) fn program_gcc(
         return Err(ProgramGccUnused::NotGcc);
     }
     let driver = program.gcc_driver().ok_or(ProgramGccUnused::NotGcc)?;
+    Ok(Some(NamedDriver { invoked, resolved, real, driver }))
+}
+
+/// Whether the command's `program`, spelled `argv0`, is a GCC driver,
+/// whatever its installation.
+pub(crate) fn is_gcc_driver(argv0: &str, program: &CommandProgram) -> bool {
+    matches!(named_driver(argv0, program), Ok(Some(_)))
+}
+
+/// The installation of the command's `program`, spelled `argv0`. `Ok(None)`
+/// when neither the name nor the file it leads to has a GCC driver's name.
+/// `sysroot` is the command's root of the headers.
+pub(crate) fn program_gcc(
+    argv0: &str,
+    program: &CommandProgram,
+    sysroot: Option<&str>,
+    target: &Target,
+) -> Result<Option<ProgramGcc>, ProgramGccUnused> {
+    let Some(NamedDriver { invoked, resolved, real, driver }) = named_driver(argv0, program)?
+    else {
+        return Ok(None);
+    };
 
     // The file's own triple decides; a triple in a name must agree.
     let known = |t: &str| target.gcc_triples().contains(&t);

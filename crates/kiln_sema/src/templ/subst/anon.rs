@@ -566,7 +566,11 @@ impl Substituter<'_, '_, '_> {
                         ) {
                             continue;
                         }
-                        let n = AttrNode { b: t.to_raw(), ..node };
+                        let fixed = self.sema.opaque_enum_alignas(t, node.loc, node.syntax);
+                        let n = match fixed {
+                            Some(e) => AttrNode { a: e.raw(), b: 0, ..node },
+                            None => AttrNode { b: t.to_raw(), ..node },
+                        };
                         out.push(self.sema.ast.attrs.push(n));
                     }
                     continue;

@@ -210,6 +210,13 @@ const DEVIATIONS: &[(&str, &str, &str, Allow)] = &[
     ("coro_aligned_alloc", "x86_64-unknown-linux-gnu", "19", Allow::Abi),
     ("coro_await_suspend", "aarch64-unknown-linux-gnu", "19", Allow::Abi),
     ("coro_await_suspend", "x86_64-unknown-linux-gnu", "19", Allow::Abi),
+    // `new A[n]{...}` with a live temporary: kiln switches the list's
+    // partial-array cleanup off on the edge that skips the filler loop too;
+    // clang leaves it on there (WP-5995, spec/codegen.md).
+    ("default_arg_temporary_new_list", "aarch64-unknown-linux-gnu", "22", Allow::Structure),
+    ("default_arg_temporary_new_list", "x86_64-unknown-linux-gnu", "22", Allow::Structure),
+    ("default_arg_temporary_new_list", "aarch64-unknown-linux-gnu", "19", Allow::Structure),
+    ("default_arg_temporary_new_list", "x86_64-unknown-linux-gnu", "19", Allow::Structure),
     // clang 22 emits `insertelement <8 x i1> .., i8 1, ..` for a bool
     // vector element store, which opt-22 rejects.
     ("vector_ops", "aarch64-unknown-linux-gnu", "22", Allow::OracleInvalid),

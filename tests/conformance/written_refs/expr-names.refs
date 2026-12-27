@@ -20,7 +20,7 @@
 22:14-22:16  expr  'on' -> Mode::on@11:19 q=22:8 in=pick@20:5
 23:12-23:13  expr  'c' -> c@20:24 in=pick@20:5
 23:17-23:20  expr  'red' -> red@10:14 in=pick@20:5 routes=ord(::->red@10:14)
-23:14-23:16  operator  '==' -> (builtin) in=pick@20:5 how=builtin adl-ns=:: adl-enum=Color@10:6 adl-bring=::<-Color@10:6 routes=none search=operator==:unqualified+adl(operator==@13:6) ne-search=:::()
+23:14-23:16  operator  '==' -> (builtin) in=pick@20:5 how=builtin adl-ns=:: adl-enum=Color@10:6 adl-bring=::<-Color@10:6 routes=none search=operator==:unqualified+adl(operator==@13:6) ne-search=:::() cand=ord(operator==@13:6)
 24:8-24:12  nns  'Mode' -> Mode@11:12 in=pick@20:5 routes=ord(::->Mode@11:12)
 24:14-24:17  expr  'off' -> Mode::off@11:23 q=24:8 in=pick@20:5
 27:21-27:24  expr  'use' -> use@18:5 in=fp@27:9 routes=ord(::->use@18:5)

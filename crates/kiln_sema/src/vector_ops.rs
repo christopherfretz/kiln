@@ -328,7 +328,7 @@ impl Sema<'_, '_> {
         }
         let i = conv::decay(self, idx);
         let it = self.ety(i);
-        if !self.ast.types.is_integral(it) && !conv::is_unscoped_enum(self, it) {
+        if !self.is_index_operand(it) {
             self.error(DiagId::sema_subscript_not_integer, loc);
             return self.recover_err(&[b, i], loc);
         }

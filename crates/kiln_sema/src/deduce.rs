@@ -75,7 +75,7 @@ impl Sema<'_, '_> {
     /// arena length so only this operand's references are completed.
     pub fn enter_decltype(&mut self) -> usize {
         self.enter_unevaluated();
-        self.decltype_calls.push((self.unevaluated, Vec::new()));
+        self.decltype_calls.push((self.unevaluated_depth(), Vec::new()));
         self.ast.exprs.len()
     }
 
@@ -109,7 +109,7 @@ impl Sema<'_, '_> {
     /// `LambdaContextDecl` cleared (WP-3956).
     pub fn enter_noexcept_expr(&mut self) {
         self.enter_unevaluated();
-        self.decltype_calls.push((self.unevaluated | NOEXCEPT_EXPR_BIT, Vec::new()));
+        self.decltype_calls.push((self.unevaluated_depth() | NOEXCEPT_EXPR_BIT, Vec::new()));
     }
 
     /// Leaves the operand of `noexcept(e)`.
@@ -167,14 +167,19 @@ impl Sema<'_, '_> {
     /// `_Atomic ( t )` (C11 6.7.2.4, a clang extension in C++): the atomic
     /// type of `t`, or `None` after diagnosing an array, function,
     /// reference, atomic, cv-qualified or `_BitInt` `t` (clang
-    /// `BuildAtomicType`, which rejects every bit-precise integer type).
-    /// A dependent `t` is checked at instantiation.
+    /// `BuildAtomicType`, which rejects every bit-precise integer type), or
+    /// an enumeration in its own instantiated enumerator list.
+    /// A dependent `t` is checked at instantiation. As in clang, the type
+    /// requires `t` complete, so a class template specialization is
+    /// instantiated here: nothing that uses the atomic type looks through
+    /// it to do so.
     pub fn act_on_atomic_type(&mut self, t: QualType, loc: Loc) -> Option<QualType> {
         if t == QualType::ERROR {
             return None;
         }
         let dependent = self.ast.types.qflags(t).intersects(TypeFlags::DEPENDENT);
         if !dependent {
+            let _ = self.completing_at(loc, |s| s.require_complete_silent(t, loc));
             let c = self.ast.types.canonical(t);
             let bad = match self.ast.types.view(c.ty()) {
                 _ if self.ast.types.is_array(c) => Some(0),
@@ -183,6 +188,7 @@ impl Sema<'_, '_> {
                 TypeView::Atomic(_) => Some(3),
                 _ if !c.quals().is_empty() => Some(4),
                 TypeView::BitInt { .. } => Some(5),
+                TypeView::Enum(_) if self.is_open_enum_instance(c) => Some(6),
                 _ => None,
             };
             if let Some(k) = bad {
