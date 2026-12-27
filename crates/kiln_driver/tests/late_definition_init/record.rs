@@ -345,7 +345,7 @@ fn a_holding_object_is_initialized_by_the_start() {
 #[test]
 fn a_shared_start_checks_each_value_before_storing_at_o2() {
     let dir = scratch::scratch("record_shared_start");
-    let src = r#"namespace N {
+    let src = r"namespace N {
 namespace { extern const int v; }
 struct S { char c; double x; const int *p; };
 inline int one = 1;
@@ -354,7 +354,7 @@ struct D {int n; constexpr D(int x):n(x){} ~D(){}};
 inline const D d = D(v+1);
 int Q(){ return m.x + d.n; }
 namespace {extern const int v = 4;}
-}"#;
+}";
     for level in LEVELS {
         for target in ["--target=x86_64-unknown-linux-gnu", "--target=aarch64-linux-gnu"] {
             let out = ir(&dir, level, &[target, "-O2"], src);

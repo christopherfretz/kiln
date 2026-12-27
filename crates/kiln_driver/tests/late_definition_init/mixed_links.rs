@@ -623,7 +623,6 @@ fn library_kinds() -> Vec<[String; 3]> {
 /// when kiln wrote it, and its guard, which says "started".
 #[test]
 fn a_shared_library_shares_the_variable() {
-    check_temporary_exclusions();
     const OPEN: &str = "extern \"C\" void *dlopen(const char *, int);\n\
         extern \"C\" void *dlsym(void *, const char *);\n\
         extern \"C\" int printf(const char *, ...);\nint one(); const void *at_one();\n\
@@ -635,6 +634,7 @@ fn a_shared_library_shares_the_variable() {
         extern \"C\" int two(); extern \"C\" const void *at_two(); int one(); const void *at_one();\n\
         int main() { int b = two(); int a = one();\n\
         printf(\"%d %d%s\\n\", a, b, at_two() == at_one() ? \" one\" : \"\"); }\n";
+    check_temporary_exclusions();
     let kinds = library_kinds();
     let next = AtomicUsize::new(0);
     let threads = std::thread::available_parallelism().map_or(1, usize::from).min(8);
