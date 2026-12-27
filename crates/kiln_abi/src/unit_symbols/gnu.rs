@@ -1,10 +1,11 @@
 //! Which declarations `g++` names as kiln does.
 //!
 //! Kiln has clang's mangler only. A walk of the declaration's name collects
-//! the forms it is made of ([`Shape`]). g++ is answered when a differential
-//! test proves each of them equal in the version asked for; a form known to
-//! differ answers [`Reason::KnownDivergence`], any other
-//! [`Reason::NotModelled`].
+//! the forms it is made of ([`Shape`]), the plain ones included. g++ is
+//! answered only when each of them is on the list a differential test proves
+//! ([`Shapes::TESTED`]); a form known to differ answers
+//! [`Reason::KnownDivergence`], any other [`Reason::NotModelled`]. What the
+//! walk does not know adds a shape that is on no list.
 
 use kiln_ast::Ast;
 use kiln_ast::attr::AttrKind;
@@ -15,26 +16,77 @@ use kiln_ast::ids::{ArgListId, ConstValueId, DeclId, ExprId, NnsId, QualType, Te
 use kiln_ast::names::DeclNameView;
 use kiln_ast::templates::SpecKind;
 use kiln_ast::types::{
-    ArgView, AutoKeyword, BuiltinType, ExprOperand, FuncProto, Nns, TemplateName, TypeFlags,
-    TypeView,
+    AddrSpace, ArgView, AutoKeyword, BuiltinType, ExcSpec, ExprOperand, FuncProto, Nns, Quals,
+    RefQual, TemplateName, TypeFlags, TypeView,
 };
 use kiln_source::fx::FxHashSet;
 
 use super::Reason;
 use super::locals::is_shared_function;
+use super::marks::{self, Marks};
 use crate::emission::Emit;
 use crate::mangle;
 
 /// How deep a type is followed.
 const DEPTH: u32 = 32;
 
-/// What a name holds beyond the plain forms (named functions, variables and
-/// classes over fundamental, class and enumeration types, pointers and
-/// references). A name is given when each of its shapes is.
+/// What a name is made of. It is given when each of its shapes is on the
+/// list of the tested ones.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 enum Shape {
     // ---- shapes a differential test covers -----------------------------
+    /// The name as it is written: a variable of the global namespace, `main`,
+    /// or an entity with C language linkage.
+    Plain,
+    /// An asm label.
+    Label,
+    /// The name of a function that is an identifier.
+    FunctionName,
+    /// The name of a variable.
+    VariableName,
+    /// The name of a class.
+    ClassName,
+    /// The name of an enumeration.
+    EnumName,
+    /// The name of a namespace.
+    NamespaceName,
+    /// The name of a data member.
+    FieldName,
+    /// The name of an operator function.
+    OperatorName,
+    /// A constructor or destructor.
+    Structor,
+    /// An unnamed class or enumeration a `typedef` names.
+    TypedefNamed,
+    /// A linkage specification around an entity that is mangled.
+    LinkageScope,
+    /// A static local.
+    StaticLocal,
+    /// The arguments of a template.
+    Arguments,
+    /// A fundamental type.
+    Fundamental,
+    /// A pointer type.
+    Pointer,
+    /// An lvalue reference type.
+    LValueRef,
+    /// An rvalue reference type.
+    RValueRef,
+    /// A `const` or `volatile` type.
+    Qualified,
+    /// A `__restrict` pointer.
+    Restrict,
+    /// A template parameter in a signature.
+    TypeParam,
+    /// A function with an ellipsis.
+    Variadic,
+    /// A member function, or a function type, with cv-qualifiers.
+    QualifiedFunction,
+    /// The same with a ref-qualifier.
+    RefQualifiedFunction,
+    /// A `noexcept` function type.
+    NothrowFunction,
     /// An integral, `bool` or enumeration value as a template argument.
     IntValue,
     /// A null pointer value as a template argument.
@@ -47,10 +99,20 @@ enum Shape {
     FloatValue,
     /// A non-type template parameter in a signature (`A<N>`).
     ParamValue,
-    /// An abi tag in the name.
-    Tag,
-    /// An abi tag of a type that is not written into the name.
+    /// An abi tag of a namespace, which no name has itself.
+    NamespaceTag,
+    /// An abi tag of a class.
+    ClassTag,
+    /// An abi tag of a class template.
+    ClassTemplateTag,
+    /// An abi tag of a function that is not instantiated.
+    FunctionTag,
+    /// The same of a variable.
+    VariableTag,
+    /// An abi tag of the return type of a function that does not write it.
     ResultTag,
+    /// An abi tag of the type of a variable.
+    TypeTag,
     /// A template argument pack.
     Pack,
     /// A member template of a class template specialization.
@@ -90,6 +152,24 @@ enum Shape {
     Placeholder,
 
     // ---- shapes no test covers -----------------------------------------
+    /// An attribute that is not known to leave the name alone, on the entity,
+    /// a scope or a type.
+    Attribute,
+    /// A function or variable other units cannot name in an `extern "C"`
+    /// block, which has no C language linkage: g++ writes the plain name of a
+    /// function, and that of a variable from 16 on.
+    InternalC,
+    /// An abi tag of a member of a class template, or one the first
+    /// declaration lacks: the compilers copy it at different times.
+    MemberTag,
+    /// An abi tag of an enumeration, or of an entity whose name is not
+    /// mangled.
+    OtherTag,
+    /// An abi tag in the signature of a closure type's call operator.
+    ClosureTag,
+    /// An abi tag of the type deduced for the return type of a function
+    /// template, in a name with scopes.
+    PlaceholderTag,
     /// A program with modules, or a static local of C.
     Program,
     /// A value of class or array type as a template argument.
@@ -145,6 +225,10 @@ enum Shape {
     /// An `enable_if` or `pass_object_size` attribute, which only clang has
     /// and writes.
     ClangAttribute,
+    /// The address of an entity with C language linkage that is not a member
+    /// of the global namespace: g++ does not write its namespace, the
+    /// mangler does.
+    ScopedCValue,
     /// The value `nullptr` of type `std::nullptr_t`: `LDnE` in g++, `LDn0E`
     /// in clang.
     NullptrValue,
@@ -194,19 +278,49 @@ enum Shape {
 
 /// The shapes of a name.
 #[derive(Clone, Copy, Default)]
-struct Shapes(u64);
+struct Shapes(u128);
 
 impl Shapes {
     /// What the differential test proves equal in g++ 13, 14 and 16.
     const TESTED: Shapes = Shapes::of(&[
+        Shape::Plain,
+        Shape::Label,
+        Shape::FunctionName,
+        Shape::VariableName,
+        Shape::ClassName,
+        Shape::EnumName,
+        Shape::NamespaceName,
+        Shape::FieldName,
+        Shape::OperatorName,
+        Shape::Structor,
+        Shape::TypedefNamed,
+        Shape::LinkageScope,
+        Shape::StaticLocal,
+        Shape::Arguments,
+        Shape::Fundamental,
+        Shape::Pointer,
+        Shape::LValueRef,
+        Shape::RValueRef,
+        Shape::Qualified,
+        Shape::Restrict,
+        Shape::TypeParam,
+        Shape::Variadic,
+        Shape::QualifiedFunction,
+        Shape::RefQualifiedFunction,
+        Shape::NothrowFunction,
         Shape::IntValue,
         Shape::NullValue,
         Shape::EntityValue,
         Shape::MemberValue,
         Shape::FloatValue,
         Shape::ParamValue,
-        Shape::Tag,
+        Shape::NamespaceTag,
+        Shape::ClassTag,
+        Shape::ClassTemplateTag,
+        Shape::FunctionTag,
+        Shape::VariableTag,
         Shape::ResultTag,
+        Shape::TypeTag,
         Shape::Pack,
         Shape::MemberTemplate,
         Shape::Specialization,
@@ -225,6 +339,64 @@ impl Shapes {
         Shape::ArrayType,
         Shape::MemberPointerType,
         Shape::Placeholder,
+    ]);
+
+    /// The abi tags.
+    const TAGS: Shapes = Shapes::of(&[
+        Shape::NamespaceTag,
+        Shape::ClassTag,
+        Shape::ClassTemplateTag,
+        Shape::FunctionTag,
+        Shape::VariableTag,
+        Shape::ResultTag,
+        Shape::TypeTag,
+    ]);
+
+    /// The shapes it proves equal in one name with an abi tag, whose place
+    /// depends on the rest of the name. A value that is an entity is not one:
+    /// only g++ writes the tag of its type there.
+    const TESTED_WITH_TAG: Shapes = Shapes::of(&[
+        Shape::FunctionName,
+        Shape::VariableName,
+        Shape::ClassName,
+        Shape::EnumName,
+        Shape::NamespaceName,
+        Shape::OperatorName,
+        Shape::Structor,
+        Shape::StaticLocal,
+        Shape::Arguments,
+        Shape::Fundamental,
+        Shape::Pointer,
+        Shape::LValueRef,
+        Shape::RValueRef,
+        Shape::Qualified,
+        Shape::TypeParam,
+        Shape::QualifiedFunction,
+        Shape::IntValue,
+        Shape::Pack,
+        Shape::MemberTemplate,
+        Shape::Specialization,
+        Shape::DependentName,
+        Shape::LocalClass,
+        Shape::Closure,
+        Shape::Expansion,
+        Shape::Internal,
+        Shape::UnnamedNamespace,
+        Shape::UnnamedMember,
+        Shape::Conversion,
+        Shape::FunctionType,
+        Shape::ArrayType,
+        Shape::MemberPointerType,
+        Shape::TypedefNamed,
+        Shape::LinkageScope,
+        Shape::Restrict,
+        Shape::Variadic,
+        Shape::RefQualifiedFunction,
+        Shape::NothrowFunction,
+        Shape::NullValue,
+        Shape::FloatValue,
+        Shape::ParamValue,
+        Shape::Alias,
     ]);
 
     /// What it proves different in each of them.
@@ -263,7 +435,7 @@ impl Shapes {
         let mut bits = 0;
         let mut i = 0;
         while i < all.len() {
-            bits |= 1 << all[i] as u8;
+            bits |= 1_u128 << all[i] as u8;
             i += 1;
         }
         Shapes(bits)
@@ -277,61 +449,79 @@ impl Shapes {
         self.0 & (1 << s as u8) != 0
     }
 
-    /// The answer of g++ `version` for a name of these shapes.
+    /// The answer of g++ `version` for a name of these shapes: a Reason
+    /// unless there is one and each is on the list.
     fn verdict(self, version: u32) -> Result<(), Reason> {
-        let older = match version {
-            13 => Self::BEFORE_14.0 | Self::BEFORE_16.0,
-            14 => Self::BEFORE_16.0,
-            16 => 1 << Shape::UnnamedMember as u8,
-            _ => 0,
+        let differs = match version {
+            13 => Self::DIVERGE.0 | Self::BEFORE_14.0 | Self::BEFORE_16.0,
+            14 => Self::DIVERGE.0 | Self::BEFORE_16.0,
+            16 => Self::DIVERGE.0 | Self::of(&[Shape::UnnamedMember]).0,
+            _ => return Err(Reason::NotModelled),
         };
-        if self.0 & (Self::DIVERGE.0 | older) != 0 {
+        if self.0 & differs != 0 {
             return Err(Reason::KnownDivergence);
         }
-        let tested = match version {
-            13 => Self::TESTED.0,
-            14 => Self::TESTED.0 | 1 << Shape::TemplateTag as u8,
-            16 => {
-                Self::TESTED.0
-                    | 1 << Shape::TemplateTag as u8
-                    | 1 << Shape::LongDoubleValue as u8
-                    | 1 << Shape::InClassClosure as u8
-            }
-            _ => 0,
-        };
-        if self.0 & !tested != 0 { Err(Reason::NotModelled) } else { Ok(()) }
+        let tagged = self.0 & Self::TAGS.0 != 0;
+        let beside = if tagged { Self::TAGS.0 | Self::TESTED_WITH_TAG.0 } else { u128::MAX };
+        let tested = Self::TESTED.0 & beside;
+        if self.0 == 0 || self.0 & !tested != 0 { Err(Reason::NotModelled) } else { Ok(()) }
     }
 }
 
-/// Whether g++ `version` names `d` as kiln does. `apart` are the closure
-/// types it is known to number otherwise.
-pub(super) fn agrees(
-    ast: &Ast,
-    emit: &Emit<'_>,
-    version: u32,
-    apart: &FxHashSet<DeclId>,
-    d: DeclId,
-) -> Result<(), Reason> {
-    shapes(ast, emit, apart, d).verdict(version)
+/// What the names of a unit are judged with.
+#[derive(Clone, Copy)]
+pub(super) struct Unit<'a> {
+    pub(super) ast: &'a Ast,
+    pub(super) emit: &'a Emit<'a>,
+    /// The closure types g++ is known to number otherwise.
+    pub(super) apart: &'a FxHashSet<DeclId>,
+    pub(super) marks: &'a Marks,
 }
 
-/// The shapes of the name of `d`; none for a name that is not mangled.
-fn shapes(ast: &Ast, emit: &Emit<'_>, apart: &FxHashSet<DeclId>, d: DeclId) -> Shapes {
-    let mut form =
-        Form { ast, emit, apart, shapes: Shapes::default(), tags: Vec::new(), nested: false };
+/// Whether g++ `version` names `d` as kiln does.
+pub(super) fn agrees(unit: Unit<'_>, version: u32, d: DeclId) -> Result<(), Reason> {
+    shapes(unit, d).verdict(version)
+}
+
+/// Whether `d`, its type or a scope of it has an attribute that is not known
+/// to leave the symbols of g++ alone.
+pub(super) fn is_attributed(unit: Unit<'_>, d: DeclId) -> bool {
+    let Unit { ast, marks, .. } = unit;
+    let mut around =
+        std::iter::successors(Some(d), |&c| mangle::effective_ctx(ast, c)).take(DEPTH as usize * 8);
+    around.any(|c| marks.has_attribute(ast, c))
+        || ast.decls.get(d).ty().is_some_and(|t| marks::is_attributed(ast, t))
+}
+
+/// The shapes of the name of `d`.
+fn shapes(unit: Unit<'_>, d: DeclId) -> Shapes {
+    let ast = unit.ast;
+    let mut form = Form { unit, ast, shapes: Shapes::default(), tags: Vec::new(), nested: false };
     let local = ast.is_static_local(d);
     if !ast.modules.units.is_empty() || (local && ast.lang_c) {
         form.shapes.add(Shape::Program);
         return form.shapes;
     }
-    if mangle::asm_label_bytes(ast, d).is_some()
-        || (!local && mangle::is_unmangled(ast, d) && !mangle::is_regcall_fn(ast, d))
-    {
+    if is_attributed(unit, d) {
+        form.shapes.add(Shape::Attribute);
+    }
+    if mangle::asm_label_bytes(ast, d).is_some() {
+        form.shapes.add(Shape::Label);
+        return form.shapes;
+    }
+    if !local && mangle::is_unmangled(ast, d) && !mangle::is_regcall_fn(ast, d) {
+        form.shapes.add(Shape::Plain);
+        if unit.marks.has_tag(ast, d) {
+            form.shapes.add(Shape::OtherTag);
+        }
         return form.shapes;
     }
     form.entity(d, DEPTH);
     // Entities other units cannot name: g++ 16 marks those of an unnamed
     // namespace. A static local is named after its function.
+    if local {
+        form.shapes.add(Shape::StaticLocal);
+    }
     let named_after = mangle::enclosing_function(ast, d).filter(|_| local).unwrap_or(d);
     if mangle::is_internal_symbol(ast, named_after) {
         form.shapes.add(Shape::Internal);
@@ -489,32 +679,30 @@ impl<'a> Components<'a> {
 /// variable `d` from the name kiln does. It mangles a variable with C
 /// language linkage for them, its namespace included; clang and kiln write
 /// the plain name. The caller refuses an asm label and abi tags.
-pub(super) fn derives(
-    ast: &Ast,
-    emit: &Emit<'_>,
-    version: u32,
-    apart: &FxHashSet<DeclId>,
-    d: DeclId,
-) -> Result<(), Reason> {
+pub(super) fn derives(unit: Unit<'_>, version: u32, d: DeclId) -> Result<(), Reason> {
+    if is_scoped_c(unit.ast, d) {
+        return Err(Reason::KnownDivergence);
+    }
+    agrees(unit, version, d)
+}
+
+/// Whether `d` has C language linkage and is not a member of the global
+/// namespace.
+fn is_scoped_c(ast: &Ast, d: DeclId) -> bool {
     let mut scope = mangle::effective_ctx(ast, d);
     while let Some(c) = scope
         && ast.decls.get(c).kind() == DeclKind::LinkageSpec
     {
         scope = ast.decls.get(c).ctx();
     }
-    if mangle::is_extern_c(ast, d)
+    mangle::is_extern_c(ast, d)
         && scope.is_none_or(|c| ast.decls.get(c).kind() != DeclKind::TranslationUnit)
-    {
-        return Err(Reason::KnownDivergence);
-    }
-    agrees(ast, emit, version, apart, d)
 }
 
 /// The walk of a declaration's name.
 struct Form<'a> {
+    unit: Unit<'a>,
     ast: &'a Ast,
-    emit: &'a Emit<'a>,
-    apart: &'a FxHashSet<DeclId>,
     shapes: Shapes,
     /// The abi tags the name has.
     tags: Vec<&'a str>,
@@ -541,21 +729,34 @@ impl<'a> Form<'a> {
             self.closure(first, depth);
             return Vec::new();
         }
+        if self.unit.marks.has_attribute(ast, first) {
+            self.add(Shape::Attribute);
+        }
         let outer = std::mem::take(&mut self.tags);
         self.own_name(first, kind);
-        let mut names_class = true;
+        let mut tag = match kind {
+            DeclKind::Namespace => Shape::NamespaceTag,
+            DeclKind::CXXRecord => Shape::ClassTag,
+            k if mangle::is_function_kind(k) => Shape::FunctionTag,
+            DeclKind::Var => Shape::VariableTag,
+            _ => Shape::OtherTag,
+        };
         if let Some((_, s)) = ast.spec_info(first) {
             self.constrained(s.template);
             if mangle::template_pattern_is_internal(ast, s.template) {
                 self.add(Shape::InternalTemplate);
             }
-            names_class = ast.decls.get(s.template).kind() == DeclKind::ClassTemplate;
+            self.add(Shape::Arguments);
+            tag = match ast.decls.get(s.template).kind() {
+                DeclKind::ClassTemplate => Shape::ClassTemplateTag,
+                _ => Shape::TemplateTag,
+            };
             if ast.decls.get(s.template).kind() == DeclKind::FunctionTemplate {
                 self.parameter_types(s.template, s.args);
             }
             self.args(Some(s.template), s.args, depth);
         }
-        self.own_tags(first, if names_class { Shape::Tag } else { Shape::TemplateTag });
+        self.own_tags(first, tag);
         let function = mangle::is_function_kind(kind);
         let variable = matches!(kind, DeclKind::Var | DeclKind::VarTemplateSpecialization);
         let mut own = Vec::new();
@@ -571,19 +772,37 @@ impl<'a> Form<'a> {
             None => self.add(Shape::Other),
         }
         if function || variable {
+            if self.is_internal_c(first) {
+                self.add(Shape::InternalC);
+            }
             self.linkage(first, variable, &own);
         }
         self.tags.extend(written);
         if !own.is_empty() {
-            self.add(Shape::ResultTag);
+            self.add(if function { Shape::ResultTag } else { Shape::TypeTag });
             self.tags.extend(&own);
         }
         self.tags.extend(outer);
         own
     }
 
+    /// Whether `d` is a member of a namespace, declared in an `extern "C"`
+    /// block and without C language linkage.
+    fn is_internal_c(&self, d: DeclId) -> bool {
+        let ast = self.ast;
+        let scope = mangle::effective_ctx(ast, d).map(|c| ast.decls.get(c).kind());
+        matches!(
+            scope,
+            None | Some(DeclKind::TranslationUnit | DeclKind::Namespace | DeclKind::LinkageSpec)
+        ) && !mangle::is_extern_c(ast, d)
+            && ast.redecls_of(d).any(|r| mangle::in_extern_c_context(ast, r))
+    }
+
     /// The abi tags declared on `d`.
     fn own_tags(&mut self, d: DeclId, shape: Shape) {
+        if self.unit.marks.has_doubtful_tag(self.ast, d) {
+            self.add(Shape::MemberTag);
+        }
         if let Some(tags) = mangle::abi_tags(self.ast, d) {
             self.add(shape);
             self.tags.extend(tags.split(','));
@@ -603,7 +822,7 @@ impl<'a> Form<'a> {
             if own.iter().any(|t| self.tags.contains(t))
                 || (!own.is_empty()
                     && (mangle::is_internal_symbol(ast, f)
-                        || !is_shared_function(ast, self.emit, f)))
+                        || !is_shared_function(ast, self.unit.emit, f)))
             {
                 self.add(Shape::LocalTag);
             }
@@ -665,16 +884,27 @@ impl<'a> Form<'a> {
     fn own_name(&mut self, d: DeclId, kind: DeclKind) {
         let ast = self.ast;
         let shape = match ast.names.view(ast.decls.get(d).name()) {
-            DeclNameView::Identifier(_) | DeclNameView::Destructor(_) => return,
-            DeclNameView::Operator(_) if kind.is_function() => return,
-            DeclNameView::Constructor(_) if ast.decls.inherited_ctor(d).is_none() => return,
+            DeclNameView::Identifier(_) => match kind {
+                DeclKind::Var | DeclKind::VarTemplateSpecialization => Shape::VariableName,
+                DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization => Shape::ClassName,
+                DeclKind::Enum => Shape::EnumName,
+                DeclKind::Namespace => Shape::NamespaceName,
+                DeclKind::Field => Shape::FieldName,
+                k if mangle::is_function_kind(k) => Shape::FunctionName,
+                _ => Shape::Name,
+            },
+            DeclNameView::Operator(_) if kind.is_function() => Shape::OperatorName,
+            DeclNameView::Destructor(_) => Shape::Structor,
+            DeclNameView::Constructor(_) if ast.decls.inherited_ctor(d).is_none() => {
+                Shape::Structor
+            }
             DeclNameView::Constructor(_) => return self.inherited(d),
             DeclNameView::Conversion(_) | DeclNameView::LiteralOperator(_) => Shape::Conversion,
             DeclNameView::Empty if kind == DeclKind::Namespace => Shape::UnnamedNamespace,
             DeclNameView::Empty if matches!(kind, DeclKind::CXXRecord | DeclKind::Enum) => {
                 match ast.decls.typedef_for_anon(d) {
                     Some(t) if ast.decls.get(t).kind() == DeclKind::TypeAlias => Shape::AliasNamed,
-                    Some(_) => return,
+                    Some(_) => Shape::TypedefNamed,
                     None if mangle::tag_externally_visible(ast, d) => Shape::Unnamed,
                     None => Shape::Unnumbered,
                 }
@@ -714,10 +944,13 @@ impl<'a> Form<'a> {
         let ast = self.ast;
         match ast.decls.get(c).kind() {
             DeclKind::TranslationUnit => {}
-            DeclKind::LinkageSpec => match ast.decls.get(c).ctx() {
-                Some(up) => self.scope(d, up, depth),
-                None => self.add(Shape::Other),
-            },
+            DeclKind::LinkageSpec => {
+                self.add(Shape::LinkageScope);
+                match ast.decls.get(c).ctx() {
+                    Some(up) => self.scope(d, up, depth),
+                    None => self.add(Shape::Other),
+                }
+            }
             DeclKind::Namespace | DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization => {
                 self.entity(c, depth);
             }
@@ -779,7 +1012,7 @@ impl<'a> Form<'a> {
         if member {
             self.add(Shape::MemberClosure);
         }
-        if self.apart.contains(&d) {
+        if self.unit.apart.contains(&d) {
             self.add(Shape::ApartClosure);
         }
         // The variable whose initializer the closure type is in is written.
@@ -797,19 +1030,33 @@ impl<'a> Form<'a> {
                 }
             }
         }
-        // The parameters of the call operator are written.
-        if let Some(op) = data.call_op {
-            match ast.decls.get(op).ty().and_then(|t| ast.types.proto(t)).copied() {
-                Some(p) => {
-                    for &q in ast.types.params(&p) {
-                        self.ty(q, depth);
-                    }
+        // The parameters of the call operator are written, its return type is
+        // not, but may have an abi tag.
+        match data.call_op.map(|op| (op, ast.decls.get(op).ty().and_then(|t| ast.types.proto(t)))) {
+            Some((op, Some(&p))) => {
+                if is_attributed(self.unit, op) {
+                    self.add(Shape::Attribute);
                 }
-                None => self.add(Shape::Other),
+                for &q in ast.types.params(&p) {
+                    self.ty(q, depth);
+                    self.closure_tags(q, depth);
+                }
+                if p.variadic() {
+                    self.add(Shape::Variadic);
+                }
+                self.closure_tags(p.ret(), depth);
             }
+            _ => self.add(Shape::Other),
         }
         if let Some(c) = mangle::effective_ctx(ast, d) {
             self.scope(d, c, depth);
+        }
+    }
+
+    /// The abi tags of type `q` in the signature of a closure type.
+    fn closure_tags(&mut self, q: QualType, depth: u32) {
+        if !self.unnamed_type(q, depth).is_empty() {
+            self.add(Shape::ClosureTag);
         }
     }
 
@@ -903,6 +1150,10 @@ impl<'a> Form<'a> {
             self.add(Shape::Other);
             return Vec::new();
         };
+        if marks::is_attributed(ast, ast.decls.get(f).ty().unwrap_or(p.ret())) {
+            self.add(Shape::Attribute);
+        }
+        self.function_form(&p);
         for &q in ast.types.params(&p) {
             self.ty(q, depth);
         }
@@ -914,11 +1165,14 @@ impl<'a> Form<'a> {
         if conversion || (template.is_some() && kind != DeclKind::CXXConstructor) {
             self.ty(p.ret(), depth);
             if self.shapes.has(Shape::Placeholder)
-                && self.is_unscoped(f)
                 && let Some(t) = self.result(f)
-                && self.unnamed_type(t, depth).iter().any(|t| !self.tags.contains(t))
             {
-                self.add(Shape::DeducedTag);
+                let tags = self.unnamed_type(t, depth);
+                if self.is_unscoped(f) && tags.iter().any(|t| !self.tags.contains(t)) {
+                    self.add(Shape::DeducedTag);
+                } else if !tags.is_empty() {
+                    self.add(Shape::PlaceholderTag);
+                }
             }
             Vec::new()
         } else {
@@ -959,26 +1213,17 @@ impl<'a> Form<'a> {
             q = e;
         }
         let mut inner = Form {
+            unit: self.unit,
             ast: self.ast,
-            apart: self.apart,
-            emit: self.emit,
             shapes: Shapes::default(),
             tags: Vec::new(),
             nested: true,
         };
         inner.ty(q, depth);
-        // What the walk does not follow may hold a tag.
-        for s in [
-            Shape::Other,
-            Shape::WrittenType,
-            Shape::OtherValue,
-            Shape::Expression,
-            Shape::TemplateArgument,
-        ] {
-            if inner.shapes.has(s) {
-                self.add(s);
-            }
-        }
+        // What the walk does not know may hold a tag.
+        let known =
+            Shapes::TESTED.0 | Shapes::DIVERGE.0 | Shapes::BEFORE_14.0 | Shapes::BEFORE_16.0;
+        self.shapes.0 |= inner.shapes.0 & !known;
         inner.tags
     }
 
@@ -1021,7 +1266,7 @@ impl<'a> Form<'a> {
                 ArgView::Template(n) => {
                     self.add(Shape::TemplateArgument);
                     if let Some(t) = self.ast.types.template_decl(n) {
-                        self.own_tags(t, Shape::Tag);
+                        self.own_tags(t, Shape::ClassTemplateTag);
                     }
                 }
                 ArgView::TemplateExpansion { .. } => self.add(Shape::TemplateArgument),
@@ -1078,6 +1323,12 @@ impl<'a> Form<'a> {
     /// The address of `d` as an argument for a parameter of type `ty`.
     fn address(&self, settled: bool, d: DeclId, ty: QualType) -> Shape {
         let ast = self.ast;
+        if is_scoped_c(ast, d) {
+            return Shape::ScopedCValue;
+        }
+        if mangle::asm_label_bytes(ast, d).is_some() {
+            return Shape::OtherValue;
+        }
         let (Some(from), Some(to)) = (ast.decls.get(d).ty(), ast.types.pointee(ty)) else {
             return Shape::OtherValue;
         };
@@ -1138,13 +1389,19 @@ impl<'a> Form<'a> {
         if dependent && self.scoped_in_alias(q, depth) {
             self.add(Shape::AliasScope);
         }
+        self.qualifiers(q);
         match ast.types.canonical_view(q) {
-            TypeView::Builtin(b) => {
-                if !plain_builtin(b) {
-                    self.add(Shape::Other);
-                }
+            TypeView::Builtin(b) if plain_builtin(b) => self.add(Shape::Fundamental),
+            TypeView::Pointer(t) => {
+                self.add(Shape::Pointer);
+                self.ty(t, depth);
             }
-            TypeView::Pointer(t) | TypeView::LValueRef(t) | TypeView::RValueRef(t) => {
+            TypeView::LValueRef(t) => {
+                self.add(Shape::LValueRef);
+                self.ty(t, depth);
+            }
+            TypeView::RValueRef(t) => {
+                self.add(Shape::RValueRef);
                 self.ty(t, depth);
             }
             TypeView::Record(d) | TypeView::Enum(d) => {
@@ -1153,9 +1410,7 @@ impl<'a> Form<'a> {
                 self.nested = nested;
             }
             TypeView::CanonTemplateTypeParm { pack, .. } => {
-                if pack {
-                    self.add(Shape::Expansion);
-                }
+                self.add(if pack { Shape::Expansion } else { Shape::TypeParam });
             }
             TypeView::PackExpansion { pattern, .. } => {
                 self.add(Shape::Expansion);
@@ -1176,13 +1431,7 @@ impl<'a> Form<'a> {
                 self.qualifier(nns, depth);
                 self.args(None, args, depth);
             }
-            TypeView::Function(p) => {
-                self.add(Shape::FunctionType);
-                for &t in ast.types.params(&p) {
-                    self.ty(t, depth);
-                }
-                self.ty(p.ret(), depth);
-            }
+            TypeView::Function(p) => self.function_type(&p, depth),
             TypeView::ConstantArray(a) => {
                 self.add(Shape::ArrayType);
                 self.ty(a.elem, depth);
@@ -1193,14 +1442,7 @@ impl<'a> Form<'a> {
             }
             TypeView::DependentSizedArray { elem, size } => {
                 self.add(Shape::ArrayType);
-                let size = match size {
-                    ExprOperand::Expr(e) => Some(e),
-                    ExprOperand::Profile(p) => ast.types.profile_expr(p),
-                };
-                match size {
-                    Some(e) => self.expression(e),
-                    None => self.add(Shape::Expression),
-                }
+                self.array_size(size);
                 self.ty(elem, depth);
             }
             TypeView::MemberPointer { pointee, class } => {
@@ -1223,6 +1465,71 @@ impl<'a> Form<'a> {
         }
     }
 
+    fn function_type(&mut self, p: &FuncProto, depth: u32) {
+        let ast = self.ast;
+        self.add(Shape::FunctionType);
+        if self.unit.marks.function_types {
+            self.add(Shape::Attribute);
+        }
+        self.function_form(p);
+        match ast.types.exc_spec(p) {
+            ExcSpec::None => {}
+            ExcSpec::Nothrow => self.add(Shape::NothrowFunction),
+            _ => self.add(Shape::Other),
+        }
+        for &t in ast.types.params(p) {
+            self.ty(t, depth);
+        }
+        self.ty(p.ret(), depth);
+    }
+
+    /// The size of an array that depends on a parameter.
+    fn array_size(&mut self, size: ExprOperand) {
+        let size = match size {
+            ExprOperand::Expr(e) => Some(e),
+            ExprOperand::Profile(p) => self.ast.types.profile_expr(p),
+        };
+        match size {
+            Some(e) => self.expression(e),
+            None => self.add(Shape::Expression),
+        }
+    }
+
+    /// The qualifiers of type `q`, and the attributes that are ones.
+    fn qualifiers(&mut self, q: QualType) {
+        let ast = self.ast;
+        if self.unit.marks.types
+            || ast.types.addr_space(q) != AddrSpace::DEFAULT
+            || ast.types.is_dependent_addr_space(q)
+        {
+            self.add(Shape::Attribute);
+        }
+        let quals = ast.types.effective_quals(q);
+        if quals.is_const() || quals.is_volatile() {
+            self.add(Shape::Qualified);
+        }
+        if quals.contains(Quals::RESTRICT) {
+            self.add(Shape::Restrict);
+        }
+    }
+
+    /// What function type `p` has beside its parameters and result.
+    fn function_form(&mut self, p: &FuncProto) {
+        let info = p.info();
+        if p.variadic() {
+            self.add(Shape::Variadic);
+        }
+        if !info.this_quals().is_empty() {
+            self.add(Shape::QualifiedFunction);
+        }
+        if info.this_quals().contains(Quals::RESTRICT) {
+            self.add(Shape::Other);
+        }
+        if info.ref_qual() != RefQual::None {
+            self.add(Shape::RefQualifiedFunction);
+        }
+    }
+
     /// The template a dependent specialization names.
     fn template(&mut self, n: TemplateNameId, depth: u32) {
         let ast = self.ast;
@@ -1233,7 +1540,10 @@ impl<'a> Form<'a> {
         if !matches!(ast.names.view(ast.decls.get(t).name()), DeclNameView::Identifier(_)) {
             self.add(Shape::Name);
         }
-        self.own_tags(t, Shape::Tag);
+        if self.unit.marks.has_attribute(ast, t) {
+            self.add(Shape::Attribute);
+        }
+        self.own_tags(t, Shape::ClassTemplateTag);
         match mangle::effective_ctx(ast, t) {
             Some(c) => self.scope(t, c, depth),
             None => self.add(Shape::Other),
@@ -1252,51 +1562,61 @@ impl<'a> Form<'a> {
         }
     }
 
-    /// Whether dependent type `q` is written with an alias template.
+    /// Whether dependent type `q` is written with an alias template, or in a
+    /// way that is not followed.
     fn names_alias(&self, q: QualType, depth: u32) -> bool {
         let ast = self.ast;
         let Some(depth) = depth.checked_sub(1) else { return true };
         match ast.types.view(q.ty()) {
             TypeView::TemplateSpecialization { alias: true, .. } => true,
-            TypeView::TemplateSpecialization { args, .. }
-            | TypeView::DependentTemplateSpecialization { args, .. } => ast
-                .types
-                .args(args)
-                .iter()
-                .any(|a| matches!(a.view(), ArgView::Type(t) if self.names_alias(t, depth))),
-            TypeView::Elaborated { named: t, .. }
-            | TypeView::Paren(t)
-            | TypeView::Typedef { underlying: t, .. }
-            | TypeView::Using { underlying: t, .. }
-            | TypeView::PackExpansion { pattern: t, .. }
-            | TypeView::Pointer(t)
-            | TypeView::LValueRef(t)
-            | TypeView::RValueRef(t) => self.names_alias(t, depth),
-            TypeView::DependentName { nns, .. } => match ast.types.nns_view(nns) {
-                Nns::Type { ty, .. } => self.names_alias(ty, depth),
-                _ => false,
+            TypeView::TemplateSpecialization { args, .. } => self.args_name_alias(args, depth),
+            TypeView::DependentTemplateSpecialization { nns, args, .. } => {
+                self.scope_names_alias(nns, depth) || self.args_name_alias(args, depth)
+            }
+            TypeView::DependentName { nns, .. } => self.scope_names_alias(nns, depth),
+            TypeView::Function(p) => {
+                self.names_alias(p.ret(), depth)
+                    || ast.types.params(&p).iter().any(|&t| self.names_alias(t, depth))
+            }
+            TypeView::MemberPointer { pointee, class } => {
+                self.names_alias(pointee, depth) || self.names_alias(QualType::unqual(class), depth)
+            }
+            TypeView::ConstantArray(a) => self.names_alias(a.elem, depth),
+            v => match one_type(&v) {
+                Some(t) => self.names_alias(t, depth),
+                None => !is_leaf(&v),
             },
+        }
+    }
+
+    fn scope_names_alias(&self, n: NnsId, depth: u32) -> bool {
+        let Some(depth) = depth.checked_sub(1) else { return true };
+        match self.ast.types.nns_view(n) {
+            Nns::Type { ty, .. } => self.names_alias(ty, depth),
+            Nns::Identifier { prefix, .. } => {
+                prefix.is_some_and(|p| self.scope_names_alias(p, depth))
+            }
             _ => false,
         }
     }
 
+    fn args_name_alias(&self, list: ArgListId, depth: u32) -> bool {
+        let Some(depth) = depth.checked_sub(1) else { return true };
+        self.ast.types.args(list).iter().any(|a| match a.view() {
+            ArgView::Type(t) => self.names_alias(t, depth),
+            ArgView::Pack(l) => self.args_name_alias(l, depth),
+            _ => false,
+        })
+    }
+
     /// Whether dependent type `q` is, or is made of, a member of an alias
     /// template specialization. As a template argument and through another
-    /// alias g++ too writes what the alias stands for.
-    fn scoped_in_alias(&self, q: QualType, depth: u32) -> bool {
+    /// alias g++ too writes what the alias stands for. A type that is not
+    /// followed adds a shape.
+    fn scoped_in_alias(&mut self, q: QualType, depth: u32) -> bool {
         let ast = self.ast;
         let Some(depth) = depth.checked_sub(1) else { return true };
         match ast.types.view(q.ty()) {
-            TypeView::Elaborated { named: t, .. }
-            | TypeView::Paren(t)
-            | TypeView::Typedef { underlying: t, .. }
-            | TypeView::Using { underlying: t, .. }
-            | TypeView::PackExpansion { pattern: t, .. }
-            | TypeView::Pointer(t)
-            | TypeView::LValueRef(t)
-            | TypeView::RValueRef(t)
-            | TypeView::IncompleteArray(t)
-            | TypeView::DependentSizedArray { elem: t, .. } => self.scoped_in_alias(t, depth),
             TypeView::ConstantArray(a) => self.scoped_in_alias(a.elem, depth),
             TypeView::MemberPointer { pointee, class } => {
                 self.scoped_in_alias(pointee, depth)
@@ -1320,7 +1640,16 @@ impl<'a> Form<'a> {
                 }
                 false
             }
-            _ => false,
+            TypeView::TemplateSpecialization { .. } => false,
+            v => {
+                if let Some(t) = one_type(&v) {
+                    return self.scoped_in_alias(t, depth);
+                }
+                if !is_leaf(&v) {
+                    self.add(Shape::Other);
+                }
+                false
+            }
         }
     }
 
@@ -1389,6 +1718,40 @@ impl<'a> Form<'a> {
         }
         false
     }
+}
+
+/// The one type `v` is written with, where there is no more to it.
+fn one_type(v: &TypeView) -> Option<QualType> {
+    match *v {
+        TypeView::Elaborated { named: t, .. }
+        | TypeView::Paren(t)
+        | TypeView::Typedef { underlying: t, .. }
+        | TypeView::Using { underlying: t, .. }
+        | TypeView::PackExpansion { pattern: t, .. }
+        | TypeView::Pointer(t)
+        | TypeView::LValueRef(t)
+        | TypeView::RValueRef(t)
+        | TypeView::IncompleteArray(t)
+        | TypeView::DependentSizedArray { elem: t, .. }
+        | TypeView::Attributed { equivalent: t, .. }
+        | TypeView::Decayed { original: t, .. } => Some(t),
+        _ => None,
+    }
+}
+
+/// Whether `v` has no type written in it that could be an alias.
+fn is_leaf(v: &TypeView) -> bool {
+    matches!(
+        v,
+        TypeView::Builtin(_)
+            | TypeView::Record(_)
+            | TypeView::Enum(_)
+            | TypeView::TemplateTypeParm(_)
+            | TypeView::CanonTemplateTypeParm { .. }
+            | TypeView::SubstTemplateTypeParm { .. }
+            | TypeView::InjectedClassName { .. }
+            | TypeView::Auto { .. }
+    )
 }
 
 /// The fundamental types both families have a letter for.

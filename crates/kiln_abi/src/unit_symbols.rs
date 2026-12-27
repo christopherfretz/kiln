@@ -18,7 +18,9 @@ use crate::mangle::{self, AnonIds, Structor};
 
 mod closures;
 mod gnu;
+mod initializer;
 mod locals;
+mod marks;
 
 /// A family of compilers that share a mangler.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -211,9 +213,13 @@ pub fn unit_symbols(ast: &Ast, compiler: Compiler) -> Vec<UnitSymbol> {
         locals: FxHashMap::default(),
         apart_locals: FxHashSet::default(),
         apart_closures: FxHashSet::default(),
+        marks: marks::Marks::default(),
         out: Vec::new(),
     };
     if compiler.is_modelled() {
+        if compiler.family == Family::Gnu {
+            unit.marks = marks::Marks::of(ast);
+        }
         if compiler.family == Family::Clang {
             unit.anon = unit.anon.with_settled_ids(closures::settled_ids(ast, &emit));
         }
@@ -261,6 +267,8 @@ struct Unit<'a> {
     apart_locals: FxHashSet<DeclId>,
     /// The closure types a family may number otherwise than kiln does.
     apart_closures: FxHashSet<DeclId>,
+    /// The attributes a name of g++ may depend on; none for clang.
+    marks: marks::Marks,
     out: Vec<UnitSymbol>,
 }
 
@@ -355,9 +363,7 @@ impl Unit<'_> {
     fn agrees(&self, d: DeclId) -> Result<(), Reason> {
         match self.compiler.family {
             Family::Clang => Ok(()),
-            Family::Gnu => {
-                gnu::agrees(self.ast, &self.emit, self.compiler.version, &self.apart_closures, d)
-            }
+            Family::Gnu => gnu::agrees(self.gnu(), self.compiler.version, d),
         }
     }
 
@@ -371,14 +377,31 @@ impl Unit<'_> {
         }
         match self.compiler.family {
             Family::Clang => Ok(()),
-            Family::Gnu => {
-                gnu::derives(self.ast, &self.emit, self.compiler.version, &self.apart_closures, d)
-            }
+            Family::Gnu => gnu::derives(self.gnu(), self.compiler.version, d),
         }
     }
 
     fn is_gnu(&self) -> bool {
         self.compiler.family == Family::Gnu
+    }
+
+    /// What the names of g++ are judged with.
+    fn gnu(&self) -> gnu::Unit<'_> {
+        gnu::Unit {
+            ast: self.ast,
+            emit: &self.emit,
+            apart: &self.apart_closures,
+            marks: &self.marks,
+        }
+    }
+
+    /// Refuses the g++ answer for `d` when an attribute may decide whether it
+    /// has the symbol: clang's `internal_linkage` is none to g++.
+    fn unattributed(&self, d: DeclId) -> Result<(), Reason> {
+        if self.is_gnu() && gnu::is_attributed(self.gnu(), d) {
+            return Err(Reason::NotModelled);
+        }
+        Ok(())
     }
 
     fn declaration(&mut self, d: DeclId) {
@@ -475,6 +498,7 @@ impl Unit<'_> {
     /// without virtual bases. g++ gives one to each comdat definition.
     fn structor_comdat(&mut self, d: DeclId) -> Result<SymbolName, Reason> {
         let ast = self.ast;
+        self.unattributed(d)?;
         match self.class_of(d) {
             None => return Err(Reason::NotComputed),
             Some(c) if c.contains(DefinitionBits::HAS_VIRTUAL_BASES) => {
@@ -576,37 +600,22 @@ impl Unit<'_> {
     }
 
     /// [`Self::needs_init`] as the answer whether a symbol derived from `d`
-    /// exists. No compiler runs code for a constant initializer, but for
-    /// [`Self::may_run_in_gnu`]; which others fold is each family's own, and
-    /// the fact is clang's.
+    /// exists. The fact is clang's: which initializers fold is each family's
+    /// own, so that g++ has none only for the forms of [`initializer`].
     fn exists(&self, d: DeclId, dynamic: Option<bool>) -> Result<(), Reason> {
         match dynamic {
             Some(true) => Ok(()),
-            Some(false) if self.is_gnu() && self.may_run_in_gnu(d) => Err(Reason::NotModelled),
+            Some(false) if self.is_gnu() && !self.is_static_in_gnu(d) => Err(Reason::NotModelled),
             Some(false) => Err(Reason::NoSymbol),
             None => Err(Reason::NotComputed),
         }
     }
 
-    /// Whether g++ may run code for variable `d`, which clang initializes
-    /// statically: an initializer clang folds though it is not constant, or
-    /// an array of class objects. Unless the variable is `constexpr` or
-    /// `constinit`, g++ evaluates the constructors of the elements as if at
-    /// run time, so that one that asks whether it is evaluated at compile
-    /// time (`std::char_traits<char>::length`) is called.
-    fn may_run_in_gnu(&self, d: DeclId) -> bool {
+    /// Whether g++ is known to run no code for variable `d`.
+    fn is_static_in_gnu(&self, d: DeclId) -> bool {
         let ast = self.ast;
-        let folded =
-            ast.static_init_fact(d).is_some_and(|fact| fact.init == StaticInit::EarlyStatic);
-        let constant =
-            ast.decls.var(d).is_some_and(|v| v.spec.is_constexpr() || v.spec.is_constinit());
-        let mut element = ast.decls.get(d).ty();
-        let mut array = false;
-        while let Some(t) = element.filter(|&t| ast.types.is_array(t)) {
-            array = true;
-            element = ast.types.element(t);
-        }
-        folded || (array && !constant && element.is_some_and(|t| ast.types.as_record(t).is_some()))
+        self.definition(d).is_some_and(|def| initializer::is_static(ast, d, def))
+            && ast.decls.get(d).ty().is_some_and(|t| !ast.needs_destruction(t))
     }
 
     fn local_index(&self, d: DeclId) -> Result<u32, Reason> {
@@ -670,6 +679,7 @@ impl Unit<'_> {
     }
 
     fn variable_guard(&mut self, d: DeclId) -> Result<SymbolName, Reason> {
+        self.unattributed(d)?;
         if self.is_internal_variable(d) || self.definition(d).is_none() {
             return Err(Reason::NoSymbol);
         }
@@ -734,6 +744,7 @@ impl Unit<'_> {
     }
 
     fn tls_init(&mut self, d: DeclId) -> Result<SymbolName, Reason> {
+        self.unattributed(d)?;
         self.exists(d, self.tls_dynamic(d))?;
         // For a variable other units cannot name g++ makes no alias of the
         // unit's own initialization function.

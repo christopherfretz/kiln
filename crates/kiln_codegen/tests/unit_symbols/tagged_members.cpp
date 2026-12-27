@@ -46,6 +46,7 @@ int use() { f1(); f2(); f3(); f4(); f5(1); f5('c'); C c; c.m(); c.n(); f6(); ret
 // left _ZZ2f1vEN1L1gEv
 // left _ZZ2f1vEN1L1jEv
 // left _ZZ2f1vENKUliE_clEi
+// left _ZZ2f2vENKUliE_clB1tEi
 // left _ZZ2f5IcEvT_EN1K1gEv
 // left _ZZ2f6vEN1R4own2Ev
 // left _ZZ2f6vEN1SB1t4own3Ev

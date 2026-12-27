@@ -45,7 +45,6 @@ int use() {
 // idle _ZN1A1kE
 // idle _ZN1CIcE1aE
 // idle _ZN1CIcE1tE
-// idle _ZNK1CIcE1aMUlcE_clEc
 // left _Z4takeIN1AUliE1_EEiT_
 // left _Z4takeIN1AUliE_EEiT_
 // left _ZGVZNK1LUliE5_clEiE1s

@@ -26,6 +26,8 @@ int use() {
 }
 // left _Z1rIiEDaT_
 // left _Z1sIiEDaT_
+// left _Z1uIiEDaT_P1TB1t
+// left _Z1wIi1TB1tEDaT_
 // left _Z2dcIiEDcT_
 // left _Z2eaIcEDaT_
 // left _Z2eaIiEDaT_
@@ -33,5 +35,9 @@ int use() {
 // left _Z2frIiEDaT_1F
 // left _Z2taIiEDaT_
 // left _Z2tbIiEDaT_
+// left _ZN12_GLOBAL__N_11qIiEEDaT_
+// left _ZN1n1i1kIiEEDaT_
+// left _ZN1n1mIiEEDaT_
+// left _ZNSt3__x1kIiEEDaT_
 // left _ZSt1mIiEDaT_
 // left _ZZ2dcIiEDcT_E1tB1t

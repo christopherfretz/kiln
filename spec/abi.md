@@ -2852,16 +2852,18 @@ The accessor looks for these forms in the unit, or the mangler notes them
 as it writes a name (`mangle::Doubts`), and only when the accessor asks:
 code generation is not touched.
 
-**g++.** Kiln has clang's mangler only. `Ok` is given for the forms the
-differential test proves equal in the version asked for (13, 14 or 16),
-and only when every form in the name is one of them (`Shape` in
-`kiln_abi::unit_symbols`). These are functions, variables, constructors and
-destructors, and a static local that is the only one of its name in its
-function, in namespaces (unnamed ones too) and classes, of functions as
-well. Their signatures are made of fundamental types (the extended
-floating-point types too), class and enumeration types, pointers,
-references, functions, arrays and pointers to members, and of
-specializations over these. With them the name may have:
+**g++.** Kiln has clang's mangler only, and answers fail closed: every
+part of a name is looked at, the plain ones too, and adds a form (`Shape`
+in `kiln_abi::unit_symbols`). `Ok` is given only when each form is on the
+list the differential test proves equal in g++ 13, 14 and 16. A form that
+differs is `KnownDivergence`, and what is on no list, or not known to the
+walk, is `NotModelled`. The list has functions, variables, constructors,
+destructors and operators, and a static local that is the only one of its
+name in its function, in namespaces (unnamed ones too) and classes, of
+functions as well. Their signatures are made of fundamental types (the
+extended floating-point types too), class and enumeration types, pointers,
+references, functions, arrays and pointers to members, with their
+qualifiers, and of specializations over these. With them the name may have:
 
 - integral, enumeration, null pointer, `float` and `double` values, the
   addresses of entities and pointers to members as template arguments, and
@@ -2870,16 +2872,49 @@ specializations over these. With them the name may have:
 - member templates, specializations over a parameter, alias templates and
   members of dependent types (`typename A<T>::B`);
 - `auto` and `decltype(auto)` as the return type of a template;
-- abi tags, of the entity or of a type;
+- abi tags, as said below;
 - closure types and unnamed classes that clang numbers;
 - conversion functions, literal operators and inherited constructors.
 
-`NotModelled` stay: an expression in a signature other than a parameter
+*Attributes.* g++ writes some attributes into a name (`sysv_abi`, `ms_abi`
+and, before 16, `regparm` of a function type), and clang others (`Ua…`, an
+address space), or gives a declaration another name for one
+(`internal_linkage`, `overloadable`). A name is given only when each
+attribute it can depend on is on a list of those a test proves to leave the
+name alone (`NEUTRAL` in `unit_symbols/marks.rs`), and is `NotModelled`
+otherwise. It depends on those of the entity, of the classes, namespaces
+and functions around it, of its parameters, and of each class, enumeration
+and template named in it. The attributes of function types are not kept in
+template arguments: where a unit has one that is not `noreturn`, each name
+with a function type is refused; where it has an attribute of another kind
+of type, or one on a `typedef`, each name with a type is. An attribute the
+parser does not know leaves no trace in the AST and is not seen:
+`transaction_safe`, which g++ writes (`PDxF…`), is one.
+
+*Abi tags.* A name with a tag has a shorter list of forms that may stand
+beside it (`TESTED_WITH_TAG`). The tag may be one of a namespace, a class
+or class template, a function or variable that is no template, or the type
+of a variable or the return type of a function. `NotModelled` are a tag on
+a member of a class template (the compilers copy it to the instantiation at
+different times: `_ZN1LIJicEE6uniqueB1tEv` for g++, without `B1t` for
+clang), one that the first declaration lacks, one in the signature of a
+closure type's call operator, one of a deduced return type, one in an
+inherited constructor, that of a function or variable template, and one beside
+the address of an entity as an argument.
+
+`NotModelled` stay too: an expression in a signature other than a parameter
 (`decltype(…)`), a type that depends on a parameter for its instantiation
 only (`void_t<T>`), a template as a template argument, a value of class or
-array type, a structured binding, an explicit object parameter; for g++ 14
-and 16 a constraint and a non-type template parameter declared `auto`; for
-g++ 16 a member of an alias template specialization.
+array type, a structured binding, an explicit object parameter; a
+constraint and a non-type template parameter declared `auto` for g++ 14 and
+16; for g++ 16 a member of an alias template specialization, a `long
+double` value and a closure type in the initializer a static data member
+has in its class; the address of, or a reference to, an entity with C
+language linkage that is not a member of the global namespace, as an
+argument: the compilers write the plain name (`_Z1hIXadL_Z3ncvEEEvv`), the
+mangler the namespace of a variable too (`_Z1hIXadL_ZN1n3ncvEEEEvv`), which
+the clang answers still give; an internal function or variable declared in
+an `extern "C"` block.
 
 The symbol of a variable or function with C language linkage or an asm
 label is the name written. The symbols derived from a variable are not: g++
@@ -2890,15 +2925,22 @@ namespace `n`), where clang and kiln write the plain name (`_ZGV1v`,
 scope, where the two are equal, and are `KnownDivergence` in a namespace or
 function and for an asm label.
 
-A variable no code initializes or destroys has no guard and no TLS
-functions in g++ either: `NoSymbol`. It is `NotModelled` where clang folds
-an initializer that is not a constant expression, for an array of class
-objects that is neither `constexpr` nor `constinit` (g++ runs a constructor
-of its elements that asks whether it is evaluated at compile time, as
-`std::char_traits<char>::length` does), and for the guard of a `weak` or
-`selectany` variable. A `thread_local` variable other units
-cannot name has no TLS initialization function in g++, which calls the
-function of the unit.
+A variable g++ initializes statically, and does not destroy, has no guard
+and no TLS functions: `NoSymbol`. Clang's static-initialization fact does
+not say so for g++, which runs code for some initializers that clang folds
+(`1.0 / 0.0`, `1e38f * 10`, a long `constexpr` call) and not for others.
+So `NoSymbol` is given for a closed list of initializers
+(`unit_symbols/initializer.rs`), each compared with g++'s objects: none for
+a variable that is not of class type; an integer, character, `bool`,
+floating-point, string or null pointer literal, or such a number with a
+minus sign; an enumerator; the address of a function or of a variable of
+static storage duration that is not `thread_local`, or a reference to it;
+braces of these; with integral, null pointer, qualification and object
+pointer conversions around them. Any other initializer is `NotModelled`:
+arithmetic, a call, a floating-point conversion, an object of a class with
+a constructor. The guard of a `weak` or `selectany` variable is
+`NotModelled`. A `thread_local` variable other units cannot name has no TLS
+initialization function in g++, which calls the function of the unit.
 
 `KnownDivergence` for g++ alone, in every version but as noted:
 

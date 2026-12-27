@@ -64,3 +64,4 @@ int use() {
 // left _ZZ3lamvENKUlT_E2_clIiEEDaS_
 // left _ZZ3tg5B1tvE1s
 // left _ZZ3tg5B1tvENKUlvE_clEv
+// left _ZZ3tg6vENKUlvE_clB1tEv

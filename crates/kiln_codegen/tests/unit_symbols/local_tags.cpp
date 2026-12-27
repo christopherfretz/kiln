@@ -72,6 +72,7 @@ int use() {
 // left _ZN1EIN12_GLOBAL__N_11AEE1sE
 // left _ZZ1aB1tiEN1L1gEv
 // left _ZZ1aB1tiENKUl1TB1tE0_clES_
+// left _ZZ1aB1tiENKUl1TB1tE_clES_
 // left _ZZ1aB1tiENKUliE_clEi
 // left _ZZ1bP1TB1tE1sB1t
 // left _ZZ1bP1TB1tE1sB1t_0

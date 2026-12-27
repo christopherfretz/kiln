@@ -430,6 +430,34 @@ fn every_name_is_the_real_compilers() {
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 
+/// The names of the guards and TLS functions `rows` say there is no symbol
+/// for, of the variables whose own name they give.
+fn derived_names(rows: &[UnitSymbol]) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    for (subject, role, answer) in rows {
+        let prefix = match role {
+            Role::Guard => "_ZGV",
+            Role::TlsWrapper => "_ZTW",
+            Role::TlsInit => "_ZTH",
+            _ => continue,
+        };
+        if *answer != Err(Reason::NoSymbol) {
+            continue;
+        }
+        let own = rows
+            .iter()
+            .find(|(s, r, _)| s == subject && matches!(r, Role::Declaration | Role::StaticLocal));
+        if let Some((_, _, Ok(own))) = own {
+            let own = text(own);
+            out.insert(match own.strip_prefix("_Z") {
+                Some(rest) => format!("{prefix}{rest}"),
+                None => format!("{prefix}{}{own}", own.len()),
+            });
+        }
+    }
+    out
+}
+
 /// The programs of the forms `Ok` is given for with g++, each with
 /// variations. The comments at the end of a program list
 /// `idle`: names of declared functions g++ makes no symbol for, and
@@ -464,6 +492,20 @@ const PROGRAMS: &[(&str, &str)] = &[
     ("unnamed", include_str!("unit_symbols/unnamed.cpp")),
     ("value_types", include_str!("unit_symbols/value_types.cpp")),
     ("values", include_str!("unit_symbols/values.cpp")),
+    ("array_initializers", include_str!("unit_symbols/array_initializers.cpp")),
+    ("attributes", include_str!("unit_symbols/attributes.cpp")),
+    ("c_locals", include_str!("unit_symbols/c_locals.cpp")),
+    ("clang_attributes", include_str!("unit_symbols/clang_attributes.cpp")),
+    ("doubtful_tags", include_str!("unit_symbols/doubtful_tags.cpp")),
+    ("edges", include_str!("unit_symbols/edges.cpp")),
+    ("initializers", include_str!("unit_symbols/initializers.cpp")),
+    ("plain_forms", include_str!("unit_symbols/plain_forms.cpp")),
+    ("register_parameters", include_str!("unit_symbols/register_parameters.cpp")),
+    ("scoped_values", include_str!("unit_symbols/scoped_values.cpp")),
+    ("tag_edges", include_str!("unit_symbols/tag_edges.cpp")),
+    ("tag_places", include_str!("unit_symbols/tag_places.cpp")),
+    ("tag_scopes", include_str!("unit_symbols/tag_scopes.cpp")),
+    ("type_attributes", include_str!("unit_symbols/type_attributes.cpp")),
 ];
 
 /// Every `Ok` name for g++ is a symbol of its object, and every symbol of
@@ -480,6 +522,10 @@ fn every_name_for_gnu_is_a_symbol_of_its_object() {
         };
         let (idle, left) = (list("idle "), list("left "));
         let tu = parse(src, 22);
+        let every = [13, 14, 16].map(|v| ok_names(&unit_symbols(&tu.ast, Compiler::gnu(v))));
+        for n in idle.iter().filter(|&&n| !every.iter().any(|names| names.contains(n))) {
+            bad.push(format!("{name}: listed as idle, but not named {n}"));
+        }
         for r in real.iter().filter(|r| r.compiler.family == Family::Gnu) {
             let rows = unit_symbols(&tu.ast, r.compiler);
             let symbols = nm(r, name, src);
@@ -491,6 +537,9 @@ fn every_name_for_gnu_is_a_symbol_of_its_object() {
                 if !idle.contains(&n.as_str()) {
                     wrong("no symbol", n);
                 }
+            }
+            for n in derived_names(&rows).intersection(&symbols) {
+                wrong("NoSymbol, but a symbol", n);
             }
             if r.compiler.version != 13 {
                 continue;
@@ -1866,10 +1915,11 @@ __attribute__((weak)) int w = sink(1);
 __attribute__((selectany)) int s = sink(2);
 int use() { return w + s; }
 ";
-    for (of, guard) in [("w", "_ZGV1w"), ("s", "_ZGV1s")] {
-        let want = |n| [(Role::Declaration, Ok(of)), (Role::Guard, n)];
-        assert_rows(src, of, Family::Gnu, &want(Err(Reason::NotModelled)));
-        assert_rows(src, of, Family::Clang, &want(Ok(guard)));
+    let refused = Err(Reason::NotModelled);
+    for (of, guard, gnu) in [("w", "_ZGV1w", Ok("w")), ("s", "_ZGV1s", refused)] {
+        assert_rows(src, of, Family::Gnu, &[(Role::Declaration, gnu), (Role::Guard, refused)]);
+        let clang = [(Role::Declaration, Ok(of)), (Role::Guard, Ok(guard))];
+        assert_rows(src, of, Family::Clang, &clang);
     }
 }
 
@@ -1888,9 +1938,10 @@ inline long folded = (long)&three;
 int use() { return f() + three + four<int> + five + (folded != 0); }
 ";
     let none = Err(Reason::NoSymbol);
-    let local = |n| [(Role::StaticLocal, Ok(n)), (Role::Guard, none)];
-    assert_rows(src, "zero", Family::Gnu, &local("_ZZ1fvE4zero"));
-    assert_rows(src, "made", Family::Gnu, &local("_ZZ1fvE4made"));
+    let local = |n, guard| [(Role::StaticLocal, Ok(n)), (Role::Guard, guard)];
+    assert_rows(src, "zero", Family::Gnu, &local("_ZZ1fvE4zero", none));
+    // The object of a class with a constructor is not settled.
+    assert_rows(src, "made", Family::Gnu, &local("_ZZ1fvE4made", Err(Reason::NotModelled)));
     let inline = [(Role::Declaration, Ok("three")), (Role::Guard, none)];
     assert_rows(src, "three", Family::Gnu, &inline);
     let tls = [(Role::Declaration, Ok("five")), (Role::TlsWrapper, none), (Role::TlsInit, none)];
@@ -1902,6 +1953,43 @@ int use() { return f() + three + four<int> + five + (folded != 0); }
         let symbols = nm(r, "constant", src);
         let derived = |n: &&String| ["_ZGV", "_ZTW", "_ZTH"].iter().any(|p| n.starts_with(p));
         assert_eq!(symbols.iter().find(derived), None, "{}", r.command);
+    }
+}
+
+/// The forms of initializers g++ runs no code for are a closed list. The
+/// program has each of them, and others the compilers fold apart; its object
+/// is compared by [`every_name_for_gnu_is_a_symbol_of_its_object`].
+#[test]
+fn the_static_initializers_of_gnu_are_a_closed_list() {
+    let src = include_str!("unit_symbols/initializers.cpp");
+    let (listed, others) = src.split_once("// What a compiler folds or not.").unwrap();
+    let tu = parse(src, 22);
+    for version in [13, 14, 16] {
+        let rows = unit_symbols(&tu.ast, Compiler::gnu(version));
+        let (mut none, mut unsettled) = (0, 0);
+        for (subject, role, answer) in &rows {
+            let guards = matches!(role, Role::Guard | Role::TlsInit);
+            if !guards || *answer == Err(Reason::Dependent) {
+                continue;
+            }
+            let Subject::Decl(d) = subject else { continue };
+            let name = kiln_abi::mangle::decl_name(&tu.ast, *d);
+            let defined = |part: &str| {
+                part.split(|c: char| !c.is_alphanumeric() && c != '_').any(|w| w == name)
+            };
+            // The list of the variables, and the one with a call.
+            if name == "v" || name == "dynamic" {
+                continue;
+            }
+            if defined(listed) {
+                assert_eq!(*answer, Err(Reason::NoSymbol), "{name} for g++ {version}");
+                none += 1;
+            } else if defined(others) {
+                assert_eq!(*answer, Err(Reason::NotModelled), "{name} for g++ {version}");
+                unsettled += 1;
+            }
+        }
+        assert!(none > 50 && unsettled > 20, "{none} and {unsettled}");
     }
 }
 
@@ -1921,9 +2009,9 @@ int f() { static S one = \"a\"; static S many[] = {\"a\"}; static constexpr S fi
           return one.n + many[0].n + fixed[0].n; }
 ";
     let rows = |n, guard| [(Role::StaticLocal, Ok(n)), (Role::Guard, Err(guard))];
-    assert_rows(src, "one", Family::Gnu, &rows("_ZZ1fvE3one", Reason::NoSymbol));
+    assert_rows(src, "one", Family::Gnu, &rows("_ZZ1fvE3one", Reason::NotModelled));
     assert_rows(src, "many", Family::Gnu, &rows("_ZZ1fvE4many", Reason::NotModelled));
-    assert_rows(src, "fixed", Family::Gnu, &rows("_ZZ1fvE5fixed", Reason::NoSymbol));
+    assert_rows(src, "fixed", Family::Gnu, &rows("_ZZ1fvE5fixed", Reason::NotModelled));
     assert_rows(src, "many", Family::Clang, &rows("_ZZ1fvE4many", Reason::NoSymbol));
     for r in compilers().0.iter().filter(|r| r.compiler.family == Family::Gnu) {
         let mut symbols = nm(r, "array_guard", src);
@@ -1943,6 +2031,26 @@ fn a_decorated_name_is_not_computed() {
     for r in compilers().0.iter().filter(|r| r.compiler.family == Family::Clang) {
         let symbols = nm(r, "decorated", src);
         assert!(symbols.contains("_Z1vdd@@16"), "{}: {symbols:?}", r.command);
+    }
+}
+
+/// An asm label and the name of an entity with C language linkage are
+/// symbols as they are written, for g++ too.
+#[test]
+fn a_written_name_is_the_symbol_of_gnu() {
+    let src = "int lab(int) asm(\"a_label\"); int lab(int) { return 1; } int data asm(\"a_datum\") = 1; extern \"C\" int plain(int) { return 1; } namespace n { extern \"C\" int scoped = 1; }";
+    let names = [("lab", "a_label"), ("data", "a_datum"), ("plain", "plain"), ("scoped", "scoped")];
+    for version in [13, 14, 16] {
+        for (name, symbol) in names {
+            let got = answers_in(src, Compiler::gnu(version), name);
+            assert!(got.contains(&(Role::Declaration, Ok(symbol.to_owned()))), "{name}: {got:?}");
+        }
+    }
+    for r in compilers().0.iter().filter(|r| r.compiler.family == Family::Gnu) {
+        let symbols = nm(r, "written", src);
+        for (_, symbol) in names {
+            assert!(symbols.contains(symbol), "{}: {symbol} not in {symbols:?}", r.command);
+        }
     }
 }
 
