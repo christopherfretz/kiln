@@ -34,11 +34,7 @@ int use() {
     >() + dbl<1.5>() + dbl<0.0>() + dbl<-0.0>() + flt<1.5f>() + ldbl<2.0L>() + off<&arr[1]>() +
         off<arr>() + Obj<P(4, 5)>().f() + par(Obj<P(4, 5)>());
 }
-// idle _Z4sinki
-// idle _ZN1PC1Eii
-// idle _ZN1PC2Eii
-// idle _ZN1PC5Eii
-// idle gx
+// idle _Z4sinki _ZN1P{C1,C2,C5}EOS_ _ZN1P{C1,C2,C5}ERKS_ _ZN1P{C1,C2,C5}Eii _ZN1P{D1,D2,D5}Ev gx
 // left _Z3objIXtl1PEEEiv
 // left _Z3objIXtl1PLi0ELi3EEEEiv
 // left _Z3objIXtl1PLi1ELi2EEEEiv

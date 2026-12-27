@@ -37,7 +37,14 @@ int use() {
         IP<&ga.a>().g() + IP<nullptr>().g() + FV<nx>().g() + CP<nullptr>().g() + AP<'c'>().g() +
         AP<1.5>().g();
 }
-// idle _ZN1M1fEv
+// idle _ZN1A{C1,C2,C5,D1,D2,D5}Ev _ZN1D{C1,C2,C5,D1,D2,D5}Ev _ZN1M1fEv _ZN2APILPi0EE{C1,C2,C5}Ev
+// idle _ZN2APILc99EE{C1,C2,C5}Ev _ZN2APILd3ff8000000000000EE{C1,C2,C5}Ev
+// idle _ZN2APIXadL_Z2fiiEEE{C1,C2,C5}Ev _ZN2APIXadL_Z2gxEEE{C1,C2,C5}Ev
+// idle _ZN2APIXadL_ZN1M1fEvEEE{C1,C2,C5}Ev _ZN2APIXadL_ZN1M1mEEEE{C1,C2,C5}Ev
+// idle _ZN2CPILPKi0EE{C1,C2,C5}Ev _ZN2DAIL_Z2gxEE{C1,C2,C5}Ev _ZN2DAIXadL_Z2gxEEE{C1,C2,C5}Ev
+// idle _ZN2IPILPi0EE{C1,C2,C5}Ev _ZN2TPIM1MiLS1_0EE{C1,C2,C5}Ev
+// idle _ZN2TPIM1MiXadL_ZNS0_1mEEEE{C1,C2,C5}Ev _ZN2TPIPiXadL_Z2gxEEE{C1,C2,C5}Ev
+// idle _ZN2TQIiXadL_Z2gxEEE{C1,C2,C5}Ev _ZN3APPIJXadL_Z2gxEELi1ELc99EXadL_Z2fiiEEEE{C1,C2,C5}Ev
 // idle undef
 // left _Z1pIXadL_Z5undefEEEiv
 // left _Z1pIXaddtL_Z2gaE1aEEiv

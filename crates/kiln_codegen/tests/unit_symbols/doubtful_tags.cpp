@@ -49,6 +49,15 @@ void use() {
     One<int>::In().f(); Str t{}; through(t); X x{}; through(x); R::k(x); R::m(x); iv(x); ig(x);
     in(t); n::made(1); n::D().made(1); Inheriting i(x); Inheriting j(&t);
 }
+// idle _ZN10Inheriting{C1,C2,C5}EOS_ _ZN10Inheriting{C1,C2,C5}ERKS_ _ZN10Inheriting{D1,D2,D5}Ev
+// idle _ZN1B{C1,C2,C5}EOS_ _ZN1B{C1,C2,C5}ERKS_ _ZN1B{D1,D2,D5}Ev _ZN1XB1t{C1,C2,C5}EOS_
+// idle _ZN1XB1t{C1,C2,C5}ERKS_ _ZN1XB1t{C1,C2,C5,D1,D2,D5}Ev _ZN1c3Str{C1,C2,C5}EOS0_
+// idle _ZN1c3Str{C1,C2,C5}ERKS0_ _ZN1c3Str{C1,C2,C5,D1,D2,D5}Ev _ZN1n1D{C1,C2,C5}Ev
+// idle _ZN2PtB2ptIPiE{C1,C2,C5}Ev _ZN2PtB2ptIiE{C1,C2,C5}Ev _ZN2UnIPiE{C1,C2,C5}Ev
+// idle _ZN2UnIcE{C1,C2,C5}Ev _ZN2UnIiE{C1,C2,C5}Ev _ZN2igMUlRT_E_{D1,D2,D5}Ev
+// idle _ZN3OneIiE{C1,C2,C5,D1,D2,D5}Ev _ZN3OneIiE2In{C1,C2,C5}Ev
+// idle _ZN4ManyIJicEE{C1,C2,C5,D1,D2,D5}Ev
+// left _Z7partial2PtB2ptIPiE2UnIS0_ES2_IcES_IcE
 // left _ZGVN3OneIiE1sB1mE
 // left _ZN10InheritingCI11BE1XB1t
 // left _ZN10InheritingCI11BEPN1c3StrE
@@ -60,6 +69,7 @@ void use() {
 // left _ZN1R1mE
 // left _ZN1n1D4madeIiEEDaT_
 // left _ZN1n4madeIiEEDaT_
+// left _ZN2PtB2ptIcE1gEv
 // left _ZN3OneIiE1sB1mE
 // left _ZN3OneIiE2In1fB1mEv
 // left _ZN3OneIiE2inB1mEv

@@ -18,6 +18,7 @@ int use() {
         ch<&n::ncv>() + r<n::ncv>() + f<n::ncf>() + H<&n::ncv>().g() + h<&n::k::deep>() +
         h<&k::kv>() + f<k::kf>() + H<&k::kv>().g() + h<&uc>();
 }
+// idle _ZN1HIXadL_Z2gcEEE{C1,C2,C5}Ev
 // left _Z1fIXadL_Z2kfEEEiv
 // left _Z1fIXadL_Z3ncfEEEiv
 // left _Z1hIXadL_Z2kvEEEiv

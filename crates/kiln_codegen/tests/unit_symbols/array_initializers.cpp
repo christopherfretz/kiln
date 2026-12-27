@@ -9,6 +9,6 @@ struct B0 { int q; }; struct B1 : B0 { int r; }; inline B1 re = {{1}, 2}; inline
 union U { int i; double d; }; inline U ru = {1};
 inline int rz[4] = {1}; inline int zz[4] = {}; inline int sc{}; inline const char* cs = "x"; inline char ca[] = "abc";
 void* use() { static void* v[] = {ra, rk, rb, &rc, rd, &re, rf, &ru, rz, zz, &sc, &cs, ca}; return v; }
-// idle _ZN1KC1Ev
-// idle _ZN1KC2Ev
-// idle _ZN1KC5Ev
+// idle _ZN1A{D1,D2,D5}Ev _ZN1K{C1,C2,C5}EOS_ _ZN1K{C1,C2,C5}ERKS_ _ZN1K{C1,C2,C5,D1,D2,D5}Ev
+// idle _ZN1S{C1,C2,C5}EOS_ _ZN1S{C1,C2,C5}ERKS_ _ZN1S{D1,D2,D5}Ev _ZN1U{D1,D2,D5}Ev
+// idle _ZN2A2{D1,D2,D5}Ev _ZN2B0{D1,D2,D5}Ev _ZN2B1{D1,D2,D5}Ev

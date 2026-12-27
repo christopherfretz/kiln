@@ -27,7 +27,12 @@ T* Fr::sp; T Fr::arr[2];
 const void* use() {
   T t{}; D d; d.made(); d.m(1); d.a(t); Bx<int> b; b.g(1); b.h(1); Bx<T> c; c.g(t); c.h(t); Outer o; o.i(1).g(t); fr(Fr()); fq(Fr()); conv(t); conv(a::S());
   Cv cv; (T*)cv; (T&)cv; (Bx<int>)cv; a::t(1); a::t(a::S()); static const void* v[] = {&Bx<int>::s, &ct, &cpt}; return v; }
-// idle _ZN2BxI1TB1tE1sE
+// idle _ZN1D{C1,C2,C5,D1,D2,D5}Ev _ZN1TB1t{C1,C2,C5}EOS_ _ZN1TB1t{C1,C2,C5}ERKS_
+// idle _ZN1TB1t{C1,C2,C5,D1,D2,D5}Ev _ZN1a1b1S{C1,C2,C5}Ev _ZN2BxI1TB1tE{C1,C2,C5,D1,D2,D5}Ev
+// idle _ZN2BxI1TB1tE1sE _ZN2BxIiE{C1,C2,C5}EOS0_ _ZN2BxIiE{C1,C2,C5}ERKS0_
+// idle _ZN2BxIiE{C1,C2,C5,D1,D2,D5}Ev _ZN2Cv{C1,C2,C5,D1,D2,D5}Ev _ZN2Fr{C1,C2,C5}Ev
+// idle _ZN4Base{C1,C2,C5,D1,D2,D5}Ev _ZN5OuterB1o{C1,C2,C5,D1,D2,D5}Ev
+// idle _ZN5OuterB1o2In{C1,C2,C5}Ev
 // left _Z3vecDv4_i
 // left _Z4cplxCd
 // left _ZL2ct

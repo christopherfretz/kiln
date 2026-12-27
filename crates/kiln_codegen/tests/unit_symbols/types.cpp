@@ -73,10 +73,11 @@ int use() {
     n::Fn<n::S(n::S*, int)> fs([](n::S*, int) { return n::S(); }); fs(&s, 1); n::Fn<void()> fv(gv);
     fv(); tfr(gi); tfr(arr); tfr("ab"); t("ab"); tr("ab"); return 0;
 }
-// idle _ZN1n2FnIFNS_1SEPS1_iEE1gEPS3_
-// idle _ZN1n2FnIFvvEE1gEPS1_
-// idle _ZNO1n1S2rrEv
-// idle _ZNR1n1S2rqEv
-// idle _ZNVK1n1S2cvEv
+// idle _ZN1XIA2_iE{D1,D2,D5}Ev _ZN1XIFiiEE{D1,D2,D5}Ev _ZN1n1S{C1,C2,C5,D1,D2,D5}Ev
+// idle _ZN1n2FnIFNS_1SEPS1_iEE{C1,C2,C5}EOS4_ _ZN1n2FnIFNS_1SEPS1_iEE{C1,C2,C5}ERKS4_
+// idle _ZN1n2FnIFNS_1SEPS1_iEE{D1,D2,D5}Ev _ZN1n2FnIFNS_1SEPS1_iEE1gEPS3_
+// idle _ZN1n2FnIFiiEE{C1,C2,C5}EOS2_ _ZN1n2FnIFiiEE{C1,C2,C5}ERKS2_ _ZN1n2FnIFiiEE{D1,D2,D5}Ev
+// idle _ZN1n2FnIFvvEE{C1,C2,C5}EOS2_ _ZN1n2FnIFvvEE{C1,C2,C5}ERKS2_ _ZN1n2FnIFvvEE{D1,D2,D5}Ev
+// idle _ZN1n2FnIFvvEE1gEPS1_ _ZNO1n1S2rrEv _ZNR1n1S2rqEv _ZNVK1n1S2cvEv
 // left _ZN1n2FnIFNS_1SEPS1_iEEC1IZ3usevEUlS2_iE_EET_
 // left _ZN1n2FnIFNS_1SEPS1_iEEC2IZ3usevEUlS2_iE_EET_

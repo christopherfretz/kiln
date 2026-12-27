@@ -57,9 +57,12 @@ int use() {
     D<int> di; di.t(); di.mt(T()); D<T>::s.v++; E<A> e; e.g(); E<A>::s.v++; E<T> et; et.g();
     E<T>::s.v++; ft(A()); ft(T()); ft(1); fa(0); Z().g(); en<EC::a>(); en2<e1>(); return cp->v;
 }
-// idle _ZN1DIiE1mEv
-// idle _ZN1DIiE1qEPi
-// idle _ZN1DIiE1sE
+// idle _ZN12_GLOBAL__N_11A{C1,C2}Ev _ZN1C{D1,D2,D5}Ev _ZN1C1N{C1,C2,C5}Ev
+// idle _ZN1DI1TB1tE{C1,C2,C5,D1,D2,D5}Ev _ZN1DIiE{C1,C2,C5,D1,D2,D5}Ev _ZN1DIiE1mEv _ZN1DIiE1qEPi
+// idle _ZN1DIiE1sE _ZN1EI1TB1tE{C1,C2,C5,D1,D2,D5}Ev _ZN1EIN12_GLOBAL__N_11AEE{C1,C2,D1,D2}Ev
+// idle _ZN1TB1t{D1,D2,D5}Ev _ZN1UB1u{D1,D2,D5}Ev _ZN1z1Z{C1,C2,C5}Ev
+// idle _ZZ1aB1tiEN1L{C1,C2,C5,D1,D2,D5}Ev _ZZ1bP1TB1tEN1L{C1,C2,C5,D1,D2,D5}Ev
+// idle _ZZN1C1mB1tEvEN1L{C1,C2,C5}Ev _ZZN1DI1TB1tE1mEvEN1L{C1,C2,C5}Ev
 // left _Z2faPN12_GLOBAL__N_11AE
 // left _Z4takeIZ1aiE1LEiT_
 // left _Z4takeIZ1aiEUl1TB1tE0_EiT_

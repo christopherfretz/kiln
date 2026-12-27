@@ -36,7 +36,15 @@ int use() {
     take(t0); tdf(&td, t0); tda(ua); s.u1.m(); s.u2.m(); s.n.i.m(); t.u.m(); num<S::y>();
     num<n::T::k>(); val<decltype(S::x), S::x>(); return fn();
 }
-// idle _Z4sinki
+// idle _Z4sinki _ZN1S{C1,C2,C5,D1,D2,D5}Ev _ZN1SUt0_{C1,C2,C5}EOS0_ _ZN1SUt0_{C1,C2,C5}ERKS0_
+// idle _ZN1SUt0_{C1,C2,C5,D1,D2,D5}Ev _ZN1SUt2_{C1,C2,C5,D1,D2,D5}Ev
+// idle _ZN1SUt4_{C1,C2,C5,D1,D2,D5}Ev _ZN1SUt4_Ut_{C1,C2,C5}EOS1_ _ZN1SUt4_Ut_{C1,C2,C5}ERKS1_
+// idle _ZN1SUt4_Ut_{C1,C2,C5,D1,D2,D5}Ev _ZN1SUt_{C1,C2,C5}EOS0_ _ZN1SUt_{C1,C2,C5}ERKS0_
+// idle _ZN1SUt_{C1,C2,C5,D1,D2,D5}Ev _ZN2TD{C1,C2,C5}EOS_ _ZN2TD{C1,C2,C5}ERKS_
+// idle _ZN2TD{C1,C2,C5,D1,D2,D5}Ev _ZN2TmIiE{C1,C2,C5,D1,D2,D5}Ev _ZN2TmIiEUt_{C1,C2,C5}EOS1_
+// idle _ZN2TmIiEUt_{C1,C2,C5}ERKS1_ _ZN2TmIiEUt_{C1,C2,C5,D1,D2,D5}Ev _ZZ2fnvENUt0_{C1,C2,C5}EOS_
+// idle _ZZ2fnvENUt0_{C1,C2,C5}ERKS_ _ZZ2fnvENUt0_{C1,C2,C5,D1,D2,D5}Ev _ZZ2fnvENUt_{C1,C2,C5}EOS_
+// idle _ZZ2fnvENUt_{C1,C2,C5}ERKS_ _ZZ2fnvENUt_{C1,C2,C5,D1,D2,D5}Ev
 // left _Z3tda8._anon_7
 // left _Z3valIN1SUt1_ELS1_0EEiv
 // left _Z4takeI8._anon_0EiT_
@@ -46,4 +54,5 @@ int use() {
 // left _Z4takeIN1n9._anon_16EEiT_
 // left _Z4takeIN8._anon_1Ut0_EEiT_
 // left _Z4takeIN8._anon_1Ut_EEiT_
+// left _ZN1n2ngE
 // left _ZN8._anon_71gEv

@@ -42,12 +42,23 @@ int use() {
         + n::B::a(1) + n::v(1) + take(A::a) + take(n::v) + C<int>::a(1) + C<int>::o + C<int>::t
         + C<int>::N::y + L::l(1) + O::o + C<char>::o;
 }
-// idle _ZN1A1kE
-// idle _ZN1CIcE1aE
-// idle _ZN1CIcE1tE
+// idle _ZN1A{D1,D2,D5}Ev _ZN1A1kE _ZN1CIcE1tE _ZN1CIiE1N1yMUliE_{D1,D2,D5}Ev
+// idle _ZN1CIiE1oMUliE_{D1,D2,D5}Ev _ZN1CIiE1tMUliE_{D1,D2,D5}Ev _ZN1n1vMUliE_{C1,C2,C5}EOS1_
+// idle _ZN1n1vMUliE_{C1,C2,C5}ERKS1_ _ZN1n1vMUliE_{C1,C2,C5,D1,D2,D5}Ev
 // left _Z4takeIN1AUliE1_EEiT_
 // left _Z4takeIN1AUliE_EEiT_
 // left _ZGVZNK1LUliE5_clEiE1s
+// left _ZN1A1aE
+// left _ZN1A1bE
+// left _ZN1A1cE
+// left _ZN1A1gE
+// left _ZN1A2In1eE
+// left _ZN1CIcE1aE
+// left _ZN1CIiE1aE
+// left _ZN1L1lE
+// left _ZN1n1B1aE
+// left _ZNK1A1fMUliE_clEi
+// left _ZNK1A1hMUliE_clEi
 // left _ZNK1A2InUliE3_clEi
 // left _ZNK1AUlT_E_clIiEEDaS0_
 // left _ZNK1AUliE0_clEi
@@ -59,5 +70,6 @@ int use() {
 // left _ZNK1LUliE5_clEi
 // left _ZNK1OUliE6_clEi
 // left _ZNK1n1BUliE4_clEi
+// left _ZZN1A1dEiEd_NKUliE_clEi
 // left _ZZNK1LUliE5_clEiE1s
 // left _ZZNK1LUliE5_clEiEN1M1mEv

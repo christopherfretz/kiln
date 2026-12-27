@@ -26,6 +26,8 @@ int use() {
         6>().g() + f4<1, 2u, 'c'>() + f4<>() + f5<int, 1, 2>() + f5<char>() + f6<3>() + m.h<3>() +
         N<int>().h() + N<int>().k<3>() + f7<3>() + f8<2>();
 }
+// idle _ZN1M{C1,C2,C5}EOS_ _ZN1M{C1,C2,C5}ERKS_ _ZN1M{D1,D2,D5}Ev _ZN1NIiE{C1,C2,C5}Ev
+// idle _ZN2A2ILb1EE{C1,C2,C5}Ev _ZN2A2ILi5EE{C1,C2,C5}Ev _ZN2C3IlLl6EE{C1,C2,C5}Ev
 // idle _ZN2isIiE5valueE
 // left _Z2f1IiLi0EEiT_
 // left _Z2f2ILc99EEiv

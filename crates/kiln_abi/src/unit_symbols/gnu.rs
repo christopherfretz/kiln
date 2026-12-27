@@ -160,11 +160,23 @@ enum Shape {
     /// function, and that of a variable from 16 on.
     InternalC,
     /// An abi tag of a member of a class template, or one the first
-    /// declaration lacks: the compilers copy it at different times.
+    /// declaration lacks: the compilers copy it at different times. One of
+    /// an inherited constructor, which only g++ writes, from 14 on. One of a
+    /// variable template that is explicitly specialized, or any the mangler
+    /// does not see.
     MemberTag,
     /// An abi tag of an enumeration, or of an entity whose name is not
     /// mangled.
     OtherTag,
+    /// An abi tag that only a value template argument has: of its type, or
+    /// of the entity it names. g++ leaves out one that is not written.
+    ValueTag,
+    /// A closure type whose lambda-expression is not found where g++ is
+    /// proven to number it alike ([`super::places`]).
+    UnplacedClosure,
+    /// The conversion function of a closure type, which g++ makes no symbol
+    /// of.
+    ClosureConversion,
     /// An abi tag in the signature of a closure type's call operator.
     ClosureTag,
     /// An abi tag of the type deduced for the return type of a function
@@ -256,6 +268,9 @@ enum Shape {
     /// A constant or a `static` entity in an unnamed namespace, which g++
     /// marks with `L`.
     UnnamedStatic,
+    /// The function a closure type converts to: `__invoke` in clang, `_FUN`
+    /// in g++.
+    Invoker,
     /// A closure type in the initializer of a variable template: clang writes
     /// `M` behind the variable, g++ does not.
     VariableClosure,
@@ -417,6 +432,7 @@ impl Shapes {
         Shape::InternalTag,
         Shape::LocalTag,
         Shape::UnnamedStatic,
+        Shape::Invoker,
         Shape::VariableClosure,
         Shape::OutsideClosure,
         Shape::AliasNamed,
@@ -476,6 +492,8 @@ pub(super) struct Unit<'a> {
     /// The closure types g++ is known to number otherwise.
     pub(super) apart: &'a FxHashSet<DeclId>,
     pub(super) marks: &'a Marks,
+    /// The closure types in a place g++ is proven to number alike.
+    pub(super) placed: &'a FxHashSet<DeclId>,
 }
 
 /// Whether g++ `version` names `d` as kiln does.
@@ -757,6 +775,7 @@ impl<'a> Form<'a> {
             self.args(Some(s.template), s.args, depth);
         }
         self.own_tags(first, tag);
+        self.closure_member(first);
         let function = mangle::is_function_kind(kind);
         let variable = matches!(kind, DeclKind::Var | DeclKind::VarTemplateSpecialization);
         let mut own = Vec::new();
@@ -803,9 +822,40 @@ impl<'a> Form<'a> {
         if self.unit.marks.has_doubtful_tag(self.ast, d) {
             self.add(Shape::MemberTag);
         }
-        if let Some(tags) = mangle::abi_tags(self.ast, d) {
+        let explicit = self.ast.decls.get(d).kind() == DeclKind::VarTemplateSpecialization
+            && self
+                .ast
+                .spec_info(d)
+                .is_some_and(|(_, s)| s.kind == SpecKind::ExplicitSpecialization);
+        let tags = mangle::abi_tags(self.ast, d);
+        if (explicit || tags.is_none()) && self.unit.marks.has_tag(self.ast, d) {
+            self.add(Shape::MemberTag);
+        }
+        if let Some(tags) = tags {
             self.add(shape);
             self.tags.extend(tags.split(','));
+        }
+    }
+
+    /// What `d` is as a member of a closure type.
+    fn closure_member(&mut self, d: DeclId) {
+        let ast = self.ast;
+        let Some(c) = mangle::effective_ctx(ast, d).filter(|&c| ast.closure_lambda(c).is_some())
+        else {
+            return;
+        };
+        if matches!(ast.names.view(ast.decls.get(d).name()), DeclNameView::Conversion(_)) {
+            self.add(Shape::ClosureConversion);
+        }
+        let from = ast.spec_info(d).map_or(d, |(_, s)| s.from);
+        let pattern = ast.spec_info(d).and_then(|(_, s)| ast.template_info(s.template)?.pattern);
+        if ast.closure_invoker(c).is_some_and(|i| {
+            [Some(d), Some(from), pattern]
+                .into_iter()
+                .flatten()
+                .any(|x| ast.first(x) == ast.first(i))
+        }) {
+            self.add(Shape::Invoker);
         }
     }
 
@@ -932,6 +982,13 @@ impl<'a> Form<'a> {
             self.args(None, s.args, DEPTH);
         }
         self.signature(of, DEPTH);
+        // The constructor of a base's base is inherited through each.
+        let tagged = std::iter::successors(Some(of), |&c| ast.decls.inherited_ctor(c))
+            .take(DEPTH as usize)
+            .any(|c| self.unit.marks.has_tag(ast, c));
+        if tagged {
+            self.add(Shape::MemberTag);
+        }
         self.add(match Components::of(ast, d, base, of) {
             Some(true) => Shape::InheritedShift,
             Some(false) => Shape::Inherited,
@@ -1003,6 +1060,9 @@ impl<'a> Form<'a> {
         let m = data.mangling;
         if m.number == 0 {
             self.add(Shape::UnnumberedClosure);
+        }
+        if !self.unit.placed.contains(&ast.first(d)) {
+            self.add(Shape::UnplacedClosure);
         }
         let member = m.context.is_none_or(|c| ast.decls.get(c).kind() == DeclKind::Field)
             && mangle::effective_ctx(ast, d).is_some_and(|c| {
@@ -1220,10 +1280,9 @@ impl<'a> Form<'a> {
             nested: true,
         };
         inner.ty(q, depth);
-        // What the walk does not know may hold a tag.
-        let known =
-            Shapes::TESTED.0 | Shapes::DIVERGE.0 | Shapes::BEFORE_14.0 | Shapes::BEFORE_16.0;
-        self.shapes.0 |= inner.shapes.0 & !known;
+        // Where g++ looks for a tag is proven for the forms it is proven to
+        // name alike.
+        self.shapes.0 |= inner.shapes.0;
         inner.tags
     }
 
@@ -1278,6 +1337,7 @@ impl<'a> Form<'a> {
     /// Value `value` of type `ty` as a template argument.
     fn value(&mut self, settled: bool, ty: QualType, value: ConstValueId, depth: u32) {
         let ast = self.ast;
+        let tags = self.tags.len();
         let shape = match ast.consts.get(value) {
             ConstValue::Aggregate(_) => Shape::ObjectValue,
             ConstValue::Scalar(s) => match s {
@@ -1318,6 +1378,9 @@ impl<'a> Form<'a> {
         };
         self.add(shape);
         self.ty(ty, depth);
+        if self.tags.len() != tags {
+            self.add(Shape::ValueTag);
+        }
     }
 
     /// The address of `d` as an argument for a parameter of type `ty`.
@@ -1754,7 +1817,8 @@ fn is_leaf(v: &TypeView) -> bool {
     )
 }
 
-/// The fundamental types both families have a letter for.
+/// The fundamental types the differential test proves both families write
+/// alike. `__float128` is none: with `mode(TF)` g++ writes `DF128_` for it.
 fn plain_builtin(b: BuiltinType) -> bool {
     use BuiltinType as B;
     matches!(
@@ -1781,7 +1845,6 @@ fn plain_builtin(b: BuiltinType) -> bool {
             | B::Float
             | B::Double
             | B::LongDouble
-            | B::Float128
             | B::Float16
             | B::BFloat16
             | B::Float32

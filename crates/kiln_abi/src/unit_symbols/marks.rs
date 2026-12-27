@@ -9,7 +9,7 @@ use kiln_ast::Ast;
 use kiln_ast::attr::{AttrKind, AttrNode};
 use kiln_ast::decl::DeclKind;
 use kiln_ast::ids::{DeclId, QualType, RawId, TypeId};
-use kiln_ast::types::{CallConv, FuncInfo, TypeAttrKind, TypeView};
+use kiln_ast::types::{CallConv, ExcSpec, FuncInfo, TypeAttrKind, TypeView};
 use kiln_source::fx::FxHashSet;
 
 use crate::layout::props::attrs;
@@ -130,7 +130,12 @@ impl Marks {
 
     fn type_node(&mut self, ast: &Ast, t: TypeId) {
         match ast.types.view(t) {
-            TypeView::Function(p) if !is_plain(p.info()) => self.function_types = true,
+            // The attribute `nothrow` makes a `noexcept` type for clang only.
+            TypeView::Function(p)
+                if !is_plain(p.info()) || ast.types.exc_spec(&p) == ExcSpec::NothrowAttr =>
+            {
+                self.function_types = true;
+            }
             TypeView::Attributed { kind, .. } => match kind {
                 TypeAttrKind::NoReturn => {}
                 TypeAttrKind::CallingConv => self.function_types = true,

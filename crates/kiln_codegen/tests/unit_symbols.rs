@@ -69,7 +69,11 @@ int use(n::S& s) {
     + Box<int>{5}.as<char>() + iv + vt<int> + vt<unsigned>;
 }
 ",
-        idle: &[],
+        idle: &[
+            "_ZN3BoxIiE{C1,C2,C5}EOS0_",
+            "_ZN3BoxIiE{C1,C2,C5}ERKS0_",
+            "_ZN3BoxIiE{C1,C2,C5,D1,D2,D5}Ev",
+        ],
         clang: &[],
         gnu: &[],
     },
@@ -93,11 +97,37 @@ int use() { I i; B<long> a, b(nullptr); return a.v + b.v; }
 ",
         idle: &[
             "_ZN1BIlEC1EPl",
-            "_ZN1BIlEC1Ev",
-            "_ZN1BIlED1Ev",
-            "_ZN1IC1Ev",
-            "_ZN1ID1Ev",
+            "_ZN1BIlE{C1,C2,C5}ERKS0_",
+            "_ZN1BIlE{C1,D1}Ev",
+            "_ZN1I{C1,C2,C5}ERKS_",
+            "_ZN1I{C1,D1}Ev",
+            "_ZN1IaSERKS_",
+            "_ZN1S{C1,C2,C5}ERKS_",
+            "_ZN1SaSERKS_",
+            "_ZN2BVIiEaSERKS0_",
+            "_ZN2V0{C1,C2,C5}EOS_",
+            "_ZN2V0{C1,C2,C5}ERKS_",
+            "_ZN2V0{C1,C2,C5,D1,D2,D5}Ev",
+            "_ZN2V0aSEOS_",
+            "_ZN2V0aSERKS_",
+            "_ZN2VB{C1,C2}ERKS_",
+            "_ZN2VBaSERKS_",
+            "_ZN3Abs{C1,C2,C5}ERKS_",
             "_ZN3Abs1pEv",
+            "_ZN3AbsaSERKS_",
+            "_ZN3Der{C1,C2,C5}ERKS_",
+            "_ZN3DeraSERKS_",
+            "_ZdaPv",
+            "_ZdaPvSt11align_val_t",
+            "_ZdaPvm",
+            "_ZdaPvmSt11align_val_t",
+            "_ZdlPv",
+            "_ZdlPvSt11align_val_t",
+            "_ZdlPvmSt11align_val_t",
+            "_Znam",
+            "_ZnamSt11align_val_t",
+            "_Znwm",
+            "_ZnwmSt11align_val_t",
         ],
         clang: &[],
         gnu: &[],
@@ -122,8 +152,9 @@ template <class T> struct B { T f(T a) { static T s = sink(a); return s; } };
 int use(int n) { K k(n); return hx::digit(n)+f1(n)+f2(n)+f3(n)+two(n)+branch(n)+tls(n)+outer(n)+k.g(n)+cf(n)+ft(n)+ft(2L)+B<int>().f(n)+k.v; }
 ",
         idle: &[
-            "_ZN1DC2Ev",
-            "_ZN1DD2Ev",
+            "_ZN1BIiE{C1,C2,C5}Ev",
+            "_ZN1D{C2,D2}Ev",
+            "_ZN1K{C1,C2,C5}ERKS_",
             "_ZN1KC1Ei",
             "_ZN1KD1Ev",
         ],
@@ -183,6 +214,7 @@ extern \"C\" { namespace n { extern thread_local D x; } }
 int use() { return gt + gv + gx.v + f() + n::t + n::v + n::c.v + n::x.v; }
 ",
         idle: &[
+            "_ZN1D{C1,C2,C5}ERKS_",
             "_ZN1DC2Ei",
             "_ZN1DD2Ev",
         ],
@@ -210,7 +242,11 @@ template <class T> int gen(T t) { return apply([](T u) { return sink(int(u)); })
 int generic() { auto a = [](int x) { return sink(x); }; int r = a(1); auto b = [](auto x) { return sink(x); }; return r + b(2); }
 int use() { M m; return generic() + outer() + late(1) + in(2) + m.v + gen(3); }
 ",
-        idle: &[],
+        idle: &[
+            "_ZN1M{D1,D2,D5}Ev",
+            "_ZZ2iniENUliE_{D1,D2,D5}Ev",
+            "_ZZ3genIiEiT_ENUliE_{D1,D2,D5}Ev",
+        ],
         clang: &[
             "_ZZ7genericvENK3$_0clIiEEDaT_",
             "_ZZ7genericvENK3$_1clEi",
@@ -219,6 +255,7 @@ int use() { M m; return generic() + outer() + late(1) + in(2) + m.v + gen(3); }
         ],
         gnu: &[
             "_Z5applyIZ5outervEUliE0_EiT_",
+            "_ZNK1M1vMUliE_clEi",
             "_ZZ7genericvENKUlT_E_clIiEEDaS_",
             "_ZZ7genericvENKUliE_clEi",
             "_ZZ4lateiENKUliE0_clEi",
@@ -370,19 +407,36 @@ fn in_scope(n: &str) -> bool {
         && !matches!(n, "_Znwm" | "_ZdlPvm" | "_ZdlPv" | "_ZSt9terminatev")
 }
 
+/// The names an idle list has: `_ZN1A{C1,D1}Ev` are two.
+fn listed(list: &[&str]) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    for n in list.iter().flat_map(|l| l.split_whitespace()) {
+        match n.split_once('{').and_then(|(a, r)| Some((a, r.split_once('}')?))) {
+            Some((before, (each, after))) => {
+                out.extend(each.split(',').map(|e| format!("{before}{e}{after}")));
+            }
+            None => {
+                out.insert(n.to_owned());
+            }
+        }
+    }
+    out
+}
+
 /// Compares the `Ok` names of `rows` with the symbols of an object, both
-/// ways.
+/// ways. Those of `must` are there unless they are idle.
 fn disagreements(
     who: &str,
-    ast: &Ast,
+    must: &BTreeSet<String>,
     rows: &[UnitSymbol],
     symbols: &BTreeSet<String>,
     idle: &[&str],
     unanswered: &[&str],
     bad: &mut Vec<String>,
 ) {
-    for n in declared_names(ast, rows).difference(symbols) {
-        if !idle.contains(&n.as_str()) {
+    let idle = listed(idle);
+    for n in must.difference(symbols) {
+        if !idle.contains(n) {
             bad.push(format!("{who}: Ok {n} is no symbol"));
         }
     }
@@ -419,7 +473,11 @@ fn every_name_is_the_real_compilers() {
             compared += ok_names(&rows).len();
             let who = format!("{} {}", r.command, case.name);
             let symbols = nm(r, case.name, case.src);
-            disagreements(&who, &tu.ast, &rows, &symbols, case.idle, unanswered, &mut bad);
+            let must = match r.compiler.family {
+                Family::Clang => declared_names(&tu.ast, &rows),
+                Family::Gnu => ok_names(&rows),
+            };
+            disagreements(&who, &must, &rows, &symbols, case.idle, unanswered, &mut bad);
         }
     }
     eprintln!(
@@ -460,7 +518,7 @@ fn derived_names(rows: &[UnitSymbol]) -> BTreeSet<String> {
 
 /// The programs of the forms `Ok` is given for with g++, each with
 /// variations. The comments at the end of a program list
-/// `idle`: names of declared functions g++ makes no symbol for, and
+/// `idle`: names g++ makes no symbol for, implicit members included, and
 /// `left`: symbols of g++ 13's object that answer a Reason.
 const PROGRAMS: &[(&str, &str)] = &[
     ("alias_arguments", include_str!("unit_symbols/alias_arguments.cpp")),
@@ -506,6 +564,68 @@ const PROGRAMS: &[(&str, &str)] = &[
     ("tag_places", include_str!("unit_symbols/tag_places.cpp")),
     ("tag_scopes", include_str!("unit_symbols/tag_scopes.cpp")),
     ("type_attributes", include_str!("unit_symbols/type_attributes.cpp")),
+    ("closure_bodies", include_str!("unit_symbols/closure_bodies.cpp")),
+    ("closure_members", include_str!("unit_symbols/closure_members.cpp")),
+    ("closure_places", include_str!("unit_symbols/closure_places.cpp")),
+    ("closure_variables", include_str!("unit_symbols/closure_variables.cpp")),
+    ("implicit_members", include_str!("unit_symbols/implicit_members.cpp")),
+    ("inherited_members", include_str!("unit_symbols/inherited_members.cpp")),
+    ("inherited_tags", include_str!("unit_symbols/inherited_tags.cpp")),
+    ("reference_guards", include_str!("unit_symbols/reference_guards.cpp")),
+    ("tag_paths", include_str!("unit_symbols/tag_paths.cpp")),
+    ("template_tags", include_str!("unit_symbols/template_tags.cpp")),
+    ("type_layouts", include_str!("unit_symbols/type_layouts.cpp")),
+    ("type_modes", include_str!("unit_symbols/type_modes.cpp")),
+    ("value_tags", include_str!("unit_symbols/value_tags.cpp")),
+    // Each has one attribute that marks the types of the whole unit, or a lambda.
+    (
+        "calling_convention",
+        "typedef void (__attribute__((sysv_abi)) *PF)(int);
+template <class T> void t(T) {}
+void use() { t((PF)0); }
+// left _Z1tIPU8sysv_abiFviEEvT_
+",
+    ),
+    (
+        "nothrow_declaration",
+        "__attribute__((nothrow)) void f(int) {}
+template <class T> void t(T) {}
+void use() { t(f); }
+// left _Z1tIPFviEEvT_
+",
+    ),
+    (
+        "nothrow_type",
+        "typedef void F(int*) __attribute__((nothrow));
+void f(F*) {}
+// left _Z1fPFvPiE
+",
+    ),
+    (
+        "attributed_parameter",
+        "typedef void (*PF)(int* p __attribute__((noescape)));
+void f(PF) {}
+// left _Z1fPFvPiE
+",
+    ),
+    (
+        "attributed_type",
+        "#if defined(__GNUC__) && !defined(__clang__)
+#define _Nonnull
+#endif
+void f(int* _Nonnull) {}
+// left _Z1fPi
+",
+    ),
+    (
+        "attributed_lambda",
+        "template <class F> int call(F f) { return f(1); }
+inline int f() { return call([](int x) __attribute__((annotate(\"a\"))) { return x; }); }
+int use() { return f(); }
+// left _Z4callIZ1fvEUliE_EiT_
+// left _ZZ1fvENKUliE_clEi
+",
+    ),
 ];
 
 /// An attribute that kiln does not know and g++ writes into a name refuses
@@ -555,10 +675,10 @@ fn every_name_for_gnu_is_a_symbol_of_its_object() {
         let list = |what: &str| -> Vec<&str> {
             src.lines().filter_map(|l| l.strip_prefix("// ")?.strip_prefix(what)).collect()
         };
-        let (idle, left) = (list("idle "), list("left "));
+        let (idle, left) = (listed(&list("idle ")), list("left "));
         let tu = parse(src, 22);
         let every = [13, 14, 16].map(|v| ok_names(&unit_symbols(&tu.ast, Compiler::gnu(v))));
-        for n in idle.iter().filter(|&&n| !every.iter().any(|names| names.contains(n))) {
+        for n in idle.iter().filter(|&n| !every.iter().any(|names| names.contains(n))) {
             bad.push(format!("{name}: listed as idle, but not named {n}"));
         }
         for r in real.iter().filter(|r| r.compiler.family == Family::Gnu) {
@@ -568,8 +688,8 @@ fn every_name_for_gnu_is_a_symbol_of_its_object() {
             compared += names.intersection(&symbols).count();
             let who = format!("{} {name}", r.command);
             let mut wrong = |what: &str, n: &str| bad.push(format!("{who}: {what} {n}"));
-            for n in declared_names(&tu.ast, &rows).difference(&symbols) {
-                if !idle.contains(&n.as_str()) {
+            for n in names.difference(&symbols) {
+                if !idle.contains(n) {
                     wrong("no symbol", n);
                 }
             }
@@ -619,7 +739,8 @@ fn every_name_is_the_one_kiln_emits() {
             let rows = unit_symbols(&tu.ast, Compiler::clang(level));
             let symbols = kiln_symbols(&mut tu, level);
             let who = format!("kiln at {level}, {}", case.name);
-            disagreements(&who, &tu.ast, &rows, &symbols, case.idle, case.clang, &mut bad);
+            let must = declared_names(&tu.ast, &rows);
+            disagreements(&who, &must, &rows, &symbols, case.idle, case.clang, &mut bad);
         }
     }
     assert!(bad.is_empty(), "{}", bad.join("\n"));
@@ -635,6 +756,19 @@ struct Divergence {
 }
 
 const DIVERGENCES: &[Divergence] = &[
+    Divergence {
+        name: "function a closure converts to",
+        src: "
+inline int f() { int (*p)(int) = [](int x) { return x; }; return p(1); }
+int use() { return f(); }
+",
+        clang: "_ZZ1fvENUliE_8__invokeEi",
+        gnu: &[
+            (13, "_ZZ1fvENUliE_4_FUNEi"),
+            (14, "_ZZ1fvENUliE_4_FUNEi"),
+            (16, "_ZZ1fvENUliE_4_FUNEi"),
+        ],
+    },
     Divergence {
         name: "closure in a constructor",
         src: "
@@ -2137,7 +2271,11 @@ fn listed_files_report() {
             let rows = unit_symbols(&tu.ast, r.compiler);
             let who = format!("{:?}{} {}", r.compiler.family, r.compiler.version, path.display());
             println!("unit {who}");
-            for n in declared_names(&tu.ast, &rows).difference(&symbols) {
+            let must = match r.compiler.family {
+                Family::Clang => declared_names(&tu.ast, &rows),
+                Family::Gnu => ok_names(&rows),
+            };
+            for n in must.difference(&symbols) {
                 println!("no-symbol {who}: {n}");
             }
             for n in symbols.difference(&ok_names(&rows)).filter(|n| in_scope(n)) {

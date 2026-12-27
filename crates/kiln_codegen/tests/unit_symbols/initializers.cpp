@@ -68,6 +68,9 @@ inline const void* untyped = &three;
 inline void* untyped_array = array;
 inline int* decayed = array;
 inline thread_local int tls_zero;
+inline K braced_enumerator{K::k1};
+inline int* braced_address{&three};
+inline int P::* no_member{};
 inline thread_local int tls_three = 3;
 thread_local int tls_plain = 5;
 template <class T> T vt_zero;
@@ -127,14 +130,10 @@ const void* use() {
     tls_zero++; tls_three++; S::m_overflow++; tls_overflow++; tls_invalid++; tls_plain++;
     locals(); folded_locals(); return v;
 }
-// idle _Z3twoi
-// idle _ZN2CxC1Ei
-// idle _ZN2CxC2Ei
-// idle _ZN2CxC5Ei
-// idle _ZN2DsC1Ev
-// idle _ZN2DsC2Ev
-// idle _ZN2DsC5Ev
-// idle _ZNK7closureMUliE_clEi
+// idle _Z3twoi _ZN1B{D1,D2,D5}Ev _ZN1P{C1,C2,C5,D1,D2,D5}Ev _ZN1Q{D1,D2,D5}Ev _ZN1U{D1,D2,D5}Ev
+// idle _ZN2Cx{C1,C2,C5}EOS_ _ZN2Cx{C1,C2,C5}ERKS_ _ZN2Cx{C1,C2,C5}Ei _ZN2Cx{D1,D2,D5}Ev
+// idle _ZN2Df{D1,D2,D5}Ev _ZN2Ds{C1,C2,C5}Ev _ZN7closureMUliE_{D1,D2,D5}Ev _ZNK7closureMUliE_clEi
+// idle braced_address braced_enumerator no_member
 // left _ZGV10vt_by_zeroIdE
 // left _ZGV3big
 // left _ZGV6vt_bigIiE

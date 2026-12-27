@@ -68,7 +68,27 @@ int use() {
     c.mt('c'); d.m(); dc.m(); glam(1); ilam(1); clam(1, 2); take(glam); take(ilam); nest(); sf();
     anf(); defarg(); return gl + il + sl + vt<int> + vt<char> + D<int>::s + sink(C::s);
 }
-// idle _ZN1DIcE1sE
+// idle _ZN1DIcE{D1,D2,D5}Ev _ZN1DIcE1sE _ZN1DIiE{D1,D2,D5}Ev _ZN1DIiE1sMUliE_{D1,D2,D5}Ev
+// idle _ZN1n3inlMUliE_{D1,D2,D5}Ev _ZN2ilMUliE_{D1,D2,D5}Ev _ZN4ilamMUliE_{C1,C2,C5}EOS0_
+// idle _ZN4ilamMUliE_{C1,C2,C5}ERKS0_ _ZN4ilamMUliE_{C1,C2,C5,D1,D2,D5}Ev
+// idle _ZZ2a2iEN1L{C1,C2,C5,D1,D2,D5}E_0v _ZZ2a2iEN1L{C1,C2,C5,D1,D2,D5}Ev
+// idle _ZZ2a2iEN1M{C1,C2,C5}EOS_ _ZZ2a2iEN1M{C1,C2,C5}ERKS_ _ZZ2a2iEN1M{C1,C2,C5}E_0OS_
+// idle _ZZ2a2iEN1M{C1,C2,C5}E_0RKS_ _ZZ2a2iEN1M{C1,C2,C5,D1,D2,D5}E_0v
+// idle _ZZ2a2iEN1M{C1,C2,C5,D1,D2,D5}Ev _ZZ2a2iENUlT_E_{C1,C2,C5}EOS0_
+// idle _ZZ2a2iENUlT_E_{C1,C2,C5}ERKS0_ _ZZ2a2iENUlT_E_{D1,D2,D5}Ev _ZZ2a2iENUliE0_{D1,D2,D5}Ev
+// idle _ZZ2a2iENUliE_{C1,C2,C5}EOS_ _ZZ2a2iENUliE_{C1,C2,C5}ERKS_
+// idle _ZZ2a2iENUliE_{C1,C2,C5,D1,D2,D5}Ev _ZZ2a3IcEiT_EN1L{C1,C2,C5,D1,D2,D5}Ev
+// idle _ZZ2a3IcEiT_ENUliE_{C1,C2,C5}EOS1_ _ZZ2a3IcEiT_ENUliE_{C1,C2,C5}ERKS1_
+// idle _ZZ2a3IcEiT_ENUliE_{D1,D2,D5}Ev _ZZ2a3IiEiT_EN1L{C1,C2,C5,D1,D2,D5}Ev
+// idle _ZZ2a3IiEiT_ENUliE_{C1,C2,C5}EOS1_ _ZZ2a3IiEiT_ENUliE_{C1,C2,C5}ERKS1_
+// idle _ZZ2a3IiEiT_ENUliE_{D1,D2,D5}Ev _ZZL2sfvEN1L{C1,C2,D1,D2}Ev
+// idle _ZZN12_GLOBAL__N_13anfEvEN1L{C1,C2,D1,D2}Ev _ZZN1C1mEvEN1L{C1,C2,C5,D1,D2,D5}Ev
+// idle _ZZN1C1mEvENUliE_{D1,D2,D5}Ev _ZZN1C2mtIcEEiT_ENUlcE_{D1,D2,D5}Ev
+// idle _ZZN1C2mtIiEEiT_ENUliE_{D1,D2,D5}Ev _ZZN1DIcE1mEvEN1L{C1,C2,C5,D1,D2,D5}Ev
+// idle _ZZN1DIcE1mEvENUlcE_{D1,D2,D5}Ev _ZZN1DIiE1mEvEN1L{C1,C2,C5,D1,D2,D5}Ev
+// idle _ZZN1DIiE1mEvENUliE_{D1,D2,D5}Ev _ZZNK1C2m2EiENUliE_{D1,D2,D5}Ev
+// idle _ZZNK1n3inlMUliE_clEiENUliE_{D1,D2,D5}Ev
+// left _Z4callIN1C1dMUliE_EEiT_
 // left _Z4callIN1CUliE_EEiT_
 // left _Z4callIN1n2nlMUliE_EEiT_
 // left _Z4callIN2glMUliE_EEiT_
@@ -91,6 +111,7 @@ int use() {
 // left _Z4takeIN4glamMUliE_EEiT_
 // left _Z4takeIZ2a1vE1L_0EiT_
 // left _Z5takepIZ2a1vE1LEiPT_
+// left _ZL4clam
 // left _ZN1n1BIZ2a1vE1LE1gEv
 // left _ZN1n1BIZ2a1vE1LEC1Ev
 // left _ZN1n1BIZ2a1vE1LEC2Ev
@@ -98,6 +119,7 @@ int use() {
 // left _ZN1n1BIZ2a1vE1LED2Ev
 // left _ZN1n1BIZ2a1vE1L_0EC1Ev
 // left _ZN1n1BIZ2a1vE1L_0EC2Ev
+// left _ZNK1C1dMUliE_clEi
 // left _ZNK1CUliE_clEi
 // left _ZNK1n2nlMUliE_clEi
 // left _ZNK2glMUliE_clEi

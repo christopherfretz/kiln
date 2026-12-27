@@ -102,7 +102,12 @@ int use_owners() { return Points("").size() + PointsTo<int>().size() + Owns().si
 int use_std(int x) {
     std::vector<int>().size(); std::basic_string_view<char>().size(); return abs(std::move(x)) + std::max(x, 1);
 }
-// idle _Z12f_gnu_inlinei
-// idle _Z15f_always_inlinei
-// idle _ZNK8PointsToIcE4sizeEv
-// idle abs
+// idle _Z12f_gnu_inlinei _Z15f_always_inlinei _ZN1S{C1,C2,C5}EOS_ _ZN1S{C1,C2,C5}ERKS_
+// idle _ZN2Al{C1,C2,C5}Ev _ZN2Dp{C1,C2,C5}Ev _ZN2Ma{C1,C2,C5}Ev _ZN2Mu{C1,C2,C5}Ev
+// idle _ZN2Nd{C1,C2,C5}Ev _ZN2Pk{C1,C2,C5}Ev _ZN2TvIiE{C1,C2,C5}Ev _ZN2Un{C1,C2,C5}Ev
+// idle _ZN2Vi{C1,C2,C5}Ev _ZN4Owns{C1,C2,C5}Ev _ZN6OwnsOfI4OwnsE{C1,C2,C5}Ev
+// idle _ZN6Points{C1,C2,C5}EOS_ _ZN6Points{C1,C2,C5}ERKS_ _ZN8PointsToIiE{C1,C2,C5}Ev
+// idle _ZNK8PointsToIcE4sizeEv _ZNSt17basic_string_viewIcE{C1,C2,C5}Ev
+// idle _ZNSt6vectorIiE{C1,C2,C5}Ev abs
+// left _Z15f_noreturn_typePFviE
+// left _Z1tIPFviEEiT_

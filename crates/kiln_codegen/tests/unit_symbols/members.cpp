@@ -85,13 +85,14 @@ int use() {
     SF<int>().g(); SF<Q<int>>().g(); c1(q); c2(1, (int**)nullptr, (const int*)nullptr); c3<3>();
     c4(1, 2L); return 0;
 }
-// idle _ZN1n2TrIN3lib3vecIcEEE1fEi
-// idle _ZN1n2TrIcE1fEi
-// idle _ZN1n2TrIiE1fEi
-// idle _ZN3lib8constantIbLb0EE5valueE
-// idle _ZN3lib8constantIbLb1EE5valueE
-// idle _ZN3lib8constantIiLi3EE5valueE
-// idle _ZN3lib8is_int_vIiEE
+// idle _ZN1QIiE{C1,C2,C5}EOS0_ _ZN1QIiE{C1,C2,C5}ERKS0_ _ZN1QIiE{D1,D2,D5}Ev
+// idle _ZN1n2TrIN3lib3vecIcEEE1fEi _ZN1n2TrIcE1fEi _ZN1n2TrIiE{C1,C2,C5,D1,D2,D5}Ev
+// idle _ZN1n2TrIiE1fEi _ZN1n2TrIiE2In{D1,D2,D5}Ev _ZN1n3DerIiE{C1,C2,C5,D1,D2,D5}Ev
+// idle _ZN2SFI1QIiEvE{C1,C2,C5}Ev _ZN2SFIivE{C1,C2,C5}Ev _ZN3lib3vecIcE{C1,C2,C5}EOS1_
+// idle _ZN3lib3vecIcE{C1,C2,C5}ERKS1_ _ZN3lib3vecIcE{C1,C2,C5,D1,D2,D5}Ev
+// idle _ZN3lib3vecIiE{C1,C2,C5}EOS1_ _ZN3lib3vecIiE{C1,C2,C5}ERKS1_
+// idle _ZN3lib3vecIiE{C1,C2,C5,D1,D2,D5}Ev _ZN3lib8constantIbLb0EE5valueE
+// idle _ZN3lib8constantIbLb1EE5valueE _ZN3lib8constantIiLi3EE5valueE _ZN3lib8is_int_vIiEE
 // idle _ZNK1QIiEixEi
 // left _Z2a9IiEN3lib6enableIXsrNS0_6is_intIT_EE5valueEiE4typeES3_
 // left _Z2b1IiEN3lib6enableIXeqstT_Li4EES2_E4typeES2_

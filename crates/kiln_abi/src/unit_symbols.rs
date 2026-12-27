@@ -21,6 +21,7 @@ mod gnu;
 mod initializer;
 mod locals;
 mod marks;
+mod places;
 
 /// A family of compilers that share a mangler.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -214,11 +215,13 @@ pub fn unit_symbols(ast: &Ast, compiler: Compiler) -> Vec<UnitSymbol> {
         apart_locals: FxHashSet::default(),
         apart_closures: FxHashSet::default(),
         marks: marks::Marks::default(),
+        placed: FxHashSet::default(),
         out: Vec::new(),
     };
     if compiler.is_modelled() {
         if compiler.family == Family::Gnu {
             unit.marks = marks::Marks::of(ast);
+            unit.placed = places::proven(ast);
         }
         if compiler.family == Family::Clang {
             unit.anon = unit.anon.with_settled_ids(closures::settled_ids(ast, &emit));
@@ -269,6 +272,9 @@ struct Unit<'a> {
     apart_closures: FxHashSet<DeclId>,
     /// The attributes a name of g++ may depend on; none for clang.
     marks: marks::Marks,
+    /// The closure types in a place g++ is proven to number alike; none for
+    /// clang.
+    placed: FxHashSet<DeclId>,
     out: Vec<UnitSymbol>,
 }
 
@@ -392,6 +398,7 @@ impl Unit<'_> {
             emit: &self.emit,
             apart: &self.apart_closures,
             marks: &self.marks,
+            placed: &self.placed,
         }
     }
 
@@ -646,6 +653,7 @@ impl Unit<'_> {
     fn static_local_guard(&mut self, d: DeclId) -> Result<SymbolName, Reason> {
         self.counted_alike(d)?;
         self.exists(d, self.needs_init(d))?;
+        self.unreferenced(d)?;
         let index = self.local_index(d)?;
         self.derived_name(d, |ast, anon| mangle::mangle_guard(ast, anon, d, index))
     }
@@ -674,6 +682,16 @@ impl Unit<'_> {
                 && self.emit.var_instantiation_linkage(d) == Some(VariableInstantiation::Implicit))
     }
 
+    /// Refuses what g++ derives from the name of a reference: it names the
+    /// guard after the temporary the reference is bound to (`_ZGV1r_`).
+    fn unreferenced(&self, d: DeclId) -> Result<(), Reason> {
+        let ast = self.ast;
+        if self.is_gnu() && ast.decls.get(d).ty().is_none_or(|t| ast.types.is_reference(t)) {
+            return Err(Reason::NotModelled);
+        }
+        Ok(())
+    }
+
     fn definition(&self, d: DeclId) -> Option<DeclId> {
         self.ast.redecls_of(d).find(|&r| self.ast.is_var_definition(r))
     }
@@ -694,6 +712,7 @@ impl Unit<'_> {
             return Err(Reason::NotModelled);
         }
         self.exists(d, self.needs_init(d))?;
+        self.unreferenced(d)?;
         self.derives(d)?;
         self.derived_name(d, |ast, anon| mangle::mangle_guard(ast, anon, d, 0))
     }
@@ -721,6 +740,7 @@ impl Unit<'_> {
     }
 
     fn tls_name(&mut self, d: DeclId, prefix: &str) -> Result<SymbolName, Reason> {
+        self.unreferenced(d)?;
         self.derives(d)?;
         self.derived_name(d, |ast, anon| mangle::mangle_thread_local(ast, anon, d, prefix))
     }

@@ -17,7 +17,7 @@ void __attribute__((sysv_abi)) own(int) {}
 void use(Sysv s, Plain* p) {
     t(s); t(p); B<Sysv> b; b.m(s); B<Sysv>::s = s; S().a(s); S().d(); t(1); own(1);
 }
-// idle _Z4sinki
+// idle _Z4sinki _ZN1S{C1,C2,C5}Ev
 // left _Z14plain_functionPFviE
 // left _Z1tIPFviEEvT_
 // left _Z1tIPU8sysv_abiFvvEEvT_

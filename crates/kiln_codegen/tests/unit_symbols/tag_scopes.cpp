@@ -35,6 +35,15 @@ const void* use() {
   lambda(1); tagged_local(T()); result_local(1); function_local(1); v::f(1); v::nv++; v::nt(1); v::nt(T()); v::C c; c.m(1); c.s++; outer::OC oc(1); oc.m(&oc); AB x; x.m(x);
   Mem m; m + 1; m[T()]; (AB)m; use_inline_lambda(T()); call([](int) { return 1; }); call([](int) -> int { return T().v; });
   static const void* a[] = {&tv, tv_tls_like, &tv_pointer, &abv, &lambda, &two.b}; return a; }
+// idle _ZN1TB1t{C1,C2,C5}EOS_ _ZN1TB1t{C1,C2,C5}ERKS_ _ZN1TB1t{C1,C2,C5,D1,D2,D5}Ev
+// idle _ZN1v1w1C{C1,C2,C5,D1,D2,D5}Ev _ZN2ABB1aB1b{C1,C2,C5}EOS_ _ZN2ABB1aB1b{C1,C2,C5}ERKS_
+// idle _ZN2ABB1aB1b{C1,C2,C5,D1,D2,D5}Ev _ZN3Mem{C1,C2,C5,D1,D2,D5}Ev
+// idle _ZN3TwoI1TB1t4HoldIS0_EE{C1,C2,C5,D1,D2,D5}Ev _ZN4Base{C1,C2,C5,D1,D2,D5}Ev
+// idle _ZN4HoldI1TB1tE{C1,C2,C5,D1,D2,D5}Ev _ZN4HoldI1TB1tE2In{C1,C2,C5,D1,D2,D5}Ev
+// idle _ZN4HoldIiE{C1,C2,C5}Ev _ZN5outer2OC{C1,C2,C5}ERKS0_ _ZN6lambdaMUliE_{D1,D2,D5}Ev
+// idle _ZN7Derived{C1,C2,C5,D1,D2,D5}Ev _ZZ12result_localB1tiEN1L{C1,C2,C5}Ev
+// idle _ZZ12tagged_local1TB1tEN1L{C1,C2,C5}Ev _ZZ14function_localB1fiEN1L{C1,C2,C5}Ev
+// idle _ZZ17use_inline_lambda1TB1tENUliE_{D1,D2,D5}Ev _ZZN1v1w1fEiEN1L{C1,C2,C5}Ev
 // left _Z4callIZ3usevEUliE0_EiT_
 // left _Z4callIZ3usevEUliE_EiT_
 // left _ZZ10use_lambda1TB1tENKUlT_E_clIS_EEDaS0_

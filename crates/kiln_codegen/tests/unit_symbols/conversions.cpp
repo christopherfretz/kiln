@@ -71,15 +71,9 @@ int use() {
         p<&cv>() + p<&iv>() + fp<inf>() + p<&D::si>() + mb<&B::a>() + H<int, &gx>().g() +
         csr<hello>() + mdf<nullptr>() + p<&st>() + pa<nullptr>();
 }
-// idle _Z2tfIiEiT_
-// idle _Z3infi
-// idle _ZN1D1fEv
-// idle _ZN1D3sfnEi
-// idle _ZN1XIiE1sE
-// idle _ZN1XIiE2mfEv
-// idle _ZN1XIiE2sfEi
-// idle _ZNK1D1gEv
-// idle iv
+// idle _Z2tfIiEiT_ _Z3infi _ZN1B{C1,C2,C5,D1,D2,D5}Ev _ZN1BaSEOS_ _ZN1BaSERKS_ _ZN1D{D1,D2,D5}Ev
+// idle _ZN1D1fEv _ZN1D3sfnEi _ZN1DaSEOS_ _ZN1DaSERKS_ _ZN1HIiXadL_Z2gxEEE{C1,C2,C5}Ev _ZN1XIiE1sE
+// idle _ZN1XIiE2mfEv _ZN1XIiE2sfEi _ZN2E1{D1,D2,D5}Ev _ZN2E1aSEOS_ _ZN2E1aSERKS_ _ZNK1D1gEv iv
 // left _Z2cpIXadL_Z2gxEEEiv
 // left _Z2fvIXadL_Z2nxvEEEiv
 // left _Z2rbIL_Z2gbEEiv

@@ -112,7 +112,6 @@ fn has_elements(ast: &Ast, ty: QualType) -> bool {
         ast.types.view(ast.types.canonical(ty).ty()),
         TypeView::Record(_)
             | TypeView::ConstantArray(_)
-            | TypeView::IncompleteArray(_)
             | TypeView::Vector { .. }
             | TypeView::Builtin(_)
             | TypeView::Enum(_)

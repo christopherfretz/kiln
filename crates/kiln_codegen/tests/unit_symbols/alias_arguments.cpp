@@ -48,6 +48,6 @@ int use() {
     c2(1, P<int, int>(), 1); c3(1); c4(1); c5(1); c6(1, 1, &i); c7(1, 'c');
     c8((P<int, int>*)0, 1, gg); return 0;
 }
-// idle _Z4sinki
+// idle _Z4sinki _ZN1PIiiE{C1,C2,C5}Ev
 // left _Z2c2IiEvT_1PIN1AIS0_E4typeENS1_IS0_iE5firstEES4_
 // left _Z2c8IiEiP1PIN1AINS1_IT_E4typeEE4typeEiES2_PFvS4_E

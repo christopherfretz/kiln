@@ -82,19 +82,24 @@ int use() {
     unnamed(un0, s);
     return std::string::count;
 }
-// idle _ZN3VecIiE4dataEv
-// idle _ZN3VecIiE4pushEOi
-// idle _ZN3VecIiE4pushERKi
-// idle _ZN3VecIiEC1Ei
-// idle _ZN3VecIiEC2Ei
-// idle _ZN3VecIiEC5Ei
-// idle _ZN3VecIiED1Ev
-// idle _ZN3VecIiED2Ev
-// idle _ZN3VecIiED5Ev
-// idle _ZNKR2RtI1TB1tE1cEv
+// idle _ZN12_GLOBAL__N_11H{C1,C2}Ev _ZN1C{C1,C2,C5}EOS_ _ZN1C{C1,C2,C5}ERKS_ _ZN1CaSEOS_
+// idle _ZN1CaSERKS_ _ZN1TB1t{C1,C2,C5}EOS_ _ZN1TB1t{C1,C2,C5}ERKS_ _ZN1TB1t{C1,C2,C5,D1,D2,D5}Ev
+// idle _ZN1TB1taSEOS_ _ZN1TB1taSERKS_ _ZN2Rq{C1,C2,C5}EOS_ _ZN2Rq{C1,C2,C5}ERKS_ _ZN2RqaSEOS_
+// idle _ZN2RqaSERKS_ _ZN2RtI1TB1tE{C1,C2,C5,D1,D2,D5}Ev
+// idle _ZN2RtINSt1v5basicIcEEE{C1,C2,C5,D1,D2,D5}Ev _ZN3VecI1TB1tE{C1,C2,C5}ERKS1_
+// idle _ZN3VecINSt1v5basicIcEEE{C1,C2,C5}ERKS3_ _ZN3VecIiE{C1,C2,C5}Ei _ZN3VecIiE{D1,D2,D5}Ev
+// idle _ZN3VecIiE4dataEv _ZN3VecIiE4pushEOi _ZN3VecIiE4pushERKi
+// idle _ZN4PairI1TB1tNSt1v5basicIcEEE{C1,C2,C5}EOS4_
+// idle _ZN4PairI1TB1tNSt1v5basicIcEEE{C1,C2,C5}ERKS4_ _ZN4PairI1TB1tNSt1v5basicIcEEEaSEOS4_
+// idle _ZN4PairI1TB1tNSt1v5basicIcEEEaSERKS4_ _ZN4PairINSt1v5basicIcEEiE{C1,C2,C5}EOS3_
+// idle _ZN4PairINSt1v5basicIcEEiE{C1,C2,C5}ERKS3_ _ZN4PairINSt1v5basicIcEEiEaSEOS3_
+// idle _ZN4PairINSt1v5basicIcEEiEaSERKS3_ _ZNKR2RtI1TB1tE1cEv
+// idle _ZZ6aroundNSt1v5basicIcEEEN1L{C1,C2,C5}Ev _ZZ6aroundNSt1v5basicIcEEENUliE_{D1,D2,D5}Ev
 // left _Z6memberIXadL_ZN1TB1t1vEEEEiv
+// left _Z7addressILPNSt1v5basicIcEE0EEiv
 // left _Z7addressIXadL_Z11some_stringB5cxx11EEEiv
 // left _Z7unnamedI8._anon_2EiT_NSt1v5basicIcEE
 // left _Z8functionIXadL_Z9predicateRKNSt1v5basicIcEEEEEiv
+// left _ZN2AdI1TB1tLPS0_0EE1gEv
 // left _ZN2AdI1TB1tXadL_Z6some_tB1tEEE1gEv
 // left _ZN2AdINSt1v5basicIcEEXadL_Z11some_stringB5cxx11EEE1gEv

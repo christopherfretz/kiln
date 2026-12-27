@@ -27,7 +27,8 @@ const void* use(int x) {
         &g<int>, &h<int>, &i<int>, &j<int>, &a<char>, &k<long>, &l<int>, &m<int>, &Z::s<int>};
     return (void*)r[x];
 }
-// idle _ZGV1fIiE
-// idle _ZN1MC2Ei
-// idle _ZN1QC2Ei
-// idle _ZN1QD2Ev
+// idle _ZGV1fIiE _ZN1M{C1,C2,C5}EOS_ _ZN1M{C1,C2,C5}ERKS_ _ZN1MC2Ei _ZN1M{D1,D2,D5}Ev
+// idle _ZN1Q{C1,C2,C5}ERKS_ _ZN1QC2Ei _ZN1QD2Ev _ZdaPv _ZdaPvSt11align_val_t _ZdaPvm
+// idle _ZdaPvmSt11align_val_t _ZdlPv _ZdlPvSt11align_val_t _ZdlPvmSt11align_val_t _Znam
+// idle _ZnamSt11align_val_t _ZnwmSt11align_val_t
+// left _ZGV1lIiE

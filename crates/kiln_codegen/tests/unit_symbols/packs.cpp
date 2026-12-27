@@ -57,15 +57,14 @@ int use() {
     Mem<int> m(1, 'c'); Mem<int> m2; m.e(i, 1); m.e(); m.i<1, 2>(); m.fixed(n::Tup<int, int>());
     return vt<> + vt<int, char>;
 }
-// idle _ZN1n3TupIJiEE1gEv
-// idle _ZN1n3TupIJiEEC1Ev
-// idle _ZN1n3TupIJiEEC2Ev
-// idle _ZN1n3TupIJiEEC5Ev
-// idle _ZN1n3TupIJiEED1Ev
-// idle _ZN1n3TupIJiEED2Ev
-// idle _ZN1n3TupIJiEED5Ev
-// idle _ZN1n3TupIJiiEE1gEv
-// idle _ZN3RecIJcEE1gEcPS_IJEE
+// idle _ZN1n1S{C1,C2,C5}Ev _ZN1n3TupIJEE{C1,C2,C5}ERKS1_
+// idle _ZN1n3TupIJNS_1SENS0_IJiEEEPS1_EE{C1,C2,C5}ERKS4_ _ZN1n3TupIJiEE{C1,C2,C5,D1,D2,D5}Ev
+// idle _ZN1n3TupIJiEE1gEv _ZN1n3TupIJicEE{C1,C2,C5}ERKS1_ _ZN1n3TupIJiiEE1gEv
+// idle _ZN3MemIiE{C1,C2,C5}EOS0_ _ZN3MemIiE{C1,C2,C5}ERKS0_ _ZN3MemIiE{D1,D2,D5}Ev
+// idle _ZN3RecIJEE{C1,C2,C5,D1,D2,D5}Ev _ZN3RecIJcEE{C1,C2,C5,D1,D2,D5}Ev _ZN3RecIJcEE1gEcPS_IJEE
+// idle _ZN3RecIJicEE{C1,C2,C5,D1,D2,D5}Ev _ZN3lib4intsImJEE{C1,C2,C5}Ev
+// idle _ZN3lib4intsImJLm0ELm1EEE{C1,C2,C5}Ev _ZN3lib4intsImJLm0ELm1ELm2EEE{C1,C2,C5}Ev
+// idle _ZN3lib4pairIciE{C1,C2,C5}Ev _ZN3lib4pairIiiE{C1,C2,C5}Ev
 // left _Z2f7IJEEiN3lib4intsImJXspT_EEEE
 // left _Z2f9IJEEiv
 // left _Z2g7IJiEEDTcl4sinkspfp_EEDpT_

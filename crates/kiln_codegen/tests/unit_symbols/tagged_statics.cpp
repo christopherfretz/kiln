@@ -37,7 +37,10 @@ int use() {
     f1(); f2(); f3(1); f3('c'); f3((short)1); C c; c.g(); c.h(); C::s(); c.t(1); D<int>().g();
     D<char>().g(); ec(); wk(); f4(); f5(); f6(); f7(0); return 0;
 }
-// idle _Z2cfi
+// idle _Z2cfi _ZN1C{C1,C2,C5,D1,D2,D5}Ev _ZN1DIcE{C1,C2,C5}Ev _ZN1DIiE{C1,C2,C5}Ev
+// idle _ZN1TB1t{C1,C2,C5}EOS_ _ZN1TB1t{C1,C2,C5}ERKS_ _ZN1TB1t{D1,D2,D5}Ev
+// idle _ZN2BxI1TB1tE{D1,D2,D5}Ev _ZZ2f1vEN1L{C1,C2}Ev _ZZ2f2vEN1L{C1,C2,C5}Ev
+// idle _ZZ2f2vENUlvE_{D1,D2,D5}Ev
 // left _ZGVZ2ecE2g1
 // left _ZGVZ2f1vE2a1
 // left _ZGVZ2f1vE2a2

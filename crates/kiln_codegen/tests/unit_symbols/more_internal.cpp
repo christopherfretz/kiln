@@ -77,14 +77,24 @@ int use() {
     Ho().u.g(); ua = 1; uc = 2; m::arr[1]++; sanon.a++;
     return nn::x + ecv + m::v + m::c + (acp != nullptr) + ca[sink(1)] + *cstr + *scstr + *m::cs;
 }
-// idle _ZN1WIN12_GLOBAL__N_11BINS0_1AEEEE1sE
-// idle _ZN1WIS_IN12_GLOBAL__N_11AEEE1sE
-// idle _ZN1WIZL3locvE2LEE1sE
+// idle _ZN12_GLOBAL__N_11A{C1,C2}EOS0_ _ZN12_GLOBAL__N_11A{C1,C2}ERKS0_
+// idle _ZN12_GLOBAL__N_11A{D1,D2}Ev _ZN12_GLOBAL__N_11BINS_1AEE{C1,C2,D1,D2}Ev
+// idle _ZN12_GLOBAL__N_11BIiE{C1,C2,D1,D2}Ev _ZN12_GLOBAL__N_11F{C1,C2}Ev
+// idle _ZN12_GLOBAL__N_12Td{C1,C2}EOS0_ _ZN12_GLOBAL__N_12Td{C1,C2}ERKS0_
+// idle _ZN12_GLOBAL__N_12Td{C1,C2,D1,D2}Ev _ZN12_GLOBAL__N_12Un{C1,C2,D1,D2}Ev
+// idle _ZN12_GLOBAL__N_12nn2NS{C1,C2}Ev _ZN1WIN12_GLOBAL__N_11AEE{D1,D2}Ev
+// idle _ZN1WIN12_GLOBAL__N_11BINS0_1AEEEE1sE _ZN1WIS_IN12_GLOBAL__N_11AEEE{D1,D2}Ev
+// idle _ZN1WIS_IN12_GLOBAL__N_11AEEE1sE _ZN1WIZL3locvE1LE{D1,D2}Ev _ZN1WIZL3locvE2LEE{D1,D2}Ev
+// idle _ZN1WIZL3locvE2LEE1sE _ZN1m12_GLOBAL__N_11S{C1,C2}Ev _ZN2Ho{C1,C2,C5}Ev
+// idle _ZN2HoUt_{C1,C2,C5,D1,D2,D5}Ev _ZZL3locvEN1L{C1,C2,D1,D2}Ev _ZZL3locvEN1L1M{C1,C2}Ev
+// idle _ZZN1mL1sEvEN1L{C1,C2}EOS0_ _ZZN1mL1sEvEN1L{C1,C2}ERKS0_ _ZZN1mL1sEvEN1L{C1,C2,D1,D2}Ev
 // left _Z4takeIN12_GLOBAL__N_11AUt0_EEiT_
 // left _Z4takeIN12_GLOBAL__N_11AUt_EEiT_
 // left _Z4takeIN12_GLOBAL__N_13lamMUliE_EEiT_
 // left _ZL2ua
+// left _ZL5sanon
 // left _ZN12_GLOBAL__N_11AUt_1mEv
+// left _ZN12_GLOBAL__N_13lamE
 // left _ZN12_GLOBAL__N_1L2caE
 // left _ZN12_GLOBAL__N_1L2stINS_1AEEEiT_
 // left _ZN12_GLOBAL__N_1L2stIiEEiT_

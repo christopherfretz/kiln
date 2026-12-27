@@ -32,9 +32,16 @@ int use() {
     o.m(1); o.k(1); o.z(1); id(t); id(1); pt(&t); pt("c"); pq(&t); int i = 0; pq(&i); v<int>(1);
     v<int>(t); q(1)(1); q(t)(1); self(1); self(t); lt(1); lt(t); return f();
 }
-// idle _ZZ2ltIiEDaT_EN1L1gEv
+// idle _ZN1AI1TB1tE{C1,C2,C5}Ev _ZN1AIP1TB1tE{C1,C2,C5}Ev _ZN1AIPKcE{C1,C2,C5}Ev
+// idle _ZN1AIiE{C1,C2,C5}Ev _ZN1M{C1,C2,C5,D1,D2,D5}Ev _ZN1NI1TB1tE{C1,C2,C5,D1,D2,D5}Ev
+// idle _ZN1NIiE{C1,C2,C5,D1,D2,D5}Ev _ZN1TB1t{C1,C2,C5}EOS_ _ZN1TB1t{C1,C2,C5}ERKS_
+// idle _ZN1TB1t{C1,C2,C5,D1,D2,D5}Ev _ZZ1fvENUlT_E0_{D1,D2,D5}Ev _ZZ1fvENUlT_E1_{D1,D2,D5}Ev
+// idle _ZZ1fvENUlT_E_{D1,D2,D5}Ev _ZZ2ltIiEDaT_EN1L{C1,C2,C5}Ev _ZZ2ltIiEDaT_EN1L1gEv _ZdaPv
+// idle _ZdaPvSt11align_val_t _ZdaPvm _ZdaPvmSt11align_val_t _ZdlPv _ZdlPvSt11align_val_t _ZdlPvm
+// idle _ZdlPvmSt11align_val_t _Znam _ZnamSt11align_val_t _ZnwmSt11align_val_t
 // left _Z1qI1TB1tEDaT_
 // left _Z1qIiEDaT_
+// left _Z1vIiE
 // left _Z2idI1TB1tEDaT_
 // left _Z2ltI1TB1tEDaT_
 // left _Z2pqI1TB1tEPDaPT_

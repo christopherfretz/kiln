@@ -71,26 +71,14 @@ int use() {
     c.cm(nullptr); c.own(); c(1); c.mi().g(); statics(1); plain(1); (void)&vt<Two>; (void)&vt<n::T>;
     gs.self(); gt.g(); gt += gt; it.g(); is.self(); return vti<Two> + vti<n::S>;
 }
-// idle _Z2vtI3TwoB1aB1bE
-// idle _ZN3BoxI3TwoB1aB1bE4makeEi
-// idle _ZN3BoxIN1n1TB1tEE2meEv
-// idle _ZN3BoxIN1n1TB1tEE4makeB1aB1bEi
-// idle _ZN3BoxIN1n2v11SEE2meEv
-// idle _ZN3BoxIN1n2v11SEE3getEv
-// idle _ZN3BoxIN1n2v11SEEC1Ev
-// idle _ZN3BoxIN1n2v11SEEC2Ev
-// idle _ZN3BoxIN1n2v11SEEC5Ev
-// idle _ZN3BoxIN1n2v11SEED1Ev
-// idle _ZN3BoxIN1n2v11SEED2Ev
-// idle _ZN3BoxIN1n2v11SEED5Ev
-// idle _ZN3BoxIiE2meEv
-// idle _ZN3BoxIiE3getEv
-// idle _ZN3BoxIiEC1Ev
-// idle _ZN3BoxIiEC2Ev
-// idle _ZN3BoxIiEC5Ev
-// idle _ZN3BoxIiED1Ev
-// idle _ZN3BoxIiED2Ev
-// idle _ZN3BoxIiED5Ev
+// idle _Z2vtI3TwoB1aB1bE _ZN1C{C1,C2,C5,D1,D2,D5}Ev _ZN1C2InB2in{C1,C2,C5}EOS0_
+// idle _ZN1C2InB2in{C1,C2,C5}ERKS0_ _ZN1n1TB1t{C1,C2,C5}ERKS0_ _ZN1n2v11S{C1,C2,C5}ERKS1_
+// idle _ZN3BoxI3TwoB1aB1bE{C1,C2,C5}ERKS1_ _ZN3BoxI3TwoB1aB1bE4makeEi
+// idle _ZN3BoxIN1n1TB1tEE{C1,C2,C5}ERKS2_ _ZN3BoxIN1n1TB1tEE2meEv _ZN3BoxIN1n1TB1tEE4makeB1aB1bEi
+// idle _ZN3BoxIN1n2v11SEE{C1,C2,C5}ERKS3_ _ZN3BoxIN1n2v11SEE{C1,C2,C5,D1,D2,D5}Ev
+// idle _ZN3BoxIN1n2v11SEE2meEv _ZN3BoxIN1n2v11SEE3getEv _ZN3BoxIiE{C1,C2,C5,D1,D2,D5}Ev
+// idle _ZN3BoxIiE2meEv _ZN3BoxIiE3getEv _ZN3TwoB1aB1b{C1,C2,C5}EOS_ _ZN3TwoB1aB1b{C1,C2,C5}ERKS_
+// idle _ZN3TwoB1aB1b{C1,C2,C5,D1,D2,D5}Ev
 // left _Z4tagtI3TwoB1aB1bET_S1_
 // left _Z4tagtIiET_S0_
 // left _ZGVZ7staticsB1tiE1t

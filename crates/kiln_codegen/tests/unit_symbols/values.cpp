@@ -55,8 +55,8 @@ int use(n::S& s) {
         k.h(a) + sv<7>() + vt<9> + b.self().at(1).at(2) + Arr<int, 3>::count + ptr<&sx>() +
         fn<sf>();
 }
-// idle _ZN3ArrIS_IiLi3EELi2EE5countE
-// idle _ZN3ArrIiLi3EE4selfEv
-// idle _ZN3ArrIlLi4EE4selfEv
-// idle _ZN3ArrIlLi4EE5countE
+// idle _ZN1KILi5EE{C1,C2,C5,D1,D2,D5}Ev _ZN1KILi5EE2In{D1,D2,D5}Ev
+// idle _ZN3ArrIS_IiLi3EELi2EE{C1,C2,C5}ERKS1_ _ZN3ArrIS_IiLi3EELi2EE5countE
+// idle _ZN3ArrIiLi3EE{C1,C2,C5}ERKS0_ _ZN3ArrIiLi3EE4selfEv _ZN3ArrIlLi4EE{C1,C2,C5}ERKS0_
+// idle _ZN3ArrIlLi4EE4selfEv _ZN3ArrIlLi4EE5countE
 // left _Z2npILDnEEiv

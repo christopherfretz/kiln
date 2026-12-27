@@ -69,16 +69,16 @@ int use() {
     l4(1, Df<int>()); l5<int>(ai, 0); l6(1); l7(1); l8(1); l9(ai, 'c'); Mt<int> m; m.m(0, ai);
     m.k(0, (char*)0, 1); m.r(1); m.r2(1); return 0;
 }
-// idle _ZN1n3BoxIcEC1IcEERKNS0_IT_EE
-// idle _ZN1n3BoxIcEC2IcEERKNS0_IT_EE
-// idle _ZN1n3BoxIcEC5IcEERKNS0_IT_EE
-// idle _ZN1n3BoxIiEC1IiEERKNS0_IT_EE
-// idle _ZN1n3BoxIiEC2IiEERKNS0_IT_EE
-// idle _ZN1n3BoxIiEC5IiEERKNS0_IT_EE
-// idle _ZN2DfIciE1gEv
-// idle _ZN2DfIi1AIiEE1gEv
-// idle _ZNK1n3BoxIcEeqIiEEbRKNS0_IT_EE
-// idle _ZNO1n3BoxIiE4refqIiEEiT_
+// idle _ZN1AIS_IcEE{C1,C2,C5}Ev _ZN1AIcE{C1,C2,C5}EOS0_ _ZN1AIcE{C1,C2,C5}ERKS0_
+// idle _ZN1AIcE{C1,C2,C5,D1,D2,D5}Ev _ZN1AIiE{C1,C2,C5}EOS0_ _ZN1AIiE{C1,C2,C5}ERKS0_
+// idle _ZN1AIiE{C1,C2,C5,D1,D2,D5}Ev _ZN1n3BoxIcE{C1,C2,C5}EOS1_ _ZN1n3BoxIcE{C1,C2,C5}ERKS1_
+// idle _ZN1n3BoxIcE{D1,D2,D5}Ev _ZN1n3BoxIcE{C1,C2,C5}IcEERKNS0_IT_EE _ZN1n3BoxIiE{C1,C2,C5}EOS1_
+// idle _ZN1n3BoxIiE{C1,C2,C5}ERKS1_ _ZN1n3BoxIiE{D1,D2,D5}Ev
+// idle _ZN1n3BoxIiE{C1,C2,C5}IiEERKNS0_IT_EE _ZN1n3BoxIiE2Nt{C1,C2,C5,D1,D2,D5}Ev
+// idle _ZN1n3BoxIiE2ReIcE{C1,C2,C5,D1,D2,D5}Ev _ZN1n3BoxIiEaSEOS1_ _ZN1n3BoxIiEaSERKS1_
+// idle _ZN2DfIciE1gEv _ZN2DfIi1AIiEE{C1,C2,C5}Ev _ZN2DfIi1AIiEE1gEv
+// idle _ZN2MtIiE{C1,C2,C5,D1,D2,D5}Ev _ZN2prIicE{C1,C2,C5}EOS0_ _ZN2prIicE{C1,C2,C5}ERKS0_
+// idle _ZN2prIicE{C1,C2,C5,D1,D2,D5}Ev _ZNK1n3BoxIcEeqIiEEbRKNS0_IT_EE _ZNO1n3BoxIiE4refqIiEEiT_
 // idle _ZNR1n3BoxIiE4refqIcEEiT_
 // left _Z2l6IiEvT_
 // left _Z2l8IiEN2aaIT_E10value_typeES1_

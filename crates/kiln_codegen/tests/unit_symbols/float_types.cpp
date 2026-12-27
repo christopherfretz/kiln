@@ -31,6 +31,7 @@ int use() {
     return n::lim<_Float16>::digits + n::lim<_Float32>::digits + n::lim<_Float64>::digits +
         n::lim<_Float128>::digits;
 }
-// idle _ZN1n1AIDF128_E3getEv
-// idle _ZN1n1AIDF16_E3getEv
-// idle _ZN1n1AIDF32_E3getEv
+// idle _ZN1n1AIDF128_E{C1,C2,C5}Ev _ZN1n1AIDF128_E3getEv _ZN1n1AIDF16_E{C1,C2,C5}Ev
+// idle _ZN1n1AIDF16_E3getEv _ZN1n1AIDF32_E3getEv _ZN1n1AIDF64_E{C1,C2,C5}Ev
+// left _Z2b3gnoPn
+// left _Z2t1IgEiT_

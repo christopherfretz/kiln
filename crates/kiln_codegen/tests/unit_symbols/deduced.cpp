@@ -54,8 +54,13 @@ int use() {
     a6(1, &i); a7<long>(1); a8((n::A<int>*)0, 1); m.m1(1); m.m2(1); m.m3('c'); M::m4(1); m(1);
     x.g(1); x.h(); x.k('c', 1); lam(); ab(1); ac(&i, 1, 'c'); ac(&i); an(1); nc(); return 0;
 }
-// idle _Z4sinki
-// idle _ZN1n1AIiE3getEv
+// idle _Z4sinki _ZN1M{C1,C2,C5,D1,D2,D5}Ev _ZN1TB1t{C1,C2,C5}EOS_ _ZN1TB1t{C1,C2,C5}ERKS_
+// idle _ZN1TB1t{C1,C2,C5,D1,D2,D5}Ev _ZN1W{C1,C2,C5}Ev _ZN1XIiE{C1,C2,C5,D1,D2,D5}Ev
+// idle _ZN1n1AIiE{C1,C2,C5}Ev _ZN1n1AIiE3getEv _ZN1n1S{C1,C2,C5}EOS0_ _ZN1n1S{C1,C2,C5}ERKS0_
+// idle _ZN1n1S{C1,C2,C5}Ev _ZN2WWI1TB1tE{C1,C2,C5}Ev _ZN2WWIiE{C1,C2,C5}Ev
+// idle _ZZ3lamvENUlDpT_E_{D1,D2,D5}Ev _ZZ3lamvENUlPT_iE_{D1,D2,D5}Ev
+// idle _ZZ3lamvENUlT_E_{C1,C2,C5}EOS0_ _ZZ3lamvENUlT_E_{C1,C2,C5}ERKS0_
+// idle _ZZ3lamvENUlT_E_{C1,C2,C5,D1,D2,D5}Ev _ZZ3lamvENUlTyT_E_{D1,D2,D5}Ev
 // left _Z3tg3IiEDaT_
 // left _ZL3tg4v
 // left _ZZ3lamvENKUlDpT_E0_clIJEEEDcS0_

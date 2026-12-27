@@ -24,6 +24,7 @@ int use() {
     n::m(1); n::k(1); std::m(1); std::k(1); q(1); r(1); s(1); fr(1, F()); u(1, 0); w<int, T>(1);
     dc(1); ta(1); tb(1); ea(1); ea('c'); return 0;
 }
+// idle _ZN1F{C1,C2,C5}Ev _ZN1TB1t{C1,C2,C5,D1,D2,D5}Ev
 // left _Z1rIiEDaT_
 // left _Z1sIiEDaT_
 // left _Z1uIiEDaT_P1TB1t

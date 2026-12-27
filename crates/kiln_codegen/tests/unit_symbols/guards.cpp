@@ -73,17 +73,6 @@ int use() {
         M<int>::t + M<int>::td + tl + tls + tz + tcx.v + tcd.v + td + tin + tid + te + tdd.v + tci +
         tcc + tcs.v + an + S::m + S::tm + S::tim + S::tmd.v;
 }
-// idle _Z2cei
-// idle _Z2vcIiE
-// idle _ZN1DC2Ev
-// idle _ZN1DD2Ev
-// idle _ZN2CdC1Ev
-// idle _ZN2CdC2Ev
-// idle _ZN2CdC5Ev
-// idle _ZN2CdD2Ev
-// idle _ZN2CxC1Ei
-// idle _ZN2CxC2Ei
-// idle _ZN2CxC5Ei
-// idle _ZZ2f2vE1s
-// idle _ZZ2f2vE2cc
-// idle cst
+// idle _Z2cei _Z2vcIiE _ZN1D{C2,D2}Ev _ZN1TB1t{D1,D2,D5}Ev _ZN2Cd{C1,C2,C5,D2}Ev
+// idle _ZN2Cx{C1,C2,C5}EOS_ _ZN2Cx{C1,C2,C5}ERKS_ _ZN2Cx{C1,C2,C5}Ei _ZN2Cx{D1,D2,D5}Ev
+// idle _ZN2Tr{C1,C2,C5,D1,D2,D5}Ev _ZZ2f2vE1s _ZZ2f2vE2cc cst

@@ -44,7 +44,10 @@ int main() {
   arrp(a3, (int(*)[])0); arrn(a3, ca); packf((int (*)(char))0, (int (*)(M))0); fun((int (*)(int, char))0, 1, 'c'); rr(1, 1); Un u; u.g(); ec<Ec::a>();
   ch<'a'>(); ch<-1>(); bo<true>(); lo<-5>(); lo<5>(); ull<~0ull>(); i128<-3>(); i128<(__int128)1 << 100>(); c8<u8'a'>(); wc<L'b'>(); sc(1); sv++; sl(1); sink(*&cv); stat(1); stv++; Op o; o[1]; o(1); ++o; o++; o->*1; o < o; (o, 1); !o; &o; o & 1; o <=> 1; delete new Op; return z::Z::s;
 }
-// idle _ZN1z1Z1gEv
+// idle _ZN1z1Z1gEv _ZN2Op{C1,C2,C5}EOS_ _ZN2Op{C1,C2,C5}ERKS_ _ZN2Op{C1,C2,C5,D1,D2,D5}Ev
+// idle _ZN2Un{C1,C2,C5,D1,D2,D5}Ev _ZN4WrapIiE2InIcE{C1,C2,C5}Ev _ZdaPv _ZdaPvSt11align_val_t
+// idle _ZdaPvm _ZdaPvmSt11align_val_t _ZdlPv _ZdlPvSt11align_val_t _ZdlPvm _ZdlPvmSt11align_val_t
+// idle _Znam _ZnamSt11align_val_t _Znwm _ZnwmSt11align_val_t
 // left _Z6vectorDv4_iPS_
 // left _Z7complexCdPCf
 // left _ZGVZ2slE1s

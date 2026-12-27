@@ -3,7 +3,8 @@ int sink(int);
 namespace n { struct S { int m; }; enum E { e }; enum class F { f }; }
 int fundamental(int, bool, char, signed char, unsigned char, wchar_t, char8_t, char16_t, char32_t,
     short, unsigned short, unsigned, long, unsigned long, long long, unsigned long long, __int128,
-    unsigned __int128, float, double, long double, __float128, decltype(nullptr)) { return 1; }
+    unsigned __int128, float, double, long double, decltype(nullptr)) { return 1; }
+int quad(__float128) { return 1; }
 int pointers(int*, int**, n::S*, void*) { return 1; }
 int references(int&, n::S&, int*&) { return 1; }
 int rvalues(int&&, n::S&&, int*&&) { return 1; }
@@ -34,5 +35,7 @@ int use() {
     M::s(1); parameter(1, (int*)0, 1); conditional<true>(nx);
     static int local = sink(1); return local;
 }
+// idle _ZN1MaSERKS_
 // left _Z11conditionalILb1EEiPDOT_EFvvE
+// left _Z4quadg
 // left _ZN1M10restrictedEPi

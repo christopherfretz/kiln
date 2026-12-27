@@ -84,8 +84,10 @@ int use() {
         cinl + cx + vol + cvol + carr[1] + *pc + *cpc + rf + crf + tci + gc.v + sgp->v +
         CT<int>::st.v;
 }
-// idle _ZN2CTB2ctI1TB1tE2stE
-// idle _ZNK2OpcvbEv
+// idle _ZN12_GLOBAL__N_12ACB2ac{C1,C2,D1,D2}Ev _ZN1C{C1,C2,C5,D1,D2,D5}Ev _ZN1TB1t{C1,C2,C5}EOS_
+// idle _ZN1TB1t{C1,C2,C5}ERKS_ _ZN1TB1t{D1,D2,D5}Ev _ZN1UB1u{D1,D2,D5}Ev
+// idle _ZN2CTB2ctI1TB1tE{D1,D2,D5}Ev _ZN2CTB2ctI1TB1tE2stE _ZN2CTB2ctIiE{D1,D2,D5}Ev
+// idle _ZN2Op{C1,C2,C5}EOS_ _ZN2Op{C1,C2,C5}ERKS_ _ZN2Op{C1,C2,C5,D1,D2,D5}Ev _ZNK2OpcvbEv
 // left _Z2vtIiE
 // left _ZGV2vtIiE
 // left _ZGVZ2tlI1TB1tEiT_E1sB1t

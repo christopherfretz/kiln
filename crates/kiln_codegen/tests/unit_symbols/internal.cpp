@@ -85,9 +85,13 @@ int use() {
         avt<int> + avct<int> + n::nv + n::nc + n::ns + n::nsc + n::nic + sv + scv + icv + stv.v +
         ctv.v + svt<int> + cvt<int>;
 }
-// idle _ZN12_GLOBAL__N_12ATINS_1AEE1sE
-// idle _ZN12_GLOBAL__N_12ATINS_1AEE2csE
-// idle _ZN3ExtIN12_GLOBAL__N_11EEE1sE
+// idle _ZN12_GLOBAL__N_11A{C1,C2}ERKS0_ _ZN12_GLOBAL__N_11A2In{C1,C2,D1,D2}Ev
+// idle _ZN12_GLOBAL__N_12ATINS_1AEE{C1,C2,D1,D2}Ev _ZN12_GLOBAL__N_12ATINS_1AEE1sE
+// idle _ZN12_GLOBAL__N_12ATINS_1AEE2csE _ZN12_GLOBAL__N_12ATIiE{C1,C2,D1,D2}Ev
+// idle _ZN12_GLOBAL__N_14deep1D{C1,C2,D1,D2}Ev _ZN1n12_GLOBAL__N_12NA{C1,C2,D1,D2}Ev
+// idle _ZN1n1TB1t{C1,C2,C5}EOS0_ _ZN1n1TB1t{C1,C2,C5}ERKS0_ _ZN1n1TB1t{D1,D2,D5}Ev
+// idle _ZN3ExtIN12_GLOBAL__N_11AEE{D1,D2}Ev _ZN3ExtIN12_GLOBAL__N_11EEE{D1,D2}Ev
+// idle _ZN3ExtIN12_GLOBAL__N_11EEE1sE _ZZN12_GLOBAL__N_16withasEiEN1L{C1,C2,D1,D2}Ev
 // left _Z3sftIN12_GLOBAL__N_11AEEiT_
 // left _Z3sftIiEiT_
 // left _Z3svtIiE
