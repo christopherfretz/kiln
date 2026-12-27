@@ -1314,8 +1314,8 @@ template <class V, class U> using LL = typename Inj<U>::type;
 
 /// An argument behind a false `&&` that names a parameter and is not
 /// dependent, or stands where only the tokens tell, gives the operand no word:
-/// kiln makes the class at the definition (`Has` sees it), or (`""`) kiln does
-/// not and another compiler can. One that is dependent for certain has it.
+/// `Has` checks whether kiln makes the class at the definition unless the
+/// argument is `""`. One that is dependent for certain has the word.
 #[test]
 #[allow(clippy::too_many_lines, reason = "one table of programs over one prelude")]
 fn an_argument_that_is_not_dependent() {
@@ -1349,7 +1349,7 @@ template <Hol H> using OfClass = typename Inj<char (*)[sizeof(H)]>::type;
 struct M { int m; };
 ";
     const WORD: &str = "conjunct-after-unsatisfied";
-    // The operand, and the argument `Inj` is made for.
+    // The operand and the argument to probe for an instantiation of `Inj`.
     let programs = [
         ("sizeof_value", "requires { typename Size<sizeof(N)>; }", "char (*)[4]"),
         ("empty_pack", "requires { typename Pack<sizeof(T)>; }", "void()"),
@@ -1422,7 +1422,12 @@ struct M { int m; };
             let word = if made.is_some() { "unknown" } else { WORD };
             let tag = format!("skips-dependent-{word}-{name}-{level}");
             let made = made.filter(|m| !m.is_empty());
-            let check = made.map_or(String::new(), |made| format!("static_assert(Has<{made}>);\n"));
+            let check = match (name, made) {
+                // The false left atom skips the right one in clang 19/22 and g++ 13/14/16.
+                ("variable", Some(ty)) => format!("static_assert(!Has<{ty}>);\n"),
+                (_, Some(ty)) => format!("static_assert(Has<{ty}>);\n"),
+                (_, None) => String::new(),
+            };
             let source = format!(
                 "{COMMON}template <class T, int N, template <class> class TT> concept C = A<T> && {operand};\n\
                  static_assert(!C<M, 3, Tag>);\n{check}"

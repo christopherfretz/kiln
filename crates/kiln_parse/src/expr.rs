@@ -192,14 +192,26 @@ impl Parser<'_, '_> {
     /// manifestly constant-evaluated (an immediate function context,
     /// [expr.const]/16).
     pub fn parse_constant_expr(&mut self) -> PExpr {
-        let unevaluated = self.s.enter_constant_expression();
+        let context = self.s.enter_constant_expression();
+        self.parse_constant_expr_in(context)
+    }
+
+    /// [`Self::parse_constant_expr`] of a template-argument ([temp.arg]).
+    pub(crate) fn parse_template_argument_expr(&mut self) -> PExpr {
+        let context = self.s.enter_template_argument();
+        self.parse_constant_expr_in(context)
+    }
+
+    /// The constant-expression of the context just entered, left at its
+    /// end.
+    fn parse_constant_expr_in(&mut self, context: kiln_sema::EvalMark) -> PExpr {
         // clang 19's `ActOnConstantExpression` corrects the delayed typos
         // of a constant-expression (a template argument) at once, with no
         // filter (WP-408).
         let typos = self.begin_typo_correction();
         let r = self.parse_cast_expr().and_then(|lhs| self.parse_rhs(lhs, prec::COND));
         self.correct_typos(typos, r.is_some());
-        self.s.exit_constant_expression(r, unevaluated);
+        self.s.exit_constant_expression(r, context);
         r
     }
 

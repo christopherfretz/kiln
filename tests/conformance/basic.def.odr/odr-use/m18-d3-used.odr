@@ -3,7 +3,7 @@ odr-use used pattern-instantiated,pattern "t1()" witness 21:37 pattern 21:37
 odr-use used pattern-instantiated,pattern "c1(int *)" witness 22:62 pattern 22:62
 odr-use used named,pattern-unheld,pattern "dt1()" witness 23:28 in "user()" pattern 23:28
 odr-use used named,pattern-unheld,pattern "nx1()" witness 24:40 in "user()" pattern 24:40
-odr-use used named,pattern-unheld,pattern "cn1()" witness 25:30 pattern 25:30
+odr-use not-used - "cn1()"
 odr-use used named,pattern-instantiated,pattern "body1()" witness 26:33 in "bod<int>()" pattern 26:33
 odr-use used named,pattern-instantiated,pattern "lt1()" witness 27:55 in "loc<int>()::L::m()" pattern 27:55
 odr-use used named,pattern-instantiated,pattern "lm1()" witness 28:38 in "lam<int>()::(lambda at m18-d3-used.cpp:28:33)::operator()() const" pattern 28:38
