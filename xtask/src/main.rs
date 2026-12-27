@@ -613,7 +613,7 @@ fn ci_steps(args: impl Iterator<Item = String>) -> ExitCode {
     // The kiln++ binary the kiln-mode run tests: built here (a no-op when
     // `cargo test` above already built it), from this checkout, into
     // `$CARGO_TARGET_DIR`.
-    let mut phases = phases::Phases::default();
+    let mut phases = phases::Phases::new(std::io::stderr());
     let kiln = if args.runs(CiStep::Kiln) {
         let root = test::repo_root();
         let start = std::time::Instant::now();
