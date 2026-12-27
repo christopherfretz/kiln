@@ -7740,7 +7740,7 @@ impl Parser<'_, '_> {
             }
         }
         let rbrace = self.expect_closing(Punct::RBrace, Punct::LBrace, lbrace);
-        let l = InitList { items, lbrace, rbrace };
+        let l = InitList { items, lbrace, rbrace, kept: false };
         if valid {
             self.s.act_on_init_list_syntax(&l);
         }

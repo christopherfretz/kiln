@@ -53,6 +53,11 @@ pub struct InitList {
     pub lbrace: Loc,
     /// `}`.
     pub rbrace: Loc,
+    /// Formed again by substitution from the braces a pattern keeps
+    /// ([`kiln_ast::ExprArena::is_braced_element`]), which were checked
+    /// there: too many of them do not fail the substitution
+    /// (spec/sema-templates.md §8.5).
+    pub kept: bool,
 }
 
 /// One initializer-clause, possibly designated ([dcl.init.aggr]/3).
@@ -1697,7 +1702,7 @@ impl Sema<'_, '_> {
             base = e;
         }
         if self.ast.types.as_record(base).is_some() {
-            let empty = InitList { items: Vec::new(), lbrace: at, rbrace: at };
+            let empty = InitList { items: Vec::new(), lbrace: at, rbrace: at, kept: false };
             return self.init_from_list(ty, &empty);
         }
         self.builder().implicit_value_init(ty)
@@ -2302,15 +2307,20 @@ impl Sema<'_, '_> {
 
     /// The elements of `int x = {{1}};` ([dcl.init.list]/3.9 with a nested
     /// list `inner`): clang warns and initializes from the inner list. An
-    /// instantiation warns again, for it starts from the written list.
+    /// instantiation warns again, for it starts from the written list; for
+    /// braces the pattern kept, with an id that is no substitution failure.
     fn nested_scalar_list(
         &mut self,
         ty: QualType,
         inner: &InitList,
         entity: Option<Loc>,
     ) -> Vec<ExprId> {
-        let msg = self.diag(DiagId::sema_many_braces_around_scalar, inner.lbrace);
-        self.emit(msg.per_instantiation());
+        let id = if inner.kept {
+            DiagId::sema_many_braces_around_scalar_kept
+        } else {
+            DiagId::sema_many_braces_around_scalar
+        };
+        self.emit(self.diag(id, inner.lbrace).per_instantiation());
         let e = self.init_from_list_at(ty, inner, entity);
         let list = self.ast.exprs.init_list_inits(e);
         let mut elements: Vec<ExprId> = self.ast.lists.iter(list).collect();

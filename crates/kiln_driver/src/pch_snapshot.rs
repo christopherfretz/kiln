@@ -576,7 +576,10 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 404 (WP-5599) replaces the skipped counter `Sema::unevaluated`
 /// (and what `Sema::immediate` counted of constant evaluation) by the
 /// skipped stack `Sema::eval_ctxs`, at its base when a snapshot is taken.
-pub(crate) const FORMAT_VERSION: u32 = 404;
+/// Version 413 (WP-6441) carries whether a stored braced-init-list was
+/// formed again from the braces a pattern kept (`InitList::kept`), and adds
+/// a diagnostic id.
+pub(crate) const FORMAT_VERSION: u32 = 413;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

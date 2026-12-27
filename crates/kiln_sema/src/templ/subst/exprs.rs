@@ -840,8 +840,7 @@ impl Substituter<'_, '_, '_> {
             let (lbrace, x) = (ex.get(b).loc(), ex.operand(b));
             let rbrace = ex.end_loc(b).unwrap_or(lbrace);
             let items = self.init_items(&[x])?;
-            self.sema.replayed_braces.insert(lbrace);
-            return Ok(InitList { items, lbrace, rbrace });
+            return Ok(InitList { items, lbrace, rbrace, kept: true });
         }
         self.init_list(b)
     }
@@ -1306,7 +1305,7 @@ impl Substituter<'_, '_, '_> {
                     let item = InitItem { designator: Vec::new(), value: InitValue::Expr(written) };
                     s.act_on_list_cast(
                         ty,
-                        &InitList { items: vec![item], lbrace: loc, rbrace: end },
+                        &InitList { items: vec![item], lbrace: loc, rbrace: end, kept: false },
                         loc,
                     )
                 }))
@@ -1335,7 +1334,7 @@ impl Substituter<'_, '_, '_> {
                         let x = self.expr(p)?;
                         let value = InitValue::Expr(x);
                         let items = vec![InitItem { designator: Vec::new(), value }];
-                        InitList { items, lbrace: loc, rbrace: end }
+                        InitList { items, lbrace: loc, rbrace: end, kept: false }
                     }
                 };
                 let lit_place = Some(self.sema.expr_type_performer(e).unwrap_or(
@@ -2859,7 +2858,7 @@ impl Substituter<'_, '_, '_> {
             }
             let out = self.init_items(&items)?;
             let lbrace = if open.is_valid() { open } else { loc };
-            let il = InitList { items: out, lbrace, rbrace: end };
+            let il = InitList { items: out, lbrace, rbrace: end, kept: false };
             let trapped = self.sema.sfinae_errors();
             let r = self
                 .sema
@@ -2998,7 +2997,7 @@ impl Substituter<'_, '_, '_> {
         let braces = style == NewInitStyle::Braces;
         let empty = |braces: bool| {
             if braces {
-                NewInit::List(InitList { items: Vec::new(), lbrace: loc, rbrace: loc })
+                NewInit::List(InitList { items: Vec::new(), lbrace: loc, rbrace: loc, kept: false })
             } else {
                 NewInit::Paren(Vec::new(), loc, loc)
             }
@@ -3031,7 +3030,7 @@ impl Substituter<'_, '_, '_> {
             (Some(Initializer::Expr(x)), false) => NewInit::Paren(vec![x], loc, loc),
             (Some(Initializer::Expr(x)), true) => {
                 let items = vec![InitItem { designator: Vec::new(), value: InitValue::Expr(x) }];
-                NewInit::List(InitList { items, lbrace: loc, rbrace: loc })
+                NewInit::List(InitList { items, lbrace: loc, rbrace: loc, kept: false })
             }
             // `new T[n](a, {b})` (P0960) analyzed into a list: the
             // elements as parenthesized arguments.
@@ -3051,7 +3050,7 @@ impl Substituter<'_, '_, '_> {
                     .into_iter()
                     .map(|x| InitItem { designator: Vec::new(), value: InitValue::Expr(x) })
                     .collect();
-                NewInit::List(InitList { items, lbrace: l, rbrace: r })
+                NewInit::List(InitList { items, lbrace: l, rbrace: r, kept: false })
             }
         })
     }
@@ -6244,7 +6243,7 @@ impl Substituter<'_, '_, '_> {
                 self.sema.note_default_use(x, f, rbrace);
             }
         }
-        Ok(InitList { items: out, lbrace: n.loc(), rbrace })
+        Ok(InitList { items: out, lbrace: n.loc(), rbrace, kept: false })
     }
 
     /// [`Substituter::init_list`]'s default-member-initializer uses of
@@ -6461,6 +6460,7 @@ impl Substituter<'_, '_, '_> {
                     items: vec![InitItem { designator: Vec::new(), value: InitValue::Expr(e) }],
                     lbrace: at,
                     rbrace: at,
+                    kept: false,
                 }),
                 InitStyle::C => Initializer::Expr(e),
             }));
@@ -6746,7 +6746,7 @@ impl Substituter<'_, '_, '_> {
             return Ok(l);
         }
         let out = self.init_items(&items)?;
-        Ok(InitList { items: out, lbrace, rbrace })
+        Ok(InitList { items: out, lbrace, rbrace, kept: false })
     }
 }
 
