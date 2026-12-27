@@ -1,21 +1,28 @@
 //! The static-initialization facts change no declaration and reach no
 //! stored format (spec/ast.md §25.3, §25.5, WP-6796): a unit parsed with
-//! `-fkiln-static-init-facts` has the `VarData` (`spec` and `eval`) of the
-//! same unit parsed without it, bit for bit, and a PCH or a module image
-//! made with the option equals the one made without it.
+//! `-fkiln-static-init-facts` has the stored data of every declaration, of
+//! every kind, of the same unit parsed without it, bit for bit, and a PCH
+//! or a module image made with the option equals the one made without it.
+//! What the facts' evaluation adds outside the side table does not disturb
+//! what was there: the constants of the unit without the option are the
+//! first ones of the unit with it, and a class layout or an overrider table
+//! computed for a fact is the one computed on a later demand.
 //!
-//! The fixed programs always run. Two environment variables add more, and
-//! a third counts what else the option changes:
+//! The fixed programs always run. Three environment variables add more, and
+//! a fourth counts what else the option changes:
 //!
 //! - `KILN_STATIC_INIT_CORPUS=1`: the single-file C++ tests of
-//!   `tests/codegen` and `tests/conformance`, with their `std:` and `args:`
-//!   (at level 19 with `KILN_ORACLE=19`);
+//!   `tests/codegen` and `tests/conformance`, with their `std:` and `args:`;
+//! - `KILN_STATIC_INIT_LEVEL=<level>`: the `-fclang-compat=` level of those
+//!   tests (22). A variable of this file, not the oracle's: this is none
+//!   of the tests that the level 19 job runs a second time;
 //! - `KILN_STATIC_INIT_LIST=<file>`: one unit per line, its directory and
 //!   its compiler arguments, separated by tabs;
 //! - `KILN_STATIC_INIT_REPORT=<file>`: writes, for each of those units, a
 //!   line per kind of difference outside the side table, with its size and
 //!   an example, and prints the totals. The count compares the common
-//!   declarations' headers and payloads, the size of every arena and table
+//!   declarations' whole stored data (header, payload of every kind, bases,
+//!   constructor initializers, cold data), the size of every arena and table
 //!   of the memory report, the AST dump of the whole unit (implicit
 //!   declarations and headers included, the facts' own words taken out), the
 //!   written-reference dump, the odr-use dump and the diagnostics. It does
@@ -35,32 +42,46 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use kiln_ast::Ast;
-use kiln_ast::decl::DeclKind;
+use kiln_ast::consts::{ConstValue, Scalar};
+use kiln_ast::decl::{DeclKind, PayloadClass};
 use kiln_ast::dump::{DumpOptions, dump_to_string};
-use kiln_ast::ids::DeclId;
+use kiln_ast::ids::{ConstValueId, DeclId};
 use kiln_driver::front_end::{FrontEndError, FrontEndOptions, run_front_end};
 
-/// One variable: its name, its specifier bits and its evaluation state.
+/// One declaration: its kind, its name, its flags, and all else that is
+/// stored of it.
 #[derive(PartialEq, Eq)]
-struct Var {
-    id: DeclId,
+struct Decl {
+    kind: DeclKind,
     name: String,
-    spec: u32,
-    eval: String,
+    flags: u8,
+    data: String,
 }
 
 /// What one parse of a unit left, as far as the comparison looks.
 #[derive(Default)]
 struct Unit {
-    vars: Vec<Var>,
+    /// Every declaration, in the order of the arena.
+    decls: Vec<Decl>,
+    /// The cold data of all declarations.
+    cold: String,
+    /// The constant arena, entry by entry: type and value.
+    consts: Vec<String>,
+    /// The class layouts and the overrider tables computed so far, by the
+    /// class's first declaration.
+    layouts: BTreeMap<DeclId, String>,
+    virtuals: BTreeMap<DeclId, String>,
+    /// Classes whose table differs from the one computed on demand now that
+    /// the unit ended.
+    late: Vec<String>,
+    /// Steps of all evaluations of the unit.
+    steps: u64,
     /// Everything else, only for the count.
     rest: Option<Rest>,
 }
 
 #[derive(Default)]
 struct Rest {
-    /// Kind, name, flags, and the payload with the flags left out.
-    decls: Vec<(DeclKind, String, u8, String)>,
     /// Elements of each arena and table.
     sizes: BTreeMap<String, u64>,
     dump: String,
@@ -71,6 +92,54 @@ struct Rest {
 
 fn name_of(ast: &Ast, d: DeclId) -> String {
     ast.decls.get(d).name().as_ident().map_or("", |s| ast.symbols().as_str(s)).to_owned()
+}
+
+/// All that is stored of declaration `d` but its flags. The match is
+/// exhaustive: a new kind of payload has to be added.
+fn data_of(ast: &Ast, d: DeclId) -> String {
+    let (n, a) = (ast.decls.get(d), &ast.decls);
+    let mut s = format!(
+        "{:?} {:?} {:?} {:?} {:?} {:?} #{} ",
+        n.misc(),
+        n.name(),
+        n.ctx(),
+        n.next(),
+        n.loc(),
+        n.ty(),
+        n.data()
+    );
+    let _ = match n.kind().payload() {
+        PayloadClass::None => Ok(()),
+        PayloadClass::Function => {
+            let inits: Vec<_> = a.ctor_inits(d, &ast.lists).collect();
+            write!(s, "{:?} {:?} {inits:?}", a.function(d), a.min_args(d))
+        }
+        PayloadClass::Var => write!(s, "{:?}", a.var(d)),
+        PayloadClass::Record => {
+            let bases: Vec<_> = a.bases(d, &ast.lists).collect();
+            write!(s, "{:?} {bases:?}", a.record(d))
+        }
+        PayloadClass::Field => write!(s, "{:?}", a.field(d)),
+        PayloadClass::Enum => write!(s, "{:?}", a.enumeration(d)),
+        PayloadClass::Enumerator => write!(s, "{:?}", a.enumerator(d)),
+        PayloadClass::Param => write!(s, "{:?}", a.param(d)),
+        PayloadClass::Typedef => write!(s, "{:?}", a.typedef(d)),
+        PayloadClass::Namespace => write!(s, "{:?}", a.namespace(d)),
+        PayloadClass::Scope => write!(s, "{:?}", a.scope(d)),
+        PayloadClass::StaticAssert => write!(s, "{:?}", a.static_assert(d)),
+        PayloadClass::Let => write!(s, "{:?}", a.lifetime_extended(d)),
+    };
+    s
+}
+
+/// Constant `c`: its type, its value and the union members its paths name.
+fn const_of(ast: &Ast, c: ConstValueId) -> String {
+    let v = ast.consts.get(c);
+    let mut s = format!("{:?} {v:?}", ast.consts.ty(c));
+    if let ConstValue::Scalar(Scalar::Pointer { unions, .. }) = v {
+        let _ = write!(s, " {:?}", ast.consts.union_path(unions));
+    }
+    s
 }
 
 /// The dump without the words the facts themselves add to a variable.
@@ -111,31 +180,40 @@ fn parse(dir: &Path, args: &[String], facts: bool, count: bool) -> Option<Unit> 
     }
     let r = run_front_end("kiln++", args, o, |fe| {
         let ast = fe.ast;
-        let vars = ast.decls.ids().filter_map(|id| {
-            let v = ast.decls.var(id)?;
-            let eval = format!("{:?}", v.eval.state());
-            Some(Var { id, name: name_of(ast, id), spec: v.spec.bits(), eval })
+        let decls = ast.decls.ids().map(|d| {
+            let n = ast.decls.get(d);
+            let (kind, flags) = (n.kind(), n.flags().bits());
+            Decl { kind, name: name_of(ast, d), flags, data: data_of(ast, d) }
         });
-        let mut unit = Unit { vars: vars.collect(), rest: None };
+        let mut unit = Unit {
+            decls: decls.collect(),
+            cold: format!("{:?}", ast.decls.cold),
+            consts: ast.consts.ids().map(|c| const_of(ast, c)).collect(),
+            steps: fe.oven.stats().jobs().steps,
+            ..Unit::default()
+        };
+        let classes = ast.decls.ids().filter(|&d| {
+            ast.first(d) == d && ast.decls.get(d).kind().payload() == PayloadClass::Record
+        });
+        for d in classes {
+            if let Some(early) = ast.layouts.get(d) {
+                if *early != kiln_abi::layout::record_layout(ast, d, fe.target) {
+                    unit.late.push(format!("layout of {} ({d:?})", name_of(ast, d)));
+                }
+                unit.layouts.insert(d, format!("{early:?}"));
+            }
+            if let Some(early) = ast.virtuals.get(d) {
+                if kiln_sema::class::compute_virtuals(ast, d).as_ref() != Some(early) {
+                    unit.late.push(format!("overriders of {} ({d:?})", name_of(ast, d)));
+                }
+                unit.virtuals.insert(d, format!("{early:?}"));
+            }
+        }
         if count {
             let mut rest = Rest::default();
-            for d in ast.decls.ids() {
-                let n = ast.decls.get(d);
-                let mut data = format!("{:?} {:?} {:?} {:?} ", n.misc(), n.name(), n.ctx(), n.ty());
-                if let Some(f) = ast.decls.function(d) {
-                    let _ = write!(data, "{f:?}");
-                }
-                if let Some(r) = ast.decls.record(d) {
-                    let _ = write!(data, "{r:?}");
-                }
-                if let Some(v) = ast.decls.var(d) {
-                    let _ = write!(data, "{:?} {:?}", v.redecl, v.init);
-                }
-                rest.decls.push((n.kind(), name_of(ast, d), n.flags().bits(), data));
-            }
             for row in ast.memory().rows {
                 // The table under test, and two rows that measure other rows.
-                if row.name != "static_init_records"
+                if !row.name.starts_with("static_init_records")
                     && !row.name.starts_with("journal.")
                     && !row.name.starts_with("instantiation.")
                 {
@@ -169,20 +247,52 @@ fn parse(dir: &Path, args: &[String], facts: bool, count: bool) -> Option<Unit> 
     Some(unit)
 }
 
-/// The differences between the variables of `off` and those of `on`, one
-/// line each. A declaration only `on` has is the count's matter.
-fn var_differences(off: &Unit, on: &Unit) -> Vec<String> {
-    let on_vars: BTreeMap<DeclId, &Var> = on.vars.iter().map(|v| (v.id, v)).collect();
+/// What the option must leave as it is, of `off` in `on`, one line for each
+/// difference: the kind of difference first, then an example.
+fn promise_differences(off: &Unit, on: &Unit) -> Vec<(String, String)> {
     let mut out = Vec::new();
-    for a in &off.vars {
-        match on_vars.get(&a.id) {
-            None => out.push(format!("{} ({:?}): missing with the option", a.name, a.id)),
-            Some(b) if a != *b => out.push(format!(
-                "{} ({:?}): spec {:#010x} -> {:#010x}, eval {} -> {}",
-                a.name, a.id, a.spec, b.spec, a.eval, b.eval
-            )),
-            Some(_) => {}
+    let clip = |s: String| s.chars().take(600).collect::<String>();
+    for (a, b) in off.decls.iter().zip(&on.decls) {
+        if a.flags != b.flags {
+            let what = format!("{}: {:#04x} -> {:#04x}", a.name, a.flags, b.flags);
+            out.push((format!("declaration flags changed: {:?}", a.kind), what));
         }
+        if a.kind != b.kind || a.data != b.data {
+            let what = clip(format!("{}: {} -> {}", a.name, a.data, b.data));
+            out.push((format!("declaration data changed: {:?}", a.kind), what));
+        }
+    }
+    for b in on.decls.iter().skip(off.decls.len()) {
+        out.push((format!("declaration added: {:?}", b.kind), b.name.clone()));
+    }
+    for a in off.decls.iter().skip(on.decls.len()) {
+        out.push((format!("declaration missing: {:?}", a.kind), a.name.clone()));
+    }
+    if off.cold != on.cold {
+        let lines = |s: &str| s.replace("}, ", "},\n").replace("), ", "),\n");
+        let example = line_differences(&lines(&off.cold), &lines(&on.cold));
+        out.push(("cold declaration data changed".to_owned(), example.map_or("".into(), |e| e.1)));
+    }
+    // The constants of `off` come first, each with its id: whatever refers
+    // to one there refers to the same one in `on`.
+    for (i, a) in off.consts.iter().enumerate() {
+        if on.consts.get(i) != Some(a) {
+            let what = format!("{i}: {a} -> {:?}", on.consts.get(i));
+            out.push(("constant renumbered".to_owned(), clip(what)));
+        }
+    }
+    for (kind, a, b) in [
+        ("layout changed", &off.layouts, &on.layouts),
+        ("overrider table changed", &off.virtuals, &on.virtuals),
+    ] {
+        for (d, l) in a {
+            if b.get(d) != Some(l) {
+                out.push((kind.to_owned(), clip(format!("{d:?}: {l} -> {:?}", b.get(d)))));
+            }
+        }
+    }
+    for l in &on.late {
+        out.push(("table differs from a later one".to_owned(), l.clone()));
     }
     out
 }
@@ -209,26 +319,15 @@ fn line_differences(off: &str, on: &str) -> Option<(u64, String)> {
 }
 
 /// Every kind of difference outside the side table: kind, size, example.
-fn count_differences(off: &Rest, on: &Rest) -> Vec<(String, u64, String)> {
+fn count_differences(off: &Unit, on: &Unit) -> Vec<(String, u64, String)> {
     let mut out: BTreeMap<String, (u64, String)> = BTreeMap::new();
     let mut add = |kind: String, n: u64, example: &dyn Fn() -> String| {
         out.entry(kind).or_insert_with(|| (0, example())).0 += n;
     };
-    for (a, b) in off.decls.iter().zip(&on.decls) {
-        if a.2 != b.2 {
-            add(format!("declaration flags changed: {:?}", a.0), 1, &|| {
-                format!("{}: {:#04x} -> {:#04x}", a.1, a.2, b.2)
-            });
-        }
-        if a.3 != b.3 {
-            add(format!("declaration data changed: {:?}", a.0), 1, &|| {
-                format!("{}: {} -> {}", a.1, a.3, b.3).chars().take(600).collect()
-            });
-        }
+    for (kind, example) in promise_differences(off, on) {
+        add(kind, 1, &|| example.clone());
     }
-    for b in on.decls.iter().skip(off.decls.len()) {
-        add(format!("declaration added: {:?}", b.0), 1, &|| b.1.clone());
-    }
+    let (Some(off), Some(on)) = (&off.rest, &on.rest) else { panic!("not counted") };
     for (name, n) in &on.sizes {
         let was = off.sizes.get(name).copied().unwrap_or(0);
         if *n != was {
@@ -250,7 +349,7 @@ fn count_differences(off: &Rest, on: &Rest) -> Vec<(String, u64, String)> {
 
 /// A tooling client's program first, then one variable or more of each
 /// kind the facts distinguish.
-const PROGRAMS: [(&str, &str); 12] = [
+const PROGRAMS: [(&str, &str); 14] = [
     ("static local", "int g(); int f() { static int s = 3 * 7; return s + g(); }\n"),
     (
         "namespace-scope const class object",
@@ -305,31 +404,136 @@ const PROGRAMS: [(&str, &str); 12] = [
         "enum E { A, B };\ninline int id(int n) { return n; }\nstatic int v = (int)(E)1;\n\
          static union { int bu; };\nint use() { static const int k = id(v) + bu; return k; }\n",
     ),
+    (
+        "temporaries of extended lifetime",
+        "struct A { int a; };\nconst A &l = A{6};\nA &&m = A{7};\nconst int &n = l.a;\n\
+         struct L { const A &r; int i; };\nL ag{A{8}, 9};\nconstexpr const A &c = A{10};\n\
+         int use() { static const A &s = A{11}; return s.a + m.a + n + c.a; }\n",
+    ),
+    (
+        "layouts and overrider tables",
+        "struct B { virtual int f() const { return 1; } int b = 2; };\n\
+         struct V : virtual B { int f() const override { return 3; } char c = 4; };\n\
+         struct C : B { constexpr C() {} int f() const override { return 5; } long l = 6; };\n\
+         struct E {}; struct F : E { E e; int x; };\nC cs[2]; V v; static F ff[3];\n\
+         const B &rb = cs[1]; int i = cs[0].f();\nint use() { return rb.f() + v.f() + ff[1].x; }\n",
+    ),
 ];
 
 fn words(w: &[&str]) -> Vec<String> {
     w.iter().map(|&s| s.to_owned()).collect()
 }
 
-/// With the option every variable is what it is without it.
+fn program_args(level: &str) -> Vec<String> {
+    let compat = format!("-fclang-compat={level}");
+    words(&["-fsyntax-only", "-std=c++23", "-w", &compat, "main.cpp"])
+}
+
+/// With the option every declaration is what it is without it, every
+/// constant keeps its id, and the class tables are the same.
 #[test]
-fn a_variable_is_the_same_with_the_facts() {
+fn a_declaration_is_the_same_with_the_facts() {
     let dir = scratch::scratch("side-table");
     let mut bad = String::new();
+    let (mut constants, mut layouts, mut virtuals) = (0, 0, 0);
     for level in ["22", "19"] {
         for (name, src) in PROGRAMS {
             std::fs::write(dir.join("main.cpp"), src).unwrap();
-            let compat = format!("-fclang-compat={level}");
-            let args = words(&["-fsyntax-only", "-std=c++23", "-w", &compat, "main.cpp"]);
+            let args = program_args(level);
             let off = parse(&dir, &args, false, false).expect("parsed");
             let on = parse(&dir, &args, true, false).expect("parsed");
-            assert!(!off.vars.is_empty(), "{name}");
-            for d in var_differences(&off, &on) {
-                let _ = writeln!(bad, "level {level}, {name}: {d}");
+            assert!(off.decls.iter().any(|d| d.kind == DeclKind::Var), "{name}");
+            for (kind, example) in promise_differences(&off, &on) {
+                let _ = writeln!(bad, "level {level}, {name}: {kind}: {example}");
             }
+            constants += on.consts.len() - off.consts.len();
+            layouts += on.layouts.len() - off.layouts.len();
+            virtuals += on.virtuals.len() - off.virtuals.len();
         }
     }
-    assert!(bad.is_empty(), "variables differ with the option:\n{bad}");
+    assert!(bad.is_empty(), "the unit differs with the option:\n{bad}");
+    // The facts did intern constants and compute class layouts here.
+    assert!(constants > 0 && layouts > 0, "{constants} {layouts} {virtuals}");
+}
+
+/// A class layout and an overrider table that a fact's evaluation computed
+/// are those a later demand computes in the unit without the option.
+#[test]
+fn a_table_computed_for_a_fact_is_the_later_one() {
+    let dir = scratch::scratch("side-table-early");
+    let src = "struct E {};\nstruct F : E { E e; int x; constexpr F(int i) : x(i) {} };\n\
+               struct B { virtual int f() const { return 1; } int b = 2; };\n\
+               struct C : B { constexpr C() {} int f() const override { return 5; } char c = 6; };\n\
+               struct V : virtual B { int f() const override { return 7; } };\n\
+               F f(3); C c; const B &r = c; V v; int i = c.f();\n";
+    std::fs::write(dir.join("main.cpp"), src).unwrap();
+    for level in ["22", "19"] {
+        let run = |facts: bool| {
+            let mut o = FrontEndOptions::default();
+            o.static_init_facts = facts;
+            o.working_directory = Some(dir.clone());
+            run_front_end("kiln++", &program_args(level), o, |fe| {
+                let ast = fe.ast;
+                let first = |n: &str| {
+                    let is = |d: &DeclId| {
+                        ast.decls.get(*d).kind().payload() == PayloadClass::Record
+                            && name_of(ast, *d) == n
+                    };
+                    ast.first(ast.decls.ids().find(is).expect("declared"))
+                };
+                let classes = ["E", "F", "B", "C", "V"].map(first);
+                classes.map(|d| {
+                    let virtuals = kiln_sema::class::compute_virtuals(ast, d);
+                    (
+                        ast.layouts.get(d).cloned(),
+                        ast.virtuals.get(d).cloned(),
+                        kiln_abi::layout::record_layout(ast, d, fe.target),
+                        virtuals.expect("complete"),
+                    )
+                })
+            })
+            .unwrap()
+            .value
+            .expect("parsed")
+        };
+        let (off, on) = (run(false), run(true));
+        let mut early = 0;
+        for (off, on) in off.iter().zip(&on) {
+            if let Some(l) = &on.0 {
+                early += usize::from(off.0.is_none());
+                assert_eq!(*l, off.2, "level {level}");
+            }
+            if let Some(v) = &on.1 {
+                assert_eq!(*v, off.3, "level {level}");
+            }
+            assert_eq!((&on.2, &on.3), (&off.2, &off.3), "level {level}");
+        }
+        assert!(early > 0, "level {level}: no fact computed a layout");
+    }
+}
+
+/// A variable that others read is evaluated once for its fact, however many
+/// read it (spec/ast.md §25.2): counted in the evaluator's steps.
+#[test]
+fn a_variable_is_evaluated_once_for_the_facts() {
+    let dir = scratch::scratch("side-table-once");
+    let head = "struct W { double s; constexpr W(int n) : s(0) {\n\
+                for (int i = 0; i < n; ++i) s += i * 0.5; } };\nconst W a(2000);\n";
+    let readers: String = (0..8)
+        .map(|i| format!("extern const double r{i}; const double r{i} = a.s + {i};\n"))
+        .collect();
+    for level in ["22", "19"] {
+        let steps = |src: String, facts: bool| {
+            std::fs::write(dir.join("main.cpp"), src).unwrap();
+            parse(&dir, &program_args(level), facts, false).expect("parsed").steps
+        };
+        // What the facts add: once `a`, then eight short sums.
+        let alone = steps(head.to_owned(), true) - steps(head.to_owned(), false);
+        let all = format!("{head}{readers}");
+        let read = steps(all.clone(), true) - steps(all, false);
+        assert!(alone > 2000, "level {level}: {alone}");
+        assert!(read < alone + alone / 2, "level {level}: {alone} steps alone, {read} when read");
+    }
 }
 
 fn cpp_files(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -367,8 +571,8 @@ fn corpus() -> Vec<(PathBuf, Vec<String>)> {
         let mut args = words(&["-fsyntax-only", "-w"]);
         let std = header().find_map(|l| l.strip_prefix("std:")).map_or("c++26", str::trim);
         args.push(format!("-std={std}"));
-        if std::env::var("KILN_ORACLE").is_ok_and(|v| v == "19") {
-            args.push("-fclang-compat=19".to_owned());
+        if let Ok(level) = std::env::var("KILN_STATIC_INIT_LEVEL") {
+            args.push(format!("-fclang-compat={level}"));
         }
         for l in header().filter_map(|l| l.strip_prefix("args:")) {
             args.extend(l.split_whitespace().map(|w| w.replace("%{test_dir}", test_dir)));
@@ -394,7 +598,7 @@ fn the_count_sees_what_differs() {
         );
         std::fs::write(dir.join("main.cpp"), src).unwrap();
         let args = words(&["-fsyntax-only", "-std=c++23", "-Wunused-value", "main.cpp"]);
-        parse(&dir, &args, false, true).expect("parsed").rest.expect("counted")
+        parse(&dir, &args, false, true).expect("parsed")
     };
     let (a, b) = (unit(""), unit("void h() { static double k = twice(2.5); Q q; f(only); k; }"));
     let same = count_differences(&a, &a);
@@ -415,11 +619,33 @@ fn the_count_sees_what_differs() {
     ] {
         assert!(got.iter().any(|(k, n, _)| k == kind && *n > 0), "{kind}: {got:#?}");
     }
+    // A change in place, of kinds of declarations with a payload of their
+    // own: the same declarations at the same places in both units.
+    let unit = |src: &str| {
+        std::fs::write(dir.join("main.cpp"), src).unwrap();
+        parse(&dir, &program_args("22"), false, true).expect("parsed")
+    };
+    let of = |init: &str, n: &str, under: &str| {
+        unit(&format!(
+            "struct A {{ int a; int b : {n}; }};\n{init} const A &l = A{{6}};\n\
+             enum E : {under} {{ e = {n} }};\nvoid f(int = {n});\ntypedef int T[{n}];\ntypedef {under} U;\n"
+        ))
+    };
+    let got = count_differences(&of("         ", "3", "int "), &of("constinit", "4", "long"));
+    for kind in [
+        "declaration data changed: LifetimeExtendedTemporary",
+        "declaration data changed: Var",
+        "declaration data changed: Enum",
+        "declaration data changed: Typedef",
+        "constant renumbered",
+    ] {
+        assert!(got.iter().any(|(k, n, _)| k == kind && *n > 0), "{kind}: {got:#?}");
+    }
 }
 
-/// One listed unit: its index, whether it parsed, its variables'
-/// differences, the count.
-type Row = (usize, bool, Vec<String>, Vec<(String, u64, String)>);
+/// One listed unit: its index, whether it parsed, what the option must
+/// leave and did not, the count.
+type Row = (usize, bool, Vec<(String, String)>, Vec<(String, u64, String)>);
 
 /// The same over the units the environment names (the module comment).
 #[test]
@@ -449,11 +675,9 @@ fn listed_units_are_the_same_with_the_facts() {
                     let row = match (parse(dir, args, false, count), parse(dir, args, true, count))
                     {
                         (Some(off), Some(on)) => {
-                            let diffs = match (&off.rest, &on.rest) {
-                                (Some(a), Some(b)) => count_differences(a, b),
-                                _ => Vec::new(),
-                            };
-                            (i, true, var_differences(&off, &on), diffs)
+                            let diffs =
+                                if count { count_differences(&off, &on) } else { Vec::new() };
+                            (i, true, promise_differences(&off, &on), diffs)
                         }
                         (None, None) => (i, false, Vec::new(), Vec::new()),
                         _ => panic!("{args:?}: the option decides whether there is an AST"),
@@ -467,9 +691,11 @@ fn listed_units_are_the_same_with_the_facts() {
     rows.sort_by_key(|r| r.0);
     let parsed = rows.iter().filter(|r| r.1).count();
     let differ = rows.iter().filter(|r| !r.3.is_empty()).count();
-    println!("units {}, parsed {parsed}, a VarData differs in {}", units.len(), {
-        rows.iter().filter(|r| !r.2.is_empty()).count()
-    });
+    println!(
+        "units {}, parsed {parsed}, a declaration, a constant id or a class table differs in {}",
+        units.len(),
+        { rows.iter().filter(|r| !r.2.is_empty()).count() }
+    );
     if let Some(report) = report {
         let mut text = String::new();
         let mut totals: BTreeMap<&str, (usize, u64)> = BTreeMap::new();
@@ -489,10 +715,12 @@ fn listed_units_are_the_same_with_the_facts() {
     }
     let bad: BTreeSet<String> = rows
         .iter()
-        .flat_map(|r| r.2.iter().map(|d| format!("{}: {d}", units[r.0].1.last().unwrap())))
+        .flat_map(|r| {
+            r.2.iter().map(|(k, e)| format!("{}: {k}: {e}", units[r.0].1.last().unwrap()))
+        })
         .collect();
     let first: Vec<&String> = bad.iter().take(40).collect();
-    assert!(bad.is_empty(), "{} variables differ with the option: {first:#?}", bad.len());
+    assert!(bad.is_empty(), "{} differences with the option: {first:#?}", bad.len());
 }
 
 /// Declarations every one of which an image carries, with a variable of

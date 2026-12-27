@@ -9,8 +9,10 @@
 //! Each variable is evaluated at most once here: one whose evaluated value
 //! sema's checks wrote (a `constexpr` variable, a `const` integral one)
 //! reuses it; any other's constant-initialization result goes to the side
-//! table with the fact. Neither changes a `VarData`: `spec` and `eval` are
-//! what they are without the option.
+//! table with the fact, and so do the values of the temporaries it extends.
+//! An evaluation that reads a variable evaluated here takes the recorded
+//! result ([`kiln_ast::Ast::var_eval_state`]). No declaration changes: a
+//! `VarData` and a `LetData` are what they are without the option.
 
 use kiln_ast::decl::{DeclFlags, DeclKind, TlsKind, VarEvalState};
 use kiln_ast::expr::{ExprKind, StorageDuration};
@@ -61,6 +63,7 @@ impl Sema<'_, '_> {
             })
             .collect();
         let mut done = FxHashSet::default();
+        self.recording_static_init = true;
         for d in candidates {
             if !self.static_init_eligible(d) || !done.insert(self.ast.first(d)) {
                 continue;
@@ -69,6 +72,23 @@ impl Sema<'_, '_> {
             self.record_static_init_fact(d, fp_env);
             self.pop_explicit_reader();
         }
+        self.recording_static_init = false;
+    }
+
+    /// Whether the value an evaluation gives lifetime-extended temporary
+    /// `t` belongs in the side table: the facts are being recorded, and no
+    /// check evaluates the variable that extends `t` (a check writes the
+    /// variable's value and the temporary's together, as it does without
+    /// the facts).
+    pub(crate) fn is_static_init_temporary(&self, t: DeclId) -> bool {
+        self.recording_static_init
+            && self.ast.decls.lifetime_extended(t).is_some_and(|l| {
+                !self.ast.redecls_of(l.extending).any(|r| {
+                    self.ast.decls.var(r).is_some_and(|v| {
+                        matches!(v.eval.state(), VarEvalState::Evaluating | VarEvalState::Value(_))
+                    })
+                })
+            })
     }
 
     /// Whether `d` is a definition of a variable of static or thread
@@ -313,8 +333,7 @@ impl Sema<'_, '_> {
                     let has_value = ast
                         .exprs
                         .lifetime_extended_temporary(x)
-                        .and_then(|t| ast.decls.lifetime_extended(t))
-                        .is_some_and(|l| l.value.is_some());
+                        .is_some_and(|t| ast.temporary_value(t).is_some());
                     let sub = ExprId::new(ast.exprs.get(x).a());
                     if !has_value && ast.needs_destruction(ast.exprs.get(sub).ty()) {
                         return true;

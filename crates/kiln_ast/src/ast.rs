@@ -2072,7 +2072,7 @@ impl Ast {
     /// definition. `None` when none is recorded: the unit did not record
     /// them (`-fkiln-static-init-facts`), the variable has neither static
     /// nor thread storage duration, no definition, or is in a dependent
-    /// context; or it is retired (§5.1).
+    /// context.
     pub fn static_init_fact(&self, d: DeclId) -> Option<crate::static_init::StaticInitFact> {
         self.static_init_record(d).map(|r| r.fact)
     }
@@ -2090,9 +2090,7 @@ impl Ast {
     /// The whole record behind [`Ast::static_init_fact`] and
     /// [`Ast::static_init_value`], from any redeclaration of `d`.
     pub fn static_init_record(&self, d: DeclId) -> Option<crate::static_init::StaticInitRecord> {
-        if self.decls.var(d)?.spec.is_retired() {
-            return None;
-        }
+        self.decls.var(d)?;
         self.redecls_of(d).find_map(|r| self.static_init_records.get(r).copied())
     }
 
@@ -2104,7 +2102,61 @@ impl Ast {
         holder: DeclId,
         record: crate::static_init::StaticInitRecord,
     ) {
+        // Every reader relies on it: a retired variable (§5.1) answers as
+        // one without an initializer. Bodies retire theirs while they are
+        // analyzed, before the end of the unit, and sema's eligibility
+        // skips what is retired (`Sema::static_init_eligible`).
+        debug_assert!(!self.decls.var_is_retired(holder), "{holder:?} is retired");
         self.static_init_records.set(holder, record);
+    }
+
+    /// The evaluation state of the initializer that variable declaration
+    /// `holder` itself holds: `VarData::eval` where a check wrote it, else
+    /// what the evaluation behind the static-initialization fact found
+    /// (§25.2). For whoever would evaluate the initializer again; the
+    /// variable's own data stays what it is without the option. `None` for
+    /// a declaration that is no variable.
+    pub fn var_eval_state(&self, holder: DeclId) -> Option<crate::decl::VarEvalState> {
+        use crate::decl::VarEvalState;
+        Some(match self.decls.var(holder)?.eval.state() {
+            VarEvalState::NotEvaluated => self
+                .static_init_records
+                .get(holder)
+                .map_or(VarEvalState::NotEvaluated, |r| r.eval_state()),
+            s => s,
+        })
+    }
+
+    /// The reliance flags of the value [`Ast::var_eval_state`] gives for
+    /// variable `d`: [`Ast::var_eval_rejected`]'s, or those of its record
+    /// (WP-3772).
+    pub fn var_value_rejected(&self, d: DeclId) -> u8 {
+        let bits = self.var_eval_rejected(d);
+        if bits != 0 || !self.static_init_records.any_rejected() {
+            return bits;
+        }
+        self.static_init_record(d).map_or(0, |r| r.rejected)
+    }
+
+    /// Whether any evaluated value has reliance flags: in the unit's own
+    /// data ([`Ast::has_eval_rejected`]) or in the side table.
+    pub fn has_value_rejected(&self) -> bool {
+        self.has_eval_rejected() || self.static_init_records.any_rejected()
+    }
+
+    /// The constant value of lifetime-extended temporary `t`
+    /// ([class.temporary]/6): `LetData::value` where it is written, else
+    /// the one the evaluation of its variable's static-initialization fact
+    /// gave (§25.3).
+    pub fn temporary_value(&self, t: DeclId) -> Option<ConstValueId> {
+        self.decls.lifetime_extended(t)?.value.or_else(|| self.static_init_records.temporary(t))
+    }
+
+    /// Records the value a static-initialization evaluation gave
+    /// lifetime-extended temporary `t` (write-once; §25.3). No declaration
+    /// changes.
+    pub fn set_static_init_temporary(&mut self, t: DeclId, v: ConstValueId) {
+        self.static_init_records.set_temporary(t, v);
     }
 
     /// The previous declaration of `d`'s entity (a template's follows its
@@ -3398,7 +3450,7 @@ impl Ast {
         if let Some(row) = self.builtin_literals.mem_row() {
             r.push(row);
         }
-        if let Some(row) = self.static_init_records.mem_row() {
+        for row in self.static_init_records.mem_rows() {
             r.push(row);
         }
         r.push(MemRow::new(

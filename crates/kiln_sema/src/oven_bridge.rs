@@ -311,7 +311,13 @@ impl SemaBridge for Bridge<'_, '_, '_> {
 
     fn set_temporary_value(&mut self, t: DeclId, v: ConstValueId) {
         // Write-once: a re-evaluation of the same initializer (a fold,
-        // then the check) computes the same value.
+        // then the check) computes the same value. One that only the
+        // static-initialization facts ask for changes no declaration
+        // (spec/ast.md §25.3).
+        if self.sema.is_static_init_temporary(t) {
+            self.sema.ast.set_static_init_temporary(t, v);
+            return;
+        }
         let _ = self.sema.ast.decls.set_lifetime_extended_value(t, v);
     }
 

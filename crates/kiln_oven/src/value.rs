@@ -97,7 +97,10 @@ pub(crate) fn var_info(ast: &Ast, d: DeclId) -> VarInfo {
             constexpr |= v.spec.is_constexpr();
             if info.init.is_none() && v.init.is_some() {
                 info.init = v.init;
-                info.state = v.eval.state();
+                // Also what the evaluation behind the variable's
+                // static-initialization fact found (spec/ast.md §25.2): it
+                // is not run a second time.
+                info.state = ast.var_eval_state(r).unwrap_or(VarEvalState::NotEvaluated);
                 info.ty = ast.decls.get(r).ty().unwrap_or(info.ty);
             }
         }
@@ -233,7 +236,7 @@ pub fn automatic_referent(ast: &Ast, v: ConstValueId) -> Option<DeclId> {
                 if is_local_var(ast, l.extending) {
                     return Some(t);
                 }
-                walk(ast, l.value?, depth + 1, seen)
+                walk(ast, ast.temporary_value(t)?, depth + 1, seen)
             }
             Some(_) => None,
             None => ast.consts.relocs(v).iter().find_map(|r| walk(ast, r.value, depth + 1, seen)),
@@ -2168,7 +2171,7 @@ impl Oven {
     }
 
     /// The static object of lifetime-extended temporary `t`, thawed from
-    /// its `LetData.value`: readable if it is usable in constant
+    /// its value ([`Ast::temporary_value`]): readable if it is usable in constant
     /// expressions (a `const` temporary extended by a variable that is,
     /// [expr.const]/4), else an external object whose accesses clang
     /// reports as outside the expression that created it.
@@ -2201,7 +2204,7 @@ impl Oven {
                     None => is_const,
                 }
         });
-        let value = l.and_then(|l| l.value);
+        let value = ast.temporary_value(t);
         let evaluating_ext = value.is_none()
             && l.is_some_and(|l| {
                 matches!(var_info(ast, l.extending).state, VarEvalState::Evaluating)
@@ -2421,7 +2424,7 @@ impl Oven {
         if let VarEvalState::Value(cv) = info.state {
             let ty = self.types.intern(b, info.ty);
             let mut fl = flags::EXTERNAL | flags::CONST | self.static_flags(ty);
-            let rej = b.ast().var_eval_rejected(d);
+            let rej = b.ast().var_value_rejected(d);
             if rej != 0 {
                 fl |= u16::from(rej) << flags::REJECTED_SHIFT;
             }
@@ -2495,7 +2498,7 @@ impl Oven {
         match info.state {
             VarEvalState::Value(cv) => {
                 let mut fl = flags::CONST | hu;
-                let rej = b.ast().var_eval_rejected(d);
+                let rej = b.ast().var_value_rejected(d);
                 if rej != 0 {
                     fl |= u16::from(rej) << flags::REJECTED_SHIFT;
                 }

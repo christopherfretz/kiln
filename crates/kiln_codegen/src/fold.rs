@@ -167,7 +167,11 @@ impl SemaBridge for Bridge<'_> {
 
     fn set_temporary_value(&mut self, t: DeclId, v: ConstValueId) {
         // The `_ZGR` global of a constant-initialized reference holds the
-        // value (write-once, as sema's bridge).
+        // value (write-once, as sema's bridge; one recorded with the
+        // static-initialization facts stays the value).
+        if self.ast.temporary_value(t).is_some() {
+            return;
+        }
         let _ = self.ast.decls.set_lifetime_extended_value(t, v);
     }
 

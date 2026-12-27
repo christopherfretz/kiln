@@ -33149,8 +33149,8 @@ the initializers again and can disagree with the compiler. With
 `ParseOptions::static_init_facts`, the transient `Ast::static_init_facts`)
 sema records both in a side table of the AST, and code generation reads
 them instead of deciding again, so the two agree by construction. On, no
-variable changes: every `VarData` is bit for bit what it is without the
-option (WP-6796). Off by
+declaration changes: the stored data of each, of every kind, is bit for
+bit what it is without the option (WP-6796). Off by
 default: off, nothing is recorded, nothing is evaluated beyond what was
 before, and the IR is unchanged.
 
@@ -33211,20 +33211,38 @@ unit that includes it records its own). Each entity is decided once,
 on the declaration that holds its initializer (else its definition);
 `Ast::static_init_fact(d)` reads it from any redeclaration.
 
-Each variable is evaluated at most once. A variable whose `VarData.eval`
-is already written (§9.2: `constexpr`, `const` integral) reuses it; for
-any other the constant-initialization result goes to the side table with
-the fact (§25.3) and `eval` stays as it is. Code generation emits a
-*constant* variable's value from the side table, and reruns only the
-early-static fold (the same `Oven::fold_static_fallback` the decision
-ran). Every other reader of `eval` (debug info of a static data member, a
-lax fold of a `const` object) finds what it finds without the option.
+Each variable is evaluated at most once for the facts. A variable whose
+`VarData.eval` is already written (§9.2: `constexpr`, `const` integral)
+reuses it; for any other the constant-initialization result goes to the
+side table with the fact (§25.3) and `eval` stays as it is. Whoever would
+evaluate the initializer again asks `Ast::var_eval_state(holder)`: `eval`
+where a check wrote it, else what the recorded evaluation found (the
+value, not constant, or still not evaluated where a budget stopped it).
+The Oven does when an evaluation reads another variable, so a chain of
+variables costs one evaluation each, with the reliance flags of
+`Ast::var_value_rejected(d)`; debug information does for the constant of a
+static data member, so with `-g` the entry of a non-`const` one has its
+value (`extraData:`; without the option no check evaluates such a member,
+and its entry has none). Code generation emits a *constant* variable's
+value from the side table, and reruns only the early-static fold (the same
+`Oven::fold_static_fallback` the decision ran). A reader of `VarData.eval`
+itself finds what it finds without the option.
+
+An evaluation also gives the temporaries whose lifetime the variable
+extends their values ([class.temporary]/6; `const A &l = A{6};`). They
+go to the side table too, and `LetData.value` stays as it is;
+`Ast::temporary_value(t)` reads either. A value that a check's evaluation
+gives, for a `constexpr` variable say, is written into the `LetData` as
+without the option.
 
 The evaluation itself runs in the unit's own AST, and what it makes there
 stays: interned constant values, record layouts and final-overrider
-tables. Nothing keeps it from making more (an evaluation may ask sema for
-an instantiation); `KILN_STATIC_INIT_REPORT` of the tests below counts what
-a unit gets.
+tables. They disturb nothing that was there: the constants of the unit
+without the option are the first ones of the unit with it, each with its
+id, and a layout or an overrider table is the one a later demand computes.
+Nothing keeps the evaluation from making more (it may ask sema for an
+instantiation); `KILN_STATIC_INIT_REPORT` of the tests below counts what a
+unit gets.
 
 Not decided, `NotEvaluated(why)` (code generation then decides on its
 own as before): `invalid` (an invalid declaration), `init-errors` (an
@@ -33246,16 +33264,22 @@ declaration that holds the initializer (else the definition):
 - `Ast::static_init_fact(d)` is the fact, `Ast::static_init_value(d)` the
   value of a *constant* initialization that had an initializer to
   evaluate, `Ast::static_init_record(d)` the whole record, each from any
-  redeclaration of `d`, and `None` for a retired variable (§5.1);
+  redeclaration of `d`. A retired variable (§5.1) has no record: bodies
+  retire theirs before the facts are recorded, which skip it
+  (`Ast::set_static_init_record` asserts it);
 - `rejected` holds the reliance flags of the evaluation that gave the
   value (below `-fclang-compat=22`). They are not in `Ast::eval_rejected`,
   which is stored; a value reused from `eval` has its flags there, from
   the check that wrote it;
-- `Ast::set_static_init_record` is the only writer. It changes no
-  declaration.
+- a second map holds the values of the temporaries of extended lifetime,
+  by the temporary's declaration: `Ast::temporary_value(t)` is
+  `LetData.value`, else the one recorded here;
+- `Ast::set_static_init_record` and `Ast::set_static_init_temporary` are
+  the only writers. They change no declaration.
 
-The table costs nothing while it is empty, and is the row
-`static_init_records` of the memory report when it is not. Bits 16 to 23
+The table costs nothing while it is empty, and is the rows
+`static_init_records` and `static_init_records.temporaries` of the memory
+report when it is not. Bits 16 to 23
 of `VarSpec`, which held the fact before WP-6796, are unused and always
 zero; `retired` keeps bit 24, because a snapshot holds the raw word.
 
@@ -33273,8 +33297,9 @@ The option is not part of a snapshot's identity (spec/pch.md
 out (and a prefix records no facts), a module image has no section for
 it, and an importer's own definitions get its own facts. The image is
 taken after the end of the unit, when the facts are recorded; because
-they change no variable, the image has the variables it has without the
-option.
+they change no declaration, the image has the declarations it has without
+the option. Its writer reads `VarData.eval` and `LetData.value`
+themselves, not the accessors of §25.2, which would find the side table.
 
 ### 25.6 Self-check
 
@@ -33285,11 +33310,12 @@ code generation reading the facts gives the IR it gives deciding alone.
 
 Tests: `crates/kiln_driver/tests/static_init_facts.rs` (every kind, the
 IR the same with the option on and off) and
-`crates/kiln_driver/tests/static_init_side_table.rs` (every `VarData`, a
-precompiled header and a module file the same with the option on and off;
-with `KILN_STATIC_INIT_CORPUS`, `KILN_STATIC_INIT_LIST` and
-`KILN_STATIC_INIT_REPORT` also over the corpus or a list of units, with a
-count of what else in the AST differs).
+`crates/kiln_driver/tests/static_init_side_table.rs` (the stored data of
+every declaration, every constant's id, the class tables, a precompiled
+header and a module file the same with the option on and off; one
+evaluation of a variable that others read; with `KILN_STATIC_INIT_CORPUS`,
+`KILN_STATIC_INIT_LIST` and `KILN_STATIC_INIT_REPORT` also over the corpus
+or a list of units, with a count of what else in the AST differs).
 
 ## 26. Written extents of statements (WP-3702)
 

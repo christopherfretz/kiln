@@ -1835,7 +1835,9 @@ pub struct LetData {
     /// by `extending`.
     pub mangling_index: u32,
     /// The constant value (write-once, by the Oven for constant-initialized
-    /// static-storage references, ast.md §9).
+    /// static-storage references, ast.md §9). Read it with
+    /// [`crate::Ast::temporary_value`]: one that only the evaluation of a
+    /// static-initialization fact gave is not here (ast.md §25.3).
     pub value: Option<ConstValueId>,
 }
 

@@ -4320,7 +4320,7 @@ impl Compiler<'_> {
         }
         let v = ast.decls.var(d)?;
         v.init?;
-        let kiln_ast::decl::VarEvalState::Value(cv) = v.eval.state() else { return None };
+        let kiln_ast::decl::VarEvalState::Value(cv) = ast.var_eval_state(d)? else { return None };
         let q = n.ty()?;
         if !is_literal_type(ast, q) {
             return None;
@@ -4371,7 +4371,7 @@ impl Compiler<'_> {
         let ast = self.b.ast();
         let n = *ast.decls.get(d);
         let Some(init) = ast.decls.var(d).and_then(|v| v.init) else { return false };
-        let rej = ast.var_eval_rejected(d);
+        let rej = ast.var_value_rejected(d);
         let q = n.ty().unwrap_or(QualType::INT);
         let ty = self.ty(q);
         let p = match self.locals.get(&d).copied() {

@@ -13,9 +13,12 @@
 //! holds the initializer (else the definition): no declaration changes,
 //! and nothing stored has them. Read them with
 //! [`crate::Ast::static_init_fact`] and [`crate::Ast::static_init_value`].
+//! The value of a temporary whose lifetime such a variable extends is
+//! there too ([`crate::Ast::temporary_value`]).
 
 use kiln_source::fx::FxHashMap;
 
+use crate::decl::VarEvalState;
 use crate::ids::{ConstValueId, DeclId};
 use crate::mem::MemRow;
 
@@ -121,27 +124,72 @@ pub struct StaticInitRecord {
     pub rejected: u8,
 }
 
-/// The side table of the static-initialization facts (spec/ast.md §25.3),
-/// by the declaration that holds the initializer. Empty unless the unit
-/// records them, and in no snapshot and no module image: nothing sema
-/// records here changes a declaration.
+impl StaticInitRecord {
+    /// What the evaluation behind the record found, as the state a check
+    /// would have written into [`crate::decl::VarData::eval`]: the value,
+    /// not constant, or not evaluated where there was no verdict.
+    pub fn eval_state(&self) -> VarEvalState {
+        match (self.value, self.fact.init) {
+            (Some(v), _) => VarEvalState::Value(v),
+            // Evaluated, and not constant: only the fallback fold is
+            // undecided.
+            (None, StaticInit::NotEvaluated(NotEvaluatedWhy::FpEnvironment)) => {
+                VarEvalState::NotConstant
+            }
+            (None, StaticInit::NotEvaluated(_)) => VarEvalState::NotEvaluated,
+            (None, _) => VarEvalState::NotConstant,
+        }
+    }
+}
+
+/// The side table of the static-initialization facts (spec/ast.md §25.3).
+/// Empty unless the unit records them, and in no snapshot and no module
+/// image: nothing sema records here changes a declaration.
 #[derive(Clone, Default, Debug)]
-pub(crate) struct StaticInitRecords(FxHashMap<DeclId, StaticInitRecord>);
+pub(crate) struct StaticInitRecords {
+    /// By the declaration that holds the initializer.
+    vars: FxHashMap<DeclId, StaticInitRecord>,
+    /// The values the evaluations gave the lifetime-extended temporaries
+    /// ([class.temporary]/6), by the temporary's declaration.
+    temporaries: FxHashMap<DeclId, ConstValueId>,
+    /// Whether a record has reliance flags.
+    any_rejected: bool,
+}
 
 impl StaticInitRecords {
     /// The record made on declaration `d` itself.
     pub(crate) fn get(&self, d: DeclId) -> Option<&StaticInitRecord> {
-        self.0.get(&d)
+        self.vars.get(&d)
     }
 
     /// Records `r` on declaration `d`, replacing any recorded before.
     pub(crate) fn set(&mut self, d: DeclId, r: StaticInitRecord) {
-        self.0.insert(d, r);
+        self.any_rejected |= r.rejected != 0;
+        self.vars.insert(d, r);
     }
 
-    /// The memory row, when anything is recorded.
-    pub(crate) fn mem_row(&self) -> Option<MemRow> {
-        (!self.0.is_empty()).then(|| MemRow::of_map("static_init_records", &self.0))
+    /// The value recorded for lifetime-extended temporary `t`.
+    pub(crate) fn temporary(&self, t: DeclId) -> Option<ConstValueId> {
+        self.temporaries.get(&t).copied()
+    }
+
+    /// Records the value of lifetime-extended temporary `t` (write-once).
+    pub(crate) fn set_temporary(&mut self, t: DeclId, v: ConstValueId) {
+        self.temporaries.entry(t).or_insert(v);
+    }
+
+    /// Whether a record has reliance flags.
+    pub(crate) fn any_rejected(&self) -> bool {
+        self.any_rejected
+    }
+
+    /// The memory rows, when anything is recorded.
+    pub(crate) fn mem_rows(&self) -> impl Iterator<Item = MemRow> {
+        let vars =
+            (!self.vars.is_empty()).then(|| MemRow::of_map("static_init_records", &self.vars));
+        let temporaries = (!self.temporaries.is_empty())
+            .then(|| MemRow::of_map("static_init_records.temporaries", &self.temporaries));
+        vars.into_iter().chain(temporaries)
     }
 }
 

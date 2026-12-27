@@ -4987,7 +4987,12 @@ recorded *constant* initialization's value from the facts' side table
 (`Oven::fold_static_fallback`), folds nothing for a *dynamic* one, and
 takes a recorded destruction kind as is (`const_destroyed` for
 *constant*). A *not evaluated* fact, or none, leaves the decision to the
-prepass as above. Off, nothing changes; on, the IR is the same
+prepass as above. An extended temporary's value is read through
+`Ast::temporary_value`, which looks in the side table too. Off, nothing
+changes; on, the IR is the same, but for one thing with `-g`: the debug
+entry of a non-`const` static data member with a constant value has it
+(`extraData:`), read through `Ast::var_eval_state`. Without the facts no check evaluated the
+member, and the entry has none
 (`crates/kiln_driver/tests/static_init_facts.rs`, and
 `KILN_STATIC_INIT_FACTS=1` over the codegen corpus).
 

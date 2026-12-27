@@ -454,6 +454,9 @@ pub struct Sema<'a, 'sm> {
     /// lifetime ([class.temporary]/8, CWG3043): the lifetime check
     /// (`check_var_lifetime`) has nothing to diagnose.
     pub(crate) expansion_element_init: bool,
+    /// The static-initialization facts are being recorded
+    /// ([`Sema::record_static_init_facts`]).
+    pub(crate) recording_static_init: bool,
     /// The variables of the expansion statements being expanded
     /// ([`kiln_oven::SemaBridge::expansion_var`]): C++26 rules for their
     /// constant initialization in every mode. Empty at rest.
@@ -1886,6 +1889,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             lax_vector_conversions: LaxVectorConversions::All,
             range_lifetime_extension: false,
             expansion_element_init: false,
+            recording_static_init: false,
             expansion_vars: Vec::new(),
             gnu: false,
             lex_opts: None,

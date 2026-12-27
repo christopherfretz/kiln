@@ -723,7 +723,9 @@ pays nothing for it.
         `Oven::static_init` enables checking under `track_c19` matching
         `fold_constant_init` so memo hits preserve stored flags for
         `static_init_facts`, which keeps them in its own side table
-        (spec/ast.md §25.3), not in `Ast::eval_rejected`. When
+        (spec/ast.md §25.3), not in `Ast::eval_rejected`; a read of a
+        variable evaluated there takes value and flags from the table
+        (`Ast::var_eval_state`, `Ast::var_value_rejected`). When
         `Ast::has_eval_rejected()` is true, `compile.rs` emits cold
         `bi::NOTE_REJECTED` (zero effect on unchecked folds or diagnostics,
         zero overhead when `eval_rejected` is `None`), and `resolve_var` /
