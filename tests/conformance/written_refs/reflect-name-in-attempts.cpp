@@ -1,8 +1,8 @@
-// A name in a reflect-expression's operand that resolved has no entry. The
-// key of the attempt that reads it counts one miss: when the attempt fails
-// later, for another reason or on an ordinary name, when it is a deduction
-// whose caller has the key, and in a fold over a pack (WP-5613, spec/ast.md
-// 18.9.4, 18.14.3).
+// A name in a reflect-expression's operand that resolved has a row in the key
+// of the attempt that reads it, when the attempt fails later, for another
+// reason or on an ordinary name, when it is a deduction whose caller has the
+// key, and in a fold over a pack (WP-5613, WP-5560, spec/ast.md 18.9.4,
+// 18.14.3).
 // [expr.reflect], [temp.deduct.general]/8, [temp.spec.partial.match]/2.
 //@ std: c++26
 //@ args: -freflection -fkiln-written-ref-keys

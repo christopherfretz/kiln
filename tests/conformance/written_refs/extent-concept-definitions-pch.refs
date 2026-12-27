@@ -242,7 +242,8 @@ keys  key=alias:FD@52:26<int> root[0]=decltype(fd(int{}))
 keys  key=alias:N4@44:26<int> rows=0 unaccounted=2 cert=0
 keys  key=alias:N4@44:26<int> skipped=1 unrecorded=0 text-only=0 through=0
 keys  key=alias:N4@44:26<int> skipped-reason=unknown:1
-keys  key=alias:N4@44:26<int> skipped-at=44:60 reason=unknown
+keys  key=alias:N4@44:26<int> skipped-after=44:60#1
+keys  key=alias:N4@44:26<int> skipped-at=44:60 reason=unknown after=44:60#1
 keys  key=alias:N4@44:26<int> delegation=sat:C4@extent_concept_definitions_pch.h:12:28<int>
 keys  key=alias:N4@44:26<int> place=written:template@45:12
 keys  key=alias:N4@44:26<int> root[0]=IC<bool, requires { }>
@@ -358,7 +359,8 @@ keys  key=sat:C4@extent_concept_definitions_pch.h:12:28<int> unaccounted-misses=
 keys  key=sat:C5@extent_concept_definitions_pch.h:17:28<int> rows=0 unaccounted=2 unsatisfied cert=0
 keys  key=sat:C5@extent_concept_definitions_pch.h:17:28<int> skipped=1 unrecorded=0 text-only=0 through=0
 keys  key=sat:C5@extent_concept_definitions_pch.h:17:28<int> skipped-reason=unknown:1
-keys  key=sat:C5@extent_concept_definitions_pch.h:17:28<int> skipped-at=extent_concept_definitions_pch.h:17:68 reason=unknown
+keys  key=sat:C5@extent_concept_definitions_pch.h:17:28<int> skipped-after=extent_concept_definitions_pch.h:17:59#1
+keys  key=sat:C5@extent_concept_definitions_pch.h:17:28<int> skipped-at=extent_concept_definitions_pch.h:17:68 reason=unknown after=extent_concept_definitions_pch.h:17:59#1
 keys  key=sat:C5@extent_concept_definitions_pch.h:17:28<int> place=subst:alias:R5@57:26<int>
 keys  key=sat:C5@extent_concept_definitions_pch.h:17:28<int> place=written:concept@extent_concept_definitions_pch.h:21:16
 keys  key=sat:C5@extent_concept_definitions_pch.h:17:28<int> root[0]=requires (int u) { }

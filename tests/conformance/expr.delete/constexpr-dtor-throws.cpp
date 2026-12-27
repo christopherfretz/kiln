@@ -82,3 +82,13 @@ constexpr int virt() {
   return 0;
 }
 static_assert(virt() == 91);
+
+// Every element of an array of arrays, in reverse order, the ones after the
+// throwing destructor included.
+constexpr int array_of_arrays() {
+  int log = 0;
+  auto p = new U[2][2]{{{&log, 3}, {&log, 0}}, {{&log, 1}, {&log, 2}}};
+  try { delete[] p; } catch (int e) { return log * 10 + e; }
+  return -1;
+}
+static_assert(array_of_arrays() == 2031);

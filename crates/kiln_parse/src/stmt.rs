@@ -1983,7 +1983,7 @@ impl Parser<'_, '_> {
                 self.skip_sub_statement();
                 return None;
             };
-            inc = Some(e);
+            inc = Some(self.s.act_on_for_increment(e));
         }
         self.expect_closing(Punct::RParen, Punct::LParen, open);
         self.note_non_gluing_rparen();

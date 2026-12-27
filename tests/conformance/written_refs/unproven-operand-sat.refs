@@ -79,7 +79,8 @@ keys  key=sat:Plain@27:28<Yes> root[0]=requires (Yes t) { }
 keys  key=sat:Rq@26:28<No> rows=1 unaccounted=1 unsatisfied cert=0
 keys  key=sat:Rq@26:28<No> skipped=1 unrecorded=0 text-only=1 through=0
 keys  key=sat:Rq@26:28<No> skipped-reason=unknown:1
-keys  key=sat:Rq@26:28<No> skipped-at=26:57 reason=unknown
+keys  key=sat:Rq@26:28<No> skipped-after=26:51#1
+keys  key=sat:Rq@26:28<No> skipped-at=26:57 reason=unknown after=26:51#1
 keys  key=sat:Rq@26:28<No> place=written:concept@31:27
 keys  key=sat:Rq@26:28<No> made=spec:26:51-26:56 expr 'probe' -> probe@17:6 spec=Rq@26:28 how=both adl-ns=:: adl-cls=No@15:8 adl-bring=::<-No@15:8 routes=ord(::->probe@17:6),adl-ns(::->probe@17:6) cand=adl(probe@16:6,probe@17:6)
 keys  key=sat:Rq@26:28<No> root[0]=requires (No t) { }

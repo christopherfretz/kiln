@@ -540,8 +540,8 @@ keys  key=partial:B3@55:8<int, int, void> place=unplaced reason=unrecorded-selec
 keys  key=partial:B3@55:8<int, int, void> root[0]=int
 keys  key=partial:B3@55:8<int, int, void> root[1]=int
 keys  key=partial:B3@55:8<int, int, void> root[2]=void_t<decltype(int{declval<int>()})>
-keys  key=partial:Build@45:8<0UL, X &&, SV, void> rows=1 unaccounted=1 failed cert=0
-keys  key=partial:Build@45:8<0UL, X &&, SV, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:Build@45:8<0UL, X &&, SV, void> rows=1 unaccounted=2 failed cert=0
+keys  key=partial:Build@45:8<0UL, X &&, SV, void> skipped=1 unrecorded=0 text-only=0 through=0
 keys  key=partial:Build@45:8<0UL, X &&, SV, void> skipped-reason=unknown:1
 keys  key=partial:Build@45:8<0UL, X &&, SV, void> skipped-at=45:14 reason=unknown
 keys  key=partial:Build@45:8<0UL, X &&, SV, void> fail=sema_no_viable_conversion
@@ -552,7 +552,8 @@ keys  key=partial:Build@45:8<0UL, X &&, SV, void> root[1]=X &&
 keys  key=partial:Build@45:8<0UL, X &&, SV, void> root[2]=SV
 keys  key=partial:Build@45:8<0UL, X &&, SV, void> root[3]=failed
 keys  key=partial:Build@45:8<0UL, X &&, SV, void> root[4]=-
-keys  key=partial:Build@45:8<0UL, const char *&&, SV, void> rows=1 unaccounted=0 cert=1
+keys  key=partial:Build@45:8<0UL, X &&, SV, void> unaccounted-misses=1
+keys  key=partial:Build@45:8<0UL, const char *&&, SV, void> rows=1 unaccounted=1 cert=0
 keys  key=partial:Build@45:8<0UL, const char *&&, SV, void> place=written:nns@51:15
 keys  key=partial:Build@45:8<0UL, const char *&&, SV, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Build@45:8<0UL, const char *&&, SV, void> root[0]=0
@@ -560,8 +561,9 @@ keys  key=partial:Build@45:8<0UL, const char *&&, SV, void> root[1]=const char *
 keys  key=partial:Build@45:8<0UL, const char *&&, SV, void> root[2]=SV
 keys  key=partial:Build@45:8<0UL, const char *&&, SV, void> root[3]=void_t<decltype(Box<SV>{{declval<const char *&&>()}})>
 keys  key=partial:Build@45:8<0UL, const char *&&, SV, void> root[4]=-
-keys  key=partial:Build@45:8<0UL, int &&, SD, void> rows=1 unaccounted=1 failed cert=0
-keys  key=partial:Build@45:8<0UL, int &&, SD, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:Build@45:8<0UL, const char *&&, SV, void> unaccounted-misses=1
+keys  key=partial:Build@45:8<0UL, int &&, SD, void> rows=1 unaccounted=2 failed cert=0
+keys  key=partial:Build@45:8<0UL, int &&, SD, void> skipped=1 unrecorded=0 text-only=0 through=0
 keys  key=partial:Build@45:8<0UL, int &&, SD, void> skipped-reason=unknown:1
 keys  key=partial:Build@45:8<0UL, int &&, SD, void> skipped-at=45:14 reason=unknown
 keys  key=partial:Build@45:8<0UL, int &&, SD, void> fail=sema_conv_deleted_ctor
@@ -572,8 +574,9 @@ keys  key=partial:Build@45:8<0UL, int &&, SD, void> root[1]=int &&
 keys  key=partial:Build@45:8<0UL, int &&, SD, void> root[2]=SD
 keys  key=partial:Build@45:8<0UL, int &&, SD, void> root[3]=failed
 keys  key=partial:Build@45:8<0UL, int &&, SD, void> root[4]=-
-keys  key=partial:Build@45:8<0UL, int &&, SE, void> rows=1 unaccounted=1 failed cert=0
-keys  key=partial:Build@45:8<0UL, int &&, SE, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:Build@45:8<0UL, int &&, SD, void> unaccounted-misses=1
+keys  key=partial:Build@45:8<0UL, int &&, SE, void> rows=1 unaccounted=2 failed cert=0
+keys  key=partial:Build@45:8<0UL, int &&, SE, void> skipped=1 unrecorded=0 text-only=0 through=0
 keys  key=partial:Build@45:8<0UL, int &&, SE, void> skipped-reason=unknown:1
 keys  key=partial:Build@45:8<0UL, int &&, SE, void> skipped-at=45:14 reason=unknown
 keys  key=partial:Build@45:8<0UL, int &&, SE, void> fail=sema_no_viable_conversion
@@ -584,6 +587,7 @@ keys  key=partial:Build@45:8<0UL, int &&, SE, void> root[1]=int &&
 keys  key=partial:Build@45:8<0UL, int &&, SE, void> root[2]=SE
 keys  key=partial:Build@45:8<0UL, int &&, SE, void> root[3]=failed
 keys  key=partial:Build@45:8<0UL, int &&, SE, void> root[4]=-
+keys  key=partial:Build@45:8<0UL, int &&, SE, void> unaccounted-misses=1
 token-less  48:21  builtin-conversion -> (builtin) in=static_assert@48:1 how=builtin
 token-less  49:21  builtin-conversion -> (builtin) in=static_assert@49:1 how=builtin
 token-less  50:21  builtin-conversion -> (builtin) in=static_assert@50:1 how=builtin

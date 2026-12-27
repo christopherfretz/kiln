@@ -378,7 +378,7 @@ impl Sema<'_, '_> {
     /// in-place static member initializers without setting `self.depr_init`
     /// for module exposure), falling back to `self.depr_init` when a variable
     /// has no explicit initializer delay point.
-    fn active_depr_init(&self) -> Option<DeclId> {
+    pub(crate) fn active_depr_init(&self) -> Option<DeclId> {
         if let Some(&(point, _, v)) = self.depr_points.iter().rev().find(|&&(_, _, v)| v.is_some())
         {
             return self.ctx_in_depr_scope(point).then_some(v).flatten();

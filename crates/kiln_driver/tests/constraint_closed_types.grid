@@ -2101,8 +2101,8 @@ struct D { typename Tr<int>::type *p; typename Tr<int>::type &r; };
 = CONTROL member of a specialization
 template<class T> struct X { using x = int; T t; };
 --
-22 | ---CC | ---CC | requires { typename @::x; } | X<int>
-22 | ---CC | ---CC | Any<@> && requires { typename @::x; } | X<int>
+22 | ----C | ---CC | requires { typename @::x; } | X<int>
+22 | ----C | ---CC | Any<@> && requires { typename @::x; } | X<int>
 
 = CONTROL concept with a template argument
 template<class> struct X; template<template<class> class, class T> concept Ct = sizeof(T) == 4; struct D { int m; };
@@ -2234,17 +2234,27 @@ template<class T> struct Tr { using type = Bb; };
 template<class T> struct D : Tr<T>::type { D() = default; D(const D &) = default; };
 template<class T> constexpr bool empty_v = __is_empty(T);
 --
-21 | ---FF | ---FF | !empty_v<@> | D<int>
-21 | ---HH | ---FF | Any<@> && requires (@ *p) { static_cast<Bb *>(p); } | D<int>
+21 | ---SF | ---FF | !empty_v<@> | D<int>
 
-= gap WP-5834: noexcept
+= a conversion that completes the class
+struct Em {}; struct Bb { int b; };
+#ifdef FLIP
+template<class T> struct Tr { using type = Em; };
+#else
+template<class T> struct Tr { using type = Bb; };
+#endif
+template<class T> struct D : Tr<T>::type { D() = default; D(const D &) = default; };
+--
+21 | ----- | ---FF | Any<@> && requires (@ *p) { static_cast<Bb *>(p); } | D<int>
+
+= noexcept of a constructor of a specialization
 #ifdef FLIP
 template<class T> struct Y { Y() noexcept(false); Y(const Y &); };
 #else
 template<class T> struct Y { Y() noexcept; Y(const Y &) noexcept; };
 #endif
 --
-21 | ---FF | ---FF | Any<@> && noexcept(@()) | Y<int>
+21 | ----- | ---FF | Any<@> && noexcept(@()) | Y<int>
 
 = gap WP-6096: the body of a constructor
 template<class T> constexpr int n = 4;

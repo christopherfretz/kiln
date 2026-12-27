@@ -220,9 +220,11 @@ fn wider_forms() {
 }
 
 /// A first component that names a type or a template: a record in a class
-/// template with a dependent base, where WP-5523 removed a route, and none
-/// where there never was one (an object of dependent type, a member or local
-/// class of a template, an injected-class-name).
+/// template with a dependent base, where WP-5523 removed a route. For an
+/// object of dependent type or of a member or local class of a template, a
+/// plain name has one (WP-6774; the instantiation looks it up again), and the
+/// template of a template-id has none (the instantiation keeps it). An
+/// injected-class-name never has one.
 #[test]
 fn type_names() {
     expect(
@@ -260,14 +262,68 @@ int main() { return 0; }
             "7 AL dependent-base yes: legacy->legacy::AL",
             "8 AT dependent-base yes: legacy->legacy::AT",
             "9 AT dependent-base yes: legacy->legacy::AT",
+            "12 AL dependent-base yes: legacy->legacy::AL",
+            "13 AL templated-class yes: legacy->legacy::AL",
             "15 AL dependent-base yes: legacy->legacy::AL",
             "16 AL dependent-base yes: legacy->legacy::AL",
             "17 TB dependent-base yes: legacy->legacy::TB",
             "17 AT dependent-base yes: legacy->legacy::AT",
+            "18 AL dependent-object unknown: legacy->legacy::AL",
+            "19 AL templated-class yes: legacy->legacy::AL",
             "24 AL dependent-base yes: user->user::AL",
             "24 AT dependent-base yes: ::>udir legacy->legacy::AT",
         ],
     );
+}
+
+const TYPE_FIRST: &str = "\
+namespace legacy {
+struct Base { int m() { return 1; } };
+using AL = Base;
+template <class T> struct A : Base {};
+template <class T> struct M { struct Z : Base {}; };
+template <class T> struct Q {
+  struct K : Base {};
+  int arrow(K *k) { return k->AL::m(); }
+  int dot(K k) { return k.AL::m(); }
+  int spec(A<T> *k) { return k->AL::m(); }
+  int member(typename M<T>::Z *k) { return k->AL::m(); }
+};
+template <class T> int object(T t, T *p) { return t.AL::m() + p->AL::m(); }
+template <class T> int local(T t) { struct L : T {} l; return l.AL::m(); }
+}
+int main() { return 0; }
+";
+
+/// A type named first by a plain name, on each kind of object that is not
+/// `this` (WP-6774), and an unrelated edit: the records name the same
+/// declarations. With `AL` in the object's class at the definition there is
+/// none ([`proven_and_class_names_have_none`]).
+#[test]
+fn type_first_names_of_other_objects() {
+    let want = [
+        "8 AL templated-class no: legacy->legacy::AL",
+        "9 AL templated-class no: legacy->legacy::AL",
+        "10 AL dependent-object unknown: legacy->legacy::AL",
+        "11 AL dependent-object unknown: legacy->legacy::AL",
+        "13 AL dependent-object unknown: legacy->legacy::AL",
+        "13 AL dependent-object unknown: legacy->legacy::AL",
+        "14 AL templated-class yes: legacy->legacy::AL",
+    ];
+    expect("def_only_type_first", TYPE_FIRST, false, &want);
+    let edited = TYPE_FIRST.replace("{ return 1; } };", "{ return 1; } int unrelated; };");
+    expect("def_only_type_first_edit", &edited, false, &want);
+    let provided =
+        TYPE_FIRST.replace("struct K : Base {};", "struct K : Base { using AL = Base; };");
+    expect("def_only_type_first_own", &provided, false, &want[2..]);
+}
+
+/// As [`carried_like_the_text`] for a type named first.
+#[test]
+fn type_first_names_are_carried() {
+    let body = TYPE_FIRST.split("int main()").next().unwrap();
+    let use_of = "int use() { return legacy::Base{}.m(); }\n";
+    carried("def_only_carried_type_first", body, use_of, 7);
 }
 
 /// The definition context's lookup finds nothing it can give the routes of
@@ -803,17 +859,14 @@ fn carried_like_the_text() {
     carried("def_only_carried", FORMS.split("int main()").next().unwrap(), use_of, 19);
 }
 
-/// As [`carried_like_the_text`] for the names found in a block. A row that
-/// names a using-declaration in a block keeps the unit from having a
-/// declaration image, whatever the object, so all forms are read as text,
-/// from a PCH and from the replayed unit, and only the namespace aliases
-/// from an image.
+/// As [`carried_like_the_text`] for the names found in a block. The image
+/// carries the shadows of a using-declaration in a block (WP-6501), which
+/// some of the rows name; the second unit has none.
 #[test]
 fn block_scope_names_are_carried() {
     let body = BLOCK.split("int main()").next().unwrap();
     let use_of = "int use(C<int> c) { return c.a(); }\n";
-    let refused = "no declaration image: a written name of a declaration the image does not carry";
-    carried_or("def_only_carried_block", body, use_of, 11, Some(refused));
+    carried("def_only_carried_block", body, use_of, 11);
     let aliases: String =
         body.split_inclusive('\n').filter(|l| !l.contains("{ using P::")).collect();
     carried("def_only_carried_alias", &aliases, use_of, 6);
@@ -874,17 +927,28 @@ export template <class T> int f(T t) { return t.w::B::m(); }
     }
 }
 
+/// A written name that is a using-declaration in a member function of a
+/// local class, which the image does not carry: the unit has no image.
+#[test]
+fn a_name_the_image_does_not_carry() {
+    let dir = scratch("def_only_local_class");
+    let unit = "export module m;\nnamespace n { int size(int); }\nexport inline int f() {\n\
+                struct L { int h() { using n::size; return size(1); } }; return L().h(); }\n";
+    std::fs::write(dir.join("m.cppm"), unit).unwrap();
+    let refused = "no declaration image: a written name of a declaration the image does not carry";
+    for level in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let base = ["-std=c++20", TARGET, level, "-fkiln-written-refs", "-fkiln-bmi-image", "-v"];
+        let write = ["--precompile", "m.cppm", "-o", "m.pcm"];
+        let (_, err) = kiln(&dir, &[&base[..], &write].concat());
+        assert!(err.contains(refused), "{level}: {err}");
+    }
+}
+
 /// Compares the records of `body` read as text, from a PCH, from a replayed
 /// module unit and from its declaration image, at both levels, with and
 /// without keys: the whole dump line of each, every position included, with
 /// only the name of the file replaced.
 fn carried(label: &str, body: &str, use_of: &str, count: usize) {
-    carried_or(label, body, use_of, count, None);
-}
-
-/// [`carried`], or without the image when its writer refuses the unit with
-/// the message `refused`.
-fn carried_or(label: &str, body: &str, use_of: &str, count: usize, refused: Option<&str>) {
     let dir = scratch(label);
     // Every line of `body` has the same line and columns in both files.
     std::fs::write(dir.join("h.h"), format!("\n{body}")).unwrap();
@@ -912,12 +976,7 @@ fn carried_or(label: &str, body: &str, use_of: &str, count: usize, refused: Opti
             let at_import = ["-fmodule-file=m=m.pcm", "imp.cpp"];
             let replayed = read(&at_import, "");
             assert_eq!(replayed, text, "{level} {keys:?} replayed unit");
-            let (_, err) =
-                run(&["-fkiln-bmi-image", "-v", "--precompile", "m.cppm", "-o", "m.pcm"]);
-            if let Some(refused) = refused {
-                assert!(err.contains(refused), "{level}: {err}");
-                continue;
-            }
+            run(&["-fkiln-bmi-image", "--precompile", "m.cppm", "-o", "m.pcm"]);
             let image = read(
                 &[&["-fkiln-bmi-image"][..], &at_import].concat(),
                 "imported 'm' from its declaration image",

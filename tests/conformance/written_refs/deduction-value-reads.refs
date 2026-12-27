@@ -280,11 +280,12 @@
 130:55-130:59  type  'FBD1' -> FBD1@74:7 in=static_assert@130:1 routes=ord(::->FBD1@74:7)
 130:67-130:70  expr  'Yes' -> Yes@123:16 in=static_assert@130:1 routes=ord(::->Yes@123:16)
 130:61-130:66  template  'Pickd' -> Pickd@124:25 in=static_assert@130:1 routes=ord(::->Pickd@124:25)
-keys  key=alias:BR@78:26<long> rows=1 unaccounted=0 cert=0
+keys  key=alias:BR@78:26<long> rows=1 unaccounted=1 cert=0
 keys  key=alias:BR@78:26<long> delegation=deduce:g(type-parameter-0-0) -> int template<type-parameter-0-0, type-parameter-0-1><long>#default1/e0
 keys  key=alias:BR@78:26<long> place=written:template@82:13
 keys  key=alias:BR@78:26<long> made=spec:78:40-78:41 expr 'g' -> g@51:6 spec=BR@78:26 adl-ns= routes=ord(::->g@51:6)
 keys  key=alias:BR@78:26<long> root[0]=decltype(g(long()))
+keys  key=alias:BR@78:26<long> unaccounted-misses=1
 keys  key=alias:Both@118:26<long> rows=1 unaccounted=1 cert=0
 keys  key=alias:Both@118:26<long> delegation=deduce:f(type-parameter-0-0) -> typename EI<(<dependent type>)SV<type-parameter-0-0>::value == 1, int>::type template<type-parameter-0-0><long>#signature/e0
 keys  key=alias:Both@118:26<long> place=written:template@119:15
@@ -416,7 +417,7 @@ keys  key=partial:EI@36:27<true, int> place=written:expr@104:70
 keys  key=partial:EI@36:27<true, int> place=written:expr@108:71
 keys  key=partial:EI@36:27<true, int> root[0]=true
 keys  key=partial:EI@36:27<true, int> root[1]=int
-keys  key=partial:P@80:27<long, int> rows=1 unaccounted=1 failed cert=0
+keys  key=partial:P@80:27<long, int> rows=1 unaccounted=2 failed cert=0
 keys  key=partial:P@80:27<long, int> skipped=1 unrecorded=0 text-only=0 through=0
 keys  key=partial:P@80:27<long, int> skipped-reason=unknown:1
 keys  key=partial:P@80:27<long, int> skipped-at=80:29 reason=unknown
@@ -426,6 +427,7 @@ keys  key=partial:P@80:27<long, int> place=written:nns@83:20
 keys  key=partial:P@80:27<long, int> place=unplaced reason=unrecorded-selection
 keys  key=partial:P@80:27<long, int> root[0]=long
 keys  key=partial:P@80:27<long, int> root[1]=decltype(g(long()))
+keys  key=partial:P@80:27<long, int> unaccounted-misses=1
 keys  key=partial:Pick@31:37<false, Meta, Other> rows=0 unaccounted=0 cert=1
 keys  key=partial:Pick@31:37<false, Meta, Other> place=spec-entry:nns@34:55 in=TrB<long>@34:27
 keys  key=partial:Pick@31:37<false, Meta, Other> place=unplaced reason=unrecorded-selection

@@ -91,7 +91,9 @@ pub(super) enum Named {
     Selects,
     /// Every form as one that cannot, but a trait that reads a class made
     /// from a template ([`trait_instantiates`]): completing the class is a
-    /// substitution of its own, and the trait leaves no record of it.
+    /// substitution of its own, and the trait leaves no record of it. Any
+    /// other form that completes one is counted where it is substituted
+    /// (spec/ast.md §18.14.11, "Classes completed without a name").
     Read,
 }
 
@@ -335,8 +337,12 @@ fn names_unclosed(ast: &Ast, e: ExprId) -> bool {
         ExprKind::DeclRefExpr => {
             let d = ex.decl(e);
             matches!(ast.decls.get(d).kind(), DeclKind::EnumConstant | DeclKind::Var)
-                && written_outside_templates(ast, d)
-                && !closed::constant_closed(ast, d)
+                && match in_a_template(ast, d) {
+                    Some(true) => false,
+                    Some(false) => !closed::constant_closed(ast, d),
+                    // Too deep to tell.
+                    None => true,
+                }
         }
         _ => false,
     }
@@ -369,7 +375,8 @@ fn cast_can_select(ast: &Ast, e: ExprId, args: &Arguments) -> bool {
 /// from a template: a specialization that the constraint forms (`X<T>`), one
 /// that is the argument of a parameter, a member type, an array of one.
 /// Completing the class is a substitution, and the key has no record of it.
-/// (That `sizeof` does so is counted where it is substituted.)
+/// (Any other form that does so, `sizeof` too, is counted where it is
+/// substituted.)
 fn trait_instantiates(ast: &Ast, e: ExprId, args: &Arguments) -> bool {
     let ex = &ast.exprs;
     if ex.get(e).kind() != ExprKind::TypeTraitExpr {
@@ -629,18 +636,25 @@ fn type_known(ast: &Ast, mut t: QualType) -> Known {
 }
 
 /// Whether neither `d` nor a declaration around it is a template's pattern,
-/// a specialization or a member of one.
-fn written_outside_templates(ast: &Ast, mut d: DeclId) -> bool {
+/// a specialization or a member of one. Not proven for a `d` that is nested
+/// too deep to tell.
+fn written_outside_templates(ast: &Ast, d: DeclId) -> bool {
+    in_a_template(ast, d) == Some(false)
+}
+
+/// Whether `d` or a declaration around it is a template's pattern, a
+/// specialization or a member of one; `None` when `d` is nested too deep.
+fn in_a_template(ast: &Ast, mut d: DeclId) -> Option<bool> {
     for _ in 0..64 {
         if ast.templ_link(d) != TemplLink::NONE || ast.instantiated_from(d).is_some() {
-            return false;
+            return Some(true);
         }
         match ast.decls.get(d).ctx() {
             Some(up) if up != d => d = up,
-            _ => return true,
+            _ => return Some(false),
         }
     }
-    false
+    None
 }
 
 /// What the answer of a type trait is read from.
@@ -751,6 +765,66 @@ fn arg_names_arguments(ast: &Ast, a: TemplateArg, depth: u32) -> bool {
         ArgView::Expr { .. } | ArgView::Value { .. } => true,
         _ => false,
     }
+}
+
+/// The specializations that trait `t` reads inside of the classes among
+/// `operands` that are written outside templates; `None` when a template has
+/// a say in one of them that has no name to give.
+pub(super) fn trait_reads_inside(
+    ast: &Ast,
+    t: TypeTrait,
+    operands: &[QualType],
+) -> Option<Vec<DeclId>> {
+    let (from, need) = match trait_reads(t) {
+        TraitReads::Shape => return Some(vec![]),
+        TraitReads::Definition => (0, Need::Layout),
+        TraitReads::Derived => (1, Need::Layout),
+        TraitReads::Whole | TraitReads::Functions => (0, Need::All),
+    };
+    let ends: Vec<_> = operands.iter().map(|&q| end_of(ast, q)).collect();
+    let mut made = vec![];
+    for (n, &(end, pointer)) in ends.iter().enumerate().skip(from) {
+        let d = match ast.types.view(end.ty()) {
+            TypeView::Record(d) => d,
+            // The type it is stored in decides between two conversions.
+            TypeView::Enum(d) if !pointer && !closed::enumeration_closed(ast, d) => return None,
+            _ => continue,
+        };
+        // A pointer to a class reads it only on the way to another class.
+        let other = |(m, &(o, _)): (usize, &(QualType, bool))| {
+            m != n && o.ty() != end.ty() && matches!(ast.types.view(o.ty()), TypeView::Record(_))
+        };
+        if written_outside_templates(ast, d) && (!pointer || ends.iter().enumerate().any(other)) {
+            made.extend(closed::made_from(ast, end, need)?);
+        }
+    }
+    Some(made)
+}
+
+/// The type at the end of the pointers, references and arrays of `t`, and
+/// whether there is a pointer among them.
+fn end_of(ast: &Ast, t: QualType) -> (QualType, bool) {
+    let (mut t, mut pointer) = (ast.types.canonical(t), false);
+    for _ in 0..64 {
+        t = match ast.types.view(t.ty()) {
+            TypeView::Pointer(x) => {
+                pointer = true;
+                x
+            }
+            TypeView::MemberPointer { class, .. } => {
+                pointer = true;
+                class.into()
+            }
+            TypeView::LValueRef(x)
+            | TypeView::RValueRef(x)
+            | TypeView::IncompleteArray(x)
+            | TypeView::ExtQual { base: x, .. } => x,
+            TypeView::ConstantArray(a) => a.elem,
+            TypeView::QualifiedArray { base, .. } => base.into(),
+            _ => break,
+        };
+    }
+    (t, pointer)
 }
 
 /// Whether a type that one of `args` is made of is written outside templates

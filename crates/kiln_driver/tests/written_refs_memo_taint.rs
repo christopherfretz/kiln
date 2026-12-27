@@ -399,8 +399,10 @@ using k = A<D6>;
 struct YC { template <class T> requires CmC<T> constexpr YC(T *); };
 template <class T> using AC = IC<bool, __is_constructible(YC, T *)>;
 using kc = AC<D6C>;
+template <class T> using EC = IC<int, sizeof(YC((T *)nullptr))>;
+using ke = EC<D6C>;
 ",
-        clean_alias: "AC",
+        clean_alias: "EC",
         extra_warm_primer: "",
     },
     // Nested concept sharing the underlying concept/atom.
@@ -490,6 +492,20 @@ fn check_holder_case(dir: &Path, miss: Miss, compat: &str, sz: &str, c: &Case, w
         "{file} ({compat} {sz} warm={warm}): clean twin {} must stay complete/certified, got {clean:?}",
         c.clean_alias
     );
+    if c.name == "trait_constrained_ctor" {
+        check_counted_ctor_trait(&out.stdout, &file);
+    }
+}
+
+/// A trait that reads the functions of a class counts a constructor template
+/// of it, which can form a specialization (WP-6366), in every order. The
+/// expression `EC` over the same constructor is the clean twin.
+fn check_counted_ctor_trait(dump: &str, file: &str) {
+    assert_eq!(
+        find_alias_verdict(dump, "AC"),
+        KeyVerdict { unaccounted: 1, cert: false },
+        "{file}: the trait AC<D6C> must count the constructor template"
+    );
 }
 
 fn check_two_key_orders(dir: &Path, miss: Miss, compat: &str, sz: &str) {
@@ -571,6 +587,8 @@ struct YC {{ template <class T> requires CmC<T> constexpr YC(T *); }};
 static_assert(__is_constructible(YC, D6C *) || !__is_constructible(YC, D6C *));
 template <class T> using AC = IC<bool, __is_constructible(YC, T *)>;
 using kc = AC<D6C>;
+template <class T> using EC = IC<int, sizeof(YC((T *)nullptr))>;
+using ke = EC<D6C>;
 "
     );
     let file = format!(
@@ -596,10 +614,11 @@ using kc = AC<D6C>;
         !find_alias_verdict(&out.stdout, "A").cert,
         "{file}: warm constrained-ctor A<D6> must not be certified"
     );
+    check_counted_ctor_trait(&out.stdout, &file);
     assert_eq!(
-        find_alias_verdict(&out.stdout, "AC"),
+        find_alias_verdict(&out.stdout, "EC"),
         KeyVerdict { unaccounted: 0, cert: true },
-        "{file}: warm clean constrained-ctor AC<D6C> must stay certified"
+        "{file}: warm clean constrained-ctor EC<D6C> must stay certified"
     );
 }
 

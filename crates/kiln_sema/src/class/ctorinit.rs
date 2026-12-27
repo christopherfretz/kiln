@@ -676,7 +676,14 @@ impl Sema<'_, '_> {
         };
         let fty = self.ast.decls.get(field).ty().unwrap_or(QualType::ERROR);
         let field_place = self.performer_from_type_head(info.head);
-        self.ctor_entity = Some((InitEntity::Field(field), ConstructionKind::Complete));
+        // Only a class (or an array of one) is initialized by a constructor
+        // call of its own: a temporary bound to a reference, or one made
+        // to convert to a scalar, is a complete object.
+        self.ctor_entity = self
+            .ast
+            .types
+            .as_record(self.base_element(fty))
+            .map(|_| (InitEntity::Field(field), ConstructionKind::Complete));
         let e = self.with_selection_place(field_place, |s| {
             s.with_init_entity(crate::init::entity::MEMBER, |s| s.mem_init_value(fty, info))
         });

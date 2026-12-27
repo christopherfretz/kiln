@@ -165,9 +165,10 @@ keys  key=sat:StableInit@constraint-dependent-construction.h:54:27<N::X> rows=1 
 keys  key=sat:StableInit@constraint-dependent-construction.h:54:27<N::X> place=written:concept@constraint-dependent-construction.h:56:15
 keys  key=sat:StableInit@constraint-dependent-construction.h:54:27<N::X> made=spec:constraint-dependent-construction.h:54:52-constraint-dependent-construction.h:54:53 member 'b' -> Stable<N::X>::b@constraint-dependent-construction.h:51:8 spec=StableInit@constraint-dependent-construction.h:54:27
 keys  key=sat:StableInit@constraint-dependent-construction.h:54:27<N::X> root[0]=Stable<X>{}.b
-keys  key=sat:UnevaluatedInit@constraint-dependent-construction.h:55:27<N::X> rows=0 unaccounted=0 cert=1
+keys  key=sat:UnevaluatedInit@constraint-dependent-construction.h:55:27<N::X> rows=0 unaccounted=1 cert=0
 keys  key=sat:UnevaluatedInit@constraint-dependent-construction.h:55:27<N::X> place=written:concept@constraint-dependent-construction.h:56:35
 keys  key=sat:UnevaluatedInit@constraint-dependent-construction.h:55:27<N::X> root[0]=requires { }
+keys  key=sat:UnevaluatedInit@constraint-dependent-construction.h:55:27<N::X> unaccounted-misses=1
 keys  key=sat:aggregate@constraint-dependent-construction.h:24:51<N::X> rows=1 unaccounted=1 cert=0
 keys  key=sat:aggregate@constraint-dependent-construction.h:24:51<N::X> place=spec:expr@constraint-dependent-construction.h:39:50 in=Aggr@constraint-dependent-construction.h:39:27
 keys  key=sat:aggregate@constraint-dependent-construction.h:24:51<N::X> made=spec:constraint-dependent-construction.h:24:44-constraint-dependent-construction.h:24:45 member 'b' -> Aggregate<N::X>::b@constraint-dependent-construction.h:12:43 spec=aggregate@constraint-dependent-construction.h:24:51

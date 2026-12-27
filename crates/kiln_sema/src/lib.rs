@@ -178,6 +178,7 @@ pub mod target;
 pub mod templ;
 mod template_id_typo;
 mod tls_model;
+mod trait_hold;
 mod transparent_union;
 mod trivial_abi;
 mod try_stmt;
@@ -220,8 +221,8 @@ pub use contracts::{ContractDeclKind, ContractScope};
 pub use decl::{NameClass, TagDefinedIn, TagUse};
 pub use declspec::{
     BindingId, Chunk, DeclSite, DeclSpec, Declarator, DeclaratorContext, Decomposition, DefaultArg,
-    HeldAttrDiag, NullSpec, ParamInfo, Sign, SpecialName, StorageSpec, TagSite, TypeSpecKind,
-    Width,
+    HeldAttrDiag, NullSpec, ParamInfo, PartialArgsRefs, Sign, SpecialName, StorageSpec, TagSite,
+    TypeSpecKind, Width,
 };
 pub use discard_marks::DiscardCheck;
 pub use empty_body::EmptyBodyStmt;
@@ -252,7 +253,7 @@ pub use written_keys::{
     body_closure_work, inst_event_work, reset_body_closure_work, reset_inst_event_work,
     reset_trait_init_work, trait_init_work,
 };
-pub use written_refs::{MeasuredName, TemplateIdCapture, TemplateIdRecordSite};
+pub use written_refs::{MeasuredName, ReflectName, TemplateIdCapture, TemplateIdRecordSite};
 
 /// A delayed-typo diagnostic held for the end of its full-expression
 /// ([`Sema::begin_delayed_typos`]): its sequence number and the recovery
@@ -665,6 +666,9 @@ pub struct Sema<'a, 'sm> {
     /// The functions (first declarations) clang 22 infers `noreturn`
     /// (`InferredNoReturnAttr`, [`Sema::infer_noreturn`]).
     pub(crate) inferred_noreturn: kiln_source::fx::FxHashSet<DeclId>,
+    /// The alignments of opaque enumerations used before their definition
+    /// (`Sema::check_enum_alignment_change`).
+    pub(crate) opaque_enum_uses: align_redecl::OpaqueEnumUses,
     /// The classes (first declarations) clang infers `[[gsl::Pointer]]`
     /// on from a `std` container's `iterator` typedef naming them
     /// (`Sema::inferGslPointerAttribute`, spec/sema-class.md §5.6).
@@ -888,10 +892,11 @@ pub struct Sema<'a, 'sm> {
     /// of per-specialization token-less rows (spec/ast.md §18.15.1,
     /// WP-3957). Empty unless written references are recorded.
     pub(crate) written_tl_patterns: kiln_source::fx::FxHashMap<DeclId, DeclId>,
-    /// The instantiated variable whose initializer is being substituted
-    /// and the context around it then: a per-specialization token-less row
-    /// recorded in that context is held by the variable, as the pattern's
-    /// names in the initializer are (spec/ast.md §18.15.1).
+    /// The instantiated variable whose initializer, or the pattern's
+    /// enumerator whose value, is being substituted and the context around
+    /// it then: a per-specialization token-less row recorded in that
+    /// context is held by that declaration, as the pattern's names in the
+    /// initializer are (spec/ast.md §18.15.1).
     pub(crate) written_tl_claimant: Option<(DeclId, DeclId)>,
     /// The structured binding packs `...xs` declared so far (P1061,
     /// spec/sema.md §4.9).
@@ -1432,7 +1437,15 @@ pub struct Sema<'a, 'sm> {
     /// The subobject the next constructor call initializes, set by a
     /// mem-initializer and consumed by the outermost constructor call it
     /// builds (clang's `InitializedEntity` for bases, members and
-    /// delegation; spec/sema-class.md §4.9).
+    /// delegation; spec/sema-class.md §4.9). It stands for the call that
+    /// makes that subobject itself: nothing made on the way sees it (§3.4).
+    ///
+    /// Four of the places that take or put back the mark are guards that no
+    /// known program needs, because a mem-initializer's arguments are analysed
+    /// before the mark is set and most constructor paths take it first: the
+    /// take and the put back around a synthesized definition (`push_synth`,
+    /// `pop_synth`), the put back after an instantiation (`in_inst_context`)
+    /// and the take in `check_elided_ctor`.
     pub(crate) ctor_entity: Option<(class::InitEntity, kiln_ast::expr::ConstructionKind)>,
     /// The type a failed constructor call names instead of the class:
     /// the reference a list-initialized temporary binds to (`'const E &'`,
@@ -1921,6 +1934,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             cfg_body: cfg::BodyCfg::default(),
             uninit_scratch: uninit::Scratch::default(),
             inferred_noreturn: kiln_source::fx::FxHashSet::default(),
+            opaque_enum_uses: align_redecl::OpaqueEnumUses::default(),
             gsl_inferred_pointers: kiln_source::fx::FxHashSet::default(),
             in_typedef_instantiation: false,
             scopes: scope::ScopeStack::from(vec![scope::Scope {
@@ -2337,6 +2351,9 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         // a capture would hold it: held, the request would outlive it and
         // drop the next error printed, perhaps the only one (WP-3283).
         if self.inst.suppress_next_error.replace(false) && !unheld {
+            return;
+        }
+        if !unheld && self.hold_trait_error(&d) {
             return;
         }
         if !unheld

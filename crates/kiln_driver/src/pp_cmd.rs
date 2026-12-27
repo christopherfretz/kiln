@@ -445,24 +445,7 @@ impl Job<'_> {
         angled: bool,
     ) -> Option<FileId> {
         let list = self.search_list_in(sm.overlay());
-        let req = IncludeRequest {
-            kind: IncludeKind::Include,
-            name: self.path.to_owned(),
-            angled,
-            includer: None,
-            lookup_from: None,
-            name_span: Span::INVALID,
-            directive_span: Span::INVALID,
-        };
-        // Through the overlay, if any (spec/source.md "Overlay").
-        let wd = self.args.work_dir.clone();
-        let found = match sm.overlay() {
-            Some(o) => {
-                let fs = OverlayFs::new(wd, Arc::clone(o)).noting(sm.overlay_failures().clone());
-                HeaderSearch::new(fs, list).resolve(sm, &req)
-            }
-            None => HeaderSearch::new(RealFs::in_dir(wd), list).resolve(sm, &req),
-        };
+        let found = resolve_module_header(self.args, list, sm, self.path, angled);
         if found.is_none() {
             Diag::new(DiagId::drv_module_header_not_found, Span::INVALID)
                 .arg(self.path)
@@ -1168,12 +1151,7 @@ impl Job<'_> {
         let _write_ast = kiln_source::trace::Scope::with_detail("WriteAST", || out.clone());
         let bytes = bmi::write(&capsule);
         drop(capsule);
-        if let Err(e) = bmi::write_file(&a.fs_path(&out), &bytes) {
-            let why = if e.kind() == std::io::ErrorKind::NotFound {
-                "No such file or directory".to_owned()
-            } else {
-                e.to_string()
-            };
+        if let Err(why) = write_file(a, &out, &bytes) {
             Diag::new(DiagId::drv_cannot_open_output, Span::INVALID)
                 .arg(&out)
                 .arg(why)
@@ -1353,6 +1331,61 @@ fn module_file_stem(path: &str) -> String {
         .file_stem()
         .map_or_else(|| path.to_owned(), |s| s.to_string_lossy().into_owned());
     format!("{s}.pcm")
+}
+
+/// The header `name` of a `-fmodule-header=user|system` input, through
+/// the overlay of `sm`, if any (spec/source.md "Overlay").
+fn resolve_module_header(
+    args: &Args,
+    list: SearchList,
+    sm: &SourceManager,
+    name: &str,
+    angled: bool,
+) -> Option<kiln_pp::ResolvedInclude> {
+    let req = IncludeRequest {
+        kind: IncludeKind::Include,
+        name: name.to_owned(),
+        angled,
+        includer: None,
+        lookup_from: None,
+        name_span: Span::INVALID,
+        directive_span: Span::INVALID,
+    };
+    let wd = args.work_dir.clone();
+    match sm.overlay() {
+        Some(o) => {
+            let fs = OverlayFs::new(wd, Arc::clone(o)).noting(sm.overlay_failures().clone());
+            HeaderSearch::new(fs, list).resolve(sm, &req)
+        }
+        None => HeaderSearch::new(RealFs::in_dir(wd), list).resolve(sm, &req),
+    }
+}
+
+/// The path of the header `name` that a `-fmodule-header=user|system`
+/// input finds on disk, as the job will.
+pub(crate) fn module_header_path(
+    args: &Args,
+    tc: &Toolchain,
+    name: &str,
+    angled: bool,
+) -> Option<String> {
+    let sm = SourceManager::new();
+    sm.set_work_dir(args.work_dir.clone());
+    let list = build_search_list(args, tc, true, None);
+    resolve_module_header(args, list, &sm, name, angled)?.path
+}
+
+/// Writes a module file or precompiled header to `out`
+/// ([`bmi::write_file`]); an error if that is an input.
+pub(crate) fn write_file(args: &Args, out: &str, bytes: &[u8]) -> Result<(), String> {
+    args.check_output(out)?;
+    bmi::write_file(&args.fs_path(out), bytes).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            "No such file or directory".to_owned()
+        } else {
+            e.to_string()
+        }
+    })
 }
 
 /// The module file `--precompile` writes for `path`: `-o`, else

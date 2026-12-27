@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use kiln_ast::decl::DeclKind;
+use kiln_ast::decl::{DeclKind, FriendKind};
 use kiln_ast::lookup::LookupKind;
 use kiln_ast::names::DeclName;
 use kiln_ast::ns_lookup::{
@@ -3973,6 +3973,9 @@ mod wp5527;
 
 #[path = "ns_requal/wp5543.rs"]
 mod wp5543;
+
+#[path = "ns_requal/wp5560.rs"]
+mod wp5560;
 
 #[path = "ns_requal/wp5580.rs"]
 mod wp5580;

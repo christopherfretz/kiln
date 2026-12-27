@@ -902,6 +902,13 @@ impl Sema<'_, '_> {
             let node = AttrNode { b, ..implicit(AttrKind::FORMAT, loc, a) };
             attrs.push(self.ast.attrs.push(node));
         }
+        // As for the library function (`add_known_function_attrs`).
+        if !self.fp.math_errno
+            && !has(builtin::attr::CONST)
+            && builtin::const_without_errno(info.name)
+        {
+            attrs.push(self.ast.attrs.push(implicit(AttrKind::CONST, loc, 0)));
+        }
         let early = has(builtin::attr::CONST_EARLY);
         for (bit, kind) in [
             (builtin::attr::CONST_EARLY, AttrKind::CONST),
