@@ -3092,7 +3092,12 @@ argument pack whose type is still dependent (`S<T, 3>` of
 not that some entity of the unit has it. The test for it pairs each row
 with the symbol g++ defines at the line of the row's subject; that the
 names of a unit and of its object are equal as sets proves nothing (WP-6824).
-Two rules leave out what is not proved, each by region:
+A guard or a TLS function has no line: its name must be the one that follows
+from the symbol of the variable at the line (`_ZGV1vIiE` from `_Z1vIiE`,
+`_ZGV1v` from `v`). An implicit member of a closure type must be a member of
+the kind the row speaks of, in the closure type whose call operator is
+paired, and be defined at that line unless g++ makes no such member. Three
+rules leave out what is not proved, each by region:
 
 - *Holders of closure types.* What holds a lambda-expression is a function
   body with its mem-initializers, the initializer of a variable, or a
@@ -3110,7 +3115,11 @@ Two rules leave out what is not proved, each by region:
   unit. A stray unsettles each function on its chain, and each variable and
   data member declared directly in a scope on it, the global scope included.
   When the chain ends anywhere else, no holder of the unit is settled. An
-  instantiation is settled only when what it is instantiated from is.
+  instantiation is settled only when what it is instantiated from is. Nor is
+  a holder settled that has a lambda-expression with an explicit object
+  parameter, for any version: g++ 14 counts `[](this S)` with `[]`, and
+  `[](this auto)` apart from the generic lambdas of its signature, g++ 16
+  counts both by the whole signature.
 - *Guards and TLS functions.* They are named for a variable defined here
   whose whole initializer, default arguments and default member initializers
   it uses included, is made of listed forms
@@ -3123,6 +3132,16 @@ Two rules leave out what is not proved, each by region:
   then has no guard. A variable that extends the lifetime of a temporary is
   never in the list: g++ writes its guard `_ZGV1w_`, with or without
   `_ZGV1w` beside it. All of these are `NotModelled`.
+- *Variable templates* (`unit_symbols/gnu_templates.rs`). A specialization
+  of a variable template that is `const`, or whose partial or explicit
+  specialization is, has no name for its guard and its TLS initialization
+  function, for any version: g++ 13 and 14 make it internal and define
+  neither, g++ 16 defines both. The argument of a template that is not
+  `const` (`v<const int>`) does not matter. A specialization instantiated
+  from a template, or a partial specialization, whose first declaration is
+  `extern` has no name at all, nor has a closure type it holds: no g++
+  defines it. These are `NotModelled`; the closure types answer as those of
+  any holder that is not settled.
 
 These keep a Reason: a constrained template for g++ 14 and later
 (`NotModelled`: they write some constraints otherwise than clang); a
@@ -3165,8 +3184,9 @@ with the symbols `nm` lists for clang 19 and 22 and g++ 13, 14 and 16,
 and with the module kiln makes, and asks for a row for every symbol its
 objects define. For g++ its module `unit_symbols_pairing` pairs each row by
 line, for generated programs (each holder of closure types with a second
-lambda-expression in each position; each kind of variable with each
-initializer) and for written ones with their answers beside them.
+lambda-expression in each position, some converted to a pointer to function;
+each kind of variable with each initializer) and for written ones with their
+answers beside them.
 `KILN_REQUIRE_GNU="13 14 16"` makes a missing g++ a failure.
 `emission_query.rs` asks for the symbols of every unit of the corpus and
 compares them with the module.
