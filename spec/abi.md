@@ -2890,11 +2890,10 @@ a name only when its lambda-expression is found (`unit_symbols/places.rs`)
 in one of two places: the body of a function, or the initializer of a
 variable of a namespace or class. Not looked into are default arguments and
 default member initializers, the operands of `noexcept`, `sizeof` and
-`typeid`, requires-expressions, concepts, `_Generic` selections, case labels,
-array bounds, template arguments, base classes and specifiers. A closure
-type that is not found is `NotModelled`, with its members and what is named
-through it, and so are the other closure types of each function and variable
-around it, whose numbers it may shift. The conversion function of a closure
+`typeid`, case labels, array bounds, template arguments, base classes and
+specifiers. A closure type that is not found is `NotModelled`, with its
+members and what is named through it, and so are the other closure types of
+each function and variable around it, whose numbers it may shift. The conversion function of a closure
 type is `NotModelled`: g++ makes no symbol of it.
 
 *Attributes.* g++ writes some attributes into a name (`sysv_abi`, `ms_abi`
@@ -2909,12 +2908,12 @@ and template named in it. The attributes of function types are not kept in
 template arguments: where a unit has one that is not `noreturn`, each name
 with a function type is refused; where it has an attribute of another kind
 of type, or one on a `typedef`, each name with a type is. The attribute
-`nothrow` of a function type counts as one: only clang writes it (`Do`). An attribute the
-parser does not know leaves no node in the AST. Of those g++ 13, 14 and 16
-have, four of this kind change a name: `transaction_safe` (`PDxF…`),
-`transaction_unsafe` and `no_callee_saved_registers` of a function type, and
-`strub` of any type. A unit that spells one of these words, as an attribute
-or not, has the same names refused.
+`nothrow` of a function type counts as one: only clang writes it (`Do`). An
+attribute the parser does not know leaves no node in the AST. Of those g++
+13, 14 and 16 have, four of this kind change a name: `transaction_safe`
+(`PDxF…`), `transaction_unsafe` and `no_callee_saved_registers` of a
+function type, and `strub` of any type. A unit that spells one of these
+words, as an attribute or not, has the same names refused.
 
 *Abi tags.* A name with a tag has a shorter list of forms that may stand
 beside it (`TESTED_WITH_TAG`). The tag may be one of a namespace, a class
