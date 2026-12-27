@@ -2862,9 +2862,8 @@ and references, and specializations over these types.
 
 One form written otherwise is the qualifier of a dependent name in an
 expression of a signature (`X<T>::value`, WP-6761). g++ writes `sr` and
-the type as it writes a type anywhere in the name, its namespace included
-and substituted, with no `E` after it; clang writes the qualifier as
-spelled:
+the type with its namespace, substituted, with no `E` after it; clang
+writes the qualifier as spelled:
 
 | Written in namespace `n` | g++ | clang |
 |---|---|---|
@@ -2892,11 +2891,41 @@ name is given when all of it is made of the types above and of
   arguments; and `decltype` of `X<T>::value` or of a call.
 
 The function may be a member template of a class template specialization.
-Another form beside such a name in a template argument is
-`KnownDivergence`, though the qualifier is written as g++ writes it:
-nothing proves the rest equal. A dependent specialization or member type
-in a signature without such a name is `NotModelled`, and so is any other
-operand of `decltype`.
+Three forms made of these are refused, because g++ writes them otherwise:
+
+- A constant argument of a parameter whose type depends on the template's
+  other parameters. The parameter's type decides. While it is dependent
+  with the arguments given, g++ writes an expression, for a literal too
+  (`template <class T, T V> struct C`: `C<T, 3>` is `1CIT_XLi3EE`, not
+  `Li3E`); once it is known, the value converted to it
+  (`template <class T, class U, U V> struct D`: `D<T, long, 1 + 2>` is
+  `1DIT_lLl3EE`). `Ok` is given for a literal of exactly the known type
+  (`D<T, int, 3>`), for an operator over literals while the type is the
+  template's own parameter (`C<T, 1 + 2>`), for a template parameter as
+  the argument (`D<T, long, N>`), and for an argument with a name such as
+  `X<T>::n`. An alias template decides by its own parameters
+  as well.
+- `std::allocator<T>` as a qualifier, `T` the first parameter of its
+  template. g++ may take it for the class template itself and write `Sa`
+  without arguments and without a substitution (`srSa5value`,
+  `NSa4typeE`); whether it does depends on the place in the declaration,
+  on the version, and on the other declarations of the unit. As a type of
+  its own it keeps its arguments (`SaIT_E`) and is given, as are
+  `std::allocator` over any other type and the other abbreviations (`St`,
+  `Sb`, `Ss`, `Si`, `So`, `Sd`).
+- Two specializations that differ in parentheses only (`I<X<T>::n>` and
+  `I<(X<T>::n)>`): one type for g++, and one substitution.
+
+Which reason a refused signature has depends on where the scoped name is
+written. It is `KnownDivergence` where the name stands in a template
+argument of the return type or of a parameter's type, or of a type these
+name, reached through pointers, references, specializations and the
+qualifiers of member types: the qualifier diverges from clang's, whatever
+stands beside it. It is `NotModelled` where the name stands in a function
+type or an array type (`void (*)(enable_if_t<X<T>::value, T>)`,
+`enable_if_t<X<T>::value, T> (&)[2]`) or in the operand of `decltype`:
+these are not looked into. A dependent specialization or member type in a
+signature without such a name is `NotModelled` too.
 
 The other forms written otherwise (WP-6792; `mangle::gnu`), each compared
 with g++ 13, 14 and 16:
@@ -2925,16 +2954,10 @@ pack, and a function type without qualifiers, attributes or an exception
 specification. The last four are answered beside a member of a dependent
 type in an expression too.
 
-Beside a form of this table two parts of a dependent type are
-`KnownDivergence`, because the mangler writes them as clang does:
-
-- a literal for a template parameter whose type is still dependent, `C<T, 3>`
-  of `template <class T, T V> struct C`: g++ writes an expression
-  (`1CIT_XLi3EEE`), clang a value (`1CIT_Li3EE`);
-- `std::allocator<T>` over the first parameter of a template as a scope in an
-  expression: g++ writes `Sa` alone. In a member template it does so only when
-  another template of the unit names the type, so that name depends on the
-  rest of the unit.
+The three forms refused above are refused beside a form of this table too:
+`NotModelled` where the signature has no scoped name. So is a literal in an
+argument pack whose type is still dependent (`S<T, 3>` of
+`template <class T, T... V> struct S`).
 
 These keep a Reason: a constrained template for g++ 14 and later
 (`NotModelled`: they write some constraints otherwise than clang); a
@@ -2962,7 +2985,8 @@ function and for an asm label. `KnownDivergence` for g++ alone:
   member initializer of a class template, in one of the places that keep a
   Reason above;
 - a signature that names a member of a dependent type in an expression
-  beside a form that is not listed above;
+  beside a form that is not listed above, or in a form refused above,
+  unless a function type, an array type or `decltype` holds the name;
 - an explicit specialization of a `static` template of a namespace.
 
 Tests: `crates/kiln_codegen/tests/unit_symbols.rs` compares both ways

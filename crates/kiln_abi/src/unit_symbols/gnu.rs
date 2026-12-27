@@ -27,8 +27,8 @@ use kiln_ast::ids::{ArgListId, DeclId, ExprId, NnsId, QualType};
 use kiln_ast::names::{DeclName, DeclNameView};
 use kiln_ast::templates::SpecKind;
 use kiln_ast::types::{
-    ArgView, BuiltinType, ExcSpec, FuncInfo, FuncProto, Nns, TagKeyword, TemplateName, TypeFlags,
-    TypeView,
+    ArgView, BuiltinType, ExcSpec, FuncInfo, FuncProto, Nns, PrintOptions, TagKeyword, TemplateArg,
+    TemplateName, TypeFlags, TypeView, print_type,
 };
 use kiln_source::symbol::Symbol;
 
@@ -97,12 +97,6 @@ enum Mark {
     /// dependent specialization or a member of one, a member template of a
     /// specialization, a value, a pack, a function type.
     Specialized,
-    /// One of these that [`Form::answer`] never lets stand beside
-    /// [`Mark::Unlike`].
-    Strict,
-    /// A part of a dependent type that g++ writes otherwise and the mangler
-    /// does not: [`Form::literals`], [`Form::bare_allocator`].
-    Unlike,
 }
 
 /// The walk of a declaration's name.
@@ -112,14 +106,15 @@ struct Form<'a> {
     anon: &'a AnonIds,
     verdict: Option<Reason>,
     /// What the name holds ([`Mark`]).
-    marks: [bool; 7],
-    /// The walk is in an expression.
-    in_expr: bool,
+    marks: [bool; 5],
     /// The members of dependent types that qualify a name (`X<T>::Y::`), and
     /// those that are types of the signature: one that is both is one
     /// substitution for g++, two for the mangler.
     qualifiers: Vec<(NnsId, Symbol)>,
     members: Vec<(NnsId, Symbol)>,
+    /// The dependent specializations, canonical
+    /// ([`Self::parted_by_parens`]).
+    specializations: Vec<QualType>,
 }
 
 impl<'a> Form<'a> {
@@ -129,10 +124,10 @@ impl<'a> Form<'a> {
             version,
             anon,
             verdict: None,
-            marks: [false; 7],
-            in_expr: false,
+            marks: [false; 5],
             qualifiers: Vec::new(),
             members: Vec::new(),
+            specializations: Vec::new(),
         }
     }
 
@@ -141,17 +136,30 @@ impl<'a> Form<'a> {
         if (self.has(Mark::Beside) && !self.has(Mark::Own))
             || (self.has(Mark::Specialized) && !self.has(Mark::Named) && !self.has(Mark::Own))
             || self.qualifiers.iter().any(|q| self.members.contains(q))
+            || self.parted_by_parens()
         {
             self.fail(Reason::NotModelled);
-        }
-        if self.has(Mark::Unlike) && (self.has(Mark::Own) || self.has(Mark::Strict)) {
-            self.fail(Reason::KnownDivergence);
         }
         match self.verdict {
             None => Ok(()),
             Some(_) if self.has(Mark::Scoped) => Err(Reason::KnownDivergence),
             Some(r) => Err(r),
         }
+    }
+
+    /// Whether two specializations differ in parentheses only
+    /// (`I<X<T>::n>`, `I<(X<T>::n)>`): one type, so one substitution, for
+    /// g++, two for the mangler.
+    fn parted_by_parens(&self) -> bool {
+        let types = &self.ast.types;
+        let mut spelled: Vec<(String, QualType)> = Vec::new();
+        self.specializations.iter().any(|&q| {
+            let mut text = print_type(types, self.ast, q, PrintOptions::default());
+            text.retain(|c| !matches!(c, '(' | ')'));
+            let parted = spelled.iter().any(|(t, o)| *t == text && !types.same_type(*o, q));
+            spelled.push((text, q));
+            parted
+        })
     }
 
     /// Records that the name is not known to agree; that it is known to
@@ -168,92 +176,6 @@ impl<'a> Form<'a> {
 
     fn has(&self, m: Mark) -> bool {
         self.marks[m as usize]
-    }
-
-    /// [`Mark::Specialized`] in a form [`Mark::Unlike`] is refused beside.
-    fn strict(&mut self) {
-        self.mark(Mark::Specialized);
-        self.mark(Mark::Strict);
-    }
-
-    /// The arguments `list` of a specialization of template `t`: g++ writes
-    /// a literal for a parameter whose type is still dependent as an
-    /// expression (`C<T, 3>`: `1CIT_XLi3EEE`), clang as a value.
-    fn literals(&mut self, t: DeclId, list: ArgListId) {
-        let ast = self.ast;
-        let params: Vec<DeclId> = ast.template_info(t).map_or_else(Vec::new, |i| {
-            ast.lists.iter(ast.templates.param_list(i.params).params).collect()
-        });
-        let dependent = |q: QualType| {
-            let f = TypeFlags::DEPENDENT | TypeFlags::INSTANTIATION_DEPENDENT;
-            ast.types.flags(q.ty()).intersects(f)
-        };
-        let args = ast.types.args(list);
-        for (i, a) in args.iter().enumerate() {
-            let ty = params.get(i).or(params.last()).and_then(|&p| ast.decls.get(p).ty());
-            // The type of a parameter that another argument settles.
-            let settled = ty.is_some_and(|q| match ast.types.canonical_view(q) {
-                TypeView::CanonTemplateTypeParm { index, .. } => {
-                    args.get(index as usize).is_some_and(|x| match x.view() {
-                        ArgView::Type(x) => !dependent(x),
-                        _ => false,
-                    })
-                }
-                _ => !dependent(q),
-            });
-            if settled {
-                continue;
-            }
-            let mut e = match a.view() {
-                ArgView::Expr { expr, .. } => Some(expr),
-                ArgView::Profile(p) => ast.types.profile_expr(p),
-                _ => None,
-            };
-            while let Some(x) = e {
-                e = match ast.exprs.get(x).kind() {
-                    ExprKind::ParenExpr | ExprKind::ConstantExpr => Some(ast.exprs.operand(x)),
-                    ExprKind::SubstNonTypeTemplateParmExpr => Some(ast.exprs.subst_replacement(x)),
-                    ExprKind::IntegerLiteral | ExprKind::CXXBoolLiteralExpr => {
-                        self.mark(Mark::Unlike);
-                        None
-                    }
-                    _ => None,
-                };
-            }
-        }
-    }
-
-    /// Type `q` in the scope of a name in an expression: g++ writes `std::allocator<T>` over
-    /// the first parameter of a template there without its arguments (`Sa`),
-    /// in a member template only when the unit has the type from a template
-    /// that is no member of one too.
-    fn bare_allocator(&mut self, q: QualType) {
-        let ast = self.ast;
-        if !self.in_expr {
-            return;
-        }
-        let TypeView::TemplateSpecialization { name, args, .. } = ast.types.canonical_view(q)
-        else {
-            return;
-        };
-        let TemplateName::Template(t) =
-            ast.types.template_name_view(ast.types.canonical_template_name(name))
-        else {
-            return;
-        };
-        let first = |a: &kiln_ast::types::TemplateArg| match a.view() {
-            ArgView::Type(x) => {
-                ast.types.canonical(x).quals().is_empty()
-                    && matches!(
-                        ast.types.canonical_view(x),
-                        TypeView::CanonTemplateTypeParm { index: 0, pack: false, .. }
-                    )
-            }
-            _ => false,
-        };
-        if ast.in_std_namespace(t, "allocator") && ast.types.args(args).iter().all(first) {
-            self.mark(Mark::Unlike);
-        }
     }
 
     /// The name and the scopes of `d`.
@@ -536,7 +458,7 @@ impl<'a> Form<'a> {
         if template.is_some()
             && mangle::effective_ctx(ast, f).is_some_and(|c| ast.spec_info(c).is_some())
         {
-            self.strict();
+            self.mark(Mark::Specialized);
         }
         for d in [Some(f), Some(written), ast.instantiated_from(f)].into_iter().flatten() {
             if ast.redecls_of(d).any(|r| ast.templates.trailing_requires.contains(r)) {
@@ -620,7 +542,7 @@ impl<'a> Form<'a> {
             match a.view() {
                 ArgView::Value { ty, .. } if typed => self.value(ty, depth),
                 ArgView::Pack(l) if typed => {
-                    self.strict();
+                    self.mark(Mark::Specialized);
                     for x in ast.types.args(l) {
                         match x.view() {
                             ArgView::Type(q) => self.ty(q, depth),
@@ -638,7 +560,7 @@ impl<'a> Form<'a> {
     /// A value of type `q` as an argument: an integer or an enumerator.
     fn value(&mut self, q: QualType, depth: u32) {
         let ast = self.ast;
-        self.strict();
+        self.mark(Mark::Specialized);
         match ast.types.canonical_view(q) {
             TypeView::Builtin(b)
                 if plain_builtin(b)
@@ -659,7 +581,7 @@ impl<'a> Form<'a> {
     /// specification.
     fn function_type(&mut self, p: &FuncProto, depth: u32) {
         let ast = self.ast;
-        self.strict();
+        self.mark(Mark::Specialized);
         if p.info().with_trailing_return(false) != FuncInfo::new()
             || !matches!(ast.types.exc_spec(p), ExcSpec::None)
         {
@@ -669,30 +591,128 @@ impl<'a> Form<'a> {
         for &q in ast.types.params(p) {
             self.ty(q, depth);
         }
+        // A scoped name in a function type is not looked into.
+        if std::iter::once(&p.ret())
+            .chain(ast.types.params(p))
+            .any(|&q| self.names_scoped_value(q, depth))
+        {
+            self.fail(Reason::NotModelled);
+        }
     }
 
-    fn args(&mut self, list: ArgListId, depth: u32) {
-        for a in self.ast.types.args(list) {
-            match a.view() {
-                ArgView::Type(q) => self.ty(q, depth),
-                ArgView::Value { ty, .. } => self.value(ty, depth),
-                ArgView::Expr { expr, .. } => self.expr(expr, depth),
-                ArgView::Profile(p) => match self.ast.types.profile_expr(p) {
-                    Some(e) => self.expr(e, depth),
-                    None => self.fail(Reason::NotModelled),
-                },
+    /// The arguments `list`, those of template `of` where it is known.
+    fn args(&mut self, list: ArgListId, of: Option<DeclId>, depth: u32) {
+        for (i, a) in self.ast.types.args(list).iter().enumerate() {
+            let expr = match a.view() {
+                ArgView::Type(q) => {
+                    self.ty(q, depth);
+                    continue;
+                }
+                ArgView::Value { ty, .. } => {
+                    self.value(ty, depth);
+                    continue;
+                }
+                _ => self.argument_expr(a),
+            };
+            match expr {
+                Some(e) if of.is_none_or(|t| self.converted_alike(t, list, i, e)) => {
+                    self.expr(e, depth);
+                }
                 _ => self.fail(Reason::NotModelled),
             }
         }
     }
 
+    /// The expression that dependent argument `a` is.
+    fn argument_expr(&self, a: &TemplateArg) -> Option<ExprId> {
+        match a.view() {
+            ArgView::Expr { expr, .. } => Some(expr),
+            ArgView::Profile(p) => self.ast.types.profile_expr(p),
+            _ => None,
+        }
+    }
+
+    /// Whether g++ writes `e`, argument `i` of `list` for template `t`, as
+    /// the mangler does. An expression without a scoped name is a constant,
+    /// which g++ converts to the parameter's type once the other arguments
+    /// make that type known: `C<T, long, 1 + 2>` is `Ll3E`; not so a template
+    /// parameter, whose value is not known. While the type is
+    /// dependent the argument stays an expression, a literal too:
+    /// `C<T, T, 3>` is `XLi3EE`. The mangler has the constant for a type that
+    /// never depends on the arguments, else the expression, with a literal
+    /// as `Li3E`.
+    fn converted_alike(&self, t: DeclId, list: ArgListId, i: usize, mut e: ExprId) -> bool {
+        let ast = self.ast;
+        let Some(info) = ast.template_info(t) else { return false };
+        let params = ast.templates.param_list(info.params).params;
+        let param = ast.lists.iter::<DeclId>(params).nth(i);
+        let Some(ty) = param.and_then(|p| ast.decls.get(p).ty()) else { return false };
+        let ty = ast.types.canonical(ty);
+        if !self.is_dependent(ty) {
+            return true;
+        }
+        // The value of another template's parameter is converted already.
+        let mut converted = false;
+        loop {
+            e = match ast.exprs.get(e).kind() {
+                ExprKind::ParenExpr => ast.exprs.operand(e),
+                ExprKind::ConstantExpr => {
+                    converted = true;
+                    ast.exprs.operand(e)
+                }
+                ExprKind::SubstNonTypeTemplateParmExpr => {
+                    converted = true;
+                    ast.exprs.subst_replacement(e)
+                }
+                _ => break,
+            };
+        }
+        if self.is_scoped_value(e) || (!converted && self.names_parameter(e)) {
+            return true;
+        }
+        let literal = matches!(
+            ast.exprs.get(e).kind(),
+            ExprKind::IntegerLiteral | ExprKind::CXXBoolLiteralExpr
+        );
+        // `template <class T, T V>`: the argument for `T`.
+        let TypeView::CanonTemplateTypeParm { index, pack: false, .. } =
+            ast.types.canonical_view(ty)
+        else {
+            return false;
+        };
+        let Some(ArgView::Type(known)) =
+            ast.types.args(list).get(index as usize).map(TemplateArg::view)
+        else {
+            return false;
+        };
+        let known = ast.types.canonical(known).without_quals();
+        if self.is_dependent(known) {
+            // An alias template passes the converted argument on.
+            let alias = ast.decls.get(t).kind() == DeclKind::TypeAliasTemplate;
+            !literal && !converted && !alias
+        } else {
+            literal && ast.types.same_type(known, ast.exprs.get(e).ty())
+        }
+    }
+
+    /// Whether `e` names a template parameter that is not a pack.
+    fn names_parameter(&self, e: ExprId) -> bool {
+        let ast = self.ast;
+        ast.exprs.get(e).kind() == ExprKind::DeclRefExpr
+            && ast.template_parm(ast.exprs.decl(e)).is_some_and(|p| !p.pack)
+    }
+
+    fn is_dependent(&self, q: QualType) -> bool {
+        self.ast
+            .types
+            .flags(q.ty())
+            .intersects(TypeFlags::DEPENDENT | TypeFlags::INSTANTIATION_DEPENDENT)
+    }
+
     fn ty(&mut self, q: QualType, depth: u32) {
         let ast = self.ast;
         let Some(depth) = depth.checked_sub(1) else { return self.fail(Reason::NotModelled) };
-        let dependent = ast
-            .types
-            .flags(q.ty())
-            .intersects(TypeFlags::DEPENDENT | TypeFlags::INSTANTIATION_DEPENDENT);
+        let dependent = self.is_dependent(q);
         let view = if dependent { ast.types.view(q.ty()) } else { ast.types.canonical_view(q) };
         match view {
             TypeView::Builtin(b) => {
@@ -742,12 +762,12 @@ impl<'a> Form<'a> {
                 if !in_namespace {
                     return self.fail(Reason::NotModelled);
                 }
+                self.specializations.push(ast.types.canonical(q));
                 let packed = self.has_pack(t);
                 if packed && !alias {
                     return self.packed(q, t, depth);
                 }
-                self.args(args, depth);
-                self.literals(t, args);
+                self.args(args, Some(t), depth);
                 if alias {
                     if packed || !self.forwards(t) {
                         self.fail(Reason::NotModelled);
@@ -777,8 +797,9 @@ impl<'a> Form<'a> {
                 self.qualifier(nns, depth);
             }
             TypeView::DependentTemplateSpecialization { nns, args, .. } => {
+                self.specializations.push(ast.types.canonical(q));
                 self.qualifier(nns, depth);
-                self.args(args, depth);
+                self.args(args, None, depth);
             }
             TypeView::Decltype { expr, .. } => {
                 // `decltype(X<T>::value)`, `decltype(X<T>::f())`.
@@ -797,16 +818,25 @@ impl<'a> Form<'a> {
     /// arguments both families write as `J`...`E` once the type is canonical.
     fn packed(&mut self, q: QualType, t: DeclId, depth: u32) {
         let ast = self.ast;
-        self.strict();
+        self.mark(Mark::Specialized);
         self.entity(t, depth);
         let TypeView::TemplateSpecialization { args, .. } = ast.types.canonical_view(q) else {
             return self.fail(Reason::NotModelled);
         };
-        for a in ast.types.args(args) {
+        for (i, a) in ast.types.args(args).iter().enumerate() {
             match a.view() {
                 ArgView::Type(x) => self.ty(x, depth),
                 ArgView::Value { ty, .. } => self.value(ty, depth),
-                ArgView::Pack(l) => self.args(l, depth),
+                ArgView::Pack(l) => {
+                    let elements = ast.types.args(l).iter();
+                    if !elements
+                        .filter_map(|x| self.argument_expr(x))
+                        .all(|e| self.converted_alike(t, args, i, e))
+                    {
+                        self.fail(Reason::NotModelled);
+                    }
+                    self.args(l, None, depth);
+                }
                 _ => self.fail(Reason::NotModelled),
             }
         }
@@ -837,7 +867,7 @@ impl<'a> Form<'a> {
         let TypeView::TemplateSpecialization { args, alias: false, .. } = view else {
             return false;
         };
-        let of = |a: &kiln_ast::types::TemplateArg| match a.view() {
+        let of = |a: &TemplateArg| match a.view() {
             ArgView::Type(q) => match ast.types.canonical_view(q) {
                 TypeView::CanonTemplateTypeParm { index, .. } => Some(index),
                 _ => None,
@@ -858,7 +888,9 @@ impl<'a> Form<'a> {
         let Some(depth) = depth.checked_sub(1) else { return self.fail(Reason::NotModelled) };
         match self.ast.types.nns_view(n) {
             Nns::Type { ty, .. } => {
-                self.bare_allocator(ty);
+                if self.is_allocator_of_first(ty) {
+                    self.fail(Reason::NotModelled);
+                }
                 self.ty(ty, depth);
             }
             Nns::Identifier { prefix: Some(p), name } => {
@@ -869,17 +901,42 @@ impl<'a> Form<'a> {
         }
     }
 
+    /// Whether `ty` is `std::allocator<P>`, `P` the first parameter of its
+    /// template. As a qualifier that can be the class template itself for
+    /// g++, which it writes `Sa` without arguments: by the place in the
+    /// declaration, the version, and what else the unit declares. The other
+    /// standard abbreviations stand for whole types, or keep the arguments.
+    fn is_allocator_of_first(&self, ty: QualType) -> bool {
+        let ast = self.ast;
+        let TypeView::TemplateSpecialization { name, args, .. } =
+            ast.types.canonical_view(ast.types.canonical(ty))
+        else {
+            return false;
+        };
+        let TemplateName::Template(t) =
+            ast.types.template_name_view(ast.types.canonical_template_name(name))
+        else {
+            return false;
+        };
+        let first = ast.types.args(args).first().is_some_and(|a| match a.view() {
+            ArgView::Type(q) => {
+                let q = ast.types.canonical(q);
+                q.without_quals() == q
+                    && matches!(
+                        ast.types.canonical_view(q),
+                        TypeView::CanonTemplateTypeParm { index: 0, .. }
+                    )
+            }
+            _ => false,
+        });
+        first && mangle::is_std_allocator(ast, t)
+    }
+
     /// Expression `e` of a dependent type: a member named through a
     /// dependent type (`X<T>::value`), a call of one without arguments, and
     /// `!`, `&&`, `||`, `+` and `==` over these and `int` and `bool`
     /// literals.
     fn expr(&mut self, e: ExprId, depth: u32) {
-        let outer = std::mem::replace(&mut self.in_expr, true);
-        self.operand(e, depth);
-        self.in_expr = outer;
-    }
-
-    fn operand(&mut self, e: ExprId, depth: u32) {
         let ast = self.ast;
         let Some(depth) = depth.checked_sub(1) else { return self.fail(Reason::NotModelled) };
         let n = ast.exprs.get(e);
@@ -913,12 +970,12 @@ impl<'a> Form<'a> {
                     Some(_) => self.fail(Reason::NotModelled),
                     None => self.mark(Mark::Beside),
                 }
-                self.args(args, depth);
+                self.args(args, None, depth);
             }
             ExprKind::CallExpr => {
                 self.expr(ast.exprs.callee(e), depth);
                 for a in ast.lists.iter::<ExprId>(ast.exprs.call_args(e)) {
-                    self.strict();
+                    self.mark(Mark::Specialized);
                     self.expr(a, depth);
                 }
             }
@@ -956,7 +1013,7 @@ impl<'a> Form<'a> {
     /// The declaration `DeclRefExpr` `e` names.
     fn referenced(&mut self, e: ExprId, depth: u32) {
         let ast = self.ast;
-        self.strict();
+        self.mark(Mark::Specialized);
         let d = ast.exprs.decl(e);
         if let Some(p) = ast.template_parm(d) {
             if p.pack {

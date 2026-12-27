@@ -1488,6 +1488,7 @@ int use() { c1(1); a1(1, 2L); a2(1, 2L); a3(1, 2, 3); a4(1, 2, 3); a5<3>(1); a6(
             &[
                 "_Z2a2IilENSt9enable_ifIXaasrSa5valuesrSaIT0_E5valueEvE4typeET_S1_",
                 "_Z2b2IiENSt9enable_ifIXsrSt4is_xINSa2InEE5valueEvE4typeET_",
+                "_Z2b3IiEiT_PNSaIS0_E2InE",
                 "_Z2b4IJiEEvDpT_",
                 "_ZN1MIiE1IIiE1kIiEENSt9enable_ifIXsrSaIT_E5valueEvE4typeES5_",
                 "_ZN1MIiE1fIiEENSt9enable_ifIXsrSaIT_E5valueEvE4typeES3_",

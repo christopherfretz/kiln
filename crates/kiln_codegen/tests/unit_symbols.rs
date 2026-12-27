@@ -468,6 +468,92 @@ void use(unsigned long* p) { using namespace n; using namespace n::m;
         ],
     },
     Case {
+        name: "scoped names beside dependent parameter types and std abbreviations",
+        src: scoped!(
+            "
+} }
+namespace std {
+template <class C> struct char_traits {};
+template <class T> struct allocator { static constexpr bool value = true; using type = T; static constexpr bool f() { return true; } template <class U> struct In { static constexpr bool value = true; }; };
+template <class C, class T = char_traits<C>, class A = allocator<C>> struct basic_string { static constexpr bool value = true; using type = C; };
+template <class C, class T = char_traits<C>> struct basic_istream { static constexpr bool value = true; };
+template <class C, class T = char_traits<C>> struct basic_ostream { static constexpr bool value = true; };
+template <class C, class T = char_traits<C>> struct basic_iostream { static constexpr bool value = true; };
+}
+namespace n {
+template <class T, T V> struct Val { static constexpr bool value = true; };
+template <class T, class U, U V> struct Val2 { static constexpr bool value = true; };
+template <class T, int V> struct IntVal { static constexpr bool value = true; };
+template <class T, auto V> struct AutoVal { static constexpr bool value = true; };
+template <class T, int V> using ValInt = IntVal<T, V>;
+namespace m {
+template <class T> std::enable_if_t<Val2<T, int, 3>::value, H> lit_known(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Val2<T, bool, true>::value, H> lit_known_bool(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Val2<T, int, (3)>::value, H> lit_known_paren(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<IntVal<T, 3>::value && AutoVal<T, 3>::value, H> lit_nondep(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<IntVal<T, 1 + 2>::value, H> lit_nondep_sum(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Val<T, 1 + 2>::value, H> dep_sum(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Val<T, !false>::value, H> dep_not(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Val<T, Trait<T>::n>::value && Val<int, Trait<T>::n>::value, H> dep_scoped(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Val<T, 1 + Trait<T>::n>::value, H> dep_scoped_sum(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<ValInt<T, 3>::value, H> lit_alias(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<std::allocator<T*>::value, typename std::allocator<T*>::type> al_pointer(T*, T*) { return 0; }
+template <class T> std::enable_if_t<std::allocator<const T>::value, H> al_const(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Trait<std::allocator<T>>::value, std::allocator<T>*> al_argument(T*, T*) { return 0; }
+template <class T> std::enable_if_t<std::basic_string<T>::value, H> str_all(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Trait<T>::value, typename std::basic_string<T>::type> str_type(T*, T*) { return 0; }
+template <class T> std::enable_if_t<Default<T, std::basic_string<char>>::value, std::basic_string<char>*> str_char(T*, T*) { return 0; }
+template <class T> std::enable_if_t<Default<T, const std::basic_string<char>>::value, H> str_const(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<std::basic_istream<T>::value && std::basic_ostream<T>::value && std::basic_iostream<T>::value, H> streams(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Default<T, std::basic_istream<char>>::value && Default<T, std::basic_ostream<char>>::value && Default<T, std::basic_iostream<char>>::value, H> streams_char(T*, T*) { return {1}; }
+template <class T> H par_known(T*, Val2<T, int, 3>*, Val2<T, int, 3>*, std::enable_if_t<Trait<T>::value, int*>) { return {1}; }
+template <class T, class U> std::enable_if_t<std::allocator<U>::value, H> al_second(T*, U*) { return {1}; }
+} }
+void use(unsigned long* p, int* q) {
+  using namespace n; using namespace n::m;
+  lit_known(p, p); lit_known_bool(p, p); lit_known_paren(p, p); lit_nondep(p, p);
+  lit_nondep_sum(p, p); dep_sum(p, p); dep_not(p, p); dep_scoped(p, p); dep_scoped_sum(p, p);
+  lit_alias(p, p); al_pointer(p, p); al_const(p, p); al_argument(p, p); str_all(p, p);
+  str_type(p, p); str_char(p, p); str_const(p, p); streams(p, p); streams_char(p, p);
+  par_known(p, (Val2<unsigned long, int, 3>*)0, (Val2<unsigned long, int, 3>*)0, q); al_second(p, q);
+}
+"
+        ),
+        idle: &[
+            "_ZN1n1m5TraitISaImEE1fEi",
+            "_ZN1n1m5TraitISaImEE1nE",
+            "_ZN1n1m5TraitISaImEE5valueE",
+            "_ZN1n1m5TraitImE1fEi",
+            "_ZN1n1m5TraitImE1nE",
+            "_ZN1n1m5TraitImE5valueE",
+            "_ZN1n3ValIiLi3EE5valueE",
+            "_ZN1n3ValImLm1EE5valueE",
+            "_ZN1n3ValImLm3EE5valueE",
+            "_ZN1n3ValImLm4EE5valueE",
+            "_ZN1n4Val2ImbLb1EE5valueE",
+            "_ZN1n4Val2ImiLi3EE5valueE",
+            "_ZN1n6IntValImLi3EE5valueE",
+            "_ZN1n7AutoValImLi3EE5valueE",
+            "_ZN1n7DefaultImKSsE5valueE",
+            "_ZN1n7DefaultImSdE5valueE",
+            "_ZN1n7DefaultImSiE5valueE",
+            "_ZN1n7DefaultImSoE5valueE",
+            "_ZN1n7DefaultImSsE5valueE",
+            "_ZNSaIKmE1fEv",
+            "_ZNSaIKmE5valueE",
+            "_ZNSaIPmE1fEv",
+            "_ZNSaIPmE5valueE",
+            "_ZNSaIiE1fEv",
+            "_ZNSaIiE5valueE",
+            "_ZNSbImSt11char_traitsImESaImEE5valueE",
+            "_ZNSt13basic_istreamImSt11char_traitsImEE5valueE",
+            "_ZNSt13basic_ostreamImSt11char_traitsImEE5valueE",
+            "_ZNSt14basic_iostreamImSt11char_traitsImEE5valueE",
+        ],
+        clang: &[],
+        gnu: &[],
+    },
+    Case {
         name: "scoped names that keep a reason",
         src: scoped!(
             "
@@ -478,6 +564,33 @@ template <class T, bool B = true> struct Flag { static constexpr bool value = tr
 template <class T, class U> using Unused = typename Outer<T>::type;
 template <bool B, class T, class U> using Third = typename std::enable_if<B, T>::type;
 struct Class { template <class T> struct In { static constexpr bool value = true; }; };
+}
+namespace std {
+template <class C> struct char_traits {};
+template <class T> struct allocator { static constexpr bool value = true; using type = T; static constexpr bool f() { return true; } template <class U> struct In { static constexpr bool value = true; }; };
+template <class C, class T = char_traits<C>, class A = allocator<C>> struct basic_string { static constexpr bool value = true; using type = C; };
+template <class C, class T = char_traits<C>> struct basic_istream { static constexpr bool value = true; };
+template <class C, class T = char_traits<C>> struct basic_ostream { static constexpr bool value = true; };
+template <class C, class T = char_traits<C>> struct basic_iostream { static constexpr bool value = true; };
+}
+namespace n {
+template <class T, T V> struct Val { static constexpr bool value = true; };
+template <class T, class U, U V> struct Val2 { static constexpr bool value = true; };
+template <class T, int V> struct IntVal { static constexpr bool value = true; };
+template <class T, auto V> struct AutoVal { static constexpr bool value = true; };
+template <class T, typename Outer<T>::type::type V> struct MemVal { static constexpr bool value = true; };
+template <class T, class U = Val<T, 3>> struct DefVal { static constexpr bool value = true; };
+template <class T, T V> using DepAlias = IntVal<T, V>; template <class T, bool V> using BoolAlias = Val<T, V>;
+template <class T> using Alloc = std::allocator<T>;
+template <class T, class U = typename std::allocator<T>::type> struct DefAlloc { static constexpr bool value = true; };
+struct Ops { struct Nest {}; static constexpr bool value = true; int operator()(); int operator[](int); operator int(); int operator+(); };
+template <class T> struct AllocIn { template <class U> static std::enable_if_t<std::allocator<U>::value, H> al_in(U*) { return {1}; } };
+struct Calls : Ops {
+  template <class T> auto op_call_operator(T*) -> decltype(T::operator()()) { return 0; }
+  template <class T> auto op_index(T*) -> decltype(T::operator[](1)) { return 0; }
+  template <class T> auto op_convert(T*) -> decltype(T::operator int()) { return 0; }
+  template <class T> auto op_plus(T*) -> decltype(T::operator+()) { return 0; }
+};
 namespace m {
 template <class T> std::enable_if_t<Pack<T, T>::value, H> pack(T*, T*) { return {1}; }
 template <class T> std::enable_if_t<Flag<T>::value, H> default_value(T*, T*) { return {1}; }
@@ -496,6 +609,33 @@ template <class T, std::enable_if_t<Trait<T>::value, int> = 0> H parameter(T*, T
 template <class T> std::enable_if_t<sizeof(Trait<T>) == 1, H> size(T*, T*) { return {1}; }
 template <class T> auto dec_paren(T*, T*) -> decltype((Trait<T>::value)) { return Trait<T>::value; }
 template <class T> auto dec_and(T*, T*) -> decltype(Trait<T>::value && true) { return true; }
+template <class T> std::enable_if_t<Val<T, 3>::value, H> lit_dep(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Val<T, (3)>::value, H> lit_dep_paren(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Val<T, true>::value, H> lit_dep_bool(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Trait<Val<T, 3>>::value, H> lit_dep_arg(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Trait<T>::value, Val<T, 3>*> lit_dep_result(T*, T*) { return 0; }
+template <class T> std::enable_if_t<MemVal<T, 1>::value, H> lit_member(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<DefVal<T>::value, H> lit_default(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<DepAlias<T, 3>::value, H> lit_alias_dep(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<BoolAlias<T, 1>::value, H> lit_alias_bool(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Val2<T, long, 3>::value, H> lit_convert(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Val2<T, int, 1 + 2>::value, H> lit_convert_sum(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<std::allocator<T>::value, H> al_value(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<std::allocator<T>::f(), H> al_call(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Trait<T>::value, typename std::allocator<T>::type> al_type(T*, T*) { return 0; }
+template <class T> std::enable_if_t<std::allocator<T>::template In<T>::value, H> al_member(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Alloc<T>::value, H> al_alias(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<DefAlloc<T>::value, H> al_default(T*, T*) { return {1}; }
+template <class T> std::enable_if_t<Trait<T>::n == 3, Int<-Trait<T>::n>*> un_minus(T*, T*) { return 0; }
+template <class T> std::enable_if_t<Trait<T>::n == 3, Int<~Trait<T>::n>*> un_tilde(T*, T*) { return 0; }
+template <class T> std::enable_if_t<Trait<T>::n == 3, Int<+Trait<T>::n>*> un_plus(T*, T*) { return 0; }
+template <class T> std::enable_if_t<Trait<T>::value, Default<Int<Trait<T>::n>, Int<(Trait<T>::n)>>*> parens(T*, T*) { return 0; }
+template <class T> std::enable_if_t<Trait<T>::value, struct Trait<T>::Nest*> kw_member(T*, T*) { return 0; }
+template <class T> H al_par(T*, std::enable_if_t<std::allocator<T>::value, int*>) { return {1}; }
+template <class T> auto al_dec(T*, T*) -> decltype(std::allocator<T>::value) { return true; }
+template <class T> std::enable_if_t<T::value, struct T::Nest*> kw_parameter(T*) { return 0; }
+template <class T> H in_function(void (*)(std::enable_if_t<Trait<T>::value, T>), T*) { return {1}; }
+template <class T> H in_array(std::enable_if_t<Trait<T>::value, T> (&)[2], T*) { return {1}; }
 } }
 void use(unsigned long* p) {
   using namespace n; using namespace n::m;
@@ -504,36 +644,95 @@ void use(unsigned long* p) {
   call_template(p, p); cast(p, p); minus(p, p); literal_long(p, p); parameter(p, p); size(p, p);
   dec_paren(p, p); dec_and(p, p);
   no_scoped_name(p, p); no_scoped_type(p, (Trait<unsigned long>*)0);
+  lit_dep(p, p); lit_dep_paren(p, p); lit_dep_bool(p, p); lit_dep_arg(p, p);
+  lit_dep_result(p, p); lit_member(p, p); lit_default(p, p); lit_alias_dep(p, p);
+  lit_alias_bool(p, p); lit_convert(p, p); lit_convert_sum(p, p); al_value(p, p); al_call(p, p);
+  al_type(p, p); al_member(p, p); al_alias(p, p); al_default(p, p); un_minus(p, p);
+  un_tilde(p, p); un_plus(p, p); parens(p, p); kw_member(p, p); al_dec(p, p);
+  al_par(p, (int*)0); AllocIn<int>::al_in(p); Ops o; Calls c; kw_parameter(&o);
+  c.op_call_operator(&o); c.op_index(&o); c.op_convert(&o); c.op_plus(&o);
+  unsigned long a[2]; in_function(0, p); in_array(a, p);
 }
 "
         ),
         idle: &[
+            "_ZN1n1m5TraitINS_3ValImLm3EEEE1fEi",
+            "_ZN1n1m5TraitINS_3ValImLm3EEEE1nE",
+            "_ZN1n1m5TraitINS_3ValImLm3EEEE5valueE",
             "_ZN1n1m5TraitImE1fEi",
             "_ZN1n1m5TraitImE1gImEEbv",
             "_ZN1n1m5TraitImE1nE",
             "_ZN1n1m5TraitImE4Nest5valueE",
+            "_ZN1n3Ops5valueE",
+            "_ZN1n3OpsclEv",
+            "_ZN1n3OpscviEv",
+            "_ZN1n3OpsixEi",
+            "_ZN1n3OpspsEv",
+            "_ZN1n3ValImLm1EE5valueE",
+            "_ZN1n3ValImLm3EE5valueE",
             "_ZN1n4FlagImLb1EE5valueE",
             "_ZN1n4PackIJmmEE5valueE",
+            "_ZN1n4Val2ImiLi3EE5valueE",
+            "_ZN1n4Val2ImlLl3EE5valueE",
             "_ZN1n5Class2InImE5valueE",
             "_ZN1n5OuterImE5valueE",
+            "_ZN1n6DefValImNS_3ValImLm3EEEE5valueE",
+            "_ZN1n6IntValImLi3EE5valueE",
+            "_ZN1n6MemValImLm1EE5valueE",
+            "_ZN1n8DefAllocImmE5valueE",
             "_ZN6GlobalImE5valueE",
+            "_ZNSaImE1fEv",
+            "_ZNSaImE2InImE5valueE",
+            "_ZNSaImE5valueE",
         ],
         clang: &[],
         gnu: &[
+            "_ZN1n1m10al_defaultImEENSt9enable_ifIXsrNS_8DefAllocIT_NSa4typeEEE5valueENS_1HEE4typeEPS4_SA_",
+            "_ZN1n1m10lit_memberImEENSt9enable_ifIXsrNS_6MemValIT_XLi1EEEE5valueENS_1HEE4typeEPS4_S9_",
+            "_ZN1n1m11in_functionImEENS_1HEPFvNSt9enable_ifIXsrNS0_5TraitIT_EE5valueES5_E4typeEEPS5_",
+            "_ZN1n1m11lit_convertImEENSt9enable_ifIXsrNS_4Val2IT_lLl3EEE5valueENS_1HEE4typeEPS4_S9_",
+            "_ZN1n1m11lit_defaultImEENSt9enable_ifIXsrNS_6DefValIT_NS_3ValIS4_XLi3EEEEEE5valueENS_1HEE4typeEPS4_SB_",
+            "_ZN1n1m11lit_dep_argImEENSt9enable_ifIXsrNS0_5TraitINS_3ValIT_XLi3EEEEEE5valueENS_1HEE4typeEPS5_SB_",
             "_ZN1n1m12class_memberImEENSt9enable_ifIXsrNS_5Class2InIT_EE5valueENS_1HEE4typeEPS5_SA_",
+            "_ZN1n1m12kw_parameterINS_3OpsEEENSt9enable_ifIXsrT_5valueEPNS4_4NestEE4typeEPS4_",
+            "_ZN1n1m12lit_dep_boolImEENSt9enable_ifIXsrNS_3ValIT_XLb1EEEE5valueENS_1HEE4typeEPS4_S9_",
             "_ZN1n1m12literal_longImEENSt9enable_ifIXeqsrNS0_5TraitIT_EE1nLl3EENS_1HEE4typeEPS4_S9_",
             "_ZN1n1m12unused_aliasImEENSt9enable_ifIXsrNS_5OuterIT_E4typeE5valueENS_1HEE4typeEPS4_SA_",
             "_ZN1n1m13call_templateImEENSt9enable_ifIXclsrNS0_5TraitIT_EE1gIS4_EEENS_1HEE4typeEPS4_S9_",
+            "_ZN1n1m13lit_alias_depImEENSt9enable_ifIXsrNS_6IntValIT_XLi3EEEE5valueENS_1HEE4typeEPS4_S9_",
+            "_ZN1n1m13lit_dep_parenImEENSt9enable_ifIXsrNS_3ValIT_XLi3EEEE5valueENS_1HEE4typeEPS4_S9_",
             "_ZN1n1m13nest_and_typeImEENSt9enable_ifIXsrNS0_5TraitIT_E4NestE5valueEPS6_E4typeEPS4_SA_",
+            "_ZN1n1m14lit_alias_boolImEENSt9enable_ifIXsrNS_3ValIT_XLb1EEEE5valueENS_1HEE4typeEPS4_S9_",
+            "_ZN1n1m14lit_dep_resultImEENSt9enable_ifIXsrNS0_5TraitIT_EE5valueEPNS_3ValIS4_XLi3EEEEE4typeEPS4_SB_",
             "_ZN1n1m14no_scoped_nameImEENS0_5TraitIT_E4typeEPS3_S6_",
             "_ZN1n1m14no_scoped_typeImEENS_1HEPT_PNS0_5TraitIS3_EE",
+            "_ZN1n1m15lit_convert_sumImEENSt9enable_ifIXsrNS_4Val2IT_iLi3EEE5valueENS_1HEE4typeEPS4_S9_",
             "_ZN1n1m15unused_in_thirdImEENSt9enable_ifIXsrNS_5OuterIT_EE5valueENS_1HEE4typeEPS4_S9_",
             "_ZN1n1m4castImEENSt9enable_ifIXcvbsrNS0_5TraitIT_EE5valueENS_1HEE4typeEPS4_S9_",
             "_ZN1n1m4sizeImEENSt9enable_ifIXeqstNS0_5TraitIT_EELi1EENS_1HEE4typeEPS4_S9_",
             "_ZN1n1m5minusImEENSt9enable_ifIXeqmisrNS0_5TraitIT_EE1nLi2ELi1EENS_1HEE4typeEPS4_S9_",
+            "_ZN1n1m6al_decImEEDtsrSaIT_E5valueEPS2_S5_",
+            "_ZN1n1m6al_parImEENS_1HEPT_NSt9enable_ifIXsrSaIS3_E5valueEPiE4typeE",
+            "_ZN1n1m6parensImEENSt9enable_ifIXsrNS0_5TraitIT_EE5valueEPNS_7DefaultI3IntIXsrS5_1nEES8_EEE4typeEPS4_SD_",
+            "_ZN1n1m7al_callImEENSt9enable_ifIXclsrSa1fEENS_1HEE4typeEPT_S7_",
+            "_ZN1n1m7al_typeImEENSt9enable_ifIXsrNS0_5TraitIT_EE5valueENSa4typeEE4typeEPS4_S9_",
             "_ZN1n1m7dec_andImEEDTaasrNS0_5TraitIT_EE5valueLb1EEPS3_S6_",
+            "_ZN1n1m7lit_depImEENSt9enable_ifIXsrNS_3ValIT_XLi3EEEE5valueENS_1HEE4typeEPS4_S9_",
+            "_ZN1n1m7un_plusImEENSt9enable_ifIXeqsrNS0_5TraitIT_EE1nLi3EEP3IntIXpssrS5_1nEEE4typeEPS4_SB_",
+            "_ZN1n1m8al_aliasImEENSt9enable_ifIXsrSa5valueENS_1HEE4typeEPT_S7_",
+            "_ZN1n1m8al_valueImEENSt9enable_ifIXsrSa5valueENS_1HEE4typeEPT_S7_",
+            "_ZN1n1m8in_arrayImEENS_1HERA2_NSt9enable_ifIXsrNS0_5TraitIT_EE5valueES5_E4typeEPS5_",
+            "_ZN1n1m8un_minusImEENSt9enable_ifIXeqsrNS0_5TraitIT_EE1nLi3EEP3IntIXngsrS5_1nEEE4typeEPS4_SB_",
+            "_ZN1n1m8un_tildeImEENSt9enable_ifIXeqsrNS0_5TraitIT_EE1nLi3EEP3IntIXcosrS5_1nEEE4typeEPS4_SB_",
+            "_ZN1n1m9al_memberImEENSt9enable_ifIXsrNSa2InIT_EE5valueENS_1HEE4typeEPS4_S9_",
             "_ZN1n1m9dec_parenImEEDTsrNS0_5TraitIT_EE5valueEPS3_S6_",
+            "_ZN1n1m9kw_memberImEENSt9enable_ifIXsrNS0_5TraitIT_EE5valueEPNS5_4NestEE4typeEPS4_SA_",
             "_ZN1n1m9parameterImLi0EEENS_1HEPT_S4_",
+            "_ZN1n5Calls10op_convertINS_3OpsEEEDTclsrT_oncviEEPS3_",
+            "_ZN1n5Calls16op_call_operatorINS_3OpsEEEDTclsrT_onclEEPS3_",
+            "_ZN1n5Calls7op_plusINS_3OpsEEEDTclsrT_onplEEPS3_",
+            "_ZN1n5Calls8op_indexINS_3OpsEEEDTclsrT_onixLi1EEEPS3_",
+            "_ZN1n7AllocInIiE5al_inImEENSt9enable_ifIXsrSa5valueENS_1HEE4typeEPT_",
         ],
     },
 ];
@@ -928,6 +1127,38 @@ fn a_scoped_name_beside_another_form_keeps_its_reason() {
         ("dec_and", NotModelled),
         ("no_scoped_name", NotModelled),
         ("no_scoped_type", NotModelled),
+        ("lit_dep", KnownDivergence),
+        ("lit_dep_paren", KnownDivergence),
+        ("lit_dep_bool", KnownDivergence),
+        ("lit_dep_arg", KnownDivergence),
+        ("lit_dep_result", KnownDivergence),
+        ("lit_member", KnownDivergence),
+        ("lit_default", KnownDivergence),
+        ("lit_alias_dep", KnownDivergence),
+        ("lit_alias_bool", KnownDivergence),
+        ("lit_convert", KnownDivergence),
+        ("lit_convert_sum", KnownDivergence),
+        ("al_value", KnownDivergence),
+        ("al_call", KnownDivergence),
+        ("al_type", KnownDivergence),
+        ("al_member", KnownDivergence),
+        ("al_alias", KnownDivergence),
+        ("al_default", KnownDivergence),
+        ("un_minus", KnownDivergence),
+        ("un_tilde", KnownDivergence),
+        ("un_plus", KnownDivergence),
+        ("parens", KnownDivergence),
+        ("kw_member", KnownDivergence),
+        ("al_par", KnownDivergence),
+        ("al_in", KnownDivergence),
+        ("kw_parameter", KnownDivergence),
+        ("al_dec", NotModelled),
+        ("op_call_operator", NotModelled),
+        ("op_index", NotModelled),
+        ("op_convert", NotModelled),
+        ("op_plus", NotModelled),
+        ("in_function", NotModelled),
+        ("in_array", NotModelled),
     ];
     for version in [13, 14, 16] {
         for (name, reason) in want {
