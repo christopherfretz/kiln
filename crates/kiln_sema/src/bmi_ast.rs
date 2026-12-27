@@ -181,6 +181,14 @@ pub(crate) struct BmiState {
     /// The main unit's declaration image is wanted
     /// ([`Sema::record_module_image`], spec/modules.md §11.11 "Part 2a").
     pub(crate) record_image: bool,
+    /// The main unit has an attribute argument that no declaration image
+    /// can be written with ([`Sema::watch_image_argument`]).
+    pub(crate) argument_made: bool,
+    /// How many instantiations and substitutions [`Sema::push_inst_frame`]
+    /// let start, and exception specifications of defaulted members were
+    /// computed. Only a difference within one parse is read
+    /// ([`Sema::watch_image_argument`]).
+    pub(crate) started: u32,
 }
 
 impl std::fmt::Debug for BmiState {
@@ -190,6 +198,7 @@ impl std::fmt::Debug for BmiState {
             .field("tables", &self.tables.iter().map(|t| (t.unit, t.map.len())).collect::<Vec<_>>())
             .field("hits", &self.hits)
             .field("record_image", &self.record_image)
+            .field("argument_made", &self.argument_made)
             .finish_non_exhaustive()
     }
 }

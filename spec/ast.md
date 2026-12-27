@@ -15639,6 +15639,57 @@ the attribute's `(`.
 test `thread_safety_arguments_are_entries` and the carry test
 `thread_safety_arguments_keep_the_image`.
 
+**The type of `preferred_type` (WP-6602).** The argument of
+`__attribute__((preferred_type(E)))` and `[[clang::preferred_type(E)]]`
+is parsed as a type-id where the attribute is written, with the table on
+or off (spec/parse.md, "Arguments"), so its names are entries as in any
+other type-id: with the member they belong to around them, at their
+spelling in a macro's argument, and in C too. A name that is not found
+is an error and drops the attribute. A dependent name is `DEPENDENT`;
+no pattern node is remembered for it (§18.9.4) and no specialization
+has a row, as clang substitutes nothing in this attribute and sema keeps
+none. Only the entries of the argument itself go without nodes
+(`WrittenRefs::begin_unattached`): a specialization that the argument
+instantiates (`preferred_type(Via<E>::type)`) has its rows and misses, so
+the argument is no quiet window (§18.19). In `#pragma clang attribute` and `__builtin_has_attribute` the
+argument is still skipped as tokens.
+
+No type or expression of the unit holds what the argument names, so a
+declaration image (`-fkiln-bmi-image`, spec/modules.md §11.11) could not
+carry what the argument alone made, and an importer would make it again
+with symbol names of its own. Hence one rule: **a module unit in which sema
+creates or completes any declaration while it handles a `preferred_type`
+argument has no declaration image**, with the table on or off, wherever the
+attribute is written; the `-v` note says `a preferred_type argument that
+creates or completes a declaration`, and importers replay the unit. This
+covers a specialization of a class, a variable, a function or an alias, a
+member class or member enumeration of one, a closure, an implicit member, a
+parameter of a function type, the definition of something declared before,
+an instantiation that is only put off to the end of the unit, and a
+computed exception specification. `Sema::watch_image_argument` and
+`Sema::end_image_argument` compare four counters around the argument: the
+declarations, the definitions, the instantiations and substitutions
+started, and the definitions put off.
+
+The third counter advances whenever an instantiation or substitution starts,
+even if it creates or completes no declaration. With
+`template <class T, class U = T *> struct D {};`, substituting the omitted
+default in `D<T>`, `typename D<T>::type` or `D<X>` costs the unit its image,
+even if `D<X>` was already complete. So does substituting an alias template
+such as `Al<T>` or checking a concept in `int[Cc<int> ? 1 : 2]`.
+
+An enumeration, a builtin type and the dependent name `typename T::type`
+alone leave the image as it was without the attribute. So do a complete
+specialization with every argument written (`D<X, X *>`) and the name
+`DX` of an earlier alias declaration (`using DX = D<X>;`). With the table on, a
+name that denotes a member of a specialization that was complete before
+(`Done<X>::type`) still costs the unit its image when the image does not
+carry that member (`a written name of a declaration the image does not
+carry`). Tests: `tests/conformance/written_refs/attr-preferred-type*`, the
+carry tests `preferred_type_*`
+(`crates/kiln_driver/tests/written_refs_carry.rs`) and, for a rename and a
+move, `crates/kiln_driver/tests/ns_requal/wp6602.rs`.
+
 #### 18.8.1 Consumer contract (WP-4741)
 
 For a translation unit parsed **without errors** with
@@ -15777,6 +15828,10 @@ Nothing is silently omitted, **except**:
   argument (`guarded_by(T::mu)`) gets a `DEPENDENT` main-table entry
   with no `found_at_definition`, no per-specialization rows, and no
   `spec_misses()` entry (§18.8, §18.9.4, §18.12.1).
+- **Dependent `preferred_type` arguments (main-table only; no found set,
+  no `SpecRef`, no `spec_misses()`).** `preferred_type(typename T::type)`
+  is parsed without pattern nodes for its own entries
+  (`begin_unattached`, §18.8, WP-6602).
 - **`callback(...)` attribute parameter-name arguments (resolved by sema,
   not recorded).** `Sema::callback_llvm_indices`
   (`crates/kiln_sema/src/class_b_attrs.rs`) resolves written parameter
@@ -15791,7 +15846,7 @@ Nothing is silently omitted, **except**:
   outside `takes_expr_args`, `late_tsa_attr`, and dedicated parsers in
   `crates/kiln_parse/src/attr.rs` — including bounds-safety attributes
   (`counted_by`, `counted_by_or_null`, `sized_by`, `sized_by_or_null`)
-  and custom-parsed attributes (`lifetime_capture_by`, `preferred_type`,
+  and custom-parsed attributes (`lifetime_capture_by`,
   `type_tag_for_datatype`, `vec_type_hint`, `sycl_kernel_entry_point`,
   `swift_newtype`, `swift_wrapper`, `external_source_symbol`,
   `iboutletcollection`, `objc_bridge_related`, `ptrauth_vtable_pointer`,
@@ -18217,7 +18272,8 @@ each visible to a client through public `Ast` and `WrittenRefs` APIs:
   instantiation) is unattached in `ExprArena` (not in
   `for_each_written_expr` and not a child of any `Expr`). An expression
   parsed with `set_pattern_nodes(false)` for the table alone (GNU
-  thread-safety attribute arguments, §18.8) is likewise unattached from
+  thread-safety attribute arguments, §18.8), or under `begin_unattached`
+  (the type-id of `preferred_type`, §18.8), is likewise unattached from
   the written AST and types, with a `DEPENDENT` entry at its location
   that has neither a pattern node nor a found set.
 - **Node rebuilt by substitution outside an instantiation.** An ADL

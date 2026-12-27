@@ -209,6 +209,7 @@ impl Snap for Ast {
             instance_id: _,
             eval_rejected_gen: _,
             restored_decls: _,
+            definitions: _,
             symbols,
             inst,
         } = self;
@@ -325,6 +326,7 @@ impl Snap for Ast {
             dependent_libraries,
             instance_id: super::next_ast_id(),
             eval_rejected_gen: 0,
+            definitions: 0,
             restored_decls,
             symbols,
             inst,
