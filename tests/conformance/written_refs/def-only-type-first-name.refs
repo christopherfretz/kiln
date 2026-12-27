@@ -8,22 +8,22 @@
 24:19-24:20  type  'K' -> legacy::Q::K@21:10 in=k@24:21
 22:36-22:37  expr  'k' -> k@22:24 in=legacy::Q::arrow@22:15
 22:39-22:41  nns  'AL' -> legacy::AL@16:7 in=legacy::Q::arrow@22:15 def-only=templated-class,base=no:ord(legacy@13:11->legacy::AL@16:7)
-22:39-22:41  nns  'AL' -> legacy::Rd::AL@19:19 spec=legacy::Q<int>::arrow@22:15
+22:39-22:41  nns  'AL' -> legacy::Rd::AL@19:19 spec=legacy::Q<int>::arrow@22:15 naming=legacy::Q<int>::K@21:10 how=member
 22:43-22:44  member  'm' -> (dependent) q=22:39 in=legacy::Q::arrow@22:15 def=1+base
 22:43-22:44  member  'm' def=legacy::Base::m@14:19
 22:43-22:44  member  'm' -> legacy::Base::m@14:19 spec=legacy::Q<char>::arrow@22:15
 22:43-22:44  member  'm' -> legacy::OB::m@15:18 spec=legacy::Q<int>::arrow@22:15
 23:33-23:34  expr  'k' -> k@23:21 in=legacy::Q::dot@23:15
 23:35-23:37  nns  'AL' -> legacy::AL@16:7 in=legacy::Q::dot@23:15 def-only=templated-class,base=no:ord(legacy@13:11->legacy::AL@16:7)
-23:35-23:37  nns  'AL' -> legacy::Rd::AL@19:19 spec=legacy::Q<int>::dot@23:15
+23:35-23:37  nns  'AL' -> legacy::Rd::AL@19:19 spec=legacy::Q<int>::dot@23:15 naming=legacy::Q<int>::K@21:10 how=member
 23:39-23:40  member  'm' -> (dependent) q=23:35 in=legacy::Q::dot@23:15 def=1+base
 23:39-23:40  member  'm' def=legacy::Base::m@14:19
 23:39-23:40  member  'm' -> legacy::Base::m@14:19 spec=legacy::Q<char>::dot@23:15
 23:39-23:40  member  'm' -> legacy::OB::m@15:18 spec=legacy::Q<int>::dot@23:15
 24:33-24:34  expr  'k' -> k@24:21 in=legacy::Q::own@24:15
 24:35-24:39  nns  'Base' -> legacy::Base@14:8 in=legacy::Q::own@24:15
-24:35-24:39  nns  'Base' -> legacy::Base@14:8 spec=legacy::Q<char>::own@24:15 how=member
-24:35-24:39  nns  'Base' -> legacy::Base@14:8 spec=legacy::Q<int>::own@24:15 how=member
+24:35-24:39  nns  'Base' -> legacy::Base@14:8 spec=legacy::Q<char>::own@24:15 naming=legacy::Q<char>::K@21:10 how=member
+24:35-24:39  nns  'Base' -> legacy::Base@14:8 spec=legacy::Q<int>::own@24:15 naming=legacy::Q<int>::K@21:10 how=member
 24:41-24:42  member  'm' -> (dependent) q=24:35 in=legacy::Q::own@24:15 def=1+base
 24:41-24:42  member  'm' def=legacy::Base::m@14:19
 24:41-24:42  member  'm' -> legacy::Base::m@14:19 spec=legacy::Q<char>::own@24:15
@@ -44,13 +44,13 @@
 31:37-31:38  type  'Z' -> legacy::M<int>::Z@34:28 spec=legacy::O<int>@29:27
 30:38-30:39  expr  'k' -> k@30:26 in=legacy::O::spec@30:15
 30:41-30:43  nns  'AL' -> legacy::AL@16:7 in=legacy::O::spec@30:15 def-only=dependent-object,base=unknown:ord(legacy@13:11->legacy::AL@16:7)
-30:41-30:43  nns  'AL' -> legacy::Rd::AL@19:19 spec=legacy::O<int>::spec@30:15
+30:41-30:43  nns  'AL' -> legacy::Rd::AL@19:19 spec=legacy::O<int>::spec@30:15 naming=legacy::A<int>@33:20 how=member
 30:45-30:46  member  'm' -> (dependent) q=30:41 in=legacy::O::spec@30:15
 30:45-30:46  member  'm' -> legacy::Base::m@14:19 spec=legacy::O<char>::spec@30:15
 30:45-30:46  member  'm' -> legacy::OB::m@15:18 spec=legacy::O<int>::spec@30:15
 31:52-31:53  expr  'k' -> k@31:40 in=legacy::O::member@31:15
 31:55-31:57  nns  'AL' -> legacy::AL@16:7 in=legacy::O::member@31:15 def-only=dependent-object,base=unknown:ord(legacy@13:11->legacy::AL@16:7)
-31:55-31:57  nns  'AL' -> legacy::Rd::AL@19:19 spec=legacy::O<int>::member@31:15
+31:55-31:57  nns  'AL' -> legacy::Rd::AL@19:19 spec=legacy::O<int>::member@31:15 naming=legacy::M<int>::Z@28:38 how=member
 31:59-31:60  member  'm' -> (dependent) q=31:55 in=legacy::O::member@31:15
 31:59-31:60  member  'm' -> legacy::Base::m@14:19 spec=legacy::O<char>::member@31:15
 31:59-31:60  member  'm' -> legacy::OB::m@15:18 spec=legacy::O<int>::member@31:15
@@ -66,14 +66,14 @@
 35:31-35:32  type  'T' -> T@35:17 in=t@35:34
 35:46-35:47  expr  't' -> t@35:34 in=legacy::arrow@35:25
 35:49-35:51  nns  'AL' -> legacy::AL@16:7 in=legacy::arrow@35:25 def-only=dependent-object,base=unknown:ord(legacy@13:11->legacy::AL@16:7)
-35:49-35:51  nns  'AL' -> legacy::Rd::AL@19:19 spec=legacy::arrow<Two>@35:25
+35:49-35:51  nns  'AL' -> legacy::Rd::AL@19:19 spec=legacy::arrow<Two>@35:25 naming=Two@42:8 how=member
 35:53-35:54  member  'm' -> (dependent) q=35:49 in=legacy::arrow@35:25
 35:53-35:54  member  'm' -> legacy::Base::m@14:19 spec=legacy::arrow<One>@35:25
 35:53-35:54  member  'm' -> legacy::OB::m@15:18 spec=legacy::arrow<Two>@35:25
 36:29-36:30  type  'T' -> T@36:17 in=t@36:31
 36:43-36:44  expr  't' -> t@36:31 in=legacy::dot@36:25
 36:45-36:47  nns  'AL' -> legacy::AL@16:7 in=legacy::dot@36:25 def-only=dependent-object,base=unknown:ord(legacy@13:11->legacy::AL@16:7)
-36:45-36:47  nns  'AL' -> legacy::Rd::AL@19:19 spec=legacy::dot<Two>@36:25
+36:45-36:47  nns  'AL' -> legacy::Rd::AL@19:19 spec=legacy::dot<Two>@36:25 naming=Two@42:8 how=member
 36:49-36:50  member  'm' -> (dependent) q=36:45 in=legacy::dot@36:25
 36:49-36:50  member  'm' -> legacy::Base::m@14:19 spec=legacy::dot<One>@36:25
 36:49-36:50  member  'm' -> legacy::OB::m@15:18 spec=legacy::dot<Two>@36:25
@@ -81,7 +81,7 @@
 37:47-37:48  base  'T' -> T@37:17 in=L@37:43
 37:62-37:63  expr  'l' -> legacy::l@37:52 in=legacy::local@37:25
 37:64-37:66  nns  'AL' -> legacy::AL@16:7 in=legacy::local@37:25 def-only=templated-class,base=yes:ord(legacy@13:11->legacy::AL@16:7)
-37:64-37:66  nns  'AL' -> legacy::Rd::AL@19:19 spec=legacy::local<Two>@37:25
+37:64-37:66  nns  'AL' -> legacy::Rd::AL@19:19 spec=legacy::local<Two>@37:25 naming=L@37:43 how=member
 37:68-37:69  member  'm' -> (dependent) q=37:64 in=legacy::local@37:25
 37:68-37:69  member  'm' -> legacy::Base::m@14:19 spec=legacy::local<One>@37:25
 37:68-37:69  member  'm' -> legacy::OB::m@15:18 spec=legacy::local<Two>@37:25
