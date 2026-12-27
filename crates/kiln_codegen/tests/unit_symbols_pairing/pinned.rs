@@ -3,8 +3,9 @@
 //!
 //! They have several subjects to a line, and some that g++ has no use for.
 //! So a name that is not defined at a line of its entity is a fault when it is
-//! defined at another one. When it is not defined at all, or g++ has no line
-//! for it, that is written down with it.
+//! defined at another one, and that of a guard or a TLS function when it does
+//! not follow from the symbol of the variable. When it is not defined at all,
+//! or g++ has no line for it, that is written down with it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -13,21 +14,27 @@ use std::path::PathBuf;
 use kiln_abi::unit_symbols::{Role, Subject};
 use kiln_ast::Ast;
 
-use super::{Cell, Evidence, Row, closure_member, derived_prefix, evidence, gnus, rows, text};
+use super::{
+    Cell, Evidence, Real, Row, closure_member, derived, derived_prefix, evidence, gnus, rows, text,
+};
 
-const PROGRAMS: [&str; 12] = [
+const PROGRAMS: [&str; 16] = [
     "array_initializers",
     "closure_bodies",
     "closure_members",
     "closure_places",
     "closure_variables",
+    "constant_templates",
     "default_argument_lambda",
     "extended_temporaries",
     "guards",
     "initializers",
+    "internal",
+    "locals",
     "member_closures",
     "reference_guards",
     "shifted_closures",
+    "variable_templates",
 ];
 
 /// What is written down of the rows of a program: those of variables and of
@@ -38,12 +45,13 @@ fn answers(ast: &Ast, rows: &[Row], e: &Evidence) -> (BTreeSet<(u32, String)>, V
     let is_here = |lines: &BTreeSet<u32>, n: &String| {
         lines.iter().any(|l| e.at.get(l).is_some_and(|at| at.contains(n)))
     };
-    let paired: BTreeSet<_> = rows
+    let paired: BTreeMap<_, _> = rows
         .iter()
         .filter_map(|(lines, (s, role, name))| {
             let own = matches!(role, Role::Declaration | Role::StaticLocal);
             let Subject::Decl(d) = *s else { return None };
-            (own && is_here(lines, &text(name.as_ref().ok()?))).then_some(d)
+            let n = text(name.as_ref().ok()?);
+            (own && is_here(lines, &n)).then_some((d, n))
         })
         .collect();
     for (lines, (s, role, name)) in rows {
@@ -58,18 +66,17 @@ fn answers(ast: &Ast, rows: &[Row], e: &Evidence) -> (BTreeSet<(u32, String)>, V
             Ok(n) => {
                 let n = text(n);
                 let defined = e.defined.contains(&n);
-                let derived = derived_prefix(role).is_some();
-                let wrong = if derived {
-                    !defined && paired.contains(&d)
-                } else {
-                    !is_here(lines, &n) && has_a_line(&n)
+                let prefix = derived_prefix(role);
+                let wrong = match prefix {
+                    Some(p) => paired.get(&d).is_some_and(|v| !defined || derived(p, v) != n),
+                    None => !is_here(lines, &n) && has_a_line(&n),
                 };
                 if wrong {
                     bad.push(format!("line {line}: {role:?} is Ok({n})"));
                 }
                 match defined {
                     false => format!("{n} (unused)"),
-                    true if !derived && !has_a_line(&n) => format!("{n} (without a line)"),
+                    true if prefix.is_none() && !has_a_line(&n) => format!("{n} (without a line)"),
                     true => n,
                 }
             }
@@ -81,16 +88,32 @@ fn answers(ast: &Ast, rows: &[Row], e: &Evidence) -> (BTreeSet<(u32, String)>, V
 
 #[test]
 fn the_programs_keep_their_answers() {
+    let bad = differences(&gnus());
+    assert!(bad.is_empty(), "{} differ:\n{}", bad.len(), bad.join("\n"));
+}
+
+/// Where no g++ makes objects for x86_64 there is nothing to compare.
+#[test]
+fn without_a_gnu_nothing_differs() {
+    assert_eq!(differences(&[]), Vec::<String>::new());
+}
+
+/// Where the answers for `gnus` are not those written down.
+fn differences(gnus: &[Real]) -> Vec<String> {
+    // What is written without a version is the answer of all of them.
+    if gnus.is_empty() {
+        return Vec::new();
+    }
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/unit_symbols_pairing/programs");
     let read = |name: &str, ext: &str| {
         std::fs::read_to_string(dir.join(format!("{name}.{ext}"))).unwrap_or_default()
     };
-    let gnus = gnus();
-    let programs = PROGRAMS.map(|n| Cell { name: n.to_owned(), src: read(n, "cpp") });
+    let programs =
+        PROGRAMS.map(|n| Cell { name: n.to_owned(), src: read(n, "cpp"), undefined: false });
     // By program and answer, the versions that give it.
     let mut got: Vec<BTreeMap<(u32, String), Vec<u32>>> = PROGRAMS.map(|_| BTreeMap::new()).into();
     let mut bad = Vec::new();
-    for g in &gnus {
+    for g in gnus {
         let version = g.compiler.version;
         for ((p, got), e) in programs.iter().zip(&mut got).zip(evidence(g, &programs)) {
             let who = format!("g++-{version} {}", p.name);
@@ -128,7 +151,7 @@ fn the_programs_keep_their_answers() {
             bad.extend(new.difference(&old).map(|l| format!("{}: new: {l}", p.name)));
         }
     }
-    assert!(bad.is_empty(), "{} differ:\n{}", bad.len(), bad.join("\n"));
+    bad
 }
 
 /// Written line `l` as the versions `installed` alone would write it.

@@ -468,7 +468,6 @@ template <class T> int t1 = P(1); template <class T> static int t2 = P(2); templ
 int us() { return v2 + v3 + v6 + v7 + v13 + v16(1) + v17(1) + n::w2 + n::w3 + n::w4 + n::m::w6 + n::w9(nullptr) + x1 + x2 + x3 + n::x4 + St::s3 + St::s4(1) + t1<int> + t2<int> + t3<int> + t4<int>(nullptr) + t1<int*> + t1<char> + n::t5<int, K1> + n::t6<K1> + v20; }
 "#,
         idle: &[
-            "_ZGV2t3IiE",
             "_ZN1n2T1INS_2InEEC1Ei",
             "_ZN1n2T1INS_2InEEC2Ei",
             "_ZN1n2T1INS_2InEEC5Ei",
@@ -476,6 +475,8 @@ int us() { return v2 + v3 + v6 + v7 + v13 + v16(1) + v17(1) + n::w2 + n::w3 + n:
             "_ZTW2v5",
         ],
         kept: &[
+            // 13 and 14 make the variable internal, without a guard.
+            (&[16], &["_ZGV2t3IiE"]),
             (
                 &[13, 14, 16],
                 &[
@@ -755,11 +756,14 @@ extern "C++" { template <class T> static int cpp(T) { return 1; } }
 static int (*fp)(long) = &tf<long>;
 int use() { return tf(1) + tf(H{}.v) + sv<int> + *sp<int> + sv<int*> + sv<char> + shv<int>.v + cv<int> + kv<int> + n::ntf(1) + n::nsv<int> + n::nsv<char> + n::nl<int> + n::si(1) + n::rh((H*)0, H{}).v + (n::two(1, "a"), 1) + S::smt(1) + S::sms<int> + K<int>::smt(1, 2) + cpp(1) + fp(1) + n::xl<int> + n::xl<char> + n::xl<int*> + apply(tf<int>) + (&kv<int> != nullptr) ; }
 "#,
-        idle: &["_Z2kvIiE", "_ZGV2cvIiE"],
-        kept: &[(
-            &[13, 14, 16],
-            &["_Z5applyIPFiiEEiT_", "_ZL2fp", "_ZN1KIiE3smtIiEEiiT_", "_ZN1n3nsvIcEE"],
-        )],
+        idle: &["_Z2kvIiE"],
+        kept: &[
+            (
+                &[13, 14, 16],
+                &["_Z5applyIPFiiEEiT_", "_ZL2fp", "_ZN1KIiE3smtIiEEiiT_", "_ZN1n3nsvIcEE"],
+            ),
+            (&[16], &["_ZGV2cvIiE"]),
+        ],
     },
     Form {
         name: "scoped names of specializations over packs",

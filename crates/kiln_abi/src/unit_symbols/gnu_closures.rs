@@ -11,7 +11,9 @@
 //!
 //! Before 16, a lambda with a `static` call operator is counted by its
 //! parameters without the first one. That is not written here: what holds
-//! such a lambda gives none of its closure types a number.
+//! such a lambda gives none of its closure types a number. Nor does what
+//! holds one with an explicit object parameter, which 14 counts so and 16
+//! does not.
 
 use std::collections::hash_map::Entry;
 

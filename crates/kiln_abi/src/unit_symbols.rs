@@ -21,6 +21,7 @@ mod descriptors;
 mod gnu;
 mod gnu_closures;
 mod gnu_initializers;
+mod gnu_templates;
 mod holders;
 mod locals;
 
@@ -631,6 +632,7 @@ impl Unit<'_> {
         }
         let state = self.variable_state(d);
         self.row(subject, Role::Declaration, state, |u| {
+            u.defined_alike(d)?;
             u.agrees(d)?;
             u.own_name(d, |ast, anon| mangle::mangle_decl(ast, anon, d))
         });
@@ -699,6 +701,28 @@ impl Unit<'_> {
         Ok(())
     }
 
+    /// Refuses for g++ the symbols of a variable that is defined here, but
+    /// not by g++.
+    fn defined_alike(&self, d: DeclId) -> Result<(), Reason> {
+        if self.is_gnu()
+            && self.definition(d).is_some()
+            && gnu_templates::is_first_declared_extern(self.ast, d)
+        {
+            return Err(Reason::NotModelled);
+        }
+        Ok(())
+    }
+
+    /// Refuses for g++ the guard and the TLS initialization function of a
+    /// specialization of a `const` variable template, which only some
+    /// versions define.
+    fn guarded_alike(&self, d: DeclId) -> Result<(), Reason> {
+        if self.is_gnu() && gnu_templates::is_of_constant_template(self.ast, d) {
+            return Err(Reason::NotModelled);
+        }
+        Ok(())
+    }
+
     fn local_index(&self, d: DeclId) -> Result<u32, Reason> {
         self.agrees(d)?;
         self.locals.get(&d).copied().ok_or(Reason::NotComputed)
@@ -752,6 +776,8 @@ impl Unit<'_> {
             return Err(Reason::NotModelled);
         }
         self.exists(self.needs_init(d))?;
+        self.defined_alike(d)?;
+        self.guarded_alike(d)?;
         self.initialized_alike(d)?;
         self.derives(d)?;
         self.derived_name(d, |ast, anon| mangle::mangle_guard(ast, anon, d, 0))
@@ -781,6 +807,7 @@ impl Unit<'_> {
 
     fn tls_name(&mut self, d: DeclId, prefix: &str) -> Result<SymbolName, Reason> {
         if self.definition(d).is_some() {
+            self.defined_alike(d)?;
             self.initialized_alike(d)?;
         }
         self.derives(d)?;
@@ -807,6 +834,7 @@ impl Unit<'_> {
 
     fn tls_init(&mut self, d: DeclId) -> Result<SymbolName, Reason> {
         self.exists(self.tls_dynamic(d))?;
+        self.guarded_alike(d)?;
         self.tls_name(d, "_ZTH")
     }
 

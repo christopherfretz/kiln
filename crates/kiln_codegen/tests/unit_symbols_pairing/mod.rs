@@ -11,10 +11,13 @@
 //!   (g++ adds the names of its older versions as aliases, so there can be
 //!   several);
 //! - a guard, a TLS wrapper or a TLS initialization function has no line of
-//!   its own: its name is defined, and the variable's own row is paired;
-//! - an implicit member of a closure type (its conversion functions, its
-//!   destructor) is not written at the line: the call operator is paired, and
-//!   both are named in the same closure type;
+//!   its own: the variable's own row is paired, and the name is defined and
+//!   is the one that follows from the variable's symbol ([`derived`]);
+//! - an implicit member of a closure type (its conversion function, the
+//!   function that one returns, its structors) is a member of the closure
+//!   type whose call operator is paired, and of the kind the row speaks of.
+//!   It is defined at the line, unless g++ makes no such member, which is
+//!   counted;
 //! - what answers `NoSymbol` has none.
 //!
 //! The programs are generated ([`closures`], [`variables`]) or pinned
@@ -27,9 +30,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use kiln_abi::mangle::decl_name;
+use kiln_abi::mangle::{Structor, decl_name};
 use kiln_abi::unit_symbols::{Compiler, Family, Reason, Role, Subject, UnitSymbol, unit_symbols};
 use kiln_ast::Ast;
+use kiln_ast::decl::DeclKind;
 use kiln_ast::ids::DeclId;
 use kiln_lex::Std;
 use kiln_parse::{ParseOptions, ParsedTu};
@@ -77,6 +81,8 @@ const MARK: &str = "//@";
 struct Cell {
     name: String,
     src: String,
+    /// No g++ defines the variable of the program: its object refers to it.
+    undefined: bool,
 }
 
 /// What g++ says of a program.
@@ -96,8 +102,11 @@ struct Evidence {
 struct Verdict {
     ok: u32,
     paired: u32,
+    /// Those of the paired that are implicit members g++ does not make.
+    unmade: u32,
     reasons: BTreeMap<String, u32>,
-    /// g++ defines something at each marked line.
+    /// g++ defines something at each marked line, or, where it is said to
+    /// define nothing, does not.
     witnessed: bool,
     bad: Vec<String>,
     /// The `Ok` rows, for `KILN_UNIT_SYMBOLS_DUMP`.
@@ -261,6 +270,16 @@ fn derived_prefix(role: &Role) -> Option<&'static str> {
     }
 }
 
+/// The name of the guard or the TLS function that starts with `prefix`, of
+/// the variable whose symbol is `variable`: `_ZGV1vIiE` of `_Z1vIiE`, and
+/// `_ZGV1v` of `v`.
+fn derived(prefix: &str, variable: &str) -> String {
+    match variable.strip_prefix("_Z") {
+        Some(encoding) => format!("{prefix}{encoding}"),
+        None => format!("{prefix}{}{variable}", variable.len()),
+    }
+}
+
 /// The closure type that `d` is a member of, and whether it is the call
 /// operator (which is what the source writes) or an implicit member.
 fn closure_member(ast: &Ast, d: DeclId) -> Option<(DeclId, bool)> {
@@ -269,20 +288,73 @@ fn closure_member(ast: &Ast, d: DeclId) -> Option<(DeclId, bool)> {
     Some((closure, decl_name(ast, d) == "operator()"))
 }
 
-/// Whether the member of a closure type named `member` is one of the closure
-/// type whose call operator is named `op`.
-fn same_closure(member: &str, op: &str) -> bool {
+/// What follows the closure type in symbol `member`, if that is a member of
+/// the closure type whose call operator is named `op`: `cvPFivEEv`.
+fn in_closure(member: &str, op: &str) -> Option<String> {
     let plain = |n: &str| n.replace("NK", "N");
     let op = plain(op);
-    op.rfind("_cl").is_some_and(|end| plain(member).starts_with(&op[..=end]))
+    Some(plain(member).strip_prefix(&op[..=op.rfind("_cl")?])?.to_owned())
+}
+
+/// What the name of implicit member `d` of a closure type has after the
+/// closure type, in `role`.
+fn member_kind(ast: &Ast, d: DeclId, role: &Role) -> Option<&'static str> {
+    let is_constructor = match ast.decls.get(d).kind() {
+        DeclKind::CXXConversion => return Some("cv"),
+        DeclKind::CXXMethod if decl_name(ast, d) == "__invoke" => return Some("4_FUN"),
+        DeclKind::CXXConstructor => true,
+        DeclKind::CXXDestructor => false,
+        _ => return None,
+    };
+    Some(match (role, is_constructor) {
+        (Role::StructorVariant(Structor::Complete), true) => "C1",
+        (Role::StructorVariant(Structor::Base), true) => "C2",
+        (Role::StructorComdat, true) => "C",
+        (Role::StructorVariant(Structor::Complete), false) => "D1",
+        (Role::StructorVariant(Structor::Base), false) => "D2",
+        (Role::StructorComdat, false) => "D",
+        _ => return None,
+    })
+}
+
+/// Whether an implicit member of the closure type whose call operator is
+/// named `op` is paired by name `n`; `Some(false)` when g++ makes no such
+/// member. `kind` is that of [`member_kind`].
+fn implicit_is_paired(
+    n: &str,
+    op: &str,
+    kind: &str,
+    role: &Role,
+    e: &Evidence,
+    here: &BTreeSet<String>,
+) -> Option<bool> {
+    let is_one = |s: &String| in_closure(s, op).is_some_and(|m| m.starts_with(kind));
+    if !is_one(&n.to_owned()) {
+        return None;
+    }
+    if *role == Role::StructorComdat {
+        return match e.groups.get(n) {
+            Some(g) => (!g.is_disjoint(here)).then_some(true),
+            None => (!e.groups.keys().any(is_one)).then_some(false),
+        };
+    }
+    match here.contains(n) {
+        true => Some(true),
+        false => (!e.defined.iter().any(is_one)).then_some(false),
+    }
 }
 
 /// Judges the rows of the marked lines of `src` by what g++ defines.
-fn judge(ast: &Ast, src: &str, rows: &[Row], e: &Evidence) -> Verdict {
+fn judge(ast: &Ast, cell: &Cell, rows: &[Row], e: &Evidence) -> Verdict {
     let marked: BTreeSet<u32> =
-        (1..).zip(src.lines()).filter(|(_, l)| l.ends_with(MARK)).map(|(n, _)| n).collect();
-    let mut v =
-        Verdict { witnessed: marked.iter().all(|l| e.at.contains_key(l)), ..Verdict::default() };
+        (1..).zip(cell.src.lines()).filter(|(_, l)| l.ends_with(MARK)).map(|(n, _)| n).collect();
+    // The wrapper of a `thread_local` variable is made by each user.
+    let is_defined = |l: &u32| match e.at.get(l) {
+        Some(at) if cell.undefined => at.iter().any(|s| !s.starts_with("_ZTW")),
+        at => at.is_some(),
+    };
+    let witnessed = marked.iter().all(|l| is_defined(l) != cell.undefined);
+    let mut v = Verdict { witnessed, ..Verdict::default() };
     let none = BTreeSet::new();
     let of_marked = || {
         rows.iter().filter_map(|(lines, (s, role, n))| {
@@ -314,9 +386,16 @@ fn judge(ast: &Ast, src: &str, rows: &[Row], e: &Evidence) -> Verdict {
                 v.names.push(format!("{line} {role:?} {n}"));
                 let paired = match (prefix, implicit(d)) {
                     (Some(p), _) => {
-                        n.starts_with(p) && e.defined.contains(&n) && own.contains_key(&d)
+                        own.get(&d).is_some_and(|v| derived(p, v) == n) && e.defined.contains(&n)
                     }
-                    (None, Some(c)) => calls.get(&c).is_some_and(|op| same_closure(&n, op)),
+                    (None, Some(c)) => {
+                        let made = calls
+                            .get(&c)
+                            .zip(member_kind(ast, d, role))
+                            .and_then(|(op, kind)| implicit_is_paired(&n, op, kind, role, e, here));
+                        v.unmade += u32::from(made == Some(false));
+                        made.is_some()
+                    }
                     (None, None) if *role == Role::StructorComdat => {
                         // Its group holds what is defined at the line.
                         e.groups.get(&n).is_some_and(|g| !g.is_disjoint(here))
@@ -333,7 +412,7 @@ fn judge(ast: &Ast, src: &str, rows: &[Row], e: &Evidence) -> Verdict {
                 *v.reasons.entry(format!("{reason:?}")).or_default() += 1;
                 let defined: Vec<&String> = match (reason, prefix, own.get(&d)) {
                     (Reason::NoSymbol, Some(p), Some(n)) => {
-                        let stem = format!("{p}{}", n.strip_prefix("_Z").unwrap_or(n));
+                        let stem = derived(p, n);
                         e.defined.iter().filter(|s| s.starts_with(&stem)).collect()
                     }
                     (Reason::NoSymbol, None, _) if *role == Role::StructorComdat => {
@@ -399,6 +478,7 @@ fn gate(what: &str, cells: &[Cell]) {
             }
             all.ok += v.ok;
             all.paired += v.paired;
+            all.unmade += v.unmade;
             for (r, n) in &v.reasons {
                 *all.reasons.entry(r.clone()).or_default() += n;
             }
@@ -411,15 +491,16 @@ fn gate(what: &str, cells: &[Cell]) {
             bad.extend(v.bad.iter().map(|b| format!("g++-{version} {}: {b}", c.name)));
         }
         eprintln!(
-            "pairing: {what}, g++ {version}: {count} cells ({unwitnessed} not compiled in full), {} Ok, {} paired, Reasons {:?}",
-            all.ok, all.paired, all.reasons
+            "pairing: {what}, g++ {version}: {count} cells ({unwitnessed} not compiled in full), {} Ok, {} paired ({} by the closure type alone), Reasons {:?}",
+            all.ok, all.paired, all.unmade, all.reasons
         );
     }
     // A version may fail to compile a program or lose a lambda of it. That no
     // version shows the subjects is a fault of the generator.
     if gnus.len() == 3 {
         let dark = cells.iter().filter(|c| !witnessed.contains(&c.name));
-        bad.extend(dark.map(|c| format!("{}: no g++ defines each subject\n{}", c.name, c.src)));
+        let what = |c: &Cell| if c.undefined { "a g++ defines" } else { "no g++ defines each" };
+        bad.extend(dark.map(|c| format!("{}: {} subject\n{}", c.name, what(c), c.src)));
     }
     assert!(bad.is_empty(), "{} not paired:\n{}", bad.len(), bad.join("\n"));
 }
@@ -428,7 +509,7 @@ fn gate(what: &str, cells: &[Cell]) {
 fn verdicts(gnu: &Real, cells: &[Cell]) -> Vec<Verdict> {
     let judged = cells.iter().zip(evidence(gnu, cells)).map(|(c, e)| {
         match (rows(&c.src, gnu.compiler), e) {
-            (Ok((tu, rows)), Ok(e)) => judge(&tu.ast, &c.src, &rows, &e),
+            (Ok((tu, rows)), Ok(e)) => judge(&tu.ast, c, &rows, &e),
             (Err(e), _) => {
                 let bad = vec![format!("rejected by kiln: {e:?}\n{}", c.src)];
                 Verdict { bad, ..Verdict::default() }

@@ -20,6 +20,17 @@ every! {
         StaticLocal,
         StaticLocalOfTemplate,
         ThreadLocalLocal,
+        PartialSpecialization,
+        ConstantTemplate,
+        ConstantInlineTemplate,
+        ConstantThreadLocalTemplate,
+        ConstantMemberTemplate,
+        ConstantPartialSpecialization,
+        // First declared `extern`: no g++ defines a specialization.
+        ExternTemplate,
+        ExternThreadLocalTemplate,
+        ConstantExternTemplate,
+        ConstantExternThreadLocalTemplate,
     }
 }
 
@@ -184,6 +195,31 @@ constexpr int branching(int x) { if (x) return x; return sink(x); }
 constexpr int looping(int x) { int r = 0; for (int i = 0; i < x; i++) r += i & 1; return r; }
 ";
 
+impl Form {
+    /// Whether the variable extends the lifetime of a temporary. Every g++
+    /// fails with an internal error on one of a template first declared
+    /// `extern`.
+    fn extends_a_temporary(self) -> bool {
+        matches!(
+            self,
+            Form::InitializerList
+                | Form::InitializerListOfConstants
+                | Form::AggregateHoldingReference
+                | Form::AggregateHoldingConstantReference
+                | Form::NestedAggregateHoldingReference
+                | Form::ArrayHoldingReference
+                | Form::DefaultMemberHoldingReference
+                | Form::ReferenceToTemporary
+                | Form::ReferenceToConstantTemporary
+                | Form::RvalueReferenceToTemporary
+                | Form::ReferenceToMember
+                | Form::ReferenceToList
+                | Form::ReferenceThroughConditional
+                | Form::ReferenceThroughComma
+        )
+    }
+}
+
 impl Kind {
     /// Whether the variable is defined in a class, where no initializer is
     /// in parentheses.
@@ -198,70 +234,151 @@ impl Kind {
         matches!(self, Kind::StaticLocal | Kind::StaticLocalOfTemplate | Kind::ThreadLocalLocal)
     }
 
-    /// The program that defines and uses such a variable.
-    fn program(self, i: Form) -> Option<String> {
+    /// Whether the template of the variable is `const`.
+    fn is_constant(self) -> bool {
+        matches!(
+            self,
+            Kind::ConstantTemplate
+                | Kind::ConstantInlineTemplate
+                | Kind::ConstantThreadLocalTemplate
+                | Kind::ConstantMemberTemplate
+                | Kind::ConstantPartialSpecialization
+                | Kind::ConstantExternTemplate
+                | Kind::ConstantExternThreadLocalTemplate
+        )
+    }
+
+    /// Whether the template of the variable is first declared `extern`.
+    fn is_extern(self) -> bool {
+        matches!(
+            self,
+            Kind::ExternTemplate
+                | Kind::ExternThreadLocalTemplate
+                | Kind::ConstantExternTemplate
+                | Kind::ConstantExternThreadLocalTemplate
+        )
+    }
+
+    /// Whether there is such a variable.
+    fn has(self, i: Form) -> bool {
         let (ty, init) = i.text();
-        let of_function = i == Form::LoadOfParameter;
-        if self.in_class() && init.starts_with('(') || of_function && !self.is_local() {
+        // A reference is not `const`, nor is anything twice.
+        let is_constant = ty.contains("& @") || ty.starts_with("const K");
+        !(self.in_class() && init.starts_with('(')
+            || i == Form::LoadOfParameter && !self.is_local()
+            || self.is_constant() && (is_constant || i == Form::Zero)
+            || self.is_extern() && i.extends_a_temporary()
+            || (self.is_extern() || self == Kind::ConstantMemberTemplate) && ty.starts_with("auto"))
+    }
+
+    /// The definition of such a variable named `v`, and the expression that
+    /// names it.
+    fn definition(self, i: Form, v: &str) -> (String, String) {
+        let (ty, init) = i.text();
+        let ty = if self.is_constant() { ty.replace('@', "const @") } else { ty.to_owned() };
+        let named = |name: &str| ty.replace('@', name);
+        // The initializer is on a line of its own; `used` keeps a constant.
+        let of = |name: &str| format!("{} __attribute__((used)) {MARK}\n{init};", named(name));
+        let d = of(v);
+        match self {
+            Kind::Namespace => (d, v.to_owned()),
+            Kind::Internal => (format!("static {d}"), v.to_owned()),
+            Kind::Inline => (format!("inline {d}"), v.to_owned()),
+            Kind::InlineOfNamespace => (format!("namespace n {{ inline {d} }}"), format!("n::{v}")),
+            Kind::StaticMember => {
+                (format!("struct S{v} {{\nstatic inline {d}\n}};"), format!("S{v}::{v}"))
+            }
+            Kind::StaticMemberOfClassTemplate => (
+                format!("template <class T> struct S{v} {{\nstatic inline {d}\n}};"),
+                format!("S{v}<int>::{v}"),
+            ),
+            Kind::VariableTemplate | Kind::ConstantTemplate => {
+                (format!("template <class T> {d}"), format!("{v}<int>"))
+            }
+            Kind::ConstantInlineTemplate => {
+                (format!("template <class T> inline {d}"), format!("{v}<int>"))
+            }
+            Kind::ThreadLocal => (format!("thread_local {d}"), v.to_owned()),
+            Kind::InlineThreadLocal => (format!("inline thread_local {d}"), v.to_owned()),
+            Kind::ThreadLocalMember => (
+                format!("struct S{v} {{\nstatic inline thread_local {d}\n}};"),
+                format!("S{v}::{v}"),
+            ),
+            Kind::ThreadLocalTemplate | Kind::ConstantThreadLocalTemplate => {
+                (format!("template <class T> thread_local {d}"), format!("{v}<int>"))
+            }
+            Kind::StaticLocal => (
+                format!("inline void* f{v}(int p) {{\nstatic {d}\nreturn (void*)&{v}; }}"),
+                format!("*(int*)f{v}(1)"),
+            ),
+            Kind::StaticLocalOfTemplate => (
+                format!(
+                    "template <class T> void* f{v}(int p) {{\nstatic {d}\nreturn (void*)&{v}; }}"
+                ),
+                format!("*(int*)f{v}<int>(1)"),
+            ),
+            Kind::ThreadLocalLocal => (
+                format!(
+                    "inline void* f{v}(int p) {{\nstatic thread_local {d}\nreturn (void*)&{v}; }}"
+                ),
+                format!("*(int*)f{v}(1)"),
+            ),
+            Kind::ConstantMemberTemplate => (
+                format!(
+                    "struct S{v} {{ template <class T> static {}; }};\ntemplate <class T> {}",
+                    named(v),
+                    of(&format!("S{v}::{v}"))
+                ),
+                format!("S{v}::{v}<int>"),
+            ),
+            Kind::PartialSpecialization | Kind::ConstantPartialSpecialization => (
+                format!(
+                    "template <class T> int {v} = 1;\ntemplate <class T> {}",
+                    of(&format!("{v}<T*>"))
+                ),
+                format!("{v}<int*>"),
+            ),
+            Kind::ExternTemplate | Kind::ConstantExternTemplate => (
+                format!("template <class T> extern {};\ntemplate <class T> {d}", named(v)),
+                format!("{v}<int>"),
+            ),
+            Kind::ExternThreadLocalTemplate | Kind::ConstantExternThreadLocalTemplate => (
+                format!(
+                    "template <class T> extern thread_local {};\ntemplate <class T> thread_local {d}",
+                    named(v)
+                ),
+                format!("{v}<int>"),
+            ),
+        }
+    }
+
+    /// The program that defines such variables of the names `vs` and uses
+    /// them.
+    fn cell(self, i: Form, vs: &[&str]) -> Option<Cell> {
+        if !self.has(i) {
             return None;
         }
-        // The initializer is on a line of its own; `used` keeps a constant.
-        let v = format!("{} __attribute__((used)) {MARK}\n{init}", ty.replace('@', "v"));
-        let text = match self {
-            Kind::Namespace => format!("{v};\nvoid* use() {{ return (void*)&v; }}"),
-            Kind::Internal => format!("static {v};\nvoid* use() {{ return (void*)&v; }}"),
-            Kind::Inline => format!("inline {v};\nvoid* use() {{ return (void*)&v; }}"),
-            Kind::InlineOfNamespace => {
-                format!("namespace n {{ inline {v}; }}\nvoid* use() {{ return (void*)&n::v; }}")
-            }
-            Kind::StaticMember => format!(
-                "struct S {{\nstatic inline {v};\n}};\nvoid* use() {{ return (void*)&S::v; }}"
-            ),
-            Kind::StaticMemberOfClassTemplate => format!(
-                "template <class T> struct S {{\nstatic inline {v};\n}};
-void* use() {{ return (void*)&S<int>::v; }}"
-            ),
-            Kind::VariableTemplate => {
-                format!("template <class T> {v};\nvoid* use() {{ return (void*)&v<int>; }}")
-            }
-            Kind::ThreadLocal => {
-                format!("thread_local {v};\nvoid* use() {{ return (void*)&v; }}")
-            }
-            Kind::InlineThreadLocal => {
-                format!("inline thread_local {v};\nvoid* use() {{ return (void*)&v; }}")
-            }
-            Kind::ThreadLocalMember => format!(
-                "struct S {{\nstatic inline thread_local {v};\n}};
-void* use() {{ return (void*)&S::v; }}"
-            ),
-            Kind::ThreadLocalTemplate => format!(
-                "template <class T> thread_local {v};\nvoid* use() {{ return (void*)&v<int>; }}"
-            ),
-            Kind::StaticLocal => format!(
-                "inline void* f(int p) {{\nstatic {v};\nreturn (void*)&v; }}
-void* use() {{ return f(1); }}"
-            ),
-            Kind::StaticLocalOfTemplate => format!(
-                "template <class T> void* f(int p) {{\nstatic {v};\nreturn (void*)&v; }}
-void* use() {{ return f<int>(1); }}"
-            ),
-            Kind::ThreadLocalLocal => format!(
-                "inline void* f(int p) {{\nstatic thread_local {v};\nreturn (void*)&v; }}
-void* use() {{ return f(1); }}"
-            ),
-        };
-        Some(format!("{PRELUDE}{text}\n"))
+        let mut src = PRELUDE.to_owned();
+        let mut uses = String::new();
+        for v in vs {
+            let (definition, name) = self.definition(i, v);
+            src += &format!("{definition}\n");
+            uses += &format!("(void*)&{name}, ");
+        }
+        src += &format!("void* use(int i) {{ void* all[] = {{{uses}}}; return all[i]; }}\n");
+        let name = format!("{self:?}-{i:?}{}", if vs.len() > 1 { "-Two" } else { "" });
+        Some(Cell { name, src, undefined: self.is_extern() })
     }
 }
 
-/// Every initializer of every kind.
+/// Every initializer of every kind, and some for two variables, whose guards
+/// are not to be exchanged.
 pub(super) fn cells() -> Vec<Cell> {
     let mut out = Vec::new();
     for &k in Kind::ALL {
-        for &i in Form::ALL {
-            if let Some(src) = k.program(i) {
-                out.push(Cell { name: format!("{k:?}-{i:?}"), src });
-            }
+        out.extend(Form::ALL.iter().filter_map(|&i| k.cell(i, &["v"])));
+        for i in [Form::Call, Form::CopyOfTemporary] {
+            out.extend(k.cell(i, &["v", "w"]));
         }
     }
     out

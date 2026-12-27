@@ -20,6 +20,7 @@ use kiln_ast::templates::PatternMemInitArgs;
 use kiln_source::Loc;
 use kiln_source::fx::{FxHashMap, FxHashSet};
 
+use super::gnu_templates;
 use crate::mangle;
 
 /// The closure types of the unit by what holds them.
@@ -29,6 +30,8 @@ pub(super) struct Holders {
     /// What lies around a stray: functions, and the scopes whose variables
     /// and members are unsettled.
     around: FxHashSet<DeclId>,
+    /// The holders of a lambda with an explicit object parameter.
+    beside_explicit: FxHashSet<DeclId>,
     /// A stray is not in the translation unit as far as is known.
     lost: bool,
 }
@@ -37,11 +40,17 @@ impl Holders {
     /// Walks everything that owns a closure type. Those of `apart` count as
     /// strays wherever they stand.
     pub(super) fn of(ast: &Ast, apart: &FxHashSet<DeclId>) -> Self {
-        let mut holders =
-            Holders { reached: FxHashMap::default(), around: FxHashSet::default(), lost: false };
+        let mut holders = Holders {
+            reached: FxHashMap::default(),
+            around: FxHashSet::default(),
+            beside_explicit: FxHashSet::default(),
+            lost: false,
+        };
         for d in ast.decls.ids().filter(|&d| ast.first(d) == d) {
-            if ast.closure_lambda(d).is_none() {
-                continue;
+            let Some(l) = ast.closure_lambda(d) else { continue };
+            let op = ast.exprs.lambdas.get(l).call_op.and_then(|op| ast.decls.function(op));
+            if op.is_none_or(|f| f.spec.has_explicit_object()) {
+                holders.beside_explicit.extend(ast.closure_owner(d).map(|o| ast.first(o)));
             }
             let reached = ast.closure_owner(d).is_some_and(|o| {
                 let o = ast.first(o);
@@ -57,12 +66,20 @@ impl Holders {
     /// Whether every closure type that may be counted in `holder` is one its
     /// walk reaches, in what it was instantiated from too: an instantiation
     /// need not have the lambda-expressions the walk of its pattern misses.
+    /// A holder of a lambda with an explicit object parameter is not settled:
+    /// g++ 14 counts it by its other parameters (`[](this S)` with `[]`), or,
+    /// when it is generic, apart from those it shares its signature with.
+    /// Nor is a specialization no g++ defines: it has no closure types there.
     pub(super) fn is_settled(&self, ast: &Ast, holder: DeclId) -> bool {
         let patterns = std::iter::successors(Some(holder), |&h| {
             ast.instantiated_from(h).map(|p| ast.first(p)).filter(|&p| p != h)
         });
         !self.lost
+            && !gnu_templates::is_first_declared_extern(ast, holder)
             && patterns.take(64).all(|h| {
+                if self.beside_explicit.contains(&h) {
+                    return false;
+                }
                 if mangle::is_function_kind(ast.decls.get(h).kind()) {
                     return !self.around.contains(&h);
                 }

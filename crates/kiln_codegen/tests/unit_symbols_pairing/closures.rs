@@ -61,6 +61,10 @@ every_text! {
         Alignof => Operand("int(alignof(decltype([] { return 1; })))"),
         NoexceptOperator => Operand("int(noexcept([] { return 1; }()))"),
         NoexceptSpecifier => Operand("[]() noexcept(noexcept([] { return 1; }())) { return 1; }()"),
+        // g++ 14 counts it by its other parameters: with the subjects.
+        ExplicitObject => Operand("[](this Any self) { return 1; }()"),
+        // g++ 14 counts it apart from the generic one after it.
+        GenericExplicitObject => Operand("[](this auto self) { return 1; }() + [](auto q) { //@\n static int s = sink(q); //@\n return ++s; }(1)"),
         InitCapture => Operand("[q =\n [] { return sink(1); }() //@\n] { return q; }()"),
         TrailingReturnType => Operand("[]() -> decltype([] { return 1; }()) { return 1; }()"),
         TemplateArgument => Operand("Value<[] { return 1; }>::value"),
@@ -196,6 +200,7 @@ template <auto F> struct Value { static constexpr int value = 1; };
 template <class F> inline int apply(F f) { return f(); }
 inline int id(int x) { return x; }
 inline int pick(int x, int y) { return x - y; }
+struct Any { template <class T> Any(T) {} };
 struct Pair { int a, b; };
 inline int sum(Pair p) { return p.a + p.b; }
 struct Num { int v; Num(int x) : v(x) {} int get(int x) const { return v + x; } };
@@ -207,6 +212,13 @@ inline int operator+(Num a, Num b) { return a.v + b.v; }
 const SUBJECT: &str = "[] { //@
   static int s = sink(2); //@
   return ++s; }()
+";
+
+/// The subject converted to a pointer to function: with the conversion
+/// function, and the function that returns.
+const CONVERTED: &str = "(+[] { //@
+  static int s = sink(2); //@
+  return ++s; })()
 ";
 
 impl Holder {
@@ -309,16 +321,17 @@ int use() {{ return H<int>().h(); }}\n"
         })
     }
 
-    /// The program with a second lambda-expression at `position`.
-    fn program(self, position: Position) -> Option<String> {
+    /// The program with a second lambda-expression at `position`, between
+    /// two of `subject`.
+    fn program(self, position: Position, subject: &str) -> Option<String> {
         let (declared, text) = match position.text() {
-            Empty => ("", self.around(&format!("{SUBJECT}+ {SUBJECT}"))),
-            Operand(e) => ("", self.around(&format!("{SUBJECT}+ {e}\n+ {SUBJECT}"))),
-            Declared(d, e) => (d, self.around(&format!("{SUBJECT}+ {e}\n+ {SUBJECT}"))),
+            Empty => ("", self.around(&format!("{subject}+ {subject}"))),
+            Operand(e) => ("", self.around(&format!("{subject}+ {e}\n+ {subject}"))),
+            Declared(d, e) => (d, self.around(&format!("{subject}+ {e}\n+ {subject}"))),
             Statement(s) => {
                 let end = if self == Holder::ConstructorBody { "v = r;" } else { "return r;" };
                 let body =
-                    format!("{{ int r = 0;\nr += {SUBJECT};\n{s}\nr += {SUBJECT};\n{end} }}");
+                    format!("{{ int r = 0;\nr += {subject};\n{s}\nr += {subject};\n{end} }}");
                 ("", self.with_body(&body)?)
             }
         };
@@ -326,13 +339,19 @@ int use() {{ return H<int>().h(); }}\n"
     }
 }
 
-/// Every position in every holder that can have it.
+/// Every position in every holder that can have it, and some with subjects
+/// that are converted.
 pub(super) fn cells() -> Vec<Cell> {
     let mut out = Vec::new();
     for &h in Holder::ALL {
         for &p in Position::ALL {
-            if let Some(src) = h.program(p) {
-                out.push(Cell { name: format!("{h:?}-{p:?}"), src });
+            if let Some(src) = h.program(p, SUBJECT) {
+                out.push(Cell { name: format!("{h:?}-{p:?}"), src, undefined: false });
+            }
+        }
+        for p in [Position::None, Position::Plain, Position::Nested, Position::DefaultArgument] {
+            if let Some(src) = h.program(p, CONVERTED) {
+                out.push(Cell { name: format!("{h:?}-{p:?}-Converted"), src, undefined: false });
             }
         }
     }
