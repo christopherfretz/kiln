@@ -72,7 +72,9 @@ struct Unit {
     layouts: BTreeMap<DeclId, String>,
     virtuals: BTreeMap<DeclId, String>,
     /// Classes whose table differs from the one computed on demand now that
-    /// the unit ended.
+    /// the unit ended. Some do without the option: a class laid out while a
+    /// type it needs was not complete keeps that layout. A fact's evaluation,
+    /// after the end of the unit, must add none.
     late: Vec<String>,
     /// Initializers the evaluator ran because something read the variable.
     read_inits: u64,
@@ -294,7 +296,7 @@ fn promise_differences(off: &Unit, on: &Unit) -> Vec<(String, String)> {
             }
         }
     }
-    for l in &on.late {
+    for l in on.late.iter().filter(|l| !off.late.contains(l)) {
         out.push(("table differs from a later one".to_owned(), l.clone()));
     }
     out

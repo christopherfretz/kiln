@@ -154,6 +154,10 @@ pub(crate) struct StaticInitRecords {
     temporaries: FxHashMap<DeclId, ConstValueId>,
     /// Whether a record has reliance flags.
     any_rejected: bool,
+    /// The records are being made (`Sema::record_static_init_facts`). Here
+    /// and not in sema's state, whose fields' names are part of the
+    /// snapshot format.
+    pub(crate) recording: bool,
 }
 
 impl StaticInitRecords {

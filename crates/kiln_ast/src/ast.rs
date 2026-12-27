@@ -2152,6 +2152,17 @@ impl Ast {
         self.decls.lifetime_extended(t)?.value.or_else(|| self.static_init_records.temporary(t))
     }
 
+    /// Whether the static-initialization facts are being recorded: the
+    /// values of evaluations go to the side table.
+    pub fn recording_static_init(&self) -> bool {
+        self.static_init_records.recording
+    }
+
+    /// Sets [`Ast::recording_static_init`].
+    pub fn set_recording_static_init(&mut self, on: bool) {
+        self.static_init_records.recording = on;
+    }
+
     /// Records the value a static-initialization evaluation gave
     /// lifetime-extended temporary `t` (write-once; §25.3). No declaration
     /// changes.

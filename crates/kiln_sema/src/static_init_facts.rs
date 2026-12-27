@@ -63,7 +63,7 @@ impl Sema<'_, '_> {
             })
             .collect();
         let mut done = FxHashSet::default();
-        self.recording_static_init = true;
+        self.ast.set_recording_static_init(true);
         for d in candidates {
             if !self.static_init_eligible(d) || !done.insert(self.ast.first(d)) {
                 continue;
@@ -72,7 +72,7 @@ impl Sema<'_, '_> {
             self.record_static_init_fact(d, fp_env);
             self.pop_explicit_reader();
         }
-        self.recording_static_init = false;
+        self.ast.set_recording_static_init(false);
     }
 
     /// Whether the value an evaluation gives lifetime-extended temporary
@@ -81,7 +81,7 @@ impl Sema<'_, '_> {
     /// variable's value and the temporary's together, as it does without
     /// the facts).
     pub(crate) fn is_static_init_temporary(&self, t: DeclId) -> bool {
-        self.recording_static_init
+        self.ast.recording_static_init()
             && self.ast.decls.lifetime_extended(t).is_some_and(|l| {
                 !self.ast.redecls_of(l.extending).any(|r| {
                     self.ast.decls.var(r).is_some_and(|v| {
