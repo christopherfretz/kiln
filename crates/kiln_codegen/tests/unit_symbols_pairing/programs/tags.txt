@@ -1,0 +1,92 @@
+2: Declaration _Z4sinki (unused)
+4: Declaration NotModelled
+4: StructorComdat NoSymbol
+4: StructorComdat NotModelled
+4: StructorVariant(Base) NotModelled
+4: StructorVariant(Complete) NotModelled
+6: Declaration NotModelled
+6: StructorComdat NotModelled
+6: StructorVariant(Base) NotModelled
+6: StructorVariant(Complete) NotModelled
+7: Declaration NotModelled
+10: StructorComdat NotModelled
+10: StructorVariant(Base) NotModelled
+10: StructorVariant(Complete) NotModelled
+11: Declaration NotModelled
+12: Declaration NotModelled
+13: Declaration NotModelled
+14: Declaration NotModelled
+15: Declaration NotModelled
+16: Declaration NotModelled
+17: Declaration NotModelled
+18: Declaration NotModelled
+19: Declaration NotModelled
+20: StructorComdat NotModelled
+20: StructorVariant(Base) NotModelled
+20: StructorVariant(Complete) NotModelled
+22: StructorComdat NotModelled
+22: StructorComdat _ZN3BoxIiEC5Ev (unused)
+22: StructorVariant(Base) NotModelled
+22: StructorVariant(Base) _ZN3BoxIiEC2Ev (unused)
+22: StructorVariant(Complete) NotModelled
+22: StructorVariant(Complete) _ZN3BoxIiEC1Ev (unused)
+23: StructorComdat NotModelled
+23: StructorComdat _ZN3BoxIiED5Ev (unused)
+23: StructorVariant(Base) NotModelled
+23: StructorVariant(Base) _ZN3BoxIiED2Ev (unused)
+23: StructorVariant(Complete) NotModelled
+23: StructorVariant(Complete) _ZN3BoxIiED1Ev (unused)
+24: Declaration NotModelled
+24: Declaration _ZN3BoxIiE3getEv (unused)
+25: Declaration NotModelled
+25: Declaration _ZN3BoxIiE2meEv (unused)
+26: Declaration NotModelled
+28: Declaration NotModelled
+29: Declaration NotModelled
+30: Declaration NotModelled
+31: Declaration NotModelled
+32: Declaration NotModelled
+33: Declaration NotModelled
+34: Declaration NotModelled
+35: Declaration NotModelled
+36: Declaration NotModelled
+36: Guard NotModelled
+37: Declaration NotModelled
+37: Guard NotModelled
+38: Declaration NotModelled
+39: Declaration NotModelled
+40: Declaration NotModelled
+41: Declaration NotModelled
+42: Declaration NotModelled
+43: StructorComdat _ZN1CC5Ev (unused)
+43: StructorComdat _ZN1CD5Ev (unused)
+43: StructorVariant(Base) _ZN1CC2Ev (unused)
+43: StructorVariant(Base) _ZN1CD2Ev (unused)
+43: StructorVariant(Complete) _ZN1CC1Ev (unused)
+43: StructorVariant(Complete) _ZN1CD1Ev (unused)
+44: Declaration NotModelled
+45: Declaration NotModelled
+46: Declaration NotModelled
+47: Declaration NotModelled
+48: Declaration NotModelled
+49: Declaration NotModelled
+50: Declaration NotModelled
+50: StructorComdat NotModelled
+50: StructorVariant(Base) NotModelled
+50: StructorVariant(Complete) NotModelled
+51: Declaration NotModelled
+53: Declaration NotModelled
+54: Declaration NotModelled
+59: Declaration NotModelled
+60: Guard NotModelled
+60: StaticLocal NotModelled
+62: Declaration _Z5plaini
+62: Guard NotModelled
+62: StaticLocal NotModelled
+63: Declaration NotModelled
+63: Guard NotModelled
+64: Declaration NotModelled
+64: Guard NotModelled
+65: Declaration cfun
+66: Declaration _ZN2nt1xE
+67: Declaration _Z3usev

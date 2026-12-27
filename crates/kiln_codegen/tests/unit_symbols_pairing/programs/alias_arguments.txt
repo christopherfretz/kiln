@@ -1,0 +1,24 @@
+2: Declaration _Z4sinki (unused)
+9: StructorComdat _ZN1PIiiEC5Ev (unused)
+9: StructorVariant(Base) _ZN1PIiiEC2Ev (unused)
+9: StructorVariant(Complete) _ZN1PIiiEC1Ev (unused)
+21: Declaration NotModelled
+22: Declaration NotModelled
+23: Declaration NotModelled
+24: Declaration NotModelled
+25: Declaration NotModelled
+26: Declaration NotModelled
+27: Declaration NotModelled
+28: Declaration NotModelled
+29: Declaration NotModelled
+30: Declaration NotModelled
+31: Declaration NotModelled
+34: Declaration NotModelled
+35: Declaration NotModelled
+36: Declaration NotModelled
+37: Declaration NotModelled
+38: Declaration NotModelled
+41: Declaration NotModelled
+44: Declaration _Z1gi
+45: Declaration _Z2ggi
+46: Declaration _Z3usev

@@ -1,0 +1,61 @@
+19: Declaration NotModelled
+19: Declaration _ZN1WIeE1mEe
+19: Declaration _ZN1WIeE1sE (unused)
+19: Declaration _ZN1WIiE1mEi
+19: Declaration _ZN1WIiE1sE (unused)
+19: Declaration _ZN1WIlE1mEl
+19: Declaration _ZN1WIlE1sE (unused)
+19: Guard NoSymbol
+19: StructorComdat NotModelled
+19: StructorComdat _ZN1WIeEC5Ev (unused)
+19: StructorComdat _ZN1WIiEC5Ev (unused)
+19: StructorComdat _ZN1WIlEC5Ev (unused)
+19: StructorVariant(Base) NotModelled
+19: StructorVariant(Base) _ZN1WIeEC2Ev (unused)
+19: StructorVariant(Base) _ZN1WIiEC2Ev (unused)
+19: StructorVariant(Base) _ZN1WIlEC2Ev (unused)
+19: StructorVariant(Complete) NotModelled
+19: StructorVariant(Complete) _ZN1WIeEC1Ev (unused)
+19: StructorVariant(Complete) _ZN1WIiEC1Ev (unused)
+19: StructorVariant(Complete) _ZN1WIlEC1Ev (unused)
+20: Declaration NotModelled
+20: Declaration _Z1tIP2AlEvT_
+20: Declaration _Z1tIPiEvT_
+20: Declaration _Z1tIiEvT_
+20: Declaration _Z1tImEvT_
+21: Declaration NotModelled
+21: Declaration _Z2f2e
+21: Declaration _Z2f3d
+21: Declaration _Z2f4f
+22: Declaration _Z2g1a
+22: Declaration _Z2g2s
+22: Declaration _Z2g3i
+22: Declaration _Z2g4l
+22: Declaration _Z2g5n
+22: Declaration _Z2h1h
+23: Declaration _Z2h2t
+23: Declaration _Z2h3j
+23: Declaration _Z2h4m
+23: Declaration _Z2h5o
+24: Declaration _Z2i1a
+24: Declaration _Z2i2l
+24: Declaration _Z2i3l
+24: Declaration _Z2i4m
+24: Declaration _Z2j1i
+24: Declaration _Z2j2l
+25: Declaration _Z2j3l
+25: Declaration _Z2j4a
+26: Declaration _Z2k1Pi
+26: Declaration _Z2k2P2Al
+26: Declaration _Z2k3Pi
+26: Declaration _Z2k4P2Al
+27: Declaration NotModelled
+27: Declaration _Z2k5Pi
+28: Declaration NotModelled
+28: Declaration _Z2m3l
+29: Declaration NotModelled
+30: Declaration mv
+31: Declaration NotModelled
+33: Declaration NotModelled
+34: Declaration NotModelled
+35: Declaration _Z3usev

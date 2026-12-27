@@ -1,0 +1,24 @@
+2: Declaration _Z4sinki (unused)
+3: Declaration NotModelled
+5: Declaration NotModelled
+6: Declaration NotModelled
+6: Guard NoSymbol
+7: Declaration NotModelled
+7: StructorComdat NotModelled
+7: StructorVariant(Base) NotModelled
+7: StructorVariant(Complete) NotModelled
+9: Declaration NotModelled
+9: StructorComdat _ZN3IlmC5Ev (without a line)
+9: StructorVariant(Base) _ZN3IlmC2Ev
+9: StructorVariant(Complete) _ZN3IlmC1Ev
+10: Declaration NotModelled
+11: Declaration NotModelled
+12: Declaration NotModelled
+13: Declaration NotModelled
+14: Declaration NotModelled
+15: StructorComdat _ZN2TvC5Ev (unused)
+15: StructorVariant(Base) _ZN2TvC2Ev (unused)
+15: StructorVariant(Complete) _ZN2TvC1Ev (unused)
+16: Declaration _Z7trivial2Tv
+17: Declaration _ZN2an1fEi
+18: Declaration _Z3usev

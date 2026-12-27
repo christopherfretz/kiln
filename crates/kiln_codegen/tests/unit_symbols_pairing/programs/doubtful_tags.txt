@@ -1,0 +1,117 @@
+3: Declaration _Z4sinki (unused)
+4: StructorComdat NotModelled
+4: StructorVariant(Base) NotModelled
+4: StructorVariant(Complete) NotModelled
+5: StructorComdat NotModelled
+5: StructorVariant(Base) NotModelled
+5: StructorVariant(Complete) NotModelled
+7: Declaration NotModelled
+7: StructorComdat NotModelled
+7: StructorVariant(Base) NotModelled
+7: StructorVariant(Complete) NotModelled
+9: StructorComdat _ZN3OneIiEC5Ev (unused)
+9: StructorComdat _ZN3OneIiED5Ev (unused)
+9: StructorVariant(Base) _ZN3OneIiEC2Ev (unused)
+9: StructorVariant(Base) _ZN3OneIiED2Ev (unused)
+9: StructorVariant(Complete) _ZN3OneIiEC1Ev (unused)
+9: StructorVariant(Complete) _ZN3OneIiED1Ev (unused)
+10: Declaration NotModelled
+11: Declaration NotModelled
+12: Declaration NotModelled
+12: Guard NotModelled
+13: Declaration NotModelled
+14: Declaration NotModelled
+14: StructorComdat _ZN3OneIiE2InC5Ev (unused)
+14: StructorVariant(Base) _ZN3OneIiE2InC2Ev (unused)
+14: StructorVariant(Complete) _ZN3OneIiE2InC1Ev (unused)
+21: Declaration NotModelled
+21: StructorComdat NotModelled
+21: StructorVariant(Base) NotModelled
+21: StructorVariant(Complete) NotModelled
+22: Declaration NotModelled
+22: StructorComdat NotModelled
+22: StructorVariant(Base) NotModelled
+22: StructorVariant(Complete) NotModelled
+23: Declaration NotModelled
+23: StructorComdat NotModelled
+23: StructorVariant(Base) NotModelled
+23: StructorVariant(Complete) NotModelled
+24: Declaration _ZN2UnIiE1gEv
+24: StructorComdat _ZN2UnIiEC5Ev (unused)
+24: StructorVariant(Base) _ZN2UnIiEC2Ev (unused)
+24: StructorVariant(Complete) _ZN2UnIiEC1Ev (unused)
+25: Declaration NotModelled
+25: StructorComdat NotModelled
+25: StructorVariant(Base) NotModelled
+25: StructorVariant(Complete) NotModelled
+26: Declaration NotModelled
+26: StructorComdat NotModelled
+26: StructorVariant(Base) NotModelled
+26: StructorVariant(Complete) NotModelled
+27: Declaration NotModelled
+27: StructorComdat NotModelled
+27: StructorVariant(Base) NotModelled
+27: StructorVariant(Complete) NotModelled
+29: Declaration NotModelled
+29: StructorComdat NotModelled
+29: StructorVariant(Base) NotModelled
+29: StructorVariant(Complete) NotModelled
+31: Declaration NotModelled
+31: Guard NotModelled
+31: StructorComdat NotModelled
+31: StructorVariant(Base) NotModelled
+31: StructorVariant(Complete) NotModelled
+32: Declaration NotModelled
+32: Guard NotModelled
+32: StructorComdat NotModelled
+32: StructorVariant(Base) NotModelled
+32: StructorVariant(Complete) NotModelled
+34: Declaration NotModelled
+34: Guard NotModelled
+34: StructorComdat NotModelled
+34: StructorVariant(Base) NotModelled
+34: StructorVariant(Complete) NotModelled
+35: Declaration NotModelled
+35: Declaration ig
+35: Guard NotModelled
+35: StructorComdat NotModelled
+35: StructorVariant(Base) NotModelled
+35: StructorVariant(Complete) NotModelled
+36: Declaration NotModelled
+36: StructorComdat NotModelled
+36: StructorVariant(Base) NotModelled
+36: StructorVariant(Complete) NotModelled
+39: Declaration NotModelled
+40: Declaration NotModelled
+40: StructorComdat _ZN1n1DC5Ev (unused)
+40: StructorVariant(Base) _ZN1n1DC2Ev (unused)
+40: StructorVariant(Complete) _ZN1n1DC1Ev (unused)
+42: StructorComdat NotModelled
+42: StructorComdat _ZN1BC5EOS_ (unused)
+42: StructorComdat _ZN1BC5ERKS_ (unused)
+42: StructorComdat _ZN1BD5Ev (unused)
+42: StructorVariant(Base) NotModelled
+42: StructorVariant(Base) _ZN1BC2EOS_ (unused)
+42: StructorVariant(Base) _ZN1BC2ERKS_ (unused)
+42: StructorVariant(Base) _ZN1BD2Ev (unused)
+42: StructorVariant(Complete) NotModelled
+42: StructorVariant(Complete) _ZN1BC1EOS_ (unused)
+42: StructorVariant(Complete) _ZN1BC1ERKS_ (unused)
+42: StructorVariant(Complete) _ZN1BD1Ev (unused)
+43: StructorComdat NoSymbol
+43: StructorComdat NotModelled
+43: StructorComdat _ZN10InheritingC5EOS_ (unused)
+43: StructorComdat _ZN10InheritingC5ERKS_ (unused)
+43: StructorComdat _ZN10InheritingD5Ev (unused)
+43: StructorVariant(Base) NoSymbol
+43: StructorVariant(Base) NotModelled
+43: StructorVariant(Base) _ZN10InheritingC2EOS_ (unused)
+43: StructorVariant(Base) _ZN10InheritingC2ERKS_ (unused)
+43: StructorVariant(Base) _ZN10InheritingD2Ev (unused)
+43: StructorVariant(Complete) NoSymbol
+43: StructorVariant(Complete) NotModelled
+43: StructorVariant(Complete) _ZN10InheritingC1EOS_ (unused)
+43: StructorVariant(Complete) _ZN10InheritingC1ERKS_ (unused)
+43: StructorVariant(Complete) _ZN10InheritingD1Ev (unused)
+44: Declaration NotModelled
+45: Declaration _Z3usev

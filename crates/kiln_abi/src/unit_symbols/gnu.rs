@@ -27,12 +27,12 @@ use kiln_ast::ids::{ArgListId, DeclId, ExprId, NnsId, QualType};
 use kiln_ast::names::{DeclName, DeclNameView};
 use kiln_ast::templates::SpecKind;
 use kiln_ast::types::{
-    ArgView, BuiltinType, ExcSpec, FuncInfo, FuncProto, Nns, PrintOptions, TagKeyword, TemplateArg,
-    TemplateName, TypeFlags, TypeView, print_type,
+    AddrSpace, ArgView, BuiltinType, ExcSpec, FuncInfo, FuncProto, Nns, PrintOptions, TagKeyword,
+    TemplateArg, TemplateName, TypeFlags, TypeView, print_type,
 };
 use kiln_source::symbol::Symbol;
 
-use super::Reason;
+use super::{Reason, gnu_attributes};
 use crate::mangle::{self, AnonIds};
 
 /// How deep a type is followed.
@@ -50,6 +50,10 @@ pub(super) fn agrees(ast: &Ast, version: u32, anon: &AnonIds, d: DeclId) -> Resu
     {
         return Ok(());
     }
+    if gnu_attributes::may_mark_types(ast) {
+        return Err(Reason::NotModelled);
+    }
+    call_agrees(ast, version, anon, d)?;
     let mut form = Form::new(ast, version, anon);
     form.entity(d, DEPTH);
     // Entities other units cannot name: g++ 16 marks those of an unnamed
@@ -59,6 +63,25 @@ pub(super) fn agrees(ast: &Ast, version: u32, anon: &AnonIds, d: DeclId) -> Resu
         form.mark(Mark::Beside);
     }
     form.answer()
+}
+
+/// For an implicit member `d` of a closure type: whether g++ names the call
+/// operator as the mangler does, of a generic lambda one of them. Without
+/// that nothing says that the two mean the same closure type.
+fn call_agrees(ast: &Ast, version: u32, anon: &AnonIds, d: DeclId) -> Result<(), Reason> {
+    let lambda = ast.decls.get(d).ctx().and_then(|c| ast.closure_lambda(c));
+    let Some(op) = lambda.and_then(|l| ast.exprs.lambdas.get(l).call_op) else { return Ok(()) };
+    let member = |d: DeclId| ast.spec_info(d).map_or(ast.first(d), |(_, s)| ast.first(s.template));
+    match ast.described_template(op).map(|t| ast.first(t)) {
+        None if member(d) == ast.first(op) => Ok(()),
+        None => agrees(ast, version, anon, op),
+        Some(t) if member(d) == t => Ok(()),
+        Some(t) => {
+            let calls = ast.templates.specs_of(t);
+            let mut answers = calls.iter().map(|&s| agrees(ast, version, anon, s));
+            answers.find(Result::is_ok).unwrap_or(Err(Reason::NotModelled))
+        }
+    }
 }
 
 /// Whether g++ derives the names of the guard and the TLS functions of
@@ -279,7 +302,7 @@ impl<'a> Form<'a> {
             self.fail(Reason::NotModelled);
         }
         let named = named || unnamed;
-        if !named || mangle::abi_tags(ast, first).is_some() {
+        if !named || !gnu_attributes::are_neutral(ast, first) {
             self.fail(Reason::NotModelled);
         }
         if self.version == 13 && is_inherited_default(ast, first) {
@@ -429,7 +452,7 @@ impl<'a> Form<'a> {
     fn initialized(&mut self, o: DeclId, depth: u32) {
         let ast = self.ast;
         let named = matches!(ast.names.view(ast.decls.get(o).name()), DeclNameView::Identifier(_));
-        if !named || mangle::abi_tags(ast, o).is_some() {
+        if !named || !gnu_attributes::are_neutral(ast, o) {
             self.fail(Reason::NotModelled);
         }
         if self.marked_unnamed(ast.first(o)) {
@@ -555,22 +578,41 @@ impl<'a> Form<'a> {
                 self.mark(Mark::Scoped);
             }
         }
-        if template.is_some() {
-            if ast.types.flags(p.ret().ty()).intersects(TypeFlags::UNDEDUCED) {
-                let real =
-                    ast.decls.get(f).ty().and_then(|t| ast.types.proto(ast.types.canonical(t)));
-                match real {
-                    Some(real) => self.unnamed_type(real.ret(), depth),
-                    None => self.fail(Reason::NotModelled),
-                }
+        // The deduced type, which only the definition may have.
+        let is_deduced = self.is_undeduced(p.ret());
+        if is_deduced {
+            let real = ast.redecls_of(f).find_map(|r| {
+                let p = ast.types.proto(ast.types.canonical(ast.decls.get(r).ty()?))?;
+                (!self.is_undeduced(p.ret())).then(|| p.ret())
+            });
+            match real {
+                Some(real) => self.unnamed_type(real, depth),
+                None => self.fail(Reason::NotModelled),
             }
+        }
+        if template.is_some() {
             self.ty(p.ret(), depth);
             if self.names_scoped_value(p.ret(), depth) {
                 self.mark(Mark::Scoped);
             }
-        } else {
+        } else if !is_deduced {
             self.unnamed_type(p.ret(), depth);
         }
+    }
+
+    /// Whether `q` has a placeholder that no type is deduced for, or in a
+    /// template a dependent one.
+    fn is_undeduced(&self, q: QualType) -> bool {
+        let types = &self.ast.types;
+        types.flags(q.ty()).intersects(TypeFlags::UNDEDUCED)
+            || match types.view(types.canonical(q).ty()) {
+                TypeView::Auto { .. } => true,
+                TypeView::Pointer(t) | TypeView::LValueRef(t) | TypeView::RValueRef(t) => {
+                    self.is_undeduced(t)
+                }
+                TypeView::Function(p) => self.is_undeduced(p.ret()),
+                _ => false,
+            }
     }
 
     /// A type that is not written into the name, but whose abi tags are.
@@ -581,6 +623,9 @@ impl<'a> Form<'a> {
             q = e;
         }
         let mut inner = Form::new(self.ast, self.version, self.anon);
+        if self.is_undeduced(q) {
+            self.fail(Reason::NotModelled);
+        }
         inner.ty(q, depth);
         inner.mark(Mark::Own);
         if inner.answer().is_err() {
@@ -654,6 +699,7 @@ impl<'a> Form<'a> {
         self.mark(Mark::Specialized);
         if p.info().with_trailing_return(false) != FuncInfo::new()
             || !matches!(ast.types.exc_spec(p), ExcSpec::None)
+            || gnu_attributes::may_mark_function_types(ast)
         {
             self.fail(Reason::NotModelled);
         }
@@ -807,6 +853,10 @@ impl<'a> Form<'a> {
     fn ty(&mut self, q: QualType, depth: u32) {
         let ast = self.ast;
         let Some(depth) = depth.checked_sub(1) else { return self.fail(Reason::NotModelled) };
+        // An address space: clang writes it, g++ does not know it.
+        if ast.types.addr_space(q) != AddrSpace::DEFAULT || ast.types.is_dependent_addr_space(q) {
+            self.fail(Reason::NotModelled);
+        }
         let dependent = self.is_dependent(q);
         let view = if dependent { ast.types.view(q.ty()) } else { ast.types.canonical_view(q) };
         match view {

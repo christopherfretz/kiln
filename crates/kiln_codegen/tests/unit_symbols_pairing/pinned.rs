@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
-use kiln_abi::unit_symbols::{Role, Subject};
+use kiln_abi::unit_symbols::{Reason, Role, Subject};
 use kiln_ast::Ast;
 
 use super::{
@@ -40,9 +40,72 @@ const PROGRAMS: [&str; 19] = [
     "variable_templates",
 ];
 
-/// What is written down of the rows of a program: those of variables and of
-/// the call operators of closure types, each with its first line.
-fn answers(ast: &Ast, rows: &[Row], e: &Evidence) -> (BTreeSet<(u32, String)>, Vec<String>) {
+/// Programs of which every computed row is written down, functions too. In
+/// most a type, a tag or an attribute is written in a way of its own.
+const WHOLE: &[&str] = &[
+    "alias_arguments",
+    "alias_forms",
+    "aliases",
+    "attributed_types",
+    "attributes",
+    "c_locals",
+    "clang_attributes",
+    "conversions",
+    "deduced",
+    "deduced_members",
+    "deduced_scopes",
+    "doubtful_tags",
+    "edges",
+    "float_types",
+    "implicit_members",
+    "inherited",
+    "inherited_members",
+    "inherited_tags",
+    "local_tags",
+    "members",
+    "more_internal",
+    "more_tags",
+    "neutral_attributes",
+    "no_callee_saved_registers",
+    "objects",
+    "packs",
+    "parts",
+    "plain_forms",
+    "refused_attributes",
+    "register_parameters",
+    "scoped_values",
+    "strub",
+    "tag_edges",
+    "tag_paths",
+    "tag_places",
+    "tag_scopes",
+    "tagged_members",
+    "tagged_specializations",
+    "tagged_statics",
+    "tags",
+    "template_tags",
+    "templates",
+    "transaction_safe",
+    "transaction_unsafe",
+    "type_attributes",
+    "type_layouts",
+    "type_modes",
+    "types",
+    "unnamed",
+    "value_tags",
+    "value_types",
+    "values",
+];
+
+/// What is written down of the rows of a program, each with its first line:
+/// those of variables and of the call operators of closure types, or, with
+/// `whole`, all but those that no compiler has a name for.
+fn answers(
+    ast: &Ast,
+    rows: &[Row],
+    e: &Evidence,
+    whole: bool,
+) -> (BTreeSet<(u32, String)>, Vec<String>) {
     let (mut out, mut bad) = (BTreeSet::new(), Vec::new());
     let has_a_line = |n: &String| e.at.values().any(|at| at.contains(n));
     let is_here = |lines: &BTreeSet<u32>, n: &String| {
@@ -57,11 +120,31 @@ fn answers(ast: &Ast, rows: &[Row], e: &Evidence) -> (BTreeSet<(u32, String)>, V
             (own && is_here(lines, &n)).then_some((d, n))
         })
         .collect();
+    // Of a line with more symbols no row has than rows with a reason, one of
+    // the names that no symbol has is wrong. Of the parts g++ makes of a
+    // function (`f.resolver`) no row speaks.
+    let claimed: BTreeSet<String> =
+        rows.iter().filter_map(|(_, (_, _, n))| Some(text(n.as_ref().ok()?))).collect();
+    let is_unclaimed = |line: u32| {
+        let left = e.at.get(&line).map_or(0, |at| {
+            at.iter().filter(|n| !claimed.contains(*n) && !n.contains('.')).count()
+        });
+        let refused = |(lines, (_, _, n)): &&Row| {
+            lines.contains(&line)
+                && matches!(n, Err(r) if !matches!(r, Reason::Dependent | Reason::NoSymbol))
+        };
+        left > rows.iter().filter(refused).count()
+    };
     for (lines, (s, role, name)) in rows {
         let (Subject::Decl(d), Some(&line)) = (*s, lines.first()) else { continue };
         let is_call = closure_member(ast, d).is_some_and(|(_, call)| call);
-        if ast.decls.var(d).is_none() && !is_call || matches!(role, Role::ReferenceTemporary { .. })
-        {
+        let is_written = if whole {
+            !matches!(name, Err(Reason::Dependent | Reason::NotComputed))
+        } else {
+            (ast.decls.var(d).is_some() || is_call)
+                && !matches!(role, Role::ReferenceTemporary { .. })
+        };
+        if !is_written {
             continue;
         }
         let answer = match name {
@@ -72,6 +155,11 @@ fn answers(ast: &Ast, rows: &[Row], e: &Evidence) -> (BTreeSet<(u32, String)>, V
                 let prefix = derived_prefix(role);
                 let wrong = match prefix {
                     Some(p) => paired.get(&d).is_some_and(|v| !defined || derived(p, v) != n),
+                    // A section group has the lines of its functions.
+                    None if *role == Role::StructorComdat => e.groups.get(&n).is_some_and(|g| {
+                        g.iter().any(has_a_line) && !g.iter().any(|f| is_here(lines, f))
+                    }),
+                    None if !defined => *role == Role::Declaration && is_unclaimed(line),
                     None => !is_here(lines, &n) && has_a_line(&n),
                 };
                 if wrong {
@@ -111,10 +199,13 @@ fn differences(gnus: &[Real]) -> Vec<String> {
     let read = |name: &str, ext: &str| {
         std::fs::read_to_string(dir.join(format!("{name}.{ext}"))).unwrap_or_default()
     };
-    let programs =
-        PROGRAMS.map(|n| Cell { name: n.to_owned(), src: read(n, "cpp"), undefined: false });
+    let programs: Vec<Cell> = PROGRAMS
+        .iter()
+        .chain(WHOLE)
+        .map(|&n| Cell { name: n.to_owned(), src: read(n, "cpp"), undefined: false })
+        .collect();
     // By program and answer, the versions that give it.
-    let mut got: Vec<BTreeMap<(u32, String), Vec<u32>>> = PROGRAMS.map(|_| BTreeMap::new()).into();
+    let mut got: Vec<BTreeMap<(u32, String), Vec<u32>>> = vec![BTreeMap::new(); programs.len()];
     let mut bad = Vec::new();
     for g in gnus {
         let version = g.compiler.version;
@@ -122,7 +213,8 @@ fn differences(gnus: &[Real]) -> Vec<String> {
             let who = format!("g++-{version} {}", p.name);
             match (rows(&p.src, g.compiler), e) {
                 (Ok((tu, rows)), Ok(e)) => {
-                    let (answers, wrong) = answers(&tu.ast, &rows, &e);
+                    let whole = WHOLE.contains(&p.name.as_str());
+                    let (answers, wrong) = answers(&tu.ast, &rows, &e, whole);
                     bad.extend(wrong.into_iter().map(|w| format!("{who}: {w}")));
                     for a in answers {
                         got.entry(a).or_default().push(version);

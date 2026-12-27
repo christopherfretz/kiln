@@ -1,0 +1,77 @@
+2: Declaration _Z4sinki (unused)
+3: Declaration gx
+5: Declaration NotModelled
+6: Declaration ecg
+7: Declaration arr
+8: Declaration _ZN1BaSEOS_ (unused)
+8: Declaration _ZN1BaSERKS_ (unused)
+8: StructorComdat _ZN1BC5Ev (unused)
+8: StructorComdat _ZN1BD5Ev (unused)
+8: StructorVariant(Base) _ZN1BC2Ev (unused)
+8: StructorVariant(Base) _ZN1BD2Ev (unused)
+8: StructorVariant(Complete) _ZN1BC1Ev (unused)
+8: StructorVariant(Complete) _ZN1BD1Ev (unused)
+9: Declaration _ZN1DaSEOS_ (unused)
+9: Declaration _ZN1DaSERKS_ (unused)
+9: StructorComdat _ZN1DC5Ev (without a line)
+9: StructorComdat _ZN1DD5Ev (unused)
+9: StructorVariant(Base) _ZN1DC2Ev
+9: StructorVariant(Base) _ZN1DD2Ev (unused)
+9: StructorVariant(Complete) _ZN1DC1Ev
+9: StructorVariant(Complete) _ZN1DD1Ev (unused)
+11: Declaration _ZN1D1fEv (unused)
+12: Declaration _ZNK1D1gEv (unused)
+13: Declaration _ZN1D1vEv
+14: Declaration _ZN1D2smE
+15: Declaration _ZN1D2siE
+16: Declaration _ZN1D3sfnEi (unused)
+20: Declaration gd
+21: Declaration _ZN2E1aSEOS_ (unused)
+21: Declaration _ZN2E1aSERKS_ (unused)
+21: StructorComdat _ZN2E1D5Ev (unused)
+21: StructorVariant(Base) _ZN2E1D2Ev (unused)
+21: StructorVariant(Complete) _ZN2E1D1Ev (unused)
+22: Declaration gb
+23: Declaration NotModelled
+24: Declaration NotModelled
+25: Declaration NotModelled
+26: Declaration NotModelled
+27: Declaration NotModelled
+28: Declaration NotModelled
+29: Declaration NotModelled
+30: Declaration NotModelled
+31: Declaration NotModelled
+32: Declaration NotModelled
+33: Declaration NotModelled
+34: Declaration NotModelled
+35: Declaration NotModelled
+36: Declaration NotModelled
+37: Declaration NotModelled
+38: Declaration NotModelled
+39: Declaration NotModelled
+40: Declaration NotModelled
+41: Declaration _Z2nxv
+42: Declaration _Z2n2v
+43: Declaration _Z2tfIiEiT_ (unused)
+45: Declaration _ZN1XIiE1sE (unused)
+45: Guard NotModelled
+46: Declaration _ZN1XIiE2sfEi (unused)
+48: Declaration _ZN1XIiE2mfEv (unused)
+51: Declaration _Z2ovi
+52: Declaration _Z2ovc
+53: Declaration cfn
+54: Declaration cv
+55: Declaration NotModelled
+58: Declaration iv (unused)
+58: Guard NotModelled
+59: Declaration _Z3infi (unused)
+60: Declaration tlv
+60: TlsInit NotModelled
+60: TlsWrapper NotModelled
+61: Declaration NotModelled
+61: StructorComdat NotModelled
+61: StructorVariant(Base) NotModelled
+61: StructorVariant(Complete) NotModelled
+63: Declaration hello
+65: Declaration NotModelled
+66: Declaration _Z3usev

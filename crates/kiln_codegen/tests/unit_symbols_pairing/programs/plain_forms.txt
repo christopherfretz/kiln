@@ -1,0 +1,42 @@
+2: Declaration _Z4sinki (unused)
+4: Declaration _Z11fundamentalibcahwDuDsDistjlmxynofdeDn
+7: Declaration NotModelled
+8: Declaration _Z8pointersPiPS_PN1n1SEPv
+9: Declaration _Z10referencesRiRN1n1SERPi
+10: Declaration _Z7rvaluesOiON1n1SEOPi
+11: Declaration _Z9qualifiedPKiPViPVKiPKPiRKN1n1SE
+12: Declaration _Z10restrictedPrPiRS0_PrKPKi
+13: Declaration _Z20restricted_parameterPiPKc
+14: Declaration _Z8variadiciz
+15: Declaration _Z5enumsN1n1EENS_1FE
+16: Declaration _Z6linkedN1n1SE
+16: Declaration _ZN1n6linkedENS_1SE
+17: Declaration c_function
+18: Declaration c_scoped
+19: Declaration plain_variable
+20: Declaration _ZN1n15scoped_variableE
+21: Declaration _ZN1MaSERKS_ (unused)
+22: Declaration _ZNK1M1cEv
+22: Declaration _ZNR1M1lEv
+22: Declaration _ZNV1M1vEv
+23: Declaration _ZNK1M1eEiz
+23: Declaration _ZNKR1M2clEv
+23: Declaration _ZNO1M1rEv
+24: Declaration _ZN1M10restrictedEPi
+25: Declaration _ZN1MpLEi
+25: Declaration _ZNK1MclEi
+25: StructorComdat _ZN1MC5Ev (without a line)
+25: StructorVariant(Base) _ZN1MC2Ev
+25: StructorVariant(Complete) _ZN1MC1Ev
+26: Declaration _ZN1M1oEv
+26: Declaration _ZN1M1sEi
+26: StructorComdat _ZN1MD5Ev (without a line)
+26: StructorVariant(Base) _ZN1MD2Ev
+26: StructorVariant(Complete) _ZN1MD1Ev
+28: Declaration NotModelled
+30: Declaration NotModelled
+31: Declaration _Z9parameterIiEiT_PS0_RKS0_
+32: Declaration _Z2nxv
+33: Declaration _Z3usev
+36: Guard _ZGVZ3usevE5local
+36: StaticLocal _ZZ3usevE5local

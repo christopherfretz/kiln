@@ -1,0 +1,13 @@
+8: Declaration _Z1fi
+9: Declaration NotModelled
+10: Declaration NotModelled
+11: Declaration NotModelled
+12: Declaration NotModelled
+13: Declaration _Z1nPi
+14: Declaration NotModelled
+15: Declaration NotModelled
+15: Declaration _Z1lv
+15: StructorComdat NotModelled
+15: StructorVariant(Base) NotModelled
+15: StructorVariant(Complete) NotModelled
+16: Declaration _Z3usev

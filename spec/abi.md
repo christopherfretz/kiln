@@ -3153,6 +3153,41 @@ rules leave out what is not proved, each by region:
   for its own declaration (`static`, an unnamed namespace, a `static`
   template), answers `NotModelled` for its guard, its TLS initialization
   function and the comdat of a structor, never `NoSymbol`.
+- *Attributes* (`unit_symbols/gnu_attributes.rs`). An entity has a name
+  only when every attribute it can depend on is in a closed list of neutral
+  ones, which leave a name alone in clang and in g++. That holds for each
+  entity a name is made of: the function, class, enumeration, variable or
+  namespace, all its redeclarations and parameters, its template, the partial
+  or explicit specialization, and the member it is instantiated from. All
+  other attributes are `NotModelled`: `enable_if`, `pass_object_size` and
+  `overloadable` are written by clang and unknown to g++ (`void ov(int)` of C
+  language linkage is `ov`, not `_Z2ovi`); `target` and `target_clones` make
+  more functions of one name.
+- *ABI tags* are refused with the attributes, for each entity that has one in
+  that relation, also a namespace. Which entity of the relation gives its tags
+  differs: a member of a class template tagged on its declaration in the
+  class only has the tag in g++ (`_ZN1CIlE3outB1mEv`), and an explicit
+  specialization of a tagged variable template has it from g++ 14 on
+  (`_Z1vB1vIiE`, `_Z1vIiE` before). So does what a tagged type adds: g++
+  writes no tag for the deduced result of a function template
+  (`_Z1sIiEDaT_`, `_Z1sB1tIiEDaT_` in clang) nor for the type of a variable
+  template of a namespace, but one for that of a class (`_Z2tvIiE`,
+  `_ZN1M2mvB1tIiEE`; clang the other way round), and leaves out the tag of a
+  static local when the name of its function has it (`_ZZ1gB1tvE1s`), clang
+  when a parameter does. The names of an entity without a tag in any of its
+  parts are answered as before.
+- *Address spaces.* A type in an `address_space(N)` is `NotModelled`: g++
+  ignores the attribute (`_Z2asPi`, not `_Z2asPU3AS1i`).
+- *Attributes only g++ has.* Kiln keeps no trace of some that g++ writes into
+  a type. In a unit that spells `sysv_abi`, `transaction_safe`,
+  `transaction_unsafe` or `no_callee_saved_registers`, with or without the
+  underscores, no name with a function type is answered; in one that spells
+  `strub`, no mangled name at all.
+- *Deduced results.* The type deduced for `auto` is looked into like any
+  other result, in a function template that of the specialization. Without a
+  deduced type there is no name.
+- *Implicit members of closure types* have a name only when the call operator
+  has one, for a generic lambda one of its specializations.
 
 These keep a Reason: a constrained template for g++ 14 and later
 (`NotModelled`: they write some constraints otherwise than clang); a

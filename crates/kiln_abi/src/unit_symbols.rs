@@ -19,6 +19,7 @@ use crate::mangle::{self, AnonIds, Structor};
 mod closures;
 mod descriptors;
 mod gnu;
+mod gnu_attributes;
 mod gnu_closures;
 mod gnu_initializers;
 mod gnu_templates;

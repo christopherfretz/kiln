@@ -1,0 +1,63 @@
+2: StructorComdat _ZN1AC5Ev (unused)
+2: StructorComdat _ZN1AD5Ev (unused)
+2: StructorVariant(Base) _ZN1AC2Ev (unused)
+2: StructorVariant(Base) _ZN1AD2Ev (unused)
+2: StructorVariant(Complete) _ZN1AC1Ev (unused)
+2: StructorVariant(Complete) _ZN1AD1Ev (unused)
+3: StructorComdat _ZN1DC5Ev (unused)
+3: StructorComdat _ZN1DD5Ev (unused)
+3: StructorVariant(Base) _ZN1DC2Ev (unused)
+3: StructorVariant(Base) _ZN1DD2Ev (unused)
+3: StructorVariant(Complete) _ZN1DC1Ev (unused)
+3: StructorVariant(Complete) _ZN1DD1Ev (unused)
+4: Declaration arr
+5: Declaration ga
+6: Declaration gd
+7: Declaration gx
+8: Declaration hello
+10: Declaration h2
+12: Declaration undef (unused)
+13: Declaration _Z2fii
+14: Declaration _ZN1M1fEv (unused)
+15: Declaration NotModelled
+16: Declaration NotModelled
+17: Declaration NotModelled
+18: Declaration NotModelled
+19: Declaration NotModelled
+19: StructorComdat NotModelled
+19: StructorVariant(Base) NotModelled
+19: StructorVariant(Complete) NotModelled
+20: Declaration NotModelled
+20: StructorComdat NotModelled
+20: StructorVariant(Base) NotModelled
+20: StructorVariant(Complete) NotModelled
+21: Declaration NotModelled
+21: StructorComdat NotModelled
+21: StructorVariant(Base) NotModelled
+21: StructorVariant(Complete) NotModelled
+22: Declaration NotModelled
+22: StructorComdat NotModelled
+22: StructorVariant(Base) NotModelled
+22: StructorVariant(Complete) NotModelled
+23: Declaration NotModelled
+23: StructorComdat NotModelled
+23: StructorVariant(Base) NotModelled
+23: StructorVariant(Complete) NotModelled
+24: Declaration NotModelled
+24: StructorComdat NotModelled
+24: StructorVariant(Base) NotModelled
+24: StructorVariant(Complete) NotModelled
+25: Declaration NotModelled
+25: StructorComdat NotModelled
+25: StructorVariant(Base) NotModelled
+25: StructorVariant(Complete) NotModelled
+26: Declaration NotModelled
+26: StructorComdat NotModelled
+26: StructorVariant(Base) NotModelled
+26: StructorVariant(Complete) NotModelled
+27: Declaration NotModelled
+27: StructorComdat NotModelled
+27: StructorVariant(Base) NotModelled
+27: StructorVariant(Complete) NotModelled
+28: Declaration _Z2nxv
+29: Declaration _Z3usev
