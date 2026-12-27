@@ -271,7 +271,10 @@ fn promise_differences(off: &Unit, on: &Unit) -> Vec<(String, String)> {
     if off.cold != on.cold {
         let lines = |s: &str| s.replace("}, ", "},\n").replace("), ", "),\n");
         let example = line_differences(&lines(&off.cold), &lines(&on.cold));
-        out.push(("cold declaration data changed".to_owned(), example.map_or("".into(), |e| e.1)));
+        out.push((
+            "cold declaration data changed".to_owned(),
+            example.map_or_else(String::new, |e| e.1),
+        ));
     }
     // The constants of `off` come first, each with its id: whatever refers
     // to one there refers to the same one in `on`.

@@ -2119,10 +2119,10 @@ impl Ast {
     pub fn var_eval_state(&self, holder: DeclId) -> Option<crate::decl::VarEvalState> {
         use crate::decl::VarEvalState;
         Some(match self.decls.var(holder)?.eval.state() {
-            VarEvalState::NotEvaluated => self
-                .static_init_records
-                .get(holder)
-                .map_or(VarEvalState::NotEvaluated, |r| r.eval_state()),
+            VarEvalState::NotEvaluated => self.static_init_records.get(holder).map_or(
+                VarEvalState::NotEvaluated,
+                crate::static_init::StaticInitRecord::eval_state,
+            ),
             s => s,
         })
     }

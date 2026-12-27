@@ -2349,13 +2349,12 @@ impl Oven {
         use kiln_ast::decl::VarEvalState;
         let ast = bridge.ast();
         let Some(data) = ast.decls.var(var) else { return false };
-        match ast.var_eval_state(var) {
-            Some(state @ (VarEvalState::Value(_) | VarEvalState::NotConstant)) => {
-                #[cfg(feature = "op-stats")]
-                trial_stats::no_eval();
-                return matches!(state, VarEvalState::Value(_));
-            }
-            _ => {}
+        if let Some(state @ (VarEvalState::Value(_) | VarEvalState::NotConstant)) =
+            ast.var_eval_state(var)
+        {
+            #[cfg(feature = "op-stats")]
+            trial_stats::no_eval();
+            return matches!(state, VarEvalState::Value(_));
         }
         let Some(init) = data.init else { return false };
         #[cfg(feature = "op-stats")]
