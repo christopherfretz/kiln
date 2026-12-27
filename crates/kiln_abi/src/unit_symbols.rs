@@ -17,6 +17,7 @@ use crate::emission::{Always, Emission, EmissionOpts, Emit, NoSymbol, VariableIn
 use crate::mangle::{self, AnonIds, Structor};
 
 mod closures;
+mod descriptors;
 mod gnu;
 mod locals;
 
@@ -102,7 +103,10 @@ pub enum Role {
     /// The comdat the variants of a constructor or destructor share (`C5`,
     /// `D5`): the name of a section group, not of a symbol.
     StructorComdat,
-    /// A `static` or `thread_local` variable of a function.
+    /// A `static` or `thread_local` variable of a function, or the constant
+    /// a compiler may keep for an automatic `const` array or class object
+    /// (`z.0` from g++, `_ZZ1fvE1z` from clang with
+    /// `-fmerge-all-constants`).
     StaticLocal,
     /// The guard variable of a static local, or of an inline or
     /// instantiated variable (`_ZGV`).
@@ -181,8 +185,32 @@ impl std::fmt::Debug for SymbolName {
 /// One row of [`unit_symbols`].
 pub type UnitSymbol = (Subject, Role, Result<SymbolName, Reason>);
 
+/// Whether `symbol` belongs to a unit as a whole or to the compiler's
+/// runtime, not to a declaration or type: [`unit_symbols`] has no row for
+/// it (spec/abi.md "Unit symbols" lists the patterns).
+#[must_use]
+pub fn is_the_units_own(symbol: &[u8]) -> bool {
+    let Ok(s) = std::str::from_utf8(symbol) else { return false };
+    let number = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
+    let numbered = |prefix: &str| s.strip_prefix(prefix).is_some_and(number);
+    let counted = |name: &str| {
+        s.strip_prefix(name)
+            .is_some_and(|r| r.is_empty() || r.strip_prefix('.').is_some_and(number))
+    };
+    ["_GLOBAL__", "_Z41__static_initialization_and_destruction_", "__dtor_", "DW.ref."]
+        .iter()
+        .any(|p| s.starts_with(p))
+        || matches!(s, "__tls_init" | "__tls_guard" | "__clang_call_terminate")
+        || ["__cxx_global_var_init", "__cxx_global_array_dtor"].into_iter().any(counted)
+        || ["__tcf_", "GCC_except_table", "CSWTCH."].into_iter().any(numbered)
+        || s.strip_prefix("C.")
+            .and_then(|r| r.split_once('.'))
+            .is_some_and(|(a, b)| number(a) && number(b))
+}
+
 /// The symbols `compiler` emits for the finished unit `ast`, in the order
-/// of the declarations they belong to (spec/abi.md "Unit symbols").
+/// of the declarations they belong to, then those of the types that are not
+/// classes (spec/abi.md "Unit symbols").
 ///
 /// `Ok` is the name of the subject's symbol in every object file in which
 /// the compiler emits or references it; whether this unit's object does is
@@ -229,6 +257,9 @@ pub fn unit_symbols(ast: &Ast, compiler: Compiler) -> Vec<UnitSymbol> {
     }
     for d in ast.decls.ids() {
         unit.declaration(d);
+    }
+    for t in descriptors::asked_for(ast) {
+        unit.type_descriptor(t, Ok(()));
     }
     unit.out
 }
@@ -354,9 +385,26 @@ impl Unit<'_> {
     /// Whether the family names `d` as kiln does.
     fn agrees(&self, d: DeclId) -> Result<(), Reason> {
         match self.compiler.family {
+            Family::Clang if self.is_inherited_template_default(d) => Err(Reason::KnownDivergence),
             Family::Clang => Ok(()),
             Family::Gnu => gnu::agrees(self.ast, self.compiler.version, &self.apart_closures, d),
         }
+    }
+
+    /// Whether `d` stands for a specialization without parameters of an
+    /// inherited constructor template (`struct D : B { using B::B;
+    /// D(D&&) = default; };` with `template <class... T> B(T...)`). clang
+    /// declares a default constructor there (`_ZN1DC2Ev`), kiln uses the
+    /// inherited one (`_ZN1DCI21BIJEEEDpT_`).
+    fn is_inherited_template_default(&self, d: DeclId) -> bool {
+        let ast = self.ast;
+        ast.decls.inherited_ctor(d).is_some_and(|b| ast.spec_info(b).is_some())
+            && ast
+                .decls
+                .get(d)
+                .ty()
+                .and_then(|t| ast.types.proto(t))
+                .is_some_and(|p| p.num_params() == 0 && !p.variadic())
     }
 
     /// Whether the family derives the names of the guard and the TLS
@@ -534,6 +582,9 @@ impl Unit<'_> {
                 let state = self.variable_state(d);
                 self.row(subject, Role::StaticLocal, state, |u| u.static_local(d));
                 self.row(subject, Role::Guard, state, |u| u.static_local_guard(d));
+            } else if self.may_be_kept_constant(d) {
+                let state = self.variable_state(d);
+                self.uncomputed(subject, Role::StaticLocal, state);
             }
             return;
         }
@@ -553,6 +604,20 @@ impl Unit<'_> {
             self.row(subject, Role::TlsWrapper, state, |u| u.tls_wrapper(d));
             self.row(subject, Role::TlsInit, state, |u| u.tls_init(d));
         }
+    }
+
+    /// Whether a compiler may keep the value of automatic variable `d` in a
+    /// constant with a symbol: that of a `const` array or class object with
+    /// an initializer.
+    fn may_be_kept_constant(&self, d: DeclId) -> bool {
+        let (ast, types) = (self.ast, &self.ast.types);
+        let n = ast.decls.get(d);
+        n.kind() == DeclKind::Var
+            && ast.decls.var(d).is_some_and(|v| v.init.is_some())
+            && n.ty().is_some_and(|t| {
+                (types.is_array(t) || types.as_record(t).is_some())
+                    && types.effective_quals(t).is_const()
+            })
     }
 
     /// Whether defined variable `d` is initialized or destroyed by code, as
@@ -709,8 +774,11 @@ impl Unit<'_> {
             self.uncomputed(subject, Role::Vtt, state);
             self.uncomputed(subject, Role::ConstructionVtable { base_path: None }, state);
         }
-        let ty = Subject::Type(ast.tag_type(d));
-        self.uncomputed(ty, Role::Typeinfo, state);
-        self.uncomputed(ty, Role::TypeinfoName, state);
+        self.type_descriptor(ast.tag_type(d), state);
+    }
+
+    fn type_descriptor(&mut self, t: QualType, state: Result<(), Reason>) {
+        self.uncomputed(Subject::Type(t), Role::Typeinfo, state);
+        self.uncomputed(Subject::Type(t), Role::TypeinfoName, state);
     }
 }

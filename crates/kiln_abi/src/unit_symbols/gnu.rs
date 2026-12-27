@@ -9,7 +9,7 @@
 //! [`Reason::KnownDivergence`], any other [`Reason::NotModelled`].
 
 use kiln_ast::Ast;
-use kiln_ast::decl::DeclKind;
+use kiln_ast::decl::{DeclFlags, DeclKind, DefinitionBits};
 use kiln_ast::expr::ExprKind;
 use kiln_ast::ids::{ArgListId, DeclId, ExprId, NnsId, QualType};
 use kiln_ast::names::DeclNameView;
@@ -74,6 +74,23 @@ pub(super) fn derives(
     agrees(ast, version, apart, d)
 }
 
+/// Whether `d` is the default constructor of a class that declares other
+/// constructors and inherits one a call without arguments can use
+/// (`struct D : B { using B::B; D(D&&) = default; };`). clang and g++ from
+/// 14 on declare one implicitly (`_ZN1DC1Ev`), g++ 13 uses the inherited
+/// constructor (`_ZN1DCI11BEv`).
+fn is_inherited_default(ast: &Ast, d: DeclId) -> bool {
+    let n = ast.decls.get(d);
+    n.kind() == DeclKind::CXXConstructor
+        && n.has(DeclFlags::IMPLICIT)
+        && ast.decls.inheriting_ctor_shadow(d).is_none()
+        && n.ty().and_then(|t| ast.types.proto(t)).is_some_and(|p| p.num_params() == 0)
+        && n.ctx().and_then(|c| ast.decls.record(ast.definition(c)?)).is_some_and(|r| {
+            r.defn.contains(DefinitionBits::HAS_INHERITED_CTOR)
+                && r.defn.contains(DefinitionBits::USER_DECLARED_CTOR)
+        })
+}
+
 /// The walk of a declaration's name.
 struct Form<'a> {
     ast: &'a Ast,
@@ -108,6 +125,9 @@ impl Form<'_> {
         };
         if !named || mangle::abi_tags(ast, first).is_some() {
             self.fail(Reason::NotModelled);
+        }
+        if self.version == 13 && is_inherited_default(ast, first) {
+            self.fail(Reason::KnownDivergence);
         }
         if let Some((_, s)) = ast.spec_info(first) {
             self.constrained(s.template);

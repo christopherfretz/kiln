@@ -2701,7 +2701,52 @@ guess.
   function is `NotComputed`.
 
 Rows are in declaration order and cover the roles that apply to a
-declaration: an automatic variable or a deduction guide has none.
+declaration, then come the type descriptors of the types that are not
+defined classes: those a `typeid`, a `throw`, a handler or a dynamic
+exception specification of the unit asks for, and the types these refer to
+(the pointee of a pointer, the class and the pointee of a pointer to
+member). A deduction guide has no row, and an automatic variable has one
+only when it is a `const` array or class object with an initializer: a
+compiler may keep its value in a constant with a symbol (`z.0` from g++,
+`_ZZ1fvE1z` from clang with `-fmerge-all-constants`), which is listed as a
+static local, `NotComputed`.
+
+**Completeness** (WP-6794). Every symbol the unit's own object defines has a
+row, `Ok` or a `Reason`: for a closure type its call operator, conversion
+function and static invoker and their specializations, wherever the
+lambda-expression stands. One row can stand for several symbols: g++ makes
+some functions of a closure type twice, under two names
+(`_ZNK1cMUlT_E_clIiEEDaS0_` and `…DaS_`). Not covered are:
+
+- *The unit's own symbols*, which belong to the unit or to the compiler's
+  runtime and not to a declaration: `unit_symbols` has no row for them.
+  `is_the_units_own(symbol)` tells them by name:
+
+  | Pattern | Made by | What it is |
+  |---|---|---|
+  | `_GLOBAL__*` (`_GLOBAL__sub_I_a`, `_GLOBAL__sub_I.00200_a`, `_GLOBAL__sub_D_a`, `_GLOBAL__I_000200`) | both | runs the initializers or destructors of the unit |
+  | `_Z41__static_initialization_and_destruction_*` (`…_0v`, `…_1v`) | g++ | the same, one for each priority |
+  | `__cxx_global_var_init`, `__cxx_global_var_init.N` | clang | initializes one variable |
+  | `__cxx_global_array_dtor`, `__cxx_global_array_dtor.N`, `__dtor_*` | clang | destroys one variable |
+  | `__tcf_N` | g++ | destroys one array |
+  | `__tls_init`, `__tls_guard` | both | initializes the `thread_local` variables of the unit |
+  | `CSWTCH.N`, `C.N.M` | g++ | a table made of a `switch`, a constant made of an initializer |
+  | `DW.ref.*`, `GCC_except_tableN`, `__clang_call_terminate` | both, clang, clang | exception handling |
+
+- *Clones* the optimizer makes of a function, which have its name and a
+  suffix: `.localalias`, `.cold`, `.isra.N`, `.part.N`, `.constprop.N`,
+  `.lto_priv.N`. Labels of the assembler (`.L*`) are no symbols of the
+  program.
+- *The parts of a coroutine*: `.actor` and `.destroy` after g++'s name of the
+  frame function, `.resume`, `.destroy`, `.cleanup` and
+  `.__await_suspend_wrapper__*` after the coroutine's name in clang.
+- *A specialization only the compiler makes*: g++ instantiates some variable
+  templates while it resolves an overload, which clang and kiln do not
+  declare.
+- *The default constructor of a class that inherits a constructor template
+  with a default argument* and declares another constructor
+  (`template <class T = int> B(T = 3)`): clang declares one (`_ZN1DC2Ev`),
+  kiln does not.
 
 | Role | clang 19, 22 | g++ 13, 14, 16 |
 |---|---|---|
@@ -2845,6 +2890,10 @@ noted) are `KnownDivergence`:
   out;
 - an internal operator, conversion or literal operator function: clang
   marks identifiers only with `L`;
+- a specialization without parameters of an inherited constructor template
+  (`struct D : B { using B::B; D(D&&) = default; };` with
+  `template <class... T> B(T...)`): clang declares a default constructor
+  (`_ZN1DC2Ev`), kiln uses the inherited one (`_ZN1DCI21BIJEEEDpT_`);
 - at level 19, `C{x}` in the signature of a member template of a
   specialization: clang writes `cv`, kiln `tl`.
 
@@ -2880,11 +2929,16 @@ function and for an asm label. `KnownDivergence` for g++ alone:
   (g++ writes the member's name before it);
 - a specialization of a `static` template (`_Z1vIcE` in g++, `_ZL1vIcE`
   in clang);
-- a constrained template, for g++ 13, which leaves the constraint out.
+- a constrained template, for g++ 13, which leaves the constraint out;
+- the implicit default constructor of a class that inherits constructors and
+  declares another one, for g++ 13, which uses the inherited constructor
+  (`_ZN1DCI11BEv` for `struct D : B { using B::B; D(D&&) = default; };`,
+  `_ZN1DC1Ev` in clang and later versions of g++).
 
 Tests: `crates/kiln_codegen/tests/unit_symbols.rs` compares both ways
 with the symbols `nm` lists for clang 19 and 22 and g++ 13, 14 and 16,
-and with the module kiln makes; `emission_query.rs` asks for the symbols
+and with the module kiln makes, and asks for a row for every symbol its
+objects define; `emission_query.rs` asks for the symbols
 of every unit of the corpus and compares them with the module.
 
 ## Translation-unit linkage names

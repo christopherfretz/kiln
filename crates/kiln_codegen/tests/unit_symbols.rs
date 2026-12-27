@@ -16,9 +16,10 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::sync::Arc;
 
-use kiln_abi::mangle::Structor;
+use kiln_abi::mangle::{self, AnonIds, Structor};
 use kiln_abi::unit_symbols::{
-    AbiFlags, Compiler, Family, Reason, Role, Subject, SymbolName, UnitSymbol, unit_symbols,
+    AbiFlags, Compiler, Family, Reason, Role, Subject, SymbolName, UnitSymbol, is_the_units_own,
+    unit_symbols,
 };
 use kiln_abi::{Arch, Target};
 use kiln_ast::Ast;
@@ -335,6 +336,11 @@ fn nm(real: &Real, name: &str, src: &str) -> BTreeSet<String> {
 
 /// [`nm`], or what the compiler says against the program.
 fn try_nm(real: &Real, name: &str, src: &str) -> Result<BTreeSet<String>, String> {
+    Ok(try_nm_kinds(real, name, src)?.into_iter().map(|(_, n)| n).collect())
+}
+
+/// [`try_nm`], each symbol with the letter `nm` gives its kind.
+fn try_nm_kinds(real: &Real, name: &str, src: &str) -> Result<BTreeSet<(u8, String)>, String> {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("unit_symbols");
     std::fs::create_dir_all(&dir).expect("create the directory");
     let stem = format!(
@@ -364,7 +370,7 @@ fn try_nm(real: &Real, name: &str, src: &str) -> Result<BTreeSet<String>, String
     Ok(out
         .stdout
         .split(|&b| b == b'\n')
-        .filter_map(|l| Some(l.get(19..)?.escape_ascii().to_string()))
+        .filter_map(|l| Some((*l.get(17)?, l.get(19..)?.escape_ascii().to_string())))
         .collect())
 }
 
@@ -559,7 +565,362 @@ template <> int v<char> = 2;
         clang: "_ZL1vIcE",
         gnu: &[(13, "_Z1vIcE"), (14, "_Z1vIcE"), (16, "_Z1vIcE")],
     },
+    // g++ 13 calls the constructor the class inherits, not one it declares.
+    Divergence {
+        name: "inherited default constructor",
+        src: "
+struct B { B(); B(int); int a; };
+struct D : B { using B::B; D(D&&) = default; };
+D d;
+",
+        clang: "_ZN1DC2Ev",
+        gnu: &[(13, "_ZN1DCI21BEv")],
+    },
+    Divergence {
+        name: "inherited default constructor of a template",
+        src: "
+struct B { B(); B(int); int a; };
+template <class T> struct F : T { using T::T; F(F&&) = default; };
+F<B> f;
+",
+        clang: "_ZN1FI1BEC2Ev",
+        gnu: &[(13, "_ZN1FI1BECI2S0_Ev")],
+    },
 ];
+
+/// A symbol without a name: its subject's name (a type's is the symbol after
+/// `_ZTI` or `_ZTS`) and the row that says why.
+type Unnamed = (&'static str, &'static str, Role, Reason);
+
+/// A program every symbol of which has a row.
+struct Complete {
+    name: &'static str,
+    src: &'static str,
+    /// The symbols that answer a Reason, for both versions of clang.
+    clang: &'static [Unnamed],
+    /// The same for g++ 13 and 14.
+    gnu: &'static [Unnamed],
+    /// Second names g++ gives a listed function: it makes the function twice.
+    twice: &'static [&'static str],
+}
+
+const COMPLETE: &[Complete] = &[
+    Complete {
+        name: "closures",
+        src: "
+template <class T> int call(T t) { return t(1); }
+int a = [](int x) { return x; }(1);
+inline auto c = [](auto x) { return x; };
+int (*p)(int) = c;
+struct M {
+  int m = [] { return 4; }();
+  int d(int k = call([](int x) { return x + 1; })) { return k; }
+  static inline int s = [] { return 5; }();
+};
+int e = M().d();
+template <class T> struct TM { T m = [](T x) { return x; }(1); T f(T a = [] { return T(2); }()) { return a; } };
+int g = TM<int>().f();
+template <class T> int tf(T t) { auto l = [t](auto y) { static int n; return y + t + n; }; return l(t) + l(2L); }
+int h = tf(1);
+",
+        clang: &[],
+        gnu: &[
+            ("_Z4callIZN1M1dEiEd_UliE_EiT_", "call", Role::Declaration, Reason::NotModelled),
+            ("_ZNK1M1mMUlvE_clEv", "operator()", Role::Declaration, Reason::NotModelled),
+            ("_ZNK1cMUlT_E_clIiEEDaS0_", "operator()", Role::Declaration, Reason::NotModelled),
+            ("_ZZ2tfIiEiT_ENKUlS0_E_clIiEEDaS0_", "operator()", Role::Declaration, Reason::NotModelled),
+            ("_ZZ2tfIiEiT_ENKUlS0_E_clIlEEDaS0_", "operator()", Role::Declaration, Reason::NotModelled),
+            ("_ZZN1M1dEiEd_NKUliE_clEi", "operator()", Role::Declaration, Reason::NotModelled),
+            ("_ZZN2TMIiE1fEiEd_NKUlvE_clEv", "operator()", Role::Declaration, Reason::NotModelled),
+            ("_ZNK2TMIiE1mMUliE_clEi", "operator()", Role::Declaration, Reason::KnownDivergence),
+            ("_ZN1cMUlT_E_4_FUNIiEEDTcldtdeLKPKS1_0EonclIS0_EscOS0_fp_EES0_", "__invoke", Role::Declaration, Reason::NotModelled),
+            ("_ZZZ2tfIiEiT_ENKUlS0_E_clIiEEDaS0_E1n", "n", Role::StaticLocal, Reason::NotModelled),
+            ("_ZZZ2tfIiEiT_ENKUlS0_E_clIlEEDaS0_E1n", "n", Role::StaticLocal, Reason::NotModelled),
+        ],
+        twice: &["_ZN1cMUlT_E_4_FUNIiEEDTcldtdeLKPKS0_0EonclIS_EscOS_fp_EES_", "_ZNK1cMUlT_E_clIiEEDaS_"],
+    },
+    Complete {
+        name: "dependent decltype",
+        src: "
+struct S { int m; int f() const; template <class U> U g(U) const; static int s; int operator[](int) const; };
+template <class T> T&& dv();
+template <class T> auto a1(T t) -> decltype(t.m) { return t.m; }
+template <class T> auto a2(T) -> decltype(dv<T>().f()) { return 1; }
+template <class T> auto a3(T t) -> decltype(t + 1) { return 1; }
+template <class T> auto a4(T t) -> decltype(t.template g<int>(1)) { return 1; }
+template <class T> auto a5(T) -> decltype(T::s) { return 1; }
+template <class T, class U> auto a6(T t, U u) -> decltype(true ? t : u) { return t; }
+template <class... T> auto a7(T... t) -> decltype((t + ...)) { return (t + ...); }
+template <class T> auto a8(T) -> decltype(&T::f) { return &T::f; }
+template <class T> auto a9(T t) -> decltype(t[1]) { return 1; }
+void use(S s) { a1(s); a2(s); a3(1); a4(s); a5(s); a6(1, 2L); a7(1, 2, 3); a8(s); a9(s); }
+",
+        clang: &[],
+        gnu: &[
+            ("_Z2a1I1SEDtdtfp_1mET_", "a1", Role::Declaration, Reason::NotModelled),
+            ("_Z2a2I1SEDTcldtcl2dvIT_EE1fEES1_", "a2", Role::Declaration, Reason::NotModelled),
+            ("_Z2a3IiEDTplfp_Li1EET_", "a3", Role::Declaration, Reason::NotModelled),
+            ("_Z2a4I1SEDTcldtfp_1gIiELi1EEET_", "a4", Role::Declaration, Reason::NotModelled),
+            ("_Z2a5I1SEDtsrT_1sES1_", "a5", Role::Declaration, Reason::NotModelled),
+            ("_Z2a6IilEDTquLb1Efp_fp0_ET_T0_", "a6", Role::Declaration, Reason::NotModelled),
+            ("_Z2a7IJiiiEEDTfrplfp_EDpT_", "a7", Role::Declaration, Reason::NotModelled),
+            ("_Z2a8I1SEDTadsrT_1fES1_", "a8", Role::Declaration, Reason::NotModelled),
+            ("_Z2a9I1SEDTixfp_Li1EET_", "a9", Role::Declaration, Reason::NotModelled),
+        ],
+        twice: &[],
+    },
+    Complete {
+        name: "type descriptors",
+        src: "
+namespace std { class type_info { public: virtual ~type_info(); }; }
+struct Inc; enum E { e1 }; enum class F { f1 };
+struct P { int a; virtual int f(); }; int P::f() { return 1; }
+void raise(int** p) { throw p; }
+template <class T> void any(T t) { throw t; }
+const std::type_info* const ti[] = {
+  &typeid(E), &typeid(int[4]), &typeid(void()), &typeid(Inc*), &typeid(int P::*), &typeid(const long&),
+  &typeid(int (P::*)(long)) };
+const void* const* q = (const void* const*)ti;
+int use() {
+  try { raise(nullptr); any((unsigned char***)nullptr); } catch (F) { return 1; } catch (const E* const&) { return 2; }
+  return 0;
+}
+",
+        clang: &[
+            ("_ZTV1P", "P", Role::Vtable, Reason::NotComputed),
+            ("_ZTI1P", "1P", Role::Typeinfo, Reason::NotComputed),
+            ("_ZTS1P", "1P", Role::TypeinfoName, Reason::NotComputed),
+            ("_ZTI1E", "1E", Role::Typeinfo, Reason::NotComputed),
+            ("_ZTS1E", "1E", Role::TypeinfoName, Reason::NotComputed),
+            ("_ZTI1F", "1F", Role::Typeinfo, Reason::NotComputed),
+            ("_ZTS1F", "1F", Role::TypeinfoName, Reason::NotComputed),
+            ("_ZTI3Inc", "3Inc", Role::Typeinfo, Reason::NotComputed),
+            ("_ZTS3Inc", "3Inc", Role::TypeinfoName, Reason::NotComputed),
+            ("_ZTIP3Inc", "P3Inc", Role::Typeinfo, Reason::NotComputed),
+            ("_ZTSP3Inc", "P3Inc", Role::TypeinfoName, Reason::NotComputed),
+            ("_ZTIA4_i", "A4_i", Role::Typeinfo, Reason::NotComputed),
+            ("_ZTSA4_i", "A4_i", Role::TypeinfoName, Reason::NotComputed),
+            ("_ZTIFvvE", "FvvE", Role::Typeinfo, Reason::NotComputed),
+            ("_ZTSFvvE", "FvvE", Role::TypeinfoName, Reason::NotComputed),
+            ("_ZTIFilE", "FilE", Role::Typeinfo, Reason::NotComputed),
+            ("_ZTSFilE", "FilE", Role::TypeinfoName, Reason::NotComputed),
+            ("_ZTIM1Pi", "M1Pi", Role::Typeinfo, Reason::NotComputed),
+            ("_ZTSM1Pi", "M1Pi", Role::TypeinfoName, Reason::NotComputed),
+            ("_ZTIM1PFilE", "M1PFilE", Role::Typeinfo, Reason::NotComputed),
+            ("_ZTSM1PFilE", "M1PFilE", Role::TypeinfoName, Reason::NotComputed),
+            ("_ZTIPPi", "PPi", Role::Typeinfo, Reason::NotComputed),
+            ("_ZTSPPi", "PPi", Role::TypeinfoName, Reason::NotComputed),
+            ("_ZTIPPh", "PPh", Role::Typeinfo, Reason::NotComputed),
+            ("_ZTSPPh", "PPh", Role::TypeinfoName, Reason::NotComputed),
+            ("_ZTIPPPh", "PPPh", Role::Typeinfo, Reason::NotComputed),
+            ("_ZTSPPPh", "PPPh", Role::TypeinfoName, Reason::NotComputed),
+            ("_ZTIPK1E", "PK1E", Role::Typeinfo, Reason::NotComputed),
+            ("_ZTSPK1E", "PK1E", Role::TypeinfoName, Reason::NotComputed),
+        ],
+        gnu: &[
+            ("_ZTV1P", "P", Role::Vtable, Reason::NotComputed),
+            ("_ZTI1P", "1P", Role::Typeinfo, Reason::NotComputed),
+            ("_ZTS1P", "1P", Role::TypeinfoName, Reason::NotComputed),
+            ("_ZTI1E", "1E", Role::Typeinfo, Reason::NotComputed),
+            ("_ZTS1E", "1E", Role::TypeinfoName, Reason::NotComputed),
+            ("_ZTI1F", "1F", Role::Typeinfo, Reason::NotComputed),
+            ("_ZTS1F", "1F", Role::TypeinfoName, Reason::NotComputed),
+            ("_ZTI3Inc", "3Inc", Role::Typeinfo, Reason::NotComputed),
+            ("_ZTS3Inc", "3Inc", Role::TypeinfoName, Reason::NotComputed),
+            ("_ZTIP3Inc", "P3Inc", Role::Typeinfo, Reason::NotComputed),
+            ("_ZTSP3Inc", "P3Inc", Role::TypeinfoName, Reason::NotComputed),
+            ("_ZTIA4_i", "A4_i", Role::Typeinfo, Reason::NotComputed),
+            ("_ZTSA4_i", "A4_i", Role::TypeinfoName, Reason::NotComputed),
+            ("_ZTIFvvE", "FvvE", Role::Typeinfo, Reason::NotComputed),
+            ("_ZTSFvvE", "FvvE", Role::TypeinfoName, Reason::NotComputed),
+            ("_ZTIFilE", "FilE", Role::Typeinfo, Reason::NotComputed),
+            ("_ZTSFilE", "FilE", Role::TypeinfoName, Reason::NotComputed),
+            ("_ZTIM1Pi", "M1Pi", Role::Typeinfo, Reason::NotComputed),
+            ("_ZTSM1Pi", "M1Pi", Role::TypeinfoName, Reason::NotComputed),
+            ("_ZTIM1PFilE", "M1PFilE", Role::Typeinfo, Reason::NotComputed),
+            ("_ZTSM1PFilE", "M1PFilE", Role::TypeinfoName, Reason::NotComputed),
+            ("_ZTIPPi", "PPi", Role::Typeinfo, Reason::NotComputed),
+            ("_ZTSPPi", "PPi", Role::TypeinfoName, Reason::NotComputed),
+            ("_ZTIPPh", "PPh", Role::Typeinfo, Reason::NotComputed),
+            ("_ZTSPPh", "PPh", Role::TypeinfoName, Reason::NotComputed),
+            ("_ZTIPPPh", "PPPh", Role::Typeinfo, Reason::NotComputed),
+            ("_ZTSPPPh", "PPPh", Role::TypeinfoName, Reason::NotComputed),
+            ("_ZTIPK1E", "PK1E", Role::Typeinfo, Reason::NotComputed),
+            ("_ZTSPK1E", "PK1E", Role::TypeinfoName, Reason::NotComputed),
+            ("_ZL2ti", "ti", Role::Declaration, Reason::NotModelled),
+        ],
+        twice: &[],
+    },
+    Complete {
+        name: "tables and temporaries",
+        src: "
+struct V { virtual int v(); int q; }; int V::v() { return 1; }
+struct A : virtual V { virtual int m(); int a; }; int A::m() { return 1; }
+struct B { virtual int b(); int c; }; int B::b() { return 1; }
+struct C : B, A { int m() override; int v() override; }; int C::m() { return 2; } int C::v() { return 2; }
+struct N { int x; };
+template <N n> const N& param() { return n; }
+const N& ref = N{1};
+int use() { return param<N{2}>().x + ref.x; }
+",
+        clang: &[
+            ("_ZTV1V", "V", Role::Vtable, Reason::NotComputed),
+            ("_ZTV1A", "A", Role::Vtable, Reason::NotComputed),
+            ("_ZTV1B", "B", Role::Vtable, Reason::NotComputed),
+            ("_ZTV1C", "C", Role::Vtable, Reason::NotComputed),
+            ("_ZTI1V", "1V", Role::Typeinfo, Reason::NotComputed),
+            ("_ZTS1V", "1V", Role::TypeinfoName, Reason::NotComputed),
+            ("_ZTI1A", "1A", Role::Typeinfo, Reason::NotComputed),
+            ("_ZTS1A", "1A", Role::TypeinfoName, Reason::NotComputed),
+            ("_ZTI1B", "1B", Role::Typeinfo, Reason::NotComputed),
+            ("_ZTS1B", "1B", Role::TypeinfoName, Reason::NotComputed),
+            ("_ZTI1C", "1C", Role::Typeinfo, Reason::NotComputed),
+            ("_ZTS1C", "1C", Role::TypeinfoName, Reason::NotComputed),
+            ("_ZTT1A", "A", Role::Vtt, Reason::NotComputed),
+            ("_ZTT1C", "C", Role::Vtt, Reason::NotComputed),
+            ("_ZTC1C16_1A", "C", Role::ConstructionVtable { base_path: None }, Reason::NotComputed),
+            ("_ZThn16_N1C1mEv", "m", Role::Thunk { slot: None }, Reason::NotComputed),
+            ("_ZTv0_n24_N1C1vEv", "v", Role::Thunk { slot: None }, Reason::NotComputed),
+            ("_ZGR3ref_", "ref", Role::ReferenceTemporary { index: 0 }, Reason::NotComputed),
+            ("_ZTAXtl1NLi2EEE", "", Role::TemplateParameterObject, Reason::NotComputed),
+        ],
+        gnu: &[
+            ("_ZTV1V", "V", Role::Vtable, Reason::NotComputed),
+            ("_ZTV1A", "A", Role::Vtable, Reason::NotComputed),
+            ("_ZTV1B", "B", Role::Vtable, Reason::NotComputed),
+            ("_ZTV1C", "C", Role::Vtable, Reason::NotComputed),
+            ("_ZTI1V", "1V", Role::Typeinfo, Reason::NotComputed),
+            ("_ZTS1V", "1V", Role::TypeinfoName, Reason::NotComputed),
+            ("_ZTI1A", "1A", Role::Typeinfo, Reason::NotComputed),
+            ("_ZTS1A", "1A", Role::TypeinfoName, Reason::NotComputed),
+            ("_ZTI1B", "1B", Role::Typeinfo, Reason::NotComputed),
+            ("_ZTS1B", "1B", Role::TypeinfoName, Reason::NotComputed),
+            ("_ZTI1C", "1C", Role::Typeinfo, Reason::NotComputed),
+            ("_ZTS1C", "1C", Role::TypeinfoName, Reason::NotComputed),
+            ("_ZTT1A", "A", Role::Vtt, Reason::NotComputed),
+            ("_ZTT1C", "C", Role::Vtt, Reason::NotComputed),
+            ("_ZTC1C16_1A", "C", Role::ConstructionVtable { base_path: None }, Reason::NotComputed),
+            ("_ZThn16_N1C1mEv", "m", Role::Thunk { slot: None }, Reason::NotComputed),
+            ("_ZTv0_n24_N1C1vEv", "v", Role::Thunk { slot: None }, Reason::NotComputed),
+            ("_ZGR3ref_", "ref", Role::ReferenceTemporary { index: 0 }, Reason::NotComputed),
+            ("_ZTAXtl1NLi2EEE", "", Role::TemplateParameterObject, Reason::NotComputed),
+            ("_Z5paramIXtl1NLi2EEEERKS0_v", "param", Role::Declaration, Reason::NotModelled),
+        ],
+        twice: &[],
+    },
+];
+
+/// The constant of an automatic `const` array or class object belongs to the
+/// variable: g++ names it `z.0`, clang `_ZZ1hiE1z` with
+/// `-fmerge-all-constants`.
+#[test]
+fn a_kept_constant_has_a_row() {
+    let src = "
+struct Q { int a, b; double c; };
+int h(int i) { const Q z = {1, 2, 3.5}; int plain[] = {1, 2, 3}; const int one = 1; return z.a + plain[i] + one; }
+";
+    let row = vec![(Role::StaticLocal, Err(Reason::NotComputed))];
+    for c in [Compiler::clang(19), Compiler::clang(22), Compiler::gnu(13), Compiler::gnu(14)] {
+        assert_eq!(answers_in(src, c, "z"), row, "{c:?}");
+        assert_eq!(answers_in(src, c, "plain"), [], "{c:?}");
+        assert_eq!(answers_in(src, c, "one"), [], "{c:?}");
+    }
+    let (real, _) = compilers();
+    for r in real.iter().filter(|r| r.compiler == Compiler::gnu(13)) {
+        assert!(nm(r, "kept constant", src).contains("z.0"), "{}", r.command);
+    }
+}
+
+/// The patterns of `is_the_units_own`.
+#[test]
+fn the_units_own_symbols_are_told_by_name() {
+    let own = [
+        "_GLOBAL__sub_I_a",
+        "_GLOBAL__sub_I.00200_a",
+        "_GLOBAL__sub_D_a",
+        "_GLOBAL__I_000200",
+        "_Z41__static_initialization_and_destruction_0v",
+        "_Z41__static_initialization_and_destruction_1v",
+        "__tls_init",
+        "__tls_guard",
+        "__tcf_0",
+        "__cxx_global_var_init",
+        "__cxx_global_var_init.12",
+        "__cxx_global_array_dtor",
+        "__cxx_global_array_dtor.2",
+        "__dtor_a",
+        "__clang_call_terminate",
+        "DW.ref.__gxx_personality_v0",
+        "GCC_except_table12",
+        "CSWTCH.538",
+        "C.0.5",
+    ];
+    for n in own {
+        assert!(is_the_units_own(n.as_bytes()), "{n}");
+    }
+    let others = ["a", "_Z1fv", "z.0", "__tcf_", "__tls_init2", "C.0", "CSWTCH.a", "_ZGV1a", "C"];
+    for n in others {
+        assert!(!is_the_units_own(n.as_bytes()), "{n}");
+    }
+}
+
+/// Every symbol an object defines has a row: its name, or the Reason of the
+/// entity it belongs to.
+#[test]
+fn every_defined_symbol_has_a_row() {
+    let (real, _) = compilers();
+    let mut bad = Vec::new();
+    for r in real.iter().filter(|r| r.compiler.version != 16) {
+        for case in COMPLETE {
+            let unnamed = match r.compiler.family {
+                Family::Clang => case.clang,
+                Family::Gnu => case.gnu,
+            };
+            let who = format!("{} {}", r.command, case.name);
+            let tu = parse(case.src, level_of(r.compiler));
+            let rows = unit_symbols(&tu.ast, r.compiler);
+            let names = ok_names(&rows);
+            let symbols = try_nm_kinds(r, case.name, case.src).unwrap_or_else(|e| panic!("{e}"));
+            let defined: BTreeSet<&str> = symbols
+                .iter()
+                .filter(|(kind, n)| {
+                    *kind != b'U' && !is_the_units_own(n.as_bytes()) && !n.starts_with(".L")
+                })
+                .map(|(_, n)| n.as_str())
+                .collect();
+            let listed: BTreeSet<&str> =
+                unnamed.iter().map(|&(n, ..)| n).chain(case.twice.iter().copied()).collect();
+            for n in &defined {
+                if !names.contains(*n) && !listed.contains(n) {
+                    bad.push(format!("{who}: {n} has no row"));
+                }
+            }
+            // As many rows as symbols: two closures are two call operators.
+            let mut anon = AnonIds::default();
+            let mut open: Vec<_> = rows
+                .iter()
+                .filter_map(|(s, role, n)| {
+                    let of = match *s {
+                        Subject::Decl(d) => mangle::decl_name(&tu.ast, d),
+                        Subject::Type(t) => mangle::mangle_rtti(&tu.ast, &mut anon, t, ""),
+                    };
+                    Some((of, role, n.as_ref().err()?))
+                })
+                .collect();
+            for (n, of, role, reason) in unnamed {
+                if !defined.contains(n) {
+                    bad.push(format!("{who}: {n} is listed, but no symbol"));
+                }
+                let row = open.iter().position(|(o, x, e)| o == of && *x == role && *e == reason);
+                match row {
+                    Some(i) => drop(open.swap_remove(i)),
+                    None => bad.push(format!("{who}: no {role:?} of {of} says {reason:?} for {n}")),
+                }
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
 
 /// The reason for `subject` in `role`.
 fn answer<'r>(rows: &'r [UnitSymbol], s: Subject, role: &Role) -> &'r Result<SymbolName, Reason> {
@@ -605,9 +966,7 @@ fn known_divergences_are_reasons() {
 fn answers(ast: &Ast, compiler: Compiler, name: &str) -> Vec<(Role, Result<String, Reason>)> {
     unit_symbols(ast, compiler)
         .into_iter()
-        .filter(|(s, _, _)| {
-            matches!(s, Subject::Decl(d) if kiln_abi::mangle::decl_name(ast, *d) == name)
-        })
+        .filter(|(s, _, _)| matches!(s, Subject::Decl(d) if mangle::decl_name(ast, *d) == name))
         .map(|(_, r, n)| (r, n.map(|n| text(&n))))
         .collect()
 }
@@ -714,7 +1073,7 @@ int use() { return fixed() + plain + own; }
                             .decls
                             .get(d)
                             .ctx()
-                            .is_some_and(|x| kiln_abi::mangle::decl_name(&tu.ast, x) == class)
+                            .is_some_and(|x| mangle::decl_name(&tu.ast, x) == class)
                 })
                 .map(|(_, _, n)| n.as_ref().map(text).map_err(|&r| r))
         };
@@ -1153,6 +1512,20 @@ int use() { return tv.v; }
         kiln: "_ZGV2tv",
         reason: Reason::KnownDivergence,
     },
+    // A default constructor beside an inherited constructor template that
+    // takes no arguments.
+    Apart {
+        levels: &[19, 22],
+        src: "
+struct B { template <class... T> B(T...) {} };
+struct D : B { using B::B; D(D&&) = default; };
+D d;
+",
+        of: "",
+        clang: "_ZN1DC2Ev",
+        kiln: "_ZN1DCI21BIJEEEDpT_",
+        reason: Reason::KnownDivergence,
+    },
 ];
 
 /// Where kiln's name is not clang's, or is so by the order of the unit
@@ -1560,7 +1933,7 @@ fn listed_files_report() {
             }
             for (s, role, n) in &rows {
                 if let (Subject::Decl(d), Err(reason)) = (s, n) {
-                    let name = kiln_abi::mangle::decl_name(&tu.ast, *d);
+                    let name = mangle::decl_name(&tu.ast, *d);
                     println!("reason {who}: {reason:?} {role:?} {name}");
                 }
             }
