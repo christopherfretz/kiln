@@ -1,11 +1,13 @@
-//! The unit symbols (spec/abi.md "Unit symbols", WP-6773):
+//! The unit symbols (spec/abi.md "Unit symbols", WP-6773, WP-6791):
 //! `kiln_abi::unit_symbols` names what the compilers name.
 //!
 //! The differential half compiles each program of [`CASES`] with
 //! `clang++-19`, `clang++-22` and `g++` 13, 14 and 16, at `-O0`, reads the
 //! object with `nm` and compares both ways: every `Ok` name is a symbol of
 //! the object, byte for byte, and every symbol of a computed role is an
-//! `Ok` name, but for those a case lists. A compiler that is missing is
+//! `Ok` name, but for those a case lists. [`PROGRAMS`] are more programs of
+//! this kind for `g++` only, and [`DIVERGENCES`] the forms it is known to
+//! name otherwise, with both names. A compiler that is missing is
 //! counted and reported; `KILN_REQUIRE_LLVM=1` makes a missing `clang++`
 //! a failure. `KILN_GCC` names one more `g++`.
 //!
@@ -106,11 +108,13 @@ int use(n::S& s) {
     + Box<int>{5}.as<char>() + iv + vt<int> + vt<unsigned>;
 }
 ",
-        idle: &[],
-        clang: &[],
-        gnu: &[
-            "_ZNK3BoxIiE2asIcEET_v",
+        idle: &[
+            "_ZN3BoxIiE{C1,C2,C5}EOS0_",
+            "_ZN3BoxIiE{C1,C2,C5}ERKS0_",
+            "_ZN3BoxIiE{C1,C2,C5,D1,D2,D5}Ev",
         ],
+        clang: &[],
+        gnu: &[],
     },
     Case {
         name: "structors",
@@ -132,11 +136,37 @@ int use() { I i; B<long> a, b(nullptr); return a.v + b.v; }
 ",
         idle: &[
             "_ZN1BIlEC1EPl",
-            "_ZN1BIlEC1Ev",
-            "_ZN1BIlED1Ev",
-            "_ZN1IC1Ev",
-            "_ZN1ID1Ev",
+            "_ZN1BIlE{C1,C2,C5}ERKS0_",
+            "_ZN1BIlE{C1,D1}Ev",
+            "_ZN1I{C1,C2,C5}ERKS_",
+            "_ZN1I{C1,D1}Ev",
+            "_ZN1IaSERKS_",
+            "_ZN1S{C1,C2,C5}ERKS_",
+            "_ZN1SaSERKS_",
+            "_ZN2BVIiEaSERKS0_",
+            "_ZN2V0{C1,C2,C5}EOS_",
+            "_ZN2V0{C1,C2,C5}ERKS_",
+            "_ZN2V0{C1,C2,C5,D1,D2,D5}Ev",
+            "_ZN2V0aSEOS_",
+            "_ZN2V0aSERKS_",
+            "_ZN2VB{C1,C2}ERKS_",
+            "_ZN2VBaSERKS_",
+            "_ZN3Abs{C1,C2,C5}ERKS_",
             "_ZN3Abs1pEv",
+            "_ZN3AbsaSERKS_",
+            "_ZN3Der{C1,C2,C5}ERKS_",
+            "_ZN3DeraSERKS_",
+            "_ZdaPv",
+            "_ZdaPvSt11align_val_t",
+            "_ZdaPvm",
+            "_ZdaPvmSt11align_val_t",
+            "_ZdlPv",
+            "_ZdlPvSt11align_val_t",
+            "_ZdlPvmSt11align_val_t",
+            "_Znam",
+            "_ZnamSt11align_val_t",
+            "_Znwm",
+            "_ZnwmSt11align_val_t",
         ],
         clang: &[],
         gnu: &[],
@@ -161,8 +191,9 @@ template <class T> struct B { T f(T a) { static T s = sink(a); return s; } };
 int use(int n) { K k(n); return hx::digit(n)+f1(n)+f2(n)+f3(n)+two(n)+branch(n)+tls(n)+outer(n)+k.g(n)+cf(n)+ft(n)+ft(2L)+B<int>().f(n)+k.v; }
 ",
         idle: &[
-            "_ZN1DC2Ev",
-            "_ZN1DD2Ev",
+            "_ZN1BIiE{C1,C2,C5}Ev",
+            "_ZN1D{C2,D2}Ev",
+            "_ZN1K{C1,C2,C5}ERKS_",
             "_ZN1KC1Ei",
             "_ZN1KD1Ev",
         ],
@@ -201,11 +232,7 @@ int use() { return S::tl.v + S::ti + dyn + own + inl + ext + n::cls.v + n::fixed
             "_ZN1DD2Ev",
         ],
         clang: &[],
-        gnu: &[
-            "_ZL12own_constant",
-            "_ZL3own",
-            "_ZTWL3own",
-        ],
+        gnu: &[],
     },
     // The guard and the TLS functions of a variable with C language linkage:
     // g++ writes the namespace into them, clang does not.
@@ -222,6 +249,7 @@ extern \"C\" { namespace n { extern thread_local D x; } }
 int use() { return gt + gv + gx.v + f() + n::t + n::v + n::c.v + n::x.v; }
 ",
         idle: &[
+            "_ZN1D{C1,C2,C5}ERKS_",
             "_ZN1DC2Ei",
             "_ZN1DD2Ev",
         ],
@@ -249,7 +277,7 @@ template <class T> int gen(T t) { return apply([](T u) { return sink(int(u)); })
 int generic() { auto a = [](int x) { return sink(x); }; int r = a(1); auto b = [](auto x) { return sink(x); }; return r + b(2); }
 int use() { M m; return generic() + outer() + late(1) + in(2) + m.v + gen(3); }
 ",
-        idle: &[],
+        idle: &["_ZN1M1vMUliE_4_FUNEi", "_ZN1M1vMUliE_{D1,D2,D5}Ev", "_ZN1M{D1,D2,D5}Ev", "_ZNK1M1vMUliE_cvPFiiEEv", "_ZZ2iniENUliE_{D1,D2,D5}Ev", "_ZZ3genIiEiT_ENUliE_{D1,D2,D5}Ev", "_ZZ4lateiENUliE0_{D1,D2}Ev", "_ZZ4lateiENUliE_{D1,D2}Ev", "_ZZ5outervENKUliE0_cvPFiiEEv", "_ZZ5outervENKUliE_cvPFiiEEv", "_ZZ5outervENUliE0_4_FUNEi", "_ZZ5outervENUliE0_{D1,D2}Ev", "_ZZ5outervENUliE_4_FUNEi", "_ZZ5outervENUliE_{D1,D2}Ev", "_ZZ7genericvENKUliE_cvPFiiEEv", "_ZZ7genericvENUlT_E_{D1,D2}Ev", "_ZZ7genericvENUliE_4_FUNEi", "_ZZ7genericvENUliE_{D1,D2}Ev"],
         clang: &[
             "_ZZ7genericvENK3$_0clIiEEDaT_",
             "_ZZ7genericvENK3$_1clEi",
@@ -257,11 +285,6 @@ int use() { M m; return generic() + outer() + late(1) + in(2) + m.v + gen(3); }
             "_ZZ4lateiENK3$_1clEi",
         ],
         gnu: &[
-            "_Z5applyIZ3genIiEiT_EUliE_EiS1_",
-            "_ZGVZZ2iniENKUliE_clEiE1x",
-            "_ZZ2iniENKUliE_clEi",
-            "_ZZ3genIiEiT_ENKUliE_clEi",
-            "_ZZZ2iniENKUliE_clEiE1x",
         ],
     },
     Case {
@@ -331,28 +354,7 @@ void use(unsigned long* p, int* q, Global<int>* g, n::Outer<int>* o) {
 }
 "
         ),
-        idle: &[
-            "_ZN1n1m1SC1ImEEPT_NSt9enable_ifIXsr5TraitIS3_EE5valueEPiE4typeE",
-            "_ZN1n1m5TraitIRKmE1fEi",
-            "_ZN1n1m5TraitIRKmE1nE",
-            "_ZN1n1m5TraitIRKmE5valueE",
-            "_ZN1n1m5TraitImE1fEi",
-            "_ZN1n1m5TraitImE1nE",
-            "_ZN1n1m5TraitImE2InImE5valueE",
-            "_ZN1n1m5TraitImE4Nest5valueE",
-            "_ZN1n1m5TraitImE5valueE",
-            "_ZN1n2v16InlineImE5valueE",
-            "_ZN1n5ChainImNS_5OuterImEEE5valueE",
-            "_ZN1n5OuterIiE5valueE",
-            "_ZN1n5OuterImE5valueE",
-            "_ZN1n7DefaultImNS_1HEE5valueE",
-            "_ZN1n7DefaultImvE5valueE",
-            "_ZN5other5TraitImE5valueE",
-            "_ZN6GlobalIiE5valueE",
-            "_ZN6GlobalImE5valueE",
-            "_ZNSt11is_integralImE5valueE",
-            "_ZNSt7is_sameImiE5valueE",
-        ],
+        idle: &["_ZN1n1m1SC1ImEEPT_NSt9enable_ifIXsr5TraitIS3_EE5valueEPiE4typeE", "_ZN1n1m1S{C1,C2,C5}EOS1_", "_ZN1n1m1S{C1,C2,C5}ERKS1_", "_ZN1n1m1S{D1,D2,D5}Ev", "_ZN1n1m5TraitIRKmE1fEi", "_ZN1n1m5TraitIRKmE1nE", "_ZN1n1m5TraitIRKmE5valueE", "_ZN1n1m5TraitImE1fEi", "_ZN1n1m5TraitImE1nE", "_ZN1n1m5TraitImE2InImE5valueE", "_ZN1n1m5TraitImE4Nest5valueE", "_ZN1n1m5TraitImE5valueE", "_ZN1n2v16InlineImE5valueE", "_ZN1n5ChainImNS_5OuterImEEE5valueE", "_ZN1n5OuterIiE5valueE", "_ZN1n5OuterImE5valueE", "_ZN1n7DefaultImNS_1HEE5valueE", "_ZN1n7DefaultImvE5valueE", "_ZN5other5TraitImE5valueE", "_ZN6GlobalIiE5valueE", "_ZN6GlobalImE5valueE", "_ZNSt11is_integralImE5valueE", "_ZNSt7is_sameImiE5valueE"],
         clang: &[],
         gnu: &[],
     },
@@ -422,46 +424,9 @@ void use(unsigned long* p) { using namespace n; using namespace n::m;
 }
 "
         ),
-        idle: &[
-            "_ZN1n1m5TraitIKmE1fEi",
-            "_ZN1n1m5TraitIKmE1nE",
-            "_ZN1n1m5TraitIKmE5valueE",
-            "_ZN1n1m5TraitIOmE1fEi",
-            "_ZN1n1m5TraitIOmE1nE",
-            "_ZN1n1m5TraitIOmE5valueE",
-            "_ZN1n1m5TraitIPPmE1fEi",
-            "_ZN1n1m5TraitIPPmE1nE",
-            "_ZN1n1m5TraitIPPmE5valueE",
-            "_ZN1n1m5TraitIPmE1fEi",
-            "_ZN1n1m5TraitIPmE1nE",
-            "_ZN1n1m5TraitIPmE5valueE",
-            "_ZN1n1m5TraitIVmE1fEi",
-            "_ZN1n1m5TraitIVmE1nE",
-            "_ZN1n1m5TraitIVmE5valueE",
-            "_ZN1n1m5TraitIbE1fEi",
-            "_ZN1n1m5TraitIbE1nE",
-            "_ZN1n1m5TraitIbE5valueE",
-            "_ZN1n1m5TraitImE1fEi",
-            "_ZN1n1m5TraitImE1nE",
-            "_ZN1n1m5TraitImE5valueE",
-            "_ZN1n3ConImE5valueE",
-            "_ZN1n3ExtImE5valueE",
-            "_ZN1n3TagB1xImE5valueE",
-            "_ZN1n3TwoImE2InImPmE5valueE",
-            "_ZN1n3TwoImE2PkIJEE5valueE",
-            "_ZN1n3TwoImE2PkIJmmEE5valueE",
-            "_ZN1n3TwoImE3oneEv",
-            "_ZN1n3TwoImE5valueE",
-            "_ZN1n5OuterIPmE5valueE",
-            "_ZN1n5OuterImE5valueE",
-            "_ZN1n7DefaultImNS_1EEE5valueE",
-            "_ZN1n7DefaultImmE5valueE",
-            "_ZNSt11is_integralImE5valueE",
-            "_ZNSt7is_sameImmE5valueE",
-        ],
+        idle: &["_ZN1n1m5TraitIKmE1fEi", "_ZN1n1m5TraitIKmE1nE", "_ZN1n1m5TraitIKmE5valueE", "_ZN1n1m5TraitIOmE1fEi", "_ZN1n1m5TraitIOmE1nE", "_ZN1n1m5TraitIOmE5valueE", "_ZN1n1m5TraitIPPmE1fEi", "_ZN1n1m5TraitIPPmE1nE", "_ZN1n1m5TraitIPPmE5valueE", "_ZN1n1m5TraitIPmE1fEi", "_ZN1n1m5TraitIPmE1nE", "_ZN1n1m5TraitIPmE5valueE", "_ZN1n1m5TraitIVmE1fEi", "_ZN1n1m5TraitIVmE1nE", "_ZN1n1m5TraitIVmE5valueE", "_ZN1n1m5TraitIbE1fEi", "_ZN1n1m5TraitIbE1nE", "_ZN1n1m5TraitIbE5valueE", "_ZN1n1m5TraitImE1fEi", "_ZN1n1m5TraitImE1nE", "_ZN1n1m5TraitImE5valueE", "_ZN1n3ConImE5valueE", "_ZN1n3ExtImE5valueE", "_ZN1n3TagB1xImE5valueE", "_ZN1n3TwoImE2InImPmE5valueE", "_ZN1n3TwoImE2PkIJEE5valueE", "_ZN1n3TwoImE2PkIJmmEE5valueE", "_ZN1n3TwoImE3oneEv", "_ZN1n3TwoImE5valueE", "_ZN1n5OuterIPmE5valueE", "_ZN1n5OuterImE5valueE", "_ZN1n7DefaultImNS_1EEE5valueE", "_ZN1n7DefaultImmE5valueE", "_ZNSt11is_integralImE5valueE", "_ZNSt7is_sameImmE5valueE", "_ZdaPv", "_ZdaPvSt11align_val_t", "_ZdaPvm", "_ZdaPvmSt11align_val_t", "_ZdlPv", "_ZdlPvSt11align_val_t", "_ZdlPvm", "_ZdlPvmSt11align_val_t", "_Znam", "_ZnamSt11align_val_t", "_ZnwmSt11align_val_t"],
         clang: &[],
         gnu: &[
-            "_ZN1n1m10spec_firstImEEPNS0_5TraitIT_EEPS3_S6_",
             "_ZN1n1m3tagImEENSt9enable_ifIXsrNS_3TagB1xIT_EE5valueENS_1HEE4typeEPS4_S9_",
             "_ZN1n1m7lit_notImEENSt9enable_ifIXaantLi0EsrNS0_5TraitIT_EE5valueENS_1HEE4typeEPS4_S9_",
             "_ZN1n1m9ptr_aliasImEENSt9enable_ifIXsrNS_5OuterIPT_EE5valueENS_1HEE4typeES5_S5_",
@@ -655,36 +620,7 @@ void use(unsigned long* p) {
 }
 "
         ),
-        idle: &[
-            "_ZN1n1m5TraitINS_3ValImLm3EEEE1fEi",
-            "_ZN1n1m5TraitINS_3ValImLm3EEEE1nE",
-            "_ZN1n1m5TraitINS_3ValImLm3EEEE5valueE",
-            "_ZN1n1m5TraitImE1fEi",
-            "_ZN1n1m5TraitImE1gImEEbv",
-            "_ZN1n1m5TraitImE1nE",
-            "_ZN1n1m5TraitImE4Nest5valueE",
-            "_ZN1n3Ops5valueE",
-            "_ZN1n3OpsclEv",
-            "_ZN1n3OpscviEv",
-            "_ZN1n3OpsixEi",
-            "_ZN1n3OpspsEv",
-            "_ZN1n3ValImLm1EE5valueE",
-            "_ZN1n3ValImLm3EE5valueE",
-            "_ZN1n4FlagImLb1EE5valueE",
-            "_ZN1n4PackIJmmEE5valueE",
-            "_ZN1n4Val2ImiLi3EE5valueE",
-            "_ZN1n4Val2ImlLl3EE5valueE",
-            "_ZN1n5Class2InImE5valueE",
-            "_ZN1n5OuterImE5valueE",
-            "_ZN1n6DefValImNS_3ValImLm3EEEE5valueE",
-            "_ZN1n6IntValImLi3EE5valueE",
-            "_ZN1n6MemValImLm1EE5valueE",
-            "_ZN1n8DefAllocImmE5valueE",
-            "_ZN6GlobalImE5valueE",
-            "_ZNSaImE1fEv",
-            "_ZNSaImE2InImE5valueE",
-            "_ZNSaImE5valueE",
-        ],
+        idle: &["_ZN1n1m5TraitINS_3ValImLm3EEEE1fEi", "_ZN1n1m5TraitINS_3ValImLm3EEEE1nE", "_ZN1n1m5TraitINS_3ValImLm3EEEE5valueE", "_ZN1n1m5TraitImE1fEi", "_ZN1n1m5TraitImE1gImEEbv", "_ZN1n1m5TraitImE1nE", "_ZN1n1m5TraitImE4Nest5valueE", "_ZN1n3Ops5valueE", "_ZN1n3OpsclEv", "_ZN1n3OpscviEv", "_ZN1n3OpsixEi", "_ZN1n3OpspsEv", "_ZN1n3Ops{C1,C2,C5,D1,D2,D5}Ev", "_ZN1n3ValImLm1EE5valueE", "_ZN1n3ValImLm3EE5valueE", "_ZN1n4FlagImLb1EE5valueE", "_ZN1n4PackIJmmEE5valueE", "_ZN1n4Val2ImiLi3EE5valueE", "_ZN1n4Val2ImlLl3EE5valueE", "_ZN1n5Calls{C1,C2,C5,D1,D2,D5}Ev", "_ZN1n5Class2InImE5valueE", "_ZN1n5OuterImE5valueE", "_ZN1n6DefValImNS_3ValImLm3EEEE5valueE", "_ZN1n6IntValImLi3EE5valueE", "_ZN1n6MemValImLm1EE5valueE", "_ZN1n8DefAllocImmE5valueE", "_ZN6GlobalImE5valueE", "_ZNSaImE1fEv", "_ZNSaImE2InImE5valueE", "_ZNSaImE5valueE"],
         clang: &[],
         gnu: &[
             "_ZN1n1m10al_defaultImEENSt9enable_ifIXsrNS_8DefAllocIT_NSa4typeEEE5valueENS_1HEE4typeEPS4_SA_",
@@ -704,8 +640,6 @@ void use(unsigned long* p) {
             "_ZN1n1m13nest_and_typeImEENSt9enable_ifIXsrNS0_5TraitIT_E4NestE5valueEPS6_E4typeEPS4_SA_",
             "_ZN1n1m14lit_alias_boolImEENSt9enable_ifIXsrNS_3ValIT_XLb1EEEE5valueENS_1HEE4typeEPS4_S9_",
             "_ZN1n1m14lit_dep_resultImEENSt9enable_ifIXsrNS0_5TraitIT_EE5valueEPNS_3ValIS4_XLi3EEEEE4typeEPS4_SB_",
-            "_ZN1n1m14no_scoped_nameImEENS0_5TraitIT_E4typeEPS3_S6_",
-            "_ZN1n1m14no_scoped_typeImEENS_1HEPT_PNS0_5TraitIS3_EE",
             "_ZN1n1m15lit_convert_sumImEENSt9enable_ifIXsrNS_4Val2IT_iLi3EEE5valueENS_1HEE4typeEPS4_S9_",
             "_ZN1n1m15unused_in_thirdImEENSt9enable_ifIXsrNS_5OuterIT_EE5valueENS_1HEE4typeEPS4_S9_",
             "_ZN1n1m4castImEENSt9enable_ifIXcvbsrNS0_5TraitIT_EE5valueENS_1HEE4typeEPS4_S9_",
@@ -973,19 +907,36 @@ fn in_scope(n: &str) -> bool {
         && !matches!(n, "_Znwm" | "_ZdlPvm" | "_ZdlPv" | "_ZSt9terminatev")
 }
 
+/// The names an idle list has: `_ZN1A{C1,D1}Ev` are two.
+fn listed(list: &[&str]) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    for n in list.iter().flat_map(|l| l.split_whitespace()) {
+        match n.split_once('{').and_then(|(a, r)| Some((a, r.split_once('}')?))) {
+            Some((before, (each, after))) => {
+                out.extend(each.split(',').map(|e| format!("{before}{e}{after}")));
+            }
+            None => {
+                out.insert(n.to_owned());
+            }
+        }
+    }
+    out
+}
+
 /// Compares the `Ok` names of `rows` with the symbols of an object, both
-/// ways.
+/// ways. Those of `must` are there unless they are idle.
 fn disagreements(
     who: &str,
-    ast: &Ast,
+    must: &BTreeSet<String>,
     rows: &[UnitSymbol],
     symbols: &BTreeSet<String>,
     idle: &[&str],
     unanswered: &[&str],
     bad: &mut Vec<String>,
 ) {
-    for n in declared_names(ast, rows).difference(symbols) {
-        if !idle.contains(&n.as_str()) {
+    let idle = listed(idle);
+    for n in must.difference(symbols) {
+        if !idle.contains(n) {
             bad.push(format!("{who}: Ok {n} is no symbol"));
         }
     }
@@ -1022,7 +973,11 @@ fn every_name_is_the_real_compilers() {
             compared += ok_names(&rows).len();
             let who = format!("{} {}", r.command, case.name);
             let symbols = nm(r, case.name, case.src);
-            disagreements(&who, &tu.ast, &rows, &symbols, case.idle, unanswered, &mut bad);
+            let must = match r.compiler.family {
+                Family::Clang => declared_names(&tu.ast, &rows),
+                Family::Gnu => ok_names(&rows),
+            };
+            disagreements(&who, &must, &rows, &symbols, case.idle, unanswered, &mut bad);
         }
     }
     eprintln!(
@@ -1030,6 +985,232 @@ fn every_name_is_the_real_compilers() {
         real.iter().map(|r| r.command.as_str()).collect::<Vec<_>>(),
         missing.len()
     );
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// The names of the guards and TLS functions `rows` say there is no symbol
+/// for, of the variables whose own name they give.
+fn derived_names(rows: &[UnitSymbol]) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    for (subject, role, answer) in rows {
+        let prefix = match role {
+            Role::Guard => "_ZGV",
+            Role::TlsWrapper => "_ZTW",
+            Role::TlsInit => "_ZTH",
+            _ => continue,
+        };
+        if *answer != Err(Reason::NoSymbol) {
+            continue;
+        }
+        let own = rows
+            .iter()
+            .find(|(s, r, _)| s == subject && matches!(r, Role::Declaration | Role::StaticLocal));
+        if let Some((_, _, Ok(own))) = own {
+            let own = text(own);
+            out.insert(match own.strip_prefix("_Z") {
+                Some(rest) => format!("{prefix}{rest}"),
+                None => format!("{prefix}{}{own}", own.len()),
+            });
+        }
+    }
+    out
+}
+
+/// The programs of the forms `Ok` is given for with g++, each with
+/// variations. The comments at the end of a program list
+/// `idle`: names g++ makes no symbol for, implicit members included, and
+/// `left`: symbols of g++ 13's object that answer a Reason.
+const PROGRAMS: &[(&str, &str)] = &[
+    ("alias_arguments", include_str!("unit_symbols/alias_arguments.cpp")),
+    ("alias_forms", include_str!("unit_symbols/alias_forms.cpp")),
+    ("aliases", include_str!("unit_symbols/aliases.cpp")),
+    ("conversions", include_str!("unit_symbols/conversions.cpp")),
+    ("guards", include_str!("unit_symbols/guards.cpp")),
+    ("inherited", include_str!("unit_symbols/inherited.cpp")),
+    ("internal", include_str!("unit_symbols/internal.cpp")),
+    ("constant_templates", include_str!("unit_symbols/constant_templates.cpp")),
+    ("local_tags", include_str!("unit_symbols/local_tags.cpp")),
+    ("locals", include_str!("unit_symbols/locals.cpp")),
+    ("member_closures", include_str!("unit_symbols/member_closures.cpp")),
+    ("members", include_str!("unit_symbols/members.cpp")),
+    ("more_internal", include_str!("unit_symbols/more_internal.cpp")),
+    ("more_tags", include_str!("unit_symbols/more_tags.cpp")),
+    ("objects", include_str!("unit_symbols/objects.cpp")),
+    ("packs", include_str!("unit_symbols/packs.cpp")),
+    ("parts", include_str!("unit_symbols/parts.cpp")),
+    ("tagged_statics", include_str!("unit_symbols/tagged_statics.cpp")),
+    ("tagged_members", include_str!("unit_symbols/tagged_members.cpp")),
+    ("float_types", include_str!("unit_symbols/float_types.cpp")),
+    ("deduced", include_str!("unit_symbols/deduced.cpp")),
+    ("deduced_members", include_str!("unit_symbols/deduced_members.cpp")),
+    ("deduced_scopes", include_str!("unit_symbols/deduced_scopes.cpp")),
+    ("tags", include_str!("unit_symbols/tags.cpp")),
+    ("templates", include_str!("unit_symbols/templates.cpp")),
+    ("types", include_str!("unit_symbols/types.cpp")),
+    ("unnamed", include_str!("unit_symbols/unnamed.cpp")),
+    ("value_types", include_str!("unit_symbols/value_types.cpp")),
+    ("values", include_str!("unit_symbols/values.cpp")),
+    ("array_initializers", include_str!("unit_symbols/array_initializers.cpp")),
+    ("attributes", include_str!("unit_symbols/attributes.cpp")),
+    ("c_locals", include_str!("unit_symbols/c_locals.cpp")),
+    ("clang_attributes", include_str!("unit_symbols/clang_attributes.cpp")),
+    ("doubtful_tags", include_str!("unit_symbols/doubtful_tags.cpp")),
+    ("edges", include_str!("unit_symbols/edges.cpp")),
+    ("initializers", include_str!("unit_symbols/initializers.cpp")),
+    ("plain_forms", include_str!("unit_symbols/plain_forms.cpp")),
+    ("register_parameters", include_str!("unit_symbols/register_parameters.cpp")),
+    ("scoped_values", include_str!("unit_symbols/scoped_values.cpp")),
+    ("tag_edges", include_str!("unit_symbols/tag_edges.cpp")),
+    ("tag_places", include_str!("unit_symbols/tag_places.cpp")),
+    ("tag_scopes", include_str!("unit_symbols/tag_scopes.cpp")),
+    ("type_attributes", include_str!("unit_symbols/type_attributes.cpp")),
+    ("closure_bodies", include_str!("unit_symbols/closure_bodies.cpp")),
+    ("closure_members", include_str!("unit_symbols/closure_members.cpp")),
+    ("closure_places", include_str!("unit_symbols/closure_places.cpp")),
+    ("closure_variables", include_str!("unit_symbols/closure_variables.cpp")),
+    ("implicit_members", include_str!("unit_symbols/implicit_members.cpp")),
+    ("inherited_members", include_str!("unit_symbols/inherited_members.cpp")),
+    ("inherited_tags", include_str!("unit_symbols/inherited_tags.cpp")),
+    ("reference_guards", include_str!("unit_symbols/reference_guards.cpp")),
+    ("shifted_closures", include_str!("unit_symbols/shifted_closures.cpp")),
+    ("tag_paths", include_str!("unit_symbols/tag_paths.cpp")),
+    ("template_tags", include_str!("unit_symbols/template_tags.cpp")),
+    ("type_layouts", include_str!("unit_symbols/type_layouts.cpp")),
+    ("type_modes", include_str!("unit_symbols/type_modes.cpp")),
+    ("value_tags", include_str!("unit_symbols/value_tags.cpp")),
+    // Each has one attribute that marks the types of the whole unit, or a lambda.
+    (
+        "calling_convention",
+        "typedef void (__attribute__((sysv_abi)) *PF)(int);
+template <class T> void t(T) {}
+void use() { t((PF)0); }
+// left _Z1tIPU8sysv_abiFviEEvT_
+",
+    ),
+    (
+        "nothrow_declaration",
+        "__attribute__((nothrow)) void f(int) {}
+template <class T> void t(T) {}
+void use() { t(f); }
+// left _Z1tIPFviEEvT_
+",
+    ),
+    (
+        "nothrow_type",
+        "typedef void F(int*) __attribute__((nothrow));
+void f(F*) {}
+// left _Z1fPFvPiE
+",
+    ),
+    (
+        "attributed_parameter",
+        "typedef void (*PF)(int* p __attribute__((noescape)));
+void f(PF) {}
+// left _Z1fPFvPiE
+",
+    ),
+    (
+        "attributed_type",
+        "#if defined(__GNUC__) && !defined(__clang__)
+#define _Nonnull
+#endif
+void f(int* _Nonnull) {}
+// left _Z1fPi
+",
+    ),
+    (
+        "attributed_lambda",
+        "template <class F> int call(F f) { return f(1); }
+inline int f() { return call([](int x) __attribute__((annotate(\"a\"))) { return x; }); }
+int use() { return f(); }
+// left _Z4callIZ1fvEUliE_EiT_
+// left _ZZ1fvENKUliE_clEi
+",
+    ),
+];
+
+/// An attribute that kiln does not know and g++ writes into a name refuses
+/// the names it may be in: those with a function type, or with any type (a
+/// return type is one, though it may not be written).
+#[test]
+fn an_attribute_only_gnu_knows_refuses_the_names_of_its_types() {
+    const SOURCE: &str = "typedef int *Fn(const char *, ...) ATTR;\ntypedef int Ob ATTR;\n\
+        void takes(Fn *) {}\nvoid object(Ob *) {}\nvoid plain() {}\n\
+        template <class T> int t(T *) { return 1; }\n\
+        int use(Fn *f, Ob *o) { return t(f) + t(o); }\n";
+    const FUNCTIONS: [&str; 3] = ["_Z5takesPFPiPKczE", "_Z1tIFPiPKczEEiPT_", "_Z3usePFPiPKczES_"];
+    const OBJECTS: [&str; 3] = ["_Z6objectPi", "_Z1tIiEiPT_", "_Z5plainv"];
+    let (real, _) = compilers();
+    for (word, objects) in [
+        ("", false),
+        ("transaction_safe", false),
+        ("__transaction_safe__", false),
+        ("transaction_unsafe", false),
+        ("no_callee_saved_registers", false),
+        ("strub", true),
+        ("__strub__", true),
+    ] {
+        let src = SOURCE.replace("ATTR", &format!("__attribute__(({word}))"));
+        let tu = parse(&src, 22);
+        for r in real.iter().filter(|r| r.compiler.family == Family::Gnu) {
+            let rows = unit_symbols(&tu.ast, r.compiler);
+            let names = ok_names(&rows);
+            let what = format!("{word:?} for {:?}: {names:?}", r.compiler);
+            assert!(FUNCTIONS.iter().all(|&n| names.contains(n) == word.is_empty()), "{what}");
+            assert!(OBJECTS.iter().all(|&n| names.contains(n) != objects), "{what}");
+            let symbols = nm(r, "attribute_only_gnu_knows", &src);
+            assert!(names.is_subset(&symbols), "{what}, of {symbols:?}");
+        }
+    }
+}
+
+/// Every `Ok` name for g++ is a symbol of its object, and every symbol of
+/// g++ 13's object of a computed role has its name but for those listed. The
+/// later versions make aliases for older manglings, which are not compared.
+#[test]
+fn every_name_for_gnu_is_a_symbol_of_its_object() {
+    let (real, _) = compilers();
+    let mut compared = 0usize;
+    let mut bad = Vec::new();
+    for (name, src) in PROGRAMS {
+        let list = |what: &str| -> Vec<&str> {
+            src.lines().filter_map(|l| l.strip_prefix("// ")?.strip_prefix(what)).collect()
+        };
+        let (idle, left) = (listed(&list("idle ")), list("left "));
+        let tu = parse(src, 22);
+        let every = [13, 14, 16].map(|v| ok_names(&unit_symbols(&tu.ast, Compiler::gnu(v))));
+        for n in idle.iter().filter(|&n| !every.iter().any(|names| names.contains(n))) {
+            bad.push(format!("{name}: listed as idle, but not named {n}"));
+        }
+        for r in real.iter().filter(|r| r.compiler.family == Family::Gnu) {
+            let rows = unit_symbols(&tu.ast, r.compiler);
+            let symbols = nm(r, name, src);
+            let names = ok_names(&rows);
+            compared += names.intersection(&symbols).count();
+            let who = format!("{} {name}", r.command);
+            let mut wrong = |what: &str, n: &str| bad.push(format!("{who}: {what} {n}"));
+            for n in names.difference(&symbols) {
+                if !idle.contains(n) {
+                    wrong("no symbol", n);
+                }
+            }
+            for n in derived_names(&rows).intersection(&symbols) {
+                wrong("NoSymbol, but a symbol", n);
+            }
+            if r.compiler.version != 13 {
+                continue;
+            }
+            for n in symbols.difference(&names).filter(|n| in_scope(n)) {
+                if !left.contains(&n.as_str()) {
+                    wrong("not named", n);
+                }
+            }
+            for n in left.iter().filter(|&&n| names.contains(n) || !symbols.contains(n)) {
+                wrong("listed, but named or no symbol", n);
+            }
+        }
+    }
+    eprintln!("unit symbols: {compared} names of the programs compared with g++");
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 
@@ -1059,7 +1240,8 @@ fn every_name_is_the_one_kiln_emits() {
             let rows = unit_symbols(&tu.ast, Compiler::clang(level));
             let symbols = kiln_symbols(&mut tu, level);
             let who = format!("kiln at {level}, {}", case.name);
-            disagreements(&who, &tu.ast, &rows, &symbols, case.idle, case.clang, &mut bad);
+            let must = declared_names(&tu.ast, &rows);
+            disagreements(&who, &must, &rows, &symbols, case.idle, case.clang, &mut bad);
         }
     }
     assert!(bad.is_empty(), "{}", bad.join("\n"));
@@ -1077,6 +1259,20 @@ struct Divergence {
 }
 
 const DIVERGENCES: &[Divergence] = &[
+    Divergence {
+        name: "function a closure converts to",
+        src: "
+inline int f() { int (*p)(int) = [](int x) { return x; }; return p(1); }
+int use() { return f(); }
+",
+        clang: "_ZZ1fvENUliE_8__invokeEi",
+        gnu: &[
+            (13, "_ZZ1fvENUliE_4_FUNEi"),
+            (14, "_ZZ1fvENUliE_4_FUNEi"),
+            (16, "_ZZ1fvENUliE_4_FUNEi"),
+        ],
+        kept: true,
+    },
     Divergence {
         name: "closure in a constructor",
         src: "
@@ -1151,6 +1347,344 @@ namespace n { template <class T> static int v = 1; template <> int v<char> = 2; 
         gnu: &[(13, "_ZN1n1vIcEE"), (14, "_ZN1n1vIcEE"), (16, "_ZN1n1vIcEE")],
         kept: true,
     },
+    Divergence {
+        name: "parameter of a type that depends on another",
+        src: "
+template <class T, T V> int f() { return V; }
+int use() { return f<int, 4>(); }
+",
+        clang: "_Z1fIiTnT_Li4EEiv",
+        gnu: &[(13, "_Z1fIiLi4EEiv"), (14, "_Z1fIiLi4EEiv"), (16, "_Z1fIiLi4EEiv")],
+        kept: true,
+    },
+    Divergence {
+        name: "empty pack of values",
+        src: "
+template <int... N> int f() { return 1; }
+int use() { return f<>(); }
+",
+        clang: "_Z1fITpTniJEEiv",
+        gnu: &[(13, "_Z1fIJEEiv"), (14, "_Z1fIJEEiv"), (16, "_Z1fIJEEiv")],
+        kept: true,
+    },
+    Divergence {
+        name: "parameter declared auto",
+        src: "
+template <auto V> int f() { return V; }
+int use() { return f<3>(); }
+",
+        clang: "_Z1fITnDaLi3EEiv",
+        gnu: &[(13, "_Z1fILi3EEiv")],
+        kept: true,
+    },
+    Divergence {
+        name: "value nullptr",
+        src: "
+template <decltype(nullptr)> int f() { return 1; }
+int use() { return f<nullptr>(); }
+",
+        clang: "_Z1fILDn0EEiv",
+        gnu: &[(13, "_Z1fILDnEEiv"), (14, "_Z1fILDnEEiv"), (16, "_Z1fILDnEEiv")],
+        kept: true,
+    },
+    Divergence {
+        name: "long double value",
+        src: "
+template <long double D> int f() { return D > 1; }
+int use() { return f<2.0L>(); }
+",
+        clang: "_Z1fILe40008000000000000000EEiv",
+        gnu: &[
+            (13, "_Z1fILe00000000000040008000000000000000EEiv"),
+            (14, "_Z1fILe00000000000040008000000000000000EEiv"),
+        ],
+        kept: true,
+    },
+    Divergence {
+        name: "address of an element",
+        src: "
+int arr[3];
+template <int* P> int f() { return *P; }
+int use() { return f<&arr[1]>(); }
+",
+        clang: "_Z1fIXadsoiL_Z3arrE4EEEiv",
+        gnu: &[
+            (13, "_Z1fIXadixL_Z3arrELl1EEEiv"),
+            (14, "_Z1fIXadixL_Z3arrELl1EEEiv"),
+            (16, "_Z1fIXadixL_Z3arrELl1EEEiv"),
+        ],
+        kept: true,
+    },
+    Divergence {
+        name: "address of an array",
+        src: "
+int arr[3];
+template <int* P> int f() { return *P; }
+int use() { return f<arr>(); }
+",
+        clang: "_Z1fIXadsoiL_Z3arrEEEEiv",
+        gnu: &[
+            (13, "_Z1fIXadL_Z3arrEEEiv"),
+            (14, "_Z1fIXadL_Z3arrEEEiv"),
+            (16, "_Z1fIXadL_Z3arrEEEiv"),
+        ],
+        kept: true,
+    },
+    Divergence {
+        name: "abi tag of a function template",
+        src: "
+template <class T> __attribute__((abi_tag(\"x\"))) T f(T t) { return t; }
+int use() { return f(1); }
+",
+        clang: "_Z1fB1xIiET_S0_",
+        gnu: &[(13, "_Z1fIiET_S0_")],
+        kept: true,
+    },
+    Divergence {
+        name: "abi tag of an internal function's return type",
+        src: "
+struct __attribute__((abi_tag(\"x\"))) T { int v; };
+static T f(int) { return T(); }
+int use() { return f(1).v; }
+",
+        clang: "_ZL1fB1xi",
+        gnu: &[(13, "_ZL1fi"), (14, "_ZL1fi"), (16, "_ZL1fi")],
+        kept: true,
+    },
+    Divergence {
+        name: "abi tag of a static local",
+        src: "
+struct __attribute__((abi_tag(\"x\"))) T { int v; };
+inline T f() { static T s; return s; }
+int use() { return f().v; }
+",
+        clang: "_ZZ1fB1xvE1sB1x",
+        gnu: &[(13, "_ZZ1fB1xvE1s"), (14, "_ZZ1fB1xvE1s"), (16, "_ZZ1fB1xvE1s")],
+        kept: true,
+    },
+    Divergence {
+        name: "abi tag of a static local and a parameter",
+        src: "
+struct __attribute__((abi_tag(\"x\"))) T { int v; };
+inline int f(T*) { static T s; return s.v; }
+int use() { return f(nullptr); }
+",
+        clang: "_ZZ1fP1TB1xE1s",
+        gnu: &[(13, "_ZZ1fP1TB1xE1sB1x"), (14, "_ZZ1fP1TB1xE1sB1x"), (16, "_ZZ1fP1TB1xE1sB1x")],
+        kept: true,
+    },
+    Divergence {
+        name: "abi tag of a static local, function not inline",
+        src: "
+struct __attribute__((abi_tag(\"x\"))) T { int v; };
+int f() { static T s; return s.v; }
+",
+        clang: "_ZZ1fvE1sB1x",
+        gnu: &[(13, "_ZZ1fvE1s"), (14, "_ZZ1fvE1s"), (16, "_ZZ1fvE1s")],
+        kept: true,
+    },
+    Divergence {
+        name: "abi tag of a local class's member, function not inline",
+        src: "
+struct __attribute__((abi_tag(\"x\"))) T { int v; };
+int f() { struct L { T g() { return T(); } }; return L().g().v; }
+",
+        clang: "_ZZ1fvEN1L1gB1xEv",
+        gnu: &[(13, "_ZZ1fvEN1L1gEv"), (14, "_ZZ1fvEN1L1gEv"), (16, "_ZZ1fvEN1L1gEv")],
+        kept: true,
+    },
+    Divergence {
+        name: "enable_if attribute",
+        src: "
+__attribute__((enable_if(true, \"\"))) inline int f(int n) { return n; }
+int use() { return f(1); }
+",
+        clang: "_Z1fUa9enable_ifILb1EEi",
+        gnu: &[(13, "_Z1fi"), (14, "_Z1fi"), (16, "_Z1fi")],
+        kept: true,
+    },
+    Divergence {
+        name: "abi tag of a deduced return type",
+        src: "
+struct __attribute__((abi_tag(\"x\"))) T { int v; };
+template <class P> auto f(P) { return T(); }
+int use() { return f(1).v; }
+",
+        clang: "_Z1fB1xIiEDaT_",
+        gnu: &[(13, "_Z1fIiEDaT_"), (14, "_Z1fIiEDaT_"), (16, "_Z1fIiEDaT_")],
+        kept: true,
+    },
+    Divergence {
+        name: "abi tag of the function of a local type",
+        src: "
+struct __attribute__((abi_tag(\"x\"))) T { int v; };
+template <class U> int take(U) { return 1; }
+inline T f() { struct L {}; take(L()); return T(); }
+int use() { return f().v; }
+",
+        clang: "_Z4takeIZ1fB1xvE1LEiT_",
+        gnu: &[
+            (13, "_Z4takeIZ1fvE1LEiT_"),
+            (14, "_Z4takeIZ1fvE1LEiT_"),
+            (16, "_Z4takeIZ1fvE1LEiT_"),
+        ],
+        kept: true,
+    },
+    Divergence {
+        name: "closure in a variable template",
+        src: "
+template <class F> int call(F f) { return f(1); }
+template <class T> int v = call([](T) { return 1; });
+int use() { return v<int>; }
+",
+        clang: "_Z4callIN1vIiEMUliE_EEiT_",
+        gnu: &[
+            (13, "_Z4callIN1vIiEUliE_EEiT_"),
+            (14, "_Z4callIN1vIiEUliE_EEiT_"),
+            (16, "_Z4callIN1vIiEUliE_EEiT_"),
+        ],
+        kept: false,
+    },
+    Divergence {
+        name: "closure in a member's initializer in the class",
+        src: "
+struct C { static inline auto s = [](int) { return 9; }; };
+int use() { return C::s(1); }
+",
+        clang: "_ZNK1C1sMUliE_clEi",
+        gnu: &[(13, "_ZNK1CUliE_clEi"), (14, "_ZNK1CUliE_clEi")],
+        kept: true,
+    },
+    Divergence {
+        name: "closure in an inline member's initializer outside the class",
+        src: "
+int f(int);
+struct C { static int s; };
+inline int C::s = [](int i) { return f(i); }(1);
+int use() { return C::s; }
+",
+        clang: "_ZNK1C1sMUliE_clEi",
+        gnu: &[(13, "_ZNK1CUliE_clEi"), (14, "_ZNK1CUliE_clEi"), (16, "_ZNK1CUliE_clEi")],
+        kept: true,
+    },
+    Divergence {
+        name: "closure in a member's initializer",
+        src: "
+template <class F> int call(F f) { return f(1); }
+struct C { static int s; };
+int C::s = call([](int) { return 9; });
+",
+        clang: "_Z4callIN1C3$_0EEiT_",
+        gnu: &[
+            (13, "_Z4callIN1CUliE_EEiT_"),
+            (14, "_Z4callIN1CUliE_EEiT_"),
+            (16, "_Z4callIN1CUliE_EEiT_"),
+        ],
+        kept: true,
+    },
+    Divergence {
+        name: "unnamed class an alias names",
+        src: "
+using U = struct { int q; };
+int f(U) { return 1; }
+",
+        clang: "_Z1f1U",
+        gnu: &[(13, "_Z1f8._anon_0"), (14, "_Z1f8._anon_0"), (16, "_Z1f8._anon_0")],
+        kept: true,
+    },
+    Divergence {
+        name: "unnamed class of a variable",
+        src: "
+template <class T> int take(T) { return 1; }
+struct { int q; } g;
+int use() { return take(g); }
+",
+        clang: "_Z4takeI3$_0EiT_",
+        gnu: &[
+            (13, "_Z4takeI8._anon_0EiT_"),
+            (14, "_Z4takeI8._anon_0EiT_"),
+            (16, "_Z4takeI8._anon_0EiT_"),
+        ],
+        kept: true,
+    },
+    Divergence {
+        name: "unnamed class of a function",
+        src: "
+template <class T> int take(T) { return 1; }
+int f() { struct { int q; } g; return take(g); }
+",
+        clang: "_Z4takeIZ1fvE3$_0EiT_",
+        gnu: &[
+            (13, "_Z4takeIZ1fvEUt_EiT_"),
+            (14, "_Z4takeIZ1fvEUt_EiT_"),
+            (16, "_Z4takeIZ1fvEUt_EiT_"),
+        ],
+        kept: true,
+    },
+    Divergence {
+        name: "local class of a constructor",
+        src: "
+template <class T> int take(T) { return 1; }
+struct C { C() { struct L {}; take(L()); } };
+void use() { C c; }
+",
+        clang: "_Z4takeIZN1CC1EvE1LEiT_",
+        gnu: &[
+            (13, "_Z4takeIZN1CC4EvE1LEiT_"),
+            (14, "_Z4takeIZN1CC4EvE1LEiT_"),
+            (16, "_Z4takeIZN1CC4EvE1LEiT_"),
+        ],
+        kept: true,
+    },
+    Divergence {
+        name: "member of an alias template specialization",
+        src: "
+template <class T> struct A { using type = T; };
+template <class T> using B = A<T>;
+template <class T> typename B<T>::type f(T t) { return t; }
+int use() { return f(1); }
+",
+        clang: "_Z1fIiEN1AIT_E4typeES1_",
+        gnu: &[(13, "_Z1fIiEN1BIT_E4typeES1_"), (14, "_Z1fIiEN1BIT_E4typeES1_")],
+        kept: true,
+    },
+    Divergence {
+        name: "inherited constructor that repeats a component",
+        src: "
+struct B { B(const char*, const char*) {} };
+struct D : B { using B::B; int d = 1; };
+int use() { D d(\"a\", \"b\"); return d.d; }
+",
+        clang: "_ZN1DCI21BEPKcS1_",
+        gnu: &[(13, "_ZN1DCI21BEPKcS2_"), (14, "_ZN1DCI21BEPKcS2_"), (16, "_ZN1DCI21BEPKcS2_")],
+        kept: true,
+    },
+    Divergence {
+        name: "constant of an unnamed namespace",
+        src: "
+int sink(int);
+namespace { const int c = sink(1); int v = sink(2); int f() { return 1; } }
+int use() { return c + v + f(); }
+",
+        clang: "_ZN12_GLOBAL__N_11cE",
+        gnu: &[
+            (13, "_ZN12_GLOBAL__N_1L1cE"),
+            (14, "_ZN12_GLOBAL__N_1L1cE"),
+            (16, "_ZN12_GLOBAL__N_1L1cE"),
+        ],
+        kept: true,
+    },
+    Divergence {
+        name: "function of an unnamed namespace",
+        src: "
+int sink(int);
+namespace { const int c = sink(1); int v = sink(2); int f() { return 1; } }
+int use() { return c + v + f(); }
+",
+        clang: "_ZN12_GLOBAL__N_11fEv",
+        gnu: &[(16, "_ZN12_GLOBAL__N_1L1fEv")],
+        kept: true,
+    },
 ];
 
 /// The reason for `subject` in `role`.
@@ -1215,12 +1749,10 @@ fn a_scoped_name_beside_another_form_keeps_its_reason() {
         ("cast", KnownDivergence),
         ("minus", KnownDivergence),
         ("literal_long", KnownDivergence),
-        ("parameter", NotModelled),
+        ("parameter", KnownDivergence),
         ("size", NotModelled),
         ("dec_paren", NotModelled),
         ("dec_and", NotModelled),
-        ("no_scoped_name", NotModelled),
-        ("no_scoped_type", NotModelled),
         ("lit_dep", KnownDivergence),
         ("lit_dep_paren", KnownDivergence),
         ("lit_dep_bool", KnownDivergence),
@@ -1255,6 +1787,17 @@ fn a_scoped_name_beside_another_form_keeps_its_reason() {
         ("in_array", NotModelled),
     ];
     for version in [13, 14, 16] {
+        // Without a scoped expression these two signatures are common.
+        for (name, expected) in [
+            ("no_scoped_name", "_ZN1n1m14no_scoped_nameImEENS0_5TraitIT_E4typeEPS3_S6_"),
+            ("no_scoped_type", "_ZN1n1m14no_scoped_typeImEENS_1HEPT_PNS0_5TraitIS3_EE"),
+        ] {
+            let found = answers(&tu.ast, Compiler::gnu(version), name);
+            assert!(
+                found.iter().any(|(_, r)| r.as_deref() == Ok(expected)),
+                "{name} for g++ {version}"
+            );
+        }
         for (name, reason) in want {
             let got: Vec<_> = answers(&tu.ast, Compiler::gnu(version), name)
                 .into_iter()
@@ -1315,11 +1858,15 @@ fn a_compiler_that_is_not_modelled_answers_not_modelled() {
         );
     }
     // A form g++ is not known to name as clang does.
-    let src = "int g(int (*)(int)) { return 1; }";
+    let src = "
+template <class T> auto g(T t) -> decltype(t + 1) { return t; }
+int use() { return g(1); }
+";
+    let row = |n| (Role::Declaration, n);
     let got = answers_in(src, Compiler::gnu(14), "g");
-    assert_eq!(got, [(Role::Declaration, Err(Reason::NotModelled))]);
+    assert!(got.contains(&row(Err(Reason::NotModelled))), "{got:?}");
     let got = answers_in(src, Compiler::clang(22), "g");
-    assert_eq!(got, [(Role::Declaration, Ok("_Z1gPFiiE".to_owned()))]);
+    assert!(got.contains(&row(Ok("_Z1gIiEDTplfp_Li1EET_".to_owned()))), "{got:?}");
 }
 
 #[test]
@@ -2039,6 +2586,91 @@ fn what_is_counted_apart_is_a_reason_for_every_family() {
     }
 }
 
+/// A lambda-expression in a parameter or template parameter inside the
+/// initializer of a variable: g++ counts its closure type with the others
+/// of the initializer (`UlvE0_`, `UlvE1_` for the last one here), so none of
+/// them has a name. That it is there is no matter of who owns it: a
+/// parameter of a function type and a template parameter lead to the
+/// namespace.
+#[test]
+fn a_lambda_in_a_parameter_refuses_the_closures_of_the_initializer() {
+    const LAST: &str = "[] { static int s = sink(2); return ++s; }();";
+    use Reason::{Dependent, KnownDivergence, NotModelled};
+    // What is in front of the last lambda-expression, the reasons of the call
+    // operators, and the last one's name for g++.
+    let programs: [(&str, &[Reason], &str); 5] = [
+        (
+            "[](int q = [] { return sink(1); }()) { return q; }() + ",
+            &[KnownDivergence, NotModelled, NotModelled],
+            "_ZNK1vMUlvE0_clEv",
+        ),
+        (
+            "[](decltype([] { return 1; }()) q) { return q; }(1) + ",
+            &[KnownDivergence, NotModelled, NotModelled],
+            "_ZNK1vMUlvE0_clEv",
+        ),
+        (
+            "[]<class U = decltype([] {})>() { return 1; }() + ",
+            &[Dependent, Dependent, NotModelled, NotModelled, NotModelled],
+            "_ZNK1vMUlvE1_clEv",
+        ),
+        (
+            "int(sizeof(void (*)(decltype([] { return 1; }()) x))) + ",
+            &[KnownDivergence, NotModelled],
+            "_ZNK1vMUlvE0_clEv",
+        ),
+        (
+            "[]<int N = [] { return 1; }()>() { return N; }() + ",
+            &[Dependent, Dependent, NotModelled, NotModelled, NotModelled],
+            "_ZNK1vMUlvE1_clEv",
+        ),
+    ];
+    let (real, _) = compilers();
+    for (first, reasons, name) in programs {
+        for (open, close) in [("", ""), ("extern \"C++\" { ", " }")] {
+            let src = format!(
+                "int sink(int);\n{open}inline int v = {first}{LAST}{close}\nint use() {{ return v; }}\n"
+            );
+            for version in [13, 14, 16] {
+                let what = format!("g++ {version}: {src}");
+                let c = Compiler::gnu(version);
+                let calls = answers_in(&src, c, "operator()");
+                let want: Vec<_> = reasons.iter().map(|&r| (Role::Declaration, Err(r))).collect();
+                assert_eq!(calls, want, "{what}");
+                let refused = Err(NotModelled);
+                assert_eq!(
+                    answers_in(&src, c, "s"),
+                    [(Role::StaticLocal, refused.clone()), (Role::Guard, refused)],
+                    "{what}"
+                );
+            }
+            for r in real.iter().filter(|r| r.compiler.family == Family::Gnu) {
+                let symbols = nm(r, "shifted_closures", &src);
+                assert!(symbols.contains(name), "{}: {src}{symbols:?}", r.command);
+            }
+        }
+    }
+    // Without one: also beside such a lambda in a function.
+    let src = format!(
+        "int sink(int);\ninline int v = [] {{ return sink(1); }}() + {LAST}\n\
+         int f(int q = [] {{ return sink(3); }}()) {{ return q; }}\n\
+         int use() {{ return v + f(); }}\n"
+    );
+    let expected = [
+        "_ZNK1vMUlvE_clEv",
+        "_ZNK1vMUlvE0_clEv",
+        "_ZZNK1vMUlvE0_clEvE1s",
+        "_ZGVZNK1vMUlvE0_clEvE1s",
+    ];
+    for r in real.iter().filter(|r| r.compiler.family == Family::Gnu) {
+        let names = ok_names(&unit_symbols(&parse(&src, 22).ast, r.compiler));
+        let symbols = nm(r, "unshifted_closures", &src);
+        for n in expected {
+            assert!(names.contains(n) && symbols.contains(n), "{}: {n} {names:?}", r.command);
+        }
+    }
+}
+
 /// The rows of the declarations named `of`, for each modelled compiler of
 /// `family`.
 fn assert_rows(src: &str, of: &str, family: Family, want: &[(Role, Result<&str, Reason>)]) {
@@ -2148,10 +2780,183 @@ __attribute__((weak)) int w = sink(1);
 __attribute__((selectany)) int s = sink(2);
 int use() { return w + s; }
 ";
-    for (of, guard) in [("w", "_ZGV1w"), ("s", "_ZGV1s")] {
-        let want = |n| [(Role::Declaration, Ok(of)), (Role::Guard, n)];
-        assert_rows(src, of, Family::Gnu, &want(Err(Reason::NotModelled)));
-        assert_rows(src, of, Family::Clang, &want(Ok(guard)));
+    let refused = Err(Reason::NotModelled);
+    for (of, guard, gnu) in [("w", "_ZGV1w", Ok("w")), ("s", "_ZGV1s", refused)] {
+        assert_rows(src, of, Family::Gnu, &[(Role::Declaration, gnu), (Role::Guard, refused)]);
+        let clang = [(Role::Declaration, Ok(of)), (Role::Guard, Ok(guard))];
+        assert_rows(src, of, Family::Clang, &clang);
+    }
+}
+
+/// A variable with a constant initializer and no destructor to register has
+/// neither a guard nor, for g++, a TLS wrapper. Which other initializers fold
+/// is each compiler's own.
+#[test]
+fn a_variable_no_code_initializes_has_no_guard_for_gnu() {
+    let src = "
+struct P { int v; constexpr P(int v) : v(v) {} };
+inline int f() { static int zero; static P made(3); return ++zero + made.v; }
+inline int three = 3;
+template <class T> T four = 4;
+thread_local int five = 5;
+inline long folded = (long)&three;
+int use() { return f() + three + four<int> + five + (folded != 0); }
+";
+    let none = Err(Reason::NoSymbol);
+    let local = |n, guard| [(Role::StaticLocal, Ok(n)), (Role::Guard, guard)];
+    assert_rows(src, "zero", Family::Gnu, &local("_ZZ1fvE4zero", none));
+    // The object of a class with a constructor is not settled.
+    assert_rows(src, "made", Family::Gnu, &local("_ZZ1fvE4made", Err(Reason::NotModelled)));
+    let inline = [(Role::Declaration, Ok("three")), (Role::Guard, none)];
+    assert_rows(src, "three", Family::Gnu, &inline);
+    let tls = [(Role::Declaration, Ok("five")), (Role::TlsWrapper, none), (Role::TlsInit, none)];
+    assert_rows(src, "five", Family::Gnu, &tls);
+    let folded = |n| [(Role::Declaration, Ok("folded")), (Role::Guard, Err(n))];
+    assert_rows(src, "folded", Family::Gnu, &folded(Reason::NotModelled));
+    assert_rows(src, "folded", Family::Clang, &folded(Reason::NoSymbol));
+    for r in compilers().0.iter().filter(|r| r.compiler.family == Family::Gnu) {
+        let symbols = nm(r, "constant", src);
+        let derived = |n: &&String| ["_ZGV", "_ZTW", "_ZTH"].iter().any(|p| n.starts_with(p));
+        assert_eq!(symbols.iter().find(derived), None, "{}", r.command);
+    }
+}
+
+/// The forms of initializers g++ runs no code for are a closed list. The
+/// program has each of them, and others the compilers fold apart; its object
+/// is compared by [`every_name_for_gnu_is_a_symbol_of_its_object`].
+#[test]
+fn the_static_initializers_of_gnu_are_a_closed_list() {
+    let src = include_str!("unit_symbols/initializers.cpp");
+    let (listed, others) = src.split_once("// What a compiler folds or not.").unwrap();
+    let tu = parse(src, 22);
+    for version in [13, 14, 16] {
+        let rows = unit_symbols(&tu.ast, Compiler::gnu(version));
+        let (mut none, mut unsettled) = (0, 0);
+        for (subject, role, answer) in &rows {
+            let guards = matches!(role, Role::Guard | Role::TlsInit);
+            if !guards || *answer == Err(Reason::Dependent) {
+                continue;
+            }
+            let Subject::Decl(d) = subject else { continue };
+            let name = kiln_abi::mangle::decl_name(&tu.ast, *d);
+            let defined = |part: &str| {
+                part.split(|c: char| !c.is_alphanumeric() && c != '_').any(|w| w == name)
+            };
+            // The list of the variables, and the one with a call.
+            if name == "v" || name == "dynamic" {
+                continue;
+            }
+            if defined(listed) {
+                assert_eq!(*answer, Err(Reason::NoSymbol), "{name} for g++ {version}");
+                none += 1;
+            } else if defined(others) {
+                assert_eq!(*answer, Err(Reason::NotModelled), "{name} for g++ {version}");
+                unsettled += 1;
+            }
+        }
+        assert!(none > 50 && unsettled > 20, "{none} and {unsettled}");
+    }
+}
+
+/// g++ names the guard of a variable at namespace scope after the temporary
+/// that needs destruction and that the initializer binds to a reference
+/// inside the variable (`_ZGV2il_`), the guard of a static local after the
+/// variable.
+#[test]
+fn the_guard_of_a_variable_that_binds_a_temporary_is_not_modelled_for_gnu() {
+    let src = "
+namespace std {
+template <class T> class initializer_list {
+  const T *p; unsigned long n;
+public:
+  constexpr initializer_list() noexcept : p(0), n(0) {}
+};
+}
+int sink(int); struct D { int x; ~D(); }; struct E { D d; }; struct P { int x; };
+struct W { const D &r; }; struct WE { const E &r; }; struct WP { const P &r; };
+struct A { const D &r = D{1}; }; struct Q { W w[2]; };
+inline std::initializer_list<D> il = {D{1}}; inline W w{D{2}}; inline WE we{E{D{2}}};
+struct S { static inline W m{D{3}}; };
+template <class T> W vt{D{4}};
+template <class T> struct C { static W cm; }; template <class T> W C<T>::cm{D{5}};
+inline A dm{}; inline Q q{{{D{1}}, {D{2}}}}; inline W arr[2] = {{D{1}}, {D{2}}};
+inline WP wp{P{sink(1)}}; inline std::initializer_list<P> pi = {P{sink(1)}};
+inline void f() { static W lw{D{6}}; static std::initializer_list<D> li = {D{7}}; }
+const void *use() {
+  static const void *v[] = {&il, &w, &we, &S::m, &vt<int>, &C<int>::cm, &dm, &q, &arr, &wp, &pi};
+  f();
+  return v;
+}
+";
+    let refused = [
+        ("il", "_ZGV2il"),
+        ("w", "_ZGV1w"),
+        ("we", "_ZGV2we"),
+        ("m", "_ZGVN1S1mE"),
+        ("vt", "_ZGV2vtIiE"),
+        ("cm", "_ZGVN1CIiE2cmE"),
+        ("dm", "_ZGV2dm"),
+        ("q", "_ZGV1q"),
+        ("arr", "_ZGV3arr"),
+    ];
+    let named =
+        [("wp", "_ZGV2wp"), ("pi", "_ZGV2pi"), ("lw", "_ZGVZ1fvE2lw"), ("li", "_ZGVZ1fvE2li")];
+    let guards = |c, of| -> Vec<Result<String, Reason>> {
+        answers_in(src, c, of)
+            .into_iter()
+            .filter(|(role, n)| *role == Role::Guard && *n != Err(Reason::Dependent))
+            .map(|(_, n)| n)
+            .collect()
+    };
+    for version in [13, 14, 16] {
+        let c = Compiler::gnu(version);
+        for (of, _) in refused {
+            assert_eq!(guards(c, of), [Err(Reason::NotModelled)], "{of} for g++ {version}");
+        }
+        for (of, name) in named {
+            assert_eq!(guards(c, of), [Ok(name.to_owned())], "{of} for g++ {version}");
+        }
+    }
+    for (of, name) in refused.iter().chain(&named) {
+        assert_eq!(guards(Compiler::clang(22), of), [Ok((*name).to_owned())], "{of} for clang");
+    }
+    let (real, _) = compilers();
+    for r in real.iter().filter(|r| r.compiler.family == Family::Gnu) {
+        let symbols = nm(r, "binding_guards", src);
+        for (of, name) in refused {
+            let after = format!("{name}_");
+            assert!(!symbols.contains(name) && symbols.contains(&after), "{}: {of}", r.command);
+        }
+        for (of, name) in named {
+            assert!(symbols.contains(name), "{}: {of}", r.command);
+        }
+    }
+}
+
+/// g++ runs the constructor of an array's elements that asks whether it is
+/// evaluated at compile time, though the initializer is constant.
+#[test]
+fn the_guard_of_an_array_of_class_objects_is_not_settled_for_gnu() {
+    let src = "
+constexpr int size(const char *s) {
+  if (!__builtin_is_constant_evaluated()) return __builtin_strlen(s);
+  int n = 0;
+  while (s[n]) ++n;
+  return n;
+}
+struct S { int n; constexpr S(const char *s) : n(size(s)) {} };
+int f() { static S one = \"a\"; static S many[] = {\"a\"}; static constexpr S fixed[] = {\"a\"};
+          return one.n + many[0].n + fixed[0].n; }
+";
+    let rows = |n, guard| [(Role::StaticLocal, Ok(n)), (Role::Guard, Err(guard))];
+    assert_rows(src, "one", Family::Gnu, &rows("_ZZ1fvE3one", Reason::NotModelled));
+    assert_rows(src, "many", Family::Gnu, &rows("_ZZ1fvE4many", Reason::NotModelled));
+    assert_rows(src, "fixed", Family::Gnu, &rows("_ZZ1fvE5fixed", Reason::NotModelled));
+    assert_rows(src, "many", Family::Clang, &rows("_ZZ1fvE4many", Reason::NoSymbol));
+    for r in compilers().0.iter().filter(|r| r.compiler.family == Family::Gnu) {
+        let mut symbols = nm(r, "array_guard", src);
+        symbols.retain(|n| n.starts_with("_ZGV"));
+        assert_eq!(symbols.into_iter().collect::<Vec<_>>(), ["_ZGVZ1fvE4many"], "{}", r.command);
     }
 }
 
@@ -2166,6 +2971,26 @@ fn a_decorated_name_is_not_computed() {
     for r in compilers().0.iter().filter(|r| r.compiler.family == Family::Clang) {
         let symbols = nm(r, "decorated", src);
         assert!(symbols.contains("_Z1vdd@@16"), "{}: {symbols:?}", r.command);
+    }
+}
+
+/// An asm label and the name of an entity with C language linkage are
+/// symbols as they are written, for g++ too.
+#[test]
+fn a_written_name_is_the_symbol_of_gnu() {
+    let src = "int lab(int) asm(\"a_label\"); int lab(int) { return 1; } int data asm(\"a_datum\") = 1; extern \"C\" int plain(int) { return 1; } namespace n { extern \"C\" int scoped = 1; }";
+    let names = [("lab", "a_label"), ("data", "a_datum"), ("plain", "plain"), ("scoped", "scoped")];
+    for version in [13, 14, 16] {
+        for (name, symbol) in names {
+            let got = answers_in(src, Compiler::gnu(version), name);
+            assert!(got.contains(&(Role::Declaration, Ok(symbol.to_owned()))), "{name}: {got:?}");
+        }
+    }
+    for r in compilers().0.iter().filter(|r| r.compiler.family == Family::Gnu) {
+        let symbols = nm(r, "written", src);
+        for (_, symbol) in names {
+            assert!(symbols.contains(symbol), "{}: {symbol} not in {symbols:?}", r.command);
+        }
     }
 }
 
@@ -2217,7 +3042,11 @@ fn listed_files_report() {
             let rows = unit_symbols(&tu.ast, r.compiler);
             let who = format!("{:?}{} {}", r.compiler.family, r.compiler.version, path.display());
             println!("unit {who}");
-            for n in declared_names(&tu.ast, &rows).difference(&symbols) {
+            let must = match r.compiler.family {
+                Family::Clang => declared_names(&tu.ast, &rows),
+                Family::Gnu => ok_names(&rows),
+            };
+            for n in must.difference(&symbols) {
                 println!("no-symbol {who}: {n}");
             }
             for n in symbols.difference(&ok_names(&rows)).filter(|n| in_scope(n)) {

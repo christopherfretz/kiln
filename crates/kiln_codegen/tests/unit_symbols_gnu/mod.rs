@@ -2,7 +2,7 @@
 //! what kiln names for each g++ is a symbol of its object, byte for byte,
 //! and what it leaves out is listed.
 
-use super::{answers, compilers, disagreements, level_of, nm, parse};
+use super::{answers, compilers, declared_names, disagreements, level_of, nm, parse};
 use kiln_abi::unit_symbols::{Compiler, Family, Reason, Role, unit_symbols};
 
 mod cases;
@@ -36,7 +36,8 @@ fn the_forms_of_gnu_are_named_as_each_gnu_names_them() {
             let who = format!("{} {}", r.command, form.name);
             let symbols = nm(r, form.name, form.src);
             let kept = form.kept_for(r.compiler.version);
-            disagreements(&who, &tu.ast, &rows, &symbols, form.idle, &kept, &mut bad);
+            let must = declared_names(&tu.ast, &rows);
+            disagreements(&who, &must, &rows, &symbols, form.idle, &kept, &mut bad);
         }
     }
     eprintln!("missing: {missing:?}");
