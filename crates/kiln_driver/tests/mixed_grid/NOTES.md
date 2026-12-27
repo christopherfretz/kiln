@@ -18,8 +18,8 @@ Work in progress. Delete this file before the pull request; the doc comment of
 ## Not done
 
 - There is no `known-<arch>.txt`. A full run with `KILN_MIXED_GRID_BLESS=1` was
-  started on x86_64 with 4 threads and had not ended after 14 minutes. The test
-  writes the list and the table only at its end, so nothing is known yet about
+  started on x86_64 with 4 threads and was stopped, unfinished, after 18
+  minutes. The test writes the list and the table only at its end, so nothing is known yet about
   wrong cells, or about a wrong `w0` or `kiln-both` cell.
 - The short run was never started, so its time is unknown (the aim: under three
   minutes on eight cores). One cell in eight by the whole cell name reaches
