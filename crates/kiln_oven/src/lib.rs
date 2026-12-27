@@ -222,18 +222,25 @@ impl FoldValue {
     }
 }
 
-/// The static and thread storage temporaries that initializer `init` of
-/// variable `var` extends, with their initializers, inner ones first: those
-/// [`Oven::fold_temporaries`] gives a value.
-fn unvalued_temporaries(ast: &Ast, init: ExprId, var: DeclId) -> Vec<(DeclId, ExprId)> {
+/// One node of a tree of extended temporaries. Keep a node even when
+/// only the start can initialize it, so its whole tree stays together.
+struct TemporaryInit {
+    decl: DeclId,
+    init: Option<ExprId>,
+    parent: Option<DeclId>,
+}
+
+/// The extended temporaries of `var`, inner ones first.
+fn unvalued_temporaries(ast: &Ast, init: ExprId, var: DeclId) -> Vec<TemporaryInit> {
     let mut out = Vec::new();
-    let mut work = vec![init];
-    while let Some(e) = work.pop() {
+    let mut work = vec![(init, None)];
+    let mut children = Vec::new();
+    while let Some((e, mut parent)) = work.pop() {
         match ast.exprs.get(e).kind() {
             ExprKind::LambdaExpr | ExprKind::StmtExpr | ExprKind::RequiresExpr => continue,
             // An argument rebuilt for this use has temporaries of its own.
             ExprKind::CXXDefaultArgExpr | ExprKind::CXXDefaultInitExpr => {
-                work.extend(ast.exprs.default_arg_rewritten(e));
+                work.extend(ast.exprs.default_arg_rewritten(e).map(|x| (x, parent)));
                 continue;
             }
             ExprKind::MaterializeTemporaryExpr => {
@@ -247,19 +254,16 @@ fn unvalued_temporaries(ast: &Ast, init: ExprId, var: DeclId) -> Vec<(DeclId, Ex
                         StorageDuration::Static | StorageDuration::Thread
                     )
                 {
-                    // The start must run for the whole group if it must
-                    // construct even one object.
-                    if ast.needs_destruction(ast.exprs.get(x).ty())
-                        || value::holding_object(ast, t).is_some()
-                    {
-                        return Vec::new();
-                    }
-                    out.push((t, x));
+                    let dynamic = ast.needs_destruction(ast.exprs.get(x).ty())
+                        || value::holding_object(ast, t).is_some();
+                    out.push(TemporaryInit { decl: t, init: (!dynamic).then_some(x), parent });
+                    parent = Some(t);
                 }
             }
             _ => {}
         }
-        ast.exprs.children_into(e, &ast.lists, &mut work);
+        ast.exprs.children_into(e, &ast.lists, &mut children);
+        work.extend(children.drain(..).map(|x| (x, parent)));
     }
     out.reverse();
     out
@@ -890,11 +894,68 @@ pub(crate) struct CtorStep {
 }
 
 /// The values are write-once in the AST. Keep even those frozen by a
-/// nested evaluation here until the whole group has succeeded.
+/// nested evaluation here until we know which trees are complete.
 #[derive(Debug)]
 struct TemporaryFold {
     var: DeclId,
-    values: Vec<(DeclId, ConstValueId)>,
+    values: FxHashMap<DeclId, ConstValueId>,
+}
+
+impl TemporaryFold {
+    /// A failed fold rules out exactly the connected tree. Containment
+    /// supplies edges even for a failed initializer. A successfully folded
+    /// pointer can also link siblings, or name a shared referent.
+    fn keep_complete_trees(&mut self, ast: &Ast, temps: &[TemporaryInit]) {
+        use kiln_ast::consts::{PtrBase, Scalar};
+        let mut missing = Vec::new();
+        for t in temps {
+            if t.init.is_none() || !self.values.contains_key(&t.decl) {
+                missing.push(t.decl);
+            }
+        }
+        if missing.is_empty() {
+            return;
+        }
+        let mut links = FxHashMap::<DeclId, Vec<DeclId>>::default();
+        let mut connect = |a, b| {
+            links.entry(a).or_default().push(b);
+            links.entry(b).or_default().push(a);
+        };
+        let mut pending = Vec::new();
+        let mut seen = FxHashSet::default();
+        for t in temps {
+            if let Some(parent) = t.parent {
+                connect(t.decl, parent);
+            }
+            seen.clear();
+            pending.extend(self.values.get(&t.decl).copied());
+            while let Some(v) = pending.pop() {
+                if !seen.insert(v) {
+                    continue;
+                }
+                match ast.consts.scalar(v) {
+                    Some(Scalar::Pointer { base: PtrBase::Temporary(d), .. }) => {
+                        if ast
+                            .decls
+                            .lifetime_extended(d)
+                            .is_some_and(|l| ast.first(l.extending) == ast.first(self.var))
+                        {
+                            connect(t.decl, d);
+                        }
+                    }
+                    Some(Scalar::Pointer { base: PtrBase::Const(c), .. }) => pending.push(c),
+                    Some(_) => {}
+                    None => pending.extend(ast.consts.relocs(v).iter().map(|r| r.value)),
+                }
+            }
+        }
+        while let Some(t) = missing.pop() {
+            self.values.remove(&t);
+            if let Some(neighbours) = links.remove(&t) {
+                missing.extend(neighbours);
+            }
+        }
+    }
 }
 
 /// The constant evaluator of one translation unit.
@@ -2420,8 +2481,8 @@ impl Oven {
         v.filter(|v| automatic_referent(bridge.ast(), v.value).is_none())
     }
 
-    /// Fold the static or thread storage temporaries extended by `var` as a
-    /// group. An outer object can be just a pair of addresses: giving it
+    /// Fold each tree of static or thread storage temporaries extended
+    /// by `var`. An outer object can be just a pair of addresses: giving it
     /// data while a referent still needs its initializer would skip that
     /// initializer at run time (WP-5804).
     pub fn fold_temporaries(&mut self, bridge: &mut dyn SemaBridge, e: ExprId, var: DeclId) {
@@ -2434,7 +2495,7 @@ impl Oven {
             let base = self.nested_frame_base();
             self.verify_unchecked_vars(bridge, base);
         }
-        let outer = self.fold_extends.replace(TemporaryFold { var, values: Vec::new() });
+        let outer = self.fold_extends.replace(TemporaryFold { var, values: FxHashMap::default() });
         let modes = (self.fold_float_ub, self.fold_leaks, self.addr_int);
         (self.fold_float_ub, self.fold_leaks, self.addr_int) = (true, true, true);
         let checking = std::mem::replace(&mut self.checking_next, true);
@@ -2451,19 +2512,18 @@ impl Oven {
         (self.fold_float_ub, self.fold_leaks, self.addr_int) = modes;
         // A call elsewhere in the initializer can prevent the whole
         // evaluation from succeeding. Try the missing values individually.
-        let complete = temps.into_iter().all(|(t, x)| {
-            if self.fold_extends.as_ref().unwrap().values.iter().any(|&(d, _)| d == t) {
-                return true;
+        for t in &temps {
+            if let Some(x) = t.init
+                && !self.fold_extends.as_ref().unwrap().values.contains_key(&t.decl)
+                && let Some(v) = self.fold_static(bridge, x, None)
+            {
+                self.fold_extends.as_mut().unwrap().values.entry(t.decl).or_insert(v.value);
             }
-            let Some(v) = self.fold_static(bridge, x, None) else { return false };
-            self.fold_extends.as_mut().unwrap().values.push((t, v.value));
-            true
-        });
-        let group = std::mem::replace(&mut self.fold_extends, outer).unwrap();
-        if complete {
-            for (t, v) in group.values {
-                bridge.set_temporary_value(t, v);
-            }
+        }
+        let mut group = std::mem::replace(&mut self.fold_extends, outer).unwrap();
+        group.keep_complete_trees(bridge.ast(), &temps);
+        for (t, v) in group.values {
+            bridge.set_temporary_value(t, v);
         }
     }
 

@@ -789,6 +789,15 @@ int main() {{ printf("%d %d\n", {read}.c.a, {read}.c.k); }}
     }
 }
 
+/// Two independent referents are separate trees. Clang's start binds
+/// the first reference without storing 5, then calls h for the second.
+#[test]
+fn an_independent_sibling_keeps_its_data() {
+    let header = "struct A3 { const int &r; const int &s; };\n\
+        inline int h() { return 9; } inline A3 m = {5, h()};";
+    check_temporary("independent", header, "100*m.r + m.s", "509 509", false);
+}
+
 /// A TLS wrapper can come from any unit, with or without the init
 /// function. Force a real use of the storage even at -O2.
 fn tls_unit(dir: &Path, compiler: &str, level: &str, opt: &str, name: &str, decl: &str) -> bool {

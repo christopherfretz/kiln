@@ -1102,21 +1102,26 @@ impl Cg<'_> {
         } else {
             (ty, V::C(value))
         };
+        let mask = self.m.types.int_width(bits).map(|n| {
+            let bytes = n.div_ceil(8) as usize;
+            (bytes, &padding[..bytes.min(padding.len())])
+        });
+        if mask.is_some_and(|(bytes, m)| m.len() == bytes && m.iter().all(|&b| b == 0xff)) {
+            return;
+        }
         // Even at -O2 the resolved address may be another object's. The
         // conditional store must not be speculated into a read-only mapping.
         let mut old = self.load(bits, addr.v, addr.align, true);
-        if let Some(n) = self.m.types.int_width(bits) {
-            let bytes = n.div_ceil(8) as usize;
-            let mask = &padding[..bytes.min(padding.len())];
-            if mask.iter().any(|&b| b != 0) {
-                let mut words = vec![u64::MAX; bytes.div_ceil(8)];
-                for (i, &m) in mask.iter().enumerate() {
-                    words[i / 8] &= !(u64::from(m) << (8 * (i % 8)));
-                }
-                let keep = V::C(self.m.const_int_words(bits, &words));
-                old = self.bin(BinOp::And, Flags::NONE, old, keep);
-                want = self.bin(BinOp::And, Flags::NONE, want, keep);
+        if let Some((bytes, mask)) = mask
+            && mask.iter().any(|&b| b != 0)
+        {
+            let mut words = vec![u64::MAX; bytes.div_ceil(8)];
+            for (i, &m) in mask.iter().enumerate() {
+                words[i / 8] &= !(u64::from(m) << (8 * (i % 8)));
             }
+            let keep = V::C(self.m.const_int_words(bits, &words));
+            old = self.bin(BinOp::And, Flags::NONE, old, keep);
+            want = self.bin(BinOp::And, Flags::NONE, want, keep);
         }
         let different = self.icmp(IntPredicate::Ne, old, want);
         let write = self.f.fir.create_block();

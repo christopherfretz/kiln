@@ -30036,11 +30036,16 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
     instantiation, the end of the outermost block, or the end of the unit
     (`folds_temporaries_here`). A named module's unit emits its variables
     at the end of the unit.
-    The fold is all or none. An object holding two references can have a
+    The fold is all or none for each tree. An outermost temporary and
+    the temporaries of the same variable reachable from it form one tree.
+    Two trees with a common referent are one. Independent siblings such
+    as the references in `{5, h()}` can have different outcomes. The first
+    keeps its data even if the second needs a call at run time.
+    An object holding two references can have a
     constant pair of addresses even when a referent needs a run-time
     initializer. Kiln keeps the values together until it has them all,
     including those of nested temporaries and rewritten default member
-    initializers. Otherwise the start initializes the whole group. A
+    initializers. Otherwise the start initializes that tree. A
     temporary requiring destruction and a structured binding's own holding
     object (CWG 3135) are left to the start.
   - *Writable data and a start that stores only what is not there yet.*

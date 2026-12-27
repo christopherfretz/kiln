@@ -852,8 +852,13 @@ impl Oven {
             if self.run.lax && holding_object(b.ast(), t).is_some() {
                 continue;
             }
-            if let Some(group) = &mut self.fold_extends {
-                group.values.push((t, v));
+            if let Some(group) = &mut self.fold_extends
+                && b.ast()
+                    .decls
+                    .lifetime_extended(t)
+                    .is_some_and(|l| b.ast().first(l.extending) == b.ast().first(group.var))
+            {
+                group.values.entry(t).or_insert(v);
             } else {
                 b.set_temporary_value(t, v);
             }
