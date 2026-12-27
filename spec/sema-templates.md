@@ -3426,6 +3426,61 @@ declaration-only `template<> struct A<int>::N;`:
    declared once (WP-600,
    `class.mem.general/opaque-enum-redeclared-template-run.cpp`); one
    defined out of line is defined with the class from that definition.
+   An enumeration is declared before its enumerator list
+   ([basic.scope.pdecl]), so `enum_decl` records the instantiated
+   enumeration as the instance of the pattern's (the member map and link
+   for a member, `locals` at block scope) right after `act_on_tag` and
+   before it substitutes the enumerators; its callers do not record it. A
+   value that names the enumeration (`Y = sizeof(M *)`, `M::X`) then names
+   the one being defined, incomplete unless its underlying type is fixed.
+   Until the closing brace `EnumData::OPEN_INSTANCE` marks an incomplete
+   one (`Sema::is_open_enum_instance`), and an expression that needs it
+   complete is ill-formed, as in clang. No single place asks for a complete
+   enumeration, so each of these asks the predicate:
+   - a static, C-style or functional cast of an operand of another type to
+     it, `M()`, `M{...}`, `_Atomic(M)`; an operand that has the type already
+     converts nothing, so `static_cast<M>(r)`, `(M)r`, `M(r)` and `auto(r)`
+     are valid (GCC 14 refuses them);
+   - an assignment to an `M`, a variable, list element or init-capture of it
+     (`conv::implicit_convert`);
+   - a parameter of type `M` in a call of a named function, through a pointer
+     or of a constructor (`require_param_not_open_enum`). Overload resolution
+     does not look at it: `f(M)` is chosen before `f(...)` and is then an
+     error. An overloaded operator in operator notation (`o << r`, `o(r)`) is
+     accepted, as in clang;
+   - a call that returns `M`, except as the operand of `decltype` or the
+     right operand of a comma there ([dcl.type.decltype]/2; clang refuses
+     these too, docs/status/deviations.md), a lambda with the written return
+     type `M`. A deduced one (`return r;`) and the value of a statement
+     expression are valid;
+   - an `M` as operand of `reinterpret_cast`, also to `M`, of a cast to another
+     enumeration or a pointer, of `!`, `__real__` and `__imag__`, as the index
+     of a subscript or of pointer arithmetic (`is_index_operand`), in a
+     pseudo-destructor call.
+   Not asked yet, so still accepted (WP-6355): a conversion of an `M` to a
+   complex type, an assignment of one to an atomic object, a shift of a vector
+   by one, an `M` made from `{}` for a reference parameter, a `switch` on one, a
+   structured binding of an array of them
+   (`temp.inst/enum-incomplete-uses-accepted-in-its-own-list.cpp`). An error in
+   the noexcept-specifier of a lambda in a `requires` is an error of the
+   program, not a failed requirement (WP-6355).
+   Reading an `M` as a number or a `bool` is valid (`int i = r;`, `if (r)`,
+   `r && true`). So `requires { M(0); }` in the list is false and `sf<M>(0)`
+   fails to deduce. Outside a template all of these are still accepted
+   (WP-5954).
+   When a value fails to substitute, the record is taken back
+   (`forget_member`, `locals`): the next substitution of the pattern, such
+   as the first element of a pack expansion after the probe for the
+   pack's length, makes an enumeration of its own. So does each further
+   element: at block scope a recorded instance is reused only by a
+   redeclaration in the same block. A value of an out-of-line definition that
+   names a member declared after the opaque declaration is clang's "no
+   member 'f' in 'A<int>'; it has not yet been instantiated"
+   (`member_not_reached`) (WP-5944,
+   `temp.inst/member-enum-names-itself.cpp`,
+   `dcl.enum/block-enum-names-itself-in-template.cpp`,
+   `temp.inst/enum-cast-in-its-own-list.cpp`,
+   `temp.variadic/lambda-enum-in-pack-expansion.cpp`).
 5. `template enum ...`: a qualified name is "enumerations cannot be
    explicitly instantiated". An unqualified name, like `template<> enum
    E ...`, gives "enumeration cannot be a template" at the token after
@@ -5369,13 +5424,15 @@ here because the GCC cases reaching them are template tests:
   `ConstantExpr`, `ExprWithCleanups`, and `CXXBindTemporaryExpr`
   around written expressions (`CXXTemporaryObjectExpr`, `CallExpr`, etc.)
   stay intact because the shared inner expression is not rebuilt. The
-  full-expression of a `return` operand and of a default argument is the
-  exception: as clang's `TransformInitializer` does for them
-  (`TransformReturnStmt`, `SubstDefaultArgument`), the instantiation
-  strips the pattern's `ExprWithCleanups` before it substitutes the
-  operand (`Substituter::without_cleanups`), and the rebuilt `return` or
-  default argument finishes a full-expression of its own around the
-  operand's conversion. The pattern could not convert the operand to a
+  full-expression of a `return` or `co_return` operand and of a default
+  argument is the exception: as clang's `TransformInitializer` does for
+  them (`TransformReturnStmt`, `TransformCoreturnStmt`,
+  `SubstDefaultArgument`), the instantiation strips the pattern's
+  `ExprWithCleanups` before it substitutes the operand
+  (`Substituter::without_cleanups`), and the rebuilt `return`, `co_return`
+  (its `return_value` call, WP-6321) or default argument finishes a
+  full-expression of its own around the operand's conversion. The pattern
+  could not convert the operand to a
   deduced or dependent return type or to a dependent parameter type, so
   the instantiation does, and the operand's temporaries must outlive that
   conversion ([class.temporary]/4). Before WP-5103 the conversion wrapped
@@ -5442,6 +5499,93 @@ here because the GCC cases reaching them are template tests:
      ambiguity and access are diagnosed there. When it has none, the
      definition's `N` stands (clang's `FirstQualifierInScope`).
   3. The definition's answer is final when the class was not open.
+  4. When the definition finds no `N` that is a namespace or a type,
+     `N::` is dependent if an instantiation can find `N` in the object's
+     class (`Sema::object_class_can_gain_member`, WP-5817;
+     [temp.dep.type]/5.4): for an object of a dependent type (`T`, or a
+     member or local class of the template), and for an object of a
+     class template or partial specialization that has a dependent base
+     (`this->N::f()` in `struct S : T`), also in a friend or a nested
+     class. The instantiation looks `N` up in the class of the
+     substituted object, for `x->` after its `operator->`, and only
+     there (`Substituter::member_nns`): a namespace declared since is
+     not found. Otherwise `N` is an error at the definition ("use of
+     undeclared identifier").
+     A member or local class without a dependent base gets the same
+     error where it is the current instantiation (`this->N::f()`), but
+     only for an object that is known to be of it
+     (`Sema::check_member_qualifier`, when the qualifier is parsed):
+     `this`, a cast, a variable or a data member of such an object,
+     declared with the class, a pointer or a reference to it, and `*`
+     and parentheses on these. The class is not known, and `N` is
+     accepted until the instantiation, for what a member of another
+     class of the template has or returns (`h.p->N::f()`) and for a
+     deduced type, as in clang and g++. Nor is a member class the
+     current instantiation in the body or the *noexcept-specifier* of a
+     friend defined in it (as clang; g++ differs). For some other
+     objects that clang rejects (`o[0]`, `++o`, `O()`, `new O`, a
+     statement expression, a constant template parameter) kiln gives the
+     error in the instantiation only.
+     The `->` of a dependent array has no known class either (as clang):
+     an `N` that neither the element's class nor the context has is left
+     to the instantiation, whatever bases the class has
+     (`Sema::array_object`), and so is a later name that the `N` of the
+     definition does not have (`a->N::Q::f()`).
+     A base that is itself the current instantiation (`struct L : S` in
+     `S`) is dependent for clang 19; at level 22 its own bases decide.
+     What cannot stand before `::` is not found: a variable, a function,
+     an enumerator, a concept, or such a member of `S`
+     ([basic.lookup.qual.general]/1). A class or alias template or a
+     template template parameter named `N` still ends the search for an
+     object whose class is known (`N::` lacks its arguments); for an
+     object of type `T` the class of the instantiation is asked first.
+     In `x->N::f()` with an `x` of the current instantiation and its own
+     `operator->`, the object's class is not known at the definition, so
+     an unknown `N` is dependent, whatever bases the class has; but where
+     the type of `x` is known, a template `N` ends the search as for
+     `this->`, whatever the operator returns (as clang, which looks at
+     `x` only; `Sema::member_qualifier_first`). It is known for `this`, a
+     cast, a new object, a variable and a member of the class itself (or
+     of an anonymous union in it) with a written type, and for `*`, `++`,
+     `--`, an element, a statement expression and what `_Generic` or
+     `__builtin_choose_expr` selects on these; not for what a call, `&`,
+     `p + 0`, a comma, a conditional or a member of a member class gives,
+     nor with `auto` or `decltype`. The index of an element and the
+     controlling expression of `_Generic` count: one operand, condition or
+     argument in them, at any depth, whose type is not known in this sense
+     or is dependent makes the whole unknown. A cast to a written type,
+     `sizeof` and `noexcept` have a known type whatever they hold
+     (`Sema::is_own_arrow_object`). Where it is not known the instantiation's
+     class is asked first, as for `T`. For a template template parameter
+     `N` the error comes in the instantiation, for `this->` too; clang
+     gives it at the definition.
+     This walk approximates what clang knows of the type of `x`; clang
+     stores it when it builds the expression (WP-6424 is to do so).
+     Where the walk says unknown and clang knows the type, an ill-formed
+     `x->N::f()` with a class or alias template `N` in scope is accepted
+     and calls the member of the object's own `N`. Examples: a call of a
+     function that is no member, a name declared with `auto` or an
+     unscoped enumerator in the index; there too `-`, `~`, `+`, `!` or
+     `*` on a member of a base that is not dependent (`a[-k]`, `a[*kp]`)
+     or on a static member named through an object (`a[-s.c]`); `!` and
+     `+` on a pointer to the class; an object made in place, of the
+     class (`a[S().n]`) or, in a statement expression, of any class
+     (`({ a[V{0}.k]; })`); a statement expression without a value
+     (`a[(({ int i = 0; }), 0)]`); `delete` and `throw` with an operand
+     of dependent type (`a[(delete a, 0)]`, `a[0 ? throw h.z : 0]`);
+     `*__builtin_va_arg(l, S *)`; `*a` and `a->` on an array `a` of the
+     class (WP-5875).
+     Where the walk says known and clang does not know the type, a program
+     that clang accepts is refused, as it was before WP-5817; g++ refuses
+     it too. Examples: a member of a base that is not dependent, in the
+     index (`a[this->k]`, `a[s.k]`, `a[h.k]` with `struct H : K`);
+     `a[({ s.c; }) + 0]` with a static member `c`; `a[({ h.v; }).k]` with
+     a member `v` of a class that is not dependent; `__builtin_choose_expr`
+     with a condition such as `sizeof(h.z) == 4`; `_Generic` with a
+     dependent type as its controlling operand; `a[e ?: 0]` with an
+     unscoped enumerator `e` of the class or the member function.
+     Access is a gap (WP-6262): `this->N::f()` is accepted when the `N`
+     of the instantiation is a public alias of a private base.
 
   An object's class is open when an instantiation can find another
   member `N` in it:
@@ -5513,6 +5657,9 @@ here because the GCC cases reaching them are template tests:
   `struct L { S *p; } l;`. clang 19 and 22 look `N` up again for these
   seven; g++ 13, 14 and 16.1 keep the definition's
   (docs/status/deviations.md).
+  Such an object is dependent for all of them, also when `S` has no
+  base: `h.p->N::m()` with an `N` that nothing declares is accepted until
+  it is instantiated, and an error at the definition in kiln.
 
   *How the instantiation tells.* Nothing is stored at the definition. The
   substitution compares the type that the pattern's object has with the
@@ -5809,6 +5956,30 @@ here because the GCC cases reaching them are template tests:
   invalid declaration ends its compound statement before substitution,
   above); any other kind in a
   `DeclStmt` is an internal error (`local_decl`, WP-1740).
+- **A block-scope using-declaration** whose qualifier is not dependent
+  keeps the pattern's targets (`Ast::using_shadows`): its name is bound at
+  the definition ([temp.nondep]/1), so a declaration that follows the
+  template is not a target (`Sema::instantiate_bound_using`, WP-6501), and
+  neither conflicts with a declaration of the block nor makes the name
+  ambiguous. A conflict of a target with another declaration of the block is
+  checked again. The unresolved target of a `using_if_exists` that names
+  nothing is made anew, a declaration of the instantiation. The debug
+  information names one target: the last declared, or, when all are of one
+  namespace, the first declared in an instantiated function; every further
+  function instantiation the declaration goes through (a generic lambda in
+  an instantiated function) reverses the choice. Targets each in a
+  linkage-specification or `export` of its own, or spread over inline
+  namespaces, do not count as those of one namespace, and a generic lambda in
+  an explicit specialization of a class or variable template keeps the last
+  declared (both WP-6711; codegen.md §5.1). The name
+  is looked up in the instantiation when the qualifier is dependent, when it
+  names a local class or enumeration of the pattern (its members are the
+  instantiation's own), and when a module's declaration image could not
+  carry the targets (modules.md §11.11). A namespace-scope using-declaration
+  is in no template. A class-scope one with a non-dependent qualifier names
+  members of a complete base class or, since C++20, enumerators of any
+  enumeration, as a class-scope `using enum` does; neither a complete class
+  nor a complete enumeration gets a new member later.
 - **`if constexpr`.** Substitute the condition, then evaluate it with
   `EvalKind::IfConstexpr`. Only the taken branch is instantiated; the
   discarded slot stays empty (ast.md §5, [stmt.if]/2).
@@ -6142,7 +6313,9 @@ after the other, oldest first:
   declaration's when it is stricter than all of the newer one's, and an
   `alignas` when the newer one has none; nothing at a step where either
   side has a dependent one. So `aligned(sizeof(T) * 8)` on the first
-  declaration alone does not align the specializations, as in clang.
+  declaration alone does not align the specializations, as in clang; g++
+  inherits it (docs/status/deviations.md; WP-6275).
+  Tests: `dcl.attr.grammar/template-redecl-dependent-aligned-*.cpp`.
 - Not merged: `visibility` and `type_visibility` (codegen reads the
   pattern's), `mode`, `abi_tag` and `preferred_name` (read from the
   template).
@@ -6188,7 +6361,8 @@ with that warning. The exceptions:
   layout attributes count as in clang: not at namespace scope, nor for a
   definition out of the class; for the next declaration in the class when the
   friend declaration is in the member's own class
-  (`Sema::take_held_friend_attrs`); not after the definition. g++ inherits
+  (`Sema::take_held_friend_attrs`); not after the definition, where it is
+  reported with the warning for a late attribute above. g++ inherits
   the dependent `aligned`, and the friend's rule above would give neither
   compiler's layout.
 - An unqualified friend that reaches a class template of an inline (or
@@ -7199,6 +7373,84 @@ type is kept.
      the set contains a template, it is non-deduced.
    - **A trailing function parameter pack.** Match every remaining A
      against the pattern. A pack that is not last is non-deduced.
+     (WP-5816, `deduce_trailing_pack`) A pattern whose template params all
+     sit in non-deduced contexts (`typename Box<P>::type *...`) follows
+     the rule of the next bullet: a failed match of an element is not a
+     deduction failure, and the argument converts to the substituted
+     element type ([temp.arg.explicit]/7). A pattern without template
+     params (`Drop<P>...` with `template<class> using Drop = int *`) gets
+     the CWG1391 check for each element.
+     This holds only when the remaining arguments are proved to be as many
+     as the pattern has elements (`NamedPacks::proved`). Otherwise the
+     mismatch is the result, because forming the function type with a wrong
+     number may be a hard error.
+     The packs come from the walk pack expansion uses
+     (`collect_arg_packs`), which sees qualifiers (`Is<P>::value`, `P::n`),
+     type trait arguments, type transforms and dependent template names. A
+     function parameter pack counts as the packs of its own pattern. The
+     length is not proved when the pattern also has something this walk
+     does not see into (a lambda-expression, a statement expression, a
+     splice) or a pack of another template. A pack substituted already, of
+     the enclosing class template specialization (`Q` of `typename Two<P,
+     Q>::type *...`), has its own length (`OuterLen::Fixed`): with as many
+     arguments the length is proved, with another number it is not, and the
+     mismatch is the result.
+     `check_named_packs` compares each pack with the number of arguments
+     (clang `PackDeductionScope::finish`). If an earlier parameter deduced
+     it with another length, deduction fails with `Inconsistent` before
+     anything is substituted. When the function has an ellipsis, there are
+     more arguments than the packs have elements, every length is known and
+     the last pattern deduces nothing, the packs take as many arguments as they
+     have elements and the ellipsis takes the rest
+     (`args_before_ellipsis`). No parameter is left that could deduce an
+     element, so a pack given explicitly has the elements given (`f<char>(&i,
+     &i)` with `f(typename Box<P>::type *..., ...)`), and one that nothing
+     deduced is empty ([temp.arg.explicit]/4; `f(&i)`). The packs are at the end of the
+     parameter-declaration-list and nothing is deduced for them
+     ([temp.deduct.call]/1), so the template is viable
+     ([over.match.viable]/2.2) and its function type is formed. GCC does
+     the same; clang drops the template (docs/status/deviations.md). A
+     pattern that deduces (`P *...`) gets one element more from the
+     argument one too many, which is `Inconsistent` with the length an
+     earlier parameter deduced.
+     A pack deduced as empty has the length 0,
+     from a template argument list (`List<P...>` against `List<>`) and from
+     the parameter list of a function type (`void (*)(P...)` against
+     `void ()`) alike (`empty_packs`: only the packs an expansion without
+     elements itself expands, not those of an expansion inside it). An element that nothing
+     deduces fails when the pack's turn comes in step 3 with a
+     `SubstitutionFailure` carrying `sema_deduced_incomplete_pack`. The
+     explicit pack of a pattern that names several packs keeps its elements
+     (§6.4); with another number of arguments the length is not proved. No
+     length is checked when a defaulted parameter before the pack has no
+     argument (clang; the arity then rejects the call).
+     When unexpanded packs precede the trailing one
+     (`f(List<P...>, typename Box<P>::type *..., typename Box<P>::type
+     *...)`), the arguments left after the last parameter before them must
+     be as many as all these packs have elements together (`pack_lens`);
+     another number fails deduction with `Inconsistent`, except for the
+     arguments an ellipsis takes. With the right number each pack takes
+     as many arguments as it has elements, and is then treated like a
+     trailing one, the CWG1391 conversions of step 2 included. Except: a
+     pack before the last whose pattern also names a pack substituted
+     already deduces nothing, as in clang, so its arguments are checked
+     by the conversions only. The split is not known when one of the
+     lengths is not, when a parameter that is no pack stands between the
+     packs, or when a pack was given explicitly and not extended; then
+     every argument left must match the trailing pattern.
+     Known limit: with no argument left for a pattern the walk does not see
+     into, no argument mismatches, and the function type is formed although
+     the pack may have elements. In
+     `typename Hard<List<P...>>::type f(List<P...>, typename
+     Box<decltype([] { return P(); })>::type *...)` the call `f(List<int>())`
+     is then an error if `Hard<List<int>>` is one; clang takes another
+     overload.
+     Tests: `temp.deduct.call/p1-non-deduced-pack-*.cpp`,
+     `p1-empty-pack-of-function-type.cpp`, `p1-packs-before-ellipsis.cpp`,
+     `p1-packs-before-ellipsis-explicit.cpp`,
+     `p1-packs-before-ellipsis-return-type.cpp`,
+     `p1-packs-before-ellipsis-explicit-return-type.cpp`,
+     `p1-outer-pack-before-last.cpp`.
    - **A P without template params.** It is not deduced. Its conversion
      is checked after deduction (CWG1391) and gives
      `NonDependentConversionFailure`. The same holds for a P whose
@@ -8326,6 +8578,36 @@ guides.
    partial specializations), so the two packs' template-parameter
    indices need not coincide (WP-726,
    `tests/conformance/temp.func.order/p3-pack-expansion-other-index.cpp`).
+   A type that the pattern of a trailing function parameter pack does not
+   match takes no part when neither names a template parameter in a
+   deduced context and the other direction does not match either
+   (`pair_not_used`; WP-5816). [temp.deduct.partial]/4 said so until
+   CWG2235; GCC still orders this way, and clang does if only the
+   cv-qualifiers differ. So `const typename
+   Box<P>::type *...` does not make `f(List<P...>, ...)` ambiguous with
+   `f(List<T>, typename Box<T>::type *)`
+   (`tests/conformance/temp.func.order/non-deduced-pack-qualifiers.cpp`).
+   A mismatch of two parameters that are no packs still counts, and so
+   does every mismatch when one of the templates has several function
+   parameter packs: the types left for the trailing pack then include those
+   of another pack. The calls of
+   `tests/conformance/temp.func.order/non-deduced-pack-row-ambiguous.cpp`
+   are ambiguous for it, as in clang and by CWG2235; between a template
+   without a pack and one with two GCC chooses the first
+   (docs/status/deviations.md).
+   Known limit: this comparison also finds `f(List<T>, const typename
+   Box<T>::type *, typename Box<T>::type *)` ambiguous with `f(List<P...>,
+   const typename Box<P>::type *..., typename Box<P>::type *...)`, whose
+   types are the same one by one. The first is the more specialized one in
+   any useful reading (GCC chooses it, clang finds the call ambiguous); the
+   text does not say which parameters a pack that is not last stands for.
+   Known limits: for some templates with packs in a row the comparison
+   still prefers one where clang finds the call ambiguous (`typename
+   Box<P>::type *..., int (*...)[sizeof(P)]` beside the same two packs in
+   the other order; GCC prefers the other template there). Patterns of one
+   pack each that do not match are ambiguous too where clang and GCC choose
+   one, `int (*...)[sizeof(P)]` beside `const typename Box<P>::type *...`
+   (WP-6242).
    A template parameter of the deduced template left without a value
    fails the deduction when the compared parameter types name it
    anywhere ([temp.deduct.partial]/12; clang `isAtLeastAsSpecializedAs`
@@ -9878,6 +10160,42 @@ requires-expression's parameter scope. Tests:
 `expr.prim.req.general/bound-member-function-substitution-failure.cpp`,
 `basic.scope.pdecl/elaborated-type-in-requires-expression.cpp`. WP-1509.
 
+The type of a parameter is determined as for a function parameter
+([expr.prim.req.general]/4, [dcl.fct]/4-5; WP-6276). A substituted type
+goes through the check that a function's parameters go through (§7.1,
+`Substituter::param_type`), each element of a pack too:
+
+- `void`, with or without cv-qualifiers, is invalid, and the
+  requires-expression is `false`. A written `requires(void)` is the empty
+  list and is not checked, as in GCC (clang makes the expression `false`
+  when it is substituted). The same holds for one unnamed parameter whose
+  type is an alias template that is `void` for every argument
+  (`requires(void_t<T>)`), also as in GCC: the arguments are substituted,
+  and the result is not checked. kiln does not check
+  `requires(typename Id<void_t<T>>::type)` either, with
+  `template <class T> struct Id { using type = T; };`, but there clang and
+  GCC give `false` (WP-6388). The parameter stays in the expression, because
+  the mangled name has it (`rQv_`), as in clang. Any other written `void`
+  parameter (`(void v)`, `(int, void)`, `(const void)`) is ill-formed; it
+  is not diagnosed yet (WP-6313) and makes the expression `false`, as in
+  clang 19.
+- An array or function type becomes a pointer, so for `requires(T t)`
+  with `T = int[3]`, `decltype(t)` is `int *` and `++t` is valid.
+- The parameter keeps its type as declared beside the adjusted one, and
+  the next substitution starts from it: `requires(T t[])` is `false` for
+  `void`, an abstract class, a function type and an array of unknown bound,
+  as in clang, because an array of these is invalid. GCC adjusts the type
+  first and gives `true`.
+- A pack of arrays (`T (...t)[3]`) is expanded from its type as declared:
+  one array per element, which is checked and becomes a pointer.
+- The note for an invalid parameter names it, also for an element of a pack
+  (`because 't' would be invalid`).
+
+The mangled name of a requires-expression in a signature (`rQ`, `rq`)
+holds the adjusted type, as in clang. An unnamed pack (`requires(T...)`)
+is parsed as in a function's parameter list. Tests:
+`expr.prim.req.general/p4-*.cpp`.
+
 A parameter pack in the parameter list (`requires(T... t, U u)`) is
 expanded like a function parameter pack (§7.2): one parameter per
 element, numbered consecutively with the other parameters. When the
@@ -10021,6 +10339,67 @@ used in type trait expression". Each "complete" check calls
   returns `{ok, trivial, nothrow}`.
 - `conv_check(F, T)` is the same for an implicit conversion of
   `declval<F>()` to `T`.
+- `nothrow` counts the destructor of the object the operation creates
+  ([except.spec]/6.2), an array's elements' and a conversion's result's
+  too (WP-5832; whether [meta.unary.prop] should is LWG 2116).
+
+**A trait in a template definition** (WP-5832). A trait none of whose
+operands is dependent is evaluated where the template is defined, as if
+outside one: the exception specification of an implicit member the
+operation calls is needed ([except.spec]/13) and computed there. That
+computation can instantiate a *noexcept-specifier* or a default member
+initializer that is ill-formed. It is no part of the trait's immediate
+context, so the program is ill-formed, but no diagnostic is required
+while the template has no instantiation ([temp.res.general]/6). kiln
+holds the error (`kiln_sema::trait_hold`): it does not print there, and
+the trait becomes value-dependent without a value, so each instantiation
+evaluates it again and diagnoses the error. clang diagnoses it at the
+definition; g++ as kiln.
+- No stored value, specification or definition may rest on the failure
+  (what a definition had *used* can: the limit below). Each step of the
+  computation in which the error was met (an instantiated
+  *noexcept-specifier* or default member initializer, valid or not, an
+  implicit specification, the definition of an implicit special member, an
+  inheriting constructor or a defaulted comparison) is put back when that
+  step ends, with the numbers of its closure types, and the rest of the
+  computation is not run. The next use computes it again, so a value and a
+  mangled name do not depend on whether a template held the trait (tests
+  `temp.res.general/nothrow-trait-put-back-run.cpp`, `…-names-run.cpp`,
+  `nothrow-trait-definition-put-back-run.cpp`,
+  `nothrow-trait-put-back-assignment-run.cpp`).
+- An error of the operation itself is never held: an operand that must be
+  complete, or the *noexcept-specifier* of a function the operation names
+  (`__is_nothrow_constructible(Y<int>)` with `Y`'s own ill-formed one).
+- Limit, to be corrected by WP-6458: a definition that is put back leaves
+  its uses behind. A member function with a body that it called stays
+  queued, and the vtable that an implicit or defaulted virtual destructor
+  uses stays in use. Both are instantiated at the end of the translation
+  unit, outside the hold, so the error prints there when the type is still
+  incomplete, though the template has no instantiation (g++ accepts, clang
+  diagnoses at the definition). An inheriting constructor that nothing uses
+  later stays marked as used, a false `-Wundefined-inline` (or
+  `-Wundefined-internal`). Warnings are held only after the error, so
+  `-Wdeprecated-copy` for an implicit copy assignment operator can print in
+  the definition that is put back and again in the next one. Tests
+  `temp.res.general/nothrow-trait-put-back-uses-errors.cpp`,
+  `…-uses-warnings.cpp`.
+- Limit: only a *noexcept-specifier*, a default member initializer and the
+  definition of an implicit member can be put back. An error with anything
+  else substituted or instantiated in between prints at the template's
+  definition, as in clang, where g++ accepts the program: a class
+  template's member, a variable template, a concept, a function's
+  signature, default argument or body (that of a user-written `constexpr`
+  constructor an initializer calls, too), a *lambda-expression* in the
+  initializer or specifier, a trait the initializer or specifier asks
+  itself, a *requires-expression* there (docs/status/deviations.md; tests
+  `temp.res.general/nothrow-trait-deeper-error.cpp`, `…-kinds.cpp`,
+  `…-nested.cpp`).
+- The computation happens at the definition: a specialization it
+  instantiates can no longer be explicitly specialized after the template
+  ([temp.expl.spec]/7), and an argument of a partial specialization whose
+  error would be held is diagnosed there, for it may not wait for an
+  instantiation (test `temp.res.general/nothrow-trait-definition-context.cpp`).
+- The queries of `<meta>` do not hold: g++ diagnoses there too.
 
 ### 9.1 Type predicates (`TypeTraitExpr`, `bool` prvalue, unevaluated operands)
 
@@ -10072,7 +10451,7 @@ assignment rules' compatibility. It is an integer constant expression.
 | `__is_trivially_equality_comparable(T)` | clang 19 (WP-166): not an enum or array; for a class, `const T& == const T&` (built under a SFINAE frame from the TU) selects a defaulted `operator==` whose parameters are `const T&` (or `T` when trivially copyable), recursively for every base and field (reference or enum fields fail; a union fails); then unique object representations without the trivially-copyable requirement | `cls` + `abi` + lookup |
 | `__is_trivially_relocatable(T)` | clang 19 (WP-166): a class that can be passed in registers (`canPassInRegisters`, as `__can_pass_in_regs`), or any other complete object type; references, functions and `void` are false. At `-fclang-compat=22` it also warns `sema_deprecated_builtin` (`-Wdeprecated-builtins`) naming `__builtin_is_cpp_trivially_relocatable`, as clang 22 (WP-355), where written and again per instantiation that rebuilds it; at 19 it does not (tests `ext.traits/is-trivially-relocatable-deprecated.cpp`, `-19.cpp`; WP-486) | `cls` |
 | `__is_base_of(B,D)` | both are classes (not unions), `D` is complete when the two differ, and `B` is `D` or a base of `D` (cv ignored) | `cls.bases` (S3C) |
-| `__is_convertible(F,T)` / `__is_nothrow_convertible(F,T)` | `conv_check(F,T).ok` (and `.nothrow`). WP-131 landed them (and `__is_convertible_to`): `To` void is true only for `From` void; `To` function or array, or `From` void, is false; otherwise the copy-initialization of a `To` from an opaque `declval<From>()` operand under a SFINAE frame, access from the TU; nothrow is `!can_throw` of the result | `conv_check` |
+| `__is_convertible(F,T)` / `__is_nothrow_convertible(F,T)` | `conv_check(F,T).ok` (and `.nothrow`). WP-131 landed them (and `__is_convertible_to`): `To` void is true only for `From` void; `To` function or array, or `From` void, is false; otherwise the copy-initialization of a `To` from an opaque `declval<From>()` operand under a SFINAE frame, access from the TU, its class result bound to a temporary (the destructor must be usable, WP-5832); nothrow is `!can_throw` of the result | `conv_check` |
 | `__is_constructible(T,A…)` / `__is_trivially_constructible` / `__is_nothrow_constructible` | `init_check(T, A…, Direct)`: `.ok`, `.ok && .trivial`, `.ok && .nothrow`. A reference `T` takes exactly one argument; it still counts as constructible when the reference binds to a temporary created by an implicit conversion (clang 19; only `__reference_constructs_from_temporary` excludes that). WP-131 landed `__is_constructible` and `__is_nothrow_constructible`: a temporary's direct-initialization (value-initialization for no arguments) built on opaque `declval` operands under a SFINAE frame, access from the TU; nothrow is `!can_throw` of the result | `init_check` |
 | `__is_assignable(T,U)` / `__is_trivially_assignable` / `__is_nothrow_assignable` | `declval<T>() = declval<U>()` is well-formed (unevaluated), and is trivial / cannot throw. `__is_nothrow_assignable` landed in WP-131 (`!can_throw` of the WP-130 assignment) | `init_check(Assign)` |
 | `__is_destructible(T)` / `__is_nothrow_destructible(T)` / `__is_trivially_destructible(T)` | [meta.unary.prop] (`void`, functions and arrays of unknown bound are false); the destructor's uninstantiated noexcept-specifier is instantiated first ([temp.inst]/14, WP-335) | `cls.dtor` |
@@ -10459,7 +10838,8 @@ enclosing function as the function (clang `CXXDefaultInitExpr::
 getUsedLocation`/`getUsedContext`). For a parenthesized aggregate
 initialization by a C-style cast `(S)x` that is the operand's last token
 (`Sema::expr_end_loc`, clang `getEndLoc`; WP-182): a stored closing token
-(a call's or a parenthesized operand's `)`, a `}`), else the end of the
+(a call's or a parenthesized operand's `)`, a `}`, also a compound literal's
+whose initializer is the written element alone, WP-6319), else the end of the
 last operand of an implicit node, cast, prefix/binary operator or
 conditional, else the node's own location (a name, literal, member name,
 postfix operator). A built-in subscript records its `]` as its end

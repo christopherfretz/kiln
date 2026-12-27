@@ -97,6 +97,9 @@ impl Sema<'_, '_> {
     /// definition, not from where the instantiation was required).
     pub(crate) fn in_inst_context<R>(&mut self, ctx: DeclId, f: impl FnOnce(&mut Self) -> R) -> R {
         let saved = self.enter_inst_context(ctx);
+        // An instantiation makes no part of the object that the outer
+        // mem-initializer initializes ([`Sema::ctor_entity`]).
+        let entity = self.ctor_entity.take();
         // Likewise the outer expression's deleted functions and template-id
         // warnings waiting for their use: an instantiated body's
         // full-expressions do not report them (WP-1170).
@@ -105,6 +108,7 @@ impl Sema<'_, '_> {
         let default_uses = self.inst.default_arg_uses.take();
         let dependent_cast = std::mem::take(&mut self.inst.dependent_cast);
         let r = self.setting_aside_uses_outside(&[], f);
+        self.ctor_entity = entity;
         self.inst.default_arg_uses = default_uses;
         self.inst.dependent_cast = dependent_cast;
         self.exit_inst_context(saved);
@@ -2372,7 +2376,8 @@ impl Sema<'_, '_> {
             let mut sub = Substituter::new(s, args);
             sub.entity = Some(parent);
             sub.map_contexts(outer);
-            let _ = sub.enum_definition(e, def);
+            // Its rows are held by the enumeration (WP-5991).
+            let _ = sub.enum_definition(e, def, false);
         });
         if unit.is_some() {
             self.sess_window_end(crate::session::Key::Class(self.ast.first(e)), unit);
@@ -3346,6 +3351,9 @@ impl Sema<'_, '_> {
             // diagnoses the use, and a SFINAE use leaves the entry intact.
             return;
         };
+        if self.trait_computation_void() {
+            return;
+        }
         let _ = self.inst.deferred_nsdmis.remove(&f);
         if self.inst.fatal {
             self.invalidate(f);
@@ -3361,6 +3369,7 @@ impl Sema<'_, '_> {
         let unit = self.sess_unit_begin();
         let parent = self.ast.decls.get(spec).ctx().unwrap_or(self.ast.tu);
         let defer = self.inst.dependent_cast;
+        let step = self.begin_trait_step();
         self.in_inst_context(parent, |s| {
             let prev = s.act_on_start_delayed_class(spec);
             s.instantiating_default(f, defer, |s| {
@@ -3374,6 +3383,12 @@ impl Sema<'_, '_> {
             });
             s.act_on_finish_delayed_class(spec, prev);
         });
+        if self.end_trait_step(step, self.ast.decls.get(f).ctx()) {
+            // Failed, or valid with a value that rests on the failure.
+            self.clear_silent_failure(f, SubstFailedKind::OtherTrapped);
+            self.ast.decls.clear_field_init(f);
+            let _ = self.inst.deferred_nsdmis.insert(f, (spec, Some(init)));
+        }
         self.sess_window_end(crate::session::Key::Nsdmi(f), unit);
         self.pop_inst_frame();
     }
@@ -4237,7 +4252,10 @@ impl Substituter<'_, '_, '_> {
                 // invalid (a field, typedef or enumeration whose type
                 // fails) makes the specialization invalid.
                 invalid |= sub.sema.ast.decls.get(x).has(DeclFlags::INVALID);
-                sub.member_link(x, m);
+                // `enum_decl` recorded an enumeration, ahead of its enumerators.
+                if n.kind() != DeclKind::Enum {
+                    sub.member_link(x, m);
+                }
                 if let Some(l) = local.as_deref_mut() {
                     sub.collect_local_method(spec, x, m, l);
                 }

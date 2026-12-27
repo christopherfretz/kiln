@@ -51,12 +51,14 @@
 keys  key=default:HasSize@36:8<Incomplete>#1 rows=1 unaccounted=3 diverged cert=0
 keys  key=default:HasSize@36:8<Incomplete>#1 skipped=1 unrecorded=0 text-only=0 through=0
 keys  key=default:HasSize@36:8<Incomplete>#1 skipped-reason=unknown:1
-keys  key=default:HasSize@36:8<Incomplete>#1 skipped-at=35:86 reason=unknown
+keys  key=default:HasSize@36:8<Incomplete>#1 skipped-after=35:79#1
+keys  key=default:HasSize@36:8<Incomplete>#1 skipped-at=35:86 reason=unknown after=35:79#1
 keys  key=default:HasSize@36:8<Incomplete>#1 place=written:nns@37:16
 keys  key=default:HasSize@36:8<Incomplete>#1 place=written:nns@39:15
 keys  key=default:HasSize@36:8<Incomplete>#1 made=spec:35:53-35:57 type 'type' -> Tag<Incomplete>::type@34:38 spec=HasSize@36:8
 keys  key=default:HasSize@36:8<Incomplete>#1 root[0]=false
 keys  key=default:HasSize@36:8<Incomplete>#1 unaccounted-misses=1
+keys  key=default:HasSize@36:8<Incomplete>#1 miss-at=35:68 reason=miss-in-value
 keys  key=default:Sel@19:8<n::List>#1 rows=2 unaccounted=1 diverged cert=0
 keys  key=default:Sel@19:8<n::List>#1 place=written:nns@23:12
 keys  key=default:Sel@19:8<n::List>#1 place=written:nns@30:12

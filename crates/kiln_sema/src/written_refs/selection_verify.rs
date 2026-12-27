@@ -108,6 +108,9 @@ impl Sema<'_, '_> {
             let twins: Vec<_> = group
                 .parts
                 .into_iter()
+                // No substitution reads a repeated class head, and the AST
+                // does not keep its list: the parser compared the heads.
+                .filter(|p| !p.span.part.is_enclosing())
                 .filter(|p| !runs.contains_key(&(run, *p)))
                 .filter_map(copy)
                 .collect();
@@ -278,9 +281,7 @@ impl Sema<'_, '_> {
                 self.inst_owner(entity).and_then(|o| self.spec_args(o)).map(|(_, a)| a)
             })?
         };
-        if part.span.part == kiln_ast::written_refs::RegionPart::Constraint
-            && key.kind != SubstKind::Satisfaction
-        {
+        if part.span.part.is_constraint() && key.kind != SubstKind::Satisfaction {
             return None;
         }
         Some((entity, levels, key.args))

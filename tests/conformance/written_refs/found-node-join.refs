@@ -32,7 +32,7 @@
 44:5-44:12  expr  'swap_ft' -> (dependent) in=Pair::swap_with@42:8 def=2+adl
 44:5-44:12  expr  'swap_ft' def=ns::swap_ft@25:25 found=Pair::swap_ft@43:15
 44:5-44:12  expr  'swap_ft' def=ns::swap_ft@30:42 found=Pair::swap_ft@43:15
-44:5-44:12  expr  'swap_ft' -> ns::swap_ft<int>@25:25 found=ns::swap_ft@25:25 spec=Pair<int>::swap_with@42:8 adl-ns= routes=ord(Pair::swap_with@42:8->Pair::swap_ft@43:15)
+44:5-44:12  expr  'swap_ft' -> ns::swap_ft<int>@25:25 found=Pair<int>::swap_ft@43:15 spec=Pair<int>::swap_with@42:8 adl-ns= routes=ord(Pair::swap_with@42:8->Pair::swap_ft@43:15)
 44:13-44:18  expr  'first' -> Pair::first@41:5 in=Pair::swap_with@42:8 would-be-dep
 44:20-44:25  expr  'other' -> other@42:24 in=Pair::swap_with@42:8
 44:26-44:31  member  'first' -> Pair::first@41:5 in=Pair::swap_with@42:8 would-be-dep

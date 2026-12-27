@@ -733,6 +733,7 @@ fn execute_emitting(opts: &Options, emit: &mut dyn FnMut(&str)) -> Result<Vec<Te
     }
     let mut keys_sweep_ratchet_errs = Vec::new();
     if opts.written_ref_keys_sweep {
+        text.push_str(&report::format_slowest_tests(&results, report::KEYS_SWEEP_SLOWEST));
         let rep = cfg.keys_sweep_census.lock().expect("keys sweep census lock poisoned").clone();
         let per_test =
             cfg.keys_sweep_per_test.lock().expect("keys sweep per-test lock poisoned").clone();
@@ -837,6 +838,22 @@ fn gcc_oracle_with(
         ));
     }
     Ok(gcc)
+}
+
+/// What `%{gcc_toolchain}` stands for in a run without options.
+pub fn gcc_toolchain() -> Result<Option<PathBuf>, String> {
+    let require_gcc = crate::oracle::require_gcc_from_env();
+    let gcc = gcc_oracle(&Options { require_gcc, ..Options::default() })?;
+    Ok(gcc.and_then(|(path, _)| crate::oracle::gcc_toolchain_of(&path)))
+}
+
+/// What `%{libcxx_modules}` stands for in a run without options.
+pub fn libcxx_modules(compiler: &Path) -> Result<Option<PathBuf>, String> {
+    let toolchain = crate::oracle::Oracle::from_env()?;
+    let clang = PathBuf::from(toolchain.clang());
+    Ok([compiler, &clang]
+        .into_iter()
+        .find_map(|c| crate::util::libcxx_module_dir_of(c, &toolchain.llvm_dir())))
 }
 
 /// The GCC oracle: `--gcc`, else `KILN_GCC`, else `g++-16` (`spec/harness.md`

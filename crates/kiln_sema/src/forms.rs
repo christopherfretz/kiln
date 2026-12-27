@@ -415,7 +415,8 @@ impl Sema<'_, '_> {
     /// clang's `RequireCompleteType(TyBeginLoc, ElemTy,
     /// err_invalid_incomplete_type_use, FullRange)` in
     /// `BuildCXXTypeConstructExpr`: the class `ty` names (the element
-    /// class of an array) must be complete for `T(...)` or `T{...}`
+    /// class of an array), or an enumeration in its own instantiated
+    /// list, must be complete for `T(...)` or `T{...}`
     /// ([expr.type.conv]/2 creates an object of it, [basic.def]/5). False
     /// after a diagnostic: an undefined class template specialization is
     /// reported by its instantiation ("implicit instantiation of undefined
@@ -424,7 +425,7 @@ impl Sema<'_, '_> {
     /// declaration's note.
     pub(crate) fn require_complete_construct(&mut self, ty: QualType, loc: Loc, end: Loc) -> bool {
         let elem = self.base_element(ty);
-        if self.ast.types.as_record(elem).is_none() {
+        if self.ast.types.as_record(elem).is_none() && !self.is_open_enum_instance(elem) {
             return true;
         }
         let reported = self.undefined_spec(elem).is_some_and(|r| {
@@ -473,9 +474,10 @@ impl Sema<'_, '_> {
         );
         let converted = self.ast.exprs.get(x).kind() == ExprKind::ImplicitCastExpr
             && self.ast.types.as_record(ty).is_some();
-        // The element is a temporary already, bound when it was built;
-        // binding it again (around `(C{})`) destroys the object twice.
-        let x = if element { x } else { self.maybe_bind_temporary(x) };
+        // Does nothing for an element whose object is a bound temporary
+        // (`C{(C{})}`, WP-6087); one that is the value of an immediate
+        // invocation, or an arm that is, has no bind yet (WP-5995).
+        let x = self.maybe_bind_temporary(x);
         let flags = match (converted, element) {
             (true, _) => ExprFlags::NONE,
             (false, true) => ExprFlags::ELIDED_LIST,

@@ -1716,6 +1716,11 @@ impl Sema<'_, '_> {
             // The member is an object of the deduced type: clang's
             // initialization of it rejects an abstract class.
             if !by_ref {
+                if !self.ast.types.is_dependent(ty)
+                    && let Some(r) = self.ast.types.as_record(ty)
+                {
+                    self.instantiate_for_init(r, loc);
+                }
                 self.require_non_abstract_alloc(loc, ty);
             }
             // A dependent initializer is kept for instantiation, as a

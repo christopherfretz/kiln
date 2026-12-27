@@ -11,7 +11,7 @@ use kiln_ast::templates::{Requirement, TemplateParmInfo};
 use kiln_ast::types::{
     ArgView, Nns, TagKeyword, TemplateArg, TemplateName, TypeFlags, TypeKind, TypeView,
 };
-use kiln_ast::written_refs::{DefOnlyObject, DefOnlySite, DependentBaseAnswer};
+use kiln_ast::written_refs::{DefOnlyObject, DefOnlySite, DependentBaseAnswer, ObjectSiteForm};
 use kiln_ast::{DeclHead, DeclId, ExprId, QualType};
 use kiln_diag::DiagId;
 use kiln_source::Loc;
@@ -44,7 +44,9 @@ pub struct SavedMemberQualifier {
     scope: Option<MemberScope>,
     chain: Option<NnsId>,
     array_element: bool,
+    own_arrow: bool,
     dependent: bool,
+    form: ObjectSiteForm,
 }
 
 impl Sema<'_, '_> {
@@ -326,6 +328,7 @@ impl Sema<'_, '_> {
         self.written_walk_prov.nns_found_shadow = None;
         self.written_walk_prov.nns_member_class_found = false;
         self.written_walk_prov.nns_dep_member_first = None;
+        self.written_walk_prov.nns_rooted_member = None;
         if let Some((p, pn)) = prefix
             && (self.is_dependent_ctx(p) || self.is_unentered_dependent_member_qualifier(p))
         {
@@ -338,8 +341,14 @@ impl Sema<'_, '_> {
         let scope_dep = std::mem::take(&mut self.written_walk_prov.member_scope_dependent);
         let chain = self.templ.member_dependent_chain.take();
         let array_element = std::mem::take(&mut self.written_walk_prov.member_array_element);
+        let own_arrow = std::mem::take(&mut self.written_walk_prov.member_own_arrow);
         let dep_member_qual =
             if prefix.is_none() { self.def_only_site(scope_dep, scope) } else { None };
+        if let Some((_, pn)) = prefix
+            && matches!(self.ast.types.nns_view(pn), Nns::Global)
+        {
+            self.written_walk_prov.nns_rooted_member = self.def_only_site(scope_dep, scope);
+        }
         // The object's class is known, but an instantiation can find another
         // `name` in it (WP-5792).
         let open_class = match scope {
@@ -348,7 +357,7 @@ impl Sema<'_, '_> {
         };
         if prefix.is_none()
             && let Some(scope) = scope
-            && let Some(r) = self.member_qualifier_first(scope, name, loc)
+            && let Some(r) = self.member_qualifier_first(scope, own_arrow, name, loc)
         {
             self.written_walk_prov.nns_dep_member_first = dep_member_qual;
             if let (Some(c), Ok((_, n))) = (open_class, r)
@@ -414,9 +423,13 @@ impl Sema<'_, '_> {
         if in_chain {
             self.templ.member_dependent_chain = Some(n);
         }
-        if dep_member_qual.is_some() {
+        if let Some(first) = dep_member_qual {
             self.written_walk_prov.nns_member_class_found = true;
-            self.written_walk_prov.nns_dep_member_first = dep_member_qual;
+            // A plain name that the object's class does not have as the
+            // definition sees it: the instantiation looks it up again there,
+            // also where it names a type (WP-6774).
+            self.written_walk_prov.nns_dep_member_first =
+                Some(DepMemberFirst { names_type: true, ..first });
         }
         Some((ctx, n))
     }
@@ -485,6 +498,7 @@ impl Sema<'_, '_> {
         self.templ.member_dependent_chain = None;
         self.written_walk_prov.member_array_element =
             arrow && self.ast.types.is_array(bt) && self.ast.types.is_dependent(bt);
+        self.written_walk_prov.member_own_arrow = arrow && self.is_own_arrow_object(base);
         self.templ.member_scope = obj.and_then(|o| {
             if let Some(r) = self.current_instantiation_record(o) {
                 Some(MemberScope::Class(self.ast.definition(r).unwrap_or(r)))
@@ -501,6 +515,19 @@ impl Sema<'_, '_> {
         // `MemberScope::Class(c)`) stay excluded.
         self.written_walk_prov.member_scope_dependent =
             matches!(self.templ.member_scope, Some(MemberScope::Dependent));
+        self.written_walk_prov.member_first_form = ObjectSiteForm::Name;
+    }
+
+    /// The first component of the qualifier that
+    /// [`Sema::begin_member_qualifier`] started is a template-id, behind
+    /// `template` when `keyword` (WP-5770).
+    pub fn note_member_qualifier_template_id(&mut self, keyword: bool) {
+        let form = &mut self.written_walk_prov.member_first_form;
+        if keyword {
+            *form = ObjectSiteForm::TemplateKeyword;
+        } else if *form == ObjectSiteForm::Name {
+            *form = ObjectSiteForm::TemplateId;
+        }
     }
 
     /// The object of `a->first::m` on an array `a` of type `bt`: an element.
@@ -534,6 +561,7 @@ impl Sema<'_, '_> {
                 dependent_base: DependentBaseAnswer::Unknown,
             },
             names_type: false,
+            replaceable: true,
         };
         match scope {
             _ if dependent => Some(unknown),
@@ -544,6 +572,7 @@ impl Sema<'_, '_> {
                 Some(DepMemberFirst {
                     object: DefOnlyObject { site, dependent_base },
                     names_type: !self.is_dependent_type(self.tag_type(c)),
+                    replaceable: !self.is_local_class(c),
                 })
             }
             None => None,
@@ -558,7 +587,9 @@ impl Sema<'_, '_> {
             scope: self.templ.member_scope.take(),
             chain: self.templ.member_dependent_chain.take(),
             array_element: std::mem::take(&mut self.written_walk_prov.member_array_element),
+            own_arrow: std::mem::take(&mut self.written_walk_prov.member_own_arrow),
             dependent: std::mem::take(&mut self.written_walk_prov.member_scope_dependent),
+            form: std::mem::take(&mut self.written_walk_prov.member_first_form),
         }
     }
 
@@ -568,7 +599,9 @@ impl Sema<'_, '_> {
         self.templ.member_scope = saved.scope;
         self.templ.member_dependent_chain = saved.chain;
         self.written_walk_prov.member_array_element = saved.array_element;
+        self.written_walk_prov.member_own_arrow = saved.own_arrow;
         self.written_walk_prov.member_scope_dependent = saved.dependent;
+        self.written_walk_prov.member_first_form = saved.form;
     }
 
     /// The object's class while the first component of a member access's
@@ -590,22 +623,28 @@ impl Sema<'_, '_> {
         self.templ.member_scope = None;
         self.templ.member_dependent_chain = None;
         self.written_walk_prov.member_array_element = false;
+        self.written_walk_prov.member_own_arrow = false;
         self.written_walk_prov.member_scope_dependent = false;
     }
 
     /// The first component `name::` of a member access's qualifier in
     /// object scope `scope`: a type or template found in the object's
-    /// class; for a dependent object, a name found nowhere is a
-    /// dependent `name::` (clang's `ActOnCXXNestedNameSpecifier` with a
-    /// dependent object type). `None` to use ordinary lookup, `Err`
-    /// after diagnosing.
+    /// class; a name that neither the class nor the context has before
+    /// `::` is a dependent `name::` for a dependent object, and for a
+    /// known class in which an instantiation can find it
+    /// ([temp.dep.type]/5.4, [`Sema::object_class_can_gain_member`],
+    /// WP-5817; clang's `ActOnCXXNestedNameSpecifier`). `own_arrow`: the
+    /// object is what the `operator->` of an object of the current
+    /// instantiation returns. `None` to use ordinary lookup, `Err` after
+    /// diagnosing.
     fn member_qualifier_first(
         &mut self,
         scope: MemberScope,
+        own_arrow: bool,
         name: Symbol,
         loc: Loc,
     ) -> Option<Result<(DeclId, NnsId), ()>> {
-        let dependent_class = match scope {
+        let current = match scope {
             MemberScope::Class(c) => {
                 let found = self.lookup_in_class(c, name, LookupKind::Nested);
                 if !found.decls.is_empty() {
@@ -625,14 +664,27 @@ impl Sema<'_, '_> {
                     );
                     return Some(r.ok_or(()));
                 }
-                self.is_dependent_type(self.tag_type(c))
+                if !self.object_class_can_gain_member(c) {
+                    return None;
+                }
+                self.is_current_object_class(c)
             }
-            MemberScope::Dependent => true,
+            MemberScope::Dependent => own_arrow,
         };
-        if !dependent_class
-            || !self.lookup_name(name, LookupKind::Nested).decls.is_empty()
-            || !self.lookup_name(name, LookupKind::Ordinary).decls.is_empty()
-        {
+        // A template name without arguments cannot be the qualifier: the
+        // instantiation's class is asked first, unless the object, or the `x`
+        // of `x->` with an `operator->`, is of the current instantiation (as
+        // clang).
+        let found = self.lookup_name(name, LookupKind::Nested);
+        let is_template = |&d: &DeclId| {
+            matches!(
+                self.kind_of(self.ast.strip_shadow(d)),
+                DeclKind::ClassTemplate
+                    | DeclKind::TypeAliasTemplate
+                    | DeclKind::TemplateTemplateParm
+            )
+        };
+        if !found.decls.is_empty() && (current || !found.decls.iter().all(is_template)) {
             return None;
         }
         let n = self.ast.types.nns(Nns::Identifier { prefix: None, name });
@@ -3468,6 +3520,11 @@ impl Sema<'_, '_> {
         let depth = self.prototype_params.len() + self.requires_param_scopes.saturating_sub(1);
         flags |= kiln_ast::decl::ParamData::scope_depth_flags(depth);
         let d = self.builder().param(body, name, p.loc, p.ty, idx, flags);
+        // The array as declared, which a substitution checks (`T t[]`
+        // with `void`; WP-6276).
+        if let Some(o) = p.original_ty {
+            self.ast.decls.set_param_original_ty(d, o);
+        }
         if p.invalid {
             self.invalidate(d);
         }

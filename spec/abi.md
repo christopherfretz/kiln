@@ -2675,6 +2675,218 @@ prior use only needed a complete type. If an earlier
 cases, a later explicit instantiation definition still instantiates its
 members at that point.
 
+## Unit symbols
+
+`kiln_abi::unit_symbols::unit_symbols(ast, compiler)` (WP-6773) lists the
+symbols a compiler makes for a finished unit, one row
+`(subject, role, Result<name, Reason>)` for each: the name of a symbol
+of a declaration or type, or why it is not given. A wrong name is worse
+than none, so what the unit does not settle is a `Reason`, never a
+guess.
+
+- **Name.** The raw bytes in the object file. A leading `\01` of an asm
+  label is LLVM's marker, not part of the symbol.
+- **Meaning of `Ok`.** The name the symbol has in every object in which
+  this compiler emits or references it. Whether this unit's object does
+  is the emission query's answer. The comdat of a structor (`C5`, `D5`)
+  names a section group.
+- **Subject.** The first declaration, or the type of a type descriptor.
+- **Compiler.** The family, the major version and the ABI flags of the
+  command. Modelled are clang 19 and 22 without `-fabi-version` and with
+  no `-fclang-abi-compat` below the version, and g++ 13, 14 and 16 with
+  no `-fabi-version` but 0.
+- **The unit** is parsed at the level asked for (`-fclang-compat=19` for
+  clang 19), which the AST does not record, and with
+  `static_init_facts`, without which a guard or a TLS initialization
+  function is `NotComputed`.
+
+Rows are in declaration order and cover the roles that apply to a
+declaration: an automatic variable or a deduction guide has none.
+
+| Role | clang 19, 22 | g++ 13, 14, 16 |
+|---|---|---|
+| declaration | computed | the forms below |
+| structor variant, structor comdat | computed | the forms below |
+| static local, guard | computed | the forms below |
+| TLS wrapper, TLS init | computed | the forms below |
+| vtable, VTT, construction vtable | `NotComputed` | `NotComputed` |
+| typeinfo, typeinfo name | `NotComputed` | `NotComputed` |
+| thunk, reference temporary, template parameter object | `NotComputed` | `NotComputed` |
+
+A role that is not computed has one row per entity where the entity's
+symbols are not told apart yet (`Thunk { slot: None }`,
+`ConstructionVtable { base_path: None }`).
+
+The reasons, a closed list; a templated entity is `Dependent` for every
+compiler, and a compiler that is not modelled is `NotModelled` for the
+rest:
+
+- `NotModelled`: the family, version or flags; for g++ also a form of
+  declaration that no test proves equal.
+- `KnownDivergence`: the compiler is known to name the form otherwise
+  than kiln does.
+- `Unmangleable`: an expression in the name has no encoding (§8.15).
+- `NoSymbol`: the compiler makes no symbol in this role: an immediate or
+  deleted function, the complete constructor of an abstract class
+  (clang), the comdat of a structor of a class with virtual bases or of
+  one that is neither `weak` nor `weak_odr`, the guard or TLS
+  initialization of a variable that runs no code.
+- `Dependent`: a templated entity; its instantiations have rows.
+- `NotComputed`: the role is not computed yet, or the unit does not
+  settle the name.
+
+**One path.** Every name comes from the function of `kiln_abi::mangle`
+that code generation calls: `mangle_decl`, `mangle_structor`,
+`mangle_structor_comdat`, `mangle_static_local`, `mangle_guard`,
+`mangle_thread_local`. The discriminator of a static local comes from
+`mangle::StaticLocalNumbers` in both: code generation hands in the static
+locals as it emits them, the accessor as they are declared.
+
+**Settled names.** These parts of a name depend on what is generated or
+named, in which order:
+
+- *The discriminator of a static local.* In a function other units can
+  name clang counts the static locals of one name as declared, those in
+  dead or discarded statements included; elsewhere as emitted. Kiln
+  counts as emitted. A name is given when the variable is the only static
+  local of its name in the function, or when it and those before it are
+  declared in the statements that always run: before the first that is not
+  a declaration, an expression that returns, or a block of these. The same
+  must hold, with the same number, in each function that declares a static
+  local at the same place: the pattern of an instantiated function, or of a
+  lambda or local class in one. An anonymous union has the name of its
+  first named member for the compilers and none for kiln: see the
+  divergences.
+- *The `$_N` of a closure type or unnamed class without a mangling
+  number.* Clang hands them out as it first writes each into a name,
+  which depends on the optimization level: `$_N` of two closures of one
+  function can swap between `-O0` and `-O1`. A name is given to the only
+  such class of a function, or of the unit; to several closure types of a
+  function only when its statements run in order and each closure type is
+  named by a call before the next lambda-expression is evaluated. A
+  generic lambda, or a function with a deduced return type or a
+  `constexpr` function specialized for a closure type, is instantiated
+  and named while the caller is parsed: such a closure type settles
+  nothing.
+- *The discriminator of a local class* of a function that is internal, or
+  neither inline nor instantiated. Clang counts the classes, enumerations
+  and static locals of one name together, and those without a name (the
+  classes a typedef names, the static structured bindings), as it first
+  names each; the static anonymous unions are among those without a name.
+  kiln counts each kind as declared. A name is given to the only one.
+- *The discriminator of a static structured binding.* In any other
+  function clang gives none (`_ZZ1fvEDC1c1dE` for the second), kiln
+  counts them, together with the static anonymous unions. A name is given
+  to the only one of a function that has no such union.
+- *The namespace of a tag* declared in an inline namespace and defined
+  outside it: clang writes the inline namespace until the definition,
+  kiln never (§8.15).
+- *A local class of an instantiation that a typedef names*: clang writes
+  `Ut_` while it completes the class and the typedef's name afterwards
+  (§8, D1 to D6).
+- *A template-id that names a function and is not called*, in a signature
+  (`decltype(&f<8>, x)`): clang leaves it unresolved beside a dependent
+  operand (`ad1fILi8EE`), kiln writes the function (`adL_Z1fILi8EE…E`).
+- *A `vectorcall` function*: LLVM appends the size of the arguments
+  (`_Z1vdd@@16`) after the name is made.
+
+**Divergences of kiln from the compilers** (clang at both levels, but as
+noted) are `KnownDivergence`:
+
+- for every family, g++ included: a static anonymous union of a function,
+  its guard, and each static local of the function that has the name of a
+  member of such a union, with its guard. The compilers name the union
+  after its first named member and count it among the static locals of that
+  name (`_ZZ1fvE1a`, then `_ZZ1fvE1a_0` for `static int a`); kiln counts the
+  unnamed variables of a function by themselves. A union in a discarded
+  statement of a template counts for clang;
+- for every family: the closure types of a scope that holds a lambda in a
+  requires-expression, and what is named through one (the call operator,
+  its static locals and their guards, a specialization over it). A scope is
+  a function body, the initializer of a variable or member, or a default
+  argument, and for a member of a class template the class. Whether the
+  lambda in the requires-expression is counted depends on the compiler, its
+  version and the kind of scope, and kiln agrees with none of them
+  everywhere;
+- the guard and the TLS functions of a variable with an asm label (clang
+  derives them from the mangled name, kiln from the label), and a label
+  that is not UTF-8;
+- the guard and the TLS functions of a variable with C language linkage
+  that has abi tags, its own or of its type: the compilers write the tags
+  (`_ZGV2tvB1x`), kiln derives them from the plain name;
+- a member of an anonymous union or struct in an expression or argument
+  (`f<&D::m>`): clang writes the unnamed type (`adL_ZN1DUt_1mEE`), kiln
+  leaves it out;
+- a signature that calls an overloaded or not yet resolved member of the
+  implicit object (`decltype(f(x))`): clang writes the name alone
+  (`cl1ffp_`), kiln and g++ the object too (`cldtdefpT1ffp_`);
+- a closure type numbered after one of another block of its namespace:
+  clang starts again in each block, and gives two types one name;
+- the closure types of a function in which one stands in the trailing
+  return type or requires-clause of another: clang gives that one no
+  number;
+- a local class of an inline or instantiated function whose name is
+  declared more than once there (`struct L; struct L {};`): clang counts
+  the declarations;
+- the address of, or a reference to, an object or function whose type is
+  not the one the parameter names (`const int&` to an `int`), as an
+  argument of a class or variable template: kiln writes the conversion
+  (`_ZN1HIXcvRKiL_Z2giEEE3getEv`), clang only for a function template
+  or a deduced parameter type (`_ZN1HIL_Z2giEE3getEv`);
+- a specialization of a function template instantiated in an `extern "C"`
+  block, and what is named after it: kiln takes the C linkage of the
+  block, clang and g++ mangle it;
+- an explicit specialization of a function template that is written
+  without a qualifier outside the template's inline namespace: clang
+  names it where it is written (`_Z2pfIiEiT_`);
+- an explicit specialization of a member function with a trailing
+  requires-clause, whose constraint clang leaves out, and a constructor
+  inherited from a constrained template, whose constraint kiln leaves
+  out;
+- an internal operator, conversion or literal operator function: clang
+  marks identifiers only with `L`;
+- at level 19, `C{x}` in the signature of a member template of a
+  specialization: clang writes `cv`, kiln `tl`.
+
+The accessor looks for these forms in the unit, or the mangler notes them
+as it writes a name (`mangle::Doubts`), and only when the accessor asks:
+code generation is not touched.
+
+**g++.** Kiln has clang's mangler only. `Ok` is given for the forms the
+differential test proves equal: functions, variables, constructors and
+destructors that other units can name, and a static local that is the
+only one of its name in such a function, declared in named namespaces and
+classes, whose signature is made of fundamental, class and enumeration
+types, pointers and references, and specializations over these types (an
+alias of a dependent type is not among them).
+The symbol of a variable or function with C language linkage or an asm
+label is the name written. The symbols derived from a variable are not: g++
+derives the guard and the TLS functions from the mangled name, namespaces
+included (`_ZGVN1n1vE`, `_ZTWN1n1tE` for `extern "C"` variables of
+namespace `n`), where clang and kiln write the plain name (`_ZGV1v`,
+`_ZTW1t`). They are given for a variable with C language linkage at global
+scope, where the two are equal, and are `KnownDivergence` in a namespace or
+function and for an asm label. `KnownDivergence` for g++ alone:
+
+- the guard and the TLS functions of a variable with C language linkage
+  that is not declared at global scope;
+- a closure type clang names `$_N` (g++ numbers each `UlvE_`), and one in
+  a constructor (`C4` in g++, `C1` in clang);
+- a static local of a constructor or destructor (`C4`, `D4`);
+- a class template in a namespace whose member an expression of a
+  dependent signature names (`srNS_8hashable…` in g++, `sr8hashable…` in
+  clang);
+- a closure type in the default member initializer of a class template
+  (g++ writes the member's name before it);
+- a specialization of a `static` template (`_Z1vIcE` in g++, `_ZL1vIcE`
+  in clang);
+- a constrained template, for g++ 13, which leaves the constraint out.
+
+Tests: `crates/kiln_codegen/tests/unit_symbols.rs` compares both ways
+with the symbols `nm` lists for clang 19 and 22 and g++ 13, 14 and 16,
+and with the module kiln makes; `emission_query.rs` asks for the symbols
+of every unit of the corpus and compares them with the module.
+
 ## Translation-unit linkage names
 
 For a verification parse, call `kiln_driver::linkage_names(fe, rename)`
@@ -2785,6 +2997,12 @@ object. `provider_unit` identifies the supplying main file or imported
 unit when known. `OnUse` is conditional, including the entry points of
 unused implicit members. The shared variable rules in `Emit` cover
 discardability, instantiation kind and initializer side effects.
+Side effects or `used` retain an implicitly instantiated variable only
+where object generation gets its definition: a use instantiated it
+([temp.inst]/3), or the walk of the translation unit finds it
+(`Emit::walk_reaches_var`; WP-5909). The walk follows member lists. They
+hold a variable template's instance and a static data member defined
+outside its class, but no implicit specialization of a class template.
 Imported non-discardable storage belongs to the defining module. A
 discardable inline variable, static data member or implicit instantiation
 can supply storage in the importer. The importer records its own

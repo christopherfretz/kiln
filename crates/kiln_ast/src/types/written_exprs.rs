@@ -24,11 +24,15 @@ struct ExprRoots<'a> {
     /// Whether a type walked is one that [`crate::Ast::pattern_reorders`]
     /// asks for.
     reorders: bool,
+    /// Whether a type walked writes a part of its declarator in front of
+    /// text that is substituted before it
+    /// ([`TypeContext::ends_in_declarator`]).
+    inside_out: bool,
 }
 
 impl<'a> ExprRoots<'a> {
     fn written(exprs: &'a mut Vec<ExprId>) -> Self {
-        Self { exprs, signature_types: None, reorders: false }
+        Self { exprs, signature_types: None, reorders: false, inside_out: false }
     }
 }
 
@@ -66,7 +70,7 @@ impl TypeContext {
         seen: &mut FxHashSet<TypeId>,
     ) {
         let signature_types = Some(seen);
-        let mut out = ExprRoots { exprs: out, signature_types, reorders: false };
+        let mut out = ExprRoots { exprs: out, signature_types, reorders: false, inside_out: false };
         self.written_exprs_in(q, &mut out, 0);
     }
 
@@ -223,8 +227,7 @@ impl TypeContext {
             | TypeView::TypeOf { operand: TypeOfOperand::Type(x), .. }
             | TypeView::UnaryTransform { base: x, .. } => self.written_exprs_in(x, out, d),
             TypeView::IncompleteArray(x) => {
-                out.reorders |= self.is_written_array(x);
-                self.written_exprs_in(x, out, d);
+                self.written_elem_exprs_in(x, out, d);
             }
             TypeView::BitInt { width_expr, .. } => out.exprs.extend(width_expr),
             TypeView::Vector { elem, size_expr, .. } => {
@@ -235,32 +238,34 @@ impl TypeContext {
                 self.written_exprs_in(QualType::unqual(base), out, d);
             }
             TypeView::MemberPointer { pointee, class } => {
+                out.inside_out |= self.ends_in_declarator(pointee);
                 self.written_exprs_in(pointee, out, d);
                 self.written_exprs_in(QualType::unqual(class), out, d);
             }
             TypeView::ConstantArray(a) => {
                 out.exprs.extend(a.size_expr);
-                out.reorders |= self.is_written_array(a.elem);
-                self.written_exprs_in(a.elem, out, d);
+                self.written_elem_exprs_in(a.elem, out, d);
             }
             TypeView::VariableArray { elem, size } => {
                 // `[*]`'s shared bound is no expression written there.
                 if self.vla_star_bound != Some(size) {
                     out.exprs.push(size);
                 }
-                out.reorders |= self.is_written_array(elem);
-                self.written_exprs_in(elem, out, d);
+                self.written_elem_exprs_in(elem, out, d);
             }
             TypeView::DependentBitInt { width, .. } => operand(width, out),
             TypeView::DependentSizedArray { elem, size }
             | TypeView::DependentVector { elem, size, .. }
             | TypeView::DependentAddrSpace { pointee: elem, space: size } => {
                 operand(size, out);
-                out.reorders |= self.is_written_array(elem);
-                self.written_exprs_in(elem, out, d);
+                // The size of a vector can be written in front of its element.
+                out.inside_out |=
+                    !matches!(self.view(q.ty()), TypeView::DependentSizedArray { .. });
+                self.written_elem_exprs_in(elem, out, d);
             }
             TypeView::Function(p) => {
                 out.reorders |= p.info().trailing_return();
+                out.inside_out |= self.ends_in_declarator(p.ret());
                 self.written_exprs_in(p.ret(), out, d);
                 self.written_fn_params_exc(&p, out, d);
             }
@@ -301,6 +306,14 @@ impl TypeContext {
         }
     }
 
+    /// [`Self::written_exprs_in`] of `elem`, the element of an array, a vector
+    /// or a type with an address space.
+    fn written_elem_exprs_in(&self, elem: QualType, out: &mut ExprRoots<'_>, depth: u32) {
+        out.reorders |= self.is_written_array(elem);
+        out.inside_out |= self.ends_in_declarator(elem);
+        self.written_exprs_in(elem, out, depth);
+    }
+
     /// Whether `q`, the element of an array type as written, is an array.
     fn is_written_array(&self, mut q: QualType) -> bool {
         loop {
@@ -314,6 +327,26 @@ impl TypeContext {
                 | TypeView::DependentSizedArray { .. }
                 | TypeView::QualifiedArray { .. } => return true,
                 _ => return false,
+            }
+        }
+    }
+
+    /// Whether `q`, the pointee, element or return type of a type as
+    /// written, has a parameter list or an array bound of its own. That text
+    /// stands behind the declarator around it: in `int (C::*)(P)` the class
+    /// `C` is written in front of `P`, and `int (P)` is substituted first.
+    fn ends_in_declarator(&self, mut q: QualType) -> bool {
+        loop {
+            match self.view(q.ty()) {
+                TypeView::Pointer(x)
+                | TypeView::LValueRef(x)
+                | TypeView::RValueRef(x)
+                | TypeView::MemberPointer { pointee: x, .. }
+                | TypeView::Paren(x)
+                | TypeView::ExtQual { base: x, .. }
+                | TypeView::Attributed { modified: x, .. } => q = x,
+                TypeView::Function(_) => return true,
+                _ => return self.is_written_array(q),
             }
         }
     }
@@ -1006,10 +1039,13 @@ impl crate::Ast {
     /// aliased type, its arguments or its bases, a form whose parts are
     /// not substituted in the order they are written in (spec/ast.md
     /// §18.14.15): a function type with a trailing return type, an array
-    /// of arrays, a fold with an initial value, `__builtin_convertvector`.
+    /// of arrays, a declarator written inside out (`int (C::*)(P)`), a
+    /// vector of dependent size, a fold with an initial value,
+    /// `__builtin_convertvector`.
     /// A lambda is taken for one, since its own types are not walked, and
     /// so is a pattern whose kind is not known here. The trailing return
-    /// type of `d` itself is none.
+    /// type of `d` itself is none. The type and the initializer of a
+    /// variable are not looked at.
     pub fn pattern_reorders(&self, d: DeclId) -> bool {
         use crate::decl::DeclKind;
         use crate::expr::ExprKind;
@@ -1061,10 +1097,22 @@ impl crate::Ast {
             for b in self.decls.bases(pattern, &self.lists) {
                 self.types.written_exprs_in(b.ty, &mut out, 0);
             }
+        } else if self.decls.var(pattern).is_some() {
+            // The arguments of a partial specialization, as for a class. The
+            // initializer is no part of a match or of a default argument.
+            // No key asks for another variable template: the region of a
+            // default argument or of a parameter's type is the parameter, a
+            // constraint does not use the order of its text, and the key of
+            // an initializer never ends in a failure. The answer for one is
+            // that of its parameters.
+            if self.partial_spec_info(d).is_some() {
+                let Some(args) = self.templates.args_as_written(d) else { return true };
+                self.types.written_args_in(args, &mut out, 0);
+            }
         } else if !is_param {
             return true;
         }
-        if out.reorders {
+        if out.reorders || out.inside_out {
             return true;
         }
         let mut seen: FxHashSet<ExprId> = FxHashSet::default();
@@ -1087,7 +1135,7 @@ impl crate::Ast {
             self.exprs.children_into(e, &self.lists, &mut work);
             let mut out = ExprRoots::written(&mut work);
             self.expr_written_exprs_in(e, &mut out);
-            if out.reorders {
+            if out.reorders || out.inside_out {
                 return true;
             }
         }

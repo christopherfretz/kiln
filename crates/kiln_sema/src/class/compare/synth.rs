@@ -90,12 +90,25 @@ impl Sema<'_, '_> {
     /// operator for 'T' first required here`) marks it invalid. Resolves
     /// its exception specification.
     pub(crate) fn define_defaulted_comparison(&mut self, f: DeclId, use_loc: Loc) {
+        if self.trait_computation_void() {
+            return;
+        }
         let Some((d, k, loc)) = self.cmp_to_define(f) else { return };
         let first = self.ast.first(d);
         let saved = self.push_synth(d, SynthKind::Comparison(k), use_loc);
+        let step = self.begin_trait_step();
         self.special.cmp.defining.push(first);
+        let made = self.ast.decls.next_id();
         let body = self.build_cmp_body(d, k, loc);
         let _ = self.special.cmp.defining.pop();
+        if self.end_trait_step(step, None) {
+            // Left undefined: the next use defines it
+            // ([`crate::trait_hold`]).
+            let discarded = self.locals_made_since(d, made);
+            self.pop_synth(saved);
+            self.retire_body_vars(&discarded);
+            return;
+        }
         match body {
             Some(b) => {
                 let _ = self.builder().set_body(d, b);
@@ -154,7 +167,7 @@ impl Sema<'_, '_> {
     }
 
     /// Whether some declaration of `f` has a body.
-    fn cmp_has_body(&self, f: DeclId) -> bool {
+    pub(crate) fn cmp_has_body(&self, f: DeclId) -> bool {
         self.ast.redecls_of(f).any(|r| self.ast.decls.function(r).is_some_and(|x| x.body.is_some()))
     }
 
@@ -609,6 +622,10 @@ impl Sema<'_, '_> {
             }
             return false;
         }
+        if self.trait_computation_void() {
+            return false;
+        }
+        let step = self.begin_trait_step();
         let me = self.begin_member_extent(first, observed);
         let def = self
             .ast
@@ -642,6 +659,9 @@ impl Sema<'_, '_> {
         }
         self.end_member_extent(me, None, crate::written_keys::MemberFact::ExceptionSpec);
         self.retire_body_vars(&discarded);
+        if self.end_trait_step(step, None) {
+            return false;
+        }
         let spec = if nothrow {
             ExcSpec::BasicNoexcept
         } else {
