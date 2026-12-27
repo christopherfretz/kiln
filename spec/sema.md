@@ -7780,19 +7780,20 @@ the initializer, or after default initialization, and before the
     explicit instantiation declaration, and after a call and then that
     declaration;
   - the address stands in an unevaluated operand (`decltype(&std::move<U &>)`)
-    or, not dependent, in a template that is never instantiated, and there is
-    a call before or after it;
+    or, not dependent, in a template that is never instantiated, and a call
+    outside such a template that is evaluated stands before or after it;
   - an explicit instantiation definition: alone, after a call, after the
     declaration, and after the declaration and then a call;
-  - a call after the explicit instantiation declaration, with no call before
-    the declaration.
+  - an evaluated call after the explicit instantiation declaration, with no
+    such call before the declaration.
 
   clang 19 and 22 complete the classes in these orders too, and kiln does not
   (WP-6563):
-  - a call, the explicit instantiation declaration, and then another call or
-    the definition;
+  - an evaluated call, the explicit instantiation declaration, and then another
+    such call or the definition;
   - the address in an unevaluated operand or in a template that is never
-    instantiated, without any call;
+    instantiated, without such a call (the only calls, if any, are unevaluated
+    or in a template that is never instantiated);
   - the explicit instantiation declaration, and then calls only in templates
     that are never instantiated;
   - the address of a function that is not `constexpr`; kiln completes the
@@ -7815,17 +7816,19 @@ the initializer, or after default initialization, and before the
   cast to `void` of a glvalue that is not volatile (a volatile one: "discarded
   volatile glvalues"). Between a class and its base, a derived or an unrelated
   class, `static_cast` and the C-style and functional casts complete the
-  classes, through pointers too, as `dynamic_cast` always does; when the
-  operand of a cast to an lvalue reference to non-const is of an incomplete
-  class, the referent is left alone, as in clang (g++ completes it). Not
-  completed, where clang does complete (WP-6451): the referent of a C-style or functional cast
-  whose operand is no class or an array; the element class of an array in such
-  a cast, behind a pointer, or in a `static_cast` of an xvalue array to an
-  lvalue reference to another type (`const U (&)[]`, `U &`); `U` in
-  `static_cast<U (&&)[2]>` of an lvalue of an incomplete class; and the class
-  of a pointer cast to or from an unrelated pointer to no class or, by
-  `static_cast` from a pointer to const, to `void *`. Completed, where clang
-  does not: `U` in a cast to `U *` of a pointer to an undefined class.
+  classes, through pointers too, as `dynamic_cast` always does. When the
+  operand of a `static_cast`, a C-style or a functional cast to an lvalue
+  reference to non-const is of an incomplete class, the referent is left alone,
+  as in clang (g++ completes it); a `dynamic_cast` completes it. Not completed,
+  where clang does complete (WP-6451): the referent of a C-style or functional
+  cast whose operand is no class or an array; the element class of an array in
+  such a cast, behind a pointer, or in a `static_cast` of an xvalue array to an
+  lvalue reference to another type (`const U (&)[]`, `U &`); `U` in a
+  `static_cast` of an lvalue or an xvalue of an incomplete class to
+  `U (&&)[2]`, `const U (&&)[2]` or `const U (&)[2]`; and the class of a
+  pointer cast to or from an unrelated pointer to no class or, by `static_cast`
+  from a pointer to const, to `void *`. Completed, where clang does not: `U` in
+  a cast to `U *` of a pointer to an undefined class.
   Tests: `expr.static.cast/completes-the-class.cpp`,
   `completes-the-class-operands.cpp`, `completes-the-class-run.cpp`,
   `completes-the-class-unknown-bound-run.cpp`,
