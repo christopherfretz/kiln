@@ -10,15 +10,15 @@
 17:3-17:4  type  'C' -> C@13:27 in=C::operator->@17:6 how=injected
 18:13-18:14  type  'C' -> C@13:27 in=c@18:16 how=injected
 14:32-14:33  nns  'A' -> (dependent) in=C::by_this@14:7
-14:32-14:33  nns  'A' -> X1::A@11:24 spec=C<X1>::by_this@14:7
-14:32-14:33  nns  'A' -> X2::A@12:29 spec=C<X2>::by_this@14:7
+14:32-14:33  nns  'A' -> X1::A@11:24 spec=C<X1>::by_this@14:7 naming=C<X1>@13:27 how=member
+14:32-14:33  nns  'A' -> X2::A@12:29 spec=C<X2>::by_this@14:7 naming=C<X2>@13:27 how=member
 14:35-14:36  member  'm' -> (dependent) q=14:32 in=C::by_this@14:7
 14:35-14:36  member  'm' -> B1::m@9:17 spec=C<X1>::by_this@14:7
 14:35-14:36  member  'm' -> B2::m@10:17 spec=C<X2>::by_this@14:7
 15:26-15:27  expr  'p' -> p@15:14 in=C::two@15:7
 15:29-15:30  nns  'M' -> (dependent) in=C::two@15:7
-15:29-15:30  nns  'M' -> X1::M@11:39 spec=C<X1>::two@15:7
-15:29-15:30  nns  'M' -> X2::M@12:39 spec=C<X2>::two@15:7
+15:29-15:30  nns  'M' -> X1::M@11:39 spec=C<X1>::two@15:7 naming=C<X1>@13:27 how=member
+15:29-15:30  nns  'M' -> X2::M@12:39 spec=C<X2>::two@15:7 naming=C<X2>@13:27 how=member
 15:32-15:33  nns  'Q' -> (dependent) q=15:29 in=C::two@15:7
 15:32-15:33  nns  'Q' -> X1::M::Q@11:49 spec=C<X1>::two@15:7
 15:32-15:33  nns  'Q' -> X2::M::Q@12:49 spec=C<X2>::two@15:7
@@ -27,18 +27,18 @@
 15:35-15:36  member  'm' -> B2::m@10:17 spec=C<X2>::two@15:7
 16:27-16:28  expr  'o' -> o@16:15 in=C::data@16:7
 16:29-16:30  nns  'A' -> (dependent) in=C::data@16:7
-16:29-16:30  nns  'A' -> X1::A@11:24 spec=C<X1>::data@16:7
+16:29-16:30  nns  'A' -> X1::A@11:24 spec=C<X1>::data@16:7 naming=C<X1>@13:27 how=member
 16:32-16:33  member  'd' -> (dependent) q=16:29 in=C::data@16:7
 16:32-16:33  member  'd' -> B1::d@9:26 spec=C<X1>::data@16:7
 18:28-18:29  expr  'c' -> c@18:16 in=C::arrow@18:7
 18:31-18:32  nns  'A' -> (dependent) in=C::arrow@18:7
-18:31-18:32  nns  'A' -> X1::A@11:24 spec=C<X1>::arrow@18:7
+18:31-18:32  nns  'A' -> X1::A@11:24 spec=C<X1>::arrow@18:7 naming=C<X1>@13:27 how=member
 18:34-18:35  member  'm' -> (dependent) q=18:31 in=C::arrow@18:7
 18:34-18:35  member  'm' -> B1::m@9:17 spec=C<X1>::arrow@18:7
 18:29-18:31  operator  '->' -> (dependent) in=C::arrow@18:7 search=operator->:per-instantiation(member)
 18:29-18:31  operator  '->' -> C<X1>::operator->@17:6 spec=C<X1>::arrow@18:7 how=member routes=none search=operator->:member
 19:55-19:56  nns  'A' -> (dependent) in=C::lambda()::(lambda)::operator()@19:25
-19:55-19:56  nns  'A' -> X1::A@11:24 spec=C<X1>::lambda@19:7
+19:55-19:56  nns  'A' -> X1::A@11:24 spec=C<X1>::lambda@19:7 naming=C<X1>@13:27 how=member
 19:58-19:59  member  'm' -> (dependent) q=19:55 in=C::lambda()::(lambda)::operator()@19:25
 19:58-19:59  member  'm' -> B1::m@9:17 spec=C<X1>::lambda@19:7
 19:64-19:65  expr  'a' -> a@19:37 in=C::lambda()::(lambda)::operator()@19:25
@@ -52,13 +52,13 @@
 23:27-23:28  spec-target  'P' -> P@22:27 in=P@23:27
 23:36-23:37  base  'T' -> T@23:17 in=P@23:27
 23:63-23:64  nns  'A' -> (dependent) in=P::f@23:44
-23:63-23:64  nns  'A' -> X1::A@11:24 spec=P<X1 *>::f@23:44
+23:63-23:64  nns  'A' -> X1::A@11:24 spec=P<X1 *>::f@23:44 naming=P<X1 *>@23:27 how=member
 23:66-23:67  member  'm' -> (dependent) q=23:63 in=P::f@23:44
 23:66-23:67  member  'm' -> B1::m@9:17 spec=P<X1 *>::f@23:44
 25:31-25:32  type  'T' -> T@25:17 in=t@25:34
 25:46-25:47  expr  't' -> t@25:34 in=object@25:24
 25:48-25:54  nns  'Hidden' -> (dependent) in=object@25:24
-25:48-25:54  nns  'Hidden' -> X3::Hidden@26:24 spec=object<X3>@25:24
+25:48-25:54  nns  'Hidden' -> X3::Hidden@26:24 spec=object<X3>@25:24 how=member
 25:56-25:57  member  'm' -> (dependent) q=25:48 in=object@25:24
 25:56-25:57  member  'm' -> B1::m@9:17 spec=object<X3>@25:24
 26:13-26:15  base  'B1' -> B1@9:8 in=X3@26:8 routes=ord(::->B1@9:8)

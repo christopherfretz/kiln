@@ -1,0 +1,70 @@
+13:9-13:10  using-decl  'B' -> B@10:8 q=::13:7 in=A::B@13:9 routes=qual(::->B@10:8)
+14:9-14:10  using-decl  'W' -> W@11:25 q=::14:7 in=A::W@14:9 routes=qual(::->W@11:25)
+15:13-15:14  type  'B' -> B@10:8 q=::15:11 in=A::D@15:7 routes=qual(::->B@10:8)
+16:34-16:35  type  'X' -> X@16:17 in=A::V@16:26
+16:32-16:33  template  'W' -> W@11:25 q=::16:30 in=A::V@16:26 routes=qual(::->W@11:25)
+19:44-19:45  using-decl  'B' -> B@10:8 q=::19:42 in=U::B@19:44 routes=qual(::->B@10:8)
+20:31-20:32  type  'T' -> T@20:17 in=p@20:34
+20:49-20:50  expr  'p' -> p@20:34 in=arrow@20:25
+20:52-20:53  nns  'A' -> A@12:11 in=arrow@20:25 def-only=dependent-object,base=unknown:ord(::->A@12:11)
+20:55-20:56  type  'B' -> B@10:8 found=A::B@13:9 q=20:52 in=arrow@20:25 def-only=dependent-object,base=unknown:qual(A@12:11->A::B@13:9)
+20:59-20:60  type  'B' -> B@10:8 found=A::B@13:9 q=20:52 tilde=20:58 in=arrow@20:25 def-only=dependent-object,base=unknown:qual(A@12:11->A::B@13:9)
+21:29-21:30  type  'T' -> T@21:17 in=p@21:31
+21:46-21:47  expr  'p' -> p@21:31 in=dot@21:25
+21:48-21:49  nns  'A' -> A@12:11 in=dot@21:25 def-only=dependent-object,base=unknown:ord(::->A@12:11)
+21:51-21:52  type  'B' -> B@10:8 found=A::B@13:9 q=21:48 in=dot@21:25 def-only=dependent-object,base=unknown:qual(A@12:11->A::B@13:9)
+21:55-21:56  type  'B' -> B@10:8 found=A::B@13:9 q=21:48 tilde=21:54 in=dot@21:25 def-only=dependent-object,base=unknown:qual(A@12:11->A::B@13:9)
+22:35-22:36  type  'T' -> T@22:17 in=p@22:38
+22:53-22:54  expr  'p' -> p@22:38 in=in_inline@22:25
+22:56-22:57  nns  'U' -> U@19:11 in=in_inline@22:25 def-only=dependent-object,base=unknown:ord(::->U@19:11)
+22:59-22:60  type  'B' -> B@10:8 found=U::B@19:44 q=22:56 in=in_inline@22:25 def-only=dependent-object,base=unknown:qual(U@19:11,steps=inline:U::I@19:32->U::B@19:44)
+22:63-22:64  type  'B' -> B@10:8 found=U::B@19:44 q=22:56 tilde=22:62 in=in_inline@22:25 def-only=dependent-object,base=unknown:qual(U@19:11,steps=inline:U::I@19:32->U::B@19:44)
+23:35-23:36  type  'T' -> T@23:17 in=p@23:38
+23:53-23:54  expr  'p' -> p@23:38 in=of_inline@23:25
+23:56-23:57  nns  'A' -> A@12:11 in=of_inline@23:25 def-only=dependent-object,base=unknown:ord(::->A@12:11)
+23:59-23:61  type  'IB' -> A::IB@17:29 q=23:56 in=of_inline@23:25 def-only=dependent-object,base=unknown:qual(A@12:11,steps=inline:A::I@17:18->A::IB@17:29)
+23:64-23:66  type  'IB' -> A::IB@17:29 q=23:56 tilde=23:63 in=of_inline@23:25 def-only=dependent-object,base=unknown:qual(A@12:11,steps=inline:A::I@17:18->A::IB@17:29)
+24:34-24:35  type  'T' -> T@24:17 in=p@24:37
+24:52-24:53  expr  'p' -> p@24:37 in=type_def@24:25
+24:55-24:56  nns  'A' -> A@12:11 in=type_def@24:25 def-only=dependent-object,base=unknown:ord(::->A@12:11)
+24:58-24:59  type  'D' -> A::D@15:7 q=24:55 in=type_def@24:25 def-only=dependent-object,base=unknown:qual(A@12:11->A::D@15:7)
+24:62-24:63  type  'D' -> A::D@15:7 q=24:55 tilde=24:61 in=type_def@24:25 def-only=dependent-object,base=unknown:qual(A@12:11->A::D@15:7)
+25:28-25:29  type  'T' -> T@25:17 in=p@25:31
+25:46-25:47  expr  'p' -> p@25:31 in=id@25:25
+25:49-25:50  nns  'A' -> A@12:11 in=id@25:25 def-only=dependent-object,base=unknown:ord(::->A@12:11)
+25:61-25:62  nns  'W' -> W@11:25 found=A::W@14:9 q=25:49 in=id@25:25 def-only=dependent-object,base=unknown:qual(A@12:11->A::W@14:9)
+25:70-25:71  type  'W' -> W@11:25 q=25:61 tilde=25:69 in=id@25:25
+26:31-26:32  type  'T' -> T@26:17 in=p@26:34
+26:49-26:50  expr  'p' -> p@26:34 in=alias@26:25
+26:52-26:53  nns  'A' -> A@12:11 in=alias@26:25 def-only=dependent-object,base=unknown:ord(::->A@12:11)
+26:64-26:65  nns  'V' -> A::V@16:26 q=26:52 in=alias@26:25 def-only=dependent-object,base=unknown:qual(A@12:11->A::V@16:26)
+26:73-26:74  type  'V' -> A::V@16:26 q=26:52 tilde=26:72 in=alias@26:25 def-only=dependent-object,base=unknown:qual(A@12:11->A::V@16:26)
+27:32-27:33  type  'T' -> T@27:17 in=p@27:35
+27:50-27:51  expr  'p' -> p@27:35 in=global@27:25
+27:55-27:56  nns  'A' -> A@12:11 q=::27:53 in=global@27:25 routes=qual(::->A@12:11)
+27:58-27:59  type  'B' -> B@10:8 found=A::B@13:9 q=27:55 in=global@27:25 routes=qual(A@12:11->A::B@13:9)
+27:62-27:63  type  'B' -> B@10:8 found=A::B@13:9 q=27:55 tilde=27:61 in=global@27:25 routes=qual(A@12:11->A::B@13:9)
+28:8-28:9  type  'B' -> B@10:8 in=b@28:11 routes=ord(::->B@10:8)
+28:14-28:15  template  'W' -> W@11:25 in=w@28:22 routes=ord(::->W@11:25)
+28:25-28:26  nns  'A' -> A@12:11 in=i@28:32 routes=ord(::->A@12:11)
+28:28-28:30  type  'IB' -> A::IB@17:29 q=28:25 in=i@28:32 routes=qual(A@12:11,steps=inline:A::I@17:18->A::IB@17:29)
+29:3-29:8  expr  'arrow' -> arrow<B>@20:25 found=arrow@20:25 in=f@28:6 how=both adl-ns=:: adl-cls=B@10:8 adl-bring=::<-B@10:8 routes=ord(::->arrow@20:25),adl-ns(::->arrow@20:25)
+29:9-29:10  expr  'b' -> b@28:11 in=f@28:6
+30:3-30:6  expr  'dot' -> dot<B>@21:25 found=dot@21:25 in=f@28:6 how=both adl-ns=:: adl-cls=B@10:8 adl-bring=::<-B@10:8 routes=ord(::->dot@21:25),adl-ns(::->dot@21:25)
+30:8-30:9  expr  'b' -> b@28:11 in=f@28:6
+31:3-31:12  expr  'in_inline' -> in_inline<B>@22:25 found=in_inline@22:25 in=f@28:6 how=both adl-ns=:: adl-cls=B@10:8 adl-bring=::<-B@10:8 routes=ord(::->in_inline@22:25),adl-ns(::->in_inline@22:25)
+31:13-31:14  expr  'b' -> b@28:11 in=f@28:6
+32:3-32:12  expr  'of_inline' -> of_inline<IB>@23:25 found=of_inline@23:25 in=f@28:6 adl-ns=A::I@17:18,A@12:11 adl-cls=A::IB@17:29 adl-bring=A::I@17:18<-A::IB@17:29;A@12:11<-A::IB@17:29 routes=ord(::->of_inline@23:25)
+32:13-32:14  expr  'i' -> i@28:32 in=f@28:6
+33:3-33:11  expr  'type_def' -> type_def<B>@24:25 found=type_def@24:25 in=f@28:6 how=both adl-ns=:: adl-cls=B@10:8 adl-bring=::<-B@10:8 routes=ord(::->type_def@24:25),adl-ns(::->type_def@24:25)
+33:12-33:13  expr  'b' -> b@28:11 in=f@28:6
+34:3-34:5  expr  'id' -> id<W<int>>@25:25 found=id@25:25 in=f@28:6 how=both adl-ns=:: adl-cls=W@11:25 adl-bring=::<-W@11:25 routes=ord(::->id@25:25),adl-ns(::->id@25:25)
+34:6-34:7  expr  'w' -> w@28:22 in=f@28:6
+35:3-35:8  expr  'alias' -> alias<W<int>>@26:25 found=alias@26:25 in=f@28:6 how=both adl-ns=:: adl-cls=W@11:25 adl-bring=::<-W@11:25 routes=ord(::->alias@26:25),adl-ns(::->alias@26:25)
+35:9-35:10  expr  'w' -> w@28:22 in=f@28:6
+36:3-36:9  expr  'global' -> global<B>@27:25 found=global@27:25 in=f@28:6 how=both adl-ns=:: adl-cls=B@10:8 adl-bring=::<-B@10:8 routes=ord(::->global@27:25),adl-ns(::->global@27:25)
+36:10-36:11  expr  'b' -> b@28:11 in=f@28:6
+keys  key=alias:A::V@16:26<int> rows=0 unaccounted=0 cert=1
+keys  key=alias:A::V@16:26<int> place=written:nns@26:64
+keys  key=alias:A::V@16:26<int> place=written:type@26:73
+keys  key=alias:A::V@16:26<int> root[0]=::W<int>
