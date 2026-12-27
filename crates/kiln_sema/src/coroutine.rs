@@ -483,12 +483,16 @@ impl Sema<'_, '_> {
         // behind, only the default-initialized one.
         if !args.is_empty() {
             let tl = self.token_less_rollback_mark();
-            let (x, stash) = self.discarding_pending_uses(|s| {
-                s.capturing(|s| {
-                    s.perform_init(ty, Initializer::Paren(args.clone(), floc, floc), floc, false)
-                })
+            let (x, stash) = self.completing_at(kw_loc, |s| {
+                let r = s.discarding_pending_uses(|s| {
+                    s.capturing(|s| {
+                        let init = Initializer::Paren(args.clone(), floc, floc);
+                        s.perform_init(ty, init, floc, false)
+                    })
+                });
+                s.rollback_token_less(tl);
+                r
             });
-            self.rollback_token_less(tl);
             if !self.is_err_expr(x) && !stash.has_error() {
                 let v = self.coro_var("__promise", ty, floc, InitStyle::Call);
                 self.act_on_init(v, Initializer::Paren(args, floc, floc));
@@ -525,15 +529,16 @@ impl Sema<'_, '_> {
         args: &[ExprId],
     ) -> ExprId {
         let sym = self.intern(name);
-        let m = self.act_on_member(base, sym, loc, loc, false);
-        if self.is_err_expr(m) {
-            return m;
-        }
+        // The lookup of the member completes the class of `base`: what that
+        // chooses is held with the call's own choices (WP-5819).
         let collecting = self.push_attempt_collector();
-        let call = self.act_on_call(m, args, loc, loc);
+        let m = self.act_on_member(base, sym, loc, loc, false);
+        let call = if self.is_err_expr(m) { m } else { self.act_on_call(m, args, loc, loc) };
         if collecting {
             let attempts = self.pop_attempt_collector();
-            if !attempts.is_empty() {
+            if self.is_err_expr(call) {
+                self.place_completion_attempts(loc, attempts);
+            } else if !attempts.is_empty() {
                 self.stash_expr_attempts(call, attempts);
             }
         }
@@ -784,9 +789,21 @@ impl Sema<'_, '_> {
         yield_: bool,
         ord: Option<OperSetId>,
     ) -> Option<ExprId> {
+        let mark = self.ast.exprs.len();
         let common = self.materialize_awaiter(awaiter);
         let call_loc = if yield_ { loc } else { self.eloc(common) };
-        let calls = self.odr_implicit(|s| s.coawait_calls(promise, call_loc, common))?;
+        let Some(calls) = self.odr_implicit(|s| s.coawait_calls(promise, call_loc, common)) else {
+            // No `co_await` is built: the token holds what the awaiter and
+            // its calls chose (WP-5819).
+            for e in [awaitable, awaiter] {
+                let attempts = self.take_expr_attempts(e);
+                self.place_completion_attempts(loc, attempts);
+            }
+            let mut attempts = crate::written_keys::AttemptBuf::new();
+            self.drain_expr_attempts_since(mark, &mut attempts);
+            self.place_completion_attempts(loc, attempts);
+            return None;
+        };
         let kind = if yield_ { ExprKind::CoyieldExpr } else { ExprKind::CoawaitExpr };
         let parts = CoawaitParts {
             operand,
@@ -850,15 +867,17 @@ impl Sema<'_, '_> {
             return None;
         }
         let expr = self.build_resolved_coawait(promise, loc, e, x, awaiter, false, false, ord)?;
-        if self.records_written_refs()
-            && let Some(t) = transform_call
-        {
-            self.note_token_less_coro_member(
-                kiln_ast::written_refs::TokenLessCause::Expr(expr),
-                loc,
-                kiln_ast::written_refs::TokenLessRole::AwaitTransform,
-                t,
-            );
+        if self.records_written_refs() {
+            if let Some(t) = transform_call {
+                self.note_token_less_coro_member(
+                    kiln_ast::written_refs::TokenLessCause::Expr(expr),
+                    loc,
+                    kiln_ast::written_refs::TokenLessRole::AwaitTransform,
+                    t,
+                );
+            } else {
+                self.attach_coawait_operand_attempts(awaiter, loc);
+            }
         }
         Some(expr)
     }

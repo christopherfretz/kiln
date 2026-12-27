@@ -18,9 +18,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use kiln_ast::Ast;
 use kiln_diag::{Diag, DiagEngine, DiagId, DiagOptions, DiagSink, Diagnostic, Level};
 pub use kiln_diag::{
-    DiagRecord, EvalFrames, FrameChain, InstPhase, InstantiationFrame, MacroChain, NoteKind,
-    Physical, PhysicalLoc, PrimaryRange, RecordLocation, SiteLoc, Spelling, Subject, SubjectRole,
-    SubjectSite, TokenSite,
+    DiagRecord, EvalFrames, FrameChain, InclusionEnd, InstPhase, InstantiationFrame, MacroChain,
+    NoteKind, Physical, PhysicalLoc, PrimaryRange, RecordLocation, SiteLoc, Spelling, Subject,
+    SubjectRole, SubjectSite, TokenSite,
 };
 use kiln_parse::{ParseOptions, ParsedTu, TokenTable};
 use kiln_pp::{LookupLog, Preprocessor, SearchEvent};
@@ -35,7 +35,9 @@ use kiln_source::symbol::Interner;
 use kiln_source::{FileId, Loc, Overlay, SourceManager, Span, WorkDir};
 
 use crate::args::{Action, Args, ModuleHeaderJob};
+use crate::compiler_identity::CommandProgram;
 use crate::env::Environment;
+use crate::gcc_selection::GccSelection;
 use crate::pp_cmd::Job;
 use crate::syntax_cmd::SyntaxJob;
 use crate::toolchain::LangStd;
@@ -363,6 +365,10 @@ pub struct FrontEnd<'r, 'sm> {
     pub(crate) args: &'r Args,
     /// Realized header search list identity ([`kiln_pp::SearchList::identity_text`]).
     pub(crate) search_identity: &'r str,
+    /// The GCC installation whose headers the unit read, and why that one
+    /// (WP-5681). [`crate::gcc_selection::gcc_selection`] gives it without
+    /// a parse.
+    pub gcc: &'r GccSelection,
     /// How far the unit got: [`UnitEnd::Complete`], unless
     /// [`FrontEndOptions::call_on_cut_short`] is set (WP-5444).
     pub unit_end: &'r UnitEnd,
@@ -417,6 +423,8 @@ pub struct PreprocessUnit<'r, 'sm> {
     pub pp: &'r Preprocessor<'sm, 'r>,
     /// The target.
     pub target: &'r Target,
+    /// The GCC installation of the unit (as [`FrontEnd::gcc`]).
+    pub gcc: &'r GccSelection,
     /// The language standard of the input.
     pub lang: &'r LangStd,
     /// Whether the input ran in assembler-with-cpp mode (`.S`, `.sx`,
@@ -1117,6 +1125,7 @@ pub(crate) struct Unit<'u, 'sm> {
     pub(crate) main: Option<FileId>,
     pub(crate) args: &'u Args,
     pub(crate) search_identity: &'u str,
+    pub(crate) gcc: GccSelection,
 }
 
 type ErrorDiagLog = Arc<Mutex<Vec<(Option<DiagId>, String)>>>;
@@ -1183,6 +1192,7 @@ impl Hooks<'_> {
             error_diags: &error_diags,
             args: unit.args,
             search_identity: unit.search_identity,
+            gcc: &unit.gcc,
             unit_end: &end,
         };
         (self.see)(&fe);
@@ -1195,6 +1205,7 @@ pub(crate) struct PreprocessedUnit<'u, 'sm> {
     pub(crate) interner: &'u Arc<Interner>,
     pub(crate) engine: &'u DiagEngine<'sm>,
     pub(crate) target: &'u Target,
+    pub(crate) gcc: GccSelection,
     pub(crate) lang: &'u LangStd,
     pub(crate) asm: bool,
     pub(crate) main: Option<FileId>,
@@ -1234,6 +1245,7 @@ impl PreprocessHooks<'_> {
             diags: unit.engine,
             pp,
             target: unit.target,
+            gcc: &unit.gcc,
             lang: unit.lang,
             asm: unit.asm,
             main_file: unit.main,
@@ -1608,14 +1620,8 @@ pub(crate) fn entry_args(
     work_dir: &WorkDir,
     response_files_expanded: bool,
 ) -> Args {
-    let mut args = if response_files_expanded {
-        Args::parse_expanded_as(argv0, command_line)
-    } else {
-        Args::parse_as(argv0, command_line)
-    };
-    args.env = env.clone();
+    let mut args = Args::parse_command(argv0, command_line, response_files_expanded, env, work_dir);
     args.no_side_outputs = true;
-    args.resolve_work_dir(work_dir);
     args
 }
 
@@ -1828,13 +1834,14 @@ pub(crate) fn prepare<R>(
     let diag_opts = crate::diag_options(args);
     let dsm = SourceManager::new();
     let drv = engines.make(&dsm, &crate::driver_options(&diag_opts), Some(&args.program));
-    if crate::refuse_clang_command(args, &drv) {
+    let program = CommandProgram::of(args);
+    if crate::refuse_clang_command(args, &program, &drv) {
         drv.flush();
         engines.done(&drv);
         return None;
     }
     crate::command_line_checks(args, &drv);
-    let tc = crate::toolchain_of(args, &drv);
+    let tc = crate::toolchain_for(args, &program, &drv);
     crate::toolchain_checks(args, &tc, &drv);
     // An explicitly named LLVM that is not usable stops everything
     // (spec/driver.md "LLVM discovery").
@@ -1844,11 +1851,7 @@ pub(crate) fn prepare<R>(
         return None;
     }
     if args.verbose {
-        crate::print_version(
-            &mut stderr.clone(),
-            &tc,
-            Some((args.predef.clang_compat, args.predef.clang_compat_source)),
-        );
+        crate::print_version(&mut stderr.clone(), &tc, args, true);
     }
     let inputs = crate::existing_inputs(args, overlay, &drv);
     let refuse = |drv: &DiagEngine<'_>| {

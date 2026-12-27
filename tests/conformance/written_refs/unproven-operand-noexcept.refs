@@ -29,10 +29,12 @@ keys  key=default:X@16:54<int>#1 rows=0 unaccounted=1 cert=0
 keys  key=default:X@16:54<int>#1 place=unplaced reason=class-definition
 keys  key=default:X@16:54<int>#1 root[0]=true
 keys  key=default:X@16:54<int>#1 unaccounted-misses=1
+keys  key=default:X@16:54<int>#1 miss-at=16:29 reason=miss-in-value
 keys  key=default:X@16:54<long>#1 rows=0 unaccounted=1 cert=0
 keys  key=default:X@16:54<long>#1 place=unplaced reason=class-definition
 keys  key=default:X@16:54<long>#1 root[0]=false
 keys  key=default:X@16:54<long>#1 unaccounted-misses=1
+keys  key=default:X@16:54<long>#1 miss-at=16:29 reason=miss-in-value
 keys  key=default:X@16:54<type-parameter-0-0>#1 rows=0 unaccounted=0 cert=1
 keys  key=default:X@16:54<type-parameter-0-0>#1 place=written:base@17:31
 keys  key=default:X@16:54<type-parameter-0-0>#1 root[0]=noexcept(W<T>())
