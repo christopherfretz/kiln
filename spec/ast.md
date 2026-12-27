@@ -12645,13 +12645,14 @@ kept here (§18.7, §18.9.1 for the written-reference table's).
   pattern's shadows, element by element (by entity when the lengths
   differ); a shadow that is a member of a class template's pattern
   becomes the shadow the instantiated using-declaration introduced in
-  the enclosing specialization, and the shadow of a block-scope
-  using-declaration of a template becomes the one its instantiation
-  introduced in the block (dropped if none; the element is then found
-  directly). That holds for the instantiated call too: its callee's
-  `DeclRefExpr::found_decl` is the instantiation's shadow (WP-6763;
-  before, a call of a function template named the template itself). That
-  map is structural:
+  the enclosing specialization (dropped if none). The shadow of a
+  block-scope using-declaration of a template stays the pattern's in a
+  rebuilt node, so the node lists what the definition set of its entry
+  has (§18.12.4.1); the call or address that resolves the name in an
+  instantiation names the shadow which the instantiated using-declaration
+  introduced (`DeclRefExpr::found_decl`, WP-6763; before, such a node
+  lost the shadow, and a call of a function template named the template
+  itself). The map for a class member is structural:
   the specialization's shadow may be hidden there by a member of the
   specialization (`Ast::shadow_hider`, §4.2). A rebuilt overload set
   leaves out an element the pattern found through a shadow the

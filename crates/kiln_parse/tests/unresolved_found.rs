@@ -307,11 +307,12 @@ const BLOCK_SHAPES: &str = "\
   struct L { static int f(T x) { return [](auto y) { return one(y); }(x); } };
   return L::f(t);
 }
+@template <class T> auto b_returned(T) { using dep::one; return [](auto x) { return one(x); }; }
 ";
 
 const BLOCK_USE: &str = "int use() {\n\
   return b_plain(1) + b_set(1) + b_fun(1) + b_addr(1) + b_lambda(1) + b_generic(1)\n\
-    + b_requires(1) + b_local(1);\n\
+    + b_requires(1) + b_local(1) + b_returned(1)(2);\n\
 }\n";
 
 /// For every `DeclRefExpr` that names a function of `dep`: what the
@@ -362,6 +363,7 @@ const BLOCK_CALLS: &[&str] = &[
     "dep::one in b_plain<spec>",
     "dep::one in b_plain<spec>",
     "dep::one in b_requires<spec>",
+    "dep::one in b_returned<spec>",
     "dep::set in b_generic<spec>",
     "dep::set in b_set<spec>",
     "dep::set in b_set<spec>",
