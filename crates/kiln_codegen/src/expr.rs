@@ -6765,7 +6765,7 @@ impl Cg<'_> {
     /// CWG 3135: when holding variable `d` is a potentially-constant object of
     /// `const` non-volatile integral or enumeration type (represented as a
     /// reference to its lifetime-extended temporary `t`) whose initializer was
-    /// constant-evaluated into `t`'s `LetData.value`, materializes that constant
+    /// constant-evaluated ([`kiln_ast::Ast::temporary_value`]), materializes that constant
     /// into a fresh automatic slot instead of re-evaluating `get<I>` at runtime
     /// in ambient mode (WP-3795).
     fn emit_const_holding_object(&mut self, d: DeclId, init: ExprId) -> R<Option<V>> {
@@ -6790,7 +6790,7 @@ impl Cg<'_> {
         if !is_const_int {
             return Ok(None);
         }
-        let Some(cv) = ast.decls.lifetime_extended(t).and_then(|l| l.value) else {
+        let Some(cv) = ast.temporary_value(t) else {
             return Ok(None);
         };
         if kiln_oven::automatic_referent(ast, cv).is_some() {
