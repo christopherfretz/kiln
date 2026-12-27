@@ -2,7 +2,7 @@
 //! of scalars, references, arrays and aggregates (spec/sema.md §6).
 
 use kiln_ast::decl::{DeclFlags, DeclKind, DefinitionBits, FieldData, TagKind};
-use kiln_ast::expr::{BinaryOp, CastKind, ExprKind, UnaryOp, ValueCategory};
+use kiln_ast::expr::{CastKind, ExprKind, UnaryOp, ValueCategory};
 use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_diag::{Diag, DiagId};
 use kiln_source::symbol::Symbol;
@@ -1556,7 +1556,7 @@ impl Sema<'_, '_> {
         }
         match ctx {
             ConvCtx::Argument => {
-                let e = self.bind_list_temporary(e, l);
+                let e = self.maybe_bind_temporary(e);
                 self.keep_argument_braces(e, l)
             }
             // The argument of a direct-initialization's copy or move
@@ -1564,53 +1564,6 @@ impl Sema<'_, '_> {
             ConvCtx::DirectInitialization => self.keep_argument_braces(e, l),
             _ => e,
         }
-    }
-
-    /// The temporary `e` that the list `l` initialized, bound
-    /// ([`Self::maybe_bind_temporary`]) unless the list's element is bound
-    /// already ([`Self::list_element_bound`]).
-    pub(crate) fn bind_list_temporary(&mut self, e: ExprId, l: &InitList) -> ExprId {
-        if self.list_element_bound(e, l) { e } else { self.maybe_bind_temporary(e) }
-    }
-
-    /// Whether the object `e` that the list `l` initialized is destroyed
-    /// through the list's single element: a prvalue of the class initializes
-    /// the object itself ([dcl.init.list]/3.2, [dcl.init.general]/16.6.1),
-    /// and its own analysis bound the temporaries in it (`C(1)`,
-    /// `b ? C(1) : C(2)`). A second binding destroys the object twice.
-    pub(crate) fn list_element_bound(&self, mut e: ExprId, l: &InitList) -> bool {
-        let [InitItem { value: InitValue::Expr(x), .. }] = l.items.as_slice() else { return false };
-        let ex = &self.ast.exprs;
-        while e != *x {
-            match ex.get(e).kind() {
-                ExprKind::ConstantExpr => {}
-                ExprKind::ImplicitCastExpr if ex.cast_kind(e) == CastKind::NoOp => {}
-                _ => return false,
-            }
-            e = ex.operand(e);
-        }
-        !self.is_unbound_constant(e)
-    }
-
-    /// Whether every object the prvalue `e` stands for is the constant of a
-    /// call of an immediate function ([expr.const]/16): the call's binding
-    /// is inside the `ConstantExpr`, which is not evaluated at run time.
-    fn is_unbound_constant(&self, e: ExprId) -> bool {
-        let ex = &self.ast.exprs;
-        let mut todo = vec![e];
-        while let Some(e) = todo.pop() {
-            match ex.get(e).kind() {
-                ExprKind::ConstantExpr => {}
-                ExprKind::ParenExpr => todo.push(ex.operand(e)),
-                k if k.is_cast() && ex.cast_kind(e) == CastKind::NoOp => todo.push(ex.operand(e)),
-                ExprKind::BinaryOperator if ex.binary_op(e) == BinaryOp::Comma => {
-                    todo.push(ex.operands(e)[1]);
-                }
-                ExprKind::ConditionalOperator => todo.extend(ex.cond_arms(e)),
-                _ => return false,
-            }
-        }
-        true
     }
 
     /// The braced argument or member initializer `l`, initialized as `e`, with its braces kept in
@@ -2736,7 +2689,7 @@ impl Sema<'_, '_> {
         // The temporary is bound (clang `shouldBindAsTemporary` of
         // `EK_Temporary`): an aggregate or array of a class with a
         // non-trivial destructor is destroyed with its full-expression.
-        let tmp = if self.is_err_expr(tmp) { tmp } else { self.bind_list_temporary(tmp, l) };
+        let tmp = if self.is_err_expr(tmp) { tmp } else { self.maybe_bind_temporary(tmp) };
         self.init_from_expr(ty, tmp, ConvCtx::Initialization, at)
     }
 
