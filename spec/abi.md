@@ -2841,6 +2841,8 @@ alias of a dependent type is not among them).
   clang);
 - a closure type in the default member initializer of a class template
   (g++ writes the member's name before it);
+- a specialization of a `static` template (`_Z1vIcE` in g++, `_ZL1vIcE`
+  in clang);
 - a constrained template, for g++ 13, which leaves the constraint out.
 
 Tests: `crates/kiln_codegen/tests/unit_symbols.rs` compares both ways

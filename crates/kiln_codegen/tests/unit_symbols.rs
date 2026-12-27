@@ -521,6 +521,15 @@ int use() { return constrained(3); }
             (13, "_Z11constrainedIiEiT_"),
         ],
     },
+    Divergence {
+        name: "explicit specialization of a static variable template",
+        src: "
+template <class T> static int v = 1;
+template <> int v<char> = 2;
+",
+        clang: "_ZL1vIcE",
+        gnu: &[(13, "_Z1vIcE"), (14, "_Z1vIcE"), (16, "_Z1vIcE")],
+    },
 ];
 
 /// The reason for `subject` in `role`.
@@ -578,10 +587,6 @@ fn answers_in(src: &str, compiler: Compiler, name: &str) -> Vec<(Role, Result<St
     answers(&parse(src, level_of(compiler)).ast, compiler, name)
 }
 
-fn ok(s: &str) -> Result<String, Reason> {
-    Ok(s.to_owned())
-}
-
 #[test]
 fn a_compiler_that_is_not_modelled_answers_not_modelled() {
     let src = "int f() { return 1; } template <class T> void t(T) {}";
@@ -609,14 +614,18 @@ fn a_compiler_that_is_not_modelled_answers_not_modelled() {
         with(Compiler::gnu(14), flags(Some(0), None)),
     ];
     for c in accepted {
-        assert_eq!(answers(&tu.ast, c, "f"), [(Role::Declaration, ok("_Z1fv"))], "{c:?}");
+        assert_eq!(
+            answers(&tu.ast, c, "f"),
+            [(Role::Declaration, Ok("_Z1fv".to_owned()))],
+            "{c:?}"
+        );
     }
     // A form g++ is not known to name as clang does.
     let src = "int g(int (*)(int)) { return 1; }";
     let got = answers_in(src, Compiler::gnu(14), "g");
     assert_eq!(got, [(Role::Declaration, Err(Reason::NotModelled))]);
     let got = answers_in(src, Compiler::clang(22), "g");
-    assert_eq!(got, [(Role::Declaration, ok("_Z1gPFiiE"))]);
+    assert_eq!(got, [(Role::Declaration, Ok("_Z1gPFiiE".to_owned()))]);
 }
 
 #[test]
@@ -651,11 +660,15 @@ int use() { return fixed() + plain + own; }
         let got = |name| answers(&tu.ast, c, name);
         assert_eq!(got("imm"), [(Role::Declaration, none.clone())]);
         assert_eq!(got("gone"), [(Role::Declaration, none.clone())]);
-        let statics = [(Role::StaticLocal, ok("_ZZ5fixedvE1s")), (Role::Guard, none.clone())];
+        let statics =
+            [(Role::StaticLocal, Ok("_ZZ5fixedvE1s".to_owned())), (Role::Guard, none.clone())];
         assert_eq!(got("s"), statics);
-        assert_eq!(got("plain"), [(Role::Declaration, ok("plain")), (Role::Guard, none.clone())]);
+        assert_eq!(
+            got("plain"),
+            [(Role::Declaration, Ok("plain".to_owned())), (Role::Guard, none.clone())]
+        );
         let own = [
-            (Role::Declaration, ok("_ZL3own")),
+            (Role::Declaration, Ok("_ZL3own".to_owned())),
             (Role::TlsWrapper, none.clone()),
             (Role::TlsInit, none.clone()),
         ];
@@ -679,8 +692,8 @@ int use() { return fixed() + plain + own; }
         let (complete, base) =
             (Role::StructorVariant(Structor::Complete), Role::StructorVariant(Structor::Base));
         assert_eq!(ctor("Abs", &complete), Some(none.clone()));
-        assert_eq!(ctor("Abs", &base), Some(ok("_ZN3AbsC2Ev")));
-        assert_eq!(ctor("Virt", &complete), Some(ok("_ZN4VirtC1Ev")));
+        assert_eq!(ctor("Abs", &base), Some(Ok("_ZN3AbsC2Ev".to_owned())));
+        assert_eq!(ctor("Virt", &complete), Some(Ok("_ZN4VirtC1Ev".to_owned())));
         assert_eq!(ctor("Virt", &Role::StructorComdat), Some(none));
     }
 }
@@ -766,7 +779,8 @@ int use() { return late(1) + eager() + skips(2) + drops(3); }
         false,
     );
     let got = answers(&tu.ast, Compiler::clang(22), "s");
-    let want = [(Role::StaticLocal, ok("_ZZ1fvE1s")), (Role::Guard, Err(Reason::NotComputed))];
+    let want =
+        [(Role::StaticLocal, Ok("_ZZ1fvE1s".to_owned())), (Role::Guard, Err(Reason::NotComputed))];
     assert_eq!(got, want);
 }
 
@@ -1100,8 +1114,10 @@ fn a_decorated_name_is_not_computed() {
 fn a_labelled_static_local_has_no_guard_name() {
     let src = "int sink(int); inline int lab(int n) { static int y asm(\"my_label\") = sink(n); return y; } int use() { return lab(1); }";
     for c in [Compiler::clang(19), Compiler::clang(22)] {
-        let want =
-            [(Role::StaticLocal, ok("my_label")), (Role::Guard, Err(Reason::KnownDivergence))];
+        let want = [
+            (Role::StaticLocal, Ok("my_label".to_owned())),
+            (Role::Guard, Err(Reason::KnownDivergence)),
+        ];
         assert_eq!(answers_in(src, c, "y"), want);
     }
 }

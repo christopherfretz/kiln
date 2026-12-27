@@ -382,11 +382,12 @@ impl Unit<'_> {
         let is_virtual =
             ast.redecls_of(d).any(|r| ast.decls.function(r).is_some_and(|f| f.spec.is_virtual()));
         let variants: &[Structor] = match ast.decls.get(d).kind() {
-            DeclKind::CXXConstructor => &[Structor::Complete, Structor::Base],
             DeclKind::CXXDestructor if is_virtual => {
                 &[Structor::Deleting, Structor::Complete, Structor::Base]
             }
-            DeclKind::CXXDestructor => &[Structor::Complete, Structor::Base],
+            DeclKind::CXXConstructor | DeclKind::CXXDestructor => {
+                &[Structor::Complete, Structor::Base]
+            }
             _ => &[],
         };
         if variants.is_empty() {
@@ -569,6 +570,13 @@ impl Unit<'_> {
         }
         if self.emit.elsewhere_reason(d).is_some() {
             return Err(Reason::NotComputed);
+        }
+        if self.is_gnu()
+            && !self.emit.var_is_inline(d)
+            && self.emit.var_instantiation_linkage(d).is_none()
+        {
+            // Of a `weak` or `selectany` variable.
+            return Err(Reason::NotModelled);
         }
         self.exists(self.needs_init(d))?;
         self.agrees(d)?;

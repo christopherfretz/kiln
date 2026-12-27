@@ -195,6 +195,14 @@ impl AnonIds {
         }
     }
 
+    /// Notes the conversion of an object to a parameter's type (`converted`):
+    /// clang writes it only where that type is not known from the template.
+    fn note_conversion(&mut self, converted: bool, context: ValueContext) {
+        if converted && matches!(context, ValueContext::TypedArgument) {
+            self.note_divergence();
+        }
+    }
+
     /// Notes what clang writes otherwise in the name of function `d`.
     fn note_function(&mut self, ast: &Ast, d: DeclId) {
         if self.doubts.is_none() {
@@ -4865,10 +4873,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
                     Self::same_const_object_type(ast, object, target)
                 }));
         let conv = frozen_conversion || (top && ((designated.is_some() && !is_ref) || converted));
-        if converted && matches!(context, ValueContext::TypedArgument) {
-            // clang converts only where the parameter's type is not known.
-            self.anon.note_divergence();
-        }
+        self.anon.note_conversion(converted, context);
         let wrap = top && (!is_ref || !whole || conv);
         if wrap {
             self.out.push('X');

@@ -14,7 +14,7 @@ use kiln_ast::ids::{DeclId, ExprId, StmtId};
 use kiln_ast::names::DeclNameView;
 use kiln_ast::side_effects::callee_decl;
 use kiln_ast::stmt::StmtKind;
-use kiln_ast::types::{ArgView, TypeView};
+use kiln_ast::types::{ArgView, FuncProto, TypeView};
 use kiln_source::Loc;
 use kiln_source::fx::{FxHashMap, FxHashSet};
 
@@ -226,7 +226,8 @@ impl<'a> Order<'a> {
         // A deduced return type can take a closure type out of the function.
         let leaves = has_deduced_return(ast, f)
             || ast.redecls_of(f).any(|r| {
-                let ret = ast.decls.get(r).ty().and_then(|t| ast.types.proto(t)).map(|p| p.ret());
+                let ret =
+                    ast.decls.get(r).ty().and_then(|t| ast.types.proto(t)).map(FuncProto::ret);
                 ret.is_none_or(|q| {
                     ast.types.as_record(q).is_some_and(|c| classes.contains(&ast.first(c)))
                 })

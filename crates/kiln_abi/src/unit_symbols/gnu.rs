@@ -69,10 +69,9 @@ impl Form<'_> {
             return self.closure(first, depth);
         }
         let named = match ast.names.view(ast.decls.get(first).name()) {
-            DeclNameView::Identifier(_) => true,
+            DeclNameView::Identifier(_) | DeclNameView::Destructor(_) => true,
             DeclNameView::Operator(_) => kind.is_function(),
             DeclNameView::Constructor(_) => ast.decls.inherited_ctor(first).is_none(),
-            DeclNameView::Destructor(_) => true,
             _ => false,
         };
         if !named || mangle::abi_tags(ast, first).is_some() {
@@ -80,6 +79,11 @@ impl Form<'_> {
         }
         if let Some((_, s)) = ast.spec_info(first) {
             self.constrained(s.template);
+            if mangle::template_pattern_is_internal(ast, s.template) {
+                // clang marks the explicit specializations of an internal
+                // template with `L` too, g++ does not.
+                self.fail(Reason::KnownDivergence);
+            }
             self.args(s.args, depth);
         }
         if mangle::is_function_kind(kind) {
@@ -105,7 +109,7 @@ impl Form<'_> {
                 None => self.fail(Reason::NotModelled),
             },
             DeclKind::Namespace | DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization => {
-                self.entity(c, depth)
+                self.entity(c, depth);
             }
             k if mangle::is_function_kind(k) => {
                 // A static local of a constructor or destructor: g++ names
