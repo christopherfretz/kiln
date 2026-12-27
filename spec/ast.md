@@ -10161,6 +10161,78 @@ per-declaration side/span placement all share the exact same
 straddle scan and `projected_owner`, so the detail query never disagrees with
 the split decision.
 
+##### Names of the refusal reasons (WP-5441)
+
+`RequalReason::name()` and `PlacementReason::name()` give a `&'static str`
+for grouping and reports. The names are part of the public interface:
+
+- A name identifies the variant. A variant that carries a cause (`Landing`,
+  `DirectivePairs`, `DirectiveRespelling`, `Unchanged`, and `RetainedStub`
+  inside `DirectivePairs`) has the name of the cause after a `/`, at every
+  level: `RequalReason::Unchanged(UnchangedDeclarator::CLanguageLinkage(..))`
+  is `Unchanged/CLanguageLinkage`. Such a variant has no name without its
+  cause.
+- No other payload (a declaration, a macro name, a file, a conditional, a
+  linkage record) changes the name.
+- Within each of the two enums, every variant with every cause has a name of
+  its own. `InsideMacroInvocation` is a name in both.
+- A name in use does not change, also not when its variant is renamed. A new
+  variant gets a new name and a line here. The names are written out in the
+  code and are not derived from the `Debug` text, which is not stable.
+- A name is an ASCII identifier, or several joined by `/`.
+
+`Unchanged/CLanguageLinkage` is no refusal, as `RequalReason::Unchanged` is
+none.
+
+Names of `RequalReason`:
+
+```text
+NotLeader NoNameToken InsideMacroInvocation DependentName
+DependentMemberQualifier ObjectClassLookup InjectedClassName
+NotNamespaceMember HiddenEntity
+DeclaresTag FindsMovedTag DeclaratorId FriendDeclares FriendMemberDeclarator
+KeptClassRedeclaration MemberSpecialization ConversionTypeLookup
+DeclarativeRow QualifierUnstable SignatureUnstable GccPortability
+QualifierGlues QualifierIsMacro TriviaInExtent UnsupportedForm
+TrailingReturnForm TrailingReturnLookup DirectiveSite DirectiveNomination
+Forwarder NoEvidence LayoutNotRecorded
+Unchanged/CLanguageLinkage
+Landing/NoRecord Landing/Restored Landing/Unrecorded Landing/Stringized
+Landing/StringizedUnknown Landing/LengthObserved Landing/Pasted
+Landing/Dropped Landing/Invoked Landing/Directive Landing/Empty
+Landing/NoLandingRow Landing/LandingDiffers Landing/QualifierIsParameter
+Landing/MacroRedefined Landing/EarlierInExpansion
+DirectivePairs/Empty DirectivePairs/DuplicateDirective
+DirectivePairs/DuplicateGuardId DirectivePairs/DifferentOpening
+DirectivePairs/OverlappingNominee
+DirectivePairs/RetainedStub/NoPair DirectivePairs/RetainedStub/Duplicate
+DirectivePairs/RetainedStub/WrongPath
+DirectivePairs/RetainedStub/InlineNamespace
+DirectivePairs/RetainedStub/MacroSite DirectivePairs/RetainedStub/MacroName
+DirectivePairs/RetainedStub/NotDeclarationBoundary
+DirectivePairs/RetainedStub/NotFileScope
+DirectivePairs/RetainedStub/DifferentOpening
+DirectivePairs/RetainedStub/AfterDirective
+DirectivePairs/RetainedStub/PrecedesFirstOpening
+DirectivePairs/RetainedStub/ConflictingDeclaration
+DirectiveRespelling/NotADirective DirectiveRespelling/MacroWritten
+DirectiveRespelling/DuplicateDirective DirectiveRespelling/InferredRespelling
+DirectiveRespelling/PairDirective DirectiveRespelling/UnrespelledCopy
+DirectiveRespelling/ForeignTarget DirectiveRespelling/WrongTarget
+```
+
+Names of `PlacementReason`:
+
+```text
+NotInUnit NotEditable MultipleInstances OutsideIncludeGuard SkippedGroup
+InsideMacroInvocation InsideDirective InsideComment NotMemberBoundary
+InsideLinkageOrExport OpeningSpansFiles UnknownText ConditionalArmChangesScope
+OuterNotEnclosing ConditionalEntry SystemIncludesUserText NoRecord
+```
+
+Tests: `requal::reason_name::tests` in `kiln_driver`, which compare both
+lists with the code.
+
 ### 4.4 Redeclaration chains
 `RedeclGroup { first: DeclId, latest: DeclId, definition: Option<DeclId> }`
 (12 B), shared by all redeclarations; each redeclarable payload stores
@@ -15336,7 +15408,17 @@ After `exp=` (§18.6), in this order and each only when present:
   spelled like the
   value of `routes=` (`incomplete`, `none`, or `ord(...)` / `qual(...)`
   items). No line has both fields, and the field never contains the text
-  `routes=`.
+  `routes=`;
+- `obj-lookup=<site>,base=<answer>,<form>[,replaceable]:<items>` (§18.16.10,
+  WP-5770): what this unit's instantiations found for the name in the
+  object's class. Printed only for a site with a row or a gap: a line
+  without the field is no evidence. `<site>` and `<answer>` are those of
+  `def-only=`; `<form>` is `name`, `template-id`, `template-kw` or `rooted`.
+  `<items>` is, joined by `;`, the gaps as `incomplete(<gap>)` with `<gap>`
+  one of `not-known`, `no-specialization`, `no-access` and `not-carried`,
+  then the rows as `{<args>}=<outcome>[(<entity>)]`, sorted by text, a row
+  without a key as `{no-key}=...`. Arguments keep their spaces. Nothing in
+  the field is local to the unit but which specializations it has.
 
 #### 18.7.6 Cost
 
@@ -15845,9 +15927,19 @@ classification for the supported patterns.
   forms"): each component it formed so (`TemplState::relooked_nns`)
   gets a row on its resolved pattern entry when it names something else
   than the entry (`W::acme`, `W::acme::B`), with the member's row
-  (`WB::f`). A specialization whose class has no `acme` adds no
-  qualifier rows (WP-3406;
+  (`WB::f`). The row of the first component says where it was looked up:
+  `how` is `Member` and `naming_class` the class of the object, also when a base
+  of it has the name (`'acme' -> Base::acme naming=W`), when it is found through
+  a using-declaration in `W` (the row does not say through which one) and when
+  the pattern found no `acme` and its entry is dependent (`Sema::note_relooked_root`, WP-6274). An `acme` added to
+  `W` then hides the one in `Base`, so a reader must know that `W` was searched
+  (`tests/conformance/written_refs/spec-destructor-qualifier-inherited-name.cpp`).
+  A specialization whose class has no `acme` adds no qualifier rows (WP-3406;
   `tests/conformance/written_refs/spec-member-qualifier-object-class.cpp`).
+  Where the member is overloaded or a member template (`t.acme::B::f(0)`,
+  `t.acme::B::template f<int>()`), no row of a specialization is recorded for
+  the qualifier's names, so there the absence of a row does not say that the
+  class has no such name; only the member's row says what was called (WP-6263).
   Objects of an open local or member class (spec/sema-templates.md, "The
   first name of a member access's qualifier") and what an `operator->`
   returns have the same rows. So has the destructor form
@@ -15860,6 +15952,29 @@ classification for the supported patterns.
   on, so each entry has one row naming its own part
   (`Sema::written_dtor_scope_entry`, WP-6189;
   `tests/conformance/written_refs/spec-destructor-qualifier-template-id.cpp`).
+  If a lookup in `W::acme` fails, a key gets a row `(unresolved)` for the name
+  that failed, be it the last one, a template-id or a name before the last
+  one, and the rows of the names before it, `acme` first; in a constraint too.
+  There any other failed lookup leaves the dependent names of its qualifier
+  without a row, and the key without a certificate for it: whether this
+  access looked `acme` up in the object's class decides, not whether another
+  access of the unit did (`Substituter::relooked_name`). In the key of an
+  attempt (a deduction, an alias template, a default argument) the failed row
+  names as `found=` what the name found and could not use: a template without
+  arguments, an incomplete class, a template that does not take the arguments
+  (`tests/conformance/written_refs/spec-destructor-qualifier-unusable-name.cpp`);
+  and as `naming=` the class that was searched. In the key of a constraint the
+  failed row is `(unresolved)` and has neither, as every unresolved row there
+  (`Sema::key_scope_unresolved_lookup`): it says which name failed, not in which
+  class. The rows of the names before it have both in either key.
+  The entries are resolved at the definition (but not a name before the `~`
+  that is no type there), so no account of the key misses their rows: without
+  them the key would pass as complete and not say that `W::acme` was
+  searched. If `B` was found and only the destroyed object has another type,
+  the row of what was found stays the only one of `~B`, and an attempt that
+  fails there names `~B` as the place; if `acme` was found and is private, it
+  names `acme` (`Sema::note_written_dtor_qualifier_stop`, WP-6274;
+  `tests/conformance/written_refs/spec-destructor-qualifier-failed-lookup.cpp`).
   A first name that the definition does not find, on an object of a
   dependent type or of the current instantiation with a dependent base
   (`this->A::B::m()` with `A` in the base only), has a dependent pattern
@@ -29271,7 +29386,7 @@ a member `AL` and `g<T>` calls a member of that. A client proves the
 result of an edit some other way, per specialization.
 
 **Which entries.** Those whose routes WP-5523 removed, with the one
-exception named below: the unrooted
+exception named below, and the plain type names of WP-6774: the unrooted
 first component of a qualifier after `.` or `->` for which one of the forms
 below holds and which lookup outside the object's class found at namespace
 scope or in a block, and every component rooted at it that a namespace holds.
@@ -29301,16 +29416,44 @@ lookup took the template from the object's class, as g++ does. For an object
 whose class has a dependent base clang takes the block's declaration.
 
 A first component that names a namespace or a namespace alias has a record in
-each form. One that names a type or a template (`this->AL::m()` with
-`using AL = Base;`, `this->TB<T>::m()`) has one only where the type of the
-object's class is not a dependent type, which is so for the pattern of a
-class template and not for an object of dependent type (`t.AL::m()`) or a
-member or local class of a template (`n.AL::m()`, `l.AL::m()`). This is the
-condition of WP-5497, under which such a component had a route until
-WP-5523. The other ones had none, with one exception that has no record: a
-class template (`t.X<In::Tg>::k()`, `l.X<In::Tg>::k()`) whose argument list
-holds a qualified name or a `decltype` had a route, while `t.X<Tag>::k()` had
-none. That was an accident of how the argument is spelled. The form is
+each form. So has one that names a type by a plain name (`AL` with
+`using AL = Base;`): the instantiation looks that name up again in the object's
+class like a namespace's, for an object of dependent type (`t.AL::m()`) and of
+a member or local class of a template (`n.AL::m()`, `l.AL::m()`; WP-6774) as
+for one of a class template with a dependent base (`this->AL::m()`).
+A destructor form whose whole qualifier is that type name (`p->AL::~AL()`,
+`p->AL::~Base()`, `this->AL::~AL()`) has none: the instantiation keeps the type
+that the definition found. In
+
+```cpp
+namespace legacy {
+struct Base { int m(); };
+using AL = Base;
+struct OB { int m(); };
+struct Rd { using AL = OB; };
+template <class T> struct Q {
+  struct K : Base {};
+  int g(K *k) { return k->AL::m(); }
+};
+template <> struct Q<int>::K : Base, OB, Rd {};
+}
+```
+
+`AL` has the record `def-only=templated-class,base=no:ord(legacy->legacy::AL)`;
+`Q<int>::g` names `Rd::AL`, which is a row of that specialization (§18.9.1),
+and `Q<char>::g` has no such row, because its class has no `AL`.
+
+The template of a template-id (`this->TB<T>::m()`) has a record only where the
+type of the object's class is not a dependent type, which is so for the pattern
+of a class template and not for an object of dependent type
+(`t.X<Tag>::k()`) or a member or local class of a template
+(`l.X<Tag>::k()`). This is the condition of WP-5497, under which such a
+component had a route until WP-5523. For the other objects the instantiation
+keeps the template that the definition found, as clang 19 and 22 do (g++ looks
+it up in the object's class), so a record would say of it what is not so. Until
+WP-5523 it had a route there if its argument list held a qualified name or a
+`decltype` (`t.X<In::Tg>::k()`), and none otherwise. That was an accident of
+how the argument is spelled. The form is
 decided once, for the first component, and is the same for all components
 behind it. Where several hold, the first in this order is recorded:
 
@@ -29355,6 +29498,13 @@ a template argument list or a `decltype(...)` specifier, and a qualifier on
 an object that is none of the three have proven routes and no
 definition-only ones.
 
+A destructor name found through a using-declaration in the last namespace
+(`t->A::B::~B()` with `namespace A { using ::B; }`) has its definition-only
+route through that using-declaration for both `B`. The class `B` is what the
+name found, not a class it was looked up in, so the row gets no routes from
+the class's members (WP-6274;
+`tests/conformance/written_refs/def-only-destructor-using-declaration.cpp`).
+
 **Ambiguous lookup.** A record with `ambiguous` set is complete and lists the
 routes of every candidate, so `complete` alone does not say that they lead to
 one entity. It exists only in an ill-formed program, for a component behind a
@@ -29389,6 +29539,265 @@ Tests: `crates/kiln_driver/tests/def_only_routes.rs`,
 `crates/kiln_sema/src/bmi_image/refs.rs`
 (`def_only_routes_round_trip_and_validate`,
 `def_only_flags_survive_writer_and_importer`).
+
+#### 18.16.10 What instantiations find in the object's class (WP-5770)
+
+A definition-only route (§18.16.9) says what the definition context finds
+for the first name of a member-access qualifier. This record says what the
+object's class has under that name in each specialization the unit
+instantiated:
+
+```cpp
+namespace legacy { struct B { int m(); }; }
+struct OB { int m(); };
+struct H : OB { struct legacy { typedef OB B; }; };
+template <class T> int f(T) { struct L : T, legacy::B {} l; return l.legacy::B::m(); }
+```
+
+`f<H>` finds `H::legacy` ([basic.lookup.qual.general]/2), a specialization
+whose `T` has no `legacy` the namespace. An edit that writes `::legacy::B`
+there, or renames the namespace, is right for the second and wrong for the
+first.
+
+```rust
+pub struct ObjectSite {            // WrittenRefs::object_site(id)
+    pub site: DefOnlySite,         // as in §18.16.9
+    pub object_dependent_base: DependentBaseAnswer,
+    pub replaceable: bool,         // an explicit specialization can replace
+                                   // the object's class
+    pub form: ObjectSiteForm,      // Name, TemplateId, TemplateKeyword, Rooted
+}                                  // rows(), gaps(), contradicts_definition()
+pub struct ObjectLookup {
+    pub spec: DeclId,              // the specialization
+    pub class: ObjectClass,        // Known(class), NoClass or NotCarried
+    pub outcome: ObjectLookupOutcome,
+    pub entity: Option<DeclId>,    // what the found member names
+}
+```
+
+**Sites.** Every first component of a qualifier after `.` or `->`
+for which one of the three forms of §18.16.9 holds, also where that section
+has no record (a type name on an object of dependent type or of a local or
+member class). `object_site_root(id)` goes from any component, or from the
+member name, to its site. Behind a leading `::` (`l.::legacy::B::m()`)
+nothing is looked up in the object's class, but without the `::` it would
+be: such a component is a site of form `Rooted`, and its rows say of which
+class the object is.
+
+**Rows.** `NotFound`: the class has no type or namespace of that name, or the
+object is no class. `Same`: it has one that names what the definition
+context found (an injected-class-name, a typedef of the same class).
+`Different`: it names something else, or the definition context found
+nothing. `Ambiguous`: two bases disagree ([class.member.lookup]/6).
+`Undecided`: it has one, and whether that is the definition's is not known
+(the definition's name is a template parameter or a class of the pattern).
+`NotLookedUp`: the site is `Rooted`.
+Access is not looked at: a private member counts as found. The answer is the
+one `Sema::lookup_substituted_object_qualifier` gives after the access is
+formed and its object's class complete. The recorder instantiates and completes
+nothing and changes no binding. `NotFound`, `Same` and `NotLookedUp` all
+mean that the call uses what the definition context found
+(`ObjectLookupOutcome::keeps_definition`).
+
+**What the rows do not say.** It is a gap of the site, never `NotFound`:
+`NOT_KNOWN` (the class is incomplete, the object is reached through an
+overloaded `operator->` or is an array (`a->N::B::m()`), which the binding
+itself handles (spec/sema-templates.md), the first component is no plain
+name, or the destructor qualifier was not retained for a closed local class
+in a template),
+`NO_SPECIALIZATION` (the lookup ran for a signature that is being deduced, an
+alias, a default argument or a constraint), `NO_ACCESS` (the member access
+could not be tied to the site) and `NOT_CARRIED` (a module image or its
+importer lacks the specialization or the entity of a row). Where only the
+object's class is not carried, the row stays and says so
+(`ObjectClass::NotCarried`, not `NoClass`) until the importer forms the access
+itself. No program is known for that: the images carry a class declared in a
+function template or in a generic lambda, and a member class, also where only
+the operand of a `sizeof` has the object. A substitution whose object is still
+dependent records nothing: a later one forms the access again. The row of a
+substitution that failed stays.
+
+For example, for a local class `L` with non-dependent base `legacy::B`
+in a function template, `p->legacy::B::~B()` can have a gap even when
+`p->legacy::B::m()` records `NotFound`. With `#define HEAD(o) o.legacy::B`
+and `HEAD((*p))::~B()`, the unchanged spelling of `legacy` now gets
+`ObjectClassLookup` where it previously got `Ok`. That refusal reflects
+missing evidence. It does not establish that the class contains the name.
+
+A separate macro boundary affects reflected operands. With the terminal
+row recorded by WP-5560, keeping `^^ID(In)::fn` for an identity macro
+`ID` gives `QualifierIsMacro(ID)`. Keeping `^^In::NAME` where `NAME`
+expands to `fn` gives `InsideMacroInvocation`. The complete operand in
+`ID(^^In::fn)` still gives `Ok`. These refusals come from the macro
+boundaries of the reflection, independently of object lookup.
+
+**Not covered.** A template-id as first component (`l.X<int>::m()`, with or
+without `template`) is a site, but its name is not looked up: an instantiated
+one has the gap `NOT_KNOWN` (WP-5874), which the queries read like any other
+gap.
+
+`l.decltype(e)::m()` names nothing that could be looked up and is no site.
+
+**Contract.**
+
+- A site with no record is no evidence: no row and no gap means that this
+  unit instantiated nothing there, not that nothing can differ.
+- The record sees only its own unit's specializations. A client that edits
+  shared text joins the records of every unit that reads it: a site is
+  refused if any unit has a row for which `keeps_definition` is false, or a
+  gap. That proves nothing for an open class (below): a unit that is not read
+  can have the specialization that differs.
+- Missing data reads as incomplete, never as "not found".
+- The printed rows and the keys speak only about the name as written. For an
+  edit that changes the first name or drops the leading `::`, ask the query,
+  in every unit.
+- To compare the rows of a program before and after an edit, compare them per
+  specialization by `keeps_definition()`, not by the printed word, and where
+  it is false for both, by the entity. `NotFound`, `Same` and `NotLookedUp`
+  are equal for this: `l.::B::m()` and `l.B::m()` differ in the word where
+  the class has `B` as its base's injected-class-name, and the call is the
+  same.
+- The byte offset in a key is that of the text the unit read. An edit moves
+  it: map the offsets through the edit before comparing keys.
+- A specialization that is only named has no row; one whose access was
+  instantiated has a row or its site has a gap.
+
+**Keys.** `Ast::object_lookup_keys(sm, id)` names each row independently of
+the unit: the file and byte offset of the site's name, and the canonical
+template arguments of the specialization and of every specialization around
+it, outermost first, printed with the full scope of each name
+(`<w::Tag><S1>`). A row has no key where another unit could print something
+else the same way: an argument that is or names a closure, an unnamed class
+or an entity of internal linkage, a site in a macro expansion, or two
+specializations of one site that print alike. A row without a key still
+counts for its site.
+
+**The queries.** The object's class is *open* where a specialization that
+the unit does not have can give it any member: the object's type is
+dependent, or the class is one of a template (`TemplatedClass`) that has a
+dependent base, also beside others written in the class, or that can be
+explicitly specialized (`replaceable`). No set of rows is complete for it, so
+the rows are not asked: every query refuses the qualifier with
+`DependentMemberQualifier`, for a new spelling with or without a leading
+`::`. The second is refused too because what the written name means now is not
+known: a specialization whose class has a member of the written name moves when
+the `::` takes the lookup away. Some objects are called open here although the
+binding takes the definition's answer for them (spec/sema-templates.md): an
+unnamed member class, and a class with a base that is a class of the template
+too but not open (another local class, a member class of a local class, the
+enclosing class). They are refused too, until the queries ask what the binding
+asks (WP-6020). For a class of a template that is not open (a local class
+without a dependent base) a row or gap that contradicts the definition refuses
+the qualifier (`ObjectClassLookup`). Rows on the current instantiation
+(`this->`, `C &l = *this; l.`) are not looked up again, since every compiler
+keeps the definition's name there.
+
+Whatever the class and its bases are, `projected_respell_target` refuses with
+`DependentMemberQualifier` every row that the other queries refuse as a
+dependent member qualifier. It was the only one that did not. That is so
+where the member can come from a dependent base (`struct S : T { int g() {
+return this->N::B::f(); } }`), but also without one: for a destructor name
+(`this->N::B::~B()`, `l.N::B::~B()`) and for a template-id or a call with
+dependent arguments (`this->N::B::template f<T>(1)`). No specialization needs
+the refusal on the current instantiation, where the definition's name stands
+(WP-6020). The other queries keep their answers there.
+
+The object's class is asked last, and only an `Ok` is turned into a refusal:
+a row that a query refuses without it keeps its reason. For a name in a macro
+the certificate's landings are asked one by one, and a landing that is refused
+without it keeps its reason too. The names that are compared are the tokens of
+the rows, so a qualifier in a macro's argument or body is asked like one in
+the file: `ID(x.N::B::m())` keeps its answer unless the class of `x` has the
+new first name.
+
+Which `Base` the call uses, the definition's (d) or the one in the member
+(m), where the class behind `T`, or an explicit specialization of the member
+class, has a member of the name `acme` or `legacy`. The same for each of
+`L : T`, `L : legacy::Base, T`, `L : T, legacy::Base` with `L` a local class or
+(the first two) a member class, and for a member class `M : legacy::Base`
+with an explicit specialization:
+
+| the member | compiler | `l.legacy::Base::m()` | `l.acme::Base::m()` | `l.::acme::Base::m()` |
+|---|---|---|---|---|
+| `acme` | clang 22 and 19, kiln | d | m | d |
+| `acme` | g++ 14 and 16 | d | d | d |
+| `legacy` | clang 22 and 19, kiln | m | d | d |
+| `legacy` | g++ 14 and 16 | d | d | d |
+
+kiln answers as clang since WP-5792.
+
+A respelling can make the object's class be asked for another name than the
+written one: with another first component (`l.In::` to `l.acme::In::`), or
+without the leading `::`. For an open class that is refused
+(`DependentMemberQualifier`). For another one the class of every row is
+searched for the new first name, as a name before `::`
+([basic.lookup.qual.general]/1: namespaces, types and templates whose
+specializations are types, bases included). One class that has it is enough
+to refuse (`ObjectClassLookup`); no row, a gap, or a class that is incomplete
+or not carried is refused as `NoEvidence`. The search is a pure lookup in
+finished classes: it completes and instantiates nothing. A respelling behind
+`::` asks nothing of the class. The refusal does not ask which entity the
+class has: a new first name that finds the entity the edit means
+(`l.::v1::IB::m()` to `l.IB::m()` with `v1` inline, the injected-class-name)
+is refused too, although the call stays.
+
+| edit | class, rows | answer |
+|---|---|---|
+| `l.In::` to `l.acme::In::` or `l.::acme::In::` | open, any | `DependentMemberQualifier` |
+| `l.::acme::In::` to `l.acme::In::` | open, any | `DependentMemberQualifier` |
+| `l.::acme::In::` to `l.::other::In::` | any, any | as before |
+| `l.::acme::In::` or `l.In::` to `l.acme::In::` | not open, no class has `acme` | as before |
+| the same | not open, one class has `acme`, its own or a base's | `ObjectClassLookup` |
+| the same | not open; none, a gap, a class not known | `NoEvidence` |
+
+An object of an ordinary class has no site. For it the query finds the member
+access by the location of the member's name, also where a macro or a directive
+hides the `.`, and searches the class of the object expression, before its
+conversion to the member's class: `x.In::` to `x.acme::In::` is
+`ObjectClassLookup` where the class of `x` has an `acme`, and `NoEvidence`
+where the access has no expression, its class is not known, or a base is more
+than 256 levels up. The current instantiation of a class without a dependent
+base has no site either (`this->In::` in `template <class T> struct C : B`):
+its members are those of the template's definition, which is searched the same
+way. An access without an expression is known by the member's row; in a program with errors
+the name can have none that says so (`x.C::template f<int>(1)` with an invalid
+`x`), and the qualifier keeps its answer. A destructor name of a dependent type
+is found by the tokens behind the last component; where a macro or a directive
+has them (`p->In::V<T> TAIL`), the token that was delivered before the
+qualifier can say that this is no member access (`int N::B::*n` in a macro's
+body), and otherwise the answer is `NoEvidence`. A `->` before a
+trailing return type and the `template` of an explicit instantiation are no
+access.
+
+| query | `l.In::IB::m()`, an open class, before | after |
+|---|---|---|
+| `projected_ref_owner` | the owner the definition finds | `DependentMemberQualifier` |
+| `projected_respell_target` | the same | `DependentMemberQualifier` |
+| `respell_admissible`, nothing replaced, unrooted | `Ok([])` | `DependentMemberQualifier` |
+| `respell_admissible`, else | `Ok` or a refusal of the spelling | `DependentMemberQualifier` for the `Ok` |
+| `respell_admissible_projected` | as `respell_admissible` | as `respell_admissible` |
+| `respell_admissible_written` | as `respell_admissible` | as `respell_admissible` |
+| `requal_admissible` | as `respell_admissible` | as `respell_admissible` |
+
+`projected_respell_target` with a namespace as first component of a
+dependent object is refused as `DependentMemberQualifier`, like the others.
+
+**Carriage.** PCH snapshots carry the sites
+(`WrittenRefsSection::object_sites`, `FORMAT_VERSION` 366) and module
+declaration images do (`object_sites` in `refs`, `IMAGE_VERSION` 314); the
+unit that reads them adds the rows of its own instantiations. A section with
+an entry out of range or out of order, one that is no first qualifier
+component or whose form disagrees with its leading `::`, an unknown word, or a row that is repeated or malformed is
+refused.
+
+**Cost.** Off, one lookup in an empty map per substituted member access. On,
+one class member lookup per instantiated site that is not `Rooted`.
+
+Tests: `crates/kiln_driver/tests/object_lookups.rs`,
+`crates/kiln_ast/src/written_refs_carry.rs`
+(`object_sites_round_trip_and_validate`),
+`crates/kiln_sema/src/bmi_image/refs.rs`
+(`object_lookups_round_trip_and_validate`).
 
 ### 18.17 Lookup-time marks (WP-3918)
 

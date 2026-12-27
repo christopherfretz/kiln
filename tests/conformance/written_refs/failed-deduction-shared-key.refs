@@ -15,7 +15,7 @@ spec-miss  55:175 spec=attr@55:16 frame=discarded-no-key
 16:90-16:91  type  'U' -> U@16:47 in=(lambda)::operator()@16:38
 16:87-16:89  expr  'dv' -> (dependent) in=(lambda)::operator()@16:38 held def=1+adl
 16:87-16:89  expr  'dv' def=dv@10:22
-16:98-16:99  nns  'U' -> U@16:47 in=(lambda)::operator()@16:38
+16:98-16:99  nns  'U' -> U@16:47 in=(lambda)::operator()@16:38 obj-lookup=dependent-object,base=unknown,name,replaceable:incomplete(not-known)
 16:101-16:105  type  'nope' -> (dependent) q=16:98 in=(lambda)::operator()@16:38 dep-lookup=type-member
 16:108-16:112  type  'nope' -> (dependent) q=16:98 tilde=16:107 in=(lambda)::operator()@16:38 dep-lookup=type-member
 16:96-16:98  operator  '->' -> (dependent) in=(lambda)::operator()@16:38 search=operator->:per-instantiation(member)

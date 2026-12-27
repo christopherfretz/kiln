@@ -18,10 +18,10 @@ use kiln_ast::names::{DeclName, OverloadedOperator as OO};
 use kiln_ast::types::{ArgView, Nns, TemplateName, TypeFlags, TypeView};
 use kiln_ast::written_refs::{
     AdlReach, AdlSet, DefOnlyObject, DefOnlyRoutes, FOUND_ADL, FOUND_DEPENDENT_BASE,
-    FOUND_UNRESOLVED_USING, FormedType, FoundDecl, PatternNode, QualLink, QualPath, QualStep,
-    REF_DEPENDENT, REF_DEPENDENT_TYPE_MEMBER, REF_INEXACT, REF_MEMBER, REF_UNRESOLVED,
-    ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RangeFault, RefLookup, RefMark, RefQualifier, RefRole,
-    RefUdirPath, Route, RouteKind, RouteSetId, WrittenRef, WrittenRefId,
+    FOUND_UNRESOLVED_USING, FormedType, FoundDecl, ObjectSite, ObjectSiteForm, PatternNode,
+    QualLink, QualPath, QualStep, REF_DEPENDENT, REF_DEPENDENT_TYPE_MEMBER, REF_INEXACT,
+    REF_MEMBER, REF_UNRESOLVED, ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RangeFault, RefLookup, RefMark,
+    RefQualifier, RefRole, RefUdirPath, Route, RouteKind, RouteSetId, WrittenRef, WrittenRefId,
 };
 use kiln_ast::{DeclId, ExprId, NnsId, QualType};
 use kiln_diag::DiagId;
@@ -1494,6 +1494,13 @@ impl Sema<'_, '_> {
         } else {
             None
         };
+        // `t.::N::m()`: nothing is looked up in the object's class, but
+        // without the `::` it would be (spec/ast.md §18.16.10, WP-5770).
+        let rooted_member = self.written_walk_prov.nns_rooted_member.take().or_else(|| {
+            let dependent = self.written_walk_prov.member_scope_dependent;
+            self.def_only_site(dependent, self.templ.member_scope)
+        });
+        let rooted_member = rooted_member.filter(|_| q.link() == QualLink::Global);
         let nns_dep_member =
             self.written_walk_prov.nns_dep_member_first.take().or(dep_member_scope);
         let nns_member_class = std::mem::take(&mut self.written_walk_prov.nns_member_class_found)
@@ -1533,6 +1540,12 @@ impl Sema<'_, '_> {
         }
         if let Some(first) = nns_dep_member {
             self.written_walk_prov.dep_member_nns_entries.insert(id, first.object);
+            let form = self.written_walk_prov.member_first_form;
+            let site = ObjectSite::new(first.object, first.replaceable, form);
+            self.ast.written_refs.note_object_site(id, site);
+        } else if let Some(first) = rooted_member {
+            let site = ObjectSite::new(first.object, first.replaceable, ObjectSiteForm::Rooted);
+            self.ast.written_refs.note_object_site(id, site);
         }
         let link = RefQualifier::entry(id);
         let dependent_type = match component {
@@ -6118,7 +6131,11 @@ impl Sema<'_, '_> {
     /// The selected raw declaration is a witness to one member path. Keep
     /// the full lookup's evidence while its naming class is still available.
     fn note_forwarded_member_routes(&mut self, id: WrittenRefId, x: ExprId) {
-        if self.ast.written_refs.route_set_id(id).is_some() {
+        // `~B` of `t->N::B::~B()` with `using ::B;` in `N`: what the
+        // definition found is recorded and proves nothing (§18.16.9).
+        if self.ast.written_refs.route_set_id(id).is_some()
+            || self.ast.written_refs.def_only_routes(id).is_some()
+        {
             return;
         }
         let row = *self.ast.written_refs.get(id);
@@ -7404,6 +7421,7 @@ impl Sema<'_, '_> {
             // (spec/ast.md §18.11.1).
             self.ast.written_refs.set_expr_lo(id, written_lo);
         }
+        self.ast.written_refs.link_object_site(id);
         self.note_specifier_member_routes(id, qualifier, None);
         Some(id)
     }
