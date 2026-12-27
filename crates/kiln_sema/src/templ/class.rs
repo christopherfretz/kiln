@@ -3059,12 +3059,16 @@ impl Sema<'_, '_> {
             }
         } else if self.ast.decls.var(v).is_some_and(|x| x.init.is_some())
             && self.ast.modules.owner(v).unit == self.module_current_unit()
-            && (self.is_implicit_static_member(v) || self.is_implicit_var_spec(v))
+            && (self.is_implicit_var_spec(v)
+                || self.is_implicit_static_member(v)
+                    && self.ast.decls.var(v).is_some_and(|x| x.spec.is_inline()))
             && self.ast.governing_explicit_inst_kind(v).is_none()
         {
             // An unevaluated operand instantiated the initializer
             // ([`Self::record_instantiated_var`]). A unit that is imported has
-            // handed over what it instantiated.
+            // handed over what it instantiated. The initializer in the class of
+            // a member that is not inline is constant ([class.static.data]/4),
+            // and its definition outside has a place of its own.
             self.record_ref_var_inst(v);
         }
     }
