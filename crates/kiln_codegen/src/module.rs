@@ -4527,10 +4527,14 @@ impl<'a> Cg<'a> {
         self.add_global_annotations(d, gval(g))?;
         self.note_used_attrs(d, gval(g));
         if needs_init || needs_dtor {
-            // The start registers the destructor and sets the guard. Where
-            // the variable is another object file's, that object may have no
-            // value in it yet, and its own start then does nothing.
-            let perform = needs_init || any_init.is_some() && self.late_shared(first);
+            // A shared const object's storage can come from a unit that
+            // left it zero. For a writable object, just register destruction:
+            // another initializer may already have changed the value.
+            let perform = needs_init
+                || any_init.is_some()
+                    && quals.is_const()
+                    && !has_mutable(ast, ty)
+                    && self.late_shared(first);
             if self.module_var_inits == ModuleVarInitMode::Deferred {
                 self.to_emit.push(Def::VarInit(d, g, perform));
                 self.reserve_module_var_init_slot(first, d);

@@ -315,3 +315,68 @@ fn a_pointer_from_an_image_is_evaluated_again() {
         }
     }
 }
+
+#[test]
+fn an_instantiation_that_needs_an_undefined_function_has_no_image() {
+    let dir = scratch::scratch("record_image_no_definition");
+    let module = "export module m;\nexport { constexpr int f();\n\
+        template<class T> const int x = f(); inline int r() { return x<int>; } }\n";
+    for level in LEVELS {
+        let (got, has) = from_module(&dir, level, module, "int u = x<int>;\n");
+        assert_eq!(got, ["u=global i32 0", "u=global i32 0"], "{level}");
+        assert!(!has, "{level}");
+    }
+}
+
+#[test]
+fn a_holding_object_is_initialized_by_the_start() {
+    let dir = scratch::scratch("record_holding_object");
+    let text = include_str!("sb08_tuple_static_local.cpp").replace("int g()", "inline int g()");
+    for level in LEVELS {
+        let out = ir(&dir, level, &[], &text);
+        assert!(out.contains("@_ZGRZ1gvE1x_ = linkonce_odr global i32 0,"), "{level}: {out}");
+        assert!(
+            out.lines().any(|l| l.contains("store i32") && l.contains("ptr @_ZGRZ1gvE1x_")),
+            "{out}"
+        );
+    }
+}
+
+#[test]
+fn a_shared_start_checks_each_value_before_storing_at_o2() {
+    let dir = scratch::scratch("record_shared_start");
+    let src = r#"namespace N {
+namespace { extern const int v; }
+struct S { char c; double x; const int *p; };
+inline int one = 1;
+inline const S &m = {'a', double(v + 1), &one};
+struct D {int n; constexpr D(int x):n(x){} ~D(){}};
+inline const D d = D(v+1);
+int Q(){ return m.x + d.n; }
+namespace {extern const int v = 4;}
+}"#;
+    for level in LEVELS {
+        for target in ["--target=x86_64-unknown-linux-gnu", "--target=aarch64-linux-gnu"] {
+            let out = ir(&dir, level, &[target, "-O2"], src);
+            assert!(
+                out.lines().any(|l| l.starts_with("@_ZGRN1N1mE_ = ") && l.contains(" global ")),
+                "{out}"
+            );
+            assert_eq!(out.matches("load volatile ").count(), 4, "{out}");
+            for (ty, value) in
+                [("i8", "97"), ("i64", "4617315517961601024"), ("ptr", "@_ZN1N3oneE"), ("i32", "5")]
+            {
+                let (_, body) = out
+                    .split_once(&format!("load volatile {ty},"))
+                    .unwrap_or_else(|| panic!("{out}"));
+                let (before, _) = body
+                    .split_once(&format!("store volatile {ty} {value},"))
+                    .unwrap_or_else(|| panic!("{out}"));
+                assert!(
+                    before.contains(&format!("icmp eq {ty} ")) && before.contains("br i1 "),
+                    "{out}"
+                );
+            }
+        }
+    }
+}

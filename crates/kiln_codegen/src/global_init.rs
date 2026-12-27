@@ -20,14 +20,14 @@ use kiln_ast::decl::DeclKind;
 use kiln_ast::expr::{CastKind, ExprFlags, ExprKind};
 use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_llvm::{
-    Attr, AttrKind, BinOp, CallOpts, ComdatKind, Flags, FuncId, GlobalId, IntPredicate, Linkage,
-    MemOpts, Ordering, TypeId as LTy, Value, Visibility,
+    Attr, AttrKind, BinOp, CallOpts, CastOp, ComdatKind, ConstData, Flags, FuncId, GlobalId,
+    IntPredicate, Linkage, MemOpts, Ordering, TypeId as LTy, Value, Visibility,
 };
 use kiln_source::fx::FxHashMap;
 
 use crate::cleanup::{Cleanup, JumpDest};
 use crate::fir::{Fir, Op, V};
-use crate::func::{Addr, Fx};
+use crate::func::{Addr, Fx, min_align};
 use crate::module::{Cg, R, err, gval};
 
 /// `DelayedCXXInitPosition` value of a variable whose initializer has
@@ -529,7 +529,19 @@ impl Cg<'_> {
             return self.emit_var_init(d, ty, addr, init);
         }
         if perform && let Some(init) = init {
-            self.emit_var_init(d, ty, addr, init)?;
+            if self.late_shared(first)
+                && self.folds.get_var(ast, d, init).is_some()
+                && self.var_destructed_class(d, ty).is_some()
+            {
+                if ast.types.effective_quals(ty).is_const() && !crate::module::has_mutable(ast, ty)
+                {
+                    let k = self.m.global(g).initializer().expect("folded shared object");
+                    let mask = kiln_abi::padding_mask(self.tys.layouter(), ty).unwrap_or_default();
+                    self.store_missing_fields(addr, k, &mask);
+                }
+            } else {
+                self.emit_var_init(d, ty, addr, init)?;
+            }
         }
         // EmitDeclDestroy.
         if let Some(rd) = self.var_destructed_class(d, ty) {
@@ -971,6 +983,7 @@ impl Cg<'_> {
         // `std::initializer_list`) is `constant`.
         let mat = self.materialized_type(t).unwrap_or(ty);
         let constant = init.is_some()
+            && !self.shared_temporary_start(l.extending)
             && ast.types.effective_quals(mat).is_const()
             && !crate::module::has_mutable(ast, mat)
             && self.destructed_class(mat).is_none();
@@ -1041,6 +1054,125 @@ impl Cg<'_> {
         Some(if e == first { ast.exprs.get(mte).ty() } else { ast.exprs.get(e).ty() })
     }
 
+    /// A shared definition from another unit can be zero-filled, or it can
+    /// already contain the value in read-only storage. Only write the fields
+    /// that differ. Use the constant's actual layout (including the active
+    /// union member), skipping undef padding and comparing floats by bits.
+    fn store_missing_fields(&mut self, addr: Addr, value: Value, padding: &[u8]) {
+        let ty = self.m.const_type(value);
+        if matches!(self.m.const_of(value), Some(ConstData::Undef(_) | ConstData::Poison(_))) {
+            return;
+        }
+        if let Some(elems) = self.const_elems(value) {
+            let offsets = self.struct_field_offsets(ty);
+            for (i, k) in elems.into_iter().enumerate() {
+                let field = self.m.const_type(k);
+                let off =
+                    offsets.get(i).copied().unwrap_or_else(|| i as u64 * self.alloc_size(field));
+                let v = if off == 0 {
+                    addr.v
+                } else {
+                    let delta = self.i64c(i128::from(off));
+                    self.gep(LTy::I8, addr.v, vec![delta], true)
+                };
+                let at = Addr { v, ty: field, align: min_align(addr.align, off) };
+                self.store_missing_fields(at, k, padding.get(off as usize..).unwrap_or_default());
+            }
+            return;
+        }
+        // A zero-filled aggregate needs nothing in either definition. It
+        // can contain padding, so never compare it as one integer.
+        if matches!(self.m.const_of(value), Some(ConstData::Zero(_))) {
+            return;
+        }
+        let width = self.m.types.float_width(ty).or_else(|| {
+            self.m.types.vector_info(ty).map(|(el, n, _)| {
+                let bits = self
+                    .m
+                    .types
+                    .int_width(el)
+                    .or_else(|| self.m.types.float_width(el))
+                    .unwrap_or(64);
+                bits * n
+            })
+        });
+        let (bits, mut want) = if let Some(n) = width {
+            let bits = self.m.types.int(n);
+            (bits, self.cast(CastOp::BitCast, V::C(value), bits))
+        } else {
+            (ty, V::C(value))
+        };
+        // Even at -O2 the resolved address may be another object's. The
+        // conditional store must not be speculated into a read-only mapping.
+        let mut old = self.load(bits, addr.v, addr.align, true);
+        if let Some(n) = self.m.types.int_width(bits) {
+            let bytes = n.div_ceil(8) as usize;
+            let mask = &padding[..bytes.min(padding.len())];
+            if mask.iter().any(|&b| b != 0) {
+                let mut words = vec![u64::MAX; bytes.div_ceil(8)];
+                for (i, &m) in mask.iter().enumerate() {
+                    words[i / 8] &= !(u64::from(m) << (8 * (i % 8)));
+                }
+                let keep = V::C(self.m.const_int_words(bits, &words));
+                old = self.bin(BinOp::And, Flags::NONE, old, keep);
+                want = self.bin(BinOp::And, Flags::NONE, want, keep);
+            }
+        }
+        let different = self.icmp(IntPredicate::Ne, old, want);
+        let write = self.f.fir.create_block();
+        let next = self.f.fir.create_block();
+        self.cond_br(different, write, next);
+        self.emit_block(write, false);
+        self.store(want, addr.v, addr.align, true);
+        self.emit_block(next, false);
+    }
+
+    /// A folded outer temporary may contain only pointers. Its referents
+    /// need their own checks even when the pointer values already agree.
+    fn start_folded_temporaries(&mut self, root: ExprId, var: DeclId) -> R<()> {
+        let ast = self.ast;
+        let mut work = vec![root];
+        while let Some(e) = work.pop() {
+            match ast.exprs.get(e).kind() {
+                ExprKind::LambdaExpr | ExprKind::StmtExpr | ExprKind::RequiresExpr => continue,
+                ExprKind::CXXDefaultArgExpr | ExprKind::CXXDefaultInitExpr => {
+                    work.extend(ast.exprs.default_arg_rewritten(e));
+                    continue;
+                }
+                ExprKind::MaterializeTemporaryExpr if ast.exprs.bound_to_lvalue_ref(e) => {
+                    let q = ast.exprs.get(ast.exprs.operand(e)).ty();
+                    if let Some(t) = ast.exprs.lifetime_extended_temporary(e)
+                        && let Some(l) = ast.decls.lifetime_extended(t)
+                        && ast.first(l.extending) == ast.first(var)
+                        && l.value.is_some()
+                        && !crate::module::has_mutable(ast, q)
+                    {
+                        let g = self.let_global(t, q)?;
+                        let k = self.m.global(g).initializer().expect("folded temporary");
+                        let align = self.size_align(q).1;
+                        let addr = Addr { v: V::C(gval(g)), ty: self.m.const_type(k), align };
+                        let mask =
+                            kiln_abi::padding_mask(self.tys.layouter(), q).unwrap_or_default();
+                        self.store_missing_fields(addr, k, &mask);
+                    }
+                }
+                _ => {}
+            }
+            ast.exprs.children_into(e, &ast.lists, &mut work);
+        }
+        Ok(())
+    }
+
+    /// A different unit can supply zeroed storage and expect its start
+    /// to store the value. Either start can win the guard (WP-5804).
+    fn shared_temporary_start(&self, var: DeclId) -> bool {
+        self.ast
+            .decls
+            .var(var)
+            .is_some_and(|v| v.eval.state() == kiln_ast::decl::VarEvalState::NotConstant)
+            && self.em().shared_storage(var)
+    }
+
     /// The address of static-storage temporary `m` of type `sq` and
     /// whether it still needs initializing (clang
     /// `createReferenceTemporary` for `SD_Static` and the
@@ -1051,8 +1183,14 @@ impl Cg<'_> {
             return err(self.loc_of(m), "static temporary without an extending declaration");
         };
         let fresh = !self.gi.temps.contains_key(&t);
-        let has_value = ast.decls.lifetime_extended(t).is_some_and(|l| l.value.is_some());
         let g = self.let_global(t, sq)?;
+        let has_value = ast.decls.lifetime_extended(t).is_some_and(|l| l.value.is_some());
+        if has_value
+            && let Some(l) = ast.decls.lifetime_extended(t)
+            && self.shared_temporary_start(l.extending)
+        {
+            self.start_folded_temporaries(m, l.extending)?;
+        }
         let ty = self.mty(sq);
         let align = self.size_align(sq).1;
         Ok((Addr { v: V::C(gval(g)), ty, align }, fresh && !has_value))

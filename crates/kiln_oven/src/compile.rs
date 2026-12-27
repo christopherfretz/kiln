@@ -595,7 +595,7 @@ impl Oven {
         // The variable that extends the temporaries of `e`: `object`, or the
         // one whose temporaries are folded one by one
         // ([`Oven::fold_temporaries`]), `e` being the initializer of one.
-        let extends = object.or(self.fold_extends);
+        let extends = object.or_else(|| self.fold_extends.as_ref().map(|f| f.var));
         if let Some(at) = root {
             if let Some(&f) = self.thunks_at.get(&(e, at, addr)) {
                 return f;

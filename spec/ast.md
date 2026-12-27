@@ -29993,7 +29993,7 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
     a destructor or not, is started when a member is an operand. Two units can
     differ in these reads and share the variable, so no rule of this kind
     makes all objects of a program agree, clang's own included.
-  - *The form that is right with either* (`kiln_codegen` `Cg::late_shared`).
+  - *Guards for shared storage* (`kiln_codegen` `Cg::late_shared`).
     The data has a guard that says "started": `_ZGV<name>`, an `i64` 1,
     writable, in the variable's comdat and in `@llvm.used`. A GNU `weak`
     variable has no comdat, so its guard has its own, as in clang; there every
@@ -30009,10 +30009,12 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
     more the wrapper is inlined, and a test of `_ZTH<name>` remains), and an IR
     that is not clang's. For the others the guard is for a shared library: its
     start runs on the executable's variable, which can be read-only data.
-    With a non-trivial destructor the data is writable and the guard 0, since
-    the destructor is still to be registered; the start stores the value too:
-    the variable can be another object's, which has zero in it until its own
-    start, and that start does nothing once the guard is set. *Not
+    With a non-trivial destructor the data is writable and the guard starts
+    at zero. The start registers destruction. For a folded `const` object
+    without mutable members it also stores only what is not there yet, as
+    for a shared temporary below. Another unit can supply zeroed storage.
+    For a non-const object the start must preserve changes an earlier
+    initializer made. *Not
     cured:* the reverse, a library of kiln that reads such a variable while it
     starts, where the executable is clang's and starts it later: it reads zero
     (docs/status/deviations.md). Nothing here applies to a variable whose
@@ -30026,22 +30028,32 @@ definition and initializer `e` (`kiln_codegen` `fold::prepass`):
     writable. With kiln's own data the start never runs. The price is one load
     and test of the guard at each pass, as in clang's code for a variable that
     it starts. One with a non-trivial destructor has a guard that is 0, since
-    its destructor is still to be registered, and its start stores the value
-    too, also over kiln's own data.
-  - *The temporaries it extends* (`Oven::fold_temporaries`). `_ZGR1m_` of
-    `inline const int &m = v + 1;` is a shared variable of its own. When `m` is
-    started, clang folds the temporary's initializer where it emits `m`
-    (`CodeGenModule::GetAddrOfGlobalTemporary`): the value is its data and the
-    start only binds the reference. So kiln folds the temporaries of a shared
-    variable there too, whatever the variable's own verdict: at the
-    declaration or instantiation (`const int &m = at(1) + 1;`, noted for a
-    division by zero, is 1 more than the element; `P(v + 1)` has no value
-    there and stays zero), at the end of the outermost block, or at the end of
-    the unit, where code generation does it (`folds_temporaries_here`). Every
-    variable of a named module's unit is emitted at the unit's end. The start
-    does not store such a value: the data can be read-only
-    (`const double &m = v + 1;`). A temporary with a non-trivial destructor
-    has no value; the start builds it.
+    its destructor is still to be registered. The same limits on stores
+    apply as at namespace scope.
+  - *The temporaries it extends* (`Oven::fold_temporaries`). The temporary
+    `_ZGR1m_` of `inline const int &m = v + 1;` is shared storage too.
+    Kiln tries the fold where it emits the variable, at its declaration or
+    instantiation, the end of the outermost block, or the end of the unit
+    (`folds_temporaries_here`). A named module's unit emits its variables
+    at the end of the unit.
+    The fold is all or none. An object holding two references can have a
+    constant pair of addresses even when a referent needs a run-time
+    initializer. Kiln keeps the values together until it has them all,
+    including those of nested temporaries and rewritten default member
+    initializers. Otherwise the start initializes the whole group. A
+    temporary requiring destruction and a structured binding's own holding
+    object (CWG 3135) are left to the start.
+  - *Writable data and a start that stores only what is not there yet.*
+    Clang can emit read-only data and only bind the reference at start-up,
+    or emit writable zeroed storage and store a value at start-up. The
+    linker can select another unit's storage independently of which start
+    wins the guard. Kiln supplies writable data for a shared temporary it
+    folded this way, so clang can write to it. Kiln's start compares each
+    scalar field with its folded value before storing. Pointers compare by
+    address and floats by their representation. Padding is excluded. Equal
+    data can be read-only and receives no write. A temporary bound to an
+    rvalue reference or with mutable members gets the folded data without a
+    store at start-up, since a change could be intentional.
   - *The fact* (§25.2) is that of the storage: *early static* where the
     second fold gave a value, else *dynamic*; never *constant*.
   - *The bits.* `is_init_final` (24) says that every read fails;

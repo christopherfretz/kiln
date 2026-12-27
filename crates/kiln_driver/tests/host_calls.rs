@@ -85,3 +85,55 @@ fn no_artifact_is_written_with_a_handler() {
     }
     std::fs::remove_dir_all(&d).unwrap();
 }
+
+const INDIRECT: &str = r#"
+constexpr unsigned hy(unsigned op) {
+    if consteval {
+        return __builtin_kiln_host_call(op, nullptr, 0, nullptr, 0, nullptr, 0, nullptr, 0);
+    } else { return 9; }
+}
+"#;
+
+/// A refusal while resolving k in the trial does not erase the verdict
+/// on n. The read of v still fails where n is declared (WP-5804).
+#[test]
+fn a_refused_local_ends_only_the_trial() {
+    let dir = scratch("host_trial_local", "h.h", INDIRECT);
+    for operand in ["k", "k + 1", "(k, 1)"] {
+        let src = format!(
+            r#"#include "h.h"
+extern const int v;
+int g1() {{
+    const int k = hy(0);
+    const int n = __builtin_constant_p({operand}) + v;
+    return __builtin_constant_p(n) ? 6 : 7;
+}}
+extern const int v = 4;
+int main() {{ return g1(); }}
+"#
+        );
+        std::fs::write(dir.join("a.cpp"), src).unwrap();
+        for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+            let (code, err) =
+                kiln(&dir, &["-std=c++26", level, FLAG, "-w", "a.cpp", "-o", "a.exe"]);
+            assert_eq!(code, Some(0), "{err}");
+            let status = Command::new(dir.join("a.exe")).status().unwrap();
+            assert_eq!(status.code(), Some(7), "{level} {operand}");
+        }
+    }
+}
+
+/// The initializer the refusal stopped has no verdict of its own. A
+/// required read diagnoses the speculative call itself.
+#[test]
+fn a_refused_initializer_has_no_verdict() {
+    let src = format!(
+        "{INDIRECT}int g1() {{ const unsigned k = hy(0); constexpr unsigned c = k; return c; }}"
+    );
+    let dir = scratch("host_refused_initializer", "a.cpp", &src);
+    for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+        let (code, err) = kiln(&dir, &["-std=c++26", level, FLAG, "-fsyntax-only", "a.cpp"]);
+        assert_eq!(code, Some(1), "{err}");
+        assert!(err.contains("host call during speculative evaluation"), "{err}");
+    }
+}

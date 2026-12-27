@@ -546,7 +546,7 @@ const DESTRUCTOR_KINDS: [(&str, &str, &str); 5] = [
 /// The references and members of the shared library test that refer to a
 /// temporary, a variable of its own (`_ZGR1m_`). clang has the value as its
 /// data and only binds the reference when it starts, so kiln's data has it too.
-/// It can be read-only (`double`, `list`), so kiln's start does not store it.
+/// It can be read-only (`double`, `list`), so kiln must skip an equal store.
 const TEMPORARY_KINDS: [(&str, &str, &str); 11] = [
     ("inline", "inline const int &m = v + 1;", "m"),
     ("member", "struct C { static inline const int &m = v + 1; };", "C::m"),
@@ -623,6 +623,7 @@ fn library_kinds() -> Vec<[String; 3]> {
 /// when kiln wrote it, and its guard, which says "started".
 #[test]
 fn a_shared_library_shares_the_variable() {
+    check_temporary_exclusions();
     const OPEN: &str = "extern \"C\" void *dlopen(const char *, int);\n\
         extern \"C\" void *dlsym(void *, const char *);\n\
         extern \"C\" int printf(const char *, ...);\nint one(); const void *at_one();\n\
@@ -725,4 +726,283 @@ fn a_shared_library_shares_the_variable() {
     });
     wrong.sort();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn a_destructor_registration_preserves_an_earlier_write() {
+    let dir = scratch::scratch("mixed_links_earlier_write");
+    std::fs::write(
+        dir.join("m.cpp"),
+        r#"extern "C" int printf(const char *, ...);
+int *get2();
+int bump = (*get2() += 10);
+int main() { printf("%d\n", *get2()); }
+"#,
+    )
+    .unwrap();
+    for (decl, read) in [
+        ("inline D t = D(v+1);", "t"),
+        ("struct A { static inline D t = D(v+1); };", "A::t"),
+        ("__attribute__((weak)) D t = D(v+1);", "t"),
+    ] {
+        let src = format!(
+            "struct D {{ int n; constexpr D(int x): n(x) {{}} ~D() {{}} }};\n\
+                           namespace N {{ {V}{decl}{V4} }}\nint *get2() {{ return &N::{read}.n; }}\n"
+        );
+        std::fs::write(dir.join("g.cpp"), src).unwrap();
+        for level in LEVELS {
+            for opt in ["-O0", "-O2"] {
+                let got = printed(&dir, &["-std=c++20", level, opt, "m.cpp", "g.cpp"]);
+                assert_eq!(got, "15", "{level} {opt} {decl}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_folded_outer_temporary_cannot_skip_its_referents() {
+    let dir = scratch::scratch("mixed_links_nested");
+    for (decl, read) in [
+        ("inline const B m = INIT;", "m"),
+        ("template<class T> const B t = INIT;", "t<int>"),
+        ("inline const B &get(){ static const B l = INIT; return l; }", "get()"),
+        ("struct S { static inline const B s = INIT; };", "S::s"),
+    ] {
+        let decl = decl.replace("INIT", "{{at(1) + 1}}");
+        let src = format!(
+            r#"extern "C" int printf(const char *, ...);
+int run() {{ return 9; }}
+{NOTED}
+struct C {{ const int &a; const int &k = a + 1; }};
+struct B {{ const C &c; int j = run(); }};
+{decl}
+int main() {{ printf("%d %d\n", {read}.c.a, {read}.c.k); }}
+"#
+        );
+        std::fs::write(dir.join("a.cpp"), src).unwrap();
+        for level in LEVELS {
+            for opt in ["-O0", "-O2"] {
+                let got = printed(&dir, &["-std=c++20", "-w", level, opt, "a.cpp"]);
+                assert_eq!(got, "5 6", "{decl} {opt} {level}");
+            }
+        }
+    }
+}
+
+/// A TLS wrapper can come from any unit, with or without the init
+/// function. Force a real use of the storage even at -O2.
+fn tls_unit(dir: &Path, compiler: &str, level: &str, opt: &str, name: &str, decl: &str) -> bool {
+    let src = format!("{decl}\nconst int *{name}() {{ return &m; }}\n");
+    let file = format!("{name}.cpp");
+    std::fs::write(dir.join(&file), src).unwrap();
+    let mut args = vec!["-std=c++20", "-w", opt, "-c", &file];
+    if compiler == "kiln++" {
+        args.push(level);
+    }
+    run(dir, compiler, &args).is_some()
+}
+
+#[test]
+fn three_tls_definitions_in_every_order() {
+    let dir = scratch::scratch("mixed_links_three");
+    let data = format!("{V}inline thread_local const int m = v + 1;{V4}");
+    let start = format!("{V}inline thread_local const int m = v + 1; static int q = m;{V4}");
+    std::fs::write(
+        dir.join("main.cpp"),
+        r#"extern "C" int printf(const char *, ...);
+const int *a(); const int *b(); const int *c();
+int main() { auto x = a(); auto y = b(); auto z = c();
+    printf("%d %d %d %d\n", *x, *y, *z, x == y && y == z); }
+"#,
+    )
+    .unwrap();
+    run(&dir, "kiln++", &["-c", "main.cpp"]).unwrap();
+    for (level, clang) in LEVEL_CLANG {
+        for opt in ["-O0", "-O2"] {
+            if !tls_unit(&dir, clang, level, opt, "b", &data) {
+                continue;
+            }
+            assert!(tls_unit(&dir, clang, level, opt, "c", &start));
+            assert!(tls_unit(&dir, "kiln++", level, opt, "a", &data));
+            for [a, b, c] in [
+                ["a.o", "b.o", "c.o"],
+                ["a.o", "c.o", "b.o"],
+                ["b.o", "a.o", "c.o"],
+                ["b.o", "c.o", "a.o"],
+                ["c.o", "a.o", "b.o"],
+                ["c.o", "b.o", "a.o"],
+            ] {
+                assert_eq!(
+                    printed(&dir, &["main.o", a, b, c]),
+                    "5 5 5 1",
+                    "{level} {opt} {a} {b} {c}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_tls_declaration_without_a_definition() {
+    let dir = scratch::scratch("mixed_links_declaration");
+    std::fs::write(
+        dir.join("main.cpp"),
+        r#"extern "C" int printf(const char *, ...);
+const int *a(); const int *b();
+int main() { auto x = a(); auto y = b(); printf("%d %d %d\n", *x, *y, x == y); }
+"#,
+    )
+    .unwrap();
+    run(&dir, "kiln++", &["-c", "main.cpp"]).unwrap();
+    for (level, clang) in LEVEL_CLANG {
+        for opt in ["-O0", "-O2"] {
+            for (decl, def) in [(clang, "kiln++"), ("kiln++", clang)] {
+                if !tls_unit(&dir, decl, level, opt, "a", "extern thread_local const int m;") {
+                    continue;
+                }
+                for read in ["", "static int q = m;"] {
+                    let src = format!("{V}inline thread_local const int m = v + 1; {read}{V4}");
+                    if !tls_unit(&dir, def, level, opt, "b", &src) {
+                        continue;
+                    }
+                    for order in [["main.o", "a.o", "b.o"], ["main.o", "b.o", "a.o"]] {
+                        assert_eq!(
+                            printed(&dir, &order),
+                            "5 5 1",
+                            "{level} {opt} {decl} {order:?} {read}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Link both ways as ordinary objects and also let a library's start
+/// run before the executable's. Neither reader may see zero or a partially
+/// initialized object. Encode both members of each class in the result.
+fn check_temporary(name: &str, header: &str, read: &str, expected: i32, only_22: bool) {
+    let dir = scratch::scratch(&format!("shared_temporary_{name}"));
+    let write = |file: &str, text: &str| std::fs::write(dir.join(file), text).unwrap();
+    write("h.h", &format!("extern \"C\" int run();\n{header}\n"));
+    write(
+        "e.cpp",
+        &format!(
+            r#"#define Q q1
+#include "h.h"
+extern "C" int run() {{ return 9; }}
+extern "C" int printf(const char *, ...);
+int lib();
+int main() {{ int a = {read}; printf("%d %d\n", a, lib()); }}
+"#
+        ),
+    );
+    write("l.cpp", &format!("#define Q q2\n#include \"h.h\"\nint lib() {{ return {read}; }}\n"));
+    let want = format!("{expected} {expected}");
+    for (level, clang) in LEVEL_CLANG {
+        if only_22 && level == LEVELS[1] {
+            continue;
+        }
+        for opt in ["-O0", "-O2"] {
+            for (exe, lib) in [("kiln++", clang), (clang, "kiln++")] {
+                let compile = |compiler: &str, file: &str| {
+                    let mut args = vec!["-std=c++20", "-w", opt, "-fPIC", "-c", file];
+                    if compiler == "kiln++" {
+                        args.push(level);
+                    }
+                    run(&dir, compiler, &args)
+                };
+                if compile(exe, "e.cpp").is_none() || compile(lib, "l.cpp").is_none() {
+                    continue;
+                }
+                run(&dir, clang, &["-shared", "l.o", "-o", "libtwo.so"]).unwrap();
+                for args in [
+                    &["e.o", "l.o"][..],
+                    &["l.o", "e.o"],
+                    &["-rdynamic", "e.o", "-L.", "-ltwo", "-Wl,-rpath,$ORIGIN"],
+                ] {
+                    assert_eq!(
+                        printed(&dir, args),
+                        want,
+                        "{name} {level} {opt} {exe} {lib} {args:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_start_stores_only_the_missing_fields() {
+    for (name, form, read) in [
+        ("double", "inline const double &m = v + 1;", "m"),
+        ("list", "struct S { int n; }; inline const S &m = {v + 1};", "m.n"),
+        ("nested", "struct R { const int &r; }; inline const R &m = {v + 1};", "m.r"),
+        ("rvalue", "inline int &&m = v + 1;", "m"),
+    ] {
+        let header = format!("{V}{form} int Q() {{return {read}+1;}}{V4}");
+        check_temporary(&format!("file_{name}"), &header, read, 5, false);
+        check_temporary(
+            &format!("namespace_{name}"),
+            &format!("namespace N {{ {header} }}"),
+            &format!("N::{read}"),
+            5,
+            false,
+        );
+    }
+    check_temporary(
+        "flexible",
+        "struct F { int n; int y[]; }; struct R { const int &r; int k; };\n\
+        inline const F ff = {3, {1, 2}}; inline const R m = {ff.n + 0, run()};",
+        "m.r",
+        3,
+        false,
+    );
+    for (name, value, expected) in [("known", "4", 404), ("late", "v + 1", 505)] {
+        let header = format!(
+            "{V}struct C {{ const int &a; int k = a; }}; struct B {{ const C &c; int k = run(); }};\n\
+            inline const B m = {{{{{value}}}}};{V4}"
+        );
+        check_temporary(name, &header, "100*m.c.a + m.c.k", expected, false);
+    }
+    let header = format!(
+        "{V}struct P {{int n; constexpr P(int x): n(x) {{}} }};\n\
+        struct B {{ const int &r = v + 1; const P &p = P(v + 3); int k = run(); }}; inline const B m{{}};{V4}"
+    );
+    check_temporary("default_members", &header, "100*m.r + m.p.n", 507, true);
+}
+
+fn check_temporary_exclusions() {
+    for (name, form, read) in [
+        (
+            "destructed",
+            "struct D { int n; constexpr D(int x): n(x) {} ~D() {} }; inline const D &m = D(v+1);",
+            "m.n",
+        ),
+        (
+            "rewritten",
+            "struct B { const int &r = v+1; int k; }; inline const B m{.k=run()};",
+            "m.r",
+        ),
+        (
+            "instantiated",
+            "struct R { const int &r; int k; }; template<class T> struct TT { static inline const R x={v+1,run()}; }; template struct TT<int>; static int j=TT<int>::x.r;",
+            "TT<int>::x.r",
+        ),
+    ] {
+        let header = format!("namespace N {{ {V}{form}{V4} }}");
+        // Clang 19 leaves the reference in the rewritten default member
+        // pointing at an alloca in its start. Check kiln alone there.
+        if name == "rewritten" {
+            let dir = scratch::scratch("rewritten_default_19");
+            let src = format!(
+                "extern \"C\" int run() {{ return 9; }}\n{header}\nextern \"C\" int printf(const char*, ...); int main() {{printf(\"%d\\n\",N::m.r);}}"
+            );
+            std::fs::write(dir.join("a.cpp"), src).unwrap();
+            for opt in ["-O0", "-O2"] {
+                assert_eq!(printed(&dir, &["-std=c++20", LEVELS[1], opt, "a.cpp"]), "5");
+            }
+        }
+        check_temporary(name, &header, &format!("N::{read}"), 5, name == "rewritten");
+    }
 }

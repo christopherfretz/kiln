@@ -246,9 +246,14 @@ fn unvalued_temporaries(ast: &Ast, init: ExprId, var: DeclId) -> Vec<(DeclId, Ex
                         ast.exprs.temporary_storage(e),
                         StorageDuration::Static | StorageDuration::Thread
                     )
-                    && !ast.needs_destruction(ast.exprs.get(x).ty())
-                    && value::holding_object(ast, t).is_none()
                 {
+                    // The start must run for the whole group if it must
+                    // construct even one object.
+                    if ast.needs_destruction(ast.exprs.get(x).ty())
+                        || value::holding_object(ast, t).is_some()
+                    {
+                        return Vec::new();
+                    }
                     out.push((t, x));
                 }
             }
@@ -884,6 +889,14 @@ pub(crate) struct CtorStep {
     pub(crate) len: u32,
 }
 
+/// The values are write-once in the AST. Keep even those frozen by a
+/// nested evaluation here until the whole group has succeeded.
+#[derive(Debug)]
+struct TemporaryFold {
+    var: DeclId,
+    values: Vec<(DeclId, ConstValueId)>,
+}
+
 /// The constant evaluator of one translation unit.
 #[derive(Debug)]
 pub struct Oven {
@@ -1040,7 +1053,7 @@ pub struct Oven {
     pub(crate) fold_elements: bool,
     /// The variable whose temporaries are folded one by one
     /// ([`Oven::fold_temporaries`]): the value of one can name another.
-    pub(crate) fold_extends: Option<DeclId>,
+    fold_extends: Option<TemporaryFold>,
     /// The fold is a C static initializer's, which clang evaluates in a
     /// constant context ([`Oven::set_fold_c_static`]).
     pub(crate) fold_c_static: bool,
@@ -2407,13 +2420,10 @@ impl Oven {
         v.filter(|v| automatic_referent(bridge.ast(), v.value).is_none())
     }
 
-    /// Folds the temporaries without a value that initializer `e` of static or
-    /// thread storage variable `var` extends ([class.temporary]/6), where the
-    /// variable is emitted. The variable may still be initialized dynamically:
-    /// clang folds each temporary's own initializer (`CodeGenModule::
-    /// GetAddrOfGlobalTemporary`), and its start then does not store the value
-    /// (WP-5804). One that needs destruction is left to the start, as is a
-    /// structured binding's own object (CWG 3135). Silent; not recorded.
+    /// Fold the static or thread storage temporaries extended by `var` as a
+    /// group. An outer object can be just a pair of addresses: giving it
+    /// data while a referent still needs its initializer would skip that
+    /// initializer at run time (WP-5804).
     pub fn fold_temporaries(&mut self, bridge: &mut dyn SemaBridge, e: ExprId, var: DeclId) {
         let temps = unvalued_temporaries(bridge.ast(), e, var);
         if temps.is_empty() {
@@ -2424,6 +2434,7 @@ impl Oven {
             let base = self.nested_frame_base();
             self.verify_unchecked_vars(bridge, base);
         }
+        let outer = self.fold_extends.replace(TemporaryFold { var, values: Vec::new() });
         let modes = (self.fold_float_ub, self.fold_leaks, self.addr_int);
         (self.fold_float_ub, self.fold_leaks, self.addr_int) = (true, true, true);
         let checking = std::mem::replace(&mut self.checking_next, true);
@@ -2438,17 +2449,22 @@ impl Oven {
         (self.run.lax, self.mem.lax) = lax;
         self.checking_next = checking;
         (self.fold_float_ub, self.fold_leaks, self.addr_int) = modes;
-        // The initializer as a whole has no value, or one that only a rejected
-        // behaviour gave.
-        let outer = self.fold_extends.replace(var);
-        for (t, x) in temps {
-            if bridge.ast().decls.lifetime_extended(t).is_some_and(|l| l.value.is_none())
-                && let Some(v) = self.fold_static(bridge, x, None)
-            {
-                bridge.set_temporary_value(t, v.value);
+        // A call elsewhere in the initializer can prevent the whole
+        // evaluation from succeeding. Try the missing values individually.
+        let complete = temps.into_iter().all(|(t, x)| {
+            if self.fold_extends.as_ref().unwrap().values.iter().any(|&(d, _)| d == t) {
+                return true;
+            }
+            let Some(v) = self.fold_static(bridge, x, None) else { return false };
+            self.fold_extends.as_mut().unwrap().values.push((t, v.value));
+            true
+        });
+        let group = std::mem::replace(&mut self.fold_extends, outer).unwrap();
+        if complete {
+            for (t, v) in group.values {
+                bridge.set_temporary_value(t, v);
             }
         }
-        self.fold_extends = outer;
     }
 
     /// The verdict on automatic variable `var` at its declaration, whose

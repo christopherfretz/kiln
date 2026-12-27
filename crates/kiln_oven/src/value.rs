@@ -791,7 +791,7 @@ impl Oven {
     fn extends_object(&self, ast: &Ast, t: DeclId) -> bool {
         let Some(l) = ast.decls.lifetime_extended(t) else { return false };
         let of = |v: Option<DeclId>| v.is_some_and(|v| ast.first(v) == ast.first(l.extending));
-        of(self.run.object) || of(self.fold_extends)
+        of(self.run.object) || of(self.fold_extends.as_ref().map(|f| f.var))
     }
 
     /// clang `CheckLValueConstantExpression`: a lifetime-extended
@@ -852,7 +852,11 @@ impl Oven {
             if self.run.lax && holding_object(b.ast(), t).is_some() {
                 continue;
             }
-            b.set_temporary_value(t, v);
+            if let Some(group) = &mut self.fold_extends {
+                group.values.push((t, v));
+            } else {
+                b.set_temporary_value(t, v);
+            }
             if self.lets.get(&t).is_some_and(|&p| {
                 self.mem.alloc_any(Ptr::decode(p)).is_some_and(|a| a.flags & flags::EXTERNAL != 0)
             }) {
@@ -3043,7 +3047,11 @@ impl Oven {
             (oven.run.lax, oven.mem.lax) = (lax, lax);
             oven.mem.clear_rejected();
             let host = oven.host_enter(crate::host::HostMode::Silent);
+            // Verification repeats a trial solely to recover reliance
+            // flags. Its host refusal did not stop the enclosing initializer.
+            let stopped = oven.host.stopped;
             let r = oven.unbound(|o| o.eval_at(b, init, Some(d), top));
+            oven.host.stopped = stopped;
             oven.host_leave(host);
             let var_rejected = oven.current_rejected();
             oven.mem.free_heap_of(ctx, &oven.types);
