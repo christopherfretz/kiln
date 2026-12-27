@@ -153,37 +153,32 @@ impl<'a> Form<'a> {
     /// comparison knows the parentheses or a parameter's name.
     fn parted_by_parens(&self) -> bool {
         let types = &self.ast.types;
+        // What is specialized, and its arguments.
+        let parts = |q| match types.canonical_view(q) {
+            TypeView::TemplateSpecialization { name, args, .. } => {
+                Some((Some(types.canonical_template_name(name)), None, args))
+            }
+            TypeView::DependentTemplateSpecialization { nns, name, args, .. } => {
+                Some((None, Some((types.canonical_nns(nns), name)), args))
+            }
+            _ => None,
+        };
         let mut anon = AnonIds::default();
+        let mut mangled = |args| mangle::mangle_template_args(self.ast, &mut anon, args);
         let mut seen: Vec<QualType> = Vec::new();
-        for &q in &self.specializations {
-            let q = self.specialization_named(q);
-            if seen.iter().any(|&o| types.same_type(o, q)) {
+        for &named in &self.specializations {
+            let named = self.specialization_named(named);
+            if seen.iter().any(|&other| types.same_type(other, named)) {
                 continue;
             }
-            for &o in &seen {
-                let (a, b) = match (types.canonical_view(o), types.canonical_view(q)) {
-                    (
-                        TypeView::TemplateSpecialization { name: n, args: a, .. },
-                        TypeView::TemplateSpecialization { name: m, args: b, .. },
-                    ) if types.canonical_template_name(n) == types.canonical_template_name(m) => {
-                        (a, b)
-                    }
-                    (
-                        TypeView::DependentTemplateSpecialization {
-                            nns: x, name: n, args: a, ..
-                        },
-                        TypeView::DependentTemplateSpecialization {
-                            nns: y, name: m, args: b, ..
-                        },
-                    ) if n == m && types.canonical_nns(x) == types.canonical_nns(y) => (a, b),
-                    _ => continue,
-                };
-                let mut args = |list| mangle::mangle_template_args(self.ast, &mut anon, list);
-                if args(a) == args(b) {
-                    return true;
-                }
+            if let Some((template, member, args)) = parts(named)
+                && seen.iter().filter_map(|&other| parts(other)).any(|other| {
+                    (other.0, other.1) == (template, member) && mangled(other.2) == mangled(args)
+                })
+            {
+                return true;
             }
-            seen.push(q);
+            seen.push(named);
         }
         false
     }
