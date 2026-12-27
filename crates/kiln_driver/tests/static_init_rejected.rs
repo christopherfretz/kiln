@@ -258,7 +258,9 @@ fn empty_array_subobjects() {
 
 /// A member inside the second element is static data. The end of an
 /// ordinary member array keeps its past-the-end bit even inside an
-/// incomplete array. The two levels disagree on folding the latter.
+/// incomplete array. The empty array in the second record starts one
+/// record stride later than the first. Both past-the-end references fold
+/// at level 19 only.
 #[test]
 fn empty_array_offsets() {
     let src = source("empty_offsets.cpp");
@@ -274,7 +276,7 @@ fn empty_array_offsets() {
         ]));
         assert!(!ir.contains("@__cxx_global_var_init"), "{level}: {ir}");
         assert!(ir.contains("@data =") && ir.contains("ptr @a, i64 12"), "{level}: {ir}");
-        for (name, expected) in [("past", past), ("inside", 1)] {
+        for (name, expected) in [("past", past), ("inside", 1), ("stride", past)] {
             let line = ir.lines().find(|l| l.starts_with(&format!("@{name} ="))).unwrap();
             assert!(line.contains(&format!("global i32 {expected},")), "{level}: {line}");
         }

@@ -14,7 +14,7 @@
 //! spec/landed/codegen/WP-810.md, spec/landed/codegen/WP-1745.md.
 
 use kiln_abi::target::Arch;
-use kiln_ast::attr::{AttrKind, AttrNode, AttrSyntax};
+use kiln_ast::attr::{AttrKind, AttrNode, AttrSyntax, UnitEffects};
 use kiln_ast::ids::RawId;
 use kiln_ast::{AttrId, DeclId, StringLitId};
 use kiln_diag::DiagId;
@@ -140,7 +140,7 @@ const FMV_22: &[&str] = &[
 ];
 
 /// Whether `k` is one of the mutually exclusive multiversioning kinds.
-fn is_fmv_kind(k: AttrKind) -> bool {
+pub(crate) fn is_fmv_kind(k: AttrKind) -> bool {
     matches!(
         k,
         AttrKind::TARGET
@@ -211,6 +211,10 @@ impl Sema<'_, '_> {
             "cpu_specific" if clang => AttrKind::CPU_SPECIFIC,
             _ => return None,
         };
+        // Not every declaration of the name is joined to this one, and a
+        // compiler can choose the function's address when the program is
+        // loaded (spec/ast.md §25.7).
+        self.ast.attrs.add_unit_effects(UnitEffects::ADDRESSES);
         let shown = format!("'{}'", fmv_name(kind));
         let string_at = |s: &Self, arg: &AttrArg| match arg {
             AttrArg::Expr(e) => {

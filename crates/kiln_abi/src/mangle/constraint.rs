@@ -107,7 +107,7 @@ impl Mangler<'_, '_> {
                 if pack {
                     self.out.push_str("Tp");
                 }
-                if let Some((c, args)) = self.parm_constraint(p) {
+                if let Some((c, args)) = self.parm_constraint(p).filter(|_| !self.unconstrained()) {
                     self.out.push_str("Tk");
                     self.type_constraint(c, &args);
                 } else {
@@ -181,6 +181,9 @@ impl Mangler<'_, '_> {
     /// the depth of its context, the function encoding's name (clang's
     /// `FunctionTypeDepth`, for [`Mangler::function_param_ref`]).
     pub(super) fn requires_clause(&mut self, r: ExprId, trailing: bool) {
+        if self.unconstrained() {
+            return;
+        }
         let saved_fn = self.fn_depth;
         if trailing {
             self.fn_depth = (saved_fn.0 + 1, true);

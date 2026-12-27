@@ -1,0 +1,64 @@
+11:30-11:31  type  'T' -> T@11:17 in=t@11:32
+12:9-12:10  nns  'd' -> d@9:11 in=g@12:12 routes=ord(::->d@9:11)
+12:12-12:13  using-decl  'g' -> d::g@9:19 q=12:9 in=g@12:12 routes=qual(d@9:11->d::g@9:19)
+13:10-13:11  expr  'g' -> (dependent) in=plain@11:24 def=1+adl
+13:10-13:11  expr  'g' def=d::g@9:19 found=g@12:12
+13:10-13:11  expr  'g' -> d::g@34:31 spec=plain<d::K>@11:24 how=adl adl-ns=d@9:11 adl-cls=d::K@9:35 adl-bring=d@9:11<-d::K@9:35 routes=adl-ns(d@9:11->d::g@34:31) cand=adl(d::g@34:19,d::g@34:31,d::g@9:19)
+13:10-13:11  expr  'g' -> d::g@9:19 found=g@12:12 spec=plain<int>@11:24 adl-ns= routes=ord(plain@11:24->g@12:12)
+13:12-13:13  expr  't' -> t@11:32 in=plain@11:24
+16:31-16:32  type  'T' -> T@16:17 in=t@16:33
+17:9-17:10  nns  'd' -> d@9:11 in=g@17:12 routes=ord(::->d@9:11)
+17:12-17:13  using-decl  'g' -> d::g@9:19 q=17:9 in=g@17:12 routes=qual(d@9:11->d::g@9:19)
+18:23-18:24  expr  'g' -> (dependent) in=lambda(type-parameter-0-0)::(lambda)::operator()@18:10 def=1+adl
+18:23-18:24  expr  'g' def=d::g@9:19 found=g@17:12
+18:23-18:24  expr  'g' -> d::g@34:31 spec=lambda<d::K>@16:24 how=adl adl-ns=d@9:11 adl-cls=d::K@9:35 adl-bring=d@9:11<-d::K@9:35 routes=adl-ns(d@9:11->d::g@34:31) cand=adl(d::g@34:19,d::g@34:31,d::g@9:19)
+18:23-18:24  expr  'g' -> d::g@9:19 found=g@17:12 spec=lambda<int>@16:24 adl-ns= routes=ord(lambda@16:24->g@17:12)
+18:25-18:26  expr  't' -> t@16:33 in=lambda(type-parameter-0-0)::(lambda)::operator()@18:10
+18:30-18:31  operator  '(' -> (dependent) close=18:31 in=lambda@16:24 search=operator():per-instantiation(member,conversions)
+18:30-18:31  operator  '(' -> lambda(K)::(lambda)::operator()@18:10 spec=lambda<d::K>@16:24 how=member routes=none search=operator():member+conversions
+18:30-18:31  operator  '(' -> lambda(int)::(lambda)::operator()@18:10 spec=lambda<int>@16:24 how=member routes=none search=operator():member+conversions
+21:32-21:33  type  'T' -> T@21:17 in=t@21:34
+22:9-22:10  nns  'd' -> d@9:11 in=g@22:12 routes=ord(::->d@9:11)
+22:12-22:13  using-decl  'g' -> d::g@9:19 q=22:9 in=g@22:12 routes=qual(d@9:11->d::g@9:19)
+23:30-23:31  expr  'g' -> (dependent) in=generic(type-parameter-0-0)::(lambda)::operator()@23:10 def=1+adl
+23:30-23:31  expr  'g' def=d::g@9:19 found=g@22:12
+23:30-23:31  expr  'g' -> d::g@34:31 spec=generic(K)::(lambda)::operator()<d::K>@23:10 how=adl adl-ns=d@9:11 adl-cls=d::K@9:35 adl-bring=d@9:11<-d::K@9:35 routes=adl-ns(d@9:11->d::g@34:31) cand=adl(d::g@34:19,d::g@34:31,d::g@9:19)
+23:30-23:31  expr  'g' -> d::g@9:19 found=g@22:12 spec=generic(int)::(lambda)::operator()<int>@23:10 adl-ns= routes=ord(generic@21:24->g@22:12)
+23:32-23:33  expr  'x' -> x@23:18 in=generic(type-parameter-0-0)::(lambda)::operator()@23:10
+23:38-23:39  expr  't' -> t@21:34 in=generic@21:24
+23:37-23:38  operator  '(' -> (dependent) close=23:39 in=generic@21:24 search=operator():per-instantiation(member,conversions)
+23:37-23:38  operator  '(' -> generic(K)::(lambda)::operator()<d::K>@23:10 found=generic(K)::(lambda)::operator()@23:10 spec=generic<d::K>@21:24 how=member routes=none search=operator():member+conversions
+23:37-23:38  operator  '(' -> generic(int)::(lambda)::operator()<int>@23:10 found=generic(int)::(lambda)::operator()@23:10 spec=generic<int>@21:24 how=member routes=none search=operator():member+conversions
+26:30-26:31  type  'T' -> T@26:17 in=t@26:32
+27:9-27:10  nns  'd' -> d@9:11 in=g@27:12 routes=ord(::->d@9:11)
+27:12-27:13  using-decl  'g' -> d::g@9:19 q=27:9 in=g@27:12 routes=qual(d@9:11->d::g@9:19)
+29:18-29:19  type  'T' -> T@26:17 in=x@29:20
+29:32-29:33  expr  'g' -> (dependent) in=local(type-parameter-0-0)::L::f@29:16 def=1+adl
+29:32-29:33  expr  'g' def=d::g@9:19 found=g@27:12
+29:32-29:33  expr  'g' -> d::g@34:31 spec=local(K)::L::f@29:16 how=adl adl-ns=d@9:11 adl-cls=d::K@9:35 adl-bring=d@9:11<-d::K@9:35 routes=adl-ns(d@9:11->d::g@34:31) cand=adl(d::g@34:19,d::g@34:31,d::g@9:19)
+29:32-29:33  expr  'g' -> d::g@9:19 found=g@27:12 spec=local(int)::L::f@29:16 adl-ns= routes=ord(local@26:24->g@27:12)
+29:34-29:35  expr  'x' -> x@29:20 in=local(type-parameter-0-0)::L::f@29:16
+31:10-31:11  nns  'L' -> L@28:10 in=local@26:24
+31:13-31:14  expr  'f' -> local(type-parameter-0-0)::L::f@29:16 q=31:10 in=local@26:24 would-be-dep
+31:15-31:16  expr  't' -> t@26:32 in=local@26:24
+34:33-34:34  type  'K' -> d::K@9:35 in=(anonymous)@34:34 routes=ord(d@9:11->d::K@9:35)
+36:12-36:17  expr  'plain' -> plain<int>@11:24 found=plain@11:24 in=ints@36:5 adl-ns= routes=ord(::->plain@11:24)
+36:23-36:29  expr  'lambda' -> lambda<int>@16:24 found=lambda@16:24 in=ints@36:5 adl-ns= routes=ord(::->lambda@16:24)
+36:35-36:42  expr  'generic' -> generic<int>@21:24 found=generic@21:24 in=ints@36:5 adl-ns= routes=ord(::->generic@21:24)
+36:48-36:53  expr  'local' -> local<int>@26:24 found=local@26:24 in=ints@36:5 adl-ns= routes=ord(::->local@26:24)
+37:15-37:20  expr  'plain' -> plain<d::K>@11:24 found=plain@11:24 in=classes@37:5 adl-ns=d@9:11 adl-cls=d::K@9:35 adl-bring=d@9:11<-d::K@9:35 routes=ord(::->plain@11:24)
+37:21-37:22  nns  'd' -> d@9:11 in=classes@37:5 routes=ord(::->d@34:11)
+37:24-37:25  type  'K' -> d::K@9:35 q=37:21 in=classes@37:5 routes=qual(d@9:11->d::K@9:35)
+37:31-37:37  expr  'lambda' -> lambda<d::K>@16:24 found=lambda@16:24 in=classes@37:5 adl-ns=d@9:11 adl-cls=d::K@9:35 adl-bring=d@9:11<-d::K@9:35 routes=ord(::->lambda@16:24)
+37:38-37:39  nns  'd' -> d@9:11 in=classes@37:5 routes=ord(::->d@34:11)
+37:41-37:42  type  'K' -> d::K@9:35 q=37:38 in=classes@37:5 routes=qual(d@9:11->d::K@9:35)
+37:48-37:55  expr  'generic' -> generic<d::K>@21:24 found=generic@21:24 in=classes@37:5 adl-ns=d@9:11 adl-cls=d::K@9:35 adl-bring=d@9:11<-d::K@9:35 routes=ord(::->generic@21:24)
+37:56-37:57  nns  'd' -> d@9:11 in=classes@37:5 routes=ord(::->d@34:11)
+37:59-37:60  type  'K' -> d::K@9:35 q=37:56 in=classes@37:5 routes=qual(d@9:11->d::K@9:35)
+37:66-37:71  expr  'local' -> local<d::K>@26:24 found=local@26:24 in=classes@37:5 adl-ns=d@9:11 adl-cls=d::K@9:35 adl-bring=d@9:11<-d::K@9:35 routes=ord(::->local@26:24)
+37:72-37:73  nns  'd' -> d@9:11 in=classes@37:5 routes=ord(::->d@34:11)
+37:75-37:76  type  'K' -> d::K@9:35 q=37:72 in=classes@37:5 routes=qual(d@9:11->d::K@9:35)
+token-less  13:12  builtin-conversion -> (builtin) in=plain@11:24 spec=plain<int>@11:24 how=builtin
+token-less  18:25  builtin-conversion -> (builtin) in=lambda(type-parameter-0-0)::(lambda)::operator()@18:10 spec=lambda<int>@16:24 how=builtin
+token-less  23:32  builtin-conversion -> (builtin) in=generic(type-parameter-0-0)::(lambda)::operator()@23:10 spec=generic(int)::(lambda)::operator()<int>@23:10 how=builtin
+token-less  29:34  builtin-conversion -> (builtin) in=local(type-parameter-0-0)::L::f@29:16 spec=local(int)::L::f@29:16 how=builtin

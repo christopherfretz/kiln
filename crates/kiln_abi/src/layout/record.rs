@@ -137,7 +137,7 @@ pub(super) fn layout_record(lay: &mut Layouter<'_>, def: DeclId) -> RecordFacts 
     // only through sugar).
     let mut ins = Vec::with_capacity(descs.len());
     for d in &descs {
-        let info = lay.type_info(d.ty);
+        let info = lay.member_info(d.ty);
         let max_align = props::max_align_attr(ast, d.decl, target, &mut |q| lay.type_info(q).align);
         ins.push(FieldIn {
             desc: *d,

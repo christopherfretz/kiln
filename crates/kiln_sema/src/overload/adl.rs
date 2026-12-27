@@ -2,8 +2,12 @@
 //! spec/sema-overload.md §2.2).
 
 use kiln_ast::decl::DeclKind;
+use kiln_ast::expr::ExprDeps;
 use kiln_ast::lookup::LookupFlags;
 use kiln_ast::names::DeclName;
+use kiln_ast::written_refs::{
+    FOUND_INCOMPLETE_DEPTH, FOUND_INCOMPLETE_TEMPLATE_ID, FOUND_INCOMPLETE_UNSEARCHED,
+};
 use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_source::Loc;
 
@@ -13,6 +17,7 @@ use crate::lookup::LookupKind;
 /// The associated namespaces, classes and enumerations of a call's
 /// arguments ([basic.lookup.argdep]/3): the finished-unit set
 /// (`kiln_ast::assoc`, spec/ast.md §29.2).
+use kiln_ast::assoc::AssocIncompleteReason;
 pub(crate) use kiln_ast::assoc::AssocSet;
 
 /// What an argument-dependent lookup saw, for lookup provenance
@@ -30,6 +35,11 @@ pub(crate) struct AdlFacts {
     /// The number of declarations when the lookup ran (its mark,
     /// spec/ast.md §18.17.1 case (b)).
     pub decls: usize,
+    /// Every function the lookup found, once each, as `(decl, found)`
+    /// (spec/ast.md §18.13.11).
+    pub found: Vec<(DeclId, DeclId)>,
+    /// `FOUND_INCOMPLETE_*` bits of `found` ([`Sema::adl_unsearched`]).
+    pub flags: u8,
 }
 
 /// Bound on re-instantiating associated classes
@@ -102,6 +112,166 @@ impl Sema<'_, '_> {
             return;
         }
         self.assoc_type(n.ty(), out, 0);
+    }
+
+    /// Why the lookup of `names` for `args` in the associated set `assoc`,
+    /// which left the call with the candidates `held`, can miss a function
+    /// that [basic.lookup.argdep] or another compiler finds:
+    /// `FOUND_INCOMPLETE_*` bits (spec/ast.md §18.13.11). Completes no
+    /// class.
+    pub(crate) fn adl_unsearched(
+        &self,
+        names: &[DeclName],
+        args: &[ExprId],
+        assoc: &AssocSet,
+        held: &[(DeclId, DeclId)],
+    ) -> u8 {
+        let (more, unknown) = self.unsearched_by_template_id(args);
+        let (mut flags, mut depth) = (0, assoc.incomplete_reasons());
+        if unknown || !more.is_complete() || !assoc.contains_all(&more) {
+            flags |= FOUND_INCOMPLETE_TEMPLATE_ID;
+        }
+        let more = self.named_by_arguments(args, assoc);
+        depth |= more.incomplete_reasons();
+        // A class not completed needs no test here: it is not in `assoc`.
+        if !assoc.contains_all(&more)
+            || self.closure_declared_elsewhere(assoc)
+            || self.friend_declared_elsewhere(names, assoc, held)
+        {
+            flags |= FOUND_INCOMPLETE_UNSEARCHED;
+        }
+        // Only this reason: a class template without a definition and an
+        // invalid type have nothing to find, and neither has a
+        // `std::meta::info` without `<meta>`.
+        if depth.contains(AssocIncompleteReason::DepthLimit) {
+            flags |= FOUND_INCOMPLETE_DEPTH;
+        }
+        flags
+    }
+
+    /// The associated entities of the explicit template arguments of the
+    /// arguments that are template-ids naming functions, which the last
+    /// sentence of [basic.lookup.argdep]/3 adds, g++ searches and clang does
+    /// not; and whether they are not known, because one is dependent. A
+    /// class that is not completed leaves the set incomplete.
+    fn unsearched_by_template_id(&self, args: &[ExprId]) -> (AssocSet, bool) {
+        let mut more = AssocSet::default();
+        let mut unknown = false;
+        for &a in args {
+            let Some((targs, dependent)) = self.function_template_id(a) else { continue };
+            // A dependent one makes the call dependent, so its lookup waits
+            // for the instantiation: unknown if one gets here.
+            unknown |= dependent;
+            let meta = || self.std_meta_assoc();
+            kiln_ast::assoc::add_args_associated_concrete(&self.ast, targs, &mut more, &meta);
+        }
+        (more, unknown)
+    }
+
+    /// What the types of `args` name beside `assoc`, their associated set
+    /// ([basic.lookup.argdep]/3), as g++ takes it and clang does not: the
+    /// class template specializations with dependent arguments in the type
+    /// of a function template of an overload set, the class of a non-static
+    /// member function a set names, with `&` or without it (a static one of
+    /// the set may be meant), and the namespace of a closure type `assoc`
+    /// left out as a template's (WP-6086).
+    fn named_by_arguments(&self, args: &[ExprId], assoc: &AssocSet) -> AssocSet {
+        let mut more = AssocSet::default();
+        let meta = || self.std_meta_assoc();
+        for &a in args {
+            let x = self.addr_operand(a);
+            if self.ast.exprs.get(x).ty() != QualType::OVERLOAD {
+                if assoc.skipped_dependent() {
+                    kiln_ast::assoc::add_type_named(&self.ast, self.ety(a), &mut more, &meta);
+                }
+                continue;
+            }
+            for d in self.overload_members(x) {
+                let d = self.templated_or_self(self.ast.strip_shadow(d));
+                if let Some(t) = self.ast.decls.get(d).ty() {
+                    kiln_ast::assoc::add_type_named(&self.ast, t, &mut more, &meta);
+                }
+                if self.is_implicit_object_member(d)
+                    && let Some(c) = self.ast.decls.get(d).ctx()
+                {
+                    kiln_ast::assoc::add_class_associated(&self.ast, c, &mut more, &meta);
+                }
+            }
+        }
+        more
+    }
+
+    /// The functions the overload set `x` (without parentheses and `&`)
+    /// names.
+    fn overload_members(&self, x: ExprId) -> Vec<DeclId> {
+        if self.ast.exprs.get(x).kind() == kiln_ast::expr::ExprKind::UnresolvedLookupExpr {
+            return self.ast.unresolved_decls(x);
+        }
+        self.member_overload(x)
+            .and_then(|m| self.ovl.members.get(&m))
+            .map_or_else(Vec::new, |m| m.decls.clone())
+    }
+
+    /// Whether `assoc` holds a closure type and not the namespace its
+    /// lambda-expression is written in: the lambda of an alias template,
+    /// which clang and kiln declare where the alias is used and g++ in the
+    /// template's namespace.
+    fn closure_declared_elsewhere(&self, assoc: &AssocSet) -> bool {
+        assoc.classes.iter().any(|&c| {
+            self.ast.closure_text_namespace(c).is_some_and(|ns| !assoc.namespaces.contains(&ns))
+        })
+    }
+
+    /// Whether a class of `assoc` befriends a function or function template
+    /// with a name of `names` that is a member of a namespace `assoc` does
+    /// not hold (`friend void other::f(X);`) and not in `held`. [basic.lookup.argdep]/4.2
+    /// finds it, and so does g++ 16; clang and g++ 14 search the associated
+    /// namespaces only. A specialization is not found by its name.
+    fn friend_declared_elsewhere(
+        &self,
+        names: &[DeclName],
+        assoc: &AssocSet,
+        held: &[(DeclId, DeclId)],
+    ) -> bool {
+        let first = |d| self.ast.first(self.ast.strip_shadow(d));
+        let is_held = |f| held.iter().any(|&(d, _)| first(d) == first(f));
+        assoc.classes.iter().any(|&c| {
+            self.any_friend_of(c, |f| {
+                names.contains(&self.ast.decls.get(f).name())
+                    && matches!(self.kind_of(f), DeclKind::Function | DeclKind::FunctionTemplate)
+                    && self.ast.spec_info(f).is_none()
+                    && !assoc.namespaces.contains(&self.ast.enclosing_namespace_by_ctx(f))
+                    && !is_held(f)
+            })
+        })
+    }
+
+    /// The explicit template arguments of argument `e` that is a
+    /// template-id naming functions, or the address of one, and whether it
+    /// is dependent. One function template's is resolved when it is named
+    /// ([over.over]/5), before the call; several wait for the call.
+    fn function_template_id(&self, e: ExprId) -> Option<(kiln_ast::ArgListId, bool)> {
+        use kiln_ast::expr::{ExprKind, UnaryOp};
+        let exprs = &self.ast.exprs;
+        let mut x = self.ignore_parens(e);
+        if exprs.get(x).kind() == ExprKind::UnaryOperator && exprs.unary_op(x) == UnaryOp::AddrOf {
+            x = self.ignore_parens(exprs.operand(x));
+        }
+        let n = exprs.get(x);
+        let targs = match n.kind() {
+            ExprKind::UnresolvedLookupExpr => self.ast.templates.expr_targs.get(x).copied(),
+            // Not a variable template's.
+            ExprKind::DeclRefExpr | ExprKind::MemberExpr
+                if n.ty() == QualType::OVERLOAD || self.ast.types.is_function(n.ty()) =>
+            {
+                match self.ast.member_access_name(x) {
+                    Some(m) => m.template_args,
+                    None => exprs.decl_ref_extra(x).and_then(|r| r.template_args),
+                }
+            }
+            _ => None,
+        };
+        Some((targs?, n.deps().intersects(ExprDeps::TYPE | ExprDeps::VALUE)))
     }
 
     /// Argument-dependent lookup of `name` (an identifier or an
@@ -212,11 +382,16 @@ impl Sema<'_, '_> {
         self.note_adl_bases_read(assoc.bases_expanded());
         let decls = self.ast.decls.len();
         let before = out.len();
-        let (also, only) = self.adl_lookup_in(name, &assoc, out, explain, None);
+        let mut found = Vec::new();
+        let all = explain.then_some(&mut found);
+        let (also, only) = self.adl_lookup_in(name, &assoc, out, explain, all);
         if out.len() > before {
             self.note_attempt_bound_lookup();
         }
-        explain.then_some(AdlFacts { assoc, also, only, decls })
+        explain.then(|| {
+            let flags = self.adl_unsearched(&[name], args, &assoc, out);
+            AdlFacts { assoc, also, only, decls, found, flags }
+        })
     }
 
     /// The search of argument-dependent lookup for `name` in the associated
@@ -226,7 +401,7 @@ impl Sema<'_, '_> {
     /// declarations) found that the first `out.len()` entries already held
     /// and those only this search found (else two empty lists); with `all`,
     /// appends there every function found, held or not, once each by first
-    /// declaration (spec/ast.md §18.13.10).
+    /// declaration (spec/ast.md §18.13.10, §18.13.11).
     pub(crate) fn adl_lookup_in(
         &mut self,
         name: DeclName,

@@ -229,6 +229,7 @@ impl Sema<'_, '_> {
         // The template's own declaration reads are the specialization's
         // (spec/ast.md §18.14.11, WP-5062).
         self.link_template_extent(tmpl);
+        self.key_scopes.forming_signatures.push((spec, pattern));
         self.enter_formation();
         let r = self.in_inst_context(ctx, |s| {
             s.access_ctx = Some(access);
@@ -244,6 +245,7 @@ impl Sema<'_, '_> {
             r
         });
         self.leave_formation(spec);
+        let _ = self.key_scopes.forming_signatures.pop();
         self.end_extent(sig_eval, Some(spec));
         if let Some(prev) = wkey {
             self.ast.written_refs.set_spec_key(prev);
@@ -586,6 +588,7 @@ impl Sema<'_, '_> {
             // What the instantiated body of a `constexpr` function reads
             // (spec/ast.md §18.14.11).
             sub.sema.act_on_start_body_extent(f);
+            let outer_uses = sub.sema.begin_template_arg_uses(pdef);
             let mut inits_failed = false;
             if sub.sema.kind_of(f) == DeclKind::CXXConstructor {
                 // A constructor template's ctor-initializer, as a class
@@ -629,7 +632,7 @@ impl Sema<'_, '_> {
                 );
             }
             let discarded = std::mem::take(&mut sub.discarded);
-            sub.sema.mark_template_arg_uses(pdef, &discarded);
+            sub.sema.end_template_arg_uses(outer_uses);
             // After the body: a deduced return type is known
             // ([dcl.contract.res]/2).
             sub.function_contracts(f, pdef);
@@ -667,6 +670,15 @@ impl Sema<'_, '_> {
         self.sess_window_end(crate::session::Key::Inst(f), unit);
         self.pop_inst_frame();
     }
+}
+
+/// Why [`Sema::match_function_spec_quiet`] found no specialization.
+#[derive(Clone, Copy)]
+pub(crate) enum SpecMiss {
+    /// No template matches; nothing was said.
+    None,
+    /// More than one matches and none is more specialized; diagnosed.
+    Ambiguous,
 }
 
 /// A function template matched by the declarator of an explicit
@@ -833,7 +845,7 @@ impl Sema<'_, '_> {
                 Some((ext, template_loc)) => {
                     let inst_loc = ext.unwrap_or(template_loc);
                     self.note_explicit_inst_type(m, inst_loc, ty);
-                    self.explicit_inst_attrs(m, &ds.attrs);
+                    self.explicit_inst_attrs(m, &ds.attrs, d);
                     self.explicit_inst_annotations(m, ds, d, name_loc);
                     self.note_explicit_inst_named(m, ext.is_some());
                     self.note_written_inst_target(name_loc, m);
@@ -866,7 +878,7 @@ impl Sema<'_, '_> {
             }
             // clang merges the decl-specifier's attributes only (one after
             // the declarator is dropped; WP-2541).
-            self.explicit_inst_attrs(m.spec, &ds.attrs);
+            self.explicit_inst_attrs(m.spec, &ds.attrs, d);
             self.explicit_inst_annotations(m.spec, ds, d, name_loc);
             let n = self.decl_name(m.template);
             self.check_explicit_inst_scope(m.template, n, d.qualifier.is_some(), name_loc);
@@ -963,7 +975,7 @@ impl Sema<'_, '_> {
             self.builder().push_explicit_inst_qualifier(m.spec, inst_loc, qual_nns);
             return;
         }
-        self.explicit_inst_attrs(m.spec, &ds.attrs);
+        self.explicit_inst_attrs(m.spec, &ds.attrs, d);
         self.explicit_inst_annotations(m.spec, ds, d, loc);
         let n = self.decl_name(m.template);
         self.check_explicit_inst_scope(m.template, n, true, loc);
@@ -1161,7 +1173,7 @@ impl Sema<'_, '_> {
         name: DeclName,
         ty: QualType,
         loc: Loc,
-    ) -> Option<SpecMatch> {
+    ) -> Result<SpecMatch, SpecMiss> {
         let suppress = self.clang_compat >= 22 && !self.inst.suppress_access.replace(true);
         let collecting = self.push_attempt_collector();
         let mut matches = Vec::new();
@@ -1182,10 +1194,12 @@ impl Sema<'_, '_> {
         if suppress {
             self.inst.suppress_access.set(false);
         }
-        match matches.len() {
-            0 => None,
-            1 => matches.pop(),
-            _ => self.match_function_spec_in(templates, None, name, ty, false, loc),
+        match (matches.pop(), matches.is_empty()) {
+            (None, _) => Err(SpecMiss::None),
+            (Some(m), true) => Ok(m),
+            _ => self
+                .match_function_spec_in(templates, None, name, ty, false, loc)
+                .ok_or(SpecMiss::Ambiguous),
         }
     }
 
@@ -1373,7 +1387,7 @@ impl Sema<'_, '_> {
         loc: Loc,
         strict: bool,
     ) -> Option<ExcSpec> {
-        if !self.in_template() {
+        if !self.in_template() || self.exc_resolvable_in_template(s) {
             self.resolve_exception_spec(s, loc);
         }
         let sty = self.declared_fn_type(s)?;
@@ -2268,6 +2282,7 @@ impl Sema<'_, '_> {
         if !attrs.is_empty() {
             self.builder().prepend_attrs(f, &attrs);
         }
+        self.note_lost_attrs(f, ds, d);
         f
     }
 

@@ -778,6 +778,7 @@ impl Sema<'_, '_> {
                     entity,
                     template,
                     poi,
+                    operand: Loc::INVALID,
                     sfinae,
                     args,
                     start: None,

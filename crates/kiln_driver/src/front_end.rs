@@ -15,12 +15,16 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
 
+pub use kiln_abi::startup::{
+    STATIC_INIT_FACTS_VERSION, StartEmission, StartEntry, StartPhase, StartupRefusal,
+    StaticInitFacts, VariableStartup,
+};
 use kiln_ast::Ast;
 use kiln_diag::{Diag, DiagEngine, DiagId, DiagOptions, DiagSink, Diagnostic, Level};
 pub use kiln_diag::{
-    DiagRecord, EvalFrames, FrameChain, InstPhase, InstantiationFrame, MacroChain, NoteKind,
-    Physical, PhysicalLoc, PrimaryRange, RecordLocation, SiteLoc, Spelling, Subject, SubjectRole,
-    SubjectSite, TokenSite,
+    DiagRecord, EvalFrames, FrameChain, InclusionEnd, InstPhase, InstantiationFrame, MacroChain,
+    NoteKind, Physical, PhysicalLoc, PrimaryRange, RecordLocation, SiteLoc, Spelling, Subject,
+    SubjectRole, SubjectSite, TokenSite,
 };
 use kiln_parse::{ParseOptions, ParsedTu, TokenTable};
 use kiln_pp::{LookupLog, Preprocessor, SearchEvent};
@@ -35,11 +39,16 @@ use kiln_source::symbol::Interner;
 use kiln_source::{FileId, Loc, Overlay, SourceManager, Span, WorkDir};
 
 use crate::args::{Action, Args, ModuleHeaderJob};
+use crate::compiler_identity::CommandProgram;
 use crate::env::Environment;
+use crate::gcc_selection::GccSelection;
 use crate::pp_cmd::Job;
 use crate::syntax_cmd::SyntaxJob;
 use crate::toolchain::LangStd;
 use crate::{Engines, EntryRules, SharedWriter};
+
+mod parsed_unit;
+pub use parsed_unit::ParsedUnit;
 
 /// How one run behaves. `Default` is: diagnostics discarded, no lookup
 /// log, a thread of its own, the PCH probe on, the process environment,
@@ -363,6 +372,10 @@ pub struct FrontEnd<'r, 'sm> {
     pub(crate) args: &'r Args,
     /// Realized header search list identity ([`kiln_pp::SearchList::identity_text`]).
     pub(crate) search_identity: &'r str,
+    /// The GCC installation whose headers the unit read, and why that one
+    /// (WP-5681). [`crate::gcc_selection::gcc_selection`] gives it without
+    /// a parse.
+    pub gcc: &'r GccSelection,
     /// How far the unit got: [`UnitEnd::Complete`], unless
     /// [`FrontEndOptions::call_on_cut_short`] is set (WP-5444).
     pub unit_end: &'r UnitEnd,
@@ -417,6 +430,8 @@ pub struct PreprocessUnit<'r, 'sm> {
     pub pp: &'r Preprocessor<'sm, 'r>,
     /// The target.
     pub target: &'r Target,
+    /// The GCC installation of the unit (as [`FrontEnd::gcc`]).
+    pub gcc: &'r GccSelection,
     /// The language standard of the input.
     pub lang: &'r LangStd,
     /// Whether the input ran in assembler-with-cpp mode (`.S`, `.sx`,
@@ -885,11 +900,32 @@ impl std::error::Error for FrontEndError {
 pub fn run_front_end<R: Send>(
     argv0: &str,
     command_line: &[String],
-    mut options: FrontEndOptions,
+    options: FrontEndOptions,
     f: impl FnOnce(&FrontEnd<'_, '_>) -> R + Send,
 ) -> Result<FrontEndReport<R>, FrontEndError> {
+    run_front_end_unit(argv0, command_line, options, |unit| f(&unit.front_end()))
+}
+
+/// [`run_front_end`] with the unit itself instead of a view of it: `f`
+/// takes the [`ParsedUnit`], reads it through [`ParsedUnit::front_end`],
+/// and can ask it for what adds to it
+/// ([`ParsedUnit::static_init_facts`]).
+///
+/// # Errors
+///
+/// [`run_front_end`]'s.
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "the options belong to the call (the entry's signature): they own the overlay"
+)]
+pub fn run_front_end_unit<R: Send>(
+    argv0: &str,
+    command_line: &[String],
+    mut options: FrontEndOptions,
+    f: impl FnOnce(ParsedUnit<'_, '_>) -> R + Send,
+) -> Result<FrontEndReport<R>, FrontEndError> {
     let (base, command_line) = prepare_entry_command_line(argv0, command_line, &mut options)?;
-    run_front_end_with_fixed_clock(argv0, &command_line, options, &base, None, f)
+    run_unit_with_fixed_clock(argv0, &command_line, options, &base, None, f)
 }
 
 /// Resolves the base working directory and expands GNU `@file` response files
@@ -924,6 +960,21 @@ pub(crate) fn run_front_end_with_fixed_clock<R: Send>(
     base: &WorkDir,
     fixed_date_time: Option<(String, String)>,
     f: impl FnOnce(&FrontEnd<'_, '_>) -> R + Send,
+) -> Result<FrontEndReport<R>, FrontEndError> {
+    run_unit_with_fixed_clock(argv0, command_line, options, base, fixed_date_time, |unit| {
+        f(&unit.front_end())
+    })
+}
+
+/// [`run_front_end_with_fixed_clock`] for [`run_front_end_unit`].
+#[allow(clippy::needless_pass_by_value, reason = "matches run_front_end: options own the overlay")]
+fn run_unit_with_fixed_clock<R: Send>(
+    argv0: &str,
+    command_line: &[String],
+    options: FrontEndOptions,
+    base: &WorkDir,
+    fixed_date_time: Option<(String, String)>,
+    f: impl FnOnce(ParsedUnit<'_, '_>) -> R + Send,
 ) -> Result<FrontEndReport<R>, FrontEndError> {
     run_on_worker(command_line, options.own_thread, || {
         run_here(argv0, command_line, &options, base, fixed_date_time.as_ref(), f)
@@ -1109,14 +1160,17 @@ pub(crate) struct Unit<'u, 'sm> {
     pub(crate) sm: &'sm SourceManager,
     pub(crate) interner: &'u Arc<Interner>,
     pub(crate) engine: &'u DiagEngine<'sm>,
-    pub(crate) tu: &'u ParsedTu,
-    pub(crate) sema: Option<&'u kiln_sema::FinishedSema<'u, 'sm>>,
+    pub(crate) tu: &'u mut ParsedTu,
+    pub(crate) sema: Option<kiln_sema::FinishedSema<'u, 'sm>>,
+    /// The unit continues a restored precompiled header.
+    pub(crate) restored: bool,
     pub(crate) target: &'u Target,
     pub(crate) lang: &'u LangStd,
     pub(crate) popts: &'u ParseOptions,
     pub(crate) main: Option<FileId>,
     pub(crate) args: &'u Args,
     pub(crate) search_identity: &'u str,
+    pub(crate) gcc: GccSelection,
 }
 
 type ErrorDiagLog = Arc<Mutex<Vec<(Option<DiagId>, String)>>>;
@@ -1133,14 +1187,14 @@ pub(crate) struct Hooks<'h> {
     /// Set when the unit is parsed: how far it got, with the overlay
     /// loaders that failed by then (`FrontEndReport::unit_end`, WP-5444).
     unit_end: Option<UnitEnd>,
-    see: &'h mut dyn FnMut(&FrontEnd<'_, '_>),
+    see: &'h mut dyn FnMut(ParsedUnit<'_, '_>),
 }
 
 impl Hooks<'_> {
     /// Calls the closure on `unit` and `pp`, the lookup log taken from
     /// `pp` when one was asked for; on a unit that is not
     /// [`UnitEnd::Complete`], only with `call_on_cut_short` (WP-5444).
-    pub(crate) fn see<'sm>(&mut self, unit: &Unit<'_, 'sm>, pp: &mut Preprocessor<'sm, '_>) {
+    pub(crate) fn see<'sm>(&mut self, unit: Unit<'_, 'sm>, pp: &mut Preprocessor<'sm, '_>) {
         let parsed = parsed_unit_end(unit.sm, unit.engine, unit.tu.stop);
         let end = self.unit_end.insert(unit_end(Some(parsed), &unit.sm.overlay_failures().list()));
         if !end.is_complete() && !self.call_on_cut_short {
@@ -1159,33 +1213,26 @@ impl Hooks<'_> {
         let lookups = if self.pp.record_lookups { pp.take_lookup_log() } else { None };
         let consulted = consulted(unit.sm, pp, &self.pp.events.borrow(), self.pp.consulted_bytes);
         let error_diags = self.error_diags.lock().unwrap_or_else(PoisonError::into_inner).clone();
-        let fe = FrontEnd {
+        (self.see)(ParsedUnit {
             sm: unit.sm,
             interner: unit.interner,
-            diags: unit.engine,
-            ast: &unit.tu.ast,
+            engine: unit.engine,
+            tu: unit.tu,
             sema: unit.sema,
-            oven: &unit.tu.oven,
+            restored: unit.restored,
             pp,
             target: unit.target,
             lang: unit.lang,
-            parse_options: unit.popts,
-            main_file: unit.main,
-            tokens: unit.tu.tokens,
-            token_table: unit.tu.token_table.as_ref(),
+            popts: unit.popts,
+            main: unit.main,
             consulted: &consulted,
             lookups: lookups.as_ref(),
-            ambient_log: &unit.tu.ambient_log,
-            ambient_in_inst_reads: unit.tu.ambient_in_inst_reads,
-            pos_reads: &unit.tu.pos_reads,
-            answers: &unit.tu.answers,
-            ordered_pragmas: &unit.tu.ordered_pragmas,
             error_diags: &error_diags,
             args: unit.args,
             search_identity: unit.search_identity,
-            unit_end: &end,
-        };
-        (self.see)(&fe);
+            gcc: &unit.gcc,
+            end: &end,
+        });
     }
 }
 
@@ -1195,6 +1242,7 @@ pub(crate) struct PreprocessedUnit<'u, 'sm> {
     pub(crate) interner: &'u Arc<Interner>,
     pub(crate) engine: &'u DiagEngine<'sm>,
     pub(crate) target: &'u Target,
+    pub(crate) gcc: GccSelection,
     pub(crate) lang: &'u LangStd,
     pub(crate) asm: bool,
     pub(crate) main: Option<FileId>,
@@ -1234,6 +1282,7 @@ impl PreprocessHooks<'_> {
             diags: unit.engine,
             pp,
             target: unit.target,
+            gcc: &unit.gcc,
             lang: unit.lang,
             asm: unit.asm,
             main_file: unit.main,
@@ -1608,14 +1657,8 @@ pub(crate) fn entry_args(
     work_dir: &WorkDir,
     response_files_expanded: bool,
 ) -> Args {
-    let mut args = if response_files_expanded {
-        Args::parse_expanded_as(argv0, command_line)
-    } else {
-        Args::parse_as(argv0, command_line)
-    };
-    args.env = env.clone();
+    let mut args = Args::parse_command(argv0, command_line, response_files_expanded, env, work_dir);
     args.no_side_outputs = true;
-    args.resolve_work_dir(work_dir);
     args
 }
 
@@ -1626,7 +1669,7 @@ fn run_here<R>(
     options: &FrontEndOptions,
     base: &WorkDir,
     fixed_date_time: Option<&(String, String)>,
-    f: impl FnOnce(&FrontEnd<'_, '_>) -> R,
+    f: impl FnOnce(ParsedUnit<'_, '_>) -> R,
 ) -> Result<FrontEndReport<R>, FrontEndError> {
     let mut args =
         entry_args(argv0, command_line, &options.environment, base, options.response_files);
@@ -1656,9 +1699,9 @@ fn run_here<R>(
     let host = Host::new(options.stderr.clone());
     let mut f = Some(f);
     let mut value = None;
-    let mut see = |fe: &FrontEnd<'_, '_>| {
+    let mut see = |unit: ParsedUnit<'_, '_>| {
         if let Some(f) = f.take() {
-            value = Some(f(fe));
+            value = Some(f(unit));
         }
     };
     let stderr = options.stderr.clone().unwrap_or_else(|| SharedWriter::new(std::io::sink()));
@@ -1828,13 +1871,14 @@ pub(crate) fn prepare<R>(
     let diag_opts = crate::diag_options(args);
     let dsm = SourceManager::new();
     let drv = engines.make(&dsm, &crate::driver_options(&diag_opts), Some(&args.program));
-    if crate::refuse_clang_command(args, &drv) {
+    let program = CommandProgram::of(args);
+    if crate::refuse_clang_command(args, &program, &drv) {
         drv.flush();
         engines.done(&drv);
         return None;
     }
     crate::command_line_checks(args, &drv);
-    let tc = crate::toolchain_of(args, &drv);
+    let tc = crate::toolchain_for(args, &program, &drv);
     crate::toolchain_checks(args, &tc, &drv);
     // An explicitly named LLVM that is not usable stops everything
     // (spec/driver.md "LLVM discovery").
@@ -1844,11 +1888,7 @@ pub(crate) fn prepare<R>(
         return None;
     }
     if args.verbose {
-        crate::print_version(
-            &mut stderr.clone(),
-            &tc,
-            Some((args.predef.clang_compat, args.predef.clang_compat_source)),
-        );
+        crate::print_version(&mut stderr.clone(), &tc, args, true);
     }
     let inputs = crate::existing_inputs(args, overlay, &drv);
     let refuse = |drv: &DiagEngine<'_>| {

@@ -143,7 +143,7 @@ impl Sema<'_, '_> {
             }
             let methods: Vec<DeclId> = self
                 .ast
-                .members(def)
+                .own_members(def)
                 .filter(|&m| {
                     matches!(
                         self.kind_of(m),

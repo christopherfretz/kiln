@@ -20,6 +20,7 @@ use kiln_sema::target::Target;
 use kiln_source::{FileId, Loc, SourceManager, Span};
 
 use crate::front_end::Hooks;
+use crate::gcc_selection::GccSelection;
 use crate::pp_cmd::{Job, JobResult, PpInputs};
 use crate::{SharedWriter, make_engine};
 
@@ -28,7 +29,7 @@ use crate::{SharedWriter, make_engine};
 pub struct SyntaxJob<'j>(pub Job<'j>);
 
 /// The dump options of `-fdump-ast=<opts>` (`ids`, `locs`, `canonical`,
-/// `implicit`, `all-files`), or the unknown option.
+/// `implicit`, `all-files`, `lexical`), or the unknown option.
 pub fn dump_options<'a>(
     opts: &str,
     filter: Option<String>,
@@ -48,6 +49,7 @@ pub fn dump_options<'a>(
             "canonical" => d.canonical_types = true,
             "implicit" => d.implicit = true,
             "all-files" => d.all_files = true,
+            "lexical" => d.lexical = true,
             _ => return Err(o.to_owned()),
         }
     }
@@ -247,6 +249,7 @@ impl SyntaxJob<'_> {
         // on to the end after a fatal error.
         while !pp.next().is_eof() {}
         drop(pp);
+        self.0.args.write_discard_log(tu.discard_log.as_ref(), engine);
         engine.flush();
         let after = [
             (engine.error_count() > 0, "errors"),
@@ -381,6 +384,7 @@ impl SyntaxJob<'_> {
             written_refs: a.written_refs || crate::env::verify_written_refs(&a.env),
             written_ref_keys: a.written_ref_keys,
             written_ref_marks: a.written_ref_marks,
+            omit_completion_places: a.omit_completion_places,
             discard_check: a.discard_check.clone(),
             static_init_facts: a.static_init_facts,
             fn_names: a.fn_names,
@@ -388,6 +392,9 @@ impl SyntaxJob<'_> {
             drain_inst_chains: a.drain_inst_chains,
             fn_names_verify: crate::env::fn_names_verify(&a.env),
             decl_order_verify: crate::env::decl_order_verify(&a.env),
+            verify_lexical_lists: crate::env::verify_lexical_lists(&a.env),
+            fault_lexical_lists: crate::env::fault_lexical_lists(&a.env),
+            verify_held_vars: crate::env::verify_held_vars(&a.env),
             decl_extents: a.decl_extents,
             ns_layout: !a.no_ns_layout,
             clause_extents: a.clause_extents,
@@ -563,6 +570,7 @@ impl SyntaxJob<'_> {
                 hooks,
                 search_identity,
                 sema: None,
+                restored: true,
             };
             self.after_parse(sm, engine, tu, pp, deps, main_id, &target, result, fin);
             return;
@@ -601,7 +609,8 @@ impl SyntaxJob<'_> {
             dump_opts,
             hooks,
             search_identity,
-            sema: sema.as_ref(),
+            sema,
+            restored: false,
         };
         self.after_parse(sm, engine, tu, pp, deps, main_id, &target, result, fin);
     }
@@ -684,7 +693,8 @@ impl SyntaxJob<'_> {
         // From the run's environment, not the process's (spec/driver.md
         // "Front-end library entry").
         tu.ast.written_refs.set_raw_dump(crate::env::wref_raw(&a.env));
-        let Finish { interner, popts, verify, dump_opts, hooks, search_identity, sema } = fin;
+        let Finish { interner, popts, verify, dump_opts, hooks, search_identity, sema, restored } =
+            fin;
         let entry = hooks.is_some() || a.no_side_outputs;
         job.note_image_imports(&pp);
         if engine.error_count() == 0 && !entry {
@@ -703,16 +713,18 @@ impl SyntaxJob<'_> {
                 sm,
                 interner,
                 engine,
-                tu: &tu,
+                tu: &mut tu,
                 sema,
+                restored,
                 target,
                 lang: &job.std,
                 popts,
                 main: main_id,
                 args: job.args,
                 search_identity,
+                gcc: GccSelection::of(job.args, job.toolchain),
             };
-            h.see(&unit, &mut pp);
+            h.see(unit, &mut pp);
         }
         let pp_record = if a.dump_pp_record {
             pp.record().map(|r| r.dump_with(sm, pp.interner(), &[], a.pp_record_dump_options()))
@@ -726,10 +738,19 @@ impl SyntaxJob<'_> {
         drop(pp);
         result.dep_list = deps;
         job.write_image_reports(sm, tu.image_census.as_ref(), engine);
+        a.write_discard_log(tu.discard_log.as_ref(), engine);
         if !entry {
-            a.constexpr.write_report(&tu.oven, sm, engine);
+            a.constexpr.write_report(&a.input_files, &tu.oven, sm, engine);
             let mut err = job.stderr.clone();
-            a.constexpr.write_profile(&tu.oven, &tu.ast, sm, main_id, engine, &mut err);
+            a.constexpr.write_profile(
+                &a.input_files,
+                &tu.oven,
+                &tu.ast,
+                sm,
+                main_id,
+                engine,
+                &mut err,
+            );
         }
         if !tu.inst_report.is_empty() {
             engine.flush();
@@ -756,6 +777,7 @@ impl SyntaxJob<'_> {
         }
         if a.dump_written_refs {
             tu.ast.written_refs.set_spelling_dump(a.dump_written_ref_spellings);
+            tu.ast.written_refs.set_entity_dump(a.dump_key_entities);
             result.output.push_str(&tu.ast.written_refs.dump(&tu.ast, sm, main_id));
         }
         if a.dump_selection_coverage {
@@ -764,15 +786,10 @@ impl SyntaxJob<'_> {
                 .push_str(&tu.ast.written_refs.dump_selection_coverage(&tu.ast, sm, main_id));
         }
         if a.dump_written_ref_census {
-            result.output.push_str(&tu.ast.written_refs.dump_census(&tu.ast));
-            if !tu.shadow_failed_repeat_mismatches.is_empty() {
-                use std::fmt::Write as _;
-                let _ = writeln!(
-                    result.output,
-                    "census-shadow-repeat-mismatches {}",
-                    tu.shadow_failed_repeat_mismatches.len()
-                );
-            }
+            let mismatches = tu.shadow_failed_repeat_mismatches.len();
+            result
+                .output
+                .push_str(&crate::written_ref_keys::written_ref_census(&tu.ast, mismatches));
         }
         if a.dump_deduction_inputs {
             result
@@ -846,7 +863,9 @@ struct Finish<'f, 'h, 'sm> {
     dump_opts: Option<DumpOptions<'sm>>,
     hooks: Option<&'f mut Hooks<'h>>,
     search_identity: &'f str,
-    sema: Option<&'f kiln_sema::FinishedSema<'f, 'sm>>,
+    sema: Option<kiln_sema::FinishedSema<'f, 'sm>>,
+    /// The unit continues a restored precompiled header.
+    restored: bool,
 }
 
 impl SyntaxJob<'_> {

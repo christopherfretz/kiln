@@ -388,7 +388,9 @@ fn unsized_element(ast: &kiln_ast::Ast, mut e: ExprId, mut pointer: bool) -> Uns
                 };
                 let Some(d) = regs::direct_callee(ast, e) else { return UnsizedElement::No };
                 let addressof = kiln_ast::decl::builtin::ADDRESSOF;
-                if ast.decls.builtin_id(d) != Some(addressof) && !is_std_builtin(ast, d) {
+                if pointer == exprs.get(e).value_category().is_glvalue()
+                    || ast.decls.builtin_id(d) != Some(addressof) && !is_std_builtin(ast, d)
+                {
                     return UnsizedElement::No;
                 }
                 (e, pointer) = (x, false);
@@ -624,8 +626,12 @@ impl Oven {
         addr: bool,
     ) -> u32 {
         let root = self.srcloc_root.take();
-        if let Some(at) = root {
-            if let Some(&f) = self.thunks_at.get(&(e, at, addr)) {
+        if let Some(s) = root {
+            // A fold of a part of the use's initializer is made once per
+            // use ([`Oven::fold_rvalue_in`]): neither read nor kept here.
+            if s.own_pos
+                && let Some(&f) = self.thunks_at.get(&(e, s.at, addr))
+            {
                 return f;
             }
         } else if let Some(&f) = self.thunks.get(&(e, object, addr)) {
@@ -668,7 +674,7 @@ impl Oven {
             None => None,
         };
         let mut c = Compiler::new(self, b);
-        c.srcloc = root.map(|at| SrcLocScope { at, own_pos: true });
+        c.srcloc = root;
         let entry = c.here();
         let ty = c.ety(e);
         if let Some(d) = object {
@@ -739,8 +745,10 @@ impl Oven {
         f.nregs = nregs;
         f.ret = ret;
         match root {
-            Some(at) => {
-                self.thunks_at.insert((e, at, addr), idx);
+            Some(s) => {
+                if s.own_pos {
+                    self.thunks_at.insert((e, s.at, addr), idx);
+                }
                 self.last_thunk = None;
             }
             None => {
@@ -1283,6 +1291,7 @@ impl Oven {
         let ast = b.ast();
         if ast.decls.get(def).has(kiln_ast::decl::DeclFlags::INVALID) {
             self.funcs[idx as usize].state = FState::Invalid;
+            b.body_done(d, body);
             return;
         }
         let params: Vec<DeclId> = ast
@@ -1429,6 +1438,7 @@ impl Oven {
             b.ast().decls.get(def).kind(),
             DeclKind::CXXConstructor | DeclKind::CXXDestructor
         );
+        b.body_done(d, body);
         let light = !structor && !crate::kbc::makes_frame_object(&self.code, entry as usize, end);
         let f = &mut self.funcs[idx as usize];
         f.entry = entry;
@@ -4446,7 +4456,7 @@ impl Compiler<'_> {
         }
         let v = ast.decls.var(d)?;
         v.init?;
-        let kiln_ast::decl::VarEvalState::Value(cv) = v.eval.state() else { return None };
+        let kiln_ast::decl::VarEvalState::Value(cv) = ast.var_eval_state(d)? else { return None };
         let q = n.ty()?;
         if !is_literal_type(ast, q) {
             return None;
@@ -4497,7 +4507,7 @@ impl Compiler<'_> {
         let ast = self.b.ast();
         let n = *ast.decls.get(d);
         let Some(init) = ast.decls.var(d).and_then(|v| v.init) else { return false };
-        let rej = ast.var_eval_rejected(d);
+        let rej = ast.var_value_rejected(d);
         let q = n.ty().unwrap_or(QualType::INT);
         let ty = self.ty(q);
         let p = match self.locals.get(&d).copied() {
@@ -5197,6 +5207,11 @@ impl Compiler<'_> {
     fn trait_expr(&mut self, e: ExprId, dst: u32, ty: OTy) {
         let ast = self.ast();
         let kind = ast.exprs.trait_kind(e);
+        if let Some(v) = ast.exprs.fixed_alignof(e) {
+            let (w, s) = int_of(self.kind(ty)).unwrap_or((64, false));
+            self.konst(dst, crate::arith::canon(u128::from(v), w, s));
+            return;
+        }
         let q = if let Some(q) = ast.exprs.trait_type_arg(e) {
             q
         } else {
@@ -5225,7 +5240,7 @@ impl Compiler<'_> {
             }
         }
         let t = self.ty(q);
-        if self.o.types.has_missing_layout(t) {
+        if self.o.types.has_missing_layout(self.b.ast(), t) {
             return self.trap(e, "");
         }
         let v = match kind {
@@ -5266,7 +5281,11 @@ impl Compiler<'_> {
             return None;
         }
         let (size, align) = self.b.opaque_size_align(q);
-        (size != 0).then_some(align)
+        // An array of unknown or variable bound has an alignment and no
+        // size.
+        let unbounded = matches!(self.ast().types.canonical_view(q), TypeView::IncompleteArray(_))
+            || is_vla(self.ast(), q);
+        (size != 0 || unbounded).then_some(align)
     }
 
     /// Encodes any non-default typedef/`TypeAttrKind::Aligned` alignments
@@ -6269,15 +6288,17 @@ impl Compiler<'_> {
                     self.emit_at(Op::INeg, int_aux(w as u8, false), &[dst, r], e);
                 }
             }
-            CastKind::Dependent
-            | CastKind::ToUnion
-            | CastKind::IntegralRealToComplex
+            // A complex conversion's result is a complex value, initialized in
+            // memory (`init_inner`, `cx_op`) and never asked for as a scalar;
+            // a context that did would have no constant value.
+            CastKind::IntegralRealToComplex
             | CastKind::FloatingRealToComplex
             | CastKind::IntegralComplexCast
             | CastKind::FloatingComplexCast
             | CastKind::IntegralComplexToFloatingComplex
-            | CastKind::FloatingComplexToIntegralComplex => unreachable!(
-                "`cast` evaluates a scalar result: a dependent cast is value-dependent, never compiled (`dependent_trap`); a union cast is never built (and would have class type) and a complex conversion's result is a complex value, initialized in memory (`init_inner`, `cx_op`): {ck:?}"
+            | CastKind::FloatingComplexToIntegralComplex => self.throw_invalid(e),
+            CastKind::Dependent | CastKind::ToUnion => unreachable!(
+                "`cast` evaluates a scalar result: a dependent cast is value-dependent, never compiled (`dependent_trap`), and a union cast is never built (and would have class type): {ck:?}"
             ),
         }
     }
@@ -6590,13 +6611,23 @@ impl Compiler<'_> {
         let ast = self.ast();
         let ops = ast.exprs.binary_conditional_operands(e, &ast.lists);
         let common = ops[0];
-        let v = if self.node(common).value_category().is_glvalue() {
-            Opaque::Lv(self.lv(common, acc))
-        } else {
-            Opaque::Rv(self.rv(common))
-        };
+        let v = self.bind_source(common, acc);
         self.opaque.insert(common, v);
         ops
+    }
+
+    /// The value of `src`, evaluated once for the `OpaqueValueExpr`s naming
+    /// it: a glvalue's place, a scalar prvalue's register, a complex prvalue
+    /// (which has two parts) in a temporary.
+    fn bind_source(&mut self, src: ExprId, acc: Access) -> Opaque {
+        if self.node(src).value_category().is_glvalue() {
+            return Opaque::Lv(self.lv(src, acc));
+        }
+        let ty = self.ety(src);
+        if self.cx_elem(ty).is_some() {
+            return Opaque::Lv(Place::Mem(self.materialize(src, ty)));
+        }
+        Opaque::Rv(self.rv(src))
     }
 
     /// Evaluates the semantic expressions of a `PseudoObjectExpr` before
@@ -6612,11 +6643,7 @@ impl Compiler<'_> {
             }
             match self.ast().exprs.opaque_source(s) {
                 Some(src) if self.node(s).kind() == ExprKind::OpaqueValueExpr => {
-                    let v = if self.node(src).value_category().is_glvalue() {
-                        Opaque::Lv(self.lv(src, acc))
-                    } else {
-                        Opaque::Rv(self.rv(src))
-                    };
+                    let v = self.bind_source(src, acc);
                     self.opaque.insert(src, v);
                 }
                 _ => self.effect(s),
@@ -8000,6 +8027,18 @@ impl Compiler<'_> {
                 let src = self.lv_mem(e, Access::Read);
                 self.emit_at(Op::Copy, 1, &[p, src, ty.0], e);
             }
+            // A complex operand of GNU `x ?: y`, in the temporary that
+            // `bind_source` made; unbound (sema folds a subexpression of the
+            // `?:`), its source gives the value.
+            ExprKind::OpaqueValueExpr if self.cx_elem(ty).is_some() => {
+                match (self.opaque_of(e), self.ast().exprs.opaque_source(e)) {
+                    (Some(Opaque::Lv(Place::Mem(src))), _) => {
+                        self.emit_at(Op::Copy, 1, &[p, src, ty.0], e);
+                    }
+                    (None, Some(src)) => self.init_inner(src, p, ty),
+                    _ => self.throw_invalid(e),
+                }
+            }
             // clang 22's `VectorExprEvaluator` has no case for an integer
             // vector's conversion to a `bool` vector (sema's clang 20+
             // `ICK_Boolean_Conversion` between vectors): the generic note.
@@ -8124,6 +8163,15 @@ impl Compiler<'_> {
         ty: OTy,
     ) {
         let tr = self.elem_track.take_if(|t| t.list == e);
+        // A complex value's list of one clause holds the whole value, converted
+        // to the complex type; two clauses are its parts (clang
+        // `ComplexExprEvaluator::VisitInitListExpr`).
+        if let [x] = *inits
+            && self.cx_elem(ty).is_some()
+            && self.is_complex_expr(x)
+        {
+            return self.init_inner(x, p, ty);
+        }
         match self.kind(ty) {
             TyKind::Array { elem, n } => {
                 // An excess clause is left out of the initialization in C
@@ -9133,9 +9181,9 @@ fn srcloc_object(v: &kiln_ast::expr::SourceLocValues) -> kiln_ast::ConstValueId 
 /// The use whose source-location values the builtins being compiled
 /// take ([`Compiler::srcloc`]; spec/oven.md, Builtins).
 #[derive(Clone, Copy, Debug)]
-struct SrcLocScope {
+pub(crate) struct SrcLocScope {
     /// The `CXXDefaultArgExpr` / `CXXDefaultInitExpr` with the values.
-    at: ExprId,
+    pub(crate) at: ExprId,
     /// The scope is an immediate invocation of that use's default
     /// argument evaluated for the use ([`Oven::fold_immediate_in`],
     /// [`Oven::evaluate_in`]) and no default argument was entered since:
@@ -9144,7 +9192,7 @@ struct SrcLocScope {
     /// argument with the use's context, and evaluates the invocation
     /// without the use's `SourceLocExprScope`). Inside a default
     /// argument entered since, every value is the use's.
-    own_pos: bool,
+    pub(crate) own_pos: bool,
 }
 
 /// The expression a `CXXDefaultArgExpr` stands for: its parameter's

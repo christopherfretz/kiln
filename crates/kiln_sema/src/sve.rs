@@ -289,7 +289,7 @@ impl Sema<'_, '_> {
     /// function and not in an unevaluated operand; a dependent operand
     /// is checked as it is instantiated.
     pub(crate) fn check_sve_operands(&mut self, ops: [ExprId; 2], loc: Loc) {
-        if self.unevaluated > 0 || !self.ast.decls.get(self.ctx).kind().is_function() {
+        if self.in_unevaluated() || !self.ast.decls.get(self.ctx).kind().is_function() {
             return;
         }
         for e in ops {
@@ -308,7 +308,7 @@ impl Sema<'_, '_> {
     /// a lambda whose call operator lacks the feature is reported here
     /// (the capture's every use).
     pub(crate) fn check_sve_use(&mut self, d: DeclId, loc: Loc) {
-        if self.unevaluated > 0
+        if self.in_unevaluated()
             || !matches!(
                 self.ast.decls.get(d).kind(),
                 DeclKind::ParmVar | DeclKind::Var | DeclKind::Function | DeclKind::CXXMethod

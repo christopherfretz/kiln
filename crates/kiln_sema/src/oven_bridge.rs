@@ -326,7 +326,13 @@ impl SemaBridge for Bridge<'_, '_, '_> {
 
     fn set_temporary_value(&mut self, t: DeclId, v: ConstValueId) {
         // Write-once: a re-evaluation of the same initializer (a fold,
-        // then the check) computes the same value.
+        // then the check) computes the same value. One that only the
+        // static-initialization facts ask for changes no declaration
+        // (spec/ast.md §25.3).
+        if self.sema.is_static_init_temporary(t) {
+            self.sema.ast.set_static_init_temporary(t, v);
+            return;
+        }
         let _ = self.sema.ast.decls.set_lifetime_extended_value(t, v);
     }
 
@@ -389,6 +395,10 @@ impl SemaBridge for Bridge<'_, '_, '_> {
         self.sema.instantiate_for_oven(f, oven, self.verdict)
     }
 
+    fn body_done(&mut self, f: DeclId, body: StmtId) {
+        self.sema.retire_meta_thunk(f, body);
+    }
+
     fn observe_indirect_call(&mut self, f: DeclId) {
         self.sema.note_indirect_lambda_call(f, self.required_eval);
     }
@@ -425,6 +435,14 @@ impl SemaBridge for Bridge<'_, '_, '_> {
         self.sema.query_ensure_layout(record)
     }
 
+    fn layout_behind_pointer(&mut self, record: DeclId) -> Option<&RecordLayout> {
+        self.sema.query_layout_behind_pointer(record)
+    }
+
+    fn awaits_layout_use(&self, record: DeclId) -> bool {
+        self.sema.opaque_enum_uses.is_new(self.sema.ast.first(record))
+    }
+
     fn member_layout(
         &mut self,
         s1: QualType,
@@ -436,9 +454,11 @@ impl SemaBridge for Bridge<'_, '_, '_> {
     }
 
     fn opaque_size_align(&mut self, ty: QualType) -> (u64, u32) {
-        self.sema
-            .query_type_size_align(ty)
-            .map_or((0, 1), |(size, align)| (size, u32::try_from(align).unwrap_or(1)))
+        let (size, align) = match self.sema.query_type_size_align(ty) {
+            Some(answer) => answer,
+            None => (0, self.sema.query_unbounded_array_align(ty).unwrap_or(1)),
+        };
+        (size, u32::try_from(align).unwrap_or(1))
     }
 
     // clang `getDeclAlign(D, /*ForAlignof=*/false)` (spec/abi.md §3.2).
@@ -1816,33 +1836,48 @@ impl<'a, 'sm> Sema<'a, 'sm> {
     }
 
     /// Separates the finished TU's roots and retains its semantic side
-    /// tables for lazy query snapshots when the state is at rest.
+    /// tables, for lazy query snapshots when the state is at rest
+    /// ([`crate::FinishedSema::is_at_rest`]) and for the start-up facts
+    /// ([`crate::FinishedSema::record_static_init_facts`]); after a fatal
+    /// error nothing is retained.
     pub fn into_parts_with_state(mut self) -> (Ast, Oven, Option<crate::FinishedSema<'a, 'sm>>) {
+        let at_rest = self.end_unit();
+        let oven = self.finalize_parts();
+        if self.diags.has_fatal() {
+            return (self.ast, oven, None);
+        }
+        let empty = Ast::new(self.ast.symbols_arc(), kiln_ast::types::TypeContext::default());
+        let ast = std::mem::replace(&mut self.ast, empty);
+        (ast, oven, Some(crate::FinishedSema { sema: self, at_rest }))
+    }
+
+    /// The state after the last work at the end of the unit: ready for
+    /// ordinary lookups. Whether it is at rest.
+    pub(crate) fn end_unit(&mut self) -> bool {
         // The end-of-unit drain can substitute closures after the last
         // top-level declaration has closed. No parser claim remains open.
         self.end_top_level_closures();
         // Queries run as ordinary lookups after the end-of-unit drain.
         self.inst.at_end_of_tu = false;
         self.inst.stack.drain_phase = false;
-        let ready = self.snapshot_ready().is_ok();
-        let oven = self.finalize_parts();
-        if !ready {
-            return (self.ast, oven, None);
-        }
-        let empty = Ast::new(self.ast.symbols_arc(), kiln_ast::types::TypeContext::default());
-        let ast = std::mem::replace(&mut self.ast, empty);
-        (ast, oven, Some(crate::FinishedSema(self)))
+        self.snapshot_ready().is_ok()
+    }
+
+    /// The tables of the AST that are written once nothing is analysed any
+    /// more.
+    pub(crate) fn close_tables(&mut self) {
+        self.flush_subst_failed();
+        self.ast.build_route_selection_keys();
     }
 
     fn finalize_parts(&mut self) -> Oven {
-        self.flush_subst_failed();
+        self.close_tables();
         let Some(mut oven) = self.oven.take() else {
             unreachable!("the Oven is out during an evaluation")
         };
         // The splice fast path's count goes to the Oven's report: the
         // evaluations it saved (spec/reflection.md §5).
         oven.note_splice_fast(self.splice_fast);
-        self.ast.build_route_selection_keys();
         *oven
     }
 }
