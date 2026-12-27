@@ -20,8 +20,13 @@ use crate::types::{
     TypeView,
 };
 
-struct Reach<'a> {
+/// The walk: what it has marked, and what it has still to visit.
+pub(crate) struct Reach<'a> {
     ast: &'a Ast,
+    /// Whether the counting probes that a finished evaluation left
+    /// ([`crate::stmt::ExpansionData::count`],
+    /// [`crate::decl::ColdDeclData::eval_loops`]) are walked.
+    probes: bool,
     exprs: Vec<bool>,
     stmts: Vec<bool>,
     types: Vec<bool>,
@@ -37,6 +42,7 @@ impl<'a> Reach<'a> {
     fn new(ast: &'a Ast) -> Self {
         Reach {
             ast,
+            probes: true,
             exprs: vec![false; ast.exprs.len() + 1],
             stmts: vec![false; ast.stmts.len() + 1],
             types: vec![false; ast.types.len() + 1],
@@ -47,6 +53,51 @@ impl<'a> Reach<'a> {
             const_stack: Vec::new(),
             kids: Vec::new(),
         }
+    }
+
+    /// The finished walk from every root; when `apart` is given, without
+    /// the declarations for which it holds and without the counting
+    /// probes.
+    pub(crate) fn over(ast: &'a Ast, apart: Option<&dyn Fn(DeclId) -> bool>) -> Self {
+        let mut r = Reach::new(ast);
+        r.probes = apart.is_none();
+        r.seed_roots(apart);
+        r.drain();
+        r
+    }
+
+    /// The finished walk from every statement expression and lambda of the
+    /// arena, reachable from a root or not.
+    pub(crate) fn from_block_exprs(ast: &'a Ast) -> Self {
+        let mut r = Reach::new(ast);
+        for i in 1..=ast.exprs.len() {
+            let e = ExprId::new(i as u32);
+            if matches!(ast.exprs.get(e).kind(), ExprKind::StmtExpr | ExprKind::LambdaExpr) {
+                r.mark_expr(e);
+            }
+        }
+        r.drain();
+        r
+    }
+
+    fn reached<I: RawId>(seen: &[bool]) -> impl Iterator<Item = I> + '_ {
+        let ids = seen.iter().enumerate().skip(1).filter(|&(_, &s)| s);
+        ids.filter_map(|(i, _)| I::from_raw(u32::try_from(i).ok()?))
+    }
+
+    /// The expressions reached, in id order.
+    pub(crate) fn exprs_reached(&self) -> impl Iterator<Item = ExprId> + '_ {
+        Self::reached(&self.exprs)
+    }
+
+    /// The statements reached, in id order.
+    pub(crate) fn stmts_reached(&self) -> impl Iterator<Item = StmtId> + '_ {
+        Self::reached(&self.stmts)
+    }
+
+    /// The constants reached, in id order.
+    pub(crate) fn consts_reached(&self) -> impl Iterator<Item = ConstValueId> + '_ {
+        Self::reached(&self.consts)
     }
 
     fn mark_expr(&mut self, e: ExprId) {
@@ -303,7 +354,7 @@ impl<'a> Reach<'a> {
     }
 
     #[allow(clippy::too_many_lines, reason = "visits every declaration slot and side map")]
-    fn seed_roots(&mut self) {
+    fn seed_roots(&mut self, apart: Option<&dyn Fn(DeclId) -> bool>) {
         let ast = self.ast;
         if let Some(e) = ast.types.vla_star_bound {
             self.mark_expr(e);
@@ -314,6 +365,9 @@ impl<'a> Reach<'a> {
             self.mark_const(site.comment);
         }
         for d in ast.decls.ids() {
+            if apart.is_some_and(|f| f(d)) {
+                continue;
+            }
             let n = ast.decls.get(d);
             if let Some(t) = n.ty() {
                 self.mark_qual(t);
@@ -348,6 +402,13 @@ impl<'a> Reach<'a> {
             if let Some(&cs) = ast.decls.cold.contracts.get(d) {
                 for s in ast.lists.iter::<StmtId>(cs) {
                     self.mark_stmt(s);
+                }
+            }
+            if self.probes
+                && let Some(&l) = ast.decls.cold.eval_loops.get(d)
+            {
+                for e in ast.lists.iter::<ExprId>(l) {
+                    self.mark_expr(e);
                 }
             }
             for ci in ast.ctor_inits(d) {
@@ -893,6 +954,11 @@ impl<'a> Reach<'a> {
                 for st in lists.iter::<StmtId>(x.expansions) {
                     self.mark_stmt(st);
                 }
+                if self.probes {
+                    for e in lists.iter::<ExprId>(x.count) {
+                        self.mark_expr(e);
+                    }
+                }
             }
             StmtKind::ReturnStmt => {
                 if let Some(e) = stmts.return_value(s) {
@@ -1167,10 +1233,7 @@ impl Ast {
     /// statements, reachable types (including profiles, `noexcept(e)`, and
     /// template arguments), constant values, and cold/side maps.
     pub fn reachable_exprs(&self) -> Vec<bool> {
-        let mut r = Reach::new(self);
-        r.seed_roots();
-        r.drain();
-        r.exprs
+        Reach::over(self, None).exprs
     }
 
     /// Every [`ExprId`] in `self.exprs` (`1..=self.exprs.len()`) not reached

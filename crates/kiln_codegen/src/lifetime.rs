@@ -16,6 +16,7 @@ use kiln_ast::{DeclId, ExprId, StmtId};
 use kiln_llvm::{Attr, AttrKind, AttrList, CallOpts, TypeId as LTy, Value, intrinsics};
 use kiln_source::fx::{FxHashMap, FxHashSet};
 
+use crate::StackReuse;
 use crate::cleanup::Cleanup;
 use crate::fir::{Op, V};
 use crate::module::Cg;
@@ -234,14 +235,20 @@ impl Detector<'_> {
 impl Cg<'_> {
     /// clang `ShouldEmitLifetimeMarkers`: optimizing, an address
     /// sanitizer checking use after scope, a hardware-address or memory
-    /// sanitizer, or in a coroutine.
+    /// sanitizer, or in a coroutine. `-fstack-reuse=none` leaves only the
+    /// sanitizers'.
     pub(crate) fn lifetime_markers_on(&self) -> bool {
+        self.lifetime_markers_for(StackReuse::NamedVars)
+    }
+
+    /// Whether objects that give their storage back from `kind` on
+    /// (`-fstack-reuse=`) have lifetime markers.
+    fn lifetime_markers_for(&self, kind: StackReuse) -> bool {
         use kiln_ast::sanitize::SanitizerSet as S;
         let san = &self.opts.sanitize;
-        self.opts.optimize()
-            || self.f.lifetime_markers
-            || san.use_after_scope
+        san.use_after_scope
             || san.kinds.has_any(S::HWADDRESS.union(S::MEMORY))
+            || (self.opts.optimize() || self.f.lifetime_markers) && self.opts.stack_reuse >= kind
     }
 
     /// clang `EmitLifetimeStart` of the alloca `addr` of type `ty`: the
@@ -302,10 +309,13 @@ impl Cg<'_> {
     /// one whose type has no destructor starts before the outermost
     /// conditional, so its end needs no `cleanup.cond` flag.
     pub(crate) fn temporary_lifetime(&mut self, m: ExprId, s: ExprId, tmp: crate::func::Addr) {
-        if !self.lifetime_markers_on() || self.f.fir.cur().is_none() {
+        let ast = self.ast;
+        let extended = ast.exprs.temporary_storage(m) == StorageDuration::Automatic;
+        // GCC takes one bound to a reference for a variable.
+        let kind = if extended { StackReuse::NamedVars } else { StackReuse::All };
+        if !self.lifetime_markers_for(kind) || self.f.fir.cur().is_none() {
             return;
         }
-        let ast = self.ast;
         let size = self.alloc_size(tmp.ty);
         let end = Cleanup::LifetimeEnd { addr: tmp.v, size };
         match ast.exprs.temporary_storage(m) {

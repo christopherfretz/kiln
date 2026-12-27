@@ -175,7 +175,7 @@ impl Sema<'_, '_> {
         let dependent =
             has_pack || tys.iter().any(|&q| self.ast.types.flags(q.ty()).intersects(dep));
         if dependent {
-            return self.builder().type_trait_expr(t, &tys, rhs_loc, 0, ty, loc, rparen);
+            return self.builder().type_trait_expr(t, &tys, rhs_loc, None, ty, loc, rparen);
         }
         let value = if sbs {
             let canon = self.trait_eval_args(args);
@@ -186,7 +186,12 @@ impl Sema<'_, '_> {
             self.record_trait_answer(t as u16, v.map(u64::from), &[q]);
             v
         } else {
-            self.eval_type_trait(t, args, loc, rparen).map(u32::from)
+            let (value, held) =
+                self.holding_trait_errors(|s| s.eval_type_trait(t, args, loc, rparen));
+            if held {
+                return self.builder().type_trait_expr(t, &tys, rhs_loc, None, ty, loc, rparen);
+            }
+            value.map(u32::from)
         };
         let Some(value) = value else {
             return self.recover(ty, &[], loc);
@@ -194,7 +199,7 @@ impl Sema<'_, '_> {
         // The evaluation charged what it read (its read set, spec/ast.md
         // §18.14.11, WP-5055; lazily formed members, M3); M1 stamps the node
         // with the holder that received every event.
-        let e = self.builder().type_trait_expr(t, &tys, rhs_loc, value, ty, loc, rparen);
+        let e = self.builder().type_trait_expr(t, &tys, rhs_loc, Some(value), ty, loc, rparen);
         self.stamp_trait_holder(e);
         e
     }
@@ -266,8 +271,16 @@ impl Sema<'_, '_> {
             }
         }
         let tys: Vec<QualType> = args.iter().map(|a| a.0).collect();
+        self.note_trait_operands(t, &tys);
         let suspended = self.var_init_trait_reads(t, &tys);
+        // No operand is dependent, so the operation is not part of the
+        // template being defined: it is formed as outside one, where the
+        // exception specification of an implicit member it calls is
+        // computed ([except.spec]/13). At the template's depth that waits
+        // for an instantiation, but the value is taken now (WP-5832).
+        let depth = std::mem::take(&mut self.ast.templates.dependent_depth);
         let res = self.with_sub_engine_frame(|s| s.eval_type_trait_inner(t, args, loc, rparen));
+        self.ast.templates.dependent_depth = depth;
         self.resume_class_reads(suspended);
         if let Some(r) = reads {
             self.end_trait_reads(r, loc);
@@ -894,6 +907,8 @@ impl Sema<'_, '_> {
                 s.enter_unevaluated();
                 let op = s.builder().opaque_value_of(fty, vc, from.1);
                 let e = s.perform_init(to.0, crate::init::Initializer::Expr(op), loc, false);
+                // The result is destroyed too ([except.spec]/6.2).
+                let e = if s.is_err_expr(e) { e } else { s.maybe_bind_temporary(e) };
                 s.exit_unevaluated();
                 s.drain_and_propagate_expr_attempts_since(expr_mark);
                 if !s.is_err_expr(e) {
@@ -1002,7 +1017,7 @@ impl Sema<'_, '_> {
 
     /// The record of `q` (not looking through arrays), if it is a class
     /// or union with a definition.
-    fn defined_record(&self, q: QualType) -> Option<DeclId> {
+    pub(crate) fn defined_record(&self, q: QualType) -> Option<DeclId> {
         let r = self.ast.types.as_record(q)?;
         self.ast.definition(r).is_some().then_some(r)
     }

@@ -3041,6 +3041,10 @@ impl Oven {
             // A sentinel names the whole object (`DEL_FREE` of an array).
             (ty, 1)
         } else if aux & 1 != 0 {
+            debug_assert!(
+                !matches!(self.types.kind(ty), TyKind::Array { .. }),
+                "a heap array's destruction is registered for its innermost elements"
+            );
             let p = Ptr::decode(raw);
             let n = match self.mem.alloc_of(p) {
                 Ok(a) => u64::from(a.size) / self.types.size(ty).max(1),

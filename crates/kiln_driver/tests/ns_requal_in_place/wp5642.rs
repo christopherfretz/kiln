@@ -682,3 +682,36 @@ fn wp5642_importing_units_refuse_and_give_no_owner() {
         }
     }
 }
+
+/// The enumerator's own refusal beside the refusal of a qualifier whose
+/// object has an open class (spec/ast.md §18.16.9, WP-5770): neither turns the
+/// other into an owner.
+#[test]
+fn wp5642_enumerator_beside_the_qualifier_of_an_open_class() {
+    let rows: &[(&str, &str)] = &[
+        ("return l.^legacy", "DependentMemberQualifier"),
+        ("return l.legacy::^B", "DependentMemberQualifier"),
+        ("(int)^legacy", "Ok(::)"),
+        ("(int)legacy::^b", NO_MEMBER),
+        ("(int)y.^legacy", "Ok(::)"),
+    ];
+    check(
+        "open class",
+        ARGS_20,
+        "\
+namespace ext { struct S { enum { b = 4 }; }; int f(); }
+namespace legacy { struct B { enum { b }; }; using ext::S::b; }
+struct Y : legacy::B {} y;
+template <class T> int f(T) {
+  struct L : T, legacy::B {} l;
+  return l.legacy::B::b + (int)legacy::b + (int)y.legacy::B::b;
+}
+struct H {};
+int main() { return f(H{}); }
+",
+        &[
+            ("rename legacy acme; remove int f", rows),
+            ("rename legacy acme; new :: mason; add N0 using ext::S::b", rows),
+        ],
+    );
+}

@@ -1,8 +1,7 @@
 // The comments check the named entity: + USED, - no USED,
 // r REFERENCED only, n neither bit, d Clang 19's discarded-default difference,
 // o Clang marks an unused out-of-class defaulted member used,
-// c Clang marks a defaulted comparison used even in a template pattern,
-// s Kiln marks a static data member initializer's callee used in a pattern.
+// c Clang marks a defaulted comparison used even in a template pattern.
 
 void free_call();                       // + free_call
 void redeclared_call();                // + redeclared_call
@@ -291,7 +290,7 @@ template<class T> void unused_comparisons(PatternEquality eq, PatternSpaceship c
     (void)(cmp <=> cmp);
 }
 
-int static_pattern_initializer();       // s static_pattern_initializer
+int static_pattern_initializer();       // r static_pattern_initializer
 template<class T> struct StaticPattern { static int value; };
 template<class T> int StaticPattern<T>::value = static_pattern_initializer();
 template<class T> int unused_static_pattern() { return StaticPattern<int>::value; }
