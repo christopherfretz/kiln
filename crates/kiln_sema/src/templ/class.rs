@@ -3192,10 +3192,11 @@ impl Sema<'_, '_> {
             })
     }
 
-    /// Where [`Self::record_ref_var_inst`] hands a definition named at
-    /// the current point to codegen: `(anchor, after)` as in
-    /// `TemplateTables::ref_var_insts`, or `None` inside an instantiation
-    /// or during the end-of-TU drain.
+    /// The place of a reference written in the unit's own text: `(anchor,
+    /// after)` as in `TemplateTables::ref_var_insts`, or `None` for one that
+    /// an instantiation or the end-of-TU drain makes. A definition that such
+    /// a reference needs is handed over all the same
+    /// ([`Self::record_ref_var_inst`]).
     pub(crate) fn ref_anchor(&self) -> Option<(DeclId, bool)> {
         if self.inst.at_end_of_tu || !self.inst.stack.is_empty() {
             return None;

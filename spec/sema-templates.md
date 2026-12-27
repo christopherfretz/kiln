@@ -3881,9 +3881,21 @@ reports a dropped statement, part or declaration lookup.
   function), else the namespace-scope variable whose initializer is being
   analysed (`depr_init`, `initializing`); a reference in a declaration
   that is not a member (a `static_assert`) anchors after the namespace's
-  last member. References inside another instantiation, or during the
-  end-of-TU drain, are not recorded: codegen emits those at first use.
-  `tests/codegen/var_template_point_of_instantiation.cpp`.
+  last member. A reference that an instantiation makes while the TU is
+  parsed is recorded at the anchor of the outermost reference, the one the
+  instantiation is made for (`inst_outer_anchor`). One made during the
+  end-of-TU drain puts the definition into `end_of_tu_defs`
+  (`add_end_of_tu_def`). Codegen cannot be left to find these at their
+  first use: it never meets a reference in the initializer of a variable
+  that is only named (WP-6004, spec/codegen.md §2a). Two references record
+  nothing: one in an unevaluated operand that an instantiation or the
+  drain makes, which leaves the definition to the next reference
+  (`record_instantiated_var`), and at clang 19 one in the initializer of a
+  member template's specialization that has not been odr-used
+  (`leave_to_clang19_use`).
+  `tests/codegen/var_template_point_of_instantiation.cpp`,
+  `temp.inst/static-member-unevaluated-run.cpp`,
+  `temp.inst/var-template-auto-initializer-use-run.cpp`.
 - A reference written in an unevaluated operand outside any
   constant-evaluated context (`decltype(A<int>::value)`, `sizeof`,
   `noexcept`) instantiates nothing: only the declaration is needed
