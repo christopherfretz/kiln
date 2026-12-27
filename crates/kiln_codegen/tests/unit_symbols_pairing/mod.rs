@@ -100,6 +100,8 @@ struct Verdict {
     /// g++ defines something at each marked line.
     witnessed: bool,
     bad: Vec<String>,
+    /// The `Ok` rows, for `KILN_UNIT_SYMBOLS_DUMP`.
+    names: Vec<String>,
 }
 
 /// Compiles the programs and reads what is defined where; an error for one
@@ -220,8 +222,11 @@ fn thread_locals(asm: &str) -> Vec<(String, u32)> {
     found.into_iter().filter_map(|(s, d)| Some((s, *lines.get(&d)?))).collect()
 }
 
-/// The rows for `gnu` of `src`, each with the line of its subject.
-fn rows(src: &str, gnu: Compiler) -> Result<(ParsedTu, Vec<(u32, UnitSymbol)>), Vec<String>> {
+/// A row with the lines its subject is declared at, in templates too.
+type Row = (BTreeSet<u32>, UnitSymbol);
+
+/// The rows for `gnu` of `src`.
+fn rows(src: &str, gnu: Compiler) -> Result<(ParsedTu, Vec<Row>), Vec<String>> {
     let sm = SourceManager::new();
     let opts = ParseOptions {
         std: Std::Cxx23,
@@ -231,11 +236,17 @@ fn rows(src: &str, gnu: Compiler) -> Result<(ParsedTu, Vec<(u32, UnitSymbol)>), 
         ..ParseOptions::default()
     };
     let tu = try_parse_in(&sm, src, &opts)?;
-    let line = |s: &Subject| match s {
-        Subject::Decl(d) => sm.line_col(tu.ast.decls.get(*d).loc()).map_or(0, |l| l.line),
-        Subject::Type(_) => 0,
+    let line = |d: DeclId| Some(sm.line_col(tu.ast.decls.get(d).loc())?.line);
+    // Its declarations, and those of what it is instantiated from.
+    let lines = |s: &Subject| match s {
+        Subject::Decl(d) => std::iter::successors(Some(*d), |&d| tu.ast.instantiated_from(d))
+            .take(8)
+            .flat_map(|d| tu.ast.redecls_of(d))
+            .filter_map(line)
+            .collect(),
+        Subject::Type(_) => BTreeSet::new(),
     };
-    let rows = unit_symbols(&tu.ast, gnu).into_iter().map(|r| (line(&r.0), r)).collect();
+    let rows = unit_symbols(&tu.ast, gnu).into_iter().map(|r| (lines(&r.0), r)).collect();
     Ok((tu, rows))
 }
 
@@ -266,15 +277,16 @@ fn same_closure(member: &str, op: &str) -> bool {
 }
 
 /// Judges the rows of the marked lines of `src` by what g++ defines.
-fn judge(ast: &Ast, src: &str, rows: &[(u32, UnitSymbol)], e: &Evidence) -> Verdict {
+fn judge(ast: &Ast, src: &str, rows: &[Row], e: &Evidence) -> Verdict {
     let marked: BTreeSet<u32> =
         (1..).zip(src.lines()).filter(|(_, l)| l.ends_with(MARK)).map(|(n, _)| n).collect();
     let mut v =
         Verdict { witnessed: marked.iter().all(|l| e.at.contains_key(l)), ..Verdict::default() };
     let none = BTreeSet::new();
     let of_marked = || {
-        rows.iter().filter(|(line, _)| marked.contains(line)).filter_map(|(line, (s, role, n))| {
+        rows.iter().filter_map(|(lines, (s, role, n))| {
             let Subject::Decl(d) = *s else { return None };
+            let line = lines.iter().find(|&l| marked.contains(l))?;
             Some((*line, d, role, n, e.at.get(line).unwrap_or(&none)))
         })
     };
@@ -298,6 +310,7 @@ fn judge(ast: &Ast, src: &str, rows: &[(u32, UnitSymbol)], e: &Evidence) -> Verd
             Ok(n) => {
                 v.ok += 1;
                 let n = text(n);
+                v.names.push(format!("{line} {role:?} {n}"));
                 let paired = match (prefix, implicit(d)) {
                     (Some(p), _) => {
                         n.starts_with(p) && e.defined.contains(&n) && own.contains_key(&d)
@@ -321,6 +334,13 @@ fn judge(ast: &Ast, src: &str, rows: &[(u32, UnitSymbol)], e: &Evidence) -> Verd
                     (Reason::NoSymbol, Some(p), Some(n)) => {
                         let stem = format!("{p}{}", n.strip_prefix("_Z").unwrap_or(n));
                         e.defined.iter().filter(|s| s.starts_with(&stem)).collect()
+                    }
+                    (Reason::NoSymbol, None, _) if *role == Role::StructorComdat => {
+                        // A group of one function has its name.
+                        let of_variants = |(g, f): &(&String, &BTreeSet<String>)| {
+                            !f.is_disjoint(here) && !f.contains(*g)
+                        };
+                        e.groups.iter().filter(of_variants).map(|(g, _)| g).collect()
                     }
                     (Reason::NoSymbol, None, _) if implicit(d).is_none() => here.iter().collect(),
                     _ => Vec::new(),
@@ -383,6 +403,9 @@ fn gate(what: &str, cells: &[Cell]) {
             }
             if dump {
                 eprintln!("cell g++-{version} {}: {} {} {:?}", c.name, v.ok, v.paired, v.reasons);
+                for n in &v.names {
+                    eprintln!("ok g++-{version} {}: {n}", c.name);
+                }
             }
             bad.extend(v.bad.iter().map(|b| format!("g++-{version} {}: {b}", c.name)));
         }
