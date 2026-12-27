@@ -222,10 +222,12 @@ pub fn unit_symbols(ast: &Ast, compiler: Compiler) -> Vec<UnitSymbol> {
         placed: FxHashSet::default(),
         out: Vec::new(),
     };
+    let mut shifted = FxHashSet::default();
     if compiler.is_modelled() {
         if compiler.family == Family::Gnu {
             unit.marks = marks::Marks::of(ast);
-            unit.placed = places::proven(ast);
+            shifted = places::shifted(ast);
+            unit.placed = places::proven(ast, &shifted);
         }
         if compiler.family == Family::Clang {
             unit.anon = unit.anon.with_settled_ids(closures::settled_ids(ast, &emit));
@@ -236,7 +238,7 @@ pub fn unit_symbols(ast: &Ast, compiler: Compiler) -> Vec<UnitSymbol> {
         apart.extend(&unit.apart_closures);
         if compiler.family == Family::Gnu {
             let v = compiler.version;
-            let closures = gnu_closures::numbers(ast, &emit, v, &unit.apart_closures);
+            let closures = gnu_closures::numbers(ast, &emit, v, &unit.apart_closures, shifted);
             apart.extend(closures.beside_static);
             unit.gnu_names = Some(Box::new(
                 AnonIds::new()

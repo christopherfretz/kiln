@@ -2899,6 +2899,19 @@ the other closure types of each function and variable around it, whose
 numbers it may shift. The conversion function of a closure type is
 `NotModelled` here too.
 
+A lambda in a parameter or a template parameter inside the initializer of a
+variable or data member shifts the numbers of all others there: g++ counts
+it with them, in a default argument, in the type of a parameter, in a
+default template argument, and in a function type that a cast, `sizeof` or a
+template argument names (`int(sizeof(void (*)(decltype([] {}))))`). Then no
+closure type of the initializer has a name, for this list and for the GNU
+spellings, nor does an instantiation of it (`places::shifted`). The AST does
+not lead from a parameter of a function type, or from a template parameter,
+to the variable, so the place is taken from the order of the declarations:
+such a lambda counts for each variable and member declared since the last
+variable or function written in a namespace. That can refuse a variable
+whose initializer has none, when the next template's head has one.
+
 *Attributes.* g++ writes some attributes into a name (`sysv_abi`, `ms_abi`
 and, before 16, `regparm` of a function type), and clang others (`Ua…`, an
 address space), or gives a declaration another name for one

@@ -37,15 +37,18 @@ pub(super) struct Closures {
 /// other.
 const COUNTS_STATIC: u32 = 16;
 
-/// How g++ `version` counts the closure types of `ast`.
+/// How g++ `version` counts the closure types of `ast`. Those in the
+/// initializer of a variable or member of `shifted` share their numbers with
+/// one that is not among them ([`super::places::shifted`]).
 pub(super) fn numbers(
     ast: &Ast,
     emit: &Emit<'_>,
     version: u32,
     apart: &FxHashSet<DeclId>,
+    shifted: FxHashSet<DeclId>,
 ) -> Closures {
     let mut places: FxHashMap<DeclId, Vec<(DeclId, DeclId)>> = FxHashMap::default();
-    let mut unsettled: FxHashSet<DeclId> = FxHashSet::default();
+    let mut unsettled = shifted;
     for d in ast.decls.ids().filter(|&d| ast.first(d) == d) {
         let Some(l) = ast.closure_lambda(d) else { continue };
         if emit.is_templated(d) {

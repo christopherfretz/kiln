@@ -78,8 +78,7 @@ void use() {
 }
 // idle _Z5blocki _ZN1S1fMUllE_4_FUNEl _ZN1S1fMUllE_{D1,D2,D5}Ev _ZN1S2In{C1,C2,C5}Ev
 // idle _ZN1S{C1,C2,C5}EOS_ _ZN1S{C1,C2,C5}ERKS_ _ZN1S{D1,D2,D5}Ev _ZN2Dv{C1,C2,C5}Ev
-// idle _ZN2TSIiE1fMUliiE_4_FUNEii _ZN2TSIiE1fMUliiE_{D1,D2,D5}Ev _ZN5Again{C1,C2,C5}Ev
-// idle _ZNK1S1fMUllE_cvPFilEEv _ZNK2TSIiE1fMUliiE_cvPFiiiEEv _ZZ12only_defaultvEN1L{C1,C2,C5}Ev
+// idle _ZN5Again{C1,C2,C5}Ev _ZNK1S1fMUllE_cvPFilEEv _ZZ12only_defaultvEN1L{C1,C2,C5}Ev
 // left _Z2alUlcE_
 // left _Z2dtIUlvE1_Evv
 // left _Z2dvIXtlUlvE2_EEEiv
@@ -98,6 +97,7 @@ void use() {
 // left _ZN2BxIZ9only_typevEUliE_E1gEv
 // left _ZN2CTIUlicE1_E1gEv
 // left _ZNK1nUlfE0_clEf
+// left _ZNK2TSIiE1fMUliiE_clEii
 // left _ZNKUldE0_clEd
 // left _ZNKUldE1_clEd
 // left _ZNKUlfE_clEf

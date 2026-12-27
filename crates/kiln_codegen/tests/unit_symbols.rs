@@ -1072,6 +1072,7 @@ const PROGRAMS: &[(&str, &str)] = &[
     ("inherited_members", include_str!("unit_symbols/inherited_members.cpp")),
     ("inherited_tags", include_str!("unit_symbols/inherited_tags.cpp")),
     ("reference_guards", include_str!("unit_symbols/reference_guards.cpp")),
+    ("shifted_closures", include_str!("unit_symbols/shifted_closures.cpp")),
     ("tag_paths", include_str!("unit_symbols/tag_paths.cpp")),
     ("template_tags", include_str!("unit_symbols/template_tags.cpp")),
     ("type_layouts", include_str!("unit_symbols/type_layouts.cpp")),
@@ -2581,6 +2582,91 @@ fn what_is_counted_apart_is_a_reason_for_every_family() {
             for (_, n) in expected {
                 assert!(symbols.contains(*n), "{}: {n} not in {symbols:?}", r.command);
             }
+        }
+    }
+}
+
+/// A lambda-expression in a parameter or template parameter inside the
+/// initializer of a variable: g++ counts its closure type with the others
+/// of the initializer (`UlvE0_`, `UlvE1_` for the last one here), so none of
+/// them has a name. That it is there is no matter of who owns it: a
+/// parameter of a function type and a template parameter lead to the
+/// namespace.
+#[test]
+fn a_lambda_in_a_parameter_refuses_the_closures_of_the_initializer() {
+    const LAST: &str = "[] { static int s = sink(2); return ++s; }();";
+    use Reason::{Dependent, KnownDivergence, NotModelled};
+    // What is in front of the last lambda-expression, the reasons of the call
+    // operators, and the last one's name for g++.
+    let programs: [(&str, &[Reason], &str); 5] = [
+        (
+            "[](int q = [] { return sink(1); }()) { return q; }() + ",
+            &[KnownDivergence, NotModelled, NotModelled],
+            "_ZNK1vMUlvE0_clEv",
+        ),
+        (
+            "[](decltype([] { return 1; }()) q) { return q; }(1) + ",
+            &[KnownDivergence, NotModelled, NotModelled],
+            "_ZNK1vMUlvE0_clEv",
+        ),
+        (
+            "[]<class U = decltype([] {})>() { return 1; }() + ",
+            &[Dependent, Dependent, NotModelled, NotModelled, NotModelled],
+            "_ZNK1vMUlvE1_clEv",
+        ),
+        (
+            "int(sizeof(void (*)(decltype([] { return 1; }()) x))) + ",
+            &[KnownDivergence, NotModelled],
+            "_ZNK1vMUlvE0_clEv",
+        ),
+        (
+            "[]<int N = [] { return 1; }()>() { return N; }() + ",
+            &[Dependent, Dependent, NotModelled, NotModelled, NotModelled],
+            "_ZNK1vMUlvE1_clEv",
+        ),
+    ];
+    let (real, _) = compilers();
+    for (first, reasons, name) in programs {
+        for (open, close) in [("", ""), ("extern \"C++\" { ", " }")] {
+            let src = format!(
+                "int sink(int);\n{open}inline int v = {first}{LAST}{close}\nint use() {{ return v; }}\n"
+            );
+            for version in [13, 14, 16] {
+                let what = format!("g++ {version}: {src}");
+                let c = Compiler::gnu(version);
+                let calls = answers_in(&src, c, "operator()");
+                let want: Vec<_> = reasons.iter().map(|&r| (Role::Declaration, Err(r))).collect();
+                assert_eq!(calls, want, "{what}");
+                let refused = Err(NotModelled);
+                assert_eq!(
+                    answers_in(&src, c, "s"),
+                    [(Role::StaticLocal, refused.clone()), (Role::Guard, refused)],
+                    "{what}"
+                );
+            }
+            for r in real.iter().filter(|r| r.compiler.family == Family::Gnu) {
+                let symbols = nm(r, "shifted_closures", &src);
+                assert!(symbols.contains(name), "{}: {src}{symbols:?}", r.command);
+            }
+        }
+    }
+    // Without one: also beside such a lambda in a function.
+    let src = format!(
+        "int sink(int);\ninline int v = [] {{ return sink(1); }}() + {LAST}\n\
+         int f(int q = [] {{ return sink(3); }}()) {{ return q; }}\n\
+         int use() {{ return v + f(); }}\n"
+    );
+    const NAMES: [&str; 4] = [
+        "_ZNK1vMUlvE_clEv",
+        "_ZNK1vMUlvE0_clEv",
+        "_ZZNK1vMUlvE0_clEvE1s",
+        "_ZGVZNK1vMUlvE0_clEvE1s",
+    ];
+    for r in real.iter().filter(|r| r.compiler.family == Family::Gnu) {
+        let names = ok_names(&unit_symbols(&parse(&src, 22).ast, r.compiler));
+        let symbols = nm(r, "unshifted_closures", &src);
+        for n in NAMES {
+            assert!(names.contains(n) && symbols.contains(n), "{}: {n} {names:?}", r.command);
         }
     }
 }
