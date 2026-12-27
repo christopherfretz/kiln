@@ -21963,14 +21963,16 @@ or named by the key's arguments (`Y<int>`), is recorded by its name only: its
 instantiation is a substitution, and what that looked up has its own record or
 is counted as unaccounted. `cert=1` does not say the list of places is
 complete; a key with an unplaced place is marked place-incomplete.
-A completion writes no row of its own, whatever asked for it: a key over
+A completion writes no row of its own, whatever asked for it. For a key over
 `sizeof(u)`, over `static_cast<B &>(u)` for a base `B`, or over
 `static_cast<U &>(u)` (spec/sema.md, "Which class a cast completes"; WP-6353)
-names the class among its arguments, the rows of the class's body stand under
-`spec=` of the class, and a miss in it is charged to the key. Such a key can
-read `cert=1` in two programs whose class bodies differ in something that is no
-row, a friend's definition for example. Test:
-`written_refs/static-cast-completes-class.cpp`.
+the rows of the class's body stand under `spec=` of the class, and a miss in it
+is charged to the key. A key without another miss counts one for the class
+itself, unless a row of the key names the class ("Classes completed without a
+name" below; WP-6366), so without such a row it reads `cert=0`. With one, of
+the member access `u.p` beside the cast for example, it can read `cert=1` in
+two programs whose class bodies differ in something that is no row, a friend's
+definition for example. Test: `written_refs/static-cast-completes-class.cpp`.
 What it says about text that a substitution left out, and the known programs in
 which kiln misses such text, is in §18.14.15.
 

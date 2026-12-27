@@ -3,10 +3,10 @@
 //@ written-refs: static-cast-completes-class.refs
 
 // WP-6353: a `static_cast` to a reference to the operand's own class
-// completes the class, so the rows of the class's body (`in_body`, under
-// `spec=X<..>`) are there as they are for `sizeof(u)`. As for every
-// completion the key that asked for it has no row of its own for it. The
-// C-style cast completes nothing, and `X<.., 3>` has no rows.
+// completes the class, so the rows of its body (`in_body`, `spec=X<..>`) are
+// there as for `sizeof(u)`. No row of the key that asked names the class, so
+// the key counts one miss for it (WP-6366) and is not certified. The C-style
+// cast completes nothing: `X<.., 3>` has no rows, and its key is certified.
 int *in_body(int);
 int kk(int *);
 
