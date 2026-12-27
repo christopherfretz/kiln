@@ -164,6 +164,10 @@ pub struct Ast {
     /// shows them and codegen reads them. Off by default; a setting of
     /// the unit, transient in snapshots.
     pub static_init_facts: bool,
+    /// The recorded facts and the values their evaluation gave (§25.3):
+    /// beside the declarations, never in them. Transient in snapshots and
+    /// in no module image.
+    pub(crate) static_init_records: crate::static_init::StaticInitRecords,
     /// The per-entity odr-use records behind [`Ast::odr_use`] (spec/ast.md
     /// §29.6, WP-5133). Off by default; transient in snapshots (a
     /// consumer that records marks a restored prefix unrecorded).
@@ -707,6 +711,7 @@ impl Ast {
             split_greaters: kiln_source::fx::FxHashSet::default(),
             builtin_literals: crate::builtin_literals::BuiltinLiterals::default(),
             static_init_facts: false,
+            static_init_records: crate::static_init::StaticInitRecords::default(),
             odr_uses: crate::odr_uses::OdrUses::default(),
             availability_target: None,
             eval_rejected: None,
@@ -2073,8 +2078,100 @@ impl Ast {
     /// nor thread storage duration, no definition, or is in a dependent
     /// context.
     pub fn static_init_fact(&self, d: DeclId) -> Option<crate::static_init::StaticInitFact> {
+        self.static_init_record(d).map(|r| r.fact)
+    }
+
+    /// The value of variable `d`'s constant initializer, as the evaluation
+    /// behind its static-initialization fact gave it (§25.3). `None` when
+    /// no fact is recorded, the variable is not constant-initialized, or it
+    /// is zero-initialized with nothing to evaluate. The variable's own
+    /// `VarData::eval` holds what sema's checks evaluated, whether or not
+    /// facts are recorded.
+    pub fn static_init_value(&self, d: DeclId) -> Option<ConstValueId> {
+        self.static_init_record(d)?.value
+    }
+
+    /// The whole record behind [`Ast::static_init_fact`] and
+    /// [`Ast::static_init_value`], from any redeclaration of `d`.
+    pub fn static_init_record(&self, d: DeclId) -> Option<crate::static_init::StaticInitRecord> {
         self.decls.var(d)?;
-        self.redecls_of(d).find_map(|r| self.decls.var(r)?.spec.static_init_fact())
+        self.redecls_of(d).find_map(|r| self.static_init_records.get(r).copied())
+    }
+
+    /// Records `record` for the entity of variable `holder`, the
+    /// declaration that holds its initializer (else its definition),
+    /// replacing any recorded on it before (§25.3). No declaration changes.
+    pub fn set_static_init_record(
+        &mut self,
+        holder: DeclId,
+        record: crate::static_init::StaticInitRecord,
+    ) {
+        // Every reader relies on it: a retired variable (§5.1) answers as
+        // one without an initializer. Bodies retire theirs while they are
+        // analyzed, before the end of the unit, and sema's eligibility
+        // skips what is retired (`Sema::static_init_eligible`).
+        debug_assert!(!self.decls.var_is_retired(holder), "{holder:?} is retired");
+        self.static_init_records.set(holder, record);
+    }
+
+    /// The evaluation state of the initializer that variable declaration
+    /// `holder` itself holds: `VarData::eval` where a check wrote it, else
+    /// what the evaluation behind the static-initialization fact found
+    /// (§25.2). For whoever would evaluate the initializer again; the
+    /// variable's own data stays what it is without the option. `None` for
+    /// a declaration that is no variable.
+    pub fn var_eval_state(&self, holder: DeclId) -> Option<crate::decl::VarEvalState> {
+        use crate::decl::VarEvalState;
+        Some(match self.decls.var(holder)?.eval.state() {
+            VarEvalState::NotEvaluated => self.static_init_records.get(holder).map_or(
+                VarEvalState::NotEvaluated,
+                crate::static_init::StaticInitRecord::eval_state,
+            ),
+            s => s,
+        })
+    }
+
+    /// The reliance flags of the value [`Ast::var_eval_state`] gives for
+    /// variable `d`: [`Ast::var_eval_rejected`]'s, or those of its record
+    /// (WP-3772).
+    pub fn var_value_rejected(&self, d: DeclId) -> u8 {
+        let bits = self.var_eval_rejected(d);
+        if bits != 0 || !self.static_init_records.any_rejected() {
+            return bits;
+        }
+        self.static_init_record(d).map_or(0, |r| r.rejected)
+    }
+
+    /// Whether any evaluated value has reliance flags: in the unit's own
+    /// data ([`Ast::has_eval_rejected`]) or in the side table.
+    pub fn has_value_rejected(&self) -> bool {
+        self.has_eval_rejected() || self.static_init_records.any_rejected()
+    }
+
+    /// The constant value of lifetime-extended temporary `t`
+    /// ([class.temporary]/6): `LetData::value` where it is written, else
+    /// the one the evaluation of its variable's static-initialization fact
+    /// gave (§25.3).
+    pub fn temporary_value(&self, t: DeclId) -> Option<ConstValueId> {
+        self.decls.lifetime_extended(t)?.value.or_else(|| self.static_init_records.temporary(t))
+    }
+
+    /// Whether the static-initialization facts are being recorded: the
+    /// values of evaluations go to the side table.
+    pub fn recording_static_init(&self) -> bool {
+        self.static_init_records.recording
+    }
+
+    /// Sets [`Ast::recording_static_init`].
+    pub fn set_recording_static_init(&mut self, on: bool) {
+        self.static_init_records.recording = on;
+    }
+
+    /// Records the value a static-initialization evaluation gave
+    /// lifetime-extended temporary `t` (write-once; §25.3). No declaration
+    /// changes.
+    pub fn set_static_init_temporary(&mut self, t: DeclId, v: ConstValueId) {
+        self.static_init_records.set_temporary(t, v);
     }
 
     /// The previous declaration of `d`'s entity (a template's follows its
@@ -3374,6 +3471,9 @@ impl Ast {
             r.push(row);
         }
         if let Some(row) = self.builtin_literals.mem_row() {
+            r.push(row);
+        }
+        for row in self.static_init_records.mem_rows() {
             r.push(row);
         }
         r.push(MemRow::new(

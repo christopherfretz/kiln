@@ -2,10 +2,9 @@
 //! `-fkiln-static-init-facts` (`FrontEndOptions::static_init_facts`) sema
 //! records, at the end of the translation unit, how each variable of
 //! static or thread storage duration is initialized and destroyed, and
-//! code generation reads the record. Each test checks the recorded facts
-//! through the front-end entry, and that the IR is byte for byte the same
-//! with the option on and off (the facts are code generation's own
-//! decisions).
+//! code generation reads the record. The tests check facts and reliance
+//! flags through the front-end entry, compare IR with the option on and
+//! off and check how code generation uses the recorded values.
 #![forbid(unsafe_code)]
 
 mod scratch;
@@ -72,10 +71,8 @@ fn facts(src: &str, extra: &[&str]) -> (Scratch, BTreeMap<String, StaticInitFact
     (s, r.value.unwrap())
 }
 
-/// Compiles `src` to IR with the option off and on, and asserts the two
-/// are the same; returns the IR.
-fn same_ir(src: &str, extra: &[&str]) -> (Scratch, String) {
-    let s = Scratch::new("ir");
+/// The IR of `src` with the option off and with it on.
+fn ir_off_on(s: &Scratch, src: &str, extra: &[&str]) -> (String, String) {
     let main = s.write("main.cpp", src);
     let ir = |on: bool, out: &str| {
         let mut c = Command::new(kiln());
@@ -87,8 +84,14 @@ fn same_ir(src: &str, extra: &[&str]) -> (Scratch, String) {
         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
         std::fs::read_to_string(out).unwrap()
     };
-    let off = ir(false, &s.path("off.ll"));
-    let on = ir(true, &s.path("on.ll"));
+    (ir(false, &s.path("off.ll")), ir(true, &s.path("on.ll")))
+}
+
+/// Compiles `src` to IR with the option off and on, and asserts the two
+/// are the same; returns the IR.
+fn same_ir(src: &str, extra: &[&str]) -> (Scratch, String) {
+    let s = Scratch::new("ir");
+    let (off, on) = ir_off_on(&s, src, extra);
     assert_eq!(off, on, "the IR differs with -fkiln-static-init-facts");
     (s, off)
 }
@@ -106,6 +109,102 @@ fn check(src: &str, extra: &[&str], want: &[(&str, StaticInitFact)]) -> (Scratch
         assert_eq!(got.get(*name), Some(f), "{name}: {got:?}");
     }
     same_ir(src, extra)
+}
+
+/// With `-g` a static data member that is not `const` has its constant in
+/// its debug entry, from the facts. (No check evaluates such a member, so
+/// without the facts the entry has none; clang evaluates it and has the
+/// constant, but not for a member variable template's specialization, the
+/// third case.) Nothing else in the IR differs.
+#[test]
+fn debug_info_has_the_constant_of_a_static_member() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/codegen");
+    let file = |n: &str| std::fs::read_to_string(root.join(n)).unwrap();
+    let member = "struct S { static inline int x = 5; }; int f() { return S::x; }\n".to_owned();
+    // Members with a constant: with the facts, without them.
+    let cases = [
+        (member, 1, 0),
+        (file("class_static_members.cpp"), 4, 3),
+        (file("var_template_defined_after_use.cpp"), 2, 0),
+        (file("used_member_implicit_inst.cpp"), 1, 0),
+    ];
+    for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+        for (i, (src, with, without)) in cases.iter().enumerate() {
+            let s = Scratch::new("debug");
+            let (off, on) = ir_off_on(&s, src, &["-std=c++23", "-g", level]);
+            let count = |ir: &str| ir.matches(", extraData: ").count();
+            assert_eq!((count(&on), count(&off)), (*with, *without), "{level} case {i}");
+            for (a, b) in off.lines().zip(on.lines()) {
+                let entry = a == b
+                    || b.split_once(", extraData: ").is_some_and(|(b, _)| {
+                        b.contains("DIFlagStaticMember") && a == format!("{b})")
+                    });
+                assert!(entry, "{level} case {i}:\n{a}\n{b}");
+            }
+            assert_eq!(off.lines().count(), on.lines().count(), "{level} case {i}");
+            if i == 0 {
+                assert!(on.contains("DIFlagStaticMember, extraData: i32 5)"), "{level}: {on}");
+            }
+        }
+    }
+}
+
+/// The IR takes the value of a temporary of extended lifetime from the
+/// facts: the temporary is emitted initialized, and what reads it folds.
+#[test]
+fn temporaries_of_extended_lifetime() {
+    let src = "struct A { int a; };\nconst A &l = A{6};\nA &&m = A{7};\nconst int &n = l.a;\n\
+               struct L { const A &r; int i; };\nL ag{A{8}, 9};\nstruct D { ~D(); };\n\
+               const D &d = D();\nint use() { static const A &s = A{11}; return s.a + m.a + n; }\n";
+    for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+        let (_s, ir) = same_ir(src, &[level]);
+        for value in ["i32 6", "i32 7", "i32 8", "i32 11"] {
+            assert!(ir.contains(&format!("{{ {value} }}")), "{level} {value}: {ir}");
+        }
+        same_ir(src, &[level, "-g"]);
+    }
+}
+
+/// The evaluator reads the temporary recorded for a variable template
+/// specialization when it folds the return value (spec/ast.md §25.2).
+#[test]
+fn a_variable_template_reads_its_extended_temporary() {
+    let src = "template <class T> const T &vt = T{17}; int h() { return vt<int>; }\n";
+    for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+        let s = Scratch::new("template-temporary");
+        let (_, on) = ir_off_on(&s, src, &[level]);
+        assert!(on.contains("ret i32 17"), "{level}: {on}");
+    }
+}
+
+/// At level 19 the out-of-range enum conversion leaves a reliance flag.
+/// Readers inherit it through references, including a second reference
+/// and a read of a subobject (spec/ast.md §25.3).
+#[test]
+fn readers_inherit_the_recorded_rejection() {
+    let s = Scratch::new("fact-rejection");
+    let src = "enum E { A, B };\n\
+               const int &r = (int)(E)5; const int &r2 = r; int y = r2;\n\
+               struct S { int a; }; const S &sr = S{(int)(E)5}; int u = sr.a;\n\
+               const double &dr = (int)(E)5; double d2 = dr;\n";
+    let args = [
+        "-fsyntax-only".into(),
+        "-std=c++26".into(),
+        "-fclang-compat=19".into(),
+        "-w".into(),
+        s.write("main.cpp", src),
+    ];
+    let mut o = FrontEndOptions::default();
+    o.static_init_facts = true;
+    let r = run_front_end("kiln++", &args, o, |fe| {
+        ["u", "r2", "y", "d2"].map(|name| {
+            let d = fe.ast.decls.ids().find(|&d| ident(fe.ast, d) == name).expect("declared");
+            fe.ast.static_init_record(d).expect("recorded").rejected
+        })
+    })
+    .unwrap();
+    assert_eq!(r.errors, 0);
+    assert_eq!(r.value.expect("parsed"), [1; 4], "rejected for u, r2, y, d2");
 }
 
 /// The case reduced from real code: a static data member of a class
