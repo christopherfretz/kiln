@@ -25,6 +25,8 @@
 //! makes a listed version that is missing a failure;
 //! `KILN_PAIRING_FULL=1` takes every program of [`tags`], not one in four;
 //! `KILN_UNIT_SYMBOLS_DUMP=1` prints what each cell answers.
+//! [`count`] judges nothing: asked to, it counts what real units leave
+//! unanswered.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -43,6 +45,7 @@ use kiln_source::SourceManager;
 use super::{Real, compilers, text, try_parse_in};
 
 mod closures;
+mod count;
 mod pinned;
 mod tags;
 mod variables;
