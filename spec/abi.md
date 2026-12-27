@@ -2884,17 +2884,18 @@ have:
 
 *Closure types.* The compilers number the closure types of a scope as they
 meet them, and g++ meets those outside a body in another order or scope: a
-default argument is `d0_` in g++ where it is `d_` in clang, and a lambda in a
-default template argument is numbered anew for each use. A closure type has
-a name only when its lambda-expression is found (`unit_symbols/places.rs`)
-in one of two places: the body of a function, or the initializer of a
-variable of a namespace or class. Not looked into are default arguments and
-default member initializers, the operands of `noexcept`, `sizeof` and
-`typeid`, case labels, array bounds, template arguments, base classes and
-specifiers. A closure type that is not found is `NotModelled`, with its
-members and what is named through it, and so are the other closure types of
-each function and variable around it, whose numbers it may shift. The conversion function of a closure
-type is `NotModelled`: g++ makes no symbol of it.
+default argument is `d0_` in g++ where it is `d_` in clang, and a lambda in
+a default template argument is numbered anew for each use. A closure type
+has a name only when its lambda-expression is found
+(`unit_symbols/places.rs`) in one of two places: the body of a function, or
+the initializer of a variable of a namespace or class. Not looked into are
+default arguments and default member initializers, the operands of
+`noexcept`, `sizeof` and `typeid`, case labels, array bounds, template
+arguments, base classes and specifiers. A closure type that is not found is
+`NotModelled`, with its members and what is named through it, and so are
+the other closure types of each function and variable around it, whose
+numbers it may shift. The conversion function of a closure type is
+`NotModelled`: g++ makes no symbol of it.
 
 *Attributes.* g++ writes some attributes into a name (`sysv_abi`, `ms_abi`
 and, before 16, `regparm` of a function type), and clang others (`Ua…`, an
