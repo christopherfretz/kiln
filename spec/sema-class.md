@@ -2650,14 +2650,15 @@ an error (§3.4).
   `tests/conformance/expr.call/run-braced-arg-temporary-destroyed.cpp`).
 - A list whose single element is a prvalue of the class initializes the object
   from that prvalue ([dcl.init.list]/3.2, [dcl.init.general]/16.6.1), and the
-  element's own analysis bound it: `f({C(1)})`, `C{C(1)}`, `(C){C(1)}`.
-  `bind_list_temporary` does not bind it again, which destroyed the object
-  twice (WP-6441,
-  `tests/conformance/dcl.init.list/braced-argument-destroyed-once-run.cpp`).
-  The constant of an immediate function's call is the exception: its binding is
-  inside the `ConstantExpr`, which is not evaluated at run time, so the list
-  binds the object. clang 22 and 19 never destroy such a parameter; g++ does
-  (`braced-argument-immediate-run.cpp`).
+  list uses `maybe_bind_temporary` on the result. The same object can
+  already be bound in the element, including under a conversion in
+  `(C){W{i}}` with `W::operator C()`. An immediate invocation instead
+  supplies a constant. Its object needs a binding even under a cast or
+  in just one arm of a conditional, as above (WP-6441). Clang 22 and 19
+  omit destruction for `f({make(1)})` with a `consteval` function but
+  destroy the result of a cast over a `consteval` conversion function.
+  See `tests/conformance/dcl.init.list/braced-argument-immediate-run.cpp`
+  and `braced-compound-conversion-run.cpp`.
 - `materialize_temporary(e, bound_to_lvalue_ref)` (temporary
   materialization, [conv.rval]; WP-067b owns it and the
   `MaterializeTemporaryExpr`/`CXXBindTemporaryExpr`/`ExprWithCleanups`

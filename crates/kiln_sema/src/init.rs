@@ -1595,12 +1595,10 @@ impl Sema<'_, '_> {
     /// initializes the member of `struct A { const A &r; };`, `{a}` copies
     /// `a` ([dcl.init.list]/3.2). A pattern keeps the inner braces.
     fn binds_class_element(&self, ty: QualType, sub: &InitList) -> bool {
-        let [InitItem { value: InitValue::Expr(x), designator }] = sub.items.as_slice() else {
+        let [InitItem { value: InitValue::Expr(x), .. }] = sub.items.as_slice() else {
             return false;
         };
-        designator.is_empty()
-            && self.ast.types.is_reference(ty)
-            && self.ast.types.as_record(self.ety(*x)).is_some()
+        self.ast.types.is_reference(ty) && self.ast.types.as_record(self.ety(*x)).is_some()
     }
 
     /// The node an analyzed operand `x` keeps the braced-init-list it was

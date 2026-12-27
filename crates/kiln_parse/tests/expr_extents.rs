@@ -4512,6 +4512,10 @@ template void nested<int>(C);
 fn kept_braces_are_not_a_written_expression() {
     let p = parse_src(KEPT_BRACES);
     let ast = &p.tu.ast;
+    let opts = kiln_ast::dump::DumpOptions { all_files: true, ..Default::default() };
+    kiln_ast::dump::for_each_written_expr(ast, &opts, |e, _| {
+        assert!(!ast.exprs.is_braced_element(e), "the callback saw kept braces");
+    });
     let line_of = |l| p.sm.line_col(l).expect("location").line as usize;
     let text = |l: kiln_source::Loc| {
         let x = p.sm.line_col(l).expect("location");
@@ -4575,11 +4579,42 @@ fn refused_braced_argument_keeps_no_braces() {
     let p = parse_with_errors(
         r"
 struct C { C(int); }; int rd(const C &); struct K { K(C); };
-template <class T> void f(int *p) { rd({p}); K k({p}); }
+struct Ab { virtual void f() = 0; };
+int ab(const Ab &);
+template <class T> void f(int *p) { rd({p}); K k({p}); ab({}); }
 ",
-        2,
+        3,
     );
     let ex = &p.tu.ast.exprs;
     let kept = (1..=ex.len() as u32).map(kiln_ast::ExprId::new);
     assert_eq!(kept.filter(|&e| ex.is_braced_element(e)).count(), 0);
+}
+
+/// Only a single class element bound to a reference member can turn
+/// aggregate initialization into a copy if the inner braces are lost
+/// ([dcl.init.list]/3.2, WP-6441). Check which pattern nodes keep them.
+#[test]
+fn aggregate_member_braces_in_the_pattern() {
+    let p = parse_src(
+        r"
+struct C { C(); C(const C &); };
+struct R { const C &r; };
+struct Two { const C &r; int n; };
+struct Scalar { const int &r; };
+struct Value { C c; };
+template<class T> void pattern(C c, int i) {
+  R yes = {{c}};
+  Two multiple = {{c}, 1};
+  Scalar scalar = {{i}};
+  Value value = {{c}};
+}
+",
+    );
+    let ex = &p.tu.ast.exprs;
+    let kept: Vec<_> = (1..=ex.len() as u32)
+        .map(kiln_ast::ExprId::new)
+        .filter(|&e| ex.is_braced_element(e))
+        .map(|e| p.sm.line_col(ex.get(e).loc()).unwrap().line)
+        .collect();
+    assert_eq!(kept, [8]);
 }
