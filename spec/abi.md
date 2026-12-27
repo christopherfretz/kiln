@@ -2719,11 +2719,11 @@ compiler may keep its value in a constant with a symbol (`z.0` from g++,
 static local, `NotComputed`.
 
 **Completeness** (WP-6794). Every symbol the unit's own object defines has a
-row, `Ok` or a `Reason`, but for the kinds listed here. That holds for a closure type its call operator, conversion
-function and static invoker and their specializations, wherever the
-lambda-expression stands. One row can stand for several symbols: g++ makes
-some functions of a closure type twice, under two names
-(`_ZNK1cMUlT_E_clIiEEDaS0_` and `…DaS_`). Without a row are:
+row, `Ok` or a `Reason`, but for the kinds listed here. A closure type has
+rows for its call operator, conversion function and static invoker and their
+specializations, wherever the lambda-expression stands. One row can stand for
+several symbols: g++ makes some functions of a closure type twice, under two
+names (`_ZNK1cMUlT_E_clIiEEDaS0_` and `…DaS_`). Without a row are:
 
 - *The unit's own symbols*, which belong to the unit or to the compiler's
   runtime and not to a declaration: `unit_symbols` has no row for them.
