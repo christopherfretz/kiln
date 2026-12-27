@@ -85,7 +85,8 @@ struct Form<'a> {
     /// The same, in a form that is answered.
     named: bool,
     /// A type of the signature is a dependent specialization or a member of
-    /// one: answered beside a scoped name only.
+    /// one, or the entity a member template of a specialization: answered
+    /// beside a scoped name or an own form only.
     specialized: bool,
     /// The members of dependent types that qualify a name (`X<T>::Y::`), and
     /// those that are types of the signature: one that is both is one
@@ -114,7 +115,7 @@ impl<'a> Form<'a> {
     /// The answer once the name is walked.
     fn answer(mut self) -> Result<(), Reason> {
         if (self.beside && !self.own)
-            || (self.specialized && !self.named)
+            || (self.specialized && !self.named && !self.own)
             || self.qualifiers.iter().any(|q| self.members.contains(q))
         {
             self.fail(Reason::NotModelled);
@@ -417,7 +418,7 @@ impl<'a> Form<'a> {
         if template.is_some()
             && mangle::effective_ctx(ast, f).is_some_and(|c| ast.spec_info(c).is_some())
         {
-            self.fail(Reason::NotModelled);
+            self.specialized = true;
         }
         for d in [Some(f), Some(written), ast.instantiated_from(f)].into_iter().flatten() {
             if ast.redecls_of(d).any(|r| ast.templates.trailing_requires.contains(r)) {
@@ -539,12 +540,16 @@ impl<'a> Form<'a> {
                     ast.decls.record(c).is_none()
                         && !mangle::is_function_kind(ast.decls.get(c).kind())
                 });
-                if !in_namespace || self.has_pack(t) {
+                if !in_namespace {
                     return self.fail(Reason::NotModelled);
+                }
+                let packed = self.has_pack(t);
+                if packed && !alias {
+                    return self.packed(q, t, depth);
                 }
                 self.args(args, depth);
                 if alias {
-                    if !self.forwards(t) {
+                    if packed || !self.forwards(t) {
                         self.fail(Reason::NotModelled);
                     }
                     return self.ty(ast.types.desugar_once(q), depth);
@@ -584,6 +589,23 @@ impl<'a> Form<'a> {
                 }
             }
             _ => self.fail(Reason::NotModelled),
+        }
+    }
+
+    /// Specialization `q` of class template `t` with a parameter pack, whose
+    /// arguments both families write as `J`...`E` once the type is canonical.
+    fn packed(&mut self, q: QualType, t: DeclId, depth: u32) {
+        let ast = self.ast;
+        self.entity(t, depth);
+        let TypeView::TemplateSpecialization { args, .. } = ast.types.canonical_view(q) else {
+            return self.fail(Reason::NotModelled);
+        };
+        for a in ast.types.args(args) {
+            match a.view() {
+                ArgView::Type(x) => self.ty(x, depth),
+                ArgView::Pack(l) => self.args(l, depth),
+                _ => self.fail(Reason::NotModelled),
+            }
         }
     }
 
