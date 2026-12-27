@@ -112,7 +112,7 @@ template<class T> const int* probe(T) {
     check(&format!("{BASES}{body}{numbered}"), [Some(NotModelled); 3]);
 }
 
-/// A local class alone would be NotModelled. Walk its enclosing name too:
+/// A local class alone would be `NotModelled`. Walk its enclosing name too.
 /// a structor, an internal template or a scoped name can tell us more.
 #[test]
 fn the_enclosing_function_of_a_local_class_and_a_static_reference() {
