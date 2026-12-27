@@ -185,8 +185,8 @@ using cn4v = CN4<int>;
 // checked first by a `static_assert` (`SA1`), computed by the variable
 // (`SA2`), checked first by a variable template and then answered for a
 // namespace-scope variable (`SA3`, `SA4`). The namespace-scope declaration
-// extents (WP-5062) hold the first checks. The twins over `D6C` stay
-// complete.
+// extents (WP-5062) hold the first checks. The twins over `D6C`, whose base
+// is made from a template, are counted by the concept itself (WP-5645).
 template <class U> concept Cw = __is_base_of(Meta, U);
 static_assert(Cw<D6> || !Cw<D6>);
 template <class T> constexpr T sw = Cw<D6> ? 1 : 2;

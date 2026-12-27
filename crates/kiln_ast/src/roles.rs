@@ -624,7 +624,13 @@ pub static EXPR_ROLES: [ExprRoles; ExprKind::IntegerPackExpr as usize + 1] = {
             expr_flags!("PART_OF_EXPLICIT_CAST", 4, semantic),
         ),
         ex(X::CStyleCastExpr, E, PATH, CAST, CAST_FLAGS),
-        ex(X::CXXFunctionalCastExpr, E, PATH, CAST, CAST_FLAGS),
+        ex_classified(
+            X::CXXFunctionalCastExpr,
+            E,
+            PATH,
+            CAST,
+            expr_flags!("ELIDED_LIST", 4, semantic),
+        ),
         ex(X::CXXStaticCastExpr, E, PATH, CAST, CAST_FLAGS),
         ex(X::CXXConstCastExpr, E, PATH, CAST, CAST_FLAGS),
         ex(X::CXXReinterpretCastExpr, E, PATH, CAST, CAST_FLAGS),
@@ -711,7 +717,7 @@ pub static EXPR_ROLES: [ExprRoles; ExprKind::IntegerPackExpr as usize + 1] = {
         ex_classified(
             X::UnaryExprOrTypeTraitExpr,
             OP_OPERAND,
-            Z,
+            v("log2 + 1 of the alignment an `alignof` keeps, 0: none (`fix_alignof`)"),
             en("expr::TraitKind", 4),
             expr_flags!("ARG_IS_TYPE", 4, semantic),
         ),

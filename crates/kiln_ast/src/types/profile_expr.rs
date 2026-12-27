@@ -1353,7 +1353,9 @@ impl Ast {
             | K::CXXReinterpretCastExpr
             | K::CXXDynamicCastExpr
             | K::BuiltinBitCastExpr => {
-                w.out.push(tag(k, aux | ((n.value_category() as u32) << 8)));
+                // `T{y}` is not `T(y)` ([temp.over.link]/5).
+                let braced = u32::from(x.elided_list_element(e).is_some());
+                w.out.push(tag(k, aux | ((n.value_category() as u32) << 8) | (braced << 10)));
                 self.emit_type(n.ty(), w);
                 w.stack.push(Work::Opt(id(n.a())));
             }
