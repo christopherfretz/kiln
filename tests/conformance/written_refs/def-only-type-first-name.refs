@@ -1,0 +1,195 @@
+16:12-16:16  type  'Base' -> legacy::Base@14:8 in=legacy::AL@16:7 routes=ord(legacy@13:11->legacy::Base@14:8)
+18:34-18:35  type  'U' -> U@18:17 in=legacy::AT@18:26
+18:31-18:33  template  'TB' -> legacy::TB@17:27 in=legacy::AT@18:26 routes=ord(legacy@13:11->legacy::TB@17:27)
+19:24-19:26  type  'OB' -> legacy::OB@15:8 in=legacy::Rd::AL@19:19 routes=ord(legacy@13:11->legacy::OB@15:8)
+21:14-21:18  base  'Base' -> legacy::Base@14:8 in=legacy::Q::K@21:10 routes=ord(legacy@13:11->legacy::Base@14:8)
+22:36-22:37  type  'K' -> legacy::Q::K@21:10 in=k@22:39
+23:28-23:29  type  'K' -> legacy::Q::K@21:10 in=k@23:30
+24:28-24:29  type  'K' -> legacy::Q::K@21:10 in=k@24:30
+22:51-22:52  expr  'k' -> k@22:39 in=legacy::Q::arrow@22:24
+22:54-22:56  nns  'AL' -> legacy::AL@16:7 in=legacy::Q::arrow@22:24 def-only=templated-class,base=no:ord(legacy@13:11->legacy::AL@16:7)
+22:54-22:56  nns  'AL' -> legacy::Rd::AL@19:19 spec=legacy::Q<int>::arrow@22:24
+22:58-22:59  member  'm' -> (dependent) q=22:54 in=legacy::Q::arrow@22:24 def=1+base
+22:58-22:59  member  'm' def=legacy::Base::m@14:29
+22:58-22:59  member  'm' -> legacy::Base::m@14:29 spec=legacy::Q<char>::arrow@22:24
+22:58-22:59  member  'm' -> legacy::OB::m@15:27 spec=legacy::Q<int>::arrow@22:24
+23:42-23:43  expr  'k' -> k@23:30 in=legacy::Q::dot@23:24
+23:44-23:46  nns  'AL' -> legacy::AL@16:7 in=legacy::Q::dot@23:24 def-only=templated-class,base=no:ord(legacy@13:11->legacy::AL@16:7)
+23:44-23:46  nns  'AL' -> legacy::Rd::AL@19:19 spec=legacy::Q<int>::dot@23:24
+23:48-23:49  member  'm' -> (dependent) q=23:44 in=legacy::Q::dot@23:24 def=1+base
+23:48-23:49  member  'm' def=legacy::Base::m@14:29
+23:48-23:49  member  'm' -> legacy::Base::m@14:29 spec=legacy::Q<char>::dot@23:24
+23:48-23:49  member  'm' -> legacy::OB::m@15:27 spec=legacy::Q<int>::dot@23:24
+24:42-24:43  expr  'k' -> k@24:30 in=legacy::Q::own@24:24
+24:44-24:48  nns  'Base' -> legacy::Base@14:8 in=legacy::Q::own@24:24
+24:44-24:48  nns  'Base' -> legacy::Base@14:8 spec=legacy::Q<char>::own@24:24 how=member
+24:44-24:48  nns  'Base' -> legacy::Base@14:8 spec=legacy::Q<int>::own@24:24 how=member
+24:50-24:51  member  'm' -> (dependent) q=24:44 in=legacy::Q::own@24:24 def=1+base
+24:50-24:51  member  'm' def=legacy::Base::m@14:29
+24:50-24:51  member  'm' -> legacy::Base::m@14:29 spec=legacy::Q<char>::own@24:24
+24:50-24:51  member  'm' -> legacy::Base::m@14:29 spec=legacy::Q<int>::own@24:24
+26:20-26:21  nns  'Q' -> legacy::Q@20:27 in=legacy::Q<int>::K@26:28 routes=ord(legacy@13:11->legacy::Q@20:27)
+26:28-26:29  redecl  'K' -> legacy::Q<int>::K@21:10 q=26:20 in=legacy::Q<int>::K@26:28
+26:32-26:36  base  'Base' -> legacy::Base@14:8 in=legacy::Q<int>::K@26:28 routes=ord(legacy@13:11->legacy::Base@14:8)
+26:38-26:40  base  'OB' -> legacy::OB@15:8 in=legacy::Q<int>::K@26:28 routes=ord(legacy@13:11->legacy::OB@15:8)
+26:42-26:44  base  'Rd' -> legacy::Rd@19:8 in=legacy::Q<int>::K@26:28 routes=ord(legacy@13:11->legacy::Rd@19:8)
+27:31-27:35  base  'Base' -> legacy::Base@14:8 in=legacy::A@27:27 routes=ord(legacy@13:11->legacy::Base@14:8)
+28:42-28:46  base  'Base' -> legacy::Base@14:8 in=legacy::M::Z@28:38 routes=ord(legacy@13:11->legacy::Base@14:8)
+30:37-30:38  type  'T' -> T@29:17 in=k@30:41
+30:35-30:36  template  'A' -> legacy::A@27:27 in=k@30:41 routes=ord(legacy@13:11->legacy::A@27:27)
+31:48-31:49  type  'T' -> T@29:17 in=k@31:55
+31:46-31:47  nns  'M' -> legacy::M@28:27 in=k@31:55 routes=ord(legacy@13:11->legacy::M@28:27)
+31:52-31:53  type  'Z' -> (dependent) q=31:46 in=k@31:55 dep-lookup=type-member
+31:52-31:53  type  'Z' -> legacy::M<char>::Z@28:38 spec=legacy::O<char>@29:27
+31:52-31:53  type  'Z' -> legacy::M<int>::Z@34:28 spec=legacy::O<int>@29:27
+30:53-30:54  expr  'k' -> k@30:41 in=legacy::O::spec@30:24
+30:56-30:58  nns  'AL' -> legacy::AL@16:7 in=legacy::O::spec@30:24 def-only=dependent-object,base=unknown:ord(legacy@13:11->legacy::AL@16:7)
+30:56-30:58  nns  'AL' -> legacy::Rd::AL@19:19 spec=legacy::O<int>::spec@30:24
+30:60-30:61  member  'm' -> (dependent) q=30:56 in=legacy::O::spec@30:24
+30:60-30:61  member  'm' -> legacy::Base::m@14:29 spec=legacy::O<char>::spec@30:24
+30:60-30:61  member  'm' -> legacy::OB::m@15:27 spec=legacy::O<int>::spec@30:24
+31:67-31:68  expr  'k' -> k@31:55 in=legacy::O::member@31:24
+31:70-31:72  nns  'AL' -> legacy::AL@16:7 in=legacy::O::member@31:24 def-only=dependent-object,base=unknown:ord(legacy@13:11->legacy::AL@16:7)
+31:70-31:72  nns  'AL' -> legacy::Rd::AL@19:19 spec=legacy::O<int>::member@31:24
+31:74-31:75  member  'm' -> (dependent) q=31:70 in=legacy::O::member@31:24
+31:74-31:75  member  'm' -> legacy::Base::m@14:29 spec=legacy::O<char>::member@31:24
+31:74-31:75  member  'm' -> legacy::OB::m@15:27 spec=legacy::O<int>::member@31:24
+33:20-33:21  spec-target  'A' -> legacy::A@27:27 in=legacy::A@33:20
+33:29-33:33  base  'Base' -> legacy::Base@14:8 in=legacy::A@33:20 routes=ord(legacy@13:11->legacy::Base@14:8)
+33:35-33:37  base  'OB' -> legacy::OB@15:8 in=legacy::A@33:20 routes=ord(legacy@13:11->legacy::OB@15:8)
+33:39-33:41  base  'Rd' -> legacy::Rd@19:8 in=legacy::A@33:20 routes=ord(legacy@13:11->legacy::Rd@19:8)
+34:20-34:21  nns  'M' -> legacy::M@28:27 in=legacy::M<int>::Z@34:28 routes=ord(legacy@13:11->legacy::M@28:27)
+34:28-34:29  redecl  'Z' -> legacy::M<int>::Z@28:38 q=34:20 in=legacy::M<int>::Z@34:28
+34:32-34:36  base  'Base' -> legacy::Base@14:8 in=legacy::M<int>::Z@34:28 routes=ord(legacy@13:11->legacy::Base@14:8)
+34:38-34:40  base  'OB' -> legacy::OB@15:8 in=legacy::M<int>::Z@34:28 routes=ord(legacy@13:11->legacy::OB@15:8)
+34:42-34:44  base  'Rd' -> legacy::Rd@19:8 in=legacy::M<int>::Z@34:28 routes=ord(legacy@13:11->legacy::Rd@19:8)
+35:46-35:47  type  'T' -> T@35:17 in=t@35:49
+35:61-35:62  expr  't' -> t@35:49 in=legacy::arrow@35:34
+35:64-35:66  nns  'AL' -> legacy::AL@16:7 in=legacy::arrow@35:34 def-only=dependent-object,base=unknown:ord(legacy@13:11->legacy::AL@16:7)
+35:64-35:66  nns  'AL' -> legacy::Rd::AL@19:19 spec=legacy::arrow<Two>@35:34
+35:68-35:69  member  'm' -> (dependent) q=35:64 in=legacy::arrow@35:34
+35:68-35:69  member  'm' -> legacy::Base::m@14:29 spec=legacy::arrow<One>@35:34
+35:68-35:69  member  'm' -> legacy::OB::m@15:27 spec=legacy::arrow<Two>@35:34
+36:38-36:39  type  'T' -> T@36:17 in=t@36:40
+36:52-36:53  expr  't' -> t@36:40 in=legacy::dot@36:34
+36:54-36:56  nns  'AL' -> legacy::AL@16:7 in=legacy::dot@36:34 def-only=dependent-object,base=unknown:ord(legacy@13:11->legacy::AL@16:7)
+36:54-36:56  nns  'AL' -> legacy::Rd::AL@19:19 spec=legacy::dot<Two>@36:34
+36:58-36:59  member  'm' -> (dependent) q=36:54 in=legacy::dot@36:34
+36:58-36:59  member  'm' -> legacy::Base::m@14:29 spec=legacy::dot<One>@36:34
+36:58-36:59  member  'm' -> legacy::OB::m@15:27 spec=legacy::dot<Two>@36:34
+37:40-37:41  type  'T' -> T@37:17 in=(anonymous)@37:41
+37:56-37:57  base  'T' -> T@37:17 in=L@37:52
+37:71-37:72  expr  'l' -> legacy::l@37:61 in=legacy::local@37:34
+37:73-37:75  nns  'AL' -> legacy::AL@16:7 in=legacy::local@37:34 def-only=templated-class,base=yes:ord(legacy@13:11->legacy::AL@16:7)
+37:73-37:75  nns  'AL' -> legacy::Rd::AL@19:19 spec=legacy::local<Two>@37:34
+37:77-37:78  member  'm' -> (dependent) q=37:73 in=legacy::local@37:34
+37:77-37:78  member  'm' -> legacy::Base::m@14:29 spec=legacy::local<One>@37:34
+37:77-37:78  member  'm' -> legacy::OB::m@15:27 spec=legacy::local<Two>@37:34
+38:37-38:38  type  'T' -> T@38:17 in=t@38:39
+38:51-38:52  expr  't' -> t@38:39 in=legacy::id@38:34
+38:62-38:64  nns  'AT' -> legacy::AT@18:26 in=legacy::id@38:34
+38:71-38:72  member  'k' -> (dependent) q=38:62 in=legacy::id@38:34
+38:71-38:72  member  'k' -> legacy::TB<int>::k@17:46 spec=legacy::id<One>@38:34
+38:71-38:72  member  'k' -> legacy::TB<int>::k@17:46 spec=legacy::id<Two>@38:34
+40:14-40:20  nns  'legacy' -> legacy@13:11 in=One@40:8 routes=ord(::->legacy@13:11)
+40:22-40:26  base  'Base' -> legacy::Base@14:8 q=40:14 in=One@40:8 routes=qual(legacy@13:11->legacy::Base@14:8)
+40:28-40:34  nns  'legacy' -> legacy@13:11 in=One@40:8 routes=ord(::->legacy@13:11)
+40:36-40:38  base  'TB' -> legacy::TB@17:27 q=40:28 in=One@40:8 routes=qual(legacy@13:11->legacy::TB@17:27)
+41:14-41:20  nns  'legacy' -> legacy@13:11 in=Two@41:8 routes=ord(::->legacy@13:11)
+41:22-41:26  base  'Base' -> legacy::Base@14:8 q=41:14 in=Two@41:8 routes=qual(legacy@13:11->legacy::Base@14:8)
+41:28-41:34  nns  'legacy' -> legacy@13:11 in=Two@41:8 routes=ord(::->legacy@13:11)
+41:36-41:38  base  'OB' -> legacy::OB@15:8 q=41:28 in=Two@41:8 routes=qual(legacy@13:11->legacy::OB@15:8)
+41:40-41:46  nns  'legacy' -> legacy@13:11 in=Two@41:8 routes=ord(::->legacy@13:11)
+41:48-41:50  base  'Rd' -> legacy::Rd@19:8 q=41:40 in=Two@41:8 routes=qual(legacy@13:11->legacy::Rd@19:8)
+41:52-41:58  nns  'legacy' -> legacy@13:11 in=Two@41:8 routes=ord(::->legacy@13:11)
+41:60-41:62  base  'TB' -> legacy::TB@17:27 q=41:52 in=Two@41:8 routes=qual(legacy@13:11->legacy::TB@17:27)
+42:11-42:17  nns  'legacy' -> legacy@13:11 in=kc@42:30 routes=ord(::->legacy@13:11)
+42:19-42:20  nns  'Q' -> legacy::Q@20:27 q=42:11 in=kc@42:30 routes=qual(legacy@13:11->legacy::Q@20:27)
+42:28-42:29  type  'K' -> legacy::Q<char>::K@21:10 q=42:19 in=kc@42:30
+43:11-43:17  nns  'legacy' -> legacy@13:11 in=ki@43:29 routes=ord(::->legacy@13:11)
+43:19-43:20  nns  'Q' -> legacy::Q@20:27 q=43:11 in=ki@43:29 routes=qual(legacy@13:11->legacy::Q@20:27)
+43:27-43:28  type  'K' -> legacy::Q<int>::K@21:10 q=43:19 in=ki@43:29
+44:11-44:17  nns  'legacy' -> legacy@13:11 in=ac@44:27 routes=ord(::->legacy@13:11)
+44:19-44:20  template  'A' -> legacy::A@27:27 q=44:11 in=ac@44:27 routes=qual(legacy@13:11->legacy::A@27:27)
+45:11-45:17  nns  'legacy' -> legacy@13:11 in=ai@45:26 routes=ord(::->legacy@13:11)
+45:19-45:20  template  'A' -> legacy::A@27:27 q=45:11 in=ai@45:26 routes=qual(legacy@13:11->legacy::A@27:27)
+46:11-46:17  nns  'legacy' -> legacy@13:11 in=zc@46:30 routes=ord(::->legacy@13:11)
+46:19-46:20  nns  'M' -> legacy::M@28:27 q=46:11 in=zc@46:30 routes=qual(legacy@13:11->legacy::M@28:27)
+46:28-46:29  type  'Z' -> legacy::M<char>::Z@28:38 q=46:19 in=zc@46:30
+47:11-47:17  nns  'legacy' -> legacy@13:11 in=zi@47:29 routes=ord(::->legacy@13:11)
+47:19-47:20  nns  'M' -> legacy::M@28:27 q=47:11 in=zi@47:29 routes=qual(legacy@13:11->legacy::M@28:27)
+47:27-47:28  type  'Z' -> legacy::M<int>::Z@28:38 q=47:19 in=zi@47:29
+48:11-48:14  type  'One' -> One@40:8 in=one@48:15 routes=ord(::->One@40:8)
+49:11-49:14  type  'Two' -> Two@41:8 in=two@49:15 routes=ord(::->Two@41:8)
+50:15-50:21  nns  'legacy' -> legacy@13:11 in=static_assert@50:1 routes=ord(::->legacy@13:11)
+50:23-50:24  nns  'Q' -> legacy::Q@20:27 q=50:15 in=static_assert@50:1 routes=qual(legacy@13:11->legacy::Q@20:27)
+50:32-50:37  expr  'arrow' -> legacy::Q<char>::arrow@22:24 q=50:23 in=static_assert@50:1
+50:39-50:41  expr  'kc' -> kc@42:30 in=static_assert@50:1 routes=ord(::->kc@42:30)
+50:38-50:39  operator  '&' -> (builtin) in=static_assert@50:1 how=builtin adl-ns=legacy@13:11 adl-cls=legacy::Q<char>::K@21:10,legacy::Q@20:27,legacy::Base@14:8 adl-bring=legacy@13:11<-legacy::Q<char>::K@21:10,legacy::Q@20:27,legacy::Base@14:8 routes=none search=operator&:member+unqualified+adl()
+50:51-50:57  nns  'legacy' -> legacy@13:11 in=static_assert@50:1 routes=ord(::->legacy@13:11)
+50:59-50:60  nns  'Q' -> legacy::Q@20:27 q=50:51 in=static_assert@50:1 routes=qual(legacy@13:11->legacy::Q@20:27)
+50:67-50:72  expr  'arrow' -> legacy::Q<int>::arrow@22:24 q=50:59 in=static_assert@50:1
+50:74-50:76  expr  'ki' -> ki@43:29 in=static_assert@50:1 routes=ord(::->ki@43:29)
+50:73-50:74  operator  '&' -> (builtin) in=static_assert@50:1 how=builtin adl-ns=legacy@13:11 adl-cls=legacy::Q<int>::K@21:10,legacy::Q@20:27,legacy::Base@14:8,legacy::OB@15:8,legacy::Rd@19:8 adl-bring=legacy@13:11<-legacy::Q<int>::K@21:10,legacy::Q@20:27,legacy::Base@14:8,legacy::OB@15:8,legacy::Rd@19:8 routes=none search=operator&:member+unqualified+adl()
+51:15-51:21  nns  'legacy' -> legacy@13:11 in=static_assert@51:1 routes=ord(::->legacy@13:11)
+51:23-51:24  nns  'Q' -> legacy::Q@20:27 q=51:15 in=static_assert@51:1 routes=qual(legacy@13:11->legacy::Q@20:27)
+51:32-51:35  expr  'dot' -> legacy::Q<char>::dot@23:24 q=51:23 in=static_assert@51:1
+51:36-51:38  expr  'kc' -> kc@42:30 in=static_assert@51:1 routes=ord(::->kc@42:30)
+51:48-51:54  nns  'legacy' -> legacy@13:11 in=static_assert@51:1 routes=ord(::->legacy@13:11)
+51:56-51:57  nns  'Q' -> legacy::Q@20:27 q=51:48 in=static_assert@51:1 routes=qual(legacy@13:11->legacy::Q@20:27)
+51:64-51:67  expr  'dot' -> legacy::Q<int>::dot@23:24 q=51:56 in=static_assert@51:1
+51:68-51:70  expr  'ki' -> ki@43:29 in=static_assert@51:1 routes=ord(::->ki@43:29)
+52:15-52:21  nns  'legacy' -> legacy@13:11 in=static_assert@52:1 routes=ord(::->legacy@13:11)
+52:23-52:24  nns  'Q' -> legacy::Q@20:27 q=52:15 in=static_assert@52:1 routes=qual(legacy@13:11->legacy::Q@20:27)
+52:32-52:35  expr  'own' -> legacy::Q<char>::own@24:24 q=52:23 in=static_assert@52:1
+52:36-52:38  expr  'kc' -> kc@42:30 in=static_assert@52:1 routes=ord(::->kc@42:30)
+52:48-52:54  nns  'legacy' -> legacy@13:11 in=static_assert@52:1 routes=ord(::->legacy@13:11)
+52:56-52:57  nns  'Q' -> legacy::Q@20:27 q=52:48 in=static_assert@52:1 routes=qual(legacy@13:11->legacy::Q@20:27)
+52:64-52:67  expr  'own' -> legacy::Q<int>::own@24:24 q=52:56 in=static_assert@52:1
+52:68-52:70  expr  'ki' -> ki@43:29 in=static_assert@52:1 routes=ord(::->ki@43:29)
+53:15-53:21  nns  'legacy' -> legacy@13:11 in=static_assert@53:1 routes=ord(::->legacy@13:11)
+53:23-53:24  nns  'O' -> legacy::O@29:27 q=53:15 in=static_assert@53:1 routes=qual(legacy@13:11->legacy::O@29:27)
+53:32-53:36  expr  'spec' -> legacy::O<char>::spec@30:24 q=53:23 in=static_assert@53:1
+53:38-53:40  expr  'ac' -> ac@44:27 in=static_assert@53:1 routes=ord(::->ac@44:27)
+53:37-53:38  operator  '&' -> (builtin) in=static_assert@53:1 how=builtin adl-ns=legacy@13:11 adl-cls=legacy::A@27:27,legacy::Base@14:8 adl-bring=legacy@13:11<-legacy::A@27:27,legacy::Base@14:8 routes=none search=operator&:member+unqualified+adl()
+53:50-53:56  nns  'legacy' -> legacy@13:11 in=static_assert@53:1 routes=ord(::->legacy@13:11)
+53:58-53:59  nns  'O' -> legacy::O@29:27 q=53:50 in=static_assert@53:1 routes=qual(legacy@13:11->legacy::O@29:27)
+53:66-53:70  expr  'spec' -> legacy::O<int>::spec@30:24 q=53:58 in=static_assert@53:1
+53:72-53:74  expr  'ai' -> ai@45:26 in=static_assert@53:1 routes=ord(::->ai@45:26)
+53:71-53:72  operator  '&' -> (builtin) in=static_assert@53:1 how=builtin adl-ns=legacy@13:11 adl-cls=legacy::A@33:20,legacy::Base@14:8,legacy::OB@15:8,legacy::Rd@19:8 adl-bring=legacy@13:11<-legacy::A@33:20,legacy::Base@14:8,legacy::OB@15:8,legacy::Rd@19:8 routes=none search=operator&:member+unqualified+adl()
+54:15-54:21  nns  'legacy' -> legacy@13:11 in=static_assert@54:1 routes=ord(::->legacy@13:11)
+54:23-54:24  nns  'O' -> legacy::O@29:27 q=54:15 in=static_assert@54:1 routes=qual(legacy@13:11->legacy::O@29:27)
+54:32-54:38  expr  'member' -> legacy::O<char>::member@31:24 q=54:23 in=static_assert@54:1
+54:40-54:42  expr  'zc' -> zc@46:30 in=static_assert@54:1 routes=ord(::->zc@46:30)
+54:39-54:40  operator  '&' -> (builtin) in=static_assert@54:1 how=builtin adl-ns=legacy@13:11 adl-cls=legacy::M<char>::Z@28:38,legacy::M@28:27,legacy::Base@14:8 adl-bring=legacy@13:11<-legacy::M<char>::Z@28:38,legacy::M@28:27,legacy::Base@14:8 routes=none search=operator&:member+unqualified+adl()
+54:52-54:58  nns  'legacy' -> legacy@13:11 in=static_assert@54:1 routes=ord(::->legacy@13:11)
+54:60-54:61  nns  'O' -> legacy::O@29:27 q=54:52 in=static_assert@54:1 routes=qual(legacy@13:11->legacy::O@29:27)
+54:68-54:74  expr  'member' -> legacy::O<int>::member@31:24 q=54:60 in=static_assert@54:1
+54:76-54:78  expr  'zi' -> zi@47:29 in=static_assert@54:1 routes=ord(::->zi@47:29)
+54:75-54:76  operator  '&' -> (builtin) in=static_assert@54:1 how=builtin adl-ns=legacy@13:11 adl-cls=legacy::M<int>::Z@28:38,legacy::M@28:27,legacy::Base@14:8,legacy::OB@15:8,legacy::Rd@19:8 adl-bring=legacy@13:11<-legacy::M<int>::Z@28:38,legacy::M@28:27,legacy::Base@14:8,legacy::OB@15:8,legacy::Rd@19:8 routes=none search=operator&:member+unqualified+adl()
+55:15-55:21  nns  'legacy' -> legacy@13:11 in=static_assert@55:1 routes=ord(::->legacy@13:11)
+55:23-55:28  expr  'arrow' -> legacy::arrow<One>@35:34 found=legacy::arrow@35:34 q=55:15 in=static_assert@55:1 routes=qual(legacy@13:11->legacy::arrow@35:34)
+55:30-55:33  expr  'one' -> one@48:15 in=static_assert@55:1 routes=ord(::->one@48:15)
+55:29-55:30  operator  '&' -> (builtin) in=static_assert@55:1 how=builtin adl-ns=::,legacy@13:11 adl-cls=One@40:8,legacy::Base@14:8,legacy::TB@17:27 adl-bring=::<-One@40:8;legacy@13:11<-legacy::Base@14:8,legacy::TB@17:27 routes=none search=operator&:member+unqualified+adl()
+55:43-55:49  nns  'legacy' -> legacy@13:11 in=static_assert@55:1 routes=ord(::->legacy@13:11)
+55:51-55:56  expr  'arrow' -> legacy::arrow<Two>@35:34 found=legacy::arrow@35:34 q=55:43 in=static_assert@55:1 routes=qual(legacy@13:11->legacy::arrow@35:34)
+55:58-55:61  expr  'two' -> two@49:15 in=static_assert@55:1 routes=ord(::->two@49:15)
+55:57-55:58  operator  '&' -> (builtin) in=static_assert@55:1 how=builtin adl-ns=::,legacy@13:11 adl-cls=Two@41:8,legacy::Base@14:8,legacy::OB@15:8,legacy::Rd@19:8,legacy::TB@17:27 adl-bring=::<-Two@41:8;legacy@13:11<-legacy::Base@14:8,legacy::OB@15:8,legacy::Rd@19:8,legacy::TB@17:27 routes=none search=operator&:member+unqualified+adl()
+56:15-56:21  nns  'legacy' -> legacy@13:11 in=static_assert@56:1 routes=ord(::->legacy@13:11)
+56:23-56:26  expr  'dot' -> legacy::dot<One>@36:34 found=legacy::dot@36:34 q=56:15 in=static_assert@56:1 routes=qual(legacy@13:11->legacy::dot@36:34)
+56:27-56:30  expr  'one' -> one@48:15 in=static_assert@56:1 routes=ord(::->one@48:15)
+56:40-56:46  nns  'legacy' -> legacy@13:11 in=static_assert@56:1 routes=ord(::->legacy@13:11)
+56:48-56:51  expr  'dot' -> legacy::dot<Two>@36:34 found=legacy::dot@36:34 q=56:40 in=static_assert@56:1 routes=qual(legacy@13:11->legacy::dot@36:34)
+56:52-56:55  expr  'two' -> two@49:15 in=static_assert@56:1 routes=ord(::->two@49:15)
+57:15-57:21  nns  'legacy' -> legacy@13:11 in=static_assert@57:1 routes=ord(::->legacy@13:11)
+57:23-57:28  expr  'local' -> legacy::local<One>@37:34 found=legacy::local@37:34 q=57:15 in=static_assert@57:1 routes=qual(legacy@13:11->legacy::local@37:34)
+57:29-57:32  expr  'one' -> one@48:15 in=static_assert@57:1 routes=ord(::->one@48:15)
+57:42-57:48  nns  'legacy' -> legacy@13:11 in=static_assert@57:1 routes=ord(::->legacy@13:11)
+57:50-57:55  expr  'local' -> legacy::local<Two>@37:34 found=legacy::local@37:34 q=57:42 in=static_assert@57:1 routes=qual(legacy@13:11->legacy::local@37:34)
+57:56-57:59  expr  'two' -> two@49:15 in=static_assert@57:1 routes=ord(::->two@49:15)
+58:15-58:21  nns  'legacy' -> legacy@13:11 in=static_assert@58:1 routes=ord(::->legacy@13:11)
+58:23-58:25  expr  'id' -> legacy::id<One>@38:34 found=legacy::id@38:34 q=58:15 in=static_assert@58:1 routes=qual(legacy@13:11->legacy::id@38:34)
+58:26-58:29  expr  'one' -> one@48:15 in=static_assert@58:1 routes=ord(::->one@48:15)
+58:39-58:45  nns  'legacy' -> legacy@13:11 in=static_assert@58:1 routes=ord(::->legacy@13:11)
+58:47-58:49  expr  'id' -> legacy::id<Two>@38:34 found=legacy::id@38:34 q=58:39 in=static_assert@58:1 routes=qual(legacy@13:11->legacy::id@38:34)
+58:50-58:53  expr  'two' -> two@49:15 in=static_assert@58:1 routes=ord(::->two@49:15)

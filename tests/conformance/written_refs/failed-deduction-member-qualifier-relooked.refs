@@ -12,7 +12,7 @@
 21:46-21:48  expr  'dv' def=dv@10:22
 21:46-21:48  expr  'dv' -> dv<A *>@10:22 found=dv@10:22 spec=ptr<A>@21:25 adl-ns= routes=ord(::->dv@10:22)
 21:46-21:48  expr  'dv' -> dv<S *>@10:22 found=dv@10:22 key=deduce:ptr(int) -> decltype(dv<type-parameter-0-0 *>()->A::size) template<type-parameter-0-0><S>#signature/e1 adl-ns= routes=ord(::->dv@10:22) failed
-21:57-21:58  nns  'A' -> A@11:8 in=ptr@21:25
+21:57-21:58  nns  'A' -> A@11:8 in=ptr@21:25 def-only=dependent-object,base=unknown:ord(::->A@11:8)
 21:57-21:58  nns  'A' -> S::A@16:22 key=deduce:ptr(int) -> decltype(dv<type-parameter-0-0 *>()->A::size) template<type-parameter-0-0><S>#signature/e1 failed
 21:60-21:64  member  'size' -> (dependent) q=21:57 in=ptr@21:25
 21:60-21:64  member  'size' -> A::size@11:16 spec=ptr<A>@21:25
@@ -28,7 +28,7 @@
 25:46-25:48  expr  'dv' -> (dependent) in=dot@25:25 held def=1+adl
 25:46-25:48  expr  'dv' def=dv@10:22
 25:46-25:48  expr  'dv' -> dv<S &>@10:22 found=dv@10:22 key=deduce:dot(int) -> decltype(dv<type-parameter-0-0 &>().A::size) template<type-parameter-0-0><S>#signature/e1 adl-ns= routes=ord(::->dv@10:22) failed
-25:56-25:57  nns  'A' -> A@11:8 in=dot@25:25
+25:56-25:57  nns  'A' -> A@11:8 in=dot@25:25 def-only=dependent-object,base=unknown:ord(::->A@11:8)
 25:56-25:57  nns  'A' -> S::A@16:22 key=deduce:dot(int) -> decltype(dv<type-parameter-0-0 &>().A::size) template<type-parameter-0-0><S>#signature/e1 failed
 25:59-25:63  member  'size' -> (dependent) q=25:56 in=dot@25:25
 25:59-25:63  member  'size' -> (unresolved) found=Z::size@12:16 key=deduce:dot(int) -> decltype(dv<type-parameter-0-0 &>().A::size) template<type-parameter-0-0><S>#signature/e1 naming=Z@12:8 failed
@@ -38,7 +38,7 @@
 28:29-28:31  expr  'dv' -> (dependent) in=lead@28:49 held def=1+adl
 28:29-28:31  expr  'dv' def=dv@10:22
 28:29-28:31  expr  'dv' -> dv<S *>@10:22 found=dv@10:22 key=deduce:lead(int) -> decltype(dv<type-parameter-0-0 *>()->A::size) template<type-parameter-0-0><S>#deduce/e1 adl-ns= routes=ord(::->dv@10:22) failed
-28:40-28:41  nns  'A' -> A@11:8 in=lead@28:49
+28:40-28:41  nns  'A' -> A@11:8 in=lead@28:49 def-only=dependent-object,base=unknown:ord(::->A@11:8)
 28:40-28:41  nns  'A' -> S::A@16:22 key=deduce:lead(int) -> decltype(dv<type-parameter-0-0 *>()->A::size) template<type-parameter-0-0><S>#deduce/e1 failed
 28:43-28:47  member  'size' -> (dependent) q=28:40 in=lead@28:49
 28:43-28:47  member  'size' -> (unresolved) found=Z::size@12:16 key=deduce:lead(int) -> decltype(dv<type-parameter-0-0 *>()->A::size) template<type-parameter-0-0><S>#deduce/e1 naming=Z@12:8 failed
@@ -50,7 +50,7 @@
 31:48-31:50  expr  'dv' -> (dependent) in=arrow@31:25 held def=1+adl
 31:48-31:50  expr  'dv' def=dv@10:22
 31:48-31:50  expr  'dv' -> dv<ToS &>@10:22 found=dv@10:22 key=deduce:arrow(int) -> decltype(dv<type-parameter-0-0 &>()->A::size) template<type-parameter-0-0><ToS>#signature/e1 adl-ns= routes=ord(::->dv@10:22) failed
-31:59-31:60  nns  'A' -> A@11:8 in=arrow@31:25
+31:59-31:60  nns  'A' -> A@11:8 in=arrow@31:25 def-only=dependent-object,base=unknown:ord(::->A@11:8)
 31:59-31:60  nns  'A' -> S::A@16:22 key=deduce:arrow(int) -> decltype(dv<type-parameter-0-0 &>()->A::size) template<type-parameter-0-0><ToS>#signature/e1 failed
 31:62-31:66  member  'size' -> (dependent) q=31:59 in=arrow@31:25
 31:62-31:66  member  'size' -> (unresolved) found=Z::size@12:16 key=deduce:arrow(int) -> decltype(dv<type-parameter-0-0 &>()->A::size) template<type-parameter-0-0><ToS>#signature/e1 naming=Z@12:8 failed
@@ -63,7 +63,7 @@
 34:47-34:49  expr  'dv' -> (dependent) in=wrap@34:25 held def=1+adl
 34:47-34:49  expr  'dv' def=dv@10:22
 34:47-34:49  expr  'dv' -> dv<Ptr<S>>@10:22 found=dv@10:22 key=deduce:wrap(int) -> decltype(dv<Ptr<type-parameter-0-0>>()->A::size) template<type-parameter-0-0><S>#signature/e1 adl-ns= routes=ord(::->dv@10:22) failed
-34:61-34:62  nns  'A' -> A@11:8 in=wrap@34:25
+34:61-34:62  nns  'A' -> A@11:8 in=wrap@34:25 def-only=dependent-object,base=unknown:ord(::->A@11:8)
 34:61-34:62  nns  'A' -> S::A@16:22 key=deduce:wrap(int) -> decltype(dv<Ptr<type-parameter-0-0>>()->A::size) template<type-parameter-0-0><S>#signature/e1 failed
 34:64-34:68  member  'size' -> (dependent) q=34:61 in=wrap@34:25
 34:64-34:68  member  'size' -> (unresolved) found=Z::size@12:16 key=deduce:wrap(int) -> decltype(dv<Ptr<type-parameter-0-0>>()->A::size) template<type-parameter-0-0><S>#signature/e1 naming=Z@12:8 failed
@@ -89,7 +89,7 @@
 44:47-44:49  expr  'dv' -> (dependent) in=call@44:25 held def=1+adl
 44:47-44:49  expr  'dv' def=dv@10:22
 44:47-44:49  expr  'dv' -> dv<S *>@10:22 found=dv@10:22 key=deduce:call(int) -> decltype(dv<type-parameter-0-0 *>()->A::f(1) , 1) template<type-parameter-0-0><S>#signature/e1 adl-ns= routes=ord(::->dv@10:22) failed
-44:58-44:59  nns  'A' -> A@11:8 in=call@44:25
+44:58-44:59  nns  'A' -> A@11:8 in=call@44:25 def-only=dependent-object,base=unknown:ord(::->A@11:8)
 44:58-44:59  nns  'A' -> S::A@16:22 key=deduce:call(int) -> decltype(dv<type-parameter-0-0 *>()->A::f(1) , 1) template<type-parameter-0-0><S>#signature/e1 failed
 44:61-44:62  member  'f' -> (dependent) q=44:58 in=call@44:25 held
 44:61-44:62  member  'f' -> (unresolved) found=Z::f@12:27 key=deduce:call(int) -> decltype(dv<type-parameter-0-0 *>()->A::f(1) , 1) template<type-parameter-0-0><S>#signature/e1 naming=Z@12:8 failed
@@ -102,7 +102,7 @@
 47:47-47:49  expr  'dv' -> (dependent) in=tmpl@47:25 held def=1+adl
 47:47-47:49  expr  'dv' def=dv@10:22
 47:47-47:49  expr  'dv' -> dv<S *>@10:22 found=dv@10:22 key=deduce:tmpl(int) -> decltype(dv<type-parameter-0-0 *>()->template A::g<int>() , 1) template<type-parameter-0-0><S>#signature/e1 adl-ns= routes=ord(::->dv@10:22) failed
-47:58-47:59  nns  'A' -> A@11:8 in=tmpl@47:25
+47:58-47:59  nns  'A' -> A@11:8 in=tmpl@47:25 def-only=dependent-object,base=unknown:ord(::->A@11:8)
 47:58-47:59  nns  'A' -> S::A@16:22 key=deduce:tmpl(int) -> decltype(dv<type-parameter-0-0 *>()->template A::g<int>() , 1) template<type-parameter-0-0><S>#signature/e1 failed
 47:70-47:71  template  'g' -> (dependent) q=47:58 in=tmpl@47:25 held
 47:70-47:71  template  'g' -> (unresolved) found=Z::g@12:59 key=deduce:tmpl(int) -> decltype(dv<type-parameter-0-0 *>()->template A::g<int>() , 1) template<type-parameter-0-0><S>#signature/e1 naming=Z@12:8 failed
@@ -131,7 +131,7 @@
 55:39-55:41  expr  'dv' -> (dependent) in=(anonymous)@55:60 held def=1+adl
 55:39-55:41  expr  'dv' def=dv@10:22
 55:39-55:41  expr  'dv' -> dv<S *>@10:22 found=dv@10:22 key=deduce:param(decltype(dv<type-parameter-0-0 *>()->A::size) *) -> int template<type-parameter-0-0><S>#deduce/e1 adl-ns= routes=ord(::->dv@10:22) failed
-55:50-55:51  nns  'A' -> A@11:8 in=(anonymous)@55:60
+55:50-55:51  nns  'A' -> A@11:8 in=(anonymous)@55:60 def-only=dependent-object,base=unknown:ord(::->A@11:8)
 55:50-55:51  nns  'A' -> S::A@16:22 key=deduce:param(decltype(dv<type-parameter-0-0 *>()->A::size) *) -> int template<type-parameter-0-0><S>#deduce/e1 failed
 55:53-55:57  member  'size' -> (dependent) q=55:50 in=(anonymous)@55:60
 55:53-55:57  member  'size' -> (unresolved) found=Z::size@12:16 key=deduce:param(decltype(dv<type-parameter-0-0 *>()->A::size) *) -> int template<type-parameter-0-0><S>#deduce/e1 naming=Z@12:8 failed
@@ -143,7 +143,7 @@
 58:37-58:39  expr  'dv' -> (dependent) in=dflt@58:62 held def=1+adl
 58:37-58:39  expr  'dv' def=dv@10:22
 58:37-58:39  expr  'dv' -> dv<S *>@10:22 found=dv@10:22 key=deduce:dflt(int) -> int template<type-parameter-0-0, type-parameter-0-1><S>#default1/e1 adl-ns= routes=ord(::->dv@10:22) failed
-58:48-58:49  nns  'A' -> A@11:8 in=dflt@58:62
+58:48-58:49  nns  'A' -> A@11:8 in=dflt@58:62 def-only=dependent-object,base=unknown:ord(::->A@11:8)
 58:48-58:49  nns  'A' -> S::A@16:22 key=deduce:dflt(int) -> int template<type-parameter-0-0, type-parameter-0-1><S>#default1/e1 failed
 58:51-58:55  member  'size' -> (dependent) q=58:48 in=dflt@58:62
 58:51-58:55  member  'size' -> (unresolved) found=Z::size@12:16 key=deduce:dflt(int) -> int template<type-parameter-0-0, type-parameter-0-1><S>#default1/e1 naming=Z@12:8 failed

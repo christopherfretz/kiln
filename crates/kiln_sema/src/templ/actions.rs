@@ -416,9 +416,13 @@ impl Sema<'_, '_> {
         if in_chain {
             self.templ.member_dependent_chain = Some(n);
         }
-        if dep_member_qual.is_some() {
+        if let Some(first) = dep_member_qual {
             self.written_walk_prov.nns_member_class_found = true;
-            self.written_walk_prov.nns_dep_member_first = dep_member_qual;
+            // A plain name that the object's class does not have as the
+            // definition sees it: the instantiation looks it up again there,
+            // also where it names a type (WP-6774).
+            self.written_walk_prov.nns_dep_member_first =
+                Some(DepMemberFirst { names_type: true, ..first });
         }
         Some((ctx, n))
     }

@@ -15848,6 +15848,10 @@ classification for the supported patterns.
   (`WB::f`). A specialization whose class has no `acme` adds no
   qualifier rows (WP-3406;
   `tests/conformance/written_refs/spec-member-qualifier-object-class.cpp`).
+  Where the member is overloaded or a member template (`t.acme::B::f(0)`,
+  `t.acme::B::template f<int>()`), no row of a specialization is recorded for
+  the qualifier's names, so there the absence of a row does not say that the
+  class has no such name; only the member's row says what was called (WP-6263).
   Objects of an open local or member class (spec/sema-templates.md, "The
   first name of a member access's qualifier") and what an `operator->`
   returns have the same rows. So has the destructor form
@@ -29271,7 +29275,7 @@ a member `AL` and `g<T>` calls a member of that. A client proves the
 result of an edit some other way, per specialization.
 
 **Which entries.** Those whose routes WP-5523 removed, with the one
-exception named below: the unrooted
+exception named below, and the plain type names of WP-6774: the unrooted
 first component of a qualifier after `.` or `->` for which one of the forms
 below holds and which lookup outside the object's class found at namespace
 scope or in a block, and every component rooted at it that a namespace holds.
@@ -29301,16 +29305,41 @@ lookup took the template from the object's class, as g++ does. For an object
 whose class has a dependent base clang takes the block's declaration.
 
 A first component that names a namespace or a namespace alias has a record in
-each form. One that names a type or a template (`this->AL::m()` with
-`using AL = Base;`, `this->TB<T>::m()`) has one only where the type of the
-object's class is not a dependent type, which is so for the pattern of a
-class template and not for an object of dependent type (`t.AL::m()`) or a
-member or local class of a template (`n.AL::m()`, `l.AL::m()`). This is the
-condition of WP-5497, under which such a component had a route until
-WP-5523. The other ones had none, with one exception that has no record: a
-class template (`t.X<In::Tg>::k()`, `l.X<In::Tg>::k()`) whose argument list
-holds a qualified name or a `decltype` had a route, while `t.X<Tag>::k()` had
-none. That was an accident of how the argument is spelled. The form is
+each form. So has one that names a type by a plain name (`AL` with
+`using AL = Base;`): the instantiation looks that name up again in the object's
+class like a namespace's, for an object of dependent type (`t.AL::m()`) and of
+a member or local class of a template (`n.AL::m()`, `l.AL::m()`; WP-6774) as
+for one of a class template with a dependent base (`this->AL::m()`). In
+
+```cpp
+namespace legacy {
+struct Base { int m(); };
+using AL = Base;
+struct OB { int m(); };
+struct Rd { using AL = OB; };
+template <class T> struct Q {
+  struct K : Base {};
+  int g(K *k) { return k->AL::m(); }
+};
+template <> struct Q<int>::K : Base, OB, Rd {};
+}
+```
+
+`AL` has the record `def-only=templated-class,base=no:ord(legacy->legacy::AL)`;
+`Q<int>::g` names `Rd::AL`, which is a row of that specialization (§18.9.1),
+and `Q<char>::g` has no such row, because its class has no `AL`.
+
+The template of a template-id (`this->TB<T>::m()`) has a record only where the
+type of the object's class is not a dependent type, which is so for the pattern
+of a class template and not for an object of dependent type
+(`t.X<Tag>::k()`) or a member or local class of a template
+(`l.X<Tag>::k()`). This is the condition of WP-5497, under which such a
+component had a route until WP-5523. For the other objects the instantiation
+keeps the template that the definition found, as clang 19 and 22 do (g++ looks
+it up in the object's class), so a record would say of it what is not so. Until
+WP-5523 it had a route there if its argument list held a qualified name or a
+`decltype` (`t.X<In::Tg>::k()`), and none otherwise. That was an accident of
+how the argument is spelled. The form is
 decided once, for the first component, and is the same for all components
 behind it. Where several hold, the first in this order is recorded:
 
