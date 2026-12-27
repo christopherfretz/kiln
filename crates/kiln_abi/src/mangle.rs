@@ -1726,6 +1726,11 @@ fn unmangled(ast: &Ast, d: DeclId, tags: bool) -> bool {
     }
 }
 
+/// Whether variable `d` has abi tags, its own or implicit from its type.
+pub(crate) fn var_has_tags(ast: &Ast, d: DeclId) -> bool {
+    abi_tags(ast, d).is_some() || var_type_has_tags(ast, d)
+}
+
 /// Whether the type of variable `d` mentions an abi-tagged entity.
 fn var_type_has_tags(ast: &Ast, d: DeclId) -> bool {
     let Some(ty) = ast.decls.get(d).ty() else { return false };

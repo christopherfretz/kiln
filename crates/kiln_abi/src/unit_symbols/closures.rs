@@ -159,6 +159,69 @@ pub(super) fn counted_apart(ast: &Ast) -> FxHashSet<DeclId> {
     out
 }
 
+/// The closure types of each scope that holds one written in a
+/// requires-expression, that one included. Whether that one gets a number
+/// depends on the compiler, its version and the kind of scope, and kiln
+/// agrees with none of them everywhere.
+///
+/// A scope is what the closure type belongs to (a function, a variable, a
+/// member, a parameter) and what it is numbered in (the class, for a member
+/// of an instantiated one). What is so in a pattern is so in what is made of
+/// it. An instantiated closure type is not in the requires-expression any
+/// more, but starts at the same place as the one it is made of.
+pub(super) fn beside_requirements(ast: &Ast) -> FxHashSet<DeclId> {
+    let closures: Vec<(DeclId, Loc)> = ast
+        .decls
+        .ids()
+        .filter(|&d| ast.first(d) == d)
+        .filter_map(|d| Some((d, ast.exprs.lambdas.get(ast.closure_lambda(d)?).lbracket)))
+        .collect();
+    let written: FxHashSet<Loc> = closures
+        .iter()
+        .filter(|&&(d, _)| {
+            let ctx = ast.decls.get(d).ctx();
+            ctx.is_some_and(|c| ast.decls.get(c).kind() == DeclKind::RequiresExprBody)
+        })
+        .map(|&(_, at)| at)
+        .collect();
+    let holds: FxHashSet<DeclId> = closures
+        .iter()
+        .filter(|(_, at)| written.contains(at))
+        .flat_map(|&(d, _)| numbering_scopes(ast, d))
+        .collect();
+    closures
+        .into_iter()
+        .map(|(d, _)| d)
+        .filter(|&d| numbering_scopes(ast, d).any(|s| patterns(ast, s).any(|p| holds.contains(&p))))
+        .collect()
+}
+
+/// Scope `s` and the patterns it was instantiated from.
+fn patterns(ast: &Ast, s: DeclId) -> impl Iterator<Item = DeclId> {
+    std::iter::successors(Some(s), |&s| ast.instantiated_from(s).map(|p| ast.first(p))).take(64)
+}
+
+/// What closure type `d` belongs to, and what it is numbered in.
+fn numbering_scopes(ast: &Ast, d: DeclId) -> impl Iterator<Item = DeclId> {
+    let mangling = ast.closure_lambda(d).map(|l| ast.exprs.lambdas.get(l).mangling);
+    let numbered = mangling
+        .filter(|m| m.number != 0)
+        .and_then(|m| m.context.map(|c| ast.first(c)).or_else(|| scope_of(ast, d)));
+    ast.closure_owner(d).map(|o| ast.first(o)).into_iter().chain(numbered)
+}
+
+/// The function, class or namespace closure type `d` is written in.
+fn scope_of(ast: &Ast, d: DeclId) -> Option<DeclId> {
+    let mut c = ast.decls.get(d).ctx()?;
+    while matches!(
+        ast.decls.get(c).kind(),
+        DeclKind::RequiresExprBody | DeclKind::LinkageSpec | DeclKind::Export
+    ) {
+        c = ast.decls.get(c).ctx()?;
+    }
+    Some(ast.first(c))
+}
+
 /// Whether the mangler names class or enumeration `d` `$_N`.
 fn is_unnumbered(ast: &Ast, d: DeclId) -> bool {
     let n = ast.decls.get(d);

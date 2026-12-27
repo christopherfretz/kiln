@@ -14,6 +14,7 @@ use kiln_ast::expr::ExprKind;
 use kiln_ast::ids::{ArgListId, DeclId, ExprId, NnsId, QualType};
 use kiln_ast::names::DeclNameView;
 use kiln_ast::types::{ArgView, BuiltinType, Nns, TypeFlags, TypeView};
+use kiln_source::fx::FxHashSet;
 
 use super::Reason;
 use crate::mangle;
@@ -21,8 +22,14 @@ use crate::mangle;
 /// How deep a type is followed.
 const DEPTH: u32 = 32;
 
-/// Whether g++ `version` names `d` as kiln does.
-pub(super) fn agrees(ast: &Ast, version: u32, d: DeclId) -> Result<(), Reason> {
+/// Whether g++ `version` names `d` as kiln does. `apart` are the closure
+/// types it is known to number otherwise.
+pub(super) fn agrees(
+    ast: &Ast,
+    version: u32,
+    apart: &FxHashSet<DeclId>,
+    d: DeclId,
+) -> Result<(), Reason> {
     let local = ast.is_static_local(d);
     if !ast.modules.units.is_empty() || (local && ast.lang_c) {
         return Err(Reason::NotModelled);
@@ -32,7 +39,7 @@ pub(super) fn agrees(ast: &Ast, version: u32, d: DeclId) -> Result<(), Reason> {
     {
         return Ok(());
     }
-    let mut form = Form { ast, version, verdict: None };
+    let mut form = Form { ast, version, apart, verdict: None };
     form.entity(d, DEPTH);
     // Entities other units cannot name: g++ 16 marks those of an unnamed
     // namespace. A static local is named after its function.
@@ -43,10 +50,35 @@ pub(super) fn agrees(ast: &Ast, version: u32, d: DeclId) -> Result<(), Reason> {
     form.verdict.map_or(Ok(()), Err)
 }
 
+/// Whether g++ derives the names of the guard and the TLS functions of
+/// variable `d` from the name kiln does. It mangles a variable with C
+/// language linkage for them, its namespace included; clang and kiln write
+/// the plain name. The caller refuses an asm label and abi tags.
+pub(super) fn derives(
+    ast: &Ast,
+    version: u32,
+    apart: &FxHashSet<DeclId>,
+    d: DeclId,
+) -> Result<(), Reason> {
+    let mut scope = mangle::effective_ctx(ast, d);
+    while let Some(c) = scope
+        && ast.decls.get(c).kind() == DeclKind::LinkageSpec
+    {
+        scope = ast.decls.get(c).ctx();
+    }
+    if mangle::is_extern_c(ast, d)
+        && scope.is_none_or(|c| ast.decls.get(c).kind() != DeclKind::TranslationUnit)
+    {
+        return Err(Reason::KnownDivergence);
+    }
+    agrees(ast, version, apart, d)
+}
+
 /// The walk of a declaration's name.
 struct Form<'a> {
     ast: &'a Ast,
     version: u32,
+    apart: &'a FxHashSet<DeclId>,
     verdict: Option<Reason>,
 }
 
@@ -140,7 +172,7 @@ impl Form<'_> {
                 ast.decls.record(c).is_some()
                     && (ast.spec_info(c).is_some() || ast.instantiated_from(c).is_some())
             });
-        if unnumbered || member {
+        if unnumbered || member || self.apart.contains(&d) {
             self.fail(Reason::KnownDivergence);
         }
         if let Some(c) = mangle::effective_ctx(ast, d) {
@@ -215,7 +247,8 @@ impl Form<'_> {
         {
             q = e;
         }
-        let mut inner = Form { ast: self.ast, version: self.version, verdict: None };
+        let mut inner =
+            Form { ast: self.ast, version: self.version, apart: self.apart, verdict: None };
         inner.ty(q, depth);
         if inner.verdict.is_some() {
             self.fail(Reason::NotModelled);

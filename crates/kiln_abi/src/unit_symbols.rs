@@ -11,7 +11,7 @@ use kiln_ast::attr::AttrKind;
 use kiln_ast::decl::{DeclFlags, DeclKind, DefinitionBits, TlsKind, VarStorage};
 use kiln_ast::ids::{DeclId, QualType};
 use kiln_ast::static_init::{StaticDestruction, StaticInit};
-use kiln_source::fx::FxHashMap;
+use kiln_source::fx::{FxHashMap, FxHashSet};
 
 use crate::emission::{Always, Emission, EmissionOpts, Emit, NoSymbol, VariableInstantiation};
 use crate::mangle::{self, AnonIds, Structor};
@@ -209,6 +209,8 @@ pub fn unit_symbols(ast: &Ast, compiler: Compiler) -> Vec<UnitSymbol> {
         emit,
         anon: AnonIds::new().with_clang_compat(level),
         locals: FxHashMap::default(),
+        apart_locals: FxHashSet::default(),
+        apart_closures: FxHashSet::default(),
         out: Vec::new(),
     };
     if compiler.is_modelled() {
@@ -218,6 +220,9 @@ pub fn unit_symbols(ast: &Ast, compiler: Compiler) -> Vec<UnitSymbol> {
         let shared = locals::shared_numbers(ast, &emit);
         let mut apart = locals::redeclared_tags(ast);
         apart.extend(closures::counted_apart(ast));
+        unit.apart_closures = closures::beside_requirements(ast);
+        apart.extend(&unit.apart_closures);
+        unit.apart_locals = locals::beside_anonymous_unions(ast);
         unit.locals = locals::settled_indices(ast, &emit);
         unit.locals.retain(|d, _| !shared.contains(d));
         unit.anon = unit.anon.with_doubts(shared, apart);
@@ -228,6 +233,22 @@ pub fn unit_symbols(ast: &Ast, compiler: Compiler) -> Vec<UnitSymbol> {
     unit.out
 }
 
+/// Whether the name `spell` writes names a member of an anonymous union or
+/// struct: clang writes the unnamed type before the member (`1BUt_1m`), kiln
+/// leaves it out.
+fn names_anonymous_member(ast: &Ast, spell: impl Fn(&Ast, &mut AnonIds) -> String) -> bool {
+    let mut anon = AnonIds::new();
+    anon.enable_name_trace();
+    spell(ast, &mut anon);
+    anon.take_name_trace().is_some_and(|t| {
+        t.declarations.iter().any(|&(d, _)| match ast.decls.get(d).kind() {
+            DeclKind::IndirectField => true,
+            DeclKind::Field => ast.decls.get(d).ctx().is_some_and(|c| ast.is_anonymous_record(c)),
+            _ => false,
+        })
+    })
+}
+
 /// The listing of one unit.
 struct Unit<'a> {
     ast: &'a Ast,
@@ -236,6 +257,10 @@ struct Unit<'a> {
     anon: AnonIds,
     /// The settled discriminator indices of static locals.
     locals: FxHashMap<DeclId, u32>,
+    /// The static locals every family counts otherwise than kiln does.
+    apart_locals: FxHashSet<DeclId>,
+    /// The closure types a family may number otherwise than kiln does.
+    apart_closures: FxHashSet<DeclId>,
     out: Vec<UnitSymbol>,
 }
 
@@ -266,7 +291,7 @@ impl Unit<'_> {
     /// the unit's alone to give.
     fn spelled(
         &mut self,
-        spell: impl FnOnce(&Ast, &mut AnonIds) -> String,
+        spell: impl Fn(&Ast, &mut AnonIds) -> String,
     ) -> Result<SymbolName, Reason> {
         let literals = self.anon.reflection_literals();
         let name = spell(self.ast, &mut self.anon);
@@ -277,7 +302,8 @@ impl Unit<'_> {
         if unmangleable {
             return Err(Reason::Unmangleable);
         }
-        if diverges {
+        // `L_Z` starts the name of an entity in an expression or argument.
+        if diverges || (name.contains("L_Z") && names_anonymous_member(self.ast, spell)) {
             return Err(Reason::KnownDivergence);
         }
         if unlaid || ordered || name.is_empty() || self.anon.reflection_literals() != literals {
@@ -293,7 +319,7 @@ impl Unit<'_> {
     fn own_name(
         &mut self,
         d: DeclId,
-        spell: impl FnOnce(&Ast, &mut AnonIds) -> String,
+        spell: impl Fn(&Ast, &mut AnonIds) -> String,
     ) -> Result<SymbolName, Reason> {
         // Kiln emits a label that is not UTF-8 with replacement characters.
         match mangle::asm_label_bytes(self.ast, d) {
@@ -317,7 +343,7 @@ impl Unit<'_> {
     fn derived_name(
         &mut self,
         d: DeclId,
-        spell: impl FnOnce(&Ast, &mut AnonIds) -> String,
+        spell: impl Fn(&Ast, &mut AnonIds) -> String,
     ) -> Result<SymbolName, Reason> {
         if mangle::asm_label_bytes(self.ast, d).is_some() {
             return Err(Reason::KnownDivergence);
@@ -329,7 +355,21 @@ impl Unit<'_> {
     fn agrees(&self, d: DeclId) -> Result<(), Reason> {
         match self.compiler.family {
             Family::Clang => Ok(()),
-            Family::Gnu => gnu::agrees(self.ast, self.compiler.version, d),
+            Family::Gnu => gnu::agrees(self.ast, self.compiler.version, &self.apart_closures, d),
+        }
+    }
+
+    /// Whether the family derives the names of the guard and the TLS
+    /// functions of non-local variable `d` as kiln does. Kiln derives those
+    /// of a variable with C language linkage from the plain name, the
+    /// compilers with its abi tags.
+    fn derives(&self, d: DeclId) -> Result<(), Reason> {
+        if mangle::is_extern_c(self.ast, d) && mangle::var_has_tags(self.ast, d) {
+            return Err(Reason::KnownDivergence);
+        }
+        match self.compiler.family {
+            Family::Clang => Ok(()),
+            Family::Gnu => gnu::derives(self.ast, self.compiler.version, &self.apart_closures, d),
         }
     }
 
@@ -548,12 +588,28 @@ impl Unit<'_> {
         self.locals.get(&d).copied().ok_or(Reason::NotComputed)
     }
 
+    /// Refuses a static local whose name, or a closure type around it, every
+    /// family is known to count otherwise than kiln does.
+    fn counted_alike(&self, d: DeclId) -> Result<(), Reason> {
+        let around = std::iter::successors(mangle::effective_ctx(self.ast, d), |&c| {
+            mangle::effective_ctx(self.ast, c)
+        });
+        if self.apart_locals.contains(&d)
+            || around.map(|c| self.ast.first(c)).any(|c| self.apart_closures.contains(&c))
+        {
+            return Err(Reason::KnownDivergence);
+        }
+        Ok(())
+    }
+
     fn static_local(&mut self, d: DeclId) -> Result<SymbolName, Reason> {
+        self.counted_alike(d)?;
         let index = self.local_index(d)?;
         self.own_name(d, |ast, anon| mangle::mangle_static_local(ast, anon, d, index))
     }
 
     fn static_local_guard(&mut self, d: DeclId) -> Result<SymbolName, Reason> {
+        self.counted_alike(d)?;
         self.exists(self.needs_init(d))?;
         let index = self.local_index(d)?;
         self.derived_name(d, |ast, anon| mangle::mangle_guard(ast, anon, d, index))
@@ -579,7 +635,7 @@ impl Unit<'_> {
             return Err(Reason::NotModelled);
         }
         self.exists(self.needs_init(d))?;
-        self.agrees(d)?;
+        self.derives(d)?;
         self.derived_name(d, |ast, anon| mangle::mangle_guard(ast, anon, d, 0))
     }
 
@@ -606,7 +662,7 @@ impl Unit<'_> {
     }
 
     fn tls_name(&mut self, d: DeclId, prefix: &str) -> Result<SymbolName, Reason> {
-        self.agrees(d)?;
+        self.derives(d)?;
         self.derived_name(d, |ast, anon| mangle::mangle_thread_local(ast, anon, d, prefix))
     }
 

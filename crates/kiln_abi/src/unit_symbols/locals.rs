@@ -13,6 +13,7 @@ use kiln_ast::expr::ExprKind;
 use kiln_ast::ids::{DeclId, ExprId, StmtId};
 use kiln_ast::side_effects::callee_decl;
 use kiln_ast::stmt::StmtKind;
+use kiln_source::Loc;
 use kiln_source::fx::{FxHashMap, FxHashSet};
 
 use crate::emission::Emit;
@@ -37,54 +38,53 @@ pub(super) fn settled_indices(ast: &Ast, emit: &Emit<'_>) -> FxHashMap<DeclId, u
     }
     let mut numbers = StaticLocalNumbers::default();
     let mut straight: FxHashMap<DeclId, Vec<DeclId>> = FxHashMap::default();
-    let mut out = FxHashMap::default();
-    for (d, (f, name)) in order {
+    // The index at each place a static local is declared at: none where a
+    // function counts otherwise. The pattern of an instantiated function
+    // has its static locals at the same places, and those of a discarded
+    // statement, which is not instantiated, but which clang counts.
+    let mut places: FxHashMap<Loc, Option<u32>> = FxHashMap::default();
+    let mut indices = Vec::new();
+    for (d, key) in order {
         let index = numbers.number(ast, d);
-        if emit.is_templated(f) {
-            continue;
-        }
-        // The function and the patterns it was instantiated from: a static
-        // local of a discarded statement is not instantiated, yet clang
-        // counts it.
-        let mut settled = true;
-        let mut at = Some(f);
-        for _ in 0..64 {
-            let Some(g) = at else { break };
-            let all = declared.get(&(g, name.clone())).map_or(&[][..], Vec::as_slice);
-            settled &= all.len() == 1 || {
-                let reached = straight.entry(g).or_insert_with(|| straight_statics(ast, g));
-                let i = index as usize;
-                // C names the second one by what the module holds already.
-                !ast.lang_c
-                    && reached
-                        .iter()
-                        .copied()
-                        .filter(|&s| mangle::decl_name(ast, s) == name)
-                        .take(i + 1)
-                        .eq(all.iter().copied().take(i + 1))
-                    && all.len() > i
-            };
-            at = ast.instantiated_from(g).map(|p| ast.first(p));
-        }
-        if settled && at.is_none() {
-            out.insert(d, index);
+        let all = &declared[&key];
+        let (f, name) = key;
+        let settled = all.len() == 1 || {
+            let reached = straight.entry(f).or_insert_with(|| straight_statics(ast, f));
+            let i = index as usize;
+            // C names the second one by what the module holds already.
+            !ast.lang_c
+                && reached
+                    .iter()
+                    .copied()
+                    .filter(|&s| mangle::decl_name(ast, s) == name)
+                    .take(i + 1)
+                    .eq(all.iter().copied().take(i + 1))
+                && all.len() > i
+        };
+        let at = ast.decls.get(d).loc();
+        let place = places.entry(at).or_insert(Some(index));
+        *place = place.filter(|&p| settled && p == index);
+        if !emit.is_templated(f) {
+            indices.push((d, at));
         }
     }
-    out
+    indices.into_iter().filter_map(|(d, at)| Some((d, places[&at]?))).collect()
 }
 
 /// The declarations of functions whose local entities no other unit can name
 /// (an internal function, or one neither inline nor instantiated) that clang
 /// numbers together, in the order it names them first: the local classes and
 /// enumerations of one name, with the static locals of that name, and the
-/// unnamed ones a typedef names, with the static structured bindings. kiln
-/// numbers each kind in declaration order. Static locals alone are not among
-/// them ([`settled_indices`]), but for structured bindings: clang does not
-/// number those of a function other units can name.
+/// unnamed ones a typedef names, with the static structured bindings and the
+/// static anonymous unions. kiln numbers each kind in declaration order.
+/// Static locals alone are not among them ([`settled_indices`]), but for
+/// structured bindings: clang does not number those of a function other units
+/// can name, kiln counts them there with the anonymous unions.
 pub(super) fn shared_numbers(ast: &Ast, emit: &Emit<'_>) -> FxHashSet<DeclId> {
     let mut groups: FxHashMap<(DeclId, Option<String>), (Vec<DeclId>, bool)> = FxHashMap::default();
     for d in ast.decls.ids().filter(|&d| ast.first(d) == d) {
         let bindings = ast.decls.decomp_bindings(d).is_some();
+        let union = ast.is_static_local(d) && anonymous_union(ast, d).is_some();
         let (is_tag, internal) = match ast.decls.get(d).kind() {
             DeclKind::CXXRecord | DeclKind::Enum => (true, !mangle::tag_externally_visible(ast, d)),
             DeclKind::Var if ast.is_static_local(d) => (false, mangle::is_internal_symbol(ast, d)),
@@ -92,24 +92,83 @@ pub(super) fn shared_numbers(ast: &Ast, emit: &Emit<'_>) -> FxHashSet<DeclId> {
         };
         let Some(f) = mangle::effective_ctx(ast, d)
             .filter(|&c| mangle::is_function_kind(ast.decls.get(c).kind()))
-            .filter(|&c| bindings || internal || !is_shared_function(ast, emit, c))
+            .filter(|&c| bindings || union || internal || !is_shared_function(ast, emit, c))
         else {
             continue;
         };
         let name = mangle::decl_name(ast, d);
-        if name.is_empty() && !bindings {
+        if name.is_empty() && !bindings && !union {
             continue;
         }
-        let unnamed = bindings || ast.decls.typedef_for_anon(d).is_some();
+        let unnamed = bindings || union || ast.decls.typedef_for_anon(d).is_some();
         let group = groups.entry((ast.first(f), (!unnamed).then_some(name))).or_default();
         group.0.push(d);
-        group.1 |= is_tag || bindings;
+        group.1 |= is_tag || unnamed;
     }
     groups
         .into_values()
         .filter(|(all, tags)| *tags && all.len() > 1)
         .flat_map(|(all, _)| all)
         .collect()
+}
+
+/// The anonymous union static local `d` is the unnamed variable of.
+fn anonymous_union(ast: &Ast, d: DeclId) -> Option<DeclId> {
+    if !mangle::decl_name(ast, d).is_empty() || ast.decls.decomp_bindings(d).is_some() {
+        return None;
+    }
+    ast.types.as_record(ast.decls.get(d).ty()?)
+}
+
+/// The static anonymous unions of functions, and the static locals of the
+/// same function that have the name of a member of one. The compilers name
+/// such a union after its first named member and count it among the static
+/// locals of that name; kiln counts the unnamed variables of a function by
+/// themselves.
+pub(super) fn beside_anonymous_unions(ast: &Ast) -> FxHashSet<DeclId> {
+    let mut out = FxHashSet::default();
+    let mut members: FxHashMap<DeclId, FxHashSet<String>> = FxHashMap::default();
+    let mut named = Vec::new();
+    for d in ast.decls.ids() {
+        if matches!(ast.decls.get(d).kind(), DeclKind::Var)
+            && ast.first(d) == d
+            && ast.is_static_local(d)
+            && let Some(f) = mangle::enclosing_function(ast, d).map(|f| ast.first(f))
+        {
+            match anonymous_union(ast, d) {
+                Some(union) => {
+                    out.insert(d);
+                    member_names(ast, union, members.entry(f).or_default());
+                }
+                None => named.push((d, f)),
+            }
+        }
+    }
+    // A union in a discarded statement of a pattern counts too: a static
+    // local made of another is declared at the same place.
+    let mut places = FxHashSet::default();
+    for &(d, f) in &named {
+        if members.get(&f).is_some_and(|m| m.contains(&mangle::decl_name(ast, d))) {
+            places.insert(ast.decls.get(d).loc());
+        }
+    }
+    out.extend(
+        named.into_iter().map(|(d, _)| d).filter(|&d| places.contains(&ast.decls.get(d).loc())),
+    );
+    out
+}
+
+/// Adds the names of the data members of anonymous record `r`, those of the
+/// anonymous records in it included.
+fn member_names(ast: &Ast, r: DeclId, out: &mut FxHashSet<String>) {
+    for m in ast.members(r).filter(|&m| ast.decls.get(m).kind() == DeclKind::Field) {
+        let name = mangle::decl_name(ast, m);
+        if !name.is_empty() {
+            out.insert(name);
+        } else if let Some(inner) = ast.decls.get(m).ty().and_then(|t| ast.types.as_record(t)) {
+            member_names(ast, inner, out);
+        }
+    }
 }
 
 /// Whether clang gives the local entities of `f` linkage: the function that

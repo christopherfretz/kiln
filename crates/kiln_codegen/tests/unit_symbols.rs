@@ -172,6 +172,35 @@ int use() { return S::tl.v + S::ti + dyn + own + inl + ext + n::cls.v + n::fixed
             "_ZTWL3own",
         ],
     },
+    // The guard and the TLS functions of a variable with C language linkage:
+    // g++ writes the namespace into them, clang does not.
+    Case {
+        name: "C linkage",
+        src: "
+int sink(int);
+struct D { D(int); ~D(); int v; };
+extern \"C\" thread_local int gt; thread_local int gt = sink(1);
+extern \"C\" inline int gv = sink(2);
+extern \"C\" { extern thread_local D gx; inline int f() { extern thread_local int lt; return lt; } }
+namespace n { extern \"C\" thread_local int t; thread_local int t = sink(1); extern \"C\" inline int v = sink(2); extern \"C\" thread_local D c; thread_local D c = D(1); }
+extern \"C\" { namespace n { extern thread_local D x; } }
+int use() { return gt + gv + gx.v + f() + n::t + n::v + n::c.v + n::x.v; }
+",
+        idle: &[
+            "_ZN1DC2Ei",
+            "_ZN1DD2Ev",
+        ],
+        clang: &[],
+        gnu: &[
+            "_ZGVN1n1vE",
+            "_ZTHN1n1cE",
+            "_ZTHN1n1tE",
+            "_ZTHN1n1xE",
+            "_ZTWN1n1cE",
+            "_ZTWN1n1tE",
+            "_ZTWN1n1xE",
+        ],
+    },
     Case {
         name: "closures",
         src: "
@@ -1068,6 +1097,62 @@ int use() { return s(); }
         kiln: "_Z2tkIZ1svEUlvE0_EiT_",
         reason: Reason::KnownDivergence,
     },
+    // A static anonymous union and a static structured binding: clang does
+    // not number the binding of an inline function, and numbers the two
+    // together elsewhere.
+    Apart {
+        levels: &[19, 22],
+        src: "
+int sink(int); struct S { int x, y; S(int); };
+inline int f() { static union { int a; float b; }; a++; static auto [x, y] = S(1); return a + x; }
+int use() { return f(); }
+",
+        of: "",
+        clang: "_ZZ1fvEDC1x1yE",
+        kiln: "_ZZ1fvEDC1x1yE_0",
+        reason: Reason::NotComputed,
+    },
+    // A static local after one of a discarded statement, in a lambda of an
+    // instantiated function.
+    Apart {
+        levels: &[19, 22],
+        src: "
+int sink(int);
+template <class T> int g(T) { return [] { if constexpr (sizeof(T) > 100) { static int s = sink(1); } { static int s = sink(2); s++; } return 1; }(); }
+int use() { return g(1); }
+",
+        of: "s",
+        clang: "_ZZZ1gIiEiT_ENKUlvE_clEvE1s_0",
+        kiln: "_ZZZ1gIiEiT_ENKUlvE_clEvE1s",
+        reason: Reason::NotComputed,
+    },
+    // The address of a member of an anonymous union.
+    Apart {
+        levels: &[19, 22],
+        src: "
+struct D { union { int m; float f; }; };
+template <int D::*P> int f() { return 1; }
+int use() { return f<&D::m>(); }
+",
+        of: "f",
+        clang: "_Z1fIXadL_ZN1DUt_1mEEEEiv",
+        kiln: "_Z1fIXadL_ZN1D1mEEEEiv",
+        reason: Reason::KnownDivergence,
+    },
+    // The guard of a variable with C language linkage and an abi tag.
+    Apart {
+        levels: &[19, 22],
+        src: "
+int sink(int);
+struct __attribute__((abi_tag(\"x\"))) T { T(int); ~T(); int v; };
+extern \"C\" inline T tv = T(sink(1));
+int use() { return tv.v; }
+",
+        of: "tv",
+        clang: "_ZGV2tvB1x",
+        kiln: "_ZGV2tv",
+        reason: Reason::KnownDivergence,
+    },
 ];
 
 /// Where kiln's name is not clang's, or is so by the order of the unit
@@ -1095,8 +1180,317 @@ fn a_name_kiln_gives_apart_from_clang_is_a_reason() {
     }
 }
 
-/// The guard of a static local with an asm label: the compilers derive it
-/// from the variable's mangled name, kiln from the label.
+/// A program whose static locals, or whose closure types and what is in
+/// them, a family counts otherwise than kiln does.
+struct Counted {
+    src: &'static str,
+    /// What is refused: a declaration's name, in these roles.
+    refused: &'static [(&'static str, &'static [Role])],
+    /// The names given all the same.
+    kept: &'static [&'static str],
+    /// A symbol each of these versions makes.
+    real: &'static [(&'static [u32], &'static str)],
+    /// Names kiln emits for what is refused.
+    kiln: &'static [&'static str],
+}
+
+const LOCAL: &[Role] = &[Role::StaticLocal, Role::Guard];
+const CLANG: &[u32] = &[19, 22];
+const EVERY: &[u32] = &[13, 14, 16, 19, 22];
+
+const COUNTED: &[Counted] = &[
+    // A static anonymous union, and a static local with its member's name.
+    Counted {
+        src: "
+int sink(int);
+inline int f() { { static union { int a; float b; }; a++; } { static int a = sink(1); a++; } static int z = sink(2); return z; }
+inline int g() { static int a = sink(1); return a; }
+int u() { return f() + g(); }
+",
+        refused: &[("", LOCAL)],
+        kept: &["_ZZ1fvE1z", "_ZGVZ1fvE1z", "_ZZ1gvE1a", "_ZGVZ1gvE1a"],
+        real: &[
+            (EVERY, "_ZZ1fvE1a"),
+            (EVERY, "_ZZ1fvE1a_0"),
+            (EVERY, "_ZGVZ1fvE1a_0"),
+        ],
+        // Kiln has one name for the two variables, an internal error.
+        kiln: &[],
+    },
+    // Two static anonymous unions.
+    Counted {
+        src: "
+inline int f() { { static union { int a; float b; }; a++; } { static union { int q; float r; }; q++; } return 1; }
+int u() { return f(); }
+",
+        refused: &[("", LOCAL)],
+        kept: &["_Z1fv"],
+        real: &[(EVERY, "_ZZ1fvE1a"), (EVERY, "_ZZ1fvE1q")],
+        kiln: &["_ZZ1fvE1q_0"],
+    },
+    // The union is in a discarded statement, of a lambda's body too: clang
+    // counts it.
+    Counted {
+        src: "
+int sink(int);
+template <class T> int f(T) { if constexpr (sizeof(T) > 100) { static union { int a; float b; }; a++; } { static int a = sink(1); a++; } return 1; }
+template <class T> int g(T) { return [] { if constexpr (sizeof(T) > 100) { static union { int a; float b; }; a++; } { static int a = sink(1); a++; } return 1; }(); }
+int u() { return f(1) + g(1); }
+",
+        refused: &[("a", LOCAL)],
+        kept: &["_Z1fIiEiT_"],
+        real: &[
+            (CLANG, "_ZZ1fIiEiT_E1a_0"),
+            (CLANG, "_ZZZ1gIiEiT_ENKUlvE_clEvE1a_0"),
+        ],
+        kiln: &["_ZZ1fIiEiT_E1a", "_ZZZ1gIiEiT_ENKUlvE_clEvE1a"],
+    },
+    // The name of a member that is not the union's.
+    Counted {
+        src: "
+int sink(int);
+inline int f() { static union { struct { int a; int b; }; float c; }; a++; { static int b = sink(1); a += b; } return 1; }
+int u() { return f(); }
+",
+        refused: &[("", LOCAL), ("b", LOCAL)],
+        kept: &["_Z1fv"],
+        real: &[(CLANG, "_ZZ1fvE1a"), (CLANG, "_ZZ1fvE1b")],
+        kiln: &[],
+    },
+    // A lambda in a requires-expression, in a variable's initializer.
+    Counted {
+        src: "
+int sink(int);
+inline int v = (requires { []{}; }) + []{ return sink(2); }();
+inline int w = []{ return sink(3); }();
+int use() { return v + w; }
+",
+        refused: &[],
+        kept: &["v", "w"],
+        real: &[(CLANG, "_ZNK1vMUlvE_clEv"), (&[16], "_ZNK1vMUlvE0_clEv")],
+        kiln: &["_ZNK1vMUlvE0_clEv"],
+    },
+    // In a function's body.
+    Counted {
+        src: "
+template <class F> int tk(F f) { return f(); }
+inline int f() { bool r = requires { []{ return 1; }; }; auto b = []{ static int s = 2; return s; }; return r + tk(b); }
+int use() { return f(); }
+",
+        refused: &[("s", LOCAL), ("operator()", &[Role::Declaration])],
+        kept: &["_Z1fv"],
+        real: &[
+            (&[16, 19], "_ZZ1fvENKUlvE0_clEv"),
+            (&[16, 19], "_ZZZ1fvENKUlvE0_clEvE1s"),
+            (&[16, 19], "_Z2tkIZ1fvEUlvE0_EiT_"),
+            (&[13, 14, 22], "_ZZ1fvENKUlvE_clEv"),
+            (&[13, 14, 22], "_ZZZ1fvENKUlvE_clEvE1s"),
+            (&[13, 14, 22], "_Z2tkIZ1fvEUlvE_EiT_"),
+        ],
+        kiln: &[],
+    },
+    // In a default member initializer; the closure types of a class template
+    // are numbered in the class.
+    Counted {
+        src: "
+int sink(int);
+struct M { int v = (requires { []{}; }) + []{ return sink(2); }(); int w = []{ return sink(3); }(); };
+template <class T> struct C { int m = (requires { []{ return T(1); }; }) + []{ return sink(2); }(); int k = []{ return sink(3); }(); };
+int use() { M m; C<int> c; return m.v + m.w + c.m + c.k; }
+",
+        refused: &[],
+        kept: &["_Z3usev"],
+        real: &[
+            (CLANG, "_ZNK1M1vMUlvE_clEv"),
+            (&[22], "_ZNK1CIiEUlvE_clEv"),
+            (&[19], "_ZNK1CIiEUlvE1_clEv"),
+        ],
+        kiln: &["_ZNK1CIiEUlvE1_clEv"],
+    },
+    // In the body of a generic lambda of a function template.
+    Counted {
+        src: "
+int sink(int);
+template <class T> int g(T t) { auto o = [](auto z) { bool r = requires { []{ return 1; }; }; auto b = []{ static int s = sink(2); return s; }; return r + b(); }; return o(t); }
+int use() { return g(1); }
+",
+        refused: &[("s", LOCAL)],
+        kept: &["_Z1gIiEiT_"],
+        real: &[(&[13, 14, 16], "_ZZZ1gIiEiT_ENKUlS0_E_clIiEEDaS0_ENKUlvE0_clEv")],
+        kiln: &[],
+    },
+];
+
+/// What a family is known to count otherwise than kiln does is a
+/// divergence for every family, so that none is given kiln's number.
+#[test]
+fn what_is_counted_apart_is_a_reason_for_every_family() {
+    let modelled = [19, 22].map(Compiler::clang).into_iter();
+    for c in modelled.chain([13, 14, 16].map(Compiler::gnu)) {
+        for p in COUNTED {
+            let tu = parse(p.src, level_of(c));
+            let rows = unit_symbols(&tu.ast, c);
+            let names = ok_names(&rows);
+            for &(of, roles) in p.refused {
+                let got: Vec<_> = answers(&tu.ast, c, of)
+                    .into_iter()
+                    .filter(|(r, n)| roles.contains(r) && *n != Err(Reason::Dependent))
+                    .collect();
+                assert!(!got.is_empty(), "{of:?} in {}", p.src);
+                for (role, n) in got {
+                    let who = format!("{c:?}: {role:?} of {of:?} in {}", p.src);
+                    assert_eq!(n, Err(Reason::KnownDivergence), "{who}");
+                }
+            }
+            let real = p.real.iter().map(|(_, n)| n);
+            for n in real.chain(p.kiln) {
+                assert!(!names.contains(*n), "{c:?}: {n} in {}", p.src);
+            }
+            for n in p.kept {
+                assert!(names.contains(*n), "{c:?}: {n} not in {names:?}");
+            }
+        }
+    }
+    for level in [19, 22] {
+        for p in COUNTED.iter().filter(|p| !p.kiln.is_empty()) {
+            let symbols = kiln_symbols(&mut parse(p.src, level), level);
+            for n in p.kiln {
+                assert!(symbols.contains(*n), "{n} not in {symbols:?}");
+            }
+        }
+    }
+    for r in &compilers().0 {
+        for p in COUNTED {
+            let expected: Vec<_> =
+                p.real.iter().filter(|(v, _)| v.contains(&r.compiler.version)).collect();
+            if expected.is_empty() {
+                continue;
+            }
+            let symbols = nm(r, "counted", p.src);
+            for (_, n) in expected {
+                assert!(symbols.contains(*n), "{}: {n} not in {symbols:?}", r.command);
+            }
+        }
+    }
+}
+
+/// The rows of the declarations named `of`, for each modelled compiler of
+/// `family`.
+fn assert_rows(src: &str, of: &str, family: Family, want: &[(Role, Result<&str, Reason>)]) {
+    let versions: &[u32] = if family == Family::Clang { &[19, 22] } else { &[13, 14, 16] };
+    for &version in versions {
+        let c = Compiler { family, version, abi: AbiFlags::default() };
+        let want: Vec<_> = want.iter().map(|(r, n)| (r.clone(), n.map(str::to_owned))).collect();
+        assert_eq!(answers_in(src, c, of), want, "{of} for {family:?} {version}");
+    }
+}
+
+/// An alias or a `weakref` is another symbol: clang makes neither the
+/// variable's own name nor a TLS wrapper of it.
+#[test]
+fn an_alias_is_not_computed() {
+    let src = "
+extern \"C\" { int target = 1; thread_local int ttarget = 2; }
+static int wr __attribute__((weakref(\"target\")));
+namespace n { extern thread_local int tal __attribute__((alias(\"ttarget\"))); }
+int use() { return wr + n::tal; }
+";
+    let no = Err(Reason::NotComputed);
+    assert_rows(src, "wr", Family::Clang, &[(Role::Declaration, no), (Role::Guard, no)]);
+    let tls = [(Role::Declaration, no), (Role::TlsWrapper, no), (Role::TlsInit, no)];
+    assert_rows(src, "tal", Family::Clang, &tls);
+    for r in compilers().0.iter().filter(|r| r.compiler.family == Family::Clang) {
+        let symbols = nm(r, "alias", src);
+        assert!(symbols.contains("_ZTW7ttarget"), "{}: {symbols:?}", r.command);
+        for n in ["_ZL2wr", "_ZTWN1n3talE"] {
+            assert!(!symbols.contains(n), "{}: {n} in {symbols:?}", r.command);
+        }
+    }
+}
+
+/// Kiln emits a label that is not UTF-8 with replacement characters.
+#[test]
+fn a_label_that_is_not_utf8_is_a_divergence() {
+    let src = "int x asm(\"\\xff\") = 1;";
+    let want = [(Role::Declaration, Err(Reason::KnownDivergence))];
+    assert_rows(src, "x", Family::Clang, &want);
+    for r in compilers().0.iter().filter(|r| r.compiler.family == Family::Clang) {
+        let symbols = nm(r, "label", src);
+        assert!(symbols.contains("\\xff"), "{}: {symbols:?}", r.command);
+    }
+}
+
+/// Another definition may replace a `weak` one, so the unit does not tell
+/// whether the variable is initialized by code.
+#[test]
+fn the_initialization_of_a_weak_thread_local_is_not_computed() {
+    let src = "
+extern __attribute__((weak)) thread_local int tc = 3;
+int use() { return tc; }
+";
+    let tc: Vec<_> = answers_in(src, Compiler::clang(22), "tc");
+    assert!(tc.contains(&(Role::TlsInit, Err(Reason::NotComputed))), "{tc:?}");
+    let tc: Vec<_> = answers_in(src, Compiler::clang(19), "tc");
+    assert!(tc.contains(&(Role::TlsInit, Err(Reason::NotComputed))), "{tc:?}");
+}
+
+/// An inline variable other units cannot name is initialized once anyway.
+#[test]
+fn an_internal_inline_variable_has_no_guard() {
+    let src = "
+int sink(int);
+namespace { inline int q = sink(1); }
+static inline int r = sink(3);
+int use() { return q + r; }
+";
+    let guard = |name| (Role::Guard, name);
+    let q = [(Role::Declaration, Ok("_ZN12_GLOBAL__N_11qE")), guard(Err(Reason::NoSymbol))];
+    assert_rows(src, "q", Family::Clang, &q);
+    let r = [(Role::Declaration, Ok("_ZL1r")), guard(Err(Reason::NoSymbol))];
+    assert_rows(src, "r", Family::Clang, &r);
+    for r in &compilers().0 {
+        let symbols = nm(r, "internal", src);
+        let guards: Vec<_> = symbols.iter().filter(|n| n.starts_with("_ZGV")).collect();
+        assert!(guards.is_empty(), "{}: {guards:?}", r.command);
+    }
+}
+
+/// A member pointer converted along a base writes the base's offset, which
+/// is not known until the class is laid out.
+#[test]
+fn a_member_pointer_without_a_layout_is_not_computed() {
+    let src = "
+struct A { int x; }; struct B { int m; };
+template <class T, T P> struct S { int q; };
+struct D : A, B { typedef S<int D::*, static_cast<int D::*>(&B::m)> X; };
+int only(D::X*) { return 1; }
+";
+    assert_rows(src, "only", Family::Clang, &[(Role::Declaration, Err(Reason::NotComputed))]);
+    for r in compilers().0.iter().filter(|r| r.compiler.family == Family::Clang) {
+        let symbols = nm(r, "layout", src);
+        let name = "_Z4onlyP1SIM1DiXmcS1_adL_ZN1B1mEE4EEE";
+        assert!(symbols.contains(name), "{}: {symbols:?}", r.command);
+    }
+}
+
+/// g++ guards a `weak` variable that code initializes, and ignores
+/// `selectany` for this target: no test compares these forms.
+#[test]
+fn the_guard_of_a_weak_variable_is_not_modelled_for_gnu() {
+    let src = "
+int sink(int);
+__attribute__((weak)) int w = sink(1);
+__attribute__((selectany)) int s = sink(2);
+int use() { return w + s; }
+";
+    for (of, guard) in [("w", "_ZGV1w"), ("s", "_ZGV1s")] {
+        let want = |n| [(Role::Declaration, Ok(of)), (Role::Guard, n)];
+        assert_rows(src, of, Family::Gnu, &want(Err(Reason::NotModelled)));
+        assert_rows(src, of, Family::Clang, &want(Ok(guard)));
+    }
+}
+
+/// LLVM appends the size of the arguments to the name.
 #[test]
 fn a_decorated_name_is_not_computed() {
     let src = "__attribute__((vectorcall)) double v(double a, double b) { return a + b; }\n";
@@ -1110,6 +1504,8 @@ fn a_decorated_name_is_not_computed() {
     }
 }
 
+/// The guard of a static local with an asm label: the compilers derive it
+/// from the variable's mangled name, kiln from the label.
 #[test]
 fn a_labelled_static_local_has_no_guard_name() {
     let src = "int sink(int); inline int lab(int n) { static int y asm(\"my_label\") = sink(n); return y; } int use() { return lab(1); }";
