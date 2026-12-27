@@ -380,3 +380,37 @@ namespace {extern const int v = 4;}
         }
     }
 }
+
+/// A different value in writable storage can be a change that an earlier
+/// initializer made. Binding the reference must not write the initial value.
+#[test]
+fn a_changeable_temporary_has_data_without_a_storing_start() {
+    let dir = scratch::scratch("record_changeable");
+    let src = r"namespace N {
+namespace { extern const int v; }
+struct M { mutable int n; };
+inline const M &m = {v + 1};
+inline int &&r = v + 1;
+int read() { return m.n + r; }
+namespace { extern const int v = 4; }
+}";
+    for level in LEVELS {
+        for target in ["--target=x86_64-unknown-linux-gnu", "--target=aarch64-linux-gnu"] {
+            let out = ir(&dir, level, &[target, "-O2"], src);
+            for name in ["@_ZGRN1N1mE_", "@_ZGRN1N1rE_"] {
+                assert!(
+                    out.lines().any(|line| line.starts_with(name)
+                        && line.contains(" global ")
+                        && line.contains("i32 5")),
+                    "{out}"
+                );
+                assert!(
+                    !out.lines()
+                        .any(|line| line.contains("store ")
+                            && line.contains(&format!(", ptr {name}"))),
+                    "{out}"
+                );
+            }
+        }
+    }
+}

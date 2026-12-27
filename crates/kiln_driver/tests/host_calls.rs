@@ -86,13 +86,13 @@ fn no_artifact_is_written_with_a_handler() {
     std::fs::remove_dir_all(&d).unwrap();
 }
 
-const INDIRECT: &str = r#"
+const INDIRECT: &str = r"
 constexpr unsigned hy(unsigned op) {
     if consteval {
         return __builtin_kiln_host_call(op, nullptr, 0, nullptr, 0, nullptr, 0, nullptr, 0);
     } else { return 9; }
 }
-"#;
+";
 
 /// A refusal while resolving k in the trial does not erase the verdict
 /// on n. The read of v still fails where n is declared (WP-5804).
