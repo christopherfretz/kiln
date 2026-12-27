@@ -48,6 +48,7 @@ impl Writer<'_, '_, '_> {
         // The declaration around a name first: a closure is written
         // before the names in it.
         let mut named: Vec<DeclId> = Vec::new();
+        let mut keyed: Vec<DeclId> = Vec::new();
         for rows in t.unattached() {
             for i in rows.entries.0..rows.entries.1 {
                 let Some((id, r)) = t.entry_id_at(i as usize) else { break };
@@ -65,7 +66,7 @@ impl Writer<'_, '_, '_> {
                 // with the complete class (`Writer::rows_from_image`).
                 if is_template_kind(s.kind_of(r.spec)) || s.ast.described_template(r.spec).is_some()
                 {
-                    named.extend([r.naming_class, r.entity, r.found].iter().flatten());
+                    keyed.extend([r.naming_class, r.entity, r.found].iter().flatten());
                     if let Some(set) = r.adl {
                         adl_decls(t, set, &mut named);
                     }
@@ -87,10 +88,15 @@ impl Writer<'_, '_, '_> {
                 }
             }
         }
-        for d in named {
-            if !self.recs.contains_key(&d) && !self.bs.params.contains_key(&d) {
+        for &d in named.iter().chain(&keyed) {
+            if self.ref_word(d).is_none() {
                 self.unattached_decl(d);
             }
+        }
+        // `ref_specs` leaves out a row it has no word for, and nobody makes
+        // these again.
+        if keyed.iter().any(|&d| self.ref_word(d).is_none()) {
+            return Err("a written name of a declaration the image does not carry");
         }
         for rows in t.unattached() {
             self.completed_in(rows)?;
@@ -98,11 +104,14 @@ impl Writer<'_, '_, '_> {
         Ok(())
     }
 
-    /// Writes the class specializations that the text of a region
-    /// completed, named by a row or not (`sizeof(W<X>)`): completed by the
-    /// importer's own use instead, one would have the importer's friends.
-    /// What the completion of another one completed is left to the
-    /// importer, which completes that one the same way.
+    /// Writes the class specializations that a region completed, named by
+    /// a row or not (`sizeof(W<X>)`; any, when nothing is recorded):
+    /// completed by the importer's own use instead, one would have the
+    /// importer's friends. One completed in the region's own text has to
+    /// be carried. Of the others, some come with it (a base, which the
+    /// importer completes the same way) and some do not (what an alias or
+    /// a default argument names), so one that cannot be carried is a
+    /// reason to refuse the image only when it has friends.
     fn completed_in(&mut self, rows: &UnattachedRows) -> W<()> {
         let s = self.s;
         let sm = s.diags.sm();
@@ -118,9 +127,15 @@ impl Writer<'_, '_, '_> {
                 && !self.recs.contains_key(&d)
                 && let Some((_, si)) = s.ast.spec_info(d)
                 && si.kind == SpecKind::ImplicitInstantiation
-                && text.contains(&at(si.point_of_instantiation))
             {
-                self.spec_rec(d)?;
+                if text.contains(&at(si.point_of_instantiation)) {
+                    self.spec_rec(d)?;
+                } else {
+                    self.unattached_decl(d);
+                    if self.ref_word(d).is_none() && s.ast.decls.cold.friends.get(d).is_some() {
+                        return Err("a friend of a specialization the image does not carry");
+                    }
+                }
             }
         }
         Ok(())

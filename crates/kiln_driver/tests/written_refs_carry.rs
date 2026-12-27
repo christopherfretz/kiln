@@ -1048,6 +1048,7 @@ fn preferred_type_carried(level: &str) {
         \x20 friend int hidden(W) { return 1; }\n\
         };\n\
         template <class T> using Alias = typename W<T>::type;\n\
+        template <class T, class U = typename W<T>::type> struct Default {};\n\
         struct X {};\n\
         int g(int);\n";
     // (name, argument, written in a class template too)
@@ -1057,6 +1058,7 @@ fn preferred_type_carried(level: &str) {
         ("decltype", "typename W<decltype(g(0))>::type", true),
         ("lambda", "decltype([](auto x) { return g(x); }(0))", true),
         ("alias", "Alias<X>", false),
+        ("default", "Default<X>", false),
         ("sizeof", "int[sizeof(W<X>)]", false),
         ("new", "decltype(new W<X>)", false),
     ];
@@ -1124,6 +1126,53 @@ fn same_rows_by_every_route(dir: &Path, text: &str, level: &str) {
         code(&["-fmodule-file=pt=pt.cppm"], "replay.ll"),
         "{text}"
     );
+    // The same with nothing recorded, where no row names the specialization.
+    let run = |args: &[&str]| {
+        let o = kiln(dir, &[&flags[..2], args].concat());
+        assert_eq!(o.code, 0, "{text}{}", o.stderr);
+        o
+    };
+    let built = run(&[&["-v", "-fkiln-bmi-image"], &unit[..], &["off.pcm"]].concat());
+    assert!(built.stderr.contains("with a declaration image of "), "{text}{}", built.stderr);
+    let code = |args: &[&str], out: &str| {
+        run(&[&["-S", "-emit-llvm", "module/use.cpp", "-o", out], args].concat());
+        std::fs::read_to_string(dir.join(out)).unwrap()
+    };
+    assert_eq!(
+        code(&["-fkiln-bmi-image", "-fmodule-file=pt=off.pcm"], "off-image.ll"),
+        code(&["-fmodule-file=pt=pt.cppm"], "off-replay.ll"),
+        "{text}"
+    );
+}
+
+/// §18.8 (WP-6602): a specialization that an image cannot carry costs the
+/// unit its image, whether the argument names it, completes it, or reaches
+/// it through an alias, instead of leaving it out of the image.
+#[test]
+fn preferred_type_argument_the_image_cannot_carry() {
+    let dir = scratch("module-preferred-type-refused");
+    for arg in ["B<X>::type", "int[sizeof(B<X>)]", "Alias<X>", "int[size<X>()]"] {
+        let text = format!(
+            "export module pt;\n\
+             export template <class T> struct B {{\n\
+             \x20 unsigned b : 2; using type = T; friend int hidden(B) {{ return 1; }}\n\
+             }};\n\
+             export template <class T> using Alias = typename B<T>::type;\n\
+             export template <class T> constexpr int size() {{ return sizeof(B<T>); }}\n\
+             export struct X {{}};\n\
+             export struct P {{ __attribute__((preferred_type({arg}))) unsigned a : 3; }};\n"
+        );
+        std::fs::write(dir.join("pt.cppm"), text).unwrap();
+        for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+            for recording in [&["-fkiln-written-refs"][..], &[]] {
+                let flags = [&["-std=c++20", level, "-fkiln-bmi-image", "-v"], recording].concat();
+                let unit = ["--precompile", "-x", "c++-module", "pt.cppm", "-o", "pt.pcm"];
+                let built = kiln(&dir, &[&flags[..], &unit].concat());
+                assert_eq!(built.code, 0, "{}", built.stderr);
+                assert!(built.stderr.contains("(no declaration image: "), "{arg} {}", built.stderr);
+            }
+        }
+    }
 }
 
 /// A dump without the substitution keys' own lines (spec/ast.md
