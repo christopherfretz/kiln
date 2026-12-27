@@ -1,0 +1,39 @@
+3: Declaration _ZN1WI2SaE1mES0_ (unused)
+3: StructorComdat _ZN1WI2SaEC5Ev (unused)
+3: StructorComdat _ZN1WI2SaED5Ev (unused)
+3: StructorVariant(Base) _ZN1WI2SaEC2Ev (unused)
+3: StructorVariant(Base) _ZN1WI2SaED2Ev (unused)
+3: StructorVariant(Complete) _ZN1WI2SaEC1Ev (unused)
+3: StructorVariant(Complete) _ZN1WI2SaED1Ev (unused)
+6: Declaration NotModelled
+6: Declaration _Z2a2i
+6: Declaration _Z2a3l
+7: Declaration _Z2a4s
+7: Declaration _Z2a5o
+7: Declaration _Z2a6l
+9: Declaration NotModelled
+10: Declaration NotModelled
+10: Declaration bv
+12: Declaration _Z2c1Pi
+12: Declaration _Z2c2Rd
+12: Declaration _Z2c3Pi
+13: Declaration _Z2c42Sa
+13: Declaration _Z2c5v
+13: Declaration cv
+13: Declaration cw
+15: Declaration _Z2d1Pi
+15: Declaration _Z2d2P1Q
+15: Declaration _Z2d3P2Ms
+16: Declaration _Z2d4Ri
+17: Declaration _Z3e1fPi
+18: Declaration NotModelled
+19: Declaration _Z2f2Pi
+21: Declaration NotModelled
+22: Declaration NotModelled
+23: Declaration NotModelled
+24: Declaration _Z2i1P2Pk
+24: Declaration _Z2i22Ep
+26: Declaration NotModelled
+26: Declaration _Z2j1Pi
+27: Declaration NotModelled
+27: Declaration _Z2k2Pn

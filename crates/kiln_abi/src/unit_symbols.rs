@@ -19,6 +19,7 @@ use crate::mangle::{self, AnonIds, Structor};
 mod closures;
 mod descriptors;
 mod gnu;
+mod gnu_attributes;
 mod gnu_closures;
 mod gnu_initializers;
 mod gnu_templates;
@@ -577,7 +578,7 @@ impl Unit<'_> {
             _ => match self.emit.definition(def) {
                 Emission::Always(Always::WeakOdr | Always::Weak) => true,
                 Emission::OnUse(_) => {
-                    !mangle::is_internal_symbol(ast, d) && (self.is_gnu() || ast.is_weak_decl(d))
+                    !self.is_internal(d)? && (self.is_gnu() || ast.is_weak_decl(d))
                 }
                 _ => false,
             },
@@ -723,6 +724,26 @@ impl Unit<'_> {
         Ok(())
     }
 
+    /// Whether `d` is internal to the unit. Refuses for g++ what is internal
+    /// only for a type it depends on, its own or a template argument: g++
+    /// shares a specialization over the closure type of a variable other
+    /// units can name.
+    fn is_internal(&self, d: DeclId) -> Result<bool, Reason> {
+        let ast = self.ast;
+        if !mangle::is_internal_symbol(ast, d) {
+            return Ok(false);
+        }
+        let by_declaration = ast.internal_by_storage(d)
+            || mangle::in_anon_ns(ast, d)
+            || ast
+                .spec_info(d)
+                .is_some_and(|(_, s)| mangle::template_pattern_is_internal(ast, s.template));
+        if self.is_gnu() && !by_declaration {
+            return Err(Reason::NotModelled);
+        }
+        Ok(true)
+    }
+
     fn local_index(&self, d: DeclId) -> Result<u32, Reason> {
         self.agrees(d)?;
         self.locals.get(&d).copied().ok_or(Reason::NotComputed)
@@ -761,8 +782,7 @@ impl Unit<'_> {
     }
 
     fn variable_guard(&mut self, d: DeclId) -> Result<SymbolName, Reason> {
-        let ast = self.ast;
-        if mangle::is_internal_symbol(ast, d) || self.definition(d).is_none() {
+        if self.definition(d).is_none() || self.is_internal(d)? {
             return Err(Reason::NoSymbol);
         }
         if self.emit.elsewhere_reason(d).is_some() {
@@ -834,6 +854,8 @@ impl Unit<'_> {
 
     fn tls_init(&mut self, d: DeclId) -> Result<SymbolName, Reason> {
         self.exists(self.tls_dynamic(d))?;
+        // Refuses where g++ initializes the variable without a symbol.
+        self.is_internal(d)?;
         self.guarded_alike(d)?;
         self.tls_name(d, "_ZTH")
     }

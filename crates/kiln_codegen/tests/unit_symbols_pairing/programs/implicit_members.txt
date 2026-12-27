@@ -1,0 +1,209 @@
+2: Declaration _Z4sinki (unused)
+3: Declaration _ZN1NaSEOS_ (unused)
+3: Declaration _ZN1NaSERKS_ (unused)
+3: StructorComdat NoSymbol
+3: StructorVariant(Base) _ZN1NC2EOS_ (unused)
+3: StructorVariant(Base) _ZN1NC2ERKS_ (unused)
+3: StructorVariant(Base) _ZN1NC2Ev (unused)
+3: StructorVariant(Base) _ZN1ND2Ev (unused)
+3: StructorVariant(Complete) _ZN1NC1EOS_ (unused)
+3: StructorVariant(Complete) _ZN1NC1ERKS_ (unused)
+3: StructorVariant(Complete) _ZN1NC1Ev (unused)
+3: StructorVariant(Complete) _ZN1ND1Ev (unused)
+4: Declaration _ZN1PaSEOS_
+4: Declaration _ZN1PaSERKS_
+4: StructorComdat _ZN1PC5EOS_ (without a line)
+4: StructorComdat _ZN1PC5ERKS_ (without a line)
+4: StructorComdat _ZN1PC5Ev (without a line)
+4: StructorComdat _ZN1PD5Ev (without a line)
+4: StructorVariant(Base) _ZN1PC2EOS_
+4: StructorVariant(Base) _ZN1PC2ERKS_
+4: StructorVariant(Base) _ZN1PC2Ev
+4: StructorVariant(Base) _ZN1PD2Ev
+4: StructorVariant(Complete) _ZN1PC1EOS_
+4: StructorVariant(Complete) _ZN1PC1ERKS_
+4: StructorVariant(Complete) _ZN1PC1Ev
+4: StructorVariant(Complete) _ZN1PD1Ev
+5: Declaration _ZN1QaSEOS_
+5: Declaration _ZN1QaSERKS_
+5: StructorComdat _ZN1QC5EOS_ (without a line)
+5: StructorComdat _ZN1QC5ERKS_ (without a line)
+5: StructorComdat _ZN1QC5Ev (without a line)
+5: StructorComdat _ZN1QD5Ev (without a line)
+5: StructorVariant(Base) _ZN1QC2EOS_
+5: StructorVariant(Base) _ZN1QC2ERKS_
+5: StructorVariant(Base) _ZN1QC2Ev
+5: StructorVariant(Base) _ZN1QD2Ev
+5: StructorVariant(Complete) _ZN1QC1EOS_
+5: StructorVariant(Complete) _ZN1QC1ERKS_
+5: StructorVariant(Complete) _ZN1QC1Ev
+5: StructorVariant(Complete) _ZN1QD1Ev
+6: Declaration _ZN1VaSEOS_
+6: Declaration _ZN1VaSERKS_
+6: StructorComdat NoSymbol
+6: StructorVariant(Base) _ZN1VC2EOS_ (unused)
+6: StructorVariant(Base) _ZN1VC2ERKS_ (unused)
+6: StructorVariant(Base) _ZN1VC2Ev (unused)
+6: StructorVariant(Base) _ZN1VD2Ev (unused)
+6: StructorVariant(Complete) _ZN1VC1EOS_
+6: StructorVariant(Complete) _ZN1VC1ERKS_
+6: StructorVariant(Complete) _ZN1VC1Ev
+6: StructorVariant(Complete) _ZN1VD1Ev
+7: Declaration _ZN1WaSERKS_
+7: StructorComdat _ZN1WC5ERKS_ (without a line)
+7: StructorComdat _ZN1WC5Ev (without a line)
+7: StructorComdat _ZN1WD5Ev (without a line)
+7: StructorVariant(Base) _ZN1WC2ERKS_
+7: StructorVariant(Base) _ZN1WC2Ev
+7: StructorVariant(Base) _ZN1WD2Ev
+7: StructorVariant(Complete) _ZN1WC1ERKS_
+7: StructorVariant(Complete) _ZN1WC1Ev
+7: StructorVariant(Complete) _ZN1WD1Ev
+7: StructorVariant(Deleting) _ZN1WD0Ev
+8: Declaration _ZN1n2In4DeepaSEOS1_
+8: Declaration _ZN1n2In4DeepaSERKS1_
+8: Declaration _ZN1n2InaSEOS0_
+8: Declaration _ZN1n2InaSERKS0_
+8: StructorComdat _ZN1n2In4DeepC5EOS1_ (without a line)
+8: StructorComdat _ZN1n2In4DeepC5ERKS1_ (without a line)
+8: StructorComdat _ZN1n2In4DeepC5Ev (without a line)
+8: StructorComdat _ZN1n2In4DeepD5Ev (without a line)
+8: StructorComdat _ZN1n2InC5EOS0_ (without a line)
+8: StructorComdat _ZN1n2InC5ERKS0_ (without a line)
+8: StructorComdat _ZN1n2InC5Ev (without a line)
+8: StructorComdat _ZN1n2InD5Ev (without a line)
+8: StructorVariant(Base) _ZN1n2In4DeepC2EOS1_
+8: StructorVariant(Base) _ZN1n2In4DeepC2ERKS1_
+8: StructorVariant(Base) _ZN1n2In4DeepC2Ev
+8: StructorVariant(Base) _ZN1n2In4DeepD2Ev
+8: StructorVariant(Base) _ZN1n2InC2EOS0_
+8: StructorVariant(Base) _ZN1n2InC2ERKS0_
+8: StructorVariant(Base) _ZN1n2InC2Ev
+8: StructorVariant(Base) _ZN1n2InD2Ev
+8: StructorVariant(Complete) _ZN1n2In4DeepC1EOS1_
+8: StructorVariant(Complete) _ZN1n2In4DeepC1ERKS1_
+8: StructorVariant(Complete) _ZN1n2In4DeepC1Ev
+8: StructorVariant(Complete) _ZN1n2In4DeepD1Ev
+8: StructorVariant(Complete) _ZN1n2InC1EOS0_
+8: StructorVariant(Complete) _ZN1n2InC1ERKS0_
+8: StructorVariant(Complete) _ZN1n2InC1Ev
+8: StructorVariant(Complete) _ZN1n2InD1Ev
+9: Declaration _ZN1n1v2ViaSEOS1_
+9: Declaration _ZN1n1v2ViaSERKS1_
+9: StructorComdat _ZN1n1v2ViC5EOS1_ (without a line)
+9: StructorComdat _ZN1n1v2ViC5ERKS1_ (without a line)
+9: StructorComdat _ZN1n1v2ViC5Ev (without a line)
+9: StructorComdat _ZN1n1v2ViD5Ev (without a line)
+9: StructorVariant(Base) _ZN1n1v2ViC2EOS1_
+9: StructorVariant(Base) _ZN1n1v2ViC2ERKS1_
+9: StructorVariant(Base) _ZN1n1v2ViC2Ev
+9: StructorVariant(Base) _ZN1n1v2ViD2Ev
+9: StructorVariant(Complete) _ZN1n1v2ViC1EOS1_
+9: StructorVariant(Complete) _ZN1n1v2ViC1ERKS1_
+9: StructorVariant(Complete) _ZN1n1v2ViC1Ev
+9: StructorVariant(Complete) _ZN1n1v2ViD1Ev
+10: Declaration NotModelled
+10: StructorComdat NoSymbol
+10: StructorVariant(Base) NotModelled
+10: StructorVariant(Complete) NotModelled
+11: Declaration NotModelled
+11: Declaration _ZN2T1I1NEaSEOS1_
+11: Declaration _ZN2T1I1NEaSERKS1_
+11: Declaration _ZN2T1IN1n2InEE3MemaSEOS3_
+11: Declaration _ZN2T1IN1n2InEE3MemaSERKS3_
+11: Declaration _ZN2T1IN1n2InEEaSEOS2_ (unused)
+11: Declaration _ZN2T1IN1n2InEEaSERKS2_ (unused)
+11: Declaration _ZN2T1IcEaSEOS0_
+11: Declaration _ZN2T1IcEaSERKS0_
+11: Declaration _ZN2T1IiEaSEOS0_
+11: Declaration _ZN2T1IiEaSERKS0_
+11: StructorComdat NotModelled
+11: StructorComdat _ZN2T1I1NEC5EOS1_ (without a line)
+11: StructorComdat _ZN2T1I1NEC5ERKS1_ (without a line)
+11: StructorComdat _ZN2T1I1NEC5Ev (without a line)
+11: StructorComdat _ZN2T1I1NED5Ev (without a line)
+11: StructorComdat _ZN2T1IN1n2InEE3MemC5EOS3_ (without a line)
+11: StructorComdat _ZN2T1IN1n2InEE3MemC5ERKS3_ (without a line)
+11: StructorComdat _ZN2T1IN1n2InEE3MemC5Ev (without a line)
+11: StructorComdat _ZN2T1IN1n2InEE3MemD5Ev (without a line)
+11: StructorComdat _ZN2T1IN1n2InEEC5EOS2_ (unused)
+11: StructorComdat _ZN2T1IN1n2InEEC5ERKS2_ (unused)
+11: StructorComdat _ZN2T1IN1n2InEED5Ev (unused)
+11: StructorComdat _ZN2T1IcEC5EOS0_ (without a line)
+11: StructorComdat _ZN2T1IcEC5ERKS0_ (without a line)
+11: StructorComdat _ZN2T1IcEC5Ev (without a line)
+11: StructorComdat _ZN2T1IcED5Ev (without a line)
+11: StructorComdat _ZN2T1IiEC5EOS0_ (without a line)
+11: StructorComdat _ZN2T1IiEC5ERKS0_ (without a line)
+11: StructorComdat _ZN2T1IiEC5Ev (without a line)
+11: StructorComdat _ZN2T1IiED5Ev (without a line)
+11: StructorVariant(Base) NotModelled
+11: StructorVariant(Base) _ZN2T1I1NEC2EOS1_
+11: StructorVariant(Base) _ZN2T1I1NEC2ERKS1_
+11: StructorVariant(Base) _ZN2T1I1NEC2Ev
+11: StructorVariant(Base) _ZN2T1I1NED2Ev
+11: StructorVariant(Base) _ZN2T1IN1n2InEE3MemC2EOS3_
+11: StructorVariant(Base) _ZN2T1IN1n2InEE3MemC2ERKS3_
+11: StructorVariant(Base) _ZN2T1IN1n2InEE3MemC2Ev
+11: StructorVariant(Base) _ZN2T1IN1n2InEE3MemD2Ev
+11: StructorVariant(Base) _ZN2T1IN1n2InEEC2EOS2_ (unused)
+11: StructorVariant(Base) _ZN2T1IN1n2InEEC2ERKS2_ (unused)
+11: StructorVariant(Base) _ZN2T1IN1n2InEED2Ev (unused)
+11: StructorVariant(Base) _ZN2T1IcEC2EOS0_
+11: StructorVariant(Base) _ZN2T1IcEC2ERKS0_
+11: StructorVariant(Base) _ZN2T1IcEC2Ev
+11: StructorVariant(Base) _ZN2T1IcED2Ev
+11: StructorVariant(Base) _ZN2T1IiEC2EOS0_
+11: StructorVariant(Base) _ZN2T1IiEC2ERKS0_
+11: StructorVariant(Base) _ZN2T1IiEC2Ev
+11: StructorVariant(Base) _ZN2T1IiED2Ev
+11: StructorVariant(Complete) NotModelled
+11: StructorVariant(Complete) _ZN2T1I1NEC1EOS1_
+11: StructorVariant(Complete) _ZN2T1I1NEC1ERKS1_
+11: StructorVariant(Complete) _ZN2T1I1NEC1Ev
+11: StructorVariant(Complete) _ZN2T1I1NED1Ev
+11: StructorVariant(Complete) _ZN2T1IN1n2InEE3MemC1EOS3_
+11: StructorVariant(Complete) _ZN2T1IN1n2InEE3MemC1ERKS3_
+11: StructorVariant(Complete) _ZN2T1IN1n2InEE3MemC1Ev
+11: StructorVariant(Complete) _ZN2T1IN1n2InEE3MemD1Ev
+11: StructorVariant(Complete) _ZN2T1IN1n2InEEC1EOS2_ (unused)
+11: StructorVariant(Complete) _ZN2T1IN1n2InEEC1ERKS2_ (unused)
+11: StructorVariant(Complete) _ZN2T1IN1n2InEED1Ev (unused)
+11: StructorVariant(Complete) _ZN2T1IcEC1EOS0_
+11: StructorVariant(Complete) _ZN2T1IcEC1ERKS0_
+11: StructorVariant(Complete) _ZN2T1IcEC1Ev
+11: StructorVariant(Complete) _ZN2T1IcED1Ev
+11: StructorVariant(Complete) _ZN2T1IiEC1EOS0_
+11: StructorVariant(Complete) _ZN2T1IiEC1ERKS0_
+11: StructorVariant(Complete) _ZN2T1IiEC1Ev
+11: StructorVariant(Complete) _ZN2T1IiED1Ev
+12: Declaration NotModelled
+12: StructorComdat NotModelled
+12: StructorVariant(Base) NotModelled
+12: StructorVariant(Complete) NotModelled
+13: Declaration NotModelled
+13: StructorComdat NotModelled
+13: StructorVariant(Base) NotModelled
+13: StructorVariant(Complete) NotModelled
+14: Declaration NotModelled
+14: Declaration _Z3allI1PEvv
+14: Declaration _Z3allI1QEvv
+14: Declaration _Z3allI1VEvv
+14: Declaration _Z3allI2T1I1NEEvv
+14: Declaration _Z3allI2T1IiEEvv
+14: Declaration _Z3allIN1n1v2ViEEvv
+14: Declaration _Z3allIN1n2In4DeepEEvv
+14: Declaration _Z3allIN1n2InEEvv
+14: Declaration _Z3allIN2T1IN1n2InEE3MemEEvv
+17: Declaration _Z11all_virtualI1WEvv
+18: Declaration _Z5localv
+19: Declaration NotModelled
+19: StructorComdat NotModelled
+19: StructorVariant(Base) NotModelled
+19: StructorVariant(Complete) NotModelled
+21: Declaration NotModelled
+21: Declaration _Z5outerv
+21: StructorComdat NotModelled
+21: StructorVariant(Base) NotModelled
+21: StructorVariant(Complete) NotModelled
+22: Declaration _Z3usev

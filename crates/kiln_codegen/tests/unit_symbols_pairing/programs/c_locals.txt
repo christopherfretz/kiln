@@ -1,0 +1,38 @@
+2: Declaration _Z4sinki (unused)
+3: Declaration cf
+4: Declaration NotModelled
+4: Guard _ZGVZ2cfE1s
+4: StaticLocal _ZZ2cfE1s
+4: StructorComdat NotModelled
+4: StructorVariant(Base) NotModelled
+4: StructorVariant(Complete) NotModelled
+7: Declaration NotModelled
+7: Declaration ncf
+7: Guard _ZGVZ3ncfE1s
+7: StaticLocal _ZZ3ncfE1s
+7: StructorComdat NotModelled
+7: StructorVariant(Base) NotModelled
+7: StructorVariant(Complete) NotModelled
+9: Declaration lf_label
+10: Declaration NotModelled
+10: Guard _ZGVZ2lfiE1s
+10: StaticLocal _ZZ2lfiE1s
+10: StructorComdat NotModelled
+10: StructorVariant(Base) NotModelled
+10: StructorVariant(Complete) NotModelled
+11: Declaration NotModelled
+12: Declaration cg
+12: StructorComdat NotModelled
+12: StructorVariant(Base) NotModelled
+12: StructorVariant(Complete) NotModelled
+13: Declaration sf_label
+13: StructorComdat _ZN1SC5Ev (unused)
+13: StructorVariant(Base) _ZN1SC2Ev (unused)
+13: StructorVariant(Complete) _ZN1SC1Ev (unused)
+14: Guard _ZGVZN1S1fEiE1s
+14: StaticLocal _ZZN1S1fEiE1s
+15: Declaration _ZN2Cs1gEv
+15: StructorComdat _ZN2CsC5Ev (unused)
+15: StructorVariant(Base) _ZN2CsC2Ev (unused)
+15: StructorVariant(Complete) _ZN2CsC1Ev (unused)
+16: Declaration _Z3usev

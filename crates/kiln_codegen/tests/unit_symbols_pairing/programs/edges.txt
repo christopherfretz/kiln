@@ -1,0 +1,82 @@
+2: Declaration _Z4sinki (unused)
+3: Declaration NotModelled
+5: Declaration NotModelled
+6: Declaration NotModelled
+7: Declaration _Z4widePnRo
+8: Declaration NotModelled
+9: Declaration NotModelled
+10: Declaration NotModelled
+11: Declaration NotModelled
+12: Declaration _ZNKR1M1fEv
+12: Declaration _ZNO1M1gEv
+13: Declaration NotModelled
+14: Declaration NotModelled
+15: Declaration _Z3ellz
+16: Declaration NotModelled
+17: Declaration _Z3cvvPVKvRVKi
+18: Declaration _Z14block_functioni
+18: Declaration _Z5blockv
+18: Declaration block_scope
+20: Declaration _ZN1q2qfEi
+20: Declaration _ZN1q2qvE
+20: Declaration _ZN1q8in_blockEv
+21: Declaration _Z4cpp1i
+21: Declaration _ZN1z1Z1gEv (unused)
+21: Declaration _ZN1z1Z1sE
+21: Declaration _ZN1z4cpp2Ei
+21: Declaration c1
+22: Declaration NotModelled
+22: Declaration c2
+23: Declaration NotModelled
+24: Declaration NotModelled
+24: Guard NotModelled
+24: StaticLocal NotModelled
+25: Declaration NotModelled
+26: Declaration anon_c
+27: Declaration NotModelled
+27: StructorComdat _ZN4WrapIiE2InIcEC5Ev (unused)
+27: StructorVariant(Base) _ZN4WrapIiE2InIcEC2Ev (unused)
+27: StructorVariant(Complete) _ZN4WrapIiE2InIcEC1Ev (unused)
+28: Declaration NotModelled
+29: Declaration NotModelled
+30: Declaration NotModelled
+31: Declaration NotModelled
+32: Declaration _Z2rrIiEiOT_OKS0_
+33: Declaration _Z2un2UnPS_
+33: Declaration _ZN2Un1gEv
+33: StructorComdat _ZN2UnC5Ev (unused)
+33: StructorComdat _ZN2UnD5Ev (unused)
+33: StructorVariant(Base) _ZN2UnC2Ev (unused)
+33: StructorVariant(Base) _ZN2UnD2Ev (unused)
+33: StructorVariant(Complete) _ZN2UnC1Ev (unused)
+33: StructorVariant(Complete) _ZN2UnD1Ev (unused)
+34: Declaration NotModelled
+35: Declaration NotModelled
+36: Declaration NotModelled
+37: Declaration NotModelled
+38: Declaration _ZN2OpdlEPv
+38: Declaration _ZN2OpixEi
+38: Declaration _ZN2OpnwEm
+38: StructorComdat _ZN2OpC5EOS_ (unused)
+38: StructorComdat _ZN2OpC5ERKS_ (unused)
+38: StructorComdat _ZN2OpC5Ev (unused)
+38: StructorComdat _ZN2OpD5Ev (unused)
+38: StructorVariant(Base) _ZN2OpC2EOS_ (unused)
+38: StructorVariant(Base) _ZN2OpC2ERKS_ (unused)
+38: StructorVariant(Base) _ZN2OpC2Ev (unused)
+38: StructorVariant(Base) _ZN2OpD2Ev (unused)
+38: StructorVariant(Complete) _ZN2OpC1EOS_ (unused)
+38: StructorVariant(Complete) _ZN2OpC1ERKS_ (unused)
+38: StructorVariant(Complete) _ZN2OpC1Ev (unused)
+38: StructorVariant(Complete) _ZN2OpD1Ev (unused)
+39: Declaration _ZN2OpclEi
+39: Declaration _ZN2OppmEi
+39: Declaration _ZN2OpppEi
+39: Declaration _ZN2OpppEv
+40: Declaration _ZN2OpadEv
+40: Declaration _ZN2OpanEi
+40: Declaration _ZN2OpcmEi
+40: Declaration _ZN2OpntEv
+40: Declaration _ZNK2OpltES_
+40: Declaration _ZNK2OpssEi
+42: Declaration main

@@ -1,0 +1,72 @@
+3: StructorComdat NotModelled
+3: StructorVariant(Base) NotModelled
+3: StructorVariant(Complete) NotModelled
+4: Declaration NotModelled
+4: StructorComdat _ZN4BaseC5Ev (unused)
+4: StructorComdat _ZN4BaseD5Ev (unused)
+4: StructorVariant(Base) _ZN4BaseC2Ev (unused)
+4: StructorVariant(Base) _ZN4BaseD2Ev (unused)
+4: StructorVariant(Complete) _ZN4BaseC1Ev (unused)
+4: StructorVariant(Complete) _ZN4BaseD1Ev (unused)
+5: Declaration NotModelled
+5: StructorComdat _ZN1DC5Ev (unused)
+5: StructorComdat _ZN1DD5Ev (unused)
+5: StructorVariant(Base) _ZN1DC2Ev (unused)
+5: StructorVariant(Base) _ZN1DD2Ev (unused)
+5: StructorVariant(Complete) _ZN1DC1Ev (unused)
+5: StructorVariant(Complete) _ZN1DD1Ev (unused)
+6: Declaration NotModelled
+7: Declaration NotModelled
+7: StructorComdat NotModelled
+7: StructorVariant(Base) NotModelled
+7: StructorVariant(Complete) NotModelled
+8: Declaration NotModelled
+9: Declaration NotModelled
+10: Declaration NotModelled
+11: Declaration NotModelled
+12: Declaration NotModelled
+13: Declaration NotModelled
+13: Declaration _ZN2BxIiE1gEi
+13: Guard NoSymbol
+13: Guard NotModelled
+13: StructorComdat NotModelled
+13: StructorComdat _ZN2BxIiEC5EOS0_ (unused)
+13: StructorComdat _ZN2BxIiEC5ERKS0_ (unused)
+13: StructorComdat _ZN2BxIiEC5Ev (unused)
+13: StructorComdat _ZN2BxIiED5Ev (unused)
+13: StructorVariant(Base) NotModelled
+13: StructorVariant(Base) _ZN2BxIiEC2EOS0_ (unused)
+13: StructorVariant(Base) _ZN2BxIiEC2ERKS0_ (unused)
+13: StructorVariant(Base) _ZN2BxIiEC2Ev (unused)
+13: StructorVariant(Base) _ZN2BxIiED2Ev (unused)
+13: StructorVariant(Complete) NotModelled
+13: StructorVariant(Complete) _ZN2BxIiEC1EOS0_ (unused)
+13: StructorVariant(Complete) _ZN2BxIiEC1ERKS0_ (unused)
+13: StructorVariant(Complete) _ZN2BxIiEC1Ev (unused)
+13: StructorVariant(Complete) _ZN2BxIiED1Ev (unused)
+15: Declaration NotModelled
+15: StructorComdat NotModelled
+15: StructorVariant(Base) NotModelled
+15: StructorVariant(Complete) NotModelled
+16: Declaration NotModelled
+17: Declaration NotModelled
+18: Declaration cret
+19: Declaration cvar
+20: Declaration NotModelled
+21: Declaration NotModelled
+21: StructorComdat _ZN2CvC5Ev (unused)
+21: StructorComdat _ZN2CvD5Ev (unused)
+21: StructorVariant(Base) _ZN2CvC2Ev (unused)
+21: StructorVariant(Base) _ZN2CvD2Ev (unused)
+21: StructorVariant(Complete) _ZN2CvC1Ev (unused)
+21: StructorVariant(Complete) _ZN2CvD1Ev (unused)
+22: Declaration NotModelled
+23: Declaration NotModelled
+24: Declaration NotModelled
+25: Declaration NotModelled
+25: StructorComdat _ZN2FrC5Ev (unused)
+25: StructorVariant(Base) _ZN2FrC2Ev (unused)
+25: StructorVariant(Complete) _ZN2FrC1Ev (unused)
+27: Declaration _Z3usev
+29: Guard NotModelled
+29: StaticLocal _ZZ3usevE1v

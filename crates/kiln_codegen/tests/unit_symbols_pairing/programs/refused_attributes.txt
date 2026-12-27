@@ -1,0 +1,26 @@
+4: Declaration _Z4sinki (unused)
+5: Declaration NotModelled
+6: Declaration _Z11f_enable_ifi
+7: Declaration NotModelled
+8: Declaration NotModelled
+9: Declaration NotModelled
+10: Declaration NotModelled
+10: Guard NoSymbol
+11: Declaration NotModelled
+11: StructorComdat NotModelled
+11: StructorVariant(Base) NotModelled
+11: StructorVariant(Complete) NotModelled
+14: Declaration NotModelled
+15: Declaration _Z4f_msi
+16: Declaration _Z10f_originali
+18: Declaration NotModelled
+19: Declaration NotModelled
+20: Declaration NotModelled
+21: Declaration NotModelled
+22: Declaration NotModelled
+23: Declaration NotModelled
+24: Declaration NotModelled
+24: StructorComdat _ZN1SC5Ev (unused)
+24: StructorVariant(Base) _ZN1SC2Ev (unused)
+24: StructorVariant(Complete) _ZN1SC1Ev (unused)
+25: Declaration _Z3usev

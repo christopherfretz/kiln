@@ -1,0 +1,33 @@
+2: Declaration _Z4sinki (unused)
+3: StructorComdat _ZN1PC5EOS_ (unused)
+3: StructorComdat _ZN1PC5ERKS_ (unused)
+3: StructorComdat _ZN1PC5Eii (unused)
+3: StructorComdat _ZN1PD5Ev (unused)
+3: StructorVariant(Base) _ZN1PC2EOS_ (unused)
+3: StructorVariant(Base) _ZN1PC2ERKS_ (unused)
+3: StructorVariant(Base) _ZN1PC2Eii (unused)
+3: StructorVariant(Base) _ZN1PD2Ev (unused)
+3: StructorVariant(Complete) _ZN1PC1EOS_ (unused)
+3: StructorVariant(Complete) _ZN1PC1ERKS_ (unused)
+3: StructorVariant(Complete) _ZN1PC1Eii (unused)
+3: StructorVariant(Complete) _ZN1PD1Ev (unused)
+11: Declaration gp
+12: Declaration NotModelled
+13: Declaration NotModelled
+14: Declaration NotModelled
+15: Declaration NotModelled
+16: Declaration NotModelled
+17: Declaration NotModelled
+18: Declaration NotModelled
+19: Declaration NotModelled
+20: Declaration NotModelled
+21: Declaration NotModelled
+22: Declaration NotModelled
+23: Declaration arr
+24: Declaration gx (unused)
+25: Declaration NotModelled
+25: StructorComdat NotModelled
+25: StructorVariant(Base) NotModelled
+25: StructorVariant(Complete) NotModelled
+26: Declaration NotModelled
+27: Declaration _Z3usev

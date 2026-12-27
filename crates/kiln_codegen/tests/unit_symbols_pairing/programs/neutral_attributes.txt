@@ -1,0 +1,130 @@
+3: Declaration _Z4sinki (unused)
+4: Declaration _Z9f_alignedi
+5: Declaration _Z13f_alloc_aligni
+6: Declaration _Z12f_alloc_sizei
+7: Declaration _Z15f_always_inlinei (unused)
+8: Declaration _Z10f_annotatei
+9: Declaration _Z12f_artificiali
+10: Declaration _Z16f_assume_alignedi
+11: Declaration _Z6f_coldi
+12: Declaration _Z7f_consti
+13: Declaration _Z13f_constructorv
+14: Declaration _Z12f_deprecatedi
+15: Declaration _Z12f_destructorv
+16: Declaration _Z13f_diagnose_ifi
+18: Declaration _Z7f_errori
+20: Declaration _Z9f_warningi
+22: Declaration _Z10f_excludedi
+23: Declaration _Z9f_flatteni
+24: Declaration _Z8f_formatPKcz
+25: Declaration _Z12f_gnu_inlinei (unused)
+26: Declaration _Z5f_hoti
+27: Declaration _Z6f_leafi
+29: Declaration _Z15f_lifetimeboundRi
+30: Declaration _Z8f_malloci
+31: Declaration _Z14f_maybe_unusedi
+32: Declaration _Z9f_nodebugi
+33: Declaration _Z11f_nodiscardi
+34: Declaration _Z10f_noescapePi
+35: Declaration _Z10f_noinlinei
+36: Declaration _Z9f_nonnullPi
+37: Declaration _Z10f_noreturni
+38: Declaration _Z9f_nothrowi
+39: Declaration _Z15f_no_instrumenti
+40: Declaration _Z13f_no_sanitizei
+41: Declaration _Z20f_no_stack_protectori
+42: Declaration _Z9f_optnonei
+43: Declaration _Z6f_purei
+44: Declaration _Z8f_retaini
+45: Declaration _Z17f_returns_nonnullPi
+45: Guard NotModelled
+45: StaticLocal _ZZ17f_returns_nonnullPiE1x
+46: Declaration _Z15f_returns_twicei
+47: Declaration _Z9f_sectioni
+48: Declaration _Z13f_unavailablei
+49: Declaration _Z8f_unusedi
+50: Declaration _Z6f_usedi
+51: Declaration _Z12f_visibilityi
+52: Declaration _Z6f_weaki
+53: Declaration _Z6f_model
+54: Declaration a_label
+57: StructorComdat _ZN1n4MadeC5EOS0_ (unused)
+57: StructorComdat _ZN1n4MadeC5ERKS0_ (unused)
+57: StructorComdat _ZN1n4MadeC5Ei (without a line)
+57: StructorComdat _ZN1n4MadeD5Ev (unused)
+57: StructorVariant(Base) _ZN1n4MadeC2EOS0_ (unused)
+57: StructorVariant(Base) _ZN1n4MadeC2ERKS0_ (unused)
+57: StructorVariant(Base) _ZN1n4MadeC2Ei
+57: StructorVariant(Base) _ZN1n4MadeD2Ev (unused)
+57: StructorVariant(Complete) _ZN1n4MadeC1EOS0_ (unused)
+57: StructorVariant(Complete) _ZN1n4MadeC1ERKS0_ (unused)
+57: StructorVariant(Complete) _ZN1n4MadeC1Ei
+57: StructorVariant(Complete) _ZN1n4MadeD1Ev (unused)
+58: Declaration _ZN1n9v_alignedE
+59: Declaration _ZN1n10v_priorityE
+60: Declaration _ZN1n10v_nocommonE
+61: Declaration _ZN1n10v_constantE
+62: Declaration _ZN1n9v_sectionE
+63: Declaration _ZN1n5v_tlsE
+63: TlsInit NotModelled
+63: TlsWrapper NotModelled
+64: Declaration _ZN1n8v_unusedE
+65: Declaration _ZN1n6v_usedE
+66: Declaration _ZN1n12v_visibilityE
+67: Declaration _ZN1n6v_weakE
+67: Guard NotModelled
+68: Declaration _ZN1n6v_modeE
+70: Declaration _ZN9C_aligned1gEv
+70: StructorComdat _ZN9C_alignedC5Ev (unused)
+70: StructorVariant(Base) _ZN9C_alignedC2Ev (unused)
+70: StructorVariant(Complete) _ZN9C_alignedC1Ev (unused)
+71: Declaration _ZN8C_packed1gEv
+71: StructorComdat _ZN8C_packedC5Ev (unused)
+71: StructorVariant(Base) _ZN8C_packedC2Ev (unused)
+71: StructorVariant(Complete) _ZN8C_packedC1Ev (unused)
+72: Declaration _ZN11C_may_alias1gEv
+72: StructorComdat _ZN11C_may_aliasC5Ev (unused)
+72: StructorVariant(Base) _ZN11C_may_aliasC2Ev (unused)
+72: StructorVariant(Complete) _ZN11C_may_aliasC1Ev (unused)
+73: Declaration _ZN9C_trivial1gEv
+73: StructorComdat _ZN9C_trivialC5Ev (unused)
+73: StructorVariant(Base) _ZN9C_trivialC2Ev (unused)
+73: StructorVariant(Complete) _ZN9C_trivialC1Ev (unused)
+74: Declaration _ZN17C_type_visibility1gEv
+74: StructorComdat _ZN17C_type_visibilityC5Ev (unused)
+74: StructorVariant(Base) _ZN17C_type_visibilityC2Ev (unused)
+74: StructorVariant(Complete) _ZN17C_type_visibilityC1Ev (unused)
+75: Declaration _ZN12C_visibility1gEv
+75: StructorComdat _ZN12C_visibilityC5Ev (unused)
+75: StructorVariant(Base) _ZN12C_visibilityC2Ev (unused)
+75: StructorVariant(Complete) _ZN12C_visibilityC1Ev (unused)
+76: Declaration _ZN8C_unused1gEv
+76: StructorComdat _ZN8C_unusedC5Ev (unused)
+76: StructorVariant(Base) _ZN8C_unusedC2Ev (unused)
+76: StructorVariant(Complete) _ZN8C_unusedC1Ev (unused)
+77: Declaration _ZN12C_deprecated1gEv
+77: StructorComdat _ZN12C_deprecatedC5Ev (unused)
+77: StructorVariant(Base) _ZN12C_deprecatedC2Ev (unused)
+77: StructorVariant(Complete) _ZN12C_deprecatedC1Ev (unused)
+78: Declaration _ZN11C_nodiscard1gEv
+78: StructorComdat _ZN11C_nodiscardC5Ev (unused)
+78: StructorVariant(Base) _ZN11C_nodiscardC2Ev (unused)
+78: StructorVariant(Complete) _ZN11C_nodiscardC1Ev (unused)
+79: Declaration _ZN7C_owner1gEv
+79: StructorComdat _ZN7C_ownerC5Ev (unused)
+79: StructorVariant(Base) _ZN7C_ownerC2Ev (unused)
+79: StructorVariant(Complete) _ZN7C_ownerC1Ev (unused)
+80: Declaration _ZN9C_pointer1gEv
+80: StructorComdat _ZN9C_pointerC5Ev (unused)
+80: StructorVariant(Base) _ZN9C_pointerC2Ev (unused)
+80: StructorVariant(Complete) _ZN9C_pointerC1Ev (unused)
+83: Declaration _ZN9PreferredIiE1gEv
+83: StructorComdat _ZN9PreferredIiEC5Ev (unused)
+83: StructorVariant(Base) _ZN9PreferredIiEC2Ev (unused)
+83: StructorVariant(Complete) _ZN9PreferredIiEC1Ev (unused)
+85: Declaration _Z7of_enum11E_nodiscard
+86: Declaration _Z10t_noinlineI9C_alignedEiT_
+86: Declaration _Z10t_noinlineIiEiT_
+88: Declaration abs (unused)
+89: Declaration _ZSt3maxIiERKT_S2_S2_
+90: Declaration _Z3usev

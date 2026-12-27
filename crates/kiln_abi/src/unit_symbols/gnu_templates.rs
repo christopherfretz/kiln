@@ -8,7 +8,7 @@
 //! another one has to define it.
 
 use kiln_ast::Ast;
-use kiln_ast::decl::VarStorage;
+use kiln_ast::decl::{VarData, VarStorage};
 use kiln_ast::ids::{DeclId, QualType};
 use kiln_ast::templates::SpecKind;
 
@@ -25,7 +25,8 @@ pub(super) fn is_of_constant_template(ast: &Ast, d: DeclId) -> bool {
 
 /// Whether `d` is instantiated from a variable template, or a partial
 /// specialization of one, whose first declaration is `extern` and no
-/// definition.
+/// definition. A declaration directly in a linkage specification without
+/// braces counts as `extern` ([dcl.link]/8).
 pub(super) fn is_first_declared_extern(ast: &Ast, d: DeclId) -> bool {
     let Some((_, s)) = ast.spec_info(d) else { return false };
     if s.kind == SpecKind::ExplicitSpecialization {
@@ -34,6 +35,11 @@ pub(super) fn is_first_declared_extern(ast: &Ast, d: DeclId) -> bool {
     let of_template = || ast.template_info(ast.first(s.template))?.pattern;
     let of_partial = Some(ast.first(s.from))
         .filter(|&p| ast.decls.var(p).is_some() && of_template().is_none_or(|v| ast.first(v) != p));
-    let first = of_partial.or_else(of_template).and_then(|v| ast.decls.var(v));
-    first.is_some_and(|v| v.spec.storage() == VarStorage::Extern && v.init.is_none())
+    let Some(first) = of_partial.or_else(of_template) else { return false };
+    let is_extern = |v: &VarData| {
+        v.spec.storage() == VarStorage::Extern
+            || ast.decls.is_single_line_linkage(first)
+            || ast.decls.is_single_line_linkage(ast.first(s.template))
+    };
+    ast.decls.var(first).is_some_and(|v| v.init.is_none() && is_extern(v))
 }

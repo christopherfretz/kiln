@@ -49,7 +49,7 @@ impl Holders {
         for d in ast.decls.ids().filter(|&d| ast.first(d) == d) {
             let Some(l) = ast.closure_lambda(d) else { continue };
             let op = ast.exprs.lambdas.get(l).call_op.and_then(|op| ast.decls.function(op));
-            if op.is_none_or(|f| f.spec.has_explicit_object()) {
+            if op.into_iter().any(|f| f.spec.has_explicit_object()) {
                 holders.beside_explicit.extend(ast.closure_owner(d).map(|o| ast.first(o)));
             }
             let reached = ast.closure_owner(d).is_some_and(|o| {
