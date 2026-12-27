@@ -2726,8 +2726,10 @@ which is listed as a static local, `NotComputed`.
 row, `Ok` or a `Reason`, but for the kinds listed here. A closure type has
 rows for its call operator, conversion function and static invoker and their
 specializations, wherever the lambda-expression stands. One row can stand for
-several symbols: g++ makes some functions of a closure type twice, under two
-names (`_ZNK1cMUlT_E_clIiEEDaS0_` and `…DaS_`). Without a row are:
+several symbols: g++ makes some functions of a closure type, and some with a
+closure type among their template arguments, twice, under two names
+(`_ZNK1cMUlT_E_clIiEEDaS0_` and `…DaS_`, `_ZN1FIiE2goIN1OIiE1fMUlRKiE_EEEiT_S5_`
+and `…S6_`). Without a row are:
 
 - *The unit's own symbols*, which belong to the unit or to the compiler's
   runtime and not to a declaration: `unit_symbols` has no row for them.

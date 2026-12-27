@@ -665,6 +665,21 @@ int h = tf(1);
         ],
         twice: &["_ZN1cMUlT_E_4_FUNIiEEDTcldtdeLKPKS0_0EonclIS_EscOS_fp_EES_", "_ZNK1cMUlT_E_clIiEEDaS_"],
     },
+    // The second name is not only for functions of the closure type.
+    Complete {
+        name: "a closure type in the name of another function",
+        src: "
+template <class R> struct F { template <class U> static int go(U u, const R& r) { return u(r); } };
+template <class T> struct O { int f = F<T>::go([](const T& t) { return t; }, T(1)); };
+int k = O<int>().f;
+",
+        clang: &[],
+        gnu: &[
+            ("_ZN1FIiE2goIN1OIiE1fMUlRKiE_EEEiT_S5_", "go", Role::Declaration, Reason::KnownDivergence),
+            ("_ZNK1OIiE1fMUlRKiE_clES2_", "operator()", Role::Declaration, Reason::KnownDivergence),
+        ],
+        twice: &["_ZN1FIiE2goIN1OIiE1fMUlRKiE_EEEiT_S6_", "_ZNK1OIiE1fMUlRKiE_clES3_"],
+    },
     Complete {
         name: "dependent decltype",
         src: "
