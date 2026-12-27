@@ -124,13 +124,8 @@ pub fn command(hod: &std::path::Path, llc: &Command) -> Command {
         program: Some(hod.to_path_buf()),
         args,
         missing_llvm: None,
-        dir: llc.dir.clone(),
+        ..llc.clone()
     }
-}
-
-/// The `-o` file of a command made by [`command`].
-pub fn output(cmd: &Command) -> Option<&str> {
-    cmd.args.iter().position(|a| a == "-o").and_then(|i| cmd.args.get(i + 1)).map(String::as_str)
 }
 
 /// What hod did with a module.
@@ -295,10 +290,12 @@ mod tests {
             args: ["-O0", "-filetype=obj", "-o", "a.o", "-"].map(str::to_owned).to_vec(),
             missing_llvm: None,
             dir: None,
+            output: Some("a.o".to_owned()),
+            dwo: Some("a.dwo".to_owned()),
         };
         let h = command(std::path::Path::new("/y/hod"), &llc);
         assert_eq!(h.args, ["--strict", "-O0", "-filetype=obj", "-o", "a.o", "-"]);
         assert_eq!(h.tool, Tool::Hod);
-        assert_eq!(output(&h), Some("a.o"));
+        assert_eq!(h.outputs().collect::<Vec<_>>(), ["a.o", "a.dwo"]);
     }
 }

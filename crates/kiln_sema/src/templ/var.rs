@@ -89,6 +89,7 @@ impl Sema<'_, '_> {
             }
             self.note_reused_partial_selection(s);
             self.link_completion(s, None);
+            self.note_var_selection_read(s);
             let explicit_spec = self
                 .ast
                 .spec_info(s)
@@ -98,6 +99,7 @@ impl Sema<'_, '_> {
         let sugared = self.settle_inst_sugar(conv.sugared);
         let s = self.instantiate_var_spec_decl(tmpl, sugared, conv.canonical, written.len(), loc);
         if let Ok(v) = s {
+            self.note_var_selection_read(v);
             let ty = self.ast.decls.get(v).ty().unwrap_or(QualType::ERROR);
             let had_placeholder = self
                 .ast

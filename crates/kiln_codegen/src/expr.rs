@@ -6376,14 +6376,16 @@ impl Cg<'_> {
         let ety = self.mty(eq);
         let ealign = min_align(dest.align, esz);
         let begin = dest.v;
-        // [except.ctor]/3: the elements initialized so far are destroyed
-        // if a later initializer throws. The EH cleanup reads how far the
+        // [except.ctor]/3, [stmt.jump]/2: the elements initialized so far
+        // are destroyed if a later initializer throws or leaves by a jump
+        // out of a statement expression (or by destroying the suspended
+        // coroutine). The cleanup, normal and EH, reads how far the
         // initialization got from `arrayinit.endOfInit` and is
         // deactivated once the array is complete (clang `EmitArrayInit`,
-        // `pushIrregularPartialArrayCleanup`, only when `needsEHCleanup`);
-        // `dominator` stands for clang's `dominatingIP`.
+        // `pushIrregularPartialArrayCleanup`, with and without
+        // exceptions); `dominator` stands for clang's `dominatingIP`.
         let mut partial = None;
-        if let Some(record) = self.destructed_class(eq).filter(|_| self.opts.exceptions) {
+        if let Some(record) = self.destructed_class(eq) {
             let z = V::C(self.m.const_bool(false));
             let dominator =
                 self.f.fir.push(Op::Bin { op: BinOp::Or, flags: Flags::NONE, l: z, r: z }, LTy::I1);
@@ -6407,7 +6409,7 @@ impl Cg<'_> {
                 elem,
                 record,
             };
-            self.push_full_expr_cleanup(Cleanup::IrregularPartialArray(Box::new(p)), false, true);
+            self.push_full_expr_cleanup(Cleanup::IrregularPartialArray(Box::new(p)), true, true);
             self.add_aux_allocas(mark);
             partial = Some((self.f.cl.depth(), dominator, slot, al));
         }
@@ -6763,7 +6765,7 @@ impl Cg<'_> {
     /// CWG 3135: when holding variable `d` is a potentially-constant object of
     /// `const` non-volatile integral or enumeration type (represented as a
     /// reference to its lifetime-extended temporary `t`) whose initializer was
-    /// constant-evaluated into `t`'s `LetData.value`, materializes that constant
+    /// constant-evaluated ([`kiln_ast::Ast::temporary_value`]), materializes that constant
     /// into a fresh automatic slot instead of re-evaluating `get<I>` at runtime
     /// in ambient mode (WP-3795).
     fn emit_const_holding_object(&mut self, d: DeclId, init: ExprId) -> R<Option<V>> {
@@ -6788,7 +6790,7 @@ impl Cg<'_> {
         if !is_const_int {
             return Ok(None);
         }
-        let Some(cv) = ast.decls.lifetime_extended(t).and_then(|l| l.value) else {
+        let Some(cv) = ast.temporary_value(t) else {
             return Ok(None);
         };
         if kiln_oven::automatic_referent(ast, cv).is_some() {

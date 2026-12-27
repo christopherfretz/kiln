@@ -35,6 +35,17 @@ const MAX_NOTE_DEPTH: u32 = 64;
 /// frame's outcome (the first error, if one was kept).
 type SubstOutcome<R> = (Option<R>, Result<(), Option<Diag>>);
 
+/// The parts of a constraint-expression ([`Sema::constraint_step`]).
+#[derive(Copy, Clone, Debug)]
+pub(crate) enum ConstraintStep {
+    Paren(ExprId),
+    /// The conversion to `bool` of an operand that is not an atom itself.
+    Cast(ExprId),
+    /// `&&` or `||` with its operands.
+    Operator(BinaryOp, ExprId, ExprId),
+    Atom,
+}
+
 impl Sema<'_, '_> {
     /// The associated constraints of template `tmpl` in order
     /// ([temp.constr.decl]/3, as clang 19 orders them): each template
@@ -502,18 +513,26 @@ impl Sema<'_, '_> {
         let suppress = self.inst.suppress_access.replace(false);
         let (ok, mut records) = self.in_inst_context(ctx, |s| {
             let identity = s.satisfaction_key(entity, levels, shown);
-            let key = identity.and_then(|d| {
+            // A key that is committed already keeps its account.
+            let trivial = identity.filter(|&d| {
                 let refs = &s.ast.written_refs;
-                let committed = refs.subst_key_of(d.kind, d.template, d.args, 0).is_some();
-                (committed || !s.delegation_trivial(d))
-                    .then(|| {
-                        s.key_scope_open_with_region(d.kind, d.template, entity, d.args, 0, None)
-                    })
-                    .flatten()
+                refs.subst_key_of(d.kind, d.template, d.args, 0).is_none()
+                    && s.delegation_trivial(d)
+                    // A head bit that can still be charged needs a key to
+                    // wait on it.
+                    && (refs.is_judged_check(d)
+                        || !s.late_pending(crate::written_keys::LateNode::Extent(d.template)))
+            });
+            let key = identity.filter(|_| trivial.is_none()).and_then(|d| {
+                s.key_scope_open_with_region(d.kind, d.template, entity, d.args, 0, None)
             });
             if let (Some(id), Some(sp)) = (key, spelling) {
                 let written = usize::from(sp.written);
                 s.key_scope_set_spelling(id, sp.args, written, sp.formed, sp.rest);
+            }
+            let outside = s.key_scopes.outside_kept_check;
+            if trivial.is_some_and(|d| s.ast.written_refs.is_judged_check(d)) {
+                s.key_scopes.outside_kept_check = s.key_scopes.scopes.len() as u32;
             }
             let errors = s.errors_so_far();
             let mut roots = key.filter(|&id| s.key_scope_records(id)).map(|_| Vec::new());
@@ -529,6 +548,7 @@ impl Sema<'_, '_> {
                     }
                 }
             }
+            s.key_scopes.outside_kept_check = outside;
             let completed = (ok || !records.is_empty()) && s.errors_so_far() == errors;
             if let Some(id) = key {
                 if let Some(roots) = roots {
@@ -540,6 +560,10 @@ impl Sema<'_, '_> {
             }
             if completed {
                 s.note_completed_written_substitution(identity);
+                // Trivial once and for all (spec/ast.md §18.14.4).
+                if let Some(d) = trivial {
+                    s.ast.written_refs.note_judged_check(d.template, d.args);
+                }
             }
             (ok, records)
         });
@@ -699,45 +723,58 @@ impl Sema<'_, '_> {
         if depth > 256 {
             return self.sat_atom(entity, e, levels, recs, roots);
         }
-        let n = *self.ast.exprs.get(e);
-        match n.kind() {
-            ExprKind::ParenExpr => {
-                let o = self.ast.exprs.operand(e);
+        match self.constraint_step(e) {
+            ConstraintStep::Paren(o) | ConstraintStep::Cast(o) => {
                 self.sat_expr(entity, o, levels, recs, roots, depth + 1)
             }
+            ConstraintStep::Operator(BinaryOp::LAnd, l, r) => {
+                if !self.sat_expr(entity, l, levels, recs, roots, depth + 1) {
+                    self.skip_constraint_roots(r, roots, depth + 1, Some(true));
+                    return false;
+                }
+                self.sat_expr(entity, r, levels, recs, roots, depth + 1)
+            }
+            ConstraintStep::Operator(_, l, r) => {
+                let mark = recs.len();
+                if self.sat_expr(entity, l, levels, recs, roots, depth + 1) {
+                    self.skip_constraint_roots(r, roots, depth + 1, Some(false));
+                    return true;
+                }
+                if self.sat_expr(entity, r, levels, recs, roots, depth + 1) {
+                    recs.truncate(mark);
+                    return true;
+                }
+                false
+            }
+            ConstraintStep::Atom => self.sat_atom(entity, e, levels, recs, roots),
+        }
+    }
+
+    /// Where the constraint-expression `e` splits into atomic constraints
+    /// ([temp.constr.normal]/1): at parentheses and at the operators `&&` and
+    /// `||` only. `!`, `?:` and a concept-id are atoms here, the last with a
+    /// satisfaction of its own. Every walk that decides a constraint operand
+    /// by operand uses this.
+    pub(crate) fn constraint_step(&self, e: ExprId) -> ConstraintStep {
+        let ex = &self.ast.exprs;
+        match ex.get(e).kind() {
+            ExprKind::ParenExpr => ConstraintStep::Paren(ex.operand(e)),
             ExprKind::BinaryOperator
-                if matches!(self.ast.exprs.binary_op(e), BinaryOp::LAnd | BinaryOp::LOr) =>
+                if matches!(ex.binary_op(e), BinaryOp::LAnd | BinaryOp::LOr) =>
             {
-                let [l, r] = self.ast.exprs.operands(e);
-                if self.ast.exprs.binary_op(e) == BinaryOp::LAnd {
-                    if !self.sat_expr(entity, l, levels, recs, roots, depth + 1) {
-                        self.skip_constraint_roots(r, roots, depth + 1, Some(true));
-                        return false;
-                    }
-                    self.sat_expr(entity, r, levels, recs, roots, depth + 1)
-                } else {
-                    let mark = recs.len();
-                    if self.sat_expr(entity, l, levels, recs, roots, depth + 1) {
-                        self.skip_constraint_roots(r, roots, depth + 1, Some(false));
-                        return true;
-                    }
-                    if self.sat_expr(entity, r, levels, recs, roots, depth + 1) {
-                        recs.truncate(mark);
-                        return true;
-                    }
-                    false
-                }
+                let [l, r] = ex.operands(e);
+                ConstraintStep::Operator(ex.binary_op(e), l, r)
             }
-            ExprKind::ImplicitCastExpr if self.ast.exprs.get(e).ty() == QualType::BOOL => {
-                let o = self.ast.exprs.operand(e);
-                let k = self.ast.exprs.get(self.ignore_parens(o)).kind();
+            ExprKind::ImplicitCastExpr if ex.get(e).ty() == QualType::BOOL => {
+                let o = ex.operand(e);
+                let k = ex.get(self.ignore_parens(o)).kind();
                 if k == ExprKind::BinaryOperator || k == ExprKind::ParenExpr {
-                    self.sat_expr(entity, o, levels, recs, roots, depth + 1)
+                    ConstraintStep::Cast(o)
                 } else {
-                    self.sat_atom(entity, e, levels, recs, roots)
+                    ConstraintStep::Atom
                 }
             }
-            _ => self.sat_atom(entity, e, levels, recs, roots),
+            _ => ConstraintStep::Atom,
         }
     }
 
@@ -755,32 +792,17 @@ impl Sema<'_, '_> {
             return;
         }
         if depth <= 256 {
-            let node = *self.ast.exprs.get(e);
-            match node.kind() {
-                ExprKind::ParenExpr => {
-                    let inner = self.ast.exprs.operand(e);
-                    self.skip_constraint_roots(inner, roots, depth + 1, conjunct);
+            match self.constraint_step(e) {
+                ConstraintStep::Paren(o) | ConstraintStep::Cast(o) => {
+                    self.skip_constraint_roots(o, roots, depth + 1, conjunct);
                     return;
                 }
-                ExprKind::BinaryOperator
-                    if matches!(self.ast.exprs.binary_op(e), BinaryOp::LAnd | BinaryOp::LOr) =>
-                {
-                    let [left, right] = self.ast.exprs.operands(e);
+                ConstraintStep::Operator(_, left, right) => {
                     self.skip_constraint_roots(left, roots, depth + 1, conjunct);
                     self.skip_constraint_roots(right, roots, depth + 1, conjunct);
                     return;
                 }
-                ExprKind::ImplicitCastExpr if node.ty() == QualType::BOOL => {
-                    let inner = self.ast.exprs.operand(e);
-                    if matches!(
-                        self.ast.exprs.get(self.ignore_parens(inner)).kind(),
-                        ExprKind::BinaryOperator | ExprKind::ParenExpr
-                    ) {
-                        self.skip_constraint_roots(inner, roots, depth + 1, conjunct);
-                        return;
-                    }
-                }
-                _ => {}
+                ConstraintStep::Atom => {}
             }
         }
         match conjunct {
@@ -800,8 +822,25 @@ impl Sema<'_, '_> {
     /// result is ill-formed NDR, [temp.constr.atomic]/3). An evaluation
     /// that emitted an error, or whose arguments are dependent, is not
     /// cached, so its diagnostics are not lost on a later hit.
-    #[allow(clippy::too_many_lines, reason = "one cache probe, evaluation and commit sequence")]
     fn sat_atom(
+        &mut self,
+        entity: DeclId,
+        e: ExprId,
+        levels: &MultiLevelArgs,
+        recs: &mut Vec<SatRecord>,
+        roots: &mut Option<Vec<RootSlot>>,
+    ) -> bool {
+        let watch = self.miss_watch();
+        let ok = self.sat_atom_unwatched(entity, e, levels, recs, roots);
+        self.end_miss_watch(watch, SkipReason::MissInConstraint, |s| {
+            (s.begin_loc(e), Some(s.ast.end_loc(e)))
+        });
+        ok
+    }
+
+    /// [`Self::sat_atom`] without the place of a miss.
+    #[allow(clippy::too_many_lines, reason = "one cache probe, evaluation and commit sequence")]
+    fn sat_atom_unwatched(
         &mut self,
         entity: DeclId,
         e: ExprId,
@@ -1160,6 +1199,7 @@ impl Sema<'_, '_> {
         if self.has_errors_in(e) {
             return false;
         }
+        self.account_atom_variables(e);
         let loc = self.begin_loc(e);
         // Atomic constraints are manifestly constant-evaluated ([expr.const]/22,
         // [temp.constr.atomic]/3; clang `CheckConstraintSatisfaction`'s

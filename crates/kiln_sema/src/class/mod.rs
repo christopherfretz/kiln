@@ -24,6 +24,7 @@ pub(crate) mod member_friend;
 mod member_name;
 mod member_rules;
 pub(crate) mod members;
+mod object_qualifier;
 mod special;
 pub(crate) use special::{PendingDeleted, PendingTidUse};
 mod temporary;
@@ -180,12 +181,15 @@ pub(crate) use construct::ConstructSite;
 pub(crate) use ctor_select::InitStyle;
 pub(crate) use ctorinit::MemInitState;
 pub(crate) use member_expr::MemberRef;
+pub(crate) use object_qualifier::{ObjectClassQualifier, PatternObject};
 pub(crate) use special::{
     CtorCall, DeletedAs, DiagSites, InitEntity, SpecialState, SynthContext, SynthKind,
 };
 // WP-074: the builtin type traits select special members.
 pub(crate) use access::AccessScope;
 pub(crate) use special::{Selected, SpecialKind};
+#[doc(hidden)]
+pub use r#virtual::compute_virtuals;
 pub(crate) use r#virtual::{AbstractUse, VirtualSite, ensure_virtuals, is_virtual};
 
 /// Bits of [`Sema`]'s `implicit_declared` map: which implicit special

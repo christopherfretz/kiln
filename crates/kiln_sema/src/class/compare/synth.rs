@@ -72,9 +72,12 @@ impl Sema<'_, '_> {
     /// its exception specification is resolved from the body (clang
     /// `MarkFunctionReferenced` → `DefineDefaultedComparison`;
     /// spec/sema-class.md §8.3). Not in an unevaluated operand, a template,
-    /// or `f`'s own body.
+    /// or `f`'s own body; a constexpr one also in a braced-init-list in an
+    /// unevaluated operand, where it is needed for constant evaluation.
     pub(crate) fn define_cmp_on_use(&mut self, f: DeclId, loc: Loc) {
-        if self.unevaluated == 0
+        let needed =
+            !self.in_unevaluated() || self.in_unevaluated_constant() && self.declared_constexpr(f);
+        if needed
             && !self.in_template()
             && self.is_defaulted_cmp(f)
             && self.func.as_ref().is_none_or(|s| self.ast.first(s.decl) != self.ast.first(f))
@@ -90,12 +93,25 @@ impl Sema<'_, '_> {
     /// operator for 'T' first required here`) marks it invalid. Resolves
     /// its exception specification.
     pub(crate) fn define_defaulted_comparison(&mut self, f: DeclId, use_loc: Loc) {
+        if self.trait_computation_void() {
+            return;
+        }
         let Some((d, k, loc)) = self.cmp_to_define(f) else { return };
         let first = self.ast.first(d);
         let saved = self.push_synth(d, SynthKind::Comparison(k), use_loc);
+        let step = self.begin_trait_step();
         self.special.cmp.defining.push(first);
+        let made = self.ast.decls.next_id();
         let body = self.build_cmp_body(d, k, loc);
         let _ = self.special.cmp.defining.pop();
+        if self.end_trait_step(step, None) {
+            // Left undefined: the next use defines it
+            // ([`crate::trait_hold`]).
+            let discarded = self.locals_made_since(d, made);
+            self.pop_synth(saved);
+            self.retire_body_vars(&discarded);
+            return;
+        }
         match body {
             Some(b) => {
                 let _ = self.builder().set_body(d, b);
@@ -154,7 +170,7 @@ impl Sema<'_, '_> {
     }
 
     /// Whether some declaration of `f` has a body.
-    fn cmp_has_body(&self, f: DeclId) -> bool {
+    pub(crate) fn cmp_has_body(&self, f: DeclId) -> bool {
         self.ast.redecls_of(f).any(|r| self.ast.decls.function(r).is_some_and(|x| x.body.is_some()))
     }
 
@@ -609,6 +625,10 @@ impl Sema<'_, '_> {
             }
             return false;
         }
+        if self.trait_computation_void() {
+            return false;
+        }
+        let step = self.begin_trait_step();
         let me = self.begin_member_extent(first, observed);
         let def = self
             .ast
@@ -619,7 +639,8 @@ impl Sema<'_, '_> {
             Some(body)
         } else if let Some((d, k, loc)) = self.cmp_to_define(first) {
             let saved = self.push_synth(d, SynthKind::Comparison(k), loc);
-            self.unevaluated += 1;
+            // Left by `pop_synth`.
+            self.push_unevaluated();
             self.special.cmp.defining.push(first);
             let made = self.ast.decls.next_id();
             let body = self.build_cmp_body(d, k, loc);
@@ -642,6 +663,9 @@ impl Sema<'_, '_> {
         }
         self.end_member_extent(me, None, crate::written_keys::MemberFact::ExceptionSpec);
         self.retire_body_vars(&discarded);
+        if self.end_trait_step(step, None) {
+            return false;
+        }
         let spec = if nothrow {
             ExcSpec::BasicNoexcept
         } else {

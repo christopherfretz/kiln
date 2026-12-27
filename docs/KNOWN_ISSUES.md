@@ -90,6 +90,54 @@ has too (WP-1354, found by the hod project).
   line-tables-only compile unit (llc 19 and 22; `-gline-tables-only`
   and `-g1` emit no variable records or globals).
 
+## Profile counters
+
+An LLVM 19 and 22 defect that concerns a program built with IR profile
+instrumentation (`-Cprofile-generate` in rustc, `-fprofile-generate` in
+clang), so also kiln's own profile-guided build (WP-6225). The program
+runs right. Its profile can hold a false count.
+
+- **A counter is raised by a value that was never written.** For
+  `match r { None => .., Some(r) => r.field.map_or(..) }` SimplifyCFG
+  moves the load of `field`'s tag before the test for `None` and makes a
+  `select` of it:
+
+  ```llvm
+  %none = icmp eq i64 %tag, -9223372036854775807
+  %d = load i32, ptr %p, align 8, !range !0   ; not written when %none
+  %has = trunc nuw i32 %d to i1
+  %kind = select i1 %has, i32 5, i32 17
+  %k = select i1 %none, i32 0, i32 %kind
+  ```
+
+  That is allowed: with `%none` the result does not depend on `%d`. The
+  instrumentation then counts how often `%has` is true and adds it,
+  extended to 64 bits, to a counter, without a `freeze` and without
+  regard to `%none`. The extension becomes "add `%d` as it is", because
+  its `!range` says 0 or 1, and for `None` that is whatever the stack
+  held. One such counter in `HeaderSearch::resolve` came to 8.9e12 where
+  the whole training counts 1.5e10. With 99.8 % of all counts in one
+  block, LLVM took every other block for cold, and the profile-guided
+  build kept a fraction of its gain, with no error anywhere. (The two
+  constants matter: LLVM 22 can turn a `select` of 2 and 1 into an
+  addition first, and then it has nothing to count.)
+
+  kiln avoids the shape in the place where it was seen
+  (`HeaderSearch::record` in `crates/kiln_pp/src/resolver.rs` is not
+  inlined, so the field is read after the test), and
+  `cargo xtask build --pgo`, `dist --pgo` and `pgo-profile` refuse a
+  profile in which one block holds more than 5 % of all counts
+  (`spec/harness.md` "PGO build"). When that names a function: look there
+  for a field that is read before the test that says whether it was
+  written, and keep the reading function out of line.
+  `-Cllvm-args=-pgo-instr-select=false` for the instrumented and the
+  final build avoids the defect as a whole, and loses the counts of
+  every `select`. kiln does not use it.
+  The same step on the result of a comparison (`%d != -1`) adds at most
+  1 each time the block runs. Such counters remain in kiln's own
+  profile. They are too large by at most the count of their block, which
+  no check can see and which changes little.
+
 ## C mode
 
 `kiln` compiles C from 1.1.0 (`.c`, `.h`, `.i`, or `-x c`; `-std=c89`
@@ -286,9 +334,20 @@ These flags are the exceptions: they are accepted and have no effect.
 | `-fdiagnostics-show-template-tree` | accepted; diagnostics are printed without the tree | [WP-901](BACKLOG.md) (deferred) |
 | `-f[no-]merge-all-constants` | accepted; a `const` local array or class is still copied to the stack (clang makes it a static global), which only shares less constant data | WP-1417 |
 | `-F <dir>` | warning; framework directories do not exist on Linux | — |
+| `-fno-aggressive-loop-optimizations` (read only when the command's program is a GCC driver) | read and ignored, like GCC's options that only choose how code is generated. At `-O2` and above kiln concludes from an array's bound how often some loops run, with the option as without it: with `int a[4]`, `for (int i = 0; i < n; i++) { a[i] = 1; c++; if (i >= 6) break; }` ends for `n` = 8 with `c` = 8, and with 7 in `g++ -fno-aggressive-loop-optimizations`. Only a loop that runs past the end of an array can tell, and for this one `-O1` avoids it. Details: spec/driver.md, "Options of a GCC driver's command" | — |
 | `-fstack-usage`, `-m64`, `-pipe` and a few more | accepted silently; listed in spec/driver.md, "Codegen flags" (`-f[no-]common` takes effect in C, for tentative definitions) | — |
 
 `-ffat-lto-objects` is rejected: fat objects are [WP-899](BACKLOG.md).
+
+`-fstack-reuse=none` (known only when the command's program is a GCC driver)
+does not keep every store into an object whose lifetime has ended. When
+`void f(int v) { int x; fill(&x, v); g = &x; }` is inlined, the body of `fill`
+is in the file and `fill` is not inlined, `*g` after the call is not `v` from
+`-O2` on; with g++ 13, 14 and 16 it is not from `-O1` on. g++ 13 alone keeps `v`
+at every level in one form, `static inline __attribute__((always_inline)) void
+f` with a `fill` that has external linkage or is marked `used`, and whose
+address is not taken (WP-6399). Details: spec/driver.md, "Options of a GCC
+driver's command".
 
 `kiln++ --help` lists the flags a user is likely to need, grouped as in
 clang's help; spec/driver.md, "Options", is the complete list.

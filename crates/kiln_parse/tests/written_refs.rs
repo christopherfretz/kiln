@@ -2435,8 +2435,12 @@ D inherited{Z()};
 
 /// A key names another region than its template's only where nothing else
 /// leads to the clause it checked: not the key of a constrained member
-/// template, which has an account, and not the implicit `operator==` of a
-/// constrained defaulted `operator<=>`, whose pattern has no region.
+/// template, and not the implicit `operator==` of a constrained defaulted
+/// `operator<=>`. Its pattern has the `Constraint` spans of the `<=>`
+/// (`share_constraint_region`, WP-6249), so its key finds the clause as
+/// written through its own template. The account comes from those shared spans:
+/// 0 means that every entry of them was found and has its row in this key.
+/// Before, the pattern had no spans, and the key no account to give (`None`).
 #[test]
 fn a_satisfaction_key_names_no_region_it_does_not_need() {
     use kiln_ast::written_refs::SubstKind;
@@ -2463,7 +2467,150 @@ bool b = E<Y>{1} == E<Y>{1};
         })
         .collect();
     found.sort_by_key(|key| key.0);
-    assert_eq!(found, [(7, Some(0), None), (9, None, None)], "{dump}");
+    assert_eq!(found, [(7, Some(0), None), (9, Some(0), None)], "{dump}");
+}
+
+/// What the certificate of the implicit `operator==` of a constrained
+/// defaulted `operator<=>` rests on (WP-6249): the check of its own
+/// constraint, with the clause as written in the `<=>`. Every name of the
+/// clause has its row in the key of the `==`, or counts there. So an edit that
+/// changes the answer changes the declaration a row names (its definition, or
+/// which one was found), or the clause; an unrelated edit changes nothing. The
+/// operators have a check and a key each. An atom one of them evaluated is
+/// replayed for the other with its rows and its misses, so the two keys count
+/// the same, whichever comes first.
+///
+/// - An edit of `Y::v` in place moves only `unsatisfied`, `place=` and
+///   `discarded-only=` in the dump. The row names the edited declaration
+///   itself. Whether that is unchanged is the reader's to compare (spec/ast.md
+///   §18.14.11), as for an `==` written by hand.
+/// - A key that reads the `==` (`Same<E<Y>>`) gains the certificate with it,
+///   through its link to it. The concept names a member of `E<Y>`: without
+///   one the key counts that class, whatever the `==` counts (WP-6366).
+/// - The class of the argument counts too. This `Y` has no function of its own.
+///   With a defaulted `<=>` in `Y` the key counts one miss, as that of the
+///   `<=>` does (`written_ref_shared_clauses.rs`, OPEN and CLOSED).
+#[test]
+fn the_key_of_an_implicit_equality_names_what_decides_it() {
+    use kiln_ast::written_refs::{RegionPart, SubstKey, SubstKeyId, SubstKind, SubstOutcome};
+
+    const Y: &str = "struct Y { static constexpr bool v = true, w = false; };";
+    // The class `Y` on line 6, the clause on line 7, the outcome, the names of
+    // the clause without a row, and what its names found: the text of the row
+    // and the line of the declaration, whose own text follows.
+    type Key = (SubstOutcome, Option<u16>, Vec<(String, u32, String)>);
+    let read_in = |class: &str, clause: &str, uses: &[&str]| -> (Key, Vec<String>) {
+        let concepts = [("==", "Same"), ("<", "Less")].map(|(op, name)| {
+            format!("template<class T> concept {name} = requires(T a, T b) {{ a.n; a {op} b; }};\n")
+        });
+        let checks = uses.iter().map(|name| format!("constexpr bool is_{name} = {name}<E<Y>>;\n"));
+        let tail = concepts.into_iter().chain(checks).collect::<String>();
+        let src = format!(
+            "namespace std {{ struct strong_ordering {{ int v;
+static const strong_ordering equal, less, greater;
+friend constexpr bool operator==(strong_ordering, int) {{ return true; }}
+friend constexpr bool operator<(strong_ordering, int) {{ return false; }} }};
+inline constexpr strong_ordering strong_ordering::equal{{0}}, strong_ordering::less{{-1}}, strong_ordering::greater{{1}}; }}
+{class}
+template<class T> struct E {{ int n; friend auto operator<=>(const E &, const E &) requires ({clause}) = default; }};
+{tail}"
+        );
+        let (ast, sm, dump) = parse_written_refs_keys_parity("implicit-equality.cpp", &src);
+        let refs = &ast.written_refs;
+        let account = |(id, key): (SubstKeyId, &SubstKey)| -> Key {
+            assert_eq!(line_col(&sm, ast.decls.get(key.template).loc()).0, 7, "{dump}");
+            // The region is the clause of the `<=>`, and nothing else.
+            let region: Vec<_> = refs.subst_region(&ast, id).collect();
+            let names: Vec<_> = region
+                .iter()
+                .map(|&(entry, part, _)| {
+                    assert_eq!(part, RegionPart::Constraint, "{dump}");
+                    let range = refs.get(entry).range;
+                    assert_eq!(line_col(&sm, range.lo).0, 7, "{dump}");
+                    sm.span_text(range).unwrap().to_owned()
+                })
+                .collect();
+            assert_eq!(names.len(), clause.matches("::").count(), "{names:?}\n{dump}");
+            // The rows are the key's own, one for each name that was looked up.
+            let rows: Vec<_> = refs
+                .subst_rows(id)
+                .iter()
+                .map(|row| {
+                    assert!(region.iter().any(|&(entry, ..)| entry == row.entry), "{dump}");
+                    let name = sm.span_text(refs.get(row.entry).range).unwrap().to_owned();
+                    let line = line_col(&sm, ast.decls.get(row.entity.unwrap()).loc()).0;
+                    (name, line, src.lines().nth(line as usize - 1).unwrap().to_owned())
+                })
+                .collect();
+            let open = usize::from(class.contains("operator<=>"));
+            assert_eq!(
+                key.unaccounted().map(usize::from),
+                Some(names.len() - rows.len() + open),
+                "the names without a row count, and a class with a function\n{dump}"
+            );
+            (key.outcome, key.unaccounted(), rows)
+        };
+        let mut keys: Vec<_> = refs
+            .subst_keys()
+            .filter(|(_, key)| key.kind == SubstKind::Satisfaction)
+            .filter(|(_, key)| ast.decls.function(key.template).is_some())
+            .map(account)
+            .collect();
+        assert_eq!(keys.len(), uses.len(), "one key of each operator that was used\n{dump}");
+        let equality = keys.pop().unwrap();
+        assert!(keys.iter().all(|k| *k == equality), "{keys:?}\n{dump}");
+        // The key of the `==` and the one that reads it are certified together.
+        for key in ["sat:operator==@", "sat:Same@"] {
+            let start = format!("keys  key={key}");
+            let line = dump.lines().find(|l| l.starts_with(&start) && l.contains(" rows="));
+            let certified = line.unwrap_or_else(|| panic!("{key}\n{dump}")).contains(" cert=1");
+            assert_eq!(certified, equality.1 == Some(0), "{key}\n{dump}");
+        }
+        let of_key = dump.lines().filter(|l| l.starts_with("keys  key=sat:operator=="));
+        (equality, of_key.map(str::to_owned).collect())
+    };
+    let read = |class: &str, clause: &str| {
+        let alone = read_in(class, clause, &["Same"]);
+        for uses in [["Same", "Less"], ["Less", "Same"]] {
+            assert_eq!(read_in(class, clause, &uses).0, alone.0, "{clause} {uses:?}");
+        }
+        alone
+    };
+    let row = |name: &str, text: &str| (name.to_owned(), 6, text.to_owned());
+    let (yes, no) = (SubstOutcome::Substituted, SubstOutcome::Unsatisfied);
+
+    let (base, base_lines) = read(Y, "T::v");
+    assert_eq!(base, (yes, Some(0), vec![row("v", Y)]));
+
+    // The value changes where it is written: the row names that declaration.
+    let edited = Y.replace("v = true", "v = false");
+    assert_eq!(read(&edited, "T::v").0, (no, Some(0), vec![row("v", &edited)]));
+
+    // Another `v` is found: the `made=` line of the row names another place.
+    let hidden = "struct B { static constexpr bool v = false; }; struct Y : B { };";
+    let (found, found_lines) = read(hidden, "T::v");
+    assert_eq!(found, (no, Some(0), vec![row("v", hidden)]));
+    let made = |lines: &[String]| lines.iter().find(|l| l.contains(" made=")).cloned().unwrap();
+    assert!(made(&base_lines).contains(" -> Y::v@6:34 "), "{base_lines:?}");
+    assert!(made(&found_lines).contains(" -> B::v@6:34 "), "{found_lines:?}");
+
+    // Another clause: the row is that of the other name.
+    assert_eq!(read(Y, "T::w").0, (no, Some(0), vec![row("w", Y)]));
+    // A name that was not looked up has no row and counts.
+    assert_eq!(read(Y, "T::v || T::w").0, (yes, Some(1), vec![row("v", Y)]));
+    assert_eq!(read(Y, "T::v && T::w").0, (no, Some(0), vec![row("v", Y), row("w", Y)]));
+
+    // A class with a function of its own.
+    let open = Y.replace(" };", " auto operator<=>(const Y &) const = default; };");
+    assert_eq!(read(&open, "T::v").0, (yes, Some(1), vec![row("v", &open)]));
+
+    // Unrelated edits: another member's value, another class.
+    for unrelated in [
+        Y.replace("w = false", "w = true"),
+        format!("{Y} struct Z {{ static constexpr bool v = false; }};"),
+    ] {
+        assert_eq!(read(&unrelated, "T::v").1, base_lines);
+    }
 }
 
 /// The places and reasons of the `skipped-at=` lines of key `key` in `dump`.
@@ -2519,14 +2666,25 @@ fn non_template_constraints_have_satisfaction_regions() {
             }
             // The caller's member lookup finds the constrained member, whose
             // own bit is set when its constraint key is charged (rule M).
+            // Where no row names a member of `S<Has>` or `S<Lacks>`, the
+            // completion of the class is counted (WP-6366).
             let charged = refs.subst_key(target).unaccounted() != Some(0);
-            assert_eq!(key.unaccounted(), Some(u16::from(charged)), "{dump}");
+            let kiln_ast::types::ArgView::Type(class) = ast.types.args(key.args)[0].view() else {
+                panic!("a type: {dump}");
+            };
+            let sugared = kiln_ast::types::PrintOptions::SUGARED;
+            let class = kiln_ast::types::print_type(&ast.types, &ast, class, sugared);
+            let unnamed = matches!(
+                (ast.symbols().as_str(concept), class.as_str()),
+                ("Begins", "S<Lacks>") | ("Compares", "S<Has>" | "S<Lacks>")
+            );
+            assert_eq!(key.unaccounted(), Some(u16::from(charged || unnamed)), "{dump}");
             callers += 1;
         }
     }
     assert_eq!(outcomes, [3, 3, 3], "{dump}");
     assert_eq!((callers, defaulted), (6, 3), "{dump}");
-    let operand = &["14:50 reason=unknown"][..];
+    let operand = &["14:50 reason=unknown after=14:50#1"][..];
     for (class, left_out) in [("Has", &[][..]), ("Lacks", operand), ("Missing", operand)] {
         let key = format!("sat:Defaulted@14:27<S<{class}>>");
         assert_eq!(skipped_at(&dump, &key), left_out, "{key}\n{dump}");
@@ -2562,8 +2720,12 @@ fn indirect_member_constraints_keep_their_missing_lookup_on_linked_keys() {
                     assert_eq!(sm.span_text(written.range), Some("ok"), "{dump}");
                     assert!(refs.is_delegation_linked(&ast, edge), "{dump}");
                     assert!(!refs.is_delegation_trivial(&ast, edge), "{dump}");
-                    assert_eq!(key.unaccounted(), Some(0), "{dump}");
-                    assert_eq!(refs.subst_key(target).unaccounted(), Some(1), "{dump}");
+                    // The completion of the class that no row names counts
+                    // beside the missing lookup (WP-6366); the caller has the
+                    // row of the member it found where the constraint holds.
+                    let failed = u16::from(outcome == SubstOutcome::Unsatisfied);
+                    assert_eq!(key.unaccounted(), Some(failed), "{dump}");
+                    assert_eq!(refs.subst_key(target).unaccounted(), Some(2), "{dump}");
                     assert_eq!(refs.subst_key(target).outcome, outcome, "{dump}");
                     checked += 1;
                 }
@@ -2825,7 +2987,11 @@ fn dependent_initializer_misses_are_reachable_from_callers() {
                     };
                     let target = refs.subst_delegation_key(*edge).expect("constraint key");
                     assert!(refs.is_delegation_linked(ast, *edge));
-                    assert_eq!(key.unaccounted(), Some(0));
+                    // Without a member found, no row names the completed
+                    // `S<N::X>` (WP-6366); `FT` finds a function template.
+                    let unnamed =
+                        outcome == SubstOutcome::Unsatisfied && ast.symbols().as_str(name) != "FT";
+                    assert_eq!(key.unaccounted(), Some(u16::from(unnamed)));
                     assert_eq!(refs.subst_key(target).outcome, outcome);
                     assert_eq!(refs.subst_key(target).unaccounted(), Some(1));
                     assert_eq!(refs.subst_rows(target).len(), 1);
@@ -3166,8 +3332,11 @@ fn dependent_construction_misses_are_reachable_from_callers() {
                         let name = ast.symbols().as_str(name);
                         let misses = match name {
                             "StableInit" | "UnevaluatedInit" => {
-                                assert_eq!(key.unaccounted(), Some(0), "{name}");
-                                assert_eq!(refs.subst_misses(id), 0, "{name}");
+                                // An unevaluated initialization completes a
+                                // class that no row names (WP-6366).
+                                let unnamed = u16::from(name == "UnevaluatedInit");
+                                assert_eq!(key.unaccounted(), Some(unnamed), "{name}");
+                                assert_eq!(refs.subst_misses(id), unnamed, "{name}");
                                 stable += 1;
                                 continue;
                             }
@@ -3218,8 +3387,11 @@ fn implicit_subobject_initializers_count_once_on_the_constructing_constraint() {
                         let name = ast.symbols().as_str(name);
                         match name {
                             "Stable" | "Unevaluated" => {
-                                assert_eq!(key.unaccounted(), Some(0), "{name}");
-                                assert_eq!(refs.subst_misses(id), 0, "{name}");
+                                // An unevaluated initialization completes a
+                                // class that no row names (WP-6366).
+                                let unnamed = u16::from(name == "Unevaluated");
+                                assert_eq!(key.unaccounted(), Some(unnamed), "{name}");
+                                assert_eq!(refs.subst_misses(id), unnamed, "{name}");
                                 stable += 1;
                             }
                             "F" | "G" | "H" | "J" => {
@@ -3280,15 +3452,18 @@ fn subobject_construction_paths_count_one_miss_each() {
                         continue;
                     };
                     let name = ast.symbols().as_str(name);
-                    let (misses, outcome) = if affected.contains(&name) {
-                        (1, outcome)
+                    // `Stable` and `Unevaluated` miss no lookup. They complete a
+                    // class that no row names (WP-6366): a specialization of
+                    // `StableLeaf` or of `ParenInit` turns their answers.
+                    let outcome = if affected.contains(&name) {
+                        outcome
                     } else if matches!(name, "Stable" | "Unevaluated") {
-                        (0, SubstOutcome::Substituted)
+                        SubstOutcome::Substituted
                     } else {
                         continue;
                     };
-                    assert_eq!(refs.subst_misses(id), misses, "{name} at compat {compat}");
-                    assert_eq!(key.unaccounted(), Some(misses), "{name} at compat {compat}");
+                    assert_eq!(refs.subst_misses(id), 1, "{name} at compat {compat}");
+                    assert_eq!(key.unaccounted(), Some(1), "{name} at compat {compat}");
                     assert_eq!(key.outcome, outcome, "{name} at compat {compat}");
                     assert!(seen.insert(name), "duplicate key for {name} at compat {compat}");
                 }
@@ -3540,11 +3715,11 @@ fn rejected_deductions_charge_the_key_that_used_the_result() {
                             k.kind == SubstKind::Satisfaction && name(k.template) == owner
                         })
                         .unwrap_or_else(|| panic!("no Satisfaction key for {owner}"));
-                    // The partial specializations of `Pointers` and `matched_value`
-                    // do not match and count their first argument `T` as left
-                    // out (WP-5745); what read them takes one miss for it.
-                    let reads = !proof && (owner.ends_with("Mismatch") || owner.ends_with("Value"));
-                    let reads = u16::from(reads);
+                    // The partial specialization of `Pointers` does not match and
+                    // counts its first argument `T` as left out (WP-5745); what
+                    // read it takes one miss for it. That of `matched_value`
+                    // counts none: its `T` was substituted (WP-6640).
+                    let reads = u16::from(!proof && owner.ends_with("Mismatch"));
                     assert_eq!(refs.subst_lookup_account(id), Some(reads), "{owner}");
                     assert_eq!(refs.subst_misses(id), reads, "{owner}");
                     if !proof {
@@ -13106,13 +13281,15 @@ fn partial_ttp_params_keyed_and_keys_parity() {
         let keys: Vec<_> = t.subst_keys().collect();
         assert_eq!(keys.len(), 10, "compat={compat}: expected 6 matches and 4 failures\n{dump_on}");
         for (kid, k) in keys {
+            let tpl_line = line_col(&sm_on, ast_on.decls.get(k.template).loc()).0;
+            // `PForeign` completes `Foo<S, IntHolder>`, which its arguments
+            // name, and has no row that names it (WP-6366).
             assert_eq!(
                 t.subst_lookup_account(kid),
-                Some(0),
+                Some(u16::from(tpl_line == 31)),
                 "compat={compat}: key {kid:?} had unaccounted={:?}\n{dump_on}",
                 t.subst_lookup_account(kid)
             );
-            let tpl_line = line_col(&sm_on, ast_on.decls.get(k.template).loc()).0;
             let n_rows = t.subst_rows(kid).len();
             if k.outcome == SubstOutcome::Failed {
                 assert!(matches!(tpl_line, 14 | 18));
@@ -17854,7 +18031,7 @@ template<class T, class = void> struct InnerTrait { static constexpr int v = 1; 
 template<class T> struct InnerTrait<T, typename T::no_such_type> { static constexpr int v = 2; };
 
 template<class T> struct CachedBox {
-    static constexpr int v = sizeof(inner_probe(declval<T>())) + InnerTrait<T>::v;
+    static int v[sizeof(inner_probe(declval<T>())) + InnerTrait<T>::v];
 };
 
 template<class T> using OuterFail = decltype(CachedBox<T>::v, missing_fn(declval<T>()));
@@ -18642,6 +18819,43 @@ int f(tup<int, long>& t) { return h<0>(t); }
     }
 }
 
+/// The alias of the next test over `Sel<0>::Mem`, a member of a specialization:
+/// `->` completes it and no row names it (WP-6366). An alias over dependent
+/// arguments that counts anything has no key; the rejected deduction that
+/// formed it carries the charge.
+#[test]
+fn wp4761_an_alias_over_an_arrow_pseudo_dtor_that_counts_has_no_key() {
+    use kiln_ast::written_refs::{SubstKind, SubstOutcome};
+
+    const ARROWDTOR_ALIAS: &str = r"
+template<class T> T dv();
+template<int I> struct Sel { struct Mem {}; struct P { Mem* operator->(); }; };
+template<int I, class U> using A = decltype(dv<typename Sel<I>::P&>()->~U());
+template<class T> struct pr {};
+template<class... T> struct tup {};
+template<int I, class U> A<I, U> h(pr<U>&);
+template<int I, class... T> int h(tup<T...>&);
+int f(tup<int, long>& t) { return h<0>(t); }
+";
+
+    for clang_compat in [19, 22] {
+        let (_, _, off) =
+            parse_written_refs_checked("arrowdtor_alias.cpp", ARROWDTOR_ALIAS, clang_compat, false);
+        let (tu, _, on) =
+            parse_written_refs_checked("arrowdtor_alias.cpp", ARROWDTOR_ALIAS, clang_compat, true);
+        assert_eq!(off, on, "arrowdtor_alias compat {clang_compat}");
+        let refs = &tu.ast.written_refs;
+        assert!(refs.subst_keys().all(|(_, k)| k.kind != SubstKind::Alias), "{on}");
+        let rejected: Vec<_> = refs
+            .subst_keys()
+            .filter(|(_, k)| k.kind == SubstKind::Deduction && k.outcome == SubstOutcome::Rejected)
+            .collect();
+        assert_eq!(rejected.len(), 1, "arrowdtor_alias:\n{on}");
+        assert!(rejected[0].1.unaccounted().is_some_and(|n| n > 0), "arrowdtor_alias:\n{on}");
+        assert!(on.contains(" unaccounted-delegation=alias:A@"), "arrowdtor_alias:\n{on}");
+    }
+}
+
 /// WP-4761 (F9, `[over.ref]/1`, `[expr.prim.id.dtor]`,
 /// `[temp.deduct.general]/8`): alias-template route, cache order (accepted
 /// scalar pseudo-destructor call before and after rejected deduction), and a
@@ -18651,9 +18865,12 @@ int f(tup<int, long>& t) { return h<0>(t); }
 fn wp4761_arrow_pseudo_dtor_alias_cache_and_conv() {
     use kiln_ast::written_refs::{SubstKind, SubstOutcome};
 
-    const ARROWDTOR_ALIAS: &str = r"
+    // `Mem` is written outside of a template: nothing in the alias completes
+    // a class that no row names.
+    const ARROWDTOR_ALIAS_ORDINARY: &str = r"
 template<class T> T dv();
-template<int I> struct Sel { struct Mem {}; struct P { Mem* operator->(); }; };
+struct Mem {};
+template<int I> struct Sel { struct P { Mem* operator->(); }; };
 template<int I, class U> using A = decltype(dv<typename Sel<I>::P&>()->~U());
 template<class T> struct pr {};
 template<class... T> struct tup {};
@@ -18684,10 +18901,18 @@ int f(tup<int, long>& t) { return h<0>(t); }
 ";
 
     for clang_compat in [19, 22] {
-        let (_, _, off) =
-            parse_written_refs_checked("arrowdtor_alias.cpp", ARROWDTOR_ALIAS, clang_compat, false);
-        let (tu, sm, on) =
-            parse_written_refs_checked("arrowdtor_alias.cpp", ARROWDTOR_ALIAS, clang_compat, true);
+        let (_, _, off) = parse_written_refs_checked(
+            "arrowdtor_alias.cpp",
+            ARROWDTOR_ALIAS_ORDINARY,
+            clang_compat,
+            false,
+        );
+        let (tu, sm, on) = parse_written_refs_checked(
+            "arrowdtor_alias.cpp",
+            ARROWDTOR_ALIAS_ORDINARY,
+            clang_compat,
+            true,
+        );
         assert_eq!(off, on, "arrowdtor_alias compat {clang_compat}");
         let refs = &tu.ast.written_refs;
         let alias_keys: Vec<_> =
@@ -23644,11 +23869,13 @@ template struct Zip<double*, double*>;
         );
         let keys: Vec<_> = tu.ast.written_refs.subst_keys().collect();
         assert!(!keys.is_empty(), "compat={compat}: expected Satisfaction key\n{dump}");
-        for (kid, _) in keys {
+        for (kid, key) in keys {
+            // The two concepts construct a `Zip` that no row names (WP-6366).
+            let constructs = u16::from(key.kind == kiln_ast::written_refs::SubstKind::Satisfaction);
             assert_eq!(
                 tu.ast.written_refs.subst_lookup_account(kid),
-                Some(0),
-                "compat={compat} key {kid:?} non-zero unaccounted:\n{dump}"
+                Some(constructs),
+                "compat={compat} key {kid:?} unaccounted:\n{dump}"
             );
             assert!(!tu.ast.written_refs.subst_diverged(kid), "compat={compat}:\n{dump}");
         }
@@ -35564,10 +35791,13 @@ fn wp5007_non_dependent_decltype_qualifier_failed_attempts() {
             // `is_constructible_impl` included, is complete (WP-5018 charged
             // the trait aliases one miss). For `AD` and `AU` it reads
             // constructors whose failed default left text out: an edge to each,
-            // and at 19, where it reads three, one miss (WP-5745).
+            // and at 19, where it reads three, one miss (WP-5745). At both
+            // levels the constructor template of `RD` and `RU`, a member of
+            // the class asked about, can form a specialization: one miss,
+            // coarse, for no specialization turns the answer (WP-6366).
             let noted: Vec<&str> = dump.lines().filter(|l| l.contains("unaccounted-")).collect();
             assert!(
-                noted.len() == if clang_compat == 19 { 2 } else { 0 }
+                noted.len() == 2
                     && noted.iter().all(|l| {
                         l.starts_with("keys  key=alias:is_constructible_impl@")
                             && l.ends_with(" unaccounted-misses=1")
@@ -35583,8 +35813,7 @@ fn wp5007_non_dependent_decltype_qualifier_failed_attempts() {
                     .unwrap_or_default()
             };
             for (id, k) in refs.subst_keys() {
-                let reads_skip = clang_compat == 19
-                    && decl_name(k.template) == "is_constructible_impl"
+                let reads_skip = decl_name(k.template) == "is_constructible_impl"
                     && refs.subst_delegations(id).iter().any(|&d| {
                         refs.subst_delegation_key(d)
                             .is_some_and(|t| refs.subst_key(t).outcome == SubstOutcome::Failed)
@@ -37476,7 +37705,9 @@ constexpr bool b1_read = DefReadKeyedBase<int>::v;
                         }
                         v => panic!("a type: {v:?}"),
                     };
-                    let want = u16::from(first == "Unkeyed<int>" || first == "KeyedBase<int>");
+                    // `CleanBox<int>` completes over a clean extent, and the
+                    // trait names no declaration of it (WP-6366).
+                    let want = u16::from(first != "Plain");
                     assert_eq!(key.unaccounted(), Some(want), "{first} compat {compat}:\n{dump}");
                     if want == 1 {
                         trait_charged += 1;
@@ -37507,8 +37738,8 @@ constexpr bool b1_read = DefReadKeyedBase<int>::v;
                 _ => {}
             }
         }
-        assert_eq!(trait_charged, 2, "compat {compat}:\n{dump}");
-        assert_eq!(trait_complete, 2, "compat {compat}:\n{dump}");
+        assert_eq!(trait_charged, 3, "compat {compat}:\n{dump}");
+        assert_eq!(trait_complete, 1, "compat {compat}:\n{dump}");
         assert_eq!(pure_aliases, 1, "compat {compat}:\n{dump}");
         assert_eq!(read_unkeyed, 1, "compat {compat}:\n{dump}");
         assert_eq!(keyed_base, 1, "compat {compat}:\n{dump}");
@@ -37519,6 +37750,126 @@ constexpr bool b1_read = DefReadKeyedBase<int>::v;
 /// A dump's key header without its certified verdict (` cert=N`, WP-5068).
 fn wr_no_cert(line: &str) -> &str {
     line.rsplit_once(" cert=").map_or(line, |(head, _)| head)
+}
+
+/// The alias keys of the sources below that complete a class template
+/// specialization no row of theirs names ([temp.inst]/2): another
+/// specialization of it can change the answer, so the completion is counted
+/// and the key is not certified (WP-6366). Every other key of the "complete"
+/// lists has an account of zero.
+const UNNAMED_COMPLETIONS: [&str; 98] = [
+    "Empty<Box<long>>",
+    "Empty<Box<int>>",
+    "EmptyQ2<In>",
+    "BaseOf<CleanBox<int>, Derived<int>>",
+    "Ctor2<CleanBox<long>, long>",
+    "Ctor<CleanBox<int>, int>",
+    "Ctor<CleanBox<long>, long>",
+    "Ctor<DelT<int>, int>",
+    "Ctor<PrivT<int>, int>",
+    "Empty2<CleanBox<short>>",
+    "Empty<CleanBox<short>>",
+    "Final<CleanBox<int>>",
+    "NtCtor0<NsdmiClean<int>>",
+    "NtCtor<CleanBox<int>, const CleanBox<int> &>",
+    "NtCtor<IDc<int>, int>",
+    "NtDtor<CleanBox<int>>",
+    "PolyT<Poly<int>>",
+    "TrivCopy<CleanBox<int>>",
+    "Asg<GC<int>>",
+    "Conv<GC<int>>",
+    "Ctor0<DFC<int>>",
+    "Empty<DC<int>>",
+    "Empty<DFC<int>>",
+    "Empty<DT<Clean>>",
+    "Empty<GC<int>>",
+    "EmptyInC<In>",
+    "TC<DC<int>>",
+    "Triv<GC<int>>",
+    "Conv<S15, Meta>",
+    "EqTriv<X<TagC<long>>>",
+    "Conv<DIC<DPC> *, TrBC<long> *>",
+    "Conv<DT<DPC> *, TrBC<long> *>",
+    "Ctor<T7C<long>, Src2>",
+    "TC<Box<S8C>>",
+    "Conv<CB7<int>, Meta>",
+    "IA<SNC<long>>",
+    "ICv<SNC<long>>",
+    "NA<SNC<long>>",
+    "NB<SNC<long>>",
+    "NE2<SNC<long>>",
+    "Base<Meta, S10C<long>>",
+    "Cm<NB<long>>",
+    "Cm<OC<long>::In>",
+    "Cm<PB<Meta>>",
+    "Cm<S10C<long>>",
+    "Cm<S10Cb<long>>",
+    "Cv<S9C<long>>",
+    "Pk<S10C<long>>",
+    "RBo<BCk<long>>",
+    "RCv<BCk<long>>",
+    "RIc<BCi<long>>",
+    "RO<VD<long>>",
+    "RO<VI<long>>",
+    "RO<VK<long>>",
+    "RPtr<BCi<long>>",
+    "RPtr<BCk<long>>",
+    "KEm<Emc<long>>",
+    "KSl<Slc<long>>",
+    "KTrC<Trc<long>>",
+    "KTrCp<Trc<long>>",
+    // A trait over an ordinary class that has such a specialization among its
+    // bases and members, or something that is not read there.
+    "Empty<NClean>",
+    "NtCtor0<UsesEqC>",
+    "Empty<NT2>",
+    "Asg<T4C &, Src2>",
+    "Conv<S11C, Meta>",
+    "Conv<SrcC, Meta>",
+    "Ctor<Agg, SrcC>",
+    "Ctor<Meta, SrcC>",
+    "Ctor<T10C, S10C>",
+    "Ctor<T2C, Src2>",
+    "NtConv2<Src2, T3>",
+    "NtConv<SrcC, Meta>",
+    "NtCtor<Logger>",
+    "NtCtor<LoggerC>",
+    "NtCtor<T1>",
+    "NtInv<F2, Src2>",
+    "Base<Meta, BCC>",
+    "Conv<DCC, Meta>",
+    "Conv<DDC *, Meta *>",
+    "Conv<DP2C *, TrBC<long> *>",
+    "Conv<DPC *, TrBC<long> *>",
+    "Conv<Meta *, BDC *>",
+    "Conv<Meta *, BDL *>",
+    "Conv<Meta *, const BC *>",
+    "Conv<Other *, S5 *>",
+    "Conv<S10C, Other>",
+    "Conv<S12c, Meta>",
+    "Conv<S5C, Meta>",
+    "Conv<S7C, Meta>",
+    "Conv<S9C, Meta>",
+    "Conv<SWC, Meta>",
+    "Ctor<T6C, Src2>",
+    "NtDef<LEC>",
+    "TC<LAC>",
+    "TC<LNC>",
+    "TC<S8C>",
+    "Cm<D10C>",
+    "KEm<DEmC>",
+];
+
+/// What the completion of a class that no row names adds to the account of
+/// the alias key `label` (with or without its `alias:`).
+fn unnamed(label: &str) -> u16 {
+    let label = label.strip_prefix("alias:").unwrap_or(label);
+    u16::from(UNNAMED_COMPLETIONS.contains(&label))
+}
+
+/// [`unnamed`] as [`wp5068_alias_accounts`] prints it.
+fn unnamed_digit(label: &str) -> &'static str {
+    if unnamed(label) == 0 { "0" } else { "1" }
 }
 
 /// The accounts of every key of `src`, labelled
@@ -37626,7 +37977,11 @@ fn wp5033_trait_extents_families_and_charges() {
     for compat in [19, 22] {
         let (accounts, dump) = key_accounts("extent-traits.cpp", src, compat);
         for label in complete {
-            assert_eq!(accounts.get(label), Some(&Some(0)), "{label} compat {compat}:\n{dump}");
+            assert_eq!(
+                accounts.get(label),
+                Some(&Some(unnamed(label))),
+                "{label} compat {compat}:\n{dump}"
+            );
         }
         for label in charged {
             assert_eq!(accounts.get(label), Some(&Some(1)), "{label} compat {compat}:\n{dump}");
@@ -37672,9 +38027,9 @@ using b5 = Ctor0b<HasDM<int>>;
 ";
     let want = [
         ("Ctor<Unk<int>, int>", "Ctor2<Unk<int>, int>", 1),
-        ("Ctor<CleanBox<int>, int>", "Ctor2<CleanBox<int>, int>", 0),
+        ("Ctor<CleanBox<int>, int>", "Ctor2<CleanBox<int>, int>", 1),
         ("Empty<Unk<long>>", "Empty2<Unk<long>>", 1),
-        ("Empty<CleanBox<long>>", "Empty2<CleanBox<long>>", 0),
+        ("Empty<CleanBox<long>>", "Empty2<CleanBox<long>>", 1),
         ("Ctor0<HasDM<int>>", "Ctor0b<HasDM<int>>", 1),
     ];
     for compat in [19, 22] {
@@ -37785,7 +38140,11 @@ struct C0 { int x; };
             assert_eq!(accounts.get(label), Some(&Some(1)), "{label} compat {compat}:\n{dump}");
         }
         for label in complete {
-            assert_eq!(accounts.get(label), Some(&Some(0)), "{label} compat {compat}:\n{dump}");
+            assert_eq!(
+                accounts.get(label),
+                Some(&Some(unnamed(label))),
+                "{label} compat {compat}:\n{dump}"
+            );
         }
     }
 }
@@ -37795,7 +38154,7 @@ struct C0 { int x; };
 /// implicit members unrelated code declared before. `__is_trivial` and
 /// `__is_literal_type` over a non-template class whose implicit default
 /// constructor (declared by `make()`, reading a missed member of its
-/// subobject) is not read by the answer stay complete with and without
+/// subobject) is not read by the answer keep their account with and without
 /// `make()`; the class's completion extent (a defaulted copy constructor
 /// that selects through an unkeyed deduction) charges in both; a trivial
 /// implicit default constructor read by `__builtin_is_implicit_lifetime`
@@ -37828,6 +38187,8 @@ struct EC { CT<int> c; EC(EC &) = default; EC(); };
 struct EW { EC e; };
 struct NC { NC() = default; NC(const NC &) = delete; };
 class IL1 { NC n; public: int x; };
+struct DM0 { template <class U = int, bool B = noexcept(W<U>())> DM0(); };
+struct OF0 { DM0 d; };
 ";
     let uses = "\
 using o1 = Triv<OF>;
@@ -37838,11 +38199,17 @@ using e1 = TC<EC>;
 using e2 = Empty<EC>;
 using e3 = Empty<EW>;
 using i1 = IL<IL1>;
+using e0 = Empty<OF0>;
 ";
+    // `OF` and `OT` have a member made from a template, `HasDM<int>` and
+    // `TD<int>`: a specialization of it turns each answer (WP-6366). The same
+    // constructor in an ordinary class leaves `Empty<OF0>` complete.
     let want = [
-        ("alias:Triv<OF>", 0),
-        ("alias:Lit<OF>", 0),
-        ("alias:TC<OT>", 0),
+        ("alias:Triv<OF>", 1),
+        ("alias:Lit<OF>", 1),
+        ("alias:TC<OT>", 1),
+        ("alias:Triv<OT>", 1),
+        ("alias:Empty<OF0>", 0),
         ("alias:TC<EC>", 1),
         ("alias:Empty<EC>", 1),
         ("alias:Empty<EW>", 1),
@@ -37853,20 +38220,10 @@ using i1 = IL<IL1>;
             for make in [
                 "",
                 "OF make() { return OF(); }\nOT make2() { return OT(); }\n\
-                 IL1 make3() { return IL1(); }\n",
+                 IL1 make3() { return IL1(); }\nOF0 make4() { return OF0(); }\n",
             ] {
                 let src = format!("{prelude}{m1}{make}{uses}");
                 let (accounts, dump) = key_accounts("declared_members.cpp", &src, compat);
-                // Under clang 19 rules the template constructor of `TD`
-                // is deduced when `OT()` is declared, which misses: the
-                // trait declares it on first use, or probes it once
-                // `make2()` did (the same account).
-                let triv_ot = u16::from(compat == 19);
-                assert_eq!(
-                    accounts.get("alias:Triv<OT>"),
-                    Some(&Some(triv_ot)),
-                    "m1={m1:?} make={make:?} compat {compat}:\n{dump}"
-                );
                 for (label, n) in want {
                     assert_eq!(
                         accounts.get(label),
@@ -37936,7 +38293,11 @@ fn wp5033_r3_operand_walk_reads_every_subobject_class() {
             assert_eq!(accounts.get(label), Some(&Some(1)), "{label} compat {compat}:\n{dump}");
         }
         for label in complete {
-            assert_eq!(accounts.get(label), Some(&Some(0)), "{label} compat {compat}:\n{dump}");
+            assert_eq!(
+                accounts.get(label),
+                Some(&Some(unnamed(label))),
+                "{label} compat {compat}:\n{dump}"
+            );
         }
     }
 }
@@ -38007,8 +38368,8 @@ using h3 = Empty<Holder<NM>>;
         ("alias:Empty2<C17>", 1),
         ("alias:Empty<C16>", 0),
         ("alias:Empty2<C16>", 0),
-        ("alias:Empty<DC<int>>", 0),
-        ("alias:Empty2<DC<int>>", 0),
+        ("alias:Empty<DC<int>>", 1),
+        ("alias:Empty2<DC<int>>", 1),
         ("alias:Empty<D<int>>", 1),
         ("alias:Empty2<D<int>>", 1),
         ("alias:Empty<Holder<NM>>", 1),
@@ -38165,7 +38526,11 @@ fn wp5055_trait_read_sets_charge_what_overload_resolution_reads() {
             assert_eq!(accounts.get(label), Some(&Some(1)), "{label} compat {compat}:\n{dump}");
         }
         for label in WP5055_COMPLETE {
-            assert_eq!(accounts.get(label), Some(&Some(0)), "{label} compat {compat}:\n{dump}");
+            assert_eq!(
+                accounts.get(label),
+                Some(&Some(unnamed(label))),
+                "{label} compat {compat}:\n{dump}"
+            );
         }
         // The keyed partial selection of the read class `PS<long *>` is
         // linked as a completion of the trait's key.
@@ -38216,7 +38581,7 @@ static_assert(d5::value == {yes} && d6::value);
             for label in WP5055_COMPLETE {
                 assert_eq!(
                     accounts.get(label),
-                    Some(&Some(0)),
+                    Some(&Some(unnamed(label))),
                     "{label} sizeof({size}) compat {compat}:\n{dump}"
                 );
             }
@@ -38461,7 +38826,11 @@ fn wp5055_class_declaration_extents_charge() {
             .chain(&WP5055_DECL_COMPLETE_F3)
             .chain(&WP5055_DECL_COMPLETE_F9)
         {
-            assert_eq!(accounts.get(*label), Some(&Some(0)), "{label} compat {compat}:\n{dump}");
+            assert_eq!(
+                accounts.get(*label),
+                Some(&Some(unnamed(label))),
+                "{label} compat {compat}:\n{dump}"
+            );
         }
         assert_eq!(wp5055_lambda_gap(&accounts), Some(1), "compat {compat}:\n{dump}");
     }
@@ -38549,10 +38918,12 @@ static_assert(Q6C::k() && __is_same(cz1, Meta) && __is_same(cz2, Meta) && U7C::k
                     "{label} sizeof({size}) compat {compat}:\n{dump}"
                 );
             }
+            // `S5` and `BC` can hold a specialization, and a conversion to
+            // another class reads both: coarse, the answer is fixed (WP-6366).
             for label in &WP5055_DECL_COMPLETE_F3[..3] {
                 assert_eq!(
                     accounts.get(*label),
-                    Some(&Some(0)),
+                    Some(&Some(unnamed(label))),
                     "{label} sizeof({size}) compat {compat}:\n{dump}"
                 );
             }
@@ -38747,7 +39118,7 @@ static_assert(__is_same(guc5, Meta) && gzc5 == 2);
             for label in WP5068_MEMBERS_COMPLETE {
                 assert_eq!(
                     accounts.get(label).map(String::as_str),
-                    Some("0"),
+                    Some(unnamed_digit(label)),
                     "{label} sizeof({size}) compat {compat}:\n{dump}"
                 );
             }
@@ -39164,7 +39535,7 @@ fn wp5068_holder_totality_value_flip_twins() {
             for label in WP5068_HOLDER_CLEAN {
                 assert_eq!(
                     cert(label),
-                    Some(true),
+                    Some(unnamed(label) == 0),
                     "{label} sizeof({size}) compat {compat}:\n{dump}"
                 );
             }
@@ -39669,16 +40040,17 @@ const WP5074_BASES_COMPLETE: [&str; 33] = [
 ];
 
 /// WP-5074: the constraint keys of section 8's members, checked at the
-/// class's `}` or by a use, and whether they charge: one naming only the
-/// class's own member is complete and certified, one converting the class
-/// through its chosen base charges.
+/// class's `}` or by a use, and whether they charge: one converting the class
+/// through its chosen base charges, and so does one naming only the class's
+/// own member where the use completes a class that no row names (WP-6366).
+/// `RG` and `RH` reach the count through their delegation.
 const WP5074_OWN_SAT: [(&str, bool); 9] = [
-    ("sat:VK<long>::VK<long>", false),
-    ("sat:VI<long>::VI<long>", false),
+    ("sat:VK<long>::VK<long>", true),
+    ("sat:VI<long>::VI<long>", true),
     ("sat:VT<long>::VT<long>", false),
-    ("sat:VD<long>::~VD<long>", false),
-    ("sat:VF<long>::g<long>", false),
-    ("sat:VH<long>::h<long>", false),
+    ("sat:VD<long>::~VD<long>", true),
+    ("sat:VF<long>::g<long>", true),
+    ("sat:VH<long>::h<long>", true),
     ("sat:VC2<long>::VC2<long>", true),
     ("sat:VC3<long>::VC3<long>", true),
     ("sat:VD2<long>::~VD2<long>", true),
@@ -39786,12 +40158,15 @@ static_assert(__is_same(hd2, Meta) && __is_same(hd4, Meta) && __is_same(hd6, Met
             for label in WP5074_BASES_COMPLETE {
                 assert_eq!(
                     accounts.get(label).map(String::as_str),
-                    Some("0"),
+                    Some(unnamed_digit(label)),
                     "{label} sizeof({size}) compat {compat}:\n{dump}"
                 );
                 assert_eq!(
                     certs.get(&format!("alias:{label}")),
-                    Some(&true),
+                    Some(
+                        &(unnamed(label) == 0
+                            && !["RG<VF<long>>", "RH<VH<long>>"].contains(&label))
+                    ),
                     "{label} sizeof({size}) compat {compat}:\n{dump}"
                 );
             }
@@ -39872,7 +40247,8 @@ fn wp5074_base_choice_completion_readers_value_flip_twins() {
                     // A failed initialization leaves out its operand as well,
                     // on a line of its own.
                     let failed = own.contains(" unsatisfied ");
-                    let left_out: &[&str] = if failed { &["57:46 reason=unknown"] } else { &[] };
+                    let left_out: &[&str] =
+                        if failed { &["57:46 reason=unknown after=57:46#1"] } else { &[] };
                     let key = own.strip_prefix("keys  key=").unwrap().split(" rows=").next();
                     assert_eq!(skipped_at(&dump, key.unwrap()), left_out, "{at}");
                     let account = format!(" rows=0 unaccounted={} ", 1 + left_out.len());
@@ -39880,7 +40256,7 @@ fn wp5074_base_choice_completion_readers_value_flip_twins() {
                     delegated += 1;
                     continue;
                 }
-                let want = if complete.contains(label) { "0" } else { "1" };
+                let want = if complete.contains(label) { unnamed_digit(label) } else { "1" };
                 assert_eq!(
                     accounts.get(*label).map(String::as_str),
                     Some(want),
@@ -40187,16 +40563,15 @@ fn wp5106_rule_h_matrix() {
                     "{name} sizeof({size}) compat {compat}:\n{dump}"
                 );
             }
-            // The clean twins X8k1 and X8k10 lose their certificate only to the
-            // argument `T` that `IsC<T, decltype(...)>` left out when it did not
-            // match (WP-5745); the charged ones have a miss of their own there.
+            // The twins X8k1 and X8k10 lose their certificate to the argument
+            // `T` that `IsC<T, decltype(...)>` left out when it did not match
+            // (WP-5745), and they complete a class that no row names (WP-6366);
+            // the charged ones have a miss of their own there.
             for l in dump
                 .lines()
                 .filter(|l| l.starts_with("keys  key=partial:IsC@") && l.contains(" text-only="))
             {
-                let clean = l.contains("<P8k1<") || l.contains("<P8k10<");
-                let want = if clean { " text-only=1 " } else { " text-only=0 " };
-                assert!(l.contains(want), "{l} sizeof({size}) compat {compat}:\n{dump}");
+                assert!(l.contains(" text-only=0 "), "{l} sizeof({size}) compat {compat}:\n{dump}");
             }
             for name in ["X8k1", "X8k10"] {
                 assert_eq!(rows.get(name), Some(&false), "{name}:\n{dump}");
@@ -40385,17 +40760,19 @@ const WP5058_VAR_COMPLETE: [&str; 14] = [
     "alias:CA20<int>",
 ];
 /// The former gaps: closed by the template definition parts' read scopes
-/// (WP-5078) and, for a non-template constructor's body (`G16`), by the
-/// walk of a construction's constructor run (WP-5115).
-const WP5058_VAR_GAPS_CLOSED: [&str; 6] = [
+/// (WP-5078), for a non-template constructor's body (`G16`) by the walk of
+/// a construction's constructor run (WP-5115), and for a non-template
+/// constexpr function's body (`G15`) by the walk of a dependent variable's
+/// initializer (WP-5824).
+const WP5058_VAR_GAPS_CLOSED: [&str; 7] = [
     "alias:G11<int>",
     "alias:G12<int>",
     "alias:G13<int>",
     "alias:G14<int>",
+    "alias:G15<int>",
     "alias:G16<int>",
     "alias:G17<int>",
 ];
-const WP5058_VAR_GAPS: [&str; 1] = ["alias:G15<int>"];
 /// The clean twins of the former gaps a template definition part's read
 /// scope (WP-5078) or a constructor run's walk (WP-5115) closes.
 const WP5078_PART_FORMER_GAPS_CLEAN: [&str; 5] =
@@ -40411,9 +40788,8 @@ const WP5078_PART_FORMER_GAPS_CLEAN: [&str; 5] =
 /// in a namespace-scope variable), a namespace-scope variable and a static
 /// data member of a non-template class; a trait or `sizeof` over a class
 /// whose base a charged `BaseClause` key picked charges too. The clean
-/// twins and a structural trait (`__is_class`) stay complete; the known
-/// gaps read
-/// `unaccounted=0`. At both compat levels, under the verifier.
+/// twins and a structural trait (`__is_class`) stay complete; the former
+/// gaps charge. At both compat levels, under the verifier.
 #[test]
 fn wp5058_var_init_read_sets_charge() {
     let src = include_str!("../../../tests/conformance/written_refs/extent-var-init-reads.cpp");
@@ -40422,9 +40798,7 @@ fn wp5058_var_init_read_sets_charge() {
         for label in WP5058_VAR_CHARGED.iter().chain(&WP5058_VAR_GAPS_CLOSED) {
             assert_eq!(accounts.get(*label), Some(&Some(1)), "{label} compat {compat}:\n{dump}");
         }
-        for label in
-            WP5058_VAR_COMPLETE.iter().chain(&WP5078_PART_FORMER_GAPS_CLEAN).chain(&WP5058_VAR_GAPS)
-        {
+        for label in WP5058_VAR_COMPLETE.iter().chain(&WP5078_PART_FORMER_GAPS_CLEAN) {
             assert_eq!(accounts.get(*label), Some(&Some(0)), "{label} compat {compat}:\n{dump}");
         }
     }
@@ -40433,8 +40807,7 @@ fn wp5058_var_init_read_sets_charge() {
 /// WP-5058 value-flip twins: with `W`'s `noexcept` over `sizeof(int)` and
 /// over `sizeof(long)`, every charged shape flips its value (clang 19's and
 /// 22's, checked by the static assertions) and charges both ways; the clean
-/// twins keep theirs and stay complete; the closed gaps flip and charge;
-/// the known gaps flip and stay complete.
+/// twins keep theirs and stay complete; the closed gaps flip and charge.
 #[test]
 fn wp5058_var_init_read_sets_value_flip_twins() {
     use std::fmt::Write as _;
@@ -40469,11 +40842,7 @@ static_assert(cg16::value == 1);
                     "{label} sizeof({size}) compat {compat}:\n{dump}"
                 );
             }
-            for label in WP5058_VAR_COMPLETE
-                .iter()
-                .chain(&WP5078_PART_FORMER_GAPS_CLEAN)
-                .chain(&WP5058_VAR_GAPS)
-            {
+            for label in WP5058_VAR_COMPLETE.iter().chain(&WP5078_PART_FORMER_GAPS_CLEAN) {
                 assert_eq!(
                     accounts.get(*label),
                     Some(&Some(0)),
@@ -40766,17 +41135,18 @@ const WP5078_PART_CLEAN: [&str; 31] = [
 const WP5078_PART_CLEAN_CONSERVATIVE: [&str; 4] =
     ["alias:CP12<int>", "alias:CP13<int>", "alias:CP14<int>", "alias:CP20<int>"];
 /// Reads that do not reach the missed part: complete.
-const WP5078_PART_UNREAD: [&str; 4] =
-    ["alias:O1<int>", "alias:O7<int>", "alias:O8<int>", "alias:O9<Th9 &&>"];
+const WP5078_PART_UNREAD: [&str; 3] = ["alias:O1<int>", "alias:O7<int>", "alias:O8<int>"];
 /// Reads that do not reach the missed part but name a declaration whose
 /// member or namespace-scope declaration extent read it (WP-5068, WP-5062):
-/// charged, conservatively.
-const WP5078_PART_UNREAD_CONSERVATIVE: [&str; 11] = [
+/// charged, conservatively. `Th9` of `O9` has a constructor template, which
+/// can form a specialization (WP-6366).
+const WP5078_PART_UNREAD_CONSERVATIVE: [&str; 12] = [
     "alias:O2<int>",
     "alias:O3<int>",
     "alias:O4<int>",
     "alias:O5<int>",
     "alias:O6<int>",
+    "alias:O9<Th9 &&>",
     "alias:O10<int>",
     "alias:O11<int>",
     "alias:O12<int>",
@@ -40797,7 +41167,7 @@ const WP5078_PART_UNREAD_CONSERVATIVE: [&str; 11] = [
 /// values and stay complete, but for the twins over a class template
 /// member's exception specification (`CP12`-`CP14`, `CP20`) and the reads
 /// of a declaration whose member or namespace-scope declaration extent read
-/// the missed part (`O2`-`O6`, `O10`-`O15`), which those extents charge
+/// the missed part (`O2`-`O6`, `O9`-`O15`), which those extents charge
 /// (conservative, WP-5068, WP-5062).
 #[test]
 fn wp5078_part_read_sets_value_flip_twins() {
@@ -40941,6 +41311,8 @@ template <class T, class A> using Ctor = IC<bool, __is_constructible(T, A)>;
     let tail = "\
 struct T6C { T6C(TrC<long>::type); };
 using c6 = Ctor<T6C, Src2>;
+struct T6N { T6N(Src2); };
+using n6 = Ctor<T6N, Src2>;
 struct T6 { T6(Tr<long>::type); };
 using u6 = Ctor<T6, Src2>;
 ";
@@ -40992,7 +41364,9 @@ using u6 = Ctor<T6, Src2>;
                     .map(|(_, a)| a.to_owned())
             };
             assert_eq!(account("T6").as_deref(), Some("1"), "{body:?} {compat}:\n{dump}");
-            assert_eq!(account("T6C").as_deref(), Some("0"), "{body:?} {compat}:\n{dump}");
+            // `TrC<long>` can be specialized; `T6N` names an ordinary class.
+            assert_eq!(account("T6C").as_deref(), Some("1"), "{body:?} {compat}:\n{dump}");
+            assert_eq!(account("T6N").as_deref(), Some("0"), "{body:?} {compat}:\n{dump}");
         }
     }
 }
@@ -41024,6 +41398,8 @@ struct Bad {
     let tail = "\
 struct T6C { T6C(TrC<long>::type); };
 using c6 = Ctor<T6C, Src2>;
+struct T6N { T6N(Src2); };
+using n6 = Ctor<T6N, Src2>;
 struct T6 { T6(Tr<long>::type); };
 using u6 = Ctor<T6, Src2>;
 ";
@@ -41065,7 +41441,9 @@ using u6 = Ctor<T6, Src2>;
                     .map(|(_, a)| a.to_owned())
             };
             assert_eq!(account("T6").as_deref(), Some("1"), "{close:?} {clang_compat}:\n{dump}");
-            assert_eq!(account("T6C").as_deref(), Some("0"), "{close:?} {clang_compat}:\n{dump}");
+            // `TrC<long>` can be specialized; `T6N` names an ordinary class.
+            assert_eq!(account("T6C").as_deref(), Some("1"), "{close:?} {clang_compat}:\n{dump}");
+            assert_eq!(account("T6N").as_deref(), Some("0"), "{close:?} {clang_compat}:\n{dump}");
         }
     }
 }
@@ -41385,6 +41763,10 @@ void ordinary_block() {
                 "Passed<int>",
                 "Constructed<int>",
                 "MemoPath<int>",
+                // Conservative (WP-5824): a conversion to a function pointer
+                // counts as a call, though no call runs here.
+                "Address<int>",
+                "Skipped<int>",
                 "LocalValue<(lambda)>",
                 "LocalGenericValue<(lambda)>",
             ] {
@@ -41394,12 +41776,7 @@ void ordinary_block() {
                     "{key}, {ty}, compat {compat}:\n{dump}"
                 );
             }
-            for key in [
-                "Address<int>",
-                "Skipped<int>",
-                "LocalType<(lambda)>",
-                "LocalGenericType<(lambda)>",
-            ] {
+            for key in ["LocalType<(lambda)>", "LocalGenericType<(lambda)>"] {
                 assert_eq!(
                     accounts.get(&format!("alias:{key}")),
                     Some(&Some(0)),
@@ -41562,6 +41939,9 @@ static_assert(!KSkipped<int>::value);
                 "KLocal",
                 "KMember",
                 "Q1",
+                // Conservative (WP-5824): `false && call(+lam)` converts the
+                // lambda and never calls it.
+                "KSkipped",
             ] {
                 assert_eq!(
                     accounts.get(&format!("alias:{key}<int>")),
@@ -41576,13 +41956,11 @@ static_assert(!KSkipped<int>::value);
                     "{key}, {ty}, compat {compat}:\n{dump}"
                 );
             }
-            for key in ["KClean", "KSkipped"] {
-                assert_eq!(
-                    accounts.get(&format!("alias:{key}<int>")),
-                    Some(&Some(0)),
-                    "{key}, {ty}, compat {compat}:\n{dump}"
-                );
-            }
+            assert_eq!(
+                accounts.get("alias:KClean<int>"),
+                Some(&Some(0)),
+                "KClean, {ty}, compat {compat}:\n{dump}"
+            );
         }
     }
 }
@@ -41831,7 +42209,13 @@ fn assert_enum_fact_key_closures(
     ] {
         assert_eq!(
             accounts.get(label),
-            Some(&(Some(0), false, true)),
+            Some(&if matches!(label, "alias:R5<CE9>" | "alias:Q4<E9>") {
+                // `R5` completes `EnumStorage<CE9>`, which no row names, and a
+                // template chooses the type `E9` is stored in (WP-6366).
+                (Some(1), true, false)
+            } else {
+                (Some(0), false, true)
+            }),
             "{label} sizeof({size}) compat {compat}:\n{dump}"
         );
     }
@@ -42392,6 +42776,8 @@ template <class T, class A> using Ctor = IC<bool, __is_constructible(T, A)>;
     let tail = "\
 struct T6C { T6C(TrC<long>::type); };
 using c6 = Ctor<T6C, Src2>;
+struct T6N { T6N(Src2); };
+using n6 = Ctor<T6N, Src2>;
 struct T6 { T6(Tr<long>::type); };
 using u6 = Ctor<T6, Src2>;
 ";
@@ -42449,7 +42835,9 @@ using u6 = Ctor<T6, Src2>;
                     .map(|(_, a)| a.to_owned())
             };
             assert_eq!(account("T6").as_deref(), Some("1"), "{decl:?} {compat}:\n{dump}");
-            assert_eq!(account("T6C").as_deref(), Some("0"), "{decl:?} {compat}:\n{dump}");
+            // `TrC<long>` can be specialized; `T6N` names an ordinary class.
+            assert_eq!(account("T6C").as_deref(), Some("1"), "{decl:?} {compat}:\n{dump}");
+            assert_eq!(account("T6N").as_deref(), Some("0"), "{decl:?} {compat}:\n{dump}");
         }
     }
 }
@@ -44705,13 +45093,38 @@ fn d6c_twins(src: &str) -> [(&'static str, String); 3] {
     [("base", base), ("other", other), ("named", named)]
 }
 
+/// The keys that no twin certifies: where the constraint asks by a name, they
+/// still complete a class that no row names (WP-6366). The row of `::value`
+/// says which specialization `IC<int, 1>` most of them completed is; the
+/// `t_ctor_*` ones ask a trait about a specialization that nothing names.
+const UNNAMED_IN_EVERY_TWIN: [&str; 17] = [
+    "alias:d_fndefault_A<int>",
+    "alias:m_friend_A<int>",
+    "alias:t_adl_A<int>",
+    "alias:t_ctor_req_A<int>",
+    "alias:t_ctor_sfinae_A<int>",
+    "alias:t_ctor_sfinae_call_A<int>",
+    "alias:t_ctor_sfinae_conv_A<int>",
+    "alias:t_ctor_trait_A<int>",
+    "alias:x_addr_A<int>",
+    "alias:x_addr_mfp_A<int>",
+    "alias:x_addr_msp_A<int>",
+    "alias:x_addr_ntp_A<int>",
+    "alias:x_addr_ovs_A<int>",
+    "alias:x_addr_ovsm_A<int>",
+    "alias:x_addr_ovtp_A<int>",
+    "alias:x_conv_A<int>",
+    "alias:x_oper_A<int>",
+];
+
 /// Runs a holder-charge matrix source (`tests/conformance/written_refs/
 /// holder-charges-*.cpp`, spec/ast.md §18.14.11 "A charge follows its
 /// holder, never its place", WP-5107) in its twins at compat 19 and 22: the
 /// size twins (`sizeof(int)` in `W`, then `sizeof(long)`), whose values flip
 /// (the source's static assertions check them against `want`), and the three
 /// of [`d6c_twins`]. Every key of `charged` is charged and not certified in
-/// all of them but `named`, where it is certified; every key of `over` is
+/// all of them but `named`, where it is certified unless it completes a class
+/// that no row names ([`UNNAMED_IN_EVERY_TWIN`]); every key of `over` is
 /// charged in all (an on-demand part or a body that is not proved: a known
 /// limit, WP-5105, which will see them flip). No key diverges after an extent
 /// conserved it as certified (`census-late-charges 0`, §18.14.11).
@@ -44725,8 +45138,8 @@ fn holder_charge_matrix(name: &str, src: &str, charged: &[&str], over: &[&str]) 
             let at = |label: &str| format!("{name} {label} {world} compat {compat}:\n{dump}");
             assert_eq!(late, 0, "{}", at("census-late-charges"));
             for &label in charged {
-                let want = if world == "named" { (false, true) } else { (true, false) };
-                assert_eq!(keys.get(label), Some(&want), "{}", at(label));
+                let certified = world == "named" && !UNNAMED_IN_EVERY_TWIN.contains(&label);
+                assert_eq!(keys.get(label), Some(&(!certified, certified)), "{}", at(label));
             }
             for &label in over {
                 assert_eq!(keys.get(label), Some(&(true, false)), "{}", at(label));
@@ -45223,8 +45636,9 @@ fn key_certs(dump: &str) -> std::collections::BTreeMap<String, bool> {
 /// every key is charged and not certified, and so it is with `Hold = D6C`,
 /// whose base another specialization of `Pick` changes ([`d6c_twins`]). Where
 /// the constraint asks by a name (`named`), the written-return forms certify
-/// with a zero account and the deduced-return forms stay charged (fail
-/// closed). No key of the file reports a short reach.
+/// with a zero account unless they complete a class that no row names
+/// ([`UNNAMED_IN_EVERY_TWIN`]), and the deduced-return forms stay charged
+/// (fail closed). No key of the file reports a short reach.
 #[test]
 fn addr_deduced_return_twins() {
     let src = include_str!("../../../tests/conformance/written_refs/addr-deduced-return.cpp");
@@ -45236,11 +45650,13 @@ fn addr_deduced_return_twins() {
             assert!(!dump.contains("unaccounted-reach-short="), "{}", at("reach-short"));
             for label in ADDR_WRITTEN_RETURN {
                 if world == "named" {
-                    assert_eq!(keys.get(label), Some(&(Some(0), false)), "{}", at(label));
+                    let unnamed = UNNAMED_IN_EVERY_TWIN.contains(&label);
+                    let want = (Some(u16::from(unnamed)), unnamed);
+                    assert_eq!(keys.get(label), Some(&want), "{}", at(label));
                     // The second overload rejects its explicit argument, and
                     // its return type `IC<int, N>` is left out (WP-5745).
                     let skips = label == "alias:x_addr_ovtp_A<int>";
-                    assert_eq!(certs.get(label), Some(&!skips), "{}", at(label));
+                    assert_eq!(certs.get(label), Some(&!(skips || unnamed)), "{}", at(label));
                 } else {
                     assert!(keys.get(label).is_some_and(|&(_, c)| c), "{}", at(label));
                     assert_eq!(certs.get(label), Some(&false), "{}", at(label));
@@ -47607,9 +48023,13 @@ fn wp5095_class_template_members_pattern_bits() {
         "alias:DefaultMemInitKey<int>",
         "alias:DefaultMemInitBaseKey<int>",
         "alias:NonDepBaseKey<int>",
+        // `NonDepBaseCleanHost<int>` completes, and no row names it (WP-6366).
+        "alias:NonDepBaseCleanKey<int>",
         "alias:MemberTypedefKey<int>",
         "alias:MemberFnRetKey<int>",
         "alias:MemberNoexceptKey<int>",
+        // As `NonDepBaseCleanKey`, with `MemberNoexceptCleanHost<int>`.
+        "alias:MemberNoexceptCleanKey<int>",
         "alias:MemberReqKey<int>",
         "alias:MemberFnTmplReqKey<int>",
         "alias:MemberDefaultArgBaseUse<int>",
@@ -47622,10 +48042,8 @@ fn wp5095_class_template_members_pattern_bits() {
         "alias:StaticConceptCleanKey<int>",
         "alias:MemberEnumCleanKey<int>",
         "alias:DefaultMemInitCleanKey<int>",
-        "alias:NonDepBaseCleanKey<int>",
         "alias:MemberTypedefCleanKey<int>",
         "alias:MemberFnRetCleanKey<int>",
-        "alias:MemberNoexceptCleanKey<int>",
         "alias:MemberReqCleanKey<int>",
         "alias:MemberDefaultArgBaseExplicit<int>",
         "alias:MemberDefaultArgBaseUnrelated<int>",
@@ -49428,3 +49846,1713 @@ struct U {{ S<int> s; }};
         assert_eq!(same.get(u), Some(holder(&ast_a2)), "{attr}: unchanged");
     }
 }
+
+/// WP-5792 (spec/ast.md §18.9.3): `B` of `~B` is looked up in the `N` of the
+/// object's class, a class here although `N` is a namespace at the
+/// definition, and is not found. The failed row has no route, because the
+/// lookup was a class's, and the self-check does not ask for one
+/// (`Sema::check_route_presence`): the lookup's own error is the only one.
+#[test]
+fn failed_destructor_name_in_class_of_object_has_no_route() {
+    let src = "\
+struct B1 {};
+namespace N { using B = B1; }
+struct HN { struct N {}; };
+struct X : B1, HN {};
+template <class T> void d(T) { struct L : T {} l; l.N::B::~B(); }
+template void d(X);
+";
+    let opts =
+        ParseOptions { written_refs: true, verify_written_refs: true, ..ParseOptions::default() };
+    with_ast_options(src, &opts, 1, |ast, sm| {
+        let dump = ast.written_refs.dump(ast, sm, None);
+        assert!(
+            dump.lines().any(
+                |l| l.contains("type  'B' -> (unresolved) spec=d<X>") && !l.contains("routes=")
+            ),
+            "the failed row:\n{dump}"
+        );
+    });
+}
+
+/// Which operators of a program, found at a `= default`, count for the result
+/// of the comparison (WP-5824, spec/ast.md §18.14.11): a defaulted `<`
+/// evaluates `(x <=> y) < 0`, a defaulted `<=>` tests each member with `!= 0`.
+/// Each form in two versions, told apart by an explicit specialization that no
+/// row or key names, with and without a use above. A form that could take a
+/// comparison category and `0` charges every reader, chosen or not.
+#[test]
+#[allow(clippy::too_many_lines, reason = "one table of forms and the programs made from it")]
+#[allow(clippy::type_complexity, reason = "a table row")]
+fn wp5824_operators_on_a_comparison_result() {
+    use std::fmt::Write as _;
+    // Name; the program's operator and its parameters; whether `<=>` is a
+    // friend; `n` without and with the specialization; the readers' `cert=`.
+    const FORMS: &[(&str, &str, &str, bool, [u8; 2], bool)] = &[
+        // Chosen.
+        ("member", "<", "const X &, int", false, [2, 1], false),
+        ("by_friend", "<", "const X &, int", true, [2, 1], false),
+        ("neq", "!=", "std::strong_ordering, int", false, [2, 1], false),
+        ("neq_friend", "!=", "std::strong_ordering, int", true, [2, 1], false),
+        ("neq_class", "!=", "std::strong_ordering, Z", false, [2, 1], false),
+        ("neq_class_friend", "!=", "std::strong_ordering, Z", true, [2, 1], false),
+        ("exact", "<", "std::strong_ordering, int", false, [2, 1], false),
+        ("reference", "<", "const std::strong_ordering &, long", false, [2, 1], false),
+        ("both_types", "<", "X, Y", false, [2, 1], false),
+        ("named", "<", "std::strong_ordering, int", false, [2, 1], false),
+        ("greater", ">", "const X &, int", true, [2, 1], false),
+        ("equal", "==", "std::strong_ordering, int", false, [1, 2], false),
+        ("equal_reversed", "==", "int, std::strong_ordering", false, [1, 2], false),
+        ("null_pointer", "<", "std::strong_ordering, int *", false, [2, 1], false),
+        // It cannot take a category and `0`, or is declared after the class.
+        ("other_class", "<", "No, int", false, [2, 2], true),
+        ("other_template", "<", "const Sp<X> &, const X &", false, [2, 2], true),
+        ("enumeration", "<", "En, En", false, [2, 2], true),
+        ("second_enumeration", "<", "std::strong_ordering, En", false, [2, 2], true),
+        ("other_operator", ">", "const X &, int", false, [2, 2], true),
+        ("second_class", "<", "const std::strong_ordering &, const No &", false, [2, 2], true),
+        ("second_converts", "<", "const X &, const Z &", false, [2, 2], true),
+        ("neq_template", "!=", "const X &, const Sp<X> &", false, [1, 1], true),
+        ("after", "<", "const X &, int", false, [2, 2], true),
+        // Conservative: not chosen, or reads nothing.
+        ("not_chosen", "<", "std::strong_ordering, int &", false, [2, 2], false),
+        ("neq_other", "!=", "std::strong_ordering, No", false, [1, 1], false),
+        ("clean", "<", "const X &, int", false, [1, 1], false),
+    ];
+    for (version, used) in [(0, false), (0, true), (1, false), (1, true)] {
+        let mut src = String::from(
+            "template <int N> struct I { static constexpr int n = N; };
+namespace std {
+struct zero { constexpr zero(int) {} };
+struct strong_ordering {
+  signed char v;
+  static const strong_ordering less, equal, greater;
+  friend constexpr bool operator==(strong_ordering a, zero) { return a.v == 0; }
+  friend constexpr bool operator<(strong_ordering a, zero) { return a.v < 0; }
+  friend constexpr bool operator>(strong_ordering a, zero) { return a.v > 0; }
+};
+inline constexpr strong_ordering strong_ordering::less{-1}, strong_ordering::equal{0},
+    strong_ordering::greater{1};
+}
+template <class V> struct W { W() noexcept(sizeof(V) == 1); };
+struct No {};
+template <class X> struct Sp {};
+enum class En { a };
+struct Z { constexpr Z(int) {} };
+",
+        );
+        if version == 1 {
+            src.push_str("template <> struct W<long> { W() noexcept; };\n");
+        }
+        for &(name, op, params, by_friend, values, _) in FORMS {
+            let head = match params {
+                "X, Y" => "template <class X, class Y> ",
+                p if p.contains('X') => "template <class X> ",
+                _ => "",
+            };
+            let body = if name == "clean" { "true" } else { "noexcept(W<long>())" };
+            let mut user =
+                format!("{head}constexpr bool operator{op}({params}) {{ return {body}; }}");
+            if name == "named" {
+                user = format!("namespace q {{ {user} }} using q::operator<;");
+            }
+            let three = if by_friend {
+                "friend std::strong_ordering operator<=>(const Op &, const Op &) = default;"
+            } else {
+                "std::strong_ordering operator<=>(const Op &) const = default;"
+            };
+            let less = if name == "greater" { ">" } else { "<" };
+            let (class, read) = if matches!(op, "!=" | "==") {
+                (format!("int m, n; {three}"), "(Op{1, 2} <=> Op{2, 1}).v < 0".to_owned())
+            } else {
+                (
+                    format!("int m; {three} bool operator{less}(const Op &) const = default;"),
+                    format!("Op{{1}} {less} Op{{1}}"),
+                )
+            };
+            let class = format!("struct Op {{ {class} }};");
+            let (first, second) = if name == "after" { (&class, &user) } else { (&user, &class) };
+            let above = if used { format!("constexpr bool used = {read};") } else { String::new() };
+            let n = values[version];
+            let _ = writeln!(
+                src,
+                "namespace {name} {{
+{first}
+{second}
+{above}
+template <class T> constexpr int i = ({read}) ? 1 : 2;
+template <class T> constexpr T t = ({read}) ? 1 : 2;
+template <class T> using RI = I<i<T>>;
+template <class T> using RT = I<t<T>>;
+template <class T> using K = I<({read}) ? 1 : 2>;
+static_assert(RI<int>::n == {n} && RT<int>::n == {n} && K<int>::n == {n});
+}}"
+            );
+        }
+        for compat in [19, 22] {
+            let (_, dump) = key_accounts("operators_on_a_comparison_result.cpp", &src, compat);
+            let certs = wp5068_certs(&dump);
+            for &(name, .., certified) in FORMS {
+                for reader in ["RI", "RT", "K"] {
+                    assert_eq!(
+                        certs.get(&format!("alias:{name}::{reader}<int>")),
+                        Some(&certified),
+                        "{name}::{reader} version {version} used {used} compat {compat}:\n{src}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// The keys of one unit for the WP-5599 constraint tests: each key's
+/// certification and the labels its delegations reach (itself excluded).
+struct ConstraintKeys {
+    keys: std::collections::BTreeMap<String, (bool, std::collections::BTreeSet<String>)>,
+    dump: String,
+}
+
+impl ConstraintKeys {
+    fn parse(src: &str, compat: u32) -> Self {
+        let (tu, _, dump) =
+            parse_written_refs_checked("constraint_variable.cpp", src, compat, true);
+        let refs = &tu.ast.written_refs;
+        let certified = refs.subst_certified(&tu.ast);
+        let keys = refs
+            .subst_keys()
+            .map(|(id, key)| {
+                let mut seen = std::collections::HashSet::from([id]);
+                let mut stack = vec![id];
+                let mut reached = std::collections::BTreeSet::new();
+                while let Some(k) = stack.pop() {
+                    for &d in refs.subst_delegations(k) {
+                        if let Some(t) = refs.subst_delegation_key(d)
+                            && seen.insert(t)
+                        {
+                            let _ = reached.insert(subst_key_label(&tu.ast, refs.subst_key(t)));
+                            stack.push(t);
+                        }
+                    }
+                }
+                (subst_key_label(&tu.ast, key), (certified[id.index()], reached))
+            })
+            .collect();
+        Self { keys, dump }
+    }
+
+    fn certified(&self, label: &str) -> Option<bool> {
+        self.keys.get(label).map(|k| k.0)
+    }
+
+    fn reaches(&self, from: &str, to: &str) -> bool {
+        self.keys.get(from).is_some_and(|k| k.1.contains(to))
+    }
+
+    /// The dump lines of the keys of `label` and of all it reaches, without
+    /// the places they are used from.
+    fn closure_lines(&self, label: &str) -> Vec<String> {
+        let name = |l: &str| {
+            // `partial:F@7:66<short *, char>` without its position.
+            let mut out = String::new();
+            let mut rest = l;
+            while let Some(i) = rest.find('@') {
+                out.push_str(&rest[..i]);
+                rest = rest[i + 1..].trim_start_matches(|c: char| c.is_ascii_digit() || c == ':');
+            }
+            out + rest
+        };
+        let reached = self.keys.get(label).map(|k| k.1.clone()).unwrap_or_default();
+        self.dump
+            .lines()
+            .filter_map(|l| l.strip_prefix("keys  key="))
+            .map(name)
+            .filter(|l| !l.contains(" place="))
+            .filter(|l| {
+                std::iter::once(label)
+                    .chain(reached.iter().map(String::as_str))
+                    .any(|k| l.strip_prefix(k).is_some_and(|r| r.starts_with(' ')))
+            })
+            .collect()
+    }
+}
+
+/// `F<T *, C>` constrained by `constraint` (its declaration is `partial`
+/// when given), with `isp_v<T>` true for types of `size` bytes, and `dc`
+/// asked for no candidate (`int`), a match (`short *`, `long *`) and
+/// another partial specialization (`char`).
+fn constraint_variable_unit(size: u32, extra: &str, partial: &str) -> String {
+    format!(
+        "\
+template <class T> struct isp {{ static constexpr bool value = sizeof(T) == {size}; }};
+template <class T> constexpr bool isp_v = isp<T>::value;
+template <class T> struct SM {{ static constexpr bool v = isp<T>::value; }};
+template <class T> constexpr bool fn() {{ return isp<T>::value; }}
+template <class T> constexpr bool yes_v = sizeof(T) > 0;
+template <bool B, class T> struct TB {{ using type = T; }};
+template <class T> constexpr bool dc = __is_constructible(T);
+template <class T> concept CC = isp_v<unsigned long>;
+template <class T, class C> struct F {{ F() = delete; }};
+template <class C> struct F<char, C> {{ F() = default; }};
+{extra}
+{partial}
+constexpr bool a = dc<F<char, char>>;
+template <class T> int g() {{ if constexpr (dc<F<T, char>>) return 1; return 0; }}
+int b = g<int>() + g<short *>() + g<long *>() + g<char>();
+"
+    )
+}
+
+/// The three `dc` keys that have nothing to do with a match, and the two
+/// that have.
+const CONSTRAINT_DC_OTHER: [&str; 2] = ["var-init:dc<F<int, char>>", "var-init:dc<F<char, char>>"];
+const CONSTRAINT_DC_MATCH: [(&str, &str, &str); 2] = [
+    ("var-init:dc<F<short *, char>>", "partial:F<short *, char>", "sat:F<short, char>"),
+    ("var-init:dc<F<long *, char>>", "partial:F<long *, char>", "sat:F<long, char>"),
+];
+const CONSTRAINT_VAR: &str = "var-init:isp_v<unsigned long>";
+
+/// WP-5599: a constraint of a partial specialization that names a variable
+/// specialization without a template parameter waits for the satisfaction
+/// check ([temp.spec.partial.match]/2). The declaration charges nothing for
+/// it, so the keys above another specialization stay, and the satisfaction
+/// key leads to the variable. The two worlds differ only in the variable's
+/// value: every key whose answer changes reaches the variable's key by
+/// delegation, and the key of the instantiation that has no candidate is the
+/// same in both.
+///
+/// Where the check skips an operand without a template parameter, that is
+/// charged (§18.14.15): the partial specialization's key loses its
+/// certificate and the key of `dc` is not kept. WP-6315 follows up.
+#[test]
+fn wp5599_constraint_variable_edit_is_reached_by_delegation() {
+    for compat in [19, 22] {
+        // The constraint, and the world whose check skips an operand.
+        for (constraint, skips) in [
+            ("isp_v<unsigned long>", ""),
+            // Named twice, also behind an operand that is not evaluated.
+            ("isp_v<unsigned long> || isp_v<unsigned long>", "matches"),
+            ("isp_v<unsigned long> && isp_v<unsigned long>", "fails"),
+            // In a nested requirement.
+            ("requires (T t) { requires isp_v<unsigned long>; t; }", "fails"),
+        ] {
+            let unit = |size| {
+                let partial = format!(
+                    "template <class T, class C> requires ({constraint}) struct F<T *, C> {{ F() {{}} }};"
+                );
+                ConstraintKeys::parse(&constraint_variable_unit(size, "", &partial), compat)
+            };
+            // "fails on the constraint", then "matches".
+            let (fails, matches) = (unit(1), unit(8));
+            for (world, w) in [("fails", &fails), ("matches", &matches)] {
+                let ctx = format!("{constraint} {world} compat={compat}:\n{}", w.dump);
+                for k in CONSTRAINT_DC_OTHER {
+                    assert_eq!(w.certified(k), Some(true), "{k} {ctx}");
+                    assert!(!w.reaches(k, CONSTRAINT_VAR), "{k} {ctx}");
+                }
+                for (dc, partial, sat) in CONSTRAINT_DC_MATCH {
+                    let kept = world != skips;
+                    for k in [partial, sat] {
+                        assert_eq!(w.certified(k), Some(kept), "{k} {ctx}");
+                    }
+                    assert_eq!(w.certified(dc), kept.then_some(true), "{dc} {ctx}");
+                    assert!(w.reaches(partial, sat), "{partial} {ctx}");
+                    assert!(w.reaches(sat, CONSTRAINT_VAR), "{sat} {ctx}");
+                    if !kept {
+                        continue;
+                    }
+                    // A successful selection is read through the type's
+                    // identity, for a dependent constraint too: only the
+                    // failed one is delegated to by `dc`.
+                    assert_eq!(w.reaches(dc, partial), world == "fails", "{dc} {ctx}");
+                }
+            }
+            for k in CONSTRAINT_DC_OTHER {
+                assert_eq!(fails.closure_lines(k), matches.closure_lines(k), "{k} {constraint}");
+                assert!(!fails.closure_lines(k).is_empty(), "{k} {constraint}");
+            }
+            for (_, partial, _) in CONSTRAINT_DC_MATCH {
+                let failed = |w: &ConstraintKeys| {
+                    w.closure_lines(partial).iter().any(|l| l.ends_with(" fail=constraint"))
+                };
+                assert!(failed(&fails) && !failed(&matches), "{partial} {constraint}");
+            }
+        }
+    }
+}
+
+/// WP-5599: where the declaration itself reads the variable, or the
+/// constraint names something that has no account, the charge stays. A read
+/// the declaration makes instantiates the variable, whose key then accounts
+/// for it.
+#[test]
+fn wp5599_constraint_variable_read_by_the_declaration() {
+    let requires = "template <class T, class C> requires isp_v<unsigned long> struct";
+    for compat in [19, 22] {
+        // The variable is read by the partial specialization's arguments, by
+        // a declaration beside it, or by its body: its key is there.
+        for (what, extra, partial) in [
+            (
+                "argument",
+                "",
+                format!("{requires} F<TB<isp_v<unsigned long>, T> *, C> {{ F() {{}} }};"),
+            ),
+            (
+                "bound",
+                "",
+                format!("{requires} F<T (*)[isp_v<unsigned long> + 1], C> {{ F() {{}} }};"),
+            ),
+            (
+                "static_assert",
+                "static_assert(!isp_v<unsigned long>);",
+                format!("{requires} F<T *, C> {{ F() {{}} }};"),
+            ),
+            (
+                "instantiated before",
+                "constexpr bool before = isp_v<unsigned long>;",
+                format!("{requires} F<T *, C> {{ F() {{}} }};"),
+            ),
+        ] {
+            let w = ConstraintKeys::parse(&constraint_variable_unit(1, extra, &partial), compat);
+            assert_eq!(w.certified(CONSTRAINT_VAR), Some(true), "{what} {compat}:\n{}", w.dump);
+            for k in CONSTRAINT_DC_OTHER {
+                assert_eq!(w.certified(k), Some(true), "{what} {k} {compat}:\n{}", w.dump);
+            }
+            if !extra.is_empty() {
+                for (dc, ..) in CONSTRAINT_DC_MATCH {
+                    assert!(w.reaches(dc, CONSTRAINT_VAR), "{what} {dc} {compat}:\n{}", w.dump);
+                }
+            }
+        }
+        // A read without an account charges the declaration, whether its
+        // arguments, its constraint or a body in the constraint makes it.
+        // `fn` is instantiated and called, but has no key at the declaration.
+        for (what, extra, partial) in [
+            ("argument", "", format!("{requires} F<TB<isp_v<long> || fn<long>(), T> *, C> {{ F() {{}} }};")),
+            (
+                "variable without a key",
+                "template <> struct isp<unsigned long> { static constexpr bool value = true; };
+constexpr bool before = isp_v<unsigned long>;",
+                format!("{requires} F<T *, C> {{ F() {{}} }};"),
+            ),
+            (
+                "function beside it",
+                "",
+                "template <class T, class C> requires (isp_v<unsigned long> || fn<unsigned long>()) \
+                 struct F<T *, C> { F() {} };"
+                    .to_owned(),
+            ),
+        ] {
+            let w = ConstraintKeys::parse(&constraint_variable_unit(1, extra, &partial), compat);
+            for k in CONSTRAINT_DC_OTHER {
+                assert_eq!(w.certified(k), None, "{what} {k} {compat}:\n{}", w.dump);
+            }
+        }
+        // A static data member: the declaration charges nothing, and the
+        // satisfaction key, which has no key to lead to, is not certified.
+        let partial = "template <class T, class C> requires SM<unsigned long>::v struct F<T *, C> { F() {} };";
+        let w = ConstraintKeys::parse(&constraint_variable_unit(8, "", partial), compat);
+        for k in CONSTRAINT_DC_OTHER {
+            assert_eq!(w.certified(k), Some(true), "{k} {compat}:\n{}", w.dump);
+        }
+        for (dc, partial, sat) in CONSTRAINT_DC_MATCH {
+            assert_eq!(w.certified(dc), None, "{dc} {compat}:\n{}", w.dump);
+            assert_eq!(w.certified(partial), Some(false), "{partial} {compat}:\n{}", w.dump);
+            assert_eq!(w.certified(sat), Some(false), "{sat} {compat}:\n{}", w.dump);
+        }
+    }
+}
+
+/// WP-5599: the neighbours of a constrained partial specialization check
+/// their constraint when it is needed too, and lead to the variable the same
+/// way: a primary template, a member template, a member function, an
+/// explicit specialization of a constrained template, a partial
+/// specialization of a variable template, a function template, a concept.
+#[test]
+fn wp5599_constraint_variable_neighbours() {
+    let head = "\
+template <class T> struct isp { static constexpr bool value = sizeof(T) == 8; };
+template <class T> constexpr bool isp_v = isp<T>::value;
+template <class T> constexpr bool dc = __is_constructible(T);
+";
+    for (src, holder) in [
+        (
+            "template <class T> requires isp_v<unsigned long> struct P { P() {} };
+constexpr bool a = dc<P<int>>;",
+            "sat:P<int>",
+        ),
+        (
+            "template <class T> struct M { template <class C> requires isp_v<unsigned long> struct In { In() {} }; };
+constexpr bool a = dc<M<char>::In<int>>;",
+            "sat:In<int>",
+        ),
+        (
+            "template <class T> struct M { M() requires isp_v<unsigned long> {} };
+constexpr bool a = dc<M<char>>;",
+            // A constructor's label has no name.
+            "sat:<char>",
+        ),
+        (
+            "template <class T> requires isp_v<unsigned long> struct E { E() = delete; };
+template <> struct E<int> { E() {} };
+constexpr bool a = dc<E<int>>;",
+            "sat:E<int>",
+        ),
+        (
+            "template <class T> constexpr bool q = false;
+template <class T> requires isp_v<unsigned long> constexpr bool q<T *> = true;
+constexpr bool a = q<short *>;",
+            "partial:q<short *>",
+        ),
+        (
+            "template <class T> requires isp_v<unsigned long> constexpr bool ff(T) { return true; }
+constexpr bool a = ff(1);",
+            "sat:ff<int>",
+        ),
+        (
+            "template <class T> concept Q = isp_v<unsigned long>;
+template <Q T> struct P { P() {} };
+constexpr bool a = dc<P<int>>;",
+            "sat:P<int>",
+        ),
+    ] {
+        for compat in [19, 22] {
+            let w = ConstraintKeys::parse(&format!("{head}{src}\n"), compat);
+            assert_eq!(w.certified(holder), Some(true), "{holder} {compat}:\n{src}\n{}", w.dump);
+            assert!(w.reaches(holder, CONSTRAINT_VAR), "{holder} {compat}:\n{src}\n{}", w.dump);
+        }
+    }
+}
+
+/// WP-5599: a part of a constraint without a template parameter is decided
+/// where it is written, not by the satisfaction check: a requires-expression
+/// is one answer there, and an array bound or a braced list leaves a type.
+/// The satisfaction key goes by the names written in it: whatever holds the
+/// variable, the key leads to the variable's key or is not certified. The
+/// two worlds differ in the variable's value, which flips the constraint.
+#[test]
+#[expect(clippy::too_many_lines, reason = "one row per constraint form and per holder")]
+fn wp5599_constraint_part_decided_where_written() {
+    const V: &str = "isp_v<unsigned long>";
+    // Whether the constraint's answer follows the variable's (else the
+    // variable is named, and its value left out), and whether the key has a
+    // variable's key to lead to (else it charges).
+    const LAMBDA: &str =
+        "sizeof(decltype([] { if constexpr (V) return (char)1; else return 1; }())) == 1";
+    const FORMS: [(&str, bool, bool); 25] = [
+        ("requires { requires V; }", true, true),
+        ("requires { requires bool(V); }", true, true),
+        ("requires { requires (V); }", true, true),
+        ("requires { requires !V; }", true, true),
+        ("requires { requires true && V; }", true, true),
+        ("requires { requires false || V; }", true, true),
+        ("requires { requires requires { requires V; }; }", true, true),
+        ("!requires { requires V; }", true, true),
+        ("bool(V)", true, true),
+        ("(V)", true, true),
+        ("!V", true, true),
+        ("true && V", true, true),
+        ("false || V", true, true),
+        ("sizeof(int{V}) == 4", false, true),
+        ("sizeof(char[V + 1]) == 2", true, true),
+        ("requires { requires sizeof(char[V + 1]) == 2; }", true, true),
+        ("__is_same(TB<V, int>, TB<true, int>)", true, true),
+        ("TB<V, int>::value", true, true),
+        ("requires { typename TB<V, int>::type; }", false, true),
+        ("sizeof(T) > 0 && requires { requires V; }", true, true),
+        ("(requires { requires V; } ? sizeof(T) : 0) > 0", true, true),
+        ("requires { requires av<unsigned long>; }", true, true),
+        // In the body of a lambda.
+        (LAMBDA, true, true),
+        // A static data member's value has no key here.
+        ("requires { requires SM<unsigned long>::v; }", true, false),
+        ("sizeof(char[SM<unsigned long>::v + 1]) == 2", true, false),
+    ];
+    // Who is constrained, and its satisfaction key.
+    let holders = [
+        (
+            "template <class T, class C> struct F { F() = delete; };
+template <class T, class C> requires (W) struct F<T *, C> { F() {} };
+constexpr bool a = dc<F<short *, char>>;",
+            "sat:F<short, char>",
+        ),
+        (
+            "template <class T> requires (W) struct P { P() {} };
+template <class T> constexpr bool has = requires { typename P<T>; };
+constexpr bool a = has<int>;",
+            "sat:P<int>",
+        ),
+        (
+            "template <class T> requires (W) constexpr bool ff(T) { return true; }
+constexpr bool ff(...) { return false; }
+template <class T> constexpr bool g() { return ff(T()); }
+constexpr bool a = g<int>();",
+            "sat:ff<int>",
+        ),
+        (
+            "template <class T> concept Q = (W);
+template <class T> constexpr bool g() { return Q<T>; }
+constexpr bool a = g<int>();",
+            "sat:Q<int>",
+        ),
+        (
+            "template <class T> requires (W) using A = T;
+template <class T> constexpr bool has = requires { typename A<T>; };
+constexpr bool a = has<int>;",
+            "sat:A<int>",
+        ),
+        (
+            "template <class T> constexpr bool q = false;
+template <class T> requires (W) constexpr bool q<T *> = true;
+constexpr bool a = q<short *>;",
+            "sat:q<short>",
+        ),
+    ];
+    for (form, flips, has_key) in FORMS {
+        let constraint = form.replace('V', V);
+        for (holder, sat) in holders {
+            for compat in [19, 22] {
+                // `isp_v<unsigned long>` is false, then true.
+                let worlds = [1, 8].map(|size| {
+                    let unit = format!(
+                        "\
+template <class T> struct isp {{ static constexpr bool value = sizeof(T) == {size}; }};
+template <class T> constexpr bool isp_v = isp<T>::value;
+template <class T> constexpr auto av = isp<T>::value;
+template <class T> struct SM {{ static constexpr bool v = isp<T>::value; }};
+template <bool B, class T> struct TB {{ using type = T; static constexpr bool value = B; }};
+template <class T> constexpr bool dc = __is_constructible(T);
+{}
+",
+                        holder.replace('W', &constraint)
+                    );
+                    let w = ConstraintKeys::parse(&unit, compat);
+                    let ctx = format!("compat={compat}:\n{unit}\n{}", w.dump);
+                    // WP-5645 charges the lambda independently of the
+                    // delegation to the variable, which must still be there.
+                    assert_eq!(w.certified(sat), Some(has_key && form != LAMBDA), "{sat} {ctx}");
+                    if has_key {
+                        let var = if form.contains("av<") {
+                            "var-init:av<unsigned long>"
+                        } else {
+                            CONSTRAINT_VAR
+                        };
+                        assert_eq!(w.certified(var), Some(true), "{var} {ctx}");
+                        assert!(w.reaches(sat, var), "{sat} {ctx}");
+                    }
+                    // The one satisfaction key of the constrained template.
+                    let own = format!("keys  key={}@", &sat[..sat.find('<').unwrap()]);
+                    let own = w.dump.lines().find(|l| l.starts_with(&own) && l.contains(" rows="));
+                    own.unwrap_or_else(|| panic!("{sat} {ctx}")).contains(" unsatisfied")
+                });
+                assert_eq!(worlds[0] != worlds[1], flips, "{sat} {constraint} {compat}");
+            }
+        }
+    }
+}
+
+/// WP-5599: what the satisfaction key's walk over a constraint as written
+/// charges, and what it leaves alone. Each row is there for one clause: with
+/// the clause removed, the row's key is certified, or charged, or leads
+/// nowhere, against what is written here.
+#[test]
+#[expect(clippy::too_many_lines, reason = "one row per clause of the walk")]
+fn wp5599_constraint_walk_clauses() {
+    const PARTIAL: &str = "\
+template <class T, class C> struct F { F() = delete; };
+template <class T, class C> requires (W) struct F<T *, C> { F() {} };
+constexpr bool a = dc<F<short *, char>>;";
+    const TYPE_CONSTRAINT: &str = "\
+int use = isp_v<unsigned long>;
+template <W T> using A = T;
+A<int> a;";
+    let (sat, short) = ("sat:F<short, char>", "partial:F<short *, char>");
+    // What is declared before, the holder, the constraint, the key, whether
+    // it is certified, and the variable key it leads to.
+    for (decl, holder, constraint, key, certified, leads_to) in [
+        // A body that cannot be enumerated charges, though the declaration
+        // holds no constraint-expression that charges for it.
+        (
+            "",
+            TYPE_CONSTRAINT,
+            "CB<sizeof([] { asm(\"\"); return isp_v<unsigned long>; }) == 1>",
+            "sat:A<int>",
+            false,
+            Some(CONSTRAINT_VAR),
+        ),
+        // So does a type written deeper than the walk goes.
+        ("", TYPE_CONSTRAINT, "CB<sizeof(int DEEP) == 8>", "sat:A<int>", false, None),
+        (
+            "",
+            TYPE_CONSTRAINT,
+            "CB<isp_v<unsigned long> || true>",
+            "sat:A<int>",
+            true,
+            Some(CONSTRAINT_VAR),
+        ),
+        // Nothing has read a variable whose initializer still waits.
+        // The lambda itself costs a lookup (WP-5645).
+        (
+            "",
+            PARTIAL,
+            "requires { [] { return !noexcept(isp_v<unsigned long>); }; }",
+            sat,
+            false,
+            None,
+        ),
+        // It waits where the walk is made and is decided after it, by the
+        // satisfaction check itself: the key gets its path from there.
+        ("", PARTIAL, "sizeof(T) == 2 && isp_v<unsigned long>", sat, true, Some(CONSTRAINT_VAR)),
+        ("", PARTIAL, "sizeof(T) == 2 + isp_v<unsigned long>", sat, true, Some(CONSTRAINT_VAR)),
+        (
+            "",
+            PARTIAL,
+            "requires { requires sizeof(T) == 2 + isp_v<unsigned long>; }",
+            sat,
+            true,
+            Some(CONSTRAINT_VAR),
+        ),
+        // The limit: named only, and instantiated by something else. The
+        // answer does not depend on the value: one path too many.
+        (
+            "int use = isp_v<unsigned long>;",
+            PARTIAL,
+            "requires { isp_v<unsigned long>; }",
+            sat,
+            true,
+            Some(CONSTRAINT_VAR),
+        ),
+        // A variable a body names charges also while it waits.
+        (
+            "template <class T> int nc = isp<T>::value;",
+            PARTIAL,
+            "requires { [] { return &nc<unsigned long>; }; }",
+            short,
+            false,
+            None,
+        ),
+        // A pattern without an initializer: there is nothing to wait for.
+        (
+            "template <class T> struct D { bool v = isp<T>::value; constexpr D() {} };
+template <class T> constexpr D<T> d;",
+            PARTIAL,
+            "true || d<unsigned long>.v",
+            sat,
+            false,
+            None,
+        ),
+        // Nor is there for an explicit instantiation declaration.
+        (
+            "template <class T> const bool cb = isp<T>::value;
+extern template const bool cb<unsigned long>;",
+            PARTIAL,
+            "bool(cb<unsigned long>)",
+            sat,
+            false,
+            Some("var-init:cb<unsigned long>"),
+        ),
+        // A static data member of a class template specialization is an
+        // instantiated variable, and has no key to lead to: a constraint
+        // that names one gets a satisfaction key for it.
+        ("using S8 = SM<unsigned long>;", PARTIAL, "bool(S8::v)", sat, false, None),
+        // A member access names the variable as a plain name does: the key
+        // leads to the default argument that chose the type of `v`,
+        // even though the enclosing sizeof is charged (WP-5645).
+        (
+            "struct A1 { char c; };
+struct A2 { char c[2]; };
+struct N {
+  template <class T, bool B = isp_v<T>> static const A1 v;
+  template <class T> static const A2 v<T, true>;
+};
+extern const N n;",
+            PARTIAL,
+            "sizeof(n.template v<unsigned long>.c) == 2",
+            sat,
+            false,
+            Some(CONSTRAINT_VAR),
+        ),
+        // A member template whose qualifier is lost, two classes below the
+        // specialization that the qualifier named.
+        (
+            "template <bool> struct pick { struct In { template <class T> struct s {}; }; };
+struct Z : pick<isp_v<unsigned long>>::In {};
+template <template <class> class X> struct TT {};",
+            PARTIAL,
+            "requires { typename TT<Z::s>; }",
+            sat,
+            false,
+            None,
+        ),
+        // A default argument that is written out is not read.
+        (
+            "template <class T, bool B = isp_v<T>> constexpr bool dv = !B;",
+            PARTIAL,
+            "dv<unsigned long, false>",
+            sat,
+            true,
+            None,
+        ),
+    ] {
+        for compat in [19, 22] {
+            for size in [1, 8] {
+                let unit = format!(
+                    "\
+template <class T> struct isp {{ static constexpr bool value = sizeof(T) == {size}; }};
+template <class T> constexpr bool isp_v = isp<T>::value;
+template <class T> struct SM {{ static constexpr bool v = isp<T>::value; }};
+template <class T, bool B> concept CB = B;
+template <class T> constexpr bool dc = __is_constructible(T);
+{decl}
+{}
+",
+                    holder.replace('W', constraint).replace("DEEP", &"*".repeat(130))
+                );
+                let w = ConstraintKeys::parse(&unit, compat);
+                let ctx = format!("{key} compat={compat}:\n{unit}\n{}", w.dump);
+                // WP-6315: a nested requirement without a dependent name that
+                // is not satisfied counts as skipped, and is charged.
+                let skipped = size == 8 && constraint.starts_with("requires { requires sizeof(T)");
+                assert_eq!(w.certified(key), Some(certified && !skipped), "{ctx}");
+                let vars: Vec<&str> = w.keys[key]
+                    .1
+                    .iter()
+                    .map(String::as_str)
+                    .filter(|k| k.starts_with("var-init:"))
+                    .collect();
+                assert_eq!(vars, Vec::from_iter(leads_to), "{ctx}");
+            }
+        }
+    }
+}
+
+/// WP-6281: what WP-5599 leaves as it was. A default template argument that
+/// is written on a later redeclaration of a variable template is not seen
+/// when the value of that default chooses an explicit specialization. The key
+/// of the partial specialization is then certified and leads nowhere, though
+/// the default decides the constraint. With the other value the default
+/// chooses the template itself, and the key leads to the default, or is
+/// charged if the default has no key. A change here is WP-6281's to make.
+#[test]
+fn wp6281_default_argument_on_a_later_redeclaration() {
+    for (default, certified) in [("isp_v<T>", true), ("isp_v<unsigned long>", false)] {
+        for compat in [19, 22] {
+            for (size, specialized) in [(8, true), (4, false)] {
+                let unit = format!(
+                    "\
+template <class T> struct isp {{ static constexpr bool value = sizeof(T) == {size}; }};
+template <class T> constexpr bool isp_v = isp<T>::value;
+template <class T, bool B> extern const bool v;
+template <class T, bool B = {default}> constexpr bool v = false;
+template <> constexpr bool v<unsigned long, true> = true;
+template <class T, class C> struct F {{ static constexpr int x = 0; }};
+template <class T, class C> requires (v<unsigned long>) struct F<T *, C> {{
+  static constexpr int x = 1;
+}};
+static_assert(F<short *, char>::x == {});
+",
+                    i32::from(specialized)
+                );
+                let w = ConstraintKeys::parse(&unit, compat);
+                let ctx = format!("compat={compat}:\n{unit}\n{}", w.dump);
+                let key = "partial:F<short *, char>";
+                assert_eq!(w.certified(key), Some(specialized || certified), "{ctx}");
+                // A dependent default leaves a satisfaction key even
+                // for the explicit specialization. It still has no edge
+                // to the default that chose that specialization.
+                let sat = (!specialized || certified).then_some(certified);
+                assert_eq!(w.certified("sat:F<short, char>"), sat, "{ctx}");
+                let leads = w.reaches(key, CONSTRAINT_VAR);
+                assert_eq!(leads, !specialized && certified, "{ctx}");
+            }
+        }
+    }
+}
+
+/// WP-6281: the same for a static data member of a class specialization
+/// whose initializer looks up nothing in a dependent scope. The member has no
+/// key, the satisfaction key is not charged for that, and it leads nowhere.
+#[test]
+fn wp6281_static_data_member_without_a_key() {
+    for (class, args) in [
+        ("template <bool B> struct SM { static constexpr bool v = B; };", "isp_v<unsigned long>"),
+        (
+            "template <class T> struct SM { static constexpr bool v = isp_v<unsigned long>; };",
+            "int",
+        ),
+    ] {
+        for compat in [19, 22] {
+            for (size, x) in [(8, 1), (4, 0)] {
+                let unit = format!(
+                    "\
+template <class T> struct isp {{ static constexpr bool value = sizeof(T) == {size}; }};
+template <class T> constexpr bool isp_v = isp<T>::value;
+{class}
+using X0 = SM<{args}>;
+template <class T, class C> struct F {{ static constexpr int x = 0; }};
+template <class T, class C> requires (X0::v) struct F<T *, C> {{
+  static constexpr int x = 1;
+}};
+static_assert(F<short *, char>::x == {x});
+"
+                );
+                let w = ConstraintKeys::parse(&unit, compat);
+                let ctx = format!("compat={compat}:\n{unit}\n{}", w.dump);
+                for key in ["partial:F<short *, char>", "sat:F<short, char>"] {
+                    assert_eq!(w.certified(key), Some(true), "{key} {ctx}");
+                    assert!(!w.reaches(key, CONSTRAINT_VAR), "{key} {ctx}");
+                }
+            }
+        }
+    }
+}
+
+/// WP-6056: what WP-5599 leaves as it was. A constraint that asks another
+/// concept, and one that calls a function whose default argument names the
+/// variable, have a certified key that does not lead to the variable, though
+/// the answer follows its value. A change here is WP-6056's to make.
+#[test]
+fn wp6056_constraint_through_a_concept_or_a_default_argument() {
+    for constraint in [
+        "CC<int>",
+        "!CC<int>",
+        "bool(CC<int>)",
+        "requires { requires CC<int>; }",
+        "requires { requires df(); }",
+    ] {
+        for compat in [19, 22] {
+            let satisfied = [1, 8].map(|size| {
+                let unit = format!(
+                    "\
+template <class T> struct isp {{ static constexpr bool value = sizeof(T) == {size}; }};
+template <class T> constexpr bool isp_v = isp<T>::value;
+constexpr bool df(bool b = isp_v<unsigned long>) {{ return b; }}
+template <class T> concept CC = isp_v<unsigned long>;
+template <class T> concept Q = ({constraint});
+template <Q T> constexpr bool ff(T) {{ return true; }}
+constexpr bool ff(...) {{ return false; }}
+template <class T> constexpr bool g() {{ return ff(T()); }}
+constexpr bool a = g<int>();
+"
+                );
+                let w = ConstraintKeys::parse(&unit, compat);
+                let ctx = format!("{constraint} compat={compat}:\n{}", w.dump);
+                assert_eq!(w.certified("sat:ff<int>"), Some(true), "{ctx}");
+                assert!(!w.reaches("sat:ff<int>", CONSTRAINT_VAR), "{ctx}");
+                let own = w
+                    .dump
+                    .lines()
+                    .find(|l| l.starts_with("keys  key=sat:ff@") && l.contains(" rows="));
+                !own.unwrap_or_else(|| panic!("{ctx}")).contains(" unsatisfied")
+            });
+            assert_ne!(satisfied[0], satisfied[1], "{constraint} {compat}");
+        }
+    }
+}
+
+/// WP-5599: a nested requirement instantiates the variables it names while
+/// the requires-expression is decided at its end, inside a substitution. The
+/// variable's key is placed at the name as written, whatever requirement or
+/// parameter stands between (spec/ast.md §18.14.12).
+#[test]
+fn wp5599_nested_requirement_places_the_variable_key() {
+    for (code, places) in [
+        ("bool b = requires { requires V<long>; };", &["long written:expr@3:30"][..]),
+        ("bool b = requires (int i) { requires V<long>; };", &["long written:expr@3:38"]),
+        (
+            "bool b = requires { requires V<long>; requires V<char>; };",
+            &["char written:expr@3:48", "long written:expr@3:30"],
+        ),
+        ("bool b = requires { [](int) {}; requires V<long>; };", &["long written:expr@3:42"]),
+        (
+            "bool b = requires { requires requires (int i) { i; requires V<long>; }; requires V<char>; };",
+            &["char written:expr@3:82", "long written:expr@3:61"],
+        ),
+        (
+            "template <class T> bool f() { return requires { requires V<long>; }; }",
+            &["long written:expr@3:58"],
+        ),
+        (
+            "template <class T> concept C = requires { requires V<long>; };",
+            &["long written:expr@3:52"],
+        ),
+    ] {
+        for compat in [19, 22] {
+            let unit = format!(
+                "\
+template <class T> struct isp {{ static constexpr bool value = sizeof(T) >= 1; }};
+template <class T> constexpr bool V = isp<T>::value;
+{code}
+"
+            );
+            let w = ConstraintKeys::parse(&unit, compat);
+            let mut got: Vec<String> = w
+                .dump
+                .lines()
+                .filter_map(|l| l.strip_prefix("keys  key=var-init:V@")?.split_once(" place="))
+                .map(|(key, place)| {
+                    let ty = key.split_once('<').unwrap().1.trim_end_matches('>');
+                    format!("{ty} {}", place.replace("t.cpp:", ""))
+                })
+                .collect();
+            got.sort();
+            assert_eq!(got, places, "compat={compat}:\n{unit}\n{}", w.dump);
+        }
+    }
+}
+
+/// WP-5599: a type requirement in the initializer of a variable template
+/// checks the constraint of `S` inside a substitution without a place, so the
+/// satisfaction key is certified and has none, whether the constraint depends
+/// on a template parameter or not. In a concept, and where `S<int>` is
+/// written, it has a place. The key still leads to the variable, or holds its
+/// row.
+#[test]
+fn wp5599_type_requirement_in_a_variable_initializer_has_no_place() {
+    for (code, place) in [
+        (
+            "template <class T> constexpr bool h = requires { typename S<T>; }; bool b = h<int>;",
+            "unplaced reason=unswept:spec-replay",
+        ),
+        (
+            "template <class T> concept h = requires { typename S<T>; }; bool b = h<int>;",
+            "subst:sat:h@4:28<int>",
+        ),
+        ("S<int> b;", "written:template@4:1"),
+    ] {
+        for constraint in ["T", "unsigned long"] {
+            for compat in [19, 22] {
+                let unit = format!(
+                    "\
+template <class T> struct isp {{ static constexpr bool value = sizeof(T) >= 1; }};
+template <class T> constexpr bool V = isp<T>::value;
+template <class T> requires V<{constraint}> struct S {{ }};
+{code}
+"
+                );
+                let w = ConstraintKeys::parse(&unit, compat);
+                let sat: Vec<&str> =
+                    w.dump.lines().filter_map(|l| l.strip_prefix("keys  key=sat:S@")).collect();
+                let at = |p: &str| sat.iter().any(|l| l.contains(p));
+                assert!(
+                    at("<int>")
+                        && at(" cert=1")
+                        && sat.iter().any(|l| l
+                            .replace("t.cpp:", "")
+                            .ends_with(&format!("<int> place={place}"))),
+                    "compat={compat}:\n{unit}\n{}",
+                    w.dump
+                );
+                assert_eq!(
+                    at(&format!("delegation=var-init:V@2:35<{constraint}>")),
+                    constraint != "T",
+                    "compat={compat}:\n{unit}\n{}",
+                    w.dump
+                );
+            }
+        }
+    }
+}
+
+/// WP-5599: a `typeid` inside a `sizeof` evaluates nothing, so its variable is
+/// not instantiated and an ill-formed initializer takes nothing from the
+/// satisfaction key: the key is the one the well-formed twin has. It holds a
+/// row for `r` where `A<T, 15>` depends on `T`; else the row is the pattern's.
+/// Only the dependent, ill-formed one is charged, which is one charge too many.
+/// The twin of `expr.typeid/polymorphic-operand-constant-not-needed.cpp`.
+#[test]
+fn wp5599_unevaluated_typeid_in_a_constraint_keeps_the_certificate() {
+    for operand in ["typeid(A<{}, 15>::r)", "A<{}, 15>::r"] {
+        for (arg, rows) in [("int", 0), ("T", 1)] {
+            for init in ["p0", "T::none"] {
+                for compat in [19, 22] {
+                    let unit = format!(
+                        "\
+#pragma GCC diagnostic ignored \"-Wunevaluated-expression\"
+namespace std {{ class type_info {{ public: virtual ~type_info(); }}; }}
+struct P {{ constexpr virtual ~P() {{}} }};
+inline constexpr P p0{{}};
+template <class T, int N> struct A {{ static constexpr const P &r = {init}; }};
+template <class T> concept K = sizeof({}) > 0 && sizeof(T) > 0;
+static_assert(K<int>);
+",
+                        operand.replace("{}", arg)
+                    );
+                    let w = ConstraintKeys::parse(&unit, compat);
+                    let key = if arg == "T" && init == "T::none" {
+                        "<int> rows=1 unaccounted=1 cert=0".to_owned()
+                    } else {
+                        format!("<int> rows={rows} unaccounted=0 cert=1")
+                    };
+                    assert!(
+                        w.dump
+                            .lines()
+                            .any(|l| l.starts_with("keys  key=sat:K@") && l.ends_with(&key)),
+                        "compat={compat}, {key}:\n{unit}\n{}",
+                        w.dump
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// WP-5599: a name that needs only the declaration of a variable template
+/// specialization ([temp.inst]/4, /8) reads which partial specialization
+/// declares it, although the initializer is not instantiated: the
+/// satisfaction key delegates to the accepted partial's key, and by it to the
+/// constraint that decided, wherever the name stands, whether or not the
+/// variable is usable in constant expressions, also when another name chose
+/// the specialization before. The two worlds differ in that constraint only.
+/// Where the constraint is charged, so is the reader.
+#[test]
+fn wp5599_named_variable_reads_its_partial_specialization() {
+    let first =
+        "template <class T> concept First = sizeof(bv<T *>) > 9;\nconstexpr bool f = First<short>;";
+    for operand in [
+        "sizeof(bv<T *>) > 2",
+        "__alignof__(bv<T *>) > 2",
+        "sizeof(decltype(bv<T *>)) > 2",
+        "sizeof(*&bv<T *>) > 2",
+        "noexcept(bv<T *>) && sizeof(bv<T *>) > 2",
+        "requires { requires sizeof(bv<T *>) > 2; }",
+        "requires { { bv<T *> } -> Big; }",
+        // Without a template parameter: named where the concept is written.
+        "sizeof(bv<short *>) > 2",
+    ] {
+        for (kind, before) in
+            [("constexpr", ""), ("constexpr", first), ("inline", ""), ("inline", first)]
+        {
+            for (size, charged) in [(1, false), (2, false), (1, true), (2, true)] {
+                let test = if charged {
+                    format!("[](auto x) {{ return sizeof(x); }}(T()) == {size}")
+                } else {
+                    format!("sizeof(T) == {size}")
+                };
+                let unit = format!(
+                    "\
+template <class T> struct isp {{ static constexpr bool value = {test}; }};
+template <class T> constexpr bool isp_v = isp<T>::value;
+template <class T> concept Big = sizeof(T) > 2;
+template <class T> {kind} int bv = 5;
+template <class T> requires isp_v<T> {kind} char bv<T *> = T::none;
+{before}
+template <class T> concept C = {operand};
+static_assert(C<short> == {});
+",
+                    size == 1
+                );
+                for compat in [19, 22] {
+                    let w = ConstraintKeys::parse(&unit, compat);
+                    let ctx = format!("compat={compat}\n{unit}\n{}", w.dump);
+                    // A requirement that fails is charged (WP-5745).
+                    let failed = size == 2 && operand.starts_with("requires");
+                    assert_eq!(w.certified("sat:C<short>"), Some(!charged && !failed), "{ctx}");
+                    if !charged {
+                        for k in ["partial:bv<short *>", "sat:bv<short>", "var-init:isp_v<short>"] {
+                            assert!(w.reaches("sat:C<short>", k), "{k} {ctx}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// spec/ast.md §18.14.11 (WP-5599): a constraint that names a variable
+/// template specialization without a template parameter leads to each default
+/// template argument that chose it, as the dependent form does.
+#[test]
+fn wp5599_named_variable_reads_its_default_argument() {
+    let bv = "\
+template <class T, bool B = isp_v<T>> constexpr int bv = 5;
+template <class T> constexpr char bv<T, true> = 1;";
+    let member = "\
+template <class T, bool B = isp_v<T>> static constexpr int bv = 5;
+template <class T> static constexpr char bv<T, true> = 1;";
+    let (h, hq) = (
+        format!("struct H {{ {member} }};"),
+        format!("template <class Q> struct H {{ {member} }};"),
+    );
+    // The second default reads the first.
+    let two = "\
+template <class T, bool A = isp_v<T>, bool B = A> constexpr int bv = 5;
+template <class T, bool A> constexpr char bv<T, A, true> = 1;";
+    let ty = "\
+template <class T, class U = typename pick<isp_v<T>>::type> constexpr int bv = 5;
+template <class T> constexpr char bv<T, char> = 1;";
+    let tt = "\
+template <class T, template <class> class U = pick<isp_v<T>>::template tt>
+constexpr int bv = 5;
+template <class T> constexpr char bv<T, pick<true>::tt> = 1;";
+    let partly = "\
+template <class T, class U = int, bool B = isp_v<T>> constexpr int bv = 5;
+template <class T, class U> constexpr char bv<T, U, true> = 1;";
+    let explicit = "\
+template <class T, bool B = isp_v<T>> constexpr int bv = 5;
+template <> constexpr char bv<short, true> = 1;";
+    let sizeof = "template <class T> concept C = sizeof(@) > 2;";
+    for (var, name, ask) in [
+        (bv, "bv<short>", sizeof),
+        (bv, "bv<T>", sizeof),
+        (two, "bv<short>", sizeof),
+        (ty, "bv<short>", sizeof),
+        (tt, "bv<short>", sizeof),
+        (partly, "bv<short, void>", sizeof),
+        (explicit, "bv<short>", sizeof),
+        (h.as_str(), "H::bv<short>", sizeof),
+        (hq.as_str(), "H<int>::template bv<short>", sizeof),
+        (bv, "bv<short>", "template <class T> concept C = @ == 5;"),
+        (bv, "bv<short>", "template <class T> concept C = sizeof(decltype(@)) > 2;"),
+        (bv, "bv<short>", "template <class T> concept C = noexcept(@) && sizeof(@) > 2;"),
+        (bv, "bv<short>", "template <class T> concept C = requires { requires @ == 5; };"),
+        (bv, "bv<short>", "template <class T> concept C = big(@);"),
+        (
+            bv,
+            "bv<short>",
+            "\
+template <class T> requires (sizeof(@) > 2) constexpr bool f(T) { return true; }
+template <class T> constexpr bool f(...) { return false; }
+template <class T> concept C = false;
+constexpr bool asked = f<short>(0);",
+        ),
+    ] {
+        for (size, charged) in [(1, false), (2, false), (1, true), (2, true)] {
+            let test = if charged {
+                format!("[](auto x) {{ return sizeof(x); }}(T()) == {size}")
+            } else {
+                format!("sizeof(T) == {size}")
+            };
+            let unit = format!(
+                "\
+template <class T> struct isp {{ static constexpr bool value = {test}; }};
+template <class T> constexpr bool isp_v = isp<T>::value;
+template <bool> struct pick {{ using type = int; template <class> struct tt {{}}; }};
+template <> struct pick<true> {{ using type = char; template <class> struct tt {{}}; }};
+constexpr bool big(int x) {{ return x > 2; }}
+{var}
+{}
+constexpr bool r = C<short>;
+",
+                ask.replace('@', name),
+            );
+            let key = if ask.contains("asked") { "sat:f<short>" } else { "sat:C<short>" };
+            for compat in [19, 22] {
+                let w = ConstraintKeys::parse(&unit, compat);
+                let ctx = format!("compat={compat}\n{unit}\n{}", w.dump);
+                assert_eq!(w.certified(key), Some(!charged), "{ctx}");
+                if !charged {
+                    assert!(w.reaches(key, "var-init:isp_v<short>"), "{ctx}");
+                }
+            }
+        }
+    }
+}
+
+/// WP-5599: a default template argument that depends on no parameter is
+/// decided where it is written and has no key, and a member template of a
+/// class specialization (`pick<isp_v<short>>::tt`) keeps no qualifier as a
+/// default. Nothing tells the constraint what decided them, so its key is
+/// charged; a default that names nothing leaves it certified.
+#[test]
+fn wp5599_fixed_default_argument_charges_a_constraint() {
+    for (head, ask, one, certified) in [
+        ("template <class T, bool B = isp_v<short>>", "bv<short>", "true", false),
+        ("template <class T, bool B = isp<short>::value>", "bv<short>", "true", false),
+        ("template <class T, bool B = (sizeof(isp<short>) == 1)>", "bv<short>", "false", false),
+        ("template <class T, class U = pick<isp_v<short>>::type>", "bv<short>", "char", false),
+        (
+            "template <class T, template <class> class U = pick<isp_v<short>>::tt>",
+            "bv<short>",
+            "pick<true>::tt",
+            false,
+        ),
+        ("template <class T, bool B = false>", "bv<short>", "true", true),
+        ("template <class T, class U = int *>", "bv<short>", "char", true),
+    ] {
+        for size in [1, 2] {
+            let unit = format!(
+                "\
+template <class T> struct isp {{ static constexpr bool value = sizeof(T) == {size}; }};
+template <class T> constexpr bool isp_v = isp<T>::value;
+template <bool> struct pick {{ using type = int; template <class> struct tt {{}}; }};
+template <> struct pick<true> {{ using type = char; template <class> struct tt {{}}; }};
+{head} constexpr int bv = 5;
+template <class T> constexpr char bv<T, {one}> = 1;
+template <class T> concept C = sizeof({ask}) > 2;
+static_assert(C<short> == (sizeof({ask}) == 4));
+"
+            );
+            for compat in [19, 22] {
+                let w = ConstraintKeys::parse(&unit, compat);
+                let ctx = format!("compat={compat}\n{unit}\n{}", w.dump);
+                assert_eq!(w.certified("sat:C<short>"), Some(certified), "{ctx}");
+            }
+        }
+    }
+}
+
+/// WP-5599: where a constraint writes a member template of a class
+/// specialization, the qualifier (`pick<isp_v<long>>`) is kept. So the key
+/// leads to what the qualifier names, and one that names nothing leaves the
+/// key certified. The default of a lambda's own template parameter keeps no
+/// qualifier, which charges. In the last three forms the member template is
+/// an argument of a class whose value is used: charged, and it leads there.
+#[test]
+fn wp5599_member_template_leads_to_its_qualifier() {
+    const Q: &str = "pick<isp_v<long>>";
+    let leads = |certified, reached| (Some(certified), reached);
+    for (constraint, expected) in [
+        (format!("{Q}::template tt<T>::v"), leads(true, true)),
+        (format!("{Q}::template tt<short>::v"), leads(true, true)),
+        (format!("{Q}::template in<int>::template tt<T>::v"), leads(true, true)),
+        (format!("requires {{ typename {Q}::template tt<T>; }}"), leads(true, true)),
+        (format!("sizeof(two<short, {Q}::template tt>) > 2"), leads(true, true)),
+        ("pick<true>::template tt<T>::v".to_owned(), leads(true, false)),
+        (
+            format!(
+                "requires {{ []<template <class> class U = {Q}::template tt>() -> U<T> {{ return {{}}; }}(); }}"
+            ),
+            leads(false, false),
+        ),
+        (format!("ho<{Q}::template tt>::v && sizeof(T) == 2"), leads(false, true)),
+        (format!("Ho<{Q}::template tt>::template Inner<T>::v"), leads(false, true)),
+        (
+            format!("ho<Ho<{Q}::template tt>::template Inner>::v && sizeof(T) == 2"),
+            leads(false, true),
+        ),
+    ] {
+        for size in [1, 8] {
+            let unit = format!(
+                "\
+template <class T> struct isp {{ static constexpr bool value = sizeof(T) == {size}; }};
+template <class T> constexpr bool isp_v = isp<T>::value;
+template <bool> struct pick {{
+  template <class T> struct tt {{ static constexpr bool v = sizeof(T) > 0; }};
+  template <class> struct in {{ template <class T> struct tt {{ static constexpr bool v = sizeof(T) > 0; }}; }};
+}};
+template <template <class> class X> struct ho {{ static constexpr bool v = X<short>::v; }};
+template <template <class> class X> struct Ho {{
+  template <class T> struct Inner {{ static constexpr bool v = X<T>::v; }};
+}};
+template <class T, template <class> class X> constexpr int two = 5;
+template <class T> concept C = {constraint};
+static_assert(C<short>);
+"
+            );
+            for compat in [19, 22] {
+                let w = ConstraintKeys::parse(&unit, compat);
+                let ctx = format!("compat={compat}\n{unit}\n{}", w.dump);
+                let got = (
+                    w.certified("sat:C<short>"),
+                    w.reaches("sat:C<short>", "var-init:isp_v<long>"),
+                );
+                assert_eq!(got, expected, "{ctx}");
+            }
+        }
+    }
+}
+
+/// WP-5599: every form of a constraint that names a variable specialization
+/// or a static data member without a template parameter, in three versions of
+/// the variable's value: false, true, and made true by an explicit
+/// specialization that leaves the variable without a key. Per cell: whether
+/// the `dc` keys of the instantiations without a candidate and with one are
+/// there, then the partial specialization's key and what it reaches (`!` when
+/// not certified).
+#[test]
+fn wp5599_constraint_forms() {
+    use std::fmt::Write as _;
+    let spec = "template <> struct isp<unsigned long> { static constexpr bool value = true; };";
+    for (constraint, expected) in WP5599_CONSTRAINT_FORMS {
+        for compat in [19, 22] {
+            let got = [(1, ""), (8, ""), (1, spec)].map(|(size, extra)| {
+                let partial = format!(
+                    "template <class T, class C> requires ({constraint}) struct F<T *, C> {{ F() {{}} }};"
+                );
+                let w = ConstraintKeys::parse(&constraint_variable_unit(size, extra, &partial), compat);
+                let has = |k: &str| if w.certified(k) == Some(true) { "yes" } else { "no" };
+                let mark = |k: &str| if w.certified(k) == Some(true) { "" } else { "!" };
+                let (dc, partial, _) = CONSTRAINT_DC_MATCH[0];
+                let Some((_, reached)) = w.keys.get(partial) else {
+                    return format!("{} {} none", has(CONSTRAINT_DC_OTHER[0]), has(dc));
+                };
+                let mut out = format!(
+                    "{} {} partial{}",
+                    has(CONSTRAINT_DC_OTHER[0]),
+                    has(dc),
+                    mark(partial)
+                );
+                for k in reached {
+                    let _ = write!(out, " {k}{}", mark(k));
+                }
+                out
+            });
+            assert_eq!(
+                got.each_ref().map(String::as_str),
+                expected,
+                "{constraint} compat={compat}"
+            );
+        }
+    }
+}
+
+/// WP-5599: the constraint of an alias template decides whether the alias
+/// has a key of its own, like its satisfaction key: the key stays where the
+/// constraint names a variable without a template parameter.
+#[test]
+fn wp5599_constrained_alias_keeps_its_key() {
+    let head = "\
+template <class T> struct isp { static constexpr bool value = sizeof(T) == 4; };
+template <> struct isp<short> { static constexpr bool value = true; };
+template <class T> constexpr bool dc = __is_constructible(T);
+";
+    // `w` looks nothing up, has a key, has none.
+    for (w, arg, sat) in [
+        ("sizeof(T) == 4", "int", false),
+        ("isp<T>::value", "int", true),
+        ("isp<T>::value", "short", false),
+    ] {
+        for (src, alias, key) in [
+            (
+                "template <class T> requires w<ARG> using B = T;\nB<char> b;",
+                "alias:B<char>",
+                "sat:B<char>",
+            ),
+            (
+                "template <class T> struct M { template <class U> requires w<ARG> using B = U; };
+M<int>::B<char> b;",
+                "alias:B<char>",
+                "sat:B<char>",
+            ),
+            (
+                "template <class T> requires w<ARG> using B = T;
+template <class T, class U = B<T>> struct D { D() {} };
+constexpr bool a = dc<D<char>>;",
+                "alias:B<char>",
+                "sat:B<char>",
+            ),
+            (
+                "template <class T> requires w<ARG> using B = T;
+template <class T, B<T> *P = nullptr> struct D { D() {} };
+constexpr bool a = dc<D<char>>;",
+                "alias:B<char>",
+                "sat:B<char>",
+            ),
+        ] {
+            for compat in [19, 22] {
+                let unit = format!(
+                    "{head}template <class T> constexpr bool w = {w};\n{}\n",
+                    src.replace("ARG", arg)
+                );
+                let k = ConstraintKeys::parse(&unit, compat);
+                assert!(k.certified(alias).is_some(), "{alias} {compat}:\n{unit}\n{}", k.dump);
+                assert_eq!(k.certified(key), Some(sat), "{key} {compat}:\n{unit}\n{}", k.dump);
+            }
+        }
+    }
+}
+
+/// WP-5599: `concept Q = w<int>` has the certificate of `concept Q = w<T>`,
+/// for both kinds of variable: one whose initializer looks something up, with
+/// a key the satisfaction refers to, and one whose initializer looks nothing
+/// up, without a key and so without an edge; that one is certified only where
+/// the satisfaction has the variable's own arguments. The certificate does
+/// not say that the variable is reached.
+#[test]
+fn wp5599_nondependent_constraint_certificate() {
+    // The initializer of `w`, a partial specialization of `w`, and the
+    // expected outcome of `Q<int>`: satisfied, certified, `w<int>` reached.
+    const ADDED: &str = "template <class T> constexpr bool w<T *> = false;";
+    for (init, added, satisfied, certified, reached) in [
+        // Looks something up; flips; changes without a flip; a partial added.
+        ("isp<T>::value", "", true, true, true),
+        ("!isp<T>::value", "", false, true, true),
+        ("isp<T>::value && true", "", true, true, true),
+        ("isp<T>::value", ADDED, true, false, false),
+        // Looks nothing up; the same three edits.
+        ("sizeof(T) == 4", "", true, true, false),
+        ("sizeof(T) == 8", "", false, true, false),
+        ("sizeof(T) < 5", "", true, true, false),
+        ("sizeof(T) == 4", ADDED, true, false, false),
+    ] {
+        for compat in [19, 22] {
+            // The last form substitutes another argument than the variable's: a
+            // variable without a key charges the satisfaction there.
+            for (arg, sub) in [("T", "int"), ("int", "int"), ("int", "char")] {
+                let certified = certified && (reached || sub == "int");
+                let sat = format!("sat:Q<{sub}>");
+                let unit = format!(
+                    "template <class T> struct isp {{ static constexpr bool value = sizeof(T) == 4; }};
+template <class T> constexpr bool w = {init};
+{added}
+template <class T> concept Q = w<{arg}>;
+template <class T> constexpr int use() {{ if constexpr (Q<T>) return 1; return 0; }}
+int u = use<{sub}>();
+"
+                );
+                let k = ConstraintKeys::parse(&unit, compat);
+                let outcome = k.dump.lines().any(|l| {
+                    l.contains("key=sat:Q@") && l.contains(" rows=") && l.contains(" unsatisfied")
+                });
+                assert_eq!(
+                    (!outcome, k.certified(&sat), k.reaches(&sat, "var-init:w<int>")),
+                    (satisfied, Some(certified), reached),
+                    "{init} {added:?} {arg} {sub} {compat}:\n{}",
+                    k.dump
+                );
+                assert!(
+                    k.dump.lines().any(|l| l.contains("'w' ->") && l.contains(" in=Q@")),
+                    "{init} {added:?} {arg} {sub} {compat}:\n{}",
+                    k.dump
+                );
+            }
+        }
+    }
+}
+
+/// WP-5599: a constraint that leads back to the variable or concept it
+/// belongs to gets its keys once; the walk to the variable's key ends.
+#[test]
+fn wp5599_constraint_recursion_ends() {
+    for (src, key) in [
+        // The partial specialization of `v` is constrained by `v` itself, by
+        // the primary template and by a specialization that matches it too.
+        (
+            "template <class T> constexpr bool v = sizeof(T) == 8;
+template <class T> requires v<unsigned long> constexpr bool v<T *> = true;
+constexpr bool a = v<int *> && v<int **>;",
+            "partial:v<int *>",
+        ),
+        (
+            "template <class T> constexpr bool v = false;
+template <class T> requires (sizeof(T) == 1 || v<char *>) constexpr bool v<T *> = true;
+constexpr bool a = v<long *>;",
+            "partial:v<long *>",
+        ),
+        // Two concepts and an alias template over one variable.
+        (
+            "template <class T> constexpr bool w = sizeof(T) == 8;
+template <class T> concept Q = w<unsigned long>;
+template <class T> concept R = requires { requires w<unsigned long>; requires Q<int>; };
+template <Q T> using A = T;
+template <class T> requires w<unsigned long> using B = T;
+template <class T> requires R<int> constexpr bool z = __is_same(A<T>, B<T>);
+constexpr bool a = z<int>;",
+            "sat:Q<int>",
+        ),
+    ] {
+        for compat in [19, 22] {
+            let k = ConstraintKeys::parse(src, compat);
+            assert!(k.certified(key).is_some(), "{key} {compat}:\n{src}\n{}", k.dump);
+        }
+    }
+}
+
+/// WP-6056: what a constraint without a template parameter names besides a
+/// variable that is instantiated has a written row at the constraint, and no
+/// path by key from the partial specialization's key: the key is certified
+/// and leads to nothing that names the entity. A change here is WP-6056's to
+/// make. The last two rows and the variable whose initializer names a
+/// template specialization (WP-5645) are withheld instead.
+#[test]
+fn wp6056_constraint_without_a_key_path() {
+    use std::fmt::Write as _;
+    // The declaration, the constraint, the spelling its row is on, and the
+    // partial specialization's key with what it reaches (`!`: not certified).
+    for (decl, constraint, row, expected) in [
+        ("constexpr bool nv = true;", "nv", "nv", "partial"),
+        ("constexpr bool nv = isp_v<unsigned long>;", "nv", "nv", "partial! sat:F<short, char>!"),
+        ("enum { en = 1 };", "en == 1", "en", "partial"),
+        ("struct S { int c; };", "sizeof(S) == 4", "S", "partial"),
+        ("struct S { int c; };", "alignof(S) == 4", "S", "partial"),
+        ("struct S { int c; };", "!__is_empty(S)", "S", "partial"),
+        ("struct S { static constexpr bool v = true; };", "S::v", "v", "partial"),
+        ("constexpr bool nf() { return true; }", "nf()", "nf", "partial"),
+        (
+            "template <class T> concept K = isp_v<T>;",
+            "K<unsigned long>",
+            "K",
+            "partial sat:F<short, char>",
+        ),
+        ("", "SM<unsigned long>::v", "v", "partial! sat:F<short, char>!"),
+        ("", "fn<unsigned long>()", "fn", "partial! sat:F<short, char>!"),
+    ] {
+        for compat in [19, 22] {
+            let partial = format!(
+                "template <class T, class C> requires ({constraint}) struct F<T *, C> {{ F() {{}} }};"
+            );
+            let w = ConstraintKeys::parse(&constraint_variable_unit(8, decl, &partial), compat);
+            let mark = |k: &str| if w.certified(k) == Some(true) { "" } else { "!" };
+            let key = CONSTRAINT_DC_MATCH[0].1;
+            let mut got = format!("partial{}", mark(key));
+            for k in &w.keys[key].1 {
+                let _ = write!(got, " {k}{}", mark(k));
+            }
+            assert_eq!(got, expected, "{constraint} compat={compat}:\n{}", w.dump);
+            assert!(
+                w.dump.lines().any(|l| l.contains(&format!("'{row}' ->")) && l.contains(" in=F@")),
+                "{constraint} compat={compat}:\n{}",
+                w.dump
+            );
+        }
+    }
+}
+
+/// WP-6056: a trait builtin that asks for a constructor whose constraint has
+/// no template parameter leaves a certified key with no row, delegation or
+/// charge: an edit of what the constraint reads changes the answer and
+/// nothing in the dump. A variable template specialization is the exception:
+/// its satisfaction key opens (WP-5599), so the edit shows.
+#[test]
+fn wp6056_constructor_constraint_asked_by_a_trait() {
+    for (decl, values, constraint, shows) in [
+        ("constexpr bool cv = @;", ["true ", "false"], "cv", false),
+        ("enum { en = @ };", ["1", "0"], "en == 1", false),
+        ("struct Z { char a[@]; };", ["1", "2"], "sizeof(Z) == 1", false),
+        ("struct Z { static constexpr bool v = @; };", ["true ", "false"], "Z::v", false),
+        ("constexpr bool fn() { return @; }", ["true ", "false"], "fn()", false),
+        ("constexpr bool fn(int i = @) { return i == 1; }", ["1", "2"], "fn()", false),
+        ("", ["1", "8"], "V<char>", true),
+        ("", ["1", "8"], "requires { requires V<char>; }", true),
+    ] {
+        for compat in [19, 22] {
+            let [a, b] = values.map(|v| {
+                let size = if decl.is_empty() { v } else { "1" };
+                let unit = format!(
+                    "\
+template <class T> struct isp {{ static constexpr bool value = sizeof(T) == {size}; }};
+template <class T> constexpr bool V = isp<T>::value;
+{}
+template <class T> struct G {{ G() requires ({constraint}) {{ }} }};
+template <class T> constexpr bool dc = __is_constructible(T);
+const int r = dc<G<int>>;
+int answer[r ? 1 : 2];
+",
+                    decl.replace('@', v)
+                );
+                let w = ConstraintKeys::parse(&unit, compat);
+                let dc = w.certified("var-init:dc<G<int>>");
+                assert!(shows || dc == Some(true), "{unit}\n{}", w.dump);
+                w.dump
+            });
+            assert_eq!(a != b, shows, "{constraint} compat={compat}:\n{a}\n{b}");
+        }
+    }
+}
+
+// A charge after the satisfied left side of `||`, the unsatisfied one of `&&`
+// or a failed nested requirement is that of a skipped operand (WP-6315).
+const WP5599_CONSTRAINT_FORMS: [(&str, [&str; 3]); 14] = [
+    (
+        "isp_v<unsigned long>",
+        [
+            "yes yes partial sat:F<short, char> var-init:isp_v<unsigned long>",
+            "yes yes partial sat:F<short, char> var-init:isp_v<unsigned long>",
+            "yes no partial! sat:F<short, char>!",
+        ],
+    ),
+    (
+        "isp_v<T>",
+        [
+            "yes yes partial sat:F<short, char> var-init:isp_v<short>",
+            "yes yes partial sat:F<short, char> var-init:isp_v<short>",
+            "yes yes partial sat:F<short, char> var-init:isp_v<short>",
+        ],
+    ),
+    (
+        "isp_v<unsigned long> || isp_v<unsigned long>",
+        [
+            "yes yes partial sat:F<short, char> var-init:isp_v<unsigned long>",
+            "yes no partial! sat:F<short, char>! var-init:isp_v<unsigned long>",
+            "yes no partial! sat:F<short, char>!",
+        ],
+    ),
+    (
+        "isp_v<unsigned long> && yes_v<int>",
+        [
+            "yes no partial! sat:F<short, char>! var-init:isp_v<unsigned long>",
+            "yes no partial! sat:F<short, char>! var-init:isp_v<unsigned long>",
+            "yes no partial! sat:F<short, char>!",
+        ],
+    ),
+    (
+        "isp_v<unsigned long> || noexcept(isp_v<T>)",
+        [
+            "yes yes partial sat:F<short, char> var-init:isp_v<unsigned long>",
+            "yes no partial! sat:F<short, char>! var-init:isp_v<unsigned long>",
+            "yes no partial! sat:F<short, char>!",
+        ],
+    ),
+    (
+        "isp_v<unsigned long> || fn<unsigned long>()",
+        [
+            "no no partial! sat:F<short, char>! var-init:isp_v<unsigned long>",
+            "no no partial! sat:F<short, char>! var-init:isp_v<unsigned long>",
+            "no no partial! sat:F<short, char>!",
+        ],
+    ),
+    (
+        "SM<unsigned long>::v",
+        [
+            "yes no partial! sat:F<short, char>!",
+            "yes no partial! sat:F<short, char>!",
+            "yes no partial! sat:F<short, char>!",
+        ],
+    ),
+    (
+        "!SM<unsigned long>::v",
+        [
+            "yes no partial! sat:F<short, char>!",
+            "yes no partial! sat:F<short, char>!",
+            "yes no partial! sat:F<short, char>!",
+        ],
+    ),
+    (
+        "CC<T>",
+        [
+            "yes yes partial sat:CC<short> sat:F<short, char> var-init:isp_v<unsigned long>",
+            "yes yes partial sat:CC<short> sat:F<short, char> var-init:isp_v<unsigned long>",
+            "yes no partial! sat:CC<short>! sat:F<short, char>!",
+        ],
+    ),
+    (
+        "requires { isp_v<unsigned long>; }",
+        [
+            "yes yes partial sat:F<short, char>",
+            "yes yes partial sat:F<short, char>",
+            "yes yes partial sat:F<short, char>",
+        ],
+    ),
+    (
+        "requires (T t) { requires isp_v<unsigned long>; t; }",
+        [
+            "yes no partial! sat:F<short, char>! var-init:isp_v<unsigned long>",
+            "yes yes partial sat:F<short, char> var-init:isp_v<unsigned long>",
+            "yes no partial! sat:F<short, char>!",
+        ],
+    ),
+    (
+        "[] { return isp_v<unsigned long>; }()",
+        [
+            "yes no none",
+            "yes no partial! sat:F<short, char>! var-init:isp_v<unsigned long>",
+            "no no partial! sat:F<short, char>!",
+        ],
+    ),
+    (
+        "sizeof(char[isp_v<unsigned long> + 1]) == 2",
+        [
+            "yes yes partial sat:F<short, char> var-init:isp_v<unsigned long>",
+            "yes yes partial sat:F<short, char> var-init:isp_v<unsigned long>",
+            "no no partial! sat:F<short, char>!",
+        ],
+    ),
+    (
+        "dc<F<long, char>> || isp_v<unsigned long>",
+        [
+            "yes yes partial sat:F<short, char> var-init:dc<F<long, char>> var-init:isp_v<unsigned long>",
+            "yes yes partial sat:F<short, char> var-init:dc<F<long, char>> var-init:isp_v<unsigned long>",
+            "yes no partial! sat:F<short, char>! var-init:dc<F<long, char>>",
+        ],
+    ),
+];
