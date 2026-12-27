@@ -1,5 +1,5 @@
 13:9-13:10  expr  'f' -> f@12:5 in=a@13:5 adl-ns= routes=ord(::->f@12:5) mark=@13:5
-15:9-15:10  expr  'f' -> f@12:5 in=b@15:5 adl-ns= routes=ord(::->f@12:5) mark=@15:5
+15:9-15:10  expr  'f' -> f@12:5 in=b@15:5 adl-ns= routes=ord(::->f@12:5) cand=ord(f@12:5,f@14:5)+adl() mark=@15:5
 18:14-18:18  expr  'late' -> Outer::late@22:24 in=Outer::init@18:7 mark=@22:24
 17:22-17:26  expr  'late' -> Outer::late@22:24 in=Outer::get@17:7 mark=@22:24
 17:29-17:34  type  'Inner' -> Outer::Inner@19:10 in=Outer::get@17:7 mark=@22:24

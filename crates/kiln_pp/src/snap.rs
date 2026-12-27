@@ -228,6 +228,11 @@ impl Preprocessor<'_, '_> {
             return Err(format!("Preprocessor.frames: {} open", self.frames.len()));
         }
         self.main_file = Some(file);
+        self.sm.set_main_file(file);
+        // The `-include`s of the prefix are this run's too.
+        if let Some(b) = self.predef_file {
+            self.sm.add_command_line_buffer(b);
+        }
         if let Some(r) = self.record.as_deref_mut()
             && let Some(prev) = r.set_main_file(file)
         {
@@ -257,6 +262,7 @@ impl Preprocessor<'_, '_> {
         }
         let b = self.sm.add_virtual("<built-in>", text).map_err(|e| e.to_string())?;
         self.push_file(b, None, None, None, false, false);
+        self.sm.add_command_line_buffer(b);
         self.predef_file = Some(b);
         Ok(())
     }

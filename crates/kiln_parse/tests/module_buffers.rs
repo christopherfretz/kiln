@@ -104,6 +104,7 @@ fn parse(case: &Case<'_>, given: Given<'_>, env: Env<'_>) -> Outcome {
     let mut ppo = PpOptions::new(opts.std);
     ppo.parser_pragmas = true;
     ppo.modules = Some(ModuleOptions {
+        build: "test".to_owned(),
         module_files,
         module_buffers,
         prebuilt_paths,

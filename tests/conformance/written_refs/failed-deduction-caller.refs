@@ -5,14 +5,14 @@
 12:47-12:51  expr  'pick' -> (dependent) in=PickResult@12:25 held def=2+adl
 12:47-12:51  expr  'pick' def=pick@9:36
 12:47-12:51  expr  'pick' def=pick@10:6
-12:47-12:51  expr  'pick' -> pick@10:6 spec=PickResult@12:25 how=both adl-ns=:: adl-cls=Empty@7:8 adl-bring=::<-Empty@7:8 routes=ord(::->pick@10:6),adl-ns(::->pick@10:6)
-12:47-12:51  expr  'pick' -> pick@10:6 key=alias:PickResult@12:25<Empty> how=both adl-ns=:: adl-cls=Empty@7:8 adl-bring=::<-Empty@7:8 routes=ord(::->pick@10:6),adl-ns(::->pick@10:6)
+12:47-12:51  expr  'pick' -> pick@10:6 spec=PickResult@12:25 how=both adl-ns=:: adl-cls=Empty@7:8 adl-bring=::<-Empty@7:8 routes=ord(::->pick@10:6),adl-ns(::->pick@10:6) cand=adl(pick@10:6,pick@9:36)
+12:47-12:51  expr  'pick' -> pick@10:6 key=alias:PickResult@12:25<Empty> how=both adl-ns=:: adl-cls=Empty@7:8 adl-bring=::<-Empty@7:8 routes=ord(::->pick@10:6),adl-ns(::->pick@10:6) cand=adl(pick@10:6,pick@9:36)
 12:52-12:53  type  'T' -> T@12:16 in=PickResult@12:25
 13:57-13:61  expr  'pick' -> (dependent) in=PicksInt@13:27 held def=2+adl
 13:57-13:61  expr  'pick' def=pick@9:36
 13:57-13:61  expr  'pick' def=pick@10:6
-13:57-13:61  expr  'pick' -> pick@10:6 spec=PicksInt@13:27 how=both adl-ns=:: adl-cls=Empty@7:8 adl-bring=::<-Empty@7:8 routes=ord(::->pick@10:6),adl-ns(::->pick@10:6)
-13:57-13:61  expr  'pick' -> pick@10:6 key=sat:PicksInt@13:27<Empty> how=both adl-ns=:: adl-cls=Empty@7:8 adl-bring=::<-Empty@7:8 routes=ord(::->pick@10:6),adl-ns(::->pick@10:6) unsatisfied
+13:57-13:61  expr  'pick' -> pick@10:6 spec=PicksInt@13:27 how=both adl-ns=:: adl-cls=Empty@7:8 adl-bring=::<-Empty@7:8 routes=ord(::->pick@10:6),adl-ns(::->pick@10:6) cand=adl(pick@10:6,pick@9:36)
+13:57-13:61  expr  'pick' -> pick@10:6 key=sat:PicksInt@13:27<Empty> how=both adl-ns=:: adl-cls=Empty@7:8 adl-bring=::<-Empty@7:8 routes=ord(::->pick@10:6),adl-ns(::->pick@10:6) cand=adl(pick@10:6,pick@9:36) unsatisfied
 13:62-13:63  type  'T' -> T@13:16 in=PicksInt@13:27
 15:36-15:41  type  'Empty' -> Empty@7:8 in=static_assert@15:1 routes=ord(::->Empty@7:8)
 15:25-15:35  template  'PickResult' -> PickResult@12:25 in=static_assert@15:1 routes=ord(::->PickResult@12:25)
@@ -21,9 +21,10 @@
 keys  key=alias:PickResult@12:25<Empty> rows=1 unaccounted=0 cert=1
 keys  key=alias:PickResult@12:25<Empty> delegation=deduce:pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Empty>#signature/e0
 keys  key=alias:PickResult@12:25<Empty> place=written:template@15:25
-keys  key=alias:PickResult@12:25<Empty> made=spec:12:47-12:51 expr 'pick' -> pick@10:6 spec=PickResult@12:25 how=both adl-ns=:: adl-cls=Empty@7:8 adl-bring=::<-Empty@7:8 routes=ord(::->pick@10:6),adl-ns(::->pick@10:6)
+keys  key=alias:PickResult@12:25<Empty> made=spec:12:47-12:51 expr 'pick' -> pick@10:6 spec=PickResult@12:25 how=both adl-ns=:: adl-cls=Empty@7:8 adl-bring=::<-Empty@7:8 routes=ord(::->pick@10:6),adl-ns(::->pick@10:6) cand=adl(pick@10:6,pick@9:36)
 keys  key=alias:PickResult@12:25<Empty> root[0]=decltype(pick(Empty{}))
-keys  key=deduce:pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Empty>#signature/e0 rows=1 unaccounted=0 failed cert=1
+keys  key=deduce:pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Empty>#signature/e0 rows=1 unaccounted=0 failed parameter-only=1 cert=1
+keys  key=deduce:pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Empty>#signature/e0 skipped-at=9:41 reason=parameter-only
 keys  key=deduce:pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Empty>#signature/e0 fail=sema_typename_nested_not_found at=9:31
 keys  key=deduce:pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Empty>#signature/e0 place=spec:expr@12:47 in=PickResult@12:25
 keys  key=deduce:pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Empty>#signature/e0 place=spec:expr@13:57 in=PicksInt@13:27
@@ -32,6 +33,6 @@ keys  key=deduce:pick(type-parameter-0-0) -> typename type-parameter-0-0::type t
 keys  key=sat:PicksInt@13:27<Empty> rows=1 unaccounted=0 unsatisfied cert=1
 keys  key=sat:PicksInt@13:27<Empty> delegation=deduce:pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Empty>#signature/e0
 keys  key=sat:PicksInt@13:27<Empty> place=written:concept@16:16
-keys  key=sat:PicksInt@13:27<Empty> made=spec:13:57-13:61 expr 'pick' -> pick@10:6 spec=PicksInt@13:27 how=both adl-ns=:: adl-cls=Empty@7:8 adl-bring=::<-Empty@7:8 routes=ord(::->pick@10:6),adl-ns(::->pick@10:6)
+keys  key=sat:PicksInt@13:27<Empty> made=spec:13:57-13:61 expr 'pick' -> pick@10:6 spec=PicksInt@13:27 how=both adl-ns=:: adl-cls=Empty@7:8 adl-bring=::<-Empty@7:8 routes=ord(::->pick@10:6),adl-ns(::->pick@10:6) cand=adl(pick@10:6,pick@9:36)
 keys  key=sat:PicksInt@13:27<Empty> root[0]=__is_same(decltype(pick(Empty{})), int)
 token-less  10:25  builtin-conversion -> (builtin) in=pick@10:6 how=builtin

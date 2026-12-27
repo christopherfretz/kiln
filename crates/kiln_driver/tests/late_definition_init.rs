@@ -47,16 +47,14 @@
 //! exits with 1 where 6 is right.
 //!
 //! The `member_default_*` rows call a function in a default member
-//! initializer. kiln does not see that call as a side effect (WP-5909), so
-//! it drops the unused variables, whose recorded word `dynamic` is right,
-//! and records `early-static` for the others where `dynamic` is right. The
-//! two `*_extern` programs, whose variable is always emitted, are right.
+//! initializer. It counts as a side effect even for an unused variable
+//! (WP-5909). The call keeps its variable from waiting for a later fold.
 //!
 //! The `waiting_*` rows are objects of each kind of type that wait for the end
 //! of the unit, the `effect_*` rows what counts as a side effect, which keeps
 //! a variable from waiting, the `override_*` rows virtual members of class
 //! template specializations, the `array_later_*` rows reads of an array
-//! whose bound comes later, and the `mark_by_*` rows the ways to reach a
+//! whose bound comes later (`array_never_*`: never), and the `mark_by_*` rows the ways to reach a
 //! function without naming it in an expression.
 #![forbid(unsafe_code)]
 

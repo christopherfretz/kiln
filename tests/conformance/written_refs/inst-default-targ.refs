@@ -45,10 +45,10 @@ spec-miss  41:58 spec=pick@41:74 frame=discarded-no-key
 44:87-44:88  nns  'n' -> n@18:11 in=use@43:5 routes=ord(::->n@18:11)
 44:90-44:91  type  'S' -> n::S@19:8 q=44:87 in=use@43:5 routes=qual(n@18:11->n::S@19:8)
 44:82-44:86  expr  'make' -> Host::make<n::S, 4>@37:55 found=Host::make@37:55 q=44:76 in=use@43:5
-45:10-45:14  expr  'pick' -> pick<n::S, 4>@40:46 found=pick@40:46 in=use@43:5 adl-ns=n@18:11 adl-cls=n::S@19:8 adl-bring=n@18:11<-n::S@19:8 routes=ord(::->pick@40:46)
+45:10-45:14  expr  'pick' -> pick<n::S, 4>@40:46 found=pick@40:46 in=use@43:5 adl-ns=n@18:11 adl-cls=n::S@19:8 adl-bring=n@18:11<-n::S@19:8 routes=ord(::->pick@40:46) cand=ord(pick@40:46,pick@41:74)+adl()
 45:15-45:16  nns  'n' -> n@18:11 in=use@43:5 routes=ord(::->n@18:11)
 45:18-45:19  type  'S' -> n::S@19:8 q=45:15 in=use@43:5 routes=qual(n@18:11->n::S@19:8)
-45:28-45:32  expr  'pick' -> pick<n::W, 4, 4>@41:74 found=pick@41:74 in=use@43:5 adl-ns=n@18:11 adl-cls=n::W@25:8 adl-bring=n@18:11<-n::W@25:8 routes=ord(::->pick@41:74)
+45:28-45:32  expr  'pick' -> pick<n::W, 4, 4>@41:74 found=pick@41:74 in=use@43:5 adl-ns=n@18:11 adl-cls=n::W@25:8 adl-bring=n@18:11<-n::W@25:8 routes=ord(::->pick@41:74) cand=ord(pick@40:46,pick@41:74)+adl()
 45:33-45:34  nns  'n' -> n@18:11 in=use@43:5 routes=ord(::->n@18:11)
 45:36-45:37  type  'W' -> n::W@25:8 q=45:33 in=use@43:5 routes=qual(n@18:11->n::W@25:8)
 token-less  23:28  builtin-conversion -> (builtin) in=n::U::s@23:15 how=builtin

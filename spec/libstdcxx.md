@@ -18,9 +18,12 @@ cargo xtask libstdcxx [options]
 
 | Option | Meaning |
 |---|---|
-| `--std <std>` | `c++26` (default), `c++23`, `c++20`, `c++17`, `c++14` or `c++11`. Each standard has its own region of the report. The two levels before C++17 gate the rules that act only there (C++14 copy-initialization, `auto_ptr`; WP-1513). |
+| `--std <std>` | `c++26` (default), `c++23`, `c++20`, `c++17`, `c++14` or `c++11`, or the `gnu++` form of one of them (`gnu++23`; WP-5911), where `__STRICT_ANSI__` is absent and libstdc++ takes its extension paths. Each standard has its own region of the report. The two levels before C++17 gate the rules that act only there (C++14 copy-initialization, `auto_ptr`; WP-1513). |
 | `--headers <dir>` | The libstdc++ include directory to enumerate. Default: the newest `/usr/include/c++/<version>` whose name is dot-separated numbers, compared numerically (Debian's `libstdc++-N-dev` layout; `v1`, libc++'s, never matches). Both compilers still find their headers through their own `-stdlib=libstdc++` search (`spec/driver.md` "Header search"); the option only chooses what to enumerate. |
 | `--gcc-toolchain <dir>` | Passed to both compilers as `--gcc-toolchain=<dir>` (spec/driver.md "Toolchain"), so they take libstdc++ from that GCC installation; the default `--headers` becomes the newest `<dir>/include/c++/<version>`. For GCC 16.1: `--gcc-toolchain $KILN_GCC16_ROOT/usr/local` (docs/VALIDATION.md "GCC 16.1 header sweep"; WP-525). |
+| `--sysroot <dir>` | Passed to both compilers as `--sysroot=<dir>`, so they take the C library's headers from there. The path must be absolute (the compiles run in a scratch directory). For a GCC toolchain under a sysroot give `--gcc-toolchain` too; alone, the default `--headers` becomes the newest `<dir>/usr/include/c++/<version>` (WP-5911). |
+| `-fPIC` | Passed to both compilers (WP-5911). |
+| `--experimental` | Compile the library TS headers too: the extension-less files directly in the include directory's `experimental/`, named `experimental/<h>`, after the others. An include directory without it is a tool error (WP-5911). |
 | `--profile <p>` | The cargo profile the implicit build uses: `debug`, `harness` (default) or `release` (`spec/libcxx.md` "Build profiles"). |
 | `--compiler <path>` | kiln binary. Default: `cargo build --profile <p> -p kiln_driver`, then `kiln++`. The report's command names `--profile <p>`, or `--compiler <kiln++>` when this is given. |
 | `--clang <path>` | The reference compiler. Default `clang++-19`. If it cannot report a version, a warning is printed and the run continues without a reference column. The console, the summary line and the page name it by its file name (`clang++-22` for `--clang /usr/bin/clang++-22`), and the page's command line repeats a non-default `--clang` (WP-1522). |
@@ -43,6 +46,8 @@ headers (`<cstdio>`, `<ccomplex>`, ...). It leaves out every subdirectory
 `parallel/`, `pstl/`, `tr1/`, `tr2/`: implementation detail, extensions,
 technical specifications, parallel mode) and the `.h` and `.tcc` files
 (`<cxxabi.h>`, `<math.h>`, ...). For Debian's GCC 14 this is 109 headers.
+`--experimental` adds the files of `experimental/` that meet the same rule;
+`experimental/bits/` stays out.
 
 ## Commands
 
@@ -55,6 +60,9 @@ that directory, which is removed afterwards:
 kiln++     -resource-dir <repo>/resource -std=<std> -stdlib=libstdc++ -fsyntax-only -ferror-limit=0 t.cpp
 clang++-19                               -std=<std> -stdlib=libstdc++ -fsyntax-only -ferror-limit=0 t.cpp
 ```
+
+`--gcc-toolchain=<dir>`, `--sysroot=<dir>` and `-fPIC` follow
+`-ferror-limit=0`, in this order, those that were given.
 
 Each compile is measured like a `bench` compile (`util::process::run_measured`:
 wall clock from spawn to reap, peak RSS via GNU time `%M`), under the timeout
@@ -100,9 +108,15 @@ The region contains:
   percentiles are nearest-rank over all headers.
 - A run table: kiln version and commit, the reference compiler's version,
   `_GLIBCXX_RELEASE` and `__GLIBCXX__` (from `-E -dM` of `<version>`, by
-  the reference compiler, else kiln) with the include directory, the header
-  selection, the command, the shared flags, the limits, the RSS source and
-  the wall time.
+  the reference compiler, else kiln, with the run's `--gcc-toolchain` and
+  `--sysroot`) with the include directory, the header selection, the
+  command, the shared flags, the limits, the RSS source and the wall time.
+  The command names every option that changes a result, except the limits,
+  which have their own row. The command and the flags show no path of the
+  host: a directory given with `--headers`, `--gcc-toolchain` or
+  `--sysroot` is `<dir>`, and `--clang` has the file name alone. In the
+  include directory, the part that `--gcc-toolchain` or `--sysroot` names
+  is `<dir>` too (WP-5911).
 - **Headers**: one row per header with the columns `header`, `kiln`
   (status), `errors`, `first error` (kiln's; the crash key for a crash),
   `clang++-19` (`ok`, `**rejects** (n): first error`, `**timeout**`, ...,
@@ -123,10 +137,15 @@ work packages) lives outside the markers.
 Unit tests in `xtask/src/libstdcxx/*.rs`, with the fixture include tree
 `xtask/fixtures/libstdcxx/include/c++/{9,14,v1}`:
 - `mod.rs`: options; header enumeration (extension-less files only, every
-  skipped directory present in the fixture, `.h`/`.tcc` left out); the
-  numeric choice of the default version directory; globs.
-- `run.rs`: outcome classification, error counting, path shortening, crash
-  keys, memory kills, timeouts.
+  skipped directory present in the fixture, `.h`/`.tcc` left out), with and
+  without `experimental/`; the numeric choice of the default version
+  directory, and its base with a toolchain and a sysroot; globs; the
+  options in the run's configuration; the page's command, and its rows
+  without a directory of the host.
+- `run.rs`: the shared flags with and without the optional ones, as run and
+  as the page shows them; the command that asks for the library's version;
+  outcome classification, error counting, path shortening, crash keys,
+  memory kills, timeouts.
 - `report.rs`: percentiles, the summary line, page rendering (rows, the
   reference-rejects column, clusters excluding reference-rejected headers),
   per-standard region splicing.

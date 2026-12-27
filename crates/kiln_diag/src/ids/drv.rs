@@ -172,6 +172,13 @@ drv_unsupported_target = Error (1) "unsupported target '{0}' (kiln supports aarc
 // WP-3900: `KILN_DECL_ORDER_VERIFY=1`, the declaration-order checker
 // (spec/ast.md §4.6): one error per violation.
 drv_verify_decl_order = Error (1) "kiln internal check failed (KILN_DECL_ORDER_VERIFY): {0}";
+// WP-5619: `KILN_VERIFY_HELD_VARS=1`, the held-variable check
+// (spec/ast.md §5.1): one error per violation, at the variable.
+drv_verify_held_vars = Error (1) "kiln internal check failed (KILN_VERIFY_HELD_VARS): {0}";
+// WP-5596: `KILN_VERIFY_LEXICAL_LISTS=1`, the lexical list check
+// (spec/ast.md §6.1): one error per class or enumeration that is not in
+// exactly one lexical list at its point of declaration.
+drv_verify_lexical_lists = Error (1) "kiln internal check failed (lexical lists): {0}";
 // WP-5141: `KILN_VERIFY_ODR_USES=1`, the odr-use record check
 // (spec/ast.md §29.6.10): one error per entity a definition (V1) or the
 // module (V2) uses while the query answers `NotUsed`.

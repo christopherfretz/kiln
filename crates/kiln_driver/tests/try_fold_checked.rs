@@ -2277,8 +2277,8 @@ int f() { return y.v; }
 }
 
 // Round-5 item 4: `Oven::static_init` must enable checking under `track_c19` (matching
-// `fold_constant_init`) so memo hits propagate stored `FoldFlags` and `static_init_facts` stamps
-// `Ast::eval_rejected` accurately.
+// `fold_constant_init`) so the declaration retains the memoized `FoldFlags`
+// and recording the fact reads them from `Ast::eval_rejected`.
 #[test]
 fn round5_item4_static_init_propagates_memo_flags() {
     let src = r"
@@ -2313,10 +2313,14 @@ static int second = read_seed(3);
                 && tu.ast.decls.get(d).name().as_ident() == Some(second_sym)
         })
         .expect("second decl");
+    // The declaration evaluates the call first. Recording the fact reuses
+    // that value and its flags without recording another rejection.
+    assert_eq!(tu.ast.static_init_record(second_decl).expect("a fact").rejected, 0);
     let bits = tu.ast.var_eval_rejected(second_decl);
+    assert_eq!(tu.ast.var_value_rejected(second_decl), bits);
     assert!(
         bits & FoldFlags::ENUM_RANGE.bits() != 0,
-        "static_init memo hit must stamp ENUM_RANGE onto `second`, got bits={bits:#x}"
+        "static_init memo hit must record ENUM_RANGE for `second`, got bits={bits:#x}"
     );
 }
 
