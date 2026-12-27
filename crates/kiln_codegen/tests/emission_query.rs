@@ -581,8 +581,7 @@ fn compare_unit_symbols(
         };
         let pointee = t.trim_start_matches('P').trim_start_matches('K');
         let fundamental = match pointee.as_bytes() {
-            [b] => b.is_ascii_lowercase(),
-            [b'D', b] => b.is_ascii_lowercase(),
+            [b] | [b'D', b] => b.is_ascii_lowercase(),
             _ => false,
         };
         (runtime && fundamental)
