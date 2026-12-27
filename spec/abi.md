@@ -2852,13 +2852,101 @@ The accessor looks for these forms in the unit, or the mangler notes them
 as it writes a name (`mangle::Doubts`), and only when the accessor asks:
 code generation is not touched.
 
-**g++.** Kiln has clang's mangler only. `Ok` is given for the forms the
-differential test proves equal: functions, variables, constructors and
-destructors that other units can name, and a static local that is the
-only one of its name in such a function, declared in named namespaces and
-classes, whose signature is made of fundamental, class and enumeration
-types, pointers and references, and specializations over these types (an
-alias of a dependent type is not among them).
+**g++.** Kiln has clang's mangler, with a mode for one form g++ writes
+otherwise. `Ok` is given for the forms the differential test proves
+equal: functions, variables, constructors and destructors that other
+units can name, and a static local that is the only one of its name in
+such a function, declared in named namespaces and classes, whose
+signature is made of fundamental, class and enumeration types, pointers
+and references, and specializations over these types.
+
+The form written otherwise is the qualifier of a dependent name in an
+expression of a signature (`X<T>::value`, WP-6761). g++ writes `sr` and
+the type with its namespace, substituted, with no `E` after it; clang
+writes the qualifier as spelled:
+
+| Written in namespace `n` | g++ | clang |
+|---|---|---|
+| `X<T>::value`, `X` of `n` | `srNS_1XIT_EE5value` | `sr1XIT_EE5value` |
+| `X<T>::value`, `X` global | `sr1XIT_E5value` | `sr1XIT_EE5value` |
+| `std::X<T>::value` | `srSt1XIT_E5value` | `sr3std1XIT_EE5value` |
+| the same type again | `srS5_5value` | as the first time |
+
+The mode is a field of the mangler's table
+(`mangle::AnonIds::with_gnu_qualifiers`) that only the accessor sets, and
+only for g++: the names kiln emits are clang's. A signature with such a
+name is given when all of it is made of the types above and of
+
+- specializations of class templates of a namespace without a parameter
+  pack, their omitted default type arguments included, the member types
+  and member templates of these and of template parameters, and alias
+  templates of a namespace that name such a specialization, or a member of
+  one, over each of their parameters (`std::enable_if_t`);
+- the expressions `X<T>::value`, `X<T>::f()`, `!`, `&&`, `||`, `+` and
+  `==` over these, `int` and `bool` literals and parentheses, as template
+  arguments; and `decltype` of one of the first two.
+
+Three forms made of these are refused, because g++ writes them otherwise:
+
+- A constant argument of a parameter whose type depends on the template's
+  other parameters. The parameter's type decides. While it is dependent
+  with the arguments given, g++ writes an expression, for a literal too
+  (`template <class T, T V> struct C`: `C<T, 3>` is `1CIT_XLi3EE`, not
+  `Li3E`); once it is known, the value converted to it
+  (`template <class T, class U, U V> struct D`: `D<T, long, 1 + 2>` is
+  `1DIT_lLl3EE`). `Ok` is given for a literal of exactly the known type
+  (`D<T, int, 3>`) and for an argument with a name such as `X<T>::n`.
+  An operator over literals with a still dependent parameter type is
+  `Ok` only when that type is another parameter of the same list of the
+  class template itself (`template <class T, T V> struct C` with
+  `C<T, 1 + 2>`). Any other dependent type, such as `typename X<T>::type V`
+  or `decltype(T{}) V`, gives `KnownDivergence`.
+  Through an alias template with such a parameter
+  (`template <class T, T V> using A = C<T, V>;`) the operator is refused
+  (`A<T, 1 + 2>` is `KnownDivergence`): the alias can pass the argument on
+  to a parameter of a known type, where g++ keeps the expression and the
+  mangler has the constant. It is refused too where a default argument
+  passes it on (`class Z = C<T, V>` or `class Z = C<T, (V)>`).
+- `std::allocator<T>` as a qualifier, `T` the first parameter of its
+  template. g++ may take it for the class template itself and write `Sa`
+  without arguments and without a substitution (`srSa5value`,
+  `NSa4typeE`); whether it does depends on the place in the declaration,
+  on the version, and on the other declarations of the unit. As a type of
+  its own it keeps its arguments (`SaIT_E`) and is given, as are
+  `std::allocator` over any other type and the other abbreviations (`St`,
+  `Sb`, `Ss`, `Si`, `So`, `Sd`).
+- Two specializations that differ in parentheses only. Where these are
+  redundant (`I<X<T>::n>` and `I<(X<T>::n)>`), g++ has one type and one
+  substitution, the mangler two. Where they group otherwise
+  (`I<a && b || c>` and `I<a && (b || c)>`), the types are two for g++ as
+  well; they are refused with the others, because the check compares the
+  arguments without their parentheses.
+
+Which reason a refused signature has depends on where the scoped name is
+written. It is `KnownDivergence` where the name stands in a template
+argument of the return type or of a parameter's type, or of a type reached
+from these through pointers, references, the arguments of specializations
+and the type that directly qualifies a member type or member template
+(`typename B<X<T>::value>::a*`): the qualifier diverges from clang's,
+whatever stands beside it. An expression pack expansion in a template
+argument (`I<X<T>::value...>`) is looked into and gives `KnownDivergence`.
+The reason is `NotModelled` where the name stands only in these places:
+
+- a function type or an array type (`void (*)(enable_if_t<X<T>::value, T>)`,
+  `enable_if_t<X<T>::value, T> (&)[2]`);
+- a pointer to member (`enable_if_t<X<T>::value, T> X<int>::*`);
+- the qualifier of a member type two or more levels up
+  (`typename B<X<T>::value>::a::b*`);
+- the type an alias template stands for, and an omitted default argument
+  (`H<T>`, where `H` or a default argument of it holds `X<T>::value`);
+- an expansion of a type pack, the operand of `decltype`, and a type inside an
+  expression (`sizeof(I<X<T>::value>)`).
+
+This is about the reason only: `typename B<X<T>::value>::a::b*` is given
+where all of the signature is of the forms above.
+A dependent specialization or member type in a signature without such a
+name is `NotModelled` too.
+
 The symbol of a variable or function with C language linkage or an asm
 label is the name written. The symbols derived from a variable are not: g++
 derives the guard and the TLS functions from the mangled name, namespaces
@@ -2873,9 +2961,9 @@ function and for an asm label. `KnownDivergence` for g++ alone:
 - a closure type clang names `$_N` (g++ numbers each `UlvE_`), and one in
   a constructor (`C4` in g++, `C1` in clang);
 - a static local of a constructor or destructor (`C4`, `D4`);
-- a class template in a namespace whose member an expression of a
-  dependent signature names (`srNS_8hashable…` in g++, `sr8hashable…` in
-  clang);
+- a signature that names a member of a dependent type in an expression
+  beside a form that is not listed above, or in a form refused above,
+  unless the name stands only in places that are not looked into;
 - a closure type in the default member initializer of a class template
   (g++ writes the member's name before it);
 - a specialization of a `static` template (`_Z1vIcE` in g++, `_ZL1vIcE`
