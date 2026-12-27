@@ -991,8 +991,13 @@ impl Sema<'_, '_> {
                     let hi = names.iter().map(|&w| refs.get(w).range.hi).max();
                     lo.zip(hi).is_none_or(|(lo, hi)| {
                         at <= lo
-                            || !(*reorders.get_or_insert_with(|| self.ast.pattern_reorders(region))
-                                || self.order_is_reversed(lo, at.min(hi)))
+                            || !(*reorders.get_or_insert_with(|| {
+                                // The walk does not enter an initializer.
+                                s.kind == SubstKind::VarInit
+                                    || self.ast.pattern_reorders(region)
+                                    || failure.is_some_and(|f| f.entry.is_none())
+                                        && self.is_guess_open(s, region, at)
+                            }) || self.order_is_reversed(lo, at.min(hi)))
                     })
                 })
             };
@@ -1291,6 +1296,23 @@ impl Sema<'_, '_> {
         [&b")->"[..], b"][", b"__builtin_convertvector", b",...,"]
             .iter()
             .any(|p| text.windows(p.len()).any(|w| w == *p))
+    }
+
+    /// Whether the use that failed can stand in front of `at`, the place
+    /// [`Self::child_site_end`] found for it: a template template parameter
+    /// is named there. Asked only for `region` a partial specialization of a
+    /// variable template; for the other patterns this is a known false
+    /// certificate (spec/ast.md §18.14.15, point 3).
+    fn is_guess_open(&self, s: &KeyScope, region: DeclId, at: Loc) -> bool {
+        let pattern = self.ast.template_info(region).and_then(|i| i.pattern).unwrap_or(region);
+        let refs = &self.ast.written_refs;
+        let is_parameter =
+            |d: DeclId| self.ast.decls.get(d).kind() == DeclKind::TemplateTemplateParm;
+        self.ast.decls.var(pattern).is_some()
+            && self
+                .region_names(s, |_, _| true)
+                .map(|(w, _, _)| refs.get(w))
+                .any(|r| r.range.lo < at && r.entity.is_some_and(is_parameter))
     }
 
     /// The end of the first template-id in the region of `s` that names the

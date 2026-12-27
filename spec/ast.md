@@ -26894,15 +26894,24 @@ where kiln sees that it is there (**Known false certificates**, points 1 and 2).
   requires-expression that failed. A requirement of another
   requires-expression is judged there.
 - *It stands in front of the failure in the same part of a deduction*, or of
-  the pattern of an alias, a default argument or a partial specialization.
-  This ground is not used at all for a declaration that holds, anywhere in
-  those parts, a form that is not substituted in the order it is written in:
+  the pattern of an alias, a default argument or a partial specialization of a
+  class template or of a variable template (`S<T, Void<typename T::x>>`: `T`
+  was substituted; WP-6640). The initializer of a variable template is not
+  walked, so its key never uses this ground. It is not used at all for a
+  declaration that holds, anywhere in those parts, a form that is not
+  substituted in the order it is written in:
   a function type with a trailing return type (the declaration's own is
   none), an array of arrays, a fold with an initial value,
   `__builtin_convertvector`, or a lambda or statement expression, whose
   inside is not looked at. The list is not complete (**Known false
   certificates**, point 4). Where the failure stands is read from the text
-  and can be wrong (point 3).
+  and can be wrong (point 3). For a partial specialization of a variable
+  template the ground is not used in the cases of these two points either:
+  when it holds a vector type of dependent size or a declarator written
+  inside out (a pointer to member, a function or an array whose pointee,
+  return type or element ends in a parameter list or an array bound of its
+  own), or when the place of the failure is a guess and a template template
+  parameter is named in front of it.
 - *It is a given template argument's place*: given arguments are in the
   whole signature before anything is deduced, unless that substitution is
   what failed. A trailing return type is left for the last step and is not
@@ -27184,15 +27193,18 @@ for such a pattern.
    `sizeof(TT<T>) + (sizeof(Inj<T>) + sizeof(F<R>))` with `F` for `TT`, the
    good `F<R>` is taken for the failure and `Inj<T>` for text in front of it.
    In `sizeof(TT<T>) * sizeof(t + F<R>())` the `+` gets the word
-   `needs-failed-operand` and does not count.
+   `needs-failed-operand` and does not count. The first program with a partial
+   specialization of a variable template reads `cert=0`.
 4. **Type forms that kiln does not substitute in the order written**
    (WP-6133). The list under **What was reached** lacks the pointer to member
    function: in `int (Arr<int, sizeof(Inj<T>)>::*)(typename T::x)` the class
    is written first and kiln substitutes the function type first. Seen in a
    trailing return type, a cast, a function parameter, a default template
-   argument, an alias template and a partial specialization. It also lacks
-   `int (X::*)[T::x]`, `int (*(*)(H<A<T>>))(typename T::x)` and a vector whose
-   element type fails, for which no compiler tried here changes a value.
+   argument, an alias template and a partial specialization of a class
+   template. It also lacks `int (X::*)[T::x]`,
+   `int (*(*)(H<A<T>>))(typename T::x)` and a vector whose element type fails,
+   for which no compiler tried here changes a value. In a partial
+   specialization of a variable template all of these read `cert=0`.
 5. **Candidates left out of a trial at level 22** (WP-6134). With
    `-fclang-compat=22` a function template whose signature is not substituted,
    because a function that is no template matches exactly or because its

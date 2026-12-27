@@ -109,10 +109,7 @@ keys  key=partial:evidence::Pointers@42:26<int, void> place=subst:sat:evidence::
 keys  key=partial:evidence::Pointers@42:26<int, void> place=subst:sat:evidence::ViaMismatch@48:27<int>
 keys  key=partial:evidence::Pointers@42:26<int, void> root[0]=int
 keys  key=partial:evidence::Pointers@42:26<int, void> root[1]=failed
-keys  key=partial:evidence::matched_value@52:34<evidence::X, void> rows=1 unaccounted=1 failed cert=0
-keys  key=partial:evidence::matched_value@52:34<evidence::X, void> skipped=1 unrecorded=0 text-only=1 through=0
-keys  key=partial:evidence::matched_value@52:34<evidence::X, void> skipped-reason=unknown:1
-keys  key=partial:evidence::matched_value@52:34<evidence::X, void> skipped-at=52:48 reason=unknown
+keys  key=partial:evidence::matched_value@52:34<evidence::X, void> rows=1 unaccounted=0 failed cert=1
 keys  key=partial:evidence::matched_value@52:34<evidence::X, void> fail=sema_undeclared_var_use at=52:67
 keys  key=partial:evidence::matched_value@52:34<evidence::X, void> place=subst:sat:evidence::ViaCachedValue@57:27<evidence::X>
 keys  key=partial:evidence::matched_value@52:34<evidence::X, void> place=subst:sat:evidence::ViaValue@56:27<evidence::X>
@@ -128,12 +125,10 @@ keys  key=sat:evidence::ViaCachedMismatch@49:27<int> place=written:concept@68:72
 keys  key=sat:evidence::ViaCachedMismatch@49:27<int> made=spec:49:60-49:65 expr 'value' -> evidence::Pointers<int>::value@41:73 spec=evidence::ViaCachedMismatch@49:27
 keys  key=sat:evidence::ViaCachedMismatch@49:27<int> root[0]=Pointers<int>::value
 keys  key=sat:evidence::ViaCachedMismatch@49:27<int> unaccounted-misses=1
-keys  key=sat:evidence::ViaCachedValue@57:27<evidence::X> rows=0 unaccounted=1 unsatisfied cert=0
-keys  key=sat:evidence::ViaCachedValue@57:27<evidence::X> skipped=0 unrecorded=0 text-only=0 through=1
+keys  key=sat:evidence::ViaCachedValue@57:27<evidence::X> rows=0 unaccounted=0 unsatisfied cert=1
 keys  key=sat:evidence::ViaCachedValue@57:27<evidence::X> delegation=partial:evidence::matched_value@52:34<evidence::X, void>
 keys  key=sat:evidence::ViaCachedValue@57:27<evidence::X> place=written:concept@69:35
 keys  key=sat:evidence::ViaCachedValue@57:27<evidence::X> root[0]=matched_value
-keys  key=sat:evidence::ViaCachedValue@57:27<evidence::X> unaccounted-misses=1
 keys  key=sat:evidence::ViaConstraint@62:27<evidence::X> rows=1 unaccounted=0 unsatisfied cert=1
 keys  key=sat:evidence::ViaConstraint@62:27<evidence::X> delegation=partial:evidence::Constraints@61:8<evidence::X, void>
 keys  key=sat:evidence::ViaConstraint@62:27<evidence::X> place=written:concept@69:57
@@ -156,10 +151,8 @@ keys  key=sat:evidence::ViaOverload@25:27<evidence::X> delegation=deduce:evidenc
 keys  key=sat:evidence::ViaOverload@25:27<evidence::X> place=written:concept@68:16
 keys  key=sat:evidence::ViaOverload@25:27<evidence::X> made=spec:25:60-25:64 expr 'pick' -> evidence::pick@24:6 spec=evidence::ViaOverload@25:27 how=both adl-ns=evidence@9:11 adl-cls=evidence::X@10:8 adl-bring=evidence@9:11<-evidence::X@10:8 routes=ord(evidence@9:11->evidence::pick@24:6),adl-ns(evidence@9:11->evidence::pick@24:6) cand=adl(evidence::pick@23:24,evidence::pick@24:6)
 keys  key=sat:evidence::ViaOverload@25:27<evidence::X> root[0]=__is_same(decltype(pick(evidence::X{})), int)
-keys  key=sat:evidence::ViaValue@56:27<evidence::X> rows=0 unaccounted=1 unsatisfied cert=0
-keys  key=sat:evidence::ViaValue@56:27<evidence::X> skipped=0 unrecorded=0 text-only=0 through=1
+keys  key=sat:evidence::ViaValue@56:27<evidence::X> rows=0 unaccounted=0 unsatisfied cert=1
 keys  key=sat:evidence::ViaValue@56:27<evidence::X> delegation=partial:evidence::matched_value@52:34<evidence::X, void>
 keys  key=sat:evidence::ViaValue@56:27<evidence::X> place=written:concept@69:19
 keys  key=sat:evidence::ViaValue@56:27<evidence::X> root[0]=matched_value
-keys  key=sat:evidence::ViaValue@56:27<evidence::X> unaccounted-misses=1
 token-less  42:63  builtin-conversion -> (builtin) in=evidence::Pointers@42:26 how=builtin

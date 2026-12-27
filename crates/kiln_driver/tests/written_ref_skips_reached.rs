@@ -297,6 +297,126 @@ const TWINS: &[(&str, &str)] = &[
     ("H<int (*)[sizeof(A<T>)][T::x]>()", "H<int (*)[T::x][sizeof(A<T>)]>()"),
 ];
 
+/// `args` as the partial specialization of a class template and of a variable
+/// template, both with two parameters, used with `B` and `given`.
+fn partials(args: &str, given: &str) -> [String; 2] {
+    let class = format!(
+        "{COMMON}{PARTIAL}template <class, class> struct S {{ static constexpr int v = 0; }};\n\
+         template <class T> struct S<{args}> {{ static constexpr int v = 1; }};\n\
+         int b = S<{given}>::v;\n"
+    );
+    let variable = format!(
+        "{COMMON}{PARTIAL}template <class, class> constexpr int S = 0;\n\
+         template <class T> constexpr int S<{args}> = 1;\n\
+         int b = S<{given}>;\n"
+    );
+    [class, variable]
+}
+
+const PARTIAL: &str = "\
+template <class...> using Void = void;
+template <class T> using Miss = typename T::x;
+template <class T> using No = typename H<T>::x;
+";
+
+/// The arguments of a partial specialization of a variable template that
+/// stand in front of the failure were substituted, as those of a class
+/// template were (WP-6640). A place behind the failure counts for both.
+#[test]
+fn a_variable_partial_specialization_is_accounted_as_a_class_one() {
+    // The arguments, what they are used with, and whether all is accounted.
+    let forms = [
+        ("T, Void<typename T::x>", "B, void", true),
+        ("T, Void<decltype(T::x)>", "B, void", true),
+        ("T, Void<Miss<T>>", "B, void", true),
+        ("T, No<T>", "B, void", true),
+        ("H<T, C<T>>, Void<typename T::x>", "H<B, int>, void", true),
+        ("Arr<T, sizeof(C<T>)>, Void<typename T::x>", "Arr<B, 4>, void", true),
+        ("Arr<T, T::n>, Void<typename T::x>", "Arr<B, 1>, void", true),
+        ("T *, Void<C<T>, typename T::x>", "B *, void", true),
+        ("T, Void<typename T::x, A<T>>", "B, void", false),
+        ("T, Void<typename T::x, T>", "B, void", false),
+        ("Void<typename T::x>, T", "void, B", false),
+        ("Void<typename T::x>, H<T, C<T>>", "void, H<B, int>", false),
+        ("T, H<int[sizeof(A<T>)][T::x]>", "B, H<int[1][1]>", false),
+    ];
+    for (n, (args, given, accounted)) in forms.into_iter().enumerate() {
+        for (which, source) in partials(args, given).iter().enumerate() {
+            for level in [19, 22] {
+                let tag = format!("reached-partial-{n}-{which}-{level}");
+                let (count, cert) = state(&text(&scratch(&tag), level, source), "partial:S@", &tag);
+                assert_eq!((count == 0, cert), (accounted, accounted), "{tag}: {args}");
+            }
+        }
+    }
+}
+
+/// An argument that is a hard error in front of the failure is reached for
+/// both, so nothing there is taken for substituted that was not.
+#[test]
+fn an_argument_in_front_of_the_failure_is_substituted() {
+    for (n, (args, given)) in [
+        ("Arr<T, sizeof(A<T>)>, Void<typename T::x>", "Arr<B, 1>, void"),
+        ("H<T, A<T>>, Void<typename T::x>", "H<B, int>, void"),
+        ("T, Void<A<T>, typename T::x>", "B, void"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for (which, source) in partials(args, given).iter().enumerate() {
+            for level in [19, 22] {
+                let tag = format!("reached-partial-front-{n}-{which}-{level}");
+                let out = text(&scratch(&tag), level, source);
+                assert!(!out.ok && out.err.contains("TRAP"), "{tag}: {}\n{source}", out.err);
+            }
+        }
+    }
+}
+
+/// Text that is written in front of the failure and is not substituted before
+/// it counts in a partial specialization of a variable template: a declarator
+/// written inside out, and a failure through a template template parameter,
+/// whose place is a guess. For the class template these are named under
+/// "Known false certificates" (points 3 and 4). g++ substitutes `A<T>` in the
+/// first four and in the last.
+#[test]
+fn a_variable_partial_specialization_has_no_order_that_is_not_known() {
+    let of_t = [
+        ("T, int (Arr<T, sizeof(A<T>)>::*)(typename T::x)", "B, int (Arr<B, 1>::*)(int)"),
+        ("T, H<int (Arr<T, sizeof(A<T>)>::*)(typename T::x)>", "B, H<int (Arr<B, 1>::*)(int)>"),
+        (
+            "T, int (Arr<T, sizeof(A<T>)>::*)(typename T::x) const",
+            "B, int (Arr<B, 1>::*)(int) const",
+        ),
+        ("T, Arr<T, sizeof(int (Arr<T, sizeof(A<T>)>::*)(typename T::x))>", "B, Arr<B, 16>"),
+        ("T, int (*Arr<T, sizeof(A<T>)>::*)(typename T::x)", "B, int (*Arr<B, 1>::*)(int)"),
+        ("T, int (Arr<T, sizeof(A<T>)>::*)[T::x]", "B, int (Arr<B, 1>::*)[1]"),
+        ("T, int (*(*)(Arr<T, sizeof(A<T>)>))(typename T::x)", "B, int (*(*)(Arr<B, 1>))(int)"),
+        ("T, int (*(*)(Arr<T, sizeof(A<T>)>))[T::x]", "B, int (*(*)(Arr<B, 1>))[1]"),
+        ("T, int (*[sizeof(Arr<T, sizeof(A<T>)>)])(typename T::x)", "B, int (*[1])(int)"),
+        (
+            "T, H<__attribute__((vector_size(sizeof(Arr<T, sizeof(A<T>)>) * 16))) typename T::x>",
+            "B, H<__attribute__((vector_size(16))) int>",
+        ),
+    ];
+    let mut sources: Vec<String> =
+        of_t.iter().map(|(args, given)| partials(args, given)[1].clone()).collect();
+    sources.push(format!(
+        "{COMMON}{PARTIAL}template <template <class> class> struct Q {{}};\n\
+         template <class, class, class> constexpr int S = 0;\n\
+         template <template <class> class TT, class T, class R> constexpr int\n\
+         S<Q<TT>, H<T, R>, Arr<T, sizeof(TT<T>) + (sizeof(A<T>) + sizeof(Miss<R>))>> = 1;\n\
+         int b = S<Q<Miss>, H<B, R>, Arr<B, 1>>;\n"
+    ));
+    for (n, source) in sources.iter().enumerate() {
+        for level in [19, 22] {
+            let tag = format!("reached-variable-order-{n}-{level}");
+            let (count, cert) = state(&text(&scratch(&tag), level, source), "partial:S@", &tag);
+            assert!(count > 0 && !cert, "{tag}: {count} {cert}\n{source}");
+        }
+    }
+}
+
 /// The two programs of a wrong certificate: kiln read `unaccounted=0 cert=1`
 /// for both before this account existed. The given argument is not
 /// substituted into `sizeof(A<T>)`: g++ goes on there and rejects the
