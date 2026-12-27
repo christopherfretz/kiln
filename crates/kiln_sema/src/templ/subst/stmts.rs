@@ -990,8 +990,24 @@ impl Substituter<'_, '_, '_> {
     /// substituted and the declarator's shadows are introduced in the
     /// instantiation's block scope: the pattern's targets when its
     /// qualifier is not dependent ([temp.nondep]/1), else what a lookup
-    /// finds now.
+    /// finds now. The instantiation is mapped from `d`, so that a name of
+    /// the block found through `d`'s shadow is rebuilt with the
+    /// instantiation's (spec/ast.md §8.8).
     fn local_using_decl(
+        &mut self,
+        d: DeclId,
+        loc: Loc,
+        prev_loc: Option<Loc>,
+    ) -> SubstResult<Option<DeclId>> {
+        let x = self.local_using_decl_inner(d, loc, prev_loc)?;
+        if let Some(x) = x {
+            self.locals.insert(d, super::DeclOrPack::Decl(x));
+            self.note_active_fn_local(x);
+        }
+        Ok(x)
+    }
+
+    fn local_using_decl_inner(
         &mut self,
         d: DeclId,
         loc: Loc,
@@ -1211,6 +1227,7 @@ impl Substituter<'_, '_, '_> {
                         self.sema.builder().set_decl_qualifier(ud, nns);
                     }
                 }
+                self.locals.insert(d, super::DeclOrPack::Decl(ud));
                 Ok(ud)
             }
             DeclKind::CXXRecord => Ok(self.local_class(d, None)),

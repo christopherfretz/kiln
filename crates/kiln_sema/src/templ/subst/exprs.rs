@@ -5043,6 +5043,8 @@ impl Substituter<'_, '_, '_> {
     /// Its naming class is instantiated too (`&D::f<T>` in `D<T>` names
     /// `D<int>`'s member); one still dependent (or not found) stays the
     /// pattern's, as when `c` is shared.
+    /// A pattern's using-shadow becomes the instantiation's, as in
+    /// [`Self::keep_unresolved_found`].
     fn keep_ule_found(&mut self, c: ExprId, r: ExprId) {
         let Some(mut f) = self.sema.ovl.ule_found.get(&c).cloned() else { return };
         if self.sema.ast.unresolved_decls(r) != self.sema.ast.unresolved_decls(c) {
@@ -5060,9 +5062,8 @@ impl Substituter<'_, '_, '_> {
         for (slot, &d) in f.found.iter_mut().zip(&decls) {
             if self.sema.kind_of(*slot) == DeclKind::UsingShadow
                 && self.sema.ast.decls.get(*slot).has(kiln_ast::decl::DeclFlags::DEPENDENT_CTX)
-                && let Some(x) = self.instantiated_shadow(*slot, d)
             {
-                *slot = x;
+                *slot = self.instantiated_shadow(*slot, d).unwrap_or(d);
             }
         }
         self.sema.ovl.ule_found.insert(r, f);
@@ -5071,9 +5072,9 @@ impl Substituter<'_, '_, '_> {
     /// The unresolved name `r` rebuilt from `c` keeps what `c`'s lookup
     /// found for the declarations they share (spec/ast.md §8.8): element
     /// by element when the lists have one length (each declaration
-    /// instantiated in place), else by entity. A using-shadow that is a
-    /// member of a class template's pattern becomes the instantiated
-    /// class's shadow ([`Self::instantiated_shadow`]); one whose
+    /// instantiated in place), else by entity. A using-shadow of a class
+    /// template's pattern or of a templated function's block becomes the
+    /// instantiation's shadow ([`Self::instantiated_shadow`]); one whose
     /// instantiation is not found is dropped.
     fn keep_unresolved_found(&mut self, c: ExprId, r: ExprId) {
         if c == r || self.sema.ast.exprs.get(r).kind() != ExprKind::UnresolvedLookupExpr {
@@ -5111,7 +5112,7 @@ impl Substituter<'_, '_, '_> {
     /// specialization enclosing the substitution, a shadow a member of
     /// that specialization hides ([`Self::instantiated_shadow`],
     /// `Ast::shadow_hider`; WP-3403).
-    fn hidden_in_specialization(&self, s: DeclId, target: DeclId) -> bool {
+    fn hidden_in_specialization(&mut self, s: DeclId, target: DeclId) -> bool {
         self.sema.ast.decls.get(s).has(kiln_ast::decl::DeclFlags::DEPENDENT_CTX)
             && self
                 .instantiated_shadow(s, target)
@@ -5119,28 +5120,57 @@ impl Substituter<'_, '_, '_> {
     }
 
     /// The shadow of `target` the instantiation of pattern shadow `s`'s
-    /// using-declaration introduced, in the specialization of `s`'s class
-    /// that encloses the substitution's context. Reads only: shadows are
-    /// not in the instantiated class's member map, so
+    /// using-declaration introduced: the one of the specialization of
+    /// `s`'s class that encloses the substitution's context, or, for a
+    /// block-scope using-declaration, the one of the instantiated block
+    /// ([`Self::instantiated_local_using`]). Shadows are not in the
+    /// instantiated class's member map, so
     /// [`Self::find_instantiated_decl`] would report a member not
-    /// instantiated; `None` when there is no such specialization or
-    /// shadow.
-    fn instantiated_shadow(&self, s: DeclId, target: DeclId) -> Option<DeclId> {
+    /// instantiated; `None` when there is no such specialization,
+    /// using-declaration or shadow.
+    fn instantiated_shadow(&mut self, s: DeclId, target: DeclId) -> Option<DeclId> {
+        let parent = self.sema.ast.decls.get(s).ctx()?;
+        let u = self.sema.ast.shadow_using(s)?;
+        let iu = if self.sema.kind_of(parent) == DeclKind::CXXRecord {
+            self.instantiated_class_using(u, parent)?
+        } else {
+            self.instantiated_local_using(u)?
+        };
         let ast = &self.sema.ast;
-        let parent = ast.decls.get(s).ctx()?;
-        let u = ast.shadow_using(s)?;
         let first = ast.first(ast.strip_shadow(target));
+        ast.using_shadows(iu).find(|&t| ast.first(ast.strip_shadow(t)) == first)
+    }
+
+    /// The instantiation of using-declaration `u`, a member of class
+    /// pattern `parent`, in the specialization that encloses the
+    /// substitution's context.
+    fn instantiated_class_using(&self, u: DeclId, parent: DeclId) -> Option<DeclId> {
+        let ast = &self.sema.ast;
         let mut at = Some(self.sema.ctx);
         while let Some(x) = at {
             if ast.decls.get(x).kind() == DeclKind::CXXRecord
                 && self.instantiated_from_parent(x, parent)
             {
-                let iu = self.find_member_of(x, u)?;
-                return ast.using_shadows(iu).find(|&t| ast.first(ast.strip_shadow(t)) == first);
+                return self.find_member_of(x, u);
             }
             at = ast.decls.get(x).ctx();
         }
         None
+    }
+
+    /// The instantiation of block-scope using-declaration or
+    /// using-enum-declaration `u`: made by this substitution
+    /// (`Self::local_using_decl`), or, for a name in a member function of
+    /// a local class, by that of an enclosing function
+    /// ([`Self::maybe_seed_enclosing_locals`]).
+    fn instantiated_local_using(&mut self, u: DeclId) -> Option<DeclId> {
+        if !self.locals.contains_key(&u) {
+            self.maybe_seed_enclosing_locals(u);
+        }
+        match self.locals.get(&u) {
+            Some(&super::DeclOrPack::Decl(x)) => Some(x),
+            _ => None,
+        }
     }
 
     /// A name `e` found as a block-scope dependent using-declarator
@@ -5393,9 +5423,7 @@ impl Substituter<'_, '_, '_> {
             // specialization is named, outside the template's namespace.
             // Explicit template arguments stay on the name for the call.
             let r = self.sema.builder().unresolved_lookup(name, &decls, true, None, targs, n.loc());
-            if let Some(f) = self.sema.ovl.ule_found.get(&c).cloned() {
-                self.sema.ovl.ule_found.insert(r, f);
-            }
+            self.keep_ule_found(c, r);
             self.keep_unresolved_found(c, r);
             return Ok(r);
         }
