@@ -9,14 +9,14 @@
 16:12-16:13  type  'C' -> C@13:27 in=o@16:15 how=injected
 17:3-17:4  type  'C' -> C@13:27 in=C::operator->@17:6 how=injected
 18:13-18:14  type  'C' -> C@13:27 in=c@18:16 how=injected
-14:32-14:33  nns  'A' -> (dependent) in=C::by_this@14:7
+14:32-14:33  nns  'A' -> (dependent) in=C::by_this@14:7 obj-lookup=dependent-base,base=yes,name,replaceable:{<X1>}=different(B1);{<X2>}=different(B2)
 14:32-14:33  nns  'A' -> X1::A@11:24 spec=C<X1>::by_this@14:7 naming=C<X1>@13:27 how=member
 14:32-14:33  nns  'A' -> X2::A@12:29 spec=C<X2>::by_this@14:7 naming=C<X2>@13:27 how=member
 14:35-14:36  member  'm' -> (dependent) q=14:32 in=C::by_this@14:7
 14:35-14:36  member  'm' -> B1::m@9:17 spec=C<X1>::by_this@14:7
 14:35-14:36  member  'm' -> B2::m@10:17 spec=C<X2>::by_this@14:7
 15:26-15:27  expr  'p' -> p@15:14 in=C::two@15:7
-15:29-15:30  nns  'M' -> (dependent) in=C::two@15:7
+15:29-15:30  nns  'M' -> (dependent) in=C::two@15:7 obj-lookup=dependent-base,base=yes,name,replaceable:{<X1>}=different(X1::M);{<X2>}=different(X2::M)
 15:29-15:30  nns  'M' -> X1::M@11:39 spec=C<X1>::two@15:7 naming=C<X1>@13:27 how=member
 15:29-15:30  nns  'M' -> X2::M@12:39 spec=C<X2>::two@15:7 naming=C<X2>@13:27 how=member
 15:32-15:33  nns  'Q' -> (dependent) q=15:29 in=C::two@15:7
@@ -26,18 +26,18 @@
 15:35-15:36  member  'm' -> B1::m@9:17 spec=C<X1>::two@15:7
 15:35-15:36  member  'm' -> B2::m@10:17 spec=C<X2>::two@15:7
 16:27-16:28  expr  'o' -> o@16:15 in=C::data@16:7
-16:29-16:30  nns  'A' -> (dependent) in=C::data@16:7
+16:29-16:30  nns  'A' -> (dependent) in=C::data@16:7 obj-lookup=dependent-base,base=yes,name,replaceable:{<X1>}=different(B1)
 16:29-16:30  nns  'A' -> X1::A@11:24 spec=C<X1>::data@16:7 naming=C<X1>@13:27 how=member
 16:32-16:33  member  'd' -> (dependent) q=16:29 in=C::data@16:7
 16:32-16:33  member  'd' -> B1::d@9:26 spec=C<X1>::data@16:7
 18:28-18:29  expr  'c' -> c@18:16 in=C::arrow@18:7
-18:31-18:32  nns  'A' -> (dependent) in=C::arrow@18:7
+18:31-18:32  nns  'A' -> (dependent) in=C::arrow@18:7 obj-lookup=dependent-object,base=unknown,name,replaceable:incomplete(not-known)
 18:31-18:32  nns  'A' -> X1::A@11:24 spec=C<X1>::arrow@18:7 naming=C<X1>@13:27 how=member
 18:34-18:35  member  'm' -> (dependent) q=18:31 in=C::arrow@18:7
 18:34-18:35  member  'm' -> B1::m@9:17 spec=C<X1>::arrow@18:7
 18:29-18:31  operator  '->' -> (dependent) in=C::arrow@18:7 search=operator->:per-instantiation(member)
 18:29-18:31  operator  '->' -> C<X1>::operator->@17:6 spec=C<X1>::arrow@18:7 how=member routes=none search=operator->:member
-19:55-19:56  nns  'A' -> (dependent) in=C::lambda()::(lambda)::operator()@19:25
+19:55-19:56  nns  'A' -> (dependent) in=C::lambda()::(lambda)::operator()@19:25 obj-lookup=dependent-base,base=yes,name,replaceable:{<X1>}=different(B1)
 19:55-19:56  nns  'A' -> X1::A@11:24 spec=C<X1>::lambda@19:7 naming=C<X1>@13:27 how=member
 19:58-19:59  member  'm' -> (dependent) q=19:55 in=C::lambda()::(lambda)::operator()@19:25
 19:58-19:59  member  'm' -> B1::m@9:17 spec=C<X1>::lambda@19:7
@@ -51,13 +51,13 @@
 23:29-23:30  type  'T' -> T@23:17 in=P@23:27
 23:27-23:28  spec-target  'P' -> P@22:27 in=P@23:27
 23:36-23:37  base  'T' -> T@23:17 in=P@23:27
-23:63-23:64  nns  'A' -> (dependent) in=P::f@23:44
+23:63-23:64  nns  'A' -> (dependent) in=P::f@23:44 obj-lookup=dependent-base,base=yes,name,replaceable:{<X1 *>}=different(B1)
 23:63-23:64  nns  'A' -> X1::A@11:24 spec=P<X1 *>::f@23:44 naming=P<X1 *>@23:27 how=member
 23:66-23:67  member  'm' -> (dependent) q=23:63 in=P::f@23:44
 23:66-23:67  member  'm' -> B1::m@9:17 spec=P<X1 *>::f@23:44
 25:31-25:32  type  'T' -> T@25:17 in=t@25:34
 25:46-25:47  expr  't' -> t@25:34 in=object@25:24
-25:48-25:54  nns  'Hidden' -> (dependent) in=object@25:24
+25:48-25:54  nns  'Hidden' -> (dependent) in=object@25:24 obj-lookup=dependent-object,base=unknown,name,replaceable:{<X3>}=different(B1)
 25:48-25:54  nns  'Hidden' -> X3::Hidden@26:24 spec=object<X3>@25:24 how=member
 25:56-25:57  member  'm' -> (dependent) q=25:48 in=object@25:24
 25:56-25:57  member  'm' -> B1::m@9:17 spec=object<X3>@25:24
@@ -102,13 +102,13 @@
 34:13-34:14  base  'O' -> O@33:8 in=XO@34:8 routes=ord(::->O@33:8)
 34:27-34:28  type  'O' -> O@33:8 found=O@33:8 in=XO::A@34:23 how=injected
 35:31-35:32  base  'T' -> T@35:17 in=S@35:27
-36:29-36:30  nns  'A' -> (dependent) in=S::over@36:7
+36:29-36:30  nns  'A' -> (dependent) in=S::over@36:7 obj-lookup=dependent-base,base=yes,name,replaceable:{<XO>}=different(O)
 36:32-36:33  member  'o' -> (dependent) q=36:29 in=S::over@36:7
 36:32-36:33  member  'o' -> O::o@33:16 spec=S<XO>::over@36:7
-37:32-37:33  nns  'A' -> (dependent) in=S::deduced@37:7
+37:32-37:33  nns  'A' -> (dependent) in=S::deduced@37:7 obj-lookup=dependent-base,base=yes,name,replaceable:{<XO>}=different(O)
 37:35-37:36  member  't' -> (dependent) q=37:32 in=S::deduced@37:7
 37:35-37:36  member  't' -> O::t<int>@33:56 found=O::t@33:56 spec=S<XO>::deduced@37:7
-38:32-38:33  nns  'A' -> (dependent) in=S::written@38:7
+38:32-38:33  nns  'A' -> (dependent) in=S::written@38:7 obj-lookup=dependent-base,base=yes,name,replaceable:{<XO>}=different(O)
 38:44-38:45  template  't' -> (dependent) q=38:32 in=S::written@38:7
 38:44-38:45  template  't' -> O::t<int>@33:56 found=O::t@33:56 spec=S<XO>::written@38:7
 40:9-40:11  type  'XO' -> XO@34:8 in=s@40:13 routes=ord(::->XO@34:8)

@@ -55,6 +55,7 @@ mod kept_qualified;
 mod landing;
 mod member;
 mod namespace_declarator;
+mod object_lookup;
 mod operator;
 mod position;
 mod reason_name;
@@ -267,6 +268,10 @@ pub struct RequalSession<'a, 'c> {
     cast_operand_boundaries: OnceCell<Box<[(Loc, Loc)]>>,
     direct_call_callee_locs: OnceCell<Box<[Loc]>>,
     dependent_member_access_locs: OnceCell<Box<[Loc]>>,
+    destructor_rows: OnceCell<Box<[(usize, WrittenRefId)]>>,
+    /// Member accesses with a written object, by location (WP-5770).
+    member_accesses: OnceCell<Box<[(Loc, ExprId)]>>,
+    object_lookup: object_lookup::State,
     retained_use_memo: RefCell<RetainedUseCache>,
     reopened_root: RefCell<Option<Box<in_place::ReopenedRoot<'a, 'c>>>>,
     landing: landing::LandingState,
@@ -325,6 +330,9 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             cast_operand_boundaries: OnceCell::new(),
             direct_call_callee_locs: OnceCell::new(),
             dependent_member_access_locs: OnceCell::new(),
+            destructor_rows: OnceCell::new(),
+            member_accesses: OnceCell::new(),
+            object_lookup: object_lookup::State::default(),
             retained_use_memo: RefCell::new(HashMap::new()),
             reopened_root: RefCell::new(None),
             landing: landing::LandingState::default(),
@@ -1539,6 +1547,14 @@ impl<'a, 'c> RequalSession<'a, 'c> {
     /// Returns a closed [`RequalReason`] if `row` cannot be resolved to a unique
     /// projected namespace owner in this session.
     pub fn projected_ref_owner(&self, row: WrittenRefId) -> Result<NsRef, RequalReason> {
+        let owner = self.projected_ref_owner_inner(row)?;
+        object_lookup::apply(self, || object_lookup::check(self, row))?;
+        Ok(owner)
+    }
+
+    /// [`Self::projected_ref_owner`] without the check of the object's class
+    /// (WP-5770), which only an answer that passes this exit reaches.
+    fn projected_ref_owner_inner(&self, row: WrittenRefId) -> Result<NsRef, RequalReason> {
         let mut gated = false;
         // The only exit of a gated row (WP-5642): no owner, and no refusal
         // other than these two, may leave here once a route was marked.
@@ -1549,11 +1565,11 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         }
     }
 
-    /// [`Self::projected_ref_owner`] before its exit. Sets `gated` when a route
-    /// of the row finds a `using`-declaration of a non-namespace-member
-    /// enumerator in a session with `NsCounterfactual::remove` or `add`
-    /// entries; the caller then keeps nothing of the result but a
-    /// [`RequalReason::QualifierUnstable`].
+    /// [`Self::projected_ref_owner_inner`] before its exit. Sets `gated` when
+    /// a route of the row finds a `using`-declaration of a
+    /// non-namespace-member enumerator in a session with
+    /// `NsCounterfactual::remove` or `add` entries; the caller then keeps
+    /// nothing of the result but a [`RequalReason::QualifierUnstable`].
     fn ref_owner(&self, row: WrittenRefId, gated: &mut bool) -> Result<NsRef, RequalReason> {
         use RequalReason as R;
         require_layout(self.ast)?;
@@ -1600,7 +1616,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             && (self.opening_split
                 || is_qualified_selected_route_ref(self, member_step, refs.get(member_step)))
         {
-            return self.projected_ref_owner(member_step);
+            return self.projected_ref_owner_inner(member_step);
         }
         let (mut owner, entity_via_shadow) = self.projected_routes_owner(row, entry, gated)?;
         if let Some(entity) = entry.entity {
@@ -2297,6 +2313,27 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             .as_ref()
     }
 
+    /// The rows of destructor names in order, each with the index where the
+    /// run of rows with its `enclosing` begins (WP-5770).
+    fn destructor_rows(&self) -> &[(usize, WrittenRefId)] {
+        self.destructor_rows.get_or_init(|| {
+            let refs = &self.ast.written_refs;
+            let tildes = refs.leads().iter().filter(|l| l.tilde.is_valid());
+            let mut tildes = tildes.map(|l| l.entry).peekable();
+            let (mut run, mut enclosing) = (0, None);
+            let mut rows = Vec::new();
+            for (id, row) in refs.iter() {
+                if row.enclosing != enclosing {
+                    (run, enclosing) = (id.index(), row.enclosing);
+                }
+                if tildes.next_if_eq(&id).is_some() {
+                    rows.push((run, id));
+                }
+            }
+            rows.into_boxed_slice()
+        })
+    }
+
     /// True when `id` is an unrooted member-access qualifier (`Nns`) or
     /// destructor type-name after `.` / `->` whose object is type-dependent:
     /// object-class lookup is deferred to instantiation, so definition-time
@@ -2329,22 +2366,18 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         // `p->F::~Q()` (or `p->F<args>::~Q()`) on a type-dependent object: `F`
         // is recorded as `RefRole::Type` immediately preceding `::~Q` where
         // `~Q` is a `CXXPseudoDestructorExpr` on a type-dependent base.
-        for (next_id, next) in refs.iter().skip(id.index() + 1) {
-            if next.enclosing != row.enclosing {
-                break;
-            }
-            if let Some(tilde) = refs.tilde(next_id) {
-                if dep_locs.binary_search(&next.range.lo).is_ok()
-                    && let Some(between) = self.sm.span_text(Span::new(row.range.hi, tilde))
-                    && between.trim_end().ends_with("::")
-                    && !between.contains([';', ',', '(', ')', '{', '}'])
-                {
-                    return true;
-                }
-                break;
-            }
+        let destructors = self.destructor_rows();
+        let next = destructors.partition_point(|&(_, d)| d <= id);
+        let Some(&(run, next)) = destructors.get(next) else { return false };
+        if run > id.index() || dep_locs.binary_search(&refs.get(next).range.lo).is_err() {
+            return false;
         }
-        false
+        refs.tilde(next)
+            .and_then(|tilde| self.sm.span_text(Span::new(row.range.hi, tilde)))
+            .is_some_and(|between| {
+                between.trim_end().ends_with("::")
+                    && !between.contains([';', ',', '(', ')', '{', '}'])
+            })
     }
 
     /// Walks forward from a namespace `RefRole::Nns` prefix row to the first
@@ -2472,8 +2505,17 @@ pub enum RequalReason {
     DependentName,
     /// A member-access qualifier or destructor name after `.` or `->` on a
     /// type-dependent object is looked up in the object's class at
-    /// instantiation (`[basic.lookup.qual.general]/2`, `/4`).
+    /// instantiation (`[basic.lookup.qual.general]/2`, `/4`). The same for
+    /// an object of a class of a template that has a dependent base or can
+    /// be explicitly specialized (spec/ast.md §18.16.10, WP-5770).
     DependentMemberQualifier,
+    /// The first name of the member-access qualifier is looked up in the
+    /// object's class at each instantiation, and what this unit's
+    /// instantiations found differs from the answer of the definition
+    /// context, is ambiguous or is not known. Or the object's class has the
+    /// first name of the new spelling
+    /// (`[basic.lookup.qual.general]/2`, spec/ast.md §18.16.10, WP-5770).
+    ObjectClassLookup,
     /// The name denotes an injected class name.
     InjectedClassName,
     /// Namespace lookup cannot find the written entity.
@@ -2674,7 +2716,8 @@ pub fn respell_admissible_projected(
         }
         return respell_admissible(session, row, 0, NsRef::Real(session.ast.tu), false);
     }
-    let target = projected_respell_target(session, row, replaced)?;
+    // `respell_admissible` checks the object's class, after its own refusals.
+    let target = projected_respell_target_inner(session, row, replaced)?;
     respell_admissible(session, row, replaced, target, rooted)
 }
 
@@ -2717,6 +2760,18 @@ pub fn projected_respell_target(
     row: WrittenRefId,
     replaced: u8,
 ) -> Result<NsRef, RequalReason> {
+    let target = projected_respell_target_inner(session, row, replaced)?;
+    // External callers use Direct mode. Keep the mode-aware path for
+    // any future use inside a compound query.
+    object_lookup::apply(session, || object_lookup::check(session, row))?;
+    Ok(target)
+}
+
+fn projected_respell_target_inner(
+    session: &RequalSession<'_, '_>,
+    row: WrittenRefId,
+    replaced: u8,
+) -> Result<NsRef, RequalReason> {
     require_layout(session.ast)?;
     session.require_forwarder_admission()?;
     let refs = &session.ast.written_refs;
@@ -2731,7 +2786,7 @@ pub fn projected_respell_target(
     }
     match projected_spelling_target(session, row, replaced)? {
         Some(nominee) => Ok(nominee),
-        None => session.projected_ref_owner(row),
+        None => session.projected_ref_owner_inner(row),
     }
 }
 
@@ -2882,6 +2937,23 @@ fn check_spelling(
     declarative: bool,
     proposed: Option<&[Symbol]>,
 ) -> Result<Vec<Symbol>, RequalReason> {
+    object_lookup::settled(session, || {
+        let query = (replaced, target, rooted, declarative);
+        let path = check_spelling_inner(session, id, query, proposed)?;
+        object_lookup::apply(session, || {
+            object_lookup::check_spelling(session, id, replaced, &path, rooted)
+        })?;
+        Ok(path)
+    })
+}
+
+/// [`check_spelling`] without the lookup in the object's class (WP-5770).
+fn check_spelling_inner(
+    session: &RequalSession<'_, '_>,
+    id: WrittenRefId,
+    (replaced, target, rooted, declarative): (u8, NsRef, bool, bool),
+    proposed: Option<&[Symbol]>,
+) -> Result<Vec<Symbol>, RequalReason> {
     session.require_forwarder_admission()?;
     let refs = &session.ast.written_refs;
     if id.index() >= refs.len() {
@@ -2899,7 +2971,10 @@ fn check_spelling(
         if !declarative {
             check_non_declarative_nns_delegation(session, id, member_step)?;
         }
-        return check_spelling(session, member_step, replaced, target, rooted, true, proposed);
+        let query = (replaced, target, rooted, true);
+        // The delegated row shares the chain, terminal and object site.
+        // The outer call checks that site once.
+        return check_spelling_inner(session, member_step, query, proposed);
     }
     let _certified =
         landing::certify(session, id, (replaced, target, rooted, declarative), proposed)?;

@@ -11,7 +11,7 @@ use kiln_ast::templates::{Requirement, TemplateParmInfo};
 use kiln_ast::types::{
     ArgView, Nns, TagKeyword, TemplateArg, TemplateName, TypeFlags, TypeKind, TypeView,
 };
-use kiln_ast::written_refs::{DefOnlyObject, DefOnlySite, DependentBaseAnswer};
+use kiln_ast::written_refs::{DefOnlyObject, DefOnlySite, DependentBaseAnswer, ObjectSiteForm};
 use kiln_ast::{DeclHead, DeclId, ExprId, QualType};
 use kiln_diag::DiagId;
 use kiln_source::Loc;
@@ -46,6 +46,7 @@ pub struct SavedMemberQualifier {
     array_element: bool,
     own_arrow: bool,
     dependent: bool,
+    form: ObjectSiteForm,
 }
 
 impl Sema<'_, '_> {
@@ -327,6 +328,7 @@ impl Sema<'_, '_> {
         self.written_walk_prov.nns_found_shadow = None;
         self.written_walk_prov.nns_member_class_found = false;
         self.written_walk_prov.nns_dep_member_first = None;
+        self.written_walk_prov.nns_rooted_member = None;
         if let Some((p, pn)) = prefix
             && (self.is_dependent_ctx(p) || self.is_unentered_dependent_member_qualifier(p))
         {
@@ -342,6 +344,11 @@ impl Sema<'_, '_> {
         let own_arrow = std::mem::take(&mut self.written_walk_prov.member_own_arrow);
         let dep_member_qual =
             if prefix.is_none() { self.def_only_site(scope_dep, scope) } else { None };
+        if let Some((_, pn)) = prefix
+            && matches!(self.ast.types.nns_view(pn), Nns::Global)
+        {
+            self.written_walk_prov.nns_rooted_member = self.def_only_site(scope_dep, scope);
+        }
         // The object's class is known, but an instantiation can find another
         // `name` in it (WP-5792).
         let open_class = match scope {
@@ -508,6 +515,19 @@ impl Sema<'_, '_> {
         // `MemberScope::Class(c)`) stay excluded.
         self.written_walk_prov.member_scope_dependent =
             matches!(self.templ.member_scope, Some(MemberScope::Dependent));
+        self.written_walk_prov.member_first_form = ObjectSiteForm::Name;
+    }
+
+    /// The first component of the qualifier that
+    /// [`Sema::begin_member_qualifier`] started is a template-id, behind
+    /// `template` when `keyword` (WP-5770).
+    pub fn note_member_qualifier_template_id(&mut self, keyword: bool) {
+        let form = &mut self.written_walk_prov.member_first_form;
+        if keyword {
+            *form = ObjectSiteForm::TemplateKeyword;
+        } else if *form == ObjectSiteForm::Name {
+            *form = ObjectSiteForm::TemplateId;
+        }
     }
 
     /// The object of `a->first::m` on an array `a` of type `bt`: an element.
@@ -541,6 +561,7 @@ impl Sema<'_, '_> {
                 dependent_base: DependentBaseAnswer::Unknown,
             },
             names_type: false,
+            replaceable: true,
         };
         match scope {
             _ if dependent => Some(unknown),
@@ -551,6 +572,7 @@ impl Sema<'_, '_> {
                 Some(DepMemberFirst {
                     object: DefOnlyObject { site, dependent_base },
                     names_type: !self.is_dependent_type(self.tag_type(c)),
+                    replaceable: !self.is_local_class(c),
                 })
             }
             None => None,
@@ -567,6 +589,7 @@ impl Sema<'_, '_> {
             array_element: std::mem::take(&mut self.written_walk_prov.member_array_element),
             own_arrow: std::mem::take(&mut self.written_walk_prov.member_own_arrow),
             dependent: std::mem::take(&mut self.written_walk_prov.member_scope_dependent),
+            form: std::mem::take(&mut self.written_walk_prov.member_first_form),
         }
     }
 
@@ -578,6 +601,7 @@ impl Sema<'_, '_> {
         self.written_walk_prov.member_array_element = saved.array_element;
         self.written_walk_prov.member_own_arrow = saved.own_arrow;
         self.written_walk_prov.member_scope_dependent = saved.dependent;
+        self.written_walk_prov.member_first_form = saved.form;
     }
 
     /// The object's class while the first component of a member access's

@@ -310,6 +310,12 @@ pub(crate) struct WrittenWalkScratch {
     /// on a type-dependent object (including `this` inside a class template),
     /// consumed by the first NNS component (WP-5523).
     pub member_scope_dependent: bool,
+    /// The object of the member access whose qualifier's first component
+    /// behind `::` was just resolved (WP-5770), as `nns_dep_member_first`.
+    pub nns_rooted_member: Option<DepMemberFirst>,
+    /// How the first component of the qualifier `begin_member_qualifier`
+    /// entered is written (WP-5770).
+    pub member_first_form: kiln_ast::written_refs::ObjectSiteForm,
     /// True when the object of `begin_member_qualifier` is the element of a
     /// dependent array (`a->N::Q::m()`), whose class clang does not know: a
     /// later component missing from what the definition found leaves the
@@ -382,6 +388,8 @@ pub(crate) struct DepMemberFirst {
     /// `t.X<int>::m()`) on another object gets none: the instantiation keeps
     /// the template that the definition found.
     pub names_type: bool,
+    /// An explicit specialization can replace the object's class (WP-5770).
+    pub replaceable: bool,
 }
 
 /// What the written `->` of a member access was applied to while the access

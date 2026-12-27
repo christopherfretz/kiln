@@ -217,7 +217,7 @@
 68:51-68:53  expr  'dv' def=dv@10:24
 68:51-68:53  expr  'dv' -> dv<No *>@10:24 found=dv@10:24 key=partial:Qual@68:27<No, void> adl-ns= routes=ord(::->dv@10:24) failed
 68:51-68:53  expr  'dv' -> dv<S *>@10:24 found=dv@10:24 key=partial:Qual@68:27<S, void> adl-ns= routes=ord(::->dv@10:24)
-68:62-68:63  nns  'T' -> T@68:17 in=Qual@68:27
+68:62-68:63  nns  'T' -> T@68:17 in=Qual@68:27 obj-lookup=dependent-object,base=unknown,name,replaceable:incomplete(no-specialization)
 68:65-68:69  member  'size' -> (dependent) q=68:62 in=Qual@68:27 dep-lookup=type-member
 68:65-68:69  member  'size' -> (unresolved) key=partial:Qual@68:27<No, void> naming=No@13:8 failed
 68:65-68:69  member  'size' -> S::size@12:16 key=partial:Qual@68:27<S, void>
@@ -525,7 +525,7 @@
 152:42-152:44  expr  'dv' -> dv<D<Other> *>@10:24 found=dv@10:24 key=sat:D<Other>::h@152:70<D<Other> *> adl-ns= routes=ord(::->dv@10:24)
 152:42-152:44  expr  'dv' -> dv<Ptr<D<Mid>>>@10:24 found=dv@10:24 key=sat:D<Mid>::h@152:70<Ptr<D<Mid>>> adl-ns= routes=ord(::->dv@10:24) unsatisfied
 152:42-152:44  expr  'dv' -> dv<Ptr<D<Other>>>@10:24 found=dv@10:24 key=sat:D<Other>::h@152:70<Ptr<D<Other>>> adl-ns= routes=ord(::->dv@10:24)
-152:51-152:52  nns  'D' -> D@151:27 in=D::h@152:70 how=injected
+152:51-152:52  nns  'D' -> D@151:27 in=D::h@152:70 how=injected obj-lookup=dependent-object,base=unknown,name,replaceable:incomplete(not-known);incomplete(no-specialization)
 152:51-152:52  nns  'D' -> D@151:27 spec=D<Other>::h@152:70 naming=D<Other>@151:27 how=member
 152:51-152:52  nns  'D' -> D@151:27 key=sat:D<Mid>::h@152:70<D<Mid> *> naming=D<Mid>@151:27 how=member unsatisfied
 152:51-152:52  nns  'D' -> D@151:27 key=sat:D<Mid>::h@152:70<Ptr<D<Mid>>> naming=D<Mid>@151:27 how=member unsatisfied
@@ -547,7 +547,7 @@
 154:42-154:44  expr  'dv' def=dv@10:24
 154:42-154:44  expr  'dv' -> dv<Ptr<D<Mid>>>@10:24 found=dv@10:24 spec=D<Mid>::i@154:72 adl-ns= routes=ord(::->dv@10:24)
 154:42-154:44  expr  'dv' -> dv<Ptr<D<Mid>>>@10:24 found=dv@10:24 key=sat:D<Mid>::i@154:72<Ptr<D<Mid>>> adl-ns= routes=ord(::->dv@10:24) unsatisfied
-154:51-154:52  nns  'D' -> D@151:27 in=D::i@154:72 how=injected
+154:51-154:52  nns  'D' -> D@151:27 in=D::i@154:72 how=injected obj-lookup=dependent-object,base=unknown,name,replaceable:incomplete(not-known)
 154:51-154:52  nns  'D' -> D@151:27 key=sat:D<Mid>::i@154:72<Ptr<D<Mid>>> naming=D<Mid>@151:27 how=member unsatisfied
 154:54-154:55  member  'n' -> (dependent) q=154:51 in=D::i@154:72 dep-lookup=type-member held
 154:54-154:55  member  'n' -> (unresolved) key=sat:D<Mid>::i@154:72<Ptr<D<Mid>>> unsatisfied
@@ -593,7 +593,7 @@
 168:42-168:44  expr  'dv' -> dv<E<> *>@10:24 found=dv@10:24 key=sat:E<pack<>...>::h@168:73<E<pack<>...> *> adl-ns= routes=ord(::->dv@10:24) unsatisfied
 168:42-168:44  expr  'dv' -> dv<E<F> *>@10:24 found=dv@10:24 key=sat:E<pack<F>...>::h@168:73<E<pack<F>...> *> adl-ns= routes=ord(::->dv@10:24)
 168:42-168:44  expr  'dv' -> dv<Ptr<E<>>>@10:24 found=dv@10:24 key=sat:E<pack<>...>::h@168:73<Ptr<E<pack<>...>>> adl-ns= routes=ord(::->dv@10:24) unsatisfied
-168:51-168:52  nns  'E' -> E@166:30 in=E::h@168:73 how=injected
+168:51-168:52  nns  'E' -> E@166:30 in=E::h@168:73 how=injected obj-lookup=dependent-object,base=unknown,name,replaceable:incomplete(not-known);incomplete(no-specialization)
 168:51-168:52  nns  'E' -> E@166:30 spec=E<F>::h@168:73 naming=E<F>@166:30 how=member
 168:51-168:52  nns  'E' -> E@166:30 key=sat:E<pack<>...>::h@168:73<E<pack<>...> *> naming=E<>@166:30 how=member unsatisfied
 168:51-168:52  nns  'E' -> E@166:30 key=sat:E<pack<>...>::h@168:73<Ptr<E<pack<>...>>> naming=E<>@166:30 how=member unsatisfied

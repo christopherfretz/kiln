@@ -10,7 +10,7 @@
 18:14-18:15  base  'T' -> T@17:17 in=L@18:10
 18:25-18:27  base  'B1' -> B1@9:8 in=L@18:10 routes=ord(::->B1@9:8)
 19:10-19:11  expr  'l' -> l@18:31 in=open_base@17:24
-19:12-19:13  nns  'N' -> N@12:11 in=open_base@17:24 def-only=templated-class,base=yes:ord(::->N@12:11)
+19:12-19:13  nns  'N' -> N@12:11 in=open_base@17:24 def-only=templated-class,base=yes:ord(::->N@12:11) obj-lookup=templated-class,base=yes,name:{<HasI>}=different(HN::N)
 19:12-19:13  nns  'N' -> HN::N@11:20 spec=open_base<HasI>@17:24 naming=L@18:10 how=member
 19:15-19:16  nns  'B' -> N::B@12:21 q=19:12 in=open_base@17:24 def-only=templated-class,base=yes:qual(N@12:11->N::B@12:21)
 19:15-19:16  nns  'B' -> HN::N::B@11:30 spec=open_base<HasI>@17:24
@@ -18,7 +18,7 @@
 19:18-19:19  member  'm' def=B1::m@9:17
 19:18-19:19  member  'm' -> B2::m@10:17 spec=open_base<HasI>@17:24
 19:24-19:25  expr  'l' -> l@18:31 in=open_base@17:24
-19:26-19:27  nns  'N' -> N@12:11 in=open_base@17:24 def-only=templated-class,base=yes:ord(::->N@12:11)
+19:26-19:27  nns  'N' -> N@12:11 in=open_base@17:24 def-only=templated-class,base=yes:ord(::->N@12:11) obj-lookup=templated-class,base=yes,name:{<HasI>}=different(HN::N)
 19:26-19:27  nns  'N' -> HN::N@11:20 spec=open_base<HasI>@17:24 naming=L@18:10 how=member
 19:29-19:30  nns  'B' -> N::B@12:21 q=19:26 in=open_base@17:24 def-only=templated-class,base=yes:qual(N@12:11->N::B@12:21)
 19:29-19:30  nns  'B' -> HN::N::B@11:30 spec=open_base<HasI>@17:24
@@ -28,7 +28,7 @@
 19:22-19:23  operator  '+' -> (dependent) in=open_base@17:24 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 19:22-19:23  operator  '+' -> (builtin) spec=open_base<HasI>@17:24 how=builtin routes=none
 19:36-19:37  expr  'l' -> l@18:31 in=open_base@17:24
-19:38-19:39  nns  'N' -> N@12:11 in=open_base@17:24 def-only=templated-class,base=yes:ord(::->N@12:11)
+19:38-19:39  nns  'N' -> N@12:11 in=open_base@17:24 def-only=templated-class,base=yes:ord(::->N@12:11) obj-lookup=templated-class,base=yes,name:{<HasI>}=different(HN::N)
 19:41-19:42  nns  'B' -> N::B@12:21 q=19:38 in=open_base@17:24 def-only=templated-class,base=yes:qual(N@12:11->N::B@12:21)
 19:44-19:46  member  'ov' -> (dependent) q=19:41 in=open_base@17:24 def=2+base
 19:44-19:46  member  'ov' def=B1::ov@9:33
@@ -40,7 +40,7 @@
 19:34-19:35  operator  '+' -> (dependent) in=open_base@17:24 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 19:34-19:35  operator  '+' -> (builtin) spec=open_base<HasI>@17:24 how=builtin routes=none
 19:56-19:57  expr  'l' -> l@18:31 in=open_base@17:24
-19:58-19:59  nns  'N' -> N@12:11 in=open_base@17:24 def-only=templated-class,base=yes:ord(::->N@12:11)
+19:58-19:59  nns  'N' -> N@12:11 in=open_base@17:24 def-only=templated-class,base=yes:ord(::->N@12:11) obj-lookup=templated-class,base=yes,name:{<HasI>}=different(HN::N)
 19:61-19:62  nns  'B' -> N::B@12:21 q=19:58 in=open_base@17:24 def-only=templated-class,base=yes:qual(N@12:11->N::B@12:21)
 19:64-19:65  member  't' -> (dependent) q=19:61 in=open_base@17:24 def=1+base
 19:64-19:65  member  't' def=B1::t@9:79
@@ -51,7 +51,7 @@
 22:14-22:16  base  'B1' -> B1@9:8 in=A::M@22:10 routes=ord(::->B1@9:8)
 23:20-23:21  type  'M' -> A::M@22:10 in=m@23:23
 23:35-23:36  expr  'm' -> m@23:23 in=A::member_class@23:7
-23:37-23:38  nns  'N' -> N@12:11 in=A::member_class@23:7 def-only=templated-class,base=no:ord(::->N@12:11)
+23:37-23:38  nns  'N' -> N@12:11 in=A::member_class@23:7 def-only=templated-class,base=no:ord(::->N@12:11) obj-lookup=templated-class,base=no,name,replaceable:{<int>}=not-found;{<long>}=different(HN::N)
 23:37-23:38  nns  'N' -> HN::N@11:20 spec=A<long>::member_class@23:7 naming=A<long>::M@22:10 how=member
 23:40-23:41  nns  'B' -> N::B@12:21 q=23:37 in=A::member_class@23:7 def-only=templated-class,base=no:qual(N@12:11->N::B@12:21)
 23:40-23:41  nns  'B' -> HN::N::B@11:30 spec=A<long>::member_class@23:7
@@ -68,7 +68,7 @@
 27:18-27:19  base  'T' -> T@26:17 in=C::M@27:10
 28:30-28:31  type  'M' -> C::M@27:10 in=m@28:33
 28:45-28:46  expr  'm' -> m@28:33 in=C::member_class_with_base@28:7
-28:47-28:48  nns  'N' -> N@12:11 in=C::member_class_with_base@28:7 def-only=templated-class,base=yes:ord(::->N@12:11)
+28:47-28:48  nns  'N' -> N@12:11 in=C::member_class_with_base@28:7 def-only=templated-class,base=yes:ord(::->N@12:11) obj-lookup=templated-class,base=yes,name,replaceable:{<HasNone>}=not-found;{<OnlyB2>}=different(HN::N)
 28:47-28:48  nns  'N' -> HN::N@11:20 spec=C<OnlyB2>::member_class_with_base@28:7 naming=C<OnlyB2>::M@27:10 how=member
 28:50-28:51  nns  'B' -> N::B@12:21 q=28:47 in=C::member_class_with_base@28:7 def-only=templated-class,base=yes:qual(N@12:11->N::B@12:21)
 28:50-28:51  nns  'B' -> HN::N::B@11:30 spec=C<OnlyB2>::member_class_with_base@28:7
@@ -79,7 +79,7 @@
 31:39-31:40  type  'T' -> T@31:17 in=(anonymous)@31:40
 32:14-32:15  base  'T' -> T@31:17 in=L@32:10
 33:10-33:11  expr  'l' -> l@32:19 in=open_dependent@31:24
-33:12-33:13  nns  'N' -> N@12:11 in=open_dependent@31:24 def-only=templated-class,base=yes:ord(::->N@12:11)
+33:12-33:13  nns  'N' -> N@12:11 in=open_dependent@31:24 def-only=templated-class,base=yes:ord(::->N@12:11) obj-lookup=templated-class,base=yes,name:{<Has>}=different(HN::N);{<Plain>}=not-found
 33:12-33:13  nns  'N' -> HN::N@11:20 spec=open_dependent<Has>@31:24 naming=L@32:10 how=member
 33:15-33:16  nns  'B' -> N::B@12:21 q=33:12 in=open_dependent@31:24 def-only=templated-class,base=yes:qual(N@12:11->N::B@12:21)
 33:15-33:16  nns  'B' -> HN::N::B@11:30 spec=open_dependent<Has>@31:24
@@ -87,7 +87,7 @@
 33:18-33:19  member  'm' -> B1::m@9:17 spec=open_dependent<Plain>@31:24
 33:18-33:19  member  'm' -> B2::m@10:17 spec=open_dependent<Has>@31:24
 33:24-33:25  expr  'l' -> l@32:19 in=open_dependent@31:24
-33:26-33:27  nns  'N' -> N@12:11 in=open_dependent@31:24 def-only=templated-class,base=yes:ord(::->N@12:11)
+33:26-33:27  nns  'N' -> N@12:11 in=open_dependent@31:24 def-only=templated-class,base=yes:ord(::->N@12:11) obj-lookup=templated-class,base=yes,name:{<Has>}=different(HN::N);{<Plain>}=not-found
 33:26-33:27  nns  'N' -> HN::N@11:20 spec=open_dependent<Has>@31:24 naming=L@32:10 how=member
 33:29-33:30  nns  'B' -> N::B@12:21 q=33:26 in=open_dependent@31:24 def-only=templated-class,base=yes:qual(N@12:11->N::B@12:21)
 33:29-33:30  nns  'B' -> HN::N::B@11:30 spec=open_dependent<Has>@31:24
@@ -101,7 +101,7 @@
 36:44-36:45  type  'T' -> T@36:17 in=(anonymous)@36:45
 37:14-37:15  base  'T' -> T@36:17 in=L@37:10
 38:10-38:11  expr  'l' -> l@37:19 in=open_dependent_type@36:24
-38:12-38:14  nns  'GB' -> GB@35:7 in=open_dependent_type@36:24 def-only=templated-class,base=yes:ord(::->GB@35:7)
+38:12-38:14  nns  'GB' -> GB@35:7 in=open_dependent_type@36:24 def-only=templated-class,base=yes:ord(::->GB@35:7) obj-lookup=templated-class,base=yes,name:{<Plain>}=not-found
 38:16-38:17  member  'm' -> (dependent) q=38:12 in=open_dependent_type@36:24
 38:16-38:17  member  'm' -> B1::m@9:17 spec=open_dependent_type<Plain>@36:24
 41:30-41:31  type  'T' -> T@41:17 in=t@41:32
@@ -117,7 +117,7 @@
 42:36-42:37  type  'T' -> T@42:17 in=t@42:38
 43:14-43:16  base  'B1' -> B1@9:8 in=L@43:10 routes=ord(::->B1@9:8)
 44:10-44:11  expr  'l' -> l@43:20 in=known_local@42:24
-44:12-44:13  nns  'N' -> N@12:11 in=known_local@42:24 def-only=templated-class,base=no:ord(::->N@12:11)
+44:12-44:13  nns  'N' -> N@12:11 in=known_local@42:24 def-only=templated-class,base=no:ord(::->N@12:11) obj-lookup=templated-class,base=no,name:{<PlainI>}=not-found
 44:15-44:16  nns  'B' -> N::B@12:21 q=44:12 in=known_local@42:24 def-only=templated-class,base=no:qual(N@12:11->N::B@12:21)
 44:18-44:20  member  'ov' -> (dependent) q=44:15 in=known_local@42:24 def=2
 44:18-44:20  member  'ov' def=B1::ov@9:33
@@ -128,7 +128,7 @@
 44:23-44:24  member  'i' -> PlainI::i@49:29 spec=known_local<PlainI>@42:24
 47:34-47:35  type  'T' -> T@47:17 in=t@47:36
 47:48-47:49  expr  't' -> t@47:36 in=dependent@47:24
-47:50-47:51  nns  'N' -> N@12:11 in=dependent@47:24 def-only=dependent-object,base=unknown:ord(::->N@12:11)
+47:50-47:51  nns  'N' -> N@12:11 in=dependent@47:24 def-only=dependent-object,base=unknown:ord(::->N@12:11) obj-lookup=dependent-object,base=unknown,name,replaceable:{<Has>}=different(HN::N)
 47:50-47:51  nns  'N' -> HN::N@11:20 spec=dependent<Has>@47:24 naming=Has@13:8 how=member
 47:53-47:54  nns  'B' -> N::B@12:21 q=47:50 in=dependent@47:24 def-only=dependent-object,base=unknown:qual(N@12:11->N::B@12:21)
 47:53-47:54  nns  'B' -> HN::N::B@11:30 spec=dependent<Has>@47:24
@@ -184,28 +184,28 @@
 62:36-62:37  base  'T' -> T@62:17 in=P@62:27
 64:17-64:18  type  'T' -> T@62:17 in=o@64:23
 64:15-64:16  template  'P' -> P@61:27 in=o@64:23
-63:29-63:30  nns  'N' -> N@12:11 in=P::self@63:7 def-only=dependent-base,base=yes:ord(::->N@12:11)
+63:29-63:30  nns  'N' -> N@12:11 in=P::self@63:7 def-only=dependent-base,base=yes:ord(::->N@12:11) obj-lookup=dependent-base,base=yes,name,replaceable:{<Has *>}=different(HN::N)
 63:32-63:33  nns  'B' -> N::B@12:21 q=63:29 in=P::self@63:7 def-only=dependent-base,base=yes:qual(N@12:11->N::B@12:21)
 63:35-63:36  member  'm' -> (dependent) q=63:32 in=P::self@63:7
 63:35-63:36  member  'm' -> B1::m@9:17 spec=P<Has *>::self@63:7
 64:35-64:36  expr  'o' -> o@64:23 in=P::written@64:7
-64:37-64:38  nns  'N' -> N@12:11 in=P::written@64:7 def-only=dependent-base,base=yes:ord(::->N@12:11)
+64:37-64:38  nns  'N' -> N@12:11 in=P::written@64:7 def-only=dependent-base,base=yes:ord(::->N@12:11) obj-lookup=dependent-base,base=yes,name,replaceable:{<Has *>}=different(HN::N)
 64:40-64:41  nns  'B' -> N::B@12:21 q=64:37 in=P::written@64:7 def-only=dependent-base,base=yes:qual(N@12:11->N::B@12:21)
 64:43-64:45  member  'ov' -> (dependent) q=64:40 in=P::written@64:7
 64:43-64:45  member  'ov' -> B1::ov@9:33 spec=P<Has *>::written@64:7
 67:33-67:34  base  'U' -> U@67:19 in=O::Q@67:29
-67:63-67:64  nns  'N' -> N@12:11 in=O::Q::self@67:41 def-only=dependent-base,base=yes:ord(::->N@12:11)
+67:63-67:64  nns  'N' -> N@12:11 in=O::Q::self@67:41 def-only=dependent-base,base=yes:ord(::->N@12:11) obj-lookup=dependent-base,base=yes,name,replaceable:{<int><Has>}=different(HN::N)
 67:66-67:67  nns  'B' -> N::B@12:21 q=67:63 in=O::Q::self@67:41 def-only=dependent-base,base=yes:qual(N@12:11->N::B@12:21)
 67:69-67:70  member  'm' -> (dependent) q=67:66 in=O::Q::self@67:41
 67:69-67:70  member  'm' -> B1::m@9:17 spec=O<int>::Q<Has>::self@67:41
 69:31-69:32  base  'T' -> T@69:17 in=F@69:27
 71:19-71:20  type  'F' -> F@69:27 in=o@71:22 how=injected
-70:29-70:30  nns  'N' -> N@12:11 in=F::self@70:7 def-only=dependent-base,base=yes:ord(::->N@12:11)
+70:29-70:30  nns  'N' -> N@12:11 in=F::self@70:7 def-only=dependent-base,base=yes:ord(::->N@12:11) obj-lookup=dependent-base,base=yes,name,replaceable:{<Has>}=different(HN::N)
 70:32-70:33  nns  'B' -> N::B@12:21 q=70:29 in=F::self@70:7 def-only=dependent-base,base=yes:qual(N@12:11->N::B@12:21)
 70:35-70:36  member  'm' -> (dependent) q=70:32 in=F::self@70:7
 70:35-70:36  member  'm' -> B1::m@9:17 spec=F<Has>::self@70:7
 71:34-71:35  expr  'o' -> o@71:22 in=of_f@71:14
-71:37-71:38  nns  'N' -> N@12:11 in=of_f@71:14 def-only=dependent-base,base=yes:ord(::->N@12:11)
+71:37-71:38  nns  'N' -> N@12:11 in=of_f@71:14 def-only=dependent-base,base=yes:ord(::->N@12:11) obj-lookup=dependent-base,base=yes,name,replaceable:{<Has>}=different(HN::N)
 71:40-71:41  nns  'B' -> N::B@12:21 q=71:37 in=of_f@71:14 def-only=dependent-base,base=yes:qual(N@12:11->N::B@12:21)
 71:43-71:44  member  'm' -> (dependent) q=71:40 in=of_f@71:14
 71:43-71:44  member  'm' -> B1::m@9:17 spec=of_f@71:14
@@ -213,11 +213,11 @@
 73:35-73:36  base  'T' -> T@73:17 in=G@73:27
 75:21-75:22  type  'T' -> T@73:17 in=o@75:25
 75:19-75:20  template  'G' -> G@73:27 in=o@75:25 how=injected
-74:29-74:30  nns  'N' -> N@12:11 in=G::self@74:7 def-only=dependent-base,base=yes:ord(::->N@12:11)
+74:29-74:30  nns  'N' -> N@12:11 in=G::self@74:7 def-only=dependent-base,base=yes:ord(::->N@12:11) obj-lookup=dependent-base,base=yes,name,replaceable:{<OnlyB2>}=different(HN::N)
 74:32-74:33  nns  'B' -> N::B@12:21 q=74:29 in=G::self@74:7 def-only=dependent-base,base=yes:qual(N@12:11->N::B@12:21)
 74:35-74:36  member  'm' -> B1::m@9:17 q=74:32 in=G::self@74:7 would-be-dep
 75:37-75:38  expr  'o' -> o@75:25 in=of_g@75:14
-75:40-75:41  nns  'N' -> N@12:11 in=of_g@75:14 def-only=dependent-base,base=yes:ord(::->N@12:11)
+75:40-75:41  nns  'N' -> N@12:11 in=of_g@75:14 def-only=dependent-base,base=yes:ord(::->N@12:11) obj-lookup=dependent-base,base=yes,name,replaceable:{<OnlyB2>}=different(HN::N)
 75:43-75:44  nns  'B' -> N::B@12:21 q=75:40 in=of_g@75:14 def-only=dependent-base,base=yes:qual(N@12:11->N::B@12:21)
 75:46-75:47  member  'm' -> (dependent) q=75:43 in=of_g@75:14 def=1
 75:46-75:47  member  'm' def=B1::m@9:17

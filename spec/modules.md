@@ -6372,7 +6372,10 @@ unit-level reason prints "image census for '<module>': no image:
 refused top-level declaration in source order, "refused: <example>:
 <reason>", for per-header tables.
 
-**Versioning and the fingerprint.** Version 291 (WP-6501) has the layout of
+**Versioning and the fingerprint.** Version 292 (WP-5770) carries the
+qualifiers after `.` and `->` whose first name a specialization looks up in
+the object's class (`object_sites` in `refs`, spec/ast.md §18.16.10).
+Version 291 (WP-6501) has the layout of
 version 290. Each shadow of a block-scope using-declaration has a record that
 names it, unless one of them cannot be carried. An older image has no such
 record, and an instantiation from it would look the name up again

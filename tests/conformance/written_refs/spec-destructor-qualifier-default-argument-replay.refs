@@ -5,7 +5,7 @@
 21:37-21:39  expr  'dv' -> (dependent) in=f@21:83 held def=1+adl
 21:37-21:39  expr  'dv' def=dv@8:22
 21:37-21:39  expr  'dv' -> dv<S &>@8:22 found=dv@8:22 spec=f<S, void>@21:83 adl-ns= routes=ord(::->dv@8:22)
-21:47-21:48  nns  'N' -> N@9:11 in=f@21:83 def-only=dependent-object,base=unknown:ord(::->N@9:11)
+21:47-21:48  nns  'N' -> N@9:11 in=f@21:83 def-only=dependent-object,base=unknown:ord(::->N@9:11) obj-lookup=dependent-object,base=unknown,name,replaceable:incomplete(no-specialization)
 21:47-21:48  nns  'N' -> S::N@14:10 spec=f<S, void>@21:83 how=member
 21:59-21:60  nns  'W' -> N::W@10:25 q=21:47 in=f@21:83 def-only=dependent-object,base=unknown:qual(N@9:11->N::W@10:25)
 21:59-21:60  nns  'W' -> S::N::W@15:28 spec=f<S, void>@21:83
@@ -22,7 +22,7 @@
 24:37-24:39  expr  'dv' -> (dependent) in=g@24:87 held def=1+adl
 24:37-24:39  expr  'dv' def=dv@8:22
 24:37-24:39  expr  'dv' -> dv<S *>@8:22 found=dv@8:22 spec=g<S, void>@24:87 adl-ns= routes=ord(::->dv@8:22)
-24:48-24:49  nns  'N' -> N@9:11 in=g@24:87 def-only=dependent-object,base=unknown:ord(::->N@9:11)
+24:48-24:49  nns  'N' -> N@9:11 in=g@24:87 def-only=dependent-object,base=unknown:ord(::->N@9:11) obj-lookup=dependent-object,base=unknown,name,replaceable:incomplete(no-specialization)
 24:48-24:49  nns  'N' -> S::N@14:10 spec=g<S, void>@24:87 how=member
 24:51-24:52  nns  'M' -> N::M@11:11 q=24:48 in=g@24:87 def-only=dependent-object,base=unknown:qual(N@9:11->N::M@11:11)
 24:51-24:52  nns  'M' -> S::N::M@16:12 spec=g<S, void>@24:87
@@ -43,7 +43,7 @@
 27:33-27:35  expr  'dv' -> (dependent) in=h@27:82 held def=1+adl
 27:33-27:35  expr  'dv' def=dv@8:22
 27:33-27:35  expr  'dv' -> dv<S &>@8:22 found=dv@8:22 spec=h<S, 4>@27:82 adl-ns= routes=ord(::->dv@8:22)
-27:43-27:44  nns  'N' -> N@9:11 in=h@27:82 def-only=dependent-object,base=unknown:ord(::->N@9:11)
+27:43-27:44  nns  'N' -> N@9:11 in=h@27:82 def-only=dependent-object,base=unknown:ord(::->N@9:11) obj-lookup=dependent-object,base=unknown,name,replaceable:incomplete(no-specialization)
 27:43-27:44  nns  'N' -> S::N@14:10 spec=h<S, 4>@27:82 how=member
 27:55-27:56  nns  'W' -> N::W@10:25 q=27:43 in=h@27:82 def-only=dependent-object,base=unknown:qual(N@9:11->N::W@10:25)
 27:55-27:56  nns  'W' -> S::N::W@15:28 spec=h<S, 4>@27:82
@@ -63,7 +63,7 @@
 32:39-32:41  expr  'dv' def=dv@8:22
 32:39-32:41  expr  'dv' -> dv<S &>@8:22 found=dv@8:22 spec=c@32:85 adl-ns= routes=ord(::->dv@8:22)
 32:39-32:41  expr  'dv' -> dv<S &>@8:22 found=dv@8:22 key=sat:c@32:85<S> adl-ns= routes=ord(::->dv@8:22)
-32:49-32:50  nns  'N' -> N@9:11 in=c@32:85 def-only=dependent-object,base=unknown:ord(::->N@9:11)
+32:49-32:50  nns  'N' -> N@9:11 in=c@32:85 def-only=dependent-object,base=unknown:ord(::->N@9:11) obj-lookup=dependent-object,base=unknown,name,replaceable:incomplete(no-specialization)
 32:49-32:50  nns  'N' -> S::N@14:10 spec=c@32:85 how=member
 32:49-32:50  nns  'N' -> S::N@14:10 key=sat:c@32:85<S> how=member
 32:61-32:62  nns  'W' -> N::W@10:25 q=32:49 in=c@32:85 def-only=dependent-object,base=unknown:qual(N@9:11->N::W@10:25)
@@ -83,7 +83,7 @@
 35:37-35:39  expr  'dv' -> (dependent) in=d@35:83 held def=1+adl
 35:37-35:39  expr  'dv' def=dv@8:22
 35:37-35:39  expr  'dv' -> dv<S &>@8:22 found=dv@8:22 spec=d<S, void>@35:83 adl-ns= routes=ord(::->dv@8:22)
-35:47-35:48  nns  'N' -> N@9:11 in=d@35:83 def-only=dependent-object,base=unknown:ord(::->N@9:11)
+35:47-35:48  nns  'N' -> N@9:11 in=d@35:83 def-only=dependent-object,base=unknown:ord(::->N@9:11) obj-lookup=dependent-object,base=unknown,name,replaceable:incomplete(no-specialization)
 35:47-35:48  nns  'N' -> S::N@14:10 spec=d<S, void>@35:83 how=member
 35:59-35:60  nns  'W' -> N::W@10:25 q=35:47 in=d@35:83 def-only=dependent-object,base=unknown:qual(N@9:11->N::W@10:25)
 35:59-35:60  nns  'W' -> S::N::W@15:28 spec=d<S, void>@35:83

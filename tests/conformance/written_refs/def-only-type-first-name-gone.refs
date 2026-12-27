@@ -7,19 +7,19 @@
 17:19-17:20  type  'K' -> legacy::Q::K@15:10 in=k@17:21
 18:19-18:20  type  'K' -> legacy::Q::K@15:10 in=k@18:21
 16:36-16:37  expr  'k' -> k@16:24 in=legacy::Q::arrow@16:15
-16:39-16:41  nns  'AL' -> legacy::AL@10:7 in=legacy::Q::arrow@16:15 def-only=templated-class,base=no:ord(legacy@7:11->legacy::AL@10:7)
+16:39-16:41  nns  'AL' -> legacy::AL@10:7 in=legacy::Q::arrow@16:15 def-only=templated-class,base=no:ord(legacy@7:11->legacy::AL@10:7) obj-lookup=templated-class,base=no,name,replaceable:{<char>}=not-found;{<int>}=not-found
 16:43-16:44  member  'm' -> (dependent) q=16:39 in=legacy::Q::arrow@16:15 def=1+base
 16:43-16:44  member  'm' def=legacy::Base::m@8:19
 16:43-16:44  member  'm' -> legacy::Base::m@8:19 spec=legacy::Q<char>::arrow@16:15
 16:43-16:44  member  'm' -> legacy::Base::m@8:19 spec=legacy::Q<int>::arrow@16:15
 17:33-17:34  expr  'k' -> k@17:21 in=legacy::Q::dot@17:15
-17:35-17:37  nns  'AL' -> legacy::AL@10:7 in=legacy::Q::dot@17:15 def-only=templated-class,base=no:ord(legacy@7:11->legacy::AL@10:7)
+17:35-17:37  nns  'AL' -> legacy::AL@10:7 in=legacy::Q::dot@17:15 def-only=templated-class,base=no:ord(legacy@7:11->legacy::AL@10:7) obj-lookup=templated-class,base=no,name,replaceable:{<char>}=not-found;{<int>}=not-found
 17:39-17:40  member  'm' -> (dependent) q=17:35 in=legacy::Q::dot@17:15 def=1+base
 17:39-17:40  member  'm' def=legacy::Base::m@8:19
 17:39-17:40  member  'm' -> legacy::Base::m@8:19 spec=legacy::Q<char>::dot@17:15
 17:39-17:40  member  'm' -> legacy::Base::m@8:19 spec=legacy::Q<int>::dot@17:15
 18:33-18:34  expr  'k' -> k@18:21 in=legacy::Q::own@18:15
-18:35-18:39  nns  'Base' -> legacy::Base@8:8 in=legacy::Q::own@18:15
+18:35-18:39  nns  'Base' -> legacy::Base@8:8 in=legacy::Q::own@18:15 obj-lookup=templated-class,base=no,name,replaceable:{<char>}=same(legacy::Base);{<int>}=same(legacy::Base)
 18:35-18:39  nns  'Base' -> legacy::Base@8:8 spec=legacy::Q<char>::own@18:15 naming=legacy::Q<char>::K@15:10 how=member
 18:35-18:39  nns  'Base' -> legacy::Base@8:8 spec=legacy::Q<int>::own@18:15 naming=legacy::Q<int>::K@15:10 how=member
 18:41-18:42  member  'm' -> (dependent) q=18:35 in=legacy::Q::own@18:15 def=1+base
@@ -41,12 +41,12 @@
 25:37-25:38  type  'Z' -> legacy::M<char>::Z@22:38 spec=legacy::O<char>@23:27
 25:37-25:38  type  'Z' -> legacy::M<int>::Z@28:28 spec=legacy::O<int>@23:27
 24:38-24:39  expr  'k' -> k@24:26 in=legacy::O::spec@24:15
-24:41-24:43  nns  'AL' -> legacy::AL@10:7 in=legacy::O::spec@24:15 def-only=dependent-object,base=unknown:ord(legacy@7:11->legacy::AL@10:7)
+24:41-24:43  nns  'AL' -> legacy::AL@10:7 in=legacy::O::spec@24:15 def-only=dependent-object,base=unknown:ord(legacy@7:11->legacy::AL@10:7) obj-lookup=dependent-object,base=unknown,name,replaceable:{<char>}=not-found;{<int>}=not-found
 24:45-24:46  member  'm' -> (dependent) q=24:41 in=legacy::O::spec@24:15
 24:45-24:46  member  'm' -> legacy::Base::m@8:19 spec=legacy::O<char>::spec@24:15
 24:45-24:46  member  'm' -> legacy::Base::m@8:19 spec=legacy::O<int>::spec@24:15
 25:52-25:53  expr  'k' -> k@25:40 in=legacy::O::member@25:15
-25:55-25:57  nns  'AL' -> legacy::AL@10:7 in=legacy::O::member@25:15 def-only=dependent-object,base=unknown:ord(legacy@7:11->legacy::AL@10:7)
+25:55-25:57  nns  'AL' -> legacy::AL@10:7 in=legacy::O::member@25:15 def-only=dependent-object,base=unknown:ord(legacy@7:11->legacy::AL@10:7) obj-lookup=dependent-object,base=unknown,name,replaceable:{<char>}=not-found;{<int>}=not-found
 25:59-25:60  member  'm' -> (dependent) q=25:55 in=legacy::O::member@25:15
 25:59-25:60  member  'm' -> legacy::Base::m@8:19 spec=legacy::O<char>::member@25:15
 25:59-25:60  member  'm' -> legacy::Base::m@8:19 spec=legacy::O<int>::member@25:15
@@ -61,26 +61,26 @@
 28:42-28:44  base  'Rd' -> legacy::Rd@13:8 in=legacy::M<int>::Z@28:28 routes=ord(legacy@7:11->legacy::Rd@13:8)
 29:31-29:32  type  'T' -> T@29:17 in=t@29:34
 29:46-29:47  expr  't' -> t@29:34 in=legacy::arrow@29:25
-29:49-29:51  nns  'AL' -> legacy::AL@10:7 in=legacy::arrow@29:25 def-only=dependent-object,base=unknown:ord(legacy@7:11->legacy::AL@10:7)
+29:49-29:51  nns  'AL' -> legacy::AL@10:7 in=legacy::arrow@29:25 def-only=dependent-object,base=unknown:ord(legacy@7:11->legacy::AL@10:7) obj-lookup=dependent-object,base=unknown,name,replaceable:{<One>}=not-found;{<Two>}=not-found
 29:53-29:54  member  'm' -> (dependent) q=29:49 in=legacy::arrow@29:25
 29:53-29:54  member  'm' -> legacy::Base::m@8:19 spec=legacy::arrow<One>@29:25
 29:53-29:54  member  'm' -> legacy::Base::m@8:19 spec=legacy::arrow<Two>@29:25
 30:29-30:30  type  'T' -> T@30:17 in=t@30:31
 30:43-30:44  expr  't' -> t@30:31 in=legacy::dot@30:25
-30:45-30:47  nns  'AL' -> legacy::AL@10:7 in=legacy::dot@30:25 def-only=dependent-object,base=unknown:ord(legacy@7:11->legacy::AL@10:7)
+30:45-30:47  nns  'AL' -> legacy::AL@10:7 in=legacy::dot@30:25 def-only=dependent-object,base=unknown:ord(legacy@7:11->legacy::AL@10:7) obj-lookup=dependent-object,base=unknown,name,replaceable:{<One>}=not-found;{<Two>}=not-found
 30:49-30:50  member  'm' -> (dependent) q=30:45 in=legacy::dot@30:25
 30:49-30:50  member  'm' -> legacy::Base::m@8:19 spec=legacy::dot<One>@30:25
 30:49-30:50  member  'm' -> legacy::Base::m@8:19 spec=legacy::dot<Two>@30:25
 31:31-31:32  type  'T' -> T@31:17 in=(anonymous)@31:32
 31:47-31:48  base  'T' -> T@31:17 in=L@31:43
 31:62-31:63  expr  'l' -> legacy::l@31:52 in=legacy::local@31:25
-31:64-31:66  nns  'AL' -> legacy::AL@10:7 in=legacy::local@31:25 def-only=templated-class,base=yes:ord(legacy@7:11->legacy::AL@10:7)
+31:64-31:66  nns  'AL' -> legacy::AL@10:7 in=legacy::local@31:25 def-only=templated-class,base=yes:ord(legacy@7:11->legacy::AL@10:7) obj-lookup=templated-class,base=yes,name:{<One>}=not-found;{<Two>}=not-found
 31:68-31:69  member  'm' -> (dependent) q=31:64 in=legacy::local@31:25
 31:68-31:69  member  'm' -> legacy::Base::m@8:19 spec=legacy::local<One>@31:25
 31:68-31:69  member  'm' -> legacy::Base::m@8:19 spec=legacy::local<Two>@31:25
 32:28-32:29  type  'T' -> T@32:17 in=t@32:30
 32:42-32:43  expr  't' -> t@32:30 in=legacy::id@32:25
-32:53-32:55  nns  'AT' -> legacy::AT@12:26 in=legacy::id@32:25
+32:53-32:55  nns  'AT' -> legacy::AT@12:26 in=legacy::id@32:25 obj-lookup=dependent-object,base=unknown,template-kw,replaceable:incomplete(not-known)
 32:62-32:63  member  'k' -> (dependent) q=32:53 in=legacy::id@32:25
 32:62-32:63  member  'k' -> legacy::TB<int>::k@11:36 spec=legacy::id<One>@32:25
 32:62-32:63  member  'k' -> legacy::TB<int>::k@11:36 spec=legacy::id<Two>@32:25

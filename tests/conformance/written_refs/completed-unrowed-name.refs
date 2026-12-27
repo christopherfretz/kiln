@@ -4,7 +4,7 @@
 13:63-13:65  expr  'dv' def=dv@10:22
 13:63-13:65  expr  'dv' -> dv<S *>@10:22 found=dv@10:22 spec=al@13:26 adl-ns= routes=ord(::->dv@10:22)
 13:63-13:65  expr  'dv' -> dv<S *>@10:22 found=dv@10:22 key=alias:al@13:26<S> adl-ns= routes=ord(::->dv@10:22)
-13:74-13:75  nns  'T' -> T@13:17 in=al@13:26
+13:74-13:75  nns  'T' -> T@13:17 in=al@13:26 obj-lookup=dependent-object,base=unknown,name,replaceable:incomplete(not-known)
 13:77-13:81  type  'nope' -> (dependent) q=13:74 in=al@13:26 dep-lookup=type-member
 13:77-13:81  type  'nope' -> (unresolved) key=alias:al@13:26<S>
 13:84-13:88  type  'nope' -> (dependent) q=13:74 tilde=13:83 in=al@13:26 dep-lookup=type-member
@@ -18,7 +18,7 @@
 17:62-17:64  expr  'dv' def=dv@10:22
 17:62-17:64  expr  'dv' -> dv<S *>@10:22 found=dv@10:22 spec=def@18:8 adl-ns= routes=ord(::->dv@10:22)
 17:62-17:64  expr  'dv' -> dv<S *>@10:22 found=dv@10:22 key=default:def@18:8<S>#1 adl-ns= routes=ord(::->dv@10:22)
-17:73-17:74  nns  'T' -> T@17:17 in=def@18:8
+17:73-17:74  nns  'T' -> T@17:17 in=def@18:8 obj-lookup=dependent-object,base=unknown,name,replaceable:incomplete(not-known)
 17:76-17:80  type  'nope' -> (dependent) q=17:73 in=def@18:8 dep-lookup=type-member
 17:76-17:80  type  'nope' -> (unresolved) key=default:def@18:8<S>#1
 17:83-17:87  type  'nope' -> (dependent) q=17:73 tilde=17:82 in=def@18:8 dep-lookup=type-member
@@ -30,7 +30,7 @@
 21:52-21:54  expr  'dv' def=dv@10:22
 21:52-21:54  expr  'dv' -> dv<S *>@10:22 found=dv@10:22 spec=par@22:8 adl-ns= routes=ord(::->dv@10:22)
 21:52-21:54  expr  'dv' -> dv<S *>@10:22 found=dv@10:22 key=nttp-type:par@22:8<S>#1 adl-ns= routes=ord(::->dv@10:22)
-21:63-21:64  nns  'T' -> T@21:17 in=par@22:8
+21:63-21:64  nns  'T' -> T@21:17 in=par@22:8 obj-lookup=dependent-object,base=unknown,name,replaceable:incomplete(not-known)
 21:66-21:70  type  'nope' -> (dependent) q=21:63 in=par@22:8 dep-lookup=type-member
 21:66-21:70  type  'nope' -> (unresolved) key=nttp-type:par@22:8<S>#1
 21:73-21:77  type  'nope' -> (dependent) q=21:63 tilde=21:72 in=par@22:8 dep-lookup=type-member

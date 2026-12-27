@@ -389,7 +389,7 @@
 385:20-385:21  type  'T' -> T@384:17 in=PRelookFail@385:8
 385:32-385:33  type  'T' -> T@384:17 in=PRelookFail@385:8
 385:39-385:40  expr  't' -> t@385:34 in=PRelookFail@385:8
-385:41-385:48  nns  'RelookA' -> RelookA@371:11 in=PRelookFail@385:8 def-only=dependent-object,base=unknown:ord(::->RelookA@371:11)
+385:41-385:48  nns  'RelookA' -> RelookA@371:11 in=PRelookFail@385:8 def-only=dependent-object,base=unknown:ord(::->RelookA@371:11) obj-lookup=dependent-object,base=unknown,name,replaceable:incomplete(no-specialization)
 385:50-385:55  nns  'Other' -> RelookA::Other@372:8 q=385:41 in=PRelookFail@385:8 def-only=dependent-object,base=unknown:qual(RelookA@371:11->RelookA::Other@372:8)
 385:57-385:58  member  'm' -> (dependent) q=385:50 in=PRelookFail@385:8
 385:8-385:19  spec-target  'PRelookFail' -> PRelookFail@381:35 in=PRelookFail@385:8
@@ -397,7 +397,7 @@
 400:22-400:23  type  'U' -> U@399:26 in=PH5MemRoot@400:8
 400:34-400:35  type  'T' -> T@399:17 in=PH5MemRoot@400:8
 400:41-400:42  expr  't' -> t@400:36 in=PH5MemRoot@400:8
-400:43-400:52  nns  'OnlyInObj' -> (dependent) in=PH5MemRoot@400:8
+400:43-400:52  nns  'OnlyInObj' -> (dependent) in=PH5MemRoot@400:8 obj-lookup=dependent-object,base=unknown,name,replaceable:incomplete(no-specialization)
 400:75-400:76  nns  'U' -> U@399:26 in=PH5MemRoot@400:8
 400:78-400:82  type  'Nope' -> (dependent) q=400:75 in=PH5MemRoot@400:8 dep-lookup=type-member
 400:63-400:65  nns  'Xm' -> (dependent) q=400:43 in=PH5MemRoot@400:8
