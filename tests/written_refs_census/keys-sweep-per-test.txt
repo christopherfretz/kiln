@@ -224,6 +224,7 @@ tests/conformance/expr.prim.lambda/run-generic-init-capture.cpp unrecorded-selec
 tests/conformance/expr.prim.lambda/run-init-capture-unique-ptr.cpp unrecorded-selection=332
 tests/conformance/expr.prim.req.general/p4-array-parameter-pack.cpp unrecorded-selection=1
 tests/conformance/expr.prim.req.general/p4-parameter-type-run.cpp unrecorded-selection=1
+tests/conformance/expr.prim.req.nested/second-operand-not-needed.cpp unrecorded-selection=2
 tests/conformance/expr.prim.splice/contract-constify-object.cpp unswept:spec-replay=1 unrecorded-selection=169
 tests/conformance/expr.prim.splice/contract-constify-run.cpp unswept:spec-replay=1 unrecorded-selection=169
 tests/conformance/expr.prim.splice/member-splice-in-template-entities.cpp unswept:spec-replay=1 unrecorded-selection=169
@@ -710,6 +711,7 @@ tests/conformance/written_refs/attempt-repeat-open-default.cpp unrecorded-select
 tests/conformance/written_refs/attempt-repeat-open-nttp-type.cpp unrecorded-selection=1
 tests/conformance/written_refs/attempt-repeat-open-partial.cpp unrecorded-selection=1
 tests/conformance/written_refs/completed-unrowed-name.cpp unrecorded-selection=1
+tests/conformance/written_refs/constraint-nondependent-variable.cpp unrecorded-selection=1
 tests/conformance/written_refs/constraint-variable-template-initializer-forms-proof.cpp unrecorded-selection=2
 tests/conformance/written_refs/constraint-variable-template-initializer-forms.cpp unrecorded-selection=2
 tests/conformance/written_refs/ctad-class-default-partial.cpp unrecorded-selection=2
@@ -1079,6 +1081,7 @@ tests/conformance/expr.prim.lambda/run-generic-init-capture.cpp unrecorded-selec
 tests/conformance/expr.prim.lambda/run-init-capture-unique-ptr.cpp unrecorded-selection=336
 tests/conformance/expr.prim.req.general/p4-array-parameter-pack.cpp unrecorded-selection=1
 tests/conformance/expr.prim.req.general/p4-parameter-type-run.cpp unrecorded-selection=1
+tests/conformance/expr.prim.req.nested/second-operand-not-needed.cpp unrecorded-selection=2
 tests/conformance/expr.prim.splice/contract-constify-object.cpp unswept:spec-replay=1 unrecorded-selection=169
 tests/conformance/expr.prim.splice/contract-constify-run.cpp unswept:spec-replay=1 unrecorded-selection=169
 tests/conformance/expr.prim.splice/member-splice-in-template-entities.cpp unswept:spec-replay=1 unrecorded-selection=169
@@ -1565,6 +1568,7 @@ tests/conformance/written_refs/attempt-repeat-open-default.cpp unrecorded-select
 tests/conformance/written_refs/attempt-repeat-open-nttp-type.cpp unrecorded-selection=1
 tests/conformance/written_refs/attempt-repeat-open-partial.cpp unrecorded-selection=1
 tests/conformance/written_refs/completed-unrowed-name.cpp unrecorded-selection=1
+tests/conformance/written_refs/constraint-nondependent-variable.cpp unrecorded-selection=1
 tests/conformance/written_refs/constraint-variable-template-initializer-forms-proof.cpp unrecorded-selection=2
 tests/conformance/written_refs/constraint-variable-template-initializer-forms.cpp unrecorded-selection=2
 tests/conformance/written_refs/ctad-class-default-partial.cpp unrecorded-selection=2

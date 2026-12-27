@@ -34,7 +34,7 @@ struct SavedState {
     scopes: crate::scope::ScopeStack,
     ctx: Option<DeclId>,
     func: Option<crate::stmt::FnState>,
-    unevaluated: u32,
+    eval: crate::eval_ctx::EvalMark,
     decltype_calls: Vec<(u32, Vec<crate::deduce::DeferredCall>)>,
     immediate: u32,
     pending_odr: Vec<kiln_ast::ExprId>,
@@ -178,7 +178,7 @@ impl Sema<'_, '_> {
             scopes: saved_scopes,
             ctx: Some(saved_ctx),
             func: None,
-            unevaluated: std::mem::take(&mut self.unevaluated),
+            eval: self.push_body_context(),
             decltype_calls: std::mem::take(&mut self.decltype_calls),
             immediate: std::mem::take(&mut self.immediate),
             pending_odr: std::mem::take(&mut self.pending_odr),
@@ -233,7 +233,7 @@ impl Sema<'_, '_> {
         } else {
             saved.func
         };
-        self.unevaluated = saved.unevaluated;
+        self.pop_eval_context(saved.eval);
         self.decltype_calls = saved.decltype_calls;
         self.immediate = saved.immediate;
         self.pending_odr = saved.pending_odr;
@@ -2739,25 +2739,20 @@ impl Sema<'_, '_> {
         // are made where it is used ([`Self::queue_default_arg_uses`]): the
         // rule for functions ([`Self::mark_function_referenced_as`],
         // WP-5674).
-        let odr = self.unevaluated == 0
+        let odr = !self.in_unevaluated()
+            && !self.var_use_waits()
             && !self.in_discarded_statement()
             && !self.in_dependent_definition()
             && !self.in_default_arg_uses();
         if odr {
             self.make_template_arg_uses_before(loc);
         }
-        // clang `isPotentiallyConstantEvaluatedContext`: an unevaluated
-        // operand written in the source (`decltype(A<int>::value)`)
-        // outside a constant-evaluated context needs only the declaration
-        // ([temp.inst]/4, /8). The contexts are counters, not a stack, so
-        // an unevaluated operand inside a constant-evaluated one
-        // (`static_assert(sizeof(A<int>::value))`), and any reference
-        // made while instantiating or checking constraints (whose atoms
-        // are constant-evaluated), still instantiates.
-        let decl_only = !odr
-            && self.unevaluated > 0
-            && !self.in_constant_evaluated()
-            && self.inst.stack.frames.is_empty();
+        // [expr.const]/21: `v` is needed for constant evaluation only
+        // where the reference is potentially constant evaluated, which an
+        // unevaluated operand is not whatever encloses it (clang
+        // `isPotentiallyConstantEvaluatedContext`); such a reference needs
+        // only the declaration ([temp.inst]/4, /8).
+        let decl_only = !self.in_potentially_constant_evaluated();
         self.note_var_reference_inner(v, loc, odr, decl_only);
     }
 
@@ -2928,6 +2923,21 @@ impl Sema<'_, '_> {
         } else {
             self.queue_instantiation(v, loc);
         }
+    }
+
+    /// Whether variable `v`, which the full-expression that ends here
+    /// odr-uses, was named only where its definition is not needed. Naming a
+    /// variable in an evaluated operand requests its definition at once
+    /// ([`Self::note_var_referenced`]), so this is the operand of a `typeid`:
+    /// it is named as an unevaluated operand, before its type shows that it
+    /// is evaluated ([`Sema::mark_operand_evaluated`]).
+    pub(crate) fn var_definition_not_requested(&self, v: DeclId) -> bool {
+        if self.inst.undefined_var_uses.get(&v).is_some_and(|&(_, used)| !used) {
+            return true;
+        }
+        (self.inst.member_defs.contains(&v) || self.inst.deferred_inits.contains(&v))
+            && !self.inst.queued.contains(&v)
+            && !self.might_be_constant_var(v)
     }
 
     /// clang `InstantiateVariableDefinition`'s `PassToConsumerRAII`: the
@@ -3592,19 +3602,24 @@ impl Sema<'_, '_> {
 
     /// Begins a potentially evaluated default argument. References in
     /// the argument itself are replayed only when a call uses it.
-    pub fn begin_default_arg_uses(&mut self) -> Option<super::DefaultArgUses> {
+    ///
+    /// It is evaluated only where it is used
+    /// ([`Sema::enter_default_arg`]).
+    pub fn begin_default_arg_uses(&mut self) -> super::DefaultArgMark {
         let cur = self.func.as_ref().map(|s| s.decl);
-        self.inst.default_arg_uses.replace((cur, Vec::new()))
+        let uses = self.inst.default_arg_uses.replace((cur, Vec::new()));
+        super::DefaultArgMark { uses, eval: self.enter_default_arg() }
     }
 
     /// Ends a default argument, storing the uses with its converted
     /// expression if parsing and conversion succeeded.
     pub fn end_default_arg_uses(
         &mut self,
-        saved: Option<super::DefaultArgUses>,
+        saved: super::DefaultArgMark,
         arg: Option<kiln_ast::ExprId>,
     ) {
-        let uses = std::mem::replace(&mut self.inst.default_arg_uses, saved);
+        self.exit_declaration_initializer(saved.eval);
+        let uses = std::mem::replace(&mut self.inst.default_arg_uses, saved.uses);
         if let (Some(e), Some((_, uses))) = (arg, uses)
             && !uses.is_empty()
         {
@@ -4339,6 +4354,10 @@ impl Substituter<'_, '_, '_> {
         let init =
             if ex.get(init).kind() == ExprKind::ExprWithCleanups { ex.operand(init) } else { init };
         self.sema.act_on_start_field_init(field);
+        // That of a local class is instantiated with the class, wherever the
+        // class is, and evaluated there (clang
+        // `InstantiateInClassInitializer`).
+        let eval = self.sema.enter_declaration_initializer();
         let style = self
             .sema
             .ast
@@ -4365,6 +4384,7 @@ impl Substituter<'_, '_, '_> {
         } else {
             self.sema.act_on_failed_field_init(field);
         }
+        self.sema.exit_declaration_initializer(eval);
     }
 
     /// A member class is declared with its class; its definition is

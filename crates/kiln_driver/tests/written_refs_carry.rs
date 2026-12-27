@@ -961,6 +961,394 @@ fn thread_safety_arguments_keep_the_image() {
     assert!(used.stdout.contains("tm.cppm:4:35-4:36  nns  'T'"), "{}", used.stdout);
 }
 
+/// §18.8 (WP-6602): the names of `preferred_type`'s type-id are entries
+/// but not pattern nodes, as clang substitutes nothing in the attribute,
+/// so a dependent one does not cost a module unit its image; the entries
+/// come through the image and through a replay of the unit alike.
+#[test]
+fn preferred_type_arguments_keep_the_image() {
+    let dir = scratch("module-preferred-type");
+    let module = "export module pt;\n\
+                  export enum class E { a };\n\
+                  export struct S { [[clang::preferred_type(E)]] unsigned a : 1; };\n\
+                  export template <class T> struct G {\n\
+                  \x20 __attribute__((preferred_type(typename T::type))) unsigned b : 1;\n\
+                  };\n";
+    std::fs::write(dir.join("pt.cppm"), module).unwrap();
+    std::fs::write(dir.join("use.cpp"), "import pt;\nS s;\nG<S> g;\n").unwrap();
+    let unit = ["-x", "c++-module", "pt.cppm", "-o", "pt.pcm"];
+    let precompile = ["-std=c++20", "-fkiln-bmi-image", "-fkiln-written-refs", "--precompile"];
+    let built = kiln(&dir, &[&precompile[..], &unit].concat());
+    assert_eq!(built.code, 0, "{}", built.stderr);
+    let import = ["-std=c++20", "-fsyntax-only", "-v", "-fkiln-dump-written-refs", "use.cpp"];
+    let image =
+        kiln(&dir, &[&import[..], &["-fkiln-bmi-image", "-fmodule-file=pt=pt.pcm"]].concat());
+    assert_eq!(image.code, 0, "{}", image.stderr);
+    assert!(image.stderr.contains("imported 'pt' from its declaration image"), "{}", image.stderr);
+    for row in [
+        "pt.cppm:3:43-3:44  type  'E' -> E@pt.cppm:2:19",
+        "pt.cppm:5:45-5:49  type  'type' -> (dependent)",
+    ] {
+        assert!(image.stdout.contains(row), "{row}: {}", image.stdout);
+    }
+    let replay = kiln(&dir, &[&import[..], &["-fmodule-file=pt=pt.cppm"]].concat());
+    assert_eq!(replay.code, 0, "{}", replay.stderr);
+    assert!(!replay.stderr.contains("declaration image"), "{}", replay.stderr);
+    assert_eq!(image.stdout, replay.stdout);
+}
+
+/// §18.8 (WP-6602): the module unit whose `preferred_type` arguments make
+/// nothing (an enumeration, names dependent in a template that is never
+/// instantiated) has a declaration image, and the importer reads it; the
+/// one whose arguments make specializations and a closure has none. The
+/// corpus tests compare rows, which a replay gives too.
+#[test]
+fn preferred_type_corpus_units_have_an_image() {
+    let dir = scratch("module-preferred-type-corpus");
+    for (test, unit, image) in [
+        ("attr-preferred-type-module-image.cpp", "attr_preferred_type_mod", true),
+        ("attr-preferred-type-spec-module-image.cpp", "attr_preferred_type_spec_mod", false),
+    ] {
+        let source = corpus().join("Inputs").join(format!("{unit}.cppm"));
+        let source = source.to_str().unwrap();
+        let test = corpus().join(test);
+        for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+            let flags = ["-std=c++20", level, "-fkiln-written-refs", "-fkiln-bmi-image", "-v"];
+            let pcm = format!("{unit}.pcm");
+            let unit_args = ["--precompile", "-x", "c++-module", source, "-o", &pcm];
+            let built = kiln(&dir, &[&flags[..], &unit_args].concat());
+            assert_eq!(built.code, 0, "{}", built.stderr);
+            let made = if image { "with a declaration image of " } else { PREFERRED_TYPE_MADE };
+            assert!(built.stderr.contains(made), "{}", built.stderr);
+            let module = format!("-fmodule-file={unit}={pcm}");
+            let import = ["-fsyntax-only", &module, test.to_str().unwrap()];
+            let import = kiln(&dir, &[&flags[..], &import].concat());
+            assert_eq!(import.code, 0, "{}", import.stderr);
+            let note = format!("imported '{unit}' from its declaration image");
+            assert_eq!(import.stderr.contains(&note), image, "{}", import.stderr);
+        }
+    }
+}
+
+/// The producer's `-v` note for a unit with a `preferred_type` argument
+/// that made something.
+const PREFERRED_TYPE_MADE: &str = "(no declaration image: a preferred_type argument that creates \
+                                   or completes a declaration)";
+
+/// What the arguments below name. `Use` completes `Done<X>`, `Quiet<X>`
+/// and `OfDone`'s target before the attribute.
+const PREFERRED_TYPE_DECLS: &str = "\
+template <class T> struct W {
+  struct Inner { using type = T; friend int ihid(Inner) { return 2; } };
+  using type = T; static constexpr int v = 1;
+  template <class U> static constexpr int mv = 3;
+  friend int hidden(W) { return 1; }
+};
+struct X {};
+int g(int);
+template <class T> struct B { unsigned b : 2; using type = T; };
+template <class T> using Alias = typename B<T>::type;
+template <class T> using OfW = typename W<T>::type;
+template <class T, class U = typename W<T>::type> struct Default {};
+template <class T> constexpr int V = sizeof(W<T>);
+template <class T> struct S { static constexpr int s = sizeof(W<T>); };
+struct H { template <class T> static constexpr int V = sizeof(W<T>); };
+template <class T> struct N { enum E { e }; };
+struct Value { int i; };
+template <Value> struct OfValue { using type = int; };
+template <class T> constexpr int size() { return sizeof(W<T>); }
+enum class Kind { a, b };
+template <class T> struct Done { using type = T; };
+template <class T> using OfDone = typename Done<T>::type;
+template <class T> struct Quiet { static int f() { return sizeof(W<T>); } };
+struct Defaulted { constexpr Defaulted() = default; int m = 0; };
+struct Settled { constexpr Settled() noexcept = default; int m = 0; };
+struct Use { Done<X> done; Quiet<X> quiet; };
+";
+
+/// Builds `pt.cppm`, which exports [`PREFERRED_TYPE_DECLS`] and `holder`,
+/// with an image wanted, imports it, and checks that the importer's code is
+/// that of one that replays the source. Returns the producer's messages and
+/// that code.
+fn preferred_type_unit(dir: &Path, flags: &[&str], holder: &str) -> (String, String) {
+    let unit = format!("export module pt;\nexport {{\n{PREFERRED_TYPE_DECLS}{holder}\n}}\n");
+    std::fs::write(dir.join("pt.cppm"), unit).unwrap();
+    let user = "import pt;\n\
+                int user() { return hidden(W<X>{}) + ihid(W<X>::Inner{}) + Quiet<X>::f(); }\n";
+    std::fs::write(dir.join("use.cpp"), user).unwrap();
+    let run = |args: &[&str]| {
+        let o = kiln(dir, &[&["-std=c++20"], flags, args].concat());
+        assert_eq!(o.code, 0, "{holder} {flags:?}\n{}", o.stderr);
+        o.stderr
+    };
+    let unit = ["--precompile", "-x", "c++-module", "pt.cppm", "-o", "pt.pcm"];
+    let made = run(&[&["-v", "-fkiln-bmi-image"], &unit[..]].concat());
+    let code = |args: &[&str], out: &str| {
+        run(&[&["-S", "-emit-llvm", "use.cpp", "-o", out], args].concat());
+        std::fs::read_to_string(dir.join(out)).unwrap()
+    };
+    let image = code(&["-fkiln-bmi-image", "-fmodule-file=pt=pt.pcm"], "image.ll");
+    let replay = code(&["-fmodule-file=pt=pt.cppm"], "replay.ll");
+    assert_eq!(image, replay, "{holder} {flags:?}\n{made}");
+    (made, replay)
+}
+
+/// A bit-field with the attribute.
+fn preferred_type_holder(arg: &str) -> String {
+    format!("struct P {{ __attribute__((preferred_type({arg}))) unsigned a : 3; }};")
+}
+
+/// The flags of every run: both levels, with and without the table.
+const PREFERRED_TYPE_RUNS: [&[&str]; 4] = [
+    &["-fclang-compat=22", "-fkiln-written-refs"],
+    &["-fclang-compat=22"],
+    &["-fclang-compat=19", "-fkiln-written-refs"],
+    &["-fclang-compat=19"],
+];
+
+/// The hidden friends of `W<X>::Inner` and of `W<X>` as members of the
+/// module, which they are when its text completes the class. An importer
+/// that completes it first names them as its own: so in a replay, when an
+/// initializer completes it that is instantiated at the end of the unit.
+const INNER_FRIEND: &str = "@_ZW2pt4ihid";
+const FRIEND: &str = "@_ZW2pt6hidden";
+const LATE_FRIEND: &str = "@_Z6hidden";
+
+/// Asserts that a unit with each of `holders` has no image, for the
+/// attribute's reason, that its importer's code is a replay's, and that the
+/// code has the symbol beside the holder.
+fn preferred_type_costs_the_image(name: &str, holders: &[(&str, String)]) {
+    let base = scratch(name);
+    std::thread::scope(|s| {
+        for (i, flags) in PREFERRED_TYPE_RUNS.into_iter().enumerate() {
+            let dir = base.join(i.to_string());
+            s.spawn(move || {
+                std::fs::create_dir_all(&dir).unwrap();
+                for (symbol, holder) in holders {
+                    let (made, code) = preferred_type_unit(&dir, flags, holder);
+                    assert!(made.contains(PREFERRED_TYPE_MADE), "{holder} {flags:?}\n{made}");
+                    assert!(code.contains(symbol), "{symbol} {holder} {flags:?}\n{code}");
+                }
+            });
+        }
+    });
+}
+
+/// A later argument that names only an enumeration cannot restore the
+/// image lost when the first argument completed W<X> (§18.8, WP-6602).
+#[test]
+fn preferred_type_later_argument_cannot_restore_the_image() {
+    let dir = scratch("module-preferred-type-later");
+    let unit = "export module pt;\n\
+                export {\n\
+                struct X {}; enum class K { a };\n\
+                template <class T> struct W { using type = T; friend int hidden(W) { return 1; } };\n\
+                struct P {\n\
+                  __attribute__((preferred_type(W<X>::type))) unsigned a : 3;\n\
+                  __attribute__((preferred_type(K))) unsigned b : 3;\n\
+                };\n}\n";
+    std::fs::write(dir.join("pt.cppm"), unit).unwrap();
+    let build = ["-std=c++20", "-fkiln-bmi-image", "-v", "--precompile"];
+    let input = ["-x", "c++-module", "pt.cppm", "-o", "pt.pcm"];
+    for flags in PREFERRED_TYPE_RUNS {
+        let made = kiln(&dir, &[&build[..], flags, &input].concat());
+        assert_eq!(made.code, 0, "{flags:?}\n{}", made.stderr);
+        assert!(made.stderr.contains(PREFERRED_TYPE_MADE), "{flags:?}\n{}", made.stderr);
+    }
+}
+
+/// §18.8 (WP-6602): an argument that creates or completes a declaration
+/// costs the unit its image, with the table on and off: a member class or
+/// enumeration of a specialization, a specialization that only an
+/// initializer, an alias, a default argument or a function body completes,
+/// a member template's, a builtin template's.
+#[test]
+fn preferred_type_argument_that_makes_something_costs_the_image() {
+    let args = [
+        (INNER_FRIEND, "int[sizeof(W<X>::Inner)]"),
+        (INNER_FRIEND, "W<X>::Inner::type"),
+        (LATE_FRIEND, "decltype(V<X>)"),
+        (LATE_FRIEND, "decltype(S<X>::s)"),
+        (LATE_FRIEND, "decltype(H::V<X>)"),
+        ("", "N<X>::E"),
+        (FRIEND, "int[W<X>::mv<int>]"),
+        (FRIEND, "__type_pack_element<0, W<X>>::type"),
+        ("", "OfValue<Value{3}>::type"),
+        ("", "Alias<X>"),
+        ("", "int[sizeof(B<X>)]"),
+        (FRIEND, "OfW<X>"),
+        (FRIEND, "Default<X>"),
+        (FRIEND, "int[size<X>()]"),
+    ];
+    let holders = args.map(|(symbol, arg)| (symbol, preferred_type_holder(arg)));
+    preferred_type_costs_the_image("module-preferred-type-made", &holders);
+}
+
+/// The same for the arguments of a class template that is instantiated or
+/// not, and of a local class of an inline function; and for a member type,
+/// a constant, a `decltype` argument and a closure in a class.
+#[test]
+fn preferred_type_argument_costs_the_image_wherever_it_is_written() {
+    const LAMBDA: &str = "decltype([](auto x) { return g(x); }(0))";
+    let mut holders = Vec::new();
+    for (symbol, arg) in [
+        (FRIEND, "W<X>::type"),
+        (FRIEND, "int[W<X>::v]"),
+        ("", "typename W<decltype(g(0))>::type"),
+        ("", LAMBDA),
+    ] {
+        let class = preferred_type_holder(arg);
+        holders.push((symbol, format!("template <class Z> {class}")));
+        holders.push((symbol, format!("template <class Z> {class}\nstruct Q {{ P<int> p; }};")));
+        holders.push((symbol, format!("inline int local() {{ {class} P p{{}}; return p.a; }}")));
+        holders.push((symbol, class));
+    }
+    preferred_type_costs_the_image("module-preferred-type-places", &holders);
+}
+
+/// Each thing that is watched is the only one that sees one of these: a
+/// specialization that is only named (declarations), the definition of a
+/// constructor defaulted before (definitions), an alias of a class that is
+/// complete and a computed exception specification (instantiations), and a
+/// member function that is defined at the end of the unit (put off).
+#[test]
+fn preferred_type_argument_costs_the_image_for_each_thing_watched() {
+    let args = [
+        "W<X> *",
+        "int[Settled().m + 1]",
+        "OfDone<X>",
+        "int[noexcept(Defaulted()) ? 1 : 2]",
+        "int[&Quiet<X>::f ? 1 : 2]",
+    ];
+    let holders = args.map(|arg| ("", preferred_type_holder(arg)));
+    preferred_type_costs_the_image("module-preferred-type-watched", &holders);
+}
+
+/// An argument that makes nothing leaves the unit the image it has without
+/// the attribute, and so does an attribute in a unit that is only replayed
+/// for an import. An ordinary member of a type that costs the image as an
+/// argument keeps it too.
+#[test]
+fn preferred_type_argument_that_makes_nothing_keeps_the_image() {
+    let dir = scratch("module-preferred-type-kept");
+    let image = |made: &str| {
+        let at = made.find("with a declaration image of ").unwrap_or_else(|| panic!("{made}"));
+        made[at..].lines().next().unwrap().to_owned()
+    };
+    for flags in PREFERRED_TYPE_RUNS {
+        let without = image(&preferred_type_unit(&dir, flags, "struct P { unsigned a : 3; };").0);
+        for arg in ["Kind", "enum Kind", "bool", "unsigned long", "X", "X *", "decltype(g)"] {
+            let (made, _) = preferred_type_unit(&dir, flags, &preferred_type_holder(arg));
+            assert_eq!(image(&made), without, "{arg} {flags:?}");
+        }
+        for arg in ["Z", "typename Z::type", "typename W<Z>::type", "W<Z>"] {
+            let holder = format!("template <class Z> {}", preferred_type_holder(arg));
+            image(&preferred_type_unit(&dir, flags, &holder).0);
+        }
+        image(&preferred_type_unit(&dir, flags, "struct P { W<X>::type a; };").0);
+
+        // `pt` is replayed in `mid`, whose own text has no such argument.
+        let _ = preferred_type_unit(&dir, flags, &preferred_type_holder("W<X>::type"));
+        std::fs::write(dir.join("mid.cppm"), "export module mid;\nimport pt;\nexport int m();\n")
+            .unwrap();
+        let unit = ["-std=c++20", "-v", "-fkiln-bmi-image", "-fmodule-file=pt=pt.pcm"];
+        let out = ["--precompile", "-x", "c++-module", "mid.cppm", "-o", "mid.pcm"];
+        let mid = kiln(&dir, &[&unit[..], flags, &out].concat());
+        assert_eq!(mid.code, 0, "{}", mid.stderr);
+        image(&mid.stderr);
+    }
+}
+
+/// §18.8 (WP-6602): the dump of a unit whose `preferred_type` arguments
+/// make a specialization, an alias's substitution or a closure is the same
+/// for an `#include`, a precompiled header, a module file of either kind
+/// and a replayed module unit.
+#[test]
+fn preferred_type_arguments_have_the_same_rows_by_every_route() {
+    preferred_type_routes("22");
+}
+
+#[test]
+fn preferred_type_arguments_have_the_same_rows_by_every_route_at_19() {
+    preferred_type_routes("19");
+}
+
+fn preferred_type_routes(level: &str) {
+    const DECLS: &str = "template <class T> struct W {\n\
+        \x20 using type = T; static constexpr int v = 1;\n\
+        \x20 friend int hidden(W) { return 1; }\n\
+        };\n\
+        template <class T> using Alias = typename W<T>::type;\n\
+        template <class T, class U = typename W<T>::type> struct Default {};\n\
+        struct X {};\n\
+        int g(int);\n";
+    // (name, argument, written in a class template too)
+    let forms = [
+        ("type", "W<X>::type", true),
+        ("bound", "int[W<X>::v]", true),
+        ("decltype", "typename W<decltype(g(0))>::type", true),
+        ("lambda", "decltype([](auto x) { return g(x); }(0))", true),
+        ("alias", "Alias<X>", false),
+        ("default", "Default<X>", false),
+        ("sizeof", "int[sizeof(W<X>)]", false),
+        ("new", "decltype(new W<X>)", false),
+    ];
+    let base = scratch(&format!("module-preferred-type-routes-{level}"));
+    for (name, arg, template) in forms {
+        for head in ["", "template <class Z> "].iter().take(1 + usize::from(template)) {
+            let text = format!(
+                "{DECLS}{head}struct P {{\n  \
+                 __attribute__((preferred_type({arg}))) unsigned a : 3;\n}};\n"
+            );
+            let dir = base.join(format!("{name}-{}", head.len()));
+            same_rows_by_every_route(&dir, &text, &format!("-fclang-compat={level}"));
+        }
+    }
+}
+
+/// Checks that the exported declarations `text` give the same dump by
+/// every route into an importer, and a module unit without an image.
+fn same_rows_by_every_route(dir: &Path, text: &str, level: &str) {
+    // The five units keep `text` on the same lines of a file of one name.
+    std::fs::create_dir_all(dir.join("header")).unwrap();
+    std::fs::write(dir.join("pt.cppm"), format!("export module pt;\nexport {{\n{text}}}\n"))
+        .unwrap();
+    std::fs::write(dir.join("header/pt.cppm"), format!("\n\n{text}\n")).unwrap();
+    // `hidden` is found in the specialization the argument completed.
+    let user = "int user() { return hidden(W<X>{}); }\n";
+    let write = |file: &str, first: &str| {
+        std::fs::create_dir_all(dir.join(file)).unwrap();
+        std::fs::write(dir.join(file).join("use.cpp"), format!("{first}\n{user}")).unwrap();
+    };
+    write("module", "import pt;");
+    write("text", "#include \"../header/pt.cppm\"");
+    write("pch", "");
+    let flags = ["-std=c++20", level, "-fkiln-written-refs"];
+    let run = |args: &[&str]| {
+        let o = kiln(dir, &[&flags[..], args].concat());
+        assert_eq!(o.code, 0, "{text}{}", o.stderr);
+        o
+    };
+    let unit = ["--precompile", "-x", "c++-module", "pt.cppm", "-o"];
+    let built = run(&[&["-v", "-fkiln-bmi-image"], &unit[..], &["image.pcm"]].concat());
+    assert!(built.stderr.contains(PREFERRED_TYPE_MADE), "{text}{}", built.stderr);
+    run(&[&["-fkiln-bmi-kind=1"], &unit[..], &["kind1.pcm"]].concat());
+    run(&["-x", "c++-header", "header/pt.cppm", "-o", "pt.pch"]);
+
+    let dump = ["-fsyntax-only", "-v", "-fkiln-dump-written-refs"];
+    let rows = |args: &[&str]| run(&[&dump[..], args].concat());
+    let kind2 = rows(&["-fkiln-bmi-image", "-fmodule-file=pt=image.pcm", "module/use.cpp"]);
+    for (route, args) in [
+        ("kind 1", &["-fmodule-file=pt=kind1.pcm", "module/use.cpp"][..]),
+        ("replay", &["-fmodule-file=pt=pt.cppm", "module/use.cpp"]),
+        ("text", &["text/use.cpp"]),
+        ("pch", &["-include-pch", "pt.pch", "pch/use.cpp"]),
+    ] {
+        let other = rows(args).stdout.replace("../header/pt.cppm", "pt.cppm");
+        assert_eq!(kind2.stdout, other.replace("header/pt.cppm", "pt.cppm"), "{route}: {text}");
+    }
+}
+
 /// A dump without the substitution keys' own lines (spec/ast.md
 /// §18.14.6): the keyed rows, the `keys` block and the key gaps.
 fn without_key_lines(dump: &str) -> String {
@@ -18874,6 +19262,218 @@ static_assert(HF<long>::value == 0 && HFC<long>::value == 0);
     let via_replay =
         trait_key_accounts(&run(&[&dump[..], &["-fmodule-file=m=m.pcm", "import.cpp"]].concat()));
     assert_eq!(via_replay, one, "module consumer (replay)");
+}
+
+/// WP-5599 (spec/ast.md §18.14.11, H7): a name that needs only the
+/// declaration of a variable template specialization reads which partial
+/// specialization declares it. Every satisfaction key that asks records the
+/// edge to the accepted partial's key: the first, a later one, and one that
+/// finds the specialization already chosen, by a name outside any concept, by
+/// a precompiled header or by a module interface.
+#[test]
+fn wp5599_accepted_partial_edge_carries_through_pch_and_bmi() {
+    let dir = scratch("wp5599-accepted-partial-edge");
+    let shared = "\
+template <class T> struct isp { static constexpr bool value = sizeof(T) == 2; };
+template <class T> constexpr bool isp_v = isp<T>::value;
+template <class T> constexpr int bv = 5;
+template <class T> requires isp_v<T> constexpr char bv<T *> = 1;
+template <class T> int nv = 5;
+template <class T> requires isp_v<T> char nv<T *> = 1;
+constexpr int first = sizeof(bv<short *>) + sizeof(nv<short *>);
+template <class T> constexpr int pv = 5;
+template <class T> requires isp_v<T> constexpr char pv<T *> = 1;
+inline int second = sizeof(pv<short *>);
+template <class T> concept H1 = sizeof(bv<T *>) > 2;
+";
+    let consumer = "\
+template <class T> concept A1 = sizeof(bv<T *>) > 2;
+template <class T> concept A2 = sizeof(bv<T *>) > 3;
+template <class T> concept N1 = sizeof(nv<T *>) > 2;
+template <class T> concept N2 = sizeof(nv<T *>) > 3;
+template <class T> concept P1 = sizeof(pv<T *>) > 2;
+static_assert(!A1<short> && !A2<short> && !N1<short> && !N2<short> && !H1<short> && !P1<short>);
+static_assert(!A2<unsigned short> && !A1<unsigned short>);
+static_assert(A1<int> && A2<int> && N1<int> && N2<int>);
+";
+    std::fs::write(dir.join("one.cpp"), format!("{shared}{consumer}")).unwrap();
+    std::fs::write(dir.join("h.h"), shared).unwrap();
+    std::fs::write(dir.join("use.cpp"), consumer).unwrap();
+    std::fs::write(dir.join("m.cppm"), format!("export module m;\nexport {{\n{shared}}}\n"))
+        .unwrap();
+    std::fs::write(dir.join("import.cpp"), format!("import m;\n{consumer}")).unwrap();
+    // `sat:A1@h.h:8:28<short>` without its position.
+    let label = |l: &str| {
+        let (name, rest) = l.split_once('@').unwrap_or((l, ""));
+        format!("{name}{}", rest.find('<').map_or("", |i| &rest[i..]))
+    };
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let base = ["-std=c++20", compat, "-fkiln-written-ref-keys"];
+        let run = |args: &[&str]| {
+            let o = kiln_verified(&dir, &[&base[..], args].concat());
+            assert_eq!(o.code, 0, "{compat} {args:?}:\n{}", o.stderr);
+            o
+        };
+        // An image leaves out the key of the constraint, which has no place,
+        // so the partial's key and its readers are charged.
+        let check = |route: &str, dump: &str, account: &str| {
+            let has = |start: &str, end: &str| {
+                dump.lines().filter_map(|l| l.strip_prefix("keys  key=")).any(|l| {
+                    let (key, rest) = l.split_once("> ").unwrap_or((l, ""));
+                    let rest = rest.strip_prefix("delegation=").map_or(rest.to_owned(), label);
+                    label(&format!("{key}>")) == start && rest == end
+                })
+            };
+            for (concept, var) in
+                [("H1", "bv"), ("A1", "bv"), ("A2", "bv"), ("N1", "nv"), ("N2", "nv"), ("P1", "pv")]
+            {
+                let ctx = format!("{compat} {route} {concept}:\n{dump}");
+                let key = format!("sat:{concept}<short>");
+                // `H1` is of the unrecorded part itself (`unaccounted=?`).
+                if route != "unrecorded" || concept != "H1" {
+                    assert!(has(&key, &format!("rows=0 {account}")), "{ctx}");
+                }
+                let edge = has(&key, &format!("partial:{var}<short *>"));
+                assert_eq!(edge, route != "unrecorded", "{ctx}");
+            }
+        };
+        let dump = ["-fsyntax-only", "-fkiln-dump-written-refs"];
+        let (certified, charged) =
+            ("unaccounted=0 unsatisfied cert=1", "unaccounted=1 unsatisfied cert=0");
+        check("text", &run(&[&dump[..], &["one.cpp"]].concat()).stdout, certified);
+        let _ = run(&["-fkiln-pch-snapshot=write", "-x", "c++-header", "h.h", "-o", "h.pch"]);
+        let load = ["-fkiln-pch-snapshot=load", "-include-pch", "h.pch", "use.cpp"];
+        let pch = run(&[&dump[..], &load].concat());
+        assert!(pch.stderr.contains("snapshot-timing: restore"), "{compat}:\n{}", pch.stderr);
+        check("pch", &pch.stdout, certified);
+        // A choice made in a part compiled without keys has no key to lead
+        // to: its readers are charged.
+        let made = kiln_verified(
+            &dir,
+            &[
+                "-std=c++20",
+                compat,
+                "-fkiln-pch-snapshot=write",
+                "-x",
+                "c++-header",
+                "h.h",
+                "-o",
+                "h.pch",
+            ],
+        );
+        assert_eq!(made.code, 0, "{compat}:\n{}", made.stderr);
+        check("unrecorded", &run(&[&dump[..], &load].concat()).stdout, charged);
+        let image = "-fkiln-bmi-image";
+        let _ = run(&[image, "--precompile", "m.cppm", "-o", "m.pcm"]);
+        for (mode, has_image) in [(image, true), ("-fno-kiln-bmi-image", false)] {
+            let used =
+                run(&[&dump[..], &["-v", mode, "-fmodule-file=m=m.pcm", "import.cpp"]].concat());
+            assert_eq!(
+                used.stderr.contains("imported 'm' from its declaration image"),
+                has_image,
+                "{compat} {mode}:\n{}",
+                used.stderr
+            );
+            check(mode, &used.stdout, if has_image { charged } else { certified });
+        }
+    }
+}
+
+/// spec/ast.md §18.14.11 (WP-5599): a constraint that names `bv<short>`,
+/// whose default template argument decides the answer, is certified only
+/// with the way to that argument. When the variable, or the concept too,
+/// comes from a part compiled without keys, it is charged.
+#[test]
+fn wp5599_named_default_argument_from_a_part_without_keys() {
+    let dir = scratch("wp5599-named-default-argument");
+    let variable = |bv: &str| {
+        format!(
+            "\
+template <class T> struct isp {{ static constexpr bool value = sizeof(T) == 2; }};
+template <class T> constexpr bool isp_v = isp<T>::value;
+template <bool> struct pick {{ using type = int; }};
+template <> struct pick<true> {{ using type = char; }};
+{bv}
+inline int first = sizeof(bv<short>);
+"
+        )
+    };
+    let partial = variable(
+        "\
+template <class T, bool B = isp_v<T>> constexpr int bv = 5;
+template <class T> constexpr char bv<T, true> = 1;",
+    );
+    // No partial specialization is chosen: only the default says it. With
+    // keys this module is written without a declaration image ("a dependent
+    // written name outside the image's bodies"), so it is replayed.
+    let primary =
+        variable("template <class T, class U = typename pick<isp_v<T>>::type> constexpr U bv = 1;");
+    let explicit = variable(
+        "\
+template <class T, bool B = isp_v<T>> constexpr int bv = 5;
+template <> constexpr char bv<short, true> = 1;",
+    );
+    let concept = "template <class T> concept C = sizeof(bv<short>) > 2;\n";
+    let ask = "static_assert(!C<short>);\n";
+    let keys = "-fkiln-written-ref-keys";
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for (header, consumer) in [
+            (partial.clone(), format!("{concept}{ask}")),
+            (format!("{partial}{concept}"), ask.to_owned()),
+            (primary.clone(), format!("{concept}{ask}")),
+            (explicit.clone(), format!("{concept}{ask}")),
+        ] {
+            std::fs::write(dir.join("h.h"), &header).unwrap();
+            std::fs::write(dir.join("use.cpp"), &consumer).unwrap();
+            std::fs::write(
+                dir.join("m.cppm"),
+                format!("export module m;\nexport {{\n{header}}}\n"),
+            )
+            .unwrap();
+            std::fs::write(dir.join("import.cpp"), format!("import m;\n{consumer}")).unwrap();
+            for with_keys in [true, false] {
+                let base = ["-std=c++20", compat];
+                let part: Vec<&str> =
+                    base.iter().copied().chain(with_keys.then_some(keys)).collect();
+                // The verifier turns the records on, which takes the image
+                // of `primary` away without keys too.
+                let run = |args: &[&str]| {
+                    let verified = args.contains(&keys);
+                    let o = if verified { kiln_verified(&dir, args) } else { kiln(&dir, args) };
+                    assert_eq!(o.code, 0, "{args:?}:\n{}", o.stderr);
+                    o
+                };
+                let image = "-fkiln-bmi-image";
+                let _ = run(&[&part[..], &["-x", "c++-header", "h.h", "-o", "h.pch"]].concat());
+                let _ =
+                    run(&[&part[..], &[image, "--precompile", "m.cppm", "-o", "m.pcm"]].concat());
+                for route in [
+                    &["-include-pch", "h.pch", "use.cpp"][..],
+                    &[image, "-v", "-fmodule-file=m=m.pcm", "import.cpp"],
+                ] {
+                    let dump = [keys, "-fsyntax-only", "-fkiln-dump-written-refs"];
+                    let o = run(&[&base[..], &dump, route].concat());
+                    if route.contains(&image) {
+                        assert_eq!(
+                            o.stderr.contains("imported 'm' from its declaration image"),
+                            !(with_keys && header == primary),
+                            "{}",
+                            o.stderr
+                        );
+                    }
+                    let ctx = format!("{compat} {route:?} keys={with_keys}\n{header}{}", o.stdout);
+                    let of = |what: &str| {
+                        o.stdout
+                            .lines()
+                            .any(|l| l.starts_with("keys  key=sat:C@") && l.contains(what))
+                    };
+                    assert_eq!(of("cert=1"), with_keys, "{ctx}");
+                    assert_eq!(of("cert=0"), !with_keys, "{ctx}");
+                    assert!(!with_keys || of(" delegation=default:bv@"), "{ctx}");
+                }
+            }
+        }
+    }
 }
 
 /// spec/ast.md §18.9.4, spec/modules.md §11.11: a complete class

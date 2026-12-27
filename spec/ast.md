@@ -98,7 +98,7 @@ After a node is created its header and side record are immutable, except:
 |---|---|---|
 | `FunctionData.body` | once (definition parsed or instantiated) | sema |
 | `VarData.init`, `VarData.eval` | init once; eval state machine §9.2 | sema / Oven via bridge |
-| `VarData.init` of a retired variable | cleared once (`DeclArena::retire_init`, the only operation that clears an initializer), with its `constexpr`, its evaluation state, its static-initialization fact (none is recorded for it later, §25.2) and its `USED` / `REFERENCED` flags: a variable sema made for a computation of its own, which no statement, binding, capture or record names, its odr-use records going with it (§5.1; WP-5619). It stays as a variable without an initializer, marked (`DeclArena::var_is_retired`); `DeclArena::var_is_synthesized` says that sema made it (not every one is implicit) | sema |
+| `VarData.init` of a retired variable | cleared once (`DeclArena::retire_init`, the only operation that clears an initializer), with its `constexpr`, its evaluation state and its `USED` / `REFERENCED` flags (it has no static-initialization fact: those are recorded after every body, and not for it, §25.3): a variable sema made for a computation of its own, which no statement, binding, capture or record names, its odr-use records going with it (§5.1; WP-5619). It stays as a variable without an initializer, marked (`DeclArena::var_is_retired`); `DeclArena::var_is_synthesized` says that sema made it (not every one is implicit) | sema |
 | `RecordData` definition data, `members` | while the class is being defined; frozen at `}` (except `define_aggregate`, §10, and the row below) | sema |
 | `DeclArena::completed_records` | append-only: each class definition at its `}` (`complete_definition`; instantiations included), read as the layout dump's order (spec/abi.md §8.4; WP-324) | sema via builder |
 | `DeclArena::top_level_ends` | append-only: (last member of the TU's member list, class-completion epoch) at the end of each top-level declaration of the TU (`end_top_level_decl`, called by the parser); a TU member belongs to the first end at or after it in the list, the classes complete to codegen there (spec/codegen.md §7z; WP-492) | parser |
@@ -762,7 +762,7 @@ struct VarData {                    // 28 bytes
     spec: VarSpec,                  // u32: storage(3) tls(2) init_style(2: c/call/list/paren-list) constexpr(1) constinit(1)
                                     //   inline(1) nrvo(1) exception_var(1) cxx_for_range(1) inline_implied(1)
                                     //   placeholder(2: none/auto/decltype(auto)/__auto_type, bits 14-15)
-                                    //   static_init_fact(8, bits 16-23, §25.3; not in module images)
+                                    //   unused(8, bits 16-23, always zero: §25.3)
                                     //   retired(1, bit 24, §5.1; not in module images)
     eval: VarEval,                  // u32, §9.2: 0 NotEvaluated | MAX Evaluating | MAX-1 NotConstant | else ConstValueId
     templ: TemplLink,
@@ -13194,7 +13194,7 @@ struct UnionMember { at: u32, field: DeclId }       // active member of the unio
 | cache | content |
 |---|---|
 | `ConstantExpr.b` | value of a constant expression (§5.5) |
-| `VarData.eval` | `NotEvaluated → Evaluating → Value(id) / NotConstant`; `Evaluating` detects self-reference; used for `constexpr`/`constinit` vars, `const` integral vars usable in constant expressions, and static-storage constant initialization (codegen emits the value); when it is written: below |
+| `VarData.eval` | `NotEvaluated → Evaluating → Value(id) / NotConstant`; `Evaluating` detects self-reference; used for `constexpr`/`constinit` vars, `const` integral vars usable in constant expressions; when it is written: below. The value of any other static-storage constant initialization is not here: the static-initialization facts keep theirs in a side table (§25.3) |
 | `EnumConstant` payload | value (`Int`) |
 | `TemplateArg::Value` | the converted non-type argument (spec/types.md §8.3) |
 | `TemplateParamObject` | the object's value |
@@ -13219,8 +13219,8 @@ the two forms of a `const` static data member agree: each has its value
 from its check (before WP-2504 the in-class form was evaluated by its
 check but the value dropped). A dependent initializer (a template's
 pattern) is not evaluated and stays `NotEvaluated`. A later use never
-writes `eval` (except, with `-fkiln-static-init-facts`, the end-of-unit
-pass of §25.2): an Oven that reads a variable still `NotEvaluated` (one
+writes `eval`, nor does the end-of-unit pass of
+`-fkiln-static-init-facts` (§25.2; WP-6796): an Oven that reads a variable still `NotEvaluated` (one
 no check covers: a non-`const` one read by a lax fold, an initializer
 not yet instantiated) evaluates its initializer into its own global
 object, which that Oven keeps, and leaves `eval` as it is. A module or
@@ -15639,6 +15639,57 @@ the attribute's `(`.
 test `thread_safety_arguments_are_entries` and the carry test
 `thread_safety_arguments_keep_the_image`.
 
+**The type of `preferred_type` (WP-6602).** The argument of
+`__attribute__((preferred_type(E)))` and `[[clang::preferred_type(E)]]`
+is parsed as a type-id where the attribute is written, with the table on
+or off (spec/parse.md, "Arguments"), so its names are entries as in any
+other type-id: with the member they belong to around them, at their
+spelling in a macro's argument, and in C too. A name that is not found
+is an error and drops the attribute. A dependent name is `DEPENDENT`;
+no pattern node is remembered for it (§18.9.4) and no specialization
+has a row, as clang substitutes nothing in this attribute and sema keeps
+none. Only the entries of the argument itself go without nodes
+(`WrittenRefs::begin_unattached`): a specialization that the argument
+instantiates (`preferred_type(Via<E>::type)`) has its rows and misses, so
+the argument is no quiet window (§18.19). In `#pragma clang attribute` and `__builtin_has_attribute` the
+argument is still skipped as tokens.
+
+No type or expression of the unit holds what the argument names, so a
+declaration image (`-fkiln-bmi-image`, spec/modules.md §11.11) could not
+carry what the argument alone made, and an importer would make it again
+with symbol names of its own. Hence one rule: **a module unit in which sema
+creates or completes any declaration while it handles a `preferred_type`
+argument has no declaration image**, with the table on or off, wherever the
+attribute is written; the `-v` note says `a preferred_type argument that
+creates or completes a declaration`, and importers replay the unit. This
+covers a specialization of a class, a variable, a function or an alias, a
+member class or member enumeration of one, a closure, an implicit member, a
+parameter of a function type, the definition of something declared before,
+an instantiation that is only put off to the end of the unit, and a
+computed exception specification. `Sema::watch_image_argument` and
+`Sema::end_image_argument` compare four counters around the argument: the
+declarations, the definitions, the instantiations and substitutions
+started, and the definitions put off.
+
+The third counter advances whenever an instantiation or substitution starts,
+even if it creates or completes no declaration. With
+`template <class T, class U = T *> struct D {};`, substituting the omitted
+default in `D<T>`, `typename D<T>::type` or `D<X>` costs the unit its image,
+even if `D<X>` was already complete. So does substituting an alias template
+such as `Al<T>` or checking a concept in `int[Cc<int> ? 1 : 2]`.
+
+An enumeration, a builtin type and the dependent name `typename T::type`
+alone leave the image as it was without the attribute. So do a complete
+specialization with every argument written (`D<X, X *>`) and the name
+`DX` of an earlier alias declaration (`using DX = D<X>;`). With the table on, a
+name that denotes a member of a specialization that was complete before
+(`Done<X>::type`) still costs the unit its image when the image does not
+carry that member (`a written name of a declaration the image does not
+carry`). Tests: `tests/conformance/written_refs/attr-preferred-type*`, the
+carry tests `preferred_type_*`
+(`crates/kiln_driver/tests/written_refs_carry.rs`) and, for a rename and a
+move, `crates/kiln_driver/tests/ns_requal/wp6602.rs`.
+
 #### 18.8.1 Consumer contract (WP-4741)
 
 For a translation unit parsed **without errors** with
@@ -15777,6 +15828,10 @@ Nothing is silently omitted, **except**:
   argument (`guarded_by(T::mu)`) gets a `DEPENDENT` main-table entry
   with no `found_at_definition`, no per-specialization rows, and no
   `spec_misses()` entry (§18.8, §18.9.4, §18.12.1).
+- **Dependent `preferred_type` arguments (main-table only; no found set,
+  no `SpecRef`, no `spec_misses()`).** `preferred_type(typename T::type)`
+  is parsed without pattern nodes for its own entries
+  (`begin_unattached`, §18.8, WP-6602).
 - **`callback(...)` attribute parameter-name arguments (resolved by sema,
   not recorded).** `Sema::callback_llvm_indices`
   (`crates/kiln_sema/src/class_b_attrs.rs`) resolves written parameter
@@ -15791,7 +15846,7 @@ Nothing is silently omitted, **except**:
   outside `takes_expr_args`, `late_tsa_attr`, and dedicated parsers in
   `crates/kiln_parse/src/attr.rs` — including bounds-safety attributes
   (`counted_by`, `counted_by_or_null`, `sized_by`, `sized_by_or_null`)
-  and custom-parsed attributes (`lifetime_capture_by`, `preferred_type`,
+  and custom-parsed attributes (`lifetime_capture_by`,
   `type_tag_for_datatype`, `vec_type_hint`, `sycl_kernel_entry_point`,
   `swift_newtype`, `swift_wrapper`, `external_source_symbol`,
   `iboutletcollection`, `objc_bridge_related`, `ptrauth_vtable_pointer`,
@@ -18217,7 +18272,8 @@ each visible to a client through public `Ast` and `WrittenRefs` APIs:
   instantiation) is unattached in `ExprArena` (not in
   `for_each_written_expr` and not a child of any `Expr`). An expression
   parsed with `set_pattern_nodes(false)` for the table alone (GNU
-  thread-safety attribute arguments, §18.8) is likewise unattached from
+  thread-safety attribute arguments, §18.8), or under `begin_unattached`
+  (the type-id of `preferred_type`, §18.8), is likewise unattached from
   the written AST and types, with a `DEPENDENT` entry at its location
   that has neither a pattern node nor a found set.
 - **Node rebuilt by substitution outside an instantiation.** An ADL
@@ -23973,6 +24029,60 @@ no key when it names nothing.
     member declaration, or a generic lambda's head). Dependent operands and clean non-dependent
     operands charge nothing; a miss sets the declaring template's or member's bit in `extent_miss`,
     so readers and satisfaction keys charge in every order.
+    A variable the constraint itself names (not one in a body it holds, such as a lambda's) charges
+    nothing while its initializer waits for instantiation (WP-5599): a variable template
+    specialization or a static data member of a class specialization, written but not instantiated,
+    has no value a declaration could have read. The constraint of a partial specialization is checked
+    when it is matched ([temp.spec.partial.match]/2), and that of any other template when it is used
+    ([temp.constr.decl]); the check instantiates the initializer, and its satisfaction key records
+    the delegation to the variable's `VarInit` key, or charges where there is none. Such a
+    constraint's region is therefore never provably trivial: the satisfaction key opens although the
+    constraint has no dependent entry, and so does the `Alias` key of an alias template it constrains.
+    Such a key is also charged for what the check skips (§18.14.15), since a skipped operand without
+    a template parameter counts as `unknown` there: the right side of
+    `requires (v<long> || v<long>)` after a satisfied left side, or the nested requirement in
+    `requires { requires sizeof(T) == 2 + v<long>; }` when it is not satisfied. That loses a
+    certificate and makes none wrong (WP-6315).
+    A part of a constraint that has no template parameter can also be decided where it is written,
+    outside every key: a requires-expression, whose nested requirement `requires v<long>` is
+    evaluated there and leaves one answer, or an operand that leaves a type, such as the array bound
+    of `sizeof(char[v<long> + 1])` or a braced list. The satisfaction check then evaluates an
+    expression that no longer reads the variable. So before the key substitutes an atomic constraint
+    it walks the atom as written (`Sema::account_atom_variables`, over the closed visitor
+    `Sema::constraint_operands`: every requirement, type, template argument and lambda body, evaluated
+    or not) and accounts for every instantiated variable named in it as for a read of its own, by the
+    delegation or by a charge; the value of a variable whose initializer still waits has been read by
+    nobody, so only the partial specialization that declares it is accounted for, and a part that
+    cannot be enumerated charges. The delegation is conservative: it is also
+    recorded for a variable whose value the constraint does not use (`requires { v<long>; }`) when
+    something else has instantiated it.
+    A variable that the declaration does read (in its argument list, in a
+    declaration beside it) is instantiated by that read, and is accounted for as before.
+    *Naming a variable template specialization reads which partial specialization declares it*
+    (WP-5599), since the declared type comes from there. An operand that needs only the declaration
+    (`sizeof(v<T *>)`, [temp.inst]/4 and /8) does not instantiate the initializer, whose
+    instantiation makes this read as well. So the read is made where the specialization is chosen or
+    found again (`Sema::note_var_selection_read`): the innermost holder takes a `Produced` delegation
+    to the `PartialMatch` key of the accepted partial specialization, if that key has rows or
+    delegations, or a charge when an attempt has no key with account zero. This holds for every key
+    that names the specialization, not only for the first, and for one a PCH or a module brings in
+    already chosen. A choice made in a part compiled without `-fkiln-written-ref-keys` has no such
+    key, so its readers are charged.
+    *A name that leaves default template arguments out reads them* (WP-5599). A constraint that names
+    `v<long>` without a template parameter converts the arguments where it is written, not under its
+    key, so the walk gives the key a delegation to the `DefaultArg` key of each argument left out
+    (`Sema::default_args_read_charges`), and charges it when a default that depends on the arguments
+    has neither a key nor a trivial pattern. A default that depends on no parameter was decided where
+    it is written and has no key: the asking key is charged if that default names anything. A resolved
+    member template of a class template specialization (`pick<v<long>>::tt` as an argument) keeps no
+    qualifier, so it is a part that cannot be enumerated. An explicit specialization reached that way
+    counts (`kiln_ast::written_refs::variable_chosen_by_default`): its initializer is written, but the
+    default chose it. Not covered: a default written on a later redeclaration of the variable
+    template, when its value chooses an explicit specialization (WP-6281: the key is certified and
+    leads nowhere), a static data member of a class specialization whose initializer names nothing
+    that depends on the class's parameters by lookup (`static constexpr bool v = B;`, or `= isp_v<long>`;
+    WP-6281: the same), and the default arguments of a class or alias template that such a constraint
+    names (`requires (sizeof(A<long>) > 2)`).
   - *Default function arguments, default member initializers, enumerators, and exception
     specifications*: parsing each written part opens a nested extent beside its `PartRead` read scope
     (`Sema::begin_part_extent_reads` / `Sema::end_part_extent_reads`), draining queued base-choice
@@ -25751,7 +25861,10 @@ special-member, type-trait, and partial-specialization match attempts:
     home is open is `unswept:ambient`. Inside a template substitution with
     no collector and no performer, a key substituted while a class template's
     definition is replayed (its base clause or a member declaration) is
-    `class-definition`, any other `unswept:spec-replay`. Outside a
+    `class-definition`, any other `unswept:spec-replay`. (The nested
+    requirements of a requires-expression without a template parameter are
+    decided at its end in such a substitution; the performer there is the row
+    of each name as written, `Sema::note_shared_constant`, WP-5599.) Outside a
     substitution (an explicit specialization or instantiation head, a
     partial specialization's more-specialized check, a diagnostic's
     constraint check) it is `unswept:hook`, where an attempt would be
@@ -33278,10 +33391,12 @@ not, register a destructor or not. Without the facts it must evaluate
 the initializers again and can disagree with the compiler. With
 `-fkiln-static-init-facts` (`FrontEndOptions::static_init_facts`,
 `ParseOptions::static_init_facts`, the transient `Ast::static_init_facts`)
-sema records both on the variable, and code generation reads them
-instead of deciding again, so the two agree by construction. Off by
-default: off, nothing is recorded, nothing is evaluated beyond what was
-before, and the IR is unchanged.
+sema records both in a side table of the AST, and code generation reads
+them instead of deciding again, so the two agree by construction. As the
+parse leaves it, the stored data of each declaration, of every kind, is
+bit for bit what it is without the option (WP-6796). The option is off by
+default. With it off, nothing is recorded, nothing is evaluated beyond
+what was before, and the IR is unchanged.
 
 ### 25.1 The rule (what code generation does)
 
@@ -33340,17 +33455,48 @@ unit that includes it records its own). Each entity is decided once,
 on the declaration that holds its initializer (else its definition);
 `Ast::static_init_fact(d)` reads it from any redeclaration.
 
-Each variable is evaluated at most once. A variable whose `VarData.eval`
-is already written (§9.2: `constexpr`, `const` integral) reuses it; for
-any other the constant-initialization result is written to `eval` then
-(`Value(id)` or `NotConstant`; a resource limit writes nothing), as
-clang's `CheckCompleteVariableDeclaration` caches it. Code generation
-emits a *constant* variable's value from `eval`, and reruns only the
-early-static fold (the same `Oven::fold_static_fallback` the decision
-ran). Writing `eval` for such a variable is the one change the option
-makes beyond the fact: an `eval` value read later (debug info of a
-static data member, a lax fold of a `const` object) is the same value
-code generation would have folded.
+A variable whose `VarData.eval` is already written (§9.2, `constexpr` or
+`const` integral) reuses it. For any other the constant-initialization
+result goes to the side table with the fact (§25.3) and `eval` stays as
+it is. A reader asks `Ast::var_eval_state(holder)` for the result. It
+gets `eval` where a check wrote it, else what the recorded evaluation
+found (the value, not constant, or still not evaluated where a budget
+stopped it).
+
+A variable declared before those that read it is evaluated once for the
+facts. If an earlier variable's evaluation reads it first, it is evaluated
+for that read and again for its own fact, as before WP-6796. This can
+happen when its definition comes later or when the read instantiates a
+variable template specialization. For an initializer that is not a
+constant expression, the first reader folds it once more. The Oven
+takes the reliance flags from `Ast::var_value_rejected(d)`.
+
+With `-g` the debug entry of a non-`const` static data member of integral,
+`bool` or enumeration type with a constant value gets that value
+(`extraData:`) through `Ast::var_eval_state`. Without the option no check
+evaluates such a member and its entry has no value. Code generation emits
+a *constant* variable's value from the side table and reruns only the
+early-static fold (the same `Oven::fold_static_fallback` the decision ran).
+A reader of `VarData.eval` itself finds what it finds without the option.
+
+An evaluation also gives the temporaries whose lifetime the variable
+extends their values ([class.temporary]/6; `const A &l = A{6};`). They
+go to the side table too, and `LetData.value` stays as it is;
+`Ast::temporary_value(t)` reads either. A value that a check's evaluation
+gives, for a `constexpr` variable say, is written into the `LetData` as
+without the option. After parsing, code generation can cache an extended
+temporary's value in `LetData.value` without the option. With the option
+it reads the recorded value from the side table and leaves that field
+alone.
+
+The evaluation itself runs in the unit's own AST, and what it makes there
+stays: interned constant values, record layouts and final-overrider
+tables. They disturb nothing that was there: the constants of the unit
+without the option are the first ones of the unit with it, each with its
+id, and a layout or an overrider table is the one a later demand computes.
+Nothing keeps the evaluation from making more (it may ask sema for an
+instantiation); `KILN_STATIC_INIT_REPORT` of the tests below counts what a
+unit gets.
 
 Not decided, `NotEvaluated(why)` (code generation then decides on its
 own as before): `invalid` (an invalid declaration), `init-errors` (an
@@ -33365,12 +33511,31 @@ value-dependent initializer has no fact.
 ### 25.3 Storage
 
 `kiln_ast::static_init::StaticInitFact { init: StaticInit, destruction:
-Option<StaticDestruction> }`, in spare bits 16 to 23 of `VarSpec`
-(`VarSpec::static_init_fact`, `DeclArena::set_static_init_fact`): bits 16
-to 18 the initialization (0 none, 1 constant, 2 early static, 3 dynamic,
-4 not evaluated), 19 to 21 the reason, 22 and 23 the destruction (0
-undecided, 1 trivial, 2 constant, 3 registered). No node grows; a
-round-trip unit test covers the encoding.
+Option<StaticDestruction> }`, in a side table of the `Ast` with one
+`StaticInitRecord { fact, value, rejected }` per entity, keyed by the
+declaration that holds the initializer (else the definition):
+
+- `Ast::static_init_fact(d)` is the fact, `Ast::static_init_value(d)` the
+  value of a *constant* initialization that had an initializer to
+  evaluate, `Ast::static_init_record(d)` the whole record, each from any
+  redeclaration of `d`. A retired variable (§5.1) has no record: bodies
+  retire theirs before the facts are recorded, which skip it
+  (`Ast::set_static_init_record` asserts it);
+- `rejected` holds the reliance flags of the evaluation that gave the
+  value (below `-fclang-compat=22`). They are not in `Ast::eval_rejected`,
+  which is stored; a value reused from `eval` has its flags there, from
+  the check that wrote it;
+- a second map holds the values of the temporaries of extended lifetime,
+  by the temporary's declaration: `Ast::temporary_value(t)` is
+  `LetData.value`, else the one recorded here;
+- `Ast::set_static_init_record` and `Ast::set_static_init_temporary` are
+  the only writers. They change no declaration.
+
+The table costs nothing while it is empty, and is the rows
+`static_init_records` and `static_init_records.temporaries` of the memory
+report when it is not. Bits 16 to 23
+of `VarSpec`, which held the fact before WP-6796, are unused and always
+zero; `retired` keeps bit 24, because a snapshot holds the raw word.
 
 ### 25.4 Dump
 
@@ -33382,11 +33547,13 @@ dump is unchanged.
 ### 25.5 Snapshots and modules
 
 The option is not part of a snapshot's identity (spec/pch.md
-"Identity"). A prefix records no facts, so a snapshot holds none (the
-`VarSpec` bits are carried raw; `FORMAT_VERSION` unchanged). A module
-image never carries them: its writer masks them
-(`VarSpec::without_static_init_fact`, `IMAGE_VERSION` unchanged), and an
-importer's own definitions get its own facts.
+"Identity"). The side table is in no stored format: a snapshot leaves it
+out (and a prefix records no facts), a module image has no section for
+it, and an importer's own definitions get its own facts. The image is
+taken after the end of the unit, when the facts are recorded; because
+they change no declaration, the image has the declarations it has without
+the option. Its writer reads `VarData.eval` and `LetData.value`
+themselves, not the accessors of §25.2, which would find the side table.
 
 ### 25.6 Self-check
 
@@ -33395,9 +33562,15 @@ every compile to code (not `-fsyntax-only`, whose dumps would change):
 `KILN_STATIC_INIT_FACTS=1 cargo xtask test tests/codegen` checks that
 code generation reading the facts gives the IR it gives deciding alone.
 
-Tests: `crates/kiln_ast/src/static_init.rs` (encoding round trip),
-`crates/kiln_driver/tests/static_init_facts.rs` (every kind, the IR the
-same with the option on and off).
+Tests: `crates/kiln_driver/tests/static_init_facts.rs` (every kind, the
+IR the same with the option on and off) and
+`crates/kiln_driver/tests/static_init_side_table.rs` (the stored data of
+every declaration, every constant's id, the class tables, a precompiled
+header and a module file the same with the option on and off; one
+evaluation of a constant variable declared before its readers; with
+`KILN_STATIC_INIT_CORPUS`,
+`KILN_STATIC_INIT_LIST` and `KILN_STATIC_INIT_REPORT` also over the corpus
+or a list of units, with a count of what else in the AST differs).
 
 ## 26. Written extents of statements (WP-3702)
 
@@ -34565,7 +34738,6 @@ odr-use. Every one is safe for the consumer.
 | case | why |
 |---|---|
 | `x;` or `(void)x;` on a variable that is not a constant | kiln marks it, as clang does |
-| the operand of a requires-clause | marked as an evaluated operand, as clang 19 does |
 | D3, `PatternUnheld` | a naming outside a function body (a body of a lambda that is not generic written there included) has no tracked unit |
 | D3, a name in a branch that every instantiation of the unit discards, when the condition is dependent (a local's copies included) | the definition does not say which branch an instantiation takes |
 | D3, a variable named in a type-dependent full-expression of an instantiated unit | the conversion that would decide it is built only by the instantiation |
@@ -34577,6 +34749,18 @@ odr-use. Every one is safe for the consumer.
 | D3, an entity declared from a witnessed one, when the instantiation that declared it does not keep the naming position (a nested generic lambda that is never called) | an edge says which declaration an entity came from, not which positions were kept |
 | the roll-up along the edge of an entity with linkage: a template's block-scope `extern` or function declaration is `ViaSpecialization` when anything uses the namespace-scope entity | an edge does not say which use came through that declaration |
 | `Reflection` on a variable, when the constant the operation produced is not used | the record is made when the operation runs |
+
+`not-used` is not "unreferenced". A function named only in an unevaluated
+operand that is constant-evaluated all the same (a requires-clause, a
+concept definition, a requires-expression with its nested requirements) or
+in the operand of `decltype` is `not-used`, but the program still needs its
+declaration, and its definition where the value is computed. Its
+written-reference rows (§18) say that it is named: a client that looks for
+entities it may remove reads both. A function named in a `noexcept`
+operand of a declaration stays `used`. Until WP-5599 a name in a
+requires-clause was marked as in an evaluated operand, as clang 19 does for
+a template that is called; clang 22 does not
+(`constraint-name-referenced*.cpp`).
 
 There is no known under-approximation.
 

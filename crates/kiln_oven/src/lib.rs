@@ -2194,7 +2194,7 @@ impl Oven {
     ) -> StaticInitEval {
         let modes = (self.fold_float_ub, self.fold_leaks);
         (self.fold_float_ub, self.fold_leaks) = (true, true);
-        let track_c19 = self.clang_compat < 22 && bridge.ast().has_eval_rejected();
+        let track_c19 = self.clang_compat < 22 && bridge.ast().has_value_rejected();
         let saved_checking = if track_c19 {
             if self.has_unverified_vars {
                 let base = self.nested_frame_base();
@@ -2349,13 +2349,12 @@ impl Oven {
         use kiln_ast::decl::VarEvalState;
         let ast = bridge.ast();
         let Some(data) = ast.decls.var(var) else { return false };
-        match data.eval.state() {
-            VarEvalState::Value(_) | VarEvalState::NotConstant => {
-                #[cfg(feature = "op-stats")]
-                trial_stats::no_eval();
-                return matches!(data.eval.state(), VarEvalState::Value(_));
-            }
-            _ => {}
+        if let Some(state @ (VarEvalState::Value(_) | VarEvalState::NotConstant)) =
+            ast.var_eval_state(var)
+        {
+            #[cfg(feature = "op-stats")]
+            trial_stats::no_eval();
+            return matches!(state, VarEvalState::Value(_));
         }
         let Some(init) = data.init else { return false };
         #[cfg(feature = "op-stats")]

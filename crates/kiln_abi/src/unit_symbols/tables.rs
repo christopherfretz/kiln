@@ -5,11 +5,10 @@
 use kiln_ast::Ast;
 use kiln_ast::class::SubobjectId;
 use kiln_ast::decl::{DeclFlags, DeclKind, DefinitionBits};
-use kiln_ast::expr::{BinaryOp, ExprKind, TypeidOperand};
-use kiln_ast::ids::{DeclId, ExprId, QualType, StmtId};
-use kiln_ast::stmt::StmtKind;
-use kiln_ast::types::{ExcSpec, TypeFlags, TypeView};
-use kiln_source::fx::{FxHashMap, FxHashSet};
+use kiln_ast::expr::{BinaryOp, ExprKind};
+use kiln_ast::ids::{DeclId, ExprId, QualType};
+use kiln_ast::types::{TypeFlags, TypeView};
+use kiln_source::fx::FxHashMap;
 
 use super::{Compiler, Family, Reason, Role, Subject, SymbolName, Unit, gnu};
 use crate::layout::props;
@@ -176,77 +175,6 @@ fn has_descriptor(ast: &Ast, q: QualType) -> bool {
     }
 }
 
-/// The types whose descriptors the unit names beside those of its classes:
-/// the operands of `typeid` and `throw`, the types of handlers and of
-/// dynamic exception specifications, and what pointers among them point
-/// to. A class with a definition has its rows already.
-pub(super) fn named_types(ast: &Ast) -> Vec<QualType> {
-    let mut stack = Vec::new();
-    for e in (1..=ast.exprs.len() as u32).map(ExprId::new) {
-        match ast.exprs.get(e).kind() {
-            ExprKind::CXXTypeidExpr => stack.push(match ast.exprs.typeid_operand(e) {
-                TypeidOperand::Type(t) => t,
-                TypeidOperand::Expr(x) => ast.exprs.get(x).ty(),
-            }),
-            ExprKind::CXXThrowExpr => {
-                stack.extend(ast.exprs.throw_operand(e).map(|x| ast.exprs.get(x).ty()));
-            }
-            _ => {}
-        }
-    }
-    for s in (1..=ast.stmts.len() as u32).map(StmtId::new) {
-        if ast.stmts.get(s).kind() == StmtKind::CXXCatchStmt {
-            stack.extend(ast.stmts.catch_var(s).and_then(|v| ast.decls.get(v).ty()));
-        }
-    }
-    for d in ast.decls.ids() {
-        let node = ast.decls.get(d);
-        if node.kind().is_function()
-            && let Some(t) = node.ty()
-            && let Some(p) = ast.types.proto_of(t.ty()).or_else(|| ast.types.proto(t))
-            && let ExcSpec::Dynamic(list) = ast.types.exc_spec(p)
-        {
-            stack.extend(ast.types.type_list_types(list));
-        }
-    }
-    stack.reverse();
-    let mut seen = FxHashSet::default();
-    let mut out = Vec::new();
-    while let Some(q) = stack.pop() {
-        let q = if ast.types.is_reference(q) { ast.types.pointee(q).unwrap_or(q) } else { q };
-        let q = QualType::unqual(ast.types.canonical(q).ty());
-        if ast
-            .types
-            .flags(q.ty())
-            .intersects(TypeFlags::DEPENDENT | TypeFlags::INSTANTIATION_DEPENDENT)
-            || !has_descriptor(ast, q)
-            || !seen.insert(q)
-        {
-            continue;
-        }
-        let mut pointee = None;
-        match ast.types.canonical_view(q) {
-            TypeView::Record(d) if ast.definition(d).is_some() => continue,
-            TypeView::Pointer(t) => pointee = Some(t),
-            TypeView::MemberPointer { pointee: t, class } => {
-                stack.push(QualType::unqual(class));
-                pointee = Some(t);
-            }
-            _ => {}
-        }
-        // The descriptor of a pointer to a `noexcept` function points to
-        // that of the function type without it, which the unit need not
-        // have.
-        if let Some(t) = pointee
-            && !ast.types.proto(t).is_some_and(|p| ast.types.exc_spec(p).is_nothrow())
-        {
-            stack.push(t);
-        }
-        out.push(q);
-    }
-    out
-}
-
 impl Unit<'_> {
     // ---- classes -------------------------------------------------------
 
@@ -286,8 +214,14 @@ impl Unit<'_> {
     pub(super) fn named_type(&mut self, q: QualType) {
         for (role, prefix) in [(Role::Typeinfo, "_ZTI"), (Role::TypeinfoName, "_ZTS")] {
             self.row(Subject::Type(q), role, Ok(()), |u| {
-                // clang drops the qualifiers of an array's elements here,
-                // kiln keeps them.
+                if u.ast.types.flags(q.ty()).intersects(TypeFlags::INSTANTIATION_DEPENDENT) {
+                    return Err(Reason::Dependent);
+                }
+                if !has_descriptor(u.ast, q) {
+                    return Err(Reason::NotModelled);
+                }
+                // A dynamic exception specification can retain the qualifiers
+                // of array elements. Keep these descriptors refused.
                 if !u.ast.types.effective_quals(q).is_empty() {
                     return Err(Reason::KnownDivergence);
                 }

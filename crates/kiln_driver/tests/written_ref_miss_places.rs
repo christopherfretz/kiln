@@ -608,15 +608,16 @@ bool r = C<n::E>;";
             format!("{MEMBER}template <class T> concept C = %!%D<T>{{}}.b;\nbool r = C<E>;"),
             &["miss-in-constraint", "miss-in-value"],
         ),
-        // A requirement that read only values without a miss is no place
-        // (`g`), and the value beside it stands inside its own.
+        // Substituting the first nested constraint defines D<E>'s constructor
+        // while both watches are open. Its one miss has all three places.
+        // The second requirement reads g without a miss and adds none.
         (
             "value-beside-another",
             format!(
                 "{MEMBER}template <class T> constexpr bool g() {{ return sizeof(T) > 0; }}\n#define G g<T>()
-template <class T> concept C = requires {{ requires !%D<T>{{}}.b; requires !!G; }};\nbool r = C<E>;"
+template <class T> concept C = %requires {{ requires %!%D<T>{{}}.b; requires !!G; }};\nbool r = C<E>;"
             ),
-            &["miss-in-value"],
+            &["miss-in-constraint", "miss-in-requirement", "miss-in-value"],
         ),
         // The requirement is written by a macro, so the constraint is named.
         (

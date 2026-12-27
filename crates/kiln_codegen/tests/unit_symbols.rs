@@ -17,9 +17,10 @@ use std::process::Command;
 use std::sync::Arc;
 
 use kiln_abi::layout::type_size_align;
-use kiln_abi::mangle::Structor;
+use kiln_abi::mangle::{self, AnonIds, Structor};
 use kiln_abi::unit_symbols::{
-    AbiFlags, Compiler, Family, Reason, Role, Subject, SymbolName, UnitSymbol, unit_symbols,
+    AbiFlags, Compiler, Family, Reason, Role, Subject, SymbolName, UnitSymbol, is_the_units_own,
+    unit_symbols,
 };
 use kiln_abi::{Arch, Target};
 use kiln_ast::Ast;
@@ -1063,7 +1064,7 @@ const std::type_info* named[] = { &typeid(int S::*), &typeid(void (S::*)(int) co
             "_ZNSt9type_infoD2Ev",
             "_ZTVSt9type_info",
         ],
-        clang: &["_ZTIFvvE","_ZTSFvvE",],
+        clang: &[],
         gnu: &["_ZTIA3_i","_ZTIA_1S","_ZTIDoFvvE","_ZTIF1S1EE","_ZTIFviE","_ZTIFvvE","_ZTIM1SKFviE","_ZTIM1Si","_ZTIN12_GLOBAL__N_11GE","_ZTIPDoFvvE","_ZTIPF1S1EE","_ZTIPN12_GLOBAL__N_11GE","_ZTSA3_i","_ZTSA_1S","_ZTSDoFvvE","_ZTSF1S1EE","_ZTSFviE","_ZTSFvvE","_ZTSM1SKFviE","_ZTSM1Si","_ZTSN12_GLOBAL__N_11GE","_ZTSPDoFvvE","_ZTSPF1S1EE","_ZTSPN12_GLOBAL__N_11GE",],
     },
     Case {
@@ -1191,6 +1192,12 @@ fn try_parse(src: &str, level: u32, static_init_facts: bool) -> Result<ParsedTu,
 }
 
 fn parse_as(src: &str, opts: &ParseOptions) -> Result<ParsedTu, Vec<String>> {
+    let (tu, errors) = parse_opts(src, opts);
+    if errors.is_empty() { Ok(tu) } else { Err(errors) }
+}
+
+/// The unit of `src`, and the errors in it.
+fn parse_opts(src: &str, opts: &ParseOptions) -> (ParsedTu, Vec<String>) {
     let sm = SourceManager::new();
     let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
     let interner = Arc::new(Interner::new());
@@ -1200,7 +1207,7 @@ fn parse_as(src: &str, opts: &ParseOptions) -> Result<ParsedTu, Vec<String>> {
     let tu = parse_tu(&sm, &interner, file, &engine, target, opts, ConstexprLimits::default());
     let errors: Vec<_> =
         sink.take().into_iter().filter(|d| d.level >= Level::Error).map(|d| d.message).collect();
-    if errors.is_empty() { Ok(tu) } else { Err(errors) }
+    (tu, errors)
 }
 
 fn text(n: &SymbolName) -> String {
@@ -1285,6 +1292,28 @@ fn try_nm(real: &Real, name: &str, src: &str) -> Result<BTreeSet<String>, String
 
 /// The symbols of the object, each with its size (0: it has none).
 fn sized_nm(real: &Real, name: &str, src: &str) -> Result<BTreeMap<String, u64>, String> {
+    Ok(try_nm_kinds(real, name, src, &[])?.into_iter().map(|(_, n, size)| (n, size)).collect())
+}
+
+/// The symbols the object defines, compiled with `flags` too, but for the
+/// labels of the assembler.
+fn defined(real: &Real, name: &str, src: &str, flags: &[&str]) -> BTreeSet<String> {
+    try_nm_kinds(real, name, src, flags)
+        .unwrap_or_else(|e| panic!("{}: {e}", real.command))
+        .into_iter()
+        .filter(|(kind, n, _)| *kind != b'U' && !n.starts_with(".L"))
+        .map(|(_, n, _)| n)
+        .collect()
+}
+
+/// Like [`try_nm`], with each symbol's kind and size (0 if absent).
+/// The extra `flags` come after the usual ones.
+fn try_nm_kinds(
+    real: &Real,
+    name: &str,
+    src: &str,
+    flags: &[&str],
+) -> Result<Vec<(u8, String, u64)>, String> {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("unit_symbols");
     std::fs::create_dir_all(&dir).expect("create the directory");
     let stem = format!(
@@ -1297,12 +1326,14 @@ fn sized_nm(real: &Real, name: &str, src: &str) -> Result<BTreeMap<String, u64>,
     let (cpp, o) = (dir.join(format!("{stem}.cpp")), dir.join(format!("{stem}.o")));
     std::fs::write(&cpp, src).expect("write the program");
     let mut c = Command::new(&real.command);
-    c.args(["-c", "-O0", "-w", "-o"]).arg(&o).arg(&cpp);
+    c.args(["-c", "-O0", "-w", "-o"]).arg(&o);
     match real.compiler.family {
         Family::Clang => c.args(["-std=c++26", "--target=x86_64-unknown-linux-gnu"]),
         // Without the names of older versions, which g++ adds as aliases.
         Family::Gnu => c.args(["-std=c++23", "-fabi-compat-version=0"]),
     };
+    // g++ writes the interface of a module below the current directory.
+    c.args(flags).arg(&cpp).current_dir(&dir);
     let out = c.output().expect("run the compiler");
     if !out.status.success() {
         return Err(String::from_utf8_lossy(&out.stderr).into_owned());
@@ -1315,8 +1346,9 @@ fn sized_nm(real: &Real, name: &str, src: &str) -> Result<BTreeMap<String, u64>,
     let symbol = |l: &[u8]| {
         let size = l.get(17..33).and_then(|b| std::str::from_utf8(b).ok());
         let size = size.and_then(|s| u64::from_str_radix(s, 16).ok());
-        let name = l.get(if size.is_some() { 36 } else { 19 }..)?;
-        Some((name.escape_ascii().to_string(), size.unwrap_or(0)))
+        let at = if size.is_some() { 34 } else { 17 };
+        let name = l.get(at + 2..)?;
+        Some((*l.get(at)?, name.escape_ascii().to_string(), size.unwrap_or(0)))
     };
     Ok(out.stdout.split(|&b| b == b'\n').filter_map(symbol).collect())
 }
@@ -1530,7 +1562,911 @@ const Bf* p = object<Bf{1}>();
         ],
         kept: true,
     },
+    // g++ 13 calls the constructor the class inherits, not one it declares.
+    Divergence {
+        name: "inherited default constructor",
+        src: "
+struct B { B(); B(int); int a; };
+struct D : B { using B::B; D(D&&) = default; };
+D d;
+",
+        clang: "_ZN1DC2Ev",
+        gnu: &[(13, "_ZN1DCI21BEv")],
+        kept: true,
+    },
+    Divergence {
+        name: "inherited default constructor of a template",
+        src: "
+struct B { B(); B(int); int a; };
+template <class T> struct F : T { using T::T; F(F&&) = default; };
+F<B> f;
+",
+        clang: "_ZN1FI1BEC2Ev",
+        gnu: &[(13, "_ZN1FI1BECI2S0_Ev")],
+        kept: true,
+    },
 ];
+
+/// A symbol without a name: its subject's name (a type's is the symbol after
+/// `_ZTI` or `_ZTS`) and the row that says why.
+type Unnamed = (&'static str, &'static str, Role, Reason);
+
+/// A program every symbol of which has a row.
+struct Complete {
+    name: &'static str,
+    src: &'static str,
+    /// The symbols that answer a Reason, for both versions of clang.
+    clang: &'static [Unnamed],
+    /// The same for g++ 13 and 14.
+    gnu: &'static [Unnamed],
+    /// Second names g++ gives a function: it makes the function twice.
+    twice: &'static [&'static str],
+}
+
+const COMPLETE: &[Complete] = &[
+    Complete {
+        name: "closures",
+        src: "
+template <class T> int call(T t) { return t(1); }
+int a = [](int x) { return x; }(1);
+inline auto c = [](auto x) { return x; };
+int (*p)(int) = c;
+struct M {
+  int m = [] { return 4; }();
+  int d(int k = call([](int x) { return x + 1; })) { return k; }
+  static inline int s = [] { return 5; }();
+};
+int e = M().d();
+template <class T> struct TM { T m = [](T x) { return x; }(1); T f(T a = [] { return T(2); }()) { return a; } };
+int g = TM<int>().f();
+template <class T> int tf(T t) { auto l = [t](auto y) { static int n; return y + t + n; }; return l(t) + l(2L); }
+int h = tf(1);
+",
+        clang: &[],
+        gnu: &[
+            ("_Z4callIZN1M1dEiEd_UliE_EiT_", "call", Role::Declaration, Reason::NotModelled),
+            ("_ZZ2tfIiEiT_ENKUlS0_E_clIiEEDaS0_", "operator()", Role::Declaration, Reason::NotModelled),
+            ("_ZZ2tfIiEiT_ENKUlS0_E_clIlEEDaS0_", "operator()", Role::Declaration, Reason::NotModelled),
+            ("_ZZN1M1dEiEd_NKUliE_clEi", "operator()", Role::Declaration, Reason::NotModelled),
+            ("_ZZN2TMIiE1fEiEd_NKUlvE_clEv", "operator()", Role::Declaration, Reason::NotModelled),
+            ("_ZN1cMUlT_E_4_FUNIiEEDTcldtdeLKPKS1_0EonclIS0_EscOS0_fp_EES0_", "__invoke", Role::Declaration, Reason::NotModelled),
+            ("_ZZZ2tfIiEiT_ENKUlS0_E_clIiEEDaS0_E1n", "n", Role::StaticLocal, Reason::NotModelled),
+            ("_ZZZ2tfIiEiT_ENKUlS0_E_clIlEEDaS0_E1n", "n", Role::StaticLocal, Reason::NotModelled),
+        ],
+        twice: &["_ZN1cMUlT_E_4_FUNIiEEDTcldtdeLKPKS0_0EonclIS_EscOS_fp_EES_", "_ZNK1cMUlT_E_clIiEEDaS_"],
+    },
+    // The second name is not only for functions of the closure type.
+    Complete {
+        name: "a closure type in the name of another function",
+        src: "
+template <class R> struct F { template <class U> static int go(U u, const R& r) { return u(r); } };
+template <class T> struct O { int f = F<T>::go([](const T& t) { return t; }, T(1)); };
+int k = O<int>().f;
+",
+        clang: &[],
+        gnu: &[],
+        twice: &["_ZN1FIiE2goIN1OIiE1fMUlRKiE_EEEiT_S5_", "_ZNK1OIiE1fMUlRKiE_clES2_"],
+    },
+    Complete {
+        name: "dependent decltype",
+        src: "
+struct S { int m; int f() const; template <class U> U g(U) const; static int s; int operator[](int) const; };
+template <class T> T&& dv();
+template <class T> auto a1(T t) -> decltype(t.m) { return t.m; }
+template <class T> auto a2(T) -> decltype(dv<T>().f()) { return 1; }
+template <class T> auto a3(T t) -> decltype(t + 1) { return 1; }
+template <class T> auto a4(T t) -> decltype(t.template g<int>(1)) { return 1; }
+template <class T> auto a5(T) -> decltype(T::s) { return 1; }
+template <class T, class U> auto a6(T t, U u) -> decltype(true ? t : u) { return t; }
+template <class... T> auto a7(T... t) -> decltype((t + ...)) { return (t + ...); }
+template <class T> auto a8(T) -> decltype(&T::f) { return &T::f; }
+template <class T> auto a9(T t) -> decltype(t[1]) { return 1; }
+void use(S s) { a1(s); a2(s); a3(1); a4(s); a5(s); a6(1, 2L); a7(1, 2, 3); a8(s); a9(s); }
+",
+        clang: &[],
+        gnu: &[
+            ("_Z2a1I1SEDtdtfp_1mET_", "a1", Role::Declaration, Reason::NotModelled),
+            ("_Z2a2I1SEDTcldtcl2dvIT_EE1fEES1_", "a2", Role::Declaration, Reason::NotModelled),
+            ("_Z2a3IiEDTplfp_Li1EET_", "a3", Role::Declaration, Reason::NotModelled),
+            ("_Z2a4I1SEDTcldtfp_1gIiELi1EEET_", "a4", Role::Declaration, Reason::NotModelled),
+            ("_Z2a6IilEDTquLb1Efp_fp0_ET_T0_", "a6", Role::Declaration, Reason::NotModelled),
+            ("_Z2a7IJiiiEEDTfrplfp_EDpT_", "a7", Role::Declaration, Reason::NotModelled),
+            ("_Z2a8I1SEDTadsrT_1fES1_", "a8", Role::Declaration, Reason::NotModelled),
+            ("_Z2a9I1SEDTixfp_Li1EET_", "a9", Role::Declaration, Reason::NotModelled),
+        ],
+        twice: &[],
+    },
+    Complete {
+        name: "type descriptors",
+        src: "
+namespace std { class type_info { public: virtual ~type_info(); }; }
+struct Inc; enum E { e1 }; enum class F { f1 };
+struct P { int a; virtual int f(); }; int P::f() { return 1; }
+void raise(int** p) { throw p; }
+template <class T> void any(T t) { throw t; }
+const std::type_info* const ti[] = {
+  &typeid(E), &typeid(int[4]), &typeid(void()), &typeid(Inc*), &typeid(int P::*), &typeid(const long&),
+  &typeid(int (P::*)(long)) };
+const void* const* q = (const void* const*)ti;
+int use() {
+  try { raise(nullptr); any((unsigned char***)nullptr); } catch (F) { return 1; } catch (const E* const&) { return 2; }
+  return 0;
+}
+",
+        clang: &[],
+        gnu: &[
+            ("_ZTIA4_i", "A4_i", Role::Typeinfo, Reason::NotModelled),
+            ("_ZTSA4_i", "A4_i", Role::TypeinfoName, Reason::NotModelled),
+            ("_ZTIFvvE", "FvvE", Role::Typeinfo, Reason::NotModelled),
+            ("_ZTSFvvE", "FvvE", Role::TypeinfoName, Reason::NotModelled),
+            ("_ZTIFilE", "FilE", Role::Typeinfo, Reason::NotModelled),
+            ("_ZTSFilE", "FilE", Role::TypeinfoName, Reason::NotModelled),
+            ("_ZTIM1Pi", "M1Pi", Role::Typeinfo, Reason::NotModelled),
+            ("_ZTSM1Pi", "M1Pi", Role::TypeinfoName, Reason::NotModelled),
+            ("_ZTIM1PFilE", "M1PFilE", Role::Typeinfo, Reason::NotModelled),
+            ("_ZTSM1PFilE", "M1PFilE", Role::TypeinfoName, Reason::NotModelled),
+            ("_ZL2ti", "ti", Role::Declaration, Reason::NotModelled),
+        ],
+        twice: &[],
+    },
+    Complete {
+        name: "tables and temporaries",
+        src: "
+struct V { virtual int v(); int q; }; int V::v() { return 1; }
+struct A : virtual V { virtual int m(); int a; }; int A::m() { return 1; }
+struct B { virtual int b(); int c; }; int B::b() { return 1; }
+struct C : B, A { int m() override; int v() override; }; int C::m() { return 2; } int C::v() { return 2; }
+struct N { int x; };
+template <N n> const N& param() { return n; }
+const N& ref = N{1};
+int use() { return param<N{2}>().x + ref.x; }
+",
+        clang: &[],
+        gnu: &[
+            ("_Z5paramIXtl1NLi2EEEERKS0_v", "param", Role::Declaration, Reason::NotModelled),
+        ],
+        twice: &[],
+    },
+];
+
+/// The constant of an automatic `const` array or class object belongs to the
+/// variable: g++ names it `z.0`, clang `_ZZ1hiE1z` with
+/// `-fmerge-all-constants`.
+#[test]
+fn a_kept_constant_has_a_row() {
+    let src = "
+struct Q { int a, b; double c; };
+int sink(const int*);
+int h(int i) { const Q z = {1, 2, 3.5}; int plain[] = {1, 2, 3}; const int one = 1; return z.a + plain[i] + one; }
+int k() { const int t[] = {1, 2, 3, 4}; return sink(t); }
+int c() { try { k(); } catch (const Q caught) { return caught.a; } return 0; }
+";
+    let row = vec![(Role::StaticLocal, Err(Reason::NotComputed))];
+    for c in [Compiler::clang(19), Compiler::clang(22), Compiler::gnu(13), Compiler::gnu(14)] {
+        assert_eq!(answers_in(src, c, "z"), row, "{c:?}");
+        assert_eq!(answers_in(src, c, "t"), row, "{c:?}");
+        // Its value is the exception's, not an initializer's.
+        assert_eq!(answers_in(src, c, "caught"), [], "{c:?}");
+        assert_eq!(answers_in(src, c, "plain"), [], "{c:?}");
+        assert_eq!(answers_in(src, c, "one"), [], "{c:?}");
+    }
+    let (real, _) = compilers();
+    for r in &real {
+        let (flags, kept): (&[&str], &[&str]) = match (r.compiler.family, r.compiler.version) {
+            (Family::Clang, _) => (&["-fmerge-all-constants"], &["_ZZ1hiE1z", "_ZZ1kvE1t"]),
+            (Family::Gnu, 13) => (&[], &["z.0"]),
+            _ => continue,
+        };
+        let symbols = defined(r, "kept constant", src, flags);
+        for n in kept {
+            assert!(symbols.contains(*n), "{}: {n} not in {symbols:?}", r.command);
+        }
+    }
+}
+
+/// The patterns of `is_the_units_own`.
+#[test]
+fn the_units_own_symbols_are_told_by_name() {
+    let own = [
+        "_GLOBAL__sub_I_a",
+        "_GLOBAL__sub_I.00200_a",
+        "_GLOBAL__sub_D_a",
+        "_GLOBAL__I_000200",
+        "_Z41__static_initialization_and_destruction_0v",
+        "_Z41__static_initialization_and_destruction_1v",
+        "__tls_init",
+        "__tls_guard",
+        "__tcf_0",
+        "__tcf_ZL2y5",
+        "__tcfy6",
+        "_ZGIW3foo",
+        "_ZGIW3fooW3bazWP4part",
+        "_ZGIW3foo__in_chrg",
+        "_ZZ9_ZGIW3fooE9__in_chrg",
+        "_ZZ21_ZGIW3fooW3bazWP4partE9__in_chrg",
+        "._anon_0",
+        "._anon_12",
+        ".compoundliteral",
+        ".compoundliteral.1",
+        "__cxx_global_var_init",
+        "__cxx_global_var_init.12",
+        "__cxx_global_array_dtor",
+        "__cxx_global_array_dtor.2",
+        "__dtor_a",
+        "__clang_call_terminate",
+        "DW.ref.__gxx_personality_v0",
+        "GCC_except_table12",
+        "CSWTCH.538",
+        "C.0.5",
+    ];
+    for n in own {
+        assert!(is_the_units_own(n.as_bytes()), "{n}");
+    }
+    let others = [
+        "a",
+        "_Z1fv",
+        "z.0",
+        "__tls_init2",
+        "C.0",
+        "CSWTCH.a",
+        "_ZGV1a",
+        "C",
+        "_ZW3foo3barv",
+        "_ZZ1fvE9__in_chrg",
+        "_ZZ1fE9__in_chrg",
+        "_ZZ8_ZGIW3fooE9__in_chrg",
+        "_ZZ9_ZGIW3fooE1x",
+        "._anon_",
+        "._anon_a",
+        ".compoundliteral.a",
+        "_ZTH2tr_",
+    ];
+    for n in others {
+        assert!(!is_the_units_own(n.as_bytes()), "{n}");
+    }
+}
+
+/// A module unit has an initializer and, when that runs something, a flag:
+/// both are the unit's own.
+#[test]
+fn a_module_units_initializer_is_the_units_own() {
+    let units = [
+        ("export module foo;", "_ZGIW3foo", "_ZW3foo"),
+        ("export module foo.baz:part;", "_ZGIW3fooW3bazWP4part", "_ZW3fooW3baz"),
+    ];
+    for (head, init, prefix) in units {
+        let src = format!("{head}\nexport int bar() {{ return 1; }} int glob = bar();\n");
+        for r in &compilers().0 {
+            let (flags, flag): (&[&str], _) = match r.compiler.family {
+                Family::Clang => (&["-x", "c++-module"], format!("{init}__in_chrg")),
+                Family::Gnu => {
+                    (&["-fmodules-ts", "-x", "c++"], format!("_ZZ{}{init}E9__in_chrg", init.len()))
+                }
+            };
+            let symbols = defined(r, "module", &src, flags);
+            let who = format!("{}: {symbols:?}", r.command);
+            assert!(symbols.contains(init) && symbols.contains(&flag), "{who}");
+            let rest: Vec<_> =
+                symbols.iter().filter(|n| !is_the_units_own(n.as_bytes())).cloned().collect();
+            assert_eq!(rest, [format!("{prefix}3barv"), format!("{prefix}4glob")], "{who}");
+            for name in ["bar", "glob"] {
+                assert_eq!(answers_in(&src, r.compiler, name).len(), 1, "{who}: {name}");
+            }
+        }
+    }
+}
+
+/// The constant of a compound literal: `._anon_N` from g++,
+/// `.compoundliteral` from clang at namespace scope.
+#[test]
+fn a_compound_literals_constant_is_the_units_own() {
+    let src = "
+int sink(const void*);
+const int* p = (const int[]){1, 2, 3};
+const int* q = (const int[]){4, 5, 6};
+int h() { return sink((const int[]){1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}); }
+";
+    for r in &compilers().0 {
+        let symbols = defined(r, "compound literal", src, &[]);
+        let made: &[&str] = match r.compiler.family {
+            Family::Clang => &[".compoundliteral", ".compoundliteral.1"],
+            Family::Gnu => &["._anon_0", "._anon_1", "._anon_2"],
+        };
+        for n in made {
+            assert!(symbols.contains(*n), "{}: {n} not in {symbols:?}", r.command);
+        }
+        let names = ok_names(&unit_symbols(&parse(src, level_of(r.compiler)).ast, r.compiler));
+        let rest: Vec<_> = symbols
+            .iter()
+            .filter(|n| !is_the_units_own(n.as_bytes()) && !names.contains(*n))
+            .collect();
+        assert!(rest.is_empty(), "{}: {rest:?}", r.command);
+    }
+}
+
+/// g++ initializes each temporary a `thread_local` reference extends by a
+/// function of its own, and guards one of an inline variable or a
+/// specialization. No role is theirs: spec/abi.md names them as exceptions.
+#[test]
+fn the_functions_of_a_reference_temporary_have_no_row() {
+    let src = "
+struct N { N(); ~N(); };
+thread_local const N& tr = N();
+inline const N& ir = N();
+const void* use() { return &ir; }
+";
+    let extra = ["_ZTH2tr_", "_ZGV2ir_"];
+    for r in &compilers().0 {
+        let symbols = defined(r, "temporary", src, &[]);
+        let gnu = r.compiler.family == Family::Gnu;
+        for n in extra {
+            assert_eq!(symbols.contains(n), gnu, "{}: {n} in {symbols:?}", r.command);
+            assert!(!is_the_units_own(n.as_bytes()), "{n}");
+        }
+        let tu = parse(src, level_of(r.compiler));
+        let names = ok_names(&unit_symbols(&tu.ast, r.compiler));
+        assert!(extra.iter().all(|n| !names.contains(*n)), "{names:?}");
+        let roles = |of| -> Vec<Role> {
+            answers(&tu.ast, r.compiler, of).into_iter().map(|(role, _)| role).collect()
+        };
+        let temporary = Role::ReferenceTemporary { index: 0 };
+        let mut tr = [Role::Declaration, Role::TlsWrapper, Role::TlsInit, temporary.clone()];
+        let mut ir = [Role::Declaration, Role::Guard, temporary];
+        for (of, want) in [("tr", &mut tr[..]), ("ir", &mut ir[..])] {
+            let mut got = roles(of);
+            got.sort_by_key(|x| format!("{x:?}"));
+            want.sort_by_key(|x| format!("{x:?}"));
+            assert_eq!(got, want, "{of} for {}", r.command);
+        }
+    }
+}
+
+/// The types that have descriptor rows, by the name in the row's symbol, but
+/// for those of the builtin `va_list`.
+fn described(src: &str, compiler: Compiler, std: Std) -> BTreeSet<String> {
+    let opts = ParseOptions {
+        clang_compat: level_of(compiler),
+        static_init_facts: true,
+        std,
+        ..ParseOptions::default()
+    };
+    let (tu, errors) = parse_opts(src, &opts);
+    assert!(errors.is_empty(), "{errors:?} in {src}");
+    let mut anon = AnonIds::default();
+    unit_symbols(&tu.ast, compiler)
+        .into_iter()
+        .filter_map(|(s, role, n)| match (s, role) {
+            (Subject::Type(t), Role::Typeinfo) => {
+                let name = mangle::mangle_rtti(&tu.ast, &mut anon, t, "");
+                match n {
+                    Ok(symbol) => assert_eq!(text(&symbol), format!("_ZTI{name}")),
+                    Err(Reason::KnownDivergence) if name == "A2_K1I" => {}
+                    Err(Reason::NotModelled) if compiler.family == Family::Gnu => {}
+                    other => panic!("{compiler:?}: {name} gave {other:?} in {src}"),
+                }
+                Some(name)
+            }
+            _ => None,
+        })
+        .filter(|n| !n.contains("__va_list_tag"))
+        .collect()
+}
+
+/// A program that asks for descriptors, and the types it asks for.
+struct Described {
+    name: &'static str,
+    src: &'static str,
+    std: Std,
+    flag: &'static str,
+    clang: &'static [&'static str],
+    gnu: &'static [&'static str],
+}
+
+const DESCRIBED: &[Described] = &[
+    Described {
+        name: "typeid of an expression",
+        src: "
+namespace std { class type_info; }
+enum E {}; extern E e; const void* p = &typeid(e);
+",
+        std: Std::Cxx23,
+        flag: "",
+        clang: &["1E"],
+        gnu: &["1E"],
+    },
+    // The class is only declared: it has no row of its own.
+    Described {
+        name: "pointer to member of a declared class",
+        src: "
+namespace std { class type_info; }
+enum E {}; struct Inc; const void* p = &typeid(E Inc::*);
+",
+        std: Std::Cxx23,
+        flag: "",
+        clang: &["1E", "3Inc", "M3Inc1E"],
+        gnu: &["1E", "3Inc", "M3Inc1E"],
+    },
+    // The qualifiers of an array's elements are the array's: no descriptor of
+    // an array has them, a pointer to it does.
+    Described {
+        name: "arrays of const",
+        src: "
+namespace std { class type_info; }
+enum I {}; enum J {}; typedef I IA[2]; typedef const I CIA[2]; typedef J JA[2][3]; typedef const J CJA[2][3];
+struct Inc; enum K {}; typedef K KA[2]; typedef const K CKA[2]; extern KA ka;
+const void* p = &typeid(CIA*); const void* q = &typeid(CJA); const void* m = &typeid(CKA Inc::*);
+",
+        std: Std::Cxx23,
+        flag: "",
+        clang: &["A2_1I", "A2_A3_1J", "PA2_K1I", "3Inc", "A2_1K", "M3IncA2_K1K"],
+        gnu: &["A2_1I", "A2_A3_1J", "PA2_K1I", "3Inc", "A2_1K", "M3IncA2_K1K"],
+    },
+    Described {
+        name: "handlers of references",
+        src: "
+enum I {}; enum J {}; enum K {}; void ext();
+typedef I IA[2]; typedef const I CIA[2]; typedef J JA[2][3]; typedef const J CJA[2][3];
+extern I* ip; extern J (*jp)[3]; extern K (*kp)(int);
+int e() { try { ext(); } catch (const IA& r) { return 1; } catch (CJA& r) { return 2; } catch (K (&r)(int)) { return 3; } catch (const K& r) { return 4; } return 0; }
+",
+        std: Std::Cxx23,
+        flag: "",
+        clang: &["A2_1I", "A2_A3_1J", "F1KiE", "1K"],
+        gnu: &["1I", "P1I", "A3_1J", "PA3_1J", "F1KiE", "PF1KiE", "1K"],
+    },
+    // clang keeps the qualifiers here.
+    Described {
+        name: "dynamic exception specification",
+        src: "
+enum E {}; enum I {}; typedef const I CIA[2]; extern I* ip; extern I ia[2]; extern void (*vp)();
+void f() throw(E*, CIA&, void (&)()) {}
+",
+        std: Std::Cxx14,
+        flag: "-std=c++14",
+        clang: &["1E", "P1E", "A2_K1I", "FvvE"],
+        gnu: &["1E", "P1E", "1I", "P1I", "FvvE", "PFvvE"],
+    },
+];
+
+/// The descriptors an object defines are those of the types with a row.
+#[test]
+fn the_types_asked_for_are_the_compilers() {
+    let (real, _) = compilers();
+    let set = |l: &[&str]| -> BTreeSet<String> { l.iter().map(|&n| n.to_owned()).collect() };
+    for d in DESCRIBED {
+        for (versions, family, want) in
+            [(&[19, 22][..], Family::Clang, d.clang), (&[13, 14, 16][..], Family::Gnu, d.gnu)]
+        {
+            for &version in versions {
+                let c = Compiler { family, version, abi: AbiFlags::default() };
+                let got = described(d.src, c, d.std);
+                assert_eq!(got, set(want), "{} for {c:?}", d.name);
+            }
+        }
+        let flags: Vec<&str> = Some(d.flag).filter(|f| !f.is_empty()).into_iter().collect();
+        for r in &real {
+            let symbols = defined(r, d.name, d.src, &flags);
+            let made: BTreeSet<String> =
+                symbols.iter().filter_map(|n| Some(n.strip_prefix("_ZTI")?.to_owned())).collect();
+            let want = if r.compiler.family == Family::Clang { d.clang } else { d.gnu };
+            assert_eq!(made, set(want), "{} by {}", d.name, r.command);
+        }
+    }
+}
+
+/// A program whose descriptors are of types it does not write.
+struct Unheld {
+    name: &'static str,
+    src: &'static str,
+    /// Declarations that use the types left out.
+    held: &'static str,
+    /// The types with a row, and those without one unless `held` is there.
+    clang: (&'static [&'static str], &'static [&'static str]),
+    gnu: (&'static [&'static str], &'static [&'static str]),
+}
+
+const UNHELD: &[Unheld] = &[
+    Unheld {
+        name: "handler of an array",
+        src: "
+enum I {}; void ext(); typedef I IA[2];
+int e() { try { ext(); } catch (const IA& r) { return 1; } return 0; }
+",
+        held: "extern I* ip;",
+        clang: (&["A2_1I"], &[]),
+        gnu: (&["1I"], &["P1I"]),
+    },
+    Unheld {
+        name: "handler of a function",
+        src: "
+enum I {}; enum J {}; void ext();
+int e() { try { ext(); } catch (I (&r)(int)) { return 1; } catch (const J (&s)[3]) { return 2; } return 0; }
+",
+        held: "extern I (*fp)(int); extern J* jp; extern J ja[3];",
+        clang: (&["F1IiE"], &["A3_1J"]),
+        gnu: (&["F1IiE", "1J"], &["PF1IiE", "P1J"]),
+    },
+    Unheld {
+        name: "handler of an array of qualified elements",
+        src: "
+enum I {}; enum J {}; void ext();
+int e() { try { ext(); } catch (volatile I (&r)[2]) { return 1; } catch (J* const (&s)[3]) { return 2; } return 0; }
+",
+        held: "extern I* ip; extern I ia[2]; extern J** jpp; extern J* jpa[3];",
+        clang: (&[], &["A2_1I", "A3_P1J"]),
+        gnu: (&["1I", "P1J", "1J"], &["P1I", "PP1J"]),
+    },
+    // g++ takes the reference for a pointer to the function type without
+    // `noexcept`.
+    Unheld {
+        name: "handler of a noexcept function",
+        src: "
+enum I {}; void ext();
+int e() { try { ext(); } catch (I (&r)() noexcept) { return 1; } return 0; }
+",
+        held: "extern I (*fp)();",
+        clang: (&["DoF1IvE"], &[]),
+        gnu: (&[], &["PF1IvE", "F1IvE"]),
+    },
+    Unheld {
+        name: "pointer to an array",
+        src: "
+namespace std { class type_info; } enum I {};
+const std::type_info& f() { return typeid(const I (*)[2]); }
+",
+        held: "extern I ia[2];",
+        clang: (&["PA2_K1I"], &["A2_1I"]),
+        gnu: (&["PA2_K1I"], &["A2_1I"]),
+    },
+    Unheld {
+        name: "pointer to an array of unknown bound",
+        src: "
+namespace std { class type_info; } enum I {};
+const std::type_info& f() { return typeid(const I (*)[]); }
+",
+        held: "extern I a[];",
+        clang: (&["PA_K1I"], &["A_1I"]),
+        gnu: (&["PA_K1I"], &["A_1I"]),
+    },
+    Unheld {
+        name: "pointer to a noexcept function",
+        src: "
+enum I {}; struct S { I m() noexcept; }; I f(int) noexcept; I (*p)(int) noexcept = f;
+void t1() { throw p; } void t2() { throw &S::m; }
+void t3() { try { t1(); } catch (I (*)(int) noexcept) {} }
+",
+        held: "I g(int); I h();",
+        clang: (&["1S", "PDoF1IiE", "M1SDoF1IvE"], &["F1IiE", "F1IvE"]),
+        gnu: (&["1S", "PDoF1IiE", "M1SDoF1IvE"], &["F1IiE", "F1IvE"]),
+    },
+    // The qualifiers of a member function are part of the function type for
+    // clang and not for g++.
+    Unheld {
+        name: "pointer to a qualified member function",
+        src: "
+namespace std { class type_info; } enum I {}; struct S {};
+const std::type_info& f() { return typeid(I (S::*)() const); }
+const std::type_info& g() { return typeid(I (S::*)(int) & noexcept); }
+",
+        held: "I h(); I k(int); typedef I L(int) &;",
+        clang: (&["1S", "M1SKF1IvE", "KF1IvE", "M1SDoF1IiRE"], &["F1IiRE"]),
+        gnu: (&["1S", "M1SKF1IvE", "M1SDoF1IiRE"], &["F1IvE", "F1IiE"]),
+    },
+];
+
+/// A descriptor of a type the unit does not hold has no row, and nothing
+/// stands for it: every row is of a descriptor the compilers define. With a
+/// declaration that uses the type the row is there.
+#[test]
+fn a_descriptor_of_a_type_the_unit_does_not_hold_has_no_row() {
+    let set = |l: &[&str]| -> BTreeSet<String> { l.iter().map(|&n| n.to_owned()).collect() };
+    let (real, _) = compilers();
+    for u in UNHELD {
+        let held = format!("{}{}\n", u.src, u.held);
+        for c in [
+            Compiler::clang(19),
+            Compiler::clang(22),
+            Compiler::gnu(13),
+            Compiler::gnu(14),
+            Compiler::gnu(16),
+        ] {
+            let (rows, without) = if c.family == Family::Clang { u.clang } else { u.gnu };
+            let all: BTreeSet<String> = set(rows).union(&set(without)).cloned().collect();
+            assert_eq!(described(u.src, c, Std::Cxx23), set(rows), "{} for {c:?}", u.name);
+            assert_eq!(described(&held, c, Std::Cxx23), all, "{}, held, for {c:?}", u.name);
+            for r in real.iter().filter(|r| r.compiler == c) {
+                for src in [u.src, &held] {
+                    let made: BTreeSet<String> = defined(r, u.name, src, &[])
+                        .iter()
+                        .filter_map(|n| Some(n.strip_prefix("_ZTI")?.to_owned()))
+                        .collect();
+                    assert_eq!(made, all, "{} by {}", u.name, r.command);
+                }
+            }
+        }
+    }
+}
+
+/// Neither a dependent type nor the type of an operand or a handler in error
+/// has a descriptor.
+#[test]
+fn a_type_without_a_descriptor_has_no_row() {
+    let src = "
+namespace std { class type_info; }
+enum I {}; extern I* ip;
+template <class T> const void* g(T* t) { try { throw t; } catch (T) {} return &typeid(T*); }
+template <int N> void h() { try {} catch (I (&r)[N]) {} }
+";
+    for c in [Compiler::clang(22), Compiler::gnu(13)] {
+        assert_eq!(described(src, c, Std::Cxx23), BTreeSet::new(), "{c:?}");
+    }
+    let src = "int f() { try { throw 1; } catch (Unknown u) { return 1; } return 0; }";
+    let (tu, errors) = parse_opts(src, &ParseOptions::default());
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    let asked: Vec<_> = unit_symbols(&tu.ast, Compiler::clang(22))
+        .into_iter()
+        .filter_map(|(s, role, _)| match s {
+            Subject::Type(t) if role == Role::Typeinfo => Some(t),
+            _ => None,
+        })
+        .filter(|&t| tu.ast.types.as_record(t).is_none())
+        .collect();
+    assert_eq!(asked, [kiln_ast::ids::QualType::INT]);
+    let src = "void j() { try {} catch (Nope (&r)[2]) {} }";
+    let (tu, errors) = parse_opts(src, &ParseOptions::default());
+    assert!(!errors.is_empty(), "{src} has an error");
+    for c in [Compiler::clang(22), Compiler::gnu(13)] {
+        let mut anon = AnonIds::default();
+        let types: Vec<_> = unit_symbols(&tu.ast, c)
+            .into_iter()
+            .filter_map(|(s, ..)| match s {
+                Subject::Type(t) => Some(mangle::mangle_rtti(&tu.ast, &mut anon, t, "")),
+                Subject::Decl(_) => None,
+            })
+            .filter(|n| !n.contains("__va_list_tag"))
+            .collect();
+        assert_eq!(types, [""; 0], "{c:?}");
+    }
+}
+
+/// The shapes beside the two refusals for inherited constructors, which the
+/// compilers name as kiln does.
+#[test]
+fn a_constructor_beside_an_inherited_one_keeps_its_name() {
+    const CLANG: &[Compiler] = &[
+        Compiler { family: Family::Clang, version: 19, abi: NO_FLAGS },
+        Compiler { family: Family::Clang, version: 22, abi: NO_FLAGS },
+    ];
+    const NO_FLAGS: AbiFlags = AbiFlags { fabi_version: None, clang_abi_compat: None };
+    let kept: [(&str, &[Compiler], &str); 4] = [
+        // g++ from 14 on declares the default constructor.
+        (
+            "struct B { B(); B(int); int a; }; struct D : B { using B::B; D(D&&) = default; }; D d;",
+            &[Compiler::gnu(14), Compiler::gnu(16)],
+            "_ZN1DC1Ev",
+        ),
+        // Not a default constructor.
+        (
+            "struct B { B(); B(int); B(const B&); int a; }; struct D : B { using B::B; D(int, int) : B(1) {} }; D d(1, 2); D e(d);",
+            &[Compiler::gnu(13)],
+            "_ZN1DC1ERKS_",
+        ),
+        // No other constructor is declared.
+        (
+            "struct B { B(); B(int); int a; }; struct D : B { using B::B; }; D d;",
+            &[Compiler::gnu(13)],
+            "_ZN1DC1Ev",
+        ),
+        // A specialization with a parameter.
+        (
+            "struct T { template <class U> T(U) {} }; struct DT : T { using T::T; }; DT dt(1);",
+            CLANG,
+            "_ZN2DTCI21TIiEET_",
+        ),
+    ];
+    let (real, _) = compilers();
+    for (src, by, name) in kept {
+        for &c in by {
+            let names = ok_names(&unit_symbols(&parse(src, level_of(c)).ast, c));
+            assert!(names.contains(name), "{name} for {c:?}: {names:?}");
+        }
+        for r in real.iter().filter(|r| by.contains(&r.compiler)) {
+            let symbols = defined(r, "beside inherited", src, &[]);
+            assert!(symbols.contains(name), "{}: {name} not in {symbols:?}", r.command);
+        }
+    }
+}
+
+/// An inherited constructor template whose specialization has only the `...`
+/// for a parameter: clang declares a default constructor, which kiln's AST
+/// does not have. spec/abi.md names it as an exception.
+#[test]
+fn an_inherited_constructor_with_only_an_ellipsis_is_a_divergence() {
+    let shapes = [
+        ("template <class... T> B(T..., ...) {}", "_ZN1DCI21BIJEEEDpT_z"),
+        ("template <class T = int> B(...) {}", "_ZN1DCI21BIiEEz"),
+    ];
+    for (ctor, inherited) in shapes {
+        let src = format!(
+            "struct B {{ {ctor} }}; struct D : B {{ using B::B; D(D&&) = default; }}; D d;"
+        );
+        for c in [Compiler::clang(19), Compiler::clang(22)] {
+            let tu = parse(&src, c.version);
+            let rows = unit_symbols(&tu.ast, c);
+            let names = ok_names(&rows);
+            assert!(!names.contains(inherited) && !names.contains("_ZN1DC2Ev"), "{names:?}");
+            let refused = rows
+                .iter()
+                .filter(|(s, role, n)| {
+                    matches!(s, Subject::Decl(d) if tu.ast.decls.inherited_ctor(*d).is_some())
+                        && *role == Role::StructorVariant(Structor::Base)
+                        && *n == Err(Reason::KnownDivergence)
+                })
+                .count();
+            assert_eq!(refused, 1, "{ctor} for {c:?}");
+        }
+        for r in compilers().0.iter().filter(|r| r.compiler.family == Family::Clang) {
+            let symbols = defined(r, "only an ellipsis", &src, &[]);
+            assert!(symbols.contains("_ZN1DC2Ev"), "{}: {symbols:?}", r.command);
+            assert!(!symbols.contains(inherited), "{}: {symbols:?}", r.command);
+        }
+    }
+}
+
+/// Arguments for the `...` of an inherited constructor: clang calls the
+/// base's constructor in place, so the inherited one has no symbol.
+#[test]
+fn an_inherited_constructor_called_through_its_ellipsis_has_no_symbol() {
+    let shapes = [
+        ("template <class T = int> B(...) {}", "_ZN1BC2IiEEz", "_ZN1DCI21BIiEEz"),
+        ("template <class... T> B(T..., ...) {}", "_ZN1BC2IJiEEEDpT_z", "_ZN1DCI21BIJiEEEDpT_z"),
+        ("B(...) {}", "_ZN1BC2Ez", "_ZN1DCI21BEz"),
+        ("B(int, ...) {}", "_ZN1BC2Eiz", "_ZN1DCI21BEiz"),
+    ];
+    for (ctor, base, inherited) in shapes {
+        let src = format!(
+            "struct B {{ {ctor} }}; struct D : B {{ using B::B; D(D&&) = default; }}; D d(1);"
+        );
+        for c in [Compiler::clang(19), Compiler::clang(22)] {
+            let names = ok_names(&unit_symbols(&parse(&src, c.version).ast, c));
+            assert!(names.contains(base), "{c:?}: {names:?}");
+            assert!(!names.contains(inherited), "{c:?}: {names:?}");
+        }
+        for r in compilers().0.iter().filter(|r| r.compiler.family == Family::Clang) {
+            let symbols = defined(r, "ellipsis", &src, &[]);
+            let own: Vec<_> = symbols.iter().filter(|n| n.starts_with("_ZN")).collect();
+            assert_eq!(own, [base], "{}", r.command);
+        }
+    }
+}
+
+/// clang has no symbol for an inherited constructor declared with `...`, also
+/// where no argument is passed for the `...`. g++ has one, which is not
+/// modelled. Without the `...` the name is a symbol and stays `Ok`.
+#[test]
+fn an_inherited_constructor_with_an_ellipsis_is_a_divergence() {
+    // The constructor, the mangled end of its name, whether clang has it.
+    let shapes = [
+        ("template <class T = int> B(int = 1, ...) {}", "1BIiEEiz", false),
+        ("B(int = 1, ...) {}", "1BEiz", false),
+        ("template <class T = int> B(T = 3) {}", "1BIiEET_", true),
+        ("B(int = 1) {}", "1BEi", true),
+    ];
+    for (ctor, of, named) in shapes {
+        let src = format!(
+            "struct B {{ {ctor} }}; struct D : B {{ using B::B; D(D&&) = default; }}; D d; D e(5);"
+        );
+        let base = format!("_ZN1DCI2{of}");
+        for c in [Compiler::clang(19), Compiler::clang(22), Compiler::gnu(13), Compiler::gnu(14)] {
+            let tu = parse(&src, level_of(c));
+            let rows = unit_symbols(&tu.ast, c);
+            let got: Vec<_> = rows
+                .iter()
+                .filter(|(s, role, _)| {
+                    matches!(s, Subject::Decl(d) if tu.ast.decls.inherited_ctor(*d).is_some())
+                        && *role == Role::StructorVariant(Structor::Base)
+                })
+                .map(|(_, _, n)| n.as_ref().map(text).map_err(|&r| r))
+                .collect();
+            let want = match c.family {
+                Family::Clang if named => Ok(base.clone()),
+                Family::Clang => Err(Reason::KnownDivergence),
+                Family::Gnu => Err(Reason::NotModelled),
+            };
+            assert_eq!(got, [want], "{ctor} for {c:?}");
+            let refused = !named || c.family == Family::Gnu;
+            let names = ok_names(&rows);
+            assert!(!refused || !names.iter().any(|n| n.contains("DCI")), "{c:?}: {names:?}");
+        }
+        for r in &compilers().0 {
+            let symbols = defined(r, "inherited ellipsis", &src, &[]);
+            let has = named || r.compiler.family == Family::Gnu;
+            assert_eq!(symbols.contains(&base), has, "{ctor} by {}: {symbols:?}", r.command);
+            assert_eq!(symbols.iter().any(|n| n.contains("DCI")), has, "{}", r.command);
+        }
+    }
+}
+
+/// The one inherited constructor with `...` that clang calls by its name is
+/// that of a virtual base, from a class derived further: its arguments are
+/// not passed. It is refused with the others.
+#[test]
+fn an_inherited_constructor_of_a_virtual_base_is_refused_with_its_ellipsis() {
+    let src = "
+struct V { V(int, ...) {} };
+struct D : virtual V { using V::V; };
+struct F : D { using D::D; F() : V(1), D(2) {} };
+F f;
+";
+    for r in compilers().0.iter().filter(|r| r.compiler.family == Family::Clang) {
+        let names = ok_names(&unit_symbols(&parse(src, r.compiler.version).ast, r.compiler));
+        assert!(!names.iter().any(|n| n.contains("CI")), "{names:?}");
+        let symbols = defined(r, "virtual ellipsis", src, &[]);
+        let made: Vec<_> = symbols.iter().filter(|n| n.contains("CI")).collect();
+        assert_eq!(made, ["_ZN1DCI21VEiz"], "{}", r.command);
+    }
+}
+
+/// Every symbol an object defines has a row: its name, or the Reason of the
+/// entity it belongs to.
+#[test]
+fn every_defined_symbol_has_a_row() {
+    let (real, _) = compilers();
+    let mut bad = Vec::new();
+    for r in real.iter().filter(|r| r.compiler.version != 16) {
+        for case in COMPLETE {
+            let unnamed = match r.compiler.family {
+                Family::Clang => case.clang,
+                Family::Gnu => case.gnu,
+            };
+            let who = format!("{} {}", r.command, case.name);
+            let tu = parse(case.src, level_of(r.compiler));
+            let rows = unit_symbols(&tu.ast, r.compiler);
+            let names = ok_names(&rows);
+            // With the second names, as g++ 13 and 14 make them by default.
+            let flags: &[&str] = match r.compiler.family {
+                Family::Clang => &[],
+                Family::Gnu => &["-fabi-compat-version=11"],
+            };
+            let symbols = defined(r, case.name, case.src, flags);
+            let defined: BTreeSet<&str> = symbols
+                .iter()
+                .map(String::as_str)
+                .filter(|n| !is_the_units_own(n.as_bytes()))
+                .collect();
+            let listed: BTreeSet<&str> =
+                unnamed.iter().map(|&(n, ..)| n).chain(case.twice.iter().copied()).collect();
+            for n in &defined {
+                if !names.contains(*n) && !listed.contains(n) {
+                    bad.push(format!("{who}: {n} has no row"));
+                }
+            }
+            // As many rows as symbols: two closures are two call operators.
+            let mut anon = AnonIds::default();
+            let mut open: Vec<_> = rows
+                .iter()
+                .filter_map(|(s, role, n)| {
+                    let of = match *s {
+                        Subject::Decl(d) => mangle::decl_name(&tu.ast, d),
+                        Subject::Type(t) => mangle::mangle_rtti(&tu.ast, &mut anon, t, ""),
+                    };
+                    Some((of, role, n.as_ref().err()?))
+                })
+                .collect();
+            for (n, of, role, reason) in unnamed {
+                if !defined.contains(n) {
+                    bad.push(format!("{who}: {n} is listed, but no symbol"));
+                }
+                let row = open.iter().position(|(o, x, e)| o == of && *x == role && *e == reason);
+                match row {
+                    Some(i) => drop(open.swap_remove(i)),
+                    None => bad.push(format!("{who}: no {role:?} of {of} says {reason:?} for {n}")),
+                }
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
 
 /// The reason for `subject` in `role`.
 fn answer<'r>(rows: &'r [UnitSymbol], s: Subject, role: &Role) -> &'r Result<SymbolName, Reason> {
@@ -1649,9 +2585,7 @@ fn a_scoped_name_beside_another_form_keeps_its_reason() {
 fn answers(ast: &Ast, compiler: Compiler, name: &str) -> Vec<(Role, Result<String, Reason>)> {
     unit_symbols(ast, compiler)
         .into_iter()
-        .filter(|(s, _, _)| {
-            matches!(s, Subject::Decl(d) if kiln_abi::mangle::decl_name(ast, *d) == name)
-        })
+        .filter(|(s, _, _)| matches!(s, Subject::Decl(d) if mangle::decl_name(ast, *d) == name))
         .map(|(_, r, n)| (r, n.map(|n| text(&n))))
         .collect()
 }
@@ -1758,7 +2692,7 @@ int use() { return fixed() + plain + own; }
                             .decls
                             .get(d)
                             .ctx()
-                            .is_some_and(|x| kiln_abi::mangle::decl_name(&tu.ast, x) == class)
+                            .is_some_and(|x| mangle::decl_name(&tu.ast, x) == class)
                 })
                 .map(|(_, _, n)| n.as_ref().map(text).map_err(|&r| r))
         };
@@ -1844,7 +2778,7 @@ struct D : N, virtual V { int d; };
             let (Role::ConstructionVtable { base_path }, Subject::Decl(d)) = (r, s) else {
                 continue;
             };
-            let name = |d| kiln_abi::mangle::decl_name(&tu.ast, d);
+            let name = |d| mangle::decl_name(&tu.ast, d);
             let path = base_path
                 .as_ref()
                 .map(|p| p.iter().map(|&b| name(b)).collect::<Vec<_>>().join("."));
@@ -1860,23 +2794,35 @@ struct D : N, virtual V { int d; };
     }
 }
 
-/// The array a pointer among the named types points to: the compilers drop
-/// the qualifiers of its elements, kiln keeps them.
+/// The unqualified array has a descriptor row only when the unit holds it.
 #[test]
 fn the_descriptor_of_an_array_of_qualified_elements() {
     let src = "
 namespace std { class type_info { public: virtual ~type_info(); const char* n; }; }
 const std::type_info* p = &typeid(const int (*)[3]);
 ";
-    let descriptor = |r: &Role| *r == Role::Typeinfo;
-    let (real, _) = compilers();
-    for r in &real {
+    for r in &compilers().0 {
         let symbols = nm(r, "array of const", src);
         assert!(symbols.contains("_ZTIA3_i") && !symbols.contains("_ZTIA3_Ki"), "{}", r.command);
-        let got: Vec<_> =
-            rows_of(src, r.compiler, descriptor).into_iter().map(|(_, n)| n).collect();
-        assert!(got.contains(&Err(Reason::KnownDivergence)), "{}: {got:?}", r.command);
-        assert!(!got.contains(&Ok("_ZTIA3_Ki".to_owned())), "{}: {got:?}", r.command);
+        let arrays = |src: &str| {
+            let tu = parse(src, level_of(r.compiler));
+            unit_symbols(&tu.ast, r.compiler)
+                .into_iter()
+                .filter_map(|(subject, role, n)| match (subject, role) {
+                    (Subject::Type(t), Role::Typeinfo) if tu.ast.types.is_array(t) => {
+                        assert!(tu.ast.types.effective_quals(t).is_empty());
+                        Some(n.map(|symbol| text(&symbol)))
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        assert!(arrays(src).is_empty(), "{}", r.command);
+        let want = match r.compiler.family {
+            Family::Clang => Ok("_ZTIA3_i".to_owned()),
+            Family::Gnu => Err(Reason::NotModelled),
+        };
+        assert_eq!(arrays(&format!("{src} extern int a[3];")), [want], "{}", r.command);
     }
 }
 
@@ -2648,8 +3594,8 @@ fn a_type_has_a_descriptor_for_another() {
     let written: &[(String, &[&str])] = &[
         (
             format!("{info} const std::type_info* p = &typeid(void (*)() noexcept);"),
-            // `_ZTIFvvE` is written too and has no row.
-            &["_ZTIPDoFvvE"],
+            // This unit also holds the potentially throwing function type.
+            &["_ZTIFvvE", "_ZTIPDoFvvE"],
         ),
         (
             format!("{info} struct Inc; const std::type_info* p = &typeid(int Inc::*);"),
@@ -3107,6 +4053,20 @@ int use() { return tv.v; }
         kiln: "_ZGV2tv",
         reason: Reason::KnownDivergence,
     },
+    // A default constructor beside an inherited constructor template that
+    // takes no arguments.
+    Apart {
+        levels: &[19, 22],
+        src: "
+struct B { template <class... T> B(T...) {} };
+struct D : B { using B::B; D(D&&) = default; };
+D d;
+",
+        of: "",
+        clang: "_ZN1DC2Ev",
+        kiln: "_ZN1DCI21BIJEEEDpT_",
+        reason: Reason::KnownDivergence,
+    },
 ];
 
 /// Where kiln's name is not clang's, or is so by the order of the unit
@@ -3514,7 +4474,7 @@ fn listed_files_report() {
             }
             for (s, role, n) in &rows {
                 if let (Subject::Decl(d), Err(reason)) = (s, n) {
-                    let name = kiln_abi::mangle::decl_name(&tu.ast, *d);
+                    let name = mangle::decl_name(&tu.ast, *d);
                     println!("reason {who}: {reason:?} {role:?} {name}");
                 }
             }

@@ -56,7 +56,7 @@ impl Sema<'_, '_> {
     /// reported once is not reported again (clang makes it invalid, and an
     /// invalid declaration's uses raise no more errors).
     pub(crate) fn check_long_double(&mut self, q: QualType, loc: Loc, d: Option<DeclId>) -> bool {
-        if !self.x86_feature_off("x87") || self.unevaluated > 0 || self.in_trivial_copy() {
+        if !self.x86_feature_off("x87") || self.in_unevaluated() || self.in_trivial_copy() {
             return false;
         }
         let n = self.long_double_parts(q);
@@ -91,7 +91,7 @@ impl Sema<'_, '_> {
     /// silently).
     pub(crate) fn check_long_double_use(&mut self, d: DeclId, loc: Loc) -> bool {
         if self.long_double_reported.contains(&d) {
-            return self.x86_feature_off("x87") && self.unevaluated == 0;
+            return self.x86_feature_off("x87") && !self.in_unevaluated();
         }
         let n = self.ast.decls.get(d);
         if matches!(n.kind(), DeclKind::Namespace | DeclKind::Typedef | DeclKind::TypeAlias) {

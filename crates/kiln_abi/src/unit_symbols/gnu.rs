@@ -22,7 +22,7 @@
 
 use kiln_ast::Ast;
 use kiln_ast::attr::AttrKind;
-use kiln_ast::decl::{DeclKind, TagKind};
+use kiln_ast::decl::{DeclFlags, DeclKind, DefinitionBits, TagKind};
 use kiln_ast::expr::{BinaryOp, CastKind, ExprKind, UnaryOp};
 use kiln_ast::ids::{ArgListId, DeclId, ExprId, NnsId, QualType};
 use kiln_ast::names::{DeclName, DeclNameView};
@@ -191,6 +191,23 @@ pub(super) fn agrees_object(
         }
     }
     Ok(())
+}
+
+/// Whether `d` is the default constructor of a class that declares other
+/// constructors and inherits one a call without arguments can use
+/// (`struct D : B { using B::B; D(D&&) = default; };`). clang and g++ from
+/// 14 on declare one implicitly (`_ZN1DC1Ev`), g++ 13 uses the inherited
+/// constructor (`_ZN1DCI11BEv`).
+fn is_inherited_default(ast: &Ast, d: DeclId) -> bool {
+    let n = ast.decls.get(d);
+    n.kind() == DeclKind::CXXConstructor
+        && n.has(DeclFlags::IMPLICIT)
+        && ast.decls.inheriting_ctor_shadow(d).is_none()
+        && n.ty().and_then(|t| ast.types.proto(t)).is_some_and(|p| p.num_params() == 0)
+        && n.ctx().and_then(|c| ast.decls.record(ast.definition(c)?)).is_some_and(|r| {
+            r.defn.contains(DefinitionBits::HAS_INHERITED_CTOR)
+                && r.defn.contains(DefinitionBits::USER_DECLARED_CTOR)
+        })
 }
 
 /// The walk of a declaration's name.
@@ -372,6 +389,9 @@ impl<'a> Form<'a> {
         let named = named || unnamed;
         if !named || mangle::abi_tags(ast, first).is_some() {
             self.fail(Reason::NotModelled);
+        }
+        if self.version == 13 && is_inherited_default(ast, first) {
+            self.fail(Reason::KnownDivergence);
         }
         if let Some((_, s)) = ast.spec_info(first) {
             self.constrained(s.template);

@@ -2701,7 +2701,89 @@ guess.
   function is `NotComputed`.
 
 Rows are in declaration order and cover the roles that apply to a
-declaration: an automatic variable or a deduction guide has none.
+declaration, then come the type descriptors of the types that are not
+defined classes: those a `typeid`, a `throw`, a handler or a dynamic
+exception specification of the unit asks for, and the types these refer to
+(the pointee of a pointer, the class and the pointee of a pointer to
+member). An array stands without the qualifiers of its elements
+(`_ZTIA2_1I` for `typeid(const I[2])`), but in clang's dynamic exception
+specifications (`_ZTIA2_K1I`). In a handler or a dynamic exception
+specification g++ takes a reference to an array or a function for the pointer
+the type decays to: `catch (const I (&)[2])` has the rows of `I*` and `I`
+(`_ZTIP1I`, `_ZTI1I`), a function type those of the pointer and its own. The
+pointee of a pointer or pointer to member is the function type without
+`noexcept` (`_ZTIFvvE` for `void (*)() noexcept`), in g++ also without the
+qualifiers of a member function (`_ZTIFvvE` for `void (S::*)() const`,
+`_ZTIKFvvE` in clang). A type that the unit does not hold is not made for its
+row, and the type as written, whose descriptor no compiler defines, does not
+stand for it: *Completeness* lists these descriptors. A deduction guide has no
+row, and an automatic variable has one only when it is a `const` array or class
+object with an initializer: a compiler may keep its value in a constant with a
+symbol (`z.0` from g++, `_ZZ1fvE1z` from clang with `-fmerge-all-constants`),
+which is listed as a static local, `NotComputed`.
+
+**Completeness** (WP-6794). Every symbol the unit's own object defines has a
+row, `Ok` or a `Reason`, but for the kinds listed here. A closure type has
+rows for its call operator, conversion function and static invoker and their
+specializations, wherever the lambda-expression stands. One row can stand for
+several symbols: g++ makes some functions of a closure type, and some with a
+closure type among their template arguments, twice, under two names
+(`_ZNK1cMUlT_E_clIiEEDaS0_` and `…DaS_`, `_ZN1FIiE2goIN1OIiE1fMUlRKiE_EEEiT_S5_`
+and `…S6_`). Without a row are:
+
+- *The unit's own symbols*, which belong to the unit or to the compiler's
+  runtime and not to a declaration: `unit_symbols` has no row for them.
+  `is_the_units_own(symbol)` tells them by name:
+
+  | Pattern | Made by | What it is |
+  |---|---|---|
+  | `_GLOBAL__*` (`_GLOBAL__sub_I_a`, `_GLOBAL__sub_I.00200_a`, `_GLOBAL__sub_D_a`, `_GLOBAL__I_000200`) | both | runs the initializers or destructors of the unit |
+  | `_Z41__static_initialization_and_destruction_*` (`…_0v`, `…_1v`) | g++ | the same, one for each priority |
+  | `__cxx_global_var_init`, `__cxx_global_var_init.N` | clang | initializes one variable |
+  | `__cxx_global_array_dtor`, `__cxx_global_array_dtor.N`, `__dtor_*` | clang | destroys one variable |
+  | `__tcf*` (`__tcf_0`; `__tcf_ZL2y5` from g++ 16) | g++ | destroys one array |
+  | `_ZGIW*` (`_ZGIW3foo`), and its flag `_ZGIW*__in_chrg` in clang, `_ZZ<n>_ZGIW*E9__in_chrg` in g++ | both | initializes a module unit, once |
+  | `__tls_init`, `__tls_guard` | both | initializes the `thread_local` variables of the unit |
+  | `CSWTCH.N`, `C.N.M` | g++ | a table made of a `switch`, a constant made of an initializer |
+  | `._anon_N`; `.compoundliteral`, `.compoundliteral.N` | g++; clang | the object of a compound literal |
+  | `DW.ref.*`, `GCC_except_tableN`, `__clang_call_terminate` | both, clang, clang | exception handling |
+
+- *Clones* the optimizer makes of a function, which have its name and a
+  suffix: `.localalias`, `.cold`, `.isra.N`, `.part.N`, `.constprop.N`,
+  `.lto_priv.N`. So have the versions of a function (`target_clones`):
+  `.default`, `.avx2`, `.resolver`, `.ifunc` and the like. Labels of the
+  assembler (`.L*`) are no symbols of the program, and what an `asm`
+  declaration defines is not looked at.
+- *The parts of a coroutine*: `.actor` and `.destroy` after g++'s name of the
+  frame function, `.resume`, `.destroy`, `.cleanup` and
+  `.__await_suspend_wrapper__*` after the coroutine's name in clang.
+- *A specialization only the compiler makes*: g++ instantiates some variable
+  templates while it resolves an overload, which clang and kiln do not
+  declare.
+- *The default constructor of a class that inherits a constructor template
+  that can be called without arguments* and declares another constructor
+  (`template <class... T> B(T...)`, `template <class T = int> B(...)`,
+  `template <class T = int> B(T = 3)`): clang declares one (`_ZN1DC2Ev`),
+  kiln does not.
+- *The descriptor of a type the unit does not hold* (`_ZTI`, and `_ZTS` with
+  each). It has its row when a declaration or an expression of the unit uses
+  the type. These are:
+  - the array without the qualifiers of its elements, where the unit has only
+    the qualified array: below a pointer or pointer to member (`_ZTIA2_1I`
+    for `const I (*)[2]`, `_ZTIA_1I` for `const I (*)[]`), and where a
+    reference to it is asked for (clang's `_ZTIA3_PKc` for a handler of
+    `const char* const (&)[3]`);
+  - the pointer that a handler's reference to an array or function decays to
+    in g++ (`_ZTIP1I` for `const I (&)[2]`, `_ZTIPF1IiE` for `I (&)(int)`),
+    and so in a dynamic exception specification;
+  - the function type without `noexcept`, below a pointer or pointer to member
+    (`_ZTIFvvE` for `void (*)() noexcept`), or in g++ a handler's reference;
+    in g++ also the function type without the qualifiers of a member function
+    (`_ZTIFvvE` for `void (S::*)() const`).
+- *The functions of a reference's temporary* in g++: `_ZTH<variable>N_`
+  (`_ZTH2tr_`, `_ZTH2tr0_`) initializes the temporary that a `thread_local`
+  variable extends, `_ZGV<variable>N_` (`_ZGV2ir_`) guards that of an inline
+  variable or a specialization. The temporary itself (`_ZGR2tr_`) has its row.
 
 | Role | clang 19, 22 | g++ 13, 14, 16 |
 |---|---|---|
@@ -2727,9 +2809,9 @@ of the tables; the AST does not record that option.
   specification, without reference and top-level cv-qualifiers, and what
   pointers and pointers to members among them point to. The descriptor of
   a pointer to a `noexcept` function points to that of the function type
-  without `noexcept` (`_ZTIFvvE`), which has no row. Neither have those of
-  the fundamental types a unit does not name and yet writes because it
-  defines the runtime's `__cxxabiv1::__fundamental_type_info`.
+  without `noexcept` (`_ZTIFvvE`). Its row requires that the unit hold the
+  latter type. The fundamental types a unit writes only because it defines
+  the runtime's `__cxxabiv1::__fundamental_type_info` have no row.
 - *Vtable*: each dynamic class. *VTT*: each class with virtual bases.
 - *Construction vtable*: one row for each table the VTT points into beside
   the class's own, in the order of the VTT. `base_path` lists the bases
@@ -2889,10 +2971,20 @@ noted) are `KnownDivergence`:
   out;
 - an internal operator, conversion or literal operator function: clang
   marks identifiers only with `L`;
+- an inherited constructor declared with `...`, of a template or not
+  (`struct D : B { using B::B; };` with `B(int = 1, ...)`): clang calls the
+  base's constructor in place and has no symbol `_ZN1DCI21BEiz`. Only the
+  constructor of a virtual base has one, which a class derived from `D` calls
+  (`_ZN1DCI21VEiz`); it answers the same;
+- a specialization of an inherited constructor template that has no parameter
+  (`struct D : B { using B::B; D(D&&) = default; };` with `template <class...
+  T> B(T...)`): clang declares a default constructor (`_ZN1DC2Ev`), kiln uses
+  the inherited one (`_ZN1DCI21BIJEEEDpT_`);
 - at level 19, `C{x}` in the signature of a member template of a
   specialization: clang writes `cv`, kiln `tl`;
-- the descriptor of an array of qualified elements that a pointer points
-  to: for `const int (*)[3]` clang writes `_ZTIA3_i`, kiln `_ZTIA3_Ki`;
+- the descriptor of an array with qualified elements in a dynamic exception
+  specification. Clang keeps the qualifiers here (`_ZTIA2_K1I` for
+  `throw(const I (&)[2])`). Kiln conservatively refuses this name;
 - at level 19, a construction virtual table in whose name the base is
   written with a substitution from the class's own name. Clang 19 does not
   make one of the class itself, or for the base as a whole: for the base
@@ -3165,10 +3257,15 @@ function and for an asm label. `KnownDivergence` for g++ alone:
   both, clang and kiln adjust the result to the first `A`
   (`_ZThn16_N1D1cEv`), g++ to that of `R` (`_ZTchn16_h16_N1D1cEv`). The
   function has one row with `slot: None`.
+- the implicit default constructor of a class that inherits constructors and
+  declares another one, for g++ 13, which uses the inherited constructor
+  (`_ZN1DCI11BEv` for `struct D : B { using B::B; D(D&&) = default; };`,
+  `_ZN1DC1Ev` in clang and later versions of g++).
 
 Tests: `crates/kiln_codegen/tests/unit_symbols.rs` compares both ways
 with the symbols `nm` lists for clang 19 and 22 and g++ 13, 14 and 16,
-and with the module kiln makes; `emission_query.rs` asks for the symbols
+and with the module kiln makes, and asks for a row for every symbol its
+objects define; `emission_query.rs` asks for the symbols
 of every unit of the corpus and compares them with the module.
 
 ## Translation-unit linkage names
