@@ -269,7 +269,7 @@ impl Sema<'_, '_> {
         // `constexpr` local of class type, in a generic lambda's body
         // (WP-1717; clang 22 and GCC 16.1 accept).
         let outer = std::mem::replace(&mut self.capture_reads_variable, true);
-        let c = self.act_on_constant_full_expr(c);
+        let c = self.act_on_nested_constant_expr(c);
         self.capture_reads_variable = outer;
         match self.eval_const(c, EvalContext::converted(at)) {
             // [temp.arg.nontype]/6 for each pointer and reference
@@ -463,7 +463,7 @@ impl Sema<'_, '_> {
         if !self.expr_is_value_dependent(c) && self.expr_is_value_dependent(a) {
             self.ast.exprs.clear_value_dependent(a);
         }
-        let a = self.act_on_constant_full_expr(a);
+        let a = self.act_on_nested_constant_expr(a);
         let r = self.eval_const(a, EvalContext::converted(at));
         if r.is_ok() {
             let rej = self.last_eval_rejected();

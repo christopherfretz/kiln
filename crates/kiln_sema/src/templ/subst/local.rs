@@ -270,7 +270,11 @@ impl Substituter<'_, '_, '_> {
                         .then(|| "the default member initializer".to_owned())
                 }
             };
+            // A probe stops substituting as soon as it finds the pack.
+            // A default argument or member initializer can be the first
+            // place it occurs. Only the elements need the completed part.
             if let Some(what) = what
+                && (self.sema.clang_compat >= 22 || !self.probe_done())
                 && self.sema.failed_silently_since(mark)
             {
                 self.part_dropped(&what, part.decl(), class);

@@ -1579,10 +1579,12 @@ impl Sema<'_, '_> {
                 if self.is_pack_decl(d) && !out.contains(&d) {
                     out.push(d);
                 }
-                if let Some((_, args)) = self.var_ref_args_to_substitute(e) {
-                    self.arg_list_packs(args, out, depth + 1);
-                } else {
+                // Below 22 the written arguments include those of a resolved
+                // variable template. Its qualifier can name another pack.
+                if self.clang_compat < 22 {
                     self.written_ref_packs(e, out, depth);
+                } else if let Some((_, args)) = self.var_ref_args_to_substitute(e) {
+                    self.arg_list_packs(args, out, depth + 1);
                 }
                 return;
             }

@@ -654,11 +654,15 @@ impl Sema<'_, '_> {
     /// operand of an lvalue-to-rvalue conversion is not odr-used
     /// (`non_odr_use_constant`); every other named variable is `used`.
     pub fn act_on_full_expr(&mut self, e: ExprId) -> ExprId {
+        self.finish_expression(e, true)
+    }
+
+    fn finish_expression(&mut self, e: ExprId, check_pack: bool) -> ExprId {
         let cc = match self.ast.exprs.get(e).kind() {
             ExprKind::CallExpr | ExprKind::CXXMemberCallExpr => self.begin_loc(e),
             _ => self.eloc(e),
         };
-        self.act_on_full_expr_at(e, cc)
+        self.finish_expression_in(e, cc, false, check_pack)
     }
 
     /// [`Sema::act_on_full_expr`] of a constant-expression
@@ -690,7 +694,17 @@ impl Sema<'_, '_> {
     /// (clang's `ExprError` from `DiagnoseInstanceReference`): no "not a
     /// constant expression" follows the error.
     pub(crate) fn act_on_constant_full_expr(&mut self, e: ExprId) -> ExprId {
-        self.act_on_constant_full_expr_inner(e, true)
+        self.act_on_constant_full_expr_inner(e, true, true)
+    }
+
+    /// [`Sema::act_on_constant_full_expr`] for a template argument, array bound or choose condition.
+    /// Below clang compat 22 an unexpanded pack in it is left to what the
+    /// argument is part of, also in a lambda body: an expansion there may
+    /// expand the pack (`[] { return (H<A<sizeof(void_t<T> *) == 8>>::s + ...);
+    /// }`). clang completes no full-expression for a template argument
+    /// (WP-6382).
+    pub(crate) fn act_on_nested_constant_expr(&mut self, e: ExprId) -> ExprId {
+        self.act_on_constant_full_expr_inner(e, true, self.clang_compat >= 22)
     }
 
     /// Like [`Sema::act_on_constant_full_expr`], for `VerifyIntegerConstantExpression`
@@ -698,10 +712,15 @@ impl Sema<'_, '_> {
     /// the expression in `ConstantExpr` without an `ExprWithCleanups` when no
     /// non-trivial temporary destructors are bound.
     pub(crate) fn act_on_ice_full_expr(&mut self, e: ExprId) -> ExprId {
-        self.act_on_constant_full_expr_inner(e, false)
+        self.act_on_constant_full_expr_inner(e, false, true)
     }
 
-    fn act_on_constant_full_expr_inner(&mut self, e: ExprId, wrap_cleanups: bool) -> ExprId {
+    fn act_on_constant_full_expr_inner(
+        &mut self,
+        e: ExprId,
+        wrap_cleanups: bool,
+        check_pack: bool,
+    ) -> ExprId {
         if self.flush_member_refs() {
             let loc = self.ast.exprs.get(e).loc();
             return self.recover_err(&[e], loc);
@@ -740,7 +759,7 @@ impl Sema<'_, '_> {
         // of `del(X<f<1>()>::v)`) are still decided by its call or its end
         // (WP-1170).
         self.constant_full_expr += 1;
-        let r = self.setting_aside_outer_uses(e, |s| s.act_on_full_expr(e));
+        let r = self.setting_aside_outer_uses(e, |s| s.finish_expression(e, check_pack));
         self.constant_full_expr -= 1;
         let rest = std::mem::replace(&mut self.pending_odr, others);
         self.pending_odr.extend(rest);
@@ -902,6 +921,16 @@ impl Sema<'_, '_> {
         cc: Loc,
         deferred_ret_l2r: bool,
     ) -> ExprId {
+        self.finish_expression_in(e, cc, deferred_ret_l2r, true)
+    }
+
+    fn finish_expression_in(
+        &mut self,
+        e: ExprId,
+        cc: Loc,
+        deferred_ret_l2r: bool,
+        check_pack: bool,
+    ) -> ExprId {
         if !self.special.pending_tid_uses.is_empty() {
             self.commit_pending_template_id_uses();
         }
@@ -909,10 +938,7 @@ impl Sema<'_, '_> {
         // The names a call reads through ([`Sema::closure_copy_reads_variable`]),
         // walked for once a name of a by-copy capture is met.
         let mut by_call = CallOperands::new(self.pending_var_init());
-        if !self.lambdas.is_empty()
-            && self.ast.exprs.get(e).deps().contains(kiln_ast::expr::ExprDeps::UNEXPANDED_PACK)
-            && let Some(r) = self.diagnose_unexpanded_full_expr(e)
-        {
+        if check_pack && let Some(r) = self.diagnose_unexpanded_full_expr(e) {
             return r;
         }
         // clang never completes an `ExprError` (a failed list

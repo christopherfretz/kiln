@@ -266,7 +266,7 @@ impl Sema<'_, '_> {
         let c = conv::lvalue_to_rvalue(self, cond);
         let ty = self.ast.exprs.get(c).ty();
         let r = if conv::is_integral_or_unscoped_enum(self, ty) {
-            let c = self.act_on_constant_full_expr(c);
+            let c = self.act_on_nested_constant_expr(c);
             self.eval_int(c, kiln_oven::EvalContext::new(kiln_oven::EvalKind::Other, at))
                 .map(|v| (c, v))
         } else {

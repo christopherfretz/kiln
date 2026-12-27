@@ -1251,7 +1251,11 @@ impl Sema<'_, '_> {
     /// [`Self::is_inst_dependent_value`] names, one over an unexpanded pack
     /// included: below level 22 no value is a placeholder there
     /// ([`Self::build_type_trait`]).
-    fn inst_dependent_values(&mut self, sugared: ArgListId, canonical: ArgListId) -> ArgListId {
+    pub(super) fn inst_dependent_values(
+        &mut self,
+        sugared: ArgListId,
+        canonical: ArgListId,
+    ) -> ArgListId {
         let mut out = self.ast.types.args(sugared).to_vec();
         for (s, &c) in out.iter_mut().zip(self.ast.types.args(canonical)) {
             if self.is_inst_dependent_value(*s, c) {

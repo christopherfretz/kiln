@@ -1305,7 +1305,7 @@ impl Sema<'_, '_> {
                 .copied()
                 .map(|list| self.by_address_fn_args(&decls, list, n.loc()).unwrap_or(list));
             let adl = n.aux() != 0;
-            let dep = self.overload_set_is_dependent(&decls);
+            let dep = self.overload_set_is_dependent(&decls) || self.defer_pack_lookup(targs);
             if decls.len() > 1 {
                 self.module_note_overload_set(&decls, n.loc());
             }
@@ -1670,7 +1670,7 @@ impl Sema<'_, '_> {
             return self.act_on_error_expr(&[], loc);
         }
         let list = self.by_address_fn_args(&decls, list, loc).unwrap_or(list);
-        let dep = self.overload_set_is_dependent(&decls);
+        let dep = self.overload_set_is_dependent(&decls) || self.defer_pack_lookup(Some(list));
         let adl = qualifier.is_none() && call && self.template_id_uses_adl(&decls, found.naming);
         // [basic.link]/14: the template-id names every function template
         // in the set (WP-1819).
@@ -2093,6 +2093,18 @@ impl Sema<'_, '_> {
         res
     }
 
+    /// Written arguments of a function or variable template-id that must
+    /// be substituted for each element. Resolving a function in the pattern
+    /// can key the specialization by an expression instead of its value.
+    /// A variable can already have a value for the key, in which case its
+    /// reference retains the written arguments for substitution.
+    pub(crate) fn defer_pack_lookup(&self, args: Option<ArgListId>) -> bool {
+        self.clang_compat < 22
+            && args.is_some_and(|l| {
+                self.ast.types.arg_list_flags(l).contains(TypeFlags::UNEXPANDED_PACK)
+            })
+    }
+
     /// Whether `name<list>` is a dependent template-id. A member template
     /// of a class template's pattern is dependent too ([temp.dep.type]/9).
     /// An argument that is only instantiation-dependent (an alias of a
@@ -2215,49 +2227,62 @@ impl Sema<'_, '_> {
                 ))
             }
             DeclKind::VarTemplate => {
-                let (list, converted_dependent) =
-                    if !dep_args && !args.iter().any(|&a| self.is_pack_expansion_arg(a)) {
-                        let locs = self.take_template_arg_locs();
-                        let tmpl = self.ast.first(d);
-                        let conv = self.check_template_args(tmpl, args, &locs, l)?;
-                        if !conv.by_address {
-                            // [temp.names]/1, [temp.inst]/7: names the
-                            // specialization (§4.7).
-                            let v = self.var_spec_for_converted(tmpl, conv, args, l)?;
-                            let list = self.resolved_written_arg_list(args);
-                            let extra = kiln_ast::expr::DeclRefExtra {
-                                qualifier: None,
-                                template_args: Some(list),
-                                found_decl: Some(tmpl),
-                            };
-                            let e = self.build_decl_ref_extra(v, l, Some(extra));
-                            // A written type argument can still require substitution
-                            // after its canonical type has selected the specialization.
-                            if self.has_erased_type_arg_dependence(list) {
-                                if self
-                                    .ast
-                                    .types
-                                    .arg_list_flags(list)
-                                    .contains(TypeFlags::UNEXPANDED_PACK)
-                                {
-                                    self.ast.exprs.mark_unexpanded_pack(e);
-                                } else {
-                                    self.ast.exprs.mark_instantiation_dependent(e);
-                                }
-                            }
-                            return Ok(TemplateIdRef::Value(e));
+                // A value that still names a pack selects the same variable
+                // as the value written literally. Keep the written arguments
+                // on the reference so each element checks the substitution.
+                let pack_value = self.defer_pack_lookup(Some(list))
+                    && !(self.ast.types.arg_list_flags(list)
+                        | self.ast.types.template_name_flags(name))
+                    .contains(TypeFlags::DEPENDENT);
+                let (list, converted_dependent) = if (!dep_args || pack_value)
+                    && !args.iter().any(|&a| self.is_pack_expansion_arg(a))
+                {
+                    let locs = self.take_template_arg_locs();
+                    let tmpl = self.ast.first(d);
+                    let mut conv = self.check_template_args(tmpl, args, &locs, l)?;
+                    let still_packed = pack_value && self.defer_pack_lookup(Some(conv.canonical));
+                    if !conv.by_address && !still_packed {
+                        if pack_value {
+                            conv.sugared = self.inst_dependent_values(conv.sugared, conv.canonical);
                         }
-                        self.discard_resolved_nttp_exprs(args);
-                        (self.by_address_written_list(list), true)
-                    } else {
-                        // Checked against the parameters even so (clang
-                        // `CheckTemplateArgumentList`, §3.2).
-                        self.check_dependent_template_args(d, args, l)?;
-                        (self.by_address_written_list(list), false)
-                    };
+                        // [temp.names]/1, [temp.inst]/7: names the
+                        // specialization (§4.7).
+                        let v = self.var_spec_for_converted(tmpl, conv, args, l)?;
+                        let list = self.resolved_written_arg_list(args);
+                        let extra = kiln_ast::expr::DeclRefExtra {
+                            qualifier: None,
+                            template_args: Some(list),
+                            found_decl: Some(tmpl),
+                        };
+                        let e = self.build_decl_ref_extra(v, l, Some(extra));
+                        // A written type argument can still require substitution
+                        // after its canonical type has selected the specialization.
+                        if self.has_erased_type_arg_dependence(list) {
+                            if self
+                                .ast
+                                .types
+                                .arg_list_flags(list)
+                                .contains(TypeFlags::UNEXPANDED_PACK)
+                            {
+                                self.ast.exprs.mark_unexpanded_pack(e);
+                            } else {
+                                self.ast.exprs.mark_instantiation_dependent(e);
+                            }
+                        }
+                        return Ok(TemplateIdRef::Value(e));
+                    }
+                    self.discard_resolved_nttp_exprs(args);
+                    (self.by_address_written_list(list), true)
+                } else {
+                    // Checked against the parameters even so (clang
+                    // `CheckTemplateArgumentList`, §3.2).
+                    self.check_dependent_template_args(d, args, l)?;
+                    (self.by_address_written_list(list), false)
+                };
                 self.check_var_template_own_init(d, list, l)?;
                 let n = self.ast.decls.get(d).name();
-                let dep_name = converted_dependent
+                let dep_name = self.defer_pack_lookup(Some(list))
+                    || converted_dependent
                     || self
                         .ast
                         .types
@@ -2277,7 +2302,8 @@ impl Sema<'_, '_> {
             DeclKind::FunctionTemplate => {
                 let list = self.by_address_fn_args(&[d], list, l).unwrap_or(list);
                 let n = self.ast.decls.get(d).name();
-                let dep = self.overload_set_is_dependent(&[d]);
+                let dep =
+                    self.overload_set_is_dependent(&[d]) || self.defer_pack_lookup(Some(list));
                 let e =
                     self.builder().unresolved_lookup_in(n, &[d], false, None, Some(list), dep, l);
                 Ok(TemplateIdRef::Overload(e))

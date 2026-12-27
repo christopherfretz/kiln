@@ -2892,7 +2892,7 @@ impl Sema<'_, '_> {
                 // C++14 [dcl.array]/1: converted constant expression of type `std::size_t`.
                 let size_t = self.size_type();
                 let (conv, pre) = self.convert_cce_integral(e, size_t)?;
-                let full = self.act_on_constant_full_expr(conv);
+                let full = self.act_on_nested_constant_expr(conv);
                 return match self.eval_int(full, EvalContext::converted(loc)) {
                     Ok(v) => {
                         let raw = if pre == conv {
@@ -2923,7 +2923,7 @@ impl Sema<'_, '_> {
             }
         }
         let c = conv::decay(self, e);
-        let c = self.act_on_constant_full_expr(c);
+        let c = self.act_on_nested_constant_expr(c);
         match self.eval_int(c, EvalContext::new(EvalKind::Other, loc)) {
             Ok(v) if v < 0 => {
                 self.emit_negative_array_size(d, loc);

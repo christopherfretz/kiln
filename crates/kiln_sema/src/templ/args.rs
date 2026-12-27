@@ -1479,7 +1479,7 @@ impl Sema<'_, '_> {
         let list = exprs.decl_ref_extra(e)?.template_args?;
         let (_, spec) = self.ast.spec_info(exprs.decl(e))?;
         (self.kind_of(spec.template) == DeclKind::VarTemplate
-            && self.has_erased_type_arg_dependence(list))
+            && (self.has_erased_type_arg_dependence(list) || self.defer_pack_lookup(Some(list))))
         .then_some((spec.template, list))
     }
 
@@ -2437,7 +2437,7 @@ impl Sema<'_, '_> {
             None
         };
         let outer = std::mem::replace(&mut self.capture_reads_variable, true);
-        let c = self.act_on_constant_full_expr(c);
+        let c = self.act_on_nested_constant_expr(c);
         self.capture_reads_variable = outer;
         if let Some(from) = udc_from
             && let Some(raw) = self.fold_int(from)

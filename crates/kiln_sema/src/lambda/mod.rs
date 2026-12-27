@@ -1791,6 +1791,11 @@ impl Sema<'_, '_> {
     /// the expression erroneous. `Some(recovery)` after the diagnostic.
     /// A substituted expression is not checked (§7.2).
     pub(crate) fn diagnose_unexpanded_full_expr(&mut self, e: ExprId) -> Option<ExprId> {
+        if self.lambdas.is_empty()
+            || !self.ast.exprs.get(e).deps().contains(kiln_ast::expr::ExprDeps::UNEXPANDED_PACK)
+        {
+            return None;
+        }
         let local = self.lambda_unexpanded(crate::templ::pack::PackOperand::Expr(e));
         if local.is_empty() || !self.inst.stack.is_empty() || self.discarding_init {
             return None;

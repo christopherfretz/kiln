@@ -5140,7 +5140,7 @@ impl Substituter<'_, '_, '_> {
         targs: Option<ArgListId>,
         loc: Loc,
     ) -> ExprId {
-        let dep = self.sema.overload_set_is_dependent(decls);
+        let dep = self.sema.overload_set_is_dependent(decls) || self.sema.defer_pack_lookup(targs);
         let r = self.sema.builder().unresolved_lookup_in(name, decls, adl, nns, targs, dep, loc);
         self.keep_ule_found(c, r);
         self.keep_unresolved_found(c, r);
