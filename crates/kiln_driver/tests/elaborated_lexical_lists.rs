@@ -10,6 +10,7 @@
 #![allow(clippy::many_single_char_names, reason = "short names mirror the C++ under test")]
 
 mod scratch;
+mod std_headers;
 
 use std::path::Path;
 use std::process::Command;
@@ -864,141 +865,13 @@ inline int h_fn(void *v) {
     assert_eq!(r_restored.3, owners);
 }
 
-/// The headers of the C++ standard library and of the C library.
-const STD_HEADERS: &[&str] = &[
-    "algorithm",
-    "any",
-    "array",
-    "atomic",
-    "barrier",
-    "bit",
-    "bitset",
-    "cassert",
-    "cctype",
-    "cerrno",
-    "cfenv",
-    "cfloat",
-    "charconv",
-    "chrono",
-    "cinttypes",
-    "climits",
-    "clocale",
-    "cmath",
-    "codecvt",
-    "compare",
-    "complex",
-    "concepts",
-    "condition_variable",
-    "contracts",
-    "coroutine",
-    "csetjmp",
-    "csignal",
-    "cstdarg",
-    "cstddef",
-    "cstdint",
-    "cstdio",
-    "cstdlib",
-    "cstring",
-    "ctime",
-    "cuchar",
-    "cwchar",
-    "cwctype",
-    "debugging",
-    "deque",
-    "exception",
-    "expected",
-    "filesystem",
-    "flat_map",
-    "flat_set",
-    "format",
-    "forward_list",
-    "fstream",
-    "functional",
-    "future",
-    "generator",
-    "hazard_pointer",
-    "hive",
-    "initializer_list",
-    "inplace_vector",
-    "iomanip",
-    "ios",
-    "iosfwd",
-    "iostream",
-    "istream",
-    "iterator",
-    "latch",
-    "limits",
-    "linalg",
-    "list",
-    "locale",
-    "map",
-    "mdspan",
-    "memory",
-    "memory_resource",
-    "meta",
-    "mutex",
-    "new",
-    "numbers",
-    "numeric",
-    "optional",
-    "ostream",
-    "print",
-    "queue",
-    "random",
-    "ranges",
-    "ratio",
-    "rcu",
-    "regex",
-    "scoped_allocator",
-    "semaphore",
-    "set",
-    "shared_mutex",
-    "simd",
-    "source_location",
-    "span",
-    "spanstream",
-    "sstream",
-    "stack",
-    "stacktrace",
-    "stdexcept",
-    "stdfloat",
-    "stop_token",
-    "streambuf",
-    "string",
-    "string_view",
-    "strstream",
-    "syncstream",
-    "system_error",
-    "text_encoding",
-    "thread",
-    "tuple",
-    "type_traits",
-    "typeindex",
-    "typeinfo",
-    "unordered_map",
-    "unordered_set",
-    "utility",
-    "valarray",
-    "variant",
-    "vector",
-    "version",
-];
-
 /// Every standard header of both libraries, in one unit each.
 #[test]
 fn every_standard_header_is_in_single_lists() {
     let d = scratch::scratch("all_headers_wp5596");
     let path = d.join("headers.cpp");
-    let mut src = String::new();
-    for h in STD_HEADERS {
-        src.extend(["#if __has_include(<", h, ">)\n#include <", h, ">\n#endif\n"]);
-    }
-    std::fs::write(&path, src).unwrap();
-    for lib in ["-stdlib=libstdc++", "-stdlib=libc++"] {
-        if lib.ends_with("libc++") && !Path::new("/usr/include/c++/v1/type_traits").is_file() {
-            eprintln!("skipped {lib}: not installed");
-            continue;
-        }
+    std::fs::write(&path, std_headers::every_header()).unwrap();
+    for lib in std_headers::libraries() {
         for std in ["-std=c++20", "-std=c++23", "-std=c++26"] {
             let args = [lib, std, "-fsyntax-only", "-w", path.to_str().unwrap()].map(str::to_owned);
             let rep = run_front_end("kiln++", &args, checked(), |fe| {
@@ -2518,5 +2391,34 @@ fn explicit_instantiations_of_classes_are_counted() {
         assert_eq!(check.compared, 4);
         let skips: Vec<_> = check.skips.iter().map(|(&why, &n)| (why, n)).collect();
         assert_eq!(skips, [(TextSkip::ExplicitInstantiation, 6)]);
+    });
+}
+
+/// The body of a `requires`-expression has members but no lexical ones: each
+/// declaration of a statement expression in it is listed once, by its
+/// statement, whether or not an elaborated-type-specifier made it (WP-5944).
+#[test]
+fn requires_body_lists_no_declaration_of_a_statement_expression() {
+    let src = "int f() { return requires(int p) { ({ int m = 1, n = 2; typedef int I;\n\
+               struct Q { int a; }; struct R *r = nullptr; m; }); } ? 7 : 2; }\n\
+               int g() { return requires { [] { int k = 1; return k; }(); } ? 7 : 2; }\n\
+               template<class T> int h() { return requires { ({ T t = 1; t; }); } ? 7 : 2; }\n\
+               int x = h<int>();\n";
+    parse_cpp("requires_body_wp5944", src, &[], |ast| {
+        assert_eq!(check_single_lexical_list(ast), Vec::<String>::new());
+        let bodies =
+            ast.decls.ids().filter(|&d| ast.decls.get(d).kind() == DeclKind::RequiresExprBody);
+        let bodies: Vec<DeclId> = bodies.collect();
+        assert!(bodies.len() >= 3);
+        assert!(bodies.iter().all(|&b| lexical(ast, b).next().is_none()));
+        let has = |s: &str| ast.members(bodies[0]).any(|d| name_of(ast, d) == s);
+        assert!(["m", "n", "I", "Q"].into_iter().all(has));
+        let listed: Vec<String> = stmt_ids(ast)
+            .filter(|&s| ast.stmts.get(s).kind() == StmtKind::DeclStmt)
+            .flat_map(|s| names_of(ast, ast.stmt_lexical_decls(s).unwrap()))
+            .collect();
+        for name in ["m", "n", "I", "Q", "R", "r", "k"] {
+            assert_eq!(listed.iter().filter(|&l| l == name).count(), 1, "{name}: {listed:?}");
+        }
     });
 }

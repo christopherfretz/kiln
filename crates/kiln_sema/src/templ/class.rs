@@ -29,8 +29,7 @@ use crate::templ::written;
 /// What [`Sema::enter_default_init`] set aside.
 #[derive(Debug)]
 pub struct DefaultInitState {
-    uses: Option<super::DefaultArgUses>,
-    unevaluated: u32,
+    uses: super::DefaultArgMark,
     decltype_calls: crate::deduce::DecltypeCalls,
 }
 
@@ -42,7 +41,7 @@ struct SavedState {
     scopes: crate::scope::ScopeStack,
     ctx: Option<DeclId>,
     func: Option<crate::stmt::FnState>,
-    unevaluated: u32,
+    eval: crate::eval_ctx::EvalMark,
     decltype_calls: crate::deduce::DecltypeCalls,
     immediate: u32,
     pending_odr: Vec<kiln_ast::ExprId>,
@@ -105,6 +104,9 @@ impl Sema<'_, '_> {
     /// definition, not from where the instantiation was required).
     pub(crate) fn in_inst_context<R>(&mut self, ctx: DeclId, f: impl FnOnce(&mut Self) -> R) -> R {
         let saved = self.enter_inst_context(ctx);
+        // An instantiation makes no part of the object that the outer
+        // mem-initializer initializes ([`Sema::ctor_entity`]).
+        let entity = self.ctor_entity.take();
         // Likewise the outer expression's deleted functions and template-id
         // warnings waiting for their use: an instantiated body's
         // full-expressions do not report them (WP-1170).
@@ -113,6 +115,7 @@ impl Sema<'_, '_> {
         let default_uses = self.inst.default_arg_uses.take();
         let dependent_cast = std::mem::take(&mut self.inst.dependent_cast);
         let r = self.setting_aside_uses_outside(&[], f);
+        self.ctor_entity = entity;
         self.inst.default_arg_uses = default_uses;
         self.inst.dependent_cast = dependent_cast;
         self.exit_inst_context(saved);
@@ -182,7 +185,7 @@ impl Sema<'_, '_> {
             scopes: saved_scopes,
             ctx: Some(saved_ctx),
             func: None,
-            unevaluated: std::mem::take(&mut self.unevaluated),
+            eval: self.push_body_context(),
             decltype_calls: std::mem::take(&mut self.decltype_calls),
             immediate: std::mem::take(&mut self.immediate),
             pending_odr: std::mem::take(&mut self.pending_odr),
@@ -237,7 +240,7 @@ impl Sema<'_, '_> {
         } else {
             saved.func
         };
-        self.unevaluated = saved.unevaluated;
+        self.pop_eval_context(saved.eval);
         self.decltype_calls = saved.decltype_calls;
         self.immediate = saved.immediate;
         self.pending_odr = saved.pending_odr;
@@ -2380,7 +2383,8 @@ impl Sema<'_, '_> {
             let mut sub = Substituter::new(s, args);
             sub.entity = Some(parent);
             sub.map_contexts(outer);
-            let _ = sub.enum_definition(e, def);
+            // Its rows are held by the enumeration (WP-5991).
+            let _ = sub.enum_definition(e, def, false);
         });
         if unit.is_some() {
             self.sess_window_end(crate::session::Key::Class(self.ast.first(e)), unit);
@@ -2742,25 +2746,20 @@ impl Sema<'_, '_> {
         // are made where it is used ([`Self::queue_default_arg_uses`]): the
         // rule for functions ([`Self::mark_function_referenced_as`],
         // WP-5674).
-        let odr = self.unevaluated == 0
+        let odr = !self.in_unevaluated()
+            && !self.var_use_waits()
             && !self.in_discarded_statement()
             && !self.in_dependent_definition()
             && !self.in_default_arg_uses();
         if odr {
             self.make_template_arg_uses_before(loc);
         }
-        // clang `isPotentiallyConstantEvaluatedContext`: an unevaluated
-        // operand written in the source (`decltype(A<int>::value)`)
-        // outside a constant-evaluated context needs only the declaration
-        // ([temp.inst]/4, /8). The contexts are counters, not a stack, so
-        // an unevaluated operand inside a constant-evaluated one
-        // (`static_assert(sizeof(A<int>::value))`), and any reference
-        // made while instantiating or checking constraints (whose atoms
-        // are constant-evaluated), still instantiates.
-        let decl_only = !odr
-            && self.unevaluated > 0
-            && !self.in_constant_evaluated()
-            && self.inst.stack.frames.is_empty();
+        // [expr.const]/21: `v` is needed for constant evaluation only
+        // where the reference is potentially constant evaluated, which an
+        // unevaluated operand is not whatever encloses it (clang
+        // `isPotentiallyConstantEvaluatedContext`); such a reference needs
+        // only the declaration ([temp.inst]/4, /8).
+        let decl_only = !self.in_potentially_constant_evaluated();
         self.note_var_reference_inner(v, loc, odr, decl_only);
     }
 
@@ -2931,6 +2930,21 @@ impl Sema<'_, '_> {
         } else {
             self.queue_instantiation(v, loc);
         }
+    }
+
+    /// Whether variable `v`, which the full-expression that ends here
+    /// odr-uses, was named only where its definition is not needed. Naming a
+    /// variable in an evaluated operand requests its definition at once
+    /// ([`Self::note_var_referenced`]), so this is the operand of a `typeid`:
+    /// it is named as an unevaluated operand, before its type shows that it
+    /// is evaluated ([`Sema::mark_operand_evaluated`]).
+    pub(crate) fn var_definition_not_requested(&self, v: DeclId) -> bool {
+        if self.inst.undefined_var_uses.get(&v).is_some_and(|&(_, used)| !used) {
+            return true;
+        }
+        (self.inst.member_defs.contains(&v) || self.inst.deferred_inits.contains(&v))
+            && !self.inst.queued.contains(&v)
+            && !self.might_be_constant_var(v)
     }
 
     /// clang `InstantiateVariableDefinition`'s `PassToConsumerRAII`: the
@@ -3354,6 +3368,9 @@ impl Sema<'_, '_> {
             // diagnoses the use, and a SFINAE use leaves the entry intact.
             return;
         };
+        if self.trait_computation_void() {
+            return;
+        }
         let _ = self.inst.deferred_nsdmis.remove(&f);
         if self.inst.fatal {
             self.invalidate(f);
@@ -3369,6 +3386,7 @@ impl Sema<'_, '_> {
         let unit = self.sess_unit_begin();
         let parent = self.ast.decls.get(spec).ctx().unwrap_or(self.ast.tu);
         let defer = self.inst.dependent_cast;
+        let step = self.begin_trait_step();
         self.in_inst_context(parent, |s| {
             let prev = s.act_on_start_delayed_class(spec);
             s.instantiating_default(f, defer, |s| {
@@ -3382,6 +3400,12 @@ impl Sema<'_, '_> {
             });
             s.act_on_finish_delayed_class(spec, prev);
         });
+        if self.end_trait_step(step, self.ast.decls.get(f).ctx()) {
+            // Failed, or valid with a value that rests on the failure.
+            self.clear_silent_failure(f, SubstFailedKind::OtherTrapped);
+            self.ast.decls.clear_field_init(f);
+            let _ = self.inst.deferred_nsdmis.insert(f, (spec, Some(init)));
+        }
         self.sess_window_end(crate::session::Key::Nsdmi(f), unit);
         self.pop_inst_frame();
     }
@@ -3591,15 +3615,14 @@ impl Sema<'_, '_> {
     /// `decltype` operand around the lambda. Returns the state for
     /// [`Self::exit_default_init`] (WP-6464).
     pub fn enter_default_init(&mut self) -> DefaultInitState {
-        let unevaluated = std::mem::take(&mut self.unevaluated);
+        let unevaluated = self.in_unevaluated();
         let decltype_calls = std::mem::take(&mut self.decltype_calls);
-        self.decltype_calls.in_default_arg = decltype_calls.in_default_arg || unevaluated > 0;
-        DefaultInitState { uses: self.begin_default_arg_uses(), unevaluated, decltype_calls }
+        self.decltype_calls.in_default_arg = decltype_calls.in_default_arg || unevaluated;
+        DefaultInitState { uses: self.begin_default_arg_uses(), decltype_calls }
     }
 
     /// After it: `arg` is the converted expression, if there is one.
     pub fn exit_default_init(&mut self, state: DefaultInitState, arg: Option<kiln_ast::ExprId>) {
-        self.unevaluated = state.unevaluated;
         self.decltype_calls = state.decltype_calls;
         self.end_default_arg_uses(state.uses, arg);
     }
@@ -3625,19 +3648,24 @@ impl Sema<'_, '_> {
 
     /// Begins a potentially evaluated default argument. References in
     /// the argument itself are replayed only when a call uses it.
-    pub(crate) fn begin_default_arg_uses(&mut self) -> Option<super::DefaultArgUses> {
+    ///
+    /// It is evaluated only where it is used
+    /// ([`Sema::enter_default_arg`]).
+    pub(crate) fn begin_default_arg_uses(&mut self) -> super::DefaultArgMark {
         let cur = self.func.as_ref().map(|s| s.decl);
-        self.inst.default_arg_uses.replace((cur, Vec::new()))
+        let uses = self.inst.default_arg_uses.replace((cur, Vec::new()));
+        super::DefaultArgMark { uses, eval: self.enter_default_arg() }
     }
 
     /// Ends a default argument, storing the uses with its converted
     /// expression if parsing and conversion succeeded.
     pub(crate) fn end_default_arg_uses(
         &mut self,
-        saved: Option<super::DefaultArgUses>,
+        saved: super::DefaultArgMark,
         arg: Option<kiln_ast::ExprId>,
     ) {
-        let uses = std::mem::replace(&mut self.inst.default_arg_uses, saved);
+        self.exit_declaration_initializer(saved.eval);
+        let uses = std::mem::replace(&mut self.inst.default_arg_uses, saved.uses);
         if let (Some(e), Some((_, uses))) = (arg, uses)
             && !uses.is_empty()
         {
@@ -4339,7 +4367,10 @@ impl Substituter<'_, '_, '_> {
                 // invalid (a field, typedef or enumeration whose type
                 // fails) makes the specialization invalid.
                 invalid |= sub.sema.ast.decls.get(x).has(DeclFlags::INVALID);
-                sub.member_link(x, m);
+                // `enum_decl` recorded an enumeration, ahead of its enumerators.
+                if n.kind() != DeclKind::Enum {
+                    sub.member_link(x, m);
+                }
                 if let Some(l) = local.as_deref_mut() {
                     sub.collect_local_method(spec, x, m, l);
                 }
@@ -4423,6 +4454,10 @@ impl Substituter<'_, '_, '_> {
         let init =
             if ex.get(init).kind() == ExprKind::ExprWithCleanups { ex.operand(init) } else { init };
         self.sema.act_on_start_field_init(field);
+        // That of a local class is instantiated with the class, wherever the
+        // class is, and evaluated there (clang
+        // `InstantiateInClassInitializer`).
+        let eval = self.sema.enter_declaration_initializer();
         let style = self
             .sema
             .ast
@@ -4449,6 +4484,7 @@ impl Substituter<'_, '_, '_> {
         } else {
             self.sema.act_on_failed_field_init(field);
         }
+        self.sema.exit_declaration_initializer(eval);
     }
 
     /// A member class is declared with its class; its definition is

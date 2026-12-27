@@ -8,7 +8,7 @@
 15:70-15:72  expr  'dv' -> (dependent) in=yes@15:8 held def=1+adl
 15:70-15:72  expr  'dv' def=dv@10:22
 15:70-15:72  expr  'dv' -> dv<S *>@10:22 found=dv@10:22 key=partial:yes@15:8<S, void> adl-ns= routes=ord(::->dv@10:22) failed
-15:81-15:82  nns  'T' -> T@14:17 in=yes@15:8
+15:81-15:82  nns  'T' -> T@14:17 in=yes@15:8 obj-lookup=dependent-object,base=unknown,name,replaceable:incomplete(not-known)
 15:84-15:88  type  'nope' -> (dependent) q=15:81 in=yes@15:8 dep-lookup=type-member
 15:84-15:88  type  'nope' -> (unresolved) key=partial:yes@15:8<S, void> failed
 15:91-15:95  type  'nope' -> (dependent) q=15:81 tilde=15:90 in=yes@15:8 dep-lookup=type-member
@@ -23,7 +23,7 @@
 22:73-22:74  type  'T' -> T@21:17 in=no@22:8
 22:70-22:72  expr  'dv' -> (dependent) in=no@22:8 held def=1+adl
 22:70-22:72  expr  'dv' def=dv@10:22
-22:81-22:82  nns  'T' -> T@21:17 in=no@22:8
+22:81-22:82  nns  'T' -> T@21:17 in=no@22:8 obj-lookup=dependent-object,base=unknown,name,replaceable:incomplete(not-known)
 22:84-22:88  type  'nope' -> (dependent) q=22:81 in=no@22:8 dep-lookup=type-member
 22:91-22:95  type  'nope' -> (dependent) q=22:81 tilde=22:90 in=no@22:8 dep-lookup=type-member
 22:79-22:81  operator  '->' -> (dependent) in=no@22:8 search=operator->:per-instantiation(member)
@@ -34,8 +34,9 @@
 keys  key=partial:yes@15:8<S, void> rows=3 unaccounted=3 failed cert=0
 keys  key=partial:yes@15:8<S, void> skipped=2 unrecorded=0 text-only=0 through=0
 keys  key=partial:yes@15:8<S, void> skipped-reason=unknown:2
-keys  key=partial:yes@15:8<S, void> skipped-at=15:79 reason=unknown
-keys  key=partial:yes@15:8<S, void> skipped-at=15:91 reason=unknown
+keys  key=partial:yes@15:8<S, void> skipped-after=15:70#2
+keys  key=partial:yes@15:8<S, void> skipped-at=15:79 reason=unknown after=15:70#2
+keys  key=partial:yes@15:8<S, void> skipped-at=15:91 reason=unknown after=15:70#2
 keys  key=partial:yes@15:8<S, void> fail=sema_typecheck_negative_array_size
 keys  key=partial:yes@15:8<S, void> not-reached=after-failure at=15:91
 keys  key=partial:yes@15:8<S, void> not-reached=after-failure at=15:79
@@ -44,3 +45,4 @@ keys  key=partial:yes@15:8<S, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:yes@15:8<S, void> root[0]=S
 keys  key=partial:yes@15:8<S, void> root[1]=failed
 keys  key=partial:yes@15:8<S, void> unaccounted-misses=1
+keys  key=partial:yes@15:8<S, void> miss-at=15:41 reason=miss-in-value

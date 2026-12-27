@@ -27,6 +27,12 @@
 //!   `Always(Strong)` external);
 //! - a member of an implicit instantiation never answers `Unknown`.
 //!
+//! On the way the unit symbols (spec/abi.md "Unit symbols", WP-6773) are
+//! asked for every unit and every compiler that is modelled, which must
+//! not panic, and compared with the module: a function that is `Always`
+//! defined and is given a name has that symbol, and a symbol without an
+//! `Ok` row belongs to a unit with a row that says why.
+//!
 //! Any disagreement fails the test. `KILN_EMISSION_FILE=<substring>`
 //! restricts the run to matching paths and prints every answer;
 //! `KILN_EMISSION_EXTRA=<path>[:<path>...]` adds preprocessed units from
@@ -41,6 +47,7 @@ use kiln_abi::emission::{
     Always, Elsewhere, Emission, EmissionOpts, EmissionQuery, Emit, NoSymbol, OnUse, Unknown,
 };
 use kiln_abi::mangle::{self, AnonIds, Structor};
+use kiln_abi::unit_symbols::{Compiler, Reason, Role, Subject, UnitSymbol, unit_symbols};
 use kiln_abi::{Arch, Target};
 use kiln_ast::decl::{DeclFlags, DeclKind};
 use kiln_ast::{Ast, DeclId};
@@ -78,13 +85,6 @@ fn args_of(src: &str) -> Vec<&str> {
         .flat_map(str::split_whitespace)
         .collect()
 }
-
-/// Files with a function the mangler cannot name yet (it recurses
-/// without bound): codegen never names it there, but this test names
-/// every function. tests/conformance/expr.prim.lambda.capture/
-/// init-capture-requires-clause-odr-used.cpp is the xfail repro.
-const UNMANGLEABLE: [&str; 2] =
-    ["init-capture-in-requires-clause", "init-capture-pack-requires-clause"];
 
 /// Syntax-only clang-parity tests (`docs/status/deviations.md`: `EscClass::Tolerate`
 /// non-`constexpr` out-of-line defaulted comparisons and untracked external non-inline
@@ -137,9 +137,7 @@ fn inputs() -> Vec<Input> {
         if filter.as_deref().is_some_and(|f| !p.to_string_lossy().contains(f)) {
             continue;
         }
-        if UNMANGLEABLE.iter().any(|u| p.to_string_lossy().contains(u))
-            || UNLINKABLE_IMMEDIATE.iter().any(|u| p.to_string_lossy().contains(u))
-        {
+        if UNLINKABLE_IMMEDIATE.iter().any(|u| p.to_string_lossy().contains(u)) {
             continue;
         }
         let Ok(src) = std::fs::read_to_string(&p) else { continue };
@@ -302,6 +300,10 @@ struct Tally {
     imported: usize,
     /// `Unknown(Module)` answers.
     unknown_module: usize,
+    /// Rows of the unit symbols asked, and names of them found in the
+    /// module.
+    symbol_rows: usize,
+    symbols_named: usize,
 }
 
 impl Tally {
@@ -491,7 +493,7 @@ fn check(input: &Input, opt: u8, tally: &mut Tally, verbose: bool) -> Result<Vec
     let sink = MemorySink::new();
     let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
     let target = Target::for_arch(arch);
-    let opts = ParseOptions { exceptions, ..ParseOptions::default() };
+    let opts = ParseOptions { exceptions, static_init_facts: true, ..ParseOptions::default() };
     let mut ppo = PpOptions::new(opts.std);
     ppo.char8 = opts.char8;
     ppo.reflection = opts.reflection;
@@ -517,9 +519,86 @@ fn check(input: &Input, opt: u8, tally: &mut Tally, verbose: bool) -> Result<Vec
         opt_level: opt,
         ..CodegenOptions::default()
     };
+    let rows = unit_symbols(&tu.ast, Compiler::clang(22));
+    tally.symbol_rows += rows.len();
+    for c in [Compiler::clang(19), Compiler::gnu(13), Compiler::gnu(14), Compiler::gnu(16)] {
+        tally.symbol_rows += unit_symbols(&tu.ast, c).len();
+    }
     let (m, _) = emit_with_debug(&mut tu.ast, &mut tu.oven, &target, &opts, Some(&sm));
     let m = m.map_err(|e| format!("codegen: {e}"))?;
-    Ok(compare(&tu.ast, &m, tally, verbose))
+    let mut bad = compare(&tu.ast, &m, tally, verbose);
+    bad.extend(compare_unit_symbols(&tu.ast, &m, &rows, tally));
+    Ok(bad)
+}
+
+/// Compares the unit symbols `rows` with the module; returns the
+/// disagreements.
+fn compare_unit_symbols(
+    ast: &Ast,
+    m: &Module,
+    rows: &[UnitSymbol],
+    tally: &mut Tally,
+) -> Vec<String> {
+    // The roles that are not computed, a module's initializer and what the
+    // compiler calls by itself.
+    const OTHER: [&str; 14] = [
+        "_ZTV",
+        "_ZTT",
+        "_ZTI",
+        "_ZTS",
+        "_ZTC",
+        "_ZTh",
+        "_ZTv",
+        "_ZTc",
+        "_ZGR",
+        "_ZTA",
+        "_ZGI",
+        "_ZSt9terminatev",
+        "_Z25handle_contract_violation",
+        "_ZNSt9contracts41invoke_default_contract_violation_handler",
+    ];
+    let syms = symbols(m);
+    let em = Emit::new(ast, EmissionOpts::default());
+    let mut bad = Vec::new();
+    let mut named: FxHashSet<&[u8]> = FxHashSet::default();
+    for (subject, role, name) in rows {
+        let Ok(name) = name else { continue };
+        named.insert(name.as_bytes());
+        // Module names are text; a label that is none answers a Reason.
+        let found = std::str::from_utf8(name.as_bytes())
+            .is_ok_and(|n| syms.contains_key(n) || syms.contains_key(format!("\u{1}{n}").as_str()));
+        tally.symbols_named += usize::from(found);
+        if let (Subject::Decl(d), Role::Declaration) = (*subject, role)
+            && ast.decls.get(d).kind().is_function()
+            && matches!(em.function(d), Emission::Always(_))
+            && !found
+        {
+            bad.push(format!("unit symbols: {name:?} is not in the module"));
+        }
+    }
+    let explained = rows.iter().any(|(_, role, n)| {
+        let computed = matches!(
+            role,
+            Role::Declaration
+                | Role::StructorVariant(_)
+                | Role::StaticLocal
+                | Role::Guard
+                | Role::TlsWrapper
+                | Role::TlsInit
+        );
+        computed
+            && matches!(
+                n,
+                Err(Reason::NotComputed | Reason::KnownDivergence | Reason::Unmangleable)
+            )
+    });
+    // A name with a dot is a part of a function (`f.resume`).
+    for n in syms.keys().filter(|n| n.starts_with("_Z") && !n.contains('.')) {
+        if !explained && !named.contains(n.as_bytes()) && !OTHER.iter().any(|t| n.starts_with(t)) {
+            bad.push(format!("unit symbols: {n} of the module has no row"));
+        }
+    }
+    bad
 }
 
 #[test]
@@ -584,6 +663,8 @@ fn emission_query_matches_emitted_symbols_on_corpus() {
                     t.linkages += tally.linkages;
                     t.imported += tally.imported;
                     t.unknown_module += tally.unknown_module;
+                    t.symbol_rows += tally.symbol_rows;
+                    t.symbols_named += tally.symbols_named;
                 })
                 .expect("spawn");
         }
@@ -594,7 +675,8 @@ fn emission_query_matches_emitted_symbols_on_corpus() {
     eprintln!(
         "emission query: {modules} modules from {} files ({} lowerings skipped); {} entities \
          checked ({} defined, {} referenced undefined, {} vtables), {} unknown, {} linkages \
-         compared; {} imported-unit and {} unknown-module answers",
+         compared; {} imported-unit and {} unknown-module answers; {} unit-symbol rows, {} \
+         named in the module",
         inputs.len(),
         skipped.into_inner(),
         t.checked,
@@ -604,7 +686,9 @@ fn emission_query_matches_emitted_symbols_on_corpus() {
         t.unknown,
         t.linkages,
         t.imported,
-        t.unknown_module
+        t.unknown_module,
+        t.symbol_rows,
+        t.symbols_named
     );
     assert!(
         failures.is_empty(),
@@ -617,5 +701,6 @@ fn emission_query_matches_emitted_symbols_on_corpus() {
         assert!(t.undefined >= 1000 && t.defined >= 10000, "too few symbols checked");
         assert!(t.linkages >= 10000, "too few linkages compared");
         assert!(t.imported >= 100, "too few imported-unit answers");
+        assert!(t.symbols_named >= 10000, "too few unit symbols compared");
     }
 }

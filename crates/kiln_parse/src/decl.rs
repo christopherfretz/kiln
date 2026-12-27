@@ -861,6 +861,7 @@ impl Parser<'_, '_> {
         // `namespace A = [: r :];` ([namespace.alias]/1-2: a namespace
         // other than the global one, as for a using-directive).
         if self.at_splice() && self.decltype_scope_end(self.pos()).is_none() {
+            let wmark = self.s.written_ref_mark();
             let ns = self
                 .parse_splice_operand()
                 .and_then(|e| self.s.act_on_splice_namespace(e, "namespace alias"));
@@ -869,6 +870,7 @@ impl Parser<'_, '_> {
                 return None;
             };
             let d = self.s.act_on_namespace_alias_to(name, name_loc, ns);
+            self.s.claim_written_names(wmark, d);
             self.expect_semi_after("namespace name");
             return d;
         }
@@ -925,6 +927,7 @@ impl Parser<'_, '_> {
             // `using namespace [: r :];` ([namespace.udir]/1 with a
             // splice-specifier).
             if self.at_splice() && self.decltype_scope_end(self.pos()).is_none() {
+                let wmark = self.s.written_ref_mark();
                 let ns = self
                     .parse_splice_operand()
                     .and_then(|e| self.s.act_on_splice_namespace(e, "using-directive"));
@@ -933,6 +936,7 @@ impl Parser<'_, '_> {
                     return Vec::new();
                 };
                 let d = self.s.act_on_using_directive(ns, loc);
+                self.s.claim_written_names(wmark, Some(d));
                 self.s.act_on_decl_attrs(d, leading);
                 self.expect_semi_after("namespace name");
                 return vec![d];
@@ -3367,6 +3371,8 @@ impl Parser<'_, '_> {
         let ext_qual = if self.pos() == qual_pos { Loc::INVALID } else { qual_loc };
         let qualifier = qual.map(|q| q.ctx);
         let link = if qual.is_some() { self.nns_link } else { RefQualifier::NONE };
+        let partial_args =
+            if qual.is_some() { std::mem::take(&mut self.nns_partial_args) } else { Vec::new() };
         if keyword != TagKeyword::Enum
             && qualifier.is_none()
             && self.parse_ttp_elaborated(ds, kw_loc, ctx)
@@ -3443,6 +3449,7 @@ impl Parser<'_, '_> {
             }
             self.ext_tag_qual = ext_qual;
             self.tag_link = link;
+            self.tag_partial_args = partial_args;
             self.tag_mark = qmark;
             self.tag_head_missed = head_missed;
             self.parse_class_template_id_tag(
@@ -3604,6 +3611,9 @@ impl Parser<'_, '_> {
             // The enum-base's part for selection coverage (spec/ast.md
             // §18.19).
             self.s.note_enum_base_region(d, base_lo, base_hi);
+        }
+        if matches!(use_, TagUse::Definition | TagUse::Declaration) {
+            self.s.note_enclosing_partial_args(d, &partial_args);
         }
         if let Some((_, at)) = name {
             self.s.begin_declarator_ref(at);
@@ -3913,6 +3923,7 @@ impl Parser<'_, '_> {
         let link = std::mem::replace(&mut self.tag_link, RefQualifier::NONE);
         let mut head_missed = std::mem::take(&mut self.tag_head_missed);
         let qmark = self.tag_mark.take();
+        let partial_args = std::mem::take(&mut self.tag_partial_args);
         let tag_template_kw = self.tag_template_kw.take();
         let tid_name = self.s.ast.decls.get(tmpl).name();
         let tid_cap =
@@ -4024,6 +4035,7 @@ impl Parser<'_, '_> {
         if matches!(use_, TagUse::Declaration | TagUse::Definition)
             && let Some(d) = named
         {
+            self.s.note_enclosing_partial_args(d, &partial_args);
             self.ext_redecl(d);
             self.ext_tag_head(d, kw_loc, ext_qual, Span::new(name_loc, name_end));
             ds.tag_extent = self.ext_on().then_some(d);
@@ -4755,12 +4767,9 @@ impl Parser<'_, '_> {
             // The declaration-extent name range (spec/ast.md §19).
             let (q_lo, q_pos) = (self.loc(), self.pos());
             let saved = self.s.set_entering_context(true);
-            let mut partial_args = None;
-            let track_args = self.s.ast.written_refs.subst_keys_on();
-            let qual = self
-                .parse_nested_name_with_partial_args(None, track_args.then_some(&mut partial_args));
+            let qual = self.parse_nested_name_nns();
             self.s.set_entering_context(saved);
-            d.partial_args_refs = partial_args;
+            d.partial_args_refs = std::mem::take(&mut self.nns_partial_args);
             d.id_qual = if self.pos() == q_pos { Loc::INVALID } else { q_lo };
             d.qual_last = self.nns_last_loc;
             if matches!(qual, Ok(Some(_))) {
@@ -4956,9 +4965,9 @@ impl Parser<'_, '_> {
                 let mut size = None;
                 if !self.at(Punct::RSquare) {
                     // An array bound is manifestly constant-evaluated.
-                    self.s.enter_constant_evaluated();
+                    let context = self.s.enter_array_bound();
                     size = self.parse_assignment_expr();
-                    self.s.exit_constant_evaluated(size);
+                    self.s.exit_constant_expression(size, context);
                     if size.is_none() {
                         d.invalid = true;
                         self.skip_until(&[Punct::RSquare], false, false);
@@ -7633,10 +7642,6 @@ impl Parser<'_, '_> {
 
     /// [`Self::parse_init_list`], with whether the designations were
     /// valid instead of dropping the list.
-    #[allow(
-        clippy::too_many_lines,
-        reason = "the designator forms and the list recovery in one loop"
-    )]
     fn parse_init_list_checked(&mut self) -> Result<(InitList, bool), ()> {
         if !self.stack_ok() {
             return Err(());
@@ -7648,6 +7653,22 @@ impl Parser<'_, '_> {
             let d = self.s.diag(DiagId::parse_c_empty_initializer, lbrace);
             self.emit(d);
         }
+        // [expr.const]/21: the elements are potentially constant evaluated
+        // even in an unevaluated operand (clang enters the context after a
+        // `{` that has elements).
+        let mark = if self.at(Punct::RBrace) { None } else { self.s.enter_init_list() };
+        let r = self.parse_init_list_items(lbrace);
+        self.s.exit_init_list(mark);
+        r
+    }
+
+    /// The elements of the braced-init-list opened at `lbrace`, and its
+    /// `}`.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "the designator forms and the list recovery in one loop"
+    )]
+    fn parse_init_list_items(&mut self, lbrace: Loc) -> Result<(InitList, bool), ()> {
         let mut items = Vec::new();
         let mut valid = true;
         while !self.at(Punct::RBrace) && !self.at_eof() {

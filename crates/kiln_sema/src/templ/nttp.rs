@@ -366,7 +366,7 @@ impl Sema<'_, '_> {
     /// template argument `e`, converted to `c`, names in a template.
     fn note_ref_template_arg_use(&mut self, c: ExprId, e: ExprId) {
         if self.in_template()
-            && self.unevaluated == 0
+            && !self.in_unevaluated()
             && let Some(f) = self.referenced_decl_of_callee(c)
             && self.kind_of(f).is_function()
         {

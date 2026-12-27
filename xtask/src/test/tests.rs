@@ -1469,6 +1469,271 @@ t.cpp:1:18: note: implicitly declared private here
     assert!(runner::keys_sweep_diag_diff(one_err, other_loc, false, false).is_some());
 }
 
+/// A `keys_sweep_ratchet` run at `level` under `root`: `(test, count)` of the
+/// swept tests of `tests/conformance`, the skipped ones, and whether the host
+/// has CI's headers.
+fn ratchet_run(
+    root: &Path,
+    opts: &Options,
+    level: u32,
+    swept: &[(&str, u64)],
+    skipped: &[&str],
+    ci: bool,
+) -> (Vec<String>, String) {
+    use crate::written_refs::{CensusReport, PerTestCounts, SweepHeaders};
+    const REASON: &str = "unrecorded-selection";
+    let result = |t: &str, status| TestResult {
+        name: format!("tests/conformance/{t}.cpp"),
+        status,
+        reason: (status == Status::Skip).then(|| "needs GCC's libstdc++".to_owned()),
+        details: String::new(),
+        log: Vec::new(),
+        updated: false,
+        advisory: None,
+        gcc_compared: false,
+        host_retry: None,
+        elapsed: Duration::ZERO,
+    };
+    let mut rep = CensusReport { files: swept.len() as u64, ..CensusReport::default() };
+    let mut counts = PerTestCounts::new();
+    let mut results: Vec<TestResult> = skipped.iter().map(|t| result(t, Status::Skip)).collect();
+    for (t, n) in swept {
+        *rep.place_incomplete_by_reason.entry(REASON.to_owned()).or_default() += n;
+        let of_test = if *n == 0 { None } else { Some((REASON.to_owned(), *n)) };
+        counts.insert(format!("tests/conformance/{t}.cpp"), of_test.into_iter().collect());
+        results.push(result(t, Status::Pass));
+    }
+    let headers = || SweepHeaders {
+        libcxx: Some(if ci { 190_107 } else { 220_108 }),
+        libstdcxx: Some(14),
+        gcc: Some("g++ (GCC) 16.1.0".to_owned()),
+    };
+    let mut text = String::new();
+    let errs = keys_sweep_ratchet(root, opts, level, &results, &rep, &counts, &headers, &mut text);
+    (errs, text)
+}
+
+/// A line of the per-test file for `ratchet_run`.
+fn ratchet_line(t: &str, n: u64) -> String {
+    format!("tests/conformance/{t}.cpp unrecorded-selection={n}\n")
+}
+
+/// A scratch root `name` whose per-test file is `file`.
+fn ratchet_root(name: &str, file: &str) -> PathBuf {
+    let root = std::env::temp_dir().join(format!("xtask-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("tests/conformance/d")).unwrap();
+    std::fs::create_dir_all(root.join("tests/written_refs_census")).unwrap();
+    std::fs::write(crate::written_refs::KeysSweepPerTest::path(&root), file).unwrap();
+    root
+}
+
+/// WP-6400: the command's keys-sweep check over a shard, a filtered run and
+/// the full run. The per-test lines are the only ceilings, so a shard fails
+/// on a rise in one test, on a swept test without a line, and on a listed
+/// test it selected but did not sweep, each with what to paste or what is
+/// missing; its small total is compared with nothing. A loose ceiling is
+/// printed with its line and fails nothing.
+#[test]
+fn keys_sweep_ratchet_checks_each_shard_in_full() {
+    use crate::written_refs::KeysSweepPerTest;
+    let arch = std::env::consts::ARCH;
+    let line = ratchet_line;
+    let file = format!("[{arch}]\n{}{}{}", line("a", 500), line("b", 5), line("z", 7));
+    let root = ratchet_root("keys-ratchet", &file);
+
+    let shard = Options {
+        shard: Some(Shard { index: 1, count: 6 }),
+        paths: vec![root.join("tests/conformance")],
+        ..Options::default()
+    };
+    let filtered = Options { shard: None, filter: Some("a".to_owned()), ..shard.clone() };
+    let full = Options { shard: None, ..shard.clone() };
+    let level = std::cell::Cell::new(22);
+    let run = |opts: &Options, swept: &[(&str, u64)], skipped: &[&str], ci: bool| {
+        ratchet_run(&root, opts, level.get(), swept, skipped, ci)
+    };
+
+    // At the ceilings; z is another shard's and is not asked for.
+    let (errs, text) = run(&shard, &[("a", 500), ("b", 5)], &[], true);
+    assert!(errs.is_empty(), "{errs:?}");
+    assert!(text.contains("2 test(s) checked, 0 rise(s), 0 ceiling(s)"), "{text}");
+    assert!(!text.contains("can be lowered"), "{text}");
+
+    // One key more in one test fails its shard, though the shard's total is
+    // below the suite's.
+    let (errs, _) = run(&shard, &[("a", 400), ("b", 6)], &[], true);
+    assert!(errs.iter().any(|e| e.contains("tests/conformance/b.cpp")), "{errs:?}");
+    assert_eq!(errs.last().unwrap(), line("b", 6).trim_end());
+    assert!(!errs.iter().any(|e| e.contains("missing header set")), "{errs:?}");
+    // The same on a host with libc++ 22 says which headers are missing.
+    let (errs, _) = run(&shard, &[("a", 400), ("b", 6)], &[], false);
+    assert!(errs.last().unwrap().starts_with("missing header set: libc++ 19"), "{errs:?}");
+
+    // Swept without a line: fails with the line to paste, in any run.
+    for opts in [&shard, &filtered] {
+        let (errs, _) = run(opts, &[("a", 500), ("new", 1)], &[], true);
+        assert!(
+            errs.contains(&format!(
+                "add to [{arch}] in tests/written_refs_census/keys-sweep-per-test.txt:"
+            )),
+            "{errs:?}"
+        );
+        assert_eq!(errs.last().unwrap(), line("new", 1).trim_end());
+    }
+
+    // Listed, selected, not swept: the shard fails, a filtered run does not.
+    let (errs, _) = run(&shard, &[("a", 500)], &["b"], true);
+    assert_eq!(errs.len(), 2, "{errs:?}");
+    assert!(errs[0].contains("tests/conformance/b.cpp") && errs[0].contains("SKIP"), "{errs:?}");
+    assert!(run(&filtered, &[("a", 500)], &["b"], true).0.is_empty());
+    // Also when the shard swept nothing at all.
+    assert_eq!(run(&shard, &[], &["a", "b"], true).0.len(), 3);
+    // The full run also misses z, which it did not select.
+    let (errs, _) = run(&full, &[("a", 500), ("b", 5)], &[], true);
+    assert!(errs[0].contains("tests/conformance/z.cpp"), "{errs:?}");
+
+    // Below a ceiling: printed with the line to paste, no failure.
+    let (errs, text) = run(&shard, &[("a", 460), ("b", 0)], &[], true);
+    assert!(errs.is_empty(), "{errs:?}");
+    assert!(text.contains("2 ceiling(s) above the count, by 45 key(s) in all"), "{text}");
+    assert!(text.contains(&line("a", 460)), "{text}");
+    assert!(text.contains("tests/conformance/b.cpp (remove the line"), "{text}");
+
+    // At level 19 no line applies: a rise, a new test and a listed test that
+    // was skipped fail neither a shard nor the full run (WP-6250); a line
+    // says why.
+    level.set(19);
+    for opts in [&shard, &full] {
+        let (errs, text) = run(opts, &[("a", 501), ("new", 1)], &["b"], true);
+        assert!(errs.is_empty(), "{errs:?}");
+        assert!(text.contains("level 22 counts; not applied at level 19"), "{text}");
+        assert!(!text.contains("per-test ratchet"), "{text}");
+    }
+    // The full run must still sweep something; a part of it may select only
+    // tests the level skips.
+    assert_eq!(
+        run(&full, &[], &["a", "b"], true).0,
+        ["written-ref-keys-sweep: no test was swept at level 19"]
+    );
+    for opts in [&shard, &filtered] {
+        assert_eq!(run(opts, &[], &["a", "b"], true).0, Vec::<String>::new());
+    }
+    level.set(22);
+
+    // A full `--update` lowers a, drops z, which is gone, and keeps the line
+    // of b, which it selected but did not sweep; for b it still fails.
+    let update = Options { update: true, ..full };
+    let (errs, _) = run(&update, &[("a", 460)], &["b"], true);
+    assert_eq!(errs.len(), 2, "{errs:?}");
+    assert!(errs[0].contains("tests/conformance/b.cpp"), "{errs:?}");
+    let written = std::fs::read_to_string(KeysSweepPerTest::path(&root)).unwrap();
+    let section = written.split_once(&format!("[{arch}]\n")).unwrap().1;
+    assert_eq!(section, format!("{}{}", line("a", 460), line("b", 5)));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// WP-6400: `--update` of a part of the suite (a path, a filter, a shard)
+/// rewrites the lines of the tests it swept and no other: not those it did
+/// not select, not the one it selected and skipped, not another
+/// architecture's. Only the full run drops the line of a test it did not
+/// select, which is then gone.
+#[test]
+fn keys_sweep_partial_update_keeps_the_other_lines() {
+    let arch = std::env::consts::ARCH;
+    let line = ratchet_line;
+    let other = format!("\n[zz-other]\n{}{}", line("a", 9), line("gone", 9));
+    let section = |a: &str, new: &str, gone: &str| {
+        let kept = format!("{}{}", line("b", 5), line("d/c", 7));
+        format!("[{arch}]\n{a}{kept}{gone}{new}{other}")
+    };
+    let gone = line("gone", 3);
+    let root = ratchet_root("keys-partial-update", "");
+    let path = crate::written_refs::KeysSweepPerTest::path(&root);
+    let written = |opts: &Options, swept: &[(&str, u64)], skipped: &[&str]| {
+        std::fs::write(&path, section(&line("a", 500), "", &gone)).unwrap();
+        let (errs, _) = ratchet_run(&root, opts, 22, swept, skipped, true);
+        let text = std::fs::read_to_string(&path).unwrap();
+        (errs, text[text.find('[').unwrap()..].to_owned())
+    };
+    let conf = root.join("tests/conformance");
+    let full = Options { update: true, paths: vec![conf.clone()], ..Options::default() };
+    let shard = Some(Shard { index: 1, count: 6 });
+    let parts = [
+        Options { paths: vec![conf.join("a.cpp"), conf.join("new.cpp")], ..full.clone() },
+        Options { paths: vec![conf.join("d")], ..full.clone() },
+        Options { filter: Some("a".to_owned()), ..full.clone() },
+        Options { filter: Some("a".to_owned()), paths: Vec::new(), ..full.clone() },
+        Options { shard, ..full.clone() },
+        Options { shard, paths: Vec::new(), ..full.clone() },
+    ];
+    for opts in &parts {
+        let (errs, text) = written(opts, &[("a", 460), ("new", 1)], &[]);
+        assert_eq!(errs, Vec::<String>::new(), "{opts:?}");
+        assert_eq!(text, section(&line("a", 460), &line("new", 1), &gone), "{opts:?}");
+        // A swept test whose keys are gone loses its line, a skipped one not.
+        let (_, text) = written(opts, &[("a", 0), ("new", 1), ("d/c", 7)], &["b"]);
+        assert_eq!(text, section("", &line("new", 1), &gone), "{opts:?}");
+    }
+    let all = [("a", 460), ("b", 5), ("d/c", 7), ("new", 1)];
+    for opts in [&full, &Options { paths: Vec::new(), ..full.clone() }] {
+        let (errs, text) = written(opts, &all, &[]);
+        assert_eq!(errs, Vec::<String>::new());
+        assert_eq!(text, section(&line("a", 460), &line("new", 1), ""), "`gone` is pruned");
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// WP-6400: when every listed test a shard or the full run swept counts 0,
+/// the census is what broke: the run fails, and `--update` leaves the file as
+/// it was. A run over a path or a filter prints it and goes on: `--update`
+/// drops the lines of tests that a cure has left without a key. One key in
+/// one listed test, or a run without a listed test, is no such case.
+#[test]
+fn keys_sweep_that_counts_nothing_fails() {
+    let arch = std::env::consts::ARCH;
+    let (a, b, c) = (ratchet_line("a", 500), ratchet_line("b", 5), ratchet_line("c", 3));
+    let file = format!("[{arch}]\n{a}{b}{c}");
+    let root = ratchet_root("keys-all-zero", &file);
+    let path = crate::written_refs::KeysSweepPerTest::path(&root);
+    let conf = root.join("tests/conformance");
+    let full = Options { paths: vec![conf.clone()], ..Options::default() };
+    let shard = Options { shard: Some(Shard { index: 1, count: 6 }), ..full.clone() };
+    let by_path = Options { paths: vec![conf.join("a.cpp"), conf.join("b.cpp")], ..full.clone() };
+    let filtered = Options { filter: Some("a".to_owned()), ..full.clone() };
+    for (opts, whole) in [(full, true), (shard, true), (by_path, false), (filtered, false)] {
+        for update in [false, true] {
+            let opts = Options { update, ..opts.clone() };
+            // The failures, the output and the file after a run.
+            let run = |swept: &[(&str, u64)]| {
+                std::fs::write(&path, &file).unwrap();
+                let (errs, text) = ratchet_run(&root, &opts, 22, swept, &[], true);
+                (errs, text, std::fs::read_to_string(&path).unwrap())
+            };
+            let (errs, text, after) = run(&[("a", 0), ("b", 0), ("new", 0)]);
+            if whole {
+                assert_eq!(errs.len(), 1, "{errs:?}");
+                assert!(errs[0].contains("all 2 test(s) this run swept that"), "{errs:?}");
+                assert_eq!(after, file, "update: {update}");
+            } else {
+                assert_eq!(errs, Vec::<String>::new());
+                assert!(
+                    text.contains("2 listed test(s) swept, their counts are all 0: "),
+                    "{text}"
+                );
+                assert!(update || after == file);
+                assert!(!update || after.ends_with(&format!("\n[{arch}]\n{c}")), "{after}");
+            }
+            for swept in [&[("new", 0)], &[("a", 1), ("b", 0)][..]] {
+                let (errs, text, _) = run(swept);
+                assert!(!errs.iter().any(|e| e.contains("count 0")), "{errs:?}");
+                assert!(!text.contains("counts are all 0"), "{text}");
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// WP-4834: `--written-ref-keys-sweep` compares full diagnostics on well-formed
 /// tests (compile-ok, run, ir), so a keys-on-only warning fails the sweep.
 #[cfg(unix)]
@@ -2065,6 +2330,297 @@ fn written_ref_keys_sweep_unit_drift_and_verifier() {
         "{}",
         broken_fail.details
     );
+}
+
+/// A fake kiln in `dir` that appends each command line to the returned log,
+/// writes an empty `-o` file and succeeds.
+#[cfg(unix)]
+fn command_logging_kiln(dir: &Path) -> (PathBuf, PathBuf) {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (kiln, log) = (dir.join("kiln++"), dir.join("commands.log"));
+    let script = r#"#!/bin/sh
+if [ "$1" = --version ]; then
+    echo 'kiln version test'
+    exit 0
+fi
+printf '%s\n' "$*" >> '__LOG__'
+prev=""
+for a in "$@"; do
+    if [ "$prev" = -o ]; then : > "$a"; fi
+    prev="$a"
+done
+exit 0
+"#;
+    std::fs::write(&kiln, script.replace("__LOG__", &log.to_string_lossy())).unwrap();
+    std::fs::set_permissions(&kiln, std::fs::Permissions::from_mode(0o755)).unwrap();
+    (kiln, log)
+}
+
+/// WP-6250: `--written-ref-keys-sweep` runs no oracle, and still gives every
+/// command (consumer, module, header unit, PCH and `unit:`, keys on and
+/// off) the `-fclang-compat` level of `KILN_ORACLE`, ahead of the test's
+/// `args:`.
+#[cfg(unix)]
+#[test]
+fn written_ref_keys_sweep_passes_its_level_to_every_command() {
+    for level in [19, 22] {
+        let dir = std::env::temp_dir()
+            .join(format!("xtask-keys-sweep-level-{level}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let inputs = dir.join("Inputs");
+        std::fs::create_dir_all(&inputs).unwrap();
+        let (kiln, log_file) = command_logging_kiln(&dir);
+        for name in ["hu.h", "p.h", "a.cppm", "b.cppm", "u.cpp", "u.c"] {
+            std::fs::write(inputs.join(name), "").unwrap();
+        }
+        let mut paths = Vec::new();
+        for (name, body) in [
+            (
+                "all.cpp",
+                "//@ expect: run\n\
+                 //@ std: c++20\n\
+                 //@ args: -DTEST_ARG\n\
+                 //@ header-unit: \"Inputs/hu.h\"\n\
+                 //@ module: a=Inputs/a.cppm\n\
+                 //@ module: b=Inputs/b.cppm\n\
+                 //@ pch: Inputs/p.h\n\
+                 //@ unit: Inputs/u.cpp\n\
+                 //@ unit: Inputs/u.c\n",
+            ),
+            ("fail.cpp", "//@ expect: compile-fail\n//@ args: -DTEST_ARG\n"),
+            ("as-hu.cpp", "//@ expect: compile-ok\n//@ as-header-unit\n//@ args: -DTEST_ARG\n"),
+            ("own.cpp", "//@ expect: compile-ok\n//@ args: -DTEST_ARG -fclang-compat=19\n"),
+            ("since.cpp", "//@ requires: clang>=22\n//@ args: -DTEST_ARG\n"),
+            ("before.cpp", "//@ requires: clang<22\n//@ args: -DTEST_ARG\n"),
+        ] {
+            let p = dir.join(name);
+            std::fs::write(&p, body).unwrap();
+            paths.push(p);
+        }
+        let opts = Options {
+            compiler: Some(kiln),
+            toolchain: Some(crate::oracle::Oracle { version: level }),
+            no_gcc: true,
+            written_ref_keys_sweep: true,
+            jobs: Some(1),
+            paths,
+            ..Options::default()
+        };
+        let results = execute(&opts).unwrap();
+        let log = std::fs::read_to_string(&log_file).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let skipped = if level == 22 { "before.cpp" } else { "since.cpp" };
+        for r in &results {
+            let want = if r.name.ends_with(skipped) { Status::Skip } else { Status::Pass };
+            assert_eq!(r.status, want, "{}", report(&results));
+        }
+        assert!(!log.contains(skipped), "{log}");
+        let commands: Vec<&str> = log.lines().filter(|l| l.contains("-std=")).collect();
+        for l in &commands {
+            let (before_args, args) = l.split_once(" -DTEST_ARG").expect(l);
+            let levels: Vec<&str> =
+                before_args.split(' ').filter(|a| a.starts_with("-fclang-compat=")).collect();
+            assert_eq!(levels, [format!("-fclang-compat={level}")], "{l}");
+            assert_eq!(args.contains("-fclang-compat="), l.contains("own.cpp"), "{l}");
+        }
+        // Every kind of command was seen, once with keys on and once off.
+        for source in [
+            "Inputs/hu.h",
+            "Inputs/a.cppm",
+            "Inputs/b.cppm",
+            "Inputs/p.h",
+            "Inputs/u.cpp",
+            "Inputs/u.c",
+            "all.cpp",
+            "fail.cpp",
+            "as-hu.cpp",
+            "own.cpp",
+            if level == 22 { "since.cpp" } else { "before.cpp" },
+        ] {
+            let of = |keys: bool| {
+                let compiles = |l: &&&str| {
+                    l.split(' ').any(|a| a.ends_with(source))
+                        && l.contains("-fkiln-written-ref-keys") == keys
+                };
+                commands.iter().filter(compiles).count()
+            };
+            assert_eq!((of(true), of(false)), (1, 1), "level {level}, {source}:\n{log}");
+        }
+        assert_eq!(commands.len(), 22, "{log}");
+    }
+}
+
+/// WP-6250: the keys sweep's ceilings are level 22 counts. At another level
+/// none applies and no listed test is missed, a line says so, and what must
+/// be 0 still fails the run.
+#[test]
+fn keys_sweep_ceilings_apply_at_level_22_only() {
+    use crate::written_refs::{CensusReport, PerTestCounts, SweepHeaders};
+
+    let root = repo_root();
+    let opts = Options {
+        written_ref_keys_sweep: true,
+        paths: vec![root.join("tests/conformance")],
+        ..Options::default()
+    };
+    let run = |level: u32, rep: &CensusReport| {
+        let mut text = String::new();
+        let mut swept = PerTestCounts::new();
+        let counts = rep.place_incomplete_by_reason.clone().into_iter().collect();
+        swept.insert("tests/conformance/new.cpp".to_owned(), counts);
+        let headers = SweepHeaders::default;
+        let errs = keys_sweep_ratchet(&root, &opts, level, &[], rep, &swept, &headers, &mut text);
+        (errs.join("\n"), text)
+    };
+    let counts = |reason: &str, n: u64| {
+        let mut rep = CensusReport { files: 1, ..CensusReport::default() };
+        rep.place_incomplete_by_reason.insert(reason.to_owned(), n);
+        rep
+    };
+    let not_applied = "written-ref-keys-sweep ratchet: the ceilings are level 22 counts; not \
+                       applied at level 19\n";
+
+    let above = counts("unrecorded-selection", 1_000_000_000);
+    let (errs, text) = run(19, &above);
+    assert_eq!(errs, "");
+    assert!(text.contains("census (files=1, level=19): "), "{text}");
+    assert_eq!(text.matches(not_applied).count(), 1, "{text}");
+    let (errs, text) = run(22, &above);
+    assert!(errs.contains("`unrecorded-selection` rose from "), "{errs}");
+    assert!(errs.contains("must sweep every test of its part"), "{errs}");
+    assert!(text.contains("census (files=1, level=22): "), "{text}");
+    assert!(!text.contains("not applied"), "{text}");
+
+    let mut cycle = counts("unrecorded-selection", 1);
+    cycle.nested_place[2] = 1;
+    for (rep, want) in [
+        (counts("unplaced", 1), "observed 1 `unplaced` key(s) (must be 0)"),
+        (counts("unswept:new", 1), "unknown unswept reason `unswept:new` has count 1"),
+        (cycle, "observed 1 `nested-place cycle` (must be 0)"),
+        (CensusReport::default(), "no test was swept at level 19"),
+    ] {
+        let (errs, _) = run(19, &rep);
+        assert!(errs.contains(want), "{want}: {errs}");
+    }
+}
+
+/// WP-6250: outside `tests/conformance` no ceiling applies at any level, and
+/// what must be 0 fails there too, as it does under it at level 19.
+#[test]
+fn keys_sweep_gates_apply_to_every_path_and_level() {
+    use crate::written_refs::{CensusReport, PerTestCounts, SweepHeaders};
+
+    let root = repo_root();
+    let run = |path: &str, level: u32, reason: &str, n: u64| {
+        let opts = Options {
+            written_ref_keys_sweep: true,
+            paths: vec![root.join(path)],
+            ..Options::default()
+        };
+        let mut rep = CensusReport { files: 1, ..CensusReport::default() };
+        rep.place_incomplete_by_reason.insert(reason.to_owned(), n);
+        let mut text = String::new();
+        let (none, headers) = (PerTestCounts::new(), SweepHeaders::default);
+        let errs = keys_sweep_ratchet(&root, &opts, level, &[], &rep, &none, &headers, &mut text);
+        (errs, text)
+    };
+    for (path, level) in [("tests/stress", 22), ("tests/stress", 19), ("tests/conformance", 19)] {
+        let (errs, text) = run(path, level, "unrecorded-selection", 1_000_000_000);
+        assert!(errs.is_empty(), "{path} at {level}: {errs:?}");
+        assert_eq!(
+            text.matches("the ceilings are level 22 counts; not applied at level 19\n").count(),
+            usize::from(level == 19),
+            "{path} at {level}: {text}"
+        );
+        for (reason, want) in [
+            ("unplaced", "observed 1 `unplaced` key(s) (must be 0)"),
+            ("unswept:new", "unknown unswept reason `unswept:new` has count 1"),
+            ("unswept:type-head", "observed 1 `unswept:type-head` key(s) (must be 0)"),
+            ("unswept:ambient", "observed 1 `unswept:ambient` key(s) (must be 0)"),
+        ] {
+            let (errs, _) = run(path, level, reason, 1);
+            assert_eq!(errs, [format!("written-ref-keys-sweep: {want}")], "{path} at {level}");
+        }
+    }
+    // Under `tests/conformance` at level 22 the same gate catches the two.
+    for reason in ["unswept:type-head", "unswept:ambient"] {
+        let (errs, _) = run("tests/conformance", 22, reason, 1);
+        assert!(errs[0].contains(&format!("observed 1 `{reason}` key(s) (must be 0)")), "{errs:?}");
+    }
+}
+
+/// WP-6250: a whole run prints the level it compiled at in the census line,
+/// not the level of the ceilings. WP-6766: it lists its slowest tests, and a
+/// run that is no sweep does not.
+#[cfg(unix)]
+#[test]
+fn keys_sweep_run_prints_its_level() {
+    let dir = std::env::temp_dir().join(format!("xtask-keys-sweep-line-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (kiln, _) = command_logging_kiln(&dir);
+    let source = dir.join("t.cpp");
+    std::fs::write(&source, "//@ expect: compile-ok\n").unwrap();
+    let printed = [(19, true), (22, true), (22, false)].map(|(level, sweep)| {
+        let opts = Options {
+            compiler: Some(kiln.clone()),
+            toolchain: Some(crate::oracle::Oracle { version: level }),
+            no_gcc: true,
+            written_ref_keys_sweep: sweep,
+            jobs: Some(1),
+            paths: vec![source.clone()],
+            ..Options::default()
+        };
+        let mut text = String::new();
+        let results = execute_emitting(&opts, &mut |t| text.push_str(t));
+        (level, sweep, results, text)
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+    for (level, sweep, results, text) in printed {
+        assert_eq!(results.unwrap()[0].status, Status::Pass, "{text}");
+        let line = format!("written-ref-keys-sweep census (files=1, level={level}): ");
+        assert_eq!(text.matches(&line).count(), usize::from(sweep), "{text}");
+        assert_eq!(text.contains("; not applied at level 19\n"), level == 19, "{text}");
+        assert_eq!(text.matches("\nslowest 1 of 1 tests (").count(), usize::from(sweep), "{text}");
+        assert_eq!(text.matches("slowest ").count(), usize::from(sweep), "{text}");
+    }
+}
+
+/// WP-6250: `--written-ref-keys-sweep --update` at level 19 would write its
+/// counts over the level 22 ceilings: refused before anything is compiled.
+#[cfg(unix)]
+#[test]
+fn keys_sweep_update_is_refused_at_another_level() {
+    let dir = std::env::temp_dir().join(format!("xtask-keys-sweep-upd-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (kiln, log) = command_logging_kiln(&dir);
+    let test = dir.join("t.cpp");
+    std::fs::write(&test, "//@ expect: compile-ok\n").unwrap();
+    let run = |level: u32| {
+        let opts = Options {
+            compiler: Some(kiln.clone()),
+            toolchain: Some(crate::oracle::Oracle { version: level }),
+            no_gcc: true,
+            written_ref_keys_sweep: true,
+            update: true,
+            jobs: Some(1),
+            paths: vec![test.clone()],
+            ..Options::default()
+        };
+        execute(&opts)
+    };
+    let refused = run(19);
+    let compiled = log.exists();
+    // Outside `tests/conformance`, so level 22 records nothing either.
+    let accepted = run(22);
+    let _ = std::fs::remove_dir_all(&dir);
+    let e = refused.expect_err("level 19 must be refused");
+    assert!(e.contains("records the ceilings of level 22 only (this run is at level 19"), "{e}");
+    assert!(!compiled, "the refused run compiled something");
+    assert_eq!(accepted.unwrap()[0].status, Status::Pass);
 }
 
 /// WP-1563: the sweep's plain `-c` that crashes is a FAIL, an ordinary

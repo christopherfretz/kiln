@@ -1584,7 +1584,8 @@ impl Sema<'_, '_> {
         );
         let callee = self.builder().operator_callee(f, fty, loc, extra);
         // Overload resolution checked the `enable_if` conditions.
-        let named = Some(CallCallee { decl: f, overloadable: false, enable_if: false });
+        let named =
+            Some(CallCallee { decl: f, overloadable: false, enable_if: false, operator: true });
         let rparen = if end.is_valid() { end } else { loc };
         let mut conv = Vec::with_capacity(ops.len());
         if method && !self.has_explicit_object(f) {
@@ -1627,7 +1628,7 @@ impl Sema<'_, '_> {
                 self.check_member_access(found, def, Some(def), loc);
             }
         }
-        if self.unevaluated == 0 {
+        if !self.in_unevaluated() || self.in_unevaluated_constant() {
             self.mark_function_referenced(f, loc);
         } else {
             self.exc_spec_needed(f, loc);
