@@ -1,8 +1,8 @@
 // A name behind a qualifier that failed has no scope to be looked up in
-// ([basic.lookup.qual.general]/1, spec/ast.md §18.14.15, "Behind a failure"):
-// it is listed and does not count, and the key has a certificate. A template
-// argument behind such a name still counts, and so does an operand beside the
-// failure inside the qualifier.
+// ([basic.lookup.qual.general]/1) and counts all the same: the key has no
+// certificate. Withheld: what an alias drops in front of the failure is not
+// substituted, and no line says so (spec/ast.md §18.14.15, "Known false
+// certificates", point 4). Nor has a key with more text beside the failure.
 //@ std: c++20
 //@ args: -fkiln-written-ref-keys
 //@ written-refs: failed-qualifier-member.refs

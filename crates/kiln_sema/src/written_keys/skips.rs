@@ -555,13 +555,9 @@ impl Sema<'_, '_> {
         } else {
             FxHashSet::default()
         };
-        let failed_name = failing.filter(|_| ends_pack);
         let needs_failed = |w: WrittenRefId| {
             let r = refs.get(w);
             r.role == RefRole::Operator && around.contains(&r.range.lo)
-                || failed_name.is_some_and(|f| {
-                    self.is_qualified_by(w, f) && !self.rests_on_given(s, w, failure)
-                })
         };
         let mut left: FxHashSet<WrittenRefId> = FxHashSet::default();
         for (&w, slot) in &mut names {
@@ -980,16 +976,30 @@ impl Sema<'_, '_> {
                 None
             } else {
                 end.filter(|&at| {
-                    self.is_in_order(&names, at, || {
-                        *reorders.get_or_insert_with(|| self.reorders(s, region, guess(at)))
+                    let lo = names.iter().map(|&w| refs.get(w).range.lo).min();
+                    let hi = names.iter().map(|&w| refs.get(w).range.hi).max();
+                    lo.zip(hi).is_none_or(|(lo, hi)| {
+                        at <= lo
+                            || !(*reorders
+                                .get_or_insert_with(|| self.reorders(s, region, guess(at)))
+                                || self.order_is_reversed(lo, at.min(hi)))
                     })
                 })
             };
             // The given arguments are in the signature already, unless that
             // substitution is what failed.
-            let given = extra.map_or(0, |x| {
-                self.given_in_part(decl, RegionPart::from_u8(part), x, in_signature)
-            });
+            let given = extra
+                .filter(|x| {
+                    x.step != DeductionStep::Explicit
+                        && (x.step != DeductionStep::Deduce || in_signature)
+                        && match RegionPart::from_u8(part) {
+                            Some(RegionPart::ParamType) => true,
+                            // A trailing one is left for the final step.
+                            Some(RegionPart::ReturnType) => !self.returns_trailing(decl),
+                            _ => false,
+                        }
+                })
+                .map_or(0, |x| u16::from(x.explicit_count));
             let first = |names: &[WrittenRefId]| {
                 self.parameter_behind(names.iter().copied(), Some((own, given)), from)
             };
@@ -1238,73 +1248,6 @@ impl Sema<'_, '_> {
     /// written behind it.
     fn name_end(&self, range: Span) -> Loc {
         self.template_args_end(range.hi).unwrap_or(range.hi)
-    }
-
-    /// How many given arguments went into part `part` of the signature of
-    /// function template `decl` before a deduction ended at `x`. In the step
-    /// `Deduce` that needs `in_signature`: what failed came after it.
-    fn given_in_part(
-        &self,
-        decl: DeclId,
-        part: Option<RegionPart>,
-        x: DeductionExtra,
-        in_signature: bool,
-    ) -> u16 {
-        let is_in = x.step != DeductionStep::Explicit
-            && (x.step != DeductionStep::Deduce || in_signature)
-            && match part {
-                Some(RegionPart::ParamType) => true,
-                // A trailing one is left for the final step.
-                Some(RegionPart::ReturnType) => !self.returns_trailing(decl),
-                _ => false,
-            };
-        if is_in { u16::from(x.explicit_count) } else { 0 }
-    }
-
-    /// Whether the text of a part, whose names are `names`, was substituted
-    /// up to the failure at `at` in the order it is written in. `reorders`
-    /// says whether the pattern holds a form that is not.
-    fn is_in_order(
-        &self,
-        names: &[WrittenRefId],
-        at: Loc,
-        reorders: impl FnOnce() -> bool,
-    ) -> bool {
-        let refs = &self.ast.written_refs;
-        let lo = names.iter().map(|&w| refs.get(w).range.lo).min();
-        let hi = names.iter().map(|&w| refs.get(w).range.hi).max();
-        lo.zip(hi).is_none_or(|(lo, hi)| {
-            at <= lo || !(reorders() || self.order_is_reversed(lo, at.min(hi)))
-        })
-    }
-
-    /// Whether [`Self::plain_parts_behind`] takes the part of the signature
-    /// that `w` stands in for substituted only because its template arguments
-    /// were given: without them the part would have a place. That ground can
-    /// be wrong (spec/ast.md §18.14.15, "Known false certificates", point 4),
-    /// so the name `w` behind the failed qualifier goes on counting.
-    fn rests_on_given(&self, s: &KeyScope, w: WrittenRefId, failure: Option<SubstFail>) -> bool {
-        if s.kind != SubstKind::Deduction {
-            return false;
-        }
-        let decl = WrittenRefs::subst_written_decl(&self.ast, s.template);
-        let Some(x) = DeductionExtra::decode(s.extra) else { return false };
-        let Some((_, part, index)) = self.region_names(s, |_, _| true).find(|n| n.0 == w) else {
-            return false;
-        };
-        if self.given_in_part(decl, Some(part), x, false) == 0 {
-            return false;
-        }
-        let names: Vec<WrittenRefId> =
-            self.region_names(s, |p, i| (p, i) == (part, index)).map(|n| n.0).collect();
-        let region = self
-            .written_key_pattern_region(s.region_decl, s.kind)
-            .unwrap_or_else(|| WrittenRefs::subst_written_decl(&self.ast, s.region_decl));
-        let from = failure
-            .and_then(|f| self.failure_end(s, f))
-            .filter(|&at| self.is_in_order(&names, at, || self.reorders(s, region, None)));
-        let own = self.template_param_depth(decl);
-        self.parameter_behind(names.iter().copied(), Some((own, 0)), from).is_some()
     }
 
     /// Whether function template `decl` has a trailing return type.
@@ -1648,31 +1591,6 @@ impl Sema<'_, '_> {
             work.extend(inner.into_iter().map(|k| (k, around.clone())));
         }
         out
-    }
-
-    /// Whether the qualifier written in front of the name `w` holds the name
-    /// `failed`, as a component or anywhere inside one (a template argument,
-    /// the operand of a `decltype`): there is no scope to look `w` up in then.
-    /// The template arguments behind `w` are no part of it. In a macro's text
-    /// only a component is found: what stands inside one is found by its
-    /// place, and places there are not ordered.
-    fn is_qualified_by(&self, w: WrittenRefId, failed: WrittenRefId) -> bool {
-        let refs = &self.ast.written_refs;
-        let at = refs.get(failed).range.lo;
-        let mut first = w;
-        while let QualLink::Entry(q) = refs.get(first).qualifier.link() {
-            if q == failed {
-                return true;
-            }
-            first = q;
-        }
-        let r = refs.get(first);
-        let lo = match r.qualifier.link() {
-            QualLink::Specifier => refs.specifier_lo(first),
-            _ => Some(r.range.lo),
-        };
-        let hi = refs.get(w).range.lo;
-        lo.is_some_and(|lo| lo.is_file() && hi.is_file() && at.is_file() && lo <= at && at < hi)
     }
 
     /// Where the template of child key `d` is named in the region of `s`,

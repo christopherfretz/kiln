@@ -76,27 +76,28 @@
 65:22-65:23  type  'X' -> X@14:8 in=static_assert@65:1 routes=ord(::->X@14:8)
 65:15-65:21  expr  'Beside' -> Beside@50:49 found=Beside@50:49 in=static_assert@65:1 routes=ord(::->Beside@50:49)
 65:28-65:33  expr  'given' -> given@57:16 in=static_assert@65:1 routes=ord(::->given@57:16)
-keys  key=deduce:f(type-parameter-0-0) -> typename Box<typename type-parameter-0-0::missing>::type template<type-parameter-0-0><X>#signature/e0 rows=1 unaccounted=0 failed behind-failure=1 cert=1
-keys  key=deduce:f(type-parameter-0-0) -> typename Box<typename type-parameter-0-0::missing>::type template<type-parameter-0-0><X>#signature/e0 skipped-at=43:68 reason=needs-failed-operand
+keys  key=deduce:f(type-parameter-0-0) -> typename Box<typename type-parameter-0-0::missing>::type template<type-parameter-0-0><X>#signature/e0 rows=1 unaccounted=1 failed cert=0
+keys  key=deduce:f(type-parameter-0-0) -> typename Box<typename type-parameter-0-0::missing>::type template<type-parameter-0-0><X>#signature/e0 skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=deduce:f(type-parameter-0-0) -> typename Box<typename type-parameter-0-0::missing>::type template<type-parameter-0-0><X>#signature/e0 skipped-reason=unknown:1
+keys  key=deduce:f(type-parameter-0-0) -> typename Box<typename type-parameter-0-0::missing>::type template<type-parameter-0-0><X>#signature/e0 skipped-at=43:68 reason=unknown
 keys  key=deduce:f(type-parameter-0-0) -> typename Box<typename type-parameter-0-0::missing>::type template<type-parameter-0-0><X>#signature/e0 fail=sema_typename_nested_not_found at=43:58
 keys  key=deduce:f(type-parameter-0-0) -> typename Box<typename type-parameter-0-0::missing>::type template<type-parameter-0-0><X>#signature/e0 place=written:expr@63:34
 keys  key=deduce:f(type-parameter-0-0) -> typename Box<typename type-parameter-0-0::missing>::type template<type-parameter-0-0><X>#signature/e0 discarded-only=candidate:f(type-parameter-0-0) -> typename Box<typename type-parameter-0-0::missing>::type template<type-parameter-0-0>@43:25 for=written:expr@63:34@63:34
-keys  key=partial:Apply@48:16<X, void> rows=1 unaccounted=1 failed behind-failure=1 cert=0
+keys  key=partial:Apply@48:16<X, void> rows=1 unaccounted=1 failed cert=0
 keys  key=partial:Apply@48:16<X, void> skipped=1 unrecorded=0 text-only=1 through=0
 keys  key=partial:Apply@48:16<X, void> skipped-reason=unknown:1
-keys  key=partial:Apply@48:16<X, void> skipped-at=48:60 reason=needs-failed-operand
-keys  key=partial:Apply@48:16<X, void> skipped-at=48:66 reason=unknown
+keys  key=partial:Apply@48:16<X, void> skipped-at=48:60 reason=unknown
 keys  key=partial:Apply@48:16<X, void> fail=sema_no_member at=48:42
 keys  key=partial:Apply@48:16<X, void> not-reached=after-failure at=48:60
 keys  key=partial:Apply@48:16<X, void> place=written:expr@64:15
 keys  key=partial:Apply@48:16<X, void> root[0]=X
 keys  key=partial:Apply@48:16<X, void> root[1]=failed
-keys  key=partial:Beside@52:16<X, void> rows=1 unaccounted=1 failed behind-failure=2 cert=0
-keys  key=partial:Beside@52:16<X, void> skipped=1 unrecorded=0 text-only=1 through=0
-keys  key=partial:Beside@52:16<X, void> skipped-reason=unknown:1
+keys  key=partial:Beside@52:16<X, void> rows=1 unaccounted=2 failed behind-failure=1 cert=0
+keys  key=partial:Beside@52:16<X, void> skipped=2 unrecorded=0 text-only=1 through=0
+keys  key=partial:Beside@52:16<X, void> skipped-reason=unknown:2
 keys  key=partial:Beside@52:16<X, void> skipped-at=52:57 reason=needs-failed-operand
 keys  key=partial:Beside@52:16<X, void> skipped-at=52:59 reason=unknown
-keys  key=partial:Beside@52:16<X, void> skipped-at=52:71 reason=needs-failed-operand
+keys  key=partial:Beside@52:16<X, void> skipped-at=52:71 reason=unknown
 keys  key=partial:Beside@52:16<X, void> fail=sema_undeclared_var_use at=52:47
 keys  key=partial:Beside@52:16<X, void> not-reached=after-failure at=52:59
 keys  key=partial:Beside@52:16<X, void> not-reached=after-failure at=52:57
@@ -104,30 +105,38 @@ keys  key=partial:Beside@52:16<X, void> not-reached=after-failure at=52:71
 keys  key=partial:Beside@52:16<X, void> place=written:expr@65:15
 keys  key=partial:Beside@52:16<X, void> root[0]=X
 keys  key=partial:Beside@52:16<X, void> root[1]=failed
-keys  key=partial:C@32:27<X, void> rows=1 unaccounted=0 failed behind-failure=1 cert=1
-keys  key=partial:C@32:27<X, void> skipped-at=32:58 reason=needs-failed-operand
+keys  key=partial:C@32:27<X, void> rows=1 unaccounted=1 failed cert=0
+keys  key=partial:C@32:27<X, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:C@32:27<X, void> skipped-reason=unknown:1
+keys  key=partial:C@32:27<X, void> skipped-at=32:58 reason=unknown
 keys  key=partial:C@32:27<X, void> fail=sema_no_member at=32:49
 keys  key=partial:C@32:27<X, void> not-reached=after-failure at=32:58
 keys  key=partial:C@32:27<X, void> place=written:nns@59:15
 keys  key=partial:C@32:27<X, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:C@32:27<X, void> root[0]=X
 keys  key=partial:C@32:27<X, void> root[1]=failed
-keys  key=partial:Operand@41:35<X, void> rows=1 unaccounted=0 failed behind-failure=1 cert=1
-keys  key=partial:Operand@41:35<X, void> skipped-at=41:80 reason=needs-failed-operand
+keys  key=partial:Operand@41:35<X, void> rows=1 unaccounted=1 failed cert=0
+keys  key=partial:Operand@41:35<X, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:Operand@41:35<X, void> skipped-reason=unknown:1
+keys  key=partial:Operand@41:35<X, void> skipped-at=41:80 reason=unknown
 keys  key=partial:Operand@41:35<X, void> fail=sema_undeclared_var_use at=41:67
 keys  key=partial:Operand@41:35<X, void> not-reached=after-failure at=41:80
 keys  key=partial:Operand@41:35<X, void> place=written:expr@62:15
 keys  key=partial:Operand@41:35<X, void> root[0]=X
 keys  key=partial:Operand@41:35<X, void> root[1]=failed
-keys  key=partial:V@35:35<X, void> rows=1 unaccounted=0 failed behind-failure=1 cert=1
-keys  key=partial:V@35:35<X, void> skipped-at=35:66 reason=needs-failed-operand
+keys  key=partial:V@35:35<X, void> rows=1 unaccounted=1 failed cert=0
+keys  key=partial:V@35:35<X, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:V@35:35<X, void> skipped-reason=unknown:1
+keys  key=partial:V@35:35<X, void> skipped-at=35:66 reason=unknown
 keys  key=partial:V@35:35<X, void> fail=sema_no_member at=35:57
 keys  key=partial:V@35:35<X, void> not-reached=after-failure at=35:66
 keys  key=partial:V@35:35<X, void> place=written:expr@60:15
 keys  key=partial:V@35:35<X, void> root[0]=X
 keys  key=partial:V@35:35<X, void> root[1]=failed
-keys  key=partial:Value@38:35<X, void> rows=1 unaccounted=0 failed behind-failure=1 cert=1
-keys  key=partial:Value@38:35<X, void> skipped-at=38:70 reason=needs-failed-operand
+keys  key=partial:Value@38:35<X, void> rows=1 unaccounted=1 failed cert=0
+keys  key=partial:Value@38:35<X, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:Value@38:35<X, void> skipped-reason=unknown:1
+keys  key=partial:Value@38:35<X, void> skipped-at=38:70 reason=unknown
 keys  key=partial:Value@38:35<X, void> fail=sema_no_member at=38:61
 keys  key=partial:Value@38:35<X, void> not-reached=after-failure at=38:70
 keys  key=partial:Value@38:35<X, void> place=written:expr@61:15

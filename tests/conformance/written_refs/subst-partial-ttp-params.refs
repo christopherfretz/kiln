@@ -148,11 +148,11 @@ keys  key=partial:PP@28:8<S, LongHolder<(long *)nullptr>> place=written:nns@83:1
 keys  key=partial:PP@28:8<S, LongHolder<(long *)nullptr>> place=unplaced reason=unrecorded-selection
 keys  key=partial:PP@28:8<S, LongHolder<(long *)nullptr>> root[0]=-
 keys  key=partial:PP@28:8<S, LongHolder<(long *)nullptr>> root[1]=-
-keys  key=partial:PP@28:8<SBad, IntHolder<(int *)nullptr>> rows=1 unaccounted=1 failed behind-failure=2 cert=0
-keys  key=partial:PP@28:8<SBad, IntHolder<(int *)nullptr>> skipped=1 unrecorded=0 text-only=1 through=0
-keys  key=partial:PP@28:8<SBad, IntHolder<(int *)nullptr>> skipped-reason=unknown:1
-keys  key=partial:PP@28:8<SBad, IntHolder<(int *)nullptr>> skipped-at=27:54 reason=needs-failed-operand
-keys  key=partial:PP@28:8<SBad, IntHolder<(int *)nullptr>> skipped-at=27:62 reason=needs-failed-operand
+keys  key=partial:PP@28:8<SBad, IntHolder<(int *)nullptr>> rows=1 unaccounted=3 failed cert=0
+keys  key=partial:PP@28:8<SBad, IntHolder<(int *)nullptr>> skipped=3 unrecorded=0 text-only=1 through=0
+keys  key=partial:PP@28:8<SBad, IntHolder<(int *)nullptr>> skipped-reason=unknown:3
+keys  key=partial:PP@28:8<SBad, IntHolder<(int *)nullptr>> skipped-at=27:54 reason=unknown
+keys  key=partial:PP@28:8<SBad, IntHolder<(int *)nullptr>> skipped-at=27:62 reason=unknown
 keys  key=partial:PP@28:8<SBad, IntHolder<(int *)nullptr>> skipped-at=28:11 reason=unknown
 keys  key=partial:PP@28:8<SBad, IntHolder<(int *)nullptr>> fail=sema_no_member at=27:42
 keys  key=partial:PP@28:8<SBad, IntHolder<(int *)nullptr>> not-reached=after-failure at=27:54
@@ -178,11 +178,11 @@ keys  key=partial:var_pp@35:15<S, LongHolder<(long *)nullptr>> fail=mismatch
 keys  key=partial:var_pp@35:15<S, LongHolder<(long *)nullptr>> place=written:expr@87:15
 keys  key=partial:var_pp@35:15<S, LongHolder<(long *)nullptr>> root[0]=-
 keys  key=partial:var_pp@35:15<S, LongHolder<(long *)nullptr>> root[1]=-
-keys  key=partial:var_pp@35:15<SBad, IntHolder<(int *)nullptr>> rows=1 unaccounted=1 failed behind-failure=2 cert=0
-keys  key=partial:var_pp@35:15<SBad, IntHolder<(int *)nullptr>> skipped=1 unrecorded=0 text-only=1 through=0
-keys  key=partial:var_pp@35:15<SBad, IntHolder<(int *)nullptr>> skipped-reason=unknown:1
-keys  key=partial:var_pp@35:15<SBad, IntHolder<(int *)nullptr>> skipped-at=34:54 reason=needs-failed-operand
-keys  key=partial:var_pp@35:15<SBad, IntHolder<(int *)nullptr>> skipped-at=34:62 reason=needs-failed-operand
+keys  key=partial:var_pp@35:15<SBad, IntHolder<(int *)nullptr>> rows=1 unaccounted=3 failed cert=0
+keys  key=partial:var_pp@35:15<SBad, IntHolder<(int *)nullptr>> skipped=3 unrecorded=0 text-only=1 through=0
+keys  key=partial:var_pp@35:15<SBad, IntHolder<(int *)nullptr>> skipped-reason=unknown:3
+keys  key=partial:var_pp@35:15<SBad, IntHolder<(int *)nullptr>> skipped-at=34:54 reason=unknown
+keys  key=partial:var_pp@35:15<SBad, IntHolder<(int *)nullptr>> skipped-at=34:62 reason=unknown
 keys  key=partial:var_pp@35:15<SBad, IntHolder<(int *)nullptr>> skipped-at=35:22 reason=unknown
 keys  key=partial:var_pp@35:15<SBad, IntHolder<(int *)nullptr>> fail=sema_no_member at=34:42
 keys  key=partial:var_pp@35:15<SBad, IntHolder<(int *)nullptr>> not-reached=after-failure at=34:54

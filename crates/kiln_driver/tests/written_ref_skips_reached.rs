@@ -503,7 +503,10 @@ fn key_lines(out: &Out, name: &str, tag: &str) -> Vec<String> {
 }
 
 /// The two forms of a detector, for a class and a variable template: the
-/// failure behind a plain argument, and a name behind the failure.
+/// failure behind a plain argument, and a name behind the failure. The second
+/// has no certificate. It is withheld: what an alias drops in front of the
+/// failure is not substituted; see spec/ast.md §18.14.15, "Known false
+/// certificates", point 4.
 const DETECTORS: &str = "\
 template <class...> using Void = void;
 struct Z { int z; };
@@ -518,10 +521,17 @@ template <class, class = void> constexpr int V2 = 0;
 template <class T> constexpr int V2<T, Void<typename T::missing::type>> = 1;
 ";
 const DETECT: &str = "int a = C1<X>::v + V1<X> + C2<X>::v + V2<X>;\n";
-const DETECTED: [&str; 4] = ["partial:C1@", "partial:V1@", "partial:C2@", "partial:V2@"];
+/// Each key with its count and its certificate.
+const DETECTED: [(&str, (u32, bool)); 4] = [
+    ("partial:C1@", (0, true)),
+    ("partial:V1@", (0, true)),
+    ("partial:C2@", (1, false)),
+    ("partial:V2@", (1, false)),
+];
 
-/// Each of the four keys has a certificate, and the certificate is right: an
-/// edit that gives `X` the member moves the key, another edit does not.
+/// The certificate of the first two keys is right: an edit that gives `X` the
+/// member moves the key, another edit does not. The same edits do the same to
+/// the two keys without one.
 #[test]
 fn an_edit_that_gives_the_member_moves_the_key() {
     let with = |x: &str, z: &str| {
@@ -539,8 +549,8 @@ fn an_edit_that_gives_the_member_moves_the_key() {
         let given = dump("given", &with(member, ""));
         let other = dump("other", &with("", member));
         let unrelated = dump("unrelated", &with("struct missed { using type = int; }; ", ""));
-        for name in DETECTED {
-            assert_eq!(state(&before, name, name), (0, true), "{name}, level {level}");
+        for (name, want) in DETECTED {
+            assert_eq!(state(&before, name, name), want, "{name}, level {level}");
             let lines = key_lines(&before, name, name);
             assert_ne!(lines, key_lines(&given, name, name), "{name}, level {level}");
             assert_eq!(lines, key_lines(&other, name, name), "{name}, level {level}");
@@ -554,7 +564,8 @@ type Flip = (&'static str, &'static str, [&'static str; 2], [&'static str; 2]);
 
 /// The same, by what fails: a call, a type behind one that exists, in an
 /// alias, a default argument and the type of a non-type parameter, a pointer
-/// to member, the operand in a qualifier, a missing enumerator.
+/// to member; then, without a certificate because a name stands behind the
+/// failed qualifier, the operand in a qualifier and a missing enumerator.
 #[test]
 fn an_edit_that_mends_the_failure_moves_the_key() {
     let flips: [Flip; 8] = [
@@ -643,7 +654,8 @@ fn an_edit_that_mends_the_failure_moves_the_key() {
                 let tag = format!("reached-mends-{n}-{which}-{level}");
                 let out = text(&scratch(&tag), level, &source.replacen(from, to, 1));
                 if which == "before" {
-                    assert_eq!(state(&out, name, &tag), (0, true), "{tag}\n{source}");
+                    let want = if program.contains(">::type") { (1, false) } else { (0, true) };
+                    assert_eq!(state(&out, name, &tag), want, "{tag}\n{source}");
                 }
                 key_lines(&out, name, &tag)
             };
@@ -689,8 +701,8 @@ fn the_detector_keys_are_carried() {
                     .concat()),
             ),
         ];
-        for name in DETECTED {
-            assert_eq!(state(&source, name, name), (0, true), "{name}, level {level}");
+        for (name, want) in DETECTED {
+            assert_eq!(state(&source, name, name), want, "{name}, level {level}");
             let account = |out: &Out| -> Vec<String> {
                 let words = [" rows=", " skipped"];
                 let of = |l: &String| words.iter().any(|w| l.contains(w));

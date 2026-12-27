@@ -65,8 +65,7 @@ pub enum SkipReason {
     /// entity and instantiates nothing, so it is listed and not counted.
     ParameterOnly = 14,
     /// The lookup of an operator with the recorded failure inside one of its
-    /// operands, or of a name with the recorded failure in its qualifier:
-    /// without that operand or scope there is nothing to look up for.
+    /// operands: without that operand there is nothing to look up for.
     NeedsFailedOperand = 15,
 }
 
