@@ -39,7 +39,7 @@ spec-miss  183:55 spec=fft_has@183:25 frame=discarded-no-key
 28:54-28:56  expr  'dv' -> (dependent) in=TmChain@28:27 held def=1+adl
 28:54-28:56  expr  'dv' def=dv@11:22
 28:54-28:56  expr  'dv' -> dv<ToS &>@11:22 found=dv@11:22 key=partial:TmChain@28:27<ToS, void> adl-ns= routes=ord(::->dv@11:22) failed
-28:65-28:66  nns  'S' -> S@13:8 in=TmChain@28:27
+28:65-28:66  nns  'S' -> S@13:8 in=TmChain@28:27 def-only=dependent-object,base=unknown:ord(::->S@13:8)
 28:77-28:81  template  'size' -> (dependent) q=28:65 in=TmChain@28:27
 28:77-28:81  template  'size' -> (unresolved) found=S::size@13:16 key=partial:TmChain@28:27<ToS, void> naming=S@13:8 failed
 28:63-28:65  operator  '->' -> (dependent) in=TmChain@28:27 search=operator->:per-instantiation(member)
@@ -75,7 +75,7 @@ spec-miss  183:55 spec=fft_has@183:25 frame=discarded-no-key
 32:52-32:54  expr  'dv' def=dv@11:22
 32:52-32:54  expr  'dv' -> dv<ToS &>@11:22 found=dv@11:22 spec=TmChainSat@32:28 adl-ns= routes=ord(::->dv@11:22)
 32:52-32:54  expr  'dv' -> dv<ToS &>@11:22 found=dv@11:22 key=sat:TmChainSat@32:28<ToS> adl-ns= routes=ord(::->dv@11:22) unsatisfied
-32:63-32:64  nns  'S' -> S@13:8 in=TmChainSat@32:28
+32:63-32:64  nns  'S' -> S@13:8 in=TmChainSat@32:28 def-only=dependent-object,base=unknown:ord(::->S@13:8)
 32:75-32:79  template  'size' -> (dependent) q=32:63 in=TmChainSat@32:28
 32:75-32:79  template  'size' -> (unresolved) key=sat:TmChainSat@32:28<ToS> unsatisfied
 32:61-32:63  operator  '->' -> (dependent) in=TmChainSat@32:28 search=operator->:per-instantiation(member)
@@ -109,7 +109,7 @@ spec-miss  183:55 spec=fft_has@183:25 frame=discarded-no-key
 38:51-38:53  expr  'dv' -> (dependent) in=tm_chain@38:25 held def=1+adl
 38:51-38:53  expr  'dv' def=dv@11:22
 38:51-38:53  expr  'dv' -> dv<ToS &>@11:22 found=dv@11:22 key=deduce:tm_chain(int) -> decltype(dv<type-parameter-0-0 &>()->template S::size<int>) template<type-parameter-0-0><ToS>#signature/e1 adl-ns= routes=ord(::->dv@11:22) failed
-38:62-38:63  nns  'S' -> S@13:8 in=tm_chain@38:25
+38:62-38:63  nns  'S' -> S@13:8 in=tm_chain@38:25 def-only=dependent-object,base=unknown:ord(::->S@13:8)
 38:74-38:78  template  'size' -> (dependent) q=38:62 in=tm_chain@38:25
 38:74-38:78  template  'size' -> (unresolved) found=S::size@13:16 key=deduce:tm_chain(int) -> decltype(dv<type-parameter-0-0 &>()->template S::size<int>) template<type-parameter-0-0><ToS>#signature/e1 naming=S@13:8 failed
 38:60-38:62  operator  '->' -> (dependent) in=tm_chain@38:25 search=operator->:per-instantiation(member)

@@ -352,6 +352,21 @@ pub(crate) struct WrittenWalkScratch {
     /// What the `->` of the member access being rebuilt was applied to,
     /// opened and read by `Substituter::expr` (WP-5603).
     pub applied_arrow: AppliedArrow,
+    /// The first name of the qualifier of the member access being rebuilt, if
+    /// it was looked up in the class of the object; opened by
+    /// `Substituter::expr`, read for the rows of that name (WP-6274).
+    pub relooked_root: Option<RelookedRootName>,
+}
+
+/// `N` of the member access `t.N::B::f()` or `t.N::B::~B()`, looked up in the
+/// class of the substituted object ([basic.lookup.qual.general]/2). The
+/// component of the specifier has no prefix that would name this class.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct RelookedRootName {
+    /// The entry of `N` in the pattern.
+    pub entry: kiln_ast::written_refs::WrittenRefId,
+    /// The class of the object.
+    pub class: DeclId,
 }
 
 /// The first component of a member-access qualifier that a specialization
@@ -360,9 +375,12 @@ pub(crate) struct WrittenWalkScratch {
 pub(crate) struct DepMemberFirst {
     pub object: kiln_ast::written_refs::DefOnlyObject,
     /// A type found here gets definition-only routes too, as a namespace
-    /// does: the type of the object's class is not dependent (it is the
-    /// pattern of a class template), the condition under which WP-5497
-    /// recorded a route.
+    /// does: it is a plain name that lookup found outside the object's class
+    /// (WP-6774), or the type of the object's class is not dependent (it is
+    /// the pattern of a class template), the condition under which WP-5497
+    /// recorded a route. The first name of a template-id (`X` of
+    /// `t.X<int>::m()`) on another object gets none: the instantiation keeps
+    /// the template that the definition found.
     pub names_type: bool,
 }
 

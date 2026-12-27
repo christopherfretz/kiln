@@ -302,6 +302,10 @@ pub struct Substituter<'s, 'a, 'sm> {
     /// an `(unresolved)` keyed row to that component rather than dropping it or
     /// blaming the terminal name; WP-4254).
     pub(crate) failed_nns: Option<FailedNns>,
+    /// The type name `S::Q` of a destructor call that is looked up now in the
+    /// `S` that the class of the object supplied: if it fails, its key names
+    /// `S` too (WP-6274).
+    pub(crate) relooked_name: Option<QualType>,
     /// Substituted nested-name-specifier for the expression `e` currently being
     /// rebuilt, so `note_written_spec_expr` still records bound prefix rows
     /// when lookup of the terminal name fails and returns a qualifier-less
@@ -397,6 +401,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             enclosing_fns: Vec::new(),
             enclosing_locals_seeded: false,
             failed_nns: None,
+            relooked_name: None,
             subst_expr_nns: None,
             nns_qual_entry: None,
         }
@@ -896,7 +901,8 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             }
             self.written_used.borrow_mut().rowed = true;
             let node = PatternNode::Type(q.without_quals(), at);
-            self.sema.note_written_spec_node(node, entity, found, nns, naming);
+            let relooked = self.relooked_name == Some(q.without_quals());
+            self.sema.note_written_spec_node(node, entity, found, nns, naming, relooked);
         }
     }
 
@@ -952,7 +958,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                 return;
             }
             let node = PatternNode::Template(n, at);
-            self.sema.note_written_spec_node(node, Some(d), found, Some(nns), Some(naming));
+            self.sema.note_written_spec_node(node, Some(d), found, Some(nns), Some(naming), false);
         }
     }
 
@@ -1038,6 +1044,13 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                 .pattern_entry(PatternNode::Type(q.without_quals(), at))
                 .is_some()
         }
+    }
+
+    /// The pattern node of the dependent type `q` substituted at anchor `loc`.
+    /// The occurrence stays the next one: the substitution of `q` takes it.
+    pub(crate) fn pattern_type_node(&self, q: QualType, loc: Loc) -> PatternNode {
+        let at = self.occurrence(WrittenKey::Type(q), loc, false);
+        PatternNode::Type(q.without_quals(), if self.guessed(at) { Loc::INVALID } else { at })
     }
 
     /// Copies `q`'s pattern node and written location onto an immediately
@@ -2224,6 +2237,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                             None,
                             Some(q),
                             naming,
+                            false,
                         );
                     }
                 } else {
