@@ -34,7 +34,7 @@ const GROUPS: &[(&str, usize)] = &[
 ];
 
 /// The totals at compat 22: exact, over-approximate, unknown.
-const EXPECTED: [usize; 3] = [316, 5, 1];
+const EXPECTED: [usize; 3] = [317, 4, 1];
 
 /// One annotated row: its group, tag and the entity's key (as the dump
 /// prints it, escapes included).

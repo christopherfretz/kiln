@@ -2961,6 +2961,39 @@ export inline constexpr int sum = va<int> + vb<int>;
     }
 }
 
+/// WP-5599 and WP-5749. A build that did not instantiate the call in the
+/// narrowing check exported the fallback's value. Do not combine that
+/// constant with an overload selected by this build in the importer.
+#[test]
+fn old_braced_constant_signature_is_refused() {
+    let d = scratch("old-braced-constant-signature");
+    let src = "export module m;
+export template <int N> constexpr int f() { return N; }
+export template <class T> constexpr auto g(int) -> decltype(char{f<sizeof(T)>()}, 1) { return 1; }
+export template <class T> constexpr int g(long) { return 2; }
+export inline constexpr int r = g<int>(0);
+";
+    std::fs::write(d.join("m.cppm"), src).unwrap();
+    std::fs::write(d.join("u.cpp"), "import m;\nstatic_assert(r == 1 && g<int>(0) == 1);\n")
+        .unwrap();
+    for image in [false, true] {
+        let mut flags = vec!["-std=c++20"];
+        if image {
+            flags.push("-fkiln-bmi-image");
+        }
+        let mut writer = flags.clone();
+        writer.extend(["--precompile", "m.cppm", "-o", "m.pcm"]);
+        ok(&d, &writer);
+        flags.extend(["-fsyntax-only", "-fmodule-file=m=m.pcm", "u.cpp"]);
+        ok(&d, &flags);
+        as_another_build(&d, "m.pcm", "m.pcm");
+        let o = kiln(&d, &flags);
+        assert_eq!(o.code, 1, "{}", o.stderr);
+        assert!(o.stderr.contains("was written by another build of kiln"), "{}", o.stderr);
+        assert_eq!(o.stderr.matches("error: ").count(), 1, "{}", o.stderr);
+    }
+}
+
 /// [temp.deduct.call]/1, WP-5816. An older kiln dropped the template for an
 /// argument that its trailing pack converts, so a constant it stored can be
 /// the value another overload gives. Its file is refused (WP-5749); read by

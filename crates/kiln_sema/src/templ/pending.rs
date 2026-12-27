@@ -89,7 +89,7 @@ impl Sema<'_, '_> {
     /// instantiated here (clang and GCC).
     pub(crate) fn note_template_arg_vars(&mut self, e: ExprId) {
         let in_template = self.in_template();
-        if self.unevaluated > 0 || !in_template && !self.in_default_arg_uses() {
+        if self.in_unevaluated() || !in_template && !self.in_default_arg_uses() {
             return;
         }
         let mut stack = self.take_walk_stack(e);

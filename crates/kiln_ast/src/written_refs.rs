@@ -64,6 +64,7 @@ mod skips;
 mod spelling;
 #[path = "written_refs_subst.rs"]
 mod subst;
+pub use subst::{instantiated_variable, variable_chosen_by_default};
 #[path = "written_refs_template_id.rs"]
 mod template_id;
 pub use candidates::{CallCandidates, FOUND_INCOMPLETE_CAUSES};

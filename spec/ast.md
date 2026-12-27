@@ -24029,6 +24029,60 @@ no key when it names nothing.
     member declaration, or a generic lambda's head). Dependent operands and clean non-dependent
     operands charge nothing; a miss sets the declaring template's or member's bit in `extent_miss`,
     so readers and satisfaction keys charge in every order.
+    A variable the constraint itself names (not one in a body it holds, such as a lambda's) charges
+    nothing while its initializer waits for instantiation (WP-5599): a variable template
+    specialization or a static data member of a class specialization, written but not instantiated,
+    has no value a declaration could have read. The constraint of a partial specialization is checked
+    when it is matched ([temp.spec.partial.match]/2), and that of any other template when it is used
+    ([temp.constr.decl]); the check instantiates the initializer, and its satisfaction key records
+    the delegation to the variable's `VarInit` key, or charges where there is none. Such a
+    constraint's region is therefore never provably trivial: the satisfaction key opens although the
+    constraint has no dependent entry, and so does the `Alias` key of an alias template it constrains.
+    Such a key is also charged for what the check skips (§18.14.15), since a skipped operand without
+    a template parameter counts as `unknown` there: the right side of
+    `requires (v<long> || v<long>)` after a satisfied left side, or the nested requirement in
+    `requires { requires sizeof(T) == 2 + v<long>; }` when it is not satisfied. That loses a
+    certificate and makes none wrong (WP-6315).
+    A part of a constraint that has no template parameter can also be decided where it is written,
+    outside every key: a requires-expression, whose nested requirement `requires v<long>` is
+    evaluated there and leaves one answer, or an operand that leaves a type, such as the array bound
+    of `sizeof(char[v<long> + 1])` or a braced list. The satisfaction check then evaluates an
+    expression that no longer reads the variable. So before the key substitutes an atomic constraint
+    it walks the atom as written (`Sema::account_atom_variables`, over the closed visitor
+    `Sema::constraint_operands`: every requirement, type, template argument and lambda body, evaluated
+    or not) and accounts for every instantiated variable named in it as for a read of its own, by the
+    delegation or by a charge; the value of a variable whose initializer still waits has been read by
+    nobody, so only the partial specialization that declares it is accounted for, and a part that
+    cannot be enumerated charges. The delegation is conservative: it is also
+    recorded for a variable whose value the constraint does not use (`requires { v<long>; }`) when
+    something else has instantiated it.
+    A variable that the declaration does read (in its argument list, in a
+    declaration beside it) is instantiated by that read, and is accounted for as before.
+    *Naming a variable template specialization reads which partial specialization declares it*
+    (WP-5599), since the declared type comes from there. An operand that needs only the declaration
+    (`sizeof(v<T *>)`, [temp.inst]/4 and /8) does not instantiate the initializer, whose
+    instantiation makes this read as well. So the read is made where the specialization is chosen or
+    found again (`Sema::note_var_selection_read`): the innermost holder takes a `Produced` delegation
+    to the `PartialMatch` key of the accepted partial specialization, if that key has rows or
+    delegations, or a charge when an attempt has no key with account zero. This holds for every key
+    that names the specialization, not only for the first, and for one a PCH or a module brings in
+    already chosen. A choice made in a part compiled without `-fkiln-written-ref-keys` has no such
+    key, so its readers are charged.
+    *A name that leaves default template arguments out reads them* (WP-5599). A constraint that names
+    `v<long>` without a template parameter converts the arguments where it is written, not under its
+    key, so the walk gives the key a delegation to the `DefaultArg` key of each argument left out
+    (`Sema::default_args_read_charges`), and charges it when a default that depends on the arguments
+    has neither a key nor a trivial pattern. A default that depends on no parameter was decided where
+    it is written and has no key: the asking key is charged if that default names anything. A resolved
+    member template of a class template specialization (`pick<v<long>>::tt` as an argument) keeps no
+    qualifier, so it is a part that cannot be enumerated. An explicit specialization reached that way
+    counts (`kiln_ast::written_refs::variable_chosen_by_default`): its initializer is written, but the
+    default chose it. Not covered: a default written on a later redeclaration of the variable
+    template, when its value chooses an explicit specialization (WP-6281: the key is certified and
+    leads nowhere), a static data member of a class specialization whose initializer names nothing
+    that depends on the class's parameters by lookup (`static constexpr bool v = B;`, or `= isp_v<long>`;
+    WP-6281: the same), and the default arguments of a class or alias template that such a constraint
+    names (`requires (sizeof(A<long>) > 2)`).
   - *Default function arguments, default member initializers, enumerators, and exception
     specifications*: parsing each written part opens a nested extent beside its `PartRead` read scope
     (`Sema::begin_part_extent_reads` / `Sema::end_part_extent_reads`), draining queued base-choice
@@ -25807,7 +25861,10 @@ special-member, type-trait, and partial-specialization match attempts:
     home is open is `unswept:ambient`. Inside a template substitution with
     no collector and no performer, a key substituted while a class template's
     definition is replayed (its base clause or a member declaration) is
-    `class-definition`, any other `unswept:spec-replay`. Outside a
+    `class-definition`, any other `unswept:spec-replay`. (The nested
+    requirements of a requires-expression without a template parameter are
+    decided at its end in such a substitution; the performer there is the row
+    of each name as written, `Sema::note_shared_constant`, WP-5599.) Outside a
     substitution (an explicit specialization or instantiation head, a
     partial specialization's more-specialized check, a diagnostic's
     constraint check) it is `unswept:hook`, where an attempt would be
@@ -34681,7 +34738,6 @@ odr-use. Every one is safe for the consumer.
 | case | why |
 |---|---|
 | `x;` or `(void)x;` on a variable that is not a constant | kiln marks it, as clang does |
-| the operand of a requires-clause | marked as an evaluated operand, as clang 19 does |
 | D3, `PatternUnheld` | a naming outside a function body (a body of a lambda that is not generic written there included) has no tracked unit |
 | D3, a name in a branch that every instantiation of the unit discards, when the condition is dependent (a local's copies included) | the definition does not say which branch an instantiation takes |
 | D3, a variable named in a type-dependent full-expression of an instantiated unit | the conversion that would decide it is built only by the instantiation |
@@ -34693,6 +34749,18 @@ odr-use. Every one is safe for the consumer.
 | D3, an entity declared from a witnessed one, when the instantiation that declared it does not keep the naming position (a nested generic lambda that is never called) | an edge says which declaration an entity came from, not which positions were kept |
 | the roll-up along the edge of an entity with linkage: a template's block-scope `extern` or function declaration is `ViaSpecialization` when anything uses the namespace-scope entity | an edge does not say which use came through that declaration |
 | `Reflection` on a variable, when the constant the operation produced is not used | the record is made when the operation runs |
+
+`not-used` is not "unreferenced". A function named only in an unevaluated
+operand that is constant-evaluated all the same (a requires-clause, a
+concept definition, a requires-expression with its nested requirements) or
+in the operand of `decltype` is `not-used`, but the program still needs its
+declaration, and its definition where the value is computed. Its
+written-reference rows (§18) say that it is named: a client that looks for
+entities it may remove reads both. A function named in a `noexcept`
+operand of a declaration stays `used`. Until WP-5599 a name in a
+requires-clause was marked as in an evaluated operand, as clang 19 does for
+a template that is called; clang 22 does not
+(`constraint-name-referenced*.cpp`).
 
 There is no known under-approximation.
 
