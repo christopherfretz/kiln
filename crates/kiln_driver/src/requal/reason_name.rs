@@ -1,4 +1,4 @@
-//! Stable names of [`RequalReason`] (spec/ast.md §4.3.1, "Names of the
+//! Stable names of [`RequalReason`] (spec/ast.md §4.3.3, "Names of the
 //! refusal reasons").
 //!
 //! The names are a public contract and are written out here: they are never
@@ -17,7 +17,7 @@ impl RequalReason {
     /// A reason that carries a cause has the cause's name after a `/`:
     /// `Unchanged/CLanguageLinkage`, `DirectivePairs/RetainedStub/NoPair`.
     /// Any other payload (a declaration, a macro name, a linkage record) is
-    /// not part of the name. The full list is in spec/ast.md §4.3.1.
+    /// not part of the name. The full list is in spec/ast.md §4.3.3.
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
@@ -253,6 +253,109 @@ mod tests {
         let mut names: Vec<_> = names.iter().map(|&n| n.to_owned()).collect();
         names.sort_unstable();
         names
+    }
+
+    // Keep the order of the two reason lists so swapping names breaks this test.
+    #[test]
+    fn each_reason_keeps_its_documented_name() {
+        let expected_requal = [
+            "NotLeader",
+            "NoNameToken",
+            "InsideMacroInvocation",
+            "Landing/NoRecord",
+            "DependentName",
+            "DependentMemberQualifier",
+            "InjectedClassName",
+            "NotNamespaceMember",
+            "HiddenEntity",
+            "DeclaresTag",
+            "FindsMovedTag",
+            "DeclaratorId",
+            "FriendDeclares",
+            "FriendMemberDeclarator",
+            "KeptClassRedeclaration",
+            "MemberSpecialization",
+            "ConversionTypeLookup",
+            "DeclarativeRow",
+            "QualifierUnstable",
+            "SignatureUnstable",
+            "GccPortability",
+            "QualifierGlues",
+            "QualifierIsMacro",
+            "TriviaInExtent",
+            "UnsupportedForm",
+            "TrailingReturnForm",
+            "TrailingReturnLookup",
+            "DirectiveSite",
+            "DirectiveNomination",
+            "DirectivePairs/Empty",
+            "DirectiveRespelling/NotADirective",
+            "Forwarder",
+            "NoEvidence",
+            "Unchanged/CLanguageLinkage",
+            "LayoutNotRecorded",
+            "Landing/Restored",
+            "Landing/Unrecorded",
+            "Landing/Stringized",
+            "Landing/StringizedUnknown",
+            "Landing/LengthObserved",
+            "Landing/Pasted",
+            "Landing/Dropped",
+            "Landing/Invoked",
+            "Landing/Directive",
+            "Landing/Empty",
+            "Landing/NoLandingRow",
+            "Landing/LandingDiffers",
+            "Landing/QualifierIsParameter",
+            "Landing/MacroRedefined",
+            "Landing/EarlierInExpansion",
+            "DirectivePairs/DuplicateDirective",
+            "DirectivePairs/DuplicateGuardId",
+            "DirectivePairs/DifferentOpening",
+            "DirectivePairs/OverlappingNominee",
+            "DirectivePairs/RetainedStub/NoPair",
+            "DirectivePairs/RetainedStub/Duplicate",
+            "DirectivePairs/RetainedStub/WrongPath",
+            "DirectivePairs/RetainedStub/InlineNamespace",
+            "DirectivePairs/RetainedStub/MacroSite",
+            "DirectivePairs/RetainedStub/MacroName",
+            "DirectivePairs/RetainedStub/NotDeclarationBoundary",
+            "DirectivePairs/RetainedStub/NotFileScope",
+            "DirectivePairs/RetainedStub/DifferentOpening",
+            "DirectivePairs/RetainedStub/AfterDirective",
+            "DirectivePairs/RetainedStub/PrecedesFirstOpening",
+            "DirectivePairs/RetainedStub/ConflictingDeclaration",
+            "DirectiveRespelling/MacroWritten",
+            "DirectiveRespelling/DuplicateDirective",
+            "DirectiveRespelling/InferredRespelling",
+            "DirectiveRespelling/PairDirective",
+            "DirectiveRespelling/UnrespelledCopy",
+            "DirectiveRespelling/ForeignTarget",
+            "DirectiveRespelling/WrongTarget",
+        ];
+        let expected_placement = [
+            "NotInUnit",
+            "NotEditable",
+            "MultipleInstances",
+            "OutsideIncludeGuard",
+            "SkippedGroup",
+            "InsideMacroInvocation",
+            "InsideDirective",
+            "InsideComment",
+            "NotMemberBoundary",
+            "InsideLinkageOrExport",
+            "OpeningSpansFiles",
+            "UnknownText",
+            "ConditionalArmChangesScope",
+            "OuterNotEnclosing",
+            "ConditionalEntry",
+            "SystemIncludesUserText",
+            "NoRecord",
+        ];
+        let names: Vec<_> = requal_reasons(1).into_iter().map(RequalReason::name).collect();
+        assert_eq!(names, expected_requal);
+        let names: Vec<_> = placement_reasons(1).into_iter().map(PlacementReason::name).collect();
+        assert_eq!(names, expected_placement);
     }
 
     #[test]

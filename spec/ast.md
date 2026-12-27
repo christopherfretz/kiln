@@ -10174,7 +10174,8 @@ for grouping and reports. The names are part of the public interface:
   cause.
 - No other payload (a declaration, a macro name, a file, a conditional, a
   linkage record) changes the name.
-- Every variant with every cause has a name of its own.
+- Within each of the two enums, every variant with every cause has a name of
+  its own. `InsideMacroInvocation` is a name in both.
 - A name in use does not change, also not when its variant is renamed. A new
   variant gets a new name and a line here. The names are written out in the
   code and are not derived from the `Debug` text, which is not stable.

@@ -1208,7 +1208,7 @@ pub enum PlacementReason {
 impl PlacementReason {
     /// The stable name of this reason, for grouping and reports. It has no
     /// payload in it and is a public contract: written out here, never
-    /// derived from `Debug`, and listed in spec/ast.md §4.3.1.
+    /// derived from `Debug`, and listed in spec/ast.md §4.3.3.
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
