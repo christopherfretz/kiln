@@ -1,0 +1,20 @@
+attr_preferred_type.h:4:41-4:42  type  'T' -> T@attr_preferred_type.h:4:17 in=sys::Box::type@attr_preferred_type.h:4:43
+attr_preferred_type.h:7:33-7:37  type  'kind' -> sys::kind@attr_preferred_type.h:3:12 in=sys::holder::a@attr_preferred_type.h:7:50 routes=ord(sys@attr_preferred_type.h:2:11->sys::kind@attr_preferred_type.h:3:12)
+attr_preferred_type.h:8:27-8:30  nns  'sys' -> sys@attr_preferred_type.h:2:11 in=sys::holder::b@attr_preferred_type.h:8:49 routes=ord(::->sys@attr_preferred_type.h:2:11)
+attr_preferred_type.h:8:32-8:36  type  'kind' -> sys::kind@attr_preferred_type.h:3:12 q=attr_preferred_type.h:8:27 in=sys::holder::b@attr_preferred_type.h:8:49 routes=qual(sys@attr_preferred_type.h:2:11->sys::kind@attr_preferred_type.h:3:12)
+attr_preferred_type.h:9:13-9:17  type  'kind' -> sys::kind@attr_preferred_type.h:3:12 in=sys::holder::c@attr_preferred_type.h:9:28 shared=sys::holder::d@attr_preferred_type.h:9:35 exp=attr_preferred_type.h:9:3 routes=ord(sys@attr_preferred_type.h:2:11->sys::kind@attr_preferred_type.h:3:12)
+attr_preferred_type.h:10:52-10:58  type  'Member' -> sys::holder::Member@attr_preferred_type.h:6:8 in=sys::holder::e@attr_preferred_type.h:10:12
+attr_preferred_type.h:11:15-11:18  nns  'sys' -> sys@attr_preferred_type.h:2:11 q=::attr_preferred_type.h:11:13 in=sys::holder::f@attr_preferred_type.h:11:46 exp=attr_preferred_type.h:11:3 routes=qual(::->sys@attr_preferred_type.h:2:11)
+attr_preferred_type.h:11:24-11:28  type  'kind' -> sys::kind@attr_preferred_type.h:3:12 in=sys::holder::f@attr_preferred_type.h:11:46 exp=attr_preferred_type.h:11:3 routes=ord(sys@attr_preferred_type.h:2:11->sys::kind@attr_preferred_type.h:3:12)
+attr_preferred_type.h:11:20-11:23  nns  'Box' -> sys::Box@attr_preferred_type.h:4:27 q=attr_preferred_type.h:11:15 in=sys::holder::f@attr_preferred_type.h:11:46 exp=attr_preferred_type.h:11:3 routes=qual(sys@attr_preferred_type.h:2:11->sys::Box@attr_preferred_type.h:4:27)
+attr_preferred_type.h:11:31-11:35  type  'type' -> sys::Box<sys::kind>::type@attr_preferred_type.h:4:43 q=attr_preferred_type.h:11:20 in=sys::holder::f@attr_preferred_type.h:11:46 exp=attr_preferred_type.h:11:3
+attr_preferred_type.h:14:13-14:14  type  'T' -> T@attr_preferred_type.h:13:17 in=sys::Pattern::a@attr_preferred_type.h:14:25 exp=attr_preferred_type.h:14:3
+attr_preferred_type.h:15:22-15:23  nns  'T' -> T@attr_preferred_type.h:13:17 in=sys::Pattern::b@attr_preferred_type.h:15:40 exp=attr_preferred_type.h:15:3
+attr_preferred_type.h:15:25-15:29  type  'type' -> (dependent) q=attr_preferred_type.h:15:22 in=sys::Pattern::b@attr_preferred_type.h:15:40 dep-lookup=type-member exp=attr_preferred_type.h:15:3
+attr_preferred_type.h:16:27-16:31  type  'kind' -> sys::kind@attr_preferred_type.h:3:12 in=sys::Pattern::c@attr_preferred_type.h:16:44 routes=ord(sys@attr_preferred_type.h:2:11->sys::kind@attr_preferred_type.h:3:12)
+10:1-10:4  nns  'sys' -> sys@attr_preferred_type.h:2:11 in=h@10:13 routes=ord(::->sys@attr_preferred_type.h:2:11)
+10:6-10:12  type  'holder' -> sys::holder@attr_preferred_type.h:5:8 q=10:1 in=h@10:13 routes=qual(sys@attr_preferred_type.h:2:11->sys::holder@attr_preferred_type.h:5:8)
+11:1-11:4  nns  'sys' -> sys@attr_preferred_type.h:2:11 in=p@11:29 routes=ord(::->sys@attr_preferred_type.h:2:11)
+11:14-11:17  nns  'sys' -> sys@attr_preferred_type.h:2:11 in=p@11:29 routes=ord(::->sys@attr_preferred_type.h:2:11)
+11:19-11:22  template  'Box' -> sys::Box@attr_preferred_type.h:4:27 q=11:14 in=p@11:29 routes=qual(sys@attr_preferred_type.h:2:11->sys::Box@attr_preferred_type.h:4:27)
+11:6-11:13  template  'Pattern' -> sys::Pattern@attr_preferred_type.h:13:27 q=11:1 in=p@11:29 routes=qual(sys@attr_preferred_type.h:2:11->sys::Pattern@attr_preferred_type.h:13:27)

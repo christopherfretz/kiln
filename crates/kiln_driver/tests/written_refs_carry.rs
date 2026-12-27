@@ -961,6 +961,42 @@ fn thread_safety_arguments_keep_the_image() {
     assert!(used.stdout.contains("tm.cppm:4:35-4:36  nns  'T'"), "{}", used.stdout);
 }
 
+/// §18.8 (WP-6602): the names of `preferred_type`'s type-id are entries
+/// but not pattern nodes, as clang substitutes nothing in the attribute,
+/// so a dependent one does not cost a module unit its image; the entries
+/// come through the image and through a replay of the unit alike.
+#[test]
+fn preferred_type_arguments_keep_the_image() {
+    let dir = scratch("module-preferred-type");
+    let module = "export module pt;\n\
+                  export enum class E { a };\n\
+                  export struct S { [[clang::preferred_type(E)]] unsigned a : 1; };\n\
+                  export template <class T> struct G {\n\
+                  \x20 __attribute__((preferred_type(typename T::type))) unsigned b : 1;\n\
+                  };\n";
+    std::fs::write(dir.join("pt.cppm"), module).unwrap();
+    std::fs::write(dir.join("use.cpp"), "import pt;\nS s;\nG<S> g;\n").unwrap();
+    let unit = ["-x", "c++-module", "pt.cppm", "-o", "pt.pcm"];
+    let make = ["-std=c++20", "-fkiln-bmi-image", "-fkiln-written-refs", "--precompile"];
+    let made = kiln(&dir, &[&make[..], &unit].concat());
+    assert_eq!(made.code, 0, "{}", made.stderr);
+    let import = ["-std=c++20", "-fsyntax-only", "-v", "-fkiln-dump-written-refs", "use.cpp"];
+    let image =
+        kiln(&dir, &[&import[..], &["-fkiln-bmi-image", "-fmodule-file=pt=pt.pcm"]].concat());
+    assert_eq!(image.code, 0, "{}", image.stderr);
+    assert!(image.stderr.contains("imported 'pt' from its declaration image"), "{}", image.stderr);
+    for row in [
+        "pt.cppm:3:43-3:44  type  'E' -> E@pt.cppm:2:19",
+        "pt.cppm:5:45-5:49  type  'type' -> (dependent)",
+    ] {
+        assert!(image.stdout.contains(row), "{row}: {}", image.stdout);
+    }
+    let replay = kiln(&dir, &[&import[..], &["-fmodule-file=pt=pt.cppm"]].concat());
+    assert_eq!(replay.code, 0, "{}", replay.stderr);
+    assert!(!replay.stderr.contains("declaration image"), "{}", replay.stderr);
+    assert_eq!(image.stdout, replay.stdout);
+}
+
 /// A dump without the substitution keys' own lines (spec/ast.md
 /// §18.14.6): the keyed rows, the `keys` block and the key gaps.
 fn without_key_lines(dump: &str) -> String {

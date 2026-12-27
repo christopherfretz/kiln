@@ -15616,6 +15616,21 @@ the attribute's `(`.
 test `thread_safety_arguments_are_entries` and the carry test
 `thread_safety_arguments_keep_the_image`.
 
+**The type of `preferred_type` (WP-6602).** The argument of
+`__attribute__((preferred_type(E)))` and `[[clang::preferred_type(E)]]`
+is parsed as a type-id where the attribute is written, with the table on
+or off (spec/parse.md, "Arguments"), so its names are entries as in any
+other type-id: with the member they belong to around them, at their
+spelling in a macro's argument, and in C too. A name that is not found
+is an error and drops the attribute. A dependent name is `DEPENDENT`;
+no pattern node is remembered for it (§18.9.4) and no specialization
+has a row, as clang substitutes nothing in this attribute and sema keeps
+none. In `#pragma clang attribute` and `__builtin_has_attribute` the
+argument is still skipped as tokens. Tests:
+`tests/conformance/written_refs/attr-preferred-type*`, the carry test
+`preferred_type_arguments_keep_the_image` and, for a rename and a move,
+`crates/kiln_driver/tests/ns_requal/wp6602.rs`.
+
 #### 18.8.1 Consumer contract (WP-4741)
 
 For a translation unit parsed **without errors** with
@@ -15754,6 +15769,9 @@ Nothing is silently omitted, **except**:
   argument (`guarded_by(T::mu)`) gets a `DEPENDENT` main-table entry
   with no `found_at_definition`, no per-specialization rows, and no
   `spec_misses()` entry (§18.8, §18.9.4, §18.12.1).
+- **Dependent `preferred_type` arguments (main-table only; no found set,
+  no `SpecRef`, no `spec_misses()`).** `preferred_type(typename T::type)`
+  is parsed with `set_pattern_nodes(false)` (§18.8, WP-6602).
 - **`callback(...)` attribute parameter-name arguments (resolved by sema,
   not recorded).** `Sema::callback_llvm_indices`
   (`crates/kiln_sema/src/class_b_attrs.rs`) resolves written parameter
@@ -15768,7 +15786,7 @@ Nothing is silently omitted, **except**:
   outside `takes_expr_args`, `late_tsa_attr`, and dedicated parsers in
   `crates/kiln_parse/src/attr.rs` — including bounds-safety attributes
   (`counted_by`, `counted_by_or_null`, `sized_by`, `sized_by_or_null`)
-  and custom-parsed attributes (`lifetime_capture_by`, `preferred_type`,
+  and custom-parsed attributes (`lifetime_capture_by`,
   `type_tag_for_datatype`, `vec_type_hint`, `sycl_kernel_entry_point`,
   `swift_newtype`, `swift_wrapper`, `external_source_symbol`,
   `iboutletcollection`, `objc_bridge_related`, `ptrauth_vtable_pointer`,
@@ -18193,8 +18211,9 @@ each visible to a client through public `Ast` and `WrittenRefs` APIs:
   that resolved to a `DeclRefExpr` (outside a template or during
   instantiation) is unattached in `ExprArena` (not in
   `for_each_written_expr` and not a child of any `Expr`). An expression
-  parsed with `set_pattern_nodes(false)` for the table alone (GNU
-  thread-safety attribute arguments, §18.8) is likewise unattached from
+  parsed with `set_pattern_nodes(false)` (GNU thread-safety attribute
+  arguments, for the table alone, and the type-id of `preferred_type`,
+  §18.8) is likewise unattached from
   the written AST and types, with a `DEPENDENT` entry at its location
   that has neither a pattern node nor a found set.
 - **Node rebuilt by substitution outside an instantiation.** An ADL
