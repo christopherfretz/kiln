@@ -748,6 +748,86 @@ void use(unsigned long* p) {
             "_ZN1n7AllocInIiE5al_inImEENSt9enable_ifIXsrSa5valueENS_1HEE4typeEPT_",
         ],
     },
+    Case {
+        name: "std allocator declared in a linkage specification",
+        src: "
+template <bool B> struct enable_if {}; template <> struct enable_if<true> { using type = int; };
+extern \"C++\" { namespace std { template <class T> struct allocator { static constexpr bool value = true; }; } }
+template <class T> typename enable_if<std::allocator<T>::value>::type around(T) { return 0; }
+void use() { around(1); }
+",
+        idle: &["_ZNSaIiE5valueE"],
+        clang: &[],
+        gnu: &["_Z6aroundIiEN9enable_ifIXsrSa5valueEE4typeET_"],
+    },
+    Case {
+        name: "linkage specification in namespace std",
+        src: "
+template <bool B> struct enable_if {}; template <> struct enable_if<true> { using type = int; };
+namespace std { extern \"C++\" { template <class T> struct allocator { static constexpr bool value = true; }; } }
+template <class T> typename enable_if<std::allocator<T>::value>::type inside(T) { return 0; }
+void use() { inside(1); }
+",
+        idle: &["_ZNSaIiE5valueE"],
+        clang: &[],
+        gnu: &["_Z6insideIiEN9enable_ifIXsrSa5valueEE4typeET_"],
+    },
+    Case {
+        name: "allocators of other namespaces",
+        src: "
+template <bool B> struct enable_if {}; template <> struct enable_if<true> { using type = int; };
+namespace n { template <class T> struct allocator { static constexpr bool value = true; }; }
+namespace n { namespace std { template <class T> struct allocator { static constexpr bool value = true; }; } }
+extern \"C++\" { namespace k { template <class T> struct allocator { static constexpr bool value = true; }; } }
+template <class T> typename enable_if<n::allocator<T>::value>::type not_std(T) { return 0; }
+template <class T> typename enable_if<n::std::allocator<T>::value>::type nested_std(T) { return 0; }
+template <class T> typename enable_if<k::allocator<T>::value>::type linkage(T) { return 0; }
+void use() { not_std(1); nested_std(1); linkage(1); }
+",
+        idle: &[
+            "_ZN1k9allocatorIiE5valueE",
+            "_ZN1n3std9allocatorIiE5valueE",
+            "_ZN1n9allocatorIiE5valueE",
+        ],
+        clang: &[],
+        gnu: &[],
+    },
+    Case {
+        name: "scoped names in forms that are refused",
+        src: "
+template <bool B, class R = void> struct enable_if {}; template <class R> struct enable_if<true, R> { using type = R; };
+template <class T> struct X { static constexpr bool value = true; };
+template <bool> struct B { struct a { struct b {}; }; };
+template <bool> struct I {};
+template <class T, T V> struct C {};
+template <class T, T V> using A = C<T, V>;
+template <class T, T V, class Z = C<T, (V)>> struct Passes {};
+template <class T> void one_level(typename B<X<T>::value>::a*, int (&)[3]) {}
+template <class T> void two_levels(typename B<X<T>::value>::a::b*, int (&)[3]) {}
+template <class T> void member_pointer(typename enable_if<X<T>::value, T>::type X<int>::*) {}
+template <class T> void alias_sum(typename enable_if<X<T>::value, T>::type, A<T, 1 + 2>*) {}
+template <class T> void alias_not(typename enable_if<X<T>::value, T>::type, A<T, !true>*) {}
+template <class T> void passed_on(typename enable_if<X<T>::value, T>::type, Passes<T, 1 + 2>*) {}
+template <class T> void grouping(I<X<T>::value && X<T>::value || X<T>::value>*, I<X<T>::value && (X<T>::value || X<T>::value)>*) {}
+void use() {
+  int a[3];
+  one_level<int>(nullptr, a); two_levels<int>(nullptr, a); member_pointer<int>(nullptr);
+  alias_sum<int>(0, nullptr); alias_not<int>(0, nullptr); passed_on<int>(0, nullptr);
+  grouping<int>(nullptr, nullptr);
+}
+",
+        idle: &["_ZN1XIiE5valueE"],
+        clang: &[],
+        gnu: &[
+            "_Z10two_levelsIiEvPN1BIXsr1XIT_E5valueEE1a1bERA3_i",
+            "_Z14member_pointerIiEvM1XIiEN9enable_ifIXsrS0_IT_E5valueES3_E4typeE",
+            "_Z8groupingIiEvP1IIXooaasr1XIT_E5valuesrS3_5valuesrS3_5valueEEPS0_IXaasrS3_5valueoosrS3_5valuesrS3_5valueEE",
+            "_Z9alias_notIiEvN9enable_ifIXsr1XIT_E5valueES2_E4typeEP1CIS2_XntLb1EEE",
+            "_Z9alias_sumIiEvN9enable_ifIXsr1XIT_E5valueES2_E4typeEP1CIS2_XplLi1ELi2EEE",
+            "_Z9one_levelIiEvPN1BIXsr1XIT_E5valueEE1aERA3_i",
+            "_Z9passed_onIiEvN9enable_ifIXsr1XIT_E5valueES2_E4typeEP6PassesIS2_XplLi1ELi2EE1CIS2_XplLi1ELi2EEEE",
+        ],
+    },
 ];
 
 fn parse(src: &str, level: u32) -> ParsedTu {
@@ -2131,4 +2211,62 @@ fn listed_files_report() {
             }
         }
     }
+}
+
+/// The reasons of the function templates `want` names in `src`, for every
+/// g++.
+fn assert_refused(src: &str, want: &[(&str, Reason)]) {
+    let tu = parse(src, 22);
+    for version in [13, 14, 16] {
+        for &(name, reason) in want {
+            let got: Vec<_> = answers(&tu.ast, Compiler::gnu(version), name)
+                .into_iter()
+                .map(|(_, r)| r)
+                .filter(|r| *r != Err(Reason::Dependent))
+                .collect();
+            assert_eq!(got, [Err(reason)], "{name} for g++ {version}");
+        }
+    }
+}
+
+/// `std::allocator` is recognized through a linkage specification, around
+/// the namespace or in it, and the forms that are not looked into are
+/// `NotModelled`.
+#[test]
+fn a_scoped_name_in_a_refused_form_has_its_reason() {
+    use Reason::{KnownDivergence, NotModelled};
+    let src = |name: &str| CASES.iter().find(|c| c.name == name).expect("case").src;
+    assert_refused(
+        src("std allocator declared in a linkage specification"),
+        &[("around", KnownDivergence)],
+    );
+    assert_refused(src("linkage specification in namespace std"), &[("inside", KnownDivergence)]);
+    assert_refused(
+        src("scoped names in forms that are refused"),
+        &[
+            ("one_level", KnownDivergence),
+            ("two_levels", NotModelled),
+            ("member_pointer", NotModelled),
+            ("alias_sum", KnownDivergence),
+            ("alias_not", KnownDivergence),
+            ("passed_on", KnownDivergence),
+            ("grouping", KnownDivergence),
+        ],
+    );
+}
+
+/// An alias template whose parameter has a dependent type can pass the
+/// argument on to one of a known type: g++ writes the expression
+/// (`XplLi1ELi2EE`), the mangler the constant (`Li3E`).
+#[test]
+fn an_operator_through_an_alias_template_is_refused() {
+    let src = "
+template <bool B, class R = void> struct enable_if {}; template <class R> struct enable_if<true, R> { using type = R; };
+template <class T> struct X { static constexpr bool value = true; };
+template <class T, int N> struct K2 {};
+template <class T, T V> using A = K2<T, V>;
+template <class T> void f(typename enable_if<X<T>::value, T>::type, A<T, 1 + 2>*) {}
+void use() { f<int>(0, nullptr); }
+";
+    assert_refused(src, &[("f", Reason::KnownDivergence)]);
 }

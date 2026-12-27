@@ -367,15 +367,13 @@ impl<'a> Form<'a> {
         if !self.is_dependent(ty) {
             return true;
         }
-        // The value of another template's parameter is converted already.
+        // The argument of another template's parameter (`C<T, (V)>` in a
+        // default argument): what that template made of it is not looked
+        // into.
         let mut converted = false;
         loop {
             e = match ast.exprs.get(e).kind() {
-                ExprKind::ParenExpr => ast.exprs.operand(e),
-                ExprKind::ConstantExpr => {
-                    converted = true;
-                    ast.exprs.operand(e)
-                }
+                ExprKind::ParenExpr | ExprKind::ConstantExpr => ast.exprs.operand(e),
                 ExprKind::SubstNonTypeTemplateParmExpr => {
                     converted = true;
                     ast.exprs.subst_replacement(e)
@@ -403,7 +401,8 @@ impl<'a> Form<'a> {
         };
         let known = ast.types.canonical(known).without_quals();
         if self.is_dependent(known) {
-            // An alias template passes the converted argument on.
+            // Through an alias template the argument can end at a parameter
+            // of another type (`K2<T, V>`, `int N`).
             let alias = ast.decls.get(t).kind() == DeclKind::TypeAliasTemplate;
             !literal && !converted && !alias
         } else {
