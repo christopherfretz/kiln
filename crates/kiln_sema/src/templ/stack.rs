@@ -910,6 +910,7 @@ impl Sema<'_, '_> {
             self.ast.written_refs.note_instantiation_gap();
             return false;
         }
+        self.bmi.started = self.bmi.started.wrapping_add(1);
         self.record_instantiation_frame(kind, entity, template, local_trial);
         if kind.is_instantiation() {
             self.inst.report.open();

@@ -74,6 +74,7 @@ mod empty_body;
 mod enable_if;
 mod entity;
 mod error_attr;
+mod eval_ctx;
 pub mod except;
 mod expansion;
 pub mod expr;
@@ -215,7 +216,9 @@ pub use ambient::{
     AmbientField, AmbientLog, AmbientPart, AmbientSample, AmbientSnapshot, PosChannel, PosRead,
 };
 pub use bmi_ast::CarriedSection as CarriedConstants;
-pub use bmi_image::{CensusRow, IMAGE_VERSION as MODULE_IMAGE_VERSION, ImageCensus, ModuleImage};
+pub use bmi_image::{
+    ArgumentWatch, CensusRow, IMAGE_VERSION as MODULE_IMAGE_VERSION, ImageCensus, ModuleImage,
+};
 pub use class::{BaseSpecInfo, MemInitId, MemInitInfo};
 pub use contracts::{ContractDeclKind, ContractScope};
 pub use decl::{NameClass, TagDefinedIn, TagUse};
@@ -226,6 +229,7 @@ pub use declspec::{
 };
 pub use discard_marks::DiscardCheck;
 pub use empty_body::EmptyBodyStmt;
+pub use eval_ctx::EvalMark;
 pub use expansion::{ExpansionHead, ExpansionInit, ExpansionInitMark};
 pub use gnu::{OffsetofComponent, StmtExprScope};
 pub use implicit_fallthrough::AttrMacro;
@@ -681,8 +685,8 @@ pub struct Sema<'a, 'sm> {
     /// The current semantic declaration context.
     pub(crate) ctx: DeclId,
     pub(crate) func: Option<stmt::FnState>,
-    /// Depth of unevaluated operands (`sizeof`, `alignof`).
-    pub(crate) unevaluated: u32,
+    /// The expression evaluation contexts, innermost last.
+    pub(crate) eval_ctxs: eval_ctx::EvalStack,
     /// Depth of the constructs being parsed whose expressions a type that
     /// can be mangled may hold (spec/ast.md §18.12.8, WP-5114).
     pub(crate) mangled_types: u32,
@@ -1361,7 +1365,7 @@ pub struct Sema<'a, 'sm> {
     /// unevaluated operands, innermost last.
     pub(crate) cleanup_saved: Vec<class::CleanupState>,
     /// The cleanup state at the start of each constant-expression being
-    /// parsed, innermost last ([`Sema::enter_constant_evaluated`]).
+    /// parsed, innermost last ([`Sema::enter_constant_expression`]).
     pub(crate) cleanup_marks: Vec<class::CleanupState>,
     /// The enclosing full-expression's pending cleanups at the start of a
     /// constant-expression that is completed later (a template argument
@@ -1946,7 +1950,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             }]),
             ctx: tu,
             func: None,
-            unevaluated: 0,
+            eval_ctxs: eval_ctx::EvalStack::default(),
             mangled_types: 0,
             unmangled_region: false,
             held_region: false,

@@ -45,3 +45,4 @@ keys  key=partial:yes@15:8<S, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:yes@15:8<S, void> root[0]=S
 keys  key=partial:yes@15:8<S, void> root[1]=failed
 keys  key=partial:yes@15:8<S, void> unaccounted-misses=1
+keys  key=partial:yes@15:8<S, void> miss-at=15:41 reason=miss-in-value

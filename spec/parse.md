@@ -2766,6 +2766,14 @@ the name.
     them (`takes_expr_args`): `deprecated`, `nodiscard`, `aligned`,
     `warn_unused_result`, with or without `__` around the name.
     `alignas` has its own parser.
+  - The argument of `preferred_type` (GNU and `[[clang::x]]`) is a
+    type-id (WP-6602; clang `ParseAttributeWithTypeArg`), looked up where
+    the attribute is written: a member declared later is not found, and a
+    name that is not found is the error of any type-id and drops the
+    attribute. Deviations: kiln does not report a missing argument, and
+    does not require the type to be complete. Tests:
+    `tests/conformance/dcl.attr/preferred-type{,-lookup}.cpp`,
+    `preferred-type-c.c`.
   - **Argument table** (WP-1879): the argument clause of any other GNU,
     `[[gnu::x]]` or `[[clang::x]]` attribute clang knows is parsed and
     counted as clang does, from a table generated from clang itself

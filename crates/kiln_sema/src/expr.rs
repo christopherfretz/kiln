@@ -680,7 +680,7 @@ impl Sema<'_, '_> {
     ///
     /// A constant-expression with temporaries of its own gets its own
     /// `ExprWithCleanups`; the enclosing full-expression's state from
-    /// before it began (recorded by [`Sema::exit_constant_evaluated`] or
+    /// before it began (recorded by [`Sema::exit_constant_expression`] or
     /// the substituter) is then restored, so `use(D(3)) + C<D(1).v>::v`
     /// still destroys `D(3)` at its end. A default template argument is
     /// substituted and converted in a context of its own
@@ -974,14 +974,27 @@ impl Sema<'_, '_> {
             };
             self.resolve_potential_captures(e, &constant, deferred_l2r.as_ref(), &mut by_call);
         }
+        self.decide_pending_odr(e, &constant, &mut by_call);
+        e
+    }
+
+    /// Decides the names of `pending_odr` at the end of the full-expression
+    /// `e`: one that `constant` holds is a constant, any other is odr-used.
+    fn decide_pending_odr(
+        &mut self,
+        e: ExprId,
+        constant: &ConstantCandidates,
+        by_call: &mut CallOperands,
+    ) {
         let pending = std::mem::take(&mut self.pending_odr);
+        let mut not_requested = Vec::new();
         for r in pending {
             let d = self.ast.exprs.decl(r);
             let kind = self.pending_odr_kind(r);
             // A structured binding named through a by-copy capture
             // (pushed by `build_decl_ref`; already odr-used).
             if self.ast.decls.get(d).kind() == DeclKind::Binding {
-                if !self.closure_copy_reads_variable(e, r, &constant, &mut by_call) {
+                if !self.closure_copy_reads_variable(e, r, constant, by_call) {
                     self.ast.exprs.mark_names_closure_copy(r);
                 }
                 continue;
@@ -998,6 +1011,9 @@ impl Sema<'_, '_> {
             let at = self.eloc(r);
             if !self.in_discarded_statement() {
                 if !self.defer_default_use(d, at) {
+                    if self.var_definition_not_requested(d) {
+                        not_requested.push((at, d));
+                    }
                     self.mark_used_as(d, Some(at), kind);
                 } else if self.ast.odr_uses.is_on() && self.odr_dmi_field().is_some() {
                     self.note_odr_use(self.ast.first(d), Some(at), kind);
@@ -1009,12 +1025,18 @@ impl Sema<'_, '_> {
             if self.ast.exprs.get(r).has(ExprFlags::REFERS_TO_ENCLOSING)
                 && !self.capture_reads_variable
                 && self.odr_use_names_closure_copy(d)
-                && !self.closure_copy_reads_variable(e, r, &constant, &mut by_call)
+                && !self.closure_copy_reads_variable(e, r, constant, by_call)
             {
                 self.ast.exprs.mark_names_closure_copy(r);
             }
         }
-        e
+        // In the order of the text, which is the order their initializers
+        // run in: the walk that made the operand of a `typeid` evaluated
+        // ([`Sema::mark_shared_expr_referenced`]) meets the last name first.
+        not_requested.sort_by_key(|&(at, _)| at);
+        for (at, d) in not_requested {
+            self.note_var_referenced(d, at);
+        }
     }
 
     /// Whether `r`, an odr-use of a by-copy capture in full-expression
@@ -1451,7 +1473,7 @@ impl Sema<'_, '_> {
         loc: Loc,
         kind: kiln_ast::odr_uses::OdrUseKind,
     ) {
-        if self.unevaluated > 0 || self.in_discarded_statement() {
+        if self.in_unevaluated() || self.in_discarded_statement() {
             return;
         }
         let in_template = self.in_template();
@@ -1517,7 +1539,7 @@ impl Sema<'_, '_> {
         // does not warn in the template definition). Nothing is unused in
         // an unevaluated operand (clang `DiagnoseUnusedExprResult`'s
         // `isUnevaluatedContext()`: a statement expression in `decltype`).
-        if self.unevaluated > 0
+        if self.in_unevaluated()
             || self.is_err_expr(e)
             || self.expr_is_type_dependent(e)
             || self.holds_typo_expr(e)
@@ -1534,7 +1556,7 @@ impl Sema<'_, '_> {
     /// comma whose value is unused. Not in an unevaluated operand, and the
     /// generic warning not in a SFINAE context.
     pub(crate) fn diagnose_comma_lhs(&mut self, l: ExprId) {
-        if self.unevaluated > 0
+        if self.in_unevaluated()
             || self.is_err_expr(l)
             || self.expr_is_type_dependent(l)
             || self.holds_typo_expr(l)
@@ -3347,7 +3369,7 @@ impl Sema<'_, '_> {
         if n.kind() == DeclKind::Function {
             self.diagnose_main_use(d, loc);
         }
-        let nou = if self.unevaluated > 0 { NonOdrUse::Unevaluated } else { NonOdrUse::None };
+        let nou = if self.in_unevaluated() { NonOdrUse::Unevaluated } else { NonOdrUse::None };
         // [expr.prim.id.unqual]/3: naming a variable captured by an
         // enclosing lambda (spec/sema-lambda.md §3).
         let (ty, flags) = match n.kind() {
@@ -3397,7 +3419,7 @@ impl Sema<'_, '_> {
         // template definition, with the potential captures.
         if flags == ExprFlags::REFERS_TO_ENCLOSING
             && n.kind() == DeclKind::Binding
-            && self.unevaluated == 0
+            && !self.in_unevaluated()
             && self.odr_use_names_closure_copy(d)
         {
             if self.in_template() {
@@ -3418,7 +3440,7 @@ impl Sema<'_, '_> {
         }
         // Inside a template definition a use is only a reference; odr-use
         // happens at instantiation ([temp.res.general]/6).
-        if self.unevaluated == 0 && !self.in_template() {
+        if !self.in_unevaluated() && !self.in_template() {
             match n.kind() {
                 DeclKind::Function | DeclKind::CXXMethod => {
                     let at = self.eloc(e);
@@ -3437,23 +3459,24 @@ impl Sema<'_, '_> {
             }
         } else if matches!(n.kind(), DeclKind::Function | DeclKind::CXXMethod) {
             let at = self.eloc(e);
-            if self.unevaluated == 0 && self.ast.odr_uses.is_on() && !self.in_discarded_statement()
+            if !self.in_unevaluated() && self.ast.odr_uses.is_on() && !self.in_discarded_statement()
             {
                 let kind = self.odr_name_kind();
                 self.note_odr_pattern(d, at, kind);
             }
-            if self.unevaluated == 0 && self.deferring_template_id_use.is_none() {
+            if !self.in_unevaluated() && self.deferring_template_id_use.is_none() {
                 self.note_use_in_template_head(d, at);
             }
             self.exc_spec_needed(d, at);
             if let Some(ule) = self.deferring_template_id_use {
-                if self.unevaluated == 0 && self.in_template() {
+                if !self.in_unevaluated() && self.in_template() {
                     self.defer_template_def_id_use(ule, e, d, at, true);
                 }
             } else {
+                self.note_needed_for_constant_evaluation(d, at);
                 self.note_immediate_ref(e, d);
             }
-        } else if self.unevaluated == 0
+        } else if !self.in_unevaluated()
             && matches!(n.kind(), DeclKind::Var | DeclKind::ParmVar | DeclKind::Binding)
         {
             if n.kind() != DeclKind::Binding {
@@ -3467,7 +3490,7 @@ impl Sema<'_, '_> {
         // instantiation and expansion ([`Sema::note_inst_consteval_only`];
         // WP-1263: `m == b` of two `constexpr info` variables in a
         // `template for` body was accepted at run time).
-        if self.unevaluated == 0 {
+        if !self.in_unevaluated() {
             self.note_consteval_only_ref(e, d);
         }
         e
@@ -3476,7 +3499,7 @@ impl Sema<'_, '_> {
     /// Whether the next evaluated reference can instantiate the
     /// initializer of reference variable `d`.
     pub(crate) fn odr_ref_initializer_missing(&self, d: DeclId, ty: QualType) -> bool {
-        self.unevaluated == 0
+        !self.in_unevaluated()
             && !self.in_template()
             && self.ast.types.is_reference(ty)
             && !self.var_has_init(d)
@@ -5855,7 +5878,7 @@ impl Sema<'_, '_> {
         reason = "the operand checks, conversions, and arm selection places meet here"
     )]
     pub fn act_on_conditional(&mut self, c: ExprId, t: ExprId, f: ExprId, loc: Loc) -> ExprId {
-        let invalid_member = self.unevaluated > 0
+        let invalid_member = self.in_unevaluated()
             && (self.reject_objectless_method(c)
                 | self.reject_objectless_method(t)
                 | self.reject_objectless_method(f));
@@ -7983,7 +8006,7 @@ impl Sema<'_, '_> {
                 }
                 continue;
             }
-            if self.unevaluated == 0 && self.vararg_copies(a, t) {
+            if !self.in_unevaluated() && self.vararg_copies(a, t) {
                 // [conv.lval]/3.2: the lvalue-to-rvalue conversion of a
                 // class glvalue copy-initializes a temporary, which uses
                 // (and checks the access to) the copy or move constructor
@@ -8085,10 +8108,8 @@ impl Sema<'_, '_> {
             && (self.ast.types.as_record(ty).is_some() || self.is_open_enum_instance(ty))
         {
             let call = crate::deduce::DeferredCall { loc, ty, callee, at };
-            let unevaluated = self.unevaluated;
-            if let Some((depth, calls)) = self.decltype_calls.last_mut()
-                && *depth == unevaluated
-            {
+            let direct = self.decltype_calls.last().is_some_and(|x| self.directly_in_operand(x.0));
+            if direct && let Some((_, calls)) = self.decltype_calls.last_mut() {
                 calls.push(call);
             } else if !self.check_call_return(call) {
                 // An invalid call (clang's `ExprError`): no follow-on
@@ -8146,6 +8167,9 @@ impl Sema<'_, '_> {
     /// The default argument promotions for a variadic argument
     /// ([expr.call]/12).
     pub(crate) fn default_argument_promotion(&mut self, a: ExprId) -> ExprId {
+        // No parameter converts it, so this is the use point of a
+        // template-id resolved without a target (`va(f<int>)`).
+        self.commit_template_id_use(a);
         let x = conv::decay(self, a);
         let t = self.ety(x);
         if self.ast.types.builtin(t) == Some(BuiltinType::Float) {
@@ -8624,7 +8648,7 @@ impl Sema<'_, '_> {
         extra: Option<kiln_ast::expr::DeclRefExtra>,
     ) -> ExprId {
         let e = self.builder().member(base, m, ty, arrow, loc, extra);
-        if self.unevaluated > 0 {
+        if self.in_unevaluated() {
             let _ = self.ast.exprs.set_non_odr_use(e, NonOdrUse::Unevaluated);
         } else if self.reflection {
             self.note_consteval_only_member(e, m, ty);
@@ -8636,7 +8660,7 @@ impl Sema<'_, '_> {
 
     /// Enters an unevaluated operand ([expr.context]/1).
     pub fn enter_unevaluated(&mut self) {
-        self.unevaluated += 1;
+        self.push_unevaluated();
         self.push_cleanups();
     }
 
@@ -8644,7 +8668,7 @@ impl Sema<'_, '_> {
     /// so they add no cleanups to the enclosing full-expression (clang
     /// restores the parent's `CleanupInfo`).
     pub fn exit_unevaluated(&mut self) {
-        self.unevaluated = self.unevaluated.saturating_sub(1);
+        self.pop_unevaluated();
         self.pop_cleanups();
     }
 
@@ -8956,7 +8980,7 @@ impl Sema<'_, '_> {
             // An operand of variably modified type is evaluated (a GNU
             // extension; clang's `TransformToPotentiallyEvaluated`).
             let flags = self.ast.types.qflags(ty);
-            if self.unevaluated == 0
+            if !self.in_unevaluated()
                 && flags.contains(kiln_ast::types::TypeFlags::VARIABLY_MODIFIED)
             {
                 self.mark_operand_evaluated(e);

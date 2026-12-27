@@ -232,12 +232,14 @@ keys  key=alias:alias@74:26<S> made=spec:74:43-74:46 expr 'ret' -> ret@22:15 spe
 keys  key=alias:alias@74:26<S> made=spec:74:47-74:49 expr 'dv' -> dv<S>@12:22 found=dv@12:22 spec=alias@74:26 adl-ns= routes=ord(::->dv@12:22)
 keys  key=alias:alias@74:26<S> root[0]=decltype(ret(dv<S>()))
 keys  key=alias:alias@74:26<S> unaccounted-misses=2
+keys  key=alias:alias@74:26<S> miss-at=74:26 reason=miss-in-key
 keys  key=deduce:deduce(type-parameter-0-0) -> decltype(ret(function-parameter-0-0:type-parameter-0-0) , function-parameter-0-0:type-parameter-0-0.nope) template<type-parameter-0-0><S>#signature/e0 rows=2 unaccounted=2 failed behind-failure=1 cert=0
 keys  key=deduce:deduce(type-parameter-0-0) -> decltype(ret(function-parameter-0-0:type-parameter-0-0) , function-parameter-0-0:type-parameter-0-0.nope) template<type-parameter-0-0><S>#signature/e0 skipped-at=79:65 reason=needs-failed-operand
 keys  key=deduce:deduce(type-parameter-0-0) -> decltype(ret(function-parameter-0-0:type-parameter-0-0) , function-parameter-0-0:type-parameter-0-0.nope) template<type-parameter-0-0><S>#signature/e0 fail=sema_no_member at=79:69
 keys  key=deduce:deduce(type-parameter-0-0) -> decltype(ret(function-parameter-0-0:type-parameter-0-0) , function-parameter-0-0:type-parameter-0-0.nope) template<type-parameter-0-0><S>#signature/e0 place=written:expr@82:73
 keys  key=deduce:deduce(type-parameter-0-0) -> decltype(ret(function-parameter-0-0:type-parameter-0-0) , function-parameter-0-0:type-parameter-0-0.nope) template<type-parameter-0-0><S>#signature/e0 discarded-only=candidate:deduce(type-parameter-0-0) -> decltype(ret(function-parameter-0-0:type-parameter-0-0) , function-parameter-0-0:type-parameter-0-0.nope) template<type-parameter-0-0>@79:35 for=written:expr@82:73@82:73
 keys  key=deduce:deduce(type-parameter-0-0) -> decltype(ret(function-parameter-0-0:type-parameter-0-0) , function-parameter-0-0:type-parameter-0-0.nope) template<type-parameter-0-0><S>#signature/e0 unaccounted-misses=2
+keys  key=deduce:deduce(type-parameter-0-0) -> decltype(ret(function-parameter-0-0:type-parameter-0-0) , function-parameter-0-0:type-parameter-0-0.nope) template<type-parameter-0-0><S>#signature/e0 miss-at=79:35 reason=miss-in-key
 keys  key=deduce:pack(type-parameter-0-0 *, ...) -> decltype(sizeof(int[requires { dv<type-parameter-0-0 *>()->~type-parameter-0-0::nb(); } ? 1 : -1])) template<type-parameter-0-0><S>#signature/e0 rows=2 unaccounted=3 failed parameter-only=1 cert=0
 keys  key=deduce:pack(type-parameter-0-0 *, ...) -> decltype(sizeof(int[requires { dv<type-parameter-0-0 *>()->~type-parameter-0-0::nb(); } ? 1 : -1])) template<type-parameter-0-0><S>#signature/e0 skipped=2 unrecorded=0 text-only=0 through=0
 keys  key=deduce:pack(type-parameter-0-0 *, ...) -> decltype(sizeof(int[requires { dv<type-parameter-0-0 *>()->~type-parameter-0-0::nb(); } ? 1 : -1])) template<type-parameter-0-0><S>#signature/e0 skipped-reason=unknown:2
@@ -249,6 +251,7 @@ keys  key=deduce:pack(type-parameter-0-0 *, ...) -> decltype(sizeof(int[requires
 keys  key=deduce:pack(type-parameter-0-0 *, ...) -> decltype(sizeof(int[requires { dv<type-parameter-0-0 *>()->~type-parameter-0-0::nb(); } ? 1 : -1])) template<type-parameter-0-0><S>#signature/e0 place=written:expr@91:15
 keys  key=deduce:pack(type-parameter-0-0 *, ...) -> decltype(sizeof(int[requires { dv<type-parameter-0-0 *>()->~type-parameter-0-0::nb(); } ? 1 : -1])) template<type-parameter-0-0><S>#signature/e0 discarded-only=candidate:pack(type-parameter-0-0 *, ...) -> decltype(sizeof(int[requires { dv<type-parameter-0-0 *>()->~type-parameter-0-0::nb(); } ? 1 : -1])) template<type-parameter-0-0>@89:16 for=written:expr@91:15@91:15
 keys  key=deduce:pack(type-parameter-0-0 *, ...) -> decltype(sizeof(int[requires { dv<type-parameter-0-0 *>()->~type-parameter-0-0::nb(); } ? 1 : -1])) template<type-parameter-0-0><S>#signature/e0 unaccounted-misses=1
+keys  key=deduce:pack(type-parameter-0-0 *, ...) -> decltype(sizeof(int[requires { dv<type-parameter-0-0 *>()->~type-parameter-0-0::nb(); } ? 1 : -1])) template<type-parameter-0-0><S>#signature/e0 miss-at=89:54 reason=miss-in-value
 keys  key=deduce:pack(type-parameter-0-0 *, type-parameter-0-1[pack] *..., ...) -> decltype(sizeof(int[requires { dv<type-parameter-0-0 *>()->~type-parameter-0-0::na(); } ? 1 : -1]) + (0 + ... + sizeof(type-parameter-0-1[pack]))) template<type-parameter-0-0, type-parameter-0-1[pack]><S, pack<>...>#signature/e0 rows=2 unaccounted=4 failed parameter-only=2 cert=0
 keys  key=deduce:pack(type-parameter-0-0 *, type-parameter-0-1[pack] *..., ...) -> decltype(sizeof(int[requires { dv<type-parameter-0-0 *>()->~type-parameter-0-0::na(); } ? 1 : -1]) + (0 + ... + sizeof(type-parameter-0-1[pack]))) template<type-parameter-0-0, type-parameter-0-1[pack]><S, pack<>...>#signature/e0 skipped=3 unrecorded=0 text-only=0 through=0
 keys  key=deduce:pack(type-parameter-0-0 *, type-parameter-0-1[pack] *..., ...) -> decltype(sizeof(int[requires { dv<type-parameter-0-0 *>()->~type-parameter-0-0::na(); } ? 1 : -1]) + (0 + ... + sizeof(type-parameter-0-1[pack]))) template<type-parameter-0-0, type-parameter-0-1[pack]><S, pack<>...>#signature/e0 skipped-reason=unknown:3
@@ -262,12 +265,14 @@ keys  key=deduce:pack(type-parameter-0-0 *, type-parameter-0-1[pack] *..., ...) 
 keys  key=deduce:pack(type-parameter-0-0 *, type-parameter-0-1[pack] *..., ...) -> decltype(sizeof(int[requires { dv<type-parameter-0-0 *>()->~type-parameter-0-0::na(); } ? 1 : -1]) + (0 + ... + sizeof(type-parameter-0-1[pack]))) template<type-parameter-0-0, type-parameter-0-1[pack]><S, pack<>...>#signature/e0 place=written:expr@91:15
 keys  key=deduce:pack(type-parameter-0-0 *, type-parameter-0-1[pack] *..., ...) -> decltype(sizeof(int[requires { dv<type-parameter-0-0 *>()->~type-parameter-0-0::na(); } ? 1 : -1]) + (0 + ... + sizeof(type-parameter-0-1[pack]))) template<type-parameter-0-0, type-parameter-0-1[pack]><S, pack<>...>#signature/e0 discarded-only=candidate:pack(type-parameter-0-0 *, type-parameter-0-1[pack] *..., ...) -> decltype(sizeof(int[requires { dv<type-parameter-0-0 *>()->~type-parameter-0-0::na(); } ? 1 : -1]) + (0 + ... + sizeof(type-parameter-0-1[pack]))) template<type-parameter-0-0, type-parameter-0-1[pack]>@87:16 for=written:expr@91:15@91:15
 keys  key=deduce:pack(type-parameter-0-0 *, type-parameter-0-1[pack] *..., ...) -> decltype(sizeof(int[requires { dv<type-parameter-0-0 *>()->~type-parameter-0-0::na(); } ? 1 : -1]) + (0 + ... + sizeof(type-parameter-0-1[pack]))) template<type-parameter-0-0, type-parameter-0-1[pack]><S, pack<>...>#signature/e0 unaccounted-misses=1
+keys  key=deduce:pack(type-parameter-0-0 *, type-parameter-0-1[pack] *..., ...) -> decltype(sizeof(int[requires { dv<type-parameter-0-0 *>()->~type-parameter-0-0::na(); } ? 1 : -1]) + (0 + ... + sizeof(type-parameter-0-1[pack]))) template<type-parameter-0-0, type-parameter-0-1[pack]><S, pack<>...>#signature/e0 miss-at=87:63 reason=miss-in-value
 keys  key=default:arg_default@76:61<S>#1 rows=2 unaccounted=2 cert=0
 keys  key=default:arg_default@76:61<S>#1 place=written:nns@82:25
 keys  key=default:arg_default@76:61<S>#1 made=spec:76:39-76:42 expr 'ret' -> ret@22:15 spec=arg_default@76:61 how=both adl-ns=:: adl-cls=S@13:8 adl-bring=::<-S@13:8 routes=ord(::->ret@22:15),adl-ns(::->ret@22:15) cand=adl(ret@20:35,ret@21:35,ret@22:15)
 keys  key=default:arg_default@76:61<S>#1 made=spec:76:43-76:45 expr 'dv' -> dv<S>@12:22 found=dv@12:22 spec=arg_default@76:61 adl-ns= routes=ord(::->dv@12:22)
 keys  key=default:arg_default@76:61<S>#1 root[0]=decltype(ret(dv<S>()))
 keys  key=default:arg_default@76:61<S>#1 unaccounted-misses=2
+keys  key=default:arg_default@76:61<S>#1 miss-at=76:61 reason=miss-in-key
 keys  key=partial:part@69:27<S, void> rows=1 unaccounted=0 failed cert=1
 keys  key=partial:part@69:27<S, void> fail=sema_no_member at=69:55
 keys  key=partial:part@69:27<S, void> place=subst:sat:sat@75:28<S>
@@ -282,6 +287,7 @@ keys  key=partial:partial@78:27<S, void> place=unplaced reason=unrecorded-select
 keys  key=partial:partial@78:27<S, void> root[0]=S
 keys  key=partial:partial@78:27<S, void> root[1]=failed
 keys  key=partial:partial@78:27<S, void> unaccounted-misses=2
+keys  key=partial:partial@78:27<S, void> miss-at=78:27 reason=miss-in-key
 keys  key=sat:sat@75:28<S> rows=4 unaccounted=2 cert=0
 keys  key=sat:sat@75:28<S> delegation=partial:part@69:27<S, void>
 keys  key=sat:sat@75:28<S> place=written:concept@82:15
@@ -292,5 +298,6 @@ keys  key=sat:sat@75:28<S> made=spec:75:64-75:66 expr 'dv' -> dv<S>@12:22 found=
 keys  key=sat:sat@75:28<S> root[0]=part<S>::v == 0
 keys  key=sat:sat@75:28<S> root[1]=sizeof (ret(dv<S>())) == sizeof(int)
 keys  key=sat:sat@75:28<S> unaccounted-misses=2
+keys  key=sat:sat@75:28<S> miss-at=75:53 reason=miss-in-constraint
 token-less  70:83  builtin-conversion -> (builtin) in=local@70:25 spec=local<S>@70:25 how=builtin
 token-less  91:25  builtin-conversion -> (builtin) in=static_assert@91:1 how=builtin
