@@ -5074,12 +5074,11 @@ impl Substituter<'_, '_, '_> {
             f if self.finds_template_shadow(c) => {
                 // What `c` found, for each declaration of `r`: in place, or
                 // by entity when the lists have another length.
-                let found: Vec<DeclId> = match f {
-                    Some(f) => f.found.clone(),
-                    None => {
-                        let pairs = self.sema.ast.unresolved_found_pairs(c);
-                        pairs.map(|(d, s)| s.unwrap_or(d)).collect()
-                    }
+                let found: Vec<DeclId> = if let Some(f) = f {
+                    f.found.clone()
+                } else {
+                    let pairs = self.sema.ast.unresolved_found_pairs(c);
+                    pairs.map(|(d, s)| s.unwrap_or(d)).collect()
                 };
                 let ast = &self.sema.ast;
                 let slot = |i: usize, d: DeclId| {
