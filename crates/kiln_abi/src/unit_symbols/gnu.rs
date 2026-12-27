@@ -95,6 +95,21 @@ pub(super) fn agrees_class(
     form.verdict.map_or(Ok(()), Err)
 }
 
+/// Whether g++ names the type descriptor of type `q` as kiln does.
+pub(super) fn agrees_type(
+    ast: &Ast,
+    version: u32,
+    apart: &FxHashSet<DeclId>,
+    q: QualType,
+) -> Result<(), Reason> {
+    if !ast.modules.units.is_empty() || !mangle::type_externally_visible(ast, q) {
+        return Err(Reason::NotModelled);
+    }
+    let mut form = Form { ast, version, apart, verdict: None };
+    form.ty(q, DEPTH);
+    form.verdict.map_or(Ok(()), Err)
+}
+
 /// Whether g++ names a template parameter object of class type `ty` as
 /// kiln does: a class without bases whose members are integers,
 /// enumerators and such classes. g++ writes the value of a bit-field with a

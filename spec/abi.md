@@ -2722,6 +2722,12 @@ its type descriptor, which an object writes only for a `typeid`, a `throw`,
 a table or another descriptor that needs it, and with `-fno-rtti` for none
 of the tables; the AST does not record that option.
 
+- *Typeinfo, typeinfo name*: each class with a definition, then the types
+  the unit names in `typeid`, `throw`, a handler or a dynamic exception
+  specification, without reference and top-level cv-qualifiers, and what
+  pointers and pointers to members among them point to. The descriptor of
+  a pointer to a `noexcept` function points to that of the function type
+  without `noexcept` (`_ZTIFvvE`), which has no row.
 - *Vtable*: each dynamic class. *VTT*: each class with virtual bases.
 - *Construction vtable*: one row for each table the VTT points into beside
   the class's own, in the order of the VTT. `base_path` lists the bases
@@ -2897,7 +2903,8 @@ types, pointers and references, and specializations over these types (an
 alias of a dependent type is not among them).
 The tables, type descriptor and thunks of a class are given when the class
 is of these forms, and those of a class in an unnamed namespace or function
-are `NotModelled`. A template parameter object is given when its class has
+are `NotModelled`. The descriptor of another type is given for fundamental
+types, enumerations and pointers to these forms. A template parameter object is given when its class has
 no bases and its members are integers, enumerations and such classes, none
 of them a bit-field or `[[no_unique_address]]`. The
 temporaries of a variable are given with the variable, and g++ numbers them

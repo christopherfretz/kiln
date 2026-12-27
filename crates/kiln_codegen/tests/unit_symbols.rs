@@ -370,6 +370,42 @@ void thrown() { throw n::In(); }
         gnu: &[],
     },
     Case {
+        name: "descriptors of other types",
+        src: "
+namespace std { class type_info { public: virtual ~type_info(); const char* n; }; }
+struct S { int a; }; enum E { e }; namespace n { enum class F : short { f }; struct Inc; } template <class T> struct Of { };
+const std::type_info* named[] = { &typeid(int), &typeid(const S*), &typeid(S**), &typeid(E), &typeid(n::F&), &typeid(const n::F), &typeid(n::Inc*), &typeid(Of<int*>**), &typeid(void*), &typeid(decltype(nullptr)) };
+template <class T> const std::type_info* of() { return &typeid(T); }
+const std::type_info* p = of<long*>();
+const std::type_info* q = &typeid(e + 1u);
+void thrown(int k) { if (k) throw &k; try { throw 1.5f; } catch (const Of<E>*) { } catch (n::F&) { } catch (unsigned char) { } catch (...) { } }
+",
+        idle: &[
+            "_ZNSt9type_infoD0Ev",
+            "_ZNSt9type_infoD1Ev",
+            "_ZNSt9type_infoD2Ev",
+            "_ZTVSt9type_info",
+        ],
+        clang: &[],
+        gnu: &[],
+    },
+    Case {
+        name: "descriptors of functions, arrays and members",
+        src: "
+namespace std { class type_info { public: virtual ~type_info(); const char* n; }; }
+struct S { int a; }; enum E { e }; namespace { enum G { g }; }
+const std::type_info* named[] = { &typeid(int S::*), &typeid(void (S::*)(int) const), &typeid(S(*)(E)), &typeid(int[3]), &typeid(S[]), &typeid(void() noexcept), &typeid(void (*)() noexcept), &typeid(G*) };
+",
+        idle: &[
+            "_ZNSt9type_infoD0Ev",
+            "_ZNSt9type_infoD1Ev",
+            "_ZNSt9type_infoD2Ev",
+            "_ZTVSt9type_info",
+        ],
+        clang: &["_ZTIFvvE","_ZTSFvvE",],
+        gnu: &["_ZTIA3_i","_ZTIA_1S","_ZTIDoFvvE","_ZTIF1S1EE","_ZTIFviE","_ZTIFvvE","_ZTIM1SKFviE","_ZTIM1Si","_ZTIN12_GLOBAL__N_11GE","_ZTIPDoFvvE","_ZTIPF1S1EE","_ZTIPN12_GLOBAL__N_11GE","_ZTSA3_i","_ZTSA_1S","_ZTSDoFvvE","_ZTSF1S1EE","_ZTSFviE","_ZTSFvvE","_ZTSM1SKFviE","_ZTSM1Si","_ZTSN12_GLOBAL__N_11GE","_ZTSPDoFvvE","_ZTSPF1S1EE","_ZTSPN12_GLOBAL__N_11GE",],
+    },
+    Case {
         name: "temporaries",
         src: "
 int sink(int);

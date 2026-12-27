@@ -240,6 +240,9 @@ pub fn unit_symbols(ast: &Ast, compiler: Compiler) -> Vec<UnitSymbol> {
     for d in ast.decls.ids() {
         unit.declaration(d);
     }
+    for q in tables::named_types(ast) {
+        unit.named_type(q);
+    }
     unit.out
 }
 

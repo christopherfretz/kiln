@@ -5,9 +5,11 @@
 use kiln_ast::Ast;
 use kiln_ast::class::SubobjectId;
 use kiln_ast::decl::{DeclFlags, DeclKind, DefinitionBits};
-use kiln_ast::expr::ExprKind;
-use kiln_ast::ids::{DeclId, QualType};
-use kiln_source::fx::FxHashMap;
+use kiln_ast::expr::{ExprKind, TypeidOperand};
+use kiln_ast::ids::{DeclId, ExprId, QualType, StmtId};
+use kiln_ast::stmt::StmtKind;
+use kiln_ast::types::{ExcSpec, TypeFlags, TypeView};
+use kiln_source::fx::{FxHashMap, FxHashSet};
 
 use super::{Family, Reason, Role, Subject, SymbolName, Unit, gnu};
 use crate::mangle::{self, Structor};
@@ -41,6 +43,96 @@ fn takes_member_default(ast: &Ast, d: DeclId) -> bool {
         ast.exprs.children_into(e, &ast.lists, &mut stack);
     }
     false
+}
+
+/// Whether an object can hold a type descriptor of canonical type `q`.
+fn has_descriptor(ast: &Ast, q: QualType) -> bool {
+    match ast.types.canonical_view(q) {
+        TypeView::Builtin(b) => !b.is_placeholder(),
+        TypeView::Pointer(_)
+        | TypeView::MemberPointer { .. }
+        | TypeView::Record(_)
+        | TypeView::Enum(_)
+        | TypeView::Function(_)
+        | TypeView::ConstantArray(_)
+        | TypeView::IncompleteArray(_)
+        | TypeView::Vector { .. }
+        | TypeView::Complex(_)
+        | TypeView::BitInt { .. }
+        | TypeView::Atomic(_) => true,
+        _ => false,
+    }
+}
+
+/// The types whose descriptors the unit names beside those of its classes:
+/// the operands of `typeid` and `throw`, the types of handlers and of
+/// dynamic exception specifications, and what pointers among them point
+/// to. A class with a definition has its rows already.
+pub(super) fn named_types(ast: &Ast) -> Vec<QualType> {
+    let mut stack = Vec::new();
+    for e in (1..=ast.exprs.len() as u32).map(ExprId::new) {
+        match ast.exprs.get(e).kind() {
+            ExprKind::CXXTypeidExpr => stack.push(match ast.exprs.typeid_operand(e) {
+                TypeidOperand::Type(t) => t,
+                TypeidOperand::Expr(x) => ast.exprs.get(x).ty(),
+            }),
+            ExprKind::CXXThrowExpr => {
+                stack.extend(ast.exprs.throw_operand(e).map(|x| ast.exprs.get(x).ty()));
+            }
+            _ => {}
+        }
+    }
+    for s in (1..=ast.stmts.len() as u32).map(StmtId::new) {
+        if ast.stmts.get(s).kind() == StmtKind::CXXCatchStmt {
+            stack.extend(ast.stmts.catch_var(s).and_then(|v| ast.decls.get(v).ty()));
+        }
+    }
+    for d in ast.decls.ids() {
+        let node = ast.decls.get(d);
+        if node.kind().is_function()
+            && let Some(t) = node.ty()
+            && let Some(p) = ast.types.proto_of(t.ty()).or_else(|| ast.types.proto(t))
+            && let ExcSpec::Dynamic(list) = ast.types.exc_spec(p)
+        {
+            stack.extend(ast.types.type_list_types(list));
+        }
+    }
+    stack.reverse();
+    let mut seen = FxHashSet::default();
+    let mut out = Vec::new();
+    while let Some(q) = stack.pop() {
+        let q = if ast.types.is_reference(q) { ast.types.pointee(q).unwrap_or(q) } else { q };
+        let q = QualType::unqual(ast.types.canonical(q).ty());
+        if ast
+            .types
+            .flags(q.ty())
+            .intersects(TypeFlags::DEPENDENT | TypeFlags::INSTANTIATION_DEPENDENT)
+            || !has_descriptor(ast, q)
+            || !seen.insert(q)
+        {
+            continue;
+        }
+        let mut pointee = None;
+        match ast.types.canonical_view(q) {
+            TypeView::Record(d) if ast.definition(d).is_some() => continue,
+            TypeView::Pointer(t) => pointee = Some(t),
+            TypeView::MemberPointer { pointee: t, class } => {
+                stack.push(QualType::unqual(class));
+                pointee = Some(t);
+            }
+            _ => {}
+        }
+        // The descriptor of a pointer to a `noexcept` function points to
+        // that of the function type without it, which the unit need not
+        // have.
+        if let Some(t) = pointee
+            && !ast.types.proto(t).is_some_and(|p| ast.types.exc_spec(p).is_nothrow())
+        {
+            stack.push(t);
+        }
+        out.push(q);
+    }
+    out
 }
 
 impl Unit<'_> {
@@ -78,6 +170,18 @@ impl Unit<'_> {
         let ty = Subject::Type(q);
         self.row(ty, Role::Typeinfo, state, |u| u.type_special(d, q, "_ZTI"));
         self.row(ty, Role::TypeinfoName, state, |u| u.type_special(d, q, "_ZTS"));
+    }
+
+    /// The rows of the type descriptor of `q`, which is no defined class.
+    pub(super) fn named_type(&mut self, q: QualType) {
+        for (role, prefix) in [(Role::Typeinfo, "_ZTI"), (Role::TypeinfoName, "_ZTS")] {
+            self.row(Subject::Type(q), role, Ok(()), |u| {
+                if u.is_gnu() {
+                    gnu::agrees_type(u.ast, u.compiler.version, &u.apart_closures, q)?;
+                }
+                u.spelled(|ast, anon| mangle::mangle_rtti(ast, anon, q, prefix))
+            });
+        }
     }
 
     fn class_special(&mut self, d: DeclId, prefix: &str) -> Result<SymbolName, Reason> {
