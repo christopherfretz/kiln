@@ -2895,15 +2895,18 @@ Three forms made of these are refused, because g++ writes them otherwise:
   `Li3E`); once it is known, the value converted to it
   (`template <class T, class U, U V> struct D`: `D<T, long, 1 + 2>` is
   `1DIT_lLl3EE`). `Ok` is given for a literal of exactly the known type
-  (`D<T, int, 3>`), for an operator over literals while the type is still
-  dependent, in the parameter list of the class template itself
-  (`C<T, 1 + 2>`), and for an argument with a name such as `X<T>::n`.
+  (`D<T, int, 3>`) and for an argument with a name such as `X<T>::n`.
+  An operator over literals with a still dependent parameter type is
+  `Ok` only when that type is another parameter of the same list of the
+  class template itself (`template <class T, T V> struct C` with
+  `C<T, 1 + 2>`). Any other dependent type, such as `typename X<T>::type V`
+  or `decltype(T{}) V`, gives `KnownDivergence`.
   Through an alias template with such a parameter
   (`template <class T, T V> using A = C<T, V>;`) the operator is refused
   (`A<T, 1 + 2>` is `KnownDivergence`): the alias can pass the argument on
   to a parameter of a known type, where g++ keeps the expression and the
   mangler has the constant. It is refused too where a default argument
-  passes it on in parentheses (`class Z = C<T, (V)>`).
+  passes it on (`class Z = C<T, V>` or `class Z = C<T, (V)>`).
 - `std::allocator<T>` as a qualifier, `T` the first parameter of its
   template. g++ may take it for the class template itself and write `Sa`
   without arguments and without a substitution (`srSa5value`,
@@ -2925,8 +2928,9 @@ argument of the return type or of a parameter's type, or of a type reached
 from these through pointers, references, the arguments of specializations
 and the type that directly qualifies a member type or member template
 (`typename B<X<T>::value>::a*`): the qualifier diverges from clang's,
-whatever stands beside it. No other place is looked into, and the reason
-is `NotModelled` where the name stands in such places only:
+whatever stands beside it. An expression pack expansion in a template
+argument (`I<X<T>::value...>`) is looked into and gives `KnownDivergence`.
+The reason is `NotModelled` where the name stands only in these places:
 
 - a function type or an array type (`void (*)(enable_if_t<X<T>::value, T>)`,
   `enable_if_t<X<T>::value, T> (&)[2]`);
@@ -2935,7 +2939,7 @@ is `NotModelled` where the name stands in such places only:
   (`typename B<X<T>::value>::a::b*`);
 - the type an alias template stands for, and an omitted default argument
   (`H<T>`, where `H` or a default argument of it holds `X<T>::value`);
-- a pack expansion, the operand of `decltype`, and a type inside an
+- an expansion of a type pack, the operand of `decltype`, and a type inside an
   expression (`sizeof(I<X<T>::value>)`).
 
 This is about the reason only: `typename B<X<T>::value>::a::b*` is given

@@ -297,6 +297,430 @@ const TWINS: &[(&str, &str)] = &[
     ("H<int (*)[sizeof(A<T>)][T::x]>()", "H<int (*)[T::x][sizeof(A<T>)]>()"),
 ];
 
+/// `args` as the partial specialization of a class template and of a variable
+/// template, both with two parameters, used with `B` and `given`.
+fn partials(args: &str, given: &str) -> [String; 2] {
+    let class = format!(
+        "{COMMON}{PARTIAL}template <class, class> struct S {{ static constexpr int v = 0; }};\n\
+         template <class T> struct S<{args}> {{ static constexpr int v = 1; }};\n\
+         int b = S<{given}>::v;\n"
+    );
+    let variable = format!(
+        "{COMMON}{PARTIAL}template <class, class> constexpr int S = 0;\n\
+         template <class T> constexpr int S<{args}> = 1;\n\
+         int b = S<{given}>;\n"
+    );
+    [class, variable]
+}
+
+const PARTIAL: &str = "\
+template <class...> using Void = void;
+template <class T> using Miss = typename T::x;
+template <class T> using No = typename H<T>::x;
+";
+
+/// The arguments of a partial specialization of a variable template that
+/// stand in front of the failure were substituted, as those of a class
+/// template were (WP-6640). A place behind the failure counts for both.
+#[test]
+fn a_variable_partial_specialization_is_accounted_as_a_class_one() {
+    // The arguments, what they are used with, and whether all is accounted.
+    let forms = [
+        ("T, Void<typename T::x>", "B, void", true),
+        ("T, Void<decltype(T::x)>", "B, void", true),
+        ("T, Void<Miss<T>>", "B, void", true),
+        ("T, No<T>", "B, void", true),
+        ("H<T, C<T>>, Void<typename T::x>", "H<B, int>, void", true),
+        ("Arr<T, sizeof(C<T>)>, Void<typename T::x>", "Arr<B, 4>, void", true),
+        ("Arr<T, T::n>, Void<typename T::x>", "Arr<B, 1>, void", true),
+        ("T *, Void<C<T>, typename T::x>", "B *, void", true),
+        ("T, Void<typename T::x, A<T>>", "B, void", false),
+        ("T, Void<typename T::x, T>", "B, void", false),
+        ("Void<typename T::x>, T", "void, B", false),
+        ("Void<typename T::x>, H<T, C<T>>", "void, H<B, int>", false),
+        ("T, H<int[sizeof(A<T>)][T::x]>", "B, H<int[1][1]>", false),
+    ];
+    for (n, (args, given, accounted)) in forms.into_iter().enumerate() {
+        for (which, source) in partials(args, given).iter().enumerate() {
+            for level in [19, 22] {
+                let tag = format!("reached-partial-{n}-{which}-{level}");
+                let (count, cert) = state(&text(&scratch(&tag), level, source), "partial:S@", &tag);
+                assert_eq!((count == 0, cert), (accounted, accounted), "{tag}: {args}");
+            }
+        }
+    }
+}
+
+/// An argument that is a hard error in front of the failure is reached for
+/// both, so nothing there is taken for substituted that was not.
+#[test]
+fn an_argument_in_front_of_the_failure_is_substituted() {
+    for (n, (args, given)) in [
+        ("Arr<T, sizeof(A<T>)>, Void<typename T::x>", "Arr<B, 1>, void"),
+        ("H<T, A<T>>, Void<typename T::x>", "H<B, int>, void"),
+        ("T, Void<A<T>, typename T::x>", "B, void"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for (which, source) in partials(args, given).iter().enumerate() {
+            for level in [19, 22] {
+                let tag = format!("reached-partial-front-{n}-{which}-{level}");
+                let out = text(&scratch(&tag), level, source);
+                assert!(!out.ok && out.err.contains("TRAP"), "{tag}: {}\n{source}", out.err);
+            }
+        }
+    }
+}
+
+/// Text that is written in front of the failure and is not substituted before
+/// it counts: a declarator written inside out, a vector of dependent size.
+/// g++ substitutes `A<T>` in the first four.
+#[test]
+fn a_partial_specialization_has_no_order_that_is_not_known() {
+    let of_t = [
+        ("T, int (Arr<T, sizeof(A<T>)>::*)(typename T::x)", "B, int (Arr<B, 1>::*)(int)"),
+        ("T, H<int (Arr<T, sizeof(A<T>)>::*)(typename T::x)>", "B, H<int (Arr<B, 1>::*)(int)>"),
+        (
+            "T, int (Arr<T, sizeof(A<T>)>::*)(typename T::x) const",
+            "B, int (Arr<B, 1>::*)(int) const",
+        ),
+        ("T, Arr<T, sizeof(int (Arr<T, sizeof(A<T>)>::*)(typename T::x))>", "B, Arr<B, 16>"),
+        ("T, int (*Arr<T, sizeof(A<T>)>::*)(typename T::x)", "B, int (*Arr<B, 1>::*)(int)"),
+        ("T, int (Arr<T, sizeof(A<T>)>::*)[T::x]", "B, int (Arr<B, 1>::*)[1]"),
+        ("T, int (*(*)(Arr<T, sizeof(A<T>)>))(typename T::x)", "B, int (*(*)(Arr<B, 1>))(int)"),
+        ("T, int (*(*)(Arr<T, sizeof(A<T>)>))[T::x]", "B, int (*(*)(Arr<B, 1>))[1]"),
+        ("T, int (*[sizeof(Arr<T, sizeof(A<T>)>)])(typename T::x)", "B, int (*[1])(int)"),
+        (
+            "T, H<__attribute__((vector_size(sizeof(Arr<T, sizeof(A<T>)>) * 16))) typename T::x>",
+            "B, H<__attribute__((vector_size(16))) int>",
+        ),
+    ];
+    for (n, (args, given)) in of_t.into_iter().enumerate() {
+        for (which, source) in partials(args, given).iter().enumerate() {
+            for level in [19, 22] {
+                let tag = format!("reached-order-{n}-{which}-{level}");
+                let (count, cert) = state(&text(&scratch(&tag), level, source), "partial:S@", &tag);
+                assert!(count > 0 && !cert, "{tag}: {count} {cert}\n{source}");
+            }
+        }
+    }
+}
+
+/// The failure of another template whose place is a guess: the template that
+/// failed is named in the pattern, and in front of that name stands a use of
+/// a template that is not known before the substitution, a template template
+/// parameter or a member template of a dependent type. That use can be the
+/// one that failed, so the text between the two counts in a partial
+/// specialization of a variable template. g++ substitutes `A<T>` in each. For
+/// the other patterns see "Known false certificates", point 3.
+#[test]
+fn a_guessed_failure_behind_an_open_template_takes_nothing_for_substituted() {
+    let mut sources = vec![format!(
+        "{COMMON}{PARTIAL}template <template <class> class> struct Q {{}};\n\
+         template <class, class, class> constexpr int S = 0;\n\
+         template <template <class> class TT, class T, class R> constexpr int\n\
+         S<Q<TT>, H<T, R>, Arr<T, sizeof(TT<T>) + (sizeof(A<T>) + sizeof(Miss<R>))>> = 1;\n\
+         int b = S<Q<Miss>, H<B, R>, Arr<B, 1>>;\n"
+    )];
+    for args in [
+        "decltype(sizeof(typename T::template M<B>) + sizeof(A<T>) + sizeof(typename Y::template M<H<T>>))",
+        "typename T::template M<B>, A<T>, typename Y::template M<H<T>>",
+        "H<typename T::template M<B>>, H<A<T>, typename Y::template M<H<T>>>",
+        "typename T::Self::template M<B>, A<T>, Y::M<H<T>>",
+    ] {
+        sources.push(format!(
+            "{COMMON}{PARTIAL}struct Y {{ using Self = Y; template <class U> using M = typename U::x; }};\n\
+             template <class, class> constexpr int S = 0;\n\
+             template <class T> constexpr int S<T, Void<{args}>> = 1;\n\
+             int b = S<Y, void>;\n"
+        ));
+    }
+    for (n, source) in sources.iter().enumerate() {
+        for level in [19, 22] {
+            let tag = format!("reached-guess-{n}-{level}");
+            let (count, cert) = state(&text(&scratch(&tag), level, source), "partial:S@", &tag);
+            assert!(count > 0 && !cert, "{tag}: {count} {cert}\n{source}");
+        }
+    }
+}
+
+/// Where a template template parameter in the pattern costs a key nothing: in
+/// a class template, in front of a failure whose name is known, and behind
+/// the guessed place, where only the parameter itself counts.
+#[test]
+fn an_open_template_counts_only_in_front_of_a_guess() {
+    const OPEN: &str = "\
+template <class...> using Void = void; template <class T> struct H {}; struct X {};
+template <class T> using Miss = typename T::missing; template <template <class> class> struct Q {};
+";
+    let programs: [(&str, Option<&str>); 3] = [
+        (
+            "template <class, class, class> struct S {};\n\
+             template <template <class> class TT, class T> struct S<Q<TT>, T, Void<Miss<T>>> {};\n\
+             S<Q<H>, X, void> s;\n",
+            None,
+        ),
+        (
+            "template <class, class, class> constexpr int S = 0;\n\
+             template <template <class> class TT, class T> constexpr int S<Q<TT>, T, Void<typename T::missing>> = 1;\n\
+             int s = S<Q<H>, X, void>;\n",
+            None,
+        ),
+        (
+            "template <class, class, class> constexpr int S = 0;\n\
+             template <class T, template <class> class TT> constexpr int S<T, Void<decltype(sizeof(T) + sizeof(Miss<T>))>, Q<TT>> = 1;\n\
+             int s = S<X, void, Q<H>>;\n",
+            Some("Q<TT>> = 1"),
+        ),
+    ];
+    for (n, (program, skipped)) in programs.into_iter().enumerate() {
+        for level in [19, 22] {
+            let tag = format!("reached-open-{n}-{level}");
+            let source = format!("{OPEN}{program}");
+            let out = text(&scratch(&tag), level, &source);
+            let (count, cert) = state(&out, "partial:S@", &tag);
+            assert_eq!((count, cert), (u32::from(skipped.is_some()), skipped.is_none()), "{tag}");
+            let at: Vec<String> = key_lines(&out, "partial:S@", &tag)
+                .iter()
+                .filter_map(|l| Some(l.split_once(" skipped-at=")?.1.to_owned()))
+                .collect();
+            let want = skipped.map(|text| {
+                let col = source.lines().nth(4 - 1).unwrap().find(text).unwrap() + 1;
+                format!("4:{col} reason=unknown")
+            });
+            assert_eq!(at, Vec::from_iter(want), "{tag}");
+        }
+    }
+}
+
+/// The lines of the keys that start with `name`.
+fn key_lines(out: &Out, name: &str, tag: &str) -> Vec<String> {
+    assert!(out.ok, "{tag}: {}", out.err);
+    let start = format!("keys  key={name}");
+    let plain = |l: &str| l.replace("m.cppm:", "");
+    out.dump.lines().filter(|l| l.starts_with(&start)).map(plain).collect()
+}
+
+/// The two forms of a detector, for a class and a variable template: the
+/// failure behind a plain argument, and a name behind the failure. The second
+/// has no certificate. It is withheld: what an alias drops in front of the
+/// failure is not substituted; see spec/ast.md §18.14.15, "Known false
+/// certificates", point 4.
+const DETECTORS: &str = "\
+template <class...> using Void = void;
+struct Z { int z; };
+struct X { int i; };
+template <class, class = void> struct C1 { static constexpr int v = 0; };
+template <class T> struct C1<T, Void<typename T::missing>> { static constexpr int v = 1; };
+template <class, class = void> constexpr int V1 = 0;
+template <class T> constexpr int V1<T, Void<typename T::missing>> = 1;
+template <class, class = void> struct C2 { static constexpr int v = 0; };
+template <class T> struct C2<T, Void<typename T::missing::type>> { static constexpr int v = 1; };
+template <class, class = void> constexpr int V2 = 0;
+template <class T> constexpr int V2<T, Void<typename T::missing::type>> = 1;
+";
+const DETECT: &str = "int a = C1<X>::v + V1<X> + C2<X>::v + V2<X>;\n";
+/// Each key with its count and its certificate.
+const DETECTED: [(&str, (u32, bool)); 4] = [
+    ("partial:C1@", (0, true)),
+    ("partial:V1@", (0, true)),
+    ("partial:C2@", (1, false)),
+    ("partial:V2@", (1, false)),
+];
+
+/// The certificate of the first two keys is right: an edit that gives `X` the
+/// member moves the key, another edit does not. The same edits do the same to
+/// the two keys without one.
+#[test]
+fn an_edit_that_gives_the_member_moves_the_key() {
+    let with = |x: &str, z: &str| {
+        DETECTORS
+            .replace("struct X { int i; };", &format!("struct X {{ int i; {x}}};"))
+            .replace("struct Z { int z; };", &format!("struct Z {{ int z; {z}}};"))
+            + DETECT
+    };
+    let member = "struct missing { using type = int; }; ";
+    for level in [19, 22] {
+        let dump = |which: &str, source: &str| {
+            text(&scratch(&format!("reached-flip-{which}-{level}")), level, source)
+        };
+        let before = dump("before", &with("", ""));
+        let given = dump("given", &with(member, ""));
+        let other = dump("other", &with("", member));
+        let unrelated = dump("unrelated", &with("struct missed { using type = int; }; ", ""));
+        for (name, want) in DETECTED {
+            assert_eq!(state(&before, name, name), want, "{name}, level {level}");
+            let lines = key_lines(&before, name, name);
+            assert_ne!(lines, key_lines(&given, name, name), "{name}, level {level}");
+            assert_eq!(lines, key_lines(&other, name, name), "{name}, level {level}");
+            assert_eq!(lines, key_lines(&unrelated, name, name), "{name}, level {level}");
+        }
+    }
+}
+
+/// A program, the key asked for, an edit that moves it and one that does not.
+type Flip = (&'static str, &'static str, [&'static str; 2], [&'static str; 2]);
+
+/// The same, by what fails: a call, a type behind one that exists, in an
+/// alias, a default argument and the type of a non-type parameter, a pointer
+/// to member; then, without a certificate because a name stands behind the
+/// failed qualifier, the operand in a qualifier and a missing enumerator.
+#[test]
+fn an_edit_that_mends_the_failure_moves_the_key() {
+    let flips: [Flip; 8] = [
+        (
+            "namespace n { struct X {}; }\n\
+             template <class T, class> constexpr bool P = false;\n\
+             template <class T> constexpr bool P<T, Void<decltype(pick(T{}))>> = true;\n\
+             bool b = P<n::X, void>;\n",
+            "partial:P@",
+            ["struct X {};", "struct X {}; int pick(X);"],
+            ["struct X {};", "struct X {}; int puck(X);"],
+        ),
+        (
+            "template <class T> using Try = Void<typename T::first, typename T::first::missing>;\n\
+             template <class T, class = void> constexpr bool P = false;\n\
+             template <class T> constexpr bool P<T, Try<T>> = true;\nbool b = P<S>;\n",
+            "partial:P@",
+            ["struct S : L {};", "struct S : M {};"],
+            ["struct M { ", "struct M { int m; "],
+        ),
+        (
+            "template <class T, class U = Void<typename T::first, typename T::first::missing>>\n\
+             struct Try {};\n\
+             template <class T, class = void> constexpr bool P = false;\n\
+             template <class T> constexpr bool P<T, Void<Try<T>>> = true;\nbool b = P<S>;\n",
+            "partial:P@",
+            ["struct first { };", "struct first { struct missing {}; };"],
+            ["struct M { ", "struct M { int m; "],
+        ),
+        (
+            "template <class T, Void<typename T::first, typename T::first::missing> *N>\n\
+             struct Try {};\n\
+             template <class T, class = void> constexpr bool P = false;\n\
+             template <class T> constexpr bool P<T, Void<Try<T, nullptr>>> = true;\n\
+             bool b = P<S>;\n",
+            "partial:P@",
+            ["struct S : L {};", "struct S : M {};"],
+            ["struct M { ", "struct M { int m; "],
+        ),
+        (
+            "template <class T, class U> constexpr bool P = false;\n\
+             template <class T> constexpr bool P<T, decltype(void(sizeof(int T::Y::*)))> = true;\n\
+             bool b = P<S, void>;\n",
+            "partial:P@",
+            ["struct S : L {};", "struct S : L { struct Y {}; };"],
+            ["struct M { ", "struct M { struct Y {}; "],
+        ),
+        (
+            "template <class T> struct V { using type = void; };\n\
+             template <class T, class U = void> struct P { static constexpr int v = 7; };\n\
+             template <class T> struct P<T, typename V<decltype(miss(T()))>::type> {};\n\
+             P<S> b;\n",
+            "partial:P@",
+            ["struct S : L {};", "struct S : L {}; int miss(S);"],
+            ["struct S : L {};", "struct S : L {}; int hit(S);"],
+        ),
+        (
+            "template <class T> struct V { using type = void; };\n\
+             template <class T, class U = void> constexpr int P = 7;\n\
+             template <class T> constexpr int P<T, typename V<decltype(miss(T()))>::type> = 9;\n\
+             int b = P<S>;\n",
+            "partial:P@",
+            ["struct S : L {};", "struct S : L {}; int miss(S);"],
+            ["struct S : L {};", "struct S : L {}; int hit(S);"],
+        ),
+        (
+            "enum E { SMALL };\n\
+             template <bool, class = void> struct If {};\n\
+             template <class T> struct If<true, T> { using type = T; };\n\
+             template <class T, class = void> struct P { static constexpr int v = 7; };\n\
+             template <class T> struct P<T, typename If<(sizeof(T::LARGEST) >= 0)>::type> {};\n\
+             P<E> b;\n",
+            "partial:P@",
+            ["SMALL }", "SMALL, LARGEST }"],
+            ["struct M { ", "struct M { int m; "],
+        ),
+    ];
+    for (n, (program, name, mends, other)) in flips.into_iter().enumerate() {
+        let source = format!(
+            "template <class...> using Void = void;\nstruct L {{ struct first {{ }}; }};\n\
+             struct M {{ struct first {{ struct missing {{}}; }}; }};\nstruct S : L {{}};\n{program}"
+        );
+        for level in [19, 22] {
+            let lines = |which: &str, [from, to]: [&str; 2]| {
+                assert!(source.contains(from), "{n}: {from}");
+                let tag = format!("reached-mends-{n}-{which}-{level}");
+                let out = text(&scratch(&tag), level, &source.replacen(from, to, 1));
+                if which == "before" {
+                    let want = if program.contains(">::type") { (1, false) } else { (0, true) };
+                    assert_eq!(state(&out, name, &tag), want, "{tag}\n{source}");
+                }
+                key_lines(&out, name, &tag)
+            };
+            let before = lines("before", ["", ""]);
+            assert_ne!(before, lines("mended", mends), "{n}, level {level}");
+            assert_eq!(before, lines("other", other), "{n}, level {level}");
+        }
+    }
+}
+
+/// The four keys are the same from the text, a precompiled header, a module
+/// file and a module file with a declaration image.
+#[test]
+fn the_detector_keys_are_carried() {
+    let used = format!("inline {DETECT}");
+    let read = ["-fsyntax-only", "-fkiln-dump-written-refs"];
+    for level in [19, 22] {
+        let dir = scratch(&format!("reached-detector-routes-{level}"));
+        fs::write(dir.join("h.h"), format!("\n\n{DETECTORS}{used}")).unwrap();
+        fs::write(
+            dir.join("m.cppm"),
+            format!("export module m;\nexport {{\n{DETECTORS}{used}}}\n"),
+        )
+        .unwrap();
+        fs::write(dir.join("t.cpp"), format!("\n\n{DETECTORS}{used}int c = a;\n")).unwrap();
+        fs::write(dir.join("p.cpp"), "int c = a;\n").unwrap();
+        fs::write(dir.join("u.cpp"), "import m;\nint c = a;\n").unwrap();
+        let run = |args: &[&str]| {
+            let out = kiln(&dir, level, args);
+            assert!(out.ok, "{args:?}: {}", out.err);
+            out
+        };
+        let source = run(&[&read[..], &["t.cpp"]].concat());
+        let _ = run(&["-x", "c++-header", "h.h", "-o", "h.pch"]);
+        let _ = run(&["--precompile", "m.cppm", "-o", "plain.pcm"]);
+        let _ = run(&["-fkiln-bmi-image", "--precompile", "m.cppm", "-o", "image.pcm"]);
+        let routes = [
+            ("header", run(&[&read[..], &["-include-pch", "h.pch", "p.cpp"]].concat())),
+            ("module", run(&[&read[..], &["-fmodule-file=m=plain.pcm", "u.cpp"]].concat())),
+            (
+                "image",
+                run(&[&read[..], &["-fkiln-bmi-image", "-fmodule-file=m=image.pcm", "u.cpp"]]
+                    .concat()),
+            ),
+        ];
+        for (name, want) in DETECTED {
+            assert_eq!(state(&source, name, name), want, "{name}, level {level}");
+            let account = |out: &Out| -> Vec<String> {
+                let words = [" rows=", " skipped"];
+                let of = |l: &String| words.iter().any(|w| l.contains(w));
+                key_lines(out, name, name)
+                    .into_iter()
+                    .filter(of)
+                    .map(|l| l.replace("h.h:", ""))
+                    .collect()
+            };
+            let lines = account(&source);
+            assert!(!lines.is_empty(), "{name}");
+            for (route, out) in &routes {
+                assert_eq!(lines, account(out), "{name}, {route}, level {level}");
+            }
+        }
+    }
+}
+
 /// The two programs of a wrong certificate: kiln read `unaccounted=0 cert=1`
 /// for both before this account existed. The given argument is not
 /// substituted into `sizeof(A<T>)`: g++ goes on there and rejects the

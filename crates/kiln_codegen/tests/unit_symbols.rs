@@ -2271,6 +2271,16 @@ fn a_scoped_name_in_a_refused_form_has_its_reason() {
             ("in_expansion", NotModelled),
         ],
     );
+    // An expression pack expands inside the template argument.
+    let expression_pack = "
+template <bool B, class R = void> struct enable_if {};
+template <class R> struct enable_if<true, R> { using type = R; };
+template <class T> struct X { static constexpr bool value = true; };
+template <bool... V> struct Bv {};
+template <class... T> void f(Bv<X<T>::value...>*) {}
+void u() { Bv<true, true>* p = nullptr; f<int, long>(p); }
+";
+    assert_refused(expression_pack, &[("f", KnownDivergence)]);
 }
 
 /// An alias template whose parameter has a dependent type can pass the

@@ -112,4 +112,5 @@ keys  key=partial:Two@43:27<S, void> root[0]=S
 keys  key=partial:Two@43:27<S, void> root[1]=failed
 keys  key=partial:Two@43:27<S, void> unaccounted-delegation=alias:Destroy@18:26<S>
 keys  key=partial:Two@43:27<S, void> unaccounted-misses=3
+keys  key=partial:Two@43:27<S, void> miss-at=43:27 reason=miss-in-key
 token-less  35:54  builtin-conversion -> (builtin) in=Caller@35:26 spec=Caller@35:26 how=builtin

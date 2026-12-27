@@ -10,6 +10,7 @@ use kiln_ast::expr::{ExprDeps, ValueCategory};
 use kiln_ast::ids::{ArgListId, RawId};
 use kiln_ast::templates::Requirement;
 use kiln_ast::types::{TemplateArg, TypeFlags};
+use kiln_ast::written_refs::SkipReason;
 use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_diag::{Diag, DiagId};
 use kiln_oven::{EvalContext, EvalKind};
@@ -226,7 +227,18 @@ impl Substituter<'_, '_, '_> {
             let n = items.len();
             for (i, &r) in items.iter().enumerate() {
                 let was = dependent;
-                if let Some(r) = self.requirement(rq.body, r, at, &mut recs, &mut dependent) {
+                let watch = self.sema.miss_watch();
+                let checked = self.requirement(rq.body, r, at, &mut recs, &mut dependent);
+                let range = |s: &Sema<'_, '_>| match r {
+                    Requirement::Simple(x)
+                    | Requirement::Nested(x)
+                    | Requirement::Compound { expr: x, .. } => {
+                        (s.begin_loc(x), Some(s.ast.end_loc(x)))
+                    }
+                    Requirement::Type(_, loc) => (loc, None),
+                };
+                self.sema.end_miss_watch(watch, SkipReason::MissInRequirement, range);
+                if let Some(r) = checked {
                     new_reqs.push(r);
                 } else {
                     ok = false;
