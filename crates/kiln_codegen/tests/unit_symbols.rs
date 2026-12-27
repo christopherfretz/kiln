@@ -7,7 +7,8 @@
 //! the object, byte for byte, and every symbol of a computed role is an
 //! `Ok` name, but for those a case lists. A compiler that is missing is
 //! counted and reported; `KILN_REQUIRE_LLVM=1` makes a missing `clang++`
-//! a failure. `KILN_GCC` names one more `g++`.
+//! a failure, `KILN_REQUIRE_GNU="13 14 16"` each missing `g++` it lists.
+//! `KILN_GCC` names one more `g++`.
 //!
 //! `KILN_UNIT_SYMBOLS_DUMP=1` prints the rows of every case.
 
@@ -30,6 +31,7 @@ use kiln_source::SourceManager;
 use kiln_source::symbol::Interner;
 
 mod unit_symbols_gnu;
+mod unit_symbols_pairing;
 
 /// A program and what the accessor may leave out for it.
 struct Case {
@@ -841,13 +843,21 @@ fn parse_with(src: &str, level: u32, static_init_facts: bool) -> ParsedTu {
 
 fn try_parse(src: &str, level: u32, static_init_facts: bool) -> Result<ParsedTu, Vec<String>> {
     let opts = ParseOptions { clang_compat: level, static_init_facts, ..ParseOptions::default() };
-    let sm = SourceManager::new();
+    try_parse_in(&SourceManager::new(), src, &opts)
+}
+
+/// [`try_parse`] with the caller's source manager and options.
+fn try_parse_in(
+    sm: &SourceManager,
+    src: &str,
+    opts: &ParseOptions,
+) -> Result<ParsedTu, Vec<String>> {
     let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
     let interner = Arc::new(Interner::new());
     let sink = MemorySink::new();
-    let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+    let engine = DiagEngine::new(sm, &DiagOptions::default(), sink.clone());
     let target = Target::for_arch(Arch::X86_64);
-    let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+    let tu = parse_tu(sm, &interner, file, &engine, target, opts, ConstexprLimits::default());
     let errors: Vec<_> =
         sink.take().into_iter().filter(|d| d.level >= Level::Error).map(|d| d.message).collect();
     if errors.is_empty() { Ok(tu) } else { Err(errors) }
@@ -914,7 +924,14 @@ fn compilers() -> (Vec<Real>, Vec<String>) {
         });
         match found {
             Some(command) => out.push(Real { command, compiler: Compiler::gnu(v) }),
-            None => missing.push(format!("g++-{v}")),
+            None => {
+                let listed = std::env::var("KILN_REQUIRE_GNU").unwrap_or_default();
+                assert!(
+                    !listed.split_whitespace().any(|l| l == v.to_string()),
+                    "KILN_REQUIRE_GNU lists {v} but g++-{v} is missing"
+                );
+                missing.push(format!("g++-{v}"));
+            }
         }
     }
     (out, missing)

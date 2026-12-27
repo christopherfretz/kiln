@@ -19,6 +19,8 @@ use crate::mangle::{self, AnonIds, Structor};
 mod closures;
 mod gnu;
 mod gnu_closures;
+mod gnu_initializers;
+mod holders;
 mod locals;
 
 /// A family of compilers that share a mangler.
@@ -212,6 +214,7 @@ pub fn unit_symbols(ast: &Ast, compiler: Compiler) -> Vec<UnitSymbol> {
         locals: FxHashMap::default(),
         apart_locals: FxHashSet::default(),
         apart_closures: FxHashSet::default(),
+        extending: FxHashSet::default(),
         out: Vec::new(),
     };
     if compiler.is_modelled() {
@@ -228,6 +231,7 @@ pub fn unit_symbols(ast: &Ast, compiler: Compiler) -> Vec<UnitSymbol> {
             let closures = gnu_closures::numbers(ast, &emit, v, &unit.apart_closures);
             unit.anon = unit.anon.with_gnu_qualifiers().with_gnu_names(v, closures.numbers);
             apart.extend(closures.beside_static);
+            unit.extending = gnu_initializers::extending(ast);
         }
         apart.extend(&unit.apart_closures);
         unit.apart_locals = locals::beside_anonymous_unions(ast);
@@ -269,6 +273,8 @@ struct Unit<'a> {
     apart_locals: FxHashSet<DeclId>,
     /// The closure types a family may number otherwise than kiln does.
     apart_closures: FxHashSet<DeclId>,
+    /// The variables that extend the lifetime of a temporary, for g++.
+    extending: FxHashSet<DeclId>,
     out: Vec<UnitSymbol>,
 }
 
@@ -591,6 +597,16 @@ impl Unit<'_> {
         }
     }
 
+    /// Refuses for g++ the symbols that go with the initialization of
+    /// defined variable `d`, unless g++ is known to have them under the
+    /// names kiln spells.
+    fn initialized_alike(&self, d: DeclId) -> Result<(), Reason> {
+        if self.is_gnu() && (self.extending.contains(&d) || !gnu_initializers::runs(self.ast, d)) {
+            return Err(Reason::NotModelled);
+        }
+        Ok(())
+    }
+
     fn local_index(&self, d: DeclId) -> Result<u32, Reason> {
         self.agrees(d)?;
         self.locals.get(&d).copied().ok_or(Reason::NotComputed)
@@ -619,6 +635,7 @@ impl Unit<'_> {
     fn static_local_guard(&mut self, d: DeclId) -> Result<SymbolName, Reason> {
         self.counted_alike(d)?;
         self.exists(self.needs_init(d))?;
+        self.initialized_alike(d)?;
         let index = self.local_index(d)?;
         self.derived_name(d, |ast, anon| mangle::mangle_guard(ast, anon, d, index))
     }
@@ -643,6 +660,7 @@ impl Unit<'_> {
             return Err(Reason::NotModelled);
         }
         self.exists(self.needs_init(d))?;
+        self.initialized_alike(d)?;
         self.derives(d)?;
         self.derived_name(d, |ast, anon| mangle::mangle_guard(ast, anon, d, 0))
     }
@@ -670,6 +688,9 @@ impl Unit<'_> {
     }
 
     fn tls_name(&mut self, d: DeclId, prefix: &str) -> Result<SymbolName, Reason> {
+        if self.definition(d).is_some() {
+            self.initialized_alike(d)?;
+        }
         self.derives(d)?;
         self.derived_name(d, |ast, anon| mangle::mangle_thread_local(ast, anon, d, prefix))
     }
