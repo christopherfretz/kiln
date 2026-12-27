@@ -733,6 +733,7 @@ fn execute_emitting(opts: &Options, emit: &mut dyn FnMut(&str)) -> Result<Vec<Te
     }
     let mut keys_sweep_ratchet_errs = Vec::new();
     if opts.written_ref_keys_sweep {
+        text.push_str(&report::format_slowest_tests(&results, report::KEYS_SWEEP_SLOWEST));
         let rep = cfg.keys_sweep_census.lock().expect("keys sweep census lock poisoned").clone();
         let per_test =
             cfg.keys_sweep_per_test.lock().expect("keys sweep per-test lock poisoned").clone();

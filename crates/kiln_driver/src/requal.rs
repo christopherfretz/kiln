@@ -57,6 +57,7 @@ mod member;
 mod namespace_declarator;
 mod operator;
 mod position;
+mod reason_name;
 mod scopes;
 mod signature;
 mod split;

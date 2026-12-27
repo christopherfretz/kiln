@@ -15,7 +15,7 @@
 25:30-25:31  type  'T' -> T@25:17 in=t@25:33
 25:38-25:39  expr  't' -> t@25:33 in=no_q@25:25
 25:41-25:42  nns  'N' -> N@17:11 in=no_q@25:25 def-only=dependent-object,base=unknown:ord(::->N@17:11)
-25:41-25:42  nns  'N' -> NoQ::N@21:30 spec=no_q<NoQ>@25:25
+25:41-25:42  nns  'N' -> NoQ::N@21:30 spec=no_q<NoQ>@25:25 how=member
 25:44-25:45  type  'B' -> N::B@18:7 q=25:41 in=no_q@25:25 def-only=dependent-object,base=unknown:qual(N@17:11->N::B@18:7)
 25:48-25:49  type  'C' -> N::C@19:7 q=25:41 tilde=25:47 in=no_q@25:25 def-only=dependent-object,base=unknown:qual(N@17:11->N::C@19:7)
 25:48-25:49  type  'C' -> (unresolved) spec=no_q<NoQ>@25:25
@@ -24,7 +24,7 @@
 27:30-27:31  type  'T' -> T@27:17 in=t@27:33
 27:38-27:39  expr  't' -> t@27:33 in=no_f@27:25
 27:41-27:42  nns  'N' -> N@17:11 in=no_f@27:25 def-only=dependent-object,base=unknown:ord(::->N@17:11)
-27:41-27:42  nns  'N' -> NoF::N@22:30 spec=no_f<NoF>@27:25
+27:41-27:42  nns  'N' -> NoF::N@22:30 spec=no_f<NoF>@27:25 how=member
 27:44-27:45  type  'B' -> N::B@18:7 q=27:41 in=no_f@27:25 def-only=dependent-object,base=unknown:qual(N@17:11->N::B@18:7)
 27:44-27:45  type  'B' -> (unresolved) spec=no_f<NoF>@27:25
 27:48-27:49  type  'C' -> N::C@19:7 q=27:41 tilde=27:47 in=no_f@27:25 def-only=dependent-object,base=unknown:qual(N@17:11->N::C@19:7)
@@ -34,7 +34,7 @@
 29:31-29:32  type  'T' -> T@29:17 in=t@29:34
 29:39-29:40  expr  't' -> t@29:34 in=other@29:25
 29:42-29:43  nns  'N' -> N@17:11 in=other@29:25 def-only=dependent-object,base=unknown:ord(::->N@17:11)
-29:42-29:43  nns  'N' -> Other::N@23:32 spec=other<Other>@29:25
+29:42-29:43  nns  'N' -> Other::N@23:32 spec=other<Other>@29:25 how=member
 29:45-29:46  type  'B' -> N::B@18:7 q=29:42 in=other@29:25 def-only=dependent-object,base=unknown:qual(N@17:11->N::B@18:7)
 29:45-29:46  type  'B' -> Other::N::B@23:42 spec=other<Other>@29:25
 29:49-29:50  type  'C' -> N::C@19:7 q=29:42 tilde=29:48 in=other@29:25 def-only=dependent-object,base=unknown:qual(N@17:11->N::C@19:7)
@@ -44,7 +44,7 @@
 31:35-31:36  type  'T' -> T@31:17 in=t@31:38
 31:43-31:44  expr  't' -> t@31:38 in=not_class@31:25
 31:46-31:47  nns  'N' -> N@17:11 in=not_class@31:25 def-only=dependent-object,base=unknown:ord(::->N@17:11)
-31:46-31:47  nns  'N' -> Int::N@24:30 spec=not_class<Int>@31:25
+31:46-31:47  nns  'N' -> Int::N@24:30 spec=not_class<Int>@31:25 how=member
 31:49-31:50  type  'B' -> N::B@18:7 q=31:46 in=not_class@31:25 def-only=dependent-object,base=unknown:qual(N@17:11->N::B@18:7)
 31:49-31:50  type  'B' -> Int::N::B@24:40 spec=not_class<Int>@31:25
 31:53-31:54  type  'B' -> N::B@18:7 q=31:46 tilde=31:52 in=not_class@31:25 def-only=dependent-object,base=unknown:qual(N@17:11->N::B@18:7)

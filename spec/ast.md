@@ -10161,6 +10161,77 @@ per-declaration side/span placement all share the exact same
 straddle scan and `projected_owner`, so the detail query never disagrees with
 the split decision.
 
+##### Names of the refusal reasons (WP-5441)
+
+`RequalReason::name()` and `PlacementReason::name()` give a `&'static str`
+for grouping and reports. The names are part of the public interface:
+
+- A name identifies the variant. A variant that carries a cause (`Landing`,
+  `DirectivePairs`, `DirectiveRespelling`, `Unchanged`, and `RetainedStub`
+  inside `DirectivePairs`) has the name of the cause after a `/`, at every
+  level: `RequalReason::Unchanged(UnchangedDeclarator::CLanguageLinkage(..))`
+  is `Unchanged/CLanguageLinkage`. Such a variant has no name without its
+  cause.
+- No other payload (a declaration, a macro name, a file, a conditional, a
+  linkage record) changes the name.
+- Within each of the two enums, every variant with every cause has a name of
+  its own. `InsideMacroInvocation` is a name in both.
+- A name in use does not change, also not when its variant is renamed. A new
+  variant gets a new name and a line here. The names are written out in the
+  code and are not derived from the `Debug` text, which is not stable.
+- A name is an ASCII identifier, or several joined by `/`.
+
+`Unchanged/CLanguageLinkage` is no refusal, as `RequalReason::Unchanged` is
+none.
+
+Names of `RequalReason`:
+
+```text
+NotLeader NoNameToken InsideMacroInvocation DependentName
+DependentMemberQualifier InjectedClassName NotNamespaceMember HiddenEntity
+DeclaresTag FindsMovedTag DeclaratorId FriendDeclares FriendMemberDeclarator
+KeptClassRedeclaration MemberSpecialization ConversionTypeLookup
+DeclarativeRow QualifierUnstable SignatureUnstable GccPortability
+QualifierGlues QualifierIsMacro TriviaInExtent UnsupportedForm
+TrailingReturnForm TrailingReturnLookup DirectiveSite DirectiveNomination
+Forwarder NoEvidence LayoutNotRecorded
+Unchanged/CLanguageLinkage
+Landing/NoRecord Landing/Restored Landing/Unrecorded Landing/Stringized
+Landing/StringizedUnknown Landing/LengthObserved Landing/Pasted
+Landing/Dropped Landing/Invoked Landing/Directive Landing/Empty
+Landing/NoLandingRow Landing/LandingDiffers Landing/QualifierIsParameter
+Landing/MacroRedefined Landing/EarlierInExpansion
+DirectivePairs/Empty DirectivePairs/DuplicateDirective
+DirectivePairs/DuplicateGuardId DirectivePairs/DifferentOpening
+DirectivePairs/OverlappingNominee
+DirectivePairs/RetainedStub/NoPair DirectivePairs/RetainedStub/Duplicate
+DirectivePairs/RetainedStub/WrongPath
+DirectivePairs/RetainedStub/InlineNamespace
+DirectivePairs/RetainedStub/MacroSite DirectivePairs/RetainedStub/MacroName
+DirectivePairs/RetainedStub/NotDeclarationBoundary
+DirectivePairs/RetainedStub/NotFileScope
+DirectivePairs/RetainedStub/DifferentOpening
+DirectivePairs/RetainedStub/AfterDirective
+DirectivePairs/RetainedStub/PrecedesFirstOpening
+DirectivePairs/RetainedStub/ConflictingDeclaration
+DirectiveRespelling/NotADirective DirectiveRespelling/MacroWritten
+DirectiveRespelling/DuplicateDirective DirectiveRespelling/InferredRespelling
+DirectiveRespelling/PairDirective DirectiveRespelling/UnrespelledCopy
+DirectiveRespelling/ForeignTarget DirectiveRespelling/WrongTarget
+```
+
+Names of `PlacementReason`:
+
+```text
+NotInUnit NotEditable MultipleInstances OutsideIncludeGuard SkippedGroup
+InsideMacroInvocation InsideDirective InsideComment NotMemberBoundary
+InsideLinkageOrExport OpeningSpansFiles UnknownText ConditionalArmChangesScope
+OuterNotEnclosing ConditionalEntry SystemIncludesUserText NoRecord
+```
+
+Tests: `requal::reason_name::tests` in `kiln_driver`, which compare both
+lists with the code.
+
 ### 4.4 Redeclaration chains
 `RedeclGroup { first: DeclId, latest: DeclId, definition: Option<DeclId> }`
 (12 B), shared by all redeclarations; each redeclarable payload stores
@@ -15845,9 +15916,19 @@ classification for the supported patterns.
   forms"): each component it formed so (`TemplState::relooked_nns`)
   gets a row on its resolved pattern entry when it names something else
   than the entry (`W::acme`, `W::acme::B`), with the member's row
-  (`WB::f`). A specialization whose class has no `acme` adds no
-  qualifier rows (WP-3406;
+  (`WB::f`). The row of the first component says where it was looked up:
+  `how` is `Member` and `naming_class` the class of the object, also when a base
+  of it has the name (`'acme' -> Base::acme naming=W`), when it is found through
+  a using-declaration in `W` (the row does not say through which one) and when
+  the pattern found no `acme` and its entry is dependent (`Sema::note_relooked_root`, WP-6274). An `acme` added to
+  `W` then hides the one in `Base`, so a reader must know that `W` was searched
+  (`tests/conformance/written_refs/spec-destructor-qualifier-inherited-name.cpp`).
+  A specialization whose class has no `acme` adds no qualifier rows (WP-3406;
   `tests/conformance/written_refs/spec-member-qualifier-object-class.cpp`).
+  Where the member is overloaded or a member template (`t.acme::B::f(0)`,
+  `t.acme::B::template f<int>()`), no row of a specialization is recorded for
+  the qualifier's names, so there the absence of a row does not say that the
+  class has no such name; only the member's row says what was called (WP-6263).
   Objects of an open local or member class (spec/sema-templates.md, "The
   first name of a member access's qualifier") and what an `operator->`
   returns have the same rows. So has the destructor form
@@ -15860,6 +15941,29 @@ classification for the supported patterns.
   on, so each entry has one row naming its own part
   (`Sema::written_dtor_scope_entry`, WP-6189;
   `tests/conformance/written_refs/spec-destructor-qualifier-template-id.cpp`).
+  If a lookup in `W::acme` fails, a key gets a row `(unresolved)` for the name
+  that failed, be it the last one, a template-id or a name before the last
+  one, and the rows of the names before it, `acme` first; in a constraint too.
+  There any other failed lookup leaves the dependent names of its qualifier
+  without a row, and the key without a certificate for it: whether this
+  access looked `acme` up in the object's class decides, not whether another
+  access of the unit did (`Substituter::relooked_name`). In the key of an
+  attempt (a deduction, an alias template, a default argument) the failed row
+  names as `found=` what the name found and could not use: a template without
+  arguments, an incomplete class, a template that does not take the arguments
+  (`tests/conformance/written_refs/spec-destructor-qualifier-unusable-name.cpp`);
+  and as `naming=` the class that was searched. In the key of a constraint the
+  failed row is `(unresolved)` and has neither, as every unresolved row there
+  (`Sema::key_scope_unresolved_lookup`): it says which name failed, not in which
+  class. The rows of the names before it have both in either key.
+  The entries are resolved at the definition (but not a name before the `~`
+  that is no type there), so no account of the key misses their rows: without
+  them the key would pass as complete and not say that `W::acme` was
+  searched. If `B` was found and only the destroyed object has another type,
+  the row of what was found stays the only one of `~B`, and an attempt that
+  fails there names `~B` as the place; if `acme` was found and is private, it
+  names `acme` (`Sema::note_written_dtor_qualifier_stop`, WP-6274;
+  `tests/conformance/written_refs/spec-destructor-qualifier-failed-lookup.cpp`).
   A first name that the definition does not find, on an object of a
   dependent type or of the current instantiation with a dependent base
   (`this->A::B::m()` with `A` in the base only), has a dependent pattern
@@ -29271,7 +29375,7 @@ a member `AL` and `g<T>` calls a member of that. A client proves the
 result of an edit some other way, per specialization.
 
 **Which entries.** Those whose routes WP-5523 removed, with the one
-exception named below: the unrooted
+exception named below, and the plain type names of WP-6774: the unrooted
 first component of a qualifier after `.` or `->` for which one of the forms
 below holds and which lookup outside the object's class found at namespace
 scope or in a block, and every component rooted at it that a namespace holds.
@@ -29301,16 +29405,44 @@ lookup took the template from the object's class, as g++ does. For an object
 whose class has a dependent base clang takes the block's declaration.
 
 A first component that names a namespace or a namespace alias has a record in
-each form. One that names a type or a template (`this->AL::m()` with
-`using AL = Base;`, `this->TB<T>::m()`) has one only where the type of the
-object's class is not a dependent type, which is so for the pattern of a
-class template and not for an object of dependent type (`t.AL::m()`) or a
-member or local class of a template (`n.AL::m()`, `l.AL::m()`). This is the
-condition of WP-5497, under which such a component had a route until
-WP-5523. The other ones had none, with one exception that has no record: a
-class template (`t.X<In::Tg>::k()`, `l.X<In::Tg>::k()`) whose argument list
-holds a qualified name or a `decltype` had a route, while `t.X<Tag>::k()` had
-none. That was an accident of how the argument is spelled. The form is
+each form. So has one that names a type by a plain name (`AL` with
+`using AL = Base;`): the instantiation looks that name up again in the object's
+class like a namespace's, for an object of dependent type (`t.AL::m()`) and of
+a member or local class of a template (`n.AL::m()`, `l.AL::m()`; WP-6774) as
+for one of a class template with a dependent base (`this->AL::m()`).
+A destructor form whose whole qualifier is that type name (`p->AL::~AL()`,
+`p->AL::~Base()`, `this->AL::~AL()`) has none: the instantiation keeps the type
+that the definition found. In
+
+```cpp
+namespace legacy {
+struct Base { int m(); };
+using AL = Base;
+struct OB { int m(); };
+struct Rd { using AL = OB; };
+template <class T> struct Q {
+  struct K : Base {};
+  int g(K *k) { return k->AL::m(); }
+};
+template <> struct Q<int>::K : Base, OB, Rd {};
+}
+```
+
+`AL` has the record `def-only=templated-class,base=no:ord(legacy->legacy::AL)`;
+`Q<int>::g` names `Rd::AL`, which is a row of that specialization (§18.9.1),
+and `Q<char>::g` has no such row, because its class has no `AL`.
+
+The template of a template-id (`this->TB<T>::m()`) has a record only where the
+type of the object's class is not a dependent type, which is so for the pattern
+of a class template and not for an object of dependent type
+(`t.X<Tag>::k()`) or a member or local class of a template
+(`l.X<Tag>::k()`). This is the condition of WP-5497, under which such a
+component had a route until WP-5523. For the other objects the instantiation
+keeps the template that the definition found, as clang 19 and 22 do (g++ looks
+it up in the object's class), so a record would say of it what is not so. Until
+WP-5523 it had a route there if its argument list held a qualified name or a
+`decltype` (`t.X<In::Tg>::k()`), and none otherwise. That was an accident of
+how the argument is spelled. The form is
 decided once, for the first component, and is the same for all components
 behind it. Where several hold, the first in this order is recorded:
 
@@ -29354,6 +29486,13 @@ has no routes for a concrete object. A `::`-rooted qualifier, a name inside
 a template argument list or a `decltype(...)` specifier, and a qualifier on
 an object that is none of the three have proven routes and no
 definition-only ones.
+
+A destructor name found through a using-declaration in the last namespace
+(`t->A::B::~B()` with `namespace A { using ::B; }`) has its definition-only
+route through that using-declaration for both `B`. The class `B` is what the
+name found, not a class it was looked up in, so the row gets no routes from
+the class's members (WP-6274;
+`tests/conformance/written_refs/def-only-destructor-using-declaration.cpp`).
 
 **Ambiguous lookup.** A record with `ambiguous` set is complete and lists the
 routes of every candidate, so `complete` alone does not say that they lead to
