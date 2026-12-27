@@ -49,6 +49,7 @@ keys  key=alias:is_constructible_impl@14:38<lib::AQ, pack<lib::AQ>...> delegatio
 keys  key=alias:is_constructible_impl@14:38<lib::AQ, pack<lib::AQ>...> place=subst:base-clause:is_constructible@15:39<lib::AQ, pack<lib::AQ>...>
 keys  key=alias:is_constructible_impl@14:38<lib::AQ, pack<lib::AQ>...> root[0]=bool_constant<__is_constructible(lib::AQ, lib::AQ)>
 keys  key=alias:is_constructible_impl@14:38<lib::AQ, pack<lib::AQ>...> unaccounted-misses=1
+keys  key=alias:is_constructible_impl@14:38<lib::AQ, pack<lib::AQ>...> miss-at=14:76 reason=miss-in-trait
 keys  key=alias:is_constructible_impl@14:38<lib::AU, pack<lib::AU>...> rows=0 unaccounted=1 cert=0
 keys  key=alias:is_constructible_impl@14:38<lib::AU, pack<lib::AU>...> skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=alias:is_constructible_impl@14:38<lib::AU, pack<lib::AU>...> delegation=deduce:lib::RU::RU(type-parameter-0-0 &&) -> void template<type-parameter-0-0, (typename lib::id<typename type-parameter-0-0::iterator>::type *)value-parameter-0-1><const lib::RU &>#default1/e0
@@ -57,6 +58,7 @@ keys  key=alias:is_constructible_impl@14:38<lib::AU, pack<lib::AU>...> delegatio
 keys  key=alias:is_constructible_impl@14:38<lib::AU, pack<lib::AU>...> place=subst:base-clause:is_constructible@15:39<lib::AU, pack<lib::AU>...>
 keys  key=alias:is_constructible_impl@14:38<lib::AU, pack<lib::AU>...> root[0]=bool_constant<__is_constructible(lib::AU, lib::AU)>
 keys  key=alias:is_constructible_impl@14:38<lib::AU, pack<lib::AU>...> unaccounted-misses=1
+keys  key=alias:is_constructible_impl@14:38<lib::AU, pack<lib::AU>...> miss-at=14:76 reason=miss-in-trait
 keys  key=base-clause:is_constructible@15:39<lib::AQ, pack<lib::AQ>...> rows=0 unaccounted=0 cert=0
 keys  key=base-clause:is_constructible@15:39<lib::AQ, pack<lib::AQ>...> skipped=0 unrecorded=0 text-only=0 through=1
 keys  key=base-clause:is_constructible@15:39<lib::AQ, pack<lib::AQ>...> delegation=alias:is_constructible_impl@14:38<lib::AQ, pack<lib::AQ>...>

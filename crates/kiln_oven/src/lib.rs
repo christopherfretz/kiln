@@ -510,6 +510,19 @@ pub trait SemaBridge {
     /// The layout of a complete record (via `kiln_abi`); `None` while the
     /// class is incomplete (no definition, or still being defined).
     fn ensure_layout(&mut self, record: DeclId) -> Option<&RecordLayout>;
+    /// [`Self::ensure_layout`] of a class only named behind a pointer or
+    /// reference: the type table fills in its entry, but nothing uses its
+    /// size yet (a warning about such uses must not count it, WP-5906).
+    fn layout_behind_pointer(&mut self, record: DeclId) -> Option<&RecordLayout> {
+        self.ensure_layout(record)
+    }
+    /// Whether [`Self::ensure_layout`] is to be asked again for `record`,
+    /// so far only asked for with [`Self::layout_behind_pointer`], once an
+    /// object of the class is evaluated.
+    fn awaits_layout_use(&self, record: DeclId) -> bool {
+        let _ = record;
+        false
+    }
     /// `__builtin_is_corresponding_member` (`m2` is `Some`: whether the
     /// data members `m1` of class `s1` and `m2` of class `s2` correspond,
     /// [meta.member]/4) or `__builtin_is_pointer_interconvertible_with_class`
@@ -531,7 +544,9 @@ pub trait SemaBridge {
     /// via `kiln_abi`, so `sizeof`/`alignof` agree with layout. `_BitInt(N)`
     /// derives its target size and alignment from `Ast::types().target()` when
     /// this returns `(0, _)`, so bridges do not need to override it for
-    /// `_BitInt` scalars. The default is unknown (`(0, 1)`).
+    /// `_BitInt` scalars. An array of unknown bound has size 0 and its own
+    /// alignment, asked for only under an attributed typedef. The default is
+    /// unknown (`(0, 1)`).
     fn opaque_size_align(&mut self, ty: QualType) -> (u64, u32) {
         let _ = ty;
         (0, 1)
@@ -2179,7 +2194,7 @@ impl Oven {
     ) -> StaticInitEval {
         let modes = (self.fold_float_ub, self.fold_leaks);
         (self.fold_float_ub, self.fold_leaks) = (true, true);
-        let track_c19 = self.clang_compat < 22 && bridge.ast().has_eval_rejected();
+        let track_c19 = self.clang_compat < 22 && bridge.ast().has_value_rejected();
         let saved_checking = if track_c19 {
             if self.has_unverified_vars {
                 let base = self.nested_frame_base();
@@ -2334,13 +2349,12 @@ impl Oven {
         use kiln_ast::decl::VarEvalState;
         let ast = bridge.ast();
         let Some(data) = ast.decls.var(var) else { return false };
-        match data.eval.state() {
-            VarEvalState::Value(_) | VarEvalState::NotConstant => {
-                #[cfg(feature = "op-stats")]
-                trial_stats::no_eval();
-                return matches!(data.eval.state(), VarEvalState::Value(_));
-            }
-            _ => {}
+        if let Some(state @ (VarEvalState::Value(_) | VarEvalState::NotConstant)) =
+            ast.var_eval_state(var)
+        {
+            #[cfg(feature = "op-stats")]
+            trial_stats::no_eval();
+            return matches!(state, VarEvalState::Value(_));
         }
         let Some(init) = data.init else { return false };
         #[cfg(feature = "op-stats")]

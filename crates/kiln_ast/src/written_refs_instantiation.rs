@@ -266,6 +266,10 @@ impl WrittenRefs {
         let has_spec_row = |id| self.specs_of(id).any(|(_, row)| row.flags & SPEC_DEAD == 0);
         let resolved =
             sites().any(|id| ix.instantiation.keyed_sites.contains(&id) || has_spec_row(id));
+        // The rows of a repeated class head are the class's: they are no
+        // witness for the member.
+        let repeated =
+            group.as_ref().is_ok_and(|g| g.part.is_some_and(|p| p.span.part.is_enclosing()));
         let range = self.get(site).range;
         let discarded = range.lo.is_file()
             && range.hi.is_file()
@@ -275,6 +279,7 @@ impl WrittenRefs {
         // Signature matching for an extern can produce rows on its own.
         // A keyed row has no specialization DeclId to distinguish that case.
         let independent_row = resolved
+            && !repeated
             && (!external
                 || sites().any(|id| {
                     self.specs_of(id).any(|(_, row)| {

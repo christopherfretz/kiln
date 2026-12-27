@@ -925,7 +925,36 @@ impl Sema<'_, '_> {
             }
             return self.is_complete(elem);
         }
-        target::is_complete_object(&self.ast, q)
+        // One view for both: every use of a type comes through here.
+        match self.ast.types.canonical_view(q) {
+            TypeView::Atomic(v) => self.is_complete(v),
+            view => target::is_complete_view(&self.ast, view),
+        }
+    }
+
+    /// Whether `q` is an enumeration without a fixed underlying type whose
+    /// enumerator list is being instantiated: incomplete until its closing
+    /// brace ([dcl.enum]/6), so an object of it cannot be made.
+    pub(crate) fn is_open_enum_instance(&self, q: QualType) -> bool {
+        self.ast.types.as_enum(q).and_then(|e| self.ast.definition(e)).is_some_and(|def| {
+            let data = self.ast.decls.enumeration(def);
+            data.is_some_and(|x| x.flags & EnumData::OPEN_INSTANCE != 0)
+        })
+    }
+
+    /// clang `GatherArgumentsForCall`: a parameter's type is complete when
+    /// argument `a` initializes it, here for an enumeration in its own
+    /// list ([`Sema::is_open_enum_instance`]). An overloaded operator in
+    /// operator notation does not ask it, as in clang. False after a
+    /// diagnostic.
+    pub(crate) fn require_param_not_open_enum(&mut self, param: QualType, a: ExprId) -> bool {
+        if !self.is_open_enum_instance(param) {
+            return true;
+        }
+        let at = self.begin_loc(a);
+        let msg = self.diag(DiagId::sema_init_incomplete_type, at).arg(self.ty_arg(param));
+        self.emit(msg);
+        false
     }
 
     /// An operator-function-id (literal-operator-id) declarator written
@@ -6427,6 +6456,7 @@ impl Sema<'_, '_> {
                 // An alias template is not a type (clang
                 // `ActOnAliasDeclaration`).
                 self.diag_typedef_different_kind(tag, name, alias_using, d.name_loc());
+                invalid = true;
             } else {
                 invalid = !self.check_typedef_of_tag(tag, underlying, d.name_loc());
             }
@@ -10631,6 +10661,17 @@ impl Sema<'_, '_> {
             self.discard_initializer(&init);
             return;
         }
+        // [class.abstract]/3 for a type the declarator could not yet tell
+        // to be abstract: a deduced one, or a class template
+        // specialization instantiated just now (clang
+        // `AddInitializerToDecl`'s `RequireNonAbstractType`; of the base
+        // element type, as in `act_on_uninit`).
+        let abs = if self.ast.types.is_array(ty) { self.base_element(ty) } else { ty };
+        if self.require_non_abstract(loc, abs, crate::class::AbstractUse::Variable) {
+            self.invalidate(v);
+            self.discard_initializer(&init);
+            return;
+        }
         let braced = matches!(init, Initializer::List(_));
         let e = self.perform_var_init(v, ty, init, loc, direct);
         if self.ast.exprs.get(e).kind() == ExprKind::CXXParenListInitExpr {
@@ -11833,14 +11874,11 @@ impl Sema<'_, '_> {
         // corresponding declarations must have the same target scope
         // (WP-3806, WP-3825).
         let raw = self.lookup_in_dn(q, dname, LookupKind::Ordinary).found;
-        if raw.is_empty() {
-            self.note_qualified_friend_lookup_miss(q, dname, loc);
-        }
         let mut visible: Vec<DeclId> = Vec::new();
         let mut direct: Vec<DeclId> = Vec::new();
         let mut direct_matches: Vec<(DeclId, DeclId)> = Vec::new();
         let mut seen_firsts: Vec<DeclId> = Vec::new();
-        for x in raw {
+        for &x in &raw {
             if self.kind_of(x) == DeclKind::UsingShadow {
                 if direct_matches.is_empty()
                     && let Some(t) = self.friend_shadow_matches(x, Some(new_fn))
@@ -11926,6 +11964,12 @@ impl Sema<'_, '_> {
         if let Some(&(_, m)) = direct_matches.first() {
             return QualifiedFriendMatch::Matched(m);
         }
+        if raw.is_empty() || !hidden.is_empty() {
+            // The row's routes come from a second lookup of the entity's
+            // name, which finds neither a miss nor a hidden friend: keep
+            // this one (WP-6391).
+            self.note_qualified_redecl_walk(q, dname, LookupKind::Ordinary, loc);
+        }
         if let Some(&(_, m)) = hidden_matches.first() {
             return QualifiedFriendMatch::Matched(m);
         }
@@ -11992,14 +12036,6 @@ impl Sema<'_, '_> {
             requires: d.trailing_requires,
             enable_if: self.new_fn_enable_if(&d.attrs),
             ..NewFn::plain(ty)
-        }
-    }
-
-    /// The direct table includes hidden friends, even when the
-    /// signature-indexed redeclaration search would skip them.
-    fn note_qualified_friend_lookup_miss(&mut self, q: DeclId, dname: DeclName, loc: Loc) {
-        if self.records_namespace_lookup(q, loc) && self.ast.lookup_local(q, dname).is_empty() {
-            self.note_qualified_redecl_walk(q, dname, LookupKind::Ordinary, loc);
         }
     }
 
@@ -12640,7 +12676,7 @@ impl Sema<'_, '_> {
     /// ([temp.class]: it redeclares the template's latest pattern).
     fn tag_redecl_lookup(
         &mut self,
-        n: Symbol,
+        (keyword, n): (TagKeyword, Symbol),
         qualifier: Option<DeclId>,
         use_: TagUse,
         templ: bool,
@@ -12686,9 +12722,12 @@ impl Sema<'_, '_> {
                 let found =
                     self.lookup_qualified_written(q, DeclName::ident(n), LookupKind::Tag, nloc);
                 if self.is_ambiguous_lookup(&found) {
-                    // clang lists these candidates latest-nominated first.
-                    let rev: Vec<DeclId> = found.decls.iter().rev().copied().collect();
-                    self.diagnose_ambiguous_reference(DeclName::ident(n), &rev, false, nloc);
+                    self.diagnose_ambiguous_tag_reference(
+                        keyword,
+                        (n, nloc),
+                        Some(q),
+                        &found.decls,
+                    );
                 }
                 if let Some(via) = friend_via {
                     *via = found.found.last().and_then(|&d| self.ast.shadow_using(d));
@@ -12728,7 +12767,7 @@ impl Sema<'_, '_> {
                     self.lookup_name(n, LookupKind::Tag)
                 };
                 if self.is_ambiguous_lookup(&found) {
-                    self.diagnose_ambiguous_reference(DeclName::ident(n), &found.decls, true, nloc);
+                    self.diagnose_ambiguous_tag_reference(keyword, (n, nloc), None, &found.decls);
                 }
                 found.decls
             }
@@ -13059,7 +13098,7 @@ impl Sema<'_, '_> {
         }
         match use_ {
             TagUse::Reference if !opaque_enum => {
-                let o = self.lookup_name(n, LookupKind::Nested).decls;
+                let o = self.lookup_name(n, LookupKind::Elaborated).decls;
                 self.diagnose_tag_reference_non_tag(keyword, n, &o, nloc)
             }
             TagUse::Reference => false,
@@ -13278,6 +13317,7 @@ impl Sema<'_, '_> {
                 self.check_template_param_shadow(n, nloc);
             }
             let opaque_enum = is_enum && fixed.is_some();
+            self.opaque_enum_uses.declared |= opaque_enum && use_ != TagUse::Definition;
             // [temp.local]/6, [dcl.type.elab]/2: `struct T *p;` whose
             // name finds a type or template template parameter redeclares
             // it (clang `ActOnTag`: diagnosed, then the lookup result is
@@ -13291,7 +13331,7 @@ impl Sema<'_, '_> {
                 Vec::new()
             } else {
                 self.tag_redecl_lookup(
-                    n,
+                    (keyword, n),
                     qualifier,
                     use_,
                     head.is_some(),
@@ -13329,9 +13369,9 @@ impl Sema<'_, '_> {
             }
             if let Some(&p) = found.last()
                 && use_ == TagUse::Reference
-                && qualifier.is_none()
-                && !self.is_elab_only_local(p)
-                && self.diagnose_tag_hidden_by_type_name(keyword, n, p, nloc)
+                && (qualifier.is_some() || !self.is_elab_only_local(p))
+                && !self.ast.is_ambiguous_ordinary_lookup(&found)
+                && self.diagnose_tag_hidden_by_type_name(keyword, (n, nloc), qualifier, p)
             {
                 // clang's recovery: the elaborated name still denotes the tag.
                 return p;
@@ -13906,8 +13946,9 @@ impl Sema<'_, '_> {
         let prev = selected.map(|(d, _, _)| d);
         // The class-key cannot name a typedef or template in the same
         // search. Recovery keeps a tag that was also found.
-        let types = self.lookup_friend_class_name(ns, n, LookupKind::Type);
-        let ty = self.friend_tag_candidates(ns, n, &types).next_back().map(|(d, _, _)| d);
+        let types = self.lookup_friend_class_name(ns, n, LookupKind::Elaborated);
+        let ty = self.friend_tag_candidates(ns, n, &types).next_back();
+        let ty = ty.map(|(d, raw, _)| self.friend_using_typedef_name(ns, n, raw).unwrap_or(d));
         let non_tag = !ambiguous && self.diagnose_friend_tag_non_tag(keyword, n, prev, ty, nloc);
         if let Some((p, raw, rule)) = selected {
             if non_tag || self.tag_matches(p, keyword) {
@@ -13958,6 +13999,39 @@ impl Sema<'_, '_> {
         let in_namespace =
             !walk.in_block && walk.scope.is_some_and(|s| self.ast.first(s) == self.ast.first(ns));
         if found.naming.is_some() || in_namespace { found } else { crate::lookup::Found::default() }
+    }
+
+    /// The typedef-name that `friend class-key name;` finds instead of the
+    /// class `raw` of namespace `ns`: the latest one, when each
+    /// using-declaration through which `ns` has the class names a
+    /// typedef-name for it ([`kiln_ast::Ast::using_result`]).
+    fn friend_using_typedef_name(&self, ns: DeclId, ident: Symbol, raw: DeclId) -> Option<DeclId> {
+        if self.ast.using_result(raw) == raw {
+            return None;
+        }
+        let names = |d: DeclId| self.ast.using_result(d) == d;
+        let first = self.ast.first(self.ast.strip_shadow(raw));
+        let name = DeclName::ident(ident);
+        // A later using-declaration of the class replaces the shadow of an
+        // earlier one in the lookup table, so this reads the declarations.
+        let usings = self
+            .ast
+            .redecls_of(ns)
+            .flat_map(|opening| self.ast.members(opening))
+            .filter(|&d| self.kind_of(d) == DeclKind::Using)
+            .flat_map(|using| self.ast.using_shadows(using));
+        let mut classes = self.ast.lookup_local(ns, name).iter_ordinary().chain(usings);
+        if classes.any(|d| {
+            self.ast.first(self.ast.strip_shadow(d)) == first
+                && self.ast.decls.get(d).name() == name
+                && names(d)
+        }) {
+            return None;
+        }
+        let types = self.lookup_friend_class_name(ns, ident, LookupKind::Type);
+        self.friend_tag_candidates(ns, ident, &types)
+            .rfind(|&(d, raw, _)| self.is_typedef_name(d) && names(raw))
+            .map(|(d, _, _)| d)
     }
 
     /// The closest namespace's own spelling of `target`. Ordinary lookup
@@ -14931,8 +15005,10 @@ impl Sema<'_, '_> {
             .with(DefinitionBits::STRUCTURAL);
         if self.ast.decls.record(r).is_some_and(|x| x.lambda.is_some()) {
             // [expr.prim.lambda.closure]/2: a closure type is not an
-            // aggregate.
-            bits = bits.without(DefinitionBits::AGGREGATE);
+            // aggregate. The rules that read the bits of a class being
+            // finished, such as the deleted copy assignment operator of a
+            // closure with a capture (/13), see that it is a closure type.
+            bits = bits.without(DefinitionBits::AGGREGATE).with(DefinitionBits::LAMBDA);
             let captures = self
                 .ast
                 .decls
@@ -15565,6 +15641,7 @@ impl Sema<'_, '_> {
             self.ast.decls.replace_fixed_enum_int_type(e, t);
         }
         let _ = self.builder().complete_enum_definition(e, computed);
+        self.check_enum_alignment_change(e);
     }
 
     // -- namespaces and linkage --------------------------------------------------
@@ -15954,7 +16031,7 @@ impl Sema<'_, '_> {
         // these probe calls in a constant-evaluated context ([dcl.pre]/12) so
         // `consteval` `size()`/`data()` members never enqueue immediate
         // invocations when the assertion holds.
-        self.enter_constant_evaluated();
+        let context = self.enter_constant_expression();
         let res = (|| {
             let call = |s: &mut Self, sym: Symbol| {
                 let f = s.act_on_member(m, sym, at, at, false);
@@ -15978,7 +16055,7 @@ impl Sema<'_, '_> {
             };
             Some(Some((size, data)))
         })();
-        self.exit_constant_evaluated(None);
+        self.exit_constant_expression(None, context);
         res
     }
 
@@ -19364,7 +19441,7 @@ impl Sema<'_, '_> {
         msg = self.about_name(msg, kiln_diag::SubjectRole::Name, loc, None, name);
         for c in self.ambiguity_order(decls, unqualified) {
             let n = self
-                .diag(DiagId::note_ambiguous_candidate, self.ast.decls.get(c).loc())
+                .diag(DiagId::note_ambiguous_candidate, self.conflict_loc(c))
                 .arg(self.qualified_decl_name(c));
             msg = msg.with_note(n);
         }
@@ -20238,7 +20315,12 @@ impl Sema<'_, '_> {
                 let e = self.check_alignment_expr(*e, loc, syntax)?;
                 a = e.raw();
             }
-            (AttrKind::ALIGNED, Some(AttrArg::Type(t))) => b = t.to_raw(),
+            (AttrKind::ALIGNED, Some(AttrArg::Type(t))) => {
+                match self.opaque_enum_alignas(*t, loc, syntax) {
+                    Some(e) => a = e.raw(),
+                    None => b = t.to_raw(),
+                }
+            }
             // The assumption as written; converted by
             // `act_on_attributed_stmt` once its statement is known.
             (AttrKind::ASSUME, Some(AttrArg::Expr(e))) => a = e.raw(),

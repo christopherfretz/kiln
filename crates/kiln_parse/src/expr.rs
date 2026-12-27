@@ -192,14 +192,26 @@ impl Parser<'_, '_> {
     /// manifestly constant-evaluated (an immediate function context,
     /// [expr.const]/16).
     pub fn parse_constant_expr(&mut self) -> PExpr {
-        let unevaluated = self.s.enter_constant_expression();
+        let context = self.s.enter_constant_expression();
+        self.parse_constant_expr_in(context)
+    }
+
+    /// [`Self::parse_constant_expr`] of a template-argument ([temp.arg]).
+    pub(crate) fn parse_template_argument_expr(&mut self) -> PExpr {
+        let context = self.s.enter_template_argument();
+        self.parse_constant_expr_in(context)
+    }
+
+    /// The constant-expression of the context just entered, left at its
+    /// end.
+    fn parse_constant_expr_in(&mut self, context: kiln_sema::EvalMark) -> PExpr {
         // clang 19's `ActOnConstantExpression` corrects the delayed typos
         // of a constant-expression (a template argument) at once, with no
         // filter (WP-408).
         let typos = self.begin_typo_correction();
         let r = self.parse_cast_expr().and_then(|lhs| self.parse_rhs(lhs, prec::COND));
         self.correct_typos(typos, r.is_some());
-        self.s.exit_constant_expression(r, unevaluated);
+        self.s.exit_constant_expression(r, context);
         r
     }
 
@@ -2130,9 +2142,12 @@ impl Parser<'_, '_> {
         let mut link = RefQualifier::NONE;
         let qual = if self.at_member_qualifier(template_kw) {
             self.s.begin_member_qualifier(e, arrow, self.ident());
+            if template_kw {
+                self.s.note_member_qualifier_template_id(true);
+            }
             let q = self.parse_nested_name_nns();
             self.s.end_member_qualifier();
-            let Ok(q) = q else { return None };
+            let q = q.ok().filter(|&q| self.s.check_member_qualifier(e, arrow, q))?;
             if q.is_some() {
                 link = self.nns_link;
             }
@@ -2439,7 +2454,7 @@ impl Parser<'_, '_> {
             self.s.begin_member_qualifier(e, arrow, self.ident());
             let q = self.parse_nested_name_upto(Some(first_at - 1));
             self.s.end_member_qualifier();
-            let q = q.ok()?;
+            let q = q.ok().filter(|&q| self.s.check_member_qualifier(e, arrow, q))?;
             if self.pos() + 1 != first_at {
                 return None;
             }

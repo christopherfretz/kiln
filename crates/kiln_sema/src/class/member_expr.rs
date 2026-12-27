@@ -442,7 +442,7 @@ impl Sema<'_, '_> {
         if self.ast.decls.get(d).kind().is_function() {
             self.diagnose_deleted_use(d, loc);
         }
-        let nou = if self.unevaluated > 0 { NonOdrUse::Unevaluated } else { NonOdrUse::None };
+        let nou = if self.in_unevaluated() { NonOdrUse::Unevaluated } else { NonOdrUse::None };
         let targs = targs.map(|l| self.resolved_written_arg_list_id(l));
         // The qualifier is kept so that a substitution rebuilds `&C::m`
         // (a local class of a function template) as qualified.
@@ -454,7 +454,7 @@ impl Sema<'_, '_> {
         }) {
             self.ast.exprs.mark_type_dependent(e);
         }
-        let error = self.unevaluated == 0 || self.kind_of(d) == DeclKind::CXXMethod;
+        let error = !self.in_unevaluated() || self.kind_of(d) == DeclKind::CXXMethod;
         self.member_refs.insert(e, MemberRef { decl: d, error, qualified, begin: None });
         e
     }
@@ -2442,7 +2442,11 @@ impl Sema<'_, '_> {
         e
     }
 
-    fn found_using_shadow(&self, found: &crate::lookup::Found, entity: DeclId) -> Option<DeclId> {
+    pub(crate) fn found_using_shadow(
+        &self,
+        found: &crate::lookup::Found,
+        entity: DeclId,
+    ) -> Option<DeclId> {
         let key = self.ast.first(self.ast.strip_shadow(entity));
         found.found.first().copied().filter(|&s| {
             self.kind_of(s) == DeclKind::UsingShadow
@@ -2734,6 +2738,15 @@ impl Sema<'_, '_> {
         None
     }
 
+    /// Whether `p->~T()` is a pseudo-destructor call for the type `t`. A
+    /// vector type is destroyed like a scalar (clang
+    /// `BuildPseudoDestructorExpr` accepts `isVectorType`; libstdc++'s
+    /// `is_destructible` probes `declval<T&>().~T()`). An enumeration in its
+    /// own list is incomplete, so not of a scalar type yet.
+    fn has_pseudo_destructor(&self, t: QualType) -> bool {
+        (self.is_scalar(t) || self.is_vector_type(t)) && !self.is_open_enum_instance(t)
+    }
+
     /// The destructor member access of `obj` naming `destroyed` (found as
     /// `td` by destructor name lookup, `None` when substituted). `name_loc`
     /// is where the destructor name begins (the `~`; the destroyed type
@@ -2830,10 +2843,7 @@ impl Sema<'_, '_> {
             self.written_dtor_name = saved;
             return self.note_dtor_written_type(e, destroyed);
         }
-        // A vector type is destroyed like a scalar (clang
-        // `BuildPseudoDestructorExpr` accepts `isVectorType`; libstdc++'s
-        // `is_destructible` probes `declval<T&>().~T()`).
-        if !self.is_scalar(obj_ty) && !self.is_vector_type(obj_ty) {
+        if !self.has_pseudo_destructor(obj_ty) {
             let msg = self
                 .diag(DiagId::sema_pseudo_dtor_base_not_scalar, op_loc)
                 .arg(self.ty_arg(obj_ty));
@@ -3082,7 +3092,7 @@ impl Sema<'_, '_> {
                 }
                 let ty = self.non_reference(self.ast.decls.get(m).ty().unwrap_or(declared));
                 let e = self.build_member_expr(b, m, ty, arrow, loc, extra);
-                if self.unevaluated == 0 && kind == DeclKind::CXXMethod {
+                if !self.in_unevaluated() && kind == DeclKind::CXXMethod {
                     if let Some(ule) = self.deferring_template_id_use {
                         if self.in_template() {
                             self.exc_spec_needed(m, loc);
@@ -3094,7 +3104,14 @@ impl Sema<'_, '_> {
                     }
                 } else if kind == DeclKind::CXXMethod {
                     self.exc_spec_needed(m, loc);
-                } else if self.unevaluated == 0 && kind == DeclKind::Var {
+                    // A template-id waits for its use point, as above
+                    // (`commit_template_id_use`). `x.f<int>` as an operand
+                    // that is no call is an error, so no valid program
+                    // tells the two points apart.
+                    if self.in_unevaluated_constant() && self.deferring_template_id_use.is_none() {
+                        self.mark_function_named(m, loc);
+                    }
+                } else if !self.in_unevaluated() && kind == DeclKind::Var {
                     self.mark_var_named(e, m, loc, ref_init_missing);
                 }
                 e
@@ -3514,7 +3531,7 @@ impl Sema<'_, '_> {
                  other member access)"
             );
         };
-        let named = method.map(|d| CallCallee { decl: d, overloadable: false, enable_if: true });
+        let named = method.map(|d| CallCallee::method(d, true));
         let Some(conv_args) =
             self.convert_call_args(named, callee, args, braced, &proto, loc, rparen)
         else {
@@ -3537,7 +3554,7 @@ impl Sema<'_, '_> {
             if virtual_pure {
                 self.ast.decls.set_flags(m, DeclFlags::REFERENCED);
                 self.exc_spec_needed(m, at);
-            } else if self.unevaluated == 0 {
+            } else if !self.in_unevaluated() || self.in_unevaluated_constant() {
                 self.mark_function_named(m, at);
             } else {
                 self.exc_spec_needed(m, at);
@@ -3631,9 +3648,9 @@ impl Sema<'_, '_> {
         let fn_ty = self.ast.decls.get(m).ty().unwrap_or(QualType::ERROR);
         // The callee names the member function with no implicit object
         // (not an implicit member access, [expr.prim.id.general]/4).
-        let nou = if self.unevaluated > 0 { NonOdrUse::Unevaluated } else { NonOdrUse::None };
+        let nou = if self.in_unevaluated() { NonOdrUse::Unevaluated } else { NonOdrUse::None };
         let r = self.builder().decl_ref(m, fn_ty, name, None, nou, ExprFlags::NONE);
-        if self.unevaluated == 0 {
+        if !self.in_unevaluated() || self.in_unevaluated_constant() {
             self.mark_function_named(m, name);
         } else {
             self.exc_spec_needed(m, name);
@@ -3642,7 +3659,7 @@ impl Sema<'_, '_> {
             return self.recover_err(kids, loc);
         };
         let f = conv::decay(self, r);
-        let named = Some(CallCallee { decl: m, overloadable: false, enable_if: !resolved });
+        let named = Some(CallCallee::method(m, !resolved));
         let conv_args = self.convert_call_args(named, r, kids, all_braced, &proto, loc, rparen);
         let Some(conv_args) = conv_args else {
             self.note_call_recovery(Some(proto.ret()));
@@ -4012,7 +4029,7 @@ impl Sema<'_, '_> {
         let operand = if self.ast.exprs.get(e).kind() == ExprKind::DeclRefExpr {
             e
         } else {
-            let nou = if self.unevaluated > 0 { NonOdrUse::Unevaluated } else { NonOdrUse::None };
+            let nou = if self.in_unevaluated() { NonOdrUse::Unevaluated } else { NonOdrUse::None };
             let at = self.eloc(e);
             // The qualifier as written and any using-shadow stay on the
             // operand (clang's `DeclRefExpr`), so that instantiation forms
@@ -4051,7 +4068,7 @@ impl Sema<'_, '_> {
                 self.ast.decls.set_flags(d, DeclFlags::REFERENCED);
                 self.exc_spec_needed(d, at);
                 self.note_immediate_ref(operand, d);
-            } else if self.unevaluated == 0 {
+            } else if !self.in_unevaluated() {
                 if let Some(&ule) = self.ovl.template_id_refs.get(&operand) {
                     if self.in_template() {
                         self.exc_spec_needed(d, at);
@@ -4065,6 +4082,11 @@ impl Sema<'_, '_> {
                 }
             } else {
                 self.exc_spec_needed(d, at);
+                if self.in_unevaluated_constant()
+                    && !self.ovl.template_id_refs.contains_key(&operand)
+                {
+                    self.mark_function_named(d, at);
+                }
                 self.note_immediate_ref(operand, d);
             }
         }

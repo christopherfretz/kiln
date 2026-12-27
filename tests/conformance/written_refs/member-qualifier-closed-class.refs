@@ -1,12 +1,12 @@
 10:25-10:27  type  'B1' -> B1@9:8 in=N::B@10:21 routes=ord(::->B1@9:8)
 13:12-13:14  base  'B1' -> B1@9:8 in=C::(unnamed struct at member-qualifier-closed-class.cpp:13:3)@13:3 routes=ord(::->B1@9:8)
 14:20-14:21  expr  'u' -> C::u@13:18 in=C::f@14:7 would-be-dep
-14:22-14:23  nns  'N' -> N@10:11 in=C::f@14:7 def-only=templated-class,base=no:ord(::->N@10:11)
+14:22-14:23  nns  'N' -> N@10:11 in=C::f@14:7 def-only=templated-class,base=no:ord(::->N@10:11) obj-lookup=templated-class,base=no,name,replaceable:{<int>}=not-found
 14:25-14:26  nns  'B' -> N::B@10:21 q=14:22 in=C::f@14:7 def-only=templated-class,base=no:qual(N@10:11->N::B@10:21)
 14:28-14:29  member  'm' -> B1::m@9:17 q=14:25 in=C::f@14:7 would-be-dep
 19:14-19:16  base  'B1' -> B1@9:8 in=O::In::(unnamed struct at member-qualifier-closed-class.cpp:19:5)@19:5 routes=ord(::->B1@9:8)
 20:22-20:23  expr  'u' -> O::In::u@19:20 in=O::In::f@20:9 would-be-dep
-20:24-20:25  nns  'N' -> N@10:11 in=O::In::f@20:9 def-only=templated-class,base=no:ord(::->N@10:11)
+20:24-20:25  nns  'N' -> N@10:11 in=O::In::f@20:9 def-only=templated-class,base=no:ord(::->N@10:11) obj-lookup=templated-class,base=no,name,replaceable:{<int>}=not-found
 20:27-20:28  nns  'B' -> N::B@10:21 q=20:24 in=O::In::f@20:9 def-only=templated-class,base=no:qual(N@10:11->N::B@10:21)
 20:30-20:31  member  'm' -> B1::m@9:17 q=20:27 in=O::In::f@20:9 would-be-dep
 24:40-24:41  type  'T' -> T@24:17 in=(anonymous)@24:41
@@ -15,13 +15,13 @@
 26:3-26:4  type  'L' -> L@25:10 in=l@26:5
 27:10-27:11  expr  'l' -> l@26:5 in=member_of_local@24:24
 27:12-27:13  member  'f' -> L::f@25:34 in=member_of_local@24:24 would-be-dep
-27:14-27:15  nns  'N' -> N@10:11 in=member_of_local@24:24 def-only=templated-class,base=no:ord(::->N@10:11)
+27:14-27:15  nns  'N' -> N@10:11 in=member_of_local@24:24 def-only=templated-class,base=no:ord(::->N@10:11) obj-lookup=templated-class,base=no,name:{<int>}=not-found
 27:17-27:18  nns  'B' -> N::B@10:21 q=27:14 in=member_of_local@24:24 def-only=templated-class,base=no:qual(N@10:11->N::B@10:21)
 27:20-27:21  member  'm' -> B1::m@9:17 q=27:17 in=member_of_local@24:24 would-be-dep
 31:14-31:16  base  'B1' -> B1@9:8 in=D::F@31:10 routes=ord(::->B1@9:8)
 32:9-32:10  type  'F' -> D::F@31:10 in=x@32:12
 32:24-32:25  expr  'x' -> x@32:12 in=D::f@32:7
-32:26-32:27  nns  'N' -> N@10:11 in=D::f@32:7 def-only=templated-class,base=no:ord(::->N@10:11)
+32:26-32:27  nns  'N' -> N@10:11 in=D::f@32:7 def-only=templated-class,base=no:ord(::->N@10:11) obj-lookup=templated-class,base=no,name,replaceable:{<int>}=not-found
 32:29-32:30  nns  'B' -> N::B@10:21 q=32:26 in=D::f@32:7 def-only=templated-class,base=no:qual(N@10:11->N::B@10:21)
 32:32-32:33  member  'm' -> (dependent) q=32:29 in=D::f@32:7 def=1+base
 32:32-32:33  member  'm' def=B1::m@9:17
@@ -47,8 +47,8 @@
 42:33-42:34  type  'T' -> T@42:17 in=l@42:36
 42:30-42:32  template  'SP' -> SP@41:27 in=l@42:36 routes=ord(::->SP@41:27)
 42:48-42:49  expr  'l' -> l@42:36 in=arrow@42:24
-42:51-42:53  nns  'B1' -> B1@9:8 in=arrow@42:24
-42:51-42:53  nns  'B1' -> Other::B1@40:27 spec=arrow<Other>@42:24
+42:51-42:53  nns  'B1' -> B1@9:8 in=arrow@42:24 def-only=dependent-object,base=unknown:ord(::->B1@9:8) obj-lookup=dependent-object,base=unknown,name,replaceable:incomplete(not-known)
+42:51-42:53  nns  'B1' -> Other::B1@40:27 spec=arrow<Other>@42:24 how=member
 42:55-42:56  member  'm' -> (dependent) q=42:51 in=arrow@42:24
 42:55-42:56  member  'm' -> B1::m@9:17 spec=arrow<Same>@42:24
 42:55-42:56  member  'm' -> B2::m@39:17 spec=arrow<Other>@42:24
@@ -57,8 +57,8 @@
 42:49-42:51  operator  '->' -> SP<Same>::operator->@41:41 spec=arrow<Same>@42:24 how=member routes=none search=operator->:member
 43:31-43:32  type  'T' -> T@43:17 in=t@43:33
 43:45-43:46  expr  't' -> t@43:33 in=object@43:24
-43:47-43:49  nns  'B1' -> B1@9:8 in=object@43:24
-43:47-43:49  nns  'B1' -> Other::B1@40:27 spec=object<Other>@43:24
+43:47-43:49  nns  'B1' -> B1@9:8 in=object@43:24 def-only=dependent-object,base=unknown:ord(::->B1@9:8) obj-lookup=dependent-object,base=unknown,name,replaceable:{<Other>}=different(B2);{<Same>}=same(B1)
+43:47-43:49  nns  'B1' -> Other::B1@40:27 spec=object<Other>@43:24 how=member
 43:51-43:52  member  'm' -> (dependent) q=43:47 in=object@43:24
 43:51-43:52  member  'm' -> B1::m@9:17 spec=object<Same>@43:24
 43:51-43:52  member  'm' -> B2::m@39:17 spec=object<Other>@43:24
@@ -77,8 +77,8 @@
 48:13-48:14  type  'P' -> M::P@47:10 in=l@48:15
 47:51-47:52  expr  'p' -> M::P::p@47:17 in=M::P::operator->@47:23 would-be-dep
 48:27-48:28  expr  'l' -> l@48:15 in=M::arrow@48:7
-48:30-48:32  nns  'B1' -> B1@9:8 in=M::arrow@48:7
-48:30-48:32  nns  'B1' -> Other::B1@40:27 spec=M<Other>::arrow@48:7
+48:30-48:32  nns  'B1' -> B1@9:8 in=M::arrow@48:7 def-only=dependent-object,base=unknown:ord(::->B1@9:8) obj-lookup=dependent-object,base=unknown,name,replaceable:incomplete(not-known)
+48:30-48:32  nns  'B1' -> Other::B1@40:27 spec=M<Other>::arrow@48:7 how=member
 48:34-48:35  member  'm' -> (dependent) q=48:30 in=M::arrow@48:7
 48:34-48:35  member  'm' -> B1::m@9:17 spec=M<Same>::arrow@48:7
 48:34-48:35  member  'm' -> B2::m@39:17 spec=M<Other>::arrow@48:7

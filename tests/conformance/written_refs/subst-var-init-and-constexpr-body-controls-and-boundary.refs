@@ -268,10 +268,12 @@ keys  key=base-clause:UseBoundaryTypedef@187:8<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseBoundaryTypedef@187:8<int> place=written:nns@188:15
 keys  key=base-clause:UseBoundaryTypedef@187:8<int> root[0]=IC<bool, HasBoundaryTypedef<int>::value>
 keys  key=base-clause:UseBoundaryTypedef@187:8<int> unaccounted-misses=1
+keys  key=base-clause:UseBoundaryTypedef@187:8<int> miss-at=187:8 reason=miss-in-key
 keys  key=base-clause:UseBoundaryTypedef@187:8<long> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseBoundaryTypedef@187:8<long> place=written:nns@189:16
 keys  key=base-clause:UseBoundaryTypedef@187:8<long> root[0]=IC<bool, HasBoundaryTypedef<long>::value>
 keys  key=base-clause:UseBoundaryTypedef@187:8<long> unaccounted-misses=1
+keys  key=base-clause:UseBoundaryTypedef@187:8<long> miss-at=187:8 reason=miss-in-key
 keys  key=base-clause:UseLibstdCallNt@153:8<const NtFunctor &, pack<const int &>...> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:UseLibstdCallNt@153:8<const NtFunctor &, pack<const int &>...> delegation=constexpr-body:call_nt_libstd@149:16<const NtFunctor &, pack<const int &>...>
 keys  key=base-clause:UseLibstdCallNt@153:8<const NtFunctor &, pack<const int &>...> place=written:nns@154:15

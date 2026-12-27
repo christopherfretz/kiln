@@ -10,6 +10,9 @@ sema_empty_if_body = Warning [EmptyBody] (0) "if statement has empty body";
 sema_empty_range_for_body = Warning [EmptyBody] (0) "range-based for loop has empty body";
 sema_empty_switch_body = Warning [EmptyBody] (0) "switch statement has empty body";
 sema_empty_while_body = Warning [EmptyBody] (0) "while loop has empty body";
+// kiln-only (WP-5906, spec/sema.md §4.2): an `aligned` definition of
+// an opaque enumeration whose alignment this unit has used already.
+sema_enum_alignment_changed = Warning [EnumAlignmentChanged] (3) "definition of {0} changes its alignment from {1} to {2} after that alignment, or the layout of a class with a member of the type, was used";
 sema_enum_bit_int_underlying = Error (1) "{0} is an invalid underlying type";
 sema_enum_constant_in_bool_context = WarningOff [IntInBoolContext] (0) "converting the enum constant to a boolean";
 sema_enum_explicit_instantiation = Error (0) "enumerations cannot be explicitly instantiated";
@@ -211,6 +214,7 @@ sema_gnu_inline_cpp_without_extern = Warning [GnuInlineCppWithoutExtern] (0) "'g
 sema_gnu_inline_requires_inline = Warning [IgnoredAttributes] (0) "'gnu_inline' attribute requires function to be marked 'inline', attribute ignored";
 sema_goto_into_protected_scope = Error (0) "cannot jump from this goto statement to its label";
 sema_hidden_overloaded_virtual = WarningOff [OverloadedVirtual] (2) "'{0}' hides overloaded virtual {1:function|functions}";
+sema_hidden_tag = Error (1) "a type named '{0}' is hidden by a declaration in a different namespace";
 sema_ice_ambiguous_conversion = Error (1) "ambiguous conversion from type {0} to an integral or unscoped enumeration type";
 sema_ice_explicit_conversion = Error (2) "integral constant expression requires explicit conversion from {0} to {1}";
 sema_ice_incomplete_type = Error (1) "integral constant expression has incomplete class type {0}";
@@ -436,6 +440,7 @@ sema_member_fn_drops_quals = Error (3) "'this' argument to member function '{0}'
 sema_member_fn_object_address_space = Error (2) "cannot initialize object parameter of type {0} with an expression of type {1}";
 sema_member_fn_ref_qual_mismatch = Error (3) "'this' argument to member function '{0}' is an {1:lvalue|rvalue}, but function has {2:non-const lvalue|rvalue} ref-qualifier";
 sema_member_name_of_class = Error (1) "member '{0}' has the same name as its class";
+sema_member_not_yet_instantiated = Error (2) "no member '{0}' in {1}; it has not yet been instantiated";
 sema_member_pointer_conv_via_virtual = Error (3) "conversion from pointer to member of class {0} to pointer to member of class {1} via virtual base {2} is not allowed";
 sema_member_qualification = Error (1) "non-friend class member '{0}' cannot have a qualified name";
 sema_member_redeclared = Error (0) "class member cannot be redeclared";

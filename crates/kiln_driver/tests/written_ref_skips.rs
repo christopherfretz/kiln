@@ -532,36 +532,41 @@ fn parameter_only_parts() {
     for v in plain {
         for a in ["Abstract", "Incomplete", "Hard<int>", "Open", "void", "int(int)", "int[2]"] {
             // With the plain and the behind parts left out.
-            for (text, tag, plain, behind) in [
+            for (text, other, args, plain, behind) in [
                 (
                     "template <class T, class V> int g$N(T, Tag<V>, typename T::type * = 0, PLAIN = Any());",
-                    "Tag",
+                    "...",
+                    "Tag<ARG>()",
                     1,
                     0,
                 ),
                 (
                     "template <class T, class V, class = typename T::type> PLAIN g$N(T, V *);",
-                    "pointer_to",
+                    "...",
+                    "pointer_to<ARG>()",
                     3,
                     0,
                 ),
                 (
                     "template <class T, class V> auto g$N(T, Tag<V>, typename T::type * = 0) -> PLAIN;",
-                    "Tag",
+                    "...",
+                    "Tag<ARG>()",
                     1,
                     0,
                 ),
+                // `{}` deduces nothing, so it fits the one element that
+                // `List<ARG>` gives the pack, whatever `ARG` is.
                 (
                     "template <class T, class... V> typename T::type g$N(T, List<V...>, PLAIN...);",
-                    "List",
+                    "int, List<ARG>, int",
+                    "List<ARG>(), {}",
                     2,
                     1,
                 ),
             ] {
-                let text = format!(
-                    "{}\nint g$N(...);\nint x$N = sizeof(::g$N(1, {tag}<{a}>()));",
-                    text.replace("PLAIN", v)
-                );
+                let text =
+                    format!("{text}\nint g$N({other});\nint x$N = sizeof(::g$N(1, {args}));");
+                let text = text.replace("PLAIN", v).replace("ARG", a);
                 texts.push((text, plain, behind));
             }
         }
@@ -581,6 +586,41 @@ fn parameter_only_parts() {
                 let listed = key.at.iter().filter(|(_, word)| word == "parameter-only").count();
                 assert_eq!(listed, *plain as usize, "{tag}: {text}");
                 assert_eq!(key.at.len(), listed + *behind as usize, "{tag}: {text}");
+            }
+        }
+    }
+}
+
+/// `List<ARG>` fixes the pack's length at one, the call has no argument or two
+/// for it, so deduction fails before anything is substituted: there is no key,
+/// and a type that must not be instantiated in the return type is not reached.
+#[test]
+fn pack_length_conflict_has_no_key() {
+    let plain = ["V", "const V", "volatile V", "V &", "const V &", "V &&", "V *", "V *const *"];
+    let mut texts = Vec::new();
+    for v in plain {
+        for a in ["Abstract", "Incomplete", "Hard<int>", "Open", "void", "int(int)", "int[2]"] {
+            for ret in ["typename T::type", "typename Trap<T>::type"] {
+                for (other, args) in [("...", ""), ("int, List<ARG>, int, int", ", {}, {}")] {
+                    let text = format!(
+                        "template <class T, class... V> {ret} g$N(T, List<V...>, {v}...);\n\
+                         int g$N({other});\nint x$N = sizeof(::g$N(1, List<ARG>(){args}));"
+                    );
+                    texts.push(text.replace("ARG", a));
+                }
+            }
+        }
+    }
+    let source = numbered(&texts);
+    for std in ["17", "20", "23"] {
+        for level in [19, 22] {
+            let tag = format!("skips-pack-length-{std}-{level}");
+            // The dump fails on any error, the one in `Trap` included.
+            let keys = keys(&dump(&tag, &source, std, level));
+            for (n, text) in texts.iter().enumerate() {
+                let name = format!("deduce:g{n}(");
+                let key = keys.iter().find(|(k, _)| k.starts_with(&name));
+                assert!(key.is_none(), "{tag}: {key:?}\n{text}");
             }
         }
     }
@@ -1037,8 +1077,8 @@ fn words_of_operands() {
             concept("class T", "sizeof(T) == 4 || Trap<T>::b", "int"),
             vec![(DISJUNCT, 1)],
         ),
-        // A fold in the operand; the argument of a concept-id, which is
-        // substituted with the parameter mapping; the arguments of an
+        // A fold in the operand; the argument of a concept-id, for which the
+        // evidence behind a true `||` is missing; the arguments of an
         // enclosing template, substituted before the check.
         (
             "conjunct_fold",
@@ -1056,7 +1096,7 @@ fn words_of_operands() {
                 "template <class T> concept N = sizeof(T) == 4;\n{}",
                 concept("class T", "sizeof(T) == 1 && N<typename Trap<T>::type>", "int")
             ),
-            vec![(UNKNOWN, 1)],
+            vec![(CONJUNCT, 1)],
         ),
         (
             "disjunct_argument",
@@ -1075,6 +1115,545 @@ fn words_of_operands() {
         ),
     ];
     words_are(&programs);
+}
+
+/// The argument of a concept-id whose conjunction is false is no part of the
+/// skipped operand (spec/ast.md §18.14.15): it is substituted before the
+/// concept is checked, and the key of the clause has its row. The probe reads
+/// 50 when the argument is, with clang 19 and 22, and 7 with g++ 13, 14 and
+/// 16.1.
+#[test]
+fn argument_of_a_false_conjunction() {
+    let source = "\
+struct X {};
+template <class T> struct Tag { friend constexpr auto probe(Tag); };
+template <class T> struct Inj {
+  friend constexpr auto probe(Tag<T>) { return 1; }
+  using type = T;
+};
+template <class T> concept Has = requires { probe(Tag<T>{}); };
+template <class T> concept A = requires { typename T::a; };
+template <class T> concept Any = true;
+template <class T, class U> concept C2 = A<T> && Any<U>;
+template <class T> requires C2<T, typename Inj<T>::type> int f(T);
+int f(...);
+using R = decltype(f(X{}));
+static_assert(Has<X>);
+";
+    for level in [19, 22] {
+        let dump = dump(&format!("skips-argument-{level}"), source, "20", level);
+        let keys = keys(&dump);
+        let of = only(&keys, "sat:C2@", "argument");
+        assert_eq!(of.reasons.get("conjunct-after-unsatisfied"), Some(&1), "{level}: {of:?}");
+        assert_eq!((of.cert.as_str(), of.at.len()), ("0", 1), "{level}: {of:?}");
+        assert_eq!(of.at[0].0, "10:50", "{level}: {of:?}");
+        let made = |l: &str| l.starts_with("keys  key=sat:f@") && l.contains("Inj<X>::type");
+        assert!(dump.lines().any(made), "{level}: {dump}");
+        assert!(dump.lines().any(|l| l.starts_with("keys  key=sat:f@") && l.contains(" rows=1 ")));
+    }
+}
+
+/// Operands behind a false `&&` with a type-constraint, an alias template or
+/// a function object, as [`words_of_operands`].
+#[test]
+fn words_behind_a_false_conjunct() {
+    const CONJUNCT: &str = "conjunct-after-unsatisfied";
+    const UNKNOWN: &str = "unknown";
+    let concept = concept_program;
+    let programs = [
+        (
+            "conjunct_type_constraint",
+            format!(
+                "template <class T> concept N = Trap<T>::b;\n{}",
+                concept("class T", "sizeof(T) == 1 && requires (T t) { { *t } -> N; }", "int")
+            ),
+            vec![(CONJUNCT, 1)],
+        ),
+        // `{ 1 } -> N` depends on no parameter of `C`.
+        (
+            "conjunct_type_constraint_of_int",
+            format!(
+                "template <class T> concept N = sizeof(T) == 4;\n{}",
+                concept("class T", "sizeof(T) == 1 && requires (T t) { t; { 1 } -> N; }", "int")
+            ),
+            vec![(UNKNOWN, 1)],
+        ),
+        (
+            "conjunct_alias",
+            format!(
+                "template <class T, class U> using L = typename As<T, U>::type;\n{}",
+                concept(
+                    "class T",
+                    "sizeof(T) == 1 && requires { typename L<T, typename Trap<T>::type>; }",
+                    "int"
+                )
+            ),
+            vec![(CONJUNCT, 1)],
+        ),
+        // An alias that can drop the parameter, or an argument without one.
+        (
+            "conjunct_alias_other_argument",
+            format!(
+                "template <class T, class U> using L = typename As<T, U>::type;\n{}",
+                concept("class T", "sizeof(T) == 1 && requires { typename L<T, int>; }", "int")
+            ),
+            vec![(UNKNOWN, 1)],
+        ),
+        (
+            "conjunct_alias_dropping",
+            format!(
+                "template <class T> using L = int;\n{}",
+                concept("class T", "sizeof(T) == 1 && sizeof(L<T>) == sizeof(T)", "int")
+            ),
+            vec![(UNKNOWN, 1)],
+        ),
+        (
+            "conjunct_function_object",
+            format!(
+                "struct Fn {{ template <class T> int operator()(T) const; }};\nconstexpr Fn fn{{}};\n{}",
+                concept("class T", "sizeof(T) == 1 && requires (T t) { fn(Trap<T>(), t); }", "int")
+            ),
+            vec![(CONJUNCT, 1)],
+        ),
+        // A concept behind the conjunct whose own body has another one.
+        (
+            "conjunct_in_a_concept",
+            format!(
+                "struct Fn {{ template <class T> int operator()(T) const; }};\nconstexpr Fn fn{{}};\n\
+                 template <class T, class U> concept W2 = sizeof(T) == 2 && requires (U t) {{ fn(t); }};\n{}",
+                concept("class T", "sizeof(T) == 1 && W2<T, T *>", "int")
+            ),
+            vec![(CONJUNCT, 1)],
+        ),
+        // The same operand behind a true `||`.
+        (
+            "disjunct_function_object",
+            format!(
+                "struct Fn {{ template <class T> int operator()(T) const; }};\nconstexpr Fn fn{{}};\n{}",
+                concept("class T", "sizeof(T) == 4 || requires (T t) { fn(t); }", "int")
+            ),
+            vec![(UNKNOWN, 1)],
+        ),
+    ];
+    words_are(&programs);
+}
+
+/// An alias template behind a false `&&` with an argument that names no
+/// parameter: g++ 13 and 14, clang 19 and 22 and kiln replace the alias at
+/// the definition and instantiate `Inj` for that argument (`Has` sees it), so
+/// the operand has no word. An operator in an argument, or a default argument,
+/// does not hide it.
+#[test]
+fn an_alias_with_an_argument_of_its_own() {
+    const COMMON: &str = "\
+struct X {}; struct Y {};
+template <class T> struct Tag { friend constexpr auto probe(Tag); };
+template <class T> struct Inj { friend constexpr auto probe(Tag<T>) { return 1; } using type = T; };
+template <class T> concept Has = requires { probe(Tag<T>{}); };
+template <class T> concept A = requires { typename T::a; };
+template <class T, class...> struct FirstOf { using type = T; };
+template <class... T> using First = typename FirstOf<T...>::type;
+template <bool N, class U> using LB = typename Inj<U>::type;
+template <int N, class U> using LI = typename Inj<U>::type;
+template <class T, class U = Y> using LD = typename Inj<U>::type;
+template <class T, class U = T> using LT = typename Inj<U>::type;
+template <class T, class U = Inj<Y>> using LV = typename Inj<typename U::type>::type;
+template <class T, class... U> using LP = typename Inj<T>::type;
+template <bool N, class... U> using LQ = typename Inj<First<U...>>::type;
+template <class V, class U> using LL = typename Inj<U>::type;
+";
+    const WORD: &str = "conjunct-after-unsatisfied";
+    let programs = [
+        ("less", "LB<(sizeof(T) < 2), int>", "unknown"),
+        ("less_equal", "LB<(sizeof(T) <= 2), int>", "unknown"),
+        ("shift", "LI<(sizeof(T) << 2), int>", "unknown"),
+        ("greater", "LB<(sizeof(T) > 2), int>", "unknown"),
+        ("call", "LI<int(sizeof(T)), int>", "unknown"),
+        ("default", "LD<T>", "unknown"),
+        ("default_class", "LV<T>", "unknown"),
+        ("default_parameter", "LT<T>", WORD),
+        ("default_parameter_no", "LT<int>", "unknown"),
+        ("less_parameter", "LB<(sizeof(T) < 2), T>", WORD),
+        ("greater_parameter", "LB<(sizeof(T) > 2), T>", WORD),
+        ("shift_right_parameter", "LI<(sizeof(T) >> 2), T>", WORD),
+        ("arrow_parameter", "LL<decltype(((T *)nullptr)->m), T>", "unknown"),
+        ("default_written", "LD<T, T *>", WORD),
+        ("empty_pack", "LP<T>", "unknown"),
+        ("pack", "LP<T, T, T *>", WORD),
+    ];
+    for level in [19, 22] {
+        for (name, alias, word) in programs {
+            let tag = format!("skips-alias-{name}-{level}");
+            // Without a word, but nothing is made: the word is given only
+            // when the text shows it.
+            let not_made = word == WORD || matches!(name, "empty_pack" | "arrow_parameter");
+            let made = if not_made { "!" } else { "" };
+            let source = format!(
+                "{COMMON}template <class T> concept C = A<T> && requires {{ typename {alias}; }};\n\
+                 static_assert(!C<X>);\nstatic_assert({made}(Has<int> || Has<Y>));\nstatic_assert(!Has<X>);\n"
+            );
+            let keys = keys(&dump(&tag, &source, "20", level));
+            let of = only(&keys, "sat:C@", &tag);
+            assert_eq!(of.reasons, BTreeMap::from([(word.to_owned(), 1)]), "{tag}: {of:?}");
+            assert_eq!(of.cert, "0", "{tag}: {of:?}");
+        }
+    }
+    // An operator `<` without parentheses, and a `>` behind the list: the
+    // text alone does not show where the list ends.
+    for level in [19, 22] {
+        let tag = format!("skips-alias-angle-{level}");
+        let source = format!(
+            "{COMMON}template <class T> concept C = A<T> && requires {{ LQ<sizeof(T) < 2, int>(0) > 0; }};\n\
+             static_assert(!C<X>);\nstatic_assert(Has<int>);\n"
+        );
+        let keys = keys(&dump(&tag, &source, "20", level));
+        let of = only(&keys, "sat:C@", &tag);
+        assert_eq!(of.reasons, BTreeMap::from([("unknown".to_owned(), 1)]), "{tag}: {of:?}");
+    }
+}
+
+/// An argument behind a false `&&` that names a parameter and is not
+/// dependent, or stands where only the tokens tell, gives the operand no word:
+/// `Has` checks whether kiln makes the class at the definition unless the
+/// argument is `""`. One that is dependent for certain has the word.
+#[test]
+#[allow(clippy::too_many_lines, reason = "one table of programs over one prelude")]
+fn an_argument_that_is_not_dependent() {
+    const COMMON: &str = "\
+template <class T> struct Tag { friend constexpr auto probe(Tag); };
+template <class T> struct Inj {
+  friend constexpr auto probe(Tag<T>) { return 1; }
+  using type = T;
+  static constexpr bool ok = true;
+};
+template <class T> concept Has = requires { probe(Tag<T>{}); };
+template <class T> concept A = sizeof(T) == 99;
+template <class T> concept Any = true;
+template <class T> inline constexpr bool var = Inj<T>::ok;
+template <long N, class... U> using Pack = typename Inj<void(U...)>::type;
+template <long N> using Size = typename Inj<char (*)[N]>::type;
+template <auto V> using Auto = typename Inj<char (*)[sizeof(V)]>::type;
+template <class U> using Id = typename Inj<U>::type;
+template <long N, class U> using Second = typename Inj<U>::type;
+template <class T> typename Inj<T>::type *fun();
+template <class T> typename Inj<T>::type one(int) { throw 1; }
+template <class T> typename Inj<T>::type *over(int);
+template <class T> typename Inj<T>::type *over();
+template <class V, class U = V> using Def = typename Inj<U>::type;
+template <class T> struct Vec {};
+template <class T> struct Hol { T v; constexpr Hol(T t) : v(t) {} };
+template <Hol H> using OfClass = typename Inj<char (*)[sizeof(H)]>::type;
+#define AND_SHORT ,short
+#define M_AND_SHORT m, short
+#define M_AND_TYPE m), decltype(short()
+struct M { int m; };
+";
+    const WORD: &str = "conjunct-after-unsatisfied";
+    // The operand and the argument to probe for an instantiation of `Inj`.
+    let programs = [
+        ("sizeof_value", "requires { typename Size<sizeof(N)>; }", "char (*)[4]"),
+        ("empty_pack", "requires { typename Pack<sizeof(T)>; }", "void()"),
+        ("empty_pack_greater", "requires { typename Pack<(sizeof(T) > 2)>; }", "void()"),
+        ("greater_equal", "requires { typename Pack<sizeof(T) >= 2, int>; }", "void(int)"),
+        ("arrow", "requires (T *p) { typename Pack<sizeof p->m, long>; }", "void(long)"),
+        (
+            "arrow_in_operand",
+            "requires (T *p) { typename Pack<sizeof(p->m), long>; }",
+            "void(long)",
+        ),
+        ("shift_equal", "requires (T p) { typename Pack<sizeof(p >>= 1), long>; }", "void(long)"),
+        ("auto_parameter", "requires { typename Auto<N>; }", ""),
+        ("sizeof_sizeof", "requires { typename Size<sizeof(sizeof(T)) + 1>; }", ""),
+        ("sizeof_cast", "requires (T t) { typename Size<sizeof(static_cast<int>(t)) + 1>; }", ""),
+        ("sizeof_not", "requires { typename Size<sizeof(N == 1)>; }", "char (*)[1]"),
+        ("noexcept_value", "requires { typename Size<noexcept(N) + 1>; }", ""),
+        ("decltype_value", "requires { typename Id<decltype(N) *>; }", ""),
+        ("macro_argument", "requires { typename Second<sizeof(T) AND_SHORT>; }", "short"),
+        ("less", "(Any<Size<sizeof(N) < 5>(T)> == sizeof(T) > 0)", "char (*)[1]"),
+        ("sizeof_comma", "requires (T t) { typename Size<sizeof(t, 1)>; }", ""),
+        ("lambda", "requires { typename Size<([](T *) {}, 4)>; }", ""),
+        // A macro behind `::`, `.` or `->` can write a comma.
+        ("macro_member_type", "requires { typename Def<typename T::M_AND_SHORT>; }", "short"),
+        ("macro_member", "requires (T t) { typename Def<decltype(t.M_AND_TYPE)>; }", "short"),
+        ("macro_arrow", "requires (T *p) { typename Def<decltype(p->M_AND_TYPE)>; }", "short"),
+        ("sizeof_without_parentheses", "requires { typename Size<sizeof N>; }", "char (*)[4]"),
+        ("alignof_value", "requires { typename Size<alignof(N)>; }", "char (*)[4]"),
+        (
+            "sizeof_int_parameter",
+            "requires (int i, T t) { t; typename Size<sizeof(i)>; }",
+            "char (*)[4]",
+        ),
+        ("behind_a_list", "requires { typename Def<Vec<T>, short>; }", "short"),
+        ("placeholder_parameter", "requires { typename OfClass<N>; }", ""),
+        // No alias: a class, a variable and a concept.
+        ("class", "requires { typename Inj<char (*)[sizeof(N)]>::type; }", "char (*)[4]"),
+        ("class_in_concept", "Any<Inj<char (*)[sizeof(N)]>>", ""),
+        ("variable", "var<char (*)[sizeof(N)]>", "char (*)[4]"),
+        ("variable_noexcept", "var<char (*)[noexcept(N) + 1]>", ""),
+        ("function", "requires { fun<char (*)[sizeof(N)]>(); }", "char (*)[4]"),
+        ("function_name", "requires { one<int[sizeof(N)]>; }", ""),
+        ("function_name_less", "requires { one<int[sizeof(N) < 9]>; }", ""),
+        ("function_overloaded", "requires { over<char (*)[sizeof(N)]>(); }", "char (*)[4]"),
+        ("static_member", "Inj<char (*)[sizeof(N)]>::ok", "char (*)[4]"),
+    ];
+    let dependent = [
+        ("value", "requires { typename Size<N>; }"),
+        ("value_sum", "requires { typename Size<N + 1>; }"),
+        ("sizeof_type", "requires { typename Size<sizeof(T)>; }"),
+        ("sizeof_pointer", "requires { typename Size<sizeof(const T *)>; }"),
+        ("sizeof_member", "requires (T *p) { typename Size<sizeof(p->m)>; }"),
+        ("alignof_type", "requires { typename Size<alignof(T)>; }"),
+        ("decltype_call", "requires (T t) { typename Id<decltype(t.f(1)[2])>; }"),
+        ("decltype_step", "requires (T t) { typename Id<decltype(*t++) &&>; }"),
+        ("greater_equal", "requires { typename Pack<sizeof(T) >= 2, T>; }"),
+        ("class_of_value", "requires { typename Id<char (*)[N]>; }"),
+        ("trait", "requires { typename Size<__is_class(T) + 1>; }"),
+        ("one_of_two", "requires { typename Second<sizeof(N) + N, T>; }"),
+        ("variable", "var<char (*)[N]>"),
+        ("template_parameter", "requires { typename Id<TT<int>>; }"),
+        ("class_and_value", "requires { typename Second<N, Inj<T>>; }"),
+        ("function_name", "requires { one<int[N]>; }"),
+        ("function_overloaded", "requires { over<char (*)[N]>(); }"),
+        ("function_call", "requires { over<T>(N); }"),
+    ];
+    for level in [19, 22] {
+        let made = programs.iter().map(|&(name, operand, made)| (name, operand, Some(made)));
+        for (name, operand, made) in made.chain(dependent.iter().map(|&(n, o)| (n, o, None))) {
+            let word = if made.is_some() { "unknown" } else { WORD };
+            let tag = format!("skips-dependent-{word}-{name}-{level}");
+            let made = made.filter(|m| !m.is_empty());
+            let check = match (name, made) {
+                // The false left atom skips the right one in clang 19/22 and g++ 13/14/16.
+                ("variable", Some(ty)) => format!("static_assert(!Has<{ty}>);\n"),
+                (_, Some(ty)) => format!("static_assert(Has<{ty}>);\n"),
+                (_, None) => String::new(),
+            };
+            let source = format!(
+                "{COMMON}template <class T, int N, template <class> class TT> concept C = A<T> && {operand};\n\
+                 static_assert(!C<M, 3, Tag>);\n{check}"
+            );
+            let keys = keys(&dump(&tag, &source, "20", level));
+            let of = only(&keys, "sat:C@", &tag);
+            assert!(of.reasons.keys().eq([word]), "{tag}: {of:?}");
+        }
+    }
+}
+
+/// Where the word is given: also in the constraint of a member template of an
+/// ordinary class; not in that of a friend, of a member of a class template
+/// or of a generic lambda.
+#[test]
+fn places_of_a_false_conjunct() {
+    const COMMON: &str = "\
+struct X { friend int late(X); };
+template <class T> concept A = requires { typename T::a; };
+template <class T> concept Any = true;
+template <class T> struct Inj { using type = T; };
+";
+    const CLAUSE: &str = "template <class T> requires A<T> && Any<typename Inj<T>::type>";
+    const WORD: &str = "conjunct-after-unsatisfied";
+    let programs = [
+        ("namespace", format!("{CLAUSE} int f(T); int f(...); int r = sizeof(f(1));"), "f", WORD),
+        (
+            "member",
+            format!(
+                "struct S {{ {CLAUSE} static int f(T); static int f(...); }}; int r = sizeof(S::f(1));"
+            ),
+            "S::f",
+            WORD,
+        ),
+        (
+            "nested_member",
+            format!(
+                "struct S {{ struct N {{ {CLAUSE} static int f(T); static int f(...); }}; }}; int r = sizeof(S::N::f(1));"
+            ),
+            "S::N::f",
+            WORD,
+        ),
+        (
+            "member_class",
+            format!(
+                "struct S {{ template <class T> struct N {{}}; {CLAUSE} struct N<T *> {{}}; }}; S::N<int *> n;"
+            ),
+            "S::N",
+            WORD,
+        ),
+        (
+            "conversion",
+            format!("struct S {{ {CLAUSE} operator T(); operator int(); }}; int r = S();"),
+            "S::operator",
+            WORD,
+        ),
+        (
+            "template_member",
+            format!(
+                "template <class V> struct S {{ {CLAUSE} static int f(T); static int f(...); }}; int r = sizeof(S<int>::f(1));"
+            ),
+            "S<int>::f",
+            "unknown",
+        ),
+        (
+            "friend",
+            format!(
+                "struct S {{ {CLAUSE} friend int f(S, T) {{ return 0; }} }}; int f(...); int r = sizeof(f(S(), 1));"
+            ),
+            "S::f",
+            "unknown",
+        ),
+    ];
+    // The key of a lambda's clause has no list of its places at all.
+    let lambda =
+        "auto l = []<class T>(T) requires A<T> && Any<typename Inj<T>::type> { return 0; };
+template <class L> concept Calls = requires (L l) { l(1); };
+bool r = Calls<decltype(l)>;
+";
+    for level in [19, 22] {
+        let dump =
+            dump(&format!("skips-place-lambda-{level}"), &format!("{COMMON}{lambda}"), "20", level);
+        assert!(dump.contains("key=sat:l::(lambda #1)::operator()@"), "{dump}");
+        assert!(!dump.contains(WORD), "{dump}");
+    }
+    for level in [19, 22] {
+        for (name, text, key, word) in &programs {
+            let tag = format!("skips-place-{name}-{level}");
+            let keys = keys(&dump(&tag, &format!("{COMMON}{text}\n"), "20", level));
+            let of: Vec<_> = keys
+                .iter()
+                .filter(|(k, v)| k.starts_with(&format!("sat:{key}")) && !v.reasons.is_empty())
+                .collect();
+            assert_eq!(of.len(), 1, "{tag}: {keys:?}");
+            assert_eq!(of[0].1.reasons, BTreeMap::from([((*word).to_owned(), 1)]), "{tag}: {of:?}");
+        }
+    }
+}
+
+/// Names behind a false `&&` that depend on no template parameter: a
+/// parameter of a requires-expression of a builtin type or a pointer to one,
+/// and an enumerator, instantiate nothing, nor does the object of a call. Any
+/// other such name takes the word away.
+#[test]
+fn names_behind_a_false_conjunct() {
+    const WORD: &str = "conjunct-after-unsatisfied";
+    const NAMES: &str = "\
+namespace fx { enum class M { a }; enum U { u }; enum class O : int; template <class... U> int ov(U...); }
+namespace fy { enum V { v }; }
+struct Cl { enum E { e }; };
+template <class T> struct Tm { enum E { e }; };
+using enum fx::M;
+using fx::u;
+using namespace fy;
+using enum Tm<int>::E;
+struct Fn { template <class... T> int operator()(T...) const; };
+constexpr Fn fn{};
+template <class X> struct FnT { template <class... T> int operator()(T...) const; };
+constexpr FnT<int> fnt{};
+int gv;
+int *gp;
+template <class T> concept Every = true;
+";
+    let programs = [
+        ("form", "requires (T t, char *p) { fx::ov(p, p, t, fx::M::a, 6); }", WORD),
+        (
+            "parameter",
+            "requires (T t, int i, const char *p) { fx::ov(t, i, p, sizeof(Trap<T>)); }",
+            WORD,
+        ),
+        ("enumerator", "requires (T t) { fx::ov(t, fx::U::u, sizeof(Trap<T>)); }", WORD),
+        ("using", "requires (T t) { fx::ov(t, a, u, v, sizeof(Trap<T>)); }", WORD),
+        ("enumeration", "requires (T t) { fx::M(sizeof(Trap<T>)); }", WORD),
+        ("class_parameter", "requires (T t, Cl c) { fx::ov(t, c); }", "unknown"),
+        ("class_pointer", "requires (T t, Cl *c) { fx::ov(t, c); }", "unknown"),
+        ("pointer_pointer", "requires (T t, char **p) { fx::ov(t, p); }", "unknown"),
+        ("specialization_parameter", "requires (T t, Tm<int> *c) { fx::ov(t, c); }", "unknown"),
+        ("template_enumerator", "requires (T t) { fx::ov(t, Tm<int>::e); }", "unknown"),
+        ("template_enumerator_using", "requires (T t) { fx::ov(t, e); }", "unknown"),
+        ("class_in_front", "requires (T t) { fx::ov(t, Cl::e); }", "unknown"),
+        ("opaque", "requires (T t) { fx::ov(t, fx::O(1)); }", "unknown"),
+        ("variable", "requires (T t) { fn(gv, t); }", WORD),
+        ("variable_of_a_specialization", "requires (T t) { fnt(t); }", "unknown"),
+        ("pointer_variable", "requires (T t) { fn(gp, t); }", "unknown"),
+        ("reference_parameter", "requires (T t, int &i) { fn(t, i); }", "unknown"),
+        ("concept_of_a_type", "requires (T t) { t; requires Every<int>; }", "unknown"),
+    ];
+    let programs = programs.map(|(tag, operand, word)| {
+        let text = format!("sizeof(T) == 1 && {operand}");
+        let program = format!("{NAMES}{}", concept_program("class T", &text, "int"));
+        (tag, program, vec![(word, 1)])
+    });
+    words_are(&programs);
+}
+
+/// A variable of a class behind a false `&&`: a conversion of it instantiates
+/// the conversion function at the definition in kiln (`Has` sees it), clang 19
+/// and 22 and g++ 13, 14 and 16.1, so the operand has the word only when the
+/// variable is the object of a call.
+#[test]
+fn a_class_variable_behind_a_false_conjunct() {
+    const COMMON: &str = "\
+template <class T> struct Tag { friend constexpr auto probe(Tag); };
+template <class T> struct Inj {
+  friend constexpr auto probe(Tag<T>) { return 1; }
+  using type = T;
+};
+template <class T> concept Has = requires { probe(Tag<T>{}); };
+template <class T> concept A = sizeof(T) == 99;
+struct Cv {
+  template <class U, class = typename Inj<U *>::type> constexpr operator U() const { return U(1); }
+  template <class U> int operator()(U) const;
+};
+namespace ns { inline constexpr Cv cv{}; }
+using ns::cv;
+";
+    const WORD: &str = "conjunct-after-unsatisfied";
+    // The operand, and the type `cv` is converted to.
+    let programs = [
+        ("condition", "requires { cv ? N : 1; }", "bool"),
+        ("cast", "requires (T p) { static_cast<int>(cv), p; }", "int"),
+        ("not", "requires (T p) { !cv, p; }", "bool"),
+        ("and", "requires { cv && sizeof(T); }", "bool"),
+        ("list", "requires (T p) { int{cv}, p; }", "int"),
+        ("argument", "requires (T p) { cv(p, cv); }", ""),
+        ("call", "requires (T p) { cv(p); }", WORD),
+        ("qualified_call", "requires (T p) { ns::cv (p) + sizeof(T); }", WORD),
+    ];
+    for level in [19, 22] {
+        for (name, operand, to) in programs {
+            let word = if to == WORD { WORD } else { "unknown" };
+            let made = !to.is_empty() && to != WORD;
+            let check = if made { format!("static_assert(Has<{to} *>);\n") } else { String::new() };
+            let source = format!(
+                "{COMMON}template <class T, int N> concept C = A<T> && {operand};\n\
+                 static_assert(!C<char, 3>);\n{check}"
+            );
+            let tag = format!("skips-class-variable-{name}-{level}");
+            let keys = keys(&dump(&tag, &source, "20", level));
+            let of = only(&keys, "sat:C@", &tag);
+            assert!(of.reasons.keys().eq([word]), "{tag}: {of:?}");
+        }
+    }
+}
+
+/// In a nested requirement kiln instantiates the right side of a false `&&`:
+/// no word there, and no certificate.
+#[test]
+fn false_conjunct_in_a_nested_requirement() {
+    let operands = ["Any<T>", "(sizeof(Inj<T>) > 0)", "requires { typename Inj<T>::type; }"];
+    for level in [19, 22] {
+        for (n, operand) in operands.into_iter().enumerate() {
+            let source = format!(
+                "struct X {{}};\ntemplate <class T> struct Inj {{ using type = T; }};\n\
+                 template <class T> concept A = requires {{ typename T::a; }};\n\
+                 template <class T> concept Any = sizeof(Inj<T>) > 0;\n\
+                 template <class T> concept C = requires {{ requires A<T> && {operand}; }};\n\
+                 bool r = C<X>;\n"
+            );
+            let tag = format!("skips-nested-{n}-{level}");
+            let keys = keys(&dump(&tag, &source, "20", level));
+            let of = only(&keys, "sat:C@", &tag);
+            assert_eq!(of.cert, "0", "{tag}: {of:?}");
+            assert_eq!(of.reasons, BTreeMap::from([("unknown".to_owned(), 1)]), "{tag}: {of:?}");
+        }
+    }
 }
 
 /// The word of the pack elements behind one that failed, as
