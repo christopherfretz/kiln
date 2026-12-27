@@ -5,13 +5,14 @@
 use kiln_ast::Ast;
 use kiln_ast::class::SubobjectId;
 use kiln_ast::decl::{DeclFlags, DeclKind, DefinitionBits};
-use kiln_ast::expr::{CastKind, ExprKind, TypeidOperand};
+use kiln_ast::expr::{BinaryOp, ExprKind, TypeidOperand};
 use kiln_ast::ids::{DeclId, ExprId, QualType, StmtId};
 use kiln_ast::stmt::StmtKind;
 use kiln_ast::types::{ExcSpec, TypeFlags, TypeView};
 use kiln_source::fx::{FxHashMap, FxHashSet};
 
 use super::{Compiler, Family, Reason, Role, Subject, SymbolName, Unit, gnu};
+use crate::layout::props;
 use crate::mangle::{self, AnonIds, Structor};
 
 /// An adjustment of a thunk: the non-virtual offset, and the offset of the
@@ -31,110 +32,129 @@ pub(super) fn extended_counts(ast: &Ast) -> FxHashMap<DeclId, u32> {
     out
 }
 
-/// How each family numbers the temporaries a variable extends, against the
-/// numbers kiln gives them.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct Extension {
-    /// The first temporary clang numbers otherwise, or does not extend.
-    clang: u32,
-    /// The same for g++.
-    gnu: u32,
-    /// Whether the initializer takes a default member initializer.
-    member_default: bool,
-    /// How many of the temporaries the walk met.
-    met: u32,
-}
-
-/// What lies between a variable and an expression of its initializer.
-#[derive(Clone, Copy, Default)]
-struct Path {
-    /// An operand of `?:`: g++ extends no temporary of one.
-    conditional: bool,
-    /// Parenthesized aggregate initialization extends nothing
-    /// ([class.temporary]/6); kiln's front end does (WP-6800).
-    parenthesized: bool,
-    /// A class or array prvalue that initializes the variable or a part of
-    /// it by value (`N n = N{{1}, 2L}`), or a default member initializer
-    /// of such a part: clang does not extend what its members bind.
-    by_value: bool,
-    /// An extended temporary or a `?:`: clang extends all that is in it.
-    held: bool,
-    /// An operand of a call, a value that is read, or an operand that is
-    /// not evaluated: no family extends its temporaries.
-    apart: bool,
-}
-
-/// Compares the numbers of the temporaries variable `d` extends, in one
-/// walk of its initializer.
-fn extension(ast: &Ast, d: DeclId) -> Extension {
-    let mut out = Extension { clang: u32::MAX, gnu: u32::MAX, member_default: false, met: 0 };
-    let inits = ast.redecls_of(d).filter_map(|r| ast.decls.var(r).and_then(|v| v.init));
-    let mut stack: Vec<_> = inits.map(|e| (e, Path::default())).collect();
-    let mut children = Vec::new();
-    let mut next = 0;
-    while let Some((e, mut path)) = stack.pop() {
-        let node = ast.exprs.get(e);
-        let by_value = !path.held && !node.value_category().is_glvalue();
-        match node.kind() {
-            ExprKind::MaterializeTemporaryExpr => {
-                let extended = ast
-                    .exprs
-                    .lifetime_extended_temporary(e)
-                    .and_then(|t| ast.decls.lifetime_extended(t))
-                    .filter(|t| ast.first(t.extending) == d);
-                if let Some(t) = extended {
-                    let index = t.mangling_index;
-                    out.met += 1;
-                    next = index.saturating_add(1);
-                    if path.conditional {
-                        out.gnu = 0;
-                    }
-                    if path.parenthesized {
-                        out.gnu = out.gnu.min(index);
-                    }
-                    if path.parenthesized || path.by_value {
-                        out.clang = out.clang.min(index);
-                    }
-                    path.held = true;
-                    path.by_value = false;
-                } else if !path.apart {
-                    // A family may extend it (clang that of `(f(), A{1})`,
-                    // g++ that of `*&static_cast<const A&>(A{1})`).
-                    out.clang = out.clang.min(next);
-                    out.gnu = out.gnu.min(next);
-                }
-            }
-            ExprKind::ConditionalOperator | ExprKind::BinaryConditionalOperator => {
-                path.conditional = true;
-                path.held = true;
-                path.by_value = false;
-            }
-            ExprKind::CXXParenListInitExpr => path.parenthesized = true,
-            ExprKind::CXXDefaultInitExpr => {
-                out.member_default = true;
-                path.by_value |= by_value;
-                children.extend(ast.exprs.default_arg_rewritten(e));
-            }
-            ExprKind::CallExpr
-            | ExprKind::CXXMemberCallExpr
-            | ExprKind::CXXOperatorCallExpr
-            | ExprKind::CXXConstructExpr
-            | ExprKind::CXXTemporaryObjectExpr
-            | ExprKind::CXXNewExpr
-            | ExprKind::LambdaExpr
-            | ExprKind::UnaryExprOrTypeTraitExpr
-            | ExprKind::CXXNoexceptExpr
-            | ExprKind::CXXTypeidExpr => path.apart = true,
-            k if k.is_cast() => {
-                path.by_value |= by_value && k.is_explicit_cast();
-                path.apart |= ast.exprs.cast_kind(e) == CastKind::LValueToRValue;
-            }
-            _ => {}
-        }
-        ast.exprs.children_into(e, &ast.lists, &mut children);
-        stack.extend(children.drain(..).rev().map(|c| (c, path)));
+/// How many temporaries variable `d` extends, if its whole initializer has
+/// one of the three shapes that every family extends and numbers alike
+/// (spec/abi.md "Unit symbols"): a reference bound to one temporary, the
+/// list of a `std::initializer_list`, the braced list of an aggregate.
+/// What is not listed here is not proven.
+fn proven_temporaries(ast: &Ast, d: DeclId) -> Option<u32> {
+    let init = ast.redecls_of(d).find_map(|r| ast.decls.var(r).and_then(|v| v.init))?;
+    let e = operand_of(ast, init, ExprKind::ExprWithCleanups).unwrap_or(init);
+    let ty = ast.decls.get(d).ty()?;
+    if ast.types.is_reference(ty) {
+        // The list object is a temporary beside its array.
+        let list = operand_of(ast, e, ExprKind::MaterializeTemporaryExpr)
+            .and_then(|list| backing_array(ast, list));
+        return list.map(|()| 2).or_else(|| temporary(ast, e).map(|()| 1));
     }
-    out
+    let class = ast.definition(ast.types.as_record(ty)?)?;
+    if ast.is_std_named(class, "initializer_list") {
+        return backing_array(ast, e).map(|()| 1);
+    }
+    if ast.exprs.get(e).kind() != ExprKind::InitListExpr
+        || ast.decls.bases(class, &ast.lists).next().is_some()
+    {
+        return None;
+    }
+    let mut count = 0;
+    let mut last = ast.exprs.get(e).loc();
+    for x in ast.lists.iter::<ExprId>(ast.exprs.init_list_inits(e)) {
+        // clang numbers the temporaries as the elements are written, kiln
+        // as the members are declared. An element that is not written is
+        // at the closing brace, a list without its braces at the outer one.
+        let at = ast.exprs.get(x).loc();
+        if at <= last {
+            return None;
+        }
+        last = at;
+        if ast.exprs.get(x).kind() == ExprKind::MaterializeTemporaryExpr {
+            temporary(ast, x)?;
+            count += 1;
+        } else if !holds_no_reference(ast, ast.exprs.get(x).ty()) || !extends_nothing(ast, x) {
+            return None;
+        }
+    }
+    // Locations in macro expansions are not in the order of the text.
+    let end = ast.exprs.init_list(e).rbrace;
+    (last < end && end.is_file()).then_some(count)
+}
+
+/// The operand of `e`, if `e` is of kind `kind`.
+fn operand_of(ast: &Ast, e: ExprId, kind: ExprKind) -> Option<ExprId> {
+    (ast.exprs.get(e).kind() == kind).then(|| ast.exprs.operand(e))
+}
+
+/// Whether `e` is a temporary that extends no other.
+fn temporary(ast: &Ast, e: ExprId) -> Option<()> {
+    let init = operand_of(ast, e, ExprKind::MaterializeTemporaryExpr)?;
+    (holds_no_reference(ast, ast.exprs.get(e).ty()) && extends_nothing(ast, init)).then_some(())
+}
+
+/// Whether `e` is a `std::initializer_list` made from a braced list whose
+/// elements extend nothing: its array is the one temporary.
+fn backing_array(ast: &Ast, e: ExprId) -> Option<()> {
+    let array = operand_of(ast, e, ExprKind::CXXStdInitializerListExpr)?;
+    let list = operand_of(ast, array, ExprKind::MaterializeTemporaryExpr)?;
+    let element = ast.types.element(ast.exprs.get(list).ty())?;
+    (holds_no_reference(ast, element) && extends_nothing(ast, list)).then_some(())
+}
+
+/// Whether an object of type `q` holds no reference and no array of
+/// classes, in its members and bases neither.
+fn holds_no_reference(ast: &Ast, q: QualType) -> bool {
+    let mut stack = vec![q];
+    while let Some(q) = stack.pop() {
+        if let Some(mut element) = ast.types.element(q) {
+            while let Some(inner) = ast.types.element(element) {
+                element = inner;
+            }
+            if ast.types.as_record(element).is_some() {
+                return false;
+            }
+        }
+        if ast.types.is_reference(q) {
+            return false;
+        }
+        if let Some(class) = ast.types.as_record(q).and_then(|c| ast.definition(c)) {
+            stack.extend(props::fields(ast, class).iter().map(|f| f.ty));
+            stack.extend(ast.decls.bases(class, &ast.lists).map(|b| b.ty));
+        }
+    }
+    true
+}
+
+/// Whether nothing in `e` is a temporary a family could extend. Only the
+/// kinds named here are known.
+fn extends_nothing(ast: &Ast, e: ExprId) -> bool {
+    let mut stack = vec![e];
+    while let Some(e) = stack.pop() {
+        let known = match ast.exprs.get(e).kind() {
+            ExprKind::IntegerLiteral
+            | ExprKind::FloatingLiteral
+            | ExprKind::CharacterLiteral
+            | ExprKind::StringLiteral
+            | ExprKind::CXXBoolLiteralExpr
+            | ExprKind::CXXNullPtrLiteralExpr
+            | ExprKind::DeclRefExpr
+            | ExprKind::MemberExpr
+            | ExprKind::ParenExpr
+            | ExprKind::UnaryOperator
+            | ExprKind::ImplicitCastExpr
+            | ExprKind::InitListExpr
+            | ExprKind::CXXBindTemporaryExpr
+            | ExprKind::CXXConstructExpr
+            | ExprKind::CXXTemporaryObjectExpr => true,
+            ExprKind::BinaryOperator => ast.exprs.binary_op(e) != BinaryOp::Comma,
+            // `A{1}`; a scalar's is a written conversion.
+            ExprKind::CXXFunctionalCastExpr => ast.types.as_record(ast.exprs.get(e).ty()).is_some(),
+            _ => false,
+        };
+        if !known {
+            return false;
+        }
+        ast.exprs.children_into(e, &ast.lists, &mut stack);
+    }
+    true
 }
 
 /// Whether an object can hold a type descriptor of canonical type `q`.
@@ -455,17 +475,8 @@ impl Unit<'_> {
                 return Err(Reason::NoSymbol);
             }
             let count = u.extended.get(&d).copied().unwrap_or(0);
-            let e = *u.extensions.entry(d).or_insert_with(|| extension(ast, d));
-            if e.met != count {
-                return Err(Reason::NotComputed);
-            }
-            if index >= if u.is_gnu() { e.gnu } else { e.clang } {
-                return Err(Reason::KnownDivergence);
-            }
-            // clang 22 numbers the temporaries of default member
-            // initializers before the others, clang 19 extends none; kiln
-            // and g++ number them in the order of the members.
-            if !u.is_gnu() && (u.compiler.version < 22 || count > 1) && e.member_default {
+            let proven = *u.proven.entry(d).or_insert_with(|| proven_temporaries(ast, d));
+            if proven != Some(count) {
                 return Err(Reason::KnownDivergence);
             }
             let number = if local {

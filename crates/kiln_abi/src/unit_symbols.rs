@@ -219,7 +219,7 @@ pub fn unit_symbols(ast: &Ast, compiler: Compiler) -> Vec<UnitSymbol> {
         apart_locals: FxHashSet::default(),
         apart_closures: FxHashSet::default(),
         extended: FxHashMap::default(),
-        extensions: FxHashMap::default(),
+        proven: FxHashMap::default(),
         tables: VTableSession::new(ast, &target),
         out: Vec::new(),
     };
@@ -280,8 +280,9 @@ struct Unit<'a> {
     apart_closures: FxHashSet<DeclId>,
     /// How many temporaries each variable extends.
     extended: FxHashMap<DeclId, u32>,
-    /// How the families number them, for the variables asked about.
-    extensions: FxHashMap<DeclId, tables::Extension>,
+    /// How many of them all families extend and number alike, if the whole
+    /// initializer is proven, for the variables asked about.
+    proven: FxHashMap<DeclId, Option<u32>>,
     /// The layouts of the virtual tables.
     tables: VTableSession<'a>,
     out: Vec<UnitSymbol>,

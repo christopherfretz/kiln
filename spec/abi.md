@@ -2749,8 +2749,8 @@ of the tables; the AST does not record that option.
   the layouts for them (`VTableSession::with_pure_results`) and code
   generation does not.
 - *Reference temporary*: one row for each temporary a variable extends,
-  with its number. That of an automatic variable is on the stack:
-  `NoSymbol`.
+  with its number, given for three shapes of the initializer (see below).
+  That of an automatic variable is on the stack: `NoSymbol`.
 - *Template parameter object*: one row for each value.
 
 Where a class has no layout, or a table is too large to lay out, the row
@@ -2891,10 +2891,6 @@ noted) are `KnownDivergence`:
   marks identifiers only with `L`;
 - at level 19, `C{x}` in the signature of a member template of a
   specialization: clang writes `cv`, kiln `tl`;
-- the temporaries of a variable whose initializer takes a default member
-  initializer: clang 19 extends none of those in it, clang 22 can number
-  them before the others, kiln in the order of the members. At level 22 the
-  name is given to the only temporary of a variable;
 - the descriptor of an array of qualified elements that a pointer points
   to: for `const int (*)[3]` clang writes `_ZTIA3_i`, kiln `_ZTIA3_Ki`;
 - at level 19, a construction virtual table in whose name the base is
@@ -2905,19 +2901,43 @@ noted) are `KnownDivergence`:
   `_ZTC1D0_1MIS_E`. The name is given only where the base's name mangled
   alone is the one in it, which also leaves out names clang 19 writes as
   kiln does (`_ZTCN1n1GE0_NS_1BE`);
-- for every family, a temporary bound in a parenthesized initialization of
-  an aggregate (`struct F { int a; const int& z; }; F f(1, 96);`) and those
-  the variable extends after it: the compilers do not extend it, kiln does
-  (a fault of its front end, WP-6800);
-- for clang, a temporary that a class or array prvalue binds which
-  initializes the variable or a part of it by value, and those after it:
-  in `N n = { A{1}, 3L };`, for `struct A { const int& r; }` and
-  `struct N { A a; const long& z; }`, `_ZGR1n_` is the `long` for clang and
-  the `int` for g++ and kiln;
-- for every family, the temporaries of a variable that follow one its
-  initializer materializes and kiln does not extend, outside the operands
-  of a call: the families extend some of these (that of the operand after
-  a comma, for clang).
+- for every family, each temporary of a variable whose initializer has none
+  of the three shapes below.
+
+**Reference temporaries that are given.** The compilers do not extend the
+same temporaries, and do not number them alike: clang extends nothing that
+a class prvalue binds which initializes a member by value, and g++ nothing
+in an operand of `?:`. None extends what parenthesized aggregate
+initialization binds; kiln does (a fault of its front end, WP-6800). In a
+default member initializer clang 19 extends nothing, and clang 22 can number
+what it extends there first. Clang numbers the temporaries of a list with
+designators as they are written, kiln as the members are declared. So the
+accessor does not look for the forms that differ. It gives the temporaries
+of a variable only if its whole initializer has a shape for which all five
+compilers write the same symbols, each for the same temporary, and answers
+`KnownDivergence` for all of them otherwise:
+
+- a *reference* bound directly to one temporary: `const long& r = 2L;`,
+  `const A& a = A{k};`;
+- a *`std::initializer_list`*, or a reference to one, made from a braced
+  list: its array is one temporary, and for the reference the list object
+  is the other, numbered first;
+- an object of a class without base classes, initialized by a *braced list*
+  (`R r = { A{1}, 2, 3L };`, not `R r = R{…}`) that writes an element for
+  each member, with its braces, in the order of the members, and does not
+  come from a macro. Each element is a temporary bound directly to a
+  reference member, or creates none.
+
+The type of such a temporary, of an element of the `std::initializer_list`
+and of a member initialized by value holds no reference and no array of
+classes, in its own members and bases neither. What initializes them is
+made only of literals, names, members, unary and binary operators but the
+comma, implicit conversions, constructor calls, braced lists and `T(…)` or
+`T{…}` for a class `T`. Everything else is not proven: `?:`, a comma,
+other written conversions, calls, default arguments and default member
+initializers, a list that leaves out elements, parenthesized aggregate
+initialization, a temporary bound to a reference to its base, and an array
+of classes.
 
 The accessor looks for these forms in the unit, or the mangler notes them
 as it writes a name (`mangle::Doubts`), and only when the accessor asks:
@@ -2936,8 +2956,8 @@ are `NotModelled`. The descriptor of another type is given for fundamental
 types, enumerations and pointers to these forms. A template parameter object is given when its class has
 no bases and its members are integers, enumerations and such classes, none
 of them a bit-field or `[[no_unique_address]]`. The
-temporaries of a variable are given with the variable, but for the
-divergences: g++ numbers them as kiln does where it extends the same ones.
+temporaries of a variable are given with the variable, for the three shapes
+above.
 The symbol of a variable or function with C language linkage or an asm
 label is the name written. The symbols derived from a variable are not: g++
 derives the guard and the TLS functions from the mangled name, namespaces
@@ -2963,11 +2983,6 @@ function and for an asm label. `KnownDivergence` for g++ alone:
   writes with a type of its width (`_ZTAXtl2BfLa1EEE` in g++,
   `_ZTAXtl2BfLi1EEE` in clang, for `struct Bf { int a : 3; }`);
 - a constrained template, for g++ 13, which leaves the constraint out;
-- every temporary of a variable in whose initializer kiln extends one
-  through an operand of `?:`: g++ extends none there and numbers the rest
-  without them. In `const Q& q = { k ? A{1} : A{2}, 3L };`, for
-  `struct Q { const A& a; const long& z; }`, `_ZGR1q1_` is the `long` for
-  g++, and an `int` for clang and kiln;
 - the thunks of a function with a covariant result whose class has that of
   an overridden function's result as a base more than once: in
   `struct D : L, R { D* c() override; }`, with `A* c()` in a base `A` of

@@ -11,11 +11,12 @@
 //!
 //! `KILN_UNIT_SYMBOLS_DUMP=1` prints the rows of every case.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::Arc;
 
+use kiln_abi::layout::type_size_align;
 use kiln_abi::mangle::Structor;
 use kiln_abi::unit_symbols::{
     AbiFlags, Compiler, Family, Reason, Role, Subject, SymbolName, UnitSymbol, unit_symbols,
@@ -23,6 +24,7 @@ use kiln_abi::unit_symbols::{
 use kiln_abi::{Arch, Target};
 use kiln_ast::Ast;
 use kiln_ast::decl::DeclFlags;
+use kiln_ast::ids::DeclId;
 use kiln_codegen::{CodegenOptions, emit};
 use kiln_diag::{DiagEngine, DiagOptions, Level, MemorySink};
 use kiln_lex::Std;
@@ -475,12 +477,12 @@ const std::type_info* named[] = { &typeid(int S::*), &typeid(void (S::*)(int) co
     Case {
         name: "temporaries",
         src: "
-int sink(int);
+int sink(int); extern int gi;
 struct A { int v; ~A(); A(int); }; struct P { const int& x; const int& y; }; struct Agg { const A& a; int z; };
-const int& r1 = sink(1); static const int& r2 = 4; inline const int& r3 = sink(3); constexpr const int& r4 = 7; inline constexpr const int& r5 = 8;
-P p1 = { 1, 2 }; P p2 = { sink(1), sink(2) }; const Agg& ag = Agg{ A(3), 4 }; const P arr[2] = { { 1, 2 }, { 3, 4 } };
+const int& r1 = -gi; static const int& r2 = 4; inline const int& r3 = gi + 3; constexpr const int& r4 = 7; inline constexpr const int& r5 = 8;
+P p1 = { 1, 2 }; P p2 = { gi + 1, gi + 2 }; const Agg ag = { A(3), 4 };
 namespace n { const A& na = A(2); extern const int& ex; const int& ex = 5; } struct SM { static const int& sm; static inline const int& si = 6; }; const int& SM::sm = 9;
-template <class T> const T& vt = T(3); int f() { static const int& s = 5; static const A& t = A(1); const int& au = 3; static thread_local const int& tl = 2; return s + t.v + au + tl + vt<int> + vt<long> + r2 + r3 + r4 + r5 + p1.x + SM::si; }
+template <class T> const T& vt = 3; int f() { static const int& s = 5; static const A& t = A(1); const int& au = 3; static thread_local const int& tl = 2; return s + t.v + au + tl + vt<int> + vt<long> + r2 + r3 + r4 + r5 + p1.x + SM::si; }
 inline int g() { { static const int& s = 5; sink(s); } { static const int& s = 6; return s; } } int ug() { return g(); }
 ",
         idle: &[
@@ -490,15 +492,12 @@ inline int g() { { static const int& s = 5; sink(s); } { static const int& s = 6
             "_ZGR2vtIiE_",
             "_ZGR2vtIlE_",
             "_ZGRL2r2_",
-            "_ZGRL3arr0_",
-            "_ZGRL3arr1_",
-            "_ZGRL3arr2_",
-            "_ZGRL3arr_",
+            "_ZGRL2ag_",
             "_ZGRN2SM2siE_",
             "_ZGRZ1gvE1s_",
             "_ZGRZ1gvE1s_0_",
             "_ZL2r2",
-            "_ZL3arr",
+            "_ZL2ag",
             "_ZN1AC2Ei",
             "_ZN1AD2Ev",
             "_ZN2SM2siE",
@@ -509,25 +508,21 @@ inline int g() { { static const int& s = 5; sink(s); } { static const int& s = 6
         clang: &[],
         gnu: &[
             "_ZGRL2r2_",
-            "_ZGRL3arr0_",
-            "_ZGRL3arr1_",
-            "_ZGRL3arr2_",
-            "_ZGRL3arr_",
+            "_ZGRL2ag_",
             "_ZL2r2",
-            "_ZL3arr",
+            "_ZL2ag",
         ],
     },
     Case {
         name: "several temporaries",
         src: "
-struct A1 { char c[1]; }; struct A2 { char c[2]; }; struct A3 { char c[3]; }; struct A4 { char c[4]; }; struct A5 { char c[5]; };
-int sink(int); struct D1 { char c[1]; D1(); ~D1(); }; struct D2 { char c[2]; D2(); ~D2(); }; struct D3 { char c[3]; D3(); ~D3(); };
-struct P { const A1& a; const A2& b; const A3& c; }; struct Q { P p; const A4& d; }; struct W { const Q& q; const A5& e; }; struct DP { const D1& a; const D2& b; const D3& c; };
-P p = { A1{}, A2{}, A3{} }; Q q = { { A1{}, A2{}, A3{} }, A4{} }; const W& w = W{ Q{ { A1{}, A2{}, A3{} }, A4{} }, A5{} }; DP dp = { D1(), D2(), D3() };
-const P& pr = P{ A1{}, A2{}, A3{} }; struct M { const A1& a; int x; const D2& b; const A3& c; }; M m = { A1{}, sink(1), D2(), A3{} };
-P parr[2] = { { A1{}, A2{}, A3{} }, { A1{}, A2{}, A3{} } };
-constexpr P cp = { A1{}, A2{}, A3{} }; const void* ucp = &cp; inline P ip = { A1{}, A2{}, A3{} }; const void* uip = &ip; template <class T> P tp = { A1{}, A2{}, A3{} }; const void* utp = &tp<int>;
-P f() { static P sp = { A1{}, A2{}, A3{} }; return sp; } struct ST { static const P& s; }; const P& ST::s = { A1{}, A2{}, A3{} };
+struct A1 { char c[1]; }; struct A2 { char c[2]; }; struct A3 { char c[3]; };
+extern int gi; struct D1 { char c[1]; D1(); ~D1(); }; struct D2 { char c[2]; D2(); ~D2(); }; struct D3 { char c[3]; D3(); ~D3(); };
+struct P { const A1& a; const A2& b; const A3& c; }; struct DP { const D1& a; const D2& b; const D3& c; };
+P p = { A1{ { 1 } }, A2{ { 1, 2 } }, A3{ { 1, 2, 3 } } }; DP dp = { D1(), D2(), D3() };
+struct M { const A1& a; int x; const D2& b; const A3& c; }; M m = { A1{ { 1 } }, gi, D2(), A3{ { 1, 2, 3 } } };
+constexpr P cp = { A1{ { 1 } }, A2{ { 1, 2 } }, A3{ { 1, 2, 3 } } }; const void* ucp = &cp; inline P ip = { A1{ { 1 } }, A2{ { 1, 2 } }, A3{ { 1, 2, 3 } } }; const void* uip = &ip; template <class T> P tp = { A1{ { 1 } }, A2{ { 1, 2 } }, A3{ { 1, 2, 3 } } }; const void* utp = &tp<int>;
+P f() { static P sp = { A1{ { 1 } }, A2{ { 1, 2 } }, A3{ { 1, 2, 3 } } }; return sp; }
 ",
         idle: &[
             "_ZN2D1C2Ev",
@@ -693,6 +688,11 @@ fn nm(real: &Real, name: &str, src: &str) -> BTreeSet<String> {
 
 /// [`nm`], or what the compiler says against the program.
 fn try_nm(real: &Real, name: &str, src: &str) -> Result<BTreeSet<String>, String> {
+    Ok(sized_nm(real, name, src)?.into_keys().collect())
+}
+
+/// The symbols of the object, each with its size (0: it has none).
+fn sized_nm(real: &Real, name: &str, src: &str) -> Result<BTreeMap<String, u64>, String> {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("unit_symbols");
     std::fs::create_dir_all(&dir).expect("create the directory");
     let stem = format!(
@@ -714,16 +714,18 @@ fn try_nm(real: &Real, name: &str, src: &str) -> Result<BTreeSet<String>, String
     if !out.status.success() {
         return Err(String::from_utf8_lossy(&out.stderr).into_owned());
     }
-    let out = Command::new("nm").arg(&o).output().expect("run nm");
+    let out = Command::new("nm").arg("-S").arg(&o).output().expect("run nm");
     assert!(out.status.success(), "nm: {}", String::from_utf8_lossy(&out.stderr));
     let _ = std::fs::remove_file(&cpp);
     let _ = std::fs::remove_file(&o);
-    // `<address or blanks> <type> <name>`.
-    Ok(out
-        .stdout
-        .split(|&b| b == b'\n')
-        .filter_map(|l| Some(l.get(19..)?.escape_ascii().to_string()))
-        .collect())
+    // `<address or blanks> [<size> ]<type> <name>`.
+    let symbol = |l: &[u8]| {
+        let size = l.get(17..33).and_then(|b| std::str::from_utf8(b).ok());
+        let size = size.and_then(|s| u64::from_str_radix(s, 16).ok());
+        let name = l.get(if size.is_some() { 36 } else { 19 }..)?;
+        Some((name.escape_ascii().to_string(), size.unwrap_or(0)))
+    };
+    Ok(out.stdout.split(|&b| b == b'\n').filter_map(symbol).collect())
 }
 
 /// Whether `n` is a symbol of the program: not the compiler's own (`_Z41`:
@@ -1255,42 +1257,393 @@ struct S0_ : virtual V {}; struct x_S0_ : S0_ {}; x_S0_ x;
     }
 }
 
-/// The temporaries of default member initializers: clang 19 extends none,
-/// clang 22 numbers those of the variable's own class before the others,
-/// kiln and g++ number them in the order of the members.
+/// A program whose variables all have a proven initializer.
+struct Proven {
+    name: &'static str,
+    src: &'static str,
+    /// Every `_ZGR` symbol an object defines, with its size, which tells the
+    /// temporaries of a variable apart.
+    temporaries: &'static [(&'static str, u64)],
+}
+
+/// The shapes for which temporaries are answered. All five compilers write
+/// these symbols.
+const PROVEN: &[Proven] = &[
+    Proven {
+        name: "reference to a scalar",
+        src: "
+extern int g, h; struct S { int m; }; extern S o; enum E { e };
+const long& a1 = 2L; const int& a2(3); const int& a3{4}; const float& a4 = 1.5f; const char& a5 = 'c'; const bool& a6 = true;
+const char* const& a7 = \"ab\"; const decltype(nullptr)& a8 = nullptr; const long& a9 = g; const long& b1 = o.m; const long& b2 = (5);
+const int& b3 = -g; const int& b4 = g + h; const long& b5 = e; int&& b6 = 6; const int* const& b7 = &g; const auto& b8 = 7;
+",
+        temporaries: &[
+            ("_ZGR2a1_", 8),
+            ("_ZGR2a2_", 4),
+            ("_ZGR2a3_", 4),
+            ("_ZGR2a4_", 4),
+            ("_ZGR2a5_", 1),
+            ("_ZGR2a6_", 1),
+            ("_ZGR2a7_", 8),
+            ("_ZGR2a8_", 8),
+            ("_ZGR2a9_", 8),
+            ("_ZGR2b1_", 8),
+            ("_ZGR2b2_", 8),
+            ("_ZGR2b3_", 4),
+            ("_ZGR2b4_", 4),
+            ("_ZGR2b5_", 8),
+            ("_ZGR2b6_", 4),
+            ("_ZGR2b7_", 8),
+            ("_ZGR2b8_", 4),
+        ],
+    },
+    Proven {
+        name: "reference to an object",
+        src: "
+extern int g; struct A { int x; char c[5]; }; struct K { short s[3]; K(int); K(int, int); ~K(); }; struct B : A { long l; };
+const A& a1 = A{ g, { 1, 2, 3, 4, 5 } }; const A& a2 = { 1, { 1, 2, 3, 4, 5 } }; const A a0{}; const A& a3 = A(a0);
+const K& k1 = K(3); const K& k2 = K(1, 2); const K& k3 = { 4, 5 }; const K& k4 = K{ 6 }; const K& k5 = 7; K&& k6 = K(8);
+const int (&r)[3] = { 1, 2, 3 }; const B& b = B{ { 1, { 1, 2, 3, 4, 5 } }, 2 };
+",
+        temporaries: &[
+            ("_ZGR1b_", 24),
+            ("_ZGR1r_", 12),
+            ("_ZGR2a1_", 12),
+            ("_ZGR2a2_", 12),
+            ("_ZGR2a3_", 12),
+            ("_ZGR2k1_", 6),
+            ("_ZGR2k2_", 6),
+            ("_ZGR2k3_", 6),
+            ("_ZGR2k4_", 6),
+            ("_ZGR2k5_", 6),
+            ("_ZGR2k6_", 6),
+        ],
+    },
+    Proven {
+        name: "reference by its variable",
+        src: "
+struct SM { static const long& s; static inline const int& i = 6; }; const long& SM::s = 9; const void* u1 = &SM::i;
+template <class T> const T& t = T{ 3 }; struct A { long l[3]; }; template <> const A& t<A> = A{ { 1, 2, 3 } };
+template <class T> const long& n = 4L; const void* u2[] = { &n<int>, &n<A>, &t<A> };
+namespace n1 { inline const int& i = 1; const void* u3 = &i; thread_local const int& tl = 2; }
+int f() { static const long& s = 5L; static thread_local const int& tl = 2; return s + tl + n1::tl; }
+",
+        temporaries: &[
+            ("_ZGR1nI1AE_", 8),
+            ("_ZGR1nIiE_", 8),
+            ("_ZGR1tI1AE_", 24),
+            ("_ZGRN2SM1iE_", 4),
+            ("_ZGRN2SM1sE_", 8),
+            ("_ZGRN2n11iE_", 4),
+            ("_ZGRN2n12tlE_", 4),
+            ("_ZGRZ1fvE1s_", 8),
+            ("_ZGRZ1fvE2tl_", 4),
+        ],
+    },
+    Proven {
+        name: "initializer list",
+        src: "
+namespace std { template <class E> class initializer_list { const E* b; decltype(sizeof 0) n; constexpr initializer_list(const E* x, decltype(sizeof 0) y) : b(x), n(y) {} public: constexpr initializer_list() : b(0), n(0) {} int size() const { return n; } }; }
+extern int g; struct A { int x; int y; }; struct K { short s[3]; K(int); };
+std::initializer_list<int> l1 = { 1, g, 3 }; std::initializer_list<A> l2{ { 1, 2 }, A{ 3, 4 } }; std::initializer_list<K> l3 = { 1, K(2) }; auto l4 = { 1L, 2L };
+std::initializer_list<int> l5 = std::initializer_list<int>{ 1, 2, 3, 4, 5 };
+const std::initializer_list<int>& r1 = { 1, 2, 3 }; std::initializer_list<A>&& r2 = { { 1, 2 } };
+int f() { static std::initializer_list<int> s = { 1, 2 }; return s.size(); }
+",
+        temporaries: &[
+            ("_ZGR2l1_", 12),
+            ("_ZGR2l2_", 16),
+            ("_ZGR2l3_", 12),
+            ("_ZGR2l4_", 16),
+            ("_ZGR2l5_", 20),
+            ("_ZGR2r10_", 12),
+            ("_ZGR2r1_", 16),
+            ("_ZGR2r20_", 8),
+            ("_ZGR2r2_", 16),
+            ("_ZGRZ1fvE1s_", 8),
+        ],
+    },
+    Proven {
+        name: "list of an aggregate",
+        src: "
+extern int g; struct A2 { char c[2]; }; struct A3 { char c[3]; }; struct K { short s[3]; K(int); ~K(); };
+struct R { const A2& a; int x; const A3& b; const K& k; }; R r1 = { A2{ { 1, 2 } }, g, { { 1, 2, 3 } }, 4 }; R r2{ { { 1, 2 } }, 5, A3{ { 1, 2, 3 } }, K(6) };
+struct S { int a[2]; A2 v; const A3& b; const int& g; long&& l; }; S s1 = { { 1, 2 }, { { 1, 2 } }, { { 1, 2, 3 } }, g, 7L };
+S s3 = { .a = { 1, 2 }, .v = { { 1, 2 } }, .b = { { 1, 2, 3 } }, .g = 3, .l = 7L };
+template <class T> R t = { { { 1, 2 } }, 1, { { 1, 2, 3 } }, T(4) }; const void* u[] = { &r2, &t<K> };
+struct M { static R m; }; R M::m = { { { 1, 2 } }, 5, { { 1, 2, 3 } }, 6 };
+int f() { static S s = { { 1, 2 }, { { 1, 2 } }, { { 1, 2, 3 } }, 3, 7L }; return s.g; }
+",
+        temporaries: &[
+            ("_ZGR1tI1KE0_", 3),
+            ("_ZGR1tI1KE1_", 6),
+            ("_ZGR1tI1KE_", 2),
+            ("_ZGR2r10_", 3),
+            ("_ZGR2r11_", 6),
+            ("_ZGR2r1_", 2),
+            ("_ZGR2s10_", 8),
+            ("_ZGR2s1_", 3),
+            ("_ZGR2s30_", 4),
+            ("_ZGR2s31_", 8),
+            ("_ZGR2s3_", 3),
+            ("_ZGR2r20_", 3),
+            ("_ZGR2r21_", 6),
+            ("_ZGR2r2_", 2),
+            ("_ZGRN1M1mE0_", 3),
+            ("_ZGRN1M1mE1_", 6),
+            ("_ZGRN1M1mE_", 2),
+            ("_ZGRZ1fvE1s0_", 4),
+            ("_ZGRZ1fvE1s1_", 8),
+            ("_ZGRZ1fvE1s_", 3),
+        ],
+    },
+];
+
+/// The answers for the proven shapes, by all five compilers: each symbol
+/// the object defines is answered, and is the temporary of that number.
 #[test]
-fn the_temporaries_of_default_member_initializers() {
-    let src = "
-struct A1 { char c[1]; }; struct A2 { char c[2]; };
-struct I { const A1& a = A1{}; const A2& b; }; I two = { .b = A2{} };
-struct J { const A1& a = A1{}; }; J one{};
-";
-    let temporary = |r: &Role| matches!(r, Role::ReferenceTemporary { .. });
-    let index = |index| Role::ReferenceTemporary { index };
-    let apart = Err(Reason::KnownDivergence);
-    let ok = |n: &str| Ok(n.to_owned());
-    let mut both = vec![(index(0), apart.clone()), (index(1), apart.clone())];
-    both.push((index(0), apart));
-    assert_eq!(rows_of(src, Compiler::clang(19), temporary), both);
-    both[2].1 = ok("_ZGR3one_");
-    assert_eq!(rows_of(src, Compiler::clang(22), temporary), both);
-    both[0].1 = ok("_ZGR3two_");
-    both[1].1 = ok("_ZGR3two0_");
-    for v in [13, 14, 16] {
-        assert_eq!(rows_of(src, Compiler::gnu(v), temporary), both);
-    }
+fn the_temporaries_of_a_proven_initializer() {
     let (real, _) = compilers();
-    for r in &real {
-        let symbols = nm(r, "member defaults", src);
-        for (_, n) in rows_of(src, r.compiler, temporary) {
-            assert!(
-                n.as_ref().is_ok_and(|n| symbols.contains(n)) || n.is_err(),
-                "{}: {n:?}",
-                r.command
-            );
+    for p in PROVEN {
+        let want: BTreeMap<_, _> = p.temporaries.iter().map(|&(n, s)| (n.to_owned(), s)).collect();
+        for v in [13, 14, 16, 19, 22] {
+            let compiler = if v > 16 { Compiler::clang(v) } else { Compiler::gnu(v) };
+            let mut answered = BTreeMap::new();
+            for (d, n) in temporaries_of(p.src, compiler) {
+                let n = n.unwrap_or_else(|e| panic!("{}: {e:?} for {compiler:?}", p.name));
+                assert_eq!(answered.insert(n, d), None, "{}", p.name);
+            }
+            assert_eq!(answered, want, "{} for {compiler:?}", p.name);
         }
-        let has = r.compiler != Compiler::clang(19);
-        assert_eq!(symbols.contains("_ZGR3one_"), has, "{}: {symbols:?}", r.command);
+        for r in &real {
+            let mut symbols = sized_nm(r, p.name, p.src).unwrap_or_else(|e| panic!("{e}"));
+            symbols.retain(|n, _| n.starts_with("_ZGR"));
+            assert_eq!(symbols, want, "{} by {}", p.name, r.command);
+        }
+    }
+}
+
+/// The temporaries of `src`, but for those of a template's pattern: the size
+/// of each, and the answer.
+fn temporaries_of(src: &str, compiler: Compiler) -> Vec<(u64, Result<String, Reason>)> {
+    let tu = parse(src, level_of(compiler));
+    let ast = &tu.ast;
+    let size = |subject: &Subject, index| {
+        let extended = |&t: &DeclId| {
+            ast.decls.lifetime_extended(t).is_some_and(|l| {
+                Subject::Decl(ast.first(l.extending)) == *subject && l.mangling_index == index
+            })
+        };
+        let t = ast.decls.ids().find(extended).expect("the temporary of the row");
+        type_size_align(ast, ast.decls.get(t).ty().unwrap(), &Target::for_arch(Arch::X86_64)).size
+    };
+    unit_symbols(ast, compiler)
+        .into_iter()
+        .filter_map(|(d, r, n)| match r {
+            Role::ReferenceTemporary { index } if n != Err(Reason::Dependent) => {
+                Some((size(&d, index), n.map(|n| text(&n))))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// Checks that no temporary of `src` is answered, for any compiler.
+fn refused(name: &str, src: &str) {
+    for v in [13, 14, 16, 19, 22] {
+        let compiler = if v > 16 { Compiler::clang(v) } else { Compiler::gnu(v) };
+        let rows = temporaries_of(src, compiler);
+        assert!(!rows.is_empty(), "{name}: no temporary");
+        for (_, n) in rows {
+            assert_eq!(n, Err(Reason::KnownDivergence), "{name} for {compiler:?}");
+        }
+    }
+}
+
+/// Initializers one step from a proven shape. Each has one thing the walk
+/// does not know, and every temporary of the variable is refused for it.
+const NOT_PROVEN: &[(&str, &str)] = &[
+    // A reference.
+    ("a conditional", "extern int k; const int& r = k ? 1 : 2;"),
+    ("a comma", "extern int k; const int& r = (k++, 1);"),
+    ("a call", "int f(); const int& r = f();"),
+    ("a member call", "struct S { int f(); }; extern S s; const int& r = s.f();"),
+    ("a conversion function", "struct S { operator int(); }; extern S s; const int& r = s;"),
+    ("a cast in C's form", "extern int k; const long& r = (long)k;"),
+    ("a static cast", "extern int k; const long& r = static_cast<long>(k);"),
+    ("a functional cast to a scalar", "extern int k; const long& r = long(k);"),
+    ("a size", "const unsigned long& r = sizeof(int);"),
+    ("a closure", "const auto& r = [] { return 1; };"),
+    ("a default argument", "struct K { K(int = 1); }; const K& r = K();"),
+    ("a temporary argument", "struct K { K(const int&); }; const K& r = K(1);"),
+    ("a base of the temporary", "struct B { int b; }; struct D : B {}; const B& r = D{ { 1 } };"),
+    ("a virtual base", "struct B { int b; }; struct D : virtual B { D(int); }; const B& r = D(1);"),
+    ("a member of the temporary", "struct A { int x; }; const int& r = A{ 1 }.x;"),
+    ("a parenthesized aggregate", "struct A { int x; }; const A& r = A(1);"),
+    ("an unnamed member", "struct A { int x; int y; }; const A& r = A{ 1 };"),
+    ("a default member initializer", "struct A { int x = 1; }; const A& r = A{};"),
+    ("a reference member", "extern int k; struct A { const int& r; }; const A& r = A{ k };"),
+    (
+        "a reference in a member",
+        "extern int k; struct A { const int& r; }; struct N { A a; }; const N& r = N{ { k } };",
+    ),
+    (
+        "a reference in a base",
+        "extern int k; struct A { const int& r; }; struct N : A {}; const N& r = N{ { k } };",
+    ),
+    ("a bound reference member", "struct A { const int& r; }; const A& r = A{ 1 };"),
+    ("an array of classes", "struct A { int x; }; const A (&r)[2] = { { 1 }, { 2 } };"),
+    (
+        "a nested array of classes",
+        "struct A { int x; }; const A (&r)[1][2] = { { { 1 }, { 2 } } };",
+    ),
+    // An initializer list.
+    ("a conditional element", "extern int k; std::initializer_list<int> l = { 1, k ? 1 : 2 };"),
+    (
+        "a conditional element of a bound list",
+        "extern int k; const std::initializer_list<int>& l = { 1, k ? 1 : 2 };",
+    ),
+    (
+        "a reference in an element",
+        "extern int k; struct A { const int& r; }; std::initializer_list<A> l = { { k } };",
+    ),
+    (
+        "a list of lists",
+        "std::initializer_list<std::initializer_list<int>> l = { { 1, 2 }, { 3 } };",
+    ),
+    // The list of an aggregate.
+    ("a class prvalue", "struct R { int x; const long& l; }; R r = R{ 1, 2L };"),
+    ("a base class", "struct E { int e; }; struct R : E { const long& l; }; R r = { { 1 }, 2L };"),
+    (
+        "a conditional member",
+        "extern int k; struct R { int x; const long& l; }; R r = { k ? 1 : 2, 2L };",
+    ),
+    (
+        "a conditional temporary",
+        "extern int k; struct R { const int& x; const long& l; }; R r = { k ? 1 : 2, 2L };",
+    ),
+    (
+        "a member with a reference",
+        "extern int k; struct A { const int& r; }; struct R { A a; const long& l; }; R r = { { k }, 2L };",
+    ),
+    (
+        "a member that is an array of classes",
+        "struct A { int x; }; struct R { A a[1]; const long& l; }; R r = { { { 1 } }, 2L };",
+    ),
+    (
+        "a reference member's reference member",
+        "extern int k; struct A { const int& r; }; struct R { const A& a; const long& l; }; R r = { A{ k }, 2L };",
+    ),
+    (
+        "a last member without an element",
+        "struct K { K(); }; struct R { const long& l; K k; }; R r = { 2L };",
+    ),
+    (
+        "a member without an element",
+        "struct K { K(); }; struct R { const long& l; K k; const int& i; }; R r = { .l = 2L, .i = 3 };",
+    ),
+    ("a scalar without an element", "struct R { const long& l; int x; }; R r = { 2L };"),
+    ("a member's default", "struct R { const long& l; int x = 1; }; R r = { 2L };"),
+    (
+        "a member's default temporary",
+        "struct R { const long& l; const int& x = 1; }; R r = { 2L };",
+    ),
+    (
+        "members without their braces",
+        "struct A { char c[2]; }; struct R { int a[2]; A v; const long& l; }; R r = { 1, 2, 3, 4, 7L };",
+    ),
+    (
+        "designators out of order",
+        "struct R { const long& l; const int& x; }; R r = { .x = 1, .l = 2L };",
+    ),
+    (
+        "a list of a macro",
+        "#define L { 2L, 1 }\nstruct R { const long& l; const int& x; }; R r = L;",
+    ),
+    (
+        "designators out of order in a macro",
+        "#define L(a, b) { .x = b, .l = a }\nstruct R { const long& l; const int& x; }; R r = L(2L, 1);",
+    ),
+    (
+        "a first member without its braces",
+        "struct R { int a[2]; const long& l; }; R r = { 1, 2, 7L };",
+    ),
+    (
+        "designators out of order in a template",
+        "struct R { const long& l; const int& x; }; template <int N> R r = { .x = N, .l = 2L }; const void* u = &r<1>;",
+    ),
+    (
+        "a parenthesized list",
+        "struct R { int x; const long& l; }; struct S { R r; const int& i; }; S s = { R(1, 2L), 3 };",
+    ),
+    ("an array", "struct R { int x; const long& l; }; R r[1] = { { 1, 2L } };"),
+    // The operands of `?:`, casts and arrays by value beside a temporary.
+    (
+        "a conditional class member",
+        "struct A { const int& r; }; struct N { A a; const long& z; }; int k; N n = { k ? A{ 1 } : A{ 2 }, 3L };",
+    ),
+    (
+        "a conditional in a class prvalue",
+        "struct A { const int& r; }; struct N { A a; const long& z; }; int k; N n = N{ k ? A{ 1 } : A{ 2 }, 3L };",
+    ),
+    (
+        "a cast conditional in a class prvalue",
+        "struct A { const int& r; }; struct N { A a; const long& z; }; int k; N n = N{ static_cast<A>(k ? A{ 1 } : A{ 2 }), 3L };",
+    ),
+    (
+        "a conditional in an array",
+        "struct A { const int& r; }; struct N { A a; const long& z; }; int k; N na[1] = { N{ k ? A{ 1 } : A{ 2 }, 3L } };",
+    ),
+    (
+        "a conditional in a member's prvalue",
+        "struct A { const int& r; }; struct N { A a; const long& z; }; int k; struct P { N n; int y; }; P p = { N{ k ? A{ 1 } : A{ 2 }, 3L }, 4 };",
+    ),
+    (
+        "a conditional in two prvalues",
+        "struct A { const int& r; }; struct N { A a; const long& z; }; int k; N n = N{ A{ k ? A{ 1 } : A{ 2 } }, 3L };",
+    ),
+    (
+        "a base by a prvalue",
+        "struct A { const int& r; }; struct B : A { const long& z; }; B b1 = { A{ 1 }, 2L };",
+    ),
+    (
+        "a bound base by a prvalue",
+        "struct A { const int& r; }; struct B : A { const long& z; }; const B& b4 = B{ A{ 7 }, 8L };",
+    ),
+    ("an array of defaults", "struct T { const long& l = 2L; }; T t[2] = { {} };"),
+    (
+        "an array of nested defaults",
+        "struct S { const long& r = 1L; }; struct T { S s; const long& l = 2L; }; T t2[2] = { {} };",
+    ),
+];
+
+/// Every temporary of a variable whose initializer is not proven answers
+/// the Reason, for every compiler.
+#[test]
+fn an_initializer_that_is_not_proven_is_a_divergence() {
+    for (name, src) in NOT_PROVEN {
+        let list = "namespace std { template <class E> struct initializer_list { const E* b; decltype(sizeof 0) n; }; }\n";
+        refused(name, &format!("{list}{src}"));
+    }
+}
+
+/// Designators out of the order of the members: clang numbers the
+/// temporaries as they are written, kiln as the members are declared. The
+/// names are the same; what they name is not.
+#[test]
+fn designators_out_of_order_number_the_temporaries_apart() {
+    let src = "
+struct R { const long& l; const int& x; }; R r = { .x = 1, .l = 2L };
+";
+    let sizes = |want: [(&str, u64); 2]| BTreeMap::from(want.map(|(n, s)| (n.to_owned(), s)));
+    assert_eq!(
+        temporaries_of(src, Compiler::clang(22)),
+        [(8, Err(Reason::KnownDivergence)), (4, Err(Reason::KnownDivergence))]
+    );
+    for r in compilers().0.iter().filter(|r| r.compiler.family == Family::Clang) {
+        let mut symbols = sized_nm(r, "designators out of order", src).unwrap();
+        symbols.retain(|n, _| n.starts_with("_ZGR"));
+        assert_eq!(symbols, sizes([("_ZGR1r_", 4), ("_ZGR1r0_", 8)]), "{}", r.command);
     }
 }
 
@@ -1337,19 +1690,15 @@ struct G : M<int> { virtual void g(); }; void G::g() {}
     }
 }
 
-/// A program with extended temporaries that a family numbers otherwise than
-/// kiln, or does not extend.
+/// A program with extended temporaries whose initializer is not proven, and
+/// what the compilers make of them.
 struct Extended {
     name: &'static str,
     src: &'static str,
     /// The `_ZGR` names clang writes, at 19 and at 22.
     clang: [&'static [&'static str]; 2],
-    /// The names answered for clang, at 19 and at 22.
-    clang_ok: [&'static [&'static str]; 2],
     /// The names g++ writes.
     gnu: &'static [&'static str],
-    /// The names answered for g++.
-    gnu_ok: &'static [&'static str],
 }
 
 const EXTENDED: &[Extended] = &[
@@ -1361,9 +1710,7 @@ struct Q { const A& a; const long& z; };
 struct N { A a; const long& z; }; int k; const Q& q = { k ? A{1} : A{2}, 3L };
 ",
         clang: [&["_ZGR1q0_", "_ZGR1q1_", "_ZGR1q2_", "_ZGR1q3_", "_ZGR1q_"], &["_ZGR1q0_", "_ZGR1q1_", "_ZGR1q2_", "_ZGR1q3_", "_ZGR1q_"]],
-        clang_ok: [&["_ZGR1q0_", "_ZGR1q1_", "_ZGR1q2_", "_ZGR1q3_", "_ZGR1q_"], &["_ZGR1q0_", "_ZGR1q1_", "_ZGR1q2_", "_ZGR1q3_", "_ZGR1q_"]],
         gnu: &["_ZGR1q0_", "_ZGR1q1_", "_ZGR1q_"],
-        gnu_ok: &[],
     },
     Extended {
         name: "conditional bound",
@@ -1373,9 +1720,7 @@ struct Q { const A& a; const long& z; };
 struct N { A a; const long& z; }; int k; const A& b = k ? A{1} : A{2};
 ",
         clang: [&["_ZGR1b0_", "_ZGR1b1_", "_ZGR1b_"], &["_ZGR1b0_", "_ZGR1b1_", "_ZGR1b_"]],
-        clang_ok: [&["_ZGR1b0_", "_ZGR1b1_", "_ZGR1b_"], &["_ZGR1b0_", "_ZGR1b1_", "_ZGR1b_"]],
         gnu: &["_ZGR1b_"],
-        gnu_ok: &[],
     },
     Extended {
         name: "conditional by value",
@@ -1385,9 +1730,7 @@ struct Q { const A& a; const long& z; };
 struct N { A a; const long& z; }; int k; A e = k ? A{7} : A{8};
 ",
         clang: [&["_ZGR1e0_", "_ZGR1e_"], &["_ZGR1e0_", "_ZGR1e_"]],
-        clang_ok: [&["_ZGR1e0_", "_ZGR1e_"], &["_ZGR1e0_", "_ZGR1e_"]],
         gnu: &[],
-        gnu_ok: &[],
     },
     Extended {
         name: "conditional in a static local",
@@ -1397,9 +1740,7 @@ struct Q { const A& a; const long& z; };
 struct N { A a; const long& z; }; int k; int f() { static const A& s = k ? A{1} : A{2}; return s.r; }
 ",
         clang: [&["_ZGRZ1fvE1s0_", "_ZGRZ1fvE1s1_", "_ZGRZ1fvE1s_"], &["_ZGRZ1fvE1s0_", "_ZGRZ1fvE1s1_", "_ZGRZ1fvE1s_"]],
-        clang_ok: [&["_ZGRZ1fvE1s0_", "_ZGRZ1fvE1s1_", "_ZGRZ1fvE1s_"], &["_ZGRZ1fvE1s0_", "_ZGRZ1fvE1s1_", "_ZGRZ1fvE1s_"]],
         gnu: &["_ZGRZ1fvE1s_"],
-        gnu_ok: &[],
     },
     Extended {
         name: "conditional without its middle operand",
@@ -1409,9 +1750,7 @@ struct Q { const A& a; const long& z; };
 struct N { A a; const long& z; }; int k; struct B { const int& r; explicit operator bool() const; }; const B& b = B{1} ?: B{2};
 ",
         clang: [&["_ZGR1b0_", "_ZGR1b_"], &["_ZGR1b0_", "_ZGR1b_"]],
-        clang_ok: [&["_ZGR1b_"], &["_ZGR1b_"]],
         gnu: &["_ZGR1b_"],
-        gnu_ok: &["_ZGR1b_"],
     },
     Extended {
         name: "conditional in a default member initializer",
@@ -1421,9 +1760,7 @@ struct Q { const A& a; const long& z; };
 struct N { A a; const long& z; }; int k; struct I { const A& a = k ? A{1} : A{2}; }; I i{};
 ",
         clang: [&[], &["_ZGR1i0_", "_ZGR1i1_", "_ZGR1i_"]],
-        clang_ok: [&[], &[]],
         gnu: &["_ZGR1i_"],
-        gnu_ok: &[],
     },
     Extended {
         name: "conditional prvalue below the temporary",
@@ -1433,9 +1770,7 @@ struct Q { const A& a; const long& z; };
 struct N { A a; const long& z; }; int k; const int& i = k ? 1 : 2; N n = { { k ? 1 : 2 }, 3L };
 ",
         clang: [&["_ZGR1i_", "_ZGR1n0_", "_ZGR1n_"], &["_ZGR1i_", "_ZGR1n0_", "_ZGR1n_"]],
-        clang_ok: [&["_ZGR1i_", "_ZGR1n0_", "_ZGR1n_"], &["_ZGR1i_", "_ZGR1n0_", "_ZGR1n_"]],
         gnu: &["_ZGR1i_", "_ZGR1n0_", "_ZGR1n_"],
-        gnu_ok: &["_ZGR1i_", "_ZGR1n0_", "_ZGR1n_"],
     },
     Extended {
         name: "parenthesized aggregate",
@@ -1443,9 +1778,7 @@ struct N { A a; const long& z; }; int k; const int& i = k ? 1 : 2; N n = { { k ?
 struct F { int a; const int& z; }; F f2(1, 96); int g() { static F f3(2, 97); return f3.a; } F h = F(3, 98);
 ",
         clang: [&[], &[]],
-        clang_ok: [&[], &[]],
         gnu: &[],
-        gnu_ok: &[],
     },
     Extended {
         name: "reference to a parenthesized aggregate",
@@ -1453,9 +1786,7 @@ struct F { int a; const int& z; }; F f2(1, 96); int g() { static F f3(2, 97); re
 struct F { int a; const int& z; }; const F& h = F(3, 98);
 ",
         clang: [&["_ZGR1h_"], &["_ZGR1h_"]],
-        clang_ok: [&["_ZGR1h_"], &["_ZGR1h_"]],
         gnu: &["_ZGR1h_"],
-        gnu_ok: &["_ZGR1h_"],
     },
     Extended {
         name: "parenthesized aggregate in a list",
@@ -1465,9 +1796,7 @@ struct Z { F f; const long& l; }; Z z{ F(3, 98), 5L };
 struct Y { const long& l; F f; }; Y y{ 5L, F(3, 98) };
 ",
         clang: [&["_ZGR1y_", "_ZGR1z_"], &["_ZGR1y_", "_ZGR1z_"]],
-        clang_ok: [&["_ZGR1y_"], &["_ZGR1y_"]],
         gnu: &["_ZGR1y_", "_ZGR1z_"],
-        gnu_ok: &["_ZGR1y_"],
     },
     Extended {
         name: "parenthesized array",
@@ -1475,9 +1804,7 @@ struct Y { const long& l; F f; }; Y y{ 5L, F(3, 98) };
 struct A { const int& r; }; A t[2]({1}, {2});
 ",
         clang: [&["_ZGR1t0_", "_ZGR1t_"], &["_ZGR1t0_", "_ZGR1t_"]],
-        clang_ok: [&[], &[]],
         gnu: &[],
-        gnu_ok: &[],
     },
     Extended {
         name: "prvalue by value",
@@ -1487,9 +1814,7 @@ struct Q { const A& a; const long& z; };
 struct N { A a; const long& z; }; int k; N n = { A{1}, 3L }; A m{A{1}}; A t[] = { {1}, A{2} };
 ",
         clang: [&["_ZGR1n_", "_ZGR1t_"], &["_ZGR1n_", "_ZGR1t_"]],
-        clang_ok: [&["_ZGR1t_"], &["_ZGR1t_"]],
         gnu: &["_ZGR1m_", "_ZGR1n0_", "_ZGR1n_", "_ZGR1t0_", "_ZGR1t_"],
-        gnu_ok: &["_ZGR1m_", "_ZGR1n0_", "_ZGR1n_", "_ZGR1t0_", "_ZGR1t_"],
     },
     Extended {
         name: "comma operand",
@@ -1499,9 +1824,7 @@ struct Q { const A& a; const long& z; };
 struct N { A a; const long& z; }; int k; const A& e = (k++, A{1}); N n = { (k++, A{1}), 3L };
 ",
         clang: [&["_ZGR1e0_", "_ZGR1e_", "_ZGR1n_"], &["_ZGR1e0_", "_ZGR1e_", "_ZGR1n_"]],
-        clang_ok: [&["_ZGR1e_"], &["_ZGR1e_"]],
         gnu: &["_ZGR1e_", "_ZGR1n_"],
-        gnu_ok: &["_ZGR1e_"],
     },
     Extended {
         name: "lvalue of a temporary",
@@ -1511,30 +1834,15 @@ struct Q { const A& a; const long& z; };
 struct N { A a; const long& z; }; int k; Q q = { *&static_cast<const A&>(A{1}), 3L };
 ",
         clang: [&["_ZGR1q_"], &["_ZGR1q_"]],
-        clang_ok: [&[], &[]],
         gnu: &["_ZGR1q0_", "_ZGR1q1_", "_ZGR1q_"],
-        gnu_ok: &[],
     },
 ];
 
 #[test]
 fn a_temporary_that_is_not_extended_alike_is_a_divergence() {
-    let temporary = |r: &Role| matches!(r, Role::ReferenceTemporary { .. });
     let set = |names: &[&str]| names.iter().map(|&n| n.to_owned()).collect::<BTreeSet<_>>();
     for e in EXTENDED {
-        for v in [13, 14, 16, 19, 22] {
-            let (compiler, want) = match v {
-                19 => (Compiler::clang(v), e.clang_ok[0]),
-                22 => (Compiler::clang(v), e.clang_ok[1]),
-                _ => (Compiler::gnu(v), e.gnu_ok),
-            };
-            let rows = rows_of(e.src, compiler, temporary);
-            let ok = rows.iter().filter_map(|(_, n)| n.clone().ok()).collect::<BTreeSet<_>>();
-            assert_eq!(ok, set(want), "{} for {compiler:?}", e.name);
-            for (_, n) in rows {
-                assert!(matches!(n, Ok(_) | Err(Reason::KnownDivergence)), "{}: {n:?}", e.name);
-            }
-        }
+        refused(e.name, e.src);
     }
     let (real, _) = compilers();
     for (r, e) in real.iter().flat_map(|r| EXTENDED.iter().map(move |e| (r, e))) {
@@ -1582,6 +1890,31 @@ struct A { virtual A* c(); int a; }; struct L : A { L* c() override; int l; }; s
             let first = symbols.contains("_ZThn16_N1D1cEv");
             assert_eq!(first, !gnu && clang.is_some(), "{}: {symbols:?}", r.command);
         }
+    }
+}
+
+/// The same with the class at one offset of two bases, of which one is
+/// virtual: only the virtual base tells the two apart.
+#[test]
+fn a_thunk_to_a_base_ambiguous_by_its_virtual_base_is_a_divergence() {
+    let src = "
+struct A { virtual A* c(); int a; }; struct L : A { L* c() override; int l; }; struct R : A { R* c() override; int r; };
+struct D : L, virtual R { D* c() override; }; D* D::c() { return 0; }
+";
+    let clang = ["_ZTv0_n24_N1D1cEv", "_ZTcv0_n24_v0_n24_N1D1cEv"];
+    let gnu = ["_ZTch0_v0_n24_N1D1cEv", "_ZTcv0_n24_v0_n24_N1D1cEv"];
+    for v in [13, 14, 16] {
+        let rows = rows_of(src, Compiler::gnu(v), |r| matches!(r, Role::Thunk { .. }));
+        assert!(rows.iter().any(|(_, n)| *n == Err(Reason::KnownDivergence)), "g++ {v}: {rows:?}");
+        for n in clang {
+            assert!(!rows.iter().any(|(_, r)| r.as_deref() == Ok(n)), "g++ {v}: {rows:?}");
+        }
+    }
+    for r in &compilers().0 {
+        let mut symbols = nm(r, "ambiguous virtual base", src);
+        symbols.retain(|n| n.starts_with("_ZTv") || n.starts_with("_ZTh") || n.starts_with("_ZTc"));
+        let want = if r.compiler.family == Family::Gnu { gnu } else { clang };
+        assert_eq!(symbols, want.map(str::to_owned).into(), "{}", r.command);
     }
 }
 
