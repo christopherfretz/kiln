@@ -534,7 +534,7 @@ const LIBRARY_KINDS: [(&str, &str, &str); 8] = [
 /// The `const` objects with a destructor of the shared library test. kiln has
 /// them as data where they stand in a namespace and starts them at file scope.
 /// The library's start sets the guard of the executable's variable, so it
-/// stores the value too.
+/// stores any missing fields.
 const DESTRUCTOR_KINDS: [(&str, &str, &str); 5] = [
     ("inline", "inline const P m = P(v + 1);", "m.n"),
     ("weak", "__attribute__((weak)) extern const P m = P(v + 1);", "m.n"),
@@ -881,7 +881,7 @@ int main() { auto x = a(); auto y = b(); printf("%d %d %d\n", *x, *y, x == y); }
 /// Link both ways as ordinary objects and also let a library's start
 /// run before the executable's. Neither reader may see zero or a partially
 /// initialized object. Encode both members of each class in the result.
-fn check_temporary(name: &str, header: &str, read: &str, expected: i32, only_22: bool) {
+fn check_temporary(name: &str, header: &str, read: &str, want: &str, only_22: bool) {
     let dir = scratch::scratch(&format!("shared_temporary_{name}"));
     let write = |file: &str, text: &str| std::fs::write(dir.join(file), text).unwrap();
     write("h.h", &format!("extern \"C\" int run();\n{header}\n"));
@@ -898,7 +898,6 @@ int main() {{ int a = {read}; printf("%d %d\n", a, lib()); }}
         ),
     );
     write("l.cpp", &format!("#define Q q2\n#include \"h.h\"\nint lib() {{ return {read}; }}\n"));
-    let want = format!("{expected} {expected}");
     for (level, clang) in LEVEL_CLANG {
         if only_22 && level == LEVELS[1] {
             continue;
@@ -941,12 +940,12 @@ fn a_start_stores_only_the_missing_fields() {
         ("rvalue", "inline int &&m = v + 1;", "m"),
     ] {
         let header = format!("{V}{form} int Q() {{return {read}+1;}}{V4}");
-        check_temporary(&format!("file_{name}"), &header, read, 5, false);
+        check_temporary(&format!("file_{name}"), &header, read, "5 5", false);
         check_temporary(
             &format!("namespace_{name}"),
             &format!("namespace N {{ {header} }}"),
             &format!("N::{read}"),
-            5,
+            "5 5",
             false,
         );
     }
@@ -955,10 +954,10 @@ fn a_start_stores_only_the_missing_fields() {
         "struct F { int n; int y[]; }; struct R { const int &r; int k; };\n\
         inline const F ff = {3, {1, 2}}; inline const R m = {ff.n + 0, run()};",
         "m.r",
-        3,
+        "3 3",
         false,
     );
-    for (name, value, expected) in [("known", "4", 404), ("late", "v + 1", 505)] {
+    for (name, value, expected) in [("known", "4", "404 404"), ("late", "v + 1", "505 505")] {
         let header = format!(
             "{V}struct C {{ const int &a; int k = a; }}; struct B {{ const C &c; int k = run(); }};\n\
             inline const B m = {{{{{value}}}}};{V4}"
@@ -969,14 +968,16 @@ fn a_start_stores_only_the_missing_fields() {
         "{V}struct P {{int n; constexpr P(int x): n(x) {{}} }};\n\
         struct B {{ const int &r = v + 1; const P &p = P(v + 3); int k = run(); }}; inline const B m{{}};{V4}"
     );
-    check_temporary("default_members", &header, "100*m.r + m.p.n", 507, true);
+    check_temporary("default_members", &header, "100*m.r + m.p.n", "507 507", true);
 }
 
 fn check_temporary_exclusions() {
     for (name, form, read) in [
         (
             "destructed",
-            "struct D { int n; constexpr D(int x): n(x) {} ~D() {} }; inline const D &m = D(v+1);",
+            r#"extern "C" int puts(const char *);
+            struct D { int n; constexpr D(int x): n(x) {} ~D() { puts("~D"); } };
+            inline const D &m = D(v+1);"#,
             "m.n",
         ),
         (
@@ -991,6 +992,34 @@ fn check_temporary_exclusions() {
         ),
     ] {
         let header = format!("namespace N {{ {V}{form}{V4} }}");
+        if name == "instantiated" {
+            // A conditional store can hide a fold at the wrong point.
+            // The explicit instantiation precedes the definition of v.
+            let dir = scratch::scratch("instantiated_temporary");
+            let src =
+                format!("extern \"C\" int run();\n{header}\nint lib() {{ return N::{read}; }}\n");
+            std::fs::write(dir.join("a.cpp"), src).unwrap();
+            for level in LEVELS {
+                for target in ["--target=x86_64-unknown-linux-gnu", "--target=aarch64-linux-gnu"] {
+                    let args = [
+                        "-std=c++20",
+                        "-fPIC",
+                        level,
+                        "-S",
+                        "-emit-llvm",
+                        "-o",
+                        "-",
+                        "a.cpp",
+                        target,
+                    ];
+                    let (ir, _) = ok(&dir, &args);
+                    assert!(
+                        ir.contains("@_ZGRN1N2TTIiE1xE_ = weak_odr global i32 0,"),
+                        "{target} {level}: {ir}"
+                    );
+                }
+            }
+        }
         // Clang 19 leaves the reference in the rewritten default member
         // pointing at an alloca in its start. Check kiln alone there.
         if name == "rewritten" {
@@ -1003,6 +1032,9 @@ fn check_temporary_exclusions() {
                 assert_eq!(printed(&dir, &["-std=c++20", LEVELS[1], opt, "a.cpp"]), "5");
             }
         }
-        check_temporary(name, &header, &format!("N::{read}"), 5, name == "rewritten");
+        // Conditional stores can recover the value even if a temporary
+        // was folded in error. Its destructor must still run exactly once.
+        let want = if name == "destructed" { "5 5\n~D" } else { "5 5" };
+        check_temporary(name, &header, &format!("N::{read}"), want, name == "rewritten");
     }
 }
