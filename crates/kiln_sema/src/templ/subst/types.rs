@@ -677,7 +677,7 @@ impl Substituter<'_, '_, '_> {
                 let mut info = p.info();
                 let (out, abis, origin) =
                     if info.param_abis() == 0 && nested.is_none() && own_decl.is_none() {
-                        (self.expand_types(&params, loc), Vec::new(), Vec::new())
+                        (self.expand_params(&params, loc), Vec::new(), Vec::new())
                     } else {
                         let mut out = Vec::with_capacity(params.len());
                         let mut abis = Vec::with_capacity(params.len());
@@ -687,9 +687,9 @@ impl Substituter<'_, '_, '_> {
                             let r = match own_decl {
                                 Some(d) => {
                                     let scope = self.signature_scope(d, Some(i), loc);
-                                    self.with_written_scope(scope, |s| s.expand_types(&[t], loc))
+                                    self.with_written_scope(scope, |s| s.expand_params(&[t], loc))
                                 }
-                                None => self.expand_types(&[t], loc),
+                                None => self.expand_params(&[t], loc),
                             };
                             match r {
                                 Ok(v) => {

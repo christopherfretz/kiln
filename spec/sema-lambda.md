@@ -266,7 +266,12 @@ capture-default or capture it has no default constructor at all and a
 deleted copy assignment operator (and no implicit move assignment).
 Before C++20 every closure type is so (C++17
 [expr.prim.lambda.closure]/11; clang `lambdaIsDefaultConstructibleAndAssignable`):
-the definition bit `LAMBDA_CAPTURES` is set for those closures, and
+the definition bit `LAMBDA_CAPTURES` is set for those closures. The
+operator may be declared while the closure type is being completed (a
+captured class with a non-trivial copy assignment operator,
+spec/sema-class.md §4.1), so the bits of that step hold `LAMBDA` too, and
+it is deleted then as later (WP-5832; test
+`expr.prim.lambda.closure/p13-capture-copy-assignment.cpp`). There
 `decltype(lam) x;` is "no matching constructor" with the copy and move
 constructors as candidates (WP-1630). A variable whose default
 initialization failed keeps a recovery expression as its initializer and

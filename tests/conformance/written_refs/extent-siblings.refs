@@ -536,12 +536,20 @@ keys  key=default:SigOp@58:66<long>#1 made=spec:58:38-58:44 expr 'sig_op' -> sig
 keys  key=default:SigOp@58:66<long>#1 made=spec:58:52-58:57 expr 'value' -> IC<bool, false>::value@11:56 spec=SigOp@58:66 routes=member(IC<bool, false>@11:32->IC<bool, false>::value@11:56)
 keys  key=default:SigOp@58:66<long>#1 root[0]=false
 keys  key=default:SigOp@58:66<long>#1 unaccounted-misses=1
-keys  key=sat:SatBadAlias@121:28<int> rows=0 unaccounted=2 unsatisfied cert=0
+keys  key=sat:SatBadAlias@121:28<int> rows=0 unaccounted=3 unsatisfied cert=0
+keys  key=sat:SatBadAlias@121:28<int> skipped=2 unrecorded=0 text-only=0 through=0
+keys  key=sat:SatBadAlias@121:28<int> skipped-reason=unknown:2
+keys  key=sat:SatBadAlias@121:28<int> skipped-after=121:53#1
+keys  key=sat:SatBadAlias@121:28<int> skipped-at=121:62 reason=unknown after=121:53#1
 keys  key=sat:SatBadAlias@121:28<int> place=written:concept@142:16
 keys  key=sat:SatBadAlias@121:28<int> root[0]=requires { }
 keys  key=sat:SatBadAlias@121:28<int> unaccounted-delegation=alias:BadAlias@119:7<int>
 keys  key=sat:SatBadAlias@121:28<int> unaccounted-misses=1
-keys  key=sat:SatBadAlias@121:28<long> rows=0 unaccounted=2 unsatisfied cert=0
+keys  key=sat:SatBadAlias@121:28<long> rows=0 unaccounted=3 unsatisfied cert=0
+keys  key=sat:SatBadAlias@121:28<long> skipped=2 unrecorded=0 text-only=0 through=0
+keys  key=sat:SatBadAlias@121:28<long> skipped-reason=unknown:2
+keys  key=sat:SatBadAlias@121:28<long> skipped-after=121:53#1
+keys  key=sat:SatBadAlias@121:28<long> skipped-at=121:62 reason=unknown after=121:53#1
 keys  key=sat:SatBadAlias@121:28<long> place=written:concept@142:37
 keys  key=sat:SatBadAlias@121:28<long> root[0]=requires { }
 keys  key=sat:SatBadAlias@121:28<long> unaccounted-delegation=alias:BadAlias@119:7<long>

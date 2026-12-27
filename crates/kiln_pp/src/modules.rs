@@ -1824,6 +1824,7 @@ impl Preprocessor<'_, '_> {
             return false;
         };
         self.main_file = Some(file);
+        self.sm.set_main_file(file);
         if let Some(r) = self.record.as_deref_mut() {
             r.set_main_file(file);
         }

@@ -16,11 +16,13 @@ use kiln_ast::types::{ArgView, BuiltinType, Nns, TemplateArg, TypeFlags};
 use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_source::Loc;
 
+use super::shared::{SharedPlace, first_initializer};
 use super::{SubstFail, SubstResult, Substituter};
 use crate::class::{ObjectClassQualifier, PatternObject};
 use crate::expr::CastStyle;
 use crate::init::{InitItem, InitList, InitValue, Initializer};
 use crate::templ::args::ArgLookup;
+use crate::written_refs::Target;
 
 /// Outcome of expanding a `CXXDependentScopeMemberExpr`'s definition-time
 /// found set (`TemplateTables::dependent_member_found`, WP-4869 / WP-4920).
@@ -212,12 +214,66 @@ impl Substituter<'_, '_, '_> {
         }
     }
 
+    /// Where the shared expression `e`, which is `written` without its
+    /// implicit conversions ([`Self::strip_shared_implicit`]), stands in the
+    /// expression whose operands are being substituted.
+    fn shared_place(&self, written: ExprId, e: ExprId) -> SharedPlace {
+        let ex = &self.sema.ast.exprs;
+        let parent = self.parent_expr;
+        if ex.get(e).kind() != ExprKind::CXXBindTemporaryExpr {
+            let callee = parent.is_some_and(|p| {
+                matches!(ex.get(p).kind(), ExprKind::CallExpr | ExprKind::CXXMemberCallExpr)
+                    && ex.callee(p) == written
+            });
+            return if callee { SharedPlace::Callee } else { SharedPlace::Initializer };
+        }
+        let mut m = written;
+        // Whether a conversion takes the temporary as it is.
+        let mut argument = false;
+        while m != e {
+            match ex.get(m).kind() {
+                ExprKind::CXXConstructExpr => {
+                    let Some(arg) = self.single_written_construct_arg(m) else {
+                        return SharedPlace::Initializer;
+                    };
+                    argument = true;
+                    m = arg;
+                }
+                ExprKind::MaterializeTemporaryExpr | ExprKind::CXXBindTemporaryExpr => {
+                    m = ex.operand(m);
+                }
+                // A qualification or derived-to-base conversion.
+                ExprKind::ImplicitCastExpr if self.udc_object(m).is_none() => {
+                    argument = true;
+                    m = ex.operand(m);
+                }
+                _ => return SharedPlace::Operand,
+            }
+        }
+        let Some(parent) = parent else { return SharedPlace::Initializer };
+        let kind = ex.get(parent).kind();
+        // clang substitutes a list as it is written, without conversions.
+        if argument && kind != ExprKind::InitListExpr {
+            return SharedPlace::Initializer;
+        }
+        let mut kids = Vec::new();
+        ex.children_into(parent, &self.sema.ast.lists, &mut kids);
+        // The first child of an operator call is the operator function.
+        let operands = first_initializer(kind) + usize::from(kind == ExprKind::CXXOperatorCallExpr);
+        if kids.iter().take(operands).any(|&k| k == written) {
+            SharedPlace::Operand
+        } else {
+            SharedPlace::Initializer
+        }
+    }
+
     /// Substitutes into `e`.
     #[allow(
         clippy::too_many_lines,
         reason = "handles shared fast path, FP scopes, and written-ref/attempt bookkeeping"
     )]
     pub fn expr(&mut self, e: ExprId) -> SubstResult<ExprId> {
+        let written = e;
         let e = if self.needs_rebuild(e) { e } else { self.strip_shared_implicit(e) };
         // A non-dependent overloaded member access (`M(1).f` called with
         // dependent arguments) is formed again too: resolving its call
@@ -238,7 +294,8 @@ impl Substituter<'_, '_, '_> {
                 0 => e,
                 _ => self.sema.unshare_temporaries(e).unwrap_or(e),
             };
-            self.sema.mark_shared_expr_referenced(e);
+            let place = self.shared_place(written, e);
+            self.sema.mark_shared_referenced(e, place);
             self.sema.note_shared_consteval_only(e);
             self.sema.note_shared_throws(e);
             self.sema.reissue_designator_warnings(e);
@@ -246,6 +303,11 @@ impl Substituter<'_, '_, '_> {
             return Ok(e);
         }
         self.check_stack(|s| s.sema.ast.exprs.get(e).loc())?;
+        // The rest of an expression whose computation failed quietly: what
+        // it would instantiate must not depend on the failure.
+        if self.sema.trait_computation_void() {
+            return Err(SubstFail);
+        }
         self.sema.subst_expr_depth += 1;
         // An operation keeps its pattern's rounding mode and FP environment
         // (clang's `TreeTransform` sets `CurFPFeatures` from the pattern node).
@@ -271,6 +333,7 @@ impl Substituter<'_, '_, '_> {
         };
         let saved_expr_nns = if written.is_some() { self.subst_expr_nns.take() } else { None };
         let saved_callee_noted = self.callee_noted.take();
+        let saved_parent = self.parent_expr.replace(e);
         let saved_arrow = std::mem::take(&mut self.sema.written_walk_prov.applied_arrow);
         let saved_root = self.sema.written_walk_prov.relooked_root.take();
         let r = if self.written_locs && self.writes_template_args(e) {
@@ -289,6 +352,9 @@ impl Substituter<'_, '_, '_> {
         } else {
             None
         };
+        // Put the caller's note back, not `Unapplied`: a member access applies
+        // its `->` before its class is complete, and instantiating that class
+        // comes here for the expressions in it (WP-6033).
         let arrow = std::mem::replace(&mut self.sema.written_walk_prov.applied_arrow, saved_arrow);
         let oper_ops = self.oper_operands.take().filter(|(p, _, _)| *p == e);
         if let Ok(r) = r {
@@ -371,6 +437,7 @@ impl Substituter<'_, '_, '_> {
         self.sema.subst_expr_depth -= 1;
         // `callee` noted this node's rebuild already (an uncalled name that
         // stayed an overload set): one substitution is one reach (WP-5126).
+        self.parent_expr = saved_parent;
         let noted = std::mem::replace(&mut self.callee_noted, saved_callee_noted);
         if let Some(errors) = written {
             if let Ok(r) = r {
@@ -954,6 +1021,7 @@ impl Substituter<'_, '_, '_> {
                         return Err(err);
                     }
                 };
+                self.sema.use_shared_member_template(pat_callee, callee);
                 // A call of an explicit object member function (`o.f(x)`
                 // built as `f(o, x)`, P0847) is rebuilt as one.
                 let named = self.sema.ignore_parens(callee);
@@ -1077,6 +1145,13 @@ impl Substituter<'_, '_, '_> {
                 };
                 let before = self.sema.active_attempt_evidence_mark();
                 let r = self.pseudo_destructor_expr(e, base, loc);
+                if let Ok(x) = r
+                    && self.sema.ast.exprs.get(x).kind() == ExprKind::CXXPseudoDestructorExpr
+                {
+                    // On a scalar, or still dependent: written as `e` was
+                    // (spec/ast.md §18.11.1). On a class `x` is a `MemberExpr`.
+                    self.sema.ast.written_refs.copy_pseudo_dtor_link(e, x);
+                }
                 match r {
                     Err(_) => {
                         if self.sema.active_attempt_has_new_evidence(before) {
@@ -1171,10 +1246,23 @@ impl Substituter<'_, '_, '_> {
                         .sema
                         .with_selection_place(cast_place, |s| s.act_on_list_cast(ty, &l, loc)));
                 }
-                let o = self.expr(o)?;
-                Ok(self
-                    .sema
-                    .with_selection_place(cast_place, |s| s.act_on_cast(style, ty, o, loc, end)))
+                let braced = self.sema.ast.exprs.elided_list_element(e).is_some();
+                let written = self.expr(o)?;
+                if !braced && matches!(style, CastStyle::CStyle | CastStyle::Functional) {
+                    self.sema.use_cast_defaults(o);
+                }
+                Ok(self.sema.with_selection_place(cast_place, |s| {
+                    if !braced {
+                        return s.act_on_cast(style, ty, written, loc, end);
+                    }
+                    // `T{y}` that is `y` itself is written with braces.
+                    let item = InitItem { designator: Vec::new(), value: InitValue::Expr(written) };
+                    s.act_on_list_cast(
+                        ty,
+                        &InitList { items: vec![item], lbrace: loc, rbrace: end },
+                        loc,
+                    )
+                }))
             }
             ExprKind::CompoundLiteralExpr => {
                 // WP-180: clang's `TransformCompoundLiteralExpr` rebuilds
@@ -1228,7 +1316,8 @@ impl Substituter<'_, '_, '_> {
                 let (list, written, ty_loc) = ex(self).va_arg(e);
                 let ty = self.written_expr_ty(written, e, ty_loc)?;
                 let list = self.expr(list)?;
-                Ok(self.sema.act_on_va_arg(list, ty, ty_loc, loc, end))
+                let place = self.sema.expr_type_performer(e);
+                Ok(self.sema.act_on_va_arg(list, ty, ty_loc, place, loc, end))
             }
             // clang `TransformChooseExpr`: all three operands, then
             // `ActOnChooseExpr` again.
@@ -1286,7 +1375,8 @@ impl Substituter<'_, '_, '_> {
                         f @ crate::OffsetofComponent::Field { .. } => f,
                     });
                 }
-                Ok(self.sema.act_on_builtin_offsetof(loc, operand, &out, end))
+                let place = self.sema.expr_type_performer(e);
+                Ok(self.sema.rebuild_builtin_offsetof(loc, operand, place, &out, end))
             }
             ExprKind::ShuffleVectorExpr => {
                 // clang `TransformShuffleVectorExpr`: the operands, rebuilt
@@ -1309,15 +1399,23 @@ impl Substituter<'_, '_, '_> {
             }
             ExprKind::UnaryExprOrTypeTraitExpr => {
                 let kind = ex(self).trait_kind(e);
-                if let Some(t) = ex(self).trait_type_arg(e) {
+                let fixed = ex(self).fixed_alignof(e);
+                let new = if let Some(t) = ex(self).trait_type_arg(e) {
                     let t_sub = self.written_expr_ty(t, e, loc)?;
                     let place = self.sema.expr_type_performer(e);
-                    Ok(self.sema.rebuild_trait_type(kind, t_sub, loc, end, place))
+                    self.sema.rebuild_trait_type(kind, t_sub, loc, end, place)
                 } else {
                     let pat_o = ExprId::new(n.a());
                     let o = self.unevaluated_operand(pat_o)?;
-                    Ok(self.sema.act_on_trait_expr(kind, o, loc))
+                    self.sema.act_on_trait_expr(kind, o, loc)
+                };
+                // The value at the place where the pattern is written.
+                if let Some(v) = fixed
+                    && ex(self).get(new).kind() == ExprKind::UnaryExprOrTypeTraitExpr
+                {
+                    self.sema.ast.exprs.fix_alignof(new, v);
                 }
+                Ok(new)
             }
             // [expr.typeid]: rebuilt by the parser's action. As clang's
             // `TransformCXXTypeidExpr`, an expression operand is first
@@ -1370,8 +1468,13 @@ impl Substituter<'_, '_, '_> {
             // type; a declaration of the pattern its instantiation; a
             // template template parameter its argument.
             ExprKind::CXXReflectExpr => {
+                let before = self.sema.active_attempt_evidence_mark();
+                let mut accounted = false;
                 let r = match ex(self).reflect_operand(e) {
                     Reflectee::Type(q) => {
+                        // A type's failure is its own sites' to account, as
+                        // in any other type-id.
+                        accounted = true;
                         let q = self.expansion_dealias(q);
                         let q = self.written_expr_ty(q, e, loc);
                         q.map(|q| self.sema.act_on_reflect_type_substituted(q, loc, end))
@@ -1390,12 +1493,29 @@ impl Substituter<'_, '_, '_> {
                     }
                     Reflectee::Template(n) => self.template_name(n, loc).map(|n| {
                         let n = self.sema.ast.types.canonical_template_name(n);
+                        // `^^TT` reads the argument's declaration, as `^^C`
+                        // written in its place does.
+                        if let Some(d) = self.sema.ast.types.template_decl(n) {
+                            self.sema.probe_reflect_operand(Target::Decl(d, None));
+                        }
                         self.sema.make_reflect_expr(Reflectee::Template(n), loc, end)
                     }),
-                    _ => self.reflect_dependent_name(e, loc, end),
+                    _ => {
+                        // So is the failure of a template-id found in the
+                        // pattern, as for the same one without `^^`.
+                        accounted = ex(self).reflect_dependent_name(e).is_some_and(|x| {
+                            ex(self).get(x).kind() == ExprKind::UnresolvedLookupExpr
+                        });
+                        self.reflect_dependent_name(e, loc, end)
+                    }
                 };
                 if r.is_err() || r.is_ok_and(|x| self.sema.is_err_expr(x)) {
-                    self.poison_req_key();
+                    // The key's header prints the operand as `...`: other
+                    // attempts can share it, so this one commits none.
+                    if self.pack.found.is_none() {
+                        self.sema.note_failed_reflection();
+                    }
+                    self.account_reflect_failure(before, accounted, loc);
                 }
                 r
             }
@@ -2170,7 +2290,11 @@ impl Substituter<'_, '_, '_> {
             Some(q) => {
                 let at = self.sema.ast.templates.expr_begin.get(e).copied().unwrap_or(loc);
                 let saved_nns = self.take_failed_nns();
-                let relooked = if self.relook_applies(relook, base, arrow) {
+                let relooks = self.relook_applies(relook, base, arrow);
+                // A first name that the definition did not find is looked up
+                // in the class of the object, also of `c->` with an
+                // `operator->` of the current instantiation (WP-5817).
+                if relooks || self.rooted_in_member(q) {
                     match self.member_object_for_qualifier(e, base, arrow, loc) {
                         Ok(v) => (base, arrow) = v,
                         Err(r) => {
@@ -2179,6 +2303,8 @@ impl Substituter<'_, '_, '_> {
                             return Ok(r);
                         }
                     }
+                }
+                let relooked = if relooks {
                     match self.relook_member_root(e, q, base, arrow, at) {
                         Ok(RelookedRoot::Other(v)) => Some(v),
                         Ok(RelookedRoot::Same(c)) => {
@@ -2895,29 +3021,133 @@ impl Substituter<'_, '_, '_> {
             let x = crate::templ::actions::TemplateIdRef::Overload(x);
             return Ok(self.sema.act_on_reflect_template_id(x, name_loc, loc, end));
         }
-        let Some(nns) = NnsId::try_new(self.sema.ast.exprs.get(e).a()) else {
+        let errors = self.sema.written_spec_errors();
+        let carry_mark = if errors.is_some() {
+            self.sema.attempt_carry_mark()
+        } else {
+            crate::written_specs::CarryLookupMark::default()
+        };
+        let res = self.reflect_dependent_scope_name(e, loc, end);
+        if let Some(errors) = errors {
+            let kept = if let Ok((r, target, nns)) = res {
+                self.sema.note_written_spec_reflect(e, r, target, Some(nns), carry_mark)
+            } else {
+                self.sema.note_written_spec_failed(e, errors);
+                false
+            };
+            self.sema.finish_carry_node(carry_mark, kept);
+        }
+        res.map(|(r, _, _)| r)
+    }
+
+    /// The `^^` operand at `loc` failed to substitute; `before` marks the
+    /// failure evidence of the attempt scope until then. An attempt commits
+    /// its key as `Failed` with what the operand recorded, like any other
+    /// failed name (spec/ast.md §18.14.12). One that recorded nothing
+    /// charges a miss, unless its parts account for themselves
+    /// (`accounted`). Outside an attempt the scope is poisoned.
+    #[inline(never)]
+    fn account_reflect_failure(
+        &mut self,
+        before: Option<(crate::written_keys::KeyScopeId, u32, usize, u16, bool)>,
+        accounted: bool,
+        loc: Loc,
+    ) {
+        if before.is_none() || !self.sema.inst.stack.is_sfinae() {
+            self.poison_req_key();
+        } else if !accounted
+            && self.pack.found.is_none()
+            && !self.sema.active_attempt_has_new_evidence(before)
+        {
+            self.sema.note_failed_sfinae_lookup_miss(loc);
+        }
+    }
+
+    /// The operand `e` of a `^^` failed after its qualifier `nns` was
+    /// substituted and before its name was looked up: its attempt's rows
+    /// for the qualifier (as [`Self::subst_dependent_scope_decl_ref_expr`]
+    /// records them).
+    fn note_reflect_prefix_failed(&mut self, e: ExprId, nns: NnsId) {
+        if self.pack.found.is_none() {
+            let node = kiln_ast::written_refs::PatternNode::Expr(e);
+            self.sema.note_written_spec_nns_failed(node, None, Some(nns), false, None);
+        }
+    }
+
+    /// The name of the `^^` operand `e` does not resolve in its substituted
+    /// qualifier `nns`; `found` is an unusable declaration lookup reached.
+    fn note_reflect_name_failed(&mut self, e: ExprId, nns: NnsId, found: Option<DeclId>) {
+        if self.pack.found.is_none() {
+            self.sema.note_written_spec_expr_unresolved(e, Some(nns), found);
+        }
+    }
+
+    /// The class or namespace the substituted qualifier `nns` of the `^^`
+    /// operand `e` names, completed for the qualifier component `head`.
+    fn reflect_operand_context(
+        &mut self,
+        e: ExprId,
+        nns: NnsId,
+        head: Loc,
+        (begin, name_loc): (Loc, Loc),
+    ) -> SubstResult<DeclId> {
+        let node = kiln_ast::written_refs::PatternNode::Expr(e);
+        let place = self.sema.pattern_qualifier_performer(node, head, name_loc);
+        let r = self.nns_context_with_place(nns, begin, place);
+        if r.is_err() {
+            self.note_reflect_name_failed(e, nns, None);
+        }
+        r
+    }
+
+    /// The reflection the dependent qualified operand `e` (a
+    /// `DependentScopeDeclRefExpr`) of a `^^` gives once substituted, what
+    /// its last name names, and its substituted qualifier. Rows, places and
+    /// failures are recorded as for the same name without `^^`
+    /// ([`Self::subst_dependent_scope_decl_ref_expr`]).
+    fn reflect_dependent_scope_name(
+        &mut self,
+        e: ExprId,
+        loc: Loc,
+        end: Loc,
+    ) -> SubstResult<(ExprId, Target, NnsId)> {
+        let Some(orig_nns) = NnsId::try_new(self.sema.ast.exprs.get(e).a()) else {
             return Err(SubstFail);
         };
+        let node = kiln_ast::written_refs::PatternNode::Expr(e);
         let name = self.sema.ast.dependent_scope_ref_name(e);
         let name_loc = self.sema.ast.exprs.get(e).loc();
         let begin = self.sema.ast.templates.expr_begin.get(e).copied().unwrap_or(name_loc);
         let template_kw = self.sema.ast.templates.template_kw.get(e).copied();
         let targs = self.sema.ast.templates.expr_targs.get(e).copied();
-        let nns = self.written_expr_scope(e, begin, |s| s.nns(nns, begin))?;
+        let saved_nns = self.take_failed_nns();
+        let nns = match self
+            .with_nns_entry(node, |s| s.written_expr_scope(e, begin, |s| s.nns(orig_nns, begin)))
+        {
+            Ok(nns) => {
+                self.failed_nns = saved_nns;
+                nns
+            }
+            Err(err) => {
+                self.flush_failed_nns(node, saved_nns);
+                return Err(err);
+            }
+        };
         // A destructor name keeps its (substituted) type to check against
         // the class the qualifier names.
-        let (name, destroyed, conv_written) =
-            if let DeclNameView::Destructor(t) = self.sema.ast.names.view(name) {
-                let t = self.ty(QualType::unqual(t), name_loc)?;
+        let parts = if let DeclNameView::Destructor(t) = self.sema.ast.names.view(name) {
+            self.ty(QualType::unqual(t), name_loc).map(|t| {
                 let canon = self.sema.ast.types.canonical(t).ty();
                 (self.sema.ast.names.destructor(canon), Some(t), None)
-            } else {
-                let (name, conv_written) = self.expr_member_name(e, name, name_loc)?;
-                (name, None, conv_written)
-            };
+            })
+        } else {
+            self.expr_member_name(e, name, name_loc).map(|(name, conv)| (name, None, conv))
+        };
+        let (name, destroyed, conv_written) =
+            parts.inspect_err(|_| self.note_reflect_prefix_failed(e, nns))?;
         if self.nns_still_dependent(nns) {
             let targs = match targs {
-                Some(l) => Some(self.args(l, loc)?),
+                Some(l) => Some(self.reflect_operand_args(e, nns, l, loc)?),
                 None => None,
             };
             let r = self.sema.act_on_reflect_dependent(
@@ -2925,6 +3155,7 @@ impl Substituter<'_, '_, '_> {
                 name,
                 targs,
                 template_kw,
+                None,
                 name_loc,
                 loc,
                 end,
@@ -2932,61 +3163,108 @@ impl Substituter<'_, '_, '_> {
             if let Some(w) = conv_written {
                 self.sema.note_conv_written_type(r, w);
             }
-            return Ok(r);
+            return Ok((r, self.sema.reflect_dependent_target(r), nns));
         }
+        let nns_loc = self.written(crate::templ::written::WrittenKey::Nns(orig_nns), begin);
+        let head = self.nns_component_head(orig_nns, nns_loc);
         // `^^T::template m<args>` ([temp.names]/5): the member template's
         // specialization, as `^^C::m<args>` reflects it.
         if let Some(l) = targs {
-            let Some(id) = name.as_ident() else {
-                // `^^T::template operator()<int>`, `^^T::template
-                // operator""_x<'1'>`: an operator- or literal-operator-id
-                // template-id ([temp.names]/1) in the substituted class.
-                let ctx = self.nns_context(nns, begin)?;
-                let l = self.args(l, loc)?;
-                let args = self.sema.ast.types.args(l).to_vec();
-                let x =
-                    self.sema.act_on_operator_template_id(name, &args, name_loc, Some(ctx), false);
-                self.sema.set_template_id_begin(x, begin, name_loc);
-                self.sema.set_template_id_qualifier(x, nns);
-                let res = crate::templ::actions::TemplateIdRef::Overload(x);
-                let r = self.sema.act_on_reflect_template_id(res, name_loc, loc, end);
-                return Ok(self
-                    .sema
-                    .check_reflect_dependent_kind(r, ctx, name, true, name_loc, loc));
-            };
-            let t = self.member_template_named(nns, id, name_loc)?;
-            let l = self.args(l, loc)?;
-            let args = self.sema.ast.types.args(l).to_vec();
-            let tn = self.sema.template_name_for(t);
-            let mut res =
-                self.sema.act_template_id(tn, &args, name_loc, name_loc).map_err(|()| SubstFail)?;
-            if let crate::templ::actions::TemplateIdRef::Overload(x) = res {
-                let ctx = self.nns_context(nns, begin)?;
-                let x = self.sema.widen_function_template_id(x, id, Some(ctx));
-                self.sema.set_template_id_begin(x, begin, name_loc);
-                self.sema.set_template_id_qualifier(x, nns);
-                res = crate::templ::actions::TemplateIdRef::Overload(x);
-            }
-            let ctx = self.nns_context(nns, begin)?;
-            let r = self.sema.act_on_reflect_template_id(res, name_loc, loc, end);
-            return Ok(self.sema.check_reflect_dependent_kind(r, ctx, name, true, name_loc, loc));
+            let at = (begin, name_loc, loc);
+            let (res, ctx) = self.reflect_member_template_id(e, (nns, head), name, l, at)?;
+            let (r, target) = self.sema.reflect_template_id(res, name_loc, loc, end);
+            let r = self.sema.check_reflect_dependent_kind(r, ctx, name, true, name_loc, loc);
+            return Ok((r, target, nns));
         }
-        let ctx = self.nns_context(nns, begin)?;
+        let ctx = self.reflect_operand_context(e, nns, head, (begin, name_loc))?;
         if let Some(t) = destroyed {
             let class = self.sema.ast.types.as_record(t);
             if class.map(|c| self.sema.ast.first(c)) != Some(self.sema.ast.first(ctx)) {
-                return Ok(self.sema.reflect_bad_operand(name_loc, loc));
+                let r = self.sema.reflect_bad_operand(name_loc, loc);
+                return Ok((r, Target::Unresolved, nns));
             }
-            return Ok(self.sema.reflect_destructor_of(ctx, name_loc, loc, end));
+            let (r, target) = self.sema.reflect_destructor_of(ctx, name_loc, loc, end);
+            return Ok((r, target, nns));
         }
         let q = crate::using::Qualifier { ctx, nns, loc: begin };
-        let r = self.sema.act_on_reflect_dn(Some(q), name, name_loc, loc, end);
+        let (r, target, _) = self.sema.reflect_dn(Some(q), name, None, name_loc, loc, end);
         let template_kw = template_kw.is_some();
         let r = self.sema.check_reflect_dependent_kind(r, ctx, name, template_kw, name_loc, loc);
         if let Some(w) = conv_written {
             self.sema.note_conv_written_type(r, w);
         }
-        Ok(r)
+        Ok((r, target, nns))
+    }
+
+    /// The template arguments `l` of the `^^` operand `e`, substituted.
+    fn reflect_operand_args(
+        &mut self,
+        e: ExprId,
+        nns: NnsId,
+        l: ArgListId,
+        loc: Loc,
+    ) -> SubstResult<ArgListId> {
+        self.args(l, loc).inspect_err(|_| self.note_reflect_prefix_failed(e, nns))
+    }
+
+    /// The template-id `T::template m<l>` (`e`, its name `name` substituted)
+    /// that a `^^` operand names in the class or namespace its substituted
+    /// qualifier `nns` names (returned too): a variable template's
+    /// specialization with the using-shadow the name finds, or a function
+    /// template's overload set with the name's other overloads. An operator-
+    /// or literal-operator-id too (`^^T::template operator()<int>`,
+    /// [temp.names]/1).
+    fn reflect_member_template_id(
+        &mut self,
+        e: ExprId,
+        (nns, head): (NnsId, Loc),
+        name: DeclName,
+        l: ArgListId,
+        (begin, name_loc, loc): (Loc, Loc, Loc),
+    ) -> SubstResult<(crate::templ::actions::TemplateIdRef, DeclId)> {
+        use crate::templ::actions::TemplateIdRef;
+        let node = kiln_ast::written_refs::PatternNode::Expr(e);
+        let Some(id) = name.as_ident() else {
+            let ctx = self.reflect_operand_context(e, nns, head, (begin, name_loc))?;
+            let l = self.reflect_operand_args(e, nns, l, loc)?;
+            let args = self.sema.ast.types.args(l).to_vec();
+            let x = self.sema.act_on_operator_template_id(name, &args, name_loc, Some(ctx), false);
+            self.sema.set_template_id_begin(x, begin, name_loc);
+            self.sema.set_template_id_qualifier(x, nns);
+            return Ok((TemplateIdRef::Overload(x), ctx));
+        };
+        let t = self
+            .with_nns_entry(node, |s| s.member_template_named_found(nns, id, name_loc))
+            .map_err(|found| {
+                self.note_reflect_name_failed(e, nns, found);
+                SubstFail
+            })?;
+        let l = self.reflect_operand_args(e, nns, l, loc)?;
+        let args = self.sema.ast.types.args(l).to_vec();
+        let tn = self.sema.template_name_for(t);
+        let place = self.sema.expr_row_performer(e);
+        let res = self
+            .sema
+            .with_selection_place(place, |s| s.act_template_id(tn, &args, name_loc, name_loc))
+            .map_err(|()| {
+                self.note_reflect_name_failed(e, nns, None);
+                SubstFail
+            })?;
+        let ctx = self.reflect_operand_context(e, nns, head, (begin, name_loc))?;
+        let (x, res) = match res {
+            TemplateIdRef::Value(x) => {
+                self.sema.note_var_template_id_shadow(x, id, Some(ctx), t);
+                (x, TemplateIdRef::Value(x))
+            }
+            TemplateIdRef::Overload(x) => {
+                let x = self.sema.widen_function_template_id(x, id, Some(ctx));
+                (x, TemplateIdRef::Overload(x))
+            }
+            TemplateIdRef::Type(_) => return Ok((res, ctx)),
+        };
+        self.sema.set_template_id_begin(x, begin, name_loc);
+        self.sema.set_template_id_qualifier(x, nns);
+        Ok((res, ctx))
     }
 
     /// Substitutes the written conversion target type carried in
@@ -3092,6 +3370,13 @@ impl Substituter<'_, '_, '_> {
         self.sema.member_qualifier_performer(e, nns_head, loc)
     }
 
+    /// The type of the object of a member access on a base of type `bt`:
+    /// for `arrow` what it points to, or the element type of an array.
+    fn arrow_object(&self, bt: QualType, arrow: bool) -> Option<QualType> {
+        let t = &self.sema.ast.types;
+        if arrow { t.pointee(bt).or_else(|| t.element(bt)) } else { Some(bt) }
+    }
+
     /// The substituted qualifier `n` of a member access, written before the
     /// name of the pattern node `node` (see
     /// [`Self::member_qualifier`]); `place` performs the completion of its
@@ -3111,7 +3396,7 @@ impl Substituter<'_, '_, '_> {
         // ([basic.lookup.qual.general]/2, [temp.dep.type]/6).
         if self.rooted_in_member(n) {
             let bt = self.sema.ety(base);
-            let obj = if arrow { self.sema.ast.types.pointee(bt) } else { Some(bt) };
+            let obj = self.arrow_object(bt, arrow);
             if self.sema.ast.types.is_dependent(obj.unwrap_or(bt)) {
                 return Ok((self.sema.decltype_scope_marker(), n));
             }
@@ -3119,7 +3404,7 @@ impl Substituter<'_, '_, '_> {
         match self.sema.ast.types.nns_view(n) {
             Nns::Identifier { prefix: None, name } => {
                 let bt = self.sema.ety(base);
-                let obj = if arrow { self.sema.ast.types.pointee(bt) } else { Some(bt) };
+                let obj = self.arrow_object(bt, arrow);
                 let Some(rec) = obj.and_then(|o| self.sema.ast.types.as_record(o)) else {
                     let d = self
                         .sema
@@ -3359,10 +3644,8 @@ impl Substituter<'_, '_, '_> {
             return Ok(RelookedRoot::NotInClass);
         }
         let bt = self.sema.ety(base);
-        let t = &self.sema.ast.types;
-        let obj = if arrow { t.pointee(bt).or_else(|| t.element(bt)) } else { Some(bt) };
-        let Some(obj) = obj else { return Ok(RelookedRoot::NotInClass) };
-        let class = t.as_record(obj);
+        let Some(obj) = self.arrow_object(bt, arrow) else { return Ok(RelookedRoot::NotInClass) };
+        let class = self.sema.ast.types.as_record(obj);
         let (entity, found) = match self.sema.lookup_substituted_object_qualifier(obj, name) {
             ObjectClassQualifier::NotFound | ObjectClassQualifier::NotKnown => {
                 return Ok(RelookedRoot::NotInClass);
@@ -5823,7 +6106,10 @@ impl Substituter<'_, '_, '_> {
         }) {
             items.pop();
         }
-        let out = self.init_items(&items)?;
+        let parent = self.parent_expr.replace(e);
+        let out = self.init_items(&items);
+        self.parent_expr = parent;
+        let out = out?;
         let rbrace = self.sema.ast.exprs.end_loc(e).unwrap_or(n.loc());
         // A default member initializer the semantic list used is used
         // again by the instantiation ([expr.const]/16).
@@ -6199,9 +6485,10 @@ impl Substituter<'_, '_, '_> {
         }
     }
 
-    /// The pattern full-expression `e` of a `return` operand or a default
-    /// argument without its `ExprWithCleanups`, as clang's
-    /// `TransformInitializer` strips it there too (`TransformReturnStmt`,
+    /// The pattern full-expression `e` of a `return` or `co_return`
+    /// operand or a default argument without its `ExprWithCleanups`, as
+    /// clang's `TransformInitializer` strips it there too
+    /// (`TransformReturnStmt`, `TransformCoreturnStmt`,
     /// `SubstDefaultArgument`). The instantiation converts the operand to
     /// a type the pattern could not (a dependent or deduced return type,
     /// a dependent parameter type), and the rebuilt action finishes the

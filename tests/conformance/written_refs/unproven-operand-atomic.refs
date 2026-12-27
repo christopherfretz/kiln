@@ -16,8 +16,8 @@
 16:20-16:22  template  'IC' -> IC@9:32 in=N@16:72 routes=ord(::->IC@9:32)
 17:37-17:38  expr  'V' -> V@16:57 in=N::value@17:29
 17:39-17:44  member  'value' -> (dependent) in=N::value@17:29
-17:39-17:44  member  'value' -> IC<unsigned int, 1>::value@9:56 spec=N<char>::value@17:29
-17:39-17:44  member  'value' -> IC<unsigned int, 1>::value@9:56 spec=N<int>::value@17:29
+17:39-17:44  member  'value' -> IC<unsigned int, 16>::value@9:56 spec=N<int>::value@17:29
+17:39-17:44  member  'value' -> IC<unsigned int, 4>::value@9:56 spec=N<char>::value@17:29
 19:45-19:47  base  'IC' -> IC@9:32 in=P@19:41 routes=ord(::->IC@9:32)
 20:29-20:30  type  'T' -> T@20:17 in=P@20:27
 20:63-20:64  type  'T' -> T@20:17 in=P@20:27
@@ -33,13 +33,13 @@
 22:39-22:40  type  'T' -> T@22:17 in=Derived@22:27
 22:37-22:38  base  'D' -> D@14:64 in=Derived@22:27 routes=ord(::->D@14:64)
 23:15-23:16  nns  'D' -> D@14:64 in=static_assert@23:1 routes=ord(::->D@14:64)
-23:23-23:28  expr  'value' -> IC<unsigned int, 1>::value@9:56 q=23:15 in=static_assert@23:1
+23:23-23:28  expr  'value' -> IC<unsigned int, 16>::value@9:56 q=23:15 in=static_assert@23:1
 23:36-23:37  nns  'D' -> D@14:64 in=static_assert@23:1 routes=ord(::->D@14:64)
-23:45-23:50  expr  'value' -> IC<unsigned int, 1>::value@9:56 q=23:36 in=static_assert@23:1
+23:45-23:50  expr  'value' -> IC<unsigned int, 4>::value@9:56 q=23:36 in=static_assert@23:1
 24:15-24:16  nns  'A' -> A@15:26 in=static_assert@24:1 routes=ord(::->A@15:26)
-24:23-24:28  expr  'value' -> IC<unsigned int, 1>::value@9:56 q=24:15 in=static_assert@24:1
+24:23-24:28  expr  'value' -> IC<unsigned int, 16>::value@9:56 q=24:15 in=static_assert@24:1
 24:36-24:37  nns  'A' -> A@15:26 in=static_assert@24:1 routes=ord(::->A@15:26)
-24:45-24:50  expr  'value' -> IC<unsigned int, 1>::value@9:56 q=24:36 in=static_assert@24:1
+24:45-24:50  expr  'value' -> IC<unsigned int, 4>::value@9:56 q=24:36 in=static_assert@24:1
 25:15-25:16  nns  'N' -> N@16:72 in=static_assert@25:1 routes=ord(::->N@16:72)
 25:23-25:28  expr  'value' -> N<int>::value@17:29 q=25:15 in=static_assert@25:1
 25:36-25:37  nns  'N' -> N@16:72 in=static_assert@25:1 routes=ord(::->N@16:72)
@@ -51,7 +51,7 @@
 27:15-27:16  concept  'C' -> C@21:28 in=static_assert@27:1 routes=ord(::->C@21:28)
 27:25-27:26  concept  'C' -> C@21:28 in=static_assert@27:1 routes=ord(::->C@21:28)
 28:15-28:22  nns  'Derived' -> Derived@22:27 in=static_assert@28:1 routes=ord(::->Derived@22:27)
-28:29-28:34  expr  'value' -> IC<unsigned int, 1>::value@9:56 q=28:15 in=static_assert@28:1
+28:29-28:34  expr  'value' -> IC<unsigned int, 16>::value@9:56 q=28:15 in=static_assert@28:1
 31:60-31:61  type  'T' -> T@31:17 in=K@31:79
 31:57-31:59  nns  'Id' -> Id@11:27 in=K@31:79 routes=ord(::->Id@11:27)
 31:64-31:68  type  'type' -> (dependent) q=31:57 in=K@31:79 dep-lookup=type-member
@@ -73,12 +73,12 @@ keys  key=alias:A@15:26<int> root[0]=IC<unsigned int, sizeof(_Atomic(S<int>) &)>
 keys  key=alias:A@15:26<int> unaccounted-misses=1
 keys  key=default:D@14:64<char>#1 rows=0 unaccounted=1 cert=0
 keys  key=default:D@14:64<char>#1 place=written:nns@23:36
-keys  key=default:D@14:64<char>#1 root[0]=1
+keys  key=default:D@14:64<char>#1 root[0]=4
 keys  key=default:D@14:64<char>#1 unaccounted-misses=1
 keys  key=default:D@14:64<int>#1 rows=0 unaccounted=1 cert=0
 keys  key=default:D@14:64<int>#1 place=written:nns@23:15
 keys  key=default:D@14:64<int>#1 place=unplaced reason=class-definition
-keys  key=default:D@14:64<int>#1 root[0]=1
+keys  key=default:D@14:64<int>#1 root[0]=16
 keys  key=default:D@14:64<int>#1 unaccounted-misses=1
 keys  key=default:D@14:64<type-parameter-0-0>#1 rows=0 unaccounted=0 cert=1
 keys  key=default:D@14:64<type-parameter-0-0>#1 place=written:base@22:37

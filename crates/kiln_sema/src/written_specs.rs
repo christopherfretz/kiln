@@ -22,7 +22,9 @@ use kiln_source::fx::FxHashMap;
 use crate::Sema;
 use crate::templ::stack::{FrameKind, InstFrame};
 use crate::templ::written::WrittenKey;
-use crate::written_keys::{RowKeys, attempt_rows_cover, deduction_key_covers_occurrence};
+use crate::written_keys::{
+    DeducedRecord, RowKeys, attempt_rows_cover, deduction_key_covers_occurrence,
+};
 use crate::written_refs::Target;
 
 /// What [`Sema::push_written_spec_with`] recorded: the per-specialization
@@ -116,6 +118,16 @@ enum SpecExemption {
 enum MissingSpecRow {
     Miss(DeclId, SpecMissFrame),
     Exempt(SpecExemption),
+}
+
+/// Where a SFINAE frame or a deduction began in the tables of
+/// per-specialization and token-less rows and in the check's
+/// [`crate::written_keys::KeyScopes::deduced_records`].
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SpecRowsMark {
+    pub(crate) specs: u32,
+    pub(crate) token_less: u32,
+    deduced: u32,
 }
 
 /// The specialization key override and its made-by kind, as
@@ -574,9 +586,30 @@ impl Sema<'_, '_> {
         if r.flags & REF_DEPENDENT == 0 && !relooked_dtor {
             return false;
         }
+        let target = self.written_target(rebuilt);
+        let nns = if relooked_dtor { fallback_nns } else { self.written_expr_qualifier(rebuilt) };
+        self.note_written_spec_target(w, pattern, rebuilt, target, nns, fallback_nns, carry_mark)
+    }
+
+    /// Records that the dependent name of entry `w`, whose node is
+    /// `pattern`, was rebuilt as `rebuilt` with qualifier `nns` and names
+    /// `target` in the current specialization
+    /// ([`Self::note_written_spec_expr`]).
+    #[allow(clippy::too_many_arguments, reason = "the parts of one rebuilt name")]
+    pub(crate) fn note_written_spec_target(
+        &mut self,
+        w: WrittenRefId,
+        pattern: ExprId,
+        rebuilt: ExprId,
+        target: Target,
+        nns: Option<NnsId>,
+        fallback_nns: Option<NnsId>,
+        carry_mark: CarryLookupMark,
+    ) -> bool {
+        let r = *self.ast.written_refs.get(w);
+        let relooked_dtor = fallback_nns.is_some() && self.dtor_keeps_qualifier(pattern);
         let node = PatternNode::Expr(pattern);
         let peeled = self.written_target_peeled(rebuilt);
-        let target = self.written_target(rebuilt);
         if self
             .written_current_instantiation_rebuild()
             .is_some_and(|scope| scope.entries.contains(&w.index()))
@@ -596,10 +629,12 @@ impl Sema<'_, '_> {
         ) {
             return kept;
         }
+        if matches!(target, Target::Decl(..) | Target::Concept(_) | Target::Type(_)) {
+            self.note_resolved_name(w, self.written_spec_key());
+        }
         let keys = self.written_row_keys(w, Some(node));
         let last_naming = self.ast.written_refs.take_last_naming(rebuilt, peeled);
         let last_found = self.ast.written_refs.take_last_found(rebuilt, peeled);
-        let nns = if relooked_dtor { fallback_nns } else { self.written_expr_qualifier(rebuilt) };
         let nns_class = nns.and_then(|n| self.written_nns_class(n));
         let scope_of = if relooked_dtor { self.written_dtor_scope_entry(w, pattern) } else { w };
         match target {
@@ -676,6 +711,19 @@ impl Sema<'_, '_> {
         }
         self.note_written_spec_qualifiers(scope_of, keys, nns);
         false
+    }
+
+    /// Notes for the table's check that the substitution resolved the name of
+    /// entry `w` for `spec`, before anything is recorded for it
+    /// ([`crate::written_keys::KeyScopes::resolved_names`]).
+    #[inline]
+    fn note_resolved_name(&mut self, w: WrittenRefId, spec: Option<DeclId>) {
+        if self.key_scopes.resolved_names.is_some()
+            && let Some(spec) = self.verified_row_owner(spec, DeducedRecord::Name(w))
+            && let Some(names) = &mut self.key_scopes.resolved_names
+        {
+            names.insert((w, spec));
+        }
     }
 
     /// The entry written after `S` in `p->S::F::~Q()`, the pseudo-destructor
@@ -1233,7 +1281,7 @@ impl Sema<'_, '_> {
     /// Sema-synthesized non-written lookup nodes (UDL suffixes, multi-arg
     /// subscript `operator[]`) are excluded, as is a failure inside a SFINAE
     /// context (§18.9.3).
-    fn maybe_note_expr_spec_miss(&mut self, pattern: ExprId, rebuilt: Option<ExprId>) {
+    pub(crate) fn maybe_note_expr_spec_miss(&mut self, pattern: ExprId, rebuilt: Option<ExprId>) {
         if !self.ast.written_refs.records_pattern_nodes() || self.key_scopes.image_builds != 0 {
             return;
         }
@@ -1961,13 +2009,18 @@ impl Sema<'_, '_> {
             })
     }
 
+    /// The miss of a completed partial match, at the partial's template-id. A
+    /// name in a requirement of the match counts like one outside (WP-5613).
     fn partial_occurrence_miss(&self) -> Option<SpecMiss> {
         let (depth, pending) = self.key_scopes.partial_misses.last()?;
         if *depth == 0
             || *depth > self.inst.stack.len()
-            || !self.inst.stack.frames[*depth..]
-                .iter()
-                .all(|f| f.kind == FrameKind::PartialOrderingTtp)
+            || !self.inst.stack.frames[*depth..].iter().all(|f| {
+                matches!(
+                    f.kind,
+                    FrameKind::PartialOrderingTtp | FrameKind::RequirementInstantiation
+                )
+            })
             || self.in_written_resolution_trial()
         {
             return None;
@@ -2196,6 +2249,9 @@ impl Sema<'_, '_> {
             }
             return;
         };
+        if entity.is_some() {
+            self.note_resolved_name(w, self.written_spec_key());
+        }
         let keys = self.written_row_keys(w, Some(node));
         let naming = naming.or_else(|| nns.and_then(|n| self.written_nns_class(n)));
         // A substitution failure records nothing in `specs()` (§18.9.3).
@@ -2336,6 +2392,22 @@ impl Sema<'_, '_> {
         self.push_written_spec(w, keys, entity, found, None);
     }
 
+    /// The dependent friend function `pattern` of a class template
+    /// (`friend int N::f(S &);`) was instantiated as `inst`: where its
+    /// type deduced a function template specialization, its row, as for
+    /// a friend with a template argument list
+    /// ([`Self::note_written_spec_friend`]).
+    pub(crate) fn note_written_spec_deduced_friend(&mut self, pattern: DeclId, inst: DeclId) {
+        if Self::deduced_friend_rows().1
+            && let Some(errors) = self.written_spec_errors()
+            && self.ast.written_refs.pattern_entry(PatternNode::Decl(pattern)).is_some()
+            && matches!(self.ast.decls.friend_target(inst), FriendTarget::Decl(f)
+                if self.is_function_spec(f))
+        {
+            self.note_written_spec_friend(pattern, Some(inst), errors);
+        }
+    }
+
     /// Overload resolution chose `d` (found as `found`; `None`: it failed)
     /// for the rebuilt overload set `x` of an instantiation: its
     /// per-specialization entry (§18.9.4) and its key scope's row
@@ -2379,6 +2451,9 @@ impl Sema<'_, '_> {
         };
         let naming = naming
             .or_else(|| self.written_expr_qualifier(x).and_then(|n| self.written_nns_class(n)));
+        if d.is_some() {
+            self.note_resolved_name(w, keys.spec);
+        }
         let p = self.push_written_spec(w, keys, d, found, naming);
         if let Some(id) = p.spec {
             self.ast.written_refs.set_spec_last(x, id);
@@ -2425,8 +2500,10 @@ impl Sema<'_, '_> {
             };
             let found = self.ast.written_refs.take_last_found(x, x);
             if let Some(i) = self.key_scope_unresolved_lookup(w, k, naming, found) {
-                let adl =
-                    facts.map(|f| self.ast.written_refs.intern_adl(AdlSet::from_assoc(&f.assoc)));
+                let adl = facts.map(|f| {
+                    let set = self.adl_set_of_facts(f);
+                    self.ast.written_refs.intern_adl(set)
+                });
                 let routes = if naming.is_none() {
                     if unqual_implicit_member && unqual_nonmember_syntax && name != DeclName::EMPTY
                     {
@@ -2472,6 +2549,16 @@ impl Sema<'_, '_> {
         let node = PatternNode::Expr(x);
         self.ast.written_refs.note_pattern_node(node, w);
         self.note_keyed_still_dependent(w, key.map(|p| p.1), node, node);
+    }
+
+    /// The main row of the call named `x` that the current instantiation
+    /// rebuilds, when its row is a main one ([`Self::note_written_spec_call`]).
+    pub(crate) fn written_current_instantiation_call(&self, x: ExprId) -> Option<WrittenRefId> {
+        let scope = self.key_scopes.current_instantiation_rebuild.as_ref()?;
+        if scope.depth != self.inst.stack.len() {
+            return None;
+        }
+        scope.calls.get(&x).copied()
     }
 
     /// The call whose rebuilt callee `x` stands for pattern entry `w` in
@@ -2780,6 +2867,9 @@ impl Sema<'_, '_> {
     /// failed: its entry stays unresolved, and an unqualified implicit-`this`
     /// member call records an empty `Complete` route set (or `Incomplete` when
     /// a dependent base may affect lookup; spec/ast.md §18.16.1, C1).
+    /// The function template-id `x` of a `^^` operand that names no
+    /// specialization is failed here too: unqualified, a row of its
+    /// substitution has the routes of the pattern's lookup.
     pub(crate) fn fail_written_member_call(
         &mut self,
         x: ExprId,
@@ -2828,7 +2918,7 @@ impl Sema<'_, '_> {
             } else {
                 self.propagate_selection_attempts(attempts);
             }
-            if unqual_implicit && name != DeclName::EMPTY {
+            if name != DeclName::EMPTY {
                 let entry = match (p.spec, p.key) {
                     (Some(id), _) => Some(self.ast.written_refs.spec(id).entry),
                     (None, Some((k, i))) => self.key_scopes.row(k, i).map(|r| r.entry),
@@ -2837,18 +2927,22 @@ impl Sema<'_, '_> {
                 if let Some(entry) = entry {
                     let pat = *self.ast.written_refs.get(entry);
                     if pat.qualifier.link() == QualLink::None && pat.flags & REF_MEMBER == 0 {
-                        self.ast.written_refs.note_failed_unqual_member_call(entry);
-                        let rs = self.implicit_member_pattern_routes(entry, name);
+                        let routes = if unqual_implicit {
+                            self.ast.written_refs.note_failed_unqual_member_call(entry);
+                            Some(self.implicit_member_pattern_routes(entry, name))
+                        } else {
+                            self.failed_pattern_call_routes(entry, name, None)
+                        };
                         if let Some(old) = p.spec {
                             let id = self.ast.written_refs.update_spec(old, |r| {
-                                r.routes = Some(rs);
+                                r.routes = routes;
                             });
                             self.rekey_scope_twin(old, id);
                             self.capture_written_memo_row(id);
                         }
                         if let Some((k, i)) = p.key {
                             let _ = self.key_scope_update(k, i, |r| {
-                                r.routes = Some(rs);
+                                r.routes = routes;
                             });
                         }
                     }
@@ -3238,6 +3332,11 @@ impl Sema<'_, '_> {
         let builtin = flags & SPEC_BUILTIN != 0;
         let (entity, found) = if builtin { (None, None) } else { (entity, found) };
         let found = found.filter(|&d| Some(d) != entity);
+        if keys.key.is_none()
+            && let Some(set) = &adl
+        {
+            self.note_skip_repeat_candidates(w, |_| set.clone());
+        }
         if keys.spec.is_none() && keys.key.is_none() {
             let concrete = entity.is_some() || builtin;
             if concrete && self.has_covered_written_row(w, entity, found, builtin) {
@@ -3983,9 +4082,12 @@ impl Sema<'_, '_> {
     /// The per-specialization and token-less tables' mark at the start of a
     /// SFINAE frame (`None` when nothing is recorded).
     #[inline]
-    pub(crate) fn written_spec_mark(&self) -> Option<(u32, u32)> {
-        self.records_written_refs()
-            .then(|| (self.ast.written_refs.spec_mark(), self.ast.written_refs.token_less_mark()))
+    pub(crate) fn written_spec_mark(&self) -> Option<SpecRowsMark> {
+        self.records_written_refs().then(|| SpecRowsMark {
+            specs: self.ast.written_refs.spec_mark(),
+            token_less: self.ast.written_refs.token_less_mark(),
+            deduced: self.key_scopes.deduced_records.len() as u32,
+        })
     }
 
     /// A SFINAE frame of template `ft` ended (`failed`: with a
@@ -3994,9 +4096,10 @@ impl Sema<'_, '_> {
     /// it formed; what nested instantiations recorded stays (§18.9.3).
     /// A deduction's default template argument keeps its own on success
     /// until the deduction ends ([`Self::end_written_spec_deduction`]).
-    pub(crate) fn end_written_spec_sfinae(&mut self, mark: (u32, u32), ft: DeclId, failed: bool) {
-        let (smark, tlmark) = mark;
+    pub(crate) fn end_written_spec_sfinae(&mut self, mark: SpecRowsMark, ft: DeclId, failed: bool) {
+        let SpecRowsMark { specs: smark, token_less: tlmark, deduced } = mark;
         let ft = self.ast.first(ft);
+        self.settle_deduced_records(deduced, ft, None);
         let should_drop = |k: DeclId| {
             self.ast.first(k) == ft
                 || (failed
@@ -4032,12 +4135,13 @@ impl Sema<'_, '_> {
     /// (§18.9.3).
     pub(crate) fn end_written_spec_deduction(
         &mut self,
-        mark: (u32, u32),
+        mark: SpecRowsMark,
         ft: DeclId,
         spec: Option<DeclId>,
     ) {
-        let (smark, tlmark) = mark;
+        let SpecRowsMark { specs: smark, token_less: tlmark, deduced } = mark;
         let ft = self.ast.first(ft);
+        self.settle_deduced_records(deduced, ft, spec);
         if spec.is_some() {
             self.note_accepted_default_miss(ft, smark);
         }

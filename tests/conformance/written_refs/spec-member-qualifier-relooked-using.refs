@@ -1,0 +1,61 @@
+7:31-7:32  type  'E' -> E@7:8 in=E::N::B@7:33 how=injected
+8:12-8:13  base  'E' -> E@7:8 in=F@8:8 routes=ord(::->E@7:8)
+9:9-9:10  nns  'E' -> E@7:8 found=E@7:8 in=F::N@9:12 how=injected
+9:12-9:13  using-decl  'N' -> E::N@7:19 q=9:9 in=F::N@9:12
+10:30-10:31  type  'U' -> U@10:19 in=t@10:33
+11:30-11:31  type  'U' -> U@11:19 in=t@11:33
+10:52-10:53  ns-alias  'M' -> M@6:11 in=F::N@10:48 routes=ord(::->M@6:11)
+10:55-10:56  expr  't' -> t@10:33 in=F::in@10:27
+10:57-10:58  nns  'N' -> F::N@10:48 in=F::in@10:27 def-only=dependent-object,base=unknown:ord(F::in@10:27->F::N@10:48)
+10:57-10:58  nns  'N' -> E::N@7:19 spec=F::in<E>@10:27 how=member
+10:57-10:58  nns  'N' -> E::N@7:19 spec=F::in<F>@10:27 naming=F@8:8 how=member
+10:60-10:61  nns  'B' -> M::B@6:22 q=10:57 in=F::in@10:27 def-only=dependent-object,base=unknown:qual(M@6:11->M::B@6:22)
+10:60-10:61  nns  'B' -> E::N::B@7:33 spec=F::in<E>@10:27
+10:60-10:61  nns  'B' -> E::N::B@7:33 spec=F::in<F>@10:27
+10:63-10:64  member  'f' -> (dependent) q=10:60 in=F::in@10:27
+10:63-10:64  member  'f' -> E::f@7:44 spec=F::in<E>@10:27
+10:63-10:64  member  'f' -> E::f@7:44 spec=F::in<F>@10:27
+11:38-11:39  expr  't' -> t@11:33 in=F::pl@11:27
+11:40-11:41  nns  'N' -> E::N@7:19 found=F::N@9:12 in=F::pl@11:27
+11:43-11:44  nns  'B' -> E::N::B@7:33 q=11:40 in=F::pl@11:27
+11:46-11:47  member  'f' -> (dependent) q=11:43 in=F::pl@11:27
+11:46-11:47  member  'f' -> E::f@7:44 spec=F::pl<F>@11:27
+13:29-13:30  type  'U' -> U@13:17 in=t@13:32
+13:51-13:52  ns-alias  'M' -> M@6:11 in=N@13:47 routes=ord(::->M@6:11)
+13:54-13:55  expr  't' -> t@13:32 in=out@13:25
+13:56-13:57  nns  'N' -> N@13:47 in=out@13:25 def-only=dependent-object,base=unknown:ord(out@13:25->N@13:47)
+13:56-13:57  nns  'N' -> E::N@7:19 spec=out<F>@13:25 naming=F@8:8 how=member
+13:59-13:60  nns  'B' -> M::B@6:22 q=13:56 in=out@13:25 def-only=dependent-object,base=unknown:qual(M@6:11->M::B@6:22)
+13:59-13:60  nns  'B' -> E::N::B@7:33 spec=out<F>@13:25
+13:62-13:63  member  'f' -> (dependent) q=13:59 in=out@13:25
+13:62-13:63  member  'f' -> E::f@7:44 spec=out<F>@13:25
+14:28-14:29  type  'U' -> U@14:17 in=t@14:31
+14:45-14:46  nns  'U' -> U@14:17 in=p@14:54
+14:48-14:49  nns  'N' -> (dependent) q=14:45 in=p@14:54 dep-lookup=type-member
+14:48-14:49  nns  'N' -> E::N@7:19 spec=ty<F>@14:25 naming=F@8:8
+14:51-14:52  type  'B' -> (dependent) q=14:48 in=p@14:54 dep-lookup=type-member
+14:51-14:52  type  'B' -> E::N::B@7:33 spec=ty<F>@14:25
+15:8-15:9  type  'F' -> F@8:8 in=f@15:11 routes=ord(::->F@8:8)
+15:14-15:15  type  'E' -> E@7:8 in=e@15:17 routes=ord(::->E@7:8)
+15:22-15:23  expr  'f' -> f@15:11 in=u@15:6
+15:24-15:26  member  'in' -> F::in<F>@10:27 found=F::in@10:27 in=u@15:6
+15:27-15:28  expr  'f' -> f@15:11 in=u@15:6
+15:31-15:32  expr  'f' -> f@15:11 in=u@15:6
+15:33-15:35  member  'in' -> F::in<E>@10:27 found=F::in@10:27 in=u@15:6
+15:36-15:37  expr  'e' -> e@15:17 in=u@15:6
+15:40-15:41  expr  'f' -> f@15:11 in=u@15:6
+15:42-15:44  member  'pl' -> F::pl<F>@11:27 found=F::pl@11:27 in=u@15:6
+15:45-15:46  expr  'f' -> f@15:11 in=u@15:6
+15:49-15:52  expr  'out' -> out<F>@13:25 found=out@13:25 in=u@15:6 how=both adl-ns=:: adl-cls=F@8:8,E@7:8 adl-bring=::<-F@8:8,E@7:8 routes=ord(::->out@13:25),adl-ns(::->out@13:25)
+15:53-15:54  expr  'f' -> f@15:11 in=u@15:6
+15:57-15:59  expr  'ty' -> ty<F>@14:25 found=ty@14:25 in=u@15:6 how=both adl-ns=:: adl-cls=F@8:8,E@7:8 adl-bring=::<-F@8:8,E@7:8 routes=ord(::->ty@14:25),adl-ns(::->ty@14:25)
+15:60-15:61  expr  'f' -> f@15:11 in=u@15:6
+15:64-15:65  expr  'f' -> f@15:11 in=u@15:6
+15:66-15:67  nns  'F' -> F@8:8 in=u@15:6
+15:69-15:70  nns  'N' -> E::N@7:19 found=F::N@9:12 q=15:66 in=u@15:6
+15:72-15:73  nns  'B' -> E::N::B@7:33 q=15:69 in=u@15:6
+15:75-15:76  member  'f' -> E::f@7:44 q=15:72 in=u@15:6
+15:80-15:81  expr  'f' -> f@15:11 in=u@15:6
+15:82-15:83  nns  'N' -> E::N@7:19 found=F::N@9:12 in=u@15:6
+15:85-15:86  nns  'B' -> E::N::B@7:33 q=15:82 in=u@15:6
+15:88-15:89  member  'f' -> E::f@7:44 q=15:85 in=u@15:6

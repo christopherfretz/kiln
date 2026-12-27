@@ -514,6 +514,8 @@ impl StdCache {
         a.precompile = true;
         a.output = Some(pcm.display().to_string());
         a.inputs.clear();
+        // The cache's own files are no outputs of the command line.
+        a.input_files = crate::output_input::InputFiles::default();
         // Every file read, for the stamp; nothing written but the module.
         // A `std` module file `std.compat` imports from this cache is
         // not stamped (its modification time changes whenever a racing
@@ -538,6 +540,7 @@ impl StdCache {
         a.dump_written_refs = false;
         a.dump_written_ref_census = false;
         a.dump_written_ref_spellings = false;
+        a.dump_key_entities = false;
         a.dump_deduction_inputs = false;
         a.dump_selection_coverage = false;
         // A module file carries no function-name spans (stage A).

@@ -1,0 +1,73 @@
+10:33-10:34  type  'U' -> U@10:17 in=Ptr::p@10:36
+10:61-10:62  type  'U' -> U@10:17 in=Ptr::Ptr<U>@10:39
+11:16-11:21  type  'Later' -> Later@9:8 in=Z::x@11:23 routes=ord(::->Later@9:8)
+11:12-11:15  template  'Ptr' -> Ptr@10:27 in=Z::x@11:23 routes=ord(::->Ptr@10:27)
+13:64-13:65  type  'A' -> A@13:25 in=Pick::type@13:57
+14:48-14:49  type  'A' -> A@14:17 in=Pick@14:36
+14:51-14:52  type  'C' -> C@14:26 in=Pick@14:36
+14:36-14:40  spec-target  'Pick' -> Pick@13:44 in=Pick@14:36
+14:69-14:70  type  'C' -> C@14:26 in=Pick::type@14:62
+15:63-15:64  type  'Z' -> Z@11:8 in=H@15:27 routes=ord(::->Z@11:8)
+15:67-15:71  type  'Meta' -> Meta@12:8 in=H@15:27 routes=ord(::->Meta@12:8)
+15:73-15:78  type  'Other' -> Other@12:43 in=H@15:27 routes=ord(::->Other@12:43)
+15:31-15:35  nns  'Pick' -> Pick@13:44 in=H@15:27 routes=ord(::->Pick@13:44)
+15:81-15:85  base  'type' -> (dependent) q=15:31 in=H@15:27 dep-lookup=type-member
+15:81-15:85  base  'type' -> Pick<true, Meta, Other>::type@13:57 spec=H<int>@15:27
+15:81-15:85  base  'type' -> Pick<true, Meta, Other>::type@13:57 key=base-clause:H@15:27<int>
+15:97-15:98  nns  'H' -> H@15:27 in=H::m@15:105 how=injected
+15:100-15:104  type  'type' -> (dependent) q=15:97 in=H::m@15:105 dep-lookup=type-member
+15:100-15:104  type  'type' -> Meta::type@12:21 spec=H<int>@15:27 naming=H<int>@15:27
+16:72-16:73  type  'Z' -> Z@11:8 in=Al@16:26 routes=ord(::->Z@11:8)
+16:85-16:86  type  'T' -> T@16:17 in=Al@16:26
+16:89-16:93  type  'Meta' -> Meta@12:8 in=Al@16:26 routes=ord(::->Meta@12:8)
+16:95-16:100  type  'Other' -> Other@12:43 in=Al@16:26 routes=ord(::->Other@12:43)
+16:40-16:44  nns  'Pick' -> Pick@13:44 in=Al@16:26 routes=ord(::->Pick@13:44)
+16:103-16:107  nns  'type' -> (dependent) q=16:40 in=Al@16:26 dep-lookup=type-member
+16:103-16:107  nns  'type' -> Pick<true, Meta, Other>::type@13:57 spec=Al@16:26
+16:103-16:107  nns  'type' -> Pick<true, Meta, Other>::type@13:57 key=alias:Al@16:26<int>
+16:109-16:113  type  'type' -> (dependent) q=16:103 in=Al@16:26 dep-lookup=type-member
+16:109-16:113  type  'type' -> Meta::type@12:21 spec=Al@16:26
+16:109-16:113  type  'type' -> Meta::type@12:21 key=alias:Al@16:26<int>
+17:60-17:61  type  'Z' -> Z@11:8 in=Co@17:28 routes=ord(::->Z@11:8)
+17:118-17:119  type  'Z' -> Z@11:8 in=Co@17:28 routes=ord(::->Z@11:8)
+17:122-17:123  type  'T' -> T@17:17 in=Co@17:28
+17:125-17:130  type  'Other' -> Other@12:43 in=Co@17:28 routes=ord(::->Other@12:43)
+17:86-17:90  nns  'Pick' -> Pick@13:44 in=Co@17:28 routes=ord(::->Pick@13:44)
+17:133-17:137  nns  'type' -> (dependent) q=17:86 in=Co@17:28 dep-lookup=type-member
+17:133-17:137  nns  'type' -> Pick<true, Meta, Other>::type@13:57 spec=Co@17:28
+17:133-17:137  nns  'type' -> Pick<true, Meta, Other>::type@13:57 key=sat:Co@17:28<Meta>
+17:139-17:143  type  'type' -> (dependent) q=17:133 in=Co@17:28 dep-lookup=type-member
+17:139-17:143  type  'type' -> Meta::type@12:21 spec=Co@17:28
+17:139-17:143  type  'type' -> Meta::type@12:21 key=sat:Co@17:28<Meta>
+18:65-18:66  type  'Z' -> Z@11:8 in=w@18:34 routes=ord(::->Z@11:8)
+18:86-18:87  nns  'T' -> T@18:17 in=w@18:34
+18:89-18:93  type  'type' -> (dependent) q=18:86 in=w@18:34 dep-lookup=type-member
+18:89-18:93  type  'type' -> Meta::type@12:21 spec=w<Meta>@18:34
+19:8-19:13  redecl  'Later' -> Later@9:8 in=Later@19:8
+20:1-20:2  template  'H' -> H@15:27 in=h@20:8 routes=ord(::->H@15:27)
+20:11-20:13  template  'Al' -> Al@16:26 in=a@20:19 routes=ord(::->Al@16:26)
+20:34-20:38  type  'Meta' -> Meta@12:8 in=c@20:27 routes=ord(::->Meta@12:8)
+20:31-20:33  concept  'Co' -> Co@17:28 in=c@20:27 routes=ord(::->Co@17:28)
+20:51-20:55  type  'Meta' -> Meta@12:8 in=d@20:45 routes=ord(::->Meta@12:8)
+20:49-20:50  expr  'w' -> w@18:34 found=w@18:34 in=d@20:45 routes=ord(::->w@18:34)
+keys  key=alias:Al@16:26<int> rows=2 unaccounted=1 cert=0
+keys  key=alias:Al@16:26<int> place=written:template@20:11
+keys  key=alias:Al@16:26<int> made=spec:16:103-16:107 nns 'type' -> Pick<true, Meta, Other>::type@13:57 spec=Al@16:26
+keys  key=alias:Al@16:26<int> made=spec:16:109-16:113 type 'type' -> Meta::type@12:21 spec=Al@16:26
+keys  key=alias:Al@16:26<int> root[0]=typename Pick<__is_nothrow_constructible(Z) && sizeof(int), Meta, Other>::type::type
+keys  key=alias:Al@16:26<int> unaccounted-misses=1
+keys  key=base-clause:H@15:27<int> rows=1 unaccounted=1 cert=0
+keys  key=base-clause:H@15:27<int> place=written:template@20:1
+keys  key=base-clause:H@15:27<int> root[0]=Pick<__is_nothrow_constructible(Z), Meta, Other>::type
+keys  key=base-clause:H@15:27<int> unaccounted-misses=1
+keys  key=sat:Co@17:28<Meta> rows=2 unaccounted=1 cert=0
+keys  key=sat:Co@17:28<Meta> place=written:concept@20:31
+keys  key=sat:Co@17:28<Meta> made=spec:17:133-17:137 nns 'type' -> Pick<true, Meta, Other>::type@13:57 spec=Co@17:28
+keys  key=sat:Co@17:28<Meta> made=spec:17:139-17:143 type 'type' -> Meta::type@12:21 spec=Co@17:28
+keys  key=sat:Co@17:28<Meta> root[0]=__is_nothrow_constructible(Z)
+keys  key=sat:Co@17:28<Meta> root[1]=requires { }
+keys  key=sat:Co@17:28<Meta> unaccounted-misses=1
+token-less  10:67  builtin-conversion -> (builtin) in=Ptr::Ptr<U>@10:39 how=builtin
+token-less  16:78  builtin-conversion -> (builtin) in=Al@16:26 how=builtin
+token-less  18:68  builtin-conversion -> (builtin) in=w@18:34 how=builtin
+token-less  18:97  builtin-conversion -> (builtin) in=w@18:34 how=builtin

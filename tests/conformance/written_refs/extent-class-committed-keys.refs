@@ -368,7 +368,7 @@
 142:33-142:36  nns  'ld1' -> ld1@139:7 in=static_assert@142:1 routes=ord(::->ld1@139:7)
 142:38-142:43  expr  'value' -> IL<long, 1>::value@124:56 q=142:33 in=static_assert@142:1
 143:23-143:26  type  'Tag' -> n1::Tag@128:23 in=(anonymous)@143:26 routes=ord(n1@128:11->n1::Tag@128:23)
-144:11-144:13  expr  'p1' -> p1<n1::Tag>@129:25 found=p1@129:25 in=x1@144:6 adl-ns=n1@128:11 adl-cls=n1::Tag@128:23 adl-bring=n1@128:11<-n1::Tag@128:23 routes=ord(::->p1@129:25)
+144:11-144:13  expr  'p1' -> p1<n1::Tag>@129:25 found=p1@129:25 in=x1@144:6 adl-ns=n1@128:11 adl-cls=n1::Tag@128:23 adl-bring=n1@128:11<-n1::Tag@128:23 routes=ord(::->p1@129:25) cand=ord(p1@129:25,p1@130:16)+adl()
 144:14-144:16  nns  'n1' -> n1@128:11 in=x1@144:6 routes=ord(::->n1@143:11)
 144:18-144:21  type  'Tag' -> n1::Tag@128:23 q=144:14 in=x1@144:6 routes=qual(n1@128:11->n1::Tag@128:23)
 145:16-145:18  type  'L1' -> L1@132:8 in=l1z@145:7 routes=ord(::->L1@132:8)
@@ -404,7 +404,7 @@
 158:23-158:26  type  'Tag' -> n2::Tag@149:23 q=158:19 in=md2@158:7 routes=qual(n2@149:11->n2::Tag@149:23)
 158:16-158:18  template  'MD' -> MD@156:27 in=md2@158:7 routes=ord(::->MD@156:27)
 158:13-158:15  template  'LO' -> LO@126:26 in=md2@158:7 routes=ord(::->LO@126:26)
-159:11-159:13  expr  'p2' -> p2@151:16 in=x2@159:6 adl-ns=n2@149:11 adl-cls=n2::Tag@149:23 adl-bring=n2@149:11<-n2::Tag@149:23 routes=ord(::->p2@151:16)
+159:11-159:13  expr  'p2' -> p2@151:16 in=x2@159:6 adl-ns=n2@149:11 adl-cls=n2::Tag@149:23 adl-bring=n2@149:11<-n2::Tag@149:23 routes=ord(::->p2@151:16) cand=ord(p2@150:25,p2@151:16)+adl()
 159:14-159:16  nns  'n2' -> n2@149:11 in=x2@159:6 routes=ord(::->n2@149:11)
 159:18-159:21  type  'Tag' -> n2::Tag@149:23 q=159:14 in=x2@159:6 routes=qual(n2@149:11->n2::Tag@149:23)
 160:16-160:18  type  'M1' -> M1@153:8 in=m1z@160:7 routes=ord(::->M1@153:8)
@@ -520,6 +520,7 @@ keys  key=alias:MS@45:26<CDC<long>> place=written:template@117:14
 keys  key=alias:MS@45:26<CDC<long>> made=spec:45:42-45:43 expr 's' -> CDC<long>::s@115:71 spec=MS@45:26
 keys  key=alias:MS@45:26<CDC<long>> root[0]=IC<int, CDC<long>::s>
 keys  key=alias:MS@45:26<CE<long>> rows=1 unaccounted=0 cert=1
+keys  key=alias:MS@45:26<CE<long>> exempt=unread-member:1
 keys  key=alias:MS@45:26<CE<long>> place=written:template@107:13
 keys  key=alias:MS@45:26<CE<long>> made=spec:45:42-45:43 expr 's' -> CE<long>::s@106:71 spec=MS@45:26
 keys  key=alias:MS@45:26<CE<long>> root[0]=IC<int, CE<long>::s>
@@ -688,10 +689,12 @@ keys  key=alias:NX@37:26<long> place=written:template@71:23
 keys  key=alias:NX@37:26<long> made=spec:37:48-37:52 type 'type' -> TrB<long>::type@35:39 spec=NX@37:26
 keys  key=alias:NX@37:26<long> root[0]=typename TrB<long>::type
 keys  key=alias:NX@37:26<long> unaccounted-misses=1
-keys  key=deduce:p1(type-parameter-0-0) -> decltype(f1(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n1::Tag>#signature/e0 rows=1 unaccounted=1 diverged failed cert=0
+keys  key=deduce:p1(type-parameter-0-0) -> decltype(f1(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n1::Tag>#signature/e0 rows=1 unaccounted=1 diverged failed behind-failure=1 cert=0
+keys  key=deduce:p1(type-parameter-0-0) -> decltype(f1(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n1::Tag>#signature/e0 skipped-at=129:50 reason=needs-failed-operand
 keys  key=deduce:p1(type-parameter-0-0) -> decltype(f1(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n1::Tag>#signature/e0 fail=sema_undeclared_var_use at=129:45
 keys  key=deduce:p1(type-parameter-0-0) -> decltype(f1(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n1::Tag>#signature/e0 place=spec:expr@131:40 in=LA@131:26
-keys  key=deduce:p2(type-parameter-0-0) -> decltype(f2(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n2::Tag>#signature/e0 rows=1 unaccounted=0 failed cert=1
+keys  key=deduce:p2(type-parameter-0-0) -> decltype(f2(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n2::Tag>#signature/e0 rows=1 unaccounted=0 failed behind-failure=1 cert=1
+keys  key=deduce:p2(type-parameter-0-0) -> decltype(f2(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n2::Tag>#signature/e0 skipped-at=150:50 reason=needs-failed-operand
 keys  key=deduce:p2(type-parameter-0-0) -> decltype(f2(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n2::Tag>#signature/e0 fail=sema_undeclared_var_use at=150:45
 keys  key=deduce:p2(type-parameter-0-0) -> decltype(f2(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n2::Tag>#signature/e0 place=spec:expr@152:40 in=LB@152:26
 keys  key=deduce:p2(type-parameter-0-0) -> decltype(f2(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n2::Tag>#signature/e0 place=written:expr@159:11

@@ -114,6 +114,9 @@ reviewable diff (roughly: one module, one spec section, < ~2k lines).
    tests/conformance` on CI's toolchain (GCC 16.1 as `KILN_GCC`, libc++
    19 headers). Lowered counts may be re-recorded freely
    (spec/harness.md "Keys-sweep ratchet").
+   A new test in `tests/conformance/written_refs/` compiles in `cargo xtask
+   written-refs census --suite conformance --check`; if that reports a rise,
+   record the census again with `--update` and give the reason in the PR.
 
 ## Review gates (supervisor)
 
