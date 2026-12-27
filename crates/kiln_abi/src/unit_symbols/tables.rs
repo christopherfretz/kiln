@@ -5,7 +5,7 @@
 use kiln_ast::Ast;
 use kiln_ast::class::SubobjectId;
 use kiln_ast::decl::{DeclFlags, DeclKind, DefinitionBits};
-use kiln_ast::expr::{ExprKind, TypeidOperand};
+use kiln_ast::expr::{CastKind, ExprKind, TypeidOperand};
 use kiln_ast::ids::{DeclId, ExprId, QualType, StmtId};
 use kiln_ast::stmt::StmtKind;
 use kiln_ast::types::{ExcSpec, TypeFlags, TypeView};
@@ -31,18 +31,110 @@ pub(super) fn extended_counts(ast: &Ast) -> FxHashMap<DeclId, u32> {
     out
 }
 
-/// Whether an initializer of variable `d` takes a default member
-/// initializer.
-fn takes_member_default(ast: &Ast, d: DeclId) -> bool {
-    let mut stack: Vec<_> =
-        ast.redecls_of(d).filter_map(|r| ast.decls.var(r).and_then(|v| v.init)).collect();
-    while let Some(e) = stack.pop() {
-        if ast.exprs.get(e).kind() == ExprKind::CXXDefaultInitExpr {
-            return true;
+/// How each family numbers the temporaries a variable extends, against the
+/// numbers kiln gives them.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Extension {
+    /// The first temporary clang numbers otherwise, or does not extend.
+    clang: u32,
+    /// The same for g++.
+    gnu: u32,
+    /// Whether the initializer takes a default member initializer.
+    member_default: bool,
+    /// How many of the temporaries the walk met.
+    met: u32,
+}
+
+/// What lies between a variable and an expression of its initializer.
+#[derive(Clone, Copy, Default)]
+struct Path {
+    /// An operand of `?:`: g++ extends no temporary of one.
+    conditional: bool,
+    /// Parenthesized aggregate initialization extends nothing
+    /// ([class.temporary]/6); kiln's front end does (WP-6800).
+    parenthesized: bool,
+    /// A class or array prvalue that initializes the variable or a part of
+    /// it by value (`N n = N{{1}, 2L}`), or a default member initializer
+    /// of such a part: clang does not extend what its members bind.
+    by_value: bool,
+    /// An extended temporary or a `?:`: clang extends all that is in it.
+    held: bool,
+    /// An operand of a call, a value that is read, or an operand that is
+    /// not evaluated: no family extends its temporaries.
+    apart: bool,
+}
+
+/// Compares the numbers of the temporaries variable `d` extends, in one
+/// walk of its initializer.
+fn extension(ast: &Ast, d: DeclId) -> Extension {
+    let mut out = Extension { clang: u32::MAX, gnu: u32::MAX, member_default: false, met: 0 };
+    let inits = ast.redecls_of(d).filter_map(|r| ast.decls.var(r).and_then(|v| v.init));
+    let mut stack: Vec<_> = inits.map(|e| (e, Path::default())).collect();
+    let mut children = Vec::new();
+    let mut next = 0;
+    while let Some((e, mut path)) = stack.pop() {
+        let node = ast.exprs.get(e);
+        let by_value = !path.held && !node.value_category().is_glvalue();
+        match node.kind() {
+            ExprKind::MaterializeTemporaryExpr => {
+                let extended = ast
+                    .exprs
+                    .lifetime_extended_temporary(e)
+                    .and_then(|t| ast.decls.lifetime_extended(t))
+                    .filter(|t| ast.first(t.extending) == d);
+                if let Some(t) = extended {
+                    let index = t.mangling_index;
+                    out.met += 1;
+                    next = index.saturating_add(1);
+                    if path.conditional {
+                        out.gnu = 0;
+                    }
+                    if path.parenthesized {
+                        out.gnu = out.gnu.min(index);
+                    }
+                    if path.parenthesized || path.by_value {
+                        out.clang = out.clang.min(index);
+                    }
+                    path.held = true;
+                    path.by_value = false;
+                } else if !path.apart {
+                    // A family may extend it (clang that of `(f(), A{1})`,
+                    // g++ that of `*&static_cast<const A&>(A{1})`).
+                    out.clang = out.clang.min(next);
+                    out.gnu = out.gnu.min(next);
+                }
+            }
+            ExprKind::ConditionalOperator | ExprKind::BinaryConditionalOperator => {
+                path.conditional = true;
+                path.held = true;
+                path.by_value = false;
+            }
+            ExprKind::CXXParenListInitExpr => path.parenthesized = true,
+            ExprKind::CXXDefaultInitExpr => {
+                out.member_default = true;
+                path.by_value |= by_value;
+                children.extend(ast.exprs.default_arg_rewritten(e));
+            }
+            ExprKind::CallExpr
+            | ExprKind::CXXMemberCallExpr
+            | ExprKind::CXXOperatorCallExpr
+            | ExprKind::CXXConstructExpr
+            | ExprKind::CXXTemporaryObjectExpr
+            | ExprKind::CXXNewExpr
+            | ExprKind::LambdaExpr
+            | ExprKind::UnaryExprOrTypeTraitExpr
+            | ExprKind::CXXNoexceptExpr
+            | ExprKind::CXXTypeidExpr => path.apart = true,
+            k if k.is_cast() => {
+                path.by_value |= by_value && k.is_explicit_cast();
+                path.apart |= ast.exprs.cast_kind(e) == CastKind::LValueToRValue;
+            }
+            _ => {}
         }
-        ast.exprs.children_into(e, &ast.lists, &mut stack);
+        ast.exprs.children_into(e, &ast.lists, &mut children);
+        stack.extend(children.drain(..).rev().map(|c| (c, path)));
     }
-    false
+    out
 }
 
 /// Whether an object can hold a type descriptor of canonical type `q`.
@@ -235,22 +327,26 @@ impl Unit<'_> {
                 let offset = i64::try_from(offset).map_err(|_| Reason::NotComputed)?;
                 u.agrees_class(d)?;
                 u.agrees_class(base)?;
-                let own = u.spelled(|ast, anon| mangle::mangle_class_special(ast, anon, "_ZTC", d));
-                let own = own?.as_bytes().len() + format!("{offset}_").len();
                 let spell = |ast: &Ast, anon: &mut AnonIds| {
                     mangle::mangle_ctor_vtable(ast, anon, d, offset, base)
                 };
                 let name = u.spelled(spell)?;
-                // clang 19 writes the base's name out where it repeats a part
-                // of the class's own; the others and kiln abbreviate it.
-                let abbreviated = |base: &[u8]| {
-                    matches!(base, [b'S', seq @ .., b'_']
-                        if seq.iter().all(|c| c.is_ascii_digit() || c.is_ascii_uppercase()))
-                };
-                if u.compiler == Compiler::clang(19)
-                    && name.as_bytes().get(own..).is_none_or(abbreviated)
-                {
-                    return Err(Reason::KnownDivergence);
+                // clang 19 makes no substitution of the class's own name or
+                // of the base's, and so numbers those after them otherwise.
+                // The two agree where the base's name needs none.
+                if u.compiler == Compiler::clang(19) {
+                    let own = |ast: &Ast, anon: &mut AnonIds| {
+                        mangle::mangle_class_special(ast, anon, "_ZTC", d)
+                    };
+                    let alone = |ast: &Ast, anon: &mut AnonIds| {
+                        mangle::mangle_class_special(ast, anon, "", base)
+                    };
+                    let mut written = u.spelled(own)?.as_bytes().to_vec();
+                    written.extend_from_slice(format!("{offset}_").as_bytes());
+                    written.extend_from_slice(u.spelled(alone)?.as_bytes());
+                    if name.as_bytes() != written {
+                        return Err(Reason::KnownDivergence);
+                    }
                 }
                 Ok(name)
             });
@@ -298,6 +394,10 @@ impl Unit<'_> {
         let Some(adjustments) = self.adjustments(d) else {
             return self.uncomputed(subject, all, state);
         };
+        if self.is_gnu() && self.tables.result_base_is_ambiguous(d) != Ok(false) {
+            // Not even their number is known.
+            return self.row(subject, all, state, |_| Err(Reason::KnownDivergence));
+        }
         if adjustments.is_empty() {
             return self.row(subject, all, state, |_| Err(Reason::NoSymbol));
         }
@@ -354,13 +454,18 @@ impl Unit<'_> {
                 // The temporary is on the stack.
                 return Err(Reason::NoSymbol);
             }
+            let count = u.extended.get(&d).copied().unwrap_or(0);
+            let e = *u.extensions.entry(d).or_insert_with(|| extension(ast, d));
+            if e.met != count {
+                return Err(Reason::NotComputed);
+            }
+            if index >= if u.is_gnu() { e.gnu } else { e.clang } {
+                return Err(Reason::KnownDivergence);
+            }
             // clang 22 numbers the temporaries of default member
             // initializers before the others, clang 19 extends none; kiln
             // and g++ number them in the order of the members.
-            if !u.is_gnu()
-                && (u.compiler.version < 22 || u.extended.get(&d).is_some_and(|&n| n > 1))
-                && takes_member_default(ast, d)
-            {
+            if !u.is_gnu() && (u.compiler.version < 22 || count > 1) && e.member_default {
                 return Err(Reason::KnownDivergence);
             }
             let number = if local {

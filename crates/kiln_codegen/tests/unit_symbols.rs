@@ -25,6 +25,7 @@ use kiln_ast::Ast;
 use kiln_ast::decl::DeclFlags;
 use kiln_codegen::{CodegenOptions, emit};
 use kiln_diag::{DiagEngine, DiagOptions, Level, MemorySink};
+use kiln_lex::Std;
 use kiln_parse::{ConstexprLimits, ParseOptions, ParsedTu, parse_tu};
 use kiln_source::SourceManager;
 use kiln_source::symbol::Interner;
@@ -269,6 +270,72 @@ template <class T> struct T2 : M1, B { T t; int v() override { return 1; } int g
             "_ZTV2C1",
             "_ZTV2M2",
             "_ZTV2RD",
+        ],
+        clang: &[],
+        gnu: &[],
+    },
+    // g++ makes the thunks that adjust the result of a pure function where
+    // the function is defined, clang makes none.
+    Case {
+        name: "a pure covariant function",
+        src: "
+struct R { virtual R* me(); int r; }; struct A { int a; virtual void f(); };
+struct U : A, R { U* me() override = 0; }; U* U::me() { return this; }
+",
+        idle: &[
+            "_ZN1A1fEv",
+            "_ZN1R2meEv",
+            "_ZTV1A",
+            "_ZTV1R",
+            "_ZTV1U",
+        ],
+        clang: &[],
+        gnu: &[],
+    },
+    Case {
+        name: "pure covariant functions",
+        src: "
+struct R { virtual R* me(); int r; }; struct A { int a; virtual void f(); };
+struct U : A, R { U* me() override = 0; }; U* U::me() { return this; }
+struct W : U { W* me() override; }; W* W::me() { return this; }
+struct V { virtual void x(); int v; }; struct VD : virtual V { int q; }; struct B { virtual V* c(); int b; };
+struct X : A, B { VD* c() override = 0; }; VD* X::c() { return 0; } struct Y : A, virtual B { VD* c() override = 0; }; VD* Y::c() { return 0; }
+struct R1 { virtual void x(); int r; }; struct R2 { virtual void y(); int r; }; struct R3 { virtual void z(); int r; }; struct RD : R1, R2, R3 {};
+struct B1 { virtual R2* c(); int b; }; struct B2 { virtual R3* c(); int b; }; struct B3 { virtual R1* c(); int b; };
+struct Z : B1, B2, B3 { RD* c() override = 0; }; RD* Z::c() { return 0; }
+struct P { virtual ~P() = 0; virtual int g() = 0; virtual P* h() = 0; int b; }; P::~P() {} int P::g() { return 1; } P* P::h() { return this; }
+struct Q : A, P { ~Q() = 0; int g() override = 0; Q* h() override = 0; }; Q::~Q() {} int Q::g() { return 1; } Q* Q::h() { return this; }
+",
+        idle: &[
+            "_ZN1B1cEv",
+            "_ZN1R2meEv",
+            "_ZN1V1xEv",
+            "_ZN2B11cEv",
+            "_ZN2B21cEv",
+            "_ZN2B31cEv",
+            "_ZN2R11xEv",
+            "_ZN2R21yEv",
+            "_ZN2R31zEv",
+            "_ZTT1Y",
+            "_ZTT2VD",
+            "_ZTV1A",
+            "_ZTV1B",
+            "_ZTV1P",
+            "_ZTV1Q",
+            "_ZTV1R",
+            "_ZTV1U",
+            "_ZTV1V",
+            "_ZTV1X",
+            "_ZTV1Y",
+            "_ZTV1Z",
+            "_ZTV2B1",
+            "_ZTV2B2",
+            "_ZTV2B3",
+            "_ZTV2R1",
+            "_ZTV2R2",
+            "_ZTV2R3",
+            "_ZTV2RD",
+            "_ZTV2VD",
         ],
         clang: &[],
         gnu: &[],
@@ -530,14 +597,20 @@ fn parse_with(src: &str, level: u32, static_init_facts: bool) -> ParsedTu {
 }
 
 fn try_parse(src: &str, level: u32, static_init_facts: bool) -> Result<ParsedTu, Vec<String>> {
-    let opts = ParseOptions { clang_compat: level, static_init_facts, ..ParseOptions::default() };
+    parse_as(
+        src,
+        &ParseOptions { clang_compat: level, static_init_facts, ..ParseOptions::default() },
+    )
+}
+
+fn parse_as(src: &str, opts: &ParseOptions) -> Result<ParsedTu, Vec<String>> {
     let sm = SourceManager::new();
     let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
     let interner = Arc::new(Interner::new());
     let sink = MemorySink::new();
     let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
     let target = Target::for_arch(Arch::X86_64);
-    let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+    let tu = parse_tu(&sm, &interner, file, &engine, target, opts, ConstexprLimits::default());
     let errors: Vec<_> =
         sink.take().into_iter().filter(|d| d.level >= Level::Error).map(|d| d.message).collect();
     if errors.is_empty() { Ok(tu) } else { Err(errors) }
@@ -1160,8 +1233,9 @@ struct S0_ : virtual V {}; struct x_S0_ : S0_ {}; x_S0_ x;
     let ok = |n: &str| Ok(n.to_owned());
     let same = [ok("_ZTC1EIN1n1PIiEEE0_NS1_IS2_EE"), ok("_ZTC5x_S0_0_3S0_")];
     let short = [ok("_ZTC1DI1YE0_S0_"), ok("_ZTC1DIN1n1PIiEEE0_S2_")];
-    let apart = vec![Err(Reason::KnownDivergence); 2];
-    assert_eq!(sorted(Compiler::clang(19)), [apart, same.to_vec()].concat());
+    // clang 19 writes `NS1_IS2_EE` too: a substitution is enough to doubt.
+    let apart = vec![Err(Reason::KnownDivergence); 3];
+    assert_eq!(sorted(Compiler::clang(19)), [apart, vec![ok("_ZTC5x_S0_0_3S0_")]].concat());
     let (real, _) = compilers();
     for c in [Compiler::clang(22), Compiler::gnu(13), Compiler::gnu(14), Compiler::gnu(16)] {
         assert_eq!(sorted(c), [short.to_vec(), same.to_vec()].concat(), "{c:?}");
@@ -1220,6 +1294,408 @@ struct J { const A1& a = A1{}; }; J one{};
     }
 }
 
+/// A construction virtual table whose base's name mentions the class: clang
+/// 19 writes the class out there, the others and kiln abbreviate it.
+#[test]
+fn a_construction_table_of_a_base_that_mentions_the_class() {
+    let src = "
+struct V { virtual void f(); int v; }; void V::f() {}
+template <class T> struct M : virtual V { void f() override {} virtual void m(); int x; }; template <class T> void M<T>::m() {}
+struct D : M<D> { virtual void d(); }; void D::d() {}
+template <class T> struct W { struct In : virtual V { virtual void w(); }; }; template <class T> void W<T>::In::w() {}
+struct F : W<F>::In { virtual void g(); }; void F::g() {}
+namespace n { struct E : M<E*> { virtual void e(); }; void E::e() {} struct B : virtual V { virtual void b(); }; void B::b() {} }
+struct H : n::B { virtual void h(); }; void H::h() {}
+struct G : M<int> { virtual void g(); }; void G::g() {}
+";
+    let table = |r: &Role| matches!(r, Role::ConstructionVtable { base_path: Some(_) });
+    // What clang 19 writes, what the others write.
+    let names = [
+        ("_ZTC1D0_1MI1DE", "_ZTC1D0_1MIS_E"),
+        ("_ZTC1F0_N1WI1FE2InE", "_ZTC1F0_N1WIS_E2InE"),
+        ("_ZTCN1n1EE0_1MIPNS_1EEE", "_ZTCN1n1EE0_1MIPS0_E"),
+        ("_ZTC1H0_N1n1BE", "_ZTC1H0_N1n1BE"),
+        ("_ZTC1G0_1MIiE", "_ZTC1G0_1MIiE"),
+    ];
+    for v in [13, 14, 16, 19, 22] {
+        let compiler = if v > 16 { Compiler::clang(v) } else { Compiler::gnu(v) };
+        let got: Vec<_> = rows_of(src, compiler, table).into_iter().map(|(_, n)| n).collect();
+        let want = names.map(|(old, new)| {
+            if v == 19 && old != new { Err(Reason::KnownDivergence) } else { Ok(new.to_owned()) }
+        });
+        assert_eq!(got, want, "{compiler:?}");
+    }
+    let (real, _) = compilers();
+    for r in &real {
+        let symbols = nm(r, "construction tables of the class", src);
+        for (old, new) in names {
+            let (has, lacks) =
+                if r.compiler == Compiler::clang(19) { (old, new) } else { (new, old) };
+            assert!(symbols.contains(has), "{}: {has} not in {symbols:?}", r.command);
+            assert!(old == new || !symbols.contains(lacks), "{}: {lacks}", r.command);
+        }
+    }
+}
+
+/// A program with extended temporaries that a family numbers otherwise than
+/// kiln, or does not extend.
+struct Extended {
+    name: &'static str,
+    src: &'static str,
+    /// The `_ZGR` names clang writes, at 19 and at 22.
+    clang: [&'static [&'static str]; 2],
+    /// The names answered for clang, at 19 and at 22.
+    clang_ok: [&'static [&'static str]; 2],
+    /// The names g++ writes.
+    gnu: &'static [&'static str],
+    /// The names answered for g++.
+    gnu_ok: &'static [&'static str],
+}
+
+const EXTENDED: &[Extended] = &[
+    Extended {
+        name: "conditional in a list",
+        src: "
+struct A { const int& r; };
+struct Q { const A& a; const long& z; };
+struct N { A a; const long& z; }; int k; const Q& q = { k ? A{1} : A{2}, 3L };
+",
+        clang: [&["_ZGR1q0_", "_ZGR1q1_", "_ZGR1q2_", "_ZGR1q3_", "_ZGR1q_"], &["_ZGR1q0_", "_ZGR1q1_", "_ZGR1q2_", "_ZGR1q3_", "_ZGR1q_"]],
+        clang_ok: [&["_ZGR1q0_", "_ZGR1q1_", "_ZGR1q2_", "_ZGR1q3_", "_ZGR1q_"], &["_ZGR1q0_", "_ZGR1q1_", "_ZGR1q2_", "_ZGR1q3_", "_ZGR1q_"]],
+        gnu: &["_ZGR1q0_", "_ZGR1q1_", "_ZGR1q_"],
+        gnu_ok: &[],
+    },
+    Extended {
+        name: "conditional bound",
+        src: "
+struct A { const int& r; };
+struct Q { const A& a; const long& z; };
+struct N { A a; const long& z; }; int k; const A& b = k ? A{1} : A{2};
+",
+        clang: [&["_ZGR1b0_", "_ZGR1b1_", "_ZGR1b_"], &["_ZGR1b0_", "_ZGR1b1_", "_ZGR1b_"]],
+        clang_ok: [&["_ZGR1b0_", "_ZGR1b1_", "_ZGR1b_"], &["_ZGR1b0_", "_ZGR1b1_", "_ZGR1b_"]],
+        gnu: &["_ZGR1b_"],
+        gnu_ok: &[],
+    },
+    Extended {
+        name: "conditional by value",
+        src: "
+struct A { const int& r; };
+struct Q { const A& a; const long& z; };
+struct N { A a; const long& z; }; int k; A e = k ? A{7} : A{8};
+",
+        clang: [&["_ZGR1e0_", "_ZGR1e_"], &["_ZGR1e0_", "_ZGR1e_"]],
+        clang_ok: [&["_ZGR1e0_", "_ZGR1e_"], &["_ZGR1e0_", "_ZGR1e_"]],
+        gnu: &[],
+        gnu_ok: &[],
+    },
+    Extended {
+        name: "conditional in a static local",
+        src: "
+struct A { const int& r; };
+struct Q { const A& a; const long& z; };
+struct N { A a; const long& z; }; int k; int f() { static const A& s = k ? A{1} : A{2}; return s.r; }
+",
+        clang: [&["_ZGRZ1fvE1s0_", "_ZGRZ1fvE1s1_", "_ZGRZ1fvE1s_"], &["_ZGRZ1fvE1s0_", "_ZGRZ1fvE1s1_", "_ZGRZ1fvE1s_"]],
+        clang_ok: [&["_ZGRZ1fvE1s0_", "_ZGRZ1fvE1s1_", "_ZGRZ1fvE1s_"], &["_ZGRZ1fvE1s0_", "_ZGRZ1fvE1s1_", "_ZGRZ1fvE1s_"]],
+        gnu: &["_ZGRZ1fvE1s_"],
+        gnu_ok: &[],
+    },
+    Extended {
+        name: "conditional without its middle operand",
+        src: "
+struct A { const int& r; };
+struct Q { const A& a; const long& z; };
+struct N { A a; const long& z; }; int k; struct B { const int& r; explicit operator bool() const; }; const B& b = B{1} ?: B{2};
+",
+        clang: [&["_ZGR1b0_", "_ZGR1b_"], &["_ZGR1b0_", "_ZGR1b_"]],
+        clang_ok: [&["_ZGR1b_"], &["_ZGR1b_"]],
+        gnu: &["_ZGR1b_"],
+        gnu_ok: &["_ZGR1b_"],
+    },
+    Extended {
+        name: "conditional in a default member initializer",
+        src: "
+struct A { const int& r; };
+struct Q { const A& a; const long& z; };
+struct N { A a; const long& z; }; int k; struct I { const A& a = k ? A{1} : A{2}; }; I i{};
+",
+        clang: [&[], &["_ZGR1i0_", "_ZGR1i1_", "_ZGR1i_"]],
+        clang_ok: [&[], &[]],
+        gnu: &["_ZGR1i_"],
+        gnu_ok: &[],
+    },
+    Extended {
+        name: "conditional prvalue below the temporary",
+        src: "
+struct A { const int& r; };
+struct Q { const A& a; const long& z; };
+struct N { A a; const long& z; }; int k; const int& i = k ? 1 : 2; N n = { { k ? 1 : 2 }, 3L };
+",
+        clang: [&["_ZGR1i_", "_ZGR1n0_", "_ZGR1n_"], &["_ZGR1i_", "_ZGR1n0_", "_ZGR1n_"]],
+        clang_ok: [&["_ZGR1i_", "_ZGR1n0_", "_ZGR1n_"], &["_ZGR1i_", "_ZGR1n0_", "_ZGR1n_"]],
+        gnu: &["_ZGR1i_", "_ZGR1n0_", "_ZGR1n_"],
+        gnu_ok: &["_ZGR1i_", "_ZGR1n0_", "_ZGR1n_"],
+    },
+    Extended {
+        name: "parenthesized aggregate",
+        src: "
+struct F { int a; const int& z; }; F f2(1, 96); int g() { static F f3(2, 97); return f3.a; } F h = F(3, 98);
+",
+        clang: [&[], &[]],
+        clang_ok: [&[], &[]],
+        gnu: &[],
+        gnu_ok: &[],
+    },
+    Extended {
+        name: "reference to a parenthesized aggregate",
+        src: "
+struct F { int a; const int& z; }; const F& h = F(3, 98);
+",
+        clang: [&["_ZGR1h_"], &["_ZGR1h_"]],
+        clang_ok: [&["_ZGR1h_"], &["_ZGR1h_"]],
+        gnu: &["_ZGR1h_"],
+        gnu_ok: &["_ZGR1h_"],
+    },
+    Extended {
+        name: "parenthesized aggregate in a list",
+        src: "
+struct F { int a; const int& z; };
+struct Z { F f; const long& l; }; Z z{ F(3, 98), 5L };
+struct Y { const long& l; F f; }; Y y{ 5L, F(3, 98) };
+",
+        clang: [&["_ZGR1y_", "_ZGR1z_"], &["_ZGR1y_", "_ZGR1z_"]],
+        clang_ok: [&["_ZGR1y_"], &["_ZGR1y_"]],
+        gnu: &["_ZGR1y_", "_ZGR1z_"],
+        gnu_ok: &["_ZGR1y_"],
+    },
+    Extended {
+        name: "parenthesized array",
+        src: "
+struct A { const int& r; }; A t[2]({1}, {2});
+",
+        clang: [&["_ZGR1t0_", "_ZGR1t_"], &["_ZGR1t0_", "_ZGR1t_"]],
+        clang_ok: [&[], &[]],
+        gnu: &[],
+        gnu_ok: &[],
+    },
+    Extended {
+        name: "prvalue by value",
+        src: "
+struct A { const int& r; };
+struct Q { const A& a; const long& z; };
+struct N { A a; const long& z; }; int k; N n = { A{1}, 3L }; A m{A{1}}; A t[] = { {1}, A{2} };
+",
+        clang: [&["_ZGR1n_", "_ZGR1t_"], &["_ZGR1n_", "_ZGR1t_"]],
+        clang_ok: [&["_ZGR1t_"], &["_ZGR1t_"]],
+        gnu: &["_ZGR1m_", "_ZGR1n0_", "_ZGR1n_", "_ZGR1t0_", "_ZGR1t_"],
+        gnu_ok: &["_ZGR1m_", "_ZGR1n0_", "_ZGR1n_", "_ZGR1t0_", "_ZGR1t_"],
+    },
+    Extended {
+        name: "comma operand",
+        src: "
+struct A { const int& r; };
+struct Q { const A& a; const long& z; };
+struct N { A a; const long& z; }; int k; const A& e = (k++, A{1}); N n = { (k++, A{1}), 3L };
+",
+        clang: [&["_ZGR1e0_", "_ZGR1e_", "_ZGR1n_"], &["_ZGR1e0_", "_ZGR1e_", "_ZGR1n_"]],
+        clang_ok: [&["_ZGR1e_"], &["_ZGR1e_"]],
+        gnu: &["_ZGR1e_", "_ZGR1n_"],
+        gnu_ok: &["_ZGR1e_"],
+    },
+    Extended {
+        name: "lvalue of a temporary",
+        src: "
+struct A { const int& r; };
+struct Q { const A& a; const long& z; };
+struct N { A a; const long& z; }; int k; Q q = { *&static_cast<const A&>(A{1}), 3L };
+",
+        clang: [&["_ZGR1q_"], &["_ZGR1q_"]],
+        clang_ok: [&[], &[]],
+        gnu: &["_ZGR1q0_", "_ZGR1q1_", "_ZGR1q_"],
+        gnu_ok: &[],
+    },
+];
+
+#[test]
+fn a_temporary_that_is_not_extended_alike_is_a_divergence() {
+    let temporary = |r: &Role| matches!(r, Role::ReferenceTemporary { .. });
+    let set = |names: &[&str]| names.iter().map(|&n| n.to_owned()).collect::<BTreeSet<_>>();
+    for e in EXTENDED {
+        for v in [13, 14, 16, 19, 22] {
+            let (compiler, want) = match v {
+                19 => (Compiler::clang(v), e.clang_ok[0]),
+                22 => (Compiler::clang(v), e.clang_ok[1]),
+                _ => (Compiler::gnu(v), e.gnu_ok),
+            };
+            let rows = rows_of(e.src, compiler, temporary);
+            let ok = rows.iter().filter_map(|(_, n)| n.clone().ok()).collect::<BTreeSet<_>>();
+            assert_eq!(ok, set(want), "{} for {compiler:?}", e.name);
+            for (_, n) in rows {
+                assert!(matches!(n, Ok(_) | Err(Reason::KnownDivergence)), "{}: {n:?}", e.name);
+            }
+        }
+    }
+    let (real, _) = compilers();
+    for (r, e) in real.iter().flat_map(|r| EXTENDED.iter().map(move |e| (r, e))) {
+        let want = match (r.compiler.family, r.compiler.version) {
+            (Family::Clang, 19) => e.clang[0],
+            (Family::Clang, _) => e.clang[1],
+            _ => e.gnu,
+        };
+        let mut symbols = nm(r, e.name, e.src);
+        symbols.retain(|n| n.starts_with("_ZGR"));
+        assert_eq!(symbols, set(want), "{} by {}", e.name, r.command);
+    }
+}
+
+/// A covariant result that has the overridden function's class as a base
+/// twice: clang and kiln adjust to the first, g++ to the one of the slot.
+#[test]
+fn a_thunk_to_an_ambiguous_base_is_a_divergence() {
+    let bases = "
+struct A { virtual A* c(); int a; }; struct L : A { L* c() override; int l; }; struct R : A { R* c() override; int r; };
+";
+    let programs = [
+        ("struct D : L, R { D* c() override; }; D* D::c() { return 0; }", Some("_ZThn16_N1D1cEv")),
+        ("struct D : L, R { D* c() override = 0; }; D* D::c() { return 0; }", None),
+    ];
+    let thunk = |r: &Role| matches!(r, Role::Thunk { .. });
+    let (real, _) = compilers();
+    for (program, clang) in programs {
+        let src = format!("{bases}{program}\n");
+        for v in [13, 14, 16, 19, 22] {
+            let compiler = if v > 16 { Compiler::clang(v) } else { Compiler::gnu(v) };
+            let last = rows_of(&src, compiler, thunk).pop().map(|(_, n)| n);
+            let want = match (v > 16, clang) {
+                (true, Some(n)) => Ok(n.to_owned()),
+                (true, None) => Err(Reason::NoSymbol),
+                (false, _) => Err(Reason::KnownDivergence),
+            };
+            assert_eq!(last, Some(want), "{compiler:?}: {program}");
+        }
+        for r in &real {
+            let mut symbols = nm(r, "ambiguous result", &src);
+            symbols.retain(|n| n.starts_with("_ZTh") || n.starts_with("_ZTc"));
+            let gnu = r.compiler.family == Family::Gnu;
+            assert_eq!(symbols.contains("_ZTch0_h16_N1D1cEv"), gnu, "{}: {symbols:?}", r.command);
+            let first = symbols.contains("_ZThn16_N1D1cEv");
+            assert_eq!(first, !gnu && clang.is_some(), "{}: {symbols:?}", r.command);
+        }
+    }
+}
+
+/// The thunks no name is given for: `vectorcall` decorates it, and a label
+/// hides whether g++ mangles the function as kiln does.
+#[test]
+fn a_thunk_of_a_decorated_or_labelled_function_is_a_reason() {
+    let thunk = |r: &Role| matches!(r, Role::Thunk { slot: Some(_) });
+    let vectorcall = "
+struct A { virtual __attribute__((vectorcall)) void f(); int a; };
+struct B { virtual __attribute__((vectorcall)) void f(); int b; };
+struct C : A, B { __attribute__((vectorcall)) void f() override; }; void C::f() {}
+";
+    let label = "
+struct A { virtual void f(); int a; }; struct B { virtual void f(); int b; };
+struct C : A, B { void f() override asm(\"zz\"); }; void C::f() {}
+";
+    let slot = Role::Thunk { slot: Some(0) };
+    for v in [13, 14, 16, 19, 22] {
+        let compiler = if v > 16 { Compiler::clang(v) } else { Compiler::gnu(v) };
+        let decorated = vec![(slot.clone(), Err(Reason::NotComputed))];
+        assert_eq!(rows_of(vectorcall, compiler, thunk), decorated, "{compiler:?}");
+        let name = if v > 16 { Ok("_ZThn16_N1C1fEv".to_owned()) } else { Err(Reason::NotModelled) };
+        assert_eq!(rows_of(label, compiler, thunk), [(slot.clone(), name)], "{compiler:?}");
+    }
+}
+
+/// A static anonymous union before a static local counts for the compilers
+/// (`_ZGRZ1fvE1a_0_`): the temporary has no name of its own.
+#[test]
+fn the_temporary_of_a_counted_static_local_is_a_reason() {
+    let src = "
+inline int f() { { static union { int a; float b; }; a++; } { static const int& a = 1; return a; } }
+int u() { return f(); }
+";
+    let temporary = |r: &Role| matches!(r, Role::ReferenceTemporary { .. });
+    for v in [13, 14, 16, 19, 22] {
+        let compiler = if v > 16 { Compiler::clang(v) } else { Compiler::gnu(v) };
+        let rows = rows_of(src, compiler, temporary);
+        assert!(matches!(&rows[..], [(_, Err(_))]), "{compiler:?}: {rows:?}");
+    }
+    let (real, _) = compilers();
+    for r in &real {
+        let symbols = nm(r, "counted temporary", src);
+        assert!(!symbols.contains("_ZGRZ1fvE1a_"), "{}: {symbols:?}", r.command);
+    }
+}
+
+/// The types that have a descriptor because another type's refers to it, or
+/// because an exception specification names them.
+#[test]
+fn a_type_has_a_descriptor_for_another() {
+    let info =
+        "namespace std { class type_info { public: virtual ~type_info(); const char* n; }; }";
+    let descriptors = |src: &str, std: Std, compiler: Compiler| -> BTreeSet<String> {
+        let opts =
+            ParseOptions { clang_compat: level_of(compiler), std, ..ParseOptions::default() };
+        let tu = parse_as(src, &opts).unwrap_or_else(|e| panic!("{e:?} in {src}"));
+        ok_names(&unit_symbols(&tu.ast, compiler))
+            .into_iter()
+            .filter(|n| n.starts_with("_ZTI") && !n.contains("type_info") && !n.contains("va_list"))
+            .collect()
+    };
+    let set = |names: &[&str]| names.iter().map(|&n| n.to_owned()).collect::<BTreeSet<_>>();
+    let written: &[(String, &[&str])] = &[
+        (
+            format!("{info} const std::type_info* p = &typeid(void (*)() noexcept);"),
+            // `_ZTIFvvE` is written too and has no row.
+            &["_ZTIPDoFvvE"],
+        ),
+        (
+            format!("{info} struct Inc; const std::type_info* p = &typeid(int Inc::*);"),
+            &["_ZTI3Inc", "_ZTIM3Inci", "_ZTIi"],
+        ),
+    ];
+    let (real, _) = compilers();
+    for (src, names) in written {
+        for v in [13, 14, 16, 19, 22] {
+            let compiler = if v > 16 { Compiler::clang(v) } else { Compiler::gnu(v) };
+            // No test proves g++'s descriptors of functions and members.
+            let got = descriptors(src, Std::Cxx26, compiler);
+            assert!(got.is_subset(&set(names)), "{compiler:?}: {got:?}");
+            assert!(v < 19 || got == set(names), "{compiler:?}: {got:?}");
+        }
+        for r in &real {
+            let mut symbols = nm(r, "descriptors for others", src);
+            symbols.retain(|n| n.starts_with("_ZTI") && !n.contains("type_info"));
+            assert!(symbols.is_superset(&set(names)), "{}: {symbols:?}", r.command);
+            assert!(!symbols.contains("_ZTIDoFvvE"), "{}: {symbols:?}", r.command);
+        }
+    }
+    let thrown = "struct S {}; void f() throw(int*, S*, long) {}";
+    for v in [13, 14, 16, 19, 22] {
+        let compiler = if v > 16 { Compiler::clang(v) } else { Compiler::gnu(v) };
+        let names = ["_ZTI1S", "_ZTIP1S", "_ZTIPi", "_ZTIi", "_ZTIl"];
+        assert_eq!(descriptors(thrown, Std::Cxx14, compiler), set(&names), "{compiler:?}");
+    }
+}
+
+/// No class of a unit with modules is answered for g++.
+#[test]
+fn a_class_of_a_module_unit_is_not_modelled_for_gnu() {
+    let src = "module;
+struct X { virtual void f(); }; void X::f() {}
+export module m;
+";
+    let table = |r: &Role| *r == Role::Vtable;
+    let answer = |c| rows_of(src, c, table).into_iter().map(|(_, n)| n).collect::<Vec<_>>();
+    assert_eq!(answer(Compiler::clang(22)), [Ok("_ZTV1X".to_owned())]);
+    for v in [13, 14, 16] {
+        assert_eq!(answer(Compiler::gnu(v)), [Err(Reason::NotModelled)], "{v}");
+    }
+}
+
 /// An automatic reference has its temporary on the stack.
 #[test]
 fn an_automatic_temporary_has_no_symbol() {
@@ -1243,12 +1719,14 @@ fn what_no_test_proves_is_not_modelled_for_gnu() {
 namespace { struct U { virtual int f(); }; } struct __attribute__((abi_tag(\"t\"))) T { virtual int f(); };
 struct F { float f; }; template <F v> const F* a() { return &v; } const F* p = a<F{1.5f}>();
 struct E {}; struct N { [[no_unique_address]] E e; int i; }; template <N v> const N* b() { return &v; } const N* q = b<N{{}, 3}>();
+union W { int a; }; template <W v> const W* c() { return &v; } const W* r = c<W{1}>();
+struct B { int b; }; struct D : B { int d; }; template <D v> const D* e() { return &v; } const D* s = e<D{{1}, 2}>();
 ";
     let new = |r: &Role| matches!(r, Role::Vtable | Role::TemplateParameterObject);
     let reasons = |c| rows_of(src, c, new).into_iter().map(|(_, n)| n.err()).collect::<Vec<_>>();
-    assert_eq!(reasons(Compiler::clang(22)), [None; 4]);
+    assert_eq!(reasons(Compiler::clang(22)), [None; 6]);
     for v in [13, 14, 16] {
-        assert_eq!(reasons(Compiler::gnu(v)), [Some(Reason::NotModelled); 4], "{v}");
+        assert_eq!(reasons(Compiler::gnu(v)), [Some(Reason::NotModelled); 6], "{v}");
     }
 }
 

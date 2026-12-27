@@ -219,9 +219,13 @@ pub fn unit_symbols(ast: &Ast, compiler: Compiler) -> Vec<UnitSymbol> {
         apart_locals: FxHashSet::default(),
         apart_closures: FxHashSet::default(),
         extended: FxHashMap::default(),
+        extensions: FxHashMap::default(),
         tables: VTableSession::new(ast, &target),
         out: Vec::new(),
     };
+    if compiler.family == Family::Gnu {
+        unit.tables = unit.tables.with_pure_results();
+    }
     if compiler.is_modelled() {
         if compiler.family == Family::Clang {
             unit.anon = unit.anon.with_settled_ids(closures::settled_ids(ast, &emit));
@@ -276,6 +280,8 @@ struct Unit<'a> {
     apart_closures: FxHashSet<DeclId>,
     /// How many temporaries each variable extends.
     extended: FxHashMap<DeclId, u32>,
+    /// How the families number them, for the variables asked about.
+    extensions: FxHashMap<DeclId, tables::Extension>,
     /// The layouts of the virtual tables.
     tables: VTableSession<'a>,
     out: Vec<UnitSymbol>,

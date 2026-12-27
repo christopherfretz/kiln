@@ -2743,7 +2743,11 @@ of the tables; the AST does not record that option.
   thunks has one row with `slot: None` and `NoSymbol`. An override that
   adjusts `this` and a covariant result has in g++ one more thunk, which
   adjusts the result alone (`_ZTch0_h8_N1S1cEv` beside
-  `_ZTchn16_h8_N1S1cEv`); it has the last places.
+  `_ZTchn16_h8_N1S1cEv`); it has the last places. A pure function with a
+  covariant result has only those: g++ makes them where the function is
+  defined, clang makes none. No table refers to them, so the accessor asks
+  the layouts for them (`VTableSession::with_pure_results`) and code
+  generation does not.
 - *Reference temporary*: one row for each temporary a variable extends,
   with its number. That of an automatic variable is on the stack:
   `NoSymbol`.
@@ -2893,9 +2897,27 @@ noted) are `KnownDivergence`:
   name is given to the only temporary of a variable;
 - the descriptor of an array of qualified elements that a pointer points
   to: for `const int (*)[3]` clang writes `_ZTIA3_i`, kiln `_ZTIA3_Ki`;
-- a construction virtual table whose base is a part of the class's own
-  name: for the base `Y` of `D<Y>` clang 19 writes `_ZTC1DI1YE0_1Y`, clang
-  22 and kiln `_ZTC1DI1YE0_S0_`.
+- at level 19, a construction virtual table in whose name the base is
+  written with a substitution from the class's own name. Clang 19 does not
+  make one of the class itself, or for the base as a whole: for the base
+  `Y` of `D<Y>` it writes `_ZTC1DI1YE0_1Y` and for the base `M<D>` of `D`
+  `_ZTC1D0_1MI1DE`, clang 22 and kiln `_ZTC1DI1YE0_S0_` and
+  `_ZTC1D0_1MIS_E`. The name is given only where the base's name mangled
+  alone is the one in it, which also leaves out names clang 19 writes as
+  kiln does (`_ZTCN1n1GE0_NS_1BE`);
+- for every family, a temporary bound in a parenthesized initialization of
+  an aggregate (`struct F { int a; const int& z; }; F f(1, 96);`) and those
+  the variable extends after it: the compilers do not extend it, kiln does
+  (a fault of its front end, WP-6800);
+- for clang, a temporary that a class or array prvalue binds which
+  initializes the variable or a part of it by value, and those after it:
+  in `N n = { A{1}, 3L };`, for `struct A { const int& r; }` and
+  `struct N { A a; const long& z; }`, `_ZGR1n_` is the `long` for clang and
+  the `int` for g++ and kiln;
+- for every family, the temporaries of a variable that follow one its
+  initializer materializes and kiln does not extend, outside the operands
+  of a call: the families extend some of these (that of the operand after
+  a comma, for clang).
 
 The accessor looks for these forms in the unit, or the mangler notes them
 as it writes a name (`mangle::Doubts`), and only when the accessor asks:
@@ -2914,8 +2936,8 @@ are `NotModelled`. The descriptor of another type is given for fundamental
 types, enumerations and pointers to these forms. A template parameter object is given when its class has
 no bases and its members are integers, enumerations and such classes, none
 of them a bit-field or `[[no_unique_address]]`. The
-temporaries of a variable are given with the variable, and g++ numbers them
-as kiln does.
+temporaries of a variable are given with the variable, but for the
+divergences: g++ numbers them as kiln does where it extends the same ones.
 The symbol of a variable or function with C language linkage or an asm
 label is the name written. The symbols derived from a variable are not: g++
 derives the guard and the TLS functions from the mangled name, namespaces
@@ -2940,7 +2962,18 @@ function and for an asm label. `KnownDivergence` for g++ alone:
 - a template parameter object of a class with a bit-field, whose value g++
   writes with a type of its width (`_ZTAXtl2BfLa1EEE` in g++,
   `_ZTAXtl2BfLi1EEE` in clang, for `struct Bf { int a : 3; }`);
-- a constrained template, for g++ 13, which leaves the constraint out.
+- a constrained template, for g++ 13, which leaves the constraint out;
+- every temporary of a variable in whose initializer kiln extends one
+  through an operand of `?:`: g++ extends none there and numbers the rest
+  without them. In `const Q& q = { k ? A{1} : A{2}, 3L };`, for
+  `struct Q { const A& a; const long& z; }`, `_ZGR1q1_` is the `long` for
+  g++, and an `int` for clang and kiln;
+- the thunks of a function with a covariant result whose class has that of
+  an overridden function's result as a base more than once: in
+  `struct D : L, R { D* c() override; }`, with `A* c()` in a base `A` of
+  both, clang and kiln adjust the result to the first `A`
+  (`_ZThn16_N1D1cEv`), g++ to that of `R` (`_ZTchn16_h16_N1D1cEv`). The
+  function has one row with `slot: None`.
 
 Tests: `crates/kiln_codegen/tests/unit_symbols.rs` compares both ways
 with the symbols `nm` lists for clang 19 and 22 and g++ 13, 14 and 16,
