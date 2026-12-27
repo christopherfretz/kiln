@@ -249,6 +249,7 @@ impl SyntaxJob<'_> {
         // on to the end after a fatal error.
         while !pp.next().is_eof() {}
         drop(pp);
+        self.0.args.write_discard_log(tu.discard_log.as_ref(), engine);
         engine.flush();
         let after = [
             (engine.error_count() > 0, "errors"),
@@ -383,6 +384,7 @@ impl SyntaxJob<'_> {
             written_refs: a.written_refs || crate::env::verify_written_refs(&a.env),
             written_ref_keys: a.written_ref_keys,
             written_ref_marks: a.written_ref_marks,
+            omit_completion_places: a.omit_completion_places,
             discard_check: a.discard_check.clone(),
             static_init_facts: a.static_init_facts,
             fn_names: a.fn_names,
@@ -732,10 +734,19 @@ impl SyntaxJob<'_> {
         drop(pp);
         result.dep_list = deps;
         job.write_image_reports(sm, tu.image_census.as_ref(), engine);
+        a.write_discard_log(tu.discard_log.as_ref(), engine);
         if !entry {
-            a.constexpr.write_report(&tu.oven, sm, engine);
+            a.constexpr.write_report(&a.input_files, &tu.oven, sm, engine);
             let mut err = job.stderr.clone();
-            a.constexpr.write_profile(&tu.oven, &tu.ast, sm, main_id, engine, &mut err);
+            a.constexpr.write_profile(
+                &a.input_files,
+                &tu.oven,
+                &tu.ast,
+                sm,
+                main_id,
+                engine,
+                &mut err,
+            );
         }
         if !tu.inst_report.is_empty() {
             engine.flush();
@@ -771,15 +782,10 @@ impl SyntaxJob<'_> {
                 .push_str(&tu.ast.written_refs.dump_selection_coverage(&tu.ast, sm, main_id));
         }
         if a.dump_written_ref_census {
-            result.output.push_str(&tu.ast.written_refs.dump_census(&tu.ast));
-            if !tu.shadow_failed_repeat_mismatches.is_empty() {
-                use std::fmt::Write as _;
-                let _ = writeln!(
-                    result.output,
-                    "census-shadow-repeat-mismatches {}",
-                    tu.shadow_failed_repeat_mismatches.len()
-                );
-            }
+            let mismatches = tu.shadow_failed_repeat_mismatches.len();
+            result
+                .output
+                .push_str(&crate::written_ref_keys::written_ref_census(&tu.ast, mismatches));
         }
         if a.dump_deduction_inputs {
             result

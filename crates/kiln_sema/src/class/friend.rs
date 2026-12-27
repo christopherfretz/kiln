@@ -3256,7 +3256,17 @@ impl Sema<'_, '_> {
         } else {
             let new = self.friend_new_fn(ty, d);
             match self.qualified_ns_friend_templates(scope, name, new) {
-                NsFriendTemplates::Templates(t) => t,
+                NsFriendTemplates::Templates(t) => {
+                    // The template can be a hidden friend, which the second
+                    // lookup for the row's routes never finds (WP-6391).
+                    self.note_qualified_redecl_walk(
+                        scope,
+                        name,
+                        LookupKind::Ordinary,
+                        d.name_loc(),
+                    );
+                    t
+                }
                 NsFriendTemplates::Function(_) | NsFriendTemplates::Using(..) => Vec::new(),
             }
         };

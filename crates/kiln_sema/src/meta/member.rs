@@ -885,6 +885,7 @@ impl Sema<'_, '_> {
         if width.is_some() {
             return fail(loc, "reflection not suitable for size_of");
         }
+        self.note_opaque_enum_size_use(t);
         match self.measured(t) {
             Some((s, _)) => Ok(s),
             None => fail(loc, "reflection with incomplete type in size_of"),
@@ -948,6 +949,7 @@ impl Sema<'_, '_> {
         if self.measured(t).is_none() {
             return fail(loc, "reflection with incomplete type in alignment_of");
         }
+        self.note_opaque_enum_use(t);
         if let Some(d) = decl {
             if self.kind_of(d) == DeclKind::Field && self.ast.types.is_reference(t) {
                 return Ok(self.abi.pointer_size);
@@ -968,6 +970,7 @@ impl Sema<'_, '_> {
         if let Some(w) = width {
             return Ok(u64::from(w));
         }
+        self.note_opaque_enum_size_use(t);
         match self.measured(t) {
             Some((s, _)) => Ok(s * 8),
             None => fail(loc, "reflection with incomplete type in bit_size_of"),

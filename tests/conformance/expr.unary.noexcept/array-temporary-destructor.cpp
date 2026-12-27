@@ -48,3 +48,13 @@ template <class T, bool B> void t() {
 }
 template void t<Th, false>();
 template void t<Ok, true>();
+// The first walk over an operand resolves the elements' destructor: here an
+// implicit one of a specialization, whose exception specification nothing
+// else has asked for.
+template <class T> struct Implicit { T t; Implicit() noexcept; };
+typedef Implicit<Ok> Implicits[1];
+template <class> void unresolved() {
+  static_assert(noexcept(Implicits{}));
+  static_assert(noexcept((Implicit<Ok>[1]){}));
+}
+template void unresolved<int>();

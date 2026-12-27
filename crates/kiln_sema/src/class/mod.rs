@@ -24,6 +24,7 @@ pub(crate) mod member_friend;
 mod member_name;
 mod member_rules;
 pub(crate) mod members;
+mod object_qualifier;
 mod special;
 pub(crate) use special::{PendingDeleted, PendingTidUse};
 mod temporary;
@@ -121,6 +122,10 @@ pub struct ClassBuild {
     /// The first declarations befriended by this class, in order; stored
     /// in `RecordCold.friends` at `}`.
     pub friends: Vec<DeclId>,
+    /// Attributes of friend declarations in this class of a member class of
+    /// it, each with that class's first declaration: the next declaration
+    /// of it here takes them (`Sema::take_held_friend_attrs`).
+    pub(crate) held_friend_attrs: Vec<(DeclId, AttrId)>,
     /// The context current where the definition began, current again at
     /// `}` (an out-of-line definition of a member partial specialization
     /// declared in its class is lexically outside it).
@@ -164,6 +169,7 @@ impl ClassBuild {
             pending_nsdmi: 0,
             pending_default_args: 0,
             friends: Vec::new(),
+            held_friend_attrs: Vec::new(),
             outer,
             heads: 0,
             decl_extent: None,
@@ -175,6 +181,7 @@ pub(crate) use construct::ConstructSite;
 pub(crate) use ctor_select::InitStyle;
 pub(crate) use ctorinit::MemInitState;
 pub(crate) use member_expr::MemberRef;
+pub(crate) use object_qualifier::{ObjectClassQualifier, PatternObject};
 pub(crate) use special::{
     CtorCall, DeletedAs, DiagSites, InitEntity, SpecialState, SynthContext, SynthKind,
 };

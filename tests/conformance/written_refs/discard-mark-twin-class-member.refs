@@ -31,7 +31,7 @@ discard_mark.h:10:60-10:61  operator  '(' -> (dependent) close=discard_mark.h:10
 12:48-12:50  expr  'ok' -> Box<dm::Str>::ok@11:55 key=deduce:h(type-parameter-0-0, int) -> void template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0 failed
 12:28-12:39  template  'enable_if_t' -> dm::enable_if_t@discard_mark.h:7:41 in=h@12:58 udir=dm@9:1 routes=ord(::,udir=dm@9:1->dm::enable_if_t@discard_mark.h:7:41)
 12:60-12:61  type  'T' -> T@12:17 in=(anonymous)@12:61
-14:22-14:23  expr  'h' -> h@13:6 in=trial_first@14:6 adl-ns=dm@discard_mark.h:2:11 adl-cls=dm::Str@discard_mark.h:11:8 adl-bring=dm@discard_mark.h:2:11<-dm::Str@discard_mark.h:11:8 routes=ord(::->h@13:6)
+14:22-14:23  expr  'h' -> h@13:6 in=trial_first@14:6 adl-ns=dm@discard_mark.h:2:11 adl-cls=dm::Str@discard_mark.h:11:8 adl-bring=dm@discard_mark.h:2:11<-dm::Str@discard_mark.h:11:8 routes=ord(::->h@13:6) cand=ord(h@12:58,h@13:6)+adl()
 14:24-14:27  type  'Str' -> dm::Str@discard_mark.h:11:8 in=trial_first@14:6 udir=dm@9:1 routes=ord(::,udir=dm@9:1->dm::Str@discard_mark.h:11:8)
 15:22-15:25  type  'Str' -> dm::Str@discard_mark.h:11:8 in=use_after@15:6 udir=dm@9:1 routes=ord(::,udir=dm@9:1->dm::Str@discard_mark.h:11:8)
 15:18-15:21  nns  'Box' -> Box@11:27 in=use_after@15:6 routes=ord(::->Box@11:27)
@@ -39,7 +39,7 @@ discard_mark.h:10:60-10:61  operator  '(' -> (dependent) close=discard_mark.h:10
 16:23-16:28  type  'Meta2' -> Meta2@10:8 in=use_before@16:6 routes=ord(::->Meta2@10:8)
 16:19-16:22  nns  'Box' -> Box@11:27 in=use_before@16:6 routes=ord(::->Box@11:27)
 16:31-16:33  expr  'ok' -> Box<Meta2>::ok@11:55 q=16:19 in=use_before@16:6
-17:22-17:23  expr  'h' -> h@13:6 in=trial_after@17:6 how=both adl-ns=:: adl-cls=Meta2@10:8 adl-bring=::<-Meta2@10:8 routes=ord(::->h@13:6),adl-ns(::->h@13:6)
+17:22-17:23  expr  'h' -> h@13:6 in=trial_after@17:6 how=both adl-ns=:: adl-cls=Meta2@10:8 adl-bring=::<-Meta2@10:8 routes=ord(::->h@13:6),adl-ns(::->h@13:6) cand=ord(h@12:58,h@13:6)+adl(h@12:58,h@13:6)
 17:24-17:29  type  'Meta2' -> Meta2@10:8 in=trial_after@17:6 routes=ord(::->Meta2@10:8)
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> rows=1 unaccounted=0 failed cert=1
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> fail=sema_typename_nested_not_found_enable_if at=discard_mark.h:7:81

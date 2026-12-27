@@ -12,8 +12,8 @@
 25:60-25:64  expr  'pick' -> (dependent) in=evidence::ViaOverload@25:27 held def=2+adl
 25:60-25:64  expr  'pick' def=evidence::pick@23:24
 25:60-25:64  expr  'pick' def=evidence::pick@24:6
-25:60-25:64  expr  'pick' -> evidence::pick@24:6 spec=evidence::ViaOverload@25:27 how=both adl-ns=evidence@9:11 adl-cls=evidence::X@10:8 adl-bring=evidence@9:11<-evidence::X@10:8 routes=ord(evidence@9:11->evidence::pick@24:6),adl-ns(evidence@9:11->evidence::pick@24:6)
-25:60-25:64  expr  'pick' -> evidence::pick@24:6 key=sat:evidence::ViaOverload@25:27<evidence::X> how=both adl-ns=evidence@9:11 adl-cls=evidence::X@10:8 adl-bring=evidence@9:11<-evidence::X@10:8 routes=ord(evidence@9:11->evidence::pick@24:6),adl-ns(evidence@9:11->evidence::pick@24:6) unsatisfied
+25:60-25:64  expr  'pick' -> evidence::pick@24:6 spec=evidence::ViaOverload@25:27 how=both adl-ns=evidence@9:11 adl-cls=evidence::X@10:8 adl-bring=evidence@9:11<-evidence::X@10:8 routes=ord(evidence@9:11->evidence::pick@24:6),adl-ns(evidence@9:11->evidence::pick@24:6) cand=adl(evidence::pick@23:24,evidence::pick@24:6)
+25:60-25:64  expr  'pick' -> evidence::pick@24:6 key=sat:evidence::ViaOverload@25:27<evidence::X> how=both adl-ns=evidence@9:11 adl-cls=evidence::X@10:8 adl-bring=evidence@9:11<-evidence::X@10:8 routes=ord(evidence@9:11->evidence::pick@24:6),adl-ns(evidence@9:11->evidence::pick@24:6) cand=adl(evidence::pick@23:24,evidence::pick@24:6) unsatisfied
 25:65-25:66  type  'T' -> T@25:16 in=evidence::ViaOverload@25:27
 29:32-29:33  type  'T' -> T@29:16 in=evidence::Names@29:26
 29:51-29:52  nns  'T' -> T@29:16 in=evidence::Names@29:26
@@ -154,7 +154,7 @@ keys  key=sat:evidence::ViaNames@32:27<evidence::X> root[0]=Names<evidence::X>::
 keys  key=sat:evidence::ViaOverload@25:27<evidence::X> rows=1 unaccounted=0 unsatisfied cert=1
 keys  key=sat:evidence::ViaOverload@25:27<evidence::X> delegation=deduce:evidence::pick(type-parameter-0-0) -> decltype(h(function-parameter-0-0:type-parameter-0-0) , g(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><evidence::X>#signature/e0
 keys  key=sat:evidence::ViaOverload@25:27<evidence::X> place=written:concept@68:16
-keys  key=sat:evidence::ViaOverload@25:27<evidence::X> made=spec:25:60-25:64 expr 'pick' -> evidence::pick@24:6 spec=evidence::ViaOverload@25:27 how=both adl-ns=evidence@9:11 adl-cls=evidence::X@10:8 adl-bring=evidence@9:11<-evidence::X@10:8 routes=ord(evidence@9:11->evidence::pick@24:6),adl-ns(evidence@9:11->evidence::pick@24:6)
+keys  key=sat:evidence::ViaOverload@25:27<evidence::X> made=spec:25:60-25:64 expr 'pick' -> evidence::pick@24:6 spec=evidence::ViaOverload@25:27 how=both adl-ns=evidence@9:11 adl-cls=evidence::X@10:8 adl-bring=evidence@9:11<-evidence::X@10:8 routes=ord(evidence@9:11->evidence::pick@24:6),adl-ns(evidence@9:11->evidence::pick@24:6) cand=adl(evidence::pick@23:24,evidence::pick@24:6)
 keys  key=sat:evidence::ViaOverload@25:27<evidence::X> root[0]=__is_same(decltype(pick(evidence::X{})), int)
 keys  key=sat:evidence::ViaValue@56:27<evidence::X> rows=0 unaccounted=1 unsatisfied cert=0
 keys  key=sat:evidence::ViaValue@56:27<evidence::X> skipped=0 unrecorded=0 text-only=0 through=1

@@ -209,8 +209,8 @@ keys  key=partial:PMemDot@49:8<X, void> not-reached=after-failure at=49:44
 keys  key=partial:PMemDot@49:8<X, void> place=subst:sat:CMemDot@96:27<X>
 keys  key=partial:PMemDot@49:8<X, void> root[0]=X
 keys  key=partial:PMemDot@49:8<X, void> root[1]=failed
-keys  key=partial:PMemQual@63:8<X, void> rows=1 unaccounted=1 failed cert=0
-keys  key=partial:PMemQual@63:8<X, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:PMemQual@63:8<X, void> rows=1 unaccounted=2 failed cert=0
+keys  key=partial:PMemQual@63:8<X, void> skipped=1 unrecorded=0 text-only=0 through=0
 keys  key=partial:PMemQual@63:8<X, void> skipped-reason=unknown:1
 keys  key=partial:PMemQual@63:8<X, void> skipped-at=63:54 reason=unknown
 keys  key=partial:PMemQual@63:8<X, void> fail=sema_typename_nested_not_found at=63:75
@@ -218,6 +218,7 @@ keys  key=partial:PMemQual@63:8<X, void> not-reached=after-failure at=63:54
 keys  key=partial:PMemQual@63:8<X, void> place=subst:sat:CMemQual@98:27<X>
 keys  key=partial:PMemQual@63:8<X, void> root[0]=X
 keys  key=partial:PMemQual@63:8<X, void> root[1]=failed
+keys  key=partial:PMemQual@63:8<X, void> unaccounted-misses=1
 keys  key=partial:PQual@42:8<TypedefOnly, void> rows=2 unaccounted=0 failed behind-failure=1 cert=1
 keys  key=partial:PQual@42:8<TypedefOnly, void> skipped-at=42:33 reason=needs-failed-operand
 keys  key=partial:PQual@42:8<TypedefOnly, void> fail=sema_no_member at=42:37

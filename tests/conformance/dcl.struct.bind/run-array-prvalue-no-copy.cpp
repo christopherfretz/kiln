@@ -26,6 +26,7 @@
 //@ stdout: an lvalue is copied: +1 +2 c101 c102 [101 102] -102 -101 -2 -1
 //@ stdout: an xvalue is copied: +1 +2 c101 c102 -2 -1 [101 102] -102 -101
 //@ stdout: reference members: +1 +2 -2 -1 | ~R ~R +3 +4 -4 -3 | ~R ~R
+//@ stdout: scalar elements: [1 2] [3 2]
 //@ stdout: static: +1 +2 [1 2]
 //@ stdout: namespace: [8 9] -2 -1
 //@ stdout: end -9 -8
@@ -45,6 +46,8 @@ C make(int x) { return C(x); }
 typedef C Two[2];
 typedef R TwoR[2];
 typedef Quiet Quiets[2];
+typedef int Ints[2];
+int two() { return 2; }
 int thrower() { throw 1; }
 template <class T> void dependent() {
   { auto [a, b] = (T[2]){1, 2}; printf(" [%d %d]", a.v, b.v); }
@@ -80,6 +83,7 @@ int main() {
   FORM("an lvalue is copied", C x[2] = {1, 2}; auto [a, b] = x; SHOW)
   FORM("an xvalue is copied", auto [a, b] = (Two &&)Two{1, 2}; SHOW)
   FORM("reference members", { auto [a, b] = (R[2]){{make(1)}, {make(2)}}; printf(" |"); } auto [a, b] = TwoR{{make(3)}, {make(4)}}; printf(" |"))
+  FORM("scalar elements", static auto [a, b] = Ints{1, two()}; auto [c, d] = Ints{3, two()}; printf(" [%d %d] [%d %d]", a, b, c, d))
   printf("static:");
   static auto [a, b] = (C[2]){1, 2};
   SHOW;

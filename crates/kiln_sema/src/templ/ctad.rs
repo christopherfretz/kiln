@@ -734,9 +734,10 @@ impl Sema<'_, '_> {
                 match n.kind() {
                     DeclKind::CXXConstructor => {
                         any_ctor = true;
-                        let g =
-                            self.implicit_guide(ctx, name, injected, info.params, Some(m), n.loc());
-                        out.extend(g);
+                        let loc = n.loc();
+                        out.extend(self.form_guide(owner, Some(m), |s| {
+                            s.implicit_guide(ctx, name, injected, info.params, Some(m), loc)
+                        }));
                     }
                     DeclKind::FunctionTemplate
                         if self
@@ -744,8 +745,9 @@ impl Sema<'_, '_> {
                             .is_some_and(|p| self.kind_of(p) == DeclKind::CXXConstructor) =>
                     {
                         any_ctor = true;
-                        let g = self.ctor_template_guide(ctx, name, injected, info.params, m, None);
-                        out.extend(g);
+                        out.extend(self.form_guide(owner, Some(m), |s| {
+                            s.ctor_template_guide(ctx, name, injected, info.params, m, None)
+                        }));
                     }
                     _ => {}
                 }
@@ -770,14 +772,16 @@ impl Sema<'_, '_> {
             // clang's `buildSimpleDeductionGuide` sits at the template
             // whose definition this is, like the copy guide.
             let loc = self.ast.decls.get(owner).loc();
-            out.extend(self.implicit_guide(ctx, name, injected, info.params, None, loc));
+            out.extend(self.form_guide(owner, None, |s| {
+                s.implicit_guide(ctx, name, injected, info.params, None, loc)
+            }));
         }
         // [over.match.class.deduct]/1.3: `C(C<T...>) -> C<T...>`.
         let loc = self.ast.decls.get(owner).loc();
         let g = self.copy_guide(ctx, name, injected, info.params, loc);
         let _ = self.templ.ctad_origin.insert(g, GuideOrigin::Copy);
         self.note_class_params(g, None);
-        out.push(g);
+        out.extend(self.form_guide(owner, None, |_| Some(g)));
         self.ast.templates.dependent_depth = saved;
         if def.is_some() || member_def.is_some() {
             let _ = self.templ.ctad_guides.insert(first, out.clone());
@@ -844,13 +848,17 @@ impl Sema<'_, '_> {
                         .is_some_and(|p| self.kind_of(p) == DeclKind::CXXConstructor) =>
                 {
                     any_ctor = true;
-                    out.extend(self.ctor_template_guide(ctx, name, ret, params, m, Some(&levels)));
+                    out.extend(self.form_guide(tmpl, Some(m), |s| {
+                        s.ctor_template_guide(ctx, name, ret, params, m, Some(&levels))
+                    }));
                     continue;
                 }
                 _ => continue,
             }
             any_ctor = true;
-            out.extend(self.ctor_guide(ctx, name, ret, params, Some(m), &levels, n.loc()));
+            out.extend(self.form_guide(tmpl, Some(m), |s| {
+                s.ctor_guide(ctx, name, ret, params, Some(m), &levels, n.loc())
+            }));
         }
         self.ast.templates.dependent_depth = saved;
         (out, any_ctor)
@@ -1302,7 +1310,7 @@ impl Sema<'_, '_> {
         let g = self.builder().detached_template_decl(DeclKind::FunctionTemplate, f, info.params);
         let _ = self.templ.ctad_origin.insert(g, GuideOrigin::Aggregate);
         self.note_class_params(g, None);
-        Some(g)
+        self.form_guide(owner, None, |_| Some(g))
     }
 
     /// The parameter types of the aggregate deduction candidate for the

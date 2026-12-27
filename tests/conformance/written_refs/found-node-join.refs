@@ -114,7 +114,7 @@
 106:30-106:36  expr  'helper' -> (dependent) in=GuardedBox::a@106:19 def=2+adl
 106:30-106:36  expr  'helper' def=helper@89:5
 106:30-106:36  expr  'helper' def=helper@90:5
-106:30-106:36  expr  'helper' -> helper@90:5 spec=GuardedBox<Val>::go@97:7 how=both adl-ns=:: adl-cls=Val@86:8 adl-bring=::<-Val@86:8 routes=ord(::->helper@90:5),adl-ns(::->helper@90:5)
+106:30-106:36  expr  'helper' -> helper@90:5 spec=GuardedBox<Val>::go@97:7 how=both adl-ns=:: adl-cls=Val@86:8 adl-bring=::<-Val@86:8 routes=ord(::->helper@90:5),adl-ns(::->helper@90:5) cand=adl(helper@89:5,helper@90:5)
 106:37-106:38  expr  't' -> t@97:12 in=GuardedBox::a@106:19
 107:30-107:31  expr  't' -> t@97:12 in=GuardedBox::b@107:19
 107:34-107:35  expr  't' -> t@97:12 in=GuardedBox::b@107:19
@@ -124,7 +124,7 @@
 108:24-108:30  expr  'helper' -> (dependent) in=GuardedBox::C@108:11 held def=2+adl
 108:24-108:30  expr  'helper' def=helper@89:5
 108:24-108:30  expr  'helper' def=helper@90:5
-108:24-108:30  expr  'helper' -> helper@90:5 spec=GuardedBox<Val>::go@97:7 how=both adl-ns=:: adl-cls=Val@86:8 adl-bring=::<-Val@86:8 routes=ord(::->helper@90:5),adl-ns(::->helper@90:5)
+108:24-108:30  expr  'helper' -> helper@90:5 spec=GuardedBox<Val>::go@97:7 how=both adl-ns=:: adl-cls=Val@86:8 adl-bring=::<-Val@86:8 routes=ord(::->helper@90:5),adl-ns(::->helper@90:5) cand=adl(helper@89:5,helper@90:5)
 108:31-108:32  expr  't' -> t@97:12 in=GuardedBox::C@108:11
 109:24-109:25  expr  't' -> t@97:12 in=GuardedBox::D@109:11
 109:28-109:29  expr  't' -> t@97:12 in=GuardedBox::D@109:11
@@ -134,7 +134,7 @@
 110:24-110:30  expr  'helper' -> (dependent) in=GuardedBox::n1@110:10 def=2+adl
 110:24-110:30  expr  'helper' def=helper@89:5
 110:24-110:30  expr  'helper' def=helper@90:5
-110:24-110:30  expr  'helper' -> helper@90:5 spec=GuardedBox<Val>::go@97:7 how=both adl-ns=:: adl-cls=Val@86:8 adl-bring=::<-Val@86:8 routes=ord(::->helper@90:5),adl-ns(::->helper@90:5)
+110:24-110:30  expr  'helper' -> helper@90:5 spec=GuardedBox<Val>::go@97:7 how=both adl-ns=:: adl-cls=Val@86:8 adl-bring=::<-Val@86:8 routes=ord(::->helper@90:5),adl-ns(::->helper@90:5) cand=adl(helper@89:5,helper@90:5)
 110:31-110:32  expr  't' -> t@97:12 in=GuardedBox::n1@110:10
 111:24-111:25  expr  't' -> t@97:12 in=GuardedBox::n2@111:10
 111:28-111:29  expr  't' -> t@97:12 in=GuardedBox::n2@111:10

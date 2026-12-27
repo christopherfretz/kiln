@@ -532,36 +532,41 @@ fn parameter_only_parts() {
     for v in plain {
         for a in ["Abstract", "Incomplete", "Hard<int>", "Open", "void", "int(int)", "int[2]"] {
             // With the plain and the behind parts left out.
-            for (text, tag, plain, behind) in [
+            for (text, other, args, plain, behind) in [
                 (
                     "template <class T, class V> int g$N(T, Tag<V>, typename T::type * = 0, PLAIN = Any());",
-                    "Tag",
+                    "...",
+                    "Tag<ARG>()",
                     1,
                     0,
                 ),
                 (
                     "template <class T, class V, class = typename T::type> PLAIN g$N(T, V *);",
-                    "pointer_to",
+                    "...",
+                    "pointer_to<ARG>()",
                     3,
                     0,
                 ),
                 (
                     "template <class T, class V> auto g$N(T, Tag<V>, typename T::type * = 0) -> PLAIN;",
-                    "Tag",
+                    "...",
+                    "Tag<ARG>()",
                     1,
                     0,
                 ),
+                // `{}` deduces nothing, so it fits the one element that
+                // `List<ARG>` gives the pack, whatever `ARG` is.
                 (
                     "template <class T, class... V> typename T::type g$N(T, List<V...>, PLAIN...);",
-                    "List",
+                    "int, List<ARG>, int",
+                    "List<ARG>(), {}",
                     2,
                     1,
                 ),
             ] {
-                let text = format!(
-                    "{}\nint g$N(...);\nint x$N = sizeof(::g$N(1, {tag}<{a}>()));",
-                    text.replace("PLAIN", v)
-                );
+                let text =
+                    format!("{text}\nint g$N({other});\nint x$N = sizeof(::g$N(1, {args}));");
+                let text = text.replace("PLAIN", v).replace("ARG", a);
                 texts.push((text, plain, behind));
             }
         }
@@ -581,6 +586,41 @@ fn parameter_only_parts() {
                 let listed = key.at.iter().filter(|(_, word)| word == "parameter-only").count();
                 assert_eq!(listed, *plain as usize, "{tag}: {text}");
                 assert_eq!(key.at.len(), listed + *behind as usize, "{tag}: {text}");
+            }
+        }
+    }
+}
+
+/// `List<ARG>` fixes the pack's length at one, the call has no argument or two
+/// for it, so deduction fails before anything is substituted: there is no key,
+/// and a type that must not be instantiated in the return type is not reached.
+#[test]
+fn pack_length_conflict_has_no_key() {
+    let plain = ["V", "const V", "volatile V", "V &", "const V &", "V &&", "V *", "V *const *"];
+    let mut texts = Vec::new();
+    for v in plain {
+        for a in ["Abstract", "Incomplete", "Hard<int>", "Open", "void", "int(int)", "int[2]"] {
+            for ret in ["typename T::type", "typename Trap<T>::type"] {
+                for (other, args) in [("...", ""), ("int, List<ARG>, int, int", ", {}, {}")] {
+                    let text = format!(
+                        "template <class T, class... V> {ret} g$N(T, List<V...>, {v}...);\n\
+                         int g$N({other});\nint x$N = sizeof(::g$N(1, List<ARG>(){args}));"
+                    );
+                    texts.push(text.replace("ARG", a));
+                }
+            }
+        }
+    }
+    let source = numbered(&texts);
+    for std in ["17", "20", "23"] {
+        for level in [19, 22] {
+            let tag = format!("skips-pack-length-{std}-{level}");
+            // The dump fails on any error, the one in `Trap` included.
+            let keys = keys(&dump(&tag, &source, std, level));
+            for (n, text) in texts.iter().enumerate() {
+                let name = format!("deduce:g{n}(");
+                let key = keys.iter().find(|(k, _)| k.starts_with(&name));
+                assert!(key.is_none(), "{tag}: {key:?}\n{text}");
             }
         }
     }
@@ -907,7 +947,9 @@ fn substituted_for_a_static_assert() {
                 assert_eq!(certs("base-clause:P@"), ["0"], "{tag}: {keys:?}");
                 let first: &[&str] = if ok { &["1"] } else { &[] };
                 assert_eq!(certs("sat:First@"), first, "{tag}: {keys:?}");
-                assert_eq!(certs("sat:Later@"), ["1"], "{tag}: {keys:?}");
+                // The class with the failed assertion was completed for it.
+                let later = if ok { "1" } else { "0" };
+                assert_eq!(certs("sat:Later@"), [later], "{tag}: {keys:?}");
                 let over: &[&str] = if ok || before { &["1"] } else { &[] };
                 assert_eq!(certs("alias:Over@"), over, "{tag}: {keys:?}");
                 // The key that completed the class says what it leaves out.

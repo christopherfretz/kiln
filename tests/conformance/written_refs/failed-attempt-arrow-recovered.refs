@@ -474,28 +474,28 @@ spec-miss  56:97 spec=d@56:25 frame=discarded-no-key
 67:89-67:90  type  'F' -> F@18:8 in=static_assert@67:1 routes=ord(::->F@18:8)
 67:86-67:88  concept  'C8' -> C8@61:28 in=static_assert@67:1 routes=ord(::->C8@61:28)
 68:24-68:25  type  'F' -> F@18:8 in=static_assert@68:1 routes=ord(::->F@18:8)
-68:22-68:23  expr  'd' -> d<F>@64:25 found=d@64:25 in=static_assert@68:1 how=both adl-ns=:: adl-cls=I@21:25 adl-bring=::<-I@21:25 routes=ord(::->d@64:25),adl-ns(::->d@64:25)
+68:22-68:23  expr  'd' -> d<F>@64:25 found=d@64:25 in=static_assert@68:1 how=both adl-ns=:: adl-cls=I@21:25 adl-bring=::<-I@21:25 routes=ord(::->d@64:25),adl-ns(::->d@64:25) cand=ord(d@26:25,d@31:25,d@36:25,d@41:25,d@46:25,d@51:25,d@56:25,d@62:25,d@64:25)+adl(d@26:25,d@31:25,d@36:25,d@41:25,d@46:25,d@51:25,d@56:25,d@62:25,d@64:25)
 68:27-68:28  template  'I' -> I@21:25 in=static_assert@68:1 routes=ord(::->I@21:25)
 68:53-68:54  type  'F' -> F@18:8 in=static_assert@68:1 routes=ord(::->F@18:8)
-68:51-68:52  expr  'd' -> d<F>@64:25 found=d@64:25 in=static_assert@68:1 how=both adl-ns=:: adl-cls=I@21:25 adl-bring=::<-I@21:25 routes=ord(::->d@64:25),adl-ns(::->d@64:25)
+68:51-68:52  expr  'd' -> d<F>@64:25 found=d@64:25 in=static_assert@68:1 how=both adl-ns=:: adl-cls=I@21:25 adl-bring=::<-I@21:25 routes=ord(::->d@64:25),adl-ns(::->d@64:25) cand=ord(d@26:25,d@31:25,d@36:25,d@41:25,d@46:25,d@51:25,d@56:25,d@62:25,d@64:25)+adl(d@26:25,d@31:25,d@36:25,d@41:25,d@46:25,d@51:25,d@56:25,d@62:25,d@64:25)
 68:56-68:57  template  'I' -> I@21:25 in=static_assert@68:1 routes=ord(::->I@21:25)
 68:82-68:83  type  'F' -> F@18:8 in=static_assert@68:1 routes=ord(::->F@18:8)
-68:80-68:81  expr  'd' -> d<F>@64:25 found=d@64:25 in=static_assert@68:1 how=both adl-ns=:: adl-cls=I@21:25 adl-bring=::<-I@21:25 routes=ord(::->d@64:25),adl-ns(::->d@64:25)
+68:80-68:81  expr  'd' -> d<F>@64:25 found=d@64:25 in=static_assert@68:1 how=both adl-ns=:: adl-cls=I@21:25 adl-bring=::<-I@21:25 routes=ord(::->d@64:25),adl-ns(::->d@64:25) cand=ord(d@26:25,d@31:25,d@36:25,d@41:25,d@46:25,d@51:25,d@56:25,d@62:25,d@64:25)+adl(d@26:25,d@31:25,d@36:25,d@41:25,d@46:25,d@51:25,d@56:25,d@62:25,d@64:25)
 68:85-68:86  template  'I' -> I@21:25 in=static_assert@68:1 routes=ord(::->I@21:25)
 68:111-68:112  type  'F' -> F@18:8 in=static_assert@68:1 routes=ord(::->F@18:8)
-68:109-68:110  expr  'd' -> d<F>@64:25 found=d@64:25 in=static_assert@68:1 how=both adl-ns=:: adl-cls=I@21:25 adl-bring=::<-I@21:25 routes=ord(::->d@64:25),adl-ns(::->d@64:25)
+68:109-68:110  expr  'd' -> d<F>@64:25 found=d@64:25 in=static_assert@68:1 how=both adl-ns=:: adl-cls=I@21:25 adl-bring=::<-I@21:25 routes=ord(::->d@64:25),adl-ns(::->d@64:25) cand=ord(d@26:25,d@31:25,d@36:25,d@41:25,d@46:25,d@51:25,d@56:25,d@62:25,d@64:25)+adl(d@26:25,d@31:25,d@36:25,d@41:25,d@46:25,d@51:25,d@56:25,d@62:25,d@64:25)
 68:114-68:115  template  'I' -> I@21:25 in=static_assert@68:1 routes=ord(::->I@21:25)
 69:24-69:25  type  'F' -> F@18:8 in=static_assert@69:1 routes=ord(::->F@18:8)
-69:22-69:23  expr  'd' -> d<F>@64:25 found=d@64:25 in=static_assert@69:1 how=both adl-ns=:: adl-cls=I@21:25 adl-bring=::<-I@21:25 routes=ord(::->d@64:25),adl-ns(::->d@64:25)
+69:22-69:23  expr  'd' -> d<F>@64:25 found=d@64:25 in=static_assert@69:1 how=both adl-ns=:: adl-cls=I@21:25 adl-bring=::<-I@21:25 routes=ord(::->d@64:25),adl-ns(::->d@64:25) cand=ord(d@26:25,d@31:25,d@36:25,d@41:25,d@46:25,d@51:25,d@56:25,d@62:25,d@64:25)+adl(d@26:25,d@31:25,d@36:25,d@41:25,d@46:25,d@51:25,d@56:25,d@62:25,d@64:25)
 69:27-69:28  template  'I' -> I@21:25 in=static_assert@69:1 routes=ord(::->I@21:25)
 69:53-69:54  type  'F' -> F@18:8 in=static_assert@69:1 routes=ord(::->F@18:8)
-69:51-69:52  expr  'd' -> d<F>@64:25 found=d@64:25 in=static_assert@69:1 how=both adl-ns=:: adl-cls=I@21:25 adl-bring=::<-I@21:25 routes=ord(::->d@64:25),adl-ns(::->d@64:25)
+69:51-69:52  expr  'd' -> d<F>@64:25 found=d@64:25 in=static_assert@69:1 how=both adl-ns=:: adl-cls=I@21:25 adl-bring=::<-I@21:25 routes=ord(::->d@64:25),adl-ns(::->d@64:25) cand=ord(d@26:25,d@31:25,d@36:25,d@41:25,d@46:25,d@51:25,d@56:25,d@62:25,d@64:25)+adl(d@26:25,d@31:25,d@36:25,d@41:25,d@46:25,d@51:25,d@56:25,d@62:25,d@64:25)
 69:56-69:57  template  'I' -> I@21:25 in=static_assert@69:1 routes=ord(::->I@21:25)
 69:82-69:83  type  'F' -> F@18:8 in=static_assert@69:1 routes=ord(::->F@18:8)
-69:80-69:81  expr  'd' -> d<F>@64:25 found=d@64:25 in=static_assert@69:1 how=both adl-ns=:: adl-cls=I@21:25 adl-bring=::<-I@21:25 routes=ord(::->d@64:25),adl-ns(::->d@64:25)
+69:80-69:81  expr  'd' -> d<F>@64:25 found=d@64:25 in=static_assert@69:1 how=both adl-ns=:: adl-cls=I@21:25 adl-bring=::<-I@21:25 routes=ord(::->d@64:25),adl-ns(::->d@64:25) cand=ord(d@26:25,d@31:25,d@36:25,d@41:25,d@46:25,d@51:25,d@56:25,d@62:25,d@64:25)+adl(d@26:25,d@31:25,d@36:25,d@41:25,d@46:25,d@51:25,d@56:25,d@62:25,d@64:25)
 69:85-69:86  template  'I' -> I@21:25 in=static_assert@69:1 routes=ord(::->I@21:25)
 69:111-69:112  type  'F' -> F@18:8 in=static_assert@69:1 routes=ord(::->F@18:8)
-69:109-69:110  expr  'd' -> d<F>@64:25 found=d@64:25 in=static_assert@69:1 how=both adl-ns=:: adl-cls=I@21:25 adl-bring=::<-I@21:25 routes=ord(::->d@64:25),adl-ns(::->d@64:25)
+69:109-69:110  expr  'd' -> d<F>@64:25 found=d@64:25 in=static_assert@69:1 how=both adl-ns=:: adl-cls=I@21:25 adl-bring=::<-I@21:25 routes=ord(::->d@64:25),adl-ns(::->d@64:25) cand=ord(d@26:25,d@31:25,d@36:25,d@41:25,d@46:25,d@51:25,d@56:25,d@62:25,d@64:25)+adl(d@26:25,d@31:25,d@36:25,d@41:25,d@46:25,d@51:25,d@56:25,d@62:25,d@64:25)
 69:114-69:115  template  'I' -> I@21:25 in=static_assert@69:1 routes=ord(::->I@21:25)
 keys  key=deduce:d(I<1>) -> void template<type-parameter-0-0><F>#signature/e1 rows=4 unaccounted=1 failed cert=0
 keys  key=deduce:d(I<1>) -> void template<type-parameter-0-0><F>#signature/e1 skipped=0 unrecorded=1 text-only=0 through=0
@@ -684,7 +684,8 @@ keys  key=sat:C3@35:28<F> unaccounted-silent=35:62 operator '->'
 keys  key=sat:C4@40:28<F> rows=5 unaccounted=2 unsatisfied cert=0
 keys  key=sat:C4@40:28<F> skipped=1 unrecorded=1 text-only=0 through=0
 keys  key=sat:C4@40:28<F> skipped-reason=unknown:1
-keys  key=sat:C4@40:28<F> skipped-at=40:53 reason=unknown
+keys  key=sat:C4@40:28<F> skipped-after=40:44#1
+keys  key=sat:C4@40:28<F> skipped-at=40:53 reason=unknown after=40:44#1
 keys  key=sat:C4@40:28<F> place=written:concept@67:46
 keys  key=sat:C4@40:28<F> made=spec:40:101-40:103 operator '->' -> (builtin) spec=C4@40:28 how=builtin routes=none
 keys  key=sat:C4@40:28<F> made=spec:40:72-40:74 expr 'sf' -> F::sf@18:22 spec=C4@40:28
@@ -695,7 +696,8 @@ keys  key=sat:C4@40:28<F> unaccounted-silent=40:74 operator '->'
 keys  key=sat:C5@45:28<F> rows=5 unaccounted=2 unsatisfied cert=0
 keys  key=sat:C5@45:28<F> skipped=1 unrecorded=1 text-only=0 through=0
 keys  key=sat:C5@45:28<F> skipped-reason=unknown:1
-keys  key=sat:C5@45:28<F> skipped-at=45:56 reason=unknown
+keys  key=sat:C5@45:28<F> skipped-after=45:44#1
+keys  key=sat:C5@45:28<F> skipped-at=45:56 reason=unknown after=45:44#1
 keys  key=sat:C5@45:28<F> place=written:concept@67:56
 keys  key=sat:C5@45:28<F> made=spec:45:47-45:49 expr 'sf' -> F::sf@18:22 spec=C5@45:28
 keys  key=sat:C5@45:28<F> made=spec:45:51-45:55 member 'size' -> S::size@17:16 spec=C5@45:28
@@ -727,9 +729,10 @@ keys  key=sat:C7@55:28<F> unaccounted-silent=55:82 operator '->'
 keys  key=sat:C8@61:28<F> rows=3 unaccounted=3 unsatisfied cert=0
 keys  key=sat:C8@61:28<F> skipped=3 unrecorded=0 text-only=1 through=0
 keys  key=sat:C8@61:28<F> skipped-reason=unknown:3
-keys  key=sat:C8@61:28<F> skipped-at=61:101 reason=unknown
-keys  key=sat:C8@61:28<F> skipped-at=61:103 reason=unknown
-keys  key=sat:C8@61:28<F> skipped-at=61:99 reason=unknown
+keys  key=sat:C8@61:28<F> skipped-after=61:44#1
+keys  key=sat:C8@61:28<F> skipped-at=61:101 reason=unknown after=61:44#1
+keys  key=sat:C8@61:28<F> skipped-at=61:103 reason=unknown after=61:44#1
+keys  key=sat:C8@61:28<F> skipped-at=61:99 reason=unknown after=61:44#1
 keys  key=sat:C8@61:28<F> place=written:concept@67:86
 keys  key=sat:C8@61:28<F> made=spec:61:69-61:71 expr 'dv' -> dv<F *>@13:22 found=dv@13:22 spec=C8@61:28 adl-ns= routes=ord(::->dv@13:22)
 keys  key=sat:C8@61:28<F> made=spec:61:78-61:80 operator '->' -> (builtin) spec=C8@61:28 how=builtin routes=none
