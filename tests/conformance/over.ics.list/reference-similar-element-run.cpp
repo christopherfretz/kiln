@@ -1,4 +1,4 @@
-// [over.ics.list]/10 with [dcl.init.ref]/4 (CWG2352): the conversion sequence of `{q}`
+// [over.ics.list]/9 with [dcl.init.ref]/4 (CWG2352): the conversion sequence of `{q}`
 // to a reference whose referee is similar to the type of `q` is that of binding to `q`,
 // as clang's `TryListConversion`. kiln ranked it as a temporary, so an rvalue reference
 // that cannot bind to `q` was chosen or made the call ambiguous (WP-6525).

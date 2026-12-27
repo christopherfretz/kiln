@@ -13538,10 +13538,13 @@ evaluated and emitted to nearest.
   `dcl.init.list/initializer-list-ctor-inner-empty-braces-{run,errors}.cpp`).
 - **References** (`reference_list_init`, [dcl.init.list]/3.9-10): a
   single element that the referee is reference-related to initializes
-  the reference as without braces. The relation is the one of the
-  binding and of its conversion sequence (`Sema::ref_relation`), similar
-  types (CWG2352), function types up to `noexcept` and qualifiers under an
-  array included: `const int *const &r = {q};` with `int *q` binds to
+  the reference as without braces. The list's binding, its conversion
+  sequence and that of an unbraced initializer ask one function
+  (`Sema::ref_relation`): similar types (CWG2352), function types up to
+  `noexcept` and qualifiers under an array are related. The unbraced
+  binding (`conv::bind_reference`) keeps its own copy of these steps, as
+  it needs the path to the base class as well: a change of the relation
+  goes into both. `const int *const &r = {q};` with `int *q` binds to
   `q`, and `const int *const &&r = {q};` is an error (WP-6525; both made
   a copy of `q` before;
   `dcl.init.list/reference-similar-element-{run,constant,errors}.cpp`).
