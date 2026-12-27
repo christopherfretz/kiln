@@ -839,7 +839,7 @@ impl Writer<'_, '_, '_> {
 
     /// The word of `d`: its record, the translation unit, a parameter
     /// of a function record, or a carried prototype parameter.
-    pub(super) fn ref_word(&self, d: DeclId) -> Option<u32> {
+    fn ref_word(&self, d: DeclId) -> Option<u32> {
         if let Some(w) = self.ref_word_non_proto(d) {
             Some(w)
         } else if let Some(&g) = self.bs.params.get(&d) {

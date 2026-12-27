@@ -97,6 +97,7 @@ mod splits;
 mod templ;
 mod tttp;
 mod unattached;
+pub use unattached::ArgumentWatch;
 mod varspec;
 mod written;
 
@@ -5954,7 +5955,6 @@ impl Writer<'_, '_, '_> {
             });
             self.recs.insert(d, i);
         }
-        self.unattached_decls()?;
         for (i, list) in std::mem::take(&mut self.overrides) {
             let mut out = Vec::with_capacity(list.len());
             for o in list {
@@ -6854,8 +6854,19 @@ impl<'s, 'a, 'b> Writer<'s, 'a, 'b> {
     /// [`Writer::collect`], failed by a refusal a caller went on without
     /// ([`body::BodyState::pseudo_dtor_refused`]). That refusal came before
     /// any other the collection stopped at, so it is the reason.
+    ///
+    /// Nothing is collected when an attribute's argument made something
+    /// ([`Sema::watch_image_argument`]), except for a census, which counts
+    /// the unit's other reasons too.
     fn collect_image(&mut self) -> W<()> {
+        let made = self.s.bmi.argument_made;
+        if made && self.census.is_none() {
+            return Err(unattached::ARGUMENT_MADE);
+        }
         let collected = self.collect();
+        if made {
+            return Err(unattached::ARGUMENT_MADE);
+        }
         if self.bs.pseudo_dtor_refused { Err(body::PSEUDO_DTOR_IN_TYPE) } else { collected }
     }
 }

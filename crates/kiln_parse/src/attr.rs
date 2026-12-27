@@ -1850,17 +1850,18 @@ impl Parser<'_, '_> {
     /// other. `None` for an invalid type, which drops the attribute as in
     /// clang. Sema keeps no such attribute and clang substitutes nothing
     /// in it, so no pattern node is remembered for a dependent name
-    /// (spec/ast.md §18.8).
+    /// (spec/ast.md §18.8). What the argument makes costs a module unit its
+    /// declaration image ([`kiln_sema::Sema::watch_image_argument`]).
     fn parse_preferred_type_arg(&mut self, syntax: AttrSyntax) -> Option<Vec<AttrArg>> {
-        let (lo, decls) = (self.tok().span.lo, self.s.ast.decls.len());
-        let attached = self.s.ast.written_refs.begin_unattached(decls, lo);
+        let made = self.s.watch_image_argument();
+        let attached = self.s.ast.written_refs.begin_unattached();
         let args = if syntax == AttrSyntax::Gnu {
             self.parse_gnu_preferred_type_arg()
         } else {
             self.parse_type_arg_clause()
         };
-        let (hi, decls) = (self.prev_end(), self.s.ast.decls.len());
-        self.s.ast.written_refs.end_unattached(attached, decls, hi);
+        self.s.ast.written_refs.end_unattached(attached);
+        self.s.end_image_argument(made);
         args.filter(|a| !matches!(a[..], [AttrArg::Type(t)] if self.s.is_error_type(t)))
     }
 

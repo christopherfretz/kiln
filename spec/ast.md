@@ -15631,21 +15631,31 @@ instantiates (`preferred_type(Via<E>::type)`) has its rows and misses, so
 the argument is no quiet window (§18.19). In `#pragma clang attribute` and `__builtin_has_attribute` the
 argument is still skipped as tokens.
 
-No type or expression of the unit holds what the argument names, so the
-writer of a module unit's declaration image looks at the argument's rows
-(`WrittenRefs::unattached`, never stored): what they name is written as for
-a name in a body, and so is a class specialization that the argument
-completes without a row that names it (`sizeof(W<X>)`), also when nothing
-is recorded. When the image cannot carry one of these, the unit has no
-image: among others a declaration of another module or header unit, a
-completed specialization of a class template with a bit-field or a default
-member initializer, and a member of a nested class of a specialization. A
-specialization that only an alias, a default argument or a function body
-completes, and that no row names, is a reason only when it has friends: an
-importer that completed it itself would name them as its own. Tests:
-`tests/conformance/written_refs/attr-preferred-type*`, the carry tests
-`preferred_type_*` (`crates/kiln_driver/tests/written_refs_carry.rs`) and,
-for a rename and a move, `crates/kiln_driver/tests/ns_requal/wp6602.rs`.
+No type or expression of the unit holds what the argument names, so a
+declaration image (`-fkiln-bmi-image`, spec/modules.md §11.11) could not
+carry what the argument alone made, and an importer would make it again
+with symbol names of its own. Hence one rule: **a module unit in which sema
+creates or completes any declaration while it handles a `preferred_type`
+argument has no declaration image**, with the table on or off, wherever the
+attribute is written; the `-v` note says `a preferred_type argument that
+creates or completes a declaration`, and importers replay the unit. This
+covers a specialization of a class, a variable, a function or an alias, a
+member class or member enumeration of one, a closure, an implicit member, a
+parameter of a function type, the definition of something declared before,
+an instantiation that is only put off to the end of the unit, and a
+computed exception specification. `Sema::watch_image_argument` and
+`Sema::end_image_argument` compare four counters around the argument: the
+declarations, the definitions, the instantiations and substitutions
+started, and the definitions put off. An argument that makes nothing leaves
+the image as it is without the attribute: an enumeration, a builtin type, a
+class that is already complete, a dependent `T::type`. With the table on, a
+name that denotes a member of a specialization that was complete before
+(`Done<X>::type`) still costs the unit its image when the image does not
+carry that member (`a written name of a declaration the image does not
+carry`). Tests: `tests/conformance/written_refs/attr-preferred-type*`, the
+carry tests `preferred_type_*`
+(`crates/kiln_driver/tests/written_refs_carry.rs`) and, for a rename and a
+move, `crates/kiln_driver/tests/ns_requal/wp6602.rs`.
 
 #### 18.8.1 Consumer contract (WP-4741)
 

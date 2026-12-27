@@ -1406,50 +1406,6 @@ impl WrittenRef {
     }
 }
 
-/// What [`WrittenRefs::begin_unattached`] returns: where the region began.
-#[derive(Clone, Copy, Debug)]
-#[must_use]
-pub struct UnattachedRegion {
-    was: Option<u32>,
-    entries: u32,
-    token_less: u32,
-    specs: u32,
-    decls: u32,
-    lo: Loc,
-}
-
-/// The rows and declarations one unattached region made
-/// ([`WrittenRefs::unattached`]), as half-open ranges of raw indices.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct UnattachedRows {
-    /// Of the main table's entries.
-    pub entries: (u32, u32),
-    /// Of the token-less selections.
-    pub token_less: (u32, u32),
-    /// Of the per-specialization rows. Dropped text leaves dead rows, so
-    /// this range is never cut.
-    pub specs: (u32, u32),
-    /// Of the declarations made meanwhile. Never cut either: a
-    /// specialization stays when the text that made it is parsed again.
-    pub decls: (u32, u32),
-    /// Where the region's text begins and ends.
-    pub text: (Loc, Loc),
-}
-
-impl UnattachedRows {
-    fn is_empty(&self) -> bool {
-        let none = |(lo, hi): (u32, u32)| lo >= hi;
-        none(self.entries) && none(self.token_less) && none(self.decls)
-    }
-
-    /// Cuts the ranges to what is left at `m`; whether any row is.
-    fn truncate(&mut self, m: RefMark) -> bool {
-        self.entries.1 = self.entries.1.min(m.entries);
-        self.token_less.1 = self.token_less.1.min(m.token_less);
-        !self.is_empty()
-    }
-}
-
 /// A position in the table and the decl arena, for claims and rollback.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RefMark {
@@ -1884,9 +1840,6 @@ pub struct WrittenRefs {
     /// get no pattern node, while an instantiation the argument starts
     /// records as usual ([`Self::begin_unattached`]).
     unattached_from: Option<u32>,
-    /// The rows of the ended regions ([`Self::unattached`]): never stored,
-    /// as only the writer of the unit's own image reads them.
-    unattached: Vec<UnattachedRows>,
     selection: SelectionCoverageState,
     instantiation: selcov::instantiation::InstantiationRecord,
     /// The dump prefixes each line with the raw location of the name's
@@ -6109,40 +6062,17 @@ impl WrittenRefs {
     /// Unlike [`Self::set_pattern_nodes`], this is no quiet window: a
     /// specialization the argument instantiates has its rows and misses.
     /// Returns what [`Self::end_unattached`] takes.
-    /// `decls` is the decl arena's length now, `lo` where the region's text
-    /// begins.
-    pub fn begin_unattached(&mut self, decls: usize, lo: Loc) -> UnattachedRegion {
+    pub fn begin_unattached(&mut self) -> Option<u32> {
         let was = self.unattached_from;
-        let entries = self.entries.len() as u32;
         if was.is_none() {
-            self.unattached_from = Some(entries);
+            self.unattached_from = Some(self.entries.len() as u32);
         }
-        let (token_less, specs) = (self.token_less.len() as u32, self.specs.len() as u32);
-        UnattachedRegion { was, entries, token_less, specs, decls: decls as u32, lo }
+        was
     }
 
-    /// Ends the region [`Self::begin_unattached`] opened, at `hi`, with
-    /// `decls` declarations now.
-    pub fn end_unattached(&mut self, region: UnattachedRegion, decls: usize, hi: Loc) {
-        self.unattached_from = region.was;
-        let rows = UnattachedRows {
-            entries: (region.entries, self.entries.len() as u32),
-            token_less: (region.token_less, self.token_less.len() as u32),
-            specs: (region.specs, self.specs.len() as u32),
-            decls: (region.decls, decls as u32),
-            text: (region.lo, hi),
-        };
-        if region.was.is_none() && !rows.is_empty() {
-            self.unattached.push(rows);
-        }
-    }
-
-    /// What was made in each region between [`Self::begin_unattached`] and
-    /// [`Self::end_unattached`], in order. No type or expression of the
-    /// unit holds what they name, so the writer of a declaration image has
-    /// to look here (§18.8, WP-6602).
-    pub fn unattached(&self) -> &[UnattachedRows] {
-        &self.unattached
+    /// Ends what [`Self::begin_unattached`], which returned `was`, began.
+    pub fn end_unattached(&mut self, was: Option<u32>) {
+        self.unattached_from = was;
     }
 
     /// Whether entry `id` may have a pattern node (§18.8).
@@ -7001,14 +6931,6 @@ impl WrittenRefs {
             .map(|(i, r)| (SpecRefId::from_index(i), r))
     }
 
-    /// The live per-specialization entries of `range`, a range of raw
-    /// indices ([`UnattachedRows::specs`]).
-    pub fn specs_in(&self, range: (u32, u32)) -> impl Iterator<Item = (SpecRefId, &SpecRef)> + '_ {
-        let n = range.1.saturating_sub(range.0) as usize;
-        let rows = self.specs.iter().enumerate().skip(range.0 as usize).take(n);
-        rows.filter(|(_, r)| r.flags & SPEC_DEAD == 0).map(|(i, r)| (SpecRefId::from_index(i), r))
-    }
-
     /// The per-specialization entry `id`.
     pub fn spec(&self, id: SpecRefId) -> &SpecRef {
         &self.specs[id.index()]
@@ -7763,7 +7685,6 @@ impl WrittenRefs {
             self.token_less_pinned.truncate(k);
         }
         let n = m.entries as usize;
-        self.unattached.retain_mut(|rows| rows.truncate(m));
         self.truncate_subst(m, tl_truncated);
         self.truncate_template_ids(m, self.entries.len());
         self.truncate_formed(m);
@@ -10096,11 +10017,10 @@ mod tests {
         t.set_on(true);
         t.set_keys_on(true);
         let before = t.push(entry(None)).expect("on");
-        let at = Loc::from_raw(1);
-        let was = t.begin_unattached(0, at);
+        let was = t.begin_unattached();
         let inside = t.push(entry(None)).expect("on");
-        let nested = t.begin_unattached(0, at);
-        t.end_unattached(nested, 0, at);
+        let nested = t.begin_unattached();
+        t.end_unattached(nested);
         for (n, id) in [(1, before), (2, inside)] {
             t.note_pattern_node(node(n), id);
             t.note_pattern_udir(id, DeclId::new(3), DeclId::new(4));
@@ -10108,17 +10028,7 @@ mod tests {
         assert!(!t.in_quiet_window());
         t.note_quiet_fill();
         assert_eq!(t.suspended_instantiations(), 0);
-        assert!(t.unattached().is_empty(), "a nested region is its outer one's");
-        t.end_unattached(was, 0, at);
-        let empty = (0, 0);
-        let rows = |hi| UnattachedRows {
-            entries: (1, hi),
-            token_less: empty,
-            specs: empty,
-            decls: empty,
-            text: (at, at),
-        };
-        assert_eq!(t.unattached(), &[rows(2)]);
+        t.end_unattached(was);
         let after = t.push(entry(None)).expect("on");
         t.note_pattern_node(node(5), after);
         assert_eq!(t.pattern_entry(node(1)), Some(before));
@@ -10126,11 +10036,6 @@ mod tests {
         assert_eq!(t.pattern_entry(node(5)), Some(after));
         assert!(t.pattern_udir(before, DeclId::new(3)).is_some());
         assert_eq!(t.pattern_udir(inside, DeclId::new(3)), None);
-        let mark = |entries| RefMark { entries, decls: 9, token_less: 0, judged_checks: 0 };
-        t.truncate(mark(2));
-        assert_eq!(t.unattached(), &[rows(2)]);
-        t.truncate(mark(1));
-        assert!(t.unattached().is_empty(), "the region's text was dropped");
     }
 
     #[test]
