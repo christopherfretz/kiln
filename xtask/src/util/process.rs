@@ -418,7 +418,7 @@ pub fn run_with_input(
     input: Option<&[u8]>,
     timeout: Duration,
 ) -> io::Result<Output> {
-    run_looking(cmd, input, timeout, None)
+    run_looking(cmd, input, timeout, Duration::MAX, &mut |_, _| {})
 }
 
 /// Like [`run`], but calls `look` with the child's pid (its process group)
@@ -430,14 +430,15 @@ pub fn run_watched(
     slow: Duration,
     look: &mut dyn FnMut(u32, Duration),
 ) -> io::Result<Output> {
-    run_looking(cmd, None, timeout, Some((slow, look)))
+    run_looking(cmd, None, timeout, slow, look)
 }
 
 fn run_looking(
     cmd: &mut Command,
     input: Option<&[u8]>,
     timeout: Duration,
-    mut watch: Option<(Duration, &mut dyn FnMut(u32, Duration))>,
+    mut slow: Duration,
+    look: &mut dyn FnMut(u32, Duration),
 ) -> io::Result<Output> {
     // One jobserver slot for the child's lifetime (released on every return
     // path, kill or panic by `Drop`); the timeout starts once it is held.
@@ -472,11 +473,9 @@ fn run_looking(
             break Some(s);
         }
         let elapsed = start.elapsed();
-        if let Some((slow, look)) = &mut watch
-            && (elapsed >= *slow || elapsed >= timeout)
-        {
+        if elapsed >= slow || elapsed >= timeout {
             look(pid, elapsed);
-            *slow = Duration::MAX;
+            slow = Duration::MAX;
         }
         if elapsed >= timeout {
             // The child may exit between try_wait and kill; both are fine
