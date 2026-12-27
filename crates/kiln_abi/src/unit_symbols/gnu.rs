@@ -16,24 +16,19 @@ use kiln_ast::decl::DeclKind;
 use kiln_ast::expr::{BinaryOp, ExprKind, UnaryOp};
 use kiln_ast::ids::{ArgListId, DeclId, ExprId, NnsId, QualType};
 use kiln_ast::names::DeclNameView;
+use kiln_ast::templates::SpecKind;
 use kiln_ast::types::{ArgView, BuiltinType, Nns, TagKeyword, TemplateName, TypeFlags, TypeView};
-use kiln_source::fx::FxHashSet;
 use kiln_source::symbol::Symbol;
 
 use super::Reason;
-use crate::mangle;
+use crate::mangle::{self, AnonIds};
 
 /// How deep a type is followed.
 const DEPTH: u32 = 32;
 
-/// Whether g++ `version` names `d` as kiln does. `apart` are the closure
-/// types it is known to number otherwise.
-pub(super) fn agrees(
-    ast: &Ast,
-    version: u32,
-    apart: &FxHashSet<DeclId>,
-    d: DeclId,
-) -> Result<(), Reason> {
+/// Whether g++ `version` names `d` as the mangler does with table `anon`,
+/// which holds the closure types g++ is known to number.
+pub(super) fn agrees(ast: &Ast, version: u32, anon: &AnonIds, d: DeclId) -> Result<(), Reason> {
     let local = ast.is_static_local(d);
     if !ast.modules.units.is_empty() || (local && ast.lang_c) {
         return Err(Reason::NotModelled);
@@ -43,13 +38,13 @@ pub(super) fn agrees(
     {
         return Ok(());
     }
-    let mut form = Form::new(ast, version, apart);
+    let mut form = Form::new(ast, version, anon);
     form.entity(d, DEPTH);
     // Entities other units cannot name: g++ 16 marks those of an unnamed
     // namespace. A static local is named after its function.
     let named_after = mangle::enclosing_function(ast, d).filter(|_| local).unwrap_or(d);
     if mangle::is_internal_symbol(ast, named_after) {
-        form.fail(Reason::NotModelled);
+        form.beside();
     }
     form.answer()
 }
@@ -58,12 +53,7 @@ pub(super) fn agrees(
 /// variable `d` from the name kiln does. It mangles a variable with C
 /// language linkage for them, its namespace included; clang and kiln write
 /// the plain name. The caller refuses an asm label and abi tags.
-pub(super) fn derives(
-    ast: &Ast,
-    version: u32,
-    apart: &FxHashSet<DeclId>,
-    d: DeclId,
-) -> Result<(), Reason> {
+pub(super) fn derives(ast: &Ast, version: u32, anon: &AnonIds, d: DeclId) -> Result<(), Reason> {
     let mut scope = mangle::effective_ctx(ast, d);
     while let Some(c) = scope
         && ast.decls.get(c).kind() == DeclKind::LinkageSpec
@@ -75,15 +65,20 @@ pub(super) fn derives(
     {
         return Err(Reason::KnownDivergence);
     }
-    agrees(ast, version, apart, d)
+    agrees(ast, version, anon, d)
 }
 
 /// The walk of a declaration's name.
 struct Form<'a> {
     ast: &'a Ast,
     version: u32,
-    apart: &'a FxHashSet<DeclId>,
+    anon: &'a AnonIds,
     verdict: Option<Reason>,
+    /// The name holds a form g++ writes otherwise than clang and the mangler
+    /// writes as g++ does.
+    own: bool,
+    /// The name holds a form that is answered beside one of those only.
+    beside: bool,
     /// A type of the signature names a member of a dependent type in an
     /// expression, whether the form is answered or not.
     scoped: bool,
@@ -100,12 +95,14 @@ struct Form<'a> {
 }
 
 impl<'a> Form<'a> {
-    fn new(ast: &'a Ast, version: u32, apart: &'a FxHashSet<DeclId>) -> Self {
+    fn new(ast: &'a Ast, version: u32, anon: &'a AnonIds) -> Self {
         Form {
             ast,
             version,
-            apart,
+            anon,
             verdict: None,
+            own: false,
+            beside: false,
             scoped: false,
             named: false,
             specialized: false,
@@ -116,7 +113,8 @@ impl<'a> Form<'a> {
 
     /// The answer once the name is walked.
     fn answer(mut self) -> Result<(), Reason> {
-        if (self.specialized && !self.named)
+        if (self.beside && !self.own)
+            || (self.specialized && !self.named)
             || self.qualifiers.iter().any(|q| self.members.contains(q))
         {
             self.fail(Reason::NotModelled);
@@ -136,6 +134,11 @@ impl<'a> Form<'a> {
         }
     }
 
+    /// Records a form that is answered beside an own form of g++ only.
+    fn beside(&mut self) {
+        self.beside = true;
+    }
+
     /// The name and the scopes of `d`.
     fn entity(&mut self, d: DeclId, depth: u32) {
         let ast = self.ast;
@@ -146,34 +149,73 @@ impl<'a> Form<'a> {
             return self.closure(first, depth);
         }
         let named = match ast.names.view(ast.decls.get(first).name()) {
-            DeclNameView::Identifier(_) | DeclNameView::Destructor(_) => true,
+            // The function a generic lambda converts to is not answered.
+            DeclNameView::Identifier(_) => {
+                mangle::is_closure_invoker(ast, first)
+                    || !ast.decls.get(first).ctx().is_some_and(|c| ast.closure_lambda(c).is_some())
+            }
+            DeclNameView::Destructor(_) => true,
             DeclNameView::Operator(_) => kind.is_function(),
             DeclNameView::Constructor(_) => ast.decls.inherited_ctor(first).is_none(),
+            // The conversion of a lambda without captures: its function type
+            // is that of the call operator.
+            DeclNameView::Conversion(_) => self.converts_closure(first, depth),
             _ => false,
         };
+        // An unnamed namespace, whose members g++ 16 marks.
+        let unnamed = kind == DeclKind::Namespace
+            && self.version < 16
+            && matches!(ast.names.view(ast.decls.get(first).name()), DeclNameView::Empty);
+        if unnamed {
+            self.beside();
+        }
+        if self.marked_unnamed(first) {
+            self.fail(Reason::NotModelled);
+        }
+        let named = named || unnamed;
         if !named || mangle::abi_tags(ast, first).is_some() {
             self.fail(Reason::NotModelled);
         }
         if let Some((_, s)) = ast.spec_info(first) {
             self.constrained(s.template);
             if mangle::template_pattern_is_internal(ast, s.template) {
-                // clang marks the explicit specializations of an internal
-                // template with `L` too, g++ does not.
-                self.fail(Reason::KnownDivergence);
+                self.internal_template(first, s.template);
             }
             self.args(s.args, depth);
         }
-        if mangle::is_function_kind(kind) {
+        if kind == DeclKind::CXXConversion {
+            // Written into the name: [`Self::converts_closure`].
+        } else if mangle::is_function_kind(kind) {
             self.signature(first, depth);
         } else if let Some(t) = ast.decls.get(first).ty()
             && matches!(kind, DeclKind::Var | DeclKind::VarTemplateSpecialization)
         {
             self.unnamed_type(t, depth);
         }
-        match mangle::effective_ctx(ast, first) {
+        match self.scope_of(first) {
             Some(c) => self.scope(first, c, depth),
             None => self.fail(Reason::NotModelled),
         }
+    }
+
+    /// Whether `d` or its template is `static`, or `d` a constant, in an
+    /// unnamed namespace: g++ marks it with `L` there too, clang does not.
+    fn marked_unnamed(&self, d: DeclId) -> bool {
+        let ast = self.ast;
+        let marked = match ast.spec_info(d) {
+            Some((_, s)) => mangle::template_pattern_is_internal(ast, s.template),
+            None => ast.internal_by_storage(d),
+        };
+        marked && mangle::in_anon_ns(ast, d)
+    }
+
+    /// The scope that names `d`: a constrained friend's is the class for
+    /// clang and its namespace for g++ before 14.
+    fn scope_of(&self, d: DeclId) -> Option<DeclId> {
+        if self.version < 14 && mangle::constrained_friend_class(self.ast, d).is_some() {
+            return self.ast.decls.get(d).ctx();
+        }
+        mangle::effective_ctx(self.ast, d)
     }
 
     /// Scope `c` of `d`.
@@ -189,11 +231,10 @@ impl<'a> Form<'a> {
                 self.entity(c, depth);
             }
             k if mangle::is_function_kind(k) => {
-                // A static local of a constructor or destructor: g++ names
+                // A local entity of a constructor or destructor: g++ names
                 // the function `C4`, clang `C1`.
-                if matches!(k, DeclKind::CXXConstructor | DeclKind::CXXDestructor) {
-                    self.fail(Reason::KnownDivergence);
-                } else if !ast.is_static_local(d) {
+                self.own |= matches!(k, DeclKind::CXXConstructor | DeclKind::CXXDestructor);
+                if !ast.is_static_local(d) && ast.closure_lambda(d).is_none() {
                     self.fail(Reason::NotModelled);
                 }
                 self.entity(c, depth);
@@ -202,31 +243,148 @@ impl<'a> Form<'a> {
         }
     }
 
+    /// The specialization `d` of a `static` template `t` of a namespace.
+    /// clang marks it with `L`, g++ behind the name of a namespace only, and
+    /// not an explicit specialization.
+    fn internal_template(&mut self, d: DeclId, t: DeclId) {
+        let ast = self.ast;
+        self.own = true;
+        let mut c = mangle::effective_ctx(ast, t);
+        while let Some(x) = c
+            && ast.decls.get(x).kind() == DeclKind::LinkageSpec
+        {
+            c = ast.decls.get(x).ctx();
+        }
+        let unscoped = c.is_some_and(|c| ast.decls.get(c).kind() == DeclKind::TranslationUnit);
+        let explicit =
+            ast.spec_info(d).is_some_and(|(_, s)| s.kind == SpecKind::ExplicitSpecialization);
+        if (explicit && !unscoped) || ast.has_internal_linkage_attr(ast.first(t)) {
+            self.fail(Reason::KnownDivergence);
+        }
+    }
+
     /// Closure type `d`.
     fn closure(&mut self, d: DeclId, depth: u32) {
         let ast = self.ast;
-        self.fail(Reason::NotModelled);
         let Some(l) = ast.closure_lambda(d) else { return };
-        let m = ast.exprs.lambdas.get(l).mangling;
+        let data = ast.exprs.lambdas.get(l);
         // `$_N` in clang; g++ numbers every closure type.
-        let unnumbered = m.number == 0;
-        // The member's name in front of the closure type of a default member
-        // initializer of a class template.
-        let member = m.context.is_none_or(|c| ast.decls.get(c).kind() == DeclKind::Field)
-            && mangle::effective_ctx(ast, d).is_some_and(|c| {
-                ast.decls.record(c).is_some()
-                    && (ast.spec_info(c).is_some() || ast.instantiated_from(c).is_some())
+        let unnumbered = data.mangling.number == 0;
+        let Some(place) = self.anon.gnu_closure(ast, d) else {
+            // The member's name in front of the closure type of a default
+            // member initializer of a class template.
+            let member =
+                data.mangling.context.is_none_or(|c| ast.decls.get(c).kind() == DeclKind::Field)
+                    && mangle::effective_ctx(ast, d).is_some_and(|c| {
+                        ast.decls.record(c).is_some()
+                            && (ast.spec_info(c).is_some() || ast.instantiated_from(c).is_some())
+                    });
+            let apart = self.anon.is_counted_apart(ast, d);
+            return self.fail(if unnumbered || apart || member || self.structor_around(d) {
+                Reason::KnownDivergence
+            } else {
+                Reason::NotModelled
             });
-        if unnumbered || member || self.apart.contains(&d) {
-            self.fail(Reason::KnownDivergence);
+        };
+        if unnumbered || place.owner.is_some() {
+            self.own = true;
+        } else {
+            self.beside();
         }
-        if let Some(c) = mangle::effective_ctx(ast, d) {
+        match data.call_op {
+            Some(op) => self.closure_signature(op, depth),
+            None => self.fail(Reason::NotModelled),
+        }
+        if let Some(o) = place.owner {
+            self.initialized(o, depth);
+        } else if let Some(c) = mangle::effective_ctx(ast, d) {
             self.scope(d, c, depth);
         }
     }
 
-    /// Whether template `t` is constrained: g++ writes no constraint into
-    /// a name before 14.
+    /// Whether a constructor or destructor is around `d`.
+    fn structor_around(&self, d: DeclId) -> bool {
+        let up = |&c: &DeclId| mangle::effective_ctx(self.ast, c);
+        std::iter::successors(Some(d), up).any(|c| {
+            matches!(
+                self.ast.decls.get(c).kind(),
+                DeclKind::CXXConstructor | DeclKind::CXXDestructor
+            )
+        })
+    }
+
+    /// The variable or data member `o` whose initializer holds a closure
+    /// type, which the name of that type starts with.
+    fn initialized(&mut self, o: DeclId, depth: u32) {
+        let ast = self.ast;
+        let named = matches!(ast.names.view(ast.decls.get(o).name()), DeclNameView::Identifier(_));
+        if !named || mangle::abi_tags(ast, o).is_some() {
+            self.fail(Reason::NotModelled);
+        }
+        if self.marked_unnamed(ast.first(o)) {
+            self.fail(Reason::NotModelled);
+        }
+        if ast.decls.get(o).kind() != DeclKind::Field {
+            if let Some((_, s)) = ast.spec_info(o) {
+                if mangle::template_pattern_is_internal(ast, s.template)
+                    && s.kind == SpecKind::ExplicitSpecialization
+                {
+                    self.fail(Reason::KnownDivergence);
+                }
+                self.constrained(s.template);
+                self.args(s.args, depth);
+            }
+            // The type is that of the lambda itself, or may have abi tags.
+            let own = |t: QualType| match ast.types.canonical_view(t) {
+                TypeView::Record(r) => ast.closure_owner(r).is_some_and(|x| ast.first(x) == o),
+                _ => false,
+            };
+            match ast.decls.get(o).ty() {
+                Some(t) if own(t) => {}
+                Some(t) => self.unnamed_type(t, depth),
+                None => self.fail(Reason::NotModelled),
+            }
+        }
+        match mangle::effective_ctx(ast, o) {
+            Some(c) => self.scope(o, c, depth),
+            None => self.fail(Reason::NotModelled),
+        }
+    }
+
+    /// The parameters of call operator `op`, which the name of its closure
+    /// type holds.
+    fn closure_signature(&mut self, op: DeclId, depth: u32) {
+        let ast = self.ast;
+        let proto =
+            ast.decls.get(op).ty().and_then(|t| ast.types.proto(ast.types.canonical(t))).copied();
+        let explicit = ast.decls.function(op).is_none_or(|x| x.spec.has_explicit_object());
+        let Some(p) = proto.filter(|_| !explicit) else { return self.fail(Reason::NotModelled) };
+        if let Some(t) = ast.described_template(op) {
+            self.constrained(t);
+        } else if mangle::has_trailing_requires(ast, op) {
+            self.constraint();
+        }
+        for &q in ast.types.params(&p) {
+            self.ty(q, depth);
+        }
+    }
+
+    /// Whether `d` is the conversion function of a closure type that is not
+    /// generic, to a pointer to function over types that are answered.
+    fn converts_closure(&mut self, d: DeclId, depth: u32) -> bool {
+        let ast = self.ast;
+        let lambda = ast.decls.get(d).ctx().and_then(|r| ast.closure_lambda(r));
+        let op = lambda.and_then(|l| ast.exprs.lambdas.get(l).call_op);
+        let Some(op) = op.filter(|&o| ast.described_template(o).is_none()) else { return false };
+        let Some(p) = ast.decls.get(op).ty().and_then(|t| ast.types.proto(ast.types.canonical(t)))
+        else {
+            return false;
+        };
+        self.ty(p.ret(), depth);
+        true
+    }
+
+    /// Whether template `t` is constrained.
     fn constrained(&mut self, t: DeclId) {
         let ast = self.ast;
         if ast.template_info(t).is_none() {
@@ -236,8 +394,13 @@ impl<'a> Form<'a> {
         }
     }
 
+    /// A constraint of the name: g++ writes none before 14, later versions
+    /// write some otherwise than clang.
     fn constraint(&mut self) {
-        self.fail(if self.version < 14 { Reason::KnownDivergence } else { Reason::NotModelled });
+        self.own = true;
+        if self.version >= 14 {
+            self.fail(Reason::NotModelled);
+        }
     }
 
     /// The types in the name of function `f`: those of the template for a
@@ -280,6 +443,14 @@ impl<'a> Form<'a> {
             self.scoped |= self.names_scoped_value(q, depth);
         }
         if template.is_some() {
+            if ast.types.flags(p.ret().ty()).intersects(TypeFlags::UNDEDUCED) {
+                let real =
+                    ast.decls.get(f).ty().and_then(|t| ast.types.proto(ast.types.canonical(t)));
+                match real {
+                    Some(real) => self.unnamed_type(real.ret(), depth),
+                    None => self.fail(Reason::NotModelled),
+                }
+            }
             self.ty(p.ret(), depth);
             self.scoped |= self.names_scoped_value(p.ret(), depth);
         } else {
@@ -294,8 +465,9 @@ impl<'a> Form<'a> {
         {
             q = e;
         }
-        let mut inner = Form::new(self.ast, self.version, self.apart);
+        let mut inner = Form::new(self.ast, self.version, self.anon);
         inner.ty(q, depth);
+        inner.own = true;
         if inner.answer().is_err() {
             self.fail(Reason::NotModelled);
         }
@@ -339,6 +511,9 @@ impl<'a> Form<'a> {
                 }
             }
             TypeView::CanonTemplateTypeParm { pack: false, .. } => {}
+            // A placeholder, whose constraint g++ leaves out before 14.
+            TypeView::Auto { concept: Some(_), .. } => self.constraint(),
+            TypeView::Auto { concept: None, .. } => self.beside(),
             _ if dependent => self.dependent(q, depth),
             _ => self.fail(Reason::NotModelled),
         }

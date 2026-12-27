@@ -18,6 +18,7 @@ use crate::mangle::{self, AnonIds, Structor};
 
 mod closures;
 mod gnu;
+mod gnu_closures;
 mod locals;
 
 /// A family of compilers that share a mangler.
@@ -216,13 +217,16 @@ pub fn unit_symbols(ast: &Ast, compiler: Compiler) -> Vec<UnitSymbol> {
     if compiler.is_modelled() {
         if compiler.family == Family::Clang {
             unit.anon = unit.anon.with_settled_ids(closures::settled_ids(ast, &emit));
-        } else {
-            unit.anon = unit.anon.with_gnu_qualifiers();
         }
         let shared = locals::shared_numbers(ast, &emit);
         let mut apart = locals::redeclared_tags(ast);
-        apart.extend(closures::counted_apart(ast));
         unit.apart_closures = closures::beside_requirements(ast);
+        if compiler.family == Family::Clang {
+            apart.extend(closures::counted_apart(ast));
+        } else {
+            let closures = gnu_closures::numbers(ast, &emit, &unit.apart_closures);
+            unit.anon = unit.anon.with_gnu_qualifiers().with_gnu_names(compiler.version, closures);
+        }
         apart.extend(&unit.apart_closures);
         unit.apart_locals = locals::beside_anonymous_unions(ast);
         unit.locals = locals::settled_indices(ast, &emit);
@@ -357,7 +361,7 @@ impl Unit<'_> {
     fn agrees(&self, d: DeclId) -> Result<(), Reason> {
         match self.compiler.family {
             Family::Clang => Ok(()),
-            Family::Gnu => gnu::agrees(self.ast, self.compiler.version, &self.apart_closures, d),
+            Family::Gnu => gnu::agrees(self.ast, self.compiler.version, &self.anon, d),
         }
     }
 
@@ -371,7 +375,7 @@ impl Unit<'_> {
         }
         match self.compiler.family {
             Family::Clang => Ok(()),
-            Family::Gnu => gnu::derives(self.ast, self.compiler.version, &self.apart_closures, d),
+            Family::Gnu => gnu::derives(self.ast, self.compiler.version, &self.anon, d),
         }
     }
 
