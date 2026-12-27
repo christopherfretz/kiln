@@ -132,7 +132,8 @@ const void* use() {
 }
 // idle _Z3twoi _ZN1B{D1,D2,D5}Ev _ZN1P{C1,C2,C5,D1,D2,D5}Ev _ZN1Q{D1,D2,D5}Ev _ZN1U{D1,D2,D5}Ev
 // idle _ZN2Cx{C1,C2,C5}EOS_ _ZN2Cx{C1,C2,C5}ERKS_ _ZN2Cx{C1,C2,C5}Ei _ZN2Cx{D1,D2,D5}Ev
-// idle _ZN2Df{D1,D2,D5}Ev _ZN2Ds{C1,C2,C5}Ev _ZN7closureMUliE_{D1,D2,D5}Ev _ZNK7closureMUliE_clEi
+// idle _ZN2Df{D1,D2,D5}Ev _ZN2Ds{C1,C2,C5}Ev _ZN7closureMUliE_4_FUNEi
+// idle _ZN7closureMUliE_{D1,D2,D5}Ev _ZNK7closureMUliE_clEi _ZNK7closureMUliE_cvPFiiEEv
 // idle braced_address braced_enumerator no_member
 // left _ZGV10vt_by_zeroIdE
 // left _ZGV3big

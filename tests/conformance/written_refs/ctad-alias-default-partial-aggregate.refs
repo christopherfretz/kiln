@@ -26,6 +26,7 @@ keys  key=alias:A@15:26<int> made=spec:15:57-15:62 expr 'value' -> AG<int, 1>::v
 keys  key=alias:A@15:26<int> made=spec:15:63-15:64 operator '+' -> (builtin) spec=A@15:26 how=builtin routes=none
 keys  key=alias:A@15:26<int> root[0]=IC<int, decltype(AG<int, 1>{int()})::value + 0>
 keys  key=alias:A@15:26<int> unaccounted-misses=1
+keys  key=alias:A@15:26<int> miss-at=15:26 reason=miss-in-key
 keys  key=partial:PS@13:27<int, void> rows=0 unaccounted=0 cert=1
 keys  key=partial:PS@13:27<int, void> place=subst:alias:A@15:26<int>
 keys  key=partial:PS@13:27<int, void> root[0]=int

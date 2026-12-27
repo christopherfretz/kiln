@@ -92,9 +92,6 @@ int use() {
 // idle _ZN1n1TB1t{C1,C2,C5}EOS0_ _ZN1n1TB1t{C1,C2,C5}ERKS0_ _ZN1n1TB1t{D1,D2,D5}Ev
 // idle _ZN3ExtIN12_GLOBAL__N_11AEE{D1,D2}Ev _ZN3ExtIN12_GLOBAL__N_11EEE{D1,D2}Ev
 // idle _ZN3ExtIN12_GLOBAL__N_11EEE1sE _ZZN12_GLOBAL__N_16withasEiEN1L{C1,C2,D1,D2}Ev
-// left _Z3sftIN12_GLOBAL__N_11AEEiT_
-// left _Z3sftIiEiT_
-// left _Z3svtIiE
 // left _Z4sfttIiEN1n1TB1tET_
 // left _ZGVZL5withsiE1t
 // left _ZL3ctv

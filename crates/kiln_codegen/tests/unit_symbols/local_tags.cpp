@@ -65,7 +65,6 @@ int use() {
 // idle _ZZN1C1mB1tEvEN1L{C1,C2,C5}Ev _ZZN1DI1TB1tE1mEvEN1L{C1,C2,C5}Ev
 // left _Z2faPN12_GLOBAL__N_11AE
 // left _Z4takeIZ1aiE1LEiT_
-// left _Z4takeIZ1aiEUl1TB1tE0_EiT_
 // left _Z4takeIZ1aiEUl1TB1tE_EiT_
 // left _Z4takeIZ1aiEUliE_EiT_
 // left _ZGVZ1bP1TB1tE1sB1t
@@ -74,7 +73,6 @@ int use() {
 // left _ZN1EIN12_GLOBAL__N_11AEE1gEv
 // left _ZN1EIN12_GLOBAL__N_11AEE1sE
 // left _ZZ1aB1tiEN1L1gEv
-// left _ZZ1aB1tiENKUl1TB1tE0_clES_
 // left _ZZ1aB1tiENKUl1TB1tE_clES_
 // left _ZZ1aB1tiENKUliE_clEi
 // left _ZZ1bP1TB1tE1sB1t

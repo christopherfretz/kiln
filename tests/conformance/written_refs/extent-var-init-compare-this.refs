@@ -167,50 +167,62 @@ keys  key=alias:self1::K@25:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:self1::K@25:26<int> place=written:template@28:11
 keys  key=alias:self1::K@25:26<int> root[0]=I<(!(a != b)) ? 1 : 2>
 keys  key=alias:self1::K@25:26<int> unaccounted-misses=1
+keys  key=alias:self1::K@25:26<int> miss-at=25:26 reason=miss-in-key
 keys  key=alias:self1::RI@23:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:self1::RI@23:26<int> place=written:template@26:12
 keys  key=alias:self1::RI@23:26<int> root[0]=I<i>
 keys  key=alias:self1::RI@23:26<int> unaccounted-misses=1
+keys  key=alias:self1::RI@23:26<int> miss-at=23:33 reason=miss-in-value
 keys  key=alias:self1::RT@24:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:self1::RT@24:26<int> place=written:template@27:12
 keys  key=alias:self1::RT@24:26<int> root[0]=I<t>
 keys  key=alias:self1::RT@24:26<int> unaccounted-misses=1
+keys  key=alias:self1::RT@24:26<int> miss-at=24:33 reason=miss-in-value
 keys  key=alias:self2::K@47:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:self2::K@47:26<int> place=written:template@50:11
 keys  key=alias:self2::K@47:26<int> root[0]=I<(!(a != b)) ? 1 : 2>
 keys  key=alias:self2::K@47:26<int> unaccounted-misses=1
+keys  key=alias:self2::K@47:26<int> miss-at=47:26 reason=miss-in-key
 keys  key=alias:self2::RI@45:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:self2::RI@45:26<int> place=written:template@48:12
 keys  key=alias:self2::RI@45:26<int> root[0]=I<i>
 keys  key=alias:self2::RI@45:26<int> unaccounted-misses=1
+keys  key=alias:self2::RI@45:26<int> miss-at=45:33 reason=miss-in-value
 keys  key=alias:self2::RT@46:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:self2::RT@46:26<int> place=written:template@49:12
 keys  key=alias:self2::RT@46:26<int> root[0]=I<t>
 keys  key=alias:self2::RT@46:26<int> unaccounted-misses=1
+keys  key=alias:self2::RT@46:26<int> miss-at=46:33 reason=miss-in-value
 keys  key=alias:selfu1::K@69:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:selfu1::K@69:26<int> place=written:template@72:11
 keys  key=alias:selfu1::K@69:26<int> root[0]=I<(!(a != b)) ? 1 : 2>
 keys  key=alias:selfu1::K@69:26<int> unaccounted-misses=1
+keys  key=alias:selfu1::K@69:26<int> miss-at=69:26 reason=miss-in-key
 keys  key=alias:selfu1::RI@67:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:selfu1::RI@67:26<int> place=written:template@70:12
 keys  key=alias:selfu1::RI@67:26<int> root[0]=I<i>
 keys  key=alias:selfu1::RI@67:26<int> unaccounted-misses=1
+keys  key=alias:selfu1::RI@67:26<int> miss-at=67:33 reason=miss-in-value
 keys  key=alias:selfu1::RT@68:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:selfu1::RT@68:26<int> place=written:template@71:12
 keys  key=alias:selfu1::RT@68:26<int> root[0]=I<t>
 keys  key=alias:selfu1::RT@68:26<int> unaccounted-misses=1
+keys  key=alias:selfu1::RT@68:26<int> miss-at=68:33 reason=miss-in-value
 keys  key=alias:selfu2::K@92:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:selfu2::K@92:26<int> place=written:template@95:11
 keys  key=alias:selfu2::K@92:26<int> root[0]=I<(!(a != b)) ? 1 : 2>
 keys  key=alias:selfu2::K@92:26<int> unaccounted-misses=1
+keys  key=alias:selfu2::K@92:26<int> miss-at=92:26 reason=miss-in-key
 keys  key=alias:selfu2::RI@90:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:selfu2::RI@90:26<int> place=written:template@93:12
 keys  key=alias:selfu2::RI@90:26<int> root[0]=I<i>
 keys  key=alias:selfu2::RI@90:26<int> unaccounted-misses=1
+keys  key=alias:selfu2::RI@90:26<int> miss-at=90:33 reason=miss-in-value
 keys  key=alias:selfu2::RT@91:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:selfu2::RT@91:26<int> place=written:template@94:12
 keys  key=alias:selfu2::RT@91:26<int> root[0]=I<t>
 keys  key=alias:selfu2::RT@91:26<int> unaccounted-misses=1
+keys  key=alias:selfu2::RT@91:26<int> miss-at=91:33 reason=miss-in-value
 token-less  11:57  builtin-conversion -> (builtin) in=self1::W::W<V>@11:31 how=builtin
 token-less  17:8  defaulted-cmp-member[0] -> (builtin) in=self1::Op::operator==@17:8 how=builtin routes=none
 token-less  18:8  defaulted-cmp-member[0] -> self1::Op::operator==@17:8 in=self1::Op::operator!=@18:8 rewritten how=member adl-ns=self1@10:11 adl-cls=self1::Op@13:8 adl-bring=self1@10:11<-self1::Op@13:8 names=operator!=,operator== routes=none

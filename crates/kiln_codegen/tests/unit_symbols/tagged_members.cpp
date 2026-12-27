@@ -37,16 +37,17 @@ void f6() {
     struct __attribute__((abi_tag("t"))) S { T own3() { return T(); } }; S().own3();
 }
 int use() { f1(); f2(); f3(); f4(); f5(1); f5('c'); C c; c.m(); c.n(); f6(); return glob + iglob; }
-// idle _ZN1C{C1,C2,C5,D1,D2,D5}Ev _ZN1TB1t{D1,D2,D5}Ev _ZN1UB1u{C1,C2,C5,D1,D2,D5}Ev
-// idle _ZN1UB1u3ownB1tEv _ZN5iglobMUlvE_{D1,D2,D5}Ev _ZZ2f1vEN1L{C1,C2}Ev _ZZ2f2vEN1L{C1,C2,C5}Ev
+// idle _ZN1C{C1,C2,C5,D1,D2,D5}Ev _ZN1TB1t{D1,D2,D5}Ev _ZN1UB1u3ownB1tEv
+// idle _ZN1UB1u{C1,C2,C5,D1,D2,D5}Ev _ZN4globMUlvE_4_FUNEv _ZN4globMUlvE_{D1,D2}Ev
+// idle _ZN5iglobMUlvE_4_FUNEv _ZN5iglobMUlvE_{D1,D2,D5}Ev _ZNK4globMUlvE_cvPFivEEv
+// idle _ZNK5iglobMUlvE_cvPFivEEv _ZZ2f1vEN1L{C1,C2}Ev _ZZ2f2vEN1L{C1,C2,C5}Ev
 // idle _ZZ2f3vEN1M{C1,C2}Ev _ZZ2f5IcEvT_EN1K{C1,C2}Ev _ZZ2f5IiEvT_EN1K{C1,C2,C5}Ev
 // idle _ZZ2f6vEN1R{C1,C2}Ev _ZZ2f6vEN1SB1t{C1,C2}Ev _ZZL2f4vEN1K{C1,C2}Ev
-// idle _ZZN1C1mEvEN1K{C1,C2,C5}Ev _ZZN1C1nEvEN1K{C1,C2}Ev _ZZNK5iglobMUlvE_clEvEN1K{C1,C2,C5}Ev
+// idle _ZZN1C1mEvEN1K{C1,C2,C5}Ev _ZZN1C1nEvEN1K{C1,C2}Ev
 // left _ZGVZNK4globMUlvE_clEvE1yB1t
 // left _ZGVZZ2f3vEN1M1qEiE1z
 // left _ZGVZZ2f5IcEvT_EN1K1wEvE1y
 // left _ZGVZZL2f4vEN1K1wEvE1y
-// left _ZNK4globMUlvE_clEv
 // left _ZZ2f1vEN1L1gEv
 // left _ZZ2f1vEN1L1jEv
 // left _ZZ2f1vENKUliE_clEi

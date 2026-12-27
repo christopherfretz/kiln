@@ -42,56 +42,55 @@ int use() { cap(1); nst(1); dfa(1); cxp(1); gnr(1); tpl(1); n::v(1); n::w(1); n:
 return stat + tl + itl + T1<int>::a + T1<char>::a + T1<int>::b
     + T1<int>::c + T1<int>::N::d + T1<int>::N::e<int> + T1<int>::f<int>
     + vt<int> + vt<char> + S::a; }
-// idle _ZN1n12_GLOBAL__N_11wMUliE_{D1,D2}Ev _ZN1n1i1uMUliE_{D1,D2,D5}Ev
-// idle _ZN1n1vMUliE_{C1,C2,C5}EOS1_ _ZN1n1vMUliE_{C1,C2,C5}ERKS1_
-// idle _ZN1n1vMUliE_{C1,C2,C5,D1,D2,D5}Ev _ZN2Pr{D1,D2,D5}Ev _ZN2T1IcE1aMUlcE_{D1,D2,D5}Ev
+// idle _ZN1n12_GLOBAL__N_11wMUliE_4_FUNEi _ZN1n12_GLOBAL__N_11wMUliE_{D1,D2}Ev
+// idle _ZN1n1i1uMUliE_4_FUNEi _ZN1n1i1uMUliE_{D1,D2,D5}Ev _ZN1n1vMUliE_4_FUNEi
+// idle _ZN1n1vMUliE_{C1,C2,C5,D1,D2,D5}Ev _ZN1n1vMUliE_{C1,C2,C5}EOS1_
+// idle _ZN1n1vMUliE_{C1,C2,C5}ERKS1_ _ZN2Pr{D1,D2,D5}Ev _ZN2T1IcE1aMUlcE_{D1,D2,D5}Ev
 // idle _ZN2T1IcE1aMUliE_{D1,D2,D5}Ev _ZN2T1IcE1bE _ZN2T1IcE1cE _ZN2T1IiE1N1dMUliE_{D1,D2,D5}Ev
 // idle _ZN2T1IiE1aMUliE0_{D1,D2,D5}Ev _ZN2T1IiE1aMUliE_{D1,D2,D5}Ev _ZN2T1IiE1bMUliE_{D1,D2,D5}Ev
-// idle _ZN2brMUliE0_{D1,D2,D5}Ev _ZN2brMUliE_{D1,D2,D5}Ev _ZN2lkMUliE_{D1,D2,D5}Ev
-// idle _ZN3arrMUliE_{D1,D2,D5}Ev _ZN3capMUliE0_{C1,C2,C5}EOS0_ _ZN3capMUliE0_{C1,C2,C5}ERKS0_
-// idle _ZN3capMUliE0_{D1,D2,D5}Ev _ZN3capMUliE_{C1,C2,C5}EOS0_ _ZN3capMUliE_{C1,C2,C5}ERKS0_
-// idle _ZN3capMUliE_{D1,D2,D5}Ev _ZN3cstMUliE_{D1,D2,D5}Ev _ZN3cxpMUliE_{D1,D2,D5}Ev
-// idle _ZN3dfaMUliiE_{D1,D2,D5}Ev _ZN3gnrMUlT_E_{C1,C2,C5}EOS1_ _ZN3gnrMUlT_E_{C1,C2,C5}ERKS1_
-// idle _ZN3gnrMUlT_E_{C1,C2,C5,D1,D2,D5}Ev _ZN3itlMUliE_{D1,D2,D5}Ev _ZN3nstMUliE_{D1,D2,D5}Ev
-// idle _ZN3tplMUlTyT_E_{D1,D2,D5}Ev _ZN3twoMUliE0_{D1,D2,D5}Ev _ZN3twoMUliE_{D1,D2,D5}Ev
-// idle _ZZNK3nstMUliE_clEiENUliE_{D1,D2,D5}Ev _ZZNK3tplMUlTyT_E_clIiEEDaS0_ENUliE_{D1,D2,D5}Ev
-// idle dec
-// left _Z2vlIiE
+// idle _ZN2brMUliE0_4_FUNEi _ZN2brMUliE0_{D1,D2,D5}Ev _ZN2brMUliE_4_FUNEi
+// idle _ZN2brMUliE_{D1,D2,D5}Ev _ZN2lkMUliE_4_FUNEi _ZN2lkMUliE_{D1,D2,D5}Ev _ZN2tlMUliE_4_FUNEi
+// idle _ZN2tlMUliE_{D1,D2}Ev _ZN2vlIiEUliE_4_FUNEi _ZN2vlIiEUliE_{D1,D2,D5}Ev
+// idle _ZN2vtIcEUliE_4_FUNEi _ZN2vtIcEUliE_{D1,D2,D5}Ev _ZN2vtIiEUliE_4_FUNEi
+// idle _ZN2vtIiEUliE_{D1,D2,D5}Ev _ZN3arrMUliE_4_FUNEi _ZN3arrMUliE_{D1,D2,D5}Ev
+// idle _ZN3capMUliE0_{C1,C2,C5}EOS0_ _ZN3capMUliE0_{C1,C2,C5}ERKS0_ _ZN3capMUliE0_{D1,D2,D5}Ev
+// idle _ZN3capMUliE_4_FUNEi _ZN3capMUliE_{C1,C2,C5}EOS0_ _ZN3capMUliE_{C1,C2,C5}ERKS0_
+// idle _ZN3capMUliE_{D1,D2,D5}Ev _ZN3cstMUliE_4_FUNEi _ZN3cstMUliE_{D1,D2,D5}Ev
+// idle _ZN3cxpMUliE_4_FUNEi _ZN3cxpMUliE_{D1,D2,D5}Ev _ZN3decMUliE_4_FUNEi
+// idle _ZN3decMUliE_{C1,C2}EOS0_ _ZN3decMUliE_{C1,C2}ERKS0_ _ZN3decMUliE_{C1,C2}Ev
+// idle _ZN3dfaMUliiE_{D1,D2,D5}Ev _ZN3gnrMUlT_E_{C1,C2,C5,D1,D2,D5}Ev
+// idle _ZN3gnrMUlT_E_{C1,C2,C5}EOS1_ _ZN3gnrMUlT_E_{C1,C2,C5}ERKS1_ _ZN3itlMUliE_4_FUNEi
+// idle _ZN3itlMUliE_{D1,D2,D5}Ev _ZN3nstMUliE_4_FUNEi _ZN3nstMUliE_{D1,D2,D5}Ev
+// idle _ZN3szoMUliE0_4_FUNEi _ZN3szoMUliE0_{D1,D2,D5}Ev _ZN3szoMUliE_4_FUNEi
+// idle _ZN3szoMUliE_{D1,D2,D5}Ev _ZN3tplMUlTyT_E_{D1,D2,D5}Ev _ZN3twoMUliE0_4_FUNEi
+// idle _ZN3twoMUliE0_{D1,D2,D5}Ev _ZN3twoMUliE_4_FUNEi _ZN3twoMUliE_{D1,D2,D5}Ev
+// idle _ZN4extlMUliE_4_FUNEi _ZN4extlMUliE_{D1,D2}Ev _ZN5noninMUliE_4_FUNEi
+// idle _ZN5noninMUliE_{D1,D2}Ev _ZN6plainvMUliE_4_FUNEi _ZN6plainvMUliE_{D1,D2}Ev
+// idle _ZNK1n12_GLOBAL__N_11wMUliE_cvPFiiEEv _ZNK1n1i1uMUliE_cvPFiiEEv _ZNK1n1vMUliE_cvPFiiEEv
+// idle _ZNK2brMUliE0_cvPFiiEEv _ZNK2brMUliE_cvPFiiEEv _ZNK2lkMUliE_cvPFiiEEv
+// idle _ZNK2tlMUliE_cvPFiiEEv _ZNK2vlIiEUliE_cvPFiiEEv _ZNK2vtIcEUliE_cvPFiiEEv
+// idle _ZNK2vtIiEUliE_cvPFiiEEv _ZNK3arrMUliE_cvPFiiEEv _ZNK3capMUliE_cvPFiiEEv
+// idle _ZNK3cstMUliE_cvPFiiEEv _ZNK3cxpMUliE_cvPFiiEEv _ZNK3decMUliE_clEi _ZNK3decMUliE_cvPFiiEEv
+// idle _ZNK3itlMUliE_cvPFiiEEv _ZNK3nstMUliE_cvPFiiEEv _ZNK3szoMUliE0_cvPFiiEEv
+// idle _ZNK3szoMUliE_clEi _ZNK3szoMUliE_cvPFiiEEv _ZNK3twoMUliE0_cvPFiiEEv
+// idle _ZNK3twoMUliE_cvPFiiEEv _ZNK4extlMUliE_cvPFiiEEv _ZNK5noninMUliE_cvPFiiEEv
+// idle _ZNK6plainvMUliE_cvPFiiEEv _ZNKL4statMUliE_cvPFiiEEv _ZNL4statMUliE_4_FUNEi
+// idle _ZNL4statMUliE_{D1,D2}Ev _ZZNK3nstMUliE_clEiENKUliE_cvPFiiEEv
+// idle _ZZNK3nstMUliE_clEiENUliE_4_FUNEi _ZZNK3nstMUliE_clEiENUliE_{D1,D2,D5}Ev
+// idle _ZZNK3tplMUlTyT_E_clIiEEDaS0_ENKUliE_cvPFiiEEv _ZZNK3tplMUlTyT_E_clIiEEDaS0_ENUliE_4_FUNEi
+// idle _ZZNK3tplMUlTyT_E_clIiEEDaS0_ENUliE_{D1,D2,D5}Ev dec
 // left _Z4callIN1S1NUliE2_EEiT_
 // left _Z4callIN1SUliE0_EEiT_
 // left _Z4callIN1SUliE1_EEiT_
 // left _Z4callIN1SUliE_EEiT_
-// left _Z4callIN2T1IcE1aMUlcE0_EEiT_
 // left _Z4callIN2T1IiE1N1eIiEUliE_EEiT_
 // left _Z4callIN2T1IiE1fIiEUliE_EEiT_
 // left _Z4callIN2T1IiEUliE3_EEiT_
-// left _Z4callIN2tlMUliE_EEiT_
-// left _Z4callIN2vtIcEUliE_EEiT_
-// left _Z4callIN2vtIiEUliE_EEiT_
-// left _Z4callIN3gnrMUlT_E_EEiS0_
-// left _Z4callIN3szoMUliE0_EEiT_
-// left _Z4callIN5noninMUliE_EEiT_
-// left _Z4callIN6plainvMUliE_EEiT_
-// left _Z4callINL4statMUliE_EEiT_
 // left _ZNK1S1NUliE2_clEi
 // left _ZNK1SUliE0_clEi
 // left _ZNK1SUliE1_clEi
 // left _ZNK1SUliE_clEi
-// left _ZNK2T1IcE1aMUlcE0_clEc
 // left _ZNK2T1IiE1N1eIiEUliE_clEi
 // left _ZNK2T1IiE1fIiEUliE_clEi
 // left _ZNK2T1IiEUliE3_clEi
-// left _ZNK2tlMUliE_clEi
-// left _ZNK2vlIiEUliE_clEi
-// left _ZNK2vtIcEUliE_clEi
-// left _ZNK2vtIiEUliE_clEi
-// left _ZNK3dfaMUliE0_clEi
 // left _ZNK3dfaMUliE_clEi
-// left _ZNK3gnrMUlT_E_clIiEEDaS_
-// left _ZNK3szoMUliE0_clEi
-// left _ZNK3tplMUlT_E_clIiEEDaS_
-// left _ZNK4extlMUliE_clEi
-// left _ZNK5noninMUliE_clEi
-// left _ZNK6plainvMUliE_clEi
-// left _ZNKL4statMUliE_clEi
-// left _ZZNK3tplMUlT_E_clIiEEDaS_ENKUliE_clEi

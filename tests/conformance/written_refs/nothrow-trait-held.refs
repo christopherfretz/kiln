@@ -56,10 +56,12 @@ keys  key=alias:Al@16:26<int> made=spec:16:103-16:107 nns 'type' -> Pick<true, M
 keys  key=alias:Al@16:26<int> made=spec:16:109-16:113 type 'type' -> Meta::type@12:21 spec=Al@16:26
 keys  key=alias:Al@16:26<int> root[0]=typename Pick<__is_nothrow_constructible(Z) && sizeof(int), Meta, Other>::type::type
 keys  key=alias:Al@16:26<int> unaccounted-misses=1
+keys  key=alias:Al@16:26<int> miss-at=16:45 reason=miss-in-trait
 keys  key=base-clause:H@15:27<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:H@15:27<int> place=written:template@20:1
 keys  key=base-clause:H@15:27<int> root[0]=Pick<__is_nothrow_constructible(Z), Meta, Other>::type
 keys  key=base-clause:H@15:27<int> unaccounted-misses=1
+keys  key=base-clause:H@15:27<int> miss-at=15:36 reason=miss-in-trait
 keys  key=sat:Co@17:28<Meta> rows=2 unaccounted=1 cert=0
 keys  key=sat:Co@17:28<Meta> place=written:concept@20:31
 keys  key=sat:Co@17:28<Meta> made=spec:17:133-17:137 nns 'type' -> Pick<true, Meta, Other>::type@13:57 spec=Co@17:28
@@ -67,6 +69,10 @@ keys  key=sat:Co@17:28<Meta> made=spec:17:139-17:143 type 'type' -> Meta::type@1
 keys  key=sat:Co@17:28<Meta> root[0]=__is_nothrow_constructible(Z)
 keys  key=sat:Co@17:28<Meta> root[1]=requires { }
 keys  key=sat:Co@17:28<Meta> unaccounted-misses=1
+keys  key=sat:Co@17:28<Meta> miss-at=17:33 reason=miss-in-trait
+keys  key=sat:Co@17:28<Meta> miss-at=17:66 reason=miss-in-constraint
+keys  key=sat:Co@17:28<Meta> miss-at=17:77 reason=miss-in-requirement
+keys  key=sat:Co@17:28<Meta> miss-at=17:91 reason=miss-in-trait
 token-less  10:67  builtin-conversion -> (builtin) in=Ptr::Ptr<U>@10:39 how=builtin
 token-less  16:78  builtin-conversion -> (builtin) in=Al@16:26 how=builtin
 token-less  18:68  builtin-conversion -> (builtin) in=w@18:34 how=builtin

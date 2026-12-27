@@ -226,6 +226,7 @@ keys  key=sat:Fails@63:28<S> made=spec:64:40-64:41 nns 'W' -> S::N::M::W@27:41 s
 keys  key=sat:Fails@63:28<S> made=spec:64:49-64:50 type 'W' -> S::N::M::W@27:41 spec=Fails@63:28
 keys  key=sat:Fails@63:28<S> root[0]=requires (S *t) { }
 keys  key=sat:Fails@63:28<S> unaccounted-misses=1
+keys  key=sat:Fails@63:28<S> miss-at=63:28 reason=miss-in-key
 keys  key=sat:Holds@61:28<No> rows=3 unaccounted=2 unsatisfied cert=0
 keys  key=sat:Holds@61:28<No> skipped=1 unrecorded=0 text-only=0 through=0
 keys  key=sat:Holds@61:28<No> skipped-reason=unknown:1
@@ -236,6 +237,8 @@ keys  key=sat:Holds@61:28<No> made=spec:62:37-62:38 nns 'W' -> No::N::W@86:49 sp
 keys  key=sat:Holds@61:28<No> made=spec:62:46-62:47 type 'W' -> No::N::W@86:49 spec=Holds@61:28
 keys  key=sat:Holds@61:28<No> root[0]=requires (No *t) { }
 keys  key=sat:Holds@61:28<No> unaccounted-misses=1
+keys  key=sat:Holds@61:28<No> miss-at=62:5 reason=miss-in-constraint
+keys  key=sat:Holds@61:28<No> miss-at=62:22 reason=miss-in-requirement
 keys  key=sat:Holds@61:28<S> rows=3 unaccounted=1 cert=0
 keys  key=sat:Holds@61:28<S> place=written:concept@81:17
 keys  key=sat:Holds@61:28<S> made=spec:62:25-62:26 nns 'N' -> S::N@23:10 spec=Holds@61:28 how=member
@@ -243,4 +246,5 @@ keys  key=sat:Holds@61:28<S> made=spec:62:37-62:38 nns 'W' -> S::N::W@24:30 spec
 keys  key=sat:Holds@61:28<S> made=spec:62:46-62:47 type 'W' -> S::N::W@24:30 spec=Holds@61:28
 keys  key=sat:Holds@61:28<S> root[0]=requires (S *t) { }
 keys  key=sat:Holds@61:28<S> unaccounted-misses=1
+keys  key=sat:Holds@61:28<S> miss-at=61:28 reason=miss-in-key
 token-less  60:31  builtin-conversion -> (builtin) in=Alias@59:26 spec=Alias@59:26 how=builtin

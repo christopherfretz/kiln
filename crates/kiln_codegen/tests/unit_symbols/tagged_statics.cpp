@@ -39,7 +39,8 @@ int use() {
 }
 // idle _Z2cfi _ZN1C{C1,C2,C5,D1,D2,D5}Ev _ZN1DIcE{C1,C2,C5}Ev _ZN1DIiE{C1,C2,C5}Ev
 // idle _ZN1TB1t{C1,C2,C5}EOS_ _ZN1TB1t{C1,C2,C5}ERKS_ _ZN1TB1t{D1,D2,D5}Ev
-// idle _ZN2BxI1TB1tE{D1,D2,D5}Ev _ZZ2f1vEN1L{C1,C2}Ev _ZZ2f2vEN1L{C1,C2,C5}Ev
+// idle _ZN2BxI1TB1tE{D1,D2,D5}Ev _ZZ2f1vEN1L{C1,C2}Ev _ZZ2f1vENKUlvE_cvPFivEEv
+// idle _ZZ2f1vENUlvE_4_FUNEv _ZZ2f1vENUlvE_{D1,D2}Ev _ZZ2f2vEN1L{C1,C2,C5}Ev
 // idle _ZZ2f2vENUlvE_{D1,D2,D5}Ev
 // left _ZGVZ2ecE2g1
 // left _ZGVZ2f1vE2a1
@@ -59,7 +60,6 @@ int use() {
 // left _ZZ2f1vE2a1
 // left _ZZ2f1vE2a2
 // left _ZZ2f1vE2a3
-// left _ZZ2f1vENKUlvE_clEv
 // left _ZZ2f3IcEvT_E2c2
 // left _ZZ2f4vE2h1
 // left _ZZ2f5B1qvE2i1

@@ -458,6 +458,7 @@ struct WalkStep {
 pub(crate) struct TraitReads {
     mark: usize,
     holder: HolderStamp,
+    watch: Option<skips::MissWatch>,
     #[cfg(debug_assertions)]
     audited: bool,
 }
@@ -801,6 +802,14 @@ pub(crate) enum ScopeEvent {
     /// An entry an element of a pack expansion was not substituted for,
     /// because an earlier place failed (§18.14.15).
     Cut(WrittenRefId, SkipReason),
+    /// Where the scope took a counted miss (§18.14.15): a place for its
+    /// `miss-at=` line, when `misses` is above 0 at the close.
+    MissAt(Loc, SkipReason),
+    /// The part of the pattern (a requirement, an atomic constraint) that
+    /// evaluated a [`Self::ConstexprLookup`] that is written outside of it (in
+    /// another template, a macro): where it begins and ends (`None`: not
+    /// known), its word, and how many events before this one are its own.
+    ValueIn { at: Loc, end: Option<Loc>, reason: SkipReason, own: u32 },
     /// The substitution asked for the definition of this class, a
     /// specialization or a member of one ([`Sema::note_key_completion`]).
     Completes(DeclId),
@@ -885,6 +894,7 @@ pub(crate) struct KeyScopeMark {
     call_args_len: usize,
     misses: u16,
     undelivered_misses: u32,
+    repeat_misses: u32,
     given_len: usize,
 }
 
@@ -1217,6 +1227,9 @@ pub(crate) struct KeyScope {
     /// The part of `misses` counted for looked up occurrences without a row
     /// when the attempt closed.
     uncovered_misses: u16,
+    /// Charges that `misses` does not show, because the scope had a miss
+    /// already: only [`Sema::end_miss_watch`] reads it.
+    repeat_misses: u32,
     /// Deduplicated concrete qualifying row writes absorbed by `rows` so Check 5
     /// can count concrete keyed rows directly from the row store (WP-4761 F1).
     pub(crate) concrete_dedup_hits: u32,
@@ -1557,6 +1570,16 @@ impl KeyScope {
     /// `misses != 0` the eager propagation (before WP-5039) read at this point.
     fn has_miss(&self) -> bool {
         self.misses != 0 || self.undelivered_misses != 0
+    }
+
+    /// Charges the scope a miss unless it has one: the count stays then, but
+    /// the place of this one is still to be told (§18.14.15).
+    fn charge_once(&mut self) {
+        if self.has_miss() {
+            self.repeat_misses = self.repeat_misses.saturating_add(1);
+        } else {
+            self.misses = 1;
+        }
     }
 
     /// Pushes `deleg` with `role` onto `self.delegations` / `self.delegation_roles`
@@ -3089,6 +3112,7 @@ impl Sema<'_, '_> {
             sig_seen: false,
             misses: 0,
             uncovered_misses: 0,
+            repeat_misses: 0,
             concrete_dedup_hits: 0,
             rows,
             root,
@@ -3206,6 +3230,7 @@ impl Sema<'_, '_> {
             sig_seen: false,
             misses: 0,
             uncovered_misses: 0,
+            repeat_misses: 0,
             concrete_dedup_hits: 0,
             rows,
             root,
@@ -7723,6 +7748,8 @@ impl Sema<'_, '_> {
                 | ScopeEvent::SkippedAt(..)
                 | ScopeEvent::FailedPart(..)
                 | ScopeEvent::Cut(..)
+                | ScopeEvent::MissAt(..)
+                | ScopeEvent::ValueIn { .. }
                 | ScopeEvent::Completes(_)
                 | ScopeEvent::ReadsUnnamed
                 | ScopeEvent::Twin(_, _)
@@ -8066,9 +8093,7 @@ impl Sema<'_, '_> {
                 if caller.serial == attempt.caller.serial {
                     let already_missed = (accepted && attempt.missed) || attempt.signature_missed;
                     if already_missed || signature_missed {
-                        if !caller.has_miss() {
-                            caller.misses = 1;
-                        }
+                        caller.charge_once();
                         if signature_missed && caller.is_shadow_repeat() {
                             shadow_sig_miss = true;
                         }
@@ -8548,8 +8573,8 @@ impl Sema<'_, '_> {
                     && !s.events.iter().any(|ev| matches!(ev, ScopeEvent::ConstexprLookup(_)));
                 if let Some(e) = expr {
                     s.events.push(ScopeEvent::ConstexprLookup(e));
-                } else if !s.has_miss() {
-                    s.misses = 1;
+                } else {
+                    s.charge_once();
                 }
                 newly && !s.shadow_failed && !s.shadow_dependent
             }
@@ -8732,11 +8757,7 @@ impl Sema<'_, '_> {
             let s = &mut self.key_scopes.scopes[id.0 as usize];
             match expr {
                 Some(e) => s.events.push(ScopeEvent::ConstexprLookup(e)),
-                None => {
-                    if !s.has_miss() {
-                        s.misses = 1;
-                    }
-                }
+                None => s.charge_once(),
             }
         }
     }
@@ -9617,9 +9638,14 @@ impl Sema<'_, '_> {
             self.key_scopes.audit_bases.push(self.key_scopes.extents.len() as u32);
             kiln_ast::trait_read_audit::arm();
         }
+        let watch = match holder {
+            HolderStamp::Key(id, _) => self.miss_watch_of(KeyScopeId(id)),
+            _ => None,
+        };
         Some(TraitReads {
             mark,
             holder,
+            watch,
             #[cfg(debug_assertions)]
             audited,
         })
@@ -9665,8 +9691,7 @@ impl Sema<'_, '_> {
         if !audit_log.is_empty() {
             self.audit_trait_reads(&reads, audit_log, loc);
         }
-        #[cfg(not(debug_assertions))]
-        let _ = loc;
+        self.end_miss_watch(r.watch, SkipReason::MissInTrait, |_| (loc, None));
     }
 
     /// The drain of a read scope (WP-5055 §3.3): maps `reads` to first
@@ -12694,11 +12719,10 @@ impl Sema<'_, '_> {
     pub(crate) fn note_accepted_default_miss(&mut self, template: DeclId, mark: u32) {
         let Some(owner) = self.written_key_scope() else { return };
         let index = owner.0 as usize;
-        if !accounts_for_dependent_values(self.key_scopes.scopes[index].kind)
-            || self.key_scopes.scopes[index].has_miss()
-        {
+        if !accounts_for_dependent_values(self.key_scopes.scopes[index].kind) {
             return;
         }
+        let had_miss = self.key_scopes.scopes[index].has_miss();
         let mut cache = std::mem::take(&mut self.key_scopes.purity_cache);
         cache.sync(self.ast.templates.partial_count());
         let mut delegs = Vec::new();
@@ -12716,8 +12740,8 @@ impl Sema<'_, '_> {
         });
         self.key_scopes.purity_cache = cache;
         if missed {
-            self.key_scopes.scopes[index].misses = 1;
-        } else {
+            self.key_scopes.scopes[index].charge_once();
+        } else if !had_miss {
             let scope = &mut self.key_scopes.scopes[index];
             for d in delegs {
                 scope.push_delegation(d, DelegationRole::Attempt);
@@ -13433,6 +13457,8 @@ impl Sema<'_, '_> {
                         let s = &mut self.key_scopes.scopes[id.0 as usize];
                         if s.misses == 0 {
                             s.misses = 1;
+                        } else {
+                            s.repeat_misses = s.repeat_misses.saturating_add(1);
                         }
                     }
                     ExtentHolder::Extent => {
@@ -20394,6 +20420,7 @@ impl Sema<'_, '_> {
             })
             .collect();
         let mut delegs = Vec::new();
+        let mut missed = Vec::new();
         for expr in evaluated {
             let linked = match self.ast.exprs.get(expr).kind() {
                 ExprKind::CallExpr
@@ -20424,10 +20451,12 @@ impl Sema<'_, '_> {
             };
             if let Some(d) = linked {
                 delegs.push(d);
-            } else if s.misses == 0 {
-                s.misses = 1;
+            } else {
+                missed.push(expr);
+                s.misses = s.misses.max(1);
             }
         }
+        self.note_value_misses(s, &missed);
         for d in delegs {
             s.push_delegation(d, DelegationRole::Produced);
         }
@@ -20522,6 +20551,7 @@ impl Sema<'_, '_> {
             })
             .collect();
         let mut delegs = Vec::new();
+        let mut missed = Vec::new();
         for expr in evaluated {
             if matches!(
                 self.ast.exprs.get(expr).kind(),
@@ -20563,10 +20593,14 @@ impl Sema<'_, '_> {
             };
             if let Some(d) = linked {
                 delegs.push(d);
-            } else if !s.has_miss() {
-                s.misses = 1;
+            } else {
+                missed.push(expr);
+                if !s.has_miss() {
+                    s.misses = 1;
+                }
             }
         }
+        self.note_value_misses(s, &missed);
         if self.collect_row_binding_delegations(s, &mut delegs) && !s.has_miss() {
             s.misses = 1;
         }
@@ -20808,6 +20842,8 @@ impl Sema<'_, '_> {
                 | ScopeEvent::SkippedAt(..)
                 | ScopeEvent::FailedPart(..)
                 | ScopeEvent::Cut(..)
+                | ScopeEvent::MissAt(..)
+                | ScopeEvent::ValueIn { .. }
                 | ScopeEvent::Completes(_)
                 | ScopeEvent::ReadsUnnamed
                 | ScopeEvent::Twin(_, _)
@@ -21483,6 +21519,7 @@ impl Sema<'_, '_> {
             call_args_len: s.call_args.len(),
             misses: s.misses,
             undelivered_misses: s.undelivered_misses,
+            repeat_misses: s.repeat_misses,
             given_len: s.inst_given.len(),
         }
     }
@@ -21721,9 +21758,11 @@ impl Sema<'_, '_> {
             let unchanged = scope.misses == mark.misses
                 && (scope.undelivered_misses == mark.undelivered_misses
                     || self.queued_misses_since(index, mark.given_len) == 0);
+            let scope = &mut self.key_scopes.scopes[index];
             if unchanged {
-                let scope = &mut self.key_scopes.scopes[index];
                 scope.misses = scope.misses.saturating_add(1);
+            } else {
+                scope.repeat_misses = scope.repeat_misses.saturating_add(1);
             }
             if let Some((entity, reach)) = self.nested_scope_frame_home(id) {
                 let _ =
@@ -22417,11 +22456,11 @@ impl Sema<'_, '_> {
                 return;
             }
         } else {
+            let scope = &mut self.key_scopes.scopes[mark.index as usize];
             if mark.misses == 0 && mark.undelivered_misses == 0 {
-                let scope = &mut self.key_scopes.scopes[mark.index as usize];
-                if !scope.has_miss() {
-                    scope.misses = 1;
-                }
+                scope.charge_once();
+            } else {
+                scope.repeat_misses = scope.repeat_misses.saturating_add(1);
             }
             if let Some((entity, reach)) = self.nested_scope_frame_home(id) {
                 let _ =
@@ -22527,6 +22566,7 @@ impl Sema<'_, '_> {
         s.call_args.truncate(m.call_args_len);
         s.misses = m.misses;
         s.undelivered_misses = m.undelivered_misses;
+        s.repeat_misses = m.repeat_misses;
         if s.inst_given.len() > m.given_len {
             for (k, range) in
                 s.inst_given.drain(m.given_len..).zip(&s.inst_given_range[m.given_len..])
@@ -22599,6 +22639,8 @@ impl Sema<'_, '_> {
             | ScopeEvent::SkippedAt(..)
             | ScopeEvent::FailedPart(..)
             | ScopeEvent::Cut(..)
+            | ScopeEvent::MissAt(..)
+            | ScopeEvent::ValueIn { .. }
             | ScopeEvent::Completes(_)
             | ScopeEvent::ReadsUnnamed
             | ScopeEvent::Twin(_, _)

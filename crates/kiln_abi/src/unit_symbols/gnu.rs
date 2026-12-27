@@ -1,11 +1,13 @@
 //! Which declarations `g++` names as kiln does.
 //!
-//! Kiln has clang's mangler only. A walk of the declaration's name collects
+//! For names both compilers write alike, a walk of the declaration's name collects
 //! the forms it is made of ([`Shape`]), the plain ones included. g++ is
 //! answered only when each of them is on the list a differential test proves
 //! ([`Shapes::TESTED`]); a form known to differ answers
 //! [`Reason::KnownDivergence`], any other [`Reason::NotModelled`]. What the
 //! walk does not know adds a shape that is on no list.
+
+mod table;
 
 use kiln_ast::Ast;
 use kiln_ast::attr::AttrKind;
@@ -174,8 +176,8 @@ enum Shape {
     /// A closure type whose lambda-expression is not found where g++ is
     /// proven to number it alike ([`super::places`]).
     UnplacedClosure,
-    /// The conversion function of a closure type, which g++ makes no symbol
-    /// of.
+    /// The conversion function of a closure type, which the GNU table alone
+    /// answers.
     ClosureConversion,
     /// An abi tag in the signature of a closure type's call operator.
     ClosureTag,
@@ -201,6 +203,8 @@ enum Shape {
     /// Any other type, a member function with an explicit object, or a type
     /// too deep to follow.
     Other,
+    /// A decltype or constrained placeholder the GNU table checks.
+    TableType,
     /// A constraint, which g++ writes from 14 on.
     Constraint,
 
@@ -416,7 +420,6 @@ impl Shapes {
 
     /// What it proves different in each of them.
     const DIVERGE: Shapes = Shapes::of(&[
-        Shape::ScopedValue,
         Shape::StructorLocal,
         Shape::UnnumberedClosure,
         Shape::MemberClosure,
@@ -437,6 +440,16 @@ impl Shapes {
         Shape::OutsideClosure,
         Shape::AliasNamed,
         Shape::Unnumbered,
+    ]);
+
+    /// The places and numbers of closure types, which a type that is not
+    /// written does not show.
+    const COUNTED: Shapes = Shapes::of(&[
+        Shape::UnplacedClosure,
+        Shape::UnnumberedClosure,
+        Shape::MemberClosure,
+        Shape::VariableClosure,
+        Shape::StructorLocal,
     ]);
 
     /// What differs in g++ 13 only.
@@ -494,11 +507,73 @@ pub(super) struct Unit<'a> {
     pub(super) marks: &'a Marks,
     /// The closure types in a place g++ is proven to number alike.
     pub(super) placed: &'a FxHashSet<DeclId>,
+    pub(super) anon: Option<&'a mangle::AnonIds>,
 }
 
-/// Whether g++ `version` names `d` as kiln does.
-pub(super) fn agrees(unit: Unit<'_>, version: u32, d: DeclId) -> Result<(), Reason> {
-    shapes(unit, d).verdict(version)
+/// Which table the proof covers. The common proof uses clang's numbering
+/// and substitutions. A GNU-specific answer needs its own complete walk.
+#[derive(Clone, Copy)]
+pub(super) enum Spelling {
+    Common,
+    Gnu,
+}
+
+/// The spelling proved for g++ `version`.
+pub(super) fn agrees(unit: Unit<'_>, version: u32, d: DeclId) -> Result<Spelling, Reason> {
+    // Only these parts can have a different proof in the GNU table.
+    const GNU: Shapes = Shapes::of(&[
+        Shape::ScopedValue,
+        Shape::StructorLocal,
+        Shape::UnnumberedClosure,
+        Shape::MemberClosure,
+        Shape::VariableClosure,
+        Shape::UnplacedClosure,
+        Shape::ClosureConversion,
+        Shape::Invoker,
+        Shape::InternalTemplate,
+        Shape::ParameterType,
+        Shape::AutoParameter,
+        Shape::Constraint,
+        Shape::Expression,
+        Shape::WrittenType,
+        Shape::TableType,
+    ]);
+    let forms = shapes(unit, d);
+    let common = forms.verdict(version).and_then(|()| {
+        // Clang's __invoke cannot stand for GNU's _FUN.
+        if mangle::is_closure_invoker(unit.ast, d) {
+            Err(Reason::NotModelled)
+        } else {
+            Ok(Spelling::Common)
+        }
+    });
+    // What is known of a part in the GNU table says nothing beside a part
+    // that no table has, nor beside an abi tag.
+    let rest = Shapes(forms.0 & !GNU.0);
+    if rest.0 & !Shapes::TESTED.0 != 0 || forms.0 & Shapes::TAGS.0 != 0 {
+        return common.map_err(|_| rest.verdict(version).err().unwrap_or(Reason::NotModelled));
+    }
+    if (version == 16 && forms.has(Shape::UnnamedMember))
+        || forms.has(Shape::Label)
+        || forms.has(Shape::Plain)
+    {
+        return common;
+    }
+    let anon = unit.anon.ok_or(Reason::NotModelled)?;
+    match table::check(unit.ast, version, anon, d) {
+        None => common,
+        Some(Ok(())) => Ok(Spelling::Gnu),
+        Some(Err(reason)) => {
+            // That a form is known to differ says more, but for those whose
+            // difference the GNU table writes wherever they stand.
+            const WRITTEN: Shapes = Shapes::of(&[Shape::ParameterType, Shape::InternalTemplate]);
+            let known = Shapes(forms.0 & !WRITTEN.0);
+            Err(match known.verdict(version) {
+                Err(Reason::KnownDivergence) => Reason::KnownDivergence,
+                _ => reason,
+            })
+        }
+    }
 }
 
 /// Whether `d`, its type or a scope of it has an attribute that is not known
@@ -697,7 +772,7 @@ impl<'a> Components<'a> {
 /// variable `d` from the name kiln does. It mangles a variable with C
 /// language linkage for them, its namespace included; clang and kiln write
 /// the plain name. The caller refuses an asm label and abi tags.
-pub(super) fn derives(unit: Unit<'_>, version: u32, d: DeclId) -> Result<(), Reason> {
+pub(super) fn derives(unit: Unit<'_>, version: u32, d: DeclId) -> Result<Spelling, Reason> {
     if is_scoped_c(unit.ast, d) {
         return Err(Reason::KnownDivergence);
     }
@@ -1067,8 +1142,18 @@ impl<'a> Form<'a> {
         if member {
             self.add(Shape::MemberClosure);
         }
-        if self.unit.apart.contains(&d) {
+        if self.unit.apart.contains(&d)
+            || self.unit.anon.is_some_and(|a| a.is_counted_apart(ast, d))
+        {
             self.add(Shape::ApartClosure);
+        }
+        // No table has the tag of a variable beside its closure types.
+        if m.number == 0
+            && ast.closure_owner(d).is_some_and(|o| {
+                ast.decls.get(o).kind() == DeclKind::Var && mangle::abi_tags(ast, o).is_some()
+            })
+        {
+            self.add(Shape::Other);
         }
         // The variable whose initializer the closure type is in is written.
         if let Some(c) = m.context.filter(|_| m.number != 0) {
@@ -1099,7 +1184,7 @@ impl<'a> Form<'a> {
                 if p.variadic() {
                     self.add(Shape::Variadic);
                 }
-                self.closure_tags(p.ret(), depth);
+                self.result_tags(op, p.ret(), depth);
             }
             _ => self.add(Shape::Other),
         }
@@ -1113,6 +1198,34 @@ impl<'a> Form<'a> {
         if !self.unnamed_type(q, depth).is_empty() {
             self.add(Shape::ClosureTag);
         }
+    }
+
+    /// The abi tags of result `q` of call operator `op`. The scopes of a
+    /// closure type of `op` itself lead back to `op`: only its signature is
+    /// walked.
+    fn result_tags(&mut self, op: DeclId, q: QualType, depth: u32) {
+        let ast = self.ast;
+        let own = match ast.types.canonical_view(q) {
+            TypeView::Record(c) => mangle::effective_ctx(ast, c)
+                .filter(|&f| ast.first(f) == ast.first(op))
+                .and_then(|_| ast.closure_lambda(c)),
+            _ => None,
+        };
+        let Some(l) = own else { return self.closure_tags(q, depth) };
+        let inner = ast.exprs.lambdas.get(l).call_op;
+        let proto = |f| ast.types.proto(ast.decls.get(f).ty()?).copied();
+        let Some((depth, (inner, p))) =
+            depth.checked_sub(1).zip(inner.and_then(|f| Some((f, proto(f)?))))
+        else {
+            return self.add(Shape::Other);
+        };
+        if is_attributed(self.unit, inner) {
+            self.add(Shape::Attribute);
+        }
+        for &t in ast.types.params(&p) {
+            self.closure_tags(t, depth);
+        }
+        self.result_tags(inner, p.ret(), depth);
     }
 
     /// Whether template `t` is constrained: g++ writes no constraint into
@@ -1276,8 +1389,12 @@ impl<'a> Form<'a> {
         };
         inner.ty(q, depth);
         // Where g++ looks for a tag is proven for the forms it is proven to
-        // name alike.
-        self.shapes.0 |= inner.shapes.0;
+        // name alike. How it counts closure types says nothing about a tag.
+        let mut shapes = inner.shapes;
+        if inner.tags.is_empty() {
+            shapes.0 &= !Shapes::COUNTED.0;
+        }
+        self.shapes.0 |= shapes.0;
         inner.tags
     }
 
@@ -1514,6 +1631,14 @@ impl<'a> Form<'a> {
                 concept: None,
                 ..
             } => self.add(Shape::Placeholder),
+            TypeView::Decltype { .. }
+            | TypeView::DependentDecltype(_)
+            | TypeView::Auto { concept: Some(_), .. } => {
+                self.add(Shape::TableType);
+                if self.names_scoped_value(q, depth) {
+                    self.add(Shape::ScopedValue);
+                }
+            }
             _ => {
                 self.add(Shape::Other);
                 if self.names_scoped_value(q, depth) {
@@ -1526,7 +1651,7 @@ impl<'a> Form<'a> {
     fn function_type(&mut self, p: &FuncProto, depth: u32) {
         let ast = self.ast;
         self.add(Shape::FunctionType);
-        if self.unit.marks.function_types {
+        if self.unit.marks.function_types || !marks::is_plain(p.info()) {
             self.add(Shape::Attribute);
         }
         self.function_form(p);
@@ -1699,6 +1824,10 @@ impl<'a> Form<'a> {
                 false
             }
             TypeView::TemplateSpecialization { .. } => false,
+            TypeView::Decltype { .. } | TypeView::DependentDecltype(_) => {
+                self.add(Shape::TableType);
+                false
+            }
             v => {
                 if let Some(t) = one_type(&v) {
                     return self.scoped_in_alias(t, depth);

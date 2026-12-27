@@ -3937,11 +3937,7 @@ impl WrittenRefs {
             _ => template,
         };
         let names = names.for_key_arguments();
-        let parameter = if matches!(kind, SubstKind::DefaultArg | SubstKind::NttpType) {
-            DeclId::try_new(extra)
-        } else {
-            None
-        };
+        let parameter = Self::key_parameter(kind, extra);
         if kind == SubstKind::Deduction {
             names.write_key_function(shown, out);
         } else {
@@ -3966,6 +3962,21 @@ impl WrittenRefs {
             }
             let _ = write!(out, "/e{}", d.explicit_count);
         }
+    }
+
+    /// The template parameter that a key of `kind` with `extra` is about.
+    fn key_parameter(kind: SubstKind, extra: u32) -> Option<DeclId> {
+        matches!(kind, SubstKind::DefaultArg | SubstKind::NttpType)
+            .then(|| DeclId::try_new(extra))
+            .flatten()
+    }
+
+    /// The declaration of its template that the text of key `id` names by
+    /// position ([`Self::write_key_identity`]): a definition, when there is
+    /// one.
+    pub fn subst_key_origin(&self, ast: &crate::Ast, sm: &SourceManager, id: SubstKeyId) -> DeclId {
+        let k = self.subst_key(id);
+        dump_names(ast, sm).key_decl_origin(k.template, Self::key_parameter(k.kind, k.extra))
     }
 
     /// Whether the header of a key with this identity has a part known to
@@ -4101,6 +4112,22 @@ impl WrittenRefs {
         l
     }
 
+    /// The lines that say where the counted misses of a key stand.
+    fn dump_miss_lines(
+        &self,
+        ast: &crate::Ast,
+        sm: &SourceManager,
+        id: SubstKeyId,
+        key: &str,
+        pos: &dyn Fn(Loc) -> String,
+        out: &mut String,
+    ) {
+        for m in self.subst_miss_places(ast, sm, id) {
+            let (at, word) = (pos(m.at), m.reason.spelling());
+            let _ = writeln!(out, "keys  {key} miss-at={at} reason={word}");
+        }
+    }
+
     /// What the account of `id` holds beside the entries and delegations it
     /// names: misses, a divergence, left-out text and a bare missing place.
     fn charges_without_entry(&self, id: SubstKeyId) -> usize {
@@ -4207,6 +4234,7 @@ impl WrittenRefs {
                     let misses = self.subst_misses(id);
                     if misses != 0 {
                         let _ = writeln!(body, "keys  {key} unaccounted-misses={misses}");
+                        self.dump_miss_lines(ast, sm, id, &key, pos, &mut body);
                     }
                     let place = self.subst_place_charged(id);
                     if place {

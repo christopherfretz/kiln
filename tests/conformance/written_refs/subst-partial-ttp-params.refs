@@ -129,6 +129,7 @@ keys  key=partial:PForeign@67:27<S, Foo<S, IntHolder>> place=unplaced reason=unr
 keys  key=partial:PForeign@67:27<S, Foo<S, IntHolder>> root[0]=S
 keys  key=partial:PForeign@67:27<S, Foo<S, IntHolder>> root[1]=Foo<S, IntHolder>
 keys  key=partial:PForeign@67:27<S, Foo<S, IntHolder>> unaccounted-misses=1
+keys  key=partial:PForeign@67:27<S, Foo<S, IntHolder>> miss-at=67:27 reason=miss-in-key
 keys  key=partial:PNested@44:8<S, OuterHolder<IntHolder>> rows=3 unaccounted=0 cert=1
 keys  key=partial:PNested@44:8<S, OuterHolder<IntHolder>> place=written:nns@90:15
 keys  key=partial:PNested@44:8<S, OuterHolder<IntHolder>> place=unplaced reason=unrecorded-selection

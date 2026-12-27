@@ -18,10 +18,13 @@ use crate::mangle::{self, AnonIds, Structor};
 
 mod closures;
 mod gnu;
+mod gnu_closures;
 mod initializer;
 mod locals;
 mod marks;
 mod places;
+
+use gnu::Spelling;
 
 /// A family of compilers that share a mangler.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -29,7 +32,7 @@ pub enum Family {
     /// `clang++`: versions 19 and 22 are modelled.
     Clang,
     /// `g++`: versions 13, 14 and 16 are modelled, for the declarations
-    /// proved to be named as clang names them.
+    /// whose names a test proves equal.
     Gnu,
 }
 
@@ -211,6 +214,7 @@ pub fn unit_symbols(ast: &Ast, compiler: Compiler) -> Vec<UnitSymbol> {
         compiler,
         emit,
         anon: AnonIds::new().with_clang_compat(level),
+        gnu_names: None,
         locals: FxHashMap::default(),
         apart_locals: FxHashSet::default(),
         apart_closures: FxHashSet::default(),
@@ -228,9 +232,21 @@ pub fn unit_symbols(ast: &Ast, compiler: Compiler) -> Vec<UnitSymbol> {
         }
         let shared = locals::shared_numbers(ast, &emit);
         let mut apart = locals::redeclared_tags(ast);
-        apart.extend(closures::counted_apart(ast));
         unit.apart_closures = closures::beside_requirements(ast);
         apart.extend(&unit.apart_closures);
+        if compiler.family == Family::Gnu {
+            let v = compiler.version;
+            let closures = gnu_closures::numbers(ast, &emit, v, &unit.apart_closures);
+            apart.extend(closures.beside_static);
+            unit.gnu_names = Some(Box::new(
+                AnonIds::new()
+                    .with_clang_compat(level)
+                    .with_gnu_qualifiers()
+                    .with_gnu_names(v, closures.numbers)
+                    .with_doubts(shared.clone(), apart.clone()),
+            ));
+        }
+        apart.extend(closures::counted_apart(ast));
         unit.apart_locals = locals::beside_anonymous_unions(ast);
         unit.locals = locals::settled_indices(ast, &emit);
         unit.locals.retain(|d, _| !shared.contains(d));
@@ -264,6 +280,8 @@ struct Unit<'a> {
     compiler: Compiler,
     emit: Emit<'a>,
     anon: AnonIds,
+    /// Only for names proved with the GNU spelling rules.
+    gnu_names: Option<Box<AnonIds>>,
     /// The settled discriminator indices of static locals.
     locals: FxHashMap<DeclId, u32>,
     /// The static locals every family counts otherwise than kiln does.
@@ -305,14 +323,19 @@ impl Unit<'_> {
     /// the unit's alone to give.
     fn spelled(
         &mut self,
+        spelling: Spelling,
         spell: impl Fn(&Ast, &mut AnonIds) -> String,
     ) -> Result<SymbolName, Reason> {
-        let literals = self.anon.reflection_literals();
-        let name = spell(self.ast, &mut self.anon);
-        let unmangleable = !self.anon.take_unmangleable().is_empty();
-        let unlaid = !self.anon.take_unlaid_member_pointers().is_empty();
-        let (unsettled, diverges) = self.anon.take_doubts();
-        let ordered = self.anon.take_order_dependent_ids() || unsettled;
+        let anon = match spelling {
+            Spelling::Common => &mut self.anon,
+            Spelling::Gnu => self.gnu_names.as_deref_mut().ok_or(Reason::NotModelled)?,
+        };
+        let literals = anon.reflection_literals();
+        let name = spell(self.ast, anon);
+        let unmangleable = !anon.take_unmangleable().is_empty();
+        let unlaid = !anon.take_unlaid_member_pointers().is_empty();
+        let (unsettled, diverges) = anon.take_doubts();
+        let ordered = anon.take_order_dependent_ids() || unsettled;
         if unmangleable {
             return Err(Reason::Unmangleable);
         }
@@ -320,7 +343,7 @@ impl Unit<'_> {
         if diverges || (name.contains("L_Z") && names_anonymous_member(self.ast, spell)) {
             return Err(Reason::KnownDivergence);
         }
-        if unlaid || ordered || name.is_empty() || self.anon.reflection_literals() != literals {
+        if unlaid || ordered || name.is_empty() || anon.reflection_literals() != literals {
             return Err(Reason::NotComputed);
         }
         // LLVM's "no prefix" marker, which a written label may begin with,
@@ -333,6 +356,7 @@ impl Unit<'_> {
     fn own_name(
         &mut self,
         d: DeclId,
+        spelling: Spelling,
         spell: impl Fn(&Ast, &mut AnonIds) -> String,
     ) -> Result<SymbolName, Reason> {
         // Kiln emits a label that is not UTF-8 with replacement characters.
@@ -348,7 +372,7 @@ impl Unit<'_> {
         if mangle::is_vectorcall_fn(self.ast, d) {
             return Err(Reason::NotComputed);
         }
-        self.spelled(spell)
+        self.spelled(spelling, spell)
     }
 
     /// [`Self::spelled`] for a symbol derived from `d`'s name. The
@@ -357,18 +381,19 @@ impl Unit<'_> {
     fn derived_name(
         &mut self,
         d: DeclId,
+        spelling: Spelling,
         spell: impl Fn(&Ast, &mut AnonIds) -> String,
     ) -> Result<SymbolName, Reason> {
         if mangle::asm_label_bytes(self.ast, d).is_some() {
             return Err(Reason::KnownDivergence);
         }
-        self.spelled(spell)
+        self.spelled(spelling, spell)
     }
 
     /// Whether the family names `d` as kiln does.
-    fn agrees(&self, d: DeclId) -> Result<(), Reason> {
+    fn agrees(&self, d: DeclId) -> Result<Spelling, Reason> {
         match self.compiler.family {
-            Family::Clang => Ok(()),
+            Family::Clang => Ok(Spelling::Common),
             Family::Gnu => gnu::agrees(self.gnu(), self.compiler.version, d),
         }
     }
@@ -377,12 +402,12 @@ impl Unit<'_> {
     /// functions of non-local variable `d` as kiln does. Kiln derives those
     /// of a variable with C language linkage from the plain name, the
     /// compilers with its abi tags.
-    fn derives(&self, d: DeclId) -> Result<(), Reason> {
+    fn derives(&self, d: DeclId) -> Result<Spelling, Reason> {
         if mangle::is_extern_c(self.ast, d) && mangle::var_has_tags(self.ast, d) {
             return Err(Reason::KnownDivergence);
         }
         match self.compiler.family {
-            Family::Clang => Ok(()),
+            Family::Clang => Ok(Spelling::Common),
             Family::Gnu => gnu::derives(self.gnu(), self.compiler.version, d),
         }
     }
@@ -399,6 +424,7 @@ impl Unit<'_> {
             apart: &self.apart_closures,
             marks: &self.marks,
             placed: &self.placed,
+            anon: self.gnu_names.as_deref(),
         }
     }
 
@@ -466,8 +492,8 @@ impl Unit<'_> {
         };
         if variants.is_empty() {
             self.row(subject, Role::Declaration, state, |u| {
-                u.agrees(d)?;
-                u.own_name(d, |ast, anon| mangle::mangle_decl(ast, anon, d))
+                let spelling = u.agrees(d)?;
+                u.own_name(d, spelling, |ast, anon| mangle::mangle_decl(ast, anon, d))
             });
         } else {
             for &v in variants {
@@ -496,8 +522,8 @@ impl Unit<'_> {
         {
             return Err(Reason::NoSymbol);
         }
-        self.agrees(d)?;
-        self.own_name(d, |ast, anon| mangle::mangle_structor(ast, anon, d, v))
+        let spelling = self.agrees(d)?;
+        self.own_name(d, spelling, |ast, anon| mangle::mangle_structor(ast, anon, d, v))
     }
 
     /// The comdat of the variants of `d`, as code generation decides it
@@ -530,8 +556,8 @@ impl Unit<'_> {
         if !has {
             return Err(Reason::NoSymbol);
         }
-        self.agrees(d)?;
-        self.derived_name(d, |ast, anon| mangle::mangle_structor_comdat(ast, anon, d))
+        let spelling = self.agrees(d)?;
+        self.derived_name(d, spelling, |ast, anon| mangle::mangle_structor_comdat(ast, anon, d))
     }
 
     // ---- variables -----------------------------------------------------
@@ -574,8 +600,8 @@ impl Unit<'_> {
         }
         let state = self.variable_state(d);
         self.row(subject, Role::Declaration, state, |u| {
-            u.agrees(d)?;
-            u.own_name(d, |ast, anon| mangle::mangle_decl(ast, anon, d))
+            let spelling = u.agrees(d)?;
+            u.own_name(d, spelling, |ast, anon| mangle::mangle_decl(ast, anon, d))
         });
         if self.emit.var_is_inline(d)
             || self.emit.var_instantiation_linkage(d).is_some()
@@ -626,7 +652,6 @@ impl Unit<'_> {
     }
 
     fn local_index(&self, d: DeclId) -> Result<u32, Reason> {
-        self.agrees(d)?;
         self.locals.get(&d).copied().ok_or(Reason::NotComputed)
     }
 
@@ -646,16 +671,18 @@ impl Unit<'_> {
 
     fn static_local(&mut self, d: DeclId) -> Result<SymbolName, Reason> {
         self.counted_alike(d)?;
+        let spelling = self.agrees(d)?;
         let index = self.local_index(d)?;
-        self.own_name(d, |ast, anon| mangle::mangle_static_local(ast, anon, d, index))
+        self.own_name(d, spelling, |ast, anon| mangle::mangle_static_local(ast, anon, d, index))
     }
 
     fn static_local_guard(&mut self, d: DeclId) -> Result<SymbolName, Reason> {
         self.counted_alike(d)?;
         self.exists(d, self.needs_init(d))?;
         self.unreferenced(d)?;
+        let spelling = self.agrees(d)?;
         let index = self.local_index(d)?;
-        self.derived_name(d, |ast, anon| mangle::mangle_guard(ast, anon, d, index))
+        self.derived_name(d, spelling, |ast, anon| mangle::mangle_guard(ast, anon, d, index))
     }
 
     /// Whether the family gives variable `d` internal linkage. g++ before 16
@@ -713,8 +740,8 @@ impl Unit<'_> {
         }
         self.exists(d, self.needs_init(d))?;
         self.unreferenced(d)?;
-        self.derives(d)?;
-        self.derived_name(d, |ast, anon| mangle::mangle_guard(ast, anon, d, 0))
+        let spelling = self.derives(d)?;
+        self.derived_name(d, spelling, |ast, anon| mangle::mangle_guard(ast, anon, d, 0))
     }
 
     /// Whether `thread_local` variable `d` is initialized or destroyed by
@@ -741,8 +768,10 @@ impl Unit<'_> {
 
     fn tls_name(&mut self, d: DeclId, prefix: &str) -> Result<SymbolName, Reason> {
         self.unreferenced(d)?;
-        self.derives(d)?;
-        self.derived_name(d, |ast, anon| mangle::mangle_thread_local(ast, anon, d, prefix))
+        let spelling = self.derives(d)?;
+        self.derived_name(d, spelling, |ast, anon| {
+            mangle::mangle_thread_local(ast, anon, d, prefix)
+        })
     }
 
     fn tls_wrapper(&mut self, d: DeclId) -> Result<SymbolName, Reason> {

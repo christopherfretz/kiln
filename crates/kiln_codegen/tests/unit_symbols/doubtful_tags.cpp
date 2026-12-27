@@ -80,9 +80,7 @@ void use() {
 // left _ZN6HolderIiE2InB1hIcE1gEv
 // left _ZNK1RUl1XB1tE_clES0_
 // left _ZNK1RUlR1XB1tE_clES1_
-// left _ZNK2igMUlRT_E_clI1XB1tEEDaS0_
 // left _ZNK2igMUlRT_E_clI1XB1tEEDaS1_
-// left _ZNK2ivMUlR1XB1tE_clES0_
 // left _ZNK2ivMUlR1XB1tE_clES1_
 // left _ZZ2inN1c3StrEENKUlS0_E_clES0_
 // left _ZZ7throughI1XB1tERT_S2_ENKUlRS0_zE_clES3_z

@@ -1,0 +1,97 @@
+13:45-13:46  nns  'T' -> T@13:17 in=Missing@13:26
+13:48-13:55  type  'missing' -> (dependent) q=13:45 in=Missing@13:26 dep-lookup=type-member
+13:48-13:55  type  'missing' -> (unresolved) key=alias:Missing@13:26<X> naming=X@15:8 failed
+23:29-23:30  type  'T' -> T@23:17 in=C@23:27
+23:46-23:47  nns  'T' -> T@23:17 in=C@23:27
+23:49-23:56  type  'missing' -> (dependent) q=23:46 in=C@23:27 dep-lookup=type-member
+23:49-23:56  type  'missing' -> (unresolved) key=partial:C@23:27<X, void> naming=X@15:8 failed
+23:32-23:36  template  'Void' -> Void@11:27 in=C@23:27 routes=ord(::->Void@11:27)
+23:27-23:28  spec-target  'C' -> C@22:41 in=C@23:27
+26:37-26:38  type  'T' -> T@26:17 in=V@26:35
+26:54-26:55  nns  'T' -> T@26:17 in=V@26:35
+26:57-26:64  type  'missing' -> (dependent) q=26:54 in=V@26:35 dep-lookup=type-member
+26:57-26:64  type  'missing' -> (unresolved) key=partial:V@26:35<X, void> naming=X@15:8 failed
+26:40-26:44  template  'Void' -> Void@11:27 in=V@26:35 routes=ord(::->Void@11:27)
+26:35-26:36  spec-target  'V' -> V@25:49 in=V@26:35
+29:40-29:41  type  'T' -> T@29:17 in=Call@29:35
+29:57-29:61  expr  'pick' -> (dependent) in=Call@29:35 held def=0+adl
+29:57-29:61  expr  'pick' -> (unresolved) key=partial:Call@29:35<X, void> how=adl adl-ns=:: adl-cls=X@15:8 adl-bring=::<-X@15:8 routes=none failed
+29:62-29:63  type  'T' -> T@29:17 in=Call@29:35
+29:43-29:47  template  'Void' -> Void@11:27 in=Call@29:35 routes=ord(::->Void@11:27)
+29:35-29:39  spec-target  'Call' -> Call@28:49 in=Call@29:35
+35:41-35:42  type  'T' -> T@35:17 in=Alias@35:35
+35:57-35:58  type  'T' -> T@35:17 in=Alias@35:35
+35:49-35:56  template  'Missing' -> Missing@13:26 in=Alias@35:35 routes=ord(::->Missing@13:26)
+35:44-35:48  template  'Void' -> Void@11:27 in=Alias@35:35 routes=ord(::->Void@11:27)
+35:35-35:40  spec-target  'Alias' -> Alias@34:49 in=Alias@35:35
+39:23-39:24  type  'T' -> T@38:17 in=Inside@39:16
+39:35-39:36  type  'T' -> T@38:17 in=Inside@39:16
+39:45-39:46  type  'T' -> T@38:17 in=Inside@39:16
+39:31-39:34  nns  'Arr' -> Arr@12:34 in=Inside@39:16 routes=ord(::->Arr@12:34)
+39:62-39:63  nns  'T' -> T@38:17 in=(anonymous)@39:72
+39:65-39:72  type  'missing' -> (dependent) q=39:62 in=(anonymous)@39:72 dep-lookup=type-member
+39:65-39:72  type  'missing' -> (unresolved) key=partial:Inside@39:16<X, int (Arr<X, 4>::*)(int)> naming=X@15:8 failed
+39:16-39:22  spec-target  'Inside' -> Inside@37:42 in=Inside@39:16
+46:17-46:18  type  'X' -> X@15:8 in=static_assert@46:1 routes=ord(::->X@15:8)
+46:15-46:16  nns  'C' -> C@22:41 in=static_assert@46:1 routes=ord(::->C@22:41)
+46:21-46:22  expr  'v' -> C<X>::v@22:67 q=46:15 in=static_assert@46:1
+46:26-46:31  expr  'given' -> given@44:16 in=static_assert@46:1 routes=ord(::->given@44:16)
+47:17-47:18  type  'X' -> X@15:8 in=static_assert@47:1 routes=ord(::->X@15:8)
+47:15-47:16  expr  'V' -> V@25:49 found=V@25:49 in=static_assert@47:1 routes=ord(::->V@25:49)
+47:23-47:28  expr  'given' -> given@44:16 in=static_assert@47:1 routes=ord(::->given@44:16)
+48:20-48:21  type  'X' -> X@15:8 in=static_assert@48:1 routes=ord(::->X@15:8)
+48:15-48:19  expr  'Call' -> Call@28:49 found=Call@28:49 in=static_assert@48:1 routes=ord(::->Call@28:49)
+48:26-48:31  expr  'given' -> given@44:16 in=static_assert@48:1 routes=ord(::->given@44:16)
+49:21-49:22  type  'X' -> X@15:8 in=static_assert@49:1 routes=ord(::->X@15:8)
+49:15-49:20  expr  'Alias' -> Alias@34:49 found=Alias@34:49 in=static_assert@49:1 routes=ord(::->Alias@34:49)
+49:27-49:32  expr  'given' -> given@44:16 in=static_assert@49:1 routes=ord(::->given@44:16)
+50:22-50:23  type  'X' -> X@15:8 in=static_assert@50:1 routes=ord(::->X@15:8)
+50:34-50:35  type  'X' -> X@15:8 in=static_assert@50:1 routes=ord(::->X@15:8)
+50:44-50:45  type  'X' -> X@15:8 in=static_assert@50:1 routes=ord(::->X@15:8)
+50:30-50:33  nns  'Arr' -> Arr@12:34 in=static_assert@50:1 routes=ord(::->Arr@12:34)
+50:15-50:21  expr  'Inside' -> Inside@37:42 found=Inside@37:42 in=static_assert@50:1 routes=ord(::->Inside@37:42)
+50:61-50:66  expr  'given' -> given@44:16 in=static_assert@50:1 routes=ord(::->given@44:16)
+keys  key=alias:Missing@13:26<X> rows=1 unaccounted=0 failed cert=1
+keys  key=alias:Missing@13:26<X> fail=sema_typename_nested_not_found at=13:48
+keys  key=alias:Missing@13:26<X> place=subst:partial:Alias@35:35<X, void>
+keys  key=partial:Alias@35:35<X, void> rows=0 unaccounted=0 failed cert=1
+keys  key=partial:Alias@35:35<X, void> fail=child child=alias:Missing@13:26<X>
+keys  key=partial:Alias@35:35<X, void> delegation=alias:Missing@13:26<X>
+keys  key=partial:Alias@35:35<X, void> place=written:expr@49:15
+keys  key=partial:Alias@35:35<X, void> root[0]=X
+keys  key=partial:Alias@35:35<X, void> root[1]=failed
+keys  key=partial:C@23:27<X, void> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:C@23:27<X, void> fail=sema_typename_nested_not_found at=23:49
+keys  key=partial:C@23:27<X, void> place=written:nns@46:15
+keys  key=partial:C@23:27<X, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:C@23:27<X, void> root[0]=X
+keys  key=partial:C@23:27<X, void> root[1]=failed
+keys  key=partial:Call@29:35<X, void> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:Call@29:35<X, void> fail=sema_undeclared_var_use at=29:57
+keys  key=partial:Call@29:35<X, void> place=written:expr@48:15
+keys  key=partial:Call@29:35<X, void> root[0]=X
+keys  key=partial:Call@29:35<X, void> root[1]=failed
+keys  key=partial:Inside@39:16<X, int (Arr<X, 4>::*)(int)> rows=1 unaccounted=1 failed cert=0
+keys  key=partial:Inside@39:16<X, int (Arr<X, 4>::*)(int)> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:Inside@39:16<X, int (Arr<X, 4>::*)(int)> skipped-reason=unknown:1
+keys  key=partial:Inside@39:16<X, int (Arr<X, 4>::*)(int)> skipped-at=39:23 reason=unknown
+keys  key=partial:Inside@39:16<X, int (Arr<X, 4>::*)(int)> fail=sema_typename_nested_not_found at=39:65
+keys  key=partial:Inside@39:16<X, int (Arr<X, 4>::*)(int)> place=written:expr@50:15
+keys  key=partial:Inside@39:16<X, int (Arr<X, 4>::*)(int)> root[0]=X
+keys  key=partial:Inside@39:16<X, int (Arr<X, 4>::*)(int)> root[1]=failed
+keys  key=partial:V@26:35<X, void> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:V@26:35<X, void> fail=sema_typename_nested_not_found at=26:57
+keys  key=partial:V@26:35<X, void> place=written:expr@47:15
+keys  key=partial:V@26:35<X, void> root[0]=X
+keys  key=partial:V@26:35<X, void> root[1]=failed
+token-less  46:21  builtin-conversion -> (builtin) in=static_assert@46:1 how=builtin
+token-less  46:26  builtin-conversion -> (builtin) in=static_assert@46:1 how=builtin
+token-less  47:15  builtin-conversion -> (builtin) in=static_assert@47:1 how=builtin
+token-less  47:23  builtin-conversion -> (builtin) in=static_assert@47:1 how=builtin
+token-less  48:15  builtin-conversion -> (builtin) in=static_assert@48:1 how=builtin
+token-less  48:26  builtin-conversion -> (builtin) in=static_assert@48:1 how=builtin
+token-less  49:15  builtin-conversion -> (builtin) in=static_assert@49:1 how=builtin
+token-less  49:27  builtin-conversion -> (builtin) in=static_assert@49:1 how=builtin
+token-less  50:15  builtin-conversion -> (builtin) in=static_assert@50:1 how=builtin
+token-less  50:37  builtin-conversion -> (builtin) in=static_assert@50:1 how=builtin
+token-less  50:61  builtin-conversion -> (builtin) in=static_assert@50:1 how=builtin

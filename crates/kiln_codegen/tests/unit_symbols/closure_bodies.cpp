@@ -78,32 +78,41 @@ int use() { stmts(1); disc<0>(1); disc<1>(1); disc<1>('c'); caps(1); nest(1); ce
     constexpr int z = cv(1); bnd(); un(); cs(1); trail(1); ne2(); req(); C c; c.m(); (int)c;
 TC<int>().m(); TC<char>().n(1L); TC<int>::s(); gen(); ret()(1); ret2().g(); cc(); si(); ai();
 outer_with_default(); return z; }
-// idle _Z5blocki _Z5sink2i _ZN1R{C1,C2,C5,D1,D2,D5}Ev _ZN2TCIcE{C1,C2,C5}Ev _ZN2TCIcE1mEv
-// idle _ZN2TCIcE1sEv _ZN2TCIiE{C1,C2,C5}Ev _ZZ2ccENUliE_{D1,D2,D5}Ev _ZZ2ceiENUliE_{D1,D2,D5}Ev
-// idle _ZZ2cviENKUliE_clEi _ZZ2cviENUliE_{D1,D2,D5}Ev _ZZ3genvENUlT_DpT0_E_{D1,D2,D5}Ev
-// idle _ZZ3genvENUlTniRAT__iE_{D1,D2,D5}Ev _ZZ3genvENUlTyT_iE_{D1,D2,D5}Ev
-// idle _ZZ4capsiENUliE0_{D1,D2,D5}Ev _ZZ4capsiENUliE1_{D1,D2,D5}Ev _ZZ4capsiENUliE2_{D1,D2,D5}Ev
-// idle _ZZ4capsiENUliE_{D1,D2,D5}Ev _ZZ4discILi0EiEiT0_ENUlT_E_{D1,D2,D5}Ev
-// idle _ZZ4discILi0EiEiT0_ENUliE0_{D1,D2,D5}Ev _ZZ4discILi0EiEiT0_ENUliE_{D1,D2,D5}Ev
-// idle _ZZ4discILi1EcEiT0_ENUlT_E_{D1,D2,D5}Ev _ZZ4discILi1EcEiT0_ENUliE0_{D1,D2,D5}Ev
-// idle _ZZ4discILi1EcEiT0_ENUliE_{D1,D2,D5}Ev _ZZ4discILi1EiEiT0_ENUlT_E_{D1,D2,D5}Ev
-// idle _ZZ4discILi1EiEiT0_ENUliE0_{D1,D2,D5}Ev _ZZ4discILi1EiEiT0_ENUliE_{D1,D2,D5}Ev
-// idle _ZZ4nestiENUliE_{D1,D2,D5}Ev _ZZ5stmtsiENKUliE9_clEi _ZZ5stmtsiENUliE0_{D1,D2,D5}Ev
-// idle _ZZ5stmtsiENUliE10_{D1,D2,D5}Ev _ZZ5stmtsiENUliE11_{D1,D2,D5}Ev
-// idle _ZZ5stmtsiENUliE12_{D1,D2,D5}Ev _ZZ5stmtsiENUliE13_{D1,D2,D5}Ev
-// idle _ZZ5stmtsiENUliE14_{D1,D2,D5}Ev _ZZ5stmtsiENUliE15_{D1,D2,D5}Ev
-// idle _ZZ5stmtsiENUliE16_{D1,D2,D5}Ev _ZZ5stmtsiENUliE17_{D1,D2,D5}Ev
-// idle _ZZ5stmtsiENUliE18_{D1,D2,D5}Ev _ZZ5stmtsiENUliE19_{D1,D2,D5}Ev
-// idle _ZZ5stmtsiENUliE1_{D1,D2,D5}Ev _ZZ5stmtsiENUliE20_{D1,D2,D5}Ev
-// idle _ZZ5stmtsiENUliE21_{D1,D2,D5}Ev _ZZ5stmtsiENUliE22_{D1,D2,D5}Ev
-// idle _ZZ5stmtsiENUliE23_{D1,D2,D5}Ev _ZZ5stmtsiENUliE2_{D1,D2,D5}Ev
-// idle _ZZ5stmtsiENUliE3_{D1,D2,D5}Ev _ZZ5stmtsiENUliE4_{D1,D2,D5}Ev
-// idle _ZZ5stmtsiENUliE5_{D1,D2,D5}Ev _ZZ5stmtsiENUliE6_{D1,D2,D5}Ev
-// idle _ZZ5stmtsiENUliE7_{D1,D2,D5}Ev _ZZ5stmtsiENUliE8_{D1,D2,D5}Ev
-// idle _ZZ5stmtsiENUliE9_{D1,D2,D5}Ev _ZZ5stmtsiENUliE_{D1,D2,D5}Ev
-// idle _ZZN1CcviEvENUliE_{D1,D2,D5}Ev _ZZN2TCIcE1nIlEET_S2_ENUlclE_{D1,D2,D5}Ev
-// idle _ZZN2TCIiE1mEvENUliE_{D1,D2,D5}Ev _ZZN2TCIiE1sEvENUlDpT_E_{D1,D2,D5}Ev
-// idle _ZZNK1C1mEvENUliE_{D1,D2,D5}Ev _ZZZ4discILi0EiEiT0_ENKUlT_E_clIiEEDaS1_ENUliE_{D1,D2,D5}Ev
+// idle _Z5blocki _Z5sink2i _ZN1R{C1,C2,C5,D1,D2,D5}Ev _ZN2TCIcE1mEv _ZN2TCIcE1sEv
+// idle _ZN2TCIcE{C1,C2,C5}Ev _ZN2TCIiE{C1,C2,C5}Ev _ZZ2ccENUliE_{D1,D2,D5}Ev
+// idle _ZZ2ceiENUliE_{D1,D2,D5}Ev _ZZ2cviENKUliE_clEi _ZZ2cviENUliE_{D1,D2,D5}Ev
+// idle _ZZ3genvENUlT_DpT0_E_{D1,D2,D5}Ev _ZZ3genvENUlTniRAT__iE_{D1,D2,D5}Ev
+// idle _ZZ3genvENUlTyT_iE_{D1,D2,D5}Ev _ZZ3reqvENUlT_E_{D1,D2,D5}Ev _ZZ4capsiENUliE0_{D1,D2,D5}Ev
+// idle _ZZ4capsiENUliE1_{D1,D2,D5}Ev _ZZ4capsiENUliE2_{D1,D2,D5}Ev _ZZ4capsiENUliE_{D1,D2,D5}Ev
+// idle _ZZ4discILi0EiEiT0_ENUlT_E_{D1,D2,D5}Ev _ZZ4discILi0EiEiT0_ENUliE0_{D1,D2,D5}Ev
+// idle _ZZ4discILi0EiEiT0_ENUliE_{D1,D2,D5}Ev _ZZ4discILi1EcEiT0_ENUlT_E_{D1,D2,D5}Ev
+// idle _ZZ4discILi1EcEiT0_ENUliE0_{D1,D2,D5}Ev _ZZ4discILi1EcEiT0_ENUliE_{D1,D2,D5}Ev
+// idle _ZZ4discILi1EiEiT0_ENUlT_E_{D1,D2,D5}Ev _ZZ4discILi1EiEiT0_ENUliE0_{D1,D2,D5}Ev
+// idle _ZZ4discILi1EiEiT0_ENUliE_{D1,D2,D5}Ev _ZZ4nestiENUliE_{D1,D2,D5}Ev
+// idle _ZZ5plainvENKUliE0_cvPFiiEEv _ZZ5plainvENKUliE_cvPFiiEEv _ZZ5plainvENKUllE_cvPFilEEv
+// idle _ZZ5plainvENUliE0_4_FUNEi _ZZ5plainvENUliE0_{D1,D2}Ev _ZZ5plainvENUliE_4_FUNEi
+// idle _ZZ5plainvENUliE_{D1,D2}Ev _ZZ5plainvENUllE_4_FUNEl _ZZ5plainvENUllE_{D1,D2}Ev
+// idle _ZZ5stmtsiENKUliE9_clEi _ZZ5stmtsiENUliE0_{D1,D2,D5}Ev _ZZ5stmtsiENUliE10_{D1,D2,D5}Ev
+// idle _ZZ5stmtsiENUliE11_{D1,D2,D5}Ev _ZZ5stmtsiENUliE12_{D1,D2,D5}Ev
+// idle _ZZ5stmtsiENUliE13_{D1,D2,D5}Ev _ZZ5stmtsiENUliE14_{D1,D2,D5}Ev
+// idle _ZZ5stmtsiENUliE15_{D1,D2,D5}Ev _ZZ5stmtsiENUliE16_{D1,D2,D5}Ev
+// idle _ZZ5stmtsiENUliE17_{D1,D2,D5}Ev _ZZ5stmtsiENUliE18_{D1,D2,D5}Ev
+// idle _ZZ5stmtsiENUliE19_{D1,D2,D5}Ev _ZZ5stmtsiENUliE1_{D1,D2,D5}Ev
+// idle _ZZ5stmtsiENUliE20_{D1,D2,D5}Ev _ZZ5stmtsiENUliE21_{D1,D2,D5}Ev
+// idle _ZZ5stmtsiENUliE22_{D1,D2,D5}Ev _ZZ5stmtsiENUliE23_{D1,D2,D5}Ev
+// idle _ZZ5stmtsiENUliE2_{D1,D2,D5}Ev _ZZ5stmtsiENUliE3_{D1,D2,D5}Ev
+// idle _ZZ5stmtsiENUliE4_{D1,D2,D5}Ev _ZZ5stmtsiENUliE5_{D1,D2,D5}Ev
+// idle _ZZ5stmtsiENUliE6_{D1,D2,D5}Ev _ZZ5stmtsiENUliE7_{D1,D2,D5}Ev
+// idle _ZZ5stmtsiENUliE8_{D1,D2,D5}Ev _ZZ5stmtsiENUliE9_{D1,D2,D5}Ev
+// idle _ZZ5stmtsiENUliE_{D1,D2,D5}Ev _ZZL2sivENKUliE_cvPFiiEEv _ZZL2sivENUliE_4_FUNEi
+// idle _ZZL2sivENUliE_{D1,D2}Ev _ZZN12_GLOBAL__N_12aiEvENKUliE_cvPFiiEEv
+// idle _ZZN12_GLOBAL__N_12aiEvENUliE_4_FUNEi _ZZN12_GLOBAL__N_12aiEvENUliE_{D1,D2}Ev
+// idle _ZZN1CC4EvENKUliE0_cvPFiiEEv _ZZN1CC4EvENUliE0_4_FUNEi _ZZN1CC4EvENUliE0_{D1,D2,D5}Ev
+// idle _ZZN1CC4EvENUliE_{D1,D2,D5}Ev _ZZN1CD4EvENUliE_{D1,D2,D5}Ev _ZZN1CcviEvENUliE_{D1,D2,D5}Ev
+// idle _ZZN1C{C4,D4}EvENKUliE_cvPFiiEEv _ZZN1C{C4,D4}EvENUliE_4_FUNEi
+// idle _ZZN2TCIcE1nIlEET_S2_ENUlclE_{D1,D2,D5}Ev _ZZN2TCIiE1mEvENUliE_{D1,D2,D5}Ev
+// idle _ZZN2TCIiE1sEvENUlDpT_E_{D1,D2,D5}Ev _ZZNK1C1mEvENUliE_{D1,D2,D5}Ev
+// idle _ZZZ4discILi0EiEiT0_ENKUlT_E_clIiEEDaS1_ENUliE_{D1,D2,D5}Ev
 // idle _ZZZ4discILi1EcEiT0_ENKUlT_E_clIiEEDaS1_ENUliE0_{D1,D2,D5}Ev
 // idle _ZZZ4discILi1EcEiT0_ENKUlT_E_clIiEEDaS1_ENUliE_{D1,D2,D5}Ev
 // idle _ZZZ4discILi1EiEiT0_ENKUlT_E_clIiEEDaS1_ENUliE0_{D1,D2,D5}Ev
@@ -115,22 +124,6 @@ outer_with_default(); return z; }
 // left _Z3retv
 // left _Z4callIUliE_EiT_
 // left _Z4callIZ18outer_with_defaultiEUliE_EiT_
-// left _Z4callIZ4discILi0EiEiT0_EUliE1_EiT_
-// left _Z4callIZ4discILi1EcEiT0_EUliE1_EiT_
-// left _Z4callIZ4discILi1EiEiT0_EUliE1_EiT_
-// left _Z4callIZ5plainvEUliE0_EiT_
-// left _Z4callIZ5plainvEUliE_EiT_
-// left _Z4callIZ5plainvEUllE_EiT_
-// left _Z4callIZL2sivEUliE_EiT_
-// left _Z4callIZN12_GLOBAL__N_12aiEvEUliE_EiT_
-// left _Z4callIZN1CC4EvEUliE0_EiT_
-// left _Z4callIZN1CC4EvEUliE_EiT_
-// left _Z4callIZN1CD4EvEUliE_EiT_
-// left _Z4callIZZ4discILi0EiEiT0_ENKUlT_E0_clIiEEDaS2_EUliE_EiS2_
-// left _Z4callIZZ4discILi1EcEiT0_ENKUlT_E0_clIiEEDaS2_EUliE0_EiS2_
-// left _Z4callIZZ4discILi1EcEiT0_ENKUlT_E0_clIiEEDaS2_EUliE_EiS2_
-// left _Z4callIZZ4discILi1EiEiT0_ENKUlT_E0_clIiEEDaS2_EUliE0_EiS2_
-// left _Z4callIZZ4discILi1EiEiT0_ENKUlT_E0_clIiEEDaS2_EUliE_EiS2_
 // left _Z4ret2v
 // left _ZNKUliE_clEi
 // left _ZZ18outer_with_defaultiENKUliE_clEi
@@ -138,32 +131,8 @@ outer_with_default(); return z; }
 // left _ZZ2unvENKUliE0_clEi
 // left _ZZ2unvENKUliE_clEi
 // left _ZZ3bndvENKUliE1_clEi
-// left _ZZ3bndvENKUliE2_clEi
-// left _ZZ3genvENKUlRAT__iE1_clILi3EEEDaS0_
-// left _ZZ3genvENKUlT_DpT0_E0_clIiJicEEEDaS_S1_
-// left _ZZ3genvENKUlT_iE_clIiEEDaS_i
 // left _ZZ3ne2vENKUliE0_clEi
-// left _ZZ3reqvENKUlT_E_clIiEEDaS_
 // left _ZZ3retvENKUliE_clEi
-// left _ZZ4discILi0EiEiT0_ENKUlT_E0_clIiEEDaS1_
-// left _ZZ4discILi0EiEiT0_ENKUliE1_clEi
-// left _ZZ4discILi1EcEiT0_ENKUlT_E0_clIiEEDaS1_
-// left _ZZ4discILi1EcEiT0_ENKUliE1_clEi
-// left _ZZ4discILi1EiEiT0_ENKUlT_E0_clIiEEDaS1_
-// left _ZZ4discILi1EiEiT0_ENKUliE1_clEi
 // left _ZZ4ret2vEN1Q1gEv
-// left _ZZ5plainvENKUliE0_clEi
-// left _ZZ5plainvENKUliE_clEi
-// left _ZZ5plainvENKUllE_clEl
 // left _ZZ5trailiENKUliE0_clEi
-// left _ZZL2sivENKUliE_clEi
-// left _ZZN12_GLOBAL__N_12aiEvENKUliE_clEi
-// left _ZZN1CC4EvENKUliE0_clEi
-// left _ZZN1CC4EvENKUliE_clEi
-// left _ZZN1CD4EvENKUliE_clEi
-// left _ZZZ4discILi0EiEiT0_ENKUlT_E0_clIiEEDaS1_ENKUliE_clEi
-// left _ZZZ4discILi1EcEiT0_ENKUlT_E0_clIiEEDaS1_ENKUliE0_clEi
-// left _ZZZ4discILi1EcEiT0_ENKUlT_E0_clIiEEDaS1_ENKUliE_clEi
-// left _ZZZ4discILi1EiEiT0_ENKUlT_E0_clIiEEDaS1_ENKUliE0_clEi
-// left _ZZZ4discILi1EiEiT0_ENKUlT_E0_clIiEEDaS1_ENKUliE_clEi
 // left _ZZZ4ret2vEN1Q1gEvENKUliE_clEi

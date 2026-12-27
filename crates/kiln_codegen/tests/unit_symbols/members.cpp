@@ -94,6 +94,4 @@ int use() {
 // idle _ZN3lib3vecIiE{C1,C2,C5,D1,D2,D5}Ev _ZN3lib8constantIbLb0EE5valueE
 // idle _ZN3lib8constantIbLb1EE5valueE _ZN3lib8constantIiLi3EE5valueE _ZN3lib8is_int_vIiEE
 // idle _ZNK1QIiEixEi
-// left _Z2a9IiEN3lib6enableIXsrNS0_6is_intIT_EE5valueEiE4typeES3_
 // left _Z2b1IiEN3lib6enableIXeqstT_Li4EES2_E4typeES2_
-// left _Z2b2IiEN3lib6enableIX8is_int_vIT_EES2_E4typeES2_

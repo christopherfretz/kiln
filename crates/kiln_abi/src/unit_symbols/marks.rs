@@ -132,12 +132,16 @@ impl Marks {
         match ast.types.view(t) {
             // The attribute `nothrow` makes a `noexcept` type for clang only.
             TypeView::Function(p)
-                if !is_plain(p.info()) || ast.types.exc_spec(&p) == ExcSpec::NothrowAttr =>
+                if !is_told_apart(p.info()) || ast.types.exc_spec(&p) == ExcSpec::NothrowAttr =>
             {
                 self.function_types = true;
             }
-            TypeView::Attributed { kind, .. } => match kind {
+            TypeView::Attributed { kind, equivalent, .. } => match kind {
                 TypeAttrKind::NoReturn => {}
+                TypeAttrKind::CallingConv
+                    if ast.types.proto(equivalent).is_some_and(|p| {
+                        p.info().cc() == CallConv::Win64 && is_told_apart(p.info())
+                    }) => {}
                 TypeAttrKind::CallingConv => self.function_types = true,
                 TypeAttrKind::Nonnull
                 | TypeAttrKind::Nullable
@@ -217,8 +221,15 @@ fn is_neutral(a: &AttrNode) -> bool {
 }
 
 /// Whether a function type of `info` has no attribute but `noreturn`.
-fn is_plain(info: FuncInfo) -> bool {
-    info.cc() == CallConv::Default
+pub(super) fn is_plain(info: FuncInfo) -> bool {
+    info.cc() == CallConv::Default && is_told_apart(info)
+}
+
+/// Whether the attributes of a function type of `info` stay in it wherever it
+/// is: `ms_abi` does, also in a template argument, and refuses that type
+/// alone.
+fn is_told_apart(info: FuncInfo) -> bool {
+    matches!(info.cc(), CallConv::Default | CallConv::Win64)
         && info.regparm().is_none()
         && !info.no_caller_saved_regs()
         && info.sme() == 0

@@ -571,7 +571,9 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// class for the first name of a member-access qualifier
 /// (`WrittenRefsSection::object_sites`) and the written form of that name
 /// in the transient walk provenance.
-pub(crate) const FORMAT_VERSION: u32 = 402;
+/// Version 403 (WP-6254) carries where the counted misses of a substitution
+/// key stand, behind its skipped places (`SkipReason::is_miss`).
+pub(crate) const FORMAT_VERSION: u32 = 403;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

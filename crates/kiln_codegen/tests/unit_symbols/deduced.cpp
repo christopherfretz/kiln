@@ -63,10 +63,6 @@ int use() {
 // idle _ZZ3lamvENUlT_E_{C1,C2,C5,D1,D2,D5}Ev _ZZ3lamvENUlTyT_E_{D1,D2,D5}Ev
 // left _Z3tg3IiEDaT_
 // left _ZL3tg4v
-// left _ZZ3lamvENKUlDpT_E0_clIJEEEDcS0_
-// left _ZZ3lamvENKUlDpT_E0_clIJicEEEDcS0_
-// left _ZZ3lamvENKUlPT_iE1_clIiEEDaS0_i
-// left _ZZ3lamvENKUlT_E2_clIiEEDaS_
 // left _ZZ3tg5B1tvE1s
 // left _ZZ3tg5B1tvENKUlvE_clEv
 // left _ZZ3tg6vENKUlvE_clB1tEv
