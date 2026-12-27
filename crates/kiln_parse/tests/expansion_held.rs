@@ -370,24 +370,35 @@ fn a_declared_variable_that_is_retired_is_reported() {
     }
 }
 
-/// Retiring clears everything recorded from the initializer.
+/// Retiring clears everything the variable holds from its initializer.
 #[test]
 fn a_retired_variable_keeps_nothing_of_its_initializer() {
     let (mut ast, _, _) = unit_with_records();
     let begin = named(&ast, "__begin");
+    let state = |ast: &Ast| {
+        let v = ast.decls.var(begin).expect("a variable");
+        let evaluated = v.eval.state() != VarEvalState::NotEvaluated;
+        (v.init.is_some(), v.spec.is_constexpr(), evaluated)
+    };
+    assert_eq!(state(&ast), (true, true, true));
+    ast.decls.retire_init(begin);
+    assert_eq!(state(&ast), (false, false, false));
+}
+
+/// A static-initialization fact is recorded at the end of the unit, after
+/// bodies retired their variables, and never for a retired one.
+#[test]
+#[cfg(debug_assertions)]
+#[should_panic(expected = "is retired")]
+fn a_retired_variable_gets_no_static_initialization_fact() {
+    let (mut ast, _, _) = unit_with_records();
+    let begin = named(&ast, "__begin");
+    ast.decls.retire_init(begin);
     let fact = StaticInitFact {
         init: StaticInit::Constant,
         destruction: Some(StaticDestruction::Trivial),
     };
     ast.set_static_init_record(begin, StaticInitRecord { fact, value: None, rejected: 0 });
-    let state = |ast: &Ast| {
-        let v = ast.decls.var(begin).expect("a variable");
-        let evaluated = v.eval.state() != VarEvalState::NotEvaluated;
-        (v.init.is_some(), v.spec.is_constexpr(), evaluated, ast.static_init_fact(begin))
-    };
-    assert_eq!(state(&ast), (true, true, true, Some(fact)));
-    ast.decls.retire_init(begin);
-    assert_eq!(state(&ast), (false, false, false, None));
 }
 
 /// The faults are in declaration order, whichever source found them.

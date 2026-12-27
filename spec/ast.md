@@ -98,7 +98,7 @@ After a node is created its header and side record are immutable, except:
 |---|---|---|
 | `FunctionData.body` | once (definition parsed or instantiated) | sema |
 | `VarData.init`, `VarData.eval` | init once; eval state machine §9.2 | sema / Oven via bridge |
-| `VarData.init` of a retired variable | cleared once (`DeclArena::retire_init`, the only operation that clears an initializer), with its `constexpr`, its evaluation state, its static-initialization fact (none is recorded for it later, §25.2) and its `USED` / `REFERENCED` flags: a variable sema made for a computation of its own, which no statement, binding, capture or record names, its odr-use records going with it (§5.1; WP-5619). It stays as a variable without an initializer, marked (`DeclArena::var_is_retired`); `DeclArena::var_is_synthesized` says that sema made it (not every one is implicit) | sema |
+| `VarData.init` of a retired variable | cleared once (`DeclArena::retire_init`, the only operation that clears an initializer), with its `constexpr`, its evaluation state and its `USED` / `REFERENCED` flags (it has no static-initialization fact: those are recorded after every body, and not for it, §25.3): a variable sema made for a computation of its own, which no statement, binding, capture or record names, its odr-use records going with it (§5.1; WP-5619). It stays as a variable without an initializer, marked (`DeclArena::var_is_retired`); `DeclArena::var_is_synthesized` says that sema made it (not every one is implicit) | sema |
 | `RecordData` definition data, `members` | while the class is being defined; frozen at `}` (except `define_aggregate`, §10, and the row below) | sema |
 | `DeclArena::completed_records` | append-only: each class definition at its `}` (`complete_definition`; instantiations included), read as the layout dump's order (spec/abi.md §8.4; WP-324) | sema via builder |
 | `DeclArena::top_level_ends` | append-only: (last member of the TU's member list, class-completion epoch) at the end of each top-level declaration of the TU (`end_top_level_decl`, called by the parser); a TU member belongs to the first end at or after it in the list, the classes complete to codegen there (spec/codegen.md §7z; WP-492) | parser |
@@ -33221,11 +33221,11 @@ value, not constant, or still not evaluated where a budget stopped it).
 The Oven does when an evaluation reads another variable, so one declared
 before those that read it is evaluated once, however many they are (one
 that is not a constant expression is folded once more, for the first of
-them), with the reliance flags of
-`Ast::var_value_rejected(d)`; debug information does for the constant of a
-static data member, so with `-g` the entry of a non-`const` one has its
-value (`extraData:`; without the option no check evaluates such a member,
-and its entry has none). Code generation emits a *constant* variable's
+them), and takes its reliance flags from `Ast::var_value_rejected(d)`;
+debug information does for the constant of a static data member, so with
+`-g` the entry of a non-`const` one has its value (`extraData:`; without
+the option no check evaluates such a member, and its entry has none). Code
+generation emits a *constant* variable's
 value from the side table, and reruns only the early-static fold (the same
 `Oven::fold_static_fallback` the decision ran). A reader of `VarData.eval`
 itself finds what it finds without the option.
