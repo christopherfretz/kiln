@@ -9,6 +9,7 @@
 //! [`Reason::KnownDivergence`], any other [`Reason::NotModelled`].
 
 use kiln_ast::Ast;
+use kiln_ast::attr::AttrKind;
 use kiln_ast::decl::{DeclKind, TagKind};
 use kiln_ast::expr::ExprKind;
 use kiln_ast::ids::{ArgListId, DeclId, ExprId, NnsId, QualType};
@@ -17,6 +18,7 @@ use kiln_ast::types::{ArgView, BuiltinType, Nns, TypeFlags, TypeView};
 use kiln_source::fx::FxHashSet;
 
 use super::Reason;
+use crate::layout::props;
 use crate::mangle;
 
 /// How deep a type is followed.
@@ -95,7 +97,8 @@ pub(super) fn agrees_class(
 
 /// Whether g++ names a template parameter object of class type `ty` as
 /// kiln does: a class without bases whose members are integers,
-/// enumerators and such classes.
+/// enumerators and such classes. g++ writes the value of a bit-field with a
+/// type of its width (`La1E` for `int a : 3`).
 pub(super) fn agrees_object(
     ast: &Ast,
     version: u32,
@@ -118,6 +121,14 @@ pub(super) fn agrees_object(
                 }
                 for m in ast.decls.members(def) {
                     if ast.decls.get(m).kind() == DeclKind::Field {
+                        let f = ast.decls.field(m).ok_or(Reason::NotModelled)?;
+                        if f.bit_width.is_some() {
+                            return Err(Reason::KnownDivergence);
+                        }
+                        // g++ leaves out an empty one before 16.
+                        if props::attrs(ast, m).any(|a| a.kind == AttrKind::NO_UNIQUE_ADDRESS) {
+                            return Err(Reason::NotModelled);
+                        }
                         stack.push(ast.decls.get(m).ty().ok_or(Reason::NotModelled)?);
                     }
                 }

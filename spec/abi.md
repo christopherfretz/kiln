@@ -2898,7 +2898,8 @@ alias of a dependent type is not among them).
 The tables, type descriptor and thunks of a class are given when the class
 is of these forms, and those of a class in an unnamed namespace or function
 are `NotModelled`. A template parameter object is given when its class has
-no bases and its members are integers, enumerations and such classes. The
+no bases and its members are integers, enumerations and such classes, none
+of them a bit-field or `[[no_unique_address]]`. The
 temporaries of a variable are given with the variable, and g++ numbers them
 as kiln does.
 The symbol of a variable or function with C language linkage or an asm
@@ -2922,6 +2923,9 @@ function and for an asm label. `KnownDivergence` for g++ alone:
   (g++ writes the member's name before it);
 - a specialization of a `static` template (`_Z1vIcE` in g++, `_ZL1vIcE`
   in clang);
+- a template parameter object of a class with a bit-field, whose value g++
+  writes with a type of its width (`_ZTAXtl2BfLa1EEE` in g++,
+  `_ZTAXtl2BfLi1EEE` in clang, for `struct Bf { int a : 3; }`);
 - a constrained template, for g++ 13, which leaves the constraint out.
 
 Tests: `crates/kiln_codegen/tests/unit_symbols.rs` compares both ways

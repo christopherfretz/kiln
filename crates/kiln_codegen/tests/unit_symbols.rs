@@ -512,12 +512,15 @@ fn text(n: &SymbolName) -> String {
 }
 
 /// The names that must be symbols: not those of the functions the compiler
-/// declares by itself, which are emitted when they are used.
+/// declares by itself, which are emitted when they are used; but the thunks
+/// of an implicit destructor and the parameter objects, which are implicit
+/// declarations.
 fn declared_names(ast: &Ast, rows: &[UnitSymbol]) -> BTreeSet<String> {
     let implicit =
         |s: Subject| matches!(s, Subject::Decl(d) if ast.decls.get(d).has(DeclFlags::IMPLICIT));
+    let made = |r: &Role| matches!(r, Role::Thunk { .. } | Role::TemplateParameterObject);
     rows.iter()
-        .filter(|(s, _, _)| !implicit(*s))
+        .filter(|(s, r, _)| !implicit(*s) || made(r))
         .filter_map(|(_, _, n)| n.as_ref().ok().map(text))
         .collect()
 }
@@ -808,6 +811,20 @@ template <> int v<char> = 2;
 ",
         clang: "_ZL1vIcE",
         gnu: &[(13, "_Z1vIcE"), (14, "_Z1vIcE"), (16, "_Z1vIcE")],
+    },
+    Divergence {
+        name: "parameter object with a bit-field",
+        src: "
+struct Bf { int a : 3; };
+template <Bf v> const Bf* object() { return &v; }
+const Bf* p = object<Bf{1}>();
+",
+        clang: "_ZTAXtl2BfLi1EEE",
+        gnu: &[
+            (13, "_ZTAXtl2BfLa1EEE"),
+            (14, "_ZTAXtl2BfLa1EEE"),
+            (16, "_ZTAXtl2BfLa1EEE"),
+        ],
     },
 ];
 
@@ -1121,18 +1138,19 @@ fn an_automatic_temporary_has_no_symbol() {
 
 /// Where g++ is not proven to agree, the names of a class are a reason: a
 /// class of an unnamed namespace, one with abi tags, a parameter object
-/// with a member that is no integer.
+/// with a member that is no integer, or that g++ 13 leaves out.
 #[test]
 fn what_no_test_proves_is_not_modelled_for_gnu() {
     let src = "
 namespace { struct U { virtual int f(); }; } struct __attribute__((abi_tag(\"t\"))) T { virtual int f(); };
 struct F { float f; }; template <F v> const F* a() { return &v; } const F* p = a<F{1.5f}>();
+struct E {}; struct N { [[no_unique_address]] E e; int i; }; template <N v> const N* b() { return &v; } const N* q = b<N{{}, 3}>();
 ";
     let new = |r: &Role| matches!(r, Role::Vtable | Role::TemplateParameterObject);
     let reasons = |c| rows_of(src, c, new).into_iter().map(|(_, n)| n.err()).collect::<Vec<_>>();
-    assert_eq!(reasons(Compiler::clang(22)), [None, None, None]);
+    assert_eq!(reasons(Compiler::clang(22)), [None; 4]);
     for v in [13, 14, 16] {
-        assert_eq!(reasons(Compiler::gnu(v)), [Some(Reason::NotModelled); 3], "{v}");
+        assert_eq!(reasons(Compiler::gnu(v)), [Some(Reason::NotModelled); 4], "{v}");
     }
 }
 
