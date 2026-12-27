@@ -2742,8 +2742,8 @@ that code generation calls: `mangle_decl`, `mangle_structor`,
 `mangle::StaticLocalNumbers` in both: code generation hands in the static
 locals as it emits them, the accessor as they are declared.
 
-**Settled names.** Two parts of a name depend on what is generated, in
-which order:
+**Settled names.** These parts of a name depend on what is generated or
+named, in which order:
 
 - *The discriminator of a static local.* In a function other units can
   name clang counts the static locals of one name as declared, those in
@@ -2764,18 +2764,73 @@ which order:
   `constexpr` function specialized for a closure type, is instantiated
   and named while the caller is parsed: such a closure type settles
   nothing.
+- *The discriminator of a local class* of a function that is internal, or
+  neither inline nor instantiated. Clang counts the classes, enumerations
+  and static locals of one name together, and those without a name (the
+  classes a typedef names, the static structured bindings), as it first
+  names each; kiln counts each kind as declared. A name is given to the
+  only one.
+- *The discriminator of a static structured binding.* In any other
+  function clang gives none (`_ZZ1fvEDC1c1dE` for the second), kiln
+  counts them. A name is given to the only one of a function.
+- *The namespace of a tag* declared in an inline namespace and defined
+  outside it: clang writes the inline namespace until the definition,
+  kiln never (§8.15).
+- *A local class of an instantiation that a typedef names*: clang writes
+  `Ut_` while it completes the class and the typedef's name afterwards
+  (§8, D1 to D6).
+- *A template-id that names a function and is not called*, in a signature
+  (`decltype(&f<8>, x)`): clang leaves it unresolved beside a dependent
+  operand (`ad1fILi8EE`), kiln writes the function (`adL_Z1fILi8EE…E`).
+- *A `vectorcall` function*: LLVM appends the size of the arguments
+  (`_Z1vdd@@16`) after the name is made.
 
 **Divergences of kiln from clang** (both levels) are `KnownDivergence`:
-the guard and the TLS functions of a variable with an asm label (clang
-derives them from the mangled name, kiln from the label), and a label
-that is not UTF-8.
+
+- the guard and the TLS functions of a variable with an asm label (clang
+  derives them from the mangled name, kiln from the label), and a label
+  that is not UTF-8;
+- a signature that calls an overloaded or not yet resolved member of the
+  implicit object (`decltype(f(x))`): clang writes the name alone
+  (`cl1ffp_`), kiln and g++ the object too (`cldtdefpT1ffp_`);
+- a closure type numbered after one of another block of its namespace:
+  clang starts again in each block, and gives two types one name;
+- the closure types of a function in which one stands in the trailing
+  return type or requires-clause of another: clang gives that one no
+  number;
+- a local class of an inline or instantiated function whose name is
+  declared more than once there (`struct L; struct L {};`): clang counts
+  the declarations;
+- the address of, or a reference to, an object or function whose type is
+  not the one the parameter names (`const int&` to an `int`), as an
+  argument of a class or variable template: kiln writes the conversion
+  (`_ZN1HIXcvRKiL_Z2giEEE3getEv`), clang only for a function template
+  or a deduced parameter type (`_ZN1HIL_Z2giEE3getEv`);
+- a specialization of a function template instantiated in an `extern "C"`
+  block, and what is named after it: kiln takes the C linkage of the
+  block, clang and g++ mangle it;
+- an explicit specialization of a function template that is written
+  without a qualifier outside the template's inline namespace: clang
+  names it where it is written (`_Z2pfIiEiT_`);
+- an explicit specialization of a member function with a trailing
+  requires-clause, whose constraint clang leaves out, and a constructor
+  inherited from a constrained template, whose constraint kiln leaves
+  out;
+- an internal operator, conversion or literal operator function: clang
+  marks identifiers only with `L`;
+- at level 19, `C{x}` in the signature of a member template of a
+  specialization: clang writes `cv`, kiln `tl`.
+
+The mangler notes these forms as it writes a name (`mangle::Doubts`),
+and only when the accessor asks: code generation is not touched.
 
 **g++.** Kiln has clang's mangler only. `Ok` is given for the forms the
 differential test proves equal: functions, variables, constructors and
 destructors that other units can name, and a static local that is the
 only one of its name in such a function, declared in named namespaces and
 classes, whose signature is made of fundamental, class and enumeration
-types, pointers and references, and specializations over these types.
+types, pointers and references, and specializations over these types (an
+alias of a dependent type is not among them).
 `extern "C"` names and asm labels are the names written. `KnownDivergence`:
 
 - a closure type clang names `$_N` (g++ numbers each `UlvE_`), and one in

@@ -13,7 +13,7 @@ use kiln_ast::expr::ExprKind;
 use kiln_ast::ids::{DeclId, ExprId, StmtId};
 use kiln_ast::side_effects::callee_decl;
 use kiln_ast::stmt::StmtKind;
-use kiln_source::fx::FxHashMap;
+use kiln_source::fx::{FxHashMap, FxHashSet};
 
 use crate::emission::Emit;
 use crate::mangle::{self, StaticLocalNumbers};
@@ -71,6 +71,74 @@ pub(super) fn settled_indices(ast: &Ast, emit: &Emit<'_>) -> FxHashMap<DeclId, u
         }
     }
     out
+}
+
+/// The declarations of functions whose local entities no other unit can name
+/// (an internal function, or one neither inline nor instantiated) that clang
+/// numbers together, in the order it names them first: the local classes and
+/// enumerations of one name, with the static locals of that name, and the
+/// unnamed ones a typedef names, with the static structured bindings. kiln
+/// numbers each kind in declaration order. Static locals alone are not among
+/// them ([`settled_indices`]), but for structured bindings: clang does not
+/// number those of a function other units can name.
+pub(super) fn shared_numbers(ast: &Ast, emit: &Emit<'_>) -> FxHashSet<DeclId> {
+    let mut groups: FxHashMap<(DeclId, Option<String>), (Vec<DeclId>, bool)> = FxHashMap::default();
+    for d in ast.decls.ids().filter(|&d| ast.first(d) == d) {
+        let bindings = ast.decls.decomp_bindings(d).is_some();
+        let (is_tag, internal) = match ast.decls.get(d).kind() {
+            DeclKind::CXXRecord | DeclKind::Enum => (true, !mangle::tag_externally_visible(ast, d)),
+            DeclKind::Var if ast.is_static_local(d) => (false, mangle::is_internal_symbol(ast, d)),
+            _ => continue,
+        };
+        let Some(f) = mangle::effective_ctx(ast, d)
+            .filter(|&c| mangle::is_function_kind(ast.decls.get(c).kind()))
+            .filter(|&c| bindings || internal || !is_shared_function(ast, emit, c))
+        else {
+            continue;
+        };
+        let name = mangle::decl_name(ast, d);
+        if name.is_empty() && !bindings {
+            continue;
+        }
+        let unnamed = bindings || ast.decls.typedef_for_anon(d).is_some();
+        let group = groups.entry((ast.first(f), (!unnamed).then_some(name))).or_default();
+        group.0.push(d);
+        group.1 |= is_tag || bindings;
+    }
+    groups
+        .into_values()
+        .filter(|(all, tags)| *tags && all.len() > 1)
+        .flat_map(|(all, _)| all)
+        .collect()
+}
+
+/// Whether clang gives the local entities of `f` linkage: the function that
+/// holds them all is inline or instantiated.
+fn is_shared_function(ast: &Ast, emit: &Emit<'_>, f: DeclId) -> bool {
+    let mut outer = f;
+    while let Some(g) = mangle::enclosing_function(ast, outer) {
+        outer = g;
+    }
+    emit.fn_is_inline(outer) || mangle::fn_is_template_instantiation(ast, outer)
+}
+
+/// The local classes and enumerations of a function other units can name that
+/// share their name with one declared more than once there: clang counts the
+/// declarations, kiln the entities.
+pub(super) fn redeclared_tags(ast: &Ast) -> FxHashSet<DeclId> {
+    let mut groups: FxHashMap<(DeclId, String), (Vec<DeclId>, bool)> = FxHashMap::default();
+    for d in ast.decls.ids().filter(|&d| ast.first(d) == d) {
+        if matches!(ast.decls.get(d).kind(), DeclKind::CXXRecord | DeclKind::Enum)
+            && let Some(f) = mangle::effective_ctx(ast, d)
+                .filter(|&c| mangle::is_function_kind(ast.decls.get(c).kind()))
+        {
+            let name = mangle::decl_name(ast, d);
+            let group = groups.entry((ast.first(f), name)).or_default();
+            group.0.push(d);
+            group.1 |= ast.redecls_of(d).nth(1).is_some();
+        }
+    }
+    groups.into_values().filter(|(_, again)| *again).flat_map(|(all, _)| all).collect()
 }
 
 /// The static locals that are emitted whenever function `f` is, in order:

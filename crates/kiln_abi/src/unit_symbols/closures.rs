@@ -15,6 +15,7 @@ use kiln_ast::names::DeclNameView;
 use kiln_ast::side_effects::callee_decl;
 use kiln_ast::stmt::StmtKind;
 use kiln_ast::types::{ArgView, TypeView};
+use kiln_source::Loc;
 use kiln_source::fx::{FxHashMap, FxHashSet};
 
 use crate::emission::{Emission, Emit};
@@ -100,6 +101,59 @@ fn named_early(ast: &Ast, emit: &Emit<'_>, classes: &FxHashSet<DeclId>) -> FxHas
         if let Some(trace) = anon.take_name_trace() {
             let named = trace.declarations.iter().map(|&(x, _)| ast.first(x));
             out.extend(named.filter(|x| classes.contains(x)));
+        }
+    }
+    out
+}
+
+/// The numbered closure types of each function in which one stands in the
+/// trailing return type or requires-clause of another: clang gives that one
+/// no number there. The source tells: both belong to the function, and the
+/// inner one is written between the `]` of the outer and its body. What a
+/// macro writes is taken to stand there.
+pub(super) fn counted_apart(ast: &Ast) -> FxHashSet<DeclId> {
+    #[derive(Default)]
+    struct Group {
+        closures: Vec<DeclId>,
+        /// Where those not in a parameter start.
+        starts: Vec<Loc>,
+        /// The declarators of those an inner one may stand in.
+        declarators: Vec<(Loc, Loc)>,
+    }
+    let mut of_functions: FxHashMap<DeclId, Group> = FxHashMap::default();
+    for d in ast.decls.ids().filter(|&d| ast.first(d) == d) {
+        let Some(l) = ast.closure_lambda(d) else { continue };
+        let data = ast.exprs.lambdas.get(l);
+        if data.mangling.number == 0 || data.mangling.context.is_some() {
+            continue;
+        }
+        let Some(f) = function_of(ast, d) else { continue };
+        let group = of_functions.entry(ast.first(f)).or_default();
+        group.closures.push(d);
+        if ast.closure_owner(d).is_none_or(|o| ast.first(o) == ast.first(f)) {
+            group.starts.push(data.lbracket);
+        }
+        if data.explicit_result
+            || data.call_op.is_some_and(|o| mangle::has_trailing_requires(ast, o))
+        {
+            let body = data.body.map_or(Loc::INVALID, |b| ast.stmts.get(b).loc());
+            group.declarators.push((data.rbracket, body));
+        }
+    }
+    let mut out = FxHashSet::default();
+    for (_, mut group) in of_functions {
+        group.starts.sort_unstable();
+        let macros = group.starts.iter().any(|l| l.is_macro());
+        let holds_one = |&(from, to): &(Loc, Loc)| {
+            let next = group.starts.partition_point(|&l| l <= from);
+            macros
+                || from.is_macro()
+                || to.is_macro()
+                || to == Loc::INVALID
+                || group.starts.get(next).is_some_and(|&l| l < to)
+        };
+        if group.closures.len() > 1 && group.declarators.iter().any(holds_one) {
+            out.extend(group.closures);
         }
     }
     out

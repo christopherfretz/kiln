@@ -770,8 +770,332 @@ int use() { return late(1) + eager() + skips(2) + drops(3); }
     assert_eq!(got, want);
 }
 
+/// A form kiln names otherwise than clang does.
+struct Apart {
+    levels: &'static [u32],
+    src: &'static str,
+    /// The declaration the symbol is of; empty for a constructor and for a
+    /// structured binding.
+    of: &'static str,
+    clang: &'static str,
+    kiln: &'static str,
+    reason: Reason,
+}
+
+const APART: &[Apart] = &[
+    // An overloaded member of the implicit object, in a signature.
+    Apart {
+        levels: &[19, 22],
+        src: "
+struct S { long o(int); char o(double); template <class U> auto e(U x) -> decltype(o(x)) { return 1; } };
+int use() { S s; return s.e(1); }
+",
+        of: "e",
+        clang: "_ZN1S1eIiEEDTcl1ofp_EET_",
+        kiln: "_ZN1S1eIiEEDTcldtdefpT1ofp_EET_",
+        reason: Reason::KnownDivergence,
+    },
+    // The same where the member is looked up again in each instantiation.
+    Apart {
+        levels: &[19, 22],
+        src: "
+struct B { long o(int); char o(double); };
+template <class T> struct S : B { int g() { return [this](auto x) requires requires { o(x); } { return 1; }(1); } };
+int use() { S<int> s; return s.g(); }
+",
+        of: "operator()",
+        clang: "_ZZN1SIiE1gEvENKUlT_E_clIiEEDaS1_QrqXcl1ofp_EE",
+        kiln: "_ZZN1SIiE1gEvENKUlT_E_clIiEEDaS1_QrqXcldtdefpT1ofp_EE",
+        reason: Reason::KnownDivergence,
+    },
+    // Closure types of two blocks of a namespace.
+    Apart {
+        levels: &[19, 22],
+        src: "
+namespace N { template <class T = decltype([] { return 1; })> struct A { int f() { return T{}(); } }; }
+namespace N { template <class T = decltype([] { return 2; })> struct C { int f() { return T{}(); } }; }
+int use() { return N::A<>{}.f() + N::C<>{}.f(); }
+",
+        of: "operator()",
+        clang: "_ZNK1NUlvE_clEv",
+        kiln: "_ZNK1NUlvE0_clEv",
+        reason: Reason::KnownDivergence,
+    },
+    // A tag used before its definition outside the inline namespace.
+    Apart {
+        levels: &[19, 22],
+        src: "
+namespace L { inline namespace v { struct C; } }
+int before(L::C*) { return 1; }
+struct L::C { int i; };
+",
+        of: "before",
+        clang: "_Z6beforePN1L1v1CE",
+        kiln: "_Z6beforePN1L1CE",
+        reason: Reason::NotComputed,
+    },
+    // A local class and a static local of one name.
+    Apart {
+        levels: &[19, 22],
+        src: "
+int sink(int);
+template <class T> int take(T) { return 1; }
+static int f(int k) { { struct x { int q; }; k += take(x{}); } static int x = sink(k); return x; }
+int use() { return f(1); }
+",
+        of: "x",
+        clang: "_ZZL1fiE1x_0",
+        kiln: "_ZZL1fiE1x",
+        reason: Reason::NotComputed,
+    },
+    // Local classes of one name, the second of which is named first.
+    Apart {
+        levels: &[19, 22],
+        src: "
+template <class T> int take(T) { return 1; }
+static int f(int k) { { struct A {}; A a; (void)a; } { struct A { int i; }; k += take(A{}); } return k; }
+int use() { return f(1); }
+",
+        of: "take",
+        clang: "_Z4takeIZL1fiE1AEiT_",
+        kiln: "_Z4takeIZL1fiE1A_0EiT_",
+        reason: Reason::NotComputed,
+    },
+    // A template instantiated in an `extern "C"` block, and its static.
+    Apart {
+        levels: &[19, 22],
+        src: "
+int sink(int);
+template <class T> int fn(T) { static int s = sink(1); return s; }
+extern \"C\" { template int fn<int>(int); }
+",
+        of: "fn",
+        clang: "_Z2fnIiEiT_",
+        kiln: "fn",
+        reason: Reason::KnownDivergence,
+    },
+    Apart {
+        levels: &[19, 22],
+        src: "
+int sink(int);
+template <class T> int fn(T) { static int s = sink(1); return s; }
+extern \"C\" { template int fn<int>(int); }
+",
+        of: "s",
+        clang: "_ZZ2fnIiEiT_E1s",
+        kiln: "_ZZ2fnE1s",
+        reason: Reason::KnownDivergence,
+    },
+    // `C{I}` in a member template of a specialization.
+    Apart {
+        levels: &[19],
+        src: "
+struct C { constexpr C(int) {} };
+constexpr int c(C) { return 0; }
+template <int> struct N { typedef int type; };
+template <class T> struct E { template <int I> typename N<c(C{I})>::type m() { return 1; } };
+int use() { return E<int>().m<0>(); }
+",
+        of: "m",
+        clang: "_ZN1EIiE1mILi0EEEN1NIXclL_Z1c1CEcvS3_T_EEE4typeEv",
+        kiln: "_ZN1EIiE1mILi0EEEN1NIXclL_Z1c1CEtlS3_T_EEEE4typeEv",
+        reason: Reason::KnownDivergence,
+    },
+    // The typedef's name of a local class, while the class is completed.
+    Apart {
+        levels: &[19, 22],
+        src: "
+template <class T> int take(T);
+template <class T> auto rec() { typedef struct { int g() { return take(*this); } } L; return L{}.g(); }
+int use() { return rec<int>(); }
+template <class T> int take(T) { return 1; }
+",
+        of: "take",
+        clang: "_Z4takeIZ3recIiEDavE1LEiT_",
+        kiln: "_Z4takeIZ3recIiEDavEUt_EiT_",
+        reason: Reason::NotComputed,
+    },
+    // An object of another type than the parameter refers to, as the argument
+    // of a class template.
+    Apart {
+        levels: &[19, 22],
+        src: "
+int gi;
+template <const int& R> struct H { int get() { return R; } };
+int use() { return H<gi>().get(); }
+",
+        of: "get",
+        clang: "_ZN1HIL_Z2giEE3getEv",
+        kiln: "_ZN1HIXcvRKiL_Z2giEEE3getEv",
+        reason: Reason::KnownDivergence,
+    },
+    // An internal operator function: clang marks identifiers only.
+    Apart {
+        levels: &[19, 22],
+        src: "
+struct A { int v; };
+static bool operator==(const A& a, const A& b) { return a.v == b.v; }
+bool use(A a) { return a == a; }
+",
+        of: "operator==",
+        clang: "_ZeqRK1AS1_",
+        kiln: "_ZLeqRK1AS1_",
+        reason: Reason::KnownDivergence,
+    },
+    // A template-id that names a function, beside a dependent operand.
+    Apart {
+        levels: &[19, 22],
+        src: "
+template <int I> int fn(int) { return 1; }
+template <class U> auto a(U u) -> decltype(&fn<8>, U(u)) { return u; }
+int use() { return a(1); }
+",
+        of: "a",
+        clang: "_Z1aIiEDTcmad2fnILi8EEcvT_fp_ES0_",
+        kiln: "_Z1aIiEDTcmadL_Z2fnILi8EEiiEcvT_fp_ES1_",
+        reason: Reason::NotComputed,
+    },
+    // A constructor inherited from a constrained template.
+    Apart {
+        levels: &[19, 22],
+        src: "
+struct B { template <class T> requires (sizeof(T) > 1) B(T) {} };
+struct D : B { using B::B; };
+void use() { D d(1); }
+",
+        of: "",
+        clang: "_ZN1DCI21BIiQgtstT_Li1EEES0_",
+        kiln: "_ZN1DCI21BIiEET_",
+        reason: Reason::KnownDivergence,
+    },
+    // An explicit specialization of a constrained member function.
+    Apart {
+        levels: &[19, 22],
+        src: "
+template <class T> struct S { void f() requires (sizeof(T) > 1); };
+template <> void S<int>::f() {}
+",
+        of: "f",
+        clang: "_ZN1SIiE1fEv",
+        kiln: "_ZN1SIiE1fEvQgtstT_Li1E",
+        reason: Reason::KnownDivergence,
+    },
+    // An explicit specialization written around the inline namespace.
+    Apart {
+        levels: &[19, 22],
+        src: "
+inline namespace I { template <class T> int pf(T) { return 1; } }
+template <> int pf(int) { return 7; }
+",
+        of: "pf",
+        clang: "_Z2pfIiEiT_",
+        kiln: "_ZN1I2pfIiEEiT_",
+        reason: Reason::KnownDivergence,
+    },
+    // A local class declared twice.
+    Apart {
+        levels: &[19, 22],
+        src: "
+inline int f() { struct L; struct L { int g() { return 1; } }; return L().g(); }
+int use() { return f(); }
+",
+        of: "g",
+        clang: "_ZZ1fvEN1L1gE_0v",
+        kiln: "_ZZ1fvEN1L1gEv",
+        reason: Reason::KnownDivergence,
+    },
+    // Local classes of one name in a function that is not inline.
+    Apart {
+        levels: &[19, 22],
+        src: "
+void f() { { struct A { int g() { return 1; } }; } { struct A { int g() { return 1; } }; A().g(); } }
+",
+        of: "g",
+        clang: "_ZZ1fvEN1A1gEv",
+        kiln: "_ZZ1fvEN1A1gE_0v",
+        reason: Reason::NotComputed,
+    },
+    // Two static structured bindings.
+    Apart {
+        levels: &[19, 22],
+        src: "
+int sink(int); struct S { int x, y; S(int); };
+inline int f() { static auto [a, b] = S(1); static auto [c, d] = S(2); return a + d; }
+int use() { return f(); }
+",
+        of: "",
+        clang: "_ZZ1fvEDC1c1dE",
+        kiln: "_ZZ1fvEDC1c1dE_0",
+        reason: Reason::NotComputed,
+    },
+    // A closure type in the trailing return type of another.
+    Apart {
+        levels: &[19, 22],
+        src: "
+template <class F> int tk(F) { return 1; }
+inline int s() { auto a = []() -> decltype([] { return 4; }()) { return 4; }; auto w = [] { return 9; }; return tk(a) + tk(w); }
+int use() { return s(); }
+",
+        of: "tk",
+        clang: "_Z2tkIZ1svEUlvE_EiT_",
+        kiln: "_Z2tkIZ1svEUlvE1_EiT_",
+        reason: Reason::KnownDivergence,
+    },
+    // The same in a trailing requires-clause.
+    Apart {
+        levels: &[19, 22],
+        src: "
+template <class F> int tk(F) { return 1; }
+inline int s() { auto a = []<class T>(T) requires (sizeof([] { return 4; }) > 0) { return 4; }; auto w = [] { return 9; }; return tk(a) + tk(w); }
+int use() { return s(); }
+",
+        of: "tk",
+        clang: "_Z2tkIZ1svEUlvE_EiT_",
+        kiln: "_Z2tkIZ1svEUlvE0_EiT_",
+        reason: Reason::KnownDivergence,
+    },
+];
+
+/// Where kiln's name is not clang's, or is so by the order of the unit
+/// only, neither is given.
+#[test]
+fn a_name_kiln_gives_apart_from_clang_is_a_reason() {
+    let (real, _) = compilers();
+    for a in APART {
+        for &level in a.levels {
+            let mut tu = parse(a.src, level);
+            let rows = unit_symbols(&tu.ast, Compiler::clang(level));
+            let names = ok_names(&rows);
+            assert!(!names.contains(a.kiln), "{names:?}");
+            let got = answers(&tu.ast, Compiler::clang(level), a.of);
+            assert!(got.iter().any(|(_, n)| *n == Err(a.reason)), "{} at {level}: {got:?}", a.kiln);
+            let symbols = kiln_symbols(&mut tu, level);
+            assert!(symbols.contains(a.kiln), "{} not in {symbols:?}", a.kiln);
+        }
+        let asked = |c: Compiler| c.family == Family::Clang && a.levels.contains(&c.version);
+        for r in real.iter().filter(|r| asked(r.compiler)) {
+            let symbols = nm(r, "apart", a.src);
+            assert!(symbols.contains(a.clang), "{}: {} not in {symbols:?}", r.command, a.clang);
+            assert!(!symbols.contains(a.kiln), "{}: {}", r.command, a.kiln);
+        }
+    }
+}
+
 /// The guard of a static local with an asm label: the compilers derive it
 /// from the variable's mangled name, kiln from the label.
+#[test]
+fn a_decorated_name_is_not_computed() {
+    let src = "__attribute__((vectorcall)) double v(double a, double b) { return a + b; }\n";
+    for level in [19, 22] {
+        let got = answers_in(src, Compiler::clang(level), "v");
+        assert_eq!(got, [(Role::Declaration, Err(Reason::NotComputed))]);
+    }
+    for r in compilers().0.iter().filter(|r| r.compiler.family == Family::Clang) {
+        let symbols = nm(r, "decorated", src);
+        assert!(symbols.contains("_Z1vdd@@16"), "{}: {symbols:?}", r.command);
+    }
+}
+
 #[test]
 fn a_labelled_static_local_has_no_guard_name() {
     let src = "int sink(int); inline int lab(int n) { static int y asm(\"my_label\") = sink(n); return y; } int use() { return lab(1); }";
@@ -805,7 +1129,11 @@ fn listed_files_report() {
     let Some(files) = std::env::var_os("KILN_UNIT_SYMBOLS_FILES") else { return };
     let (real, _) = compilers();
     for path in std::env::split_paths(&files) {
-        let src = std::fs::read_to_string(&path).expect("read the program");
+        let src = std::fs::read(&path).expect("read the program");
+        let Ok(src) = String::from_utf8(src) else {
+            println!("skipped, not UTF-8: {}", path.display());
+            continue;
+        };
         for r in &real {
             let Some(tu) = try_parse(&src, level_of(r.compiler), true).ok() else { continue };
             let Some(symbols) = try_nm(r, "listed", &src).ok() else { continue };

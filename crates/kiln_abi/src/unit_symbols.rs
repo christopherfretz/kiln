@@ -215,7 +215,12 @@ pub fn unit_symbols(ast: &Ast, compiler: Compiler) -> Vec<UnitSymbol> {
         if compiler.family == Family::Clang {
             unit.anon = unit.anon.with_settled_ids(closures::settled_ids(ast, &emit));
         }
+        let shared = locals::shared_numbers(ast, &emit);
+        let mut apart = locals::redeclared_tags(ast);
+        apart.extend(closures::counted_apart(ast));
         unit.locals = locals::settled_indices(ast, &emit);
+        unit.locals.retain(|d, _| !shared.contains(d));
+        unit.anon = unit.anon.with_doubts(shared, apart);
     }
     for d in ast.decls.ids() {
         unit.declaration(d);
@@ -267,9 +272,13 @@ impl Unit<'_> {
         let name = spell(self.ast, &mut self.anon);
         let unmangleable = !self.anon.take_unmangleable().is_empty();
         let unlaid = !self.anon.take_unlaid_member_pointers().is_empty();
-        let ordered = self.anon.take_order_dependent_ids();
+        let (unsettled, diverges) = self.anon.take_doubts();
+        let ordered = self.anon.take_order_dependent_ids() || unsettled;
         if unmangleable {
             return Err(Reason::Unmangleable);
+        }
+        if diverges {
+            return Err(Reason::KnownDivergence);
         }
         if unlaid || ordered || name.is_empty() || self.anon.reflection_literals() != literals {
             return Err(Reason::NotComputed);
@@ -287,8 +296,17 @@ impl Unit<'_> {
         spell: impl FnOnce(&Ast, &mut AnonIds) -> String,
     ) -> Result<SymbolName, Reason> {
         // Kiln emits a label that is not UTF-8 with replacement characters.
-        if mangle::asm_label_bytes(self.ast, d).is_some_and(|l| std::str::from_utf8(l).is_err()) {
-            return Err(Reason::KnownDivergence);
+        match mangle::asm_label_bytes(self.ast, d) {
+            Some(l) if std::str::from_utf8(l).is_err() => return Err(Reason::KnownDivergence),
+            None if mangle::is_c_specialization(self.ast, d) => {
+                return Err(Reason::KnownDivergence);
+            }
+            _ => {}
+        }
+        // LLVM decorates the name of a `vectorcall` function with the size of
+        // its arguments, whatever the label is.
+        if mangle::is_vectorcall_fn(self.ast, d) {
+            return Err(Reason::NotComputed);
         }
         self.spelled(spell)
     }

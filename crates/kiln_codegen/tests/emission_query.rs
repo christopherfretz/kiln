@@ -521,8 +521,8 @@ fn check(input: &Input, opt: u8, tally: &mut Tally, verbose: bool) -> Result<Vec
     };
     let rows = unit_symbols(&tu.ast, Compiler::clang(22));
     tally.symbol_rows += rows.len();
-    for v in [13, 14, 16] {
-        tally.symbol_rows += unit_symbols(&tu.ast, Compiler::gnu(v)).len();
+    for c in [Compiler::clang(19), Compiler::gnu(13), Compiler::gnu(14), Compiler::gnu(16)] {
+        tally.symbol_rows += unit_symbols(&tu.ast, c).len();
     }
     let (m, _) = emit_with_debug(&mut tu.ast, &mut tu.oven, &target, &opts, Some(&sm));
     let m = m.map_err(|e| format!("codegen: {e}"))?;
@@ -541,7 +541,7 @@ fn compare_unit_symbols(
 ) -> Vec<String> {
     // The roles that are not computed, a module's initializer and what the
     // compiler calls by itself.
-    const OTHER: [&str; 12] = [
+    const OTHER: [&str; 14] = [
         "_ZTV",
         "_ZTT",
         "_ZTI",
@@ -554,6 +554,8 @@ fn compare_unit_symbols(
         "_ZTA",
         "_ZGI",
         "_ZSt9terminatev",
+        "_Z25handle_contract_violation",
+        "_ZNSt9contracts41invoke_default_contract_violation_handler",
     ];
     let syms = symbols(m);
     let em = Emit::new(ast, EmissionOpts::default());

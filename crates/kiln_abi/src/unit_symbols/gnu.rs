@@ -148,14 +148,9 @@ impl Form<'_> {
     /// a name before 14.
     fn constrained(&mut self, t: DeclId) {
         let ast = self.ast;
-        let Some(info) = ast.template_info(t) else { return self.fail(Reason::NotModelled) };
-        let list = ast.templates.param_list(info.params);
-        if list.requires.is_some()
-            || ast
-                .lists
-                .iter::<DeclId>(list.params)
-                .any(|p| ast.template_parm(p).is_some_and(|x| x.constraint.is_some()))
-        {
+        if ast.template_info(t).is_none() {
+            self.fail(Reason::NotModelled);
+        } else if mangle::is_constrained_template(ast, t) {
             self.constraint();
         }
     }
@@ -188,7 +183,15 @@ impl Form<'_> {
         if ast.decls.function(written).is_none_or(|x| x.spec.has_explicit_object()) {
             self.fail(Reason::NotModelled);
         }
-        let Some(p) = ast.decls.get(written).ty().and_then(|t| ast.types.proto(t)).copied() else {
+        // The types as written, as the mangler reads them: clang spells out
+        // an alias that names a dependent type, g++ its canonical type.
+        let Some(p) = ast
+            .decls
+            .get(written)
+            .ty()
+            .and_then(|t| ast.types.proto_of(ast.types.desugar_top(t).ty()))
+            .copied()
+        else {
             return self.fail(Reason::NotModelled);
         };
         for &q in ast.types.params(&p) {
