@@ -15625,7 +15625,10 @@ spelling in a macro's argument, and in C too. A name that is not found
 is an error and drops the attribute. A dependent name is `DEPENDENT`;
 no pattern node is remembered for it (§18.9.4) and no specialization
 has a row, as clang substitutes nothing in this attribute and sema keeps
-none. In `#pragma clang attribute` and `__builtin_has_attribute` the
+none. Only the entries of the argument itself go without nodes
+(`WrittenRefs::begin_unattached`): a specialization that the argument
+instantiates (`preferred_type(Via<E>::type)`) has its rows and misses, so
+the argument is no quiet window (§18.19). In `#pragma clang attribute` and `__builtin_has_attribute` the
 argument is still skipped as tokens. Tests:
 `tests/conformance/written_refs/attr-preferred-type*`, the carry test
 `preferred_type_arguments_keep_the_image` and, for a rename and a move,
@@ -15771,7 +15774,8 @@ Nothing is silently omitted, **except**:
   `spec_misses()` entry (§18.8, §18.9.4, §18.12.1).
 - **Dependent `preferred_type` arguments (main-table only; no found set,
   no `SpecRef`, no `spec_misses()`).** `preferred_type(typename T::type)`
-  is parsed with `set_pattern_nodes(false)` (§18.8, WP-6602).
+  is parsed without pattern nodes for its own entries
+  (`begin_unattached`, §18.8, WP-6602).
 - **`callback(...)` attribute parameter-name arguments (resolved by sema,
   not recorded).** `Sema::callback_llvm_indices`
   (`crates/kiln_sema/src/class_b_attrs.rs`) resolves written parameter
@@ -18211,9 +18215,9 @@ each visible to a client through public `Ast` and `WrittenRefs` APIs:
   that resolved to a `DeclRefExpr` (outside a template or during
   instantiation) is unattached in `ExprArena` (not in
   `for_each_written_expr` and not a child of any `Expr`). An expression
-  parsed with `set_pattern_nodes(false)` (GNU thread-safety attribute
-  arguments, for the table alone, and the type-id of `preferred_type`,
-  §18.8) is likewise unattached from
+  parsed with `set_pattern_nodes(false)` for the table alone (GNU
+  thread-safety attribute arguments, §18.8), or under `begin_unattached`
+  (the type-id of `preferred_type`, §18.8), is likewise unattached from
   the written AST and types, with a `DEPENDENT` entry at its location
   that has neither a pattern node nor a found set.
 - **Node rebuilt by substitution outside an instantiation.** An ADL

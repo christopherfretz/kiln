@@ -3,6 +3,8 @@
 // attributes' arguments, and the golden is the same (the two files keep
 // their code on the same lines).
 //
+//
+//
 //@ args: -fkiln-written-refs
 //@ pch: Inputs/attr_preferred_type.h
 //@ written-refs: attr-preferred-type.refs

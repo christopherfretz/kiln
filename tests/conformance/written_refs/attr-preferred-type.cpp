@@ -4,7 +4,9 @@
 // with the bit-field's declaration around it, in `__attribute__` and
 // `[[clang::...]]`, before and after the declarator, and at its spelling in a
 // macro's argument. A dependent name is `(dependent)` with no
-// per-specialization row, as no instantiation substitutes the argument.
+// per-specialization row, as no instantiation substitutes the argument; a
+// specialization that the argument itself instantiates (`Via<kind>`) has its
+// rows.
 //@ written-refs: attr-preferred-type.refs
 #include "Inputs/attr_preferred_type.h"
 sys::holder h;

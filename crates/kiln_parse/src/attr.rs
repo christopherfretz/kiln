@@ -1852,13 +1852,13 @@ impl Parser<'_, '_> {
     /// in it, so no pattern node is remembered for a dependent name
     /// (spec/ast.md §18.8).
     fn parse_preferred_type_arg(&mut self, syntax: AttrSyntax) -> Option<Vec<AttrArg>> {
-        let nodes = self.s.ast.written_refs.set_pattern_nodes(false);
+        let attached = self.s.ast.written_refs.begin_unattached();
         let args = if syntax == AttrSyntax::Gnu {
             self.parse_gnu_preferred_type_arg()
         } else {
             self.parse_type_arg_clause()
         };
-        self.s.ast.written_refs.set_pattern_nodes(nodes);
+        self.s.ast.written_refs.end_unattached(attached);
         args.filter(|a| !matches!(a[..], [AttrArg::Type(t)] if self.s.is_error_type(t)))
     }
 

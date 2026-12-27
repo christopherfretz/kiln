@@ -1521,6 +1521,7 @@ impl WrittenRefs {
         Ok(WrittenRefs {
             on,
             no_nodes: false,
+            unattached_from: None,
             instantiation: super::selcov::instantiation::InstantiationRecord::carried(),
             raw_dump: false,
             entries: s.entries,

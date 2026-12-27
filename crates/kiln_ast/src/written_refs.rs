@@ -1835,6 +1835,11 @@ pub struct WrittenRefs {
     /// alone, in no body and never instantiated (thread-safety attribute
     /// arguments, spec/ast.md §18.8).
     no_nodes: bool,
+    /// The first entry of an argument whose names no instantiation
+    /// rebuilds (`preferred_type`, spec/ast.md §18.8): it and later ones
+    /// get no pattern node, while an instantiation the argument starts
+    /// records as usual ([`Self::begin_unattached`]).
+    unattached_from: Option<u32>,
     selection: SelectionCoverageState,
     instantiation: selcov::instantiation::InstantiationRecord,
     /// The dump prefixes each line with the raw location of the name's
@@ -5904,7 +5909,7 @@ impl WrittenRefs {
     /// Remembers the definition-time ordinary lookup routes of dependent
     /// pattern entry `id` for candidate `decl` (first declaration; §18.16).
     pub fn note_pattern_ord_routes(&mut self, id: WrittenRefId, decl: DeclId, set: RouteSetId) {
-        if self.on && !self.no_nodes {
+        if self.attaches(id) {
             self.spec_ord_routes.insert((id, decl), set);
         }
     }
@@ -5979,7 +5984,7 @@ impl WrittenRefs {
     /// Remembers that the dependent entry `id` was made from the pattern
     /// node `n` (§18.9.4); nothing when off.
     pub fn note_pattern_node(&mut self, n: PatternNode, id: WrittenRefId) {
-        if self.on && !self.no_nodes {
+        if self.attaches(id) {
             match n {
                 PatternNode::DeclType(d) => {
                     self.subst.decl_type_nodes.insert(d, id);
@@ -6049,6 +6054,33 @@ impl WrittenRefs {
     /// instantiation rebuilds (§18.8); returns the previous setting.
     pub fn set_pattern_nodes(&mut self, on: bool) -> bool {
         !std::mem::replace(&mut self.no_nodes, !on)
+    }
+
+    /// From here on the entries made get no pattern node, found set or
+    /// using-directive: names of an attribute argument that is parsed in
+    /// place and that no instantiation rebuilds (`preferred_type`, §18.8).
+    /// Unlike [`Self::set_pattern_nodes`], this is no quiet window: a
+    /// specialization the argument instantiates has its rows and misses.
+    /// Returns what [`Self::end_unattached`] restores.
+    pub fn begin_unattached(&mut self) -> Option<u32> {
+        let was = self.unattached_from;
+        if was.is_none() {
+            self.unattached_from = u32::try_from(self.entries.len()).ok();
+        }
+        was
+    }
+
+    /// Ends the region [`Self::begin_unattached`] opened.
+    pub fn end_unattached(&mut self, was: Option<u32>) {
+        self.unattached_from = was;
+    }
+
+    /// Whether entry `id` may have a pattern node (§18.8).
+    #[inline]
+    fn attaches(&self, id: WrittenRefId) -> bool {
+        self.on
+            && !self.no_nodes
+            && self.unattached_from.is_none_or(|from| id.index() < from as usize)
     }
 
     /// Opens a quiet window (§18.19): recording and pattern nodes are
@@ -6224,7 +6256,7 @@ impl WrittenRefs {
     /// definition found `decl` (a first declaration) through the
     /// using-directive `udir` (§18.9.1); nothing when off.
     pub fn note_pattern_udir(&mut self, id: WrittenRefId, decl: DeclId, udir: DeclId) {
-        if self.on && !self.no_nodes {
+        if self.attaches(id) {
             self.spec_udirs.insert((id, decl), udir);
         }
     }
@@ -6245,7 +6277,7 @@ impl WrittenRefs {
     /// Remembers the path for a nominated candidate from a pattern's
     /// definition-time lookup. `decl` is its canonical first declaration.
     pub fn note_pattern_udir_path(&mut self, id: WrittenRefId, decl: DeclId, path: RefUdirPath) {
-        if self.on && !self.no_nodes && path != RefUdirPath::Absent {
+        if self.attaches(id) && path != RefUdirPath::Absent {
             self.pattern_udir_paths.insert((id, decl), path);
         }
     }
@@ -6371,7 +6403,7 @@ impl WrittenRefs {
             // dependent even after member name lookup is finished.
             self.entries[id.index()].extra_flags &= !REF_DEPENDENT_TYPE_MEMBER;
         }
-        if self.no_nodes {
+        if !self.attaches(id) {
             return;
         }
         let at = match self.found_rows.last() {
@@ -9973,6 +10005,37 @@ mod tests {
         assert_eq!(t.pattern_udir(WrittenRefId::from_index(0), DeclId::new(3)), None);
         assert_eq!(t.pattern_entry(PatternNode::Expr(ExprId::new(3))), None);
         assert_eq!(t.spec_mem(), (0, 0));
+    }
+
+    /// §18.8 (WP-6602): entries made since `begin_unattached` get no node,
+    /// found set or using-directive; earlier entries still do, and an
+    /// instantiation started meanwhile is not in a quiet window.
+    #[test]
+    fn unattached_entries_have_no_pattern_nodes() {
+        let node = |n| PatternNode::Expr(ExprId::new(n));
+        let mut t = WrittenRefs::default();
+        t.set_on(true);
+        t.set_keys_on(true);
+        let before = t.push(entry(None)).expect("on");
+        let was = t.begin_unattached();
+        let inside = t.push(entry(None)).expect("on");
+        let nested = t.begin_unattached();
+        t.end_unattached(nested);
+        for (n, id) in [(1, before), (2, inside)] {
+            t.note_pattern_node(node(n), id);
+            t.note_pattern_udir(id, DeclId::new(3), DeclId::new(4));
+        }
+        assert!(!t.in_quiet_window());
+        t.note_quiet_fill();
+        assert_eq!(t.suspended_instantiations(), 0);
+        t.end_unattached(was);
+        let after = t.push(entry(None)).expect("on");
+        t.note_pattern_node(node(5), after);
+        assert_eq!(t.pattern_entry(node(1)), Some(before));
+        assert_eq!(t.pattern_entry(node(2)), None);
+        assert_eq!(t.pattern_entry(node(5)), Some(after));
+        assert!(t.pattern_udir(before, DeclId::new(3)).is_some());
+        assert_eq!(t.pattern_udir(inside, DeclId::new(3)), None);
     }
 
     #[test]
