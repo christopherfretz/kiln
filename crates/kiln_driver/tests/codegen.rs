@@ -1466,6 +1466,62 @@ fn unmangleable_dimension_is_an_error() {
 }
 
 #[test]
+fn alias_pack_argument_is_a_value_at_19() {
+    // WP-6382, spec/sema-templates.md §4.10. Each argument has value
+    // true. At 22 the expression still reaches the mangler (WP-6719).
+    let d = scratch("alias_pack_argument");
+    for (form, reason) in [
+        ("sizeof((int[]){(SIZE == 8), 1}) == 8", "CompoundLiteralExpr"),
+        ("__is_lvalue_expr(array[SIZE == 8])", "ExpressionTraitExpr"),
+        ("__is_rvalue_expr(SIZE == 8)", "ExpressionTraitExpr"),
+        ("_Generic(0, int: SIZE == 8)", "GenericSelectionExpr"),
+        ("__builtin_choose_expr(1, SIZE == 8, 0)", "ChooseExpr"),
+        ("__builtin_bit_cast(bool, SIZE == 8)", "BuiltinBitCastExpr"),
+        ("(SIZE == 8) ?: false", "omitted middle operand cannot be mangled"),
+    ] {
+        let src = format!(
+            "template <class...> using V = void;
+             template <bool, class X, class Y> struct C {{ using type = Y; }};
+             template <class X, class Y> struct C<true, X, Y> {{ using type = X; }};
+             template <bool B, class X, class Y> using Ct = typename C<B, X, Y>::type;
+             struct A {{ int x; }};
+             int array[2];
+             template <class... T> struct O {{
+               template <class... U> static int g(Ct<({}), U, char>...) {{ return 1; }}
+             }};
+             int main() {{ return O<A>::g<long>(1); }}",
+            form.replace("SIZE", "sizeof(V<decltype(T::x)> *)")
+        );
+        std::fs::write(d.join("t.cpp"), src).unwrap();
+        for level in ["19", "22"] {
+            let output = kiln_in(
+                &d,
+                &[
+                    "-std=gnu++20",
+                    "-w",
+                    &format!("-fclang-compat={level}"),
+                    "-S",
+                    "-emit-llvm",
+                    "-o",
+                    "-",
+                    "t.cpp",
+                ],
+            );
+            let err = text(&output.stderr);
+            assert_eq!(output.status.success(), level == "19", "{level} {form}: {err}");
+            if level == "19" {
+                assert!(
+                    text(&output.stdout).contains("_ZN1OIJ1AEE1gIJlEEEiDpN1CILb1ET_cE4typeE"),
+                    "{form}"
+                );
+            } else {
+                assert!(err.contains(reason), "{form}: {err}");
+            }
+        }
+    }
+}
+
+#[test]
 fn unmangleable_kinds_are_clangs_errors() {
     // spec/abi.md §8.15, WP-1736: the expression kinds clang has no
     // encoding for either are its errors, each at its location: the GNU

@@ -1,8 +1,8 @@
-// spec/sema-templates.md §4.10: at clang compat 22 substitution rebuilds a
-// reference to a function template specialization without its written
-// arguments, as before WP-5845: the root of the partial specialization's key
-// names `nx()`. Below 22 the reference keeps arguments that hold a pack,
-// because an alias argument there is substituted by its value.
+// spec/sema-templates.md §4.10: at clang compat 22 the trait remains
+// dependent in the pattern (WP-5832). In the partial specialization the
+// written argument of nx names A::x after substitution. The two elements
+// select nx<true> and share the same key. The root retains the substituted
+// expression inside noexcept.
 //@ std: c++20
 //@ requires: clang>=22
 //@ args: -fkiln-written-ref-keys

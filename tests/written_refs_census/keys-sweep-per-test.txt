@@ -478,10 +478,8 @@ tests/conformance/support.srcloc/macro-end-coroutine-run.cpp unrecorded-selectio
 tests/conformance/support.srcloc/macro-end-table-19-run.cpp unrecorded-selection=143
 tests/conformance/support.srcloc/macro-end-table-run.cpp unrecorded-selection=73
 tests/conformance/temp.alias/inst-dependent-value-kinds-run.cpp unrecorded-selection=2
-tests/conformance/temp.alias/inst-dependent-value-pack-forms-run.cpp unswept:spec-replay=2
-tests/conformance/temp.alias/inst-dependent-value-pack-named-function.cpp unswept:spec-replay=1
+tests/conformance/temp.alias/inst-dependent-value-pack-places-call-run.cpp unrecorded-selection=4
 tests/conformance/temp.alias/inst-dependent-value-pack-places-run.cpp unrecorded-selection=4
-tests/conformance/temp.alias/inst-dependent-value-pack-run.cpp unswept:spec-replay=1
 tests/conformance/temp.alias/inst-dependent-value-run.cpp unrecorded-selection=5
 tests/conformance/temp.alias/nested-name-alias-of-member-typedef-controls.cpp unrecorded-selection=2
 tests/conformance/temp.alias/pack-of-constant-aliases-through-alias-run.cpp unrecorded-selection=12
@@ -1340,7 +1338,12 @@ tests/conformance/support.c.headers.other/stddef-global-nullptr-t-ok.cpp unrecor
 tests/conformance/support.srcloc/macro-end-coroutine-run.cpp unrecorded-selection=33
 tests/conformance/support.srcloc/macro-end-table-19-run.cpp unrecorded-selection=143
 tests/conformance/support.srcloc/macro-end-table-run.cpp unrecorded-selection=73
+tests/conformance/temp.alias/inst-dependent-value-kinds-run.cpp unrecorded-selection=2
+tests/conformance/temp.alias/inst-dependent-value-pack-places-call-run.cpp unrecorded-selection=4
+tests/conformance/temp.alias/inst-dependent-value-pack-places-run.cpp unrecorded-selection=4
+tests/conformance/temp.alias/inst-dependent-value-run.cpp unrecorded-selection=5
 tests/conformance/temp.alias/nested-name-alias-of-member-typedef-controls.cpp unrecorded-selection=2
+tests/conformance/temp.alias/pack-of-constant-aliases-through-alias-run.cpp unrecorded-selection=12
 tests/conformance/temp.arg.general/default-after-instantiation-dependent-argument.cpp unrecorded-selection=1
 tests/conformance/temp.arg.general/member-template-default-using-typename-run.cpp unrecorded-selection=2
 tests/conformance/temp.arg.nontype/consteval-call-in-substituted-argument.cpp unswept:spec-replay=1 unrecorded-selection=76
@@ -1565,6 +1568,7 @@ tests/conformance/vector.modifiers/constexpr-fill-insert-reserved.cpp unswept:sp
 tests/conformance/written_refs/addr-deduced-return-module-image.cpp unrecorded-selection=5
 tests/conformance/written_refs/addr-deduced-return-module-replay.cpp unrecorded-selection=5
 tests/conformance/written_refs/addr-deduced-return.cpp unrecorded-selection=11
+tests/conformance/written_refs/alias-function-args-over-pack-compat22.cpp unrecorded-selection=1
 tests/conformance/written_refs/attempt-name-compare.cpp unrecorded-selection=3
 tests/conformance/written_refs/attempt-name-pair.cpp unrecorded-selection=2
 tests/conformance/written_refs/attempt-pass-region.cpp unrecorded-selection=1
