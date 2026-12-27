@@ -6,7 +6,9 @@
 //!    `-f[no-]asynchronous-unwind-tables`, `-f[no-]plt`, `-f[no-]wrapv`,
 //!    `-f[no-]wrapv-pointer`, `-f[no-]strict-overflow`,
 //!    `-f[no-]c++-static-destructors[=…]`,
-//!    `-f[no-]delete-null-pointer-checks`, `-f[no-]function-sections`,
+//!    `-f[no-]delete-null-pointer-checks`, `-f[no-]finite-loops`,
+//!    `-f[no-]optimize-sibling-calls`, `-falign-functions=`,
+//!    `-f[no-]function-sections`,
 //!    `-f[no-]data-sections`, `-mtune=`, `-mcmodel=`, and WP-813's
 //!    hardening and instrumentation flags: `-fcf-protection[=…]`,
 //!    `-fpatchable-function-entry=`, `-fzero-call-used-regs=`,
@@ -52,7 +54,9 @@
 //! `-Wp,<args>` and `-Xpreprocessor <arg>` are spliced into the command
 //! line before parsing ([`splice_preprocessor_args`]).
 
-use kiln_codegen::{CodeModel, StackProtector, StaticDestructors, UnwindTables};
+use kiln_codegen::{
+    CodeModel, LifetimeDse, StackProtector, StackReuse, StaticDestructors, UnwindTables,
+};
 
 use crate::args::ArgError;
 
@@ -73,6 +77,9 @@ fn auto_radix_u32(v: &str) -> Option<u32> {
     }
     u32::from_str_radix(digits, radix).ok()
 }
+
+/// The largest value of `-falign-functions=`, clang's and GCC's.
+pub(crate) const MAX_FUNCTION_ALIGN: u32 = 65536;
 
 /// The code generation flags of a command line (the last of each pair
 /// wins).
@@ -115,6 +122,21 @@ pub struct CodegenFlags {
     /// The last of `-fdelete-null-pointer-checks` /
     /// `-fno-delete-null-pointer-checks`.
     pub delete_null_pointer_checks: Option<bool>,
+    /// The last of `-ffinite-loops` / `-fno-finite-loops`.
+    pub finite_loops: Option<bool>,
+    /// The last `-fstack-reuse=<v>` of a GCC driver's command
+    /// ([`crate::gcc_options`]).
+    pub stack_reuse: StackReuse,
+    /// The last of `-f[no-]lifetime-dse[=<n>]` of a GCC driver's command.
+    pub lifetime_dse: LifetimeDse,
+    /// The last of `-foptimize-sibling-calls` (false) /
+    /// `-fno-optimize-sibling-calls`.
+    pub disable_tail_calls: bool,
+    /// The last `-falign-functions=<n>`, in bytes.
+    pub align_functions: Option<u32>,
+    /// The last `-malign-functions=<n>` of a GCC driver's command
+    /// ([`crate::gcc_options`]), in bytes. Any `-falign-functions=` beats it.
+    pub malign_functions: Option<u32>,
     /// The last of `-ffunction-sections` / `-fno-function-sections`.
     pub function_sections: bool,
     /// The last of `-fdata-sections` / `-fno-data-sections`.
@@ -313,6 +335,10 @@ impl CodegenFlags {
             "-fno-delete-null-pointer-checks" => {
                 set(&mut self.delete_null_pointer_checks, false);
             }
+            "-ffinite-loops" => set(&mut self.finite_loops, true),
+            "-fno-finite-loops" => set(&mut self.finite_loops, false),
+            "-foptimize-sibling-calls" => self.disable_tail_calls = false,
+            "-fno-optimize-sibling-calls" => self.disable_tail_calls = true,
             "-ffunction-sections" => self.function_sections = true,
             "-fno-function-sections" => self.function_sections = false,
             "-fdata-sections" => self.data_sections = true,
@@ -367,6 +393,7 @@ impl CodegenFlags {
     fn valued(&mut self, arg: &str) -> Option<Result<(), ArgError>> {
         let (flag, v) = arg.split_once('=')?;
         let unsupported = || Some(Err(ArgError::UnsupportedValue(format!("{flag}="), v.into())));
+        let invalid_flag = || Some(Err(ArgError::InvalidFlagValue(arg.to_owned(), v.to_owned())));
         // `-cc1`'s "invalid value" for the last one ([`Self::invocation_errors`]).
         let invalid = |me: &mut Self, slot: usize| {
             me.invalid_values[slot] = Some((arg.to_owned(), v.to_owned()));
@@ -383,9 +410,7 @@ impl CodegenFlags {
             // WP-1557: an unknown level is the usual invalid value.
             "-fmason-metadata" => match kiln_codegen::MasonMetaLevel::from_name(v) {
                 Some(l) => self.mason_meta = Some(l),
-                None => {
-                    return Some(Err(ArgError::InvalidFlagValue(arg.to_owned(), v.to_owned())));
-                }
+                None => return invalid_flag(),
             },
             // WP-1411: clang's driver passes the last one to `-cc1`, which
             // checks it ([`Self::invocation_errors`]).
@@ -407,11 +432,15 @@ impl CodegenFlags {
                     "all" => StaticDestructors::All,
                     "thread-local" => StaticDestructors::ThreadLocal,
                     "none" => StaticDestructors::None,
-                    _ => {
-                        return Some(Err(ArgError::InvalidFlagValue(arg.to_owned(), v.to_owned())));
-                    }
+                    _ => return invalid_flag(),
                 };
             }
+            // GCC's `<n>:<m>` is [`crate::gcc_options::Honoured`].
+            "-falign-functions" => match v.parse() {
+                Ok(n) if n <= MAX_FUNCTION_ALIGN => self.align_functions = Some(n),
+                _ if v.contains(':') => return None,
+                _ => return Some(Err(ArgError::InvalidInt(arg.to_owned(), v.to_owned()))),
+            },
             // WP-1419: checked against the target ([`Self::code_model_error`]).
             "-mcmodel" => self.mcmodel = Some(v.to_owned()),
             "-mlarge-data-threshold" => {
@@ -530,6 +559,13 @@ impl CodegenFlags {
     /// `-fno-delete-null-pointer-checks` is in effect.
     pub fn null_pointer_is_valid(&self) -> bool {
         self.delete_null_pointer_checks == Some(false)
+    }
+
+    /// The alignment that `-falign-functions=` or `-malign-functions=` asks
+    /// for: the next power of two.
+    pub fn function_align(&self) -> Option<u64> {
+        let bytes = self.align_functions.or(self.malign_functions)?;
+        (bytes > 1).then(|| u64::from(bytes.next_power_of_two()))
     }
 
     /// The hardening and instrumentation options for a target (`x86`:
@@ -890,10 +926,14 @@ pub fn splice_preprocessor_args(argv: &[String]) -> Vec<String> {
 
 /// Also mark words forwarded to Clang's preprocessor. These can affect
 /// Kiln's preprocessing arguments, but Clang's driver never sees them as
-/// its own configuration options.
-pub(crate) fn splice_preprocessor_args_with_origins(argv: &[String]) -> (Vec<String>, Vec<bool>) {
+/// its own configuration options. The third list has the index in `argv`
+/// that each word comes from (of its last part, if of two).
+pub(crate) fn splice_preprocessor_args_with_origins(
+    argv: &[String],
+) -> (Vec<String>, Vec<bool>, Vec<usize>) {
     let mut out = Vec::with_capacity(argv.len());
     let mut forwarded = Vec::with_capacity(argv.len());
+    let mut origins = Vec::with_capacity(argv.len());
     let mut it = argv.iter().peekable();
     while let Some(a) = it.next() {
         if let Some(list) = a.strip_prefix("-Wp,") {
@@ -912,8 +952,9 @@ pub(crate) fn splice_preprocessor_args_with_origins(argv: &[String]) -> (Vec<Str
             out.push(a.clone());
             forwarded.push(false);
         }
+        origins.resize(out.len(), argv.len() - it.len() - 1);
     }
-    (out, forwarded)
+    (out, forwarded, origins)
 }
 
 #[cfg(test)]

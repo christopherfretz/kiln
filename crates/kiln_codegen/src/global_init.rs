@@ -125,12 +125,17 @@ impl Cg<'_> {
     /// tuple-like holding variables must be emitted ([dcl.struct.bind]/4:
     /// an internal `constexpr auto [x, y] = v;` whose `get` returns by
     /// value is emitted for its external `x`, `y`, which do not refer to
-    /// it).
+    /// it). A variable template specialization that is only named here
+    /// never is, whatever its type and attributes (clang asks
+    /// `isThisDeclarationADefinition` first; WP-5674).
     pub(crate) fn var_must_emit(&self, d: DeclId) -> bool {
         let ast = self.ast;
+        if ast.is_uninstantiated_var_spec(d, &self.handed_over_vars) {
+            return false;
+        }
         // clang `DeclMustBeEmitted`: a `used` variable is emitted (an
         // instantiation has its pattern's attributes).
-        if ast.inherited_attr(d, kiln_ast::attr::AttrKind::USED).is_some() {
+        if ast.emission_attr(d, kiln_ast::attr::AttrKind::USED).is_some() {
             return true;
         }
         let Some(ty) = ast.decls.get(d).ty() else { return false };
@@ -839,7 +844,7 @@ impl Cg<'_> {
             self.gi.temps.insert(t, g);
             return Ok(g);
         }
-        let init = match l.value {
+        let init = match ast.temporary_value(t) {
             Some(c) => {
                 self.gi.temps_in_progress.push(t);
                 let k = self.const_value(c, ty, None, true);
@@ -999,7 +1004,7 @@ impl Cg<'_> {
             return err(self.loc_of(m), "static temporary without an extending declaration");
         };
         let fresh = !self.gi.temps.contains_key(&t);
-        let has_value = ast.decls.lifetime_extended(t).is_some_and(|l| l.value.is_some());
+        let has_value = ast.temporary_value(t).is_some();
         let g = self.let_global(t, sq)?;
         let ty = self.mty(sq);
         let align = self.size_align(sq).1;
@@ -1176,10 +1181,10 @@ impl Cg<'_> {
     /// out-of-line definition of a class template's member.
     pub(crate) fn note_used_attrs(&mut self, d: DeclId, v: Value) {
         let ast = self.ast;
-        if ast.inherited_attr(d, kiln_ast::attr::AttrKind::USED).is_some() {
+        if ast.emission_attr(d, kiln_ast::attr::AttrKind::USED).is_some() {
             self.gi.compiler_used.push(v);
         }
-        if ast.inherited_attr(d, kiln_ast::attr::AttrKind::RETAIN).is_some() {
+        if ast.emission_attr(d, kiln_ast::attr::AttrKind::RETAIN).is_some() {
             self.gi.used.push(v);
         }
     }

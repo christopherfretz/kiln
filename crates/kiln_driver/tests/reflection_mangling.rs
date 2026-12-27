@@ -2,14 +2,15 @@
 //! units (spec/reflection.md §8.3, WP-501, WP-879): the per-kind encoding
 //! table in both forms (`-fkiln-reflection-mangling=kiln|gcc`), a two-TU
 //! program whose reflection-keyed entities link to one definition each in
-//! either form, and link compatibility with g++-16 (skipped without
-//! `KILN_GCC`), including signatures with a dependent reflected
+//! either form, and link compatibility with g++-16 (skipped without a
+//! GCC 16.1), including signatures with a dependent reflected
 //! template-id (WP-1250). Reflections
 //! are kiln and GCC only (clang has no `^^`), so these read the IR and the
 //! objects directly instead of comparing with an oracle.
 #![forbid(unsafe_code)]
 
 mod scratch;
+mod toolchain;
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -29,6 +30,18 @@ fn support() -> String {
 
 fn have(tool: &str) -> bool {
     Command::new(tool).arg("--version").stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok()
+}
+
+/// Whether every one of `tools` runs; [`toolchain::missing`] names those
+/// that do not.
+#[track_caller]
+fn have_all(test: &str, tools: &[&str]) -> bool {
+    let missing: Vec<&str> = tools.iter().copied().filter(|t| !have(t)).collect();
+    if !missing.is_empty() {
+        let why = format!("no {} on PATH", missing.join(", "));
+        toolchain::missing(toolchain::REQUIRE_LLVM, test, &why);
+    }
+    missing.is_empty()
 }
 
 fn run(cmd: &mut Command) -> Output {
@@ -326,8 +339,7 @@ Seen seen_b();
 /// default (gcc, `LDm…`) form and in the kiln (`Lu6__info…`) form.
 #[test]
 fn two_translation_units_link() {
-    if !(have("clang++-19") && have("nm")) {
-        eprintln!("skipping: clang++-19 / nm not found");
+    if !have_all("two_translation_units_link", &["clang++-19", "nm"]) {
         return;
     }
     for (flag, info) in [(None, "Dm"), (Some("-fkiln-reflection-mangling=kiln"), "u6__info")] {
@@ -422,15 +434,11 @@ int use() {
 
 /// GCC link compatibility (spec/reflection.md §8.3): in the default
 /// form (`-fkiln-reflection-mangling=gcc`, WP-909), kiln names every
-/// reflection-keyed symbol exactly as g++-16 does. Skipped unless `KILN_GCC` names g++-16.
+/// reflection-keyed symbol exactly as g++-16 does. Skipped without a GCC 16.1 (`toolchain::gcc16`).
 #[test]
 fn gcc_link_compat() {
-    let Some(gcc) = std::env::var_os("KILN_GCC").filter(|g| !g.is_empty()) else {
-        eprintln!("skipping: KILN_GCC is not set");
-        return;
-    };
-    if !(have("clang++-19") && have("nm")) {
-        eprintln!("skipping: clang++-19 / nm not found");
+    let Some(gcc) = toolchain::gcc16("gcc_link_compat") else { return };
+    if !have_all("gcc_link_compat", &["clang++-19", "nm"]) {
         return;
     }
     let d = scratch("gcc");
@@ -496,15 +504,11 @@ int main() {
 /// them under the default `-fkiln-reflection-mangling=gcc`, g++-16
 /// compiles the caller, and the program runs and returns the sum of
 /// every call; both compilers' definitions also carry the same symbols.
-/// Skipped unless `KILN_GCC` names g++-16.
+/// Skipped without a GCC 16.1 (`toolchain::gcc16`).
 #[test]
 fn gcc_dependent_template_id_link() {
-    let Some(gcc) = std::env::var_os("KILN_GCC").filter(|g| !g.is_empty()) else {
-        eprintln!("skipping: KILN_GCC is not set");
-        return;
-    };
-    if !have("nm") {
-        eprintln!("skipping: nm not found");
+    let Some(gcc) = toolchain::gcc16("gcc_dependent_template_id_link") else { return };
+    if !have_all("gcc_dependent_template_id_link", &["nm"]) {
         return;
     }
     let d = scratch("tid");
@@ -612,15 +616,11 @@ int main() {
 /// `ta1D_N2RCIS0_E4typeE` under the default `-fkiln-reflection-mangling=gcc`,
 /// so g++-16's caller links against kiln's definitions and the program
 /// returns the number of calls; both compilers' definitions also carry
-/// the same symbols. Skipped unless `KILN_GCC` names g++-16.
+/// the same symbols. Skipped without a GCC 16.1 (`toolchain::gcc16`).
 #[test]
 fn gcc_nondeduced_alias_link() {
-    let Some(gcc) = std::env::var_os("KILN_GCC").filter(|g| !g.is_empty()) else {
-        eprintln!("skipping: KILN_GCC is not set");
-        return;
-    };
-    if !have("nm") {
-        eprintln!("skipping: nm not found");
+    let Some(gcc) = toolchain::gcc16("gcc_nondeduced_alias_link") else { return };
+    if !have_all("gcc_nondeduced_alias_link", &["nm"]) {
         return;
     }
     let d = scratch("ndal");
@@ -752,22 +752,17 @@ int main() {
 /// `LDmvr<len>_ZTA...E` reflection literals and `@_ZTA...` COMDAT globals match
 /// g++-16 byte-for-byte under default, `-fsigned-char`, and `-funsigned-char`,
 /// so a kiln TU and a g++-16 TU link together and observe identical runtime
-/// addresses. Skipped unless `KILN_GCC` names g++-16.
+/// addresses. Skipped without a GCC 16.1 (`toolchain::gcc16`).
 #[test]
 fn gcc_constant_array_and_string_link() {
-    let Some(gcc) = std::env::var_os("KILN_GCC").filter(|g| !g.is_empty()) else {
-        eprintln!("skipping: KILN_GCC is not set");
+    let Some((gcc, prefix)) = toolchain::gcc16_toolchain("gcc_constant_array_and_string_link")
+    else {
         return;
     };
-    if !have("nm") {
-        eprintln!("skipping: nm not found");
+    if !have_all("gcc_constant_array_and_string_link", &["nm"]) {
         return;
     }
-    let Some(toolchain) = gcc_toolchain_of(Path::new(&gcc)) else {
-        eprintln!("skipping: cannot derive --gcc-toolchain from KILN_GCC={gcc:?}");
-        return;
-    };
-    let tc_arg = format!("--gcc-toolchain={}", toolchain.display());
+    let tc_arg = format!("--gcc-toolchain={}", prefix.display());
     for (tag, extra) in [
         ("default", &[][..]),
         ("signed-char", &["-fsigned-char"][..]),
@@ -876,15 +871,12 @@ int main() {
 /// and by-reference field reads.
 #[test]
 fn gcc_define_aggregate_aligned_typedef_link() {
-    let Some(gcc) = std::env::var_os("KILN_GCC").filter(|g| !g.is_empty()) else {
-        eprintln!("skipping: KILN_GCC is not set");
+    let Some((gcc, prefix)) =
+        toolchain::gcc16_toolchain("gcc_define_aggregate_aligned_typedef_link")
+    else {
         return;
     };
-    let Some(toolchain) = gcc_toolchain_of(Path::new(&gcc)) else {
-        eprintln!("skipping: cannot derive --gcc-toolchain from KILN_GCC={gcc:?}");
-        return;
-    };
-    let tc_arg = format!("--gcc-toolchain={}", toolchain.display());
+    let tc_arg = format!("--gcc-toolchain={}", prefix.display());
     let d = scratch("aligned-agg-gcc");
     std::fs::write(d.join("t.cpp"), ALIGNED_AGGREGATE_GCC_LINK).unwrap();
     run(Command::new(kilnpp())
@@ -977,15 +969,12 @@ int main() {
 /// (`sizeof`, `alignof`, `offsetof`) as `g++-16`.
 #[test]
 fn gcc_module_carried_aligned_dms_kind1_and_kind2() {
-    let Some(gcc) = std::env::var_os("KILN_GCC").filter(|g| !g.is_empty()) else {
-        eprintln!("skipping: KILN_GCC is not set");
+    let Some((gcc, prefix)) =
+        toolchain::gcc16_toolchain("gcc_module_carried_aligned_dms_kind1_and_kind2")
+    else {
         return;
     };
-    let Some(toolchain) = gcc_toolchain_of(Path::new(&gcc)) else {
-        eprintln!("skipping: cannot derive --gcc-toolchain from KILN_GCC={gcc:?}");
-        return;
-    };
-    let tc_arg = format!("--gcc-toolchain={}", toolchain.display());
+    let tc_arg = format!("--gcc-toolchain={}", prefix.display());
     let d = scratch("aligned-dms-mod");
     std::fs::write(d.join("m.cppm"), ALIGNED_DMS_MODULE_IFACE).unwrap();
     std::fs::write(d.join("use.cpp"), ALIGNED_DMS_MODULE_USE).unwrap();
@@ -1208,19 +1197,15 @@ int main() {
 /// `kiln` calls) under default, `-fsigned-char`, and `-funsigned-char`.
 #[test]
 fn gcc_pointer_nttp_define_static_link_both_directions() {
-    let Some(gcc) = std::env::var_os("KILN_GCC").filter(|g| !g.is_empty()) else {
-        eprintln!("skipping: KILN_GCC is not set");
+    let Some((gcc, prefix)) =
+        toolchain::gcc16_toolchain("gcc_pointer_nttp_define_static_link_both_directions")
+    else {
         return;
     };
-    if !have("nm") {
-        eprintln!("skipping: nm not found");
+    if !have_all("gcc_pointer_nttp_define_static_link_both_directions", &["nm"]) {
         return;
     }
-    let Some(toolchain) = gcc_toolchain_of(Path::new(&gcc)) else {
-        eprintln!("skipping: cannot derive --gcc-toolchain from KILN_GCC={gcc:?}");
-        return;
-    };
-    let tc_arg = format!("--gcc-toolchain={}", toolchain.display());
+    let tc_arg = format!("--gcc-toolchain={}", prefix.display());
     for (tag, extra) in [
         ("default", &[][..]),
         ("signed-char", &["-fsigned-char"][..]),
@@ -1508,19 +1493,15 @@ int trigger_all() {
 /// `-fsigned-char`, and `-funsigned-char`.
 #[test]
 fn gcc_zta_union_char_array_and_bitfield_symbols() {
-    let Some(gcc) = std::env::var_os("KILN_GCC").filter(|g| !g.is_empty()) else {
-        eprintln!("skipping: KILN_GCC is not set");
+    let Some((gcc, prefix)) =
+        toolchain::gcc16_toolchain("gcc_zta_union_char_array_and_bitfield_symbols")
+    else {
         return;
     };
-    if !have("nm") {
-        eprintln!("skipping: nm not found");
+    if !have_all("gcc_zta_union_char_array_and_bitfield_symbols", &["nm"]) {
         return;
     }
-    let Some(toolchain) = gcc_toolchain_of(Path::new(&gcc)) else {
-        eprintln!("skipping: cannot derive --gcc-toolchain from KILN_GCC={gcc:?}");
-        return;
-    };
-    let tc_arg = format!("--gcc-toolchain={}", toolchain.display());
+    let tc_arg = format!("--gcc-toolchain={}", prefix.display());
     for (tag, extra) in [
         ("default", &[][..]),
         ("signed-char", &["-fsigned-char"][..]),
@@ -1557,18 +1538,4 @@ fn gcc_zta_union_char_array_and_bitfield_symbols() {
         assert_eq!(k, g, "{tag}: WP-4417 symbol mismatch vs g++-16");
         let _ = std::fs::remove_dir_all(&d);
     }
-}
-
-/// Derives `--gcc-toolchain=` from `gcc -print-search-dirs` (matching
-/// `xtask::oracle::gcc_toolchain_of`, handling wrapper scripts).
-fn gcc_toolchain_of(gcc: &Path) -> Option<PathBuf> {
-    let o = Command::new(gcc).arg("-print-search-dirs").output().ok()?;
-    let out = String::from_utf8_lossy(&o.stdout);
-    let inst = out.lines().find_map(|l| l.strip_prefix("install:"))?.trim();
-    // `<prefix>/lib/gcc/<triple>/<version>/` -> `<prefix>`.
-    let mut p = PathBuf::from(inst);
-    for _ in 0..4 {
-        p = p.parent()?.to_path_buf();
-    }
-    std::fs::canonicalize(p).ok().filter(|d| d.is_dir())
 }

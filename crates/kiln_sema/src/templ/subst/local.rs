@@ -96,7 +96,16 @@ impl Substituter<'_, '_, '_> {
         };
         let defined = self.sema.ast.definition(d) == Some(d);
         let use_ = if defined { TagUse::Definition } else { TagUse::Declaration };
-        let x = self.sema.act_on_tag(kw, name, None, use_, 0, None, loc);
+        // `struct L::F { };` after `struct L { struct F; };` in one block
+        // defines the member class of the instantiated `L` ([class.nest]/2),
+        // not a class `F` of the block (WP-5792).
+        let of = n.ctx().filter(|&c| {
+            methods.is_none() && self.sema.kind_of(c) == DeclKind::CXXRecord && name.is_some()
+        });
+        let of = of.and_then(|c| self.find_instantiated_decl(c, loc).ok());
+        // Defensive: `F`'s context is the definition already.
+        let of = of.map(|c| self.sema.ast.definition(c).unwrap_or(c));
+        let x = self.sema.act_on_tag(kw, name, of, use_, 0, None, loc);
         self.sema.ast.templates.set_instantiated_from(x, d);
         self.locals.insert(d, DeclOrPack::Decl(x));
         // The body is instantiated with the function, under its own
