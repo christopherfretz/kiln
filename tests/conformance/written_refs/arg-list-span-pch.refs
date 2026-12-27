@@ -1,0 +1,7 @@
+arg_list_span_twice.h:1:41-1:42  nns  'T' -> T@arg_list_span_twice.h:1:17 in=(anonymous)@arg_list_span_twice.h:1:54
+arg_list_span_twice.h:1:44-1:48  type  'type' -> (dependent) q=arg_list_span_twice.h:1:41 in=(anonymous)@arg_list_span_twice.h:1:54 dep-lookup=type-member
+arg_list_span_twice.h:1:30-1:31  template  'B' -> B@arg_list_span_pch.h:1:25 in=(anonymous)@arg_list_span_twice.h:1:54 routes=ord(::->B@arg_list_span_pch.h:1:25)
+arg_list_span_twice.h:1:41-1:42  nns  'T' -> T@arg_list_span_twice.h:1:17 in=(anonymous)@arg_list_span_twice.h:1:54
+arg_list_span_twice.h:1:44-1:48  type  'type' -> (dependent) q=arg_list_span_twice.h:1:41 in=(anonymous)@arg_list_span_twice.h:1:54 dep-lookup=type-member
+arg_list_span_twice.h:1:30-1:31  template  'B' -> B@arg_list_span_pch.h:1:25 in=(anonymous)@arg_list_span_twice.h:1:54 routes=ord(::->B@arg_list_span_pch.h:1:25)
+arg_list_span_pch.h:2:14-2:15  redecl  'f' -> f@arg_list_span_pch.h:2:14 in=f@arg_list_span_pch.h:2:14 exp=arg_list_span_twice.h:1:25

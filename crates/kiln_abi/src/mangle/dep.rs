@@ -7,7 +7,7 @@
 //! `mangleTemplatePrefix(TemplateName)`, `mangleUnresolvedPrefix`,
 //! `mangleExpression`).
 
-use super::{AnonIds, Mangler, Structor, Sub};
+use super::{AnonIds, Mangler, Structor, Sub, gnu, is_function_kind};
 use kiln_ast::Ast;
 use kiln_ast::decl::{DeclFlags, DeclKind};
 use kiln_ast::expr::{BinaryOp, CastKind, ExprDeps, ExprFlags, ExprKind, TraitKind, UnaryOp};
@@ -1431,6 +1431,14 @@ impl Mangler<'_, '_> {
             | DeclKind::CXXMethod
             | DeclKind::CXXConversion
             | DeclKind::TemplateParamObject => {
+                if arity == UNKNOWN_ARITY
+                    && is_function_kind(ast.decls.get(d).kind())
+                    && ast.spec_info(d).is_some()
+                {
+                    // A template-id naming a function that is not called:
+                    // clang leaves it unresolved beside a dependent operand.
+                    self.anon.note_unsettled();
+                }
                 let before = self.out.len();
                 let saved_cycle = std::mem::replace(&mut self.cycle_hit, false);
                 self.out.push('L');
@@ -1674,7 +1682,12 @@ impl Mangler<'_, '_> {
             ExprKind::RequiresExpr => return self.requires_expr(e),
             ExprKind::DependentScopeDeclRefExpr => {
                 let Some(nns) = NnsId::try_new(n.a()) else { return false };
-                if !self.unresolved_prefix(nns, false) {
+                let written = if self.anon.gnu_qualifiers {
+                    self.gnu_qualifier(nns)
+                } else {
+                    self.unresolved_prefix(nns, false)
+                };
+                if !written {
                     return false;
                 }
                 let args = ast.templates.expr_targs.get(e).copied();
@@ -1692,7 +1705,9 @@ impl Mangler<'_, '_> {
             }
             ExprKind::UnresolvedLookupExpr => {
                 let name = DeclName::from_raw(n.a()).unwrap_or_default();
+                // g++ leaves the namespace out (`cl7declvalIT_EE`).
                 if let Some(&nns) = ast.templates.expr_nns.get(e)
+                    && !(self.anon.gnu_qualifiers && gnu::names_namespace(ast, nns))
                     && !self.unresolved_prefix(nns, false)
                 {
                     return false;
@@ -2422,6 +2437,10 @@ impl Mangler<'_, '_> {
             let b = self.skip_transparent(b);
             let bn = ast.exprs.get(b);
             if bn.kind() == ExprKind::CXXThisExpr && ast.exprs.this_is_implicit(b) {
+                if node.kind() != ExprKind::MemberExpr || node.ty() == QualType::OVERLOAD {
+                    // clang writes the object of a resolved member only.
+                    self.anon.note_divergence();
+                }
                 self.out.push_str("dtdefpT");
             } else {
                 spelled = bn.is_type_dependent();
@@ -2500,6 +2519,18 @@ impl Mangler<'_, '_> {
         let ast = self.ast;
         let node = ast.exprs.get(expr);
         match node.kind() {
+            // `T{y}` that is `y` itself (no `InitListExpr` between).
+            ExprKind::CXXFunctionalCastExpr
+                if let Some(element) = ast.exprs.elided_list_element(expr) =>
+            {
+                self.out.push_str("tl");
+                self.ty(node.ty());
+                if !self.expression(element) {
+                    return false;
+                }
+                self.out.push('E');
+                true
+            }
             ExprKind::CXXFunctionalCastExpr => {
                 let mut sub = self.skip_implicit(ast.exprs.operand(expr));
                 if ast.exprs.get(sub).kind() == ExprKind::CXXConstructExpr
@@ -2524,6 +2555,9 @@ impl Mangler<'_, '_> {
                 let info = ast.exprs.construct_info(expr);
                 let args: Vec<ExprId> =
                     ast.lists.iter::<ExprId>(ast.exprs.construct_args(expr)).collect();
+                if info.list {
+                    self.anon.note_braced_construction(ast, self.root_decl);
+                }
                 self.out.push_str(if info.list { "tl" } else { "cv" });
                 self.ty(node.ty());
                 let wrap = !info.list && args.len() != 1;
@@ -2648,6 +2682,32 @@ impl Mangler<'_, '_> {
         }
         self.out.push('E');
         true
+    }
+
+    /// The qualifier of a dependent name as `g++` writes it: `sr <type>`,
+    /// the type spelled and substituted as anywhere else in the name, its
+    /// namespace included, and no closing `E`.
+    fn gnu_qualifier(&mut self, nns: NnsId) -> bool {
+        let ast = self.ast;
+        match ast.types.nns_view(nns) {
+            Nns::Type { ty, .. } => {
+                self.out.push_str("sr");
+                self.ty(ty);
+                true
+            }
+            // `X<T>::Y::`: the member type of a dependent type.
+            Nns::Identifier { prefix: Some(_), .. } => {
+                self.out.push_str("sr");
+                let key = Sub::Nns(ast.types.canonical_nns(nns));
+                if !self.try_sub(key) {
+                    self.out.push('N');
+                    self.nns_prefix(nns);
+                    self.out.push('E');
+                }
+                true
+            }
+            _ => false,
+        }
     }
 
     /// clang `mangleUnresolvedPrefix`: `sr` levels of a dependent

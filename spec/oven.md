@@ -722,7 +722,10 @@ pays nothing for it.
         to the union of recorded expression flags on truncation).
         `Oven::static_init` enables checking under `track_c19` matching
         `fold_constant_init` so memo hits preserve stored flags for
-        `static_init_facts`. When
+        `static_init_facts`, which keeps them in its own side table
+        (spec/ast.md §25.3), not in `Ast::eval_rejected`; a read of a
+        variable evaluated there takes value and flags from the table
+        (`Ast::var_eval_state`, `Ast::var_value_rejected`). When
         `Ast::has_eval_rejected()` is true, `compile.rs` emits cold
         `bi::NOTE_REJECTED` (zero effect on unchecked folds or diagnostics,
         zero overhead when `eval_rejected` is `None`), and `resolve_var` /
@@ -2495,7 +2498,11 @@ literal is one instruction and one step, not an interpreted loop.
   the use's pretty function (`SemaBridge::srcloc_object_at`); entering a
   default argument from there (`current()`'s) clears `own_pos`, so
   `std::source_location::current()` in the invocation is the use's
-  whole location, as clang 19 and 22 give. A `ConstantExpr` of the
+  whole location, as clang 19 and 22 give. A fold of any other part of
+  the initializer for a use (`Oven::fold_rvalue_in`, codegen's
+  `Folds::uses`; WP-5556) starts in the same scope without `own_pos`, as
+  the evaluation of the use itself would reach that part, and its thunk
+  is not cached (each part is folded once per use). A `ConstantExpr` of the
   default argument reads the value sema kept for the use in scope
   (`use_immediate`, else outside every such use `default_immediate_value`;
   spec/ast.md §5.8.2) instead of being evaluated again.
@@ -4311,6 +4318,16 @@ slot is rebuilt in place (`Types::refresh`, which also counts the
 rebuilds in `Types::rebuilt`). It is part of `Types::footprint`, which
 `Oven::footprint` includes.
 
+**Enumerations used in their own list (WP-5944).** An unscoped
+enumeration without a fixed underlying type has none until its closing
+brace ([dcl.enum]/7), but a value in its list may use a pointer to it
+(`Y = sizeof(M *)`). Its slot is then laid out as `int` and is
+provisional like an incomplete class's. The next `Types::intern` of the
+enumeration, of an array of it or of a pointer to either rebuilds the
+slot in place once the underlying type is known (`Types::upgrade_enum`)
+and gives the interned arrays of it their size (`resize_arrays`). Test:
+`dcl.enum/enum-size-after-pointer-in-its-list-run.cpp`.
+
 **Object identity in the walks (WP-1490).** Every walk above decides
 "this subobject is the object the access designates" by one predicate,
 `Types::same_object(t, p)`: the same class (either possibly a
@@ -4437,7 +4454,9 @@ runs ([class.dtor]/5).
 
 **Destruction (cleanups).** `PushCleanup [p, dtor, ty]` registers the
 destruction of the object (or of each element of an array, aux 1: of a
-heap array whose count is the allocation's) on the Oven's cleanup stack
+heap array whose count is the allocation's, `ty` being its innermost
+element type, so that every class object of an array of arrays is
+destroyed, [expr.delete]/6) on the Oven's cleanup stack
 (`Oven::cleanups`, entries `Cleanup { this, func, pc, depth }`, `depth`
 the call-stack depth of the registering frame; kept there rather than as
 a mark in `Frame`, which every call pushes and which stays at 32 bytes).
@@ -5241,6 +5260,12 @@ clang 19's `ComplexExprEvaluator` folds on the two parts in registers
 (`cx_regs`), left operand first; `cx_init` stores a result into its
 destination. A complex value from anything else (a call, a list, `?:`,
 a statement expression) is materialized and its parts loaded.
+A list of two clauses holds the parts; a list of one clause holds the whole
+value, already converted to the complex type (clang `CheckComplexType`,
+`VisitInitListExpr`; `init_aggr`, WP-5812). The operand `x` of GNU `x ?: y` is
+evaluated once into a temporary that its opaque values read
+(`bind_source`). A complex conversion asked for as a scalar (`cast`) has
+no constant value: the generic note, not an internal error.
 - **Folded:** unary `+ - ~` (`~` is the conjugate) and `__extension__`;
   binary `+ - * /`; `==`/`!=` (both parts equal; a NaN part compares
   unequal); every complex cast (real-to-complex, complex-to-complex,
@@ -5281,7 +5306,9 @@ a statement expression) is materialized and its parts loaded.
   and wider elements kiln keeps clang's Annex G formula, where GCC
   rounds correctly with MPC (an open question for M6).
 - Tests: `tests/conformance/ext.complex/constexpr.cpp`,
-  `imaginary.cpp`, `compound-assign.cpp`, `complex-bf16-rounding.cpp`.
+  `imaginary.cpp`, `compound-assign.cpp`, `complex-bf16-rounding.cpp`,
+  `one-clause-list-constexpr.cpp`;
+  `expr.cond/gnu-binary-conditional-complex-run.cpp`.
 
 ### Exceptions — Landed (WP-357, WP-368)
 P3068 (C++26, `__cpp_constexpr_exceptions` 202411L): a throw-expression,

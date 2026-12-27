@@ -75,6 +75,16 @@ pub(crate) fn decl_order_verify(env: &Environment) -> bool {
     env.var_os("KILN_DECL_ORDER_VERIFY").is_some_and(|v| v == "1")
 }
 
+/// Whether `KILN_VERIFY_HELD_VARS=1` is set in `env`: at the end of a
+/// unit without errors the front end checks that every initialized
+/// block-scope variable is declared by a statement and that nothing names
+/// one that sema made and no statement declares, a fault being an error
+/// `drv_verify_held_vars` (spec/ast.md §5.1; `cargo xtask test` sets it
+/// for every compile of a kiln++).
+pub(crate) fn verify_held_vars(env: &Environment) -> bool {
+    env.var_os("KILN_VERIFY_HELD_VARS").is_some_and(|v| v == "1")
+}
+
 /// Whether `KILN_STATIC_INIT_FACTS=1` is set in `env`: a compile to code
 /// records the static-initialization facts and code generation reads
 /// them, as `-fkiln-static-init-facts` (spec/ast.md §25.6; a corpus run
@@ -90,6 +100,21 @@ pub(crate) fn static_init_facts(env: &Environment) -> bool {
 /// cargo xtask test <dirs>` runs a corpus under the check).
 pub(crate) fn verify_written_refs(env: &Environment) -> bool {
     env.var_os("KILN_VERIFY_WRITTEN_REFS").is_some_and(|v| v == "1")
+}
+
+/// Whether `KILN_VERIFY_LEXICAL_LISTS=1` is set in `env`: at the end of the
+/// unit every declaration is checked to be in one lexical list, or in none for
+/// a reason of the table in spec/ast.md §6.1, a fault being an error
+/// `drv_verify_lexical_lists` (`cargo xtask test` sets it for every compile).
+pub(crate) fn verify_lexical_lists(env: &Environment) -> bool {
+    env.var_os("KILN_VERIFY_LEXICAL_LISTS").is_some_and(|v| v == "1")
+}
+
+/// `KILN_FAULT_LEXICAL_LISTS=<name>` in `env`: every new class `<name>` is left
+/// out of the overlay of the lexical lists, a fault the check above must find
+/// (a test switch).
+pub(crate) fn fault_lexical_lists(env: &Environment) -> Option<String> {
+    env.var("KILN_FAULT_LEXICAL_LISTS").filter(|v| !v.is_empty())
 }
 
 /// Whether `KILN_VERIFY_ODR_USES=1` is set in `env`: the odr-use records

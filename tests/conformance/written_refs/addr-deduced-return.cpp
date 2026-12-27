@@ -10,12 +10,12 @@
 // the set, so the alias key verifies. `PS<T, Tag>` (one specialization per
 // case, by its tag) selects its partial specialization through the concept
 // `Cw`, whose check reads `Hold`, a class with an unrecorded base (a
-// `noexcept` read): every key below is charged. The clean twin (`Hold`
-// names the fully keyed `D6C`) certifies the written-return forms; a
-// deduced return type is charged there too (the body is an on-demand part,
-// a known limit, WP-5105). The Rust test `addr_deduced_return_twins`
-// (crates/kiln_parse/tests/written_refs.rs) runs both twins at compat 19
-// and 22 under the verifier.
+// `noexcept` read): every key below is charged. The clean twin (`Hold` is
+// `D6C`, asked by a name) certifies the written-return forms; a deduced
+// return type is charged there too (the body is an on-demand part, a known
+// limit, WP-5105). The Rust test `addr_deduced_return_twins`
+// (crates/kiln_parse/tests/written_refs.rs) runs the twins at compat 19 and
+// 22 under the verifier.
 //@ std: c++20
 //@ args: -fkiln-written-ref-keys
 //@ written-refs: addr-deduced-return.refs
