@@ -49,8 +49,8 @@
 36:55-36:56  type  'T' -> T@36:17 tilde=36:54 in=f@36:25
 36:58-36:59  operator  ',' -> (dependent) in=f@36:25 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
 36:58-36:59  operator  ',' -> (builtin) spec=f<int>@36:25 how=builtin routes=none
-38:19-38:20  expr  'f' -> f<int>@36:25 found=f@36:25 in=uf@38:5 adl-ns= routes=ord(::->f@36:25)
-38:31-38:32  expr  'f' -> f<int &>@37:24 found=f@37:24 in=uf@38:5 adl-ns= routes=ord(::->f@37:24)
+38:19-38:20  expr  'f' -> f<int>@36:25 found=f@36:25 in=uf@38:5 adl-ns= routes=ord(::->f@36:25) cand=ord(f@36:25,f@37:24)+adl()
+38:31-38:32  expr  'f' -> f<int &>@37:24 found=f@37:24 in=uf@38:5 adl-ns= routes=ord(::->f@37:24) cand=ord(f@36:25,f@37:24)+adl()
 49:30-49:31  type  'T' -> T@49:17 in=QN@49:27
 49:52-49:53  type  'T' -> T@49:17 in=QN@49:27
 49:49-49:51  expr  'dv' -> (dependent) in=QN@49:27 held def=1+adl

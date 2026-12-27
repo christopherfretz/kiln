@@ -228,6 +228,9 @@ usage: cargo xtask ci [--quick] [--oracle-only] [--step <steps>] [--shard <K/N>]
 
 KILN_REQUIRE_GCC=1: no usable GCC oracle (KILN_GCC, else g++-16) is an error
 (exit 2) before any step runs (spec/harness.md \"GCC oracle\").
+KILN_REQUIRE_LLVM=1: with the unit step, a missing LLVM tool, header set or other
+program the unit tests look for is an error (exit 2) before any step runs
+(spec/harness.md \"Missing toolchains\").
 KILN_REQUIRE_DEBUGGERS=1: in the corpus runs, a `debugger` test (tests/debuginfo)
 whose gdb or lldb-19 is not on PATH is an ERROR, not a SKIP (spec/harness.md
 \"Debugger tests\").
@@ -573,6 +576,17 @@ fn ci_steps(args: impl Iterator<Item = String>) -> ExitCode {
     if let Err(e) = test::gcc_oracle(&test::Options { require_gcc, ..test::Options::default() }) {
         eprintln!("xtask ci: {e}");
         return ExitCode::from(2);
+    }
+    // `KILN_REQUIRE_LLVM=1` (GitHub CI): a unit test must not end early, and
+    // pass, because a tool it compares with is missing.
+    if args.runs(CiStep::Unit) {
+        let required = std::env::var(oracle::REQUIRE_LLVM_ENV).ok();
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let root = std::path::Path::new("/");
+        if let Err(e) = oracle::require_unit_tools(required.as_deref(), &path, root) {
+            eprintln!("xtask ci: {e}");
+            return ExitCode::from(2);
+        }
     }
     let skipped = |step: CiStep| eprintln!("xtask ci: {}: skipped (--step)", step.name());
     if !args.runs(CiStep::Lints) {

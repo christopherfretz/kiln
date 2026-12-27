@@ -1,0 +1,29 @@
+10:54-10:55  mem-init  'i' -> Y::i@10:35 in=Y::Y<U>@10:48 would-be-dep
+10:65-10:66  type  'X' -> X@9:8 in=Y::Y<U>@10:48 routes=ord(::->X@9:8)
+11:54-11:55  expr  'N' -> N@11:15 in=I::n@11:50
+12:38-12:39  template  'Y' -> Y@10:27 in=v@12:34 routes=ord(::->Y@10:27)
+12:47-12:48  member  'i' -> Y<int>::i@10:35 in=v@12:34
+13:34-13:35  type  'T' -> T@13:17 in=R@13:26
+13:32-13:33  expr  'v' -> v@12:34 in=R@13:26 routes=ord(::->v@12:34)
+13:30-13:31  template  'I' -> I@11:25 in=R@13:26 routes=ord(::->I@11:25)
+14:34-14:35  type  'T' -> T@14:17 in=C@14:28
+14:32-14:33  expr  'v' -> v@12:34 in=C@14:28 routes=ord(::->v@12:34)
+14:37-14:39  operator  '==' -> (dependent) in=C@14:28 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
+14:37-14:39  operator  '==' -> (builtin) spec=C@14:28 how=builtin routes=none
+14:37-14:39  operator  '==' -> (builtin) key=sat:C@14:28<int> how=builtin routes=none unsatisfied
+15:15-15:16  nns  'R' -> R@13:26 in=static_assert@15:1 routes=ord(::->R@13:26)
+15:23-15:24  expr  'n' -> I<2>::n@11:50 q=15:15 in=static_assert@15:1
+16:16-16:17  concept  'C' -> C@14:28 in=static_assert@16:1 routes=ord(::->C@14:28)
+17:51-17:52  type  'T' -> T@17:17 in=W::W<T>@17:31
+19:31-19:32  template  'W' -> W@17:27 in=Unrelated@19:8 routes=ord(::->W@17:27)
+19:20-19:21  base  'Q' -> Q@18:26 in=Unrelated@19:8 routes=ord(::->Q@18:26)
+keys  key=alias:R@13:26<int> rows=0 unaccounted=1 cert=0
+keys  key=alias:R@13:26<int> place=written:nns@15:15
+keys  key=alias:R@13:26<int> root[0]=I<v>
+keys  key=alias:R@13:26<int> unaccounted-misses=1
+keys  key=sat:C@14:28<int> rows=1 unaccounted=1 unsatisfied cert=0
+keys  key=sat:C@14:28<int> place=written:concept@16:16
+keys  key=sat:C@14:28<int> made=spec:14:37-14:39 operator '==' -> (builtin) spec=C@14:28 how=builtin routes=none
+keys  key=sat:C@14:28<int> root[0]=v<int> == 1
+keys  key=sat:C@14:28<int> unaccounted-misses=1
+token-less  17:57  builtin-conversion -> (builtin) in=W::W<T>@17:31 how=builtin

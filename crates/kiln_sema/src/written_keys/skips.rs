@@ -11,26 +11,42 @@ use std::collections::BTreeMap;
 use kiln_ast::decl::{DeclKind, ParamData};
 use kiln_ast::expr::ExprKind;
 use kiln_ast::ids::RawId;
+use kiln_ast::templates::Requirement;
 use kiln_ast::types::{ArgView, TemplateArg, TypeFlags, TypeView};
 use kiln_ast::written_refs::{
     DeductionExtra, DeductionStep, ExemptReach, ExemptReason, FailReason, QualLink, REF_BUILTIN,
     REF_DEPENDENT, REF_UNRESOLVED, RefRole, RegionPart, RegionSpan, SPEC_BUILTIN, SUBST_NO_ACCOUNT,
-    SkipReason, SkippedName, SubstDelegation, SubstFail, SubstKeyId, SubstKind, SubstOutcome,
-    WrittenRefId, WrittenRefs,
+    SkipReason, SkipStop, SkippedName, SubstDelegation, SubstFail, SubstKeyId, SubstKind,
+    SubstOutcome, WrittenRefId, WrittenRefs,
 };
 use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_diag::DiagId;
 use kiln_source::fx::{FxHashMap, FxHashSet};
-use kiln_source::{Loc, Span};
+use kiln_source::{ExpansionKind, Loc, Span};
 
 use super::{KeyAccount, KeyScope, KeyScopeMark, ScopeEvent, is_qualifying_subst_row};
 use crate::Sema;
+
+/// A requires-expression whose check ended, for [`Sema::attribute_to_stops`].
+struct End {
+    /// The `requires`.
+    start: Loc,
+    /// The failed requirement, by its first token and number.
+    stop: SkipStop,
+    /// The end of the expression.
+    hi: Loc,
+    /// The stop's number in the key's list, 0 while no place has it.
+    number: u16,
+    /// The one in front of it in the list that it may stand in.
+    around: Option<usize>,
+}
 
 /// The skipped places of a committing key (what [`super::SkipCommit`]
 /// borrows).
 #[derive(Default)]
 pub(super) struct KeySkipAccount {
     pub(super) names: Vec<SkippedName>,
+    pub(super) stops: Vec<SkipStop>,
     pub(super) unrecorded: u32,
     pub(super) charged: u16,
 }
@@ -68,16 +84,118 @@ impl Sema<'_, '_> {
     }
 
     /// Notes on the recording key scope that requires-expression `e` failed
-    /// at the requirement that begins at `from` (none when that is not
-    /// known). `left`: requirements stand behind it.
-    pub(crate) fn note_skipped_requirements(&mut self, e: ExprId, from: Option<Loc>, left: bool) {
+    /// at requirement `failed` (its number from 1, 0 for a parameter; none
+    /// when every requirement passed and an access check failed). `left`:
+    /// requirements stand behind it.
+    pub(crate) fn note_skipped_requirements(&mut self, e: ExprId, failed: Option<u32>, left: bool) {
         if self.key_scopes.scopes.is_empty() {
             return;
         }
         let Some(id) = self.written_key_scope() else { return };
+        let from =
+            failed.and_then(|n| self.requirement(e, n)).map(|r| self.requirement_begin(r, false));
         let events = &mut self.key_scopes.scopes[id.0 as usize].events;
         events.extend(from.map(ScopeEvent::SkipFrom));
+        events.extend(failed.map(ScopeEvent::RequiresStop));
         events.push(ScopeEvent::Skipped(e, SkipReason::Unknown, left));
+    }
+
+    /// Where the first token of requirement `r` stands, behind `requires` or
+    /// `{`. Without `object`, one that begins with the object of a dependent
+    /// member access begins at the member's name: a lookup there needed the
+    /// object.
+    pub(crate) fn requirement_begin(&self, r: Requirement, object: bool) -> Loc {
+        let ast = &self.ast;
+        let mut e = match r {
+            Requirement::Simple(x) | Requirement::Nested(x) => x,
+            Requirement::Compound { expr, .. } => expr,
+            Requirement::Type(_, loc) => return loc,
+        };
+        let mut lo = self.begin_loc(e);
+        while object && let Some(first) = ast.exprs.first_child(e, &ast.lists) {
+            e = first;
+            let at = self.begin_loc(e);
+            if self.is_written_before(at, lo) {
+                lo = at;
+            }
+        }
+        lo
+    }
+
+    /// Requirement `n` (from 1) of requires-expression `e`.
+    fn requirement(&self, e: ExprId, n: u32) -> Option<Requirement> {
+        let rq = self.ast.requires_of(e)?;
+        self.ast.templates.requirements(rq).get((n as usize).checked_sub(1)?).copied()
+    }
+
+    /// Whether `a` stands before `b` in the text after macro expansion. The
+    /// answer is the same in a unit that has the places from a module image:
+    /// that keeps where each expansion is and what it is spelled from, but
+    /// not the order in which the expansions were made.
+    fn is_written_before(&self, a: Loc, b: Loc) -> bool {
+        let sm = self.diags.sm();
+        // The invocation in the file, then the place in the text of each
+        // macro down to the token itself.
+        let path = |mut at: Loc| {
+            let mut out = vec![at];
+            while at.is_macro()
+                && let Some(x) = sm.expansion_info(at)
+            {
+                at = x.expansion.lo;
+                out.push(at);
+            }
+            out.reverse();
+            out
+        };
+        let (mut a, mut b) = (a, b);
+        loop {
+            if !a.is_valid() || !b.is_valid() {
+                return false;
+            }
+            if a.is_file() && b.is_file() || sm.expansion_loc(a) != sm.expansion_loc(b) {
+                return kiln_ast::exact_map::is_before_in_tu(sm, a, b);
+            }
+            let (pa, pb) = (path(a), path(b));
+            let Some((&x, &y)) = pa.iter().zip(&pb).find(|(x, y)| x != y) else {
+                return pa.len() < pb.len();
+            };
+            match (sm.expansion_info(x), sm.expansion_info(y)) {
+                // Two pieces of the argument for one parameter: they stand in
+                // the order in which that argument was written.
+                (Some(p), Some(q))
+                    if p.base != q.base
+                        && p.kind == ExpansionKind::MacroArg
+                        && q.kind == ExpansionKind::MacroArg =>
+                {
+                    (a, b) = (p.spelling, q.spelling);
+                }
+                _ => return x < y,
+            }
+        }
+    }
+
+    /// The number of the first failed requirement of each requires-expression
+    /// (by its place) that was checked under key `s`, 0 for a parameter: the
+    /// least when several evaluations ended, each at its own.
+    fn requires_ends(&self, s: &KeyScope) -> Vec<(ExprId, u32)> {
+        let mut out: Vec<(ExprId, u32)> = Vec::new();
+        let mut by_place: FxHashMap<Loc, usize> = FxHashMap::default();
+        let mut failed = None;
+        for &ev in &s.events {
+            match ev {
+                ScopeEvent::RequiresStop(n) => failed = Some(n),
+                ScopeEvent::Skipped(e, ..) => {
+                    let Some(n) = failed.take() else { continue };
+                    let i = *by_place.entry(self.ast.exprs.get(e).loc()).or_insert(out.len());
+                    match out.get_mut(i) {
+                        Some(x) => x.1 = x.1.min(n),
+                        None => out.push((e, n)),
+                    }
+                }
+                _ => {}
+            }
+        }
+        out
     }
 
     /// Notes that `part` of the signature of the open deduction (parameter
@@ -575,6 +693,7 @@ impl Sema<'_, '_> {
         .unwrap_or(u16::MAX);
         out.names = names.into_iter().map(|(w, (r, _))| SkippedName::entry(w, r)).collect();
         out.names.append(&mut operands);
+        self.attribute_to_stops(s, &mut out);
 
         // The lookups without a row: the names above and the counted misses
         // of a place that had its result. Any other miss stays in the
@@ -582,6 +701,70 @@ impl Sema<'_, '_> {
         let looked = (resolved + usize::from(s.uncovered_misses)).min(usize::from(s.misses));
         out.unrecorded = u32::try_from(gap.len() + looked).unwrap_or(u32::MAX);
         out
+    }
+
+    /// Gives each skipped place of `out` in a requires-expression whose check
+    /// ended the failed requirement it belongs to or stands behind. In
+    /// several such expressions that of the innermost, in whatever order they
+    /// ended. Keeps the requirements with such a place.
+    fn attribute_to_stops(&self, s: &KeyScope, out: &mut KeySkipAccount) {
+        if out.names.is_empty() {
+            return;
+        }
+        // In the order of the text. Not `sort_by`: that wants a total order,
+        // which this cannot promise for locations that are not valid.
+        let mut ends: Vec<End> = Vec::new();
+        for (e, ordinal) in self.requires_ends(s) {
+            let start = self.ast.exprs.get(e).loc();
+            let at =
+                self.requirement(e, ordinal).map_or(start, |r| self.requirement_begin(r, true));
+            let hi = self.ast.exprs.end_loc(e).unwrap_or_else(|| self.whole_range(e).hi);
+            let i = ends.partition_point(|x| !self.is_written_before(start, x.start));
+            let stop = SkipStop { at, ordinal };
+            ends.insert(i, End { start, stop, hi, number: 0, around: None });
+        }
+        // The expressions that are open at the start of each.
+        let mut open: Vec<usize> = Vec::new();
+        for i in 0..ends.len() {
+            while let Some(&j) = open.last()
+                && self.is_written_before(ends[j].hi, ends[i].start)
+            {
+                open.pop();
+            }
+            ends[i].around = open.last().copied();
+            open.push(i);
+        }
+        let refs = &self.ast.written_refs;
+        for n in &mut out.names {
+            let place = n.entry.map_or(n.at, |w| refs.get(w).range.lo);
+            if !place.is_valid() {
+                continue;
+            }
+            // From the last one that starts at the place or in front of it
+            // outwards.
+            let mut inner =
+                ends.partition_point(|x| !self.is_written_before(place, x.start)).checked_sub(1);
+            while let Some(i) = inner {
+                let x = &ends[i];
+                // An operand at the start stands for all that is left.
+                let whole = n.entry.is_none() && place == x.start;
+                if whole
+                    || !self.is_written_before(place, x.stop.at)
+                        && !self.is_written_before(x.hi, place)
+                {
+                    break;
+                }
+                inner = x.around;
+            }
+            let Some(x) = inner.map(|i| &mut ends[i]) else { continue };
+            if x.number == 0
+                && let Ok(number) = u16::try_from(out.stops.len() + 1)
+            {
+                out.stops.push(x.stop);
+                x.number = number;
+            }
+            n.stop = x.number;
+        }
     }
 
     /// Drops the entries that the instantiation of a class around the

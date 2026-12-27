@@ -133,6 +133,17 @@ impl SkipReason {
     }
 }
 
+/// The failed requirement at which the check of a requires-expression ended,
+/// the first one when several evaluations of it did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
+pub struct SkipStop {
+    /// Its first token, behind `requires` or `{`.
+    pub at: Loc,
+    /// Its number among the requirements as written, from 1; 0 when a
+    /// parameter failed, with the start of the expression as `at`.
+    pub ordinal: u32,
+}
+
 /// One written place a key skipped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
 pub struct SkippedName {
@@ -143,17 +154,20 @@ pub struct SkippedName {
     pub at: Loc,
     /// Why it was skipped.
     pub reason: SkipReason,
+    /// The key's stop it stands behind, as its number in
+    /// [`SkipCommit::stops`] from 1; 0 for none.
+    pub stop: u16,
 }
 
 impl SkippedName {
     /// Entry `entry`, skipped because of `reason`.
     pub fn entry(entry: WrittenRefId, reason: SkipReason) -> SkippedName {
-        SkippedName { entry: Some(entry), at: Loc::INVALID, reason }
+        SkippedName { entry: Some(entry), at: Loc::INVALID, reason, stop: 0 }
     }
 
     /// An operand at `at` without a dependent name of its own.
     pub fn operand(at: Loc, reason: SkipReason) -> SkippedName {
-        SkippedName { entry: None, at, reason }
+        SkippedName { entry: None, at, reason, stop: 0 }
     }
 }
 
@@ -162,6 +176,8 @@ impl SkippedName {
 pub struct SkipCommit<'a> {
     /// The skipped places.
     pub names: &'a [SkippedName],
+    /// The failed requirements that some of `names` stand behind.
+    pub stops: &'a [SkipStop],
     /// The names that were looked up and left no row.
     pub unrecorded: u32,
     /// How much of the key's stored `unaccounted` count was added for
@@ -175,6 +191,21 @@ impl SkipCommit<'_> {
     pub fn is_empty(&self) -> bool {
         self.names.is_empty() && self.unrecorded == 0 && self.charged == 0
     }
+}
+
+/// Whether a carried record's stops are sound: each place names none or one
+/// of the `count` stops (`places`, [`SkippedName::stop`]), and each of them
+/// has a place.
+pub fn stops_ok(places: impl Iterator<Item = u16>, count: usize) -> bool {
+    let mut used = vec![false; count + 1];
+    used[0] = true;
+    for stop in places {
+        match used.get_mut(usize::from(stop)) {
+            Some(u) => *u = true,
+            None => return false,
+        }
+    }
+    used.into_iter().all(|u| u)
 }
 
 /// Why a substitution that a key's evaluation reached is exempt from its
@@ -223,6 +254,10 @@ pub(super) struct KeySkipRec {
     pub(super) unrecorded: u32,
     /// [`SkipCommit::charged`].
     pub(super) charged: u16,
+    /// The length of the key's run in the pool of stops.
+    pub(super) stops: u16,
+    /// The start of that run.
+    pub(super) stop_lo: u32,
 }
 
 /// What a key skipped, and what it could not record
@@ -259,7 +294,13 @@ impl WrittenRefs {
         let lo = u32::try_from(pool.len()).expect("skipped-name table exhausted");
         let len = u32::try_from(skips.names.len()).expect("skipped-name table exhausted");
         pool.extend_from_slice(skips.names);
-        let rec = KeySkipRec { lo, len, unrecorded: skips.unrecorded, charged: skips.charged };
+        let pool = &mut self.subst.skip_stops;
+        let stop_lo = u32::try_from(pool.len()).expect("skip-stop table exhausted");
+        // No place names a stop past the numbers a place can hold.
+        let stops = u16::try_from(skips.stops.len()).unwrap_or(u16::MAX);
+        pool.extend_from_slice(&skips.stops[..usize::from(stops)]);
+        let (unrecorded, charged) = (skips.unrecorded, skips.charged);
+        let rec = KeySkipRec { lo, len, unrecorded, charged, stops, stop_lo };
         self.subst.key_skips.insert(id, rec);
     }
 
@@ -307,6 +348,14 @@ impl WrittenRefs {
     pub fn subst_skipped_names(&self, id: SubstKeyId) -> &[SkippedName] {
         self.subst.key_skips.get(&id).map_or(&[], |r| {
             &self.subst.skipped_names[r.lo as usize..r.lo as usize + r.len as usize]
+        })
+    }
+
+    /// The failed requirements that key `id`'s own skipped places stand
+    /// behind ([`SkippedName::stop`]).
+    pub fn subst_skip_stops(&self, id: SubstKeyId) -> &[SkipStop] {
+        self.subst.key_skips.get(&id).map_or(&[], |r| {
+            &self.subst.skip_stops[r.stop_lo as usize..r.stop_lo as usize + usize::from(r.stops)]
         })
     }
 
@@ -487,12 +536,29 @@ impl WrittenRefs {
         for (reason, count) in skips.map(|s| s.reasons).unwrap_or_default() {
             let _ = writeln!(out, "keys  {key} skipped-reason={}:{count}", reason.spelling());
         }
+        let after: Vec<String> = self
+            .subst_skip_stops(id)
+            .iter()
+            .map(|s| format!("{}#{}", pos(s.at), s.ordinal))
+            .collect();
+        // By the text, as the places below: the order of two locations in
+        // macro text or in two files is another one in a module image.
+        let mut sorted: Vec<&String> = after.iter().collect();
+        sorted.sort_unstable();
+        for s in sorted {
+            let _ = writeln!(out, "keys  {key} skipped-after={s}");
+        }
         let mut at: Vec<String> = self
             .subst_skipped_names(id)
             .iter()
             .map(|s| {
                 let loc = s.entry.map_or(s.at, |e| self.get(e).range.lo);
-                format!("keys  {key} skipped-at={} reason={}", pos(loc), s.reason.spelling())
+                let mut l =
+                    format!("keys  {key} skipped-at={} reason={}", pos(loc), s.reason.spelling());
+                if let Some(a) = usize::from(s.stop).checked_sub(1).and_then(|i| after.get(i)) {
+                    let _ = write!(l, " after={a}");
+                }
+                l
             })
             .collect();
         at.sort();
@@ -601,13 +667,24 @@ mod tests {
             SkippedName::entry(w, SkipReason::Conjunct),
             SkippedName::operand(Loc::from_raw(9), SkipReason::Unknown),
         ];
-        let skipping =
-            commit(&mut t, 1, &[], 2, SkipCommit { names: &names, unrecorded: 0, charged: 2 });
+        let skipping = commit(
+            &mut t,
+            1,
+            &[],
+            2,
+            SkipCommit { names: &names, stops: &[], unrecorded: 0, charged: 2 },
+        );
         let edge = t.subst_key(skipping).delegation();
         let caller = commit(&mut t, 2, &[edge], 0, SkipCommit::default());
         let clean = commit(&mut t, 3, &[], 0, SkipCommit::default());
         // The account says 0 here: the unrecorded name alone denies it.
-        let gap = commit(&mut t, 4, &[], 0, SkipCommit { names: &[], unrecorded: 1, charged: 0 });
+        let gap = commit(
+            &mut t,
+            4,
+            &[],
+            0,
+            SkipCommit { names: &[], stops: &[], unrecorded: 1, charged: 0 },
+        );
         let uncounted =
             commit(&mut t, 5, &[], super::super::SUBST_NO_ACCOUNT, SkipCommit::default());
 
@@ -645,7 +722,7 @@ mod tests {
         let mut t = table();
         let w = entry(&mut t);
         let names = [SkippedName::entry(w, SkipReason::Unknown)];
-        let skips = SkipCommit { names: &names, unrecorded: 0, charged: 1 };
+        let skips = SkipCommit { names: &names, stops: &[], unrecorded: 0, charged: 1 };
         let key = commit(&mut t, 1, &[], 1, skips);
         assert!(!t.subst_rows_accounted(key) && t.subst_reached_accounted(key));
         t.note_place_incomplete(key, crate::written_refs::PlaceIncomplete::Unplaced);
@@ -667,11 +744,11 @@ mod tests {
         let arm = entry(&mut t);
         let plain = SkippedName::operand(Loc::from_raw(9), SkipReason::ParameterOnly);
         let both = [SkippedName::entry(arm, SkipReason::Conjunct), plain];
-        let one = SkipCommit { names: &both[1..], unrecorded: 0, charged: 0 };
+        let one = SkipCommit { names: &both[1..], stops: &[], unrecorded: 0, charged: 0 };
         let a = commit(&mut t, 1, &[], 0, one);
         let edge = t.subst_key(a).delegation();
         let up = commit(&mut t, 2, &[edge], 0, SkipCommit::default());
-        let two = SkipCommit { names: &both, unrecorded: 0, charged: 1 };
+        let two = SkipCommit { names: &both, stops: &[], unrecorded: 0, charged: 1 };
         let b = commit(&mut t, 3, &[], 1, two);
         let of = |v: Vec<bool>| [a, up, b].map(|i| v[i.index()]);
         assert_eq!(of(t.subst_certified(&ast)), [true, true, false]);
@@ -686,7 +763,13 @@ mod tests {
         assert_eq!(got.parameter_only, 1);
         // Behind a recorded failure at which every compiler stops: the same.
         let behind = [SkippedName::entry(arm, SkipReason::RestOfDeclaration)];
-        let c = commit(&mut t, 4, &[], 0, SkipCommit { names: &behind, unrecorded: 0, charged: 0 });
+        let c = commit(
+            &mut t,
+            4,
+            &[],
+            0,
+            SkipCommit { names: &behind, stops: &[], unrecorded: 0, charged: 0 },
+        );
         assert!(t.subst_certified(&ast)[c.index()]);
         let got = t.subst_skips(&ast, c).expect("a record");
         assert_eq!((got.skipped, got.reasons.len(), got.behind_failure), (Some(0), 0, 1));
@@ -701,7 +784,7 @@ mod tests {
         let mut t = table();
         let arm = entry(&mut t);
         let names = [SkippedName::entry(arm, SkipReason::Conjunct)];
-        let one = SkipCommit { names: &names, unrecorded: 0, charged: 1 };
+        let one = SkipCommit { names: &names, stops: &[], unrecorded: 0, charged: 1 };
         let edge = SubstDelegation {
             kind: SubstKind::Satisfaction,
             template: DeclId::new(7),
@@ -739,7 +822,7 @@ mod tests {
         let mut t = table();
         let arm = entry(&mut t);
         let names = [SkippedName::entry(arm, SkipReason::Conjunct)];
-        let one = SkipCommit { names: &names, unrecorded: 0, charged: 1 };
+        let one = SkipCommit { names: &names, stops: &[], unrecorded: 0, charged: 1 };
         let open = commit(&mut t, 1, &[], 1, one);
         let clean = commit(&mut t, 2, &[], 0, SkipCommit::default());
         let later = SubstDelegation {
@@ -777,15 +860,29 @@ mod tests {
         let kept_entry = entry(&mut t);
         let m = t.mark(9);
         let lost_entry = entry(&mut t);
-        let one = |e, r| [SkippedName::entry(e, r)];
+        let one = |e, r| [SkippedName { stop: 1, ..SkippedName::entry(e, r) }];
+        let stop = |n| [SkipStop { at: Loc::from_raw(n), ordinal: n }];
         let (a, b) =
             (one(lost_entry, SkipReason::Disjunct), one(kept_entry, SkipReason::PackElement));
-        let _ = commit(&mut t, 1, &[], 1, SkipCommit { names: &a, unrecorded: 0, charged: 1 });
-        let _ = commit(&mut t, 2, &[], 1, SkipCommit { names: &b, unrecorded: 3, charged: 1 });
+        let _ = commit(
+            &mut t,
+            1,
+            &[],
+            1,
+            SkipCommit { names: &a, stops: &stop(3), unrecorded: 0, charged: 1 },
+        );
+        let _ = commit(
+            &mut t,
+            2,
+            &[],
+            1,
+            SkipCommit { names: &b, stops: &stop(4), unrecorded: 3, charged: 1 },
+        );
         t.truncate(m);
         assert_eq!(t.subst_key_len(), 1);
         let id = SubstKeyId::from_index(0);
         assert_eq!(t.subst_skipped_names(id), b);
+        assert_eq!(t.subst_skip_stops(id), stop(4));
         assert_eq!((t.subst_unrecorded(id), t.subst_skip_charge(id)), (3, 1));
         assert!(!t.subst_certified(&ast)[0]);
     }

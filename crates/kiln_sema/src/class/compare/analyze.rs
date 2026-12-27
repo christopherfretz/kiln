@@ -74,8 +74,12 @@ struct Cx {
     fname: String,
     /// Current 0-based subobject ordinal for §18.15 `DefaultedCmpMember`.
     subobj_index: u32,
-    /// Buffered token-less selections (committed iff the comparison is not deleted).
-    recorded: Vec<kiln_ast::written_refs::TokenLessSelection>,
+    /// Buffered token-less selections (committed iff the comparison is not
+    /// deleted), each with its operator's lookups (spec/ast.md §18.13.11).
+    recorded: Vec<(
+        kiln_ast::written_refs::TokenLessSelection,
+        Option<std::sync::Arc<crate::written_candidates::CallLookup>>,
+    )>,
     /// Selection attempts collected per subobject ordinal (WP-4790 D8).
     attempts: Vec<(u32, crate::written_keys::AttemptBuf)>,
     /// Whether a subobject comparison looked up non-member operators,
@@ -120,10 +124,13 @@ impl Sema<'_, '_> {
             self.note_token_less_cmp_lookups(f);
         }
         if !r.deleted && !diagnose && self.records_written_refs() {
-            for row in cx.recorded {
+            for (row, looked) in cx.recorded {
                 let row_idx = row.index;
                 if let Some(tl_id) = self.ast.written_refs.push_token_less(row) {
                     self.record_cmp_member_row(f, row_idx, tl_id);
+                    if let Some(l) = looked {
+                        self.note_token_less_oper_ordinary(tl_id, &l);
+                    }
                 }
             }
         }

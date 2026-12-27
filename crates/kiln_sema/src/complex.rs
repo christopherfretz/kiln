@@ -24,7 +24,12 @@ impl Sema<'_, '_> {
         }
         let ty = match self.ast.types.as_complex(t) {
             Some(el) => el,
-            None if conv::rank::is_arithmetic_or_unscoped_enum(self, t) => conv::strip_cv(self, t),
+            None if conv::rank::is_arithmetic_or_unscoped_enum(self, t)
+                // Incomplete in its own list, so no arithmetic type yet.
+                && !self.is_open_enum_instance(t) =>
+            {
+                conv::strip_cv(self, t)
+            }
             None => {
                 let name = if op == UnaryOp::Real { "__real" } else { "__imag" };
                 let msg = self

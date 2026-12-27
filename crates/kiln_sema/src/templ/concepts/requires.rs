@@ -64,6 +64,12 @@ impl Substituter<'_, '_, '_> {
     /// Substitutes the parameters `params` of a requires-expression with
     /// body `body`, recording a failure in `recs`: the new parameters and
     /// whether every one substituted.
+    ///
+    /// A written `(void)` is the empty list ([dcl.fct]/4): it is not
+    /// checked, and its parameter stays for the mangled name (`rQv_`, as
+    /// clang's). So is a list whose one type is `void` for every argument
+    /// but names a template parameter (`void_t<T>`, as in GCC), after its
+    /// arguments are substituted.
     fn requires_params(
         &mut self,
         body: DeclId,
@@ -71,103 +77,115 @@ impl Substituter<'_, '_, '_> {
         recs: &mut Vec<SatRecord>,
     ) -> (Vec<DeclId>, bool) {
         let mut new_params = Vec::with_capacity(params.len());
-        let mut ok = true;
+        let void_list = matches!(params, &[p] if self.is_unnamed_void_param(p));
         for &p in params {
             let n = *self.sema.ast.decls.get(p);
-            let ty = n.ty().unwrap_or(QualType::ERROR);
+            let pd = self.sema.ast.decls.param(p).copied();
+            // The type as declared (`T t[]`): the next substitution checks
+            // the array, not the pointer it became.
+            let declared = pd.and_then(|x| x.original_ty);
+            let ty = declared.or(n.ty()).unwrap_or(QualType::ERROR);
             // The function-scope depth stays (`ParamData::scope_depth`).
-            let depth =
-                self.sema.ast.decls.param(p).map_or(0, |x| x.flags & ParamData::SCOPE_DEPTH_MASK);
-            let pack = self
-                .sema
-                .ast
-                .decls
-                .param(p)
+            let depth = pd.map_or(0, |x| x.flags & ParamData::SCOPE_DEPTH_MASK);
+            let pat = pd
                 .is_some_and(|x| x.flags & ParamData::PACK != 0)
-                .then(|| crate::templ::pack::type_pattern(self.sema, ty))
+                // A pack of arrays (`T (...t)[3]`) is declared as its
+                // pattern; the expansion is in the adjusted type.
+                .then(|| crate::templ::pack::type_pattern(self.sema, ty).or(declared))
                 .flatten();
-            if let Some(pat) = pack {
-                // A parameter pack ([temp.variadic]/5): one parameter per
-                // element, or still a pack when its expansion names a
-                // retained level (§7.2, `requires(T... t, U... u)` in a
-                // member template with only `T` known).
-                let r = self.sfinae(body, n.loc(), |s| {
-                    s.with_leading_anchor(n.loc(), |s| {
-                        s.expand_type_pattern(pat, n.loc(), None, false, |s| {
-                            s.element_ty(pat, n.loc())
-                        })
-                        .ok()
-                    })
-                });
-                match r {
-                    Some((Some(Expansion::Elements(v)), Ok(()))) => {
-                        let mut decls = Vec::with_capacity(v.len());
-                        for t in v {
-                            let idx = u16::try_from(new_params.len()).unwrap_or(u16::MAX);
-                            let np =
-                                self.sema.builder().param(body, n.name(), n.loc(), t, idx, depth);
-                            decls.push(np);
-                            new_params.push(np);
-                        }
-                        let l = self.sema.ast.lists.push(&decls);
-                        self.locals.insert(p, DeclOrPack::Pack(l));
-                        continue;
-                    }
-                    Some((Some(Expansion::Unexpanded(x)), Ok(()))) => {
-                        let t = self.sema.ast.types.pack_expansion(x, None);
-                        let idx = u16::try_from(new_params.len()).unwrap_or(u16::MAX);
-                        let np = self.sema.builder().param(
-                            body,
-                            n.name(),
-                            n.loc(),
-                            t,
-                            idx,
-                            ParamData::PACK | depth,
-                        );
-                        self.locals.insert(p, DeclOrPack::Decl(np));
-                        new_params.push(np);
-                        continue;
-                    }
-                    Some((_, st)) => {
-                        let first = st.err().flatten();
-                        recs.push(invalid_record(
-                            self.sema,
-                            first.as_ref(),
-                            n.loc(),
-                            String::new(),
-                        ));
-                        ok = false;
-                        break;
-                    }
-                    None => {
-                        ok = false;
-                        break;
-                    }
-                }
-            }
             let r = self.sfinae(body, n.loc(), |s| {
-                s.with_leading_anchor(n.loc(), |s| s.ty(ty, n.loc()).ok())
+                s.with_leading_anchor(n.loc(), |s| {
+                    if void_list {
+                        let t = s.ty(ty, n.loc()).ok()?;
+                        return Some(Expansion::Elements(vec![(t, t)]));
+                    }
+                    s.requires_param_types(ty, pat, n.loc()).ok()
+                })
             });
             match r {
-                Some((Some(t), Ok(()))) => {
+                Some((Some(Expansion::Elements(v)), Ok(()))) => {
+                    let mut decls = Vec::with_capacity(v.len());
+                    for (t, declared) in v {
+                        let idx = u16::try_from(new_params.len()).unwrap_or(u16::MAX);
+                        let np = self.sema.builder().param(body, n.name(), n.loc(), t, idx, depth);
+                        if declared != t {
+                            self.sema.ast.decls.set_param_original_ty(np, declared);
+                        }
+                        decls.push(np);
+                        new_params.push(np);
+                    }
+                    let new = match decls[..] {
+                        [np] if pat.is_none() => DeclOrPack::Decl(np),
+                        _ => DeclOrPack::Pack(self.sema.ast.lists.push(&decls)),
+                    };
+                    self.locals.insert(p, new);
+                }
+                Some((Some(Expansion::Unexpanded((x, _))), Ok(()))) => {
+                    // As `act_on_param_declarator` types a pack of arrays.
+                    let array = declared.filter(|_| pat == declared).map(|_| x);
+                    let x = array.map_or(x, |a| self.sema.adjust_param_type(a));
+                    let t = self.sema.ast.types.pack_expansion(x, None);
                     let idx = u16::try_from(new_params.len()).unwrap_or(u16::MAX);
-                    let np = self.sema.builder().param(body, n.name(), n.loc(), t, idx, depth);
+                    let flags = ParamData::PACK | depth;
+                    let np = self.sema.builder().param(body, n.name(), n.loc(), t, idx, flags);
+                    if let Some(a) = array {
+                        self.sema.ast.decls.set_param_original_ty(np, a);
+                    }
                     self.locals.insert(p, DeclOrPack::Decl(np));
                     new_params.push(np);
                 }
                 Some((_, st)) => {
                     let first = st.err().flatten();
-                    recs.push(invalid_record(self.sema, first.as_ref(), n.loc(), String::new()));
-                    ok = false;
-                    break;
+                    let name = self.sema.decl_name_str(n.name());
+                    recs.push(invalid_record(self.sema, first.as_ref(), n.loc(), name));
+                    return (new_params, false);
                 }
-                None => {
-                    ok = false;
-                    break;
-                }
+                None => return (new_params, false),
             }
         }
-        (new_params, ok)
+        (new_params, true)
+    }
+
+    /// Whether parameter `p` is written as `void` without a name or
+    /// qualifiers.
+    fn is_unnamed_void_param(&self, p: DeclId) -> bool {
+        let n = self.sema.ast.decls.get(p);
+        let types = &self.sema.ast.types;
+        n.name().is_empty()
+            && n.ty().is_some_and(|t| types.is_void(t) && types.effective_quals(t).is_empty())
+    }
+
+    /// The types of the parameters that a requires-expression's parameter
+    /// of declared type `ty` becomes, each with its type as declared: one,
+    /// or for a parameter pack ([temp.variadic]/5) with the pattern `pat`
+    /// one per element. It is still a pack when its expansion names a
+    /// retained level (§7.2, `requires(T... t, U... u)` in a member
+    /// template with only `T` known).
+    ///
+    /// A type is checked and adjusted as a function parameter's is
+    /// ([`Substituter::param_type`]; [expr.prim.req.general]/4,
+    /// [dcl.fct]/4-5; WP-6276): `void` fails, an array or function type
+    /// becomes a pointer.
+    fn requires_param_types(
+        &mut self,
+        ty: QualType,
+        pat: Option<QualType>,
+        loc: Loc,
+    ) -> SubstResult<Expansion<(QualType, QualType)>> {
+        let mut types = if let Some(pat) = pat {
+            self.expand_type_pattern(pat, loc, None, false, |s| {
+                s.element_ty(pat, loc).map(|t| (t, t))
+            })?
+        } else {
+            let t = self.ty(ty, loc)?;
+            Expansion::Elements(vec![(t, t)])
+        };
+        if let Expansion::Elements(v) = &mut types {
+            for (t, declared) in v {
+                *t = self.param_type(*declared, loc)?;
+            }
+        }
+        Ok(types)
     }
 
     /// Substitutes into requires-expression `e` and evaluates it.
@@ -202,8 +220,8 @@ impl Substituter<'_, '_, '_> {
         let mut new_reqs = Vec::with_capacity(items.len());
         // Whether a requirement stands behind the place that failed.
         let mut left = !ok && !items.is_empty();
-        // Where the failed requirement begins.
-        let mut from = None;
+        // The failed requirement: its number from 1, 0 for a parameter.
+        let mut failed = (!ok).then_some(0);
         if ok {
             let n = items.len();
             for (i, &r) in items.iter().enumerate() {
@@ -213,11 +231,7 @@ impl Substituter<'_, '_, '_> {
                 } else {
                     ok = false;
                     left = i + 1 < n;
-                    from = Some(match r {
-                        Requirement::Simple(x) | Requirement::Nested(x) => self.sema.begin_loc(x),
-                        Requirement::Compound { expr, .. } => self.sema.begin_loc(expr),
-                        Requirement::Type(_, loc) => loc,
-                    });
+                    failed = Some(i as u32 + 1);
                     break;
                 }
                 // The first requirement left dependent decides nothing
@@ -269,7 +283,7 @@ impl Substituter<'_, '_, '_> {
         }
         if !ok {
             // The requirements behind the failed one are left out.
-            self.sema.note_skipped_requirements(e, from, left);
+            self.sema.note_skipped_requirements(e, failed, left);
         }
         // An unsatisfied requirement settles the value even when a local
         // parameter's type still names a retained level

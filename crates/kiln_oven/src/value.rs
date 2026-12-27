@@ -3079,7 +3079,7 @@ impl Oven {
         for u in unions {
             let at = u64::from(u.at);
             let idx =
-                self.types.unions(aty).iter().filter(|&&(o, _)| o == at).find_map(|&(_, ut)| {
+                self.types.unions(aty).iter().filter(|&(o, _)| o == at).find_map(|(_, ut)| {
                     let i = self.types.fields(ut).iter().position(|f| f.decl == u.field)?;
                     Some((i, ut))
                 });

@@ -150,7 +150,7 @@ pub struct Substituter<'s, 'a, 'sm> {
     /// The source ranges of the discarded branches of constexpr `if`
     /// statements this substitution skipped ([stmt.if]/2): template
     /// arguments named there are not odr-used
-    /// (`Sema::mark_template_arg_uses`).
+    /// (`Sema::drop_template_arg_uses`).
     pub(crate) discarded: Vec<(Loc, Loc)>,
     /// A `return` of the lambda body being rebuilt failed in a call
     /// operator with a placeholder return type: the lambda-expression
@@ -226,6 +226,9 @@ pub struct Substituter<'s, 'a, 'sm> {
     /// count a second reach of the entry that the set's one resolution
     /// credits once (WP-5126). Scoped to one `expr` call.
     pub(crate) callee_noted: Option<(kiln_ast::ExprId, kiln_ast::ExprId)>,
+    /// The expression whose operands are being substituted
+    /// (`shared_place`).
+    parent_expr: Option<kiln_ast::ExprId>,
     /// The type about to be substituted is the destroyed type
     /// `S::template Q<args>` of `p->S::F::~Q<args>()`, written without
     /// `template`: a non-template `Q` is clang's "'Q' does not refer to a
@@ -299,6 +302,10 @@ pub struct Substituter<'s, 'a, 'sm> {
     /// an `(unresolved)` keyed row to that component rather than dropping it or
     /// blaming the terminal name; WP-4254).
     pub(crate) failed_nns: Option<FailedNns>,
+    /// The type name `S::Q` of a destructor call that is looked up now in the
+    /// `S` that the class of the object supplied: if it fails, its key names
+    /// `S` too (WP-6274).
+    pub(crate) relooked_name: Option<QualType>,
     /// Substituted nested-name-specifier for the expression `e` currently being
     /// rebuilt, so `note_written_spec_expr` still records bound prefix rows
     /// when lookup of the terminal name fails and returns a qualifier-less
@@ -378,6 +385,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             skip_param_abis: false,
             as_callee: false,
             callee_noted: None,
+            parent_expr: None,
             dtor_template_name: false,
             written_scope: None,
             in_partial_head: false,
@@ -393,6 +401,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             enclosing_fns: Vec::new(),
             enclosing_locals_seeded: false,
             failed_nns: None,
+            relooked_name: None,
             subst_expr_nns: None,
             nns_qual_entry: None,
         }
@@ -557,26 +566,6 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
     pub(crate) fn poison_req_only_key(&mut self) {
         if self.pack.found.is_none() {
             self.sema.poison_requirement_only_key_scope();
-        }
-    }
-
-    /// The lookup of the name written at `at`, which has no entry, failed:
-    /// a miss of the active attempt, with substitution keys on and off. The
-    /// key of a failed attempt outside a requirement counts it; inside a
-    /// requirement the key is poisoned ([`Self::poison_req_only_key`]), which
-    /// counts one too. Skipped during pack-probing sweeps, like
-    /// [`Self::poison_req_key`]. No program shows this: a sweep that found a
-    /// pack is rolled back with its misses, and the element substituted next
-    /// reaches the same name. It keeps a discarded sweep from counting
-    /// whatever the rollback covers.
-    pub(crate) fn miss_attempt_key(&mut self, at: Loc) {
-        if self.pack.found.is_some() {
-            return;
-        }
-        if self.sema.in_failed_attempt_scope() {
-            self.sema.note_failed_sfinae_lookup_miss(at);
-        } else if self.sema.records_written_refs() {
-            self.sema.note_attempted_written_miss(at);
         }
     }
 
@@ -912,7 +901,8 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             }
             self.written_used.borrow_mut().rowed = true;
             let node = PatternNode::Type(q.without_quals(), at);
-            self.sema.note_written_spec_node(node, entity, found, nns, naming);
+            let relooked = self.relooked_name == Some(q.without_quals());
+            self.sema.note_written_spec_node(node, entity, found, nns, naming, relooked);
         }
     }
 
@@ -968,7 +958,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                 return;
             }
             let node = PatternNode::Template(n, at);
-            self.sema.note_written_spec_node(node, Some(d), found, Some(nns), Some(naming));
+            self.sema.note_written_spec_node(node, Some(d), found, Some(nns), Some(naming), false);
         }
     }
 
@@ -1054,6 +1044,13 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                 .pattern_entry(PatternNode::Type(q.without_quals(), at))
                 .is_some()
         }
+    }
+
+    /// The pattern node of the dependent type `q` substituted at anchor `loc`.
+    /// The occurrence stays the next one: the substitution of `q` takes it.
+    pub(crate) fn pattern_type_node(&self, q: QualType, loc: Loc) -> PatternNode {
+        let at = self.occurrence(WrittenKey::Type(q), loc, false);
+        PatternNode::Type(q.without_quals(), if self.guessed(at) { Loc::INVALID } else { at })
     }
 
     /// Copies `q`'s pattern node and written location onto an immediately
@@ -2240,6 +2237,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                             None,
                             Some(q),
                             naming,
+                            false,
                         );
                     }
                 } else {
@@ -2505,7 +2503,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
     /// Returns the pattern class that `c` was instantiated from, if any
     /// (covering class template specializations, member classes, and local
     /// classes of function templates).
-    fn pattern_of_inst_class(&self, c: DeclId) -> Option<DeclId> {
+    pub(super) fn pattern_of_inst_class(&self, c: DeclId) -> Option<DeclId> {
         let ast = &self.sema.ast;
         ast.instantiated_from(c)
             .or_else(|| ast.definition(c).and_then(|d| ast.instantiated_from(d)))
@@ -3234,8 +3232,9 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
     /// Diagnoses a pattern member `d` absent from `inst_parent`: a pack-expanded
     /// dependent `using typename Ts::In...;` (`[namespace.udecl]/1`,
     /// `[temp.variadic]/5`) instantiated with an empty pack reports
-    /// `err_using_decl_empty_pack`; any other silently missing member hits the
-    /// §4.6 guard (`lookup_dropped`).
+    /// `err_using_decl_empty_pack`; a member declared after the one being
+    /// instantiated is "not yet instantiated"; any other silently missing
+    /// member hits the §4.6 guard (`lookup_dropped`).
     fn missing_instantiated_member(
         &mut self,
         d: DeclId,
@@ -3258,7 +3257,46 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             self.sema.emit(diag);
             return;
         }
+        if self.member_not_reached(d, inst_parent) {
+            // clang `err_member_not_yet_instantiated`, given like the guard
+            // only when no error explains the missing member.
+            if self.sema.diags.error_count() == 0 {
+                let name = self.sema.decl_name_str(name);
+                let at = self.sema.ast.decls.get(d).loc();
+                let note = self.sema.diag(kiln_diag::DiagId::note_non_instantiated_member_here, at);
+                let diag = self
+                    .sema
+                    .diag(kiln_diag::DiagId::sema_member_not_yet_instantiated, loc)
+                    .arg(name)
+                    .arg(self.ctx_arg(inst_parent))
+                    .with_note(note);
+                self.sema.emit(diag);
+            }
+            return;
+        }
         self.lookup_dropped(name, inst_parent, loc);
+    }
+
+    /// Whether class `inst` is still being instantiated and its
+    /// instantiation has not reached pattern member `d` (WP-5944): the
+    /// value of an out-of-class member enumeration, defined at its opaque
+    /// declaration, names a member declared after that. The member whose
+    /// own declaration is being instantiated has been reached, and so has
+    /// each one before a recorded member.
+    fn member_not_reached(&self, d: DeclId, inst: DeclId) -> bool {
+        if self.sema.kind_of(inst) != DeclKind::CXXRecord
+            || !self.sema.class_being_defined(inst)
+            || self.sema.inst.stack.member_salt == d.index()
+        {
+            return false;
+        }
+        let Some(pattern) = self.sema.ast.decls.get(d).ctx() else { return false };
+        self.sema
+            .ast
+            .decls
+            .members(pattern)
+            .skip_while(|&m| m != d)
+            .all(|m| self.find_member_of(inst, m).is_none())
     }
 
     /// The guard on `find_instantiated_decl`'s last resort: a declaration
@@ -3645,5 +3683,95 @@ impl Sema<'_, '_> {
     /// Whether template-argument flags `f` make a node dependent.
     pub(crate) fn dependent_flags(f: TypeFlags) -> bool {
         f.intersects(TypeFlags::DEPENDENT_INSTANTIATION | TypeFlags::UNEXPANDED_PACK)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DeclId, MultiLevelArgs, Sema, Substituter};
+    use kiln_ast::decl::{DeclKind, TagKind};
+    use kiln_ast::names::DeclName;
+    use kiln_ast::types::{TargetTypes, TypeContext};
+    use kiln_ast::{Ast, DeclHead, QualType};
+    use kiln_source::Loc;
+    use kiln_source::symbol::Interner;
+    use std::sync::Arc;
+
+    /// A class with members `a`, `b`, `c`, and an instance of it that has
+    /// no member yet; with whether each is "not reached".
+    struct Members {
+        inst: DeclId,
+        m: [DeclId; 3],
+    }
+
+    impl Members {
+        fn new(s: &mut Sema<'_, '_>) -> Self {
+            let tu = s.ast.tu;
+            let class = |s: &mut Sema<'_, '_>| {
+                let r = s.builder().record(
+                    DeclHead::new(tu, DeclName::EMPTY, Loc::INVALID),
+                    TagKind::Struct,
+                    None,
+                );
+                s.builder().begin_record_definition(r).expect("first definition");
+                r
+            };
+            let (pattern, inst) = (class(s), class(s));
+            let m = [(); 3].map(|()| {
+                let h = DeclHead::new(pattern, DeclName::EMPTY, Loc::INVALID);
+                s.builder().typedef(h, DeclKind::TypeAlias, QualType::INT, None)
+            });
+            Self { inst, m }
+        }
+
+        fn not_reached(&self, s: &mut Sema<'_, '_>) -> [bool; 3] {
+            let args = MultiLevelArgs::default();
+            let sub = Substituter::new(s, &args);
+            self.m.map(|d| sub.member_not_reached(d, self.inst))
+        }
+    }
+
+    fn with_members(f: impl FnOnce(&mut Sema<'_, '_>, Members)) {
+        let sm = kiln_source::SourceManager::new();
+        let sink = kiln_diag::MemorySink::new();
+        let engine = kiln_diag::DiagEngine::new(&sm, &kiln_diag::DiagOptions::default(), sink);
+        let target = TargetTypes::default();
+        let ast = Ast::new(Arc::new(Interner::new()), TypeContext::new(target.clone()));
+        let mut s = Sema::new(ast, &engine, target);
+        let members = Members::new(&mut s);
+        f(&mut s, members);
+    }
+
+    /// WP-5944: a member absent from a finished instance is dropped (an
+    /// internal error), not "not yet instantiated".
+    #[test]
+    fn member_not_reached_only_while_the_class_is_defined() {
+        with_members(|s, x| {
+            assert_eq!(x.not_reached(s), [false; 3]);
+            s.defining.push(x.inst);
+            assert_eq!(x.not_reached(s), [true; 3]);
+        });
+    }
+
+    /// WP-5944: the member whose own declaration is being instantiated has
+    /// been reached.
+    #[test]
+    fn member_not_reached_excludes_the_member_in_progress() {
+        with_members(|s, x| {
+            s.defining.push(x.inst);
+            s.inst.stack.member_salt = x.m[1].index();
+            assert_eq!(x.not_reached(s), [true, false, true]);
+        });
+    }
+
+    /// WP-5944: a member with a later member already instantiated has been
+    /// reached; the ones after that have not.
+    #[test]
+    fn member_not_reached_excludes_members_before_a_recorded_one() {
+        with_members(|s, x| {
+            s.defining.push(x.inst);
+            s.ast.templates.record_member(x.inst, x.m[1], x.m[1]);
+            assert_eq!(x.not_reached(s), [false, false, true]);
+        });
     }
 }
