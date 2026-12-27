@@ -31,6 +31,7 @@ mod local_paths;
 mod odr_use_lint;
 mod oracle;
 mod pgo;
+mod phases;
 mod position_lint;
 mod release_gate;
 mod static_gaps;
@@ -612,10 +613,13 @@ fn ci_steps(args: impl Iterator<Item = String>) -> ExitCode {
     // The kiln++ binary the kiln-mode run tests: built here (a no-op when
     // `cargo test` above already built it), from this checkout, into
     // `$CARGO_TARGET_DIR`.
+    let mut phases = phases::Phases::default();
     let kiln = if args.runs(CiStep::Kiln) {
         let root = test::repo_root();
         let start = std::time::Instant::now();
-        match test::target_dir(&root).and_then(|t| util::build_kiln(&root, &t, "ci", false)) {
+        let build =
+            || test::target_dir(&root).and_then(|t| util::build_kiln(&root, &t, "ci", false));
+        match phases.time("build", build) {
             Ok(k) => {
                 eprintln!("xtask ci: kiln built in {:.1}s", start.elapsed().as_secs_f64());
                 Some(k)
@@ -652,52 +656,58 @@ fn ci_steps(args: impl Iterator<Item = String>) -> ExitCode {
     // compiler, clang++-N as the oracle (and kiln's linker), so without
     // clang it fails rather than passing unchecked.
     let kiln_mode = match &kiln {
-        Some(kiln) => ci_corpus(
-            &format!("--compiler {}", kiln.display()),
-            Some(kiln.clone()),
-            require_gcc,
-            args.shard,
-            None,
-        ),
+        Some(kiln) => phases.time("corpus", || {
+            ci_corpus(
+                &format!("--compiler {}", kiln.display()),
+                Some(kiln.clone()),
+                require_gcc,
+                args.shard,
+                None,
+            )
+        }),
         None => test::CorpusOutcome::Skipped("--step".to_owned()),
     };
     // The module-file kind variant (spec/harness.md "Module-file kinds"):
     // every `module:` test again, kiln two-step, under each kind.
     // Then kind 2 with `--bmi-image` (WP-1828): the units the
     // declaration image covers are imported through it.
-    let bmi_kind = |k: u8, image: bool| match &kiln {
-        Some(kiln) => ci_corpus(
-            &format!(
-                "--compiler {} --bmi-kind {k}{}",
-                kiln.display(),
-                if image { " --bmi-image" } else { "" }
-            ),
-            Some(kiln.clone()),
-            require_gcc,
-            args.shard,
-            Some((k, image)),
-        ),
+    let mut bmi_kind = |name: &'static str, k: u8, image: bool| match &kiln {
+        Some(kiln) => phases.time(name, || {
+            ci_corpus(
+                &format!(
+                    "--compiler {} --bmi-kind {k}{}",
+                    kiln.display(),
+                    if image { " --bmi-image" } else { "" }
+                ),
+                Some(kiln.clone()),
+                require_gcc,
+                args.shard,
+                Some((k, image)),
+            )
+        }),
         None => test::CorpusOutcome::Skipped("--step".to_owned()),
     };
-    let (bmi1, bmi2, bmi_image) = (bmi_kind(1, false), bmi_kind(2, false), bmi_kind(2, true));
+    let bmi1 = bmi_kind("--bmi-kind 1", 1, false);
+    let bmi2 = bmi_kind("--bmi-kind 2", 2, false);
+    let bmi_image = bmi_kind("--bmi-kind 2 --bmi-image", 2, true);
     // The PCH differential's slice (spec/harness.md "PCH differential"):
     // the replay fallback and the snapshot, kiln only.
-    let pch_diff = |m: util::pch_diff::PchDiff| match &kiln {
-        Some(kiln) if !args.oracle_only => ci_pch_diff(kiln, m, args.shard),
+    let mut pch_diff = |name: &'static str, m: util::pch_diff::PchDiff| match &kiln {
+        Some(kiln) if !args.oracle_only => phases.time(name, || ci_pch_diff(kiln, m, args.shard)),
         Some(_) => test::CorpusOutcome::Skipped("--oracle-only".to_owned()),
         None => test::CorpusOutcome::Skipped("--step".to_owned()),
     };
-    let pch_replay = pch_diff(util::pch_diff::PchDiff::Replay);
+    let pch_replay = pch_diff("--pch-diff replay", util::pch_diff::PchDiff::Replay);
     // The snapshot (WP-1395), with `--pch-diff-require-restore`: a
     // consumer that stops restoring fails CI.
-    let pch_snapshot = pch_diff(util::pch_diff::PchDiff::Snapshot);
+    let pch_snapshot = pch_diff("--pch-diff snapshot", util::pch_diff::PchDiff::Snapshot);
     // The expression-extent differential, stage 1 (spec/harness.md
     // "Expression extents"): kiln's written extents against clang's
     // source ranges over the conformance corpus, kiln only.
     let extents = match &kiln {
         Some(kiln) if !args.oracle_only => {
             eprintln!("xtask ci: cargo xtask extents --kiln {}", kiln.display());
-            extents::ci(kiln, args.shard)
+            phases.time("extents", || extents::ci(kiln, args.shard))
         }
         Some(_) => test::CorpusOutcome::Skipped("--oracle-only".to_owned()),
         None => test::CorpusOutcome::Skipped("--step".to_owned()),
@@ -707,13 +717,15 @@ fn ci_steps(args: impl Iterator<Item = String>) -> ExitCode {
     // `KILN_VERIFY_WRITTEN_REFS=1` so any keys-on ICE or duplicate
     // substitution-key header anywhere in `tests/conformance` fails CI.
     let keys_sweep = match &kiln {
-        Some(kiln) if !args.oracle_only => ci_written_ref_keys_sweep(kiln, args.shard),
+        Some(kiln) if !args.oracle_only => {
+            phases.time("keys sweep", || ci_written_ref_keys_sweep(kiln, args.shard))
+        }
         Some(_) => test::CorpusOutcome::Skipped("--oracle-only".to_owned()),
         None => test::CorpusOutcome::Skipped("--step".to_owned()),
     };
     let verified_written_refs = match &kiln {
         Some(kiln) if !args.oracle_only && args.shard.is_none_or(|shard| shard.index == 1) => {
-            ci_verify_written_ref_fixtures(kiln)
+            phases.time("written_refs, verified", || ci_verify_written_ref_fixtures(kiln))
         }
         _ => true,
     };
@@ -743,6 +755,7 @@ fn ci_steps(args: impl Iterator<Item = String>) -> ExitCode {
     for (name, run) in &runs {
         eprintln!("xtask ci: corpus ({name}): {}", run.line());
     }
+    eprint!("{}", phases.table(&shard));
     let outcomes: Vec<test::CorpusOutcome> = runs.into_iter().map(|(_, r)| r).collect();
     if test::ci_corpus_passes(&outcomes) && verified_written_refs {
         ExitCode::SUCCESS

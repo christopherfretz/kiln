@@ -2318,6 +2318,7 @@ fn keys_sweep_run_prints_its_level() {
         let line = format!("written-ref-keys-sweep census (files=1, level={level}): ");
         assert_eq!(text.matches(&line).count(), 1, "{text}");
         assert_eq!(text.contains("; not applied at level 19\n"), level == 19, "{text}");
+        assert_eq!(text.matches("\nslowest 1 of 1 tests (").count(), 1, "{text}");
     }
 }
 
