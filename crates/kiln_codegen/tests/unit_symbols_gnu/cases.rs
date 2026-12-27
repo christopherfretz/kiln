@@ -1637,4 +1637,105 @@ void use() { f(1); g(1); }
             ],
         )],
     },
+    Form {
+        name: "a parameter converted to the type of another",
+        src: r"
+template <class T> struct Z { static const bool value = true; static const int n = 1; template <int V> struct W {}; };
+template <bool B, class T = void> struct EI {}; template <class T> struct EI<true, T> { using type = T; };
+template <bool B, class T = void> using EIt = typename EI<B, T>::type;
+template <class T, class U, U V> struct D {};
+template <class T, int V> struct I {};
+template <class T, bool V> struct B {};
+template <class T, bool... V> struct BP {};
+template <class T, int V> using AB = B<T, V>;
+template <class T, bool V> using AI = I<T, V>;
+template <class T, bool V> constexpr bool bv() { return V; }
+enum E { e0, e1 };
+struct K { static const int c = 1; };
+template <class T, int N> static int a0(T, B<T, N>*) { return 1; }
+template <class T, int N> static int a1(T, D<T, bool, N>*) { return 1; }
+template <class T, int N> static int a2(T, D<T, bool, (N)>*) { return 1; }
+template <class T, int N> static int a3(T, AB<T, N>*) { return 1; }
+template <class T, int N> static int a4(T, AI<T, N>*) { return 1; }
+template <class T, int N> static int a5(T, B<T, N + 1>*) { return 1; }
+template <class T, int N> static int a6(T, BP<T, N>*) { return 1; }
+template <class T, E N> static int a7(T, B<T, N>*) { return 1; }
+template <class T, int N> static typename EI<N, T>::type a8(T) { return 1; }
+template <class T, int N> static EIt<N, T> a9(T) { return 1; }
+template <class T, int N> static EIt<Z<T>::value, T> b0(T, B<T, N>*) { return 1; }
+template <class T, bool N> static int b1(T, D<T, bool, N>*, B<T, N>*, D<T, int, N>*, I<T, N>*) { return 1; }
+template <class T, E N> static int b2(T, I<T, N>*, D<T, E, N>*, D<T, int, N>*) { return 1; }
+template <class T, unsigned char N> static int b3(T, I<T, N>*, D<T, long, N>*) { return 1; }
+template <class T, int N> static int b4(T, B<T, N == 1>*, B<T, !N>*, B<T, N && N>*) { return 1; }
+template <class T, int N> static int b5(T, B<T, Z<T>::n>*, B<T, bv<T, N>()>*) { return 1; }
+template <class T, int N> static int b6(T, B<T, K::c>*) { return 1; }
+void use() {
+  a0<int, 1>(1, 0); a1<int, 1>(1, 0); a2<int, 1>(1, 0); a3<int, 1>(1, 0); a4<int, 1>(1, 0); a5<int, 0>(1, 0);
+  a6<int, 1>(1, 0); a7<int, e1>(1, 0); a8<int, 1>(1); a9<int, 1>(1); b0<int, 1>(1, 0);
+  b1<int, true>(1, 0, 0, 0, 0); b2<int, e1>(1, 0, 0, 0); b3<int, 1>(1, 0, 0); b4<int, 1>(1, 0, 0, 0);
+  b5<int, 1>(1, 0, 0); b6<int, 1>(1, 0);
+}
+",
+        idle: &["_ZN1ZIiE1nE", "_ZN1ZIiE5valueE", "_ZN1K1cE"],
+        kept: &[
+            (
+                &[13, 14, 16],
+                &[
+                    "_Z2a0IiLi1EEiT_P1BIS0_XneT0_Li0EEE",
+                    "_Z2a1IiLi1EEiT_P1DIS0_bXneT0_Li0EEE",
+                    "_Z2a2IiLi1EEiT_P1DIS0_bXneT0_Li0EEE",
+                    "_Z2a3IiLi1EEiT_P1BIS0_XneT0_Li0EEE",
+                    "_Z2a5IiLi0EEiT_P1BIS0_XneplT0_Li1ELi0EEE",
+                    "_Z2a6IiLi1EEiT_P2BPIS0_JXneT0_Li0EEEE",
+                    "_Z2a7IiL1E1EEiT_P1BIS1_XneT0_Li0EEE",
+                    "_Z2a8IiLi1EEN2EIIXneT0_Li0EET_E4typeES1_",
+                    "_Z2a9IiLi1EEN2EIIXneT0_Li0EET_E4typeES1_",
+                    "_Z2b0IiLi1EEN2EIIXsr1ZIT_E5valueES2_E4typeES2_P1BIS2_XneT0_Li0EEE",
+                    "_Z2b4IiLi1EEiT_P1BIS0_XeqT0_Li1EEEPS1_IS0_XntT0_EEPS1_IS0_XaaT0_T0_EE",
+                ],
+            ),
+            (&[13, 14], &["_Z2a4IiLi1EEiT_P1IIS0_XneT0_Li0EEE"]),
+            (&[16], &["_Z2a4IiLi1EEiT_P1IIS0_XT0_EE"]),
+        ],
+    },
+    Form {
+        name: "specializations that differ in parentheses only",
+        src: r"
+template <class T> struct Z { static const bool value = true; static const int n = 1; template <int V> struct W {}; };
+template <bool B, class T = void> struct EI {}; template <class T> struct EI<true, T> { using type = T; };
+template <bool B, class T = void> using EIt = typename EI<B, T>::type;
+template <class T, class U, U V> struct D {};
+template <class T, int V> struct I {};
+template <class T, bool V> struct B {};
+template <class T, bool... V> struct BP {};
+template <class T, int V> using AB = B<T, V>;
+template <class T, bool V> using AI = I<T, V>;
+template <class T, bool V> constexpr bool bv() { return V; }
+template <class T, int N> static int p0(T, I<T, N>*, I<T, (N)>*) { return 1; }
+template <class T, int N> static int p1(T, D<T, unsigned, N>*, D<T, unsigned, (N)>*) { return 1; }
+template <class T, int N> static EIt<Z<T>::value, T> p2(T, I<T, N>*, const I<T, (N)>*) { return 1; }
+template <class T, bool N> static EIt<N, T> p3(T, EIt<(N), T>*) { return 1; }
+template <class T, bool N> static int p4(T, B<T, N && Z<T>::value>*, B<T, (N) && Z<T>::value>*) { return 1; }
+template <class T, int N> static int p5(T, typename Z<T>::template W<N>*, typename Z<T>::template W<(N)>*) { return 1; }
+template <class T, int N> static int q0(T, I<T, (N)>*, I<T, (N)>*) { return 1; }
+template <class T, bool N> static EIt<N, T> q1(T, B<T, N>*, const B<T, N>*) { return 1; }
+template <class T, bool N, bool M> static int q2(T, B<T, M>*, B<T, (N)>*, B<int, N>*) { return 1; }
+void use() {
+  p0<int, 1>(1, 0, 0); p1<int, 1>(1, 0, 0); p2<int, 1>(1, 0, 0); p3<int, true>(1, 0); p4<int, true>(1, 0, 0);
+  p5<int, 1>(1, 0, 0); q0<int, 1>(1, 0, 0); q1<int, true>(1, 0, 0); q2<int, true, true>(1, 0, 0, 0);
+}
+",
+        idle: &["_ZN1ZIiE1nE", "_ZN1ZIiE5valueE"],
+        kept: &[(
+            &[13, 14, 16],
+            &[
+                "_Z2p0IiLi1EEiT_P1IIS0_XT0_EES3_",
+                "_Z2p1IiLi1EEiT_P1DIS0_jXT0_EES3_",
+                "_Z2p2IiLi1EEN2EIIXsr1ZIT_E5valueES2_E4typeES2_P1IIS2_XT0_EEPKS7_",
+                "_Z2p3IiLb1EEN2EIIXT0_ET_E4typeES1_PS3_",
+                "_Z2p4IiLb1EEiT_P1BIS0_XaaT0_sr1ZIS0_E5valueEES5_",
+                "_Z2p5IiLi1EEiT_PN1ZIS0_E1WIXT0_EEES5_",
+            ],
+        )],
+    },
 ];

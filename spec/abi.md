@@ -2891,7 +2891,7 @@ name is given when all of it is made of the types above and of
   arguments; and `decltype` of `X<T>::value` or of a call.
 
 The function may be a member template of a class template specialization.
-Three forms made of these are refused, because g++ writes them otherwise:
+Four forms made of these are refused, because g++ writes them otherwise:
 
 - A constant argument of a parameter whose type depends on the template's
   other parameters. The parameter's type decides. While it is dependent
@@ -2913,7 +2913,12 @@ Three forms made of these are refused, because g++ writes them otherwise:
   `std::allocator` over any other type and the other abbreviations (`St`,
   `Sb`, `Ss`, `Si`, `So`, `Sd`).
 - Two specializations that differ in parentheses only (`I<X<T>::n>` and
-  `I<(X<T>::n)>`): one type for g++, and one substitution.
+  `I<(X<T>::n)>`, `I<N>` and `I<(N)>`): one type for g++, and one
+  substitution.
+- An argument that depends on a parameter and has an integer or enumeration
+  type, for a parameter of type `bool` (`B<N>` with an `int N`, directly or
+  through an alias template): g++ writes the conversion, `XneT_Li0EE`. It
+  writes no other conversion of such an argument.
 
 Which reason a refused signature has depends on where the scoped name is
 written. It is `KnownDivergence` where the name stands in a template
@@ -2958,7 +2963,7 @@ pack, and a function type without qualifiers, attributes or an exception
 specification. The last four are answered beside a member of a dependent
 type in an expression too.
 
-The three forms refused above are refused beside a form of this table too:
+The four forms refused above are refused beside a form of this table too:
 `NotModelled` where the signature has no scoped name. So is a literal in an
 argument pack whose type is still dependent (`S<T, 3>` of
 `template <class T, T... V> struct S`).

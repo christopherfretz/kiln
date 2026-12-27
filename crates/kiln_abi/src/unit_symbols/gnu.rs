@@ -27,8 +27,8 @@ use kiln_ast::ids::{ArgListId, DeclId, ExprId, NnsId, QualType};
 use kiln_ast::names::{DeclName, DeclNameView};
 use kiln_ast::templates::SpecKind;
 use kiln_ast::types::{
-    ArgView, BuiltinType, ExcSpec, FuncInfo, FuncProto, Nns, PrintOptions, TagKeyword, TemplateArg,
-    TemplateName, TypeFlags, TypeView, print_type,
+    ArgView, BuiltinType, ExcSpec, FuncInfo, FuncProto, Nns, TagKeyword, TemplateArg, TemplateName,
+    TypeFlags, TypeView,
 };
 use kiln_source::symbol::Symbol;
 
@@ -149,17 +149,56 @@ impl<'a> Form<'a> {
 
     /// Whether two specializations differ in parentheses only
     /// (`I<X<T>::n>`, `I<(X<T>::n)>`): one type, so one substitution, for
-    /// g++, two for the mangler.
+    /// g++, two for the mangler. Neither a mangled argument nor this
+    /// comparison knows the parentheses or a parameter's name.
     fn parted_by_parens(&self) -> bool {
         let types = &self.ast.types;
-        let mut spelled: Vec<(String, QualType)> = Vec::new();
-        self.specializations.iter().any(|&q| {
-            let mut text = print_type(types, self.ast, q, PrintOptions::default());
-            text.retain(|c| !matches!(c, '(' | ')'));
-            let parted = spelled.iter().any(|(t, o)| *t == text && !types.same_type(*o, q));
-            spelled.push((text, q));
-            parted
-        })
+        let mut anon = AnonIds::default();
+        let mut seen: Vec<QualType> = Vec::new();
+        for &q in &self.specializations {
+            let q = self.specialization_named(q);
+            if seen.iter().any(|&o| types.same_type(o, q)) {
+                continue;
+            }
+            for &o in &seen {
+                let (a, b) = match (types.canonical_view(o), types.canonical_view(q)) {
+                    (
+                        TypeView::TemplateSpecialization { name: n, args: a, .. },
+                        TypeView::TemplateSpecialization { name: m, args: b, .. },
+                    ) if types.canonical_template_name(n) == types.canonical_template_name(m) => {
+                        (a, b)
+                    }
+                    (
+                        TypeView::DependentTemplateSpecialization {
+                            nns: x, name: n, args: a, ..
+                        },
+                        TypeView::DependentTemplateSpecialization {
+                            nns: y, name: m, args: b, ..
+                        },
+                    ) if n == m && types.canonical_nns(x) == types.canonical_nns(y) => (a, b),
+                    _ => continue,
+                };
+                let mut args = |list| mangle::mangle_template_args(self.ast, &mut anon, list);
+                if args(a) == args(b) {
+                    return true;
+                }
+            }
+            seen.push(q);
+        }
+        false
+    }
+
+    /// The specialization that `q` is or is a member type of, without
+    /// qualifiers.
+    fn specialization_named(&self, q: QualType) -> QualType {
+        let types = &self.ast.types;
+        let mut q = types.canonical(q).without_quals();
+        while let TypeView::DependentName { nns, .. } = types.canonical_view(q)
+            && let Nns::Type { ty, .. } = types.nns_view(nns)
+        {
+            q = types.canonical(ty).without_quals();
+        }
+        q
     }
 
     /// Records that the name is not known to agree; that it is known to
@@ -648,6 +687,19 @@ impl<'a> Form<'a> {
         let param = ast.lists.iter::<DeclId>(params).nth(i);
         let Some(ty) = param.and_then(|p| ast.decls.get(p).ty()) else { return false };
         let ty = ast.types.canonical(ty);
+        // `template <class T, T V>`: the argument for `T`.
+        let known = match ast.types.canonical_view(ty) {
+            TypeView::CanonTemplateTypeParm { index, pack: false, .. } => {
+                match ast.types.args(list).get(index as usize).map(TemplateArg::view) {
+                    Some(ArgView::Type(known)) => Some(ast.types.canonical(known).without_quals()),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        if self.is_compared_with_zero(known.unwrap_or(ty), e) {
+            return false;
+        }
         if !self.is_dependent(ty) {
             return true;
         }
@@ -674,18 +726,7 @@ impl<'a> Form<'a> {
             ast.exprs.get(e).kind(),
             ExprKind::IntegerLiteral | ExprKind::CXXBoolLiteralExpr
         );
-        // `template <class T, T V>`: the argument for `T`.
-        let TypeView::CanonTemplateTypeParm { index, pack: false, .. } =
-            ast.types.canonical_view(ty)
-        else {
-            return false;
-        };
-        let Some(ArgView::Type(known)) =
-            ast.types.args(list).get(index as usize).map(TemplateArg::view)
-        else {
-            return false;
-        };
-        let known = ast.types.canonical(known).without_quals();
+        let Some(known) = known else { return false };
         if self.is_dependent(known) {
             // An alias template passes the converted argument on.
             let alias = ast.decls.get(t).kind() == DeclKind::TypeAliasTemplate;
@@ -693,6 +734,30 @@ impl<'a> Form<'a> {
         } else {
             literal && ast.types.same_type(known, ast.exprs.get(e).ty())
         }
+    }
+
+    /// Whether g++ writes the conversion of `e` to `to`: `N != 0` for an
+    /// integer `N` as a `bool`. It writes no other conversion of a value that
+    /// depends on a parameter.
+    fn is_compared_with_zero(&self, to: QualType, mut e: ExprId) -> bool {
+        let ast = self.ast;
+        let is_bool = |q: QualType| {
+            matches!(ast.types.canonical_view(q), TypeView::Builtin(BuiltinType::Bool))
+        };
+        if !is_bool(to) {
+            return false;
+        }
+        loop {
+            e = match ast.exprs.get(e).kind() {
+                ExprKind::ParenExpr | ExprKind::ConstantExpr | ExprKind::ImplicitCastExpr => {
+                    ast.exprs.operand(e)
+                }
+                ExprKind::SubstNonTypeTemplateParmExpr => ast.exprs.subst_replacement(e),
+                _ => break,
+            };
+        }
+        let e = ast.exprs.get(e);
+        e.is_value_dependent() && !self.is_dependent(e.ty()) && !is_bool(e.ty())
     }
 
     /// Whether `e` names a template parameter that is not a pack.
