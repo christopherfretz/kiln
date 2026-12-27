@@ -476,6 +476,30 @@ impl TypeContext {
         self.lookup(&Key::inline(TypeKind::Complex, 0, raw(elem))).ok().map(QualType::from)
     }
 
+    /// The already-interned `T*` over exactly `pointee`, if any: a
+    /// read-only lookup like [`Self::find_complex`].
+    pub fn find_pointer_to(&self, pointee: QualType) -> Option<QualType> {
+        self.lookup(&Key::inline(TypeKind::Pointer, 0, raw(pointee))).ok().map(QualType::from)
+    }
+
+    /// The canonical type of `q` without its top-level qualifiers, those of
+    /// an array's elements included ([`Self::unqualified`]), if it is
+    /// interned already: a read-only lookup like [`Self::find_complex`].
+    pub fn find_unqualified(&self, q: QualType) -> Option<QualType> {
+        let c = self.canonical(q).without_quals();
+        let key = match self.view(c.ty()) {
+            TypeView::ConstantArray(a) => {
+                let elem = self.find_unqualified(a.elem)?;
+                Key::Array(ConstArray { elem, size: a.size, size_expr: None })
+            }
+            TypeView::IncompleteArray(e) => {
+                Key::inline(TypeKind::IncompleteArray, 0, raw(self.find_unqualified(e)?))
+            }
+            _ => return Some(c),
+        };
+        self.lookup(&key).ok().map(QualType::from)
+    }
+
     /// `_Atomic(T)`.
     pub fn atomic(&mut self, value: QualType) -> QualType {
         let t: TypeId = { self.derived1(TypeKind::Atomic, 0, value, TypeFlags::NONE) };

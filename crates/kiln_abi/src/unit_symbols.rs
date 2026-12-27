@@ -197,12 +197,30 @@ pub fn is_the_units_own(symbol: &[u8]) -> bool {
         s.strip_prefix(name)
             .is_some_and(|r| r.is_empty() || r.strip_prefix('.').is_some_and(number))
     };
-    ["_GLOBAL__", "_Z41__static_initialization_and_destruction_", "__dtor_", "DW.ref."]
-        .iter()
-        .any(|p| s.starts_with(p))
+    // The initializer of a module unit (`_ZGIW3foo`) and its flag, which g++
+    // names as a local of it (`_ZZ9_ZGIW3fooE9__in_chrg`) and clang with a
+    // suffix (`_ZGIW3foo__in_chrg`).
+    let module_flag = || {
+        let r = s.strip_prefix("_ZZ")?.strip_suffix("E9__in_chrg")?;
+        let of = r.trim_start_matches(|c: char| c.is_ascii_digit());
+        let length = r.strip_suffix(of)?.parse::<usize>().ok()?;
+        Some(of.starts_with("_ZGIW") && of.len() == length)
+    };
+    const PREFIXES: [&str; 6] = [
+        "_GLOBAL__",
+        "_Z41__static_initialization_and_destruction_",
+        "__dtor_",
+        "__tcf",
+        "_ZGIW",
+        "DW.ref.",
+    ];
+    PREFIXES.iter().any(|p| s.starts_with(p))
+        || module_flag() == Some(true)
         || matches!(s, "__tls_init" | "__tls_guard" | "__clang_call_terminate")
-        || ["__cxx_global_var_init", "__cxx_global_array_dtor"].into_iter().any(counted)
-        || ["__tcf_", "GCC_except_table", "CSWTCH."].into_iter().any(numbered)
+        || ["__cxx_global_var_init", "__cxx_global_array_dtor", ".compoundliteral"]
+            .into_iter()
+            .any(counted)
+        || ["GCC_except_table", "CSWTCH.", "._anon_"].into_iter().any(numbered)
         || s.strip_prefix("C.")
             .and_then(|r| r.split_once('.'))
             .is_some_and(|(a, b)| number(a) && number(b))
@@ -258,7 +276,7 @@ pub fn unit_symbols(ast: &Ast, compiler: Compiler) -> Vec<UnitSymbol> {
     for d in ast.decls.ids() {
         unit.declaration(d);
     }
-    for t in descriptors::asked_for(ast) {
+    for t in descriptors::asked_for(ast, compiler.family == Family::Gnu) {
         unit.type_descriptor(t, Ok(()));
     }
     unit.out
@@ -391,11 +409,14 @@ impl Unit<'_> {
         }
     }
 
-    /// Whether `d` stands for a specialization without parameters of an
-    /// inherited constructor template (`struct D : B { using B::B;
-    /// D(D&&) = default; };` with `template <class... T> B(T...)`). clang
-    /// declares a default constructor there (`_ZN1DC2Ev`), kiln uses the
-    /// inherited one (`_ZN1DCI21BIJEEEDpT_`).
+    /// Whether `d` stands for a specialization of an inherited constructor
+    /// template that has no named parameter, with or without `...`
+    /// (`struct D : B { using B::B; D(D&&) = default; };` with
+    /// `template <class... T> B(T...)` or `template <class T = int>
+    /// B(...)`). clang declares a default constructor there (`_ZN1DC2Ev`),
+    /// kiln uses the inherited one (`_ZN1DCI21BIJEEEDpT_`). No name is lost:
+    /// a call with arguments for the `...` is one clang makes without a
+    /// symbol for the inherited constructor.
     fn is_inherited_template_default(&self, d: DeclId) -> bool {
         let ast = self.ast;
         ast.decls.inherited_ctor(d).is_some_and(|b| ast.spec_info(b).is_some())
@@ -404,7 +425,7 @@ impl Unit<'_> {
                 .get(d)
                 .ty()
                 .and_then(|t| ast.types.proto(t))
-                .is_some_and(|p| p.num_params() == 0 && !p.variadic())
+                .is_some_and(|p| p.num_params() == 0)
     }
 
     /// Whether the family derives the names of the guard and the TLS
