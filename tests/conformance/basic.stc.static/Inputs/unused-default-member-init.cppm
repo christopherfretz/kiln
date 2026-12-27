@@ -1,0 +1,10 @@
+export module unused_default_member_init;
+extern "C++" int start(int);
+template <int I> struct G { int f = start(I); };
+static G<0> internal{};
+export inline G<1> exported{};
+inline G<2> not_exported{};
+export struct S { static inline G<3> member{}; };
+export template <class T> struct T1 { static inline G<4> member{}; };
+template struct T1<int>;
+static auto capture = [i = start(5)] { return i; };

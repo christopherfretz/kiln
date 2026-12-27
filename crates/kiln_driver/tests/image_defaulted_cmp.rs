@@ -71,7 +71,8 @@ struct Program<'a> {
     main: String,
     /// With written references: the specializations only the importer makes,
     /// as the dump writes them. Their rows say `routes=incomplete` from an
-    /// image, every other token-less row is the replay's.
+    /// image, with the replay's candidates (` cand=`, WP-5763); every other
+    /// token-less row is the replay's.
     rows: Option<&'a [&'a str]>,
 }
 
@@ -156,8 +157,11 @@ fn problems(p: &Program<'_>) -> Vec<String> {
         let mut want: Vec<String> = replay
             .iter()
             .map(|l| match l.split_once(" routes=ord(") {
-                Some((row, _)) if importers.iter().any(|s| l.contains(&format!(" spec={s}@"))) => {
-                    format!("{row} routes=incomplete")
+                Some((row, rest))
+                    if importers.iter().any(|s| l.contains(&format!(" spec={s}@"))) =>
+                {
+                    let cand = rest.find(" cand=").map_or("", |i| &rest[i..]);
+                    format!("{row} routes=incomplete{cand}")
                 }
                 _ => l.clone(),
             })

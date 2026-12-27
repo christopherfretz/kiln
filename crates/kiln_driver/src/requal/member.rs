@@ -122,6 +122,18 @@ pub fn respell_member_declarator_admissible(
     target: NsRef,
     form: MemberDeclaratorForm,
 ) -> Result<MemberDeclaratorEdit, RequalReason> {
+    super::object_lookup::settled(session, || {
+        member_declarator(session, id, replaced, target, form)
+    })
+}
+
+fn member_declarator(
+    session: &RequalSession<'_, '_>,
+    id: WrittenRefId,
+    replaced: u8,
+    target: NsRef,
+    form: MemberDeclaratorForm,
+) -> Result<MemberDeclaratorEdit, RequalReason> {
     super::require_layout(session.ast)?;
     session.require_forwarder_admission()?;
     // KM-3: only the unrooted form edits nothing but the namespace prefix.

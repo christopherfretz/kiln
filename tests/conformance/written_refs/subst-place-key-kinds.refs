@@ -41,11 +41,11 @@
 22:3-22:4  nns  'n' -> n@10:11 in=t@22:20 routes=ord(::->n@10:11)
 22:6-22:11  template  'typed' -> n::typed@17:51 q=22:3 in=t@22:20 routes=qual(n@10:11->n::typed@17:51)
 23:10-23:11  nns  'n' -> n@10:11 in=use@19:5 routes=ord(::->n@10:11)
-23:13-23:17  expr  'pick' -> n::pick<int>@12:52 found=n::pick@12:52 q=23:10 in=use@19:5 routes=qual(n@10:11->n::pick@12:52),qual(n@10:11->n::pick@13:34)
+23:13-23:17  expr  'pick' -> n::pick<int>@12:52 found=n::pick@12:52 q=23:10 in=use@19:5 routes=qual(n@10:11->n::pick@12:52),qual(n@10:11->n::pick@13:34) cand=ord(n::pick@12:52,n::pick@13:34)
 23:23-23:24  nns  'n' -> n@10:11 in=use@19:5 routes=ord(::->n@10:11)
-23:26-23:30  expr  'pick' -> n::pick<int>@12:52 found=n::pick@12:52 q=23:23 in=use@19:5 routes=qual(n@10:11->n::pick@12:52),qual(n@10:11->n::pick@13:34)
+23:26-23:30  expr  'pick' -> n::pick<int>@12:52 found=n::pick@12:52 q=23:23 in=use@19:5 routes=qual(n@10:11->n::pick@12:52),qual(n@10:11->n::pick@13:34) cand=ord(n::pick@12:52,n::pick@13:34)
 23:36-23:37  nns  'n' -> n@10:11 in=use@19:5 routes=ord(::->n@10:11)
-23:39-23:43  expr  'pick' -> n::pick<double>@13:34 found=n::pick@13:34 q=23:36 in=use@19:5 routes=qual(n@10:11->n::pick@12:52),qual(n@10:11->n::pick@13:34)
+23:39-23:43  expr  'pick' -> n::pick<double>@13:34 found=n::pick@13:34 q=23:36 in=use@19:5 routes=qual(n@10:11->n::pick@12:52),qual(n@10:11->n::pick@13:34) cand=ord(n::pick@12:52,n::pick@13:34)
 23:51-23:52  expr  't' -> t@22:20 in=use@19:5
 23:53-23:54  member  'v' -> n::typed<int, 3>::v@17:78 in=use@19:5
 23:57-23:58  expr  'b' -> b@20:15 in=use@19:5

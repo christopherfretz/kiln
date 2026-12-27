@@ -311,7 +311,13 @@ impl SemaBridge for Bridge<'_, '_, '_> {
 
     fn set_temporary_value(&mut self, t: DeclId, v: ConstValueId) {
         // Write-once: a re-evaluation of the same initializer (a fold,
-        // then the check) computes the same value.
+        // then the check) computes the same value. One that only the
+        // static-initialization facts ask for changes no declaration
+        // (spec/ast.md §25.3).
+        if self.sema.is_static_init_temporary(t) {
+            self.sema.ast.set_static_init_temporary(t, v);
+            return;
+        }
         let _ = self.sema.ast.decls.set_lifetime_extended_value(t, v);
     }
 
@@ -414,6 +420,14 @@ impl SemaBridge for Bridge<'_, '_, '_> {
         self.sema.query_ensure_layout(record)
     }
 
+    fn layout_behind_pointer(&mut self, record: DeclId) -> Option<&RecordLayout> {
+        self.sema.query_layout_behind_pointer(record)
+    }
+
+    fn awaits_layout_use(&self, record: DeclId) -> bool {
+        self.sema.opaque_enum_uses.is_new(self.sema.ast.first(record))
+    }
+
     fn member_layout(
         &mut self,
         s1: QualType,
@@ -425,9 +439,11 @@ impl SemaBridge for Bridge<'_, '_, '_> {
     }
 
     fn opaque_size_align(&mut self, ty: QualType) -> (u64, u32) {
-        self.sema
-            .query_type_size_align(ty)
-            .map_or((0, 1), |(size, align)| (size, u32::try_from(align).unwrap_or(1)))
+        let (size, align) = match self.sema.query_type_size_align(ty) {
+            Some(answer) => answer,
+            None => (0, self.sema.query_unbounded_array_align(ty).unwrap_or(1)),
+        };
+        (size, u32::try_from(align).unwrap_or(1))
     }
 
     // clang `getDeclAlign(D, /*ForAlignof=*/false)` (spec/abi.md §3.2).

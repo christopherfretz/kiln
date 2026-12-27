@@ -159,3 +159,108 @@ fn sizeof_does_not_instantiate_dynamic_initializer() {
 fn decltype_does_not_instantiate_constant_initializer() {
     unevaluated_member("UZ::n", "_ZN2UZ1nIiEE");
 }
+
+/// WP-5674. [temp.inst]/7. A specialization that is only named has no
+/// definition, whatever its destructor and attributes. The object agrees.
+#[test]
+fn naming_a_variable_template_specialization_defines_nothing() {
+    const NAMED: &str = "struct P { P(int); ~P(); int id; };
+template<class T> P plain = P(1);
+template<class T> inline P inl = P(1);
+template<class T> thread_local P tls = P(1);
+template<class T> [[gnu::used]] int kept = 1;
+struct M { template<class T> static inline P in = P(1); };
+unsigned long size = sizeof(plain<int>) + sizeof(inl<int>) + sizeof(tls<int>) + sizeof(kept<int>) + sizeof(M::in<int>);
+struct C { C(); int id; };
+template<class T> T object;
+template<class T> T array[2];
+template<class T> T reference;
+template<class T> T constant;
+template<class T> [[gnu::used]] T raw;
+unsigned long uninitialized = sizeof(object<C>) + sizeof(array<C>) + sizeof(reference<int &>) + sizeof(constant<const int>) + sizeof(raw<int>);
+struct N { N(int); };
+struct B { B() = default; B(int = 0); int id; };
+struct Aggregate { int id; };
+struct Empty {};
+template<class T> T no_default;
+template<class T> T two_defaults;
+template<class T> extern int late;
+template<class T> Aggregate aggregate;
+template<class T> T empty;
+unsigned long more = sizeof(no_default<N>) + sizeof(two_defaults<B>) + sizeof(late<int>) + sizeof(aggregate<int>) + sizeof(empty<const Empty>);
+template<class T> int late = 3;
+template<class T> P used = P(1);
+int use() { return sizeof(used<int>) + used<int>.id; }
+";
+    let dir = scratch::scratch("named-variable-template");
+    let path = dir.join("named.cpp");
+    std::fs::write(&path, NAMED).unwrap();
+    for compat in [19, 22] {
+        let tu = parse(&path, compat, None, &[], |fe| linkage_names(fe, None));
+        // Those after `M::in` and `late` have no initializer; their
+        // definitions would construct the object or be errors.
+        let external = [
+            "plain",
+            "inl",
+            "tls",
+            "kept",
+            "M::in",
+            "late",
+            "object",
+            "array",
+            "reference",
+            "constant",
+            "no_default",
+            "two_defaults",
+        ];
+        for name in external {
+            let entity = row(&tu, name);
+            assert_eq!(entity.emission, EXTERNAL, "{name}");
+            assert!(!entity.defined_here && entity.definition.is_none(), "{name}");
+            // A thread-local's wrapper is the user's own, whoever defines it.
+            assert!(
+                entity
+                    .symbols
+                    .iter()
+                    .flatten()
+                    .all(|s| s.variant == V::TlsWrapper || !s.defined_here),
+                "{name}"
+            );
+        }
+        // Zero-initialized storage is the whole definition of these, but
+        // naming one does not retain it, nor does the object have it.
+        for name in ["raw", "aggregate", "empty"] {
+            let entity = row(&tu, name);
+            assert_eq!(entity.emission, Emission::OnUse(OnUse::ImplicitInstantiation), "{name}");
+        }
+        let used = row(&tu, "used");
+        assert_eq!(used.emission, Emission::Always(Always::Retained));
+        assert!(used.defined_here);
+        let obj = path.with_extension("o");
+        run(Command::new(env!("CARGO_BIN_EXE_kiln"))
+            .arg(format!("-fclang-compat={compat}"))
+            .args(["-std=c++20", "-c"])
+            .arg(&path)
+            .arg("-o")
+            .arg(&obj));
+        let actual = nm(&obj);
+        assert_eq!(actual.get("_Z4usedIiE"), Some(&'V'));
+        for name in ["_Z5plainIiE", "_Z3inlIiE", "_Z3tlsIiE", "_Z4keptIiE", "_ZN1M2inIiEE"]
+            .into_iter()
+            .chain([
+                "_Z6objectI1CE",
+                "_Z5arrayI1CE",
+                "_Z9referenceIRiE",
+                "_Z8constantIKiE",
+                "_Z3rawIiE",
+                "_Z10no_defaultI1NE",
+                "_Z12two_defaultsI1BE",
+                "_Z4lateIiE",
+                "_Z9aggregateIiE",
+                "_Z5emptyIK5EmptyE",
+            ])
+        {
+            assert!(!actual.contains_key(name), "{name}: {actual:?}");
+        }
+    }
+}

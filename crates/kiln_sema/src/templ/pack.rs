@@ -16,9 +16,9 @@ use kiln_ast::QualType;
 use kiln_ast::expr::ExprKind;
 use kiln_ast::ids::RawId;
 use kiln_ast::templates::Requirement;
-use kiln_ast::types::{ArgView, Nns, TemplateArg, TypeFlags, TypeKind, TypeView};
+use kiln_ast::types::{ArgView, Nns, TemplateArg, TemplateName, TypeFlags, TypeKind, TypeView};
 use kiln_ast::written_refs::SkipReason;
-use kiln_ast::{ArgListId, DeclId, ExprId, NnsId};
+use kiln_ast::{ArgListId, DeclId, ExprId, NnsId, TemplateNameId};
 use kiln_diag::DiagId;
 use kiln_source::Loc;
 
@@ -1759,11 +1759,12 @@ impl Sema<'_, '_> {
             // `C<Ts> auto`: the type-constraint's arguments.
             TypeView::Auto { args: Some(args), .. } => self.arg_list_packs(args, out, depth + 1),
             TypeView::DependentName { nns, .. } => self.nns_packs(nns, out, depth + 1),
-            TypeView::TemplateSpecialization { args, .. }
-            | TypeView::DependentTemplateSpecialization { args, .. } => {
-                if let TypeView::DependentTemplateSpecialization { nns, .. } = t.view(q.ty()) {
-                    self.nns_packs(nns, out, depth + 1);
-                }
+            TypeView::TemplateSpecialization { name, args, .. } => {
+                self.template_name_packs(name, out);
+                self.arg_list_packs(args, out, depth + 1);
+            }
+            TypeView::DependentTemplateSpecialization { nns, args, .. } => {
+                self.nns_packs(nns, out, depth + 1);
                 self.arg_list_packs(args, out, depth + 1);
             }
             TypeView::Decltype { expr, .. } => self.expr_packs(expr, out, depth + 1),
@@ -1786,8 +1787,20 @@ impl Sema<'_, '_> {
             match a.view() {
                 ArgView::Type(x) => self.type_packs(x, out, depth),
                 ArgView::Expr { expr, .. } => self.expr_packs(expr, out, depth),
+                ArgView::Template(n) => self.template_name_packs(n, out),
                 _ => {}
             }
+        }
+    }
+
+    /// The template template parameter pack `n` names (`C<int>...` of
+    /// `template <template <class> class... C>`).
+    fn template_name_packs(&self, n: TemplateNameId, out: &mut Vec<DeclId>) {
+        if let TemplateName::TemplateTemplateParm { decl, pack: true, .. } =
+            self.ast.types.template_name_view(n)
+            && !out.contains(&decl)
+        {
+            out.push(decl);
         }
     }
 

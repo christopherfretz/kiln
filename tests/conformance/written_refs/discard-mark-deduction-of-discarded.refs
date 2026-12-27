@@ -41,7 +41,7 @@ discard_mark.h:10:60-10:61  operator  '(' -> (dependent) close=discard_mark.h:10
 15:72-15:76  type  'nope' -> (dependent) q=15:69 in=r@15:83 dep-lookup=type-member
 15:72-15:76  type  'nope' -> (unresolved) key=deduce:r(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1, type-parameter-0-2><dm::Str, long>#default2/e0 naming=dm::Str@discard_mark.h:11:8 failed
 15:85-15:86  type  'T' -> T@15:17 in=(anonymous)@15:86
-17:14-17:15  expr  'r' -> r@16:6 in=use@17:6 adl-ns=dm@discard_mark.h:2:11 adl-cls=dm::Str@discard_mark.h:11:8 adl-bring=dm@discard_mark.h:2:11<-dm::Str@discard_mark.h:11:8 routes=ord(::->r@16:6)
+17:14-17:15  expr  'r' -> r@16:6 in=use@17:6 adl-ns=dm@discard_mark.h:2:11 adl-cls=dm::Str@discard_mark.h:11:8 adl-bring=dm@discard_mark.h:2:11<-dm::Str@discard_mark.h:11:8 routes=ord(::->r@16:6) cand=ord(r@15:83,r@16:6)+adl()
 17:16-17:19  type  'Str' -> dm::Str@discard_mark.h:11:8 in=use@17:6 udir=dm@11:1 routes=ord(::,udir=dm@11:1->dm::Str@discard_mark.h:11:8)
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> rows=1 unaccounted=0 failed cert=1
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> fail=sema_typename_nested_not_found_enable_if at=discard_mark.h:7:81

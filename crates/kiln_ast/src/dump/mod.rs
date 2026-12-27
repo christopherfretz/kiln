@@ -471,7 +471,7 @@ impl<'a, W: io::Write> Dumper<'a, W> {
                 key: false,
                 subst_key_args: false,
                 subst_names: None,
-                subst_function_frame: None,
+                subst_name_frame: None,
                 positional_template_parms: false,
                 param_positions: false,
                 spans: None,
@@ -481,6 +481,7 @@ impl<'a, W: io::Write> Dumper<'a, W> {
                 pos_observer: None,
                 unnamed_locs: None,
                 dedup_nns_template_kw: opts.written_tags,
+                shared_part: None,
             },
             opts,
             out,
@@ -1762,7 +1763,7 @@ impl<'a, W: io::Write> Dumper<'a, W> {
             // The static-initialization fact, where it is recorded, while
             // the unit records them (§25.4).
             if ast.static_init_facts
-                && let Some(f) = spec.static_init_fact()
+                && let Some(f) = ast.static_init_records.get(d).map(|r| r.fact)
             {
                 self.line.push_str(" static-init=");
                 self.line.push_str(f.init.name());
