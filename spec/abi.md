@@ -2884,9 +2884,12 @@ name is given when all of it is made of the types above and of
   and member templates of these and of template parameters, and alias
   templates of a namespace that name such a specialization, or a member of
   one, over each of their parameters (`std::enable_if_t`);
-- the expressions `X<T>::value`, `X<T>::f()`, `!`, `&&`, `||`, `+` and
-  `==` over these, `int` and `bool` literals and parentheses, as template
-  arguments; and `decltype` of one of the first two.
+- the expressions `X<T>::value`, `!`, `&&`, `||`, `+` and `==` over these,
+  `int` and `bool` literals, parentheses, a template parameter that is not a
+  pack, a static data member that depends on no parameter, and a call whose
+  callee and arguments are such expressions, `f<T>()` with explicit
+  arguments or a specialization of a function template, as template
+  arguments; and `decltype` of `X<T>::value` or of a call.
 
 The function may be a member template of a class template specialization.
 Another form beside such a name in a template argument is
@@ -2906,6 +2909,7 @@ with g++ 13, 14 and 16:
 | closure type or static local of a structor | `_ZZN1AC4EvE1s` | `_ZZN1AC1EvE1s` |
 | specialization of a `static` template at global scope | `_Z1vIcE` | `_ZL1vIcE` |
 | constrained template, g++ 13 | `_Z1cIiEiT_` | `_Z1cIiQgtstT_Li1EEiS0_` |
+| call of a function template looked up again at each instantiation and named through a namespace (`std::declval<T>()`) | `cl7declvalIT_EE` | `clsr3stdE7declvalIT_EE` |
 
 g++ numbers every closure type, those of one signature apart, in the
 function body or the initializer that holds the lambda-expression, in the
@@ -2913,8 +2917,13 @@ order in which their declarators end. g++ 13 writes no constraint at all;
 a constrained friend is a member of its namespace for it. Beside one of
 these forms a name may also hold what is `NotModelled` alone: an entity no
 other unit can name, an unnamed namespace (before g++ 16), a closure type
-both compilers number alike, a dependent specialization or member type, and
-a member template of a class template specialization.
+both compilers number alike, a dependent specialization or member type, a
+member template of a class template specialization, an integer or enumerator
+as a template argument (of a function template only when the type of the
+parameter is neither dependent nor deduced, except for g++ 13), an argument
+pack, and a function type without qualifiers, attributes or an exception
+specification. The last four are answered beside a member of a dependent
+type in an expression too.
 
 These keep a Reason: a constrained template for g++ 14 and later
 (`NotModelled`: they write some constraints otherwise than clang); a

@@ -2,7 +2,8 @@
 //! ([`AnonIds::with_gnu_names`], for [`crate::unit_symbols`] only).
 
 use kiln_ast::Ast;
-use kiln_ast::ids::DeclId;
+use kiln_ast::ids::{DeclId, NnsId};
+use kiln_ast::types::Nns;
 use kiln_source::fx::FxHashMap;
 
 use super::{AnonIds, Mangler, StructorSpelling, constrained_friend_class};
@@ -97,4 +98,13 @@ pub(crate) fn closure_signature(ast: &Ast, op: DeclId) -> Option<String> {
     m.lambda_sig(Some(op));
     let out = m.out;
     (!out.contains("Ul") && !out.contains("Ut") && !out.contains('$')).then_some(out)
+}
+
+/// Whether `n` names a namespace: g++ writes the name of a function a call
+/// of a dependent type looks up there without it.
+pub(crate) fn names_namespace(ast: &Ast, n: NnsId) -> bool {
+    matches!(
+        ast.types.nns_view(n),
+        Nns::Global | Nns::Namespace { .. } | Nns::NamespaceAlias { .. }
+    )
 }

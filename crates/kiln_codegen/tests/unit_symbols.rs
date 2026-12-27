@@ -523,9 +523,7 @@ void use(unsigned long* p) {
             "_ZN1n1m12class_memberImEENSt9enable_ifIXsrNS_5Class2InIT_EE5valueENS_1HEE4typeEPS5_SA_",
             "_ZN1n1m12literal_longImEENSt9enable_ifIXeqsrNS0_5TraitIT_EE1nLl3EENS_1HEE4typeEPS4_S9_",
             "_ZN1n1m12unused_aliasImEENSt9enable_ifIXsrNS_5OuterIT_E4typeE5valueENS_1HEE4typeEPS4_SA_",
-            "_ZN1n1m13call_argumentImEENSt9enable_ifIXclsrNS0_5TraitIT_EE1fLi1EEENS_1HEE4typeEPS4_S9_",
             "_ZN1n1m13call_templateImEENSt9enable_ifIXclsrNS0_5TraitIT_EE1gIS4_EEENS_1HEE4typeEPS4_S9_",
-            "_ZN1n1m13default_valueImEENSt9enable_ifIXsrNS_4FlagIT_Lb1EEE5valueENS_1HEE4typeEPS4_S9_",
             "_ZN1n1m13nest_and_typeImEENSt9enable_ifIXsrNS0_5TraitIT_E4NestE5valueEPS6_E4typeEPS4_SA_",
             "_ZN1n1m14no_scoped_nameImEENS0_5TraitIT_E4typeEPS3_S6_",
             "_ZN1n1m14no_scoped_typeImEENS_1HEPT_PNS0_5TraitIS3_EE",
@@ -916,12 +914,10 @@ fn a_scoped_name_beside_another_form_keeps_its_reason() {
     let case = CASES.iter().find(|c| c.name == "scoped names that keep a reason").expect("case");
     let tu = parse(case.src, 22);
     let want = [
-        ("default_value", KnownDivergence),
         ("unused_alias", KnownDivergence),
         ("unused_in_third", KnownDivergence),
         ("class_member", KnownDivergence),
         ("nest_and_type", KnownDivergence),
-        ("call_argument", KnownDivergence),
         ("call_template", KnownDivergence),
         ("cast", KnownDivergence),
         ("minus", KnownDivergence),

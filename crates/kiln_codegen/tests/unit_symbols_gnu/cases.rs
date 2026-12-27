@@ -794,7 +794,6 @@ void use(H* h, D* d) { std::del<H> a; std::del<D> b(a); b(h); a(h); n::R<H> r; n
             &[
                 "_ZN1n1RI1HE2rrI1DEEPNS0_IT_EES7_PS2_",
                 "_ZN1n1RI1HE3retIiEEPS1_T_",
-                "_ZN1n1RI1HE3twoI1DEENSt9enable_ifIXaaL_ZNSt4is_xIS1_S1_E5valueEEsrS6_IT_S8_E5valueENS0_IS8_EEE4typeEPS8_PS2_",
                 "_ZN1n1RI1HE5plainI1DEEPT_S6_PS1_",
                 "_ZN1n1RI1HE5plainIS1_EEPT_S5_PS1_",
                 "_ZNSt3delI1DEC1I1HvEERKS_IT_E",
@@ -943,8 +942,6 @@ int all(H* h) { W w(1); n::cn; stop_++; return s1() + s2(1) + s3(1) + s3(h) + s4
                     "_ZZL2s1vEN1L1mEv",
                     "_ZZL2s4vE1l",
                     "_ZZL2s4vE1q",
-                    "_ZZL2s7P1HiENKUlPFiiEPiE0_clES2_S3_",
-                    "_ZZL2s7P1HiENKUlPFiiEPiE_clES2_S3_",
                     "_ZZN12_GLOBAL__N_11P1fEvENKUlP1HE0_clES2_",
                     "_ZZN12_GLOBAL__N_11P1fEvENKUlP1HE_clES2_",
                     "_ZZN1W2stEvENKUliE_clEi",
@@ -966,6 +963,430 @@ int all(H* h) { W w(1); n::cn; stop_++; return s1() + s2(1) + s3(1) + s3(h) + s4
                     "_ZZN12_GLOBAL__N_1L2s9EvENKUliE_clEi",
                 ],
             ),
+        ],
+    },
+    Form {
+        name: "calls in a constructor",
+        src: r#"
+namespace std { template <class T> struct rr { using type = T; }; template <class T> struct rr<T&> { using type = T; }; template <class T> using remove_cvref_t = typename rr<T>::type; template <class T, class U> struct is_same { static constexpr bool value = false; }; template <class T> struct is_same<T, T> { static constexpr bool value = true; };
+template <class T> T&& declval() noexcept; template <bool B, class T = void> struct enable_if {}; template <class T> struct enable_if<true, T> { using type = T; }; template <bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type; template <class A, class B> struct is_convertible { static constexpr bool value = true; }; template <class T> struct is_void { static constexpr bool value = false; }; }
+namespace n { template <class F> class function_ref; template <class R, class... P> class function_ref<R(P...)> { R (*cb)(long, P...) = nullptr; long c;
+ template <class C> static R fn(long c, P... p) { return (*reinterpret_cast<std::remove_cvref_t<C>*>(c))(p...); }
+public: template <class C> function_ref(C&& c, std::enable_if_t<!std::is_same<std::remove_cvref_t<C>, function_ref>::value>* = nullptr, std::enable_if_t<std::is_void<R>::value || std::is_convertible<decltype(std::declval<C>()(std::declval<P>()...)), R>::value>* = nullptr) : cb(fn<C>), c(0) {} R operator()(P... p) const { return cb(c, p...); } }; }
+struct H {}; int use(n::function_ref<int(H*)> f) { return f(nullptr); } int use0(n::function_ref<int()> f) { return f(); } int use2(n::function_ref<int(H*, int)> f) { return f(nullptr, 1); }
+static int all() { int k = 0; auto a = [&](H*) { return k; }; return use(a) + use([&](H*) { return k; }) + use0([&] { return k; }) + use2([](H*, int) { return 1; }); } int x() { return all(); }
+template <class T> std::enable_if_t<std::is_same<decltype(std::declval<T>()), T>::value, int> d1(T*) { return 1; } template <class T> std::enable_if_t<std::is_convertible<decltype(std::declval<T>()), T>::value, int> d2(T*) { return 1; } template <class T> std::enable_if_t<!std::is_same<std::remove_cvref_t<T>, H>::value, int> d3(T*) { return 1; } template <class T> auto d4(T t) -> decltype(std::declval<T>()(1)) { return 1; }
+int y(H* h) { return d2(h) + d3((int*)nullptr) + d4([](int) { return 1; }); }
+"#,
+        idle: &[
+            "_ZNSt14is_convertibleIO1HS0_E5valueE",
+            "_ZNSt14is_convertibleIiiE5valueE",
+            "_ZNSt7is_sameIi1HE5valueE",
+            "_ZNSt7is_voidIiE5valueE",
+            "_ZSt7declvalI1HEOT_v",
+            "_ZSt7declvalIP1HEOT_v",
+            "_ZSt7declvalIRZL3allvEUlP1HE_EOT_v",
+            "_ZSt7declvalIZ1yP1HEUliE_EOT_v",
+            "_ZSt7declvalIZL3allvEUlP1HE0_EOT_v",
+            "_ZSt7declvalIZL3allvEUlP1HiE_EOT_v",
+            "_ZSt7declvalIZL3allvEUlvE_EOT_v",
+            "_ZSt7declvalIiEOT_v",
+            "_ZZ1yP1HENKUliE_clEi",
+        ],
+        kept: &[(
+            &[13, 14, 16],
+            &[
+                "_Z3useN1n12function_refIFiP1HEEE",
+                "_Z4use0N1n12function_refIFivEEE",
+                "_Z4use2N1n12function_refIFiP1HiEEE",
+                "_ZL3allv",
+                "_ZNK1n12function_refIFiP1HEEclES2_",
+                "_ZNK1n12function_refIFiP1HiEEclES2_i",
+                "_ZNK1n12function_refIFivEEclEv",
+            ],
+        )],
+    },
+    Form {
+        name: "calls of a template of a namespace",
+        src: r#"
+namespace std { template <class T> T&& declval() noexcept; template <class A, class B> struct is_convertible { static constexpr bool value = true; }; template <bool B, class T = void> struct enable_if {}; template <class T> struct enable_if<true, T> { using type = T; }; }
+struct Any { template <class T> operator T() const; };
+struct H { int v; }; namespace n { struct N {}; template <class T, class U = int> T mk(); template <class T, class U> T mk2(U); template <class T> int fr(T t); namespace m { template <class T> T in(); } inline namespace il { template <class T> T ii(); } int ov(N); int ov(int); }
+template <class T> T gl(); namespace al = n::m;
+template <class T> auto a1(T* t) -> decltype(std::declval<T>()) { return static_cast<T&&>(*t); }
+template <class T> auto a2(T* t) -> decltype(n::mk<T>()) { return *t; }
+template <class T> auto a3(T* t) -> decltype(n::mk<T, H>()) { return *t; }
+template <class T> auto a4(T* t) -> decltype(::n::mk<T>()) { return *t; }
+template <class T> auto a5(T* t) -> decltype(n::m::in<T>()) { return *t; }
+template <class T> auto a6(T* t) -> decltype(al::in<T>()) { return *t; }
+template <class T> auto a7(T* t) -> decltype(n::ii<T>()) { return *t; }
+template <class T> auto a8(T* t) -> decltype(gl<T>()) { return *t; }
+template <class T> auto a9(T* t) -> decltype(::gl<T>()) { return *t; }
+namespace n { template <class T> auto b1(T* t) -> decltype(mk<T>()) { return *t; } template <class T> auto b2(T* t) -> decltype(m::in<T>()) { return *t; } template <class T> auto b3(T* t) -> decltype(std::declval<T*>()) { return static_cast<T*&&>(t); } }
+template <class T> auto c1(T* t) -> decltype(std::declval<T>()()) { return {}; }
+template <class T> auto c2(T* t) -> decltype(std::declval<T>()(std::declval<H*>())) { return {}; }
+template <class T, class U> auto c3(T* t, U* u) -> decltype(std::declval<T>()(std::declval<U>(), std::declval<U*>())) { return {}; }
+template <class T> typename std::enable_if<std::is_convertible<decltype(std::declval<T>()), T>::value, int>::type d1(T*, T**) { return 1; }
+template <class T> typename std::enable_if<std::is_convertible<decltype(std::declval<T>()(std::declval<H>())), int>::value, int>::type d2(T*, T**) { return 1; }
+template <class T> typename std::enable_if<std::is_convertible<decltype(std::declval<T>()), decltype(std::declval<T>())>::value, int>::type d3(T*, T**) { return 1; }
+template <class T> auto e1(T* t) -> decltype(n::fr(*t)) { return 1; } template <class T> auto e2(T* t) -> decltype(n::fr<T>(*t)) { return 1; } template <class T> auto e3(T* t) -> decltype(n::mk2<H>(*t)) { return {}; }
+template <class T> auto e4(T t) -> decltype(n::ov(t)) { return 1; }
+template <class R, class... P> struct F { template <class C> F(C&& c, std::enable_if<std::is_convertible<decltype(std::declval<C>()(std::declval<P>()...)), R>::value>* = nullptr) {}
+ template <class C> static typename std::enable_if<std::is_convertible<decltype(std::declval<C>()()), R>::value>::type s(C* c, R*) {} };
+void use(H* h) { a1(h); a2(h); a3(h); a4(h); a5(h); a6(h); a7(h); a8(h); a9(h); n::b1(h); n::b2(h); n::b3(h); auto l = [] { return 1; }; auto l1 = [](H*) { return 1; }; auto l2 = [](H, H*) { return 1; }; auto l3 = [](H) { return 1; }; auto l4 = [](H, H*, int) { return 1; }; c1(&l); c2(&l1); c3(&l2, h); d1(h, &h); d2(&l3, (decltype(&l3)*)nullptr); d3(h, &h); e1(h); e2(h); e3(h); e4(n::N()); F<int> f0(l); F<int, H*> f1(l1); F<int, H, H*> f2(l2); F<int, H, H*, int> f3(l4); F<int, H> f4(static_cast<decltype(l3)&&>(l3)); F<int>::s(&l, nullptr); }
+"#,
+        idle: &[
+            "_Z2glI1HET_v",
+            "_ZN1n1m2inI1HEET_v",
+            "_ZN1n2frI1HEEiT_",
+            "_ZN1n2il2iiI1HEET_v",
+            "_ZN1n2mkI1HS1_EET_v",
+            "_ZN1n2mkI1HiEET_v",
+            "_ZN1n2ovENS_1NE",
+            "_ZN1n2ovEi",
+            "_ZN1n3mk2I1HS1_EET_T0_",
+            "_ZNSt14is_convertibleIO1HS0_E5valueE",
+            "_ZNSt14is_convertibleIO1HS1_E5valueE",
+            "_ZNSt14is_convertibleIiiE5valueE",
+            "_ZSt7declvalI1HEOT_v",
+            "_ZSt7declvalIP1HEOT_v",
+            "_ZSt7declvalIRZ3useP1HEUlS0_S1_E_EOT_v",
+            "_ZSt7declvalIRZ3useP1HEUlS0_S1_iE_EOT_v",
+            "_ZSt7declvalIRZ3useP1HEUlS1_E_EOT_v",
+            "_ZSt7declvalIRZ3useP1HEUlvE_EOT_v",
+            "_ZSt7declvalIZ3useP1HEUlS0_E_EOT_v",
+            "_ZSt7declvalIZ3useP1HEUlS0_S1_E_EOT_v",
+            "_ZSt7declvalIZ3useP1HEUlS1_E_EOT_v",
+            "_ZSt7declvalIZ3useP1HEUlvE_EOT_v",
+            "_ZSt7declvalIiEOT_v",
+            "_ZZ3useP1HENKUlS0_E_clES0_",
+            "_ZZ3useP1HENKUlS_E_clES_",
+            "_ZZ3useP1HENKUlS_S0_E_clES_S0_",
+            "_ZZ3useP1HENKUlS_S0_iE_clES_S0_i",
+            "_ZZ3useP1HENKUlvE_clEv",
+        ],
+        kept: &[(
+            &[13, 14, 16],
+            &[
+                "_Z2a8I1HEDTcl2glIT_EEEPS1_",
+                "_Z2e1I1HEDTcl2frdefp_EEPT_",
+                "_Z2e2I1HEDTcl2frIT_Edefp_EEPS1_",
+                "_Z2e3I1HEDTcl3mk2IS0_Edefp_EEPT_",
+                "_Z2e4IN1n1NEEDTcl2ovfp_EET_",
+                "_ZN1n2b1I1HEEDTcl2mkIT_EEEPS2_",
+            ],
+        )],
+    },
+    Form {
+        name: "values as arguments",
+        src: r#"
+using sz = decltype(sizeof(0)); struct H { int v; }; enum E { e0, e1 }; enum class S : unsigned char { s0 = 3, s1 = 200 }; namespace n { enum class Q { a = -1, b }; }
+namespace std { template <class T, T v> struct ic { static constexpr T value = v; }; template <class T> struct is_x { static constexpr bool value = true; }; template <long N, long D = 1> struct ratio {}; template <class R, class P = ratio<1>> struct dur { R r; }; template <bool B, class T = void> struct enable_if {}; template <class T> struct enable_if<true, T> { using type = T; }; }
+template <class T, bool B> struct Base { T* p; template <class U> static typename std::enable_if<std::is_x<U>::value>::type cp(U* a, T* b) {} template <class U> int run(U f) { return f(1); } struct In { int q = 0; }; };
+template <int I> struct NI {}; template <unsigned I> struct NU {}; template <char C> struct NC {}; template <sz N> struct NZ {}; template <E e> struct NE {}; template <S s> struct NS {}; template <n::Q q> struct NQ {}; template <long long L> struct NL {}; template <unsigned char L> struct NUC {}; template <signed char L> struct NSC {}; template <short L> struct NSH {}; template <auto A> struct NA {}; template <class T, T v> struct NT {}; template <int... I> struct NP {}; template <bool B = true, int I = 3> struct ND {}; template <const int I> struct NCI {}; template <H* p> struct NHP {}; template <__int128 I> struct N128 {}; template <wchar_t W> struct NW {}; template <decltype(nullptr) W> struct NNP {};
+namespace std { template <class T, class D> typename std::enable_if<std::is_x<T>::value, T>::type dc(const D& d, T* t) { return *t; } }
+H gh; template <class T> using If = typename std::enable_if<std::is_x<T>::value>::type;
+template <int I, class T> If<T> f1(T*) {} template <class T, sz N> If<T> f2(T (*)[N], NZ<N>*) {} template <class T, bool B = false> If<T> f3(T*) {} template <class T, E e, S s> If<T> f4(T*) {} template <auto A, class T> If<T> f5(T*) {} template <class T, T v> If<T> f6(T*) {} template <class T, int I> If<T> f7(T*, NI<I>*) {} template <class T, int I> If<T> f8(T*, NI<I + 1>*) {} template <class T, int... I> If<T> f9(T*, NP<I...>*) {} template <class T, bool B> typename std::enable_if<B && std::is_x<T>::value>::type fa(T*) {} template <class T> typename std::enable_if<std::is_x<NI<3>>::value && std::is_x<T>::value>::type fb(T*) {} template <class T> typename std::enable_if<std::is_x<Base<T, true>>::value>::type fc(T*) {} template <class T> typename std::enable_if<std::ic<bool, true>::value && std::is_x<T>::value>::type fd(T*, std::ic<int, 7>*) {} template <class T> typename std::enable_if<std::is_x<ND<>>::value && std::is_x<T>::value, ND<>>::type fe(T*, NZ<4>*, NZ<4>*) { return {}; }
+template <class T, class U> typename std::enable_if<std::ic<bool, false>::value || std::is_x<U>::value>::type ff(T*, U*) {}
+template <class T> requires (sizeof(T) > 0) int k1(T*, NZ<3>*) { return 1; } template <int I> requires (I > 0) int k2(NI<I>*) { return 1; } template <sz N, class T> requires (N > 0) T* k3(T (&)[4]) { return nullptr; } template <bool B, E e> requires B int k4() { return 1; } template <auto A> requires true int k5() { return 1; } template <class T, T v> requires true int k6() { return 1; } template <int I> requires true int k7(NI<I>*, NI<-I>*) { return 1; } template <class T, long N> requires true int k8(std::ratio<N, 5>*, T*) { return 1; }
+template <int I> static int t1(NI<I>*) { return I; } template <char C, S s> static int t2(NC<C>*, NS<s>*) { return 1; } template <auto A> static int t3() { return 1; } template <int I> static int tv = I; template <class T, T v> static int t4() { return 1; } struct M { template <int I> requires true int m(NI<I>*) { return I; } }; template <int I> struct MI { int a = [](NI<I>*) { return I; }(nullptr); MI() { static int s = I; s++; } };
+template <class T> void ty(T*) requires true {}
+int use(H* h, int* p) { Base<H, true>::cp(p, h); Base<int, false>::cp(h, p); Base<H, true> b; b.run([](int z) { return z; }); Base<H, false>::In in; std::dc(std::dur<int, std::ratio<1, 1000>>(), h); std::dc(std::dur<long>(), (std::dur<long, std::ratio<-1, 60>>*)p); std::dc(std::dur<long>(), h);
+ f1<3>(h); f1<-3>(h); f2((int (*)[7])nullptr, (NZ<7>*)nullptr); f3(h); f3<H, true>(h); f4<H, e1, S::s1>(h); f5<3>(h); f5<e0>(h); f6<int, 4>(p); f7(h, (NI<5>*)nullptr); f8<H, 4>(h, nullptr); f9(h, (NP<1, 2>*)nullptr); f9(h, (NP<>*)nullptr); fa<H, true>(h); fb(h); fc(h); fd(h, nullptr); fe(h, nullptr, nullptr); ff(h, p);
+ ty((NI<0>*)h); ty((NI<-2147483647 - 1>*)h); ty((NU<4000000000u>*)h); ty((NC<'a'>*)h); ty((NC<-1>*)h); ty((NZ<~0ul>*)h); ty((NE<e1>*)h); ty((NS<S::s0>*)h); ty((NS<S(200)>*)h); ty((NQ<n::Q::a>*)h); ty((NL<-5>*)h); ty((NUC<255>*)h); ty((NSC<-128>*)h); ty((NSH<-7>*)h); ty((NA<3>*)h); ty((NA<e1>*)h); ty((NT<int, 3>*)h); ty((NP<1, 2, 3>*)h); ty((NP<>*)h); ty((ND<>*)h); ty((NCI<3>*)h); ty((NHP<&gh>*)h); ty((NHP<nullptr>*)h); ty((N128<-5>*)h); ty((NW<L'x'>*)h); ty((NNP<nullptr>*)h); ty((std::ic<bool, true>*)h); ty((std::ic<sz, 9>*)h); ty((std::ic<n::Q, n::Q::b>*)h); ty((Base<Base<H, true>, false>*)h);
+ int arr[4]; k1(h, nullptr); k2((NI<3>*)nullptr); k3<2>(arr); k4<true, e1>(); k5<3>(); k6<char, 'c'>(); k7((NI<2>*)nullptr, nullptr); k8((std::ratio<3, 5>*)nullptr, h);
+ t1((NI<3>*)nullptr); t2<'c', S::s1>(nullptr, nullptr); t3<3>(); t4<long, 3>(); M().m((NI<3>*)nullptr); MI<4> mi; return tv<3> + mi.a + [](NI<4>*, std::ic<bool, false>*) { return 1; }(nullptr, nullptr) + in.q; }
+"#,
+        idle: &["_ZNSt4is_xI1HE5valueE", "_ZNSt4is_xIiE5valueE"],
+        kept: &[
+            (
+                &[13, 14, 16],
+                &[
+                    "_Z2f1ILi3E1HENSt9enable_ifIXsrSt4is_xIT0_E5valueEvE4typeEPS3_",
+                    "_Z2f1ILin3E1HENSt9enable_ifIXsrSt4is_xIT0_E5valueEvE4typeEPS3_",
+                    "_Z2f2IiLm7EENSt9enable_ifIXsrSt4is_xIT_E5valueEvE4typeEPAT0__S2_P2NZIXT0_EE",
+                    "_Z2f3I1HLb0EENSt9enable_ifIXsrSt4is_xIT_E5valueEvE4typeEPS3_",
+                    "_Z2f3I1HLb1EENSt9enable_ifIXsrSt4is_xIT_E5valueEvE4typeEPS3_",
+                    "_Z2f4I1HL1E1EL1S200EENSt9enable_ifIXsrSt4is_xIT_E5valueEvE4typeEPS5_",
+                    "_Z2f6IiLi4EENSt9enable_ifIXsrSt4is_xIT_E5valueEvE4typeEPS2_",
+                    "_Z2f7I1HLi5EENSt9enable_ifIXsrSt4is_xIT_E5valueEvE4typeEPS3_P2NIIXT0_EE",
+                    "_Z2f8I1HLi4EENSt9enable_ifIXsrSt4is_xIT_E5valueEvE4typeEPS3_P2NIIXplT0_Li1EEE",
+                    "_Z2f9I1HJEENSt9enable_ifIXsrSt4is_xIT_E5valueEvE4typeEPS3_P2NPIJXspT0_EEE",
+                    "_Z2f9I1HJLi1ELi2EEENSt9enable_ifIXsrSt4is_xIT_E5valueEvE4typeEPS3_P2NPIJXspT0_EEE",
+                    "_ZN2MIILi4EEC1Ev",
+                    "_ZN2MIILi4EEC2Ev",
+                    "_ZN2MIILi4EEC5Ev",
+                ],
+            ),
+            (
+                &[14, 16],
+                &[
+                    "_Z2f5ITnDaL1E0E1HENSt9enable_ifIXsrSt4is_xIT0_E5valueEvE4typeEPS4_",
+                    "_Z2f5ITnDaLi3E1HENSt9enable_ifIXsrSt4is_xIT0_E5valueEvE4typeEPS3_",
+                    "_Z2k1I1HQgtstT_Li0EEiPS1_P2NZILm3EE",
+                    "_Z2k2ILi3EQgtT_Li0EEiP2NIIXT_EE",
+                    "_Z2k3ILm2EiQgtT_Li0EEPT0_RA4_S0_",
+                    "_Z2k4ILb1EL1E1EEiv",
+                    "_Z2k5ITnDaLi3EQLb1EEiv",
+                    "_Z2k6IcLc99EQLb1EEiv",
+                    "_Z2k7ILi2EQLb1EEiP2NIIXT_EEPS0_IXngT_EE",
+                    "_Z2k8I1HLl3EQLb1EEiPSt5ratioIXT0_ELl5EEPT_",
+                    "_Z2t3ITnDaLi3EEiv",
+                    "_Z2t4IlLl3EEiv",
+                    "_Z2tyI2NAIL1E1EEEvPT_QLb1E",
+                    "_Z2tyI2NAILi3EEEvPT_QLb1E",
+                    "_Z2tyI2NCILc97EEEvPT_QLb1E",
+                    "_Z2tyI2NCILcn1EEEvPT_QLb1E",
+                    "_Z2tyI2NDILb1ELi3EEEvPT_QLb1E",
+                    "_Z2tyI2NEIL1E1EEEvPT_QLb1E",
+                    "_Z2tyI2NIILi0EEEvPT_QLb1E",
+                    "_Z2tyI2NIILin2147483648EEEvPT_QLb1E",
+                    "_Z2tyI2NLILxn5EEEvPT_QLb1E",
+                    "_Z2tyI2NPIJEEEvPT_QLb1E",
+                    "_Z2tyI2NPIJLi1ELi2ELi3EEEEvPT_QLb1E",
+                    "_Z2tyI2NQILN1n1QEn1EEEvPT_QLb1E",
+                    "_Z2tyI2NSIL1S200EEEvPT_QLb1E",
+                    "_Z2tyI2NSIL1S3EEEvPT_QLb1E",
+                    "_Z2tyI2NTIiLi3EEEvPT_QLb1E",
+                    "_Z2tyI2NUILj4000000000EEEvPT_QLb1E",
+                    "_Z2tyI2NWILw120EEEvPT_QLb1E",
+                    "_Z2tyI2NZILm18446744073709551615EEEvPT_QLb1E",
+                    "_Z2tyI3NCIILi3EEEvPT_QLb1E",
+                    "_Z2tyI3NHPILP1H0EEEvPT_QLb1E",
+                    "_Z2tyI3NHPIXadL_Z2ghEEEEvPT_QLb1E",
+                    "_Z2tyI3NNPILDnEEEvPT_QLb1E",
+                    "_Z2tyI3NSCILan128EEEvPT_QLb1E",
+                    "_Z2tyI3NSHILsn7EEEvPT_QLb1E",
+                    "_Z2tyI3NUCILh255EEEvPT_QLb1E",
+                    "_Z2tyI4BaseIS0_I1HLb1EELb0EEEvPT_QLb1E",
+                    "_Z2tyI4N128ILnn5EEEvPT_QLb1E",
+                    "_Z2tyISt2icIN1n1QELS2_0EEEvPT_QLb1E",
+                    "_Z2tyISt2icIbLb1EEEvPT_QLb1E",
+                    "_Z2tyISt2icImLm9EEEvPT_QLb1E",
+                    "_ZN1M1mILi3EEEiP2NIIXT_EE",
+                ],
+            ),
+            (
+                &[13],
+                &[
+                    "_Z2f5IL1E0E1HENSt9enable_ifIXsrSt4is_xIT0_E5valueEvE4typeEPS4_",
+                    "_Z2f5ILi3E1HENSt9enable_ifIXsrSt4is_xIT0_E5valueEvE4typeEPS3_",
+                    "_Z2k3ILm2EiEPT0_RA4_S0_",
+                    "_Z2k7ILi2EEiP2NIIXT_EEPS0_IXngT_EE",
+                    "_Z2tyI3NHPILP1H0EEEvPT_",
+                    "_Z2tyI3NHPIXadL_Z2ghEEEEvPT_",
+                    "_Z2tyI3NNPILDnEEEvPT_",
+                ],
+            ),
+        ],
+    },
+    Form {
+        name: "function types and settled members",
+        src: r#"
+namespace std { template <class T> T&& declval() noexcept; template <class T> struct is_x { static constexpr bool value = true; using type = T; }; template <class A, class B> struct is_y { static constexpr bool value = true; }; template <class A, class B> struct is_n { static constexpr bool value = false; }; template <class T, T v> struct ic { static constexpr T value = v; }; template <class T> struct is_void : ic<bool, false> {}; template <> struct is_void<void> : ic<bool, true> {}; template <bool B, class T = void> struct enable_if {}; template <class T> struct enable_if<true, T> { using type = T; }; template <bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type; template <class T> struct rr { using type = T; }; template <class T> struct rr<T&> { using type = T; }; }
+namespace n { template <class T> using rr_t = typename std::rr<T>::type; struct H { int v; }; enum E { e0, e1 };
+template <class F> class fr; template <class R, class... P> class fr<R(P...)> { R (*cb)(long, P...) = nullptr; long c = 0;
+ template <class C> static R fn(long c, P... p) { return (*reinterpret_cast<C*>(c))(static_cast<P&&>(p)...); }
+public: fr() = default; template <class C> fr(C&& c, std::enable_if_t<!std::is_n<rr_t<C>, fr>::value>* = nullptr, std::enable_if_t<std::is_void<R>::value || std::is_y<decltype(std::declval<C>()(std::declval<P>()...)), R>::value>* = nullptr) : cb(fn<rr_t<C>>), c(reinterpret_cast<long>(&c)) {} R operator()(P... p) const { return cb(c, static_cast<P&&>(p)...); } explicit operator bool() const { return cb; } }; }
+using n::H; template <class T> void ty(T*) requires true {} template <class T> std::enable_if_t<std::is_x<T>::value> sr(T*) {}
+int u0(n::fr<void()> f) { f(); return 0; } int u1(n::fr<int(H*)> f) { return f(nullptr); } int u2(n::fr<H(H, const H&, int)> f) { return f(H(), H(), 1).v; } int u3(n::fr<void(n::fr<void()>)> f) { f([] {}); return 1; } int u4(n::fr<bool(n::E, H&&)> f) { return f(n::e0, H()); }
+int all(H* h) { int k = 1; u0([&] { k++; }); u0([&] { k--; }); u1([&](H*) { return k; }); u2([](H a, const H& b, int) { return b; }); u3([](n::fr<void()> g) { g(); }); u4([](n::E e, H&&) { return e == n::e0; }); auto l = [&](H*) { return k; }; u1(l); u1(static_cast<decltype(l)&&>(l)); const auto cl = l; u1(cl); return k; }
+void tys(void* p) { ty((void (*)())p); ty((H (*)(H*, int))p); ty((void (*)(...))p); ty((void (*)(int, ...))p); ty((void (*)(H*) noexcept)p); ty((void (**)(const int, H* const))p); ty((n::fr<void()>*)p); ty((n::fr<int(H*)>*)p); ty((std::is_x<void() const>*)p); ty((std::is_x<int(H) &>*)p); ty((std::is_x<int(int[3], int())>*)p); ty((std::is_x<void (&)(H, H)>*)p); ty((std::is_x<H*(H*)>*)p); ty((std::is_y<void(H*), void (*)(H*)>*)p); ty((std::is_y<void() noexcept, void()>*)p); ty((void (*)(int (*)[3], int (&)[3]))p); ty((std::is_x<__attribute__((ms_abi)) void()>*)p); ty((std::is_x<auto(H*)->int>*)p);
+ sr((void (*)())p); sr((std::is_x<int(H*)>*)p); sr((std::ic<n::E, n::e1>*)p); sr((std::is_y<H, H(H, H)>*)p); }
+template <class T> std::enable_if_t<std::is_x<void(T)>::value> d1(T*) {} template <class T> std::enable_if_t<std::is_x<T(T*, T)>::value> d2(T*) {} template <class T> std::enable_if_t<std::is_x<T>::value> d3(T*, void (*)(T, T*)) {} template <class T, class... U> std::enable_if_t<std::is_x<T>::value> d4(T*, void (*)(U...)) {} template <class T> std::enable_if_t<std::is_x<int(int, H)>::value && std::is_x<T>::value> d5(T*, void (*)(H*)) {} template <class T> std::enable_if_t<std::is_x<T>::value> d6(T*, void (*)(H*) noexcept, int (*)(T*, H)) {} template <class T> std::enable_if_t<std::is_x<T (*)(const T)>::value> d7(T*) {}
+template <class T> std::enable_if_t<std::is_void<H>::value || std::is_x<T>::value> i1(T*) {} template <class T> std::enable_if_t<std::is_x<std::is_x<H>::type>::value && std::is_x<T>::value> i2(T*) {} template <class T> std::enable_if_t<!std::is_void<H>::value && !std::is_void<T>::value> i3(T*, T*) {} template <class T> std::enable_if_t<std::is_x<T>::value && std::is_x<H>::value> i4(T*, std::is_x<H>*, std::is_x<T>*) {} struct K { static constexpr bool kv = true; template <class T> static std::enable_if_t<kv && std::is_x<T>::value> i5(T*) {} template <class T> static std::enable_if_t<K::kv && std::is_x<T>::value> i6(T*) {} }; constexpr bool gb = true; inline constexpr bool ib = true; template <class T> std::enable_if_t<ib && std::is_x<T>::value> i7(T*) {}
+template <class T> struct Z { static constexpr bool z = true; template <class U> static std::enable_if_t<Z::z && std::is_x<U>::value> i8(U*) {} template <class U> static std::enable_if_t<Z<T>::z && std::is_x<U>::value> i9(U*, T*) {} template <class U> static std::enable_if_t<std::is_x<T>::value && std::is_y<U, T>::value> ia(U*, T*) {} template <class U> static std::enable_if_t<std::is_void<T>::value || std::is_x<U>::value, T> ib(U*, T* t) { return *t; } };
+void deps(H* h) { d1(h); d2(h); d3<H>(h, nullptr); d4<H, H, int>(h, (void (*)(H, int))nullptr); d5(h, nullptr); d6<H>(h, nullptr, nullptr); d7(h); i1(h); i2(h); i3(h, h); i4<H>(h, nullptr, nullptr); K::i5(h); K::i6(h); i7(h); Z<int>::i8(h); Z<int>::i9(h, nullptr); Z<H>::ia((int*)h, h); Z<H>::ib((int*)h, h); }
+"#,
+        idle: &[
+            "_ZN1K2kvE",
+            "_ZN1ZIN1n1HEE1zE",
+            "_ZN1ZIiE1zE",
+            "_ZNSt4is_xIN1n1HEE5valueE",
+            "_ZNSt4is_xIiE5valueE",
+            "_ZNSt4is_yIN1n1HES1_E5valueE",
+            "_ZNSt4is_yIbbE5valueE",
+            "_ZNSt4is_yIiN1n1HEE5valueE",
+            "_ZNSt4is_yIiiE5valueE",
+            "_ZNSt4is_yIvvE5valueE",
+            "_ZSt7declvalIN1n1EEEOT_v",
+            "_ZSt7declvalIN1n1HEEOT_v",
+            "_ZSt7declvalION1n1HEEOT_v",
+            "_ZSt7declvalIPN1n1HEEOT_v",
+            "_ZSt7declvalIRKN1n1HEEOT_v",
+            "_ZSt7declvalIRKZ3allPN1n1HEEUlS2_E0_EOT_v",
+            "_ZSt7declvalIRZ3allPN1n1HEEUlS2_E0_EOT_v",
+            "_ZSt7declvalIZ2u3N1n2frIFvNS1_IFvvEEEEEEEUlvE_EOT_v",
+            "_ZSt7declvalIZ3allPN1n1HEEUlNS0_1EEOS1_E_EOT_v",
+            "_ZSt7declvalIZ3allPN1n1HEEUlNS0_2frIFvvEEEE_EOT_v",
+            "_ZSt7declvalIZ3allPN1n1HEEUlS1_RKS1_iE_EOT_v",
+            "_ZSt7declvalIZ3allPN1n1HEEUlS2_E0_EOT_v",
+            "_ZSt7declvalIZ3allPN1n1HEEUlS2_E_EOT_v",
+            "_ZSt7declvalIZ3allPN1n1HEEUlvE0_EOT_v",
+            "_ZSt7declvalIZ3allPN1n1HEEUlvE_EOT_v",
+            "_ZSt7declvalIiEOT_v",
+            "ib",
+        ],
+        kept: &[
+            (
+                &[13, 14, 16],
+                &[
+                    "_Z2d4IN1n1HEJS1_iEENSt9enable_ifIXsrSt4is_xIT_E5valueEvE4typeEPS4_PFvDpT0_E",
+                    "_Z2d6IN1n1HEENSt9enable_ifIXsrSt4is_xIT_E5valueEvE4typeEPS4_PDoFvPS1_EPFiS8_S1_E",
+                    "_Z2i3IN1n1HEENSt9enable_ifIXaantL_ZNSt2icIbLb0EE5valueEEntsrSt7is_voidIT_E5valueEvE4typeEPS6_SA_",
+                    "_Z2i7IN1n1HEENSt9enable_ifIXaaL_Z2ibEsrSt4is_xIT_E5valueEvE4typeEPS4_",
+                    "_Z2u0N1n2frIFvvEEE",
+                    "_Z2u1N1n2frIFiPNS_1HEEEE",
+                    "_Z2u2N1n2frIFNS_1HES1_RKS1_iEEE",
+                    "_Z2u3N1n2frIFvNS0_IFvvEEEEEE",
+                    "_Z2u4N1n2frIFbNS_1EEONS_1HEEEE",
+                    "_ZL2gb",
+                    "_ZNK1n2frIFNS_1HES1_RKS1_iEEclES1_S3_i",
+                    "_ZNK1n2frIFbNS_1EEONS_1HEEEclES1_S3_",
+                    "_ZNK1n2frIFiPNS_1HEEEclES2_",
+                    "_ZNK1n2frIFvNS0_IFvvEEEEEclES2_",
+                    "_ZNK1n2frIFvvEEclEv",
+                ],
+            ),
+            (
+                &[14, 16],
+                &[
+                    "_Z2tyIDoFvPN1n1HEEEvPT_QLb1E",
+                    "_Z2tyIFN1n1HEPS1_iEEvPT_QLb1E",
+                    "_Z2tyIFvPA3_iRS0_EEvPT_QLb1E",
+                    "_Z2tyIFvizEEvPT_QLb1E",
+                    "_Z2tyIFvvEEvPT_QLb1E",
+                    "_Z2tyIFvzEEvPT_QLb1E",
+                    "_Z2tyIN1n2frIFiPNS0_1HEEEEEvPT_QLb1E",
+                    "_Z2tyIN1n2frIFvvEEEEvPT_QLb1E",
+                    "_Z2tyIPFviPN1n1HEEEvPT_QLb1E",
+                    "_Z2tyISt4is_xIFPN1n1HES3_EEEvPT_QLb1E",
+                    "_Z2tyISt4is_xIFiN1n1HEREEEvPT_QLb1E",
+                    "_Z2tyISt4is_xIFiPN1n1HEEEEvPT_QLb1E",
+                    "_Z2tyISt4is_xIFiPiPFivEEEEvPT_QLb1E",
+                    "_Z2tyISt4is_xIKFvvEEEvPT_QLb1E",
+                    "_Z2tyISt4is_xIRFvN1n1HES2_EEEvPT_QLb1E",
+                    "_Z2tyISt4is_xIU6ms_abiFvvEEEvPT_QLb1E",
+                    "_Z2tyISt4is_yIDoFvvEFvvEEEvPT_QLb1E",
+                    "_Z2tyISt4is_yIFvPN1n1HEEPS4_EEvPT_QLb1E",
+                ],
+            ),
+            (
+                &[13],
+                &[
+                    "_Z2tyIDoFvPN1n1HEEEvPT_",
+                    "_Z2tyIFvPA3_iRS0_EEvPT_",
+                    "_Z2tyIFvizEEvPT_",
+                    "_Z2tyIFvzEEvPT_",
+                    "_Z2tyISt4is_xIFiN1n1HEREEEvPT_",
+                    "_Z2tyISt4is_xIKFvvEEEvPT_",
+                    "_Z2tyISt4is_xIU6ms_abiFvvEEEvPT_",
+                    "_Z2tyISt4is_yIDoFvvEFvvEEEvPT_",
+                ],
+            ),
+        ],
+    },
+    Form {
+        name: "calls, members and values, variations",
+        src: r#"
+namespace std { template <class T> T&& declval() noexcept; template <class T> struct is_x { static constexpr bool value = true; using type = T; }; template <class A, class B> struct is_y { static constexpr bool value = true; }; template <class T, T v> struct ic { static constexpr T value = v; }; template <bool B, class T = void> struct enable_if {}; template <class T> struct enable_if<true, T> { using type = T; }; template <bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type; }
+struct H { int v; template <class T> T mt(); static int si; }; enum E { e0, e1 }; namespace n { struct N {}; template <class T> T a(); template <class T> T a(int); template <class T> int b(T*, int = 3); template <class T> struct X { template <class U> static U s(); static int t(); template <class U> struct I { static constexpr int k = 1; }; }; int pl(int); template <class T> T dflt(T = T()); template <int I> int v(); template <class T, int I = 4> T w(); template <class... T> int p(); }
+using n::a; using namespace n; using IX = std::is_x<H>; typedef std::is_y<H, int> IY; template <class T> using EX = std::enable_if_t<std::is_x<T>::value>;
+// functions looked up in classes, through using, with other arguments
+struct K { template <class U> static U sf(); static int sg(int); template <class U> U mf(); template <class T> static std::enable_if_t<std::is_x<decltype(sf<T>())>::value> ka(T*) {} template <class T> static std::enable_if_t<std::is_x<decltype(K::sf<T>())>::value> kb(T*) {} template <class T> static auto kc(T* t) -> decltype(std::declval<T>(), sf<T>()) { return *t; } template <class T> static std::enable_if_t<std::is_x<T>::value && std::is_x<decltype(n::a<T>())>::value> kd(T*) {} };
+template <class T> std::enable_if_t<std::is_x<decltype(K::sf<T>())>::value> l1(T*) {} template <class T> std::enable_if_t<std::is_x<decltype(a<T>())>::value> l2(T*) {} template <class T> std::enable_if_t<std::is_x<decltype(::a<T>())>::value> l3(T*) {} template <class T> std::enable_if_t<std::is_x<decltype(w<T>())>::value> l4(T*) {} template <class T> std::enable_if_t<std::is_x<decltype(n::w<T, 5>())>::value> l5(T*) {} template <class T, int I> std::enable_if_t<std::is_x<decltype(n::w<T, I>())>::value> l6(T*) {} template <int I> std::enable_if_t<std::is_x<decltype(n::v<I>())>::value> l7() {} template <class T, class... U> std::enable_if_t<std::is_x<decltype(n::p<T, U...>())>::value> l8(T*) {} template <class T> std::enable_if_t<std::is_x<decltype(n::p<T, H*, T*>())>::value> l9(T*) {}
+template <class T> std::enable_if_t<std::is_x<decltype(n::X<T>::template s<T>())>::value> m1(T*) {} template <class T> std::enable_if_t<std::is_x<decltype(n::X<H>::s<T>())>::value> m2(T*) {} template <class T> std::enable_if_t<std::is_x<decltype(n::X<T>::t())>::value> m3(T*) {} template <class T> std::enable_if_t<n::X<T>::template I<T>::k == 1> m4(T*) {} template <class T> std::enable_if_t<n::X<H>::I<T>::k == 1> m5(T*) {}
+// calls
+template <class T> std::enable_if_t<std::is_x<decltype((std::declval<T>())())>::value> c1(T*) {} template <class T> std::enable_if_t<std::is_x<decltype(std::declval<T>()()())>::value> c2(T*) {} template <class T> std::enable_if_t<std::is_x<decltype(n::a<T>(3))>::value> c3(T*) {} template <class T> std::enable_if_t<std::is_x<decltype(n::b<T>(std::declval<T*>()))>::value> c4(T*) {} template <class T> std::enable_if_t<std::is_x<T>::value && std::is_x<decltype(n::a<H>())>::value> c5(T*) {} template <class T> std::enable_if_t<std::is_x<decltype(std::declval<T&>())>::value> c6(T*) {} template <class T> std::enable_if_t<std::is_x<decltype(std::declval<const T*>())>::value> c7(const T*, T*) {} template <class T> std::enable_if_t<std::is_x<decltype(std::declval<T>()(1, true, std::declval<H>()))>::value> c8(T*) {} template <class T> std::enable_if_t<std::is_x<decltype(std::declval<T>()(n::pl(1)))>::value> c9(T*) {} template <class T> std::enable_if_t<std::is_x<decltype(std::declval<T>()(n::dflt<int>()))>::value> ca(T*) {} template <class T> std::enable_if_t<std::is_x<decltype(std::declval<T>()(n::v<3>()))>::value> cb(T*) {} template <class T> std::enable_if_t<std::is_x<decltype(std::declval<T>()(std::declval<int&>(), std::declval<int&>()))>::value> cc(T*) {} template <class T> auto cd(T* t) -> std::is_x<decltype(std::declval<T>()(std::declval<H&>()))>* { return nullptr; } template <class T> auto ce(T* t) -> std::is_y<decltype(std::declval<T>()), decltype(std::declval<H>())>* { return nullptr; } template <class T> std::enable_if_t<sizeof(std::declval<T>()) == 1> cf(T*) {} template <class T> std::enable_if_t<noexcept(std::declval<T>())> cg(T*) {}
+template <class T, class U> std::enable_if_t<std::is_y<decltype(std::declval<T>()(std::declval<U>())), std::is_y<T, U>>::value, std::is_y<T, U>*> ch(T*, U*) { return nullptr; }
+// settled members
+template <class T> std::enable_if_t<IX::value && std::is_x<T>::value> s1(T*) {} template <class T> std::enable_if_t<IY::value && std::is_x<T>::value && IY::value> s2(T*) {} template <class T> std::enable_if_t<std::ic<int, 4>::value == 4 && std::is_x<T>::value> s3(T*) {} template <class T> std::enable_if_t<std::ic<E, e1>::value == e1 && std::is_x<T>::value> s4(T*) {} template <class T> std::enable_if_t<n::X<H>::I<H>::k == 1 && std::is_x<T>::value> s5(T*) {} template <class T, bool B = std::is_x<T>::value, bool C = IX::value> std::enable_if_t<B && C && std::is_x<T>::value> s6(T*) {}
+// values
+enum : int { ue = 3 }; struct O { enum In { oa, ob = -4 }; enum class Ic : long { x = 1L << 40 }; }; template <O::In I> struct OI {}; template <O::Ic I> struct OC {}; template <decltype(ue) U> struct UE {}; template <class T, int N = sizeof(T), bool = (N > 2)> struct DV { int z = 0; struct Q {}; }; template <class T, E e = e1> struct DE {}; template <int I, int J> struct PS { template <int K> struct Y { template <class T> static std::enable_if_t<std::is_x<T>::value> f(T*, PS<J, I>*, Y<I>*) {} }; }; template <int I> struct PS<I, I> { template <class T> static EX<T> f(T*) {} template <class T> static std::enable_if_t<std::is_x<T>::value> g(T*, PS*) {} };
+template <class T> void ty(T*) requires true {} template <class T, int I, bool B, class... U> std::enable_if_t<std::is_x<T>::value> v1(T*, DV<T, I, B>*) {} template <class T> std::enable_if_t<std::is_x<T>::value> v2(T*, DV<T>*) {} template <class T> std::enable_if_t<std::is_x<T>::value> v3(T*, DV<T, 7>*, DV<T, 7>*) {} template <class T> std::enable_if_t<std::is_x<T>::value> v4(T*, DE<T>*, DV<H>*, DV<H>::Q*) {} template <class T, char C> std::enable_if_t<std::is_x<T>::value> v5(T*, std::ic<char, C>*, std::ic<int, C>*) {} template <class T, int I> std::enable_if_t<std::is_x<std::ic<int, I>>::value> v6(T*) {} template <class T, int I> std::enable_if_t<std::is_x<T>::value> v7(T*, std::ic<long, I>*, std::ic<bool, true>*) {} template <class T, T v, T... w> std::enable_if_t<std::is_x<T>::value> v8(T*) {}
+void use(H* h, void* p, int* q) { auto f = [] { return [] { return 1; }; }; auto g = [](int, bool, H) { return 1; }; auto g1 = [](int) { return 1; }; auto g2 = [](int&, int&) { return 1; }; auto g3 = [](H&) { return 1; };
+ K::ka(h); K::kb(h); K::kc(h); K::kd(h); l1(h); l2(h); l3(h); l4(h); l5(h); l6<H, 3>(h); l7<3>(); l8<H, int, H>(h); l9(h); m1(h); m2(h); m3(h); m4(h); m5(h); c1(&f); c2(&f); c3(h); c4(h); c5(h); c6(h); c7(h, h); c8(&g); c9(&g1); ca(&g1); cb(&g1); cc(&g2); cd(&g3); ce(h); cf((char*)p); ch(&g1, q); s1(h); s2(h); s3(h); s4(h); s5(h); s6(h);
+ ty((OI<O::oa>*)p); ty((OI<O::ob>*)p); ty((OC<O::Ic::x>*)p); ty((UE<ue>*)p); ty((DV<H>*)p); ty((DV<char>::Q*)p); ty((DE<H>*)p); PS<1, 2>::Y<3>::f(h, nullptr, nullptr); PS<4, 4>::f(h); PS<5, 5>::g(h, nullptr); ty((std::ic<char, '\0'>*)p); ty((std::ic<char, '\377'>*)p); ty((std::ic<long, -9223372036854775807L - 1>*)p); v1<H, 4, true, int, H>(h, nullptr); v1<H, 4, true>(h, nullptr); v2<H>(h, nullptr); v3<H>(h, nullptr, nullptr); v4<H>(h, nullptr, nullptr, nullptr); v5<H, 'c'>(h, nullptr, nullptr); v6<H, 5>(h); v7<H, 5>(h, nullptr, nullptr); v8<int, 1, 2, 3>(q); v8<int, 1>(q); }
+"#,
+        idle: &[
+            "_ZN1H2siE",
+            "_ZN1K2sfI1HEET_v",
+            "_ZN1K2sgEi",
+            "_ZN1n1XI1HE1IIS1_E1kE",
+            "_ZN1n1XI1HE1tEv",
+            "_ZN1n1aI1HEET_i",
+            "_ZN1n1aI1HEET_v",
+            "_ZN1n1bI1HEEiPT_i",
+            "_ZN1n2plEi",
+            "_ZN1n4dfltIiEET_S1_",
+            "_ZNSt4is_xI1HE5valueE",
+            "_ZNSt4is_xIOPK1HE5valueE",
+            "_ZNSt4is_xIR1HE5valueE",
+            "_ZNSt4is_xIiE5valueE",
+            "_ZNSt4is_yI1HiE5valueE",
+            "_ZSt7declvalI1HEOT_v",
+            "_ZSt7declvalIP1HEOT_v",
+            "_ZSt7declvalIPK1HEOT_v",
+            "_ZSt7declvalIR1HEOT_v",
+            "_ZSt7declvalIRiEOT_v",
+            "_ZSt7declvalIZ3useP1HPvPiEUlRS0_E_EOT_v",
+            "_ZSt7declvalIZ3useP1HPvPiEUlRiS4_E_EOT_v",
+            "_ZSt7declvalIZ3useP1HPvPiEUliE_EOT_v",
+            "_ZSt7declvalIZ3useP1HPvPiEUlibS0_E_EOT_v",
+            "_ZSt7declvalIZ3useP1HPvPiEUlvE_EOT_v",
+            "_ZSt7declvalIcEOT_v",
+            "_ZSt7declvalIiEOT_v",
+            "_ZZ3useP1HPvPiENKUlRS_E_clES3_",
+            "_ZZ3useP1HPvPiENKUlRiS3_E_clES3_S3_",
+            "_ZZ3useP1HPvPiENKUliE_clEi",
+            "_ZZ3useP1HPvPiENKUlibS_E_clEibS_",
+        ],
+        kept: &[
+            (
+                &[13, 14, 16],
+                &[
+                    "_Z2c9IZ3useP1HPvPiEUliE_ENSt9enable_ifIXsrSt4is_xIDTclcl7declvalIT_EEclL_ZN1n2plEiELi1EEEEE5valueEvE4typeEPS7_",
+                    "_Z2caIZ3useP1HPvPiEUliE_ENSt9enable_ifIXsrSt4is_xIDTclcl7declvalIT_EEclL_ZN1n4dfltIiEES7_S7_EEEEE5valueEvE4typeEPS7_",
+                    "_Z2cfIcENSt9enable_ifIXeqszcl7declvalIT_EELi1EEvE4typeEPS1_",
+                    "_Z2l1I1HENSt9enable_ifIXsrSt4is_xIDTclsr1K2sfIT_EEEE5valueEvE4typeEPS4_",
+                    "_Z2l2I1HENSt9enable_ifIXsrSt4is_xIDTcl1aIT_EEEE5valueEvE4typeEPS3_",
+                    "_Z2l4I1HENSt9enable_ifIXsrSt4is_xIDTcl1wIT_EEEE5valueEvE4typeEPS3_",
+                    "_Z2l8I1HJiS0_EENSt9enable_ifIXsrSt4is_xIDTcl1pIT_DpT0_EEEE5valueEvE4typeEPS3_",
+                    "_Z2m1I1HENSt9enable_ifIXsrSt4is_xIDTclsrN1n1XIT_EE1sIS5_EEEE5valueEvE4typeEPS5_",
+                    "_Z2m2I1HENSt9enable_ifIXsrSt4is_xIDTclsrN1n1XIS0_EE1sIT_EEEE5valueEvE4typeEPS6_",
+                    "_Z2m5I1HENSt9enable_ifIXeqsrN1n1XIS0_E1IIT_EE1kLi1EEvE4typeEPS6_",
+                    "_Z2s3I1HENSt9enable_ifIXaaeqL_ZNSt2icIiLi4EE5valueEELi4EsrSt4is_xIT_E5valueEvE4typeEPS5_",
+                    "_Z2s4I1HENSt9enable_ifIXaaeqL_ZNSt2icI1ELS3_1EE5valueEELS3_1EsrSt4is_xIT_E5valueEvE4typeEPS6_",
+                    "_Z2s5I1HENSt9enable_ifIXaaeqL_ZN1n1XIS0_E1IIS0_E1kEELi1EsrSt4is_xIT_E5valueEvE4typeEPS8_",
+                    "_Z2v2I1HENSt9enable_ifIXsrSt4is_xIT_E5valueEvE4typeEPS3_P2DVIS3_XstS3_EXgtstS3_Li2EEE",
+                    "_ZN1K2kaI1HEENSt9enable_ifIXsrSt4is_xIDTcl2sfIT_EEEE5valueEvE4typeEPS4_",
+                    "_ZN1K2kbI1HEENSt9enable_ifIXsrSt4is_xIDTclsrS_2sfIT_EEEE5valueEvE4typeEPS4_",
+                    "_ZN1K2kcI1HEEDTcmcl7declvalIT_EEcl2sfIS2_EEEPS2_",
+                    "_ZN2PSILi4ELi4EE1fI1HEENSt9enable_ifIXsrSt4is_xIT_E5valueEvE4typeEPS5_",
+                    "_ZNSt4is_xIZZ3useP1HPvPiENKUlvE_clEvEUlvE_E5valueE",
+                ],
+            ),
+            (
+                &[14, 16],
+                &[
+                    "_Z2tyI2DEI1HL1E1EEEvPT_QLb1E",
+                    "_Z2tyI2DVI1HLi4ELb1EEEvPT_QLb1E",
+                    "_Z2tyI2OCILN1O2IcE1099511627776EEEvPT_QLb1E",
+                    "_Z2tyI2OIILN1O2InE0EEEvPT_QLb1E",
+                    "_Z2tyI2OIILN1O2InEn4EEEvPT_QLb1E",
+                    "_Z2tyIN2DVIcLi1ELb0EE1QEEvPT_QLb1E",
+                    "_Z2tyISt2icIcLc0EEEvPT_QLb1E",
+                    "_Z2tyISt2icIcLcn1EEEvPT_QLb1E",
+                    "_Z2tyISt2icIlLln9223372036854775808EEEvPT_QLb1E",
+                    "_Z2v1I1HLi4ELb1EJEENSt9enable_ifIXsrSt4is_xIT_E5valueEvE4typeEPS3_P2DVIS3_XT0_EXT1_EE",
+                    "_Z2v1I1HLi4ELb1EJiS0_EENSt9enable_ifIXsrSt4is_xIT_E5valueEvE4typeEPS3_P2DVIS3_XT0_EXT1_EE",
+                    "_Z2v8IiLi1EJEENSt9enable_ifIXsrSt4is_xIT_E5valueEvE4typeEPS2_",
+                    "_Z2v8IiLi1EJLi2ELi3EEENSt9enable_ifIXsrSt4is_xIT_E5valueEvE4typeEPS2_",
+                ],
+            ),
+            (&[13], &["_Z2tyI2UEIL8._anon_03EEEvPT_"]),
+            (&[14], &["_Z2tyI2UEIL8._anon_03EEEvPT_QLb1E"]),
+            (&[16], &["_Z2tyI2UEILUei2ue3EEEvPT_QLb1E"]),
         ],
     },
 ];

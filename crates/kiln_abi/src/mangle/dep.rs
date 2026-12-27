@@ -7,7 +7,7 @@
 //! `mangleTemplatePrefix(TemplateName)`, `mangleUnresolvedPrefix`,
 //! `mangleExpression`).
 
-use super::{AnonIds, Mangler, Structor, Sub, is_function_kind};
+use super::{AnonIds, Mangler, Structor, Sub, gnu, is_function_kind};
 use kiln_ast::Ast;
 use kiln_ast::decl::{DeclFlags, DeclKind};
 use kiln_ast::expr::{BinaryOp, CastKind, ExprDeps, ExprFlags, ExprKind, TraitKind, UnaryOp};
@@ -1705,7 +1705,9 @@ impl Mangler<'_, '_> {
             }
             ExprKind::UnresolvedLookupExpr => {
                 let name = DeclName::from_raw(n.a()).unwrap_or_default();
+                // g++ leaves the namespace out (`cl7declvalIT_EE`).
                 if let Some(&nns) = ast.templates.expr_nns.get(e)
+                    && !(self.anon.gnu_qualifiers && gnu::names_namespace(ast, nns))
                     && !self.unresolved_prefix(nns, false)
                 {
                     return false;

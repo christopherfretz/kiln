@@ -22,11 +22,14 @@
 
 use kiln_ast::Ast;
 use kiln_ast::decl::DeclKind;
-use kiln_ast::expr::{BinaryOp, ExprKind, UnaryOp};
+use kiln_ast::expr::{BinaryOp, CastKind, ExprKind, UnaryOp};
 use kiln_ast::ids::{ArgListId, DeclId, ExprId, NnsId, QualType};
-use kiln_ast::names::DeclNameView;
+use kiln_ast::names::{DeclName, DeclNameView};
 use kiln_ast::templates::SpecKind;
-use kiln_ast::types::{ArgView, BuiltinType, Nns, TagKeyword, TemplateName, TypeFlags, TypeView};
+use kiln_ast::types::{
+    ArgView, BuiltinType, ExcSpec, FuncInfo, FuncProto, Nns, TagKeyword, TemplateName, TypeFlags,
+    TypeView,
+};
 use kiln_source::symbol::Symbol;
 
 use super::Reason;
@@ -191,7 +194,7 @@ impl<'a> Form<'a> {
             if mangle::template_pattern_is_internal(ast, s.template) {
                 self.internal_template(first, s.template);
             }
-            self.args(s.args, depth);
+            self.args_of(s.template, s.args, depth);
         }
         if kind == DeclKind::CXXConversion {
             // Written into the name: [`Self::converts_closure`].
@@ -342,7 +345,7 @@ impl<'a> Form<'a> {
                     self.fail(Reason::KnownDivergence);
                 }
                 self.constrained(s.template);
-                self.args(s.args, depth);
+                self.args_of(s.template, s.args, depth);
             }
             // The type is that of the lambda itself, or may have abi tags.
             let own = |t: QualType| match ast.types.canonical_view(t) {
@@ -483,10 +486,86 @@ impl<'a> Form<'a> {
         }
     }
 
+    /// The arguments `list` of template `t`.
+    fn args_of(&mut self, t: DeclId, list: ArgListId, depth: u32) {
+        let ast = self.ast;
+        let params: Vec<DeclId> = ast.template_info(t).map_or_else(Vec::new, |i| {
+            ast.lists.iter(ast.templates.param_list(i.params).params).collect()
+        });
+        let function = ast.decls.get(t).kind() == DeclKind::FunctionTemplate;
+        for (i, a) in ast.types.args(list).iter().enumerate() {
+            // clang writes the declaration of a parameter of a function
+            // template whose type is dependent or deduced, as g++ 16 does.
+            let typed = params.get(i).or(params.last()).is_some_and(|&p| {
+                !function
+                    || self.version < 14
+                    || ast.decls.get(p).ty().is_none_or(|q| {
+                        !ast.types.flags(q.ty()).intersects(
+                            TypeFlags::DEPENDENT
+                                | TypeFlags::INSTANTIATION_DEPENDENT
+                                | TypeFlags::UNDEDUCED,
+                        )
+                    })
+            });
+            match a.view() {
+                ArgView::Value { ty, .. } if typed => self.value(ty, depth),
+                ArgView::Pack(l) if typed => {
+                    self.specialized = true;
+                    for x in ast.types.args(l) {
+                        match x.view() {
+                            ArgView::Type(q) => self.ty(q, depth),
+                            ArgView::Value { ty, .. } => self.value(ty, depth),
+                            _ => self.fail(Reason::NotModelled),
+                        }
+                    }
+                }
+                ArgView::Type(q) => self.ty(q, depth),
+                _ => self.fail(Reason::NotModelled),
+            }
+        }
+    }
+
+    /// A value of type `q` as an argument: an integer or an enumerator.
+    fn value(&mut self, q: QualType, depth: u32) {
+        let ast = self.ast;
+        self.specialized = true;
+        match ast.types.canonical_view(q) {
+            TypeView::Builtin(b)
+                if plain_builtin(b)
+                    && !matches!(
+                        b,
+                        BuiltinType::Void
+                            | BuiltinType::NullPtr
+                            | BuiltinType::Float
+                            | BuiltinType::Double
+                            | BuiltinType::LongDouble
+                    ) => {}
+            TypeView::Enum(d) => self.entity(d, depth),
+            _ => self.fail(Reason::NotModelled),
+        }
+    }
+
+    /// A function type without qualifiers, attributes or an exception
+    /// specification.
+    fn function_type(&mut self, p: &FuncProto, depth: u32) {
+        let ast = self.ast;
+        self.specialized = true;
+        if p.info().with_trailing_return(false) != FuncInfo::new()
+            || !matches!(ast.types.exc_spec(p), ExcSpec::None)
+        {
+            self.fail(Reason::NotModelled);
+        }
+        self.ty(p.ret(), depth);
+        for &q in ast.types.params(p) {
+            self.ty(q, depth);
+        }
+    }
+
     fn args(&mut self, list: ArgListId, depth: u32) {
         for a in self.ast.types.args(list) {
             match a.view() {
                 ArgView::Type(q) => self.ty(q, depth),
+                ArgView::Value { ty, .. } => self.value(ty, depth),
                 ArgView::Expr { expr, .. } => self.expr(expr, depth),
                 ArgView::Profile(p) => match self.ast.types.profile_expr(p) {
                     Some(e) => self.expr(e, depth),
@@ -524,6 +603,7 @@ impl<'a> Form<'a> {
             // A placeholder, whose constraint g++ leaves out before 14.
             TypeView::Auto { concept: Some(_), .. } => self.constraint(),
             TypeView::Auto { concept: None, .. } => self.beside(),
+            TypeView::Function(p) => self.function_type(&p, depth),
             _ if dependent => self.dependent(q, depth),
             _ => self.fail(Reason::NotModelled),
         }
@@ -572,6 +652,7 @@ impl<'a> Form<'a> {
                     for a in ast.types.args(all).iter().skip(written) {
                         match a.view() {
                             ArgView::Type(t) => self.ty(t, depth),
+                            ArgView::Value { ty, .. } => self.value(ty, depth),
                             _ => self.fail(Reason::NotModelled),
                         }
                     }
@@ -612,6 +693,7 @@ impl<'a> Form<'a> {
         for a in ast.types.args(args) {
             match a.view() {
                 ArgView::Type(x) => self.ty(x, depth),
+                ArgView::Value { ty, .. } => self.value(ty, depth),
                 ArgView::Pack(l) => self.args(l, depth),
                 _ => self.fail(Reason::NotModelled),
             }
@@ -698,12 +780,33 @@ impl<'a> Form<'a> {
                     _ => self.fail(Reason::NotModelled),
                 }
             }
-            ExprKind::CallExpr
-                if ast.lists.iter::<ExprId>(ast.exprs.call_args(e)).next().is_none()
-                    && ast.exprs.get(ast.exprs.callee(e)).kind()
-                        == ExprKind::DependentScopeDeclRefExpr =>
-            {
+            // `f<T>()`, looked up again where it is instantiated.
+            ExprKind::UnresolvedLookupExpr => {
+                let named = DeclName::from_raw(n.a()).is_some_and(|x| x.as_ident().is_some());
+                let Some(&args) = ast.templates.expr_targs.get(e).filter(|_| named) else {
+                    return self.fail(Reason::NotModelled);
+                };
+                match ast.templates.expr_nns.get(e) {
+                    // clang writes the namespace, g++ the name alone.
+                    Some(&nns) if mangle::gnu::names_namespace(ast, nns) => self.own = true,
+                    Some(_) => self.fail(Reason::NotModelled),
+                    None => self.beside(),
+                }
+                self.args(args, depth);
+            }
+            ExprKind::CallExpr => {
                 self.expr(ast.exprs.callee(e), depth);
+                for a in ast.lists.iter::<ExprId>(ast.exprs.call_args(e)) {
+                    self.expr(a, depth);
+                }
+            }
+            // A template parameter, or a function or static data member
+            // that does not depend on one.
+            ExprKind::DeclRefExpr => self.referenced(e, depth),
+            ExprKind::ImplicitCastExpr
+                if ast.exprs.cast_kind(e) == CastKind::FunctionToPointerDecay =>
+            {
+                self.expr(ast.exprs.operand(e), depth);
             }
             ExprKind::UnaryOperator if ast.exprs.unary_op(e) == UnaryOp::LNot => {
                 self.expr(ast.exprs.operand(e), depth);
@@ -725,6 +828,39 @@ impl<'a> Form<'a> {
                     TypeView::Builtin(BuiltinType::Int)
                 ) => {}
             _ => self.fail(Reason::NotModelled),
+        }
+    }
+
+    /// The declaration `DeclRefExpr` `e` names.
+    fn referenced(&mut self, e: ExprId, depth: u32) {
+        let ast = self.ast;
+        self.specialized = true;
+        let d = ast.exprs.decl(e);
+        if let Some(p) = ast.template_parm(d) {
+            if p.pack {
+                self.fail(Reason::NotModelled);
+            }
+            return;
+        }
+        // A qualifier that depends on a parameter is written as spelled.
+        let settled = |n: NnsId| match ast.types.nns_view(n) {
+            Nns::Type { ty, .. } => !ast
+                .types
+                .flags(ty.ty())
+                .intersects(TypeFlags::DEPENDENT | TypeFlags::INSTANTIATION_DEPENDENT),
+            Nns::Identifier { .. } => false,
+            _ => true,
+        };
+        let qualifier = ast.exprs.decl_ref_extra(e).and_then(|x| x.qualifier);
+        let member = mangle::effective_ctx(ast, d).is_some_and(|c| ast.decls.record(c).is_some());
+        let kind = ast.decls.get(d).kind();
+        if qualifier.is_none_or(settled)
+            && ((kind == DeclKind::Var && member)
+                || (kind == DeclKind::Function && ast.spec_info(d).is_some()))
+        {
+            self.entity(d, depth);
+        } else {
+            self.fail(Reason::NotModelled);
         }
     }
 
