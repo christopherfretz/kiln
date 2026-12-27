@@ -57,29 +57,35 @@ keys  key=alias:Alias@20:7<N> rows=1 unaccounted=1 cert=0
 keys  key=alias:Alias@20:7<N> place=written:template@22:22
 keys  key=alias:Alias@20:7<N> root[0]=int[2]
 keys  key=alias:Alias@20:7<N> unaccounted-misses=1
+keys  key=alias:Alias@20:7<N> miss-at=20:19 reason=miss-in-value
 keys  key=alias:Alias@20:7<S> rows=1 unaccounted=1 cert=0
 keys  key=alias:Alias@20:7<S> place=written:template@21:22
 keys  key=alias:Alias@20:7<S> made=spec:20:35-20:39 expr 'size' -> S::size@15:7 spec=Alias@20:7
 keys  key=alias:Alias@20:7<S> root[0]=int[1]
 keys  key=alias:Alias@20:7<S> unaccounted-misses=1
+keys  key=alias:Alias@20:7<S> miss-at=20:19 reason=miss-in-value
 keys  key=default:Default@26:8<N>#1 rows=1 unaccounted=1 cert=0
 keys  key=default:Default@26:8<N>#1 place=written:nns@30:16
 keys  key=default:Default@26:8<N>#1 root[0]=false
 keys  key=default:Default@26:8<N>#1 unaccounted-misses=1
+keys  key=default:Default@26:8<N>#1 miss-at=25:29 reason=miss-in-value
 keys  key=default:Default@26:8<S>#1 rows=1 unaccounted=1 cert=0
 keys  key=default:Default@26:8<S>#1 place=written:nns@29:15
 keys  key=default:Default@26:8<S>#1 made=spec:25:45-25:49 expr 'size' -> S::size@15:7 spec=Default@26:8
 keys  key=default:Default@26:8<S>#1 root[0]=true
 keys  key=default:Default@26:8<S>#1 unaccounted-misses=1
+keys  key=default:Default@26:8<S>#1 miss-at=25:29 reason=miss-in-value
 keys  key=nttp-type:Param@34:8<N>#1 rows=1 unaccounted=1 cert=0
 keys  key=nttp-type:Param@34:8<N>#1 place=written:template@36:1
 keys  key=nttp-type:Param@34:8<N>#1 root[0]=int (*)[2]
 keys  key=nttp-type:Param@34:8<N>#1 unaccounted-misses=1
+keys  key=nttp-type:Param@34:8<N>#1 miss-at=33:29 reason=miss-in-value
 keys  key=nttp-type:Param@34:8<S>#1 rows=1 unaccounted=1 cert=0
 keys  key=nttp-type:Param@34:8<S>#1 place=written:template@35:1
 keys  key=nttp-type:Param@34:8<S>#1 made=spec:33:45-33:49 expr 'size' -> S::size@15:7 spec=Param@34:8
 keys  key=nttp-type:Param@34:8<S>#1 root[0]=int (*)[1]
 keys  key=nttp-type:Param@34:8<S>#1 unaccounted-misses=1
+keys  key=nttp-type:Param@34:8<S>#1 miss-at=33:29 reason=miss-in-value
 keys  key=partial:Match@44:8<N, void> rows=1 unaccounted=2 failed cert=0
 keys  key=partial:Match@44:8<N, void> skipped=1 unrecorded=0 text-only=0 through=0
 keys  key=partial:Match@44:8<N, void> skipped-reason=unknown:1
@@ -90,10 +96,12 @@ keys  key=partial:Match@44:8<N, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Match@44:8<N, void> root[0]=N
 keys  key=partial:Match@44:8<N, void> root[1]=failed
 keys  key=partial:Match@44:8<N, void> unaccounted-misses=1
+keys  key=partial:Match@44:8<N, void> miss-at=44:43 reason=miss-in-value
 keys  key=partial:Match@44:8<S, void> rows=1 unaccounted=1 cert=0
 keys  key=partial:Match@44:8<S, void> place=written:nns@47:15
 keys  key=partial:Match@44:8<S, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Match@44:8<S, void> root[0]=S
 keys  key=partial:Match@44:8<S, void> root[1]=decltype((void)sizeof(int[1]))
 keys  key=partial:Match@44:8<S, void> unaccounted-misses=1
+keys  key=partial:Match@44:8<S, void> miss-at=44:43 reason=miss-in-value
 token-less  22:35  builtin-conversion -> (builtin) in=static_assert@22:1 how=builtin

@@ -330,11 +330,13 @@ keys  key=alias:YA1@38:26<SA1<IC<long, 0L>>> place=written:template@55:13
 keys  key=alias:YA1@38:26<SA1<IC<long, 0L>>> made=spec:38:44-38:45 expr 'f' -> SA1<IC<long, 0>>::f@35:55 spec=YA1@38:26
 keys  key=alias:YA1@38:26<SA1<IC<long, 0L>>> root[0]=IC<long, SA1<IC<long, 0>>::f()>
 keys  key=alias:YA1@38:26<SA1<IC<long, 0L>>> unaccounted-misses=1
+keys  key=alias:YA1@38:26<SA1<IC<long, 0L>>> miss-at=38:26 reason=miss-in-key
 keys  key=alias:YA2@71:26<SA2<IC<long, 0L>>> rows=1 unaccounted=1 cert=0
 keys  key=alias:YA2@71:26<SA2<IC<long, 0L>>> place=written:template@90:13
 keys  key=alias:YA2@71:26<SA2<IC<long, 0L>>> made=spec:71:44-71:45 expr 'f' -> SA2<IC<long, 0>>::f@68:55 spec=YA2@71:26
 keys  key=alias:YA2@71:26<SA2<IC<long, 0L>>> root[0]=IC<long, SA2<IC<long, 0>>::f()>
 keys  key=alias:YA2@71:26<SA2<IC<long, 0L>>> unaccounted-misses=1
+keys  key=alias:YA2@71:26<SA2<IC<long, 0L>>> miss-at=71:26 reason=miss-in-key
 keys  key=alias:YA3@104:26<SA3<IC<long, 0L>>> rows=1 unaccounted=0 cert=1
 keys  key=alias:YA3@104:26<SA3<IC<long, 0L>>> place=written:template@121:13
 keys  key=alias:YA3@104:26<SA3<IC<long, 0L>>> made=spec:104:44-104:45 expr 'f' -> SA3<IC<long, 0>>::f@101:55 spec=YA3@104:26
@@ -347,10 +349,12 @@ keys  key=alias:YB1@43:32<(const long &)SB1<IC<long, 0L>>::s> rows=0 unaccounted
 keys  key=alias:YB1@43:32<(const long &)SB1<IC<long, 0L>>::s> place=written:template@56:13
 keys  key=alias:YB1@43:32<(const long &)SB1<IC<long, 0L>>::s> root[0]=IC<long, s>
 keys  key=alias:YB1@43:32<(const long &)SB1<IC<long, 0L>>::s> unaccounted-misses=1
+keys  key=alias:YB1@43:32<(const long &)SB1<IC<long, 0L>>::s> miss-at=43:32 reason=miss-in-key
 keys  key=alias:YB2@76:32<(const long &)SB2<IC<long, 0L>>::s> rows=0 unaccounted=1 cert=0
 keys  key=alias:YB2@76:32<(const long &)SB2<IC<long, 0L>>::s> place=written:template@91:13
 keys  key=alias:YB2@76:32<(const long &)SB2<IC<long, 0L>>::s> root[0]=IC<long, s>
 keys  key=alias:YB2@76:32<(const long &)SB2<IC<long, 0L>>::s> unaccounted-misses=1
+keys  key=alias:YB2@76:32<(const long &)SB2<IC<long, 0L>>::s> miss-at=76:32 reason=miss-in-key
 keys  key=alias:YB3@109:32<(const long &)SB3<IC<long, 0L>>::s> rows=0 unaccounted=0 cert=1
 keys  key=alias:YB3@109:32<(const long &)SB3<IC<long, 0L>>::s> place=written:template@122:13
 keys  key=alias:YB3@109:32<(const long &)SB3<IC<long, 0L>>::s> root[0]=IC<long, s>
@@ -362,11 +366,13 @@ keys  key=alias:YC1@49:26<SC1<char, void>::In> place=written:template@57:13
 keys  key=alias:YC1@49:26<SC1<char, void>::In> made=spec:49:44-49:47 expr 'val' -> SC1<char>::In::val@46:37 spec=YC1@49:26
 keys  key=alias:YC1@49:26<SC1<char, void>::In> root[0]=IC<long, SC1<char>::In::val>
 keys  key=alias:YC1@49:26<SC1<char, void>::In> unaccounted-misses=1
+keys  key=alias:YC1@49:26<SC1<char, void>::In> miss-at=49:26 reason=miss-in-key
 keys  key=alias:YC2@82:26<SC2<char, void>::In> rows=1 unaccounted=1 cert=0
 keys  key=alias:YC2@82:26<SC2<char, void>::In> place=written:template@92:13
 keys  key=alias:YC2@82:26<SC2<char, void>::In> made=spec:82:44-82:47 expr 'val' -> SC2<char>::In::val@79:37 spec=YC2@82:26
 keys  key=alias:YC2@82:26<SC2<char, void>::In> root[0]=IC<long, SC2<char>::In::val>
 keys  key=alias:YC2@82:26<SC2<char, void>::In> unaccounted-misses=1
+keys  key=alias:YC2@82:26<SC2<char, void>::In> miss-at=82:26 reason=miss-in-key
 keys  key=alias:YC3@115:26<SC3<char, void>::In> rows=1 unaccounted=0 cert=1
 keys  key=alias:YC3@115:26<SC3<char, void>::In> place=written:template@123:13
 keys  key=alias:YC3@115:26<SC3<char, void>::In> made=spec:115:44-115:47 expr 'val' -> SC3<char>::In::val@112:37 spec=YC3@115:26
@@ -433,6 +439,7 @@ keys  key=partial:SC1@45:27<char, void> place=unplaced reason=unrecorded-selecti
 keys  key=partial:SC1@45:27<char, void> root[0]=char
 keys  key=partial:SC1@45:27<char, void> root[1]=typename EI<v1 + 0 * sizeof(char) == 1>::type
 keys  key=partial:SC1@45:27<char, void> unaccounted-misses=1
+keys  key=partial:SC1@45:27<char, void> miss-at=45:27 reason=miss-in-key
 keys  key=partial:SC2@78:27<char, void> rows=1 unaccounted=1 cert=0
 keys  key=partial:SC2@78:27<char, void> place=written:nns@92:17
 keys  key=partial:SC2@78:27<char, void> place=written:template@81:29
@@ -440,6 +447,7 @@ keys  key=partial:SC2@78:27<char, void> place=unplaced reason=unrecorded-selecti
 keys  key=partial:SC2@78:27<char, void> root[0]=char
 keys  key=partial:SC2@78:27<char, void> root[1]=typename EI<v2 + 0 * sizeof(char) == 1>::type
 keys  key=partial:SC2@78:27<char, void> unaccounted-misses=1
+keys  key=partial:SC2@78:27<char, void> miss-at=78:27 reason=miss-in-key
 keys  key=partial:SC3@111:27<char, void> rows=1 unaccounted=0 cert=1
 keys  key=partial:SC3@111:27<char, void> place=written:nns@123:17
 keys  key=partial:SC3@111:27<char, void> place=written:template@114:29
@@ -457,11 +465,13 @@ keys  key=sat:HasF@28:28<SD1<IC<long, 0L>>> place=subst:alias:YD1@54:26<char>
 keys  key=sat:HasF@28:28<SD1<IC<long, 0L>>> made=spec:28:67-28:68 expr 'f' -> SD1<IC<long, 0>>::f@51:61 spec=HasF@28:28
 keys  key=sat:HasF@28:28<SD1<IC<long, 0L>>> root[0]=requires { }
 keys  key=sat:HasF@28:28<SD1<IC<long, 0L>>> unaccounted-misses=1
+keys  key=sat:HasF@28:28<SD1<IC<long, 0L>>> miss-at=28:28 reason=miss-in-key
 keys  key=sat:HasF@28:28<SD2<IC<long, 0L>>> rows=1 unaccounted=1 unsatisfied cert=0
 keys  key=sat:HasF@28:28<SD2<IC<long, 0L>>> place=subst:alias:YD2@87:26<char>
 keys  key=sat:HasF@28:28<SD2<IC<long, 0L>>> made=spec:28:67-28:68 expr 'f' -> SD2<IC<long, 0>>::f@84:61 spec=HasF@28:28
 keys  key=sat:HasF@28:28<SD2<IC<long, 0L>>> root[0]=requires { }
 keys  key=sat:HasF@28:28<SD2<IC<long, 0L>>> unaccounted-misses=1
+keys  key=sat:HasF@28:28<SD2<IC<long, 0L>>> miss-at=28:28 reason=miss-in-key
 keys  key=sat:HasF@28:28<SD3<IC<long, 0L>>> rows=1 unaccounted=0 unsatisfied cert=1
 keys  key=sat:HasF@28:28<SD3<IC<long, 0L>>> place=subst:alias:YD3@120:26<char>
 keys  key=sat:HasF@28:28<SD3<IC<long, 0L>>> made=spec:28:67-28:68 expr 'f' -> SD3<IC<long, 0>>::f@117:61 spec=HasF@28:28

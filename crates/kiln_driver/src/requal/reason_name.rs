@@ -27,6 +27,7 @@ impl RequalReason {
             Self::Landing(cause) => landing(cause),
             Self::DependentName => "DependentName",
             Self::DependentMemberQualifier => "DependentMemberQualifier",
+            Self::ObjectClassLookup => "ObjectClassLookup",
             Self::InjectedClassName => "InjectedClassName",
             Self::NotNamespaceMember => "NotNamespaceMember",
             Self::HiddenEntity => "HiddenEntity",
@@ -198,7 +199,7 @@ mod tests {
         let unchanged = every_variant!(UnchangedDeclarator: CLanguageLinkage(record));
         let mut all = every_variant!(RequalReason:
             NotLeader, NoNameToken, InsideMacroInvocation, Landing(landings[0]), DependentName,
-            DependentMemberQualifier, InjectedClassName, NotNamespaceMember, HiddenEntity,
+            DependentMemberQualifier, ObjectClassLookup, InjectedClassName, NotNamespaceMember, HiddenEntity,
             DeclaresTag, FindsMovedTag, DeclaratorId, FriendDeclares, FriendMemberDeclarator,
             KeptClassRedeclaration, MemberSpecialization, ConversionTypeLookup, DeclarativeRow,
             QualifierUnstable, SignatureUnstable, GccPortability, QualifierGlues,
@@ -265,6 +266,7 @@ mod tests {
             "Landing/NoRecord",
             "DependentName",
             "DependentMemberQualifier",
+            "ObjectClassLookup",
             "InjectedClassName",
             "NotNamespaceMember",
             "HiddenEntity",

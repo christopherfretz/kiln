@@ -189,6 +189,7 @@ keys  key=sat:Assigns@101:9<n::A> made=tokenless:102:8  converting-ctor -> n::I:
 keys  key=sat:Assigns@101:9<n::A> made=tokenless:103:8  converting-ctor -> n::I::I@10:3 in=Assigns@101:9 spec=Assigns@101:9 how=member
 keys  key=sat:Assigns@101:9<n::A> root[0]=requires (n::A t) { }
 keys  key=sat:Assigns@101:9<n::A> unaccounted-misses=1
+keys  key=sat:Assigns@101:9<n::A> miss-at=101:9 reason=miss-in-key
 token-less  47:8  converting-ctor -> n::I::I@10:3 in=plain@46:6 how=member
 token-less  48:8  converting-ctor -> n::I::I@10:3 in=plain@46:6 how=member
 token-less  49:8  converting-ctor -> n::I::I@10:3 in=plain@46:6 how=member

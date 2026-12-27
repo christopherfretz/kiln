@@ -567,7 +567,13 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// skipped places stand behind (`WrittenRefsSection::subst_skip_stops`).
 /// Version 401 (WP-5560) carries the marks of the entries that name a
 /// `^^` operand (`WrittenRefsSection::reflect_operands`).
-pub(crate) const FORMAT_VERSION: u32 = 401;
+/// Version 402 (WP-5770) carries what instantiations find in the object's
+/// class for the first name of a member-access qualifier
+/// (`WrittenRefsSection::object_sites`) and the written form of that name
+/// in the transient walk provenance.
+/// Version 403 (WP-6254) carries where the counted misses of a substitution
+/// key stand, behind its skipped places (`SkipReason::is_miss`).
+pub(crate) const FORMAT_VERSION: u32 = 403;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

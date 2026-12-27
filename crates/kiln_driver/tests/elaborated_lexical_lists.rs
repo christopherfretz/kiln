@@ -10,6 +10,7 @@
 #![allow(clippy::many_single_char_names, reason = "short names mirror the C++ under test")]
 
 mod scratch;
+mod std_headers;
 
 use std::path::Path;
 use std::process::Command;
@@ -864,141 +865,13 @@ inline int h_fn(void *v) {
     assert_eq!(r_restored.3, owners);
 }
 
-/// The headers of the C++ standard library and of the C library.
-const STD_HEADERS: &[&str] = &[
-    "algorithm",
-    "any",
-    "array",
-    "atomic",
-    "barrier",
-    "bit",
-    "bitset",
-    "cassert",
-    "cctype",
-    "cerrno",
-    "cfenv",
-    "cfloat",
-    "charconv",
-    "chrono",
-    "cinttypes",
-    "climits",
-    "clocale",
-    "cmath",
-    "codecvt",
-    "compare",
-    "complex",
-    "concepts",
-    "condition_variable",
-    "contracts",
-    "coroutine",
-    "csetjmp",
-    "csignal",
-    "cstdarg",
-    "cstddef",
-    "cstdint",
-    "cstdio",
-    "cstdlib",
-    "cstring",
-    "ctime",
-    "cuchar",
-    "cwchar",
-    "cwctype",
-    "debugging",
-    "deque",
-    "exception",
-    "expected",
-    "filesystem",
-    "flat_map",
-    "flat_set",
-    "format",
-    "forward_list",
-    "fstream",
-    "functional",
-    "future",
-    "generator",
-    "hazard_pointer",
-    "hive",
-    "initializer_list",
-    "inplace_vector",
-    "iomanip",
-    "ios",
-    "iosfwd",
-    "iostream",
-    "istream",
-    "iterator",
-    "latch",
-    "limits",
-    "linalg",
-    "list",
-    "locale",
-    "map",
-    "mdspan",
-    "memory",
-    "memory_resource",
-    "meta",
-    "mutex",
-    "new",
-    "numbers",
-    "numeric",
-    "optional",
-    "ostream",
-    "print",
-    "queue",
-    "random",
-    "ranges",
-    "ratio",
-    "rcu",
-    "regex",
-    "scoped_allocator",
-    "semaphore",
-    "set",
-    "shared_mutex",
-    "simd",
-    "source_location",
-    "span",
-    "spanstream",
-    "sstream",
-    "stack",
-    "stacktrace",
-    "stdexcept",
-    "stdfloat",
-    "stop_token",
-    "streambuf",
-    "string",
-    "string_view",
-    "strstream",
-    "syncstream",
-    "system_error",
-    "text_encoding",
-    "thread",
-    "tuple",
-    "type_traits",
-    "typeindex",
-    "typeinfo",
-    "unordered_map",
-    "unordered_set",
-    "utility",
-    "valarray",
-    "variant",
-    "vector",
-    "version",
-];
-
 /// Every standard header of both libraries, in one unit each.
 #[test]
 fn every_standard_header_is_in_single_lists() {
     let d = scratch::scratch("all_headers_wp5596");
     let path = d.join("headers.cpp");
-    let mut src = String::new();
-    for h in STD_HEADERS {
-        src.extend(["#if __has_include(<", h, ">)\n#include <", h, ">\n#endif\n"]);
-    }
-    std::fs::write(&path, src).unwrap();
-    for lib in ["-stdlib=libstdc++", "-stdlib=libc++"] {
-        if lib.ends_with("libc++") && !Path::new("/usr/include/c++/v1/type_traits").is_file() {
-            eprintln!("skipped {lib}: not installed");
-            continue;
-        }
+    std::fs::write(&path, std_headers::every_header()).unwrap();
+    for lib in std_headers::libraries() {
         for std in ["-std=c++20", "-std=c++23", "-std=c++26"] {
             let args = [lib, std, "-fsyntax-only", "-w", path.to_str().unwrap()].map(str::to_owned);
             let rep = run_front_end("kiln++", &args, checked(), |fe| {

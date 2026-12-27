@@ -19,6 +19,7 @@ use kiln_ast::ids::{
     TemplateParamListId,
 };
 use kiln_ast::names::{DeclNameView, OverloadedOperator};
+use kiln_ast::templates::SpecKind;
 use kiln_ast::types::{
     ArgView, BuiltinType, ExcSpec, ExprOperand, FuncProto, NoexceptValue, Quals, RefQual,
     TemplateName, TypeFlags, TypeOfOperand, TypeView, VectorKind,
@@ -89,6 +90,15 @@ pub struct AnonIds {
     trace: Option<Box<NameTrace>>,
     ids: FxHashMap<DeclId, u32>,
     per_fn: FxHashMap<DeclId, u32>,
+    /// Ids the unit itself settles, whatever is mangled first
+    /// ([`crate::unit_symbols`]); empty in code generation.
+    settled: FxHashMap<DeclId, u32>,
+    /// What clang may write otherwise, noted for [`crate::unit_symbols`];
+    /// `None` in code generation.
+    doubts: Option<Box<Doubts>>,
+    /// The qualifier of a dependent name in an expression is written as
+    /// `g++` writes it ([`AnonIds::with_gnu_qualifiers`]).
+    gnu_qualifiers: bool,
     /// Local-tag discriminators (built on first use): the index of each
     /// named class or enumeration directly in a function among those of
     /// the same name there, in declaration order.
@@ -128,7 +138,179 @@ pub struct AnonIds {
     const_objects: FxHashMap<ConstValueId, u32>,
 }
 
+/// Where the names mangled with a table differ from clang's, or may:
+/// kiln keeps some names independent of the order of a unit (spec/abi.md
+/// "Unit symbols"). Noted while a name is written; no name depends on it.
+#[derive(Default, Debug)]
+pub(crate) struct Doubts {
+    /// Local declarations clang numbers together, by first use.
+    pub(crate) shared: FxHashSet<DeclId>,
+    /// Local classes, enumerations and closure types clang numbers
+    /// otherwise than kiln.
+    pub(crate) apart: FxHashSet<DeclId>,
+    /// clang's name depends on what the unit does not record, such as the
+    /// order clang names things in.
+    pub(crate) unsettled: bool,
+    /// clang writes this form otherwise.
+    pub(crate) diverges: bool,
+}
+
 impl AnonIds {
+    /// This table, noting its [`Doubts`].
+    #[must_use]
+    pub(crate) fn with_doubts(self, shared: FxHashSet<DeclId>, apart: FxHashSet<DeclId>) -> Self {
+        AnonIds { doubts: Some(Box::new(Doubts { shared, apart, ..Doubts::default() })), ..self }
+    }
+
+    /// This table, writing the qualifier of a dependent name in an
+    /// expression (`X<T>::value`) as `g++` does: `sr` and the type, where
+    /// clang writes the qualifier as spelled. For [`crate::unit_symbols`]
+    /// only: the names kiln emits are clang's.
+    #[must_use]
+    pub(crate) fn with_gnu_qualifiers(self) -> Self {
+        AnonIds { gnu_qualifiers: true, ..self }
+    }
+
+    /// Ends one name: whether the unit does not settle clang's, and whether
+    /// clang's is known to differ.
+    pub(crate) fn take_doubts(&mut self) -> (bool, bool) {
+        self.doubts.as_deref_mut().map_or((false, false), |d| {
+            (std::mem::take(&mut d.unsettled), std::mem::take(&mut d.diverges))
+        })
+    }
+
+    /// Notes a braced constructor call, `T{a}`, in the signature of a member
+    /// template of a specialization: clang 19 writes it as `T(a)` once the
+    /// enclosing class is instantiated.
+    fn note_braced_construction(&mut self, ast: &Ast, root: Option<DeclId>) {
+        if self.doubts.is_none() || !self.compat19 {
+            return;
+        }
+        let mut c = root;
+        while let Some(x) = c {
+            c = effective_ctx(ast, x);
+            if c.is_some_and(|c| ast.decls.record(c).is_some() && ast.spec_info(c).is_some()) {
+                return self.note_divergence();
+            }
+        }
+    }
+
+    fn note_divergence(&mut self) {
+        if let Some(doubts) = &mut self.doubts {
+            doubts.diverges = true;
+        }
+    }
+
+    fn note_unsettled(&mut self) {
+        if let Some(doubts) = &mut self.doubts {
+            doubts.unsettled = true;
+        }
+    }
+
+    /// Notes the conversion of an object to a parameter's type (`converted`):
+    /// clang writes it only where that type is not known from the template.
+    fn note_conversion(&mut self, converted: bool, context: ValueContext) {
+        if converted && matches!(context, ValueContext::TypedArgument) {
+            self.note_divergence();
+        }
+    }
+
+    /// Notes what clang writes otherwise in the name of function `d`.
+    fn note_function(&mut self, ast: &Ast, d: DeclId) {
+        if self.doubts.is_none() {
+            return;
+        }
+        let first = ast.first(d);
+        // An explicit specialization written without a qualifier in the
+        // namespace around the template's inline namespace: clang names it
+        // where it is written.
+        let block = |c: DeclId| {
+            let mut c = Some(c);
+            while let Some(x) = c
+                && matches!(ast.decls.get(x).kind(), DeclKind::LinkageSpec | DeclKind::Export)
+            {
+                c = ast.decls.get(x).ctx();
+            }
+            c.map(|x| ast.first(x))
+        };
+        let explicit =
+            ast.spec_info(first).is_some_and(|(_, s)| s.kind == SpecKind::ExplicitSpecialization);
+        let moved = explicit
+            && ast.decls.record(effective_ctx(ast, first).unwrap_or(first)).is_none()
+            && ast.redecls_of(first).any(|r| {
+                ast.decl_qualifier(r).is_none()
+                    && ast.decls.lexical_ctx(r).and_then(block)
+                        != ast.decls.get(r).ctx().and_then(block)
+            });
+        // An explicit specialization of a constrained member function: clang
+        // leaves the constraint out.
+        let member = ast
+            .member_spec_info(first)
+            .is_some_and(|(_, m)| m.kind == SpecKind::ExplicitSpecialization)
+            && has_trailing_requires(ast, first);
+        // The constructor a class inherits from a constrained template: kiln
+        // leaves the constraint out.
+        let inherited = ast
+            .decls
+            .inherited_ctor(first)
+            .and_then(|c| ast.spec_info(c))
+            .is_some_and(|(_, s)| is_constrained_template(ast, s.template));
+        if moved || member || inherited {
+            self.note_divergence();
+        }
+    }
+
+    /// Notes what makes clang's name of class or enumeration `d` depend on
+    /// the order it names things in.
+    fn note_tag(&mut self, ast: &Ast, d: DeclId) {
+        let Some(doubts) = &mut self.doubts else { return };
+        let first = ast.first(d);
+        if !matches!(ast.decls.get(first).kind(), DeclKind::CXXRecord | DeclKind::Enum) {
+            return;
+        }
+        // A tag defined outside the inline namespace that declares it is
+        // named under it until its definition.
+        let declared = ast.decls.get(first).ctx().map(|c| ast.first(c));
+        let named = effective_ctx(ast, first).map(|c| ast.first(c));
+        let moved = ast.closure_lambda(first).is_none() && declared != named;
+        // While a local class of an instantiation is completed, its typedef
+        // name is not known yet.
+        let late = ast.decls.typedef_for_anon(first).is_some() && {
+            let mut f = enclosing_function(ast, first);
+            while let Some(g) = f
+                && !fn_is_template_instantiation(ast, g)
+            {
+                f = enclosing_function(ast, g);
+            }
+            f.is_some()
+        };
+        doubts.unsettled |= moved || late || doubts.shared.contains(&first);
+        doubts.diverges |= doubts.apart.contains(&first);
+    }
+
+    /// Notes a closure type numbered after one of another block of its
+    /// namespace: clang counts them apart.
+    fn note_closure(&mut self, ast: &Ast, d: DeclId, number: u32) {
+        let Some(doubts) = &mut self.doubts else { return };
+        doubts.diverges |= doubts.apart.contains(&ast.first(d));
+        let block = |x: DeclId| ast.decls.get(x).ctx().filter(|_| is_file_context(ast, x));
+        let Some(mine) = block(d).filter(|_| number > 1) else { return };
+        let ns = |mut c: DeclId| {
+            while matches!(ast.decls.get(c).kind(), DeclKind::LinkageSpec | DeclKind::Export)
+                && let Some(p) = ast.decls.get(c).ctx()
+            {
+                c = p;
+            }
+            ast.first(c)
+        };
+        doubts.diverges |= ast.decls.ids().any(|x| {
+            ast.closure_lambda(x).is_some_and(|l| {
+                let m = &ast.exprs.lambdas.get(l).mangling;
+                m.context.is_none() && (1..number).contains(&m.number)
+            }) && block(x).is_some_and(|c| c != mine && ns(c) == ns(mine))
+        });
+    }
+
     /// Collect declaration visits until each call to [`Self::take_name_trace`].
     pub fn enable_name_trace(&mut self) {
         self.trace = Some(Box::default());
@@ -239,10 +421,17 @@ impl AnonIds {
         n
     }
 
+    /// This table with the ids `settled` fixed beforehand: naming one of
+    /// them is not order-dependent ([`Self::take_order_dependent_ids`]).
+    #[must_use]
+    pub(crate) fn with_settled_ids(self, settled: FxHashMap<DeclId, u32>) -> Self {
+        AnonIds { settled, ..self }
+    }
+
     /// The id of class `d` (first declaration), assigning the next one
     /// (of function `func`'s counter, if any) on first use.
     fn id(&mut self, d: DeclId, func: Option<DeclId>) -> u32 {
-        if let Some(&n) = self.ids.get(&d) {
+        if let Some(&n) = self.settled.get(&d).or_else(|| self.ids.get(&d)) {
             return n;
         }
         let n = match func {
@@ -366,7 +555,7 @@ fn local_tag_key(ast: &Ast, d: DeclId) -> Option<(DeclId, kiln_source::symbol::S
 /// struct L::C {};` mangles types, vtables, RTTI and thunks under `L`;
 /// WP-4292), and a block-scope `extern` declaration belongs to its
 /// namespace ([`local_extern_ns`]).
-fn effective_ctx(ast: &Ast, d: DeclId) -> Option<DeclId> {
+pub(crate) fn effective_ctx(ast: &Ast, d: DeclId) -> Option<DeclId> {
     if let Some(ns) = local_extern_ns(ast, d) {
         return Some(ns);
     }
@@ -580,7 +769,7 @@ fn is_record_kind(k: DeclKind) -> bool {
     )
 }
 
-fn is_function_kind(k: DeclKind) -> bool {
+pub(crate) fn is_function_kind(k: DeclKind) -> bool {
     matches!(
         k,
         DeclKind::Function
@@ -831,7 +1020,7 @@ pub fn type_has_external_linkage(ast: &Ast, q: QualType) -> bool {
     Vis { spec_has_linkage: true, ..Vis::new(ast) }.ty(q)
 }
 
-fn tag_externally_visible(ast: &Ast, first: DeclId) -> bool {
+pub(crate) fn tag_externally_visible(ast: &Ast, first: DeclId) -> bool {
     Vis::new(ast).tag(first)
 }
 
@@ -1018,7 +1207,7 @@ impl<'a> Vis<'a> {
                     // `getLVForNamespaceScopeDecl`); instantiations copy `static` from
                     // their matched pattern (`s.from`), so only `internal_linkage` on
                     // `s.from` needs checking here.
-                    s.kind != kiln_ast::templates::SpecKind::ExplicitSpecialization
+                    s.kind != SpecKind::ExplicitSpecialization
                         && var_spec_pattern_has_internal_attr(ast, s.from)
                 } else {
                     template_pattern_is_internal(ast, s.template)
@@ -1391,8 +1580,7 @@ fn fn_shares_local_linkage(ast: &Ast, f: DeclId) -> bool {
 
 /// True if `f` is an instantiated function (clang
 /// `isTemplateInstantiation(getTemplateSpecializationKind())`).
-fn fn_is_template_instantiation(ast: &Ast, f: DeclId) -> bool {
-    use kiln_ast::templates::SpecKind;
+pub(crate) fn fn_is_template_instantiation(ast: &Ast, f: DeclId) -> bool {
     let first = ast.first(f);
     match ast.templ_link(first).get() {
         Some((TemplLinkKind::MemberOfSpecialization, i)) => {
@@ -1454,6 +1642,15 @@ pub fn is_regcall_fn(ast: &Ast, d: DeclId) -> bool {
             .is_some_and(|p| p.info().cc() == kiln_ast::types::CallConv::RegCall)
 }
 
+/// Whether function `d` has the `vectorcall` calling convention.
+pub(crate) fn is_vectorcall_fn(ast: &Ast, d: DeclId) -> bool {
+    let n = ast.decls.get(d);
+    n.kind().is_function()
+        && n.ty()
+            .and_then(|t| ast.types.proto(ast.types.canonical(t)))
+            .is_some_and(|p| p.info().cc() == kiln_ast::types::CallConv::VectorCall)
+}
+
 /// Whether function `d` is the global `main` of a hosted implementation
 /// (clang `FunctionDecl::isMain`: a freestanding one has no `main`, so
 /// `const char *main()` there is `_Z4mainv`).
@@ -1466,6 +1663,69 @@ fn is_main_name(ast: &Ast, d: DeclId) -> bool {
 /// scope.
 pub fn is_unmangled(ast: &Ast, d: DeclId) -> bool {
     unmangled(ast, d, true)
+}
+
+/// True if `d` is a specialization of a function template that takes C
+/// language linkage from an explicit instantiation written in an `extern
+/// "C"` block. A template has C++ linkage ([temp.pre]/6), and clang mangles
+/// its specializations.
+pub(crate) fn is_c_specialization(ast: &Ast, d: DeclId) -> bool {
+    is_function_kind(ast.decls.get(d).kind()) && ast.spec_info(d).is_some() && is_extern_c(ast, d)
+}
+
+/// [`effective_ctx`] of `d`, looking through linkage specifications and
+/// `export`.
+fn enclosing_scope(ast: &Ast, d: DeclId) -> Option<DeclId> {
+    let mut c = effective_ctx(ast, d);
+    while let Some(ctx) = c
+        && matches!(ast.decls.get(ctx).kind(), DeclKind::LinkageSpec | DeclKind::Export)
+    {
+        c = ast.decls.get(ctx).ctx();
+    }
+    c
+}
+
+/// Whether `ns` is the namespace `::std`.
+fn is_std_namespace(ast: &Ast, ns: DeclId) -> bool {
+    ast.decls.get(ns).kind() == DeclKind::Namespace
+        && decl_name(ast, ns) == "std"
+        && enclosing_scope(ast, ns)
+            .is_none_or(|p| ast.decls.get(p).kind() == DeclKind::TranslationUnit)
+}
+
+/// Whether `t` is the class template `::std::allocator`, abbreviated `Sa`.
+pub(crate) fn is_std_allocator(ast: &Ast, t: DeclId) -> bool {
+    ast.decls.get(t).kind() == DeclKind::ClassTemplate
+        && decl_name(ast, t) == "allocator"
+        && enclosing_scope(ast, t).is_some_and(|n| is_std_namespace(ast, n))
+}
+
+/// Whether template `t` has constraints that its specializations' names
+/// hold: a requires-clause, of the head or trailing, or a constrained
+/// parameter.
+pub(crate) fn is_constrained_template(ast: &Ast, t: DeclId) -> bool {
+    let Some(info) = ast.template_info(t) else { return false };
+    let list = ast.templates.param_list(info.params);
+    list.requires.is_some()
+        || info.pattern.is_some_and(|p| has_trailing_requires(ast, p))
+        || ast
+            .lists
+            .iter::<DeclId>(list.params)
+            .any(|p| ast.template_parm(p).is_some_and(|x| x.constraint.is_some()))
+}
+
+/// Whether function `d`, or what it was instantiated from, has a trailing
+/// requires-clause.
+pub(crate) fn has_trailing_requires(ast: &Ast, d: DeclId) -> bool {
+    let mut at = Some(d);
+    for _ in 0..64 {
+        let Some(f) = at else { return false };
+        if ast.redecls_of(f).any(|r| ast.templates.trailing_requires.contains(r)) {
+            return true;
+        }
+        at = ast.instantiated_from(f);
+    }
+    true
 }
 
 /// [`is_unmangled`], ignoring abi tags when `tags` is false.
@@ -1503,6 +1763,11 @@ fn unmangled(ast: &Ast, d: DeclId, tags: bool) -> bool {
         }
         _ => false,
     }
+}
+
+/// Whether variable `d` has abi tags, its own or implicit from its type.
+pub(crate) fn var_has_tags(ast: &Ast, d: DeclId) -> bool {
+    abi_tags(ast, d).is_some() || var_type_has_tags(ast, d)
 }
 
 /// Whether the type of variable `d` mentions an abi-tagged entity.
@@ -1557,6 +1822,11 @@ pub fn enclosing_function(ast: &Ast, d: DeclId) -> Option<DeclId> {
 /// instantiation (clang `InstantiateAttrs`), so the attribute is read
 /// when no label is recorded.
 pub fn asm_label(ast: &Ast, d: DeclId) -> Option<String> {
+    asm_label_bytes(ast, d).map(|l| String::from_utf8_lossy(l).into_owned())
+}
+
+/// The bytes of [`asm_label`] as written: a label need not be UTF-8.
+pub(crate) fn asm_label_bytes(ast: &Ast, d: DeclId) -> Option<&[u8]> {
     let f = ast.first(d);
     let l = match ast.decls.cold.asm_label.get(f) {
         Some(l) => *l,
@@ -1568,7 +1838,7 @@ pub fn asm_label(ast: &Ast, d: DeclId) -> Option<String> {
         }
         None => return None,
     };
-    Some(String::from_utf8_lossy(ast.strings.bytes(l)).into_owned())
+    Some(ast.strings.bytes(l))
 }
 
 /// The `abi_tag` tags of `d` (sorted, unique, `,`-separated), from any
@@ -1583,7 +1853,7 @@ pub fn asm_label(ast: &Ast, d: DeclId) -> Option<String> {
 /// not (spec/abi.md §8.15). Declaration ids are allocated in creation
 /// order, so the instantiated member and the pattern definition compare by
 /// id.
-fn abi_tags(ast: &Ast, d: DeclId) -> Option<&str> {
+pub(crate) fn abi_tags(ast: &Ast, d: DeclId) -> Option<&str> {
     let mut work: Vec<(DeclId, Option<DeclId>)> = vec![(d, None)];
     let mut steps = 0;
     while let Some((cur, member)) = work.pop() {
@@ -1614,9 +1884,9 @@ fn abi_tags(ast: &Ast, d: DeclId) -> Option<&str> {
         let instantiated = is_function_kind(ast.decls.get(cur).kind())
             && (ast.instantiated_from(f).is_some()
                 || member_tmpl.is_some()
-                || ast.spec_info(f).is_some_and(|(_, s)| {
-                    s.kind != kiln_ast::templates::SpecKind::ExplicitSpecialization
-                }));
+                || ast
+                    .spec_info(f)
+                    .is_some_and(|(_, s)| s.kind != SpecKind::ExplicitSpecialization));
         if instantiated {
         } else if def_only {
             if let Some(t) = ast.definition(cur).and_then(tag_of) {
@@ -1799,6 +2069,25 @@ fn const_object_type(ast: &Ast, ty: QualType) -> QualType {
         QualType::new(c.ty(), c.quals_bits() | Quals::CONST.bits())
     } else {
         c.without_quals()
+    }
+}
+
+/// The discriminator indices of the static locals of a unit: each static
+/// local handed in is numbered among those of the same name in the same
+/// function that were handed in before it. Code generation hands them in as
+/// it emits them, [`crate::unit_symbols`] as they are declared.
+#[derive(Default, Debug)]
+pub struct StaticLocalNumbers {
+    counts: FxHashMap<(Option<DeclId>, String), u32>,
+}
+
+impl StaticLocalNumbers {
+    /// The index of static local `d` (first declaration), the next of its
+    /// name in its function. Ask once for each.
+    pub fn number(&mut self, ast: &Ast, d: DeclId) -> u32 {
+        let n = self.counts.entry((enclosing_function(ast, d), decl_name(ast, d))).or_insert(0);
+        *n += 1;
+        *n - 1
     }
 }
 
@@ -2349,14 +2638,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
         {
             return Some(c);
         }
-        let mut c = effective_ctx(self.ast, d);
-        while let Some(ctx) = c {
-            match self.ast.decls.get(ctx).kind() {
-                DeclKind::LinkageSpec | DeclKind::Export => c = self.ast.decls.get(ctx).ctx(),
-                _ => return Some(ctx),
-            }
-        }
-        None
+        enclosing_scope(self.ast, d)
     }
 
     /// The class of member-like constrained friend template `t`, one
@@ -2419,11 +2701,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
     }
 
     fn is_std(&self, ns: DeclId) -> bool {
-        self.ast.decls.get(ns).kind() == DeclKind::Namespace
-            && decl_name(self.ast, ns) == "std"
-            && self
-                .parent(ns)
-                .is_none_or(|p| self.ast.decls.get(p).kind() == DeclKind::TranslationUnit)
+        is_std_namespace(self.ast, ns)
     }
 
     /// The Itanium standard abbreviation of `d` ([abi:mangling.compression],
@@ -2542,6 +2820,9 @@ impl<'a, 'b> Mangler<'a, 'b> {
         let is_fn = is_function_kind(n.kind());
         if is_fn && ((is_extern_c(ast, d) && !ast.is_overloadable(d)) || is_main_name(ast, d)) {
             // Unmangled functions appear in local names by source name only.
+            if is_c_specialization(ast, d) {
+                self.anon.note_divergence();
+            }
             self.source_name(&decl_name(ast, d));
             return;
         }
@@ -2552,6 +2833,9 @@ impl<'a, 'b> Mangler<'a, 'b> {
             return;
         }
         self.encoding_stack.push(first);
+        if is_fn {
+            self.anon.note_function(ast, d);
+        }
         let saved_extra = self.extra_tags.take();
         if is_fn {
             // Implicit tags: those of the return type that the name and
@@ -3352,6 +3636,10 @@ impl<'a, 'b> Mangler<'a, 'b> {
             && self.ast.decls.decomp_bindings(d).is_none()
             && anon_union_var_field(self.ast, d).is_none()
         {
+            if self.ast.decls.get(d).name().as_ident().is_none() {
+                // clang marks identifiers only.
+                self.anon.note_divergence();
+            }
             self.out.push('L');
             true
         } else {
@@ -3699,6 +3987,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
                     self.source_name("_GLOBAL__N_1");
                     return;
                 }
+                self.anon.note_tag(ast, d);
                 let suppressed = self.is_suppressed_anon_tag(d)
                     && ast.decls.typedef_for_anon(ast.first(d)).is_some();
                 let nm = if suppressed { String::new() } else { decl_name(ast, d) };
@@ -3759,6 +4048,9 @@ impl<'a, 'b> Mangler<'a, 'b> {
             return;
         }
         self.anon.visit(d);
+        if data.mangling.context.is_none() {
+            self.anon.note_closure(ast, d, number);
+        }
         self.out.push_str("Ul");
         self.lambda_sig(data.call_op);
         self.out.push('E');
@@ -4614,6 +4906,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
                     Self::same_const_object_type(ast, object, target)
                 }));
         let conv = frozen_conversion || (top && ((designated.is_some() && !is_ref) || converted));
+        self.anon.note_conversion(converted, context);
         let wrap = top && (!is_ref || !whole || conv);
         if wrap {
             self.out.push('X');

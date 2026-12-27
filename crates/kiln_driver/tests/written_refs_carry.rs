@@ -1134,6 +1134,29 @@ fn preferred_type_costs_the_image(name: &str, holders: &[(&str, String)]) {
     });
 }
 
+/// A later argument that names only an enumeration cannot restore the
+/// image lost when the first argument completed W<X> (§18.8, WP-6602).
+#[test]
+fn preferred_type_later_argument_cannot_restore_the_image() {
+    let dir = scratch("module-preferred-type-later");
+    let unit = "export module pt;\n\
+                export {\n\
+                struct X {}; enum class K { a };\n\
+                template <class T> struct W { using type = T; friend int hidden(W) { return 1; } };\n\
+                struct P {\n\
+                  __attribute__((preferred_type(W<X>::type))) unsigned a : 3;\n\
+                  __attribute__((preferred_type(K))) unsigned b : 3;\n\
+                };\n}\n";
+    std::fs::write(dir.join("pt.cppm"), unit).unwrap();
+    let build = ["-std=c++20", "-fkiln-bmi-image", "-v", "--precompile"];
+    let input = ["-x", "c++-module", "pt.cppm", "-o", "pt.pcm"];
+    for flags in PREFERRED_TYPE_RUNS {
+        let made = kiln(&dir, &[&build[..], flags, &input].concat());
+        assert_eq!(made.code, 0, "{flags:?}\n{}", made.stderr);
+        assert!(made.stderr.contains(PREFERRED_TYPE_MADE), "{flags:?}\n{}", made.stderr);
+    }
+}
+
 /// §18.8 (WP-6602): an argument that creates or completes a declaration
 /// costs the unit its image, with the table on and off: a member class or
 /// enumeration of a specialization, a specialization that only an

@@ -375,7 +375,12 @@ use locs::{FileRec, LocTable, SlocRec};
 /// block-scope using-declaration has a record that names it, unless one of
 /// them cannot be carried. An older image has records of the shadows an
 /// expression names alone, and no names in them.
-pub const IMAGE_VERSION: u32 = 291;
+/// Version 292 (WP-5770) carries what instantiations find in the object's
+/// class for the first name of a member-access qualifier (`object_sites`,
+/// after `def_only`) in `refs`.
+/// Version 293 (WP-6254) carries where the counted misses of a key stand,
+/// behind its skipped places (§18.14.15): five more reason values.
+pub const IMAGE_VERSION: u32 = 293;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

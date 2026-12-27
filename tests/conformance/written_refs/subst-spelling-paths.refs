@@ -366,6 +366,7 @@ keys  key=sat:MappedN@55:27<n::X> place=written:concept@56:15
 keys  key=sat:MappedN@55:27<n::X> root[0]=true
 keys  key=sat:MappedN@55:27<n::X> spelling arg[0]=written:n::X
 keys  key=sat:MappedN@55:27<n::X> unaccounted-misses=1
+keys  key=sat:MappedN@55:27<n::X> miss-at=55:37 reason=miss-in-constraint
 keys  key=sat:P@43:46@43:46<n::X> rows=0 unaccounted=0 cert=1
 keys  key=sat:P@43:46@43:46<n::X> delegation=sat:HasType@39:27<n::X>
 keys  key=sat:P@43:46@43:46<n::X> place=written:nns@44:15
@@ -382,6 +383,7 @@ keys  key=sat:tc@45:15<n::X> place=written:expr@46:15
 keys  key=sat:tc@45:15<n::X> root[0]=HasType<n::X>
 keys  key=sat:tc@45:15<n::X> spelling arg[0]=canonical-only:deduced
 keys  key=sat:tc@45:15<n::X> unaccounted-misses=1
+keys  key=sat:tc@45:15<n::X> miss-at=45:15 reason=miss-in-key
 keys  key=var-init:HasFmt::value@70:21<int> rows=1 unaccounted=0 cert=1
 keys  key=var-init:HasFmt::value@70:21<int> place=subst:base-clause:UsesFmt@72:26<int>
 keys  key=var-init:HasFmt::value@70:21<int> place=unplaced reason=class-definition

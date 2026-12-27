@@ -57,6 +57,10 @@ impl Substituter<'_, '_, '_> {
     ///   class `D<int>` ([class.access.base]/5, [class.protected]; clang's
     ///   `TransformUnresolvedLookupExpr` transforms the naming class), not
     ///   the pattern's, which no specialization's member derives from;
+    /// - one with an element found through a using-declaration of the
+    ///   template (`using ns::f; R (*p)(T) = &f;`), in every mode: the use
+    ///   resolving it names the instantiation's shadow (spec/ast.md §8.8,
+    ///   WP-6763);
     /// - while written references are recorded, one whose written name the
     ///   pattern recorded `DEPENDENT`: a set resolved only by its use
     ///   against a dependent target (an argument of a dependent call, an
@@ -83,11 +87,25 @@ impl Substituter<'_, '_, '_> {
         {
             return true;
         }
+        if self.finds_template_shadow(x) {
+            return true;
+        }
         let refs = &self.sema.ast.written_refs;
         refs.has_pattern_nodes()
             && refs
                 .pattern_entry(PatternNode::Expr(x))
                 .is_some_and(|w| refs.get(w).flags & REF_DEPENDENT != 0)
+    }
+
+    /// Whether the unresolved name `e` has an element found through a
+    /// using-declaration of a template (one that an instantiation
+    /// introduces again).
+    fn finds_template_shadow(&self, e: ExprId) -> bool {
+        self.sema
+            .ast
+            .unresolved_found_pairs(e)
+            .filter_map(|p| p.1)
+            .any(|s| self.sema.ast.decls.get(s).has(kiln_ast::decl::DeclFlags::DEPENDENT_CTX))
     }
 
     /// A copy of the non-dependent overload set `c` (see
@@ -1131,7 +1149,9 @@ impl Substituter<'_, '_, '_> {
                     None => self.callee(e),
                 }
             }
-            ExprKind::MemberExpr => self.subst_member_expr(e, n, loc, end),
+            ExprKind::MemberExpr => {
+                self.with_object_lookup(e, loc, |s| s.subst_member_expr(e, n, loc, end))
+            }
             ExprKind::CXXPseudoDestructorExpr => {
                 // The object expression's failure is its own sites' to
                 // account, as for any member access (WP-5029).
@@ -1144,7 +1164,10 @@ impl Substituter<'_, '_, '_> {
                     }
                 };
                 let before = self.sema.active_attempt_evidence_mark();
-                let r = self.pseudo_destructor_expr(e, base, loc);
+                let r = self.with_object_lookup(e, loc, |s| {
+                    s.note_site_object(loc, base, arrow);
+                    s.pseudo_destructor_expr(e, base, loc)
+                });
                 if let Ok(x) = r
                     && self.sema.ast.exprs.get(x).kind() == ExprKind::CXXPseudoDestructorExpr
                 {
@@ -1175,7 +1198,7 @@ impl Substituter<'_, '_, '_> {
                 r
             }
             ExprKind::CXXDependentScopeMemberExpr => {
-                self.subst_dependent_scope_member_expr(e, n, loc)
+                self.with_object_lookup(e, loc, |s| s.subst_dependent_scope_member_expr(e, n, loc))
             }
             ExprKind::DependentScopeDeclRefExpr => {
                 self.subst_dependent_scope_decl_ref_expr(e, n, loc)
@@ -2090,6 +2113,7 @@ impl Substituter<'_, '_, '_> {
         // from the substituted `x` ([over.ref]/1).
         let base = if arrow { self.sema.arrow_chain_object(orig_base) } else { orig_base };
         let (base, this_at) = self.member_base_deferred(base)?;
+        self.note_site_object(loc, base, arrow);
         // A member splice `x.[: r :]` resolved in the pattern
         // designates its member ([expr.ref]/7, [expr.prim.splice]):
         // the access is formed again from the substituted object
@@ -2285,6 +2309,7 @@ impl Substituter<'_, '_, '_> {
         let mut arrow = n.aux() & 1 != 0;
         let relook = self.pattern_object_dependent(orig_base, arrow);
         let (mut base, this_at) = self.member_base_deferred(orig_base)?;
+        self.note_site_object(loc, base, arrow);
         let orig_q = self.sema.ast.templates.expr_nns.get(e).copied();
         let qual = match orig_q {
             Some(q) => {
@@ -5105,11 +5130,43 @@ impl Substituter<'_, '_, '_> {
     /// Its naming class is instantiated too (`&D::f<T>` in `D<T>` names
     /// `D<int>`'s member); one still dependent (or not found) stays the
     /// pattern's, as when `c` is shared.
+    /// A pattern's using-shadow becomes the instantiation's
+    /// ([`Self::instantiated_shadow`]), that of a block-scope
+    /// using-declaration too, which the node itself does not list
+    /// ([`Self::keep_unresolved_found`]); one whose instantiation is not
+    /// found stays.
     fn keep_ule_found(&mut self, c: ExprId, r: ExprId) {
-        let Some(mut f) = self.sema.ovl.ule_found.get(&c).cloned() else { return };
-        if self.sema.ast.unresolved_decls(r) != self.sema.ast.unresolved_decls(c) {
-            return;
-        }
+        let from = self.sema.ast.unresolved_decls(c);
+        let decls = self.sema.ast.unresolved_decls(r);
+        let mut f = match self.sema.ovl.ule_found.get(&c) {
+            Some(f) if from == decls => f.clone(),
+            f if self.finds_template_shadow(c) => {
+                // What `c` found, for each declaration of `r`: in place, or
+                // by entity when the lists have another length.
+                let found: Vec<DeclId> = if let Some(f) = f {
+                    f.found.clone()
+                } else {
+                    let pairs = self.sema.ast.unresolved_found_pairs(c);
+                    pairs.map(|(d, s)| s.unwrap_or(d)).collect()
+                };
+                let ast = &self.sema.ast;
+                let slot = |i: usize, d: DeclId| {
+                    let at = if from.len() == decls.len() {
+                        Some(i)
+                    } else {
+                        from.iter().position(|&x| ast.first(x) == ast.first(d))
+                    };
+                    at.and_then(|i| found.get(i).copied())
+                        .filter(|&s| ast.decls.get(s).kind() == DeclKind::UsingShadow)
+                        .unwrap_or(d)
+                };
+                crate::overload::UleFound {
+                    found: decls.iter().enumerate().map(|(i, &d)| slot(i, d)).collect(),
+                    naming: None,
+                }
+            }
+            _ => return,
+        };
         if let Some(n) = f.naming {
             let loc = self.sema.ast.exprs.get(c).loc();
             if let Ok(n) = self.find_instantiated_decl(n, loc)
@@ -5118,13 +5175,11 @@ impl Substituter<'_, '_, '_> {
                 f.naming = Some(n);
             }
         }
-        let decls = self.sema.ast.unresolved_decls(r);
         for (slot, &d) in f.found.iter_mut().zip(&decls) {
             if self.sema.kind_of(*slot) == DeclKind::UsingShadow
                 && self.sema.ast.decls.get(*slot).has(kiln_ast::decl::DeclFlags::DEPENDENT_CTX)
-                && let Some(x) = self.instantiated_shadow(*slot, d)
             {
-                *slot = x;
+                *slot = self.instantiated_shadow(*slot, d).unwrap_or(*slot);
             }
         }
         self.sema.ovl.ule_found.insert(r, f);
@@ -5133,10 +5188,13 @@ impl Substituter<'_, '_, '_> {
     /// The unresolved name `r` rebuilt from `c` keeps what `c`'s lookup
     /// found for the declarations they share (spec/ast.md §8.8): element
     /// by element when the lists have one length (each declaration
-    /// instantiated in place), else by entity. A using-shadow that is a
-    /// member of a class template's pattern becomes the instantiated
-    /// class's shadow ([`Self::instantiated_shadow`]); one whose
-    /// instantiation is not found is dropped.
+    /// instantiated in place), else by entity. A using-shadow of a class
+    /// template's pattern becomes the instantiation's shadow
+    /// ([`Self::instantiated_shadow`]); one whose instantiation is not
+    /// found is dropped. The shadow of a block-scope using-declaration
+    /// stays the pattern's, as the definition set of the name's entry has
+    /// it (§18.12.4.1): the call or address resolving `r` takes the
+    /// instantiation's from [`Self::keep_ule_found`].
     fn keep_unresolved_found(&mut self, c: ExprId, r: ExprId) {
         if c == r || self.sema.ast.exprs.get(r).kind() != ExprKind::UnresolvedLookupExpr {
             return;
@@ -5156,7 +5214,9 @@ impl Substituter<'_, '_, '_> {
                 pairs.iter().find(|p| self.sema.ast.first(p.0) == first).and_then(|p| p.1)
             };
             let Some(s) = shadow else { continue };
-            let s = if self.sema.ast.decls.get(s).has(kiln_ast::decl::DeclFlags::DEPENDENT_CTX) {
+            let node = self.sema.ast.decls.get(s);
+            let member = node.ctx().is_some_and(|p| self.sema.kind_of(p) == DeclKind::CXXRecord);
+            let s = if member && node.has(kiln_ast::decl::DeclFlags::DEPENDENT_CTX) {
                 match self.instantiated_shadow(s, d) {
                     Some(x) => x,
                     None => continue,
@@ -5173,7 +5233,7 @@ impl Substituter<'_, '_, '_> {
     /// specialization enclosing the substitution, a shadow a member of
     /// that specialization hides ([`Self::instantiated_shadow`],
     /// `Ast::shadow_hider`; WP-3403).
-    fn hidden_in_specialization(&self, s: DeclId, target: DeclId) -> bool {
+    fn hidden_in_specialization(&mut self, s: DeclId, target: DeclId) -> bool {
         self.sema.ast.decls.get(s).has(kiln_ast::decl::DeclFlags::DEPENDENT_CTX)
             && self
                 .instantiated_shadow(s, target)
@@ -5181,28 +5241,57 @@ impl Substituter<'_, '_, '_> {
     }
 
     /// The shadow of `target` the instantiation of pattern shadow `s`'s
-    /// using-declaration introduced, in the specialization of `s`'s class
-    /// that encloses the substitution's context. Reads only: shadows are
-    /// not in the instantiated class's member map, so
+    /// using-declaration introduced: the one of the specialization of
+    /// `s`'s class that encloses the substitution's context, or, for a
+    /// block-scope using-declaration, the one of the instantiated block
+    /// ([`Self::instantiated_local_using`]). Shadows are not in the
+    /// instantiated class's member map, so
     /// [`Self::find_instantiated_decl`] would report a member not
-    /// instantiated; `None` when there is no such specialization or
-    /// shadow.
-    fn instantiated_shadow(&self, s: DeclId, target: DeclId) -> Option<DeclId> {
+    /// instantiated; `None` when there is no such specialization,
+    /// using-declaration or shadow.
+    fn instantiated_shadow(&mut self, s: DeclId, target: DeclId) -> Option<DeclId> {
+        let parent = self.sema.ast.decls.get(s).ctx()?;
+        let u = self.sema.ast.shadow_using(s)?;
+        let iu = if self.sema.kind_of(parent) == DeclKind::CXXRecord {
+            self.instantiated_class_using(u, parent)?
+        } else {
+            self.instantiated_local_using(u)?
+        };
         let ast = &self.sema.ast;
-        let parent = ast.decls.get(s).ctx()?;
-        let u = ast.shadow_using(s)?;
         let first = ast.first(ast.strip_shadow(target));
+        ast.using_shadows(iu).find(|&t| ast.first(ast.strip_shadow(t)) == first)
+    }
+
+    /// The instantiation of using-declaration `u`, a member of class
+    /// pattern `parent`, in the specialization that encloses the
+    /// substitution's context.
+    fn instantiated_class_using(&self, u: DeclId, parent: DeclId) -> Option<DeclId> {
+        let ast = &self.sema.ast;
         let mut at = Some(self.sema.ctx);
         while let Some(x) = at {
             if ast.decls.get(x).kind() == DeclKind::CXXRecord
                 && self.instantiated_from_parent(x, parent)
             {
-                let iu = self.find_member_of(x, u)?;
-                return ast.using_shadows(iu).find(|&t| ast.first(ast.strip_shadow(t)) == first);
+                return self.find_member_of(x, u);
             }
             at = ast.decls.get(x).ctx();
         }
         None
+    }
+
+    /// The instantiation of block-scope using-declaration `u`, made by
+    /// this substitution (`Self::local_using_decl`) or, for a deferred
+    /// constraint on a lambda or local class member, by the substitution
+    /// of an enclosing function
+    /// ([`Self::maybe_seed_enclosing_locals`]).
+    fn instantiated_local_using(&mut self, u: DeclId) -> Option<DeclId> {
+        if !self.locals.contains_key(&u) {
+            self.maybe_seed_enclosing_locals(u);
+        }
+        match self.locals.get(&u) {
+            Some(&super::DeclOrPack::Decl(x)) => Some(x),
+            _ => None,
+        }
     }
 
     /// A name `e` found as a block-scope dependent using-declarator
@@ -5455,9 +5544,7 @@ impl Substituter<'_, '_, '_> {
             // specialization is named, outside the template's namespace.
             // Explicit template arguments stay on the name for the call.
             let r = self.sema.builder().unresolved_lookup(name, &decls, true, None, targs, n.loc());
-            if let Some(f) = self.sema.ovl.ule_found.get(&c).cloned() {
-                self.sema.ovl.ule_found.insert(r, f);
-            }
+            self.keep_ule_found(c, r);
             self.keep_unresolved_found(c, r);
             return Ok(r);
         }
