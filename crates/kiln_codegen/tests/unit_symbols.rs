@@ -922,16 +922,15 @@ fn compilers() -> (Vec<Real>, Vec<String>) {
                 && ask("-dumpmachine")
                     .is_some_and(|m| m.starts_with("x86_64") && m.contains("linux"))
         });
-        match found {
-            Some(command) => out.push(Real { command, compiler: Compiler::gnu(v) }),
-            None => {
-                let listed = std::env::var("KILN_REQUIRE_GNU").unwrap_or_default();
-                assert!(
-                    !listed.split_whitespace().any(|l| l == v.to_string()),
-                    "KILN_REQUIRE_GNU lists {v} but g++-{v} is missing"
-                );
-                missing.push(format!("g++-{v}"));
-            }
+        if let Some(command) = found {
+            out.push(Real { command, compiler: Compiler::gnu(v) });
+        } else {
+            let listed = std::env::var("KILN_REQUIRE_GNU").unwrap_or_default();
+            assert!(
+                !listed.split_whitespace().any(|l| l == v.to_string()),
+                "KILN_REQUIRE_GNU lists {v} but g++-{v} is missing"
+            );
+            missing.push(format!("g++-{v}"));
         }
     }
     (out, missing)

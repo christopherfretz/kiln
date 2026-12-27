@@ -236,6 +236,7 @@ fn rows(src: &str, gnu: Compiler) -> Result<(ParsedTu, Vec<Row>), Vec<String>> {
         ..ParseOptions::default()
     };
     let tu = try_parse_in(&sm, src, &opts)?;
+    #[expect(clippy::disallowed_methods, reason = "position: compared with the lines of nm")]
     let line = |d: DeclId| Some(sm.line_col(tu.ast.decls.get(d).loc())?.line);
     // Its declarations, and those of what it is instantiated from.
     let lines = |s: &Subject| match s {
@@ -318,7 +319,7 @@ fn judge(ast: &Ast, src: &str, rows: &[Row], e: &Evidence) -> Verdict {
                     (None, Some(c)) => calls.get(&c).is_some_and(|op| same_closure(&n, op)),
                     (None, None) if *role == Role::StructorComdat => {
                         // Its group holds what is defined at the line.
-                        e.groups.get(&n).is_some_and(|g| !g.is_disjoint(&here))
+                        e.groups.get(&n).is_some_and(|g| !g.is_disjoint(here))
                     }
                     (None, None) => here.contains(&n),
                 };

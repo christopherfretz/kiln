@@ -25,7 +25,7 @@ every! {
 
 every_text! {
     /// The initializer.
-    enum Initializer: (&'static str, &'static str) {
+    enum Form: (&'static str, &'static str) {
         Constant => ("int @", " = 3"),
         Zero => ("int @", ""),
         Literal => ("const char* @", " = \"text\""),
@@ -199,9 +199,9 @@ impl Kind {
     }
 
     /// The program that defines and uses such a variable.
-    fn program(self, i: Initializer) -> Option<String> {
+    fn program(self, i: Form) -> Option<String> {
         let (ty, init) = i.text();
-        let of_function = i == Initializer::LoadOfParameter;
+        let of_function = i == Form::LoadOfParameter;
         if self.in_class() && init.starts_with('(') || of_function && !self.is_local() {
             return None;
         }
@@ -258,7 +258,7 @@ void* use() {{ return f(1); }}"
 pub(super) fn cells() -> Vec<Cell> {
     let mut out = Vec::new();
     for &k in Kind::ALL {
-        for &i in Initializer::ALL {
+        for &i in Form::ALL {
             if let Some(src) = k.program(i) {
                 out.push(Cell { name: format!("{k:?}-{i:?}"), src });
             }

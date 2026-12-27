@@ -224,7 +224,7 @@ impl<'a> Walk<'a> {
         let stmts = &ast.stmts;
         match stmts.get(s).kind() {
             StmtKind::CompoundStmt => {
-                self.stmts.extend(ast.lists.iter::<StmtId>(stmts.compound_body(s)))
+                self.stmts.extend(ast.lists.iter::<StmtId>(stmts.compound_body(s)));
             }
             StmtKind::DeclStmt => {
                 for d in ast.lists.iter::<DeclId>(stmts.decl_stmt_decls(s)) {
