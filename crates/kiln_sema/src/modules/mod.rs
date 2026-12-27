@@ -696,6 +696,7 @@ impl Sema<'_, '_> {
         let e = self.builder().export_decl(ctx, loc);
         self.scopes.push(Scope::new(ScopeKind::LinkageSpec, Some(e)));
         self.ctx = e;
+        self.open_lexical_block(e);
         if let Some(f) = self.modules.frames.last_mut() {
             f.exports.push((e, loc));
         }
@@ -717,6 +718,7 @@ impl Sema<'_, '_> {
     /// ([module.interface]/3, /2). `block` is true for `export { ... }`
     /// (clang adds the "export block begins here" note only then).
     pub fn act_on_finish_export(&mut self, e: DeclId, block: bool) {
+        self.close_lexical_block();
         self.scopes.pop();
         self.ctx = self.ast.decls.get(e).ctx().unwrap_or(self.ast.tu);
         let mut loc = self.ast.decls.get(e).loc();

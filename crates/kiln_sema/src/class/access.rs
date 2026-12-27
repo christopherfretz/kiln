@@ -205,6 +205,19 @@ impl Sema<'_, '_> {
             .unwrap_or_default()
     }
 
+    /// Whether `pred` holds for a declaration class `r` befriends
+    /// ([`Self::friends_of`], without the list).
+    pub(crate) fn any_friend_of(&self, r: DeclId, pred: impl Fn(DeclId) -> bool) -> bool {
+        let def = self.ast.definition(r).unwrap_or(r);
+        let mut open =
+            self.classes.iter().rev().chain(self.suspended_classes.iter().rev().flatten());
+        if let Some(b) = open.find(|b| same_class(self, b.record, def)) {
+            return b.friends.iter().any(|&f| pred(f));
+        }
+        let done = self.ast.decls.cold.friends.get(def);
+        done.is_some_and(|&l| self.ast.lists.iter::<DeclId>(l).any(pred))
+    }
+
     /// clang `GetFriendKind`: whether the context is a friend of `class`.
     fn is_friend(&self, ec: &EffectiveContext, class: DeclId) -> bool {
         self.friends_of(class).into_iter().any(|f| {

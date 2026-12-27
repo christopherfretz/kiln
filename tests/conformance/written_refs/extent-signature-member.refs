@@ -330,7 +330,10 @@ keys  key=partial:PartSig@56:27<int, IC<bool, true>> place=unplaced reason=unrec
 keys  key=partial:PartSig@56:27<int, IC<bool, true>> root[0]=int
 keys  key=partial:PartSig@56:27<int, IC<bool, true>> root[1]=decltype(sig_member(int{}))
 keys  key=partial:PartSig@56:27<int, IC<bool, true>> unaccounted-misses=1
-keys  key=partial:PartSig@56:27<long, IC<bool, true>> rows=1 unaccounted=1 failed cert=0
+keys  key=partial:PartSig@56:27<long, IC<bool, true>> rows=1 unaccounted=2 failed cert=0
+keys  key=partial:PartSig@56:27<long, IC<bool, true>> skipped=1 unrecorded=0 text-only=0 through=0
+keys  key=partial:PartSig@56:27<long, IC<bool, true>> skipped-reason=unknown:1
+keys  key=partial:PartSig@56:27<long, IC<bool, true>> skipped-at=56:35 reason=unknown
 keys  key=partial:PartSig@56:27<long, IC<bool, true>> fail=mismatch
 keys  key=partial:PartSig@56:27<long, IC<bool, true>> place=written:nns@76:39
 keys  key=partial:PartSig@56:27<long, IC<bool, true>> place=unplaced reason=unrecorded-selection

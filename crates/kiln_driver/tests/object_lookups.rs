@@ -4,6 +4,8 @@
 
 #![forbid(unsafe_code)]
 
+#[path = "object_lookups/guards.rs"]
+mod guards;
 mod scratch;
 
 use kiln_ast::names::DeclName;
@@ -1000,8 +1002,8 @@ template <class T, class C> void f() {{
 }
 
 /// A chain that ends in its qualifier and is no member access, also in the
-/// argument of a macro. `^^N::fn` has no name row behind the qualifier. A name
-/// there that is no macro cannot hide a destructor name.
+/// argument of a macro. WP-5560 records the name behind a reflection
+/// qualifier, so a macro boundary at that name can now refuse the edit.
 #[test]
 fn a_qualifier_without_a_name_behind() {
     let macros = "#define ID(...) __VA_ARGS__\n#define NAME fn\n";
@@ -1025,7 +1027,7 @@ fn a_qualifier_without_a_name_behind() {
             assert_eq!(respelled(fe, "In", 1, &["acme", "In"], false), Ok(()), "{what}");
         });
     }
-    // With a macro in it, the spelling can only be kept, which asks nothing.
+    // The whole operand can be kept inside a single macro argument.
     for (label, code) in [
         ("argument", "constexpr auto r = ID(^^In::fn);"),
         ("argument_end", "constexpr auto r = ^^ID(In)::fn;"),
@@ -1039,7 +1041,14 @@ fn a_qualifier_without_a_name_behind() {
             let session = RequalSession::new(fe.ast, fe.sm, record, &NsCounterfactual::NONE);
             let row = component(fe, 8, "In");
             let kept = respell_admissible_projected(&session, row, 0, false);
-            assert_eq!(kept, Ok(Vec::new()), "{what}");
+            let expected = match label.as_str() {
+                "object_lookup_kept_argument_end" => {
+                    Err(RequalReason::QualifierIsMacro(fe.ast.symbols().intern("ID")))
+                }
+                "object_lookup_kept_macro" => Err(RequalReason::InsideMacroInvocation),
+                _ => Ok(Vec::new()),
+            };
+            assert_eq!(kept, expected, "{what}");
             // What the macro has behind its parameter is not looked at, but
             // `^^` in front of it is part of no member access.
             if label == "object_lookup_kept_argument_end" {

@@ -92,6 +92,7 @@ pub(super) fn both<T>(session: &RequalSession<'_, '_>, query: impl Fn() -> T) ->
         return (query(), None);
     }
     let (without, refused) = state.watch(|| state.run(Mode::Without, &query));
+    // Clear the outer trace defensively. The next watch also resets it.
     state.refused.set(false);
     (without, refused.then(|| state.run(Mode::With, &query)))
 }
@@ -118,6 +119,8 @@ pub(super) fn settled_landings(
     let (without, mut with) = (without?, with?);
     with.before_object_lookup = without.admissible();
     for (landing, before) in with.landings.iter_mut().zip(&without.landings) {
+        // Preserve earlier failures explicitly even though the object check
+        // currently runs last and an earlier error returns immediately.
         if before.verdict.is_err() {
             landing.verdict = before.verdict;
         }
@@ -352,7 +355,8 @@ fn follows_no_access(session: &RequalSession<'_, '_>, terminal: WrittenRefId) ->
     let first =
         if rooted { refs.global_colon(chain[0]) } else { Some(refs.get(chain[0]).range.lo) };
     match first.and_then(|at| token_before(session, at)) {
-        // A `::` here would be behind a component that has no row.
+        // Keep the `::` check defensively. A component without a row
+        // currently has a Specifier link, rejected before this point.
         Some(TokKind::Punct(punct)) => {
             !matches!(punct, Punct::Period | Punct::Arrow | Punct::ColonColon)
         }

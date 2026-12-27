@@ -14,9 +14,9 @@ use kiln_ast::decl::{DeclFlags, DeclKind, InitStyle, VarSpec, VarStorage};
 use kiln_ast::expr::{BinaryOp, ExprKind, NonOdrUse, Radix, UnaryOp, ValueCategory};
 use kiln_ast::ids::ArgListId;
 use kiln_ast::names::DeclName;
-use kiln_ast::stmt::{ExpansionData, ExpansionForm, StmtKind};
+use kiln_ast::stmt::{ExpansionCount, ExpansionData, ExpansionForm, StmtKind};
 use kiln_ast::types::{AutoKeyword, Quals};
-use kiln_ast::{DeclHead, DeclId, ExprId, ListId, QualType, StmtId};
+use kiln_ast::{DeclHead, DeclId, ExprId, ListId, QualType, RawId, StmtId};
 use kiln_diag::{DiagClass, DiagId};
 use kiln_oven::{EvalContext, EvalKind};
 use kiln_source::Loc;
@@ -37,11 +37,24 @@ use crate::templ::subst::{SubstFail, SubstResult, Substituter};
 /// size is counted by evaluating `begin + i != end` for each `i`.
 const MAX_ITERATING: u64 = 1 << 20;
 
+/// N of an iterating expansion statement, and the probes that counted it:
+/// the entries of [`ExpansionData::count`] after the first three.
+struct Counted {
+    n: u64,
+    form: ExpansionCount,
+    probes: Vec<ExprId>,
+}
+
+/// The statement's probes as they are kept: [`ExpansionData::count_form`]
+/// and the entries of [`ExpansionData::count`].
+type CountProbes = (ExpansionCount, Vec<ExprId>);
+
 /// The outcome of [`Sema::expansion_count_elements`] when it does not
 /// fall back.
 enum OnePass {
-    /// The count reached `end`: the elements, in order.
-    Elements(Vec<Element>),
+    /// The count reached `end`: the elements, in order, and the tests
+    /// kept.
+    Elements(Vec<Element>, CountProbes),
     /// The 2^20 element limit was hit (diagnosed).
     Capped,
 }
@@ -279,6 +292,8 @@ impl Sema<'_, '_> {
             body,
             prelude: ListId::EMPTY,
             expansions: ListId::EMPTY,
+            count: ListId::EMPTY,
+            count_form: ExpansionCount::None,
             colon: h.colon,
         };
         if self.in_template() {
@@ -317,6 +332,72 @@ impl Sema<'_, '_> {
             .with_constexpr(bind != RangeBind::Runtime)
             .with_init_style(InitStyle::C);
         self.builder().var(h, ty, spec, None)
+    }
+
+    /// Retires `vars`, variables sema made for an expansion statement that
+    /// no statement names ([`Sema::retire_body_vars`]), with the uses that
+    /// still wait for the end of a full-expression.
+    pub(crate) fn retire_vars(&mut self, vars: &[DeclId]) {
+        #[cfg(feature = "held-verify-mutation")]
+        if vars.first().is_some_and(|&v| self.held_mutation_keeps(v)) {
+            return;
+        }
+        self.forget_queued_odr_uses(vars);
+        self.retire_body_vars(vars);
+    }
+
+    /// Retires `vars`, variables sema made that no statement names
+    /// ([`kiln_ast::decl::DeclArena::retire_init`]; spec/ast.md §5.1), and
+    /// their odr-use records go. Called by itself for the
+    /// variables of a body that was built and discarded: its uses waited in
+    /// a queue of its own ([`Sema::push_synth`], [`Sema::in_inst_context`]),
+    /// which is gone, and the queue of the full-expression around it, which
+    /// can hold a use per body discarded in it, need not be searched.
+    pub(crate) fn retire_body_vars(&mut self, vars: &[DeclId]) {
+        #[cfg(feature = "held-verify-mutation")]
+        if vars.first().is_some_and(|&v| self.held_mutation_keeps(v)) {
+            return;
+        }
+        debug_assert!(
+            !self.pending_odr.iter().any(|&r| vars.contains(&self.ast.exprs.decl(r))),
+            "a use of a retired variable waits in the queue"
+        );
+        self.forget_odr_uses(vars);
+        for &v in vars {
+            self.ast.decls.retire_init(v);
+        }
+    }
+
+    /// The mutation of the held-variable check's test (feature
+    /// `held-verify-mutation`, which only `kiln_driver`'s tests enable):
+    /// the variables of a function named `held_verify_kept`, or of a
+    /// function or class in one or in a class of that name, are not
+    /// retired, and `KILN_VERIFY_HELD_VARS` must report them.
+    #[cfg(feature = "held-verify-mutation")]
+    fn held_mutation_keeps(&self, v: DeclId) -> bool {
+        std::iter::successors(self.ast.decls.get(v).ctx(), |&c| self.ast.decls.get(c).ctx())
+            .filter_map(|c| self.ast.decls.get(c).name().as_ident())
+            .any(|s| self.ast.symbols().as_str(s) == "held_verify_kept")
+    }
+
+    /// The variables of function `f` declared since `first` (a
+    /// declaration id): those of a body built for `f` and discarded.
+    pub(crate) fn locals_made_since(&self, f: DeclId, first: DeclId) -> Vec<DeclId> {
+        (first.raw()..self.ast.decls.next_id().raw())
+            .map(DeclId::new)
+            .filter(|&d| self.kind_of(d) == DeclKind::Var && self.ast.decls.get(d).ctx() == Some(f))
+            .collect()
+    }
+
+    /// Retires the structured binding declaration `v` of an abandoned
+    /// destructuring and the variables that hold its bindings
+    /// ([dcl.struct.bind]/7).
+    fn retire_decomposition(&mut self, v: DeclId) {
+        let mut vars = vec![v];
+        for b in self.decomp_binding_list(v) {
+            vars.extend(self.ast.decls.binding_var(b));
+        }
+        self.retire_vars(&vars);
     }
 
     /// Whether `d` is the error of a use of an enclosing function's
@@ -364,7 +445,8 @@ impl Sema<'_, '_> {
 
     /// The `constexpr` declaration of a destructuring expansion
     /// statement over `e`, built by `f(bind)` (spec/sema.md "Expansion
-    /// statements"), always by reference ([stmt.expand]/5.3 declares
+    /// statements"; the declaration made goes to its last argument, and an
+    /// abandoned attempt's is retired), always by reference ([stmt.expand]/5.3 declares
     /// `constexpr auto&& [u...] = e`): a prvalue's temporary is bound by
     /// the automatic `constexpr` reference ([`RangeBind::Automatic`], in
     /// every mode; a reference to an automatic temporary is a constant
@@ -378,14 +460,18 @@ impl Sema<'_, '_> {
     fn expansion_fallback<T>(
         &mut self,
         e: ExprId,
-        f: impl Fn(&mut Self, RangeBind) -> Option<T>,
+        f: impl Fn(&mut Self, RangeBind, &mut Option<DeclId>) -> Option<T>,
     ) -> Option<T> {
         let attempt = |s: &mut Self, bind: RangeBind| {
             let tl = s.token_less_rollback_mark();
-            let (r, stash) = s.capturing(|s| f(s, bind));
+            let mut made = None;
+            let (r, stash) = s.capturing(|s| f(s, bind, &mut made));
             let r = r.filter(|_| !stash.has_error());
             if r.is_none() {
                 s.rollback_token_less(tl);
+                if let Some(v) = made {
+                    s.retire_decomposition(v);
+                }
             }
             (r, stash)
         };
@@ -428,16 +514,17 @@ impl Sema<'_, '_> {
     /// `*iter`. N is counted on `begin-expr` and `end-expr` as a constant
     /// expression: on the `constexpr` variables `__begin` and `__end`
     /// when they are (`__end` is not part of the rewrite: it is built
-    /// only to count, and never declared in the prelude), else on their
-    /// initializers ([`Sema::expansion_runtime_size`]). These implicit
+    /// only to count, never declared in the prelude, and retired once N is
+    /// known), else on their initializers
+    /// ([`Sema::expansion_runtime_size`]). These implicit
     /// variables follow C++26 in every mode (`Sema::expansion_vars`). The
-    /// prelude and the elements.
+    /// prelude, the elements and the probes that counted them.
     fn expansion_iterating(
         &mut self,
         e: ExprId,
         constexpr_decl: bool,
         colon: Loc,
-    ) -> Option<(Vec<StmtId>, Vec<Element>)> {
+    ) -> Option<(Vec<StmtId>, Vec<Element>, CountProbes)> {
         let bind = if constexpr_decl { RangeBind::Automatic } else { RangeBind::Runtime };
         let range_loc = self.begin_loc(e);
         let range_ty = self.ety(e);
@@ -504,36 +591,43 @@ impl Sema<'_, '_> {
         if !ok || [begin, end].iter().any(|&v| self.ast.decls.get(v).has(DeclFlags::INVALID)) {
             return None;
         }
-        let diff = self.expansion_difference_type(begin, colon)?;
-        let inc = self.expansion_increment(begin, colon).ok()?;
+        // What the wording's count needs, in [`ExpansionData::count`]'s order.
+        let mut probes = vec![self.ast.decls.var(end).and_then(|x| x.init)?];
+        let (diff, minus) = self.expansion_difference_type(begin, colon)?;
+        let (inc, inc_fn) = self.expansion_increment(begin, colon).ok()?;
+        probes.extend([minus, inc]);
         let prelude = vec![
             self.act_on_decl_stmt(&[range], range_loc),
             self.act_on_decl_stmt(&[begin], colon),
         ];
-        let n = if bind == RangeBind::Runtime {
+        let counted = if bind == RangeBind::Runtime {
             self.expansion_runtime_size(begin, end, diff, colon)?
-        } else if let Some(n) = self.expansion_size_difference(begin, end, colon) {
-            n
+        } else if let Some(c) = self.expansion_size_difference(begin, end, colon) {
+            c
         } else {
             if let Some(one) = self.expansion_count_elements(begin, end, bind, diff, colon) {
+                self.retire_vars(&[end]);
                 return match one {
-                    OnePass::Elements(elems) => {
-                        self.expansion_increment_constant(inc, elems.len() as u64, colon)?;
-                        Some((prelude, elems))
+                    OnePass::Elements(elems, (form, tests)) => {
+                        self.expansion_increment_constant(inc_fn, elems.len() as u64, colon)?;
+                        probes.extend(tests);
+                        Some((prelude, elems, (form, probes)))
                     }
                     OnePass::Capped => None,
                 };
             }
             self.expansion_size(begin, end, diff, colon)?
         };
-        self.expansion_increment_constant(inc, n, colon)?;
+        self.retire_vars(&[end]);
+        self.expansion_increment_constant(inc_fn, counted.n, colon)?;
+        probes.extend(counted.probes);
         let mut elems = Vec::new();
-        for i in 0..n {
+        for i in 0..counted.n {
             let iter = self.expansion_iter(begin, i, bind, diff, colon)?;
             let ds = self.act_on_decl_stmt(&[iter], colon);
             elems.push((Some(ds), self.expansion_deref(iter, colon)?));
         }
-        Some((prelude, elems))
+        Some((prelude, elems, (counted.form, probes)))
     }
 
     /// Element `i`'s `static constexpr auto __iter = begin + i;`
@@ -572,8 +666,12 @@ impl Sema<'_, '_> {
 
     /// `decltype(begin - begin)` ([stmt.expand]/5.2): the type of each
     /// element's index `i`, so `begin - begin` must be well-formed (an
-    /// unevaluated operand). `None` after it is diagnosed.
-    fn expansion_difference_type(&mut self, begin: DeclId, colon: Loc) -> Option<QualType> {
+    /// unevaluated operand), and that operand. `None` after it is diagnosed.
+    fn expansion_difference_type(
+        &mut self,
+        begin: DeclId,
+        colon: Loc,
+    ) -> Option<(QualType, ExprId)> {
         self.enter_unevaluated();
         let l = self.build_decl_ref(begin, colon);
         let r = self.build_decl_ref(begin, colon);
@@ -588,18 +686,22 @@ impl Sema<'_, '_> {
         } else {
             t
         };
-        Some(t)
+        Some((t, d))
     }
 
     /// `++b` ([stmt.expand]/5.2): N is counted by `for (auto b =
     /// begin-expr; b != e; ++b)`, so the iterator must be incrementable
     /// as a non-const lvalue of `begin`'s type even though kiln counts
     /// with `begin + i` (GCC 16.1 checks it too). Built unevaluated on an
-    /// implicit variable that is never declared; `Err` after "cannot
+    /// implicit variable that is never declared, and retired; `Err` after "cannot
     /// increment value of type" (or the overload error) is diagnosed,
-    /// else the `operator++` it calls when that is not `constexpr`
-    /// ([`Sema::expansion_increment_constant`]).
-    fn expansion_increment(&mut self, begin: DeclId, colon: Loc) -> Result<Option<DeclId>, ()> {
+    /// else `++b` and the `operator++` it calls when that is not
+    /// `constexpr` ([`Sema::expansion_increment_constant`]).
+    fn expansion_increment(
+        &mut self,
+        begin: DeclId,
+        colon: Loc,
+    ) -> Result<(ExprId, Option<DeclId>), ()> {
         let bt = self.ast.decls.get(begin).ty().ok_or(())?;
         let bt = self.ast.types.unqualified(bt);
         let b = self.expansion_var("__b", bt, RangeBind::Runtime, colon);
@@ -607,11 +709,12 @@ impl Sema<'_, '_> {
         let r = self.build_decl_ref(b, colon);
         let inc = self.act_on_unary(UnaryOp::PreInc, r, colon);
         self.exit_unevaluated();
+        self.retire_vars(&[b]);
         if self.is_err_expr(inc) {
             return Err(());
         }
         if self.ast.exprs.get(inc).kind() != ExprKind::CXXOperatorCallExpr {
-            return Ok(None);
+            return Ok((inc, None));
         }
         let f = self.callee_decl(inc).ok_or(())?;
         let f = self.ast.latest(f);
@@ -620,7 +723,7 @@ impl Sema<'_, '_> {
             .decls
             .function(f)
             .is_some_and(|fd| fd.spec.constexpr_kind() == kiln_ast::decl::ConstexprKind::None);
-        Ok(non_constexpr.then_some(f))
+        Ok((inc, non_constexpr.then_some(f)))
     }
 
     /// The count's `++b` is evaluated in the consteval lambda of
@@ -680,8 +783,9 @@ impl Sema<'_, '_> {
     /// evaluated once per element rather than once for the count and
     /// once for the element (`begin != end` for `i == 0`, as
     /// [`Sema::expansion_size`]; the `__iter` built for `i == N` is
-    /// dropped). `None` when anything fails, with nothing diagnosed: the
-    /// separate count and elements then run and diagnose.
+    /// retired). `None` when anything fails, with nothing diagnosed and
+    /// every `__iter` built here retired: the separate count and elements
+    /// then run and diagnose.
     /// [`OnePass::Capped`] after the 2^20 element limit is diagnosed.
     fn expansion_count_elements(
         &mut self,
@@ -692,15 +796,31 @@ impl Sema<'_, '_> {
         colon: Loc,
     ) -> Option<OnePass> {
         let tl = self.token_less_rollback_mark();
+        let made = self.expansion_vars.len();
         let (r, stash) = self.capturing(|s| {
-            if !s.expansion_more(begin, end, colon)? {
-                return Some(OnePass::Elements(Vec::new()));
+            let (more, test) = s.expansion_more(begin, end, colon)?;
+            // The tests kept: those of `i == 0` and `i == 1`.
+            let mut tests = vec![test];
+            if !more {
+                return Some(OnePass::Elements(Vec::new(), (ExpansionCount::Compared, tests)));
             }
             let mut elems = Vec::new();
             for i in 0..MAX_ITERATING {
                 let iter = s.expansion_iter(begin, i, bind, diff, colon)?;
-                if i > 0 && !s.expansion_more(iter, end, colon)? {
-                    return Some(OnePass::Elements(elems));
+                if i > 0 {
+                    let (more, test) = s.expansion_more(iter, end, colon)?;
+                    if i == 1 {
+                        tests.push(test);
+                    }
+                    if !more {
+                        // `begin + N`, which no element holds.
+                        tests.extend(s.ast.decls.var(iter).and_then(|v| v.init));
+                        s.retire_vars(&[iter]);
+                        return Some(OnePass::Elements(
+                            elems,
+                            (ExpansionCount::ComparedIter, tests),
+                        ));
+                    }
                 }
                 let ds = s.act_on_decl_stmt(&[iter], colon);
                 elems.push((Some(ds), s.expansion_deref(iter, colon)?));
@@ -709,6 +829,8 @@ impl Sema<'_, '_> {
         });
         if r.is_none() || stash.has_error() {
             self.rollback_token_less(tl);
+            let made = self.expansion_vars.split_off(made);
+            self.retire_vars(&made);
             return None;
         }
         self.release(stash, Vec::new());
@@ -718,10 +840,10 @@ impl Sema<'_, '_> {
         r
     }
 
-    /// Whether `it != end` is true, as a constant expression; `None`
-    /// (nothing diagnosed but what building the expression diagnoses)
-    /// when it is not one.
-    fn expansion_more(&mut self, it: DeclId, end: DeclId, colon: Loc) -> Option<bool> {
+    /// Whether `it != end` is true, as a constant expression, and that
+    /// test; `None` (nothing diagnosed but what building the expression
+    /// diagnoses) when it is not one.
+    fn expansion_more(&mut self, it: DeclId, end: DeclId, colon: Loc) -> Option<(bool, ExprId)> {
         let it = self.build_decl_ref(it, colon);
         let e = self.build_decl_ref(end, colon);
         let ne = self.act_on_binary(BinaryOp::NE, it, e, colon);
@@ -730,7 +852,7 @@ impl Sema<'_, '_> {
         }
         let c = conv::contextually_convert_to_bool(self, ne).ok()?;
         let v = self.eval_int(c, EvalContext::new(EvalKind::Other, colon)).ok()?;
-        Some(v != 0)
+        Some((v != 0, c))
     }
 
     /// N of an iterating expansion statement ([stmt.expand]/5.2): the
@@ -752,10 +874,11 @@ impl Sema<'_, '_> {
         mk_endpoints: impl FnMut(&mut Self) -> (ExprId, ExprId),
         diff: QualType,
         colon: Loc,
-    ) -> Option<u64> {
+    ) -> Option<Counted> {
         // The counting probes (`begin != end`, `begin + i != end`) are
         // manifestly constant-evaluated ([stmt.expand]/5.2's `consteval`
-        // counting lambda) and never attach to the enclosing runtime AST;
+        // counting lambda) and never attach to the enclosing runtime AST
+        // (the statement's `count` list only shows them);
         // entering a constant-evaluated context keeps `consteval` iterator
         // operators out of the enclosing full-expression's pending
         // immediate-invocation queue (which would otherwise evaluate
@@ -774,7 +897,8 @@ impl Sema<'_, '_> {
         mut mk_endpoints: impl FnMut(&mut Self) -> (ExprId, ExprId),
         diff: QualType,
         colon: Loc,
-    ) -> Option<u64> {
+    ) -> Option<Counted> {
+        let counted = |n, probes| Counted { n, form: ExpansionCount::Compared, probes };
         let (b0, e0) = mk_endpoints(self);
         let ne0 = self.act_on_binary(BinaryOp::NE, b0, e0, colon);
         if self.is_err_expr(ne0) {
@@ -788,7 +912,7 @@ impl Sema<'_, '_> {
             }
         };
         match self.eval_int(c0, EvalContext::new(EvalKind::Other, colon)) {
-            Ok(0) => return Some(0),
+            Ok(0) => return Some(counted(0, vec![c0])),
             Ok(_) => {}
             Err(f) => {
                 let d = self.diag(DiagId::sema_expansion_size_not_constant, colon);
@@ -807,9 +931,15 @@ impl Sema<'_, '_> {
             // ([dcl.init.list]/7), and wide `_BitInt(N)` (`N > 128`) are
             // memory-backed `WideInt` objects rather than `u128` scalars;
             // keep the literal path for them.
+            let mut probes = vec![c0];
             for i in 1..MAX_ITERATING {
-                if !self.eval_expansion_step_literal(b_step, e_step, diff, i, colon)? {
-                    return Some(i);
+                let (more, test) =
+                    self.eval_expansion_step_literal(b_step, e_step, diff, i, colon)?;
+                if i == 1 {
+                    probes.push(test);
+                }
+                if !more {
+                    return Some(counted(i, probes));
                 }
             }
             self.error(DiagId::sema_expansion_size_not_constant, colon);
@@ -817,6 +947,25 @@ impl Sema<'_, '_> {
         }
         let idx_ty = conv::strip_cv(self, diff);
         let idx_var = self.expansion_var("__idx", idx_ty, RangeBind::Runtime, colon);
+        let r = self.count_by_index(idx_var, (b_step, e_step), c0, diff, colon);
+        self.retire_vars(&[idx_var]);
+        r
+    }
+
+    /// The count from `i == 1` on with one test, `begin-expr + idx_var !=
+    /// end-expr` (`ends`), evaluated for each value of `idx_var`; `c0` is
+    /// the test of `i == 0`.
+    fn count_by_index(
+        &mut self,
+        idx_var: DeclId,
+        ends: (ExprId, ExprId),
+        c0: ExprId,
+        diff: QualType,
+        colon: Loc,
+    ) -> Option<Counted> {
+        let counted = |n, probes| Counted { n, form: ExpansionCount::Compared, probes };
+        let (b_step, e_step) = ends;
+        let idx_ty = conv::strip_cv(self, diff);
         let idx_decl_ref = self.build_decl_ref(idx_var, colon);
         let idx_expr = conv::lvalue_to_rvalue(self, idx_decl_ref);
         let it = self.act_on_binary(BinaryOp::Add, b_step, idx_expr, colon);
@@ -839,8 +988,8 @@ impl Sema<'_, '_> {
             if !self.int_fits(idx_ty, i128::from(i)) {
                 // `i` overflows a narrow integral `diff`: let `expansion_index`
                 // emit the narrowing diagnostic on this step.
-                if !self.eval_expansion_step_literal(b_step, e_step, diff, i, colon)? {
-                    return Some(i);
+                if !self.eval_expansion_step_literal(b_step, e_step, diff, i, colon)?.0 {
+                    return Some(counted(i, vec![c0, c]));
                 }
                 continue;
             }
@@ -850,7 +999,7 @@ impl Sema<'_, '_> {
                 u128::from(i),
                 EvalContext::new(EvalKind::Other, colon),
             ) {
-                Ok(0) => return Some(i),
+                Ok(0) => return Some(counted(i, vec![c0, c])),
                 Ok(_) => {}
                 Err(f) => {
                     let d = self.diag(DiagId::sema_expansion_size_not_constant, colon);
@@ -865,8 +1014,8 @@ impl Sema<'_, '_> {
     }
 
     /// Evaluates one `b_step + diff{i} != e_step` step using a literal index
-    /// (`Some(true)` to continue, `Some(false)` when reached end, `None` on
-    /// error).
+    /// (true to continue, false when reached end; and the test), `None` on
+    /// error.
     fn eval_expansion_step_literal(
         &mut self,
         b_step: ExprId,
@@ -874,7 +1023,7 @@ impl Sema<'_, '_> {
         diff: QualType,
         i: u64,
         colon: Loc,
-    ) -> Option<bool> {
+    ) -> Option<(bool, ExprId)> {
         let lit = self.expansion_index(diff, i, colon);
         let it = self.act_on_binary(BinaryOp::Add, b_step, lit, colon);
         let ne = self.act_on_binary(BinaryOp::NE, it, e_step, colon);
@@ -889,8 +1038,7 @@ impl Sema<'_, '_> {
             }
         };
         match self.eval_int(c, EvalContext::new(EvalKind::Other, colon)) {
-            Ok(0) => Some(false),
-            Ok(_) => Some(true),
+            Ok(v) => Some((v != 0, c)),
             Err(f) => {
                 let d = self.diag(DiagId::sema_expansion_size_not_constant, colon);
                 let d = Self::with_failure_notes(d, f);
@@ -906,7 +1054,7 @@ impl Sema<'_, '_> {
         end: DeclId,
         diff: QualType,
         colon: Loc,
-    ) -> Option<u64> {
+    ) -> Option<Counted> {
         self.count_iterating_range(
             |s| (s.build_decl_ref(begin, colon), s.build_decl_ref(end, colon)),
             diff,
@@ -923,7 +1071,12 @@ impl Sema<'_, '_> {
     /// stays within the range and compares unequal to `end` exactly
     /// before it. `None` (the incremental count decides, and diagnoses)
     /// otherwise; nothing is diagnosed here.
-    fn expansion_size_difference(&mut self, begin: DeclId, end: DeclId, colon: Loc) -> Option<u64> {
+    fn expansion_size_difference(
+        &mut self,
+        begin: DeclId,
+        end: DeclId,
+        colon: Loc,
+    ) -> Option<Counted> {
         let b = self.build_decl_ref(begin, colon);
         let e = self.build_decl_ref(end, colon);
         let (bt, et) = (self.ety(b), self.ety(e));
@@ -944,7 +1097,8 @@ impl Sema<'_, '_> {
             return None;
         }
         let n = self.eval_int(d, EvalContext::new(EvalKind::Other, colon)).ok()?;
-        u64::try_from(n).ok()
+        let n = u64::try_from(n).ok()?;
+        Some(Counted { n, form: ExpansionCount::Difference, probes: vec![d] })
     }
 
     /// N of the iterating form with a for-range-declaration that is not
@@ -966,7 +1120,7 @@ impl Sema<'_, '_> {
         end: DeclId,
         diff: QualType,
         colon: Loc,
-    ) -> Option<u64> {
+    ) -> Option<Counted> {
         let b = self.ast.decls.var(begin).and_then(|x| x.init)?;
         let e = self.ast.decls.var(end).and_then(|x| x.init)?;
         let (bt, et) = (self.ety(b), self.ety(e));
@@ -985,7 +1139,8 @@ impl Sema<'_, '_> {
                     return None;
                 }
                 let n = s.eval_int(d, EvalContext::new(EvalKind::Other, colon)).ok()?;
-                u64::try_from(n).ok()
+                let n = u64::try_from(n).ok()?;
+                Some(Counted { n, form: ExpansionCount::Difference, probes: vec![d] })
             });
             if r.is_some() && !stash.has_error() {
                 self.release(stash, Vec::new());
@@ -1044,14 +1199,19 @@ impl Sema<'_, '_> {
     ) -> Option<(Vec<StmtId>, Vec<Element>)> {
         let (v, prelude, elems) = if constexpr {
             // Each attempt's bindings stay out of the enclosing scope.
-            self.expansion_fallback(e, |s, bind| {
+            self.expansion_fallback(e, |s, bind, made| {
                 s.push_scope(ScopeKind::Block);
-                let r = s.expansion_decomp(e, Some(bind), colon);
+                let r = s.expansion_decomp(e, Some(bind), colon, made);
                 s.pop_scope();
                 r
             })?
         } else {
-            self.expansion_decomp(e, None, colon)?
+            let mut made = None;
+            let r = self.expansion_decomp(e, None, colon, &mut made);
+            if let (None, Some(v)) = (&r, made) {
+                self.retire_decomposition(v);
+            }
+            r?
         };
         // [class.temporary]/9 (CWG3043): the expansion-initializer's
         // temporaries persist for the lifetime of the reference (an
@@ -1065,12 +1225,14 @@ impl Sema<'_, '_> {
 
     /// `auto&& [__u...] = e;`, or for a `constexpr` one (`bind` given)
     /// `[static] constexpr auto&& [__u...] = e;` as `bind` says: the
-    /// decomposition, its declaration and its bindings.
+    /// decomposition, its declaration and its bindings. `made` gets the
+    /// decomposition even when it fails.
     fn expansion_decomp(
         &mut self,
         e: ExprId,
         bind: Option<RangeBind>,
         colon: Loc,
+        made: &mut Option<DeclId>,
     ) -> Option<(DeclId, Vec<StmtId>, Vec<Element>)> {
         let mut ds = DeclSpec::new(colon);
         let _ = ds.set_base(TypeSpecKind::Auto, None, colon);
@@ -1094,6 +1256,7 @@ impl Sema<'_, '_> {
         let auto = self.type_from_declspec_at(&ds, colon);
         let ty = self.ast.types.rvalue_ref_to(auto);
         let v = self.declare_decomposition(&ds, ty, &d, &dc, false);
+        *made = Some(v);
         // `e` was parsed (or substituted) long before this declaration,
         // whose full-expression it ends: its temporaries are this
         // initializer's cleanups, as for a shared subexpression.
@@ -1281,7 +1444,11 @@ impl Substituter<'_, '_, '_> {
         // statements nested in its elements) are known while it expands.
         let mark = self.sema.expansion_vars.len();
         let r = self.expand_expansion_in(init, src, data, depth, loc);
-        self.sema.expansion_vars.truncate(mark);
+        let vars = self.sema.expansion_vars.split_off(mark);
+        if r.is_err() {
+            // There is no statement: nothing names what was built for it.
+            self.sema.retire_vars(&vars);
+        }
         r
     }
 
@@ -1295,6 +1462,7 @@ impl Substituter<'_, '_, '_> {
         loc: Loc,
     ) -> SubstResult<StmtId> {
         let colon = data.colon;
+        let mut count = (ExpansionCount::None, Vec::new());
         let (form, prelude, elems) = match src {
             ExpansionSource::List(es) => (
                 ExpansionForm::Enumerating,
@@ -1310,9 +1478,10 @@ impl Substituter<'_, '_, '_> {
                 let collecting =
                     !self.sema.has_local_attempt_sink() && self.sema.push_attempt_collector();
                 let res = if self.sema.expansion_iterable(e, colon) {
-                    self.sema
-                        .expansion_iterating(e, constexpr, colon)
-                        .map(|(p, el)| (ExpansionForm::Iterating, p, el))
+                    self.sema.expansion_iterating(e, constexpr, colon).map(|(p, el, c)| {
+                        count = c;
+                        (ExpansionForm::Iterating, p, el)
+                    })
                 } else {
                     self.sema
                         .expansion_destructuring(e, constexpr, colon)
@@ -1331,7 +1500,8 @@ impl Substituter<'_, '_, '_> {
         }
         let prelude = self.sema.ast.lists.push(&prelude);
         let expansions = self.sema.ast.lists.push(&out);
-        let x = ExpansionData { init, prelude, expansions, ..*data };
+        let (count_form, count) = (count.0, self.sema.ast.lists.push(&count.1));
+        let x = ExpansionData { init, prelude, expansions, count, count_form, ..*data };
         Ok(self.sema.builder().cxx_expansion_stmt(x, form, true, depth, loc))
     }
 

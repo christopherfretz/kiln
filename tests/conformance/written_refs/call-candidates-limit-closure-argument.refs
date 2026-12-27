@@ -1,0 +1,12 @@
+15:17-15:18  template  'K' -> K@12:27 in=(anonymous)@15:25 routes=ord(::->K@12:27)
+16:43-16:44  expr  'f' -> f@16:25 in=acme::bf@16:6
+19:21-19:25  nns  'acme' -> acme@14:11 in=BT@19:7 routes=ord(::->acme@14:11)
+19:27-19:29  expr  'bf' -> acme::bf<int>@16:6 found=acme::bf@16:6 q=19:21 in=BT@19:7 routes=qual(acme@14:11->acme::bf@16:6)
+20:26-20:31  expr  'touch' -> touch@13:5 in=x@20:15 adl-ns= routes=ord(::->touch@13:5) cand=ord(touch@13:5)+adl()+incomplete:template-id
+20:34-20:36  type  'BT' -> BT@19:7 in=x@20:15 routes=ord(::->BT@19:7)
+20:32-20:33  expr  'h' -> h<BT>@18:25 found=h@18:25 in=x@20:15 routes=ord(::->h@18:25)
+21:36-21:41  expr  'probe' -> probe@11:30 in=p@21:29 routes=ord(::->probe@11:30)
+21:50-21:51  expr  'p' -> p@21:29 in=main@21:5
+token-less  19:30  converting-ctor -> acme::(lambda)::(lambda)@16:18 in=BT@19:7 how=member
+token-less  20:19  builtin-conversion -> (builtin) in=x@20:15 how=builtin
+token-less  21:50  builtin-conversion -> (builtin) in=main@21:5 how=builtin

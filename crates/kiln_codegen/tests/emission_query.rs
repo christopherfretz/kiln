@@ -42,7 +42,7 @@ use kiln_abi::emission::{
 };
 use kiln_abi::mangle::{self, AnonIds, Structor};
 use kiln_abi::{Arch, Target};
-use kiln_ast::decl::DeclKind;
+use kiln_ast::decl::{DeclFlags, DeclKind};
 use kiln_ast::{Ast, DeclId};
 use kiln_codegen::{CodegenOptions, emit_with_debug};
 use kiln_diag::{DiagEngine, DiagOptions, Level, MemorySink};
@@ -342,7 +342,13 @@ fn compare(ast: &Ast, m: &Module, tally: &mut Tally, verbose: bool) -> Vec<Strin
                 }
                 continue;
             }
-            if matches!(a, Emission::NoSymbol(NoSymbol::Dependent | NoSymbol::Incomplete)) {
+            // Nothing dependent has a name to look up. A function a template
+            // only redeclares has one (WP-5913): its answer is compared.
+            let named = !em.is_templated(d)
+                && ast.redecls_of(d).any(|r| !ast.decls.get(r).has(DeclFlags::DEPENDENT_CTX));
+            if matches!(a, Emission::NoSymbol(NoSymbol::Incomplete))
+                || matches!(a, Emission::NoSymbol(NoSymbol::Dependent)) && !named
+            {
                 continue;
             }
             checked.push((a, false, fn_symbols(ast, &mut anon, d), d));

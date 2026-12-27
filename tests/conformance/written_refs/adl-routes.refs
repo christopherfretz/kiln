@@ -21,7 +21,7 @@ wp3885-legacy.h:15:7-15:13  nns  'detail' -> legacy::detail@wp3885-legacy.h:6:11
 wp3885-legacy.h:15:15-15:25  using-decl  'operator==' -> legacy::detail::operator==@wp3885-legacy.h:10:35 q=wp3885-legacy.h:15:7 in=legacy::operator==@wp3885-legacy.h:15:15 routes=qual(legacy::detail@wp3885-legacy.h:6:11->legacy::detail::operator==@wp3885-legacy.h:10:35)
 12:10-12:16  nns  'legacy' -> legacy@wp3885-legacy.h:5:11 in=(anonymous)@12:19 routes=ord(::->legacy@wp3885-legacy.h:5:11)
 12:18-12:19  type  'F' -> legacy::F@wp3885-legacy.h:16:6 q=12:10 in=(anonymous)@12:19 routes=qual(legacy@wp3885-legacy.h:5:11->legacy::F@wp3885-legacy.h:16:6)
-14:24-14:28  expr  'pick' -> pick@12:5 in=test_r1@14:5 adl-ns=legacy@wp3885-legacy.h:5:11 adl-enum=legacy::F@wp3885-legacy.h:16:6 adl-bring=legacy@wp3885-legacy.h:5:11<-legacy::F@wp3885-legacy.h:16:6 routes=ord(::->pick@12:5)
+14:24-14:28  expr  'pick' -> pick@12:5 in=test_r1@14:5 adl-ns=legacy@wp3885-legacy.h:5:11 adl-enum=legacy::F@wp3885-legacy.h:16:6 adl-bring=legacy@wp3885-legacy.h:5:11<-legacy::F@wp3885-legacy.h:16:6 routes=ord(::->pick@12:5) cand=ord(pick@12:5,pick@13:5)+adl()
 14:29-14:35  nns  'legacy' -> legacy@wp3885-legacy.h:5:11 in=test_r1@14:5 routes=ord(::->legacy@wp3885-legacy.h:5:11)
 14:37-14:39  expr  'fx' -> legacy::fx@wp3885-legacy.h:16:21 q=14:29 in=test_r1@14:5 routes=qual(legacy@wp3885-legacy.h:5:11->legacy::fx@wp3885-legacy.h:16:21)
 14:42-14:48  nns  'legacy' -> legacy@wp3885-legacy.h:5:11 in=test_r1@14:5 routes=ord(::->legacy@wp3885-legacy.h:5:11)
@@ -177,7 +177,7 @@ wp3885-legacy.h:15:15-15:25  using-decl  'operator==' -> legacy::detail::operato
 180:32-180:33  type  'T' -> extc_a::T@177:8 q=180:24 in=(anonymous)@180:33 routes=qual(extc_a@176:11->extc_a::T@177:8)
 183:24-183:25  type  'T' -> extc_a::T@177:8 in=(anonymous)@183:25 routes=ord(extc_a@176:11->extc_a::T@177:8)
 183:16-183:23  redecl  'extc_cf' -> extc_b::extc_cf@180:16 in=extc_a::extc_cf@183:16
-185:33-185:40  expr  'extc_cf' -> extc_a::extc_cf@183:16 in=test_extc_redecl@185:5 how=adl adl-ns=extc_a@176:11 adl-cls=extc_a::T@177:8 adl-bring=extc_a@176:11<-extc_a::T@177:8 routes=adl-ns(extc_a@176:11->extc_a::extc_cf@183:16)
+185:33-185:40  expr  'extc_cf' -> extc_a::extc_cf@183:16 in=test_extc_redecl@185:5 how=adl adl-ns=extc_a@176:11 adl-cls=extc_a::T@177:8 adl-bring=extc_a@176:11<-extc_a::T@177:8 routes=adl-ns(extc_a@176:11->extc_a::extc_cf@183:16) cand=ord()+adl(extc_b::extc_cf@180:16~extc_a::extc_cf@183:16)
 185:41-185:47  nns  'extc_a' -> extc_a@176:11 in=test_extc_redecl@185:5 routes=ord(::->extc_a@182:11)
 185:49-185:50  type  'T' -> extc_a::T@177:8 q=185:41 in=test_extc_redecl@185:5 routes=qual(extc_a@176:11->extc_a::T@177:8)
 token-less  51:13  builtin-conversion -> (builtin) in=s@51:7 how=builtin
