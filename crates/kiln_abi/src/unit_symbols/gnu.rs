@@ -27,8 +27,8 @@ use kiln_ast::ids::{ArgListId, DeclId, ExprId, NnsId, QualType};
 use kiln_ast::names::{DeclName, DeclNameView};
 use kiln_ast::templates::SpecKind;
 use kiln_ast::types::{
-    ArgView, BuiltinType, ExcSpec, FuncInfo, FuncProto, Nns, TagKeyword, TemplateArg, TemplateName,
-    TypeFlags, TypeView,
+    ArgView, BuiltinType, ExcSpec, FuncInfo, FuncProto, Nns, PrintOptions, TagKeyword, TemplateArg,
+    TemplateName, TypeFlags, TypeView, print_type,
 };
 use kiln_source::symbol::Symbol;
 
@@ -137,6 +137,7 @@ impl<'a> Form<'a> {
             || (self.has(Mark::Specialized) && !self.has(Mark::Named) && !self.has(Mark::Own))
             || self.qualifiers.iter().any(|q| self.members.contains(q))
             || self.parted_by_parens()
+            || (self.has(Mark::Named) && self.grouped_differently())
         {
             self.fail(Reason::NotModelled);
         }
@@ -145,6 +146,21 @@ impl<'a> Form<'a> {
             Some(_) if self.has(Mark::Scoped) => Err(Reason::KnownDivergence),
             Some(r) => Err(r),
         }
+    }
+
+    /// With a scoped name, also refuse arguments where parentheses change
+    /// the grouping (`a && b || c`, `a && (b || c)`). Their manglings keep
+    /// the grouping, so comparing mangled arguments alone misses this case.
+    fn grouped_differently(&self) -> bool {
+        let types = &self.ast.types;
+        let mut spelled: Vec<(String, QualType)> = Vec::new();
+        self.specializations.iter().any(|&q| {
+            let mut text = print_type(types, self.ast, q, PrintOptions::default());
+            text.retain(|c| !matches!(c, '(' | ')'));
+            let parted = spelled.iter().any(|(t, o)| *t == text && !types.same_type(*o, q));
+            spelled.push((text, q));
+            parted
+        })
     }
 
     /// Whether two specializations differ in parentheses only
@@ -698,15 +714,13 @@ impl<'a> Form<'a> {
         if !self.is_dependent(ty) {
             return true;
         }
-        // The value of another template's parameter is converted already.
+        // The argument of another template's parameter (`C<T, (V)>` in a
+        // default argument): what that template made of it is not looked
+        // into.
         let mut converted = false;
         loop {
             e = match ast.exprs.get(e).kind() {
-                ExprKind::ParenExpr => ast.exprs.operand(e),
-                ExprKind::ConstantExpr => {
-                    converted = true;
-                    ast.exprs.operand(e)
-                }
+                ExprKind::ParenExpr | ExprKind::ConstantExpr => ast.exprs.operand(e),
                 ExprKind::SubstNonTypeTemplateParmExpr => {
                     converted = true;
                     ast.exprs.subst_replacement(e)
@@ -723,7 +737,8 @@ impl<'a> Form<'a> {
         );
         let Some(known) = known else { return false };
         if self.is_dependent(known) {
-            // An alias template passes the converted argument on.
+            // Through an alias template the argument can end at a parameter
+            // of another type (`K2<T, V>`, `int N`).
             let alias = ast.decls.get(t).kind() == DeclKind::TypeAliasTemplate;
             !literal && !converted && !alias
         } else {

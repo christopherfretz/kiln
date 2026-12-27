@@ -299,6 +299,7 @@ keys  key=sat:Dtor@30:28<Other> made=spec:30:57-30:58 type 'B' -> Other::N::B@21
 keys  key=sat:Dtor@30:28<Other> made=spec:30:61-30:62 type 'B' -> Other::N::B@21:12 spec=Dtor@30:28
 keys  key=sat:Dtor@30:28<Other> root[0]=failed
 keys  key=sat:Dtor@30:28<Other> unaccounted-misses=1
+keys  key=sat:Dtor@30:28<Other> miss-at=30:28 reason=miss-in-key
 keys  key=sat:OwnArgument@79:28<Argument> rows=2 unaccounted=5 unsatisfied cert=0
 keys  key=sat:OwnArgument@79:28<Argument> skipped=4 unrecorded=1 text-only=0 through=0
 keys  key=sat:OwnArgument@79:28<Argument> skipped-reason=unknown:4
@@ -314,6 +315,7 @@ keys  key=sat:OwnArgument@79:28<Argument> unaccounted-silent=79:76 nns 'QQ'
 keys  key=sat:OwnArgument@79:28<Argument> unaccounted-silent=79:101 nns 'N'
 keys  key=sat:OwnArgument@79:28<Argument> unaccounted-silent=79:86 type 'QQ'
 keys  key=sat:OwnArgument@79:28<Argument> unaccounted-misses=1
+keys  key=sat:OwnArgument@79:28<Argument> miss-at=79:42 reason=miss-in-constraint
 keys  key=sat:OwnTemplate@78:28<NoTemplate> rows=3 unaccounted=1 unsatisfied cert=0
 keys  key=sat:OwnTemplate@78:28<NoTemplate> skipped=1 unrecorded=0 text-only=1 through=0
 keys  key=sat:OwnTemplate@78:28<NoTemplate> skipped-reason=unknown:1
@@ -350,6 +352,7 @@ keys  key=sat:in_constraint@28:66<Other> made=spec:28:56-28:57 type 'B' -> Other
 keys  key=sat:in_constraint@28:66<Other> discarded-only=candidate:in_constraint(int) -> int template<type-parameter-0-0> head requires((noexcept(dv<type-parameter-0-0 &>().~B())))@28:66 for=written:expr@60:22@60:22
 keys  key=sat:in_constraint@28:66<Other> root[0]=failed
 keys  key=sat:in_constraint@28:66<Other> unaccounted-misses=1
+keys  key=sat:in_constraint@28:66<Other> miss-at=28:66 reason=miss-in-key
 keys  key=sat:middle_constraint@45:69<None> rows=3 unaccounted=1 unsatisfied cert=0
 keys  key=sat:middle_constraint@45:69<None> skipped=1 unrecorded=0 text-only=1 through=0
 keys  key=sat:middle_constraint@45:69<None> skipped-reason=unknown:1
@@ -379,6 +382,7 @@ keys  key=sat:type_constraint@65:66<Other> made=spec:65:56-65:57 type 'B' -> Oth
 keys  key=sat:type_constraint@65:66<Other> discarded-only=candidate:type_constraint(int) -> int template<type-parameter-0-0> head requires((noexcept(dv<type-parameter-0-0 &>().~N::B())))@65:66 for=written:expr@67:63@67:63
 keys  key=sat:type_constraint@65:66<Other> root[0]=failed
 keys  key=sat:type_constraint@65:66<Other> unaccounted-misses=1
+keys  key=sat:type_constraint@65:66<Other> miss-at=65:66 reason=miss-in-key
 token-less  52:49  builtin-conversion -> (builtin) in=static_assert@52:1 how=builtin
 token-less  53:45  builtin-conversion -> (builtin) in=static_assert@53:1 how=builtin
 token-less  53:81  builtin-conversion -> (builtin) in=static_assert@53:1 how=builtin

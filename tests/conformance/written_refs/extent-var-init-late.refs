@@ -375,10 +375,12 @@ keys  key=alias:A1@34:26<long> rows=0 unaccounted=1 cert=0
 keys  key=alias:A1@34:26<long> place=written:template@53:13
 keys  key=alias:A1@34:26<long> root[0]=IC<long, va1>
 keys  key=alias:A1@34:26<long> unaccounted-misses=1
+keys  key=alias:A1@34:26<long> miss-at=34:26 reason=miss-in-key
 keys  key=alias:A2@77:26<long> rows=0 unaccounted=1 cert=0
 keys  key=alias:A2@77:26<long> place=written:template@98:13
 keys  key=alias:A2@77:26<long> root[0]=IC<long, va2>
 keys  key=alias:A2@77:26<long> unaccounted-misses=1
+keys  key=alias:A2@77:26<long> miss-at=77:26 reason=miss-in-key
 keys  key=alias:A3@120:26<long> rows=0 unaccounted=0 cert=1
 keys  key=alias:A3@120:26<long> place=written:template@139:13
 keys  key=alias:A3@120:26<long> root[0]=IC<long, va3>
@@ -389,10 +391,12 @@ keys  key=alias:B1@38:26<long> rows=0 unaccounted=1 cert=0
 keys  key=alias:B1@38:26<long> place=written:template@55:13
 keys  key=alias:B1@38:26<long> root[0]=IC<long, vb1>
 keys  key=alias:B1@38:26<long> unaccounted-misses=1
+keys  key=alias:B1@38:26<long> miss-at=38:26 reason=miss-in-key
 keys  key=alias:B2@81:26<long> rows=0 unaccounted=1 cert=0
 keys  key=alias:B2@81:26<long> place=written:template@100:13
 keys  key=alias:B2@81:26<long> root[0]=IC<long, vb2>
 keys  key=alias:B2@81:26<long> unaccounted-misses=1
+keys  key=alias:B2@81:26<long> miss-at=81:26 reason=miss-in-key
 keys  key=alias:B3@124:26<long> rows=0 unaccounted=0 cert=1
 keys  key=alias:B3@124:26<long> place=written:template@141:13
 keys  key=alias:B3@124:26<long> root[0]=IC<long, vb3>
@@ -403,10 +407,12 @@ keys  key=alias:D1@42:26<long> rows=0 unaccounted=1 cert=0
 keys  key=alias:D1@42:26<long> place=written:template@57:13
 keys  key=alias:D1@42:26<long> root[0]=IC<long, vd1>
 keys  key=alias:D1@42:26<long> unaccounted-misses=1
+keys  key=alias:D1@42:26<long> miss-at=42:26 reason=miss-in-key
 keys  key=alias:D2@85:26<long> rows=0 unaccounted=1 cert=0
 keys  key=alias:D2@85:26<long> place=written:template@102:13
 keys  key=alias:D2@85:26<long> root[0]=IC<long, vd2>
 keys  key=alias:D2@85:26<long> unaccounted-misses=1
+keys  key=alias:D2@85:26<long> miss-at=85:26 reason=miss-in-key
 keys  key=alias:D3@128:26<long> rows=0 unaccounted=0 cert=1
 keys  key=alias:D3@128:26<long> place=written:template@143:13
 keys  key=alias:D3@128:26<long> root[0]=IC<long, vd3>
@@ -417,10 +423,12 @@ keys  key=alias:G1@46:26<long> rows=0 unaccounted=1 cert=0
 keys  key=alias:G1@46:26<long> place=written:template@59:13
 keys  key=alias:G1@46:26<long> root[0]=IC<long, vg1>
 keys  key=alias:G1@46:26<long> unaccounted-misses=1
+keys  key=alias:G1@46:26<long> miss-at=46:26 reason=miss-in-key
 keys  key=alias:G2@89:26<long> rows=0 unaccounted=1 cert=0
 keys  key=alias:G2@89:26<long> place=written:template@104:13
 keys  key=alias:G2@89:26<long> root[0]=IC<long, vg2>
 keys  key=alias:G2@89:26<long> unaccounted-misses=1
+keys  key=alias:G2@89:26<long> miss-at=89:40 reason=miss-in-value
 keys  key=alias:G3@132:26<long> rows=0 unaccounted=0 cert=1
 keys  key=alias:G3@132:26<long> place=written:template@145:13
 keys  key=alias:G3@132:26<long> root[0]=IC<long, vg3>
@@ -431,10 +439,12 @@ keys  key=alias:IA1@36:26<long> rows=0 unaccounted=1 cert=0
 keys  key=alias:IA1@36:26<long> place=written:template@54:14
 keys  key=alias:IA1@36:26<long> root[0]=IC<long, via1>
 keys  key=alias:IA1@36:26<long> unaccounted-misses=1
+keys  key=alias:IA1@36:26<long> miss-at=36:26 reason=miss-in-key
 keys  key=alias:IA2@79:26<long> rows=0 unaccounted=1 cert=0
 keys  key=alias:IA2@79:26<long> place=written:template@99:14
 keys  key=alias:IA2@79:26<long> root[0]=IC<long, via2>
 keys  key=alias:IA2@79:26<long> unaccounted-misses=1
+keys  key=alias:IA2@79:26<long> miss-at=79:26 reason=miss-in-key
 keys  key=alias:IA3@122:26<long> rows=0 unaccounted=0 cert=1
 keys  key=alias:IA3@122:26<long> place=written:template@140:14
 keys  key=alias:IA3@122:26<long> root[0]=IC<long, via3>
@@ -445,10 +455,12 @@ keys  key=alias:IB1@40:26<long> rows=0 unaccounted=1 cert=0
 keys  key=alias:IB1@40:26<long> place=written:template@56:14
 keys  key=alias:IB1@40:26<long> root[0]=IC<long, vib1>
 keys  key=alias:IB1@40:26<long> unaccounted-misses=1
+keys  key=alias:IB1@40:26<long> miss-at=40:26 reason=miss-in-key
 keys  key=alias:IB2@83:26<long> rows=0 unaccounted=1 cert=0
 keys  key=alias:IB2@83:26<long> place=written:template@101:14
 keys  key=alias:IB2@83:26<long> root[0]=IC<long, vib2>
 keys  key=alias:IB2@83:26<long> unaccounted-misses=1
+keys  key=alias:IB2@83:26<long> miss-at=83:26 reason=miss-in-key
 keys  key=alias:IB3@126:26<long> rows=0 unaccounted=0 cert=1
 keys  key=alias:IB3@126:26<long> place=written:template@142:14
 keys  key=alias:IB3@126:26<long> root[0]=IC<long, vib3>
@@ -459,10 +471,12 @@ keys  key=alias:ID1@44:26<long> rows=0 unaccounted=1 cert=0
 keys  key=alias:ID1@44:26<long> place=written:template@58:14
 keys  key=alias:ID1@44:26<long> root[0]=IC<long, vid1>
 keys  key=alias:ID1@44:26<long> unaccounted-misses=1
+keys  key=alias:ID1@44:26<long> miss-at=44:26 reason=miss-in-key
 keys  key=alias:ID2@87:26<long> rows=0 unaccounted=1 cert=0
 keys  key=alias:ID2@87:26<long> place=written:template@103:14
 keys  key=alias:ID2@87:26<long> root[0]=IC<long, vid2>
 keys  key=alias:ID2@87:26<long> unaccounted-misses=1
+keys  key=alias:ID2@87:26<long> miss-at=87:26 reason=miss-in-key
 keys  key=alias:ID3@130:26<long> rows=0 unaccounted=0 cert=1
 keys  key=alias:ID3@130:26<long> place=written:template@144:14
 keys  key=alias:ID3@130:26<long> root[0]=IC<long, vid3>
@@ -485,10 +499,12 @@ keys  key=alias:IV1@52:26<long> rows=0 unaccounted=1 cert=0
 keys  key=alias:IV1@52:26<long> place=written:template@62:14
 keys  key=alias:IV1@52:26<long> root[0]=IC<long, viv1>
 keys  key=alias:IV1@52:26<long> unaccounted-misses=1
+keys  key=alias:IV1@52:26<long> miss-at=52:26 reason=miss-in-key
 keys  key=alias:IV2@95:26<long> rows=0 unaccounted=1 cert=0
 keys  key=alias:IV2@95:26<long> place=written:template@107:14
 keys  key=alias:IV2@95:26<long> root[0]=IC<long, viv2>
 keys  key=alias:IV2@95:26<long> unaccounted-misses=1
+keys  key=alias:IV2@95:26<long> miss-at=95:26 reason=miss-in-key
 keys  key=alias:IV3@138:26<long> rows=0 unaccounted=0 cert=1
 keys  key=alias:IV3@138:26<long> place=written:template@148:14
 keys  key=alias:IV3@138:26<long> root[0]=IC<long, viv3>
@@ -499,10 +515,12 @@ keys  key=alias:V1@50:26<long> rows=0 unaccounted=1 cert=0
 keys  key=alias:V1@50:26<long> place=written:template@61:13
 keys  key=alias:V1@50:26<long> root[0]=IC<long, vv1>
 keys  key=alias:V1@50:26<long> unaccounted-misses=1
+keys  key=alias:V1@50:26<long> miss-at=50:26 reason=miss-in-key
 keys  key=alias:V2@93:26<long> rows=0 unaccounted=1 cert=0
 keys  key=alias:V2@93:26<long> place=written:template@106:13
 keys  key=alias:V2@93:26<long> root[0]=IC<long, vv2>
 keys  key=alias:V2@93:26<long> unaccounted-misses=1
+keys  key=alias:V2@93:26<long> miss-at=93:26 reason=miss-in-key
 keys  key=alias:V3@136:26<long> rows=0 unaccounted=0 cert=1
 keys  key=alias:V3@136:26<long> place=written:template@147:13
 keys  key=alias:V3@136:26<long> root[0]=IC<long, vv3>

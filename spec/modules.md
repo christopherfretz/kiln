@@ -6372,7 +6372,10 @@ unit-level reason prints "image census for '<module>': no image:
 refused top-level declaration in source order, "refused: <example>:
 <reason>", for per-header tables.
 
-**Versioning and the fingerprint.** Version 292 (WP-5770) carries the
+**Versioning and the fingerprint.** Version 293 (WP-6254) carries the places
+of a key's counted misses after its skipped places, with five more reason
+values (spec/ast.md §18.14.15).
+Version 292 (WP-5770) carries the
 qualifiers after `.` and `->` whose first name a specialization looks up in
 the object's class (`object_sites` in `refs`, spec/ast.md §18.16.10).
 Version 291 (WP-6501) has the layout of

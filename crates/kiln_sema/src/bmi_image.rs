@@ -376,7 +376,9 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 292 (WP-5770) carries what instantiations find in the object's
 /// class for the first name of a member-access qualifier (`object_sites`,
 /// after `def_only`) in `refs`.
-pub const IMAGE_VERSION: u32 = 292;
+/// Version 293 (WP-6254) carries where the counted misses of a key stand,
+/// behind its skipped places (§18.14.15): five more reason values.
+pub const IMAGE_VERSION: u32 = 293;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

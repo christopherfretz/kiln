@@ -1686,16 +1686,35 @@ pub(crate) fn is_c_specialization(ast: &Ast, d: DeclId) -> bool {
     is_function_kind(ast.decls.get(d).kind()) && ast.spec_info(d).is_some() && is_extern_c(ast, d)
 }
 
+/// [`effective_ctx`] of `d`, looking through linkage specifications and
+/// `export`.
+fn enclosing_scope(ast: &Ast, d: DeclId) -> Option<DeclId> {
+    skip_linkage_scopes(ast, effective_ctx(ast, d))
+}
+
+/// The first context outside any linkage specifications and exports.
+fn skip_linkage_scopes(ast: &Ast, mut c: Option<DeclId>) -> Option<DeclId> {
+    while let Some(ctx) = c
+        && matches!(ast.decls.get(ctx).kind(), DeclKind::LinkageSpec | DeclKind::Export)
+    {
+        c = ast.decls.get(ctx).ctx();
+    }
+    c
+}
+
+/// Whether `ns` is the namespace `::std`.
+fn is_std_namespace(ast: &Ast, ns: DeclId) -> bool {
+    ast.decls.get(ns).kind() == DeclKind::Namespace
+        && decl_name(ast, ns) == "std"
+        && enclosing_scope(ast, ns)
+            .is_none_or(|p| ast.decls.get(p).kind() == DeclKind::TranslationUnit)
+}
+
 /// Whether `t` is the class template `::std::allocator`, abbreviated `Sa`.
 pub(crate) fn is_std_allocator(ast: &Ast, t: DeclId) -> bool {
-    let std = effective_ctx(ast, t)
-        .filter(|&n| ast.decls.get(n).kind() == DeclKind::Namespace && decl_name(ast, n) == "std");
     ast.decls.get(t).kind() == DeclKind::ClassTemplate
         && decl_name(ast, t) == "allocator"
-        && std.is_some_and(|n| {
-            effective_ctx(ast, n)
-                .is_none_or(|p| ast.decls.get(p).kind() == DeclKind::TranslationUnit)
-        })
+        && enclosing_scope(ast, t).is_some_and(|n| is_std_namespace(ast, n))
 }
 
 /// Whether template `t` has constraints that its specializations' names
@@ -2636,15 +2655,10 @@ impl<'a, 'b> Mangler<'a, 'b> {
         {
             return Some(c);
         }
-        let friend = self.unconstrained() && constrained_friend_class(self.ast, d).is_some();
-        let mut c = if friend { self.ast.decls.get(d).ctx() } else { effective_ctx(self.ast, d) };
-        while let Some(ctx) = c {
-            match self.ast.decls.get(ctx).kind() {
-                DeclKind::LinkageSpec | DeclKind::Export => c = self.ast.decls.get(ctx).ctx(),
-                _ => return Some(ctx),
-            }
+        if self.unconstrained() && constrained_friend_class(self.ast, d).is_some() {
+            return skip_linkage_scopes(self.ast, self.ast.decls.get(d).ctx());
         }
-        None
+        enclosing_scope(self.ast, d)
     }
 
     /// The class of member-like constrained friend template `t`, one
@@ -2713,11 +2727,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
     }
 
     fn is_std(&self, ns: DeclId) -> bool {
-        self.ast.decls.get(ns).kind() == DeclKind::Namespace
-            && decl_name(self.ast, ns) == "std"
-            && self
-                .parent(ns)
-                .is_none_or(|p| self.ast.decls.get(p).kind() == DeclKind::TranslationUnit)
+        is_std_namespace(self.ast, ns)
     }
 
     /// The Itanium standard abbreviation of `d` ([abi:mangling.compression],

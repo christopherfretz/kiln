@@ -193,6 +193,7 @@ keys  key=alias:A@24:26<ns::Tag> made=spec:24:54-24:55 expr 'g' -> g<ns::Tag>@20
 keys  key=alias:A@24:26<ns::Tag> made=tokenless:24:38  builtin-conversion -> (builtin) in=A@24:26 spec=A@24:26 how=builtin
 keys  key=alias:A@24:26<ns::Tag> root[0]=IC<int, sizeof(decltype(g(ns::Tag{})))>
 keys  key=alias:A@24:26<ns::Tag> unaccounted-misses=1
+keys  key=alias:A@24:26<ns::Tag> miss-at=24:26 reason=miss-in-key
 keys  key=alias:A_c@43:26<c::Tag> rows=1 unaccounted=0 cert=1
 keys  key=alias:A_c@43:26<c::Tag> place=written:nns@44:15
 keys  key=alias:A_c@43:26<c::Tag> made=spec:43:56-43:59 expr 'g_c' -> g_c<c::Tag>@40:25 found=g_c@40:25 spec=A_c@43:26 adl-ns=c@37:11 adl-cls=c::Tag@37:22 adl-bring=c@37:11<-c::Tag@37:22 routes=ord(::->g_c@40:25)
@@ -205,6 +206,7 @@ keys  key=alias:A_m@55:26<m::Tag> made=spec:55:55-55:56 expr 'f' -> S_m<m::Tag>:
 keys  key=alias:A_m@55:26<m::Tag> made=tokenless:55:40  builtin-conversion -> (builtin) in=A_m@55:26 spec=A_m@55:26 how=builtin
 keys  key=alias:A_m@55:26<m::Tag> root[0]=IC<int, sizeof (S_m<Tag>::f(m::Tag{}))>
 keys  key=alias:A_m@55:26<m::Tag> unaccounted-misses=1
+keys  key=alias:A_m@55:26<m::Tag> miss-at=55:26 reason=miss-in-key
 keys  key=alias:A_mc@74:26<mc::Tag> rows=1 unaccounted=0 cert=1
 keys  key=alias:A_mc@74:26<mc::Tag> delegation=deduce:probe_mc(type-parameter-0-0) -> decltype(first_mc(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><mc::Tag>#signature/e0
 keys  key=alias:A_mc@74:26<mc::Tag> place=written:nns@75:15
@@ -218,12 +220,14 @@ keys  key=alias:A_mo@63:26<mo::Tag> made=spec:63:57-63:58 expr 'f' -> S_mo<mo::T
 keys  key=alias:A_mo@63:26<mo::Tag> made=tokenless:63:41  builtin-conversion -> (builtin) in=A_mo@63:26 spec=A_mo@63:26 how=builtin
 keys  key=alias:A_mo@63:26<mo::Tag> root[0]=IC<int, sizeof (S_mo<Tag>::f(mo::Tag{}))>
 keys  key=alias:A_mo@63:26<mo::Tag> unaccounted-misses=1
+keys  key=alias:A_mo@63:26<mo::Tag> miss-at=63:26 reason=miss-in-key
 keys  key=alias:A_o@32:26<o::Tag> rows=1 unaccounted=1 cert=0
 keys  key=alias:A_o@32:26<o::Tag> place=written:nns@33:15
 keys  key=alias:A_o@32:26<o::Tag> made=spec:32:56-32:59 expr 'g_o' -> g_o<o::Tag>@30:25 found=g_o@30:25 spec=A_o@32:26 adl-ns=o@27:11 adl-cls=o::Tag@27:22 adl-bring=o@27:11<-o::Tag@27:22 routes=ord(::->g_o@30:25)
 keys  key=alias:A_o@32:26<o::Tag> made=tokenless:32:40  builtin-conversion -> (builtin) in=A_o@32:26 spec=A_o@32:26 how=builtin
 keys  key=alias:A_o@32:26<o::Tag> root[0]=IC<int, sizeof(decltype(g_o(o::Tag{})))>
 keys  key=alias:A_o@32:26<o::Tag> unaccounted-misses=1
+keys  key=alias:A_o@32:26<o::Tag> miss-at=32:26 reason=miss-in-key
 keys  key=deduce:probe(type-parameter-0-0) -> decltype(first_fn(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><ns::Tag>#signature/e0 rows=1 unaccounted=1 diverged failed behind-failure=1 cert=0
 keys  key=deduce:probe(type-parameter-0-0) -> decltype(first_fn(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><ns::Tag>#signature/e0 skipped-at=18:59 reason=needs-failed-operand
 keys  key=deduce:probe(type-parameter-0-0) -> decltype(first_fn(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><ns::Tag>#signature/e0 fail=sema_undeclared_var_use at=18:48

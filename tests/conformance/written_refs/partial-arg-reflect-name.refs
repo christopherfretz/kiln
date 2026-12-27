@@ -120,6 +120,7 @@ keys  key=partial:R@34:8<S, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:R@34:8<S, void> root[0]=S
 keys  key=partial:R@34:8<S, void> root[1]=decltype((void)sizeof(int[1]))
 keys  key=partial:R@34:8<S, void> unaccounted-misses=1
+keys  key=partial:R@34:8<S, void> miss-at=34:39 reason=miss-in-value
 keys  key=partial:R@34:8<int, void> rows=1 unaccounted=2 failed cert=0
 keys  key=partial:R@34:8<int, void> skipped=1 unrecorded=0 text-only=0 through=0
 keys  key=partial:R@34:8<int, void> skipped-reason=unknown:1
@@ -130,14 +131,12 @@ keys  key=partial:R@34:8<int, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:R@34:8<int, void> root[0]=int
 keys  key=partial:R@34:8<int, void> root[1]=failed
 keys  key=partial:R@34:8<int, void> unaccounted-misses=1
+keys  key=partial:R@34:8<int, void> miss-at=34:39 reason=miss-in-value
 keys  key=partial:V@21:34<S, void> rows=1 unaccounted=0 cert=1
 keys  key=partial:V@21:34<S, void> place=written:expr@22:15
 keys  key=partial:V@21:34<S, void> root[0]=S
 keys  key=partial:V@21:34<S, void> root[1]=decltype((void)...)
-keys  key=partial:V@21:34<int, void> rows=1 unaccounted=1 failed cert=0
-keys  key=partial:V@21:34<int, void> skipped=1 unrecorded=0 text-only=1 through=0
-keys  key=partial:V@21:34<int, void> skipped-reason=unknown:1
-keys  key=partial:V@21:34<int, void> skipped-at=21:36 reason=unknown
+keys  key=partial:V@21:34<int, void> rows=1 unaccounted=0 failed cert=1
 keys  key=partial:V@21:34<int, void> fail=sema_nested_name_spec_non_tag at=21:68
 keys  key=partial:V@21:34<int, void> place=written:expr@23:15
 keys  key=partial:V@21:34<int, void> root[0]=int

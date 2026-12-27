@@ -3715,11 +3715,11 @@ fn rejected_deductions_charge_the_key_that_used_the_result() {
                             k.kind == SubstKind::Satisfaction && name(k.template) == owner
                         })
                         .unwrap_or_else(|| panic!("no Satisfaction key for {owner}"));
-                    // The partial specializations of `Pointers` and `matched_value`
-                    // do not match and count their first argument `T` as left
-                    // out (WP-5745); what read them takes one miss for it.
-                    let reads = !proof && (owner.ends_with("Mismatch") || owner.ends_with("Value"));
-                    let reads = u16::from(reads);
+                    // The partial specialization of `Pointers` does not match and
+                    // counts its first argument `T` as left out (WP-5745); what
+                    // read it takes one miss for it. That of `matched_value`
+                    // counts none: its `T` was substituted (WP-6640).
+                    let reads = u16::from(!proof && owner.ends_with("Mismatch"));
                     assert_eq!(refs.subst_lookup_account(id), Some(reads), "{owner}");
                     assert_eq!(refs.subst_misses(id), reads, "{owner}");
                     if !proof {

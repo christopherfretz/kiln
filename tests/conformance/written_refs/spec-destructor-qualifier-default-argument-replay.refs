@@ -116,5 +116,6 @@ keys  key=sat:c@32:85<S> made=spec:32:61-32:62 nns 'W' -> S::N::W@15:28 spec=c@3
 keys  key=sat:c@32:85<S> made=spec:32:70-32:71 type 'W' -> S::N::W@15:28 spec=c@32:85
 keys  key=sat:c@32:85<S> root[0]=noexcept(dv<S &>().~S())
 keys  key=sat:c@32:85<S> unaccounted-misses=1
+keys  key=sat:c@32:85<S> miss-at=32:85 reason=miss-in-key
 token-less  27:26  builtin-conversion -> (builtin) in=h@27:82 spec=h<S, 4>@27:82 how=builtin
 token-less  36:10  builtin-conversion -> (builtin) in=d1@36:5 how=builtin
