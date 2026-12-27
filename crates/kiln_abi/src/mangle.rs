@@ -1673,6 +1673,18 @@ pub(crate) fn is_c_specialization(ast: &Ast, d: DeclId) -> bool {
     is_function_kind(ast.decls.get(d).kind()) && ast.spec_info(d).is_some() && is_extern_c(ast, d)
 }
 
+/// Whether `t` is the class template `::std::allocator`, abbreviated `Sa`.
+pub(crate) fn is_std_allocator(ast: &Ast, t: DeclId) -> bool {
+    let std = effective_ctx(ast, t)
+        .filter(|&n| ast.decls.get(n).kind() == DeclKind::Namespace && decl_name(ast, n) == "std");
+    ast.decls.get(t).kind() == DeclKind::ClassTemplate
+        && decl_name(ast, t) == "allocator"
+        && std.is_some_and(|n| {
+            effective_ctx(ast, n)
+                .is_none_or(|p| ast.decls.get(p).kind() == DeclKind::TranslationUnit)
+        })
+}
+
 /// Whether template `t` has constraints that its specializations' names
 /// hold: a requires-clause, of the head or trailing, or a constrained
 /// parameter.
