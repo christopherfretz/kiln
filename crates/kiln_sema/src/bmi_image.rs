@@ -96,6 +96,7 @@ mod specparam;
 mod splits;
 mod templ;
 mod tttp;
+mod unattached;
 mod varspec;
 mod written;
 
@@ -5953,6 +5954,7 @@ impl Writer<'_, '_, '_> {
             });
             self.recs.insert(d, i);
         }
+        self.unattached_decls()?;
         for (i, list) in std::mem::take(&mut self.overrides) {
             let mut out = Vec::with_capacity(list.len());
             for o in list {

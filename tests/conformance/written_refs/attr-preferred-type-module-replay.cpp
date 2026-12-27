@@ -2,6 +2,8 @@
 // (WP-6602, spec/ast.md §18.8): the same golden (the two files keep their
 // code on the same lines).
 //
+//
+//
 //@ module: attr_preferred_type_mod=Inputs/attr_preferred_type_mod.cppm
 //@ written-refs: attr-preferred-type-module.refs
 //

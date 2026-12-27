@@ -997,6 +997,135 @@ fn preferred_type_arguments_keep_the_image() {
     assert_eq!(image.stdout, replay.stdout);
 }
 
+/// §18.8 (WP-6602): the module units of the `preferred_type` corpus tests
+/// have a declaration image, and the importer reads it. The corpus tests
+/// compare rows, which a replay gives too.
+#[test]
+fn preferred_type_corpus_units_have_an_image() {
+    let dir = scratch("module-preferred-type-corpus");
+    for (test, unit) in [
+        ("attr-preferred-type-module-image.cpp", "attr_preferred_type_mod"),
+        ("attr-preferred-type-spec-module-image.cpp", "attr_preferred_type_spec_mod"),
+    ] {
+        let source = corpus().join("Inputs").join(format!("{unit}.cppm"));
+        let source = source.to_str().unwrap();
+        let test = corpus().join(test);
+        for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+            let flags = ["-std=c++20", level, "-fkiln-written-refs", "-fkiln-bmi-image", "-v"];
+            let pcm = format!("{unit}.pcm");
+            let unit_args = ["--precompile", "-x", "c++-module", source, "-o", &pcm];
+            let built = kiln(&dir, &[&flags[..], &unit_args].concat());
+            assert_eq!(built.code, 0, "{}", built.stderr);
+            assert!(built.stderr.contains("with a declaration image of "), "{}", built.stderr);
+            let module = format!("-fmodule-file={unit}={pcm}");
+            let import = ["-fsyntax-only", &module, test.to_str().unwrap()];
+            let import = kiln(&dir, &[&flags[..], &import].concat());
+            assert_eq!(import.code, 0, "{}", import.stderr);
+            let note = format!("imported '{unit}' from its declaration image");
+            assert!(import.stderr.contains(&note), "{}", import.stderr);
+        }
+    }
+}
+
+/// §18.8 (WP-6602): what only the argument of `preferred_type` makes (a
+/// class specialization it names a member of or completes, an alias's
+/// substitution, a closure) is in the unit's image, and the dump is the
+/// same for an `#include`, a precompiled header, a module imported through
+/// its image, one without an image, and one replayed.
+#[test]
+fn preferred_type_arguments_are_carried_by_the_image() {
+    preferred_type_carried("22");
+}
+
+#[test]
+fn preferred_type_arguments_are_carried_by_the_image_at_19() {
+    preferred_type_carried("19");
+}
+
+fn preferred_type_carried(level: &str) {
+    const DECLS: &str = "template <class T> struct W {\n\
+        \x20 using type = T; static constexpr int v = 1;\n\
+        \x20 friend int hidden(W) { return 1; }\n\
+        };\n\
+        template <class T> using Alias = typename W<T>::type;\n\
+        struct X {};\n\
+        int g(int);\n";
+    // (name, argument, written in a class template too)
+    let forms = [
+        ("type", "W<X>::type", true),
+        ("bound", "int[W<X>::v]", true),
+        ("decltype", "typename W<decltype(g(0))>::type", true),
+        ("lambda", "decltype([](auto x) { return g(x); }(0))", true),
+        ("alias", "Alias<X>", false),
+        ("sizeof", "int[sizeof(W<X>)]", false),
+        ("new", "decltype(new W<X>)", false),
+    ];
+    let base = scratch(&format!("module-preferred-type-carried-{level}"));
+    for (name, arg, template) in forms {
+        for head in ["", "template <class Z> "].iter().take(1 + usize::from(template)) {
+            let text = format!(
+                "{DECLS}{head}struct P {{\n  \
+                 __attribute__((preferred_type({arg}))) unsigned a : 3;\n}};\n"
+            );
+            let dir = base.join(format!("{name}-{}", head.len()));
+            same_rows_by_every_route(&dir, &text, &format!("-fclang-compat={level}"));
+        }
+    }
+}
+
+/// Checks that the exported declarations `text` give a module unit with an
+/// image, and the same dump and code by every route into an importer.
+fn same_rows_by_every_route(dir: &Path, text: &str, level: &str) {
+    // The five units keep `text` on the same lines of a file of one name.
+    std::fs::create_dir_all(dir.join("header")).unwrap();
+    std::fs::write(dir.join("pt.cppm"), format!("export module pt;\nexport {{\n{text}}}\n"))
+        .unwrap();
+    std::fs::write(dir.join("header/pt.cppm"), format!("\n\n{text}\n")).unwrap();
+    // `hidden` is found in the specialization the argument completed.
+    let user = "int user() { return hidden(W<X>{}); }\n";
+    let write = |file: &str, first: &str| {
+        std::fs::create_dir_all(dir.join(file)).unwrap();
+        std::fs::write(dir.join(file).join("use.cpp"), format!("{first}\n{user}")).unwrap();
+    };
+    write("module", "import pt;");
+    write("text", "#include \"../header/pt.cppm\"");
+    write("pch", "");
+    let flags = ["-std=c++20", level, "-fkiln-written-refs"];
+    let run = |args: &[&str]| {
+        let o = kiln(dir, &[&flags[..], args].concat());
+        assert_eq!(o.code, 0, "{text}{}", o.stderr);
+        o
+    };
+    let unit = ["--precompile", "-x", "c++-module", "pt.cppm", "-o"];
+    let built = run(&[&["-v", "-fkiln-bmi-image"], &unit[..], &["image.pcm"]].concat());
+    assert!(built.stderr.contains("with a declaration image of "), "{text}{}", built.stderr);
+    run(&[&["-fkiln-bmi-kind=1"], &unit[..], &["kind1.pcm"]].concat());
+    run(&["-x", "c++-header", "header/pt.cppm", "-o", "pt.pch"]);
+
+    let dump = ["-fsyntax-only", "-v", "-fkiln-dump-written-refs"];
+    let rows = |args: &[&str]| run(&[&dump[..], args].concat());
+    let image = rows(&["-fkiln-bmi-image", "-fmodule-file=pt=image.pcm", "module/use.cpp"]);
+    assert!(image.stderr.contains("imported 'pt' from its declaration image"), "{}", image.stderr);
+    for (route, args) in [
+        ("kind 1", &["-fmodule-file=pt=kind1.pcm", "module/use.cpp"][..]),
+        ("replay", &["-fmodule-file=pt=pt.cppm", "module/use.cpp"]),
+        ("text", &["text/use.cpp"]),
+        ("pch", &["-include-pch", "pt.pch", "pch/use.cpp"]),
+    ] {
+        let other = rows(args).stdout.replace("../header/pt.cppm", "pt.cppm");
+        assert_eq!(image.stdout, other.replace("header/pt.cppm", "pt.cppm"), "{route}: {text}");
+    }
+    let code = |args: &[&str], out: &str| {
+        run(&[&["-S", "-emit-llvm", "module/use.cpp", "-o", out], args].concat());
+        std::fs::read_to_string(dir.join(out)).unwrap()
+    };
+    assert_eq!(
+        code(&["-fkiln-bmi-image", "-fmodule-file=pt=image.pcm"], "image.ll"),
+        code(&["-fmodule-file=pt=pt.cppm"], "replay.ll"),
+        "{text}"
+    );
+}
+
 /// A dump without the substitution keys' own lines (spec/ast.md
 /// §18.14.6): the keyed rows, the `keys` block and the key gaps.
 fn without_key_lines(dump: &str) -> String {

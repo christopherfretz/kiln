@@ -15629,10 +15629,21 @@ none. Only the entries of the argument itself go without nodes
 (`WrittenRefs::begin_unattached`): a specialization that the argument
 instantiates (`preferred_type(Via<E>::type)`) has its rows and misses, so
 the argument is no quiet window (§18.19). In `#pragma clang attribute` and `__builtin_has_attribute` the
-argument is still skipped as tokens. Tests:
-`tests/conformance/written_refs/attr-preferred-type*`, the carry test
-`preferred_type_arguments_keep_the_image` and, for a rename and a move,
-`crates/kiln_driver/tests/ns_requal/wp6602.rs`.
+argument is still skipped as tokens.
+
+No type or expression of the unit holds what the argument names, so the
+writer of a module unit's declaration image looks at the argument's rows
+(`WrittenRefs::unattached`, never stored): what they name is written as for
+a name in a body, and so is a class specialization that the argument
+completes without a row that names it (`sizeof(W<X>)`). What the image
+cannot carry for a member declared with that type it cannot carry here
+either, and the unit then has no image: among others a declaration of
+another module or header unit, a completed specialization of a class
+template with a bit-field or a default member initializer, and a member of
+a nested class of a specialization. Tests:
+`tests/conformance/written_refs/attr-preferred-type*`, the carry tests
+`preferred_type_*` (`crates/kiln_driver/tests/written_refs_carry.rs`) and,
+for a rename and a move, `crates/kiln_driver/tests/ns_requal/wp6602.rs`.
 
 #### 18.8.1 Consumer contract (WP-4741)
 
