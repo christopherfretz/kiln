@@ -181,6 +181,10 @@ pub(crate) struct BmiState {
     /// The main unit's declaration image is wanted
     /// ([`Sema::record_module_image`], spec/modules.md §11.11 "Part 2a").
     pub(crate) record_image: bool,
+    /// A specialization the imported unit formed is being formed again
+    /// from its declaration image, whose bodies are not read yet
+    /// ([`Sema::image_spec`]).
+    pub(crate) reforming_spec: bool,
     /// The main unit has an attribute argument that no declaration image
     /// can be written with ([`Sema::watch_image_argument`]).
     pub(crate) argument_made: bool,

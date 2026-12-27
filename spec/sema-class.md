@@ -2673,8 +2673,8 @@ an error (§3.4).
   restores the enclosing state (WP-301,
   `tests/conformance/class.temporary/run-constant-expression-own-temporaries-order.cpp`):
   - entering a constant-evaluated context in the parser
-    (`enter_constant_evaluated`) records the cleanup state. Leaving it
-    (`exit_constant_evaluated(e)`, `end_constant_operand`) restores that
+    (`enter_constant_expression`) records the cleanup state. Leaving it
+    (`exit_constant_expression(e)`, `end_constant_operand`) restores that
     state at once when the parsed constant-expression `e` changed it or
     it has pending cleanups, and files `e` in `constant_outer_cleanups`
     (clang's `PopExpressionEvaluationContext` of a `ConstantEvaluated`
@@ -3127,6 +3127,22 @@ conversion functions, lambda call operators, implicit special members,
 temporaries' destructors) are odr-used, so defined or instantiated
 ([basic.def.odr]/4, [temp.inst]/5), and its temporaries belong to the
 enclosing full-expression (`mark_operand_evaluated`, WP-1322). A
+variable template specialization or static data member of a class template
+specialization that the operand names was named while the operand still was
+unevaluated, which needs only its declaration, so its definition is
+requested later (WP-5599). One that may be usable in constant expressions is
+instantiated where the `typeid` is built (`name_typeid_operand_again`),
+because its value can be needed there. Any other is instantiated at the end
+of the full-expression, if that odr-uses it, in the order of the text
+(`var_definition_not_requested`; [basic.start.dynamic]/1 leaves the order of
+the initializations open, this is clang's): its initializer runs at start-up,
+and is an error if it is ill-formed. A default argument or default member initializer
+that is not used and a function template that is not instantiated do not
+instantiate it. In the initializer of a variable template, a non-dependent
+reference instantiates the variable at the definition, as in clang
+(WP-5674, spec/sema-templates.md §4.6,
+`tests/conformance/expr.typeid/polymorphic-operand-variable-in-unused-variable-template.cpp`
+and `polymorphic-operand-variable-run.cpp`). A
 non-polymorphic operand stays unevaluated: nothing in it is odr-used. Its
 immediate invocations ([expr.const]/16) are wrapped in a `ConstantExpr` as
 it is built, as in an evaluated context, whenever the `typeid` operand is

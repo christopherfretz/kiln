@@ -200,7 +200,7 @@ impl Sema<'_, '_> {
     /// (`-Wpointer-bool-conversion`, `-Wundefined-bool-conversion`;
     /// spec/sema.md §5.27). Not in unevaluated operands.
     fn always_non_null_pointer(&mut self, e: ExprId, cc: Loc) {
-        if self.unevaluated > 0 {
+        if self.in_unevaluated() {
             return;
         }
         if self.expr_loc(e) == self.cond_typo_at {
@@ -298,7 +298,7 @@ impl Sema<'_, '_> {
         // diagnostic (`_BitInt(7)` case value `100`).
         let runtime = !same_width;
         if runtime
-            && (self.unevaluated > 0
+            && (self.in_unevaluated()
                 || self.immediate > 0
                 || self.constant_full_expr > 0
                 || self.in_constant_evaluated())
