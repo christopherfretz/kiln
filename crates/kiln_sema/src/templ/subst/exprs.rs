@@ -57,6 +57,10 @@ impl Substituter<'_, '_, '_> {
     ///   class `D<int>` ([class.access.base]/5, [class.protected]; clang's
     ///   `TransformUnresolvedLookupExpr` transforms the naming class), not
     ///   the pattern's, which no specialization's member derives from;
+    /// - one with an element found through a using-declaration of the
+    ///   template (`using ns::f; R (*p)(T) = &f;`), in every mode: the use
+    ///   resolving it names the instantiation's shadow (spec/ast.md §8.8,
+    ///   WP-6763);
     /// - while written references are recorded, one whose written name the
     ///   pattern recorded `DEPENDENT`: a set resolved only by its use
     ///   against a dependent target (an argument of a dependent call, an
@@ -80,6 +84,15 @@ impl Substituter<'_, '_, '_> {
             .get(&x)
             .and_then(|f| f.naming)
             .is_some_and(|n| self.sema.in_dependent_class(n))
+        {
+            return true;
+        }
+        if self
+            .sema
+            .ast
+            .unresolved_found_pairs(x)
+            .filter_map(|p| p.1)
+            .any(|s| self.sema.ast.decls.get(s).has(kiln_ast::decl::DeclFlags::DEPENDENT_CTX))
         {
             return true;
         }
