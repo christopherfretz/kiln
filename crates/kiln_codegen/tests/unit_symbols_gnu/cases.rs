@@ -5,7 +5,7 @@ use super::Form;
 pub(super) const FORMS: &[Form] = &[
     Form {
         name: "constraints",
-        src: r#"
+        src: r"
 namespace std { template <class T> concept integral = requires(T t) { t % t; }; template <class T, class U> concept conv = requires(T t, U u) { u = t; }; }
 int sink(int);
 namespace n { struct H { int v; };
@@ -43,7 +43,7 @@ template <> int n::stat<short>(short) { return 7; }
 template int n::stat<char>(char);
 int use(n::H h) { n::A<int> a, b(1), c(2, 3); int (*p)(int) = nullptr; const int* q = nullptr; n::abbr(1); n::over(1); n::C<int> ci; a = b; n::P pp(1);
  return n::head(1) + n::trail(2L) + n::both(1, &h.v) + n::cparm('a') + n::cparg((int*)q, 1) + n::abbr2(1, &h.v, 2L) + n::mixed(h, 1) + n::ret(1) + n::dret(1) + n::plain(h) + n::rexp(h) + (h + 1).v + n::stat(1) + a.m() + a.k() + a.s(1) + fr1(a) + fr2(a, 1) + fr3(a, 1) + (a == b) + fr4(a) + ci.f() + ci.g(&ci) + n::C<int>::cv + n::cvt<int> + n::cret(&ci) + pp.pm(1) + pp.pa(1L) + pf(pp, 1) + anon(1) + stt(1); }
-"#,
+",
         idle: &["_ZN1n1AIiED1Ev", "_ZN1n1AIiED2Ev", "_ZN1n1AIiED5Ev"],
         kept: &[
             (
@@ -192,7 +192,7 @@ int useA() { return a::st({}); }
     },
     Form {
         name: "closures of functions, variations",
-        src: r#"
+        src: r"
 int sink(int);
 template <class F> int apply(F f) { return f(1); }
 struct Any { template <class T> operator T() const; };
@@ -223,7 +223,7 @@ int misc(int n) { int* p = new int[P(1)]; auto t = [n, p, q = P(2)](int z) mutab
 struct S { int v; }; enum E { e }; enum class Ec { a };
 template <class F, class N> int hold(F f, N*) { return sizeof(f); }
 int sigs() { S s{1}; return hold([](S) { return 1; }, &s) + hold([](S&) { return 1; }, &s) + hold([](const S&) { return 1; }, &s) + hold([](S*) { return 1; }, &s) + hold([](const S) { return 2; }, &s) + hold([](S&&) { return 3; }, &s) + hold([]() { return 3; }, &s) + hold([](S, S) { return 3; }, &s) + hold([](E) { return 3; }, &s) + hold([](Ec, unsigned) { return 3; }, &s) + hold([](void*) noexcept { return 3; }, &s) + hold([]{ return 4; }, &s); }
-"#,
+",
         idle: &[
             "_ZN2CtC1ERKS_",
             "_ZN2CtC2ERKS_",
@@ -306,7 +306,7 @@ int sigs() { S s{1}; return hold([](S) { return 1; }, &s) + hold([](S&) { return
     },
     Form {
         name: "closures of initializers",
-        src: r#"
+        src: r"
 int sink(int);
 struct Any { template<class T> operator T() const; };
 template <class F> int apply(F f) { return f(1); }
@@ -339,7 +339,7 @@ struct St { static int m; static int n; static inline int o = apply([](int z) { 
 template <class T> struct Sm { static int m; static inline int o = apply([](int z) { return z; }); }; template <class T> int Sm<T>::m = both([](T*) { return 1; }, (Sm*)nullptr);
 template <class T> int vt = both([](T*) { return 1; }, (T*)nullptr); template <class T> static int svt = both([](T*) { return 1; }, (T*)nullptr); template <class T> inline auto ivt = [](T*) { return 1; };
 int useb() { return Sm<nn::In>::m + Sm<nn::In>::o + vt<nn::In> + svt<nn::In> + apply2(ivt<nn::In>); }
-"#,
+",
         idle: &[
             "_Z3ivtIN2nn2InEE",
             "_Z4sinki",
@@ -528,7 +528,7 @@ int us() { return v2 + v3 + v6 + v7 + v13 + v16(1) + v17(1) + v24(1) + n::w2 + n
     },
     Form {
         name: "closures of templates and structors",
-        src: r#"
+        src: r"
 int sink(int);
 template <class F> int apply(F f) { return f(1); }
 template <class F, class N> int applyn(F f) { return f(sizeof(N)); }
@@ -563,7 +563,7 @@ int inv() { int k = 3; int (*f)(int) = [](int z) { return z; }; int (*g)(int) = 
 static auto svar = [](int z) { return apply([](int y) { return y; }) + z; }; int usv() { return svar(1); }
 auto fdeduced() { return [](int z) { return z; }; } int ufd() { return apply(fdeduced()); }
 int sib() { struct A { int f() { return L; } }; struct B { int f() { return L; } }; { struct A { int f() { return L; } }; A().f(); } return A().f() + B().f(); }
-"#,
+",
         idle: &[
             "_Z5applyIZ6order4vEUliE_EiT_",
             "_Z5applyIZN2CTC4ERKS0_EUliE1_EiT_",
@@ -721,7 +721,7 @@ int use() { return tf(1) + tf(H{}.v) + sv<int> + *sp<int> + sv<int*> + sv<char> 
     },
     Form {
         name: "scoped names of specializations over packs",
-        src: r#"
+        src: r"
 namespace std { template <bool B, class T = void> struct enable_if {}; template <class T> struct enable_if<true, T> { using type = T; };
 template <class T> struct is_x { static constexpr bool value = true; using type = T; }; template <class T, class U> struct is_y { static constexpr bool value = true; }; template <class T> struct not_ { static constexpr bool value = true; };
 template <class... T> struct and_ { static constexpr bool value = true; }; template <class T, class... U> struct first_ { static constexpr bool value = true; }; }
@@ -743,7 +743,7 @@ template <class... T> typename std::enable_if<std::and_<T...>::value, H>::type e
 template <class... T> typename std::enable_if<std::and_<std::is_x<T>...>::value, H>::type expx(T*... a) { return {}; }
 template <class T, class... U> typename std::enable_if<std::and_<T, U...>::value, H>::type mix(T*, U*... a) { return {}; }
 void use(H* h) { swp(*h, *h); none(h, h); one(h, h); rep(h, h); fst(h, (int*)nullptr); fst0(h, h); glob(h, h); nest(h, (std::and_<H, H>*)nullptr); two(h, (G<H, H>*)nullptr); mem(h, h); par(h); plain(h); exp(h, h); expx(h, h); mix(h, h); }
-"#,
+",
         idle: &["_ZNSt4is_xI1HE5valueE"],
         kept: &[(
             &[13, 14, 16],
@@ -757,7 +757,7 @@ void use(H* h) { swp(*h, *h); none(h, h); one(h, h); rep(h, h); fst(h, (int*)nul
     },
     Form {
         name: "scoped names of member templates",
-        src: r#"
+        src: r"
 namespace std { template <bool B, class T = void> struct enable_if {}; template <class T> struct enable_if<true, T> { using type = T; }; template <bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
 template <class T, class U = T> struct is_x { static constexpr bool value = true; using type = T; }; template <class... T> struct and_ { static constexpr bool value = true; }; template <class T> struct not_ { static constexpr bool value = true; };
 template <class T> struct del { del() {} template <class U, class = enable_if_t<is_x<U*, T*>::value>> del(const del<U>&) {} template <class U> typename enable_if<is_x<U, T>::value>::type operator()(U*) const {} void run(T*) {} }; }
@@ -775,7 +775,7 @@ namespace n { template <class T> struct R { T* p; R() {}
 };
 template <class T> struct Q : R<T> { template <class U> std::enable_if_t<std::is_x<U, T>::value> q(U*, typename R<T>::In*) {} }; }
 void use(H* h, D* d) { std::del<H> a; std::del<D> b(a); b(h); a(h); n::R<H> r; n::R<D> s(r); s = n::R<H>(); r.st(d, h); r.cv(h); r.cv(d); r.two(d, &r); r.plain(h, h); r.plain(d, h); r.ret(1); r.rr(&s, &r); r.tr(d); n::R<H>::In i; i.im(d, &i); r.uv(d, d, h); n::Q<D> q; q.q(h, nullptr); }
-"#,
+",
         idle: &[
             "_ZNSt3delI1DE3runEPS0_",
             "_ZNSt3delI1DEC1Ev",
@@ -804,7 +804,7 @@ void use(H* h, D* d) { std::del<H> a; std::del<D> b(a); b(h); a(h); n::R<H> r; n
     },
     Form {
         name: "own forms beside dependent types",
-        src: r#"
+        src: r"
 namespace std { template <class T> concept integral = requires(T t) { t % t; }; template <class T> struct is_x { using type = T; static constexpr bool value = true; }; template <bool B, class T = void> struct enable_if {}; template <class T> struct enable_if<true, T> { using type = T; }; template <bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type; template <class T> using ident = typename is_x<T>::type; }
 struct Any { template <class T> operator T() const; };
 struct H { int v; };
@@ -823,7 +823,7 @@ struct Dm { V<H> v{[](int z) { return z; }, 1}; int a = V<H>().each([](H* h) { r
 template <class T> struct Dt { V<T> v{[](T* z) { return 1; }, 1}; int a = V<T>().each([](Dt*) { return 1; }); };
 static V<H> sv{[](H* z) { return 1; }, 2}; int gv = sv.each([](H* z) { return 1; }) + each(sv, [](H*) { return 1; });
 void ul(H* h) { auto a = [](H*) { return 1; }; auto b = [h](int z) { return z; }; V<decltype(b)> vb; V<decltype(a)> va; run(&va, a); run2(V<decltype(a), V<decltype(a)>>(), nullptr); auto* m = mk(a); V<H> v(a, 1); v.each(b); each(v, a); V<H>::st(a, h, h); v += b; v.re(a, &v, (V<H, decltype(a)>*)nullptr); m->each(b); V<H>::M<decltype(a)> x; x.g(b, &a, h); V<decltype(a)>::N nn; mk(&nn); Dm d; Dt<H> e; Dt<int> f; }
-"#,
+",
         idle: &[
             "_ZN1VI1HS0_EC1ERKS1_",
             "_ZN1VI1HS0_EC2ERKS1_",
@@ -884,7 +884,7 @@ void ul(H* h) { auto a = [](H*) { return 1; }; auto b = [h](int z) { return z; }
     },
     Form {
         name: "closure numbers, more places",
-        src: r#"
+        src: r"
 struct Any { template <class T> operator T() const; };
 template <class F> int run(F f) { return f(Any()); } struct H {};
 // lambdas in lambdas, one signature, in nested blocks, loops, conditions, generic bodies
@@ -902,7 +902,7 @@ inline int i1() { return run([](int z) { return z; }) + run([](int z) { return z
 struct W { static int st() { return run([](int z) { return z; }); } friend int fr(W*) { return run([](int z) { return z; }); } int operator()(int) const { return run([](H*) { return 1; }); } W() : v(run([](int) { return 1; })) { run([](int) { return 2; }); } W(int) : W() { run([](int) { return 3; }); } ~W() { static int q = run([](int) { return 4; }); static int q2 = 0; q2 += q; } int v; int u = run([](int) { return 5; }) + run([](int) { return 6; }); };
 int top = run([](int) { return 1; }) + run([](int) { return 2; }); static int stop_ = run([](int) { return 1; }); int arr[2] = {run([](int) { return 1; }), run([](int) { return 2; })}; namespace n { int in = run([](int) { return 1; }); static const int cn = run([](int) { return 1; }); inline int il = run([](int) { return 1; }); }
 int all(H* h) { W w(1); n::cn; stop_++; return s1() + s2(1) + s3(1) + s3(h) + s4() + s5(h) + s6(1) + s7(h, 1) + s8() + s9() + P().f() + i1() + W::st() + fr(&w) + w(1); }
-"#,
+",
         idle: &["_Z3runIZL2s6iEUliE_EiT_", "_ZZL2s6iENKUliE_clEi"],
         kept: &[
             (
@@ -967,7 +967,7 @@ int all(H* h) { W w(1); n::cn; stop_++; return s1() + s2(1) + s3(1) + s3(h) + s4
     },
     Form {
         name: "calls in a constructor",
-        src: r#"
+        src: r"
 namespace std { template <class T> struct rr { using type = T; }; template <class T> struct rr<T&> { using type = T; }; template <class T> using remove_cvref_t = typename rr<T>::type; template <class T, class U> struct is_same { static constexpr bool value = false; }; template <class T> struct is_same<T, T> { static constexpr bool value = true; };
 template <class T> T&& declval() noexcept; template <bool B, class T = void> struct enable_if {}; template <class T> struct enable_if<true, T> { using type = T; }; template <bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type; template <class A, class B> struct is_convertible { static constexpr bool value = true; }; template <class T> struct is_void { static constexpr bool value = false; }; }
 namespace n { template <class F> class function_ref; template <class R, class... P> class function_ref<R(P...)> { R (*cb)(long, P...) = nullptr; long c;
@@ -977,7 +977,7 @@ struct H {}; int use(n::function_ref<int(H*)> f) { return f(nullptr); } int use0
 static int all() { int k = 0; auto a = [&](H*) { return k; }; return use(a) + use([&](H*) { return k; }) + use0([&] { return k; }) + use2([](H*, int) { return 1; }); } int x() { return all(); }
 template <class T> std::enable_if_t<std::is_same<decltype(std::declval<T>()), T>::value, int> d1(T*) { return 1; } template <class T> std::enable_if_t<std::is_convertible<decltype(std::declval<T>()), T>::value, int> d2(T*) { return 1; } template <class T> std::enable_if_t<!std::is_same<std::remove_cvref_t<T>, H>::value, int> d3(T*) { return 1; } template <class T> auto d4(T t) -> decltype(std::declval<T>()(1)) { return 1; }
 int y(H* h) { return d2(h) + d3((int*)nullptr) + d4([](int) { return 1; }); }
-"#,
+",
         idle: &[
             "_ZNSt14is_convertibleIO1HS0_E5valueE",
             "_ZNSt14is_convertibleIiiE5valueE",
@@ -1008,7 +1008,7 @@ int y(H* h) { return d2(h) + d3((int*)nullptr) + d4([](int) { return 1; }); }
     },
     Form {
         name: "calls of a template of a namespace",
-        src: r#"
+        src: r"
 namespace std { template <class T> T&& declval() noexcept; template <class A, class B> struct is_convertible { static constexpr bool value = true; }; template <bool B, class T = void> struct enable_if {}; template <class T> struct enable_if<true, T> { using type = T; }; }
 struct Any { template <class T> operator T() const; };
 struct H { int v; }; namespace n { struct N {}; template <class T, class U = int> T mk(); template <class T, class U> T mk2(U); template <class T> int fr(T t); namespace m { template <class T> T in(); } inline namespace il { template <class T> T ii(); } int ov(N); int ov(int); }
@@ -1034,7 +1034,7 @@ template <class T> auto e4(T t) -> decltype(n::ov(t)) { return 1; }
 template <class R, class... P> struct F { template <class C> F(C&& c, std::enable_if<std::is_convertible<decltype(std::declval<C>()(std::declval<P>()...)), R>::value>* = nullptr) {}
  template <class C> static typename std::enable_if<std::is_convertible<decltype(std::declval<C>()()), R>::value>::type s(C* c, R*) {} };
 void use(H* h) { a1(h); a2(h); a3(h); a4(h); a5(h); a6(h); a7(h); a8(h); a9(h); n::b1(h); n::b2(h); n::b3(h); auto l = [] { return 1; }; auto l1 = [](H*) { return 1; }; auto l2 = [](H, H*) { return 1; }; auto l3 = [](H) { return 1; }; auto l4 = [](H, H*, int) { return 1; }; c1(&l); c2(&l1); c3(&l2, h); d1(h, &h); d2(&l3, (decltype(&l3)*)nullptr); d3(h, &h); e1(h); e2(h); e3(h); e4(n::N()); F<int> f0(l); F<int, H*> f1(l1); F<int, H, H*> f2(l2); F<int, H, H*, int> f3(l4); F<int, H> f4(static_cast<decltype(l3)&&>(l3)); F<int>::s(&l, nullptr); }
-"#,
+",
         idle: &[
             "_Z2glI1HET_v",
             "_ZN1n1m2inI1HEET_v",
@@ -1079,7 +1079,7 @@ void use(H* h) { a1(h); a2(h); a3(h); a4(h); a5(h); a6(h); a7(h); a8(h); a9(h); 
     },
     Form {
         name: "values as arguments",
-        src: r#"
+        src: r"
 using sz = decltype(sizeof(0)); struct H { int v; }; enum E { e0, e1 }; enum class S : unsigned char { s0 = 3, s1 = 200 }; namespace n { enum class Q { a = -1, b }; }
 namespace std { template <class T, T v> struct ic { static constexpr T value = v; }; template <class T> struct is_x { static constexpr bool value = true; }; template <long N, long D = 1> struct ratio {}; template <class R, class P = ratio<1>> struct dur { R r; }; template <bool B, class T = void> struct enable_if {}; template <class T> struct enable_if<true, T> { using type = T; }; }
 template <class T, bool B> struct Base { T* p; template <class U> static typename std::enable_if<std::is_x<U>::value>::type cp(U* a, T* b) {} template <class U> int run(U f) { return f(1); } struct In { int q = 0; }; };
@@ -1096,7 +1096,7 @@ int use(H* h, int* p) { Base<H, true>::cp(p, h); Base<int, false>::cp(h, p); Bas
  ty((NI<0>*)h); ty((NI<-2147483647 - 1>*)h); ty((NU<4000000000u>*)h); ty((NC<'a'>*)h); ty((NC<-1>*)h); ty((NZ<~0ul>*)h); ty((NE<e1>*)h); ty((NS<S::s0>*)h); ty((NS<S(200)>*)h); ty((NQ<n::Q::a>*)h); ty((NL<-5>*)h); ty((NUC<255>*)h); ty((NSC<-128>*)h); ty((NSH<-7>*)h); ty((NA<3>*)h); ty((NA<e1>*)h); ty((NT<int, 3>*)h); ty((NP<1, 2, 3>*)h); ty((NP<>*)h); ty((ND<>*)h); ty((NCI<3>*)h); ty((NHP<&gh>*)h); ty((NHP<nullptr>*)h); ty((N128<-5>*)h); ty((NW<L'x'>*)h); ty((NNP<nullptr>*)h); ty((std::ic<bool, true>*)h); ty((std::ic<sz, 9>*)h); ty((std::ic<n::Q, n::Q::b>*)h); ty((Base<Base<H, true>, false>*)h);
  int arr[4]; k1(h, nullptr); k2((NI<3>*)nullptr); k3<2>(arr); k4<true, e1>(); k5<3>(); k6<char, 'c'>(); k7((NI<2>*)nullptr, nullptr); k8((std::ratio<3, 5>*)nullptr, h);
  t1((NI<3>*)nullptr); t2<'c', S::s1>(nullptr, nullptr); t3<3>(); t4<long, 3>(); M().m((NI<3>*)nullptr); MI<4> mi; return tv<3> + mi.a + [](NI<4>*, std::ic<bool, false>*) { return 1; }(nullptr, nullptr) + in.q; }
-"#,
+",
         idle: &["_ZNSt4is_xI1HE5valueE", "_ZNSt4is_xIiE5valueE"],
         kept: &[
             (
@@ -1182,7 +1182,7 @@ int use(H* h, int* p) { Base<H, true>::cp(p, h); Base<int, false>::cp(h, p); Bas
     },
     Form {
         name: "function types and settled members",
-        src: r#"
+        src: r"
 namespace std { template <class T> T&& declval() noexcept; template <class T> struct is_x { static constexpr bool value = true; using type = T; }; template <class A, class B> struct is_y { static constexpr bool value = true; }; template <class A, class B> struct is_n { static constexpr bool value = false; }; template <class T, T v> struct ic { static constexpr T value = v; }; template <class T> struct is_void : ic<bool, false> {}; template <> struct is_void<void> : ic<bool, true> {}; template <bool B, class T = void> struct enable_if {}; template <class T> struct enable_if<true, T> { using type = T; }; template <bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type; template <class T> struct rr { using type = T; }; template <class T> struct rr<T&> { using type = T; }; }
 namespace n { template <class T> using rr_t = typename std::rr<T>::type; struct H { int v; }; enum E { e0, e1 };
 template <class F> class fr; template <class R, class... P> class fr<R(P...)> { R (*cb)(long, P...) = nullptr; long c = 0;
@@ -1197,7 +1197,7 @@ template <class T> std::enable_if_t<std::is_x<void(T)>::value> d1(T*) {} templat
 template <class T> std::enable_if_t<std::is_void<H>::value || std::is_x<T>::value> i1(T*) {} template <class T> std::enable_if_t<std::is_x<std::is_x<H>::type>::value && std::is_x<T>::value> i2(T*) {} template <class T> std::enable_if_t<!std::is_void<H>::value && !std::is_void<T>::value> i3(T*, T*) {} template <class T> std::enable_if_t<std::is_x<T>::value && std::is_x<H>::value> i4(T*, std::is_x<H>*, std::is_x<T>*) {} struct K { static constexpr bool kv = true; template <class T> static std::enable_if_t<kv && std::is_x<T>::value> i5(T*) {} template <class T> static std::enable_if_t<K::kv && std::is_x<T>::value> i6(T*) {} }; constexpr bool gb = true; inline constexpr bool ib = true; template <class T> std::enable_if_t<ib && std::is_x<T>::value> i7(T*) {}
 template <class T> struct Z { static constexpr bool z = true; template <class U> static std::enable_if_t<Z::z && std::is_x<U>::value> i8(U*) {} template <class U> static std::enable_if_t<Z<T>::z && std::is_x<U>::value> i9(U*, T*) {} template <class U> static std::enable_if_t<std::is_x<T>::value && std::is_y<U, T>::value> ia(U*, T*) {} template <class U> static std::enable_if_t<std::is_void<T>::value || std::is_x<U>::value, T> ib(U*, T* t) { return *t; } };
 void deps(H* h) { d1(h); d2(h); d3<H>(h, nullptr); d4<H, H, int>(h, (void (*)(H, int))nullptr); d5(h, nullptr); d6<H>(h, nullptr, nullptr); d7(h); i1(h); i2(h); i3(h, h); i4<H>(h, nullptr, nullptr); K::i5(h); K::i6(h); i7(h); Z<int>::i8(h); Z<int>::i9(h, nullptr); Z<H>::ia((int*)h, h); Z<H>::ib((int*)h, h); }
-"#,
+",
         idle: &[
             "_ZN1K2kvE",
             "_ZN1ZIN1n1HEE1zE",
@@ -1288,7 +1288,7 @@ void deps(H* h) { d1(h); d2(h); d3<H>(h, nullptr); d4<H, H, int>(h, (void (*)(H,
     },
     Form {
         name: "calls, members and values, variations",
-        src: r#"
+        src: r"
 namespace std { template <class T> T&& declval() noexcept; template <class T> struct is_x { static constexpr bool value = true; using type = T; }; template <class A, class B> struct is_y { static constexpr bool value = true; }; template <class T, T v> struct ic { static constexpr T value = v; }; template <bool B, class T = void> struct enable_if {}; template <class T> struct enable_if<true, T> { using type = T; }; template <bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type; }
 struct H { int v; template <class T> T mt(); static int si; }; enum E { e0, e1 }; namespace n { struct N {}; template <class T> T a(); template <class T> T a(int); template <class T> int b(T*, int = 3); template <class T> struct X { template <class U> static U s(); static int t(); template <class U> struct I { static constexpr int k = 1; }; }; int pl(int); template <class T> T dflt(T = T()); template <int I> int v(); template <class T, int I = 4> T w(); template <class... T> int p(); }
 using n::a; using namespace n; using IX = std::is_x<H>; typedef std::is_y<H, int> IY; template <class T> using EX = std::enable_if_t<std::is_x<T>::value>;
@@ -1307,7 +1307,7 @@ template <class T> void ty(T*) requires true {} template <class T, int I, bool B
 void use(H* h, void* p, int* q) { auto f = [] { return [] { return 1; }; }; auto g = [](int, bool, H) { return 1; }; auto g1 = [](int) { return 1; }; auto g2 = [](int&, int&) { return 1; }; auto g3 = [](H&) { return 1; };
  K::ka(h); K::kb(h); K::kc(h); K::kd(h); l1(h); l2(h); l3(h); l4(h); l5(h); l6<H, 3>(h); l7<3>(); l8<H, int, H>(h); l9(h); m1(h); m2(h); m3(h); m4(h); m5(h); c1(&f); c2(&f); c3(h); c4(h); c5(h); c6(h); c7(h, h); c8(&g); c9(&g1); ca(&g1); cb(&g1); cc(&g2); cd(&g3); ce(h); cf((char*)p); ch(&g1, q); s1(h); s2(h); s3(h); s4(h); s5(h); s6(h);
  ty((OI<O::oa>*)p); ty((OI<O::ob>*)p); ty((OC<O::Ic::x>*)p); ty((UE<ue>*)p); ty((DV<H>*)p); ty((DV<char>::Q*)p); ty((DE<H>*)p); PS<1, 2>::Y<3>::f(h, nullptr, nullptr); PS<4, 4>::f(h); PS<5, 5>::g(h, nullptr); ty((std::ic<char, '\0'>*)p); ty((std::ic<char, '\377'>*)p); ty((std::ic<long, -9223372036854775807L - 1>*)p); v1<H, 4, true, int, H>(h, nullptr); v1<H, 4, true>(h, nullptr); v2<H>(h, nullptr); v3<H>(h, nullptr, nullptr); v4<H>(h, nullptr, nullptr, nullptr); v5<H, 'c'>(h, nullptr, nullptr); v6<H, 5>(h); v7<H, 5>(h, nullptr, nullptr); v8<int, 1, 2, 3>(q); v8<int, 1>(q); }
-"#,
+",
         idle: &[
             "_ZN1H2siE",
             "_ZN1K2sfI1HEET_v",
