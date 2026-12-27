@@ -3286,18 +3286,18 @@ impl Sema<'_, '_> {
     /// rebuilt `CXXDeleteExpr`), so an implicit destructor gets defined.
     /// Diagnosed where written.
     pub(crate) fn mark_delete_referenced(&mut self, x: ExprId, loc: Loc) {
-        if let Some(f) = self.ast.exprs.operator_delete(x) {
-            self.mark_function_referenced(f, loc);
-        }
         let o = self.ast.exprs.delete_operand(x);
         if let Some(elem) = self.ast.types.pointee(self.ast.exprs.get(o).ty()) {
             self.mark_replayed_element_dtor(elem, loc);
+        }
+        if let Some(f) = self.ast.exprs.operator_delete(x) {
+            self.mark_function_referenced(f, loc);
         }
     }
 
     /// Replays an element destructor's use after substitution shares a
     /// new- or delete-expression whose access checks ran in the pattern.
-    fn mark_replayed_element_dtor(&mut self, elem: QualType, loc: Loc) {
+    pub(crate) fn mark_replayed_element_dtor(&mut self, elem: QualType, loc: Loc) {
         let Some(def) = self.element_class(elem) else { return };
         let trivial = self
             .ast

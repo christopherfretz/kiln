@@ -889,24 +889,25 @@
 307:15-307:22  nns  'u_DVc_0' -> u_DVc_0@225:7 in=static_assert@307:1 routes=ord(::->u_DVc_0@225:7)
 307:24-307:29  expr  'value' -> IC<int, 2>::value@19:56 q=307:15 in=static_assert@307:1
 307:34-307:35  expr  'L' -> L@230:16 in=static_assert@307:1 routes=ord(::->L@230:16)
-keys  key=alias:KAg@58:26<Agc<long>> rows=0 unaccounted=0 cert=1
+keys  key=alias:KAg@58:26<Agc<long>> rows=0 unaccounted=0 cert=0
+keys  key=alias:KAg@58:26<Agc<long>> delegation=sat:KAgg@57:28<Agc<long>>
 keys  key=alias:KAg@58:26<Agc<long>> place=written:template@132:17
 keys  key=alias:KAg@58:26<Agc<long>> root[0]=IC<bool, KAgg<Agc<long>>>
-keys  key=alias:KAg@58:26<Agi<long>> rows=0 unaccounted=1 cert=0
+keys  key=alias:KAg@58:26<Agi<long>> rows=0 unaccounted=0 cert=0
+keys  key=alias:KAg@58:26<Agi<long>> skipped=0 unrecorded=0 text-only=0 through=1
+keys  key=alias:KAg@58:26<Agi<long>> delegation=sat:KAgg@57:28<Agi<long>>
 keys  key=alias:KAg@58:26<Agi<long>> place=written:template@127:17
 keys  key=alias:KAg@58:26<Agi<long>> root[0]=IC<bool, KAgg<Agi<long>>>
-keys  key=alias:KAg@58:26<Agi<long>> unaccounted-misses=1
-keys  key=alias:KAg@58:26<Agi<long>> miss-at=58:26 reason=miss-in-key
-keys  key=alias:KAg@58:26<Agk<long>> rows=0 unaccounted=1 cert=0
+keys  key=alias:KAg@58:26<Agk<long>> rows=0 unaccounted=0 cert=0
+keys  key=alias:KAg@58:26<Agk<long>> skipped=0 unrecorded=0 text-only=0 through=1
+keys  key=alias:KAg@58:26<Agk<long>> delegation=sat:KAgg@57:28<Agk<long>>
 keys  key=alias:KAg@58:26<Agk<long>> place=written:template@124:17
 keys  key=alias:KAg@58:26<Agk<long>> root[0]=IC<bool, KAgg<Agk<long>>>
-keys  key=alias:KAg@58:26<Agk<long>> unaccounted-misses=1
-keys  key=alias:KAg@58:26<Agk<long>> miss-at=58:26 reason=miss-in-key
-keys  key=alias:KAg@58:26<Agw<long>> rows=0 unaccounted=1 cert=0
+keys  key=alias:KAg@58:26<Agw<long>> rows=0 unaccounted=0 cert=0
+keys  key=alias:KAg@58:26<Agw<long>> skipped=0 unrecorded=0 text-only=0 through=1
+keys  key=alias:KAg@58:26<Agw<long>> delegation=sat:KAgg@57:28<Agw<long>>
 keys  key=alias:KAg@58:26<Agw<long>> place=written:template@130:17
 keys  key=alias:KAg@58:26<Agw<long>> root[0]=IC<bool, KAgg<Agw<long>>>
-keys  key=alias:KAg@58:26<Agw<long>> unaccounted-misses=1
-keys  key=alias:KAg@58:26<Agw<long>> miss-at=58:26 reason=miss-in-key
 keys  key=alias:KAl@52:26<Alc<long>> rows=0 unaccounted=1 cert=0
 keys  key=alias:KAl@52:26<Alc<long>> place=written:template@97:17
 keys  key=alias:KAl@52:26<Alc<long>> made=tokenless:52:40  builtin-conversion -> (builtin) in=KAl@52:26 spec=KAl@52:26 how=builtin
@@ -1037,12 +1038,16 @@ keys  key=alias:KEm@70:26<DEm> place=written:template@218:17
 keys  key=alias:KEm@70:26<DEm> root[0]=IC<bool, __is_empty(DEm)>
 keys  key=alias:KEm@70:26<DEm> unaccounted-misses=1
 keys  key=alias:KEm@70:26<DEm> miss-at=70:41 reason=miss-in-trait
-keys  key=alias:KEm@70:26<DEmC> rows=0 unaccounted=0 cert=1
+keys  key=alias:KEm@70:26<DEmC> rows=0 unaccounted=1 cert=0
 keys  key=alias:KEm@70:26<DEmC> place=written:template@219:18
 keys  key=alias:KEm@70:26<DEmC> root[0]=IC<bool, __is_empty(DEmC)>
-keys  key=alias:KEm@70:26<Emc<long>> rows=0 unaccounted=0 cert=1
+keys  key=alias:KEm@70:26<DEmC> unaccounted-misses=1
+keys  key=alias:KEm@70:26<DEmC> miss-at=70:26 reason=miss-in-key
+keys  key=alias:KEm@70:26<Emc<long>> rows=0 unaccounted=1 cert=0
 keys  key=alias:KEm@70:26<Emc<long>> place=written:template@192:17
 keys  key=alias:KEm@70:26<Emc<long>> root[0]=IC<bool, __is_empty(Emc<long>)>
+keys  key=alias:KEm@70:26<Emc<long>> unaccounted-misses=1
+keys  key=alias:KEm@70:26<Emc<long>> miss-at=70:26 reason=miss-in-key
 keys  key=alias:KEm@70:26<Emi<long>> rows=0 unaccounted=1 cert=0
 keys  key=alias:KEm@70:26<Emi<long>> place=written:template@187:17
 keys  key=alias:KEm@70:26<Emi<long>> root[0]=IC<bool, __is_empty(Emi<long>)>
@@ -1178,9 +1183,11 @@ keys  key=alias:KNxMove@55:26<Nxw<long>> made=spec:55:56-55:63 expr 'declval' ->
 keys  key=alias:KNxMove@55:26<Nxw<long>> root[0]=IC<bool, noexcept(Nxw<long>(declval<Nxw<long> &&>()))>
 keys  key=alias:KNxMove@55:26<Nxw<long>> unaccounted-misses=1
 keys  key=alias:KNxMove@55:26<Nxw<long>> miss-at=55:45 reason=miss-in-value
-keys  key=alias:KSl@71:26<Slc<long>> rows=0 unaccounted=0 cert=1
+keys  key=alias:KSl@71:26<Slc<long>> rows=0 unaccounted=1 cert=0
 keys  key=alias:KSl@71:26<Slc<long>> place=written:template@202:17
 keys  key=alias:KSl@71:26<Slc<long>> root[0]=IC<bool, __is_standard_layout(Slc<long>)>
+keys  key=alias:KSl@71:26<Slc<long>> unaccounted-misses=1
+keys  key=alias:KSl@71:26<Slc<long>> miss-at=71:26 reason=miss-in-key
 keys  key=alias:KSl@71:26<Sli<long>> rows=0 unaccounted=1 cert=0
 keys  key=alias:KSl@71:26<Sli<long>> place=written:template@197:17
 keys  key=alias:KSl@71:26<Sli<long>> root[0]=IC<bool, __is_standard_layout(Sli<long>)>
@@ -1256,9 +1263,11 @@ keys  key=alias:KSzH@50:26<Szw<long>> made=tokenless:50:41  builtin-conversion -
 keys  key=alias:KSzH@50:26<Szw<long>> root[0]=IC<int, sizeof(Hold<Szw<long>>)>
 keys  key=alias:KSzH@50:26<Szw<long>> unaccounted-misses=1
 keys  key=alias:KSzH@50:26<Szw<long>> miss-at=50:41 reason=miss-in-value
-keys  key=alias:KTrC@68:26<Trc<long>> rows=0 unaccounted=0 cert=1
+keys  key=alias:KTrC@68:26<Trc<long>> rows=0 unaccounted=1 cert=0
 keys  key=alias:KTrC@68:26<Trc<long>> place=written:template@181:17
 keys  key=alias:KTrC@68:26<Trc<long>> root[0]=IC<bool, __is_trivially_constructible(Trc<long>)>
+keys  key=alias:KTrC@68:26<Trc<long>> unaccounted-misses=1
+keys  key=alias:KTrC@68:26<Trc<long>> miss-at=68:26 reason=miss-in-key
 keys  key=alias:KTrC@68:26<Tri<long>> rows=0 unaccounted=1 cert=0
 keys  key=alias:KTrC@68:26<Tri<long>> place=written:template@173:17
 keys  key=alias:KTrC@68:26<Tri<long>> root[0]=IC<bool, __is_trivially_constructible(Tri<long>)>
@@ -1274,9 +1283,11 @@ keys  key=alias:KTrC@68:26<Trw<long>> place=written:template@178:17
 keys  key=alias:KTrC@68:26<Trw<long>> root[0]=IC<bool, __is_trivially_constructible(Trw<long>)>
 keys  key=alias:KTrC@68:26<Trw<long>> unaccounted-misses=1
 keys  key=alias:KTrC@68:26<Trw<long>> miss-at=68:42 reason=miss-in-trait
-keys  key=alias:KTrCp@69:26<Trc<long>> rows=0 unaccounted=0 cert=1
+keys  key=alias:KTrCp@69:26<Trc<long>> rows=0 unaccounted=1 cert=0
 keys  key=alias:KTrCp@69:26<Trc<long>> place=written:template@182:17
 keys  key=alias:KTrCp@69:26<Trc<long>> root[0]=IC<bool, __is_trivially_copyable(Trc<long>)>
+keys  key=alias:KTrCp@69:26<Trc<long>> unaccounted-misses=1
+keys  key=alias:KTrCp@69:26<Trc<long>> miss-at=69:26 reason=miss-in-key
 keys  key=alias:KTrCp@69:26<Tri<long>> rows=0 unaccounted=1 cert=0
 keys  key=alias:KTrCp@69:26<Tri<long>> place=written:template@174:17
 keys  key=alias:KTrCp@69:26<Tri<long>> root[0]=IC<bool, __is_trivially_copyable(Tri<long>)>
@@ -1324,21 +1335,21 @@ keys  key=alias:KVc@67:26<Vcw<long>> root[0]=IC<int, vcall(Vcw<long>{})>
 keys  key=alias:KVc@67:26<Vcw<long>> unaccounted-misses=1
 keys  key=alias:KVc@67:26<Vcw<long>> miss-at=67:46 reason=miss-in-value
 keys  key=base-clause:Agc@131:27<long> rows=1 unaccounted=0 cert=1
-keys  key=base-clause:Agc@131:27<long> place=written:type@57:46
+keys  key=base-clause:Agc@131:27<long> place=subst:sat:KAgg@57:28<Agc<long>>
 keys  key=base-clause:Agc@131:27<long> root[0]=Pick<__is_same(long, long), Ag2, Ag1>::type
 keys  key=base-clause:Agi@125:27<long> rows=1 unaccounted=1 cert=0
+keys  key=base-clause:Agi@125:27<long> place=subst:sat:KAgg@57:28<Agi<long>>
 keys  key=base-clause:Agi@125:27<long> place=written:template@126:22
-keys  key=base-clause:Agi@125:27<long> place=written:type@57:46
 keys  key=base-clause:Agi@125:27<long> root[0]=Pick<noexcept(W<long>()), Ag2, Ag1>::type
 keys  key=base-clause:Agi@125:27<long> unaccounted-misses=1
 keys  key=base-clause:Agi@125:27<long> miss-at=125:38 reason=miss-in-value
 keys  key=base-clause:Agk@123:27<long> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:Agk@123:27<long> place=written:type@57:46
+keys  key=base-clause:Agk@123:27<long> place=subst:sat:KAgg@57:28<Agk<long>>
 keys  key=base-clause:Agk@123:27<long> root[0]=Pick<noexcept(W<long>()), Ag2, Ag1>::type
 keys  key=base-clause:Agk@123:27<long> unaccounted-misses=1
 keys  key=base-clause:Agk@123:27<long> miss-at=123:38 reason=miss-in-value
 keys  key=base-clause:Agw@128:27<long> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:Agw@128:27<long> place=written:concept@129:16
+keys  key=base-clause:Agw@128:27<long> place=subst:sat:KAgg@57:28<Agw<long>>
 keys  key=base-clause:Agw@128:27<long> root[0]=Pick<noexcept(W<long>()), Ag2, Ag1>::type
 keys  key=base-clause:Agw@128:27<long> unaccounted-misses=1
 keys  key=base-clause:Agw@128:27<long> miss-at=128:38 reason=miss-in-value
@@ -1675,6 +1686,40 @@ keys  key=partial:Pick@22:37<false, Triv, NTriv> place=tokenless:type-query@68:4
 keys  key=partial:Pick@22:37<false, Triv, NTriv> root[0]=false
 keys  key=partial:Pick@22:37<false, Triv, NTriv> root[1]=Triv
 keys  key=partial:Pick@22:37<false, Triv, NTriv> root[2]=NTriv
+keys  key=sat:KAgg@57:28<Agc<long>> rows=0 unaccounted=1 cert=0
+keys  key=sat:KAgg@57:28<Agc<long>> place=subst:alias:KAg@58:26<Agc<long>>
+keys  key=sat:KAgg@57:28<Agc<long>> root[0]=requires { }
+keys  key=sat:KAgg@57:28<Agc<long>> unaccounted-misses=1
+keys  key=sat:KAgg@57:28<Agc<long>> miss-at=57:28 reason=miss-in-key
+keys  key=sat:KAgg@57:28<Agi<long>> rows=0 unaccounted=2 unsatisfied cert=0
+keys  key=sat:KAgg@57:28<Agi<long>> skipped=1 unrecorded=0 text-only=0 through=0
+keys  key=sat:KAgg@57:28<Agi<long>> skipped-reason=unknown:1
+keys  key=sat:KAgg@57:28<Agi<long>> skipped-after=57:46#1
+keys  key=sat:KAgg@57:28<Agi<long>> skipped-at=57:46 reason=unknown after=57:46#1
+keys  key=sat:KAgg@57:28<Agi<long>> place=subst:alias:KAg@58:26<Agi<long>>
+keys  key=sat:KAgg@57:28<Agi<long>> root[0]=requires { }
+keys  key=sat:KAgg@57:28<Agi<long>> unaccounted-misses=1
+keys  key=sat:KAgg@57:28<Agi<long>> miss-at=57:28 reason=miss-in-key
+keys  key=sat:KAgg@57:28<Agk<long>> rows=0 unaccounted=2 unsatisfied cert=0
+keys  key=sat:KAgg@57:28<Agk<long>> skipped=1 unrecorded=0 text-only=0 through=0
+keys  key=sat:KAgg@57:28<Agk<long>> skipped-reason=unknown:1
+keys  key=sat:KAgg@57:28<Agk<long>> skipped-after=57:46#1
+keys  key=sat:KAgg@57:28<Agk<long>> skipped-at=57:46 reason=unknown after=57:46#1
+keys  key=sat:KAgg@57:28<Agk<long>> place=subst:alias:KAg@58:26<Agk<long>>
+keys  key=sat:KAgg@57:28<Agk<long>> root[0]=requires { }
+keys  key=sat:KAgg@57:28<Agk<long>> unaccounted-misses=1
+keys  key=sat:KAgg@57:28<Agk<long>> miss-at=57:35 reason=miss-in-constraint
+keys  key=sat:KAgg@57:28<Agk<long>> miss-at=57:46 reason=miss-in-requirement
+keys  key=sat:KAgg@57:28<Agw<long>> rows=0 unaccounted=2 unsatisfied cert=0
+keys  key=sat:KAgg@57:28<Agw<long>> skipped=1 unrecorded=0 text-only=0 through=0
+keys  key=sat:KAgg@57:28<Agw<long>> skipped-reason=unknown:1
+keys  key=sat:KAgg@57:28<Agw<long>> skipped-after=57:46#1
+keys  key=sat:KAgg@57:28<Agw<long>> skipped-at=57:46 reason=unknown after=57:46#1
+keys  key=sat:KAgg@57:28<Agw<long>> place=subst:alias:KAg@58:26<Agw<long>>
+keys  key=sat:KAgg@57:28<Agw<long>> place=written:concept@129:16
+keys  key=sat:KAgg@57:28<Agw<long>> root[0]=requires { }
+keys  key=sat:KAgg@57:28<Agw<long>> unaccounted-misses=1
+keys  key=sat:KAgg@57:28<Agw<long>> miss-at=57:28 reason=miss-in-key
 token-less  48:40  builtin-conversion -> (builtin) in=KSz@48:26 spec=KSz@48:26 how=builtin
 token-less  50:41  builtin-conversion -> (builtin) in=KSzH@50:26 spec=KSzH@50:26 how=builtin
 token-less  52:40  builtin-conversion -> (builtin) in=KAl@52:26 spec=KAl@52:26 how=builtin

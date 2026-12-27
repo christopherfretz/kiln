@@ -8,6 +8,9 @@
 //! [cpp.predefined] `__COUNTER__`), diagnostics ([cpp.error],
 //! [cpp.pragma]), dependencies and state.
 
+#[path = "../../kiln_driver/tests/toolchain/mod.rs"]
+mod toolchain;
+
 use std::cell::RefCell;
 use std::fmt::Write as _;
 use std::fs;
@@ -68,10 +71,9 @@ struct Config {
 }
 
 impl Config {
-    fn host() -> Option<Config> {
+    fn host(test: &str) -> Option<Config> {
         let triple = triple()?;
-        let list =
-            fs::read_to_string(resource().join(format!("include-paths/{triple}.txt"))).ok()?;
+        let list = toolchain::libstdcxx_search_list(&resource(), triple)?;
         let res_inc = resource().join("include").display().to_string();
         let mut dirs = Vec::new();
         let mut on = false;
@@ -91,7 +93,7 @@ impl Config {
         }
         let has_vector = dirs.iter().any(|d| Path::new(&d.path).join("vector").is_file());
         if !has_vector {
-            println!("skipped: no libstdc++ headers on this host");
+            toolchain::missing(toolchain::REQUIRE_GCC, test, "no libstdc++ headers on this host");
             return None;
         }
         let predefines =
@@ -267,7 +269,7 @@ fn write_files(dir: &TempDir) -> (PathBuf, PathBuf) {
 /// into a fresh front end, then the same main file read by both.
 #[test]
 fn restored_front_end_goes_on_as_the_original() {
-    let Some(cfg) = Config::host() else { return };
+    let Some(cfg) = Config::host("restored_front_end_goes_on_as_the_original") else { return };
     let dir = TempDir::new("rt");
     let (prefix, main) = write_files(&dir);
 
@@ -376,7 +378,7 @@ fn report(what: &str, snap: &Snapshot, decode: f64, tokens: usize) {
 /// `--nocapture`), and its round trip.
 #[test]
 fn bits_stdcxx_round_trip() {
-    let Some(cfg) = Config::host() else { return };
+    let Some(cfg) = Config::host("bits_stdcxx_round_trip") else { return };
     let dir = TempDir::new("gnu");
     let prefix = dir.0.join("gnu.h");
     fs::write(&prefix, "#include <bits/stdc++.h>\n").unwrap();

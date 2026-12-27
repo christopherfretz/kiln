@@ -32,7 +32,7 @@
 63:17-63:18  type  'T' -> T@62:16 in=PMemQual@63:8
 63:39-63:40  type  'T' -> T@62:16 in=PMemQual@63:8
 63:50-63:51  type  'T' -> T@62:16 in=PMemQual@63:8
-63:45-63:49  nns  'Base' -> Base@11:26 in=PMemQual@63:8
+63:45-63:49  nns  'Base' -> Base@11:26 in=PMemQual@63:8 obj-lookup=dependent-object,base=unknown,template-id,replaceable:incomplete(not-known)
 63:72-63:73  nns  'T' -> T@62:16 in=PMemQual@63:8
 63:75-63:79  type  'conv' -> (dependent) q=63:72 in=PMemQual@63:8 dep-lookup=type-member
 63:75-63:79  type  'conv' -> (unresolved) key=partial:PMemQual@63:8<X, void> naming=X@13:8 failed
@@ -209,8 +209,8 @@ keys  key=partial:PMemDot@49:8<X, void> not-reached=after-failure at=49:44
 keys  key=partial:PMemDot@49:8<X, void> place=subst:sat:CMemDot@96:27<X>
 keys  key=partial:PMemDot@49:8<X, void> root[0]=X
 keys  key=partial:PMemDot@49:8<X, void> root[1]=failed
-keys  key=partial:PMemQual@63:8<X, void> rows=1 unaccounted=1 failed cert=0
-keys  key=partial:PMemQual@63:8<X, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:PMemQual@63:8<X, void> rows=1 unaccounted=2 failed cert=0
+keys  key=partial:PMemQual@63:8<X, void> skipped=1 unrecorded=0 text-only=0 through=0
 keys  key=partial:PMemQual@63:8<X, void> skipped-reason=unknown:1
 keys  key=partial:PMemQual@63:8<X, void> skipped-at=63:54 reason=unknown
 keys  key=partial:PMemQual@63:8<X, void> fail=sema_typename_nested_not_found at=63:75
@@ -218,6 +218,8 @@ keys  key=partial:PMemQual@63:8<X, void> not-reached=after-failure at=63:54
 keys  key=partial:PMemQual@63:8<X, void> place=subst:sat:CMemQual@98:27<X>
 keys  key=partial:PMemQual@63:8<X, void> root[0]=X
 keys  key=partial:PMemQual@63:8<X, void> root[1]=failed
+keys  key=partial:PMemQual@63:8<X, void> unaccounted-misses=1
+keys  key=partial:PMemQual@63:8<X, void> miss-at=63:8 reason=miss-in-key
 keys  key=partial:PQual@42:8<TypedefOnly, void> rows=2 unaccounted=0 failed behind-failure=1 cert=1
 keys  key=partial:PQual@42:8<TypedefOnly, void> skipped-at=42:33 reason=needs-failed-operand
 keys  key=partial:PQual@42:8<TypedefOnly, void> fail=sema_no_member at=42:37

@@ -25,6 +25,7 @@ use crate::templ::args::LevelMode;
 use crate::templ::deduce::{DeducedArgs, DeferredNttpType, TdfFlags, Tdk};
 use crate::templ::stack::FrameKind;
 use crate::templ::subst::Substituter;
+use crate::written_keys::LostAttempt;
 
 /// A partial specialization that matched, with its deduced arguments.
 #[derive(Clone, Copy, Debug)]
@@ -244,10 +245,9 @@ impl Sema<'_, '_> {
             None => None,
         };
         let keys_before = self.ast.written_refs.subst_key_len();
-        let droppable = key.is_some_and(|k| {
-            let stable = self.ast.exprs.lambdas.len() == lambdas;
-            self.key_scope_droppable(k, stable, Some(canonical))
-        });
+        let stable =
+            key.is_some_and(|k| r.is_some() || self.key_scope_stable(k, lambdas, Some(canonical)));
+        let lost_attempt = key.map(|k| self.key_scope_lost_attempt(k, stable, Some(canonical)));
         let key = key.and_then(|k| {
             let failure = r.is_none().then(|| {
                 let reason = if matched_args {
@@ -266,7 +266,7 @@ impl Sema<'_, '_> {
                 let reached = lookup.as_ref().map_or(&[][..], |a| a.occurrences.as_slice());
                 (reason, reached)
             });
-            self.close_partial_match_key(k, failure, self.ast.exprs.lambdas.len() == lambdas)
+            self.close_partial_match_key(k, failure, stable)
         });
         if self.ast.written_refs.subst_keys_on() {
             if let Some(ak) = key.or_else(|| {
@@ -288,26 +288,22 @@ impl Sema<'_, '_> {
         self.end_written_partial_attempt(written_attempt, r.is_some());
         if r.is_none() {
             let was_repeat = key.is_some_and(|k| k.index() < keys_before);
-            let dropped = droppable
-                && key.is_none()
-                && self
-                    .ast
-                    .written_refs
-                    .subst_key_of(
-                        kiln_ast::written_refs::SubstKind::PartialMatch,
-                        self.ast.first(partial),
-                        canonical,
-                        0,
-                    )
-                    .is_none();
+            let template = self.ast.first(partial);
+            let kind = kiln_ast::written_refs::SubstKind::PartialMatch;
+            // An earlier attempt's key accounts for one lost here, but not
+            // for the name that withheld this one's.
+            let lost_attempt = lost_attempt.filter(|&l| {
+                key.is_none()
+                    && (l == LostAttempt::Withheld
+                        || self
+                            .ast
+                            .written_refs
+                            .subst_key_of(kind, template, canonical, 0)
+                            .is_none())
+            });
             self.record_discarded_partial(lookup, key, caller, was_repeat);
-            if dropped {
-                self.note_dropped_attempt(
-                    kiln_ast::written_refs::SubstKind::PartialMatch,
-                    self.ast.first(partial),
-                    caller,
-                    poi,
-                );
+            if let Some(l) = lost_attempt {
+                self.charge_lost_attempt(l, kind, template, caller, poi);
             }
         }
         r
@@ -1624,10 +1620,10 @@ impl Sema<'_, '_> {
         let (Some(pa), Some(pb)) = (self.ordering_types(a, sa), self.ordering_types(b, sb)) else {
             return false;
         };
-        if !self.fn_at_least_as_specialized(&pa, b, &pb) {
+        if !self.fn_at_least_as_specialized(a, &pa, b, &pb) {
             return false;
         }
-        if !self.fn_at_least_as_specialized(&pb, a, &pa) {
+        if !self.fn_at_least_as_specialized(b, &pb, a, &pa) {
             return true;
         }
         // [temp.deduct.partial]/9-10: deduction succeeded both ways; a
@@ -1881,7 +1877,7 @@ impl Sema<'_, '_> {
         Some(v)
     }
 
-    /// Whether the template with ordering types `pa` is at least as
+    /// Whether template `a` with ordering types `pa` is at least as
     /// specialized as function template `b` with ordering types `pb`:
     /// `b`'s parameters deduce from `pa`, whose template parameters
     /// stand for unique synthesized types ([temp.func.order]/3-4,
@@ -1893,9 +1889,12 @@ impl Sema<'_, '_> {
     /// remaining type of `pa`; a pack of `pa` matched by a parameter of
     /// `b` that is not a pack fails; a pack of `b` that is not trailing
     /// is a non-deduced context; a trailing pack of `pa` left over
-    /// matches nothing and succeeds.
+    /// matches nothing and succeeds. A type of `pa` that the trailing pack
+    /// of `b` does not match may take no part ([`Self::pair_not_used`]), if
+    /// neither template has more than one function parameter pack.
     fn fn_at_least_as_specialized(
         &mut self,
+        a: DeclId,
         pa: &[OrderingType],
         b: DeclId,
         pb: &[OrderingType],
@@ -1915,6 +1914,9 @@ impl Sema<'_, '_> {
         d.nttp_types = true;
         d.params =
             self.ast.template_info(b).map(|i| self.ast.templates.param_list(i.params).params);
+        // With several packs in a row, the types left for the trailing one
+        // include those of another pack.
+        let one_pack = [pa, pb].iter().all(|x| x.iter().filter(|x| x.pack).count() <= 1);
         let mut ok = true;
         let mut ai = 0;
         for (pi, p) in pb.iter().enumerate() {
@@ -1933,11 +1935,16 @@ impl Sema<'_, '_> {
             if pi + 1 != pb.len() {
                 continue;
             }
-            let rest: Vec<QualType> = pa[ai.min(pa.len())..].iter().map(|x| x.ty).collect();
+            let rest: Vec<OrderingType> = pa[ai.min(pa.len())..].to_vec();
             ai = pa.len();
-            let r = self.deduce_pack_elements_from(None, rest.len(), &mut d, |s, k, d| {
-                s.deduce(p.ty, rest[k], TdfFlags::NONE, d)
-            });
+            let r =
+                self.deduce_pack_elements_from(None, None, rest.len(), &mut d, |s, k, d| {
+                    match s.deduce(p.ty, rest[k].ty, TdfFlags::NONE, d) {
+                        Tdk::Success => Tdk::Success,
+                        _ if one_pack && s.pair_not_used(a, rest[k], b, p.ty) => Tdk::Success,
+                        r => r,
+                    }
+                });
             if r != Tdk::Success {
                 ok = false;
                 break;
@@ -1969,6 +1976,29 @@ impl Sema<'_, '_> {
         }
         let failed = self.pop_sfinae_state().errors > 0;
         ok && !failed
+    }
+
+    /// For type `x` of template `a` that does not match the pattern `p` of
+    /// the trailing function parameter pack of `b`: whether the two take no
+    /// part in the ordering. No text says so since CWG2235 took the sentence
+    /// out of [temp.deduct.partial]/4, but GCC still orders this way, and
+    /// clang does if only cv-qualifiers differ. They take none when
+    /// neither names a template parameter in a deduced context and `p`
+    /// does not match `x` either (`const typename Box<P>::type *...` and
+    /// `typename Box<T>::type *`). A type of `a` that is no pack never
+    /// matches a pack of `b` ([temp.deduct.type]/10).
+    fn pair_not_used(&mut self, a: DeclId, x: OrderingType, b: DeclId, p: QualType) -> bool {
+        let nothing = |s: &mut Self, t: DeclId, q: QualType, pack: bool| {
+            let d = DeducedArgs::new(s.template_param_depth(t), s.template_params(t).len());
+            !s.has_deducible_params(q, &d, pack) && !s.has_deducible_pack_expansion(q, &d)
+        };
+        if !nothing(self, b, p, true) || !nothing(self, a, x.ty, x.pack) {
+            return false;
+        }
+        let mut d = DeducedArgs::new(self.template_param_depth(a), self.template_params(a).len());
+        d.ordering = true;
+        d.pack_cur = Some(Vec::new());
+        !x.pack || self.deduce(x.ty, p, TdfFlags::NONE, &mut d) != Tdk::Success
     }
 
     /// Under `-fclang-compat=22`, verifies non-deduced dependent

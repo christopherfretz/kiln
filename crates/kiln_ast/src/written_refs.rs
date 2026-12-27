@@ -23,6 +23,10 @@ use crate::mem::MemRow;
 use crate::names::{DeclName, DeclNameView};
 use crate::types::TypeNames;
 
+#[path = "written_refs_attempts.rs"]
+mod attempts;
+#[path = "written_refs_candidates.rs"]
+mod candidates;
 #[path = "written_refs_carry.rs"]
 mod carry;
 #[path = "written_refs_def_only.rs"]
@@ -37,6 +41,8 @@ mod made_by;
 mod marks;
 #[path = "written_refs_ns_layout.rs"]
 mod ns_layout;
+#[path = "written_refs_object_lookup.rs"]
+mod object_lookup;
 #[path = "written_refs_outcome.rs"]
 mod outcome;
 #[path = "written_refs_pseudo_dtor.rs"]
@@ -60,6 +66,7 @@ mod spelling;
 mod subst;
 #[path = "written_refs_template_id.rs"]
 mod template_id;
+pub use candidates::{CallCandidates, FOUND_INCOMPLETE_CAUSES};
 pub use carry::{CARRY_SCHEMA_HASH, WrittenRefsSection};
 pub use def_only::{
     DefOnlyObject, DefOnlyRoute, DefOnlyRoutes, DefOnlySite, DependentBaseAnswer, RoutePathMark,
@@ -73,6 +80,10 @@ pub use marks::{
 };
 pub use ns_layout::{ElaboratedOutcome, ElaboratedUse};
 pub(crate) use ns_layout::{MacroDestination, NsLayout};
+pub use object_lookup::{
+    ObjectClass, ObjectLookup, ObjectLookupGaps, ObjectLookupKey, ObjectLookupOutcome, ObjectSite,
+    ObjectSiteForm,
+};
 pub use outcome::{
     KeyOutcomeMembership, OutcomeDecl, OutcomeFail, OutcomeFailHandles, OutcomeFailReason,
     OutcomePos, OutcomeResolution, OutcomeRootSlot, OutcomeRoute, OutcomeRouteKind,
@@ -85,7 +96,9 @@ pub use search::{
     SEARCH_MEMBER, SEARCH_MEMBER_REVERSED, SEARCH_PER_INSTANTIATION, SEARCH_UNQUALIFIED,
     search_names, search_reversible,
 };
-pub use skips::{ExemptReach, ExemptReason, KeySkips, SkipCommit, SkipReason, SkippedName};
+pub use skips::{
+    ExemptReach, ExemptReason, KeySkips, SkipCommit, SkipReason, SkipStop, SkippedName, stops_ok,
+};
 pub use spelling::{
     CanonicalOnly, KeySpelling, Spelling, SpellingForm, SpellingRest, SpellingSite,
 };
@@ -246,6 +259,15 @@ impl RefRole {
         matches!(self, Self::Member | Self::Expr)
     }
 
+    /// Whether this role can name the operand of a `^^` (spec/ast.md
+    /// §18.4.1, WP-5560).
+    pub const fn names_reflect_operand(self) -> bool {
+        matches!(
+            self,
+            Self::Expr | Self::Type | Self::Template | Self::Nns | Self::Concept | Self::Elaborated
+        )
+    }
+
     /// The role as the dump spells it.
     pub const fn spelling(self) -> &'static str {
         match self {
@@ -338,6 +360,24 @@ impl RefQualifier {
             && self != RefQualifier::SPECIFIER)
             .then_some((self.0 & !(GLOBAL_BIT | SPEC_BIT)) as usize)
     }
+}
+
+#[cfg(debug_assertions)]
+thread_local! {
+    static DROP_NEW_ROUTES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `f` while [`WrittenRefs::set_routes`] stores nothing on this thread, as
+/// if the recorder made no route set (for the verifier's sabotage tests). A
+/// build without debug assertions has no such switch and only runs `f`.
+#[doc(hidden)]
+pub fn without_new_routes<R>(f: impl FnOnce() -> R) -> R {
+    #[cfg(debug_assertions)]
+    DROP_NEW_ROUTES.set(true);
+    let r = f();
+    #[cfg(debug_assertions)]
+    DROP_NEW_ROUTES.set(false);
+    r
 }
 
 /// [`WrittenRef::flags`]: a dependent name in a template pattern.
@@ -593,6 +633,9 @@ pub struct AdlSet {
     /// Flat list of bringer `DeclId`s per associated namespace (first
     /// declarations).
     bringers: Box<[DeclId]>,
+    /// The candidates the lookup found in the set, for every name it looked
+    /// up (spec/ast.md §18.13.11, WP-5763); part of the interned content.
+    found: Option<FoundSetId>,
 }
 
 impl AdlSet {
@@ -606,6 +649,7 @@ impl AdlSet {
             classes: classes.len() as u32,
             bringer_ends: Box::new([]),
             bringers: Box::new([]),
+            found: None,
         }
     }
 
@@ -633,6 +677,7 @@ impl AdlSet {
             classes: classes.len() as u32,
             bringer_ends: bringer_ends.into_boxed_slice(),
             bringers: bringers.into_boxed_slice(),
+            found: None,
         }
     }
 
@@ -652,6 +697,7 @@ impl AdlSet {
             classes: classes.len() as u32,
             bringer_ends: bringer_ends.into_boxed_slice(),
             bringers: bringers.into_boxed_slice(),
+            found: None,
         }
     }
 
@@ -664,6 +710,21 @@ impl AdlSet {
         let by_ns = assoc.bringers_by_namespace();
         let slices: Vec<&[DeclId]> = by_ns.iter().map(Vec::as_slice).collect();
         AdlSet::with_bringers(&assoc.namespaces, &assoc.classes, &assoc.enums, &slices)
+    }
+
+    /// The set with the candidates its lookup found (an interned found set,
+    /// `how` [`RefLookup::Adl`]).
+    #[must_use]
+    pub fn with_found(mut self, found: Option<FoundSetId>) -> AdlSet {
+        self.found = found;
+        self
+    }
+
+    /// The candidates argument-dependent lookup found in this set; `None`
+    /// when it is a scope set of another lookup, or no site recorded them
+    /// (spec/ast.md §18.13.11).
+    pub fn found(&self) -> Option<FoundSetId> {
+        self.found
     }
 
     /// The associated namespaces (the translation unit for the global
@@ -770,7 +831,9 @@ pub enum RouteKind {
         /// The associated class declaring the hidden friend.
         class: DeclId,
     },
-    /// Qualified namespace lookup ([namespace.qual]/2).
+    /// Qualified namespace lookup ([namespace.qual]/2), or, in the set of a
+    /// qualified declarator, the hidden friend it redeclares, which lookup
+    /// itself does not find ([namespace.memdef]/3, WP-6391).
     Qualified {
         /// The namespace where lookup started, with aliases resolved.
         /// The translation unit represents the global namespace.
@@ -887,7 +950,7 @@ impl crate::Ast {
             let template = self
                 .described_template(d)
                 .or_else(|| self.spec_info(d).map(|(_, info)| info.template));
-            let key = self.first(template.unwrap_or(d));
+            let key = self.entity_key(template.unwrap_or(d));
             if raw != key {
                 keys.insert(raw, key);
             }
@@ -1082,11 +1145,43 @@ impl FoundSetId {
 pub const FOUND_ADL: u8 = 1;
 /// [`FoundSet::flags`]: the class searched has a dependent base and does
 /// not declare the name itself, so the instantiation's lookup can find
-/// more ([temp.dep.type], [class.member.lookup]/2).
+/// more ([temp.dep.type], [class.member.lookup]/2); or the first name of the
+/// member's qualifier is looked up again in the object's class
+/// ([basic.lookup.qual.general]/3).
 pub const FOUND_DEPENDENT_BASE: u8 = 2;
 /// [`FoundSet::flags`]: an element is a dependent using-declarator,
 /// whose target exists per specialization only.
 pub const FOUND_UNRESOLVED_USING: u8 = 4;
+/// [`FoundSet::flags`]: a candidate has no declaration in this translation
+/// unit's table and is not listed (an imported set, spec/ast.md §18.13.11).
+pub const FOUND_INCOMPLETE_UNMAPPED: u8 = 8;
+/// [`FoundSet::flags`]: the resolution's own lookup result did not reach
+/// the row; the elements are those of a lookup made for the record, which
+/// can miss a candidate or list one the resolution did not have
+/// (spec/ast.md §18.13.11).
+pub const FOUND_INCOMPLETE_UNRECORDED: u8 = 16;
+/// [`FoundSet::flags`]: an argument is a template-id naming functions whose
+/// explicit template arguments have associated entities the lookup did not
+/// search ([basic.lookup.argdep]/3): kiln and clang leave them out, g++
+/// searches them (spec/ast.md §18.13.11).
+pub const FOUND_INCOMPLETE_TEMPLATE_ID: u8 = 32;
+/// [`FoundSet::flags`]: the walk over the types of the arguments stopped at
+/// its depth limit ([`crate::assoc::MAX_ASSOC_DEPTH`]; 32 nested template
+/// arguments are whole), so an associated entity can be missing
+/// (spec/ast.md §18.13.11).
+pub const FOUND_INCOMPLETE_DEPTH: u8 = 64;
+/// [`FoundSet::flags`]: the lookup did not search a namespace or class that
+/// [basic.lookup.argdep] or another compiler searches for these arguments
+/// (the list is spec/ast.md §18.13.11's), as
+/// [`FOUND_INCOMPLETE_TEMPLATE_ID`] for a cause other than a template-id.
+/// The byte has no free bit after it.
+pub const FOUND_INCOMPLETE_UNSEARCHED: u8 = 128;
+/// Every cause of an incomplete candidate set.
+pub const FOUND_INCOMPLETE: u8 = FOUND_INCOMPLETE_UNMAPPED
+    | FOUND_INCOMPLETE_UNRECORDED
+    | FOUND_INCOMPLETE_TEMPLATE_ID
+    | FOUND_INCOMPLETE_DEPTH
+    | FOUND_INCOMPLETE_UNSEARCHED;
 
 /// The found set of a dependent entry (spec/ast.md §18.12): what the
 /// lookup at the template definition found, and how an instantiation can
@@ -1116,8 +1211,8 @@ impl FoundSet<'_> {
     }
 
     /// True when the class searched has a dependent base that could
-    /// supply the name: the class does not declare it itself
-    /// (spec/ast.md §18.12.2).
+    /// supply the name: the class does not declare it itself; or when the
+    /// instantiation can search another class (spec/ast.md §18.12.2).
     pub fn dependent_base(&self) -> bool {
         self.flags & FOUND_DEPENDENT_BASE != 0
     }
@@ -1327,6 +1422,9 @@ pub struct RefMark {
     pub decls: u32,
     /// Token-less selection rows before the mark (§18.15).
     pub token_less: u32,
+    /// Judged checks noted before the mark
+    /// ([`WrittenRefs::note_judged_check`]).
+    pub judged_checks: u32,
 }
 
 /// The AST node that causes a token-less selection (spec/ast.md §18.15, WP-3706).
@@ -1415,7 +1513,7 @@ pub enum TokenLessRole {
     DecltypeScope = 31,
     /// `return e;` / `return {...};` copy-initialization, return-type deduction, or completion (at `return`), or GNU statement-expression result copy-initialization.
     ReturnInit = 32,
-    /// `sizeof(e)`, `alignof(e)`, `typeid(e)`, or type-query / type-trait operand without a written type ref (at the keyword).
+    /// `sizeof(e)`, `alignof(e)`, `typeid(e)`, or type-query / type-trait operand without a written type ref (at the keyword), or a token that completes a class no type names (`++p`, `p[i]`, `?:`, `switch`; at that token, WP-5819).
     TypeQuery = 33,
     /// `throw e;` exception-object copy-initialization, completion, or destructor check (at `throw`).
     ThrowInit = 34,
@@ -1805,6 +1903,9 @@ pub struct WrittenRefs {
     /// The definition-only routes of member-access qualifier components
     /// (§18.16.9, WP-5764), apart from every proven route.
     def_only: def_only::DefOnlyTable,
+    /// What instantiations find in the object's class for the first name
+    /// of a member-access qualifier (§18.16.10, WP-5770).
+    object_lookups: object_lookup::ObjectLookupTable,
     /// The using-directive in namespace `.0` that nominates `.1`, once
     /// looked up (§18.7.3).
     udir_cache: HashMap<(DeclId, DeclId), Option<DeclId>>,
@@ -1898,10 +1999,17 @@ pub struct WrittenRefs {
     /// (spec/ast.md §18.4, WP-4721). Empty (0 bytes) when recording is off or
     /// no class destructor call has a companion type row.
     dtor_companions: Vec<(WrittenRefId, WrittenRefId)>,
+    /// The `Type` rows without a route set that name the tag of an
+    /// elaborated-type-specifier, ascending (§18.16.1, WP-5689).
+    elaborated_tags: Vec<WrittenRefId>,
     /// The written qualifier and destroyed type's name of each qualified
     /// `CXXPseudoDestructorExpr`, strictly sorted by expression (§18.11.1,
     /// WP-5579): empty, and never allocated, when off.
     pseudo_dtors: pseudo_dtor::PseudoDtorTable,
+    /// The entries that name the operand of a `^^` ([`Self::is_reflect_operand`],
+    /// spec/ast.md §18.4.1, WP-5560), strictly ascending. Empty (0 bytes)
+    /// when recording is off or the unit has no `^^`.
+    reflect_operands: Vec<WrittenRefId>,
     /// The location of every leading `::` handed out as a link
     /// ([`global_link`](Self::global_link)): scratch of the parse, never
     /// carried (no link outlives the name it qualifies).
@@ -1928,6 +2036,9 @@ pub struct WrittenRefs {
     /// What each class or alias template-id row formed (§18.12.10 (b),
     /// WP-5450): empty, and never allocated, when off.
     formed: formed::FormedTable,
+    /// The ordinary candidates of resolved calls and operators
+    /// (§18.13.11, WP-5763).
+    candidates: candidates::CandidateTable,
     /// Token-less selections (§18.15, WP-3706): compiler-initiated lookups
     /// and calls with no written token of their own. Empty when off.
     token_less: Vec<TokenLessSelection>,
@@ -2161,6 +2272,15 @@ struct SubstTable {
     /// Sparse map for keys whose matched written/member declaration differs
     /// from `key.template` (e.g. a redeclaration of a partial specialization).
     key_region_decl: HashMap<SubstKeyId, DeclId>,
+    /// The completed constraint checks that were found to select nothing
+    /// without a token, and whose answer no key of this table has (§18.14.4,
+    /// WP-6214): those that gave no key because they were trivial, and those
+    /// whose key an imported image could not carry. The entity's first
+    /// declaration and the canonical arguments, with the check's place in
+    /// the order they were noted in. Later declarations do not change the
+    /// answer. Being here does not make a check trivial: its region decides
+    /// that first. Carried in snapshots and declaration images; never dumped.
+    judged_checks: FxHashMap<(DeclId, ArgListId), u32>,
     /// Sparse spelling records of the keys whose opening site converted a
     /// template-id (§18.14.13, WP-5118). Empty when keys are off.
     key_spelling: FxHashMap<SubstKeyId, KeySpelling>,
@@ -2190,6 +2310,9 @@ struct SubstTable {
     key_skips: FxHashMap<SubstKeyId, skips::KeySkipRec>,
     /// The skipped places, one contiguous run per key of `key_skips`.
     skipped_names: Vec<SkippedName>,
+    /// The failed requirements some of them stand behind, one contiguous run
+    /// per key that has any (WP-6249).
+    skip_stops: Vec<SkipStop>,
     /// The keys each key reached at a place its certificate leaves out
     /// (§18.14.11, WP-5745), stored only when there are any.
     key_exempt: FxHashMap<SubstKeyId, Box<[ExemptReach]>>,
@@ -2255,6 +2378,10 @@ struct SubstTable {
     /// WP-5001): a pass contradicts the key when its regions contain one
     /// of them. Carried with the passes.
     deduction_failed_regions: FxHashSet<SubstDelegation>,
+    /// The closures a repeated failed deduction made and those of the first
+    /// attempt they stand for (§18.14.3, WP-5613; transient, read again
+    /// from the closures' owners after a restore).
+    attempts: attempts::AttemptClosures,
     /// The pattern nodes reached through an alias template-id kept only
     /// as its expansion (§18.14.2, [`SUBST_EXPANDED`]).
     expanded_nodes: HashSet<PatternNode>,
@@ -3781,6 +3908,30 @@ pub enum RegionPart {
     Members = 17,
     /// A function parameter's written default argument (§18.19; no key reads it).
     FunctionDefault = 18,
+    /// The type of a non-type template parameter in a class's template head
+    /// that an out-of-class member declaration repeats (`index` = the head's
+    /// template depth; §18.19; no key reads it).
+    EnclosingNttpType = 19,
+    /// A template template parameter's own list in a repeated class head
+    /// (`index` as [`RegionPart::EnclosingNttpType`]).
+    EnclosingTtpParams = 20,
+    /// The requires-clause or a type-constraint of a repeated class head
+    /// (`index` as [`RegionPart::EnclosingNttpType`]). After the two others:
+    /// a placeholder type-constraint has the extent of its parameter's type,
+    /// and the later part classifies the entry, as in the class's own head.
+    EnclosingConstraint = 21,
+    /// A requires-clause or a type-constraint of a function template one of
+    /// whose constraints has no span (`index` as [`RegionPart::Constraint`]).
+    /// Its satisfaction keys keep no account and no key reads this part. A
+    /// guard that no known form reaches (§18.19).
+    AbbreviatedConstraint = 22,
+    /// The template arguments of a class template's partial specialization
+    /// that the qualifier of an out-of-class declaration repeats
+    /// (`template <class T> struct A<T, P<T>>::N {};`; `index` as
+    /// [`RegionPart::EnclosingNttpType`]). A function or variable that is a
+    /// member of the partial specialization itself has them as its own
+    /// [`RegionPart::Args`].
+    EnclosingArgs = 23,
 }
 
 impl RegionPart {
@@ -3806,13 +3957,52 @@ impl RegionPart {
             16 => Some(RegionPart::Body),
             17 => Some(RegionPart::Members),
             18 => Some(RegionPart::FunctionDefault),
+            19 => Some(RegionPart::EnclosingNttpType),
+            20 => Some(RegionPart::EnclosingTtpParams),
+            21 => Some(RegionPart::EnclosingConstraint),
+            22 => Some(RegionPart::AbbreviatedConstraint),
+            23 => Some(RegionPart::EnclosingArgs),
             _ => None,
         }
     }
 
+    /// The part of an out-of-class member declaration that repeats this part
+    /// of its class's template head ([temp.mem]/1) or a partial
+    /// specialization's arguments (§18.19 "Copies of a class's head").
+    pub const fn repeated(self) -> Option<RegionPart> {
+        match self {
+            RegionPart::NttpType => Some(RegionPart::EnclosingNttpType),
+            RegionPart::TtpParams => Some(RegionPart::EnclosingTtpParams),
+            RegionPart::Constraint => Some(RegionPart::EnclosingConstraint),
+            RegionPart::Args => Some(RegionPart::EnclosingArgs),
+            _ => None,
+        }
+    }
+
+    /// Whether the part is a declaration's own requires-clause or
+    /// type-constraint, with an account ([`RegionPart::Constraint`]) or
+    /// without ([`RegionPart::AbbreviatedConstraint`]).
+    pub const fn is_constraint(self) -> bool {
+        matches!(self, RegionPart::Constraint | RegionPart::AbbreviatedConstraint)
+    }
+
+    /// Whether the part lies in a repeated class head or in the qualifier
+    /// after it. Such a span says
+    /// nothing about the declaration's own parts.
+    pub const fn is_enclosing(self) -> bool {
+        matches!(
+            self,
+            RegionPart::EnclosingNttpType
+                | RegionPart::EnclosingTtpParams
+                | RegionPart::EnclosingConstraint
+                | RegionPart::EnclosingArgs
+        )
+    }
+
     /// Whether this part belongs to a substitution key of `kind`. The
     /// selection-coverage parts (`DeclType`, `EnumBase`, `Contract`, `Body`,
-    /// `Members`, `FunctionDefault`, §18.19) belong to none.
+    /// `Members`, `FunctionDefault`, the `Enclosing` parts and
+    /// `AbbreviatedConstraint`, §18.19) belong to none.
     pub const fn belongs_to(self, kind: SubstKind) -> bool {
         match kind {
             SubstKind::PartialMatch => {
@@ -3853,6 +4043,13 @@ pub struct RegionSpan {
     /// Parameter position for `NttpType`/`TtpParams`/`DefaultArg`/`ParamType`,
     /// or 0 for `Args`/others.
     pub index: u16,
+}
+
+impl RegionSpan {
+    /// Whether `entry` is in the span.
+    pub fn contains(&self, entry: WrittenRefId) -> bool {
+        (self.lo as usize..self.hi as usize).contains(&entry.index())
+    }
 }
 
 /// Whether a delegation edge on a substitution key was produced directly by
@@ -4613,6 +4810,56 @@ impl WrittenRefs {
         }
     }
 
+    /// True when entry `id` names the operand of a `^^`: its last name, or
+    /// the name of its type-specifier when the operand is a type-id
+    /// (spec/ast.md §18.4.1, WP-5560). The role, entity and routes of the
+    /// entry are those of the name without the `^^`; its lookup is that of
+    /// [expr.reflect]: a function or variable hides a namespace, and a
+    /// using-declaration is not reflected. An entry per specialization has
+    /// the mark of its pattern's entry ([`SpecRef::entry`]).
+    #[inline]
+    pub fn is_reflect_operand(&self, id: WrittenRefId) -> bool {
+        self.reflect_operands.binary_search(&id).is_ok()
+    }
+
+    /// Every entry that names the operand of a `^^`, ascending.
+    pub fn reflect_operands(&self) -> &[WrittenRefId] {
+        &self.reflect_operands
+    }
+
+    /// Marks `id` as the name of a `^^` operand. No-op when recording is off
+    /// or the entry's role names no operand ([`RefRole::names_reflect_operand`]).
+    pub fn set_reflect_operand(&mut self, id: WrittenRefId) {
+        let valid = self.entries.get(id.index()).is_some_and(|r| r.role.names_reflect_operand());
+        if !self.on || !valid {
+            return;
+        }
+        if self.reflect_operands.last().is_none_or(|&l| l < id) {
+            self.reflect_operands.push(id);
+        } else if let Err(at) = self.reflect_operands.binary_search(&id) {
+            self.reflect_operands.insert(at, id);
+        }
+    }
+
+    /// Notes that entry `id`, newer than every entry noted before, names the
+    /// tag of an elaborated-type-specifier (`struct S *p;`) and therefore has
+    /// no route set (spec/ast.md §18.16.1, WP-5689).
+    pub fn note_elaborated_tag(&mut self, id: WrittenRefId) {
+        debug_assert!(self.elaborated_tags.last().is_none_or(|&last| last < id));
+        self.elaborated_tags.push(id);
+    }
+
+    /// Whether entry `id` was noted by [`Self::note_elaborated_tag`], in this
+    /// unit or in the one that a PCH or module image comes from.
+    pub fn is_elaborated_tag(&self, id: WrittenRefId) -> bool {
+        self.elaborated_tags.binary_search(&id).is_ok()
+    }
+
+    /// The entries of [`Self::is_elaborated_tag`], ascending.
+    pub fn elaborated_tags(&self) -> &[WrittenRefId] {
+        &self.elaborated_tags
+    }
+
     /// Whether `kind` can be a canonical text owner of a function-prototype
     /// `ParmVar` (spec/ast.md §18.3.2, WP-4702): a real declaration, never a
     /// `ParmVar` and never a non-owning lexical scope (`TranslationUnit`,
@@ -4892,6 +5139,7 @@ impl WrittenRefs {
     /// (its `range` is the class name's, §18.11.2).
     pub fn set_tilde(&mut self, id: WrittenRefId, tilde: Loc) {
         self.set_lead(id, None, Some(tilde), None);
+        self.link_object_site(id);
     }
 
     /// Notes that the `operator` entry `id` (a `[` or `(`) is closed by
@@ -5119,6 +5367,12 @@ impl WrittenRefs {
         entry.role = role;
         if !role.supports_formed() {
             self.forget_formed(id);
+        }
+        // The friend `friend struct S;`: its role says that it is one.
+        if role != RefRole::Type
+            && let Ok(at) = self.elaborated_tags.binary_search(&id)
+        {
+            self.elaborated_tags.remove(at);
         }
     }
 
@@ -5536,12 +5790,17 @@ impl WrittenRefs {
 
     /// Attaches interned lookup-route record `set` to entry `id` (§18.16).
     pub fn set_routes(&mut self, id: WrittenRefId, set: RouteSetId) {
+        #[cfg(debug_assertions)]
+        if DROP_NEW_ROUTES.get() {
+            return;
+        }
         // No recorder of proven routes writes a definition-only entry
         // (§18.16.9, WP-5764); if one did, the proven routes would stand.
         if !self.def_only.is_empty() {
             let had = self.def_only.remove(&id);
             debug_assert!(had.is_none(), "routes on a definition-only entry {id:?}");
         }
+        debug_assert!(!self.is_elaborated_tag(id), "routes on an elaborated tag name {id:?}");
         self.extra.entry(id).or_default().routes = Some(set);
     }
 
@@ -6341,6 +6600,13 @@ impl WrittenRefs {
     /// specialization's row, a key scope's row (§18.14.3) or both.
     pub fn is_spec_pending(&self, x: ExprId) -> bool {
         self.spec_pending.contains_key(&x) || self.subst.pending.contains_key(&x)
+    }
+
+    /// The pattern entry the rebuilt overload set `x` stands for while it
+    /// awaits resolution, for a specialization or for a key scope alone.
+    pub fn pending_entry(&self, x: ExprId) -> Option<WrittenRefId> {
+        let spec = self.spec_pending.get(&x).map(|&(entry, _)| entry);
+        spec.or_else(|| self.subst.pending.get(&x).map(|&(entry, _)| entry))
     }
 
     /// Takes the pending specialization row of `x` (it is being resolved).
@@ -7369,6 +7635,7 @@ impl WrittenRefs {
             entries: self.entries.len() as u32,
             decls: decls as u32,
             token_less: self.token_less.len() as u32,
+            judged_checks: self.subst.judged_checks.len() as u32,
         }
     }
 
@@ -7391,6 +7658,7 @@ impl WrittenRefs {
             }
             self.token_less.truncate(tl);
             self.token_less_udir_candidates.retain(|id, _| id.index() < tl);
+            self.truncate_token_less_candidates(tl);
             let k = self.token_less_pinned.partition_point(|&i| (i as usize) < tl);
             self.token_less_pinned.truncate(k);
         }
@@ -7437,12 +7705,17 @@ impl WrittenRefs {
         self.entries_truncation_gen = self.entries_truncation_gen.wrapping_add(1);
         self.truncate_marks(n);
         self.truncate_search(n);
+        self.truncate_candidates(n);
         self.leads.retain(|l| l.entry.index() < n);
         if !self.dtor_companions.is_empty() {
             let k = self.dtor_companions.partition_point(|&(c, p)| c.index() < n && p.index() < n);
             self.dtor_companions.truncate(k);
         }
+        let k = self.elaborated_tags.partition_point(|id| id.index() < n);
+        self.elaborated_tags.truncate(k);
         self.truncate_pseudo_dtors(n);
+        let k = self.reflect_operands.partition_point(|id| id.index() < n);
+        self.reflect_operands.truncate(k);
         self.pending.retain(|_, id| id.index() < n);
         self.extra.retain(|id, _| id.index() < n);
         self.failed_unqual_member_calls.retain(|id| id.index() < n);
@@ -7456,6 +7729,7 @@ impl WrittenRefs {
         self.spec_ord_routes.retain(|(id, _), _| id.index() < n);
         self.udir_candidates.retain(|id, _| id.index() < n);
         self.def_only.retain(|id, _| id.index() < n);
+        self.object_lookups.truncate(n);
         let k = self.found_rows.partition_point(|&(id, _)| id.index() < n);
         self.found_rows.truncate(k);
         self.spec_pending.retain(|_, (id, _)| id.index() < n);
@@ -7686,6 +7960,7 @@ impl WrittenRefs {
         let desig = (size_of::<(Loc, WrittenRefId)>() as u64) * 2;
         let lead = size_of::<RefLead>() as u64;
         let dtor_comp = size_of::<(WrittenRefId, WrittenRefId)>() as u64;
+        let elab = size_of::<WrittenRefId>() as u64;
         let colon = size_of::<Loc>() as u64;
         let spec_ns = (size_of::<(usize, DeclId)>() as u64) * 2;
         let type_qual = (size_of::<RefQualifier>() as u64) * 2;
@@ -7708,6 +7983,8 @@ impl WrittenRefs {
                 + self.designators.len() as u64 * desig
                 + self.leads.len() as u64 * lead
                 + self.dtor_companions.len() as u64 * dtor_comp
+                + self.reflect_operands.len() as u64 * size_of::<WrittenRefId>() as u64
+                + self.elaborated_tags.len() as u64 * elab
                 + self.colons.len() as u64 * colon
                 + (self.specifier_namespaces.len() + self.specifier_classes.len()) as u64 * spec_ns
                 + self.dependent_type_qualifiers.len() as u64 * type_qual
@@ -7728,6 +8005,8 @@ impl WrittenRefs {
                 + self.designators.capacity() as u64 * desig
                 + self.leads.capacity() as u64 * lead
                 + self.dtor_companions.capacity() as u64 * dtor_comp
+                + self.reflect_operands.capacity() as u64 * size_of::<WrittenRefId>() as u64
+                + self.elaborated_tags.capacity() as u64 * elab
                 + self.colons.capacity() as u64 * colon
                 + (self.specifier_namespaces.capacity() + self.specifier_classes.capacity()) as u64
                     * spec_ns
@@ -7838,7 +8117,9 @@ impl WrittenRefs {
             .flat_map(|set| set.routes.iter())
             .map(|r| (size_of::<DefOnlyRoute>() + size_of_val(&*r.steps)) as u64)
             .sum();
+        let (objects_live, objects_reserved) = self.object_lookups.memory();
         let live = cands * cand
+            + objects_live
             + self.def_only.len() as u64 * def_only
             + def_only_lists
             + self.extra.len() as u64 * ext
@@ -7857,6 +8138,7 @@ impl WrittenRefs {
             + qsteps
             + 2 * rlists;
         let reserved = cands_cap * cand
+            + objects_reserved
             + self.def_only.capacity() as u64 * def_only
             + def_only_lists
             + self.extra.capacity() as u64 * ext
@@ -7988,6 +8270,9 @@ impl WrittenRefs {
             out.push_str(p.role.spelling());
             out.push('@');
             out.push_str(&pos(p.range.lo));
+        }
+        if self.is_reflect_operand(id) {
+            out.push_str(" op=^^");
         }
         if let Some(e) = self.expr_lo(id) {
             out.push_str(" expr=");
@@ -8136,6 +8421,15 @@ impl WrittenRefs {
             if let Some(s) = self.search(id) {
                 self.dump_search(s, ast, &pos, &decl, &mut out);
             }
+            // The other candidates (§18.13.11).
+            self.dump_candidates(
+                self.call_candidates(id),
+                (r.entity, r.found),
+                (self.route_set_id(id), self.search(id).is_some(), r.flags & REF_UNRESOLVED != 0),
+                ast,
+                &decl,
+                &mut out,
+            );
             // The lookup-time mark (§18.17.4).
             if let Some(m) = &marks {
                 m.write("mark", self.marks.rows[i], ast, &pos, &mut out);
@@ -8191,7 +8485,7 @@ impl WrittenRefs {
     #[allow(clippy::type_complexity, reason = "the dump's paired printers")]
     fn write_token_less_row(
         &self,
-        r: &TokenLessSelection,
+        (id, r): (TokenLessId, &TokenLessSelection),
         ast: &crate::Ast,
         (names, canon): (&crate::diag_names::DiagNames<'_>, &crate::diag_names::DiagNames<'_>),
         pos: &dyn Fn(Loc) -> String,
@@ -8264,6 +8558,14 @@ impl WrittenRefs {
         if let Some(rs) = r.routes {
             self.dump_routes(rs, ast, fmt_names, pos, fmt_decl, l);
         }
+        self.dump_candidates(
+            self.token_less_call_candidates(id),
+            (r.entity, r.found),
+            (r.routes, false, false),
+            ast,
+            fmt_decl,
+            l,
+        );
         (entity_str, spec_str)
     }
 
@@ -8285,10 +8587,16 @@ impl WrittenRefs {
         type TokenLessSortKey = (String, u32, u32, u8, u32, String, String);
         let loc_key = |l: Loc| Self::dump_loc_key(sm, main, l);
         let mut lines: Vec<(TokenLessSortKey, String)> = Vec::new();
-        for r in self.token_less_selections() {
+        for (id, r) in self.token_less_entries() {
             let mut l = String::from("token-less  ");
-            let (entity_str, spec_str) =
-                self.write_token_less_row(r, ast, (names, canon), pos, (decl, canon_decl), &mut l);
+            let (entity_str, spec_str) = self.write_token_less_row(
+                (id, r),
+                ast,
+                (names, canon),
+                pos,
+                (decl, canon_decl),
+                &mut l,
+            );
             l.push('\n');
             let (f, ln, col) = loc_key(r.loc);
             lines.push(((f, ln, col, r.role as u8, r.index, spec_str, entity_str), l));
@@ -8478,6 +8786,19 @@ impl WrittenRefs {
         if let Some(s) = self.spec_search(sid) {
             self.dump_search(s, ast, pos, decl, l);
         }
+        self.dump_candidates(
+            // The entry's `def=` lines list the ordinary part.
+            self.spec_call_candidates(sr).map(|c| CallCandidates { ordinary: None, ..c }),
+            (sr.entity, sr.found),
+            (
+                sr.routes,
+                self.spec_search(sid).is_some_and(|s| !s.per_instantiation()),
+                sr.entity.is_none() && sr.flags & SPEC_BUILTIN == 0,
+            ),
+            ast,
+            decl,
+            l,
+        );
         // The instantiation's argument-dependent lookup mark
         // (§18.17.4).
         if let Some(m) = marks
@@ -8545,6 +8866,9 @@ impl WrittenRefs {
         }
         if let Some(set) = self.def_only_routes(id) {
             Self::dump_def_only(set, r.qualifier, ast, names, pos, decl, out);
+        }
+        if let Some(site) = self.object_site(id) {
+            Self::dump_object_site(site, ast, out);
         }
     }
 
@@ -9435,7 +9759,7 @@ mod tests {
         assert_eq!(t.using_directive(first), None);
         t.set_how(second, RefLookup::Adl);
         assert_eq!(t.get(second).how, RefLookup::Adl);
-        t.truncate(RefMark { entries: 1, decls: 0, token_less: 0 });
+        t.truncate(RefMark { entries: 1, decls: 0, token_less: 0, judged_checks: 0 });
         assert_eq!(t.using_directive(second), None);
         assert!(t.adl_set(first).is_some());
         assert!(t.provenance_mem().0 > 0);
@@ -9508,6 +9832,76 @@ mod tests {
             flags: 0,
             how: RefLookup::Member,
             unkeyed: 0,
+        }
+    }
+
+    /// The accessor of every kind of row returns the causes of either part
+    /// of its set (spec/ast.md §18.13.11, WP-5763), and nothing at all for a
+    /// row without a record.
+    #[test]
+    fn every_cause_is_answered() {
+        for cause in [
+            FOUND_INCOMPLETE_UNMAPPED,
+            FOUND_INCOMPLETE_UNRECORDED,
+            FOUND_INCOMPLETE_TEMPLATE_ID,
+            FOUND_INCOMPLETE_DEPTH,
+            FOUND_INCOMPLETE_UNSEARCHED,
+            FOUND_DEPENDENT_BASE,
+            FOUND_UNRESOLVED_USING,
+        ] {
+            let mut t = WrittenRefs::default();
+            t.set_on(true);
+            let set = |t: &mut WrittenRefs, how, flags| t.intern_found(&[], how, flags);
+            let ordinary = set(&mut t, RefLookup::Unqualified, cause);
+            let complete = set(&mut t, RefLookup::Unqualified, 0);
+            let open = set(&mut t, RefLookup::Adl, cause);
+            let closed = set(&mut t, RefLookup::Adl, 0);
+            let open = AdlSet::new(&[], &[], &[]).with_found(Some(open));
+            let closed = AdlSet::new(&[], &[], &[]).with_found(Some(closed));
+
+            let main =
+                [(ordinary, &closed), (complete, &open), (complete, &closed)].map(|(o, a)| {
+                    let w = t.push(entry(None)).unwrap();
+                    t.set_ordinary_candidates(w, o);
+                    t.set_adl(w, a.clone());
+                    w
+                });
+            let bare = t.push(entry(None)).unwrap();
+            assert_eq!(main.map(|w| t.call_candidates(w).unwrap().incomplete()), [cause, cause, 0]);
+            assert_eq!(t.call_candidates(bare), None);
+
+            let dependent = WrittenRef { flags: REF_DEPENDENT, ..entry(None) };
+            let w = t.push(dependent).unwrap();
+            t.set_found(w, ordinary);
+            assert_eq!(t.call_candidates(w), None, "its rows answer");
+            let r = SpecRef { adl: Some(t.intern_adl(closed.clone())), ..spec_row(w, 10, 20) };
+            let bare = SpecRef { adl: None, ..r };
+            assert_eq!(t.spec_call_candidates(&r).unwrap().incomplete(), cause);
+            assert_eq!(t.spec_call_candidates(&bare), None);
+            let keyed = |r| SubstRef::of_spec(r);
+            assert_eq!(t.subst_call_candidates(&keyed(&r)).unwrap().incomplete(), cause);
+            assert_eq!(t.subst_call_candidates(&keyed(&bare)), None);
+
+            let row = TokenLessSelection {
+                cause: TokenLessCause::Decl(DeclId::new(10)),
+                loc: Loc::INVALID,
+                holder: None,
+                spec: None,
+                entity: None,
+                found: None,
+                udir: None,
+                adl: Some(t.intern_adl(open)),
+                routes: None,
+                index: 0,
+                role: TokenLessRole::RangeNe,
+                how: RefLookup::Adl,
+                flags: 0,
+            };
+            let tl = t.push_token_less(row).unwrap();
+            let bare = TokenLessSelection { adl: None, index: 1, ..row };
+            let bare = t.push_token_less(bare).unwrap();
+            assert_eq!(t.token_less_call_candidates(tl).unwrap().incomplete(), cause);
+            assert_eq!(t.token_less_call_candidates(bare), None);
         }
     }
 
@@ -9848,7 +10242,7 @@ mod tests {
         t.set_target(outer, None, None, REF_DEPENDENT);
         let ids: Vec<_> = t.found_rows().iter().map(|r| r.0).collect();
         assert_eq!(ids, [outer, later]);
-        t.truncate(RefMark { entries: 2, decls: 0, token_less: 0 });
+        t.truncate(RefMark { entries: 2, decls: 0, token_less: 0, judged_checks: 0 });
         assert_eq!(t.found_rows(), &[(outer, s)]);
         assert_eq!(t.found_set_count(), 1, "the sets stay interned");
     }
@@ -9894,7 +10288,7 @@ mod tests {
         t.note_pattern_udir(w0, DeclId::new(30), DeclId::new(31));
         t.note_pattern_udir(w1, DeclId::new(30), DeclId::new(32));
         assert_eq!(t.pattern_udir(w1, DeclId::new(30)), Some(DeclId::new(32)));
-        t.truncate(RefMark { entries: 1, decls: 0, token_less: 0 });
+        t.truncate(RefMark { entries: 1, decls: 0, token_less: 0, judged_checks: 0 });
         assert_eq!(t.pattern_entry(PatternNode::Expr(ExprId::new(7))), None);
         assert_eq!(t.pattern_udir(w1, DeclId::new(30)), None);
         assert_eq!(t.pattern_udir(w0, DeclId::new(30)), Some(DeclId::new(31)));
@@ -10093,6 +10487,28 @@ mod tests {
     }
 
     #[test]
+    fn reflect_operand_marks_and_truncate() {
+        let mut t = WrittenRefs::default();
+        t.set_on(true);
+        let mk = |role: RefRole| WrittenRef { role, ..entry(None) };
+        let roles = [RefRole::Nns, RefRole::Member, RefRole::Type, RefRole::Expr];
+        let [nns, member, ty, expr] = roles.map(|r| t.push(mk(r)).unwrap());
+        // A type-id's name is marked after the names of its arguments.
+        for id in [nns, expr, ty, member, ty] {
+            t.set_reflect_operand(id);
+        }
+        t.set_reflect_operand(WrittenRefId::from_index(99));
+        assert_eq!(t.reflect_operands(), &[nns, ty, expr]);
+        assert!(t.is_reflect_operand(ty) && !t.is_reflect_operand(member));
+        let m = t.mark(0);
+        let last = t.push(mk(RefRole::Concept)).unwrap();
+        t.set_reflect_operand(last);
+        assert_eq!(t.reflect_operands(), &[nns, ty, expr, last]);
+        t.truncate(m);
+        assert_eq!(t.reflect_operands(), &[nns, ty, expr]);
+    }
+
+    #[test]
     fn dtor_companion_links_and_truncate() {
         let mut t = WrittenRefs::default();
         t.set_on(true);
@@ -10126,6 +10542,36 @@ mod tests {
         assert_eq!(t.dtor_primary(comp), Some(mem));
         assert_eq!(t.dtor_primary(expr_comp), None);
         assert_eq!(t.dtor_companions(), &[(comp, mem)]);
+    }
+
+    /// WP-5689: a dropped row takes its note along, so the row that gets the id
+    /// next starts without one; so does a row that gets another role.
+    #[test]
+    fn elaborated_tag_notes_go_with_their_rows() {
+        let mut t = WrittenRefs::default();
+        t.set_on(true);
+        let name = WrittenRef { role: RefRole::Type, ..entry(None) };
+        let first = t.push(name).unwrap();
+        let friend = t.push(name).unwrap();
+        let plain = t.push(name).unwrap();
+        let kept = t.push(name).unwrap();
+        for id in [first, friend, kept] {
+            t.note_elaborated_tag(id);
+        }
+        let mark = t.mark(0);
+        let dropped = t.push(name).unwrap();
+        t.note_elaborated_tag(dropped);
+        assert_eq!(t.elaborated_tags(), [first, friend, kept, dropped]);
+        assert!(t.is_elaborated_tag(kept) && !t.is_elaborated_tag(plain));
+
+        t.truncate(mark);
+        assert_eq!(t.elaborated_tags(), [first, friend, kept]);
+        assert_eq!(t.push(name), Some(dropped), "the id is given again");
+        assert!(!t.is_elaborated_tag(dropped));
+
+        t.set_role(first, RefRole::Type);
+        t.set_role(friend, RefRole::Elaborated);
+        assert_eq!(t.elaborated_tags(), [first, kept]);
     }
 
     #[test]

@@ -1464,7 +1464,10 @@ the first lex in a skipped group and at a split `>>`).
   - `_Atomic ( type-id )` (a clang extension in C++, C11 6.7.2.4) is a
     type specifier, built by `Sema::act_on_atomic_type` (array, function,
     reference, atomic and qualified operands are
-    `sema_atomic_specifier_bad_type`). The bare `_Atomic` qualifier
+    `sema_atomic_specifier_bad_type`). It instantiates the class template
+    specialization its operand names, as clang does, and an atomic type is
+    complete when its operand is (WP-5906): nothing that asks for the size
+    of the atomic type looks through it. The bare `_Atomic` qualifier
     (WP-154) is parsed with the cv-qualifiers (`tentative.rs` treats it as
     a decl-specifier when not followed by `(`) and applied as clang's
     `BuildQualifiedType`: `_Atomic T` is `_Atomic(T)`, with the same

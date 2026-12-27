@@ -1016,6 +1016,7 @@ impl Sema<'_, '_> {
         let _t = crate::templ::deduce_stats::timer("pop_inst_frame");
         let Some(f) = self.inst.stack.pop() else { return };
         self.dm_frame_popped();
+        self.written_walk_prov.call_lookups.leave(self.inst.stack.len());
         if let Some(part) = Self::on_demand_part_for_frame(f.kind) {
             // Not a read of the body being parsed: the evaluation that
             // reached the part accounts for it (spec/ast.md §18.14.11).

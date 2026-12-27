@@ -125,6 +125,8 @@ pub struct DiagNames<'s> {
     /// Every template parameter prints by position
     /// ([`with_param_positions`](Self::with_param_positions)).
     param_positions: bool,
+    /// [`crate::dump::AstNames::shared_part`].
+    shared_part: Option<&'s std::cell::Cell<bool>>,
 }
 
 impl<'s> DiagNames<'s> {
@@ -150,6 +152,7 @@ impl<'s> DiagNames<'s> {
             subst_names: None,
             positional_arg_profiles: false,
             param_positions: false,
+            shared_part: None,
         }
     }
 
@@ -169,6 +172,12 @@ impl<'s> DiagNames<'s> {
 
     pub(crate) fn with_subst_names(self, names: Option<&'s SubstKeyNames>) -> Self {
         Self { subst_names: names, ..self }
+    }
+
+    /// Reports in `shared` a part of the printed name that another entity's
+    /// name can share.
+    pub(crate) fn noting_shared_part(self, shared: &'s std::cell::Cell<bool>) -> Self {
+        Self { shared_part: Some(shared), ..self }
     }
 
     /// The written declaration anchoring a substitution header. A keyed
@@ -243,6 +252,7 @@ impl<'s> DiagNames<'s> {
                 names.expr_types
             },
             dedup_nns_template_kw: self.clang_compat >= 22,
+            shared_part: self.shared_part,
             ..names
         }
     }
@@ -290,6 +300,7 @@ impl<'s> DiagNames<'s> {
             subst_names: None,
             positional_arg_profiles: false,
             param_positions: false,
+            shared_part: None,
         }
     }
 

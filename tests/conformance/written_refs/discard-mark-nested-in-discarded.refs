@@ -28,7 +28,7 @@ discard_mark.h:10:60-10:61  operator  '(' -> (dependent) close=discard_mark.h:10
 11:10-11:13  type  'Str' -> dm::Str@discard_mark.h:11:8 in=(anonymous)@11:13 udir=dm@8:1 routes=ord(::,udir=dm@8:1->dm::Str@discard_mark.h:11:8)
 14:8-14:14  type  'Holder' -> Holder@9:8 in=(anonymous)@14:14 routes=ord(::->Holder@9:8)
 15:8-15:11  type  'Str' -> dm::Str@discard_mark.h:11:8 in=(anonymous)@15:11 udir=dm@8:1 routes=ord(::,udir=dm@8:1->dm::Str@discard_mark.h:11:8)
-16:14-16:15  expr  'q' -> q@15:6 in=use@16:6 adl-ns=dm@discard_mark.h:2:11 adl-cls=dm::Str@discard_mark.h:11:8 adl-bring=dm@discard_mark.h:2:11<-dm::Str@discard_mark.h:11:8 routes=ord(::->q@15:6)
+16:14-16:15  expr  'q' -> q@15:6 in=use@16:6 adl-ns=dm@discard_mark.h:2:11 adl-cls=dm::Str@discard_mark.h:11:8 adl-bring=dm@discard_mark.h:2:11<-dm::Str@discard_mark.h:11:8 routes=ord(::->q@15:6) cand=ord(q@14:6,q@15:6)+adl()
 16:16-16:19  type  'Str' -> dm::Str@discard_mark.h:11:8 in=use@16:6 udir=dm@8:1 routes=ord(::,udir=dm@8:1->dm::Str@discard_mark.h:11:8)
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> rows=1 unaccounted=0 failed cert=1
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> fail=sema_typename_nested_not_found_enable_if at=discard_mark.h:7:81
