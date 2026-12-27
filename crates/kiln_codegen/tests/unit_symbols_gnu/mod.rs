@@ -6,6 +6,7 @@ use super::{answers, compilers, disagreements, level_of, nm, parse};
 use kiln_abi::unit_symbols::{Compiler, Family, Reason, Role, unit_symbols};
 
 mod cases;
+mod plain;
 
 /// A program, the names of declared functions it does not use, and the
 /// symbols that answer a Reason for the g++ versions named.

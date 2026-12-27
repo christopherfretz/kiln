@@ -235,8 +235,10 @@ impl<'a> Form<'a> {
 
     /// The answer once the name is walked.
     fn answer(mut self) -> Result<(), Reason> {
-        if self.plain && self.verdict.is_none() && self.has(Mark::Own) {
-            self.fail(Reason::KnownDivergence);
+        // An internal class or a local scope may already have given
+        // NotModelled. A known difference in the name takes precedence.
+        if self.plain && self.has(Mark::Own) {
+            return Err(Reason::KnownDivergence);
         }
         if (self.plain && self.has(Mark::Named))
             || (self.has(Mark::Beside) && !self.has(Mark::Own))
@@ -594,8 +596,9 @@ impl<'a> Form<'a> {
     /// A constraint of the name: g++ writes none before 14, later versions
     /// write some otherwise than clang.
     fn constraint(&mut self) {
-        self.mark(Mark::Own);
-        if self.version >= 14 {
+        if self.version < 14 {
+            self.mark(Mark::Own);
+        } else {
             self.fail(Reason::NotModelled);
         }
     }

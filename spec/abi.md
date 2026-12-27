@@ -2955,14 +2955,38 @@ such a function, declared in named namespaces and classes, whose
 signature is made of fundamental, class and enumeration types, pointers
 and references, and specializations over these types.
 
-The tables, type descriptor and thunks of a class are given when the class
-is of these forms, and those of a class in an unnamed namespace or function
-are `NotModelled`. The descriptor of another type is given for fundamental
-types, enumerations and pointers to these forms. A template parameter
-object is given when its class has no bases and its members are integers,
-enumerations and such classes, none of them a bit-field or
-`[[no_unique_address]]`. The temporaries of a variable are given with the
-variable, for the three shapes above.
+The tables and type descriptors, thunks, reference temporaries and
+template parameter objects use only the forms common to the two manglers.
+The extra spellings below for declarations do not extend to these roles.
+An otherwise ordinary class local to a function or in an unnamed
+namespace gives `NotModelled`.
+The descriptor of another type is given for fundamental types, enumerations
+and pointers to these forms. A template parameter object requires a class
+without bases whose members are integers, enumerations or such classes,
+none of them a bit-field or `[[no_unique_address]]`. A reference temporary
+also requires one of the three initializer shapes above.
+
+For these roles a form for which the mangler has g++'s own spelling
+(`Mark::Own`) gives `KnownDivergence`, even when an internal class or
+local scope alone would give `NotModelled`. This includes the following
+forms in a name or its enclosing scopes.
+
+- A constructor or destructor enclosing a static local or a closure uses
+  `C4` or `D4` in g++, even when the local's own row has a name.
+- A closure that clang leaves unnumbered, or one in the default member
+  initializer of a class template, uses g++'s numbering or member prefix.
+- A specialization of a `static` function or variable template uses g++'s
+  rule for the linkage marker `L`.
+- A constrained template loses the constraint in g++ 13. A constraint
+  alone remains `NotModelled` from 14 on.
+- A call of a function template looked up again at instantiation can lose
+  its namespace in g++.
+
+These roles also refuse a member of a dependent type named in an
+expression (`Mark::Named`). The rules below for where the scoped name is
+written distinguish `KnownDivergence` from `NotModelled`. A type checked
+only for ABI tags, such as the return type of a non-template function, gives
+`NotModelled` if it fails the same checks.
 
 One form written otherwise is the qualifier of a dependent name in an
 expression of a signature (`X<T>::value`, WP-6761). g++ writes `sr` and
