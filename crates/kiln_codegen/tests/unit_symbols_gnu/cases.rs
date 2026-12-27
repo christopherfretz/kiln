@@ -160,13 +160,19 @@ int useA() { return a::st({}); }
                 &[
                     "_Z5applyIPFiiEEiT_",
                     "_Z5applyIZ3cstvEUlDpT_E_EiT_",
+                    "_Z5applyIZ3dclvEUliE0_EiT_",
+                    "_Z5applyIZ3dclvEUliE_EiT_",
                     "_Z5applyIZ3parvEUliE0_EiT_",
                     "_Z5applyIZ3parvEUliE_EiT_",
                     "_Z5applyIZ3parvEUliiE_EiT_",
                     "_Z5applyIZ4loccvEN1L1mMUliE_EEiT_",
+                    "_Z5applyIZ4tretvEUliE0_EiT_",
+                    "_Z5applyIZ4tretvEUliE1_EiT_",
                     "_Z5applyIZZ4loccvEN1L1gEvEUliE_EiT_",
                     "_ZN1aL2stENS_12_GLOBAL__N_11HE",
                     "_ZZ3cstvENKUlDpT_E_clIJiEEEDaS0_",
+                    "_ZZ3dclvENKUliE0_clEi",
+                    "_ZZ3dclvENKUliE_clEi",
                     "_ZZ3parvENKUliE0_clEi",
                     "_ZZ3parvENKUliE_clEi",
                     "_ZZ3parvENKUliiE_clEii",
@@ -174,6 +180,8 @@ int useA() { return a::st({}); }
                     "_ZZ4loccvEN1LC1Ev",
                     "_ZZ4loccvEN1LC2Ev",
                     "_ZZ4loccvENK1L1mMUliE_clEi",
+                    "_ZZ4tretvENKUliE0_clEi",
+                    "_ZZ4tretvENKUliE1_clEi",
                     "_ZZZ4loccvEN1L1gEvENKUliE_clEi",
                 ],
             ),
@@ -399,6 +407,34 @@ int useb() { return Sm<nn::In>::m + Sm<nn::In>::o + vt<nn::In> + svt<nn::In> + a
             ),
         ],
     },
+    // The closure type in the type of `v` belongs to no initializer: the
+    // variables beside it get no names, those of other scopes do.
+    Form {
+        name: "a closure type of no holder",
+        src: r"
+template <class F> int apply(F f) { return f(1); }
+decltype([](int z) { return z; }) v;
+inline int beside = apply([](int z) { return z; });
+namespace n { inline int apart = apply([](int z) { return z; }); }
+struct S { static inline auto s = [](int z) { return z; }; };
+int f() { return apply([](int z) { return z; }); }
+int use() { return v(1) + beside + n::apart + S::s(1); }
+",
+        idle: &[],
+        kept: &[
+            (
+                &[13, 14, 16],
+                &[
+                    "_Z5applyIN6besideMUliE_EEiT_",
+                    "_ZN1S1sE",
+                    "_ZNK6besideMUliE_clEi",
+                    "_ZNKUliE_clEi",
+                ],
+            ),
+            (&[13, 14], &["_ZNK1SUliE0_clEi"]),
+            (&[16], &["_ZNK1S1sMUliE_clEi"]),
+        ],
+    },
     Form {
         name: "closures of initializers, variations",
         src: r#"
@@ -424,15 +460,14 @@ int use() { n::A a, a2(1); n::U u; n::An an; n::T1<int> t, t2(1); n::T1<int>::N 
 // variables
 int v1 = P(1) + P(2); static int v2 = P(1); const int v3 = P(2); extern const int v4 = P(3); thread_local int v5 = P(4); static thread_local int v6 = P(5); inline int v7 = P(6); constinit int v8 = sizeof([](int z) { return z; }); int v9[2] = {P(7), P(8)}; int& v10 = *new int(P(9)); volatile int v11 = P(1);
 extern "C" { int v12 = P(2); static int v13 = P(3); } int v14(P(4)), v15{P(5)}; auto v16 = [a = P(6)](int z) { return a; }; auto v17 = [](int z) { return P(7) + P(8); }; extern int v18; int v18 = P(9);
-n::In v19 = {P(1)}; auto [v20] = n::In{P(2)}; int v21 = [] { static int s = sink(1); return s + P(3); }(); int v22 = P(4), v23 = P(5) + v22; decltype([](int z) { return z; }) v24;
+n::In v19 = {P(1)}; auto [v20] = n::In{P(2)}; int v21 = [] { static int s = sink(1); return s + P(3); }(); int v22 = P(4), v23 = P(5) + v22;
 namespace n { int w1 = P(1); static int w2 = P(2); const int w3 = P(3); inline int w4 = P(4); namespace m { int w5 = P(5); static const int w6 = P(6); } inline namespace i { int w7 = P(7); } extern int w8; auto w9 = [](In* i) { return [](In* j) { return 1; }(i); }; } int n::w8 = P(8);
 namespace { int x1 = P(1); static int x2 = P(2); const int x3 = P(3); } namespace n { namespace { int x4 = P(4); } }
 struct St { static int s1; static const int s2; static inline int s3 = P(3); static inline auto s4 = [](int z) { return z; }; }; int St::s1 = P(1); const int St::s2 = P(2);
 template <class T> int t1 = P(1); template <class T> static int t2 = P(2); template <class T> const int t3 = P(3); template <class T> inline auto t4 = [](T* p) { return P(4) + sizeof(p); }; template <class T> int t1<T*> = P(5); template <> int t1<char> = P(6); namespace n { template <class T, class U> int t5 = pin([](T*) { return 1; }, (U*)nullptr); template <class T> static int t6 = P(7) + P(8); }
-int us() { return v2 + v3 + v6 + v7 + v13 + v16(1) + v17(1) + v24(1) + n::w2 + n::w3 + n::w4 + n::m::w6 + n::w9(nullptr) + x1 + x2 + x3 + n::x4 + St::s3 + St::s4(1) + t1<int> + t2<int> + t3<int> + t4<int>(nullptr) + t1<int*> + t1<char> + n::t5<int, K1> + n::t6<K1> + v20; }
+int us() { return v2 + v3 + v6 + v7 + v13 + v16(1) + v17(1) + n::w2 + n::w3 + n::w4 + n::m::w6 + n::w9(nullptr) + x1 + x2 + x3 + n::x4 + St::s3 + St::s4(1) + t1<int> + t2<int> + t3<int> + t4<int>(nullptr) + t1<int*> + t1<char> + n::t5<int, K1> + n::t6<K1> + v20; }
 "#,
         idle: &[
-            "_ZGV2t3IiE",
             "_ZN1n2T1INS_2InEEC1Ei",
             "_ZN1n2T1INS_2InEEC2Ei",
             "_ZN1n2T1INS_2InEEC5Ei",
@@ -440,6 +475,8 @@ int us() { return v2 + v3 + v6 + v7 + v13 + v16(1) + v17(1) + v24(1) + n::w2 + n
             "_ZTW2v5",
         ],
         kept: &[
+            // 13 and 14 make the variable internal, without a guard.
+            (&[16], &["_ZGV2t3IiE"]),
             (
                 &[13, 14, 16],
                 &[
@@ -477,14 +514,13 @@ int us() { return v2 + v3 + v6 + v7 + v13 + v16(1) + v17(1) + v24(1) + n::w2 + n
                     "_ZNK12_GLOBAL__N_1L2x3MUliE_clEi",
                     "_ZNK1n2AnUt0_1zMUliE_clEi",
                     "_ZNK1n2AnUt_1xMUliE_clEi",
+                    "_ZNK2StUliE0_clEi",
                     "_ZNK2StUliE1_clEi",
-                    "_ZNK2StUliE2_clEi",
                     "_ZNK2Td2tdMUliE_clEi",
                     "_ZNK3AnycvT_IP2K1EEv",
                     "_ZNK3AnycvT_IPiEEv",
                     "_ZNK3AnycvT_IiEEv",
                     "_ZNK9._anon_352unMUliE_clEi",
-                    "_ZNKUliE0_clEi",
                     "_ZNKUliE_clEi",
                     "_ZTWL2v6",
                     "_ZZN5Outer4makeEvEN2LcC1Ev",
@@ -496,14 +532,14 @@ int us() { return v2 + v3 + v6 + v7 + v13 + v16(1) + v17(1) + v24(1) + n::w2 + n
             (
                 &[13, 14],
                 &[
-                    "_Z3pinIN2StUliE1_E2K3EiT_PT0_",
-                    "_Z3pinIN2StUliE3_E2K1EiT_PT0_",
-                    "_Z3pinIN2StUliE4_E2K2EiT_PT0_",
+                    "_Z3pinIN2StUliE0_E2K3EiT_PT0_",
+                    "_Z3pinIN2StUliE2_E2K1EiT_PT0_",
+                    "_Z3pinIN2StUliE3_E2K2EiT_PT0_",
                     "_ZL3v13",
                     "_ZN12_GLOBAL__N_12x1E",
                     "_ZN1n12_GLOBAL__N_12x4E",
+                    "_ZNK2StUliE2_clEi",
                     "_ZNK2StUliE3_clEi",
-                    "_ZNK2StUliE4_clEi",
                 ],
             ),
             (
@@ -513,8 +549,8 @@ int us() { return v2 + v3 + v6 + v7 + v13 + v16(1) + v17(1) + v24(1) + n::w2 + n
                     "_Z3pinIN12_GLOBAL__N_1L2x1MUliE_E2K1EiT_PT0_",
                     "_Z3pinIN1n12_GLOBAL__N_1L2x4MUliE_E2K4EiT_PT0_",
                     "_Z3pinIN2St2s3MUliE_E2K3EiT_PT0_",
-                    "_Z3pinIN2StUliE1_E2K1EiT_PT0_",
-                    "_Z3pinIN2StUliE2_E2K2EiT_PT0_",
+                    "_Z3pinIN2StUliE0_E2K1EiT_PT0_",
+                    "_Z3pinIN2StUliE1_E2K2EiT_PT0_",
                     "_ZN12_GLOBAL__N_1L2x1E",
                     "_ZN1n12_GLOBAL__N_1L2x4E",
                     "_ZNK12_GLOBAL__N_13Hid1hMUliE_clEi",
@@ -597,6 +633,7 @@ int sib() { struct A { int f() { return L; } }; struct B { int f() { return L; }
                     "_Z5applyIZN2DM1qEiEd_UliE_EiT_",
                     "_Z5applyIZN2DM1sEiEUliE_EiT_",
                     "_Z5applyIZN2DM1sEiEd_UliE_EiT_",
+                    "_Z5applyIZNKL4svarMUliE_clEiEUliE_EiT_",
                     "_Z5applyIZZ3sibvEN1A1fE_0vEUliE_EiT_",
                     "_Z5applyIZZ3sibvEN1A1fEvEUliE_EiT_",
                     "_Z5applyIZZ3sibvEN1B1fEvEUliE_EiT_",
@@ -604,7 +641,9 @@ int sib() { struct A { int f() { return L; } }; struct B { int f() { return L; }
                     "_Z6applynIZ4inltIN12_GLOBAL__N_12AnEEiT_EUliE_2K1EiS3_",
                     "_Z6applynIZ4inltIiEiT_EUliE0_2K4EiS1_",
                     "_Z6applynIZ4inltIiEiT_EUliE_2K1EiS1_",
+                    "_Z6applynIZ6order1vEUliE_2K1EiT_",
                     "_Z6applynIZ6order3vEUliE0_2K7EiT_",
+                    "_Z6applynIZ6order4vEUliE0_2K7EiT_",
                     "_Z8fdeducedv",
                     "_ZL4svar",
                     "_ZL5sdfltii",
@@ -615,6 +654,7 @@ int sib() { struct A { int f() { return L; } }; struct B { int f() { return L; }
                     "_ZN3CTTIiEC1IcEET_i",
                     "_ZN3CTTIiEC2IcEET_i",
                     "_ZN3CTTIiEC5IcEET_i",
+                    "_ZNKL4svarMUliE_clEi",
                     "_ZNKUliE0_clEi",
                     "_ZNKUliE1_clEi",
                     "_ZNKUliE2_clEi",
@@ -627,8 +667,10 @@ int sib() { struct A { int f() { return L; } }; struct B { int f() { return L; }
                     "_ZZ4inltIN12_GLOBAL__N_12AnEEiT_ENKUliE_clEi",
                     "_ZZ4inltIiEiT_ENKUliE0_clEi",
                     "_ZZ4inltIiEiT_ENKUliE_clEi",
+                    "_ZZ6order1vENKUliE_clEi",
                     "_ZZ6order3vENKUliE0_clEi",
                     "_ZZ6order3vENKUliE_clEi",
+                    "_ZZ6order4vENKUliE0_clEi",
                     "_ZZ8fdeducedvENKUliE_clEi",
                     "_ZZL5sdfltiiENKUliE_clEi",
                     "_ZZN12_GLOBAL__N_12Am1mEvENKUliE0_clEi",
@@ -642,6 +684,7 @@ int sib() { struct A { int f() { return L; } }; struct B { int f() { return L; }
                     "_ZZN2DM1qEiEd_NKUliE_clEi",
                     "_ZZN2DM1sEiENKUliE_clEi",
                     "_ZZN2DM1sEiEd_NKUliE_clEi",
+                    "_ZZNKL4svarMUliE_clEiENKUliE_clEi",
                     "_ZZZ3sibvEN1A1fE_0vENKUliE_clEi",
                     "_ZZZ3sibvEN1A1fEvENKUliE_clEi",
                     "_ZZZ3sibvEN1B1fEvENKUliE_clEi",
@@ -713,11 +756,14 @@ extern "C++" { template <class T> static int cpp(T) { return 1; } }
 static int (*fp)(long) = &tf<long>;
 int use() { return tf(1) + tf(H{}.v) + sv<int> + *sp<int> + sv<int*> + sv<char> + shv<int>.v + cv<int> + kv<int> + n::ntf(1) + n::nsv<int> + n::nsv<char> + n::nl<int> + n::si(1) + n::rh((H*)0, H{}).v + (n::two(1, "a"), 1) + S::smt(1) + S::sms<int> + K<int>::smt(1, 2) + cpp(1) + fp(1) + n::xl<int> + n::xl<char> + n::xl<int*> + apply(tf<int>) + (&kv<int> != nullptr) ; }
 "#,
-        idle: &["_Z2kvIiE", "_ZGV2cvIiE"],
-        kept: &[(
-            &[13, 14, 16],
-            &["_Z5applyIPFiiEEiT_", "_ZL2fp", "_ZN1KIiE3smtIiEEiiT_", "_ZN1n3nsvIcEE"],
-        )],
+        idle: &["_Z2kvIiE"],
+        kept: &[
+            (
+                &[13, 14, 16],
+                &["_Z5applyIPFiiEEiT_", "_ZL2fp", "_ZN1KIiE3smtIiEEiiT_", "_ZN1n3nsvIcEE"],
+            ),
+            (&[16], &["_ZGV2cvIiE"]),
+        ],
     },
     Form {
         name: "scoped names of specializations over packs",
