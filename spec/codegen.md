@@ -351,13 +351,20 @@ clang's `CodeGenModule` pipeline:
    `template <auto &R = reg<int>> struct Plugin {};`). It sets no `USED`, so
    Sema queues the variable. Not so for a static data member of a class
    template instance (at clang 19 also a member template's specialization)
-   that cannot be constant, if the type comes from a dependent initializer: a
-   class template's base clause, an enumerator, an alias, the type of a member
-   and what follows the parameters of a generic lambda do not start it, as with
-   clang (`Sema::odr_use_var_in_template_decl`,
-   tests/conformance/temp.inst/static-member-template-declaration-run.cpp).
-   Clang does start it for the signature of a member template of a class
-   template, kiln does not. The initializer of a specialization that is only
+   that cannot be constant, if the type comes from a dependent initializer. A
+   template argument that depends on no parameter does not start it in a class
+   template's base clause, an enumerator, an alias or the type of a member,
+   behind the parameters of a generic lambda, or in the body of a template that
+   is instantiated, a member initializer included: no instantiation converts
+   the argument again, as with clang
+   (`Sema::is_unused_as_template_arg_in_template`,
+   tests/conformance/temp.inst/static-member-template-{declaration,body}-run.cpp).
+   Clang does start it, and kiln does not, in the trailing return type of a
+   class template's member or friend that has a parameter (`template <class U>
+   auto f(U) -> X<&M<int>::v>;`), in the trailing return type of a lambda in a
+   function template, in a function template's default argument that a call
+   uses, and for an array of unknown bound that a reference parameter names in
+   a function template's body. The initializer of a specialization that is only
    named is instantiated all the same, for the type, and what it odr-uses is
    defined: with `inline auto w = reg(&S<T>::v)`, `decltype(w<int>)` starts
    `S<int>::v` and not `w<int>`. No code is generated for that reference, so

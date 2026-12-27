@@ -240,7 +240,9 @@ impl Sema<'_, '_> {
 
     fn make_template_arg_use(&mut self, d: DeclId, at: Loc) {
         if self.kind_of(d) == DeclKind::Var {
-            self.use_var_named_before(d, at);
+            if !self.is_unused_as_template_arg_in_template(d) {
+                self.use_var_named_before(d, at);
+            }
         } else {
             self.mark_function_referenced(d, at);
         }
