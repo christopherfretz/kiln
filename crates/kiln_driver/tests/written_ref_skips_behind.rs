@@ -196,6 +196,131 @@ fn a_lookup_that_needs_the_failed_operand_does_not_count() {
     }
 }
 
+/// How a type becomes a key: the return type and a default template argument
+/// of a deduction, an alias, a partial specialization of a
+/// class template and of a variable template.
+const TYPE_KINDS: [(&str, &str, &str); 5] = [
+    (
+        "deduce:q(",
+        "template <class T> H<",
+        "> q(T *);\nlong q(...);\nlong b = sizeof(q((B *)0));\n",
+    ),
+    (
+        "deduce:q(",
+        "template <class T, class = H<",
+        ">> int q(T *);\nlong q(...);\nlong b = sizeof(q((B *)0));\n",
+    ),
+    (
+        "alias:Al@",
+        "template <class T> using Al = H<",
+        ">;\ntemplate <class T> Al<T> q(T *);\nlong q(...);\nlong b = sizeof(q((B *)0));\n",
+    ),
+    (
+        "partial:P@",
+        "template <class, class = void> struct P { static constexpr int v = 0; };\n\
+         template <class T> struct P<T, Void<",
+        ">> { static constexpr int v = 1; };\nint b = P<B>::v;\n",
+    ),
+    (
+        "partial:P@",
+        "template <class, class = void> constexpr int P = 0;\n\
+         template <class T> constexpr int P<T, Void<",
+        ">> = 1;\nint b = P<B>;\n",
+    ),
+];
+
+const TYPES: &str = "\
+template <class...> struct H {};
+template <class...> using Void = void;
+template <class T, int N> struct Arr {};
+template <class T> struct Id { using type = T; };
+template <class T> using Miss = typename T::missing;
+";
+
+/// Every key of the type `form`, at both levels.
+fn each_type(tag: &str, form: &str, mut look: impl FnMut(&str, Option<Key>)) {
+    for (k, (name, before, after)) in TYPE_KINDS.iter().enumerate() {
+        for level in [19, 22] {
+            let tag = format!("behind-{tag}-{k}-{level}");
+            let source = format!("{COMMON}{TYPES}{before}{form}{after}");
+            let found = key(&tag, level, &source, name);
+            look(&format!("{tag}: {before}{form}"), found);
+        }
+    }
+}
+
+/// A name behind a qualifier that failed, or that holds the failure: there is
+/// no scope to look it up in (WP-6640).
+#[test]
+fn a_name_behind_a_failed_qualifier_does_not_count() {
+    let forms: [(&str, &[&str]); 10] = [
+        ("typename T::missing::type", &["type"]),
+        ("typename T::missing::type::next", &["next", "type"]),
+        ("typename T::num, typename T::missing::type", &["type"]),
+        ("decltype(T::missing::value)", &["value"]),
+        ("typename T::missing::template apply<int>", &["apply"]),
+        ("typename decltype(T::missing)::type", &["type"]),
+        ("typename decltype(nofn(T()))::type", &["type"]),
+        ("typename decltype(two(T(), 0))::type", &["type"]),
+        ("typename Id<typename T::missing>::type", &["type"]),
+        ("Arr<T, T::missing::value>", &["value"]),
+    ];
+    for (n, (form, names)) in forms.into_iter().enumerate() {
+        each_type(&format!("qualifier-{n}"), form, |tag, found| {
+            let mut k = found.unwrap_or_else(|| panic!("{tag}: went on"));
+            // The parameter `T *` of the deduction itself.
+            k.at.retain(|(_, w)| w != "parameter-only");
+            let state = (0, u32::try_from(names.len()).unwrap(), true);
+            assert_eq!((k.unaccounted, k.behind, k.cert), state, "{tag}: {:?}", k.at);
+            let want: Vec<_> = names.iter().map(|n| ((*n).to_owned(), NEEDS.to_owned())).collect();
+            assert_eq!(k.at, want, "{tag}");
+        });
+    }
+}
+
+/// What stands behind the failure and needs no failed scope still counts: the
+/// template arguments of a name behind the qualifier, an argument beside the
+/// failure inside it, a later argument.
+#[test]
+fn a_part_beside_a_failed_qualifier_counts() {
+    for (n, form) in [
+        "typename T::missing::template apply<Trap<T>>",
+        "typename T::missing::template apply<sizeof(Trap<T>)>",
+        "typename T::missing::type, Trap<T>",
+        "typename T::missing::type, Arr<T, sizeof(Trap<T>)>",
+        "typename H<typename T::missing, Trap<T>>::type",
+        "typename H<typename T::missing, Arr<T, sizeof(Trap<T>)>>::type",
+        "typename decltype(T::missing + hit(T()))::type",
+        "typename Id<decltype(nothing(T()) + hit(T()))>::type",
+        "typename Id<decltype(any(nothing(T()), hit(T())))>::type",
+        "typename T::num::missing, Void<typename T::last>",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        each_type(&format!("beside-qualifier-{n}"), form, |tag, found| {
+            let k = found.unwrap_or_else(|| panic!("{tag}: went on"));
+            assert!(k.unaccounted > 0 && !k.cert, "{tag}: {:?}", k.at);
+        });
+    }
+}
+
+/// A failure that is not on the list, or that is known only through the key
+/// of another template, takes no name out.
+#[test]
+fn a_name_behind_another_failure_counts() {
+    for (n, form) in
+        ["typename T::Open::type", "typename Miss<T>::type", "typename decltype(del(T()))::type"]
+            .into_iter()
+            .enumerate()
+    {
+        each_type(&format!("unlisted-qualifier-{n}"), form, |tag, found| {
+            let k = found.unwrap_or_else(|| panic!("{tag}: went on"));
+            assert!(k.behind == 0, "{tag}: {:?}", k.at);
+        });
+    }
+}
+
 /// The name of a call around the failure counts: its lookup began at the
 /// definition and its second half never took place. The operator beside it
 /// does not.

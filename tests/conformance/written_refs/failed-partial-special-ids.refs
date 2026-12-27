@@ -206,10 +206,11 @@ keys  key=partial:PDtorLateTmpl@64:8<X, void> fail=sema_no_member at=64:51
 keys  key=partial:PDtorLateTmpl@64:8<X, void> place=subst:sat:CDtorLateTmpl@127:27<X>
 keys  key=partial:PDtorLateTmpl@64:8<X, void> root[0]=X
 keys  key=partial:PDtorLateTmpl@64:8<X, void> root[1]=failed
-keys  key=partial:PDtorQual@58:8<X, void> rows=1 unaccounted=1 failed cert=0
+keys  key=partial:PDtorQual@58:8<X, void> rows=1 unaccounted=1 failed behind-failure=1 cert=0
 keys  key=partial:PDtorQual@58:8<X, void> skipped=1 unrecorded=0 text-only=1 through=0
 keys  key=partial:PDtorQual@58:8<X, void> skipped-reason=unknown:1
-keys  key=partial:PDtorQual@58:8<X, void> skipped-at=58:55 reason=unknown
+keys  key=partial:PDtorQual@58:8<X, void> skipped-at=58:18 reason=unknown
+keys  key=partial:PDtorQual@58:8<X, void> skipped-at=58:55 reason=needs-failed-operand
 keys  key=partial:PDtorQual@58:8<X, void> fail=sema_typename_nested_not_found at=58:51
 keys  key=partial:PDtorQual@58:8<X, void> not-reached=after-failure at=58:55
 keys  key=partial:PDtorQual@58:8<X, void> place=subst:sat:CDtorQual@126:27<X>

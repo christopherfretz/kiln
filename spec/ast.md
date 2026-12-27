@@ -26928,6 +26928,13 @@ the table with its own failure) and one of these holds:
    `h(g(t, 0), A<T>()) + t` with a failed `g` the `+` does not count, and
    `A<T>` and the name `h` do: a called name was looked up at the definition,
    and the second half of that lookup has no row (`unrecorded=`).
+   Or the place is **a name with the failure in its qualifier**, as a
+   component or anywhere inside one (`needs-failed-operand` too; WP-6640): in
+   `typename T::missing::type`, `decltype(T::missing::value)` and
+   `typename V<decltype(miss(T()))>::type` there is no scope to look `type` or
+   `value` up in. Only the name is taken out: in
+   `T::missing::template apply<A<T>>` the `A<T>` counts, and in
+   `V<decltype(miss(T()) + hit(T()))>::type` the `hit` does.
 2. It has the word `pack-element-after-failed` or `rest-of-declaration`,
    which are given only by the closed lists below.
 
@@ -26949,7 +26956,13 @@ program's value can depend on it. In detail:
   like any other and counts when it was not reached. The name of a member of
   the failed object counts too.
 - The key of a constraint does not record which step failed, so point 1 is
-  not applied to it: the operator around the failure counts.
+  not applied to it: the operator around the failure counts, and so does the
+  name behind a failed qualifier.
+- A name behind a qualifier is taken out only when the row of the name that
+  failed is in this key and its failure is on the list below, a call of a
+  deleted function apart. It counts when the substitution of another template
+  failed (`typename Alias<T>::type`), since that place can be a guess, and
+  when the qualifier is a macro's text.
 - For point 1 the place of the failure is the name that failed or, when the
   substitution of another template failed, the place where the pattern names
   that template. A template named twice in the pattern, one use of which
@@ -26960,8 +26973,9 @@ program's value can depend on it. In detail:
 failed through: a missing nested type; a missing member; `X::` with an `X`
 that is no class; a name nobody declares; no matching function or too few
 arguments; an ambiguous call; an operator that is not there (binary, `*`,
-`[]`, `()`); and, for point 1 alone, a call of a deleted function. Not on
-it: a name or constructor that is not accessible (every compiler goes on), a
+`[]`, `()`); and, for the operators of point 1 alone, a call of a deleted
+function. Not on it: a name or constructor that is not accessible (every
+compiler goes on), a
 narrowing conversion, an array of size zero (clang 19 goes on), and every
 kind not named here.
 
@@ -26986,7 +27000,7 @@ word is a claim about what every supported compiler does.
 | Word | Place | Claim |
 |---|---|---|
 | `pack-element-after-failed` | a later element of a pack expansion in a template argument list or parameter list, behind a failure of the list above; not counted | yes |
-| `needs-failed-operand` | the lookup of an operator around the failure, by point 1 above; not counted | yes, a deleted function apart |
+| `needs-failed-operand` | the lookup of an operator around the failure, or of a name behind a failed qualifier, by point 1 above; not counted | yes, a deleted function apart |
 | `conjunct-after-unsatisfied` | the right side of `&&` in a constraint, skipped whole | yes |
 | `disjunct-after-satisfied` | the right side of `\|\|` in a constraint, skipped whole | yes |
 | `rest-of-declaration` | a later part of a function template's declaration, by the list below; not counted | yes |

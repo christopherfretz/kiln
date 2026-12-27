@@ -555,9 +555,11 @@ impl Sema<'_, '_> {
         } else {
             FxHashSet::default()
         };
+        let failed_name = failing.filter(|_| ends_pack);
         let needs_failed = |w: WrittenRefId| {
             let r = refs.get(w);
             r.role == RefRole::Operator && around.contains(&r.range.lo)
+                || failed_name.is_some_and(|f| self.is_qualified_by(w, f))
         };
         let mut left: FxHashSet<WrittenRefId> = FxHashSet::default();
         for (&w, slot) in &mut names {
@@ -1571,6 +1573,30 @@ impl Sema<'_, '_> {
             work.extend(inner.into_iter().map(|k| (k, around.clone())));
         }
         out
+    }
+
+    /// Whether the qualifier written in front of the name `w` holds the name
+    /// `failed`, as a component or anywhere inside one (a template argument,
+    /// the operand of a `decltype`): there is no scope to look `w` up in then.
+    /// The template arguments behind `w` are no part of it. No for a macro's
+    /// text.
+    fn is_qualified_by(&self, w: WrittenRefId, failed: WrittenRefId) -> bool {
+        let refs = &self.ast.written_refs;
+        let at = refs.get(failed).range.lo;
+        let mut first = w;
+        while let QualLink::Entry(q) = refs.get(first).qualifier.link() {
+            if q == failed {
+                return true;
+            }
+            first = q;
+        }
+        let r = refs.get(first);
+        let lo = match r.qualifier.link() {
+            QualLink::Specifier => refs.specifier_lo(first),
+            _ => Some(r.range.lo),
+        };
+        let hi = refs.get(w).range.lo;
+        lo.is_some_and(|lo| lo.is_file() && hi.is_file() && at.is_file() && lo <= at && at < hi)
     }
 
     /// Where the template of child key `d` is named in the region of `s`,
