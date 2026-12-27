@@ -239,6 +239,252 @@ int use() { M m; return generic() + outer() + late(1) + in(2) + m.v + gen(3); }
     },
 ];
 
+/// Programs for the virtual tables, type descriptors, thunks, temporaries
+/// and parameter objects.
+const TABLES: &[Case] = &[
+    Case {
+        name: "tables and thunks",
+        src: "
+int sink(int);
+struct A { virtual int f(int); int a; }; struct B { virtual int g(); virtual ~B(); int b; };
+struct S : A, B { int f(int) override; int g() override; ~S(); }; int S::f(int) { return 1; } int S::g() { return 2; } S::~S() {}
+struct V { virtual int v(); virtual int w(); int q; }; struct M1 : virtual V { int v() override; int m; }; struct M2 : virtual V { int n; };
+struct D : M1, M2 { int v() override; int w() override; }; int M1::v() { return 1; } int D::v() { return 3; } int D::w() { return 4; }
+struct R1 { virtual int x(); int r; }; struct R2 { virtual int y(); int s; }; struct RD : R1, R2 { int t; }; struct RV : virtual R1, virtual R2 { int u; };
+struct C1 { virtual R2* c(); virtual R1& e(); }; struct C2 : C1 { RD* c() override; RV& e() override; }; RD* C2::c() { return 0; } RV& C2::e() { return *new RV; }
+struct C3 : A, C1 { RD* c() override; RV& e() override; }; RD* C3::c() { return 0; } RV& C3::e() { return *new RV; }
+struct C4 : A, virtual C1 { RD* c() override; RV& e() override; }; RD* C4::c() { return 0; } RV& C4::e() { return *new RV; }
+template <class T> struct T1 : A, B { T t; int g() override { return 1; } }; template struct T1<int>;
+template <class T> struct T2 : M1, B { T t; int v() override { return 1; } int g() override { return 2; } }; int use() { T2<long> t; return t.g(); }
+",
+        idle: &[
+            "_Z4sinki",
+            "_ZN1B1gEv",
+            "_ZN1BD0Ev",
+            "_ZN1BD1Ev",
+            "_ZN2C11cEv",
+            "_ZN2C11eEv",
+            "_ZTT2M2",
+            "_ZTV1A",
+            "_ZTV2C1",
+            "_ZTV2M2",
+            "_ZTV2RD",
+        ],
+        clang: &[],
+        gnu: &[],
+    },
+    Case {
+        name: "local and unnamed classes",
+        src: "
+struct A { virtual int f(int); int a; }; struct B { virtual int g(); virtual ~B(); int b; };
+namespace { struct N : A, B { int g() override { return 5; } }; } int un() { N n; B& b = n; return b.g(); }
+int loc() { struct L : A, B { int g() override { return 5; } } n; B& b = n; return b.g(); }
+inline int iloc() { struct L : A, B { int g() override { return 5; } } n; B& b = n; return b.g(); } int uil() { return iloc(); }
+",
+        idle: &[
+            "_ZN1B1gEv",
+            "_ZN1BD0Ev",
+            "_ZN1BD1Ev",
+        ],
+        clang: &[],
+        gnu: &[
+            "_ZN12_GLOBAL__N_11N1gEv",
+            "_ZN12_GLOBAL__N_11NC1Ev",
+            "_ZN12_GLOBAL__N_11NC2Ev",
+            "_ZN12_GLOBAL__N_11ND0Ev",
+            "_ZN12_GLOBAL__N_11ND1Ev",
+            "_ZN12_GLOBAL__N_11ND2Ev",
+            "_ZTIN12_GLOBAL__N_11NE",
+            "_ZTIZ3locvE1L",
+            "_ZTIZ4ilocvE1L",
+            "_ZTSN12_GLOBAL__N_11NE",
+            "_ZTSZ3locvE1L",
+            "_ZTSZ4ilocvE1L",
+            "_ZTVN12_GLOBAL__N_11NE",
+            "_ZTVZ3locvE1L",
+            "_ZTVZ4ilocvE1L",
+            "_ZThn16_N12_GLOBAL__N_11N1gEv",
+            "_ZThn16_N12_GLOBAL__N_11ND0Ev",
+            "_ZThn16_N12_GLOBAL__N_11ND1Ev",
+            "_ZThn16_Z3locvEN1L1gEv",
+            "_ZThn16_Z3locvEN1LD0Ev",
+            "_ZThn16_Z3locvEN1LD1Ev",
+            "_ZThn16_Z4ilocvEN1L1gEv",
+            "_ZThn16_Z4ilocvEN1LD0Ev",
+            "_ZThn16_Z4ilocvEN1LD1Ev",
+            "_ZZ3locvEN1L1gEv",
+            "_ZZ3locvEN1LC1Ev",
+            "_ZZ3locvEN1LC2Ev",
+            "_ZZ3locvEN1LD0Ev",
+            "_ZZ3locvEN1LD1Ev",
+            "_ZZ3locvEN1LD2Ev",
+            "_ZZ4ilocvEN1L1gEv",
+            "_ZZ4ilocvEN1LC1Ev",
+            "_ZZ4ilocvEN1LC2Ev",
+            "_ZZ4ilocvEN1LC5Ev",
+            "_ZZ4ilocvEN1LD0Ev",
+            "_ZZ4ilocvEN1LD1Ev",
+            "_ZZ4ilocvEN1LD2Ev",
+            "_ZZ4ilocvEN1LD5Ev",
+        ],
+    },
+    Case {
+        name: "key functions",
+        src: "
+struct K { virtual void key(); virtual void z() {} }; int uk() { K k; return sizeof(k); }
+struct H { virtual void key(); int h; }; void H::key() {}
+struct KV : virtual H { void key() override; virtual void own(); }; int ukv() { KV k; return k.h; }
+template <class T> struct E { virtual void f() {} T t; }; extern template struct E<int>; int ue() { E<int> e; return e.t; }
+",
+        idle: &[
+            "_ZN1EIiE1fEv",
+            "_ZN1K1zEv",
+            "_ZN1K3keyEv",
+            "_ZN2KV3keyEv",
+            "_ZN2KV3ownEv",
+            "_ZTT2KV",
+            "_ZTv0_n24_N2KV3keyEv",
+        ],
+        clang: &[],
+        gnu: &[],
+    },
+    Case {
+        name: "type descriptors",
+        src: "
+namespace std { class type_info { public: virtual ~type_info(); const char* n; }; }
+struct Plain { int a; }; union U { int a; }; struct Base { }; struct One : Base { }; struct Two : Base, Plain { };
+namespace n { struct In { struct Deep { }; }; } template <class T> struct Of { T t; }; template <class T> struct Vb : virtual T { };
+struct Never { int a; };
+const std::type_info* all[] = { &typeid(Plain), &typeid(U), &typeid(One), &typeid(Two), &typeid(n::In::Deep), &typeid(Of<n::In>), &typeid(Of<Of<int*>>), &typeid(Vb<Plain>) };
+void thrown() { throw n::In(); }
+",
+        idle: &[
+            "_ZNSt9type_infoD0Ev",
+            "_ZNSt9type_infoD1Ev",
+            "_ZNSt9type_infoD2Ev",
+            "_ZTT2VbI5PlainE",
+            "_ZTV2VbI5PlainE",
+            "_ZTVSt9type_info",
+        ],
+        clang: &[],
+        gnu: &[],
+    },
+    Case {
+        name: "temporaries",
+        src: "
+int sink(int);
+struct A { int v; ~A(); A(int); }; struct P { const int& x; const int& y; }; struct Agg { const A& a; int z; };
+const int& r1 = sink(1); static const int& r2 = 4; inline const int& r3 = sink(3); constexpr const int& r4 = 7; inline constexpr const int& r5 = 8;
+P p1 = { 1, 2 }; P p2 = { sink(1), sink(2) }; const Agg& ag = Agg{ A(3), 4 }; const P arr[2] = { { 1, 2 }, { 3, 4 } };
+namespace n { const A& na = A(2); extern const int& ex; const int& ex = 5; } struct SM { static const int& sm; static inline const int& si = 6; }; const int& SM::sm = 9;
+template <class T> const T& vt = T(3); int f() { static const int& s = 5; static const A& t = A(1); const int& au = 3; static thread_local const int& tl = 2; return s + t.v + au + tl + vt<int> + vt<long> + r2 + r3 + r4 + r5 + p1.x + SM::si; }
+inline int g() { { static const int& s = 5; sink(s); } { static const int& s = 6; return s; } } int ug() { return g(); }
+",
+        idle: &[
+            "_Z2vtIiE",
+            "_Z2vtIlE",
+            "_ZGR2r5_",
+            "_ZGR2vtIiE_",
+            "_ZGR2vtIlE_",
+            "_ZGRL2r2_",
+            "_ZGRL3arr0_",
+            "_ZGRL3arr1_",
+            "_ZGRL3arr2_",
+            "_ZGRL3arr_",
+            "_ZGRN2SM2siE_",
+            "_ZGRZ1gvE1s_",
+            "_ZGRZ1gvE1s_0_",
+            "_ZL2r2",
+            "_ZL3arr",
+            "_ZN1AC2Ei",
+            "_ZN1AD2Ev",
+            "_ZN2SM2siE",
+            "_ZZ1gvE1s",
+            "_ZZ1gvE1s_0",
+            "r5",
+        ],
+        clang: &[],
+        gnu: &[
+            "_ZGRL2r2_",
+            "_ZGRL3arr0_",
+            "_ZGRL3arr1_",
+            "_ZGRL3arr2_",
+            "_ZGRL3arr_",
+            "_ZL2r2",
+            "_ZL3arr",
+        ],
+    },
+    Case {
+        name: "several temporaries",
+        src: "
+struct A1 { char c[1]; }; struct A2 { char c[2]; }; struct A3 { char c[3]; }; struct A4 { char c[4]; }; struct A5 { char c[5]; };
+int sink(int); struct D1 { char c[1]; D1(); ~D1(); }; struct D2 { char c[2]; D2(); ~D2(); }; struct D3 { char c[3]; D3(); ~D3(); };
+struct P { const A1& a; const A2& b; const A3& c; }; struct Q { P p; const A4& d; }; struct W { const Q& q; const A5& e; }; struct DP { const D1& a; const D2& b; const D3& c; };
+P p = { A1{}, A2{}, A3{} }; Q q = { { A1{}, A2{}, A3{} }, A4{} }; const W& w = W{ Q{ { A1{}, A2{}, A3{} }, A4{} }, A5{} }; DP dp = { D1(), D2(), D3() };
+const P& pr = P{ A1{}, A2{}, A3{} }; struct M { const A1& a; int x; const D2& b; const A3& c; }; M m = { A1{}, sink(1), D2(), A3{} };
+P parr[2] = { { A1{}, A2{}, A3{} }, { A1{}, A2{}, A3{} } };
+constexpr P cp = { A1{}, A2{}, A3{} }; const void* ucp = &cp; inline P ip = { A1{}, A2{}, A3{} }; const void* uip = &ip; template <class T> P tp = { A1{}, A2{}, A3{} }; const void* utp = &tp<int>;
+P f() { static P sp = { A1{}, A2{}, A3{} }; return sp; } struct ST { static const P& s; }; const P& ST::s = { A1{}, A2{}, A3{} };
+",
+        idle: &[
+            "_ZN2D1C2Ev",
+            "_ZN2D1D2Ev",
+            "_ZN2D2C2Ev",
+            "_ZN2D2D2Ev",
+            "_ZN2D3C2Ev",
+            "_ZN2D3D2Ev",
+        ],
+        clang: &[],
+        gnu: &[
+            "_ZGRL2cp0_",
+            "_ZGRL2cp1_",
+            "_ZGRL2cp_",
+            "_ZL2cp",
+        ],
+    },
+    Case {
+        name: "parameter objects",
+        src: "
+struct A { int x; int y; }; struct E { }; struct Z { int x = 0; int y = 0; long z = 0; }; struct S { char s[4]; }; struct F { const int* p; bool b; }; int gi; enum class C { a, b }; struct G { C c; A a; };
+struct Pb { int a; constexpr Pb(int x) : a(x) {} constexpr ~Pb() {} };
+template <A a> const A* fa() { return &a; } template <Z a> const Z* fz() { return &a; } template <E a> const E* fe() { return &a; } template <S a> const S* fs() { return &a; } template <F a> const F* ff() { return &a; } template <G a> const G* fg() { return &a; } template <Pb a> const Pb* fp() { return &a; }
+template <A a> struct Ho { static const A* g() { return &a; } };
+const void* u[] = { fa<A{1,2}>(), fa<A{1,0}>(), fa<A{0,0}>(), fa<A{0,3}>(), fa<A{-1,3}>(), fz<Z{}>(), fz<Z{1,0,2}>(), fe<E{}>(), fs<S{\"ab\"}>(), fs<S{\"\"}>(), ff<F{&gi,true}>(), ff<F{nullptr,false}>(), fg<G{C::b,{1,2}}>(), fp<Pb{4}>(), fp<Pb{0}>(), Ho<A{1,2}>::g() };
+",
+        idle: &[
+            "_ZN2PbC1Ei",
+            "_ZN2PbC2Ei",
+            "_ZN2PbC5Ei",
+            "_ZN2PbD1Ev",
+            "_ZN2PbD2Ev",
+            "_ZN2PbD5Ev",
+        ],
+        clang: &[],
+        gnu: &[
+            "_Z2faIXtl1AEEEPKS0_v",
+            "_Z2faIXtl1ALi0ELi3EEEEPKS0_v",
+            "_Z2faIXtl1ALi1EEEEPKS0_v",
+            "_Z2faIXtl1ALi1ELi2EEEEPKS0_v",
+            "_Z2faIXtl1ALin1ELi3EEEEPKS0_v",
+            "_Z2feIXtl1EEEEPKS0_v",
+            "_Z2ffIXtl1FEEEPKS0_v",
+            "_Z2ffIXtl1FadL_Z2giELb1EEEEPKS0_v",
+            "_Z2fgIXtl1GL1C1Etl1ALi1ELi2EEEEEPKS0_v",
+            "_Z2fpIXtl2PbEEEPKS0_v",
+            "_Z2fpIXtl2PbLi4EEEEPKS0_v",
+            "_Z2fsIXtl1SEEEPKS0_v",
+            "_Z2fsIXtl1StlA4_cLc97ELc98EEEEEPKS0_v",
+            "_Z2fzIXtl1ZEEEPKS0_v",
+            "_Z2fzIXtl1ZLi1ELi0ELl2EEEEPKS0_v",
+            "_ZN2HoIXtl1ALi1ELi2EEEE1gEv",
+            "_ZTAXtl1FEE",
+            "_ZTAXtl1FadL_Z2giELb1EEE",
+            "_ZTAXtl1SEE",
+            "_ZTAXtl1StlA4_cLc97ELc98EEEE",
+        ],
+    },
+];
+
 fn parse(src: &str, level: u32) -> ParsedTu {
     parse_with(src, level, true)
 }
@@ -368,20 +614,24 @@ fn try_nm(real: &Real, name: &str, src: &str) -> Result<BTreeSet<String>, String
         .collect())
 }
 
-/// Whether `n` is a symbol of a role that is computed: neither a table, a
-/// type descriptor, a thunk, a temporary nor the compiler's own (`_Z41`:
-/// `__static_initialization_and_destruction_0`).
+/// Whether `n` is a symbol of the program: not the compiler's own (`_Z41`:
+/// `__static_initialization_and_destruction_0`), the runtime's, nor an
+/// allocation function, which have no declaration of the program.
 fn in_scope(n: &str) -> bool {
-    const OTHER: [&str; 11] =
-        ["_ZTV", "_ZTT", "_ZTI", "_ZTS", "_ZTC", "_ZTh", "_ZTv", "_ZTc", "_ZGR", "_ZTA", "_Z41"];
-    n.starts_with("_Z") && !OTHER.iter().any(|p| n.starts_with(p))
-        // The runtime's and the allocation functions, which have no
-        // declaration of the program.
+    n.starts_with("_Z")
+        && !n.starts_with("_Z41")
+        && !n.starts_with("_ZTVN10__cxxabiv1")
         && !matches!(n, "_Znwm" | "_ZdlPvm" | "_ZdlPv" | "_ZSt9terminatev")
 }
 
+/// Whether `n` names a type descriptor, which every class has a name for
+/// whether or not the program needs it.
+fn is_descriptor(n: &str) -> bool {
+    n.starts_with("_ZTI") || n.starts_with("_ZTS")
+}
+
 /// Compares the `Ok` names of `rows` with the symbols of an object, both
-/// ways.
+/// ways. An `Ok` name of a type descriptor may be no symbol.
 fn disagreements(
     who: &str,
     ast: &Ast,
@@ -392,7 +642,7 @@ fn disagreements(
     bad: &mut Vec<String>,
 ) {
     for n in declared_names(ast, rows).difference(symbols) {
-        if !idle.contains(&n.as_str()) {
+        if !is_descriptor(n) && !idle.contains(&n.as_str()) {
             bad.push(format!("{who}: Ok {n} is no symbol"));
         }
     }
@@ -413,7 +663,7 @@ fn every_name_is_the_real_compilers() {
     let mut compared = 0usize;
     let mut bad = Vec::new();
     for r in &real {
-        for case in CASES {
+        for case in CASES.iter().chain(TABLES) {
             let unanswered = match r.compiler.family {
                 Family::Clang => case.clang,
                 Family::Gnu => case.gnu,
@@ -461,7 +711,7 @@ fn kiln_symbols(tu: &mut ParsedTu, level: u32) -> BTreeSet<String> {
 fn every_name_is_the_one_kiln_emits() {
     let mut bad = Vec::new();
     for level in [19, 22] {
-        for case in CASES {
+        for case in CASES.iter().chain(TABLES) {
             let mut tu = parse(case.src, level);
             let rows = unit_symbols(&tu.ast, Compiler::clang(level));
             let symbols = kiln_symbols(&mut tu, level);
@@ -743,35 +993,146 @@ template <class T> T v = T(1);
     }
 }
 
-/// The roles this accessor lists without a name.
+/// The rows of a role, in order.
+fn rows_of(src: &str, compiler: Compiler, role: fn(&Role) -> bool) -> Vec<Answer> {
+    unit_symbols(&parse(src, level_of(compiler)).ast, compiler)
+        .into_iter()
+        .filter(|(_, r, _)| role(r))
+        .map(|(_, r, n)| (r, n.map(|n| text(&n))))
+        .collect()
+}
+
+type Answer = (Role, Result<String, Reason>);
+
+/// One row per thunk, with its place, and one without a place for a
+/// function that has none. For a covariant override in a second base g++
+/// makes a thunk more, which adjusts the result alone.
 #[test]
-fn a_role_that_is_not_computed_says_so() {
+fn a_thunk_has_a_place() {
     let src = "
-struct V { int q; };
-struct S : virtual V { virtual int m(); };
-struct P { int x; };
-template <P p> int param() { return p.x; }
-const V& ref = V{1};
-int use() { return param<P{2}>() + ref.q; }
+struct R1 { virtual int x(); }; struct R2 { virtual int y(); }; struct RD : R1, R2 {};
+struct A { virtual int f(); int a; }; struct C { virtual R2* c(); virtual ~C(); int d; };
+struct S : A, C { int f() override; RD* c() override; ~S(); };
 ";
-    let tu = parse(src, 22);
-    let rows = unit_symbols(&tu.ast, Compiler::clang(22));
-    let roles = [
-        Role::Vtable,
-        Role::Vtt,
-        Role::ConstructionVtable { base_path: None },
-        Role::Typeinfo,
-        Role::TypeinfoName,
-        Role::Thunk { slot: None },
-        Role::ReferenceTemporary { index: 0 },
-        Role::TemplateParameterObject,
-    ];
-    for role in roles {
-        let of_role: Vec<_> = rows.iter().filter(|(_, r, _)| *r == role).collect();
-        assert!(!of_role.is_empty(), "{role:?}");
-        for (s, _, n) in of_role {
-            assert_eq!(*n, Err(Reason::NotComputed), "{role:?} of {s:?}");
+    let thunk = |r: &Role| matches!(r, Role::Thunk { .. });
+    let named = |slot, n: &str| (Role::Thunk { slot: Some(slot) }, Ok(n.to_owned()));
+    let none = (Role::Thunk { slot: None }, Err(Reason::NoSymbol));
+    for v in [13, 14, 16, 19, 22] {
+        let clang = v > 16;
+        let compiler = if clang { Compiler::clang(v) } else { Compiler::gnu(v) };
+        let rows = rows_of(src, compiler, thunk);
+        // `x`, `y`, `f`, `c` and `~C` have none, nor has `S::f`.
+        assert_eq!(rows[..6], vec![none.clone(); 6], "{v}");
+        let mut want = vec![named(0, "_ZTchn16_h8_N1S1cEv")];
+        if !clang {
+            want.push(named(1, "_ZTch0_h8_N1S1cEv"));
         }
+        want.push(named(0, "_ZThn16_N1SD1Ev"));
+        want.push(named(1, "_ZThn16_N1SD0Ev"));
+        assert_eq!(rows[6..], want, "{v}");
+    }
+}
+
+/// A construction virtual table has the bases that lead to it.
+#[test]
+fn a_construction_vtable_has_its_base_path() {
+    let src = "
+struct V { virtual int v(); int q; }; struct M : virtual V { int m; }; struct N : M { int n; };
+struct D : N, virtual V { int d; };
+";
+    for (compiler, level) in
+        [(Compiler::clang(19), 19), (Compiler::clang(22), 22), (Compiler::gnu(13), 22)]
+    {
+        let tu = parse(src, level);
+        let rows = unit_symbols(&tu.ast, compiler);
+        let mut got = Vec::new();
+        for (s, r, n) in &rows {
+            let (Role::ConstructionVtable { base_path }, Subject::Decl(d)) = (r, s) else {
+                continue;
+            };
+            let name = |d| kiln_abi::mangle::decl_name(&tu.ast, d);
+            let path = base_path
+                .as_ref()
+                .map(|p| p.iter().map(|&b| name(b)).collect::<Vec<_>>().join("."));
+            got.push(format!("{} {path:?} {:?}", name(*d), n.as_ref().map(text)));
+        }
+        let want = [
+            "M None Err(NoSymbol)",
+            "N Some(\"M\") Ok(\"_ZTC1N0_1M\")",
+            "D Some(\"N\") Ok(\"_ZTC1D0_1N\")",
+            "D Some(\"N.M\") Ok(\"_ZTC1D0_1M\")",
+        ];
+        assert_eq!(got, want, "{compiler:?}");
+    }
+}
+
+/// The temporaries of default member initializers: clang 19 extends none,
+/// clang 22 numbers those of the variable's own class before the others,
+/// kiln and g++ number them in the order of the members.
+#[test]
+fn the_temporaries_of_default_member_initializers() {
+    let src = "
+struct A1 { char c[1]; }; struct A2 { char c[2]; };
+struct I { const A1& a = A1{}; const A2& b; }; I two = { .b = A2{} };
+struct J { const A1& a = A1{}; }; J one{};
+";
+    let temporary = |r: &Role| matches!(r, Role::ReferenceTemporary { .. });
+    let index = |index| Role::ReferenceTemporary { index };
+    let apart = Err(Reason::KnownDivergence);
+    let ok = |n: &str| Ok(n.to_owned());
+    let mut both = vec![(index(0), apart.clone()), (index(1), apart.clone())];
+    both.push((index(0), apart));
+    assert_eq!(rows_of(src, Compiler::clang(19), temporary), both);
+    both[2].1 = ok("_ZGR3one_");
+    assert_eq!(rows_of(src, Compiler::clang(22), temporary), both);
+    both[0].1 = ok("_ZGR3two_");
+    both[1].1 = ok("_ZGR3two0_");
+    for v in [13, 14, 16] {
+        assert_eq!(rows_of(src, Compiler::gnu(v), temporary), both);
+    }
+    let (real, _) = compilers();
+    for r in &real {
+        let symbols = nm(r, "member defaults", src);
+        for (_, n) in rows_of(src, r.compiler, temporary) {
+            assert!(
+                n.as_ref().is_ok_and(|n| symbols.contains(n)) || n.is_err(),
+                "{}: {n:?}",
+                r.command
+            );
+        }
+        let has = r.compiler != Compiler::clang(19);
+        assert_eq!(symbols.contains("_ZGR3one_"), has, "{}: {symbols:?}", r.command);
+    }
+}
+
+/// An automatic reference has its temporary on the stack.
+#[test]
+fn an_automatic_temporary_has_no_symbol() {
+    let src = "int f() { const int& r = 3; static const int& s = 4; return r + s; }";
+    let temporary = |r: &Role| matches!(r, Role::ReferenceTemporary { .. });
+    let role = Role::ReferenceTemporary { index: 0 };
+    for compiler in [Compiler::clang(19), Compiler::clang(22), Compiler::gnu(13)] {
+        assert_eq!(
+            rows_of(src, compiler, temporary),
+            [(role.clone(), Err(Reason::NoSymbol)), (role.clone(), Ok("_ZGRZ1fvE1s_".to_owned()))]
+        );
+    }
+}
+
+/// Where g++ is not proven to agree, the names of a class are a reason: a
+/// class of an unnamed namespace, one with abi tags, a parameter object
+/// with a member that is no integer.
+#[test]
+fn what_no_test_proves_is_not_modelled_for_gnu() {
+    let src = "
+namespace { struct U { virtual int f(); }; } struct __attribute__((abi_tag(\"t\"))) T { virtual int f(); };
+struct F { float f; }; template <F v> const F* a() { return &v; } const F* p = a<F{1.5f}>();
+";
+    let new = |r: &Role| matches!(r, Role::Vtable | Role::TemplateParameterObject);
+    let reasons = |c| rows_of(src, c, new).into_iter().map(|(_, n)| n.err()).collect::<Vec<_>>();
+    assert_eq!(reasons(Compiler::clang(22)), [None, None, None]);
+    for v in [13, 14, 16] {
+        assert_eq!(reasons(Compiler::gnu(v)), [Some(Reason::NotModelled); 3], "{v}");
     }
 }
 

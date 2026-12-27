@@ -13,12 +13,15 @@ use kiln_ast::ids::{DeclId, QualType};
 use kiln_ast::static_init::{StaticDestruction, StaticInit};
 use kiln_source::fx::{FxHashMap, FxHashSet};
 
+use crate::Target;
 use crate::emission::{Always, Emission, EmissionOpts, Emit, NoSymbol, VariableInstantiation};
 use crate::mangle::{self, AnonIds, Structor};
+use crate::vtable::VTableSession;
 
 mod closures;
 mod gnu;
 mod locals;
+mod tables;
 
 /// A family of compilers that share a mangler.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -117,8 +120,10 @@ pub enum Role {
     Vtt,
     /// A construction virtual table of a class (`_ZTC`).
     ConstructionVtable {
-        /// The bases from the class to the subobject; `None` for all the
-        /// construction virtual tables of the class, not told apart.
+        /// The bases from the class to the subobject, a virtual base after
+        /// the first class that names it; `None` for all the construction
+        /// virtual tables of the class, when it has none or they are not
+        /// known.
         base_path: Option<Box<[DeclId]>>,
     },
     /// The type descriptor of a type (`_ZTI`).
@@ -127,8 +132,9 @@ pub enum Role {
     TypeinfoName,
     /// A thunk of a virtual function (`_ZTh`, `_ZTv`, `_ZTc`).
     Thunk {
-        /// The thunk's place among the function's thunks; `None` for all
-        /// of them, not told apart.
+        /// The thunk's place among the function's thunks (those of a
+        /// complete destructor before those of the deleting one); `None`
+        /// for all of them, when it has none or they are not known.
         slot: Option<u32>,
     },
     /// A temporary whose lifetime a variable extends (`_ZGR`).
@@ -154,9 +160,9 @@ pub enum Reason {
     NoSymbol,
     /// A templated entity: only its instantiations have symbols.
     Dependent,
-    /// The accessor does not compute the name: the role is not computed
-    /// yet, or the name depends on what the unit does not record (the
-    /// order code is generated in, an initialization not decided).
+    /// The accessor does not compute the name: it depends on what the unit
+    /// does not record (the order code is generated in, an initialization
+    /// not decided), or the class has no layout.
     NotComputed,
 }
 
@@ -203,6 +209,7 @@ pub fn unit_symbols(ast: &Ast, compiler: Compiler) -> Vec<UnitSymbol> {
         ast,
         EmissionOpts { c: ast.lang_c, clang_compat: level, ..EmissionOpts::default() },
     );
+    let target = Target::for_types(ast.types.target());
     let mut unit = Unit {
         ast,
         compiler,
@@ -211,6 +218,8 @@ pub fn unit_symbols(ast: &Ast, compiler: Compiler) -> Vec<UnitSymbol> {
         locals: FxHashMap::default(),
         apart_locals: FxHashSet::default(),
         apart_closures: FxHashSet::default(),
+        extended: FxHashMap::default(),
+        tables: VTableSession::new(ast, &target),
         out: Vec::new(),
     };
     if compiler.is_modelled() {
@@ -226,6 +235,7 @@ pub fn unit_symbols(ast: &Ast, compiler: Compiler) -> Vec<UnitSymbol> {
         unit.locals = locals::settled_indices(ast, &emit);
         unit.locals.retain(|d, _| !shared.contains(d));
         unit.anon = unit.anon.with_doubts(shared, apart);
+        unit.extended = tables::extended_counts(ast);
     }
     for d in ast.decls.ids() {
         unit.declaration(d);
@@ -261,6 +271,10 @@ struct Unit<'a> {
     apart_locals: FxHashSet<DeclId>,
     /// The closure types a family may number otherwise than kiln does.
     apart_closures: FxHashSet<DeclId>,
+    /// How many temporaries each variable extends.
+    extended: FxHashMap<DeclId, u32>,
+    /// The layouts of the virtual tables.
+    tables: VTableSession<'a>,
     out: Vec<UnitSymbol>,
 }
 
@@ -282,7 +296,7 @@ impl Unit<'_> {
         self.out.push((subject, role, r));
     }
 
-    /// A row of a role that is not computed.
+    /// A row of a role whose name is not computed.
     fn uncomputed(&mut self, subject: Subject, role: Role, state: Result<(), Reason>) {
         self.row(subject, role, state, |_| Err(Reason::NotComputed));
     }
@@ -382,10 +396,7 @@ impl Unit<'_> {
         let kind = ast.decls.get(d).kind();
         if kind == DeclKind::LifetimeExtendedTemporary {
             if let Some(t) = ast.decls.lifetime_extended(d) {
-                let of = ast.first(t.extending);
-                let state = self.variable_state(of);
-                let role = Role::ReferenceTemporary { index: t.mangling_index };
-                self.uncomputed(Subject::Decl(of), role, state);
+                self.reference_temporary(ast.first(t.extending), t.mangling_index);
             }
             return;
         }
@@ -393,9 +404,7 @@ impl Unit<'_> {
             return;
         }
         match kind {
-            DeclKind::TemplateParamObject => {
-                self.uncomputed(Subject::Decl(d), Role::TemplateParameterObject, Ok(()));
-            }
+            DeclKind::TemplateParamObject => self.parameter_object(d),
             DeclKind::Var | DeclKind::VarTemplateSpecialization => self.variable(d),
             DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization => self.class(d),
             DeclKind::CXXDeductionGuide => {}
@@ -442,7 +451,7 @@ impl Unit<'_> {
             self.row(subject, Role::StructorComdat, state, |u| u.structor_comdat(d));
         }
         if is_virtual {
-            self.uncomputed(subject, Role::Thunk { slot: None }, state);
+            self.thunks(d, state);
         }
     }
 
@@ -687,30 +696,5 @@ impl Unit<'_> {
     fn tls_init(&mut self, d: DeclId) -> Result<SymbolName, Reason> {
         self.exists(self.tls_dynamic(d))?;
         self.tls_name(d, "_ZTH")
-    }
-
-    // ---- classes -------------------------------------------------------
-
-    fn class(&mut self, d: DeclId) {
-        let ast = self.ast;
-        let Some(def) = ast.definition(d) else { return };
-        let Some(bits) = ast.decls.record(def).map(|r| r.defn) else { return };
-        let subject = Subject::Decl(d);
-        let state =
-            if ast.decls.get(def).has(DeclFlags::DEPENDENT_CTX) || self.emit.is_templated(def) {
-                Err(Reason::Dependent)
-            } else {
-                Ok(())
-            };
-        if bits.is_dynamic() {
-            self.uncomputed(subject, Role::Vtable, state);
-        }
-        if bits.contains(DefinitionBits::HAS_VIRTUAL_BASES) {
-            self.uncomputed(subject, Role::Vtt, state);
-            self.uncomputed(subject, Role::ConstructionVtable { base_path: None }, state);
-        }
-        let ty = Subject::Type(ast.tag_type(d));
-        self.uncomputed(ty, Role::Typeinfo, state);
-        self.uncomputed(ty, Role::TypeinfoName, state);
     }
 }

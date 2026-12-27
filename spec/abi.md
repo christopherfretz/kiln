@@ -2709,13 +2709,40 @@ declaration: an automatic variable or a deduction guide has none.
 | structor variant, structor comdat | computed | the forms below |
 | static local, guard | computed | the forms below |
 | TLS wrapper, TLS init | computed | the forms below |
-| vtable, VTT, construction vtable | `NotComputed` | `NotComputed` |
-| typeinfo, typeinfo name | `NotComputed` | `NotComputed` |
-| thunk, reference temporary, template parameter object | `NotComputed` | `NotComputed` |
+| vtable, VTT, construction vtable | computed | the forms below |
+| typeinfo, typeinfo name | computed | the forms below |
+| thunk, reference temporary | computed | the forms below |
+| template parameter object | computed | classes of integers and enumerations |
 
-A role that is not computed has one row per entity where the entity's
-symbols are not told apart yet (`Thunk { slot: None }`,
-`ConstructionVtable { base_path: None }`).
+**Tables, thunks and temporaries** (WP-6793). `Ok` says how the symbol is
+named, as for every role, not that this object has it. A class whose key
+function is defined elsewhere has a row with the name: an object that
+builds one refers to the table (`U _ZTV1K`). Every class has the names of
+its type descriptor, which an object writes only for a `typeid`, a `throw`,
+a table or another descriptor that needs it, and with `-fno-rtti` for none
+of the tables; the AST does not record that option.
+
+- *Vtable*: each dynamic class. *VTT*: each class with virtual bases.
+- *Construction vtable*: one row for each table the VTT points into beside
+  the class's own, in the order of the VTT. `base_path` lists the bases
+  that lead to the subobject, a virtual base after the first class that
+  names it. A class whose VTT points into no other table has one row with
+  `base_path: None` and `NoSymbol`.
+- *Thunk*: one row for each adjustment of a virtual function that some
+  table of its class needs, `slot` counting from 0 in the order code
+  generation defines them. A destructor has the thunks of the complete
+  destructor, then those of the deleting one. A virtual function without
+  thunks has one row with `slot: None` and `NoSymbol`. An override that
+  adjusts `this` and a covariant result has in g++ one more thunk, which
+  adjusts the result alone (`_ZTch0_h8_N1S1cEv` beside
+  `_ZTchn16_h8_N1S1cEv`); it has the last places.
+- *Reference temporary*: one row for each temporary a variable extends,
+  with its number. That of an automatic variable is on the stack:
+  `NoSymbol`.
+- *Template parameter object*: one row for each value.
+
+Where a class has no layout, or a table is too large to lay out, the row
+is `NotComputed`, with `slot` or `base_path` `None`.
 
 The reasons, a closed list; a templated entity is `Dependent` for every
 compiler, and a compiler that is not modelled is `NotModelled` for the
@@ -2730,15 +2757,20 @@ rest:
   deleted function, the complete constructor of an abstract class
   (clang), the comdat of a structor of a class with virtual bases or of
   one that is neither `weak` nor `weak_odr`, the guard or TLS
-  initialization of a variable that runs no code.
+  initialization of a variable that runs no code, the thunk of a function
+  that needs none, the construction vtable of a class that has none, the
+  temporary of an automatic variable.
 - `Dependent`: a templated entity; its instantiations have rows.
-- `NotComputed`: the role is not computed yet, or the unit does not
-  settle the name.
+- `NotComputed`: the unit does not settle the name, or a class has no
+  layout.
 
 **One path.** Every name comes from the function of `kiln_abi::mangle`
 that code generation calls: `mangle_decl`, `mangle_structor`,
 `mangle_structor_comdat`, `mangle_static_local`, `mangle_guard`,
-`mangle_thread_local`. The discriminator of a static local comes from
+`mangle_thread_local`, `mangle_class_special`, `mangle_ctor_vtable`,
+`mangle_rtti`, `mangle_thunk`, `mangle_ref_temporary`,
+`mangle_param_object`; the adjustments of the thunks and the construction
+vtables come from the vtable layouts it lowers (§8.5). The discriminator of a static local comes from
 `mangle::StaticLocalNumbers` in both: code generation hands in the static
 locals as it emits them, the accessor as they are declared.
 
@@ -2846,7 +2878,11 @@ noted) are `KnownDivergence`:
 - an internal operator, conversion or literal operator function: clang
   marks identifiers only with `L`;
 - at level 19, `C{x}` in the signature of a member template of a
-  specialization: clang writes `cv`, kiln `tl`.
+  specialization: clang writes `cv`, kiln `tl`;
+- the temporaries of a variable whose initializer takes a default member
+  initializer: clang 19 extends none of those in it, clang 22 can number
+  them before the others, kiln in the order of the members. At level 22 the
+  name is given to the only temporary of a variable.
 
 The accessor looks for these forms in the unit, or the mangler notes them
 as it writes a name (`mangle::Doubts`), and only when the accessor asks:
@@ -2859,6 +2895,12 @@ only one of its name in such a function, declared in named namespaces and
 classes, whose signature is made of fundamental, class and enumeration
 types, pointers and references, and specializations over these types (an
 alias of a dependent type is not among them).
+The tables, type descriptor and thunks of a class are given when the class
+is of these forms, and those of a class in an unnamed namespace or function
+are `NotModelled`. A template parameter object is given when its class has
+no bases and its members are integers, enumerations and such classes. The
+temporaries of a variable are given with the variable, and g++ numbers them
+as kiln does.
 The symbol of a variable or function with C language linkage or an asm
 label is the name written. The symbols derived from a variable are not: g++
 derives the guard and the TLS functions from the mangled name, namespaces

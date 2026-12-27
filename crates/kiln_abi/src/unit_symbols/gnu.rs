@@ -9,7 +9,7 @@
 //! [`Reason::KnownDivergence`], any other [`Reason::NotModelled`].
 
 use kiln_ast::Ast;
-use kiln_ast::decl::DeclKind;
+use kiln_ast::decl::{DeclKind, TagKind};
 use kiln_ast::expr::ExprKind;
 use kiln_ast::ids::{ArgListId, DeclId, ExprId, NnsId, QualType};
 use kiln_ast::names::DeclNameView;
@@ -72,6 +72,60 @@ pub(super) fn derives(
         return Err(Reason::KnownDivergence);
     }
     agrees(ast, version, apart, d)
+}
+
+/// Whether g++ names the tables and the type descriptor of class `d` as
+/// kiln does.
+pub(super) fn agrees_class(
+    ast: &Ast,
+    version: u32,
+    apart: &FxHashSet<DeclId>,
+    d: DeclId,
+) -> Result<(), Reason> {
+    if !ast.modules.units.is_empty() {
+        return Err(Reason::NotModelled);
+    }
+    let mut form = Form { ast, version, apart, verdict: None };
+    form.entity(d, DEPTH);
+    if mangle::class_is_internal(ast, d) {
+        form.fail(Reason::NotModelled);
+    }
+    form.verdict.map_or(Ok(()), Err)
+}
+
+/// Whether g++ names a template parameter object of class type `ty` as
+/// kiln does: a class without bases whose members are integers,
+/// enumerators and such classes.
+pub(super) fn agrees_object(
+    ast: &Ast,
+    version: u32,
+    apart: &FxHashSet<DeclId>,
+    ty: QualType,
+) -> Result<(), Reason> {
+    let mut left = DEPTH;
+    let mut stack = vec![ty];
+    while let Some(q) = stack.pop() {
+        left = left.checked_sub(1).ok_or(Reason::NotModelled)?;
+        match ast.types.canonical_view(q) {
+            TypeView::Builtin(b) if b.is_integral() && plain_builtin(b) => {}
+            TypeView::Enum(d) => agrees_class(ast, version, apart, d)?,
+            TypeView::Record(d) => {
+                agrees_class(ast, version, apart, d)?;
+                let def = ast.definition(d).ok_or(Reason::NotModelled)?;
+                let is_union = ast.decls.record(def).is_none_or(|r| r.tag == TagKind::Union);
+                if is_union || ast.decls.bases(def, &ast.lists).next().is_some() {
+                    return Err(Reason::NotModelled);
+                }
+                for m in ast.decls.members(def) {
+                    if ast.decls.get(m).kind() == DeclKind::Field {
+                        stack.push(ast.decls.get(m).ty().ok_or(Reason::NotModelled)?);
+                    }
+                }
+            }
+            _ => return Err(Reason::NotModelled),
+        }
+    }
+    Ok(())
 }
 
 /// The walk of a declaration's name.

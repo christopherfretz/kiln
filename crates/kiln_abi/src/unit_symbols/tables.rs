@@ -1,0 +1,265 @@
+//! The symbols made for a class and its virtual functions: virtual
+//! tables, type descriptors and thunks; and the temporaries a variable
+//! extends (spec/abi.md "Unit symbols").
+
+use kiln_ast::Ast;
+use kiln_ast::class::SubobjectId;
+use kiln_ast::decl::{DeclFlags, DeclKind, DefinitionBits};
+use kiln_ast::expr::ExprKind;
+use kiln_ast::ids::{DeclId, QualType};
+use kiln_source::fx::FxHashMap;
+
+use super::{Family, Reason, Role, Subject, SymbolName, Unit, gnu};
+use crate::mangle::{self, Structor};
+
+/// An adjustment of a thunk: the non-virtual offset, and the offset of the
+/// virtual one in the vtable (0: none).
+type Offset = (i64, i64);
+
+/// How many temporaries each variable extends.
+pub(super) fn extended_counts(ast: &Ast) -> FxHashMap<DeclId, u32> {
+    let mut out = FxHashMap::default();
+    for d in ast.decls.ids() {
+        if ast.decls.get(d).kind() == DeclKind::LifetimeExtendedTemporary
+            && let Some(t) = ast.decls.lifetime_extended(d)
+        {
+            *out.entry(ast.first(t.extending)).or_insert(0) += 1;
+        }
+    }
+    out
+}
+
+/// Whether an initializer of variable `d` takes a default member
+/// initializer.
+fn takes_member_default(ast: &Ast, d: DeclId) -> bool {
+    let mut stack: Vec<_> =
+        ast.redecls_of(d).filter_map(|r| ast.decls.var(r).and_then(|v| v.init)).collect();
+    while let Some(e) = stack.pop() {
+        if ast.exprs.get(e).kind() == ExprKind::CXXDefaultInitExpr {
+            return true;
+        }
+        ast.exprs.children_into(e, &ast.lists, &mut stack);
+    }
+    false
+}
+
+impl Unit<'_> {
+    // ---- classes -------------------------------------------------------
+
+    /// Whether the family names class `d` as kiln does.
+    fn agrees_class(&self, d: DeclId) -> Result<(), Reason> {
+        match self.compiler.family {
+            Family::Clang => Ok(()),
+            Family::Gnu => {
+                gnu::agrees_class(self.ast, self.compiler.version, &self.apart_closures, d)
+            }
+        }
+    }
+
+    pub(super) fn class(&mut self, d: DeclId) {
+        let ast = self.ast;
+        let Some(def) = ast.definition(d) else { return };
+        let Some(bits) = ast.decls.record(def).map(|r| r.defn) else { return };
+        let subject = Subject::Decl(d);
+        let state =
+            if ast.decls.get(def).has(DeclFlags::DEPENDENT_CTX) || self.emit.is_templated(def) {
+                Err(Reason::Dependent)
+            } else {
+                Ok(())
+            };
+        if bits.is_dynamic() {
+            self.row(subject, Role::Vtable, state, |u| u.class_special(d, "_ZTV"));
+        }
+        if bits.contains(DefinitionBits::HAS_VIRTUAL_BASES) {
+            self.row(subject, Role::Vtt, state, |u| u.class_special(d, "_ZTT"));
+            self.construction_vtables(d, state);
+        }
+        let q = ast.tag_type(d);
+        let ty = Subject::Type(q);
+        self.row(ty, Role::Typeinfo, state, |u| u.type_special(d, q, "_ZTI"));
+        self.row(ty, Role::TypeinfoName, state, |u| u.type_special(d, q, "_ZTS"));
+    }
+
+    fn class_special(&mut self, d: DeclId, prefix: &str) -> Result<SymbolName, Reason> {
+        self.agrees_class(d)?;
+        self.spelled(|ast, anon| mangle::mangle_class_special(ast, anon, prefix, d))
+    }
+
+    fn type_special(&mut self, d: DeclId, q: QualType, prefix: &str) -> Result<SymbolName, Reason> {
+        self.agrees_class(d)?;
+        let q = QualType::unqual(self.ast.types.canonical(q).ty());
+        self.spelled(|ast, anon| mangle::mangle_rtti(ast, anon, q, prefix))
+    }
+
+    /// One row for each construction virtual table the VTT of `d` points
+    /// into; one that says why there is none.
+    fn construction_vtables(&mut self, d: DeclId, state: Result<(), Reason>) {
+        let subject = Subject::Decl(d);
+        let all = Role::ConstructionVtable { base_path: None };
+        if state.is_err() || !self.compiler.is_modelled() {
+            return self.uncomputed(subject, all, state);
+        }
+        let Ok(vtt) = self.tables.vtt(d) else { return self.uncomputed(subject, all, state) };
+        let subobjects = self.tables.subobjects(d);
+        let mut seen = Vec::new();
+        // The first is the class's own virtual table.
+        for &id in vtt.vtables.iter().skip(1) {
+            let Some(&(sub, offset)) = subobjects.list.get(usize::from(id.0)) else {
+                return self.uncomputed(subject, all, state);
+            };
+            let base = self.ast.first(sub.class);
+            if seen.contains(&(base, offset)) {
+                continue;
+            }
+            seen.push((base, offset));
+            let mut path = Vec::new();
+            let mut at = id;
+            while at != SubobjectId::COMPLETE
+                && let Some((s, _)) = subobjects.list.get(usize::from(at.0))
+            {
+                path.push(self.ast.first(s.class));
+                at = s.parent;
+            }
+            path.reverse();
+            let role = Role::ConstructionVtable { base_path: Some(path.into()) };
+            self.row(subject, role, state, |u| {
+                let offset = i64::try_from(offset).map_err(|_| Reason::NotComputed)?;
+                u.agrees_class(d)?;
+                u.agrees_class(base)?;
+                u.spelled(|ast, anon| mangle::mangle_ctor_vtable(ast, anon, d, offset, base))
+            });
+        }
+        if seen.is_empty() {
+            self.row(subject, all, state, |_| Err(Reason::NoSymbol));
+        }
+    }
+
+    // ---- thunks --------------------------------------------------------
+
+    /// The adjustments of the thunks of virtual function `d`, in the order
+    /// code generation defines them; `None` when its class has no layout.
+    fn adjustments(&mut self, d: DeclId) -> Option<Vec<(Offset, Offset)>> {
+        let ast = self.ast;
+        let layout = self.tables.vtable_layout(ast.decls.get(d).ctx()?).ok()?;
+        let mut out: Vec<(Offset, Offset)> = Vec::new();
+        for (_, t) in layout.method_thunks.iter().filter(|(m, _)| ast.first(*m) == d) {
+            if !out.contains(&(t.this, t.ret)) {
+                out.push((t.this, t.ret));
+            }
+        }
+        // A thunk of g++ that adjusts `this` and the result calls one that
+        // adjusts the result alone, which clang does not make.
+        if self.is_gnu() {
+            for i in 0..out.len() {
+                let result = ((0, 0), out[i].1);
+                if result.1 != (0, 0) && !out.contains(&result) {
+                    out.push(result);
+                }
+            }
+        }
+        Some(out)
+    }
+
+    /// One row for each thunk of virtual function `d`; one that says why
+    /// there is none. A destructor has those of the complete destructor
+    /// first, then those of the deleting one.
+    pub(super) fn thunks(&mut self, d: DeclId, state: Result<(), Reason>) {
+        let subject = Subject::Decl(d);
+        let all = Role::Thunk { slot: None };
+        if state.is_err() || !self.compiler.is_modelled() {
+            return self.uncomputed(subject, all, state);
+        }
+        let Some(adjustments) = self.adjustments(d) else {
+            return self.uncomputed(subject, all, state);
+        };
+        if adjustments.is_empty() {
+            return self.row(subject, all, state, |_| Err(Reason::NoSymbol));
+        }
+        let variants: &[Structor] = if self.ast.decls.get(d).kind() == DeclKind::CXXDestructor {
+            &[Structor::Complete, Structor::Deleting]
+        } else {
+            &[Structor::Complete]
+        };
+        let mut slot = 0;
+        for &v in variants {
+            for &(this, ret) in &adjustments {
+                self.row(subject, Role::Thunk { slot: Some(slot) }, state, |u| {
+                    u.thunk(d, v, this, ret)
+                });
+                slot += 1;
+            }
+        }
+    }
+
+    fn thunk(
+        &mut self,
+        d: DeclId,
+        v: Structor,
+        this: Offset,
+        ret: Offset,
+    ) -> Result<SymbolName, Reason> {
+        // LLVM decorates the name of a `vectorcall` function.
+        if mangle::is_vectorcall_fn(self.ast, d) {
+            return Err(Reason::NotComputed);
+        }
+        // The name is the mangled one whatever the label is, which hides
+        // from `agrees` whether g++ mangles the function as kiln does.
+        if self.is_gnu() && mangle::asm_label_bytes(self.ast, d).is_some() {
+            return Err(Reason::NotModelled);
+        }
+        self.agrees(d)?;
+        self.spelled(|ast, anon| mangle::mangle_thunk(ast, anon, d, v, this, ret))
+    }
+
+    // ---- temporaries ---------------------------------------------------
+
+    /// Temporary `index` that variable `d` extends.
+    pub(super) fn reference_temporary(&mut self, d: DeclId, index: u32) {
+        let ast = self.ast;
+        let state = self.variable_state(d);
+        let role = Role::ReferenceTemporary { index };
+        self.row(Subject::Decl(d), role, state, |u| {
+            let is_variable = matches!(
+                ast.decls.get(d).kind(),
+                DeclKind::Var | DeclKind::VarTemplateSpecialization
+            );
+            let local = ast.is_function_local(d);
+            if !is_variable || (local && !ast.is_static_local(d)) {
+                // The temporary is on the stack.
+                return Err(Reason::NoSymbol);
+            }
+            // clang 22 numbers the temporaries of default member
+            // initializers before the others, clang 19 extends none; kiln
+            // and g++ number them in the order of the members.
+            if !u.is_gnu()
+                && (u.compiler.version < 22 || u.extended.get(&d).is_some_and(|&n| n > 1))
+                && takes_member_default(ast, d)
+            {
+                return Err(Reason::KnownDivergence);
+            }
+            let number = if local {
+                u.counted_alike(d)?;
+                u.local_index(d)?
+            } else {
+                u.derives(d)?;
+                0
+            };
+            u.derived_name(d, |ast, anon| mangle::mangle_ref_temporary(ast, anon, d, number, index))
+        });
+    }
+
+    /// Template parameter object `d`.
+    pub(super) fn parameter_object(&mut self, d: DeclId) {
+        let ast = self.ast;
+        self.row(Subject::Decl(d), Role::TemplateParameterObject, Ok(()), |u| {
+            if ast.templates.param_object_value(d).is_none() {
+                return Err(Reason::NotComputed);
+            }
+            if u.is_gnu() {
+                let ty = ast.decls.get(d).ty().ok_or(Reason::NotComputed)?;
+                gnu::agrees_object(ast, u.compiler.version, &u.apart_closures, ty)?;
+            }
+            u.spelled(|ast, anon| mangle::mangle_param_object(ast, anon, d))
+        });
+    }
+}
