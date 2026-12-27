@@ -173,7 +173,7 @@ fn member_names(ast: &Ast, r: DeclId, out: &mut FxHashSet<String>) {
 
 /// Whether clang gives the local entities of `f` linkage: the function that
 /// holds them all is inline or instantiated.
-fn is_shared_function(ast: &Ast, emit: &Emit<'_>, f: DeclId) -> bool {
+pub(super) fn is_shared_function(ast: &Ast, emit: &Emit<'_>, f: DeclId) -> bool {
     let mut outer = f;
     while let Some(g) = mangle::enclosing_function(ast, outer) {
         outer = g;
