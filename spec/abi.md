@@ -2852,7 +2852,7 @@ The accessor looks for these forms in the unit, or the mangler notes them
 as it writes a name (`mangle::Doubts`), and only when the accessor asks:
 code generation is not touched.
 
-**g++.** Kiln has clang's mangler, with a mode for one form g++ writes
+**g++.** Kiln has clang's mangler, with a mode for the forms g++ writes
 otherwise. `Ok` is given for the forms the differential test proves
 equal: functions, variables, constructors and destructors that other
 units can name, and a static local that is the only one of its name in
@@ -2860,7 +2860,7 @@ such a function, declared in named namespaces and classes, whose
 signature is made of fundamental, class and enumeration types, pointers
 and references, and specializations over these types.
 
-The form written otherwise is the qualifier of a dependent name in an
+One form written otherwise is the qualifier of a dependent name in an
 expression of a signature (`X<T>::value`, WP-6761). g++ writes `sr` and
 the type with its namespace, substituted, with no `E` after it; clang
 writes the qualifier as spelled:
@@ -2877,16 +2877,21 @@ The mode is a field of the mangler's table
 only for g++: the names kiln emits are clang's. A signature with such a
 name is given when all of it is made of the types above and of
 
-- specializations of class templates of a namespace without a parameter
-  pack, their omitted default type arguments included, the member types
+- specializations of class templates of a namespace, their omitted default
+  type arguments included, the arguments of a parameter pack in `J`...`E`
+  (`srSt4and_IJT_S1_EE5value`; clang writes them as spelled), the member types
   and member templates of these and of template parameters, and alias
   templates of a namespace that name such a specialization, or a member of
   one, over each of their parameters (`std::enable_if_t`);
-- the expressions `X<T>::value`, `X<T>::f()`, `!`, `&&`, `||`, `+` and
-  `==` over these, `int` and `bool` literals and parentheses, as template
-  arguments; and `decltype` of one of the first two.
+- the expressions `X<T>::value`, `!`, `&&`, `||`, `+` and `==` over these,
+  `int` and `bool` literals, parentheses, a template parameter that is not a
+  pack, a static data member that depends on no parameter, and a call whose
+  callee and arguments are such expressions, `f<T>()` with explicit
+  arguments or a specialization of a function template, as template
+  arguments; and `decltype` of `X<T>::value` or of a call.
 
-Three forms made of these are refused, because g++ writes them otherwise:
+The function may be a member template of a class template specialization.
+Four forms made of these are refused, because g++ writes them otherwise:
 
 - A constant argument of a parameter whose type depends on the template's
   other parameters. The parameter's type decides. While it is dependent
@@ -2895,7 +2900,11 @@ Three forms made of these are refused, because g++ writes them otherwise:
   `Li3E`); once it is known, the value converted to it
   (`template <class T, class U, U V> struct D`: `D<T, long, 1 + 2>` is
   `1DIT_lLl3EE`). `Ok` is given for a literal of exactly the known type
-  (`D<T, int, 3>`) and for an argument with a name such as `X<T>::n`.
+  (`D<T, int, 3>`), for a template parameter itself (`D<T, long, N>`)
+  and for an argument with a name such as `X<T>::n`. A parameter passed
+  on through a substitution (`C<T, N>` in `template <class T, char N>
+  using A = C<T, N>;`) can already have undergone a conversion and is
+  refused (`A<T, M>` with `int M`).
   An operator over literals with a still dependent parameter type is
   `Ok` only when that type is another parameter of the same list of the
   class template itself (`template <class T, T V> struct C` with
@@ -2916,11 +2925,15 @@ Three forms made of these are refused, because g++ writes them otherwise:
   `std::allocator` over any other type and the other abbreviations (`St`,
   `Sb`, `Ss`, `Si`, `So`, `Sd`).
 - Two specializations that differ in parentheses only. Where these are
-  redundant (`I<X<T>::n>` and `I<(X<T>::n)>`), g++ has one type and one
-  substitution, the mangler two. Where they group otherwise
+  redundant (`I<X<T>::n>` and `I<(X<T>::n)>`, `I<N>` and `I<(N)>`), g++ has one
+  type and one substitution. The mangler has two. Where they group otherwise
   (`I<a && b || c>` and `I<a && (b || c)>`), the types are two for g++ as
   well; they are refused with the others, because the check compares the
   arguments without their parentheses.
+- An argument that depends on a parameter and has an integer or enumeration
+  type, for a parameter of type `bool` (`B<N>` with an `int N`, directly or
+  through an alias template): g++ writes the conversion, `XneT_Li0EE`. It
+  writes no other conversion of such an argument.
 
 Which reason a refused signature has depends on where the scoped name is
 written. It is `KnownDivergence` where the name stands in a template
@@ -2947,6 +2960,56 @@ where all of the signature is of the forms above.
 A dependent specialization or member type in a signature without such a
 name is `NotModelled` too.
 
+The other forms written otherwise (WP-6792; `mangle::gnu`), each compared
+with g++ 13, 14 and 16:
+
+| Form | g++ | clang |
+|---|---|---|
+| closure type in a function no other unit can name | `_ZZL1fvENKUlvE_clEv` | `_ZZL1fvENK3$_0clEv` |
+| closure type in the initializer of a variable `v` | `_ZNK1vMUlvE_clEv` | `_ZNK3$_0clEv` |
+| closure type in a default member initializer | `_ZNK1TIiE1fMUlvE_clEv` | `_ZNK1TIiEUlvE_clEv` |
+| closure type or static local of a structor | `_ZZN1AC4EvE1s` | `_ZZN1AC1EvE1s` |
+| specialization of a `static` template at global scope | `_Z1vIcE` | `_ZL1vIcE` |
+| constrained template, g++ 13 | `_Z1cIiEiT_` | `_Z1cIiQgtstT_Li1EEiS0_` |
+| call of a function template looked up again at each instantiation and named through a namespace (`std::declval<T>()`) | `cl7declvalIT_EE` | `clsr3stdE7declvalIT_EE` |
+
+g++ numbers every closure type, those of one signature apart, in the
+function body or the initializer that holds the lambda-expression, in the
+order in which their declarators end. g++ 16 counts a lambda with a `static`
+call operator among them; g++ 13 and 14 count it by its parameters without
+the first one, so that `[](char, int) static` shares its numbers with
+`[](int)`. That count is not written: for g++ before 16, a function body or
+initializer that holds such a lambda answers `KnownDivergence` for all its
+closure types and what is named after them. g++ 13 writes no constraint at
+all; a constrained friend is a member of its namespace for it. Beside one of
+these forms a name may also hold what is `NotModelled` alone: an entity no
+other unit can name, an unnamed namespace (before g++ 16), a closure type
+both compilers number alike, a dependent specialization or member type, a
+member template of a class template specialization, an integer or enumerator
+as a template argument (of a function template only when the type of the
+parameter is neither dependent nor deduced, except for g++ 13), an argument
+pack, and a function type without qualifiers, attributes or an exception
+specification. The last four are answered beside a member of a dependent
+type in an expression too.
+
+The four forms refused above are refused beside a form of this table too:
+`NotModelled` where the signature has no scoped name. So is a literal in an
+argument pack whose type is still dependent (`S<T, 3>` of
+`template <class T, T... V> struct S`).
+
+These keep a Reason: a constrained template for g++ 14 and later
+(`NotModelled`: they write some constraints otherwise than clang); a
+closure type in a default argument, in the initializer of a static data
+member (g++ 13 and 14 count it in the class, 16 does not), in a type or a
+signature, or beside one of these or a requires-expression in the same
+function; the closure types of a function whose signatures name a closure
+type, and those beside a `static` lambda before g++ 16; a closure type in the
+initializer of a variable with an ABI tag (`NotModelled`); an explicit specialization of a `static` template of a namespace;
+and a `static` or constant variable of an unnamed namespace.
+
+The names are g++'s own. g++ also emits aliases with the names of older
+versions (`-fabi-compat-version`); no row answers them.
+
 The symbol of a variable or function with C language linkage or an asm
 label is the name written. The symbols derived from a variable are not: g++
 derives the guard and the TLS functions from the mangled name, namespaces
@@ -2958,17 +3021,13 @@ function and for an asm label. `KnownDivergence` for g++ alone:
 
 - the guard and the TLS functions of a variable with C language linkage
   that is not declared at global scope;
-- a closure type clang names `$_N` (g++ numbers each `UlvE_`), and one in
-  a constructor (`C4` in g++, `C1` in clang);
-- a static local of a constructor or destructor (`C4`, `D4`);
+- a closure type clang names `$_N`, or one of a structor or of a default
+  member initializer of a class template, in one of the places that keep a
+  Reason above;
 - a signature that names a member of a dependent type in an expression
   beside a form that is not listed above, or in a form refused above,
   unless the name stands only in places that are not looked into;
-- a closure type in the default member initializer of a class template
-  (g++ writes the member's name before it);
-- a specialization of a `static` template (`_Z1vIcE` in g++, `_ZL1vIcE`
-  in clang);
-- a constrained template, for g++ 13, which leaves the constraint out.
+- an explicit specialization of a `static` template of a namespace.
 
 Tests: `crates/kiln_codegen/tests/unit_symbols.rs` compares both ways
 with the symbols `nm` lists for clang 19 and 22 and g++ 13, 14 and 16,

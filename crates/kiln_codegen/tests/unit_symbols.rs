@@ -29,6 +29,8 @@ use kiln_parse::{ConstexprLimits, ParseOptions, ParsedTu, parse_tu};
 use kiln_source::SourceManager;
 use kiln_source::symbol::Interner;
 
+mod unit_symbols_gnu;
+
 /// A program and what the accessor may leave out for it.
 struct Case {
     name: &'static str,
@@ -175,10 +177,6 @@ int use(int n) { K k(n); return hx::digit(n)+f1(n)+f2(n)+f3(n)+two(n)+branch(n)+
             "_ZGVZ6branchiE1x",
             "_ZZ6branchiE1x_0",
             "_ZGVZ6branchiE1x_0",
-            "_ZZN1KC4EiE1x",
-            "_ZGVZN1KC4EiE1x",
-            "_ZZN1KD4EvE1y",
-            "_ZGVZN1KD4EvE1y",
         ],
     },
     Case {
@@ -260,17 +258,9 @@ int use() { M m; return generic() + outer() + late(1) + in(2) + m.v + gen(3); }
         ],
         gnu: &[
             "_Z5applyIZ3genIiEiT_EUliE_EiS1_",
-            "_Z5applyIZ5outervEUliE0_EiT_",
             "_ZGVZZ2iniENKUliE_clEiE1x",
-            "_ZNK1M1vMUliE_clEi",
             "_ZZ2iniENKUliE_clEi",
             "_ZZ3genIiEiT_ENKUliE_clEi",
-            "_ZZ7genericvENKUlT_E_clIiEEDaS_",
-            "_ZZ7genericvENKUliE_clEi",
-            "_ZZ4lateiENKUliE0_clEi",
-            "_ZZ4lateiENKUliE_clEi",
-            "_ZZ5outervENKUliE0_clEi",
-            "_ZZ5outervENKUliE_clEi",
             "_ZZZ2iniENKUliE_clEiE1x",
         ],
     },
@@ -708,9 +698,7 @@ void use(unsigned long* p) {
             "_ZN1n1m12lit_dep_boolImEENSt9enable_ifIXsrNS_3ValIT_XLb1EEEE5valueENS_1HEE4typeEPS4_S9_",
             "_ZN1n1m12literal_longImEENSt9enable_ifIXeqsrNS0_5TraitIT_EE1nLl3EENS_1HEE4typeEPS4_S9_",
             "_ZN1n1m12unused_aliasImEENSt9enable_ifIXsrNS_5OuterIT_E4typeE5valueENS_1HEE4typeEPS4_SA_",
-            "_ZN1n1m13call_argumentImEENSt9enable_ifIXclsrNS0_5TraitIT_EE1fLi1EEENS_1HEE4typeEPS4_S9_",
             "_ZN1n1m13call_templateImEENSt9enable_ifIXclsrNS0_5TraitIT_EE1gIS4_EEENS_1HEE4typeEPS4_S9_",
-            "_ZN1n1m13default_valueImEENSt9enable_ifIXsrNS_4FlagIT_Lb1EEE5valueENS_1HEE4typeEPS4_S9_",
             "_ZN1n1m13lit_alias_depImEENSt9enable_ifIXsrNS_6IntValIT_XLi3EEEE5valueENS_1HEE4typeEPS4_S9_",
             "_ZN1n1m13lit_dep_parenImEENSt9enable_ifIXsrNS_3ValIT_XLi3EEEE5valueENS_1HEE4typeEPS4_S9_",
             "_ZN1n1m13nest_and_typeImEENSt9enable_ifIXsrNS0_5TraitIT_E4NestE5valueEPS6_E4typeEPS4_SA_",
@@ -721,7 +709,6 @@ void use(unsigned long* p) {
             "_ZN1n1m15lit_convert_sumImEENSt9enable_ifIXsrNS_4Val2IT_iLi3EEE5valueENS_1HEE4typeEPS4_S9_",
             "_ZN1n1m15unused_in_thirdImEENSt9enable_ifIXsrNS_5OuterIT_EE5valueENS_1HEE4typeEPS4_S9_",
             "_ZN1n1m4castImEENSt9enable_ifIXcvbsrNS0_5TraitIT_EE5valueENS_1HEE4typeEPS4_S9_",
-            "_ZN1n1m4packImEENSt9enable_ifIXsrNS_4PackIJT_S4_EEE5valueENS_1HEE4typeEPS4_S9_",
             "_ZN1n1m4sizeImEENSt9enable_ifIXeqstNS0_5TraitIT_EELi1EENS_1HEE4typeEPS4_S9_",
             "_ZN1n1m5minusImEENSt9enable_ifIXeqmisrNS0_5TraitIT_EE1nLi2ELi1EENS_1HEE4typeEPS4_S9_",
             "_ZN1n1m6al_decImEEDtsrSaIT_E5valueEPS2_S5_",
@@ -955,7 +942,8 @@ fn try_nm(real: &Real, name: &str, src: &str) -> Result<BTreeSet<String>, String
     c.args(["-c", "-O0", "-w", "-o"]).arg(&o).arg(&cpp);
     match real.compiler.family {
         Family::Clang => c.args(["-std=c++26", "--target=x86_64-unknown-linux-gnu"]),
-        Family::Gnu => c.arg("-std=c++23"),
+        // Without the names of older versions, which g++ adds as aliases.
+        Family::Gnu => c.args(["-std=c++23", "-fabi-compat-version=0"]),
     };
     let out = c.output().expect("run the compiler");
     if !out.status.success() {
@@ -1084,6 +1072,8 @@ struct Divergence {
     clang: &'static str,
     /// The name each g++ version gives it.
     gnu: &'static [(u32, &'static str)],
+    /// Kiln does not write that name.
+    kept: bool,
 }
 
 const DIVERGENCES: &[Divergence] = &[
@@ -1100,6 +1090,7 @@ namespace legacy { struct Pool { Pool(int); void* p; }; Pool::Pool(int) { p = st
             (14, "_ZN5StateIZN6legacy4PoolC4EiEUlvE_E3runEv"),
             (16, "_ZN5StateIZN6legacy4PoolC4EiEUlvE_E3runEv"),
         ],
+        kept: false,
     },
     Divergence {
         name: "closure in a function",
@@ -1113,6 +1104,7 @@ int outer() { return apply([](int z) { return z; }); }
             (14, "_Z5applyIZ5outervEUliE_EiT_"),
             (16, "_Z5applyIZ5outervEUliE_EiT_"),
         ],
+        kept: false,
     },
     Divergence {
         name: "closure in a default member initializer",
@@ -1122,10 +1114,11 @@ int use() { legacy::Opt<bool> o; return o.call(true); }
 ",
         clang: "_ZNK6legacy3OptIbEUlRKbE_clES3_",
         gnu: &[
-            (13, "_ZNK6legacy3OptIbE4callMUlRKbE_clES3_"),
-            (14, "_ZNK6legacy3OptIbE4callMUlRKbE_clES3_"),
+            (13, "_ZNK6legacy3OptIbE4callMUlRKbE_clES4_"),
+            (14, "_ZNK6legacy3OptIbE4callMUlRKbE_clES4_"),
             (16, "_ZNK6legacy3OptIbE4callMUlRKbE_clES4_"),
         ],
+        kept: false,
     },
     Divergence {
         name: "constrained template",
@@ -1137,6 +1130,7 @@ int use() { return constrained(3); }
         gnu: &[
             (13, "_Z11constrainedIiEiT_"),
         ],
+        kept: false,
     },
     Divergence {
         name: "explicit specialization of a static variable template",
@@ -1146,6 +1140,16 @@ template <> int v<char> = 2;
 ",
         clang: "_ZL1vIcE",
         gnu: &[(13, "_Z1vIcE"), (14, "_Z1vIcE"), (16, "_Z1vIcE")],
+        kept: false,
+    },
+    Divergence {
+        name: "explicit specialization of a static variable template of a namespace",
+        src: "
+namespace n { template <class T> static int v = 1; template <> int v<char> = 2; }
+",
+        clang: "_ZN1nL1vIcEE",
+        gnu: &[(13, "_ZN1n1vIcEE"), (14, "_ZN1n1vIcEE"), (16, "_ZN1n1vIcEE")],
+        kept: true,
     },
 ];
 
@@ -1156,7 +1160,8 @@ fn answer<'r>(rows: &'r [UnitSymbol], s: Subject, role: &Role) -> &'r Result<Sym
 }
 
 /// Clang's name of each divergent form is given for clang; for g++ the same
-/// entity answers `KnownDivergence`. That the compilers do name it so is
+/// entity has the name of g++, or answers `KnownDivergence` where that is not
+/// written. That the compilers do name it so is
 /// asked of those installed.
 #[test]
 fn known_divergences_are_reasons() {
@@ -1169,10 +1174,14 @@ fn known_divergences_are_reasons() {
                 .iter()
                 .find(|(_, _, n)| n.as_ref().is_ok_and(|n| n.as_bytes() == d.clang.as_bytes()))
                 .unwrap_or_else(|| panic!("{} at {level}: {clang:#?}", d.name));
-            for &(v, _) in d.gnu {
+            for &(v, name) in d.gnu {
                 let gnu = unit_symbols(&tu.ast, Compiler::gnu(v));
                 let got = answer(&gnu, *subject, role);
-                assert_eq!(*got, Err(Reason::KnownDivergence), "{} for g++ {v}", d.name);
+                match got {
+                    Ok(n) if !d.kept => assert_eq!(n.as_bytes(), name.as_bytes(), "{}", d.name),
+                    Err(Reason::KnownDivergence) if d.kept => {}
+                    _ => panic!("{} for g++ {v}: {got:?}", d.name),
+                }
             }
         }
         for r in &real {
@@ -1198,13 +1207,10 @@ fn a_scoped_name_beside_another_form_keeps_its_reason() {
     let case = CASES.iter().find(|c| c.name == "scoped names that keep a reason").expect("case");
     let tu = parse(case.src, 22);
     let want = [
-        ("pack", KnownDivergence),
-        ("default_value", KnownDivergence),
         ("unused_alias", KnownDivergence),
         ("unused_in_third", KnownDivergence),
         ("class_member", KnownDivergence),
         ("nest_and_type", KnownDivergence),
-        ("call_argument", KnownDivergence),
         ("call_template", KnownDivergence),
         ("cast", KnownDivergence),
         ("minus", KnownDivergence),
@@ -2297,4 +2303,19 @@ template <class T> void f(typename enable_if<X<T>::value, T>::type, A<T, 1 + 2>*
 void use() { f<int>(0, nullptr); }
 ";
     assert_refused(src, &[("f", Reason::KnownDivergence)]);
+}
+
+/// A parameter passed through an alias can have been converted already.
+/// It is no longer the bare parameter that g++ and clang write alike.
+#[test]
+fn a_parameter_converted_by_an_alias_is_refused() {
+    let src = "
+template <bool B, class T = void> struct EI {};
+template <class T> struct EI<true, T> { using type = T; };
+template <class T, T V> struct C { static const bool value = true; };
+template <class T, char N> using A = C<T, N>;
+template <class T, int M> static typename EI<A<T, M>::value, T>::type c0(T v) { return v; }
+void use() { c0<char, 1>('a'); }
+";
+    assert_refused(src, &[("c0", Reason::KnownDivergence)]);
 }
