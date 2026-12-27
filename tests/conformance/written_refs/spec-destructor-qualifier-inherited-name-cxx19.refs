@@ -489,7 +489,7 @@ spec-destructor-qualifier-inherited-name.cpp:71:38-71:39  expr  't' -> t@spec-de
 spec-destructor-qualifier-inherited-name.cpp:71:41-71:43  type  'BB' -> BB@spec-destructor-qualifier-inherited-name.cpp:70:7 in=same@spec-destructor-qualifier-inherited-name.cpp:71:25
 spec-destructor-qualifier-inherited-name.cpp:71:46-71:48  type  'BB' -> BB@spec-destructor-qualifier-inherited-name.cpp:70:7 tilde=spec-destructor-qualifier-inherited-name.cpp:71:45 in=same@spec-destructor-qualifier-inherited-name.cpp:71:25
 spec-destructor-qualifier-inherited-name.cpp:71:52-71:53  expr  't' -> t@spec-destructor-qualifier-inherited-name.cpp:71:33 in=same@spec-destructor-qualifier-inherited-name.cpp:71:25
-spec-destructor-qualifier-inherited-name.cpp:71:55-71:57  nns  'BB' -> BB@spec-destructor-qualifier-inherited-name.cpp:70:7 in=same@spec-destructor-qualifier-inherited-name.cpp:71:25
+spec-destructor-qualifier-inherited-name.cpp:71:55-71:57  nns  'BB' -> BB@spec-destructor-qualifier-inherited-name.cpp:70:7 in=same@spec-destructor-qualifier-inherited-name.cpp:71:25 def-only=dependent-object,base=unknown:ord(::->BB@spec-destructor-qualifier-inherited-name.cpp:70:7)
 spec-destructor-qualifier-inherited-name.cpp:71:59-71:63  member  'size' -> (dependent) q=spec-destructor-qualifier-inherited-name.cpp:71:55 in=same@spec-destructor-qualifier-inherited-name.cpp:71:25
 spec-destructor-qualifier-inherited-name.cpp:71:59-71:63  member  'size' -> Base::size@spec-destructor-qualifier-inherited-name.cpp:67:19 spec=same<Same>@spec-destructor-qualifier-inherited-name.cpp:71:25
 spec-destructor-qualifier-inherited-name.cpp:71:64-71:65  operator  '=' -> (dependent) in=same@spec-destructor-qualifier-inherited-name.cpp:71:25 search=operator=:per-instantiation(member)

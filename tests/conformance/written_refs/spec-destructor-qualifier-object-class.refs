@@ -35,7 +35,7 @@
 23:20-23:22  base  'B2' -> B2@12:8 in=HasHB@23:8 routes=ord(::->B2@12:8)
 24:41-24:42  type  'T' -> T@24:17 in=t@24:44
 24:49-24:50  expr  't' -> t@24:44 in=destroy_same_in@24:25
-24:52-24:54  nns  'HB' -> HB@22:8 in=destroy_same_in@24:25
+24:52-24:54  nns  'HB' -> HB@22:8 in=destroy_same_in@24:25 def-only=dependent-object,base=unknown:ord(::->HB@22:8)
 24:52-24:54  nns  'HB' -> HB@22:8 spec=destroy_same_in<HasHB>@24:25 naming=HasHB@23:8 how=member
 24:56-24:57  type  'B' -> HB::B@22:19 q=24:52 in=destroy_same_in@24:25
 24:60-24:61  type  'B' -> HB::B@22:19 q=24:52 tilde=24:59 in=destroy_same_in@24:25

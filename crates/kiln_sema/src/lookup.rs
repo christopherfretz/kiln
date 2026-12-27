@@ -375,9 +375,12 @@ pub(crate) struct RelookedRootName {
 pub(crate) struct DepMemberFirst {
     pub object: kiln_ast::written_refs::DefOnlyObject,
     /// A type found here gets definition-only routes too, as a namespace
-    /// does: the type of the object's class is not dependent (it is the
-    /// pattern of a class template), the condition under which WP-5497
-    /// recorded a route.
+    /// does: it is a plain name that lookup found outside the object's class
+    /// (WP-6774), or the type of the object's class is not dependent (it is
+    /// the pattern of a class template), the condition under which WP-5497
+    /// recorded a route. The first name of a template-id (`X` of
+    /// `t.X<int>::m()`) on another object gets none: the instantiation keeps
+    /// the template that the definition found.
     pub names_type: bool,
 }
 

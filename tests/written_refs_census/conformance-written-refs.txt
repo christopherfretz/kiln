@@ -1,4 +1,4 @@
-files=651
+files=653
 spec-misses=126
 spec-misses by frame:  instantiation 4  keyless-frame 2  committed-repeat 11  discarded-no-key 109
 withheld-run=1114
@@ -12,7 +12,7 @@ extent-drops: none=3041 blocked=602 repeat=52  by-decl: ns=2965 class=28 class-t
 nested-place: construct=691 reason=20 cycle=0 dead=0
 operand-rows: made=3348 unkeyed=39 unattributed=0
 discarded-only: keys=705 roots=998 more=3 unplaced=3
-kind=alias keys=2535 complete=841 certified=804 no-account=0 rows=1653 unkeyed=15 failed=63 rejected=0 diverged=7
+kind=alias keys=2537 complete=843 certified=806 no-account=0 rows=1653 unkeyed=15 failed=63 rejected=0 diverged=7
   unaccounted by role:   operator 1  type 1
   unaccounted by reason: silent 2  miss 1685  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0  after-failure 9
@@ -42,7 +42,7 @@ kind=nttp-type keys=96 complete=64 certified=63 no-account=0 rows=120 unkeyed=5 
   unaccounted by reason: silent 0  miss 28  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 2  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0  after-failure 1
   foreign: 0  expanded: 0
-kind=partial keys=1187 complete=784 certified=629 no-account=0 rows=1317 unkeyed=0 failed=525 rejected=0 diverged=14
+kind=partial keys=1190 complete=787 certified=632 no-account=0 rows=1317 unkeyed=0 failed=525 rejected=0 diverged=14
   unaccounted by role:   designator 3  expr 16  member 3  nns 3  operator 11  template 2  type 15
   unaccounted by reason: silent 52  miss 189  delegation:alias 1  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 1
   not-reached by reason: empty-expansion 28  short-circuit 0  after-failure 76
