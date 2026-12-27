@@ -47,7 +47,7 @@ fn the_forms_of_gnu_are_named_as_each_gnu_names_them() {
 /// forms that keep a Reason beside those that are named.
 #[test]
 fn what_is_counted_or_written_otherwise_keeps_its_reason() {
-    use Reason::{KnownDivergence, NotModelled};
+    use Reason::KnownDivergence;
     let ok = |n: &str| Ok(n.to_owned());
     let calls = |form: &str, of: &str, version: u32| -> Vec<Result<String, Reason>> {
         let form = cases::FORMS.iter().find(|f| f.name == form).expect("form");
@@ -78,15 +78,15 @@ fn what_is_counted_or_written_otherwise_keeps_its_reason() {
             "a closure of an explicit specialization of a static variable template of a namespace";
         assert_eq!(calls(form, "operator()", version), vec![known.clone(); 2], "g++ {version}");
         let got = calls("a closure of a variable with an abi tag", "operator()", version);
-        assert_eq!(got, [Err(NotModelled)], "g++ {version}");
+        assert_eq!(got, std::slice::from_ref(&known), "g++ {version}");
         for f in ["f", "g"] {
             let got = calls("a literal of a dependent type beside a scoped name", f, version);
             assert_eq!(got, std::slice::from_ref(&known), "{f} for g++ {version}");
         }
         let got = calls("a parameter converted to the type of another", "a0", version);
-        assert_eq!(got, [Err(NotModelled)], "g++ {version}");
+        assert_eq!(got, std::slice::from_ref(&known), "g++ {version}");
         let got = calls("specializations that differ in parentheses only", "p0", version);
-        assert_eq!(got, [Err(NotModelled)], "g++ {version}");
+        assert_eq!(got, std::slice::from_ref(&known), "g++ {version}");
     }
     let got = calls("a constrained parameter of a generic lambda", "operator()", 13);
     assert_eq!(got, [ok("_ZZL1hvENKUlTyT_E_clIiEEDaS_")]);
