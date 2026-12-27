@@ -1360,19 +1360,7 @@ impl Sema<'_, '_> {
             return Vec::new();
         }
         let refs = &self.ast.written_refs;
-        let end = failure.and_then(|f| match f.entry {
-            // Only the arguments behind a type's name are substituted
-            // before its lookup.
-            Some(w)
-                if matches!(refs.get(w).role, RefRole::Type | RefRole::Template | RefRole::Nns) =>
-            {
-                Some(self.name_end(refs.get(w).range))
-            }
-            Some(w) => Some(refs.get(w).range.hi),
-            None => {
-                s.delegations.get(usize::from(f.child)).and_then(|d| self.child_site_end(s, *d))
-            }
-        });
+        let end = failure.and_then(|f| self.failure_end(s, f));
         let extra =
             (s.kind == SubstKind::Deduction).then(|| DeductionExtra::decode(s.extra)).flatten();
         let constraint = failure.is_some_and(|f| f.reason == FailReason::CONSTRAINT);
@@ -1393,6 +1381,7 @@ impl Sema<'_, '_> {
         // The given arguments went into the signature and what came after it
         // failed: the call does not match, or the constraints do not hold.
         let in_signature = failure.is_none_or(|f| f.reason == FailReason::CONSTRAINT);
+        let guess = |at: Loc| failure.filter(|f| f.entry.is_none()).map(|_| at);
         let mut reorders: Option<bool> = None;
         let region = self
             .written_key_pattern_region(s.region_decl, s.kind)
@@ -1414,7 +1403,8 @@ impl Sema<'_, '_> {
                     let hi = names.iter().map(|&w| refs.get(w).range.hi).max();
                     lo.zip(hi).is_none_or(|(lo, hi)| {
                         at <= lo
-                            || !(*reorders.get_or_insert_with(|| self.ast.pattern_reorders(region))
+                            || !(*reorders
+                                .get_or_insert_with(|| self.reorders(s, region, guess(at)))
                                 || self.order_is_reversed(lo, at.min(hi)))
                     })
                 })
@@ -1714,6 +1704,58 @@ impl Sema<'_, '_> {
         [&b")->"[..], b"][", b"__builtin_convertvector", b",...,"]
             .iter()
             .any(|p| text.windows(p.len()).any(|w| w == *p))
+    }
+
+    /// Where the text that failure `f` of key `s` had substituted ends.
+    fn failure_end(&self, s: &KeyScope, f: SubstFail) -> Option<Loc> {
+        let refs = &self.ast.written_refs;
+        match f.entry {
+            // Only the arguments behind a type's name are substituted
+            // before its lookup.
+            Some(w)
+                if matches!(refs.get(w).role, RefRole::Type | RefRole::Template | RefRole::Nns) =>
+            {
+                Some(self.name_end(refs.get(w).range))
+            }
+            Some(w) => Some(refs.get(w).range.hi),
+            None => {
+                s.delegations.get(usize::from(f.child)).and_then(|d| self.child_site_end(s, *d))
+            }
+        }
+    }
+
+    /// Whether text in front of the failure in the region of `s`, which is
+    /// the pattern `region`, can be substituted behind it. `guess` is the
+    /// place of the failure when no name of the region is known to be it.
+    fn reorders(&self, s: &KeyScope, region: DeclId, guess: Option<Loc>) -> bool {
+        // The walk of the pattern does not enter an initializer. No program
+        // gets here with one: only a failed key asks for the order, and the
+        // scope of an initializer closes as `Substituted` or as aborted
+        // (`Substituter::var_init`), since an error in it is a hard one.
+        s.kind == SubstKind::VarInit
+            || self.ast.pattern_reorders(region)
+            || guess.is_some_and(|at| self.is_guess_open(s, region, at))
+    }
+
+    /// Whether the use that failed can stand in front of `at`, the place
+    /// [`Self::child_site_end`] found for it: a template is named there that
+    /// is not known before the substitution, a template template parameter or
+    /// a member template of a dependent type (`typename T::template M<X>`).
+    /// Asked only for `region` a partial specialization of a variable
+    /// template; for the other patterns this is a known false certificate
+    /// (spec/ast.md §18.14.15, point 3).
+    fn is_guess_open(&self, s: &KeyScope, region: DeclId, at: Loc) -> bool {
+        let pattern = self.ast.template_info(region).and_then(|i| i.pattern).unwrap_or(region);
+        let refs = &self.ast.written_refs;
+        let is_open = |r: &WrittenRef| match r.entity {
+            Some(d) => self.ast.decls.get(d).kind() == DeclKind::TemplateTemplateParm,
+            None => r.role == RefRole::Template,
+        };
+        self.ast.decls.var(pattern).is_some()
+            && self
+                .region_names(s, |_, _| true)
+                .map(|(w, _, _)| refs.get(w))
+                .any(|r| r.range.lo < at && is_open(r))
     }
 
     /// The end of the first template-id in the region of `s` that names the
