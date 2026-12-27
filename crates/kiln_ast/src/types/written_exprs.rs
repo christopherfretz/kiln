@@ -1039,16 +1039,13 @@ impl crate::Ast {
     /// aliased type, its arguments or its bases, a form whose parts are
     /// not substituted in the order they are written in (spec/ast.md
     /// §18.14.15): a function type with a trailing return type, an array
-    /// of arrays, a fold with an initial value, `__builtin_convertvector`.
+    /// of arrays, a declarator written inside out (`int (C::*)(P)`), a
+    /// vector of dependent size, a fold with an initial value,
+    /// `__builtin_convertvector`.
     /// A lambda is taken for one, since its own types are not walked, and
     /// so is a pattern whose kind is not known here. The trailing return
     /// type of `d` itself is none. The type and the initializer of a
     /// variable are not looked at.
-    ///
-    /// For a partial specialization of a variable template, and for nothing
-    /// else, a declarator written inside out is such a form too
-    /// (`int (C::*)(P)`), and so is a vector of dependent size. The other
-    /// patterns lack it: §18.14.15, "Known false certificates", point 4.
     pub fn pattern_reorders(&self, d: DeclId) -> bool {
         use crate::decl::DeclKind;
         use crate::expr::ExprKind;
@@ -1103,6 +1100,11 @@ impl crate::Ast {
         } else if self.decls.var(pattern).is_some() {
             // The arguments of a partial specialization, as for a class. The
             // initializer is no part of a match or of a default argument.
+            // No key asks for another variable template: the region of a
+            // default argument or of a parameter's type is the parameter, a
+            // constraint does not use the order of its text, and the key of
+            // an initializer never ends in a failure. The answer for one is
+            // that of its parameters.
             if self.partial_spec_info(d).is_some() {
                 let Some(args) = self.templates.args_as_written(d) else { return true };
                 self.types.written_args_in(args, &mut out, 0);
@@ -1110,8 +1112,7 @@ impl crate::Ast {
         } else if !is_param {
             return true;
         }
-        let is_var = self.decls.var(pattern).is_some();
-        if out.reorders || is_var && out.inside_out {
+        if out.reorders || out.inside_out {
             return true;
         }
         let mut seen: FxHashSet<ExprId> = FxHashSet::default();
@@ -1134,7 +1135,7 @@ impl crate::Ast {
             self.exprs.children_into(e, &self.lists, &mut work);
             let mut out = ExprRoots::written(&mut work);
             self.expr_written_exprs_in(e, &mut out);
-            if out.reorders || is_var && out.inside_out {
+            if out.reorders || out.inside_out {
                 return true;
             }
         }

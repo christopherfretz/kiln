@@ -374,13 +374,10 @@ fn an_argument_in_front_of_the_failure_is_substituted() {
 }
 
 /// Text that is written in front of the failure and is not substituted before
-/// it counts in a partial specialization of a variable template: a declarator
-/// written inside out, and a failure through a template template parameter,
-/// whose place is a guess. For the class template these are named under
-/// "Known false certificates" (points 3 and 4). g++ substitutes `A<T>` in the
-/// first four and in the last.
+/// it counts: a declarator written inside out, a vector of dependent size.
+/// g++ substitutes `A<T>` in the first four.
 #[test]
-fn a_variable_partial_specialization_has_no_order_that_is_not_known() {
+fn a_partial_specialization_has_no_order_that_is_not_known() {
     let of_t = [
         ("T, int (Arr<T, sizeof(A<T>)>::*)(typename T::x)", "B, int (Arr<B, 1>::*)(int)"),
         ("T, H<int (Arr<T, sizeof(A<T>)>::*)(typename T::x)>", "B, H<int (Arr<B, 1>::*)(int)>"),
@@ -399,20 +396,100 @@ fn a_variable_partial_specialization_has_no_order_that_is_not_known() {
             "B, H<__attribute__((vector_size(16))) int>",
         ),
     ];
-    let mut sources: Vec<String> =
-        of_t.iter().map(|(args, given)| partials(args, given)[1].clone()).collect();
-    sources.push(format!(
+    for (n, (args, given)) in of_t.into_iter().enumerate() {
+        for (which, source) in partials(args, given).iter().enumerate() {
+            for level in [19, 22] {
+                let tag = format!("reached-order-{n}-{which}-{level}");
+                let (count, cert) = state(&text(&scratch(&tag), level, source), "partial:S@", &tag);
+                assert!(count > 0 && !cert, "{tag}: {count} {cert}\n{source}");
+            }
+        }
+    }
+}
+
+/// The failure of another template whose place is a guess: the template that
+/// failed is named in the pattern, and in front of that name stands a use of
+/// a template that is not known before the substitution, a template template
+/// parameter or a member template of a dependent type. That use can be the
+/// one that failed, so the text between the two counts in a partial
+/// specialization of a variable template. g++ substitutes `A<T>` in each. For
+/// the other patterns see "Known false certificates", point 3.
+#[test]
+fn a_guessed_failure_behind_an_open_template_takes_nothing_for_substituted() {
+    let mut sources = vec![format!(
         "{COMMON}{PARTIAL}template <template <class> class> struct Q {{}};\n\
          template <class, class, class> constexpr int S = 0;\n\
          template <template <class> class TT, class T, class R> constexpr int\n\
          S<Q<TT>, H<T, R>, Arr<T, sizeof(TT<T>) + (sizeof(A<T>) + sizeof(Miss<R>))>> = 1;\n\
          int b = S<Q<Miss>, H<B, R>, Arr<B, 1>>;\n"
-    ));
+    )];
+    for args in [
+        "decltype(sizeof(typename T::template M<B>) + sizeof(A<T>) + sizeof(typename Y::template M<H<T>>))",
+        "typename T::template M<B>, A<T>, typename Y::template M<H<T>>",
+        "H<typename T::template M<B>>, H<A<T>, typename Y::template M<H<T>>>",
+        "typename T::Self::template M<B>, A<T>, Y::M<H<T>>",
+    ] {
+        sources.push(format!(
+            "{COMMON}{PARTIAL}struct Y {{ using Self = Y; template <class U> using M = typename U::x; }};\n\
+             template <class, class> constexpr int S = 0;\n\
+             template <class T> constexpr int S<T, Void<{args}>> = 1;\n\
+             int b = S<Y, void>;\n"
+        ));
+    }
     for (n, source) in sources.iter().enumerate() {
         for level in [19, 22] {
-            let tag = format!("reached-variable-order-{n}-{level}");
+            let tag = format!("reached-guess-{n}-{level}");
             let (count, cert) = state(&text(&scratch(&tag), level, source), "partial:S@", &tag);
             assert!(count > 0 && !cert, "{tag}: {count} {cert}\n{source}");
+        }
+    }
+}
+
+/// Where a template template parameter in the pattern costs a key nothing: in
+/// a class template, in front of a failure whose name is known, and behind
+/// the guessed place, where only the parameter itself counts.
+#[test]
+fn an_open_template_counts_only_in_front_of_a_guess() {
+    const OPEN: &str = "\
+template <class...> using Void = void; template <class T> struct H {}; struct X {};
+template <class T> using Miss = typename T::missing; template <template <class> class> struct Q {};
+";
+    let programs: [(&str, Option<&str>); 3] = [
+        (
+            "template <class, class, class> struct S {};\n\
+             template <template <class> class TT, class T> struct S<Q<TT>, T, Void<Miss<T>>> {};\n\
+             S<Q<H>, X, void> s;\n",
+            None,
+        ),
+        (
+            "template <class, class, class> constexpr int S = 0;\n\
+             template <template <class> class TT, class T> constexpr int S<Q<TT>, T, Void<typename T::missing>> = 1;\n\
+             int s = S<Q<H>, X, void>;\n",
+            None,
+        ),
+        (
+            "template <class, class, class> constexpr int S = 0;\n\
+             template <class T, template <class> class TT> constexpr int S<T, Void<decltype(sizeof(T) + sizeof(Miss<T>))>, Q<TT>> = 1;\n\
+             int s = S<X, void, Q<H>>;\n",
+            Some("Q<TT>> = 1"),
+        ),
+    ];
+    for (n, (program, skipped)) in programs.into_iter().enumerate() {
+        for level in [19, 22] {
+            let tag = format!("reached-open-{n}-{level}");
+            let source = format!("{OPEN}{program}");
+            let out = text(&scratch(&tag), level, &source);
+            let (count, cert) = state(&out, "partial:S@", &tag);
+            assert_eq!((count, cert), (u32::from(skipped.is_some()), skipped.is_none()), "{tag}");
+            let at: Vec<String> = key_lines(&out, "partial:S@", &tag)
+                .iter()
+                .filter_map(|l| Some(l.split_once(" skipped-at=")?.1.to_owned()))
+                .collect();
+            let want = skipped.map(|text| {
+                let col = source.lines().nth(4 - 1).unwrap().find(text).unwrap() + 1;
+                format!("4:{col} reason=unknown")
+            });
+            assert_eq!(at, Vec::from_iter(want), "{tag}");
         }
     }
 }
