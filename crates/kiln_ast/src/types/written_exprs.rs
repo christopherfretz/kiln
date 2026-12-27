@@ -227,9 +227,7 @@ impl TypeContext {
             | TypeView::TypeOf { operand: TypeOfOperand::Type(x), .. }
             | TypeView::UnaryTransform { base: x, .. } => self.written_exprs_in(x, out, d),
             TypeView::IncompleteArray(x) => {
-                out.reorders |= self.is_written_array(x);
-                out.inside_out |= self.ends_in_declarator(x);
-                self.written_exprs_in(x, out, d);
+                self.written_elem_exprs_in(x, out, d);
             }
             TypeView::BitInt { width_expr, .. } => out.exprs.extend(width_expr),
             TypeView::Vector { elem, size_expr, .. } => {
@@ -246,18 +244,14 @@ impl TypeContext {
             }
             TypeView::ConstantArray(a) => {
                 out.exprs.extend(a.size_expr);
-                out.reorders |= self.is_written_array(a.elem);
-                out.inside_out |= self.ends_in_declarator(a.elem);
-                self.written_exprs_in(a.elem, out, d);
+                self.written_elem_exprs_in(a.elem, out, d);
             }
             TypeView::VariableArray { elem, size } => {
                 // `[*]`'s shared bound is no expression written there.
                 if self.vla_star_bound != Some(size) {
                     out.exprs.push(size);
                 }
-                out.reorders |= self.is_written_array(elem);
-                out.inside_out |= self.ends_in_declarator(elem);
-                self.written_exprs_in(elem, out, d);
+                self.written_elem_exprs_in(elem, out, d);
             }
             TypeView::DependentBitInt { width, .. } => operand(width, out),
             TypeView::DependentSizedArray { elem, size }
@@ -267,9 +261,7 @@ impl TypeContext {
                 // The size of a vector can be written in front of its element.
                 out.inside_out |=
                     !matches!(self.view(q.ty()), TypeView::DependentSizedArray { .. });
-                out.reorders |= self.is_written_array(elem);
-                out.inside_out |= self.ends_in_declarator(elem);
-                self.written_exprs_in(elem, out, d);
+                self.written_elem_exprs_in(elem, out, d);
             }
             TypeView::Function(p) => {
                 out.reorders |= p.info().trailing_return();
@@ -312,6 +304,14 @@ impl TypeContext {
             TypeView::Splice { operand: o, .. } => operand(o, out),
             _ => {}
         }
+    }
+
+    /// [`Self::written_exprs_in`] of `elem`, the element of an array, a vector
+    /// or a type with an address space.
+    fn written_elem_exprs_in(&self, elem: QualType, out: &mut ExprRoots<'_>, depth: u32) {
+        out.reorders |= self.is_written_array(elem);
+        out.inside_out |= self.ends_in_declarator(elem);
+        self.written_exprs_in(elem, out, depth);
     }
 
     /// Whether `q`, the element of an array type as written, is an array.
@@ -1047,8 +1047,8 @@ impl crate::Ast {
     ///
     /// For a partial specialization of a variable template, and for nothing
     /// else, a declarator written inside out is such a form too
-    /// (`int (C::*)(P)`), and so is a vector of dependent size. The other patterns lack it: §18.14.15, "Known false
-    /// certificates", point 4.
+    /// (`int (C::*)(P)`), and so is a vector of dependent size. The other
+    /// patterns lack it: §18.14.15, "Known false certificates", point 4.
     pub fn pattern_reorders(&self, d: DeclId) -> bool {
         use crate::decl::DeclKind;
         use crate::expr::ExprKind;
