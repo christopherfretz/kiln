@@ -2,8 +2,8 @@
 //! what kiln names for each g++ is a symbol of its object, byte for byte,
 //! and what it leaves out is listed.
 
-use super::{compilers, disagreements, level_of, nm, parse};
-use kiln_abi::unit_symbols::{Family, unit_symbols};
+use super::{answers, compilers, disagreements, level_of, nm, parse};
+use kiln_abi::unit_symbols::{Compiler, Family, Reason, Role, unit_symbols};
 
 mod cases;
 
@@ -41,4 +41,51 @@ fn the_forms_of_gnu_are_named_as_each_gnu_names_them() {
     }
     eprintln!("missing: {missing:?}");
     assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// The answers for the declarations `of` form `name`, in their order: the
+/// forms that keep a Reason beside those that are named.
+#[test]
+fn what_is_counted_or_written_otherwise_keeps_its_reason() {
+    use Reason::{KnownDivergence, NotModelled};
+    let ok = |n: &str| Ok(n.to_owned());
+    let calls = |form: &str, of: &str, version: u32| -> Vec<Result<String, Reason>> {
+        let form = cases::FORMS.iter().find(|f| f.name == form).expect("form");
+        answers(&parse(form.src, 22).ast, Compiler::gnu(version), of)
+            .into_iter()
+            .filter(|(role, r)| *role == Role::Declaration && *r != Err(Reason::Dependent))
+            .map(|(_, r)| r)
+            .collect()
+    };
+    let known = Err(KnownDivergence);
+    for version in [13, 14] {
+        let got = calls("lambdas with a static call operator", "operator()", version);
+        let named: Vec<_> = got.iter().filter_map(|r| r.as_ref().ok()).collect();
+        let want = [
+            "_ZNK1vMUlvE_clEv",
+            "_ZNK1S1gMUlvE_clEv",
+            "_ZZL4nonevENKUlvE_clEv",
+            "_ZZL4nonevENKUliE_clEi",
+            "_ZZL4nonevENKUlvE0_clEv",
+        ];
+        assert_eq!(named, want, "g++ {version}");
+        assert!(got.iter().all(|r| r.is_ok() || *r == known), "g++ {version}: {got:?}");
+    }
+    for version in [13, 14, 16] {
+        let got = calls("closures whose signatures name closure types", "operator()", version);
+        assert_eq!(got, vec![known.clone(); 4], "g++ {version}");
+        let form =
+            "a closure of an explicit specialization of a static variable template of a namespace";
+        assert_eq!(calls(form, "operator()", version), vec![known.clone(); 2], "g++ {version}");
+        let got = calls("a closure of a variable with an abi tag", "operator()", version);
+        assert_eq!(got, [Err(NotModelled)], "g++ {version}");
+        for f in ["f", "g"] {
+            let got = calls("a literal of a dependent type beside a scoped name", f, version);
+            assert_eq!(got, [known.clone()], "{f} for g++ {version}");
+        }
+    }
+    let got = calls("a constrained parameter of a generic lambda", "operator()", 13);
+    assert_eq!(got, [ok("_ZZL1hvENKUlTyT_E_clIiEEDaS_")]);
+    let got = calls("a constrained friend template that a class defines", "g", 13);
+    assert_eq!(got, [ok("_Z1gIiEv1XIiET_")]);
 }

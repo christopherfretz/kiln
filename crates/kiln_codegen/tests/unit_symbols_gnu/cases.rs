@@ -1495,4 +1495,146 @@ int use() { c1(1); a1(1, 2L); a2(1, 2L); a3(1, 2, 3); a4(1, 2, 3); a5<3>(1); a6(
             ],
         )],
     },
+    Form {
+        name: "lambdas with a static call operator",
+        src: r"
+int gv;
+static int h() {
+  int a = [] () static { return gv + 1; }();
+  int b = [] { return gv + 2; }();
+  int c = [] { return gv + 3; }();
+  return a + b + c;
+}
+static int k() {
+  int a = [] (char, int) static { return gv + 4; }(1, 2);
+  int b = [] (int) { return gv + 5; }(1);
+  return a + b;
+}
+static int m() { return [] (int) static { return gv + 6; }(1) + [] { return gv + 7; }(); }
+auto v = [] { int x = [] () static { return gv + 8; }(); return x + [] { return gv + 9; }(); };
+int w = [] () static { return gv + 10; }() + [] { return gv + 11; }();
+struct S { int f = [] () static { return gv + 12; }() + [] { return gv + 13; }(); int g = [] { return gv + 14; }(); S() {} };
+static int gen() { auto l = [] (auto x) static { return gv + x; }; return l(1) + l('c') + [] (auto x) { return gv - x; }(2); }
+static int in() { return [] () static { static int n = gv; return n; }(); }
+static int none() { return [] { return gv + 17; }() + [] (int) { return gv + 18; }(1) + [] { return gv + 19; }(); }
+int use() { S s; return h() + k() + m() + v() + gen() + in() + none() + s.f; }
+",
+        idle: &[],
+        kept: &[
+            (&[13, 14, 16], &["_ZL1hv", "_ZL1kv", "_ZL1mv", "_ZL2inv", "_ZL3genv", "_ZL4nonev"]),
+            (
+                &[13, 14],
+                &[
+                    "_ZGVZZL2invENUlvE_clEvE1n",
+                    "_ZN1S1fMUlvE_clEv",
+                    "_ZN1wMUlvE_clEv",
+                    "_ZNK1S1fMUlvE_clEv",
+                    "_ZNK1wMUlvE_clEv",
+                    "_ZZL1hvENKUlvE0_clEv",
+                    "_ZZL1hvENKUlvE_clEv",
+                    "_ZZL1hvENUlvE_clEv",
+                    "_ZZL1kvENKUliE0_clEi",
+                    "_ZZL1kvENUlciE_clEci",
+                    "_ZZL1mvENKUlvE0_clEv",
+                    "_ZZL1mvENUliE_clEi",
+                    "_ZZL2invENUlvE_clEv",
+                    "_ZZL3genvENKUlT_E_clIiEEDaS_",
+                    "_ZZL3genvENUlT_E_clIcEEDaS_",
+                    "_ZZL3genvENUlT_E_clIiEEDaS_",
+                    "_ZZNK1vMUlvE_clEvENKUlvE_clEv",
+                    "_ZZNK1vMUlvE_clEvENUlvE_clEv",
+                    "_ZZZL2invENUlvE_clEvE1n",
+                ],
+            ),
+        ],
+    },
+    Form {
+        name: "a constrained parameter of a generic lambda",
+        src: r"
+int gv; template <class T> concept A = true;
+static int h() { return []<A T>(T x) { return gv + x; }(1); }
+int use() { return h(); }
+",
+        idle: &[],
+        kept: &[(&[13, 14, 16], &["_ZL1hv"]), (&[14, 16], &["_ZZL1hvENKUlTk1AT_E_clIiEEDaS_"])],
+    },
+    Form {
+        name: "a constrained friend template that a class defines",
+        src: r"
+template <class T> struct X {
+  template <class U> friend void g(X, U) requires (sizeof(T) > 0) {}
+};
+void use() { X<int> x; g(x, 1); }
+",
+        idle: &[],
+        kept: &[(&[14, 16], &["_ZN1XIiEF1gIiEEvS0_T_QgtstS2_Li0E"])],
+    },
+    Form {
+        name: "closures whose signatures name closure types",
+        src: r"
+int gv;
+static int h() {
+  auto a = [] { return gv + 1; };
+  auto b = [] { return gv + 3; };
+  int r = [] (decltype(a) f) { return f(); }(a);
+  r += [] (decltype(b) f) { return f(); }(b);
+  return r + a() + b();
+}
+int use() { return h(); }
+",
+        idle: &[],
+        kept: &[(
+            &[13, 14, 16],
+            &[
+                "_ZL1hv",
+                "_ZZL1hvENKUlZL1hvEUlvE0_E_clES_",
+                "_ZZL1hvENKUlZL1hvEUlvE_E_clES_",
+                "_ZZL1hvENKUlvE0_clEv",
+                "_ZZL1hvENKUlvE_clEv",
+            ],
+        )],
+    },
+    Form {
+        name: "a closure of an explicit specialization of a static variable template of a namespace",
+        src: r"
+int gv;
+namespace n {
+template <class T> static int v = 0;
+template <> int v<int> = [] { return gv + 1; }();
+}
+template <class T> static int u = 0;
+template <> int u<int> = [] { return gv + 2; }();
+int use() { return n::v<int> + u<int>; }
+",
+        idle: &[],
+        kept: &[(&[13, 14, 16], &["_ZN1n1vIiEE", "_ZNK1n1vIiEUlvE_clEv", "_ZNK1uIiEUlvE_clEv"])],
+    },
+    Form {
+        name: "a closure of a variable with an abi tag",
+        src: r#"
+int gv;
+[[gnu::abi_tag("zz")]] int z = [] { return gv + 1; }();
+"#,
+        idle: &[],
+        kept: &[(&[13, 14, 16], &["_Z1zB2zz", "_ZNK1zB2zzMUlvE_clEv"])],
+    },
+    Form {
+        name: "a literal of a dependent type beside a scoped name",
+        src: r"
+namespace std { template <bool B, class T = void> struct enable_if {}; template <class T> struct enable_if<true, T> { using type = T; }; template <bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type; }
+template <class T, T V> struct C { static const bool value = true; };
+template <class T, T... V> struct P { static const bool value = true; };
+template <class T> std::enable_if_t<C<T, 3>::value> f(T) {}
+template <class T> std::enable_if_t<P<T, 3, 4>::value> g(T) {}
+void use() { f(1); g(1); }
+",
+        idle: &[],
+        kept: &[(
+            &[13, 14, 16],
+            &[
+                "_Z1fIiENSt9enable_ifIXsr1CIT_XLi3EEE5valueEvE4typeES2_",
+                "_Z1gIiENSt9enable_ifIXsr1PIT_JXLi3EEXLi4EEEE5valueEvE4typeES2_",
+            ],
+        )],
+    },
 ];
