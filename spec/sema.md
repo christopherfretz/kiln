@@ -11060,7 +11060,15 @@ pointer constant: a zero integer literal, a `std::nullptr_t` value or
   deduplication against the definition's report (spec/diag.md §7.4)
   and deduplicated per dereference and instantiation context instead
   (`null_deref_seen`), so a shared dereference that a rebuilt parent
-  re-checks warns once. Other run-time warnings (division by zero,
+  re-checks warns once. Before clang 22 a non-dependent null dereference
+  in a lambda's default argument warns at parse time when the lambda stands
+  in an unevaluated operand directly in a function template's return type,
+  parameter type or default argument. Substituting the
+  signature or its default argument skips that warning, both on replay and
+  on conversion of the rebuilt default argument. An inner lambda in another
+  lambda's return type can warn again when the outer call operator is rebuilt
+  (WP-6759, `expr.prim.lambda/default-argument-in-declarator-19.cpp`).
+  Other run-time warnings (division by zero,
   shift counts) are not repeated, as in clang.
 - **Deviations:** A default member
   initializer of a class template does not warn again when a

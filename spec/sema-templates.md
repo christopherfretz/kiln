@@ -3778,10 +3778,22 @@ reports a dropped statement, part or declaration lookup.
   (`temp.inst/operand-default-argument-call-*-run.cpp`; WP-5594 cures it). A
   template head alone is no definition:
   `template <class T> concept C = sizeof([](int i = A<&v<4>>{}.x) {}) > 0;`
-  starts `v<4>`. And a warning about run-time behavior is dropped for a generic
+  starts `v<4>`. If the same lambda stands in the exception specification
+  or trailing return type of another lambda opened under the template head,
+  the outer call operator is already the context and `v<4>` does not start
+  (WP-6759, `temp.inst/lambda-in-declarator-default-start-run.cpp`). Only
+  heads open at the outer introducer count here. From clang 22 on, an
+  invented head alone (an abbreviated function template) does not count.
+  A warning about run-time behavior is dropped for a generic
   lambda and in a template (`operand_default_arg_quiet`,
   `expr.prim.lambda/default-argument-in-operand-warnings.cpp`), where a
-  `consteval` call waits for the instantiation too. Behind the parameters of a generic
+  `consteval` call waits for the instantiation too. Before clang 22 a lambda
+  outside a function keeps the warning while its parameters are parsed
+  (spec/sema.md §5.15). From clang 22 on the call operator also drops the
+  warning in a local class member's default argument in a statement expression
+  in that lambda's trailing return type inside a template. A local class
+  directly in an operand in the enclosing function still warns.
+  Behind the parameters of a generic
   lambda the context is its call operator, a template (`Sema::behind_generic_lambda_params`): what
   its return type, `noexcept` or requires-clause names starts nothing, called
   or not, as in clang; GCC starts it. A function specialization named as a
