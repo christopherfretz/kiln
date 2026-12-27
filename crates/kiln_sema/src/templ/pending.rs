@@ -157,14 +157,13 @@ impl Sema<'_, '_> {
     /// type can open a head of its own. As in `outside_default_arg_lambdas`,
     /// an invented head alone does not count from clang 22 on (WP-6759).
     fn behind_template_lambda_params(&self) -> bool {
-        self.in_template()
-            && self.lambdas.get(self.lambda_base..).unwrap_or_default().iter().any(|l| {
-                l.post_params
-                    && !l.body_open
-                    && l.heads > 0
-                    && (self.clang_compat < 22
-                        || self.templ.heads.iter().take(l.heads).any(|h| !h.invented))
-            })
+        self.lambdas.get(self.lambda_base..).unwrap_or_default().iter().any(|l| {
+            l.post_params
+                && !l.body_open
+                && l.heads > 0
+                && (self.clang_compat < 22
+                    || self.templ.heads.iter().take(l.heads).any(|h| !h.invented))
+        })
     }
 
     /// Whether the use of `f` at `loc` is recorded for the instantiations

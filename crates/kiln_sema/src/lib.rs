@@ -1211,9 +1211,8 @@ pub struct Sema<'a, 'sm> {
     /// the dereference they point at, numbered in the order they were
     /// checked: an instantiation sharing the non-dependent expression
     /// issues them again, as clang's rebuilt one does (spec/sema.md
-    /// §5.15, WP-235). The flag records a lambda default argument in
-    /// an unevaluated operand outside any other lambda (WP-6759).
-    pub(crate) null_deref_rewarn: kiln_source::fx::FxHashMap<ExprId, (usize, Diag, bool)>,
+    /// §5.15, WP-235).
+    pub(crate) null_deref_rewarn: kiln_source::fx::FxHashMap<ExprId, (usize, Diag)>,
     /// The always-non-null comparison warnings of a template definition,
     /// by the operand they point at: an instantiation sharing the
     /// non-dependent operand issues them again, as clang's rebuilt
