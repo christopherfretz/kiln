@@ -51,12 +51,24 @@ unset _WS _MAIN _cand
 # pool shared by every checkout on the box instead of a per-process -j, so
 # concurrent agents cannot over-commit memory. CARGO_BUILD_JOBS is left unset
 # then (cargo ignores it when it inherits a jobserver); it is the fallback.
-_JSF="${KILN_JOBSERVER_FIFO:-/run/kiln/jobserver.fifo}"
-if [ -p "$_JSF" ] && [ -z "${KILN_NO_JOBSERVER:-}" ]; then
+# A managed job server gives each build a terminal device instead of the one
+# fifo. KILN_JOBSERVER_FIFO may name one, and one that MAKEFLAGS names already
+# (this shell runs under such a server) stays, with the rest of MAKEFLAGS.
+_js_terminal() { [ -c "$1" ] && (exec 9<> "$1" && [ -t 9 ]) 2> /dev/null; }
+_JSF="${KILN_JOBSERVER_FIFO:-/run/kiln/jobserver.fifo}" _JSI=""
+case "${MAKEFLAGS:-}" in
+  *--jobserver-auth=fifo:*) _JSI="${MAKEFLAGS##*--jobserver-auth=fifo:}"; _JSI="${_JSI%% *}" ;;
+esac
+if [ -n "${KILN_NO_JOBSERVER:-}" ]; then
+  export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-8}"
+elif [ -z "${KILN_JOBSERVER_FIFO:-}" ] && _js_terminal "$_JSI"; then
+  unset CARGO_BUILD_JOBS
+elif [ -p "$_JSF" ] || _js_terminal "$_JSF"; then
   export MAKEFLAGS="--jobserver-auth=fifo:$_JSF"
   unset CARGO_BUILD_JOBS
 else
   export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-8}"
 fi
-unset _JSF
+unset _JSF _JSI
+unset -f _js_terminal
 export CARGO_BUILD_PIPELINING="${CARGO_BUILD_PIPELINING:-false}"

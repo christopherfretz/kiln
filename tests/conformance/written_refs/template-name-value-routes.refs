@@ -257,9 +257,9 @@
 105:16-105:17  type  'A' -> lib::A@18:8 q=105:11 in=a@105:19 routes=qual(lib@14:11->lib::A@18:8)
 105:22-105:25  nns  'lib' -> lib@14:11 in=d@105:30 routes=ord(::->lib@62:11)
 105:27-105:28  type  'D' -> lib::D@20:8 q=105:22 in=d@105:30 routes=qual(lib@14:11->lib::D@20:8)
-106:3-106:7  expr  'tmpl' -> qual::tmpl<A>@101:25 found=qual::tmpl@101:25 in=qual::inst@105:6 adl-ns=lib@14:11 adl-cls=lib::A@18:8 adl-bring=lib@14:11<-lib::A@18:8 routes=ord(qual@100:11->qual::tmpl@101:25)
+106:3-106:7  expr  'tmpl' -> qual::tmpl<A>@101:25 found=qual::tmpl@101:25 in=qual::inst@105:6 adl-ns=lib@14:11 adl-cls=lib::A@18:8 adl-bring=lib@14:11<-lib::A@18:8 routes=ord(qual@100:11->qual::tmpl@101:25) cand=ord(qual::tmpl@101:25)+adl(lib::tmpl@63:25)
 106:8-106:9  expr  'a' -> a@105:19 in=qual::inst@105:6
-107:3-107:7  expr  'tmpl' -> qual::tmpl<D>@101:25 found=qual::tmpl@101:25 in=qual::inst@105:6 adl-ns=lib@14:11 adl-cls=lib::D@20:8 adl-bring=lib@14:11<-lib::D@20:8 routes=ord(qual@100:11->qual::tmpl@101:25)
+107:3-107:7  expr  'tmpl' -> qual::tmpl<D>@101:25 found=qual::tmpl@101:25 in=qual::inst@105:6 adl-ns=lib@14:11 adl-cls=lib::D@20:8 adl-bring=lib@14:11<-lib::D@20:8 routes=ord(qual@100:11->qual::tmpl@101:25) cand=ord(qual::tmpl@101:25)+adl(lib::tmpl@63:25)
 107:8-107:9  expr  'd' -> d@105:30 in=qual::inst@105:6
 114:41-114:42  type  'T' -> T@114:22 in=(anonymous)@114:44
 117:14-117:18  base  'Base' -> Base@113:8 in=Fin@117:8 routes=ord(::->Base@113:8)

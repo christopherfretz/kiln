@@ -103,11 +103,13 @@ pp_module_cycle = Fatal (2) "cyclic dependency in module '{0}': {1}";
 pp_module_decl_in_header_unit = Error (0) "'module' declaration found while building header unit";
 pp_module_expected_name = Error (1) "expected a module name after '{0}'";
 pp_module_expected_semi = Error (0) "expected ';' after module name";
+pp_module_file_build = Fatal (3) "module file '{0}' was written by another build of kiln ({1}); this is build {2}: build the module file again";
 pp_module_file_clang = Fatal (1) "module file '{0}' was built by clang; kiln reads only its own module files";
 pp_module_file_config = Error (3) "module file '{0}' was built with '{1}' but the current compilation uses '{2}'";
 pp_module_file_config_mismatch = Fatal (1) "module file '{0}' cannot be loaded due to a configuration mismatch with the current compilation";
 pp_module_file_corrupt = Fatal (2) "module file '{0}' is corrupt: {1}";
 pp_module_file_format = Fatal (3) "module file '{0}' has format version {1}, expected {2}";
+pp_module_file_no_build = Fatal (1) "module file '{0}' cannot be read: this program has no kiln build identity: kiln was built without all of its sources ('--version' says 'Build: none'), or the program does not set kiln_pp::ModuleOptions::build";
 pp_module_file_not_found = Fatal (1) "module file '{0}' not found";
 // WP-2390: an overlay (spec/source.md "Overlay") replaces (WP-2391: or
 // removes) an input of an imported module file.

@@ -611,13 +611,16 @@ impl Cg<'_> {
             self.m.func_mut(f).align = Some(2);
         }
         // clang `SetLLVMFunctionAttributesForDefinition`: an `aligned(N)`
-        // / `alignas` function is `align N` (`Decl::getMaxAlignment`).
-        if thunk.is_none() {
-            let bits = kiln_abi::layout::decl_max_align(ast, d, self.target);
-            if bits >= 8 {
-                let func = self.m.func_mut(f);
-                func.align = Some(func.align.unwrap_or(1).max(bits / 8));
+        // / `alignas` function is `align N` (`Decl::getMaxAlignment`), any
+        // other one as `-falign-functions=` says.
+        let bits = kiln_abi::layout::decl_max_align(ast, d, self.target);
+        if bits < 8 {
+            if self.opts.function_align.is_some() {
+                self.m.func_mut(f).align = self.opts.function_align;
             }
+        } else if thunk.is_none() {
+            let func = self.m.func_mut(f);
+            func.align = Some(func.align.unwrap_or(1).max(bits / 8));
         }
         if thunk.is_none() {
             self.note_used_attrs(d, Value::func(f));

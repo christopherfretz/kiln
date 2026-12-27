@@ -1,4 +1,4 @@
-//! The start-up facts of a parsed unit (spec/ast.md §25.7, WP-5687):
+//! The start-up facts of a parsed unit (spec/ast.md §25.8, WP-5687):
 //! `ParsedUnit::static_init_facts` against the option that records the
 //! same facts during the parse, its order against the one in the emitted
 //! IR, and its refusals.
@@ -76,7 +76,7 @@ fn the_unit_is_read_after_the_call() {
                 assert_eq!(option, has == had, "{level} {option}: {had} {has}");
                 for v in &facts.variables {
                     let view = unit.front_end();
-                    let row = view.ast.decls.var(v.decl).unwrap().spec.static_init_fact().unwrap();
+                    let row = view.ast.static_init_fact_on(v.decl).unwrap();
                     assert_eq!((row.init, row.late), (v.init, v.late));
                 }
                 assert_eq!(unit.static_init_facts().as_ref(), Ok(&facts));
@@ -110,7 +110,7 @@ struct Seen {
 }
 
 /// Takes the unit apart: checks what holds for every answer (spec/ast.md
-/// §25.7) and returns it.
+/// §25.8) and returns it.
 fn seen(mut unit: ParsedUnit<'_, '_>) -> Seen {
     /// What is known of a declaration before the call.
     struct Before {
@@ -159,7 +159,7 @@ fn ask(cl: &[String], option: bool) -> Seen {
 }
 
 /// Whether the call's answer `call` keeps the contract against the
-/// option's (spec/ast.md §25.7): every field equal but the mark `late`,
+/// option's (spec/ast.md §25.8): every field equal but the mark `late`,
 /// whose set is a superset. The rows only the call marks, else what is
 /// wrong.
 fn agree(call: &Seen, option: &Seen) -> Result<Vec<DeclId>, String> {

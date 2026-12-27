@@ -273,6 +273,11 @@ impl FnState {
     }
 }
 
+/// What [`Sema::enter_var_initializer`] changed, for
+/// [`Sema::exit_var_initializer`].
+type VarInitState =
+    (u32, u32, Option<DeclId>, Option<usize>, Option<usize>, Option<crate::eval_ctx::EvalMark>);
+
 impl Sema<'_, '_> {
     /// Assigns the next 0-based `Ast::local_index` (spec/ast.md §4.2; WP-4833)
     /// to a newly declared block-scope variable `v` iff:
@@ -594,7 +599,9 @@ impl Sema<'_, '_> {
             let t = self.ast.exprs.get(e).ty();
             if self.ast.types.as_record(t).is_some() && !self.is_complete(t) {
                 let loc = self.ast.exprs.get(e).loc();
-                if !self.instantiation_fails(t, loc) && !self.is_complete(t) {
+                let place = self.expr_row_performer(e);
+                let fails = self.completing_in(place, loc, |s| s.instantiation_fails(t, loc));
+                if !fails && !self.is_complete(t) {
                     let msg =
                         self.diag(DiagId::sema_incomplete_type_required, loc).arg(self.ty_arg(t));
                     self.emit(msg);
@@ -1115,11 +1122,7 @@ impl Sema<'_, '_> {
     /// discarded statement for odr-use either (clang 19/20's
     /// `PotentiallyEvaluated` context without `InDiscardedStatement`,
     /// [`Sema::in_discarded_statement`]); a default-initialization is.
-    pub fn enter_var_initializer(
-        &mut self,
-        v: Option<DeclId>,
-        has_init: bool,
-    ) -> (u32, u32, Option<DeclId>, Option<usize>, Option<usize>) {
+    pub fn enter_var_initializer(&mut self, v: Option<DeclId>, has_init: bool) -> VarInitState {
         let keep_discarded = self.clang_compat >= 22;
         let (quiet, discarded) = self.func.as_mut().map_or((0, 0), |f| {
             let keep = if keep_discarded { f.discarded } else { 0 };
@@ -1130,20 +1133,16 @@ impl Sema<'_, '_> {
         let depr = std::mem::replace(&mut self.depr_init, v);
         let depr_level = has_init.then(|| self.begin_delayed_init_deprecation(v));
         let access_level = has_init.then(|| self.begin_delayed_init_access());
-        (quiet, discarded, depr, depr_level, access_level)
+        let eval = if has_init { self.enter_declaration_initializer() } else { None };
+        (quiet, discarded, depr, depr_level, access_level, eval)
     }
 
     /// After a variable's initializer.
     pub fn exit_var_initializer(
         &mut self,
-        (quiet, discarded, depr, depr_level, access_level): (
-            u32,
-            u32,
-            Option<DeclId>,
-            Option<usize>,
-            Option<usize>,
-        ),
+        (quiet, discarded, depr, depr_level, access_level, eval): VarInitState,
     ) {
+        self.exit_declaration_initializer(eval);
         if let Some(f) = self.func.as_mut() {
             f.rt_quiet = quiet;
             f.discarded = discarded;
@@ -1174,7 +1173,8 @@ impl Sema<'_, '_> {
     /// constant-evaluated expression (whose problems the Oven reports),
     /// or an immediate function context.
     pub(crate) fn runtime_diag_quiet(&self) -> bool {
-        self.unevaluated > 0
+        self.in_unevaluated()
+            || self.operand_default_arg_quiet()
             || self.constant_full_expr > 0
             || self.in_constant_evaluated()
             || self.func.as_ref().is_some_and(|f| f.rt_quiet > 0)
@@ -1221,7 +1221,20 @@ impl Sema<'_, '_> {
         self.builder().do_stmt(body, cond, loc, rparen)
     }
 
-    /// `for (init; cond; inc) body` ([stmt.for]).
+    /// The increment `e` of a `for`, before its body: a discarded-value
+    /// expression ([stmt.for]/1) and a full-expression of its own
+    /// ([intro.execution]/5). It must be complete before the body is
+    /// analyzed: a full-expression of the body would take what `e` left
+    /// pending (its immediate invocations, temporaries and potential
+    /// odr-uses) for its own (clang's `MakeFullDiscardedValueExpr` in
+    /// `ParseForStatement` and `TransformForStmt`; WP-6206).
+    pub fn act_on_for_increment(&mut self, e: ExprId) -> ExprId {
+        let e = self.discarded_value_checks(e);
+        self.act_on_full_expr(e)
+    }
+
+    /// `for (init; cond; inc) body` ([stmt.for]); `inc` as returned by
+    /// [`Sema::act_on_for_increment`].
     pub fn act_on_for(
         &mut self,
         init: Option<StmtId>,
@@ -1231,10 +1244,6 @@ impl Sema<'_, '_> {
         body: StmtId,
         loc: Loc,
     ) -> StmtId {
-        let inc = inc.map(|e| {
-            let e = self.discarded_value_checks(e);
-            self.act_on_full_expr(e)
-        });
         self.check_for_loop_analysis(cond_var, cond, inc, body);
         let data = LoopData { init, cond_var, cond, inc, body: Some(body) };
         self.builder().for_stmt(data, loc)
@@ -2606,8 +2615,12 @@ impl Sema<'_, '_> {
     /// and dropped there when `anchor` is unreachable; outside one, not
     /// emitted in the initializer of a constexpr variable or of a static
     /// data member's first, non-inline declaration (clang reads its
-    /// `ManglingContextDecl`).
+    /// `ManglingContextDecl`). Dropped where
+    /// [`Sema::operand_default_arg_quiet`].
     pub(crate) fn diag_if_reachable(&mut self, msg: kiln_diag::Diag, anchor: ExprId) {
+        if self.operand_default_arg_quiet() {
+            return;
+        }
         if let Some(st) = self.func.as_mut() {
             st.runtime_diags.push((msg, Some(anchor)));
             return;

@@ -2,6 +2,7 @@
 #![warn(missing_docs)]
 
 use kiln_source::Loc;
+use kiln_source::fx::FxHashSet;
 
 use crate::ids::{AttrId, DeclId, ListId};
 use crate::mem::{HeapSize, MemReport, MemRow};
@@ -987,6 +988,45 @@ impl AttrNode {
     }
 }
 
+/// What a unit's own pragmas and file-scope `asm` texts can do to any of
+/// its functions and variables, whatever they name (spec/ast.md §25.7).
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug, kiln_snap::Snap)]
+pub struct UnitEffects(u8);
+
+impl UnitEffects {
+    /// Nothing.
+    pub const NONE: Self = Self(0);
+    /// An address can be chosen, or be null, at load time.
+    pub const ADDRESSES: Self = Self(1);
+    /// Also a constant can be read at start-up.
+    pub const ALL: Self = Self(3);
+
+    /// The effects as a stored byte.
+    pub const fn bits(self) -> u8 {
+        self.0
+    }
+
+    /// The effects stored as `b` ([`Self::bits`]).
+    pub const fn from_bits(b: u8) -> Option<Self> {
+        match b {
+            0 => Some(Self::NONE),
+            1 => Some(Self::ADDRESSES),
+            3 => Some(Self::ALL),
+            _ => None,
+        }
+    }
+
+    /// True if every effect of `f` is there.
+    pub const fn contains(self, f: Self) -> bool {
+        self.0 & f.0 == f.0
+    }
+    /// Both.
+    #[must_use]
+    pub const fn with(self, f: Self) -> Self {
+        Self(self.0 | f.0)
+    }
+}
+
 /// Attribute nodes and the declaration → attributes map.
 #[derive(Debug, kiln_snap::Snap)]
 pub struct AttrArena {
@@ -996,6 +1036,10 @@ pub struct AttrArena {
     kinds: Vec<u64>,
     /// Attributes of declarations that have any (`HAS_ATTRS`).
     pub decl_attrs: ColdMap<DeclId, ListId>,
+    /// The declarations with a written attribute that no node of theirs
+    /// tells of ([`AttrArena::mark_dropped`]).
+    dropped: FxHashSet<DeclId>,
+    unit_effects: UnitEffects,
 }
 
 impl Default for AttrArena {
@@ -1011,6 +1055,8 @@ impl Default for AttrArena {
             }],
             kinds: Vec::new(),
             decl_attrs: ColdMap::new("decl_attrs"),
+            dropped: FxHashSet::default(),
+            unit_effects: UnitEffects::NONE,
         }
     }
 }
@@ -1105,6 +1151,28 @@ impl AttrArena {
         self.decl_attrs.get(d).copied().unwrap_or(ListId::EMPTY)
     }
 
+    /// Notes that an attribute written on `d` was not kept (kiln does not
+    /// know it, or a check dropped it), and that another compiler could
+    /// act on it: harmless ones make no note (spec/ast.md §25.7).
+    pub fn mark_dropped(&mut self, d: DeclId) {
+        let _ = self.dropped.insert(d);
+    }
+
+    /// Whether [`Self::mark_dropped`] noted `d`.
+    pub fn has_dropped(&self, d: DeclId) -> bool {
+        !self.dropped.is_empty() && self.dropped.contains(&d)
+    }
+
+    /// The effects noted by [`Self::add_unit_effects`].
+    pub fn unit_effects(&self) -> UnitEffects {
+        self.unit_effects
+    }
+
+    /// Notes what a pragma or a file-scope `asm` of this unit can do.
+    pub fn add_unit_effects(&mut self, e: UnitEffects) {
+        self.unit_effects = self.unit_effects.with(e);
+    }
+
     pub(crate) fn live_bytes(&self) -> u64 {
         crate::mem::VecDims::of("nodes", &self.nodes).live_bytes()
             + crate::mem::VecDims::of("kinds", &self.kinds).live_bytes()
@@ -1118,6 +1186,7 @@ impl HeapSize for AttrArena {
         r.push(MemRow::of_vec("nodes", &self.nodes));
         r.push(MemRow::of_vec("kinds", &self.kinds));
         r.push(self.decl_attrs.mem_row());
+        r.push(MemRow::of_set("dropped", &self.dropped));
         r
     }
 }

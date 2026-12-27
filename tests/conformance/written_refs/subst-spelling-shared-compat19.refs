@@ -122,22 +122,22 @@ keys  key=default:a::get_t@31:9<0UL, type-parameter-0-1[pack], decltype(as(declv
 keys  key=default:a::get_t@31:9<0UL, type-parameter-0-1[pack], decltype(as(declval<type-parameter-0-1[pack]>()))>#3 place=written:template@32:68
 keys  key=default:a::get_t@31:9<0UL, type-parameter-0-1[pack], decltype(as(declval<type-parameter-0-1[pack]>()))>#3 place=written:template@33:68
 keys  key=default:a::get_t@31:9<0UL, type-parameter-0-1[pack], decltype(as(declval<type-parameter-0-1[pack]>()))>#3 root[0]=alt_t<0UL, decltype(as(declval<Qs>()))>
-keys  key=default:a::get_t@31:9<0UL, type-parameter-0-1[pack], decltype(as(declval<type-parameter-0-1[pack]>()))>#3 spelling order-dependent arg[0]=written:0
-keys  key=default:a::get_t@31:9<0UL, type-parameter-0-1[pack], decltype(as(declval<type-parameter-0-1[pack]>()))>#3 spelling order-dependent arg[1]=written:Qs
-keys  key=default:a::get_t@31:9<0UL, type-parameter-0-1[pack], decltype(as(declval<type-parameter-0-1[pack]>()))>#3 spelling order-dependent arg[2]=canonical-only:default
-keys  key=default:a::get_t@31:9<0UL, type-parameter-0-1[pack], decltype(as(declval<type-parameter-0-1[pack]>()))>#3 spelling order-dependent arg-decltype[2.0]=written:decltype(as(declval<Qs>())) @30:57
-keys  key=default:a::get_t@31:9<0UL, type-parameter-0-1[pack], decltype(as(declval<type-parameter-0-1[pack]>()))>#3 spelling order-dependent decltype[0.0]=written:decltype(as(declval<Qs>())) @30:57
+keys  key=default:a::get_t@31:9<0UL, type-parameter-0-1[pack], decltype(as(declval<type-parameter-0-1[pack]>()))>#3 spelling arg[0]=written:0
+keys  key=default:a::get_t@31:9<0UL, type-parameter-0-1[pack], decltype(as(declval<type-parameter-0-1[pack]>()))>#3 spelling arg[1]=written:Qs
+keys  key=default:a::get_t@31:9<0UL, type-parameter-0-1[pack], decltype(as(declval<type-parameter-0-1[pack]>()))>#3 spelling arg[2]=canonical-only:default
+keys  key=default:a::get_t@31:9<0UL, type-parameter-0-1[pack], decltype(as(declval<type-parameter-0-1[pack]>()))>#3 spelling arg-decltype[2.0]=written:decltype(as(declval<Qs>())) @30:57
+keys  key=default:a::get_t@31:9<0UL, type-parameter-0-1[pack], decltype(as(declval<type-parameter-0-1[pack]>()))>#3 spelling decltype[0.0]=written:decltype(as(declval<Qs>())) @30:57
 keys  key=default:b::get_t@40:9<0UL, type-parameter-0-1[pack], decltype(as(declval<type-parameter-0-1[pack]>()))>#3 rows=0 unaccounted=0 cert=1
 keys  key=default:b::get_t@40:9<0UL, type-parameter-0-1[pack], decltype(as(declval<type-parameter-0-1[pack]>()))>#3 place=subst:alias:b::visit1_t@42:38<type-parameter-0-0, pack<type-parameter-0-1[pack]...>...>
 keys  key=default:b::get_t@40:9<0UL, type-parameter-0-1[pack], decltype(as(declval<type-parameter-0-1[pack]>()))>#3 place=subst:alias:b::visit2_t@41:38<type-parameter-0-0, pack<type-parameter-0-1[pack]...>...>
 keys  key=default:b::get_t@40:9<0UL, type-parameter-0-1[pack], decltype(as(declval<type-parameter-0-1[pack]>()))>#3 place=written:template@41:68
 keys  key=default:b::get_t@40:9<0UL, type-parameter-0-1[pack], decltype(as(declval<type-parameter-0-1[pack]>()))>#3 place=written:template@42:68
 keys  key=default:b::get_t@40:9<0UL, type-parameter-0-1[pack], decltype(as(declval<type-parameter-0-1[pack]>()))>#3 root[0]=alt_t<0UL, decltype(as(declval<Ws>()))>
-keys  key=default:b::get_t@40:9<0UL, type-parameter-0-1[pack], decltype(as(declval<type-parameter-0-1[pack]>()))>#3 spelling order-dependent arg[0]=written:0
-keys  key=default:b::get_t@40:9<0UL, type-parameter-0-1[pack], decltype(as(declval<type-parameter-0-1[pack]>()))>#3 spelling order-dependent arg[1]=written:Ws
-keys  key=default:b::get_t@40:9<0UL, type-parameter-0-1[pack], decltype(as(declval<type-parameter-0-1[pack]>()))>#3 spelling order-dependent arg[2]=canonical-only:default
-keys  key=default:b::get_t@40:9<0UL, type-parameter-0-1[pack], decltype(as(declval<type-parameter-0-1[pack]>()))>#3 spelling order-dependent arg-decltype[2.0]=written:decltype(as(declval<Ws>())) @39:57
-keys  key=default:b::get_t@40:9<0UL, type-parameter-0-1[pack], decltype(as(declval<type-parameter-0-1[pack]>()))>#3 spelling order-dependent decltype[0.0]=written:decltype(as(declval<Ws>())) @39:57
+keys  key=default:b::get_t@40:9<0UL, type-parameter-0-1[pack], decltype(as(declval<type-parameter-0-1[pack]>()))>#3 spelling arg[0]=written:0
+keys  key=default:b::get_t@40:9<0UL, type-parameter-0-1[pack], decltype(as(declval<type-parameter-0-1[pack]>()))>#3 spelling arg[1]=written:Ws
+keys  key=default:b::get_t@40:9<0UL, type-parameter-0-1[pack], decltype(as(declval<type-parameter-0-1[pack]>()))>#3 spelling arg[2]=canonical-only:default
+keys  key=default:b::get_t@40:9<0UL, type-parameter-0-1[pack], decltype(as(declval<type-parameter-0-1[pack]>()))>#3 spelling arg-decltype[2.0]=written:decltype(as(declval<Ws>())) @39:57
+keys  key=default:b::get_t@40:9<0UL, type-parameter-0-1[pack], decltype(as(declval<type-parameter-0-1[pack]>()))>#3 spelling decltype[0.0]=written:decltype(as(declval<Ws>())) @39:57
 token-less  32:74  builtin-conversion -> (builtin) in=a::visit1_t@32:38 how=builtin
 token-less  33:74  builtin-conversion -> (builtin) in=a::visit2_t@33:38 how=builtin
 token-less  41:74  builtin-conversion -> (builtin) in=b::visit2_t@41:38 how=builtin

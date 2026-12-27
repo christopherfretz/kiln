@@ -10,6 +10,7 @@
 use kiln_ast::DeclId;
 use kiln_ast::decl::{DeclKind, DefinitionBits};
 use kiln_ast::names::{DeclName, OverloadedOperator};
+use kiln_source::fx::FxHashSet;
 
 use super::SpecialKind;
 use crate::Sema;
@@ -114,7 +115,8 @@ impl Sema<'_, '_> {
     /// one is trivial, and its destructor is trivial and not deleted.
     /// Unlike clang, a class whose copy and move members are all deleted
     /// is not trivially copyable, and a deleted non-trivial member does
-    /// not make it non-trivially copyable.
+    /// not make it non-trivially copyable; closure types are the
+    /// exception (`holds_nontrivial_closure`).
     pub(crate) fn is_trivially_copyable_class(&self, r: DeclId) -> bool {
         use SpecialKind as K;
         let mut any = false;
@@ -125,7 +127,41 @@ impl Sema<'_, '_> {
             }
             any |= e.any;
         }
-        any && self.has_trivial_nondeleted_dtor(r)
+        any && self.has_trivial_nondeleted_dtor(r) && !self.holds_nontrivial_closure(r)
+    }
+
+    /// Whether complete class `r` is, or has as a base class or member
+    /// (elements of arrays included), a closure type that clang does not
+    /// call trivially copyable, while clang does not call `r` trivially
+    /// copyable either. The deleted copy assignment operator of a closure
+    /// with a capture ([expr.prim.lambda.closure]/13) counts by its
+    /// triviality here, unlike the deleted member of another class: the
+    /// standard library chooses the layout of `std::function` by this
+    /// property, and objects of other compilers share it (WP-5832).
+    fn holds_nontrivial_closure(&self, r: DeclId) -> bool {
+        // Each class once, however many paths lead to it.
+        let mut seen = FxHashSet::default();
+        let mut todo = vec![r];
+        while let Some(r) = todo.pop() {
+            let d = self.class_def(r);
+            let bits = self.defn_bits(d);
+            if bits.contains(DefinitionBits::TRIVIALLY_COPYABLE) || !seen.insert(d) {
+                continue;
+            }
+            if bits.contains(DefinitionBits::LAMBDA) {
+                return true;
+            }
+            let bases = self.ast.decls.bases(d, &self.ast.lists).map(|b| b.ty);
+            let fields = self
+                .ast
+                .members(d)
+                .filter(|&m| self.kind_of(m) == DeclKind::Field)
+                .filter_map(|m| self.ast.decls.get(m).ty());
+            todo.extend(
+                bases.chain(fields).filter_map(|q| self.defined_record(self.base_element(q))),
+            );
+        }
+        false
     }
 
     /// [class.prop]/2: complete class `r` is trivial: trivially copyable,

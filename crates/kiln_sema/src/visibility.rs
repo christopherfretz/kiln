@@ -192,6 +192,8 @@ impl Sema<'_, '_> {
     /// namespace-scope function or variable with external linkage, or a
     /// class (`tag`), that has no visibility attribute here or on a
     /// previous declaration takes the pragma's as an implicit attribute.
+    /// An explicit or partial specialization of a class template has no
+    /// previous declaration here (`Ast::class_keeps_own_attrs`, WP-5800).
     pub(crate) fn finish_visibility_attrs(
         &mut self,
         decl: DeclId,
@@ -206,7 +208,11 @@ impl Sema<'_, '_> {
         if own.is_none() && (!pragma || !matches!(self.ambient().vis_stack.last(), Some(Some(_)))) {
             return;
         }
-        let prior = self.prior_visibility_attr(decl);
+        let keeps_own = self.ast.class_keeps_own_attrs(decl);
+        if keeps_own && own.is_some() {
+            return;
+        }
+        let prior = if keeps_own { None } else { self.prior_visibility_attr(decl) };
         if let Some(i) = own {
             let node = *self.ast.attrs.get(attrs[i]);
             if let Some(def) = self.ast.definition(decl)
@@ -364,6 +370,14 @@ impl Sema<'_, '_> {
         if k == DeclKind::Var || k.is_function() {
             let a = self.ast.attrs.push(weak_pragma_attr(loc));
             self.builder().append_attrs(d, &[a]);
+        }
+        // g++ goes by the symbol. Another entity can have it, unless `d`
+        // is known to.
+        let has_symbol = found.decls.len() == 1
+            && (k == DeclKind::Var
+                || k.is_function() && kiln_abi::mangle::is_extern_c(&self.ast, d));
+        if !has_symbol {
+            self.ast.attrs.add_unit_effects(kiln_ast::attr::UnitEffects::ADDRESSES);
         }
     }
 
