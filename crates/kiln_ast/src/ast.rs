@@ -164,6 +164,10 @@ pub struct Ast {
     /// shows them and codegen reads them. Off by default; a setting of
     /// the unit, transient in snapshots.
     pub static_init_facts: bool,
+    /// The recorded facts and the values their evaluation gave (§25.3):
+    /// beside the declarations, never in them. Transient in snapshots and
+    /// in no module image.
+    pub(crate) static_init_records: crate::static_init::StaticInitRecords,
     /// The per-entity odr-use records behind [`Ast::odr_use`] (spec/ast.md
     /// §29.6, WP-5133). Off by default; transient in snapshots (a
     /// consumer that records marks a restored prefix unrecorded).
@@ -704,6 +708,7 @@ impl Ast {
             split_greaters: kiln_source::fx::FxHashSet::default(),
             builtin_literals: crate::builtin_literals::BuiltinLiterals::default(),
             static_init_facts: false,
+            static_init_records: crate::static_init::StaticInitRecords::default(),
             odr_uses: crate::odr_uses::OdrUses::default(),
             availability_target: None,
             eval_rejected: None,
@@ -2067,10 +2072,39 @@ impl Ast {
     /// definition. `None` when none is recorded: the unit did not record
     /// them (`-fkiln-static-init-facts`), the variable has neither static
     /// nor thread storage duration, no definition, or is in a dependent
-    /// context.
+    /// context; or it is retired (§5.1).
     pub fn static_init_fact(&self, d: DeclId) -> Option<crate::static_init::StaticInitFact> {
-        self.decls.var(d)?;
-        self.redecls_of(d).find_map(|r| self.decls.var(r)?.spec.static_init_fact())
+        self.static_init_record(d).map(|r| r.fact)
+    }
+
+    /// The value of variable `d`'s constant initializer, as the evaluation
+    /// behind its static-initialization fact gave it (§25.3). `None` when
+    /// no fact is recorded, the variable is not constant-initialized, or it
+    /// is zero-initialized with nothing to evaluate. The variable's own
+    /// `VarData::eval` holds what sema's checks evaluated, whether or not
+    /// facts are recorded.
+    pub fn static_init_value(&self, d: DeclId) -> Option<ConstValueId> {
+        self.static_init_record(d)?.value
+    }
+
+    /// The whole record behind [`Ast::static_init_fact`] and
+    /// [`Ast::static_init_value`], from any redeclaration of `d`.
+    pub fn static_init_record(&self, d: DeclId) -> Option<crate::static_init::StaticInitRecord> {
+        if self.decls.var(d)?.spec.is_retired() {
+            return None;
+        }
+        self.redecls_of(d).find_map(|r| self.static_init_records.get(r).copied())
+    }
+
+    /// Records `record` for the entity of variable `holder`, the
+    /// declaration that holds its initializer (else its definition),
+    /// replacing any recorded on it before (§25.3). No declaration changes.
+    pub fn set_static_init_record(
+        &mut self,
+        holder: DeclId,
+        record: crate::static_init::StaticInitRecord,
+    ) {
+        self.static_init_records.set(holder, record);
     }
 
     /// The previous declaration of `d`'s entity (a template's follows its
@@ -3362,6 +3396,9 @@ impl Ast {
             r.push(row);
         }
         if let Some(row) = self.builtin_literals.mem_row() {
+            r.push(row);
+        }
+        if let Some(row) = self.static_init_records.mem_row() {
             r.push(row);
         }
         r.push(MemRow::new(

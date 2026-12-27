@@ -1112,9 +1112,9 @@ pub enum VarPlaceholder {
 
 /// `VarData.spec`: `storage(3) tls(2) init_style(2) constexpr(1)
 /// constinit(1) inline(1) nrvo(1) exception_var(1) cxx_for_range(1)
-/// inline_implied(1) placeholder(2) static_init_fact(8) retired(1)` (the
-/// fact recorded by sema at the end of the unit when asked to, spec/ast.md
-/// §25).
+/// inline_implied(1) placeholder(2) unused(8) retired(1)`. The unused bits
+/// are always zero; `retired` stays above them because snapshots hold the
+/// raw word.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Default, Debug, kiln_snap::Snap)]
 pub struct VarSpec(u32);
 
@@ -1206,19 +1206,6 @@ impl VarSpec {
             | (1 << 6)
             | (1 << 5),
     );
-
-    /// The static-initialization fact recorded in bits 16 to 23
-    /// (spec/ast.md §25; [`DeclArena::set_static_init_fact`]), if any.
-    pub fn static_init_fact(self) -> Option<crate::static_init::StaticInitFact> {
-        crate::static_init::StaticInitFact::decode(self.0)
-    }
-
-    /// The specifiers without a static-initialization fact: what a module
-    /// image carries (the importer records its own).
-    #[must_use]
-    pub const fn without_static_init_fact(self) -> Self {
-        VarSpec(self.0 & !crate::static_init::FACT_MASK)
-    }
 }
 
 bit_accessors!(VarSpec:
@@ -3393,7 +3380,7 @@ impl DeclArena {
     /// Retires variable `v`, one sema made for a computation of its own and
     /// that no statement, binding, capture or record names (spec/ast.md
     /// §2.4, §5.1; WP-5619): it loses its initializer, if it has one, its
-    /// `constexpr`, evaluation state, static-initialization fact and
+    /// `constexpr`, evaluation state and
     /// `USED` / `REFERENCED` flags, and is marked, so that every accessor
     /// answers for it as for a variable declared without an initializer
     /// that nothing names, whatever its context
@@ -3409,7 +3396,7 @@ impl DeclArena {
         debug_assert!(self.var_is_synthesized(v), "{v:?} is written in the source");
         let d = self.var_mut(v);
         let had_init = d.init.take().is_some();
-        d.spec = d.spec.with_constexpr(false).without_static_init_fact().with_retired(true);
+        d.spec = d.spec.with_constexpr(false).with_retired(true);
         d.eval = VarEval::default();
         let n = &mut self.nodes[v.index() as usize];
         n.flags = n.flags.without(DeclFlags::MONOTONE.without(DeclFlags::INVALID));
@@ -3481,13 +3468,6 @@ impl DeclArena {
     pub fn clear_var_constexpr(&mut self, v: DeclId) {
         let d = self.var_mut(v);
         d.spec = d.spec.with_constexpr(false);
-    }
-
-    /// Records variable `v`'s static-initialization fact (spec/ast.md
-    /// §25), replacing any recorded before.
-    pub fn set_static_init_fact(&mut self, v: DeclId, fact: crate::static_init::StaticInitFact) {
-        let d = self.var_mut(v);
-        d.spec = VarSpec((d.spec.0 & !crate::static_init::FACT_MASK) | fact.encode());
     }
 
     /// `NotEvaluated → Evaluating` (§9.2). Returns the current state

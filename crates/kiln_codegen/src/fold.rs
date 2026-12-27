@@ -250,7 +250,7 @@ pub(crate) fn prepass(ast: &mut Ast, oven: &mut Oven, target: &Target) -> Folds 
             // Constant-initialized: sema's value of the initializer, not
             // evaluated again (none for a trivial default construction
             // whose object did not fold: zero-initialized all the same).
-            (Some(&var), Some(StaticInit::Constant)) => sema_any_value(b.ast, var),
+            (Some(&var), Some(StaticInit::Constant)) => b.ast.static_init_value(var),
             // Not constant-initialized, initialized statically: the same
             // fallback fold sema's decision ran.
             (_, Some(StaticInit::EarlyStatic)) => {
@@ -550,9 +550,8 @@ fn recorded_destruction(ast: &Ast, d: DeclId) -> Option<StaticDestruction> {
     ast.static_init_fact(d).and_then(|f| f.destruction)
 }
 
-/// The evaluated value sema recorded for variable `d`, `constexpr` or
-/// not: with a recorded constant-initialization fact it is the value of
-/// that initialization (spec/ast.md §25.2).
+/// The evaluated value sema's checks recorded for variable `d`
+/// (spec/ast.md §9.2), `constexpr` or not.
 fn sema_any_value(ast: &Ast, d: DeclId) -> Option<ConstValueId> {
     match ast.decls.var(d)?.eval.state() {
         kiln_ast::decl::VarEvalState::Value(c) => Some(c),
