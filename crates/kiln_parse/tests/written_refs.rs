@@ -49071,16 +49071,21 @@ const CONSTRAINT_VAR: &str = "var-init:isp_v<unsigned long>";
 /// value: every key whose answer changes reaches the variable's key by
 /// delegation, and the key of the instantiation that has no candidate is the
 /// same in both.
+///
+/// Where the check skips an operand without a template parameter, that is
+/// charged (§18.14.15): the partial specialization's key loses its
+/// certificate and the key of `dc` is not kept. WP-6315 follows up.
 #[test]
 fn wp5599_constraint_variable_edit_is_reached_by_delegation() {
     for compat in [19, 22] {
-        for constraint in [
-            "isp_v<unsigned long>",
+        // The constraint, and the world whose check skips an operand.
+        for (constraint, skips) in [
+            ("isp_v<unsigned long>", ""),
             // Named twice, also behind an operand that is not evaluated.
-            "isp_v<unsigned long> || isp_v<unsigned long>",
-            "isp_v<unsigned long> && isp_v<unsigned long>",
+            ("isp_v<unsigned long> || isp_v<unsigned long>", "matches"),
+            ("isp_v<unsigned long> && isp_v<unsigned long>", "fails"),
             // In a nested requirement.
-            "requires (T t) { requires isp_v<unsigned long>; t; }",
+            ("requires (T t) { requires isp_v<unsigned long>; t; }", "fails"),
         ] {
             let unit = |size| {
                 let partial = format!(
@@ -49097,11 +49102,16 @@ fn wp5599_constraint_variable_edit_is_reached_by_delegation() {
                     assert!(!w.reaches(k, CONSTRAINT_VAR), "{k} {ctx}");
                 }
                 for (dc, partial, sat) in CONSTRAINT_DC_MATCH {
-                    for k in [dc, partial, sat] {
-                        assert_eq!(w.certified(k), Some(true), "{k} {ctx}");
+                    let kept = world != skips;
+                    for k in [partial, sat] {
+                        assert_eq!(w.certified(k), Some(kept), "{k} {ctx}");
                     }
+                    assert_eq!(w.certified(dc), kept.then_some(true), "{dc} {ctx}");
                     assert!(w.reaches(partial, sat), "{partial} {ctx}");
                     assert!(w.reaches(sat, CONSTRAINT_VAR), "{sat} {ctx}");
+                    if !kept {
+                        continue;
+                    }
                     // A successful selection is read through the type's
                     // identity, for a dependent constraint too: only the
                     // failed one is delegated to by `dc`.
@@ -49549,7 +49559,10 @@ template <class T> constexpr bool dc = __is_constructible(T);
                 );
                 let w = ConstraintKeys::parse(&unit, compat);
                 let ctx = format!("{key} compat={compat}:\n{unit}\n{}", w.dump);
-                assert_eq!(w.certified(key), Some(certified), "{ctx}");
+                // WP-6315: a nested requirement without a dependent name that
+                // is not satisfied counts as skipped, and is charged.
+                let skipped = size == 8 && constraint.starts_with("requires { requires sizeof(T)");
+                assert_eq!(w.certified(key), Some(certified && !skipped), "{ctx}");
                 let vars: Vec<&str> = w.keys[key]
                     .1
                     .iter()
@@ -49877,7 +49890,9 @@ static_assert(C<short> == {});
                 for compat in [19, 22] {
                     let w = ConstraintKeys::parse(&unit, compat);
                     let ctx = format!("compat={compat}\n{unit}\n{}", w.dump);
-                    assert_eq!(w.certified("sat:C<short>"), Some(!charged), "{ctx}");
+                    // A requirement that fails is charged (WP-5745).
+                    let failed = size == 2 && operand.starts_with("requires");
+                    assert_eq!(w.certified("sat:C<short>"), Some(!charged && !failed), "{ctx}");
                     if !charged {
                         for k in ["partial:bv<short *>", "sat:bv<short>", "var-init:isp_v<short>"] {
                             assert!(w.reaches("sat:C<short>", k), "{k} {ctx}");
@@ -50370,6 +50385,8 @@ int answer[r ? 1 : 2];
     }
 }
 
+// A charge after the satisfied left side of `||`, the unsatisfied one of `&&`
+// or a failed nested requirement is that of a skipped operand (WP-6315).
 const WP5599_CONSTRAINT_FORMS: [(&str, [&str; 3]); 14] = [
     (
         "isp_v<unsigned long>",
@@ -50391,14 +50408,14 @@ const WP5599_CONSTRAINT_FORMS: [(&str, [&str; 3]); 14] = [
         "isp_v<unsigned long> || isp_v<unsigned long>",
         [
             "yes yes partial sat:F<short, char> var-init:isp_v<unsigned long>",
-            "yes yes partial sat:F<short, char> var-init:isp_v<unsigned long>",
+            "yes no partial! sat:F<short, char>! var-init:isp_v<unsigned long>",
             "yes no partial! sat:F<short, char>!",
         ],
     ),
     (
         "isp_v<unsigned long> && yes_v<int>",
         [
-            "yes yes partial sat:F<short, char> var-init:isp_v<unsigned long>",
+            "yes no partial! sat:F<short, char>! var-init:isp_v<unsigned long>",
             "yes no partial! sat:F<short, char>! var-init:isp_v<unsigned long>",
             "yes no partial! sat:F<short, char>!",
         ],
@@ -50407,7 +50424,7 @@ const WP5599_CONSTRAINT_FORMS: [(&str, [&str; 3]); 14] = [
         "isp_v<unsigned long> || noexcept(isp_v<T>)",
         [
             "yes yes partial sat:F<short, char> var-init:isp_v<unsigned long>",
-            "yes yes partial sat:F<short, char> var-init:isp_v<unsigned long>",
+            "yes no partial! sat:F<short, char>! var-init:isp_v<unsigned long>",
             "yes no partial! sat:F<short, char>!",
         ],
     ),
@@ -50454,7 +50471,7 @@ const WP5599_CONSTRAINT_FORMS: [(&str, [&str; 3]); 14] = [
     (
         "requires (T t) { requires isp_v<unsigned long>; t; }",
         [
-            "yes yes partial sat:F<short, char> var-init:isp_v<unsigned long>",
+            "yes no partial! sat:F<short, char>! var-init:isp_v<unsigned long>",
             "yes yes partial sat:F<short, char> var-init:isp_v<unsigned long>",
             "yes no partial! sat:F<short, char>!",
         ],

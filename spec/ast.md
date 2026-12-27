@@ -22014,6 +22014,11 @@ Over-reporting is acceptable; under-reporting is a defect.
     the delegation to the variable's `VarInit` key, or charges where there is none. Such a
     constraint's region is therefore never provably trivial: the satisfaction key opens although the
     constraint has no dependent entry, and so does the `Alias` key of an alias template it constrains.
+    Such a key is also charged for what the check skips (§18.14.15), since a skipped operand without
+    a template parameter counts as `unknown` there: the right side of
+    `requires (v<long> || v<long>)` after a satisfied left side, or the nested requirement in
+    `requires { requires sizeof(T) == 2 + v<long>; }` when it is not satisfied. That loses a
+    certificate and makes none wrong (WP-6315).
     A part of a constraint that has no template parameter can also be decided where it is written,
     outside every key: a requires-expression, whose nested requirement `requires v<long>` is
     evaluated there and leaves one answer, or an operand that leaves a type, such as the array bound
