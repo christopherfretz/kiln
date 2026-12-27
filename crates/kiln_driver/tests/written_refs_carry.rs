@@ -977,9 +977,9 @@ fn preferred_type_arguments_keep_the_image() {
     std::fs::write(dir.join("pt.cppm"), module).unwrap();
     std::fs::write(dir.join("use.cpp"), "import pt;\nS s;\nG<S> g;\n").unwrap();
     let unit = ["-x", "c++-module", "pt.cppm", "-o", "pt.pcm"];
-    let make = ["-std=c++20", "-fkiln-bmi-image", "-fkiln-written-refs", "--precompile"];
-    let made = kiln(&dir, &[&make[..], &unit].concat());
-    assert_eq!(made.code, 0, "{}", made.stderr);
+    let precompile = ["-std=c++20", "-fkiln-bmi-image", "-fkiln-written-refs", "--precompile"];
+    let built = kiln(&dir, &[&precompile[..], &unit].concat());
+    assert_eq!(built.code, 0, "{}", built.stderr);
     let import = ["-std=c++20", "-fsyntax-only", "-v", "-fkiln-dump-written-refs", "use.cpp"];
     let image =
         kiln(&dir, &[&import[..], &["-fkiln-bmi-image", "-fmodule-file=pt=pt.pcm"]].concat());
