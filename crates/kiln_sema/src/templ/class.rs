@@ -3756,6 +3756,9 @@ impl Sema<'_, '_> {
     /// local class's member function; a lambda has). Before clang 22 each
     /// initializer is a context of its own that no statement discards.
     pub(crate) fn default_use_discarded(&self) -> bool {
+        if self.in_discarded_trial() {
+            return true;
+        }
         self.clang_compat >= 22
             && !self.in_unevaluated()
             && (self.func.as_ref().is_some_and(|f| f.discarded > 0 || f.in_discarded_class)
