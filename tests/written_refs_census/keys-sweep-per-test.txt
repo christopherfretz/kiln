@@ -479,9 +479,6 @@ tests/conformance/support.srcloc/macro-end-coroutine-run.cpp unrecorded-selectio
 tests/conformance/support.srcloc/macro-end-table-19-run.cpp unrecorded-selection=143
 tests/conformance/support.srcloc/macro-end-table-run.cpp unrecorded-selection=73
 tests/conformance/temp.alias/inst-dependent-value-kinds-run.cpp unrecorded-selection=2
-tests/conformance/temp.alias/inst-dependent-value-pack-forms-run.cpp unswept:spec-replay=2
-tests/conformance/temp.alias/inst-dependent-value-pack-named-function.cpp unswept:spec-replay=1
-tests/conformance/temp.alias/inst-dependent-value-pack-run.cpp unswept:spec-replay=1
 tests/conformance/temp.alias/inst-dependent-value-run.cpp unrecorded-selection=5
 tests/conformance/temp.alias/nested-name-alias-of-member-typedef-controls.cpp unrecorded-selection=2
 tests/conformance/temp.arg.general/default-after-instantiation-dependent-argument.cpp unrecorded-selection=1

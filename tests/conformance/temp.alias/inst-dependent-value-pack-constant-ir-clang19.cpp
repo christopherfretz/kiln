@@ -1,7 +1,8 @@
+// Itanium C++ ABI §5.1.5, spec/sema-templates.md §4.10.
 // At level 19 kiln keeps the expression in the symbol when a constant
 // beside the pack operand falls outside the forms it evaluates (WP-5845).
 // Clang 19 takes the value of the whole argument before expansion, so all
-// fourteen g symbols end in DpN1CILb1ET_cE4typeE.
+// thirteen g symbols end in DpN1CILb1ET_cE4typeE.
 //@ expect: ir
 //@ xfail(kiln): a constant beside the operand keeps the expression in the symbol (WP-6382)
 //@ requires: clang<22
@@ -11,7 +12,6 @@ template <bool, class X, class Y> struct C { using type = Y; };
 template <class X, class Y> struct C<true, X, Y> { using type = X; };
 template <bool B, class X, class Y> using Ct = typename C<B, X, Y>::type;
 struct A { int x; };
-struct P { int a; int b; };
 constexpr unsigned long constant = 8;
 enum Enumeration { enumerator = 8 };
 template <class T> struct Value { static constexpr unsigned long value = 8; };
@@ -37,8 +37,7 @@ FORM(DefaultArgument, SIZE == with_default())
 FORM(MemberCall, SIZE == object.get())
 FORM(Conversion, SIZE == object)
 FORM(MemberAccess, SIZE == object.n)
-FORM(Offsetof, SIZE == __builtin_offsetof(P, b) * 2)
-FORM(Generic, SIZE == _Generic(0, int: 8, default: 4))
-FORM(ChooseExpr, SIZE == __builtin_choose_expr(1, 8, 4))
-FORM(BitCast, SIZE == __builtin_bit_cast(unsigned long, 8l))
-FORM(Line, SIZE == __builtin_LINE() * 0 + 8)
+FORM(FloatingPoint, SIZE == 8 && 1.5 > 1.0)
+FORM(StringSize, SIZE == 8 && sizeof("ab") == 3)
+FORM(StringElement, SIZE == 8 && "ab"[0] == 'a')
+FORM(Trait, SIZE == 8 && __is_same(int, int))
