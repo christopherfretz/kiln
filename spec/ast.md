@@ -21963,7 +21963,11 @@ or named by the key's arguments (`Y<int>`), is recorded by its name only: its
 instantiation is a substitution, and what that looked up has its own record or
 is counted as unaccounted. `cert=1` does not say the list of places is
 complete; a key with an unplaced place is marked place-incomplete.
-A completion writes no row of its own, whatever asked for it. For a key over
+A completion writes no row of its own, whatever asked for it. A check over
+just a cast to a reference to the operand's own type has a key when that type
+can require completing a class made from a template. The completion counts
+there even if another check asked first. A reader of the cached result cannot
+certify a check that depends on that unaccounted completion. For a key over
 `sizeof(u)`, over `static_cast<B &>(u)` for a base `B`, or over
 `static_cast<U &>(u)` (spec/sema.md, "Which class a cast completes"; WP-6353)
 the rows of the class's body stand under `spec=` of the class, and a miss in it
@@ -22120,12 +22124,15 @@ no key when it names nothing.
   `__is_pointer_interconvertible_base_of`, `__is_polymorphic`,
   `__is_standard_layout`, and, for their second operand,
   `__is_base_of` and `__builtin_is_virtual_base_of`. A cast of a number, an
-  enumeration or a pointer to a number or enumeration, the destruction of any
-  of these (`x.~T()`), and a cast to a reference to the operand's own type
-  (`static_cast<T &&>(x)`) select nothing either; the type after substitution
-  decides, and a class, an array and a cast between pointers count. Every
-  other trait, a
-  lambda, a statement expression and any kind of expression added later count
+  enumeration or a pointer to a number or enumeration and the destruction
+  of any of these (`x.~T()`) select nothing either. A cast binding a reference
+  to the operand's own type (`static_cast<T &&>(x)`) selects nothing only if the
+  operand's type after substitution cannot require completing a class made
+  from a template. A specialization, a member class of one and an array of
+  either count even through a reference. A class written outside templates,
+  a pointer and a number stay exempt for this binding. A cast between
+  pointers still counts. Every other trait, a lambda, a statement expression
+  and any kind of expression added later count
   as selecting. So `requires (sizeof(x) == 4)` gives no key for `int` and
   gives one for a specialization of a class template.
   The check of an implicit deduction guide is never trivial: once deduction
@@ -22158,7 +22165,11 @@ no key when it names nothing.
     accounted for its names and operators alone, and such a selection that
     failed is not shown (WP-5788). The substitution of an alias template or of
     a default template argument, and the operand of `^^`, are not checked for
-    selections without a token (WP-5786).
+    selections without a token (WP-5786). At level 19, after an earlier
+    use of `R<X<int>>` for `template<class U> using R =
+    decltype(static_cast<U &>(*static_cast<U *>(nullptr)));`, a concept
+    that names the alias can be certified even when its answer depends on
+    a friend defined by completing `X<int>` in the cast.
   - What the constraint itself names, and not through an argument, is not
     substituted. It counts when it is one of these and not closed ("Closed
     types" below): the type that `sizeof` or `alignof` asks about, a type that a trait

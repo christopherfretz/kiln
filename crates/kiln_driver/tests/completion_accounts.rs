@@ -46,6 +46,7 @@ delete_array --* --* delete[] p
 static_cast_base --* --* static_cast<B *>(p)
 static_cast_down --* --* static_cast<T *>(b)
 static_cast_ref --* --* static_cast<B &>(r)
+static_cast_own_ref -- -- static_cast<T &>(r)
 dynamic_cast_base --* --* dynamic_cast<B *>(p)
 c_cast_base -- -- (B &)r
 conv_arg_ptr --* --* gb(p)
@@ -722,6 +723,54 @@ fn certified_in_any_order(name: &str, source: &str, of: &[&str]) -> BTreeMap<Str
     all.unwrap()
 }
 
+/// [temp.inst], [expr.static.cast]. Completing X<int> makes its friend
+/// visible. A cached check of the cast must carry that dependency to both
+/// readers, even when a different check completed the class first.
+#[test]
+fn a_cast_to_the_same_class_counts_its_completion_in_any_order() {
+    const SOURCE: &str = r"
+struct Tag1 { friend constexpr int flag(Tag1); };
+template<class T> struct X { T *p;
+#ifdef FLIP
+    friend constexpr int flag(Tag1) { return 1; }
+#endif
+};
+template<int> struct B {};
+template<class U> concept One = BODY;
+template<class U, class V> concept A = requires { requires One<U>; typename B<flag(V{})>; };
+template<class U, class V> concept A2 = requires { requires One<U>; typename B<flag(V{})>; };
+#if ORDER == 1
+constexpr bool pre = One<X<int>>;
+#elif ORDER == 2
+constexpr bool pre = A2<X<int>, Tag1>;
+#elif ORDER == 3
+static_assert(sizeof(X<int>) > 0);
+#endif
+constexpr bool a = A<X<int>, Tag1>;
+#if ORDER != 2
+constexpr bool other = A2<X<int>, Tag1>;
+#endif
+#ifdef FLIP
+static_assert(a);
+#else
+static_assert(!a);
+#endif
+";
+    for body in [
+        "requires(U &u) { static_cast<U &>(u); }",
+        "requires(U &u) { static_cast<U &&>(u); }",
+        "requires(U (&a)[2]) { static_cast<U (&)[2]>(a); }",
+    ] {
+        let found = certified_in_any_order(
+            "completion-accounts-own-cast",
+            &SOURCE.replace("BODY", body),
+            &["sat:One", "sat:A"],
+        );
+        let expected = ["sat:One<X<int>>", "sat:A<X<int>, Tag1>", "sat:A2<X<int>, Tag1>"];
+        assert_eq!(found, expected.map(|key| (key.to_owned(), false)).into(), "{body}");
+    }
+}
+
 /// A trait counts its operand, made from a template, and a class template
 /// around such a base: an explicit specialization of `Q` turns every answer
 /// round, and neither an alias nor a concept that asks is certified with it
@@ -981,6 +1030,44 @@ fn a_reference_member_counts_for_every_trait_that_is_not_listed_in_any_order() {
         &["alias:K"],
     );
     assert_eq!(found, expected);
+}
+
+/// KNOWN FALSE (WP-5786). At 19 an earlier use of the alias can hide
+/// the completion from the reader, whose answer depends on that friend.
+#[test]
+fn a_cast_in_an_alias_can_leave_the_reader_wrongly_certified() {
+    let dir = scratch("completion-accounts-cast-alias");
+    let source = r"
+struct Tag1 { friend constexpr int flag(Tag1); };
+template<class T> struct X { T *p;
+#ifdef FLIP
+    friend constexpr int flag(Tag1) { return 1; }
+#endif
+};
+template<int> struct B {};
+template<class U> using R = decltype(static_cast<U &>(*static_cast<U *>(nullptr)));
+template<class U, class V> concept A = requires { typename R<U>; typename B<flag(V{})>; };
+using Pre = R<X<int>>;
+constexpr bool a = A<X<int>, Tag1>;
+#ifdef FLIP
+static_assert(a);
+#else
+static_assert(!a);
+#endif
+";
+    std::fs::write(dir.join("t.cpp"), source).unwrap();
+    for level in ["22", "19"] {
+        for flip in ["-DFLIP", "-UFLIP"] {
+            let args = [flip, "-fsyntax-only", "-fkiln-dump-written-refs", "t.cpp"];
+            let found = accounts(&kiln(&dir, level, &args).0, &["sat:A"]);
+            let account = &found["sat:A<X<int>, Tag1>"];
+            assert_eq!(
+                is_certified(account),
+                level == "19" && flip == "-DFLIP",
+                "{level} {flip}: {account}"
+            );
+        }
+    }
 }
 
 /// KNOWN FALSE, to be cured by WP-5834: a trait that stands where the alias

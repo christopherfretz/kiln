@@ -1506,9 +1506,8 @@ fn the_size_of_a_class_written_outside_templates_selects_nothing() {
 }
 
 /// Converting a number or a pointer to a number and destroying one select no
-/// function, and a cast to a reference to the operand's own type binds it. The
-/// same forms count for a class, and so does a cast between pointers, which
-/// can look at the bases of what they point to.
+/// function. Binding a reference to the operand's own type can complete a
+/// class made from a template. A cast between pointers can look at bases.
 #[test]
 fn a_conversion_or_a_destruction_selects_for_a_class_only() {
     let types = "struct D { operator int() const; }; struct F : D { F(int); }; enum E { e };\n\
@@ -1556,7 +1555,15 @@ fn a_conversion_or_a_destruction_selects_for_a_class_only() {
         ("requires(T &t) { bool(t); }", "int[2]", "", true),
         ("requires(T t) { T(); }", "int", "", false),
         ("requires(T &&t) { static_cast<T &&>(t); }", "D", "", false),
-        ("requires(T &&t) { static_cast<T &&>(t); }", "X<int>", "", false),
+        ("requires(T &&t) { static_cast<T &&>(t); }", "X<int>", "", true),
+        ("requires(T &t) { static_cast<T &>(t); }", "X<int>", "", true),
+        ("requires(T &t) { static_cast<T &>(t); }", "D", "", false),
+        ("requires(T &t) { static_cast<T &>(t); }", "X<int> *", "", false),
+        ("requires(T (&a)[2]) { static_cast<T (&)[2]>(a); }", "X<int>", "", true),
+        ("requires(T (&a)[2]) { static_cast<T (&)[2]>(a); }", "D", "", false),
+        ("requires(T &t) { noexcept(static_cast<T &>(t)); }", "X<int>", "", true),
+        ("requires(T &t) { (T &)t; }", "X<int>", "", true),
+        ("requires(T &t) { (T &)t; }", "D", "", false),
         ("requires(const T &t) { static_cast<T>(t); }", "D", "", true),
         ("(requires(const T &t) { static_cast<T &&>(t); } || true)", "D", "", true),
     ];
