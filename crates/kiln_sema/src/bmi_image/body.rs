@@ -3543,13 +3543,15 @@ impl Writer<'_, '_, '_> {
                 _ => return Err("a template"),
             }
         }
-        let spec = vd.spec;
+        let spec = vd.spec.without_init_verdicts();
         let bits = spec.bits();
         if var_spec(bits) != Some(spec) {
             return Err("a variable with specifiers the image does not carry");
         }
         let ty = self.qref(ast.decls.get(d).ty().ok_or("a malformed variable")?)?;
         let eval = match vd.eval.state() {
+            // The importer decides it as sema did (spec/ast.md §25.5).
+            VarEvalState::NotConstant | VarEvalState::Value(_) if vd.spec.is_init_noted() => NONE,
             VarEvalState::NotEvaluated => NONE,
             VarEvalState::NotConstant => NOT_CONST,
             // An aggregate value is recomputed by the importer on use.

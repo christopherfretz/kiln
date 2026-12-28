@@ -866,11 +866,11 @@ impl Cg<'_> {
                 // A `bool` vector member (or array of them) is its
                 // `<N x i1>` constant.
                 // GNU: an initialized flexible array member's elements
-                // (folded on their own, `fold::flexible_elements_init`)
+                // (folded on their own, `Ast::flexible_elements_init`)
                 // extend the constant past the object.
                 if let Some(x) = sub
                     && let Some(c) = self.folds.get(x)
-                    && Some(x) == e.and_then(|l| crate::fold::flexible_elements_init(ast, l))
+                    && Some(x) == e.and_then(|l| ast.flexible_elements_init(l))
                 {
                     let xt = ast.exprs.get(x).ty();
                     out.push((at, self.const_value(c, xt, Some(x), false)?));
@@ -1206,12 +1206,10 @@ impl Cg<'_> {
         };
         let fq = self.ast.decls.get(f).ty().expect("field type");
         // GNU: an initialized flexible array member (folded on its own,
-        // `fold::flexible_elements_init`) is its elements, past the
+        // `Ast::flexible_elements_init`) is its elements, past the
         // union's size if it must be (clang `{ [4 x i32] }`).
         let fam = sub
-            .filter(|&x| {
-                ile.and_then(|l| crate::fold::flexible_elements_init(self.ast, l)) == Some(x)
-            })
+            .filter(|&x| ile.and_then(|l| self.ast.flexible_elements_init(l)) == Some(x))
             .and_then(|x| self.folds.get(x).map(|c| (x, c)));
         // An active bit-field is written through clang's
         // `ConstantAggregateBuilder::addBits` (`AppendBitField`): one

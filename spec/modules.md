@@ -2214,7 +2214,7 @@ Values nest at most 48 levels, like keys (an entry's value has no length cap).
 - **Versioned.** Version 1 (WP-985) had no marker, version or
   instantiation table, and no `inst` field; its first word is the path
   count, never `0xffffffff`. The reader reads version 1 as written (every
-  entry at index 0) and accepts versions 1 through 34. Version 2 (WP-1046)
+  entry at index 0) and accepts versions 1 through 35. Version 2 (WP-1046)
   is version 3 without tags 5–10 and the `U` entity. Version 3 (WP-1047)
   omits the forms marked version 4 above. Version 4 omits pointer flag
   bit 2, version 5 omits tag 11, and version 6 omits tag-11 data member
@@ -2241,6 +2241,10 @@ Values nest at most 48 levels, like keys (an entry's value has no length cap).
   the instantiated enumeration (WP-5944, spec/sema-templates.md).
   Version 34 also requires the size of an array of enumerations written before
   the enumeration was aligned, in `offsetof` (WP-6345, spec/sema.md §4.2).
+  Version 35 also requires a variable's initializer to be decided at its
+  declaration, and arithmetic on addresses in an array of unknown bound to
+  fold (WP-5584): an older file can hold the other value of a
+  `__builtin_constant_p` and of what depends on it.
   Capsule replay validates earlier sections and recomputes their constants
   from source. Only carried keys are written.
   Instantiation keys that no kept entry uses are dropped and the rest
@@ -6394,7 +6398,15 @@ unit-level reason prints "image census for '<module>': no image:
 refused top-level declaration in source order, "refused: <example>:
 <reason>", for per-header tables.
 
-**Versioning and the fingerprint.** Version 294 (WP-6345) has the layout of
+**Versioning and the fingerprint.** Version 295 (WP-5584) has the layout of
+version 294; an inline variable's stored value changed, and with it the
+start-up word an importer gives the variable (the word itself is not stored).
+The value is decided at the declaration (spec/ast.md §25.1), so a variable
+whose initializer uses something defined later in the unit is not
+constant-initialized. An older image holds the value computed at the end of the
+unit, which an importer would emit.
+
+Version 294 (WP-6345) has the layout of
 version 293. An older image can hold values and template arguments computed
 from an `offsetof` that rounded up the size of an array of an enumeration
 aligned later.

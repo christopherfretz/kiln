@@ -703,6 +703,7 @@ correct compile either way (`tests/pch_snapshot.rs` `cross_version`):
 | another or missing qualified route origins policy in C++ | warning `-Wpch-snapshot-unused` (`written-reference qualified route origins differ`), replay even with `-fno-validate-pch` |
 | another or missing enum fact evidence policy in C++ | warning `-Wpch-snapshot-unused` (`written-reference enum fact evidence differs`), replay even with `-fno-validate-pch` |
 | another or missing folded operand coverage policy in C++ | warning `-Wpch-snapshot-unused` (`written-reference folded operand coverage differs`), replay even with `-fno-validate-pch` |
+| another or missing static initialization verdict policy in C++ | warning `-Wpch-snapshot-unused` (`static initialization verdicts differ`), replay even with `-fno-validate-pch` |
 | another or missing spelling comparison policy in C++ | warning `-Wpch-snapshot-unused` (`written-reference spelling comparison differs`), replay even with `-fno-validate-pch` |
 | another or missing unplaced key charge policy in C++ | warning `-Wpch-snapshot-unused` (`written-reference unplaced key charges differ`), replay even with `-fno-validate-pch` |
 | `-fkiln-omit-completion-places-for-testing` on one side only, in C++ | warning `-Wpch-snapshot-unused` (`written-reference completion places differ`), replay even with `-fno-validate-pch` |
@@ -750,6 +751,7 @@ same state agree (`tests/pch_snapshot.rs` `identity_components`;
 | written-reference qualified route origins | `1` since WP-5214, present in C++ | all visible origins of the same qualified lookup winner before result coalescing (spec/ast.md §18.16.6) |
 | written-reference enum fact evidence | `2` since WP-5111, present in C++ | extent and key accounting for reads of enum size, alignment, underlying and promoted types (spec/ast.md §18.14.11) |
 | written-reference folded operand coverage | `1` since WP-5244, present in C++ | marks dependent names inside instantiation-dependent arguments omitted from later substitution (spec/ast.md §18.19) |
+| static initialization verdicts | `1` since WP-5584, present in C++ | whether a variable of static or thread storage in the prefix holds the verdict taken at its declaration (`VarData.eval`, `VarSpec::is_init_final`, `VarSpec::is_dtor_final`; spec/ast.md §25.1), including when the producer lacks a commit ID |
 | written-reference unplaced key charges | `3` since WP-6366 (`1` in WP-5838, `2` in WP-5819), present in C++ | the account of a key with a bare missing place is charged by one, and a completion no type names has a place, so its key is not charged (spec/ast.md §18.14.12); a key is charged by one for a class that it completes and does not name (§18.14.11) |
 | written-reference completion places | `omitted for testing` since WP-5819, present in C++ only with `-fkiln-omit-completion-places-for-testing` | keys whose places the option took away (spec/driver.md "Omitted completion places") |
 | written-reference spelling comparison | `1` since WP-5693, present in C++ | the `order_dependent` flag of a key's spelling record, set by a comparison of template parameters by identity and not by name (spec/ast.md §18.14.13) |

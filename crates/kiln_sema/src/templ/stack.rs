@@ -472,7 +472,7 @@ impl InstantiationStack {
 
     /// The frames of the item being processed, outermost first: in the
     /// drain, the ones above the kept frames ([`Self::drain_base`]).
-    fn own_frames(&self) -> &[InstFrame] {
+    pub(crate) fn own_frames(&self) -> &[InstFrame] {
         let base = if self.drain_phase { self.drain_base as usize } else { 0 };
         self.frames.get(base..).unwrap_or(&[])
     }
@@ -568,6 +568,11 @@ impl InstantiationStack {
             }
         }
         (out, FrameChain::Partial)
+    }
+
+    /// Where the outermost instantiation being done was required from.
+    pub(crate) fn outermost_poi(&self) -> Option<Loc> {
+        self.frames.first().map(|f| f.poi).filter(|l| l.is_valid())
     }
 
     /// Number of frames.

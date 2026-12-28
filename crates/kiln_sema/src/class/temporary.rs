@@ -340,6 +340,9 @@ impl Sema<'_, '_> {
     /// record its mark makes.
     pub(crate) fn mark_function_referenced_as(&mut self, f: DeclId, loc: Loc, kind: OdrUseKind) {
         self.note_function_reference(f, loc);
+        if !self.in_template() {
+            self.note_need(f, loc);
+        }
         if self.in_unevaluated_constant() {
             self.define_for_constant_evaluation(f, loc);
             return;

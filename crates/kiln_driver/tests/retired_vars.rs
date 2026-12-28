@@ -522,6 +522,7 @@ fn a_retired_variable_has_no_static_initialization_fact() {
     use kiln_ast::static_init::{StaticDestruction, StaticInit, StaticInitFact};
     let zero = StaticInitFact {
         init: StaticInit::Constant,
+        late: false,
         destruction: Some(StaticDestruction::Trivial),
     };
     let dir = scratch::scratch("retired-facts");

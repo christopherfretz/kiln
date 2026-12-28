@@ -1026,6 +1026,13 @@ impl Compiler<'_> {
             .unwrap_or_default()
     }
 
+    /// Emits the test at the end of an array whose elements constructor call
+    /// `e` initialized ([`crate::kbc::bi::CTOR_ARRAY`]).
+    pub(super) fn ctor_array_end(&mut self, e: ExprId) {
+        let r = self.reg();
+        self.emit_at(Op::Builtin, crate::kbc::bi::CTOR_ARRAY, &[r, r, r, r, 0, 0], e);
+    }
+
     /// `CXXConstructExpr` / `CXXTemporaryObjectExpr` `e` initializing the
     /// object (or array of objects) of type `ty` at `p`.
     pub(super) fn construct(&mut self, e: ExprId, p: u32, ty: OTy) {
@@ -1274,6 +1281,7 @@ impl Compiler<'_> {
             let j = self.jmp();
             self.patch(j, top);
             self.patch_here(exit);
+            self.ctor_array_end(e);
             self.next = m;
             return;
         }
