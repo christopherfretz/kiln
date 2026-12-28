@@ -273,9 +273,10 @@ impl Sema<'_, '_> {
         Some(self.ast.attrs.push(node))
     }
 
-    /// Whether `a` is the node of an attribute that kiln does not keep
-    /// ([`Self::dropped_attr`]).
-    pub(crate) fn is_dropped_attr(&self, a: AttrId) -> bool {
+    /// Whether `a` is a marker for an attribute that kiln did not keep.
+    /// The parser retains its written extent but must not publish the
+    /// marker as the item's attribute id.
+    pub fn is_dropped_attr(&self, a: AttrId) -> bool {
         let n = self.ast.attrs.get(a);
         n.kind == AttrKind::TRIAGED && n.a == 0
     }

@@ -1529,7 +1529,7 @@ impl Parser<'_, '_> {
                     first: item_first,
                     last: item_last,
                     comma: Loc::INVALID,
-                    attr: kept,
+                    attr: kept.filter(|&a| !self.s.is_dropped_attr(a)),
                 });
             }
             // clang `ParseCXX11AttributeSpecifierInternal`: anything but
@@ -1671,7 +1671,7 @@ impl Parser<'_, '_> {
                     first: loc,
                     last: item_last,
                     comma: Loc::INVALID,
-                    attr: kept,
+                    attr: kept.filter(|&a| !self.s.is_dropped_attr(a)),
                 });
             }
             if !self.at(Punct::Comma) {

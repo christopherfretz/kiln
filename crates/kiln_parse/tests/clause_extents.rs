@@ -529,12 +529,14 @@ int f4(bool c) {
     assert_eq!(slice(&p, cx.attr_specifier_range(s4[0]).unwrap()), "[[my_unknown_attr(1, 2)]]");
     assert_eq!(slice(&p, cx.attr_item_range(s4[0], 0).unwrap()), "my_unknown_attr(1, 2)");
     assert_eq!(cx.attr_item_id(s4[0], 0), None);
+    assert!(p.tu.ast.attrs.has_dropped(f3));
 
     // 5. Declarator-part attribute `int * [[my_ptr_attr]] p = 0;`.
     let p_var = find_decls(&p, DeclKind::Var, "p")[0];
     let s5 = cx.attr_specifiers_of_decl(p_var);
     assert_eq!(s5.len(), 1);
     assert_eq!(slice(&p, cx.attr_specifier_range(s5[0]).unwrap()), "[[my_ptr_attr]]");
+    assert_eq!(cx.attr_item_id(s5[0], 0), None);
     assert!(matches!(
         cx.attr_specifier_target(s5[0]),
         Some(AttrTarget::DeclaratorPart { decl: Some(d), .. }) if d == p_var
@@ -549,6 +551,24 @@ int f4(bool c) {
     assert_eq!(s6.len(), 1);
     assert_eq!(slice(&p, cx.attr_specifier_range(s6[0]).unwrap()), "[[likely]]");
     assert_eq!(slice(&p, cx.attr_item_range(s6[0], 0).unwrap()), "likely");
+}
+
+#[test]
+fn dropped_gnu_attribute_keeps_its_extent_but_no_id() {
+    let p = parse_clause(
+        "__attribute__((unused, my_unknown_attr(1, 2), noinline)) void f() {}",
+        Std::Cxx20,
+        false,
+    );
+    let cx = view(&p);
+    let f = find_decls(&p, DeclKind::Function, "f")[0];
+    let spec = cx.attr_specifiers_of_decl(f)[0];
+    assert_eq!(slice(&p, cx.attr_item_range(spec, 1).unwrap()), "my_unknown_attr(1, 2)");
+    assert_eq!(cx.attr_item_id(spec, 1), None);
+    assert!(p.tu.ast.attrs.has_dropped(f));
+    for i in [0, 2] {
+        assert_eq!(cx.attr_of_id(cx.attr_item_id(spec, i).unwrap()), Some((spec, i)));
+    }
 }
 
 #[test]

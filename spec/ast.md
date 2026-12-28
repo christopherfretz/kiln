@@ -34602,7 +34602,10 @@ to a one-file half-open byte range `(FileId, u32, u32)` using
      written attribute item (`first` from scope if scoped or name/keyword to
      `last` through arguments/`...`, plus `,` inside the specifier), the kept
      `Option<AttrId>` (`None` when sema dropped the attribute, e.g. unknown or
-     ignored attributes or P3394 annotations), and `target: AttrTarget`:
+     ignored attributes or P3394 annotations), and `target: AttrTarget`.
+     A marker for a dropped attribute (`Sema::is_dropped_attr`, §25.7)
+     reaches the declaration for grading but supplies no item id (WP-5787).
+     The possible targets are listed below.
      - `AttrTarget::Decl(DeclId)` — declarations (leading, tag-key,
        class/enum trailing, declarator-id, trailing GNU, parameters,
        enumerators, namespaces, aliases, lambda call operators, and block
