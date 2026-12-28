@@ -140,7 +140,7 @@ enum Home {
 /// own lexing. The extent itself may cut a token of the file. See [`NameGapError`].
 ///
 /// Tests cover the two flags in the shared check only, since reaching
-/// `TRUNCATED` here requires 0x0FFF_FFFF entries in a record table and
+/// `TRUNCATED` here requires `0x0FFF_FFFF` entries in a record table and
 /// `LOC_SPACE_EXHAUSTED` requires a full source location space.
 pub fn qualified_name_gaps(
     ast: &Ast,
