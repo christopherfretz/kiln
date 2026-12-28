@@ -7330,10 +7330,16 @@ text and the preprocessing record; nothing is stored, and
 `[lo, hi)` in `file`: the whole name, and each component from its name
 through the `>` of its template arguments. The `::` tokens are not passed.
 `leading_colons` says that the name starts with `::`. The answer has one
-`NameGap` for each pair of neighbouring components in source order, and
+`NameGapInfo` for each pair of neighbouring components in source order, and
 with `leading_colons` one more, first, from the extent's start to the first
-component. The one `::` of a gap is not reported. The first of these that
-fits is the gap's answer:
+component. Each entry gives `kind: NameGap` and `colons: Option<(u32, u32)>`.
+Exactly for `WhiteSpace` and `Comment`, `colons` is `Some((lo, hi))`, the
+lexer's range of the gap's one `::` token. It has `hi == lo + 2` and file
+bytes `::` at `[lo, hi)`. It starts at or after the previous component's end
+(the extent's start for a leading gap) and ends at or before the next
+component's start. A `::` in a comment cannot supply this range.
+For `Splice`, `Macro` and `Other`, `colons` is `None`. The first applicable
+kind in this order wins.
 
 - `Macro`: the components and the gap are not one range of the file as
   written. A component's first or last token belongs to a macro invocation,

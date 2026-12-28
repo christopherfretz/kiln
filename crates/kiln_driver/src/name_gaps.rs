@@ -36,6 +36,16 @@ pub enum NameGap {
     Other,
 }
 
+/// The classification and separator of one gap in a written qualified name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct NameGapInfo {
+    /// What the gap holds beside its separator.
+    pub kind: NameGap,
+    /// The lexer's `::` token as a half-open byte range in the file.
+    /// Present exactly for [`NameGap::WhiteSpace`] and [`NameGap::Comment`].
+    pub colons: Option<(u32, u32)>,
+}
+
 /// Why [`qualified_name_gaps`] has no answer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum NameGapError {
@@ -92,8 +102,15 @@ enum Home {
 /// The answer has one element for each pair of neighbouring components, in
 /// source order, so `n - 1` for `n` components. With `leading_colons` one
 /// more comes first: the gap from the extent's start to the first
-/// component. One `::` is expected in each gap and is not reported; white
-/// space on either side of it is [`NameGap::WhiteSpace`]. The keyword
+/// component. Each [`NameGapInfo`] gives the kind of the gap and the range
+/// of its one `::` token. For [`NameGap::WhiteSpace`] and [`NameGap::Comment`],
+/// `colons` is `Some((lo, hi))` with `hi == lo + 2` and file bytes `::` at
+/// `[lo, hi)`. The range starts at or after the previous component's end
+/// (the extent's start for a leading gap) and ends at or before the next
+/// component's start. It comes from the lexer, so a `::` in a comment
+/// cannot supply it. For every other kind `colons` is `None`.
+///
+/// White space on either side of `::` is [`NameGap::WhiteSpace`]. The keyword
 /// `template` before a component is a token like any other
 /// ([`NameGap::Other`]), unless the caller's component starts with it. What
 /// lies inside a component is not reported, and nothing is said about the
@@ -120,7 +137,7 @@ pub fn qualified_name_gaps(
     extent: (u32, u32),
     components: &[(u32, u32)],
     leading_colons: bool,
-) -> Result<Vec<NameGap>, NameGapError> {
+) -> Result<Vec<NameGapInfo>, NameGapError> {
     let text = sm.text(file);
     check_ranges(text, extent, components, leading_colons)?;
     let opts = ast.placement_lex_options.ok_or(NameGapError::NoRecord)?;
@@ -177,7 +194,7 @@ pub fn qualified_name_gaps(
         let mut gap = text_gap(text, (start, end), between, &comments, opts.trigraphs);
         for &base in &bases {
             if is_macro_gap(sm, pp, base, (start, end), &ends, between)? {
-                gap = NameGap::Macro;
+                gap = NameGapInfo { kind: NameGap::Macro, colons: None };
             }
         }
         out.push(gap);
@@ -249,18 +266,20 @@ fn text_gap(
     between: &[Tok],
     comments: &[u32],
     trigraphs: bool,
-) -> NameGap {
-    if !matches!(between, [t] if t.colon_colon) {
-        return NameGap::Other;
-    }
+) -> NameGapInfo {
+    let [token @ Tok { colon_colon: true, .. }] = between else {
+        return NameGapInfo { kind: NameGap::Other, colons: None };
+    };
     let gap = &text[start as usize..end as usize];
     if gap.match_indices(['\r', '\n']).any(|(o, _)| precedes_line_splice(gap, o, trigraphs)) {
-        NameGap::Splice
-    } else if comments.iter().any(|&c| start <= c && c < end) {
+        return NameGapInfo { kind: NameGap::Splice, colons: None };
+    }
+    let kind = if comments.iter().any(|&c| start <= c && c < end) {
         NameGap::Comment
     } else {
         NameGap::WhiteSpace
-    }
+    };
+    NameGapInfo { kind, colons: Some((token.lo, token.hi)) }
 }
 
 /// Whether the components around a gap and the gap are not one range of
@@ -351,7 +370,7 @@ impl crate::front_end::FrontEnd<'_, '_> {
         extent: (u32, u32),
         components: &[(u32, u32)],
         leading_colons: bool,
-    ) -> Result<Vec<NameGap>, NameGapError> {
+    ) -> Result<Vec<NameGapInfo>, NameGapError> {
         let pp = self.pp.record().ok_or(NameGapError::NoRecord)?;
         qualified_name_gaps(self.ast, self.sm, pp, file, extent, components, leading_colons)
     }

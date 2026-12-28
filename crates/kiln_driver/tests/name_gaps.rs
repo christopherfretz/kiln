@@ -8,7 +8,9 @@ mod scratch;
 use kiln_ast::ns_lookup::{NsCounterfactual, NsRef};
 use kiln_ast::written_refs::RefRole;
 use kiln_driver::front_end::{FrontEnd, FrontEndOptions, run_front_end};
-use kiln_driver::{NameGap, NameGapError, RequalReason, RequalSession, respell_admissible};
+use kiln_driver::{
+    NameGap, NameGapError, NameGapInfo, RequalReason, RequalSession, respell_admissible,
+};
 use kiln_pp::{IncOutcome, Place, PpRecordScope};
 use kiln_source::{FileId, Span};
 use scratch::scratch;
@@ -63,10 +65,44 @@ fn ranges(src: &str, name: &str, parts: &[&str]) -> (Range, Vec<Range>) {
     ((num(lo), num(lo + name.len())), parts)
 }
 
+/// Check the range contract on every gap, including in the classification tests.
+fn checked(
+    fe: &FrontEnd<'_, '_>,
+    file: FileId,
+    extent: Range,
+    parts: &[Range],
+    leading: bool,
+) -> Result<Vec<NameGapInfo>, NameGapError> {
+    let gaps = fe.qualified_name_gaps(file, extent, parts, leading)?;
+    let first = usize::from(!leading);
+    assert_eq!(gaps.len(), parts.len() - first);
+    for (i, gap) in gaps.iter().enumerate() {
+        assert_eq!(gap.colons.is_some(), matches!(gap.kind, WhiteSpace | Comment));
+        if let Some((lo, hi)) = gap.colons {
+            let next = first + i;
+            let start = if next == 0 { extent.0 } else { parts[next - 1].1 };
+            assert!(start <= lo && hi <= parts[next].0);
+            assert_eq!(hi, lo + 2);
+            assert_eq!(&fe.sm.text(file).as_bytes()[lo as usize..hi as usize], b"::");
+        }
+    }
+    Ok(gaps)
+}
+
+fn kinds(
+    fe: &FrontEnd<'_, '_>,
+    file: FileId,
+    extent: Range,
+    parts: &[Range],
+    leading: bool,
+) -> Gaps {
+    Ok(checked(fe, file, extent, parts, leading)?.into_iter().map(|g| g.kind).collect())
+}
+
 fn ask(fe: &FrontEnd<'_, '_>, file: FileId, src: &str, name: &str, parts: &[&str]) -> Gaps {
     let (extent, parts) = ranges(src, name, parts);
     let leading = parts[0].0 != extent.0;
-    fe.qualified_name_gaps(file, extent, &parts, leading)
+    kinds(fe, file, extent, &parts, leading)
 }
 
 /// The gaps of the last `name` in the main file `src`.
@@ -74,18 +110,44 @@ fn gaps_with(src: &str, flags: &[&str], name: &str, parts: &[&str]) -> Gaps {
     unit(src, &[], flags, |fe| ask(fe, fe.main_file.unwrap(), src, name, parts))
 }
 
-/// The gaps of `name`, written as the type of a cast.
-fn cast_gaps(name: &str) -> Gaps {
+#[test]
+fn a_name_over_two_lines_holds_white_space_only() {
+    let name = "legacy::proj::\n                            Rec";
     let src = format!("{DECLS}void f(void* p) {{\n  auto r = reinterpret_cast<{name}*>(p);\n}}\n");
-    gaps_with(&src, &[], name, &["legacy", "proj", "Rec"])
+    let (extent, parts) = ranges(&src, name, &["legacy", "proj", "Rec"]);
+    unit(&src, &[], &[], |fe| {
+        let gaps = checked(fe, fe.main_file.unwrap(), extent, &parts, false).unwrap();
+        assert_eq!(
+            gaps[0],
+            NameGapInfo { kind: WhiteSpace, colons: Some((parts[0].1, parts[1].0)) }
+        );
+        let newline = num(src.rfind("::\n").unwrap() + 2);
+        assert_eq!(gaps[1], NameGapInfo { kind: WhiteSpace, colons: Some((newline - 2, newline)) });
+    });
 }
 
 #[test]
-fn a_name_over_two_lines_holds_white_space_only() {
-    assert_eq!(
-        cast_gaps("legacy::proj::\n                            Rec"),
-        Ok(vec![WhiteSpace, WhiteSpace])
-    );
+fn the_separator_range_preserves_the_text_on_both_sides() {
+    let decls = "struct A { struct B {}; }; template<class> struct C : A {};\n";
+    for (left, before, after, right, kind) in [
+        ("A", " \t", "  ", "B", WhiteSpace),
+        ("A", " /* :: */ ", " ", "B", Comment),
+        ("A", " ", " // ::\n", "B", Comment),
+        ("", "", " \n ", "A", WhiteSpace),
+        ("C<int>", " ", "\r\n ", "B", WhiteSpace),
+        ("A", "\r\n", "\r\n", "B", WhiteSpace),
+    ] {
+        let name = format!("{left}{before}::{after}{right}");
+        let src = format!("{decls}{name} value;\n");
+        let leading = left.is_empty();
+        let components = [left, right];
+        let (extent, parts) = ranges(&src, &name, &components[usize::from(leading)..]);
+        unit(&src, &[], &[], |fe| {
+            let gaps = checked(fe, fe.main_file.unwrap(), extent, &parts, leading).unwrap();
+            let lo = extent.0 + num(left.len() + before.len());
+            assert_eq!(gaps, [NameGapInfo { kind, colons: Some((lo, lo + 2)) }], "{name:?}");
+        });
+    }
 }
 
 /// Step 0: the nearest exported queries do not tell what a gap holds. The
@@ -177,7 +239,7 @@ fn ranges_of_written_rows_are_accepted() {
             rows.sort_unstable();
             rows.dedup();
             assert_eq!(rows.len(), 3, "{rows:?}");
-            let gaps = fe.qualified_name_gaps(file, (lo, rows[2].1), &rows, false);
+            let gaps = kinds(fe, file, (lo, rows[2].1), &rows, false);
             assert_eq!(gaps, Ok(vec![gap, gap]), "{between:?}");
         });
     }
@@ -388,10 +450,10 @@ fn a_byte_order_mark_is_in_no_gap() {
             assert_eq!(ask(fe, file, &header, name, &parts), Ok(expected.clone()));
             // An extent that starts at the mark holds nothing more.
             let (extent, parts) = ranges(&header, name, &parts);
-            let whole = fe.qualified_name_gaps(file, (0, extent.1), &parts, leading);
+            let whole = kinds(fe, file, (0, extent.1), &parts, leading);
             let refused = Err(NameGapError::Component(0));
             assert_eq!(whole, if leading { Ok(expected) } else { refused });
-            let cut = fe.qualified_name_gaps(file, (1, extent.1), &parts, true);
+            let cut = kinds(fe, file, (1, extent.1), &parts, true);
             assert_eq!(cut, Err(NameGapError::Extent));
         });
     }
@@ -424,7 +486,7 @@ fn bad_ranges_are_refused() {
         let accent = num(src.find('\u{e9}').unwrap());
         let comment = num(src.rfind("proj").unwrap());
         let check = |extent, parts: &[Range], leading, expected: Gaps| {
-            let gaps = fe.qualified_name_gaps(file, extent, parts, leading);
+            let gaps = kinds(fe, file, extent, parts, leading);
             assert_eq!(gaps, expected, "{extent:?} {parts:?}");
         };
         check((lo, hi), &[a, b, c], false, Ok(vec![WhiteSpace, Comment]));
