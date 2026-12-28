@@ -641,6 +641,63 @@ namespace App {
     assert_eq!(r.errors, 0, "{:?}", r.first_error);
 }
 
+/// The value of a variable no constant expression reads is not part of its
+/// identity: sema evaluates every variable of static storage at its
+/// declaration (spec/ast.md §25.1, WP-5584), and one whose value an edit
+/// changes still maps. A `const` integral one does not.
+#[test]
+fn changed_value_of_a_non_const_variable_maps() {
+    let scratch = Scratch::new("changed-value");
+    let main_path = scratch.write(
+        "main.cpp",
+        b"namespace App {\nconstexpr int k() { return 1; }\nint plain = k();\n\
+          const double real = k();\nconst int fixed = k();\n}\n",
+    );
+    let cl = argv(&["-fsyntax-only", "-std=c++20", main_path.to_str().unwrap()]);
+    let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe_p| {
+        let cfg = ExactPathConfig::from_front_end(fe_p);
+        let var = |n: &str| find_decl_in_ns(fe_p.ast, "App", n, DeclKind::Var);
+        let k = find_decl_in_ns(fe_p.ast, "App", "k", DeclKind::Function);
+        let fr = fe_p.ast.decl_extents.decl_file_range(k, fe_p.sm).unwrap();
+        let edit = ExactPathEdit {
+            file_edits: vec![FileEdit {
+                path: main_path.clone(),
+                replacements: vec![TextReplacement::new(
+                    fr.start,
+                    fr.end,
+                    "constexpr int k() { return 2; }",
+                )],
+            }],
+            moves: vec![],
+            paste_floor: None,
+        };
+        let out = run_exact_path(
+            fe_p.ast,
+            fe_p.sm,
+            &cfg,
+            "kiln++",
+            &cl,
+            opts_with_extents(),
+            &edit,
+            |u| {
+                for (name, maps) in [("plain", true), ("real", true), ("fixed", false)] {
+                    let d = var(name);
+                    assert_eq!(
+                        u.decl_map.get(d).is_some(),
+                        maps,
+                        "{name}: {:?}",
+                        u.decl_map.unmapped_reason(d)
+                    );
+                }
+            },
+        )
+        .unwrap();
+        assert_eq!(out.report.errors, 0, "{:?}", out.report.first_error);
+    })
+    .unwrap();
+    assert_eq!(r.errors, 0, "{:?}", r.first_error);
+}
+
 // ---------------------------------------------------------------------------
 // 3. Macro-made declarations -> UnmappedReason::MacroExpansion
 // ---------------------------------------------------------------------------

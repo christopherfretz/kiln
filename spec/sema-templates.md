@@ -3752,6 +3752,20 @@ reports a dropped statement, part or declaration lookup.
   required the definition, as clang records it. It is used only in
   "requested here" notes and in the explicit-specialization-after-
   instantiation check.
+- A static data member or variable template specialization that may be
+  usable in constant expressions and was named before its template's
+  definition is instantiated at its next reference. A name inside a
+  non-dependent expression that an instantiation shares with its pattern
+  is such a reference: `mark_shared_expr_referenced` instantiates the
+  definition when it is still missing (`define_shared_constant_var`;
+  clang rebuilds the name). A use of a default argument or of a default
+  member initializer, in a template or not, is such a reference to the
+  names in it (`define_default_constant_vars`, clang
+  `MarkDeclarationsReferencedInExpr`), and through them to the names in
+  the default arguments and initializers they use, each walked once for
+  one use, with no limit on their number. Unevaluated operands and lambda
+  bodies are not walked, and a variable that has its definition is not
+  referenced again (WP-5584).
 - Function and variable definitions that are not needed immediately go on
   the `pending` worklist with their POI. `end_of_tu_instantiations()`
   drains the worklist with a loop; an instantiation may push more entries
@@ -3827,11 +3841,15 @@ reports a dropped statement, part or declaration lookup.
   `sizeof(({ struct L { int m(int i = G<&v<4>>::get()); }; 1; }))`, used or not;
   (3) in clang 22, the operand makes an object with such a member initializer
   that materializes a temporary,
-  `sizeof(({ struct L { int m = A<&v<4>>{}.x; }; L{}.m; }))`. The functions that
-  a lambda's default argument calls are not covered: in
-  two forms they start a variable that clang 22 does not
-  (`temp.inst/operand-default-argument-call-*-run.cpp`; WP-5594 cures it). A
-  template head alone is no definition:
+  `sizeof(({ struct L { int m = A<&v<4>>{}.x; }; L{}.m; }))`. For a generic lambda called in a
+  discarded statement, a function called by its default argument starts
+  its variable at level 19 only, also when the closure type is formed in
+  `decltype` (`temp.inst/operand-default-argument-call-discarded-run.cpp`,
+  WP-5852). In a plain lambda inside `sizeof(decltype(...))` in a generic
+  lambda's default argument, the inner default argument's call still starts
+  its variable at both levels. Only clang 19 starts it
+  (`temp.inst/operand-default-argument-call-generic-lambda-run.cpp`, WP-5594).
+  A template head alone is no definition:
   `template <class T> concept C = sizeof([](int i = A<&v<4>>{}.x) {}) > 0;`
   starts `v<4>`. And a warning about run-time behavior is dropped for a generic
   lambda and in a template (`operand_default_arg_quiet`,
@@ -3958,13 +3976,20 @@ reports a dropped statement, part or declaration lookup.
   expression (`InstState::deferred_default_uses`). The next use of the default
   argument makes these uses, before the function's own; in the template's
   instantiation that is the cast (`use_cast_defaults`). `static_cast`, `T{...}`
-  and `T(a, b)` make them in the definition, as in clang. Tests:
+  and `T(a, b)` make them in the definition, as in clang. This decides when the
+  uses are made (`Sema::instantiating_default`); whose they are, the
+  initializer's own or a discarded statement's (spec/sema.md, WP-5852), is
+  decided around it (`Sema::in_default_context`), and a use that both leave
+  waits for a later one (WP-6439). A variable named as a template argument
+  waits with the others. Tests:
   `temp.inst/var-template-cast-order-run.cpp`, `var-template-cast-use-run.cpp`,
-  `var-template-cast-not-used.cpp`.
+  `var-template-cast-not-used.cpp`, `discarded-or-cast-default-init-run.cpp`.
   The recorded template arguments are used where they stand among the
   body's other uses
-  (`begin_template_arg_uses`, `make_template_arg_uses_before`), not after the
-  body. A use made by an instantiation of the drain puts a variable that waits
+  (`begin_template_arg_uses`, `make_template_arg_uses_before`), except that
+  `&v<2>` in the braced initialization example first used in a discarded
+  statement starts `v<2>` last at level 22 (docs/status/deviations.md, WP-6856).
+  A use made by an instantiation of the drain puts a variable that waits
   in an outer queue already on the current one too (`queue_var_use`): the
   definition whose initializer reads it is handed over after it, so the
   initializer finds the value. Tests:
@@ -4845,7 +4870,41 @@ and the §6.2 tests.
   one at 19. An alias specialization is therefore substituted once per
   such list, and the written-reference rows of the names in its aliased
   type are recorded at that first substitution (spec/ast.md §18.9.3); a
-  later use reuses both. A result whose substitution checked access,
+  later use reuses both. At 19 a non-type argument that is
+  instantiation-dependent but not value-dependent
+  (`sizeof(void_t<decltype(T::x)> *) != 0`) is its value in the key, so
+  its value is what is substituted, as clang 19 does (WP-5845): the alias
+  is formed with the values in a SFINAE frame
+  (`Sema::alias_type_by_value`), and the use keeps the written arguments,
+  which substitution checks again ([temp.deduct.general]/8). When the frame
+  succeeds and held back a warning (a deprecated class the alias names),
+  the alias is formed once more outside it, which reports the warning as an
+  ordinary use does. When it fails (`enable_if<false>` has no `type`), the
+  arguments are substituted as written, with no diagnostic, and the use
+  neither enters nor reads the cache and has no `alias:` key, also where
+  another argument is dependent. The value of an argument that still
+  holds an unexpanded pack is used only when every part of the expression
+  is of a form that is evaluated there (`Sema::pack_value_is_evaluated`):
+  `sizeof`, `alignof`, `noexcept`, a cast (C-style, functional, static or
+  implicit), a braced initializer, a unary, binary or conditional operator,
+  parentheses, an integer, `bool` or character literal, an expression trait
+  (`__is_rvalue_expr`), and a call, by its name, of a function that is
+  no template specialization; and in the types these
+  write, a pointer, a reference, an array with its bound, a template-id with
+  type arguments, and a qualified name of one of these. Any other form may have a placeholder for its value
+  (`__is_same(void_t<decltype(T::x)>, void)` in a pattern over the pack `T`
+  reads `false` until the expansion), so it is substituted as written
+  too. So is an argument that names a function with template arguments over
+  a pack (`noexcept(f<__is_same(void_t<decltype(T::x)>, void)>())`):
+  a reference to a specialization does not carry the flag of the pack.
+  `Sema::named_args_hold_pack` looks at the written arguments, and below
+  level 22 substitution keeps them on the reference it rebuilds. An error in the body of a class the value names is not a
+  failure of that frame and is reported at the definition, as by clang.
+  Nor does a use enter the cache at 19 whose argument is dependent only as
+  written, `Q_t<enable_if_t<sizeof(void_t<decltype(T::x)> *) != 0, long>>`:
+  it would be the entry of the ordinary `Q_t<long>` but has no `alias:` key.
+  `check_alias_cache_key` asserts at each store that no argument was
+  substituted as an expression whose value the key has. A result whose substitution checked access,
   checked availability/deprecation (`availability_checked`, including
   clang 22 `typename T::X` deprecation diagnostics on member typedefs,
   WP-4835), created a lambda, had an error trapped by a SFINAE context,
@@ -8361,6 +8420,20 @@ after selection and on any odr-use:
   `if constexpr`) stay discarded; a lambda body does not. At compat 19 a
   written variable initializer is not discarded (clang 19/20). Tests:
   `stmt.if/discarded-statement-*.cpp`.
+- **In a template definition written in a discarded statement**
+  (`Sema::in_discarded_template`, WP-5852: a generic lambda; in a template
+  also the statement's plain lambdas and local classes) a variable is held
+  back, as in any other template definition (§4.6). An instantiation that keeps
+  the expression odr-uses it then, at its place among the other uses of the
+  expression (`Sema::mark_shared_referenced`, WP-5674). Tests:
+  `temp.inst/discarded-generic-lambda-{start,order}-run.cpp`.
+  A generic lambda's default arguments are substituted with the signature.
+  For a discarded call at level 22 their uses wait for a later call of
+  that specialization, including uses as template arguments. Level 19
+  starts their variables before those of the body
+  (`temp.inst/discarded-generic-lambda-default-arg-run.cpp`). A conversion
+  alone to a function pointer can still leave a non-constexpr call operator
+  uninstantiated (WP-5982, `temp.inst/discarded-generic-lambda-converted-run.cpp`).
 - **`constexpr`, `consteval` or deduced-return specializations** are
   instantiated **immediately**, under the frame `TemplateInstantiation`
   with poi `loc`. This keeps clang's diagnostic order and makes the body

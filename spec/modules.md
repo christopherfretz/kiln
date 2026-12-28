@@ -239,7 +239,8 @@ tests it.
 ## 5. Ownership and visibility
 
 `ModuleTable` (kiln_ast) holds the units (`UnitInfo`: kind, module name,
-partition, imports, exported imports) and the owner of every declaration as
+partition, imports, exported imports, where its private module fragment
+begins) and the owner of every declaration as
 change points `(first DeclId, Owner)`: `Owner { unit, purview, exported }`.
 Sema pushes a change point when the current owner changes (unit begin/end,
 module declaration, private fragment, export begin/end), so the owner of a
@@ -264,7 +265,13 @@ qualified and class-scope name lookup), by ADL, and by redeclaration lookup:
    through `export import` ([module.import]/7), and a unit of module `M`
    importing another unit of `M` also imports what that unit imports;
 5. `O.unit` is a header unit: visible;
-6. `D` in the purview and exported, or in the purview and `C` is a unit of
+6. `D` in the private module fragment of `O.unit`
+   (`UnitInfo::in_private_fragment`): not visible ([module.reach]/3); so the
+   importer calls `f` without a default argument that a redeclaration there
+   adds; a class member's default argument is not filtered in a direct call
+   `B().m(0)`, as in clang
+   (`module.reach/private-fragment-default-argument-run.cpp`, WP-5941);
+7. `D` in the purview and exported, or in the purview and `C` is a unit of
    the same named module: visible; otherwise (the GMF of an imported unit,
    non-exported purview declarations of another module) not visible.
 
@@ -277,8 +284,23 @@ A global-module shadow (a header's `using ::size_t;`) is exempt, like every
 implicit declaration, since an importer's own `#include` of the guarded
 header does not redeclare it (`module.import/import-std-compat.cpp`).
 
-ADL ([basic.lookup.argdep]/4, `Sema::module_adl_visible`) uses the same
-predicate plus: a function that is *exported*, attached to a named module
+For a namespace function, ADL and its written-reference route first
+search redeclarations as in ordinary lookup, testing each for ADL visibility. In particular,
+a definition in the private module fragment leaves the exported declaration
+available even when the argument type belongs to a header or another
+module. Outside an instantiation the private definition adds no default arguments for
+either lookup (`module.reach/private-adl{,-default}-run.cpp`, WP-5941). During an
+instantiation `Sema::module_adl_visible` answers from the instantiation context before
+it looks at the private fragment, so an unqualified call that depends on a template
+parameter, in an importer's template, can still use a default argument that only the
+private fragment adds, and can call a function declared only there
+(`module.reach/private-adl-template-default-run.cpp`,
+`private-adl-template-fragment-run.cpp`; WP-6857). The qualified call of the first
+test does not use the default argument.
+
+For a declaration outside the private fragment that ordinary lookup cannot
+see, ADL ([basic.lookup.argdep]/4,
+`Sema::module_adl_visible`) has an additional rule: a function that is *exported*, attached to a named module
 `M` and only reachable (its unit is not imported by the current one) is
 visible when it has the same innermost enclosing non-inline namespace as
 an associated entity attached to `M` (an associated class or enumeration;
@@ -2214,7 +2236,7 @@ Values nest at most 48 levels, like keys (an entry's value has no length cap).
 - **Versioned.** Version 1 (WP-985) had no marker, version or
   instantiation table, and no `inst` field; its first word is the path
   count, never `0xffffffff`. The reader reads version 1 as written (every
-  entry at index 0) and accepts versions 1 through 34. Version 2 (WP-1046)
+  entry at index 0) and accepts versions 1 through 35. Version 2 (WP-1046)
   is version 3 without tags 5–10 and the `U` entity. Version 3 (WP-1047)
   omits the forms marked version 4 above. Version 4 omits pointer flag
   bit 2, version 5 omits tag 11, and version 6 omits tag-11 data member
@@ -2241,6 +2263,10 @@ Values nest at most 48 levels, like keys (an entry's value has no length cap).
   the instantiated enumeration (WP-5944, spec/sema-templates.md).
   Version 34 also requires the size of an array of enumerations written before
   the enumeration was aligned, in `offsetof` (WP-6345, spec/sema.md §4.2).
+  Version 35 also requires a variable's initializer to be decided at its
+  declaration, and arithmetic on addresses in an array of unknown bound to
+  fold (WP-5584): an older file can hold the other value of a
+  `__builtin_constant_p` and of what depends on it.
   Capsule replay validates earlier sections and recomputes their constants
   from source. Only carried keys are written.
   Instantiation keys that no kept entry uses are dropped and the rest
@@ -6394,7 +6420,15 @@ unit-level reason prints "image census for '<module>': no image:
 refused top-level declaration in source order, "refused: <example>:
 <reason>", for per-header tables.
 
-**Versioning and the fingerprint.** Version 294 (WP-6345) has the layout of
+**Versioning and the fingerprint.** Version 295 (WP-5584) has the layout of
+version 294; an inline variable's stored value changed, and with it the
+start-up word an importer gives the variable (the word itself is not stored).
+The value is decided at the declaration (spec/ast.md §25.1), so a variable
+whose initializer uses something defined later in the unit is not
+constant-initialized. An older image holds the value computed at the end of the
+unit, which an importer would emit.
+
+Version 294 (WP-6345) has the layout of
 version 293. An older image can hold values and template arguments computed
 from an `offsetof` that rounded up the size of an array of an enumeration
 aligned later.

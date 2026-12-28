@@ -461,10 +461,11 @@ fn a_declaration_is_the_same_with_the_facts() {
     assert!(constants > 0 && layouts > 0, "{constants} {layouts} {virtuals}");
 }
 
-/// A class layout and an overrider table that a fact's evaluation computed
-/// are those a later demand computes in the unit without the option.
+/// Declaration-time evaluation has already computed the layouts and
+/// overrider tables needed here. Recording the facts must agree both with
+/// those tables and with a fresh computation without the option.
 #[test]
-fn a_table_computed_for_a_fact_is_the_later_one() {
+fn declaration_tables_agree_with_later_computation() {
     let dir = scratch::scratch("side-table-early");
     let src = "struct E {};\nstruct F : E { E e; int x; constexpr F(int i) : x(i) {} };\n\
                struct B { virtual int f() const { return 1; } int b = 2; };\n\
@@ -516,19 +517,16 @@ fn a_table_computed_for_a_fact_is_the_later_one() {
             }
             assert_eq!((&on.2, &on.3), (&off.2, &off.3), "level {level}");
         }
-        assert!(early_layouts > 0, "level {level}: no fact computed a layout");
-        assert!(early_virtuals > 0, "level {level}: no fact computed an overrider table");
+        assert_eq!((early_layouts, early_virtuals), (0, 0), "level {level}");
+        assert!(off.iter().any(|entry| entry.0.is_some()));
+        assert!(off.iter().any(|entry| entry.1.is_some()));
     }
 }
 
-/// Here each constant variable is declared before its readers, so they
-/// reuse its recorded value (spec/ast.md §25.2). A later definition or
-/// a specialization instantiated by a read can be evaluated for that read
-/// and again for its own fact.
-/// For a non-constant initializer the first reader folds it and the
-/// evaluator keeps the result for the others.
+/// Each program has one initializer read at declaration time. Neither
+/// recording the facts nor adding more readers repeats its evaluation.
 #[test]
-fn a_variable_is_evaluated_once_for_the_facts() {
+fn recording_the_facts_does_not_repeat_initializer_reads() {
     let dir = scratch::scratch("side-table-once");
     let head = "struct W { double s; constexpr W(int n) : s(0) {\n\
                 for (int i = 0; i < n; ++i) s += i * 0.5; } };\nint g();\n";
@@ -538,12 +536,12 @@ fn a_variable_is_evaluated_once_for_the_facts() {
     let folded = "const W a(100); const double c = a.s + 1, d = g() + 0.5;\n\
                   double r0 = c, r1 = d, r2 = c + d, r3 = c, r4 = d;\n";
     for level in ["22", "19"] {
-        for (src, runs) in [(constant, 0), (folded, 2)] {
+        for src in [constant, folded] {
             std::fs::write(dir.join("main.cpp"), format!("{head}{src}")).unwrap();
             let reads = |facts: bool| {
                 parse(&dir, &program_args(level), facts, false).expect("parsed").read_inits
             };
-            assert_eq!((reads(false), reads(true)), (0, runs), "level {level}: {src}");
+            assert_eq!((reads(false), reads(true)), (1, 1), "level {level}: {src}");
         }
     }
 }
@@ -637,13 +635,14 @@ fn the_count_sees_what_differs() {
         std::fs::write(dir.join("main.cpp"), src).unwrap();
         parse(&dir, &program_args("22"), false, true).expect("parsed")
     };
-    let of = |init: &str, n: &str, under: &str| {
+    let of = |init: &str, n: &str, under: &str, value: &str| {
         unit(&format!(
-            "struct A {{ int a; int b : {n}; }};\n{init} const A &l = A{{6}};\n\
+            "extern int z; struct A {{ int a; int b : {n}; }};\n{init} const A &l = A{{{value}}};\n\
              enum E : {under} {{ e = {n} }};\nvoid f(int = {n});\ntypedef int T[{n}];\ntypedef {under} U;\n"
         ))
     };
-    let got = count_differences(&of("         ", "3", "int "), &of("constinit", "4", "long"));
+    let got =
+        count_differences(&of("         ", "3", "int ", "z"), &of("constinit", "4", "long", "6"));
     for kind in [
         "declaration data changed: LifetimeExtendedTemporary",
         "declaration data changed: Var",

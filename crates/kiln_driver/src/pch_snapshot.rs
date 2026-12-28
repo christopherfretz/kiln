@@ -578,10 +578,15 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// skipped stack `Sema::eval_ctxs`, at its base when a snapshot is taken.
 /// Version 405 (WP-6279) has three new diagnostic ids (`DiagId`'s schema
 /// hash).
-/// Version 407 (WP-6441) carries whether a stored braced-init-list was
+/// Version 409 (WP-5941) carries where a module unit's private module fragment
+/// begins (`UnitInfo::private_from`).
+/// Version 410 (WP-5584) renames the Oven memo key's `func` to `func_ctx`:
+/// bit 29 of it marks the entries of a client's checked folds, which report
+/// what a `__builtin_constant_p` conditional relied on.
+/// Version 411 (WP-6441) carries whether a stored braced-init-list was
 /// formed again from the braces a pattern kept (`InitList::kept`), and adds
 /// a diagnostic id.
-pub(crate) const FORMAT_VERSION: u32 = 407;
+pub(crate) const FORMAT_VERSION: u32 = 411;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
@@ -934,6 +939,18 @@ const ENUM_FACT_EVIDENCE_POLICY: &str = "2";
 const FOLDED_OPERAND_COVERAGE: &str = "written-reference folded operand coverage";
 const FOLDED_OPERAND_COVERAGE_POLICY: &str = "1";
 
+/// The producer decided the initialization and destruction of static and
+/// thread variables at their declarations (WP-5584).
+const STATIC_INIT_VERDICTS: &str = "static initialization verdicts";
+const STATIC_INIT_VERDICTS_POLICY: &str = "1";
+
+/// The producer's policy for the uses in default arguments and default
+/// member initializers: which definitions are pending or instantiated, which
+/// uses are held back with an initializer, and which members defaulted in a
+/// class template are constexpr (WP-5852).
+const DEFAULT_INIT_USES: &str = "default initializer uses";
+const DEFAULT_INIT_USES_POLICY: &str = "2";
+
 /// The producer compared a key's spellings with template parameters by
 /// identity, not by name, to set `order_dependent` (WP-5693).
 const SPELLING_COMPARISON: &str = "written-reference spelling comparison";
@@ -1049,6 +1066,8 @@ fn identity_and_list(
         add(DESTRUCTOR_WRITTEN_TYPES, DESTRUCTOR_WRITTEN_TYPES_POLICY.to_owned());
         add(NTTP_TYPE_KEYS, NTTP_TYPE_KEYS_POLICY.to_owned());
         add_evidence_policies(args, &mut add);
+        add(STATIC_INIT_VERDICTS, STATIC_INIT_VERDICTS_POLICY.to_owned());
+        add(DEFAULT_INIT_USES, DEFAULT_INIT_USES_POLICY.to_owned());
     }
     let (features, _) = crate::features::resolve(args, &tc.target);
     add("target", format!("{}\n{features:?}", tc.target.triple));
@@ -1387,7 +1406,63 @@ fn without<'c>(components: &'c [(String, String)], skip: &[&str]) -> Vec<&'c (St
     components.iter().filter(|(n, _)| !skip.contains(&n.as_str())).collect()
 }
 
-/// The text of the component `name` of `components`.
+/// C++ producer policies in diagnostic order, with their refusal messages.
+const CXX_POLICIES: &[(&str, &str, &str)] = &[
+    (ATTEMPT_EVIDENCE, ATTEMPT_EVIDENCE_POLICY, "written-reference attempt evidence differs"),
+    (
+        MEMBER_TEMPLATE_DEFAULT_ORIGINS,
+        MEMBER_TEMPLATE_DEFAULT_ORIGINS_POLICY,
+        "member template default origins differ",
+    ),
+    (
+        PARTIAL_ARGUMENT_RANGES,
+        PARTIAL_ARGUMENT_RANGES_POLICY,
+        "partial specialization argument ranges differ",
+    ),
+    (
+        DEFAULT_ARGUMENT_KEY_ORIGINS,
+        DEFAULT_ARGUMENT_KEY_ORIGINS_POLICY,
+        "default argument key origins differ",
+    ),
+    (MEMBER_ALIAS_KEYS, MEMBER_ALIAS_KEY_POLICY, "written-reference member alias keys differ"),
+    (DEPENDENT_ALIAS_MARKS, DEPENDENT_ALIAS_MARKS_POLICY, "dependent alias coverage marks differ"),
+    (BLOCK_DIRECTIVE_LOOKUP, BLOCK_DIRECTIVE_LOOKUP_POLICY, "block using-directive lookup differs"),
+    (DEFAULTED_CMP_LOOKUP, DEFAULTED_CMP_LOOKUP_POLICY, "defaulted comparison lookup differs"),
+    (BEFRIENDED_MEMBERS, BEFRIENDED_MEMBERS_POLICY, "befriended member functions differ"),
+    (MEMBER_QUALIFIER_LOOKUP, MEMBER_QUALIFIER_LOOKUP_POLICY, "member qualifier lookup differs"),
+    (
+        RESULT_OBJECT_BINDING,
+        RESULT_OBJECT_BINDING_POLICY,
+        "temporary result object binding differs",
+    ),
+    (DESTRUCTOR_WRITTEN_TYPES, DESTRUCTOR_WRITTEN_TYPES_POLICY, "destructor written types differ"),
+    (NTTP_TYPE_KEYS, NTTP_TYPE_KEYS_POLICY, "written-reference nttp-type keys differ"),
+    (
+        QUALIFIED_ROUTE_ORIGINS,
+        QUALIFIED_ROUTE_ORIGINS_POLICY,
+        "written-reference qualified route origins differ",
+    ),
+    (ENUM_FACT_EVIDENCE, ENUM_FACT_EVIDENCE_POLICY, "written-reference enum fact evidence differs"),
+    (
+        FOLDED_OPERAND_COVERAGE,
+        FOLDED_OPERAND_COVERAGE_POLICY,
+        "written-reference folded operand coverage differs",
+    ),
+    (STATIC_INIT_VERDICTS, STATIC_INIT_VERDICTS_POLICY, "static initialization verdicts differ"),
+    (DEFAULT_INIT_USES, DEFAULT_INIT_USES_POLICY, "default initializer uses differ"),
+    (
+        SPELLING_COMPARISON,
+        SPELLING_COMPARISON_POLICY,
+        "written-reference spelling comparison differs",
+    ),
+    (UNPLACED_CHARGES, UNPLACED_CHARGE_POLICY, "written-reference unplaced key charges differ"),
+    (
+        VARIABLE_TEMPLATE_DEFINITIONS,
+        VARIABLE_TEMPLATE_DEFINITIONS_POLICY,
+        "variable template definitions differ",
+    ),
+];
+
 /// The first C++-only producer policy that differs. A snapshot from
 /// another language still diagnoses the language difference.
 fn cxx_policy_difference(
@@ -1397,95 +1472,7 @@ fn cxx_policy_difference(
     if std.cplusplus
         && component(id, "language").is_some_and(|producer| producer == format!("{std:?}"))
     {
-        for (name, policy, why) in [
-            (
-                ATTEMPT_EVIDENCE,
-                ATTEMPT_EVIDENCE_POLICY,
-                "written-reference attempt evidence differs",
-            ),
-            (
-                MEMBER_TEMPLATE_DEFAULT_ORIGINS,
-                MEMBER_TEMPLATE_DEFAULT_ORIGINS_POLICY,
-                "member template default origins differ",
-            ),
-            (
-                PARTIAL_ARGUMENT_RANGES,
-                PARTIAL_ARGUMENT_RANGES_POLICY,
-                "partial specialization argument ranges differ",
-            ),
-            (
-                DEFAULT_ARGUMENT_KEY_ORIGINS,
-                DEFAULT_ARGUMENT_KEY_ORIGINS_POLICY,
-                "default argument key origins differ",
-            ),
-            (
-                MEMBER_ALIAS_KEYS,
-                MEMBER_ALIAS_KEY_POLICY,
-                "written-reference member alias keys differ",
-            ),
-            (
-                DEPENDENT_ALIAS_MARKS,
-                DEPENDENT_ALIAS_MARKS_POLICY,
-                "dependent alias coverage marks differ",
-            ),
-            (
-                BLOCK_DIRECTIVE_LOOKUP,
-                BLOCK_DIRECTIVE_LOOKUP_POLICY,
-                "block using-directive lookup differs",
-            ),
-            (
-                DEFAULTED_CMP_LOOKUP,
-                DEFAULTED_CMP_LOOKUP_POLICY,
-                "defaulted comparison lookup differs",
-            ),
-            (BEFRIENDED_MEMBERS, BEFRIENDED_MEMBERS_POLICY, "befriended member functions differ"),
-            (
-                MEMBER_QUALIFIER_LOOKUP,
-                MEMBER_QUALIFIER_LOOKUP_POLICY,
-                "member qualifier lookup differs",
-            ),
-            (
-                RESULT_OBJECT_BINDING,
-                RESULT_OBJECT_BINDING_POLICY,
-                "temporary result object binding differs",
-            ),
-            (
-                DESTRUCTOR_WRITTEN_TYPES,
-                DESTRUCTOR_WRITTEN_TYPES_POLICY,
-                "destructor written types differ",
-            ),
-            (NTTP_TYPE_KEYS, NTTP_TYPE_KEYS_POLICY, "written-reference nttp-type keys differ"),
-            (
-                QUALIFIED_ROUTE_ORIGINS,
-                QUALIFIED_ROUTE_ORIGINS_POLICY,
-                "written-reference qualified route origins differ",
-            ),
-            (
-                ENUM_FACT_EVIDENCE,
-                ENUM_FACT_EVIDENCE_POLICY,
-                "written-reference enum fact evidence differs",
-            ),
-            (
-                FOLDED_OPERAND_COVERAGE,
-                FOLDED_OPERAND_COVERAGE_POLICY,
-                "written-reference folded operand coverage differs",
-            ),
-            (
-                SPELLING_COMPARISON,
-                SPELLING_COMPARISON_POLICY,
-                "written-reference spelling comparison differs",
-            ),
-            (
-                UNPLACED_CHARGES,
-                UNPLACED_CHARGE_POLICY,
-                "written-reference unplaced key charges differ",
-            ),
-            (
-                VARIABLE_TEMPLATE_DEFINITIONS,
-                VARIABLE_TEMPLATE_DEFINITIONS_POLICY,
-                "variable template definitions differ",
-            ),
-        ] {
+        for &(name, policy, why) in CXX_POLICIES {
             if component(id, name) != Some(policy) {
                 return Some(why);
             }
@@ -1494,6 +1481,7 @@ fn cxx_policy_difference(
     None
 }
 
+/// The text of the component `name` of `components`.
 fn component<'c>(components: &'c [(String, String)], name: &str) -> Option<&'c str> {
     components.iter().find(|(n, _)| n == name).map(|(_, t)| t.as_str())
 }
@@ -2885,6 +2873,32 @@ mod tests {
             cxx_policy_difference(&current, std),
             Some("written-reference folded operand coverage differs"),
         );
+    }
+
+    /// WP-5584: a snapshot of a compiler that decided static
+    /// initialization at the end of the unit has no verdicts to restore.
+    #[test]
+    fn static_init_verdicts_policy_refuses_old_snapshot() {
+        let std = crate::toolchain::LangStd::parse("c++20").unwrap();
+        let mut current = id(BASE);
+        assert_eq!(cxx_policy_difference(&current, std), None);
+        current.retain(|(name, _)| name != STATIC_INIT_VERDICTS);
+        assert_eq!(
+            cxx_policy_difference(&current, std),
+            Some("static initialization verdicts differ"),
+        );
+    }
+
+    #[test]
+    fn default_init_uses_policy_refuses_old_snapshot() {
+        let std = crate::toolchain::LangStd::parse("c++20").unwrap();
+        let mut current = id(BASE);
+        assert_eq!(cxx_policy_difference(&current, std), None);
+        let (_, value) = current.iter_mut().find(|(name, _)| name == DEFAULT_INIT_USES).unwrap();
+        *value = "0".into();
+        assert_eq!(cxx_policy_difference(&current, std), Some("default initializer uses differ"));
+        current.retain(|(name, _)| name != DEFAULT_INIT_USES);
+        assert_eq!(cxx_policy_difference(&current, std), Some("default initializer uses differ"));
     }
 
     #[test]

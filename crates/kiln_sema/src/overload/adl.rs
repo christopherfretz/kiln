@@ -421,13 +421,19 @@ impl Sema<'_, '_> {
                 if !(k == DeclKind::Function || k == DeclKind::FunctionTemplate) {
                     continue;
                 }
-                if flags.contains(LookupFlags::ADL_ONLY) {
+                let raw = if flags.contains(LookupFlags::ADL_ONLY) {
                     if !self.friend_of_any(d, &assoc.classes) {
                         continue;
                     }
-                } else if !self.module_adl_visible(raw, assoc) {
+                    raw
+                } else if let Some(visible) = self.module_adl_redecl(raw, assoc) {
+                    visible
+                } else {
                     continue;
-                }
+                };
+                let d = self.ast.strip_shadow(raw);
+                // As ordinary lookup (`Sema::found_now`).
+                let d = if raw == d { d } else { self.newest_in_host_scope(d) };
                 let f = self.ast.first(d);
                 if let Some(all) = all.as_deref_mut()
                     && !all.iter().any(|&(o, _)| self.ast.first(o) == f)
@@ -446,6 +452,7 @@ impl Sema<'_, '_> {
                 out.push((d, raw));
             }
         }
+        self.note_adl_candidates(&out[ordinary..]);
         let only = if explain {
             out[ordinary..].iter().map(|&(d, _)| self.ast.first(d)).collect()
         } else {

@@ -8,7 +8,7 @@ failed-run-no-remark=0
 place-incomplete:  unrecorded-selection 143  unswept:spec-replay 5
 written-rows-under-declared-performer=23
 extent-charges: a=5 b=152 c=162 d=31 e=9 f=1 g=2074 h=20 i=257 j=6
-extent-drops: none=469 blocked=601 repeat=258  by-decl: ns=116 class=16 class-tmpl=13 fn=707 fn-tmpl=168 var=51 var-tmpl=0 alias=257 enum=0 field=0 param=0 concept=0 other=0
+extent-drops: none=471 blocked=601 repeat=258  by-decl: ns=116 class=16 class-tmpl=13 fn=708 fn-tmpl=169 var=51 var-tmpl=0 alias=257 enum=0 field=0 param=0 concept=0 other=0
 nested-place: construct=1392 reason=263 cycle=0 dead=0
 operand-rows: made=610 unkeyed=0 unattributed=0
 discarded-only: keys=383 roots=1038 more=7 unplaced=30
@@ -39,7 +39,7 @@ kind=nttp-type keys=0 complete=0 certified=0 no-account=0 rows=0 unkeyed=0
   foreign: 0  expanded: 0
 kind=partial keys=380 complete=324 certified=250 no-account=0 rows=180 unkeyed=0 failed=82 rejected=0 diverged=0
   unaccounted by role:   none
-  unaccounted by reason: silent 0  miss 2  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  unaccounted by reason: silent 0  miss 6  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0  after-failure 19
   foreign: 0  expanded: 0
 kind=sat keys=782 complete=568 certified=263 no-account=0 rows=475 unkeyed=0

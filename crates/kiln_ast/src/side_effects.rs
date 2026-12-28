@@ -350,6 +350,12 @@ fn call_is_effect_free(ast: &Ast, call: ExprId, strict: bool) -> bool {
     true
 }
 
+/// Whether call expression `call` names a function declared `const` or
+/// `pure`: clang's `Expr::HasSideEffects` then looks at its operands only.
+pub fn calls_const_or_pure(ast: &Ast, call: ExprId) -> bool {
+    callee_decl(ast, call).is_some_and(|f| has_const_or_pure_attr(ast, f))
+}
+
 /// Whether any declaration in `f`'s redeclaration group carries `ConstAttr`
 /// or `PureAttr`.
 fn has_const_or_pure_attr(ast: &Ast, f: DeclId) -> bool {

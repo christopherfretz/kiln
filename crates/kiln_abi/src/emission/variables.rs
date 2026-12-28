@@ -3,6 +3,7 @@ use super::const_or_pure::ConstOrPure;
 use kiln_ast::decl::{DeclFlags, DeclKind, TemplLinkKind, TlsKind};
 use kiln_ast::expr::{CastKind, ExprKind, UnaryOp, ValueCategory};
 use kiln_ast::modules::UnitKind;
+use kiln_ast::side_effects;
 use kiln_ast::templates::SpecKind;
 use kiln_ast::{DeclId, ExprId, StmtId};
 use kiln_source::SourceManager;
@@ -197,7 +198,7 @@ impl Emit<'_> {
     /// captures are evaluated where they are used, although the using
     /// expression does not own them ([`kiln_ast::expr::ExprArena::children`]).
     pub fn may_have_side_effects(&self, e: ExprId) -> bool {
-        self.side_effects(e, None)
+        self.side_effects(e, false, None)
     }
 
     /// [`Emit::may_have_side_effects`] of the operand of
@@ -216,7 +217,11 @@ impl Emit<'_> {
         sm: Option<&SourceManager>,
         std_builtin: &dyn Fn(DeclId) -> bool,
     ) -> bool {
-        self.side_effects(e, Some(ConstantPOperand { bodies, const_or_pure, sm, std_builtin }))
+        self.side_effects(
+            e,
+            false,
+            Some(ConstantPOperand { bodies, const_or_pure, sm, std_builtin }),
+        )
     }
 
     /// Whether `x` is a call that names a function that is `const` or `pure`
@@ -260,9 +265,21 @@ impl Emit<'_> {
         (operand.std_builtin)(f) || operand.const_or_pure.contains(ast, operand.sm, f)
     }
 
-    /// Without `operand` a statement expression is an effect, and so is a
+    /// Whether clang sees a possible side effect when deciding where it
+    /// emits the variable (spec/ast.md §25.1). A const or pure function
+    /// counts only through its arguments. An offsetof index is ignored.
+    pub fn may_have_side_effects_in_clang(&self, e: ExprId) -> bool {
+        self.side_effects(e, true, None)
+    }
+
+    /// Without `operand` a statement expression is an effect, and outside clang mode so is a
     /// call to a `const` or `pure` function.
-    fn side_effects(&self, e: ExprId, mut operand: Option<ConstantPOperand<'_>>) -> bool {
+    fn side_effects(
+        &self,
+        e: ExprId,
+        clang: bool,
+        mut operand: Option<ConstantPOperand<'_>>,
+    ) -> bool {
         let ast = self.ast;
         let exprs = &ast.exprs;
         let mut stack = vec![e];
@@ -293,10 +310,8 @@ impl Emit<'_> {
                     }
                 }
                 ExprKind::ChooseExpr | ExprKind::GenericSelectionExpr => {
-                    match exprs.selected_operand(x) {
-                        Some(chosen) => stack.push(chosen),
-                        None => return true,
-                    }
+                    let Some(chosen) = exprs.selected_operand(x) else { return true };
+                    stack.push(chosen);
                 }
                 // [expr.dynamic.cast]/9: a failed cast to a reference throws.
                 ExprKind::CXXDynamicCastExpr
@@ -322,8 +337,13 @@ impl Emit<'_> {
                 | ExprKind::CallExpr
                 | ExprKind::CXXMemberCallExpr
                 | ExprKind::CXXOperatorCallExpr
-                | ExprKind::UserDefinedLiteral
-                | ExprKind::CXXNewExpr
+                | ExprKind::UserDefinedLiteral => {
+                    if !clang || !side_effects::calls_const_or_pure(ast, x) {
+                        return true;
+                    }
+                    exprs.children_into(x, &ast.lists, &mut stack);
+                }
+                ExprKind::CXXNewExpr
                 | ExprKind::CXXDeleteExpr
                 | ExprKind::AtomicExpr
                 | ExprKind::CXXThrowExpr
@@ -364,6 +384,7 @@ impl Emit<'_> {
                 {
                     return true;
                 }
+                ExprKind::OffsetOfExpr if clang => {}
                 // Not evaluated (a `CXXTypeidExpr` here is not potentially
                 // evaluated); the body of a lambda is not either.
                 ExprKind::UnaryExprOrTypeTraitExpr
