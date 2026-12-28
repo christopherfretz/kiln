@@ -604,6 +604,10 @@ marks of the entries that name the operand of a `^^` (spec/ast.md
 §18.4.1), validated on restore: strictly ascending, in range, each on an
 entry whose role can name an operand.
 
+Version 413 (WP-6865) carries `AdlSet::unsearched`, the places an
+argument-dependent lookup left unsearched (spec/ast.md §18.13.11), refused
+on restore when the set's candidates do not have the mark.
+
 ### SCHEMA_HASH and SHAPE_HASH
 
 `Snap::SCHEMA_HASH` is a compile-time constant per type (spec/snap.md
