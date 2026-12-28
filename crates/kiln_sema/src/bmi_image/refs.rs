@@ -10213,8 +10213,8 @@ mod tests {
                 let head = kiln_ast::DeclHead::new(consumer.ast.tu, name, sm.loc(main, 7));
                 let ids = [consumer.builder().record(head, kiln_ast::decl::TagKind::Struct, None)];
                 let mut tys = Vec::new();
-                let built =
-                    consumer.image_bodies(&img, &mut tys, &ids, &[], Default::default(), &locs);
+                let requirements = super::super::requires::ReqsBuilt::default();
+                let built = consumer.image_bodies(&img, &mut tys, &ids, &[], requirements, &locs);
                 let cx =
                     RefsCtx { ids: &ids, params: &[], built: &built, main: &locs, files: &[main] };
                 consumer.image_refs(&img, &mut tys, &cx);
