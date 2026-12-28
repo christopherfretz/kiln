@@ -45,7 +45,16 @@ fn facts_and_errors(args: &[&str]) -> (Vec<(u32, String, StaticInitFact)>, u32) 
             .decls
             .ids()
             .filter_map(|d| {
-                let f = fe.ast.decls.var(d)?.spec.static_init_fact()?;
+                let f = fe.ast.static_init_fact(d)?;
+                if fe.ast.decls.var(d)?.init.is_none()
+                    && (!fe.ast.is_var_definition(d)
+                        || fe
+                            .ast
+                            .redecls_of(d)
+                            .any(|r| fe.ast.decls.var(r).is_some_and(|v| v.init.is_some())))
+                {
+                    return None;
+                }
                 let line = fe.sm.line_col(fe.ast.decls.get(d).loc()).map_or(0, |l| l.line);
                 Some((line, name(fe.ast, d), f))
             })
@@ -521,6 +530,9 @@ fn pragmas_and_file_scope_asm() {
             "#pragma redefine_extname nowhere other",
             "asm(\".weak v\");",
             "asm(\".globl v\\n.weak v\");",
+            // Only one name after `.globl` is read.
+            "asm(\".globl v, w\");",
+            "asm(\".globl v .weak v\");",
             "asm(\"nop\");",
         ] {
             assert_eq!(word_pair(line, &args), ("other", "yes"), "{line}");
@@ -584,6 +596,23 @@ fn one_load_time_attribute_in_the_unit() {
         ("int g(); __attribute__((target_version(\"avx2\"))) int g();", end),
         ("__attribute__((cpu_specific(ivybridge))) int g() { return 0; }", end),
         ("__attribute__((cpu_dispatch(ivybridge, generic))) int g();", end),
+    ] {
+        for level in LEVELS {
+            let args = ["-std=c++17", "--target=x86_64-linux-gnu", level];
+            assert_eq!(word(&format!("{attributed}\n{end}"), &args, "a"), "other", "{attributed}");
+        }
+    }
+}
+
+/// An attribute that goes into the type is not on the list either. The
+/// checks of the declaration's attributes never see it.
+#[test]
+fn attributes_that_go_into_the_type() {
+    for (attributed, end) in [
+        ("__attribute__((ms_abi)) int g();", "auto a = g;"),
+        ("int g() __attribute__((ms_abi));", "auto a = g;"),
+        ("extern __attribute__((mode(DI))) int g;", "auto a = &g;"),
+        ("extern int g __attribute__((mode(DI)));", "auto a = &g;"),
     ] {
         for level in LEVELS {
             let args = ["-std=c++17", "--target=x86_64-linux-gnu", level];

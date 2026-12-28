@@ -163,7 +163,7 @@ impl LexicalLists {
 #[derive(Clone, Debug)]
 pub struct LexicalMembers<'a> {
     lists: &'a LexicalLists,
-    members: MemberIter<'a>,
+    members: std::iter::Take<MemberIter<'a>>,
     /// The placed classes of the scope not yet returned.
     placed: &'a [PlacedMember],
     /// The last member list entry passed.
@@ -199,6 +199,9 @@ impl Ast {
     /// *p; }; }`: `members(n)` is `S, Q` and `members(S)` is `p`; the lexical
     /// members are `S` and `Q, p`.
     ///
+    /// Empty for the body of a `requires`-expression: the statements of a
+    /// statement expression in it list what they declare.
+    ///
     /// [`NotRecorded`] if a module image restored `scope`. The list of a
     /// recorded scope can hold members an image restored (a translation unit
     /// that imports): they are where [`Ast::members`] has them, and
@@ -207,9 +210,10 @@ impl Ast {
         if !self.lexical_lists.has_decl(scope) {
             return Err(NotRecorded);
         }
+        let all = if self.has_lexical_member_list(scope) { usize::MAX } else { 0 };
         Ok(LexicalMembers {
             lists: &self.lexical_lists,
-            members: self.decls.members(scope),
+            members: self.decls.members(scope).take(all),
             placed: self.lexical_lists.members_of(scope),
             prev: None,
         })
@@ -398,7 +402,7 @@ impl Ast {
         let l = &self.lexical_lists;
         let mut scopes: Vec<DeclId> = l.members.iter().map(|m| m.owner).collect();
         let lost = l.members.iter().filter_map(|m| self.decls.lexical_ctx(m.tag));
-        scopes.extend(lost.filter(|&c| self.decls.member_list(c).is_some()));
+        scopes.extend(lost.filter(|&c| self.has_lexical_member_list(c)));
         scopes.sort_unstable();
         scopes.dedup();
         let mut stmts: Vec<StmtId> = l.stmt_tags.iter().map(|t| t.0).collect();
@@ -556,7 +560,7 @@ impl Ast {
         // The entries by which a list differs from the compiler's.
         let mut moved: FxHashSet<DeclId> = FxHashSet::default();
         for d in self.decls.ids() {
-            if self.decls.member_list(d).is_none() {
+            if !self.has_lexical_member_list(d) {
                 continue;
             }
             let Ok(list) = self.lexical_members(d) else { continue };
@@ -602,6 +606,14 @@ impl Ast {
         (faults, unlisted, listed)
     }
 
+    /// Whether `d` has a list of lexical members. The body of a
+    /// `requires`-expression has none, though it has members: it is no
+    /// container (spec/ast.md §6.1).
+    fn has_lexical_member_list(&self, d: DeclId) -> bool {
+        self.decls.member_list(d).is_some()
+            && self.decls.get(d).kind() != DeclKind::RequiresExprBody
+    }
+
     /// What the check against the text compared, if it was made
     /// (`KILN_VERIFY_LEXICAL_LISTS=1`).
     pub fn lexical_text_check(&self) -> Option<&TextCheck> {
@@ -626,7 +638,7 @@ impl Ast {
             return None;
         }
         let owner = self.decls.lexical_ctx(d)?;
-        let in_scope = self.decls.member_list(owner).is_some();
+        let in_scope = self.has_lexical_member_list(owner);
         let spec = self.spec_info(d).map(|(_, s)| s.kind);
         match kind {
             DeclKind::TemplateTypeParm

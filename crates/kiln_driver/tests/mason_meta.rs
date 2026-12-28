@@ -16,6 +16,7 @@
 #![forbid(unsafe_code)]
 
 mod mason_common;
+mod toolchain;
 
 use std::path::Path;
 
@@ -331,8 +332,6 @@ fn wchar_sign_row() {
     }
 }
 
-/// The standard library rows come from the macro table at the end of the
-/// TU. Skipped where the library's headers are not installed.
 /// A C unit's `abi.exceptions` follows `-fexceptions` (mortar's read-back
 /// of 11-17); `abi.rtti` is off in C either way.
 #[test]
@@ -346,17 +345,32 @@ fn c_exceptions_row() {
     }
 }
 
+/// Whether `file` in `d`, which includes headers of `lib` (a `-stdlib=`
+/// flag), compiles; else [`toolchain::missing`] for `test`, with the error.
+#[track_caller]
+fn have_library(test: &str, d: &Path, lib: &str, file: &str) -> bool {
+    let r = run(d, &["-std=c++20", lib, "-fsyntax-only", file]);
+    if !r.status.success() {
+        let (var, name) = match lib {
+            "-stdlib=libc++" => (toolchain::REQUIRE_LLVM, "libc++"),
+            _ => (toolchain::REQUIRE_GCC, "libstdc++"),
+        };
+        let stderr = text(&r.stderr);
+        let error = stderr.lines().find(|l| l.contains("error:")).unwrap_or("no error message");
+        toolchain::missing(var, test, &format!("no usable {name} headers on this host: {error}"));
+    }
+    r.status.success()
+}
+
+/// The standard library rows come from the macro table at the end of the
+/// TU. A library whose headers are not installed is [`have_library`]'s.
 #[test]
 fn stdlib_rows_from_the_macros() {
+    let test = "stdlib_rows_from_the_macros";
     let d = scratch("stdlib");
     let src = "#include <cstddef>\nstd::size_t n;\n";
-    let have = |args: &[&str]| {
-        std::fs::write(d.join("h.cpp"), src).unwrap();
-        let mut a = vec!["-fsyntax-only", "h.cpp"];
-        a.extend(args);
-        run(&d, &a).status.success()
-    };
-    if have(&["-stdlib=libstdc++"]) {
+    std::fs::write(d.join("h.cpp"), src).unwrap();
+    if have_library(test, &d, "-stdlib=libstdc++", "h.cpp") {
         let rows = |extra: &[&str]| {
             let mut a = vec!["-stdlib=libstdc++"];
             a.extend(extra);
@@ -375,10 +389,8 @@ fn stdlib_rows_from_the_macros() {
         let r = rows(&["-D_GLIBCXX_ASSERTIONS"]);
         assert!(r.contains(&("abi.stdlib-debug".into(), "off".into(), 1)));
         assert!(r.contains(&("abi.stdlib-hardening".into(), "_GLIBCXX_ASSERTIONS".into(), 0)));
-    } else {
-        eprintln!("skipping libstdc++: <cstddef> not found");
     }
-    if have(&["-stdlib=libc++"]) {
+    if have_library(test, &d, "-stdlib=libc++", "h.cpp") {
         let rows = |extra: &[&str]| {
             let mut a = vec!["-stdlib=libc++"];
             a.extend(extra);
@@ -406,8 +418,6 @@ fn stdlib_rows_from_the_macros() {
                  +_LIBCPP_ABI_NO_REVERSE_ITERATOR_SECOND_MEMBER"
             )
         );
-    } else {
-        eprintln!("skipping libc++: <cstddef> not found");
     }
 }
 
@@ -1440,7 +1450,8 @@ fn type_rows_levels_c_and_pch() {
 
 /// Real library code: two units sharing standard headers write rows with
 /// no per-TU component, flagged SYSTEM, and equal rows for every class
-/// they share. Skipped for a library whose headers are not installed.
+/// they share. A library whose headers are not installed is
+/// [`have_library`]'s.
 #[test]
 fn library_rows_agree_across_units() {
     let d = scratch("library");
@@ -1453,8 +1464,7 @@ fn library_rows_agree_across_units() {
     );
     for lib in ["-stdlib=libstdc++", "-stdlib=libc++"] {
         std::fs::write(d.join("a.cpp"), &a).unwrap();
-        if !run(&d, &["-std=c++20", lib, "-fsyntax-only", "a.cpp"]).status.success() {
-            eprintln!("skipping {lib}");
+        if !have_library("library_rows_agree_across_units", &d, lib, "a.cpp") {
             continue;
         }
         let ra = types_of(&d, "a.cpp", &a, &["-std=c++20", lib, "-fmason-metadata=all"]).unwrap();

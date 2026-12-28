@@ -200,7 +200,7 @@
 95:8-95:9  expr  'f' -> Arg::f@103:15 spec=D<Arg>::m@93:8
 95:10-95:11  expr  't' -> t@93:12 in=D::m@93:8
 96:13-96:14  type  'T' -> T@92:17 in=D::m@93:8
-96:11-96:12  nns  'B' -> B@54:27 in=D::m@93:8 def-only=dependent-base,base=yes:ord(::->B@54:27)
+96:11-96:12  nns  'B' -> B@54:27 in=D::m@93:8 def-only=dependent-base,base=yes:ord(::->B@54:27) obj-lookup=dependent-base,base=yes,template-id,replaceable:incomplete(not-known)
 96:17-96:19  member  'mf' -> (dependent) q=96:11 in=D::m@93:8 dep-lookup=type-member
 96:17-96:19  member  'mf' -> B<Arg>::mf@56:8 spec=D<Arg>::m@93:8
 96:20-96:21  expr  't' -> t@93:12 in=D::m@93:8

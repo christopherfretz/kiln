@@ -81,7 +81,7 @@ impl Sema<'_, '_> {
     /// apart from another check's by `key` (the full-expression checked).
     fn check_for_int_overflow_as(&mut self, root: ExprId, key: ExprId, var_init: Option<DeclId>) {
         if self.constant_full_expr > 0
-            || self.unevaluated > 0
+            || self.in_unevaluated()
             || self.in_constant_evaluated()
             || !self.diags.is_enabled_at(
                 DiagId::sema_integer_constant_overflow,

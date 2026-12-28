@@ -153,7 +153,9 @@ impl Sema<'_, '_> {
 
     /// Whether `r` declares a user-provided special member `k`.
     fn has_user_provided(&self, r: DeclId, k: SpecialKind) -> bool {
-        self.ast.members(r).any(|m| self.special_kind_of(m) == Some(k) && self.is_user_provided(m))
+        self.ast
+            .own_members(r)
+            .any(|m| self.special_kind_of(m) == Some(k) && self.is_user_provided(m))
     }
 
     /// clang `checkIllFormedTrivialABIStruct`: false (with
@@ -217,7 +219,9 @@ impl Sema<'_, '_> {
         }
         let ctor_alive = |s: &Self, k: SpecialKind| {
             (s.needs_implicit(r, k) && !s.known_deleted(r, k))
-                || s.ast.members(r).any(|m| s.special_kind_of(m) == Some(k) && !s.is_deleted_fn(m))
+                || s.ast
+                    .own_members(r)
+                    .any(|m| s.special_kind_of(m) == Some(k) && !s.is_deleted_fn(m))
         };
         if !ctor_alive(self, K::CopyCtor) && !ctor_alive(self, K::MoveCtor) {
             return Some(Reason::AllDeleted);

@@ -7,6 +7,7 @@ use kiln_pp::{ClangCompat, CmdMacro, DirGroup, OptLevel, PicModel};
 use kiln_sema::LaxVectorConversions;
 use kiln_source::SourcePathStyle;
 
+use crate::gcc_options::GccOption;
 use crate::toolchain::StdLib;
 
 /// The language of an input (`-x`, else the file extension and the driver
@@ -192,6 +193,44 @@ pub fn program_basename(argv0: &str) -> &str {
         Some(b) if !b.is_empty() => b,
         _ => "kiln",
     }
+}
+
+/// Whether `name`, a file name, is a compiler launcher's: a program that
+/// runs the compiler its first argument names.
+pub(crate) fn is_compiler_launcher(name: &str) -> bool {
+    matches!(name, "ccache" | "sccache" | "distcc" | "icecc")
+}
+
+/// The compiler and its arguments when the command is
+/// `<launcher> <compiler> <arguments>`, as compilation databases contain
+/// it (spec/driver.md "Compiler launchers", WP-5681). The settings of
+/// `ccache KEY=VALUE... <compiler>` are skipped. `None` for any other
+/// program, and for a launcher followed by an option, a response file or
+/// an input file, which names no compiler.
+pub(crate) fn split_launcher<'a>(
+    argv0: &str,
+    argv: &'a [String],
+) -> Option<(&'a str, &'a [String])> {
+    let launcher = program_basename(argv0);
+    let is_setting = |word: &String| {
+        word.split_once('=').is_some_and(|(key, _)| {
+            !key.is_empty() && key.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+        })
+    };
+    let settings = argv.iter().take_while(|w| launcher == "ccache" && is_setting(w)).count();
+    let (next, rest) = argv[settings..].split_first()?;
+    let input = || {
+        AsmKind::of_path(next).is_some()
+            || crate::codegen_cmd::is_source_path(next)
+            || std::path::Path::new(next)
+                .extension()
+                .is_some_and(|e| e == "o" || e == "a" || e == "so")
+    };
+    (is_compiler_launcher(launcher)
+        && !next.is_empty()
+        && !next.starts_with(['-', '@'])
+        && !input())
+    .then_some((next, rest))
 }
 
 /// An input file (`-` is standard input).
@@ -839,10 +878,25 @@ impl VolatileRoots {
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Args {
-    /// The command line as given (for `ClangFeatures::from_args`).
+    /// The command line as given (for `ClangFeatures::from_args`), after
+    /// the compiler's name and without [`Self::gcc_ignored_options`].
     pub argv: Vec<String>,
     /// The compiler program spelling as supplied, including directories.
+    /// After a [`Self::launcher`], the launcher's first argument.
     pub argv0: String,
+    /// The compiler launcher in front of the compiler (`ccache g++ ...`),
+    /// as written. It is skipped (WP-5681).
+    pub launcher: Option<String>,
+    /// The options that kiln does not know and ignored because the program
+    /// is a GCC driver: as written, in the command's order, `--param` with
+    /// its value (`--param inline-unit-growth=40`). They are not in
+    /// [`Self::argv`] (spec/driver.md "Options of a GCC driver's command",
+    /// WP-6144).
+    pub gcc_ignored_options: Vec<String>,
+    /// Where those options are in the words that were parsed (a launcher's
+    /// included), in ascending order. A word that is spelled like one can be
+    /// the value of another option.
+    pub gcc_ignored_words: Vec<usize>,
     /// Whether Clang's installed directory needs facts outside the
     /// canonical executable and invocation paths.
     pub clang_install_dir_option: Option<crate::compiler_identity::ClangInstallDirOption>,
@@ -901,6 +955,10 @@ pub struct Args {
     /// with substitution keys, and each key's spelling lines (spec/ast.md
     /// §18.14.13, WP-5118).
     pub dump_written_ref_spellings: bool,
+    /// `-fkiln-dump-key-entities`: `-fkiln-dump-written-refs` with
+    /// substitution keys, and the files and namespaces of each key with
+    /// skipped places (spec/ast.md §18.14.15, WP-5745).
+    pub dump_key_entities: bool,
     /// `-fkiln-dump-deduction-inputs`: record written references and
     /// substitution keys and dump each live function-template deduction-input
     /// provenance record (spec/ast.md §18.14.12, WP-5232).
@@ -1042,6 +1100,11 @@ pub struct Args {
     /// that phase ([`kiln_source::activity`]), to test the internal
     /// compiler error report.
     pub crash_for_testing: Option<kiln_source::activity::Phase>,
+    /// The hidden `-fkiln-omit-completion-places-for-testing`: the choice
+    /// made by a completion that no type names keeps no place of its own
+    /// ([`kiln_parse::ParseOptions::omit_completion_places`]), so a program
+    /// has a key with a bare missing place. It only takes a place away.
+    pub omit_completion_places: bool,
     /// The hidden `-fkiln-host-call-test-handler`: register kiln's test
     /// host-call handler (`host_test.rs`; spec/host-calls.md §7). For
     /// kiln's own tests only.
@@ -1063,6 +1126,11 @@ pub struct Args {
     /// library entry's own ([`Args::resolve_work_dir`]); without either,
     /// the process's, nothing joined. Not a command-line option.
     pub work_dir: kiln_source::WorkDir,
+    /// The run's input files, which no output may be ([`Args::check_output`];
+    /// WP-6287). Set by the driver before its jobs; empty in a library
+    /// entry's job and in the build of a cached module, which write no
+    /// output of this command line. Not a command-line option.
+    pub input_files: crate::output_input::InputFiles,
     /// A library entry's job (spec/driver.md "Front-end library entry",
     /// spec/eval-session.md §2): nothing is written outside the call, and
     /// the `std` module cache is only read (a valid entry is used, no
@@ -1782,13 +1850,43 @@ impl Args {
     /// which sets [`Args::program`], the default [`Args::mode`], and any
     /// default `-fclang-compat` inferred from a versioned clang program name.
     pub fn parse_as(argv0: &str, argv: &[String]) -> Args {
-        Self::parse_as_impl(argv0, argv, false, None)
+        Self::parse_here(false, argv0, argv, None)
     }
 
     /// Like [`Self::parse_as`] for words already expanded by the caller.
     /// A surviving `@word` is a literal argument.
     pub fn parse_expanded_as(argv0: &str, argv: &[String]) -> Args {
-        Self::parse_as_impl(argv0, argv, true, None)
+        Self::parse_here(true, argv0, argv, None)
+    }
+
+    /// Like [`Self::parse_as`] for a command started in `directory` with
+    /// the environment `env`, not the process's. It needs both to look at
+    /// the command's program ([`Self::gcc_ignored_options`]).
+    pub fn parse_command(
+        argv0: &str,
+        argv: &[String],
+        response_files_expanded: bool,
+        env: &crate::env::Environment,
+        directory: &kiln_source::WorkDir,
+    ) -> Args {
+        Self::parse_as_impl(argv0, argv, response_files_expanded, None, env, directory)
+    }
+
+    /// Parses in the process's environment and directory.
+    fn parse_here(
+        response_files_expanded: bool,
+        argv0: &str,
+        argv: &[String],
+        fallback_compat: Option<ClangCompat>,
+    ) -> Args {
+        Self::parse_as_impl(
+            argv0,
+            argv,
+            response_files_expanded,
+            fallback_compat,
+            &crate::env::Environment::process(),
+            &kiln_source::WorkDir::process(),
+        )
     }
 
     /// Like [`Self::parse_as`], falling back to `fallback_compat` when neither
@@ -1800,7 +1898,7 @@ impl Args {
         response_files_expanded: bool,
         fallback_compat: Option<ClangCompat>,
     ) -> Args {
-        Self::parse_as_impl(argv0, argv, response_files_expanded, fallback_compat)
+        Self::parse_here(response_files_expanded, argv0, argv, fallback_compat)
     }
 
     #[allow(clippy::too_many_lines, reason = "one pass over argv, in clang's order")]
@@ -1809,7 +1907,15 @@ impl Args {
         argv: &[String],
         response_files_expanded: bool,
         fallback_compat: Option<ClangCompat>,
+        env: &crate::env::Environment,
+        directory: &kiln_source::WorkDir,
     ) -> Args {
+        let words = argv.len();
+        let compiler = split_launcher(argv0, argv);
+        let launcher = compiler.is_some().then(|| argv0.to_owned());
+        let (argv0, argv) = compiler.unwrap_or((argv0, argv));
+        // The words before the compiler's own ones.
+        let skipped = words - argv.len();
         let unexpanded_response_file =
             !response_files_expanded && crate::rsp::has_response_file(argv);
         let clang_cl_error =
@@ -1831,12 +1937,13 @@ impl Args {
             .find(|arg| matches!(arg.as_str(), "-canonical-prefixes" | "-no-canonical-prefixes"))
             .is_some_and(|arg| arg == "-no-canonical-prefixes");
         let clang_config = crate::clang_config::ConfigOptions::from_driver_argv(argv);
-        let (spliced, forwarded) =
+        let (spliced, forwarded, origins) =
             crate::codegen_flags::splice_preprocessor_args_with_origins(argv);
         let argv = spliced.as_slice();
         let mut a = Args {
             argv: argv.to_vec(),
             argv0: argv0.to_owned(),
+            launcher,
             clang_install_dir_option,
             clang_no_canonical_prefixes,
             clang_driver_mode_option,
@@ -1844,8 +1951,12 @@ impl Args {
             program: program_basename(argv0).to_owned(),
             mode: DriverMode::from_program_name(argv0),
             predef: PredefArgs { clang_compat: DEFAULT_CLANG_COMPAT, ..PredefArgs::default() },
+            env: env.clone(),
             ..Args::default()
         };
+        let gcc_options = crate::gcc_options::of_command(argv0, directory, env);
+        // The words of `argv` that are ignored as options of GCC.
+        let mut ignored: Vec<usize> = Vec::new();
         if let Some(error) = clang_cl_error {
             a.errors.push(error);
         } else if windows_response {
@@ -2060,8 +2171,35 @@ impl Args {
                 && !a.predef_flag(arg)
                 && !a.diag_flag(arg)
             {
-                a.errors.push(ArgError::Unknown(arg.to_owned()));
+                // An option of clang's front end or of the preprocessor is
+                // not one of the GCC driver's.
+                let read = (direct && !xclang).then(|| {
+                    let next = argv.get(i).filter(|_| !forwarded[i]);
+                    gcc_options.read(arg, next.map(String::as_str))
+                });
+                match read.flatten() {
+                    None => a.errors.push(ArgError::Unknown(arg.to_owned())),
+                    Some(GccOption::MissingValue) => {
+                        a.errors.push(ArgError::MissingValue(arg.to_owned()));
+                    }
+                    // It stays in the command, which it changes.
+                    Some(GccOption::Honoured(option)) => option.set(&mut a.codegen),
+                    Some(GccOption::Ignored(option)) => {
+                        ignored.push(i - 1);
+                        a.gcc_ignored_options.push(option);
+                    }
+                    Some(GccOption::IgnoredWithNext(option)) => {
+                        ignored.extend([i - 1, i]);
+                        i += 1;
+                        a.gcc_ignored_options.push(option);
+                    }
+                }
             }
+        }
+        // The rest of kiln sees the command without them.
+        a.gcc_ignored_words = ignored.iter().map(|&at| skipped + origins[at]).collect();
+        for at in ignored.into_iter().rev() {
+            a.argv.remove(at);
         }
         if let Some(m) = quiet_from.take() {
             a.claim_no_unused(m, &argv[m.0..]);
@@ -2122,7 +2260,7 @@ impl Args {
         if a.debug.compress.is_none() {
             a.debug.compress = a.asm_check().1;
         }
-        a.resolve_work_dir(&kiln_source::WorkDir::process());
+        a.resolve_work_dir(directory);
         a
     }
 
@@ -2626,6 +2764,12 @@ impl Args {
                 self.dump_written_refs = true;
                 self.dump_written_ref_spellings = true;
             }
+            "-fkiln-dump-key-entities" => {
+                self.written_refs = true;
+                self.written_ref_keys = true;
+                self.dump_written_refs = true;
+                self.dump_key_entities = true;
+            }
             "-fkiln-dump-deduction-inputs" => {
                 self.written_refs = true;
                 self.written_ref_keys = true;
@@ -2718,6 +2862,7 @@ impl Args {
             }
             "-fpermissive" => self.permissive = true,
             "-fkiln-host-call-test-handler" => self.host_call_test_handler = true,
+            "-fkiln-omit-completion-places-for-testing" => self.omit_completion_places = true,
             "-frange-for-ext-temps" => self.range_for_ext_temps = Some(true),
             "-fno-range-for-ext-temps" => self.range_for_ext_temps = Some(false),
             _ => {

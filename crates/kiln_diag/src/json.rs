@@ -13,9 +13,10 @@ use crate::columns::raw_line_col;
 use crate::diag::{Diagnostic, FixIt};
 use crate::engine::DiagSink;
 use crate::engine::counted_as_error;
+use crate::inclusions::{InclusionEnd, inclusions_of};
 use crate::layout::{self, Entry, EntryKind};
 use crate::options::DiagOptions;
-use crate::physical::{Physical, physical_loc};
+use crate::physical::{Physical, PhysicalLoc, physical_loc};
 
 /// Escapes `s` as the contents of a JSON string (RFC 8259): `"` and `\`
 /// are backslash-escaped, `\n` `\r` `\t` `\u{8}` `\u{c}` use their short
@@ -153,7 +154,32 @@ fn entry_json(out: &mut String, sm: &SourceManager, e: &Entry, notes: Option<&[E
         }
         first = false;
     }
-    out.push_str("]}");
+    out.push_str("],\"inclusions\":[");
+    let (inclusions, end) = inclusions_of(sm, located(sm, loc));
+    for (i, p) in inclusions.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push_str("{\"path\":");
+        string(out, &p.path);
+        let _ = write!(out, ",\"offset\":{}}}", p.offset);
+    }
+    let _ = write!(out, "],\"inclusion_end\":\"{}\"", end.json_name());
+    if let InclusionEnd::CommandLine { header } = &end {
+        out.push_str(",\"forced_include\":");
+        string(out, header);
+    }
+    out.push('}');
+}
+
+/// `loc` when the object has a position for it (`file`, `line` and `col`
+/// are not null), else an invalid location.
+fn located(sm: &SourceManager, loc: Loc) -> Loc {
+    if loc.is_valid() && sm.presumed_line_col(loc).is_some() && raw_line_col(sm, loc).is_some() {
+        loc
+    } else {
+        Loc::INVALID
+    }
 }
 
 /// Writes a fix-it whose ends are both file locations; skips others (as
@@ -221,6 +247,16 @@ pub struct DiagRecord {
     /// Typed physical location of this diagnostic or note, unaffected by
     /// `#line` directives (spec/diag.md §10.5).
     pub physical: Physical,
+    /// The `#include` directives through which the caret's file
+    /// ([`Self::location`]) was entered, innermost first: the position of
+    /// each directive's `#` (the `hash` of the preprocessing record's
+    /// `Inclusion`). Empty in the main file. Every directive, never cut by
+    /// a backtrace limit and unaffected by `#line` (spec/diag.md §10.7).
+    /// A note has its own.
+    pub inclusions: Vec<PhysicalLoc>,
+    /// Where [`Self::inclusions`] ends. An empty list means the main file
+    /// only with [`InclusionEnd::MainFile`].
+    pub inclusion_end: InclusionEnd,
     /// The notes printed under it, in order (attached notes and the
     /// macro-expansion notes the layout derives); empty for a note. As
     /// printed: cut by `-fmacro-backtrace-limit` and
@@ -281,6 +317,8 @@ fn record_of(sm: &SourceManager, e: &Entry, src: Option<&Diagnostic>, head: bool
         None
     };
     let physical = physical_loc(sm, e.raw_loc);
+    let (inclusions, inclusion_end) =
+        inclusions_of(sm, if location.is_some() { loc } else { Loc::INVALID });
     let about = src.and_then(|d| d.about.as_deref());
     let subject = if head {
         attribution::subject_of(sm, about.map(|a| &a.subject), location.is_some())
@@ -303,6 +341,8 @@ fn record_of(sm: &SourceManager, e: &Entry, src: Option<&Diagnostic>, head: bool
         using_decl_id: e.using_decl_id,
         location,
         physical,
+        inclusions,
+        inclusion_end,
         notes: Vec::new(),
         caret: attribution::token_site(sm, e.raw_loc),
         range: attribution::range_of(sm, src.and_then(|d| d.labels.first()).map(|l| l.span)),

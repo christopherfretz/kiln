@@ -1,5 +1,5 @@
 // A constant that `m` names is defined after `m`, and `q` reads `m`: never `constant`.
-// clang keeps the failure at the read and runs an initializer for `m` (WP-5804).
+// The element is not known at `m`, so `m` starts, as in clang.
 extern const int v[];
 static const int m = v[1] + 1;
 int q = m;
