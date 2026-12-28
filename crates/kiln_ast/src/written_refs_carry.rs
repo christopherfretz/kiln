@@ -6029,6 +6029,38 @@ mod tests {
         let _ = tl_live;
     }
 
+    /// The places left unsearched are part of the interned set and go with
+    /// the candidates; a union has those of both, and none when either's are
+    /// not known (spec/ast.md §18.13.11, WP-6865).
+    #[test]
+    fn unsearched_places_are_interned_and_united() {
+        let mut refs = WrittenRefs::default();
+        let [tu, d1, d2] = [1, 2, 3].map(DeclId::new);
+        let base = AdlSet::new(&[tu], &[], &[]);
+        let bare = refs.intern_adl(base.clone());
+        let gap = refs.intern_found(&[], RefLookup::Adl, FOUND_INCOMPLETE_UNSEARCHED);
+        let none = refs.intern_found(&[], RefLookup::Adl, 0);
+        let whole = refs.intern_adl(base.clone().with_found(Some(none)));
+        let mut place =
+            |v: Vec<DeclId>| refs.intern_adl(base.clone().with_found(Some(gap)).with_unsearched(v));
+        let (one, two, open) = (place(vec![d1]), place(vec![d2, d1]), place(Vec::new()));
+        assert!(one != two && one != open && two != open);
+        assert!(refs.adl_equal_but_candidates(Some(one), Some(two)));
+        assert_eq!(refs.adl_without_candidates(one), bare);
+        for (a, b, want) in [
+            (one, two, &[d1, d2][..]),
+            (two, whole, &[d2, d1]),
+            (whole, one, &[d1]),
+            (one, open, &[]),
+            (open, one, &[]),
+        ] {
+            let u = refs.union_adl_candidates(a, b);
+            let set = refs.adl_set_of(u);
+            assert_eq!(set.unsearched(), want);
+            assert_eq!(refs.found_set(set.found().unwrap()).flags, FOUND_INCOMPLETE_UNSEARCHED);
+        }
+    }
+
     /// spec/ast.md §18.13.11, WP-5763: the ordinary candidates of rows and
     /// token-less selections follow rollback and compaction, the
     /// argument-dependent ones are part of the interned associated set, and
@@ -6075,30 +6107,6 @@ mod tests {
         let both = refs.union_adl_candidates(ids[0], ids[2]);
         let both = refs.found_set(refs.adl_set_of(both).found().unwrap());
         assert_eq!((both.decls, both.flags), (&cand[..], FOUND_INCOMPLETE_UNMAPPED));
-        // Unsearched places are part of the interned set, go with the
-        // candidates, and a union has those of both or, when one's are not
-        // known, none.
-        let gap = refs.intern_found(&[], RefLookup::Adl, FOUND_INCOMPLETE_UNSEARCHED);
-        let mut place =
-            |v: Vec<DeclId>| refs.intern_adl(base.clone().with_found(Some(gap)).with_unsearched(v));
-        let (d1, d2) = (DeclId::new(1), DeclId::new(2));
-        let (one, two, open) = (place(vec![d1]), place(vec![d2, d1]), place(Vec::new()));
-        assert!(one != two && one != open && two != open);
-        assert!(refs.adl_equal_but_candidates(Some(one), Some(two)));
-        assert_eq!(refs.adl_without_candidates(one), ids[3]);
-        for (a, b, want) in [
-            (one, two, &[d1, d2][..]),
-            (two, ids[0], &[d2, d1]),
-            (ids[0], one, &[d1]),
-            (one, open, &[]),
-            (open, one, &[]),
-        ] {
-            let u = refs.union_adl_candidates(a, b);
-            let set = refs.adl_set_of(u);
-            assert_eq!(set.unsearched(), want);
-            let flags = refs.found_set(set.found().unwrap()).flags;
-            assert_eq!(flags, FOUND_INCOMPLETE_UNSEARCHED);
-        }
 
         // An associated set without a found set answers nothing, and
         // neither does a row without any record.

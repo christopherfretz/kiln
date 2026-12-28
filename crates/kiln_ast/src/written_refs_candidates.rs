@@ -47,6 +47,9 @@ pub(super) struct CandidateTable {
     pub(super) token_less: Vec<(TokenLessId, FoundSetId)>,
 }
 
+/// How a dump writes a place and a declaration.
+pub(super) type Printers<'a> = (&'a dyn Fn(Loc) -> String, &'a dyn Fn(DeclId, &mut String));
+
 /// The candidates lookup found for one resolved call or operator
 /// (spec/ast.md §18.13.11): [`WrittenRefs::call_candidates`] and the
 /// accessors beside it. No value at all means "not recorded", never "only
@@ -350,7 +353,7 @@ impl WrittenRefs {
         (entity, found): (Option<DeclId>, Option<DeclId>),
         (routes, searched, unresolved): (Option<RouteSetId>, bool, bool),
         ast: &crate::Ast,
-        (pos, decl): (&dyn Fn(Loc) -> String, &dyn Fn(DeclId, &mut String)),
+        (pos, decl): Printers<'_>,
         out: &mut String,
     ) {
         let Some(c) = c else { return };
