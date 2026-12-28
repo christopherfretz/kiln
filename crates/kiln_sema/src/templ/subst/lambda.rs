@@ -72,9 +72,25 @@ impl Substituter<'_, '_, '_> {
         Some(body.entity)
     }
 
-    /// The lambda-expression `e` of the pattern.
-    #[allow(clippy::too_many_lines, reason = "full lambda substitution pipeline in one place")]
+    /// The lambda-expression `e` of the pattern. Behind it the parameters of
+    /// its template head are [`Substituter::left_params`].
     pub(crate) fn lambda_expr(&mut self, e: ExprId, loc: Loc) -> SubstResult<ExprId> {
+        let ast = &self.sema.ast;
+        let op = ast.exprs.lambdas.get(ast.exprs.lambda_id(e)).call_op;
+        let head = op.and_then(|op| ast.template_info(ast.described_template(op)?));
+        let params: Vec<kiln_ast::DeclId> = head.map_or_else(Vec::new, |t| {
+            ast.lists.iter(ast.templates.param_list(t.params).params).collect()
+        });
+        for p in &params {
+            self.left_params.remove(p);
+        }
+        let r = self.rebuild_lambda(e, loc);
+        self.left_params.extend(params);
+        r
+    }
+
+    #[allow(clippy::too_many_lines, reason = "full lambda substitution pipeline in one place")]
+    fn rebuild_lambda(&mut self, e: ExprId, loc: Loc) -> SubstResult<ExprId> {
         let id = self.sema.ast.exprs.lambda_id(e);
         let data = self.sema.ast.exprs.lambdas.get(id).clone();
         let (Some(call_op), Some(body)) = (data.call_op, data.body) else {
@@ -727,9 +743,9 @@ impl Substituter<'_, '_, '_> {
 
     /// Maps pattern function `p`'s local declarations (`Var`, `Binding`,
     /// `Enum` and its `EnumConstant`s, local `CXXRecord`, `Typedef`,
-    /// `TypeAlias`, `Function`, `NamespaceAlias`) to those instantiated in
-    /// `n` along the lexical scope path to `child_n`, matched by
-    /// `(kind, name, loc)` with ambiguity rejection (duplicate keys in the
+    /// `TypeAlias`, `Function`, `NamespaceAlias`, `Using`) to
+    /// those instantiated in `n` along the lexical scope path to
+    /// `child_n`, matched by `(kind, name, loc)` with ambiguity rejection (duplicate keys in the
     /// same candidate set stay unmapped rather than letting a later
     /// expansion iteration win). Allows deferred constraints on lambdas or
     /// local class members to resolve enclosing `constexpr` /
@@ -753,6 +769,7 @@ impl Substituter<'_, '_, '_> {
                     | DeclKind::TypeAlias
                     | DeclKind::Function
                     | DeclKind::NamespaceAlias
+                    | DeclKind::Using
             )
         };
         let n_def = self.sema.ast.definition(n).unwrap_or(n);
@@ -1129,7 +1146,7 @@ impl Substituter<'_, '_, '_> {
                         DeclKind::Var | DeclKind::ParmVar | DeclKind::Binding
                     ) {
                         let _ = self.sema.capture_at_decl_ref(d, n.loc());
-                        if self.sema.in_template() && self.sema.unevaluated == 0 {
+                        if self.sema.in_template() && !self.sema.in_unevaluated() {
                             self.sema.note_potential_capture(x, d);
                         }
                     }

@@ -326,7 +326,7 @@ COMPILE-TIME EVALUATION:
 
 KILN DEVELOPMENT:
   -fdump-ast[=<options>]  With -fsyntax-only: dump the AST (options: ids,
-                          locs, canonical, implicit, all-files)
+                          locs, canonical, implicit, all-files, lexical)
   -fdump-ast-filter=<text>
                           Dump only the declarations whose qualified name
                           contains <text>
@@ -616,7 +616,11 @@ mod tests {
         ] {
             assert!(all.contains(&want), "--help does not list {want}");
         }
-        for hidden in ["-fkiln-discard-trials-log", "-fkiln-discard-trials-skip"] {
+        for hidden in [
+            "-fkiln-discard-trials-log",
+            "-fkiln-discard-trials-skip",
+            "-fkiln-omit-completion-places-for-testing",
+        ] {
             assert!(!HELP.contains(hidden), "--help must not list hidden switch {hidden}");
         }
         for (forms, desc) in &entries {

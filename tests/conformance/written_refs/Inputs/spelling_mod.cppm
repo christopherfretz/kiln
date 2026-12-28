@@ -1,5 +1,5 @@
 // Module unit of subst-spelling-module-image.cpp (WP-5118): `w1_t` and
-// `w2_t` share `pair_t`'s default key (order-dependent); `MappedN` maps
+// `w2_t` share `pair_t`'s default key (names differ); `MappedN` maps
 // `CN` with a hole before a non-type parameter's type and its default, and
 // `MappedD` `CD` with a default before the hole, both checked by the
 // importer (the image leaves out satisfaction keys made in the unit). The

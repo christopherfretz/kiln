@@ -1,0 +1,5 @@
+10:26-10:27  redecl  'M' -> n::M@9:63 in=n::M@10:26
+10:69-10:70  elaborated  'M' -> n::M@9:63 in=n::M@10:69
+11:69-11:70  elaborated  'P' -> n::P@11:26 in=n::P@11:69 how=injected
+14:7-14:8  nns  'n' -> n@8:11 in=missing@14:10 routes=ord(::->n@8:11)
+14:10-14:17  using-decl  'missing' -> missing@14:1 q=14:7 in=missing@14:10 routes=incomplete

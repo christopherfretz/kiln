@@ -4,6 +4,8 @@
 //! P2718 lifetime extension of the for-range-initializer's temporaries
 //! (spec/sema.md §7.8, spec/sema-class.md §5.4).
 
+use std::sync::Arc;
+
 use crate::subst_failed::Stash;
 use kiln_ast::decl::{DeclFlags, DeclKind, InitStyle, VarSpec};
 use kiln_ast::expr::{BinaryOp, ExprKind, Radix, StorageDuration, UnaryOp};
@@ -22,6 +24,7 @@ use crate::init::{InitList, Initializer};
 use crate::lookup::{Found, LookupKind};
 use crate::overload::{CandidateKind, IcsOptions, OvlOutcome, SetKind};
 use crate::templ::auto::{AutoFail, AutoInit};
+use crate::written_candidates::CallLookup;
 
 /// A for-range-initializer as parsed.
 #[derive(Debug)]
@@ -65,6 +68,9 @@ pub struct RangeForHead {
     /// Selection attempts raised while completing the range type, attached to
     /// `RangeBegin` (or `DeclInit` at `:`) once the statement is finished.
     range_attempts: crate::written_keys::AttemptBuf,
+    /// What the lookups of the statement's five calls found: its rows are
+    /// made after the body, which can hold any number of other calls.
+    lookups: Vec<Arc<CallLookup>>,
 }
 
 /// clang's `BeginEndFunction` (the `%select{begin|end}` argument).
@@ -420,6 +426,19 @@ impl Sema<'_, '_> {
         false
     }
 
+    /// Closes the collector of one operator of a range-`for` head
+    /// ([`Self::push_completion_collector`]) into the head's attempts.
+    fn finish_range_operator(
+        &mut self,
+        collecting: bool,
+        range_attempts: &mut crate::written_keys::AttemptBuf,
+    ) {
+        if collecting {
+            let attempts = self.pop_attempt_collector();
+            self.merge_attempts(range_attempts, attempts);
+        }
+    }
+
     /// clang `BuildCXXForRangeStmt` for a statement without `__begin`
     /// and `__end` yet: `parts.range` is the initialized `__range`.
     fn build_for_range(&mut self, parts: &Parts) -> Option<RangeForHead> {
@@ -437,7 +456,7 @@ impl Sema<'_, '_> {
                 self.finish_decl_init_attempts(Some(parts.loop_var), parts.colon, drained);
             }
         }
-        res
+        res.map(|head| RangeForHead { lookups: self.call_lookups_at(head.colon), ..head })
     }
 
     #[allow(
@@ -472,6 +491,7 @@ impl Sema<'_, '_> {
             oper_set: parts.oper_set,
             pattern_stmt: parts.pattern_stmt,
             range_attempts: crate::written_keys::AttemptBuf::new(),
+            lookups: Vec::new(),
         };
         if self.is_dependent_type(range_var_ty) {
             // The range is implicitly used as a placeholder; the loop
@@ -623,6 +643,9 @@ impl Sema<'_, '_> {
         head.begin = Some(begin_var);
         head.end = Some(end_var);
         let oper_set = parts.oper_set;
+        // The head holds what its operators complete: the class behind an
+        // iterator that is a pointer (WP-5819).
+        let collecting_ops = self.push_completion_collector();
         // `__begin != __end`, contextually converted to `bool`.
         let (cond_pair, stash) = self.capturing(|s| {
             let b = s.build_decl_ref(begin_var, colon);
@@ -644,6 +667,7 @@ impl Sema<'_, '_> {
                 }
             }
         });
+        self.finish_range_operator(collecting_ops, range_attempts);
         let Some((ne_expr, cond)) = cond_pair else {
             let mut notes = vec![self.invalid_iterator_note(range_loc, 0, range_nonref)];
             notes.extend(self.begin_end_note(begin_expr, Bef::Begin));
@@ -655,6 +679,7 @@ impl Sema<'_, '_> {
         };
         self.release(stash, Vec::new());
         // `++__begin`.
+        let collecting_ops = self.push_completion_collector();
         let (inc, stash) = self.capturing(|s| {
             let b = s.build_decl_ref(begin_var, colon);
             let prev = s.oper_override.take();
@@ -665,6 +690,7 @@ impl Sema<'_, '_> {
             s.oper_override = prev;
             if s.is_err_expr(inc) { None } else { Some(s.act_on_full_expr(inc)) }
         });
+        self.finish_range_operator(collecting_ops, range_attempts);
         let Some(inc) = inc else {
             let mut notes = vec![self.invalid_iterator_note(range_loc, 2, range_nonref)];
             notes.extend(self.begin_end_note(begin_expr, Bef::Begin));
@@ -1085,7 +1111,9 @@ impl Sema<'_, '_> {
         }
         self.end_set(set);
         let ule = self.build_overload_ref(DeclName::ident(sym), &[], &[], None, true, None, colon);
+        let saved = self.ovl.protocol_call.replace(ule);
         let call = self.act_on_call(ule, &[range], colon, colon);
+        self.ovl.protocol_call = saved;
         if self.is_err_expr(call) {
             return (Status::DiagnosticIssued, None);
         }
@@ -1207,6 +1235,7 @@ impl Sema<'_, '_> {
         if head.begin.is_none() {
             self.note_dependent_range_for_opers(stmt, head.loc, head.oper_set, head.pattern_stmt);
         } else if self.records_written_refs() {
+            self.keep_again(head.lookups);
             let begin_id = self.note_token_less_range_for(
                 stmt,
                 head.pattern_stmt,

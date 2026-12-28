@@ -142,7 +142,7 @@ FPoly &f_tidp();                       // @Y "f_tidp()"
 int f_req();                           // @N "f_req()"
 int f_concept();                       // @N "f_concept()"
 template <class T> concept FC = sizeof(f_concept()) > 0 && requires { f_concept(); };
-constexpr bool f_rc() { return true; } // @N+ "f_rc()"
+constexpr bool f_rc() { return true; } // @N "f_rc()"
 template <class T> requires(f_rc()) void f_constrained(T) {}
 constexpr int f_k1() { return 1; }     // @Y "f_k1()"
 constexpr int f_k2() { return 2; }     // @Y "f_k2()"

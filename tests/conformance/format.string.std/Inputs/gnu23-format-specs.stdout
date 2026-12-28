@@ -1,0 +1,14 @@
+***mid***|+5|0b00000101|10|FF|A|   r|1.23
+1 a 1 {} false q??
+1p+0 1P-1 1.234568e+04 1E-10 1e+20 3.14 1. 0.33333334
+inf -0 0x0
+1234567 abcdef1 9 5
+vv3
+    xy|-00042|1     |  +2   |
+    q2.2
+format error: unmatched '{' in format string
+format error: failed to parse format-spec
+format error: invalid arg-id in format string
+format error: missing precision after '.' in format string
+200 -3 9223372036854775807
+<4%>

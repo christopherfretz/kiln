@@ -1090,6 +1090,63 @@ fn counterfactual_add_hides_closure() {
     assert_eq!(u.qc("user", "f", &cf), "f@3 dir[acme]@4/inline(in)");
 }
 
+/// A class first declared in the added declaration's body, by a friend
+/// declaration or by an elaborated-type-specifier: the first declares no name
+/// for lookup, the second a member of the destination that the added
+/// declaration carries, whichever list holds it (spec/ast.md §6.1).
+#[test]
+fn counterfactual_add_of_a_class_that_declares_another() {
+    // `S` is in A and in B now, so B finds its own one before the directive;
+    // B's `E` hides A's, and A finds `E` only when its `S` declares it.
+    let in_b = ["E@2 own", "S@1 own", "E@2 dir[B]@3/own", "S@1 dir[B]@3/own"];
+    for (body, a_e) in [
+        ("namespace Z {} struct S { friend struct E; };", ""),
+        ("struct S { struct E* p; }; struct E { int k; };", "E@1 own"),
+        ("struct S { struct E* p; };", "E@1 own"),
+    ] {
+        let u = parse(&format!(
+            "namespace A {{ {body} }}
+             namespace B {{ struct E {{}}; using namespace A; }}
+             namespace C {{ using namespace B; inline namespace J {{}} }}"
+        ));
+        let s = u.decl("A", "S");
+        let all = ["A", "B", "C"].map(|ns| NsRef::Real(u.ns(ns)));
+        assert_eq!(u.qi("A", "E"), a_e, "{body}");
+        let add = &[(all[1], s)][..];
+        let moved = NsCounterfactual { add, remove: &[(all[0], s)], ..Default::default() };
+        for ns in all {
+            for name in ["E", "S"] {
+                assert_view_matches_move(&u, &moved, ns, u.id(name));
+            }
+        }
+        // Added without the removal: one declaration in two namespaces, which
+        // the comparison with a written program has no name for.
+        let added = NsCounterfactual { add, ..Default::default() };
+        let view = |ns, n| {
+            kiln_ast::ns_lookup::view_tally();
+            match lookup_in_namespace(&u.ast, ns, u.id(n), &added) {
+                Ok(r) => u.render(&r, &added),
+                Err(NsViewError::Unanswerable(_)) => {
+                    let rules = kiln_ast::ns_lookup::view_tally();
+                    let rules: Vec<&str> = rules.iter().map(|&(rule, _)| rule).collect();
+                    format!("refused {}", rules.concat())
+                }
+                Err(e) => panic!("{body}: {e:?}"),
+            }
+        };
+        let got = all.map(|ns| ["E", "S"].map(|n| view(ns, n)));
+        let mut want = [&[a_e, "S@1 own"], &in_b[..]].concat();
+        if body.contains("struct E* p") {
+            // The added `S` declares `E`, and A keeps `S` and so `E` too: a
+            // partial move of `E`, which every view of the name refuses.
+            for e in [0, 2, 4] {
+                want[e] = "refused -layout:elaborated-tag";
+            }
+        }
+        assert_eq!(got.concat(), want, "{body}");
+    }
+}
+
 /// A removal that empties a namespace's own set makes the lookup search
 /// its directive closure again. A removal is per declaration: the entity
 /// stays while another declaration of it is left.

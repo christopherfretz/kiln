@@ -4,7 +4,7 @@
 10:61-10:62  template  '_' -> (unresolved) key=deduce:f(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template _<int>(1)) template<type-parameter-0-0><S>#signature/e0 failed
 11:26-11:27  type  'T' -> T@11:16 in=(anonymous)@11:28
 12:7-12:8  type  'S' -> S@9:8 in=s@12:10 routes=ord(::->S@9:8)
-12:22-12:23  expr  'f' -> f<S>@11:24 found=f@11:24 in=q@12:5 how=both adl-ns=:: adl-cls=S@9:8 adl-bring=::<-S@9:8 routes=ord(::->f@11:24),adl-ns(::->f@11:24)
+12:22-12:23  expr  'f' -> f<S>@11:24 found=f@11:24 in=q@12:5 how=both adl-ns=:: adl-cls=S@9:8 adl-bring=::<-S@9:8 routes=ord(::->f@11:24),adl-ns(::->f@11:24) cand=ord(f@10:24,f@11:24)+adl(f@10:24,f@11:24)
 12:24-12:25  expr  's' -> s@12:10 in=q@12:5
 keys  key=deduce:f(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template _<int>(1)) template<type-parameter-0-0><S>#signature/e0 rows=1 unaccounted=0 failed cert=1
 keys  key=deduce:f(type-parameter-0-0 *, int) -> decltype(function-parameter-0-0:type-parameter-0-0 *->template _<int>(1)) template<type-parameter-0-0><S>#signature/e0 fail=sema_placeholder_ambiguous at=10:61

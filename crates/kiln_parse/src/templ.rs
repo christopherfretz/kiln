@@ -1026,16 +1026,13 @@ impl Parser<'_, '_> {
         let wmark = self.s.written_ref_mark();
         // The constraint-expression is an unevaluated operand (clang's
         // `ParseConceptDefinition`; [expr.prim.id.general]/4 lets it name
-        // a non-static data member, `V || A::y`). It is also treated as
-        // constant-evaluated: a non-dependent atom is evaluated as written
-        // at satisfaction (clang substitutes it again in a
-        // `ConstantEvaluated` context), so the variables it names have
-        // their initializers instantiated here (`i<int>`).
-        self.s.enter_unevaluated();
-        self.s.enter_constant_evaluated();
+        // a non-static data member, `V || A::y`). What a non-dependent
+        // atom needs for its evaluation is instantiated when its
+        // satisfaction is decided, not here
+        // (spec/sema-templates.md §4.6).
+        self.s.enter_constraint();
         let e = self.parse_constraint_expr();
-        self.s.exit_constant_evaluated(None);
-        self.s.exit_unevaluated();
+        self.s.exit_constraint();
         let Some(e) = e else {
             self.s.act_concept_failed(c, name_loc);
             self.skip_to_semi();
@@ -1611,7 +1608,8 @@ impl Parser<'_, '_> {
                 None => ok = false,
             }
         }
-        let p = self.s.act_on_non_type_template_param(&info, pack);
+        let place = self.s.performer_from_type_head(ds.type_head);
+        let p = self.s.act_on_non_type_template_param(&info, pack, place);
         self.s.note_head_nttp_span(nttp_lo, nttp_hi, p);
         if let Some((e, eq, at, def_lo, def_hi)) = default {
             let a = self.s.builder().template_arg_expr(e);
@@ -1810,9 +1808,7 @@ impl Parser<'_, '_> {
             let e = self.s.act_on_braced_template_arg(&l);
             self.s.builder().template_arg_expr(e)
         } else {
-            let saved = self.s.enter_template_argument();
-            let e = self.with_greater_op(false, Self::parse_constant_expr);
-            self.s.exit_template_argument(saved);
+            let e = self.with_greater_op(false, Self::parse_template_argument_expr);
             self.s.builder().template_arg_expr(e?)
         };
         match self.eat(Punct::Ellipsis) {
@@ -2993,7 +2989,7 @@ impl Parser<'_, '_> {
         // [expr.const]/22): parse in a constant-evaluated context so immediate
         // calls are neither wrapped/leaked into pending candidates nor missed
         // by pattern-context tracking.
-        self.s.enter_constant_evaluated();
+        self.s.enter_constraint();
         let res = (|| {
             let mut lhs = self.parse_constraint_and()?;
             while self.at(Punct::PipePipe) {
@@ -3003,7 +2999,7 @@ impl Parser<'_, '_> {
             }
             self.s.act_on_requires_clause(lhs)
         })();
-        self.s.exit_constant_evaluated(None);
+        self.s.exit_constraint();
         if let Some(req) = res
             && !self.s.ast.exprs.get(req).deps().contains(kiln_ast::expr::ExprDeps::ERROR)
         {
@@ -3124,7 +3120,13 @@ impl Parser<'_, '_> {
                 }
                 let mut d = Declarator::new(DeclaratorContext::Prototype, start);
                 d.site = DeclSite::RequiresParam;
+                // An abstract pack declarator (`requires(Ts...)`), as in a
+                // function's parameter list.
+                let hint = ds.base == kiln_sema::TypeSpecKind::Named
+                    && ds.named.is_some_and(|t| self.s.has_unexpanded_pack(t));
+                let saved = std::mem::replace(&mut self.pack_hint, hint);
                 self.parse_declarator(&mut d);
+                self.pack_hint = saved;
                 let p = self.s.act_on_param_declarator(&ds, &d);
                 let idx = u16::try_from(params.len()).unwrap_or(u16::MAX);
                 let pid = self.s.act_on_requires_param(body, &p, idx);
@@ -3211,9 +3213,9 @@ impl Parser<'_, '_> {
         } else if self.at_kw(Kw::Requires) {
             // nested-requirement ([expr.prim.req.nested]).
             self.bump();
-            self.s.enter_constant_evaluated();
+            self.s.enter_constraint();
             let e = self.parse_constraint_expr();
-            self.s.exit_constant_evaluated(None);
+            self.s.exit_constraint();
             Requirement::Nested(e?)
         } else {
             Requirement::Simple(self.parse_expression()?)

@@ -693,6 +693,13 @@ impl Ast {
         weaker(w.type_arg_linkage(self.consts.ty(c)), w.value_linkage(c))
     }
 
+    /// The weakest linkage of what template argument list `list` names
+    /// ([`Linkage::Internal`] for a name another unit can have for
+    /// something else).
+    pub fn args_linkage(&self, list: ArgListId) -> Linkage {
+        LinkageWalk::new(self).args_linkage(list)
+    }
+
     /// Whether declaration `d` designates a TU-local entity by
     /// [basic.link]/15-16 (spec/ast.md §4.5 / §29.4, WP-3899), built bullet
     /// by bullet independently of [`Ast::linkage`]:
