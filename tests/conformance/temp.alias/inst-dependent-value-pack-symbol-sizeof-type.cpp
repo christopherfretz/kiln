@@ -1,7 +1,7 @@
-// Itanium ABI 5.1.5 (WP-6037). The bound inside sizeof keeps the trait
-// expression in kiln's symbol at both levels. The old bound of one no
-// longer appears. Clang 19 and 22 encode the value of the alias argument.
-// The parameter types and the call agree.
+// Itanium ABI 5.1.5 (WP-6037). Both before and after WP-5845, kiln
+// encodes the trait in the array bound inside sizeof at both levels.
+// Clang 22 and 19 encode the value of the alias argument. The parameter
+// types and the call agree.
 //@ expect: run
 //@ std: c++17
 //@ oracle: none

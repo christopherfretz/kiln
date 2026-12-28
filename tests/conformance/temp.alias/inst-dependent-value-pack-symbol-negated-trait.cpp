@@ -1,12 +1,7 @@
-// Itanium ABI 5.1.5, row 2 of 4 of WP-6037: a type trait over a pack is not
-// evaluated before the expansion, so an alias argument that negates one has
-// no value at clang compat 19 either. The symbol of `g` has the expression:
-//   kiln, at 19 and 22:         ...DpN1CIXntu9__is_sameviEET_cE4typeEEE
-//   clang 19, kiln before
-//   WP-5845 at 19:              ...DpN1CILb1ET_cE4typeEEE
-// Before WP-5845 kiln had clang's symbol by chance: it negated the
-// placeholder `false`. With `void` for `int` its symbol was not clang's.
-// The parameter types and the call are right.
+// Itanium ABI 5.1.5 (WP-6037). Kiln keeps the negated trait in the
+// symbol at both levels, as it already did before WP-5845. Clang 22
+// and 19 encode the value of the alias argument. The parameter types
+// and the call agree.
 //@ expect: run
 //@ std: c++17
 //@ oracle: none
