@@ -1125,24 +1125,25 @@ impl Sema<'_, '_> {
     /// or when it is exported, attached to a named module `M`, and has the
     /// same innermost enclosing non-inline namespace as an associated
     /// entity (class or enumeration of `assoc`) attached to `M` (reachable
-    /// through an import the current unit does not see). As clang 22, a
-    /// non-exported function of M's interface is not found by an
-    /// importer's ADL.
+    /// through an import the current unit does not see). Outside an
+    /// instantiation this rule does not expose non-exported functions
+    /// of another module's interface.
     ///
-    /// During an instantiation everything reachable is visible (the
-    /// instantiation context, [module.context]), except a TU-local
-    /// (internal-linkage) declaration of another module unit (not a header
-    /// unit): naming it would be ill-formed ([basic.link]/14), and clang 22
-    /// does not find it.
+    /// Instantiation can find a reachable non-exported declaration, but
+    /// another unit's private fragment is never reachable ([module.reach]/3).
+    /// Naming a TU-local declaration of another named module unit would
+    /// also be ill-formed ([basic.link]/14).
     fn module_adl_visible(&self, raw: DeclId, assoc: &crate::overload::adl::AssocSet) -> bool {
         let mt = &self.ast.modules;
         if mt.active
-            && !self.inst.stack.is_empty()
             && let Some(d) = self.module_scope_decl(raw)
             && let o = mt.owner(d)
             && o.unit != self.ambient_of_pattern().module_ambient.cur()
-            && mt.units.get(usize::from(o.unit)).is_some_and(|u| u.kind.is_named())
-            && internal(self, self.ast.strip_shadow(d))
+            && let Some(unit) = mt.units.get(usize::from(o.unit))
+            && (unit.in_private_fragment(d)
+                || (!self.inst.stack.is_empty()
+                    && unit.kind.is_named()
+                    && internal(self, self.ast.strip_shadow(d))))
         {
             return false;
         }
@@ -1150,12 +1151,7 @@ impl Sema<'_, '_> {
             return true;
         }
         let Some(d) = self.module_scope_decl(raw) else { return false };
-        let owner = mt.owner(d);
-        // The entity can be exported even though this declaration is
-        // unreachable ([module.reach]/3). Look for its interface declaration.
-        if mt.units.get(usize::from(owner.unit)).is_some_and(|u| u.in_private_fragment(d))
-            || !(owner.exported || self.ast.entity_is_exported(d))
-        {
+        if !(mt.owner(d).exported || self.ast.entity_is_exported(d)) {
             return false;
         }
         let Some(m) = mt.purview_module(raw) else { return false };
