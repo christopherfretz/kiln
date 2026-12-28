@@ -494,13 +494,26 @@ runners (cancelling at 50 min on arm64 because `kiln_driver` alone took
 and ~4–6 min per-group compile on top of tests) on the slowest arm legs
 (`parse` / `driver-2`) to ~17–20 min median and ~21–23 min max across 6
 hosted runs per architecture. By the WP-1600 rule (`3 × ~20 = 60`, and
-`>= 2 × 23`), `unit <group>` uses a **provisional** 60-minute timeout until
+`>= 2 × 23`), `unit <group>` used a **provisional** 60-minute timeout until
 remeasured over three hosted land runs.
+
+The driver groups have outgrown that projection. Measured on two hosted
+`ci` runs of 2026-12-28 (full job, start to end, in minutes): `unit driver-1`
+48 and 35 on x86_64, 49 and 48 on arm; `unit driver-2` 45 on x86_64 in the
+first run and 53 and 52 on arm. In the second run `x86_64 / unit driver-2`
+was cancelled at 60 minutes twice (the run and a rerun of that job), each
+time with all 75 finished test binaries passing and with every binary about
+1.4 times slower than in the first run; `unit driver-1` differed between the
+two runs by the same factor, in the other direction. So the same job takes
+about 45 or about 62 minutes on x86_64 depending on the runner it gets, and
+a 60-minute limit fails it on the slower ones. The limit is now a
+**provisional** 90 minutes; WP-4779 remeasures all six groups, splits the
+driver groups further and sets the limit by the rule.
 
 | job (`ci-lane.yml`, both lanes) | slowest leg | median | maximum | timeout |
 |---|---|---:|---:|---:|
 | `lints` | x86_64 | 2.2 | 3.0 | 10 |
-| `unit <group>` (WP-4772: 6 groups, projected) | arm `parse` / `driver-2` | ~17–20 (proj.) | ~21–23 (proj.) | 60 (prov.) |
+| `unit <group>` (WP-4772: 6 groups; measured 2026-12-28, two runs) | `driver-2` | 53 (arm, both runs) | 60+ (x86_64, cancelled at 60) | 90 (prov.) |
 | `self-check K/2` | arm 2/2 | 3.0 | 3.8 | 10 |
 | `kiln-22 K/6` (WP-6766) | arm 1/6 | 32.6 | 40.1+ (x86_64 1/6, cancelled at 40) | 65 |
 | `kiln-19 K/6` (WP-6766) | arm 1/6 | 16.9 | 19.2 (x86_64 1/6) | 40 |
