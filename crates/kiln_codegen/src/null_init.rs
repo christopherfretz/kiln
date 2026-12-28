@@ -35,7 +35,7 @@ impl Cg<'_> {
     /// them and the elements were dropped.
     pub(crate) fn dynamic_storage_const(&mut self, q: QualType, init: Option<ExprId>) -> R<Value> {
         let z = self.null_const(q)?;
-        let Some(x) = init.and_then(|e| crate::fold::flexible_elements_init(self.ast, e)) else {
+        let Some(x) = init.and_then(|e| self.ast.flexible_elements_init(e)) else {
             return Ok(z);
         };
         let need = self.flexible_elements_end(q, x);

@@ -4027,6 +4027,19 @@ impl ExprArena {
         }
     }
 
+    /// True if `e` keeps the braces of the element `x` of a braced argument
+    /// `{x}` or of a scalar's inner list (`{{x}}`): the implicit no-op cast
+    /// of [`crate::builder::AstBuilder::braced_element`] around `x`, at the
+    /// `{`, whose `end_loc` is the `}`. No other implicit cast has an
+    /// `end_loc`. Only an expression written in a template has one; an
+    /// instantiated tree has it only inside a subtree that it shares with
+    /// the pattern, or copies from it, because nothing in it is
+    /// substituted.
+    pub fn is_braced_element(&self, e: ExprId) -> bool {
+        let n = self.get(e);
+        n.kind == ExprKind::ImplicitCastExpr && self.cold.end_loc.contains(e)
+    }
+
     /// Each C-style cast and the stored `)` closing its type-id.
     pub fn c_style_cast_type_closes(&self) -> impl Iterator<Item = (ExprId, Loc)> + '_ {
         self.cold.end_loc.iter().filter_map(|(e, &at)| {

@@ -780,6 +780,9 @@ const VERSIONED: u32 = u32::MAX;
 /// Version 34 also requires the size of
 /// an array of enumerations written before the enumeration was aligned
 /// (WP-6345).
+/// Version 35 also requires a variable's initializer to be decided at its
+/// declaration, and arithmetic on addresses in an array of unknown bound to
+/// fold (WP-5584).
 /// Version 37 also requires a friend to redeclare the function an earlier
 /// block-scope declaration declared (WP-5751).
 const VERSION: u32 = 37;

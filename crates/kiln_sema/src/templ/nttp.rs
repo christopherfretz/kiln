@@ -951,6 +951,7 @@ impl Sema<'_, '_> {
             items,
             lbrace: n.loc(),
             rbrace: ex.end_loc(e).unwrap_or(n.loc()),
+            kept: false,
         })
     }
 }

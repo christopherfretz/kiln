@@ -396,6 +396,7 @@ fn a_retired_variable_gets_no_static_initialization_fact() {
     ast.decls.retire_init(begin);
     let fact = StaticInitFact {
         init: StaticInit::Constant,
+        late: false,
         destruction: Some(StaticDestruction::Trivial),
     };
     ast.set_static_init_record(begin, StaticInitRecord { fact, value: None, rejected: 0 });
