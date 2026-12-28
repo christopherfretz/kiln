@@ -906,15 +906,18 @@ impl Collect<'_> {
                 TypeView::LValueRef(_) | TypeView::RValueRef(_) => true,
                 _ => false,
             };
-        if fold {
+        // A template pattern's variable of dependent type has no value, though
+        // its initializer need not be dependent: the list of `const A<T> &r =
+        // {C(1)};` has no type until it is instantiated (WP-6441).
+        if fold && !ast.types.is_dependent(ty) {
             self.out.push(init);
             if let Some(x) = ast.flexible_elements_init(init) {
                 self.out.push(x);
                 self.fams.push((init, x));
             }
-        }
-        if constant_init {
-            self.var_init(init, d);
+            if constant_init {
+                self.var_init(init, d);
+            }
         }
         if is_static && ast.lang_c {
             self.c_static.insert(init);

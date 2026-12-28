@@ -389,7 +389,10 @@ use locs::{FileRec, LocTable, SlocRec};
 /// declaration, so a variable whose initializer uses something defined later
 /// in the unit is not constant-initialized; an older image holds the value
 /// computed at the end of the unit, which an importer would emit.
-pub const IMAGE_VERSION: u32 = 295;
+/// Version 297 (WP-5751) has the layout of version 294 and requires a friend
+/// to redeclare the function an earlier block-scope declaration declared: an
+/// older image can hold the friend without that declaration's attributes.
+pub const IMAGE_VERSION: u32 = 297;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

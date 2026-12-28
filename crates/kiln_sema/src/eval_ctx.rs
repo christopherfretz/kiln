@@ -21,6 +21,10 @@ pub(crate) enum EvalCtxKind {
     ConstantEvaluated,
     /// An unevaluated operand ([expr.context]/1).
     Unevaluated,
+    /// Verify-only aggregate initialization in a discarded statement.
+    /// Its trial is unevaluated, but a default initializer it instantiates
+    /// belongs to the actual use in the statement.
+    DiscardedTrial,
     /// A constraint-expression where written, before satisfaction.
     Constraint,
     /// The elements of a braced-init-list in an unevaluated operand: not
@@ -108,6 +112,28 @@ impl Sema<'_, '_> {
         self.eval_ctxs.pop(EvalCtxKind::Unevaluated);
     }
 
+    /// The artificial unevaluated operand of a parenthesized aggregate
+    /// cast must not hide the discarded statement from a default member
+    /// initializer. Its first instantiation survives the trial (WP-5852).
+    pub(crate) fn in_aggregate_trial<R>(&mut self, check: impl FnOnce(&mut Self) -> R) -> R {
+        let kind = if self.default_use_discarded() {
+            EvalCtxKind::DiscardedTrial
+        } else {
+            EvalCtxKind::Unevaluated
+        };
+        let t = self.eval_ctxs.top();
+        let _ = self.eval_ctxs.push(EvalCtx { kind, unevaluated: t.unevaluated + 1, ..t });
+        self.push_cleanups();
+        let result = check(self);
+        self.eval_ctxs.pop(kind);
+        self.pop_cleanups();
+        result
+    }
+
+    pub(crate) fn in_discarded_trial(&self) -> bool {
+        self.eval_ctxs.top().kind == EvalCtxKind::DiscardedTrial
+    }
+
     /// Enters the elements of a braced-init-list. Only one written
     /// directly in an unevaluated operand (or in another list there) has a
     /// context of its own: elsewhere the elements are evaluated as what
@@ -118,7 +144,10 @@ impl Sema<'_, '_> {
         let t = self.eval_ctxs.top();
         let unevaluated = matches!(
             t.kind,
-            EvalCtxKind::Unevaluated | EvalCtxKind::Constraint | EvalCtxKind::UnevaluatedList
+            EvalCtxKind::Unevaluated
+                | EvalCtxKind::DiscardedTrial
+                | EvalCtxKind::Constraint
+                | EvalCtxKind::UnevaluatedList
         );
         (unevaluated && !self.is_c() && self.std >= kiln_lex::Std::Cxx11)
             .then(|| self.eval_ctxs.push(EvalCtx { kind: EvalCtxKind::UnevaluatedList, ..t }))
@@ -302,7 +331,10 @@ impl Sema<'_, '_> {
     /// alone decides, so a constant-expression in an unevaluated operand
     /// is, and an unevaluated operand in a constant-expression is not.
     pub(crate) fn in_potentially_constant_evaluated(&self) -> bool {
-        !matches!(self.eval_ctxs.top().kind, EvalCtxKind::Unevaluated | EvalCtxKind::Constraint)
+        !matches!(
+            self.eval_ctxs.top().kind,
+            EvalCtxKind::Unevaluated | EvalCtxKind::DiscardedTrial | EvalCtxKind::Constraint
+        )
     }
 
     /// Whether the expression being built is in an unevaluated operand but
