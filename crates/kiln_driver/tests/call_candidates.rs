@@ -509,6 +509,11 @@ int a = by_template_id(n::E{}) + by_template_id(0);
 /// The causes on the one main row of `touch` or of `operator+` in `src`, at
 /// both levels.
 fn causes(what: &str, src: &str) -> u8 {
+    gaps(what, src).0
+}
+
+/// [`causes`] with the places left unsearched, in their order.
+fn gaps(what: &str, src: &str) -> (u8, String) {
     let at = |compat| {
         read("wp5763-gaps", src, &["-std=c++20", compat], false, |fe| {
             let (ast, refs) = (fe.ast, &fe.ast.written_refs);
@@ -520,16 +525,22 @@ fn causes(what: &str, src: &str) -> u8 {
                 d.is_some_and(|d| plus(d) || qualified(ast, d).rsplit("::").next() == Some("touch"))
             };
             let rows = refs.iter().filter(|(_, r)| here(r.entity));
-            let sets: Vec<u8> = rows
+            let sets: Vec<(u8, String)> = rows
                 .filter_map(|(id, _)| refs.call_candidates(id))
-                .map(|c| c.incomplete())
+                .map(|c| {
+                    let place = |&d| if d == ast.tu { "::".to_owned() } else { qualified(ast, d) };
+                    let places: Vec<String> = c.unsearched.iter().map(place).collect();
+                    (c.incomplete(), places.join(" "))
+                })
                 .collect();
             assert_eq!(sets.len(), 1, "{what}: one call");
-            sets[0]
+            sets.into_iter().next().unwrap()
         })
     };
     let set = at("-fclang-compat=22");
     assert_eq!(at("-fclang-compat=19"), set, "{what}: level 19");
+    let marked = set.0 & FOUND_INCOMPLETE_UNSEARCHED != 0;
+    assert!(marked || set.1.is_empty(), "{what}: places without the mark");
     set
 }
 
@@ -594,31 +605,36 @@ struct D : S {};
 int touch(void (n::S::*)(int), int);
 ";
     let marked = [
-        ("template <class T> void od(acme::Box<T>);", "touch(od, 1)"),
-        ("template <class T> void od(acme::Box<T>);", "touch(&od, 1)"),
-        ("template <class T> void od(acme::Box<T>);", "touch((&(od)), 1)"),
-        ("template <class T> void od(const acme::Box<T> *);", "touch(od, 1)"),
-        ("template <class T> acme::Box<T> &od(T);", "touch(od, 1)"),
-        ("template <class T> void od(W<acme::Box<T>>);", "touch(od, 1)"),
-        ("template <class... T> void od(acme::Box<T>...);", "touch(od, 1)"),
-        ("template <class T, int N> void od(acme::Box<T> (&)[N]);", "touch(od, 1)"),
-        ("template <int N> void od(acme::E (&)[N]);", "touch(od, 1)"),
-        ("template <class T> void od(Two<T, acme::E>);", "touch(od, 1)"),
-        ("template <class T> void od(Temp<T, acme::Box>);", "touch(od, 1)"),
+        ("template <class T> void od(acme::Box<T>);", "touch(od, 1)", "acme"),
+        ("template <class T> void od(acme::Box<T>);", "touch(&od, 1)", "acme"),
+        ("template <class T> void od(acme::Box<T>);", "touch((&(od)), 1)", "acme"),
+        ("template <class T> void od(const acme::Box<T> *);", "touch(od, 1)", "acme"),
+        ("template <class T> acme::Box<T> &od(T);", "touch(od, 1)", "acme"),
+        ("template <class T> void od(W<acme::Box<T>>);", "touch(od, 1)", ":: acme"),
+        ("template <class... T> void od(acme::Box<T>...);", "touch(od, 1)", "acme"),
+        ("template <class T, int N> void od(acme::Box<T> (&)[N]);", "touch(od, 1)", "acme"),
+        ("template <int N> void od(acme::E (&)[N]);", "touch(od, 1)", "acme acme::E"),
+        ("template <class T> void od(Two<T, acme::E>);", "touch(od, 1)", ":: acme acme::E"),
+        ("template <class T> void od(Temp<T, acme::Box>);", "touch(od, 1)", ":: acme"),
         (
             "template <class T> using A = acme::Box<T>; template <class T> void od(A<T>);",
             "touch(od, 1)",
+            "acme",
         ),
-        ("namespace n { void od(int); template <class T> void od(O::V<T>); }", "touch(n::od, 1)"),
-        ("template <class T> void one(acme::Box<T>);", "touch(one, 1)"),
-        ("template <class T> void one(acme::Box<T>);", "Any{} + one"),
-        ("", "touch(&n::S::m, 1)"),
-        ("", "touch(&n::D::m, 1)"),
-        ("", "touch(&n::S::one, 1)"),
-        ("", "touch(&n::S::deduced<int>, 1)"),
+        (
+            "namespace n { void od(int); template <class T> void od(O::V<T>); }",
+            "touch(n::od, 1)",
+            ":: O",
+        ),
+        ("template <class T> void one(acme::Box<T>);", "touch(one, 1)", "acme"),
+        ("template <class T> void one(acme::Box<T>);", "Any{} + one", "acme"),
+        ("", "touch(&n::S::m, 1)", "n n::S"),
+        ("", "touch(&n::D::m, 1)", "n n::S"),
+        ("", "touch(&n::S::one, 1)", "n n::S"),
+        ("", "touch(&n::S::deduced<int>, 1)", "n n::S"),
         // The static one is meant; g++ takes the class of the other all the same.
-        ("", "touch(n::S::mix, 1)"),
-        ("", "touch(&n::S::mix, 1)"),
+        ("", "touch(n::S::mix, 1)", "n n::S"),
+        ("", "touch(&n::S::mix, 1)", "n n::S"),
     ];
     let whole = [
         ("template <class T> void od(T, T *);", "touch(od, 1)"),
@@ -633,10 +649,129 @@ int touch(void (n::S::*)(int), int);
         // Another operand has the namespace searched already.
         ("void od(acme::E); template <class T> void od(acme::Box<T>);", "touch(od, 1)"),
     ];
-    for (cases, cause) in [(&marked[..], FOUND_INCOMPLETE_UNSEARCHED), (&whole[..], 0)] {
-        for (decls, call) in cases {
-            let src = format!("{HEAD}{decls}\nint a = {call};\n");
-            assert_eq!(causes(call, &src), cause, "{decls} {call}");
+    let set = |decls: &str, call: &str| gaps(call, &format!("{HEAD}{decls}\nint a = {call};\n"));
+    for (decls, call, places) in marked {
+        let want = (FOUND_INCOMPLETE_UNSEARCHED, places.to_owned());
+        assert_eq!(set(decls, call), want, "{decls} {call}");
+    }
+    for (decls, call) in whole {
+        assert_eq!(set(decls, call), (0, String::new()), "{decls} {call}");
+    }
+}
+
+/// A function type names a class of `std`: `std` is the one place left
+/// unsearched, whatever inline namespaces the library has in it (WP-6865).
+#[test]
+fn the_places_left_unsearched_are_named() {
+    let program = "\
+#include <ostream>
+namespace legacy { struct Log { Log& operator<<(std::ostream& (*)(std::ostream&)); }; }
+void f(legacy::Log& l) { l << std::endl; }
+";
+    let dir = scratch("wp6865-program");
+    std::fs::write(dir.join("t.cpp"), program).unwrap();
+    for compat in ["-fclang-compat=22", "-fclang-compat=19"] {
+        for lib in ["-stdlib=libstdc++", "-stdlib=libc++"] {
+            let args = ["-std=c++17", compat, lib, "-fsyntax-only", "-fkiln-dump-written-refs"];
+            let out = kiln(&dir, &[&args[..], &["t.cpp"]].concat());
+            let line = out.stdout.lines().find(|l| l.starts_with("3:28-3:30 ")).unwrap();
+            let (_, set) = line.split_once(" cand=").unwrap();
+            let (cand, places) = set.split_once(" unsearched=").unwrap();
+            assert_eq!(cand, "ord()+incomplete:unsearched", "{compat} {lib}");
+            assert!(places.starts_with("std@") && !places.contains(','), "{lib}: {places}");
+        }
+    }
+}
+
+/// The order of the places, one entry for a namespace with its inline ones,
+/// and the mark alone when a place is not known.
+#[test]
+fn the_list_of_unsearched_places_is_whole_or_empty() {
+    const HEAD: &str = "\
+int touch(...);
+int touch(void (*)(int), ...);
+namespace o { int touch(const int &, ...); int touch(const long &, ...); }
+namespace p { inline namespace v2 { int touch(const long &, ...); } }
+namespace acme {
+inline namespace v1 { struct E {}; template <class T> using Alias = decltype([] {}); }
+template <class T> struct Box {};
+template <class T> struct Und;
+enum En {};
+struct F { friend int o::touch(const int &, ...); friend int p::touch(const long &, ...); friend int o::touch(const long &, ...); };
+struct S { static auto before(decltype([] {}) f, auto) { return f; } };
+}
+namespace q { template <class T, class U> struct Two {}; struct X {}; }
+template <class T> void od(acme::Box<T>, q::Two<T, q::X>); void od(int);
+template <class T> void en(q::Two<T, acme::En>); void en(q::X, acme::E);
+int touch(void (*)(q::X, acme::E));
+template <class T> void und(q::Two<T, acme::Und<int>>); void und(int);
+";
+    for (args, cause, places) in [
+        ("od", FOUND_INCOMPLETE_UNSEARCHED, "acme q q::X"),
+        ("acme::Alias<int>{}", FOUND_INCOMPLETE_UNSEARCHED, "acme"),
+        ("acme::F{}", FOUND_INCOMPLETE_UNSEARCHED, "o p"),
+        // The three causes in one call: namespaces first, then classes.
+        ("&od, acme::Alias<int>{}, acme::F{}", FOUND_INCOMPLETE_UNSEARCHED, "q o p q::X"),
+        // The namespace is searched for another argument, the class is not.
+        ("acme::S::before({}, 1), acme::E{}", FOUND_INCOMPLETE_UNSEARCHED, "acme::S"),
+        // An enumeration is no place.
+        ("en", 0, ""),
+        // What a class without a definition brings is not known.
+        ("und", FOUND_INCOMPLETE_UNSEARCHED, ""),
+        ("und, acme::F{}", FOUND_INCOMPLETE_UNSEARCHED, ""),
+    ] {
+        let src = format!("{HEAD}int a = touch({args});\n");
+        assert_eq!(gaps(args, &src), (cause, places.to_owned()), "{args}");
+    }
+}
+
+/// The places stay through a precompiled header, a module's declaration
+/// image and its replay.
+#[test]
+fn a_carried_call_keeps_its_unsearched_places() {
+    const BODY: &str = "\
+int touch(...);
+int touch(void (*)(int), int);
+namespace o { int touch(const int &, ...); }
+namespace acme { template <class T> struct Box {}; struct F { friend int o::touch(const int &, ...); }; }
+namespace q { template <class T, class U> struct Two {}; struct X {}; }
+void od(int);
+template <class T> void od(acme::Box<T> *, q::Two<T, q::X>);
+EXPORT int f() { return touch(od, 1) + touch(acme::F{}); }
+";
+    let dir = scratch("wp6865-carried");
+    let dump = ["-std=c++20", "-fsyntax-only", "-fkiln-dump-written-refs"];
+    let places = |out: &str, how: &str| {
+        let bare = |p: &str| p.split('@').next().unwrap().to_owned();
+        let calls = out.lines().filter(|l| l.contains("expr  'touch' -> "));
+        let sets = calls.filter_map(|l| l.split_once("+incomplete:unsearched unsearched="));
+        let sets: Vec<Vec<String>> = sets
+            .map(|(_, p)| p.split(' ').next().unwrap().split(',').map(bare).collect())
+            .collect();
+        assert_eq!(sets, [vec!["acme", "q", "q::X"], vec!["o"]], "{how}: {out}");
+    };
+    std::fs::write(dir.join("t.h"), BODY.replace("EXPORT int", "inline int")).unwrap();
+    std::fs::write(dir.join("use.cpp"), "int g;\n").unwrap();
+    let unit = format!("export module t;\n{}", BODY.replace("EXPORT int", "export inline int"));
+    std::fs::write(dir.join("t.cppm"), unit).unwrap();
+    std::fs::write(dir.join("imp.cpp"), "import t;\nint g;\n").unwrap();
+    for compat in ["-fclang-compat=22", "-fclang-compat=19"] {
+        let made = ["-std=c++20", compat, "-fkiln-written-refs", "-x", "c++-header", "t.h", "-o"];
+        kiln(&dir, &[&made[..], &["t.h.pch"]].concat());
+        let text = kiln(&dir, &[&dump[..], &[compat, "-include", "t.h", "use.cpp"]].concat());
+        places(&text.stdout, "text");
+        let pch =
+            kiln(&dir, &[&dump[..], &[compat, "-include-pch", "t.h.pch", "use.cpp"]].concat());
+        assert!(pch.stderr.contains("matches; restoring it"), "{}", pch.stderr);
+        assert_eq!(pch.stdout, text.stdout, "{compat}: through the PCH");
+        for (flag, from_image) in [("-fkiln-bmi-image", true), ("-fno-kiln-bmi-image", false)] {
+            let made = ["-std=c++20", compat, flag, "-fkiln-written-refs", "--precompile"];
+            kiln(&dir, &[&made[..], &["t.cppm", "-o", "t.pcm"]].concat());
+            let read = ["-v", flag, "-fmodule-file=t=t.pcm", compat, "imp.cpp"];
+            let used = kiln(&dir, &[&dump[..], &read[..]].concat());
+            let imported = used.stderr.contains("imported 't' from its declaration image");
+            assert_eq!(imported, from_image, "{}", used.stderr);
+            places(&used.stdout, &format!("module, image {from_image}"));
         }
     }
 }
@@ -683,7 +818,10 @@ template <class T> int spec(T);
     for (cases, cause) in [(&marked[..], FOUND_INCOMPLETE_UNSEARCHED), (&whole[..], 0)] {
         for decls in cases {
             let src = format!("{HEAD}{decls}\nint a = touch(acme::E{{}});\n");
-            assert_eq!(causes("friend", &src), cause, "{decls}");
+            // The last friend is one of `acme` itself.
+            let place = if decls.contains("friend int acme::touch") { "acme" } else { "o" };
+            let want = if cause == 0 { "" } else { place };
+            assert_eq!(gaps("friend", &src), (cause, want.to_owned()), "{decls}");
         }
     }
     let oper = "\
@@ -694,7 +832,7 @@ namespace o { int operator+(acme::E, int); }
 namespace acme { struct E { friend int o::operator+(E, int); }; }
 int a = acme::E{} + 1;
 ";
-    assert_eq!(causes("operator", oper), FOUND_INCOMPLETE_UNSEARCHED);
+    assert_eq!(gaps("operator", oper), (FOUND_INCOMPLETE_UNSEARCHED, "o".to_owned()));
 }
 
 /// Two closure types whose namespace the lookup does not search. The lambda
@@ -717,17 +855,17 @@ auto after(auto, decltype([] {}) f) { return f; }
 struct S { static auto before(decltype([] {}) f, auto) { return f; } };
 }
 ";
-    for (arg, cause) in [
-        ("acme::Alias<int>{}", FOUND_INCOMPLETE_UNSEARCHED),
-        ("(acme::Alias<int> *)nullptr", FOUND_INCOMPLETE_UNSEARCHED),
-        ("acme::before({}, 1)", FOUND_INCOMPLETE_UNSEARCHED),
-        ("acme::S::before({}, 1)", FOUND_INCOMPLETE_UNSEARCHED),
-        ("acme::Plain{}", 0),
-        ("acme::W<acme::Alias<int>>{}", 0),
-        ("acme::after(1, {})", 0),
+    for (arg, cause, places) in [
+        ("acme::Alias<int>{}", FOUND_INCOMPLETE_UNSEARCHED, "acme"),
+        ("(acme::Alias<int> *)nullptr", FOUND_INCOMPLETE_UNSEARCHED, "acme"),
+        ("acme::before({}, 1)", FOUND_INCOMPLETE_UNSEARCHED, "acme"),
+        ("acme::S::before({}, 1)", FOUND_INCOMPLETE_UNSEARCHED, "acme acme::S"),
+        ("acme::Plain{}", 0, ""),
+        ("acme::W<acme::Alias<int>>{}", 0, ""),
+        ("acme::after(1, {})", 0, ""),
     ] {
         let src = format!("{HEAD}int a = touch({arg});\n");
-        assert_eq!(causes("closure", &src), cause, "{arg}");
+        assert_eq!(gaps("closure", &src), (cause, places.to_owned()), "{arg}");
     }
 }
 

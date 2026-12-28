@@ -637,6 +637,9 @@ pub struct AdlSet {
     /// The candidates the lookup found in the set, for every name it looked
     /// up (spec/ast.md §18.13.11, WP-5763); part of the interned content.
     found: Option<FoundSetId>,
+    /// The places the lookup left unsearched ([`Self::unsearched`],
+    /// WP-6865); part of the interned content.
+    unsearched: Box<[DeclId]>,
 }
 
 impl AdlSet {
@@ -651,6 +654,7 @@ impl AdlSet {
             bringer_ends: Box::new([]),
             bringers: Box::new([]),
             found: None,
+            unsearched: Box::new([]),
         }
     }
 
@@ -679,6 +683,7 @@ impl AdlSet {
             bringer_ends: bringer_ends.into_boxed_slice(),
             bringers: bringers.into_boxed_slice(),
             found: None,
+            unsearched: Box::new([]),
         }
     }
 
@@ -699,6 +704,7 @@ impl AdlSet {
             bringer_ends: bringer_ends.into_boxed_slice(),
             bringers: bringers.into_boxed_slice(),
             found: None,
+            unsearched: Box::new([]),
         }
     }
 
@@ -726,6 +732,32 @@ impl AdlSet {
     /// (spec/ast.md §18.13.11).
     pub fn found(&self) -> Option<FoundSetId> {
         self.found
+    }
+
+    /// The set with the places its lookup left unsearched. They go with the
+    /// candidates: [`Self::found`] is set and has
+    /// [`FOUND_INCOMPLETE_UNSEARCHED`] when `places` is not empty.
+    #[must_use]
+    pub fn with_unsearched(mut self, places: Vec<DeclId>) -> AdlSet {
+        self.unsearched = places.into_boxed_slice();
+        self
+    }
+
+    /// The namespaces (primary contexts) and classes (first declarations)
+    /// behind [`FOUND_INCOMPLETE_UNSEARCHED`] of [`Self::found`], each once:
+    /// a candidate missing for that cause is a member of a listed namespace
+    /// or a friend of a listed class. Empty with the bit set: not known, so
+    /// it can be anywhere (spec/ast.md §18.13.11).
+    pub fn unsearched(&self) -> &[DeclId] {
+        &self.unsearched
+    }
+
+    /// The set without what its lookup found and left unsearched.
+    #[must_use]
+    pub fn without_candidates(mut self) -> AdlSet {
+        self.found = None;
+        self.unsearched = Box::new([]);
+        self
     }
 
     /// The associated namespaces (the translation unit for the global
@@ -1175,7 +1207,7 @@ pub const FOUND_INCOMPLETE_DEPTH: u8 = 64;
 /// [basic.lookup.argdep] or another compiler searches for these arguments
 /// (the list is spec/ast.md §18.13.11's), as
 /// [`FOUND_INCOMPLETE_TEMPLATE_ID`] for a cause other than a template-id.
-/// The byte has no free bit after it.
+/// [`AdlSet::unsearched`] names the places. The byte has no free bit after it.
 pub const FOUND_INCOMPLETE_UNSEARCHED: u8 = 128;
 /// Every cause of an incomplete candidate set.
 pub const FOUND_INCOMPLETE: u8 = FOUND_INCOMPLETE_UNMAPPED
@@ -8120,7 +8152,11 @@ impl WrittenRefs {
         let lists: u64 = self
             .adl_sets
             .iter()
-            .map(|s| 2 * 4 * (s.list.len() + s.bringer_ends.len() + s.bringers.len()) as u64)
+            .map(|s| {
+                2 * 4
+                    * (s.list.len() + s.bringer_ends.len() + s.bringers.len() + s.unsearched.len())
+                        as u64
+            })
             .sum();
         let rset = size_of::<RouteSetRec>() as u64;
         let rname = size_of::<DeclName>() as u64;
@@ -8460,7 +8496,7 @@ impl WrittenRefs {
                 (r.entity, r.found),
                 (self.route_set_id(id), self.search(id).is_some(), r.flags & REF_UNRESOLVED != 0),
                 ast,
-                &decl,
+                (&pos, &decl),
                 &mut out,
             );
             // The lookup-time mark (§18.17.4).
@@ -8596,7 +8632,7 @@ impl WrittenRefs {
             (r.entity, r.found),
             (r.routes, false, false),
             ast,
-            fmt_decl,
+            (pos, fmt_decl),
             l,
         );
         (entity_str, spec_str)
@@ -8829,7 +8865,7 @@ impl WrittenRefs {
                 sr.entity.is_none() && sr.flags & SPEC_BUILTIN == 0,
             ),
             ast,
-            decl,
+            (pos, decl),
             l,
         );
         // The instantiation's argument-dependent lookup mark

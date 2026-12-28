@@ -23,6 +23,8 @@ use super::{
     REF_DEPENDENT, ROUTES_COMPLETE, RouteSetId, SpecRef, SubstKeyId, SubstRef,
     TOKEN_LESS_DEPENDENT, TokenLessId, WrittenRefId, WrittenRefs,
 };
+use kiln_source::Loc;
+
 use crate::ids::DeclId;
 use crate::mem::MemRow;
 
@@ -58,6 +60,9 @@ pub struct CallCandidates<'a> {
     /// What argument-dependent lookup found, whether ordinary lookup found
     /// it too or not; `None` when it was not made.
     pub argument_dependent: Option<FoundSet<'a>>,
+    /// The places behind [`FOUND_INCOMPLETE_UNSEARCHED`]
+    /// ([`super::AdlSet::unsearched`]); empty with the bit set: anywhere.
+    pub unsearched: &'a [DeclId],
 }
 
 impl<'a> CallCandidates<'a> {
@@ -146,13 +151,14 @@ impl WrittenRefs {
         let found = |s: FoundSetId| self.found_set(s);
         // An associated set without its found set: a lookup whose result
         // no site recorded. Nothing is answered for it.
-        let adl = match adl {
-            Some(a) => Some(self.adl_set_of(a).found()?),
-            None => None,
+        let (adl, unsearched) = match adl.map(|a| self.adl_set_of(a)) {
+            Some(a) => (Some(a.found()?), a.unsearched()),
+            None => (None, &[][..]),
         };
         (ordinary.is_some() || adl.is_some()).then(|| CallCandidates {
             ordinary: ordinary.map(found),
             argument_dependent: adl.map(found),
+            unsearched,
         })
     }
 
@@ -211,13 +217,14 @@ impl WrittenRefs {
     }
 
     /// Whether the associated sets `a` and `b` agree on everything but the
-    /// candidates found in them: one place looked up twice, at points that
+    /// candidates found in them and the places left unsearched (a friend's
+    /// depends on what was found): one place looked up twice, at points that
     /// see different declarations.
     #[must_use]
     pub fn adl_equal_but_candidates(&self, a: Option<AdlSetId>, b: Option<AdlSetId>) -> bool {
         match (a, b) {
             (Some(x), Some(y)) if x != y => {
-                let bare = |s| self.adl_set_of(s).clone().with_found(None);
+                let bare = |s| self.adl_set_of(s).clone().without_candidates();
                 bare(x) == bare(y)
             }
             _ => a == b,
@@ -227,13 +234,14 @@ impl WrittenRefs {
     /// The associated set `a` without the candidates found in it, for a
     /// comparison of two lookups at points that see different declarations.
     pub fn adl_without_candidates(&mut self, a: AdlSetId) -> AdlSetId {
-        let set = self.adl_set_of(a).clone().with_found(None);
+        let set = self.adl_set_of(a).clone().without_candidates();
         self.intern_adl(set)
     }
 
     /// The associated set `a` with the candidates of `a` and `b`
     /// ([`Self::adl_equal_but_candidates`]); without them when either
-    /// has none recorded.
+    /// has none recorded. The places left unsearched are those of both,
+    /// and not known when either's are not.
     pub fn union_adl_candidates(&mut self, a: AdlSetId, b: AdlSetId) -> AdlSetId {
         if a == b {
             return a;
@@ -244,8 +252,19 @@ impl WrittenRefs {
             all.extend(y.decls.iter().filter(|e| !x.decls.iter().any(|o| o.decl == e.decl)));
             (all, x.how, x.flags | y.flags)
         });
-        let found = both.map(|(all, how, flags)| self.intern_found(&all, how, flags));
-        let set = self.adl_set_of(a).clone().with_found(found);
+        let Some((all, how, flags)) = both else { return self.adl_without_candidates(a) };
+        let (x, y) = (self.adl_set_of(a), self.adl_set_of(b));
+        let unknown = |s: &super::AdlSet| {
+            let flags = s.found().map_or(0, |f| self.found_set(f).flags);
+            flags & FOUND_INCOMPLETE_UNSEARCHED != 0 && s.unsearched().is_empty()
+        };
+        let mut places = Vec::new();
+        if !unknown(x) && !unknown(y) {
+            places.extend_from_slice(x.unsearched());
+            places.extend(y.unsearched().iter().filter(|p| !x.unsearched().contains(p)));
+        }
+        let set = x.clone().with_unsearched(places);
+        let set = set.with_found(Some(self.intern_found(&all, how, flags)));
         self.intern_adl(set)
     }
 
@@ -321,7 +340,8 @@ impl WrittenRefs {
     /// (`entity`, found as `found`) or is incomplete. `ord(...)` and
     /// `adl(...)` list the two lookups' candidates, sorted, a candidate
     /// found through a using-declaration as `target~shadow`; then the
-    /// causes of an incomplete set. With `searched` the argument-dependent
+    /// causes of an incomplete set, and ` unsearched=` with the places of
+    /// that cause when they are known. With `searched` the argument-dependent
     /// part is the ` search=` field's. A failed resolution whose complete
     /// `routes` name its candidates prints only an incomplete set.
     pub(super) fn dump_candidates(
@@ -330,7 +350,7 @@ impl WrittenRefs {
         (entity, found): (Option<DeclId>, Option<DeclId>),
         (routes, searched, unresolved): (Option<RouteSetId>, bool, bool),
         ast: &crate::Ast,
-        decl: &dyn Fn(DeclId, &mut String),
+        (pos, decl): (&dyn Fn(Loc) -> String, &dyn Fn(DeclId, &mut String)),
         out: &mut String,
     ) {
         let Some(c) = c else { return };
@@ -381,6 +401,10 @@ impl WrittenRefs {
                 let _ = write!(out, "{sep}incomplete:{cause}");
                 sep = "+";
             }
+        }
+        for (i, &d) in c.unsearched.iter().enumerate() {
+            out.push_str(if i == 0 { " unsearched=" } else { "," });
+            super::dump_adl_decl(d, ast, pos, decl, out);
         }
     }
 }

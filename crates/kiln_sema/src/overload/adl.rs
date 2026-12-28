@@ -38,8 +38,20 @@ pub(crate) struct AdlFacts {
     /// Every function the lookup found, once each, as `(decl, found)`
     /// (spec/ast.md §18.13.11).
     pub found: Vec<(DeclId, DeclId)>,
-    /// `FOUND_INCOMPLETE_*` bits of `found` ([`Sema::adl_unsearched`]).
+    /// Why `found` can miss a function ([`Sema::adl_unsearched`]).
+    pub gaps: AdlGaps,
+}
+
+/// Why an argument-dependent lookup can miss a function
+/// (spec/ast.md §18.13.11).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct AdlGaps {
+    /// `FOUND_INCOMPLETE_*` bits.
     pub flags: u8,
+    /// The places behind `FOUND_INCOMPLETE_UNSEARCHED`; empty with the bit
+    /// set when one of them is not known
+    /// (`kiln_ast::written_refs::AdlSet::unsearched`).
+    pub unsearched: Vec<DeclId>,
 }
 
 /// Bound on re-instantiating associated classes
@@ -116,8 +128,8 @@ impl Sema<'_, '_> {
 
     /// Why the lookup of `names` for `args` in the associated set `assoc`,
     /// which left the call with the candidates `held`, can miss a function
-    /// that [basic.lookup.argdep] or another compiler finds:
-    /// `FOUND_INCOMPLETE_*` bits (spec/ast.md §18.13.11). Completes no
+    /// that [basic.lookup.argdep] or another compiler finds, with the
+    /// places it did not search (spec/ast.md §18.13.11). Completes no
     /// class.
     pub(crate) fn adl_unsearched(
         &self,
@@ -125,7 +137,7 @@ impl Sema<'_, '_> {
         args: &[ExprId],
         assoc: &AssocSet,
         held: &[(DeclId, DeclId)],
-    ) -> u8 {
+    ) -> AdlGaps {
         let (more, unknown) = self.unsearched_by_template_id(args);
         let (mut flags, mut depth) = (0, assoc.incomplete_reasons());
         if unknown || !more.is_complete() || !assoc.contains_all(&more) {
@@ -133,12 +145,29 @@ impl Sema<'_, '_> {
         }
         let more = self.named_by_arguments(args, assoc);
         depth |= more.incomplete_reasons();
-        // A class not completed needs no test here: it is not in `assoc`.
-        if !assoc.contains_all(&more)
-            || self.closure_declared_elsewhere(assoc)
-            || self.friend_declared_elsewhere(names, assoc, held)
-        {
+        let elsewhere = self.closures_declared_elsewhere(assoc);
+        let friends = self.friends_declared_elsewhere(names, assoc, held);
+        let sets = [&more, &elsewhere];
+        // Namespaces, each for its inline ones too, then classes. An
+        // enumeration is no place: no lookup searches it, and the namespace
+        // or class it is a member of is in the sets beside it.
+        let namespaces = sets.iter().flat_map(|s| &s.namespaces).chain(&friends);
+        let namespaces = namespaces.filter(|d| !assoc.namespaces.contains(d));
+        let classes = sets.iter().flat_map(|s| &s.classes);
+        let classes = classes.filter(|d| !assoc.classes.contains(d)).copied();
+        let mut unsearched: Vec<DeclId> = Vec::new();
+        for d in namespaces.map(|&d| self.ast.outermost_of_inline(d)).chain(classes) {
+            if !unsearched.contains(&d) {
+                unsearched.push(d);
+            }
+        }
+        if !unsearched.is_empty() {
             flags |= FOUND_INCOMPLETE_UNSEARCHED;
+        }
+        // A class not completed is a place itself, and what it brings is not
+        // known. The list is whole or empty.
+        if more.is_incomplete() || elsewhere.is_incomplete() {
+            unsearched.clear();
         }
         // Only this reason: a class template without a definition and an
         // invalid type have nothing to find, and neither has a
@@ -146,7 +175,7 @@ impl Sema<'_, '_> {
         if depth.contains(AssocIncompleteReason::DepthLimit) {
             flags |= FOUND_INCOMPLETE_DEPTH;
         }
-        flags
+        AdlGaps { flags, unsearched }
     }
 
     /// The associated entities of the explicit template arguments of the
@@ -212,38 +241,53 @@ impl Sema<'_, '_> {
             .map_or_else(Vec::new, |m| m.decls.clone())
     }
 
-    /// Whether `assoc` holds a closure type and not the namespace its
-    /// lambda-expression is written in: the lambda of an alias template,
-    /// which clang and kiln declare where the alias is used and g++ in the
-    /// template's namespace.
-    fn closure_declared_elsewhere(&self, assoc: &AssocSet) -> bool {
-        assoc.classes.iter().any(|&c| {
-            self.ast.closure_text_namespace(c).is_some_and(|ns| !assoc.namespaces.contains(&ns))
-        })
+    /// What the closure types of `assoc` bring where `assoc` does not hold
+    /// the namespace their lambda-expression is written in: that namespace,
+    /// and the class it is written in. It is the lambda of an alias
+    /// template, which clang and kiln declare where the alias is used and
+    /// g++ in the template's namespace.
+    fn closures_declared_elsewhere(&self, assoc: &AssocSet) -> AssocSet {
+        let mut more = AssocSet::default();
+        for &c in &assoc.classes {
+            if let Some(ns) = self.ast.closure_text_namespace(c)
+                && !assoc.namespaces.contains(&ns)
+            {
+                more.namespaces.push(ns);
+                kiln_ast::assoc::add_closure_text_class(&self.ast, c, &mut more);
+            }
+        }
+        more
     }
 
-    /// Whether a class of `assoc` befriends a function or function template
-    /// with a name of `names` that is a member of a namespace `assoc` does
-    /// not hold (`friend void other::f(X);`) and not in `held`. [basic.lookup.argdep]/4.2
+    /// The namespaces outside `assoc` in which a class of `assoc` befriends
+    /// a function or function template with a name of `names` that is not
+    /// in `held` (`friend void other::f(X);`). [basic.lookup.argdep]/4.2
     /// finds it, and so does g++ 16; clang and g++ 14 search the associated
     /// namespaces only. A specialization is not found by its name.
-    fn friend_declared_elsewhere(
+    fn friends_declared_elsewhere(
         &self,
         names: &[DeclName],
         assoc: &AssocSet,
         held: &[(DeclId, DeclId)],
-    ) -> bool {
+    ) -> Vec<DeclId> {
         let first = |d| self.ast.first(self.ast.strip_shadow(d));
         let is_held = |f| held.iter().any(|&(d, _)| first(d) == first(f));
-        assoc.classes.iter().any(|&c| {
-            self.any_friend_of(c, |f| {
-                names.contains(&self.ast.decls.get(f).name())
+        let mut places = Vec::new();
+        for &c in &assoc.classes {
+            self.each_friend_of(c, |f| {
+                if names.contains(&self.ast.decls.get(f).name())
                     && matches!(self.kind_of(f), DeclKind::Function | DeclKind::FunctionTemplate)
                     && self.ast.spec_info(f).is_none()
-                    && !assoc.namespaces.contains(&self.ast.enclosing_namespace_by_ctx(f))
                     && !is_held(f)
-            })
-        })
+                {
+                    let ns = self.ast.enclosing_namespace_by_ctx(f);
+                    if !assoc.namespaces.contains(&ns) {
+                        places.push(ns);
+                    }
+                }
+            });
+        }
+        places
     }
 
     /// The explicit template arguments of argument `e` that is a
@@ -389,8 +433,8 @@ impl Sema<'_, '_> {
             self.note_attempt_bound_lookup();
         }
         explain.then(|| {
-            let flags = self.adl_unsearched(&[name], args, &assoc, out);
-            AdlFacts { assoc, also, only, decls, found, flags }
+            let gaps = self.adl_unsearched(&[name], args, &assoc, out);
+            AdlFacts { assoc, also, only, decls, found, gaps }
         })
     }
 
