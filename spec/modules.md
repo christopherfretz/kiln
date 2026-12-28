@@ -284,21 +284,12 @@ A global-module shadow (a header's `using ::size_t;`) is exempt, like every
 implicit declaration, since an importer's own `#include` of the guarded
 header does not redeclare it (`module.import/import-std-compat.cpp`).
 
-For a namespace function, ADL and its written-reference route search
-redeclarations as in ordinary lookup, testing each for ADL visibility.
-A declaration in another unit's private module fragment is unreachable
-([module.reach]/3). `Sema::module_adl_visible` excludes it before applying
-the instantiation context, including in a template exported by a second
-module. A template in the unit itself can still find declarations in
-its own private fragment.
-
-An exported declaration remains available even when the function is
-defined in the private fragment and the argument type comes from a header.
-A default function argument added only by that definition cannot make
-the function viable in an importer, either by ADL or by qualified lookup.
-A function declared only in the private fragment cannot displace an
-exported overload (`module.reach/private-adl-template-*-run.cpp`,
-WP-5941). Default template arguments are a separate case (WP-6854).
+For a namespace function, ADL and its written-reference route first
+search redeclarations as in ordinary lookup, testing each for ADL visibility. In particular,
+a definition in the private module fragment leaves the exported declaration
+available even when the argument type belongs to a header or another
+module. The private definition adds no default arguments for either lookup
+(`module.reach/private-adl{,-default}-run.cpp`, WP-5941).
 
 For a declaration outside the private fragment that ordinary lookup cannot
 see, ADL ([basic.lookup.argdep]/4,
@@ -313,16 +304,15 @@ does not consider `S::f` although `S` is associated
 is `no type named 'f' in namespace 'R'` (`R::f` is not visible to
 qualified lookup). Its invalid declaration of `x` does not hide the valid
 `x`, so the example's later errors follow, in the standard's order (spec/sema.md
-§3, "Invalid declarations"). Outside an instantiation, an importer's ADL
-does not find a non-exported namespace function of the interface by
-this rule (`module.interface/visibility.cpp`). In an instantiation the
-instantiation context makes reachable declarations visible
-([module.context]). In `module.reach/private-adl-template-reachable-run.cpp`
-kiln finds both the exported and the non-exported function. Clang 22
-and 19 diagnose the latter call as undeclared. ADL still excludes a
-TU-local declaration of another named-module unit, which naming would
-make ill-formed ([basic.link]/14, `g(t)` in the /5 example's `apply`,
-kiln_driver `module_adl_example`).
+§3, "Invalid declarations"). A
+non-exported function of the module's interface is not found by an
+importer's ADL: clang 22 reads "in the interface of M" as "exported", and
+kiln follows it (`module.interface/visibility.cpp`). Inside an
+instantiation every reachable declaration is visible (the instantiation
+context, [module.context]), except to ADL a TU-local (internal-linkage)
+declaration of another named-module unit, which naming would make
+ill-formed ([basic.link]/14) and which clang 22 does not find (`g(t)` in
+the /5 example's `apply`; kiln_driver `module_adl_example`).
 
 **Missing imports.** When a lookup finds nothing visible, it is redone
 ignoring visibility (`Sema::module_hidden_lookup`) at the sites that would
