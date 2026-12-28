@@ -3481,18 +3481,11 @@ impl Args {
             let (option, len) = match word {
                 GccWord::Ignored(option, len) => (option, len),
                 GccWord::Warning(diag, warning) => {
-                    let Some(ignore) =
-                        gcc.ignore_warning(&warning, self.predef.clang_compat.major())
-                    else {
-                        continue;
-                    };
-                    discarded.push(diag);
-                    let option = std::mem::take(&mut self.diag_args[diag]);
-                    if !ignore {
-                        self.errors.push(ArgError::Unknown(option));
+                    if !gcc.ignore_warning(&warning, self.predef.clang_compat.major()) {
                         continue;
                     }
-                    (option, 1)
+                    discarded.push(diag);
+                    (std::mem::take(&mut self.diag_args[diag]), 1)
                 }
             };
             ignored.extend(at..at + len);

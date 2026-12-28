@@ -137,9 +137,9 @@ pub(crate) fn of_command<'a>(
 }
 
 impl<F: FnOnce() -> bool> GccOptions<F> {
-    /// A GCC-only warning setting is inert. A negative setting for an unknown
-    /// name is inert too, but enabling an unknown warning is a driver error.
-    pub(crate) fn ignore_warning(&self, warning: &str, compat: u32) -> Option<bool> {
+    /// Ignore GCC-only settings and unknown negative settings. Leave
+    /// unknown positive settings to the usual diagnostic policy.
+    pub(crate) fn ignore_warning(&self, warning: &str, compat: u32) -> bool {
         let negative = warning.starts_with("no-");
         let option = warning.strip_prefix("no-").unwrap_or(warning);
         // Policy switches and aliases are interpreted by kiln_diag.
@@ -152,11 +152,11 @@ impl<F: FnOnce() -> bool> GccOptions<F> {
                 | "format=0"
         ) || option.starts_with("fatal-errors")
         {
-            return None;
+            return false;
         }
         let name = option.strip_prefix("error=").unwrap_or(option);
         if name.is_empty() || kiln_diag::Group::is_known_name_at(name, compat) || !*self.is_gcc {
-            return None;
+            return false;
         }
         let mut names = include_str!("gcc_warnings.txt").lines().skip(1);
         let known = |listed: &str| {
@@ -166,7 +166,7 @@ impl<F: FnOnce() -> bool> GccOptions<F> {
                 name == listed
             }
         };
-        Some(negative || names.any(known))
+        negative || names.any(known)
     }
 
     /// The meaning of `option`, which kiln does not know, with `next` after

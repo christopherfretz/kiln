@@ -145,9 +145,7 @@ EXCLUDED = [
 KEPT = {
     "-fallocation-dce": ["plain"],
     "-fisolate-erroneous-paths-attribute": ["no"],
-    "-fimplement-inlines": ["no"],
     "-finline-atomics": ["plain"],
-    "-frecord-gcc-switches": ["plain"],
     "-fkeep-gc-roots-live": ["no"],
     "-fmalloc-dce": ["plain"],
     "-fmalloc-dce=": ["value=2"],

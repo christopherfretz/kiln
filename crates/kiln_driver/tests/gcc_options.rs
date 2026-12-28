@@ -145,6 +145,8 @@ fn gcc_warning_names() {
         "-Wno-error=made-up",
         "-Wstringop-overflow=2",
         "-frecord-gcc-switches",
+        "-fno-record-gcc-switches",
+        "-fimplement-inlines",
         "-fno-implement-inlines",
     ];
     for level in ["-fclang-compat=22", "-fclang-compat=19"] {
@@ -153,13 +155,6 @@ fn gcc_warning_names() {
         let args = Args::parse_as(&host.gxx, &strings(&words));
         assert_eq!(args.argv, ["-Werror", level]);
         assert_eq!(args.diag_args, ["-Werror"]);
-        for flag in ["-Wmade-up", "-Werror=made-up", "-Wmaybe-uninitialize"] {
-            for other in ["-w", "-Wno-unknown-warning-option", "-Werror", "-Wno-error"] {
-                let (code, err) = host.check(&host.gxx, &[level, other, flag]);
-                assert_eq!(code, 1, "{flag} {other}: {err}");
-                assert!(err.contains(flag), "{err}");
-            }
-        }
         for flag in inert {
             let (code, err) = host.check("clang++", &[level, "-Werror", flag]);
             assert_eq!(code, 1, "{flag}: {err}");
@@ -191,6 +186,61 @@ fn gcc_warning_names() {
 }
 
 #[test]
+fn gcc_warning_names_from_other_languages() {
+    let host = host("gcc-warning-languages");
+    let gcc = host.root.join("gcc/bin/gcc");
+    install(&gcc, &gcc_driver("13.3.0", X86));
+    let main = host.root.join("main.c");
+    fs::write(&main, "int *p; void *v; void f(void) { p = v; }\n").unwrap();
+    let flags = ["-Wold-style-declaration", "-Werror=discarded-qualifiers"];
+    let main = text(&main);
+    let words = [&[TARGET, "-fsyntax-only", &main][..], &flags].concat();
+    assert_eq!(output(&text(&gcc), &words), (0, String::new(), String::new()));
+    for name in ["old-style-declaration", "discarded-qualifiers", "tabs", "case-enum"] {
+        for prefix in ["-W", "-Wno-", "-Werror=", "-Wno-error="] {
+            let flag = format!("{prefix}{name}");
+            assert_eq!(host.ignored(&["-Werror", &flag]), [flag]);
+        }
+    }
+}
+
+#[test]
+fn gcc_unlisted_positive_warnings_keep_the_diagnostic_policy() {
+    let host = host("gcc-warning-unknown");
+    for flag in
+        ["-Wmade-up", "-Werror=made-up", "-Wmudflap", "-Wargument-mismatch", "-Wmaybe-uninitialize"]
+    {
+        for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+            let (code, err) = host.check(&host.gxx, &[level, flag]);
+            assert_eq!(code, 0, "{err}");
+            assert!(err.contains(&format!("warning: unknown warning option '{flag}'")), "{err}");
+            let (code, err) = host.check(&host.gxx, &[level, "-Werror", flag]);
+            assert_eq!(code, 1, "{err}");
+            assert!(err.contains(&format!("error: unknown warning option '{flag}'")), "{err}");
+            for other in ["-w", "-Wno-unknown-warning-option"] {
+                assert_eq!(host.check(&host.gxx, &[level, other, flag]), (0, String::new()));
+            }
+        }
+    }
+}
+
+#[test]
+fn gcc_keeps_diagnostic_switches_and_aliases() {
+    let host = host("gcc-diagnostic-switches");
+    for word in [
+        "-Wfatal-errors",
+        "-Wno-fatal-errors",
+        "-Wformat=0",
+        "-Werror-implicit-function-declaration",
+        "-Wsystem-headers",
+    ] {
+        let args = Args::parse_as(&host.gxx, &strings(&[word]));
+        assert!(args.errors.is_empty(), "{word}: {:?}", args.errors);
+        assert_eq!(args.diag_args, [word]);
+    }
+}
+
+#[test]
 fn gcc_preserves_warning_controls() {
     let host = host("gcc-warning-controls");
     fs::write(&host.main, "void f() { int unused; }\n").unwrap();
@@ -214,7 +264,9 @@ fn gcc_preserves_warning_controls() {
     assert_eq!(host.check(&host.gxx, &[&format!("@{}", rsp.display())]), (0, String::new()));
     let check = |level| host.check(&host.gxx, &["-Wopenmp-future", level]);
     assert_eq!(check("-fclang-compat=22"), (0, String::new()));
-    assert_eq!(check("-fclang-compat=19").0, 1);
+    let (code, err) = check("-fclang-compat=19");
+    assert_eq!(code, 0);
+    assert!(err.contains("warning: unknown warning option '-Wopenmp-future'"), "{err}");
 }
 
 #[test]

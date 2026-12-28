@@ -1589,22 +1589,27 @@ silently (`-funroll-loops`, `-fno-jump-tables`).
 **Warning options (WP-6866).** The program test below also selects the
 warning rules for direct driver options. kiln keeps its own diagnostic
 controls and groups at the final compatibility level. For a name that
-kiln does not know, it reads, ignores and records `-Wno-<name>` and
-`-Wno-error=<name>` even if GCC does not list the name. It does the same
-for `-W<name>` and `-Werror=<name>` only if the name is in
-`crates/kiln_driver/src/gcc_warnings.txt`. Otherwise these positive forms
-are driver errors even without `-Werror`. The table describes names,
-including names with a joined value (`=` in the list). kiln does not check
-the contents of such a value. This does not add any warning to
-`__has_warning`, or change how a command of clang handles unknown groups.
+kiln does not implement, `-Wno-<name>` and `-Wno-error=<name>` are
+ignored and recorded. So are `-W<name>` and `-Werror=<name>` if the name
+appears in `crates/kiln_driver/src/gcc_warnings.txt`. For any other
+positive setting kiln keeps its usual unknown-warning diagnostic and
+promotion or suppression rules. For example, g++ 13.3 rejects `-Wmade-up`
+as an unrecognized command-line option, while kiln warns and succeeds
+unless the warning is promoted to an error. A value or level for a listed
+GCC spelling is unchecked and activates no kiln warning (for example,
+`-Wshadow=locl` is accepted and `-Wimplicit-fallthrough=3` does not enable
+fallthrough warnings). The list adds no group to `__has_warning` and does
+not change commands of clang.
 
-`scripts/gen-gcc-warnings.py` takes the union of C++ warning names from
-`-Q --help=warnings -fsyntax-only -x c++ /dev/null`, excluding lines
-marked available only in other languages. The checked-in list uses GCC
-13 and 14 for AArch64 and x86-64 and GCC 16.1 for AArch64. No driver
-is run to parse a command. For example, with `-Werror`, g++ 13.3 and
-kiln accept `-Wno-error=maybe-uninitialized` and `-Wno-made-up`. kiln
-also accepts `-Wno-error=made-up`, which g++ 13.3 rejects.
+`scripts/gen-gcc-warnings.py` takes GCC warning names across front ends.
+It reads `--help=warnings` and `-Q --help=warnings -fsyntax-only -x <lang>
+/dev/null` for C++ and C, keeping entries marked available in other
+languages. It also reads `--help=Modula-2` for names listed only there.
+The checked-in list uses GCC 13 and 14 for AArch64 and x86-64 and GCC
+16.1 for AArch64. No driver is run to parse a command. For example, with
+`-Werror`, g++ 13.3 and kiln accept `-Wno-error=maybe-uninitialized` and
+`-Wno-made-up`. kiln also accepts `-Wno-error=made-up`, which g++ 13.3
+rejects.
 
 **When.** For the code-generation options all of these hold:
 
@@ -1656,8 +1661,9 @@ GCC's listing one verdict, by the first of these that applies:
    `instrumentation`, `output` (dumps, reports and other actions),
    `debug-info`, `diagnostics`, `language` and `lto`.
 2. An option that GCC lists for C++, for C or as a warning is `refused`
-   by this table, except for the code-generation choice
-   `-fno-implement-inlines`. Warning names have their own rule above.
+   by this table, except for the code-generation choices
+   `-fimplement-inlines` and `-fno-implement-inlines`. Warning names have
+   their own rule above.
 3. An option with a measured effect is `refused`: in some form, for some value
    tried, at `-O0` or `-O2` (parameters at `-O2`), `g++ <option>` predefines
    other macros, or answers one of the script's questions about the program
@@ -1669,9 +1675,10 @@ GCC's listing one verdict, by the first of these that applies:
    applies only to selected forms or values (`KEPT` in the script, "Forms that are refused"),
    and of one name a form has a limit (`LIMITED`).
 5. The options chosen by name in the script are `ignored`, including
-   `-fvect-cost-model`, `-mbranch-cost=`, `-frecord-gcc-switches` (recording
-   the command in the object) and `-fno-implement-inlines` (emission of
-   out-of-line copies). Only the indicated forms of the last two are taken.
+   `-fvect-cost-model`, `-mbranch-cost=`, `-frecord-gcc-switches` and
+   `-fno-record-gcc-switches` (recording the command in the object),
+   `-fimplement-inlines` and `-fno-implement-inlines` (emission of
+   out-of-line copies).
 6. Every other one is `refused`.
 
 The seven names in the script's `HONOURED` pass the same rules and are then

@@ -10,19 +10,26 @@ import sys
 
 
 def names(compiler):
-    listing = subprocess.check_output(
-        [compiler, "-Q", "--help=warnings", "-fsyntax-only", "-x", "c++", "/dev/null"],
-        env=dict(os.environ, LC_ALL="C"), text=True)
+    # A command's language does not restrict the warning names a GCC
+    # driver accepts. Keep entries marked as available in another language.
     found = set()
-    for line in listing.splitlines():
-        if "[available in " in line or not line.lstrip().startswith("-W"):
-            continue
-        word = line.split()[0][2:].removeprefix("no-").split("<")[0]
-        name, eq, _ = word.partition("=")
-        if name and name != "error":
-            found.add(name + eq)
-    if not found:
-        sys.exit(f"{compiler}: no warning names")
+    # GCC lists some Modula-2 warnings only under --help=Modula-2.
+    query = ["-Q", "--help=warnings", "-fsyntax-only", "-x"]
+    for flags in (["--help=warnings"], [*query, "c++", "/dev/null"],
+                  [*query, "c", "/dev/null"], ["--help=Modula-2"]):
+        listing = subprocess.check_output(
+            [compiler, *flags], env=dict(os.environ, LC_ALL="C"), text=True)
+        names_here = set()
+        for line in listing.splitlines():
+            if not line.lstrip().startswith("-W"):
+                continue
+            word = line.split()[0][2:].removeprefix("no-").split("<")[0]
+            name, eq, _ = word.partition("=")
+            if name and name != "error":
+                names_here.add(name + eq)
+        if not names_here:
+            sys.exit(f"{compiler} {' '.join(flags)}: no warning names")
+        found.update(names_here)
     return found
 
 
