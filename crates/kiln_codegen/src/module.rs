@@ -188,6 +188,8 @@ pub(crate) struct Cg<'a> {
     pub weak_rtti: Option<std::cell::RefCell<FxHashMap<DeclId, bool>>>,
     /// The begins [`Cg::begin_loc`] found by long walks (WP-2201).
     pub begin_memo: std::cell::RefCell<FxHashMap<kiln_ast::ExprId, Loc>>,
+    /// For the calls in the operands of `__builtin_constant_p`.
+    pub const_or_pure: std::cell::RefCell<kiln_abi::emission::ConstOrPure>,
     /// Discardable definitions not yet needed: first declaration → definition.
     pub deferred: FxHashMap<DeclId, DeclId>,
     /// Each class definition's index in completion order
@@ -209,6 +211,8 @@ pub(crate) struct Cg<'a> {
     /// to `EmitGlobal` (§2a): while held, a reference only declares them,
     /// as clang's references to a pending instantiation without a body.
     pub held: FxHashSet<DeclId>,
+    /// [`Ast::handed_over_vars`]: the variables among them, for good.
+    pub(crate) handed_over_vars: FxHashSet<DeclId>,
     /// The variable definitions Sema instantiated at a reference while
     /// parsing, by (namespace-scope declaration, after it): handed to
     /// `EmitGlobal` right before (or after) that declaration, held until
@@ -268,8 +272,8 @@ pub(crate) struct Cg<'a> {
     pub no_object: FxHashMap<DeclId, bool>,
     /// [`Cg::var_align`] of each variable asked about.
     pub var_aligns: FxHashMap<DeclId, u64>,
-    /// Static locals emitted per (function, name), for discriminators.
-    pub static_local_names: FxHashMap<(Option<DeclId>, String), u32>,
+    /// The static locals emitted, numbered for their discriminators.
+    pub static_local_numbers: mangle::StaticLocalNumbers,
     /// `void *`, used to classify implicit object parameters.
     pub void_ptr: QualType,
     /// Constructor/destructor variants: (first declaration, variant) →
@@ -477,6 +481,7 @@ impl<'a> Cg<'a> {
                 .chain(ast.templates.ref_var_insts().iter().map(|(_, _, v)| v))
                 .map(|&d| ast.first(d))
                 .collect(),
+            handed_over_vars: ast.handed_over_vars(),
             ref_vars: {
                 let mut m: FxHashMap<(DeclId, bool), Vec<DeclId>> = FxHashMap::default();
                 for &(anchor, after, v) in ast.templates.ref_var_insts() {
@@ -504,7 +509,7 @@ impl<'a> Cg<'a> {
             unnamed_consts: FxHashMap::default(),
             no_object: FxHashMap::default(),
             var_aligns: FxHashMap::default(),
-            static_local_names: FxHashMap::default(),
+            static_local_numbers: mangle::StaticLocalNumbers::default(),
             void_ptr,
             sfns: FxHashMap::default(),
             sdeferred: FxHashMap::default(),
@@ -583,6 +588,7 @@ impl<'a> Cg<'a> {
                 has_weak_class.then(std::cell::RefCell::default)
             },
             begin_memo: std::cell::RefCell::default(),
+            const_or_pure: std::cell::RefCell::default(),
             di: None,
         }
     }
@@ -1699,6 +1705,14 @@ impl<'a> Cg<'a> {
         if ast.decls.get(d).misc().expl_inst_directive() {
             return Ok(());
         }
+        // [temp.inst]/7: a specialization this unit only declares. A guard,
+        // see [`Self::is_declared_only_var_spec`]: a use Sema missed fails
+        // at the link instead of reading 0. Of a specialization that is
+        // only named nothing would be emitted without it either
+        // ([`Self::var_must_emit`]); no known program needs it (WP-5674).
+        if self.is_declared_only_var_spec(d) {
+            return Ok(());
+        }
         // clang `EmitGlobal`: a weak reference produces no output by
         // itself; a use names its target ([`Cg::get_gvar`]).
         if ast.weakref_target(d).is_some() {
@@ -1764,6 +1778,7 @@ impl<'a> Cg<'a> {
         if self.is_explicit_inst_declaration(first) || self.held.contains(&first) {
             return Ok(());
         }
+        self.note_handed_over(first);
         // Already emitted as a definition (e.g. instantiated at an earlier
         // reference and also named by a later explicit instantiation).
         if self.gvars.get(&first).is_some_and(|&g| {
@@ -1815,22 +1830,9 @@ impl<'a> Cg<'a> {
         Ok(())
     }
 
-    /// Whether `d` is an internal-linkage variable of a header unit that
-    /// this compilation reached only through an imported named-module unit
-    /// (not directly imported by unit 0 or by another header unit unit 0
-    /// imports, and not merged into unit 0's own text).
+    /// [`Emit::transitive_header_internal_var`] (spec/ast.md §25.7).
     pub(crate) fn imported_transitive_header_internal_var(&self, d: DeclId) -> bool {
-        let mt = &self.ast.modules;
-        if !mt.active || !mangle::is_internal_symbol(self.ast, d) || mt.is_merged_into_main(d) {
-            return false;
-        }
-        let unit = mt.owner(d).unit;
-        unit != 0
-            && mt
-                .units
-                .get(usize::from(unit))
-                .is_some_and(|u| u.kind == kiln_ast::modules::UnitKind::Header)
-            && !self.main_header_units.get(usize::from(unit)).copied().unwrap_or(false)
+        self.em().transitive_header_internal_var(d, &self.main_header_units)
     }
 
     /// The definitions Sema instantiated at the end of the translation
@@ -2053,7 +2055,13 @@ impl<'a> Cg<'a> {
             }
             _ => false,
         };
-        if !instantiated || self.is_explicit_inst_declaration(first) || self.held.contains(&first) {
+        // The last one is a guard: a use Sema missed fails at the link
+        // instead of reading 0; no known program needs it (WP-5674).
+        if !instantiated
+            || self.is_explicit_inst_declaration(first)
+            || self.held.contains(&first)
+            || self.is_declared_only_var_spec(first)
+        {
             return None;
         }
         ast.redecls_of(first).find(|&r| {
@@ -2071,6 +2079,16 @@ impl<'a> Cg<'a> {
                     .var(r)
                     .is_some_and(|v| !matches!(v.templ.get(), Some((TemplLinkKind::Pattern, _))))
         })
+    }
+
+    /// [`Ast::is_declared_only_var_spec`]: `d` is never defined here, and
+    /// a reference to it names the external symbol. A definition of it
+    /// would be an empty copy that the linker can keep. Sema instantiates
+    /// what the unit uses, so code generation refers to no such `d` unless
+    /// Sema missed a use; the three callers turn that into a link error
+    /// (`tests/var_spec_missed_use.rs`; WP-5674).
+    pub(crate) fn is_declared_only_var_spec(&self, d: DeclId) -> bool {
+        self.ast.is_declared_only_var_spec(d, &self.handed_over_vars)
     }
 
     /// [`Emit::fn_is_inline`] (spec/abi.md "Emission query").
@@ -2108,15 +2126,9 @@ impl<'a> Cg<'a> {
         self.em().discardable_var(d)
     }
 
-    /// Whether member `m` of a class template specialization is an
-    /// explicit specialization (`template<> void X<int>::f() {}`) or a
-    /// user-written out-of-class definition of a member of an instantiated
-    /// class-scope explicit specialization ([temp.expl.spec]/5).
+    /// [`Emit::is_member_explicit_spec`] (spec/ast.md §25.7).
     pub(crate) fn is_member_explicit_spec(&self, m: DeclId) -> bool {
-        let ast = self.ast;
-        let first = ast.first(m);
-        ast.member_spec_info(first).is_some_and(|(_, x)| x.kind == SpecKind::ExplicitSpecialization)
-            || ast.has_written_out_of_class_member_def(first)
+        self.em().is_member_explicit_spec(m)
     }
 
     /// Whether variable or function `first` is under an explicit
@@ -3284,17 +3296,20 @@ impl<'a> Cg<'a> {
     /// `target-features` ([`Self::feature_map`]), and its
     /// `disable_tail_calls` attribute gives `"disable-tail-calls"="true"`
     /// on a declaration and a definition alike (clang
-    /// `ConstructAttributeList`, not on a call site; WP-682).
+    /// `ConstructAttributeList`, not on a call site; WP-682), as
+    /// `-fno-optimize-sibling-calls` does on every function (WP-6144).
     pub(crate) fn target_attrs_of(&self, out: &mut Vec<Attr>, d: Option<DeclId>) {
         self.size_attrs(out);
         self.class_b_default_attrs(out, d);
         self.no_builtin_attrs(out, d);
         self.branch_protection_attrs(out, d);
         self.default_fn_attrs(out);
-        if let Some(d) = d
-            && (self.has_fn_attr(d, kiln_ast::attr::AttrKind::DISABLE_TAIL_CALLS)
-                || self.ast.attrs.has_kind(kiln_ast::attr::AttrKind::X86_INTERRUPT)
-                    && self.has_fn_attr(d, kiln_ast::attr::AttrKind::X86_INTERRUPT))
+        if self.opts.disable_tail_calls
+            || d.is_some_and(|d| {
+                self.has_fn_attr(d, kiln_ast::attr::AttrKind::DISABLE_TAIL_CALLS)
+                    || self.ast.attrs.has_kind(kiln_ast::attr::AttrKind::X86_INTERRUPT)
+                        && self.has_fn_attr(d, kiln_ast::attr::AttrKind::X86_INTERRUPT)
+            })
         {
             out.push(Attr::string("disable-tail-calls", "true"));
         }
@@ -3976,7 +3991,7 @@ impl<'a> Cg<'a> {
         // C has no forward-progress guarantee for functions and no
         // `norecurse` `main` (clang: C++11 / C++ only).
         let cxx = !self.ast.lang_c;
-        if mustprogress && cxx {
+        if mustprogress && cxx && self.opts.finite_loops != Some(false) {
             a.push(Attr::Flag(AttrKind::MustProgress));
         }
         if inline == DefInline::NoInline || inline == DefInline::OptNone {
@@ -4567,12 +4582,7 @@ impl<'a> Cg<'a> {
         // initializer creates follow it and a self-reference resolves.
         // The discriminator counts earlier static locals of the same name in
         // the same function (emission order is declaration order).
-        let key = (mangle::enclosing_function(ast, first), mangle::decl_name(ast, first));
-        let index = {
-            let n = self.static_local_names.entry(key).or_insert(0);
-            *n += 1;
-            *n - 1
-        };
+        let index = self.static_local_numbers.number(ast, first);
         let name = mangle::mangle_static_local(ast, &mut self.anon, first, index);
         let mt = self.mty(ty);
         let g = self.m.add_global(&name, mt);

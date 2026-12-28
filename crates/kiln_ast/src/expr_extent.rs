@@ -1475,6 +1475,8 @@ fn collect_expansion_unwritten(ast: &Ast, stack: &mut Vec<ExprId>) {
         }
         let form = ast.stmts.expansion_form(s);
         let x = ast.stmts.expansion_data(s);
+        // The counting probes are sema's.
+        stack.extend(ast.lists.iter::<ExprId>(x.count));
         match form {
             ExpansionForm::Iterating => {
                 // `prelude[0]` is `__range = written_range`; later prelude

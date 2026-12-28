@@ -70,6 +70,15 @@ pub fn reaches_late(
     budget: u32,
     late: &mut dyn Late,
 ) -> bool {
+    walk(ast, Some(var), init, budget, late)
+}
+
+/// [`reaches_late`] for the constant expression `e` alone.
+pub fn constant_reaches_late(ast: &Ast, e: ExprId, budget: u32, late: &mut dyn Late) -> bool {
+    walk(ast, None, e, budget, late)
+}
+
+fn walk(ast: &Ast, var: Option<DeclId>, init: ExprId, budget: u32, late: &mut dyn Late) -> bool {
     let opts = DumpOptions { all_files: true, implicit: true, ..DumpOptions::default() };
     let mut w = Walk {
         ast,
@@ -86,7 +95,7 @@ pub fn reaches_late(
         virtual_call: false,
         virtuals: Vec::new(),
     };
-    if w.template_args(var) || w.computed(var) {
+    if var.is_some_and(|v| w.template_args(v) || w.computed(v)) {
         return true;
     }
     let mut left = budget;
@@ -848,7 +857,7 @@ impl Walk<'_, '_> {
         // The class a member belongs to. An enumerator's enumeration is
         // reached by the type of the expression that names it.
         if let Some(c) = ast.decls.get(first).ctx()
-            && ast.decls.record(c).is_some()
+            && (ast.decls.record(c).is_some() || ast.decls.get(c).kind() == DeclKind::Enum)
             && self.decl(c)
         {
             return true;

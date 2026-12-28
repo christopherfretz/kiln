@@ -82,6 +82,11 @@ fn parse() -> Parsed {
 }
 
 fn parse_src(src: &str) -> Parsed {
+    parse_with_errors(src, 0)
+}
+
+/// Parses `src`, which has `errors` errors.
+fn parse_with_errors(src: &str, errors: u32) -> Parsed {
     let sm = SourceManager::new();
     let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
     let interner = Arc::new(Interner::new());
@@ -89,7 +94,7 @@ fn parse_src(src: &str) -> Parsed {
     let opts = ParseOptions::default();
     let target = Target::for_arch(Arch::X86_64);
     let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
-    assert_eq!(engine.error_count(), 0, "the source has errors");
+    assert_eq!(engine.error_count(), errors, "the errors of the source");
     drop(engine);
     Parsed { sm, interner, tu }
 }
@@ -667,13 +672,17 @@ int vuse(V d, V* p) { return k(d.twice<7>) + k(p->twice<2>); }
 /// Every expression's `(kind, client extent text, Ast::begin_loc..end_loc
 /// text)` of `src` parsed with the written-reference table `on` or off.
 fn both_views(src: &str, on: bool) -> Vec<(String, Option<String>, Option<String>)> {
+    views(src, &ParseOptions { written_refs: on, ..ParseOptions::default() })
+}
+
+/// [`both_views`] with any options.
+fn views(src: &str, opts: &ParseOptions) -> Vec<(String, Option<String>, Option<String>)> {
     let sm = SourceManager::new();
     let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
     let interner = Arc::new(Interner::new());
     let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
-    let opts = ParseOptions { written_refs: on, ..ParseOptions::default() };
     let target = Target::for_arch(Arch::X86_64);
-    let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+    let tu = parse_tu(&sm, &interner, file, &engine, target, opts, ConstexprLimits::default());
     assert_eq!(engine.error_count(), 0, "the source has errors");
     drop(engine);
     let lexo = LexOptions::new(opts.std);
@@ -721,6 +730,196 @@ fn rebuilt_names_lists_and_member_variable_templates_have_their_text() {
         // WP-2724: the `>` ends the access.
         has("MemberExpr", "d.twice<7>");
         has("MemberExpr", "p->twice<2>");
+    }
+}
+
+/// WP-5987: a written `Y{y}` of a non-aggregate class is a
+/// `CXXTemporaryObjectExpr` from its type to its `}` at both levels, in a
+/// template, in its instantiation and outside; only a list without a type
+/// (`Y v{y}`, `return {y}`) is a `CXXConstructExpr`. An aggregate's
+/// `A{a}` keeps the functional cast around the copy.
+#[test]
+fn a_braced_temporary_of_its_own_class_is_a_temporary_object() {
+    let src = r"
+struct Y { Y(); Y(int); };
+struct A { int a; };
+void take(const Y&);
+Y f(Y y) { take(Y{y}); Y v{y}; return {y}; }
+template <class T> void g(T, Y z) { take(Y{z}); }
+template void g(int, Y);
+A h(A a) { return A{a}; }
+";
+    for clang_compat in [19, 22] {
+        for written_refs in [false, true] {
+            let opts = ParseOptions { clang_compat, written_refs, ..ParseOptions::default() };
+            let v = views(src, &opts);
+            let kinds = |text: &str| -> Vec<&str> {
+                let whole = |e: &Option<String>| e.as_deref() == Some(text);
+                let mut k: Vec<&str> = v
+                    .iter()
+                    .filter(|(k, c, a)| k.starts_with("CXX") && whole(c) && whole(a))
+                    .map(|(k, ..)| k.as_str())
+                    .collect();
+                k.sort_unstable();
+                k.dedup();
+                k
+            };
+            let at = format!("level {clang_compat}, written refs {written_refs}");
+            assert_eq!(kinds("Y{y}"), ["CXXTemporaryObjectExpr"], "{at}");
+            assert_eq!(kinds("Y{z}"), ["CXXTemporaryObjectExpr"], "{at}");
+            assert_eq!(kinds("v{y}"), ["CXXConstructExpr"], "{at}");
+            assert_eq!(kinds("{y}"), ["CXXConstructExpr"], "{at}");
+            assert_eq!(kinds("A{a}"), ["CXXConstructExpr", "CXXFunctionalCastExpr"], "{at}");
+        }
+    }
+}
+
+/// The classes of the WP-6087 tests: `C` has constructors, `G` is an
+/// aggregate, `B` a template whose argument ends in `>>`.
+const TEMPORARIES: &str = r"
+#define RB }
+#define GG >>
+#define ID(...) __VA_ARGS__
+using size_t = decltype(sizeof 0);
+inline void *operator new(size_t, void *p) noexcept { return p; }
+struct C {
+  C(); C(int); C(const C &); ~C();
+  int n;
+  C m() const; bool operator!() const; C operator+(const C &) const;
+};
+struct G { int n; C c; };
+template <int I> struct Id {};
+template <class T> struct B { B(); B(int); int n; };
+struct Any { template <class T> Any(T &&); };
+int f(Any); int f(int, Any);
+bool k; C c; void *p;
+";
+
+/// Every `x` put for `@` in `places` is an expression with exactly that
+/// text, at both levels: in a function and in a template's pattern, which
+/// its instantiation shares or repeats.
+fn whole_text_in(places: &[&str], x: &str, std: kiln_lex::Std, at: &str) {
+    use std::fmt::Write;
+    let missing = |places: &[&str], clang_compat: u32| {
+        let mut src = TEMPORARIES.to_owned();
+        for (i, place) in places.iter().enumerate() {
+            let body = place.replace('@', x);
+            let _ = write!(
+                src,
+                "auto plain{i}() {{ {body} }}\n\
+                 template <class T> auto tmpl{i}(T) {{ {body} }}\n\
+                 template auto tmpl{i}(int);\n"
+            );
+        }
+        let opts = ParseOptions { clang_compat, std, ..ParseOptions::default() };
+        let found: Vec<String> =
+            views(&src, &opts).into_iter().filter_map(|(_, client, _)| client).collect();
+        let want: usize = places.iter().map(|p| 2 * p.matches('@').count()).sum();
+        let whole = found.iter().filter(|t| *t == x).count();
+        let cut = x.strip_suffix(">>").map(|t| format!("{t}>"));
+        whole < want || cut.is_some_and(|c| found.contains(&c))
+    };
+    for clang_compat in [19, 22] {
+        if missing(places, clang_compat) {
+            let bad: Vec<_> = places.iter().filter(|p| missing(&[**p], clang_compat)).collect();
+            panic!("{at} level {clang_compat}: `{x}` is no expression's text in {bad:?}");
+        }
+    }
+}
+
+/// WP-6087: a `new` without an initializer ends at the last token of its
+/// type, also when that is the second `>` of a split `>>`.
+#[test]
+fn a_new_expression_without_initializer_ends_at_its_types_last_token() {
+    let news = [
+        "new B<Id<21>>",
+        "new B<Id<21> >",
+        "new B<B<Id<21>>>",
+        "new B<B<B<Id<21>>>>",
+        "new (p) B<Id<21>>",
+        "::new B<Id<21>>",
+        "new B<Id<21>>*",
+        "new B<Id<21>>[3]",
+        "new const B<Id<21>>",
+        "new (B<Id<21>>)",
+        "new B<Id<21>>()",
+        "new B<Id<21>>{}",
+        "new C",
+    ];
+    let places = [
+        "f(@);",
+        "f(1, @);",
+        "auto v = @; (void)v;",
+        "return @;",
+        "(void)@;",
+        "static_cast<void>(@);",
+        "(void)(k ? @ : @);",
+        "throw @;",
+        "(void)(1, @);",
+        "(void)!@;",
+        "(void)(@ > (@));",
+        "(void)(@ >= (@));",
+        "delete @;",
+    ];
+    for x in news {
+        whole_text_in(&places, x, kiln_lex::Std::Cxx20, "C++20");
+        if !x.ends_with('*') {
+            whole_text_in(&["(void)(@)->n;"], x, kiln_lex::Std::Cxx20, "C++20");
+        }
+    }
+}
+
+/// WP-6087: `T{y}` with a prvalue `y` of the class is a node from `T` to
+/// its `}`, though `y` initializes the object itself.
+#[test]
+fn a_braced_prvalue_of_the_class_has_its_own_node() {
+    let lists = [
+        "C{C{}}",
+        "C{(C{})}",
+        "C{((C{}))}",
+        "C{C{C{}}}",
+        "C{C{C{(C{C{}})}}}",
+        "C{C{},}",
+        "C{C{1}}",
+        "C{C(1)}",
+        "C{C()}",
+        "C{k ? C{} : C{}}",
+        "C{c + c}",
+        "C{c.m()}",
+        "C{static_cast<C>(c)}",
+        "C<%C<%%>%>",
+        "C{C{} RB",
+        "B<Id<21>>{B<Id<21>>{}}",
+        "B<Id<21>>{(B<Id<21>>())}",
+        "G{G{}}",
+        "G{(G{})}",
+        "C((C{}))",
+        "C{c}",
+        "C{}",
+    ];
+    let places = [
+        "f(@);",
+        "f(1, @);",
+        "auto v = @; (void)v;",
+        "const auto &v = @; (void)v;",
+        "return @;",
+        "(void)@;",
+        "static_cast<void>(@);",
+        "(void)(k ? @ : @);",
+        "throw @;",
+        "(void)(1, @);",
+        "(void)(@, 1);",
+        "(void)@.n;",
+        "(void)sizeof(@);",
+    ];
+    for x in lists {
+        for (std, at) in [(kiln_lex::Std::Cxx17, "C++17"), (kiln_lex::Std::Cxx20, "C++20")] {
+            whole_text_in(&places, x, std, at);
+        }
+        if x.starts_with('C') {
+            let operands = ["(void)!@;", "(void)(@ + @);", "(void)@.m();"];
+            whole_text_in(&operands, x, kiln_lex::Std::Cxx20, "C++20");
+        }
     }
 }
 
@@ -4284,4 +4483,138 @@ fn instantiated_sizeof_and_pack_index_keep_pattern_written_extents() {
             assert!(ok, "{name}: {k} `{x}`");
         }
     }
+}
+
+/// Statements with braced elements that the tree of a template pattern keeps
+/// under the no-op cast of `AstBuilder::braced_element` (WP-6441).
+const KEPT_BRACES: &str = r"
+struct C { int v; C(int); C(const C &); ~C(); };
+struct O { O &operator=(const C &); int operator[](const C &) const; };
+int rd(const C &); int value(C); extern C g;
+void plain(C lv, O o, int i) {
+  rd({lv}); rd({C(1)}); rd({g}); value({C(i)}); o = {lv}; o[{lv}]; const C &r = {g}; const int &s = {{i}}; int k{{{i}}};
+}
+template <class T> void pattern(C lv, O o, int i) {
+  rd({lv}); rd({C(1)}); rd({g}); value({C(i)}); o = {lv}; o[{lv}]; const C &r = {g}; const int &s = {{i}}; int k{{{i}}};
+}
+template <class T> void nested(C lv) { auto l = [](auto x) { C y(T(1)); return rd({y}); }; l(1); }
+template void pattern<int>(C, O, int);
+template void nested<int>(C);
+";
+
+/// WP-6441, spec/ast.md §21.2: the cast that keeps the braces is in a
+/// template's pattern, not outside templates, and in an instantiation only in
+/// a subtree shared with the pattern. The written walk leaves it out, so a
+/// template's rows are those of the same code outside one, and each cast runs
+/// from its `{` to its `}`, also when an instantiation rebuilt an inner
+/// pattern (the generic lambda).
+#[test]
+fn kept_braces_are_not_a_written_expression() {
+    let p = parse_src(KEPT_BRACES);
+    let ast = &p.tu.ast;
+    let opts = kiln_ast::dump::DumpOptions { all_files: true, ..Default::default() };
+    kiln_ast::dump::for_each_written_expr(ast, &opts, |e, _| {
+        assert!(!ast.exprs.is_braced_element(e), "the callback saw kept braces");
+    });
+    let line_of = |l| p.sm.line_col(l).expect("location").line as usize;
+    let text = |l: kiln_source::Loc| {
+        let x = p.sm.line_col(l).expect("location");
+        KEPT_BRACES.lines().nth(x.line as usize - 1).unwrap().as_bytes()[x.col as usize - 1]
+    };
+    let rows = |line: usize| {
+        let x =
+            ExprExtents::new(ast, &p.sm, &p.interner, LexOptions::new(ParseOptions::default().std));
+        let mut v = Vec::new();
+        for e in written_exprs(ast) {
+            assert!(!ast.exprs.is_braced_element(e), "the kept braces are a written expression");
+            if line_of(ast.begin_loc(e)) != line {
+                continue;
+            }
+            let of = |(f, b, end): (_, u32, u32)| p.sm.text(f)[b as usize..end as usize].to_owned();
+            let own = kiln_lex::token_range(
+                &p.sm,
+                &p.interner,
+                ast.begin_loc(e),
+                ast.end_loc(e),
+                LexOptions::new(ParseOptions::default().std),
+            );
+            let kind = format!("{:?}", ast.exprs.get(e).kind());
+            v.push((kind, x.written_range(e).map(of), own.map(of)));
+        }
+        v
+    };
+    assert!(rows(6).len() > 40);
+    assert_eq!(rows(6), rows(9), "the template's rows are those of the plain function");
+
+    let kept = |name: &str, spec: bool| {
+        let mut out = Vec::new();
+        for d in ast.decls.ids() {
+            let named = ast.decls.get(d).name().as_ident() == p.interner.get(name);
+            let Some(body) = ast.decls.function(d).and_then(|f| f.body).filter(|_| named) else {
+                continue;
+            };
+            if ast.spec_info(d).is_some() == spec {
+                out.extend(
+                    body_exprs(ast, body).into_iter().filter(|&e| ast.exprs.is_braced_element(e)),
+                );
+            }
+        }
+        for &e in &out {
+            let end = ast.exprs.end_loc(e).expect("the closing brace");
+            assert_eq!((text(ast.exprs.get(e).loc()), text(end)), (b'{', b'}'), "{name}");
+        }
+        out.len()
+    };
+    assert_eq!(kept("plain", false), 0, "outside a template");
+    assert_eq!(kept("pattern", false), 9, "the pattern");
+    assert_eq!(kept("pattern", true), 2, "the arguments `C(1)` and `g` are shared");
+    assert_eq!(kept("nested", false), 1, "the generic lambda");
+    assert_eq!(kept("nested", true), 1, "the rebuilt pattern of the generic lambda");
+}
+
+/// A refused braced argument in a template pattern is an error expression as
+/// outside a template, not a kept element (WP-6441).
+#[test]
+fn refused_braced_argument_keeps_no_braces() {
+    let p = parse_with_errors(
+        r"
+struct C { C(int); }; int rd(const C &); struct K { K(C); };
+struct Ab { virtual void f() = 0; };
+int ab(const Ab &);
+template <class T> void f(int *p) { rd({p}); K k({p}); ab({}); }
+",
+        3,
+    );
+    let ex = &p.tu.ast.exprs;
+    let kept = (1..=ex.len() as u32).map(kiln_ast::ExprId::new);
+    assert_eq!(kept.filter(|&e| ex.is_braced_element(e)).count(), 0);
+}
+
+/// Only a single class element bound to a reference member can turn
+/// aggregate initialization into a copy if the inner braces are lost
+/// ([dcl.init.list]/3.2, WP-6441). Check which pattern nodes keep them.
+#[test]
+fn aggregate_member_braces_in_the_pattern() {
+    let p = parse_src(
+        r"
+struct C { C(); C(const C &); };
+struct R { const C &r; };
+struct Two { const C &r; int n; };
+struct Scalar { const int &r; };
+struct Value { C c; };
+template<class T> void pattern(C c, int i) {
+  R yes = {{c}};
+  Two multiple = {{c}, 1};
+  Scalar scalar = {{i}};
+  Value value = {{C()}};
+}
+",
+    );
+    let ex = &p.tu.ast.exprs;
+    let kept: Vec<_> = (1..=ex.len() as u32)
+        .map(kiln_ast::ExprId::new)
+        .filter(|&e| ex.is_braced_element(e))
+        .map(|e| p.sm.line_col(ex.get(e).loc()).unwrap().line)
+        .collect();
+    assert_eq!(kept, [8]);
 }

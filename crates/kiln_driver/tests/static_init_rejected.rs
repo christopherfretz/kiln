@@ -215,7 +215,14 @@ fn reference_past_the_end() {
     let what = "must be initialized by a constant expression";
     for level in LEVELS {
         let places = errors("past_the_end.cpp", level, what);
-        let want = [":8:13:", ":9:13:", ":10:13:", ":13:13:", ":14:13:", ":15:22:", ":16:13:"];
+        let mut want =
+            vec![":8:13:", ":9:13:", ":10:13:", ":13:13:", ":14:13:", ":15:22:", ":16:13:"];
+        if level == LEVELS[0] {
+            // A zero bound and an empty heap allocation both have an end.
+            want.extend([":18:13:", ":25:15:", ":28:13:"]);
+        }
+        // The completed array and the three subobjects have known ends.
+        want.extend([":31:13:", ":33:13:", ":36:13:", ":37:13:"]);
         assert_eq!(places, want, "{level}");
     }
 }
@@ -258,7 +265,9 @@ fn empty_array_subobjects() {
 
 /// A member inside the second element is static data. The end of an
 /// ordinary member array keeps its past-the-end bit even inside an
-/// incomplete array. The two levels disagree on folding the latter.
+/// incomplete array. The empty array in the second record starts one
+/// record stride later than the first. Both past-the-end references fold
+/// at level 19 only.
 #[test]
 fn empty_array_offsets() {
     let src = source("empty_offsets.cpp");
@@ -274,7 +283,7 @@ fn empty_array_offsets() {
         ]));
         assert!(!ir.contains("@__cxx_global_var_init"), "{level}: {ir}");
         assert!(ir.contains("@data =") && ir.contains("ptr @a, i64 12"), "{level}: {ir}");
-        for (name, expected) in [("past", past), ("inside", 1)] {
+        for (name, expected) in [("past", past), ("inside", 1), ("stride", past)] {
             let line = ir.lines().find(|l| l.starts_with(&format!("@{name} ="))).unwrap();
             assert!(line.contains(&format!("global i32 {expected},")), "{level}: {line}");
         }

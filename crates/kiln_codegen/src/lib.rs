@@ -291,6 +291,10 @@ pub struct CodegenOptions {
     /// Which static and thread-local variables register their
     /// destructors (`-f[no-]c++-static-destructors[=…]`; WP-805).
     pub static_destructors: StaticDestructors,
+    /// Checks the order in which the variables start against the one
+    /// derived from the tree, where sema recorded the facts
+    /// (`KILN_STATIC_INIT_FACTS=1`; spec/ast.md §25.6).
+    pub check_start_order: bool,
     /// `-fno-plt`: a function declaration with no definition in the
     /// translation unit is `nonlazybind`, and the module carries
     /// `RtLibUseGOT` (clang `CodeGenOpts.NoPLT`).
@@ -327,6 +331,22 @@ pub struct CodegenOptions {
     /// `null_pointer_is_valid`, and references, `this` and `operator new`
     /// carry no `nonnull` (`this` is `dereferenceable_or_null`).
     pub null_pointer_is_valid: bool,
+    /// The last of `-ffinite-loops` (true) / `-fno-finite-loops`: clang
+    /// `CodeGenOpts.FiniteLoops`, whether a loop without an effect may be
+    /// taken to end. `None`: as the language says (spec/codegen.md
+    /// "Forward progress").
+    pub finite_loops: Option<bool>,
+    /// GCC's `-fstack-reuse=`.
+    pub stack_reuse: StackReuse,
+    /// GCC's `-flifetime-dse=`.
+    pub lifetime_dse: LifetimeDse,
+    /// `-fno-optimize-sibling-calls` (clang `CodeGenOpts.DisableTailCalls`):
+    /// every function is `"disable-tail-calls"="true"`.
+    pub disable_tail_calls: bool,
+    /// `-falign-functions=<n>` (clang `LangOpts.FunctionAlignment`): the
+    /// alignment of the functions without an `aligned` attribute, a power of
+    /// two above 1.
+    pub function_align: Option<u64>,
     /// `-fno-builtin` / `-ffreestanding` (clang `LangOpts.NoBuiltin`):
     /// every function and call site is `"no-builtins"`, a call site also
     /// `nobuiltin`, and no library function is lowered as its builtin
@@ -585,6 +605,32 @@ pub enum StackProtector {
     All,
 }
 
+/// GCC's `-fstack-reuse=`: which objects give their storage back when their
+/// lifetime ends (`crate::lifetime`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum StackReuse {
+    /// None.
+    None,
+    /// Variables, and temporaries bound to a reference variable.
+    NamedVars,
+    /// Temporaries of a full-expression too.
+    #[default]
+    All,
+}
+
+/// GCC's `-flifetime-dse=`: which stores around the lifetime of an object
+/// from a replaceable global `operator new` are taken as dead.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LifetimeDse {
+    /// `=2`: those before its constructor and those of its destructor.
+    #[default]
+    BothEnds,
+    /// `=1`: those of its destructor.
+    AfterDestructor,
+    /// `=0`, `-fno-lifetime-dse`: none.
+    Off,
+}
+
 /// The kind of unwind table definitions carry (clang
 /// `CodeGenOptions::UnwindTables`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -705,20 +751,7 @@ impl FramePointer {
     }
 }
 
-/// Which variables with static or thread storage duration register
-/// their destructors (`-fc++-static-destructors=`; clang
-/// `LangOptions::RegisterStaticDestructorsKind`, `VarDecl::isNoDestroy`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum StaticDestructors {
-    /// All of them (the default).
-    #[default]
-    All,
-    /// Only `thread_local` ones (`=thread-local`, clang 22).
-    ThreadLocal,
-    /// None of them (`-fno-c++-static-destructors`, `=none`), except
-    /// `[[clang::always_destroy]]` ones.
-    None,
-}
+pub use kiln_abi::startup::StaticDestructors;
 
 /// clang's `LangOptions::ComplexRangeKind` (spec/abi.md §8.17): the
 /// algorithm for `_Complex` floating `*` and `/` when both operands are
@@ -866,11 +899,17 @@ impl Default for CodegenOptions {
             common: false,
             gnu89_inline: false,
             static_destructors: StaticDestructors::All,
+            check_start_order: false,
             wrapv: false,
             wrapv_pointer: false,
             trapv: false,
             trapv_handler: None,
             null_pointer_is_valid: false,
+            finite_loops: None,
+            stack_reuse: StackReuse::All,
+            lifetime_dse: LifetimeDse::BothEnds,
+            disable_tail_calls: false,
+            function_align: None,
             no_builtin: false,
             no_builtin_fns: Vec::new(),
             target_cpu: None,

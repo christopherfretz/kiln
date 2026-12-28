@@ -614,6 +614,46 @@ pub struct TemplateTables {
     param_object_values: FxHashMap<DeclId, ConstValueId>,
 }
 
+/// What the template tables hold for one expression, taken apart for a
+/// reader that must not miss anything ([`TemplateTables::expr_parts`]).
+pub(crate) struct ExprTemplateParts<'a> {
+    pub args: Option<ArgListId>,
+    pub qualifier: Option<NnsId>,
+    pub operators: Option<&'a [crate::oper_lookup::OperCandidate]>,
+    pub pack_of_size: Option<DeclId>,
+    pub partial_pack: Option<ArgListId>,
+    pub pack_element_of: Option<ExprId>,
+    pub pack_index: Option<ExprId>,
+    pub destroyed_name: Option<Symbol>,
+    pub destroyed_scope: Option<QualType>,
+    pub template_kw: bool,
+    pub using_owner: Option<DeclId>,
+    pub member_found: Option<ListId>,
+}
+
+impl ExprTemplateParts<'_> {
+    /// Whether the tables hold nothing for the expression.
+    pub(crate) fn is_empty(&self) -> bool {
+        matches!(
+            self,
+            ExprTemplateParts {
+                args: None,
+                qualifier: None,
+                operators: None,
+                pack_of_size: None,
+                partial_pack: None,
+                pack_element_of: None,
+                pack_index: None,
+                destroyed_name: None,
+                destroyed_scope: None,
+                template_kw: false,
+                using_owner: None,
+                member_found: None,
+            }
+        )
+    }
+}
+
 impl Default for TemplateTables {
     fn default() -> Self {
         let dummy_list = TemplateParamList {
@@ -696,6 +736,87 @@ impl TemplateTables {
     /// check).
     pub(crate) fn max_param_list(&self) -> usize {
         self.param_lists.len().saturating_sub(1)
+    }
+
+    /// All that is stored for expression `e` (spec/ast.md §18.14.13). Every
+    /// table is named here, without `..`: a new one does not compile until
+    /// it is passed on or named as one that holds nothing of an expression's
+    /// meaning.
+    pub(crate) fn expr_parts(&self, e: ExprId) -> ExprTemplateParts<'_> {
+        let TemplateTables {
+            expr_targs,
+            expr_nns,
+            oper_lookups,
+            size_of_pack_origin,
+            size_of_pack_partial,
+            pack_index_origin,
+            pack_index_written,
+            pseudo_dtor_name,
+            pseudo_dtor_first,
+            template_kw,
+            dependent_using_owner,
+            dependent_member_found,
+            // Parallel to an `UnresolvedLookupExpr`'s declarations:
+            // [`Ast::unresolved_found_pairs`] has both.
+            unresolved_found: _,
+            // Source locations.
+            expr_begin: _,
+            member_op_loc: _,
+            // The records of a `RequiresExpr`: by its `b` word.
+            requirements: _,
+            requires: _,
+            // Keyed by a declaration or a template, or the parser's state.
+            param_lists: _,
+            infos: _,
+            parms: _,
+            defaults: _,
+            inherited_defaults: _,
+            trailing_requires: _,
+            pattern_mem_inits: _,
+            ttp_owner: _,
+            member_like_friend: _,
+            anon_window_tags: _,
+            pattern_next: _,
+            dependent_depth: _,
+            specs: _,
+            member_specs: _,
+            explicit_inst_qualifiers: _,
+            explicit_inst_types: _,
+            explicit_member_insts: _,
+            end_of_tu_defs: _,
+            ref_var_insts: _,
+            moved_class_insts: _,
+            written_args: _,
+            args_as_written: _,
+            spec_written_args: _,
+            late_explicit_insts: _,
+            late_explicit_set: _,
+            preferred_named: _,
+            specializations: _,
+            spec_order: _,
+            instantiated_from: _,
+            member_map: _,
+            partials: _,
+            shapes: _,
+            partials_of: _,
+            partial_map: _,
+            param_objects: _,
+            param_object_values: _,
+        } = self;
+        ExprTemplateParts {
+            args: expr_targs.get(e).copied(),
+            qualifier: expr_nns.get(e).copied(),
+            operators: oper_lookups.of(e),
+            pack_of_size: size_of_pack_origin.get(e).copied(),
+            partial_pack: size_of_pack_partial.get(e).copied(),
+            pack_element_of: pack_index_origin.get(e).copied(),
+            pack_index: pack_index_written.get(e).copied(),
+            destroyed_name: pseudo_dtor_name.get(e).copied(),
+            destroyed_scope: pseudo_dtor_first.get(e).map(|x| x.0),
+            template_kw: template_kw.contains(e),
+            using_owner: dependent_using_owner.get(e).copied(),
+            member_found: dependent_member_found.get(e).copied(),
+        }
     }
 
     /// Template parameter list `l`.
@@ -818,6 +939,12 @@ impl TemplateTables {
     /// instantiated from the pattern member `pattern`.
     pub fn record_member(&mut self, spec: DeclId, pattern: DeclId, inst: DeclId) {
         let _ = self.member_map.insert((spec, pattern), inst);
+    }
+
+    /// Takes back [`TemplateTables::record_member`]: the instantiation of
+    /// `pattern` in `spec` failed.
+    pub fn forget_member(&mut self, spec: DeclId, pattern: DeclId) {
+        let _ = self.member_map.remove(&(spec, pattern));
     }
 
     /// Records that `member` was explicitly instantiated by a definition
@@ -1441,6 +1568,37 @@ impl Ast {
         let explicit = SpecKind::ExplicitSpecialization;
         self.spec_info(v).is_some_and(|(_, i)| i.kind == explicit)
             || self.member_spec_info(self.first(v)).is_some_and(|(_, i)| i.kind == explicit)
+    }
+
+    /// Whether `p` and `q` are one written template parameter: written at
+    /// one place, or the parameters at one index of two declarations of one
+    /// template ([temp.decls]), of which the first counts. An instantiated
+    /// member template's parameter is written where its pattern's is.
+    pub(crate) fn same_written_parm(&self, p: DeclId, q: DeclId) -> bool {
+        // No two parameters are written at one place: a token of a macro's
+        // expansion or of a header read again has a location of its own.
+        let place = |d: DeclId| self.decls.get(d).loc();
+        let (a, b) = (place(p), place(q));
+        if !a.is_valid() || !b.is_valid() {
+            return false;
+        }
+        a == b || place(self.first_parm(p)) == place(self.first_parm(q))
+    }
+
+    /// The parameter at `p`'s index in the first declaration of its
+    /// template. Walks every template: only for two spellings that differ
+    /// in nothing but a parameter.
+    fn first_parm(&self, p: DeclId) -> DeclId {
+        let params = |l| self.lists.iter::<DeclId>(self.templates.param_list(l).params);
+        let Some((t, i)) = self
+            .templates
+            .infos
+            .iter()
+            .find_map(|t| params(t.params).position(|x| x == p).map(|i| (t.decl, i)))
+        else {
+            return p;
+        };
+        self.template_info(self.first(t)).and_then(|t| params(t.params).nth(i)).unwrap_or(p)
     }
 
     /// The pattern `d` was instantiated from (spec/ast.md §8.2): a

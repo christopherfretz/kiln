@@ -10,6 +10,7 @@ use kiln_ast::DeclId;
 use kiln_ast::decl::{DeclFlags, DeclKind, FnStorage, VarStorage};
 use kiln_ast::modules::{Owner, UnitInfo, UnitKind};
 use kiln_ast::names::DeclName;
+use kiln_ast::templates::SpecKind;
 use kiln_diag::DiagId;
 use kiln_source::Loc;
 use kiln_source::fx::FxHashMap;
@@ -536,6 +537,10 @@ impl Sema<'_, '_> {
                         f.private_loc = loc;
                         f.decl_seen = false;
                     }
+                    let next = self.ast.decls.next_id().index();
+                    if let Some(u) = self.ast.modules.units.get_mut(cur) {
+                        u.private_from = Some(next);
+                    }
                     self.module_owner_changed();
                 }
             }
@@ -697,6 +702,7 @@ impl Sema<'_, '_> {
         let e = self.builder().export_decl(ctx, loc);
         self.scopes.push(Scope::new(ScopeKind::LinkageSpec, Some(e)));
         self.ctx = e;
+        self.open_lexical_block(e);
         if let Some(f) = self.modules.frames.last_mut() {
             f.exports.push((e, loc));
         }
@@ -718,6 +724,7 @@ impl Sema<'_, '_> {
     /// ([module.interface]/3, /2). `block` is true for `export { ... }`
     /// (clang adds the "export block begins here" note only then).
     pub fn act_on_finish_export(&mut self, e: DeclId, block: bool) {
+        self.close_lexical_block();
         self.scopes.pop();
         self.ctx = self.ast.decls.get(e).ctx().unwrap_or(self.ast.tu);
         let mut loc = self.ast.decls.get(e).loc();
@@ -1080,9 +1087,41 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Whether the current unit sees the unit of `raw`, a redeclaration of
+    /// a class member ([`Self::module_visible`] judges a member by its
+    /// class). A function of an imported unit does not see the importer's
+    /// own redeclaration, though that can precede the import, and an
+    /// importer sees none of a private module fragment ([module.reach]/3;
+    /// WP-5941).
+    pub(crate) fn member_unit_visible(&self, raw: DeclId) -> bool {
+        let mt = &self.ast.modules;
+        if !mt.active || self.modules.see_hidden.get() {
+            return true;
+        }
+        let o = mt.owner(raw);
+        let ma = &self.ambient().module_ambient;
+        let unit = usize::from(o.unit);
+        let private = mt.units.get(unit).is_some_and(|u| u.in_private_fragment(raw));
+        ma.visible.get(unit).copied().unwrap_or(false) && !private
+            || self.module_visible_owner(raw, o)
+    }
+
     fn module_visible_owner(&self, d: DeclId, o: Owner) -> bool {
         let ma = &self.ambient().module_ambient;
         self.ast.module_visible_owner(d, o, ma.cur(), &ma.visible, &ma.same)
+    }
+
+    /// Namespace lookup stores only the latest declaration, which can be
+    /// in a private module fragment. As in ordinary lookup, take a visible
+    /// redeclaration for overload resolution and its written lookup route.
+    /// Apply ADL's associated-module rule to each declaration, so this
+    /// works even through a non-exported import ([basic.lookup.argdep]/4).
+    pub(crate) fn module_adl_redecl(
+        &self,
+        raw: DeclId,
+        assoc: &crate::overload::adl::AssocSet,
+    ) -> Option<DeclId> {
+        self.ast.module_visible_redecl_with(raw, |d| self.module_adl_visible(d, assoc))
     }
 
     /// ADL ([basic.lookup.argdep]/4): `raw` is found when it is visible,
@@ -1098,11 +1137,7 @@ impl Sema<'_, '_> {
     /// (internal-linkage) declaration of another module unit (not a header
     /// unit): naming it would be ill-formed ([basic.link]/14), and clang 22
     /// does not find it.
-    pub(crate) fn module_adl_visible(
-        &self,
-        raw: DeclId,
-        assoc: &crate::overload::adl::AssocSet,
-    ) -> bool {
+    fn module_adl_visible(&self, raw: DeclId, assoc: &crate::overload::adl::AssocSet) -> bool {
         let mt = &self.ast.modules;
         if mt.active
             && !self.inst.stack.is_empty()
@@ -1117,10 +1152,13 @@ impl Sema<'_, '_> {
         if self.module_visible(raw) {
             return true;
         }
-        let exported = self
-            .module_scope_decl(raw)
-            .is_some_and(|d| mt.owner(d).exported || self.ast.entity_is_exported(d));
-        if !exported {
+        let Some(d) = self.module_scope_decl(raw) else { return false };
+        let owner = mt.owner(d);
+        // The entity can be exported even though this declaration is
+        // unreachable ([module.reach]/3). Look for its interface declaration.
+        if mt.units.get(usize::from(owner.unit)).is_some_and(|u| u.in_private_fragment(d))
+            || !(owner.exported || self.ast.entity_is_exported(d))
+        {
             return false;
         }
         let Some(m) = mt.purview_module(raw) else { return false };
@@ -1170,6 +1208,91 @@ impl Sema<'_, '_> {
             return true;
         }
         o.exported || self.ast.entity_is_exported(d)
+    }
+
+    /// [`Sema::module_redecl_candidate`] for a block-scope function or
+    /// `extern` variable declaration `d` ([`Sema::local_externs`]), as clang
+    /// finds it: in the module being compiled, in the global module, in an
+    /// exported function, or in an instantiation (spec/sema.md "Block-scope
+    /// `extern` declarations"). What an instantiation declares also sees the
+    /// unit of its template.
+    pub(crate) fn module_local_extern_candidate(&self, d: DeclId) -> bool {
+        let mt = &self.ast.modules;
+        if !mt.active {
+            return true;
+        }
+        let written = self.local_extern_written(d);
+        let o = mt.owner(written);
+        let at = &self.ambient_of_pattern().module_ambient;
+        o.unit == at.cur()
+            || at.same.get(usize::from(o.unit)).copied().unwrap_or(false)
+            || self.inst.stack.frames.last().is_some_and(|f| mt.owner(f.template).unit == o.unit)
+            || !internal(self, d)
+                && (o.exported || written != d || self.ast.module_attachment(written).is_none())
+    }
+
+    /// The declaration whose place in a module unit is `d`'s: what `d` was
+    /// instantiated from; for a block-scope `extern` variable, which has no
+    /// such link, what an enclosing function, class or variable was.
+    pub(crate) fn local_extern_written(&self, d: DeclId) -> DeclId {
+        let from = |d: DeclId| {
+            self.ast.instantiated_from(d).or_else(|| {
+                let (_, s) = self.ast.spec_info(self.ast.first(d))?;
+                (s.kind != SpecKind::ExplicitSpecialization).then_some(s.template)
+            })
+        };
+        let block = self.ast.is_block_scope_extern(d);
+        let mut c = d;
+        for _ in 0..10_000 {
+            if let Some(p) = from(c) {
+                return p;
+            }
+            match self.ast.closure_owner(c).or_else(|| self.ast.semantic_parent(c)) {
+                Some(p)
+                    if block
+                        && !matches!(
+                            self.kind_of(p),
+                            DeclKind::Namespace | DeclKind::TranslationUnit
+                        ) =>
+                {
+                    c = p;
+                }
+                _ => break,
+            }
+        }
+        d
+    }
+
+    /// Whether a friend declared in class `c` does not see the block-scope
+    /// declaration `d` and so does not conflict with it, as in clang: `d` is
+    /// attached to a module in a unit that the current one does not see, or
+    /// the friend is attached to a module and `d` is a declaration of the
+    /// global module, not exported, in neither the current unit nor that of
+    /// the friend's template.
+    pub(crate) fn local_extern_unseen(&self, c: DeclId, d: DeclId) -> bool {
+        let mt = &self.ast.modules;
+        let at = &self.ambient_of_pattern().module_ambient;
+        let is = |v: &[bool], u: u16| v.get(usize::from(u)).copied().unwrap_or(false);
+        let written = self.local_extern_written(d);
+        if self.ast.module_attachment(written).is_some() {
+            let unit = mt.owner(d).unit;
+            return unit != at.cur() && !is(&at.same, unit) && !is(&at.visible, unit);
+        }
+        let class = self.ast.instantiated_from(c).unwrap_or(c);
+        let o = mt.owner(written);
+        self.ast.module_attachment(class).is_some()
+            && ![at.cur(), mt.owner(class).unit].contains(&o.unit)
+            && !o.exported
+    }
+
+    /// Whether a friend declared in class `c` and the block-scope
+    /// declaration `d` are attached to the same module ([module.unit]/7): a
+    /// friend is attached as its class, an instantiated one as its template.
+    pub(crate) fn friend_attached_as(&self, c: DeclId, d: DeclId) -> bool {
+        let c = self.ast.instantiated_from(c).unwrap_or(c);
+        !self.ast.modules.active
+            || self.ast.module_attachment(c)
+                == self.ast.module_attachment(self.local_extern_written(d))
     }
 
     /// A redeclaration in the current unit of `prev`, an entity of the
@@ -1261,6 +1384,11 @@ impl Sema<'_, '_> {
     pub(crate) fn module_main_frame(&self) -> Option<(Loc, Loc, bool)> {
         let f = self.modules.frames.first()?;
         Some((f.module_kw, f.module_loc, f.private_loc.is_valid()))
+    }
+
+    /// The text being read is another unit's, replayed for an import.
+    pub(crate) fn replaying_import(&self) -> bool {
+        self.modules.frames.len() > 1
     }
 
     /// A module or import directive of the current unit ended at main-file

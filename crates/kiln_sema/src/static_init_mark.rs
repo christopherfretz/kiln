@@ -16,7 +16,7 @@
 
 use std::collections::BinaryHeap;
 
-use kiln_ast::decl::{DeclFlags, DeclKind, Defaulted, PayloadClass};
+use kiln_ast::decl::{DeclFlags, DeclKind, Defaulted, PayloadClass, TlsKind};
 use kiln_ast::dump::{Late, reaches_late};
 use kiln_ast::expr::ExprKind;
 use kiln_ast::ids::ArgListId;
@@ -103,8 +103,12 @@ pub(crate) struct Needs {
     prefix: bool,
     /// The definition the drain at the end of the unit instantiates.
     current: Option<DeclId>,
-    /// The variables whose initialization was decided in the drain.
+    /// The variables of static or thread storage duration whose
+    /// initialization was decided in the drain. Kept by every C++ parse,
+    /// also one that records nothing else here.
     late: FxHashSet<DeclId>,
+    /// The parse recorded no needs ([`Self::without_record`]).
+    unrecorded: bool,
     /// For an entity whose substitution or unevaluated operand looked a
     /// name up by argument-dependent lookup, the latest declaration found.
     adl: FxHashMap<DeclId, u32>,
@@ -132,6 +136,14 @@ impl Needs {
     /// Whether no definition is being instantiated.
     pub(crate) fn is_at_rest(&self) -> bool {
         self.current.is_none()
+    }
+
+    /// The facts are asked for after a parse that did not record them
+    /// (`FinishedSema::record_static_init_facts`): where a definition is
+    /// first needed is not known, so every constant decided in the drain
+    /// gets the mark (spec/ast.md §25.7).
+    pub(crate) fn without_record(&mut self) {
+        self.unrecorded = true;
     }
 }
 
@@ -341,10 +353,16 @@ impl Sema<'_, '_> {
 
     /// The initialization of `v` is decided now.
     pub(crate) fn note_settled(&mut self, v: DeclId) {
-        if self.inst.at_end_of_tu && self.notes_needs() {
-            let first = self.ast.first(v);
-            let needs = &mut self.vis_namespaces.needs;
-            needs.late.insert(first);
+        if !self.inst.at_end_of_tu {
+            return;
+        }
+        let first = self.ast.first(v);
+        let thread = self.ast.decls.var(v).is_some_and(|d| d.spec.tls() != TlsKind::None);
+        if thread || self.has_static_storage(v) {
+            self.vis_namespaces.needs.late.insert(first);
+        }
+        if self.notes_needs() {
+            let needs = &self.vis_namespaces.needs;
             // One that only a constraint names: it is needed here.
             if !needs.roots.contains_key(&first) && !needs.used.contains(&first) {
                 self.note_need_slow(v, self.ast.decls.get(v).loc());
@@ -357,7 +375,7 @@ impl Sema<'_, '_> {
     /// instantiations succeed, and which overload they choose, can depend
     /// on them, although nothing they evaluate names them.
     pub(crate) fn note_adl_candidates(&mut self, found: &[(DeclId, DeclId)]) {
-        if !self.notes_needs() || self.unevaluated == 0 && !self.inst.stack.is_sfinae() {
+        if !self.notes_needs() || !self.in_unevaluated() && !self.inst.stack.is_sfinae() {
             return;
         }
         if let Some(at) = found.iter().map(|&(d, _)| self.ast.first(d).index()).max() {
@@ -608,6 +626,9 @@ impl Sema<'_, '_> {
         let first = self.ast.first(v);
         if !self.vis_namespaces.needs.late.contains(&first) {
             return false;
+        }
+        if self.vis_namespaces.needs.unrecorded {
+            return true;
         }
         let maker = self.outermost_function(first).unwrap_or(first);
         let needs = &mut self.vis_namespaces.needs;

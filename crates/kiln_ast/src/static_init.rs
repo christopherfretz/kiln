@@ -8,11 +8,19 @@
 //! destructor ([basic.start.term], constant destruction [expr.const]/7),
 //! as code generation decides both: codegen reads the recorded fact
 //! instead of deciding again (`kiln_codegen` `fold::prepass`), so the two
-//! agree by construction. The fact lives in spare bits of
-//! [`crate::decl::VarSpec`] (bits 16 to 23) of the declaration that holds
-//! the initializer (else the definition): no node grows, and a snapshot
-//! carries it with the specifiers. Read it with
-//! [`crate::Ast::static_init_fact`].
+//! agree by construction. The fact, and the value its evaluation gave, live
+//! in a side table of the [`crate::Ast`], keyed by the declaration that
+//! holds the initializer (else the definition): no declaration changes,
+//! and nothing stored has them. Read them with
+//! [`crate::Ast::static_init_fact`] and [`crate::Ast::static_init_value`].
+//! The value of a temporary whose lifetime such a variable extends is
+//! there too ([`crate::Ast::temporary_value`]).
+
+use kiln_source::fx::FxHashMap;
+
+use crate::decl::VarEvalState;
+use crate::ids::{ConstValueId, DeclId};
+use crate::mem::MemRow;
 
 /// How a variable of static or thread storage duration is initialized.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -20,9 +28,9 @@ pub enum StaticInit {
     /// Constant-initialized ([basic.start.static]/2): no initializer that
     /// does anything at run time (none at all, a trivial default
     /// constructor, or zero-initialization only), or a constant
-    /// initializer ([expr.const]/2). Its value is recorded as the
-    /// variable's evaluated value ([`crate::decl::VarEvalState::Value`])
-    /// when it has an initializer to evaluate.
+    /// initializer ([expr.const]/2). Its value is recorded beside the
+    /// fact ([`crate::Ast::static_init_value`]) when it has an
+    /// initializer to evaluate.
     ///
     /// `Constant` for a variable defined after a const variable that was
     /// not constant at its own definition is unproven: it depends on
@@ -115,28 +123,98 @@ pub struct StaticInitFact {
     pub destruction: Option<StaticDestruction>,
 }
 
-/// The [`crate::decl::VarSpec`] bits holding the fact: bits 16 to 18 the
-/// initialization (0 none recorded, 1 constant, 2 early static, 3
-/// dynamic, 4 not evaluated), 19 to 21 the reason it was not evaluated
-/// (with *constant*, bit 19 is [`StaticInitFact::late`]),
-/// 22 and 23 the destruction (0 undecided, 1 trivial, 2 constant, 3
-/// registered).
-pub(crate) const FACT_SHIFT: u32 = 16;
-/// The mask of the fact bits.
-pub(crate) const FACT_MASK: u32 = 0xff << FACT_SHIFT;
+/// What sema recorded of one variable's static initialization, on the
+/// declaration that holds the initializer (else the definition).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct StaticInitRecord {
+    /// How the variable is initialized and destroyed.
+    pub fact: StaticInitFact,
+    /// The value of a constant initializer. `None` for every other
+    /// initialization, and for a constant one with nothing to evaluate (no
+    /// initializer, a trivial default construction): zero-initialized.
+    pub value: Option<ConstValueId>,
+    /// The reliance flags of the evaluation that gave `value`
+    /// (`kiln_oven::FoldFlags` bits, below `-fclang-compat=22`; WP-3772),
+    /// `0` when clean. Those of a value reused from
+    /// [`crate::decl::VarData::eval`] are
+    /// [`crate::Ast::var_eval_rejected`]'s.
+    pub rejected: u8,
+}
+
+impl StaticInitRecord {
+    /// What the evaluation behind the record found, as the state a check
+    /// would have written into [`crate::decl::VarData::eval`]: the value,
+    /// not constant, or not evaluated where there was no verdict.
+    pub fn eval_state(&self) -> VarEvalState {
+        match (self.value, self.fact.init) {
+            (Some(v), _) => VarEvalState::Value(v),
+            // Evaluated, and not constant: only the fallback fold is
+            // undecided.
+            (None, StaticInit::NotEvaluated(NotEvaluatedWhy::FpEnvironment)) => {
+                VarEvalState::NotConstant
+            }
+            (None, StaticInit::NotEvaluated(_)) => VarEvalState::NotEvaluated,
+            (None, _) => VarEvalState::NotConstant,
+        }
+    }
+}
+
+/// The side table of the static-initialization facts (spec/ast.md §25.3).
+/// Empty unless the unit records them, and in no snapshot and no module
+/// image: nothing sema records here changes a declaration.
+#[derive(Clone, Default, Debug)]
+pub(crate) struct StaticInitRecords {
+    /// By the declaration that holds the initializer.
+    vars: FxHashMap<DeclId, StaticInitRecord>,
+    /// The values the evaluations gave the lifetime-extended temporaries
+    /// ([class.temporary]/6), by the temporary's declaration.
+    temporaries: FxHashMap<DeclId, ConstValueId>,
+    /// Whether a record has reliance flags.
+    any_rejected: bool,
+    /// The records are being made (`Sema::record_static_init_facts`). Here
+    /// and not in sema's state, whose fields' names are part of the
+    /// snapshot format.
+    pub(crate) recording: bool,
+}
+
+impl StaticInitRecords {
+    /// The record made on declaration `d` itself.
+    pub(crate) fn get(&self, d: DeclId) -> Option<&StaticInitRecord> {
+        self.vars.get(&d)
+    }
+
+    /// Records `r` on declaration `d`, replacing any recorded before.
+    pub(crate) fn set(&mut self, d: DeclId, r: StaticInitRecord) {
+        self.any_rejected |= r.rejected != 0;
+        self.vars.insert(d, r);
+    }
+
+    /// The value recorded for lifetime-extended temporary `t`.
+    pub(crate) fn temporary(&self, t: DeclId) -> Option<ConstValueId> {
+        self.temporaries.get(&t).copied()
+    }
+
+    /// Records the value of lifetime-extended temporary `t` (write-once).
+    pub(crate) fn set_temporary(&mut self, t: DeclId, v: ConstValueId) {
+        self.temporaries.entry(t).or_insert(v);
+    }
+
+    /// Whether a record has reliance flags.
+    pub(crate) fn any_rejected(&self) -> bool {
+        self.any_rejected
+    }
+
+    /// The memory rows, when anything is recorded.
+    pub(crate) fn mem_rows(&self) -> impl Iterator<Item = MemRow> {
+        let vars =
+            (!self.vars.is_empty()).then(|| MemRow::of_map("static_init_records", &self.vars));
+        let temporaries = (!self.temporaries.is_empty())
+            .then(|| MemRow::of_map("static_init_records.temporaries", &self.temporaries));
+        vars.into_iter().chain(temporaries)
+    }
+}
 
 impl NotEvaluatedWhy {
-    const ALL: [NotEvaluatedWhy; 8] = [
-        NotEvaluatedWhy::Invalid,
-        NotEvaluatedWhy::InitErrors,
-        NotEvaluatedWhy::StepLimit,
-        NotEvaluatedWhy::DepthLimit,
-        NotEvaluatedWhy::MemoryLimit,
-        NotEvaluatedWhy::Stack,
-        NotEvaluatedWhy::FlexibleArrayMember,
-        NotEvaluatedWhy::FpEnvironment,
-    ];
-
     /// The dump's word.
     pub const fn name(self) -> &'static str {
         match self {
@@ -172,75 +250,5 @@ impl StaticDestruction {
             StaticDestruction::Constant => "constant",
             StaticDestruction::Registered => "registered",
         }
-    }
-}
-
-impl StaticInitFact {
-    /// The fact's bits, in place ([`FACT_MASK`]).
-    pub(crate) fn encode(self) -> u32 {
-        let (init, why) = match self.init {
-            StaticInit::Constant => (1, u32::from(self.late)),
-            StaticInit::EarlyStatic => (2, 0),
-            StaticInit::Dynamic => (3, 0),
-            StaticInit::NotEvaluated(w) => (4, w as u32),
-        };
-        let destruction = match self.destruction {
-            None => 0,
-            Some(StaticDestruction::Trivial) => 1,
-            Some(StaticDestruction::Constant) => 2,
-            Some(StaticDestruction::Registered) => 3,
-        };
-        (init | (why << 3) | (destruction << 6)) << FACT_SHIFT
-    }
-
-    /// The fact in `bits` (a whole [`crate::decl::VarSpec`]), if one is
-    /// recorded.
-    pub(crate) fn decode(bits: u32) -> Option<StaticInitFact> {
-        let f = (bits & FACT_MASK) >> FACT_SHIFT;
-        let init = match f & 7 {
-            1 => StaticInit::Constant,
-            2 => StaticInit::EarlyStatic,
-            3 => StaticInit::Dynamic,
-            4 => StaticInit::NotEvaluated(NotEvaluatedWhy::ALL[((f >> 3) & 7) as usize]),
-            _ => return None,
-        };
-        let destruction = match (f >> 6) & 3 {
-            1 => Some(StaticDestruction::Trivial),
-            2 => Some(StaticDestruction::Constant),
-            3 => Some(StaticDestruction::Registered),
-            _ => None,
-        };
-        let late = init == StaticInit::Constant && (f >> 3) & 1 != 0;
-        Some(StaticInitFact { init, late, destruction })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn round_trip() {
-        let inits = [StaticInit::Constant, StaticInit::EarlyStatic, StaticInit::Dynamic]
-            .into_iter()
-            .chain(NotEvaluatedWhy::ALL.into_iter().map(StaticInit::NotEvaluated));
-        for init in inits {
-            for destruction in [
-                None,
-                Some(StaticDestruction::Trivial),
-                Some(StaticDestruction::Constant),
-                Some(StaticDestruction::Registered),
-            ] {
-                for late in [false, true] {
-                    let f = StaticInitFact { init, late, destruction };
-                    let bits = f.encode();
-                    assert_eq!(bits & !FACT_MASK, 0);
-                    let late = late && init == StaticInit::Constant;
-                    let f = StaticInitFact { late, ..f };
-                    assert_eq!(StaticInitFact::decode(bits | 0xffff), Some(f));
-                }
-            }
-        }
-        assert_eq!(StaticInitFact::decode(0xffff), None);
     }
 }

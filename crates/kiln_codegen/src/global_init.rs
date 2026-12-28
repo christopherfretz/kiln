@@ -15,6 +15,7 @@
 //! globals ([class.temporary]/6).
 
 use kiln_abi::mangle::{self, Structor};
+use kiln_abi::startup::{self, StartPhase, Started};
 use kiln_ast::attr::{AttrKind as AstAttr, AttrNode};
 use kiln_ast::decl::DeclKind;
 use kiln_ast::expr::{CastKind, ExprFlags, ExprKind};
@@ -23,7 +24,7 @@ use kiln_llvm::{
     Attr, AttrKind, BinOp, CallOpts, ComdatKind, Flags, FuncId, GlobalId, IntPredicate, Linkage,
     MemOpts, Ordering, TypeId as LTy, Value, Visibility,
 };
-use kiln_source::fx::FxHashMap;
+use kiln_source::fx::{FxHashMap, FxHashSet};
 
 use crate::cleanup::{Cleanup, JumpDest};
 use crate::fir::{Fir, Op, V};
@@ -46,6 +47,16 @@ pub(crate) struct GlobalInits {
     /// clang `PrioritizedCXXGlobalInits`: the initializers of the
     /// `init_priority` variables, (priority, function) in emission order.
     prioritized: Vec<(u32, FuncId)>,
+    /// The variables whose initialization function was emitted: the group,
+    /// the place in it and the definition, for the check of
+    /// [`Cg::check_start_order`]; empty when it does not run.
+    started: Vec<(StartPhase, u32, DeclId)>,
+    /// The holding variables that start in the function of the
+    /// decomposition being emitted, for `started`.
+    held_started: Vec<DeclId>,
+    /// The variables whose definition was handed over
+    /// ([`Cg::note_handed_over`]), by first declaration.
+    handed_over: FxHashSet<DeclId>,
     /// clang `GlobalCtors`: (lexical order, priority, function, comdat
     /// key).
     ctors: Vec<(u32, u32, FuncId, Option<GlobalId>)>,
@@ -119,41 +130,21 @@ impl Cg<'_> {
         }
     }
 
-    /// clang `DeclMustBeEmitted` for a discardable variable: it has a
-    /// non-trivial destructor, or an initializer that is not a constant
-    /// and may have side effects, or it is a decomposition one of whose
-    /// tuple-like holding variables must be emitted ([dcl.struct.bind]/4:
-    /// an internal `constexpr auto [x, y] = v;` whose `get` returns by
-    /// value is emitted for its external `x`, `y`, which do not refer to
-    /// it).
+    /// clang `DeclMustBeEmitted` for a discardable variable
+    /// ([`Emit::var_must_emit`](kiln_abi::emission::Emit::var_must_emit)),
+    /// from this unit's folds.
     pub(crate) fn var_must_emit(&self, d: DeclId) -> bool {
         let ast = self.ast;
-        // clang `DeclMustBeEmitted`: a `used` variable is emitted (an
-        // instantiation has its pattern's attributes).
-        if ast.inherited_attr(d, kiln_ast::attr::AttrKind::USED).is_some() {
-            return true;
-        }
-        let Some(ty) = ast.decls.get(d).ty() else { return false };
-        if !ast.types.is_reference(ty) && self.var_destructed_class(d, ty).is_some() {
-            return true;
-        }
-        if let Some(init) = ast.decls.var(d).and_then(|v| v.init)
-            && self.folds.get_var(ast, d, init).is_none()
-            && self.may_have_side_effects(init)
-        {
-            return true;
-        }
-        ast.decls.decomp_bindings(d).is_some_and(|l| {
-            ast.lists
-                .iter::<DeclId>(l)
-                .filter_map(|b| ast.decls.binding_var(b))
-                .any(|h| !self.discardable_var(h) || self.var_must_emit(h))
-        })
-    }
-
-    /// clang `Expr::HasSideEffects(Ctx, /*IncludePossibleEffects=*/true)`.
-    pub(crate) fn may_have_side_effects(&self, e: ExprId) -> bool {
-        self.em().may_have_side_effects(e)
+        let runs_init = |d: DeclId| {
+            let init = ast.decls.var(d).and_then(|v| v.init);
+            init.is_some_and(|e| self.folds.get_var(ast, d, e).is_none())
+        };
+        let runs_dtor = |d: DeclId| {
+            ast.decls.get(d).ty().is_some_and(|ty| {
+                !ast.types.is_reference(ty) && self.var_destructed_class(d, ty).is_some()
+            })
+        };
+        self.em().var_must_emit(d, &self.handed_over_vars, &runs_init, &runs_dtor)
     }
 
     // ---- EmitCXXGlobalVarDeclInitFunc ---------------------------------
@@ -315,122 +306,57 @@ impl Cg<'_> {
         let r = r.and_then(|()| self.finish_init_fn(f, d));
         self.f = saved;
         r?;
-        if self.var_is_tls(d) {
+        let phase = self.em().start_phase(d);
+        // The place within the group, as the lists below are sorted.
+        let mut at = 0;
+        match phase {
             // Run from `__tls_init` (or, for an instantiation, its own
             // `_ZTH`) in each thread instead (`emit_tls_trailer`).
-            self.gi.tls_inits.push((f, d));
-            self.gi.delayed.insert(first, DONE);
-            return Ok(());
-        }
-        if let Some(p) = self.init_priority(d) {
-            // [basic.start.dynamic]/1 orders initialization within this
-            // translation unit only; across units, `init_priority` orders
-            // it through its own `llvm.global_ctors` priority.
-            self.gi.prioritized.push((p, f));
-            self.gi.delayed.insert(first, DONE);
-            return Ok(());
-        }
-        let internal = mangle::is_internal_symbol(ast, d);
-        let key = (!internal).then_some(g);
-        // clang: a `selectany` variable's initializer is unordered too, in
-        // the variable's comdat.
-        let unordered = self.var_instantiation_linkage(first).is_some()
-            || (self.var_is_inline(d) && !internal)
-            || (!internal && ast.is_selectany(d));
-        if unordered {
+            StartPhase::PerThread => self.gi.tls_inits.push((f, d)),
+            StartPhase::Prioritized(p) => self.gi.prioritized.push((p, f)),
             // [basic.start.dynamic]/1: partially-ordered or unordered
             // initialization, in its own `llvm.global_ctors` entry.
-            let lex = match self.gi.delayed.get(&first) {
-                Some(&p) => p,
-                None => u32::try_from(self.gi.ordered.len()).expect("initializer count"),
-            };
-            self.gi.ctors.push((lex, 65535, f, key));
-            if let Some(k) = key {
-                self.gi.used.push(gval(k));
-                if let Some(c) = self.m.global(g).comdat {
-                    self.m.func_mut(f).comdat = Some(c);
+            StartPhase::Unordered => {
+                let key = (!mangle::is_internal_symbol(ast, d)).then_some(g);
+                at = match self.gi.delayed.get(&first) {
+                    Some(&p) => p,
+                    None => u32::try_from(self.gi.ordered.len()).expect("initializer count"),
+                };
+                self.gi.ctors.push((at, 65535, f, key));
+                if let Some(k) = key {
+                    self.gi.used.push(gval(k));
+                    if let Some(c) = self.m.global(g).comdat {
+                        self.m.func_mut(f).comdat = Some(c);
+                    }
                 }
             }
-        } else {
-            match self.gi.delayed.get(&first) {
-                None => self.gi.ordered.push(Some(f)),
-                Some(&p) => self.gi.ordered[p as usize] = Some(f),
+            // `Ordered`: in the unit's one function, at the place the
+            // definition reserved.
+            _ => {
+                at = match self.gi.delayed.get(&first) {
+                    None => {
+                        self.gi.ordered.push(Some(f));
+                        u32::try_from(self.gi.ordered.len()).expect("initializer count") - 1
+                    }
+                    Some(&p) => {
+                        self.gi.ordered[p as usize] = Some(f);
+                        p
+                    }
+                };
             }
+        }
+        if self.checks_start_order() {
+            let held = std::mem::take(&mut self.gi.held_started);
+            self.gi.started.extend(std::iter::once(d).chain(held).map(|d| (phase, at, d)));
         }
         self.gi.delayed.insert(first, DONE);
         Ok(())
     }
 
-    /// The `init_priority` of variable `d` (clang
-    /// `getAttr<InitPriorityAttr>`):
-    /// - Non-template variables and explicit specializations inherit from the
-    ///   latest preceding redeclaration up to `d` (`self_and_prev`).
-    /// - Non-member variable template instantiations take the attribute solely
-    ///   from the pattern's first declaration (`first(pat)`), matching clang's
-    ///   `BuildVariableInstantiation` + `InstantiateAttrs`.
-    /// - Member variable template instantiations and instantiated static data
-    ///   members of class templates walk the pattern redeclaration chain
-    ///   latest-first before any copied in-class attribute on the
-    ///   instantiation, matching clang's out-of-line definition instantiation
-    ///   and `mergeDeclAttributes`.
+    /// [`Emit::init_priority`](kiln_abi::emission::Emit::init_priority)
+    /// (spec/ast.md §25.7).
     fn init_priority(&self, d: DeclId) -> Option<u32> {
-        use kiln_ast::templates::SpecKind;
-        let ast = self.ast;
-        let of = |r: DeclId| {
-            ast.lists
-                .iter::<kiln_ast::AttrId>(ast.attrs.of_decl(r))
-                .map(|a| ast.attrs.get(a))
-                .find(|a| a.kind == AstAttr::INIT_PRIORITY)
-                .map(|a| a.a)
-        };
-        let first = ast.first(d);
-
-        // Variable template specializations (including partial specializations
-        // and member variable templates).
-        if let Some((_, info)) = ast.spec_info(first) {
-            if info.kind == SpecKind::ExplicitSpecialization {
-                if let Some(pat) = ast.class_scope_specialization_pattern(first)
-                    && let Some(p) = ast.redecls_of(pat).find_map(of)
-                {
-                    return Some(p);
-                }
-                return ast.self_and_prev(d).find_map(of);
-            }
-            if let Some(pat) = ast.instantiated_from(first).filter(|&p| p != first) {
-                if ast.is_in_class_static(ast.first(pat)) {
-                    return ast.redecls_of(pat).find_map(of);
-                }
-                return of(ast.first(pat));
-            }
-            return ast.self_and_prev(d).find_map(of);
-        }
-
-        // Static data members of class templates.
-        if let Some((_, info)) = ast.member_spec_info(first) {
-            if info.kind == SpecKind::ExplicitSpecialization
-                || ast.has_written_out_of_class_member_def(first)
-            {
-                return ast.self_and_prev(d).find_map(of);
-            }
-            let mut cur = d;
-            for _ in 0..64 {
-                let Some(pat) =
-                    ast.instantiated_from(cur).or_else(|| ast.instantiated_from(ast.first(cur)))
-                else {
-                    break;
-                };
-                if pat == cur {
-                    break;
-                }
-                if let Some(p) = ast.redecls_of(pat).find_map(of) {
-                    return Some(p);
-                }
-                cur = pat;
-            }
-            return ast.self_and_prev(d).find_map(of);
-        }
-
-        ast.self_and_prev(d).find_map(of)
+        self.em().init_priority(d)
     }
 
     /// The priority of GNU attribute `k` (`CONSTRUCTOR` / `DESTRUCTOR`)
@@ -499,6 +425,9 @@ impl Cg<'_> {
             let hinit = ast.decls.var(h).and_then(|v| v.init);
             r = gh.and_then(|gh| {
                 let needs = self.static_needs_init(h, hinit);
+                if needs && !local && self.checks_start_order() {
+                    self.gi.held_started.push(h);
+                }
                 if needs { self.global_var_decl_init_one(h, gh, true) } else { Ok(()) }
             });
             self.gi.delayed.insert(first, DONE);
@@ -840,7 +769,7 @@ impl Cg<'_> {
             self.gi.temps.insert(t, g);
             return Ok(g);
         }
-        let init = match l.value {
+        let init = match ast.temporary_value(t) {
             Some(c) => {
                 self.gi.temps_in_progress.push(t);
                 let k = self.const_value(c, ty, None, true);
@@ -1000,7 +929,7 @@ impl Cg<'_> {
             return err(self.loc_of(m), "static temporary without an extending declaration");
         };
         let fresh = !self.gi.temps.contains_key(&t);
-        let has_value = ast.decls.lifetime_extended(t).is_some_and(|l| l.value.is_some());
+        let has_value = ast.temporary_value(t).is_some();
         let g = self.let_global(t, sq)?;
         let ty = self.mty(sq);
         let align = self.size_align(sq).1;
@@ -1035,10 +964,51 @@ impl Cg<'_> {
 
     // ---- the module trailer --------------------------------------------
 
+    /// Whether the order in which the variables start is checked against
+    /// [`kiln_abi::startup`]'s (spec/ast.md §25.6): only where sema recorded
+    /// the facts it reads, on request.
+    fn checks_start_order(&self) -> bool {
+        self.ast.static_init_facts && self.opts.check_start_order
+    }
+
+    /// The definition of variable `first` is handed over here, not found at
+    /// a use: for the check of the order.
+    pub(crate) fn note_handed_over(&mut self, first: DeclId) {
+        if self.checks_start_order() {
+            self.gi.handed_over.insert(first);
+        }
+    }
+
+    /// Checks the order (spec/ast.md §25.6); a difference is an error.
+    fn check_start_order(&mut self) -> R<()> {
+        if !self.checks_start_order() {
+            return Ok(());
+        }
+        let module_unit = self.own_module_init_name().is_some();
+        let mut started = std::mem::take(&mut self.gi.started);
+        started.sort_by_key(|&(phase, at, _)| (phase.rank(module_unit), at));
+        let handed = std::mem::take(&mut self.gi.handed_over);
+        let emitted: Vec<_> = started
+            .into_iter()
+            .map(|(phase, _, decl)| Started {
+                decl,
+                phase,
+                handed_over: handed.contains(&self.ast.first(decl)),
+            })
+            .collect();
+        match startup::check_start_order(self.em(), self.opts.static_destructors, &emitted) {
+            Ok(()) => Ok(()),
+            Err(e) => {
+                err(Some(self.ast.decls.get(e.decl).loc()), format!("start order check: {e}"))
+            }
+        }
+    }
+
     /// clang `EmitCXXGlobalInitFunc` and `EmitCtorList`: the
     /// `_GLOBAL__sub_I_<file>` function running the ordered initializers,
     /// `@llvm.global_ctors` and `@llvm.used`.
     pub(crate) fn emit_global_init_trailer(&mut self) -> R<()> {
+        self.check_start_order()?;
         while matches!(self.gi.ordered.last(), Some(None)) {
             self.gi.ordered.pop();
         }
@@ -1148,7 +1118,7 @@ impl Cg<'_> {
         for (list, name) in [(false, "llvm.used"), (true, "llvm.compiler.used")] {
             let vals =
                 std::mem::take(if list { &mut self.gi.compiler_used } else { &mut self.gi.used });
-            let mut seen = kiln_source::fx::FxHashSet::default();
+            let mut seen = FxHashSet::default();
             let elems: Vec<Value> = vals.into_iter().filter(|v| seen.insert(*v)).collect();
             if !elems.is_empty() {
                 self.appending_global(name, LTy::PTR, &elems, Some("llvm.metadata"))?;
@@ -1177,10 +1147,10 @@ impl Cg<'_> {
     /// out-of-line definition of a class template's member.
     pub(crate) fn note_used_attrs(&mut self, d: DeclId, v: Value) {
         let ast = self.ast;
-        if ast.inherited_attr(d, kiln_ast::attr::AttrKind::USED).is_some() {
+        if ast.emission_attr(d, kiln_ast::attr::AttrKind::USED).is_some() {
             self.gi.compiler_used.push(v);
         }
-        if ast.inherited_attr(d, kiln_ast::attr::AttrKind::RETAIN).is_some() {
+        if ast.emission_attr(d, kiln_ast::attr::AttrKind::RETAIN).is_some() {
             self.gi.used.push(v);
         }
     }
