@@ -3841,11 +3841,15 @@ reports a dropped statement, part or declaration lookup.
   `sizeof(({ struct L { int m(int i = G<&v<4>>::get()); }; 1; }))`, used or not;
   (3) in clang 22, the operand makes an object with such a member initializer
   that materializes a temporary,
-  `sizeof(({ struct L { int m = A<&v<4>>{}.x; }; L{}.m; }))`. The functions that
-  a lambda's default argument calls are not covered: in
-  two forms they start a variable that clang 22 does not
-  (`temp.inst/operand-default-argument-call-*-run.cpp`; WP-5594 cures it). A
-  template head alone is no definition:
+  `sizeof(({ struct L { int m = A<&v<4>>{}.x; }; L{}.m; }))`. For a generic lambda called in a
+  discarded statement, a function called by its default argument starts
+  its variable at level 19 only, also when the closure type is formed in
+  `decltype` (`temp.inst/operand-default-argument-call-discarded-run.cpp`,
+  WP-5852). In a plain lambda inside `sizeof(decltype(...))` in a generic
+  lambda's default argument, the inner default argument's call still starts
+  its variable at both levels. Only clang 19 starts it
+  (`temp.inst/operand-default-argument-call-generic-lambda-run.cpp`, WP-5594).
+  A template head alone is no definition:
   `template <class T> concept C = sizeof([](int i = A<&v<4>>{}.x) {}) > 0;`
   starts `v<4>`. And a warning about run-time behavior is dropped for a generic
   lambda and in a template (`operand_default_arg_quiet`,
@@ -3972,13 +3976,20 @@ reports a dropped statement, part or declaration lookup.
   expression (`InstState::deferred_default_uses`). The next use of the default
   argument makes these uses, before the function's own; in the template's
   instantiation that is the cast (`use_cast_defaults`). `static_cast`, `T{...}`
-  and `T(a, b)` make them in the definition, as in clang. Tests:
+  and `T(a, b)` make them in the definition, as in clang. This decides when the
+  uses are made (`Sema::instantiating_default`); whose they are, the
+  initializer's own or a discarded statement's (spec/sema.md, WP-5852), is
+  decided around it (`Sema::in_default_context`), and a use that both leave
+  waits for a later one (WP-6439). A variable named as a template argument
+  waits with the others. Tests:
   `temp.inst/var-template-cast-order-run.cpp`, `var-template-cast-use-run.cpp`,
-  `var-template-cast-not-used.cpp`.
+  `var-template-cast-not-used.cpp`, `discarded-or-cast-default-init-run.cpp`.
   The recorded template arguments are used where they stand among the
   body's other uses
-  (`begin_template_arg_uses`, `make_template_arg_uses_before`), not after the
-  body. A use made by an instantiation of the drain puts a variable that waits
+  (`begin_template_arg_uses`, `make_template_arg_uses_before`), except that
+  `&v<2>` in the braced initialization example first used in a discarded
+  statement starts `v<2>` last at level 22 (docs/status/deviations.md, WP-6856).
+  A use made by an instantiation of the drain puts a variable that waits
   in an outer queue already on the current one too (`queue_var_use`): the
   definition whose initializer reads it is handed over after it, so the
   initializer finds the value. Tests:
@@ -8409,6 +8420,20 @@ after selection and on any odr-use:
   `if constexpr`) stay discarded; a lambda body does not. At compat 19 a
   written variable initializer is not discarded (clang 19/20). Tests:
   `stmt.if/discarded-statement-*.cpp`.
+- **In a template definition written in a discarded statement**
+  (`Sema::in_discarded_template`, WP-5852: a generic lambda; in a template
+  also the statement's plain lambdas and local classes) a variable is held
+  back, as in any other template definition (§4.6). An instantiation that keeps
+  the expression odr-uses it then, at its place among the other uses of the
+  expression (`Sema::mark_shared_referenced`, WP-5674). Tests:
+  `temp.inst/discarded-generic-lambda-{start,order}-run.cpp`.
+  A generic lambda's default arguments are substituted with the signature.
+  For a discarded call at level 22 their uses wait for a later call of
+  that specialization, including uses as template arguments. Level 19
+  starts their variables before those of the body
+  (`temp.inst/discarded-generic-lambda-default-arg-run.cpp`). A conversion
+  alone to a function pointer can still leave a non-constexpr call operator
+  uninstantiated (WP-5982, `temp.inst/discarded-generic-lambda-converted-run.cpp`).
 - **`constexpr`, `consteval` or deduced-return specializations** are
   instantiated **immediately**, under the frame `TemplateInstantiation`
   with poi `loc`. This keeps clang's diagnostic order and makes the body
@@ -10329,6 +10354,36 @@ requires-expression a valid `false` Boolean. Partial specialization
 matching can compare that value with a `false` template argument
 ([temp.spec.partial.match]/2, WP-4274). Checking the formed concept-id's
 satisfaction runs after that frame closes.
+
+A scalar list such as `int{{i}}` with an `int` parameter `i` can be
+checked in a pattern. The pattern keeps its inner braces (spec/ast.md
+§21.2), and substitution forms the list again from them to preserve the
+initializer. Such a list has `InitList::kept` set, which
+`Substituter::braced_list` does for a kept-braces node
+(`ExprArena::is_braced_element`) and nothing else does. The warning about
+too many braces repeats for it, as `sema_many_braces_around_scalar_kept`:
+the text and group of `sema_many_braces_around_scalar`, but not a
+substitution failure (§5.7), in a requirement or in an exception
+specification. The mark belongs to one list, not to a place in the source,
+so the answer for one specialization does not depend on those made before
+it, or on whether they came from a precompiled header or a module. A list
+written with a type-dependent type or element is checked for the first
+time at substitution, and too many braces fail the requirement, as in
+`int{{t}}` for `T t` and `T{{i}}` with `T = int` (WP-6441). An element
+whose value depends on a template parameter but whose type does not is
+checked in the pattern. For example, `requires { int{{(int)sizeof(T)}}; }`
+holds for `T = int` in kiln and fails in clang.
+
+This leaves a difference from clang. Kiln accepts the checked list even
+in a mixed requirement such as `g(t, int{{i}})` or
+`{ int{{i}} } -> Same<T>`, where clang substitutes the requirement
+again and treats the warning as a failure. For the same reason
+`decltype(int{{1}})` in a return type does not fail the substitution in
+Kiln and does in clang; in a default template argument it fails in
+neither. See `dcl.init.list/template-requirement-braces-run.cpp`, `-mixed-run.cpp`,
+`-global-run.cpp`, `-pack-run.cpp`, `-lambda-run.cpp`, `-order-run.cpp`,
+`-order-first-run.cpp`, `-pch-run.cpp`, `-module-run.cpp` and
+`template-noexcept-braces-run.cpp`.
 
 A `requires`-expression outside any template whose requirement is
 ill-formed is a hard error ([expr.prim.req.general]/5, clang).

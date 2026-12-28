@@ -783,8 +783,10 @@ const VERSIONED: u32 = u32::MAX;
 /// Version 35 also requires a variable's initializer to be decided at its
 /// declaration, and arithmetic on addresses in an array of unknown bound to
 /// fold (WP-5584).
-const VERSION: u32 = 35;
-const EVAL_POLICY_VERSION: u32 = 35;
+/// Version 37 also requires a friend to redeclare the function an earlier
+/// block-scope declaration declared (WP-5751).
+const VERSION: u32 = 37;
+const EVAL_POLICY_VERSION: u32 = 37;
 
 fn put_u32(out: &mut Vec<u8>, v: u32) {
     out.extend_from_slice(&v.to_le_bytes());

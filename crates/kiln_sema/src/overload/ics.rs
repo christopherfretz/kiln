@@ -797,7 +797,8 @@ impl Sema<'_, '_> {
         let Some(slot) = self.ovl.lists.get_mut(i as usize) else {
             return Ics::bad(BadKind::InitList, QualType::ERROR, to);
         };
-        let empty = InitList { items: Vec::new(), lbrace: slot.lbrace, rbrace: slot.rbrace };
+        let empty =
+            InitList { items: Vec::new(), lbrace: slot.lbrace, rbrace: slot.rbrace, kept: false };
         let l = std::mem::replace(slot, empty);
         let r = self.list_ics(&l, to, opts);
         // A reference bound to a reference-related element fails as
@@ -1222,7 +1223,8 @@ impl Sema<'_, '_> {
         if braced && *pos < items.len() {
             return Some(false);
         }
-        let empty = InitList { items: Vec::new(), lbrace: Loc::INVALID, rbrace: Loc::INVALID };
+        let empty =
+            InitList { items: Vec::new(), lbrace: Loc::INVALID, rbrace: Loc::INVALID, kept: false };
         for &(ety, f) in &elems[next..] {
             let Some(f) = f else { continue };
             if self.field_has_nsdmi(f) || self.is_anonymous_member(f) {

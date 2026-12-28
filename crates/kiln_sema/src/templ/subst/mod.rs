@@ -282,6 +282,9 @@ pub struct Substituter<'s, 'a, 'sm> {
     /// (spec/sema.md §4.5 "Parameter attributes" rule 5, WP-3407). Read
     /// by [`Substituter::param_infos`] for `pattern` only.
     pub(crate) param_attrs_from: Option<(DeclId, DeclId)>,
+    /// A generic lambda whose call in a discarded statement requires this
+    /// signature. Only its own default arguments inherit that context.
+    pub(crate) discarded_defaults_of: Option<DeclId>,
     /// Unconverted substituted operands of the operator expression just
     /// rebuilt by `expr_node`, paired with its pattern expression, so
     /// `note_written_spec_oper` computes ADL on the unconverted operands
@@ -404,6 +407,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             local_late: None,
             ci_rebuild: None,
             param_attrs_from: None,
+            discarded_defaults_of: None,
             oper_operands: None,
             unsubst_range: None,
             enclosing_fns: Vec::new(),

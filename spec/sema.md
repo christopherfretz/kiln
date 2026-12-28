@@ -967,7 +967,10 @@ translation unit that fails costs about what it costs clang:
   `written_refs::unqualified_template_id_adl_flags`.
 - **Using-shadows** (§4.8) are looked through. `Found` has two parallel
   vectors:
-  - `decls`: the entities, shadows stripped (`AstBuilder::strip_shadow`).
+  - `decls`: the entities, shadows stripped (`AstBuilder::strip_shadow`);
+    for a function or variable, a redeclaration newer
+    than the shadow's target can replace it (spec/sema-overload.md §7,
+    "Through a using-declaration").
   - `found`: what lookup actually found (the `UsingShadow`, or the
     declaration itself), clang's `FoundDecl`; `Found::shadow(i)` gives
     the shadow, if any.
@@ -1258,7 +1261,101 @@ translation unit that fails costs about what it costs clang:
   block-scope declaration in it and a later one in its enclosing
   namespace nor the reverse link, as in clang. Test:
   tests/conformance/basic.link/local-extern-namespace-blocks.cpp
-  (WP-1293). A declaration in a function template pattern is not recorded: only its instantiations
+  (WP-1293). A friend declaration redeclares one too (WP-5751): an
+  unqualified friend after the lookup in its namespace found nothing
+  (`local_extern_redecl_set`), a friend qualified by a namespace after
+  that and the hidden friends found nothing, where the block-scope
+  declarations of the qualifier's inline namespaces count as well
+  (`local_extern_redecl_set_qualified`, also for a function or variable
+  defined by a qualified name), and a friend of a class template
+  both in its pattern and in each instantiation. The friend is then
+  checked against that declaration and merges with it as with any other
+  previous declaration; neither becomes visible to ordinary or qualified
+  lookup by it. Argument-dependent lookup finds the friend, qualified or
+  not (`FriendKind::Undeclared`): no lookup table held the function before.
+  A friend or definition qualified by a namespace that redeclares a
+  block-scope declaration in an inline namespace of it is a member of that
+  inline namespace (`redecl_inline_ns_ctx`), whose table takes its name. A
+  later declaration of the enclosing namespace, at namespace or at block
+  scope (`is_block_entity_of_inline_ns`), declares another entity, and a name
+  that finds both is ambiguous, as in GCC.
+  Clang differs for a block declaration in a templated function of `a` (a
+  function template, a member function of a class template, a member function
+  template or a generic lambda) after a block declaration and a definition at
+  namespace scope in inline namespace `a::i`.
+  Clang calls the inline namespace's function or reads its
+  variable. Kiln can fail to link or load the wrong symbol (WP-6832).
+  A friend qualified
+  by a namespace is ambiguous where an inline namespace of it also declares
+  the function and the namespace's own was first declared at block scope, as
+  in GCC and not in clang (docs/status/deviations.md).
+  A hidden friend that redeclares the function does not hide the
+  block-scope declaration from a later class template, variable template,
+  concept, namespace or enumerator of the name, which conflicts with it
+  (`form_kind_conflict`).
+
+  Of the block-scope declarations in sibling inline namespaces, a function
+  declarator qualified by their enclosing namespace (a friend, too)
+  redeclares the first that corresponds, as clang does (GCC calls the name
+  ambiguous); a variable that they declare as two entities has no previous
+  declaration there, and the definition is an error, as in clang and GCC.
+
+  In modules, every redeclaration and kind check asks the same question
+  (`module_local_extern_candidate`). The answers follow clang for an importer
+  that is no module unit and sees D's unit. Two declarations are found, and
+  [basic.link]/11 then rejects, that clang does not look for: one in a unit
+  that the current one does not see (a partition or a module that is imported
+  there but not exported again), and, for a module unit, one of the global
+  module in another unit. Two more are rejected in such an importer where
+  clang rejects only another type (docs/status/deviations.md): a function D
+  in an instantiation, made by the importer, of a template that its module
+  does not export, then a declaration of the importer; and D in an exported
+  function or in any instantiation, then a qualified friend of the importer.
+  Block-scope declaration D, by the place of its function (of its function's
+  template, for an instantiation):
+
+  | D is in a function of | found by |
+  |---|---|
+  | the unit being compiled, or a unit of its module that it sees (a partition it imports, the interface of an implementation unit) | every declaration |
+  | the global module of any unit: importer, global module fragment, `extern "C++"` | every declaration |
+  | another named module, exported function or template | every declaration |
+  | another named module, an instantiation, exported template or not | every declaration |
+  | another named module, not exported, no instantiation | none; for a friend that an instantiation declares, those in its template's unit |
+
+  A declaration found is redeclared, and [basic.link]/11 then rejects one
+  attached to another module. A function D is attached as its function's
+  template is, a variable D as the unit that instantiates it
+  (docs/status/deviations.md); a definition qualified by a namespace does
+  not find such a variable. The last row accepts what
+  [dcl.meaning.general]/3.5 forbids (docs/status/deviations.md).
+
+  An unqualified friend is the exception: it is attached as its class, or
+  its class's template, is, and after a declaration attached to another
+  module it declares a function of its own unless the two types differ,
+  which is an error (`friend_attached_as`). It is no error either
+  (`local_extern_unseen`) if the friend does not see D: D is attached to a
+  module and in a unit that the current one does not see, or the friend is
+  attached to a module and D is a declaration of the global module, not
+  exported, in neither the current unit nor that of the friend's template.
+
+  Two other answers follow the standard and not clang, after a
+  namespace-scope declaration too: a deleted friend is not a first declaration
+  ([dcl.fct.def.delete]/4), and a friend in a module's purview does not
+  redeclare a function of the global module fragment ([basic.link]/11): it
+  is an error after a namespace-scope declaration, and for a qualified
+  friend after a block-scope one (docs/status/deviations.md). Two other
+  differences from clang do not depend on the earlier declaration's scope and are kept, both
+  as in GCC (docs/status/deviations.md): an assembler label written on the
+  friend declaration itself is dropped without a warning, and a friend of a
+  class template whose return type differs from the earlier declaration's is
+  rejected only when the class is instantiated ([temp.res.general]/6: a
+  template with no valid specialization is ill-formed, no diagnostic
+  required). Tests:
+  tests/conformance/class.friend/after-block-declaration-*.cpp,
+  tests/conformance/basic.link/local-extern-qualified-definition.cpp,
+  tests/conformance/module.unit/block-extern-*.cpp,
+  crates/kiln_driver/tests/friend_forms_carry.rs.
+  A declaration in a function template pattern is not recorded: only its instantiations
   redeclare the entity ([temp.spec.general]/2), so the pattern's `extern
   T e;` is never the previous declaration of `extern int e;` in
   `f<int>`, and a namespace-scope declaration after the pattern does not
@@ -8536,6 +8633,30 @@ defaulted comparisons, respectively. The reflection case is pinned in
   exception specifications when needed (WP-3984). Replay keeps the order
   of deferred definitions in
   `tests/codegen/lambda_nested_default_arg_emission.cpp` (WP-3954).
+- Instantiating a default argument or default member initializer
+  (`in_default_context`, WP-5852) is a potentially evaluated context of
+  its own ([temp.inst]/11; clang's `SubstDefaultArgument` and
+  `InstantiateInClassInitializer`): what it names is used at once, also
+  when the use that instantiates it is written in another default argument
+  or default member initializer, and never joins that one's stored uses.
+- A default argument or default member initializer used in a discarded
+  statement ([stmt.if]/2): before `-fclang-compat=22` it is evaluated as
+  anywhere else (clang 19's context for it is not the statement's). From
+  22 on it belongs to the statement (`default_use_discarded`), and so do
+  the default initializers instantiated for it and those used in the member
+  functions of a local class written there: their uses are only stored,
+  for a use outside the statement. An unevaluated operand in the
+  statement, and the body of a lambda or of a function defined for it, have
+  a context of their own. So has the initializer of a variable template
+  specialization, a deviation: clang 22 discards that too, and since it is
+  instantiated once for all uses, a later use of `template<class T>
+  constexpr int *p = &X<T>::m;` is then an undefined reference to
+  `X<int>::m` (`temp.inst/discarded-default-init-variable-run.cpp`). The
+  uses of a discarded initializer written inside another one join that
+  one's stored uses. Each use (entity and location) is stored once, in the
+  order of the first mentions: a list kept with every mention doubles with
+  each level of a chain `S<N>` whose initializer uses `S<N - 1>{}`
+  (`tests/stress/discarded-default-init-chain.cpp`).
 - At the end of the translation unit (`act_on_end_of_translation_unit`,
   after the pending instantiations and the delegating-constructor
   cycles, before the unused-file-scope warnings), and only when no
@@ -13948,12 +14069,15 @@ evaluated and emitted to nearest.
   `TryOrBuildParenListInitialization`): an attempt that only asks
   "would this initialization succeed" must leave no trace when it
   fails. `verify_paren_aggregate_init(ty, args, at, rparen)` runs
-  `paren_aggregate_init` inside `enter_unevaluated`/`exit_unevaluated`
-  (nothing is odr-used, so no function template specialization is
+  `paren_aggregate_init` inside `in_aggregate_trial`
+  with an unevaluated operand (no function template specialization is
   instantiated and no implicit member is defined; the cleanups it
   pushes are popped), under `Sema::capturing` (its diagnostics,
   deferred ones included, are dropped), and restores `braced_args`
-  (the braced-argument placeholders it consumed). It returns whether
+  (the braced-argument placeholders it consumed). A default member
+  initializer instantiated during verification survives it. The trial
+  preserves the discarded state of the cast for these initializers, unlike
+  a source operand such as `sizeof` (WP-5852). It returns whether
   the result is valid; the throwaway expression is never used. On
   success the caller builds the initialization again for real, so its
   warnings and instantiations happen once ([temp.inst]/5: a

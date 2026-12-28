@@ -459,5 +459,5 @@ fn image_list(l: &ListRec, main: &Locs, slot: &dyn Fn(u32) -> ExprId) -> InitLis
             },
         })
         .collect();
-    InitList { items, lbrace: main.get(l.lbrace), rbrace: main.get(l.rbrace) }
+    InitList { items, lbrace: main.get(l.lbrace), rbrace: main.get(l.rbrace), kept: false }
 }
