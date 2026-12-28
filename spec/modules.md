@@ -291,11 +291,12 @@ available even when the argument type belongs to a header or another
 module. Outside an instantiation the private definition adds no default arguments for
 either lookup (`module.reach/private-adl{,-default}-run.cpp`, WP-5941). During an
 instantiation `Sema::module_adl_visible` answers from the instantiation context before
-it looks at the private fragment, so an unqualified call in an importer's template
-still uses a default argument that only the private fragment adds, and can call a
-function declared only there (`module.reach/private-adl-template-default-run.cpp`,
-`private-adl-template-fragment-run.cpp`; WP-6857). A qualified call in the template
-does not use that default argument.
+it looks at the private fragment, so an unqualified call that depends on a template
+parameter, in an importer's template, can still use a default argument that only the
+private fragment adds, and can call a function declared only there
+(`module.reach/private-adl-template-default-run.cpp`,
+`private-adl-template-fragment-run.cpp`; WP-6857). The qualified call of the first
+test does not use the default argument.
 
 For a declaration outside the private fragment that ordinary lookup cannot
 see, ADL ([basic.lookup.argdep]/4,
