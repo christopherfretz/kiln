@@ -23,3 +23,15 @@ constexpr int heap(int n) {
     return 1;
 }
 constexpr int empty = heap(0);
+struct Z { static int a[]; };
+int Z::a[0];
+constexpr S completed_zero(Z::a[0]);
+extern int b[];
+int b[3];
+constexpr S completed_end(b[3]);
+extern int c[][2];
+constexpr S inner_end(c[0][2]);
+struct B { int x[2]; int y; };
+extern B s[];
+constexpr S member_end(s[0].x[2]);
+constexpr S scalar_end(*(&s[0].y + 1));

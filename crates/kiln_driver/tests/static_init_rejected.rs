@@ -219,8 +219,10 @@ fn reference_past_the_end() {
             vec![":8:13:", ":9:13:", ":10:13:", ":13:13:", ":14:13:", ":15:22:", ":16:13:"];
         if level == LEVELS[0] {
             // A zero bound and an empty heap allocation both have an end.
-            want.extend([":18:13:", ":25:15:"]);
+            want.extend([":18:13:", ":25:15:", ":28:13:"]);
         }
+        // The completed array and the three subobjects have known ends.
+        want.extend([":31:13:", ":33:13:", ":36:13:", ":37:13:"]);
         assert_eq!(places, want, "{level}");
     }
 }

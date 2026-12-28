@@ -3318,12 +3318,18 @@ libc++ `tests/conformance/expr.new/libcxx-constexpr-*.cpp`).
   `*(c ? a + 1 : p)`. So does what a cast to a reference or one of the
   library functions that return their argument passes on
   (`std::as_const(a[1])`, `*std::addressof(a[1])`), but not the first
-  operand of `x ?: y`, which is evaluated once. At level 22 a reference
-  bound past the end fails (`Op::RefChk`). Only an array of unknown bound
-  lacks a known end. Its storage has an opaque type whose canonical view
-  is an incomplete array, so the binding check lets `const int &r = a[1];`
-  and a reference member initialized that way through. An allocation of
+  operand of `x ?: y`, which is evaluated once. At level 22 `Op::RefChk` rejects a
+  binding if the pointer has its past-the-end bit set, even inside an
+  element of an array of unknown bound (for example, `a[0][2]` for
+  `extern int a[][2];`). It also rejects an offset at or beyond the
+  storage size when the outer bound is known. If the storage still has
+  an incomplete array type, the latest declaration available at the
+  check supplies the bound and size. A definition without an initializer
+  can complete the array without replacing its storage. An allocation of
   zero elements and a declared array of bound zero both have a known end.
+  For a GNU zero-length array inside an element of an array of unknown
+  bound, the inner end can go undetected because the pointer lacks the
+  past-the-end bit (docs/status/deviations.md, WP-5584).
   Tests in `crates/kiln_driver/tests/late_definition_init` and
   `static_init_rejected/past_the_end.cpp`.
 - *Address constants* (WP-1295; C23 6.6p9, [basic.start.static]/2

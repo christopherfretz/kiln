@@ -2753,12 +2753,7 @@ impl Oven {
                 let past = raw != 0
                     && !p.is_fn()
                     && self.types.size(ty) != 0
-                    && self.mem.alloc_of(p).is_ok_and(|a| {
-                        // A zero-length allocation has an end. Only an array
-                        // of unknown bound lacks one here.
-                        let unbounded = self.is_unbounded_array_type(b.ast(), a.ty);
-                        !unbounded && (p.past || p.off >= a.size)
-                    });
+                    && self.reference_past_end(b, p);
                 if past {
                     if aux == 0 {
                         fail!(Fault::Mem { f: MemFault::PastEnd, ak: ak::READ, ty, p: raw });
@@ -4271,6 +4266,25 @@ impl Oven {
                 ast.types.canonical_view(self.types.info(ty).q),
                 kiln_ast::types::TypeView::IncompleteArray(_)
             )
+    }
+
+    /// An inner end is known even when the outer array has no bound.
+    fn reference_past_end(&mut self, b: &mut dyn SemaBridge, p: Ptr) -> bool {
+        let Ok(a) = self.mem.alloc_of(p) else { return false };
+        if p.past {
+            return true;
+        }
+        if !self.is_unbounded_array_type(b.ast(), a.ty) {
+            return p.off >= a.size;
+        }
+        // A definition without an initializer can complete the array
+        // without replacing the storage of its first declaration.
+        let (Origin::External(d) | Origin::Global(d)) = a.origin else { return false };
+        let ast = b.ast();
+        let Some(q) = ast.decls.get(ast.latest(d)).ty() else { return false };
+        let latest = self.types.intern(b, q);
+        !self.is_unbounded_array_type(b.ast(), latest)
+            && u64::from(p.off) >= self.types.size(latest)
     }
 
     /// One past the end of a complete object.
