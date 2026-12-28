@@ -2,8 +2,7 @@
 // fallback for both GNU zero-length arrays inside an unbounded array.
 //@ expect: run
 //@ std: c++20
-//@ args: -fclang-compat=22
-//@ oracle: none
+//@ requires: clang>=22
 //@ xfail(kiln): WP-5584, these inner zero bounds leave the pointer's past bit clear
 extern "C" int printf(const char *, ...);
 struct B { int y; int z[0]; };
