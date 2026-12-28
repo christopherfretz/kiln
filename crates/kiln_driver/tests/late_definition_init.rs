@@ -365,7 +365,17 @@ fn recorded_words() {
 fn marks(args: &[&str]) -> [Vec<String>; 2] {
     let mut a = vec![TRIPLE, "-fsyntax-only", FACTS, "-fdump-ast=all-files"];
     a.extend(args);
-    let dump = output(&a);
+    let dump = if args.contains(&"-v") {
+        let o = kiln(&a).output().unwrap();
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert!(
+            o.status.success() && err.contains("snapshot matches; restoring it"),
+            "{a:?}: {err}"
+        );
+        String::from_utf8(o.stdout).unwrap()
+    } else {
+        output(&a)
+    };
     let mut out = [vec![], vec![]];
     for l in dump.lines().filter(|l| l.contains(" static-init=constant")) {
         let name = l.split(" '").next().unwrap().rsplit(' ').next().unwrap();
@@ -662,8 +672,8 @@ fn precompiled_prefix_keeps_the_marks() {
                 continue;
             }
             precompile_with_facts(LEVELS[0], &header, &pch);
-            let [text, _] = marks(&["-include", &header, &main]);
-            let [snapshot, _] = marks(&["-include-pch", &pch, &main]);
+            let [text, _] = marks(&[LEVELS[0], "-include", &header, &main]);
+            let [snapshot, _] = marks(&[LEVELS[0], "-v", "-include-pch", &pch, &main]);
             let missing: Vec<&String> = text.iter().filter(|v| !snapshot.contains(v)).collect();
             assert!(missing.is_empty(), "{}, {n} lines precompiled: {missing:?}", p.display());
             splits += 1;
@@ -876,4 +886,38 @@ fn image_from_before_the_verdict_is_refused() {
         kiln_sema::MODULE_IMAGE_VERSION
     );
     assert!(err.contains(&want), "{err}");
+}
+
+/// An assignment or call can depend on the explicit specifier of a
+/// converting constructor in the candidate's parameter type. Test the
+/// traits separately so that one instantiation cannot supply both marks.
+#[test]
+fn late_conversion_in_trait_candidate() {
+    let dir = scratch::scratch("late_trait_candidate");
+    let src = dir.join("a.cpp").to_str().unwrap().to_owned();
+    for (member, query) in [
+        ("F &operator=(Th<int>);", "__is_assignable(F &, T)"),
+        // kiln only: clang lacks this trait.
+        ("int operator()(Th<int>);", "__is_invocable(F, T)"),
+    ] {
+        let text = format!(
+            r"
+constexpr int f();
+template <class T> struct Th {{
+  explicit(__builtin_constant_p(f() + 0 * sizeof(T)) != 0) Th(int) {{}}
+}};
+struct F {{ {member} }};
+template <class T> struct X {{ static int m; }};
+template <class T> int X<T>::m = {query};
+int r = X<int>::m;
+constexpr int f() {{ return 7; }}
+int other = sizeof(Th<int>);
+"
+        );
+        std::fs::write(&src, text).unwrap();
+        for level in LEVELS {
+            let [late, _] = marks(&[level, &src]);
+            assert_eq!(late, ["m"], "{level}: {query}");
+        }
+    }
 }

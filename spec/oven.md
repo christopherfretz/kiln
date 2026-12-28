@@ -3318,7 +3318,11 @@ libc++ `tests/conformance/expr.new/libcxx-constexpr-*.cpp`).
   `*(c ? a + 1 : p)`. So does what a cast to a reference or one of the
   library functions that return their argument passes on
   (`std::as_const(a[1])`, `*std::addressof(a[1])`), but not the first
-  operand of `x ?: y`, which is evaluated once. At level 22 `Op::RefChk` rejects a
+  operand of `x ?: y`, which is evaluated once. A vector or a `_Complex`
+  element is read so wherever it is copied, also into a capture
+  (`array_later_vector`). Not when `?:` chooses between `a` and an array
+  with a bound: the operands have no common array type here, so they decay
+  (WP-6696). At level 22 `Op::RefChk` rejects a
   binding if the pointer has its past-the-end bit set, even inside an
   element of an array of unknown bound (for example, `a[0][2]` for
   `extern int a[][2];`). It also rejects an offset at or beyond the
@@ -3327,11 +3331,26 @@ libc++ `tests/conformance/expr.new/libcxx-constexpr-*.cpp`).
   check supplies the bound and size. A definition without an initializer
   can complete the array without replacing its storage. An allocation of
   zero elements and a declared array of bound zero both have a known end.
-  For a GNU zero-length array inside an element of an array of unknown
-  bound, the inner end can go undetected because the pointer lacks the
-  past-the-end bit (docs/status/deviations.md, WP-5584).
-  Tests in `crates/kiln_driver/tests/late_definition_init` and
-  `static_init_rejected/past_the_end.cpp`.
+  For storage declared as an array of unknown bound, the check also
+  rejects a reference if the element size is zero or a zero-length array
+  inside an element puts a subobject of the referred-to type at that
+  address. For example, `a[0][0]` of `extern const int a[][0];` is past
+  the end even when the pointer lacks the past-the-end bit.
+  For a zero-length array, the check includes a base of its first element
+  and further empty arrays in that element. Their offsets can exceed the
+  size of the enclosing record. The check uses the actual array stride and
+  tries every enclosing element whose empty arrays can reach that byte.
+  Only the address and the referred-to type are available. At level 22
+  this also rules out a reference to any subobject that matches a
+  subobject of the first element of a zero-length array in type and
+  address, even at an offset inside that element. For example, given
+  `struct T { char a[4]; int b; }; struct S { int m; T z[0]; };` and
+  `extern const S s[];`, `s[2].m` and `s[0].z[0].b` both name an `int`
+  at byte 8. The former loses constant initialization too
+  (docs/status/deviations.md, WP-6795).
+  Tests in `crates/kiln_driver/tests/late_definition_init`,
+  `static_init_rejected/past_the_end.cpp` and
+  `static_init_rejected/empty_offsets.cpp`.
 - *Address constants* (WP-1295; C23 6.6p9, [basic.start.static]/2
   where clang's `ConstantEmitter` folds): a static's initializer that
   is an address constant only through casts is static data, never a
