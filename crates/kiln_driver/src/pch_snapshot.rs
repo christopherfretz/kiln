@@ -578,7 +578,9 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// skipped stack `Sema::eval_ctxs`, at its base when a snapshot is taken.
 /// Version 405 (WP-6279) has three new diagnostic ids (`DiagId`'s schema
 /// hash).
-pub(crate) const FORMAT_VERSION: u32 = 405;
+/// Version 409 (WP-5941) carries where a module unit's private module fragment
+/// begins (`UnitInfo::private_from`).
+pub(crate) const FORMAT_VERSION: u32 = 409;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

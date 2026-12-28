@@ -1072,7 +1072,10 @@ impl Sema<'_, '_> {
     /// `named` is the using-shadow the using-declarator's lookup found
     /// for `target`, when it found one (`lookup::Found::shadow`): the new
     /// shadow records it (`Ast::shadow_named`, spec/ast.md §4.2,
-    /// WP-3401), a cold row only for such a shadow.
+    /// WP-3401), a cold row only for such a shadow. Its target is then the
+    /// one `named` has: the lookup may have replaced it by a declaration
+    /// that a template must not see through a using-declaration
+    /// (`Sema::newest_in_host_scope`, WP-5941).
     fn introduce_shadow(
         &mut self,
         name: DeclName,
@@ -1080,6 +1083,7 @@ impl Sema<'_, '_> {
         target: DeclId,
         named: Option<DeclId>,
     ) -> Option<DeclId> {
+        let target = named.map_or(target, |f| self.ast.strip_shadow(f));
         let in_class = self.member_spec_class().is_some();
         let fnlike = |me: &Self, d| {
             let k = me.kind_of(d);
@@ -1411,7 +1415,8 @@ impl Sema<'_, '_> {
     pub(crate) fn found_through_using_shadow(&self, name: DeclName, found: DeclId) -> bool {
         self.current_scope_raw_dn(name)
             .into_iter()
-            .any(|s| self.kind_of(s) == DeclKind::UsingShadow && self.ast.strip_shadow(s) == found)
+            .filter(|&s| self.kind_of(s) == DeclKind::UsingShadow)
+            .any(|s| self.ast.first(self.ast.strip_shadow(s)) == self.ast.first(found))
     }
 
     /// Checks a new declaration `d` named `name` against the using-shadows
