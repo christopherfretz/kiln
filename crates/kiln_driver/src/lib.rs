@@ -59,6 +59,8 @@ pub use linkage_names::{
 pub mod llvm;
 mod mason_meta;
 pub mod module_cache;
+mod name_gaps;
+pub use name_gaps::{NameGap, NameGapError, NameGapInfo, qualified_name_gaps};
 mod pch;
 #[doc(hidden)]
 pub mod pch_fuzz;

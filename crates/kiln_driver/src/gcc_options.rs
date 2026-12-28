@@ -137,6 +137,38 @@ pub(crate) fn of_command<'a>(
 }
 
 impl<F: FnOnce() -> bool> GccOptions<F> {
+    /// Ignore GCC-only settings and unknown negative settings. Leave
+    /// unknown positive settings to the usual diagnostic policy.
+    pub(crate) fn ignore_warning(&self, warning: &str, compat: u32) -> bool {
+        let negative = warning.starts_with("no-");
+        let option = warning.strip_prefix("no-").unwrap_or(warning);
+        // Policy switches and aliases are interpreted by kiln_diag.
+        if matches!(
+            option,
+            "system-headers"
+                | "everything"
+                | "error"
+                | "error-implicit-function-declaration"
+                | "format=0"
+        ) || option.starts_with("fatal-errors")
+        {
+            return false;
+        }
+        let name = option.strip_prefix("error=").unwrap_or(option);
+        if name.is_empty() || kiln_diag::Group::is_known_name_at(name, compat) || !*self.is_gcc {
+            return false;
+        }
+        let mut names = include_str!("gcc_warnings.txt").lines().skip(1);
+        let known = |listed: &str| {
+            if let Some(base) = listed.strip_suffix('=') {
+                name == base || name.strip_prefix(listed).is_some_and(|value| !value.is_empty())
+            } else {
+                name == listed
+            }
+        };
+        negative || names.any(known)
+    }
+
     /// The meaning of `option`, which kiln does not know, with `next` after
     /// it. `None`: it stays unknown.
     pub(crate) fn read(&self, option: &str, next: Option<&str>) -> Option<GccOption> {
