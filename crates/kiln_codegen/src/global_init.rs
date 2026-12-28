@@ -844,7 +844,7 @@ impl Cg<'_> {
             self.gi.temps.insert(t, g);
             return Ok(g);
         }
-        let init = match l.value {
+        let init = match ast.temporary_value(t) {
             Some(c) => {
                 self.gi.temps_in_progress.push(t);
                 let k = self.const_value(c, ty, None, true);
@@ -1004,7 +1004,7 @@ impl Cg<'_> {
             return err(self.loc_of(m), "static temporary without an extending declaration");
         };
         let fresh = !self.gi.temps.contains_key(&t);
-        let has_value = ast.decls.lifetime_extended(t).is_some_and(|l| l.value.is_some());
+        let has_value = ast.temporary_value(t).is_some();
         let g = self.let_global(t, sq)?;
         let ty = self.mty(sq);
         let align = self.size_align(sq).1;

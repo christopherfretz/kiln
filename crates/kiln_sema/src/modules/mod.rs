@@ -1287,6 +1287,11 @@ impl Sema<'_, '_> {
         Some((f.module_kw, f.module_loc, f.private_loc.is_valid()))
     }
 
+    /// The text being read is another unit's, replayed for an import.
+    pub(crate) fn replaying_import(&self) -> bool {
+        self.modules.frames.len() > 1
+    }
+
     /// A module or import directive of the current unit ended at main-file
     /// offset `end` (`None`: in an included file or a macro expansion);
     /// kept for the main unit only ([`Sema::module_preamble`]).

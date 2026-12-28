@@ -42,8 +42,12 @@ mod decl_used;
 mod definition_candidates;
 mod instantiation_points;
 mod namespace_introductions;
+mod nothrow_trait;
 mod partial_arg_ranges;
 mod pseudo_dtor_links;
+mod range_boundaries;
+#[path = "../tests/toolchain/mod.rs"]
+mod toolchain;
 mod using_declaration_routes;
 mod using_directive_openings;
 mod written_declared;
@@ -414,17 +418,10 @@ fn snapshot_round_trip_offsetof() {
 
 /// GCC 16.1 libstdc++'s `<meta>` with nine common headers, the way the
 /// harness's `--meta-header` mode compiles it (spec/harness.md); skipped
-/// when the toolchain is absent.
+/// (spec/harness.md "Missing toolchains") when the toolchain is absent.
 #[test]
 fn snapshot_round_trip_meta() {
-    // `.toolchain/` sits in some ancestor of the checkout (worktrees are
-    // nested in it).
-    let image = ".toolchain/gcc-16.1.0-image/usr/local";
-    let Some(gcc) = root().ancestors().map(|a| a.join(image)).find(|g| g.join("include").is_dir())
-    else {
-        eprintln!("unsupported: snapshot_round_trip_meta: no {image} above the checkout");
-        return;
-    };
+    let Some(gcc) = toolchain::gcc16_meta("snapshot_round_trip_meta") else { return };
     let text = "#include <meta>\n#include <vector>\n#include <string>\n#include <map>\n\
                 #include <optional>\n#include <variant>\n#include <tuple>\n\
                 #include <functional>\n#include <algorithm>\n#include <memory>\n";

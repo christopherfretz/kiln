@@ -25,7 +25,7 @@ source manager it reports against.
 | `scopes` | the scope stack (§2) |
 | `ctx` | the current semantic `DeclContext` |
 | `func: Option<FnState>` | the function body being analysed: declaration, return type, labels, switches, breakables |
-| `unevaluated` | depth of unevaluated operands |
+| `eval_ctxs` | the stack of expression evaluation contexts (§5.1) |
 | `pending_odr` | DeclRefs of the current full-expression that may be odr-uses (§5.2) |
 | `defining` | classes being defined (incomplete until `}`) |
 | `enums` | enumerations being defined (`EnumBuild`: running value, best type) |
@@ -312,7 +312,11 @@ them changes what is accepted, rejected or emitted.
   declares array parameter as static here".
 - `sizeof` warnings (clang `CheckUnaryExprOrTypeTraitOperand`):
   - -Wsizeof-array-argument: `sizeof` of a parameter declared as an
-    array.
+    array. In a template it is reported at the definition, unless the
+    element type depends on a template parameter (`T t[3]`, `int t[2][N]`):
+    then it is reported at each instantiation (WP-6276). For `int t[N]` it
+    comes at the definition only; clang 22 reports it at each instantiation
+    as well, clang 19 only there (WP-3621).
   - -Wsizeof-array-decay: `sizeof` of a pointer operation whose operand
     is a decayed array.
   - Both are in `most` and also apply in C++.
@@ -1914,9 +1918,84 @@ Redeclaration and linkage rules:
   template argument (its canonical type; clang's `BuildArrayType` checks
   it there too). The Oven's type model takes such an enumeration's
   alignment from `kiln_abi` (it read the underlying type's before, so
-  `alignof(E)` was 1 while the layout used 8; WP-1604). Tests:
-  `dcl.array/over-aligned-enum{,-element-errors}.cpp`,
+  `alignof(E)` was 1 while the layout used 8; WP-1604).
+  The check of an element type is made where the array type is written, if the
+  type is complete and not dependent there, and again when a template that names
+  the array is instantiated. Known deviation (WP-6641): the second check rejects
+  `E[N]` written after `enum E : char;` if the definition has `aligned(8)`; clang
+  accepts it (`dcl.array/array-of-enumeration-aligned-later-in-template{,-class,-uses}-errors.cpp`).
+  An array of enumerations written before the attribute keeps the size of its
+  elements (`E[2]` is 2 bytes), in the emitted layout too (WP-6345). As a member
+  of a class such an array still takes a multiple of the alignment, unlike clang
+  (WP-6641; `Layouter::member_info`). `Layouter::array_info` rounds every other
+  array up to its alignment. The check of an element type that is an array takes
+  the rounded size of any array (`kiln_abi::member_type_size`), so an array of
+  `V[2]`, `V` a 12-byte array typedef aligned to 16, passes where `V[2]` was
+  written before its element type was known, and one of an array of enumerations
+  whose typedef has a smaller `aligned` than the later definition
+  (`dcl.array/run-array-of-arrays-over-aligned-typedef.cpp`; clang accepts it, as
+  it checks the innermost element's type). The same is
+  accepted for a class (`AS[2]`), where clang rejects it
+  (`dcl.array/run-array-of-arrays-over-aligned-class-typedef.cpp`). A member whose
+  type is a typedef of an array with `aligned` takes the size of the array
+  (`dcl.align/typedef-aligned-array-member-layout-run.cpp`). Tests:
+  `dcl.array/over-aligned-enum{,-element-errors,-dependent-element-errors}.cpp`,
+  `dcl.array/over-aligned-class-element-completed-later-errors.cpp`,
+  `dcl.array/run-over-aligned-element-deduction.cpp`,
+  `dcl.array/run-array-of-enumeration-aligned-later{,-class-layout,-elements,-offsetof}.cpp`,
+  `dcl.array/run-array-of-enumeration-through-alias-template.cpp`,
+  `dcl.array/over-aligned-member-enum-element-errors.cpp`,
+  `dcl.array/run-array-of-enumeration-redeclared-in-template.cpp`,
   `tests/c/dcl/over-aligned-enum.c`.
+- **Alignment of an enumeration declared before its definition** (WP-5906).
+  An opaque enumeration (`enum E : char;`) has the alignment of its opaque
+  declaration until its definition. If the definition has an `aligned`
+  attribute, its alignment holds from the `}` on: for `alignof`, `alignas`,
+  the layout of a class and arrays, under each name of the type, at every
+  compatibility level and whatever was asked before. An `alignof` or
+  `alignas(T)` written before the definition keeps the opaque declaration's
+  alignment, in a constant, in emitted code and in a unit that imports the
+  expression: the value is computed where the operand is written and stored in
+  the node (`ExprArena::fix_alignof`; `alignas(T)` becomes
+  `alignas(alignof(T))`). For a value-dependent operand that place is the
+  instantiation, so `alignof(T)` with `T` = `E` is the definition's when the
+  template is instantiated after it. Known deviation (WP-6404): the value is
+  computed early also where clang evaluates the operand only at its use after
+  the definition (a default argument or default member initializer of type
+  `unsigned long`, an inline function that returns it, a default template
+  argument, a value-dependent expression); clang then has the definition's
+  alignment, which is the target. With type `int` clang checks the conversion
+  where the operand is written, and all agree on the declaration's. A mangled
+  name made of such an `alignof` holds the definition's alignment, as clang's:
+  it is made at the end of the unit. A class laid out before the definition
+  has two layouts (WP-6246): `sizeof`, `offsetof` and constants keep the first
+  one, emitted code lays the class out anew with the definition's alignment;
+  clang and GCC keep the first. clang keeps the first
+  alignment it was asked for, so its answer depends on the uses, the release
+  and the action; GCC ignores the attribute there (docs/status/deviations.md).
+  A definition that changes an alignment already used is warned about
+  (`sema_enum_alignment_changed`, `-Wenum-alignment-changed`, on by default,
+  kiln's own): used by `alignof` or `alignas` of a type that holds the
+  enumeration by value, by the layout of such a class, or by a layout query of
+  `<meta>` (`alignment_of`, `size_of`, `bit_size_of`) on one. `sizeof` of the
+  enumeration, a variable and a pointer are not such uses, and neither is the
+  layout the evaluator computes for a class only named behind a pointer or
+  reference (`constexpr const H *p = nullptr;`,
+  `SemaBridge::layout_behind_pointer`) until a constant expression has an
+  object of the class (`SemaBridge::awaits_layout_use`). The record of uses
+  (`OpaqueEnumUses`) belongs to one parse and starts when an opaque
+  enumeration is declared: a use inside a precompiled header's snapshot or a
+  module's declaration image, with the definition after it, is not warned
+  about. Tests:
+  `dcl.enum/opaque-enumeration-{aligned-by-definition,aligned-agreed,alignment-used}.cpp`,
+  `dcl.enum/opaque-enumeration-{alignment-used-kinds,alignment-used-reflection,class-behind-pointer}.cpp`,
+  `dcl.enum/run-opaque-enumeration-alignof-{written-before,after}-definition.cpp`,
+  `dcl.enum/run-opaque-enumeration-alignof-written-before-definition-c.c`,
+  `dcl.enum/run-opaque-enumeration-alignof-deferred-operand.cpp` (WP-6404),
+  `dcl.enum/run-opaque-enumeration-class-laid-out-before-definition.cpp`
+  (`xfail`, WP-6246), `kiln_driver`
+  `pch_snapshot::{opaque_enum_alignment_used_in_prefix,alignof_before_definition_and_arrays_of_unions}`,
+  `modules_bmi::alignof_before_definition_and_arrays_of_unions_in_every_kind`.
 
 ### 4.3 Functions
 - `act_on_start_function` and `act_on_finish_function` bracket a body.
@@ -2923,6 +3002,34 @@ argument deduction not allowed in function prototype"); the ids
     and its parent's, [namespace.def.general]/7) is "reference to 'X'
     is ambiguous" with candidate notes, recovering with the last tag;
     the parser reports a class template-id `X<int>` the same way.
+  - The lookup of a reference ignores only non-type names
+    ([basic.lookup.elab]/1): a typedef-name, class template or alias
+    template that `LookupKind::Elaborated` finds instead of the tag or
+    beside it makes the reference ill-formed ([dcl.type.elab]/2). A
+    typedef-name found beside the very type it designates is ignored
+    (`typedef struct S S;`; `using ::tm; typedef struct ::tm tm;` of one
+    nominated namespace), and so is an alias template diagnosed as
+    redefining the tag. A using-declaration `using a::S;` is no such
+    lookup: when `a` has the class through a using-declaration and a
+    typedef-name for it, `using a::S;` names the typedef-name, and
+    `struct S` after it is ill-formed in a block, as is
+    `friend struct S;` in a namespace (`Ast::using_result`). kiln
+    accepts it at namespace scope (`struct d::S`), clang does not. kiln
+    does not check a using-declaration that finds a class of one nominated
+    namespace and a typedef-name for it of another one; clang refuses it.
+    The texts are clang's:
+    "typedef 'S' cannot be referenced with the 'struct' specifier" when
+    the lookup finds no tag; "a type named 'S' is hidden by a
+    declaration in a different namespace" when a qualified name finds a
+    tag of one nominated namespace and a non-tag of another one, also a
+    typedef-name for that tag;
+    "reference to 'S' is ambiguous" for the other pairs. The reference
+    recovers with the tag. A tag of a dependent qualifier
+    (`struct T::S`) is checked at the instantiation, a substitution
+    failure in the immediate context. `friend struct S;` keeps its own
+    check (`diagnose_friend_tag_non_tag`). Tests:
+    `dcl.type.elab/tag-beside-type-name{,-ok,-friend,-hides-two,-inline,-inline-directive,-moved,-moved-run,-one-type,-one-type-bad,-redefinition,-conflict,-nominated,-using,-using-ok,-using-nominated,-using-pch,-using-module,-using-header-unit}.cpp`,
+    `.c` (WP-6279).
   - `struct N::X;` (or an opaque `enum N::E : int;`) outside an
     explicit specialization or instantiation is "forward declaration
     of struct cannot have a nested name specifier" (or "of enum") at
@@ -6158,9 +6265,9 @@ instantiation unless stated.
     call in it is not an immediate invocation (the parser builds the
     message in a constant-evaluated context, `parse_constant_expr`,
     recording pattern calls in `ImmState::pattern_const_eval_calls`,
-    template substitution keeps `sa.message` in `enter_constant_evaluated`
+    template substitution keeps `sa.message` in `enter_constant_expression`
     in `Substituter::static_assert_decl`, and `static_assert_message_parts`
-    synthesizes `size()`/`data()` probe calls in `enter_constant_evaluated`;
+    synthesizes `size()`/`data()` probe calls in `enter_constant_expression`;
     WP-4927).
     This follows the standard and GCC 16.1. **Deviation from clang 19
     and 22**, which evaluate such a message and report
@@ -6807,8 +6914,9 @@ specializations ([class.mem.general]/7, [except.spec]/13, [temp.inst]/14):
     `operator+(…)` call — stops at the innermost block holding one, from
     the declarator to the end of the block, hiding outer declarations;
     the block's declarators of one name form one overload set (ADL still
-    adds its candidates). In a template a non-dependent declarator is
-    redone by the instantiation (`subst/stmts.rs` `local_using_decl`).
+    adds its candidates). In a template the instantiation introduces the
+    targets of a non-dependent declarator again, without a lookup
+    (`subst/stmts.rs` `local_using_decl`, sema-templates.md §5.5).
     A dependent qualifier with an operator or conversion name (`using
     T::operator+;`) is clang's `UnresolvedUsingValue`, entered in no
     scope (the block records identifiers only), and diagnosed when
@@ -6900,10 +7008,28 @@ specializations ([class.mem.general]/7, [except.spec]/13, [temp.inst]/14):
 - **Conflicts** ([namespace.udecl]/11, [basic.scope.scope]/4), as in
   clang's `CheckUsingShadowDecl`. Two distinct entities of one name in
   one scope:
-  - an unresolved `using_if_exists` target conflicts with nothing;
-  - nor does a dependent using-declarator (`using A::f;` in a template
-    whose `A` is a dependent base): `using A::f; using P::f;` is valid
-    in the definition and checked in each instantiation (WP-811);
+  - the unresolved target of a `using_if_exists` that names nothing
+    conflicts with another declaration of its name in the scope, in either
+    order, a class or enumeration included (WP-6501), except:
+    - another unresolved target;
+    - a namespace or namespace alias declared before the
+      using-declaration, which clang's lookup for a using-declaration does
+      not find; a namespace declared after it is a redefinition;
+    - a class that only a friend declaration of a local class names before
+      the using-declaration: it binds no name ([class.friend]/11). clang
+      accepts that in a nested block or a lambda and refuses it in the
+      outermost block of a function; at namespace scope it refuses the
+      same with a class at that scope;
+    - declarations after the using-declaration that clang refuses and kiln
+      still accepts (WP-6631): a namespace alias in a block, a structured
+      binding, an elaborated type specifier that declares the class
+      (`struct later *p;`), an enumerator of an unscoped enumeration at
+      namespace scope, and a class that a friend declaration of a local
+      class, or of a class at namespace scope, names first, also when the
+      block or namespace then declares it;
+  - a dependent using-declarator (`using A::f;` in a template whose `A` is
+    a dependent base) conflicts with nothing: `using A::f; using P::f;` is
+    valid in the definition and checked in each instantiation (WP-811);
   - in a class, a dependent member using-declarator (`using B<T>::f;`,
     an `UnresolvedUsingValue`) does not conflict with a function or
     function template a later using-declarator introduces: it is
@@ -7322,7 +7448,10 @@ diagnostics and IR.
   - `auto [a, b] = arr;` with a plain `cv auto` and an array initializer
     deduces `cv A`. It initializes element-wise with an
     `ArrayInitLoopExpr` (`decomp_array_type`, `init_decomposition_array`,
-    clang's `TryArrayCopy`).
+    clang's `TryArrayCopy`). An array prvalue, `(C[2]){1, 2}` or
+    `Arr{1, 2}`, is `e` itself in `= x` and `(x)`: none of its elements
+    is copied, as in clang and GCC. In `{x}` it is materialized as an
+    lvalue and its elements are copied, as in GCC (WP-6319).
   - Otherwise `e` is deduced and initialized as an ordinary variable.
     `auto [a, b]{x}` is direct-list-initialization, so `e` deduces the
     type of `x`; instantiation (`decomp_declare`) keeps the pattern's
@@ -7960,9 +8089,111 @@ the initializer, or after default initialization, and before the
   locations, and a `{` element is "expected expression". Test
   `expr.comma/cast-paren-list.cpp`.
 
-### 5.1 Unevaluated operands
-`unevaluated > 0` inside `sizeof`, `alignof` and `noexcept` operands.
-Names there are not odr-used.
+### 5.1 Evaluation contexts (`eval_ctx.rs`, WP-5599)
+`Sema::eval_ctxs` is a stack of expression evaluation contexts (clang's
+`ExprEvalContexts`). An empty stack is a potentially evaluated context;
+a PCH snapshot is taken only then. Each entry has a kind:
+
+| kind | pushed by |
+|---|---|
+| `Unevaluated` | `enter_unevaluated`: the operand of `sizeof`, `alignof`, `noexcept`, `decltype`, `typeof` and `typeid`, a requires-expression's body, an expression trait; their substitution. `enter_constraint`: the constraint-expression of a concept, of a requires-clause and of a nested requirement where it is written |
+| `UnevaluatedList` | `enter_init_list`: the elements of a non-empty braced-init-list directly in an `Unevaluated` or `UnevaluatedList` context (C++11 and later), parsed or substituted, and the checks and fillers of a list that initializes an aggregate, an array, a vector or a scalar (clang's `UnevaluatedList`). A constructor called with the elements and the conversions of its arguments are outside it. The operand of a `typeid` that is substituted there names only its variables again (`name_typeid_operand_again`), as clang; tests: expr.typeid/operand-in-unevaluated-list*.cpp. |
+| `ConstantEvaluated` | `enter_constant_expression`, `enter_template_argument`: a constant-expression ([expr.const]/22: a `static_assert`, an enumerator, an array bound in any type-id or declarator, a template argument, a noexcept-specifier, the condition of an `if constexpr`), evaluated even inside an unevaluated operand. `push_constant_evaluated`: a nested requirement whose satisfaction is being decided, and the read of `tuple_size<E>::value`; names there stay not odr-used inside an unevaluated operand |
+| `PotentiallyEvaluated` | `push_body_context`: a lambda body, an implicit definition, and every instantiation that goes through `in_inst_context`; nothing around it reaches in. `push_evaluated`: the implicit parts of a coroutine, a use through reflection, a shared operand evaluated at its use; still inside the constant-evaluated contexts around it |
+| `Initializer` | `enter_declaration_initializer`, for a declaration in an unevaluated operand of C++ (clang's `ActOnCXXEnterDeclInitializer`): the initializer of a variable, parsed or substituted, and the instantiated default member initializer of a local class. As in clang 22 and 19 it is not the initializer of a condition as it is parsed. The initializer of an init-capture is a subexpression of the lambda-expression ([intro.execution]/3) and evaluated only if that is; clang evaluates it as it is parsed, GCC does not. Evaluated; in a template definition it odr-uses no variable |
+| `UnusedInitializer` | `enter_default_arg`: a default argument or default member initializer declared in an unevaluated operand, as it is parsed, and a default argument as it is substituted (clang's `PotentiallyEvaluatedIfUsed`). Evaluated where it is used: what it needs for constant evaluation is instantiated at once, its other uses are recorded with it and made by each use (`queue_default_arg_uses`), also by a call outside the operand (`decltype([](int x = f<int>()) { return x; }) l; l();`) |
+| `OperandBound` | `enter_array_bound`, for the bound of an array type in an unevaluated operand or in a declaration there (elsewhere it enters `ConstantEvaluated`). As `ConstantEvaluated`, but in a template definition it odr-uses no variable: `sizeof(({ int a[v<int>]; 0; }))` does not instantiate `v<int>` before the template is |
+
+An entry also holds what the entries around it add to it, so a query reads
+the innermost entry only:
+
+| query | answer |
+|---|---|
+| `in_unevaluated`, `unevaluated_depth` | the unevaluated operands around the expression, up to the innermost context that is evaluated whatever encloses it. A name there is not odr-used |
+| `in_unevaluated_constant` | whether the expression is in an unevaluated operand but potentially constant evaluated: in an `UnevaluatedList`, or in a nested requirement whose satisfaction is being decided. `in_unevaluated` still holds and nothing there is odr-used |
+| `directly_in_operand` | whether the expression is directly in the innermost `decltype` or `noexcept` operand, not in a list there: only such a call is the operand's own ([dcl.type.decltype]/2) |
+| `in_potentially_constant_evaluated` | whether the innermost entry is not `Unevaluated` ([expr.const]/21; clang's `isPotentiallyConstantEvaluatedContext`): a variable usable in constant expressions that is named there is needed for constant evaluation |
+| `in_constant_evaluated` | whether a constant-evaluated context is around the expression, up to the innermost body |
+| `in_template_argument` | whether the innermost constant-evaluated context is a template-argument |
+
+A constant-expression is a full-expression, not a subexpression of the
+operand it is written in ([intro.execution]/3-5, [basic.def.odr]/3): in
+`sizeof(static_cast<int (*)[(0 && &n) + 1]>(nullptr))` the bound odr-uses
+`n`, so a lambda with that body captures it, and `[=] { return
+sizeof(static_cast<int (*)[(0 && &n) + 1]>(nullptr)); }` has the size of an
+`int`. The same holds in a lambda's or requires-expression's parameter and
+in `alignof`. A constraint is an unevaluated operand ([temp.pre]/9,
+[temp.concept]/6): where it is written only the elements of its
+braced-init-lists are needed, and what else a non-dependent atom needs is
+instantiated when its satisfaction is decided (spec/sema-templates.md
+§4.6): a constexpr function and a variable usable in constant expressions,
+no other ([temp.inst]/8;
+tests/conformance/temp.constr.atomic/non-dependent-non-constant-variable.cpp).
+
+A declaration can stand in an unevaluated operand, in a statement expression
+or in the body of a lambda. Its initializer is a full-expression of its own
+too, and evaluated: in `sizeof(({ constexpr int n = v<int>; n; }))` the
+initializer of `v<int>` is instantiated, and `n` is a constant. Tests:
+tests/conformance/ext.gnu.stmt.expr/declaration-in-unevaluated-operand*.cpp
+(WP-5599).
+
+Where an expression is not evaluated but potentially constant evaluated
+(`in_unevaluated_constant`), a constexpr function that is named or called
+implicitly is needed for constant evaluation ([expr.const]/21-22;
+`define_for_constant_evaluation`, clang's `NeededForConstantEvaluation` in
+`MarkFunctionReferenced`): its definition is instantiated or, if it is
+defaulted, made. A function that is not constexpr is not instantiated, and
+no function becomes used, so none is emitted for it. In a template
+definition the same is done where a constant-expression (`int
+p[char{f<1>()}];`, `static_assert`, an enumerator, `if constexpr`, a
+template argument) names a function that is not dependent: a
+specialization that is ill-formed is an error even if the template is
+never instantiated, also in an operand the value does not need
+(`static_assert(1 || bad<1>())`), as with clang and GCC. That holds for a
+value-dependent constant-expression too (`static_assert(bad<1>() &&
+sizeof(T))`), as with clang; GCC waits for the instantiation
+(docs/status/deviations.md).
+
+An evaluated expression of a template definition is not covered. An
+initializer instantiates what it names only when its value is computed at
+the definition, so `static constexpr bool v = 1 || bad<1>();` and `static
+inline const bool v = bad<1>();` are accepted, which clang and GCC reject,
+and `return char{f<1>()};` is rejected as narrowing (WP-5713). clang
+instantiates the constexpr functions of every evaluated expression there
+(`(void)bad<1>();`); kiln and GCC do not (WP-5747).
+
+So the narrowing check of a list ([dcl.init.list]/7) sees the value of its
+elements, and the instantiation does not depend on whether the list
+narrows. The fold of the check is given no evaluation location: what it
+needs has been instantiated by the list or by the constant-expression
+around it, and a fold with a location would instantiate more. So the
+operands of a `<=>` that is in an unevaluated operand but not in a list are
+not constants, and `decltype(f<2>() <=> 1u)` is ill-formed, as with clang
+(`unevaluated-narrowing-comparison.cpp`). A specialization that is named in
+a default argument or default member initializer and whose template is
+defined only later is instantiated when the default is used; clang does it
+at the end of the translation unit even if it is not (WP-5714). Tests:
+tests/conformance/dcl.init.list/unevaluated-*.cpp,
+tests/conformance/expr.context/, tests/conformance/temp.constr.atomic/.
+
+An element is constant although its full-expression destroys a temporary
+whose class has a constexpr, non-trivial destructor
+(`struct N { int x = 5; constexpr ~N() {} }; char c{N{}.x};`). The check
+asks whether "the source is a constant expression whose value [...] after
+integral promotions will fit" ([dcl.init.list]/7). None of the bullets of
+[expr.const]/5 that keep an expression from being
+a core constant expression names a constexpr destructor, and
+[class.temporary]/4 says that the destruction is "associated only with the
+full-expression, not with any specific subexpression", so it is no reason
+to deny the element's value. The answer is the same in and outside a
+template and in an unevaluated operand, where the specialization's
+destructor is instantiated. GCC does the same; clang 19 and 22 say the
+element is not constant, and overload resolution can differ
+(docs/status/deviations.md, "Narrowing of a temporary with a constexpr
+destructor").
+
+The immediate function context (`immediate`, §5.10) and discarded
+statements (`FnState::discarded`) are tracked on their own.
 
 ### 5.2 Odr-use
 
@@ -8399,7 +8630,7 @@ constant and never look at the operand.
 | `delete` expression whose deallocation function, or the destroyed (element) type's destructor, is not non-throwing; a trivial destructor never throws ([except.spec]/8) | yes (WP-783) |
 | `dynamic_cast` to a reference type needing a run-time check | yes (not produced by the M2 parser) |
 | `typeid` of a glvalue of polymorphic class type | M3 (no polymorphic classes in M2) |
-| implicit calls: constructors, destructors, conversion functions, allocation functions | yes: constructors (`CXXConstructExpr`), destructors (`CXXBindTemporaryExpr`) and conversion functions (implicit member calls), each resolving the callee's spec first (WP-112); allocation and deallocation functions as in the `new`/`delete` rows |
+| implicit calls: constructors, destructors, conversion functions, allocation functions | yes: constructors (`CXXConstructExpr`), destructors (`CXXBindTemporaryExpr`; for an array temporary its element class's, WP-6319) and conversion functions (implicit member calls), each resolving the callee's spec first (WP-112); allocation and deallocation functions as in the `new`/`delete` rows |
 | `__attribute__((nothrow))` on the callee | yes (WP-186: the function type is non-throwing, §3 "GNU `nothrow`") |
 | a dependent operand (value-dependent `CXXNoexceptExpr`) | yes (lazily instantiated member specs, §4.7) |
 | a pseudo-destructor call `t.~T()` ([expr.prim.id.dtor]/2: no effect) | yes (WP-275): never potentially-throwing, and, as clang's `canThrow`, its object expression is not walked either (`noexcept(f().~I())` is true) |
@@ -9046,8 +9277,11 @@ under its own name, the same signature, gating and codegen
       its class is `C` or derived from it, as an lvalue of `T` for
       `std::reference_wrapper<T>`, else as `*t1`; a data member takes no
       further argument. The nothrow form also needs the expression not to
-      throw. Every operand must be complete, `void` or an array of unknown
-      bound ("incomplete type 'X' used in type trait expression"); a
+      throw. A call whose result is a prvalue of an abstract class answers
+      false for both ([basic.lval]), as in GCC 16.1, though kiln accepts the
+      call itself, as clang does (WP-5869, WP-6046;
+      `is-invocable-abstract-result.cpp`). Every operand must be complete,
+      `void` or an array of unknown bound ("incomplete type 'X' used in type trait expression"); a
       `void` or abominable-function operand answers false. Both are
       identifiers unless followed by `(` (libstdc++ 14 names class
       templates `std::__is_invocable`), and `__has_builtin` answers 0, as
@@ -9346,6 +9580,17 @@ an lvalue of type `const std::type_info`.
   `except.handle/variably-modified-type-info.cpp`).
 - A glvalue of polymorphic class type is potentially evaluated
   (`typeid_expr`, sema-class.md §5.1); other operands are unevaluated.
+  The operand is built before its kind is known, in an `Unevaluated`
+  context (§5.1), so `mark_typeid_operand_evaluated` makes its names
+  evaluated afterwards, in the context of the `typeid` (clang's
+  `TransformToPotentiallyEvaluated` builds them again there): a variable
+  that may be usable in constant expressions is instantiated then
+  (`static_assert(&typeid(v<int>) == &typeid(D))`, also in an array bound
+  inside an unevaluated operand). A `typeid` that is itself in an
+  unevaluated operand changes nothing; one in a constraint is evaluated,
+  and what it names is instantiated, when the satisfaction is decided.
+  Tests: tests/conformance/expr.typeid/polymorphic-operand-constant*.cpp
+  (WP-5599).
 - `-Wpotentially-evaluated-expression` (WP-219, `side_effects.rs`
   `check_typeid_side_effects`; in `-Wunevaluated-expression`): a
   potentially evaluated operand with possible side effects (as for
@@ -10421,7 +10666,7 @@ P2564 escalation ([expr.const]/16-20, [dcl.constexpr]/2).
 - **Immediate function context** ([expr.const]/16): a consteval body,
   the constant-evaluated branch of `if consteval`, an unevaluated
   operand, and the manifestly constant-evaluated contexts the parser
-  brackets with `enter/exit_constant_evaluated` (`static_assert`,
+  brackets with `enter/exit_constant_expression` (`static_assert`,
   array bounds, template arguments, the `if constexpr` condition,
   `parse_constant_expr`). Nothing is wrapped or checked there.
 - **Invocations.** Building a call, member call, operator call or
@@ -10900,7 +11145,7 @@ P2564 escalation ([expr.const]/16-20, [dcl.constexpr]/2).
   context is not potentially evaluated (WP-235):
   - an unevaluated operand;
   - a manifestly constant-evaluated expression: a constant-expression
-    the parser enters with `enter_constant_evaluated` or sema with
+    the parser enters with `enter_constant_expression` or sema with
     `act_on_constant_full_expr`, and the conversions of a non-type
     template argument. The Oven reports the constant-evaluation failure
     instead (`division by zero` as a note of the error);
@@ -13539,7 +13784,19 @@ evaluated and emitted to nearest.
   element, not an initializer_list aggregate-initialized from the inner
   `{}` with size 0 (WP-1496,
   `dcl.init.list/initializer-list-ctor-inner-empty-braces-{run,errors}.cpp`).
-- **References** (`reference_list_init`, [dcl.init.list]/3.10): when
+- **References** (`reference_list_init`, [dcl.init.list]/3.9-10): a
+  single element that the referee is reference-related to initializes
+  the reference as without braces. The list's binding, its conversion
+  sequence and that of an unbraced initializer ask one function
+  (`Sema::ref_relation`): similar types (CWG2352), function types up to
+  `noexcept` and qualifiers under an array are related. The unbraced
+  binding (`conv::bind_reference`) keeps its own copy of these steps, as
+  it needs the path to the base class as well: a change of the relation
+  goes into both. `const int *const &r = {q};` with `int *q` binds to
+  `q`, and `const int *const &&r = {q};` is an error (WP-6525; both made
+  a copy of `q` before;
+  `dcl.init.list/reference-similar-element-{run,constant,errors}.cpp`).
+  `{{q}}` has no such element and makes a temporary. When
   the single element is not reference-related, a temporary of the
   referenced type is list-initialized with the reference's own kind
   (direct for `T& r{..}`, copy for `T& r = {..}`, a call argument or
@@ -15338,6 +15595,11 @@ own full-expressions and do not take them (`coro_isolated`), and in a
 template pattern the operand is finished as a full-expression, so an
 instantiation keeps the non-dependent values (`co_return sq(3) + t;`,
 `tests/conformance/stmt.return.coroutine/immediate-invocation-in-template-operand-run.cpp`).
+The pattern's full-expression ends there only: the instantiation strips
+its `ExprWithCleanups` (`Substituter::without_cleanups`), and the
+operand's temporaries are destroyed at the end of the full-expression of
+the `return_value` call, as outside a template ([class.temporary]/4,
+WP-6321; `tests/conformance/stmt.return.coroutine/operand-order-cxx20-o0-run.cpp`).
 
 **The body (`complete_coroutine_body`, clang
 `CheckCompletedCoroutineBody`).** At the end of a non-template

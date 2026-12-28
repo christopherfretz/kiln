@@ -9,6 +9,8 @@
 //! stable unless a test says otherwise.
 
 mod common;
+#[path = "../../kiln_driver/tests/toolchain/mod.rs"]
+mod toolchain;
 
 use common::{PREDEFINES, run_with};
 use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
@@ -521,15 +523,14 @@ fn e_identical_on_and_off() {
 
 /// libstdc++'s search list and the predefines for this host (`None`
 /// without libstdc++ headers).
-fn host_search() -> Option<(&'static str, Vec<SearchDirSpec>, String)> {
+fn host_search(test: &str) -> Option<(&'static str, Vec<SearchDirSpec>, String)> {
     let triple = match std::env::consts::ARCH {
         "aarch64" => "aarch64-unknown-linux-gnu",
         "x86_64" => "x86_64-unknown-linux-gnu",
         _ => return None,
     };
     let resource = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../resource");
-    let list =
-        std::fs::read_to_string(resource.join(format!("include-paths/{triple}.txt"))).ok()?;
+    let list = toolchain::libstdcxx_search_list(&resource, triple)?;
     let res_inc = resource.join("include").display().to_string();
     let mut dirs = Vec::new();
     let mut on = false;
@@ -545,6 +546,7 @@ fn host_search() -> Option<(&'static str, Vec<SearchDirSpec>, String)> {
         }
     }
     if !dirs.iter().any(|d| std::path::Path::new(&d.path).join("vector").is_file()) {
+        toolchain::missing(toolchain::REQUIRE_GCC, test, "no libstdc++ headers on this host");
         return None;
     }
     let pre =
@@ -565,8 +567,8 @@ struct HostRun {
 
 /// `<bits/stdc++.h>` with recording `rec` and shadow preprocessing `sh`
 /// (`None` without libstdc++ headers).
-fn host_run(rec: bool, sh: Option<Shadow>) -> Option<HostRun> {
-    let (triple, dirs, pre) = host_search()?;
+fn host_run(test: &str, rec: bool, sh: Option<Shadow>) -> Option<HostRun> {
+    let (triple, dirs, pre) = host_search(test)?;
     let interner = Interner::new();
     let sm = SourceManager::new();
     let main = sm.add_virtual("t.cpp", "#include <bits/stdc++.h>\n".to_owned()).unwrap();
@@ -613,11 +615,8 @@ fn host_run(rec: bool, sh: Option<Shadow>) -> Option<HostRun> {
 #[test]
 fn real_tu_nothing_volatile() {
     let none = || Shadow::new(VolatileFn(Arc::new(|_| false)));
-    let Some(on) = host_run(true, Some(none())) else {
-        println!("skipped: no libstdc++ headers on this host");
-        return;
-    };
-    let off = host_run(true, None).unwrap();
+    let Some(on) = host_run("real_tu_nothing_volatile", true, Some(none())) else { return };
+    let off = host_run("real_tu_nothing_volatile", true, None).unwrap();
     assert!(on.toks == off.toks, "tokens differ with shadow preprocessing on and off");
     assert!(on.reads > 1000, "{} reads", on.reads);
     assert_eq!((on.diverging, on.influenced, on.world), (0, 0, 0));
@@ -639,7 +638,7 @@ fn shadow_cost() {
     let time = |m: &str| {
         let sh = (m == "shadow").then(none);
         let s = Instant::now();
-        let r = host_run(m != "plain", sh)?;
+        let r = host_run("shadow_cost", m != "plain", sh)?;
         let t = s.elapsed().as_secs_f64() * 1000.0;
         std::hint::black_box(r.toks.len());
         Some(t)

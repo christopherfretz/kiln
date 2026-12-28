@@ -7,6 +7,7 @@
 #![forbid(unsafe_code)]
 
 mod scratch;
+mod toolchain;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -572,7 +573,9 @@ fn full_shape(text: &str) -> Vec<Vec<Vec<String>>> {
 /// through kiln-scan-deps under the same names gives the same make
 /// rules, the same P1689 document, and the same `experimental-full`
 /// documents up to the command lines (clang's `-cc1` jobs, kiln's driver
-/// command) and context hashes.
+/// command) and context hashes. A release whose tool is missing is skipped
+/// with no `KILN_REQUIRE_...` check: GitHub CI installs neither tool
+/// (spec/harness.md "Missing toolchains").
 #[test]
 fn differential_against_clang_scan_deps() {
     fn with<'a>(cxx: &[&'a str], src: &'a str, o: &[&'a str]) -> Vec<&'a str> {
@@ -611,7 +614,8 @@ fn differential_against_clang_scan_deps() {
     for v in ["19", "22"] {
         let real = format!("clang-scan-deps-{v}");
         if !have(&real) || !have("clang++") {
-            eprintln!("note: {real} or clang++ not installed; skipping its differential");
+            let why = format!("no {real} (clang-tools-{v}) or no clang++ on PATH");
+            toolchain::skipped("differential_against_clang_scan_deps", &why);
             continue;
         }
         ran += 1;
@@ -818,5 +822,88 @@ fn scanner_compat_dash_dash_precedence() {
             doc(&format!("      \"primary-output\": \"probe.o\",\n{}\n", requires(&[want_mod]))),
             "{cmd:?}"
         );
+    }
+}
+
+/// Runs the scanner in `dir` with `text` on its standard input; an error
+/// when it does not end within a minute (it waits for a second reading).
+fn scan_with_input(dir: &Path, args: &[&str], text: &str) -> Out {
+    use std::io::{Read as _, Write as _};
+    let mut c = Command::new(bin("kiln-scan-deps"));
+    c.args(args).current_dir(dir).stdin(Stdio::piped()).stdout(Stdio::piped());
+    let mut child = c.stderr(Stdio::piped()).spawn().unwrap();
+    child.stdin.take().unwrap().write_all(text.as_bytes()).unwrap();
+    let start = std::time::Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if start.elapsed().as_secs() > 60 {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            panic!("{args:?} does not end");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    };
+    let (mut stdout, mut stderr) = (String::new(), String::new());
+    child.stdout.take().unwrap().read_to_string(&mut stdout).unwrap();
+    child.stderr.take().unwrap().read_to_string(&mut stderr).unwrap();
+    Out { code: status.code().unwrap_or(-1), stdout, stderr }
+}
+
+/// A response file that can be read only once (a FIFO, a pipe on standard
+/// input) is read once, for every format. A command whose directory cannot
+/// be entered, which is not scanned, takes nothing from it (WP-6287).
+#[cfg(unix)]
+#[test]
+fn a_response_file_is_read_once() {
+    let (d, dir) = db_sources("scan-rsp-once");
+    std::fs::write(d.join("a.cpp"), "int a;\n").unwrap();
+    let made = Command::new("mkfifo").arg(d.join("ff")).status().unwrap();
+    assert!(made.success());
+    let none = dir.join("none");
+    let fifo = format!("@{}", dir.join("ff").display());
+    let words = "-std=c++20 -c a.cpp -o a.o\n";
+    let db_args = ["-compilation-database", "compile_commands.json"];
+    // What names the scanned command in each format.
+    for (format, want) in [
+        ("-format=make", "a.cpp"),
+        ("-format=p1689", "a.o"),
+        ("-format=experimental-full", "a.cpp"),
+    ] {
+        // Standard input, in a database and after `--`.
+        write_db(&d, &[(&dir, "a.cpp", Ok(&["kiln++", "@/dev/stdin"]), Some("a.o"))]);
+        let o = scan_with_input(&d, &[&[format][..], &db_args].concat(), words);
+        assert_eq!((o.code, o.stderr.as_str()), (0, ""), "{format}: {}", o.stdout);
+        assert!(o.stdout.contains(want), "{format}: {}", o.stdout);
+        let o = scan_with_input(&d, &[format, "--", "kiln++", "@/dev/stdin"], words);
+        assert_eq!((o.code, o.stderr.as_str()), (0, ""), "{format}: {}", o.stdout);
+        // The command that cannot be scanned comes first.
+        let entries: [DbEntry<'_>; 2] = [
+            (&none, "x.cpp", Ok(&["kiln++", "@/dev/stdin"]), Some("x.o")),
+            (&dir, "a.cpp", Ok(&["kiln++", "@/dev/stdin"]), Some("a.o")),
+        ];
+        write_db(&d, &entries);
+        let o = scan_with_input(&d, &[&[format][..], &db_args].concat(), words);
+        assert_eq!(o.code, 1, "{format}: {}", o.stderr);
+        assert!(o.stderr.contains("cannot change to directory"), "{format}: {}", o.stderr);
+        assert!(!o.stderr.contains("no input files"), "{format}: {}", o.stderr);
+        assert!(o.stdout.contains(want), "{format}: {}", o.stdout);
+        // A FIFO, which another process fills once.
+        for entries in [
+            &[(&*dir, "a.cpp", Ok(&["kiln++", "@ff"][..]), Some("a.o"))][..],
+            &[
+                (&*none, "x.cpp", Ok(&["kiln++", &fifo][..]), Some("x.o")),
+                (&*dir, "a.cpp", Ok(&["kiln++", "@ff"][..]), Some("a.o")),
+            ],
+        ] {
+            write_db(&d, entries);
+            let path = d.join("ff");
+            let writer = std::thread::spawn(move || std::fs::write(path, words));
+            let o = scan_with_input(&d, &[&[format][..], &db_args].concat(), "");
+            assert_eq!(o.code, i32::from(entries.len() == 2), "{format}: {}", o.stderr);
+            assert!(o.stdout.contains(want), "{format}: {}", o.stdout);
+            writer.join().unwrap().unwrap();
+        }
     }
 }

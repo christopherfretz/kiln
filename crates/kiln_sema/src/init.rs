@@ -781,10 +781,10 @@ impl Sema<'_, '_> {
         ctor_at: Loc,
         param_note: Option<&Diag>,
     ) -> Option<ExprId> {
-        use crate::class::{CtorCall, Selected, SpecialKind};
+        use crate::class::{CtorCall, InitEntity, Selected, SpecialKind};
         use crate::overload::{ArgInfo, IcsOptions, SetKind};
         use crate::written_keys::AttemptBuf;
-        use kiln_ast::expr::ConstructInfo;
+        use kiln_ast::expr::{ConstructInfo, ConstructionKind};
         let target = self.ast.types.as_record(ty)?;
         // G7 (spec/ast.md §18.14.11, WP-5055): the class is read.
         self.note_class_read(target);
@@ -810,6 +810,8 @@ impl Sema<'_, '_> {
         {
             return None;
         }
+        // Not seen by what the overload resolution makes.
+        let entity = self.ctor_entity.take();
         let collecting = self.push_attempt_collector();
         let idx = u32::try_from(self.ovl.lists.len()).unwrap_or(u32::MAX);
         self.ovl.lists.push(l.clone());
@@ -826,8 +828,10 @@ impl Sema<'_, '_> {
                 let attempts = self.pop_attempt_collector();
                 self.propagate_selection_attempts(attempts);
             }
+            self.ctor_entity = entity;
             return None;
         }
+        let (entity, ck) = entity.unwrap_or((InitEntity::Var, ConstructionKind::Complete));
         let out = self.best_viable(&mut set);
         let sel = self.selected_of(set, out);
         self.ovl.lists.pop();
@@ -838,7 +842,6 @@ impl Sema<'_, '_> {
             // initializer-list constructors without a best one make the
             // initialization ill-formed (clang's `err_ovl_ambiguous_init`
             // with the candidates as notes, at the initialized entity).
-            let (entity, _) = self.take_ctor_entity();
             let mut site = ConstructSite::at(at);
             site.sites.access = ctor_at;
             if let Some(n) = param_note {
@@ -858,7 +861,6 @@ impl Sema<'_, '_> {
             let flat = Self::list_exprs(l);
             return Some(self.recover(ty, &flat, l.lbrace));
         };
-        let (entity, ck) = self.take_ctor_entity();
         let p = self.param_decls(f)[0];
         let pty = self.ast.decls.get(p).ty().unwrap_or(QualType::ERROR);
         let pty = if self.ast.types.is_reference(pty) { pty } else { conv::strip_cv(self, pty) };
@@ -945,6 +947,16 @@ impl Sema<'_, '_> {
         }
         let n = u64::try_from(l.items.len()).unwrap_or(u64::MAX);
         let celem = self.ast.types.qualify(elem, kiln_ast::types::Quals::CONST);
+        // [class.abstract]/3: the backing array holds objects of the
+        // element type, also those a call returns (no constructor call,
+        // from C++17 on, that `use_ctor` could check).
+        let made = self.base_element(elem);
+        if let Some(r) = self.ast.types.as_record(made).filter(|_| n > 0) {
+            self.instantiate_for_init(r, at);
+        }
+        if n > 0 && self.require_non_abstract_alloc(at, celem) {
+            return Some(self.recover(ty, &[], at));
+        }
         let arr = self.ast.types.constant_array(celem, n, None);
         let init = self.init_from_list_at(arr, l, Some(at));
         let mte = self.materialize_temporary(init, arr, false);
@@ -1445,6 +1457,17 @@ impl Sema<'_, '_> {
     /// as a braced scalar, and the user conversion's second standard
     /// conversion must not narrow. `None` if the rule does not apply.
     pub(crate) fn class_element_list_init(
+        &mut self,
+        ty: QualType,
+        l: &InitList,
+        ctx: ConvCtx,
+        at: Loc,
+        param: Option<Diag>,
+    ) -> Option<ExprId> {
+        self.in_init_list(|s| s.class_element_list_init_in(ty, l, ctx, at, param))
+    }
+
+    fn class_element_list_init_in(
         &mut self,
         ty: QualType,
         l: &InitList,
@@ -2273,12 +2296,13 @@ impl Sema<'_, '_> {
                 self.emit(self.incomplete_note(msg, ty));
                 return self.recover(ty, &[], l.lbrace);
             }
-            return self.aggregate_list_init(ty, l);
+            return self.in_init_list(|s| s.aggregate_list_init(ty, l));
         }
         if self.is_vector_type(ty) {
-            return self.vector_list_init(ty, l, entity.unwrap_or(l.lbrace));
+            let at = entity.unwrap_or(l.lbrace);
+            return self.in_init_list(|s| s.vector_list_init(ty, l, at));
         }
-        if let Some(e) = self.complex_list_init(ty, l) {
+        if let Some(e) = self.in_init_list(|s| s.complex_list_init(ty, l)) {
             return e;
         }
         if let Some(e) =
@@ -2298,8 +2322,26 @@ impl Sema<'_, '_> {
         if let Some(e) = self.class_element_list_init(ty, l, ConvCtx::Initialization, at, None) {
             return e;
         }
+        self.in_init_list(|s| s.scalar_list_init(ty, l, entity))
+    }
+
+    /// Runs `f`, the check of a list whose elements initialize the
+    /// elements of an aggregate, a vector or a scalar, in the evaluation
+    /// context of the list ([`Sema::enter_init_list`]): what the element
+    /// conversions and the fillers call is needed for constant evaluation
+    /// there. A constructor called with the elements is not (clang's
+    /// `InitListChecker` against `PerformConstructorInitialization`).
+    pub(crate) fn in_init_list<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        let mark = self.enter_init_list();
+        let r = f(self);
+        self.exit_init_list(mark);
+        r
+    }
+
+    /// List-initialization of the scalar `ty` ([dcl.init.list]/3.9-10)
+    /// from a list with no designator.
+    fn scalar_list_init(&mut self, ty: QualType, l: &InitList, entity: Option<Loc>) -> ExprId {
         let mut inits = Vec::new();
-        // (A designated list was rejected above.)
         match l.items.first() {
             Some(InitItem { value: InitValue::Expr(e), designator }) if designator.is_empty() => {
                 inits.push(self.scalar_list_element(*e, ty));
@@ -2526,15 +2568,14 @@ impl Sema<'_, '_> {
             && designator.is_empty()
         {
             let e = *e;
-            let et = conv::strip_cv(self, self.ety(e));
-            let ce = self.ast.types.canonical(et);
+            let ety = self.ety(e);
             let lvalue = self.ast.exprs.get(e).value_category() == ValueCategory::LValue;
             // An overload set (a function template-id, even one resolved
             // early) initializing a reference to function is resolved for
             // the binding first and then binds directly (clang
             // `ResolveOverloadedFunctionForReferenceBinding`).
             if self.expr_is_type_dependent(e)
-                || (self.ref_related(cr, ce, self.begin_loc(e)).0 && (lvalue || !no_temp))
+                || (self.ref_relation(r, ety, self.begin_loc(e)).related && (lvalue || !no_temp))
                 || (self.ast.types.is_function(cr)
                     && (self.overload_operand(e).is_some() || self.template_id_arg(e).is_some()))
                 || (!no_temp
@@ -2576,7 +2617,10 @@ impl Sema<'_, '_> {
         // [class.abstract]/3: the temporary would be an object of an
         // abstract class (clang's `checkAbstractType` when performing a
         // valid sequence, at the initialization's location).
-        if !self.is_err_expr(tmp) && self.require_non_abstract_alloc(at, r) {
+        // Either way nothing is bound, and no lifetime is judged.
+        if self.abstract_class(r).is_some()
+            && (self.is_err_expr(tmp) || self.require_non_abstract_alloc(at, r))
+        {
             let flat = Self::list_exprs(l);
             return self.recover(ty, &flat, l.lbrace);
         }
@@ -2686,6 +2730,12 @@ impl Sema<'_, '_> {
             self.note_enum_fact_read(from);
         }
         let value = self.try_fold(e);
+        if value.is_none() && self.bmi.reforming_spec && self.inst.sfinae.borrow().is_empty() {
+            // The imported unit formed this specialization with the value
+            // and found that it fits; the body of the constexpr function
+            // that gives it is not read yet (spec/modules.md §11.11).
+            return;
+        }
         let n = conv::narrowing_kind(self, &scs, e, value);
         if let Some(d) = conv::narrowing_diag(self, &n, e, entity) {
             self.emit(d);
@@ -2963,6 +3013,9 @@ impl Sema<'_, '_> {
         lbrace: Loc,
         rbrace: Loc,
     ) -> ExprId {
+        // No constructor makes the aggregate, and its elements are complete
+        // objects ([`Sema::ctor_entity`]).
+        self.ctor_entity = None;
         if self.ast.types.is_array(ty) {
             return self.check_array(ty, items, pos, sub, lbrace, rbrace);
         }
@@ -3205,8 +3258,15 @@ impl Sema<'_, '_> {
                     }),
                     _ => {
                         let k = if cur < nb { entity::BASE } else { entity::MEMBER };
+                        if cur >= nb && self.ast.types.as_record(ety).is_some() {
+                            self.ctor_entity = Some((
+                                crate::class::InitEntity::Field(fields[cur - nb]),
+                                kiln_ast::expr::ConstructionKind::Complete,
+                            ));
+                        }
                         let e =
                             self.with_init_entity(k, |s| s.init_element(ety, items, pos, lbrace));
+                        self.ctor_entity = None;
                         if cur >= nb {
                             let at = self.begin_loc(e);
                             self.check_bit_field_init(fields[cur - nb], e, at);

@@ -1051,27 +1051,32 @@ export inline int f() { int s = 0; for (int v : n::R{}) s += v; return s; }
     }
 }
 
-/// Two candidates found through a using-declaration in a function body. The
-/// image carries the shadow of the selected one only; the other reaches the
-/// importer as the function itself, not as a lost candidate.
+/// Two candidates found through a using-declaration in a function body, of
+/// which one is called. The image carries the shadow of each (WP-6501), so
+/// both show how they were found, as in the module read from its text.
 #[test]
-fn a_module_image_keeps_a_candidate_whose_shadow_it_lacks() {
+fn a_module_image_keeps_the_shadow_of_each_candidate() {
     let dir = scratch("wp5763-image-shadow");
     let unit = "export module s;\nnamespace n { struct X {}; int size(X); int size(int); }\n\
                 export inline int f() { using n::size; return size(1); }\n";
     std::fs::write(dir.join("s.cppm"), unit).unwrap();
     std::fs::write(dir.join("imp.cpp"), "import s;\nint g;\n").unwrap();
     for compat in ["-fclang-compat=22", "-fclang-compat=19"] {
-        let made = ["-std=c++20", compat, "-fkiln-bmi-image", "-fkiln-written-refs"];
-        kiln(&dir, &[&made[..], &["--precompile", "s.cppm", "-o", "s.pcm"]].concat());
-        let read = ["-v", "-fmodule-file=s=s.pcm", "-fsyntax-only", "-fkiln-dump-written-refs"];
-        let used = kiln(&dir, &[&made[..], &read[..], &["imp.cpp"]].concat());
-        assert!(used.stderr.contains("imported 's' from its declaration image"));
-        assert_eq!(
-            sets(&used.stdout, "expr  'size' -> "),
-            ["ord(n::size,n::size~size)+adl()"],
-            "{compat}"
-        );
+        let made = ["-std=c++20", compat, "-fkiln-written-refs"];
+        let write = ["-fkiln-bmi-image", "--precompile", "s.cppm", "-o", "s.pcm"];
+        kiln(&dir, &[&made[..], &write].concat());
+        for (route, image) in [("-fkiln-bmi-image", true), ("-fno-kiln-bmi-image", false)] {
+            let read = [route, "-v", "-fmodule-file=s=s.pcm", "-fsyntax-only"];
+            let dump = ["-fkiln-dump-written-refs", "imp.cpp"];
+            let used = kiln(&dir, &[&made[..], &read, &dump].concat());
+            let note = "imported 's' from its declaration image";
+            assert_eq!(used.stderr.contains(note), image, "{compat} {route}");
+            assert_eq!(
+                sets(&used.stdout, "expr  'size' -> "),
+                ["ord(n::size~size,n::size~size)+adl()"],
+                "{compat} {route}"
+            );
+        }
     }
 }
 

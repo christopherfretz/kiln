@@ -591,7 +591,10 @@ impl Substituter<'_, '_, '_> {
                 Ok(self.sema.builder().attributed_stmt(&kept, sub, loc))
             }
             StmtKind::CXXTryStmt => self.try_stmt(s),
-            // [stmt.return.coroutine] (clang `TransformCoreturnStmt`).
+            // [stmt.return.coroutine] (clang `TransformCoreturnStmt`). The
+            // operand is a full-expression in the pattern only: here it is
+            // part of the `return_value` call, whose end destroys its
+            // temporaries ([class.temporary]/4), as for `return`.
             StmtKind::CoreturnStmt => {
                 let v = self.sema.ast.stmts.coreturn_operand(s);
                 let v = match v.and_then(|v| self.braced_source(v)) {
@@ -599,7 +602,7 @@ impl Substituter<'_, '_, '_> {
                         let l = self.braced_list(b)?;
                         Some(self.sema.act_on_braced_arg(l))
                     }
-                    None => self.opt_expr(v)?,
+                    None => self.opt_expr(v.map(|v| self.without_cleanups(v)))?,
                 };
                 Ok(self.sema.build_coreturn(v, loc))
             }
@@ -797,9 +800,9 @@ impl Substituter<'_, '_, '_> {
                 // Manifestly constant-evaluated, as where it was written
                 // (`has_template_arguments(t) && template_of(t) == ...`
                 // invokes `template_of` only when the left is true).
-                self.sema.enter_constant_evaluated();
+                let context = self.sema.enter_constant_expression();
                 let c = self.opt_expr(d.cond);
-                self.sema.exit_constant_evaluated(None);
+                self.sema.exit_constant_expression(None, context);
                 (None, c?)
             } else {
                 self.condition(d.cond_var, d.cond, loc)?
@@ -984,9 +987,26 @@ impl Substituter<'_, '_, '_> {
 
     /// A block-scope using-declaration ([namespace.udecl]; clang
     /// `TemplateDeclInstantiator::VisitUsingDecl`): the qualifier is
-    /// substituted and the declarator is redone in the instantiation's
-    /// block scope, introducing its shadows there.
+    /// substituted and the declarator's shadows are introduced in the
+    /// instantiation's block scope: the pattern's targets when its
+    /// qualifier is not dependent ([temp.nondep]/1), else what a lookup
+    /// finds now. The instantiation is mapped from `d`, so that a name of
+    /// the block found through `d`'s shadow is rebuilt with the
+    /// instantiation's (spec/ast.md §8.8).
     fn local_using_decl(
+        &mut self,
+        d: DeclId,
+        loc: Loc,
+        prev_loc: Option<Loc>,
+    ) -> SubstResult<Option<DeclId>> {
+        let x = self.local_using_decl_inner(d, loc, prev_loc)?;
+        if let Some(x) = x {
+            self.locals.insert(d, super::DeclOrPack::Decl(x));
+        }
+        Ok(x)
+    }
+
+    fn local_using_decl_inner(
         &mut self,
         d: DeclId,
         loc: Loc,
@@ -1066,13 +1086,41 @@ impl Substituter<'_, '_, '_> {
             loc,
         );
         let ctx = self.nns_context_with_place(nns, qloc, nns_place)?;
-        // A using-declaration whose lookup finds nothing survives in the
-        // pattern only with `using_if_exists` (the qualifier is not
-        // dependent, so the lookup is the definition's). A dependent one
-        // (`UnresolvedUsingValue`) is checked now.
-        let if_exists = self.sema.kind_of(d) == DeclKind::Using
-            && self.sema.lookup_qualified_dn(ctx, dname, crate::lookup::LookupKind::All).is_empty();
         let q = crate::using::Qualifier { ctx, nns, loc: qloc };
+        // A `Using` pattern's qualifier is not dependent: the name was
+        // looked up at the definition, and its targets are the
+        // instantiation's too. Substitution leaves such a qualifier as it
+        // is; the test of `nns` and `ctx` below only keeps a target of the
+        // pattern out of an instantiation's own class or enumeration. A
+        // qualifier that names a local class or enumeration of the pattern
+        // is dependent. An `UnresolvedUsingValue` is looked up now, and so
+        // is a pattern whose module's declaration image could not carry its
+        // targets (spec/modules.md, "Block-scope using family").
+        let using = self.sema.kind_of(d) == DeclKind::Using;
+        let carried = self.sema.ast.decls.using_shadow_list(d).is_some();
+        // In this translation unit only a declaration whose every target was
+        // diagnosed as conflicting has none.
+        debug_assert!(
+            !using
+                || carried
+                || self.sema.ast.modules.owner(d).unit != 0
+                || self.sema.diags.error_count() > 0,
+            "a using-declaration of this translation unit without its targets"
+        );
+        let bound = using
+            && carried
+            && (nns == pnns
+                || matches!(
+                    self.sema.kind_of(ctx),
+                    DeclKind::Namespace | DeclKind::TranslationUnit
+                ));
+        if bound {
+            return Ok(Some(self.sema.instantiate_bound_using(using_loc, q, dname, loc, d)));
+        }
+        // A using-declaration whose lookup finds nothing survives in the
+        // pattern only with `using_if_exists`.
+        let if_exists = using
+            && self.sema.lookup_qualified_dn(ctx, dname, crate::lookup::LookupKind::All).is_empty();
         let r = self.sema.act_on_using_declarator(using_loc, Some(q), dname, loc, if_exists, None);
         r.map(Some).ok_or(SubstFail)
     }
@@ -1184,13 +1232,16 @@ impl Substituter<'_, '_, '_> {
             DeclKind::Enum => {
                 // An opaque-enum-declaration after the definition names
                 // the defined enumeration in the pattern: it redeclares
-                // the instantiated one ([dcl.enum]/3), nothing more.
-                if let Some(super::DeclOrPack::Decl(x)) = self.locals.get(&d) {
-                    return Ok(*x);
+                // the instantiated one ([dcl.enum]/3), nothing more. Both
+                // are in one block: an instance found in another is an
+                // earlier element's, of a lambda in a pack expansion.
+                if let Some(&super::DeclOrPack::Decl(x)) = self.locals.get(&d)
+                    && let Some(name) = self.sema.ast.decls.get(d).name().as_ident()
+                    && self.sema.lookup_current_scope(name).contains(&x)
+                {
+                    return Ok(x);
                 }
-                let x = self.enum_decl(d)?;
-                self.locals.insert(d, super::DeclOrPack::Decl(x));
-                Ok(x)
+                self.enum_decl(d)
             }
             // A block-scope function declaration ([basic.scope.block],
             // [temp.inst]/3): declared again with the substituted

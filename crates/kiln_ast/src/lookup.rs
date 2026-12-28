@@ -432,9 +432,17 @@ impl HeapSize for LookupTables {
 pub enum LookupKind {
     /// Ordinary lookup: anything; non-tags hide tags of the same scope.
     Ordinary,
-    /// An elaborated-type-specifier (`struct S`): tags only
-    /// (`[basic.lookup.elab]`).
+    /// Tags only: the class or enumeration a tag declaration, definition or
+    /// friend redeclares, and the one an elaborated-type-specifier means
+    /// when [`LookupKind::Elaborated`] allows it.
     Tag,
+    /// The name of an elaborated-type-specifier (`struct S *p;`,
+    /// `[basic.lookup.elab]`): only non-type names are ignored. A
+    /// typedef-name or a type template is found, beside a tag or instead of
+    /// one of a farther scope, and makes the reference ill-formed
+    /// (`[dcl.type.elab]/2`). A typedef-name found beside the tag it
+    /// designates is ignored (`typedef struct S S;`).
+    Elaborated,
     /// The name before `::` (`[basic.lookup.qual]/1`): namespaces, types,
     /// enumerations, and type templates.
     Nested,
@@ -476,6 +484,15 @@ pub fn is_tag_kind(k: DeclKind) -> bool {
 pub fn is_invalid_typedef_name(ast: &Ast, d: DeclId) -> bool {
     let n = ast.decls.get(d);
     matches!(n.kind(), DeclKind::Typedef | DeclKind::TypeAlias) && n.has(DeclFlags::INVALID)
+}
+
+/// True if `d` is an alias template diagnosed as invalid (its alias is).
+fn is_invalid_alias_template(ast: &Ast, d: DeclId) -> bool {
+    ast.decls.get(d).kind() == DeclKind::TypeAliasTemplate
+        && ast
+            .template_info(d)
+            .and_then(|t| t.pattern)
+            .is_some_and(|p| ast.decls.get(p).has(DeclFlags::INVALID))
 }
 
 /// The scope used by `[basic.scope.hiding]/2` (`clang::getContextForScopeMatching`):
@@ -624,6 +641,17 @@ fn all_namespaces(ast: &Ast, decls: &[DeclId]) -> bool {
     })
 }
 
+impl LookupKind {
+    /// The kind that unites the results of the namespaces a qualifying
+    /// namespace nominates ([namespace.qual]/2). A typedef-name of one
+    /// namespace for the tag of another one makes `struct Q::S` ill-formed
+    /// (clang `AmbiguousTagHiding`), so [`LookupKind::Elaborated`] prefers
+    /// the tag only within each namespace.
+    pub(crate) fn of_nominated(self) -> Self {
+        if self == Self::Elaborated { Self::Type } else { self }
+    }
+}
+
 impl Ast {
     /// True if declaration `d` is accepted by a lookup of `kind` under
     /// language mode `is_c`.
@@ -631,10 +659,11 @@ impl Ast {
     pub fn accept_lookup(&self, d: DeclId, kind: LookupKind, is_c: bool) -> bool {
         let k = self.decls.get(d).kind();
         // C17 6.2.3p1: tags are a name space of their own.
-        if is_c && is_tag_kind(k) && kind != LookupKind::Tag {
+        if is_c && is_tag_kind(k) && !matches!(kind, LookupKind::Tag | LookupKind::Elaborated) {
             return false;
         }
         match kind {
+            LookupKind::Elaborated if is_c => is_tag_kind(k),
             LookupKind::Ordinary | LookupKind::All => true,
             LookupKind::Tag => is_tag_kind(k),
             LookupKind::Nested => {
@@ -648,7 +677,7 @@ impl Ast {
                             | DeclKind::TemplateTemplateParm
                     )
             }
-            LookupKind::Type => {
+            LookupKind::Type | LookupKind::Elaborated => {
                 is_type_kind(k)
                     || matches!(
                         k,
@@ -748,9 +777,29 @@ impl Ast {
         // clang `LookupResult::resolveKind` ignores an invalid declaration
         // unless it is the only one left: a typedef-name diagnosed as
         // redefining a class or enumeration of its scope (`struct t1 {};
-        // typedef long t1;`) leaves the name denoting the class.
+        // typedef long t1;`) leaves the name denoting the class. For an
+        // elaborated-type-specifier an alias template is treated alike.
         if out.decls.len() > 1 && out.decls.iter().any(|&d| is_tag_kind(self.decls.get(d).kind())) {
-            keep(&mut out, &|d| !is_invalid_typedef_name(self, d));
+            keep(&mut out, &|d| {
+                !(is_invalid_typedef_name(self, d)
+                    || kind == LookupKind::Elaborated && is_invalid_alias_template(self, d))
+            });
+        }
+        if kind == LookupKind::Elaborated && out.decls.len() > 1 {
+            // Two names for one type are one result, for which clang's
+            // `isPreferredLookupResult` takes the tag.
+            let tags: Vec<QualType> = out
+                .decls
+                .iter()
+                .filter(|&&d| is_tag_kind(self.decls.get(d).kind()))
+                .filter_map(|&d| self.designated_type(d))
+                .collect();
+            if !tags.is_empty() {
+                keep(&mut out, &|d| {
+                    is_tag_kind(self.decls.get(d).kind())
+                        || !self.designated_type(d).is_some_and(|t| tags.contains(&t))
+                });
+            }
         }
         if kind == LookupKind::Ordinary
             && out.decls.iter().any(|&d| !is_tag_kind(self.decls.get(d).kind()))
@@ -904,27 +953,28 @@ impl Ast {
             },
             |n, via| {
                 on_arrive(n, via);
-                let here: Vec<DeclId> = edges.local_ordinary(n, name).collect();
+                let mut here: Vec<DeclId> = edges.local_ordinary(n, name).collect();
                 let mut vis_in_n = |raw: DeclId| {
                     visible(raw).or_else(|| {
                         self.is_exported_unscoped_enumerator_in_edges(edges, n, raw, visible)
                             .then_some(raw)
                     })
                 };
-                if self
-                    .filter_lookup_origins(
-                        here.iter().copied(),
-                        kind,
-                        accept,
-                        &mut vis_in_n,
-                        origins.as_deref_mut(),
-                    )
-                    .is_empty()
-                {
+                let own = self.filter_lookup_origins(
+                    here.iter().copied(),
+                    kind,
+                    accept,
+                    &mut vis_in_n,
+                    origins.as_deref_mut(),
+                );
+                if own.is_empty() {
                     return false;
                 }
                 for &decl in &here {
                     on_udir_hit(decl, n, via);
+                }
+                if kind == LookupKind::Elaborated {
+                    here = own.found;
                 }
                 for decl in here {
                     if self.decls.hidden_shadow(decl).is_none()
@@ -936,7 +986,7 @@ impl Ast {
                 true
             },
         );
-        let found = self.filter_lookup(v, kind, accept, &mut Some);
+        let found = self.filter_lookup(v, kind.of_nominated(), accept, &mut Some);
         if let Some(origins) = origins {
             origins.retain(|&raw| {
                 let key = self.first(self.strip_shadow(raw));
@@ -944,6 +994,21 @@ impl Ast {
             });
         }
         found
+    }
+
+    /// Whether `td` is a typedef-name for a class or enumeration of its own
+    /// name and scope (`typedef struct S S;`), which an
+    /// elaborated-type-specifier looks through, as clang's `ActOnTag` does.
+    pub fn typedef_names_own_tag(&self, td: DeclId) -> bool {
+        let Some(underlying) = self.decls.typedef(td).map(|t| t.underlying) else { return false };
+        let ty = self.types.canonical(underlying);
+        let Some(tag) = self.types.as_record(ty).or_else(|| self.types.as_enum(ty)) else {
+            return false;
+        };
+        let scope = |d: DeclId| {
+            self.decls.get(d).ctx().map(|c| self.primary_context(self.redecl_context(c)))
+        };
+        self.decls.get(tag).name() == self.decls.get(td).name() && scope(tag) == scope(td)
     }
 
     /// The type of tag `d` (shared by all its redeclarations).
@@ -1095,6 +1160,7 @@ impl Ast {
                     LookupKind::Namespace
                     | LookupKind::Nested
                     | LookupKind::Type
+                    | LookupKind::Elaborated
                     | LookupKind::Tag => self.is_ambiguous_namespace_scope_lookup(&filtered.decls),
                     LookupKind::Ordinary => {
                         if all_namespaces(self, &filtered.decls) {
@@ -1438,7 +1504,7 @@ impl Ast {
             // C has no injected-class-name: inside `struct S { ... }` an
             // ordinary `S` is a typedef or object of an enclosing scope
             // (C17 6.2.3p1), only `struct S` the tag.
-            && (!opts.is_c || kind == LookupKind::Tag)
+            && (!opts.is_c || matches!(kind, LookupKind::Tag | LookupKind::Elaborated))
         {
             // The injected-class-name ([class.pre]/2).
             own.decls.push(def);
