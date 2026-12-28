@@ -87,6 +87,7 @@ impl Sema<'_, '_> {
     ) -> Option<Result<DeclId, ()>> {
         let s = self.ast.templates.find_spec(tmpl, canonical)?;
         self.dm_use_fn_spec(s);
+        self.note_formed_reused(s);
         if !self.ast.decls.get(s).has(DeclFlags::INVALID) {
             self.replay_fn_spec_sig_keys(s);
             return Some(Ok(s));
@@ -232,6 +233,7 @@ impl Sema<'_, '_> {
         // instantiation has set the caller's statement aside (WP-5852).
         let discarded = self.default_use_discarded() && self.is_lambda_call_op(pattern);
         self.key_scopes.forming_signatures.push((spec, pattern));
+        self.enter_formation();
         let r = self.in_inst_context(ctx, |s| {
             s.access_ctx = Some(access);
             let saved = if guide { s.requires_access_replay.replace(false) } else { None };
@@ -246,6 +248,7 @@ impl Sema<'_, '_> {
             }
             r
         });
+        self.leave_formation(spec);
         let _ = self.key_scopes.forming_signatures.pop();
         self.end_extent(sig_eval, Some(spec));
         if let Some(prev) = wkey {
@@ -381,6 +384,7 @@ impl Sema<'_, '_> {
             .records_written_refs()
             .then(|| self.ast.written_refs.set_spec_key(Some((depth, spec))));
         let sig_eval = self.begin_signature_extent(spec);
+        self.enter_formation();
         let r = self.in_inst_context(ctx, |s| {
             s.access_ctx = Some(access);
             let mut sub = Substituter::new(s, &margs);
@@ -388,6 +392,7 @@ impl Sema<'_, '_> {
             sub.map_contexts(&pairs);
             sub.function_spec_explicit(pattern, spec)
         });
+        self.leave_formation(spec);
         self.end_extent(sig_eval, Some(spec));
         if let Some(prev) = wkey {
             self.ast.written_refs.set_spec_key(prev);

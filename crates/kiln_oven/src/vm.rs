@@ -2756,7 +2756,7 @@ impl Oven {
                 let past = raw != 0
                     && !p.is_fn()
                     && self.types.size(ty) != 0
-                    && self.reference_past_end(b, p);
+                    && self.reference_past_end(b, p, ty);
                 if past {
                     if aux == 0 {
                         fail!(Fault::Mem { f: MemFault::PastEnd, ak: ak::READ, ty, p: raw });
@@ -4266,34 +4266,46 @@ impl Oven {
 
     /// A pointer into a variable that is an array of unknown bound here.
     pub(crate) fn is_unsized_array(&self, ast: &kiln_ast::Ast, raw: u64) -> bool {
-        self.alloc_any(Ptr::decode(raw)).is_some_and(|a| self.is_unbounded_array_type(ast, a.ty))
+        self.alloc_any(Ptr::decode(raw))
+            .is_some_and(|a| self.unbounded_element(ast, a.ty).is_some())
     }
 
-    fn is_unbounded_array_type(&self, ast: &kiln_ast::Ast, ty: OTy) -> bool {
-        self.types.kind(ty) == TyKind::Opaque
-            && matches!(
-                ast.types.canonical_view(self.types.info(ty).q),
-                kiln_ast::types::TypeView::IncompleteArray(_)
-            )
+    fn unbounded_element(&self, ast: &kiln_ast::Ast, ty: OTy) -> Option<QualType> {
+        if self.types.kind(ty) == TyKind::Opaque
+            && let kiln_ast::types::TypeView::IncompleteArray(elem) =
+                ast.types.canonical_view(self.types.info(ty).q)
+        {
+            return Some(elem);
+        }
+        None
     }
 
     /// An inner end is known even when the outer array has no bound.
-    fn reference_past_end(&mut self, b: &mut dyn SemaBridge, p: Ptr) -> bool {
+    fn reference_past_end(&mut self, b: &mut dyn SemaBridge, p: Ptr, ty: OTy) -> bool {
         let Ok(a) = self.mem.alloc_of(p) else { return false };
         if p.past {
             return true;
         }
-        if !self.is_unbounded_array_type(b.ast(), a.ty) {
+        let Some(elem) = self.unbounded_element(b.ast(), a.ty) else {
             return p.off >= a.size;
-        }
+        };
         // A definition without an initializer can complete the array
         // without replacing the storage of its first declaration.
-        let (Origin::External(d) | Origin::Global(d)) = a.origin else { return false };
+        let off = u64::from(p.off);
         let ast = b.ast();
-        let Some(q) = ast.decls.get(ast.latest(d)).ty() else { return false };
-        let latest = self.types.intern(b, q);
-        !self.is_unbounded_array_type(b.ast(), latest)
-            && u64::from(p.off) >= self.types.size(latest)
+        if let Origin::External(d) | Origin::Global(d) = a.origin
+            && let Some(q) = ast.decls.get(ast.latest(d)).ty()
+        {
+            let latest = self.types.intern(b, q);
+            if self.unbounded_element(b.ast(), latest).is_none() && off >= self.types.size(latest) {
+                return true;
+            }
+        }
+        // The past bit can be clear for a zero-length array. Count a
+        // reference matching its first element by type and address even
+        // when the same subobject could belong to a later outer element.
+        let e = self.types.intern(b, elem);
+        self.types.size(e) == 0 || self.types.empty_array_at(e, off, ty)
     }
 
     /// One past the end of a complete object.
