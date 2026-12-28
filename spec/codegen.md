@@ -146,10 +146,12 @@ panic and never silently wrong IR.
   (WP-467, `tests/conformance/expr.const/constexpr-ref-automatic-run.cpp`).
   An array initializer list (or parenthesized list) of trivially
   copyable elements whose explicit elements are more than 16 bytes is a
-  candidate too, folded with `Oven::fold_rvalue` (clang
+  candidate too, folded with `Oven::fold_runtime_rvalue` (clang
   `AggExprEmitter::EmitArrayInit` trying `tryEmitForInitializer`; WP-1008,
   "Constant emission of initializers" in
-  `spec/landed/codegen/WP-1008.md`). A list nested in an initializer
+  `spec/landed/codegen/WP-1008.md`). A failed `__builtin_constant_p`
+  trial in an element can therefore leave the list for runtime emission
+  and the query for the optimizer (WP-5584). A list nested in an initializer
   that is already folded or tried as a whole, or in a list that folds,
   is not folded again.
   In a default argument or default member initializer, an expression
@@ -159,11 +161,11 @@ panic and never silently wrong IR.
   agree (WP-5556). `Collect` notes these expressions (`Folds::located`,
   by counting the source locations met while it walks the initializer)
   and the uses with source-location values, and each candidate among
-  them is folded once more in each of the uses (`Oven::fold_rvalue_in`,
-  `Folds::uses`). `Cg::folded` reads the value for the use being emitted
-  (`Folds::get_in`); an expression that does not fold there is emitted
-  as code. The value folded where the initializer is written is never
-  taken in a use: at run time the elements of an array of
+  them is folded once more in each of the uses (`Oven::fold_runtime_rvalue`
+  with the use site, `Folds::uses`). `Cg::folded` reads the value for the
+  use being emitted (`Folds::get_in`). An expression that does not fold
+  there is emitted as code. The value folded where the initializer is
+  written is never taken in a use: at run time the elements of an array of
   `source_location`s, and conditions, `&&`, `||`, builtin calls and
   their like, had the position of the initializer. What has one value
   whatever the use stays on `Folds::get`: the constant initializer of a

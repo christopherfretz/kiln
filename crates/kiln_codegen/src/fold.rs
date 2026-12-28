@@ -589,8 +589,9 @@ fn array_lists(
         if !copied_size(b, e) {
             continue;
         }
-        if let Some(v) =
-            oven.fold_rvalue(b, e).filter(|&v| kiln_oven::automatic_referent(b.ast, v).is_none())
+        if let Some(v) = oven
+            .fold_runtime_rvalue(b, e, None)
+            .filter(|&v| kiln_oven::automatic_referent(b.ast, v).is_none())
         {
             folds.expr.insert(e, v);
         }
