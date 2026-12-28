@@ -409,7 +409,7 @@ impl Sema<'_, '_> {
                     name,
                     at,
                     args,
-                    (f.assoc, f.decls, f.flags),
+                    (f.assoc, f.decls, f.gaps),
                     found,
                     Vec::new(),
                 );

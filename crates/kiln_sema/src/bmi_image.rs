@@ -395,7 +395,12 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 298 (WP-5787) carries, in `attrs`, the declarations that lost a
 /// written attribute and what the unit's pragmas and file-scope `asm` texts
 /// can do.
-pub const IMAGE_VERSION: u32 = 298;
+/// Version 299 (WP-6865) carries the places an argument-dependent lookup left
+/// unsearched (`AdlSetRec::unsearched`) in `refs`: an older image has none,
+/// which would read as "anywhere".
+/// Version 300 (WP-5787) adds the `attrs` fields of version 298 to the
+/// layout of version 299.
+pub const IMAGE_VERSION: u32 = 300;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

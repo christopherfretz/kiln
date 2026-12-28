@@ -589,7 +589,11 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 412 (WP-5787) carries the declarations that lost a written
 /// attribute and what the unit's pragmas and file-scope `asm` texts can do
 /// (`AttrArena::dropped`, `AttrArena::unit_effects`).
-pub(crate) const FORMAT_VERSION: u32 = 412;
+/// Version 413 (WP-6865) carries the places left unsearched by
+/// argument-dependent lookup (`AdlSet::unsearched`).
+/// Version 414 (WP-5787) adds the attribute and unit effects of version 412
+/// to the layout of version 413.
+pub(crate) const FORMAT_VERSION: u32 = 414;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

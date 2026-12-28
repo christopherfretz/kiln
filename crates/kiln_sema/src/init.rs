@@ -1333,11 +1333,15 @@ impl Sema<'_, '_> {
         {
             return x;
         }
-        // A type-dependent initializer whose type is known (`T x(U(a))`,
-        // `U(a)` a `CXXUnresolvedConstructExpr` of class `U`): initialized
-        // at instantiation, whatever the target (clang
-        // `InitializationSequence::InitializeFrom`'s `DependentSequence`).
-        if self.expr_is_type_dependent(e) && self.ast.types.as_record(ety).is_some() {
+        // Keep a type-dependent initializer unconverted if the source
+        // (WP-787) or target (WP-6863) is a class. Even an expression of
+        // known scalar type can be dependent, e.g. a base member in a
+        // class with a dependent base. class_init_from_expr skips it, and
+        // falling through to implicit_convert would exclude explicit
+        // constructors from direct-initialization ([over.match.ctor]).
+        if self.expr_is_type_dependent(e)
+            && (self.ast.types.as_record(ety).is_some() || self.ast.types.as_record(ty).is_some())
+        {
             return e;
         }
         let class_src = self.ast.types.as_record(ety).is_some()
