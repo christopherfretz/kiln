@@ -13,16 +13,17 @@
 //! not clang declaration attributes and are never checked.
 
 use kiln_ast::attr::{AttrKind, AttrNode, AttrSyntax};
-use kiln_ast::decl::DeclKind;
+use kiln_ast::decl::{DeclKind, FriendKind};
 use kiln_ast::templates::SpecKind;
 use kiln_ast::{AttrId, DeclId};
 use kiln_diag::DiagId;
 
 use crate::Sema;
+use crate::attr_merge::gnu_layout_attr;
 
 /// The clang attribute class of a kiln kind, for "the definition already
 /// has one" (clang's `UnusedAttr` is both `unused` and `maybe_unused`).
-fn attr_class(k: AttrKind) -> AttrKind {
+pub(crate) fn attr_class(k: AttrKind) -> AttrKind {
     if k == AttrKind::MAYBE_UNUSED { AttrKind::UNUSED } else { k }
 }
 
@@ -44,19 +45,29 @@ impl Sema<'_, '_> {
         }
         let def = if folded { Some(d) } else { self.prior_definition(d) };
         let Some(def) = def else { return };
+        // A friend declaration of a class template may still pack or align
+        // it (`Sema::merge_friend_attrs`).
+        let friend = !folded && self.ast.decls.get(d).misc().friend() != FriendKind::None;
         let mut i = 0;
         while i < attrs.len() {
             let node = *self.ast.attrs.get(attrs[i]);
-            if self.attr_allowed_after_def(&node) || self.def_has_attr_class(def, node.kind) {
+            if self.attr_allowed_after_def(&node)
+                || self.def_has_attr_class(def, node.kind)
+                || friend && gnu_layout_attr(&node) && self.friend_layout_counts_after_def(d)
+            {
                 i += 1;
                 continue;
             }
-            let prev = self.diag(DiagId::note_previous_definition, self.ast.decls.get(def).loc());
-            let msg =
-                self.diag(DiagId::sema_attribute_precede_definition, node.loc).with_note(prev);
-            self.emit(msg);
+            self.warn_attr_after_def(&node, def);
             attrs.remove(i);
         }
+    }
+
+    /// Reports attribute `node`, ignored for coming after definition `def`.
+    pub(crate) fn warn_attr_after_def(&mut self, node: &AttrNode, def: DeclId) {
+        let prev = self.diag(DiagId::note_previous_definition, self.ast.decls.get(def).loc());
+        let msg = self.diag(DiagId::sema_attribute_precede_definition, node.loc).with_note(prev);
+        self.emit(msg);
     }
 
     /// Holds the diagnostics `stash` of an invalid redeclaration whose
@@ -124,6 +135,9 @@ impl Sema<'_, '_> {
     fn prior_definition(&self, d: DeclId) -> Option<DeclId> {
         let prev = self.attr_merge_prev(d)?;
         let kind = self.kind_of(d);
+        if self.ast.class_keeps_own_attrs(d) {
+            return None;
+        }
         if kind.is_function() {
             // A deleted or defaulted function is defined too.
             let defined = |p: DeclId| {
@@ -204,7 +218,7 @@ impl Sema<'_, '_> {
 
     /// Whether definition `def` (or a declaration before it, whose
     /// attributes it inherits) has an attribute of `kind`'s clang class.
-    fn def_has_attr_class(&self, def: DeclId, kind: AttrKind) -> bool {
+    pub(crate) fn def_has_attr_class(&self, def: DeclId, kind: AttrKind) -> bool {
         let class = attr_class(kind);
         std::iter::successors(Some(def), |&p| self.ast.prev(p)).take(4096).any(|x| {
             self.ast

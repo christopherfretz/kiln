@@ -1334,10 +1334,7 @@ fn produce_one(
     let errors = write_pch(args, tc, input, std, r, snapshot, &out, diag_opts, io);
     if let Some(mut t) = trace.take() {
         t.failed = errors > 0;
-        if let Err((path, e)) = t.finish(&args.program) {
-            // clang: reported, the exit status unchanged.
-            report_output_error(diag_opts, &io.stderr, &path, &e);
-        }
+        return errors + u32::from(t.finish_or_report(args, diag_opts, &io.stderr));
     }
     errors
 }
@@ -1443,12 +1440,7 @@ fn write_pch(
         image_at: None,
     };
     let write_ast = kiln_source::trace::Scope::with_detail("WriteAST", || out.to_owned());
-    if let Err(err) = bmi::write_file(&args.fs_path(out), &rec.write()) {
-        let why = if err.kind() == std::io::ErrorKind::NotFound {
-            "No such file or directory".to_owned()
-        } else {
-            err.to_string()
-        };
+    if let Err(why) = crate::pp_cmd::write_file(args, out, &rec.write()) {
         report_output_error(diag_opts, &io.stderr, out, &why);
         return 1;
     }

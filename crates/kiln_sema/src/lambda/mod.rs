@@ -180,6 +180,23 @@ impl ManglingState {
         }
     }
 
+    /// Ends a probe begun by [`Self::begin_probe`], taking back the
+    /// numbers it gave in context `ctx`; the others stay and join the
+    /// enclosing journal, as an enclosing probe of a pack expansion may
+    /// still discard them all.
+    pub(crate) fn end_probe_in(&mut self, outer: Option<Vec<ProbeEntry>>, ctx: Option<DeclId>) {
+        let mine = std::mem::replace(&mut self.journal, outer).unwrap_or_default();
+        let (back, keep): (Vec<_>, Vec<_>) = mine.into_iter().partition(|e| Some(e.key.0) == ctx);
+        for e in back {
+            if let Some(n) = self.numbers.get_mut(&e.key) {
+                *n = n.saturating_sub(1);
+            }
+        }
+        if let Some(j) = self.journal.as_mut() {
+            j.extend(keep);
+        }
+    }
+
     /// Ends a probe begun by [`Self::begin_probe`], keeping its numbers:
     /// returns the entries it numbered (one entry per number given). Only
     /// an outermost probe returns them; inside another probe they join
@@ -239,8 +256,9 @@ pub(crate) struct LambdaScope {
     saved_pending_tid_uses: Vec<crate::class::PendingTidUse>,
     saved_potential_caps: Vec<ExprId>,
     saved_cleanup: crate::class::CleanupState,
-    saved_unevaluated: u32,
-    saved_decltype_calls: Vec<(u32, Vec<crate::deduce::DeferredCall>)>,
+    /// The evaluation context of the body, once it is open.
+    saved_eval: Option<crate::eval_ctx::EvalMark>,
+    saved_decltype_calls: crate::deduce::DecltypeCalls,
     saved_immediate: u32,
     saved_imm: crate::consteval::SavedImm,
     saved_extend: Option<Vec<ExprId>>,
@@ -512,8 +530,8 @@ impl Sema<'_, '_> {
             saved_pending_tid_uses: Vec::new(),
             saved_potential_caps: Vec::new(),
             saved_cleanup: crate::class::CleanupState::default(),
-            saved_unevaluated: 0,
-            saved_decltype_calls: Vec::new(),
+            saved_eval: None,
+            saved_decltype_calls: crate::deduce::DecltypeCalls::default(),
             saved_immediate: 0,
             saved_imm: crate::consteval::SavedImm::default(),
             saved_extend: None,
@@ -584,7 +602,7 @@ impl Sema<'_, '_> {
     /// in a generic lambda's closure. A lambda that is always dependent
     /// ([`Sema::substituted_lambda_always_dependent`]) is not one.
     pub(crate) fn substituted_lambda_never_dependent(&self) -> bool {
-        if self.unevaluated == 0
+        if !self.in_unevaluated()
             && (self.templ.member_head_default || !self.in_constant_evaluated())
         {
             return false;
@@ -1224,7 +1242,7 @@ impl Sema<'_, '_> {
             return (is_function(kind) && (templated || self.in_inline_function(ctx)))
                 .then(|| (self.ast.first(ctx), None));
         }
-        let no_context_decl = self.unevaluated > 0 && !self.decltype_calls.is_empty();
+        let no_context_decl = self.in_unevaluated() && !self.decltype_calls.open.is_empty();
         if !no_context_decl
             && is_function(kind)
             && let Some(p) = self.lambda_mangle.default_arg
@@ -1478,6 +1496,30 @@ impl Sema<'_, '_> {
         false
     }
 
+    /// -Wshadow for the init-captures of lambda `id`. clang checks them
+    /// first, then the parameters (`ActOnLambdaExpressionAfterIntroducer`,
+    /// `ActOnStartOfLambdaDefinition`).
+    fn check_init_capture_shadow(&mut self, id: LambdaId) {
+        if !self.diags.is_enabled(DiagId::sema_decl_shadow) {
+            return;
+        }
+        // Out of scope while checked: each is found by lookup from
+        // its introducer on.
+        let vars = self
+            .lambdas
+            .iter_mut()
+            .rev()
+            .find(|s| s.id == id)
+            .map(|s| std::mem::take(&mut s.init_cap_vars))
+            .unwrap_or_default();
+        for &(name, v) in &vars {
+            self.check_shadow(v, name);
+        }
+        if let Some(s) = self.lambdas.iter_mut().rev().find(|s| s.id == id) {
+            s.init_cap_vars = vars;
+        }
+    }
+
     /// Opens the body of call operator `f`: the enclosing function's
     /// state and the current full-expression's are saved, the
     /// parameters enter a new function scope.
@@ -1485,10 +1527,7 @@ impl Sema<'_, '_> {
         self.end_closure_head_extent_at_body(f);
         let outer_this = self.current_this();
         let id = self.lambdas.last().map(|t| t.id);
-        let this_ty = match id {
-            Some(id) => self.lambda_body_this(id, outer_this),
-            None => outer_this,
-        };
+        let this_ty = id.map_or(outer_this, |id| self.lambda_body_this(id, outer_this));
         let fty = self.ast.decls.get(f).ty().unwrap_or(QualType::ERROR);
         // The return type as written (matching `act_on_start_function_def`,
         // WP-4146): canonicalizing via `types.proto` strips the written
@@ -1501,7 +1540,7 @@ impl Sema<'_, '_> {
         let pending_tid_uses = std::mem::take(&mut self.special.pending_tid_uses);
         let potential = std::mem::take(&mut self.potential_caps);
         let cleanup = std::mem::take(&mut self.cleanup);
-        let unevaluated = std::mem::take(&mut self.unevaluated);
+        let eval = self.push_body_context();
         let decltype_calls = std::mem::take(&mut self.decltype_calls);
         let immediate = std::mem::take(&mut self.immediate);
         let imm = self.take_immediate_state(true);
@@ -1519,7 +1558,7 @@ impl Sema<'_, '_> {
             top.saved_pending_tid_uses = pending_tid_uses;
             top.saved_potential_caps = potential;
             top.saved_cleanup = cleanup;
-            top.saved_unevaluated = unevaluated;
+            top.saved_eval = Some(eval);
             top.saved_decltype_calls = decltype_calls;
             top.saved_immediate = immediate;
             top.saved_imm = imm;
@@ -1545,28 +1584,10 @@ impl Sema<'_, '_> {
             .function(f)
             .map(|x| self.ast.lists.iter::<DeclId>(x.params).collect())
             .unwrap_or_default();
-        // clang checks the init-captures for shadowing first, then the
-        // parameters (`ActOnLambdaExpressionAfterIntroducer`,
-        // `ActOnStartOfLambdaDefinition`).
-        if let Some(id) = id
-            && self.diags.is_enabled(DiagId::sema_decl_shadow)
-        {
-            // Out of scope while checked: each is found by lookup from
-            // its introducer on.
-            let vars = self
-                .lambdas
-                .iter_mut()
-                .rev()
-                .find(|s| s.id == id)
-                .map(|s| std::mem::take(&mut s.init_cap_vars))
-                .unwrap_or_default();
-            for &(name, v) in &vars {
-                self.check_shadow(v, name);
-            }
-            if let Some(s) = self.lambdas.iter_mut().rev().find(|s| s.id == id) {
-                s.init_cap_vars = vars;
-            }
+        if let Some(id) = id {
+            self.check_init_capture_shadow(id);
         }
+        self.check_lambda_result_complete(f, ret);
         for p in params {
             if let Some(sym) = self.ast.decls.get(p).name().as_ident() {
                 self.check_shadow(p, sym);
@@ -1582,6 +1603,9 @@ impl Sema<'_, '_> {
                 let msg = self.diag(DiagId::sema_typecheck_decl_incomplete_type, ploc);
                 self.emit(self.incomplete_note(msg.arg(self.ty_arg(pty)), pty));
             }
+            // [class.abstract]/3 (clang `CheckParmsForFunctionDef`; the
+            // return type of a call operator is not checked there).
+            self.check_abstract_param(p);
         }
         if let Some(id) = id {
             self.declare_init_captures(id, f);
@@ -1593,6 +1617,18 @@ impl Sema<'_, '_> {
         if let Some(state) = self.func.as_mut() {
             state.this_ty = this_ty;
             state.constexpr_rules = explicit_constexpr;
+        }
+    }
+
+    /// clang `ActOnStartOfFunctionDef`: the return type of a definition is
+    /// complete ([dcl.fct.def.general]/2), here of the call operator `f`
+    /// that returns an enumeration in its own list.
+    fn check_lambda_result_complete(&mut self, f: DeclId, ret: QualType) {
+        if self.is_open_enum_instance(ret) {
+            let at = self.ast.decls.get(f).loc();
+            let msg = self.diag(DiagId::sema_func_def_incomplete_result, at).arg(self.ty_arg(ret));
+            self.emit(msg);
+            self.invalidate(f);
         }
     }
 
@@ -1662,7 +1698,9 @@ impl Sema<'_, '_> {
         self.special.pending_tid_uses.extend(inner);
         self.potential_caps = std::mem::take(&mut top.saved_potential_caps);
         self.cleanup = top.saved_cleanup;
-        self.unevaluated = top.saved_unevaluated;
+        if let Some(m) = top.saved_eval.take() {
+            self.pop_eval_context(m);
+        }
         self.decltype_calls = std::mem::take(&mut top.saved_decltype_calls);
         self.restore_immediate_state(std::mem::take(&mut top.saved_imm));
         self.immediate = top.saved_immediate;
@@ -1697,8 +1735,12 @@ impl Sema<'_, '_> {
             self.lambda_packs.insert(id, top.packs);
         }
         // clang `MaybeBindToTemporary` marks even a trivial destructor
-        // referenced, outside a decltype operand.
-        let in_decltype = self.decltype_calls.last().is_some_and(|x| x.0 == self.unevaluated);
+        // referenced, outside a decltype operand. In a braced-init-list
+        // there it does too; that shows in no answer, since a closure's
+        // destructor is implicit and the binding of the temporary defines
+        // one that is not trivial.
+        let in_decltype =
+            self.decltype_calls.open.last().is_some_and(|x| self.directly_in_operand(x.0));
         if !in_decltype
             && let crate::class::Selected::Found(dtor) = self.select_special(
                 closure,
@@ -1725,7 +1767,7 @@ impl Sema<'_, '_> {
         // context, nor a default template argument a template-argument.
         // WP-1666, WP-1671.
         if self.std < kiln_lex::Std::Cxx20 && !self.is_dependent_decl_context(self.ctx) {
-            if self.unevaluated > 0 {
+            if self.in_unevaluated() {
                 self.error(DiagId::sema_lambda_unevaluated_operand, lbracket);
             } else if self.std < kiln_lex::Std::Cxx17 && self.in_constant_evaluated() {
                 self.error(DiagId::sema_lambda_in_constant_expression, lbracket);
@@ -1830,7 +1872,10 @@ impl Sema<'_, '_> {
             self.special.pending_tid_uses.extend(inner);
             self.potential_caps = std::mem::take(&mut top.saved_potential_caps);
             self.cleanup = top.saved_cleanup;
-            self.unevaluated = top.saved_unevaluated;
+            if let Some(m) = top.saved_eval.take() {
+                self.pop_eval_context(m);
+            }
+            self.decltype_calls = std::mem::take(&mut top.saved_decltype_calls);
             self.restore_immediate_state(std::mem::take(&mut top.saved_imm));
             self.immediate = top.saved_immediate;
             self.extend_collector = top.saved_extend.take();

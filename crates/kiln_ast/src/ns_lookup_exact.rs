@@ -682,9 +682,9 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         if let Some(split) = &self.split {
             let found = split.decl_scope(ast, self.source_manager(), decl)?;
             return Ok(if split.original(found) == scope {
-                Some(found)
+                Some(split.canonical(found))
             } else if ast.is_block_scope_extern(decl) {
-                Some(NsRef::Real(scope))
+                Some(split.canonical(NsRef::Real(scope)))
             } else {
                 None
             });
@@ -764,7 +764,9 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         self.view.rename_merges()
     }
 
-    /// Projects an in-place split with a fresh root and directive insertions.
+    /// Projects an in-place split with destination root `new_root` and directive
+    /// insertions. The root is new, or reopens the namespace of that name in the
+    /// enclosing scope.
     /// The caller certifies each opening and insertion boundary in file text.
     ///
     /// # Errors
@@ -783,7 +785,8 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
     }
 
     /// Projects an in-place split partitioned into ordered wrap segments per
-    /// lexical opening, with a fresh destination root and directive insertions.
+    /// lexical opening, with a destination root and directive insertions as in
+    /// [`Self::with_opening_split`].
     /// The caller certifies every cut boundary and insertion boundary in file text.
     ///
     /// # Errors
@@ -1078,6 +1081,23 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         let split = self.split.as_ref()?;
         let NsRef::New(i) = ns else { return None };
         split.original_for_new(i)
+    }
+
+    /// Whether namespace `primary` of this unit is `ns` in a split projection,
+    /// or one of the two namespaces that `ns` joins there: the renamed one and
+    /// the one it reopens.
+    #[must_use]
+    pub fn split_namespace_contains(&self, ns: NsRef, primary: DeclId) -> bool {
+        self.split.as_ref().is_some_and(|split| {
+            split.namespace(self, ns).is_ok_and(|ns| split.is_part(ns, primary))
+        })
+    }
+
+    /// The primaries of the namespaces of this unit that the destinations of a
+    /// split projection reopen. Empty in any other view, and where the
+    /// destination root is new.
+    pub fn split_reopened_namespaces(&self) -> impl Iterator<Item = DeclId> + '_ {
+        self.split.iter().flat_map(|split| split.reopened())
     }
 
     /// Returns the unique projected namespace (`NsRef::Real` or `NsRef::New`)
@@ -3126,7 +3146,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
                 if ast.decls.get(r).has(DeclFlags::INVALID) {
                     return Ok(None);
                 }
-                let scope = split.decl_scope(ast, exact.sm, r)?;
+                let scope = split.canonical(split.decl_scope(ast, exact.sm, r)?);
                 if !holders.contains(&scope) {
                     holders.push(scope);
                 }
@@ -3221,8 +3241,10 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         if let Some(split) = &self.split {
             let exact = view.exact.as_ref().ok_or(NsViewError::Unanswerable(entity))?;
             for &ns in scopes {
-                for holder in std::iter::once(ns).chain(split.inline_set(ast, ns)) {
-                    let original = split.original(holder);
+                for (holder, original) in std::iter::once(ns)
+                    .chain(split.inline_set(ast, ns))
+                    .flat_map(|ns| split.halves(ns))
+                {
                     let Some(list) = shadows.get(&(original, name)) else { continue };
                     for &shadow in list {
                         if ast.first(ast.strip_shadow(shadow)) != entity {
@@ -3513,11 +3535,11 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
                 if let Some(trace) = &trace {
                     trace.borrow_mut().record_hit(n, &own);
                 }
-                candidates.extend(own);
+                candidates.extend(edges.nominated(own));
                 stopped
             },
         );
-        let matched = edges.classify(candidates);
+        let matched = ExactEdges::for_lookup(self, kind.of_nominated(), limit).classify(candidates);
         if let Some(trace) = trace.map(RefCell::into_inner)
             && !matched.is_empty()
         {
@@ -3904,7 +3926,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
             if before_class_body(ast, exact.sm, class, at) {
                 return if decl.name() == name
                     && !matches!(kind, LookupKind::All | LookupKind::Namespace)
-                    && (!ast.lang_c || kind == LookupKind::Tag)
+                    && (!ast.lang_c || matches!(kind, LookupKind::Tag | LookupKind::Elaborated))
                 {
                     ScopeCheck::Blocked
                 } else {
@@ -4198,7 +4220,7 @@ impl<'q, 'a, 'c> ExactEdges<'q, 'a, 'c> {
                 // Declarations on different sides can share their original
                 // namespace. Only the projected scope determines tag hiding.
                 return match split.decl_scope(ast, self.exact().sm, d) {
-                    Ok(scope) => Some(scope),
+                    Ok(scope) => Some(split.canonical(scope)),
                     Err(error) => {
                         view.refuse(error);
                         None
@@ -4224,6 +4246,30 @@ impl<'q, 'a, 'c> ExactEdges<'q, 'a, 'c> {
             .filter_map(|entry| via_decl.get(&entry.found).copied())
             .collect();
         ExactMatch { found, new: candidates.new, forwarded }
+    }
+
+    /// The candidates `own` of one namespace that a qualifying namespace
+    /// nominates, as they join the others' ([`LookupKind::of_nominated`]).
+    fn nominated(&self, mut own: ExactCandidates) -> ExactCandidates {
+        if self.kind != LookupKind::Elaborated || own.raw.len() + own.via.len() < 2 {
+            return own;
+        }
+        let ast = self.view.ast;
+        let entity = |d| ast.first(ast.strip_shadow(d));
+        let kept: HashSet<DeclId> = ast
+            .filter_lookup(
+                own.raw.iter().copied().chain(own.via.iter().map(|via| via.decl)),
+                self.kind,
+                &mut |d| ast.accept_lookup(d, self.kind, ast.lang_c),
+                &mut |d| ast.module_visible_redecl(d, &self.exact().module_visibility),
+            )
+            .decls
+            .into_iter()
+            .map(entity)
+            .collect();
+        own.raw.retain(|&d| kept.contains(&entity(d)));
+        own.via.retain(|via| kept.contains(&entity(via.decl)));
+        own
     }
 
     fn canonicalize_forwarded(&self, candidates: &mut ExactCandidates) {
@@ -4764,11 +4810,11 @@ impl View<'_, '_> {
             |n, _| {
                 let own = edges.own(n, name);
                 let stopped = !own.is_empty();
-                candidates.extend(own);
+                candidates.extend(edges.nominated(own));
                 stopped
             },
         );
-        edges.classify(candidates)
+        ExactEdges::for_view(self, kind.of_nominated(), limit).classify(candidates)
     }
 
     fn unqualified_exact(

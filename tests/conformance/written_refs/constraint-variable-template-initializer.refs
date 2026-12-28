@@ -76,6 +76,7 @@ keys  key=sat:Projected@constraint-variable-template-initializer.h:25:27<Field> 
 keys  key=sat:Projected@constraint-variable-template-initializer.h:25:27<Field> place=written:concept@constraint-variable-template-initializer.h:33:15
 keys  key=sat:Projected@constraint-variable-template-initializer.h:25:27<Field> root[0]=projected
 keys  key=sat:Projected@constraint-variable-template-initializer.h:25:27<Field> unaccounted-misses=1
+keys  key=sat:Projected@constraint-variable-template-initializer.h:25:27<Field> miss-at=constraint-variable-template-initializer.h:25:39 reason=miss-in-value
 keys  key=sat:Unevaluated@constraint-variable-template-initializer.h:28:27<N::X> rows=0 unaccounted=0 cert=1
 keys  key=sat:Unevaluated@constraint-variable-template-initializer.h:28:27<N::X> place=written:concept@constraint-variable-template-initializer.h:36:15
 keys  key=sat:Unevaluated@constraint-variable-template-initializer.h:28:27<N::X> root[0]=requires { }

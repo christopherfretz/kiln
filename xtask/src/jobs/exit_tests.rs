@@ -47,6 +47,8 @@ const HANG_UP_READ_DEAD: &str = "hang-up-read-dead";
 const HANG_UP_WRITE_DEAD: &str = "hang-up-write-dead";
 /// The same as the second, and stderr is a full pipe that nobody reads.
 const HANG_UP_WRITE_FULL: &str = "hang-up-write-full";
+/// The same, and the tokens are still held at the end.
+const HANG_UP_END_FULL: &str = "hang-up-end-full";
 
 /// The re-executed side: does nothing in a normal test run. Files in its
 /// directory tell the test how far it is.
@@ -111,12 +113,16 @@ fn hang_up(client: &'static Client, end: &str, wants: impl FnOnce()) {
         });
         return;
     }
-    if end == HANG_UP_WRITE_FULL {
+    if end.ends_with("full") {
         std::thread::spawn(|| while std::io::stderr().write_all(&[b' '; 4096]).is_ok() {});
         wait_until("a full stderr", || a_thread_waits_on(2));
     }
     wants();
     wait_until("the hang-up", || !pool.path.exists());
+    if end == HANG_UP_END_FULL {
+        std::mem::forget((held, implicit));
+        return;
+    }
     let worker = std::thread::spawn(move || drop(held));
     if end != HANG_UP_WRITE_FULL {
         worker.join().unwrap();
@@ -177,7 +183,7 @@ fn run(pool: &Path, end: &str, give: impl FnOnce()) {
         std::thread::sleep(Duration::from_millis(100));
         std::fs::write(dir.join("go"), "").unwrap();
     }
-    if end == HANG_UP_WRITE_FULL {
+    if end.ends_with("full") {
         wait_until("the probe's end", || child.try_wait().unwrap().is_some());
     }
     let out = child.wait_with_output().unwrap();
@@ -259,6 +265,12 @@ fn a_hang_up_with_a_dead_stderr_does_not_panic() {
 #[test]
 fn a_hang_up_with_a_full_stderr_holds_up_nobody() {
     hangs_up(HANG_UP_WRITE_FULL);
+}
+
+/// Nor does the end of the process wait for its own warning.
+#[test]
+fn a_hang_up_with_a_full_stderr_does_not_hold_up_the_end() {
+    hangs_up(HANG_UP_END_FULL);
 }
 
 /// The process gives a token back while the helper sleeps in a read that

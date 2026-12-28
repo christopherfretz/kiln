@@ -4,8 +4,8 @@
 // parent's delegations reaches the charged child. The dump prints a
 // delegation to a key whose account is not zero. Section 1: a concept-id
 // child (`sat:`) under an alias, a default, a partial match, a concept and a
-// nested concept, each with a clean twin whose `Wrap` names a fully keyed
-// class. Section 2: a partial match's alias child and an alias's default
+// nested concept, each with a clean twin that reads only the form
+// of a type. Section 2: a partial match's alias child and an alias's default
 // child, on the match's failure and success. Section 3: an accepted partial
 // specialization selected while an alias template is substituted (no row of
 // the alias reads the selection's account): the alias delegates to the
@@ -40,23 +40,23 @@ struct D6 : Pick<noexcept(W<long>()), Meta, Other>::type {};
 struct D6C : Pick<__is_same(long, long), Meta, Other>::type {};
 template <class U> struct Wrap { using type = D6; };
 template <class U> struct WrapC { using type = D6C; };
-template <class U> concept Cw = __is_base_of(Meta, typename U::type);
+template <class U> concept Cw = __is_base_of(Meta, typename U::type); template <class U> concept CwC = __is_class(typename U::type);
 template <class T> using K2 = IC<int, Cw<Wrap<T>> ? 1 : 2>;
-template <class T> using K2C = IC<int, Cw<WrapC<T>> ? 1 : 2>;
+template <class T> using K2C = IC<int, CwC<WrapC<T>> ? 1 : 2>;
 using k2 = K2<int>;
 using k2c = K2C<int>;
 template <class T, int V = Cw<Wrap<T>> ? 1 : 2> struct DS { static constexpr int value = V; };
-template <class T, int V = Cw<WrapC<T>> ? 1 : 2> struct DSC { static constexpr int value = V; };
+template <class T, int V = CwC<WrapC<T>> ? 1 : 2> struct DSC { static constexpr int value = V; };
 static_assert(DS<int>::value + DSC<int>::value > 0);
 template <class T, class = void> struct PS { static constexpr int value = 2; };
 template <class T> struct PS<T, typename EI<Cw<Wrap<T>>, void>::type> { static constexpr int value = 1; };
 template <class T, class = void> struct PSC { static constexpr int value = 2; };
-template <class T> struct PSC<T, typename EI<Cw<WrapC<T>>, void>::type> {
+template <class T> struct PSC<T, typename EI<CwC<WrapC<T>>, void>::type> {
   static constexpr int value = 1;
 };
 static_assert(PS<int>::value + PSC<int>::value > 0);
 template <class T> concept SS = Cw<Wrap<T>> || __is_same(T, void);
-template <class T> concept SSC = Cw<WrapC<T>> || __is_same(T, void);
+template <class T> concept SSC = CwC<WrapC<T>> || __is_same(T, void);
 template <class T> concept NS = SS<T> && true;
 template <class T> concept NSC = SSC<T> && true;
 static_assert((NS<int> ? 1 : 2) + (NSC<int> ? 1 : 2) > 0);
@@ -120,13 +120,13 @@ static_assert(AS<long>::value == 1 && AP<long>::value == 1 && AD<long>::value ==
 template <class T, class = void> struct PX { static constexpr int value = 2; };
 template <class T> struct PX<T, typename EI<Cw<Wrap<T>>, void>::type> { static constexpr int value = 1; };
 template <class T, class = void> struct PXC { static constexpr int value = 2; };
-template <class T> struct PXC<T, typename EI<Cw<WrapC<T>>, void>::type> {
+template <class T> struct PXC<T, typename EI<CwC<WrapC<T>>, void>::type> {
   static constexpr int value = 1;
 };
 template <class T, class = void> struct PY { static constexpr int value = 2; };
 template <class T> struct PY<T, typename EI<Cw<Wrap<T>>, void>::type> { static constexpr int value = 1; };
 template <class T, class = void> struct PYC { static constexpr int value = 2; };
-template <class T> struct PYC<T, typename EI<Cw<WrapC<T>>, void>::type> {
+template <class T> struct PYC<T, typename EI<CwC<WrapC<T>>, void>::type> {
   static constexpr int value = 1;
 };
 template <class T> using AP2 = IC<int, PX<T>::value>;
@@ -147,7 +147,7 @@ static_assert(AZ2<int>::value + AZ2C<int>::value > 0);
 template <class T, class = void> struct PF { static constexpr int value = 2; };
 template <class T> struct PF<T, typename EI<Cw<Wrap<T>>, void>::type> { static constexpr int value = 1; };
 template <class T, class = void> struct PFC { static constexpr int value = 2; };
-template <class T> struct PFC<T, typename EI<Cw<WrapC<T>>, void>::type> {
+template <class T> struct PFC<T, typename EI<CwC<WrapC<T>>, void>::type> {
   static constexpr int value = 1;
 };
 template <class T> IC<int, PF<T>::value> fd(T);
@@ -157,7 +157,7 @@ template <class T> using AFC = IC<int, decltype(fdc(T()))::value + 0>;
 template <class T, class = void> struct PG { static constexpr int value = 2; };
 template <class T> struct PG<T, typename EI<Cw<Wrap<T>>, void>::type> { static constexpr int value = 1; };
 template <class T, class = void> struct PGC { static constexpr int value = 2; };
-template <class T> struct PGC<T, typename EI<Cw<WrapC<T>>, void>::type> {
+template <class T> struct PGC<T, typename EI<CwC<WrapC<T>>, void>::type> {
   static constexpr int value = 1;
 };
 template <class T> typename EI<PG<T>::value == 1, IC<int, 1>>::type fs(T);

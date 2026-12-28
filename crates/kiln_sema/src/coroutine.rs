@@ -80,7 +80,7 @@ impl Sema<'_, '_> {
     /// `checkSuspensionContext`): a potentially-evaluated expression
     /// outside a handler.
     fn check_suspension_context(&mut self, loc: Loc, kw: &'static str) -> bool {
-        if self.unevaluated > 0 {
+        if self.in_unevaluated() {
             let d = self.diag(DiagId::sema_coroutine_unevaluated_context, loc).arg(kw);
             self.emit(d);
             return false;
@@ -226,14 +226,14 @@ impl Sema<'_, '_> {
 
     /// Runs `f` outside the enclosing full-expression: its cleanups,
     /// pending odr-uses, lifetime-extension collector and unevaluated
-    /// depth are set aside (the implicit parts of a coroutine are their
+    /// operands are set aside (the implicit parts of a coroutine are their
     /// own full-expressions).
     fn coro_isolated<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
         let cleanup = std::mem::take(&mut self.cleanup);
         let odr = std::mem::take(&mut self.pending_odr);
         let tid_uses = std::mem::take(&mut self.special.pending_tid_uses);
         let ext = self.extend_collector.take();
-        let unev = std::mem::replace(&mut self.unevaluated, 0);
+        let eval = self.push_evaluated();
         // The operand's immediate invocations wait for its own
         // full-expression, not the promise's or a suspend point's
         // ([expr.const]/16; `co_return sq(3)` as the first suspend).
@@ -246,7 +246,7 @@ impl Sema<'_, '_> {
         let mine = std::mem::replace(&mut self.special.pending_tid_uses, tid_uses);
         self.special.pending_tid_uses.extend(mine);
         self.extend_collector = ext;
-        self.unevaluated = unev;
+        self.pop_eval_context(eval);
         r
     }
 
@@ -483,12 +483,16 @@ impl Sema<'_, '_> {
         // behind, only the default-initialized one.
         if !args.is_empty() {
             let tl = self.token_less_rollback_mark();
-            let (x, stash) = self.discarding_pending_uses(|s| {
-                s.capturing(|s| {
-                    s.perform_init(ty, Initializer::Paren(args.clone(), floc, floc), floc, false)
-                })
+            let (x, stash) = self.completing_at(kw_loc, |s| {
+                let r = s.discarding_pending_uses(|s| {
+                    s.capturing(|s| {
+                        let init = Initializer::Paren(args.clone(), floc, floc);
+                        s.perform_init(ty, init, floc, false)
+                    })
+                });
+                s.rollback_token_less(tl);
+                r
             });
-            self.rollback_token_less(tl);
             if !self.is_err_expr(x) && !stash.has_error() {
                 let v = self.coro_var("__promise", ty, floc, InitStyle::Call);
                 self.act_on_init(v, Initializer::Paren(args, floc, floc));
@@ -525,15 +529,16 @@ impl Sema<'_, '_> {
         args: &[ExprId],
     ) -> ExprId {
         let sym = self.intern(name);
-        let m = self.act_on_member(base, sym, loc, loc, false);
-        if self.is_err_expr(m) {
-            return m;
-        }
+        // The lookup of the member completes the class of `base`: what that
+        // chooses is held with the call's own choices (WP-5819).
         let collecting = self.push_attempt_collector();
-        let call = self.act_on_call(m, args, loc, loc);
+        let m = self.act_on_member(base, sym, loc, loc, false);
+        let call = if self.is_err_expr(m) { m } else { self.act_on_call(m, args, loc, loc) };
         if collecting {
             let attempts = self.pop_attempt_collector();
-            if !attempts.is_empty() {
+            if self.is_err_expr(call) {
+                self.place_completion_attempts(loc, attempts);
+            } else if !attempts.is_empty() {
                 self.stash_expr_attempts(call, attempts);
             }
         }
@@ -784,9 +789,21 @@ impl Sema<'_, '_> {
         yield_: bool,
         ord: Option<OperSetId>,
     ) -> Option<ExprId> {
+        let mark = self.ast.exprs.len();
         let common = self.materialize_awaiter(awaiter);
         let call_loc = if yield_ { loc } else { self.eloc(common) };
-        let calls = self.odr_implicit(|s| s.coawait_calls(promise, call_loc, common))?;
+        let Some(calls) = self.odr_implicit(|s| s.coawait_calls(promise, call_loc, common)) else {
+            // No `co_await` is built: the token holds what the awaiter and
+            // its calls chose (WP-5819).
+            for e in [awaitable, awaiter] {
+                let attempts = self.take_expr_attempts(e);
+                self.place_completion_attempts(loc, attempts);
+            }
+            let mut attempts = crate::written_keys::AttemptBuf::new();
+            self.drain_expr_attempts_since(mark, &mut attempts);
+            self.place_completion_attempts(loc, attempts);
+            return None;
+        };
         let kind = if yield_ { ExprKind::CoyieldExpr } else { ExprKind::CoawaitExpr };
         let parts = CoawaitParts {
             operand,
@@ -850,15 +867,17 @@ impl Sema<'_, '_> {
             return None;
         }
         let expr = self.build_resolved_coawait(promise, loc, e, x, awaiter, false, false, ord)?;
-        if self.records_written_refs()
-            && let Some(t) = transform_call
-        {
-            self.note_token_less_coro_member(
-                kiln_ast::written_refs::TokenLessCause::Expr(expr),
-                loc,
-                kiln_ast::written_refs::TokenLessRole::AwaitTransform,
-                t,
-            );
+        if self.records_written_refs() {
+            if let Some(t) = transform_call {
+                self.note_token_less_coro_member(
+                    kiln_ast::written_refs::TokenLessCause::Expr(expr),
+                    loc,
+                    kiln_ast::written_refs::TokenLessRole::AwaitTransform,
+                    t,
+                );
+            } else {
+                self.attach_coawait_operand_attempts(awaiter, loc);
+            }
         }
         Some(expr)
     }
@@ -1286,7 +1305,7 @@ impl Sema<'_, '_> {
                 | builtin::ALLOCA_WITH_ALIGN
                 | builtin::ALLOCA_UNINITIALIZED
                 | builtin::ALLOCA_WITH_ALIGN_UNINITIALIZED
-        ) || self.unevaluated > 0
+        ) || self.in_unevaluated()
         {
             return;
         }

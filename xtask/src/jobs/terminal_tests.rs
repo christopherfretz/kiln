@@ -53,14 +53,20 @@ impl Server {
         Some(s)
     }
 
+    /// The next line, which every request gets. Without one the server is
+    /// dead, and the test says that instead of blaming the client.
     fn answer(&mut self) -> String {
         let mut line = String::new();
-        self.answers.read_line(&mut line).unwrap();
+        if self.answers.read_line(&mut line).unwrap() == 0 {
+            let status = self.child.wait().unwrap();
+            panic!("the terminal job server of this test is dead ({status}), see its stderr");
+        }
         line.trim_end().to_owned()
     }
 
     fn tell(&mut self, line: &str) -> String {
-        writeln!(self.ask.as_mut().unwrap(), "{line}").unwrap();
+        // A dead server fails the write (EPIPE); `answer` reports it.
+        let _ = writeln!(self.ask.as_mut().unwrap(), "{line}");
         self.answer()
     }
 
@@ -87,6 +93,25 @@ impl Drop for Server {
         drop(self.ask.take());
         let _ = self.child.wait();
     }
+}
+
+/// A look at the tokens can fail while a client's `read` is still open: the
+/// server serves on and looks again.
+#[test]
+fn the_server_outlives_a_look_that_fails() {
+    let Some(mut server) = Server::start(2, &["busy"]) else { return };
+    assert_eq!(server.settle(2, 0), ("ab".into(), 0));
+    assert_eq!(server.settle(2, 0), ("ab".into(), 0));
+}
+
+#[test]
+fn a_dead_server_is_named() {
+    let Some(mut server) = Server::start(1, &[]) else { return };
+    server.child.kill().unwrap();
+    server.child.wait().unwrap();
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| server.settle(1, 0)));
+    let message = r.unwrap_err().downcast::<String>().unwrap();
+    assert!(message.contains("job server of this test is dead (signal: 9"), "{message}");
 }
 
 fn refused(path: &Path) -> String {
@@ -285,77 +310,6 @@ fn the_helper_begins_no_read_after_the_end() {
     assert_eq!(server.settle(1, 1), ("t".into(), 1));
 }
 
-/// Python code after `js`, the job server client of
-/// `scripts/neon-intrinsic-census.py`, has opened the server's terminal.
-fn census_client(server: &Server, code: &str) -> Child {
-    const LOAD: &str = "
-import importlib.util, sys
-spec = importlib.util.spec_from_file_location('census', sys.argv[1])
-census = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(census)
-js = census.Jobserver()
-";
-    Command::new("python3")
-        .args(["-B", "-c", &format!("{LOAD}{code}")])
-        .arg(crate::util::repo_root().join("scripts/neon-intrinsic-census.py"))
-        .env("MAKEFLAGS", format!("--jobserver-auth=fifo:{}", server.path.display()))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap()
-}
-
-/// `scripts/neon-intrinsic-census.py` is a client of its own. Its workers
-/// take turns with the implicit token too once the server has gone, after one
-/// warning.
-#[test]
-fn the_census_script_goes_on_one_at_a_time_after_a_hang_up() {
-    const RUN: &str = r#"
-import threading, time
-implicit, held = js.acquire(), js.acquire()
-assert (implicit, held) == (None, b"a"), (implicit, held)
-lock, live, peak, done = threading.Lock(), 0, 0, 0
-def work():
-    global live, peak, done
-    token = js.acquire()
-    with lock:
-        live += 1
-        peak = max(peak, live)
-    time.sleep(0.02)
-    with lock:
-        live -= 1
-        done += 1
-    js.release(token)
-workers = [threading.Thread(target=work, daemon=True) for _ in range(4)]
-for w in workers:
-    w.start()
-print("ready", flush=True)
-sys.stdin.readline()
-js.release(held)
-time.sleep(0.1)
-print("before the implicit token is free:", peak)
-js.release(implicit)
-for w in workers:
-    w.join(60)
-print("peak", peak, "done", done)
-"#;
-    let Some(mut server) = Server::start(1, &[]) else { return };
-    let mut script = census_client(&server, RUN);
-    let mut out = BufReader::new(script.stdout.take().unwrap());
-    let mut text = String::new();
-    out.read_line(&mut text).unwrap();
-    server.hang_up();
-    writeln!(script.stdin.take().unwrap()).unwrap();
-    std::io::Read::read_to_string(&mut out, &mut text).unwrap();
-    let end = script.wait_with_output().unwrap();
-    let stderr = String::from_utf8_lossy(&end.stderr);
-    let want = "ready\nbefore the implicit token is free: 0\npeak 1 done 4\n";
-    assert_eq!((text.as_str(), end.status.success()), (want, true), "{stderr}");
-    assert_eq!(stderr.matches("one compiler at a time").count(), 1, "{stderr}");
-    assert_eq!(stderr.lines().count(), 1, "{stderr}");
-}
-
 /// With echo a returned token would come round twice; such a terminal is
 /// somebody's session, not a job server. It is left as it was.
 #[test]
@@ -365,16 +319,12 @@ fn refuses_a_terminal_not_in_raw_mode() {
     assert!(e.contains("not in raw mode (no `-echo`)"), "{e}");
 }
 
-/// A terminal that doubles the byte 0xff makes two tokens of one. Both
-/// clients refuse it.
+/// A terminal that doubles the byte 0xff makes two tokens of one.
 #[test]
 fn refuses_a_terminal_that_doubles_a_byte() {
     let Some(server) = Server::start(0, &["parmrk"]) else { return };
     let e = refused(&server.path);
     assert!(e.contains("not in raw mode (no `-parmrk`)"), "{e}");
-    let out = census_client(&server, "print(js.fd)").wait_with_output().unwrap();
-    assert_eq!(String::from_utf8_lossy(&out.stdout), "None\n");
-    assert!(String::from_utf8_lossy(&out.stderr).contains("cannot use job server"));
 }
 
 #[test]

@@ -63,11 +63,22 @@ impl Sema<'_, '_> {
                     // M4 (spec/ast.md §18.14.11, WP-5033).
                     s.trait_operation_walk(e, nothrow);
                 }
-                e.is_some_and(|e| !(s.is_err_expr(e) || (nothrow && s.can_throw(e))))
+                e.is_some_and(|e| {
+                    !(s.is_err_expr(e) || s.is_abstract_prvalue(e) || (nothrow && s.can_throw(e)))
+                })
             })
         });
         self.ctx = saved;
         Some(matches!(r, Some((true, Ok(())))))
+    }
+
+    /// Whether `e`, the call of an `INVOKE`, is a prvalue of an abstract
+    /// class, which no expression is ([basic.lval], [class.abstract]/3). An
+    /// ordinary call stays accepted, as in clang, which has no
+    /// `__is_invocable` (WP-6046).
+    fn is_abstract_prvalue(&self, e: ExprId) -> bool {
+        self.ast.exprs.get(e).value_category() == ValueCategory::PRValue
+            && self.abstract_class(self.ety(e)).is_some()
     }
 
     /// `declval<A>()` ([declval]): an lvalue for an lvalue reference or a

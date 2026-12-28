@@ -5,6 +5,7 @@
 #![forbid(unsafe_code)]
 
 mod scratch;
+mod toolchain;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -385,6 +386,11 @@ impl<'a> AuditWalk<'a> {
             }
             if let Some(&e) = ast.decls.cold.explicit_expr.get(d) {
                 self.mark_expr_new(e, p("decl.explicit_expr"));
+            }
+            if let Some(&l) = ast.decls.cold.eval_loops.get(d) {
+                for e in ast.lists.iter::<ExprId>(l) {
+                    self.mark_expr_new(e, p("decl.eval_loops"));
+                }
             }
             if let Some(&e) = ast.decls.cold.dtor_delete_this.get(d) {
                 self.mark_expr_new(e, p("decl.dtor_delete_this"));
@@ -951,6 +957,9 @@ impl<'a> AuditWalk<'a> {
                 }
                 for st in lists.iter::<StmtId>(x.expansions) {
                     self.mark_stmt_new(st, prov.clone());
+                }
+                for e in lists.iter::<ExprId>(x.count) {
+                    self.mark_expr_new(e, prov.clone());
                 }
             }
             StmtKind::ReturnStmt => {
@@ -1747,10 +1756,8 @@ fn real_libstdcxx_iterator_and_type_traits() {
                 && (e.message.contains("'iterator'") || e.message.contains("'type_traits'"))
         });
         if missing_header && std::env::var_os("CI").is_none() {
-            eprintln!(
-                "libstdc++ <iterator>/<type_traits> not found on this host ({:?}); skipping",
-                probe_res.first_error
-            );
+            let test = "real_libstdcxx_iterator_and_type_traits";
+            toolchain::missing(toolchain::REQUIRE_GCC, test, "no libstdc++ headers on this host");
             return;
         }
         panic!(

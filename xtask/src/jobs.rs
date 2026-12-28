@@ -24,8 +24,9 @@
 //! Tokens are released by `Drop`, so a panicking worker, a child killed by
 //! the memory cap or the timeout, and an early `?` return all give the token
 //! back, and [`finish`] makes sure that the helper keeps none when the process
-//! ends. SIGINT and SIGTERM are caught (by a `signal-hook` thread, so the
-//! `unsafe` of signal handling stays in that dependency): every live child of
+//! ends. SIGINT, SIGTERM and SIGHUP (unless it was ignored at the start, as
+//! under `nohup`) are caught (by a `signal-hook` thread, so the `unsafe` of
+//! signal handling stays in that dependency): every live child of
 //! `util::process` is killed and reaped, then the held and spare pool bytes
 //! are written back, then the signal's default action ends the process,
 //! always, within a bound, whatever the cleanup or the other threads do
@@ -42,7 +43,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, Once, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 /// The jobserver this process inherited, if any (read from `MAKEFLAGS` once).
-/// The first call also starts the SIGINT/SIGTERM thread (with or without a
+/// The first call also starts the signal thread (with or without a
 /// pool: it kills the live children either way).
 pub fn global() -> &'static Client {
     static SIGNALS: Once = Once::new();
@@ -67,10 +68,10 @@ pub fn global() -> &'static Client {
 /// What [`global`] returns once it has been called.
 static GLOBAL: OnceLock<Client> = OnceLock::new();
 
-/// Whether the SIGINT/SIGTERM thread runs (set once it is started).
+/// Whether the signal thread runs (set once it is started).
 static SIGNALS_CAUGHT: AtomicBool = AtomicBool::new(false);
 
-/// Starts the SIGINT/SIGTERM thread if it is not running yet ([`global`])
+/// Starts the signal thread if it is not running yet ([`global`])
 /// and says whether it runs: when it does, a child in a process group of
 /// its own is still stopped by an interrupt of xtask
 /// (`util::process::run_step`).
@@ -83,7 +84,7 @@ pub fn signals_caught() -> bool {
 /// thread before anything else happens on the signal path.
 static INTERRUPTED: AtomicI32 = AtomicI32::new(0);
 
-/// The interrupting signal, once SIGINT or SIGTERM has arrived.
+/// The interrupting signal, once a signal that is caught has arrived.
 pub fn interrupted() -> Option<i32> {
     match INTERRUPTED.load(Ordering::SeqCst) {
         0 => None,
@@ -132,8 +133,33 @@ fn limits() -> Limits {
 /// not a second request.
 const DUPLICATE_WINDOW: Duration = Duration::from_millis(500);
 
+/// The signals that end xtask through the cleanup. A shell or `nohup` that
+/// lets a command outlive its terminal starts it with SIGHUP ignored; that has
+/// to stay so, and a handler would undo it. `std` cannot ask for the disposition
+/// (`sigaction` is `unsafe`), but Linux tells it in `/proc/self/status`. Where
+/// nothing tells it, SIGHUP keeps its disposition: by default it ends xtask at
+/// once, and the tokens are lost.
+#[cfg(unix)]
+fn caught_signals(status: Option<&str>) -> Vec<i32> {
+    use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
+    let mut signals = vec![SIGINT, SIGTERM];
+    if status.and_then(|s| ignores(s, SIGHUP)) == Some(false) {
+        signals.push(SIGHUP);
+    }
+    signals
+}
+
+/// Whether the process with this `/proc/<pid>/status` ignores `signal`:
+/// `SigIgn` is a hexadecimal mask whose lowest bit is signal 1.
+#[cfg(unix)]
+fn ignores(status: &str, signal: i32) -> Option<bool> {
+    let mask = status.lines().find_map(|l| l.strip_prefix("SigIgn:"))?;
+    let mask = u64::from_str_radix(mask.trim(), 16).ok()?;
+    Some(mask >> (signal - 1) & 1 == 1)
+}
+
 /// Starts the signal thread (`spec/harness.md` "Jobserver", Signals). On the
-/// first SIGINT or SIGTERM it records the signal and starts the cleanup on
+/// first of [`caught_signals`] it records the signal and starts the cleanup on
 /// a thread of its own: kill and reap every live child
 /// (`util::process::kill_live_children`), then return every pool byte the
 /// process holds (after the children are dead, so the pool is never
@@ -149,12 +175,12 @@ const DUPLICATE_WINDOW: Duration = Duration::from_millis(500);
 /// waited for it forever).
 #[cfg(unix)]
 fn release_on_signal(client: &'static Client) {
-    use signal_hook::consts::{SIGINT, SIGTERM};
-    let mut signals = match signal_hook::iterator::Signals::new([SIGINT, SIGTERM]) {
+    let caught = caught_signals(std::fs::read_to_string("/proc/self/status").ok().as_deref());
+    let mut signals = match signal_hook::iterator::Signals::new(caught) {
         Ok(s) => s,
         Err(e) => {
             say(format_args!(
-                "xtask: warning: cannot catch SIGINT/SIGTERM ({e}); an interrupted run \
+                "xtask: warning: cannot catch signals ({e}); an interrupted run \
                  will neither kill its children nor return its jobserver tokens"
             ));
             return;
@@ -234,7 +260,7 @@ fn say(args: std::fmt::Arguments<'_>) {
     let _ = writeln!(std::io::stderr(), "{args}");
 }
 
-/// Prints what [`Pool::failed`] returned. Not with the pool's lock held.
+/// Prints what [`State::failed`] returned. Not with the pool's lock held.
 fn say_warning(warning: Option<String>) {
     if let Some(line) = warning {
         say(format_args!("{line}"));
@@ -396,6 +422,23 @@ struct State {
     reading: bool,
 }
 
+impl State {
+    /// The job server failed, as `why` says: the waiting workers take turns
+    /// with the implicit token from now on, each when that comes free, so
+    /// nobody is woken here. The first failure returns the warning, which the
+    /// caller prints once the lock is released ([`say_warning`]): a message
+    /// that blocks must hold up nobody.
+    #[must_use]
+    fn failed(&mut self, why: &str) -> Option<String> {
+        if std::mem::replace(&mut self.broken, true) {
+            return None;
+        }
+        Some(format!(
+            "xtask: warning: {why}; going on with the implicit token only, one child at a time"
+        ))
+    }
+}
+
 /// A held parallelism slot; dropping it releases it.
 #[derive(Debug)]
 pub struct Token {
@@ -485,20 +528,19 @@ impl Client {
         st.waiters += 1;
         if !st.broken {
             st.requested += 1;
-        }
-        if !st.helper_started && !st.broken {
-            st.helper_started = true;
-            let p = Arc::clone(pool);
-            let spawned =
-                std::thread::Builder::new().name("jobserver".into()).spawn(move || helper(&p));
-            if let Err(e) = spawned {
-                let warning = pool.failed(&mut st, &format!("cannot start jobserver helper ({e})"));
-                drop(st);
-                say_warning(warning);
-                st = pool.lock();
+            if !std::mem::replace(&mut st.helper_started, true) {
+                let p = Arc::clone(pool);
+                let spawned =
+                    std::thread::Builder::new().name("jobserver".into()).spawn(move || helper(&p));
+                if let Err(e) = spawned {
+                    let warning = st.failed(&format!("cannot start jobserver helper ({e})"));
+                    drop(st);
+                    say_warning(warning);
+                    st = pool.lock();
+                }
             }
+            pool.helper.notify_one();
         }
-        pool.helper.notify_one();
         loop {
             // A spare byte was read (or handed over) for a waiter: take it
             // before the implicit token, otherwise it would be stranded in
@@ -560,12 +602,7 @@ impl Client {
         let mut st = pool.lock();
         let given_back = *st.given_back.get_or_insert_with(Instant::now);
         while st.reading {
-            let limit = match pool.waits_for_a_byte(&st) {
-                Some(true) => pool.settle.asleep,
-                Some(false) => pool.settle.awake,
-                None => pool.settle.unknown,
-            };
-            if given_back.elapsed() >= limit {
+            if given_back.elapsed() >= pool.settle.limit(pool.waits_for_a_byte(&st)) {
                 break;
             }
             let wait = Duration::from_millis(1);
@@ -588,25 +625,10 @@ impl Pool {
         (&self.file).write_all(&[byte])
     }
 
-    /// The job server failed, as `why` says: the waiting workers take turns
-    /// with the implicit token from now on. The first failure returns the
-    /// warning, which the caller prints once the lock is released
-    /// ([`say_warning`]): a message that blocks must hold up nobody.
-    #[must_use]
-    fn failed(&self, st: &mut State, why: &str) -> Option<String> {
-        if std::mem::replace(&mut st.broken, true) {
-            return None;
-        }
-        self.workers.notify_all();
-        Some(format!(
-            "xtask: warning: {why}; going on with the implicit token only, one child at a time"
-        ))
-    }
-
     #[must_use]
     fn write_failed(&self, st: &mut State, e: &std::io::Error) -> Option<String> {
         let path = self.path.display();
-        self.failed(st, &format!("lost a jobserver token: write to {path} failed ({e})"))
+        st.failed(&format!("lost a jobserver token: write to {path} failed ({e})"))
     }
 
     /// Waits for one token from the job server. The read blocks: with looks
@@ -675,6 +697,17 @@ struct Settle {
     asleep: Duration,
 }
 
+impl Settle {
+    /// By what [`Pool::waits_for_a_byte`] says.
+    fn limit(&self, waits_for_a_byte: Option<bool>) -> Duration {
+        match waits_for_a_byte {
+            Some(true) => self.asleep,
+            Some(false) => self.awake,
+            None => self.unknown,
+        }
+    }
+}
+
 const SETTLE: Settle = Settle {
     awake: Duration::from_secs(2),
     unknown: Duration::from_millis(200),
@@ -722,8 +755,7 @@ fn helper(pool: &Pool) {
                     e.to_string()
                 };
                 let path = pool.path.display();
-                let warning =
-                    pool.failed(&mut st, &format!("jobserver read from {path} failed ({why})"));
+                let warning = st.failed(&format!("jobserver read from {path} failed ({why})"));
                 drop(st);
                 say_warning(warning);
                 return;
@@ -1156,14 +1188,14 @@ mod tests {
     }
 
     /// Removes the test fifo's directory.
-    struct Cleanup(PathBuf);
+    pub(super) struct Cleanup(PathBuf);
     impl Drop for Cleanup {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
     }
 
-    fn fifo(tag: &str, tokens: usize) -> (PathBuf, File, Cleanup) {
+    pub(super) fn fifo(tag: &str, tokens: usize) -> (PathBuf, File, Cleanup) {
         let dir =
             std::env::temp_dir().join(format!("kiln-xtask-jobs-{}-{tag}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -1275,33 +1307,95 @@ mod tests {
         assert!(!waits_in_read("", "", 5));
     }
 
+    /// Fills the fifo, so that a write to it waits.
+    #[cfg(target_os = "linux")]
+    pub(super) fn fill(path: &Path) -> File {
+        let mut opts = OpenOptions::new();
+        opts.read(true).write(true);
+        custom_flags(&mut opts, OPEN_FLAGS.unwrap().0);
+        let mut other = opts.open(path).unwrap();
+        while other.write(&[b'+'; 512]).is_ok() {}
+        while other.write(b"+").is_ok() {}
+        other
+    }
+
+    /// Waits until a thread writes a token to the full fifo; whether the
+    /// lock is held then. Lets the write go on.
+    #[cfg(target_os = "linux")]
+    fn locked_during_the_write(pool: &Pool, mut other: File) -> bool {
+        use std::os::fd::AsRawFd as _;
+        wait_until("the write", || a_thread_waits_on(pool.file.as_raw_fd()));
+        let locked = pool.state.try_lock().is_err();
+        // A page has to be free before the write goes on.
+        other.read_exact(&mut [0; 8192]).unwrap();
+        locked
+    }
+
     /// A process that ends while a token is on its way back must not miss it:
     /// it is no longer held, so only the lock tells. The write is made to
     /// wait, by a full fifo.
     #[cfg(target_os = "linux")]
     #[test]
     fn a_token_on_its_way_back_holds_the_lock() {
-        use std::os::fd::AsRawFd as _;
         let (path, _holder, _rm) = fifo("full", 1);
         let c = Client::open(&path).unwrap();
         let _implicit = c.acquire();
         let token = c.acquire();
         assert_eq!(token.kind, Kind::Pool(b'+'));
-        let mut opts = OpenOptions::new();
-        opts.read(true).write(true);
-        custom_flags(&mut opts, OPEN_FLAGS.unwrap().0);
-        let mut other = opts.open(&path).unwrap();
-        while other.write(&[b'+'; 512]).is_ok() {}
-        while other.write(b"+").is_ok() {}
+        let other = fill(&path);
         let pool = c.pool.as_ref().unwrap();
         std::thread::scope(|s| {
             s.spawn(move || drop(token));
-            wait_until("the write", || a_thread_waits_on(pool.file.as_raw_fd()));
-            let held = pool.state.try_lock().is_err();
-            // A page has to be free before the write goes on.
-            other.read_exact(&mut [0; 8192]).unwrap();
-            assert!(held);
+            assert!(locked_during_the_write(pool, other));
         });
+    }
+
+    /// The same for the token that the helper read for nobody: `reading` is
+    /// clear already.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_token_the_helper_gives_back_holds_the_lock() {
+        let (path, _holder, _rm) = fifo("full-helper", 0);
+        let c = Client::open(&path).unwrap();
+        let implicit = c.acquire();
+        std::thread::scope(|s| {
+            let worker = s.spawn(|| c.acquire().kind);
+            wait_for_the_helper(&c);
+            drop(implicit);
+            assert_eq!(worker.join().unwrap(), Kind::Implicit);
+        });
+        let pool = c.pool.as_ref().unwrap();
+        // The helper needs the lock before it writes, so the fifo is full by
+        // then: the byte it takes frees no page.
+        let st = pool.lock();
+        let other = fill(&path);
+        drop(st);
+        assert!(locked_during_the_write(pool, other));
+    }
+
+    /// The limits that xtask runs with (`spec/harness.md` "Jobserver", The end
+    /// of the process): the other tests bring their own.
+    #[test]
+    fn the_end_waits_as_long_as_the_spec_says() {
+        assert_eq!(SETTLE.limit(Some(false)), Duration::from_secs(2), "awake");
+        assert_eq!(SETTLE.limit(Some(true)), Duration::from_millis(50), "looks asleep");
+        assert_eq!(SETTLE.limit(None), Duration::from_millis(200), "the system does not say");
+        let (path, _holder, _rm) = fifo("settle", 0);
+        let used = Client::open(&path).unwrap().pool.unwrap().settle;
+        assert_eq!(format!("{used:?}"), format!("{SETTLE:?}"));
+    }
+
+    #[test]
+    fn a_hang_up_is_caught_unless_it_was_ignored() {
+        let status =
+            |mask: &str| format!("Name:\txtask\nSigBlk:\t1\nSigIgn:\t{mask}\nSigCgt:\t1\n");
+        let caught = |mask: &str| caught_signals(Some(&status(mask)));
+        assert_eq!(caught("0000000000000000"), [2, 15, 1]);
+        assert_eq!(caught("0000000000001000"), [2, 15, 1], "SIGPIPE is ignored");
+        assert_eq!(caught("0000000000000001"), [2, 15]);
+        assert_eq!(caught("8000000000001003"), [2, 15]);
+        assert_eq!(caught("?"), [2, 15], "not known");
+        assert_eq!(caught_signals(None), [2, 15], "no such file");
     }
 
     #[test]
@@ -1361,7 +1455,11 @@ mod terminal_tests;
 #[cfg(all(test, target_os = "linux"))]
 mod exit_tests;
 
-/// SIGINT/SIGTERM delivered to a real (re-executed) process at each phase
+/// A signal delivered to a real (re-executed) process at each phase
 /// (WP-1436).
 #[cfg(all(test, target_os = "linux"))]
 mod signal_tests;
+
+/// The jobserver client of `scripts/neon-intrinsic-census.py` (WP-6078).
+#[cfg(all(test, target_os = "linux"))]
+mod census_tests;
