@@ -215,7 +215,12 @@ fn reference_past_the_end() {
     let what = "must be initialized by a constant expression";
     for level in LEVELS {
         let places = errors("past_the_end.cpp", level, what);
-        let want = [":8:13:", ":9:13:", ":10:13:", ":13:13:", ":14:13:", ":15:22:", ":16:13:"];
+        let mut want =
+            vec![":8:13:", ":9:13:", ":10:13:", ":13:13:", ":14:13:", ":15:22:", ":16:13:"];
+        if level == LEVELS[0] {
+            // A zero bound and an empty heap allocation both have an end.
+            want.extend([":18:13:", ":25:15:"]);
+        }
         assert_eq!(places, want, "{level}");
     }
 }

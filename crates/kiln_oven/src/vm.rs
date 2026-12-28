@@ -2753,13 +2753,12 @@ impl Oven {
                 let past = raw != 0
                     && !p.is_fn()
                     && self.types.size(ty) != 0
-                    && self
-                        .mem
-                        .alloc_of(p)
-                        // An array of unknown bound has no size, and no end.
-                        .is_ok_and(|a| {
-                            a.size != 0 && (p.past || u64::from(p.off) >= u64::from(a.size))
-                        });
+                    && self.mem.alloc_of(p).is_ok_and(|a| {
+                        // A zero-length allocation has an end. Only an array
+                        // of unknown bound lacks one here.
+                        let unbounded = self.is_unbounded_array_type(b.ast(), a.ty);
+                        !unbounded && (p.past || p.off >= a.size)
+                    });
                 if past {
                     if aux == 0 {
                         fail!(Fault::Mem { f: MemFault::PastEnd, ak: ak::READ, ty, p: raw });
@@ -4263,13 +4262,15 @@ impl Oven {
 
     /// A pointer into a variable that is an array of unknown bound here.
     pub(crate) fn is_unsized_array(&self, ast: &kiln_ast::Ast, raw: u64) -> bool {
-        self.alloc_any(Ptr::decode(raw)).is_some_and(|a| {
-            self.types.kind(a.ty) == TyKind::Opaque
-                && matches!(
-                    ast.types.canonical_view(self.types.info(a.ty).q),
-                    kiln_ast::types::TypeView::IncompleteArray(_)
-                )
-        })
+        self.alloc_any(Ptr::decode(raw)).is_some_and(|a| self.is_unbounded_array_type(ast, a.ty))
+    }
+
+    fn is_unbounded_array_type(&self, ast: &kiln_ast::Ast, ty: OTy) -> bool {
+        self.types.kind(ty) == TyKind::Opaque
+            && matches!(
+                ast.types.canonical_view(self.types.info(ty).q),
+                kiln_ast::types::TypeView::IncompleteArray(_)
+            )
     }
 
     /// One past the end of a complete object.

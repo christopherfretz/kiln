@@ -3318,10 +3318,14 @@ libc++ `tests/conformance/expr.new/libcxx-constexpr-*.cpp`).
   `*(c ? a + 1 : p)`. So does what a cast to a reference or one of the
   library functions that return their argument passes on
   (`std::as_const(a[1])`, `*std::addressof(a[1])`), but not the first
-  operand of `x ?: y`, which is evaluated once. At level 22 a reference bound to an index past the
-  end fails (`Op::RefChk`); a storage without a size has no end, so
-  `const int &r = a[1];` and a reference member initialized so do not.
-  `crates/kiln_driver/tests/late_definition_init`
+  operand of `x ?: y`, which is evaluated once. At level 22 a reference
+  bound past the end fails (`Op::RefChk`). Only an array of unknown bound
+  lacks a known end. Its storage has an opaque type whose canonical view
+  is an incomplete array, so the binding check lets `const int &r = a[1];`
+  and a reference member initialized that way through. An allocation of
+  zero elements and a declared array of bound zero both have a known end.
+  Tests in `crates/kiln_driver/tests/late_definition_init` and
+  `static_init_rejected/past_the_end.cpp`.
 - *Address constants* (WP-1295; C23 6.6p9, [basic.start.static]/2
   where clang's `ConstantEmitter` folds): a static's initializer that
   is an address constant only through casts is static data, never a
