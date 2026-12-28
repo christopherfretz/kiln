@@ -1843,7 +1843,9 @@ impl Sema<'_, '_> {
             self.mark_type_referenced(d);
         }
         let name_loc = if tilde.is_valid() { tilde } else { loc };
-        let first = t1.map(|t| t.0).filter(|&f| dependent && !self.same_unqual(f, destroyed));
+        let first = t1
+            .map(|t| t.0)
+            .filter(|&f| dependent && (!self.same_unqual(f, destroyed) || qual.is_none()));
         let r = self.finish_member_destructor(
             obj,
             destroyed,
@@ -2726,6 +2728,13 @@ impl Sema<'_, '_> {
             // The `.`/`->`, where an instantiation diagnoses the access.
             if op_loc != loc {
                 let _ = self.ast.templates.member_op_loc.insert(e, op_loc);
+            }
+            if let DtorQual::Written(q) = qual {
+                if let kiln_ast::types::Nns::Type { prefix: None, ty, .. } =
+                    self.ast.types.nns_view(q.nns)
+                {
+                    let _ = self.ast.templates.pseudo_dtor_first.insert(e, (ty, q.loc));
+                }
             }
             // `p->S::TT<int>::~TT<int>()` (`F` not an identifier).
             if let DtorQual::Written(q) = qual
