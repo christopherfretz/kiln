@@ -768,7 +768,7 @@ error by default).
 | non-aggregate class | `UserDefined` from [over.match.list] (`list_ctor` if phase 1 won) |
 | aggregate class, one undesignated element of that class or a class derived from it | the element's ICS to the class ([over.ics.list]/3, CWG2076; WP-724, `tests/conformance/over.ics.list/aggregate-single-element-of-class-run.cpp`) |
 | aggregate class | `UserDefined{via: Aggregate}` if aggregate init is well-formed. An undesignated list is walked like clang's verify-only aggregate initialization (`aggregate_list_walk`, WP-315). The walk covers each base and then each field (a union's first field; array elements one by one), consuming clauses with brace elision ([dcl.init.aggr]/16) as `init_element` decides it. A braced clause must have a viable list ICS to its element. An unbraced clause either starts an elided subaggregate (an array not initialized by a string literal; an aggregate class when the clause is not of that class or a derived class and does not convert to it) or must implicitly convert to the element. It is not viable when: clauses are left over; an elision reaches an aggregate with no elements (`aggregate_has_no_elements`, the rule `init_element` diagnoses, spec/sema.md §6); an element left over is a reference; or an element left over is a class with no viable `{}`. An element left over does not count if it has a default member initializer or is an anonymous member. Tests: `tests/conformance/over.ics.list/aggregate-brace-elision-viability*.cpp`. A designated list, or one the walk cannot decide (an incomplete or unbounded element, an error-typed clause, a GNU vector element), is bounded from above instead. It must designate no subobject twice and have no more elements than brace elision reaches (`aggregate_list_capacity`): each base and field takes one clause if it is a scalar or non-aggregate class, else its own capacity but at least one, so an empty class, an empty base or libc++'s `std::array<T, 0>` member takes `{}` (WP-304, `tests/conformance/over.ics.list/aggregate-elision-capacity*.cpp`) |
-| reference, one undesignated element reference-related to the referee | the element's reference-binding ICS, also when it is Bad and with its own note ([dcl.init.list]/3.10, clang `TryListConversion`; WP-724, `tests/conformance/over.ics.list/aggregate-single-element-of-class-errors.cpp`) |
+| reference, one undesignated element reference-related to the referee | the element's reference-binding ICS, also when it is Bad and with its own note ([dcl.init.list]/3.10, clang `TryListConversion`; WP-724, `tests/conformance/over.ics.list/aggregate-single-element-of-class-errors.cpp`; related as for the binding, similar types included (`ref_relation`, CWG2352): WP-6525, `over.ics.list/reference-similar-element-run.cpp`) |
 | reference | as the referenced type, bound to the temporary |
 | non-class, one element / empty | element's ICS (narrowing → `Bad(Narrowing)`) / identity |
 
@@ -1326,7 +1326,7 @@ old `ExprId` with `ParamFlags::INHERITED_DEFAULT`; giving one again is
 "redefinition of default argument" + "previous definition is here"; a
 parameter without a default after one with a default (after merging) is
 "missing default argument on parameter 'b'"; a block-scope redeclaration
-starts fresh (/4); friend declarations with defaults must be definitions;
+starts fresh in each block (/4; sema.md); friend declarations with defaults must be definitions;
 out-of-class members of class templates may not add defaults.
 A redeclaration of a function template may not add one ("default
 arguments cannot be added to a function template that has already been
@@ -1353,12 +1353,47 @@ that redeclares an earlier declaration is "friend declaration specifying
 a default argument must be the only declaration" (note at the previous
 declaration), one that declares the function first but is not a
 definition is "friend declaration specifying a default argument must be
-a definition" (`check_friend_default_args`, class/friend.rs; checked as
-written, not at instantiation); a later redeclaration of a function
+a definition" (`check_friend_default_args`, class/friend.rs, for the
+declaration as written); a later redeclaration of a function
 first declared by a friend declaration with a default argument is the
-first error at the later declaration's name. **Calls**:
+first error at the later declaration's name.
+An earlier declaration at block scope counts too (WP-5751), except one in a
+template that is never instantiated. An added or repeated default is then
+rejected: in a class as "must be the only declaration"; in a friend
+definition of a class template, upon instantiation, with that message for an
+added one and "redefinition of default argument" for a repeated one. Clang
+and GCC each accept some of these programs; the measured cases are in
+docs/status/deviations.md and its tests.
+A friend that is not a definition and names a template specialization or
+a constructor (`friend int p<>(T, int = 1);`, `friend Z::Z(T, int = 1);`)
+still escapes this check in a class or a class template (WP-5808).
+A friend of a class template redeclares an earlier declaration only once
+the class is instantiated, so its default arguments are checked again
+then (WP-5769; `Substituter::check_friend_defaults`,
+templ/subst/friend_defaults.rs), against the declaration before the
+friends made from the same pattern. For a friend function template:
+"default arguments cannot be added to a function template that has
+already been declared" at the parameter (note "previous template
+declaration is here"); a default argument the earlier declaration has
+too is "redefinition of default argument" there; for a defined friend
+function: "friend declaration specifying a default argument must be the
+only declaration" at the friend's name. The first two are clang's; clang
+accepts the last, a deviation (docs/status/deviations.md). Only the
+default arguments the friend specifies itself count: one it inherited
+from the declaration a qualified friend names is not added by the
+instantiation. A rejected friend takes no default argument from its
+pattern. The friend of a class template that is never instantiated is
+not compared with anything, nor is one attached to another module than
+the earlier declaration, which is an error of its own. Tests: `dcl.fct.default/friend-template-default-arg-*`,
+`friend-default-arg-instantiated*`, `friend-default-arg-redefinition-after-pack`,
+`friend-default-arg-nested-class`, `friend-default-arg-inherited-ok`,
+`friend-default-arg-only-declaration-run`, `friend-default-arg-uncompleted`,
+`friend-default-arg-reported-in-class`,
+`cpp.include/pch-friend-default-arg*`, and `modules_bmi.rs`. **Calls**:
 arity (§3.1) uses the called decl, i.e. the most recent visible
-redeclaration. `build_call_args` appends per missing argument a
+redeclaration, also when a using-declaration older than that
+redeclaration found the function (below). `build_call_args` appends per
+missing argument a
 `CXXDefaultArgExpr` (parameter type, prvalue, `<<invalid sloc>>` in the
 dump) with payload `(param: DeclId, used_ctx: DeclContextId)`; the dump
 shows the default expression as its child, which is shared, never cloned.
@@ -1376,6 +1411,73 @@ a dependent base) is a named callee exactly as `f()`/`S::f()` is: its
 omitted trailing parameters take their (lazily instantiated) defaults,
 and the format-attribute and immediate-invocation checks apply
 (`act_on_call`'s `named` callee; WP-555).
+
+**Through a using-declaration** ([namespace.udecl]/9 note 4,
+[over.match.viable]/2.3, N5050 [dcl.fct.default]/9 note 7; WP-5941): a
+using-declaration names an entity, so what a later redeclaration adds is
+seen through it from there on: a default argument, an array bound
+([dcl.array]/8). An alignment is not: `alignof` of a name found through a
+using-declaration reads the declaration that one named
+(`trait_operand_decl` in the Oven, from `DeclRefExtra::found_decl`), as in
+clang. A `UsingShadow` keeps as its
+target the declaration found at the using-declaration (written once,
+spec/ast.md §4.2), and `Found::found` stays that shadow. A
+using-declaration that names another using-declaration takes over that
+one's target, also when it is written after the redeclaration
+(`introduce_shadow`), so that a template sees the same through both. For a
+function,
+member function or variable found through one, `Found::decls` holds what
+`Sema::newest_in_host_scope` gives: outside of templates the entity's
+newest declaration in the scope of the one named, as of the lookup, so
+that a call before the redeclaration does not see it. `found_now` applies
+it to what a lookup filters, `adl_lookup_in` to argument-dependent lookup.
+Not taken: a declaration a direct lookup would not see (a module's
+redeclaration that is not exported, or one in the private module fragment
+of another unit, [module.reach]/3), a block-scope or friend declaration,
+an explicit instantiation, or the explicit specialization of a class
+template's member function (it can add no default argument,
+[temp.expl.spec]/19, and keeps the template's); and never one older than
+the declaration named. Function templates take none of this: no
+redeclaration can add a default function argument, and default template
+arguments and attributes are read from all declarations. An entity
+declared in more than one scope (an `extern "C"` function's declarations
+in two namespaces) keeps the declaration the using-declaration named: each
+scope has a set of default arguments of its own ([dcl.fct.default]/4), and
+which of them a call may use is open (WP-6071). A block with a
+using-declaration of a function and, after it, its own declaration of that
+function calls without the default arguments the using-declaration brings,
+which is a fault (open, WP-5967).
+
+A function the scope declares itself beside the using-declaration (`using
+B::m; int m(int);`) stays a candidate of its own: when the added default
+argument makes both viable, the call is ambiguous ([over.match.best]), for
+a namespace's function also in a template.
+
+**In a template.** kiln repeats some lookups when a template is
+instantiated: a member access whose object is rebuilt, a member of the
+current instantiation, argument-dependent lookup. While an instantiation
+is in progress a lookup through a using-shadow returns the declaration the
+using-declaration named, as it did before WP-5941 (a using-declaration
+that names another one takes over that one's declaration); inside a templated
+entity so does a class member lookup when the template is defined. A call
+of a namespace-scope function that is not dependent is bound when the
+template is defined and sees what a lookup outside a template sees at that
+point. Open: member calls in templates do not see a default argument that
+a redeclaration adds after the using-declaration, nor uses of a static data
+member an array bound (WP-6484, WP-6341), nor
+do calls with a dependent argument whose argument-dependent lookup finds
+the function through one (WP-6341); a member call without a
+using-declaration in a template sees a redeclaration written after the
+template (WP-5948).
+
+An inherited constructor ([class.inhctor.init]) keeps the parameters of
+the declaration the using-declaration found, as in clang and GCC. A
+diagnostic about an entity found this way is worded from, and points at,
+the declaration in `Found::decls`, as for a direct lookup (the note for a
+deleted function should name the deleted declaration instead: open,
+WP-6024). clang reads the declaration the using-declaration named
+(docs/status/deviations.md;
+tests/conformance/namespace.udecl/redeclared-after-using-*.cpp).
 
 ## 8. Resulting AST (dump goldens must match clang)
 | resolved call | shape |

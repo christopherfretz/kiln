@@ -311,6 +311,8 @@ impl DefHasher<'_> {
             // Casts written by the user: the cast kind (a C-style cast
             // becomes `static_cast` or `reinterpret_cast` depending on
             // what sema saw), the value category and type, the operand.
+            // Bit 7 of the category byte is the braces of a `T{y}` that is
+            // `y` itself (`kiln-odr-3`, WP-6087).
             K::CStyleCastExpr
             | K::CXXFunctionalCastExpr
             | K::CXXStaticCastExpr
@@ -320,7 +322,8 @@ impl DefHasher<'_> {
             | K::BuiltinBitCastExpr => {
                 self.expr_tag(k);
                 self.byte(n.aux());
-                self.byte(n.value_category() as u8);
+                let braced = x.elided_list_element(e).is_some();
+                self.byte(n.value_category() as u8 | (u8::from(braced) << 7));
                 self.ty(n.ty());
                 self.stack.push(Work::OptExpr(id(n.a())));
             }

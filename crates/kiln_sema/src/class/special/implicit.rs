@@ -848,7 +848,7 @@ impl Sema<'_, '_> {
     /// The scan of class `r`'s own special members at its `}`.
     fn scan_declared(&mut self, r: DeclId, class_trivial: DefinitionBits) -> Declared {
         let mut out = Declared::default();
-        let members: Vec<DeclId> = self.ast.members(r).collect();
+        let members: Vec<DeclId> = self.ast.own_members(r).collect();
         // An in-class defaulted destructor is constexpr unless virtual
         // bases forbid it (before C++26, P3533R2); an in-class defaulted
         // default constructor when its subobjects allow it

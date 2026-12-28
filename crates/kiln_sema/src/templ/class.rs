@@ -5,7 +5,7 @@
 //! instantiated when used (`instantiate_function_definition`,
 //! [temp.inst]/4).
 
-use kiln_ast::decl::{DeclFlags, DeclKind, DefinitionBits, SubstFailedKind, TagKind};
+use kiln_ast::decl::{DeclFlags, DeclKind, DefinitionBits, PayloadClass, SubstFailedKind, TagKind};
 use kiln_ast::expr::ExprKind;
 use kiln_ast::ids::{ArgListId, TemplateNameId};
 use kiln_ast::names::{DeclName, DeclNameView};
@@ -26,6 +26,13 @@ use crate::templ::stack::FrameKind;
 use crate::templ::subst::{LocalLate, LocalMethod, SubstFail, SubstResult, Substituter};
 use crate::templ::written;
 
+/// What [`Sema::enter_default_init`] set aside.
+#[derive(Debug)]
+pub struct DefaultInitState {
+    uses: super::DefaultArgMark,
+    decltype_calls: crate::deduce::DecltypeCalls,
+}
+
 /// The parse state set aside while an instantiation runs in the context
 /// of its template (§4.5): an instantiation can be triggered from deep
 /// inside any declaration, statement or expression.
@@ -34,8 +41,8 @@ struct SavedState {
     scopes: crate::scope::ScopeStack,
     ctx: Option<DeclId>,
     func: Option<crate::stmt::FnState>,
-    unevaluated: u32,
-    decltype_calls: Vec<(u32, Vec<crate::deduce::DeferredCall>)>,
+    eval: crate::eval_ctx::EvalMark,
+    decltype_calls: crate::deduce::DecltypeCalls,
     immediate: u32,
     pending_odr: Vec<kiln_ast::ExprId>,
     potential_caps: Vec<kiln_ast::ExprId>,
@@ -97,10 +104,20 @@ impl Sema<'_, '_> {
     /// definition, not from where the instantiation was required).
     pub(crate) fn in_inst_context<R>(&mut self, ctx: DeclId, f: impl FnOnce(&mut Self) -> R) -> R {
         let saved = self.enter_inst_context(ctx);
+        // An instantiation makes no part of the object that the outer
+        // mem-initializer initializes ([`Sema::ctor_entity`]).
+        let entity = self.ctor_entity.take();
         // Likewise the outer expression's deleted functions and template-id
         // warnings waiting for their use: an instantiated body's
         // full-expressions do not report them (WP-1170).
+        // Nor are the uses made here the enclosing default argument's or
+        // default member initializer's: they are made now, as in clang.
+        let default_uses = self.inst.default_arg_uses.take();
+        let dependent_cast = std::mem::take(&mut self.inst.dependent_cast);
         let r = self.setting_aside_uses_outside(&[], f);
+        self.ctor_entity = entity;
+        self.inst.default_arg_uses = default_uses;
+        self.inst.dependent_cast = dependent_cast;
         self.exit_inst_context(saved);
         r
     }
@@ -152,21 +169,12 @@ impl Sema<'_, '_> {
             c = self.ast.decls.get(x).ctx();
         }
         for x in chain.into_iter().rev() {
-            let s = match self.kind_of(x) {
-                DeclKind::CXXRecord => {
-                    // A class whose scope the context enters is read
-                    // (trait read sets, spec/ast.md §18.14.11).
-                    self.note_class_read(x);
-                    Scope::new(ScopeKind::Record, Some(self.ast.definition(x).unwrap_or(x)))
-                }
-                DeclKind::Namespace => Scope::new(ScopeKind::Namespace, Some(x)),
-                DeclKind::LinkageSpec | DeclKind::Export => {
-                    Scope::new(ScopeKind::LinkageSpec, Some(x))
-                }
-                // A local class's context (WP-070b): its function's
-                // scope is gone; lookup sees only the enclosing namespaces.
-                _ => continue,
-            };
+            let Some(s) = self.reentered_scope(x) else { continue };
+            if s.kind == ScopeKind::Record {
+                // A class whose scope the context enters is read
+                // (trait read sets, spec/ast.md §18.14.11).
+                self.note_class_read(x);
+            }
             self.scopes.push(s);
         }
         let saved_ctx = self.ctx;
@@ -177,7 +185,7 @@ impl Sema<'_, '_> {
             scopes: saved_scopes,
             ctx: Some(saved_ctx),
             func: None,
-            unevaluated: std::mem::take(&mut self.unevaluated),
+            eval: self.push_body_context(),
             decltype_calls: std::mem::take(&mut self.decltype_calls),
             immediate: std::mem::take(&mut self.immediate),
             pending_odr: std::mem::take(&mut self.pending_odr),
@@ -232,7 +240,7 @@ impl Sema<'_, '_> {
         } else {
             saved.func
         };
-        self.unevaluated = saved.unevaluated;
+        self.pop_eval_context(saved.eval);
         self.decltype_calls = saved.decltype_calls;
         self.immediate = saved.immediate;
         self.pending_odr = saved.pending_odr;
@@ -693,9 +701,29 @@ impl Sema<'_, '_> {
         }
         let dependence = TypeFlags::DEPENDENT_INSTANTIATION | TypeFlags::UNEXPANDED_PACK;
         let dependent_args = self.ast.types.arg_list_flags(conv.canonical).intersects(dependence);
+        let dependent_sugar = self.ast.types.arg_list_flags(conv.sugared).intersects(dependence);
+        // Below level 22 the key has the value of an argument that is only
+        // instantiation-dependent (`sizeof(void_t<decltype(T::x)> *) != 0`),
+        // so the value is what is substituted, as clang 19 does (spec §4.10,
+        // WP-5845). A use whose value fails or is not known yet keeps its
+        // arguments as written. The value in its canonical list can be the
+        // placeholder of a type trait over a pack, so the list names another
+        // specialization: such a use neither reads nor fills the alias cache,
+        // and it has no written-reference key, also where another argument is
+        // dependent (`Ct<__is_same(void_t<decltype(T::x)>, void), U>...` is not
+        // `Ct<false, U>`).
+        let as_written =
+            self.clang_compat < 22 && self.holds_inst_dependent_value(conv.sugared, conv.canonical);
+        if as_written
+            && let Some(u) = self.alias_type_by_value(name, tmpl, conv, loc, check_availability)
+        {
+            let list = self.resolved_written_arg_list(written);
+            return Ok(self.alias_spec_type(name, list, u, conv, written_count));
+        }
         // A dependent qualifier can denote another template after
         // substitution. The declaration alone cannot key that use.
-        let keyable = !name_flags.intersects(dependence) && (!dependent || dependent_args);
+        let keyable =
+            !as_written && !name_flags.intersects(dependence) && (!dependent || dependent_args);
         let deleg = (keyable
             && self.ast.written_refs.subst_keys_on()
             && (!dependent_args || !self.has_template_template_argument(conv.canonical)))
@@ -736,7 +764,10 @@ impl Sema<'_, '_> {
         // expansion just to try for a missing key can change later deduction
         // and the declarations left by substitution (WP-4658, WP-4698).
         let shadow_cached_alias = shadow && self.inst.alias_cache.contains_key(&key);
-        if !shadow && let Some(&u) = self.inst.alias_cache.get(&key) {
+        if !shadow
+            && !as_written
+            && let Some(&u) = self.inst.alias_cache.get(&key)
+        {
             let withheld_complete =
                 self.written_memos.rhs.get(&key).cloned().is_some_and(|facts| {
                     let maker = deleg.and_then(|d| self.ast.written_refs.subst_delegation_key(d));
@@ -920,7 +951,7 @@ impl Sema<'_, '_> {
                             self.key_scope_set_spelling_root(k, u);
                         }
                     } else {
-                        self.key_scope_poison_missing_root(k);
+                        self.key_scope_note_missing_root(k);
                     }
                 } else if (r.is_err() || sfinae_trapped) && self.inst.stack.is_sfinae() {
                     self.replay_member_alias_type_rows(k, &pairs, true);
@@ -999,13 +1030,20 @@ impl Sema<'_, '_> {
         // [dcl.init.list]/7). One that created a lambda produces a fresh closure
         // type at each use ([expr.prim.lambda.closure]/1).
         // A quiet comparison also leaves no entry for a later recording
-        // use to hit without lookup facts (§18.19).
+        // use to hit without lookup facts (§18.19). Nor does, below level
+        // 22, a use whose type argument alone is instantiation-dependent
+        // (`Q<Et<sizeof(void_t<decltype(T::x)> *) != 0, long>>`): its
+        // canonical list is that of an ordinary `Q<long>`, which has a
+        // written-reference key where this use has none (WP-5845).
         if cacheable
+            && !as_written
+            && (sugared || dependent_args || !dependent_sugar)
             && !availability_checked
             && self.key_scopes.replaying_alias_root.is_none()
             && !shadow_cached_alias
             && !self.ast.written_refs.in_quiet_window()
         {
+            self.check_alias_cache_key(key, conv.sugared, loc);
             let inserted = self.inst.alias_cache.insert(key, u).is_none();
             if inserted
                 && self.key_scopes.image_builds != 0
@@ -1194,6 +1232,226 @@ impl Sema<'_, '_> {
             out.get_or_insert_with(|| self.ast.types.args(list).to_vec())[i] = v;
         }
         out.map_or(list, |v| self.ast.types.arg_list(&v))
+    }
+
+    /// Whether the converted list `canonical` has the value of an argument
+    /// that `sugared` has as an instantiation-dependent expression
+    /// (`sizeof(void_t<decltype(T::x)> *) != 0`): the expression is not
+    /// value-dependent, but its substitution can fail. An argument of a
+    /// parameter pack keeps its expression in both lists.
+    fn holds_inst_dependent_value(&self, sugared: ArgListId, canonical: ArgListId) -> bool {
+        let t = &self.ast.types;
+        sugared != canonical
+            && t.arg_list_flags(sugared).intersects(TypeFlags::DEPENDENT_INSTANTIATION)
+            && t.args(sugared)
+                .iter()
+                .zip(t.args(canonical))
+                .any(|(&s, &c)| self.is_inst_dependent_value(s, c))
+    }
+
+    /// Whether `value` is the value of the instantiation-dependent
+    /// expression `written`.
+    fn is_inst_dependent_value(&self, written: TemplateArg, value: TemplateArg) -> bool {
+        matches!(written.view(), ArgView::Expr { .. })
+            && matches!(value.view(), ArgView::Value { .. })
+            && self.ast.types.arg_flags(written).intersects(TypeFlags::DEPENDENT_INSTANTIATION)
+    }
+
+    /// `sugared` with the value from `canonical` for every argument
+    /// [`Self::is_inst_dependent_value`] names. `None` when one of them
+    /// still holds an unexpanded pack and what it was converted to may be
+    /// a placeholder ([`Self::pack_value_is_evaluated`]).
+    fn inst_dependent_values(
+        &mut self,
+        sugared: ArgListId,
+        canonical: ArgListId,
+    ) -> Option<ArgListId> {
+        let mut out = self.ast.types.args(sugared).to_vec();
+        for (s, &c) in out.iter_mut().zip(self.ast.types.args(canonical)) {
+            if self.is_inst_dependent_value(*s, c) {
+                let pack = self.ast.types.arg_flags(*s).contains(TypeFlags::UNEXPANDED_PACK);
+                if let ArgView::Expr { expr, .. } = s.view()
+                    && (pack && !self.pack_value_is_evaluated(expr)
+                        || self.named_args_hold_pack(expr))
+                {
+                    return None;
+                }
+                *s = c;
+            }
+        }
+        Some(self.ast.types.arg_list(&out))
+    }
+
+    /// Whether the value of `e`, which holds an unexpanded pack and is
+    /// not value-dependent, was evaluated: a type trait over a pack is not
+    /// and reads `false` until the expansion
+    /// (`__is_same(void_t<decltype(T::x)>, void)`). Only the forms listed
+    /// here count, with everything below them, the types they write
+    /// included (`sizeof(char[__is_same(..) + 1])`); any other keeps its
+    /// expression.
+    fn pack_value_is_evaluated(&self, e: kiln_ast::ExprId) -> bool {
+        let x = &self.ast.exprs;
+        let mut stack = vec![e];
+        while let Some(e) = stack.pop() {
+            let written = match x.get(e).kind() {
+                ExprKind::IntegerLiteral
+                | ExprKind::CXXBoolLiteralExpr
+                | ExprKind::CharacterLiteral
+                | ExprKind::ParenExpr
+                | ExprKind::InitListExpr
+                | ExprKind::UnaryOperator
+                | ExprKind::BinaryOperator
+                | ExprKind::ConditionalOperator
+                | ExprKind::ImplicitCastExpr
+                | ExprKind::CXXNoexceptExpr
+                | ExprKind::ExpressionTraitExpr => None,
+                ExprKind::CStyleCastExpr
+                | ExprKind::CXXFunctionalCastExpr
+                | ExprKind::CXXStaticCastExpr => {
+                    Some(x.cast_written_type(e).unwrap_or_else(|| x.get(e).ty()))
+                }
+                ExprKind::UnaryExprOrTypeTraitExpr => x.trait_type_arg(e),
+                ExprKind::CallExpr if self.calls_plain_function(e) => {
+                    stack.extend(self.ast.lists.iter::<kiln_ast::ExprId>(x.call_args(e)));
+                    continue;
+                }
+                _ => return false,
+            };
+            x.children_into(e, &self.ast.lists, &mut stack);
+            if written.is_some_and(|t| !self.pack_type_exprs_into(t, &mut stack)) {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Whether `e` names a function with written template arguments that hold
+    /// an unexpanded pack (`f<__is_same(void_t<decltype(T::x)>, void)>()`),
+    /// itself or in a type or argument written in it. The reference to the
+    /// function, and so `e`, does not show the pack (WP-6028): its value may
+    /// be the placeholder of [`Self::pack_value_is_evaluated`].
+    pub(crate) fn named_args_hold_pack(&self, e: kiln_ast::ExprId) -> bool {
+        let (x, types) = (&self.ast.exprs, &self.ast.types);
+        let mut stack = vec![e];
+        while let Some(e) = stack.pop() {
+            if let Some(extra) = x.decl_ref_extra(e) {
+                if let Some(args) = extra.template_args {
+                    if types.arg_list_flags(args).contains(TypeFlags::UNEXPANDED_PACK) {
+                        return true;
+                    }
+                    types.written_arg_exprs(args, &mut stack);
+                }
+                if let Some(nns) = extra.qualifier {
+                    types.written_nns_exprs(nns, &mut stack);
+                }
+            }
+            let written = match x.get(e).kind() {
+                ExprKind::UnaryExprOrTypeTraitExpr => x.trait_type_arg(e),
+                k if k.is_cast() => x.cast_written_type(e),
+                _ => None,
+            };
+            if let Some(t) = written {
+                types.written_exprs(t, &mut stack);
+            }
+            x.children_into(e, &self.ast.lists, &mut stack);
+        }
+        false
+    }
+
+    /// Adds to `out` the array bounds that the written type `t` holds over an
+    /// unexpanded pack, also in a template argument. `false` for a type of
+    /// any other form. A type that is itself dependent (`decltype(T::x)`)
+    /// adds none: an expression whose value needs it is value-dependent.
+    fn pack_type_exprs_into(&self, t: QualType, out: &mut Vec<kiln_ast::ExprId>) -> bool {
+        let types = &self.ast.types;
+        let mut stack = vec![TemplateArg::ty(t)];
+        while let Some(a) = stack.pop() {
+            let flags = types.arg_flags(a);
+            if !flags.contains(TypeFlags::UNEXPANDED_PACK) || flags.contains(TypeFlags::DEPENDENT) {
+                continue;
+            }
+            let ArgView::Type(t) = a.view() else {
+                return false;
+            };
+            match types.view(t.ty()) {
+                TypeView::Pointer(u) | TypeView::LValueRef(u) | TypeView::RValueRef(u) => {
+                    stack.push(TemplateArg::ty(u));
+                }
+                TypeView::ConstantArray(a) => {
+                    stack.push(TemplateArg::ty(a.elem));
+                    out.extend(a.size_expr);
+                }
+                TypeView::TemplateSpecialization { args, .. } => {
+                    stack.extend_from_slice(types.args(args));
+                }
+                TypeView::Elaborated { named, .. } => stack.push(TemplateArg::ty(named)),
+                _ => return false,
+            }
+        }
+        true
+    }
+
+    /// Whether `call` calls a function that is no template specialization,
+    /// by its name: nothing below the callee can then hold an expression
+    /// over a pack.
+    fn calls_plain_function(&self, call: kiln_ast::ExprId) -> bool {
+        self.call_callee_ref(call)
+            .map(|r| self.ast.exprs.decl(r))
+            .is_some_and(|f| self.ast.spec_info(self.ast.first(f)).is_none())
+    }
+
+    /// The aliased type of `tmpl` for `conv` with the values of its
+    /// instantiation-dependent arguments, as a use that writes the values
+    /// has it. `None` when a value is not known yet or the substitution
+    /// fails: no diagnostic, because the use may be in a template that is
+    /// never instantiated.
+    fn alias_type_by_value(
+        &mut self,
+        name: TemplateNameId,
+        tmpl: DeclId,
+        conv: ConvertedArgs,
+        loc: Loc,
+        check_availability: bool,
+    ) -> Option<QualType> {
+        let values = self.inst_dependent_values(conv.sugared, conv.canonical)?;
+        let args = self.flat_template_args(values);
+        let form = |s: &mut Self| {
+            s.alias_template_type_with_availability(name, tmpl, &args, &[], loc, false)
+        };
+        // The trial's frame owns no names and is not shown in notes.
+        let mut held = Vec::new();
+        let (r, failed) = self.in_constraint_trial_held(loc, &mut held, form)?;
+        failed.ok()?;
+        let mut u = r.ok()?;
+        if check_availability
+            && let Some(pattern) = self.ast.template_info(tmpl).and_then(|i| i.pattern)
+        {
+            self.warn_alias_template_availability(tmpl, pattern, loc);
+        }
+        // The trial held back warnings (a deprecated class the alias
+        // names): formed again outside it, the alias reports them with the
+        // context notes of the use, or with the declaration being parsed,
+        // which drops them when it is deprecated itself.
+        if !held.is_empty() {
+            u = form(self).unwrap_or(u);
+        }
+        // The type under the inner use's own template-id.
+        Some(self.ast.types.desugar_once(u))
+    }
+
+    /// An entry of the alias cache was made with the arguments its key
+    /// names (WP-5845): an entry made with an instantiation-dependent
+    /// expression would give its unresolved type to every use of the value.
+    fn check_alias_cache_key(&self, key: (DeclId, ArgListId), sugared: ArgListId, loc: Loc) {
+        let agrees = !self.holds_inst_dependent_value(sugared, key.1);
+        debug_assert!(agrees, "alias cache key has a value the substitution did not use");
+        if !agrees && self.key_scopes.completed_substitutions.is_some() {
+            let msg = format!(
+                "cached type of alias '{}' was substituted with an argument its key does not name",
+                self.decl_name(key.0)
+            );
+            self.diag(DiagId::drv_verify_written_refs, loc).arg(msg).emit(self.diags);
+        }
     }
 
     /// The arguments an alias template is substituted with: canonical,
@@ -1458,6 +1716,24 @@ impl Sema<'_, '_> {
     /// diagnosed (the caller reports the incomplete type).
     pub fn require_complete_silent(&mut self, q: QualType, loc: Loc) -> bool {
         self.require_complete_silent_as(q, loc, true)
+    }
+
+    /// As [`Sema::require_complete_silent`] for an implicit conversion
+    /// sequence, which gives the class no point of instantiation: the
+    /// notes of an error in it name the operand's place, `at`.
+    pub(crate) fn require_complete_operand(
+        &mut self,
+        q: QualType,
+        at: impl FnOnce(&Self) -> Loc,
+    ) -> bool {
+        let Some(r) = self.undefined_spec(q) else {
+            return self.require_complete_silent(q, Loc::INVALID);
+        };
+        let at = at(self);
+        let outer = self.cand_scratch.completing.replace((r, at));
+        let complete = self.require_complete_silent(q, Loc::INVALID);
+        self.cand_scratch.completing = outer;
+        complete
     }
 
     fn require_complete_silent_as(&mut self, q: QualType, loc: Loc, reads_bases: bool) -> bool {
@@ -2357,7 +2633,8 @@ impl Sema<'_, '_> {
             let mut sub = Substituter::new(s, args);
             sub.entity = Some(parent);
             sub.map_contexts(outer);
-            let _ = sub.enum_definition(e, def);
+            // Its rows are held by the enumeration (WP-5991).
+            let _ = sub.enum_definition(e, def, false);
         });
         if unit.is_some() {
             self.sess_window_end(crate::session::Key::Class(self.ast.first(e)), unit);
@@ -2383,6 +2660,7 @@ impl Sema<'_, '_> {
         sub.entity = Some(spec);
         sub.map_contexts(outer);
         sub.class_body(spec, def, None);
+        self.mark_class_template_arg_uses(def);
     }
 
     /// The member functions of class `spec`, a just-instantiated class
@@ -2699,23 +2977,44 @@ impl Sema<'_, '_> {
     /// leaves it undefined (spec/sema-templates.md §4.6 "Points of
     /// instantiation", WP-490).
     pub(crate) fn note_var_referenced(&mut self, v: DeclId, loc: Loc) {
+        self.use_var_named_before(v, loc);
+        self.note_part_key_use(v, kiln_ast::written_refs::SubstKind::VarInit);
+    }
+
+    /// [`Self::note_var_referenced`] for a reference that was recorded or
+    /// shared: the expression that names `v` was formed before, and is not
+    /// formed again here. Its formation gave the substitution key of `v`'s
+    /// initializer its place (spec/ast.md §18.14.12), and this use gives it
+    /// no other (WP-5674).
+    pub(crate) fn use_var_named_before(&mut self, v: DeclId, loc: Loc) {
         // Neither an unevaluated operand nor a discarded statement
         // ([stmt.if]/2) odr-uses `v`: only a variable usable in constant
         // expressions is instantiated there (clang `DoMarkVarDeclReferenced`).
-        let odr = self.unevaluated == 0 && !self.in_discarded_statement();
-        // clang `isPotentiallyConstantEvaluatedContext`: an unevaluated
-        // operand written in the source (`decltype(A<int>::value)`)
-        // outside a constant-evaluated context needs only the declaration
-        // ([temp.inst]/4, /8). The contexts are counters, not a stack, so
-        // an unevaluated operand inside a constant-evaluated one
-        // (`static_assert(sizeof(A<int>::value))`), and any reference
-        // made while instantiating or checking constraints (whose atoms
-        // are constant-evaluated), still instantiates.
-        let decl_only = !odr
-            && self.unevaluated > 0
-            && !self.in_constant_evaluated()
-            && self.inst.stack.frames.is_empty();
-        self.note_var_reference(v, loc, odr, decl_only);
+        // Nor does the definition of a templated function or class
+        // ([temp.inst]/12), whose instantiation makes the reference again,
+        // nor a default argument or default member initializer, whose uses
+        // are made where it is used ([`Self::queue_default_arg_uses`]): the
+        // rule for functions ([`Self::mark_function_referenced_as`],
+        // WP-5674).
+        // A discarded default initializer holds the use back, and so does
+        // a template written in a discarded statement.
+        let odr = !self.in_unevaluated()
+            && !self.var_use_waits()
+            && !self.in_discarded_statement()
+            && !self.in_dependent_definition()
+            && !self.in_default_arg_uses()
+            && !self.in_discarded_default()
+            && !self.in_discarded_template();
+        if odr {
+            self.make_template_arg_uses_before(loc);
+        }
+        // [expr.const]/21: `v` is needed for constant evaluation only
+        // where the reference is potentially constant evaluated, which an
+        // unevaluated operand is not whatever encloses it (clang
+        // `isPotentiallyConstantEvaluatedContext`); such a reference needs
+        // only the declaration ([temp.inst]/4, /8).
+        let decl_only = !self.in_potentially_constant_evaluated();
+        self.note_var_reference_inner(v, loc, odr, decl_only);
     }
 
     /// A reference to variable `v` that a declaration image's importer
@@ -2728,6 +3027,11 @@ impl Sema<'_, '_> {
     /// the importer marked the reference unevaluated).
     pub(crate) fn note_var_rereferenced(&mut self, v: DeclId, loc: Loc, odr: bool) {
         self.note_var_reference(v, loc, odr, false);
+    }
+
+    /// [`Self::use_var_named_before`] for a use known to be an odr-use.
+    pub(crate) fn odr_use_var_named_before(&mut self, v: DeclId, loc: Loc) {
+        self.note_var_reference_inner(v, loc, true, false);
     }
 
     /// [`Self::note_var_referenced`] with its context decided: `odr`
@@ -2796,18 +3100,21 @@ impl Sema<'_, '_> {
                     });
                 }
             } else if self.is_implicit_var_spec(v)
-                && self.might_be_constant_var(v)
+                && (odr || self.might_be_constant_var(v))
                 && self.ast.decls.var(v).is_some_and(|x| x.init.is_none())
                 && self
                     .var_pattern_def(v)
                     .is_some_and(|d| self.ast.spec_info(v).is_some_and(|(_, i)| i.from != d))
             {
                 // Named before its template's definition, which is seen
-                // now: instantiated here, as the reference may need its
-                // value (clang `InstantiateVariableDefinition` finds the
-                // definition).
-                self.instantiate_late_var_spec(v, loc);
-                if self.ast.decls.var(v).is_some_and(|x| x.init.is_some()) {
+                // now. One that may be constant is instantiated here, as
+                // the reference may need its value (clang
+                // `InstantiateVariableDefinition` finds the definition);
+                // any other waits for the end of the translation unit
+                // (WP-5674).
+                if !self.might_be_constant_var(v) {
+                    self.queue_var_use(v, loc);
+                } else if self.instantiate_late_var_spec(v, loc) {
                     self.record_ref_var_inst(v);
                 }
             }
@@ -2838,7 +3145,7 @@ impl Sema<'_, '_> {
             // member that cannot be constant is queued like any other
             // definition (its initializer is instantiated by the
             // end-of-TU drain, in queue order; WP-186).
-            self.queue_instantiation(v, loc);
+            self.queue_var_use(v, loc);
         } else if constant {
             let first = self.ast.first(v);
             if self.ast.decls.var(first).is_some_and(|x| x.init.is_some())
@@ -2861,8 +3168,37 @@ impl Sema<'_, '_> {
                 self.queue_instantiation(v, loc);
             }
         } else {
+            self.queue_var_use(v, loc);
+        }
+    }
+
+    /// Queues the definition of `v`, which cannot be constant, for an
+    /// odr-use. One that an instantiation at the end of the translation unit
+    /// makes is served there, before the rest of the queue, although `v`
+    /// waits in it already: the initializer that reads `v` runs after `v`'s
+    /// (clang and GCC; WP-5674).
+    fn queue_var_use(&mut self, v: DeclId, loc: Loc) {
+        if self.inst.stack.drain_phase && self.inst.queued.contains(&v) {
+            let origin = self.inst.stack.origin_here();
+            self.inst.pending.push_back(super::pending::PendingInst { decl: v, poi: loc, origin });
+        } else {
             self.queue_instantiation(v, loc);
         }
+    }
+
+    /// Whether variable `v`, which the full-expression that ends here
+    /// odr-uses, was named only where its definition is not needed. Naming a
+    /// variable in an evaluated operand requests its definition at once
+    /// ([`Self::note_var_referenced`]), so this is the operand of a `typeid`:
+    /// it is named as an unevaluated operand, before its type shows that it
+    /// is evaluated ([`Sema::mark_operand_evaluated`]).
+    pub(crate) fn var_definition_not_requested(&self, v: DeclId) -> bool {
+        if self.inst.undefined_var_uses.get(&v).is_some_and(|&(_, used)| !used) {
+            return true;
+        }
+        (self.inst.member_defs.contains(&v) || self.inst.deferred_inits.contains(&v))
+            && !self.inst.queued.contains(&v)
+            && !self.might_be_constant_var(v)
     }
 
     /// clang `InstantiateVariableDefinition`'s `PassToConsumerRAII`: the
@@ -3286,6 +3622,9 @@ impl Sema<'_, '_> {
             // diagnoses the use, and a SFINAE use leaves the entry intact.
             return;
         };
+        if self.trait_computation_void() {
+            return;
+        }
         let _ = self.inst.deferred_nsdmis.remove(&f);
         if self.inst.fatal {
             self.invalidate(f);
@@ -3300,15 +3639,30 @@ impl Sema<'_, '_> {
         // one constructor may use it (spec/eval-session.md §5.1).
         let unit = self.sess_unit_begin();
         let parent = self.ast.decls.get(spec).ctx().unwrap_or(self.ast.tu);
+        let discarded = self.default_use_discarded();
+        let step = self.begin_trait_step();
+        let defer = self.inst.dependent_cast;
         self.in_inst_context(parent, |s| {
             let prev = s.act_on_start_delayed_class(spec);
-            let mut sub = Substituter::new(s, &args);
-            sub.entity = Some(spec);
-            sub.pairs = pairs;
-            sub.seed_enclosing_from(pattern, f);
-            sub.nsdmi(f, init);
+            s.in_default_context(f, discarded, |s| {
+                s.instantiating_default(f, defer, |s| {
+                    let mut sub = Substituter::new(s, &args);
+                    sub.entity = Some(spec);
+                    sub.pairs = pairs;
+                    sub.seed_enclosing_from(pattern, f);
+                    let outer_uses = sub.sema.begin_template_arg_uses(pattern);
+                    sub.nsdmi(f, init);
+                    sub.sema.end_template_arg_uses(outer_uses);
+                });
+            });
             s.act_on_finish_delayed_class(spec, prev);
         });
+        if self.end_trait_step(step, self.ast.decls.get(f).ctx()) {
+            // Failed, or valid with a value that rests on the failure.
+            self.clear_silent_failure(f, SubstFailedKind::OtherTrapped);
+            self.ast.decls.clear_field_init(f);
+            let _ = self.inst.deferred_nsdmis.insert(f, (spec, Some(init)));
+        }
         self.sess_window_end(crate::session::Key::Nsdmi(f), unit);
         self.pop_inst_frame();
     }
@@ -3488,6 +3842,13 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Whether a use made now belongs to the enclosing default argument
+    /// or default member initializer ([`Self::defer_default_use`]).
+    pub(crate) fn in_default_arg_uses(&self) -> bool {
+        let cur = self.func.as_ref().map(|s| s.decl);
+        self.inst.default_arg_uses.as_ref().is_some_and(|(at, _)| *at == cur)
+    }
+
     /// Records a use for the enclosing default argument. A function
     /// body reached while building the argument has its own use context.
     pub(crate) fn defer_default_use(&mut self, d: DeclId, loc: Loc) -> bool {
@@ -3496,6 +3857,12 @@ impl Sema<'_, '_> {
             && *at == cur
         {
             if uses.last() != Some(&(d, loc)) {
+                if uses.len() == uses.capacity() {
+                    // Before the list grows: at least half of what it may
+                    // hold is then free, so this costs a constant per use.
+                    keep_first_uses(uses);
+                    uses.reserve(uses.len().max(4));
+                }
                 uses.push((d, loc));
             }
             return true;
@@ -3503,25 +3870,74 @@ impl Sema<'_, '_> {
         false
     }
 
+    /// Before a default argument or default member initializer written in the
+    /// source: a context of its own (clang's `PotentiallyEvaluatedIfUsed`),
+    /// potentially evaluated also in the parameter of a lambda in an
+    /// unevaluated operand (`decltype([](auto, int i = v<4>) {})`): a call of
+    /// the closure uses the functions it names. Nor is it a part of the
+    /// `decltype` operand around the lambda. Returns the state for
+    /// [`Self::exit_default_init`] (WP-6464).
+    pub fn enter_default_init(&mut self) -> DefaultInitState {
+        let unevaluated = self.in_unevaluated();
+        let decltype_calls = std::mem::take(&mut self.decltype_calls);
+        self.decltype_calls.in_default_arg = decltype_calls.in_default_arg || unevaluated;
+        DefaultInitState { uses: self.begin_default_arg_uses(), decltype_calls }
+    }
+
+    /// After it: `arg` is the converted expression, if there is one.
+    pub fn exit_default_init(&mut self, state: DefaultInitState, arg: Option<kiln_ast::ExprId>) {
+        self.decltype_calls = state.decltype_calls;
+        self.end_default_arg_uses(state.uses, arg);
+    }
+
+    /// Whether a run-time behavior diagnostic is dropped in the default
+    /// argument of a lambda that stands in an unevaluated operand. clang
+    /// gives such a diagnostic to the function or lambda around it, which
+    /// drops it for a generic lambda and in a template; before clang 22 it
+    /// keeps the one outside a function (WP-6464).
+    pub(crate) fn operand_default_arg_quiet(&self) -> bool {
+        // Not for a member of a local class in a statement expression.
+        self.decltype_calls.in_default_arg
+            && self.in_template()
+            && self
+                .lambdas
+                .get(self.lambda_base..)
+                .and_then(|l| l.last())
+                .is_some_and(|l| !l.post_params && !l.body_open)
+            && (self.clang_compat >= 22
+                || self.func.is_some()
+                || self.kind_of(self.ctx).is_function())
+    }
+
     /// Begins a potentially evaluated default argument. References in
     /// the argument itself are replayed only when a call uses it.
-    pub fn begin_default_arg_uses(&mut self) -> Option<super::DefaultArgUses> {
+    ///
+    /// It is evaluated only where it is used
+    /// ([`Sema::enter_default_arg`]).
+    pub(crate) fn begin_default_arg_uses(&mut self) -> super::DefaultArgMark {
         let cur = self.func.as_ref().map(|s| s.decl);
-        self.inst.default_arg_uses.replace((cur, Vec::new()))
+        let uses = self.inst.default_arg_uses.replace((cur, Vec::new()));
+        super::DefaultArgMark { uses, eval: self.enter_default_arg() }
     }
 
     /// Ends a default argument, storing the uses with its converted
-    /// expression if parsing and conversion succeeded.
-    pub fn end_default_arg_uses(
+    /// expression if parsing and conversion succeeded: each once. An
+    /// initializer that uses another one twice in a discarded statement
+    /// is given that one's list twice ([`Sema::queue_default_arg_uses`]),
+    /// so lists that kept it would double with every level of nesting.
+    pub(crate) fn end_default_arg_uses(
         &mut self,
-        saved: Option<super::DefaultArgUses>,
+        saved: super::DefaultArgMark,
         arg: Option<kiln_ast::ExprId>,
     ) {
-        let uses = std::mem::replace(&mut self.inst.default_arg_uses, saved);
+        self.exit_declaration_initializer(saved.eval);
+        let uses = std::mem::replace(&mut self.inst.default_arg_uses, saved.uses);
         if let (Some(e), Some((_, uses))) = (arg, uses)
             && !uses.is_empty()
         {
-            self.inst.deferred_default_uses.entry(e).or_default().extend(uses);
+            let stored = self.inst.deferred_default_uses.entry(e).or_default();
+            stored.extend(uses);
+            keep_first_uses(stored);
         }
     }
 
@@ -3547,30 +3963,198 @@ impl Sema<'_, '_> {
         e
     }
 
+    /// Runs `instantiate`, the instantiation of `p`'s default argument or
+    /// default member initializer, inside the instantiation's context. It
+    /// is potentially evaluated on its own (clang's `SubstDefaultArgument`
+    /// and `InstantiateInClassInitializer` push `PotentiallyEvaluated`):
+    /// what it names is used now, also when the use of `p` is written in
+    /// another default argument or default member initializer, whose
+    /// held-back uses are not the instantiation's ([temp.inst]/11).
+    ///
+    /// An instantiation for a use in a discarded statement
+    /// (`discarded`, [`Sema::default_use_discarded`]) marks nothing: its
+    /// uses are held back for the uses of `p` elsewhere.
+    ///
+    /// [`Self::instantiating_default`] goes inside: it decides when the uses
+    /// are made, and its record starts with `p`.
+    pub(crate) fn in_default_context(
+        &mut self,
+        p: DeclId,
+        discarded: bool,
+        instantiate: impl FnOnce(&mut Self),
+    ) {
+        let outer = self.set_default_instantiation(Some(discarded));
+        if discarded {
+            let saved = self.begin_default_arg_uses();
+            instantiate(self);
+            let init = self.default_init_of(p);
+            self.end_default_arg_uses(saved, init);
+        } else {
+            let saved = self.inst.default_arg_uses.take();
+            instantiate(self);
+            self.inst.default_arg_uses = saved;
+        }
+        let _ = self.set_default_instantiation(outer);
+    }
+
+    /// Whether a use here of a default argument or default member
+    /// initializer belongs to a discarded statement ([stmt.if]/2), so that
+    /// what the initializer names is not used. In clang 22 it does, also
+    /// through the initializers instantiated for it; an unevaluated
+    /// operand in the statement does not, and a function defined for the
+    /// use has its own context, but not one written in the statement (a
+    /// local class's member function; a lambda has). Before clang 22 each
+    /// initializer is a context of its own that no statement discards.
+    pub(crate) fn default_use_discarded(&self) -> bool {
+        if self.in_discarded_trial() {
+            return true;
+        }
+        self.clang_compat >= 22
+            && !self.in_unevaluated()
+            && (self.func.as_ref().is_some_and(|f| f.discarded > 0 || f.in_discarded_class)
+                || self.in_discarded_default())
+    }
+
+    /// Runs `check`, the check of a C-style or functional cast whose operand
+    /// is value-dependent. clang keeps such a cast as a dependent one and
+    /// checks it at the instantiation (`CheckCXXCStyleCast`), so it uses
+    /// nothing here, and a default argument or default member initializer
+    /// that the check is the first to instantiate keeps its uses
+    /// ([`Self::instantiating_default`]) for [`Self::queue_default_arg_uses`]
+    /// (WP-5674).
+    pub(crate) fn checking_dependent_cast<R>(&mut self, check: impl FnOnce(&mut Self) -> R) -> R {
+        let outer = std::mem::replace(&mut self.inst.dependent_cast, true);
+        let saved = self.begin_default_arg_uses();
+        let r = check(self);
+        self.end_default_arg_uses(saved, None);
+        self.inst.dependent_cast = outer;
+        r
+    }
+
+    /// Runs `inst`, which instantiates the default argument of parameter `p`
+    /// or the default member initializer of field `p` in its own context. The
+    /// uses are made now, as in clang, unless `defer`: the instantiation is
+    /// one that clang does not make yet ([`Self::checking_dependent_cast`]).
+    /// The record then starts with `p` itself, until the uses are made.
+    pub(crate) fn instantiating_default(
+        &mut self,
+        p: DeclId,
+        defer: bool,
+        inst: impl FnOnce(&mut Self),
+    ) {
+        if !defer {
+            inst(self);
+            return;
+        }
+        self.inst.dependent_cast = true;
+        let saved = self.begin_default_arg_uses();
+        let _ = self.defer_default_use(p, Loc::INVALID);
+        inst(self);
+        self.end_default_arg_uses(saved, self.default_init_expr(p));
+        self.inst.dependent_cast = false;
+    }
+
+    /// Whether the current declaration context is dependent: the definition
+    /// of a templated function or class, whose instantiation makes the uses
+    /// written in it. A template head alone leaves its enclosing declaration
+    /// context nondependent. This includes the parameters of a namespace
+    /// function template, a namespace template alias, the initializer of a
+    /// variable template and a default template argument: a non-dependent use
+    /// there is made where it is written, as in clang (spec/sema-templates.md
+    /// §4.6). A requires-clause makes none: its uses wait for the check of the
+    /// constraint.
+    pub(crate) fn in_dependent_definition(&self) -> bool {
+        if !self.in_template() {
+            return false;
+        }
+        self.in_requires_clause() || self.in_dependent_context()
+    }
+
+    /// [`Sema::in_dependent_definition`] without the requires-clause: a
+    /// variable or function that a template argument names there is used where
+    /// it is written, also when the constraint is never checked.
+    pub(crate) fn in_dependent_context(&self) -> bool {
+        if self.behind_generic_lambda_params() {
+            return true;
+        }
+        let mut ctx = self.ast.redecl_context(self.context());
+        while self.kind_of(ctx) == DeclKind::RequiresExprBody {
+            let Some(parent) = self.ast.decls.get(ctx).ctx() else { break };
+            ctx = self.ast.redecl_context(parent);
+        }
+        self.is_dependent_decl_context(self.outside_default_arg_lambdas(ctx))
+    }
+
+    /// Whether an open generic lambda is past its parameters and before its
+    /// body: in its `noexcept`, return type or requires-clause. Its call
+    /// operator, a template, is the context there, as in clang, which enters it
+    /// at the end of the parameter list. Nothing written there is used before
+    /// the operator is instantiated (WP-6464, WP-6492).
+    pub(crate) fn behind_generic_lambda_params(&self) -> bool {
+        let mut inner = self.templ.heads.len();
+        for l in self.lambdas.get(self.lambda_base..).unwrap_or_default().iter().rev() {
+            // A head between this introducer and the next one is this lambda's.
+            // Once the body is open, the call operator is the declaration
+            // context and `is_dependent_decl_context` finds its template.
+            if l.post_params && !l.body_open && inner > l.heads {
+                return true;
+            }
+            inner = l.heads;
+        }
+        false
+    }
+
+    /// The template, or the namespace or function, around `ctx` when every open
+    /// template head is invented: a lambda that is not generic is then in the
+    /// declarator, `g(auto, int i = [] { return v<4>; }())`. clang 22 does not
+    /// take it for a part of the template, and its body, with the local
+    /// classes there, makes its uses where it is written; before, it is one,
+    /// as with a written head. A member function's default argument and
+    /// `noexcept` are parsed again under a written head
+    /// ([`Sema::act_on_reenter_template_scopes`]), as in clang (WP-6492).
+    fn outside_default_arg_lambdas(&self, ctx: DeclId) -> DeclId {
+        let heads = &self.templ.heads;
+        // With no open head the walk would pass only ordinary functions and
+        // classes, whose dependence is that of the context around them.
+        if self.clang_compat < 22 || heads.is_empty() || !heads.iter().all(|h| h.invented) {
+            return ctx;
+        }
+        let mut outer = ctx;
+        // A partial specialization is not reached: its own head is written.
+        while (self.kind_of(outer).is_function()
+            || self.kind_of(outer).payload() == PayloadClass::Record)
+            && self.ast.described_template(outer).is_none()
+            && self.ast.partial_spec_info(outer).is_none()
+            && let Some(parent) = self.ast.decls.get(outer).ctx()
+        {
+            outer = self.ast.redecl_context(parent);
+        }
+        outer
+    }
+
     /// A call uses parameter `p`'s default argument. Outside a dependent
     /// declaration context, queue the instantiations deferred while building it.
     pub(crate) fn queue_default_arg_uses(&mut self, p: DeclId) {
-        let Some(uses) = self.deferred_default_arg_uses(p) else { return };
-        if self.in_discarded_statement() {
+        let Some(uses) = self.deferred_default_arg_uses(p).map(<[_]>::to_vec) else { return };
+        // Left by a dependent cast: the first other use makes them, also in
+        // a template definition, as clang's instantiates the argument.
+        let left = uses.first().is_some_and(|&(d, _)| d == p);
+        let uses = uses[usize::from(left)..].to_vec();
+        if self.default_use_discarded() || self.inst.dependent_cast {
+            // Written in another initializer, which a use outside the
+            // discarded statement, or a later one, may still evaluate: held
+            // back with that one's.
+            for (d, at) in uses {
+                self.defer_default_use(d, at);
+            }
             return;
         }
-        if self.in_template() {
-            // A template head alone leaves its enclosing declaration
-            // context nondependent. This includes the parameters of a
-            // namespace function template and a namespace template alias.
-            let mut ctx = self.ast.redecl_context(self.context());
-            while self.kind_of(ctx) == DeclKind::RequiresExprBody {
-                let Some(parent) = self.ast.decls.get(ctx).ctx() else { break };
-                ctx = self.ast.redecl_context(parent);
-            }
-            if self.is_dependent_decl_context(ctx) {
-                return;
-            }
+        if self.in_dependent_definition() && !left {
+            return;
         }
         // Clang marks these references at the call even when the call
         // is written in another default argument. Replay them without
         // transferring the inner argument's uses to the outer one.
-        let uses = uses.to_vec();
         let saved = self.inst.default_arg_uses.take();
         let kind = if self.kind_of(p) == DeclKind::Field {
             kiln_ast::odr_uses::OdrUseKind::DefaultMemberInit
@@ -3579,6 +4163,9 @@ impl Sema<'_, '_> {
         };
         for (f, at) in uses {
             self.mark_used_as(f, Some(at), kind);
+            if self.kind_of(f) == DeclKind::Var {
+                self.note_var_reference(f, at, true, false);
+            }
             self.note_used_for_instantiation(f, at);
             self.note_undefined_use(f, at);
         }
@@ -3588,13 +4175,25 @@ impl Sema<'_, '_> {
     /// References recorded while parsing the default argument of parameter `p`
     /// or the default member initializer of field `p`.
     pub(crate) fn deferred_default_arg_uses(&self, p: DeclId) -> Option<&[(DeclId, Loc)]> {
-        let arg = self
-            .ast
-            .decls
-            .param(p)
-            .and_then(|x| x.default_arg)
-            .or_else(|| self.ast.decls.field(p).and_then(|x| x.init))?;
+        let arg = self.default_init_expr(p)?;
         self.inst.deferred_default_uses.get(&arg).map(Vec::as_slice)
+    }
+
+    /// The default argument of parameter `p` or default member initializer of
+    /// field `p`.
+    fn default_init_expr(&self, p: DeclId) -> Option<kiln_ast::ExprId> {
+        let decls = &self.ast.decls;
+        decls.param(p).and_then(|x| x.default_arg).or_else(|| decls.field(p).and_then(|x| x.init))
+    }
+}
+
+/// Drops the repeated uses of a default initializer. Marking one a second
+/// time does nothing, so the order in which definitions become pending is
+/// that of the first mentions.
+fn keep_first_uses(uses: &mut Vec<(DeclId, Loc)>) {
+    if uses.len() > 1 {
+        let mut seen = kiln_source::fx::FxHashSet::default();
+        uses.retain(|&u| seen.insert(u));
     }
 }
 
@@ -3651,6 +4250,7 @@ impl Substituter<'_, '_, '_> {
         // What the instantiated body of a `constexpr` function reads
         // (spec/ast.md §18.14.11).
         sub.sema.act_on_start_body_extent(f);
+        let outer_uses = sub.sema.begin_template_arg_uses(pdef);
         let mut inits_failed = false;
         if sub.sema.kind_of(f) == DeclKind::CXXConstructor {
             // The pattern's ctor-initializer, substituted and checked
@@ -3692,7 +4292,7 @@ impl Substituter<'_, '_, '_> {
             );
         }
         let discarded = std::mem::take(&mut sub.discarded);
-        sub.sema.mark_template_arg_uses(pdef, &discarded);
+        sub.sema.end_template_arg_uses(outer_uses);
         // After the body: a deduced return type is known
         // ([dcl.contract.res]/2).
         sub.function_contracts(f, pdef);
@@ -4097,7 +4697,10 @@ impl Substituter<'_, '_, '_> {
                 // invalid (a field, typedef or enumeration whose type
                 // fails) makes the specialization invalid.
                 invalid |= sub.sema.ast.decls.get(x).has(DeclFlags::INVALID);
-                sub.member_link(x, m);
+                // `enum_decl` recorded an enumeration, ahead of its enumerators.
+                if n.kind() != DeclKind::Enum {
+                    sub.member_link(x, m);
+                }
                 if let Some(l) = local.as_deref_mut() {
                     sub.collect_local_method(spec, x, m, l);
                 }
@@ -4181,6 +4784,10 @@ impl Substituter<'_, '_, '_> {
         let init =
             if ex.get(init).kind() == ExprKind::ExprWithCleanups { ex.operand(init) } else { init };
         self.sema.act_on_start_field_init(field);
+        // That of a local class is instantiated with the class, wherever the
+        // class is, and evaluated there (clang
+        // `InstantiateInClassInitializer`).
+        let eval = self.sema.enter_declaration_initializer();
         let style = self
             .sema
             .ast
@@ -4207,6 +4814,7 @@ impl Substituter<'_, '_, '_> {
         } else {
             self.sema.act_on_failed_field_init(field);
         }
+        self.sema.exit_declaration_initializer(eval);
     }
 
     /// A member class is declared with its class; its definition is
@@ -4545,7 +5153,12 @@ impl Substituter<'_, '_, '_> {
                 self.function_decl(m, DeclaratorContext::Member, None)?
             }
             DeclKind::UnresolvedUsingTypename => return self.member_using_typename(m, loc),
-            DeclKind::Typedef | DeclKind::TypeAlias => self.typedef_decl(m)?,
+            DeclKind::Typedef | DeclKind::TypeAlias => {
+                let mark = self.sema.begin_member_alias();
+                let alias = self.typedef_decl(m);
+                self.sema.end_member_alias(mark);
+                alias?
+            }
             DeclKind::StaticAssert => {
                 self.static_assert_decl(m)?;
                 return Ok(None);
@@ -4617,10 +5230,15 @@ impl Substituter<'_, '_, '_> {
                 self.member_explicit_class_spec(m)?
             }
             DeclKind::CXXRecord => self.member_class_decl(m)?,
-            DeclKind::ClassTemplate
-            | DeclKind::FunctionTemplate
-            | DeclKind::VarTemplate
-            | DeclKind::TypeAliasTemplate => self.member_template(m)?,
+            DeclKind::ClassTemplate | DeclKind::FunctionTemplate | DeclKind::VarTemplate => {
+                self.member_template(m)?
+            }
+            DeclKind::TypeAliasTemplate => {
+                let mark = self.sema.begin_member_alias();
+                let alias = self.member_template(m);
+                self.sema.end_member_alias(mark);
+                alias?
+            }
             // No other kind is in a class's member list
             // ([class.mem.general]/1): namespace-scope declarations
             // (`TranslationUnit`, `Namespace`, `NamespaceAlias`,

@@ -511,6 +511,56 @@ fn specifier_rows_survive_a_snapshot() {
     assert_eq!(restored, direct);
 }
 
+/// [dcl.constexpr]/1 (WP-5928): a friend that names a function template
+/// specialization changes nothing of the specialization's `constexpr` or
+/// `consteval`, also when the template comes from a module's declaration
+/// image and the friend is written by the importer.
+#[test]
+fn friend_specialization_keeps_an_image_templates_constexpr() {
+    let dir = scratch("friend-spec-image");
+    let unit = "export module fs;\n\
+                export template <class T> constexpr T f(T x) { return x; }\n\
+                export template <class T> consteval T now(T x) { return x; }\n\
+                export template <class T> T plain(T x) { return x; }\n";
+    std::fs::write(dir.join("fs.cppm"), unit).unwrap();
+    let friends = "import fs;\n\
+                   template <class T> struct A {\n\
+                     friend T f<T>(T);\n\
+                     friend T now<T>(T);\n\
+                     friend constexpr T plain<T>(T);\n\
+                   };\n\
+                   template struct A<int>;\n\
+                   struct B { friend long f<long>(long); friend long now<long>(long); };\n";
+    let valid = "static_assert(f(5) == 5 && now(5) == 5 && f(5L) == 5 && now(5L) == 5);\n\
+                 int arr[f(3)];\n\
+                 int run(int x) { return plain(x) + f(x); }\n";
+    std::fs::write(dir.join("use.cpp"), format!("{friends}{valid}")).unwrap();
+    let invalid = "static_assert(plain(5) == 5);\nint (*p)(int) = &now<int>;\n";
+    std::fs::write(dir.join("bad.cpp"), format!("{friends}{invalid}")).unwrap();
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let common = ["-std=c++20", compat, "-v", "-fkiln-bmi-image"];
+        let (code, _, err) =
+            kiln(&dir, &[&common[..], &["--precompile", "fs.cppm", "-o", "fs.pcm"]].concat());
+        assert_eq!(code, 0, "{err}");
+        assert!(err.contains("with a declaration image of "), "{err}");
+        let import = |file: &str| {
+            let (code, _, err) = kiln(
+                &dir,
+                &[&common[..], &["-fsyntax-only", "-fmodule-file=fs=fs.pcm", file]].concat(),
+            );
+            assert!(err.contains("imported 'fs' from its declaration image"), "{err}");
+            (code, err)
+        };
+        let (code, err) = import("use.cpp");
+        assert_eq!(code, 0, "{err}");
+        let (code, err) = import("bad.cpp");
+        assert_eq!(code, 1, "{err}");
+        assert_eq!(err.matches(" error: ").count(), 2, "{err}");
+        assert!(err.contains("non-constexpr function 'plain<int>' cannot be used"), "{err}");
+        assert!(err.contains("cannot take address of consteval function 'now<int>'"), "{err}");
+    }
+}
+
 /// §23.2 / §23.5 (WP-3732): unqualified friend decl-specifiers and their token
 /// locations survive a module declaration image round-trip.
 #[test]
@@ -1833,6 +1883,12 @@ fn block_declaration_and_friend_of_two_modules() {
              export template <class T> struct R { friend int hook(T); };\n",
         ),
         ("un.cpp", "import n;\nR<int> r;\n"),
+        (
+            "g.cppm",
+            "module;\nint f() { int hook(int); return 1; }\nexport module g;\n\
+             export template <class T> struct R { friend long hook(int); };\n",
+        ),
+        ("ug.cpp", "import g;\nR<int> r;\n"),
     ] {
         std::fs::write(dir.join(file), text).unwrap();
     }
@@ -1840,7 +1896,7 @@ fn block_declaration_and_friend_of_two_modules() {
         let run = |args: &[&str]| {
             kiln(&dir, &[&["-std=c++20", compat, "-v", "-fkiln-bmi-image"], args].concat())
         };
-        for m in ["m", "e", "n"] {
+        for m in ["m", "e", "n", "g"] {
             let (cppm, pcm) = (format!("{m}.cppm"), format!("{m}.pcm"));
             let (code, _, err) = run(&["--precompile", &cppm, "-o", &pcm]);
             assert_eq!(code, 0, "{err}");
@@ -1866,9 +1922,11 @@ fn block_declaration_and_friend_of_two_modules() {
                         declaration in module e";
             assert!(err.contains(want), "{file}\n{err}");
         }
-        for file in ["n.pcm", "n.cppm"] {
-            let (code, _, err) =
-                run(&["-fsyntax-only", &format!("-fmodule-file=n={file}"), "un.cpp"]);
+        // The friend sees the declarations of its template's unit: one of the
+        // module (`n`) and one of its global module fragment (`g`).
+        for (m, file) in [("n", "n.pcm"), ("n", "n.cppm"), ("g", "g.pcm"), ("g", "g.cppm")] {
+            let import = format!("-fmodule-file={m}={file}");
+            let (code, _, err) = run(&["-fsyntax-only", &import, &format!("u{m}.cpp")]);
             assert_eq!(code, 1, "{file}\n{err}");
             let want =
                 "error: functions that differ only in their return type cannot be overloaded";

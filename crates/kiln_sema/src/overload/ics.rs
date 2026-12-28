@@ -218,6 +218,19 @@ pub(crate) fn derived_to_base(from: QualType, to: QualType, rb: RefBinding) -> S
     s
 }
 
+/// How a referee relates to the type of an initializer
+/// ([dcl.init.ref]/4; [`Sema::ref_relation`]).
+#[derive(Clone, Copy)]
+pub(crate) struct RefRelation {
+    /// Reference-related.
+    pub related: bool,
+    /// Related as a base class to a class derived from it.
+    pub derived: bool,
+    /// Related only as similar types, and whether also compatible
+    /// ([`similar_ref_relation`]).
+    pub similar: Option<bool>,
+}
+
 impl Sema<'_, '_> {
     /// The [`ArgInfo`] of expression `e`.
     pub(crate) fn arg_info(&self, e: ExprId) -> ArgInfo {
@@ -453,7 +466,7 @@ impl Sema<'_, '_> {
     /// derived)`. A class template specialization `t2` is instantiated at
     /// `loc` first and a class still being defined is related to no base
     /// (clang `CompareReferenceRelationship`: [`Sema::complete_derived`]).
-    pub(crate) fn ref_related(&mut self, t1: QualType, t2: QualType, loc: Loc) -> (bool, bool) {
+    fn ref_related(&mut self, t1: QualType, t2: QualType, loc: Loc) -> (bool, bool) {
         if t1 == t2 || self.unknown_bound_of(t1, t2) {
             return (true, false);
         }
@@ -490,6 +503,41 @@ impl Sema<'_, '_> {
         self.ast.types.canonical(u)
     }
 
+    /// How the referee `t1` relates to `t2`, the type of an initializer,
+    /// both with their qualifiers ([dcl.init.ref]/4, clang
+    /// `CompareReferenceRelationship`). A reference initialized from an
+    /// expression and one initialized from a list of that one expression
+    /// ([dcl.init.list]/3.9) both ask here.
+    pub(crate) fn ref_relation(&mut self, t1: QualType, t2: QualType, at: Loc) -> RefRelation {
+        // Unqualified through arrays: `const int[3]` and `int[3]` are
+        // reference-related ([basic.type.qualifier]/3).
+        let u1 = self.unqualified_canonical(t1);
+        let u2 = self.unqualified_canonical(t2);
+        let (mut related, derived) = self.ref_related(u1, u2, at);
+        let mut similar = None;
+        if self.ast.types.is_function(u1) {
+            // A function lvalue binds a reference to the same function type
+            // without `noexcept` directly, as an identity ([dcl.init.ref]/4,
+            // [over.ics.ref]/1): it ranks like the exact match, so
+            // `n(void (&)(int) noexcept)` and `n(void (&)(int))` are
+            // ambiguous for a `noexcept` function (clang).
+            related = related || function_ref_compatible(self, u1, u2);
+        } else if !related && self.ast.types.as_record(u2).is_none() {
+            // CWG2352: similar types are reference-related, and compatible
+            // through a qualification conversion of pointers to them.
+            similar = similar_ref_relation(self, t1, t2);
+            related = similar.is_some();
+        }
+        let types = &self.ast.types;
+        if related
+            && !types.effective_quals(t1).contains(types.effective_quals(t2))
+            && self.unknown_bound_of(u1, u2)
+        {
+            related = false;
+        }
+        RefRelation { related, derived, similar }
+    }
+
     /// The conversion sequence binding reference type `to` to `a`
     /// ([over.ics.ref], clang `TryReferenceInit`).
     #[allow(clippy::too_many_lines, reason = "one step per bullet of [dcl.init.ref]/5")]
@@ -509,29 +557,12 @@ impl Sema<'_, '_> {
         let class_src = types.as_record(u2).is_some();
         let class_or_array = class_src || types.is_array(u2);
         let at = a.expr.map_or(Loc::INVALID, |e| self.begin_loc(e));
-        let (mut related, derived) = self.ref_related(u1, u2, at);
-        // A function lvalue binds a reference to the same function type
-        // without `noexcept` directly, as an identity ([dcl.init.ref]/4,
-        // [over.ics.ref]/1): it ranks like the exact match, so
-        // `n(void (&)(int) noexcept)` and `n(void (&)(int))` are
-        // ambiguous for a `noexcept` function (clang).
-        if is_fn && !related {
-            related = function_ref_compatible(self, u1, u2);
-        }
-        // CWG2352: similar types are reference-related, and compatible
-        // through a qualification conversion of pointers to them; a
-        // direct binding that adds qualifiers below the top level ranks as
-        // a qualification conversion (clang `NestedQualification`, its
+        // A direct binding that adds qualifiers below the top level ranks
+        // as a qualification conversion (clang `NestedQualification`, its
         // fix for the CWG2352 ranking defect: `f(const int *const &)` and
         // `f(const int *)` are ambiguous for an `int *`).
-        let mut similar_rel = None;
-        if !related && !is_fn && !class_src {
-            similar_rel = similar_ref_relation(self, t1, a.ty);
-            related = similar_rel.is_some();
-        }
-        if related && !q1.contains(q2) && self.unknown_bound_of(u1, u2) {
-            related = false;
-        }
+        let RefRelation { related, derived, similar: similar_rel } =
+            self.ref_relation(t1, a.ty, at);
         // An address space is a qualifier: compatible only into a superset
         // (clang `compatiblyIncludes`).
         let (s1, s2) = (self.ast.types.addr_space(t1), self.ast.types.addr_space(a.ty));
@@ -766,7 +797,8 @@ impl Sema<'_, '_> {
         let Some(slot) = self.ovl.lists.get_mut(i as usize) else {
             return Ics::bad(BadKind::InitList, QualType::ERROR, to);
         };
-        let empty = InitList { items: Vec::new(), lbrace: slot.lbrace, rbrace: slot.rbrace };
+        let empty =
+            InitList { items: Vec::new(), lbrace: slot.lbrace, rbrace: slot.rbrace, kept: false };
         let l = std::mem::replace(slot, empty);
         let r = self.list_ics(&l, to, opts);
         // A reference bound to a reference-related element fails as
@@ -816,9 +848,8 @@ impl Sema<'_, '_> {
             return None;
         }
         let a = self.arg_info(*e);
-        let (u1, u2) = (self.unqualified_canonical(r), self.unqualified_canonical(a.ty));
         let at = self.begin_loc(*e);
-        self.ref_related(u1, u2, at).0.then_some(a)
+        self.ref_relation(r, a.ty, at).related.then_some(a)
     }
 
     /// [over.ics.list]/9: the ICS of braced-init-list `l` to the
@@ -910,7 +941,7 @@ impl Sema<'_, '_> {
             // checks completeness first: an undefined
             // `std::initializer_list` is no conversion, WP-3846).
             if let Some(elem) = self.initializer_list_element(to) {
-                if !self.require_complete_silent(to, Loc::INVALID) {
+                if !self.require_complete_operand(to, |_| l.lbrace) {
                     return Ics::bad(BadKind::InitList, void_from, to);
                 }
                 let mut r = self.worst_element(l, elem, to, opts);
@@ -921,7 +952,7 @@ impl Sema<'_, '_> {
                 }
                 return r;
             }
-            if !self.require_complete_silent(to, Loc::INVALID) {
+            if !self.require_complete_operand(to, |_| l.lbrace) {
                 return Ics::bad(BadKind::InitList, void_from, to);
             }
             // /3: one element of the class or a class derived from it:
@@ -1192,7 +1223,8 @@ impl Sema<'_, '_> {
         if braced && *pos < items.len() {
             return Some(false);
         }
-        let empty = InitList { items: Vec::new(), lbrace: Loc::INVALID, rbrace: Loc::INVALID };
+        let empty =
+            InitList { items: Vec::new(), lbrace: Loc::INVALID, rbrace: Loc::INVALID, kept: false };
         for &(ety, f) in &elems[next..] {
             let Some(f) = f else { continue };
             if self.field_has_nsdmi(f) || self.is_anonymous_member(f) {
@@ -1704,6 +1736,12 @@ impl Sema<'_, '_> {
         r
     }
 
+    /// Where operand `a` is, for a note: `of` its expression. A braced list
+    /// is not asked for here: `list_ics_at` names its brace.
+    fn operand_loc(&self, a: &ArgInfo, of: impl FnOnce(&Self, ExprId) -> Loc) -> Loc {
+        a.expr.map_or(Loc::INVALID, |e| of(self, e))
+    }
+
     /// Fills `set` (kind `CopyInit` or `ConvToNonClass`, target `to`)
     /// with the constructors of a class `to` and the conversion functions
     /// of a class `a`.
@@ -1725,7 +1763,7 @@ impl Sema<'_, '_> {
             s.note_type_read(a.ty);
             s.note_type_read(to);
             if let Some(t) = s.ast.types.as_record(to)
-                && s.require_complete_silent(to, Loc::INVALID)
+                && s.require_complete_operand(to, |s| s.operand_loc(a, Sema::expr_loc))
             {
                 let first = opts.with(IcsOptions::SUPPRESS_UDC);
                 let n = set.cands.len();
@@ -1752,7 +1790,7 @@ impl Sema<'_, '_> {
                 }
             }
             if s.ast.types.as_record(a.ty).is_some()
-                && s.require_complete_silent(a.ty, Loc::INVALID)
+                && s.require_complete_operand(a.ty, |s| s.operand_loc(a, Sema::begin_loc))
             {
                 let fns = s.conversion_functions_all(a.ty);
                 for (found, f) in fns {
@@ -2341,7 +2379,7 @@ impl Sema<'_, '_> {
         lvalue: bool,
         opts: IcsOptions,
     ) -> Option<Ics> {
-        if !self.require_complete_silent(a.ty, Loc::INVALID) {
+        if !self.require_complete_operand(a.ty, |s| s.operand_loc(a, Sema::begin_loc)) {
             return None;
         }
         let fns = self.conversion_functions_all(a.ty);

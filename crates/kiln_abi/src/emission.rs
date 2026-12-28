@@ -26,8 +26,10 @@ use kiln_ast::templates::SpecKind;
 
 use crate::mangle;
 
+mod const_or_pure;
 mod modules;
 mod variables;
+pub use const_or_pure::ConstOrPure;
 pub use variables::VariableInstantiation;
 
 /// The command-line inputs of the emission rules. Optimization does not
@@ -236,7 +238,12 @@ impl<'a> Emit<'a> {
         let spec_any = |p: &dyn Fn(FnSpec) -> bool| {
             ast.redecls_of(first).any(|r| ast.decls.function(r).is_some_and(|x| p(x.spec)))
         };
-        if ast.redecls_of(first).any(|r| ast.decls.get(r).has(DeclFlags::DEPENDENT_CTX))
+        // One dependent redeclaration does not make the function dependent:
+        // a block-scope declaration in a template redeclares a function of
+        // the enclosing namespace ([basic.link]/6), and a qualified friend
+        // declaration in a class template its target. All of them do: a
+        // friend that a class template defines is not templated by its context.
+        if ast.redecls_of(first).all(|r| ast.decls.get(r).has(DeclFlags::DEPENDENT_CTX))
             || self.is_templated(first)
         {
             return Emission::NoSymbol(NoSymbol::Dependent);

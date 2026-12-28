@@ -545,6 +545,12 @@ pub(crate) struct OverloadScratch {
     /// built by clang's `BuildCallExpr`, so not the C++20 extension of a
     /// written ADL-only template-id ([`Sema::diagnose_adl_only_template_id`]).
     pub binding_get: Option<kiln_ast::ExprId>,
+    /// Not in a snapshot: scratch of a call being built. The name of a
+    /// protocol call sema makes (`begin`, `end`, `get`), found by
+    /// argument-dependent lookup only: its resolution keeps what the
+    /// lookup found for the token-less row (spec/ast.md §18.13.11).
+    #[snap(skip)]
+    pub protocol_call: Option<kiln_ast::ExprId>,
     /// The member access an overloaded member call resolved to
     /// ([`Sema::resolve_member_call`]): its `enable_if` conditions were
     /// checked by overload resolution, so the call does not check them

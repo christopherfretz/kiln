@@ -62,4 +62,5 @@ pub use print::{
     write_declarator, write_nns, write_nns_resolved, write_template_arg, write_template_name,
     write_type,
 };
+pub(crate) use print::{same_but_parm_names, write_parm_position};
 pub use profile_expr::deps_type_flags;
