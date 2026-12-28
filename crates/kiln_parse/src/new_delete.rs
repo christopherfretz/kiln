@@ -95,7 +95,9 @@ impl Parser<'_, '_> {
             }
         };
         let ty_place = self.s.performer_from_type_head(ty_head);
-        let mut end = self.tok_at(self.pos().saturating_sub(1)).span.lo;
+        // The type-id's last token as consumed: the second `>` of a split
+        // `>>`, where the token buffer still has the whole one (WP-6087).
+        let mut end = self.prev_lo();
         let init = if self.at(Punct::LParen) {
             let open = self.bump().span.lo;
             let mut args = Vec::new();

@@ -1,0 +1,175 @@
+Dumping spec_plain:
+FunctionTemplateDecl spec_plain
+|-TemplateTypeParmDecl referenced class depth 0 index 0 T
+|-FunctionDecl spec_plain 'int (T)'
+| |-ParmVarDecl referenced t 'T'
+| `-CompoundStmt
+|   |-DeclStmt
+|   | `-UsingDecl d::g
+|   `-ReturnStmt
+|     `-BinaryOperator '<dependent type>' '+'
+|       |-CallExpr '<dependent type>'
+|       | |-UnresolvedLookupExpr '<overloaded function type>' lvalue (ADL) = 'g'
+|       | `-DeclRefExpr 'T' lvalue ParmVar 't' 'T'
+|       `-CallExpr '<dependent type>'
+|         |-UnresolvedLookupExpr '<overloaded function type>' lvalue (ADL) = 'g'
+|         |-DeclRefExpr 'T' lvalue ParmVar 't' 'T'
+|         `-DeclRefExpr 'T' lvalue ParmVar 't' 'T'
+`-FunctionDecl used spec_plain 'int (int)'
+  |-ParmVarDecl used t 'int'
+  `-CompoundStmt
+    |-DeclStmt
+    | `-UsingDecl d::g
+    `-ReturnStmt
+      `-BinaryOperator 'int' '+'
+        |-CallExpr 'int'
+        | |-ImplicitCastExpr 'int (*)(int)' <FunctionToPointerDecay>
+        | | `-DeclRefExpr 'int (int)' lvalue Function 'g' 'int (int)' (UsingShadow 'g')
+        | `-ImplicitCastExpr 'int' <LValueToRValue>
+        |   `-DeclRefExpr 'int' lvalue ParmVar 't' 'int'
+        `-CallExpr 'int'
+          |-ImplicitCastExpr 'int (*)(int, int)' <FunctionToPointerDecay>
+          | `-DeclRefExpr 'int (int, int)' lvalue Function 'g' 'int (int, int)' (UsingShadow 'g')
+          |-ImplicitCastExpr 'int' <LValueToRValue>
+          | `-DeclRefExpr 'int' lvalue ParmVar 't' 'int'
+          `-ImplicitCastExpr 'int' <LValueToRValue>
+            `-DeclRefExpr 'int' lvalue ParmVar 't' 'int'
+
+Dumping spec_beside:
+FunctionTemplateDecl spec_beside
+|-TemplateTypeParmDecl referenced class depth 0 index 0 T
+|-FunctionDecl spec_beside 'int (T)'
+| |-ParmVarDecl referenced t 'T'
+| `-CompoundStmt
+|   |-DeclStmt
+|   | `-UsingDecl d::o
+|   |-DeclStmt
+|   | `-FunctionDecl o 'int (int, int)'
+|   |   |-ParmVarDecl 'int'
+|   |   `-ParmVarDecl 'int'
+|   `-ReturnStmt
+|     `-CallExpr '<dependent type>'
+|       |-UnresolvedLookupExpr '<dependent type>' lvalue (no ADL) = 'o'
+|       `-DeclRefExpr 'T' lvalue ParmVar 't' 'T'
+`-FunctionDecl used spec_beside 'int (int)'
+  |-ParmVarDecl used t 'int'
+  `-CompoundStmt
+    |-DeclStmt
+    | `-UsingDecl d::o
+    |-DeclStmt
+    | `-FunctionDecl o 'int (int, int)'
+    |   |-ParmVarDecl 'int'
+    |   `-ParmVarDecl 'int'
+    `-ReturnStmt
+      `-CallExpr 'int'
+        |-ImplicitCastExpr 'int (*)(int)' <FunctionToPointerDecay>
+        | `-DeclRefExpr 'int (int)' lvalue Function 'o' 'int (int)' (UsingShadow 'o')
+        `-ImplicitCastExpr 'int' <LValueToRValue>
+          `-DeclRefExpr 'int' lvalue ParmVar 't' 'int'
+
+Dumping spec_args:
+FunctionTemplateDecl spec_args
+|-TemplateTypeParmDecl referenced class depth 0 index 0 T
+|-FunctionDecl spec_args 'int (T)'
+| |-ParmVarDecl referenced t 'T'
+| `-CompoundStmt
+|   |-DeclStmt
+|   | `-UsingDecl d::g
+|   |-DeclStmt
+|   | `-VarDecl referenced p 'int (*)(T)' cinit
+|   |   `-UnaryOperator '<overloaded function type>' prefix '&' cannot overflow
+|   |     `-UnresolvedLookupExpr '<overloaded function type>' lvalue (no ADL) = 'g'
+|   `-ReturnStmt
+|     `-BinaryOperator '<dependent type>' '+'
+|       |-CallExpr '<dependent type>'
+|       | |-DeclRefExpr 'int (*)(T)' lvalue Var 'p' 'int (*)(T)'
+|       | `-DeclRefExpr 'T' lvalue ParmVar 't' 'T'
+|       `-CallExpr '<dependent type>'
+|         |-UnresolvedLookupExpr '<dependent type>' lvalue (ADL) = 'g'
+|         | `-TemplateArgument type 'T'
+|         `-DeclRefExpr 'T' lvalue ParmVar 't' 'T'
+`-FunctionDecl used spec_args 'int (int)'
+  |-ParmVarDecl used t 'int'
+  `-CompoundStmt
+    |-DeclStmt
+    | `-UsingDecl d::g
+    |-DeclStmt
+    | `-VarDecl used p 'int (*)(int)' cinit
+    |   `-UnaryOperator 'int (*)(int)' prefix '&' cannot overflow
+    |     `-DeclRefExpr 'int (int)' lvalue Function 'g' 'int (int)' (UsingShadow 'g')
+    `-ReturnStmt
+      `-BinaryOperator 'int' '+'
+        |-CallExpr 'int'
+        | |-ImplicitCastExpr 'int (*)(int)' <LValueToRValue>
+        | | `-DeclRefExpr 'int (*)(int)' lvalue Var 'p' 'int (*)(int)'
+        | `-ImplicitCastExpr 'int' <LValueToRValue>
+        |   `-DeclRefExpr 'int' lvalue ParmVar 't' 'int'
+        `-CallExpr 'int'
+          |-ImplicitCastExpr 'int (*)(int)' <FunctionToPointerDecay>
+          | `-DeclRefExpr 'int (int)' lvalue Function 'g' 'int (int)' (UsingShadow 'g')
+          `-ImplicitCastExpr 'int' <LValueToRValue>
+            `-DeclRefExpr 'int' lvalue ParmVar 't' 'int'
+
+Dumping spec_block:
+FunctionTemplateDecl spec_block
+|-TemplateTypeParmDecl referenced class depth 0 index 0 T
+|-FunctionDecl spec_block 'int (T)'
+| |-ParmVarDecl referenced t 'T'
+| `-CompoundStmt
+|   `-IfStmt constexpr
+|     |-BinaryOperator '<dependent type>' '!='
+|     | |-CXXUnresolvedConstructExpr 'T'
+|     | | `-IntegerLiteral 'int' 1
+|     | `-CXXUnresolvedConstructExpr 'T'
+|     |   `-IntegerLiteral 'int' 0
+|     `-CompoundStmt
+|       |-DeclStmt
+|       | `-UsingDecl d::g
+|       `-ReturnStmt
+|         `-CallExpr '<dependent type>'
+|           |-UnresolvedLookupExpr '<overloaded function type>' lvalue (ADL) = 'g'
+|           `-DeclRefExpr 'T' lvalue ParmVar 't' 'T'
+`-FunctionDecl used spec_block 'int (int)'
+  |-ParmVarDecl used t 'int'
+  `-CompoundStmt
+    `-IfStmt constexpr
+      |-ConstantExpr 'bool' value=true
+      | `-BinaryOperator 'bool' '!='
+      |   |-CXXFunctionalCastExpr 'int' functional cast to int <NoOp>
+      |   | `-IntegerLiteral 'int' 1
+      |   `-CXXFunctionalCastExpr 'int' functional cast to int <NoOp>
+      |     `-IntegerLiteral 'int' 0
+      `-CompoundStmt
+        |-DeclStmt
+        | `-UsingDecl d::g
+        `-ReturnStmt
+          `-CallExpr 'int'
+            |-ImplicitCastExpr 'int (*)(int)' <FunctionToPointerDecay>
+            | `-DeclRefExpr 'int (int)' lvalue Function 'g' 'int (int)' (UsingShadow 'g')
+            `-ImplicitCastExpr 'int' <LValueToRValue>
+              `-DeclRefExpr 'int' lvalue ParmVar 't' 'int'
+
+Dumping spec_directive:
+FunctionTemplateDecl spec_directive
+|-TemplateTypeParmDecl referenced class depth 0 index 0 T
+|-FunctionDecl spec_directive 'int (T)'
+| |-ParmVarDecl referenced t 'T'
+| `-CompoundStmt
+|   |-DeclStmt
+|   | `-UsingDirectiveDecl Namespace 'd'
+|   `-ReturnStmt
+|     `-CallExpr '<dependent type>'
+|       |-UnresolvedLookupExpr '<overloaded function type>' lvalue (ADL) = 'g'
+|       `-DeclRefExpr 'T' lvalue ParmVar 't' 'T'
+`-FunctionDecl used spec_directive 'int (int)'
+  |-ParmVarDecl used t 'int'
+  `-CompoundStmt
+    |-DeclStmt
+    | `-UsingDirectiveDecl Namespace 'd'
+    `-ReturnStmt
+      `-CallExpr 'int'
+        |-ImplicitCastExpr 'int (*)(int)' <FunctionToPointerDecay>
+        | `-DeclRefExpr 'int (int)' lvalue Function 'g' 'int (int)' (FunctionTemplate 'g')
+        `-ImplicitCastExpr 'int' <LValueToRValue>
+          `-DeclRefExpr 'int' lvalue ParmVar 't' 'int'
+

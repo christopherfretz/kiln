@@ -33,8 +33,9 @@ in the scratch directory. The outcome is one of:
 The table (TSV: name, header, outcome, builtin-or-message) is written to
 `--out`; a summary, the unsupported builtins grouped by lowering shape with
 the number of intrinsics each blocks, goes to stdout. Jobs draw tokens from
-the make jobserver in MAKEFLAGS (`--jobserver-auth=fifo:PATH`) when there
-is one, `-j` workers at most.
+the make jobserver in MAKEFLAGS (`--jobserver-auth=fifo:PATH`, PATH a fifo or
+the terminal device of a managed job server) when there is one, `-j` workers
+at most.
 
 Usage: scripts/neon-intrinsic-census.py --kiln <kiln++> --scratch <dir>
            --out <table.tsv> [--clang clang++-22] [-j N] [--only REGEX]
@@ -47,9 +48,12 @@ import os
 import pathlib
 import re
 import signal
+import stat
 import subprocess
 import sys
+import termios
 import threading
+import time
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 HEADERS = ["arm_neon.h", "arm_fp16.h", "arm_acle.h"]
@@ -187,45 +191,148 @@ def feature_names(err):
 
 
 class Jobserver:
+    # How long the end waits for a worker in `read`, in seconds: while one is
+    # awake, while the system does not say, while all look asleep. The values
+    # and their reasons are xtask's (spec/harness.md "Jobserver", The end of
+    # the process). LIMIT ends the process should a write block.
+    AWAKE, UNKNOWN, ASLEEP, LIMIT = 2, 0.2, 0.05, 5
+
     def __init__(self):
         m = re.search(r"--jobserver-auth=fifo:(\S+)", os.environ.get("MAKEFLAGS", ""))
         self.fd = None
         if m and os.path.exists(m.group(1)):
-            self.fd = os.open(m.group(1), os.O_RDWR)
+            self.fd = self.open(m.group(1))
         self.lock = threading.Lock()
+        self.turn = threading.Condition(self.lock)  # the implicit token came free
         self.free_implicit = True
+        self.gone = False  # the server closed its terminal
         self.held = []
-        # A killed census hands its tokens back to the shared pool.
-        for sig in (signal.SIGTERM, signal.SIGINT):
+        self.readers = set()  # the threads in `read`: each may have a byte that is not in `held` yet
+        self.ending = False
+        # Under `nohup` a hang-up is ignored, and stays so.
+        hangup = [] if signal.getsignal(signal.SIGHUP) == signal.SIG_IGN else [signal.SIGHUP]
+        for sig in (signal.SIGTERM, signal.SIGINT, *hangup):
             signal.signal(sig, self.bail)
 
+    @staticmethod
+    def open(path):
+        """A fifo, or a terminal in raw mode (with echo, a token written back
+        would come round again); anything else is no job server."""
+        mode = os.stat(path).st_mode
+        if stat.S_ISFIFO(mode):
+            return os.open(path, os.O_RDWR)
+        if stat.S_ISCHR(mode):
+            fd = os.open(path, os.O_RDWR | os.O_NOCTTY)
+            if os.isatty(fd):
+                a = termios.tcgetattr(fd)
+                iflag, oflag, lflag, cc = a[0], a[1], a[3], a[6]
+                translate = termios.ISTRIP | termios.INLCR | termios.IGNCR | termios.ICRNL | termios.IXON \
+                    | termios.PARMRK
+                line = termios.ECHO | termios.ECHONL | termios.ICANON | termios.ISIG | termios.IEXTEN
+                if not (iflag & translate or oflag & termios.OPOST or lflag & line) \
+                        and (cc[termios.VMIN], cc[termios.VTIME]) == (1, 0):
+                    return fd
+            os.close(fd)
+        print(f"warning: cannot use job server {path} (neither a fifo nor a terminal device in raw mode)",
+              file=sys.stderr)
+        return None
+
     def bail(self, *_):
+        """Ends a census that gets SIGTERM, SIGINT or SIGHUP, and gives every
+        token back to the shared pool first. A worker that waits in `read` can
+        still take one, also one just written here. It writes that one back
+        and stops, and the process waits for this (`settle`). A token can
+        still be lost: one that comes in between the last look and the end,
+        and, with several workers in `read` and a server that answers late, one
+        that a worker wrote back after the wait began (WP-6129). SIGKILL loses
+        all of them. Compilers that run are not stopped and can outlive the
+        script. Until the end, a probe that holds a token can start the
+        compilers it has left."""
+        for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+            signal.signal(sig, signal.SIG_IGN)  # `timeout` sends its signal twice
+        signal.alarm(self.LIMIT)
         with self.lock:
+            self.ending = True
             for t in self.held:
-                os.write(self.fd, t)
-            self.held.clear()
+                self.give_back(t)
+            start = time.monotonic()
+            while self.readers and time.monotonic() - start < self.settle():
+                self.turn.wait(0.001)
         os._exit(1)
 
+    def settle(self):
+        """How long `bail` waits for the workers in `read`."""
+        limit = self.ASLEEP
+        for thread in self.readers:
+            try:
+                task = pathlib.Path(f"/proc/self/task/{thread}")
+                state = (task / "stat").read_text().rpartition(")")[2].split()[0]
+                call = (task / "syscall").read_text().split()
+            except OSError:
+                limit = max(limit, self.UNKNOWN)
+                continue
+            if state != "S" or call[1:2] != [hex(self.fd)]:
+                return self.AWAKE
+        return limit
+
+    def stop_if_ending(self):
+        """With the lock held: a worker of a killed census that comes here
+        begins no further probe and gives back nothing more, and waits for the
+        end. Only `acquire` and `release` ask: the compilers of a probe that
+        has its token do not (WP-6129)."""
+        while self.ending:
+            self.turn.wait()
+
     def acquire(self):
+        """The token to `release`: None is the implicit one (or no job server)."""
         with self.lock:
+            self.stop_if_ending()
             if self.free_implicit:
                 self.free_implicit = False
                 return None
-        if self.fd is None:
-            return None
-        t = os.read(self.fd, 1)
+            if self.fd is None:
+                return None
+            gone = self.gone
+            if not gone:
+                self.readers.add(threading.get_native_id())
+        if not gone:
+            try:
+                t = os.read(self.fd, 1)
+            except OSError:  # a terminal closed during the read; closed before it, it reads as ended
+                t = b""
+            with self.lock:
+                if t and self.ending:
+                    self.give_back(t)
+                self.readers.remove(threading.get_native_id())
+                self.stop_if_ending()
+                if t:
+                    self.held.append(t)
+                    return t
+                if not self.gone:
+                    self.gone = True
+                    print("warning: the job server is gone; going on with the implicit token only, "
+                          "one compiler at a time", file=sys.stderr)
         with self.lock:
-            self.held.append(t)
-        return t
+            while not self.free_implicit:
+                self.turn.wait()
+            self.free_implicit = False
+            return None
 
     def release(self, tok):
-        if tok is None:
-            with self.lock:
+        with self.lock:
+            self.stop_if_ending()
+            if tok is None:
                 self.free_implicit = True
-        elif self.fd is not None:
-            with self.lock:
+                self.turn.notify()
+            else:
+                self.give_back(tok)  # with the lock held, so that `bail` finds it in `held` or in the pool
                 self.held.remove(tok)
+
+    def give_back(self, tok):
+        try:
             os.write(self.fd, tok)
+        except OSError:  # a terminal whose server is gone
+            pass
 
 
 def run(cmd):

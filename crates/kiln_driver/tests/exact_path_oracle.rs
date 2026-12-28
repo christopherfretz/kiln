@@ -9231,6 +9231,109 @@ fn stage2_r5_item12_in_place_edits() {
     }
 }
 
+/// Rule C-sema (WP-5556): a source-location builtin in a macro invocation
+/// reads the position of the invocation's last token, so a respelling
+/// between the invocation's start and its `)` shifts the value, in a kept
+/// and in a moved declaration; one after the `)` does not.
+#[test]
+fn builtin_in_a_macro_invocation_reads_its_last_token() {
+    let dir = Scratch::new("s2-r5-macro-end");
+    let code = concat!(
+        "#define ID(c) c\n",
+        "namespace A { constexpr unsigned v = 1; }\n",
+        "unsigned g() { return ID(__builtin_COLUMN() + A::v) + A::v; }\n",
+        "namespace N { unsigned f() { return ID(__builtin_COLUMN() + A::v); } }\n",
+        "namespace N { }\n",
+    );
+    let main = dir.write("t.cpp", code);
+    let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+    let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+        let cfg = ExactPathConfig::from_front_end(fe);
+        let run = |edit: &ExactPathEdit| {
+            let mut seen = None;
+            let rep = run_exact_path(
+                fe.ast,
+                fe.sm,
+                &cfg,
+                "kiln++",
+                &cl,
+                opts_with_extents(),
+                edit,
+                |u| {
+                    seen = Some((u.line_file_notes.to_vec(), u.kept_line_shifts.to_vec()));
+                },
+            )
+            .expect("respelling a qualifier must succeed");
+            assert_eq!(rep.report.errors, 0);
+            seen.expect("the unit was built")
+        };
+        let respell = |nth: usize| {
+            let at = u32_of(code.match_indices("A::v").nth(nth).unwrap().0);
+            ExactPathEdit {
+                file_edits: vec![FileEdit {
+                    path: main.clone(),
+                    replacements: vec![TextReplacement {
+                        start: at,
+                        end: at + 4,
+                        text: "::A::v".to_owned(),
+                    }],
+                }],
+                moves: Vec::new(),
+                paste_floor: None,
+            }
+        };
+        // Inside the invocation: its `)` was at 3:51.
+        let (notes, shifts) = run(&respell(0));
+        assert!(notes.is_empty(), "{notes:?}");
+        assert_eq!(shifts.len(), 1, "{shifts:?}");
+        assert_eq!((shifts[0].uses, shifts[0].declarations), (1, 1));
+        assert_eq!(shifts[0].sample_locations, [(3, 51)]);
+        // After it.
+        let (notes, shifts) = run(&respell(1));
+        assert!(notes.is_empty() && shifts.is_empty(), "{notes:?} {shifts:?}");
+
+        // Moved to the same columns of the next line but for the respelling:
+        // the line did not enter the value, the column did.
+        let f = named(fe.ast, DeclKind::Function, "f")[0];
+        let fr = fe.ast.decl_extents.decl_file_range(f, fe.sm).unwrap();
+        let old = &code[fr.start as usize..fr.end as usize];
+        for (text, notes_want) in [
+            (old.to_owned(), vec![]),
+            (
+                old.replace("A::v", "::A::v"),
+                vec![MovedLineFileNote { decl: f, kind: LineFileMacroKind::Column, count: 1 }],
+            ),
+        ] {
+            let ins = u32_of(code.rfind("namespace N {").unwrap() + "namespace N {".len());
+            let target_start = ins + 1 - (fr.end - fr.start);
+            let edit = ExactPathEdit {
+                file_edits: vec![FileEdit {
+                    path: main.clone(),
+                    replacements: vec![
+                        TextReplacement::delete(fr.start, fr.end),
+                        TextReplacement { start: ins, end: ins, text: format!(" {text}") },
+                    ],
+                }],
+                moves: vec![MovedDecl {
+                    decl: f,
+                    target_file: main.clone(),
+                    target_start,
+                    target_end: target_start + u32_of(text.len()),
+                }],
+                paste_floor: None,
+            };
+            let (notes, shifts) = run(&edit);
+            assert_eq!(notes, notes_want);
+            assert!(shifts.is_empty(), "{shifts:?}");
+        }
+    })
+    .unwrap();
+    assert_eq!(r.errors, 0);
+}
+
 /// Stage-2 r5 T-oracle (spec/ast.md §4.3.3, Rule T): preprocesses `P` and `P'`
 /// with `token_table = true` and compares the exact preprocessed token streams
 /// on every moved range and every kept range, replacing coordinate builtins

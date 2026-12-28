@@ -76,7 +76,12 @@ pub fn is_source(input: &Input) -> bool {
     if input.lang.is_some() || input.asm.is_some() || input.path == "-" {
         return true;
     }
-    let ext = Path::new(&input.path).extension().and_then(|e| e.to_str()).unwrap_or("");
+    is_source_path(&input.path)
+}
+
+/// Whether the extension of `path` is one of a C or C++ source or header.
+pub(crate) fn is_source_path(path: &str) -> bool {
+    let ext = Path::new(path).extension().and_then(|e| e.to_str()).unwrap_or("");
     matches!(
         ext,
         "c" | "i"
@@ -229,6 +234,11 @@ fn codegen_flag_options(a: &Args, cpu: Option<String>, x86: bool) -> CodegenOpti
         trapv_handler: f.trapv_handler(),
         wrapv_pointer: f.wrapv_pointer(a.predef.clang_compat == ClangCompat::Clang22),
         null_pointer_is_valid: f.null_pointer_is_valid(),
+        finite_loops: f.finite_loops,
+        stack_reuse: f.stack_reuse,
+        lifetime_dse: f.lifetime_dse,
+        disable_tail_calls: f.disable_tail_calls,
+        function_align: f.function_align(),
         no_builtin: a.no_builtin(),
         no_builtin_fns: a.no_builtin_fns(),
         target_cpu: cpu,
@@ -471,6 +481,7 @@ impl CodegenJob<'_> {
             written_refs: a.written_refs || crate::env::verify_written_refs(&a.env),
             written_ref_keys: a.written_ref_keys,
             written_ref_marks: a.written_ref_marks,
+            omit_completion_places: a.omit_completion_places,
             discard_check: a.discard_check.clone(),
             static_init_facts: a.static_init_facts || crate::env::static_init_facts(&a.env),
             fn_names: a.fn_names,
@@ -478,6 +489,9 @@ impl CodegenJob<'_> {
             drain_inst_chains: a.drain_inst_chains,
             fn_names_verify: crate::env::fn_names_verify(&a.env),
             decl_order_verify: crate::env::decl_order_verify(&a.env),
+            verify_lexical_lists: crate::env::verify_lexical_lists(&a.env),
+            fault_lexical_lists: crate::env::fault_lexical_lists(&a.env),
+            verify_held_vars: crate::env::verify_held_vars(&a.env),
             decl_extents: a.decl_extents,
             ns_layout: !a.no_ns_layout,
             clause_extents: a.clause_extents,
@@ -614,21 +628,15 @@ impl CodegenJob<'_> {
         if a.dump_written_refs {
             tu.ast.written_refs.set_raw_dump(crate::env::wref_raw(&a.env));
             tu.ast.written_refs.set_spelling_dump(a.dump_written_ref_spellings);
+            tu.ast.written_refs.set_entity_dump(a.dump_key_entities);
             out.dumps.push_str(&tu.ast.written_refs.dump(&tu.ast, sm, main_id));
         }
         if a.dump_selection_coverage {
             out.dumps.push_str(&tu.ast.written_refs.dump_selection_coverage(&tu.ast, sm, main_id));
         }
         if a.dump_written_ref_census {
-            out.dumps.push_str(&tu.ast.written_refs.dump_census(&tu.ast));
-            if !tu.shadow_failed_repeat_mismatches.is_empty() {
-                use std::fmt::Write as _;
-                let _ = writeln!(
-                    out.dumps,
-                    "census-shadow-repeat-mismatches {}",
-                    tu.shadow_failed_repeat_mismatches.len()
-                );
-            }
+            let mismatches = tu.shadow_failed_repeat_mismatches.len();
+            out.dumps.push_str(&crate::written_ref_keys::written_ref_census(&tu.ast, mismatches));
         }
         if a.dump_deduction_inputs {
             out.dumps.push_str(&tu.ast.written_refs.dump_deduction_inputs(&tu.ast, sm, main_id));
@@ -785,9 +793,10 @@ impl CodegenJob<'_> {
         }
         // After IR generation too: it can evaluate more constants.
         job.write_image_reports(sm, tu.image_census.as_ref(), engine);
-        a.constexpr.write_report(&tu.oven, sm, engine);
+        a.write_discard_log(tu.discard_log.as_ref(), engine);
+        a.constexpr.write_report(&a.input_files, &tu.oven, sm, engine);
         let mut err = job.stderr.clone();
-        a.constexpr.write_profile(&tu.oven, &tu.ast, sm, main_id, engine, &mut err);
+        a.constexpr.write_profile(&a.input_files, &tu.oven, &tu.ast, sm, main_id, engine, &mut err);
         if !tu.inst_report.is_empty() {
             engine.flush();
             let mut err = job.stderr.clone();
@@ -856,13 +865,23 @@ pub(crate) fn print_ir(module: Module) -> String {
     text
 }
 
+/// The `(notes, data)` files of `input` ([`CoverageFlags::gcov_files`]).
+///
+/// [`CoverageFlags::gcov_files`]: crate::coverage_flags::CoverageFlags::gcov_files
+fn gcov_files(a: &Args, input: &str) -> (String, String) {
+    a.coverage.gcov_files(input, a.output.as_deref(), Phase::of(a) == Phase::Link, &cwd_text(a))
+}
+
+/// The working directory of the jobs, as text.
+fn cwd_text(a: &Args) -> String {
+    a.work_dir.current().map(|d| d.display().to_string()).unwrap_or_default()
+}
+
 /// The codegen coverage options of the compile of `input` (WP-941).
 fn coverage_options(a: &Args, input: &str) -> kiln_codegen::CoverageOptions {
     let c = &a.coverage;
-    let cwd = a.work_dir.current().map(|d| d.display().to_string()).unwrap_or_default();
     let gcov = c.gcov().then(|| {
-        let (notes, data) =
-            c.gcov_files(input, a.output.as_deref(), Phase::of(a) == Phase::Link, &cwd);
+        let (notes, data) = gcov_files(a, input);
         (
             if c.gcov_notes() { notes } else { String::new() },
             if c.gcov_data() { data } else { String::new() },
@@ -879,7 +898,7 @@ fn coverage_options(a: &Args, input: &str) -> kiln_codegen::CoverageOptions {
             .flatten()
             .filter(|p| !p.is_empty() && !a.disable_llvm_passes),
         mapping: c.mapping(),
-        comp_dir: c.comp_dir.clone().unwrap_or(cwd),
+        comp_dir: c.comp_dir.clone().unwrap_or_else(|| cwd_text(a)),
         prefix_map: c.prefix_map.clone(),
         skipped: Vec::new(),
         expanded: Vec::new(),
@@ -969,6 +988,32 @@ enum Dest {
     Pipe,
 }
 
+/// Writes the `-MJ` fragment of a compile, if asked for; false if that
+/// failed.
+fn write_cdb(
+    args: &Args,
+    tc: &Toolchain,
+    inputs: &[&Input],
+    phase: Phase,
+    temp: &TempDir,
+    drv: &DiagEngine<'_>,
+) -> bool {
+    if args.deps.cdb_fragment.is_none() {
+        return true;
+    }
+    let mut jobs = Vec::new();
+    for (n, &input) in inputs.iter().enumerate().filter(|(_, i)| is_source(i)) {
+        // As `plan`: a link compiles each source to a temporary object.
+        let output = if phase == Phase::Link {
+            temp.file(&format!("{n}-{}", default_output(&input.path, Phase::Object)))
+        } else {
+            args.output.clone().unwrap_or_else(|| default_output(&input.path, phase))
+        };
+        jobs.push(crate::cdb::CdbJob { input, output: Some(output) });
+    }
+    crate::cdb::write(args, tc, &jobs, drv)
+}
+
 /// Runs the codegen path over `inputs` (which exist); returns the exit
 /// status.
 pub fn compile(
@@ -1036,26 +1081,14 @@ pub fn compile(
     };
     let temp = TempDir::new();
     let plan = plan(args, tc, inputs, phase, &temp, hod.as_ref());
-    if args.deps.cdb_fragment.is_some() {
-        let jobs: Vec<_> = inputs
-            .iter()
-            .enumerate()
-            .filter(|(_, i)| is_source(i))
-            .map(|(n, &input)| {
-                // As `plan`: a link compiles each source to a temporary
-                // object.
-                let output = if phase == Phase::Link {
-                    temp.file(&format!("{n}-{}", default_output(&input.path, Phase::Object)))
-                } else {
-                    args.output.clone().unwrap_or_else(|| default_output(&input.path, phase))
-                };
-                crate::cdb::CdbJob { input, output: Some(output) }
-            })
-            .collect();
-        crate::cdb::write(args, tc, &jobs, &drv);
+    // As clang, no job runs without the file of `-MJ`.
+    if !write_cdb(args, tc, inputs, phase, &temp, &drv) {
+        temp.remove();
+        drv.flush();
+        return 1;
     }
     if args.print_commands {
-        print_version(&mut io.stderr, tc, None);
+        print_version(&mut io.stderr, tc, args, false);
         let mut err = io.stderr.clone();
         for step in &plan {
             let _ = err.write_all(render(step, true).as_bytes());
@@ -1262,7 +1295,7 @@ fn plan<'a>(
             Phase::Bitcode => {
                 steps.push(Step::Frontend { input, dest: Dest::Pipe, hod: None });
                 let mut cmd = Command::new(tc, Tool::LlvmAs);
-                cmd.arg("-o").arg(out()).arg("-");
+                cmd.output(out()).arg("-");
                 steps.push(Step::External { cmd, piped: true });
             }
             Phase::Assembly | Phase::Object => {
@@ -1277,7 +1310,7 @@ fn plan<'a>(
                     && let Some(z) = args.debug.compression()
                 {
                     let mut cmd = Command::new(tc, Tool::Objcopy);
-                    cmd.arg(format!("--compress-debug-sections={}", z.name())).arg(out());
+                    cmd.arg(format!("--compress-debug-sections={}", z.name())).in_place(out());
                     steps.push(Step::External { cmd, piped: false });
                 }
             }
@@ -1388,7 +1421,7 @@ fn assembler(args: &Args, tc: &Toolchain, source: &str, out: String) -> Command 
         }
     }
     cmd.arg("-Qunused-arguments").arg("-c").arg("-x").arg("assembler").arg(source);
-    cmd.arg("-o").arg(out);
+    cmd.output(out);
     cmd
 }
 
@@ -1777,7 +1810,7 @@ fn lto_passes(args: &Args, tc: &Toolchain) -> Option<Vec<Command>> {
 fn lto_writer(args: &Args, tc: &Toolchain, out: String) -> Command {
     if args.disable_llvm_passes {
         let mut cmd = Command::new(tc, Tool::LlvmAs);
-        cmd.arg("-o").arg(out).arg("-");
+        cmd.output(out).arg("-");
         return cmd;
     }
     let mut cmd = Command::new(tc, Tool::Opt);
@@ -1798,7 +1831,7 @@ fn lto_writer(args: &Args, tc: &Toolchain, out: String) -> Command {
     } else {
         cmd.arg("-module-summary");
     }
-    cmd.arg("-o").arg(out).arg("-");
+    cmd.output(out).arg("-");
     cmd
 }
 
@@ -1813,6 +1846,9 @@ fn sanitizer_passes(args: &Args, tc: &Toolchain) -> Option<(String, Vec<String>)
     s.optimizer_last(opt_level(args.opt_flag.as_deref()))
 }
 
+/// The pass that writes a `.gcno` file.
+const GCOV_PASS: &str = "insert-gcov-profiling";
+
 /// clang's coverage passes (WP-941, spec/codegen.md "Instrumentation"):
 /// `GCOVProfilerPass` then `InstrProfilingLoweringPass` at the pipeline
 /// start extension point, and their `cl::opt` flags.
@@ -1821,7 +1857,7 @@ fn coverage_passes(args: &Args) -> Option<(String, Vec<String>)> {
     let mut passes = Vec::new();
     let mut flags = Vec::new();
     if c.gcov() {
-        passes.push("insert-gcov-profiling");
+        passes.push(GCOV_PASS);
         if c.atomic {
             flags.push("--gcov-atomic-counter".to_owned());
         }
@@ -1862,7 +1898,7 @@ fn opt_commands(args: &Args, tc: &Toolchain, passes: &str) -> Vec<Command> {
                 | kiln_ast::sanitize::SanitizerSet::MEMORY.0,
         ),
     );
-    run.arg("-o").arg("-").arg("-");
+    run.output("-").arg("-");
     if matches!(Phase::of(args), Phase::Object | Phase::Link)
         || (args.codegen.lto.is_some() && Phase::of(args) == Phase::Bitcode)
     {
@@ -1873,7 +1909,7 @@ fn opt_commands(args: &Args, tc: &Toolchain, passes: &str) -> Vec<Command> {
         return vec![run];
     }
     let mut names = Command::new(tc, Tool::Opt);
-    names.arg("-discard-value-names").arg("-S").arg("-o").arg("-").arg("-");
+    names.arg("-discard-value-names").arg("-S").output("-").arg("-");
     vec![run, names]
 }
 
@@ -1941,6 +1977,12 @@ fn llc(args: &Args, tc: &Toolchain, phase: Phase, out: String, input: &str) -> C
     {
         cmd.arg(o);
     }
+    // `-fstack-reuse=none`, `named_vars`: LLVM's inliner puts lifetime markers
+    // around every object of the function it inlines that kiln gave none, and
+    // the code generator would give two of them one place (WP-6267).
+    if args.codegen.stack_reuse != kiln_codegen::StackReuse::All {
+        cmd.arg("-no-stack-coloring");
+    }
     // spec/driver.md "Debug information": clang's debugger tuning, and
     // `-gsplit-dwarf`'s `.dwo` file.
     if args.debug.kind() != kiln_codegen::DebugInfoKind::None {
@@ -1949,11 +1991,11 @@ fn llc(args: &Args, tc: &Toolchain, phase: Phase, out: String, input: &str) -> C
             let dwo = dwo_name(args, input);
             cmd.arg(format!("-split-dwarf-file={dwo}"));
             if phase != Phase::Assembly {
-                cmd.arg(format!("-split-dwarf-output={dwo}"));
+                cmd.split_dwarf_output(dwo);
             }
         }
     }
-    cmd.arg("-o").arg(out).arg("-");
+    cmd.output(out).arg("-");
     cmd
 }
 
@@ -1977,9 +2019,9 @@ pub(crate) fn toolchain_link_args(args: &Args, tc: &Toolchain) -> Vec<String> {
     }
     if let Some(d) = &args.gcc_install_dir {
         v.push(format!("--gcc-install-dir={d}"));
-    } else if let Some(g) = tc.gcc.as_ref().filter(|_| tc.gcc_from_driver) {
-        // The headers came from `toolchain::DEFAULT_GCC`'s installation;
-        // link against the same one rather than clang++'s own choice.
+    } else if let Some(g) = tc.gcc_unknown_to_clang() {
+        // Link against the installation the headers came from rather than
+        // clang++'s own choice.
         v.push(format!("--gcc-install-dir={}", g.path));
     }
     v
@@ -2038,6 +2080,10 @@ fn link_command(args: &Args, tc: &Toolchain, inputs: &[(usize, String)]) -> Comm
     if args.codegen.lto.is_some() && args.codegen.outliner_arg(tc.target.is_aarch64()).is_some() {
         cmd.arg(if args.codegen.outline == Some(true) { "-moutline" } else { "-mno-outline" });
     }
+    // `-fstack-reuse=`, as in [`llc`].
+    if args.codegen.lto.is_some() && args.codegen.stack_reuse != kiln_codegen::StackReuse::All {
+        cmd.arg("-Wl,-plugin-opt=-no-stack-coloring");
+    }
     // WP-941: clang links the profile runtime for coverage.
     for f in args.coverage.link_flags() {
         cmd.arg(f);
@@ -2089,7 +2135,7 @@ fn link_command(args: &Args, tc: &Toolchain, inputs: &[(usize, String)]) -> Comm
     if links_libstdcxx_exp(args, tc) {
         cmd.arg("-lstdc++exp");
     }
-    cmd.arg("-o").arg(args.output.clone().unwrap_or_else(|| "a.out".to_owned()));
+    cmd.output(args.output.clone().unwrap_or_else(|| "a.out".to_owned()));
     cmd
 }
 
@@ -2181,6 +2227,9 @@ fn execute(
     let mut skip_piped = false;
     // hod wrote this input's object: its `llc` step is skipped.
     let mut hod_done = false;
+    // hod failed on this input and may have written a part of its object:
+    // the `-o` path, to discard if the LLVM route fails too.
+    let mut hod_left: Option<HodOutput> = None;
     // spec/driver.md "Time trace": one trace per source input, from its
     // frontend step to its last step before the next input or the link.
     let trace_settings = time_trace::settings(args).ok().flatten();
@@ -2217,7 +2266,7 @@ fn execute(
         match step {
             Step::Frontend { input, dest, hod } => {
                 hod_done = false;
-                end_trace(trace.take(), args, diag_opts, io);
+                failed |= end_trace(trace.take(), args, diag_opts, io);
                 end_stats(&mut stats);
                 stats = stats_log.as_ref().map(|_| crate::stats::Job::start(Some(&input.path)));
                 traced_inputs += 1;
@@ -2268,14 +2317,19 @@ fn execute(
                 // any answer but done, the module is printed now and takes
                 // the LLVM route below.
                 if let (Some(HodRoute::InProcess(llc)), Some(m)) = (hod, kept) {
-                    match run_in_process(llc, &m, args, &mut stats, diag_opts, drv, io, temp) {
+                    let out = HodOutput::of(args, llc);
+                    let out_ref = out.as_ref();
+                    match run_in_process(
+                        llc, out_ref, &m, args, &mut stats, diag_opts, drv, io, temp,
+                    ) {
                         HodStep::Done => {
                             hod_done = true;
                             skip_piped = false;
                             ir = None;
                             continue;
                         }
-                        HodStep::Fallback => {
+                        HodStep::Fallback { failed } => {
+                            hod_left = out.filter(|_| failed);
                             let t = print_checked(m, facts);
                             if let Some(j) = stats.as_mut() {
                                 j.counts = Some(crate::stats::IrCounts::of(&t));
@@ -2301,14 +2355,17 @@ fn execute(
                 if let (Some(HodRoute::External(h)), Some(t)) = (hod, &text)
                     && hod_takes(args, tc, facts)
                 {
-                    match run_hod(h, t, args, &mut stats, drv, io, temp) {
+                    let out = HodOutput::of(args, h);
+                    match run_hod(h, out.as_ref(), t, args, &mut stats, diag_opts, drv, io, temp) {
                         HodStep::Done => {
                             hod_done = true;
                             skip_piped = false;
                             ir = None;
                             continue;
                         }
-                        HodStep::Fallback => {}
+                        HodStep::Fallback { failed } => {
+                            hod_left = out.filter(|_| failed);
+                        }
                         HodStep::Failed => {
                             if let Some(t) = trace.as_mut() {
                                 t.failed = true;
@@ -2329,7 +2386,7 @@ fn execute(
                     // The frontend's own text is written as is: no UTF-8
                     // re-validation of a (`-g`: mostly metadata) module.
                     if let (Some(t), Dest::File(f)) = (&text, dest)
-                        && let Err(e) = write_output(&args.work_dir, Some(f), t, &mut io.stdout)
+                        && let Err(e) = write_output(args, Some(f), t, &mut io.stdout)
                     {
                         report_output_error(diag_opts, &io.stderr, f, &e);
                         failed = true;
@@ -2342,8 +2399,13 @@ fn execute(
                 // Each run's output replaces its input: the frontend's
                 // text is not kept alongside a copy (WP-633).
                 let mut data = text.map(String::into_bytes).unwrap_or_default();
-                let mut ok = true;
+                // The coverage pass of `opt` writes the notes file itself.
+                let notes = args.coverage.gcov_notes().then(|| gcov_files(args, &input.path).0);
+                let mut ok = !notes.is_some_and(|n| is_input(&n, args, diag_opts, io));
                 for cmd in &cmds {
+                    if !ok {
+                        break;
+                    }
                     if args.verbose {
                         let mut err = io.stderr.clone();
                         let _ = err.write_all(cmd.render(false).as_bytes());
@@ -2353,10 +2415,10 @@ fn execute(
                     ok = InputTrace::run_child(&cmd, || {
                         cmd.run(Some(&data), &mut out, &io.stderr, drv)
                     });
-                    if !ok {
-                        break;
-                    }
                     data = out;
+                }
+                if !ok {
+                    discard_output(args, hod_left.take().as_ref());
                 }
                 if let Some(t) = trace.as_mut() {
                     t.failed |= !ok;
@@ -2368,26 +2430,22 @@ fn execute(
                 skip_piped = ir.is_none();
                 failed |= ir.is_none();
                 if let (Some(text), Dest::File(f)) = (&ir, dest)
-                    && let Err(e) = write_output(
-                        &args.work_dir,
-                        Some(f),
-                        &String::from_utf8_lossy(text),
-                        &mut io.stdout,
-                    )
+                    && let Err(e) =
+                        write_output(args, Some(f), &String::from_utf8_lossy(text), &mut io.stdout)
                 {
                     report_output_error(diag_opts, &io.stderr, f, &e);
                     failed = true;
                 }
             }
             Step::Preprocess { input, dest } => {
-                end_trace(trace.take(), args, diag_opts, io);
+                failed |= end_trace(trace.take(), args, diag_opts, io);
                 end_stats(&mut stats);
                 let ok = preprocess_asm(args, tc, input, dest, stdin_text, diag_opts, io, temp);
                 skip_piped = !ok;
                 failed |= !ok;
             }
             Step::Assemble { cmd, after_pp } => {
-                end_trace(trace.take(), args, diag_opts, io);
+                failed |= end_trace(trace.take(), args, diag_opts, io);
                 end_stats(&mut stats);
                 if *after_pp && skip_piped {
                     continue;
@@ -2400,7 +2458,8 @@ fn execute(
                     failed = true;
                     continue;
                 }
-                failed |= !cmd.run(None, &mut io.stdout, &io.stderr, drv);
+                failed |= writes_input(cmd, args, diag_opts, io)
+                    || !cmd.run(None, &mut io.stdout, &io.stderr, drv);
             }
             Step::External { cmd, piped: true } => {
                 if skip_piped {
@@ -2416,9 +2475,16 @@ fn execute(
                     continue;
                 }
                 let cmd = child(&mut trace, cmd);
-                let ok = InputTrace::run_child(&cmd, || {
-                    cmd.run(ir.as_deref(), &mut io.stdout, &io.stderr, drv)
-                });
+                let ok = !writes_input(&cmd, args, diag_opts, io)
+                    && InputTrace::run_child(&cmd, || {
+                        cmd.run(ir.as_deref(), &mut io.stdout, &io.stderr, drv)
+                    });
+                // Taken by this input's `llc`, whatever its result: it
+                // never reaches a later input.
+                let left = hod_left.take();
+                if !ok {
+                    discard_output(args, left.as_ref());
+                }
                 if let Some(t) = trace.as_mut() {
                     t.failed |= !ok;
                 }
@@ -2433,9 +2499,10 @@ fn execute(
             Step::External { cmd, piped: false } if !matches!(cmd.tool, Tool::Linker) => {
                 // `-gz`'s in-place `llvm-objcopy`: part of the input.
                 if !failed {
-                    let ok = InputTrace::run_child(cmd, || {
-                        cmd.run(None, &mut io.stdout, &io.stderr, drv)
-                    });
+                    let ok = !writes_input(cmd, args, diag_opts, io)
+                        && InputTrace::run_child(cmd, || {
+                            cmd.run(None, &mut io.stdout, &io.stderr, drv)
+                        });
                     if let Some(t) = trace.as_mut() {
                         t.failed |= !ok;
                     }
@@ -2446,14 +2513,15 @@ fn execute(
                 }
             }
             Step::External { cmd, piped: false } => {
-                end_trace(trace.take(), args, diag_opts, io);
+                failed |= end_trace(trace.take(), args, diag_opts, io);
                 end_stats(&mut stats);
                 // The link step: only when everything before it worked.
                 if !failed {
                     let mut link = stats_log.as_ref().map(|_| crate::stats::Job::start(None));
-                    let ok = InputTrace::run_child(cmd, || {
-                        cmd.run(None, &mut io.stdout, &io.stderr, drv)
-                    });
+                    let ok = !writes_input(cmd, args, diag_opts, io)
+                        && InputTrace::run_child(cmd, || {
+                            cmd.run(None, &mut io.stdout, &io.stderr, drv)
+                        });
                     if let Some(j) = link.as_mut() {
                         j.failed = !ok;
                     }
@@ -2463,7 +2531,7 @@ fn execute(
             }
         }
     }
-    end_trace(trace.take(), args, diag_opts, io);
+    failed |= end_trace(trace.take(), args, diag_opts, io);
     end_stats(&mut stats);
     i32::from(failed)
 }
@@ -2472,8 +2540,9 @@ fn execute(
 enum HodStep {
     /// The object is written: skip `opt` and `llc`.
     Done,
-    /// Take today's route (`opt` as the IR needs, then `llc`).
-    Fallback,
+    /// Take today's route (`opt` as the IR needs, then `llc`): hod
+    /// `failed`, or declined, which leaves its `-o` file untouched.
+    Fallback { failed: bool },
     /// A hod failure under `KILN_HOD_STRICT=1`: reported, the input
     /// failed.
     Failed,
@@ -2484,14 +2553,17 @@ enum HodStep {
 /// 2 (declined) falls back silently (`-v`: one line naming the reason);
 /// any other status or a signal warns (`-Whod-fallback`, which a blanket
 /// `-Werror` does not promote) and falls back, or is an error with
-/// `KILN_HOD_STRICT=1` or `-Werror=hod-fallback`. A non-zero status never leaves an `-o`
-/// file behind.
+/// `KILN_HOD_STRICT=1` or `-Werror=hod-fallback`. The fallback writes
+/// over what hod left at `-o`; an input that fails after hod failed
+/// leaves no object there ([`discard_output`]).
 #[allow(clippy::too_many_arguments)]
 fn run_hod(
     cmd: &Command,
+    left: Option<&HodOutput>,
     ir: &str,
     args: &Args,
     stats: &mut Option<crate::stats::Job>,
+    diag_opts: &DiagOptions,
     drv: &DiagEngine<'_>,
     io: &mut Io,
     temp: &TempDir,
@@ -2500,9 +2572,12 @@ fn run_hod(
     // A link's objects go to its temporary directory; if it cannot be
     // made, the `llc` step reports it.
     if Phase::of(args) == Phase::Link && temp.create().is_err() {
-        return HodStep::Fallback;
+        return HodStep::Fallback { failed: false };
     }
-    let obj = crate::hod::output(cmd).filter(|o| *o != "-");
+    if writes_input(cmd, args, diag_opts, io) {
+        return HodStep::Failed;
+    }
+    let obj = cmd.output.as_deref();
     if args.verbose {
         let mut err = io.stderr.clone();
         let _ = err.write_all(cmd.render(false).as_bytes());
@@ -2519,7 +2594,7 @@ fn run_hod(
         }
         return HodStep::Done;
     }
-    not_done(outcome, obj, args, drv, io)
+    not_done(outcome, left, args, drv, io)
 }
 
 /// The in-process back end's status in the `-Whod-fallback` warning.
@@ -2531,12 +2606,13 @@ const IN_PROCESS_STATUS: &str = "in process";
 /// spec/driver.md "In-process back end", WP-1559). Done: the object is
 /// written where `llc -o` would have written it. Declined, failed or
 /// panicked (reason `internal-panic`): as hod's status 2, and 1
-/// ([`run_hod`]), the `-o` file removed. The back end's time is the
+/// ([`run_hod`]). The back end's time is the
 /// `CodeGenPasses` event (detail `in-process`) and the statistics
 /// log's `in-process-backend` child.
 #[allow(clippy::too_many_arguments)]
 fn run_in_process(
     llc: &Command,
+    left: Option<&HodOutput>,
     module: &Module,
     args: &Args,
     stats: &mut Option<crate::stats::Job>,
@@ -2547,11 +2623,13 @@ fn run_in_process(
 ) -> HodStep {
     use crate::backend_hook::Answer;
     use crate::hod::Outcome;
-    let Some(backend) = crate::backend_hook::registered() else { return HodStep::Fallback };
+    let Some(backend) = crate::backend_hook::registered() else {
+        return HodStep::Fallback { failed: false };
+    };
     if Phase::of(args) == Phase::Link && temp.create().is_err() {
-        return HodStep::Fallback;
+        return HodStep::Fallback { failed: false };
     }
-    let obj = crate::hod::output(llc).filter(|o| *o != "-");
+    let obj = llc.output.as_deref();
     if args.verbose {
         let mut err = io.stderr.clone();
         let _ = err.write_all(in_process_line(llc, false).as_bytes());
@@ -2584,7 +2662,10 @@ fn run_in_process(
     }
     if outcome == Outcome::Compiled {
         let written = match obj {
-            Some(o) => std::fs::write(args.fs_path(o), &out).map_err(|e| (o, e.to_string())),
+            Some(o) => args
+                .check_output(o)
+                .and_then(|()| std::fs::write(args.fs_path(o), &out).map_err(|e| e.to_string()))
+                .map_err(|e| (o, e)),
             None => io
                 .stdout
                 .write_all(&out)
@@ -2600,25 +2681,79 @@ fn run_in_process(
         };
     }
     drop(out);
-    not_done(outcome, obj, args, drv, io)
+    not_done(outcome, left, args, drv, io)
+}
+
+/// The file an object job's `-o` names, found before hod runs: a failing
+/// hod or `llc` can write through a symbolic link and then remove the link
+/// itself, after which nothing leads to the file (WP-6019).
+struct HodOutput {
+    /// The path itself, or what the last of its links names, which need
+    /// not exist.
+    file: PathBuf,
+    /// Whether the path is a symbolic link.
+    link: bool,
+}
+
+impl HodOutput {
+    /// The `-o` file of `cmd`; `None` for standard output or a loop of
+    /// links.
+    fn of(args: &Args, cmd: &Command) -> Option<HodOutput> {
+        let path = cmd.output.as_deref()?;
+        let mut file = args.fs_path(path).into_owned();
+        let mut link = false;
+        // Linux follows at most 40 links.
+        for _ in 0..=40 {
+            let Ok(next) = std::fs::read_link(&file) else {
+                return Some(HodOutput { file, link });
+            };
+            // A link is relative to its own directory; an absolute one
+            // replaces the path.
+            file.pop();
+            file.push(next);
+            link = true;
+        }
+        None
+    }
+}
+
+/// Leaves no object at the output of an input that failed after hod
+/// failed on it: hod may have cut or half written what was there, so
+/// that not even an earlier compile's object can be told from a new one.
+/// A regular file is removed. The user's path is otherwise kept
+/// (WP-6019): the regular file a symbolic link names, or a file that
+/// cannot be removed (a read-only directory), is emptied; a device, a
+/// FIFO, a directory or a dangling link is not touched. Nor is a file
+/// that cannot be opened for writing: neither hod nor `llc` can have cut
+/// it, and the default route keeps it. Nor is an input: an in-process back
+/// end that failed was not about to write it yet.
+fn discard_output(args: &Args, left: Option<&HodOutput>) {
+    let Some(left) = left else { return };
+    if args.input_files.check(&left.file).is_err() {
+        return;
+    }
+    if !std::fs::metadata(&left.file).is_ok_and(|m| m.is_file()) {
+        return;
+    }
+    let Ok(file) = std::fs::OpenOptions::new().write(true).open(&left.file) else { return };
+    if left.link || std::fs::remove_file(&left.file).is_err() {
+        let _ = file.set_len(0);
+    }
 }
 
 /// A hod answer other than done ([`run_hod`], [`run_in_process`]): the
-/// `-o` file `obj` removed, then the decline's `-v` line, or the failure's
-/// warning (an error under `KILN_HOD_STRICT=1` / `-Werror=hod-fallback`).
+/// decline's `-v` line, or the failure's warning (an error under
+/// `KILN_HOD_STRICT=1` / `-Werror=hod-fallback`). A fallback keeps the
+/// `-o` path as it is, whatever it names: `llc` writes over it, as it
+/// does without hod. An error discards what is there (`left`).
 fn not_done(
     outcome: crate::hod::Outcome,
-    obj: Option<&str>,
+    left: Option<&HodOutput>,
     args: &Args,
     drv: &DiagEngine<'_>,
     io: &mut Io,
 ) -> HodStep {
     use crate::hod::Outcome;
-    if let Some(o) = obj
-        && args.fs_path(o).exists()
-    {
-        let _ = std::fs::remove_file(args.fs_path(o));
-    }
     match outcome {
         Outcome::Compiled => HodStep::Done,
         Outcome::Declined(reason) => {
@@ -2626,7 +2761,7 @@ fn not_done(
                 let mut err = io.stderr.clone();
                 let _ = writeln!(err, " (hod declined '{reason}'; falling back to llc)");
             }
-            HodStep::Fallback
+            HodStep::Fallback { failed: false }
         }
         Outcome::Failed { status, message } => {
             let message = if message.is_empty() { "no message".to_owned() } else { message };
@@ -2635,6 +2770,7 @@ fn not_done(
                     .arg(status)
                     .arg(message)
                     .emit(drv);
+                discard_output(args, left);
                 return HodStep::Failed;
             }
             // WP-1477: a blanket `-Werror` leaves it a warning (the
@@ -2642,20 +2778,33 @@ fn not_done(
             // makes it an error and the input fails, as strict mode.
             let before = drv.error_count();
             Diag::new(DiagId::drv_hod_failed, Span::INVALID).arg(status).arg(message).emit(drv);
-            if drv.error_count() > before { HodStep::Failed } else { HodStep::Fallback }
+            if drv.error_count() > before {
+                discard_output(args, left);
+                HodStep::Failed
+            } else {
+                HodStep::Fallback { failed: true }
+            }
         }
     }
 }
 
-/// Finishes an input's time trace and writes it. A trace that cannot
-/// be written is reported as clang's `unable to open output file` and
-/// leaves the exit status alone (clang 19 / 22 `cc1_main`: the error is
-/// printed after the compile, which already succeeded).
-fn end_trace(trace: Option<InputTrace>, args: &Args, diag_opts: &DiagOptions, io: &Io) {
-    let Some(t) = trace else { return };
-    if let Err((path, e)) = t.finish(&args.program) {
-        report_output_error(diag_opts, &io.stderr, &path, &e);
-    }
+/// Finishes an input's time trace and writes it
+/// ([`InputTrace::finish_or_report`]). True when that fails the run.
+fn end_trace(trace: Option<InputTrace>, args: &Args, diag_opts: &DiagOptions, io: &Io) -> bool {
+    trace.is_some_and(|t| t.finish_or_report(args, diag_opts, &io.stderr))
+}
+
+/// Whether `path`, which a child process or a back end is about to write,
+/// is an input: reported, and nothing may be started that writes it.
+fn is_input(path: &str, args: &Args, diag_opts: &DiagOptions, io: &Io) -> bool {
+    let Err(why) = args.check_output(path) else { return false };
+    report_output_error(diag_opts, &io.stderr, path, &why);
+    true
+}
+
+/// [`is_input`] for each file `cmd` writes ([`Command::outputs`]).
+fn writes_input(cmd: &Command, args: &Args, diag_opts: &DiagOptions, io: &Io) -> bool {
+    cmd.outputs().any(|path| is_input(path, args, diag_opts, io))
 }
 
 /// A [`Step::Preprocess`]: the `-E` job of the assembler-with-cpp input
@@ -2706,7 +2855,7 @@ fn preprocess_asm(
         );
         return false;
     }
-    if let Err(e) = write_output(&args.work_dir, Some(dest), &r.output, &mut io.stdout) {
+    if let Err(e) = write_output(args, Some(dest), &r.output, &mut io.stdout) {
         report_output_error(diag_opts, &io.stderr, dest, &e);
         return false;
     }
@@ -2716,7 +2865,7 @@ fn preprocess_asm(
             crate::deps::DepDest::Main => "-".to_owned(),
             crate::deps::DepDest::File(f) => f,
         };
-        if let Err(e) = write_output(&args.work_dir, Some(&path), &text, &mut io.stdout) {
+        if let Err(e) = write_output(args, Some(&path), &text, &mut io.stdout) {
             report_output_error(diag_opts, &io.stderr, &path, &e);
             return false;
         }
@@ -2799,6 +2948,7 @@ fn frontend(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gcc_selection::GccOrigin;
 
     fn args(v: &[&str]) -> Args {
         Args::parse(&v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>())
@@ -3071,7 +3221,7 @@ mod tests {
     /// the expected link commands do not depend on the build environment.
     fn searched_toolchain() -> Toolchain {
         Toolchain {
-            gcc_from_driver: false,
+            gcc_origin: GccOrigin::Search,
             ..Toolchain::new(crate::toolchain::Target::host(), None, None, None)
         }
     }
@@ -3083,12 +3233,18 @@ mod tests {
             triple: "x86_64-redhat-linux".to_owned(),
             version: "13".to_owned(),
         };
-        let tc = Toolchain { gcc: Some(gcc), gcc_from_driver: true, ..searched_toolchain() };
-        let cmd = link_command(&args(&["a.o"]), &tc, &[(0, "a.o".to_owned())]);
-        assert_eq!(
-            cmd.args,
-            ["--gcc-install-dir=/opt/gcc/lib/gcc/x86_64-redhat-linux/13", "a.o", "-o", "a.out"]
-        );
+        let tc =
+            |gcc_origin| Toolchain { gcc: Some(gcc.clone()), gcc_origin, ..searched_toolchain() };
+        let install_dir = "--gcc-install-dir=/opt/gcc/lib/gcc/x86_64-redhat-linux/13";
+        for origin in [GccOrigin::BuildDefault, GccOrigin::Program] {
+            let cmd = link_command(&args(&["a.o"]), &tc(origin), &[(0, "a.o".to_owned())]);
+            assert_eq!(cmd.args, [install_dir, "a.o", "-o", "a.out"]);
+            // WP-5681: `--sysroot` is passed beside it.
+            let a = args(&["--sysroot=/s", "a.o"]);
+            let cmd = link_command(&a, &tc(origin), &[(0, "a.o".to_owned())]);
+            assert_eq!(cmd.args, ["--sysroot=/s", install_dir, "a.o", "-o", "a.out"]);
+        }
+        let tc = tc(GccOrigin::Program);
         // An explicit `--gcc-install-dir=` wins.
         let a = args(&["--gcc-install-dir=/x", "a.o"]);
         let cmd = link_command(&a, &tc, &[(0, "a.o".to_owned())]);
