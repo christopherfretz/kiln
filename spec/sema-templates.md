@@ -3972,8 +3972,10 @@ reports a dropped statement, part or declaration lookup.
   `var-template-cast-not-used.cpp`, `discarded-or-cast-default-init-run.cpp`.
   The recorded template arguments are used where they stand among the
   body's other uses
-  (`begin_template_arg_uses`, `make_template_arg_uses_before`), not after the
-  body. A use made by an instantiation of the drain puts a variable that waits
+  (`begin_template_arg_uses`, `make_template_arg_uses_before`), except that
+  `&v<2>` in the braced initialization example first used in a discarded
+  statement starts `v<2>` last at level 22 (docs/status/deviations.md, WP-6856).
+  A use made by an instantiation of the drain puts a variable that waits
   in an outer queue already on the current one too (`queue_var_use`): the
   definition whose initializer reads it is handed over after it, so the
   initializer finds the value. Tests:
