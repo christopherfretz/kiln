@@ -620,7 +620,7 @@ impl Sema<'_, '_> {
             // Any constant value of the member's type will do: not
             // `eval_int`, whose `i128` cannot hold every `unsigned
             // __int128` (`~(unsigned __int128)0`, WP-275).
-            let r = self.eval_const(e, ctx);
+            let r = self.eval_const_initializer(e, ctx);
             let rej = self.last_eval_rejected();
             // The value is the variable's evaluated value, as the
             // out-of-line form's constant-initialization check records

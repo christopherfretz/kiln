@@ -2236,7 +2236,7 @@ Values nest at most 48 levels, like keys (an entry's value has no length cap).
 - **Versioned.** Version 1 (WP-985) had no marker, version or
   instantiation table, and no `inst` field; its first word is the path
   count, never `0xffffffff`. The reader reads version 1 as written (every
-  entry at index 0) and accepts versions 1 through 37. Version 2 (WP-1046)
+  entry at index 0) and accepts versions 1 through 38. Version 2 (WP-1046)
   is version 3 without tags 5–10 and the `U` entity. Version 3 (WP-1047)
   omits the forms marked version 4 above. Version 4 omits pointer flag
   bit 2, version 5 omits tag 11, and version 6 omits tag-11 data member
@@ -2271,6 +2271,9 @@ Values nest at most 48 levels, like keys (an entry's value has no length cap).
   earlier block-scope declaration declared, whose `nothrow` a `noexcept` of a
   call through the friend reads (WP-5751, spec/sema.md, block-scope `extern`
   declarations).
+  Version 38 also requires the reference check for zero-length arrays
+  inside an array of unknown bound (WP-6481, spec/oven.md). An older
+  section can carry a value that depends on a different overload.
   Capsule replay validates earlier sections and recomputes their constants
   from source. Only carried keys are written.
   Instantiation keys that no kept entry uses are dropped and the rest
