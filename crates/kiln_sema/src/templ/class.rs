@@ -2996,11 +2996,15 @@ impl Sema<'_, '_> {
         // are made where it is used ([`Self::queue_default_arg_uses`]): the
         // rule for functions ([`Self::mark_function_referenced_as`],
         // WP-5674).
+        // A discarded default initializer holds the use back, and so does
+        // a template written in a discarded statement.
         let odr = !self.in_unevaluated()
             && !self.var_use_waits()
             && !self.in_discarded_statement()
             && !self.in_dependent_definition()
-            && !self.in_default_arg_uses();
+            && !self.in_default_arg_uses()
+            && !self.in_discarded_default()
+            && !self.in_discarded_template();
         if odr {
             self.make_template_arg_uses_before(loc);
         }
@@ -3635,18 +3639,21 @@ impl Sema<'_, '_> {
         // one constructor may use it (spec/eval-session.md §5.1).
         let unit = self.sess_unit_begin();
         let parent = self.ast.decls.get(spec).ctx().unwrap_or(self.ast.tu);
-        let defer = self.inst.dependent_cast;
+        let discarded = self.default_use_discarded();
         let step = self.begin_trait_step();
+        let defer = self.inst.dependent_cast;
         self.in_inst_context(parent, |s| {
             let prev = s.act_on_start_delayed_class(spec);
-            s.instantiating_default(f, defer, |s| {
-                let mut sub = Substituter::new(s, &args);
-                sub.entity = Some(spec);
-                sub.pairs = pairs;
-                sub.seed_enclosing_from(pattern, f);
-                let outer_uses = sub.sema.begin_template_arg_uses(pattern);
-                sub.nsdmi(f, init);
-                sub.sema.end_template_arg_uses(outer_uses);
+            s.in_default_context(f, discarded, |s| {
+                s.instantiating_default(f, defer, |s| {
+                    let mut sub = Substituter::new(s, &args);
+                    sub.entity = Some(spec);
+                    sub.pairs = pairs;
+                    sub.seed_enclosing_from(pattern, f);
+                    let outer_uses = sub.sema.begin_template_arg_uses(pattern);
+                    sub.nsdmi(f, init);
+                    sub.sema.end_template_arg_uses(outer_uses);
+                });
             });
             s.act_on_finish_delayed_class(spec, prev);
         });
@@ -3850,6 +3857,12 @@ impl Sema<'_, '_> {
             && *at == cur
         {
             if uses.last() != Some(&(d, loc)) {
+                if uses.len() == uses.capacity() {
+                    // Before the list grows: at least half of what it may
+                    // hold is then free, so this costs a constant per use.
+                    keep_first_uses(uses);
+                    uses.reserve(uses.len().max(4));
+                }
                 uses.push((d, loc));
             }
             return true;
@@ -3908,7 +3921,10 @@ impl Sema<'_, '_> {
     }
 
     /// Ends a default argument, storing the uses with its converted
-    /// expression if parsing and conversion succeeded.
+    /// expression if parsing and conversion succeeded: each once. An
+    /// initializer that uses another one twice in a discarded statement
+    /// is given that one's list twice ([`Sema::queue_default_arg_uses`]),
+    /// so lists that kept it would double with every level of nesting.
     pub(crate) fn end_default_arg_uses(
         &mut self,
         saved: super::DefaultArgMark,
@@ -3919,7 +3935,9 @@ impl Sema<'_, '_> {
         if let (Some(e), Some((_, uses))) = (arg, uses)
             && !uses.is_empty()
         {
-            self.inst.deferred_default_uses.entry(e).or_default().extend(uses);
+            let stored = self.inst.deferred_default_uses.entry(e).or_default();
+            stored.extend(uses);
+            keep_first_uses(stored);
         }
     }
 
@@ -3943,6 +3961,58 @@ impl Sema<'_, '_> {
         let e = conv(self);
         self.end_default_arg_uses(saved, Some(e));
         e
+    }
+
+    /// Runs `instantiate`, the instantiation of `p`'s default argument or
+    /// default member initializer, inside the instantiation's context. It
+    /// is potentially evaluated on its own (clang's `SubstDefaultArgument`
+    /// and `InstantiateInClassInitializer` push `PotentiallyEvaluated`):
+    /// what it names is used now, also when the use of `p` is written in
+    /// another default argument or default member initializer, whose
+    /// held-back uses are not the instantiation's ([temp.inst]/11).
+    ///
+    /// An instantiation for a use in a discarded statement
+    /// (`discarded`, [`Sema::default_use_discarded`]) marks nothing: its
+    /// uses are held back for the uses of `p` elsewhere.
+    ///
+    /// [`Self::instantiating_default`] goes inside: it decides when the uses
+    /// are made, and its record starts with `p`.
+    pub(crate) fn in_default_context(
+        &mut self,
+        p: DeclId,
+        discarded: bool,
+        instantiate: impl FnOnce(&mut Self),
+    ) {
+        let outer = self.set_default_instantiation(Some(discarded));
+        if discarded {
+            let saved = self.begin_default_arg_uses();
+            instantiate(self);
+            let init = self.default_init_of(p);
+            self.end_default_arg_uses(saved, init);
+        } else {
+            let saved = self.inst.default_arg_uses.take();
+            instantiate(self);
+            self.inst.default_arg_uses = saved;
+        }
+        let _ = self.set_default_instantiation(outer);
+    }
+
+    /// Whether a use here of a default argument or default member
+    /// initializer belongs to a discarded statement ([stmt.if]/2), so that
+    /// what the initializer names is not used. In clang 22 it does, also
+    /// through the initializers instantiated for it; an unevaluated
+    /// operand in the statement does not, and a function defined for the
+    /// use has its own context, but not one written in the statement (a
+    /// local class's member function; a lambda has). Before clang 22 each
+    /// initializer is a context of its own that no statement discards.
+    pub(crate) fn default_use_discarded(&self) -> bool {
+        if self.in_discarded_trial() {
+            return true;
+        }
+        self.clang_compat >= 22
+            && !self.in_unevaluated()
+            && (self.func.as_ref().is_some_and(|f| f.discarded > 0 || f.in_discarded_class)
+                || self.in_discarded_default())
     }
 
     /// Runs `check`, the check of a C-style or functional cast whose operand
@@ -4065,15 +4135,15 @@ impl Sema<'_, '_> {
     /// A call uses parameter `p`'s default argument. Outside a dependent
     /// declaration context, queue the instantiations deferred while building it.
     pub(crate) fn queue_default_arg_uses(&mut self, p: DeclId) {
-        let Some(uses) = self.deferred_default_arg_uses(p) else { return };
-        if self.in_discarded_statement() {
-            return;
-        }
+        let Some(uses) = self.deferred_default_arg_uses(p).map(<[_]>::to_vec) else { return };
         // Left by a dependent cast: the first other use makes them, also in
         // a template definition, as clang's instantiates the argument.
         let left = uses.first().is_some_and(|&(d, _)| d == p);
         let uses = uses[usize::from(left)..].to_vec();
-        if self.inst.dependent_cast {
+        if self.default_use_discarded() || self.inst.dependent_cast {
+            // Written in another initializer, which a use outside the
+            // discarded statement, or a later one, may still evaluate: held
+            // back with that one's.
             for (d, at) in uses {
                 self.defer_default_use(d, at);
             }
@@ -4114,6 +4184,16 @@ impl Sema<'_, '_> {
     fn default_init_expr(&self, p: DeclId) -> Option<kiln_ast::ExprId> {
         let decls = &self.ast.decls;
         decls.param(p).and_then(|x| x.default_arg).or_else(|| decls.field(p).and_then(|x| x.init))
+    }
+}
+
+/// Drops the repeated uses of a default initializer. Marking one a second
+/// time does nothing, so the order in which definitions become pending is
+/// that of the first mentions.
+fn keep_first_uses(uses: &mut Vec<(DeclId, Loc)>) {
+    if uses.len() > 1 {
+        let mut seen = kiln_source::fx::FxHashSet::default();
+        uses.retain(|&u| seen.insert(u));
     }
 }
 

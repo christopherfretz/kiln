@@ -2401,7 +2401,17 @@ impl Substituter<'_, '_, '_> {
             // instantiated call operator's `Ed_`), as at a lazy
             // instantiation (`Sema::instantiate_lazy_default`).
             let saved = self.sema.lambda_mangle.default_arg.replace(b);
-            self.default_arg_one(a, b);
+            if self.discarded_defaults_of == Some(f) {
+                // As in in_default_context, keep the uses for a later call.
+                let outer = self.sema.set_default_instantiation(Some(true));
+                let mark = self.sema.begin_default_arg_uses();
+                self.default_arg_one(a, b);
+                let arg = self.sema.default_init_of(b);
+                self.sema.end_default_arg_uses(mark, arg);
+                let _ = self.sema.set_default_instantiation(outer);
+            } else {
+                self.default_arg_one(a, b);
+            }
             self.sema.lambda_mangle.default_arg = saved;
             self.sema.pop_inst_frame();
         }
