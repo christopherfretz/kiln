@@ -31,12 +31,19 @@ fn facts(args: &[&str]) -> Vec<(u32, String, StaticInitFact)> {
 
 /// [`facts`], and how many errors the unit has.
 fn facts_and_errors(args: &[&str]) -> (Vec<(u32, String, StaticInitFact)>, u32) {
+    facts_with_mismatches(args, 0)
+}
+
+fn facts_with_mismatches(
+    args: &[&str],
+    expected: usize,
+) -> (Vec<(u32, String, StaticInitFact)>, u32) {
     let mut cl: Vec<String> = vec!["-fsyntax-only".into(), "-w".into()];
     cl.extend(args.iter().map(|&a| a.to_owned()));
     let mut o = FrontEndOptions::default();
     o.static_init_facts = true;
     let r = run_front_end("kiln++", &cl, o, |fe| {
-        assert_eq!(fe.ast.static_plain_mismatches(), 0, "{args:?}");
+        assert_eq!(fe.ast.static_plain_mismatches(), expected, "{args:?}");
         let name = |ast: &Ast, d| {
             let n = ast.decls.get(d).name().as_ident();
             n.map_or(String::new(), |s| ast.symbols().as_str(s).to_owned())
@@ -402,6 +409,45 @@ static_assert(first == 1 && array == 1);
         for (name, want) in [("first", "yes"), ("array", "yes"), ("wrapped", "other")] {
             assert_eq!(word(src, &args, name), want, "{level} {name}");
         }
+    }
+}
+
+/// The late alignment of `E` costs a plain answer here. The `other` is a known loss.
+#[test]
+fn alignment_mismatch_refuses_the_variable_and_its_reader() {
+    for (before, after, name) in [
+        ("int b = alignof(_Atomic(R));", "", "b"),
+        ("constexpr int k = alignof(_Atomic(R));", "int x = k;", "x"),
+        // No separate definition gives S::k its own fact. Both walks
+        // get zero for x, so the disagreement must be caught at the read.
+        ("struct S { static const int k = alignof(_Atomic(R)); };", "int x = S::k - S::k;", "x"),
+    ] {
+        let src = format!(
+            "enum E : char; struct R {{ E e; char c; }};
+             {before}
+             enum __attribute__((aligned(8))) E : char {{ U }};
+             {after}"
+        );
+        let dir = scratch::scratch("static_init_plain_mismatch");
+        let main = dir.join("main.cpp");
+        std::fs::write(&main, src).unwrap();
+        for level in LEVELS {
+            let args = ["-std=c++20", level, main.to_str().unwrap()];
+            let (all, errors) = facts_with_mismatches(&args, 1);
+            assert_eq!(errors, 0);
+            let fact = all.iter().find(|f| f.1 == name).unwrap().2;
+            assert_eq!(fact.init, StaticInit::Constant, "{level} {name}");
+            assert_eq!(fact.plain.name(), "other", "{level} {name}");
+        }
+    }
+}
+
+#[test]
+fn alignment_of_an_attributed_record_typedef() {
+    let src =
+        "struct S { int i; }; typedef S AS __attribute__((aligned(16))); int a = alignof(AS);";
+    for level in LEVELS {
+        assert_eq!(word(src, &["-std=c++20", level], "a"), "yes", "{level}");
     }
 }
 
