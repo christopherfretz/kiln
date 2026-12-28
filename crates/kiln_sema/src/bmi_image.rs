@@ -392,7 +392,10 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 297 (WP-5751) has the layout of version 294 and requires a friend
 /// to redeclare the function an earlier block-scope declaration declared: an
 /// older image can hold the friend without that declaration's attributes.
-pub const IMAGE_VERSION: u32 = 297;
+/// Version 299 (WP-6865) carries the places an argument-dependent lookup left
+/// unsearched (`AdlSetRec::unsearched`) in `refs`: an older image has none,
+/// which would read as "anywhere".
+pub const IMAGE_VERSION: u32 = 299;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

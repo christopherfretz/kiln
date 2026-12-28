@@ -598,12 +598,12 @@ impl Sema<'_, '_> {
         let Some(op) = names[0] else { return };
         let decls = self.ast.decls.len();
         let searched: Vec<DeclName> = lists.iter().map(|l| l.0).collect();
-        let flags = self.adl_unsearched(&searched, adl_args, &assoc, fns);
+        let gaps = self.adl_unsearched(&searched, adl_args, &assoc, fns);
         self.keep_call_lookup(
             DeclName::operator(op),
             loc,
             adl_args,
-            (assoc, decls, flags),
+            (assoc, decls, gaps),
             lists,
             ordinary,
         );

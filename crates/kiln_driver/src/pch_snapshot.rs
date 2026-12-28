@@ -586,7 +586,7 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 411 (WP-5584) renames the Oven memo key's `func` to `func_ctx`:
 /// bit 29 of it marks the entries of a client's checked folds, which report
 /// what a `__builtin_constant_p` conditional relied on.
-pub(crate) const FORMAT_VERSION: u32 = 411;
+pub(crate) const FORMAT_VERSION: u32 = 413;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
