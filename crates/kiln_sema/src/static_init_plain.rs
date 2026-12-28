@@ -1,4 +1,4 @@
-//! Whether every modelled compiler initializes a variable statically
+//! The plain grade of an unmarked constant
 //! (spec/ast.md §25.8, WP-5787): a walk over the variable's initializer
 //! that knows a closed list of forms and answers "no promise" for
 //! everything else. It runs only while the unit records the
@@ -80,9 +80,16 @@ impl Sema<'_, '_> {
         value: Option<ConstValueId>,
         memo: &mut PlainMemo,
     ) -> StaticPlain {
-        let why = match self.plain_answer(self.ast.first(holder), memo) {
-            Ok(v) if init == StaticInit::Constant && self.is_plain_value(v, value) => {
-                return StaticPlain::Yes;
+        let first = self.ast.first(holder);
+        let why = match self.plain_answer(first, memo) {
+            Ok(v) if init == StaticInit::Constant => {
+                if self.is_plain_value(v, value) {
+                    return StaticPlain::Yes;
+                }
+                // The record being made can supply a value the walk
+                // did not yet have. Later readers must see the refusal.
+                memo.done.insert(first, OTHER);
+                NotPlain::Other
             }
             Err(Why::Not(why)) => why,
             Err(Why::Floating) if value.is_some_and(|c| self.is_non_finite(c)) => {
@@ -94,10 +101,12 @@ impl Sema<'_, '_> {
     }
 
     /// Whether the walk's value `v` is the variable's recorded `value`.
-    fn is_plain_value(&self, v: Val, value: Option<ConstValueId>) -> bool {
+    fn is_plain_value(&mut self, v: Val, value: Option<ConstValueId>) -> bool {
         let (Val::Int(v), Some(c)) = (v, value) else { return true };
         let recorded = self.const_int(c);
-        debug_assert!(recorded.is_none_or(|r| r == v), "plain value {v}, recorded {recorded:?}");
+        if recorded.is_some_and(|r| r != v) {
+            self.ast.note_static_plain_mismatch();
+        }
         recorded == Some(v)
     }
 
@@ -153,7 +162,7 @@ impl Sema<'_, '_> {
                 _ => OTHER,
             };
         };
-        if self.expr_is_value_dependent(e) {
+        if self.expr_is_value_dependent(e) || self.decided_late(holder, e) {
             return OTHER;
         }
         if self.ast.exprs.get(e).kind() == ExprKind::LambdaExpr {
@@ -161,7 +170,15 @@ impl Sema<'_, '_> {
             let bare = l.default == CaptureDefault::None && l.captures.is_empty();
             return if bare { Ok(Val::Other) } else { OTHER };
         }
-        self.plain_walk(e, holder, 0, memo)
+        let value = self.plain_walk(e, holder, 0, memo)?;
+        // A reader can reach this constant before its own fact is made.
+        // Check the value already available from semantic analysis too.
+        if let Some(VarEvalState::Value(c)) = self.ast.var_eval_state(holder)
+            && !self.is_plain_value(value, Some(c))
+        {
+            return OTHER;
+        }
+        Ok(value)
     }
 
     /// The declaration of variable `v`'s entity that holds its initializer.
@@ -323,14 +340,35 @@ impl Sema<'_, '_> {
             return self.plain_int(i128::from(align), ty, OTHER);
         }
         // [expr.sizeof]/2, [expr.alignof]/3: the referenced type.
-        let operand = if self.ast.types.is_reference(operand) {
-            self.ast.types.pointee(operand).unwrap_or(operand)
-        } else {
-            operand
-        };
-        let Some((size, align)) = self.query_type_size_align(operand) else { return OTHER };
-        let v = if kind == TraitKind::SizeOf { size } else { align };
+        let operand = self.ast.layout_ref_pointee(operand).unwrap_or(operand);
+        let Some(v) = self.plain_measure(operand, kind) else { return OTHER };
         self.plain_int(i128::from(v), ty, OTHER)
+    }
+
+    /// Like the Oven, use the saved class layout, also for the element
+    /// of an array. Laying the class out again after an opaque enum field
+    /// gained alignment can give a different size. An attributed typedef
+    /// supplies its own alignment through the ordinary layout query.
+    fn plain_measure(&mut self, operand: QualType, kind: TraitKind) -> Option<u64> {
+        let size = kind == TraitKind::SizeOf;
+        let mut elem = operand;
+        let mut count = 1_u64;
+        while let TypeView::ConstantArray(a) = self.ast.types.canonical_view(elem) {
+            count = count.checked_mul(a.size)?;
+            elem = a.elem;
+        }
+        if let Some(r) = self.ast.types.as_record(elem)
+            && (size || !self.ast.layout_attributed_typedef(operand))
+        {
+            let layout = self.query_ensure_layout(r)?;
+            return if size {
+                layout.size.checked_mul(count)
+            } else {
+                Some(u64::from(layout.align))
+            };
+        }
+        let (bytes, align) = self.query_type_size_align(operand)?;
+        Some(if size { bytes } else { align })
     }
 
     /// Whether glvalue `e` is an array that no compiler can take for one of

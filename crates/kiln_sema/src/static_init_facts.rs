@@ -531,6 +531,9 @@ impl Sema<'_, '_> {
         };
         record.fact.late = record.fact.init == StaticInit::Constant
             && init.is_some_and(|e| self.decided_late(holder, e));
+        if record.fact.late {
+            record.fact.plain = StaticPlain::No(NotPlain::Other);
+        }
         self.ast.set_static_init_record(holder, record);
     }
 

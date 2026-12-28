@@ -34223,27 +34223,29 @@ second call, evaluates nothing; a unit without its state; the example that
 must not compile),
 `crates/kiln_abi/src/startup.rs` (the version).
 
-### 25.8 Constant in every compiler (WP-5787)
+### 25.8 The plain grade of a constant (WP-5787)
 
-*Constant* (§25.1) is this compiler's answer, and clang's. Another
-compiler can run code at program start for the same variable: g++ does
-for a call it gives up evaluating, a `constexpr` constructor that asks
-whether it is constant-evaluated, and a constant defined later.
-`StaticInitFact::plain` answers the question a tool asks that must not
-depend on the compiler:
+Kiln records `StaticInitFact::plain` as `yes` only for a *constant*
+(§25.1) without the `static-init-late` mark whose initializer uses the
+listed forms below. `StaticInitFact::is_plain()` checks all three
+conditions. A marked constant gets `other`. A read of a marked constant
+also rules out `yes`. Through a precompiled header more variables can
+carry the mark (§25.1).
 
-> **`plain` is *yes* only if the initializer is made of the forms listed
-> below, for which no modelled compiler (clang 19 and 22, g++ 13, 14 and
-> 16) runs code at program start or on first use.** It implies
-> *constant*. It is a promise in one direction: any other word says only
-> that no promise is made, not that some compiler runs code. A reason,
-> `other` included, says nothing about whether the variable is constant.
+For a `yes` initializer that names no entity and measures no class or
+enumeration type, initialization needs no code at program start or on
+first use. Otherwise the same guarantee holds for a compiler that reads
+the unit as kiln does in these three respects:
 
-For addresses, see the measured exceptions under *Limits* below.
+1. Every point of instantiation gives a specialization the same meaning
+   ([temp.point]/7).
+2. Each measured type has the size and alignment kiln gives it.
+3. Weak, alias and `ifunc` markings apply where kiln records them.
 
-It speaks for the initializer alone. A destructor that must be registered
-does not change it: `StaticInitFact::destruction` is read beside it.
-`StaticInitFact::is_plain()` is the test for *constant* and *yes*.
+See *Limits* for measured examples. A word other than `yes` makes no
+promise about start-up code. It does not determine whether the variable
+is constant. The grade covers initialization alone. A destructor that
+needs registration has its own answer in `StaticInitFact::destruction`.
 
 **The closed list.** After instantiation the initializer, node by node, is
 one of:
@@ -34283,8 +34285,8 @@ Everything else is off the list: explicit casts, comparisons, `!`, `&&`,
 `||`, `?:`, the comma, floating values, string literals, constructors
 (a trivial default constructor too, `S s;`), every call, conversions to
 `void *`, pointers to members, a read of a member or an element, default
-member initializers. Many of these are constant in every compiler too; the
-list grows by adding a form with its evidence. A `thread_local` variable
+member initializers. Kiln can still report *constant* for these forms.
+A `thread_local` variable
 and a reference are never *yes*, nor is an initializer nested deeper than
 256 expressions.
 
@@ -34299,10 +34301,9 @@ class repeats none. An explicit specialization of a member of a class
 template is never read as listed; one of a variable template is a constant
 of its own.
 
-The rule is about the entity, not about the declaration that the name
-finds, and so asks for more than any compiler needs. A compiler can take
-the value from the declaration that the name finds: g++ runs code at
-program start for the reads of `k` and `kk` in
+Kiln checks the whole entity. For example, a declaration of `k`, `kk`
+or the specialized member below lacks the initializer. The reads do
+not qualify.
 
 ```c++
 extern const int k = 5;
@@ -34325,16 +34326,13 @@ comes after the point where the variable is first instantiated
 (`struct T; ... &X<T>::m; struct T { static const int k = 7; };`), it is
 not *yes* either.
 
-**Bounds.** A compiler that does not take an array bound for a constant
-makes the array one of variable length, where the language allows that, and
-its size a number computed at run time: clang does for the size of
-`char[k]` when `k` is `weak` or its value a floating builtin's. So the
+**Bounds.** A bound outside the list can make the size of an array a
+run-time computation where variable-length arrays are allowed. The
 bounds inside the operand are walked like the initializer, from the type of
 the operand or of the expression in it, through arrays, pointers and
 references. A bound counts wherever the size could need it, also under a
 pointer, whose own size does not. Three kinds of array cannot have a
-variable length, so that every compiler has the bound's value once it
-accepts the program, and they stay listed whatever the bound is: an object
+variable length and stay listed whatever the bound is: an object
 of static storage duration (`sizeof(ops) / sizeof(ops[0])`), a member, a
 type that is a template argument.
 
@@ -34377,11 +34375,9 @@ U> int X<int>::v`) no longer records the member of the class template it
 replaces, whose attributes it can take over: it counts those of every
 member template of that name.
 
-An attribute of a *type* does not count. It changes the size, layout or
-use of objects, which this compiler computes and which every compiler knows
-when it compiles, not whether they are there. `scalar_storage_order` is no
-exception: it reverses the bytes of a stored scalar, which g++ does for a
-constant in the object file too, and a read of a member is off the list.
+Kiln excludes type attributes from this check. Their effects on layout
+matter under condition 2 above. A read of a member is outside the list,
+including a member with reversed storage order.
 
 The attributes that make several versions of one function
 (`target_clones`, `target_version`, `cpu_dispatch`, `cpu_specific`) take
@@ -34397,7 +34393,7 @@ compiler ignores (on a friend, a specialization or an explicit
 instantiation) counts as a lost attribute, for reads too.
 
 Pragmas and file-scope `asm` texts can name an entity by its symbol, in a
-form no lookup here finds: g++ applies `#pragma weak _Z1gv` to `g`. They
+form no lookup here finds, for example `#pragma weak _Z1gv`. They
 count for the whole unit, wherever they are, the units it imports and its
 precompiled header included:
 
@@ -34427,7 +34423,35 @@ precompiled header included:
   unknown ones among them, takes every address and every read of a constant
   off the list.
 
-**Limits: where `yes` is not sound.** For an address, kiln checks the
+**Limits.** Kiln grades the specialization it instantiated. A partial
+specialization can match at the end of the unit even though it did not
+match at the first point of instantiation (§25.1, *Not seen*). For
+example, kiln at levels 22 and 19 gives `X<int>::m` the word `yes` in
+this program and also with `enum { v = 1 };` in place of the partial
+specialization's `static constexpr int v = 1;`:
+
+```c++
+int dyn();
+template<class T> struct Late;
+template<class T, class = void> struct S { static const int v; };
+template<class T, class V> const int S<T, V>::v = dyn();
+template<class T> struct S<T, decltype(void(sizeof(Late<T>)))> {
+    static constexpr int v = 1;
+};
+template<class T> struct X { static int m; };
+template<class T> int X<T>::m = S<T>::v;
+int *r = &X<int>::m;
+template<class T> struct Late {};
+```
+
+The two points give the specialization different meanings, outside
+condition 1 ([temp.point]/7). In measurements on AArch64 at `-O0` and
+`-O2`, g++ 14.2 ran start-up code for `X<int>::m` in both examples.
+Clang 22.1 and 19.1 did not. With the `static constexpr` member and
+`int r = X<int>::m;` in place of the pointer, g++ 13 and 16.1 were
+also observed to run start-up code for the member.
+
+For an address, kiln checks the
 attributes it records on the declarations above, including marks for
 dropped attributes. It checks pragmas as the parser receives them and
 examines file-scope `asm` texts for the unit effects above. It does not
@@ -34436,8 +34460,8 @@ inspect `asm` statements in function bodies.
 Measured examples where kiln misses a weak or `ifunc` marking follow.
 For each program below, kiln at levels 22 and 19 reported
 `static-plain=yes` for the pointer with `-std=c++20 -fsyntax-only
--fkiln-static-init-facts -fdump-ast`. **`yes` is not sound for a unit
-that writes such a form.** WP-6167 tracks the fix.
+-fkiln-static-init-facts -fdump-ast`. These examples fall outside condition 3.
+WP-6167 tracks the fix.
 
 - Measured on this friend naming a function template specialization:
   clang 22 and 19 and g++ 13, 14 and 16.1 emitted a weak reference to
@@ -34480,8 +34504,8 @@ that writes such a form.** WP-6167 tracks the fix.
   int (*z)() = hh;
   ```
 
-**The reasons** (`NotPlain`, one table of words) name the first cause in
-the order of the initializer. They are given for *early static* and
+**The reasons** (`NotPlain`) name the first cause in initializer order unless
+the late mark or a value mismatch requires `other`. They are given for *early static* and
 *dynamic* variables too; one that is *not evaluated* reads `other`.
 
 | Word | Cause |
@@ -34503,7 +34527,11 @@ the fact is recorded, and only then; nothing runs with the option off. It
 does not ask the evaluator: what this one can evaluate says nothing about
 another, and its cost of an evaluation does not either, since a constant
 whose own initializer made a call reads as no calls. It computes the
-integers itself for the range of every node. Each variable is walked once
+integers itself for the range of every node. A different recorded integer
+for the variable or a constant it reads gives `other` and increments
+`Ast::static_plain_mismatches()` in the unit's side table in every build.
+The count is not serialized. Numbers inside aggregates are not compared
+with the record. Each variable is walked once
 per unit; a chain of constants has no length limit. The answer is never
 stored in a snapshot or a module file: like the rest of the fact, the unit
 that includes or imports the variable computes it. What it needs of the

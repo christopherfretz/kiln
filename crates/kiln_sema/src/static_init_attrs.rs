@@ -1,9 +1,7 @@
-//! What a client of the plain promise (spec/ast.md §25.8, WP-5787) may
-//! leave out of account: the attributes, pragmas and file-scope `asm`
-//! texts known to leave the address and the constant value of a function
-//! or variable alone, in every modelled compiler. Each list is closed.
-//! What is not on it takes the promise away, so a name nobody looked at
-//! costs an answer and never makes a wrong one.
+//! The plain grade (spec/ast.md §25.8, WP-5787) allows only listed
+//! attributes, pragmas and file-scope `asm` texts on addresses and reads.
+//! These checks cover the markings kiln records, subject to the limits
+//! in that section.
 
 use kiln_ast::attr::{AttrKind, AttrNode, AttrSyntax, UnitEffects, normalize_attr_name};
 use kiln_ast::decl::DeclKind;

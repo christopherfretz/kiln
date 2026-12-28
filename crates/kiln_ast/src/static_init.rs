@@ -104,8 +104,7 @@ pub enum StaticDestruction {
     Registered,
 }
 
-/// Why no promise is made that every modelled compiler initializes a
-/// variable statically ([`StaticPlain::No`]; spec/ast.md §25.8, WP-5787).
+/// Why a variable lacks the plain grade ([`StaticPlain::No`]; spec/ast.md §25.8, WP-5787).
 /// When several causes meet, the first in the order of the initializer
 /// is named. The closed set of words is [`NotPlain::WORDS`].
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -135,15 +134,13 @@ pub enum NotPlain {
     BuiltinCall = 6,
 }
 
-/// Whether every modelled compiler initializes a variable statically
+/// The plain grade of a variable
 /// (spec/ast.md §25.8, WP-5787).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum StaticPlain {
-    /// The initializer is made only of the forms of the closed list: no
-    /// modelled compiler runs code for it at program start or on first
-    /// use. Only with [`StaticInit::Constant`]. It speaks for the
-    /// initializer alone: [`StaticInitFact::destruction`] says whether a
-    /// destructor is registered.
+    /// An unmarked constant whose initializer uses only listed forms.
+    /// The guarantee assumes agreement on instantiation, layout and
+    /// symbol markings as specified in §25.8. Destruction is separate.
     Yes,
     /// No promise, for the reason given.
     No(NotPlain),
@@ -166,7 +163,7 @@ pub struct StaticInitFact {
     /// How it is destroyed; `None` when that needs the initializer's value
     /// and its initialization was not decided.
     pub destruction: Option<StaticDestruction>,
-    /// Whether every modelled compiler initializes it statically.
+    /// The plain grade under the assumptions of §25.8.
     pub plain: StaticPlain,
 }
 
@@ -239,6 +236,8 @@ impl StaticInitRecord {
 /// image: nothing sema records here changes a declaration.
 #[derive(Clone, Default, Debug)]
 pub(crate) struct StaticInitRecords {
+    /// Integer disagreements between the plain walk and recorded values.
+    pub(crate) plain_mismatches: usize,
     /// By the declaration that holds the initializer.
     vars: FxHashMap<DeclId, StaticInitRecord>,
     /// The values the evaluations gave the lifetime-extended temporaries
@@ -329,10 +328,9 @@ impl StaticDestruction {
 }
 
 impl StaticInitFact {
-    /// Whether every modelled compiler initializes the variable
-    /// statically: [`StaticInit::Constant`] and [`StaticPlain::Yes`].
+    /// Whether the unmarked constant has the plain grade (§25.8).
     pub fn is_plain(self) -> bool {
-        self.init == StaticInit::Constant && self.plain == StaticPlain::Yes
+        self.init == StaticInit::Constant && !self.late && self.plain == StaticPlain::Yes
     }
 }
 
@@ -356,6 +354,7 @@ mod tests {
         assert_eq!(f.plain, StaticPlain::No(NotPlain::Other));
         assert!(!f.is_plain());
         assert!(StaticInitFact { plain: StaticPlain::Yes, ..f }.is_plain());
+        assert!(!StaticInitFact { late: true, plain: StaticPlain::Yes, ..f }.is_plain());
         let dynamic = StaticInitFact { init: StaticInit::Dynamic, plain: StaticPlain::Yes, ..f };
         assert!(!dynamic.is_plain());
     }

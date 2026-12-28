@@ -2102,6 +2102,17 @@ impl Ast {
         self.static_init_record(d).map(|r| r.fact)
     }
 
+    /// Number of integer disagreements between the plain walk and recorded
+    /// values in this unit. Like the facts, this is never serialized.
+    pub fn static_plain_mismatches(&self) -> usize {
+        self.static_init_records.plain_mismatches
+    }
+
+    /// Records one integer disagreement in the plain walk (§25.8).
+    pub fn note_static_plain_mismatch(&mut self) {
+        self.static_init_records.plain_mismatches += 1;
+    }
+
     /// The static-initialization fact on this declaration alone. Iterating
     /// declarations with this lookup gives one row per recorded entity.
     pub fn static_init_fact_on(&self, d: DeclId) -> Option<crate::static_init::StaticInitFact> {

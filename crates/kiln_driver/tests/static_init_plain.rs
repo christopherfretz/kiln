@@ -1,4 +1,4 @@
-//! Whether every modelled compiler initializes a variable statically
+//! The plain grade of an unmarked constant
 //! (spec/ast.md §25.8, WP-5787): [`StaticInitFact::plain`], a promise made
 //! only for a closed list of initializer forms.
 //!
@@ -36,6 +36,7 @@ fn facts_and_errors(args: &[&str]) -> (Vec<(u32, String, StaticInitFact)>, u32) 
     let mut o = FrontEndOptions::default();
     o.static_init_facts = true;
     let r = run_front_end("kiln++", &cl, o, |fe| {
+        assert_eq!(fe.ast.static_plain_mismatches(), 0, "{args:?}");
         let name = |ast: &Ast, d| {
             let n = ast.decls.get(d).name().as_ident();
             n.map_or(String::new(), |s| ast.symbols().as_str(s).to_owned())
@@ -46,6 +47,7 @@ fn facts_and_errors(args: &[&str]) -> (Vec<(u32, String, StaticInitFact)>, u32) 
             .ids()
             .filter_map(|d| {
                 let f = fe.ast.static_init_fact(d)?;
+                checked(f);
                 if fe.ast.decls.var(d)?.init.is_none()
                     && (!fe.ast.is_var_definition(d)
                         || fe
@@ -87,6 +89,7 @@ fn word(src: &str, args: &[&str], name: &str) -> &'static str {
 /// The word is `yes` for a constant variable only.
 fn checked(f: StaticInitFact) {
     assert!(f.plain != StaticPlain::Yes || f.init == StaticInit::Constant, "{f:?}");
+    assert!(f.plain != StaticPlain::Yes || !f.late, "{f:?}");
     assert_eq!(f.is_plain(), f.plain == StaticPlain::Yes);
 }
 
@@ -280,7 +283,7 @@ fn a_constant_defined_later() {
              template <class T> int X<T>::m = k;\nint *use() { return &X<int>::m; }\n\
              extern const int k = 7;",
             "m",
-            "depends_on_later_constant",
+            "other", // Marked late at the first instantiation.
         ),
         // The definition comes first, and is still not the first
         // declaration: no promise.
@@ -334,7 +337,7 @@ fn a_constant_first_declared_later() {
     let late = format!("struct T;\n{head}{first}{class}");
     let early = format!("struct T;\n{head}{class}{first}");
     for level in LEVELS {
-        assert_eq!(word(&late, &["-std=c++20", level], "m"), "depends_on_later_constant");
+        assert_eq!(word(&late, &["-std=c++20", level], "m"), "other");
         assert_eq!(word(&early, &["-std=c++20", level], "m"), "yes");
     }
 }
@@ -847,5 +850,115 @@ fn same_through_module_and_image() {
             let got = by_name(words(with(&[image, &import, &user])));
             assert_eq!(got, by_name(text.clone()), "{image}");
         }
+    }
+}
+
+#[test]
+fn every_late_definition_program_has_consistent_facts() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/late_definition_init");
+    let mut count = 0;
+    for file in std::fs::read_dir(dir).unwrap() {
+        let path = file.unwrap().path();
+        if path.extension().is_none_or(|ext| ext != "cpp") {
+            continue;
+        }
+        count += 1;
+        for level in LEVELS {
+            // The helper checks every fact before filtering redeclarations.
+            facts(&["-std=c++20", level, path.to_str().unwrap()]);
+        }
+    }
+    assert!(count >= 500);
+}
+
+#[test]
+fn a_late_adl_choice_is_not_plain() {
+    let src = "int dyn(); struct S {};
+        template<class T, class = void> struct Has { static const int value; };
+        template<class T, class V> const int Has<T, V>::value = dyn();
+        template<class T> struct Has<T, decltype(void(g(T())))> { static constexpr int value = 2; };
+        template<class T> struct Y { static int m; };
+        template<class T> int Y<T>::m = Has<T>::value;
+        int first() { return Y<S>::m; }
+        void g(S);";
+    for level in LEVELS {
+        let rows = facts_of(src, &["-std=c++20", level]);
+        let f = rows.iter().find(|r| r.1 == "m").unwrap().2;
+        checked(f);
+        assert!(f.late && f.init == StaticInit::Constant, "{f:?}");
+        assert_eq!(f.plain.name(), "other");
+    }
+}
+
+/// These are kiln's measured answers under §25.8. For an unconditional
+/// promise across the measured compilers each example would need `other`.
+#[test]
+fn measured_limits() {
+    let partial = "int dyn(); template<class T> struct Late;
+        template<class T, class = void> struct S { static const int v; };
+        template<class T, class V> const int S<T, V>::v = dyn();
+        template<class T> struct S<T, decltype(void(sizeof(Late<T>)))> {
+            static constexpr int v = 1;
+        };
+        template<class T> struct X { static int m; };
+        template<class T> int X<T>::m = S<T>::v;
+        int *r = &X<int>::m;
+        template<class T> struct Late {};";
+    let enumerator = partial.replace("static constexpr int v = 1;", "enum { v = 1 };");
+    let aligned = "enum E : char; enum __attribute__((aligned(8))) E : char { U };
+        int z = 1 / (int)(alignof(E) - 1);";
+    let friend = "template<class T> int gt();
+        struct S { __attribute__((weak)) friend int gt<int>(); };
+        int (*y)() = gt<int>;";
+    let trailing = "auto g() -> int __attribute__((weak)); int (*y)() = g;";
+    let body = r#"int g(); int (*y)() = g; void h() { asm(".weak _Z1gv"); }"#;
+    let pragma = r#"#define hh gg
+        #pragma weak hh
+        #undef hh
+        extern "C" int gg();
+        extern "C" int hh();
+        int (*z)() = hh;"#;
+    for (src, name, want) in [
+        (partial, "m", "yes"),
+        (&enumerator, "m", "yes"),
+        (aligned, "z", "other"),
+        (friend, "y", "yes"),
+        (trailing, "y", "yes"),
+        (body, "y", "yes"),
+        (pragma, "z", "yes"),
+    ] {
+        for level in LEVELS {
+            let answer = word(src, &["-std=c++20", level], name);
+            assert_eq!(answer, want, "{level} {src}");
+        }
+    }
+}
+
+#[test]
+fn measured_layout_in_integer_and_aggregate_initializers() {
+    let record = "enum E : char; struct S { E e; char c; }; int a = sizeof(S);
+        unsigned long t[] = {sizeof(S) - 3, alignof(S) - 2};
+        enum __attribute__((aligned(8))) E : char { U }; int b = sizeof(S);";
+    let alias = "typedef int AI __attribute__((aligned(16))); int a = alignof(AI);
+        unsigned long t[] = {alignof(AI) - 5, sizeof(AI)};";
+    for level in LEVELS {
+        let args = ["-std=c++20", level];
+        // S kept its original layout. Subtracting 3 from its size or
+        // 2 from its alignment wraps, so the aggregate is off the list.
+        assert_eq!(
+            words(facts_of(record, &args)),
+            [r#"a (Constant, "yes")"#, r#"t (Constant, "other")"#, r#"b (Constant, "yes")"#,]
+        );
+        assert_eq!(
+            words(facts_of(alias, &args)),
+            [r#"a (Constant, "yes")"#, r#"t (Constant, "yes")"#,]
+        );
+        let arrays = "enum E : char; struct S { E e; char c; };
+            int n = sizeof(S[2]); int k = alignof(S[2]);
+            enum __attribute__((aligned(8))) E : char { U };";
+        assert_eq!(
+            words(facts_of(arrays, &args)),
+            [r#"n (Constant, "yes")"#, r#"k (Constant, "yes")"#,]
+        );
     }
 }
