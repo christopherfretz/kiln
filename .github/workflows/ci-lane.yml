@@ -79,8 +79,11 @@ jobs:
     name: unit ${{ matrix.group }}
     if: ${{ !inputs.quick || inputs.runner == 'ubuntu-24.04-arm' }}
     runs-on: ${{ inputs.runner }}
-    # Provisional (WP-4772): 3x projected arm parse/driver-2 full-job median (~17-20m); remeasure after 3 land runs.
-    timeout-minutes: 60
+    # Provisional (WP-4772, raised 2026-12-28): the driver groups have grown to
+    # 35-53 minutes, and `x86_64 / unit driver-2` was cancelled at 60 twice on
+    # one commit with every finished test binary passing (docs/VALIDATION.md
+    # "Job timeouts"). WP-4779 remeasures and splits the groups.
+    timeout-minutes: 90
     container: &debugger-container
       image: gcc:16.1.0-trixie
       options: --cap-add=SYS_PTRACE
