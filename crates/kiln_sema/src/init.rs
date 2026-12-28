@@ -1901,10 +1901,7 @@ impl Sema<'_, '_> {
         let braced = self.braced_args.clone();
         let tl = self.token_less_rollback_mark();
         let (e, _) = self.discarding_pending_uses(|s| {
-            s.enter_unevaluated();
-            let res = s.capturing(|s| s.paren_aggregate_init(ty, args, at, rparen));
-            s.exit_unevaluated();
-            res
+            s.in_aggregate_trial(|s| s.capturing(|s| s.paren_aggregate_init(ty, args, at, rparen)))
         });
         self.rollback_token_less(tl);
         self.braced_args = braced;
