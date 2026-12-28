@@ -76,6 +76,10 @@ pub(crate) struct ImmPending {
     /// on one must not set `ExprFlags::IMMEDIATE_ESCALATING` on the shared
     /// pattern node so later instantiations see the same unflagged pattern.
     shared_refs: Vec<ExprId>,
+    /// The expression is a default argument or default member initializer
+    /// being instantiated ([`Sema::in_default_context`]); whether for a
+    /// use in a discarded statement ([`Sema::in_discarded_default`]).
+    default_inst: Option<bool>,
     /// The variable whose initializer the next full-expression is.
     var_init: Option<DeclId>,
     /// Its failed invocations are reported after its constant
@@ -434,6 +438,30 @@ impl Sema<'_, '_> {
         self.end_constant_context(e);
     }
 
+    /// Whether the expression being built is directly in a default argument
+    /// or default member initializer that is instantiated for a use in a
+    /// discarded statement ([`Sema::in_default_context`]): not in a
+    /// function, nor in what else is instantiated for it. A variable
+    /// template's initializer is instantiated once for all its uses, so
+    /// what it names is used even then. (clang 22 discards it: a later use
+    /// of `template<class T> constexpr int *p = &X<T>::m;` refers to an
+    /// `X<int>::m` that nothing defines.)
+    pub(crate) fn in_discarded_default(&self) -> bool {
+        self.imm.pending.default_inst == Some(true) && self.func.is_none()
+    }
+
+    /// Whether the expression being built is directly in a default argument
+    /// or default member initializer that is instantiated, for any use.
+    pub(crate) fn in_default_instantiation(&self) -> bool {
+        self.imm.pending.default_inst.is_some() && self.func.is_none()
+    }
+
+    /// Sets what [`Sema::in_default_instantiation`] and
+    /// [`Sema::in_discarded_default`] read; returns the state before.
+    pub(crate) fn set_default_instantiation(&mut self, to: Option<bool>) -> Option<bool> {
+        std::mem::replace(&mut self.imm.pending.default_inst, to)
+    }
+
     /// Gives the enclosing full-expression its cleanups back after a
     /// constant-evaluated context whose expression is `e`.
     fn end_constant_context(&mut self, e: Option<ExprId>) {
@@ -488,6 +516,9 @@ impl Sema<'_, '_> {
     /// (a function body is not in its compound statement).
     pub(crate) fn take_immediate_state(&mut self, reset_context: bool) -> SavedImm {
         let pending = std::mem::take(&mut self.imm.pending);
+        if !reset_context {
+            self.imm.pending.default_inst = pending.default_inst;
+        }
         let immediate = reset_context.then(|| std::mem::take(&mut self.immediate));
         SavedImm { pending, immediate }
     }
