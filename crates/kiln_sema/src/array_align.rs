@@ -41,6 +41,14 @@ impl Sema<'_, '_> {
         let Some((size, align)) = self.query_type_size_align_ref(elem) else {
             return false;
         };
+        // An array of arrays of enumerations takes a multiple of its alignment
+        // here, as a class member does: the enumeration may have been aligned
+        // after the array type was written (WP-6345).
+        let size = if self.ast.types.is_array(elem) {
+            kiln_abi::member_type_size(&self.ast, elem, &self.abi)
+        } else {
+            size
+        };
         if align <= 1 || size % align == 0 {
             return false;
         }

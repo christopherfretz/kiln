@@ -38,7 +38,10 @@ keys  key=partial:BadArityAuto@25:8<n::K, void> place=written:nns@43:16
 keys  key=partial:BadArityAuto@25:8<n::K, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:BadArityAuto@25:8<n::K, void> root[0]=n::K
 keys  key=partial:BadArityAuto@25:8<n::K, void> root[1]=failed
-keys  key=partial:GoodArityAuto@32:8<n::K, void> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:GoodArityAuto@32:8<n::K, void> rows=1 unaccounted=1 failed cert=0
+keys  key=partial:GoodArityAuto@32:8<n::K, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:GoodArityAuto@32:8<n::K, void> skipped-reason=unknown:1
+keys  key=partial:GoodArityAuto@32:8<n::K, void> skipped-at=32:43 reason=unknown
 keys  key=partial:GoodArityAuto@32:8<n::K, void> fail=sema_auto_fn_used_before_defined at=32:41
 keys  key=partial:GoodArityAuto@32:8<n::K, void> place=written:nns@44:16
 keys  key=partial:GoodArityAuto@32:8<n::K, void> place=unplaced reason=unrecorded-selection

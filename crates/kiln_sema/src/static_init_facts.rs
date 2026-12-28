@@ -2,26 +2,38 @@
 //! `-fkiln-static-init-facts`, at the end of the translation unit, every
 //! non-dependent variable of static or thread storage duration with a
 //! definition gets the initialization and destruction kinds code
-//! generation gives it, recorded on its `VarData`
-//! ([`kiln_ast::decl::DeclArena::set_static_init_fact`]). Code generation
-//! then reads them instead of deciding again (`kiln_codegen`
-//! `fold::prepass`).
+//! generation gives it, recorded in a side table of the AST
+//! ([`kiln_ast::Ast::set_static_init_record`]). Code generation then reads
+//! them instead of deciding again (`kiln_codegen` `fold::prepass`).
 //!
-//! Each variable is evaluated at most once: one whose evaluated value is
-//! already recorded (a `constexpr` variable, a `const` integral one)
-//! keeps it; any other's constant-initialization result is recorded as
-//! its evaluated value (spec/ast.md §9.2), as clang's
-//! `CheckCompleteVariableDeclaration` caches it.
+//! Each variable is evaluated at most once here: one whose evaluated value
+//! sema's checks wrote (a `constexpr` variable, a `const` integral one)
+//! reuses it; any other's constant-initialization result goes to the side
+//! table with the fact, and so do the values of the temporaries it extends.
+//! An evaluation that reads a variable evaluated here takes the recorded
+//! result ([`kiln_ast::Ast::var_eval_state`]). No declaration changes: a
+//! `VarData` and a `LetData` are what they are without the option.
 
 use kiln_ast::decl::{DeclFlags, DeclKind, TlsKind, VarEvalState};
 use kiln_ast::expr::{ExprKind, StorageDuration};
-use kiln_ast::static_init::{NotEvaluatedWhy, StaticDestruction, StaticInit, StaticInitFact};
+use kiln_ast::static_init::{
+    NotEvaluatedWhy, StaticDestruction, StaticInit, StaticInitFact, StaticInitRecord,
+};
 use kiln_ast::types::TypeView;
 use kiln_ast::{ConstValueId, DeclId, ExprId, QualType};
 use kiln_oven::{FailKind, StaticInitEval};
 use kiln_source::fx::FxHashSet;
 
 use crate::Sema;
+
+/// The record of a variable whose initialization is not decided.
+fn not_evaluated(why: NotEvaluatedWhy) -> StaticInitRecord {
+    StaticInitRecord {
+        fact: StaticInitFact { init: StaticInit::NotEvaluated(why), destruction: None },
+        value: None,
+        rejected: 0,
+    }
+}
 
 impl Sema<'_, '_> {
     /// Records the static-initialization fact of every eligible variable
@@ -51,6 +63,7 @@ impl Sema<'_, '_> {
             })
             .collect();
         let mut done = FxHashSet::default();
+        self.ast.set_recording_static_init(true);
         for d in candidates {
             if !self.static_init_eligible(d) || !done.insert(self.ast.first(d)) {
                 continue;
@@ -59,11 +72,29 @@ impl Sema<'_, '_> {
             self.record_static_init_fact(d, fp_env);
             self.pop_explicit_reader();
         }
+        self.ast.set_recording_static_init(false);
+    }
+
+    /// Whether the value an evaluation gives lifetime-extended temporary
+    /// `t` belongs in the side table: the facts are being recorded, and no
+    /// check evaluates the variable that extends `t` (a check writes the
+    /// variable's value and the temporary's together, as it does without
+    /// the facts).
+    pub(crate) fn is_static_init_temporary(&self, t: DeclId) -> bool {
+        self.ast.recording_static_init()
+            && self.ast.decls.lifetime_extended(t).is_some_and(|l| {
+                !self.ast.redecls_of(l.extending).any(|r| {
+                    self.ast.decls.var(r).is_some_and(|v| {
+                        matches!(v.eval.state(), VarEvalState::Evaluating | VarEvalState::Value(_))
+                    })
+                })
+            })
     }
 
     /// Whether `d` is a definition of a variable of static or thread
     /// storage duration outside any dependent context, with a
-    /// non-dependent type, that has no fact yet.
+    /// non-dependent type, that has no fact yet. A retired variable
+    /// (spec/ast.md §5.1) is none, whatever its context.
     fn static_init_eligible(&self, d: DeclId) -> bool {
         let Some(v) = self.ast.decls.var(d) else { return false };
         if !(self.has_static_storage(d) || v.spec.tls() != TlsKind::None)
@@ -71,6 +102,7 @@ impl Sema<'_, '_> {
             || self.ast.static_init_fact(d).is_some()
             || self.ast.described_template(d).is_some()
             || self.ast.decls.get(d).ty().is_none_or(|t| self.is_dependent_type(t))
+            || self.ast.decls.var_is_retired(d)
         {
             return false;
         }
@@ -104,37 +136,36 @@ impl Sema<'_, '_> {
         let init = self.ast.decls.var(holder).and_then(|v| v.init);
         let ty = self.ast.decls.get(d).ty().unwrap_or(QualType::ERROR);
         let invalid = [d, holder].iter().any(|&x| self.ast.decls.get(x).has(DeclFlags::INVALID));
-        let fact = if invalid {
-            StaticInitFact {
-                init: StaticInit::NotEvaluated(NotEvaluatedWhy::Invalid),
-                destruction: None,
-            }
+        let record = if invalid {
+            not_evaluated(NotEvaluatedWhy::Invalid)
         } else {
             match init {
                 Some(e) if self.expr_is_value_dependent(e) => return,
-                Some(e) => self.static_init_fact_of(d, holder, e, ty, fp_env),
+                Some(e) => self.static_init_record_of(d, holder, e, ty, fp_env),
                 // Zero-initialization only ([basic.start.static]/2).
-                None => StaticInitFact {
-                    init: StaticInit::Constant,
-                    destruction: Some(self.static_destruction(holder, ty, None, true)),
+                None => StaticInitRecord {
+                    fact: StaticInitFact {
+                        init: StaticInit::Constant,
+                        destruction: Some(self.static_destruction(holder, ty, None, true)),
+                    },
+                    value: None,
+                    rejected: 0,
                 },
             }
         };
-        self.ast.decls.set_static_init_fact(holder, fact);
+        self.ast.set_static_init_record(holder, record);
     }
 
-    /// The fact of variable `d` (definition) whose initializer `e` is held
-    /// by `holder`.
-    fn static_init_fact_of(
+    /// The record of variable `d` (definition) whose initializer `e` is
+    /// held by `holder`.
+    fn static_init_record_of(
         &mut self,
         d: DeclId,
         holder: DeclId,
         e: ExprId,
         ty: QualType,
         fp_env: bool,
-    ) -> StaticInitFact {
-        let not_evaluated =
-            |why| StaticInitFact { init: StaticInit::NotEvaluated(why), destruction: None };
+    ) -> StaticInitRecord {
         if self.has_errors_in(e) {
             return not_evaluated(NotEvaluatedWhy::InitErrors);
         }
@@ -147,6 +178,7 @@ impl Sema<'_, '_> {
         let static_local = self.is_local_var(d);
         let fallback =
             self.is_fold_scalar(ty) || self.ast.exprs.get(e).kind() == ExprKind::InitListExpr;
+        let mut rejected = 0;
         let eval = match self.ast.decls.var(holder).map(|v| v.eval.state()) {
             // Evaluated already: its state is reused.
             Some(VarEvalState::Value(c))
@@ -174,20 +206,8 @@ impl Sema<'_, '_> {
                     return not_evaluated(NotEvaluatedWhy::Stack);
                 }
                 let eval = self.static_init_eval(e, holder, fallback && !(static_local && fp_env));
-                let rej = self.last_eval_rejected();
-                // The constant-initialization result is the variable's
-                // evaluated value; a resource limit gives no verdict.
-                if self.ast.decls.begin_eval(holder).is_ok() {
-                    match eval {
-                        StaticInitEval::Constant(v) => {
-                            self.ast.decls.finish_eval(holder, Some(v));
-                            self.note_var_eval_rejected(holder, rej);
-                        }
-                        StaticInitEval::NotConstant(
-                            FailKind::StepLimit | FailKind::DepthLimit | FailKind::MemoryLimit,
-                        ) => self.ast.decls.abort_eval(holder),
-                        _ => self.ast.decls.finish_eval(holder, None),
-                    }
+                if matches!(eval, StaticInitEval::Constant(_)) && self.clang_compat < 22 {
+                    rejected = self.last_eval_rejected();
                 }
                 eval
             }
@@ -220,7 +240,11 @@ impl Sema<'_, '_> {
             // when the variable is constant-initialized.
             self.static_destruction(holder, ty, value, value.is_some())
         };
-        StaticInitFact { init, destruction: Some(destruction) }
+        StaticInitRecord {
+            fact: StaticInitFact { init, destruction: Some(destruction) },
+            value,
+            rejected,
+        }
     }
 
     /// The destruction kind of variable `v` of type `ty` whose initializer
@@ -309,8 +333,7 @@ impl Sema<'_, '_> {
                     let has_value = ast
                         .exprs
                         .lifetime_extended_temporary(x)
-                        .and_then(|t| ast.decls.lifetime_extended(t))
-                        .is_some_and(|l| l.value.is_some());
+                        .is_some_and(|t| ast.temporary_value(t).is_some());
                     let sub = ExprId::new(ast.exprs.get(x).a());
                     if !has_value && ast.needs_destruction(ast.exprs.get(sub).ty()) {
                         return true;

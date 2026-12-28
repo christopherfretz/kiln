@@ -946,8 +946,13 @@ impl Cg<'_> {
         let eh_parent = self.f.cl.enclosing_eh(top);
         let has_fixups = self.f.cl.fixups.len() != fixup_depth;
         let fallthrough_source = self.f.fir.cur();
-        let has_fallthrough = fallthrough_source.is_some() && (is_active || has_existing_branches);
         let has_prebranched = fallthrough_source.is_some_and(|b| self.f.fir.is_terminated(b));
+        // The fall-through of an inner cleanup that already branches to this
+        // one's entry goes through it, switched off or not, when forward
+        // `goto`s make that entry necessary. (clang drops it when they are
+        // the only branches: the normal path ends in `unreachable`.)
+        let has_fallthrough = fallthrough_source.is_some()
+            && (is_active || has_existing_branches || (has_prebranched && has_fixups));
         let requires_normal = is_normal && (has_fixups || has_existing_branches || has_fallthrough);
         let cleanup = self.f.cl.stack[top - 1].cleanup().clone();
         let aux = std::mem::take(&mut self.f.cl.stack[top - 1].aux);

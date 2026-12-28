@@ -701,10 +701,12 @@ fn expr_shape(k: ExprKind, bits: u8) -> [Slot; 2] {
         | X::BuiltinBitCastExpr => [f(F::E), f(F::Path)],
         X::ArrayTypeTraitExpr => [f(F::Qt), Z],
         X::InitListExpr => [f(F::EL), Sd(Side::InitList)],
-        X::UnaryExprOrTypeTraitExpr | X::CXXTypeidExpr if flag4 => [f(F::Qt), Z],
+        // `b` is the alignment an `alignof` keeps (`ExprArena::fix_alignof`).
+        X::UnaryExprOrTypeTraitExpr if flag4 => [f(F::Qt), f(F::Raw)],
+        X::UnaryExprOrTypeTraitExpr => [f(F::E), f(F::Raw)],
+        X::CXXTypeidExpr if flag4 => [f(F::Qt), Z],
         X::UnaryOperator
         | X::ExprWithCleanups
-        | X::UnaryExprOrTypeTraitExpr
         | X::CXXTypeidExpr
         | X::PackExpansionExpr
         | X::DesignatedInitExpr
@@ -1246,6 +1248,36 @@ pub(super) fn local_using_ok(img: &Image, i: usize, d: &DeclRec) -> bool {
         }),
         _ => false,
     }
+}
+
+/// Whether the links of local record `d` (index `i`) are sound (WP-6501):
+/// a shadow's using-declaration is an earlier record of its function and
+/// its name (a using-enum-declaration's shadow is one of an enumerator),
+/// the shadow its lookup found an earlier shadow of its name outside
+/// functions, and no member hides it. Its previous declaration is none,
+/// like that of every local record but a variable or function.
+pub(super) fn local_shadow_ok(img: &Image, i: usize, d: &DeclRec) -> bool {
+    let Payload::Shadow { target, using, hidden, named } = d.payload else { return true };
+    let earlier = |x: u32| img.decls.get(x as usize).filter(|_| (x as usize) < i);
+    let Some(name) = img.pnames.get(d.name as usize) else { return false };
+    hidden == NONE
+        && (using == NONE
+            || earlier(using).is_some_and(|u| {
+                u.ctx == d.ctx
+                    && match u.payload {
+                        Payload::Using { .. } => img.pnames.get(u.name as usize) == Some(name),
+                        Payload::UsingEnum { .. } => earlier(target)
+                            .is_some_and(|t| matches!(t.payload, Payload::Enumerator { .. })),
+                        _ => false,
+                    }
+            }))
+        && (named == NONE
+            || earlier(named).is_some_and(|n| {
+                using != NONE
+                    && !is_local(img, n)
+                    && img.names.get(n.name as usize) == Some(name)
+                    && matches!(n.payload, Payload::Shadow { .. })
+            }))
 }
 
 /// The number of parameters in the image.
@@ -2005,6 +2037,15 @@ pub(super) enum Root {
     EnumInit(u32, ExprId),
 }
 
+/// Why a unit with a qualified pseudo-destructor in a type's expression
+/// has no image ([`BodyState::pseudo_dtor_refused`]).
+pub(super) const PSEUDO_DTOR_IN_TYPE: &str = "a qualified pseudo-destructor in a type's expression";
+
+/// Why a unit has no image when one of its qualified pseudo-destructors is
+/// in none of the image's bodies (`Writer::ref_pseudo_dtors`).
+pub(super) const PSEUDO_DTOR_LEFT_OUT: &str =
+    "a qualified pseudo-destructor in a body or written form the image leaves out";
+
 /// The writer's body state.
 #[derive(Default)]
 pub(super) struct BodyState {
@@ -2030,6 +2071,11 @@ pub(super) struct BodyState {
     /// carry `PatternNode::Expr` through `NodeRec::Decl` without moving
     /// NTTP defaults out of `img.texprs` (WP-5035).
     pub(super) nttp_sect_defaults: FxHashMap<ExprId, u32>,
+    /// A section was refused for a pseudo-destructor with a written
+    /// qualifier (WP-5579). Some callers go on without a section they
+    /// cannot have (a written array bound, written template arguments),
+    /// so this fails the image at its end.
+    pub(super) pseudo_dtor_refused: bool,
     emap: FxHashMap<ExprId, u32>,
     smap: FxHashMap<StmtId, u32>,
     cmap: FxHashMap<ConstValueId, u32>,
@@ -2587,6 +2633,14 @@ impl Writer<'_, '_, '_> {
                     loc,
                     words,
                 });
+                // The written references name the image's bodies only.
+                if self.bs.texpr > 0 && ast.written_refs.pseudo_dtor_link(e).is_some() {
+                    // The flag decides: it fails the image also where a
+                    // caller goes on without this section. The error only
+                    // ends the walk early.
+                    self.bs.pseudo_dtor_refused = true;
+                    return Err(PSEUDO_DTOR_IN_TYPE);
+                }
                 self.bs.emap.insert(e, i);
             }
             Node::S(s) => {
@@ -3058,6 +3112,15 @@ impl Writer<'_, '_, '_> {
     /// function declaration in a template pattern.
     #[allow(clippy::too_many_lines)] // one branch per local kind
     pub(super) fn local_rec(&mut self, d: DeclId) -> W<u32> {
+        // WP-6501: a shadow follows its using-declaration.
+        if let Some(u) = self.s.ast.shadow_using(d)
+            && !self.recs.contains_key(&u)
+        {
+            self.local_rec(u)?;
+            if let Some(&i) = self.recs.get(&d) {
+                return Ok(i);
+            }
+        }
         let ast = &self.s.ast;
         let n = ast.decls.get(d);
         let kind = n.kind();
@@ -3165,19 +3228,16 @@ impl Writer<'_, '_, '_> {
         if self.img.decls.len() != i as usize {
             return Err("a specialization named while its user is recorded");
         }
-        self.img.decls.push(DeclRec {
-            flags,
-            owner,
-            access: 0,
-            name,
-            ctx,
-            lexical,
-            loc,
-            prev,
-            payload,
-        });
+        let r = DeclRec { flags, owner, access: 0, name, ctx, lexical, loc, prev, payload };
+        if kind == DeclKind::UsingShadow && !local_using_ok(&self.img, i as usize, &r) {
+            return Err("a local using-declaration naming a declaration the image does not carry");
+        }
+        self.img.decls.push(r);
         self.recs.insert(d, i);
         self.attr_commit(i, attrs);
+        if matches!(kind, DeclKind::Using | DeclKind::UsingEnum) {
+            self.local_using_shadows(d, i);
+        }
         if kind == DeclKind::Var
             && let Some(l) = self.s.ast.decls.decomp_bindings(d)
         {
@@ -3187,6 +3247,34 @@ impl Writer<'_, '_, '_> {
             }
         }
         Ok(i)
+    }
+
+    /// The records of the shadows of block-scope using-declaration or
+    /// using-enum-declaration `u` (record `ui`), in introduction order, each
+    /// linked to it (WP-6501): an instantiation of its function introduces
+    /// the same targets (`Ast::using_shadows`). A shadow that has no record leaves the whole
+    /// list out, never a shorter one: no shadow is linked, and the
+    /// importer's instantiation looks the name up.
+    fn local_using_shadows(&mut self, u: DeclId, ui: u32) {
+        let shadows: Vec<DeclId> = self.s.ast.using_shadows(u).collect();
+        let mut recs = Vec::with_capacity(shadows.len());
+        for s in shadows {
+            let through = match self.s.ast.shadow_named(s) {
+                None => NONE,
+                Some(f) => match self.recs.get(&f) {
+                    Some(&f) => f,
+                    None => return,
+                },
+            };
+            let Ok(i) = self.local_rec(s) else { return };
+            recs.push((i, through));
+        }
+        for (i, through) in recs {
+            if let Payload::Shadow { using, named, .. } = &mut self.img.decls[i as usize].payload {
+                *using = ui;
+                *named = through;
+            }
+        }
     }
 
     /// The record of structured binding `b` of decomposition variable
@@ -3455,9 +3543,7 @@ impl Writer<'_, '_, '_> {
                 _ => return Err("a template"),
             }
         }
-        // A static-initialization fact is not carried: an importer that
-        // records them records its own (spec/ast.md §25.5).
-        let spec = vd.spec.without_static_init_fact();
+        let spec = vd.spec;
         let bits = spec.bits();
         if var_spec(bits) != Some(spec) {
             return Err("a variable with specifiers the image does not carry");

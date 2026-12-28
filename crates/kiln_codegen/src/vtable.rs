@@ -1840,8 +1840,7 @@ impl Cg<'_> {
             let d = ast.destructor(def)?;
             return self.recursively_overrides(d, md).then(|| ast.first(d));
         }
-        ast.decls
-            .members(def)
+        ast.own_members(def)
             .filter(|&m| ast.decls.get(m).kind() == DeclKind::CXXMethod)
             .find(|&m| self.recursively_overrides(m, md))
             .map(|m| ast.first(m))

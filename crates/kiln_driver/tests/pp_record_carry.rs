@@ -2838,3 +2838,119 @@ fn invalid_paste_row_across_pch_snapshot_and_compat_modes() {
         );
     }
 }
+
+/// `PpRecord::paste_chain` (spec/pp.md "Paste chain of a body token",
+/// WP-6405) answers the same at both compatibility levels for a macro from
+/// the file's text, a header unit and a named module replayed from its
+/// file; a restored PCH snapshot with its record has the same lists. A PCH
+/// without the record has only the definitions met here, and a module read
+/// from its declaration image none: there is no `DefIx` to ask with.
+#[test]
+fn paste_chain_across_carriers() {
+    use kiln_driver::front_end::{FrontEndOptions, run_front_end};
+    use kiln_pp::{DefIx, RecordFlags};
+
+    const DEFS: &str = "\
+#define TWO(N, M) kw_##N##M
+#define HASH(x, y) p #x ## y
+#define OPT(...) a ## __VA_OPT__(b m c) ## d
+#define GNU(a, ...) f(a, ##__VA_ARGS__)
+#define ONLY(N) q kw_##N
+";
+    // One character per body token: `x` in the chain of more than one
+    // token, `.` in none.
+    let all = "GNU .......|HASH .xxxx|ONLY .xxx|OPT xx..x.x.xx|TWO xxxxx";
+    let files = [
+        ("defs.h", format!("#pragma once\n{DEFS}extern int kw_a, kw_ab;\n")),
+        ("text.cpp", "#include \"defs.h\"\nint *p = &TWO(a, );\n".to_owned()),
+        ("pch.cpp", "int *p = &TWO(a, );\n".to_owned()),
+        ("unit.cpp", "import \"defs.h\";\nint *p = &TWO(a, );\n".to_owned()),
+        ("m.cppm", format!("export module M;\n{DEFS}export inline int TWO(a, ) = 0;\n")),
+        ("use.cpp", "import M;\nint *p = &kw_a;\n".to_owned()),
+    ];
+    let files: Vec<(&str, &str)> = files.iter().map(|(n, t)| (*n, t.as_str())).collect();
+    let d = tree("wp6405-chain", &files);
+
+    for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+        let build = |args: &[&str]| {
+            let mut a = vec!["-std=c++20", level];
+            a.extend(args);
+            ok(&d, &a);
+        };
+        let pch = ["-x", "c++-header", "-fkiln-pch-snapshot=write", "defs.h", "-o"];
+        build(&[&["-fkiln-pp-record"], &pch[..], &["on.pch"]].concat());
+        build(&[&pch[..], &["off.pch"]].concat());
+        build(&["-fmodule-header=user", "defs.h", "-o", "defs.pcm"]);
+        build(&["-fkiln-bmi-image", "--precompile", "m.cppm", "-o", "M.pcm"]);
+        let ask = |args: &[&str]| -> (String, RecordFlags) {
+            let mut o = FrontEndOptions::default();
+            o.working_directory = Some(d.to_path_buf());
+            o.pp_record = true;
+            let mut argv = vec!["-std=c++20".to_owned(), level.to_owned()];
+            argv.push("-fsyntax-only".to_owned());
+            argv.extend(args.iter().map(|&a| a.to_owned()));
+            let res = run_front_end("kiln++", &argv, o, |fe| {
+                let rec = fe.pp.record().unwrap();
+                let mut rows = Vec::new();
+                for (i, x) in rec.defs().iter().enumerate() {
+                    let name = fe.ast.symbols().as_str(x.def.name());
+                    if !["TWO", "HASH", "OPT", "GNU", "ONLY"].contains(&name) {
+                        continue;
+                    }
+                    let mut row = format!("{name} ");
+                    for tok in 0..u32::try_from(x.def.body().len()).unwrap() {
+                        let (a, b) = rec.paste_chain(DefIx::from_index(i), tok).unwrap();
+                        assert!(a <= tok && tok <= b);
+                        row.push(if a == b { '.' } else { 'x' });
+                    }
+                    rows.push(row);
+                }
+                rows.sort();
+                (rows.join("|"), rec.gaps())
+            })
+            .unwrap();
+            let errors = (res.errors, res.driver_errors);
+            assert_eq!(errors, (0, 0), "{level} {args:?}: {:?}", res.diagnostics);
+            res.value.unwrap()
+        };
+        let none = RecordFlags::default();
+        for args in [
+            &["text.cpp"][..],
+            &["-fmodule-file=defs.pcm", "unit.cpp"],
+            &["-fmodule-file=M=M.pcm", "use.cpp"],
+        ] {
+            assert_eq!(ask(args), (all.to_owned(), none), "{level} {args:?}");
+        }
+        // `run_front_end` takes no PCH. What the query reads, the lists of
+        // the definitions, is in the dump; kiln_pp's
+        // `paste_chain_of_a_restored_prefix` asks a restored record.
+        let lists = |pch: &str| {
+            let args = ["-std=c++20", level, "-include-pch", pch, "-fkiln-pch-snapshot=load"];
+            let o = ok(
+                &d,
+                &[&args[..], &["-fkiln-dump-pp-record", "-fsyntax-only", "pch.cpp"]].concat(),
+            );
+            let mut lists = Vec::new();
+            for row in o.stdout.lines() {
+                if !row.starts_with("def defs.h:") && !row.starts_with("def restored:") {
+                    continue;
+                }
+                let list = row.split_once(" = ").expect("a list").1;
+                lists.push(list.rsplit_once(" in i").map_or(list, |x| x.0).to_owned());
+            }
+            lists
+        };
+        let written = [
+            "kw_ ## N ## M",
+            "p # x ## y",
+            "a ## __VA_OPT__ ( b m c ) ## d",
+            "f ( a , ## __VA_ARGS__ )",
+            "q kw_ ## N",
+        ];
+        assert_eq!(lists("on.pch"), written, "{level}");
+        assert_eq!(lists("off.pch"), written[..1], "{level}");
+        let (rows, gaps) = ask(&["-fkiln-bmi-image", "-fmodule-file=M=M.pcm", "use.cpp"]);
+        assert_eq!(rows, "", "{level}");
+        assert!(gaps.contains(RecordFlags::IMPORTED), "{level}: {gaps:?}");
+    }
+}

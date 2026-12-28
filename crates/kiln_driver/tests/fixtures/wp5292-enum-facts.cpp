@@ -65,6 +65,10 @@ static_assert(!__is_same(add, long long) == noexcept(W<long>()));
 static_assert(bc::value == !noexcept(W<long>()) && cbc::value);
 static_assert(value_cmp::value && cvalue_cmp::value && nested_cmp::value && cnested_cmp::value);
 static_assert(req_cmp::value && creq_cmp::value);
+// `NestedCmp` also completes an `IC`, which counts (WP-6366). This does not.
+template <class U> using NamedCmp = decltype(static_cast<IC<bool, U{} == U{}> *>(nullptr));
+using named_cmp = NamedCmp<EP>;
+using cnamed_cmp = NamedCmp<CEP>;
 
 #ifdef WP5292_LIBSTDCXX
 #include <concepts>
