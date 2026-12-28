@@ -1324,6 +1324,18 @@ impl Sema<'_, '_> {
         if let Some(x) = self.atomic_class_init(ty, e, ctx, at) {
             return x;
         }
+        // Defer a type-dependent initializer before class_init_from_expr
+        // can copy from the same class or a derived class (WP-6870).
+        // Even a known scalar type can be dependent, e.g. a base member
+        // in a class with a dependent base. Leave construction (WP-6863),
+        // reference binding and conversion from a class (WP-787) to
+        // instantiation, preserving the written initialization form.
+        if self.expr_is_type_dependent(e)
+            && (self.ast.types.as_record(ety).is_some()
+                || self.ast.types.as_record(self.non_reference(ty)).is_some())
+        {
+            return e;
+        }
         // C: a structure or union is initialized by the simple-assignment
         // constraints (C23 6.7.11p13, 6.5.17.2), whose lvalue conversion
         // drops the operand's qualifiers, so a `volatile` source is fine
@@ -1333,21 +1345,9 @@ impl Sema<'_, '_> {
         {
             return x;
         }
-        // Keep a type-dependent initializer unconverted if the source
-        // (WP-787) or target (WP-6863) is a class. Even an expression of
-        // known scalar type can be dependent, e.g. a base member in a
-        // class with a dependent base. class_init_from_expr skips it, and
-        // falling through to implicit_convert would exclude explicit
-        // constructors from direct-initialization ([over.match.ctor]).
-        if self.expr_is_type_dependent(e)
-            && (self.ast.types.as_record(ety).is_some() || self.ast.types.as_record(ty).is_some())
-        {
-            return e;
-        }
         let class_src = self.ast.types.as_record(ety).is_some()
             && !self.is_c()
             && !self.ast.types.is_reference(ty)
-            && !self.expr_is_type_dependent(e)
             && !self.ast.types.is_dependent(ty);
         let r = if class_src {
             conv::user_conversion(self, e, ty, ctx, at)
