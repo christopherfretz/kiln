@@ -2045,6 +2045,23 @@ fn check_answers_mismatch(
     None
 }
 
+/// Whether the stored value of variable `d` belongs to its identity: that of
+/// a `constexpr` variable or a `const` integral or enumeration one, which
+/// constant expressions read, and any variable's when the unit records
+/// static-initialization facts. Sema stores the value of every other
+/// variable of static or thread storage too (§25.1, WP-5584), which no
+/// constant expression reads.
+fn stored_value_is_read(ast: &Ast, d: DeclId) -> bool {
+    if ast.static_init_facts || ast.decls.var(d).is_some_and(|v| v.spec.is_constexpr()) {
+        return true;
+    }
+    ast.decls.get(d).ty().is_some_and(|t| {
+        let c = ast.types.canonical(t);
+        ast.types.effective_quals(t).is_const()
+            && (ast.types.is_integral(c) || ast.types.as_enum(c).is_some())
+    })
+}
+
 /// Stored-value comparison for kept `Var`s with constant initializers, kept
 /// `EnumConstant`s, and complete/fixed `Enum` underlying integer types
 /// (preserving layout-attributed typedef/alias sugar).
@@ -2062,6 +2079,9 @@ fn check_stored_value_mismatch(
         DeclKind::Var
         | DeclKind::VarTemplateSpecialization
         | DeclKind::VarTemplatePartialSpecialization => {
+            if !stored_value_is_read(old_ast, old_d) && !stored_value_is_read(new_ast, new_d) {
+                return None;
+            }
             let os = old_ast.decls.var(old_d).map(|v| v.eval.state());
             let ns = new_ast.decls.var(new_d).map(|v| v.eval.state());
             match (os, ns) {

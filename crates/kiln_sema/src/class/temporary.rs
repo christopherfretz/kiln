@@ -340,6 +340,9 @@ impl Sema<'_, '_> {
     /// record its mark makes.
     pub(crate) fn mark_function_referenced_as(&mut self, f: DeclId, loc: Loc, kind: OdrUseKind) {
         self.note_function_reference(f, loc);
+        if !self.in_template() {
+            self.note_need(f, loc);
+        }
         if self.in_unevaluated_constant() {
             self.define_for_constant_evaluation(f, loc);
             return;
@@ -468,6 +471,11 @@ impl Sema<'_, '_> {
     /// constexpr defaulted special member, of a nondependent class at its
     /// use in a template. Constant evaluation can need it while parsing
     /// the pattern (clang's `NeededForConstantEvaluation`).
+    ///
+    /// Of a default constructor defaulted in a class template that is not
+    /// constexpr, the use needs the implicit exception specification
+    /// ([except.spec]/13), which instantiates the default member
+    /// initializers: what they name is used, as in clang.
     fn define_constexpr_special_in_template(&mut self, f: DeclId, loc: Loc) {
         let first = self.ast.first(f);
         if self.inherited_ctor_base(first).is_some() {
@@ -482,9 +490,14 @@ impl Sema<'_, '_> {
         let spec = self.ast.decls.function(first).map(|x| x.spec).unwrap_or_default();
         if spec.defaulted() == Defaulted::No
             || spec.is_deleted()
-            || !self.declared_constexpr(first)
             || kind == SpecialKind::Dtor && spec.is_trivial()
         {
+            return;
+        }
+        if !self.declared_constexpr(first) {
+            if kind == SpecialKind::DefaultCtor && self.ast.instantiated_from(first).is_some() {
+                self.resolve_exception_spec(first, loc);
+            }
             return;
         }
         // Define outside the template so calls to the special member's

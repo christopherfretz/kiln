@@ -967,7 +967,10 @@ translation unit that fails costs about what it costs clang:
   `written_refs::unqualified_template_id_adl_flags`.
 - **Using-shadows** (§4.8) are looked through. `Found` has two parallel
   vectors:
-  - `decls`: the entities, shadows stripped (`AstBuilder::strip_shadow`).
+  - `decls`: the entities, shadows stripped (`AstBuilder::strip_shadow`);
+    for a function or variable, a redeclaration newer
+    than the shadow's target can replace it (spec/sema-overload.md §7,
+    "Through a using-declaration").
   - `found`: what lookup actually found (the `UsingShadow`, or the
     declaration itself), clang's `FoundDecl`; `Found::shadow(i)` gives
     the shadow, if any.
@@ -7893,6 +7896,89 @@ the initializer, or after default initialization, and before the
     ([expr.static.cast]/4, a parenthesized aggregate initialization); when that initialization fails its
     diagnostics are dropped for the generic message
     (`expr.static.cast/cast-to-array*.cpp`; WP-1497).
+- **Which class a cast completes** ([expr.static.cast]/2, [temp.inst]/2;
+  WP-6353). A `static_cast` of an lvalue to a reference, or of any operand to
+  an rvalue reference, first completes the operand's type and then, if that is
+  complete now, the referent (clang `TryStaticDowncast`), also when both are
+  the same class and when one of them is no class: `static_cast<U &>(u)`, a
+  forwarding `static_cast<T &&>(t)` and the invalid `static_cast<U &>(i)` of
+  an `int` instantiate `U`. (The name of an overload set is an operand of no
+  class too: clang instantiates `U` for `static_cast<U &>(f)`, kiln does not,
+  WP-6451.) An ill-formed definition is an error there, in a
+  requirement too; an undefined class is none. An array of known bound
+  completes its element class (clang; g++ 14 and 16 do not); an array of
+  unknown bound is an incomplete type and completes nothing.
+
+  The body of an implicit instantiation of `std::move`, `std::forward` or
+  another library function clang treats as a builtin
+  (`is_non_addressable_std_fn`: not under `-fno-builtin`) completes nothing by
+  such a cast, nor do the lambdas and local classes in it, because clang does
+  not instantiate that body for a call (`in_unneeded_std_fn_body`). An explicit
+  specialization, a function that is no template and a user's own `move` are
+  functions as any other. clang does instantiate the body when something else
+  needs it (`complete_std_fn_casts`). For a `constexpr` function, as
+  `std::move` and `std::forward` are from C++14 and `std::addressof` from
+  C++17, kiln completes the classes as clang does in these orders, each a row
+  of `std-move-body-needed.cpp`:
+  - the address is taken (allowed before C++20): alone, after a call, after an
+    explicit instantiation declaration, and after a call and then that
+    declaration;
+  - the address stands in an unevaluated operand (`decltype(&std::move<U &>)`)
+    or, not dependent, in a template that is never instantiated, and a call
+    outside such a template that is evaluated stands before or after it;
+  - an explicit instantiation definition: alone, after a call, after the
+    declaration, and after the declaration and then a call;
+  - an evaluated call after the explicit instantiation declaration, with no
+    such call before the declaration.
+
+  clang 19 and 22 complete the classes in these orders too, and kiln does not
+  (WP-6563):
+  - an evaluated call, the explicit instantiation declaration, and then another
+    such call or the definition;
+  - the address in an unevaluated operand or in a template that is never
+    instantiated, without such a call (the only calls, if any, are unevaluated
+    or in a template that is never instantiated);
+  - the explicit instantiation declaration, and then calls only in templates
+    that are never instantiated;
+  - the address of a function that is not `constexpr`; kiln completes the
+    classes of such a function at an explicit instantiation definition only;
+  - for a cast in a type the body names (a typedef, the trailing return type of
+    a lambda), the address or the explicit instantiation definition after a
+    call.
+
+  Only these casts are left out. Anything else in such a body that needs a
+  complete class, a cast to a base class or `sizeof(t)` for example, completes
+  it in kiln for a call too, and in clang not (WP-6563). A call of a library
+  function whose return type is deduced (`auto && as_const(T &)`) is an error in
+  clang, "cannot be used before it is defined"; kiln accepts it and completes
+  nothing.
+
+  These complete nothing: a `static_cast` of an xvalue to `const U &`; a
+  C-style or functional cast to a reference to the same class, which is a
+  `const_cast` first; `const_cast` and `reinterpret_cast`; a cast to a pointer
+  to the same class or to or from `void *` (`dynamic_cast` excepted); and a
+  cast to `void` of a glvalue that is not volatile (a volatile one: "discarded
+  volatile glvalues"). Between a class and its base, a derived or an unrelated
+  class, `static_cast` and the C-style and functional casts complete the
+  classes, through pointers too, as `dynamic_cast` always does. When the
+  operand of a `static_cast`, a C-style or a functional cast to an lvalue
+  reference to non-const is of an incomplete class, the referent is left alone,
+  as in clang (g++ completes it); a `dynamic_cast` completes it. Not completed,
+  where clang does complete (WP-6451): the referent of a C-style or functional
+  cast whose operand is no class or an array; the element class of an array in
+  such a cast, behind a pointer, or in a `static_cast` of an xvalue array to an
+  lvalue reference to another type (`const U (&)[]`, `U &`); `U` in a
+  `static_cast` of an lvalue or an xvalue of an incomplete class to
+  `U (&&)[2]`, `const U (&&)[2]` or `const U (&)[2]`; and the class of a
+  pointer cast to or from an unrelated pointer to no class or, by `static_cast`
+  from a pointer to const, to `void *`. Completed, where clang does not: `U` in
+  a cast to `U *` of a pointer to an undefined class.
+  Tests: `expr.static.cast/completes-the-class.cpp`,
+  `completes-the-class-operands.cpp`, `completes-the-class-run.cpp`,
+  `completes-the-class-unknown-bound-run.cpp`,
+  `completes-ill-formed-class.cpp`, `std-move-completes-nothing.cpp`,
+  `std-move-body-needed.cpp`, `std-move-function-list.cpp`,
+  `std-move-no-builtin.cpp`.
 - **Member-pointer conversions through a base** ([conv.mem]/2,
   [expr.static.cast]/12, [expr.cast]/4; WP-1539): the implicit
   conversion from `T B::*` to `T D::*` and `static_cast` the other way
@@ -8453,6 +8539,30 @@ defaulted comparisons, respectively. The reflection case is pinned in
   exception specifications when needed (WP-3984). Replay keeps the order
   of deferred definitions in
   `tests/codegen/lambda_nested_default_arg_emission.cpp` (WP-3954).
+- Instantiating a default argument or default member initializer
+  (`in_default_context`, WP-5852) is a potentially evaluated context of
+  its own ([temp.inst]/11; clang's `SubstDefaultArgument` and
+  `InstantiateInClassInitializer`): what it names is used at once, also
+  when the use that instantiates it is written in another default argument
+  or default member initializer, and never joins that one's stored uses.
+- A default argument or default member initializer used in a discarded
+  statement ([stmt.if]/2): before `-fclang-compat=22` it is evaluated as
+  anywhere else (clang 19's context for it is not the statement's). From
+  22 on it belongs to the statement (`default_use_discarded`), and so do
+  the default initializers instantiated for it and those used in the member
+  functions of a local class written there: their uses are only stored,
+  for a use outside the statement. An unevaluated operand in the
+  statement, and the body of a lambda or of a function defined for it, have
+  a context of their own. So has the initializer of a variable template
+  specialization, a deviation: clang 22 discards that too, and since it is
+  instantiated once for all uses, a later use of `template<class T>
+  constexpr int *p = &X<T>::m;` is then an undefined reference to
+  `X<int>::m` (`temp.inst/discarded-default-init-variable-run.cpp`). The
+  uses of a discarded initializer written inside another one join that
+  one's stored uses. Each use (entity and location) is stored once, in the
+  order of the first mentions: a list kept with every mention doubles with
+  each level of a chain `S<N>` whose initializer uses `S<N - 1>{}`
+  (`tests/stress/discarded-default-init-chain.cpp`).
 - At the end of the translation unit (`act_on_end_of_translation_unit`,
   after the pending instantiations and the delegating-constructor
   cycles, before the unused-file-scope warnings), and only when no
@@ -13865,12 +13975,15 @@ evaluated and emitted to nearest.
   `TryOrBuildParenListInitialization`): an attempt that only asks
   "would this initialization succeed" must leave no trace when it
   fails. `verify_paren_aggregate_init(ty, args, at, rparen)` runs
-  `paren_aggregate_init` inside `enter_unevaluated`/`exit_unevaluated`
-  (nothing is odr-used, so no function template specialization is
+  `paren_aggregate_init` inside `in_aggregate_trial`
+  with an unevaluated operand (no function template specialization is
   instantiated and no implicit member is defined; the cleanups it
   pushes are popped), under `Sema::capturing` (its diagnostics,
   deferred ones included, are dropped), and restores `braced_args`
-  (the braced-argument placeholders it consumed). It returns whether
+  (the braced-argument placeholders it consumed). A default member
+  initializer instantiated during verification survives it. The trial
+  preserves the discarded state of the cast for these initializers, unlike
+  a source operand such as `sizeof` (WP-5852). It returns whether
   the result is valid; the throwaway expression is never used. On
   success the caller builds the initialization again for real, so its
   warnings and instantiations happen once ([temp.inst]/5: a

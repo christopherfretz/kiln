@@ -228,21 +228,27 @@ fn report_rows_carry_reclaimed_bytes() {
 /// A failing evaluation ([expr.const]/5.25: a throw that is not caught)
 /// counts as failed; a failing trial (the constant initialization of a
 /// `const int`, [basic.start.static]/2) is a failed trial, not an
-/// evaluation.
+/// evaluation. `const int d = bad(0);` makes two trials at its declaration,
+/// one for each question (spec/ast.md §25.1, WP-5584): is the initializer a
+/// constant initializer, and if not, does it fold outside a constant
+/// context? The second is needed with `-fsyntax-only` too: a later fold of
+/// the unit reads its answer (`const double d = f();` with `f` defined
+/// after it, then `__builtin_constant_p(d)` as an array bound:
+/// `late_definition_init/read_const_double.cpp`).
 #[test]
 fn failed_evaluations_and_trials() {
     let bad = "constexpr int bad(int n) { return n > 0 ? n : throw 1; }\n";
     let d = tu("trial", &format!("{bad}const int d = bad(0);\n"));
     let err = ok(&d, &["-fsyntax-only", "-fconstexpr-stats", "-fconstexpr-profile=json", "t.cpp"]);
     assert_eq!(stat_n(&err, "evaluations", "count"), 0, "{err}");
-    assert_eq!(stat_n(&err, "trials", "count"), 1, "{err}");
-    assert_eq!(stat_n(&err, "trials", "failed"), 1, "{err}");
+    assert_eq!(stat_n(&err, "trials", "count"), 2, "{err}");
+    assert_eq!(stat_n(&err, "trials", "failed"), 2, "{err}");
     let p = ndjson(
         err.lines().take_while(|l| l.starts_with('{')).collect::<Vec<_>>().join("\n").as_str(),
     );
     assert!(sites(&p).is_empty());
-    assert_eq!(n(func(&p, "bad"), "calls"), 1);
-    assert_eq!(n(total(&p), "trials"), 1);
+    assert_eq!(n(func(&p, "bad"), "calls"), 2);
+    assert_eq!(n(total(&p), "trials"), 2);
 
     let d = tu("fail", &format!("{bad}constexpr int e = bad(0);\n"));
     let o = kiln(&d, &["-fsyntax-only", "-fconstexpr-stats", "-fconstexpr-profile", "t.cpp"]);
