@@ -22,6 +22,7 @@
 pub(crate) mod attrs;
 mod names;
 mod pretty;
+mod reached;
 
 use std::fmt::Write as _;
 use std::io;
@@ -29,7 +30,9 @@ use std::io;
 use kiln_source::{FileId, Loc, SourceManager};
 
 pub use names::AstNames;
+pub(crate) use names::{write_param_position, write_replaced_param_position};
 pub use pretty::pretty_function;
+pub use reached::{Late, constant_reaches_late, reaches_late};
 
 use crate::Ast;
 use crate::attr::AttrKind;
@@ -179,7 +182,8 @@ pub fn for_each_decl_expr(ast: &Ast, root: DeclId, mut visit: impl FnMut(ExprId)
 /// specializations of function templates or members of instantiated classes.
 /// What is left is the code as written,
 /// with the implicit expressions sema built for it (spec/ast.md
-/// §18.11.1's join test, WP-2326).
+/// §18.11.1's join test, WP-2326), except the kept braces of a pattern
+/// ([`crate::ExprArena::is_braced_element`]), which are not an expression.
 pub fn for_each_written_expr(
     ast: &Ast,
     opts: &DumpOptions<'_>,
@@ -203,6 +207,10 @@ pub fn for_each_written_expr(
                 if !seen.insert(x) || inst {
                     continue;
                 }
+            }
+            Node::Expr(e) if ast.exprs.is_braced_element(e) => {
+                todo.push((Node::Expr(ast.exprs.operand(e)), parent));
+                continue;
             }
             Node::Expr(e) => {
                 f(e, parent);
@@ -247,7 +255,9 @@ pub fn for_each_written_expr(
 /// instantiation made (a template's pattern and an explicit
 /// specialization are written). An explicit function-template
 /// specialization's inherited defaults are visited only in the pattern.
-/// The walk uses the dump's child order under each declaration.
+/// The kept braces of a pattern ([`crate::ExprArena::is_braced_element`])
+/// are not an expression of it. The walk uses the dump's child order under
+/// each declaration.
 pub fn written_exprs(ast: &Ast) -> Vec<ExprId> {
     let opts = DumpOptions { all_files: true, ..DumpOptions::default() };
     let d = Dumper::new(ast, &opts, io::sink()).written_only();
@@ -272,7 +282,9 @@ pub fn written_exprs(ast: &Ast) -> Vec<ExprId> {
                 if !seen_exprs.insert(e) {
                     continue;
                 }
-                out.push(e);
+                if !ast.exprs.is_braced_element(e) {
+                    out.push(e);
+                }
             }
             // An expanded expansion statement's elements are its
             // instantiations: walk its written pattern (mirroring
@@ -470,8 +482,9 @@ impl<'a, W: io::Write> Dumper<'a, W> {
                 key: false,
                 subst_key_args: false,
                 subst_names: None,
-                subst_function_frame: None,
+                subst_name_frame: None,
                 positional_template_parms: false,
+                param_positions: false,
                 spans: None,
                 plain_ast: false,
                 exact_floats: false,
@@ -479,6 +492,7 @@ impl<'a, W: io::Write> Dumper<'a, W> {
                 pos_observer: None,
                 unnamed_locs: None,
                 dedup_nns_template_kw: opts.written_tags,
+                shared_part: None,
             },
             opts,
             out,
@@ -1760,7 +1774,7 @@ impl<'a, W: io::Write> Dumper<'a, W> {
             // The static-initialization fact, where it is recorded, while
             // the unit records them (§25.4).
             if ast.static_init_facts
-                && let Some(f) = spec.static_init_fact()
+                && let Some(f) = ast.static_init_records.get(d).map(|r| r.fact)
             {
                 self.line.push_str(" static-init=");
                 self.line.push_str(f.init.name());
@@ -1772,6 +1786,9 @@ impl<'a, W: io::Write> Dumper<'a, W> {
                 if let Some(x) = f.destruction {
                     self.line.push_str(" static-destroy=");
                     self.line.push_str(x.name());
+                }
+                if f.late {
+                    self.line.push_str(" static-init-late");
                 }
                 self.line.push_str(" static-plain=");
                 self.line.push_str(f.plain.name());

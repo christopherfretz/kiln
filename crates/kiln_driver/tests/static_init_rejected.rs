@@ -6,8 +6,7 @@
 //! false, and their recorded word is `early-static`.
 //!
 //! The programs are `static_init_rejected/*.cpp`; the output and the absence
-//! of start-up functions are those of clang 22 and clang 19, except in
-//! `limit.cpp`.
+//! of start-up functions are those of clang 22 and clang 19.
 #![forbid(unsafe_code)]
 
 mod scratch;
@@ -144,17 +143,86 @@ fn stored() {
     }
 }
 
-/// Today's answer, not clang's (WP-5683).
+/// Class objects, whether a constructor or a list initializes them.
 #[test]
-fn limit() {
-    for level in LEVELS {
-        assert_eq!(output("limit.cpp", level), "1005 1005 1005 1005 1005 5005 5005 5005");
-        let w = words("limit.cpp", level);
-        for name in ["object", "object_enum", "reference", "member", "dflt"] {
-            assert_eq!(w[name], StaticInit::Constant, "{level} {name}");
-        }
-        for name in ["list", "nested", "array"] {
+fn class_object() {
+    for (level, object_enum, word) in
+        [(LEVELS[0], "5005", StaticInit::EarlyStatic), (LEVELS[1], "1005", StaticInit::Constant)]
+    {
+        let want = format!("5005 {object_enum} 5005 5005 5005 5005 5005");
+        assert_eq!(output("class_object.cpp", level), want, "{level}");
+        let w = words("class_object.cpp", level);
+        for name in ["object", "member", "dflt", "list", "nested", "array"] {
             assert_eq!(w[name], StaticInit::EarlyStatic, "{level} {name}");
         }
+        assert_eq!(w["object_enum"], word, "{level}");
+    }
+}
+
+/// The errors of a file that has only those that end with `what`: their
+/// places.
+fn errors(name: &str, level: &str, what: &str) -> Vec<String> {
+    let src = source(name);
+    let o = command(&[level, "-fsyntax-only", &src]).output().unwrap();
+    let err = String::from_utf8(o.stderr).unwrap();
+    let place = |l: &str| {
+        let (place, text) = l.strip_prefix(&src)?.split_once(" error: ")?;
+        assert!(text.ends_with(what), "{l}");
+        Some(place.to_owned())
+    };
+    err.lines().filter_map(place).collect()
+}
+
+/// clang folds the whole conditional on `__builtin_constant_p` and drops
+/// what it notes there (`FoldConstant`), in a constant expression too.
+#[test]
+fn constant_p_conditional() {
+    let what = "must be initialized by a constant expression";
+    for level in LEVELS {
+        assert!(errors("constant_p.cpp", level, "").is_empty(), "{level}");
+        let places = errors("constant_p_errors.cpp", level, what);
+        assert_eq!(places, [":3:15:", ":4:15:", ":5:15:", ":6:15:"], "{level}");
+    }
+}
+
+/// A reference and a `const` integer whose value only the fold outside a
+/// constant context gives are not usable in constant expressions, although
+/// clang emits them with it.
+#[test]
+fn not_usable_in_constant_expressions() {
+    for level in LEVELS {
+        let places = errors("not_usable.cpp", level, "");
+        let want = [":7:15:", ":8:15:", ":9:22:", ":11:3:", ":12:15:", ":13:34:"];
+        assert_eq!(places, want, "{level}");
+    }
+}
+
+/// The value stored for such a variable does not make it
+/// constant-initialized for whoever asks later.
+#[test]
+fn section_of_a_stored_value() {
+    for level in LEVELS {
+        let places = errors("section.cpp", level, "");
+        assert_eq!(places, [":5:22:", ":9:17:"], "{level}");
+    }
+}
+
+/// A reference past the end of an array fails (at level 22 where it is
+/// bound), but an array without a known bound has no end: its first element
+/// can be referred to.
+#[test]
+fn reference_past_the_end() {
+    let what = "must be initialized by a constant expression";
+    for level in LEVELS {
+        let places = errors("past_the_end.cpp", level, what);
+        let mut want =
+            vec![":8:13:", ":9:13:", ":10:13:", ":13:13:", ":14:13:", ":15:22:", ":16:13:"];
+        if level == LEVELS[0] {
+            // A zero bound and an empty heap allocation both have an end.
+            want.extend([":18:13:", ":25:15:", ":28:13:"]);
+        }
+        // The completed array and the three subobjects have known ends.
+        want.extend([":31:13:", ":33:13:", ":36:13:", ":37:13:"]);
+        assert_eq!(places, want, "{level}");
     }
 }

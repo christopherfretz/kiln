@@ -2,24 +2,26 @@
 //! `-fkiln-static-init-facts`, at the end of the translation unit, every
 //! non-dependent variable of static or thread storage duration with a
 //! definition gets the initialization and destruction kinds code
-//! generation gives it, recorded on its `VarData`
-//! ([`kiln_ast::decl::DeclArena::set_static_init_fact`]). Code generation
-//! then reads them instead of deciding again (`kiln_codegen`
-//! `fold::prepass`).
+//! generation gives it, recorded in a side table of the AST
+//! ([`kiln_ast::Ast::set_static_init_record`]). Code generation then reads
+//! them instead of deciding again (`kiln_codegen` `fold::prepass`).
 //!
-//! Each variable is evaluated at most once: one whose evaluated value is
-//! already recorded (a `constexpr` variable, a `const` integral one)
-//! keeps it; any other's constant-initialization result is recorded as
-//! its evaluated value (spec/ast.md §9.2), as clang's
-//! `CheckCompleteVariableDeclaration` caches it.
+//! Each variable is evaluated at most once here: one whose evaluated value
+//! sema's checks wrote (a `constexpr` variable, a `const` integral one)
+//! reuses it; any other's constant-initialization result goes to the side
+//! table with the fact, and so do the values of the temporaries it extends.
+//! An evaluation that reads a variable evaluated here takes the recorded
+//! result ([`kiln_ast::Ast::var_eval_state`]). No declaration changes: a
+//! `VarData` and a `LetData` are what they are without the option.
 
 use kiln_abi::emission::{EmissionOpts, Emit};
 use kiln_ast::attr::AttrKind;
-use kiln_ast::decl::{DeclFlags, DeclKind, TlsKind, VarEvalState};
+use kiln_ast::decl::{ConstexprKind, DeclFlags, DeclKind, TlsKind, VarEvalState};
 use kiln_ast::expr::{ExprKind, StorageDuration};
 use kiln_ast::modules::UnitKind;
 use kiln_ast::static_init::{
-    NotEvaluatedWhy, NotPlain, StaticDestruction, StaticInit, StaticInitFact, StaticPlain,
+    NotEvaluatedWhy, NotPlain, StaticDestruction, StaticInit, StaticInitFact, StaticInitRecord,
+    StaticPlain,
 };
 use kiln_ast::templates::SpecKind;
 use kiln_ast::types::TypeView;
@@ -29,6 +31,7 @@ use kiln_source::fx::FxHashSet;
 
 use crate::Sema;
 use crate::modules::ModulePhase;
+use crate::static_init_mark::spec_kind;
 use crate::static_init_plain::PlainMemo;
 
 /// Where clang emits a variable ([`Sema::emission`]).
@@ -54,16 +57,35 @@ pub(crate) struct OpenNamespaces {
     /// The variables declared in them whose initialization is settled at
     /// the end of the outermost one (spec/ast.md §25.1, WP-5584).
     unemitted: Vec<DeclId>,
+    /// Where the instantiated definitions are first needed.
+    pub(crate) needs: crate::static_init_mark::Needs,
 }
 
-/// A fact without [`StaticInitFact::plain`].
-fn fact(init: StaticInit, destruction: Option<StaticDestruction>) -> StaticInitFact {
-    StaticInitFact { init, destruction, plain: StaticPlain::No(NotPlain::Other) }
+impl OpenNamespaces {
+    /// Whether nothing is open. The record of needs is not written to a
+    /// snapshot, and does not keep one from being taken: a unit that goes
+    /// on from it takes what is left to instantiate as needed before
+    /// everything it declares ([`Sema::take_prefix_needs`]).
+    pub(crate) fn is_at_rest(&self) -> bool {
+        self.vis.is_empty()
+            && self.blocks == 0
+            && self.unemitted.is_empty()
+            && self.needs.is_at_rest()
+    }
 }
 
-/// The fact of a variable whose initialization was not decided.
-fn undecided(why: NotEvaluatedWhy) -> StaticInitFact {
-    fact(StaticInit::NotEvaluated(why), None)
+/// The record of a variable whose initialization is not decided.
+fn not_evaluated(why: NotEvaluatedWhy) -> StaticInitRecord {
+    StaticInitRecord {
+        fact: StaticInitFact {
+            init: StaticInit::NotEvaluated(why),
+            late: false,
+            plain: StaticPlain::No(NotPlain::Other),
+            destruction: None,
+        },
+        value: None,
+        rejected: 0,
+    }
 }
 
 impl Sema<'_, '_> {
@@ -95,6 +117,7 @@ impl Sema<'_, '_> {
             .collect();
         let mut done = FxHashSet::default();
         let mut plain = PlainMemo::default();
+        self.ast.set_recording_static_init(true);
         for d in candidates {
             if !self.static_init_eligible(d) || !done.insert(self.ast.first(d)) {
                 continue;
@@ -103,11 +126,29 @@ impl Sema<'_, '_> {
             self.record_static_init_fact(d, fp_env, &mut plain);
             self.pop_explicit_reader();
         }
+        self.ast.set_recording_static_init(false);
+    }
+
+    /// Whether the value an evaluation gives lifetime-extended temporary
+    /// `t` belongs in the side table: the facts are being recorded, and no
+    /// check evaluates the variable that extends `t` (a check writes the
+    /// variable's value and the temporary's together, as it does without
+    /// the facts).
+    pub(crate) fn is_static_init_temporary(&self, t: DeclId) -> bool {
+        self.ast.recording_static_init()
+            && self.ast.decls.lifetime_extended(t).is_some_and(|l| {
+                !self.ast.redecls_of(l.extending).any(|r| {
+                    self.ast.decls.var(r).is_some_and(|v| {
+                        matches!(v.eval.state(), VarEvalState::Evaluating | VarEvalState::Value(_))
+                    })
+                })
+            })
     }
 
     /// Whether `d` is a definition of a variable of static or thread
     /// storage duration outside any dependent context, with a
-    /// non-dependent type, that has no fact yet.
+    /// non-dependent type, that has no fact yet. A retired variable
+    /// (spec/ast.md §5.1) is none, whatever its context.
     fn static_init_eligible(&self, d: DeclId) -> bool {
         let Some(v) = self.ast.decls.var(d) else { return false };
         if !(self.has_static_storage(d) || v.spec.tls() != TlsKind::None)
@@ -115,6 +156,7 @@ impl Sema<'_, '_> {
             || self.ast.static_init_fact(d).is_some()
             || self.ast.described_template(d).is_some()
             || self.ast.decls.get(d).ty().is_none_or(|t| self.is_dependent_type(t))
+            || self.ast.decls.var_is_retired(d)
         {
             return false;
         }
@@ -163,6 +205,7 @@ impl Sema<'_, '_> {
         if self.ast.lang_c {
             return;
         }
+        self.note_settled(v);
         let Some(d) = self.ast.decls.var(v) else { return };
         let Some(e) = d.init else { return };
         let state = d.eval.state();
@@ -183,44 +226,36 @@ impl Sema<'_, '_> {
         {
             return;
         }
-        let mut unrecorded = None;
         if state == VarEvalState::NotEvaluated {
             if self.is_literal_initializer(e)
                 || self.ast.is_trivial_default_construction(e) && !self.ast.needs_destruction(ty)
-                || self.has_flexible_array_elements(ty, e)
                 || !self.static_init_stack_ok(e)
             {
                 return;
             }
             let eval = self.static_init_eval(e, v, self.folds_again(ty, e), false);
-            // A value that relied on a rejected behaviour, constant only
-            // because code generation does not fold the initializer again:
-            // at compat >= 22 nothing holds the flags of a stored value, so
-            // it is left to the end of the unit, and a checked fold that
-            // reads the variable before reports them.
-            match eval {
-                StaticInitEval::Constant(c)
-                    if self.clang_compat >= 22 && self.last_eval_rejected() != 0 =>
-                {
-                    unrecorded = Some(c);
-                }
-                _ => self.keep_static_init_eval(v, eval),
-            }
+            self.keep_static_init_eval(v, eval);
         }
-        self.settle_static_destruction(v, ty, unrecorded);
+        self.settle_static_destruction(v, e, ty);
         if !self.ast.decls.var(v).is_some_and(|x| x.eval.state() == VarEvalState::NotConstant) {
             return;
         }
-        match self.emission(v, e, ty) {
-            Emission::Declaration => {}
-            Emission::BlockEnd if self.vis_namespaces.blocks == 0 => {}
-            Emission::BlockEnd => {
-                self.vis_namespaces.unemitted.push(v);
-                return;
-            }
-            Emission::UnitEnd => return,
+        let emission = self.emission(v, e, ty);
+        if emission == Emission::Declaration
+            || emission == Emission::BlockEnd && self.vis_namespaces.blocks == 0
+        {
+            self.settle_dynamic_init(v, e, ty);
+            return;
         }
-        self.settle_dynamic_init(v, e, ty);
+        // clang folds any initializer again where it emits the variable; at
+        // the declaration kiln does so only for some (WP-5683). A scalar's
+        // and a list are folded there without the mark.
+        if !self.folds_again(ty, e) {
+            self.ast.decls.set_init_noted(v);
+        }
+        if emission == Emission::BlockEnd {
+            self.vis_namespaces.unemitted.push(v);
+        }
     }
 
     /// Whether `e` is a scalar literal, signed or converted: nothing
@@ -267,40 +302,59 @@ impl Sema<'_, '_> {
     /// Settles variable `v`, not constant-initialized and emitted here, as
     /// dynamic when code generation's fallback fold fails here.
     fn settle_dynamic_init(&mut self, v: DeclId, e: ExprId, ty: QualType) {
+        let folds = self.folds_again(ty, e) || self.folds_noted(v);
         // A `const` object of any type is read by later folds
         // (spec/oven.md "Lax folds"), so it is final only without a value.
-        let foldable = self.folds_again(ty, e) || self.ast.types.effective_quals(ty).is_const();
-        if !foldable || self.fold_static_fallback(e).is_none() {
-            self.ast.decls.set_init_final(v);
+        let value = if folds || self.ast.types.effective_quals(ty).is_const() {
+            self.fold_static_fallback(e, v)
+        } else {
+            None
+        };
+        match value {
+            None => self.ast.decls.set_init_final(v),
+            // Emitted here with this value. One of a type a constant
+            // expression can read (a reference, `const int`) keeps its
+            // verdict only: code generation folds it again (WP-5804).
+            Some(c)
+                if folds
+                    && !self.ast.types.is_reference(ty)
+                    && !(self.ast.types.effective_quals(ty).is_const()
+                        && self.is_integral_or_enum(ty)) =>
+            {
+                self.ast.decls.set_static_fold(v, c);
+            }
+            Some(_) => {}
         }
     }
 
     /// Decides the destruction of static or thread storage variable `v` of
     /// type `ty`, whose initialization is decided, at its declaration
     /// (clang `Sema::FinalizeVarWithDestructor`): a destructor defined
-    /// later does not make it constant destruction.
-    fn settle_static_destruction(
-        &mut self,
-        v: DeclId,
-        ty: QualType,
-        unrecorded: Option<ConstValueId>,
-    ) {
+    /// later does not make it constant destruction. An object whose
+    /// initializer is folded again is destroyed with the value of that fold,
+    /// which only a `const` object's destructor can read.
+    fn settle_static_destruction(&mut self, v: DeclId, e: ExprId, ty: QualType) {
         if self.ast.types.is_reference(ty) || !self.ast.needs_destruction(ty) {
             return;
         }
-        let value = match self.ast.decls.var(v).map(|x| x.eval.state()) {
-            Some(VarEvalState::Value(c)) => Some(c),
-            Some(VarEvalState::NotConstant) => None,
-            _ if unrecorded.is_some() => unrecorded,
+        let (value, constant) = match self.ast.decls.var(v).map(|x| x.eval.state()) {
+            Some(VarEvalState::Value(c)) => (Some(c), true),
+            Some(VarEvalState::NotConstant) => {
+                let folds = self.folds_again(ty, e) || self.folds_noted(v);
+                let read = folds && self.ast.types.effective_quals(ty).is_const();
+                (read.then(|| self.fold_static_fallback(e, v)).flatten(), false)
+            }
             _ => return,
         };
-        if !self.has_constant_destruction(v, value, value.is_some()) {
+        if !self.has_constant_destruction(v, value, constant) {
             self.ast.decls.set_dtor_final(v);
         }
     }
 
     /// Records `eval`, the constant-initialization result of variable `v`,
-    /// as its evaluated value; a resource limit gives no verdict.
+    /// as its evaluated value; a resource limit gives no verdict. One that
+    /// is not constant only because of what clang notes is marked
+    /// ([`kiln_ast::decl::VarSpec::is_init_noted`]).
     fn keep_static_init_eval(&mut self, v: DeclId, eval: StaticInitEval) {
         let rej = self.last_eval_rejected();
         if self.ast.decls.begin_eval(v).is_err() {
@@ -314,8 +368,21 @@ impl Sema<'_, '_> {
             StaticInitEval::NotConstant(
                 FailKind::StepLimit | FailKind::DepthLimit | FailKind::MemoryLimit,
             ) => self.ast.decls.abort_eval(v),
-            _ => self.ast.decls.finish_eval(v, None),
+            _ => {
+                self.ast.decls.finish_eval(v, None);
+                if eval == StaticInitEval::Noted {
+                    self.ast.decls.set_init_noted(v);
+                }
+            }
         }
+    }
+
+    /// Whether code generation folds the initializer of variable `v` again
+    /// although it is not a scalar's or an initializer list: its evaluation
+    /// had a value and is not constant only because of what clang notes, or
+    /// it waits for the place where clang emits it.
+    fn folds_noted(&self, v: DeclId) -> bool {
+        self.ast.decls.var(v).is_some_and(|x| x.spec.is_init_noted())
     }
 
     /// Where clang emits static or thread storage variable `v`, whose
@@ -346,32 +413,47 @@ impl Sema<'_, '_> {
                 return Emission::UnitEnd;
             }
         }
+        // An aggregate's initializer list is folded element by element where
+        // the variable is emitted (`ConstExprEmitter`), without the value or
+        // the failure that an evaluation at the declaration keeps.
+        let by_element = self.is_aggregate_list(e, ty);
+        // A `constexpr` destructor has the initializer evaluated at the
+        // declaration (`Sema::FinalizeVarWithDestructor`).
+        if !by_element && self.has_constexpr_destructor(ty) {
+            return Emission::Declaration;
+        }
         if self.is_local_var(v) {
+            let mut place = Emission::BlockEnd;
             let mut c = self.ast.decls.get(v).ctx();
             while let Some(x) = c {
                 let n = self.ast.decls.get(x);
-                if n.kind().is_function()
-                    && em.discardable_fn(x)
-                    && (em.is_implicit_instantiation(x) || !em.retained(x))
-                {
-                    return Emission::UnitEnd;
+                if n.kind().is_function() {
+                    if em.discardable_fn(x) && (em.is_implicit_instantiation(x) || !em.retained(x))
+                    {
+                        return Emission::UnitEnd;
+                    }
+                    // clang emits an explicit instantiation where it
+                    // instantiates it, also inside a namespace.
+                    if spec_kind(&self.ast, self.ast.first(x))
+                        == Some(SpecKind::ExplicitInstantiationDefinition)
+                    {
+                        place = Emission::Declaration;
+                    }
                 }
                 c = n.ctx();
             }
-            return Emission::BlockEnd;
+            return place;
         }
         let required = !em.discardable_var(v)
             || self.ast.inherited_attr(v, AttrKind::USED).is_some()
-            || (!self.ast.types.is_reference(ty)
-                && self.ast.needs_destruction(ty)
-                && !self.has_constant_destruction(v, None, false));
-        // The failed evaluation is kept, but an aggregate's initializer list
-        // is folded element by element without it (`ConstExprEmitter`).
-        let by_element = self.ast.exprs.get(e).kind() == ExprKind::InitListExpr
-            && (self.ast.types.as_record(ty).is_some() || self.ast.types.is_array(ty));
+            || self.ast.is_dtor_final(v);
         if !required {
             let em = Emit::new(&self.ast, EmissionOpts { clang_compat, ..EmissionOpts::default() });
-            if !em.may_have_side_effects(e) {
+            // With a value it has no side effects and waits for its use
+            // (`VarDecl::hasInitWithSideEffects`).
+            if !em.may_have_side_effects_in_clang(e)
+                || by_element && self.fold_static_fallback(e, v).is_some()
+            {
                 return Emission::UnitEnd;
             }
         }
@@ -388,15 +470,34 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Whether `e` is the initializer list of an array or a class object of
+    /// type `ty`, written with the class name or without.
+    fn is_aggregate_list(&self, e: ExprId, ty: QualType) -> bool {
+        self.ast.is_emitted_by_element(e)
+            && (self.ast.types.as_record(ty).is_some() || self.ast.types.is_array(ty))
+    }
+
+    /// Whether destroying an object of type `ty` calls a `constexpr`
+    /// destructor that is not trivial.
+    fn has_constexpr_destructor(&self, ty: QualType) -> bool {
+        if self.ast.types.is_reference(ty) || !self.ast.needs_destruction(ty) {
+            return false;
+        }
+        self.ast
+            .types
+            .as_record(self.base_element(ty))
+            .and_then(|r| self.ast.definition(r))
+            .and_then(|r| self.ast.destructor(r))
+            .and_then(|d| self.ast.decls.function(d))
+            .is_some_and(|f| f.spec.constexpr_kind() != ConstexprKind::None)
+    }
+
     /// Whether variable `v` is an instantiation, not written in the source:
     /// a variable template specialization or a static data member of a class
     /// template specialization that is not an explicit specialization.
     fn is_instantiated_var(&self, v: DeclId) -> bool {
-        let kind = match self.ast.spec_info(v) {
-            Some((_, i)) => Some(i.kind),
-            None => self.ast.member_spec_info(self.ast.first(v)).map(|(_, i)| i.kind),
-        };
-        kind.is_some_and(|k| k != SpecKind::ExplicitSpecialization)
+        spec_kind(&self.ast, self.ast.first(v))
+            .is_some_and(|k| k != SpecKind::ExplicitSpecialization)
     }
 
     /// Records the fact of definition `d` on the declaration holding its
@@ -409,50 +510,57 @@ impl Sema<'_, '_> {
         let init = self.ast.decls.var(holder).and_then(|v| v.init);
         let ty = self.ast.decls.get(d).ty().unwrap_or(QualType::ERROR);
         let invalid = [d, holder].iter().any(|&x| self.ast.decls.get(x).has(DeclFlags::INVALID));
-        let (mut fact, value) = if invalid {
-            (undecided(NotEvaluatedWhy::Invalid), None)
+        let mut record = if invalid {
+            not_evaluated(NotEvaluatedWhy::Invalid)
         } else {
             match init {
                 Some(e) if self.expr_is_value_dependent(e) => return,
-                Some(e) => self.static_init_fact_of(d, holder, e, ty, fp_env),
+                Some(e) => self.static_init_record_of(d, holder, e, ty, fp_env, plain),
                 // Zero-initialization only ([basic.start.static]/2).
-                None => {
-                    let destruction = Some(self.static_destruction(holder, ty, None, true));
-                    (fact(StaticInit::Constant, destruction), None)
-                }
+                None => StaticInitRecord {
+                    fact: StaticInitFact {
+                        init: StaticInit::Constant,
+                        late: false,
+                        plain: self.static_plain(holder, StaticInit::Constant, None, plain),
+                        destruction: Some(self.static_destruction(holder, ty, None, true)),
+                    },
+                    value: None,
+                    rejected: 0,
+                },
             }
         };
-        // An initializer that was not evaluated has no reason of its own.
-        if !matches!(fact.init, StaticInit::NotEvaluated(_)) {
-            fact.plain = self.static_plain(holder, fact.init, value, plain);
-        }
-        self.ast.decls.set_static_init_fact(holder, fact);
+        record.fact.late = record.fact.init == StaticInit::Constant
+            && init.is_some_and(|e| self.decided_late(holder, e));
+        self.ast.set_static_init_record(holder, record);
     }
 
-    /// The fact of variable `d` (definition) whose initializer `e` is held
-    /// by `holder`, without [`StaticInitFact::plain`], and the constant or
-    /// folded value of `e`.
-    fn static_init_fact_of(
+    /// The record of variable `d` (definition) whose initializer `e` is
+    /// held by `holder`.
+    fn static_init_record_of(
         &mut self,
         d: DeclId,
         holder: DeclId,
         e: ExprId,
         ty: QualType,
         fp_env: bool,
-    ) -> (StaticInitFact, Option<ConstValueId>) {
-        let not_evaluated = |why| (undecided(why), None);
+        plain: &mut PlainMemo,
+    ) -> StaticInitRecord {
         if self.has_errors_in(e) {
             return not_evaluated(NotEvaluatedWhy::InitErrors);
         }
-        if self.has_flexible_array_elements(ty, e) {
-            return not_evaluated(NotEvaluatedWhy::FlexibleArrayMember);
-        }
         // Code generation's fallback fold (spec/ast.md §25.1): a scalar
-        // or initializer-list initializer, not in a static local under a
-        // dynamic FP environment.
+        // or initializer-list initializer, or one that had a value clang
+        // notes, not in a static local under a dynamic FP environment.
         let static_local = self.is_local_var(d);
         let refolds = self.folds_again(ty, e);
+        let mut rejected = 0;
         let eval = match self.ast.decls.var(holder).map(|v| v.eval.state()) {
+            // Folded where it is emitted.
+            Some(VarEvalState::Value(c))
+                if self.ast.decls.var(holder).is_some_and(|v| v.spec.is_init_noted()) =>
+            {
+                StaticInitEval::Folded(c)
+            }
             // Evaluated already: its state is reused.
             Some(VarEvalState::Value(c))
                 if kiln_oven::automatic_referent(&self.ast, c).is_none() =>
@@ -465,9 +573,10 @@ impl Sema<'_, '_> {
             // A variable settled as dynamic at its declaration has no
             // fallback fold here ([`Self::settle_static_init`]).
             Some(VarEvalState::NotConstant) => {
-                let fallback =
-                    refolds && !(static_local && fp_env) && !self.ast.is_init_final(holder);
-                match fallback.then(|| self.fold_static_fallback(e)).flatten() {
+                let fallback = (refolds || self.folds_noted(holder))
+                    && !(static_local && fp_env)
+                    && !self.ast.is_init_final(holder);
+                match fallback.then(|| self.fold_static_fallback(e, holder)).flatten() {
                     Some(v) => StaticInitEval::Folded(v),
                     None => StaticInitEval::NotConstant(FailKind::NotConstant),
                 }
@@ -479,9 +588,11 @@ impl Sema<'_, '_> {
                 if !self.static_init_stack_ok(e) {
                     return not_evaluated(NotEvaluatedWhy::Stack);
                 }
-                let fallback = refolds && !(static_local && fp_env);
+                let fallback = !(static_local && fp_env);
                 let eval = self.static_init_eval(e, holder, refolds, fallback);
-                self.keep_static_init_eval(holder, eval);
+                if matches!(eval, StaticInitEval::Constant(_)) && self.clang_compat < 22 {
+                    rejected = self.last_eval_rejected();
+                }
                 eval
             }
         };
@@ -492,6 +603,7 @@ impl Sema<'_, '_> {
             // zero-initialized ([basic.start.static]/2).
             _ if trivial => (StaticInit::Constant, None),
             StaticInitEval::Folded(v) => (StaticInit::EarlyStatic, Some(v)),
+            StaticInitEval::Noted => (StaticInit::Dynamic, None),
             StaticInitEval::NotConstant(k) => match k {
                 FailKind::StepLimit => return not_evaluated(NotEvaluatedWhy::StepLimit),
                 FailKind::DepthLimit => return not_evaluated(NotEvaluatedWhy::DepthLimit),
@@ -511,10 +623,19 @@ impl Sema<'_, '_> {
         } else {
             // As codegen: the destruction is manifestly constant-evaluated
             // when the variable is constant-initialized.
-            let constant = value.filter(|_| init == StaticInit::Constant);
-            self.static_destruction(holder, ty, constant, constant.is_some())
+            let constant = init == StaticInit::Constant && value.is_some();
+            self.static_destruction(holder, ty, value, constant)
         };
-        (fact(init, Some(destruction)), value)
+        StaticInitRecord {
+            fact: StaticInitFact {
+                init,
+                late: false,
+                destruction: Some(destruction),
+                plain: self.static_plain(holder, init, value, plain),
+            },
+            value: if init == StaticInit::Constant { value } else { None },
+            rejected,
+        }
     }
 
     /// The destruction kind of variable `v` of type `ty` whose initializer
@@ -572,27 +693,6 @@ impl Sema<'_, '_> {
         )
     }
 
-    /// GNU: whether initializer list `e` of a variable of class type `ty`
-    /// may give its flexible array member elements (code generation folds
-    /// those apart from the object).
-    fn has_flexible_array_elements(&self, ty: QualType, e: ExprId) -> bool {
-        if self.ast.exprs.get(e).kind() != ExprKind::InitListExpr {
-            return false;
-        }
-        let Some(def) = self.ast.types.as_record(ty).and_then(|r| self.ast.definition(r)) else {
-            return false;
-        };
-        self.ast
-            .decls
-            .members(def)
-            .filter(|&m| self.ast.decls.get(m).kind() == DeclKind::Field)
-            .any(|m| {
-                self.ast.decls.get(m).ty().is_some_and(|t| {
-                    matches!(self.ast.types.canonical_view(t), TypeView::IncompleteArray(_))
-                })
-            })
-    }
-
     /// Whether initializer `e` of a reference binds a static or thread
     /// temporary ([class.temporary]/6) that has a non-trivial destructor
     /// and no constant value: its dynamic initialization registers that
@@ -612,8 +712,7 @@ impl Sema<'_, '_> {
                     let has_value = ast
                         .exprs
                         .lifetime_extended_temporary(x)
-                        .and_then(|t| ast.decls.lifetime_extended(t))
-                        .is_some_and(|l| l.value.is_some());
+                        .is_some_and(|t| ast.temporary_value(t).is_some());
                     let sub = ExprId::new(ast.exprs.get(x).a());
                     if !has_value && ast.needs_destruction(ast.exprs.get(sub).ty()) {
                         return true;

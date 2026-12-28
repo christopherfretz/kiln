@@ -616,7 +616,11 @@ mod tests {
         ] {
             assert!(all.contains(&want), "--help does not list {want}");
         }
-        for hidden in ["-fkiln-discard-trials-log", "-fkiln-discard-trials-skip"] {
+        for hidden in [
+            "-fkiln-discard-trials-log",
+            "-fkiln-discard-trials-skip",
+            "-fkiln-omit-completion-places-for-testing",
+        ] {
             assert!(!HELP.contains(hidden), "--help must not list hidden switch {hidden}");
         }
         for (forms, desc) in &entries {

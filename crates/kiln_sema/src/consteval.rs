@@ -24,6 +24,7 @@ use kiln_source::fx::{FxHashMap, FxHashSet};
 
 use crate::Sema;
 use crate::class::CleanupState;
+use crate::eval_ctx::EvalMark;
 
 /// Why an escalated function is immediate (clang's
 /// `DiagnoseImmediateEscalatingReason`).
@@ -75,13 +76,10 @@ pub(crate) struct ImmPending {
     /// on one must not set `ExprFlags::IMMEDIATE_ESCALATING` on the shared
     /// pattern node so later instantiations see the same unflagged pattern.
     shared_refs: Vec<ExprId>,
-    /// Depth of manifestly constant-evaluated contexts ([expr.const]/22)
-    /// entered by the parser.
-    const_eval: u32,
-    /// The [`ImmPending::const_eval`] depth of the innermost
-    /// template-argument being parsed, 0 outside one (clang's
-    /// `EK_TemplateArgument` context; [`Sema::in_template_argument`]).
-    template_arg: u32,
+    /// The expression is a default argument or default member initializer
+    /// being instantiated ([`Sema::in_default_context`]); whether for a
+    /// use in a discarded statement ([`Sema::in_discarded_default`]).
+    default_inst: Option<bool>,
     /// The variable whose initializer the next full-expression is.
     var_init: Option<DeclId>,
     /// Its failed invocations are reported after its constant
@@ -316,21 +314,24 @@ impl Sema<'_, '_> {
     /// here: unevaluated, or in a manifestly constant-evaluated
     /// expression. A template definition is checked like clang does: its
     /// non-dependent invocations now (an instantiation shares them),
-    /// the dependent ones at instantiation.
+    /// the dependent ones at instantiation. So are those in the default
+    /// argument of a generic lambda in an unevaluated operand, which no
+    /// full-expression around it checks (WP-6464).
     pub(crate) fn immediate_exempt(&self) -> bool {
-        self.unevaluated > 0
+        self.in_unevaluated()
+            || self.decltype_calls.in_default_arg && self.in_template()
             || self.immediate > 0
-            || self.imm.pending.const_eval > 0
+            || self.in_constant_evaluated()
             || self.func.as_ref().is_some_and(|s| self.is_consteval_kind(s.decl))
     }
 
     /// Whether the expression being built is in an immediate function context
     /// ([expr.const]/16: `consteval` function body or `if consteval`) or a
-    /// manifestly constant-evaluated operand ([expr.const]/22: `const_eval > 0`).
+    /// manifestly constant-evaluated operand ([expr.const]/22).
     /// Excludes plain unevaluated operands (such as `typeid(...)`).
     pub(crate) fn in_immediate_or_const_eval(&self) -> bool {
         self.immediate > 0
-            || self.imm.pending.const_eval > 0
+            || self.in_constant_evaluated()
             || self.func.as_ref().is_some_and(|s| self.is_consteval_kind(s.decl))
     }
 
@@ -356,9 +357,9 @@ impl Sema<'_, '_> {
     /// drops them again when the operand stays unevaluated (clang
     /// re-transforms the operand instead, `TransformToPotentiallyEvaluated`).
     fn in_typeid_operand_only(&self) -> bool {
-        self.unevaluated > 0
+        self.in_unevaluated()
             && self.immediate == 0
-            && self.imm.pending.const_eval == 0
+            && !self.in_constant_evaluated()
             && !self.func.as_ref().is_some_and(|s| self.is_consteval_kind(s.decl))
             && self.evaluated_but_for_typeid()
     }
@@ -388,62 +389,82 @@ impl Sema<'_, '_> {
         self.put_walk_stack(stack);
     }
 
-    /// Enters a manifestly constant-evaluated context ([expr.const]/22):
-    /// a constant-expression (`static_assert`, an array bound, a template
-    /// argument, `if constexpr`). Its invocations are not wrapped.
-    pub fn enter_constant_evaluated(&mut self) {
-        self.imm.pending.const_eval += 1;
+    /// Enters a constraint-expression where it is written (a
+    /// concept-definition's, a requires-clause, a nested-requirement).
+    pub fn enter_constraint(&mut self) {
+        self.push_constraint();
+        self.push_cleanups();
+    }
+
+    /// Leaves a constraint-expression entered with
+    /// [`Sema::enter_constraint`]; its temporaries are not the enclosing
+    /// full-expression's.
+    pub fn exit_constraint(&mut self) {
+        self.pop_constraint();
+        self.pop_cleanups();
+    }
+
+    /// Enters a constant-expression ([expr.const]/22: a `static_assert`,
+    /// an array bound, a template argument, an `if constexpr` condition):
+    /// manifestly constant-evaluated, so that its invocations are not
+    /// wrapped, and a full-expression of its own, not a subexpression of
+    /// what encloses it ([intro.execution]/3-5): what it names is odr-used
+    /// and captured even inside an unevaluated operand
+    /// (`sizeof(f<(T(), 0)>())`, `sizeof(static_cast<int (*)[n + 1]>(p))`;
+    /// clang's `ConstantEvaluated` context). Returns the mark for
+    /// [`Sema::exit_constant_expression`].
+    pub fn enter_constant_expression(&mut self) -> EvalMark {
         self.cleanup_marks.push(self.cleanup);
+        self.push_constant_expression(false)
     }
 
-    /// Enters a constant-expression ([expr.const]): manifestly
-    /// constant-evaluated and potentially evaluated even inside an
-    /// unevaluated operand (`sizeof(f<(T(), 0)>())`, [expr.context]/1;
-    /// clang's `ConstantEvaluated` context). Returns the unevaluated depth
-    /// for [`Sema::exit_constant_expression`].
-    pub fn enter_constant_expression(&mut self) -> u32 {
-        self.enter_constant_evaluated();
-        std::mem::take(&mut self.unevaluated)
+    /// As [`Sema::enter_constant_expression`], for an array bound.
+    pub fn enter_array_bound(&mut self) -> EvalMark {
+        self.cleanup_marks.push(self.cleanup);
+        self.push_array_bound()
     }
 
-    /// Leaves a context entered with [`Sema::enter_constant_expression`].
-    pub fn exit_constant_expression(&mut self, e: Option<ExprId>, unevaluated: u32) {
-        self.unevaluated = unevaluated;
-        self.exit_constant_evaluated(e);
+    /// As [`Sema::enter_constant_expression`], for a template-argument
+    /// ([temp.arg]; clang's `EK_TemplateArgument`).
+    pub fn enter_template_argument(&mut self) -> EvalMark {
+        self.cleanup_marks.push(self.cleanup);
+        self.push_constant_expression(true)
     }
 
-    /// Whether the expression being built is in a context entered with
-    /// [`Sema::enter_constant_evaluated`].
-    pub(crate) fn in_constant_evaluated(&self) -> bool {
-        self.imm.pending.const_eval > 0
+    /// Leaves a context entered with [`Sema::enter_constant_expression`]
+    /// or [`Sema::enter_template_argument`].
+    pub fn exit_constant_expression(&mut self, e: Option<ExprId>, mark: EvalMark) {
+        self.pop_eval_context(mark);
+        self.end_constant_context(e);
     }
 
-    /// Marks the constant-expression parsed next as a template-argument
-    /// ([temp.arg]); returns the state for
-    /// [`Sema::exit_template_argument`].
-    pub fn enter_template_argument(&mut self) -> u32 {
-        let p = &mut self.imm.pending;
-        std::mem::replace(&mut p.template_arg, p.const_eval + 1)
+    /// Whether the expression being built is directly in a default argument
+    /// or default member initializer that is instantiated for a use in a
+    /// discarded statement ([`Sema::in_default_context`]): not in a
+    /// function, nor in what else is instantiated for it. A variable
+    /// template's initializer is instantiated once for all its uses, so
+    /// what it names is used even then. (clang 22 discards it: a later use
+    /// of `template<class T> constexpr int *p = &X<T>::m;` refers to an
+    /// `X<int>::m` that nothing defines.)
+    pub(crate) fn in_discarded_default(&self) -> bool {
+        self.imm.pending.default_inst == Some(true) && self.func.is_none()
     }
 
-    /// Leaves a template-argument entered with
-    /// [`Sema::enter_template_argument`].
-    pub fn exit_template_argument(&mut self, saved: u32) {
-        self.imm.pending.template_arg = saved;
+    /// Whether the expression being built is directly in a default argument
+    /// or default member initializer that is instantiated, for any use.
+    pub(crate) fn in_default_instantiation(&self) -> bool {
+        self.imm.pending.default_inst.is_some() && self.func.is_none()
     }
 
-    /// Whether the expression being built is directly in a
-    /// template-argument: not in a constant-expression, lambda body or
-    /// other nested context inside it.
-    pub(crate) fn in_template_argument(&self) -> bool {
-        let p = &self.imm.pending;
-        p.template_arg != 0 && p.template_arg == p.const_eval
+    /// Sets what [`Sema::in_default_instantiation`] and
+    /// [`Sema::in_discarded_default`] read; returns the state before.
+    pub(crate) fn set_default_instantiation(&mut self, to: Option<bool>) -> Option<bool> {
+        std::mem::replace(&mut self.imm.pending.default_inst, to)
     }
 
-    /// Leaves a context entered with [`Sema::enter_constant_evaluated`];
-    /// `e` is the constant-expression parsed in it, if any.
-    pub fn exit_constant_evaluated(&mut self, e: Option<ExprId>) {
-        self.imm.pending.const_eval = self.imm.pending.const_eval.saturating_sub(1);
+    /// Gives the enclosing full-expression its cleanups back after a
+    /// constant-evaluated context whose expression is `e`.
+    fn end_constant_context(&mut self, e: Option<ExprId>) {
         let outer = self.cleanup_marks.pop().unwrap_or_default();
         if let Some(e) = e {
             self.end_constant_operand(e, outer);
@@ -494,12 +515,9 @@ impl Sema<'_, '_> {
     /// begins; `reset_context` also leaves an enclosing `if consteval`
     /// (a function body is not in its compound statement).
     pub(crate) fn take_immediate_state(&mut self, reset_context: bool) -> SavedImm {
-        let mut pending = std::mem::take(&mut self.imm.pending);
+        let pending = std::mem::take(&mut self.imm.pending);
         if !reset_context {
-            self.imm.pending.const_eval = pending.const_eval;
-            self.imm.pending.template_arg = pending.template_arg;
-            pending.const_eval = 0;
-            pending.template_arg = 0;
+            self.imm.pending.default_inst = pending.default_inst;
         }
         let immediate = reset_context.then(|| std::mem::take(&mut self.immediate));
         SavedImm { pending, immediate }
@@ -515,10 +533,6 @@ impl Sema<'_, '_> {
         pending.refs.extend(inner.refs);
         pending.shared_refs.extend(inner.shared_refs);
         pending.default_uses.extend(inner.default_uses);
-        if immediate.is_none() {
-            pending.const_eval = inner.const_eval;
-            pending.template_arg = inner.template_arg;
-        }
         self.imm.pending = pending;
         if let Some(i) = immediate {
             self.immediate = i;
@@ -697,6 +711,7 @@ impl Sema<'_, '_> {
     /// is exempt ([expr.const]/16; clang rebuilds the initializer there).
     pub(crate) fn note_default_use(&mut self, e: ExprId, decl: DeclId, loc: Loc) {
         self.probe_default_part_extent(decl);
+        self.note_default_needs(decl, loc);
         self.queue_default_arg_uses(decl);
         // A default argument's temporaries belong to the full-expression
         // of the call (clang `CheckCXXDefaultArgExpr`'s
@@ -748,7 +763,7 @@ impl Sema<'_, '_> {
     /// arguments).
     fn default_immediate_refs(&mut self, root: ExprId, out: &mut Vec<ExprId>) {
         let inst_ok =
-            !self.in_template() && self.unevaluated == 0 && !self.in_discarded_statement();
+            !self.in_template() && !self.in_unevaluated() && !self.in_discarded_statement();
         let mut stack = vec![(root, 0u32)];
         let mut seen = 0usize;
         while let Some((x, depth)) = stack.pop() {
@@ -2414,7 +2429,6 @@ impl ImmState {
                 !(p.candidates.is_empty()
                     && p.refs.is_empty()
                     && p.shared_refs.is_empty()
-                    && p.const_eval == 0
                     && p.var_init.is_none()
                     && !p.var_defer
                     && p.shared_var.is_none()

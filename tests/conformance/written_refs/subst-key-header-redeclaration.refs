@@ -4,7 +4,7 @@ equal.h:9:49-9:53  type  'type' -> (dependent) q=equal.h:9:46 in=ValueKey@equal.
 equal.h:9:49-9:53  type  'type' -> Fixed::type@equal.h:8:22 spec=ValueKey@equal.h:9:62
 equal.h:9:49-9:53  type  'type' -> Fixed::type@equal.h:8:22 key=default:ValueKey@equal.h:9:62<(unsigned long)(f(int)(0) + sizeof(type-parameter-0-0)), Fixed>#2
 equal.h:9:49-9:53  type  'type' -> Fixed::type@equal.h:8:22 key=default:ValueKey@equal.h:9:62<(unsigned long)(fx(X)(X{}) + sizeof(type-parameter-0-0)), Fixed>#2
-equal.h:10:49-10:50  expr  'f' -> f@z.h:1:5 in=FromHeaders@equal.h:10:25 adl-ns= routes=ord(::->f@z.h:1:5)
+equal.h:10:49-10:50  expr  'f' -> f@z.h:1:5 in=FromHeaders@equal.h:10:25 adl-ns= routes=ord(::->f@z.h:1:5) cand=ord(f@x.h:1:5~f@z.h:1:5)+adl()
 equal.h:10:63-10:64  type  'T' -> T@equal.h:10:16 in=FromHeaders@equal.h:10:25
 equal.h:10:68-10:73  type  'Fixed' -> Fixed@equal.h:8:8 in=FromHeaders@equal.h:10:25 routes=ord(::->Fixed@equal.h:8:8)
 equal.h:10:39-10:47  template  'ValueKey' -> ValueKey@equal.h:9:62 in=FromHeaders@equal.h:10:25 routes=ord(::->ValueKey@equal.h:9:62)

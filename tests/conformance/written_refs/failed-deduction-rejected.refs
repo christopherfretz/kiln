@@ -19,10 +19,10 @@
 24:1-24:5  type  'Item' -> Item@22:8 in=use@24:7 routes=ord(::->Item@22:8)
 24:11-24:15  type  'Item' -> Item@22:8 in=x@24:17 routes=ord(::->Item@22:8)
 24:41-24:45  type  'Item' -> Item@22:8 in=use@24:7 routes=ord(::->Item@22:8)
-24:29-24:40  expr  'forward_val' -> forward_val<Item &>@15:23 found=forward_val@15:23 in=use@24:7 how=both adl-ns=:: adl-cls=Item@22:8 adl-bring=::<-Item@22:8 routes=ord(::->forward_val@15:23),adl-ns(::->forward_val@15:23)
+24:29-24:40  expr  'forward_val' -> forward_val<Item &>@15:23 found=forward_val@15:23 in=use@24:7 how=both adl-ns=:: adl-cls=Item@22:8 adl-bring=::<-Item@22:8 routes=ord(::->forward_val@15:23),adl-ns(::->forward_val@15:23) cand=ord(forward_val@15:23,forward_val@18:23)+adl(forward_val@15:23,forward_val@18:23)
 24:49-24:50  expr  'x' -> x@24:17 in=use@24:7
 25:46-25:50  type  'Item' -> Item@22:8 in=static_assert@25:1 routes=ord(::->Item@22:8)
-25:34-25:45  expr  'forward_val' -> forward_val<Item &>@15:23 found=forward_val@15:23 in=static_assert@25:1 how=both adl-ns=:: adl-cls=Item@22:8 adl-bring=::<-Item@22:8 routes=ord(::->forward_val@15:23),adl-ns(::->forward_val@15:23)
+25:34-25:45  expr  'forward_val' -> forward_val<Item &>@15:23 found=forward_val@15:23 in=static_assert@25:1 how=both adl-ns=:: adl-cls=Item@22:8 adl-bring=::<-Item@22:8 routes=ord(::->forward_val@15:23),adl-ns(::->forward_val@15:23) cand=ord(forward_val@15:23,forward_val@18:23)+adl(forward_val@15:23,forward_val@18:23)
 25:56-25:60  type  'Item' -> Item@22:8 in=static_assert@25:1 routes=ord(::->Item@22:8)
 25:68-25:72  type  'Item' -> Item@22:8 in=static_assert@25:1 routes=ord(::->Item@22:8)
 keys  key=deduce:forward_val(typename remove_ref<type-parameter-0-0>::type &&) -> type-parameter-0-0 && template<type-parameter-0-0><Item &>#deduce/e1 rows=1 unaccounted=0 rejected cert=1

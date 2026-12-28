@@ -1,8 +1,7 @@
 // The comments check the named entity: + USED, - no USED,
-// r REFERENCED only, n neither bit, d Clang 19's discarded-default difference,
+// r REFERENCED only, n neither bit, d used by a discarded statement's default (level 19),
 // o Clang marks an unused out-of-class defaulted member used,
-// c Clang marks a defaulted comparison used even in a template pattern,
-// s Kiln marks a static data member initializer's callee used in a pattern.
+// c Clang marks a defaulted comparison used even in a template pattern.
 
 void free_call();                       // + free_call
 void redeclared_call();                // + redeclared_call
@@ -291,7 +290,7 @@ template<class T> void unused_comparisons(PatternEquality eq, PatternSpaceship c
     (void)(cmp <=> cmp);
 }
 
-int static_pattern_initializer();       // s static_pattern_initializer
+int static_pattern_initializer();       // r static_pattern_initializer
 template<class T> struct StaticPattern { static int value; };
 template<class T> int StaticPattern<T>::value = static_pattern_initializer();
 template<class T> int unused_static_pattern() { return StaticPattern<int>::value; }
@@ -474,4 +473,23 @@ void use_default_targs() {
     (void)sizeof(DefaultTargSizeof<>);
     noexcept_spec_fn<int>();
     noexcept_dep_fn<int>();
+}
+
+// A value-dependent cast leaves the uses of the inner default argument for
+// later. The outer default argument first uses it in a discarded statement.
+// When the outer argument is used again, only the function is used. The
+// parameter that identified the inner argument is never read (WP-6439).
+namespace cast_default {
+template<int N> int supply_default() { return N; } // + supply_default
+template<int N> struct Inner {
+    Inner(int, int kept_parameter = supply_default<N>()) {} // - kept_parameter
+};
+template<int I> void check() { (void)(Inner<1>)(I); }
+template<int N> struct Outer {
+    Outer(int, int = (Inner<N>(0), 0)) {}
+};
+void use() {
+    if constexpr (false) (void)Outer<1>(0);
+    (void)Outer<1>(0);
+}
 }

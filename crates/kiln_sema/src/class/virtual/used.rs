@@ -10,13 +10,14 @@
 use std::sync::Arc;
 
 use kiln_ast::DeclId;
-use kiln_ast::decl::{DeclFlags, DefinitionBits};
+use kiln_ast::decl::{ConstexprKind, DeclFlags, DefinitionBits};
 use kiln_ast::modules::UnitKind;
 use kiln_source::Loc;
 use kiln_source::fx::{FxHashMap, FxHashSet};
 
 use super::graph::{self, is_pure};
 use crate::Sema;
+use crate::implicit_fallthrough::before_in_tu;
 
 /// A use of a class's vtable, queued for the end of the unit
 /// ([`Sema::define_used_vtables`]).
@@ -26,6 +27,9 @@ pub(crate) struct VtableUse {
     pub(crate) class: DeclId,
     /// Where it is used.
     pub(crate) loc: Loc,
+    /// The point of the unit that uses it: `loc`, or the point of the
+    /// outermost instantiation around it (WP-5584).
+    pub(crate) at: Loc,
     /// The chain of frames that used it (an origin link, as
     /// `PendingInst::origin`; spec/diag.md §10.6, WP-5447). Not in a
     /// snapshot: a use restored from one has none.
@@ -36,7 +40,7 @@ pub(crate) struct VtableUse {
 impl Sema<'_, '_> {
     /// clang `MarkVTableUsed`: the vtable of `class` is used at `loc`.
     pub(crate) fn mark_vtable_used(&mut self, class: DeclId, loc: Loc) {
-        if self.unevaluated > 0 || self.in_template() {
+        if self.in_unevaluated() || self.in_template() {
             return;
         }
         let Some(def) = self.ast.definition(class) else { return };
@@ -47,6 +51,7 @@ impl Sema<'_, '_> {
         if !dynamic || self.ast.decls.get(def).flags().contains(DeclFlags::DEPENDENT_CTX) {
             return;
         }
+        self.note_need(def, loc);
         let first = self.ast.first(def);
         if !self.vtables_used.insert(first) {
             // Order-independence (WP-4263 hook 4): even if another unit
@@ -80,7 +85,8 @@ impl Sema<'_, '_> {
                 }
             }
             let origin = self.inst.stack.origin_here();
-            self.vtable_uses.push(VtableUse { class: def, loc, origin });
+            let at = self.inst.stack.outermost_poi().unwrap_or(loc);
+            self.vtable_uses.push(VtableUse { class: def, loc, at, origin });
         }
     }
 
@@ -144,17 +150,47 @@ impl Sema<'_, '_> {
         // In the drain, what a use instantiates continues through the
         // chain that used the vtable (spec/diag.md §10.6).
         let outer = (self.inst.stack.drain_origin, self.inst.stack.drain_base);
-        for VtableUse { class, loc, origin } in uses {
+        for VtableUse { class, loc, origin, .. } in uses {
             let _ = self.inst.stack.enter_drained(origin);
             let reqs = self.inst.anon_window.vtable_requesters.remove(&self.ast.first(class));
             if self.vtable_emitted_elsewhere(class) {
                 continue;
             }
             any = true;
+            let need = self.enter_need(class);
             self.mark_virtual_members_referenced(loc, class, reqs.as_deref().unwrap_or(&[]));
+            self.leave_need(need);
         }
         self.inst.stack.leave_drained(outer);
         any
+    }
+
+    /// Where a vtable that holds the `constexpr` virtual function `f` is
+    /// used, if `f`'s pattern is defined before that use: there clang
+    /// instantiates it (`MarkVirtualMembersReferenced` with
+    /// `ConstexprOnly`). `None` for any other function.
+    pub(crate) fn vtable_use_after(&mut self, pattern: DeclId, f: DeclId) -> Option<Loc> {
+        let first = self.ast.first(f);
+        let constexpr = self
+            .ast
+            .decls
+            .function(f)
+            .is_some_and(|x| x.spec.constexpr_kind() != ConstexprKind::None);
+        if !constexpr || !crate::class::is_virtual(&self.ast, first) {
+            return None;
+        }
+        let defined = self.ast.definition(pattern)?;
+        self.defined_body(defined)?;
+        let defined = self.ast.decls.get(defined).loc();
+        for i in 0..self.vtable_uses.len() {
+            let VtableUse { class, loc, at, .. } = self.vtable_uses[i];
+            if before_in_tu(self.diags.sm(), defined, at)
+                && self.vtable_finals(class).iter().any(|&o| self.ast.first(o) == first)
+            {
+                return Some(loc);
+            }
+        }
+        None
     }
 
     /// Records WP-4263 request edges from `reqs` to every non-pure final

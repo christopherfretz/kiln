@@ -35,7 +35,7 @@ discard_mark.h:10:60-10:61  operator  '(' -> (dependent) close=discard_mark.h:10
 13:38-13:43  expr  'value' -> dm::integral_constant<bool, false>::value@discard_mark.h:4:71 key=deduce:f(type-parameter-0-0, int) -> typename dm::enable_if<(<dependent type>)B<type-parameter-0-0>::value, int>::type template<type-parameter-0-0><dm::Str>#signature/e0 naming=B<dm::Str>@11:27 failed
 13:20-13:31  template  'enable_if_t' -> dm::enable_if_t@discard_mark.h:7:41 in=f@13:50 udir=dm@9:1 routes=ord(::,udir=dm@9:1->dm::enable_if_t@discard_mark.h:7:41)
 13:52-13:53  type  'T' -> T@13:17 in=(anonymous)@13:53
-15:12-15:13  expr  'f' -> f@14:6 in=a@15:6 adl-ns=dm@discard_mark.h:2:11 adl-cls=dm::Str@discard_mark.h:11:8 adl-bring=dm@discard_mark.h:2:11<-dm::Str@discard_mark.h:11:8 routes=ord(::->f@14:6)
+15:12-15:13  expr  'f' -> f@14:6 in=a@15:6 adl-ns=dm@discard_mark.h:2:11 adl-cls=dm::Str@discard_mark.h:11:8 adl-bring=dm@discard_mark.h:2:11<-dm::Str@discard_mark.h:11:8 routes=ord(::->f@14:6) cand=ord(f@12:45,f@13:50,f@14:6)+adl()
 15:14-15:17  type  'Str' -> dm::Str@discard_mark.h:11:8 in=a@15:6 udir=dm@9:1 routes=ord(::,udir=dm@9:1->dm::Str@discard_mark.h:11:8)
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, int> rows=1 unaccounted=0 failed cert=1
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, int> fail=sema_typename_nested_not_found_enable_if at=discard_mark.h:7:81
@@ -53,12 +53,14 @@ keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, long> rows=
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, long> place=spec-entry:base@11:31 in=B<dm::Str>@11:27
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, long> discarded-only=candidate:f(type-parameter-0-0, int) -> typename dm::enable_if<(<dependent type>)B<type-parameter-0-0>::value, int>::type template<type-parameter-0-0>@13:50 for=written:expr@15:12@15:12
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, long> root[0]=integral_constant<bool, __is_convertible(dm::Str, long)>
-keys  key=deduce:f(type-parameter-0-0, int) -> typename dm::enable_if<(<dependent type>)A<type-parameter-0-0>::value, void>::type template<type-parameter-0-0><dm::Str>#signature/e0 rows=1 unaccounted=0 failed cert=1
+keys  key=deduce:f(type-parameter-0-0, int) -> typename dm::enable_if<(<dependent type>)A<type-parameter-0-0>::value, void>::type template<type-parameter-0-0><dm::Str>#signature/e0 rows=1 unaccounted=0 failed parameter-only=1 cert=1
+keys  key=deduce:f(type-parameter-0-0, int) -> typename dm::enable_if<(<dependent type>)A<type-parameter-0-0>::value, void>::type template<type-parameter-0-0><dm::Str>#signature/e0 skipped-at=12:47 reason=parameter-only
 keys  key=deduce:f(type-parameter-0-0, int) -> typename dm::enable_if<(<dependent type>)A<type-parameter-0-0>::value, void>::type template<type-parameter-0-0><dm::Str>#signature/e0 fail=child child=alias:dm::enable_if_t@discard_mark.h:7:41<false, void>
 keys  key=deduce:f(type-parameter-0-0, int) -> typename dm::enable_if<(<dependent type>)A<type-parameter-0-0>::value, void>::type template<type-parameter-0-0><dm::Str>#signature/e0 delegation=alias:dm::enable_if_t@discard_mark.h:7:41<false, void>
 keys  key=deduce:f(type-parameter-0-0, int) -> typename dm::enable_if<(<dependent type>)A<type-parameter-0-0>::value, void>::type template<type-parameter-0-0><dm::Str>#signature/e0 place=written:expr@15:12
 keys  key=deduce:f(type-parameter-0-0, int) -> typename dm::enable_if<(<dependent type>)A<type-parameter-0-0>::value, void>::type template<type-parameter-0-0><dm::Str>#signature/e0 discarded-only=candidate:f(type-parameter-0-0, int) -> typename dm::enable_if<(<dependent type>)A<type-parameter-0-0>::value, void>::type template<type-parameter-0-0>@12:45 for=written:expr@15:12@15:12
-keys  key=deduce:f(type-parameter-0-0, int) -> typename dm::enable_if<(<dependent type>)B<type-parameter-0-0>::value, int>::type template<type-parameter-0-0><dm::Str>#signature/e0 rows=1 unaccounted=0 failed cert=1
+keys  key=deduce:f(type-parameter-0-0, int) -> typename dm::enable_if<(<dependent type>)B<type-parameter-0-0>::value, int>::type template<type-parameter-0-0><dm::Str>#signature/e0 rows=1 unaccounted=0 failed parameter-only=1 cert=1
+keys  key=deduce:f(type-parameter-0-0, int) -> typename dm::enable_if<(<dependent type>)B<type-parameter-0-0>::value, int>::type template<type-parameter-0-0><dm::Str>#signature/e0 skipped-at=13:52 reason=parameter-only
 keys  key=deduce:f(type-parameter-0-0, int) -> typename dm::enable_if<(<dependent type>)B<type-parameter-0-0>::value, int>::type template<type-parameter-0-0><dm::Str>#signature/e0 fail=child child=alias:dm::enable_if_t@discard_mark.h:7:41<false, int>
 keys  key=deduce:f(type-parameter-0-0, int) -> typename dm::enable_if<(<dependent type>)B<type-parameter-0-0>::value, int>::type template<type-parameter-0-0><dm::Str>#signature/e0 delegation=alias:dm::enable_if_t@discard_mark.h:7:41<false, int>
 keys  key=deduce:f(type-parameter-0-0, int) -> typename dm::enable_if<(<dependent type>)B<type-parameter-0-0>::value, int>::type template<type-parameter-0-0><dm::Str>#signature/e0 place=written:expr@15:12

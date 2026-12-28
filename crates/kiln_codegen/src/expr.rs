@@ -190,9 +190,18 @@ impl Cg<'_> {
         }
     }
 
+    /// The folded value of `e` where it is emitted: in a use of a default
+    /// argument or default member initializer with source-location values
+    /// (`srcloc`), the value there. Every value an expression is replaced
+    /// by goes through here; the constant initializer of a variable, which
+    /// has one value, is read with [`crate::fold::Folds::get`] (WP-5556).
+    pub(crate) fn folded(&self, e: ExprId) -> Option<kiln_ast::ConstValueId> {
+        self.folds.get_in(e, self.srcloc)
+    }
+
     /// Folded integer value of `e` (clang `ConstantFoldsToSimpleInteger`).
     pub(crate) fn fold_int(&mut self, e: ExprId) -> Option<i128> {
-        let c = self.folds.get(e)?;
+        let c = self.folded(e)?;
         let q = self.ast.exprs.get(e).ty();
         let v = self.const_scalar_value(c, q).ok()?;
         let (_, x, w) = self.cint(V::C(v))?;
@@ -362,7 +371,7 @@ impl Cg<'_> {
                 let t = self.lty(q);
                 V::C(self.m.const_int(t, i128::from(ast.exprs.offsetof_value(e))))
             }
-            ExprKind::UnaryExprOrTypeTraitExpr => match self.folds.get(e) {
+            ExprKind::UnaryExprOrTypeTraitExpr => match self.folded(e) {
                 Some(c) => V::C(self.const_scalar_value(c, q)?),
                 None => match self.emit_vla_sizeof(e)? {
                     Some(v) => v,
@@ -386,12 +395,12 @@ impl Cg<'_> {
             // member access that folds (an enumerator, a constant member)
             // is its base, ignored, and the constant.
             ExprKind::MemberExpr
-                if self.folds.get(e).is_some()
+                if self.folded(e).is_some()
                     || ast.decls.get(ast.exprs.decl(e)).kind() == DeclKind::EnumConstant =>
             {
                 let d = ast.exprs.decl(e);
-                self.di_const_ref(d, self.folds.get(e));
-                let c = match self.folds.get(e) {
+                self.di_const_ref(d, self.folded(e));
+                let c = match self.folded(e) {
                     Some(c) => c,
                     None => match ast.decls.enumerator(d).and_then(|x| x.value) {
                         Some(c) => c,
@@ -525,7 +534,7 @@ impl Cg<'_> {
                 let (base, idx) = self.vec_subscript(e).expect("match guard checked it");
                 // A `const` vector variable folds (`tryEmitAsConstant`,
                 // WP-453): no load, the lane is extracted from the constant.
-                let v = match self.folds.get(base) {
+                let v = match self.folded(base) {
                     Some(c) => {
                         let bq = ast.exprs.get(base).ty();
                         V::C(self.const_scalar_value(c, bq)?)
@@ -567,7 +576,7 @@ impl Cg<'_> {
                 let src = ast.exprs.operand(e);
                 let sq = ast.exprs.get(src).ty();
                 // A `const` vector variable folds (WP-490), as a subscript base.
-                let v = match self.folds.get(src) {
+                let v = match self.folded(src) {
                     Some(c) => V::C(self.const_scalar_value(c, sq)?),
                     None => self.emit_scalar(src)?,
                 };
@@ -1235,7 +1244,7 @@ impl Cg<'_> {
     /// a folded constant, the load of a reference-returning call, or the
     /// operand's scalar value.
     fn emit_load_cast(&mut self, e: ExprId, q: QualType, s: ExprId) -> R<Option<V>> {
-        if let Some(c) = self.folds.get(e)
+        if let Some(c) = self.folded(e)
             && !self.is_aggregate(q)
             && !self.is_complex(q)
         {
@@ -2379,7 +2388,7 @@ impl Cg<'_> {
             }
             return self.emit_arm(if x { a } else { b });
         }
-        if self.folds.get(a).is_some() && self.folds.get(b).is_some() {
+        if self.folded(a).is_some() && self.folded(b).is_some() {
             let cv = self.eval_bool(c)?;
             let step = self.zext_or_same(cv, LTy::I64);
             self.prof_inc_step(Key::Expr(e), Some(step));
@@ -4476,7 +4485,7 @@ impl Cg<'_> {
         // arguments are not emitted. Not where `no_builtin` names it.
         if let Some(d) = direct
             && crate::builtins::lib_fold_callee(ast, e).is_some()
-            && let Some(c) = self.folds.get(e)
+            && let Some(c) = self.folded(e)
             && !self.no_builtin_here(d)
         {
             let q = ast.exprs.get(e).ty();
@@ -6014,8 +6023,7 @@ impl Cg<'_> {
             }
             // GNU: a flexible array member is stored as an array of its
             // initializer's type (as for a structure's, below).
-            let fam =
-                crate::fold::flexible_elements_init(ast, e).filter(|x| inits.first() == Some(x));
+            let fam = ast.flexible_elements_init(e).filter(|x| inits.first() == Some(x));
             let lv = match fam {
                 Some(x) => self.field_lvalue(base, f, ast.exprs.get(x).ty())?,
                 None => self.init_field_lvalue(base, f, fq)?,
@@ -6086,7 +6094,7 @@ impl Cg<'_> {
             // they are stored as an array of the initializer's type.
             if matches!(ast.types.canonical_view(fq), kiln_ast::types::TypeView::IncompleteArray(_))
             {
-                if let Some(x) = crate::fold::flexible_elements_init(ast, e)
+                if let Some(x) = ast.flexible_elements_init(e)
                     && inits.get(k) == Some(&x)
                 {
                     let lv = self.field_lvalue(base, f, ast.exprs.get(x).ty())?;
@@ -6367,14 +6375,16 @@ impl Cg<'_> {
         let ety = self.mty(eq);
         let ealign = min_align(dest.align, esz);
         let begin = dest.v;
-        // [except.ctor]/3: the elements initialized so far are destroyed
-        // if a later initializer throws. The EH cleanup reads how far the
+        // [except.ctor]/3, [stmt.jump]/2: the elements initialized so far
+        // are destroyed if a later initializer throws or leaves by a jump
+        // out of a statement expression (or by destroying the suspended
+        // coroutine). The cleanup, normal and EH, reads how far the
         // initialization got from `arrayinit.endOfInit` and is
         // deactivated once the array is complete (clang `EmitArrayInit`,
-        // `pushIrregularPartialArrayCleanup`, only when `needsEHCleanup`);
-        // `dominator` stands for clang's `dominatingIP`.
+        // `pushIrregularPartialArrayCleanup`, with and without
+        // exceptions); `dominator` stands for clang's `dominatingIP`.
         let mut partial = None;
-        if let Some(record) = self.destructed_class(eq).filter(|_| self.opts.exceptions) {
+        if let Some(record) = self.destructed_class(eq) {
             let z = V::C(self.m.const_bool(false));
             let dominator =
                 self.f.fir.push(Op::Bin { op: BinOp::Or, flags: Flags::NONE, l: z, r: z }, LTy::I1);
@@ -6398,7 +6408,7 @@ impl Cg<'_> {
                 elem,
                 record,
             };
-            self.push_full_expr_cleanup(Cleanup::IrregularPartialArray(Box::new(p)), false, true);
+            self.push_full_expr_cleanup(Cleanup::IrregularPartialArray(Box::new(p)), true, true);
             self.add_aux_allocas(mark);
             partial = Some((self.f.cl.depth(), dominator, slot, al));
         }
@@ -6501,7 +6511,7 @@ impl Cg<'_> {
         if explicit_bytes <= 16 || !crate::class::is_trivially_copyable(self.ast, eq) {
             return false;
         }
-        let Some(c) = self.folds.get(e) else { return false };
+        let Some(c) = self.folded(e) else { return false };
         let Ok(k) = self.const_value(c, q, Some(e), true) else { return false };
         let (size, align) = self.size_align(q);
         let g = self.private_const("constinit", k, align);
@@ -6754,7 +6764,7 @@ impl Cg<'_> {
     /// CWG 3135: when holding variable `d` is a potentially-constant object of
     /// `const` non-volatile integral or enumeration type (represented as a
     /// reference to its lifetime-extended temporary `t`) whose initializer was
-    /// constant-evaluated into `t`'s `LetData.value`, materializes that constant
+    /// constant-evaluated ([`kiln_ast::Ast::temporary_value`]), materializes that constant
     /// into a fresh automatic slot instead of re-evaluating `get<I>` at runtime
     /// in ambient mode (WP-3795).
     fn emit_const_holding_object(&mut self, d: DeclId, init: ExprId) -> R<Option<V>> {
@@ -6779,7 +6789,7 @@ impl Cg<'_> {
         if !is_const_int {
             return Ok(None);
         }
-        let Some(cv) = ast.decls.lifetime_extended(t).and_then(|l| l.value) else {
+        let Some(cv) = ast.temporary_value(t) else {
             return Ok(None);
         };
         if kiln_oven::automatic_referent(ast, cv).is_some() {

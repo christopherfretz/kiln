@@ -212,6 +212,47 @@ Inclusions ([cpp.include]; clang allocates a `FileID` per `#include`):
   location of the header-name token. kiln_diag prints "In file included
   from" lines from it (spec/diag.md §9.6).
 
+Inclusion chains (WP-6058, `src/manager/inclusions.rs`):
+- `inclusion_chain(Loc) -> (Vec<Loc>, InclusionRoot)`: the `#`s of the
+  `#include` directives through which the file holding
+  `expansion_loc(loc)` was entered, innermost first, and where the chain
+  ends. `include_loc` alone cannot say the latter: every buffer has a
+  range without an includer, the main file no more than a predefines
+  buffer or a module unit's.
+- `InclusionRoot::MainFile`: the last file is the run's main file.
+  `CommandLine(Loc)`: an `-include` or `-imacros` entered it; the location
+  is the header name in the predefines buffer. That line of the predefines
+  is not an entry of the chain. The header of a PCH ends there too: the
+  snapshot is written over an empty main file whose predefines include it
+  (spec/pch.md). `Unknown`: none of these is known.
+- The preprocessor tells the manager what the ranges do not hold:
+  `set_main_file`, `add_command_line_buffer` (the predefines buffer of the
+  run, a restored PCH's, and the one entered after it),
+  `set_inclusion_directive` (the `#` of the directive that entered an
+  inclusion range) and `note_own_range_entry` (a directive or import
+  entered a buffer in its own range: location space ran out, or a header
+  unit or module unit; a chain that stops there is `Unknown`). A main file
+  that a restored prefix has read too is `Unknown` when the prefix may have
+  run out of location space. This state belongs to one run: it
+  is in no snapshot, and a restored manager starts without it.
+- A range restored from a PCH snapshot or a module file's image has no
+  recorded `#`. It is read back from the line before the header name when
+  that line is nothing but blanks, whole comments, `#`, `include`,
+  `include_next` or `import`, and blanks, and does not continue a spliced
+  line. Otherwise the chain is cut there and ends `Unknown`. A leading
+  UTF-8 byte order mark is none of these, so a directive on the first line
+  of such a file cuts the chain too (WP-6140).
+- Reading it back is the only file access of `inclusion_chain`: an includer
+  that is a lazy buffer nothing has read yet is read then, once per run if
+  it still matches. If the file is gone or no longer has the recorded length
+  and hash, the chain is cut there, and the buffer stays unread: it does not
+  become one of the `lazy_fallbacks`, so asking for a chain reports nothing
+  and cannot fail a compile. Such a file is read again for each chain that
+  reaches it, so for each diagnostic and note below it (WP-6140).
+- A chain that stops in a module file's unit ends `Unknown`; so does a
+  location in a virtual buffer that is not the main file, and an invalid
+  one.
+
 File kinds (clang `SrcMgr::CharacteristicKind`, WP-063):
 - `FileKind { User, System, ExternCSystem }` (ordered; `is_system()`).
 - `set_file_kind(at: Loc, kind)`: from the file location `at` to the end
